@@ -22,26 +22,37 @@ use stencil_color::PremulRgba8;
 use super::{drag, menu};
 use crate::{ClipboardData, Image};
 
-/// Every flavor on the general pasteboard.
+/// Every flavor on the general pasteboard, the image (PNG, else TIFF)
+/// decoded.
 pub fn read() -> ClipboardData {
+	let mut data = read_undecoded();
+	// Copied files carry their icon: it is not a pasted image.
+	if data.files.is_empty() {
+		let pasteboard = NSPasteboard::generalPasteboard();
+		// SAFETY: immutable AppKit pasteboard-type constants.
+		let (png, tiff) = unsafe { (NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+		let _span = tracing::debug_span!("clipboard_decode").entered();
+		data.image = pasteboard
+			.dataForType(png)
+			.or_else(|| pasteboard.dataForType(tiff))
+			.and_then(|data| decode(&data));
+	}
+	data
+}
+
+/// Every flavor on the general pasteboard but the image, which is left
+/// `None`: a paste that hands the picture on as it was copied decodes only
+/// when it must.
+pub fn read_undecoded() -> ClipboardData {
 	let pasteboard = NSPasteboard::generalPasteboard();
-	// SAFETY: immutable AppKit pasteboard-type constants.
-	let (html, png, tiff) =
-		unsafe { (NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
+	// SAFETY: immutable AppKit pasteboard-type constant.
+	let html = unsafe { NSPasteboardTypeHTML };
 	let _span = tracing::debug_span!("clipboard_read").entered();
 	let dropped = drag::read(&pasteboard);
 	ClipboardData {
 		text:   dropped.text,
 		html:   pasteboard.stringForType(html).map(|html| html.to_string()),
-		// Copied files carry their icon: it is not a pasted image.
-		image:  if dropped.files.is_empty() {
-			pasteboard
-				.dataForType(png)
-				.or_else(|| pasteboard.dataForType(tiff))
-				.and_then(|data| decode(&data))
-		} else {
-			None
-		},
+		image:  None,
 		files:  dropped.files,
 		custom: Vec::new(),
 	}

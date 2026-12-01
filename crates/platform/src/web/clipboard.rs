@@ -112,6 +112,23 @@ impl Host {
 		}
 	}
 
+	/// Every flavor on the clipboard but the image, left `None`: what a
+	/// paste that hands the picture on as it was copied reads
+	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)),
+	/// without copying the decoded image out of the last paste.
+	///
+	/// Web: [`Self::clipboard`] with `image` dropped.
+	pub fn clipboard_undecoded(&self) -> ClipboardData {
+		let data = self.shared.clipboard.data.borrow();
+		ClipboardData {
+			text:   data.text.clone(),
+			html:   data.html.clone(),
+			image:  None,
+			files:  data.files.clone(),
+			custom: Vec::new(),
+		}
+	}
+
 	/// The type names present on the clipboard, distinct, in pasteboard
 	/// order: what to look up prefixed types in before
 	/// [`Self::clipboard_flavors`].

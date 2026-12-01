@@ -590,6 +590,9 @@ pub struct Tern {
 	pub glimpse:        glimpse::Glimpses,
 	/// A chat composer's draft in the editor ([`draft`]).
 	pub draft:          draft::DraftEditor,
+	/// The panes' pastes whose pictures encode off the UI thread
+	/// ([`window::Pastes`]).
+	pub pastes:         window::Pastes,
 	/// Open files: their documents and the file service.
 	pub files:          file::Files,
 	/// The task-manager blocks' sampler and samples.
@@ -889,6 +892,7 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Workplane], poll: workplane::artifacts::poll },
 	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
 	Producer { wakes: &[Source::Drafts], poll: draft::poll },
+	Producer { wakes: &[Source::Pastes], poll: window::poll_pastes },
 ];
 
 /// Re-renders when the session's git state changed: repositories it tracks
@@ -1010,6 +1014,7 @@ impl Tern {
 			pip: pip::Pips::default(),
 			glimpse: glimpse::Glimpses::default(),
 			draft: draft::DraftEditor::default(),
+			pastes: window::Pastes::default(),
 			files: file::Files::default(),
 			procs: procs::Procs::default(),
 			sqlite: sqlite::Sqlite::default(),

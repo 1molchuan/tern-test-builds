@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 
 - The Mark reviewed button in a review's file list and the graph's Find commits button show their labels instead of internal names; searching Settings for "auto update" now finds Update automatically
 - Keys you type while a large image pastes into a program (such as omp) reach it at once instead of after the whole image
+- Pasting a screenshot into a terminal no longer stalls the window while Tern reads the picture
 
 #### omp & agent chats
 

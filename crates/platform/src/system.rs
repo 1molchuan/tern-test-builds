@@ -554,6 +554,10 @@ impl Clipboard for Host {
 		self.clipboard()
 	}
 
+	fn data_undecoded(&self) -> ClipboardData {
+		self.clipboard_undecoded()
+	}
+
 	fn types(&self) -> Vec<String> {
 		self.clipboard_types()
 	}

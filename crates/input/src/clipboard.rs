@@ -87,6 +87,14 @@ pub trait Clipboard {
 	/// ([`ClipboardData::custom`] stays empty; read raw flavors with
 	/// [`Clipboard::flavors`]).
 	fn data(&self) -> ClipboardData;
+	/// The standard flavors with the image left `None` ([`ClipboardData`]).
+	/// A paste that hands the picture on as it was copied reads this and
+	/// decodes the image ([`Clipboard::data`]) only when no copied flavor is
+	/// one programs read; elsewhere the decode is skipped the same way. The
+	/// default reads [`Self::data`] and drops the image.
+	fn data_undecoded(&self) -> ClipboardData {
+		ClipboardData { image: None, ..self.data() }
+	}
 	/// The type names present, distinct, in clipboard order (for prefixed
 	/// families such as `com.apple.freeform.CRLAsset.*`).
 	fn types(&self) -> Vec<String>;
@@ -105,6 +113,16 @@ impl Clipboard for ClipboardData {
 
 	fn data(&self) -> ClipboardData {
 		Self { custom: Vec::new(), ..self.clone() }
+	}
+
+	fn data_undecoded(&self) -> ClipboardData {
+		Self {
+			text:   self.text.clone(),
+			html:   self.html.clone(),
+			image:  None,
+			files:  self.files.clone(),
+			custom: Vec::new(),
+		}
 	}
 
 	fn types(&self) -> Vec<String> {

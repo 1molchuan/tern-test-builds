@@ -549,6 +549,17 @@ impl Host {
 		clipboard::read()
 	}
 
+	/// Every flavor on the clipboard but the image, left `None`: a paste
+	/// that hands the picture on as it was copied
+	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded))
+	/// decodes it only when it must ([`Self::clipboard`]), skipping the
+	/// CoreGraphics read of a screenshot.
+	///
+	/// macOS: as [`Self::clipboard`], reading no image flavor.
+	pub fn clipboard_undecoded(&self) -> ClipboardData {
+		clipboard::read_undecoded()
+	}
+
 	/// The type names present on the clipboard, distinct, in pasteboard
 	/// order: what to look up prefixed types (`com.apple.freeform.CRLAsset.*`)
 	/// in before [`Self::clipboard_flavors`].

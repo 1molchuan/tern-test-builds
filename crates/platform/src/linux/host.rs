@@ -349,6 +349,15 @@ impl Host {
 		shared.server.clipboard(shared)
 	}
 
+	/// Every flavor on the clipboard but the image, left `None`: what a
+	/// paste that hands the picture on as it was copied reads
+	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)).
+	///
+	/// Linux: [`Self::clipboard`] with `image` dropped.
+	pub fn clipboard_undecoded(&self) -> ClipboardData {
+		ClipboardData { image: None, ..self.clipboard() }
+	}
+
 	/// The type names present on the clipboard, distinct, in pasteboard
 	/// order: what to look up prefixed types in before
 	/// [`Self::clipboard_flavors`].

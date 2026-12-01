@@ -115,6 +115,8 @@ pub enum Source {
 	/// What agents on a Workplane wrote, read for their sheets' tiles.
 	#[cfg(desktop)]
 	Workplane,
+	/// Pane pastes whose picture is encoded off the UI thread.
+	Pastes,
 	/// Background scrollback search results. Keep new variants before `Find`
 	/// (or update the capacity assertion below) so the guard covers every
 	/// target.

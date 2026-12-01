@@ -396,6 +396,15 @@ impl Host {
 		super::clipboard::read(&self.state.activity)
 	}
 
+	/// Every flavor on the clipboard but the image, left `None`: what a
+	/// paste that hands the picture on as it was copied reads
+	/// ([`Clipboard::data_undecoded`](crate::Clipboard::data_undecoded)).
+	///
+	/// Android: [`Self::clipboard`] with `image` dropped.
+	pub fn clipboard_undecoded(&self) -> ClipboardData {
+		ClipboardData { image: None, ..self.clipboard() }
+	}
+
 	/// The actual primary clip's MIME types, including unsupported formats.
 	pub fn clipboard_types(&self) -> Vec<String> {
 		super::clipboard::types(&self.state.activity)
