@@ -152,24 +152,20 @@ impl Catalog {
 			.iter()
 			.map(|tag| format!("{}/{tag}: invalid locale tag", self.domain))
 			.collect();
-		let english: Vec<_> = index
-			.languages
-			.get("en")
-			.map(|language| {
-				language
-					.values()
-					.iter()
-					.zip(&keys)
-					.map(|(message, key)| match validate_message((*message)?) {
-						Ok(schema) => Some(schema),
-						Err(error) => {
-							errors.push(format!("{}/en:{key}: {error}", self.domain));
-							None
-						},
-					})
-					.collect()
-			})
-			.unwrap_or_default();
+		let english: Vec<_> = index.languages.get("en").map_or_default(|language| {
+			language
+				.values()
+				.iter()
+				.zip(&keys)
+				.map(|(message, key)| match validate_message((*message)?) {
+					Ok(schema) => Some(schema),
+					Err(error) => {
+						errors.push(format!("{}/en:{key}: {error}", self.domain));
+						None
+					},
+				})
+				.collect()
+		});
 		for (locale, language) in &index.languages {
 			if locale == &Locale::EN {
 				continue;

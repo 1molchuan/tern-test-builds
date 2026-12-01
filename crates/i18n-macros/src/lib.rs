@@ -367,8 +367,9 @@ impl<'a> Parser<'a> {
 	}
 
 	fn comment(&mut self) {
-		if self.rest().starts_with('#') {
-			self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
+		let rest = self.rest();
+		if rest.starts_with('#') {
+			self.pos += rest.find('\n').unwrap_or(rest.len());
 		}
 	}
 
