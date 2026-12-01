@@ -2,14 +2,22 @@
 //! ([`Renderer::draw`](crate::Renderer::draw),
 //! [`Renderer::present`](crate::Renderer::present)) and, when enabled, the
 //! GPU time of each presented frame from the device's timestamps
-//! ([`gpu::Stopwatch`]). Apple GPUs sample only at pass boundaries (and not
-//! in empty passes), so the frame's first render pass stamps the start and
-//! the present pass the end; a Metal frame whose last pass only clears is
-//! not timed.
+//! ([`gpu::Stopwatch`]). Apple GPUs sample only at pass boundaries, so the
+//! frame's first render pass stamps the start and the present pass the end.
+//!
+//! A frame whose passes went to the GPU ahead of its present
+//! ([`Renderer::submit_drawn`](crate::Renderer::submit_drawn)) is timed in
+//! two laps: its drawing, closed by a pass that only stamps at the end of
+//! that submission ([`GpuTimer::split`]), then its present pass. One lap
+//! from the first pass to the present would count the GPU idling while the
+//! caller's thread did other work between the two submissions (often longer
+//! than the frame's GPU work).
+
+use stencil_color::PremulRgba;
 
 use crate::{
 	Gpu,
-	gpu::{self, Lap},
+	gpu::{self, Format, Lap, Load, PassDesc, Store, TextureDesc, Uses},
 };
 
 /// CPU time (ms) and counters of the last render
@@ -64,40 +72,97 @@ pub struct FrameTimings {
 	pub unchanged:    bool,
 }
 
-/// Frames timed at once; a frame is skipped when every lap is busy.
-const LAPS: usize = 4;
+/// Frames timed at once; a frame is skipped when every slot is busy.
+const SLOTS: usize = 4;
 
-/// GPU frame timer over a [`gpu::Stopwatch`], a lap per frame in flight.
+/// GPU frame timer over a [`gpu::Stopwatch`], a slot per frame in flight
+/// with two laps each: the frame's drawing ([`draw_lap`]), and its present
+/// pass when that went in a later submission ([`present_lap`]).
 #[derive(Debug)]
 pub struct GpuTimer {
 	watch:   gpu::Stopwatch,
-	/// Per lap: a submitted frame stamped it and its time is not read yet.
-	running: [bool; LAPS],
-	/// The lap this frame stamps, if one was free.
+	/// What the stamp-only pass closing a split frame's drawing renders
+	/// into ([`Self::split`]): one texel, never read.
+	mark:    gpu::Texture,
+	/// Per slot: a submitted frame stamped it and its time is not read yet,
+	/// with whether its present pass took a lap of its own.
+	running: [Option<bool>; SLOTS],
+	/// The slot this frame stamps, if one was free.
 	cur:     Option<usize>,
+	/// This frame's drawing went to the GPU ahead of its present, closed by
+	/// a stamp of its own ([`Self::split`]).
+	split:   bool,
 	/// Completed GPU frame times (ms), oldest first, until taken.
 	done:    Vec<f64>,
+}
+
+/// The lap of slot `slot` from the frame's first pass to its present pass,
+/// or to the end of its drawing when that went to the GPU ahead.
+const fn draw_lap(slot: usize) -> u32 {
+	2 * slot as u32
+}
+
+/// The lap of slot `slot` timing a split frame's present pass.
+const fn present_lap(slot: usize) -> u32 {
+	2 * slot as u32 + 1
+}
+
+/// A frame's GPU time from its laps: the drawing's, plus the present's
+/// when it took a lap of its own; running while either runs, lost when
+/// either was.
+fn frame_time(draw: Lap, present: Option<Lap>) -> Lap {
+	match (draw, present) {
+		(Lap::Running, _) | (_, Some(Lap::Running)) => Lap::Running,
+		(Lap::Done(draw), None) => Lap::Done(draw),
+		(Lap::Done(draw), Some(Lap::Done(present))) => Lap::Done(draw + present),
+		_ => Lap::Lost,
+	}
 }
 
 impl GpuTimer {
 	/// A timer, or `None` when the device's passes write no timestamps.
 	pub fn new(gpu: &Gpu) -> Option<Self> {
-		let Some(watch) = gpu.device.stopwatch(LAPS as u32) else {
+		let Some(watch) = gpu.device.stopwatch(2 * SLOTS as u32) else {
 			tracing::debug!("the device has no pass timestamps: gpu frame timing unavailable");
 			return None;
 		};
-		Some(Self { watch, running: [false; LAPS], cur: None, done: Vec::new() })
+		let mark = gpu.device.texture(&TextureDesc::new(
+			"stencil gpu timer mark",
+			Format::Rgba8,
+			[1, 1],
+			Uses::TARGET,
+		));
+		Some(Self { watch, mark, running: [None; SLOTS], cur: None, split: false, done: Vec::new() })
 	}
 
-	/// Picks this frame's lap (none when all are in flight: the frame goes
+	/// Picks this frame's slot (none when all are in flight: the frame goes
 	/// untimed).
 	pub fn select(&mut self) {
-		self.cur = self.running.iter().position(|running| !running);
+		self.cur = self.running.iter().position(Option::is_none);
+		self.split = false;
 	}
 
-	/// Leaves the current frame untimed when its final pass cannot stamp.
-	pub const fn skip(&mut self) {
-		self.cur = None;
+	/// Ends this frame's drawing lap at the end of `commands`, the last
+	/// recorder of a submission that goes to the GPU ahead of the frame's
+	/// present (whose pass then takes a lap of its own), when an earlier pass
+	/// of it took the start timestamp (`stamped`).
+	pub fn split(&mut self, commands: &mut gpu::Commands, stamped: bool) {
+		let Some(slot) = self.cur.filter(|_| stamped && !self.split) else {
+			return;
+		};
+		// A pass drawing nothing: every backend stamps it, Metal with a blit
+		// pass after it.
+		drop(commands.pass(&PassDesc {
+			store: Store::Discard,
+			stamp: Some(gpu::Stamp {
+				watch: &self.watch,
+				lap:   draw_lap(slot),
+				begin: false,
+				end:   true,
+			}),
+			..PassDesc::new("stencil gpu timer mark", &self.mark, Load::Clear(PremulRgba([0.0; 4])))
+		}));
+		self.split = true;
 	}
 
 	/// The frame's start timestamp, for its first render pass: owned, so
@@ -105,16 +170,21 @@ impl GpuTimer {
 	pub fn first_stamp(&self) -> Option<Stamp> {
 		self
 			.cur
-			.map(|lap| Stamp { watch: self.watch.clone(), lap: lap as u32 })
+			.map(|slot| Stamp { watch: self.watch.clone(), lap: draw_lap(slot) })
 	}
 
-	/// The stamp of the frame's last render pass (the end; also the start
-	/// when `first` because no earlier pass took it).
+	/// The stamp of the frame's present pass: the end of its lap, also the
+	/// start when `first` because no earlier pass took it, or both ends of
+	/// a lap of its own when the frame's drawing was [split](Self::split).
 	pub fn last_pass(&self, first: bool) -> Option<gpu::Stamp<'_>> {
-		self.cur.map(|lap| gpu::Stamp {
+		self.cur.map(|slot| gpu::Stamp {
 			watch: &self.watch,
-			lap:   lap as u32,
-			begin: first,
+			lap:   if self.split {
+				present_lap(slot)
+			} else {
+				draw_lap(slot)
+			},
+			begin: first || self.split,
 			end:   true,
 		})
 	}
@@ -128,24 +198,26 @@ impl GpuTimer {
 	/// Ends this frame's lap, once its frame was submitted: its time is read
 	/// ([`Self::collect`]) when the GPU has finished it.
 	pub const fn map(&mut self) {
-		if let Some(lap) = self.cur.take() {
-			self.running[lap] = true;
+		if let Some(slot) = self.cur.take() {
+			self.running[slot] = Some(self.split);
 		}
 	}
 
 	/// Reads the times of the frames the GPU finished.
 	pub fn collect(&mut self) {
-		for (lap, running) in self.running.iter_mut().enumerate() {
-			if !*running {
+		for (slot, running) in self.running.iter_mut().enumerate() {
+			let Some(split) = *running else {
 				continue;
-			}
-			match self.watch.lap(lap as u32) {
+			};
+			let draw = self.watch.lap(draw_lap(slot));
+			let present = split.then(|| self.watch.lap(present_lap(slot)));
+			match frame_time(draw, present) {
 				Lap::Running => {},
 				Lap::Done(ms) => {
 					self.done.push(ms);
-					*running = false;
+					*running = None;
 				},
-				Lap::Lost => *running = false,
+				Lap::Lost => *running = None,
 			}
 		}
 	}
@@ -167,5 +239,61 @@ impl Stamp {
 	/// The stamp of the render pass that starts the frame.
 	pub const fn writes(&self) -> gpu::Stamp<'_> {
 		gpu::Stamp { watch: &self.watch, lap: self.lap, begin: true, end: false }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{GpuTimer, frame_time};
+	use crate::{
+		Gpu,
+		gpu::{Format, Lap, Load, PassDesc, TextureDesc, Uses},
+	};
+
+	#[test]
+	fn a_split_frame_adds_its_drawing_and_present_laps() {
+		assert_eq!(frame_time(Lap::Done(2.0), None), Lap::Done(2.0));
+		assert_eq!(frame_time(Lap::Done(2.0), Some(Lap::Done(0.5))), Lap::Done(2.5));
+		assert_eq!(frame_time(Lap::Done(2.0), Some(Lap::Running)), Lap::Running, "the present runs");
+		assert_eq!(frame_time(Lap::Running, None), Lap::Running);
+		assert_eq!(frame_time(Lap::Done(2.0), Some(Lap::Lost)), Lap::Lost);
+		assert_eq!(frame_time(Lap::Lost, None), Lap::Lost);
+	}
+
+	/// A frame whose drawing goes to the GPU ahead of its present is timed
+	/// without the wait between the two submissions, also where every pass
+	/// draws nothing (Apple GPUs sample no such render pass).
+	#[test]
+	fn a_frame_presented_after_a_wait_leaves_the_wait_out() {
+		let gpu = Gpu::new().unwrap();
+		let Some(mut timer) = GpuTimer::new(&gpu) else {
+			return;
+		};
+		let target =
+			gpu.device
+				.texture(&TextureDesc::new("target", Format::Rgba8, [64, 64], Uses::TARGET));
+		let load = Load::Load;
+		timer.select();
+		let first = timer.first_stamp().unwrap();
+		let mut commands = gpu.device.commands();
+		drop(commands.pass(&PassDesc {
+			stamp: Some(first.writes()),
+			..PassDesc::new("drawing", &target, load)
+		}));
+		timer.split(&mut commands, true);
+		gpu.device.submit([commands], None);
+		std::thread::sleep(std::time::Duration::from_millis(100));
+		let mut commands = gpu.device.commands();
+		drop(commands.pass(&PassDesc {
+			stamp: timer.last_pass(false),
+			..PassDesc::new("present", &target, load)
+		}));
+		gpu.device.submit([commands], None);
+		timer.submitted();
+		gpu.device.wait();
+		timer.collect();
+		let times = timer.take();
+		assert_eq!(times.len(), 1, "the frame is timed: {times:?}");
+		assert!(times[0] < 25.0, "without the 100 ms wait: {times:?}");
 	}
 }

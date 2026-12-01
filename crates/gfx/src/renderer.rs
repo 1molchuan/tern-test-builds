@@ -2399,8 +2399,13 @@ impl Renderer {
 	/// submission.
 	pub fn submit_drawn(&mut self, gpu: &Gpu) {
 		if let Some(drawn) = &mut self.drawn
-			&& let Some(Work { rendered, commands }) = drawn.work.take()
+			&& let Some(Work { rendered, mut commands }) = drawn.work.take()
 		{
+			// The present pass follows in a later submission: the frame's GPU
+			// time leaves out the wait between them.
+			if let Some(timer) = &mut self.gpu_timer {
+				timer.split(&mut commands, !drawn.unstamped);
+			}
 			self.fragments.submit_ahead(&gpu.device, rendered, commands);
 		}
 	}
@@ -2900,7 +2905,7 @@ impl Renderer {
 			stamp,
 			..PassDesc::new("stencil present", msaa.unwrap_or(target), Load::Clear(drawn.background))
 		});
-		let (mut own, mut copies) = (0, 0);
+		let mut own = 0;
 		let filter_bind = self.root.filter_bind();
 		match &drawn.root {
 			Root::Direct(frags) => {
@@ -2928,7 +2933,6 @@ impl Renderer {
 					pass.bind(1, &root.bind, &[]);
 					pass.bind(2, &self.sh.dummy.bind, &[]);
 					pass.draw(0..3, 0..1);
-					copies += 1;
 				}
 			},
 		}
@@ -2945,17 +2949,9 @@ impl Renderer {
 				pass.bind(0, bind, &[piece.params]);
 				pass.bind(1, &piece.published.bind, &[]);
 				pass.draw(0..3, 0..1);
-				copies += 1;
 			}
 		}
 		drop(pass);
-		// Metal does not stamp a pass with no draws.
-		if own + copies == 0
-			&& let Some(timer) = &mut self.gpu_timer
-			&& gpu.device.info().api == gpu::Api::Metal
-		{
-			timer.skip();
-		}
 		let t = &mut self.root.timings;
 		t.draws += own;
 		t.full_redraw |= matches!(drawn.root, Root::Direct(_));

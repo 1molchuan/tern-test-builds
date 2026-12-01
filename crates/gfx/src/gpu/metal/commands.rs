@@ -48,6 +48,10 @@ pub struct Commands {
 	deferred: Option<Recorded>,
 	/// The draw state of the pass being encoded.
 	state:    Box<State>,
+	/// The stamps of the pass being encoded while it has drawn nothing,
+	/// which Apple GPUs would not sample: ending it writes them with a blit
+	/// pass ([`Stamped::blank`]).
+	blank:    Option<Stamped>,
 }
 
 impl fmt::Debug for Commands {
@@ -443,6 +447,7 @@ impl Commands {
 			done: Done::default(),
 			deferred: None,
 			state: Box::new(State::EMPTY),
+			blank: None,
 		}
 	}
 
@@ -516,18 +521,26 @@ impl Commands {
 		Some((buffer, std::mem::take(&mut self.done)))
 	}
 
-	/// Ends the render encoder, if one is open, and forgets its state.
+	/// Ends the render encoder, if one is open, and forgets its state; the
+	/// stamps of a pass that drew nothing are written after it.
 	fn end_pass_encoder(&mut self) {
 		if let Some(render) = self.render.take() {
 			render.endEncoding();
 		}
 		*self.state = State::EMPTY;
+		if let Some(stamp) = self.blank.take()
+			&& let Some(buffer) = &self.buffer
+		{
+			stamp.blank(buffer);
+		}
 	}
 }
 
 impl Drop for Commands {
 	fn drop(&mut self) {
-		// Metal requires encoders ended before their command buffer goes.
+		// Metal requires encoders ended before their command buffer goes;
+		// one never submitted needs no stamps.
+		self.blank = None;
 		self.end_pass_encoder();
 		self.end_blit();
 		// A window recording never submitted: its storage still serves.
@@ -684,6 +697,12 @@ impl backend::Commands<Metal> for Commands {
 		}
 		*self.state = State::EMPTY;
 		self.render = Some(Obj(render));
+		self.blank = desc.stamp.map(|stamp| Stamped {
+			watch: stamp.watch.clone(),
+			lap:   stamp.lap,
+			begin: stamp.begin,
+			end:   stamp.end,
+		});
 	}
 
 	fn end_pass(&mut self) {
@@ -828,6 +847,7 @@ impl backend::Commands<Metal> for Commands {
 		};
 		let primitive = pipeline.piped().primitive;
 		self.state.arguments.sizes(render, pipeline);
+		self.blank = None;
 		let (start, count) = (vertices.start as usize, vertices.len());
 		let (base, instance_count) = (instances.start as usize, instances.len());
 		// SAFETY: the front draws only with complete state: a pipeline, every
@@ -866,6 +886,7 @@ impl backend::Commands<Metal> for Commands {
 		};
 		let primitive = pipeline.piped().primitive;
 		self.state.arguments.sizes(render, pipeline);
+		self.blank = None;
 		let first = *offset as usize + indices.start as usize * size_of::<u32>();
 		// SAFETY: as for `draw`; the indices lie inside the index buffer.
 		unsafe {

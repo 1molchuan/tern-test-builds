@@ -36,7 +36,10 @@ pub struct RenderOptions {
 	/// frame did not draw keep between them: a pane switched back to finds
 	/// its canvas warm. Beyond it the least recently drawn are dropped.
 	/// Every renderer (window) has its own, so it stays small: a few hidden
-	/// panes of a large window (64 MiB).
+	/// panes of a large window (64 MiB). While the drawn canvases hold more,
+	/// the hidden ones keep as much as they do, so a whole screen switched
+	/// away from (another tab) stays warm; [`Self::fragment_retain_age`]
+	/// still lets go of it.
 	pub fragment_retain_bytes: u64,
 	/// Wall time a canvas no window frame drew is kept at most, also while
 	/// no frame runs

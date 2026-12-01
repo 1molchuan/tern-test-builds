@@ -849,6 +849,19 @@ impl Retention {
 	pub(super) const fn of(options: &RenderOptions) -> Self {
 		Self { bytes: options.fragment_retain_bytes, age: options.fragment_retain_age }
 	}
+
+	/// The bytes the hidden canvases keep while the drawn ones hold `shown`:
+	/// [`Self::bytes`], or a screenful when that is more. A fixed budget
+	/// smaller than one screen of a large window drops the panes of the tab
+	/// just switched away from at once (even a single pane's canvas), and
+	/// switching back recreates and redraws every one of them in full.
+	pub(super) const fn budget(&self, shown: u64) -> u64 {
+		if shown > self.bytes {
+			shown
+		} else {
+			self.bytes
+		}
+	}
 }
 
 impl Default for Retention {

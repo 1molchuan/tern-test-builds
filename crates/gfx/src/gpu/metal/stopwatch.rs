@@ -1,13 +1,16 @@
 //! Pass timestamps ([`Stopwatch`]): a counter sample buffer that passes
 //! sample at their boundaries, read as their command buffers complete.
+//! Apple GPUs sample no render pass that drew nothing, so such a pass
+//! writes its stamps with a blit pass that follows it ([`Stamped::blank`]).
 
 use std::{fmt, sync::Arc};
 
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSRange;
 use objc2_metal::{
-	MTLCounterErrorValue, MTLCounterSampleBuffer, MTLCounterSampleBufferDescriptor, MTLCounterSet,
-	MTLDevice, MTLStorageMode,
+	MTLBlitCommandEncoder, MTLBlitPassDescriptor, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder,
+	MTLCounterDontSample, MTLCounterErrorValue, MTLCounterSampleBuffer,
+	MTLCounterSampleBufferDescriptor, MTLCounterSet, MTLDevice, MTLResourceOptions, MTLStorageMode,
 };
 use parking_lot::Mutex;
 
@@ -24,6 +27,9 @@ pub struct Stopwatch(Arc<Watch>);
 
 struct Watch {
 	samples: Obj<ProtocolObject<dyn MTLCounterSampleBuffer>>,
+	/// Four bytes the blit pass of a blank pass fills ([`Stamped::blank`]):
+	/// a blit pass with no command samples nothing either.
+	scratch: Obj<ProtocolObject<dyn MTLBuffer>>,
 	laps:    Mutex<Vec<Times>>,
 	/// Nanoseconds per tick.
 	tick_ns: f64,
@@ -116,8 +122,19 @@ impl Stopwatch {
 					detail = error.localizedDescription().to_string()
 				))
 			})?;
+		let scratch = shared
+			.raw
+			.newBufferWithLength_options(4, MTLResourceOptions::StorageModePrivate)
+			.ok_or_else(|| {
+				Error::OutOfMemory(stencil_i18n::tr!(
+					"error.buffer_bytes",
+					detail = "stencil stopwatch scratch",
+					len = 4
+				))
+			})?;
 		Ok(Self(Arc::new(Watch {
 			samples: Obj(samples),
+			scratch: Obj(scratch),
 			laps:    Mutex::new(vec![Times::default(); laps as usize]),
 			tick_ns: shared.tick_ns,
 		})))
@@ -153,6 +170,35 @@ impl Stamped {
 	pub(super) fn submitted(&self) {
 		if let Some(times) = self.watch.0.laps.lock().get_mut(self.lap as usize) {
 			times.pending += 1;
+		}
+	}
+
+	/// Writes the stamps of a render pass that drew nothing, just ended in
+	/// `buffer`: Apple GPUs sample no such pass, so a blit pass filling the
+	/// stopwatch's scratch bytes samples them at its boundaries instead.
+	pub(super) fn blank(&self, buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+		let desc = MTLBlitPassDescriptor::blitPassDescriptor();
+		let index = 2 * self.lap as usize;
+		// SAFETY: attachment 0 exists wherever counters are sampled, and the
+		// indices are inside the stopwatch's buffer (two per lap).
+		unsafe {
+			let samples = desc.sampleBufferAttachments().objectAtIndexedSubscript(0);
+			samples.setSampleBuffer(Some(self.watch.samples()));
+			samples.setStartOfEncoderSampleIndex(if self.begin {
+				index
+			} else {
+				MTLCounterDontSample
+			});
+			samples.setEndOfEncoderSampleIndex(if self.end {
+				index + 1
+			} else {
+				MTLCounterDontSample
+			});
+		}
+		// Without an encoder the samples stay unwritten: the lap is lost.
+		if let Some(blit) = buffer.blitCommandEncoderWithDescriptor(&desc) {
+			blit.fillBuffer_range_value(&self.watch.0.scratch, NSRange::new(0, 4), 0);
+			blit.endEncoding();
 		}
 	}
 

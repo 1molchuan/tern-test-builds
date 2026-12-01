@@ -894,17 +894,23 @@ impl Fragments {
 	/// Between frames, drops the canvases the last window frame did not draw
 	/// beyond the most recently drawn within their [`Retention`] at `now`
 	/// ([`retained`]), their targets handed to the renderer-wide recycler.
-	/// Returns how long until the oldest left outlives the age (`None`:
-	/// none is left).
+	/// The byte budget is at least what the drawn canvases hold
+	/// ([`Retention::budget`]), so the screen switched away from (another
+	/// tab's panes) stays warm for switching back. Returns how long until the
+	/// oldest left outlives the age (`None`: none is left).
 	pub(crate) fn trim(&mut self, sh: &Shared, now: Instant) -> Option<Duration> {
 		let Self { map, views, hidden, retain, scheduling, .. } = self;
 		hidden.clear();
-		hidden.extend(
-			map.iter()
-				.filter(|(_, f)| !f.on_screen)
-				.map(|(&id, f)| Hidden { id, shown: f.shown, bytes: f.canvas.resident_bytes() }),
-		);
-		let keep = retained(now, retain.bytes, retain.age, &mut hidden[..]);
+		let mut shown = 0u64;
+		for (&id, f) in map.iter() {
+			let bytes = f.canvas.resident_bytes();
+			if f.on_screen {
+				shown += bytes;
+			} else {
+				hidden.push(Hidden { id, shown: f.shown, bytes });
+			}
+		}
+		let keep = retained(now, retain.budget(shown), retain.age, &mut hidden[..]);
 		for h in &hidden[keep..] {
 			if let Some(mut f) = map.remove(&h.id) {
 				views.remove(h.id);

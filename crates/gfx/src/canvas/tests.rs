@@ -1141,6 +1141,34 @@ fn hidden_canvases_age_without_frames_and_removed_ones_go_at_once() {
 	assert_eq!(t.canvases, 2, "both draw anew");
 }
 
+/// The canvases of a screen switched away from (another tab's panes) stay
+/// while the screen shown holds as much, however small the fixed budget:
+/// switching back replans nothing and creates no target.
+#[test]
+fn a_screen_switched_away_from_stays_warm_within_a_screenful() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	renderer.set_options(&gpu, &RenderOptions { fragment_retain_bytes: 1, ..Default::default() });
+	let (a, b) = (FragmentId::next(), FragmentId::next());
+	let rect = Rect::new(8.0, 8.0, 40.0, 30.0);
+	let screen = |id| {
+		let mut scene = Scene::new();
+		scene.fragment(rect, &fragment(1, id));
+		scene
+	};
+	assert_eq!(frame(&mut renderer, &gpu, &screen(a)).canvases, 1);
+	assert_eq!(frame(&mut renderer, &gpu, &screen(b)).canvases, 1);
+	assert!(renderer.fragments.get(a).is_some(), "the screen switched away from stays");
+	let t = frame(&mut renderer, &gpu, &screen(a));
+	assert_eq!((t.canvases, t.created), (0, 0), "switched back, it is warm");
+	assert!(renderer.fragments.get(b).is_some());
+	frame(&mut renderer, &gpu, &Scene::new());
+	assert!(
+		renderer.fragments.get(a).is_none() && renderer.fragments.get(b).is_none(),
+		"with nothing shown, the fixed budget holds"
+	);
+}
+
 /// A canvas trimmed while the window graph still schedules it (a host
 /// trims between a frame's draw and its end, when the canvases the
 /// frame made do not count as on screen yet) is planned anew, its
