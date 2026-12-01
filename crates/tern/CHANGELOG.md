@@ -15,62 +15,56 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Agents come to you**: an agent in another tab or session that starts waiting for you comes to the middle of the window to answer there, and goes back once answered; Esc leaves it in the inbox for later, and several stack (Settings › Agents › Notifications › Bring to the middle)
-- Drawing on a pasted image or a canvas block: double-tap or double-click with the pen to type there, drag text, sticky notes, shapes and arrows with any drawing tool to move them (tap text again to edit it), and tap away to finish typing without leaving a dot
+- **Agents come to you**: with Settings › Agents › Notifications › Bring to the middle on, an agent waiting on you in another tab or session comes to the middle of the window to be answered, then goes back; Esc leaves it in the inbox
+- Type and move things on a pasted image or canvas: double-tap or double-click with the pen to write, and drag text, notes, shapes and arrows to move them
+
+#### omp & agent chats
+
+- **Fold work** (Settings › Agents › Chat, or the palette): an agent's tool calls and thoughts group under "Working", then "Worked for 39.6s", one line per step; click a step or the caret to open it
+- **Fold thinking**: a thought reads as a "Thought for 5s" line that opens into its steps
+- Thought lines (Settings › Agents › Chat): how many lines a folded thinking step keeps
 
 ### Changed
 
-- Switching between light and dark appearance is quicker in large windows
-- Notification banners slide off to the right when they time out, like a swiped one, instead of shrinking into the bell
-- Transparent images in the lightbox and file blocks sit on black or white, whichever their content stands out on, instead of a checkerboard that could hide it
-- Mermaid diagrams draw in the interface font and your theme's colors, in rounder boxes with solid lines, dashed only where the diagram asks for it
-- A review's file list marks files reviewed with a check beside each file, green once reviewed, instead of a Mark reviewed button on every row
+- Switching between light and dark is quicker in large windows
+- Notification banners slide off to the right when they time out
+- Transparent images in the lightbox and file blocks sit on black or white instead of a checkerboard
+- Mermaid diagrams use the interface font and your theme's colors
+- Reviewed files in a review get a check beside them instead of a Mark reviewed button
 
 #### omp & agent chats
 
-- **Fold work** (Settings › Agents › Chat, or the palette): an agent's tool calls and thoughts group as they happen under a shimmering "Working", then "Worked for 39.6s": a line per step with its intent, the running step whole with its output or thinking, the pictures it looked at in thumbnails under the head; the last few steps stay as lines once it's done, and the caret beside the head shows them all; click a step to open it; steps open and fold smoothly instead of appearing and vanishing at once
-- **Fold thinking** (Settings › Agents › Chat, or the palette): a thought reads as a "Thought for 5s" line that opens into its steps; off, its steps show in full, among a work run's lines with a brain marking the first
-- Fold work and Fold thinking are off by default, so chats show every call and thought in full; they replace Fold tool calls and Expand thoughts, keeping a choice to fold; Fold thinking into tool calls is gone, so the thinking before a tool call reads as its own step; Chat style, Context line and Keep composer open moved with them to Settings › Agents › Chat
-- **Work Tape**: zoom into the timeline (pinch, scroll or W/S; F fits the step under the cursor, 0 shows it all) and pan it by dragging or with the overview above the lanes; steps are colored by the kind of work (needs the latest omp), and the selected lane's steps and where its time went show below the lanes
-- What you type into omp shows at once, even before its composer appears or while it's busy, and lands in the composer in order: a Return typed during launch sends the text before it once omp is ready
-- An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
-- The `->` or `=>` that queues a draft as a follow-up reads as the queued pill's `↳` once omp recognizes it, instead of the raw two characters
-- In the Reader and Spine styles, diagrams and SVG figures in a reply sit centered at their own size like its pictures; Source, Copy and Open appear in their corner when you point at them
-- Clicking an agent's name in a reply, or its tile in a wait card, opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation; a command's tile in a wait card shows its output in a console under the tiles, live while it runs (needs the latest omp)
-- Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow
-- A thought reads as steps on a line: every step whole while it's being written, so the chat no longer jumps up and down as it streams, then, a moment after it ends, all but the newest fold smoothly to their first line, or more with Settings › Agents › Chat › Thought lines (click one to open it), "Still writing the parser…" shortened to "Writing the parser…", and a line the model repeats in a row shown once with a spinner and how many times it said it
-- Finished background agents and commands read as one quiet work-style line (Show on hover, Re-run visible on failures) and fold into work runs like tool calls (needs the latest omp)
-- In a pane you switched away from, omp's tray folds into dots in the status row along with the composer, and its cards come back when you return
-- In the Console chat style, attachments look as omp draws them in a terminal: a rounded frame in the chip's own color, its number in the top edge and its size or line count in the bottom one; they sit above the context line, which stays on the prompt box, and the faint outline around the composer is gone
-- An answer's usage line and a message's Copy and Rewind buttons appear once the pointer rests on it, so sweeping the pointer across the chat no longer leaves a trail of them
-- Agent-to-agent IRC messages (sent and received) share one unboxed layout with a directional quote bar and fold into a single line a few seconds after arriving
+- **Work Tape**: zoom and pan the timeline (pinch, scroll or W/S; F fits a step, 0 shows it all), with steps colored by the kind of work and the selected lane's breakdown below (needs the latest omp)
+- Fold work and Fold thinking replace Fold tool calls and Expand thoughts and start off, so chats show every call and thought in full; Fold thinking into tool calls is gone
+- Chat style, Context line and Keep composer open moved to Settings › Agents › Chat
+- Thoughts read as steps on a line: the chat no longer jumps while one streams, older steps fold smoothly once it ends, and a line the model repeats shows once with a count
+- What you type into omp shows at once, even before its composer appears or while it's busy
+- Attachments show their chip at once, with a progress bar while they load
+- Clicking an agent's name in a reply, or its tile in a wait card, opens its chat; a command's tile shows its live output (needs the latest omp)
+- Images an agent reads gather into a row of cards: rest on one to preview it, click to open it (needs the latest omp)
+- Diagrams, SVG figures and pictures in replies sit centered at their own size
+- Finished background agents and commands read as one quiet line and fold into work runs (needs the latest omp)
+- Agent-to-agent IRC messages read as one compact quote that folds to a single line after a few seconds
+- Usage and the Copy and Rewind buttons appear when the pointer rests on a message, not as it sweeps past
+- In the Console style, attachments look as omp draws them in a terminal
 
 #### Carly
 
-- Carly's steps read like an agent's grouped work: her last few while she works under "Working", folded under "Worked for 31.0s" once she is done; click to see them all
+- Carly's steps group like an agent's work: her last few under "Working", folded under "Worked for 31.0s" when she's done
 
 ### Fixed
 
-- The graph's Find commits button shows its label instead of an internal name; searching Settings for "auto update" now finds Update automatically
-- Keys you type while a large image pastes into a program (such as omp) reach it at once instead of after the whole image
-- Pasting a screenshot into a terminal no longer stalls the window while Tern reads the picture
-- Tabs slide into place when you open or close one in a tab bar too full to show them all, instead of jumping; closing the last tab no longer slides the others under the bar's left edge
+- Pasting a large image or screenshot no longer stalls the window or holds back the keys you type meanwhile
+- Tabs slide into place instead of jumping when you open or close one in a full tab bar
 
 #### omp & agent chats
 
-- The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing
-- In omp's questions, the highlight over an answered or waiting question spans the whole row instead of stopping at its text
+- The Work Tape stays smooth while a large fleet of agents works
+- Tables in replies fit the reply instead of scrolling sideways when a cell holds a long name
 - Nerd Font icons in SVG figures and Mermaid diagrams draw as icons instead of boxes
-- The draft editor's expand button sits at the composer's top right, beside the attachments (in Console, inside the prompt box), instead of halfway down next to the text
-- A pasted text's attachment previews its first lines instead of the start of the first one
-- omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
-- Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
-- A table in an agent's reply fits the reply instead of scrolling sideways with every column squeezed narrow when one cell holds a very long name: the name breaks across lines, columns with more text get more room, and inline code wraps with the text around it
-- Thinking step dots stay aligned with tool icons whether thoughts are folded, open or inline, and vertical spacing stays even after replies, thoughts and work runs
-- A turn's time and cost, shown when you point at a reply, no longer cover the work right under it, such as after a request omp retried
-- A click anywhere on a "Worked for …" row opens it, and dragging across it no longer selects its text
-- A status notice from omp, such as a service tier change, no longer splits the work into two "Worked for …" rows
-- A "Worked for …" row that ends without an answer (cut by an interrupt or a status notice) reads the time the work took instead of a much shorter one
+- Esc Esc opens the rewind page at once instead of flashing blank
+- omp no longer shows a toast on top of a banner saying the same
+- "Worked for …" rows open on a click anywhere, no longer split in two at a status notice, and show the right time when the work ends without an answer
 
 ## 0.9.40
 
