@@ -463,9 +463,7 @@ pub fn diagram_raster(
 	let diagram = diagram(source, &theme)?;
 	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();
 	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
-	parsed
-		.rasterize_on(scale.min(cap), diagram_theme(theme).background())
-		.ok()
+	parsed.rasterize_on(scale.min(cap), theme.paper.into()).ok()
 }
 
 /// Mermaid `source` drawn in the kit's colors for `appearance` as a

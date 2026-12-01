@@ -24,14 +24,14 @@ const LABEL_LINE_HEIGHT: f64 = 1.5;
 ///   merman truncates fractional sizes (`12px`), which would shrink every node
 ///   label and change where wrapped labels break.
 /// - Edge and cluster labels: mermaid sizes their `foreignObject` from text
-///   measured at the diagram font size in a scratch node outside `.mmd`, but on
-///   the page L559/L562 shrink the text to `11px`. The label `div`
-///   (`display:table-cell`) then shrink-wraps the smaller text at the
-///   `foreignObject`'s top-left corner, so the visible text (and the edge
-///   label's `labelBkg` box) is the `11px` line (`11 × 1.5` tall), not the
-///   measured box. The `foreignObject` is resized to that line so merman's
-///   fallback centers the text and sizes the background on it (and clips it
-///   there, as the `foreignObject` viewport does).
+///   measured at the diagram font size, but the theme CSS shrinks the text to
+///   [`config::SMALL_LABEL_PX`]. The label `div` (`display:table-cell`) then
+///   shrink-wraps the smaller text at the `foreignObject`'s top-left corner, so
+///   the visible text (and the edge label's `labelBkg` box) is the small line
+///   (`1.5` times its size tall), not the measured box. The `foreignObject` is
+///   resized to that line so merman's fallback centers the text and sizes the
+///   background on it (and clips it there, as the `foreignObject` viewport
+///   does).
 pub struct PageLabels {
 	/// Advances of the source's characters, as layout measures them
 	/// ([`crate::measure::policy`]).
@@ -151,8 +151,13 @@ fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut 
 		.and_then(|div| div.attribute("style"))
 		.and_then(|style| css_px(style, "width"));
 	let (width, lines) = if let Some(width) = fixed_width {
-		let per_line = (width / advance).floor().max(1.0);
-		(width, rows.iter().map(|row| wrapped_lines(row, per_line)).sum())
+		(
+			width,
+			rows
+				.iter()
+				.map(|row| wrapped_lines(row, width, advances))
+				.sum(),
+		)
 	} else {
 		let width = rows
 			.iter()

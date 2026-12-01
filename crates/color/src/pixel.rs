@@ -103,6 +103,34 @@ impl Rgb8 {
 		(a.max(b) + 0.05) / (a.min(b) + 0.05)
 	}
 
+	/// The color relit to read on `bg` with at least `min` WCAG contrast.
+	///
+	/// Unchanged when it already does; otherwise lighter on a dark background
+	/// (darker on a light one) at its own hue and chroma, in the fewest of 24
+	/// lightness steps that pass; white (black) when none does.
+	pub fn with_contrast(self, bg: Self, min: f64) -> Self {
+		const STEPS: u32 = 24;
+		if self.contrast(bg) >= min {
+			return self;
+		}
+		// Where the contrast to black equals the contrast to white.
+		let dark = bg.relative_luminance() < 0.179;
+		let crate::Oklch([l, c, h]) = self.to_oklch();
+		for step in 1..=STEPS {
+			let t = f64::from(step) / f64::from(STEPS);
+			let lightness = if dark {
+				(1.0 - l).mul_add(t, l)
+			} else {
+				l * (1.0 - t)
+			};
+			let candidate = Self::from_oklch(crate::Oklch([lightness, c, h]));
+			if candidate.contrast(bg) >= min {
+				return candidate;
+			}
+		}
+		if dark { Self::WHITE } else { Self::BLACK }
+	}
+
 	/// The sRGB byte color of an Oklch color, its chroma reduced until it
 	/// fits the sRGB gamut (CSS Color 4 gamut mapping).
 	pub fn from_oklch(color: crate::Oklch) -> Self {

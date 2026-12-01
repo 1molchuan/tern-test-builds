@@ -177,10 +177,10 @@ fn theme_css(inks: &Inks) -> String {
 	format!(
 		"text,.nodeLabel,.edgeLabel,.label,span,p{{font-family:{FONT}!important}}.node rect,.node \
 		 polygon,.node path,.node \
-		 circle{{stroke-width:1px!important}}.edgeLabel{{color:{t3}!important}}.edgeLabel \
-		 p,.edgeLabel \
-		 span{{font-size:{small}px!important;background:{card}!important;color:{t3}!important}}.\
-		 edgeLabel rect,.labelBkg{{fill:{card}!important;background:{card}!important;opacity:1!\
+		 circle{{stroke-width:1px!important}}.edge-thickness-normal{{stroke-width:{LINE_WIDTH}!\
+		 important}}.edgeLabel{{color:{muted}!important}}.edgeLabel p,.edgeLabel \
+		 span{{font-size:{small}px!important;background:{paper}!important;color:{muted}!important}}.\
+		 edgeLabel rect,.labelBkg{{fill:{paper}!important;background:{paper}!important;opacity:1!\
 		 important}}.cluster rect{{stroke-width:1px!important}}.cluster-label \
 		 .nodeLabel,.cluster-label \
 		 span{{color:{muted}!important;font-size:{small}px!important}}.messageLine0,.\

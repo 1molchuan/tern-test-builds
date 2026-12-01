@@ -84,6 +84,15 @@ pub struct Theme {
 }
 
 impl Theme {
+	/// The kit's dark theme.
+	pub const DARK: Self = Self {
+		paper:   Rgb8([0x16, 0x16, 0x19]),
+		fg:      Rgba8([0xed, 0xed, 0xed, 0xff]),
+		muted:   Rgba8([0x8a, 0x8a, 0x92, 0xff]),
+		surface: Rgba8([0x1d, 0x1d, 0x21, 0xff]),
+		border:  Rgba8([255, 255, 255, 38]),
+		accent:  Rgba8([0x5a, 0x8c, 0xff, 0xff]),
+	};
 	/// The kit's light theme (`--card`, `--t1`, `--t3`, `--raise`, `--l3`,
 	/// `--accent`).
 	pub const LIGHT: Self = Self {
@@ -94,7 +103,6 @@ impl Theme {
 		border:  Rgba8([24, 26, 44, 36]),
 		accent:  Rgba8([0x3d, 0x6f, 0xff, 0xff]),
 	};
-
 
 	/// Whether the paper is dark (mermaid's `darkMode`, which turns the
 	/// colors it derives).
@@ -610,20 +618,16 @@ struct Edit {
 /// Applies the overrides usvg cannot evaluate from CSS and sizes the root to
 /// its viewBox.
 ///
-/// - The non-important page rules ([`config::page_css`]) go in unscoped, so
-///   every `#id`-scoped mermaid rule outranks them as in the browser.
-/// - `.mmd svg .node rect{rx:3px;ry:3px}` (L552) and `.cluster
-///   rect{rx:8px;ry:8px}` (L561): CSS geometry properties, written as `rx`/`ry`
-///   attributes (cluster wins, as it comes later; mermaid's own
-///   `.statediagram-state rect.basic{rx:5px}` outranks both).
-/// - `.flowchart-link{stroke-dasharray:2 3!important}` (L554),
-///   `[style*="3b6cff"]` → solid (L555), `[style*="3 3"]` → `3 3` (L556), dark
-///   `[style*="3b6cff"]` → `#4f9bff` (L557): resolved per link and appended to
-///   its inline style.
-/// - State end markers take the page mermaid's `stateEnd` colors (ring
-///   `lineColor` on `mainBkg`, dot `stateBorder`); merman draws an older
-///   `specialStateColor` design.
-/// - Fallback label lines move onto Chrome's HTML baseline
+/// - The unscoped rules ([`config::page_css`]) go in first, so every
+///   `#id`-scoped mermaid rule outranks them as in the browser.
+/// - Corner radii, CSS geometry properties usvg ignores in stylesheets, are
+///   written as `rx`/`ry` attributes: [`config::NODE_RADIUS`] on node boxes,
+///   [`config::CLUSTER_RADIUS`] on clusters (mermaid's own `.statediagram-state
+///   rect.basic{rx:5px}` outranks both).
+/// - State end markers take mermaid's `stateEnd` colors (ring `lineColor` on
+///   `mainBkg`, dot `stateBorder`); merman draws an older `specialStateColor`
+///   design.
+/// - Fallback label lines move onto the HTML baseline
 ///   ([`labels::snap_fallback_baseline`]).
 fn restyle(mut svg: String, inks: &colors::Inks) -> Result<Diagram, Error> {
 	let mut edits = Vec::new();

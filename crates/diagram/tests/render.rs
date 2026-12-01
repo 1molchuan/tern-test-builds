@@ -152,20 +152,43 @@ fn theme_directives_do_not_recolor() {
 #[test]
 fn links_keep_the_pattern_their_source_gives_them() {
 	let fonts = Fonts::load(fonts_dir());
-	let mut mismatches = Vec::new();
-	for &(name, width, height) in CHROME_VIEW_BOXES {
-		let source = sources
-			.get(name)
-			.unwrap_or_else(|| panic!("fixture {name} exists"));
-		let diagram = render(source, Theme::Light, &fonts).expect("fixture renders");
-		if (diagram.width - width).abs() > 0.1 || (diagram.height - height).abs() > 0.1 {
-			mismatches.push(format!(
-				"{name}: {}x{} (Chrome {width}x{height})",
-				diagram.width, diagram.height
-			));
-		}
+	let diagram = render("flowchart LR\n  A --> B\n  B -.-> C\n  C --> D", &Theme::LIGHT, &fonts)
+		.expect("renders");
+	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
+	fn dashed(group: &usvg::Group) -> usize {
+		group
+			.children()
+			.iter()
+			.map(|node| match node {
+				usvg::Node::Group(group) => dashed(group),
+				usvg::Node::Path(path) => usize::from(
+					path
+						.stroke()
+						.is_some_and(|stroke| stroke.dasharray().is_some()),
+				),
+				_ => 0,
+			})
+			.sum()
 	}
 	assert_eq!(dashed(parsed.tree().root()), 1, "only the dotted link is dashed");
+}
+
+/// A node's box fits its label in its own advances: eight wide letters make a
+/// wider box than eight narrow ones.
+#[test]
+fn node_boxes_fit_proportional_labels() {
+	let fonts = Fonts::load(fonts_dir());
+	let width = |label: &str| {
+		render(&format!("flowchart LR\n  A[{label}]"), &Theme::LIGHT, &fonts)
+			.expect("renders")
+			.node_box(|id| id.contains("-A-"))
+			.expect("node A")
+			.w
+	};
+	let (wide, narrow) = (width("WWWWWWWW"), width("iiiiiiii"));
+	// Geist's W is 0.945em and its i 0.244em: 5.6em apart at the 13px label
+	// size.
+	assert!((60.0..85.0).contains(&(wide - narrow)), "{wide} vs {narrow}");
 }
 
 /// Chinese labels draw in the face the text stack falls back to for them (a
