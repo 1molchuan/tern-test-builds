@@ -11855,6 +11855,10 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 	}
 }
 
+/// Longer than the work fold's motion (`fold::MOTION_MS`): what closes has
+/// folded or gone.
+const FOLDED_MS: f64 = 300.0;
+
 /// The texts of the work fold's lines shown in `main`, in order.
 fn work_lines(pane: &Pane) -> Vec<String> {
 	let ui = &pane.app.ui;
@@ -12052,6 +12056,7 @@ fn the_thoughts_before_a_call_join_its_step_and_open_with_it() {
 	}
 	pane.click(line);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	let ui = &pane.app.ui;
 	assert!(ui.has_class(pane.el("r").expect("drawn"), "sf-folded"));
 	assert!(ui.has_class(pane.el("r.k0").expect("drawn"), "collapsed"), "and closes it");
@@ -12163,6 +12168,7 @@ fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
 	assert_eq!(work_lines(&pane), ["Build it"], "the interrupted reply folds nothing");
 	pane.frame(json!([["add", "t2", "main", null, bash("t2", "Retry it", "running")]]));
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the agent going on folds it");
 	assert!(
 		pane
@@ -12187,6 +12193,7 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 	assert_eq!(work_lines(&pane), ["Build it"], "an answer still streaming folds nothing");
 	pane.frame(json!([["set", "x.md", {"text": "It builds.", "stream": null}]]));
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the finished answer folds it");
 	assert!(
 		pane
@@ -12221,6 +12228,7 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 	assert_eq!(work_lines(&pane), ["Tag it"], "nor the prompt alone");
 	pane.frame(json!([["add", "t5", "main", null, bash("t5", "Push again", "running")]]));
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the call after the prompt folds it");
 }
 
@@ -12270,15 +12278,25 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	assert!(pane.app.ui.has_class(tool, "sf-work-open"));
 	pane.click(work_line(&pane, "Step 1"));
 	pane.sync();
+	assert!(!pane.app.ui.has_class(tool, "sf-folded"), "it closes before it folds");
+	pane.pass(FOLDED_MS);
 	assert!(pane.app.ui.has_class(tool, "sf-folded"), "the line folds it back");
-	// The next step arriving makes the one before it a line.
+	// The next step arriving makes the one before it a line: shown whole, it
+	// squishes into it before it folds.
 	pane.frame(json!([["add", "t7", "main", null, bash("t7", "Step 7", "running")]]));
 	pane.sync();
 	assert!(work_lines(&pane).ends_with(&["Step 6".to_owned()]), "{:?}", work_lines(&pane));
+	let squished = pane.el("t6").expect("drawn");
+	assert!(!pane.app.ui.has_class(squished, "sf-folded"), "it does not just disappear");
+	assert!(pane.app.ui.attr(squished, "inert").is_some(), "closing, it takes no input");
+	pane.pass(FOLDED_MS);
+	assert!(pane.app.ui.has_class(squished, "sf-folded"));
+	assert!(pane.app.ui.attr(squished, "inert").is_none());
 	// The head folds every step back to the last four.
 	let head = with_class(&pane, "sf-work-head")[0];
 	pane.click(head);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Step 3", "Step 4", "Step 5", "Step 6"]);
 	assert!(
 		pane
@@ -12429,6 +12447,11 @@ fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 	assert!(!ui.has_class(section, "collapsed"), "opening the step opens the thought");
 	pane.click(line);
 	pane.sync();
+	assert!(
+		!pane.app.ui.has_class(section, "collapsed"),
+		"the thought stays open while its step closes"
+	);
+	pane.pass(FOLDED_MS);
 	let ui = &pane.app.ui;
 	assert!(ui.has_class(reply, "sf-folded"), "the line folds it back");
 	assert!(ui.has_class(section, "collapsed"), "and closes the thought it opened");
@@ -12477,6 +12500,8 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	assert_eq!(access(&pane, "Build it"), None);
 	pane.click(head);
 	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "Bash"], "the lines close where they stand");
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "a second click folds them back");
 }
 
