@@ -16,7 +16,8 @@
 //!   rasterized once each and replayed every loop, also while it moves. It
 //!   repaints at 30 Hz on a grid every spinner shares, so it paints into a
 //!   fragment of its own (`Document::set_retention`, its ink within its box): a
-//!   frame records it alone, not the pane around it.
+//!   frame records it alone, not the pane around it. A thought's starburst
+//!   under *Fold tool calls* is `span.sf-brain > svg`, a breathing brain.
 //! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
 //!   token-styled spans inside one sweep ([`text::effect`]), so a single band
 //!   crosses the whole label whatever its length. Where its CSS sets
@@ -42,12 +43,14 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui, color::Rgba, css::Property, gfx,
 };
 
 use crate::{
 	clock::{self, Format, Rate, Timer},
+	kinds::chips,
 	props::Props,
 	text::{self, Span},
 	tokens,
@@ -211,7 +214,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Draws a spinner (see the module docs).
 fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
-	let style = indicator_style(cx.doc(), node, p);
+	let style = indicator_style(cx.doc(), node, p, cx.env.fold_work);
 	let spans = p.text("label");
 	let ui = &mut *cx.ui;
 	let el = m.el;
@@ -251,11 +254,15 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 }
 
 /// The indicator `node` draws: its `style` (`braille` by default), except
-/// that the starburst of a chat's working row is the Spindle `mark`.
-fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>) -> &'a str {
+/// that the starburst of a chat's working row is the Spindle `mark`, and a
+/// thought's (role `omp.thinking.spin`) a breathing `brain` under *Fold tool
+/// calls* (`fold`), as the fold's thought lines read.
+fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>, fold: bool) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
 	if style == "starburst" && in_working_row(doc, node) {
 		"mark"
+	} else if fold && p.str("role") == Some("omp.thinking.spin") {
+		"brain"
 	} else {
 		style
 	}
@@ -294,6 +301,14 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 		},
 		"mark" => {
 			mark(ui, el);
+			return;
+		},
+		"brain" => {
+			let brain = ui.create(Tag::Span);
+			ui.add_class(brain, "sf-brain");
+			ui.set_attr(brain, "aria-hidden", "true");
+			chips::append_icon(ui, brain, Icon::Brain);
+			ui.append(el, brain);
 			return;
 		},
 		"starburst" => STARBURST,

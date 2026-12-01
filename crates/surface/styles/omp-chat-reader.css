@@ -2774,7 +2774,7 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 }
-/* its lines and "+N earlier steps" in the head's face, a shade quieter */
+/* its lines in the head's face, a shade quieter */
 .sf-chat-reader.sf-main {
 	--sf-work-gap: var(--rd-gap);
 }
@@ -2783,13 +2783,15 @@
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-reader.sf-main > .sf-work-line:hover,
-.sf-chat-reader.sf-main > .sf-work-line.open {
+.sf-chat-reader.sf-main > .sf-work-line:hover {
 	color: var(--t1);
 }
 .sf-chat-reader.sf-main > .sf-work {
-	margin-top: -8px;
 	animation: sf-work-arrive 0.22s var(--out) backwards;
+}
+/* a step's Spotlight note ends at the measure's right edge, as the lines' figures do */
+.sf-chat-reader.sf-main > .sf-work[data-role='omp.tool.spotlight'] {
+	align-self: center;
 }
 /* a run's blocks, unfolding or arriving while the agent works, resolve where they stand */
 @keyframes sf-work-arrive {

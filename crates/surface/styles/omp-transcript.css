@@ -49,10 +49,11 @@
 /* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for 12.3s ›" heads a
    run of tool calls and thoughts read one line per step (icon · intent, the command and time on
    hover). A run still growing shows its last step whole (.sf-work-now) under the lines of the
-   four before it, a finished one the line of its last step with its command's last output line;
-   "+N earlier steps" holds the rest. The head, that line and the lines stack flush: they take
-   back main's gap (--sf-work-gap, which each chat sheet sets to its own); a step shown whole
-   keeps it. Chat sheets restyle all of it. */
+   four before it; a finished one folds to its head, which lines up every step. The head, the
+   lines and a step shown whole stack flush: they take back main's gap (--sf-work-gap, which
+   each chat sheet sets to its own). A line's icon sits where a tool head's does and its text
+   where a thought's does, so a step shown whole lines up with the lines. Chat sheets restyle
+   all of it. */
 .sf-main {
 	--sf-work-gap: var(--sf-block-gap);
 }
@@ -70,7 +71,6 @@
 	transition-duration: 0s;
 }
 .sf-main > .sf-work-head:focus-visible,
-.sf-main > .sf-work-more:focus-visible,
 .sf-main > .sf-work-line:focus-visible {
 	box-shadow:
 		0 0 0 1px var(--accent),
@@ -99,34 +99,19 @@
 .sf-main > .sf-work-head.open .sf-chev {
 	transform: none;
 }
-.sf-main > .sf-work-more,
 .sf-main > .sf-work-line {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
 	margin-top: calc(0px - var(--sf-work-gap));
 	border-radius: 7px;
+	color: var(--t2);
 	cursor: pointer;
 	user-select: none;
 	-webkit-user-select: none;
 	transition: color 0.15s var(--ease);
 }
-.sf-main > .sf-work-more {
-	display: flex;
-	align-items: center;
-	min-height: 22px;
-	font-size: 12px;
-	color: var(--t4);
-}
-.sf-main > .sf-work-more:hover {
-	color: var(--t2);
-	transition-duration: 0s;
-}
-.sf-main > .sf-work-line {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-	color: var(--t2);
-}
-.sf-main > .sf-work-line:hover,
-.sf-main > .sf-work-line.open {
+.sf-main > .sf-work-line:hover {
 	color: var(--t1);
 	transition-duration: 0s;
 }
@@ -141,8 +126,8 @@
 	display: grid;
 	place-items: center;
 	flex: none;
-	width: 16px;
-	height: 16px;
+	width: 14px;
+	height: 14px;
 	color: var(--t3);
 }
 .sf-work-row > .sf-work-ic .ico {
@@ -160,13 +145,11 @@
 	white-space: nowrap;
 }
 .sf-work-row > .sf-work-cmd,
-.sf-work-row > .sf-work-time,
-.sf-work-line > .sf-work-out {
+.sf-work-row > .sf-work-time {
 	font: 11.5px/17px var(--tv-font, var(--mono));
 	white-space: nowrap;
 }
-/* the command and the time wait for the pointer; a line without an intent shows its command,
-   the finished run's last line its time */
+/* the command and the time wait for the pointer; a line without an intent shows its command */
 .sf-work-row > .sf-work-cmd,
 .sf-work-row > .sf-work-time,
 .sf-work-row > .sf-chev {
@@ -186,8 +169,10 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
+/* only an open line (a thought shown under it) has a chevron: it says the line folds it back.
+   Without one the Spotlight figure ends the row. */
 .sf-work-row > .sf-chev {
-	display: grid;
+	display: none;
 	place-items: center;
 	flex: none;
 	width: 14px;
@@ -204,25 +189,65 @@
 }
 .sf-work-line:hover > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
 .sf-work-line:focus-visible > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
-.sf-work-line.open > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
-.sf-work-line.bare > .sf-work-row > .sf-work-cmd,
-.sf-work-line.out > .sf-work-row > .sf-work-time {
+.sf-work-line.open > .sf-work-row > .sf-chev,
+.sf-work-line.bare > .sf-work-row > .sf-work-cmd {
 	opacity: 1;
 	transition-duration: 0s;
 }
+/* the Spotlight figure of the step ("★ 1.2k"), always shown at the line's end; a pill on hover
+   when a click opens the comparison */
+.sf-work-row > .sf-work-spot {
+	display: flex;
+	align-items: center;
+	flex: none;
+	padding: 0 6px;
+	border-radius: 5px;
+	font: 12px/18px var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t4);
+	transition: background-color 0.15s var(--ease);
+}
+.sf-work-row > .sf-work-spot[data-tone='accent'] {
+	font-weight: 500;
+	color: var(--sf-c-accent);
+}
+.sf-work-row > .sf-work-spot:hover {
+	background: rgb(from var(--t3) r g b/12%);
+	transition-duration: 0s;
+}
+.sf-work-row > .sf-work-spot[data-tone='accent']:hover {
+	background: rgb(from var(--sf-c-accent) r g b/12%);
+}
+.sf-main > .sf-work:not(.sf-folded) {
+	margin-top: calc(0px - var(--sf-work-gap));
+}
 .sf-work-line.open > .sf-work-row > .sf-chev {
+	display: grid;
 	transform: none;
 }
-/* the last line of the finished run's last command, under its line */
-.sf-work-line > .sf-work-out {
-	display: none;
-	padding: 0 0 4px 24px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	color: var(--t3);
+/* a thought shown whole reads on the lines' text column, no guide; streaming, its brain sits on
+   their icon column and its words on their text column. Opened from its line, the line is its
+   head. */
+.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+	margin-left: 0;
+	padding-left: 22px;
+	box-shadow: none;
 }
-.sf-work-line.out > .sf-work-out {
-	display: block;
+.sf-main > .sf-work .sf-section[data-role='omp.thinking.live'] > .sf-section-head .sf-head > .sf-row {
+	gap: 8px;
+}
+.sf-main > .sf-work-open .sf-section[data-role^='omp.thinking'] > .sf-section-head {
+	display: none;
+}
+/* a step shown whole keeps its Spotlight note ("★ 1.2k") at the right end of the column, under
+   its card; it spans the column, so no pill on hover */
+.sf-main > .sf-work[data-role='omp.tool.spotlight'] {
+	align-self: stretch;
+	text-align: right;
+}
+.sf-main > .sf-work[data-role='omp.tool.spotlight'].sf-act:hover,
+.sf-main > .sf-work[data-role='omp.tool.spotlight'].sf-act:active {
+	background: none;
 }
 .sf-main > .sf-folded {
 	display: none;
@@ -470,6 +495,30 @@
 /* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role='omp.thinking.spin'] {
 	color: var(--omp-thinkingMedium, var(--accent));
+}
+/* under Fold tool calls the starburst is a brain (kinds/motion.rs), the size of a step line's
+   icon, breathing while the thought streams */
+.sf-brain {
+	display: grid;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+	animation: sf-brain 1.8s var(--ease) infinite;
+}
+.sf-brain .ico {
+	width: 14px;
+	height: 14px;
+}
+@keyframes sf-brain {
+	0%,
+	100% {
+		opacity: 1;
+		transform: none;
+	}
+	50% {
+		opacity: 0.5;
+		transform: scale(0.88);
+	}
 }
 .sf-section[data-role='omp.thinking.live'] > .sf-section-head :is(.sf-elapsed, .sf-rate) {
 	font-variant-numeric: tabular-nums;

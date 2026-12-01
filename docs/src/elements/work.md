@@ -188,14 +188,15 @@ See [Chat capabilities](../protocol/documents.md#chat-capabilities).
 
 Each step reads as one `div.sf-work-line`: the tool's icon and `intent` (else its
 `title`, with the `command` or `target` beside it), the command and the time on
-hover; a thought step reads "Thought for 3s". A run still growing at the end of
-`main` shows its last step whole (`.sf-work-now`) under the lines of the four
-before it. A run that another block follows shows the line of its last step, with
-the last line of that tool's `ansi` output (`.sf-work-out`). The steps neither
-shows sit under a `div.sf-work-more` reading "+N earlier steps"; a click on it or
-on the head lines up every step. A click on a line shows that step's nodes under
-it. The blocks of a run get `.sf-work`, the ones not shown `.sf-folded`. Nested
-tools never fold.
+hover; a thought step reads "Thought for 3s" by a brain. A Spotlight note on a
+step (role `omp.tool.spotlight`) reads as its star and figure ("★ 1.2k") at the
+line's right end. A run still growing at the end of `main` shows its last step
+whole (`.sf-work-now`) under the lines of the four before it; a run that another
+block follows folds to its head, and a click on the head lines up every step. A
+click on a line opens its step (`.sf-work-open`): a tool shows whole in the
+line's place, and a click on its head folds it back; a thought reads under its
+line, which folds it back. The blocks of a run get `.sf-work`, the ones not shown
+`.sf-folded`. Nested tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:
 `{ id, label, keys? }`, where `keys` is a list of key names drawn as keycaps inside

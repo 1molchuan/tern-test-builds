@@ -19,7 +19,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Fold tool calls** shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, and the last step's result once the answer arrives
+- **Fold tool calls** shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line once the answer arrives; click a step to open it
 
 ### Fixed
 
