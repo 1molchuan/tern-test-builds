@@ -947,14 +947,28 @@ impl PaintState {
 	/// build drops its renderer canvases.
 	pub(crate) fn forget(&mut self, node: NodeId) {
 		self.promotion.forget(node);
-		self.lists.get_mut().remove(&node);
-		let fragment = self.fragments.get_mut().remove(&node).map(|state| state.id);
-		let parked = self.parked.remove(&node).map(|(id, _)| id);
+		let lists = self.lists.get_mut();
+		if !lists.is_empty() {
+			lists.remove(&node);
+		}
+		let fragments = self.fragments.get_mut();
+		let fragment = (!fragments.is_empty())
+			.then(|| fragments.remove(&node).map(|state| state.id))
+			.flatten();
+		let parked = (!self.parked.is_empty())
+			.then(|| self.parked.remove(&node).map(|(id, _)| id))
+			.flatten();
 		self.removed_fragments.extend(fragment.or(parked));
 		self.caches.retained.forget(node);
-		self.caches.texts.remove(&node);
-		self.caches.svg_paths.remove(&node);
-		self.caches.raster.remove(&node);
+		if !self.caches.texts.is_empty() {
+			self.caches.texts.remove(&node);
+		}
+		if !self.caches.svg_paths.is_empty() {
+			self.caches.svg_paths.remove(&node);
+		}
+		if !self.caches.raster.is_empty() {
+			self.caches.raster.remove(&node);
+		}
 		let memos = self.font_memos.get_mut();
 		if !memos.is_empty() {
 			memos.remove(&node);

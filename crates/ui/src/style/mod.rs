@@ -1601,7 +1601,9 @@ pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
 	if !styles.hidden_roots.is_empty() {
 		drop_root(styles, node);
 	}
-	styles.viewport_readers.remove(&node);
+	if !styles.viewport_readers.is_empty() {
+		styles.viewport_readers.remove(&node);
+	}
 }
 
 /// Files `node` under [`Styles::viewport_readers`] when one of its styles
@@ -1803,21 +1805,14 @@ pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 /// pass, or on the reveal of a hidden boundary on the way, as any dirty
 /// path).
 pub(crate) fn retime_below(doc: &mut Document, node: NodeId) {
-	let mut stack = doc.nodes[node].children.clone();
-	let mut marked = false;
-	while let Some(id) = stack.pop() {
+	let targets = anim::css_animated_under(&doc.nodes, &doc.anim, node);
+	if targets.is_empty() {
+		return;
+	}
+	for id in targets {
 		let n = &mut doc.nodes[id];
-		// The rule it stands for matches elements, not pseudo-elements.
-		if n.pseudo.is_some() || n.is_text() {
-			continue;
-		}
-		stack.extend_from_slice(&n.children);
-		if !anim::has_css_animations(&n.anim) {
-			continue;
-		}
 		n.style.cache.retime = true;
 		n.dirty.insert(Dirty::ANIMATED);
-		marked = true;
 		let mut child = id;
 		let mut at = n.parent;
 		while let Some(p) = at {
@@ -1830,9 +1825,6 @@ pub(crate) fn retime_below(doc: &mut Document, node: NodeId) {
 			child = p;
 			at = n.parent;
 		}
-	}
-	if !marked {
-		return;
 	}
 	let mut at = Some(node);
 	while let Some(id) = at {

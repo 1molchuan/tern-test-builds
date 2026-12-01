@@ -70,6 +70,7 @@ mod waapi;
 
 use std::{rc::Rc, time::Duration};
 
+use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::DVec2;
 
@@ -1079,7 +1080,9 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 		state.sources.remove(&node);
 	}
 	state.value_slots.forget(node);
-	state.below_hidden.remove(&node);
+	if !state.below_hidden.is_empty() {
+		state.below_hidden.remove(&node);
+	}
 	if !state.delays.is_empty() {
 		state.delays.remove(&node);
 	}
@@ -1242,6 +1245,37 @@ pub(crate) fn has_css_animations(anim: &NodeAnim) -> bool {
 		.effects
 		.iter()
 		.any(|e| matches!(e.kind, Kind::Css { .. }))
+}
+
+/// Strict descendants of `ancestor` that are elements with attached CSS
+/// animations, scanned through the sparse [`AnimState::effect_nodes`] index
+/// rather than walking every clean descendant of `ancestor`.
+pub(crate) fn css_animated_under(
+	nodes: &Nodes,
+	state: &AnimState,
+	ancestor: NodeId,
+) -> SmallVec<[NodeId; 8]> {
+	let mut out = SmallVec::new();
+	if state.effect_nodes.is_empty() {
+		return out;
+	}
+	for &id in &state.effect_nodes {
+		let Some(n) = nodes.get(id) else {
+			continue;
+		};
+		if n.pseudo.is_some() || n.is_text() || !has_css_animations(&n.anim) {
+			continue;
+		}
+		let mut at = n.parent;
+		while let Some(p) = at {
+			if p == ancestor {
+				out.push(id);
+				break;
+			}
+			at = nodes.get(p).and_then(|parent| parent.parent);
+		}
+	}
+	out
 }
 
 /// Whether element `node`, moved with its base style unchanged, renders

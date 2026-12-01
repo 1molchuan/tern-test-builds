@@ -425,7 +425,7 @@ impl A11yState {
 	/// Records `node`'s subscriptions; returns whether they changed.
 	pub(crate) fn set_listeners(&mut self, node: NodeId, kinds: Listeners) -> bool {
 		if kinds == Listeners::default() {
-			self.listeners.remove(&node).is_some()
+			!self.listeners.is_empty() && self.listeners.remove(&node).is_some()
 		} else {
 			self.listeners.insert(node, kinds) != Some(kinds)
 		}

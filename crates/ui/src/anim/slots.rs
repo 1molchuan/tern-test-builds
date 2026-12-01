@@ -154,7 +154,9 @@ impl ValueSlots {
 
 	/// Takes `node`'s slot away; the renderer forgets it at the next push.
 	pub(crate) fn release(&mut self, node: NodeId) {
-		if let Some(slot) = self.slots.remove(&node) {
+		if !self.slots.is_empty()
+			&& let Some(slot) = self.slots.remove(&node)
+		{
 			self.released.push(slot.id);
 		}
 	}

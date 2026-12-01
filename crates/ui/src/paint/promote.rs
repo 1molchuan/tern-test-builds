@@ -203,10 +203,18 @@ impl Promotion {
 
 	/// Drops a removed node.
 	pub(super) fn forget(&mut self, node: NodeId) {
-		self.promoted.remove(&node);
-		self.refused.remove(&node);
-		self.loads.remove(&node);
-		self.timed.remove(&node);
+		if !self.promoted.is_empty() {
+			self.promoted.remove(&node);
+		}
+		if !self.refused.is_empty() {
+			self.refused.remove(&node);
+		}
+		if !self.loads.is_empty() {
+			self.loads.remove(&node);
+		}
+		if !self.timed.is_empty() {
+			self.timed.remove(&node);
+		}
 	}
 
 	/// A style or tree change can affect eligibility, even off the target.

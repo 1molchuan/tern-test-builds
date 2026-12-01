@@ -1319,7 +1319,7 @@ impl Document {
 	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
 	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
-		self.free(id, None);
+		self.free(id, None, |_, _| {});
 	}
 
 	/// [`Self::remove`], the one place nodes stop existing: every node of
@@ -1330,7 +1330,12 @@ impl Document {
 	/// drop when it has the time ([`Ui::discard`]).
 	/// Returns early for an id that is no longer live, so touching a removed
 	/// subtree's storage is a no-op.
-	fn free(&mut self, id: NodeId, mut kept: Option<&mut Vec<Vec<Node>>>) {
+	fn free(
+		&mut self,
+		id: NodeId,
+		mut kept: Option<&mut Vec<Vec<Node>>>,
+		mut on_free: impl FnMut(&mut Self, NodeId),
+	) {
 		if !self.contains(id) {
 			return;
 		}
@@ -1339,7 +1344,6 @@ impl Document {
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
-		let mut remaining = kept.as_ref().map_or(0, |_| self.subtree_len(id));
 		let mut stack = SmallVec::<[NodeId; 32]>::new();
 		stack.push(id);
 		while let Some(node) = stack.pop() {
@@ -1371,40 +1375,21 @@ impl Document {
 			if !self.anchors.is_empty() {
 				self.anchors.remove(&node);
 			}
+			on_free(self, node);
 			self.a11y.freed(node);
 			self.states.freed(node);
 			if let Some(freed) = self.nodes.take(node)
 				&& let Some(kept) = &mut kept
 			{
-				let need = remaining.clamp(1, REAP_NODES);
 				if kept.last().is_none_or(|batch| batch.len() >= REAP_NODES) {
-					kept.push(Vec::with_capacity(need));
-				} else if let Some(batch) = kept.last_mut() {
-					let room = REAP_NODES - batch.len();
-					batch.reserve_exact(need.min(room));
+					kept.push(Vec::new());
 				}
 				if let Some(batch) = kept.last_mut() {
 					batch.push(freed);
 				}
-				remaining = remaining.saturating_sub(1);
 			}
 		}
 		self.prune_native_views();
-	}
-
-	/// Counts the live nodes in `id`'s subtree, `id` included.
-	fn subtree_len(&self, id: NodeId) -> usize {
-		let mut count = 0;
-		let mut stack = SmallVec::<[NodeId; 32]>::new();
-		stack.push(id);
-		while let Some(node) = stack.pop() {
-			let Some(n) = self.nodes.get(node) else {
-				continue;
-			};
-			count += 1;
-			stack.extend_from_slice(&n.children);
-		}
-		count
 	}
 
 	/// Moves nested measurement models out before unlinking their owners.
@@ -2120,8 +2105,7 @@ impl<A: 'static> Ui<A> {
 
 	/// Removes `id`'s subtree and its handlers.
 	pub fn remove(&mut self, id: NodeId) {
-		self.unhook(id);
-		self.doc.remove(id);
+		self.free_subtree(id, None);
 	}
 
 	/// [`Self::remove`] for a subtree whose replacement is built in the same
@@ -2130,9 +2114,8 @@ impl<A: 'static> Ui<A> {
 	/// nodes' own storage is dropped on the following frames, at most
 	/// [`REAP_NODES`] nodes each, instead of on this one.
 	pub fn discard(&mut self, id: NodeId) {
-		self.unhook(id);
 		let mut dead = Vec::new();
-		self.doc.free(id, Some(&mut dead));
+		self.free_subtree(id, Some(&mut dead));
 		let mut delay = REAP_MS;
 		for batch in dead {
 			self.after(delay, move |_: &mut A| drop(batch));
@@ -2140,30 +2123,36 @@ impl<A: 'static> Ui<A> {
 		}
 	}
 
-	/// Lets go of the handlers, item closures and captures of `id`'s subtree,
-	/// about to be removed.
-	fn unhook(&mut self, id: NodeId) {
-		let mut stack = vec![id];
-		while let Some(node) = stack.pop() {
-			if let Some(list) = self.handlers.remove(&node) {
+	/// Frees `id`'s subtree in one pass, dropping its handlers, item closures,
+	/// captures and accessibility listener records alongside each node.
+	fn free_subtree(&mut self, id: NodeId, kept: Option<&mut Vec<Vec<Node>>>) {
+		let Self { doc, handlers, items, captures, capturing, .. } = self;
+		doc.free(id, kept, |doc, node| {
+			if !handlers.is_empty()
+				&& let Some(list) = handlers.remove(&node)
+			{
 				for (kind, _) in list {
-					self.doc.anim.motion.unlisten(kind, 1);
+					doc.anim.motion.unlisten(kind, 1);
+				}
+				doc.a11y.set_listeners(node, a11y::Listeners::default());
+			}
+			if !items.is_empty() {
+				items.remove(&node);
+			}
+			if !captures.is_empty()
+				&& let Some(list) = captures.remove(&node)
+			{
+				for (kind, _) in list {
+					doc.anim.motion.unlisten(kind, 1);
+					if let Some(count) = capturing.get_mut(&kind) {
+						*count -= 1;
+						if *count == 0 {
+							capturing.remove(&kind);
+						}
+					}
 				}
 			}
-			self.items.remove(&node);
-			if let Some(list) = self.captures.remove(&node) {
-				for (kind, _) in list {
-					self.uncount(kind, 1);
-				}
-			}
-			self
-				.doc
-				.a11y
-				.set_listeners(node, a11y::Listeners::default());
-			if let Some(n) = self.doc.nodes.get(node) {
-				stack.extend(n.children.iter().copied());
-			}
-		}
+		});
 	}
 
 	/// Removes every child of `id` and their handlers.

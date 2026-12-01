@@ -1083,6 +1083,9 @@ pub struct InputState {
 impl InputState {
 	/// Stops one container's pending discrete wheel travel.
 	pub(crate) fn cancel_wheel(&mut self, node: NodeId) {
+		if self.wheels.is_empty() {
+			return;
+		}
 		let before = self.wheels.len();
 		self.wheels.retain(|a| a.node != node);
 		if self.wheels.len() != before {

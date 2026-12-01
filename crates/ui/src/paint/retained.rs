@@ -172,7 +172,9 @@ impl Cache {
 
 	/// Drops `node`'s recordings (it went, or its content was replaced).
 	pub(crate) fn forget(&mut self, node: NodeId) {
-		if let Some(entries) = self.nodes.remove(&node) {
+		if !self.nodes.is_empty()
+			&& let Some(entries) = self.nodes.remove(&node)
+		{
 			self.removed.extend(entries.values().map(|entry| entry.id));
 		}
 	}
