@@ -4,7 +4,7 @@
 //! One row: the label, then a pill track whose fill runs to the value, the
 //! value named in a glass chip in the middle behind the composer's thinking
 //! ring ([`effort`]: it fills a rung per level and catches fire at the top),
-//! a dim `detail` after it (the switcher: the highlighted model's provider).
+//! a dim `detail` after it (the switcher: the highlighted model's `provider/id`).
 //! The higher the step the hotter the fill:
 //! its heat (`data-heat`, 0–5 by the value's place on the ladder) picks the
 //! colors and how much moves in the fill's `flux()` shader

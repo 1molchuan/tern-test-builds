@@ -2591,7 +2591,7 @@
 		stroke: #fff !important;
 	}
 }
-/* the note after the value (`detail`): the switcher's highlighted provider */
+/* the note after the value (`detail`): the switcher's highlighted `provider/id` */
 .pk-lv-note {
 	margin-left: -2px;
 	font: 11.5px/1 var(--sans);
