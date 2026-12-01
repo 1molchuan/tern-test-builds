@@ -86,6 +86,10 @@ A transcript in `main` may opt into Tern's chat behaviours the same way. Set
 | `"welcome"` | a `card` of `main` | What an empty transcript opens with. While `main` holds only it, spacers, toasts, role-less `text` and notices, the composer of a floating chat style takes its seat over the card. |
 | `"notice"` | a block of `main` | A notice, not a turn: it keeps the empty transcript's composer seat. |
 
+Boolean `interrupted` on a reply says it stopped short, such as when the user
+interrupted it: it answers nothing, so the work fold leaves the work before it
+open (see [`tool`](../elements/work.md#tool)).
+
 Boolean `live` on a thought says it still streams. A live thought joins no
 chain until `live` goes, and *Expand thoughts* leaves its head (a spinner and
 a timer, say) in place. A live thought sent `collapsed` stays folded under

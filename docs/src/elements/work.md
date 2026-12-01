@@ -213,9 +213,13 @@ files and the accent when it ran an outside program, its tooltip in words
 saved together ("★ 2.2k"). A run shows its last step whole (`.sf-work-now`) under
 the lines of the four before it, the head naming the tools and count of the
 steps before those (their icons and "+12"), until the agent goes on after it: a
-reply with more than thoughts and no failure (omp's `omp.assistant.abort` and
-`omp.error*`), or another tool call. A cancel, an interrupted reply (its partial
-text included), a failed request or the next prompt leave it open. It then folds
+reply with more than thoughts and no failure (`interrupted`, omp's
+`omp.assistant.abort` and `omp.error*`) once nothing in it streams (no `md` with
+`stream`, no `live` thought), or another tool call, unless a reply that has not
+finished (still streaming, interrupted or failed) came before it with no prompt
+between. A cancel, an interrupted reply (its partial text and the call it cut
+included), a failed request, a prompt alone, thoughts or an answer still
+streaming leave it open. It then folds
 to its head, and a click on the head lines up
 every step. A click on a line opens its step under it (`.sf-work-open`), the line
 standing for its own head, and a second click folds it back. The blocks of a run

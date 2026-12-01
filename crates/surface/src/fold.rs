@@ -34,10 +34,13 @@
 //! action. Which steps show ([`Head::show`]):
 //! - an open run shows its last step whole (`sf-work-now`) under the lines of
 //!   the [`RECENT`] steps before it;
-//! - a run folds to its head once the agent goes on after it ([`answer`]: a
-//!   reply holding more than thoughts and no failure, or another tool call), so
-//!   a cancel, an interrupted reply, a failed request or the next prompt leave
-//!   it open;
+//! - a run folds to its head once the agent goes on after it: a reply that
+//!   answers ([`answer`]: more than thoughts, no failure, not `interrupted`)
+//!   once nothing in it streams ([`streams`]), or a tool call, unless it
+//!   follows a reply that has not finished (streaming, interrupted, failed)
+//!   with no prompt between; so a cancel, an interrupted reply and the call it
+//!   cut, a failed request, a prompt alone, thoughts, an event or an answer
+//!   still being written leave it open;
 //! - the head names the steps it holds while others show: their tools' icons
 //!   and "+12" ([`More`]);
 //! - a click on the head lines up every step, and folds them back;
@@ -1179,9 +1182,14 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 	// The block before is a reply holding only thoughts: the next one
 	// chains to it, as `crate::thoughts` draws them.
 	let mut thinking = false;
-	// Runs a prompt, a cancel or another block of no answer ended: they fold
-	// once the agent goes on (a reply, a tool call), not before.
+	// Runs a prompt, a cancel or another block of no finished answer ended:
+	// they fold once the agent goes on (a finished answer, a tool call), not
+	// before.
 	let mut waiting: Vec<usize> = Vec::new();
+	// The last reply since the last prompt has not finished (it streams, was
+	// interrupted or failed): a call after it, such as the one an interrupted
+	// reply was writing, is not the agent going on.
+	let mut unfinished = false;
 	let ids = main.children();
 	for (i, id) in ids.iter().enumerate() {
 		let node = doc.get(id);
@@ -1196,11 +1204,21 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 			continue;
 		}
 		let work = node.and_then(|n| work(doc, n));
-		if work.is_some() || node.is_some_and(|n| answer(doc, n)) {
+		let finished = node.is_some_and(|n| answer(doc, n) && !streams(doc, n));
+		// Thoughts and events are not the agent going on: a turn interrupted
+		// while thinking leaves the run before it open.
+		if finished || (matches!(work, Some(Work::Call(..))) && !unfinished) {
 			for &i in &waiting {
 				out[i].done = true;
 			}
 			waiting.clear();
+		}
+		match node {
+			Some(n) if part::chat(n) == Some(Chat::Prompt) => unfinished = false,
+			Some(n) if work.is_none() && part::reply_shaped(n) && !carried(doc, n) => {
+				unfinished = !finished;
+			},
+			_ => {},
 		}
 		let ran = out.len();
 		// A streaming thought joins no chain until it ends, as in
@@ -1248,7 +1266,7 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 							cur.push(Step { ids, at, took, call: None, spot: None });
 						}
 					}
-					close(doc, &mut out, &mut cur, answer(doc, node), Some(node));
+					close(doc, &mut out, &mut cur, finished, Some(node));
 				},
 				(_, node) => close(doc, &mut out, &mut cur, false, node),
 			},
@@ -1261,8 +1279,8 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 	out
 }
 
-/// Whether `node` is the agent going on: a reply holding more than thoughts
-/// and what its reads showed, and no failure (omp's abort label, a failed
+/// Whether `node` answers: a reply holding more than thoughts and what its
+/// reads showed, and no failure (`interrupted`, omp's abort label, a failed
 /// request's card): an interrupted reply's partial text answers nothing.
 fn answer(doc: &Document, node: &Node) -> bool {
 	let failed = |n: &Node| {
@@ -1271,11 +1289,20 @@ fn answer(doc: &Document, node: &Node) -> bool {
 			.is_some_and(|r| r.starts_with("omp.assistant.abort") || r.starts_with("omp.error"))
 	};
 	part::reply_shaped(node)
+		&& !Props(node.props()).flag("interrupted")
 		&& !carried(doc, node)
 		&& !doc.children(node).any(failed)
 		&& doc
 			.children(node)
 			.any(|k| !view::is_thought(k) && !gallery(k))
+}
+
+/// Whether reply `node` is still being written: an `md` in it `stream`s or a
+/// thought in it is live. An answer goes on only once it ends, so one the
+/// user interrupts never folds the work before it.
+fn streams(doc: &Document, node: &Node) -> bool {
+	doc.children(node)
+		.any(|k| part::live(k) || Props(k.props()).flag("stream"))
 }
 
 /// Whether `node` is omp's gallery of what a turn's reads showed.

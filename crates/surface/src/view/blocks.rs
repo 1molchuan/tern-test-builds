@@ -133,10 +133,10 @@ pub(super) fn is_prompt(block: &Node) -> bool {
 /// of `main`'s block `block`, hashed: its kind, role, chat part and whether
 /// it is hidden; a tool's or card's `title`, `name`, `status`, `access` and
 /// `took`; a
-/// note's props (a Spotlight figure); a message's children's kinds and
-/// whether they think, and the thinking ones' props. Text streaming into a
-/// message, or arguments into a tool, leaves it be: a tool's line reads them
-/// again once the next block arrives or it settles.
+/// note's props (a Spotlight figure); a reply's `interrupted`, its children's
+/// kinds, whether they think or stream, and the thinking ones' props. Text
+/// streaming into a message, or arguments into a tool, leaves it be: a tool's
+/// line reads them again once the next block arrives or it settles.
 pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	let p = Props(block.props());
 	let mut h = stencil_hash::hasher();
@@ -157,11 +157,13 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 		_ if part::chat(block) == Some(part::Chat::Note) => block.version().hash(&mut h),
 		Kind::Col | Kind::Message if part::reply_shaped(block) => {
 			p.num("at").map(f64::to_bits).hash(&mut h);
+			p.flag("interrupted").hash(&mut h);
 			fold::Shot::of(doc, block).hash(&mut h);
 			for kid in doc.children(block) {
 				let thinking = is_thought(kid);
 				kid.kind().as_str().hash(&mut h);
 				thinking.hash(&mut h);
+				Props(kid.props()).flag("stream").hash(&mut h);
 				if thinking {
 					kid.id().hash(&mut h);
 					kid.version().hash(&mut h);

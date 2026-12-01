@@ -12135,6 +12135,58 @@ fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
 }
 
 #[test]
+fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		bash("t1", "Test it", "done"),
+		json!({"id": "x", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "x.md", "k": "md", "p": {"text": "It", "stream": true}},
+		]}),
+	]);
+	assert_eq!(work_lines(&pane), ["Build it"], "an answer still streaming folds nothing");
+	pane.frame(json!([["set", "x.md", {"text": "It builds.", "stream": null}]]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), [] as [String; 0], "the finished answer folds it");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t1").expect("drawn"), "sf-folded")
+	);
+	// The next turn's answer is interrupted: omp draws no label, it marks the
+	// reply, and the call the reply was writing stays cancelled.
+	pane.frame(json!([
+		["add", "p2", "main", null, {"id": "p2", "k": "card", "p": {"role": "omp.user"}, "c": [
+			{"id": "p2.md", "k": "md", "p": {"text": "Ship it"}},
+		]}],
+		["add", "t2", "main", null, bash("t2", "Tag it", "done")],
+		["add", "t3", "main", null, bash("t3", "Push it", "done")],
+		["add", "y", "main", null, {"id": "y", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "y.md", "k": "md", "p": {"text": "Now the", "stream": true}},
+		]}],
+	]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Tag it"]);
+	pane.frame(json!([
+		["set", "y", {"interrupted": true}],
+		["set", "y.md", {"stream": null}],
+		["add", "t4", "main", null, bash("t4", "Write it", "cancelled")],
+	]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Tag it"], "neither the interrupted reply nor its call folds it");
+	pane.frame(json!([["add", "p3", "main", null, {"id": "p3", "k": "card",
+		"p": {"role": "omp.user"}, "c": [{"id": "p3.md", "k": "md", "p": {"text": "Go on"}}]}]]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Tag it"], "nor the prompt alone");
+	pane.frame(json!([["add", "t5", "main", null, bash("t5", "Push again", "running")]]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), [] as [String; 0], "the call after the prompt folds it");
+}
+
+#[test]
 fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() {
 	let mut pane = Pane::new();
 	pane.work = true;
