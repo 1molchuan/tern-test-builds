@@ -125,6 +125,7 @@ impl Mounted {
 			drags: false,
 			swipes: false,
 			drawn: 0,
+			folded_stub: false,
 			state: None,
 		}
 	}
@@ -148,6 +149,7 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 	if !cx.st.look.force
 		&& let Some(m) = cx.st.nodes.get_mut(id)
 		&& m.kind == kind
+		&& !m.folded_stub
 		&& m.subtree == node.subtree()
 	{
 		m.drawn = drawn;
@@ -156,6 +158,17 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 	let existing = cx.st.nodes.remove(id);
 	let (tag, children) = (kinds::tag(node), kinds::children(node));
 	let (mut m, first) = match existing {
+		Some(mut m) if m.folded_stub => {
+			// A folded block's stub hydrates in place: its element stays, so
+			// `main`'s order and the fold's placement never glitch, and the
+			// kind draws for the first time.
+			m.folded_stub = false;
+			m.kind = kind;
+			m.tag = tag;
+			m.children = children;
+			cx.ui.add_class(m.el, &format!("sf-{}", kind.as_str()));
+			(m, true)
+		},
 		Some(m) if m.kind == kind && m.tag == tag && m.children == children => (m, false),
 		old => {
 			if let Some(old) = old {

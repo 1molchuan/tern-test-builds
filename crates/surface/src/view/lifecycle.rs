@@ -374,7 +374,9 @@ impl View {
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
-			if stale || (i == 0 && reflow && doc.get(region).is_some()) {
+			if stale
+				|| (i == 0 && (reflow || cx.st.transcript.blocks.unfolded) && doc.get(region).is_some())
+			{
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 1 {
 					kinds::forms_phone::sync(&mut cx);

@@ -88,30 +88,33 @@ const RECENT: usize = 4;
 /// drawn for it.
 pub struct Head {
 	/// The head element.
-	el:     NodeId,
+	el:           NodeId,
 	/// Its label.
-	label:  NodeId,
+	label:        NodeId,
 	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
-	stat:   [NodeId; 2],
+	stat:         [NodeId; 2],
 	/// The steps it holds while others show ([`Show::Gone`]): their tools'
 	/// icons and "+12".
-	more:   More,
+	more:         More,
 	/// The pictures the run's reads showed, over the head.
-	shots:  Shots,
+	shots:        Shots,
 	/// The run's steps, first to last (two or more).
-	steps:  Vec<Step>,
+	steps:        Vec<Step>,
 	/// Another block follows the run.
-	done:   bool,
+	done:         bool,
 	/// The user shows every step.
-	all:    bool,
+	all:          bool,
 	/// The steps the user opened from their lines, by first block id.
-	opened: HashSet<String>,
+	opened:       HashSet<String>,
 	/// The disclosures opening a step opened, by the step's first block id,
 	/// to close again when it folds back.
-	opens:  HashMap<String, Vec<String>>,
+	opens:        HashMap<String, Vec<String>>,
+	/// Steps opened while their blocks were still folded stubs, waiting for
+	/// hydration before their disclosures can be opened.
+	pending_open: HashSet<String>,
 	/// The lines drawn (for the steps mounted), by their step's first block
 	/// id.
-	lines:  HashMap<String, Line>,
+	lines:        HashMap<String, Line>,
 }
 
 impl Head {
@@ -573,6 +576,21 @@ struct Line {
 
 /// Heads, lines, folds and places the runs of `main`'s blocks in `region`.
 ///
+/// Finds the runs again ([`rescan_runs`]) and marks their blocks ([`apply`])
+/// before `main`'s window mounts: a block of a folded step takes no room
+/// ([`State::fold_block`]) and mounts as a stub, so a first view of a long
+/// folded transcript fills in one layout. [`sync`] then draws the runs'
+/// heads and lines once the blocks are placed.
+pub fn rescan<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
+	rescan_runs(cx, main);
+	let keys: Vec<String> = cx.st.transcript.folds.keys().cloned().collect();
+	for key in &keys {
+		apply(cx.ui, cx.st, key);
+	}
+}
+
+/// Updates heads, lines, marks and placement of `main`'s runs in `region`.
+///
 /// A sweep removes every head and mark when folding is off; runs after
 /// `main`'s blocks are placed. Without `rescan` (only the blocks mounted
 /// changed, not what a run reads of them) the runs drawn stand: their marks,
@@ -583,6 +601,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	}
 	let keys: Vec<String> = cx.st.transcript.folds.keys().cloned().collect();
 	for key in &keys {
+		open_pending(cx.ui, cx.st, key);
 		mount_lines(cx, key, region);
 		apply(cx.ui, cx.st, key);
 		place(cx.ui, cx.st, key, region);
@@ -721,6 +740,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		all: false,
 		opened: HashSet::default(),
 		opens: HashMap::default(),
+		pending_open: HashSet::default(),
 		lines: HashMap::default(),
 	}
 }
@@ -896,23 +916,71 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 		.iter()
 		.find(|s| s.ids[0] == step)
 		.map_or_default(|s| s.ids.clone());
-	let opened: Vec<String> = ids
+	let has_stub = ids
 		.iter()
-		.filter_map(|id| disclosure(st, id))
-		.filter(|id| {
-			st.nodes
-				.get(id)
-				.and_then(kinds::collapsed)
-				.unwrap_or_default()
-		})
-		.collect();
-	for id in &opened {
-		st.toggle(ui, id);
-	}
-	if let Some(head) = st.transcript.folds.get_mut(key) {
-		head.opens.insert(step.to_owned(), opened);
+		.any(|id| st.nodes.get(id).is_some_and(|m| m.folded_stub));
+	if has_stub {
+		if let Some(head) = st.transcript.folds.get_mut(key) {
+			head.pending_open.insert(step.to_owned());
+		}
+	} else {
+		let opened: Vec<String> = ids
+			.iter()
+			.filter_map(|id| disclosure(st, id))
+			.filter(|id| {
+				st.nodes
+					.get(id)
+					.and_then(kinds::collapsed)
+					.unwrap_or_default()
+			})
+			.collect();
+		for id in &opened {
+			st.toggle(ui, id);
+		}
+		if let Some(head) = st.transcript.folds.get_mut(key) {
+			head.opens.insert(step.to_owned(), opened);
+		}
 	}
 	refold(ui, st, key);
+}
+
+/// Opens disclosures of steps whose blocks were stubs when clicked, now that
+/// `mount_main` has hydrated them.
+fn open_pending<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+	let pending: Vec<String> = st
+		.transcript
+		.folds
+		.get_mut(key)
+		.map_or_default(|h| h.pending_open.drain().collect());
+	for step in pending {
+		let Some(head) = st.transcript.folds.get(key) else {
+			break;
+		};
+		if !head.opened.contains(&step) {
+			continue;
+		}
+		let ids = head
+			.steps
+			.iter()
+			.find(|s| s.ids[0] == step)
+			.map_or_default(|s| s.ids.clone());
+		let opened: Vec<String> = ids
+			.iter()
+			.filter_map(|id| disclosure(st, id))
+			.filter(|id| {
+				st.nodes
+					.get(id)
+					.and_then(kinds::collapsed)
+					.unwrap_or_default()
+			})
+			.collect();
+		for id in &opened {
+			st.toggle(ui, id);
+		}
+		if let Some(head) = st.transcript.folds.get_mut(key) {
+			head.opens.insert(step, opened);
+		}
+	}
 }
 
 /// Folds step `step` of the run at `key` back to its line, closing the
@@ -922,6 +990,7 @@ fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) 
 		return;
 	};
 	head.opened.remove(step);
+	head.pending_open.remove(step);
 	for id in head.opens.remove(step).unwrap_or_default() {
 		if st.nodes.get(&id).and_then(kinds::collapsed) == Some(false) {
 			st.toggle(ui, &id);
@@ -992,6 +1061,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		.map(|i| head.show(i) == Show::Gone)
 		.collect();
 	head.more.draw(ui, &head.steps, &gone);
+	let main = st.regions[0];
 	let head = &st.transcript.folds[key];
 	let expanded = |all: bool| if all { "true" } else { "false" };
 	ui.toggle_class(head.el, "open", head.all);
@@ -1010,7 +1080,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
 		for id in &step.ids {
 			let folded = !show.blocks() || notes.contains(id);
-			st.fold_block(ui, id, folded);
+			st.transcript.blocks.fold_block(ui, main, id, folded);
 			if let Some(m) = st.nodes.get(id) {
 				ui.toggle_class(m.el, "sf-work", true);
 				ui.toggle_class(m.el, "sf-folded", folded);

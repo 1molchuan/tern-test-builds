@@ -133,27 +133,40 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let flipped = !pass.first && m.get::<Tool>().is_some_and(|s| s.collapsed != collapsed);
 	apply_collapsed(cx.ui, m, collapsed);
 	let body = m.state::<Tool>().body;
-	let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
-	let previews = m
-		.get::<Tool>()
-		.is_some_and(|s| s.collapsed && matches!(s.preview, Preview::Lines(_) | Preview::Tail(_)));
-	if pass.first && previews {
-		// Clamped by what its content is estimated to take, so its first
-		// style pass already has what the first fit would add after it and
-		// restyle the whole card for; that fit corrects a wrong guess.
-		let estimate = layout::estimated_height(cx, ids.iter().copied(), cx.st.line);
-		clamp(cx, m, Some(estimate));
-	}
-	if let Some(body) = body {
-		m.kids = cx.place_children(body, &ids);
-		divide(cx, &m.kids);
+	// Collapsed with no preview, the body is `display: none`: nothing below
+	// the head draws, so its children are not mounted now. They mount on
+	// demand when the head expands the tool and this runs again with
+	// `collapsed == false` (a local `toggle` re-renders the node), and are
+	// released here once it collapses back.
+	let hide_body = collapsed && m.get::<Tool>().is_some_and(|s| s.preview == Preview::None);
+	if hide_body {
+		for kid in std::mem::take(&mut m.kids) {
+			view::release(cx.ui, cx.st, cx.surface.doc(), &kid, node.id());
+		}
+	} else {
+		let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
+		let previews = m
+			.get::<Tool>()
+			.is_some_and(|s| s.collapsed && matches!(s.preview, Preview::Lines(_) | Preview::Tail(_)));
+		if pass.first && previews {
+			// Clamped by what its content is estimated to take, so its first
+			// style pass already has what the first fit would add after it and
+			// restyle the whole card for; that fit corrects a wrong guess.
+			let estimate = layout::estimated_height(cx, ids.iter().copied(), cx.st.line);
+			clamp(cx, m, Some(estimate));
+		}
+		if let Some(body) = body {
+			m.kids = cx.place_children(body, &ids);
+			divide(cx, &m.kids);
+		}
 	}
 	if flipped {
 		// Previews below follow the open state (the program set `collapsed`).
 		cx.st.refit_below(&m.kids);
 	}
 	m.slot = body;
-	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+	// `fit` only clamps the body, which is hidden (and childless) here.
+	m.fit = (!hide_body).then_some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
 /// Classes the body's children by their visible neighbors. A `text` between
@@ -196,13 +209,12 @@ fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
 /// Mounts the skeleton and its handlers.
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
-	let bar = ui.create(Tag::I);
-	ui.add_class(bar, "sf-tool-bar");
+	// Every element is built detached and appended once: drawing a class,
+	// attr, or child on one already under `m.el` would restyle its ancestors
+	// on each call.
+	let bar = detached(ui, Tag::I, "sf-tool-bar");
 	ui.set_attr(bar, "aria-hidden", "true");
-	ui.append(m.el, bar);
-	let head = ui.create(Tag::Div);
-	ui.add_class(head, "sf-tool-head");
-	ui.append(m.el, head);
+	let head = detached(ui, Tag::Div, "sf-tool-head");
 	let icon = el(ui, head, Tag::Span, "sf-tool-ic");
 	ui.set_attr(icon, "aria-hidden", "true");
 	let line = el(ui, head, Tag::Span, "sf-tool-line");
@@ -212,18 +224,19 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let chev = el(ui, head, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
-	let ask = el(ui, m.el, Tag::Div, "sf-tool-ask");
-	ui.add_class(ask, "sf-hidden");
 	let copy = el(ui, head, Tag::Button, "sf-tool-copy");
 	ui.add_class(copy, "sf-hidden");
 	ui.set_attr(copy, "title", tr!("tool.copy_command"));
 	ui.set_attr(copy, "aria-label", tr!("tool.copy_command"));
 	chips::append_icon(ui, copy, Icon::Copy);
 	let acts = el(ui, head, Tag::Span, "sf-tool-acts");
-	let body = el(ui, m.el, Tag::Div, "sf-tool-body");
-	let more = ui.create(Tag::Button);
-	ui.add_class(more, "sf-tool-more");
-	ui.append(m.el, more);
+	let ask = detached(ui, Tag::Div, "sf-tool-ask");
+	ui.add_class(ask, "sf-hidden");
+	let body = detached(ui, Tag::Div, "sf-tool-body");
+	let more = detached(ui, Tag::Button, "sf-tool-more");
+	for e in [bar, head, ask, body, more] {
+		ui.append(m.el, e);
+	}
 	m.state = Some(Box::new(Tool {
 		head: Some(head),
 		line: Some(line),
@@ -277,6 +290,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 			st.toggle(ui, &key);
 		}
 	});
+}
+
+/// Creates a `tag` element with `class`, detached (the caller appends it).
+fn detached<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
+	let e = ui.create(tag);
+	ui.add_class(e, class);
+	e
 }
 
 /// Creates a `tag` element with `class` under `parent`.

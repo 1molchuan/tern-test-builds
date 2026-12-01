@@ -58,6 +58,11 @@ pub(super) fn sync_region<A: HasUi>(
 	}
 	let mut decor = false;
 	let fresh = blocks(cx, node, reflow, &mut decor);
+	// Find the work fold's runs before the window mounts, so a block of a
+	// folded step takes no room and mounts as a lightweight stub.
+	if decor {
+		fold::rescan(cx, node);
+	}
 	// A new child list leaves the engine's window as of the old one: the
 	// blocks mounted, followed to where they are now, stay until the next
 	// layout says what it wants.
@@ -66,17 +71,43 @@ pub(super) fn sync_region<A: HasUi>(
 	} else {
 		cx.ui.wanted_items(el)
 	};
+	let unfolded = std::mem::take(&mut cx.st.transcript.blocks.unfolded);
 	let mounted = mount_main(cx, node, &mut m, wanted);
 	m.version = node.version();
 	m.subtree = node.subtree();
 	cx.st.nodes.insert(id.to_owned(), m);
 	// Blocks mounted, unmounted or drawn anew take the marks again; the
 	// runs and chains are found again only when what they read changed.
-	if decor || mounted {
-		fold::sync(cx, node, el, decor);
+	if decor || mounted || unfolded {
+		fold::sync(cx, node, el, false);
 		thoughts::sync(cx, node, decor);
 	}
-	stale || mounted
+	stale || mounted || unfolded
+}
+
+impl Blocks {
+	/// Updates `id`'s folded status in `region`'s virtual item model and
+	/// records whether `mount_block` may stand it in with a stub.
+	pub(crate) fn fold_block<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		region: NodeId,
+		id: &str,
+		folded: bool,
+	) {
+		if let Some(&key) = self.keys.get(id) {
+			ui.set_item_boxless(region, key, folded);
+		}
+		if folded {
+			let id = self
+				.keys
+				.get_key_value(id)
+				.map_or_else(|| Arc::from(id), |(k, _)| Arc::clone(k));
+			self.folded.insert(id);
+		} else if self.folded.remove(id) {
+			self.unfolded = true;
+		}
+	}
 }
 
 impl State {
@@ -84,10 +115,11 @@ impl State {
 	/// ([`crate::fold`]) shows it: `folded`, without a box (`.sf-folded`),
 	/// so a run folded away takes no room before its blocks mount
 	/// ([`stencil_ui::Document::set_item_boxless`]).
-	pub(crate) fn fold_block<A: 'static>(&self, ui: &mut Ui<A>, id: &str, folded: bool) {
-		if let Some(&key) = self.transcript.blocks.keys.get(id) {
-			ui.set_item_boxless(self.regions[0], key, folded);
-		}
+	pub(crate) fn fold_block<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str, folded: bool) {
+		self
+			.transcript
+			.blocks
+			.fold_block(ui, self.regions[0], id, folded);
 	}
 }
 
@@ -198,6 +230,7 @@ pub(super) fn blocks<A: HasUi>(
 		}
 		b.wraps.retain(|id| keys.contains_key(id));
 		b.listed.retain(|id| keys.contains_key(id));
+		b.folded.retain(|id| keys.contains_key(id));
 		*decor = true;
 		b.version = node.version();
 	} else if b.subtree != node.subtree() {
@@ -429,7 +462,7 @@ pub(super) fn mount_main<A: HasUi>(
 	let main = cx.st.regions[0];
 	let ids = node.children();
 	let wanted = wanted.start.min(ids.len())..wanted.end.min(ids.len());
-	let wanted = paced(cx, wanted);
+	let wanted = paced(cx, wanted, ids);
 	// The blocks the engine keeps mounted outside the window, ascending.
 	let mut held = cx.ui.held_items(main);
 	held.retain(|i| *i < ids.len() && !wanted.contains(i));
@@ -489,11 +522,15 @@ pub(super) fn mount_main<A: HasUi>(
 			}
 		}
 	}
+	let mut hydrated = false;
 	let first = order.len();
 	for i in wanted.clone() {
+		let was_stub = !cx.st.transcript.blocks.folded.contains(&*ids[i])
+			&& cx.st.nodes.get(&*ids[i]).is_some_and(|m| m.folded_stub);
 		let Some(el) = mount_block(cx, &ids[i]) else {
 			break;
 		};
+		hydrated |= was_stub;
 		order.push(el);
 		if !same {
 			mounted.push(i);
@@ -537,7 +574,7 @@ pub(super) fn mount_main<A: HasUi>(
 		cx.st.transcript.blocks.next = order;
 		cx.st.transcript.blocks.mounted = mounted;
 		cx.st.transcript.blocks.held = held_pairs;
-		return false;
+		return hydrated;
 	}
 	place(cx.ui, main, &order);
 	cx.ui
@@ -552,6 +589,29 @@ pub(super) fn mount_main<A: HasUi>(
 /// before scrolls back rather than arriving: `.sf-back` skips its arrival
 /// animations, which would fade in every block a scroll remounts.
 fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
+	// A block of a folded step mounts as a lightweight stub (its whole tree
+	// is hidden anyway) or keeps the stub it has; `sync_node` hydrates it in
+	// place when the fold opens.
+	if cx.st.transcript.blocks.folded.contains(&**id) {
+		if let Some(m) = cx.st.nodes.get_mut(&**id) {
+			m.drawn = cx.st.walk.pass;
+			return Some(m.el);
+		}
+		if cx.st.walk.orphans.contains_key(&**id) {
+			return sync_node(cx, id);
+		}
+		let node = cx.doc().get(id)?;
+		let el = cx.ui.create(kinds::tag(node));
+		cx.ui.add_class(el, "sf");
+		cx.ui.add_class(el, "sf-work");
+		cx.ui.add_class(el, "sf-folded");
+		cx.ui.set_attr(el, "data-id", id.to_string());
+		let mut m = Mounted::new(node, el);
+		m.folded_stub = true;
+		m.drawn = cx.st.walk.pass;
+		cx.st.nodes.insert(id.to_string(), m);
+		return Some(el);
+	}
 	let back = !cx.st.nodes.contains_key(&**id) && cx.st.transcript.blocks.listed.contains(id);
 	let el = sync_node(cx, id)?;
 	if back {
@@ -560,22 +620,51 @@ fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
 	Some(el)
 }
 
-/// Mounts the visible interval immediately on scroll. Only growing the
-/// lookahead spends the remaining frame budget. A first or returning fill
-/// is hidden, so its visible blocks use the same budget as its lookahead.
-fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
+/// The most visible real (unfolded) blocks a first or returning fill mounts
+/// at once: up to a screenful shows on the first frame instead of hiding
+/// until the whole lookahead fills.
+const VISIBLE_MOUNT: usize = 12;
+
+/// Mounts the blocks the clip shows at once, then grows the window over the
+/// remaining frame budget. A first or returning fill hides its region only
+/// until the visible blocks are in; the lookahead follows over the next
+/// frames. A folded block costs no budget: it mounts as a stub, so a long
+/// folded transcript fills in one layout.
+fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>, ids: &[Arc<str>]) -> Range<usize> {
 	if !(cx.st.transcript.paced && cx.env.visible) {
 		return wanted;
 	}
 	let main = cx.st.regions[0];
+	let folded = &cx.st.transcript.blocks.folded;
+	let is_free = |i: usize| folded.contains(&*ids[i]);
 	let mounted = cx.ui.mounted_items(main);
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
-	let missing = wanted.len() - held.len();
-	if missing == 0 {
+	// What the window wants beyond what it holds, budgeted: a folded block
+	// is free.
+	let charged = wanted
+		.clone()
+		.filter(|i| !held.contains(i) && !is_free(*i))
+		.count();
+	if charged == 0 {
 		return wanted;
 	}
+	// What the clip shows, clamped to the window.
+	let visible = cx.ui.visible_items(main);
+	let visible = visible.start.max(wanted.start)..visible.end.min(wanted.end);
+	// A chat is read from its bottom: reach its end first when that is
+	// nearer the window's end than its start.
+	let from_bottom =
+		visible.is_empty() || (wanted.end - visible.end) <= (visible.start - wanted.start);
+	// Up to a screenful of visible real blocks mounts at once, so the pane's
+	// content shows on the first frame.
+	let visible_real = visible
+		.clone()
+		.filter(|i| !held.contains(i) && !is_free(*i))
+		.count();
+	let immediate = !visible.is_empty() && visible_real <= VISIBLE_MOUNT;
 	let fill = &mut cx.st.transcript.fill;
 	if !fill.hidden
+		&& !immediate
 		&& (mounted.is_empty() || (cx.st.transcript.back && held.is_empty()))
 		&& wanted.len() > FILL_BLOCKS
 	{
@@ -588,45 +677,103 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 		fill.frame = frame;
 		fill.left = FILL_BLOCKS;
 	}
-	if missing <= fill.left {
-		fill.left -= missing;
+	if charged <= fill.left {
+		fill.left -= charged;
 		return wanted;
 	}
-	let mut window = held.clone();
-	if !fill.hidden {
-		let visible = cx.ui.visible_items(main);
-		let visible = visible.start.max(wanted.start)..visible.end.min(wanted.end);
-		if !visible.is_empty() {
-			// Keep the mounted overlap too: a provisional layout must not
-			// tear down blocks the final layout may put back in sight.
-			window = if held.is_empty() {
-				visible
+	let mut window = if immediate {
+		// The visible blocks and the mounted overlap mount at once.
+		let window = if held.is_empty() {
+			visible.clone()
+		} else if held.start <= visible.end && visible.start <= held.end {
+			held.start.min(visible.start)..held.end.max(visible.end)
+		} else {
+			visible.clone()
+		};
+		let spent = window
+			.clone()
+			.filter(|i| !held.contains(i) && !is_free(*i))
+			.count();
+		fill.left = fill.left.saturating_sub(spent);
+		if window.start <= visible.start && window.end >= visible.end {
+			// The visible part is whole: show the pane now; its lookahead
+			// mounts over the frames after.
+			fill.hidden = false;
+			cx.ui.remove_class(main, "sf-filling");
+		}
+		// A first or returning fill shows its pane before its lookahead.
+		if mounted.is_empty() || cx.st.transcript.back {
+			return window;
+		}
+		window
+	} else if !held.is_empty() {
+		held
+	} else {
+		// Grow from the visible edge, upward for a chat (from the window's
+		// own end before a first layout).
+		let at = if visible.is_empty() {
+			if from_bottom {
+				wanted.end
 			} else {
-				held.start.min(visible.start)..held.end.max(visible.end)
-			};
-			fill.left = fill.left.saturating_sub(window.len() - held.len());
-		}
-	}
-	if window.is_empty() {
-		window = wanted.start..wanted.start;
-	}
+				wanted.start
+			}
+		} else if from_bottom {
+			visible.end
+		} else {
+			visible.start
+		};
+		at..at
+	};
+	// Reach into the window on the remaining budget, from the bottom up for
+	// a chat; a folded block charges nothing.
 	while fill.left > 0 && window != wanted {
-		if window.end < wanted.end {
-			window.end += 1;
-			fill.left -= 1;
-		}
-		if fill.left > 0 && window.start > wanted.start {
-			window.start -= 1;
-			fill.left -= 1;
+		if !grow(&mut window, &wanted, from_bottom, fill, &is_free) {
+			break;
 		}
 	}
 	window
 }
 
-/// Ends the paced first fill ([`Filling`]) once `main` holds every block
-/// its window wants and this frame mounted none for it (the measurements
-/// of the last it mounted may widen the window): `main` fades in (at once
-/// when a hidden sync completed it).
+/// Grows `window` one block toward `bound`: up from its start first when
+/// `from_bottom` (a chat), else down from its end; a folded block charges no
+/// budget. False when `window` already reaches `bound`.
+fn grow(
+	window: &mut Range<usize>,
+	bound: &Range<usize>,
+	from_bottom: bool,
+	fill: &mut Filling,
+	is_free: &dyn Fn(usize) -> bool,
+) -> bool {
+	let (at_end, idx) = if from_bottom {
+		if window.start > bound.start {
+			(false, window.start - 1)
+		} else if window.end < bound.end {
+			(true, window.end)
+		} else {
+			return false;
+		}
+	} else if window.end < bound.end {
+		(true, window.end)
+	} else if window.start > bound.start {
+		(false, window.start - 1)
+	} else {
+		return false;
+	};
+	if !is_free(idx) {
+		fill.left -= 1;
+	}
+	if at_end {
+		window.end += 1;
+	} else {
+		window.start -= 1;
+	}
+	true
+}
+
+/// Ends the paced first fill ([`Filling`]) once the visible blocks are in and
+/// this frame mounted none for it (the measurements of the last it mounted
+/// may widen the window): `main` fades in (at once when a hidden sync
+/// completed it). The off-screen lookahead may still be filling.
 pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let main = cx.st.regions[0];
 	let fill = &mut cx.st.transcript.fill;
@@ -635,7 +782,16 @@ pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 	let mounting =
 		cx.env.visible && fill.frame == Some(cx.ui.frame_count()) && fill.left < FILL_BLOCKS;
-	if mounting || cx.ui.items_pending(main) {
+	if mounting {
+		return;
+	}
+	// Reveal as soon as the visible blocks are mounted, not when the whole
+	// off-screen lookahead is: the pane shows its content first.
+	let visible = cx.ui.visible_items(main);
+	let mounted = cx.ui.mounted_items(main);
+	let visible_ready =
+		visible.is_empty() || (mounted.start <= visible.start && mounted.end >= visible.end);
+	if !visible_ready {
 		return;
 	}
 	fill.hidden = false;

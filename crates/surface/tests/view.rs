@@ -3201,24 +3201,34 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	assert!(want.len() > 3, "a screenful: {want:?}");
 	let mut paced = open(true);
 	let main = paced.region();
+	let eager = whole.app.ui.mounted_items(whole.region()).len();
+	paced.now += 8.0;
+	paced.sync();
+	let first_mounted = paced.app.ui.mounted_items(main).len();
+	assert!(
+		first_mounted >= want.len() && first_mounted < eager,
+		"first frame mounts visible blocks immediately ({first_mounted}) without eager lookahead \
+		 ({eager})"
+	);
+	assert!(
+		!paced.app.ui.has_class(main, "sf-filling"),
+		"a screenful of visible blocks shows immediately without hiding"
+	);
+	assert_eq!(opacity(&mut paced), Some(1.0), "visible immediately");
+	// Remaining off-screen lookahead paces in at most 3 blocks per frame.
 	let mut frames = 0;
-	loop {
+	while paced.app.ui.items_pending(main) {
 		paced.now += 8.0;
 		let before = paced.app.ui.mounted_items(main).len();
 		paced.sync();
 		let mounted = paced.app.ui.mounted_items(main).len();
-		assert!(mounted <= before + 3, "frame {frames} mounted {before} → {mounted} blocks");
-		if !paced.app.ui.has_class(main, "sf-filling") {
-			break;
-		}
-		assert_eq!(opacity(&mut paced), Some(0.0), "frame {frames}: unseen while filling");
+		assert!(
+			mounted <= before + 3,
+			"lookahead frame {frames} mounted {before} → {mounted} blocks"
+		);
 		frames += 1;
-		assert!(frames < 40, "the fill ends");
+		assert!(frames < 40, "lookahead settles");
 	}
-	assert!(frames > 1, "filled over {frames} frames");
-	paced.now += 200.0;
-	paced.sync();
-	assert_eq!(opacity(&mut paced), Some(1.0), "faded in");
 	assert_eq!(settle(&mut paced), want);
 }
 
@@ -3232,17 +3242,56 @@ fn a_paced_fill_ends_while_the_timeline_stands_still() {
 		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
 		.collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
-	pane.clip(300.0);
+	// Tall enough to exceed the immediate visible threshold so a hidden paced
+	// fill starts.
+	pane.app.ui.set_viewport(800.0, 2000.0, 1.0);
+	pane.clip(2000.0);
 	let main = pane.region();
 	pane.sync();
 	assert!(pane.app.ui.has_class(main, "sf-filling"), "a paced fill starts");
-	for _ in 0..40 {
+	for _ in 0..60 {
 		pane.sync();
 		if !pane.app.ui.has_class(main, "sf-filling") {
 			return;
 		}
 	}
 	panic!("the fill never ends while `now` stands at {}", pane.now);
+}
+
+#[test]
+fn folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.view.pace(true);
+	let mut blocks: Vec<Value> = vec![json!({"id": "q", "k": "md", "p": {"text": "Fix it"}})];
+	for i in 0..80 {
+		let mut call = bash(&format!("t{i}"), &format!("Step {i}"), "done");
+		call["c"] =
+			json!([{"id": format!("t{i}.out"), "k": "text", "p": {"text": format!("output {i}")}}]);
+		blocks.push(call);
+	}
+	blocks.push(answer("a"));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.clip(300.0);
+	pane.sync();
+	let main = pane.region();
+	assert!(
+		!pane.app.ui.has_class(main, "sf-filling"),
+		"folded work blocks cost no pacing budget so the answer shows immediately"
+	);
+	assert!(pane.el("a").is_some(), "bottom answer is mounted on the first frame");
+	assert!(
+		pane.el("t0.out").is_none(),
+		"folded tool children are not eagerly mounted before expansion"
+	);
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	pane.click(work_line(&pane, "Step 0"));
+	pane.sync();
+	assert!(
+		pane.el("t0.out").is_some(),
+		"opening a folded step hydrates its tool and body on demand"
+	);
 }
 
 /// A paced view shown again ([`View::returned`]) whose window output moved
@@ -3318,21 +3367,37 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 	assert_eq!(jumped, visible, "the first frame shows the same blocks at the same positions");
 	assert!(on_jump < eager, "the jump mounted {on_jump} blocks; the full window holds {eager}");
 	let main = paced.region();
+	paced.now += 8.0;
+	paced.sync();
+	let first = paced.app.ui.mounted_items(main);
+	assert_eq!(first.end, 800, "returning at the bottom anchors at the last block first: {first:?}");
+	assert!(
+		!paced.app.ui.has_class(main, "sf-filling"),
+		"returning mounts the visible bottom blocks immediately without hiding"
+	);
+	assert!(
+		shown(&paced).iter().any(|(text, _)| text == "block 799"),
+		"bottom block shows on the very first frame after return"
+	);
+	// Off-screen lookahead above grows upward at most 3 blocks per frame.
 	let mut frames = 0;
-	loop {
+	while paced.app.ui.items_pending(main) {
 		paced.now += 8.0;
 		let held = paced.app.ui.mounted_items(main);
 		paced.sync();
 		let mounted = paced.app.ui.mounted_items(main);
+		assert!(
+			mounted.start <= held.start,
+			"lookahead grows upward from bottom: {held:?} → {mounted:?}"
+		);
 		let new = mounted.clone().filter(|i| !held.contains(i)).count();
-		assert!(new <= 3, "frame {frames} mounted {new} new blocks: {held:?} → {mounted:?}");
-		if !paced.app.ui.has_class(main, "sf-filling") {
-			break;
-		}
+		assert!(
+			new <= 3,
+			"lookahead frame {frames} mounted {new} new blocks: {held:?} → {mounted:?}"
+		);
 		frames += 1;
-		assert!(frames < 40, "the fill ends");
+		assert!(frames < 40, "lookahead settles");
 	}
-	assert!(frames > 1, "filled over {frames} frames");
 	paced.now = 4000.0;
 	paced.sync();
 	assert_eq!(shown(&paced), want);
@@ -12858,6 +12923,14 @@ fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_pro
 		for id in ["p1", "c", "p2"] {
 			assert!(!has(id, "sf-work"), "{id} is no work");
 		}
+	}
+	// Folded steps mount as lightweight stubs until opened; opening the step
+	// hydrates its replies and marks their chained thoughts.
+	pane.click(work_line(&pane, "Bash"));
+	pane.sync();
+	{
+		let ui = &pane.app.ui;
+		let has = |id: &str, class: &str| ui.has_class(pane.el(id).expect("drawn"), class);
 		assert!(has("a.k0", "sf-thought-lead"), "the first thought leads the chain");
 		assert!(has("b.k0", "sf-thought-more"), "the next reply's thought follows it");
 	}

@@ -1242,52 +1242,55 @@ impl LocalState {
 /// The view's record of one drawn node.
 pub struct Mounted {
 	/// Its kind when drawn.
-	pub kind:          Kind,
+	pub kind:               Kind,
 	/// Its element's tag ([`kinds::tag`]): another one remounts the node.
-	pub tag:           Tag,
+	pub tag:                Tag,
 	/// How it draws its children ([`kinds::children`]): another way remounts
 	/// the node.
-	pub children:      Children,
+	pub children:           Children,
 	/// The node's element.
-	pub el:            NodeId,
+	pub el:                 NodeId,
 	/// Where container kinds put their children (default: `el`).
-	pub slot:          Option<NodeId>,
+	pub slot:               Option<NodeId>,
 	/// The `version` drawn.
-	pub version:       u64,
+	pub version:            u64,
 	/// The `subtree` stamp drawn.
-	pub subtree:       u64,
+	pub subtree:            u64,
 	/// Children drawn, in order.
-	pub kids:          Vec<String>,
+	pub kids:               Vec<String>,
 	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
-	pub fit:           Option<FitWhen>,
+	pub fit:                Option<FitWhen>,
 	/// Editors: the caret element (IME placement, `{caret}` anchors).
-	pub caret:         Option<NodeId>,
+	pub caret:              Option<NodeId>,
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
-	size:              Size,
+	size:                   Size,
 	/// The visible interval a scroll-dependent fitter last fitted to, else
 	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
-	sight:             Option<[f32; 2]>,
+	sight:                  Option<[f32; 2]>,
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
-	items:             Option<ItemsRevision>,
+	items:                  Option<ItemsRevision>,
 	/// Subtree layout revision consumed by the last completed fit.
-	layout:            u64,
+	layout:                 u64,
 	/// Dock and layer layout revisions consumed by the last completed fit
 	/// ([`FitWhen::regions`]).
-	region_rev:        [u64; 2],
+	region_rev:             [u64; 2],
 	/// Whether the pointer handlers of `actions` are attached.
-	handlers:          bool,
+	handlers:               bool,
 	/// Whether the pointer handlers of a `drag` container are attached
 	/// ([`crate::drag`]).
-	pub(crate) drags:  bool,
+	pub(crate) drags:       bool,
 	/// Whether the pointer handlers of `actions.swipe` are attached
 	/// ([`crate::swipe`]).
-	pub(crate) swipes: bool,
+	pub(crate) swipes:      bool,
 	/// The [`Walk::pass`] that last drew it.
-	drawn:             u64,
+	drawn:                  u64,
+	/// A folded block's stand-in element, hydrated in place by `sync_node`
+	/// when its fold opens.
+	pub(crate) folded_stub: bool,
 	/// Kind-specific state.
-	pub state:         Option<Box<dyn Any>>,
+	pub state:              Option<Box<dyn Any>>,
 }
 
 impl Mounted {
@@ -1688,29 +1691,29 @@ struct Fits {
 /// it heads.
 pub struct Transcript {
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
-	blocks:       Blocks,
+	pub(crate) blocks: Blocks,
 	/// The prompts [`View::marks`] last reported.
-	prompts:      Vec<Prompt>,
+	prompts:           Vec<Prompt>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:         f32,
+	flow:              f32,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:      (f32, f32),
+	spacing:           (f32, f32),
 	/// The host paces transcript mounts ([`View::pace`]).
-	paced:        bool,
+	paced:             bool,
 	/// Mount budget shared by all syncs and fits in a frame.
-	fill:         Filling,
+	fill:              Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
 	/// of its next fit.
-	back:         bool,
+	back:              bool,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
-	aside:        bool,
+	aside:             bool,
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:    HashMap<String, fold::Head>,
+	pub folds:         HashMap<String, fold::Head>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts: HashMap<String, thoughts::Chain>,
+	pub thoughts:      HashMap<String, thoughts::Chain>,
 }
 
 /// The program's `reveal` and `scroll` requests as handled, and the host
@@ -2032,37 +2035,43 @@ struct Filling {
 /// `main`'s blocks as the items of its engine virtual container, kept in
 /// step with the document between syncs: a streaming frame revisits only
 /// the blocks stamped since the last one, and a scroll none.
-struct Blocks {
+pub(crate) struct Blocks {
 	/// `main`'s `version` (its child list) `keys` and `sigs` follow;
 	/// `u64::MAX`: take them again.
-	version:   u64,
+	version:             u64,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree:   u64,
+	subtree:             u64,
 	/// Each block's item key by id: never reused for another block.
-	keys:      HashMap<Arc<str>, u64>,
+	keys:                HashMap<Arc<str>, u64>,
 	/// The last key handed out.
-	next_key:  u64,
+	next_key:            u64,
 	/// The blocks' content as their estimates count it.
-	wraps:     Wraps,
+	wraps:               Wraps,
 	/// Each block's [`decor_sig`], in `main`'s order.
-	sigs:      Vec<u64>,
+	sigs:                Vec<u64>,
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
 	/// [`View::marks`] reads these instead of every block's props.
-	prompts:   Vec<bool>,
+	prompts:             Vec<bool>,
 	/// The blocks' elements mounted in `main` — the window and the engine's
 	/// held blocks — in child order.
-	order:     Vec<NodeId>,
+	order:               Vec<NodeId>,
 	/// Scratch for the next child order, reused across sync and fit.
-	next:      Vec<NodeId>,
+	next:                Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
-	listed:    HashSet<Arc<str>>,
+	listed:              HashSet<Arc<str>>,
+	/// The blocks of the work fold's folded steps: mounted as stubs instead
+	/// of their whole trees.
+	folded:              HashSet<Arc<str>>,
+	/// At least one folded block was unfolded since the last `sync_region` and
+	/// needs its stub hydrated.
+	pub(crate) unfolded: bool,
 	/// Scratch block indices mounted in `main`, reused across sync and fit.
-	mounted:   Vec<usize>,
+	mounted:             Vec<usize>,
 	/// Scratch `(index, el)` pairs for held blocks outside `main`'s window.
-	held:      Vec<(usize, NodeId)>,
+	held:                Vec<(usize, NodeId)>,
 	/// Scratch previous `m.kids` buffer reused when mounted blocks change.
-	prev_kids: Vec<String>,
+	prev_kids:           Vec<String>,
 }
 
 impl Blocks {
@@ -2079,6 +2088,8 @@ impl Blocks {
 			order:     Vec::new(),
 			next:      Vec::new(),
 			listed:    HashSet::default(),
+			folded:    HashSet::default(),
+			unfolded:  false,
 			mounted:   Vec::new(),
 			held:      Vec::new(),
 			prev_kids: Vec::new(),
