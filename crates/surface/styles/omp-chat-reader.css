@@ -110,6 +110,11 @@
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md p {
 	margin: 0 0 10px;
 }
+/* the reply's last paragraph leaves the space after it to the block gap, so the work run under
+   it sits close */
+.sf-chat-reader [data-role^='omp.assistant'] > .sf-md:last-child .md:last-child > p:last-child {
+	margin-bottom: 0;
+}
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md strong {
 	font-weight: 600;
 }
