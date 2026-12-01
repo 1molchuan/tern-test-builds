@@ -957,7 +957,9 @@
 }
 /* attachments: a row of 44px tiles above the text, each a preview (the image,
    or a pasted text's leading lines as a tiny page) beside its `#N` token and
-   caption (pixel size, line count). omp's card body folds into the tile's grid. */
+   caption (pixel size, line count). omp's card body folds into the tile's grid.
+   An attachment still loading has a spinner for its preview, "Loading…" for its
+   caption and a progress line along the card's foot. */
 [data-role='omp.composer.chips'] {
 	gap: 6px;
 }
@@ -967,12 +969,23 @@
 	grid-template-rows: 1fr 1fr;
 	column-gap: 9px;
 	align-items: center;
+	position: relative;
 	height: 44px;
 	max-width: 220px;
 	padding: 4px 12px 4px 4px;
 	border-radius: 10px;
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-progress {
+	position: absolute;
+	left: 10px;
+	right: 10px;
+	bottom: 2px;
+}
+.sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-progress .track {
+	min-width: 0;
+	height: 2px;
 }
 .sf-card[data-role='omp.composer.chip'] > .sf-card-head {
 	grid-column: 2;
