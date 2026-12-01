@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - **Fold tool calls** shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer arrives; click a step to open it
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
 - Clicking an agent's name in a reply opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation (needs the latest omp)
+- Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow
 
 ### Fixed
 

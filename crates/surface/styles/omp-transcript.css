@@ -490,6 +490,92 @@
 [data-role='omp.assistant'] .sf-image .sf-img-frame {
 	max-height: calc(20 * var(--sf-lh));
 }
+/* pictures the reply itself shows (an <img>, an image in the answer): centered at their own size,
+   never stretched, lifted off the page by a hairline ring and a soft shadow that stays on hover */
+[data-role='omp.assistant'] > .sf-image > .sf-img-frame,
+.sf-image[data-role='omp.embed'] > .sf-img-frame {
+	margin: 4px auto;
+	--omp-pic-lift: 0 1px 2px rgb(0 0 0 / 8%), 0 10px 28px -8px rgb(0 0 0 / 28%);
+	box-shadow:
+		0 0 0 1px var(--l1),
+		var(--omp-pic-lift);
+}
+[data-role='omp.assistant'] > .sf-image.sf-zoom:hover > .sf-img-frame,
+.sf-image.sf-zoom[data-role='omp.embed']:hover > .sf-img-frame {
+	box-shadow:
+		0 0 0 1px var(--l3),
+		var(--omp-pic-lift);
+}
+/* what the turn's reads showed the agent (omp's read gallery): cards like the web search's sources,
+   each a picture whole on a quiet ground over its name; resting on one shows it larger (the peek
+   card below), a click opens the lightbox, stepping through the grid. Other files read (a PDF, a
+   model) are chips under it */
+.sf-col[data-role='omp.reads'] {
+	margin: 2px 0;
+}
+.sf-row[data-role='omp.reads.images'] {
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.sf-image[data-role='omp.reads.image'] {
+	flex: none;
+	box-sizing: border-box;
+	width: 168px;
+	height: 132px;
+	padding: 6px 6px 26px;
+	border-radius: 10px;
+	background: var(--code-bg);
+	box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
+	transition: box-shadow 0.15s var(--ease);
+	> .sf-img-frame {
+		width: 100%;
+		height: 100%;
+		max-height: none;
+		object-fit: contain;
+		box-shadow: none;
+	}
+	&.sf-zoom:hover {
+		box-shadow: inset 0 0 0 1px var(--l3);
+		transition-duration: 0s;
+	}
+	&.sf-zoom:hover > .sf-img-frame {
+		box-shadow: none;
+	}
+	&:active {
+		box-shadow: inset 0 0 0 1px var(--l4);
+	}
+	/* the name under the picture; the click goes through it to the card */
+	> .sf-img-over {
+		justify-content: flex-end;
+		padding: 0 9px 6px;
+		pointer-events: none;
+	}
+	> .sf-img-over > .sf-text {
+		pointer-events: none;
+		color: var(--t2);
+		font: 500 12px/15px var(--sans);
+	}
+}
+/* the peek: the picture as large as it reads, on the hover card's glass, its path under it; the
+   pointer passes through, so moving along the grid switches peeks */
+.sf-hovercard:has(> [data-role='omp.reads.peek']) {
+	width: auto;
+	max-width: min(720px, calc(100% - 16px));
+	padding: 6px;
+	pointer-events: none;
+}
+.sf-col[data-role='omp.reads.peek'] {
+	gap: 6px;
+	> .sf-image > .sf-img-frame {
+		max-height: min(60vh, 540px);
+		box-shadow: 0 0 0 1px var(--l1);
+	}
+	> .sf-text {
+		padding: 0 3px 1px;
+		color: var(--t3);
+		font: 11px/14px var(--sans);
+	}
+}
 [data-role='omp.user.badges'] {
 	margin-top: -2px;
 }
