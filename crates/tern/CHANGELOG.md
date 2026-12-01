@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 - Notification banners slide off to the right when they time out, like a swiped one, instead of shrinking into the bell
 - Transparent images in the lightbox and file blocks sit on black or white, whichever their content stands out on, instead of a checkerboard that could hide it
 - Mermaid diagrams draw in the interface font and your theme's colors, in rounder boxes with solid lines, dashed only where the diagram asks for it
+- A review's file list marks files reviewed with a check beside each file, green once reviewed, instead of a Mark reviewed button on every row
 
 #### omp & agent chats
 
@@ -49,7 +50,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- The Mark reviewed button in a review's file list and the graph's Find commits button show their labels instead of internal names; searching Settings for "auto update" now finds Update automatically
+- The graph's Find commits button shows its label instead of an internal name; searching Settings for "auto update" now finds Update automatically
 - Keys you type while a large image pastes into a program (such as omp) reach it at once instead of after the whole image
 - Pasting a screenshot into a terminal no longer stalls the window while Tern reads the picture
 

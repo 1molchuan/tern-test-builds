@@ -1007,7 +1007,7 @@ fn mount_row(
 					}
 					<span ref=stat class="ki-stat"/>
 					if review {
-						<button ref=rv class="gr-rv" class:on={read} tabindex="-1" aria-pressed={if read { "true" } else { "false" }} aria-label={tr!("git.changes_files.reviewed")} title={tr!("git.changes_files.reviewed_v")}><i:check/>{if read { tr!("git.changes_files.reviewed") } else { tr!("git.changes_files.mark_reviewed") }}</button>
+						<button ref=rv class="gr-rv" class:on={read} tabindex="-1" aria-pressed={if read { "true" } else { "false" }} aria-label={tr!("git.changes_files.reviewed")} title={tr!("git.changes_files.reviewed_v")}><i:check/></button>
 					}
 					<span ref=acts class="ki-acts"/>
 				</div>
