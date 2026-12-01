@@ -1,3 +1,23 @@
+/* the palette drawings draw in (diagram.rs, figure/): mermaid diagrams take the paper (their
+   ground, behind edge labels: a host framing one fills the frame with it), ink, quiet ink, node
+   fill, outlines and accent; SVG figures all but the paper, plus status and categorical colors.
+   Hosts restyle them where their drawings sit */
+:root {
+	--fig-paper: var(--card);
+	--fig-fg: var(--t1);
+	--fig-muted: var(--t3);
+	--fig-surface: var(--raise);
+	--fig-border: var(--l3);
+	--fig-accent: var(--accent);
+	--fig-success: var(--ok);
+	--fig-warning: var(--warn);
+	--fig-error: var(--bad);
+	--fig-c1: var(--tk-keyword);
+	--fig-c2: var(--tk-string);
+	--fig-c3: var(--tk-function);
+	--fig-c4: var(--tk-type);
+	--fig-c5: var(--tk-number);
+	--fig-c6: var(--tk-variable);
 /* mermaid instrument look */
 .mmd svg {
 	font-family: var(--mono) !important;

@@ -60,7 +60,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
 use stencil_surface::tokens::{OMP_TOKENS, is_fill, omp_var};
-use stencil_termview::contrast::correct;
 use stencil_thread::Wake;
 
 mod css;
@@ -1304,7 +1303,7 @@ fn live(orange: Rgb8, blue: Rgb8, cyan: Rgb8, taken: [Rgb8; 4], bg: Rgb8) -> Rgb
 	// A warm accent or warning can occupy the whole orange band. In that case
 	// use the theme's cool information hue, never its magenta/error family.
 	for c in [orange, blue, cyan] {
-		let c = correct(c, bg, 4.5);
+		let c = c.with_contrast(bg, 4.5);
 		let lch = c.to_oklch();
 		let hue = lch.0[2];
 		if ((30.0..=85.0).contains(&hue) || (185.0..=280.0).contains(&hue))
@@ -1322,19 +1321,8 @@ fn live(orange: Rgb8, blue: Rgb8, cyan: Rgb8, taken: [Rgb8; 4], bg: Rgb8) -> Rgb
 		.map(f64::from)
 		.max_by(|&a, &b| clearance(a).total_cmp(&clearance(b)))
 		.expect("nonempty hue range");
-	correct(
-		lch(
-			if bg.relative_luminance() < 0.179 {
-				0.76
-			} else {
-				0.52
-			},
-			0.13,
-			h,
-		),
-		bg,
-		4.5,
-	)
+	let l = if bg.relative_luminance() < 0.179 { 0.76 } else { 0.52 };
+	lch(l, 0.13, h).with_contrast(bg, 4.5)
 }
 
 /// The theme's orange, the hue ANSI lacks: the palette color nearest it
@@ -1398,7 +1386,7 @@ fn graphic_ink(color: Rgb8, on: Rgb8, dark: bool) -> Rgb8 {
 		let Oklch([l, c, h]) = color.to_oklch();
 		lch((l + 0.13).min(0.83), (c * 1.25).min(0.21), h)
 	};
-	correct(candidate, on, 3.0)
+	candidate.with_contrast(on, 3.0)
 }
 
 /// `c` with its chroma capped at [`TIER_CHROMA`].
@@ -1412,7 +1400,7 @@ fn tame(c: Rgb8) -> Rgb8 {
 fn above(candidate: Rgb8, below: Rgb8, surfaces: &[Rgb8]) -> Rgb8 {
 	let stronger = surfaces.iter().fold(candidate, |ink, &on| {
 		let ceiling = Rgb8::BLACK.contrast(on).max(Rgb8::WHITE.contrast(on));
-		correct(ink, on, (below.contrast(on) + 0.35).min(ceiling))
+		ink.with_contrast(on, (below.contrast(on) + 0.35).min(ceiling))
 	});
 	if surfaces
 		.iter()
@@ -1504,12 +1492,12 @@ fn derive(json: &Json) -> (bool, Variant) {
 		.terminal(term.foreground.as_ref())
 		.or_else(|| token("text"))
 		.unwrap_or_else(|| lch(if dark { 0.92 } else { 0.28 }, (bg_c * 0.5).min(0.012), bg_h));
-	let foreground = correct(text, background, 4.5);
+	let foreground = text.with_contrast(background, 4.5);
 	let page = json
 		.terminal(term.chrome.as_ref())
 		.unwrap_or_else(|| relit(background, if dark { -0.045 } else { -0.035 }));
-	let ink = correct(correct(text, page, 7.0), background, 7.0);
-	let readable = |c: Rgb8, min: f64| correct(c, background, min);
+	let ink = text.with_contrast(page, 7.0).with_contrast(background, 7.0);
+	let readable = |c: Rgb8, min: f64| c.with_contrast(background, min);
 	let accent_raw = token("accent")
 		.or_else(|| token("borderAccent"))
 		.unwrap_or(foreground);
@@ -1547,7 +1535,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let legible = |c: Rgb8| {
 		[background, page, pop]
 			.into_iter()
-			.fold(c, |c, on| correct(c, on, 4.5))
+			.fold(c, |c, on| c.with_contrast(on, 4.5))
 	};
 	let muted = token("muted").map_or_else(|| mix(ink, background, 0.5), tame);
 	let dim = token("dim").map_or_else(|| mix(ink, background, 0.7), tame);
@@ -1587,7 +1575,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 		tones,
 		accent,
 		accent_ink,
-		accent_fill: correct(accent, Rgb8::WHITE, 4.5),
+		accent_fill: accent.with_contrast(Rgb8::WHITE, 4.5),
 		grad: [readable(second, 3.0), accent],
 		wash: [accent, second],
 		status,
@@ -1629,7 +1617,7 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 		let (token, _) = OMP_TOKENS[i];
 		let color = json.color(token).filter(|_| !is_fill(token))?;
 		let min = if hairline(token) { 3.0 } else { 4.5 };
-		Some(grounds.iter().fold(color, |c, &on| correct(c, on, min)))
+		Some(grounds.iter().fold(color, |c, &on| c.with_contrast(on, min)))
 	})
 }
 
@@ -1672,7 +1660,7 @@ fn grow_ansi(
 			})
 			.unwrap_or_else(|| lch(base_l, base_c, hue))
 	})
-	.map(|c| correct(c, background, 3.0));
+	.map(|c| c.with_contrast(background, 3.0));
 	let mut ansi = [Rgb8::BLACK; 16];
 	for (i, &c) in normal.iter().enumerate() {
 		ansi[i + 1] = c;
@@ -1732,7 +1720,7 @@ impl Variant {
 		);
 		let mut out = vec![
 			("--live", c.live.to_string()),
-			("--live-fill", correct(c.live, Rgb8::WHITE, 4.5).to_string()),
+			("--live-fill", c.live.with_contrast(Rgb8::WHITE, 4.5).to_string()),
 			("--tn-page", c.page.to_string()),
 			("--tn-pop", c.pop.to_string()),
 			("--tn-sel", self.selection.to_string()),
@@ -1758,8 +1746,8 @@ impl Variant {
 			("--tn-grad-face", grad_face),
 			("--ok", ok.to_string()),
 			("--bad", bad.to_string()),
-			("--ok-fill", correct(ok, Rgb8::WHITE, 4.5).to_string()),
-			("--bad-fill", correct(bad, Rgb8::WHITE, 4.5).to_string()),
+			("--ok-fill", ok.with_contrast(Rgb8::WHITE, 4.5).to_string()),
+			("--bad-fill", bad.with_contrast(Rgb8::WHITE, 4.5).to_string()),
 			("--warn", warn.to_string()),
 			("--tv-bg", self.background.to_string()),
 			("--tv-fg", self.foreground.to_string()),
@@ -2229,7 +2217,7 @@ mod tests {
 				("--bad-fill", v.chrome.status[1]),
 				("--live-fill", v.chrome.live),
 			] {
-				let fill = correct(tone, Rgb8::WHITE, 4.5);
+				let fill = tone.with_contrast(Rgb8::WHITE, 4.5);
 				assert_eq!(tokens.iter().find(|(name, _)| *name == token).unwrap().1, fill.to_string(),);
 				assert!(fill.contrast(Rgb8::WHITE) >= 4.5, "{}: {token}", theme.name);
 			}

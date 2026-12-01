@@ -82,6 +82,11 @@ html.tn-phone {
 		min-height: 36px;
 		padding: 0 12px;
 	}
+	/* a drawing's tools float over it on hover (content.css): a tap opens its viewer instead, which
+	   has them all */
+	.sf-md .md .mfig:is([data-m], .sfig):not(.source, :has(> .failed)) > .mfig-head {
+		display: none;
+	}
 	.sf-card.clamped > .sf-more {
 		height: 36px;
 		margin: 0 0 4px 24px;

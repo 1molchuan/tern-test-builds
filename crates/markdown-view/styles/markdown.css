@@ -264,24 +264,8 @@
 		white-space: pre-wrap;
 	}
 	/* SVG figures (stencil_diagram_view::figure): the mermaid figure's card; the drawing paints its own
-	   marks on a transparent canvas in the --fig-* palette, at its intrinsic size shrunk to the
-	   column and the viewport, aspect kept */
-	.sfig {
-		--fig-fg: var(--t1);
-		--fig-muted: var(--t3);
-		--fig-surface: var(--raise);
-		--fig-border: var(--l3);
-		--fig-accent: var(--accent);
-		--fig-success: var(--ok);
-		--fig-warning: var(--warn);
-		--fig-error: var(--bad);
-		--fig-c1: var(--tk-keyword);
-		--fig-c2: var(--tk-string);
-		--fig-c3: var(--tk-function);
-		--fig-c4: var(--tk-type);
-		--fig-c5: var(--tk-number);
-		--fig-c6: var(--tk-variable);
-	}
+	   marks on a transparent canvas in the --fig-* palette (stencil_diagram_view::SHEET), at its
+	   intrinsic size shrunk to the column and the viewport, aspect kept */
 	.sfig-body {
 		min-height: 0;
 		background: none;

@@ -911,7 +911,11 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
-/* mermaid figures read as their fence: ```mermaid · kind, the diagram behind a left rule, ``` */
+/* mermaid figures read as their fence: ```mermaid · kind, the diagram behind a left rule, ```;
+   drawn straight on the transcript, the pane's ground their paper */
+.sf-chat-console .sf-md {
+	--fig-paper: var(--tv-bg, var(--panel));
+}
 .sf-chat-console .sf-md .md .mfig {
 	margin: 2px 0;
 	border-radius: 0;

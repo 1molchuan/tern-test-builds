@@ -402,7 +402,9 @@ pub struct Hooks<A: 'static> {
 	/// controls to them ([`MarkdownHandle::take_fences`]).
 	pub fences:        bool,
 	/// Complete figures get a Source toggle showing their fence's code in
-	/// place of the drawing and a Copy button ([`Builder::figure_tools`]).
+	/// place of the drawing and a Copy button ([`Builder::figure_tools`]);
+	/// their tools, Open too, are titled with their words, so a host's sheet
+	/// may draw them as their icons.
 	pub sources:       bool,
 	/// Code blocks' Copy is an icon (a check once copied), its word its
 	/// tooltip and accessible name, for a compact head
@@ -1054,12 +1056,50 @@ pub fn refresh_locale<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 /// marked.
 enum LocalText {
 	Fence,
-	Copy { label: Option<NodeId>, copied: bool },
+	/// A Copy button: "Copy", "Copied" while `copied`.
+	Copy {
+		label:  NodeId,
+		word:   Word,
+		copied: bool,
+	},
 	MermaidHeading(Option<Rc<str>>),
 	MermaidLabel(Option<Rc<str>>),
-	Open,
-	Source { label: NodeId, figure: NodeId },
+	/// A figure's Open button.
+	Open {
+		label: NodeId,
+		word:  Word,
+	},
+	Source {
+		label:  NodeId,
+		figure: NodeId,
+	},
 	SvgLabel,
+}
+
+/// Where a button shows its word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Word {
+	/// Its label.
+	Label,
+	/// Its tooltip and accessible name, the button drawn as its icon alone
+	/// (`.code-icon`).
+	Tip,
+	/// Its label and its tooltip: a figure tool ([`Hooks::sources`]), which a
+	/// host's sheet may draw as its icon alone.
+	Both,
+}
+
+/// Shows button `node`'s `text` where `word` says, `label` being its label.
+fn show_word<A: 'static>(ui: &mut Ui<A>, node: NodeId, label: NodeId, word: Word, text: &str) {
+	if word != Word::Tip {
+		ui.set_text(label, text);
+	}
+	if word != Word::Label {
+		ui.set_attr(node, "title", text.to_owned());
+	}
+	if word == Word::Tip {
+		ui.set_attr(node, "aria-label", text.to_owned());
+	}
 }
 
 fn set_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: LocalText) {
@@ -1070,18 +1110,13 @@ fn set_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: LocalText) {
 fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 	match ui.state::<LocalText>(node) {
 		Some(LocalText::Fence) => ui.set_text(node, &stencil_i18n::tr!("fence.text")),
-		Some(&LocalText::Copy { label, copied }) => {
-			let word = if copied {
+		Some(&LocalText::Copy { label, word, copied }) => {
+			let text = if copied {
 				stencil_i18n::tr!("controls.copied")
 			} else {
 				stencil_i18n::tr!("controls.copy")
 			};
-			if let Some(label) = label {
-				ui.set_text(label, &word);
-			} else {
-				ui.set_attr(node, "title", word.clone());
-				ui.set_attr(node, "aria-label", word);
-			}
+			show_word(ui, node, label, word, &text);
 		},
 		Some(LocalText::MermaidHeading(kind)) => {
 			let kind = mermaid_kind(kind.as_deref());
@@ -1092,7 +1127,9 @@ fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 			let label = mermaid_label(kind.as_deref());
 			ui.set_attr(node, "aria-label", label);
 		},
-		Some(LocalText::Open) => ui.set_text(node, &stencil_i18n::tr!("controls.open")),
+		Some(&LocalText::Open { label, word }) => {
+			show_word(ui, node, label, word, &stencil_i18n::tr!("controls.open"));
+		},
 		Some(&LocalText::Source { label, figure }) => {
 			let title = source_title(ui.has_class(figure, "source"));
 			ui.set_text(label, &stencil_i18n::tr!("controls.source"));
@@ -2328,9 +2365,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let source_range = self.backing.and_then(|source| source.substr_range(text));
 		let full: Arc<str> = Arc::from(text);
 		let copied = 0..text.len();
-		let bare = self.hooks.code_icons;
-		let icon = bare.then_some(Icon::Copy);
-		let copy = self.copy_button(head, icon, bare, Arc::clone(&full), copied.clone());
+		let word = if self.hooks.code_icons {
+			Word::Tip
+		} else {
+			Word::Label
+		};
+		let copy = self.copy_button(head, word, Arc::clone(&full), copied.clone());
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
@@ -2410,26 +2450,26 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		wrap
 	}
 
-	/// Mounts a Copy button (led by `icon`) in `head` that hands
-	/// `text[range]` to [`Hooks::on_copy`] and reads "Copied" for
-	/// [`COPIED_MS`]: a code block's and a figure's. A `bare` one is its
-	/// icon alone (`.code-icon`), a check while copied, the word its tooltip
-	/// and accessible name.
+	/// Mounts a Copy button in `head` that hands `text[range]` to
+	/// [`Hooks::on_copy`] and reads "Copied" for [`COPIED_MS`]: a code
+	/// block's and a figure's, showing its word where `word` says. One that
+	/// may be drawn as its icon (any but [`Word::Label`]) is led by the copy
+	/// icon, a check while copied; a [`Word::Tip`] one is `.code-icon`.
 	fn copy_button(
 		&mut self,
 		head: NodeId,
-		icon: Option<Icon>,
-		bare: bool,
+		word: Word,
 		text: Arc<str>,
 		range: Range<usize>,
 	) -> ButtonHandle {
+		let icon = (word != Word::Label).then_some(Icon::Copy);
 		let button = Button::default().icon(icon).sm(true).quiet(true);
 		let copy = Component::<A>::mount(button, self.ui, head);
-		if bare {
+		if word == Word::Tip {
 			self.ui.add_class(copy.root, "code-icon");
 		}
-		let label = (!bare).then_some(copy.label);
-		set_local_text(self.ui, copy.root, LocalText::Copy { label, copied: false });
+		let state = LocalText::Copy { label: copy.label, word, copied: false };
+		set_local_text(self.ui, copy.root, state);
 		let on_copy = self.hooks.on_copy.clone();
 		self
 			.ui
@@ -2445,9 +2485,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 
 	/// `figure.mfig[data-m]`: header (icon, kind, the Source toggle and Copy,
-	/// Open when handled) and a natural-size diagram body (`div.mfig-body.mmd`,
-	/// an image named by the kind, `.mfig-zoom` and opening as Open does when
-	/// handled).
+	/// Open when handled, titled like them) and a natural-size diagram body
+	/// (`div.mfig-body.mmd`, an image named by the kind, `.mfig-zoom` and
+	/// opening as Open does when handled).
 	pub fn mermaid(&mut self, parent: NodeId, index: usize, source: &str) -> NodeId {
 		let fig = self.el(parent, Tag::Figure, &["mfig"]);
 		self.ui.set_attr(fig, "data-m", index.to_string());
@@ -2471,7 +2511,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				head,
 			);
 			self.ui.add_class(open.root, "mfig-open");
-			set_local_text(self.ui, open.label, LocalText::Open);
+			let word = if self.hooks.sources {
+				Word::Both
+			} else {
+				Word::Label
+			};
+			set_local_text(self.ui, open.root, LocalText::Open { label: open.label, word });
 			let source = Arc::clone(&source);
 			self
 				.ui
@@ -2493,12 +2538,13 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 
 	/// Appends figure `fig`'s Source toggle (`button.mfig-source`) and Copy
-	/// (`button.mfig-copy`) to `head` when the host asks for them
-	/// ([`Hooks::sources`]). Pressed, the toggle shows the fence's `source`
-	/// in place of the drawing (`figure.mfig.source`) as `pre.mfig-src`,
-	/// highlighted as `lang` and built on the first press; its state lives in
-	/// the DOM, so a figure drawn again (a new window mounting it, a restyle)
-	/// shows its drawing. Copy hands `source` to [`Hooks::on_copy`].
+	/// (`button.mfig-copy`), each titled with its word, to `head` when the
+	/// host asks for them ([`Hooks::sources`]). Pressed, the toggle shows the
+	/// fence's `source` in place of the drawing (`figure.mfig.source`) as
+	/// `pre.mfig-src`, highlighted as `lang` and built on the first press; its
+	/// state lives in the DOM, so a figure drawn again (a new window mounting
+	/// it, a restyle) shows its drawing. Copy hands `source` to
+	/// [`Hooks::on_copy`].
 	pub fn figure_tools(&mut self, fig: NodeId, head: NodeId, lang: &str, source: &str) {
 		if !self.hooks.sources {
 			return;
@@ -2516,8 +2562,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		set_local_text(self.ui, toggle.root, LocalText::Source { label: toggle.label, figure: fig });
 		let lang = lang.to_ascii_lowercase();
 		let source: Arc<str> = Arc::from(source.strip_suffix('\n').unwrap_or(source));
-		let copy =
-			self.copy_button(head, Some(Icon::Copy), false, Arc::clone(&source), 0..source.len());
+		let copy = self.copy_button(head, Word::Both, Arc::clone(&source), 0..source.len());
 		self.ui.add_class(copy.root, "mfig-copy");
 		self
 			.ui
@@ -2806,19 +2851,19 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 }
 
-/// Shows Copy button `copy` as having `copied` (Copied, an icon-only one's
-/// check) or not (Copy).
+/// Shows Copy button `node` as having `copied` (Copied, its icon a check) or
+/// not (Copy).
 fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
-	let Some(LocalText::Copy { label, copied: current }) = ui.state_mut(node) else {
+	let Some(LocalText::Copy { word, copied: current, .. }) = ui.state_mut(node) else {
 		return;
 	};
 	if *current == copied {
 		return;
 	}
 	*current = copied;
-	let bare = label.is_none();
+	let iconic = *word != Word::Label;
 	update_local_text(ui, node);
-	if bare {
+	if iconic {
 		let icon = ui
 			.children(node)
 			.iter()

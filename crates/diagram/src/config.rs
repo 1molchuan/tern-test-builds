@@ -1,182 +1,65 @@
-//! The page's mermaid configuration, copied from the web prototype
-//! (`research/explorations/agent-canvas/workspace/index.html`, the `Mmd`
-//! wrapper at L1205-1294 and the `.mmd svg …` overrides at L549-571).
-
-use std::borrow::Cow;
+//! mermaid's configuration for a [`Theme`]: layout spacing, labels in the
+//! page's sans, every theme variable derived from the theme's few colors
+//! ([`Inks`]), and the CSS that restyles what the variables cannot
+//! ([`theme_css`], [`page_css`]).
 
 use serde_json::{Map, Value, json};
+use stencil_color::Rgb8;
 
-use crate::{Theme, measure::LETTER_SPACING_PX};
+use crate::{Theme, colors::Inks, measure::LETTER_SPACING_PX};
 
-/// `FONT` (L1210): the mermaid `fontFamily` and `themeVariables.fontFamily`.
-pub const FONT: &str = r#""Ioskeley Mono Term", ui-monospace, Menlo, monospace"#;
+/// The mermaid `fontFamily` and `themeVariables.fontFamily`: the page's sans.
+pub const FONT: &str = r#""Geist", ui-sans-serif, system-ui, sans-serif"#;
 
-/// `--mono` (L26): the family stack the page's `.mmd svg` overrides force on
-/// every label.
-const MONO: &str = r#""Ioskeley Mono Term",ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace"#;
+/// `themeVariables.fontSize`: the node label size.
+pub const FONT_SIZE: &str = "13px";
 
-/// `themeVariables.fontSize` (L1213, L1227): the diagram font size.
-pub const FONT_SIZE: &str = "12.5px";
+/// Font size in px of edge and cluster labels ([`theme_css`]).
+pub const SMALL_LABEL_PX: f64 = 11.5;
 
-/// Font size in px the page's CSS gives edge and cluster labels (L559, L562).
-pub const SMALL_LABEL_PX: f64 = 11.0;
-
-/// `flowchart.nodeSpacing` (L1248).
+/// `flowchart.nodeSpacing`.
 const NODE_SPACING: u32 = 34;
 
-/// `flowchart.rankSpacing` (L1248).
+/// `flowchart.rankSpacing`.
 const RANK_SPACING: u32 = 46;
 
-/// Link stroke the page's CSS special-cases (L555, L557).
-pub const ACCENT_LINK: &str = "3b6cff";
+/// Corner radius in px of a node's box.
+pub const NODE_RADIUS: &str = "7";
 
-/// Dark-mode stroke for accent links (L557).
-pub const DARK_ACCENT_LINK: &str = "#4f9bff";
+/// Corner radius in px of a cluster's (subgraph's) box.
+pub const CLUSTER_RADIUS: &str = "10";
 
-/// `THEMES.light` (L1212-1224), minus `fontFamily`/`darkMode` which
-/// [`theme_variables`] adds.
-const LIGHT: &[(&str, &str)] = &[
-	("fontSize", FONT_SIZE),
-	("background", "#ffffff"),
-	("primaryColor", "#ffffff"),
-	("primaryTextColor", "#1b1c20"),
-	("primaryBorderColor", "#b9bdc8"),
-	("secondaryColor", "#f4f6fb"),
-	("secondaryBorderColor", "#c9ccd6"),
-	("secondaryTextColor", "#1b1c20"),
-	("tertiaryColor", "#f7f7f5"),
-	("tertiaryBorderColor", "#d6d8de"),
-	("tertiaryTextColor", "#1b1c20"),
-	("lineColor", "#8b909c"),
-	("textColor", "#3a3b42"),
-	("mainBkg", "#ffffff"),
-	("nodeBorder", "#b9bdc8"),
-	("clusterBkg", "#f7f8fa"),
-	("clusterBorder", "#d8dbe2"),
-	("titleColor", "#55575f"),
-	("edgeLabelBackground", "#ffffff"),
-	("actorBkg", "#ffffff"),
-	("actorBorder", "#b9bdc8"),
-	("actorTextColor", "#1b1c20"),
-	("actorLineColor", "#d0d3da"),
-	("signalColor", "#6d7280"),
-	("signalTextColor", "#1b1c20"),
-	("labelBoxBkgColor", "#f7f8fa"),
-	("labelBoxBorderColor", "#c9ccd6"),
-	("labelTextColor", "#3a3b42"),
-	("loopTextColor", "#55575f"),
-	("noteBkgColor", "#f4f6fb"),
-	("noteBorderColor", "#c9ccd6"),
-	("noteTextColor", "#3a3b42"),
-	("activationBkgColor", "#eef3ff"),
-	("activationBorderColor", "#3b6cff"),
-	("sequenceNumberColor", "#ffffff"),
-	("stateBkg", "#ffffff"),
-	("stateBorder", "#b9bdc8"),
-	("transitionColor", "#8b909c"),
-	("transitionLabelColor", "#55575f"),
-	("specialStateColor", "#3a3b42"),
-	("compositeBackground", "#f7f8fa"),
-	("altBackground", "#f7f8fa"),
+/// Width of links and sequence messages.
+const LINE_WIDTH: &str = "1.2px";
+
+/// Keys a source's directives and front matter may not set: merman's own
+/// hardened list, then the theme and the label font, so a diagram always
+/// wears the host's theme and measures in the face it draws in.
+const SECURE: [&str; 12] = [
+	"secure",
+	"securityLevel",
+	"startOnLoad",
+	"maxTextSize",
+	"suppressErrorRendering",
+	"maxEdges",
+	"themeCSS",
+	"theme",
+	"themeVariables",
+	"darkMode",
+	"fontFamily",
+	"fontSize",
 ];
 
-/// `THEMES.dark` (L1226-1238), minus `fontFamily`/`darkMode`, with the
-/// surfaces lifted onto the theme's dark card
-/// (`crates/theme-geist/styles/theme.css`): nodes a step above it, clusters a
-/// step below.
-const DARK: &[(&str, &str)] = &[
-	("fontSize", FONT_SIZE),
-	("background", "#161619"),
-	("primaryColor", "#1b1b1f"),
-	("primaryTextColor", "#ededed"),
-	("primaryBorderColor", "#3a3b40"),
-	("secondaryColor", "#1e1f22"),
-	("secondaryBorderColor", "#34353a"),
-	("secondaryTextColor", "#ededed"),
-	("tertiaryColor", "#18181b"),
-	("tertiaryBorderColor", "#2c2d31"),
-	("tertiaryTextColor", "#ededed"),
-	("lineColor", "#6b6e77"),
-	("textColor", "#b8b9bd"),
-	("mainBkg", "#1b1b1f"),
-	("nodeBorder", "#3a3b40"),
-	("clusterBkg", "#121214"),
-	("clusterBorder", "#2a2b2f"),
-	("titleColor", "#8f9097"),
-	("edgeLabelBackground", "#161619"),
-	("actorBkg", "#1b1b1f"),
-	("actorBorder", "#3a3b40"),
-	("actorTextColor", "#ededed"),
-	("actorLineColor", "#2e2f33"),
-	("signalColor", "#8a8c94"),
-	("signalTextColor", "#ededed"),
-	("labelBoxBkgColor", "#1e1f22"),
-	("labelBoxBorderColor", "#34353a"),
-	("labelTextColor", "#b8b9bd"),
-	("loopTextColor", "#8f9097"),
-	("noteBkgColor", "#1e1f22"),
-	("noteBorderColor", "#34353a"),
-	("noteTextColor", "#b8b9bd"),
-	("activationBkgColor", "#10203f"),
-	("activationBorderColor", "#3b6cff"),
-	("sequenceNumberColor", "#08080a"),
-	("stateBkg", "#1b1b1f"),
-	("stateBorder", "#3a3b40"),
-	("transitionColor", "#6b6e77"),
-	("transitionLabelColor", "#8f9097"),
-	("specialStateColor", "#b8b9bd"),
-	("compositeBackground", "#121214"),
-	("altBackground", "#18181b"),
-];
-
-/// Variables mermaid derives from [`LIGHT`] that merman 0.8.0 derives
-/// differently from 0.8.0-alpha.6, pinned to alpha.6's values, which the
-/// page's mermaid 11.16 rendering matched: state labels (0.8.0 copies
-/// `stateBkg`, white on white), the end state's fill, state cluster and edge
-/// label boxes, flowchart `.arrowheadPath` and the tooltip border.
-const LIGHT_DERIVED: &[(&str, &str)] = &[
-	("stateLabelColor", "#333"),
-	("innerEndBackground", "hsl(40.5882352941, 60%, 83.3333333333%)"),
-	("compositeTitleBackground", "#fff4dd"),
-	("labelBackgroundColor", "#fff4dd"),
-	("arrowheadColor", "#8b909c"),
-	("border2", "#d8dbe2"),
-];
-
-/// [`LIGHT_DERIVED`] for [`DARK`].
-const DARK_DERIVED: &[(&str, &str)] = &[
-	("stateLabelColor", "#eee"),
-	("innerEndBackground", "hsl(40.5882352941, 60%, 100%)"),
-	("compositeTitleBackground", "#fff4dd"),
-	("labelBackgroundColor", "#fff4dd"),
-	("arrowheadColor", "#6b6e77"),
-	("border2", "#2a2b2f"),
-];
-
-/// Page tokens the `.mmd svg` overrides read through `var(...)`.
-struct Tokens {
-	/// `--t3` (light L18; dark: the kit's): tertiary text.
-	t3:   &'static str,
-	/// `--card` (light L16; dark: the kit's): the surface diagrams sit on.
-	card: &'static str,
-}
-
-const fn tokens(theme: Theme) -> Tokens {
-	match theme {
-		Theme::Light => Tokens { t3: "#8a8c94", card: "#ffffff" },
-		Theme::Dark => Tokens { t3: "#8a8a92", card: "#161619" },
-	}
-}
-
-/// The full `mermaid.initialize` object (L1245-1251) for `theme`, with the
-/// page's `.mmd svg` overrides carried as `themeCSS`.
+/// The full `mermaid.initialize` object for `theme`, with [`theme_css`].
 ///
 /// merman (since 0.8.0) defaults to mermaid 12's appearance (ELK layout,
 /// `neo` look, 120px `wrappingWidth` and `minNodeWidth`); `layout`, `look` and
-/// the flowchart/state `wrappingWidth`/`minNodeWidth` pin the page's mermaid 11
+/// the flowchart/state `wrappingWidth`/`minNodeWidth` pin mermaid 11's
 /// defaults instead.
-pub fn site_config(theme: Theme) -> Value {
+pub fn site_config(theme: &Theme) -> Value {
+	let inks = Inks::of(theme);
 	json!({
+		"secure": SECURE,
 		"startOnLoad": false,
 		"theme": "base",
 		"layout": "dagre",
@@ -209,63 +92,90 @@ pub fn site_config(theme: Theme) -> Value {
 			"wrappingWidth": 200,
 			"minNodeWidth": 0,
 		},
-		"themeVariables": theme_variables(theme),
-		"themeCSS": theme_css(theme),
+		"themeVariables": theme_variables(&inks, theme.is_dark()),
+		"themeCSS": theme_css(&inks),
 	})
 }
 
-/// One `THEMES[theme]` entry (L1211-1239), e.g. `variable(theme, "lineColor")`.
-pub fn variable(theme: Theme, name: &str) -> &'static str {
-	theme_pairs(theme)
-		.iter()
-		.find(|&&(key, _)| key == name)
-		.map(|&(_, value)| value)
-		.expect("theme variable is defined in THEMES")
-}
-
-const fn theme_pairs(theme: Theme) -> &'static [(&'static str, &'static str)] {
-	match theme {
-		Theme::Light => LIGHT,
-		Theme::Dark => DARK,
-	}
-}
-
-/// `THEMES[themeName]` (L1211-1239), plus [`LIGHT_DERIVED`]/[`DARK_DERIVED`].
-fn theme_variables(theme: Theme) -> Value {
-	let pairs = theme_pairs(theme);
-	let derived = match theme {
-		Theme::Light => LIGHT_DERIVED,
-		Theme::Dark => DARK_DERIVED,
-	};
-	let mut map = Map::with_capacity(pairs.len() + derived.len() + 2);
+/// Every theme variable a diagram reads, from `inks`: nodes on the surface
+/// in outlines, text in the ink, links between outline and quiet text, the
+/// paper behind labels. mermaid derives the rest (pie slices, git branches)
+/// from these.
+fn theme_variables(inks: &Inks, dark: bool) -> Value {
+	let Inks { paper, fg, muted, surface, border, line, accent, well, wash } = *inks;
+	let pairs: [(&str, Rgb8); 47] = [
+		("background", paper),
+		("primaryColor", surface),
+		("primaryTextColor", fg),
+		("primaryBorderColor", border),
+		("secondaryColor", well),
+		("secondaryBorderColor", border),
+		("secondaryTextColor", fg),
+		("tertiaryColor", well),
+		("tertiaryBorderColor", border),
+		("tertiaryTextColor", fg),
+		("lineColor", line),
+		("textColor", fg),
+		("mainBkg", surface),
+		("nodeBorder", border),
+		("clusterBkg", well),
+		("clusterBorder", border),
+		("titleColor", muted),
+		("edgeLabelBackground", paper),
+		("actorBkg", surface),
+		("actorBorder", border),
+		("actorTextColor", fg),
+		("actorLineColor", border),
+		("signalColor", line),
+		("signalTextColor", fg),
+		("labelBoxBkgColor", well),
+		("labelBoxBorderColor", border),
+		("labelTextColor", muted),
+		("loopTextColor", muted),
+		("noteBkgColor", well),
+		("noteBorderColor", border),
+		("noteTextColor", fg),
+		("activationBkgColor", wash),
+		("activationBorderColor", accent),
+		("sequenceNumberColor", paper),
+		("stateBkg", surface),
+		("stateBorder", border),
+		("transitionColor", line),
+		("transitionLabelColor", muted),
+		("specialStateColor", fg),
+		("compositeBackground", well),
+		("altBackground", well),
+		// Variables mermaid would derive with its own color math.
+		("stateLabelColor", fg),
+		("innerEndBackground", surface),
+		("compositeTitleBackground", surface),
+		("labelBackgroundColor", paper),
+		("arrowheadColor", line),
+		("border2", border),
+	];
+	let mut map = Map::with_capacity(pairs.len() + 3);
 	map.insert("fontFamily".to_owned(), FONT.into());
-	map.insert("darkMode".to_owned(), (theme == Theme::Dark).into());
-	for &(key, value) in pairs.iter().chain(derived) {
-		map.insert(key.to_owned(), value.into());
+	map.insert("fontSize".to_owned(), FONT_SIZE.into());
+	map.insert("darkMode".to_owned(), dark.into());
+	for (key, color) in pairs {
+		map.insert(key.to_owned(), color.to_string().into());
 	}
 	Value::Object(map)
 }
 
-/// The `!important` half of the page's "mermaid instrument look" (L549-571)
-/// as mermaid `themeCSS`: merman scopes it under the diagram id like mermaid
-/// does, so the `.mmd svg` prefix is dropped and `var(--t3)`/`var(--card)`/
-/// `var(--mono)` become concrete theme values. merman's foreignObject
-/// fallback reads these to style label text and backgrounds.
+/// The theme CSS that outranks mermaid's own rules (`!important`): labels in
+/// the page's sans, edge and cluster labels small and quiet on the paper,
+/// hairline outlines and lines. merman scopes it under the diagram id like
+/// mermaid does, and its `<foreignObject>` fallback reads it to style label
+/// text and backgrounds.
 ///
-/// The non-important declarations live in [`page_css`]: on the page they
-/// lose to every rule mermaid scopes under `#id`, which an id-scoped
-/// `themeCSS` copy would not.
-///
-/// L550 (`.mmd svg{font-family}`) targets the root, which the `fontFamily`
-/// config already covers with the same stack. L554-557 (`.flowchart-link`
-/// dashes keyed on `[style*=…]` substrings) are resolved per link in
-/// `restyle` (`lib.rs`), since usvg has no `*=` operator.
-fn theme_css(theme: Theme) -> String {
-	let Tokens { t3, card } = tokens(theme);
+/// Links keep the pattern their source gives them: mermaid's
+/// `.edge-pattern-dotted` dashes `-.->`, `.edge-thickness-thick` widens `==>`.
+fn theme_css(inks: &Inks) -> String {
+	let (muted, paper) = (inks.muted, inks.paper);
 	let small = SMALL_LABEL_PX;
 	format!(
-		// L551, L553, L558-562 (important parts), L567-571 (important parts)
-		"text,.nodeLabel,.edgeLabel,.label,span,p{{font-family:{MONO}!important}}.node rect,.node \
+		"text,.nodeLabel,.edgeLabel,.label,span,p{{font-family:{FONT}!important}}.node rect,.node \
 		 polygon,.node path,.node \
 		 circle{{stroke-width:1px!important}}.edgeLabel{{color:{t3}!important}}.edgeLabel \
 		 p,.edgeLabel \
@@ -273,51 +183,16 @@ fn theme_css(theme: Theme) -> String {
 		 edgeLabel rect,.labelBkg{{fill:{card}!important;background:{card}!important;opacity:1!\
 		 important}}.cluster rect{{stroke-width:1px!important}}.cluster-label \
 		 .nodeLabel,.cluster-label \
-		 span{{color:{t3}!important;font-size:{small}px!important}}.messageLine0,.\
-		 messageLine1{{stroke-width:1px!important}}.messageLine1{{stroke-dasharray:2 \
-		 3!important}}.actor{{stroke-width:1px!important}}.loopLine{{stroke-width:1px!important}}.\
-		 transition{{stroke-width:1px!important}}"
+		 span{{color:{muted}!important;font-size:{small}px!important}}.messageLine0,.\
+		 messageLine1{{stroke-width:{LINE_WIDTH}!important}}.actor{{stroke-width:1px!important}}.\
+		 loopLine{{stroke-width:1px!important}}.transition{{stroke-width:{LINE_WIDTH}!important}}"
 	)
 }
 
-/// The non-important half of L549-571, injected unscoped into the SVG so it
-/// has lower specificity than every `#id`-scoped mermaid rule, exactly as the
-/// page's `.mmd svg …` selectors do in the browser (e.g. mermaid's
-/// `.edge-pattern-solid{stroke-dasharray:0}` keeps state transitions solid
-/// and its `.loopLine{stroke-dasharray:2,2}` wins over L570).
-///
-/// `rx`/`ry` (L552, L561) and `filter` (L565) are CSS properties usvg ignores
-/// in stylesheets; `restyle` mirrors them as attributes.
+/// Rules injected unscoped into the SVG, so every `#id`-scoped mermaid rule
+/// outranks them: arrowheads unstroked, labels in the page body's letter
+/// spacing. Corner radii are CSS properties usvg ignores in stylesheets;
+/// `restyle` writes them as attributes.
 pub fn page_css() -> String {
-	format!(
-		// L552, L554, L561, L563, L570, L571; L80: labels inherit the page
-		// body's letter spacing.
-		".node rect{{rx:3px;ry:3px}}.flowchart-link{{stroke-width:1px}}.cluster \
-		 rect{{rx:8px;ry:8px}}marker path{{stroke:none}}.loopLine{{stroke-dasharray:2 \
-		 3}}.transition{{stroke-dasharray:2 3}}text{{letter-spacing:{LETTER_SPACING_PX}px}}"
-	)
-}
-
-/// `themed()` (L1241): agent-written sources declare a light-tinted
-/// `classDef accent`; in dark mode the first such declaration is restyled.
-pub fn themed_source(source: &str, theme: Theme) -> Cow<'_, str> {
-	const LIGHT_ACCENT: &str = "classDef accent fill:#eef3ff,stroke:#3b6cff";
-	const LIGHT_ACCENT_COLOR: &str = ",color:#1c3a9e";
-	const DARK_ACCENT: &str = "classDef accent fill:#0d1a36,stroke:#44a4ff,color:#cfe3ff";
-
-	if theme == Theme::Light {
-		return Cow::Borrowed(source);
-	}
-	let Some(start) = source.find(LIGHT_ACCENT) else {
-		return Cow::Borrowed(source);
-	};
-	let mut end = start + LIGHT_ACCENT.len();
-	if source[end..].starts_with(LIGHT_ACCENT_COLOR) {
-		end += LIGHT_ACCENT_COLOR.len();
-	}
-	let mut out = String::with_capacity(source.len() + DARK_ACCENT.len());
-	out.push_str(&source[..start]);
-	out.push_str(DARK_ACCENT);
-	out.push_str(&source[end..]);
-	Cow::Owned(out)
+	format!("marker path{{stroke:none}}text{{letter-spacing:{LETTER_SPACING_PX}px}}")
 }

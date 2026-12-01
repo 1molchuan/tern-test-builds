@@ -30,9 +30,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			.ok_or_else(|| tr!(@i18n, "example.unnamed_fixture"))?
 			.to_string_lossy();
 		let source = std::fs::read_to_string(path)?;
-		for theme in Theme::ALL {
-			let target = out_dir.join(format!("{name}-{}.png", theme.name()));
-			let rendered = render(&source, theme, &fonts).and_then(|diagram| {
+		for (theme_name, theme) in [("light", Theme::LIGHT), ("dark", Theme::DARK)] {
+			let target = out_dir.join(format!("{name}-{theme_name}.png"));
+			let rendered = render(&source, &theme, &fonts).and_then(|diagram| {
 				let raster = Parsed::new(&diagram, &fonts)?.rasterize(2.0)?;
 				Ok((diagram, raster))
 			});
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 						"{}",
 						tr!(@i18n, "example.render_error",
 							name = &name,
-							theme = theme.name(),
+							theme = theme_name,
 							reason = err.to_string()
 						)
 					);

@@ -25,7 +25,8 @@ use stencil_ui::{
 
 pub use self::diagram::*;
 
-/// Mermaid diagrams' SVG (`.mmd`) and its fallback and waiting states:
+/// The palette drawings draw in (`--fig-*` on `:root`, from the kit's
+/// tokens) and mermaid diagrams' fallback and waiting states (`.mmd`):
 /// added after kit's widget sheets, before the app's.
 pub const SHEET: Sheet = sheet!("mermaid.css", "../styles/mermaid.css");
 

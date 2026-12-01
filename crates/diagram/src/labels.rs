@@ -9,7 +9,7 @@ use usvg::roxmltree::{self, Node};
 
 use crate::{
 	Edit, apply_edits, config, has_class,
-	measure::{Advances, LETTER_SPACING_PX, MONO_ADVANCE_EM, MONO_ASCENT_EM, MONO_DESCENT_EM},
+	measure::{self, ASCENT_EM, Advances, DESCENT_EM},
 	own_attribute, set_attribute,
 };
 
@@ -33,13 +33,13 @@ const LABEL_LINE_HEIGHT: f64 = 1.5;
 ///   fallback centers the text and sizes the background on it (and clips it
 ///   there, as the `foreignObject` viewport does).
 pub struct PageLabels {
-	/// Advances of the characters that are not `0.6em` wide, as layout
-	/// measures them ([`crate::measure::policy`]).
+	/// Advances of the source's characters, as layout measures them
+	/// ([`crate::measure::policy`]).
 	advances: Arc<Advances>,
 }
 
 impl PageLabels {
-	/// The pass for a diagram whose labels' unusual advances are `advances`.
+	/// The pass for a diagram whose characters advance as `advances` lists.
 	pub const fn new(advances: Arc<Advances>) -> Self {
 		Self { advances }
 	}
@@ -120,8 +120,8 @@ fn fix_root_font_size(svg: &str, text: Node, root_id: &str, edits: &mut Vec<Edit
 	}
 }
 
-/// Resizes an edge or cluster label's `foreignObject` to its `11px` text
-/// line (see [`PageLabels`]).
+/// Resizes an edge or cluster label's `foreignObject` to its small text line
+/// (see [`PageLabels`]).
 fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut Vec<Edit>) {
 	let small = object
 		.ancestors()
@@ -143,7 +143,6 @@ fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut 
 	if rows.iter().all(|row| row.is_empty()) {
 		return;
 	}
-	let advance = MONO_ADVANCE_EM * config::SMALL_LABEL_PX + LETTER_SPACING_PX;
 	// mermaid pins labels that overflowed its wrapping width to a fixed-width
 	// `display:table` div; those keep the width and re-wrap the smaller text.
 	let fixed_width = object
@@ -157,7 +156,7 @@ fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut 
 	} else {
 		let width = rows
 			.iter()
-			.map(|row| row_width(row, advance, advances))
+			.map(|row| measure::width_px(advances, row, config::SMALL_LABEL_PX))
 			.fold(0.0, f64::max);
 		(width, rows.len())
 	};
@@ -167,32 +166,22 @@ fn shrink_small_label(svg: &str, object: Node, advances: &Advances, edits: &mut 
 	set_attribute(svg, object, "height", &height.to_string(), edits);
 }
 
-/// Width of `row` at the small label size: `advance` per character, plus what
-/// the characters `advances` lists advance beyond `0.6em`.
-fn row_width(row: &str, advance: f64, advances: &Advances) -> f64 {
-	let (count, extra_em) = row.chars().fold((0_usize, 0.0), |(count, extra_em), ch| {
-		let extra = advances
-			.get(&ch)
-			.map_or_default(|own| own - MONO_ADVANCE_EM);
-		(count + 1, extra_em + extra)
-	});
-	#[expect(clippy::cast_precision_loss, reason = "label lengths are far below 2^52")]
-	let uniform = count as f64 * advance;
-	uniform + extra_em * config::SMALL_LABEL_PX
-}
-
-/// Lines `row` takes when words wrap greedily at `per_line` characters.
-fn wrapped_lines(row: &str, per_line: f64) -> usize {
+/// Lines `row` takes at the small label size when its words wrap greedily at
+/// `width` px.
+fn wrapped_lines(row: &str, width: f64, advances: &Advances) -> usize {
+	let size = config::SMALL_LABEL_PX;
+	let space = measure::width_px(advances, " ", size);
 	let mut lines = 1;
 	let mut used = 0.0;
 	for word in row.split(' ').filter(|word| !word.is_empty()) {
-		#[expect(clippy::cast_precision_loss, reason = "word lengths are far below 2^52")]
-		let len = word.chars().count() as f64;
-		if used > 0.0 && used + 1.0 + len > per_line {
+		let len = measure::width_px(advances, word, size);
+		if used > 0.0 && used + space + len > width {
 			lines += 1;
 			used = len;
+		} else if used > 0.0 {
+			used += space + len;
 		} else {
-			used += if used > 0.0 { 1.0 + len } else { len };
+			used = len;
 		}
 	}
 	lines
@@ -221,8 +210,8 @@ pub fn snap_fallback_baseline(svg: &str, text: Node, edits: &mut Vec<Edit>) {
 	) else {
 		return;
 	};
-	let ascent = (MONO_ASCENT_EM * size).round();
-	let descent = (MONO_DESCENT_EM * size).round();
+	let ascent = (ASCENT_EM * size).round();
+	let descent = (DESCENT_EM * size).round();
 	let baseline = ((line_height - ascent - descent) / 2.0).floor() + ascent;
 	set_attribute(svg, text, "y", &(y - line_height / 2.0 + baseline).to_string(), edits);
 	for name in BASELINES {

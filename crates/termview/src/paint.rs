@@ -779,7 +779,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				_ => None,
 			};
 			if let Some(block) = past_block {
-				let fixed = crate::contrast::correct(fg.to_rgba8().rgb(), block, PAST_CONTRAST);
+				let fixed = fg.to_rgba8().rgb().with_contrast(block, PAST_CONTRAST);
 				fg = Rgba::from(fixed);
 			}
 			if look.attrs.contains(Attrs::DIM) && past_block.is_none() {

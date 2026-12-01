@@ -1,18 +1,9 @@
-//! Text relit to a minimum contrast, and the gradient selection tint.
-//!
-//! [`correct`] relights a text color that reads too faintly on its
-//! background (a past prompt bar's text on its faded block, a theme's chrome
-//! tiers): in Oklch it walks the lightness away from the background and
-//! stops at the first step that passes the WCAG ratio.
-//!
-//! [`selection_tint`] samples the theme's two wash colors at a height and
-//! relights the blend for the background, so selections carry the wash's
-//! gradient down the window.
+//! The gradient selection tint: [`selection_tint`] samples the theme's two
+//! wash colors at a height and relights the blend for the background, so
+//! selections carry the wash's gradient down the window. (Text relit to a
+//! minimum contrast is `Rgb8::with_contrast`.)
 
 use stencil_ui::color::{Oklch, Rgb8};
-
-/// Steps of the lightness walk.
-const STEPS: u32 = 24;
 
 /// Whether `bg` is dark: text on it contrasts more with white than black.
 fn is_dark(bg: Rgb8) -> bool {
@@ -24,32 +15,6 @@ fn is_dark(bg: Rgb8) -> bool {
 fn toward(from: f64, to: f64, t: f64) -> f64 {
 	let d = (to - from + 540.0).rem_euclid(360.0) - 180.0;
 	d.mul_add(t, from).rem_euclid(360.0)
-}
-
-/// `fg` made to read on `bg` with at least `min` WCAG contrast.
-///
-/// Unchanged when it already does; otherwise lighter on a dark background
-/// (darker on a light one) at its own hue and chroma, in the fewest steps
-/// that pass; white (black) when no step does.
-pub fn correct(fg: Rgb8, bg: Rgb8, min: f64) -> Rgb8 {
-	if fg.contrast(bg) >= min {
-		return fg;
-	}
-	let dark = is_dark(bg);
-	let Oklch([l, c, h]) = fg.to_oklch();
-	for step in 1..=STEPS {
-		let t = f64::from(step) / f64::from(STEPS);
-		let lightness = if dark {
-			(1.0 - l).mul_add(t, l)
-		} else {
-			l * (1.0 - t)
-		};
-		let candidate = Rgb8::from_oklch(Oklch([lightness, c, h]));
-		if candidate.contrast(bg) >= min {
-			return candidate;
-		}
-	}
-	if dark { Rgb8::WHITE } else { Rgb8::BLACK }
 }
 
 /// The selection color at height `t` (0 top – 1 bottom of the window).
@@ -78,42 +43,11 @@ pub fn selection_tint(a: Rgb8, b: Rgb8, t: f64, bg: Rgb8) -> Rgb8 {
 mod tests {
 	use super::*;
 
-	/// A light theme's ANSI colors (red, green, yellow, blue, magenta, cyan).
-	const ANSI: [Rgb8; 6] = [
-		Rgb8::from_u32(0xcf3a3f),
-		Rgb8::from_u32(0x1d8a5a),
-		Rgb8::from_u32(0xa86a00),
-		Rgb8::from_u32(0x2f5fe0),
-		Rgb8::from_u32(0x8a4fd8),
-		Rgb8::from_u32(0x0f7f93),
-	];
 	const PAPER: Rgb8 = Rgb8::from_u32(0xfbfbfa);
 
 	/// Degrees between two hues.
 	fn hue_gap(a: f64, b: f64) -> f64 {
 		((a - b + 540.0).rem_euclid(360.0) - 180.0).abs()
-	}
-
-	#[test]
-	fn a_failing_pair_is_corrected_to_the_minimum() {
-		// btop's pale yellow and lsd's light cyan, made for black.
-		for fg in [Rgb8::from_u32(0xffff87), Rgb8::from_u32(0x87d7ff), Rgb8::from_u32(0xdddddd)] {
-			assert!(fg.contrast(PAPER) < 4.5);
-			let fixed = correct(fg, PAPER, 4.5);
-			assert!(fixed.contrast(PAPER) >= 4.5, "{fg} → {fixed}: {:.2}", fixed.contrast(PAPER));
-		}
-		// Dark text meant for paper, shown on black, gets lighter.
-		let black = Rgb8::from_u32(0x000000);
-		let fixed = correct(Rgb8::from_u32(0x303050), black, 4.5);
-		assert!(fixed.contrast(black) >= 4.5);
-	}
-
-	#[test]
-	fn a_passing_pair_is_untouched() {
-		for fg in ANSI {
-			assert_eq!(correct(fg, PAPER, 3.0), fg);
-		}
-		assert_eq!(correct(Rgb8::BLACK, PAPER, 4.5), Rgb8::BLACK);
 	}
 
 	#[test]

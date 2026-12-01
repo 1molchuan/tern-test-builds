@@ -411,7 +411,9 @@
 .sf-md .md .code-out-clear.sf-hidden {
 	display: none;
 }
-/* mermaid figures: a fence-like --code-bg block instead of kit's page card (no dot grid, no 120px floor); wide diagrams scroll sideways */
+/* figures: a fence-like --code-bg block instead of kit's page card (no dot grid, no 120px floor), a
+   head row naming the kind over it: a 3D model's stage, a drawing's code (Source pressed, a diagram
+   mermaid rejects), and in the Console chat every figure; wide drawings shrink to the column */
 .sf-md .md .mfig {
 	margin: 12px 0;
 	border-radius: 10px;
@@ -456,12 +458,16 @@
 	background: none;
 	scrollbar-width: thin;
 }
-/* SVG figures color through the host theme's omp tokens (--omp-*), Tern's own tokens where it has none */
-.sf-md .md .sfig {
+/* drawings (SVG figures, mermaid diagrams) color through the host theme's omp tokens (--omp-*),
+   Tern's own tokens where it has none, on the paper of the figure card they sit in. Set on the
+   markdown, not the figure: a diagram reads its colors from its nearest styled ancestor while its
+   figure is still being built (diagram.rs) */
+.sf-md {
+	--fig-paper: var(--code-bg);
 	--fig-fg: var(--omp-text, var(--tv-fg, var(--t1)));
 	--fig-muted: var(--omp-muted, var(--sf-c-muted));
-	--fig-surface: var(--sf-sel, var(--raise));
-	--fig-border: var(--omp-borderMuted, var(--l3));
+	--fig-surface: var(--l1);
+	--fig-border: var(--l3);
 	--fig-accent: var(--omp-accent, var(--sf-c-accent));
 	--fig-success: var(--omp-success, var(--sf-c-success));
 	--fig-warning: var(--omp-warning, var(--sf-c-warning));
@@ -480,6 +486,83 @@
 	font: inherit;
 	line-height: var(--sf-lh);
 	color: var(--omp-mdCodeBlock, var(--t2));
+}
+:where(.sf-chat-reader, .sf-chat-spine) .sf-md {
+	--fig-paper: var(--card);
+}
+/* drawings (mermaid diagrams, SVG figures) in the Reader and Spine chats are pictures, as a reply's
+   images are: centered at their own size on the paper they are drawn on (--fig-paper), lifted by a
+   hairline ring and a soft shadow. The head's kind goes, the picture names
+   itself; its tools (Source, Copy, Open) float in the corner as icons on glass while the pointer is
+   over the figure or focus is in it, their words their tooltips (hooks.sources) */
+:where(.sf-chat-reader, .sf-chat-spine) .sf-md .md .mfig:is([data-m], .sfig):not(.source, :has(> .failed)) {
+	position: relative;
+	justify-self: center;
+	max-width: 100%;
+	margin: 8px 0 14px;
+	background: none;
+	overflow: visible;
+	> .mfig-body {
+		padding: 14px 16px;
+		border-radius: inherit;
+		background: var(--fig-paper);
+		box-shadow:
+			0 0 0 1px var(--l1),
+			var(--sf-lift);
+		transition: box-shadow 0.15s var(--ease);
+		/* a diagram still being laid out holds a line of the column */
+		> .mmd-wait {
+			width: 240px;
+		}
+	}
+	> .mfig-body.mfig-zoom:hover {
+		box-shadow:
+			0 0 0 1px var(--l3),
+			var(--sf-lift);
+	}
+	> .mfig-head {
+		position: absolute;
+		top: 6px;
+		right: 6px;
+		z-index: 1;
+		gap: 0;
+		height: 28px;
+		padding: 0 2px;
+		border-radius: 8px;
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.15s var(--ease);
+		> :is(.ico, span) {
+			display: none;
+		}
+		/* each tool its icon: the word, its name, is drawn at no size */
+		> .btn {
+			justify-content: center;
+			width: 24px;
+			height: 24px;
+			padding: 0;
+			gap: 0;
+			font-size: 0;
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+	}
+	/* a figure still being written has no tools */
+	> .mfig-head:not(:has(> .btn)) {
+		display: none;
+	}
+	&:hover > .mfig-head,
+	&:focus-within > .mfig-head {
+		opacity: 1;
+		pointer-events: auto;
+	}
 }
 /* a figure's source (its Source toggle) set like the fences around it, in the figure's body room */
 .sf-md .md .mfig-src {

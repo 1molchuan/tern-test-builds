@@ -1,10 +1,15 @@
-//! Every mermaid source the web prototype can render lays out in both themes
-//! and rasterizes.
+//! Every mermaid source the web prototype can render lays out in both kit
+//! themes and rasterizes; labels measure in their own advances, and colors
+//! and link patterns follow the theme and the source.
 
 use std::path::Path;
 
+use stencil_color::Rgba8;
 use stencil_diagram::{Fonts, Parsed, Theme, render};
 use stencil_math::Size;
+
+/// The kit's themes, named.
+const THEMES: [(&str, Theme); 2] = [("light", Theme::LIGHT), ("dark", Theme::DARK)];
 
 fn fixtures() -> Vec<(String, String)> {
 	let dir = Path::new("tests/fixtures");
@@ -37,8 +42,8 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 	let fonts = Fonts::load(fonts_dir());
 	let mut failures = Vec::new();
 	for (name, source) in &fixtures {
-		for theme in Theme::ALL {
-			let label = format!("{name} ({})", theme.name());
+		for (theme_name, theme) in &THEMES {
+			let label = format!("{name} ({theme_name})");
 			let diagram = match render(source, theme, &fonts) {
 				Ok(diagram) => diagram,
 				Err(err) => {
@@ -80,81 +85,72 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 #[test]
 fn rasters_on_a_background_are_opaque_in_the_theme_background() {
 	let fonts = Fonts::load(fonts_dir());
-	for theme in Theme::ALL {
+	for (name, theme) in &THEMES {
 		let diagram = render("graph LR\n  A --> B", theme, &fonts).expect("renders");
 		let parsed = Parsed::new(&diagram, &fonts).expect("parses");
-		let raster = parsed
-			.rasterize_on(2.0, theme.background())
-			.expect("rasterizes");
-		let bg = theme.background().premultiply();
-		assert_eq!(raster.pixels[0], bg, "{}: the corner shows the background", theme.name());
-		assert!(
-			raster.pixels.iter().all(|px| px.0[3] == 255),
-			"{}: every pixel is opaque",
-			theme.name()
-		);
-		assert!(raster.pixels.iter().any(|&px| px != bg), "{}: the diagram is drawn", theme.name());
+		let paper = Rgba8::from(theme.paper);
+		let raster = parsed.rasterize_on(2.0, paper).expect("rasterizes");
+		let bg = paper.premultiply();
+		assert_eq!(raster.pixels[0], bg, "{name}: the corner shows the background");
+		assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "{name}: every pixel is opaque");
+		assert!(raster.pixels.iter().any(|&px| px != bg), "{name}: the diagram is drawn");
 	}
 }
 
 #[test]
 fn standalone_svgs_draw_their_labels_without_fonts() {
 	let fonts = Fonts::load(fonts_dir());
-	let diagram = render("graph LR\n  Alpha --> Beta", Theme::Dark, &fonts).expect("renders");
+	let diagram = render("graph LR\n  Alpha --> Beta", &Theme::DARK, &fonts).expect("renders");
 	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
-	let svg = parsed.to_svg(Theme::Dark.background());
+	let paper = Rgba8::from(Theme::DARK.paper);
+	let svg = parsed.to_svg(paper);
 	assert!(!svg.contains("<text"), "labels are outlines");
 	let drawn = stencil_image::svg::Svg::parse(svg.as_bytes()).expect("standalone SVG parses");
 	assert_eq!(drawn.size(), Size::new(diagram.width, diagram.height));
 	let limits = stencil_image::Limits { side: 4096, pixels: 16_000_000 };
 	let raster = drawn.rasterize(1.0, None, limits).expect("rasterizes");
-	let bg = Theme::Dark.background().premultiply();
+	let bg = paper.premultiply();
 	assert_eq!(raster.pixels[0], bg, "the backdrop fills the corner");
 	assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "opaque");
 	assert!(raster.pixels.iter().any(|&px| px != bg), "the diagram is drawn");
 }
 
+/// A source's light accent class and its accent links (`classDef accent`,
+/// `linkStyle … stroke:#3b6cff`) draw in the theme's accent, whatever it is.
 #[test]
-fn dark_theme_restyles_the_accent_class_and_links() {
+fn the_accent_class_and_links_take_the_theme_accent() {
 	let source = std::fs::read_to_string("tests/fixtures/review-auth-flow-excerpt.mmd")
 		.expect("review fixture");
 	let fonts = Fonts::load(fonts_dir());
-	let light = render(&source, Theme::Light, &fonts).expect("light render");
-	let dark = render(&source, Theme::Dark, &fonts).expect("dark render");
-	assert!(light.svg.contains("#eef3ff"), "light keeps the page's accent fill");
-	assert!(dark.svg.contains("#0d1a36"), "dark swaps in the themed() accent fill");
-	// Links 1,2 are solid accents, 4 is a dashed accent, 0 and 3 are plain
-	// dotted links.
-	let links = |svg: &str, tail: &str| svg.matches(tail).count();
-	assert_eq!(links(&light.svg, "stroke-dasharray:none\""), 2, "solid accent links");
-	assert_eq!(links(&light.svg, "stroke-dasharray:3 3\""), 1, "dashed accent link");
-	assert_eq!(links(&light.svg, "stroke-dasharray:2 3\""), 2, "plain dotted links");
-	assert_eq!(links(&light.svg, "stroke:#4f9bff\""), 0, "light keeps accent link color");
-	assert_eq!(links(&dark.svg, "stroke:#4f9bff\""), 3, "dark recolors every accent link");
+	let theme = Theme { accent: Rgba8([0xff, 0x00, 0x88, 0xff]), ..Theme::LIGHT };
+	let diagram = render(&source, &theme, &fonts).expect("renders");
+	assert!(!diagram.svg.contains("#eef3ff"), "the source's light accent fill is themed");
+	let accent_links = diagram
+		.svg
+		.split("<path")
+		.skip(1)
+		.map(|path| &path[..path.find('>').unwrap_or(path.len())])
+		.filter(|tag| tag.contains("flowchart-link") && tag.contains("stroke:#ff0088"))
+		.count();
+	assert_eq!(accent_links, 3, "links 1, 2 and 4 are the source's accent links");
 }
 
-/// viewBox size mermaid 11.16 gives each fixture in Chrome with the page's
-/// config (light theme), captured from the prototype's own `mermaid.min.js`.
-const CHROME_VIEW_BOXES: &[(&str, f32, f32)] = &[
-	("auth-request-flow-v1", 1308.47, 409.053),
-	("auth-request-flow-v2", 1736.19, 416.139),
-	("billing-request-flow-v1", 1211.34, 206.875),
-	("billing-request-flow-v2", 1461.42, 262.625),
-	("caching-sequence", 981.0, 407.0),
-	("doc-auth-architecture-login-flow", 723.423, 241.31),
-	("doc-auth-audit-unthrottled-login", 1280.0, 364.0),
-	("doc-incident-0412-root-cause", 830.0, 269.0),
-	("review-auth-flow-excerpt", 783.94, 124.75),
-	("seed-request-flow", 878.17, 343.669),
-	("seed-session-lifecycle", 580.205, 407.25),
-	("token-bucket", 347.99, 477.0),
-];
-
-/// Text metrics, label layout and spacing drive every diagram's extent, so
-/// the viewBox pins the whole layout to Chrome's (within a tenth of a px).
+/// A source's theme directive cannot recolor the diagram: it wears the
+/// host's theme.
 #[test]
-fn layout_matches_chrome_view_boxes() {
-	let sources: std::collections::HashMap<String, String> = fixtures().into_iter().collect();
+fn theme_directives_do_not_recolor() {
+	let fonts = Fonts::load(fonts_dir());
+	let source = "%%{init: {\"theme\": \"forest\", \"themeVariables\": {\"primaryColor\": \
+	              \"#ff0000\", \"lineColor\": \"#00ff00\"}}}%%\nflowchart LR\n  A --> B";
+	let diagram = render(source, &Theme::DARK, &fonts).expect("renders");
+	for color in ["#ff0000", "#00ff00"] {
+		assert!(!diagram.svg.to_ascii_lowercase().contains(color), "{color} leaked in");
+	}
+}
+
+/// Links draw solid unless the source dashes them (`-.->`).
+#[test]
+fn links_keep_the_pattern_their_source_gives_them() {
 	let fonts = Fonts::load(fonts_dir());
 	let mut mismatches = Vec::new();
 	for &(name, width, height) in CHROME_VIEW_BOXES {
@@ -169,13 +165,13 @@ fn layout_matches_chrome_view_boxes() {
 			));
 		}
 	}
-	assert!(mismatches.is_empty(), "viewBox drift:\n{}", mismatches.join("\n"));
+	assert_eq!(dashed(parsed.tree().root()), 1, "only the dotted link is dashed");
 }
 
 /// Chinese labels draw in the face the text stack falls back to for them (a
 /// system CJK font such as `PingFang` SC, or Hiragino Sans where `PingFang`'s
-/// outlines are `hvgl`) instead of Ioskeley Mono's `.notdef` (it has no CJK)
-/// or nothing, and node boxes fit that face's advances. Without an installed
+/// outlines are `hvgl`) instead of Geist's `.notdef` (it has no CJK) or
+/// nothing, and node boxes fit that face's advances. Without an installed
 /// CJK font resvg can draw there is nothing to fall back to, and nothing to
 /// check.
 #[test]
@@ -189,7 +185,7 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	}
 	let fonts = Fonts::load(fonts_dir());
 	let diagram = |label: &str| {
-		render(&format!("flowchart LR\n  A[{label}]"), Theme::Light, &fonts).expect("renders")
+		render(&format!("flowchart LR\n  A[{label}]"), &Theme::LIGHT, &fonts).expect("renders")
 	};
 	let width = |label: &str| {
 		diagram(label)
@@ -197,10 +193,10 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 			.expect("node A")
 			.w
 	};
-	// Six ideographs about an em wide where Ioskeley Mono's glyphs take 0.6em,
-	// at the 12.5px label size.
+	// Six ideographs about an em wide where Geist's lowercase takes about
+	// 0.55em, at the 13px label size.
 	let wider = width("客户端/浏览器") - width("abcdef/");
-	assert!((20.0..40.0).contains(&wider), "CJK labels widen their box by {wider}px");
+	assert!((25.0..50.0).contains(&wider), "CJK labels widen their box by {wider}px");
 	// Equally wide labels of different ideographs: only drawn glyphs differ
 	// (tofu boxes all look alike).
 	let pixels = |label: &str| {
@@ -243,7 +239,7 @@ fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
 
 /// Rasterizes `source` at 1x in the light theme.
 fn pixels(fonts: &Fonts, source: &str) -> (u32, u32, Vec<stencil_color::PremulRgba8>) {
-	let diagram = render(source, Theme::Light, fonts).expect("renders");
+	let diagram = render(source, &Theme::LIGHT, fonts).expect("renders");
 	let raster = Parsed::new(&diagram, fonts)
 		.and_then(|parsed| parsed.rasterize(1.0))
 		.expect("rasterizes");
@@ -302,23 +298,4 @@ fn flowchart_labels_with_reserved_characters_draw_quoted() {
   C --> Remote_Host",
 	);
 	assert!(lenient == quoted, "flowchart labels draw differently from their quoted form");
-}
-
-/// Node boxes of the auth architecture figure as Chrome lays them out:
-/// labels measured at `12.5px` with the page's letter spacing.
-#[test]
-fn node_boxes_match_chrome() {
-	let source = std::fs::read_to_string("tests/fixtures/doc-auth-architecture-login-flow.mmd")
-		.expect("doc fixture");
-	let diagram = render(&source, Theme::Light, &Fonts::load(fonts_dir())).expect("renders");
-	for (id, chrome) in
-		[("-login-", [197.98, 94.81, 181.69, 38.75]), ("-session-", [433.04, 181.63, 114.59, 38.75])]
-	{
-		let found = diagram
-			.node_box(|node| node.contains(id))
-			.expect("node exists");
-		for (ours, theirs) in [found.x, found.y, found.w, found.h].into_iter().zip(chrome) {
-			assert!((ours - theirs).abs() < 0.05, "{id}: {found:?} vs Chrome {chrome:?}");
-		}
-	}
 }

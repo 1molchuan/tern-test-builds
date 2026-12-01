@@ -264,6 +264,25 @@ mod tests {
 	}
 
 	#[test]
+	fn with_contrast_relights_only_failing_pairs() {
+		let paper = Rgb8::from_u32(0xfbfbfa);
+		// btop's pale yellow and lsd's light cyan, made for black.
+		for fg in [0xffff87, 0x87d7ff, 0xdddddd].map(Rgb8::from_u32) {
+			assert!(fg.contrast(paper) < 4.5);
+			let fixed = fg.with_contrast(paper, 4.5);
+			assert!(fixed.contrast(paper) >= 4.5, "{fg} → {fixed}: {:.2}", fixed.contrast(paper));
+		}
+		// Dark text meant for paper, shown on black, gets lighter.
+		let fixed = Rgb8::from_u32(0x303050).with_contrast(Rgb8::BLACK, 4.5);
+		assert!(fixed.contrast(Rgb8::BLACK) >= 4.5);
+		// Passing pairs are untouched.
+		for fg in [0xcf3a3f, 0x1d8a5a, 0xa86a00, 0x2f5fe0].map(Rgb8::from_u32) {
+			assert_eq!(fg.with_contrast(paper, 3.0), fg);
+		}
+		assert_eq!(Rgb8::BLACK.with_contrast(paper, 4.5), Rgb8::BLACK);
+	}
+
+	#[test]
 	fn premultiplication_rounds_and_inverts() {
 		assert_eq!(Rgba8([255, 128, 1, 128]).premultiply(), PremulRgba8([128, 64, 1, 128]));
 		assert_eq!(PremulRgba8([64, 32, 0, 128]).unpremultiply(), Rgba8([128, 64, 0, 128]));

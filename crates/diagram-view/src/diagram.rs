@@ -4,32 +4,44 @@
 //! The page's `Mmd.mount(host, src, { fit })` (index.html L1272-1292) puts the
 //! rendered `<svg>` inside a host that gets class `mmd`; context CSS sizes it
 //! (`.mfig-body svg`, `.tl-prev .mmd svg`, `.thumb .mmd svg`, `.rv-mmd svg`).
-//! The painter draws retained geometry for the theme on `:root`, preserving
-//! vector detail through resizing and zoom.
+//! The painter draws retained geometry, preserving vector detail through
+//! resizing and zoom.
+//!
+//! Colors: a diagram draws in the `--fig-paper`, `--fig-fg`, `--fig-muted`,
+//! `--fig-surface`, `--fig-border` and `--fig-accent` tokens its element's
+//! style holds ([`SHEET`](crate::SHEET) sets them from the kit's on `:root`,
+//! hosts restyle them), each unset one the kit's for the document's
+//! appearance. The colors are part of a drawing's identity: a theme switch
+//! draws the diagram again, the last drawing standing in until it lands. Its
+//! layout is the same in every theme, so sizes come from any.
 //!
 //! Markdown fences lay out and prepare their SVG on a worker thread.
 //! Until geometry lands the painter asks for frames; [`settle_diagrams`]
-//! waits for it before offscreen captures. The worker also prepares the other
-//! theme. On wasm32 parsing runs when the UI collects the queued job, one
-//! frame after the request; theme prefetch is skipped. Clipboard raster
+//! waits for it before offscreen captures. On wasm32 parsing runs when the UI
+//! collects the queued job, one frame after the request. Clipboard raster
 //! export remains explicit and separate.
 
+#[cfg(wasm)]
+use std::collections::VecDeque;
 use std::{
 	cell::{Cell, LazyCell, RefCell},
-	collections::VecDeque,
 	hash::{Hash, Hasher},
 	rc::Rc,
 	sync::Arc,
 };
 
 use parking_lot::Mutex;
-use stencil_diagram::{Diagram, Fonts, Parsed};
+use stencil_color::Rgba8;
+use stencil_diagram::{Diagram, Fonts, Parsed, Theme};
 use stencil_hash::HashMap;
-use stencil_kit::Theme;
+use stencil_kit::Theme as Appearance;
 use stencil_thread::Wake;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
-use stencil_ui::{Component, Document, Handle, HasUi, NodeId, PaintCx, Painted, Tag, Ui, gfx};
+use stencil_ui::{
+	Component, ComputedStyle, Document, Handle, HasUi, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
+	gfx,
+};
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -116,10 +128,10 @@ impl DiagramHandle {
 	/// Replaces the diagram (re-renders the host's content).
 	pub fn set_source<A: 'static>(&mut self, ui: &mut Ui<A>, source: &str) {
 		crate::adopt_fonts(&ui.fonts);
-		let theme = Theme::current(ui.document());
+		let theme = theme_at(ui, self.root);
 		let source: Arc<str> = Arc::from(source);
-		let layout = diagram(&source, theme);
-		self.svg = show(ui, self.root, source, self.fit, theme, layout.as_deref(), false);
+		let layout = diagram(&source, &theme);
+		self.svg = show(ui, self.root, source, self.fit, layout.as_deref(), false);
 	}
 
 	/// Viewport rect of the node (`g.node`) whose id satisfies `matches` in the
@@ -134,7 +146,7 @@ impl DiagramHandle {
 		source: &str,
 		matches: impl Fn(&str) -> bool,
 	) -> Option<gfx::Rect> {
-		let diagram = diagram(source, Theme::current(ui.document()))?;
+		let diagram = diagram(source, &theme_at(ui, self.root))?;
 		let node = diagram.node_box(matches)?;
 		let (dest, _) = place(self.fit, ui.rect(self.svg), diagram.width, diagram.height)?;
 		let s = dest.w / diagram.width;
@@ -168,21 +180,20 @@ pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, la
 		Some(other) => observe_turn(ui, host, Arc::clone(&source), Arc::from(other)),
 		None => ui.unobserve_size(host),
 	}
-	let theme = Theme::current(ui.document());
-	let key = (source_hash(&source), theme);
+	let hash = source_hash(&source);
 	// The wasm queue runs its jobs while collecting results. Let the
 	// callback collect them there, never the Markdown build itself.
 	let layout = if cfg!(native) {
-		ready_layout(key)
+		ready_size(hash)
 	} else {
-		cached_layout(key)
+		cached_size(hash)
 	};
 	if let Some(layout) = layout {
-		show(ui, host, source, DiagramFit::Natural, theme, layout.as_deref(), true);
+		show(ui, host, source, DiagramFit::Natural, layout.as_deref(), true);
 		return;
 	}
-	request_layout(key, &source, ui.work_wake());
-	let shown = Shown::new(key.0);
+	request_layout((hash, theme_at(ui, host)), &source, ui.work_wake());
+	let shown = Shown::new(hash);
 	let wait = ui.create(Tag::Div);
 	ui.add_class(wait, "mmd-wait");
 	ui.append(host, wait);
@@ -192,10 +203,10 @@ pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, la
 		if !ui.contains(wait) || ui.parent(wait) != Some(host) {
 			return true;
 		}
-		let Some(layout) = ready_layout(key) else {
+		let Some(layout) = ready_size(hash) else {
 			return false;
 		};
-		show(ui, host, Arc::clone(&source), DiagramFit::Natural, theme, layout.as_deref(), true);
+		show(ui, host, Arc::clone(&source), DiagramFit::Natural, layout.as_deref(), true);
 		true
 	});
 }
@@ -294,19 +305,18 @@ fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
 	if width <= 0.0 || waiting {
 		return;
 	}
-	let theme = Theme::current(ui.document());
-	let turned_key = (source_hash(&turn.turned), theme);
-	let Some(Some(authored)) = ready_layout((source_hash(&turn.authored), theme)) else {
+	let turned_hash = source_hash(&turn.turned);
+	let Some(Some(authored)) = ready_size(source_hash(&turn.authored)) else {
 		return;
 	};
-	let turned = match ready_layout(turned_key) {
+	let turned = match ready_size(turned_hash) {
 		Some(Some(turned)) => turned,
 		Some(None) => return,
 		None => {
-			request_layout(turned_key, &turn.turned, ui.work_wake());
+			request_layout((turned_hash, theme_at(ui, host)), &turn.turned, ui.work_wake());
 			ui.after_work(move |app: &mut A| {
 				let ui = app.ui();
-				if ui.contains(host) && ready_layout(turned_key).is_none() {
+				if ui.contains(host) && ready_size(turned_hash).is_none() {
 					return false;
 				}
 				ui.renotify_size(host);
@@ -326,7 +336,7 @@ fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
 	} else {
 		(&turn.authored, authored)
 	};
-	show(ui, host, Arc::clone(source), DiagramFit::Natural, theme, Some(&layout), true);
+	show(ui, host, Arc::clone(source), DiagramFit::Natural, Some(&layout), true);
 }
 
 /// Marks the host and gives labelled diagrams image semantics.
@@ -338,20 +348,19 @@ fn label_host(doc: &mut Document, host: NodeId, label: Option<String>) {
 	}
 }
 
-/// Shows a known layout or the source of a rejected diagram.
+/// Shows a known layout (of any theme: only its size is read) or the source
+/// of a rejected diagram.
 fn show(
 	doc: &mut Document,
 	host: NodeId,
 	source: Arc<str>,
 	fit: DiagramFit,
-	theme: Theme,
 	layout: Option<&Diagram>,
 	asynchronous: bool,
 ) -> NodeId {
 	doc.clear_children(host);
 	doc.toggle_class(host, "failed", layout.is_none());
 	let node = if let Some(layout) = layout {
-		prefetch(&source, theme);
 		let svg = doc.create(Tag::Svg);
 		if fit == DiagramFit::Natural {
 			doc.set_intrinsic(svg, Some(gfx::Size::new(layout.width, layout.height)));
@@ -439,13 +448,19 @@ thread_local! {
 /// Largest copied raster, in pixels ([`diagram_raster`]).
 const COPY_PIXELS: f32 = 16e6;
 
-/// Mermaid `source` drawn for `theme` as a standalone raster, or `None`.
+/// Mermaid `source` drawn in the kit's colors for `appearance` as a
+/// standalone raster, or `None`.
 ///
 /// Drawn at `scale` device px per CSS px (capped at 16 Mpx) over the theme's
-/// page background, on this thread: a raster that stands on its own (Copy
-/// Image). `None` when the source does not render.
-pub fn diagram_raster(source: &str, theme: Theme, scale: f32) -> Option<stencil_diagram::Raster> {
-	let diagram = diagram(source, theme)?;
+/// paper, on this thread: a raster that stands on its own (Copy Image).
+/// `None` when the source does not render.
+pub fn diagram_raster(
+	source: &str,
+	appearance: Appearance,
+	scale: f32,
+) -> Option<stencil_diagram::Raster> {
+	let theme = kit_theme(appearance);
+	let diagram = diagram(source, &theme)?;
 	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();
 	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
 	parsed
@@ -453,21 +468,67 @@ pub fn diagram_raster(source: &str, theme: Theme, scale: f32) -> Option<stencil_
 		.ok()
 }
 
-/// Mermaid `source` drawn for `theme` as a standalone SVG over the theme's
-/// page background, text as outlines (a viewer shows it without the page
-/// fonts). `None` when the source does not render.
-pub fn diagram_svg(source: &str, theme: Theme) -> Option<String> {
-	let diagram = diagram(source, theme)?;
+/// Mermaid `source` drawn in the kit's colors for `appearance` as a
+/// standalone SVG over the theme's paper, text as outlines (a viewer shows it
+/// without the page fonts). `None` when the source does not render.
+pub fn diagram_svg(source: &str, appearance: Appearance) -> Option<String> {
+	let theme = kit_theme(appearance);
+	let diagram = diagram(source, &theme)?;
 	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
-	Some(parsed.to_svg(diagram_theme(theme).background()))
+	Some(parsed.to_svg(theme.paper.into()))
 }
 
-/// The diagram crate's name for `theme`.
-const fn diagram_theme(theme: Theme) -> stencil_diagram::Theme {
-	match theme {
-		Theme::Light => stencil_diagram::Theme::Light,
-		Theme::Dark => stencil_diagram::Theme::Dark,
+/// The kit's diagram colors for `appearance`.
+const fn kit_theme(appearance: Appearance) -> Theme {
+	match appearance {
+		Appearance::Light => Theme::LIGHT,
+		Appearance::Dark => Theme::DARK,
 	}
+}
+
+/// The tokens a diagram's colors come from, in [`Theme`] field order: paper,
+/// fg, muted, surface, border, accent.
+const INKS: [&str; 6] =
+	["--fig-paper", "--fig-fg", "--fig-muted", "--fig-surface", "--fig-border", "--fig-accent"];
+
+/// A diagram element's [`INKS`] as last read: parsed again only when one
+/// changes.
+#[derive(Default)]
+struct Inks([VarColor; INKS.len()]);
+
+impl Inks {
+	/// The colors `style` holds, each unset (or not a color) one `base`'s.
+	/// The paper is taken opaque.
+	fn theme(&mut self, style: &ComputedStyle, base: &Theme) -> Theme {
+		for (color, name) in self.0.iter_mut().zip(INKS) {
+			color.sync(style, name);
+		}
+		let ink = |at: usize, or: Rgba8| self.0[at].color().map_or(or, |c| c.to_rgba8());
+		Theme {
+			paper:   self.0[0].color().map_or(base.paper, |c| c.to_rgba8().rgb()),
+			fg:      ink(1, base.fg),
+			muted:   ink(2, base.muted),
+			surface: ink(3, base.surface),
+			border:  ink(4, base.border),
+			accent:  ink(5, base.accent),
+		}
+	}
+}
+
+/// The colors a diagram at `node` draws in, read before it is styled: from
+/// its nearest ancestor (or itself) styled with the tokens, else the kit's
+/// for the document's appearance.
+fn theme_at(doc: &Document, node: NodeId) -> Theme {
+	let base = kit_theme(Appearance::current(doc));
+	let mut at = Some(node);
+	while let Some(id) = at {
+		let style = &doc.node(id).style().computed;
+		if style.var(INKS[0]).is_some() {
+			return Inks::default().theme(style, &base);
+		}
+		at = doc.parent(id);
+	}
+	base
 }
 
 /// A request for the worker.
@@ -488,19 +549,13 @@ enum Work {
 	/// Prepare retained drawing geometry.
 	Prepare(Arc<Diagram>),
 	/// Layout and prepare retained geometry from source.
-	Render {
-		/// Mermaid source.
-		source:   Arc<str>,
-		/// Whether it is speculative (another theme).
-		#[cfg_attr(wasm, expect(dead_code, reason = "only native schedules prefetches"))]
-		prefetch: bool,
-	},
+	Render(Arc<str>),
 }
 
 /// A finished layout and retained drawing.
 struct Done {
 	/// Cache key: (source hash, theme).
-	key:     (u64, Theme),
+	key:     CacheKey,
 	/// The render, `None` when merman rejected the source.
 	diagram: Option<Arc<Diagram>>,
 	/// Retained geometry, `None` when SVG parsing failed.
@@ -511,10 +566,10 @@ struct Done {
 struct Drawings {
 	/// Runs the jobs.
 	worker:  Worker,
-	/// Keys sent and not received yet, including theme prefetches.
+	/// Keys sent and not received yet.
 	pending: HashMap<CacheKey, Pending>,
 	/// Retained drawings; `None` caches a preparation failure.
-	ready:   HashMap<(u64, Theme), Used<Option<Rc<gfx::Svg>>>>,
+	ready:   HashMap<CacheKey, Used<Option<Rc<gfx::Svg>>>>,
 }
 
 /// A job in flight, possibly awaited by a visible fence.
@@ -531,7 +586,7 @@ impl Drawings {
 		Self { worker: Worker::spawn(), pending: HashMap::default(), ready: HashMap::default() }
 	}
 
-	/// Queues each source/theme once, independent of its rendered size.
+	/// Queues each source and theme once, independent of its rendered size.
 	fn request(&mut self, key: CacheKey, wake: Option<Wake>, work: impl FnOnce() -> Work) {
 		if wake.is_none() && self.ready.contains_key(&key) {
 			return;
@@ -618,7 +673,7 @@ impl Jobs {
 		let key = job.key;
 		let diagram = match job.work {
 			Work::Prepare(diagram) => Some(diagram),
-			Work::Render { source, .. } => render(&source, key.1, &self.fonts).map(Arc::new),
+			Work::Render(source) => render(&source, &key.1, &self.fonts).map(Arc::new),
 		};
 		let drawing = diagram.as_ref().and_then(|diagram| {
 			let _span = tracing::trace_span!("diagram_parse").entered();
@@ -687,7 +742,7 @@ impl Worker {
 		Self { jobs: Jobs::new(), queued: VecDeque::new() }
 	}
 
-	/// Queues SVG preparation. Theme prefetch is skipped by the caller.
+	/// Queues SVG preparation.
 	fn send(&mut self, job: Job) -> bool {
 		notify(&job.wakes);
 		self.queued.push_back(job);
@@ -702,29 +757,11 @@ impl Worker {
 	}
 }
 
-/// The worker loop: runs jobs until the UI thread hangs up, requested
-/// geometry first and theme prefetches when none is queued.
+/// The worker loop: runs jobs in order until the UI thread hangs up.
 #[cfg(native)]
 fn work(requests: &flume::Receiver<Job>, finished: &flume::Sender<Done>) {
 	let jobs = Jobs::new();
-	let mut renders = VecDeque::new();
-	loop {
-		let job = match requests.try_recv() {
-			Ok(job @ Job { work: Work::Render { prefetch: true, .. }, .. }) => {
-				renders.push_back(job);
-				continue;
-			},
-			Ok(job) => job,
-			Err(flume::TryRecvError::Disconnected) => return,
-			// Nothing queued: a deferred render, else wait.
-			Err(flume::TryRecvError::Empty) => match renders.pop_front() {
-				Some(job) => job,
-				None => match requests.recv() {
-					Ok(job) => job,
-					Err(_) => return,
-				},
-			},
-		};
+	while let Ok(job) = requests.recv() {
 		let wakes = Arc::clone(&job.wakes);
 		if finished.send(jobs.run(job)).is_err() {
 			return;
@@ -745,15 +782,12 @@ fn notify(wakes: &Wakes) {
 fn request_layout(key: CacheKey, source: &Arc<str>, wake: Wake) {
 	LAYOUT_QUEUED.set(true);
 	DRAWINGS.with_borrow_mut(|drawings| {
-		drawings.request(key, Some(wake), || Work::Render {
-			source:   Arc::clone(source),
-			prefetch: false,
-		});
+		drawings.request(key, Some(wake), || Work::Render(Arc::clone(source)));
 	});
 }
 
 /// Waits for cold layouts before a headless frame at the same virtual time.
-/// Does not wait for speculative themes or already sized drawings.
+/// Does not wait for already sized drawings.
 pub fn settle_layouts() -> bool {
 	if !LAYOUT_QUEUED.replace(false) {
 		return false;
@@ -762,27 +796,6 @@ pub fn settle_layouts() -> bool {
 		drawings.receive(|d| d.pending.values().any(|job| job.layout));
 	});
 	true
-}
-
-/// Prepares `source` for the other theme, so a switch finds both its layout
-/// and retained geometry cached. wasm32 skips this speculative work.
-fn prefetch(source: &Arc<str>, theme: Theme) {
-	if cfg!(wasm) {
-		return;
-	}
-	let other = match theme {
-		Theme::Light => Theme::Dark,
-		Theme::Dark => Theme::Light,
-	};
-	let key = (source_hash(source), other);
-	let cached =
-		DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()));
-	DRAWINGS.with_borrow_mut(|drawings| match cached {
-		Some(Some(diagram)) => drawings.request(key, None, || Work::Prepare(diagram)),
-		Some(None) => {},
-		None => drawings
-			.request(key, None, || Work::Render { source: Arc::clone(source), prefetch: true }),
-	});
 }
 
 /// Blocks until every diagram drawing requested so far is prepared.
@@ -818,16 +831,37 @@ fn ready_layout(key: CacheKey) -> Option<Option<Arc<Diagram>>> {
 	})
 }
 
-/// The page's `Mmd.render(src)` for `theme`, cached (renders the worker
+/// A completed layout of source `hash` in any theme (they differ only in
+/// colors: its size), distinguishing a miss from rejection.
+#[expect(clippy::option_option, reason = "outer None is a miss, inner None a rejected layout")]
+fn cached_size(hash: u64) -> Option<Option<Arc<Diagram>>> {
+	DIAGRAMS.with_borrow_mut(|cache| {
+		cache
+			.iter_mut()
+			.find(|((at, _), _)| *at == hash)
+			.map(|(_, used)| used.touch().clone())
+	})
+}
+
+/// [`cached_size`], taking worker output not yet in the cache first.
+#[expect(clippy::option_option, reason = "outer None is a miss, inner None a rejected layout")]
+fn ready_size(hash: u64) -> Option<Option<Arc<Diagram>>> {
+	cached_size(hash).or_else(|| {
+		DRAWINGS.with_borrow_mut(|drawings| drawings.receive(|_| false));
+		cached_size(hash)
+	})
+}
+
+/// `source` laid out and drawn for `theme`, cached (renders the worker
 /// finished ahead included).
-fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
-	let key = (source_hash(source), theme);
+fn diagram(source: &str, theme: &Theme) -> Option<Arc<Diagram>> {
+	let key = (source_hash(source), *theme);
 	if let Some(diagram) = cached_layout(key) {
 		return diagram;
 	}
 	DRAWINGS.with_borrow_mut(|drawings| {
-		// A requested theme may still be prefetched. Finish its existing
-		// layout instead of rendering the same source/theme a second time.
+		// The worker may have this layout in hand: finish it instead of
+		// rendering the same source and theme a second time.
 		drawings.receive(|d| d.pending.contains_key(&key));
 	});
 	if let Some(diagram) = cached_layout(key) {
@@ -842,9 +876,9 @@ fn diagram(source: &str, theme: Theme) -> Option<Arc<Diagram>> {
 }
 
 /// Renders `source` with merman for `theme`, measuring with `fonts`.
-fn render(source: &str, theme: Theme, fonts: &Fonts) -> Option<Diagram> {
+fn render(source: &str, theme: &Theme, fonts: &Fonts) -> Option<Diagram> {
 	let _span = tracing::trace_span!("diagram_render", bytes = source.len()).entered();
-	let rendered = stencil_diagram::render(source, diagram_theme(theme), fonts).ok();
+	let rendered = stencil_diagram::render(source, theme, fonts).ok();
 	if rendered.is_none() {
 		// The error may quote the user's source: only its size is logged.
 		tracing::debug!(bytes = source.len(), "a diagram does not render");
@@ -874,9 +908,9 @@ fn place(fit: DiagramFit, rect: gfx::Rect, w: f32, h: f32) -> Option<(gfx::Rect,
 	Some((gfx::Rect::new(x, y, dw, dh), slice))
 }
 
-/// Retained geometry for a source/theme, requesting it only once. Until
+/// Retained geometry for a source and theme, requesting it only once. Until
 /// parsing finishes, ask for another frame.
-fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Option<Rc<gfx::Svg>> {
+fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: CacheKey) -> Option<Rc<gfx::Svg>> {
 	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
 		drawings.receive(|_| false);
 		drawings.request(key, None, || Work::Prepare(Arc::clone(diagram)));
@@ -893,7 +927,7 @@ fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: (u64, Theme)) -> Optio
 struct Shown(u64);
 
 impl Shown {
-	/// Pins both themes of `hash` until this view goes away.
+	/// Pins every theme of `hash` until this view goes away.
 	fn new(hash: u64) -> Self {
 		SHOWN.with_borrow_mut(|shown| *shown.entry(hash).or_default() += 1);
 		Self(hash)
@@ -912,13 +946,28 @@ struct DiagramPaint {
 	/// Keep layout asynchronous even when an already mounted fence changes
 	/// theme.
 	asynchronous: bool,
+	/// The colors its style holds.
+	inks:         Inks,
+	/// The last drawing painted: it stands in while the drawing for new
+	/// colors is prepared.
+	last:         Option<Shot>,
+}
+
+/// A drawing a [`DiagramPaint`] painted.
+struct Shot {
+	/// Its source and theme.
+	key:     CacheKey,
+	/// The retained geometry.
+	drawing: Rc<gfx::Svg>,
+	/// The diagram's size in CSS px.
+	size:    (f32, f32),
 }
 
 impl DiagramPaint {
 	/// A painter of `source`, which keeps its diagram cached while alive.
 	fn new(source: Arc<str>, fit: DiagramFit, asynchronous: bool) -> Self {
 		let shown = Shown::new(source_hash(&source));
-		Self { source, shown, fit, asynchronous }
+		Self { source, shown, fit, asynchronous, inks: Inks::default(), last: None }
 	}
 }
 
@@ -938,10 +987,11 @@ impl Drop for Shown {
 }
 
 impl Painted for DiagramPaint {
-	/// Places retained SVG per `fit` in the content box.
+	/// Places retained SVG per `fit` in the content box, in the colors its
+	/// style holds; until that drawing is ready, the last one painted.
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let rect = cx.content;
-		let theme = Theme::current(cx.doc);
+		let base = kit_theme(Appearance::current(cx.doc));
+		let theme = self.inks.theme(cx.style, &base);
 		let key = (self.shown.0, theme);
 		let layout = if self.asynchronous {
 			if let Some(layout) = ready_layout(key) {
@@ -949,40 +999,60 @@ impl Painted for DiagramPaint {
 			} else {
 				request_layout(key, &self.source, Wake::Noop);
 				cx.request_frame();
+				self.paint_last(cx);
 				return;
 			}
 		} else {
-			diagram(&self.source, theme)
+			diagram(&self.source, &theme)
 		};
 		let Some(diagram) = layout else {
 			return;
 		};
-		let (w, h) = (diagram.width, diagram.height);
-		if place(self.fit, rect, w, h).is_none() {
-			return;
-		}
 		let Some(drawing) = drawing(cx, &diagram, key) else {
+			self.paint_last(cx);
 			return;
 		};
-		let mut hasher = stencil_hash::hasher();
-		key.hash(&mut hasher);
-		let fit = self.fit;
-		cx.retained(hasher.finish(), 0, rect, move |cx| {
-			#[cfg(test)]
-			RECORDS.set(RECORDS.get() + 1);
-			let rect = cx.content;
-			let Some((dest, slice)) = place(fit, rect, w, h) else {
-				return;
-			};
-			if slice {
-				cx.scene.push_clip(rect, gfx::Radii::ZERO);
-			}
-			drawing.draw(cx.scene, dest, None);
-			if slice {
-				cx.scene.pop_clip();
-			}
-		});
+		let shot = Shot { key, drawing, size: (diagram.width, diagram.height) };
+		record(cx, &shot, self.fit);
+		self.last = Some(shot);
 	}
+}
+
+impl DiagramPaint {
+	/// Paints the last drawing painted, if any.
+	fn paint_last(&self, cx: &mut PaintCx<'_>) {
+		if let Some(shot) = &self.last {
+			record(cx, shot, self.fit);
+		}
+	}
+}
+
+/// Records `shot` placed per `fit` in the content box, once per source and
+/// theme while the box keeps its size.
+fn record(cx: &mut PaintCx<'_>, shot: &Shot, fit: DiagramFit) {
+	let rect = cx.content;
+	let (w, h) = shot.size;
+	if place(fit, rect, w, h).is_none() {
+		return;
+	}
+	let mut hasher = stencil_hash::hasher();
+	shot.key.hash(&mut hasher);
+	let drawing = Rc::clone(&shot.drawing);
+	cx.retained(hasher.finish(), 0, rect, move |cx| {
+		#[cfg(test)]
+		RECORDS.set(RECORDS.get() + 1);
+		let rect = cx.content;
+		let Some((dest, slice)) = place(fit, rect, w, h) else {
+			return;
+		};
+		if slice {
+			cx.scene.push_clip(rect, gfx::Radii::ZERO);
+		}
+		drawing.draw(cx.scene, dest, None);
+		if slice {
+			cx.scene.pop_clip();
+		}
+	});
 }
 
 #[cfg(test)]

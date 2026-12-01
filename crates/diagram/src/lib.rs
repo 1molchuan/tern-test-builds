@@ -1,13 +1,14 @@
 //! Mermaid diagrams rendered natively: merman layout + retained SVG geometry,
 //! with explicit raster and SVG exports.
 //!
-//! [`render`] reproduces the web prototype's `Mmd` wrapper
-//! (`mermaid.initialize` with the page's theme variables, layout spacing and
-//! `.mmd svg` CSS overrides) through merman's resvg-safe SVG pipeline, so
-//! labels come out as plain SVG text instead of `<foreignObject>` HTML. Text
-//! is measured the way Chrome measures the page's Ioskeley Mono labels
-//! (`measure`), and the page CSS that reshapes HTML labels is applied before
-//! merman flattens them (`labels`).
+//! [`render`] lays a diagram out and draws it in a [`Theme`]'s colors through
+//! merman's resvg-safe SVG pipeline, so labels come out as plain SVG text
+//! instead of `<foreignObject>` HTML: labels in the page's sans (Geist),
+//! nodes in rounded hairline boxes, links in solid hairlines unless the
+//! source dashes or thickens them. Text is measured in Geist's own advances
+//! (`measure`), and the CSS that reshapes HTML labels is applied before
+//! merman flattens them (`labels`). Colors a source writes itself are tamed
+//! to the theme first: no pale box loses its label on a dark page (`colors`).
 //! [`Parsed`] resolves that SVG to shared geometry with the page's fonts,
 //! also available as premultiplied RGBA through resvg for export.
 //! Characters those fonts lack (Chinese labels) are measured and
@@ -17,6 +18,7 @@
 //! sequence message, `(` in an unquoted flowchart label) render as their
 //! author meant them (`lenient`).
 
+mod colors;
 mod config;
 /// Translations for diagram rendering diagnostics and the example renderer.
 pub mod i18n;
@@ -37,7 +39,7 @@ use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, Size},
 };
-use stencil_color::{PremulRgba8, Rgba8};
+use stencil_color::{PremulRgba8, Rgb8, Rgba8};
 use stencil_hash::HashMap;
 use stencil_math::{DRect, DVec2, Rect};
 use stencil_text::{FaceData, FaceId, Family, FontRegistrations, FontSystem, TextStyle};
@@ -49,41 +51,55 @@ use usvg::{
 /// SVG id merman scopes the diagram's stylesheet under.
 const DIAGRAM_ID: &str = "mmd";
 
-/// Family name of the bundled Ioskeley Mono faces, as the page's CSS asks for
-/// them (`FONT`, `--mono`).
+/// Family name of the bundled Ioskeley Mono faces (`--mono`).
 const MONO_FAMILY: &str = "Ioskeley Mono Term";
 
-/// Family name of the bundled Geist variable font (`--sans`).
+/// Family name of the bundled Geist variable font (`--sans`), the labels'.
 const SANS_FAMILY: &str = "Geist";
 
 /// Family name of the bundled Excalifont (`cursive`, as the UI maps it).
 const CURSIVE_FAMILY: &str = "Excalifont";
 
-/// Page color scheme a diagram is themed for (`THEMES.light` / `THEMES.dark`).
+/// The colors a diagram is drawn in, from its host's theme: the ground and
+/// the few inks every mermaid theme variable derives from (`config`).
+///
+/// A host reads them from its theme tokens, so diagrams wear the theme around
+/// them; [`Self::LIGHT`] and [`Self::DARK`] are the kit's, for drawing with no
+/// host. Translucent inks are composited over the paper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Theme {
-	/// The light workspace (`THEMES.light`).
-	Light,
-	/// The dark workspace (`THEMES.dark`).
-	Dark,
+pub struct Theme {
+	/// The ground: what the diagram is drawn on, behind edge labels, and a
+	/// standalone copy's background.
+	pub paper:   Rgb8,
+	/// Text.
+	pub fg:      Rgba8,
+	/// Quiet text: edge and cluster labels, titles.
+	pub muted:   Rgba8,
+	/// Node fills.
+	pub surface: Rgba8,
+	/// Node, cluster and actor outlines.
+	pub border:  Rgba8,
+	/// The accent: activations, a source's accent class and links.
+	pub accent:  Rgba8,
 }
 
 impl Theme {
-	/// Every theme, light first.
-	pub const ALL: [Self; 2] = [Self::Light, Self::Dark];
+	/// The kit's light theme (`--card`, `--t1`, `--t3`, `--raise`, `--l3`,
+	/// `--accent`).
+	pub const LIGHT: Self = Self {
+		paper:   Rgb8([0xff, 0xff, 0xff]),
+		fg:      Rgba8([0x1b, 0x1c, 0x20, 0xff]),
+		muted:   Rgba8([0x6a, 0x6c, 0x74, 0xff]),
+		surface: Rgba8([0xf4, 0xf4, 0xf2, 0xff]),
+		border:  Rgba8([24, 26, 44, 36]),
+		accent:  Rgba8([0x3d, 0x6f, 0xff, 0xff]),
+	};
 
-	/// Lowercase name, as the page spells it (`light` / `dark`).
-	pub const fn name(self) -> &'static str {
-		match self {
-			Self::Light => "light",
-			Self::Dark => "dark",
-		}
-	}
 
-	/// The page background diagrams of this theme are drawn over
-	/// (`THEMES[theme].background`).
-	pub fn background(self) -> Rgba8 {
-		Rgba8::parse_hex(config::variable(self, "background")).expect("THEMES backgrounds are hex")
+	/// Whether the paper is dark (mermaid's `darkMode`, which turns the
+	/// colors it derives).
+	pub fn is_dark(&self) -> bool {
+		self.paper.relative_luminance() < 0.18
 	}
 }
 
@@ -272,11 +288,6 @@ struct Glyph {
 impl FontsInner {
 	/// `ch`'s face, resolved once.
 	fn glyph(&mut self, ch: char) -> Option<Glyph> {
-		// The page's Ioskeley Mono maps all of ASCII, every character 0.6em
-		// wide.
-		if ch.is_ascii() {
-			return None;
-		}
 		if let Some(&found) = self.glyphs.get(&ch) {
 			return found;
 		}
@@ -289,7 +300,7 @@ impl FontsInner {
 	/// there; a face that is not a page face is loaded into the database.
 	fn resolve(&mut self, ch: char) -> Option<Glyph> {
 		let style = TextStyle {
-			families: vec![Family::Named(MONO_FAMILY.to_owned())],
+			families: vec![Family::Named(SANS_FAMILY.to_owned())],
 			..TextStyle::default()
 		};
 		let (id, face) = self.text.drawable_face_for_char(&style, ch)?;
@@ -395,15 +406,14 @@ impl Fonts {
 		}))
 	}
 
-	/// Advances of the characters of `text` that do not advance like the
-	/// page's mono (`0.6em`): its long arrows (`1.2em`) and zero-width marks,
-	/// and the characters it lacks in their fallback faces.
+	/// Advances in em of the printable ASCII characters and those of `text`
+	/// (labels decode entities such as `#quot;` into ASCII), each in the
+	/// face it draws in: Geist, else the face the text stack falls back to.
 	fn advances(&self, text: &str) -> measure::Advances {
 		let mut inner = self.0.lock();
-		text
-			.chars()
+		(' '..='~')
+			.chain(text.chars())
 			.filter_map(|ch| Some((ch, inner.glyph(ch)?.advance)))
-			.filter(|&(_, advance)| (advance - measure::MONO_ADVANCE_EM).abs() > f64::EPSILON)
 			.collect()
 	}
 
@@ -444,9 +454,9 @@ pub struct Raster {
 	pub pixels: Vec<PremulRgba8>,
 }
 
-/// Renders mermaid `source` to SVG the way the page's `Mmd.render` does for
-/// `theme`, measuring characters the page fonts lack in `fonts`' fallback
-/// faces.
+/// Lays mermaid `source` out and draws it to SVG in `theme`'s colors,
+/// measuring its labels in `fonts` (characters Geist lacks in their fallback
+/// faces).
 ///
 /// More lenient than mermaid: sources it fails to parse although their intent
 /// is plain render repaired. Sequence diagrams keep `;` and line breaks in
@@ -454,7 +464,7 @@ pub struct Raster {
 /// keyword (`Box`, `End User`, `Note`); flowcharts quote labels holding
 /// reserved characters (`A[f(x)]`, `-->|a@b|`). The error stays the original
 /// source's when the repair does not help either.
-pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
+pub fn render(source: &str, theme: &Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let _render =
 		tracing::debug_span!("diagram", kind = source.split_whitespace().next().unwrap_or("diagram"))
 			.entered();
@@ -467,11 +477,12 @@ pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Erro
 }
 
 /// [`render`] for `source` exactly as mermaid parses it.
-fn render_source(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
+fn render_source(source: &str, theme: &Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let advances = Arc::new(fonts.advances(source));
 	let policy = measure::policy(Arc::clone(&advances));
 	let pipeline = SvgPipeline::resvg_safe().with_postprocessor(labels::PageLabels::new(advances));
-	let source = config::themed_source(source, theme);
+	let inks = colors::Inks::of(theme);
+	let source = colors::tame(source, &inks);
 	let engine =
 		Engine::new().with_site_config(MermaidConfig::from_value(config::site_config(theme)));
 	let request = SvgRequest {
@@ -486,7 +497,7 @@ fn render_source(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, E
 	let RenderOutput::Svg(Some(svg)) = output else {
 		return Err(Error::NoDiagram);
 	};
-	restyle(svg.into_parts().0, theme)
+	restyle(svg.into_parts().0, &inks)
 }
 
 /// A diagram parsed for retained drawing or explicit export.
@@ -509,7 +520,7 @@ impl Parsed {
 	pub fn new(diagram: &Diagram, fonts: &Fonts) -> Result<Self, Error> {
 		let (fontdb, select_fallback) = fonts.fallback(&diagram.svg);
 		let options = usvg::Options {
-			font_family: MONO_FAMILY.to_owned(),
+			font_family: SANS_FAMILY.to_owned(),
 			fontdb,
 			font_resolver: usvg::FontResolver {
 				select_font: usvg::FontResolver::default_font_selector(),
@@ -596,8 +607,8 @@ struct Edit {
 	text: String,
 }
 
-/// Applies the page overrides usvg cannot evaluate from CSS and sizes the root
-/// to its viewBox.
+/// Applies the overrides usvg cannot evaluate from CSS and sizes the root to
+/// its viewBox.
 ///
 /// - The non-important page rules ([`config::page_css`]) go in unscoped, so
 ///   every `#id`-scoped mermaid rule outranks them as in the browser.
@@ -614,7 +625,7 @@ struct Edit {
 ///   `specialStateColor` design.
 /// - Fallback label lines move onto Chrome's HTML baseline
 ///   ([`labels::snap_fallback_baseline`]).
-fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
+fn restyle(mut svg: String, inks: &colors::Inks) -> Result<Diagram, Error> {
 	let mut edits = Vec::new();
 	let size = {
 		let doc = roxmltree::Document::parse(&svg)?;
@@ -634,10 +645,7 @@ fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 						set_attribute(&svg, node, "ry", radius, &mut edits);
 					}
 				},
-				"path" if has_class(node, "flowchart-link") => {
-					restyle_link(&svg, node, theme, &mut edits);
-				},
-				"g" if is_state_end(node) => recolor_state_end(&svg, node, theme, &mut edits),
+				"g" if is_state_end(node) => recolor_state_end(&svg, node, inks, &mut edits),
 				"text" if has_class(node, labels::FALLBACK_TEXT_CLASS) => {
 					labels::snap_fallback_baseline(&svg, node, &mut edits);
 				},
@@ -689,27 +697,27 @@ fn is_state_end(node: Node) -> bool {
 		&& node.children().any(|child| has_class(child, "outer-path"))
 }
 
-/// Paints a state end marker like the page's mermaid `stateEnd`: a `lineColor`
-/// ring filled with `mainBkg` around a `stateBorder` dot. merman splits each
+/// Paints a state end marker like mermaid's `stateEnd`: a `lineColor` ring
+/// filled with `mainBkg` around a `stateBorder` dot. merman splits each
 /// circle into a fill path and an outline path (`fill="none"`).
-fn recolor_state_end(svg: &str, node: Node, theme: Theme, edits: &mut Vec<Edit>) {
+fn recolor_state_end(svg: &str, node: Node, inks: &colors::Inks, edits: &mut Vec<Edit>) {
 	let Some(outer) = node
 		.children()
 		.find(|child| has_class(*child, "outer-path"))
 	else {
 		return;
 	};
-	let ring = (config::variable(theme, "mainBkg"), config::variable(theme, "lineColor"));
-	let dot = config::variable(theme, "stateBorder");
+	let (fill, ring, dot) =
+		(inks.surface.to_string(), inks.line.to_string(), inks.border.to_string());
 	for child in outer.children().filter(Node::is_element) {
 		match child.tag_name().name() {
-			"path" => paint_circle_part(svg, child, ring.0, ring.1, edits),
+			"path" => paint_circle_part(svg, child, &fill, &ring, edits),
 			"g" => {
 				for path in child
 					.children()
 					.filter(|part| part.tag_name().name() == "path")
 				{
-					paint_circle_part(svg, path, dot, dot, edits);
+					paint_circle_part(svg, path, &dot, &dot, edits);
 				}
 			},
 			_ => {},
@@ -726,10 +734,14 @@ fn paint_circle_part(svg: &str, path: Node, fill: &str, stroke: &str, edits: &mu
 	}
 }
 
-/// Page corner radius for a `rect`: mermaid's `.statediagram-state rect.basic`
-/// / `.title-state` 5 px (outranks the page), inside `.cluster` 8 px (L561),
-/// inside `.node` 3 px (L552).
+/// Corner radius for a `rect`: mermaid's `.statediagram-state rect.basic` /
+/// `.title-state` 5 px (outranks ours), inside `.cluster`
+/// [`config::CLUSTER_RADIUS`], a sequence actor's or inside `.node`
+/// [`config::NODE_RADIUS`].
 fn corner_radius(rect: Node) -> Option<&'static str> {
+	if has_class(rect, "actor") {
+		return Some(config::NODE_RADIUS);
+	}
 	let state_shape = has_class(rect, "basic") || has_class(rect, "title-state");
 	if state_shape
 		&& rect
@@ -742,40 +754,11 @@ fn corner_radius(rect: Node) -> Option<&'static str> {
 	let mut in_node = false;
 	for ancestor in rect.ancestors().skip(1) {
 		if has_class(ancestor, "cluster") {
-			return Some("8");
+			return Some(config::CLUSTER_RADIUS);
 		}
 		in_node |= has_class(ancestor, "node");
 	}
-	in_node.then_some("3")
-}
-
-/// Resolves the page's link dash/stroke cascade (L554-557) onto one
-/// `.flowchart-link` path.
-fn restyle_link(svg: &str, path: Node, theme: Theme, edits: &mut Vec<Edit>) {
-	let style = path.attribute("style").unwrap_or_default();
-	let accent = style.contains(config::ACCENT_LINK);
-	let dash = if style.contains("3 3") {
-		"3 3"
-	} else if accent {
-		"none"
-	} else {
-		"2 3"
-	};
-	let mut extra = format!("stroke-dasharray:{dash}");
-	if accent && theme == Theme::Dark {
-		extra.push_str(";stroke:");
-		extra.push_str(config::DARK_ACCENT_LINK);
-	}
-	if let Some(attr) = own_attribute(path, "style") {
-		let range = attr.range_value();
-		let raw = &svg[range.clone()];
-		let open = raw.trim().is_empty() || raw.trim_end().ends_with(';');
-		let separator = if open { "" } else { ";" };
-		edits.push(Edit { at: range, text: format!("{raw}{separator}{extra}") });
-	} else {
-		let at = tag_name_end(svg, path);
-		edits.push(Edit { at: at..at, text: format!(" style=\"{extra}\"") });
-	}
+	in_node.then_some(config::NODE_RADIUS)
 }
 
 /// Sets attribute `name` on `node` to `value` (XML-safe), replacing or
