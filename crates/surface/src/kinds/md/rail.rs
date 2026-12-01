@@ -1,0 +1,518 @@
+//! A thought's rail: the body of a thought (an `md` right under a thought
+//! section, [`view::is_thought`]) drawn as steps on a line rather than as a
+//! stack of paragraphs.
+//!
+//! Models summarize their thinking in a few shapes: bold titles, one per
+//! summary part, bare (OpenAI's `**Checking the cache**`) or each over a
+//! paragraph (Gemini's); first-person paragraphs (Anthropic's), which turn to
+//! "Still writing the parser..." while the model writes at length, often the
+//! same line several times in a row. A paragraph opening with "Still " reads
+//! without it, its next letter capitalized ("Writing the parser...",
+//! [`shown`]). The rail reads them alike ([`steps`]):
+//! - a bold-title paragraph opens a step, and the paragraphs after it are its
+//!   body;
+//! - any other paragraph is a step of its own;
+//! - a step said again right after itself (the same title, or the same
+//!   paragraph up to its closing `.` or `…`, with or without "Still ") is one
+//!   step, its repeats never shown: a braille spinner after its head, with the
+//!   times it was said in small type, turning while it is the newest step of a
+//!   thought still streaming and at rest once the model moved on; a stream's
+//!   unfinished paragraph that so far starts the step before it, or is still
+//!   typing "Still ", is taken for a repeat until it says otherwise, so a
+//!   repeat typing out never flashes up as a step of its own;
+//! - anything else (code, a list, a table) belongs to the step before it.
+//!
+//! Each step is a dot on the line and its head. Only the newest is open
+//! (its head wraps whole, its body shows); an older one folds to its head on
+//! one line. A click on a step's head, or Enter or Space on it, opens or
+//! folds it, a choice the view keeps over that default
+//! ([`crate::view::Local::steps`]); find opens a folded step holding the
+//! match ([`super::open_hit`]).
+//!
+//! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
+//! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-spin
+//! + span.sf-step-n)) + div.md…`: the chunks' views ([`super::Chunk`]) moved
+//! into their steps, a repeat's carrying `.sf-step-again`.
+
+use std::borrow::Cow;
+
+use stencil_hash::HashMap;
+use stencil_i18n::tr;
+use stencil_markdown::{Block, Options};
+use stencil_ui::{Event, HasUi, Key, NodeId, Tag, Ui};
+
+use super::MdState;
+use crate::{
+	kinds::motion,
+	view::{self, State},
+};
+
+/// What a chunk is to the rail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Line {
+	/// A paragraph that is one bold run: a step's title.
+	Title,
+	/// Any other paragraph.
+	#[default]
+	Prose,
+	/// Anything but a paragraph: code, a list, a table, a quote.
+	Block,
+}
+
+/// What chunk `src` is to the rail, finished.
+pub(super) fn line(src: &str) -> Line {
+	if title(src).is_some() {
+		return Line::Title;
+	}
+	let doc = stencil_markdown::parse(src, &Options { math: false, ..Options::default() });
+	if matches!(doc.blocks.as_slice(), [Block::Paragraph(_)]) {
+		Line::Prose
+	} else {
+		Line::Block
+	}
+}
+
+/// The words of title `src` (`**Checking the cache**`): a paragraph that is
+/// one bold run on one line.
+fn title(src: &str) -> Option<&str> {
+	let words = src.trim().strip_prefix("**")?.strip_suffix("**")?;
+	(!words.is_empty() && !words.contains("**") && !words.contains('\n')).then(|| words.trim())
+}
+
+/// The words so far of a title a stream is still writing (`**Checking th`).
+fn opening(src: &str) -> Option<&str> {
+	let words = src.trim_start().strip_prefix("**")?;
+	(!words.contains("**") && !words.contains('\n')).then(|| words.trim())
+}
+
+/// What a model opens a paragraph with while it goes on with the same work,
+/// which the rail leaves out ([`cut`]).
+const STILL: &str = "Still ";
+
+/// Bytes the rail leaves out at the start of chunk `src` (its [`line`]):
+/// [`STILL`] opening a paragraph that says more.
+pub(super) fn cut(src: &str, line: Line) -> usize {
+	match src.strip_prefix(STILL) {
+		Some(rest) if line == Line::Prose && !rest.trim().is_empty() => STILL.len(),
+		_ => 0,
+	}
+}
+
+/// Chunk `src` as the rail draws it: without its first `cut` bytes
+/// ([`cut`]), the letter after them capitalized. The same length as
+/// `src[cut..]`, so offsets in it are offsets in the source past the cut.
+pub(super) fn shown(src: &str, cut: usize) -> Cow<'_, str> {
+	let rest = &src[cut..];
+	match rest.as_bytes().first() {
+		Some(b) if cut > 0 && b.is_ascii_lowercase() => {
+			let mut out = String::with_capacity(rest.len());
+			out.push(char::from(b.to_ascii_uppercase()));
+			out.push_str(&rest[1..]);
+			Cow::Owned(out)
+		},
+		_ => Cow::Borrowed(rest),
+	}
+}
+
+/// What a paragraph says again when it repeats: itself, without the
+/// [`STILL`] opening it or the `.` or `…` closing it.
+fn said(src: &str) -> &str {
+	let src = src.trim();
+	src.strip_prefix(STILL)
+		.unwrap_or(src)
+		.trim_end_matches(['.', '…'])
+		.trim_end()
+}
+
+/// Whether `says` begins `head`, the case of their first letters aside
+/// ("writing" begins "Writing the axis").
+fn begins(head: &str, says: &str) -> bool {
+	let Some(head) = head.get(..says.len()) else {
+		return false;
+	};
+	let (mut a, mut b) = (head.chars(), says.chars());
+	match (a.next(), b.next()) {
+		(Some(x), Some(y)) => x.eq_ignore_ascii_case(&y) && a.as_str() == b.as_str(),
+		(x, y) => x == y,
+	}
+}
+
+/// Whether `says` says `head` again ([`begins`] it whole).
+fn same(head: &str, says: &str) -> bool {
+	head.len() == says.len() && begins(head, says)
+}
+
+/// One step: chunk indices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Step {
+	/// The chunk heading it.
+	head:  usize,
+	/// Its head is a bold title.
+	title: bool,
+	/// The chunks after the head, in order, each with whether it repeats the
+	/// head (hidden).
+	rest:  Vec<(usize, bool)>,
+	/// Times its head was said in a row.
+	n:     usize,
+}
+
+impl Step {
+	/// Whether opening it shows more than its head folded does: a body, or a
+	/// paragraph head, which folds to one line.
+	fn folds(&self) -> bool {
+		!self.title || self.rest.iter().any(|&(_, again)| !again)
+	}
+}
+
+/// Groups chunks (each its source, its [`line`] and whether it is a
+/// stream's unfinished tail) into steps (see the module docs).
+pub(super) fn steps<'a>(chunks: impl IntoIterator<Item = (&'a str, Line, bool)>) -> Vec<Step> {
+	let mut steps: Vec<Step> = Vec::new();
+	// What the newest step's head says, `None` for a block.
+	let mut head: Option<&str> = None;
+	for (i, (src, line, live)) in chunks.into_iter().enumerate() {
+		let (line, says) = match line {
+			Line::Title => (Line::Title, title(src)),
+			Line::Prose => match opening(src).filter(|_| live) {
+				Some(words) => (Line::Title, Some(words)),
+				None => (Line::Prose, Some(said(src))),
+			},
+			Line::Block => (Line::Block, None),
+		};
+		// A stream that has typed no more than "Still " says nothing yet.
+		let typing_still = live && line == Line::Prose && STILL.starts_with(src.trim_start());
+		let Some(step) = steps.last_mut() else {
+			steps.push(Step { head: i, title: line == Line::Title, rest: Vec::new(), n: 1 });
+			head = says;
+			continue;
+		};
+		let said_again = says.zip(head).is_some_and(|(s, h)| same(h, s));
+		let again = typing_still
+			|| (line != Line::Block
+				&& step.title == (line == Line::Title)
+				&& (said_again || (live && says.zip(head).is_some_and(|(s, h)| begins(h, s)))));
+		if again {
+			if said_again {
+				step.n += 1;
+			}
+			step.rest.push((i, true));
+		} else if line == Line::Block || (line == Line::Prose && step.title) {
+			step.rest.push((i, false));
+		} else {
+			steps.push(Step { head: i, title: line == Line::Title, rest: Vec::new(), n: 1 });
+			head = says;
+		}
+	}
+	steps
+}
+
+/// A step's elements.
+struct Els {
+	/// `div.sf-step`.
+	step: NodeId,
+	/// `div.sf-step-head`: the head chunk's view and the repeats.
+	head: NodeId,
+	/// `span.sf-step-rep`, a spinner and the count, placed while the head
+	/// was said more than once.
+	rep:  NodeId,
+	/// `span.sf-step-n`, the count in `rep`.
+	n:    NodeId,
+}
+
+/// A drawn rail, kept in [`MdState`].
+#[derive(Default)]
+pub(super) struct Rail {
+	/// Each step's elements, in order.
+	els:   Vec<Els>,
+	/// The steps drawn.
+	steps: Vec<Step>,
+}
+
+impl Rail {
+	/// Puts chunk views `roots` (one per chunk, in order) on `steps` under
+	/// `el`; `picked` holds the steps the user opened (true) or folded, and
+	/// `stream` says the thought is still being written.
+	pub(super) fn draw<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		el: NodeId,
+		roots: &[NodeId],
+		steps: Vec<Step>,
+		picked: Option<&HashMap<usize, bool>>,
+		stream: bool,
+	) {
+		while self.els.len() < steps.len() {
+			let step = ui.create(Tag::Div);
+			ui.add_class(step, "sf-step");
+			let head = ui.create(Tag::Div);
+			ui.add_class(head, "sf-step-head");
+			ui.append(step, head);
+			let rep = ui.create(Tag::Span);
+			ui.add_class(rep, "sf-step-rep");
+			motion::indicator(ui, rep, "braille");
+			let n = ui.create(Tag::Span);
+			ui.add_class(n, "sf-step-n");
+			ui.append(rep, n);
+			self.els.push(Els { step, head, rep, n });
+		}
+		let newest = steps.len().saturating_sub(1);
+		let mut kids = Vec::new();
+		for (i, (step, els)) in steps.iter().zip(&self.els).enumerate() {
+			let head = roots[step.head];
+			ui.remove_class(head, "sf-step-again");
+			if step.n > 1 {
+				ui.set_text(els.n, step.n.format_into(&mut std::fmt::NumBuffer::new()));
+				ui.set_attr(els.rep, "title", tr!("md.step_repeats", count = step.n));
+				view::place(ui, els.head, &[head, els.rep]);
+			} else {
+				view::place(ui, els.head, &[head]);
+			}
+			ui.toggle_class(els.step, "sf-step-live", stream && i == newest);
+			kids.clear();
+			kids.push(els.head);
+			for &(chunk, again) in &step.rest {
+				ui.toggle_class(roots[chunk], "sf-step-again", again);
+				kids.push(roots[chunk]);
+			}
+			view::place(ui, els.step, &kids);
+			let open = picked
+				.and_then(|p| p.get(&i))
+				.copied()
+				.unwrap_or(i == newest);
+			ui.toggle_class(els.step, "sf-step-title", step.title);
+			ui.toggle_class(els.step, "sf-step-open", open);
+			if step.folds() {
+				ui.set_attr(els.head, "role", "button");
+				ui.set_attr(els.head, "tabindex", "0");
+				ui.set_attr(els.head, "aria-expanded", if open { "true" } else { "false" });
+			} else {
+				for attr in ["role", "tabindex", "aria-expanded"] {
+					ui.remove_attr(els.head, attr);
+				}
+			}
+		}
+		let shown: Vec<NodeId> = self.els[..steps.len()].iter().map(|e| e.step).collect();
+		view::place(ui, el, &shown);
+		ui.toggle_class(el, "sf-rail", true);
+		// Every chunk is on a step now: the steps gone hold none.
+		for gone in self.els.drain(steps.len()..) {
+			ui.remove(gone.rep);
+			ui.remove(gone.step);
+		}
+		self.steps = steps;
+	}
+
+	/// Takes the rail away from `el`, whose chunk views were placed in it
+	/// again.
+	pub(super) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
+		if self.els.is_empty() {
+			return;
+		}
+		for els in self.els.drain(..) {
+			ui.remove(els.rep);
+			ui.remove(els.step);
+		}
+		self.steps.clear();
+		ui.toggle_class(el, "sf-rail", false);
+	}
+
+	/// The step chunk `chunk` is on and the chunk its words show in: its
+	/// step's head when it repeats it, else itself.
+	pub(super) fn step_of(&self, chunk: usize) -> Option<(usize, usize)> {
+		self.steps.iter().enumerate().find_map(|(i, step)| {
+			if step.head == chunk {
+				return Some((i, chunk));
+			}
+			let &(_, again) = step.rest.iter().find(|&&(c, _)| c == chunk)?;
+			Some((i, if again { step.head } else { chunk }))
+		})
+	}
+
+	/// Whether step `i` is drawn open.
+	pub(super) fn is_open<A: 'static>(&self, ui: &Ui<A>, i: usize) -> bool {
+		self
+			.els
+			.get(i)
+			.is_some_and(|els| ui.has_class(els.step, "sf-step-open"))
+	}
+}
+
+/// Opens (`open`) or folds step `i` of `md` node `id`'s rail, and keeps the
+/// choice over the default.
+pub(super) fn set_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, i: usize, open: bool) {
+	let Some(els) = st
+		.nodes
+		.get(id)
+		.and_then(|m| m.get::<MdState<A>>())
+		.and_then(|s| s.rail.els.get(i))
+		.map(|els| (els.step, els.head))
+	else {
+		return;
+	};
+	ui.toggle_class(els.0, "sf-step-open", open);
+	if ui.attr(els.1, "aria-expanded").is_some() {
+		ui.set_attr(els.1, "aria-expanded", if open { "true" } else { "false" });
+	}
+	st.local
+		.steps
+		.entry(id.to_owned())
+		.or_default()
+		.insert(i, open);
+}
+
+/// A click on, or Enter or Space at, a foldable step's head in `md` node
+/// `id`: opens or folds the step. Links in the head keep their clicks, and a
+/// click that ended a text selection leaves it as it is.
+pub(super) fn press<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
+	let Some(head) = ui.closest(ev.target, ".sf-step-head[role='button']") else {
+		return;
+	};
+	let pressed = match ev.key {
+		Some(Key::Enter | Key::Space) => ev.target == head,
+		Some(_) => false,
+		None => {
+			!ev.mods.primary
+				&& !view::click_selected(ui)
+				&& ui.closest(ev.target, "a,.sf-link").is_none()
+		},
+	};
+	if !pressed {
+		return;
+	}
+	if ev.key.is_some() {
+		ev.prevent();
+	}
+	let Some(i) = st
+		.nodes
+		.get(id)
+		.and_then(|m| m.get::<MdState<A>>())
+		.and_then(|s| s.rail.els.iter().position(|els| els.head == head))
+	else {
+		return;
+	};
+	ev.stop();
+	let open = st
+		.nodes
+		.get(id)
+		.and_then(|m| m.get::<MdState<A>>())
+		.is_some_and(|s| s.rail.is_open(ui, i));
+	set_open(st, ui, id, i, !open);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The steps of finished `paragraphs`, then a stream's unfinished `tail`.
+	fn grouped(paragraphs: &[&str], tail: Option<&str>) -> Vec<Step> {
+		let done = paragraphs.iter().map(|&p| (p, line(p), false));
+		steps(done.chain(tail.map(|t| (t, line(t), true))))
+	}
+
+	fn step(head: usize, title: bool, rest: &[(usize, bool)], n: usize) -> Step {
+		Step { head, title, rest: rest.to_vec(), n }
+	}
+
+	#[test]
+	fn a_line_said_again_is_one_step_counted() {
+		let still = "Still writing axis module...";
+		let steps = grouped(
+			&[still, still, "Still writing axis module.", "Still writing the view logic..."],
+			None,
+		);
+		assert_eq!(steps, [step(0, false, &[(1, true), (2, true)], 3), step(3, false, &[], 1),]);
+	}
+
+	#[test]
+	fn still_opening_a_paragraph_is_left_out_and_said_again_without_it() {
+		assert_eq!(
+			shown("Still writing axis.", cut("Still writing axis.", Line::Prose)),
+			"Writing axis."
+		);
+		assert_eq!(shown("Still `axis.rs`.", cut("Still `axis.rs`.", Line::Prose)), "`axis.rs`.");
+		assert_eq!(cut("Still, the axis.", Line::Prose), 0, "only the word and its space");
+		assert_eq!(cut("Still ", Line::Prose), 0, "nothing after it");
+		assert_eq!(cut("**Still checking**", Line::Title), 0, "titles keep it");
+		let steps = grouped(&["Writing the axis.", "Still writing the axis..."], None);
+		assert_eq!(steps, [step(0, false, &[(1, true)], 2)]);
+		// A stream typing "Still " hides until what follows says whether it
+		// repeats.
+		assert_eq!(grouped(&["Still writing the axis..."], Some("Stil")), [step(
+			0,
+			false,
+			&[(1, true)],
+			1
+		)]);
+		assert_eq!(grouped(&["Writing the axis."], Some("Still writing the")), [step(
+			0,
+			false,
+			&[(1, true)],
+			1
+		)]);
+		assert_eq!(grouped(&["Writing the axis."], Some("Still writing a")), [
+			step(0, false, &[], 1),
+			step(1, false, &[], 1),
+		]);
+	}
+
+	#[test]
+	fn a_title_holds_the_paragraphs_after_it_and_counts_its_repeats() {
+		let steps = grouped(
+			&[
+				"**Refining the lease**",
+				"I'm tracking pins.",
+				"**Refining the lease**",
+				"I'm checking release order.",
+				"**Checking cleanup**",
+				"**Checking cleanup**",
+			],
+			None,
+		);
+		assert_eq!(steps, [
+			step(0, true, &[(1, false), (2, true), (3, false)], 2),
+			step(4, true, &[(5, true)], 2),
+		]);
+		assert!(steps[0].folds(), "a body opens");
+		assert!(!steps[1].folds(), "a bare title shows whole folded");
+	}
+
+	#[test]
+	fn code_belongs_to_the_step_before_it_and_never_repeats() {
+		let code = "```rust\nfn a() {}\n```";
+		let steps = grouped(&[code, "I'm writing the axis.", code, code], None);
+		assert_eq!(steps, [step(0, false, &[], 1), step(1, false, &[(2, false), (3, false)], 1)]);
+	}
+
+	#[test]
+	fn a_stream_typing_a_repeat_stays_hidden_until_it_says_something_else() {
+		let still = "Still writing axis module...";
+		// Typing the same line again: hidden, counted once it is said whole.
+		assert_eq!(grouped(&[still], Some("Still writing ax")), [step(0, false, &[(1, true)], 1)]);
+		assert_eq!(grouped(&[still], Some("Still writing axis module")), [step(
+			0,
+			false,
+			&[(1, true)],
+			2
+		)]);
+		// Saying something else: a step of its own.
+		assert_eq!(grouped(&[still], Some("Still writing the")), [
+			step(0, false, &[], 1),
+			step(1, false, &[], 1),
+		]);
+		// The same words finished are only a repeat when they match whole.
+		assert_eq!(grouped(&[still, "Still writing ax"], None), [
+			step(0, false, &[], 1),
+			step(1, false, &[], 1),
+		]);
+	}
+
+	#[test]
+	fn a_title_being_written_opens_its_step_at_once() {
+		// Not the last title's body while its closing `**` is on its way.
+		let steps = grouped(&["**Checking the cache**", "Body."], Some("**Inspecting th"));
+		assert_eq!(steps, [step(0, true, &[(1, false)], 1), step(2, true, &[], 1)]);
+		// Bold opening a finished paragraph is prose.
+		assert_eq!(line("**Note:** the cache is cold."), Line::Prose);
+		assert_eq!(line("**a** and **b**"), Line::Prose);
+	}
+}

@@ -48,7 +48,9 @@
 //! The body of a thought (an `md` right under a thought section,
 //! [`view::is_thought`]) reads no math: a model
 //! thinking aloud writes shell (`$HOME/…=$HOME`), not TeX, so its `$`s stay
-//! text ([`MarkdownView::math`]).
+//! text ([`MarkdownView::math`]). It draws on a [`rail`]: its chunks are
+//! steps on a line, the newest open, the older folded to one line, a step
+//! said again in a row counted `×N`.
 //!
 //! File paths written in prose or as a whole code span (`src/a.rs:12`,
 //! `crates/x/y.rs:10-20`, `src/a.rs#L4`, the forms
@@ -115,6 +117,7 @@ use crate::{
 	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
 };
 
+mod rail;
 mod typing;
 
 /// The `marks` spans a view's prose draws, shared with its chunks' views.
@@ -135,6 +138,11 @@ struct Chunk<A: 'static> {
 	/// The height (px) its view stands in by until laid out; `None` when
 	/// its source or the wrap width changed since it was set.
 	estimate: Option<f32>,
+	/// What it is to a thought's [`rail`], as its source was last drawn.
+	line:     rail::Line,
+	/// Bytes at its start its view leaves out ([`rail::cut`]): offsets in
+	/// the view are offsets in `src` past them.
+	cut:      usize,
 }
 
 /// A drawn `md` node.
@@ -152,8 +160,11 @@ struct MdState<A: 'static> {
 	run_code: bool,
 	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
 	code:     run::CodeOpts,
-	/// Math typesets (the node is not a thought's body).
+	/// Math typesets: the node is not a thought's body, whose `$`s stay text
+	/// and whose chunks draw on [`Self::rail`].
 	math:     bool,
+	/// A thought's rail, drawn while `math` is off.
+	rail:     rail::Rail,
 	/// `marks` drawn.
 	marks:    Marks,
 	/// The source's link reference definitions, shared by the chunks.
@@ -172,6 +183,7 @@ impl<A: 'static> Default for MdState<A> {
 			run_code: false,
 			code:     run::CodeOpts::default(),
 			math:     true,
+			rail:     rail::Rail::default(),
 			marks:    Marks::default(),
 			defs:     Rc::default(),
 			wrap:     (0.0, 0),
@@ -381,7 +393,7 @@ impl<A: HasUi> SourceCopy for MdCopy<A> {
 		// A selection end in the node is in one of its chunks.
 		let offset = |pos: TextPos, end: bool| {
 			s.chunks.iter().find_map(|chunk| {
-				Some(chunk.start + chunk.view.as_ref()?.source_offset(doc, pos, end)?)
+				Some(chunk.start + chunk.cut + chunk.view.as_ref()?.source_offset(doc, pos, end)?)
 			})
 		};
 		let start = match from {
@@ -417,10 +429,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let copy =
 			MdCopy::<A> { st: Rc::downgrade(cx.rc), id: node.id().to_owned(), app: PhantomData };
 		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
-		// A fleet chip unfolds its item's thread.
+		// A fleet chip unfolds its item's thread; a thought's step head opens
+		// or folds its step.
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
 			let Some(chip) = ui.closest(ev.target, ".sf-fleet") else {
+				rail::press::<A>(st, ui, &id, ev);
 				return;
 			};
 			if view::click_selected(ui) {
@@ -432,6 +446,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			let act = format!("fleet.thread={item}");
 			ev.stop();
 			view::run_action(st, ui, &id, &act, ev);
+		});
+		let id = node.id().to_owned();
+		cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+			rail::press::<A>(st, ui, &id, ev);
 		});
 	}
 	let s = m.state::<MdState<A>>();
@@ -466,7 +484,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let shown = typed(cx, node, &s.source, source, stream, math, pass);
 	let drawn = &source[..shown];
 	if pass.first || shown != s.shown || (changed && s.source.get(..shown) != Some(drawn)) {
-		let parts = stencil_markdown::chunks(drawn);
+		// A thought's rail steps by paragraph: the one being written is a
+		// chunk of its own before its line ends.
+		let parts: Vec<_> = if math {
+			stencil_markdown::chunks(drawn)
+		} else {
+			stencil_markdown::chunk_iter(drawn).eager().collect()
+		};
 		// Runs follow their chunks: forgotten with the code they ran, moved
 		// with chunks the text before them moved (all at once, from the old
 		// starts, so no run moves twice).
@@ -498,6 +522,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 						dirty:    true,
 						live:     false,
 						estimate: None,
+						line:     rail::Line::default(),
+						cut:      0,
 					});
 				},
 			}
@@ -630,9 +656,11 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	drew
 }
 
-/// Forgets the typing of nodes no longer in `doc`.
+/// Forgets the typing and the steps picked on the rails of nodes no longer
+/// in `doc`.
 pub(crate) fn prune(st: &mut State, doc: &Document) {
 	st.clocks.typing.retain(|id, _| doc.get(id).is_some());
+	st.local.steps.retain(|id, _| doc.get(id).is_some());
 }
 
 /// Draws the chunks whose views are missing or stale, in order.
@@ -648,9 +676,17 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		if chunk.live != live && (chunk.src.contains("```") || chunk.src.contains("~~~")) {
 			chunk.dirty = true;
 		}
+		if chunk.view.is_none() || chunk.dirty {
+			(chunk.line, chunk.cut) = if s.math {
+				(rail::Line::default(), 0)
+			} else {
+				let line = rail::line(&chunk.src);
+				(line, rail::cut(&chunk.src, line))
+			};
+		}
 		if chunk.view.is_none() {
 			chunk.view = Some(mount_view(cx.ui, el, Content {
-				source:      &chunk.src,
+				source:      &rail::shown(&chunk.src, chunk.cut),
 				streaming:   live,
 				math:        s.math,
 				marks:       Rc::clone(&s.marks),
@@ -668,7 +704,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			view.set_math(s.math);
 			view.set_code_icons(s.code.icons);
 			view.set_definitions(Rc::clone(&s.defs));
-			view.set_source(cx.ui, &footnote_marks(&chunk.src));
+			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
 			chunk.dirty = false;
 			chunk.live = live;
 		}
@@ -688,7 +724,19 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			run::decorate(cx, id, chunk.start, live, fences, &s.code);
 		}
 	}
-	crate::view::place(cx.ui, el, &order);
+	if s.math {
+		crate::view::place(cx.ui, el, &order);
+		s.rail.clear(cx.ui, el);
+	} else {
+		let steps = rail::steps(
+			s.chunks
+				.iter()
+				.enumerate()
+				.map(|(index, chunk)| (chunk.src.as_str(), chunk.line, s.stream && index == tail)),
+		);
+		s.rail
+			.draw(cx.ui, el, &order, steps, cx.st.local.steps.get(id), s.stream);
+	}
 }
 
 /// Fits run output panels, and draws again at a new wrap width.
@@ -722,17 +770,21 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		.nth(nth)?
 		.start;
 	let state = m.get::<MdState<A>>()?;
-	let chunk = state
+	let at = state
 		.chunks
 		.iter()
-		.find(|chunk| byte >= chunk.start && byte < chunk.start + chunk.src.len())?;
-	let view = chunk.view.as_ref()?;
-	let local = byte - chunk.start;
+		.position(|chunk| byte >= chunk.start && byte < chunk.start + chunk.src.len())?;
+	let chunk = &state.chunks[at];
+	// A repeat on a rail never shows: its step's head, the same words up to
+	// the occurrence, stands in for it. A view draws its chunk past the cut.
+	let shown = state.rail.step_of(at).map_or(at, |(_, words)| words);
+	let view = state.chunks[shown].view.as_ref()?;
+	let local = (byte - chunk.start).saturating_sub(chunk.cut);
 	let (range, target) = view
 		.source_row(local)
 		.unwrap_or((0..chunk.src.len(), view.root));
 	let skipped = query
-		.find_in(&state.source[..chunk.start + range.start])
+		.find_in(&state.source[..chunk.start + chunk.cut + range.start])
 		.count();
 	// The nearest box around the target: a code line is an inline span.
 	let el = view.source_element(cx.ui, local);
@@ -750,6 +802,35 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		return Some(Err(cx.ui.rect(away)));
 	}
 	Some(Ok((target, nth.saturating_sub(skipped))))
+}
+
+/// Opens the folded step of thought body `id`'s [`rail`] that holds
+/// occurrence `nth` of `query`, for find to show it; true when it opened one.
+pub(crate) fn open_hit<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	query: &crate::find::Query,
+	nth: usize,
+) -> bool {
+	let folded = cx
+		.st
+		.nodes
+		.get(id)
+		.and_then(|m| m.get::<MdState<A>>())
+		.and_then(|s| {
+			let byte = query.find_in(&s.source).nth(nth)?.start;
+			let at = s
+				.chunks
+				.iter()
+				.position(|chunk| byte >= chunk.start && byte < chunk.start + chunk.src.len())?;
+			let (step, _) = s.rail.step_of(at)?;
+			(!s.rail.is_open(cx.ui, step)).then_some(step)
+		});
+	let Some(step) = folded else {
+		return false;
+	};
+	rail::set_open(cx.st, cx.ui, id, step, true);
+	true
 }
 
 /// Hides the runs of node `id` (still in the document) as it unmounts.

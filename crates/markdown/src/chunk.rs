@@ -43,7 +43,7 @@ pub fn chunks(src: &str) -> Vec<Range<usize>> {
 ///
 /// Streaming-stable: the split before a line is decided only once that line
 /// is complete (ends in `\n`), so appending to `src` never changes any chunk
-/// but the last.
+/// but the last ([`ChunkIter::eager`] splits before an unfinished one too).
 pub const fn chunk_iter(src: &str) -> ChunkIter<'_> {
 	ChunkIter {
 		src,
@@ -56,6 +56,7 @@ pub const fn chunk_iter(src: &str) -> ChunkIter<'_> {
 		list: false,
 		item: 0,
 		code: false,
+		eager: false,
 	}
 }
 
@@ -96,6 +97,21 @@ pub struct ChunkIter<'s> {
 	item:  usize,
 	/// The chunk ends in indented code.
 	code:  bool,
+	/// The last line splits as though it were complete.
+	eager: bool,
+}
+
+impl ChunkIter<'_> {
+	/// Splits before the last line as soon as it starts a new block, line end
+	/// or not, where [`chunk_iter`] waits for its `\n`: for a view that reads
+	/// a stream's paragraphs one at a time (a thought's steps). An append may
+	/// then change the chunk before the last too, as an unfinished line
+	/// turns out to continue it (`` `` `` growing into a bare fence).
+	#[must_use]
+	pub const fn eager(mut self) -> Self {
+		self.eager = true;
+		self
+	}
 }
 
 impl Iterator for ChunkIter<'_> {
@@ -107,7 +123,7 @@ impl Iterator for ChunkIter<'_> {
 			let begin = self.at;
 			let end = memchr::memchr(b'\n', &b[begin..]).map_or(b.len(), |i| begin + i + 1);
 			self.at = end;
-			let complete = b[end - 1] == b'\n';
+			let complete = self.eager || b[end - 1] == b'\n';
 			let body = self.src[begin..end].trim_end_matches(['\n', '\r']);
 			if let Some(split) = self.line(begin, body, complete) {
 				return Some(split);

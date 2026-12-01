@@ -1756,6 +1756,9 @@ pub struct Local {
 	/// Pane fractions the user dragged a `split` to, until the program
 	/// changes its `sizes` ([`kinds::split`]).
 	pub splits:    HashMap<String, Vec<f32>>,
+	/// Steps of a thought's rail the user opened (true) or folded, by the
+	/// thought body's `md` id, then step ([`kinds::md`]).
+	pub steps:     HashMap<String, HashMap<usize, bool>>,
 }
 
 /// What the kinds draw from outside the document: raster uploads and the

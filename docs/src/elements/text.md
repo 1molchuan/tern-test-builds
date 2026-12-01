@@ -435,6 +435,17 @@ written; copied as HTML it is an `img` keeping its size.
 
 Prose (the text inside paragraphs, headings, list items, cells) is drawn through the same span path as `text`.
 
+**A thought's body.** An `md` right under a thought draws its blocks as steps on a rail
+(`div.sf-md.sf-rail > div.sf-step`, a dot each on one line): a paragraph that is one bold run
+(`**Checking the cache**`) opens a step, and the paragraphs after it are its body; any other paragraph is
+a step of its own; a list, code or a table joins the step before it. A paragraph opening with "Still "
+draws without it, its next letter capitalized ("Still writing the parser…" reads "Writing the parser…").
+A step said again in a row (the same title, or the same paragraph up to its closing `.` or `…`, with or
+without "Still ") draws once, a braille spinner after its head with the count in small type
+(`span.sf-step-rep`), turning while it is the newest step of a thought still streaming. The newest step
+is open (`.sf-step-open`); an older one folds to its head on one line. A click on a step's head, or Enter
+or Space on it, opens or folds it, and find opens the step holding its match.
+
 **User settings.** "Markdown headings" (Annotated by default) is Tern's, not a prop. Annotated: every heading is
 body size, weight 600, in the `mdHeading` color, after a quiet `#`…`######` marker (`::before`, `--t4`).
 Annotated adds `.sf-h-annotated` to the regions. Sized: `h1`–`h3` are 20/17/15px sans titles. "Markdown colors"

@@ -5623,6 +5623,9 @@ vi = "Nguồn {number}"
 zh-Hans = "来源 {number}"
 zh-Hant = "來源 {number}"
 
+[md.step_repeats]
+en = "{count, plural, one {Said once} other {Said {count} times in a row}}"
+
 [media.image_label]
 en = "{label} ({status})"
 ar = "{label} ({status})"

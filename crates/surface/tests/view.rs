@@ -196,7 +196,8 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
+		// One paragraph of twelve lines: a step of the rail, open as the newest.
+		let text = "An opening line that must remain visible.\n".repeat(12);
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
 				"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
@@ -233,6 +234,43 @@ fn a_thought_reads_dollars_as_shell_not_math() {
 	assert!(all(&pane, "[data-id='reason'] .math").is_empty(), "the thought typesets nothing");
 	assert_eq!(only_text(&pane, "[data-id='reason'] p"), shell);
 	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 1, "an answer still has math");
+}
+
+#[test]
+fn a_thought_counts_a_line_said_again_and_keeps_a_step_opened_by_a_click() {
+	let mut pane = Pane::new();
+	let still = "Still writing axis module...";
+	let text = format!(
+		"Next I'm laying out the module.\n\n{still}\n\n{still}\n\nStill writing axis module."
+	);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "section", "p": {"role": "omp.thinking", "head": "Thought for 4s",
+			"collapsible": true, "collapsed": false}, "c": [
+			{"id": "reason", "k": "md", "p": {"text": text}},
+		]},
+	]}]]));
+	pane.sync();
+	let steps = all(&pane, "[data-id='reason'] .sf-step");
+	assert_eq!(steps.len(), 2, "the repeats are one step");
+	assert_eq!(only_text(&pane, "[data-id='reason'] .sf-step-n"), "3");
+	assert_eq!(
+		only_text(&pane, "[data-id='reason'] .sf-step-open .sf-step-head p"),
+		"Writing axis module...",
+		"a step reads without its \"Still \""
+	);
+	let open = |pane: &Pane, step: NodeId| pane.app.ui.has_class(step, "sf-step-open");
+	assert!(!open(&pane, steps[0]) && open(&pane, steps[1]), "only the newest is open");
+	pane.click(pane.child(steps[0], "sf-step-head"));
+	pane.sync();
+	assert!(open(&pane, steps[0]), "a click opens a folded step");
+	// A newer step folds the one before it, not the one the user opened.
+	pane.frame(
+		json!([["set", "reason", {"text": format!("{text}\n\nStill writing the view logic.")}]]),
+	);
+	pane.sync();
+	let steps = all(&pane, "[data-id='reason'] .sf-step");
+	assert_eq!(steps.len(), 3);
+	assert_eq!(steps.iter().map(|&s| open(&pane, s)).collect::<Vec<_>>(), [true, false, true]);
 }
 
 #[test]
@@ -8502,6 +8540,42 @@ mod find {
 		pane.sync();
 		pane.sync();
 		assert!(pane.app.ui.has_class(tool, "collapsed"));
+	}
+
+	#[test]
+	fn a_match_on_a_folded_thought_step_opens_it_and_a_repeat_marks_its_head() {
+		let mut pane = Pane::new();
+		let still = "Still writing the needle...";
+		let text = format!("The needle is cold.\n\n{still}\n\n{still}\n\nDone.");
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "t", "k": "section", "p": {"role": "omp.thinking", "head": "Thought for 4s",
+				"collapsible": true, "collapsed": false}, "c": [
+				{"id": "reason", "k": "md", "p": {"text": text}},
+			]},
+		]}]]));
+		pane.sync();
+		let steps = all(&pane, "[data-id='reason'] .sf-step");
+		let open = |pane: &Pane, step: NodeId| pane.app.ui.has_class(step, "sf-step-open");
+		assert!(!open(&pane, steps[0]) && !open(&pane, steps[1]));
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("reason", "needle", 0)));
+		pane.sync();
+		assert!(open(&pane, steps[0]), "the match opens its step");
+		pane.sync();
+		let first = marks(&mut pane);
+		assert_eq!(first.len(), 1);
+		assert!(text_at(&pane, first[0]).starts_with("needle is cold"));
+		// The repeat's occurrence shows in the head that says it.
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("reason", "needle", 2)));
+		pane.sync();
+		assert!(open(&pane, steps[1]));
+		pane.sync();
+		let repeat = marks(&mut pane);
+		assert_eq!(repeat.len(), 1);
+		assert!(text_at(&pane, repeat[0]).starts_with("needle..."));
 	}
 
 	#[test]

@@ -554,6 +554,18 @@ fn appending_changes_only_the_last_chunk() {
 }
 
 #[test]
+fn an_eager_split_reads_an_unfinished_paragraph_as_its_own_chunk() {
+	let src = "Still writing.\n\nStill writ";
+	let pieces = |eager: bool| -> Vec<&str> {
+		let iter = chunk_iter(src);
+		let iter = if eager { iter.eager() } else { iter };
+		iter.map(|r| &src[r]).collect()
+	};
+	assert_eq!(pieces(false), ["Still writing.\n\nStill writ"]);
+	assert_eq!(pieces(true), ["Still writing.\n\n", "Still writ"]);
+}
+
+#[test]
 fn chunk_parses_resolve_references_defined_in_other_chunks() {
 	let src = "see [x] and [y]\n\n[x]: /first\n\n[x]: /second\n[y]: /why 'T'\n";
 	let defs = definitions(src);

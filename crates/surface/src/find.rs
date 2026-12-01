@@ -104,6 +104,8 @@ pub struct Found {
 	opened:   Vec<String>,
 	/// Its work run was opened.
 	unfolded: bool,
+	/// The folded step of its thought's rail was opened.
+	stepped:  bool,
 	/// The source and layout the match was last measured from.
 	drawn:    Option<Drawn>,
 	/// Where it is in `main` (window px from `main`'s top left): the
@@ -166,6 +168,7 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 		hit,
 		opened: Vec::new(),
 		unfolded: false,
+		stepped: false,
 		drawn: None,
 		boxes: Vec::new(),
 		ringed: None,
@@ -206,8 +209,8 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Opens the collapsed nodes above the match (a thought chain's follower
-/// by its lead) and the folded work run its block is in, each once per
-/// match; true when any opened.
+/// by its lead), the folded work run its block is in and the folded step of
+/// a thought's rail it is on, each once per match; true when any opened.
 fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 	let doc = cx.doc();
 	let mut opened = false;
@@ -240,6 +243,13 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		&& fold::open(cx.ui, cx.st, &chain)
 	{
 		found.unfolded = true;
+		opened = true;
+	}
+	if !found.stepped
+		&& let Some((query, nth)) = &found.hit.occurrence
+		&& kinds::md::open_hit(cx, &found.hit.id, query, *nth)
+	{
+		found.stepped = true;
 		opened = true;
 	}
 	opened

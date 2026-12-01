@@ -640,6 +640,113 @@
 .sf-section[data-role^='omp.thinking'] > .sf-section-body .md {
 	color: inherit;
 }
+/* a thought's rail (kinds/md/rail.rs): its steps are dots on one line, which stands in for the
+   guide; the newest step is open, an older one folds to its head on one line, and a step said
+   again in a row is counted. A click on a step's head opens or folds it. */
+.sf-section[data-role^='omp.thinking'] > .sf-section-body:has(> .sf-rail) {
+	box-shadow: none;
+}
+.sf-rail {
+	/* the middle of a head's first line, where its dot sits */
+	--sf-step-mid: calc(var(--sf-lh) / 2);
+}
+.sf-rail > .sf-step {
+	/* its paragraphs' margins stay inside it, so the line runs on through them */
+	display: flow-root;
+	position: relative;
+	padding-left: 15px;
+}
+/* the line, from the first dot to the last */
+.sf-rail > .sf-step::before {
+	content: '';
+	position: absolute;
+	left: 3px;
+	top: 0;
+	bottom: 0;
+	width: 1px;
+	background: var(--l2);
+}
+.sf-rail > .sf-step:first-child::before {
+	top: var(--sf-step-mid);
+}
+.sf-rail > .sf-step:last-child::before {
+	bottom: auto;
+	height: var(--sf-step-mid);
+}
+.sf-rail > .sf-step:only-child::before {
+	display: none;
+}
+.sf-rail > .sf-step::after {
+	content: '';
+	position: absolute;
+	left: 1px;
+	top: calc(var(--sf-step-mid) - 2.5px);
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--t4);
+}
+.sf-rail > .sf-step.sf-step-open::after {
+	left: 0;
+	top: calc(var(--sf-step-mid) - 3.5px);
+	width: 7px;
+	height: 7px;
+	background: var(--omp-thinkingText, var(--t3));
+}
+.sf-rail .sf-step-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+}
+.sf-rail .sf-step-head > .md {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.sf-rail .sf-step-head[role='button'] {
+	cursor: pointer;
+}
+.sf-rail .sf-step-head[role='button']:hover {
+	color: var(--t2);
+}
+/* a title reads in the thought's color, the open one a step brighter */
+.sf-rail > .sf-step-title > .sf-step-head strong {
+	color: inherit;
+}
+.sf-rail > .sf-step-title.sf-step-open > .sf-step-head {
+	color: var(--t2);
+}
+/* a step said again: a spinner after its head with the times in small type, turning while it is
+   the newest step of a thought still streaming, at rest after */
+.sf-rail .sf-step-rep {
+	display: inline-flex;
+	flex: none;
+	align-items: flex-start;
+	font-style: normal;
+	color: var(--t4);
+}
+.sf-rail .sf-step-rep > .sf-spin {
+	width: 1em;
+}
+.sf-rail .sf-step-n {
+	margin: 1px 0 0 1px;
+	font-size: 9px;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+.sf-rail > .sf-step:not(.sf-step-live) .sf-step-rep .strip {
+	animation: none;
+}
+.sf-rail > .sf-step.sf-step-live .sf-step-rep {
+	color: var(--omp-thinkingMedium, var(--accent));
+}
+.sf-section-body > .sf-rail > .sf-step:not(.sf-step-open) > .sf-step-head > .md > p {
+	margin-bottom: 0;
+	line-clamp: 1;
+}
+.sf-rail > .sf-step:not(.sf-step-open) > .md,
+.sf-rail .md.sf-step-again {
+	display: none;
+}
 /* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role='omp.thinking.spin'] {
 	color: var(--omp-thinkingMedium, var(--accent));
