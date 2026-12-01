@@ -209,7 +209,7 @@ fn skipped_content_does_not_replace_measured_item_sizes() {
 }
 
 #[test]
-fn a_decoration_before_hidden_items_keeps_its_room() {
+fn a_decoration_before_hidden_items_keeps_its_room_until_it_leaves() {
 	// A transcript's work fold: a head before a run of folded items.
 	let (mut d, s, c) =
 		scroller(".v{display:flex;flex-direction:column;gap:10px}.d{height:24px}.h{display:none}");
@@ -231,6 +231,12 @@ fn a_decoration_before_hidden_items_keeps_its_room() {
 	assert_eq!(top(rows[&3]), 84.0, "the item after the hidden ones starts below the head");
 	assert_eq!(top(rows[&4]), 134.0);
 	assert_eq!(d.items_total(c), 174.0);
+	// The fold closes: its line leaves while the items stay hidden, and no
+	// item's own box changed. One flush gives its room back.
+	d.detach(head);
+	d.flush();
+	assert_eq!(d.offset_in(rows[&3], s)[1], 50.0, "the item after the run moves up");
+	assert_eq!(d.items_total(c), 140.0);
 }
 
 #[test]

@@ -1300,6 +1300,12 @@ impl Document {
 		self.element_moved(parent, id, false);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
+		// A child leaving a virtual container moves no item's box, yet the
+		// item after it loses the room it counted (a decoration's,
+		// [`crate::items`]): only a check measures that again.
+		if self.virtuals.contains_key(&parent) {
+			self.visibility.touch(parent);
+		}
 		style::children_changed(self, parent, index.unwrap_or(0));
 		// The last content leaving flips the parent's `:empty`.
 		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent)
