@@ -450,7 +450,7 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 	let texts = [
 		"06-14",
 		"Brought the ladder back, but only for waits on a message from another agent",
-		"Replaced the hub with wait; the job ladder was deleted for a cap",
+		"Replaced the hub with wait and dropped a cap",
 	];
 	let natural = table_row(&mut d, "wide", &texts);
 	let auto = table_row(&mut d, "narrow", &texts);
@@ -460,7 +460,9 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 	let (natural, auto, widest) = (w(&natural), w(&auto), w(&widest));
 	assert!(auto[0] < natural[0], "Blink's default squeezes the date too: {auto:?}");
 	assert!((widest[0] - natural[0]).abs() < 0.05, "{widest:?} vs {natural:?}");
-	assert!((widest[1] - widest[2]).abs() < 0.05, "the wide columns share one cap: {widest:?}");
+	assert!(widest[1] > widest[2], "the longer text gets the wider column: {widest:?}");
+	let cap = (400.0 - widest[0]) / 2.0;
+	assert!(widest[2] >= cap * 0.75 - 0.05, "the shorter keeps 3/4 of the cap: {widest:?}");
 	assert!((widest.iter().sum::<f32>() - 400.0).abs() < 0.05, "{widest:?}");
 }
 

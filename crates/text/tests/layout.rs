@@ -778,6 +778,31 @@ fn lines_of(paragraph: &Paragraph, span: u32) -> Vec<usize> {
 }
 
 #[test]
+fn overflow_wrap_breaks_a_word_of_two_chips_between_them() {
+	// `groups`/`each_matching` as code spans: one word (no break after `/`),
+	// too wide for the line. It breaks between the chips, not inside the
+	// second, which fits a line of its own.
+	let mut fonts = fonts();
+	let chip = |text: &str, span: u32| {
+		[edge(5.0, true, span), run(text, span + 1), edge(5.0, false, span + 2)]
+	};
+	let second =
+		layout(&mut fonts, &chip("HasAnchors::each_matching", 0), None, &ParagraphStyle::default())
+			.max_content;
+	let items: Vec<InlineItem> = chip("HasArgs::groups", 1)
+		.into_iter()
+		.chain([run("/", 4)])
+		.chain(chip("HasAnchors::each_matching", 5))
+		.chain([run(" + cheapest-first", 8)])
+		.collect();
+	let break_word =
+		ParagraphStyle { overflow_wrap: OverflowWrap::BreakWord, ..ParagraphStyle::default() };
+	let paragraph = layout(&mut fonts, &items, Some(second + 20.0), &break_word);
+	assert_eq!(lines_of(&paragraph, 4), [0], "the slash ends the first line");
+	assert_eq!(lines_of(&paragraph, 6), [1], "the second chip stays whole");
+}
+
+#[test]
 fn end_edge_overflow_moves_the_whole_chip() {
 	let mut fonts = fonts();
 	let plain = [run("Everything outside lives in ", 0), run("session.ts", 2), run(".", 4)];

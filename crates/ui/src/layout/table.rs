@@ -141,9 +141,10 @@ enum Shrink {
 	/// min-content width, as Blink does: a short column with a break
 	/// opportunity (`06-14`, `Last edit`) wraps once any column has to.
 	Auto,
-	/// The widest columns first, down to the next widest, as terminal table
-	/// renderers (Rich) do: a column keeps its max-content width until every
-	/// wider one is down to it.
+	/// The widest columns first: a column narrower than the wide ones'
+	/// common cap ([`widest_cap`], as terminal table renderers like Rich
+	/// share width) keeps its max-content width, and the wide ones share the
+	/// rest as `Auto` does, each keeping [`WIDEST_KEEP`] of the cap.
 	Widest,
 }
 
@@ -159,7 +160,7 @@ fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> 
 	}
 	if width <= sum_max && sum_max > sum_min {
 		if shrink == Shrink::Widest {
-			return cap_widest(min, max, width);
+			return share_widest(min, max, width);
 		}
 		let t = (width - sum_min) / (sum_max - sum_min);
 		return min.iter().zip(max).map(|(a, b)| a + (b - a) * t).collect();
@@ -172,29 +173,74 @@ fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> 
 	vec![each; max.len()]
 }
 
-/// Widths summing to `width` that cap every column at one width, each kept
-/// within its own `min`/`max`: the widest columns give way first and the
-/// narrow ones keep their max-content width. Needs `sum(min) < width <=
-/// sum(max)` and `min[i] <= max[i]`.
-fn cap_widest(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
-	let capped = |cap: f32| min.iter().zip(max).map(move |(&lo, &hi)| cap.clamp(lo, hi));
-	let total = |cap: f32| capped(cap).sum::<f32>();
-	// The total is linear in the cap between consecutive column bounds: find
-	// the span reaching `width` and solve on it. The lowest bound totals the
-	// min-content sum, below `width`; the highest the max-content sum.
-	let mut bounds: Vec<f32> = min.iter().chain(max).copied().collect();
+/// The share of the wide columns' common cap ([`widest_cap`]) each column
+/// keeps under [`Shrink::Widest`] (or its max-content width, if narrower), so
+/// a column wanting a little more than the cap is not squeezed for one
+/// wanting much more.
+const WIDEST_KEEP: f32 = 0.75;
+
+/// The one width capping every column (each kept within its own
+/// `min`/`max`) so the columns sum to `width`: narrower columns keep their
+/// max-content width. Needs `sum(min) < width <= sum(max)` and
+/// `min[i] <= max[i]`.
+fn widest_cap(min: &[f32], max: &[f32], width: f32) -> f32 {
+	let total = |cap: f32| {
+		min.iter()
+			.zip(max)
+			.map(|(&lo, &hi)| cap.clamp(lo, hi))
+			.sum()
+	};
+	solve(min.iter().chain(max).copied().collect(), total, width)
+}
+
+/// [`Shrink::Widest`]'s widths summing to `width`: each column keeps
+/// [`WIDEST_KEEP`] of [`widest_cap`] (within its `min`/`max`), and above
+/// that takes Blink's interpolation between its min- and max-content widths,
+/// so the wide columns share the rest by the width they want. Needs
+/// `sum(min) < width <= sum(max)` and `min[i] <= max[i]`.
+fn share_widest(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
+	let keep = widest_cap(min, max, width) * WIDEST_KEEP;
+	let floor: Vec<f32> = min
+		.iter()
+		.zip(max)
+		.map(|(&lo, &hi)| keep.clamp(lo, hi))
+		.collect();
+	if floor.iter().sum::<f32>() >= width {
+		return floor;
+	}
+	let at = |t: f32| {
+		min.iter()
+			.zip(max)
+			.zip(&floor)
+			.map(move |((&lo, &hi), &f)| (lo + (hi - lo) * t).max(f))
+	};
+	// A column leaves its floor where its interpolation passes it.
+	let bounds = min
+		.iter()
+		.zip(max)
+		.zip(&floor)
+		.filter(|((lo, hi), _)| hi > lo);
+	let bounds = bounds
+		.map(|((&lo, &hi), &f)| (f - lo) / (hi - lo))
+		.chain([0.0, 1.0]);
+	let t = solve(bounds.collect(), |t| at(t).sum(), width);
+	at(t).collect()
+}
+
+/// The `x` at which `total`, increasing and linear between consecutive
+/// `bounds`, reaches `width`. Needs `total(min bound) < width <= total(max
+/// bound)`.
+fn solve(mut bounds: Vec<f32>, total: impl Fn(f32) -> f32, width: f32) -> f32 {
 	bounds.sort_by(f32::total_cmp);
 	let (mut lo, mut at_lo) = (bounds[0], total(bounds[0]));
-	let mut cap = lo;
 	for &hi in &bounds[1..] {
 		let at_hi = total(hi);
 		if at_hi >= width {
-			cap = lo + (hi - lo) * (width - at_lo) / (at_hi - at_lo);
-			break;
+			return lo + (hi - lo) * (width - at_lo) / (at_hi - at_lo);
 		}
 		(lo, at_lo) = (hi, at_hi);
 	}
-	capped(cap).collect()
+	lo
 }
 
 /// The share of what a column wants beyond its min-content width (Blink's

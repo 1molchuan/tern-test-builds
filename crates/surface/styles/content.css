@@ -248,7 +248,10 @@
 .sf-md .md th {
 	font-size: inherit;
 }
+/* in a cell a chip flows with the text: as an atomic box it wraps into a block of its own, its lines at
+   the chip's tight line-height and the punctuation after it pushed onto a line of its own */
 .sf-md .md td code {
+	display: inline;
 	font-size: inherit;
 }
 .sf-md .md .callout {

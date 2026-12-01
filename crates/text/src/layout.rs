@@ -1265,6 +1265,41 @@ impl Prepared {
 		if at > start { at } else { index }
 	}
 
+	/// Where `overflow-wrap` breaks a word overflowing at `index` on the line
+	/// from `start`. CSS leaves the point arbitrary: the last inline element
+	/// boundary before `index` (between `a`/`b` code spans, after a chip)
+	/// when the rest of the word then fits a line of `available` width,
+	/// keeping both sides whole; else the overflow point
+	/// ([`Self::glued_break`]).
+	fn overflow_break(&self, start: usize, index: usize, available: f32) -> usize {
+		let boundary = (start + 1..=index).rev().find(|&at| {
+			let (before, after) = (&self.clusters[at - 1], &self.clusters[at]);
+			before.item != after.item
+				&& !matches!(before.kind, Kind::EdgeStart | Kind::Float)
+				&& !matches!(after.kind, Kind::EdgeEnd | Kind::Float)
+		});
+		match boundary {
+			Some(at) if self.word_width(at) <= available + EPSILON => at,
+			_ => self.glued_break(start, index),
+		}
+	}
+
+	/// Width from cluster `at` to the end of its word (its next break
+	/// opportunity), without the spaces that hang there.
+	fn word_width(&self, at: usize) -> f32 {
+		let mut width = 0.0;
+		for cluster in &self.clusters[at..] {
+			if self.hangs(cluster) {
+				break;
+			}
+			width += self.advance(cluster, width);
+			if cluster.brk != Break::None {
+				break;
+			}
+		}
+		width
+	}
+
 	/// Greedy line breaking at `width` (`None` = only forced breaks).
 	fn break_lines(&self, width: Option<f32>, break_anywhere: bool, out: &mut Vec<Range<usize>>) {
 		let count = self.clusters.len();
@@ -1328,7 +1363,7 @@ impl Prepared {
 				}
 				// `overflow-wrap` breaks only text allowed to wrap.
 				if break_anywhere && !self.inside_nowrap(index) {
-					return self.glued_break(start, index);
+					return self.overflow_break(start, index, available);
 				}
 			}
 			x += advance;

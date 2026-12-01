@@ -467,7 +467,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `border-bottom-right-radius` | same | `0` | no | yes |
 | `border-bottom-left-radius` | same | `0` | no | yes |
 | `border-collapse` | `collapse` `separate` | `separate` | yes | no |
-| `-stencil-table-shrink` | `auto` `widest` (on a table narrower than its columns' max-content widths: `auto` takes width from every column in proportion, as Chrome does; `widest` from the widest columns first, so short ones such as dates keep one line) | `auto` | no | no |
+| `-stencil-table-shrink` | `auto` `widest` (on a table narrower than its columns' max-content widths: `auto` takes width from every column in proportion, as Chrome does; `widest` from the widest columns first: columns narrower than the wide ones' common cap, such as dates, keep one line, and the wide ones share the rest by the width they want, each keeping three quarters of that cap) | `auto` | no | no |
 | `-stencil-table-break` | `none` `<length>` (a column whose cells break inside words (`overflow-wrap: break-word`) keeps a word longer than this whole only while the table has room: short of it the word breaks, down to this width, instead of squeezing the other columns to their longest words or overflowing the table) | `none` | no | no |
 | `outline-width` | same as `border-top-width` | `medium` | no | yes |
 | `outline-style` | same as `border-top-style` | `none` | no | no |
