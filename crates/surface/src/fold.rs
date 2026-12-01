@@ -8,11 +8,15 @@
 //! own: notes and notices (chat parts `note`, `notice`; omp's Spotlight
 //! notes, usage lines and notices such as a rule applied),
 //! hidden blocks, the empty replies of requests that only called tools, the
+//! hidden blocks, the empty replies of requests that only called tools or
 //! replies holding only what the turn's reads showed (omp's `omp.reads`
 //! gallery: its pictures show in small boxes right under the head,
 //! [`Shots`]), and
 //! thought-only replies right after a thought-only reply (the chain
-//! [`crate::thoughts`] draws as one thought). An event is a step too
+//! [`crate::thoughts`] draws as one thought). A toast shows over the view,
+//! not in it (omp's status lines, such as a service tier change): the fold
+//! passes over it, neither ending a run nor folding it, so it draws its notice
+//! (a folded block mounts as a stub that draws nothing). An event is a step too
 //! ([`Event`]): what arrived while the agent worked, not what it did, a
 //! finished background agent's or job's receipt (omp's `omp.fleet.receipt`,
 //! alone or in the `omp.status-block` delivering it, with its notes) or
@@ -26,8 +30,10 @@
 //! footer in it, [`Run::working`]), its head reads "Working", without its
 //! chevron. The head's duration runs from
 //! the first step's that is no event, by its `at` (when the program says the
-//! block began), to its answer's, plus the
-//! thoughts opening that answer; without both stamps it sums the steps' `took`
+//! block began), to where the last of them ended ([`ended`]: a block's `at`
+//! plus its own `took`) or its answer's `at` when that comes later, plus the
+//! thoughts opening that answer: a run a toast, an interrupt or a prompt ends
+//! still reads the time it took. Without stamps it sums the steps' `took`
 //! (a tool's, or a thought's on its thinking section), none when no step has
 //! one. Beside it, the lines the run's tools added and removed (their meta's
 //! `+N −N`, nested tools' too) read as one diff stat ([`Stat`]), and each
@@ -1848,6 +1854,11 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 	let ids = main.children();
 	for (i, id) in ids.iter().enumerate() {
 		let node = doc.get(id);
+		// A toast shows over the view: the fold passes over it, as over
+		// nothing.
+		if node.is_some_and(|n| n.kind() == Kind::Toast) {
+			continue;
+		}
 		// omp's rewind caption over the answer ending a run stands aside:
 		// the run still ends at that answer, its duration read to it.
 		if node.is_some_and(crate::rewind::is_caption)
@@ -2101,19 +2112,21 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 		return;
 	}
 	let steps = std::mem::take(cur);
-	let reply = next.filter(|n| answer(doc, n));
 	// From the first step's start (past events: the agent's work starts
-	// it) to the answer's, plus the thoughts opening the answer (the run's
-	// last step then).
+	// it) to where the last ended, or to the answer's start when later
+	// (the thoughts opening the answer, the run's last step then, end past
+	// it).
 	let stamped = || {
-		let at = |n: &Node| Props(n.props()).num("at");
-		let first = steps.iter().find(|s| !s.is_event())?;
-		let (start, end) = (at(doc.get(&first.ids[0])?)?, at(reply?)?);
-		let lead = steps
-			.last()
-			.filter(|s| s.at != s.ids[0])
-			.and_then(|s| s.took);
-		(end >= start).then(|| end - start + lead.unwrap_or(0.0))
+		let work = steps.iter().filter(|s| !s.is_event());
+		let start = Props(doc.get(&work.clone().next()?.at)?.props()).num("at")?;
+		let answered = next
+			.filter(|n| answer(doc, n))
+			.and_then(|n| Props(n.props()).num("at"));
+		let end = work
+			.filter_map(|s| ended(doc, s))
+			.chain(answered)
+			.reduce(f64::max)?;
+		(end >= start).then_some(end - start)
 	};
 	let took = stamped().or_else(|| steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b));
 	let live = next.is_none_or(|n| streams(doc, n))
@@ -2138,6 +2151,28 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 	out.push(Run { steps, took, live, done, stat, shots });
 }
 
+/// When `step` ended on the program's clock: the latest of its blocks' `at`
+/// plus its own `took` (a tool's, a reply's thoughts'), or for the thoughts
+/// opening a reply, the reply's `at` plus theirs. `None` without stamps.
+fn ended(doc: &Document, step: &Step) -> Option<f64> {
+	let at = |id: &str| Props(doc.get(id)?.props()).num("at");
+	if step.at != step.ids[0] {
+		return Some(at(&step.at)? + step.took.unwrap_or(0.0));
+	}
+	step.ids
+		.iter()
+		.filter_map(|id| doc.get(id))
+		.filter_map(|n| {
+			let p = Props(n.props());
+			let took = p.num("took").or_else(|| {
+				doc.children(n)
+					.filter(|k| view::is_thought(k))
+					.filter_map(|k| Props(k.props()).num("took"))
+					.reduce(|a, b| a + b)
+			});
+			Some(p.num("at")? + took.unwrap_or(0.0))
+		})
+		.reduce(f64::max)
 }
 
 /// What `node` is as work: a tool call (the `tool` kind, or an omp tool

@@ -182,7 +182,9 @@ consecutive steps among `main`'s children go under one `div.sf-work-head` readin
 or `message` with `chatPart = "reply"`) holding only thoughts (`chatPart =
 "thought"`, each with its own `took`), together with what follows it and adds
 nothing: a note or notice (`chatPart = "note"`, `"notice"`), a hidden node, an
-empty reply, or another thought-only reply right after a thought-only one. omp's
+empty reply, or another thought-only reply right after a thought-only one. A
+`toast` among them shows over the view, not in it: it neither ends a run nor folds
+with it. omp's
 roles say the same: its tool cards (`omp.tool.<name>` on a `card`), replies,
 thoughts, Spotlight notes, usage lines and notices (`omp.notice.*`, such as a rule
 applied), and a reply holding only the gallery of what the turn's reads showed
@@ -196,9 +198,11 @@ See [Chat capabilities](../protocol/documents.md#chat-capabilities).
 The thoughts opening the reply that ends a run, before its answer, are the run's
 last step, folded inside the reply. A run sits right under the block before it,
 the space going after it, before its answer. The head times the run from its
-first block's `at` to the answer's (a reply's `at`: when it began, on the same
-clock), plus the thoughts
-opening the answer; without both it sums the steps' `took`. Beside the time, the
+first block's `at` to where its last block ended (its `at` plus its own `took`, a
+reply's on its thoughts) or to the answer's `at` when that comes later (a reply's
+`at`: when it began, on the same clock), plus the thoughts opening the answer, so a
+run a toast, an interrupt or a prompt ends reads its time too; without stamps it
+sums the steps' `took`. Beside the time, the
 lines the run's tools added and removed (the `+N` and `−N` of their `meta`, nested
 tools included) read as one diff stat, and each step's line reads its own beside
 its text.

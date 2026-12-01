@@ -66,6 +66,8 @@ versions (`src/changelog.rs`).
 - Thinking step dots stay aligned with tool icons across folded, unfolded and Expand thoughts views, and vertical spacing stays even after replies, thoughts and work runs
 - A turn's time and cost, shown when you point at a reply, no longer cover the work right under it, such as after a request omp retried
 - A click anywhere on a "Worked for …" row opens it, and dragging across it no longer selects its text
+- A status notice from omp, such as a service tier change, no longer splits the work into two "Worked for …" rows
+- A "Worked for …" row that ends without an answer (cut by an interrupt or a status notice) reads the time the work took instead of a much shorter one
 
 ## 0.9.40
 

@@ -12146,8 +12146,14 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 	let row = pane.child(work_line(&pane, "Edit"), "sf-work-row");
 	assert_eq!(pane.child_text(row, "add"), "+8");
 	assert_eq!(pane.child_text(row, "del"), "\u{2212}1");
-	// The answer's stamp gone, the steps' times sum.
+	// The answer's stamp gone (a run a toast, an interrupt or a prompt
+	// ends), it reads to where its last step ended: e1's 3s plus its 0.1s.
 	pane.frame(json!([["set", "a", {"at": null}]]));
+	pane.sync();
+	let label = pane.child_text(with_class(&pane, "sf-work-head")[0], "sf-work-label");
+	assert!(label.ends_with("2.1s"), "{label}");
+	// The first step's stamp gone too, the steps' times sum.
+	pane.frame(json!([["set", "t0", {"at": null}]]));
 	pane.sync();
 	let label = pane.child_text(with_class(&pane, "sf-work-head")[0], "sf-work-label");
 	assert!(label.ends_with("0.3s"), "{label}");
@@ -12231,6 +12237,21 @@ fn an_omp_notice_rides_with_the_step_before_it() {
 			.ui
 			.has_class(pane.el("n").expect("drawn"), "sf-folded")
 	);
+}
+
+#[test]
+fn a_toast_between_steps_splits_no_run_and_still_shows_once_the_run_folds() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		json!({"id": "s", "k": "toast", "p": {"role": "omp.toast.status", "text": "Fast mode off"}}),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "the toast splits no run");
+	assert_eq!(toasts(&pane).len(), 1, "it shows over the view all the same");
 }
 
 #[test]
