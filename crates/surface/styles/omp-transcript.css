@@ -112,7 +112,6 @@
 	display: flex;
 	align-items: center;
 	min-height: 22px;
-	padding-left: 24px;
 	font-size: 12px;
 	color: var(--t4);
 }
@@ -224,29 +223,6 @@
 }
 .sf-work-line.out > .sf-work-out {
 	display: block;
-}
-/* the thought streaming as the step running: its last three lines, the line above them fading in
-   once there are more (a stop under 0 sits at 0: no fade) */
-.sf-main > .sf-work-now .sf-section[data-role='omp.thinking.live']:not(.collapsed) > .sf-section-body {
-	display: flex;
-	flex-direction: column;
-	justify-content: flex-end;
-	max-height: calc(3 * var(--sf-lh));
-	overflow: clip;
-	mask-image: linear-gradient(180deg, transparent 0, #000 calc(100% - 2 * var(--sf-lh)));
-	-webkit-mask-image: linear-gradient(180deg, transparent 0, #000 calc(100% - 2 * var(--sf-lh)));
-}
-.sf-main > .sf-work-now .sf-section[data-role='omp.thinking.live']:not(.collapsed) > .sf-section-body > * {
-	flex: none;
-}
-/* the newest line sits on the window's bottom edge, whole lines above it */
-.sf-main
-	> .sf-work-now
-	.sf-section[data-role='omp.thinking.live']:not(.collapsed)
-	> .sf-section-body
-	.md
-	> :last-child {
-	margin-bottom: 0;
 }
 .sf-main > .sf-folded {
 	display: none;
