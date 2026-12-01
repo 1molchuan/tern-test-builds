@@ -6,70 +6,102 @@
 //! `follow`) holds one `omp.tape.lane` per fleet item in the glance's order
 //! (props `ref`, `name`, `kind` `agent`|`job`, `status` in the fleet's
 //! grammar, optional `meta`), each holding its `omp.tape.span` leaves (props
-//! `t0`, `t1` (none while open), `state` `run`|`ok`|`err`, `label`, an
-//! optional `target` `{kind: file|agent|job|url, value, line?}`). The Tape
-//! draws its children itself ([`crate::kinds::Children::Own`]): they are
-//! data, none of them is mounted.
+//! `t0`, `t1` (none while open), `state` `run`|`ok`|`err`, `label`, the
+//! `tool` the call ran, an optional `target` `{kind: file|agent|job|url,
+//! value, line?}`). The Tape draws its children itself
+//! ([`crate::kinds::Children::Own`]): they are data, none of them is mounted.
 //!
-//! What it shows: a head (Work Tape, a LIVE badge while the cursor follows
-//! the live edge, Back to Glance; lanes, elapsed time and how many failed,
-//! Follow live), the lanes (a name column with the state's glyph and
-//! `meta`, else the lane's own duration, and a track where every span is a
-//! block from `t0` to `t1`, or to `now` while open, on an axis from `start`
-//! to `now` whose right edge is the live edge), the time cursor's foot (its
-//! time, whether it follows, the keys, a scrubber), and the moment inspector
-//! beside them: the span of the selected lane under the cursor ([`moment`]),
-//! its state, label and times, and its door ([`door`]) when it is about
-//! something else than its lane (a file, a link, another item), plus Retry
-//! for a failed lane and the lane's own way in: Open agent thread, or Open
-//! job output.
+//! What it shows, top to bottom:
+//! - a head: Work Tape, a LIVE badge while the cursor follows the live edge,
+//!   Back to Glance; lanes, elapsed time and how many failed, the zoom (−, the
+//!   time shown, +, Fit) and Follow live;
+//! - the overview ([`overview`]): the whole axis as one density strip per kind
+//!   of work ([`Cat`], by the span's `tool`; a job's life is Run), the window
+//!   the tracks show framed on it, its legend beside it;
+//! - the ruler: round steps of the time shown with minor marks between them,
+//!   each fold's skipped time, the live edge, and the cursor's time while it is
+//!   off the live edge;
+//! - the lanes: a name column with the state's glyph and `meta` (else the
+//!   lane's own duration), and a track where every span is a block from `t0` to
+//!   `t1` (or to `now` while open) in its kind's color, red when it failed,
+//!   striped while it runs, its label when it has room;
+//! - below them, the selected lane's steps as a list, the moment's row marked,
+//!   and the moment inspector: the span of the selected lane under the cursor
+//!   ([`moment`]), its state, kind, label and times, its door ([`door`]) when
+//!   it is about something else than its lane (a file, a link, another item),
+//!   the lane's steps and where its time went by kind (time between calls being
+//!   Thinking), Retry for a failed lane and the lane's own way in: Open agent
+//!   thread, or Open job output;
+//! - a foot: the cursor's time, whether it follows, the keys.
 //!
-//! Time maps to x linearly over the axis ([`Axis::frac`]), except for long
-//! idle stretches, when no lane was at work: those fold to hatched breaks
-//! labeled with the time they skip ([`Axis::new`]), so a session open for a
-//! day still shows its hour of work across the lanes. The axis' labels read
-//! `mm:ss` under an hour, `h:mm:ss` from an hour on ([`clock`]). The cursor
-//! sits at the live edge (following) until moved: a press or drag on a track
-//! or the scrubber puts it under the pointer (a press on a lane selects it
-//! too), ←/→ step it 30 s, crossing a fold in one step ([`Axis::step`]), Home
-//! goes to the start, End and Follow live back to the live edge; reaching the
-//! live edge follows again. ↑/↓ move the lane selection ([`lane_step`]), which
-//! rests on the first lane and keeps to its `ref` as lanes come and go. The
-//! keyboard stays in the Tape while it shows: a press anywhere in it keeps
-//! it there (passed on, the pane would hand it to the program under the
-//! sheet), and the host gives it back from wherever else it went ([`hold`]).
+//! Time maps to a virtual axis ([`axis`]): idle stretches long enough fold to
+//! narrow hatched bridges labeled with the time they skip. The tracks show a
+//! window of it ([`View`]): all of it until zoomed by a wheel or pinch over
+//! the tracks or the overview (about the pointer), W/S or +/− (about the
+//! cursor), or a span's double click or F (fitting it); 0 and Fit show all
+//! of it again. A sideways wheel, Shift+wheel, A/D, a drag on a zoomed track
+//! or on the overview's window pan; a drag beside the window, or across the
+//! overview while it shows everything, frames a new one. A window reaching
+//! the live edge moves with it. The cursor sits at the live edge
+//! (following) until moved: a press or drag on the ruler, a click on a
+//! track (a drag too while the whole axis shows) or on a step of the list
+//! puts it there (a press on a lane selects it too), ←/→ step it
+//! ([`View::step_ms`]), crossing a fold in one step, `,`/`.` to the lane's
+//! previous or next span, Home goes to the start, End and Follow live back to
+//! the live edge; reaching the live edge follows again. The window follows the
+//! cursor when it leaves it. ↑/↓ move the lane selection ([`lane_step`]),
+//! which rests on the first lane and keeps to its `ref` as lanes come and
+//! go. The keyboard stays in the Tape while it shows: a press anywhere in it
+//! keeps it there (passed on, the pane would hand it to the program under
+//! the sheet), and the host gives it back from wherever else it went
+//! ([`hold`]).
 //!
-//! What it sends, all on the `omp.tape` node: ↵ on a lane (or a double click,
-//! or Open thread) `tray.thread=<ref>` then `fleet.tape=off`; Esc and Back
-//! `fleet.tape=off`; the door of an agent or job target likewise
-//! `tray.thread=<value>` then `fleet.tape=off`, while a file door asks the
-//! host to open the file ([`Output::Open`], `path#L<line>`, resolved against
-//! the pane's cwd) and a link door its URL, the Tape staying open; Retry
-//! `tray.retry=<ref>`.
+//! What it sends, all on the `omp.tape` node: ↵ on a lane (or a double
+//! click on its name, or Open thread) `tray.thread=<ref>` then
+//! `fleet.tape=off`; Esc and Back `fleet.tape=off`; the door of an agent or
+//! job target likewise `tray.thread=<value>` then `fleet.tape=off`, while a
+//! file door asks the host to open the file ([`Output::Open`],
+//! `path#L<line>`, resolved against the pane's cwd) and a link door its URL,
+//! the Tape staying open; Retry `tray.retry=<ref>`.
 //!
-//! DOM: `div.sf-col.sf-tape[data-role=omp.tape][.follow][.drag][.empty]`
-//! holds:
-//! - `div.sf-tape-main`: `div.sf-tape-head` (`div.sf-tape-top`: `h1`,
-//!   `span.sf-tape-live`, `button.sf-tape-back`; `div.sf-tape-sub`:
-//!   `span.sf-tape-n`, `span.sf-tape-el`, `span.sf-tape-failed`,
-//!   `button.sf-tape-follow`), `div.sf-tape-body` (`div.sf-tape-axis` with
-//!   `div.sf-tape-ticks` of `span.sf-tape-tick[.start][.fold][.now]`,
-//!   `div.sf-tape-grid[role=listbox]` with `div.sf-tape-curbox`
-//!   (`i.sf-tape-fold`…, `i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes,
-//!   `div.sf-tape-none`), `div.sf-tape-foot` (`div.sf-tape-foot-top`,
-//!   `div.sf-tape-scrub` with `i.fill`, `i.knob`);
+//! DOM: `div.sf-col.sf-tape[data-role=omp.tape][.follow][.zoomed][.drag]
+//! [.empty]` holds, in order:
+//! - `div.sf-tape-head`: `div.sf-tape-top` (`h1`, `span.sf-tape-live`,
+//!   `button.sf-tape-back`), `div.sf-tape-sub` (`span.sf-tape-n`,
+//!   `span.sf-tape-el`, `span.sf-tape-failed`, `div.sf-tape-zoom` with
+//!   `button.sf-tape-zout`, `span.sf-tape-zv`, `button.sf-tape-zin`;
+//!   `button.sf-tape-fit`, `button.sf-tape-follow`);
+//! - `div.sf-tape-orow`: `div.sf-tape-legend` of `span.sf-tape-lg[data-cat]`
+//!   and the painted `div.sf-tape-over`;
+//! - `div.sf-tape-axis`: `span.sf-tape-axis-h` and `div.sf-tape-ticks` >
+//!   `div.sf-tape-strip` of minor marks `i.sf-tape-mt`, labels
+//!   `span.sf-tape-tick[.start][.fold][.now]` and the playhead
+//!   `span.sf-tape-ph`;
+//! - `div.sf-tape-body`: `div.sf-tape-grid[role=listbox]` holding
+//!   `div.sf-tape-curbox` > `div.sf-tape-strip` (`i.sf-tape-gl`…,
+//!   `i.sf-tape-fold`…, `i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes, then
+//!   `div.sf-tape-none`;
 //! - a lane: `div.sf-tape-lane[role=option][data-status][data-kind]
 //!   [aria-selected]` holding `div.sf-tape-label` (`div.sf-tape-name`,
-//!   `div.sf-tape-meta`) and `div.sf-tape-track` of
-//!   `div.sf-tape-span[data-state][.open][.at][.narrow][.tiny]`;
-//! - `aside.sf-tape-insp`: the moment, the door (`button.sf-tape-door`) and
-//!   `div.sf-tape-acts`.
+//!   `div.sf-tape-meta`) and `div.sf-tape-track` > `div.sf-tape-strip` of
+//!   `div.sf-tape-span[data-state][data-cat][.open][.at][.narrow][.tiny]`;
+//! - `div.sf-tape-lower`: `div.sf-tape-log` (`div.sf-tape-log-head`,
+//!   `div.sf-tape-calls[role=list]` of `div.sf-tape-call[data-state]
+//!   [data-cat][.at]`) and `aside.sf-tape-insp`: `div.sf-tape-insp-body` (the
+//!   moment, the door `button.sf-tape-door`, the lane's `div.sf-tape-mix`) over
+//!   `div.sf-tape-acts`;
+//! - `div.sf-tape-foot`.
 //!
-//! The cursor's place is `--at` on the curbox and the scrubber (on the root,
-//! every element of the Tape would take it anew as the axis grows), a fold's
-//! `--a` and `--b`, a label's `--x` (fractions of the axis). A span's place is
-//! its inline `left` and `width`: custom properties would reach its children,
-//! thousands of them on every tick of a long session.
+//! Places are inline `left` and `width` percents, never custom properties,
+//! which would reach the children of what declares them. A span's place,
+//! like the ruler's marks, the gridlines, folds and cursor, is a share of a
+//! reference length of the virtual axis (`Tape::uref`) inside a strip the
+//! window moves and scales (one per lane, the ruler and the marks over the
+//! lanes): they keep their style as the live edge advances, and a zoom or
+//! pan restyles the strips alone.
+
+mod axis;
+mod overview;
 
 use std::borrow::Cow;
 
@@ -80,8 +112,13 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},
+	gfx,
 };
 
+use self::{
+	axis::{Axis, Ruler, Tick, TickKind, View, clock, duration},
+	overview::{Grab, Mark, Overview},
+};
 use crate::{
 	fleet::{self, Status},
 	kinds::chips,
@@ -95,39 +132,27 @@ pub const ROLE: &str = "omp.tape";
 const LANE: &str = "omp.tape.lane";
 /// A span's role.
 const SPAN: &str = "omp.tape.span";
-/// How far ←/→ move the cursor (ms).
-pub const STEP_MS: f64 = 30_000.0;
-/// How close to the live edge a dragged cursor follows it again (ms).
-const EDGE_MS: f64 = 1_000.0;
-/// Axis tick steps (ms), the first giving at most [`MAX_TICKS`] ticks wins.
-const TICK_STEPS: [f64; 16] = [
-	10e3, 15e3, 30e3, 60e3, 120e3, 180e3, 300e3, 600e3, 900e3, 1_800e3, 3_600e3, 7_200e3, 10_800e3,
-	21_600e3, 43_200e3, 86_400e3,
-];
 /// Spans narrower than this (px) show their glyph alone.
-const NARROW_W: f32 = 64.0;
+const NARROW_W: f32 = 52.0;
 /// Spans narrower than this (px) show their color alone.
-const TINY_W: f32 = 24.0;
-/// Most round steps on the axis' unfolded time.
-const MAX_TICKS: f64 = 5.0;
-/// An idle stretch shorter than this (ms) never folds ([`Axis::new`]).
-const FOLD_MS: f64 = 600_000.0;
-/// An idle stretch folds once it takes more than this share of the time
-/// not folded yet.
-const FOLD_SHARE: f64 = 0.2;
-/// A fold's share of the axis.
-const FOLD_W: f32 = 0.04;
-/// The most of the axis all folds take together.
-const FOLD_ALL: f32 = 0.2;
-/// An axis label's character (px, its 11px tabular figures) and the least
-/// room between two labels.
-const LABEL_CH: f32 = 6.5;
-const LABEL_GAP: f32 = 12.0;
+const TINY_W: f32 = 20.0;
 /// The axis' width (px) assumed before it is laid out.
 const AXIS_W: f32 = 640.0;
-/// How far (px) a drawn span's edge may lag its time as the axis grows:
-/// under it, the span keeps its place ([`draw_rows`]).
+/// How far (px) a drawn span's edge may lag its place: under it, the span
+/// keeps its style ([`draw_rows`]).
 const DRIFT_PX: f32 = 0.5;
+/// How far (px) a press on a zoomed track moves before it pans instead of
+/// placing the cursor, or one beside the overview's window frames a new one.
+const DRAG_PX: f32 = 3.0;
+/// The zoom per px of vertical wheel (above 1: out).
+const WHEEL_ZOOM: f64 = 1.0015;
+/// The zoom of W/S, +/− and the head's buttons.
+const KEY_ZOOM: f64 = 1.3;
+/// How much of the window A/D pan.
+const KEY_PAN: f64 = 0.2;
+/// How far the axis may outgrow (or shrink under) the reference length the
+/// spans are placed against before they are placed anew.
+const REF_SPREAD: f64 = 4.0;
 
 /// Whether `node` is a Tape.
 pub fn is_tape(node: &Node) -> bool {
@@ -175,6 +200,72 @@ impl SpanState {
 	}
 }
 
+/// What kind of work a span was, by the tool it ran: its color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Cat {
+	/// Reading and searching files, code and the web.
+	Explore,
+	/// Changing files.
+	Edit,
+	/// Running commands and code; a job's life.
+	Run,
+	/// Starting or waiting on agents.
+	Agent,
+	/// Anything else: a result, a question, memory.
+	#[default]
+	Other,
+}
+
+impl Cat {
+	/// Every kind, in the overview's strip order.
+	const ALL: [Self; 5] = [Self::Explore, Self::Edit, Self::Run, Self::Agent, Self::Other];
+
+	/// The kind of a span that ran `tool` (omp's tool names) in a lane of a
+	/// `job` or an agent: a span without a tool in a job's lane is the job's
+	/// life, in an agent's its result.
+	fn of(tool: Option<&str>, job: bool) -> Self {
+		match tool {
+			Some(
+				"read" | "grep" | "glob" | "find" | "lsp" | "ast_grep" | "web_search" | "fetch"
+				| "browser" | "github" | "gitlab" | "recall",
+			) => Self::Explore,
+			Some("edit" | "write" | "ast_edit" | "notebook" | "memory_edit") => Self::Edit,
+			Some("bash" | "eval" | "debug" | "python" | "ssh" | "security_scan") => Self::Run,
+			Some("task" | "wait") => Self::Agent,
+			Some(_) => Self::Other,
+			None if job => Self::Run,
+			None => Self::Other,
+		}
+	}
+
+	/// Its place in [`Cat::ALL`].
+	const fn index(self) -> usize {
+		self as usize
+	}
+
+	/// Its wire-free name (`data-cat`).
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Explore => "explore",
+			Self::Edit => "edit",
+			Self::Run => "run",
+			Self::Agent => "agent",
+			Self::Other => "other",
+		}
+	}
+
+	/// Its word.
+	fn word(self) -> Cow<'static, str> {
+		match self {
+			Self::Explore => tr!("tape.cat_explore"),
+			Self::Edit => tr!("tape.cat_edit"),
+			Self::Run => tr!("tape.cat_run"),
+			Self::Agent => tr!("tape.cat_agent"),
+			Self::Other => tr!("tape.cat_other"),
+		}
+	}
+}
+
 /// What a span's target is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TargetKind {
@@ -210,6 +301,7 @@ impl Target {
 			_ => return None,
 		};
 		let value = p.str("value").filter(|v| !v.is_empty())?.to_owned();
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a line")]
 		let line = p.num("line").filter(|l| *l >= 1.0).map(|l| l as u64);
 		Some(Self { kind, value, line })
 	}
@@ -226,6 +318,8 @@ struct Span {
 	state:  SpanState,
 	/// What it was, in a short sentence.
 	label:  String,
+	/// The tool it ran, when it was a call.
+	tool:   Option<String>,
 	/// What it was about.
 	target: Option<Target>,
 }
@@ -234,6 +328,11 @@ impl Span {
 	/// When it ends on an axis ending at `now`: an open span runs to it.
 	fn end(&self, now: f64) -> f64 {
 		self.t1.unwrap_or(now).max(self.t0)
+	}
+
+	/// Its kind of work in a lane of a `job` or an agent.
+	fn cat(&self, job: bool) -> Cat {
+		Cat::of(self.tool.as_deref(), job)
 	}
 }
 
@@ -264,6 +363,57 @@ impl Lane {
 	}
 }
 
+/// Where a lane's time went, for the inspector.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Mix {
+	/// Its spans, and how many failed.
+	steps:  usize,
+	failed: usize,
+	/// The share of its time each kind took ([`Cat::ALL`]'s order), then
+	/// Thinking: an agent's time between its calls.
+	share:  [f64; 6],
+}
+
+impl Mix {
+	/// `lane`'s mix on an axis ending at `now`.
+	fn of(lane: &Lane, now: f64) -> Self {
+		let mut mix = Self {
+			steps: lane.spans.len(),
+			failed: lane
+				.spans
+				.iter()
+				.filter(|s| s.state == SpanState::Err)
+				.count(),
+			..Self::default()
+		};
+		let mut took = [0.0; 6];
+		for s in &lane.spans {
+			took[s.cat(lane.job).index()] += s.end(now) - s.t0;
+		}
+		if !lane.job
+			&& let Some((first, last)) = lane.extent(now)
+		{
+			// What no span covers: the agent thinking between its calls.
+			let mut spans: Vec<(f64, f64)> = lane.spans.iter().map(|s| (s.t0, s.end(now))).collect();
+			spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+			let (mut covered, mut at) = (0.0, first);
+			for (a, b) in spans {
+				let a = a.max(at);
+				if b > a {
+					covered += b - a;
+					at = b;
+				}
+			}
+			took[5] = (last - first - covered).max(0.0);
+		}
+		let total: f64 = took.iter().sum();
+		if total > 0.0 {
+			mix.share = took.map(|t| t / total);
+		}
+		mix
+	}
+}
+
 /// Where a door goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Door {
@@ -288,241 +438,6 @@ fn door(lane: &Lane, span: Option<&Span>) -> Door {
 	}
 }
 
-/// The time axis from `start` to the live edge `now`: time maps to x
-/// linearly, except where nothing was at work long enough to crowd out
-/// what was, which folds to a narrow break ([`Axis::new`]).
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Axis {
-	/// Its ends (ms epoch), `start <= now`.
-	start:  f64,
-	now:    f64,
-	/// Its stretches end to end from `start` to `now`, oldest first; none
-	/// on an axis without length.
-	pieces: Vec<Piece>,
-}
-
-/// A stretch of the [`Axis`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Piece {
-	/// Its times (ms epoch).
-	t0:   f64,
-	t1:   f64,
-	/// Where it sits on the axis, in `0..=1`.
-	a:    f32,
-	b:    f32,
-	/// An idle stretch folded to a break.
-	fold: bool,
-}
-
-impl Axis {
-	/// The axis from `start` to `now` over `lanes`. Its idle stretches (no
-	/// lane between its first span's start and its last one's end) fold,
-	/// longest first, each while it lasts [`FOLD_MS`] or more and takes more
-	/// than [`FOLD_SHARE`] of the time not folded yet; each fold takes
-	/// [`FOLD_W`] of the axis ([`FOLD_ALL`] between them at most), the rest
-	/// of the time maps linearly.
-	fn new(start: f64, now: f64, lanes: &[Lane]) -> Self {
-		let len = now - start;
-		if len <= 0.0 {
-			return Self { start, now, pieces: Vec::new() };
-		}
-		let mut busy: Vec<(f64, f64)> = lanes
-			.iter()
-			.filter_map(|l| l.extent(now))
-			.map(|(a, b)| (a.clamp(start, now), b.clamp(start, now)))
-			.collect();
-		busy.sort_by(|x, y| x.0.total_cmp(&y.0));
-		let mut idle = Vec::new();
-		let mut at = start;
-		for &(a, b) in &busy {
-			if a > at {
-				idle.push((at, a));
-			}
-			at = at.max(b);
-		}
-		if !busy.is_empty() && now > at {
-			idle.push((at, now));
-		}
-		let mut longest: Vec<usize> = (0..idle.len()).collect();
-		longest.sort_by(|&x, &y| (idle[y].1 - idle[y].0).total_cmp(&(idle[x].1 - idle[x].0)));
-		let mut fold = vec![false; idle.len()];
-		let mut rest = len;
-		for i in longest {
-			let g = idle[i].1 - idle[i].0;
-			// Some time stays unfolded, at its own length.
-			if g < FOLD_MS || g <= FOLD_SHARE * rest || g >= rest {
-				break;
-			}
-			fold[i] = true;
-			rest -= g;
-		}
-		let n = fold.iter().filter(|&&f| f).count();
-		#[expect(clippy::cast_precision_loss, reason = "a few folds")]
-		let w = FOLD_W.min(FOLD_ALL / n.max(1) as f32);
-		#[expect(clippy::cast_precision_loss, reason = "a few folds")]
-		let per_ms = f64::from(1.0 - n as f32 * w) / rest;
-		let mut pieces = Vec::with_capacity(2 * n + 1);
-		let (mut t, mut x) = (start, 0.0_f32);
-		for (&(a, b), _) in idle.iter().zip(&fold).filter(|(_, f)| **f) {
-			if a > t {
-				#[expect(clippy::cast_possible_truncation, reason = "a fraction of the axis")]
-				let to = x + ((a - t) * per_ms) as f32;
-				pieces.push(Piece { t0: t, t1: a, a: x, b: to, fold: false });
-				x = to;
-			}
-			pieces.push(Piece { t0: a, t1: b, a: x, b: x + w, fold: true });
-			x += w;
-			t = b;
-		}
-		if now > t {
-			pieces.push(Piece { t0: t, t1: now, a: x, b: 1.0, fold: false });
-		}
-		if let Some(last) = pieces.last_mut() {
-			last.b = 1.0;
-		}
-		Self { start, now, pieces }
-	}
-
-	/// Its length (ms).
-	fn len(&self) -> f64 {
-		self.now - self.start
-	}
-
-	/// Where `t` sits on the axis, in `0..=1`; an axis without length is all
-	/// live edge.
-	fn frac(&self, t: f64) -> f32 {
-		let t = t.max(self.start).min(self.now);
-		let Some(p) = self.pieces.iter().find(|p| t <= p.t1) else {
-			return 1.0;
-		};
-		#[expect(clippy::cast_possible_truncation, reason = "a fraction of the piece")]
-		let k = ((t - p.t0) / (p.t1 - p.t0)).clamp(0.0, 1.0) as f32;
-		p.a + (p.b - p.a) * k
-	}
-
-	/// The time at `f` along the axis (the inverse of [`Axis::frac`]).
-	fn time_at(&self, f: f32) -> f64 {
-		let f = f.clamp(0.0, 1.0);
-		let Some(p) = self.pieces.iter().find(|p| f <= p.b) else {
-			return self.start;
-		};
-		let k = f64::from((f - p.a) / (p.b - p.a)).clamp(0.0, 1.0);
-		p.t0 + k * (p.t1 - p.t0)
-	}
-
-	/// The cursor put at `t` (a press, a drag): `None` (following) at or
-	/// near the live edge.
-	fn cursor_at(&self, t: f64) -> Option<f64> {
-		let t = t.max(self.start).min(self.now);
-		(t < self.now - EDGE_MS).then_some(t)
-	}
-
-	/// The cursor `cursor` (`None`: at the live edge) moved `dir` steps of
-	/// [`STEP_MS`], kept on the axis; a step into a fold crosses it, nothing
-	/// having happened there. `None` once it reaches the live edge.
-	fn step(&self, cursor: Option<f64>, dir: i32) -> Option<f64> {
-		let at = cursor.unwrap_or(self.now);
-		let mut to = (at + f64::from(dir) * STEP_MS)
-			.max(self.start)
-			.min(self.now);
-		if let Some(p) = self
-			.pieces
-			.iter()
-			.find(|p| p.fold && p.t0 < to && to < p.t1)
-		{
-			to = if dir < 0 { p.t0 } else { p.t1 };
-		}
-		(to < self.now).then_some(to)
-	}
-
-	/// Its labels for an axis `w` px wide, each kept only clear of those
-	/// placed before it: the live edge's, each fold's skipped time, the
-	/// start's, then round steps over the unfolded time ([`TICK_STEPS`]: the
-	/// first giving at most [`MAX_TICKS`]). In axis order.
-	fn ticks(&self, w: f32) -> Vec<Tick> {
-		let len = self.len();
-		let mut taken: Vec<(f32, f32)> = Vec::new();
-		let mut out = Vec::new();
-		let mut put = |x: f32, text: String, kind: TickKind| {
-			#[expect(clippy::cast_precision_loss, reason = "a label's length")]
-			let tw = text.chars().count() as f32 * LABEL_CH;
-			let l = match kind {
-				TickKind::Start => 0.0,
-				TickKind::Now => w - tw,
-				TickKind::Fold | TickKind::Round => x * w - tw / 2.0,
-			};
-			let r = l + tw;
-			if taken
-				.iter()
-				.all(|&(pl, pr)| r + LABEL_GAP <= pl || l >= pr + LABEL_GAP)
-			{
-				taken.push((l, r));
-				out.push(Tick { x, text, kind });
-			}
-		};
-		put(1.0, tr!("tape.now", time = clock(len, len)), TickKind::Now);
-		for p in self.pieces.iter().filter(|p| p.fold) {
-			put(p.a.midpoint(p.b), duration(p.t1 - p.t0), TickKind::Fold);
-		}
-		put(0.0, clock(0.0, len), TickKind::Start);
-		let open: f64 = self
-			.pieces
-			.iter()
-			.filter(|p| !p.fold)
-			.map(|p| p.t1 - p.t0)
-			.sum();
-		if open > 0.0 {
-			let step = TICK_STEPS
-				.into_iter()
-				.find(|s| open / s <= MAX_TICKS)
-				.unwrap_or(TICK_STEPS[TICK_STEPS.len() - 1]);
-			for p in self.pieces.iter().filter(|p| !p.fold) {
-				// The steps `k` with `start + k·step` in `t0..t1`, past the
-				// start's.
-				#[expect(
-					clippy::cast_possible_truncation,
-					clippy::cast_sign_loss,
-					reason = "non-negative step counts along the axis"
-				)]
-				let (first, end) = (
-					((p.t0 - self.start) / step).ceil().max(1.0) as u64,
-					((p.t1 - self.start) / step).ceil() as u64,
-				);
-				for k in first..end {
-					#[expect(clippy::cast_precision_loss, reason = "a step count")]
-					let o = k as f64 * step;
-					put(self.frac(self.start + o), clock(o, len), TickKind::Round);
-				}
-			}
-		}
-		out.sort_by(|a, b| a.x.total_cmp(&b.x));
-		out
-	}
-}
-
-/// An axis label.
-#[derive(Clone, Debug, PartialEq)]
-struct Tick {
-	/// Where it sits (a fraction of the axis): its left edge at the start,
-	/// its right edge at the live edge, else its middle.
-	x:    f32,
-	text: String,
-	kind: TickKind,
-}
-
-/// What an axis label marks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TickKind {
-	/// The axis' start (`.start`).
-	Start,
-	/// A round step.
-	Round,
-	/// A fold, by the time it skips (`.fold`).
-	Fold,
-	/// The live edge (`.now`).
-	Now,
-}
-
 /// The lane selection `at` moved `dir` lanes of `n`, kept to them; the
 /// first lane when none was selected.
 fn lane_step(at: Option<usize>, dir: i32, n: usize) -> Option<usize> {
@@ -530,7 +445,7 @@ fn lane_step(at: Option<usize>, dir: i32, n: usize) -> Option<usize> {
 	Some(match at {
 		None => 0,
 		Some(i) if dir < 0 => i.saturating_sub(dir.unsigned_abs() as usize),
-		Some(i) => (i + dir as usize).min(last),
+		Some(i) => (i + dir.unsigned_abs() as usize).min(last),
 	})
 }
 
@@ -555,25 +470,14 @@ fn moment(spans: &[Span], at: f64, now: f64) -> Option<usize> {
 	covering.or(before)
 }
 
-/// `ms` after the start of an axis `len` ms long as a clock, one way per
-/// axis: `05:30` under an hour, `0:05:30` and `1:02:05` from an hour on.
-fn clock(ms: f64, len: f64) -> String {
-	let s = (ms.max(0.0) / 1000.0).floor() as u64;
-	let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-	if h > 0 || len >= 3_600_000.0 {
-		format!("{h}:{m:02}:{s:02}")
-	} else {
-		format!("{m:02}:{s:02}")
-	}
-}
-
-/// `ms` as a duration: `12s`, `4m 11s`, `1h 02m`.
-fn duration(ms: f64) -> String {
-	let s = (ms.max(0.0) / 1000.0).round() as u64;
-	match s {
-		0..60 => format!("{s}s"),
-		60..3600 => format!("{}m {:02}s", s / 60, s % 60),
-		_ => format!("{}h {:02}m", s / 3600, s / 60 % 60),
+/// The span `,` (`dir` -1) or `.` (1) goes to from the moment `at` of `n`
+/// spans: the one before or after it, the first one before any.
+fn hop(at: Option<usize>, dir: i32, n: usize) -> Option<usize> {
+	let last = n.checked_sub(1)?;
+	match at {
+		None => (dir > 0).then_some(0),
+		Some(i) if dir < 0 => i.checked_sub(1),
+		Some(i) => (i < last).then_some(i + 1),
 	}
 }
 
@@ -601,6 +505,7 @@ fn read(doc: &Document, node: &Node) -> (f64, f64, Option<bool>, Vec<Lane>) {
 					t1:     sp.num("t1"),
 					state:  SpanState::parse(sp.str("state")),
 					label:  sp.str("label").unwrap_or_default().to_owned(),
+					tool:   sp.str("tool").filter(|t| !t.is_empty()).map(str::to_owned),
 					target: sp.obj("target").and_then(Target::parse),
 				})
 			})
@@ -635,7 +540,8 @@ struct SpanEl {
 	/// Its glyph and label.
 	glyph: NodeId,
 	label: NodeId,
-	/// The span it shows, its place on the axis and whether it is the moment.
+	/// The span it shows, its `left` and `width` in its strip (percent) and
+	/// whether it is the moment.
 	shown: Option<(Span, f32, f32, bool)>,
 	/// How much of it shows at its width ([`Fits`]).
 	fits:  Fits,
@@ -676,8 +582,10 @@ struct Row {
 	glyph: NodeId,
 	name:  NodeId,
 	meta:  NodeId,
-	/// Its track and spans.
-	track: NodeId,
+	/// The strip in its track the window moves, and its `left` and `width`
+	/// as drawn (percent).
+	strip: NodeId,
+	place: (f32, f32),
 	spans: Vec<SpanEl>,
 	/// The lane it shows and whether it is selected.
 	shown: Option<(Lane, bool)>,
@@ -685,21 +593,49 @@ struct Row {
 	facts: String,
 }
 
+/// A drawn step of the list.
+struct Call {
+	el:    NodeId,
+	time:  NodeId,
+	glyph: NodeId,
+	label: NodeId,
+	dur:   NodeId,
+	/// The span, start and duration it shows.
+	shown: Option<(Span, String, String)>,
+}
+
+/// The selected lane's steps as drawn.
+#[derive(Default)]
+struct Log {
+	/// The lane they are of.
+	lane:  Option<String>,
+	calls: Vec<Call>,
+	/// The moment's step.
+	at:    Option<usize>,
+}
+
 /// The inspector's parts.
 struct Insp {
 	badge:  NodeId,
+	cat:    NodeId,
 	title:  NodeId,
 	meta:   NodeId,
-	/// The door's heading (Open the thing) and the door.
-	d_head: NodeId,
 	door:   NodeId,
 	d_icon: NodeId,
 	d_val:  NodeId,
 	d_sub:  NodeId,
+	/// The lane's name and steps, its mix bar's segments and their key's
+	/// items (Thinking last).
+	lane:   NodeId,
+	stats:  NodeId,
+	segs:   [NodeId; 6],
+	keys:   [NodeId; 6],
 	retry:  NodeId,
 	open:   NodeId,
 	/// The door's icon drawn.
 	icon:   Option<Icon>,
+	/// The mix drawn.
+	mix:    Option<(String, Mix)>,
 }
 
 /// The parts [`build`] makes.
@@ -708,24 +644,66 @@ struct Dom {
 	n:       NodeId,
 	elapsed: NodeId,
 	failed:  NodeId,
+	zout:    NodeId,
+	zval:    NodeId,
+	fit:     NodeId,
 	follow:  NodeId,
+	over:    NodeId,
 	ticks:   NodeId,
+	/// The ruler's strip, and the strip over the lanes.
+	rstrip:  NodeId,
+	cstrip:  NodeId,
+	ph:      NodeId,
 	grid:    NodeId,
 	curbox:  NodeId,
+	edge:    NodeId,
+	cur:     NodeId,
 	none:    NodeId,
+	log_h:   NodeId,
+	log_n:   NodeId,
+	calls:   NodeId,
 	time:    NodeId,
 	mode:    NodeId,
-	scrub:   NodeId,
 	insp:    Insp,
 }
 
-/// A drag of the cursor under way: what x maps against.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The ruler's and the lanes' marks drawn, each element with what it shows
+/// (places on the virtual axis), reused as they come and go ([`reuse`]).
+#[derive(Default)]
+struct Marks {
+	/// The ruler they show.
+	ruler:  Ruler,
+	labels: Vec<(NodeId, Tick)>,
+	minor:  Vec<(NodeId, f64)>,
+	grid:   Vec<(NodeId, f64)>,
+	folds:  Vec<(NodeId, (f64, f64))>,
+	/// The strips' place, and the reference length they were placed
+	/// against, as drawn.
+	place:  (f32, f32),
+	uref:   f64,
+}
+
+/// What a press took.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
-	/// A lane's track (the axis column).
-	Track,
-	/// The foot's scrubber.
+	/// The cursor, along the ruler or a track while the whole axis shows.
 	Scrub,
+	/// A track while zoomed, pressed at `x0`: a click places the cursor,
+	/// a drag pans (`last` its latest x).
+	Track { x0: f32, last: f32, moved: bool },
+	/// The overview's window, pressed at `x0`.
+	Over { grab: Grab, x0: f32, moved: bool },
+}
+
+/// Where a pointer acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+	/// The lanes.
+	Grid,
+	/// The ruler.
+	Ruler,
+	/// The overview.
+	Over,
 }
 
 /// A drawn Tape.
@@ -743,13 +721,16 @@ pub struct Tape {
 	cursor: Option<f64>,
 	/// The `follow` prop as last read.
 	follow: Option<bool>,
-	/// A cursor drag under way.
+	/// What the tracks show, and its window as last drawn.
+	view:   View,
+	win:    (f64, f64),
+	/// The virtual length spans are placed against ([`REF_SPREAD`]).
+	uref:   f64,
+	/// A press under way.
 	drag:   Option<Drag>,
 	rows:   Vec<Row>,
-	/// The axis' labels drawn.
-	ticks:  Vec<Tick>,
-	/// The folds' bands drawn, with their place.
-	folds:  Vec<(NodeId, f32, f32)>,
+	marks:  Marks,
+	log:    Log,
 	/// The axis' width as last laid out (px); 0 before.
 	width:  f32,
 	/// The keyboard came to it once it was laid out.
@@ -776,10 +757,15 @@ impl Tape {
 		self.cursor.unwrap_or(self.axis.now)
 	}
 
+	/// The moment's index in the selected lane.
+	fn moment_index(&self) -> Option<usize> {
+		moment(&self.lane()?.spans, self.at(), self.axis.now)
+	}
+
 	/// The span the inspector shows.
 	fn moment(&self) -> Option<&Span> {
-		let lane = self.lane()?;
-		moment(&lane.spans, self.at(), self.axis.now).map(|i| &lane.spans[i])
+		let i = self.moment_index()?;
+		self.lane().map(|l| &l.spans[i])
 	}
 
 	/// Selects lane `i`.
@@ -787,6 +773,30 @@ impl Tape {
 		if let Some(l) = self.lanes.get(i) {
 			self.sel = Some(l.r#ref.clone());
 		}
+	}
+
+	/// Puts the cursor at `t` and the window over it.
+	fn place(&mut self, t: f64) {
+		self.cursor = self.axis.cursor_at(t);
+		self.view = self.view.reveal(&self.axis, self.at());
+	}
+
+	/// The cursor's place along the window, in `0..=1` while it shows.
+	fn cursor_x(&self) -> f64 {
+		let (a, b) = self.win;
+		if b <= a {
+			1.0
+		} else {
+			(self.axis.u(self.at()) - a) / (b - a)
+		}
+	}
+
+	/// Zoomed by `factor` about the cursor while it shows, else the middle.
+	fn zoom_keyed(&mut self, factor: f64) {
+		self.win = self.view.window(&self.axis);
+		let x = self.cursor_x();
+		let k = if (0.0..=1.0).contains(&x) { x } else { 0.5 };
+		self.view = self.view.zoom(&self.axis, factor, k);
 	}
 }
 
@@ -818,6 +828,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// omp asking to follow (again) brings the cursor to the live edge.
 	if follow == Some(true) && t.follow != Some(true) {
 		t.cursor = None;
+		t.view = t.view.follow(&t.axis);
 	}
 	t.follow = follow;
 	// A cursor the axis outgrew backwards (a new start) stays on it.
@@ -827,9 +838,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	draw(cx.ui, t);
 }
 
-/// After a draw, laid out: takes the keyboard once it shows, lays the
-/// axis' labels out for its width, and shows of each span what its width
-/// holds ([`Fits`]).
+/// After a draw, laid out: takes the keyboard once it shows, and draws
+/// again for a new width (the ruler's labels, what each span's width holds:
+/// [`Fits`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tape>();
@@ -841,25 +852,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		t.keyed = true;
 	}
 	let w = ui.rect(ticks).w;
-	if w <= 0.0 {
-		return;
-	}
-	if (w - t.width).abs() >= 1.0 {
+	if w > 0.0 && (w - t.width).abs() >= 1.0 {
 		t.width = w;
-		draw_axis(ui, t);
-	}
-	for row in &mut t.rows {
-		for s in &mut row.spans {
-			let Some((_, a, b, _)) = s.shown else {
-				continue;
-			};
-			let fits = Fits::of((b - a) * w);
-			if fits != s.fits {
-				ui.toggle_class(s.el, "narrow", fits == Fits::Glyph);
-				ui.toggle_class(s.el, "tiny", fits == Fits::Bare);
-				s.fits = fits;
-			}
-		}
+		draw(ui, t);
 	}
 }
 
@@ -917,19 +912,30 @@ fn kbd<A: 'static>(ui: &mut Ui<A>, parent: NodeId, key: &str) {
 	ui.set_attr(el, "aria-hidden", "true");
 }
 
-/// A button with `class` and `text` in `parent`, sending what [`press`]
-/// says for `what` when clicked.
+/// Appends a swatch in the color of the kind its parent's `data-cat` names.
+fn swatch<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+	let el = add(ui, parent, Tag::I, "sf-tape-sw");
+	ui.set_attr(el, "aria-hidden", "true");
+	el
+}
+
+/// A button with `class` and `text` in `parent`, titled `title`, doing what
+/// [`press`] says for `what` when clicked.
 fn button<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	parent: NodeId,
 	class: &str,
 	text: &str,
+	title: Option<&str>,
 	id: &str,
 	what: Press,
 ) -> NodeId {
 	let b = add(cx.ui, parent, Tag::Button, class);
 	if !text.is_empty() {
 		label(cx.ui, b, "t", text);
+	}
+	if let Some(title) = title {
+		cx.ui.set_attr(b, "title", title.to_owned());
 	}
 	let key = id.to_owned();
 	cx.on(b, EventKind::Click, move |st, ui, ev| {
@@ -952,6 +958,14 @@ enum Press {
 	Thread,
 	/// Retry the selected lane.
 	Retry,
+	/// Show less time, about the cursor.
+	ZoomIn,
+	/// Show more time.
+	ZoomOut,
+	/// Show the whole axis.
+	Fit,
+	/// Fit the window to the moment.
+	Focus,
 }
 
 /// Builds the Tape's parts and their handlers.
@@ -960,8 +974,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.add_class(el, "sf-tape");
 	ui.add_class(el, "follow");
 	ui.set_attr(el, "aria-label", tr!("tape.title"));
-	let main = add(ui, el, Tag::Div, "sf-tape-main");
-	let head = add(ui, main, Tag::Div, "sf-tape-head");
+	let head = add(ui, el, Tag::Div, "sf-tape-head");
 	let top = add(ui, head, Tag::Div, "sf-tape-top");
 	let h1 = add(ui, top, Tag::H1, "sf-tape-title");
 	ui.set_text(h1, &tr!("tape.title"));
@@ -971,72 +984,107 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.add_class(g, "sf-tape-glyph");
 	label(ui, live, "", &tr!("tape.live"));
 	add(ui, top, Tag::Span, "sf-tape-gap");
-	let back = button(cx, top, "sf-tape-back", &tr!("tape.back"), id, Press::Close);
+	let back = button(
+		cx,
+		top,
+		"sf-tape-back",
+		&tr!("tape.back"),
+		Some(&tr!("tape.back_key")),
+		id,
+		Press::Close,
+	);
+	kbd(cx.ui, back, "Esc");
 	let ui = &mut *cx.ui;
-	ui.set_attr(back, "title", tr!("tape.back_key"));
-	kbd(ui, back, "Esc");
 	let sub = add(ui, head, Tag::Div, "sf-tape-sub");
 	let n = label(ui, sub, "sf-tape-n", "");
 	let elapsed = label(ui, sub, "sf-tape-el", "");
 	let failed = label(ui, sub, "sf-tape-failed", "");
 	add(ui, sub, Tag::Span, "sf-tape-gap");
-	let follow = button(cx, sub, "sf-tape-follow", &tr!("tape.follow"), id, Press::Follow);
-	let ui = &mut *cx.ui;
-	ui.set_attr(follow, "title", tr!("tape.follow_key"));
+	let zoom = add(ui, sub, Tag::Div, "sf-tape-zoom");
+	ui.set_attr(zoom, "role", "group");
+	ui.set_attr(zoom, "aria-label", tr!("tape.zoom"));
+	let zout =
+		button(cx, zoom, "sf-tape-zout", "−", Some(&tr!("tape.zoom_out")), id, Press::ZoomOut);
+	let zval = label(cx.ui, zoom, "sf-tape-zv", "");
+	button(cx, zoom, "sf-tape-zin", "+", Some(&tr!("tape.zoom_in")), id, Press::ZoomIn);
+	let fit =
+		button(cx, sub, "sf-tape-fit", &tr!("tape.fit"), Some(&tr!("tape.fit_key")), id, Press::Fit);
+	let follow = button(
+		cx,
+		sub,
+		"sf-tape-follow",
+		&tr!("tape.follow"),
+		Some(&tr!("tape.follow_key")),
+		id,
+		Press::Follow,
+	);
 
-	let body = add(ui, main, Tag::Div, "sf-tape-body");
-	let axis = add(ui, body, Tag::Div, "sf-tape-axis");
+	// The overview, its legend in the name column's place.
+	let ui = &mut *cx.ui;
+	let orow = add(ui, el, Tag::Div, "sf-tape-orow");
+	let legend = add(ui, orow, Tag::Div, "sf-tape-legend");
+	ui.set_attr(legend, "aria-label", tr!("tape.legend"));
+	for cat in Cat::ALL {
+		let item = add(ui, legend, Tag::Span, "sf-tape-lg");
+		ui.set_attr(item, "data-cat", cat.name());
+		swatch(ui, item);
+		label(ui, item, "", &cat.word());
+	}
+	let over = add(ui, orow, Tag::Div, "sf-tape-over");
+	ui.set_attr(over, "role", "img");
+	ui.set_attr(over, "aria-label", tr!("tape.overview"));
+	ui.set_painted(over, Overview::default());
+
+	let axis = add(ui, el, Tag::Div, "sf-tape-axis");
 	label(ui, axis, "sf-tape-axis-h", &tr!("tape.axis"));
 	let ticks = add(ui, axis, Tag::Div, "sf-tape-ticks");
-	ui.set_attr(ticks, "aria-hidden", "true");
+	ui.set_attr(ticks, "role", "slider");
+	ui.set_attr(ticks, "aria-label", tr!("tape.cursor_label"));
+	let rstrip = add(ui, ticks, Tag::Div, "sf-tape-strip");
+	ui.set_attr(rstrip, "aria-hidden", "true");
+	let ph = label(ui, rstrip, "sf-tape-ph", "");
+
+	let body = add(ui, el, Tag::Div, "sf-tape-body");
 	let grid = add(ui, body, Tag::Div, "sf-tape-grid");
 	ui.set_attr(grid, "role", "listbox");
 	ui.set_attr(grid, "tabindex", "0");
 	ui.set_attr(grid, "aria-label", tr!("tape.lanes_label"));
 	let curbox = add(ui, grid, Tag::Div, "sf-tape-curbox");
 	ui.set_attr(curbox, "aria-hidden", "true");
-	// The folds' bands go in before these ([`draw_axis`]).
-	add(ui, curbox, Tag::I, "sf-tape-edge");
-	add(ui, curbox, Tag::I, "sf-tape-cur");
+	let cstrip = add(ui, curbox, Tag::Div, "sf-tape-strip");
+	// Gridlines and folds go in before these ([`draw_axis`]).
+	let edge = add(ui, cstrip, Tag::I, "sf-tape-edge");
+	let cur = add(ui, cstrip, Tag::I, "sf-tape-cur");
 	let none = add(ui, body, Tag::Div, "sf-tape-none");
 	ui.set_text(none, &tr!("tape.empty"));
 
-	let foot = add(ui, main, Tag::Div, "sf-tape-foot");
-	let ftop = add(ui, foot, Tag::Div, "sf-tape-foot-top");
-	let time = add(ui, ftop, Tag::Strong, "sf-tape-time");
-	let mode = label(ui, ftop, "sf-tape-mode", "");
-	add(ui, ftop, Tag::Span, "sf-tape-gap");
-	let keys = add(ui, ftop, Tag::Span, "sf-tape-keys");
-	for (caps, what) in [
-		(&["←", "→"][..], tr!("tape.key_scrub")),
-		(&["↑", "↓"][..], tr!("tape.key_lane")),
-		(&["↵"][..], tr!("tape.key_open")),
-		(&["Esc"][..], tr!("tape.key_glance")),
-	] {
-		let k = add(ui, keys, Tag::Span, "sf-tape-key");
-		for cap in caps {
-			kbd(ui, k, cap);
-		}
-		label(ui, k, "", &what);
-	}
-	let scrub = add(ui, foot, Tag::Div, "sf-tape-scrub");
-	ui.set_attr(scrub, "role", "slider");
-	ui.set_attr(scrub, "aria-label", tr!("tape.cursor_label"));
-	add(ui, scrub, Tag::I, "fill");
-	add(ui, scrub, Tag::I, "knob");
+	let lower = add(ui, el, Tag::Div, "sf-tape-lower");
+	let log = add(ui, lower, Tag::Div, "sf-tape-log");
+	let lhead = add(ui, log, Tag::Div, "sf-tape-log-head");
+	let log_h = label(ui, lhead, "sf-tape-eyebrow", "");
+	ui.set_attr(log_h, "role", "heading");
+	add(ui, lhead, Tag::Span, "sf-tape-gap");
+	let log_n = label(ui, lhead, "sf-tape-log-n", "");
+	let calls = add(ui, log, Tag::Div, "sf-tape-calls");
+	ui.set_attr(calls, "role", "list");
 
-	let aside = add(ui, el, Tag::Aside, "sf-tape-insp");
-	let eyebrow = label(ui, aside, "sf-tape-eyebrow", &tr!("tape.moment"));
+	let aside = add(ui, lower, Tag::Aside, "sf-tape-insp");
+	// What it shows scrolls when it runs long; the lane's actions stay below it.
+	let ibody = add(ui, aside, Tag::Div, "sf-tape-insp-body");
+	let eyebrow = label(ui, ibody, "sf-tape-eyebrow", &tr!("tape.moment"));
 	ui.set_attr(eyebrow, "role", "heading");
-	let card = add(ui, aside, Tag::Div, "sf-tape-moment");
-	// The state's shape, then its word.
-	let badge = add(ui, card, Tag::Span, "sf-tape-badge");
+	let card = add(ui, ibody, Tag::Div, "sf-tape-moment");
+	let chips_row = add(ui, card, Tag::Div, "sf-tape-chips");
+	// The state's shape, then its word; the kind's swatch, then its word.
+	let badge = add(ui, chips_row, Tag::Span, "sf-tape-badge");
 	fleet::glyph(ui, badge, Status::Running);
 	add(ui, badge, Tag::Span, "");
+	let cat = add(ui, chips_row, Tag::Span, "sf-tape-cat");
+	swatch(ui, cat);
+	add(ui, cat, Tag::Span, "");
 	let title = add(ui, card, Tag::H2, "sf-tape-insp-title");
 	let meta = add(ui, card, Tag::Div, "sf-tape-insp-meta");
-	let d_head = label(ui, aside, "sf-tape-eyebrow", &tr!("tape.open_the_thing"));
-	let door = button(cx, aside, "sf-tape-door", "", id, Press::Door);
+	let door = button(cx, ibody, "sf-tape-door", "", None, id, Press::Door);
 	let ui = &mut *cx.ui;
 	// The door's parts: its kind's icon, then what and where, then ↗.
 	let d_icon = add(ui, door, Tag::Span, "sf-tape-door-ic");
@@ -1047,11 +1095,108 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let go = add(ui, door, Tag::Span, "sf-tape-door-go");
 	ui.set_attr(go, "aria-hidden", "true");
 	chips::append_icon(ui, go, Icon::Open);
+	let lane = label(ui, ibody, "sf-tape-eyebrow", "");
+	ui.set_attr(lane, "role", "heading");
+	let stats = label(ui, ibody, "sf-tape-stats", "");
+	let bar = add(ui, ibody, Tag::Div, "sf-tape-mix");
+	ui.set_attr(bar, "aria-hidden", "true");
+	let mkey = add(ui, ibody, Tag::Div, "sf-tape-mkey");
+	let kinds = Cat::ALL.map(Cat::name);
+	let names: [&str; 6] = [kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], "think"];
+	let segs = names.map(|name| {
+		let s = add(ui, bar, Tag::I, "");
+		ui.set_attr(s, "data-cat", name);
+		s
+	});
+	let keys = names.map(|name| {
+		let k = add(ui, mkey, Tag::Span, "sf-tape-lg");
+		ui.set_attr(k, "data-cat", name);
+		swatch(ui, k);
+		add(ui, k, Tag::Span, "");
+		k
+	});
 	let acts = add(ui, aside, Tag::Div, "sf-tape-acts");
-	let retry = button(cx, acts, "sf-tape-retry", " ", id, Press::Retry);
-	let open = button(cx, acts, "sf-tape-open", " ", id, Press::Thread);
+	let retry = button(cx, acts, "sf-tape-retry", " ", None, id, Press::Retry);
+	let open = button(cx, acts, "sf-tape-open", " ", None, id, Press::Thread);
 	kbd(cx.ui, open, "↵");
 
+	let ui = &mut *cx.ui;
+	let foot = add(ui, el, Tag::Div, "sf-tape-foot");
+	let time = add(ui, foot, Tag::Strong, "sf-tape-time");
+	let mode = label(ui, foot, "sf-tape-mode", "");
+	add(ui, foot, Tag::Span, "sf-tape-gap");
+	let keys_el = add(ui, foot, Tag::Span, "sf-tape-keys");
+	for (caps, what) in [
+		(&["←", "→"][..], tr!("tape.key_step")),
+		(&["↑", "↓"][..], tr!("tape.key_lane")),
+		(&[",", "."][..], tr!("tape.key_hop")),
+		(&["W", "S"][..], tr!("tape.key_zoom")),
+		(&["A", "D"][..], tr!("tape.key_pan")),
+		(&["F"][..], tr!("tape.key_focus")),
+		(&["0"][..], tr!("tape.key_fit")),
+		(&["↵"][..], tr!("tape.key_open")),
+		(&["Esc"][..], tr!("tape.key_glance")),
+	] {
+		let k = add(ui, keys_el, Tag::Span, "sf-tape-key");
+		for cap in caps {
+			kbd(ui, k, cap);
+		}
+		label(ui, k, "", &what);
+	}
+
+	wire(cx, el, id, [grid, ticks, over, calls]);
+	Dom {
+		live,
+		n,
+		elapsed,
+		failed,
+		zout,
+		zval,
+		fit,
+		follow,
+		over,
+		ticks,
+		rstrip,
+		cstrip,
+		ph,
+		grid,
+		curbox,
+		edge,
+		cur,
+		none,
+		log_h,
+		log_n,
+		calls,
+		time,
+		mode,
+		insp: Insp {
+			badge,
+			cat,
+			title,
+			meta,
+			door,
+			d_icon,
+			d_val,
+			d_sub,
+			lane,
+			stats,
+			segs,
+			keys,
+			retry,
+			open,
+			icon: None,
+			mix: None,
+		},
+	}
+}
+
+/// The Tape's handlers on its root `el`, lanes, ruler, overview and steps.
+fn wire<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	el: NodeId,
+	id: &str,
+	[grid, ticks, over, calls]: [NodeId; 4],
+) {
 	let key = id.to_owned();
 	cx.on(el, EventKind::KeyDown, move |st, ui, ev| keydown(st, ui, &key, ev));
 	// Every press stays in the Tape: the pane under it would hand the keys to
@@ -1075,77 +1220,98 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			ui.focus(grid);
 		}
 	});
-	// A press on a track or the scrubber takes the cursor there; on a lane,
-	// the lane too. The keyboard comes along.
-	let key = id.to_owned();
-	cx.on(grid, EventKind::PointerDown, move |st, ui, ev| down(st, ui, &key, ev, Drag::Track));
-	let key = id.to_owned();
-	cx.on(scrub, EventKind::PointerDown, move |st, ui, ev| down(st, ui, &key, ev, Drag::Scrub));
-	for el in [grid, scrub] {
+	for (el, part) in [(grid, Part::Grid), (ticks, Part::Ruler), (over, Part::Over)] {
+		let key = id.to_owned();
+		cx.on(el, EventKind::PointerDown, move |st, ui, ev| down(st, ui, &key, ev, part));
 		let key = id.to_owned();
 		cx.on(el, EventKind::PointerMove, move |st, ui, ev| {
-			let Some(t) = tape_mut(st, &key) else { return };
-			if let Some(drag) = t.drag {
-				scrub_to(ui, t, drag, ev.x);
-				draw(ui, t);
+			if let Some(t) = tape_mut(st, &key) {
+				moved(ui, t, ev.x);
 			}
 		});
-		for kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::LostPointerCapture] {
+		let key = id.to_owned();
+		cx.on(el, EventKind::PointerUp, move |st, ui, _ev| {
+			if let Some(t) = tape_mut(st, &key) {
+				up(ui, t, true);
+			}
+		});
+		for kind in [EventKind::PointerCancel, EventKind::LostPointerCapture] {
 			let key = id.to_owned();
 			cx.on(el, kind, move |st, ui, _ev| {
 				if let Some(t) = tape_mut(st, &key) {
-					t.drag = None;
-					if let Some(root) = t.root {
-						ui.remove_class(root, "drag");
-					}
+					up(ui, t, false);
 				}
 			});
 		}
+		if part != Part::Ruler {
+			let key = id.to_owned();
+			cx.on(el, EventKind::Wheel, move |st, ui, ev| wheel(st, ui, &key, ev, part));
+			let key = id.to_owned();
+			cx.on(el, EventKind::Magnify, move |st, ui, ev| wheel(st, ui, &key, ev, part));
+		}
 	}
+	// A double click on a span fits the window to it; on a lane's name, its
+	// thread opens.
 	let key = id.to_owned();
 	cx.on(grid, EventKind::DblClick, move |st, ui, ev| {
-		if ui.closest(ev.target, ".sf-tape-lane").is_some() {
+		let Some(t) = tape_mut(st, &key) else { return };
+		if let Some(span) = ui.closest(ev.target, ".sf-tape-span") {
+			ev.stop();
+			let found = t
+				.rows
+				.iter()
+				.enumerate()
+				.find_map(|(i, r)| r.spans.iter().position(|s| s.el == span).map(|k| (i, k)));
+			if let Some((i, k)) = found
+				&& let Some(s) = t.lanes.get(i).and_then(|l| l.spans.get(k))
+			{
+				t.view = View::focus(&t.axis, s.t0, s.end(t.axis.now));
+				draw(ui, t);
+			}
+		} else if ui.closest(ev.target, ".sf-tape-label").is_some() {
 			ev.stop();
 			press(st, ui, &key, Press::Thread, ev);
 		}
 	});
-	Dom {
-		live,
-		n,
-		elapsed,
-		failed,
-		follow,
-		ticks,
-		grid,
-		curbox,
-		none,
-		time,
-		mode,
-		scrub,
-		insp: Insp {
-			badge,
-			title,
-			meta,
-			d_head,
-			door,
-			d_icon,
-			d_val,
-			d_sub,
-			retry,
-			open,
-			icon: None,
-		},
+	let key = id.to_owned();
+	cx.on(over, EventKind::DblClick, move |st, ui, ev| {
+		ev.stop();
+		press(st, ui, &key, Press::Fit, ev);
+	});
+	// A step of the list puts the cursor at its start; a double click fits
+	// the window to it.
+	for (kind, focus) in [(EventKind::Click, false), (EventKind::DblClick, true)] {
+		let key = id.to_owned();
+		cx.on(calls, kind, move |st, ui, ev| {
+			let Some(t) = tape_mut(st, &key) else { return };
+			let Some(row) = ui.closest(ev.target, ".sf-tape-call") else {
+				return;
+			};
+			let Some(k) = t.log.calls.iter().position(|c| c.el == row) else {
+				return;
+			};
+			let Some(span) = t.lane().and_then(|l| l.spans.get(k)).cloned() else {
+				return;
+			};
+			ev.stop();
+			if focus {
+				t.view = View::focus(&t.axis, span.t0, span.end(t.axis.now));
+			}
+			t.place(span.t0);
+			draw(ui, t);
+		});
 	}
 }
 
-/// A press on the grid or the scrubber: selects the lane under it (the
-/// grid), and on a track or the scrubber puts the cursor under it and
-/// starts a drag.
-fn down<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, on: Drag) {
+/// A press on `part`: on the lanes it selects the lane under it, and on a
+/// track places the cursor and scrubs (the whole axis showing) or readies a
+/// click or a pan (zoomed); on the ruler it scrubs; on the overview it takes
+/// what [`Grab::at`] says.
+fn down<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, part: Part) {
 	let Some(t) = tape_mut(st, id) else { return };
 	let Some(d) = t.dom.as_ref() else { return };
-	let grid = d.grid;
-	if on == Drag::Track {
+	let (grid, over) = (d.grid, d.over);
+	if part == Part::Grid {
 		let row = ui.closest(ev.target, ".sf-tape-lane");
 		if let Some(i) = row.and_then(|r| t.rows.iter().position(|w| w.el == r)) {
 			t.select(i);
@@ -1156,36 +1322,170 @@ fn down<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, on
 			return;
 		}
 	}
+	if t.lanes.is_empty() {
+		return;
+	}
 	ev.prevent();
 	ui.focus(grid);
-	t.drag = Some(on);
+	ui.set_pointer_capture(ev.current);
 	if let Some(root) = t.root {
 		ui.add_class(root, "drag");
 	}
-	ui.set_pointer_capture(ev.current);
-	scrub_to(ui, t, on, ev.x);
+	t.drag = Some(match part {
+		Part::Grid if t.view.zoomed() => Drag::Track { x0: ev.x, last: ev.x, moved: false },
+		Part::Grid | Part::Ruler => {
+			scrub_to(ui, t, ev.x);
+			Drag::Scrub
+		},
+		Part::Over => {
+			let r = ui.rect(over);
+			let len = t.axis.ulen();
+			let (a, b) = t.win;
+			let xs = |u: f64| {
+				#[expect(clippy::cast_possible_truncation, reason = "px")]
+				let x = (u / len) as f32;
+				x.mul_add(r.w, r.x)
+			};
+			let u = over_u(r, len, ev.x);
+			Drag::Over {
+				grab:  Grab::at(ev.x, u, (a, b), (xs(a), xs(b)), t.view.zoomed()),
+				x0:    ev.x,
+				moved: false,
+			}
+		},
+	});
 	draw(ui, t);
 }
 
-/// Puts the cursor at viewport `x` over what `on` maps against.
-fn scrub_to<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, on: Drag, x: f32) {
-	let Some(d) = t.dom.as_ref() else { return };
-	let el = match on {
-		Drag::Track => d.ticks,
-		Drag::Scrub => d.scrub,
+/// Where viewport `x` falls on the virtual axis `len` long that overview
+/// rect `r` paints.
+fn over_u(r: gfx::Rect, len: f64, x: f32) -> f64 {
+	if r.w <= 0.0 {
+		0.0
+	} else {
+		f64::from((x - r.x) / r.w) * len
+	}
+}
+
+/// The pointer moving to viewport `x` during a press ([`Drag`]).
+fn moved<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
+	let Some(drag) = t.drag else { return };
+	let Some((ticks, over)) = t.dom.as_ref().map(|d| (d.ticks, d.over)) else {
+		return;
 	};
-	let r = ui.rect(el);
+	match drag {
+		Drag::Scrub => scrub_to(ui, t, x),
+		Drag::Track { x0, last, moved } => {
+			let moved = moved || (x - x0).abs() > DRAG_PX;
+			if moved {
+				let w = ui.rect(ticks).w;
+				if w > 0.0 {
+					t.view = t.view.pan(&t.axis, f64::from((last - x) / w));
+				}
+			}
+			t.drag = Some(Drag::Track { x0, last: if moved { x } else { last }, moved });
+		},
+		Drag::Over { grab, x0, moved } => {
+			let moved = moved || (x - x0).abs() > DRAG_PX;
+			let u = over_u(ui.rect(over), t.axis.ulen(), x);
+			if (moved || !matches!(grab, Grab::Make { .. }))
+				&& let Some((a, b)) = grab.window(u)
+			{
+				t.view = View::of(&t.axis, a, b);
+			}
+			t.drag = Some(Drag::Over { grab, x0, moved });
+		},
+	}
+	draw(ui, t);
+}
+
+/// The press ending: released (`done`) or taken away. A click on a zoomed
+/// track places the cursor; one beside the overview's window centers the
+/// window there.
+fn up<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, done: bool) {
+	let Some(drag) = t.drag.take() else { return };
+	if let Some(root) = t.root {
+		ui.remove_class(root, "drag");
+	}
+	if done {
+		match drag {
+			Drag::Track { x0, moved: false, .. } => scrub_to(ui, t, x0),
+			Drag::Over { grab: Grab::Make { anchor }, moved: false, .. } if t.view.zoomed() => {
+				let (a, b) = t.win;
+				let w = b - a;
+				t.view = View::of(&t.axis, anchor - w / 2.0, anchor + w / 2.0);
+			},
+			_ => {},
+		}
+	}
+	draw(ui, t);
+}
+
+/// Puts the cursor at viewport `x` over the ruler's window.
+fn scrub_to<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, x: f32) {
+	let Some(d) = t.dom.as_ref() else { return };
+	let r = ui.rect(d.ticks);
 	if r.w <= 0.0 {
 		return;
 	}
-	let f = (x - r.x) / r.w;
-	t.cursor = t.axis.cursor_at(t.axis.time_at(f));
+	let (a, b) = t.win;
+	let u = f64::from((x - r.x) / r.w).mul_add(b - a, a);
+	t.cursor = t.axis.cursor_at(t.axis.t_of(u));
+}
+
+/// A wheel or pinch over the tracks or the overview: sideways (or with
+/// Shift) it pans, else it zooms about the pointer. Over the lanes' names
+/// the wheel scrolls them as ever.
+fn wheel<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event, part: Part) {
+	let Some(t) = tape_mut(st, id) else { return };
+	let Some((ticks, over)) = t.dom.as_ref().map(|d| (d.ticks, d.over)) else {
+		return;
+	};
+	let r = ui.rect(if part == Part::Over { over } else { ticks });
+	if t.lanes.is_empty() || r.w <= 0.0 || ev.x < r.x || ev.x > r.x + r.w {
+		return;
+	}
+	let (a, b) = t.win;
+	let len = t.axis.ulen();
+	// The pointer's place along the window, and the window's share a px is.
+	let (k, per_px) = if part == Part::Over {
+		let u = over_u(r, len, ev.x);
+		((u - a) / (b - a), len / f64::from(r.w) / (b - a))
+	} else {
+		(f64::from((ev.x - r.x) / r.w), 1.0 / f64::from(r.w))
+	};
+	if ev.kind == EventKind::Magnify {
+		if ev.scale > 0.0 {
+			t.view = t.view.zoom(&t.axis, 1.0 / f64::from(ev.scale), k);
+		}
+	} else {
+		let (mut dx, mut dy) = (ev.delta.x, ev.delta.y);
+		if ev.mods.shift && dx == 0.0 {
+			(dx, dy) = (dy, 0.0);
+		}
+		if dx == 0.0 && dy == 0.0 {
+			return;
+		}
+		if dx != 0.0 {
+			t.view = t.view.pan(&t.axis, f64::from(dx) * per_px);
+		}
+		if dy != 0.0 {
+			t.view = t.view.zoom(&t.axis, WHEEL_ZOOM.powf(f64::from(dy)), k);
+		}
+	}
+	ev.prevent();
+	ev.stop();
+	draw(ui, t);
 }
 
 /// The Tape's keys (see the module docs).
 fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 	let Some(k) = ev.key_press() else { return };
-	if k.mods.primary || k.mods.secondary || k.mods.alt || k.mods.shift {
+	if k.mods.primary || k.mods.secondary || k.mods.alt {
+		return;
+	}
+	// Shift picks a character (`+`), nothing more.
+	if k.mods.shift && !matches!(k.key, Key::Char(_)) {
 		return;
 	}
 	// A focused button takes ↵ itself.
@@ -1195,7 +1495,17 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	let what = match k.key {
 		Key::Escape => Some(Press::Close),
 		Key::Enter => Some(Press::Thread),
-		Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => None,
+		Key::Char('w' | 'W' | '=' | '+') => Some(Press::ZoomIn),
+		Key::Char('s' | 'S' | '-') => Some(Press::ZoomOut),
+		Key::Char('0') => Some(Press::Fit),
+		Key::Char('f' | 'F') => Some(Press::Focus),
+		Key::Left
+		| Key::Right
+		| Key::Up
+		| Key::Down
+		| Key::Home
+		| Key::End
+		| Key::Char('a' | 'A' | 'd' | 'D' | ',' | '.') => None,
 		_ => return,
 	};
 	ev.prevent();
@@ -1206,10 +1516,27 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	}
 	let Some(t) = tape_mut(st, id) else { return };
 	match k.key {
-		Key::Left => t.cursor = t.axis.step(t.cursor, -1),
-		Key::Right => t.cursor = t.axis.step(t.cursor, 1),
-		Key::Home => t.cursor = t.axis.cursor_at(t.axis.start),
-		Key::End => t.cursor = None,
+		Key::Left | Key::Right => {
+			let dir = if k.key == Key::Left { -1 } else { 1 };
+			t.cursor = t.axis.step(t.cursor, dir, t.view.step_ms(&t.axis));
+			t.view = t.view.reveal(&t.axis, t.at());
+		},
+		Key::Home => t.place(t.axis.start),
+		Key::End => {
+			t.cursor = None;
+			t.view = t.view.follow(&t.axis);
+		},
+		Key::Char('a' | 'A') => t.view = t.view.pan(&t.axis, -KEY_PAN),
+		Key::Char('d' | 'D') => t.view = t.view.pan(&t.axis, KEY_PAN),
+		Key::Char(c @ (',' | '.')) => {
+			let dir = if c == ',' { -1 } else { 1 };
+			let to = t
+				.lane()
+				.and_then(|l| hop(t.moment_index(), dir, l.spans.len()).map(|i| l.spans[i].t0));
+			if let Some(t0) = to {
+				t.place(t0);
+			}
+		},
 		_ => {
 			let dir = if k.key == Key::Up { -1 } else { 1 };
 			if let Some(i) = lane_step(t.sel_index(), dir, t.lanes.len()) {
@@ -1235,7 +1562,26 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, what: Press, ev: 
 		Press::Close => out.push(close),
 		Press::Follow => {
 			t.cursor = None;
+			t.view = t.view.follow(&t.axis);
 			draw(ui, t);
+		},
+		Press::ZoomIn | Press::ZoomOut => {
+			t.zoom_keyed(if what == Press::ZoomIn {
+				1.0 / KEY_ZOOM
+			} else {
+				KEY_ZOOM
+			});
+			draw(ui, t);
+		},
+		Press::Fit => {
+			t.view = View::All;
+			draw(ui, t);
+		},
+		Press::Focus => {
+			if let Some((t0, t1)) = t.moment().map(|s| (s.t0, s.end(t.axis.now))) {
+				t.view = View::focus(&t.axis, t0, t1);
+				draw(ui, t);
+			}
 		},
 		Press::Thread => {
 			if let Some(l) = lane {
@@ -1273,26 +1619,50 @@ fn set<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str) {
 	}
 }
 
-/// Draws the Tape's state: the head, lanes, cursor and inspector.
+/// `x` (a fraction) as a percent length.
+#[expect(clippy::cast_possible_truncation, reason = "a percent of a box")]
+fn pct(x: f64) -> Length {
+	Length::Percent((x * 100.0) as f32)
+}
+
+/// Draws the Tape's state: the head, overview, ruler, lanes, steps and
+/// inspector.
 fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let (Some(root), Some(d)) = (t.root, t.dom.as_ref()) else {
 		return;
 	};
-	let (curbox, scrub) = (d.curbox, d.scrub);
+	let (cur, ph) = (d.cur, d.ph);
 	let (start, len) = (t.axis.start, t.axis.len());
+	let follow = t.cursor.is_none();
 	let at = t.at();
 	let sel = t.sel_index();
 	if let Some(i) = sel {
 		t.select(i);
 	}
-	ui.toggle_class(root, "follow", t.cursor.is_none());
-	ui.toggle_class(root, "empty", t.lanes.is_empty());
-	let x = t.axis.frac(at);
-	for el in [curbox, scrub] {
-		ui.style(el).var("--at", x);
+	let ulen = t.axis.ulen();
+	if t.uref <= 0.0 || ulen > t.uref * REF_SPREAD || ulen * REF_SPREAD < t.uref {
+		t.uref = ulen.max(1.0);
 	}
-	draw_rows(ui, t, sel, at);
-	draw_axis(ui, t);
+	t.win = t.view.window(&t.axis);
+	ui.toggle_class(root, "follow", follow);
+	ui.toggle_class(root, "empty", t.lanes.is_empty());
+	ui.toggle_class(root, "zoomed", t.view.zoomed());
+	// Following, the cursor hides at the live edge, which moves every tick.
+	if !follow {
+		let x = t.axis.u(at) / t.uref;
+		ui.style(cur).set(Property::Left, pct(x));
+		ui.style(ph).set(Property::Left, pct(x));
+		set(ui, ph, &clock(at - start, len));
+	}
+	// The strips' place in their boxes (percent): the window over the
+	// reference length; an axis without length shows a ms.
+	let (a, b) = t.win;
+	let span = (b - a).max(1.0);
+	#[expect(clippy::cast_possible_truncation, reason = "percents of a box")]
+	let place_at = ((-a / span * 100.0) as f32, (t.uref / span * 100.0) as f32);
+	draw_rows(ui, t, sel, at, place_at);
+	draw_axis(ui, t, place_at);
+	draw_over(ui, t);
 	let Some(d) = t.dom.as_ref() else { return };
 	// The head.
 	set(ui, d.n, &tr!("tape.lanes", count = t.lanes.len()));
@@ -1314,6 +1684,16 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	ui.toggle_class(d.failed, "sf-hidden", failed == 0);
 	ui.set_attr(d.live, "aria-hidden", if t.cursor.is_none() { "false" } else { "true" });
 	ui.set_attr(d.follow, "aria-pressed", if t.cursor.is_none() { "true" } else { "false" });
+	let zoomed = t.view.zoomed();
+	let (a, b) = t.win;
+	let shown = if zoomed {
+		duration(t.axis.t_of(b) - t.axis.t_of(a))
+	} else {
+		tr!("tape.all").into_owned()
+	};
+	set(ui, d.zval, &shown);
+	ui.toggle_class(d.zout, "off", !zoomed);
+	ui.toggle_class(d.fit, "sf-hidden", !zoomed);
 	// The foot.
 	set(ui, d.time, &tr!("tape.cursor", time = clock(at - start, len)));
 	set(
@@ -1325,70 +1705,189 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 			tr!("tape.scrubbed")
 		},
 	);
-	ui.set_attr(d.scrub, "aria-valuetext", clock(at - start, len));
+	ui.set_attr(d.ticks, "aria-valuetext", clock(at - start, len));
+	draw_log(ui, t);
 	draw_insp(ui, t);
 }
 
-/// Draws the axis for its laid-out width: its labels ([`Axis::ticks`]) and
-/// each fold's band over the lanes.
-fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
-	let Some((el, curbox)) = t.dom.as_ref().map(|d| (d.ticks, d.curbox)) else {
-		return;
-	};
-	let ticks = t.axis.ticks(if t.width > 0.0 { t.width } else { AXIS_W });
-	if ticks != t.ticks {
-		let kids = ui.children(el).to_vec();
-		for (i, tick) in ticks.iter().enumerate() {
-			let s = match kids.get(i) {
-				Some(&s) => s,
-				None => label(ui, el, "sf-tape-tick", ""),
-			};
-			for (class, kind) in
-				[("start", TickKind::Start), ("fold", TickKind::Fold), ("now", TickKind::Now)]
-			{
-				ui.toggle_class(s, class, tick.kind == kind);
-			}
-			set(ui, s, &tick.text);
-			ui.style(s).var("--x", tick.x);
-		}
-		for &s in kids.iter().skip(ticks.len()) {
-			ui.remove(s);
-		}
-		t.ticks = ticks;
+/// Draws the ruler for the window at its laid-out width ([`Axis::ruler`]):
+/// its labels, minor marks and gridlines, each fold's band over the lanes
+/// and the live edge, all in strips placed like the lanes'.
+fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, place_at: (f32, f32)) {
+	let Some(d) = t.dom.as_ref() else { return };
+	let (rstrip, cstrip, edge, ph) = (d.rstrip, d.cstrip, d.edge, d.ph);
+	let w = if t.width > 0.0 { t.width } else { AXIS_W };
+	let ruler = t.axis.ruler(w, t.win, t.cursor.map(|c| t.axis.u(c)));
+	let (uref, ulen) = (t.uref, t.axis.ulen());
+	// Places this close are one: what moved less than this stays put.
+	let tol = uref * 1e-7;
+	let near = move |a: f64, b: f64| (a - b).abs() <= tol;
+	let m = &mut t.marks;
+	// Spans placed anew against a new reference length: so are the marks.
+	if m.uref != uref {
+		m.ruler = Ruler::default();
+		m.labels.iter_mut().for_each(|(_, t)| t.u = f64::NAN);
+		m.minor
+			.iter_mut()
+			.chain(&mut m.grid)
+			.for_each(|(_, u)| *u = f64::NAN);
+		m.folds
+			.iter_mut()
+			.for_each(|(_, f)| *f = (f64::NAN, f64::NAN));
+		m.uref = uref;
 	}
-	let mut n = 0;
-	for p in t.axis.pieces.iter().filter(|p| p.fold) {
-		if let Some((band, a, b)) = t.folds.get_mut(n) {
-			if (*a, *b) != (p.a, p.b) {
-				ui.style(*band).var("--a", p.a).var("--b", p.b);
-				(*a, *b) = (p.a, p.b);
+	if m.place != place_at {
+		for strip in [rstrip, cstrip] {
+			ui.style(strip)
+				.set(Property::Left, Length::Percent(place_at.0))
+				.set(Property::Width, Length::Percent(place_at.1));
+		}
+		m.place = place_at;
+	}
+	if ruler != m.ruler {
+		reuse(
+			ui,
+			&mut m.labels,
+			&ruler.ticks,
+			|a, b| near(a.u, b.u) && a.text == b.text && a.kind == b.kind,
+			|ui| {
+				let s = ui.create(Tag::Span);
+				ui.add_class(s, "sf-tape-tick");
+				ui.insert_before(rstrip, s, Some(ph));
+				s
+			},
+			|ui, s, tick| {
+				for (class, kind) in
+					[("start", TickKind::Start), ("fold", TickKind::Fold), ("now", TickKind::Now)]
+				{
+					ui.toggle_class(s, class, tick.kind == kind);
+				}
+				set(ui, s, &tick.text);
+				ui.style(s).set(Property::Left, pct(tick.u / uref));
+			},
+		);
+		let line = |class: &'static str, parent: NodeId, before: NodeId| {
+			move |ui: &mut Ui<A>| {
+				let el = ui.create(Tag::I);
+				ui.add_class(el, class);
+				ui.insert_before(parent, el, Some(before));
+				el
 			}
-		} else {
+		};
+		let at = |ui: &mut Ui<A>, el: NodeId, u: &f64| {
+			ui.style(el).set(Property::Left, pct(*u / uref));
+		};
+		let same = |a: &f64, b: &f64| near(*a, *b);
+		reuse(ui, &mut m.minor, &ruler.minor, same, line("sf-tape-mt", rstrip, ph), at);
+		reuse(ui, &mut m.grid, &ruler.grid, same, line("sf-tape-gl", cstrip, edge), at);
+		m.ruler = ruler;
+	}
+	let folds: Vec<(f64, f64)> = t
+		.axis
+		.pieces
+		.iter()
+		.filter(|p| p.fold)
+		.map(|p| (p.u0, p.u1))
+		.collect();
+	reuse(
+		ui,
+		&mut m.folds,
+		&folds,
+		|a, b| near(a.0, b.0) && near(a.1, b.1),
+		|ui| {
 			let band = ui.create(Tag::I);
 			ui.add_class(band, "sf-tape-fold");
-			let first = ui.children(curbox).first().copied();
-			ui.insert_before(curbox, band, first);
-			ui.style(band).var("--a", p.a).var("--b", p.b);
-			t.folds.push((band, p.a, p.b));
+			ui.insert_before(cstrip, band, Some(edge));
+			band
+		},
+		|ui, band, &(u0, u1)| {
+			ui.style(band)
+				.set(Property::Left, pct(u0 / uref))
+				.set(Property::Width, pct((u1 - u0) / uref));
+		},
+	);
+	ui.style(edge).set(Property::Left, pct(ulen / uref));
+}
+
+/// Shows each of `want` on an element of `els` (each kept with what it
+/// shows): one already showing the same (`same`) is left alone, the rest
+/// are reused or made (`make`) and set (`put`), and those left over go.
+/// Marks keep their places as the window moves, so most stay alone.
+fn reuse<A: 'static, T: Clone>(
+	ui: &mut Ui<A>,
+	els: &mut Vec<(NodeId, T)>,
+	want: &[T],
+	same: impl Fn(&T, &T) -> bool,
+	mut make: impl FnMut(&mut Ui<A>) -> NodeId,
+	mut put: impl FnMut(&mut Ui<A>, NodeId, &T),
+) {
+	let mut old: Vec<Option<(NodeId, T)>> = std::mem::take(els).into_iter().map(Some).collect();
+	let mut out: Vec<Option<(NodeId, T)>> = want
+		.iter()
+		.map(|w| {
+			old.iter_mut()
+				.find(|o| o.as_ref().is_some_and(|(_, v)| same(v, w)))
+				.and_then(Option::take)
+		})
+		.collect();
+	let mut spare = old.into_iter().flatten();
+	for (slot, w) in out.iter_mut().zip(want) {
+		if slot.is_none() {
+			let el = spare.next().map_or_else(|| make(ui), |(el, _)| el);
+			put(ui, el, w);
+			*slot = Some((el, w.clone()));
 		}
-		n += 1;
 	}
-	for (band, ..) in t.folds.drain(n..) {
-		ui.remove(band);
+	for (el, _) in spare {
+		ui.remove(el);
 	}
+	els.extend(out.into_iter().flatten());
+}
+
+/// Hands the overview what it paints ([`Overview`]).
+fn draw_over<A: 'static>(ui: &mut Ui<A>, t: &Tape) {
+	let Some(over) = t.dom.as_ref().map(|d| d.over) else {
+		return;
+	};
+	let (axis, now) = (&t.axis, t.axis.now);
+	ui.update_painted::<Overview, _>(over, |o| {
+		o.marks.clear();
+		o.marks.extend(t.lanes.iter().flat_map(|l| {
+			l.spans.iter().map(move |s| Mark {
+				u0:  axis.u(s.t0),
+				u1:  axis.u(s.end(now)),
+				cat: s.cat(l.job),
+				err: s.state == SpanState::Err,
+			})
+		}));
+		o.folds.clear();
+		o.folds
+			.extend(axis.pieces.iter().filter(|p| p.fold).map(|p| (p.u0, p.u1)));
+		o.len = axis.ulen();
+		o.window = t.view.zoomed().then_some(t.win);
+		o.cursor = t.cursor.map(|c| axis.u(c));
+	});
 }
 
 /// Draws the lanes, reusing each ref's row.
-fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f64) {
+fn draw_rows<A: 'static>(
+	ui: &mut Ui<A>,
+	t: &mut Tape,
+	sel: Option<usize>,
+	at: f64,
+	place_at: (f32, f32),
+) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (grid, curbox, none) = (d.grid, d.curbox, d.none);
 	let (start, now, len) = (t.axis.start, t.axis.now, t.axis.len());
-	// [`DRIFT_PX`] as a fraction of the axis; none before it is laid out.
-	let drift = if t.width > 0.0 {
-		DRIFT_PX / t.width
-	} else {
-		0.0
-	};
+	let (a, b) = t.win;
+	let span_u = (b - a).max(1.0);
+	let uref = t.uref;
+	let width = if t.width > 0.0 { t.width } else { AXIS_W };
+	// Px per percent of the strip; none before the axis is laid out, which
+	// places every span anew.
+	#[expect(clippy::cast_possible_truncation, reason = "px")]
+	let ppp = (f64::from(t.width) * uref / span_u / 100.0) as f32;
 	ui.toggle_class(none, "sf-hidden", !t.lanes.is_empty());
 	let mut old = std::mem::take(&mut t.rows);
 	let mut rows = Vec::with_capacity(t.lanes.len());
@@ -1426,10 +1925,16 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 			set(ui, row.meta, &facts);
 			row.facts = facts;
 		}
+		if row.place != place_at {
+			ui.style(row.strip)
+				.set(Property::Left, Length::Percent(place_at.0))
+				.set(Property::Width, Length::Percent(place_at.1));
+			row.place = place_at;
+		}
 		let mom = on.then(|| moment(&lane.spans, at, now)).flatten();
 		for (k, span) in lane.spans.iter().enumerate() {
 			if row.spans.len() <= k {
-				let el = add(ui, row.track, Tag::Div, "sf-tape-span");
+				let el = add(ui, row.strip, Tag::Div, "sf-tape-span");
 				let glyph = fleet::glyph(ui, el, Status::Running);
 				ui.add_class(glyph, "sf-tape-glyph");
 				let label = add(ui, el, Tag::Span, "sf-tape-sl");
@@ -1437,41 +1942,63 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 					.push(SpanEl { el, glyph, label, shown: None, fits: Fits::All });
 			}
 			let s = &mut row.spans[k];
-			let (mut a, mut b) = (t.axis.frac(span.t0), t.axis.frac(span.end(now)));
+			let (ua, ub) = (t.axis.u(span.t0), t.axis.u(span.end(now)));
+			#[expect(clippy::cast_possible_truncation, reason = "a percent of the strip")]
+			let (mut l, mut w) = ((ua / uref * 100.0) as f32, ((ub - ua) / uref * 100.0) as f32);
 			let here = mom == Some(k);
 			let fresh = s.shown.as_ref().is_none_or(|(sp, ..)| sp != span);
-			// As the live edge advances every span drifts left by a fraction
-			// of a px: one keeps its place until it drifted visibly, else
-			// every tick of a long session restyles thousands of them.
-			if let Some((_, sa, sb, sh)) = &s.shown
-				&& !fresh
-				&& (a - sa).abs() <= drift
-				&& (b - sb).abs() <= drift
+			// As the live edge advances an open span grows: one keeps its
+			// place until it moved visibly, else every tick of a long
+			// session restyles them all.
+			let keep = !fresh
+				&& s.shown.as_ref().is_some_and(|(_, sl, sw, _)| {
+					ppp > 0.0 && (l - sl).abs() * ppp <= DRIFT_PX && (w - sw).abs() * ppp <= DRIFT_PX
+				});
+			if let Some((_, sl, sw, sh)) = &s.shown
+				&& keep
 			{
-				if *sh == here {
-					continue;
+				(l, w) = (*sl, *sw);
+				if *sh != here {
+					ui.toggle_class(s.el, "at", here);
 				}
-				(a, b) = (*sa, *sb);
+			} else {
+				if fresh {
+					let cat = span.cat(lane.job);
+					ui.set_attr(s.el, "data-state", span.state.name());
+					ui.set_attr(s.el, "data-cat", cat.name());
+					ui.toggle_class(s.el, "open", span.t1.is_none());
+					fleet::shape(ui, s.glyph, span.state.status());
+					set(ui, s.label, &span.label);
+					let end = span
+						.t1
+						.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start, len));
+					let took = span.t1.map(|e| format!(" · {}", duration(e - span.t0)));
+					ui.set_attr(
+						s.el,
+						"title",
+						format!(
+							"{} · {} – {end}{} · {}",
+							span.label,
+							clock(span.t0 - start, len),
+							took.unwrap_or_default(),
+							cat.word(),
+						),
+					);
+				}
+				ui.toggle_class(s.el, "at", here);
+				ui.style(s.el)
+					.set(Property::Left, Length::Percent(l))
+					.set(Property::Width, Length::Percent(w));
 			}
-			if fresh {
-				ui.set_attr(s.el, "data-state", span.state.name());
-				ui.toggle_class(s.el, "open", span.t1.is_none());
-				fleet::shape(ui, s.glyph, span.state.status());
-				set(ui, s.label, &span.label);
-				let end = span
-					.t1
-					.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start, len));
-				ui.set_attr(
-					s.el,
-					"title",
-					format!("{} · {} – {end}", span.label, clock(span.t0 - start, len)),
-				);
+			s.shown = Some((span.clone(), l, w, here));
+			// What it holds at its drawn width, which zooming changes.
+			#[expect(clippy::cast_possible_truncation, reason = "px")]
+			let fits = Fits::of(((ub - ua) / span_u) as f32 * width);
+			if fits != s.fits {
+				ui.toggle_class(s.el, "narrow", fits == Fits::Glyph);
+				ui.toggle_class(s.el, "tiny", fits == Fits::Bare);
+				s.fits = fits;
 			}
-			ui.toggle_class(s.el, "at", here);
-			ui.style(s.el)
-				.set(Property::Left, Length::Percent(a * 100.0))
-				.set(Property::Width, Length::Percent((b - a) * 100.0));
-			s.shown = Some((span.clone(), a, b, here));
 		}
 		for s in row.spans.drain(lane.spans.len()..) {
 			ui.remove(s.el);
@@ -1503,16 +2030,87 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, r: &str) -> Row {
 	let name = add(ui, head, Tag::Span, "sf-tape-nm");
 	let meta = add(ui, lbl, Tag::Div, "sf-tape-meta");
 	let track = add(ui, el, Tag::Div, "sf-tape-track");
+	let strip = add(ui, track, Tag::Div, "sf-tape-strip");
 	Row {
 		r#ref: r.to_owned(),
 		el,
 		glyph,
 		name,
 		meta,
-		track,
+		strip,
+		place: (f32::NAN, f32::NAN),
 		spans: Vec::new(),
 		shown: None,
 		facts: String::new(),
+	}
+}
+
+/// Draws the selected lane's steps, the moment's marked and kept in sight.
+fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
+	let Some(d) = t.dom.as_ref() else { return };
+	let (calls, log_h, log_n) = (d.calls, d.log_h, d.log_n);
+	let (start, len) = (t.axis.start, t.axis.len());
+	let mom = t.moment_index();
+	let Some(lane) = t.sel_index().map(|i| &t.lanes[i]) else {
+		for c in t.log.calls.drain(..) {
+			ui.remove(c.el);
+		}
+		set(ui, log_h, "");
+		set(ui, log_n, "");
+		t.log = Log::default();
+		return;
+	};
+	set(ui, log_h, &tr!("tape.steps_of", name = lane.name.as_str()));
+	set(ui, log_n, &tr!("tape.steps", count = lane.spans.len()));
+	let log = &mut t.log;
+	let new_lane = log.lane.as_deref() != Some(lane.r#ref.as_str());
+	for (k, span) in lane.spans.iter().enumerate() {
+		if log.calls.len() <= k {
+			let el = add(ui, calls, Tag::Div, "sf-tape-call");
+			ui.set_attr(el, "role", "listitem");
+			let time = label(ui, el, "sf-tape-call-t", "");
+			swatch(ui, el);
+			let label_el = label(ui, el, "sf-tape-call-l", "");
+			let glyph = fleet::glyph(ui, el, Status::Running);
+			let dur = label(ui, el, "sf-tape-call-d", "");
+			log.calls
+				.push(Call { el, time, glyph, label: label_el, dur, shown: None });
+		}
+		let c = &mut log.calls[k];
+		let time = clock(span.t0 - start, len);
+		let took = span
+			.t1
+			.map_or_else(|| Status::Running.word().into_owned(), |e| duration(e - span.t0));
+		if c
+			.shown
+			.as_ref()
+			.is_none_or(|(s, tm, tk)| s != span || *tm != time || *tk != took)
+		{
+			ui.set_attr(c.el, "data-state", span.state.name());
+			ui.set_attr(c.el, "data-cat", span.cat(lane.job).name());
+			fleet::shape(ui, c.glyph, span.state.status());
+			set(ui, c.time, &time);
+			set(ui, c.label, &span.label);
+			ui.set_attr(c.label, "title", span.label.clone());
+			set(ui, c.dur, &took);
+			c.shown = Some((span.clone(), time, took));
+		}
+	}
+	for c in log.calls.drain(lane.spans.len()..) {
+		ui.remove(c.el);
+	}
+	if new_lane || log.at != mom {
+		if let Some(c) = log.at.and_then(|i| log.calls.get(i)) {
+			ui.remove_class(c.el, "at");
+			ui.remove_attr(c.el, "aria-current");
+		}
+		if let Some(c) = mom.and_then(|i| log.calls.get(i)) {
+			ui.add_class(c.el, "at");
+			ui.set_attr(c.el, "aria-current", "true");
+			ui.scroll_into_view_within(c.el, calls, ScrollBlock::Nearest);
+		}
+		log.at = mom;
+		log.lane = Some(lane.r#ref.clone());
 	}
 }
 
@@ -1529,7 +2127,7 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let Some(d) = t.dom.as_mut() else { return };
 	let i = &mut d.insp;
 	let Some(lane) = lane else {
-		for el in [i.badge, i.title, i.meta, i.d_head, i.door, i.retry, i.open] {
+		for el in [i.badge, i.cat, i.title, i.meta, i.door, i.retry, i.open] {
 			ui.toggle_class(el, "sf-hidden", true);
 		}
 		return;
@@ -1549,13 +2147,24 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 			},
 		);
 	}
+	draw_mix(ui, i, &lane, now);
 	if let Some(s) = &span {
 		let st = s.state.status();
+		let cat = s.cat(lane.job);
 		ui.toggle_class(i.badge, "sf-hidden", false);
+		ui.toggle_class(i.cat, "sf-hidden", false);
 		ui.set_attr(i.badge, "data-status", st.name());
 		if let [g, w] = ui.children(i.badge).to_vec()[..] {
 			fleet::shape(ui, g, st);
 			set(ui, w, &st.word());
+		}
+		ui.set_attr(i.cat, "data-cat", cat.name());
+		if let Some(&w) = ui.children(i.cat).last() {
+			let word = match &s.tool {
+				Some(tool) => format!("{} · {tool}", cat.word()),
+				None => cat.word().into_owned(),
+			};
+			set(ui, w, &word);
 		}
 		set(
 			ui,
@@ -1581,6 +2190,7 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 		);
 	} else {
 		ui.toggle_class(i.badge, "sf-hidden", true);
+		ui.toggle_class(i.cat, "sf-hidden", true);
 		set(ui, i.title, &tr!("tape.nothing", time = clock(at - start, len)));
 		set(ui, i.meta, &lane.name);
 	}
@@ -1589,9 +2199,7 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 		.as_ref()
 		.and_then(|s| s.target.as_ref())
 		.filter(|tg| door_of(lane.r#ref.as_str(), tg));
-	for el in [i.d_head, i.door] {
-		ui.toggle_class(el, "sf-hidden", target.is_none());
-	}
+	ui.toggle_class(i.door, "sf-hidden", target.is_none());
 	let Some(tg) = target else {
 		draw_retry(ui, i, &lane);
 		return;
@@ -1630,6 +2238,46 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	set(ui, i.d_val, &value);
 	set(ui, i.d_sub, &sub);
 	draw_retry(ui, i, &lane);
+}
+
+/// Draws where `lane`'s time went: its name, steps and failures, the mix
+/// bar and its key ([`Mix`]).
+fn draw_mix<A: 'static>(ui: &mut Ui<A>, i: &mut Insp, lane: &Lane, now: f64) {
+	let mix = Mix::of(lane, now);
+	if i
+		.mix
+		.as_ref()
+		.is_some_and(|(r, m)| *r == lane.r#ref && *m == mix)
+	{
+		return;
+	}
+	set(ui, i.lane, &lane.name);
+	let mut stats = tr!("tape.steps", count = mix.steps);
+	if mix.failed > 0 {
+		stats.push_str(" · ");
+		stats.push_str(&tr!("tape.failed_count", count = mix.failed));
+	}
+	set(ui, i.stats, &stats);
+	let words = Cat::ALL.map(Cat::word);
+	for (k, share) in mix.share.into_iter().enumerate() {
+		let shown = share >= 0.005;
+		ui.toggle_class(i.segs[k], "sf-hidden", !shown);
+		ui.toggle_class(i.keys[k], "sf-hidden", !shown);
+		if !shown {
+			continue;
+		}
+		ui.style(i.segs[k]).set(Property::Width, pct(share));
+		let word = words
+			.get(k)
+			.cloned()
+			.unwrap_or_else(|| tr!("tape.cat_think"));
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a percent")]
+		let p = (share * 100.0).round() as u64;
+		if let Some(&w) = ui.children(i.keys[k]).last() {
+			set(ui, w, &tr!("tape.share", kind = word.as_ref(), pct = p));
+		}
+	}
+	i.mix = Some((lane.r#ref.clone(), mix));
 }
 
 /// Whether target `tg` of a span in lane `lane` is a door of its own: not
@@ -1674,93 +2322,9 @@ mod tests {
 			t1:     t1.map(|t| t * 1000.0),
 			state:  SpanState::Run,
 			label:  String::new(),
+			tool:   None,
 			target: None,
 		}
-	}
-
-	/// A lane whose one span runs from `t0` to `t1` min.
-	fn lane(t0: f64, t1: f64) -> Lane {
-		Lane { spans: vec![span(t0 * 60.0, Some(t1 * 60.0))], ..Lane::default() }
-	}
-
-	/// Minutes as ms.
-	fn min(m: f64) -> f64 {
-		m * 60_000.0
-	}
-
-	#[test]
-	fn time_maps_to_x_over_the_axis_and_back() {
-		let axis = Axis::new(1_000.0, 13_000.0, &[]);
-		assert_eq!(axis.frac(1_000.0), 0.0);
-		assert_eq!(axis.frac(13_000.0), 1.0);
-		assert_eq!(axis.frac(4_000.0), 0.25);
-		// Off the axis it clamps; an axis without length is all live edge.
-		assert_eq!(axis.frac(0.0), 0.0);
-		assert_eq!(axis.frac(20_000.0), 1.0);
-		assert_eq!(Axis::new(5.0, 5.0, &[]).frac(5.0), 1.0);
-		assert_eq!(axis.time_at(0.25), 4_000.0);
-		assert_eq!(axis.time_at(2.0), 13_000.0);
-	}
-
-	#[test]
-	fn the_cursor_steps_thirty_seconds_and_follows_at_the_live_edge() {
-		let axis = Axis::new(0.0, 720_000.0, &[]);
-		let now = axis.now;
-		// From the live edge ← goes 30 s back; → returns and follows again.
-		assert_eq!(axis.step(None, -1), Some(690_000.0));
-		assert_eq!(axis.step(Some(690_000.0), 1), None);
-		assert_eq!(axis.step(None, 1), None);
-		// It stops at the start.
-		assert_eq!(axis.step(Some(10_000.0), -1), Some(0.0));
-		assert_eq!(axis.step(Some(0.0), -1), Some(0.0));
-		// A drag next to the live edge follows it; elsewhere it holds.
-		assert_eq!(axis.cursor_at(now - 200.0), None);
-		assert_eq!(axis.cursor_at(330_000.0), Some(330_000.0));
-		assert_eq!(axis.cursor_at(-5.0), Some(0.0));
-	}
-
-	#[test]
-	fn a_day_of_idle_folds_and_the_work_fills_the_axis() {
-		// Ten minutes of work, two hours of nothing, an hour of work, then
-		// fourteen idle hours to the live edge.
-		let lanes = [lane(0.0, 8.0), lane(2.0, 10.0), lane(130.0, 190.0)];
-		let axis = Axis::new(0.0, min(1_030.0), &lanes);
-		let folds: Vec<(f64, f64)> = axis
-			.pieces
-			.iter()
-			.filter(|p| p.fold)
-			.map(|p| (p.t0, p.t1))
-			.collect();
-		assert_eq!(folds, [(min(10.0), min(130.0)), (min(190.0), min(1_030.0))]);
-		// The live edge sits after the last fold; the work takes all but the
-		// folds' share, at one scale.
-		assert_eq!(axis.frac(axis.now), 1.0);
-		let scale = |a: f64, b: f64| (axis.frac(min(b)) - axis.frac(min(a))) / (b - a) as f32;
-		assert!((scale(0.0, 10.0) - scale(130.0, 190.0)).abs() < 1e-6);
-		assert!((axis.frac(min(190.0)) - (1.0 - FOLD_W)).abs() < 1e-6);
-		assert!((scale(0.0, 10.0) * 70.0 - (1.0 - 2.0 * FOLD_W)).abs() < 1e-5);
-		// Inside a fold time still maps both ways.
-		let mid = axis.frac(min(70.0));
-		assert!(axis.frac(min(10.0)) < mid && mid < axis.frac(min(130.0)));
-		assert!((axis.time_at(mid) - min(70.0)).abs() < 1_000.0);
-		// ← from the live edge crosses the idle hours in one step; → from
-		// there follows the live edge again.
-		assert_eq!(axis.step(None, -1), Some(min(190.0)));
-		assert_eq!(axis.step(Some(min(190.0)), 1), None);
-		assert_eq!(axis.step(Some(min(130.0)), -1), Some(min(10.0)));
-	}
-
-	#[test]
-	fn short_or_small_idle_stays_linear() {
-		// Eight idle minutes never fold, however much of the axis they take.
-		let axis = Axis::new(0.0, min(12.0), &[lane(0.0, 2.0), lane(10.0, 12.0)]);
-		assert!(axis.pieces.iter().all(|p| !p.fold));
-		// An idle half hour in four hours of work is no fold either.
-		let axis = Axis::new(0.0, min(270.0), &[lane(0.0, 120.0), lane(150.0, 270.0)]);
-		assert!(axis.pieces.iter().all(|p| !p.fold));
-		// Nothing at work at all: nothing to fold toward.
-		let axis = Axis::new(0.0, min(600.0), &[]);
-		assert!(axis.pieces.iter().all(|p| !p.fold));
 	}
 
 	#[test]
@@ -1771,6 +2335,17 @@ mod tests {
 		assert_eq!(lane_step(Some(1), -1, 3), Some(0));
 		assert_eq!(lane_step(Some(0), -1, 3), Some(0));
 		assert_eq!(lane_step(Some(0), 1, 0), None);
+	}
+
+	#[test]
+	fn hops_go_span_to_span_within_the_lane() {
+		assert_eq!(hop(None, 1, 3), Some(0));
+		assert_eq!(hop(None, -1, 3), None);
+		assert_eq!(hop(Some(1), -1, 3), Some(0));
+		assert_eq!(hop(Some(0), -1, 3), None);
+		assert_eq!(hop(Some(1), 1, 3), Some(2));
+		assert_eq!(hop(Some(2), 1, 3), None);
+		assert_eq!(hop(None, 1, 0), None);
 	}
 
 	#[test]
@@ -1785,6 +2360,44 @@ mod tests {
 		assert_eq!(moment(&spans, 75_000.0, now), Some(1));
 		// The open span runs to the live edge.
 		assert_eq!(moment(&spans, now, now), Some(2));
+	}
+
+	#[test]
+	fn a_spans_kind_follows_its_tool_and_a_jobs_life_runs() {
+		assert_eq!(Cat::of(Some("read"), false), Cat::Explore);
+		assert_eq!(Cat::of(Some("edit"), false), Cat::Edit);
+		assert_eq!(Cat::of(Some("bash"), false), Cat::Run);
+		assert_eq!(Cat::of(Some("task"), false), Cat::Agent);
+		assert_eq!(Cat::of(Some("mcp_linear_issue"), false), Cat::Other);
+		// No tool: an agent's result, or a job's life.
+		assert_eq!(Cat::of(None, false), Cat::Other);
+		assert_eq!(Cat::of(None, true), Cat::Run);
+	}
+
+	#[test]
+	fn a_lanes_mix_counts_thinking_between_calls() {
+		let call = |t0: f64, t1: f64, tool: &str| Span {
+			tool: Some(tool.into()),
+			state: SpanState::Ok,
+			..span(t0, Some(t1))
+		};
+		// 0–10 s reading, 20–40 s editing (overlapping a 30–40 s run), the
+		// gap 10–20 s thinking.
+		let lane = Lane {
+			spans: vec![call(0.0, 10.0, "read"), call(20.0, 40.0, "edit"), Span {
+				state: SpanState::Err,
+				..call(30.0, 40.0, "bash")
+			}],
+			..Lane::default()
+		};
+		let mix = Mix::of(&lane, 50_000.0);
+		assert_eq!((mix.steps, mix.failed), (3, 1));
+		let [explore, edit, run, _, _, think] = mix.share;
+		assert!((explore - 0.2).abs() < 1e-9 && (edit - 0.4).abs() < 1e-9);
+		assert!((run - 0.2).abs() < 1e-9 && (think - 0.2).abs() < 1e-9);
+		// A job does no thinking: its life is all its time.
+		let job = Lane { job: true, spans: vec![span(0.0, Some(30.0))], ..Lane::default() };
+		assert_eq!(Mix::of(&job, 50_000.0).share[Cat::Run.index()], 1.0);
 	}
 
 	#[test]
@@ -1813,49 +2426,5 @@ mod tests {
 		// No target, or no moment: the lane's own thread.
 		assert_eq!(door(&lane, Some(&span(0.0, None))), Door::Thread("UxCharts".into()));
 		assert_eq!(door(&lane, None), Door::Thread("UxCharts".into()));
-	}
-
-	/// The texts of `axis`' labels at `w` px.
-	fn texts(axis: &Axis, w: f32) -> Vec<String> {
-		axis.ticks(w).into_iter().map(|t| t.text).collect()
-	}
-
-	#[test]
-	fn axis_ticks_fall_on_round_steps_clear_of_the_live_edge() {
-		// Twelve minutes: every three, the twelfth being the live edge's.
-		let axis = Axis::new(0.0, 720_000.0, &[]);
-		assert_eq!(texts(&axis, 640.0), ["00:00", "03:00", "06:00", "09:00", "12:00 now"]);
-		// Too narrow for them all: the live edge and the start come first.
-		assert_eq!(texts(&axis, 120.0), ["00:00", "12:00 now"]);
-		// From an hour on every label has hours, the start's too.
-		let axis = Axis::new(0.0, min(300.0), &[]);
-		assert_eq!(texts(&axis, 640.0), [
-			"0:00:00",
-			"1:00:00",
-			"2:00:00",
-			"3:00:00",
-			"4:00:00",
-			"5:00:00 now"
-		]);
-		assert_eq!(clock(330_000.0, 720_000.0), "05:30");
-		assert_eq!(clock(3_725_000.0, 3_725_000.0), "1:02:05");
-		assert_eq!(duration(251_000.0), "4m 11s");
-		assert_eq!(duration(12_000.0), "12s");
-	}
-
-	#[test]
-	fn a_fold_says_what_it_skips() {
-		let lanes = [lane(0.0, 8.0), lane(130.0, 190.0)];
-		let axis = Axis::new(0.0, min(1_030.0), &lanes);
-		let ticks = axis.ticks(900.0);
-		let folds: Vec<&str> = ticks
-			.iter()
-			.filter(|t| t.kind == TickKind::Fold)
-			.map(|t| t.text.as_str())
-			.collect();
-		// The idle tail's label would sit under the live edge's: it gives way.
-		assert_eq!(folds, ["2h 02m"]);
-		assert_eq!(ticks.first().map(|t| t.text.as_str()), Some("0:00:00"));
-		assert_eq!(ticks.last().map(|t| t.text.as_str()), Some("17:10:00 now"));
 	}
 }

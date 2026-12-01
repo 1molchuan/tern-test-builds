@@ -5131,50 +5131,6 @@ vi = "làn"
 zh-Hans = "轨道"
 zh-Hant = "軌道"
 
-[tape.key_scrub]
-en = "scrub 30s"
-ar = "تمرير 30 ث"
-bg = "превъртане 30 с"
-bn = "৩০ সেকেন্ড স্ক্রাব"
-cs = "posun o 30 s"
-da = "spol 30 s"
-de = "30 s springen"
-el = "κύλιση 30δ"
-es = "desplazar 30 s"
-et = "keri 30 s"
-fa = "پیمایش ۳۰ ثانیه"
-fi = "kelaa 30 s"
-fil = "mag-scrub nang 30s"
-fr = "défiler 30 s"
-he = "גלילה של 30 שניות"
-hi = "30 सेकंड स्क्रब"
-hr = "pomak 30 s"
-hu = "tekerés 30 mp"
-id = "geser 30 dtk"
-it = "scorri 30 s"
-ja = "30秒ずつ移動"
-kk = "30 с шолу"
-ko = "30초 이동"
-lt = "slinkti 30 s"
-ms = "imbas 30s"
-nb = "spol 30 s"
-nl = "30s scrubben"
-pl = "przewiń 30 s"
-pt-BR = "voltar/avançar 30s"
-pt-PT = "percorrer 30 s"
-ro = "derulare 30 s"
-ru = "перемотка 30 с"
-si = "තත්පර 30ක් අදින්න"
-sk = "posun o 30 s"
-sr = "премотај 30 с"
-sv = "spola 30 s"
-th = "เลื่อน 30 วินาที"
-tr = "30 sn gez"
-uk = "перемотати на 30 с"
-ur = "30 سیکنڈ اسکرب"
-vi = "tua 30 giây"
-zh-Hans = "拖动 30 秒"
-zh-Hant = "快轉 30 秒"
 
 [tape.key_open]
 en = "open"
@@ -5581,50 +5537,6 @@ vi = "hiện tại"
 zh-Hans = "现在"
 zh-Hant = "現在"
 
-[tape.open_the_thing]
-en = "Open the thing"
-ar = "افتح المصدر"
-bg = "Отваряне на източника"
-bn = "এটি খুলুন"
-cs = "Otevřít zdroj"
-da = "Åbn kilden"
-de = "Quelle öffnen"
-el = "Άνοιγμα του στοιχείου"
-es = "Abrir el elemento"
-et = "Ava selle allikas"
-fa = "باز کردن مورد"
-fi = "Avaa kohde"
-fil = "Buksan ang pinagmulan"
-fr = "Ouvrir l’élément"
-he = "פתיחת הפריט"
-hi = "संबंधित आइटम खोलें"
-hr = "Otvori izvor"
-hu = "Megnyitás"
-id = "Buka item ini"
-it = "Apri l’elemento"
-ja = "対象を開く"
-kk = "Затты ашу"
-ko = "열어 보기"
-lt = "Atverti šaltinį"
-ms = "Buka item ini"
-nb = "Åpne det"
-nl = "Open het item"
-pl = "Otwórz element"
-pt-BR = "Abrir origem"
-pt-PT = "Abrir o item"
-ro = "Deschide elementul"
-ru = "Открыть"
-si = "එය විවෘත කරන්න"
-sk = "Otvoriť zdroj"
-sr = "Отвори извор"
-sv = "Öppna källan"
-th = "เปิดรายการนี้"
-tr = "Öğeyi aç"
-uk = "Відкрити джерело"
-ur = "متعلقہ چیز کھولیں"
-vi = "Mở mục này"
-zh-Hans = "打开对应内容"
-zh-Hant = "開啟對應項目"
 
 [tape.open_agent]
 en = "Open agent thread"
@@ -5895,6 +5807,75 @@ ur = "ورک ٹیپ"
 vi = "Work Tape"
 zh-Hans = "工作磁带"
 zh-Hant = "工作時間軸"
+
+[tape.all]
+en = "All"
+
+[tape.cat_agent]
+en = "Agents"
+
+[tape.cat_edit]
+en = "Edit"
+
+[tape.cat_explore]
+en = "Explore"
+
+[tape.cat_other]
+en = "Other"
+
+[tape.cat_run]
+en = "Run"
+
+[tape.cat_think]
+en = "Thinking"
+
+[tape.fit]
+en = "Fit"
+
+[tape.fit_key]
+en = "Show the whole tape  0"
+
+[tape.key_fit]
+en = "fit"
+
+[tape.key_focus]
+en = "focus"
+
+[tape.key_hop]
+en = "step to step"
+
+[tape.key_pan]
+en = "pan"
+
+[tape.key_step]
+en = "scrub"
+
+[tape.key_zoom]
+en = "zoom"
+
+[tape.legend]
+en = "Kinds of work"
+
+[tape.overview]
+en = "Timeline overview"
+
+[tape.share]
+en = "{kind} {pct}%"
+
+[tape.steps]
+en = "{count, plural, one {{count} step} other {{count} steps}}"
+
+[tape.steps_of]
+en = "Steps · {name}"
+
+[tape.zoom]
+en = "Zoom"
+
+[tape.zoom_in]
+en = "Zoom in  W"
+
+[tape.zoom_out]
+en = "Zoom out  S"
 
 [text.open_link]
 en = "{url}  {key}-click to open"

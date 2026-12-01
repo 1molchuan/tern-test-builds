@@ -214,10 +214,11 @@ fn tick(p: &mut Pane, now: u64, ms: f64) -> u64 {
 }
 
 /// How far (px) span `el` sits from where `t0` belongs on an axis from 0 to
-/// `now`.
+/// `now`, the whole axis showing.
 fn misplaced(p: &mut Pane, el: NodeId, t0: u64, now: u64) -> f32 {
 	let ui = &mut p.app.ui;
-	let track = ui.parent(el).expect("in its track");
+	let strip = ui.parent(el).expect("in its strip");
+	let track = ui.parent(strip).expect("in its track");
 	let track = ui.rect(track);
 	let x = ui.rect(el).x - track.x;
 	(x - track.w * (t0 as f32 / now as f32)).abs()
