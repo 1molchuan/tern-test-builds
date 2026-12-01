@@ -37,25 +37,32 @@
 //! line, the new one otherwise) + span.sf-dm (marker) + span.sf-dt (text,
 //! `span.sf-em` for emphasis; unwrapped, the text in `span.sf-dx` inside
 //! it, `span.sf-dt` its clip)`; split, `div.sf-dr > div.sf-dl.half` ×2, the
-//! same cells per side (`.nil` for the blank side). A layout of more than
-//! [`GROUP`] rows puts them in `div.sf-dgrp` groups of [`GROUP`], each a
-//! `content-visibility: auto` box standing in at its rows' estimated
-//! height, so only the groups near view are laid out.
+//! same cells per side (`.nil` for the blank side).
+//!
+//! Every diff is virtual: `div.sf-diff-body` is an engine virtual container
+//! of the layout's rows, each keyed by what it draws ([`Line::key`], in the
+//! model's line indices) and stamped with its text, so only the rows near
+//! the clip viewport are built (a diff of thousands of lines mounts, styles
+//! and leaves as a screenful does). [`fit`] mounts exactly the rows the
+//! engine wants; one never laid out stands in at its wrapped lines' height
+//! ([`DiffState::estimate`]).
 
-use std::{fmt::NumBuffer, ops::Range, rc::Rc};
+use std::{
+	fmt::NumBuffer,
+	hash::{Hash, Hasher},
+	ops::Range,
+	rc::Rc,
+};
 
 use serde_json::Value;
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
-	css::{Keyword, Length, Property},
-};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length, gfx};
 
 use crate::{
-	find::{self, Query},
+	find::Query,
 	kinds::code::{self, Hl, Lit},
 	props::Props,
 	view::{Cx, FitWhen, Mounted, Pass, State},
@@ -66,12 +73,18 @@ use crate::{
 pub const SPLIT_CELLS: f32 = 112.0;
 /// Lines longer than this (bytes) get no word emphasis.
 const EMPHASIS_MAX_BYTES: usize = 1000;
-/// Rows per lazy `div.sf-dgrp` group, and the most a layout draws ungrouped
-/// (kit's `FENCE_GROUP`).
-const GROUP: usize = 64;
-/// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for group
+/// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for row
 /// height estimates.
 const SEP_MARGINS: f32 = 6.0;
+/// The cells of a row besides its number's and text's (the marker and the
+/// text box's padding), for wrapped height estimates.
+const ROW_CELLS: usize = 2;
+/// Item key bits ([`Line::key`]): a fold row, a unified line, a split pair
+/// and a split pair of a change.
+const KEY_SEP: u64 = 1 << 62;
+const KEY_ONE: u64 = 1 << 61;
+const KEY_PAIR: u64 = 1 << 60;
+const KEY_CHANGE: u64 = 1 << 59;
 /// The right padding (CSS px) of a line's text box (`.sf-dt`), kept past
 /// the widest line's end when the lines scroll sideways.
 const PAN_PAD: f32 = 12.0;
@@ -424,6 +437,19 @@ impl Model {
 		code::memo_key(grammar, (&self.runs, old, new))
 	}
 
+	/// Row `line`'s content stamp: the texts it draws (a fold row its gap
+	/// and head), what its height follows.
+	fn stamp(&self, line: Line) -> u64 {
+		let mut h = stencil_hash::hasher();
+		if let Line::Sep(k) = line {
+			(self.gaps.get(k), self.heads.get(k)).hash(&mut h);
+		}
+		for (side, i) in line.lines().into_iter().flatten() {
+			code::drawn(&self.sides[side][i].text).hash(&mut h);
+		}
+		h.finish()
+	}
+
 	/// The widest line number.
 	fn max_num(&self) -> usize {
 		self
@@ -450,49 +476,64 @@ type Source = (Option<String>, Option<Value>);
 #[derive(Default)]
 struct DiffState {
 	/// Fixed elements.
-	dom:     Option<Dom>,
+	dom:      Option<Dom>,
 	/// The source the model is of.
-	source:  Source,
+	source:   Source,
 	/// The model.
-	model:   Model,
+	model:    Model,
 	/// The path the headers named.
-	parsed:  Option<String>,
+	parsed:   Option<String>,
 	/// The path shown.
-	path:    Option<String>,
+	path:     Option<String>,
 	/// The grammar of the running or last highlight.
-	grammar: Option<Grammar>,
+	grammar:  Option<Grammar>,
 	/// The running highlight.
-	hl:      Option<Hl>,
+	hl:       Option<Hl>,
 	/// `mode:auto`.
-	auto:    bool,
+	auto:     bool,
 	/// The layout drawn (`None`: none yet).
-	split:   Option<bool>,
+	split:    Option<bool>,
 	/// Whether the rows drawn wrap long lines (`None`: none drawn yet).
-	wrap:    Option<bool>,
+	wrap:     Option<bool>,
 	/// Unwrapped: the lines' sideways offset (CSS px, `--sf-dx`).
-	dx:      f32,
+	dx:       f32,
 	/// Unwrapped: the widest line, in cells.
-	widest:  usize,
+	widest:   usize,
 	/// Unwrapped: a cell's width (CSS px).
-	cell:    f32,
+	cell:     f32,
 	/// Unwrapped: a line's text box (`span.sf-dt`) width, as last measured
 	/// under the pointer (CSS px).
-	view:    f32,
+	view:     f32,
 	/// Columns per tab stop the rows were drawn with ([`Env::tab_width`]).
 	///
 	/// [`Env::tab_width`]: crate::Env::tab_width
-	tab:     usize,
-	/// A row's estimated height (CSS px: one line) for lazy group
-	/// estimates, kept for redraws from [`fit`].
-	line:    f32,
-	/// The rows must be drawn again ([`draw`]): a new model, a new layout or
-	/// rows discarded.
-	stale:   bool,
-	/// The rows drawn, in order: what each shows (in the model's line
-	/// indices) and its element.
-	rows:    Vec<(Line, NodeId)>,
-	/// The lazy row groups drawn, in order (none when ungrouped).
-	groups:  Vec<NodeId>,
+	tab:      usize,
+	/// What the rows' height estimates read ([`Self::estimate`]).
+	geometry: Geometry,
+	/// The layout must be taken again ([`draw`]): a new model, a new layout
+	/// or rows discarded.
+	stale:    bool,
+	/// The layout's rows, in order: the engine's items of `dom.body`.
+	layout:   Vec<Line>,
+	/// The items mounted (`rows`).
+	window:   Range<usize>,
+	/// The rows mounted, in item order (`window`): what each shows (in the
+	/// model's line indices) and its element.
+	rows:     Vec<(Line, NodeId)>,
+}
+
+/// What a row's height estimate reads ([`DiffState::estimate`]), in
+/// window px.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Geometry {
+	/// The body's width rows wrap in (0 unwrapped: a line per row).
+	width: f32,
+	/// A cell's width.
+	cell:  f32,
+	/// A line's height.
+	line:  f32,
+	/// A fold row's margins.
+	sep:   f32,
 }
 
 impl DiffState {
@@ -553,18 +594,129 @@ impl DiffState {
 		}
 	}
 
-	/// Removes every drawn row: the next [`draw`] builds them all, for what
-	/// changed every row's look (the tab width, the grammar).
+	/// Removes every mounted row: the next [`draw`] builds them anew, for
+	/// what changed every row's look (the tab width, the grammar).
 	fn discard<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		if let Some(dom) = self.dom {
-			ui.clear_children(dom.body);
+		for (_, el) in self.rows.drain(..) {
+			ui.remove(el);
 		}
-		self.rows.clear();
-		self.groups.clear();
+		if let Some(dom) = self.dom {
+			ui.set_mounted_items(dom.body, 0, &[]);
+		}
+		self.window = 0..0;
 		for l in self.model.sides.iter_mut().flatten() {
 			l.cells = None;
 		}
 		self.stale = true;
+	}
+
+	/// The height row `line` stands in at until laid out: a line per row
+	/// unwrapped, else its text's wrapped lines at the body's width (a
+	/// split half's for a pair, the taller half's); a fold row its line and
+	/// margins.
+	fn estimate(&self, line: Line) -> f32 {
+		let g = self.geometry;
+		let rows = match line {
+			Line::Empty => 1,
+			Line::Sep(_) => return g.line + g.sep,
+			Line::One(..) | Line::Pair(..) if g.width <= 0.0 || g.cell <= 0.0 => 1,
+			Line::One(..) | Line::Pair(..) => {
+				let halves = if matches!(line, Line::Pair(..)) {
+					2.0
+				} else {
+					1.0
+				};
+				#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
+				let cells = (g.width / halves / g.cell).floor().max(0.0) as usize;
+				let cols = cells
+					.saturating_sub(code::digits(self.model.max_num()) + ROW_CELLS)
+					.max(1);
+				line
+					.lines()
+					.into_iter()
+					.flatten()
+					.map(|(side, i)| {
+						width(code::drawn(&self.model.sides[side][i].text), self.tab)
+							.div_ceil(cols)
+							.max(1)
+					})
+					.max()
+					.unwrap_or(1)
+			},
+		};
+		#[expect(clippy::cast_precision_loss, reason = "wrapped row counts")]
+		let px = rows as f32 * g.line;
+		px
+	}
+
+	/// Takes `geometry` for the estimates: a change estimates every row
+	/// again (laid-out rows keep their extents, inexact until laid out
+	/// again).
+	fn set_geometry<A: 'static>(&mut self, ui: &mut Ui<A>, body: NodeId, geometry: Geometry) {
+		if self.geometry == geometry {
+			return;
+		}
+		self.geometry = geometry;
+		if self.layout.is_empty() {
+			return;
+		}
+		ui.constrain_items(body, geometry.width, geometry.line);
+		for &line in &self.layout {
+			ui.set_item_estimate(body, line.key(), self.estimate(line));
+		}
+	}
+
+	/// Hands the layout's rows to the engine as `body`'s items: a row keeps
+	/// its laid-out extent until its text changes; one never laid out is
+	/// estimated ([`Self::estimate`]).
+	fn sync_items<A: 'static>(&self, ui: &mut Ui<A>, body: NodeId) {
+		ui.sync_items(
+			body,
+			self
+				.layout
+				.iter()
+				.map(|&line| (line.key(), self.model.stamp(line))),
+			|i, _| self.estimate(self.layout[i]),
+		);
+	}
+
+	/// The rows to mount: the engine's wanted ones for `body`, within the
+	/// layout.
+	fn window_wanted<A: 'static>(&self, ui: &Ui<A>, body: NodeId) -> Range<usize> {
+		let n = self.layout.len();
+		let wanted = ui.wanted_items(body);
+		wanted.start.min(n)..wanted.end.min(n)
+	}
+
+	/// Mounts exactly the rows of `window` (reusing mounted ones that still
+	/// show what they should, building the rest). The engine is told (and
+	/// lays the body out again) only when the rows or their window changed.
+	fn sync_rows<A: 'static>(&mut self, ui: &mut Ui<A>, dom: Dom, window: Range<usize>) {
+		let look = Look { tab: self.tab, wrap: self.wrap.unwrap_or(true) };
+		let wanted = &self.layout[window.clone()];
+		let was: Vec<NodeId> = self.rows.iter().map(|&(_, el)| el).collect();
+		let mut kept: HashMap<Line, NodeId> = std::mem::take(&mut self.rows).into_iter().collect();
+		let reused: Vec<Option<NodeId>> = wanted.iter().map(|l| kept.remove(l)).collect();
+		let m = &mut self.model;
+		// Gone before any row is built: a line a new row draws may have been
+		// drawn by one of these.
+		for (gone, el) in kept {
+			for (side, i) in gone.lines().into_iter().flatten() {
+				m.sides[side][i].cells = None;
+			}
+			ui.remove(el);
+		}
+		let els: Vec<NodeId> = wanted
+			.iter()
+			.zip(reused)
+			.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, look)))
+			.collect();
+		if els != was || ui.mounted_items(dom.body) != window {
+			code::place(ui, dom.body, &els);
+			ui.set_mounted_items(dom.body, window.start, &els);
+		}
+		self.rows = wanted.iter().copied().zip(els).collect();
+		self.window = window;
 	}
 }
 
@@ -739,6 +891,20 @@ enum Line {
 }
 
 impl Line {
+	/// The row's engine item key: what it draws, in the model's line
+	/// indices (unique within a layout).
+	fn key(self) -> u64 {
+		let at = |i: Option<usize>| i.map_or(0, |i| i as u64 + 1);
+		match self {
+			Self::Empty => 0,
+			Self::Sep(k) => KEY_SEP | k as u64,
+			Self::One(_, side, i) => KEY_ONE | ((side as u64) << 40) | i as u64,
+			Self::Pair(change, o, n) => {
+				KEY_PAIR | if change { KEY_CHANGE } else { 0 } | (at(o) << 29) | at(n)
+			},
+		}
+	}
+
 	/// The `(side, index)` of the lines the row draws.
 	fn lines(self) -> [Option<(usize, usize)>; 2] {
 		match self {
@@ -792,8 +958,8 @@ fn lines(rows: &[Row], split: bool) -> Vec<Line> {
 		.collect()
 }
 
-/// Builds the row drawing `line` (detached: [`draw`] places it), recording
-/// its cells on the lines it draws.
+/// Builds the row drawing `line` (detached: [`DiffState::sync_rows`] places
+/// it), recording its cells on the lines it draws.
 fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) -> NodeId {
 	let row = |ui: &mut Ui<A>, class: &str| {
 		let r = ui.create(Tag::Div);
@@ -828,110 +994,65 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) 
 	}
 }
 
-/// Draws the rows of the unified or split layout: rows still showing what
-/// they should ([`DiffState::renew`]) stay, the rest are built, and more
-/// than [`GROUP`] rows go in lazy `div.sf-dgrp` groups of [`GROUP`] (see the
-/// module docs), moving only the rows a change shifted across a group's
-/// edge.
+/// Takes the rows of the unified or split layout as the body's items and
+/// mounts the window the engine last wanted of them: rows still showing
+/// what they should ([`DiffState::renew`]) stay, the rest are built.
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
-	let (line, look) = (s.line, Look { tab: s.tab, wrap: s.wrap.unwrap_or(true) });
-	let m = &mut s.model;
-	let mut wanted = lines(&m.rows, split);
-	if wanted.is_empty() {
-		wanted.push(Line::Empty);
+	let mut layout = lines(&s.model.rows, split);
+	if layout.is_empty() {
+		layout.push(Line::Empty);
 	}
-	let mut kept: HashMap<Line, NodeId> = std::mem::take(&mut s.rows).into_iter().collect();
-	let reused: Vec<Option<NodeId>> = wanted.iter().map(|l| kept.remove(l)).collect();
-	// Gone before any row is built: a line a new row draws may have been
-	// drawn by one of these.
-	for (gone, el) in kept {
-		for (side, i) in gone.lines().into_iter().flatten() {
-			m.sides[side][i].cells = None;
-		}
-		ui.remove(el);
-	}
-	let els: Vec<NodeId> = wanted
-		.iter()
-		.zip(reused)
-		.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, look)))
-		.collect();
-	if wanted.len() > GROUP {
-		let mut groups = Vec::with_capacity(wanted.len().div_ceil(GROUP));
-		for (k, (rows, els)) in wanted.chunks(GROUP).zip(els.chunks(GROUP)).enumerate() {
-			let group = s.groups.get(k).copied().unwrap_or_else(|| {
-				let g = ui.create(Tag::Div);
-				ui.add_class(g, "sf-dgrp");
-				ui.style(g).set(Property::ContentVisibility, Keyword::Auto);
-				g
-			});
-			// Stands in at one line per row (a fold row with its margins)
-			// until laid out; then at its measured height.
-			let px: f32 = rows
-				.iter()
-				.map(|r| {
-					if matches!(r, Line::Sep(_)) {
-						line + SEP_MARGINS
-					} else {
-						line
-					}
-				})
-				.sum();
-			ui.style(group)
-				.text(Property::ContainIntrinsicHeight, &format!("auto {px}px"));
-			code::place(ui, group, els);
-			groups.push(group);
-		}
-		// Emptied: their rows moved to the groups before them or went.
-		for &g in s.groups.get(groups.len()..).unwrap_or_default() {
-			ui.remove(g);
-		}
-		code::place(ui, dom.body, &groups);
-		s.groups = groups;
-	} else {
-		code::place(ui, dom.body, &els);
-		for g in s.groups.drain(..) {
-			ui.remove(g);
-		}
-	}
-	s.rows = wanted.into_iter().zip(els).collect();
+	s.layout = layout;
+	s.sync_items(ui, dom.body);
 	s.split = Some(split);
 	s.stale = false;
+	let window = s.window_wanted(ui, dom.body);
+	s.sync_rows(ui, dom, window);
 }
 
-/// The lazy row group drawing find occurrence `nth` of `query` and the
-/// occurrence's number within it, scrolled into view inside `main` (the
-/// pane around it is the host's to scroll) so it is laid out:
-/// counted in each group's drawn text as the find counts them in the
-/// block's, the last occurrence when the text holds fewer. `None` for a diff
-/// drawn ungrouped (or holding no occurrence).
+/// The text element drawing find occurrence `nth` of `query` and the
+/// occurrence's number within it, counted in the lines' drawn text in row
+/// order (the last occurrence when the text holds fewer); `Err` with where
+/// its row will be (viewport px) while it is not mounted: the host scrolls
+/// there and the rows follow the clip viewport as ever. `None` when the
+/// lines hold no occurrence.
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	m: &Mounted,
 	query: &Query,
 	nth: usize,
-) -> Option<(NodeId, usize)> {
-	let body = m.get::<DiffState>()?.dom?.body;
-	let ui = &*cx.ui;
+) -> Option<Result<(NodeId, usize), gfx::Rect>> {
+	let s = m.get::<DiffState>()?;
+	let body = s.dom?.body;
 	let (mut before, mut last) = (0, None);
 	let mut target = None;
-	for &g in ui.children(body) {
-		if !ui.has_class(g, "sf-dgrp") {
-			continue;
+	'rows: for (at, line) in s.layout.iter().enumerate() {
+		for (side, i) in line.lines().into_iter().flatten() {
+			let n = query
+				.find_in(code::drawn(&s.model.sides[side][i].text))
+				.count();
+			if n == 0 {
+				continue;
+			}
+			if nth < before + n {
+				target = Some((at, side, i, nth - before));
+				break 'rows;
+			}
+			last = Some((at, side, i, n - 1));
+			before += n;
 		}
-		let n = find::count(ui, g, query);
-		if nth < before + n {
-			target = Some((g, nth - before));
-			break;
-		}
-		if n > 0 {
-			last = Some((g, n - 1));
-		}
-		before += n;
 	}
-	let (group, nth) = target.or(last)?;
-	cx.ui
-		.scroll_into_view_within(group, cx.st.regions[0], ScrollBlock::Nearest);
-	Some((group, nth))
+	let (at, side, i, nth) = target.or(last)?;
+	if let Some(cells) = s.model.sides[side][i].cells {
+		return Some(Ok((cells.text, nth)));
+	}
+	let r = cx.ui.rect(body);
+	let top = cx.ui.item_top(body, at);
+	let h = cx.ui.item_extent(body, at).px;
+	Some(Err(gfx::Rect::from_origin_size(
+		r.origin() + gfx::Vec2::new(0.0, top),
+		gfx::Size::new(r.w, h.max(1.0)),
+	)))
 }
 
 /// Shows layout `split` on the block (and draws it when due).
@@ -953,6 +1074,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let s = m.state::<DiffState>();
 	let fresh = s.dom.is_none();
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
+	cx.st.track_items(dom.body);
 	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
 	let changed = text != s.source.0.as_deref() || hunks != s.source.1.as_ref();
 	if changed {
@@ -993,7 +1115,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			.unwrap_or(0);
 	}
 	s.cell = cx.st.css(cx.env.cell.w);
-	s.line = cx.st.css(cx.st.line);
+	let width = ui.client_size(dom.body).w;
+	let width = if width > 0.0 { width } else { ui.viewport.w };
+	s.set_geometry(ui, dom.body, geometry(cx.st, cx.env.cell.w, width, wrap));
 	// The path only picks the grammar: the enclosing card's head names it.
 	s.path = p
 		.str("path")
@@ -1060,9 +1184,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(split) = mode.or_else(|| s.split.filter(|_| s.auto)) {
 		show(ui, root, s, dom, split);
 	}
-	m.fit = mode
-		.is_none()
-		.then_some(FitWhen { resize: true, ..FitWhen::default() });
+	// The engine picks the wanted rows after every layout: follow them
+	// whenever they or their extents move, the wrap width with the body's
+	// box and, `auto`, the layout with the width.
+	m.fit =
+		Some(FitWhen { resize: true, box_size: true, items: Some(dom.body), ..FitWhen::default() });
 	if fresh {
 		let key = node.id().to_owned();
 		cx.on(root, EventKind::Wheel, move |st: &mut State, ui, ev| {
@@ -1133,13 +1259,41 @@ fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Eve
 /// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let root = m.el;
-	let width = cx.ui.box_size(root).w;
-	let cell = cx.env.cell.w.max(1.0);
 	let s = m.state::<DiffState>();
-	let Some(dom) = s.dom.filter(|_| s.auto) else {
+	let Some(dom) = s.dom else {
 		return;
 	};
-	show(cx.ui, root, s, dom, width / cell > SPLIT_CELLS);
+	let width = cx.ui.client_size(dom.body).w;
+	if width > 0.0 {
+		let wrap = s.wrap.unwrap_or(true);
+		s.set_geometry(cx.ui, dom.body, geometry(cx.st, cx.env.cell.w, width, wrap));
+	}
+	if s.auto {
+		let cell = cx.env.cell.w.max(1.0);
+		let split = cx.ui.box_size(root).w / cell > SPLIT_CELLS;
+		show(cx.ui, root, s, dom, split);
+	}
+	if s.split.is_some() && !s.stale {
+		let window = s.window_wanted(cx.ui, dom.body);
+		if window != s.window || cx.ui.mounted_items(dom.body) != window {
+			s.sync_rows(cx.ui, dom, window);
+		}
+	}
+	if cx.ui.items_pending(dom.body) {
+		let now = cx.ui.now;
+		cx.ui.wake_at(now);
+	}
+}
+
+/// The estimates' [`Geometry`] for a body `width` px wide, rows wrapping
+/// (`wrap`) or not, at the view's cell width `cell` and line.
+fn geometry(st: &State, cell: f32, width: f32, wrap: bool) -> Geometry {
+	Geometry {
+		width: if wrap { width } else { 0.0 },
+		cell,
+		line: st.line,
+		sep: SEP_MARGINS * st.zoom,
+	}
 }
 
 /// Whether the mounted diff still has syntax spans arriving.

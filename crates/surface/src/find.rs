@@ -270,7 +270,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		let target = match mounted.kind {
 			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
 			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
-			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth),
 			stencil_term::Kind::Kv | stencil_term::Kind::Table | stencil_term::Kind::Tree => {
 				kinds::data::reveal_hit(cx, node, &mounted, query, *nth)
 			},
@@ -386,12 +386,6 @@ fn occurrence<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query, nth: usize) -> 
 	};
 	ui.text_rects(pos(found.start, false), pos(found.end, true))
 		.into_vec()
-}
-
-/// The occurrences of `query` in element `el`'s own drawn text
-/// ([`drawn_text`]), as [`occurrence`] counts them.
-pub(crate) fn count<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query) -> usize {
-	query.find_in(&drawn_text(ui, el).0).count()
 }
 
 /// Element `el`'s own drawn text, with each text node's (start, node, byte

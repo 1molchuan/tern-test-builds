@@ -2504,24 +2504,27 @@ fn a_code_block_shown_again_in_a_new_pane_shows_its_colors_at_once() {
 }
 
 #[test]
-fn a_long_diff_lays_out_only_its_row_groups_near_view() {
+fn a_long_diff_mounts_only_its_rows_near_view() {
 	let mut pane = Pane::new();
-	let added = rust_lines(300).replace('\n', "\n+");
+	let added = rust_lines(3000).replace('\n', "\n+");
 	pane.clip(300.0);
 	pane.main(&[json!({"id": "d", "k": "diff",
-		"p": {"text": format!("@@ -0,0 +1,300 @@\n+{added}\n"), "mode": "unified"}})]);
+		"p": {"text": format!("@@ -0,0 +1,3000 @@\n+{added}\n"), "mode": "unified"}})]);
 	pane.sync();
-	let groups = all(&pane, "[data-id='d'] .sf-dgrp");
-	assert_eq!(groups.len(), 5, "300 rows in groups of 64");
-	let ui = &pane.app.ui;
-	let laid_out = |g: NodeId| {
-		ui.children(g)
-			.iter()
-			.map(|&r| ui.node(r).layout().has_box)
-			.collect::<Vec<_>>()
-	};
-	assert_eq!(laid_out(groups[0]), [true; 64], "the first group's rows are laid out");
-	assert!(laid_out(groups[4]).iter().all(|&b| !b), "a group far below the viewport is skipped");
+	let rows = all(&pane, "[data-id='d'] .sf-dl");
+	assert!(!rows.is_empty(), "the rows in view mount");
+	assert!(rows.len() < 300, "3000 rows mount only near the viewport: {}", rows.len());
+	let first = rows[0];
+	assert_eq!(pane.child_text(first, "sf-dg"), "1", "from the first row");
+	// Far down, the rows there mount and the first ones leave.
+	let d = pane.el("d").expect("diff");
+	let top = pane.app.ui.rect(d).h / 2.0;
+	pane.scroll_to(top);
+	pane.sync();
+	let rows = all(&pane, "[data-id='d'] .sf-dl");
+	assert!(rows.len() < 300, "still a window: {}", rows.len());
+	let num: usize = pane.child_text(rows[0], "sf-dg").parse().expect("a number");
+	assert!(num > 1000, "the window followed the scroll to row {num}");
 }
 
 #[test]
@@ -8581,6 +8584,34 @@ mod find {
 		assert!(text_at(&pane, marks[0]).starts_with("needle.rs"));
 		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
 		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
+	}
+
+	#[test]
+	fn a_diff_match_out_of_sight_mounts_its_row_once_the_host_scrolls_there() {
+		let mut pane = Pane::new();
+		let added = (0..2000).fold(String::new(), |mut s, i| {
+			let _ = writeln!(s, "+let x{i} = {i};");
+			s
+		});
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "d", "k": "diff", "p": {"text": format!("@@ -0,0 +1,2000 @@\n{added}"),
+				"mode": "unified"}},
+		]}]]));
+		pane.clip(300.0);
+		pane.sync();
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("d", "x1500 =", 0)));
+		pane.sync();
+		// Not mounted yet: the row's estimated place stands for the match.
+		let (top, _) = pane.view.hit_offset().expect("where the row will be");
+		pane.scroll_to(top - 150.0);
+		for _ in 0..3 {
+			pane.sync();
+		}
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1, "{marks:?}");
+		assert!(text_at(&pane, marks[0]).starts_with("x1500 ="));
 	}
 
 	#[test]

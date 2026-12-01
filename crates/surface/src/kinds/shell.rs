@@ -327,11 +327,19 @@ impl Shell {
 }
 
 fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+	let child = loose(ui, tag, class);
+	ui.append(parent, child);
+	child
+}
+
+/// A detached `tag` with `class`: what a part is built in before it is
+/// appended whole, so its many class, attribute and text changes reach no
+/// ancestor's `:has()` (only the one insertion does).
+fn loose<A: 'static>(ui: &mut Ui<A>, tag: Tag, class: &str) -> NodeId {
 	let child = ui.create(tag);
 	for class in class.split_whitespace() {
 		ui.add_class(child, class);
 	}
-	ui.append(parent, child);
 	child
 }
 
@@ -1260,15 +1268,17 @@ fn segments<A: HasUi>(
 	for (index, segment) in values.iter().enumerate() {
 		let node = execution_node(segment, row);
 		if segment["state"] == "fail" && !node.is_some_and(|node| failed.contains(&node)) {
-			let glyph = el(cx.ui, parent, Tag::Span, "sf-shell-part-g");
+			let glyph = loose(cx.ui, Tag::Span, "sf-shell-part-g");
 			cx.ui.set_text(glyph, "×");
 			cx.ui
 				.set_attr(glyph, "title", tr!("shell.failed_executable_part_inspect_for_exit"));
+			cx.ui.append(parent, glyph);
 			if let Some(node) = node {
 				failed.push(node);
 			}
 		}
-		let span = el(cx.ui, parent, Tag::Span, "sf-shell-segment");
+		// Built detached, appended once drawn.
+		let span = loose(cx.ui, Tag::Span, "sf-shell-segment");
 		let styles = segment["style"].as_str().unwrap_or_default();
 		let devnull = styles.split_whitespace().find_map(discard);
 		if let Some((icon, _)) = devnull {
@@ -1347,6 +1357,7 @@ fn segments<A: HasUi>(
 				cx.ui.set_attr(span, "title", what);
 			}
 		}
+		cx.ui.append(parent, span);
 	}
 }
 
@@ -1395,7 +1406,8 @@ fn draw_row<A: HasUi>(
 		patch_row(cx, drawn, value, &shell.local, &mut shell.trails, id, original);
 		return (drawn.el, first);
 	}
-	let row = el(cx.ui, parent, Tag::Div, "sf-shell-row");
+	// Built detached, appended once drawn.
+	let row = loose(cx.ui, Tag::Div, "sf-shell-row");
 	cx.ui.set_attr(row, "data-row", key.clone());
 	let gutter = el(cx.ui, row, Tag::Span, "sf-shell-g");
 	let effects = el(cx.ui, row, Tag::Span, "sf-shell-effects");
@@ -1420,6 +1432,7 @@ fn draw_row<A: HasUi>(
 		cell: 0.0,
 	};
 	patch_row(cx, &mut drawn, value, &shell.local, &mut shell.trails, id, original);
+	cx.ui.append(parent, row);
 	shell.rows.insert(key.clone(), drawn);
 	(row, true)
 }

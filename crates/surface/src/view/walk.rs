@@ -31,10 +31,18 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 		return;
 	}
 	let mut cur: Vec<NodeId> = items.collect();
-	for stale in cur.iter().copied().filter(|c| !els.contains(c)) {
+	// A long child list asks by set rather than scanning `els` per child.
+	let wanted: Option<HashSet<NodeId>> =
+		(els.len() > LINEAR_LOOKUP).then(|| els.iter().copied().collect());
+	let keeps = |c: &NodeId| {
+		wanted
+			.as_ref()
+			.map_or_else(|| els.contains(c), |w| w.contains(c))
+	};
+	for stale in cur.iter().copied().filter(|c| !keeps(c)) {
 		ui.lift(stale);
 	}
-	cur.retain(|c| els.contains(c));
+	cur.retain(keeps);
 	for (i, &el) in els.iter().enumerate() {
 		if cur.get(i) == Some(&el) {
 			continue;
@@ -74,13 +82,25 @@ pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mount
 		}
 		return;
 	}
-	for old in std::mem::take(&mut m.kids) {
-		if !ids.iter().any(|id| **id == *old) {
+	let old = std::mem::take(&mut m.kids);
+	// A long child list (a streaming list growing by one) asks by set
+	// rather than scanning every new id per old child.
+	let live: Option<HashSet<&str>> =
+		(ids.len() > LINEAR_LOOKUP).then(|| ids.iter().map(|id| &**id).collect());
+	for old in old {
+		let kept = live
+			.as_ref()
+			.map_or_else(|| ids.iter().any(|id| **id == *old), |live| live.contains(old.as_str()));
+		if !kept {
 			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
 		}
 	}
 	m.kids = cx.place_children(slot, ids);
 }
+
+/// The most entries [`place`] and [`reconcile`] scan per lookup before they
+/// build a set instead.
+const LINEAR_LOOKUP: usize = 16;
 
 impl Mounted {
 	/// A fresh record for `node`'s element `el`.

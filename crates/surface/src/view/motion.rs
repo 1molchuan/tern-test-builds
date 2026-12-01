@@ -222,7 +222,10 @@ pub fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)
 		.filter(|z| *z > 0.0)
 		.unwrap_or(1.0);
 	let width = node.layout().width / zoom;
-	if width > 0.0 {
+	// Not rendered (its pane out of sight, or in contents skipped for
+	// being off screen): nothing would show the glide, and starting one
+	// there resolves the hidden subtree's styles at once.
+	if width > 0.0 && ui.rendered(el) {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing =
 			TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
