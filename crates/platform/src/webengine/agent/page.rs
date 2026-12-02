@@ -47,7 +47,12 @@ use super::{
 	mach,
 };
 use super::{
-	super::{Clipboard, SCALES, engine::Input, keys, webkit::Report},
+	super::{
+		Clipboard, SCALES,
+		engine::{Input, WheelStep},
+		keys,
+		webkit::Report,
+	},
 	Answered, Edit, Host,
 	wire::{self, Answer, Event, Fault, FaultKind},
 };
@@ -190,6 +195,19 @@ pub(super) struct Inner {
 /// item chosen goes to [`Page::choose`].
 #[cfg(target_os = "macos")]
 pub type Menus = Box<dyn Fn(Vec<wire::MenuEntry>)>;
+
+/// The host's `wheel` input for `step` at `(x, y)` by `(dx, dy)` CSS px.
+fn wheel(step: WheelStep, x: f64, y: f64, dx: f64, dy: f64, mods: Vec<&'static str>) -> Json {
+	match step {
+		WheelStep::Gesture => {
+			json!({ "type": "wheel", "x": x, "y": y, "dx": dx, "dy": dy, "mods": mods })
+		},
+		WheelStep::End => json!({ "type": "wheel", "x": x, "y": y, "stop": true, "mods": mods }),
+		WheelStep::Notch => {
+			json!({ "type": "wheel", "x": x, "y": y, "dx": dx, "dy": dy, "precise": false, "mods": mods })
+		},
+	}
+}
 
 /// The names of the modifiers `held` holds.
 fn mods(held: Held) -> Vec<&'static str> {
@@ -345,7 +363,8 @@ impl Page {
 		}
 	}
 
-	/// Feeds `input` to the page.
+	/// Feeds `input` to the page; a wheel step goes as the host's `wheel`
+	/// input (`precise: false` for a notch, `stop: true` for a gesture's end).
 	pub fn input(&self, input: &Input) {
 		self.inner.input(input);
 	}
@@ -1028,10 +1047,9 @@ impl Inner {
 			// The host's pointer cannot leave its view: it goes where no
 			// element is.
 			Input::Leave => self.play(json!({ "type": "mouse", "action": "move", "x": -1, "y": -1 })),
-			Input::Scroll { x, y, dx, dy, held } => self.play(json!({
-				"type": "wheel", "x": x / scale, "y": y / scale, "dx": dx / scale, "dy": dy / scale,
-				"mods": mods(*held),
-			})),
+			Input::Scroll { x, y, dx, dy, held, step } => {
+				self.play(wheel(*step, x / scale, y / scale, dx / scale, dy / scale, mods(*held)));
+			},
 			Input::Key { code, sym, pressed, text, held } => {
 				// More than a character is no key's: it is typed as an input
 				// method commits it.
@@ -1210,5 +1228,28 @@ impl Inner {
 		});
 		self.send(name, fields, Some(then));
 		None
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::{WheelStep, wheel};
+
+	#[test]
+	fn wheel_steps_follow_the_host_contract() {
+		assert_eq!(
+			wheel(WheelStep::Gesture, 1.0, 2.0, 3.0, -4.0, vec!["shift"]),
+			json!({ "type": "wheel", "x": 1.0, "y": 2.0, "dx": 3.0, "dy": -4.0, "mods": ["shift"] }),
+		);
+		assert_eq!(
+			wheel(WheelStep::End, 1.0, 2.0, 3.0, -4.0, vec![]),
+			json!({ "type": "wheel", "x": 1.0, "y": 2.0, "stop": true, "mods": [] }),
+		);
+		assert_eq!(
+			wheel(WheelStep::Notch, 1.0, 2.0, 0.0, 40.0, vec![]),
+			json!({ "type": "wheel", "x": 1.0, "y": 2.0, "dx": 0.0, "dy": 40.0, "precise": false, "mods": [] }),
+		);
 	}
 }

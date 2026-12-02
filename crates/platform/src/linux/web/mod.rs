@@ -50,7 +50,7 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use engine::{Buttons, Caps, Display, Engine, Input, Page, Sink, TouchPhase};
+use engine::{Buttons, Caps, Display, Engine, Input, Page, Sink, TouchPhase, WheelStep};
 use present::Presenter;
 pub use present::{BufferData, Slot, WebFrame, WebSurface};
 use stencil_input::Held;
@@ -883,7 +883,14 @@ impl WebViews {
 		let d = web.density();
 		let held = win.shared.seat.held.get();
 		web.with_page(|page| {
-			page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held });
+			page.input(&Input::Scroll {
+				x: at.x,
+				y: at.y,
+				dx: dx * d.x,
+				dy: dy * d.y,
+				held,
+				step: WheelStep::Gesture,
+			});
 		});
 		true
 	}

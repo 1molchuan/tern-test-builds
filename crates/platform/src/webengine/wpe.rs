@@ -42,7 +42,7 @@ use stencil_input::Held;
 
 #[cfg(target_os = "linux")]
 use super::{
-	engine::{Buttons, Dmabuf, Format, Frame, Plane, Shm, TouchPhase},
+	engine::{Buttons, Dmabuf, Format, Frame, Plane, Shm, TouchPhase, WheelStep},
 	glib::Destroy,
 	now,
 };
@@ -1126,6 +1126,7 @@ impl FdoSurface {
 				// SAFETY: as above.
 				unsafe { (wpe.wpe_view_backend_dispatch_pointer_event)(self.backend, &mut event) };
 			},
+			Input::Scroll { step: WheelStep::End, .. } => {},
 			Input::Scroll { x, y, dx, dy, held, .. } => {
 				// WebKit's wheel deltas point the other way (content moving).
 				let mut event = AxisEvent {

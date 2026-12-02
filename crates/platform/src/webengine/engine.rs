@@ -158,6 +158,17 @@ pub struct Sink {
 /// 16.
 pub type Buttons = u8;
 
+/// The kind of an [`Input::Scroll`] step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelStep {
+	/// A precise step of a gesture (fingers on a trackpad, or their momentum).
+	Gesture,
+	/// The gesture ended (fingers lifted or momentum ran out); no travel.
+	End,
+	/// A scroll outside any gesture (a mouse wheel notch).
+	Notch,
+}
+
 /// Input for a page, positions in device px of its frames.
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -192,7 +203,8 @@ pub enum Input {
 	/// The pointer left the page.
 	Leave,
 	/// Scrolling at `(x, y)` by `(dx, dy)` device px (positive: towards the
-	/// bottom right, as the wheel moves the pointer's view down).
+	/// bottom right, as the wheel moves the pointer's view down), as one
+	/// `step` of a gesture, its end (no travel) or a notch outside any.
 	Scroll {
 		/// Position.
 		x:    f64,
@@ -204,6 +216,8 @@ pub enum Input {
 		dy:   f64,
 		/// Modifiers held.
 		held: Held,
+		/// What kind of wheel step this is.
+		step: WheelStep,
 	},
 	/// A key went down (`repeat`: auto-repeated) or up.
 	Key {

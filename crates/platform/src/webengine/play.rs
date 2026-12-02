@@ -26,7 +26,7 @@ use stencil_input::Held;
 
 use super::{
 	drive::{Inner, SETTLE},
-	engine::{Buttons, Input},
+	engine::{Buttons, Input, WheelStep},
 	glib, keys,
 };
 use crate::{Modifiers, PointerAction, PointerButton, WebAnswer, WebInput, WebWorld};
@@ -111,6 +111,7 @@ pub fn play(
 				dx:   dx * scale,
 				dy:   dy * scale,
 				held: held(mods),
+				step: WheelStep::Gesture,
 			}),
 			WebInput::Key { down, key, code, text, mods } => {
 				let stroke = match keys::stroke(&key, code.as_deref(), text.as_deref()) {

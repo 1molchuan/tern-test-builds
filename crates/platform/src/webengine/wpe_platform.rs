@@ -26,7 +26,7 @@ use super::engine::{Clock, Tick};
 #[cfg(target_os = "linux")]
 use super::wpe::gpu_disabled;
 use super::{
-	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase},
+	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, WheelStep},
 	glib::{self, GError, Glib},
 	now,
 	wpe::ObjectNew,
@@ -349,6 +349,8 @@ const MOUSE_AND_KEYBOARD: c_uint = 1 | 2;
 /// What WebKit multiplies a mouse's precise scroll deltas by (libwpe took
 /// them as they were).
 const SCROLL_MULTIPLIER: f64 = 2.5;
+/// CSS px a wheel tick scrolls (WebKit's `Scrollbar::pixelsPerLineStep`).
+const TICK_PIXELS: f64 = 40.0;
 /// The view's data key for its page's [`State`].
 const STATE_KEY: &CStr = c"stencil-wpe-page";
 
@@ -1189,19 +1191,28 @@ impl Surface {
 						0.0,
 					)
 				},
-				Input::Scroll { x, y, dx, dy, held } => {
+				Input::Scroll { x, y, dx, dy, held, step } => {
 					// WebKit's wheel deltas point the other way (content
-					// moving), in CSS px over its multiplier.
-					let delta = |d: f64| -d / scale / SCROLL_MULTIPLIER;
+					// moving): in a gesture CSS px over its multiplier,
+					// outside one wheel ticks; a gesture ends with a
+					// zero-delta stop.
+					let delta = |d: f64, unit: f64| -d / scale / unit;
+					let ((dx, dy), precise, stop) = match step {
+						WheelStep::Gesture => {
+							((delta(dx, SCROLL_MULTIPLIER), delta(dy, SCROLL_MULTIPLIER)), 1, 0)
+						},
+						WheelStep::End => ((0.0, 0.0), 1, 1),
+						WheelStep::Notch => ((delta(dx, TICK_PIXELS), delta(dy, TICK_PIXELS)), 0, 0),
+					};
 					(api.wpe_event_scroll_new)(
 						view,
 						SOURCE_MOUSE,
 						time,
 						modifiers(held, self.buttons.get()),
-						delta(dx),
-						delta(dy),
-						1,
-						0,
+						dx,
+						dy,
+						precise,
+						stop,
 						x / scale,
 						y / scale,
 					)

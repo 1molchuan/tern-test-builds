@@ -56,7 +56,10 @@ use std::{
 use stencil_input::Held;
 
 use super::{
-	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, store_dir, store_dirs},
+	engine::{
+		Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, WheelStep, store_dir,
+		store_dirs,
+	},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
@@ -1294,7 +1297,8 @@ impl Page {
 					self.crossing(kind::LEAVE, -1.0, -1.0);
 				}
 			},
-			Input::Scroll { x, y, dx, dy, held } => {
+			Input::Scroll { step: WheelStep::End, .. } => {},
+			Input::Scroll { x, y, dx, dy, held, .. } => {
 				// WebKitGTK takes a smooth scroll's deltas as wheel ticks,
 				// not the view px `dx` and `dy` are (WPE WebKit's unit).
 				let Some(event) = self.event(kind::SCROLL, self.view.raw(), true) else {

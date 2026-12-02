@@ -100,7 +100,9 @@ use crate::{
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web,
 		agent::{self, Verdict},
-		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick},
+		engine::{
+			self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick, WheelStep,
+		},
 		glib::Glib,
 		keys,
 		pump::Pump,
@@ -843,7 +845,14 @@ impl PageState {
 		}
 		let d = web.density();
 		web.with_page(|page| {
-			page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held });
+			page.input(&Input::Scroll {
+				x: at.x,
+				y: at.y,
+				dx: dx * d.x,
+				dy: dy * d.y,
+				held,
+				step: WheelStep::Gesture,
+			});
 		});
 	}
 

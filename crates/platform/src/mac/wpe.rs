@@ -12,11 +12,13 @@
 //! like the rest of its document ([`crate::Host::webview_in_scene`]); a page
 //! in a window of its own (a Web Inspector's) shows them in its view's
 //! layer. [`PageView`] takes the page's input from `AppKit`: the mouse and
-//! the wheel while the pointer is over it, the keyboard while it is first
-//! responder. It sits where a `WKWebView` would, in the same clipping
-//! container under the same look ([`Placement`]), drawing nothing, so the
-//! pointer reaches it where the page shows and the app's own view where the
-//! look's holes are (what the app paints over the page).
+//! the wheel while the pointer is over it (trackpad gestures and their
+//! momentum as precise steps closed by an end, mouse notches as notches:
+//! [`wheel_steps`]), the keyboard while it is first responder. It sits
+//! where a `WKWebView` would, in the same clipping container under the same
+//! look ([`Placement`]), drawing nothing, so the pointer reaches it where
+//! the page shows and the app's own view where the look's holes are (what
+//! the app paints over the page).
 //!
 //! By default, and with `STENCIL_WEBKIT=agent`, the engine runs in an
 //! `ABHost` child process ([`agent`]) and each web view is one of its
@@ -83,10 +85,10 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSApplication, NSBackingStoreType, NSColor, NSControl, NSControlStateValueOff,
-	NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName,
-	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextField, NSTextInputClient, NSTrackingArea,
-	NSTrackingAreaOptions, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSView, NSWindow,
-	NSWindowDelegate, NSWindowStyleMask,
+	NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventType, NSFont,
+	NSFontAttributeName, NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextField, NSTextInputClient,
+	NSTrackingArea, NSTrackingAreaOptions, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSView,
+	NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
@@ -119,7 +121,9 @@ use crate::{
 	WebViewSnapshot, keycodes,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web, agent,
-		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
+		engine::{
+			self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick, WheelStep,
+		},
 		keys,
 		pump::Pump,
 		webkit::Report,
@@ -173,6 +177,27 @@ pub fn enabled() -> bool {
 /// to set.
 pub fn proxies() -> bool {
 	drawn() == Drawn::Wpe
+}
+
+/// The wheel steps a scroll event with `phase` and `momentum` makes, `moved`
+/// when it carries travel: a phaseless one is a notch, a gesture's or its
+/// momentum's end closes the gesture (after its last travel), a touch that
+/// may begin makes none.
+fn wheel_steps(phase: NSEventPhase, momentum: NSEventPhase, moved: bool) -> &'static [WheelStep] {
+	let ended = NSEventPhase::Ended | NSEventPhase::Cancelled;
+	if phase == NSEventPhase::MayBegin {
+		&[]
+	} else if phase.is_empty() && momentum.is_empty() {
+		&[WheelStep::Notch]
+	} else if phase.intersects(ended) || momentum.intersects(ended) {
+		if moved {
+			&[WheelStep::Gesture, WheelStep::End]
+		} else {
+			&[WheelStep::End]
+		}
+	} else {
+		&[WheelStep::Gesture]
+	}
 }
 
 /// Seconds on the clock of `NSEvent.timestamp` (since the system started).
@@ -782,10 +807,17 @@ define_class!(
 			};
 			let at = self.at(&web, event);
 			let (dx, dy, _) = input::scroll_delta(event);
+			let steps = wheel_steps(event.phase(), event.momentumPhase(), dx != 0.0 || dy != 0.0);
+			if steps.is_empty() {
+				return;
+			}
 			let d = web.density();
 			let held = held(event.modifierFlags());
+			let (x, y, dx, dy) = (at.x, at.y, dx * d.x, dy * d.y);
 			web.with_page(|page| {
-				page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held });
+				for &step in steps {
+					page.input(&Input::Scroll { x, y, dx, dy, held, step });
+				}
 			});
 		}
 
@@ -2603,5 +2635,24 @@ fn sink(web: &Rc<Web>) -> Sink {
 			}
 		}),
 		screen,
+	}
+}
+
+#[cfg(test)]
+mod wheel_tests {
+	use objc2_app_kit::NSEventPhase as P;
+
+	use super::{WheelStep as W, wheel_steps};
+
+	#[test]
+	fn scroll_phases_map_to_wheel_steps() {
+		let none = P::empty();
+		assert_eq!(wheel_steps(P::MayBegin, none, false), &[] as &[W]);
+		assert_eq!(wheel_steps(none, none, true), &[W::Notch]);
+		assert_eq!(wheel_steps(P::Changed, none, true), &[W::Gesture]);
+		assert_eq!(wheel_steps(P::Ended, none, false), &[W::End]);
+		assert_eq!(wheel_steps(P::Cancelled, none, true), &[W::Gesture, W::End]);
+		assert_eq!(wheel_steps(none, P::Changed, true), &[W::Gesture]);
+		assert_eq!(wheel_steps(none, P::Ended, false), &[W::End]);
 	}
 }
