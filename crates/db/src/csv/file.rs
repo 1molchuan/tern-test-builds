@@ -35,10 +35,7 @@ use std::{
 	fmt,
 	ops::Range,
 	path::{Path, PathBuf},
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::Arc,
 };
 
 use arrow_array::{
@@ -54,7 +51,7 @@ use super::{ParseOptions, Row, parse};
 use crate::table::{
 	self, Batches, Error, Statistics, Table, compare,
 	input::Input,
-	load::{Head, Rest},
+	load::{Head, Reading, Rest},
 };
 
 /// About how many bytes a chunk holds.
@@ -100,7 +97,7 @@ pub fn open(path: &Path, options: &[(String, String)]) -> Result<Arc<dyn Table>,
 			},
 		}
 	}
-	Ok(Arc::new(File::open(path, separator, header, u64::MAX, &AtomicBool::new(false))?))
+	Ok(Arc::new(File::open(path, separator, header, u64::MAX, &Reading::default())?))
 }
 
 /// Opens the CSV file at `path` on the rows in about its first `bytes`,
@@ -110,12 +107,12 @@ pub fn open(path: &Path, options: &[(String, String)]) -> Result<Arc<dyn Table>,
 ///
 /// As [`open`].
 pub fn head(path: &Path, bytes: u64) -> Result<Head, Error> {
-	let file = File::open(path, None, None, bytes, &AtomicBool::new(false))?;
+	let file = File::open(path, None, None, bytes, &Reading::default())?;
 	let whole = file.0.starts.last() == Some(&file.0.input.len);
 	let rest = (!whole).then(|| {
 		let path = path.to_owned();
-		Box::new(move |stop: &AtomicBool| {
-			Ok(Arc::new(File::open(&path, None, None, u64::MAX, stop)?) as Arc<dyn Table>)
+		Box::new(move |reading: &Reading| {
+			Ok(Arc::new(File::open(&path, None, None, u64::MAX, reading)?) as Arc<dyn Table>)
 		}) as Rest
 	});
 	Ok(Head { table: Arc::new(file), rest })
@@ -170,14 +167,15 @@ impl fmt::Debug for File {
 impl File {
 	/// Reads the file at `path` as [the module](self) describes, up to the
 	/// first row starting at or past byte `limit`; `separator` and
-	/// `header` override what it would find. Stops with
-	/// [`Error::Interrupted`] once `stop` is set.
+	/// `header` override what it would find. Reports to `reading` the
+	/// bytes each of its two passes read (the chunk scan, then the tallies)
+	/// and stops with [`Error::Interrupted`] once it says so.
 	fn open(
 		path: &Path,
 		separator: Option<u8>,
 		header: Option<bool>,
 		limit: u64,
-		stop: &AtomicBool,
+		reading: &Reading,
 	) -> Result<Self, Error> {
 		let _span = tracing::debug_span!("csv_open", path = %path.display()).entered();
 		let io = |source| Error::Io { path: path.to_owned(), source };
@@ -212,7 +210,8 @@ impl File {
 			trim:      false,
 		};
 
-		let starts = boundaries(&input, start as u64, b'"', limit, stop).map_err(|e| match e {
+		reading.total(2 * (input.len.min(limit) - start as u64));
+		let starts = boundaries(&input, start as u64, b'"', limit, reading).map_err(|e| match e {
 			Some(e) => io(e),
 			None => Error::Interrupted,
 		})?;
@@ -222,10 +221,12 @@ impl File {
 				.par_windows(2)
 				.enumerate()
 				.map(|(i, w)| {
-					if stop.load(Ordering::Relaxed) {
+					if reading.stopped() {
 						return Err(Error::Interrupted);
 					}
-					tally(path, &input, w[0]..w[1], &options, width, i == 0)
+					let chunk = tally(path, &input, w[0]..w[1], &options, width, i == 0);
+					reading.advance(w[1] - w[0]);
+					chunk
 				})
 				.collect::<Result<Vec<_>, Error>>()
 		})?;
@@ -546,14 +547,14 @@ fn sniff(head: &[u8], given: Option<u8>, cut: bool) -> (u8, Option<Vec<String>>)
 
 /// Where chunks start: `start`, then the first row after every [`CHUNK`]
 /// bytes; then where they end: the file's end, or the first row starting
-/// at or past `limit` (a chunk ends there however short). `Err(None)` once
-/// `stop` is set.
+/// at or past `limit` (a chunk ends there however short). Reports each
+/// block read to `reading`; `Err(None)` once it says to stop.
 fn boundaries(
 	input: &Input,
 	start: u64,
 	quote: u8,
 	limit: u64,
-	stop: &AtomicBool,
+	reading: &Reading,
 ) -> Result<Vec<u64>, Option<std::io::Error>> {
 	let mut starts = vec![start];
 	let mut target = (start + CHUNK).min(limit);
@@ -561,12 +562,13 @@ fn boundaries(
 	let mut buf = vec![0; BLOCK];
 	let mut pos = start;
 	while pos < input.len {
-		if stop.load(Ordering::Relaxed) {
+		if reading.stopped() {
 			return Err(None);
 		}
 		let n = (input.len - pos).min(BLOCK as u64) as usize;
 		let block = &mut buf[..n];
 		input.read_exact_at(block, pos)?;
+		reading.advance(n as u64);
 		let mut i = 0;
 		while i < n {
 			// `i..q` holds no quote, so it is all inside quotes or all out.

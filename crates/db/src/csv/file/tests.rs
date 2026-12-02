@@ -1,17 +1,15 @@
 //! CSV tables against SQLite itself ([`crate::table::testing`]), and how
 //! opening reads a file's dialect, header and types.
 
-use std::{
-	fmt::Write as _,
-	path::Path,
-	sync::{Arc, atomic::AtomicBool},
-};
+use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rusqlite::{Connection, types::Value};
 
 use super::{File, head};
 use crate::table::{
-	Error, Source, Table, create_sql, prune, register,
+	Error, Source, Table, create_sql,
+	load::Reading,
+	prune, register,
 	testing::{column, rows, same_filters, same_pages, same_sorts},
 };
 
@@ -216,7 +214,10 @@ fn a_head_holds_the_leading_rows_and_its_rest_the_whole_file() {
 	let opened = head(&path, 100_000).unwrap();
 	let leading = rows(opened.table.as_ref());
 	assert!(leading > 0 && leading < total / 4, "{leading} leading rows");
-	let whole = opened.rest.expect("more to read")(&AtomicBool::new(false)).unwrap();
+	let reading = Reading::default();
+	let whole = opened.rest.expect("more to read")(&reading).unwrap();
+	let (read, size) = reading.progress();
+	assert!(size > 0 && read == size, "{read} of {size} bytes read");
 	assert_eq!(rows(whole.as_ref()), total);
 	assert_eq!(opened.table.fields(), whole.fields());
 	let columns: Vec<usize> = (0..whole.fields().len()).collect();
@@ -227,7 +228,9 @@ fn a_head_holds_the_leading_rows_and_its_rest_the_whole_file() {
 		whole.read_columns(&columns, first).unwrap(),
 		"the leading rows are the file's first, quoted line breaks and all"
 	);
-	let stopped = head(&path, 100_000).unwrap().rest.unwrap()(&AtomicBool::new(true));
+	let stopping = Reading::default();
+	stopping.stop();
+	let stopped = head(&path, 100_000).unwrap().rest.unwrap()(&stopping);
 	assert!(matches!(stopped, Err(Error::Interrupted)));
 	let small = head(&path, u64::MAX).unwrap();
 	assert!(small.rest.is_none(), "a file within the budget opens whole");
@@ -239,7 +242,7 @@ fn statistics_skip_chunks() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("fixture.csv");
 	let total = fixture(&path) as u64;
-	let file = File::open(&path, None, None, u64::MAX, &AtomicBool::new(false)).unwrap();
+	let file = File::open(&path, None, None, u64::MAX, &Reading::default()).unwrap();
 	assert!(file.chunks().len() > 4, "{} chunks", file.chunks().len());
 	let source = Source::new(Arc::new(file));
 	let term = |rhs: Value, column: usize| {

@@ -229,6 +229,29 @@ pub enum Reload {
 	Schema,
 }
 
+/// How long a data file's read must go on before its chip shows (a short
+/// one never flashes), in ms.
+const READ_SHOW_MS: f64 = 200.0;
+
+/// How long the chip stays at least once shown, in ms.
+const READ_HOLD_MS: f64 = 400.0;
+
+/// The toolbar chip saying the block's data file is being read whole
+/// ([`Op::Loaded`]): a bar and a percentage, shown once the read outlasts
+/// [`READ_SHOW_MS`] and then for at least [`READ_HOLD_MS`].
+struct ReadChip {
+	/// `.sq-read`.
+	root:   NodeId,
+	/// The bar's fill.
+	fill:   NodeId,
+	/// The percentage.
+	count:  NodeId,
+	/// The [`Op::Loaded`] waiting for the read, while it goes on.
+	ticket: Option<Ticket>,
+	/// When the chip showed (document ms), while it shows.
+	shown:  Option<f64>,
+}
+
 /// A lifecycle or area job in flight.
 struct Job {
 	/// The toast once it worked (`Wrote changes`); empty: none.
@@ -323,6 +346,8 @@ pub struct SqliteView {
 	ro_chip:          NodeId,
 	/// The in-memory chip.
 	mem_chip:         NodeId,
+	/// The chip following the data file's read.
+	read:             ReadChip,
 	/// The area switch.
 	modes:            SegmentedHandle,
 	/// The Table / Text switch (a block on a CSV file).
@@ -513,15 +538,14 @@ impl SqliteView {
 	/// Once it lands, toasts `done` (with the detail the op returns) or
 	/// SQLite's message, refreshes the status (and the schema when it came
 	/// back) and, with `changes`, bumps [`SqliteView::data_seq`]. Areas
-	/// run every mutation through it.
-	pub fn submit(&mut self, done: impl Into<String>, changes: bool, op: Op) {
-		let Some(db) = &self.db else {
-			return;
-		};
+	/// run every mutation through it. Its ticket, unless no engine runs.
+	pub fn submit(&mut self, done: impl Into<String>, changes: bool, op: Op) -> Option<Ticket> {
+		let db = self.db.as_ref()?;
 		let done = done.into();
 		tracing::debug!(id = self.id, job = %done, "op queued");
 		let ticket = db.submit(op);
 		self.jobs.push(Job { done, changes, ticket });
+		Some(ticket)
 	}
 
 	/// Puts a schema read just now in place.
@@ -620,6 +644,13 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			<span ref=mem/>
 			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 			<span class="sq-sp"/>
+			<span ref=read class="sq-chip sq-read" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+				aria-valuenow="0" aria-label={tr!("sqlite.database.reading")}
+				title={tr!("sqlite.database.reading_the_whole_file")}>
+				<span class="sq-read-t">{tr!("sqlite.database.reading")}</span>
+				<span class="sq-read-bar"><span ref=read_fill class="sq-read-fill"/></span>
+				<span ref=read_n class="sq-read-n"/>
+			</span>
 			<span class="sq-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 				<button ref=undo class="icon-btn sq-hb sq-undo" aria-label={tr!("sqlite.database.undo_last_change")}
 					on:click={move |app: &mut Tern, _| undo(app, id)}><i:undo/></button>
@@ -750,6 +781,13 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		dirty_dot: bar.dot,
 		ro_chip: ro,
 		mem_chip: mem,
+		read: ReadChip {
+			root:   bar.read,
+			fill:   bar.read_fill,
+			count:  bar.read_n,
+			ticket: None,
+			shown:  None,
+		},
 		modes,
 		view_switch,
 		undo: bar.undo,
@@ -1060,6 +1098,7 @@ pub fn poll(app: &mut Tern) {
 		landed |= poll_startup(app, id);
 		landed |= poll_open(app, id);
 		landed |= poll_jobs(app, id);
+		landed |= poll_read(app, id);
 		landed |= area_poll(app, id);
 		landed |= dialogs::poll(app, id);
 		landed |= cell::poll(app, id);
@@ -1508,6 +1547,72 @@ fn single_table(schema: &Schema) -> Option<ObjectId> {
 	}
 }
 
+/// Follows the read of `view`'s data file under [`Op::Loaded`] `ticket`:
+/// its chip shows from 0% once the read outlasts [`READ_SHOW_MS`].
+fn start_read(ui: &mut Ui<Tern>, view: &mut SqliteView, ticket: Ticket) {
+	let read = &mut view.read;
+	read.ticket = Some(ticket);
+	set_read(ui, read, 0);
+	let id = view.id;
+	ui.after(READ_SHOW_MS, move |app: &mut Tern| {
+		let Some(view) = app.stage.sqlite_mut(id) else {
+			return;
+		};
+		if view.read.ticket == Some(ticket) && view.read.shown.is_none() {
+			view.read.shown = Some(app.ui.now);
+			app.ui.add_class(view.read.root, "on");
+			app.render();
+		}
+	});
+}
+
+/// Shows `permille` of the read on its chip.
+fn set_read(ui: &mut Ui<Tern>, read: &ReadChip, permille: u64) {
+	#[expect(clippy::cast_precision_loss, reason = "a permille")]
+	let share = permille as f64 / 1000.0;
+	ui.style(read.fill).var("--v", share);
+	let percent = permille / 10;
+	ui.set_text(read.count, &format!("{percent}%"));
+	ui.set_attr(read.root, "aria-valuenow", percent.to_string());
+}
+
+/// Moves block `id`'s read chip with the read's progress, and lets it go
+/// once [`Op::Loaded`] landed (after [`READ_HOLD_MS`] on screen); whether
+/// anything changed.
+fn poll_read(app: &mut Tern, id: u64) -> bool {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return false;
+	};
+	let Some(ticket) = view.read.ticket else {
+		return false;
+	};
+	if view.jobs.iter().any(|job| job.ticket == ticket) {
+		let Some((done, total)) = view.inbox.progress(ticket) else {
+			return false;
+		};
+		set_read(&mut app.ui, &view.read, dialogs::permille(done, total));
+		return true;
+	}
+	view.read.ticket = None;
+	let Some(shown) = view.read.shown else {
+		return false;
+	};
+	set_read(&mut app.ui, &view.read, 1000);
+	let left = (shown + READ_HOLD_MS - app.ui.now).max(0.0);
+	app.ui.after(left, move |app: &mut Tern| {
+		let Some(view) = app.stage.sqlite_mut(id) else {
+			return;
+		};
+		// A read that started since keeps its chip.
+		if view.read.ticket.is_none() {
+			view.read.shown = None;
+			app.ui.remove_class(view.read.root, "on");
+			app.render();
+		}
+	});
+	true
+}
+
 /// Takes block `id`'s open result; whether one landed.
 fn poll_open(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
@@ -1529,7 +1634,9 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 			if opened.loading {
 				// The table shows the file's leading rows; once it holds them
 				// all, the schema and every shown row are read again.
-				view.submit("", true, Op::Loaded);
+				if let Some(ticket) = view.submit("", true, Op::Loaded) {
+					start_read(&mut app.ui, view, ticket);
+				}
 			}
 			let from_project = view.project.take().map(|(path, _)| path);
 			let warnings = opened.warnings;

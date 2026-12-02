@@ -43,8 +43,9 @@ enum Job {
 	Hold(flume::Receiver<()>),
 	/// An op and its ticket.
 	Op(Ticket, Box<Op>),
-	/// The data file being read whole may be ([`engine::Session::loaded`]).
-	Loaded,
+	/// The data file being read whole got on, or ended
+	/// ([`engine::Session::poll_load`]).
+	Load,
 }
 
 /// What the UI and the worker share.
@@ -93,8 +94,8 @@ impl Db {
 		});
 		let generations = Generations::default();
 		let mut session = engine::Session::new(Arc::clone(&generations), caps);
-		// The read of a data file asks the worker to put it in place; it
-		// doesn't keep the worker alive.
+		// The read of a data file asks the worker to report it and to put it
+		// in place; it doesn't keep the worker alive.
 		let poke = jobs.downgrade();
 		let loads = Arc::clone(&shared);
 		session.conn_mut().set_load_wake(Wake::new(move || {
@@ -102,7 +103,7 @@ impl Db {
 				return;
 			};
 			loads.queued.fetch_add(1, Ordering::AcqRel);
-			if jobs.send(Job::Loaded).is_err() {
+			if jobs.send(Job::Load).is_err() {
 				loads.queued.fetch_sub(1, Ordering::AcqRel);
 			}
 		}));
@@ -138,8 +139,8 @@ impl Db {
 								answered += 1;
 							},
 							Job::Op(ticket, op) => session.run(ticket, *op, &mut out),
-							Job::Loaded => {
-								session.loaded(&mut out);
+							Job::Load => {
+								session.poll_load(&mut out);
 								answered += 1;
 							},
 						}

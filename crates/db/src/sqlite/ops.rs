@@ -65,8 +65,9 @@ pub enum Op {
 	/// schema, whose column types may differ; `Err` when the file didn't
 	/// read whole and the table keeps the leading rows.
 	///
-	/// Until then, pages read the leading rows and never end, and every op
-	/// that reads rows but those waits for it.
+	/// Until then it reports how far the read got ([`Event::Progress`]),
+	/// pages read the leading rows and never end, and every op that reads
+	/// rows but those waits for it.
 	Loaded,
 	/// Write Changes: releases every savepoint. → [`Reply::Landed`].
 	Write,

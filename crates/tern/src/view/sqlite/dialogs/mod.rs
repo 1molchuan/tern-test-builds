@@ -371,7 +371,7 @@ fn query(app: &mut Tern, id: u64, op: Op, then: impl FnOnce(&mut Tern, u64, Repl
 }
 
 /// `done` of `total` in thousandths (unknown or empty totals: 0).
-fn permille(done: u64, total: Option<u64>) -> u64 {
+pub(super) fn permille(done: u64, total: Option<u64>) -> u64 {
 	match total {
 		Some(total) if total > 0 => (u128::from(done.min(total)) * 1000 / u128::from(total))
 			.try_into()

@@ -482,8 +482,15 @@ impl Conn {
 		self.pending.is_some()
 	}
 
-	/// Sets what fires once a data file being read whole is, so its owner
-	/// calls [`Conn::finish_loading`] (the next open's read on).
+	/// How far the data file being read whole got: units read and in all
+	/// ([`Conn::loading`]).
+	pub fn load_progress(&self) -> Option<(u64, u64)> {
+		self.pending.as_ref().map(|p| p.loading.progress())
+	}
+
+	/// Sets what fires as a data file being read whole gets on and once it
+	/// is, so its owner reports [`Conn::load_progress`] and calls
+	/// [`Conn::finish_loading`] (the next open's read on).
 	pub fn set_load_wake(&mut self, wake: Wake) {
 		self.load_wake = wake;
 	}

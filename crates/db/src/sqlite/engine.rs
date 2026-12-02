@@ -4,7 +4,8 @@
 //! [`Session::apply`] runs an [`Op`] to its [`Reply`]; [`crate::sqlite::Db`]
 //! runs it on its worker thread, a daemon in a session of its own, through
 //! [`Session::run`], which holds the ops that read rows while a data file
-//! is read whole ([`Conn::loading`]) until [`Session::loaded`].
+//! is read whole ([`Conn::loading`]) until [`Session::poll_load`] finds it
+//! read.
 
 use std::{
 	collections::{HashMap, HashSet},
@@ -88,7 +89,7 @@ impl Session {
 	/// Runs `op` (ticket `ticket`) as [`Session::apply`] does, `out` getting
 	/// its events and then its reply (`Event::Done`), unless a data file is
 	/// being read whole ([`Conn::loading`]) and `op` reads its rows: then it
-	/// waits for [`Session::loaded`]. Pages read the leading rows meanwhile;
+	/// waits for [`Session::poll_load`]. Pages read the leading rows meanwhile;
 	/// opening or closing stops the read and answers what waited.
 	pub fn run(&mut self, ticket: Ticket, op: Op, out: &mut dyn FnMut(Ticket, Event)) {
 		if self.conn.loading() {
@@ -104,12 +105,23 @@ impl Session {
 		self.answer(ticket, op, out);
 	}
 
-	/// Puts the data file read whole in place once it is
+	/// Follows the data file being read whole ([`Conn::loading`]): while the
+	/// read goes on, tells each waiting [`Op::Loaded`] how far it got
+	/// (`Event::Progress`); once read, puts it in place
 	/// ([`Conn::finish_loading`]) and runs the ops that waited for it, in
-	/// order; nothing while the read goes on.
-	pub fn loaded(&mut self, out: &mut dyn FnMut(Ticket, Event)) {
+	/// order.
+	pub fn poll_load(&mut self, out: &mut dyn FnMut(Ticket, Event)) {
 		match self.conn.finish_loading() {
-			None => return,
+			None => {
+				if let Some((done, total)) = self.conn.load_progress() {
+					for (ticket, op) in &self.parked {
+						if matches!(op, Op::Loaded) {
+							out(*ticket, Event::Progress { done, total: Some(total) });
+						}
+					}
+				}
+				return;
+			},
 			Some(Ok(())) => tracing::debug!("data file read whole"),
 			Some(Err(error)) => {
 				tracing::warn!(%error, "data file kept its leading rows");
@@ -1427,10 +1439,17 @@ mod tests {
 			},
 			other => panic!("the count and Loaded should wait: {other:?}"),
 		}
-		woken
-			.recv_timeout(std::time::Duration::from_secs(30))
-			.unwrap();
-		let rest = answered(|out| s.loaded(out));
+		// Each wake: how far the read got, until it ended.
+		let rest = loop {
+			woken
+				.recv_timeout(std::time::Duration::from_secs(30))
+				.unwrap();
+			let rest = answered(|out| s.poll_load(out));
+			if !s.conn().loading() {
+				break rest;
+			}
+			assert!(rest.is_empty(), "nothing answers while the read goes on: {rest:?}");
+		};
 		match &rest[..] {
 			[(3, Reply::Counted(Ok(count))), (4, Reply::Landed(landed))] => {
 				assert_eq!(*count, 20_001);
