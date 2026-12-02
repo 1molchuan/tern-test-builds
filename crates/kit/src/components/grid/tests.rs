@@ -16,13 +16,18 @@ use super::{
 };
 
 /// A synthetic table: `r{row}c{col}` cells, rows outside `loaded` not yet
-/// loaded, column 2 numbers, column 3 read-only, edits stored.
+/// loaded, column 2 numbers, column 3 read-only, edits stored; row `wide`
+/// of column 0 holds [`WIDE`].
 struct Model {
 	rows:   usize,
 	cols:   usize,
 	loaded: Range<usize>,
 	needs:  Vec<Range<usize>>,
+	wide:   Option<usize>,
 }
+
+/// The text of [`Model::wide`]'s cell, longer than any other.
+const WIDE: &str = "the one cell wider than all the rest of its column";
 
 impl GridModel for Model {
 	fn rows(&self) -> usize {
@@ -46,6 +51,9 @@ impl GridModel for Model {
 		} else {
 			CellKind::Plain
 		};
+		if col == 0 && self.wide == Some(row) {
+			return Cell::new(Cow::Borrowed(WIDE), kind);
+		}
 		Cell::new(Cow::Owned(format!("r{row}c{col}")), kind)
 	}
 
@@ -162,7 +170,7 @@ fn mount(rows: usize, cols: usize, loaded: Range<usize>) -> App {
 	let mut app = App {
 		ui:    Ui::new(),
 		grid:  None,
-		model: Model { rows, cols, loaded, needs: Vec::new() },
+		model: Model { rows, cols, loaded, needs: Vec::new(), wide: None },
 		log:   Vec::new(),
 	};
 	let errors = app
@@ -369,6 +377,20 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 		.filter(|e| matches!(e, GridEvent::HeaderClick { .. }))
 		.count();
 	assert_eq!(sorts, 1, "a resize is not a sort");
+}
+
+#[test]
+fn a_fit_sizes_a_column_to_its_widest_cell_wherever_the_sample_holds_it() {
+	let fit = |rows: usize, wide: Option<usize>| {
+		let mut app = mount(rows, 2, 0..rows);
+		app.model.wide = wide;
+		let App { ui, grid, model, .. } = &mut app;
+		grid.as_mut().expect("mounted").fit(ui, model, &[0], None)
+	};
+	let alone = fit(1, Some(0));
+	assert!(alone[0].1 > fit(1, None)[0].1, "the wide text measures wider");
+	assert_eq!(fit(1000, Some(990)), alone, "past the first rows of the sample");
+	assert_eq!(fit(1000, Some(3)), alone, "among the first rows");
 }
 
 #[test]

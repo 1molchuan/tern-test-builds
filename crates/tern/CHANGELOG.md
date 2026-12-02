@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Typing in Settings search no longer freezes the window for a moment, however many tabs you have open
+- Opening a large table, Parquet or CSV file no longer freezes the window for seconds before its rows show
 - With ABKit, browser pages scroll with the keyboard again after a trackpad scroll, and pages with snap points settle on them (needs the matching ABKit build)
 - Tab peek and zoomed tmux rows no longer pick up stray backgrounds and borders
 - Picture-in-picture corner guides no longer show a red traffic-light fill

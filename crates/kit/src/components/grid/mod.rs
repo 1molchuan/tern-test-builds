@@ -118,6 +118,11 @@ const COLUMN_REACH: f32 = 160.0;
 /// Rows sampled each side of the view when fitting a column.
 const FIT_ROWS: usize = 500;
 
+/// Sampled cells per column a fit lays out: the longest texts, among which
+/// the widest cell all but always is (layout, not reading, is what a fit
+/// costs per cell).
+const FIT_CELLS: usize = 16;
+
 /// How a body cell reads (each a CSS class on the cell).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CellKind {

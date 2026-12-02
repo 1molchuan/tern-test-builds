@@ -3,7 +3,7 @@
 //! editor's box, fitting columns to content, and the programmatic API that
 //! drives them.
 
-use std::fmt::NumBuffer;
+use std::{cmp::Reverse, fmt::NumBuffer};
 
 use stencil_math::{Rect, Vec2};
 use stencil_ui::{
@@ -14,8 +14,8 @@ use stencil_ui::{
 
 use super::{
 	Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT, EditMode,
-	EditStart, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, GridPolicy, HEADER_HEIGHT, Pos,
-	ROW_HEIGHT, Rows, SelectMode, Sort, geom::float,
+	EditStart, FIT_CELLS, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, GridPolicy, HEADER_HEIGHT,
+	Pos, ROW_HEIGHT, Rows, SelectMode, Sort, geom::float,
 };
 use crate::components::decorative_glyph;
 
@@ -1153,7 +1153,8 @@ impl Grid {
 
 	/// Sets the widths of `cols` (model columns) to fit their header and
 	/// the loaded cells near the view (up to [`FIT_ROWS`] each side;
-	/// skeletons don't count), capped at `cap` px ([`GridPolicy::autofit_cap`]
+	/// skeletons don't count; each column's [`FIT_CELLS`] longest texts are
+	/// measured), capped at `cap` px ([`GridPolicy::autofit_cap`]
 	/// for a table's first look). Returns the new (column, width) pairs
 	/// for the app to persist; the layout follows at once.
 	pub fn fit<A: 'static>(
@@ -1167,13 +1168,17 @@ impl Grid {
 		if cols.is_empty() {
 			return Vec::new();
 		}
-		// Bound the work: ~20k sample cells across all columns.
+		// Bound the reads: ~20k sample cells across all columns, of which
+		// only each column's longest texts are laid out.
 		let per = (20_000 / cols.len()).clamp(20, 2 * FIT_ROWS);
 		let mid = self.visible.start;
 		let start = mid.saturating_sub(per / 2);
 		let rows = start..(start + per).min(self.rows);
 		let measure = el(ui, Tag::Div, "gr-measure", self.root);
-		let mut items: Vec<(usize, NodeId)> = Vec::with_capacity(cols.len() * (rows.len() + 1));
+		let mut items: Vec<(usize, NodeId)> = Vec::with_capacity(cols.len() * (FIT_CELLS + 1));
+		// (chars, row) of a column's sampled cells; a thumbnail counts as
+		// two characters.
+		let mut longest: Vec<(usize, usize)> = Vec::with_capacity(rows.len());
 		for &col in &cols {
 			let h = model.header(col);
 			let node = el(ui, Tag::Div, "gr-h", measure);
@@ -1189,11 +1194,18 @@ impl Grid {
 				}
 			}
 			items.push((col, node));
-			for row in rows.clone() {
+			longest.clear();
+			longest.extend(rows.clone().filter_map(|row| {
 				let cell = model.cell(row, col);
-				if cell.kind == CellKind::Loading || cell.text.is_empty() {
-					continue;
-				}
+				(cell.kind != CellKind::Loading && !cell.text.is_empty())
+					.then(|| (cell.text.chars().count() + 2 * usize::from(cell.image.is_some()), row))
+			}));
+			if longest.len() > FIT_CELLS {
+				longest.select_nth_unstable_by_key(FIT_CELLS, |&(chars, _)| Reverse(chars));
+				longest.truncate(FIT_CELLS);
+			}
+			for &(_, row) in &longest {
+				let cell = model.cell(row, col);
 				let node = el(ui, Tag::Div, "gr-c", measure);
 				ui.add_class(node, kind_class(cell.kind));
 				apply_style(ui, node, None, cell.style.as_ref());
