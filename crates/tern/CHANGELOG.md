@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Provider avatars no longer react like buttons when hovered or pressed
+- The Spine chat style no longer draws a box outline around the prompt and its bar
 
 - The @ picker stays inside the pane and highlights the right file when the interface is zoomed in
 - In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened

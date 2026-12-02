@@ -882,6 +882,7 @@
 	background: none;
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
+	-stencil-rim: none;
 	box-shadow: none;
 	animation: none;
 }
