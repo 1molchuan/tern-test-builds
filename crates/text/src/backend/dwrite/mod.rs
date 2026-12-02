@@ -25,7 +25,7 @@ use std::{
 
 use parking_lot::Mutex;
 use smallvec::SmallVec;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
 use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_CFF,
@@ -34,11 +34,12 @@ use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME,
 	DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH, DWRITE_FONT_STRETCH_NORMAL,
 	DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWriteCreateFactory,
-	IDWriteFactory2, IDWriteFactory3, IDWriteFactory6, IDWriteFont, IDWriteFontCollection,
-	IDWriteFontFace, IDWriteFontFace3, IDWriteFontFallback, IDWriteFontFamily, IDWriteFontFile,
-	IDWriteFontFileLoader, IDWriteLocalFontFileLoader, IDWriteLocalizedStrings,
+	IDWriteFactory2, IDWriteFactory3, IDWriteFactory6, IDWriteFont, IDWriteFont1,
+	IDWriteFontCollection, IDWriteFontFace, IDWriteFontFace3, IDWriteFontFallback,
+	IDWriteFontFamily, IDWriteFontFile, IDWriteFontFileLoader, IDWriteLocalFontFileLoader,
+	IDWriteLocalizedStrings,
 };
-use windows_core::{HSTRING, Interface, PCWSTR, w};
+use windows_core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
 pub use self::{
 	fallback::fallback,
@@ -46,7 +47,8 @@ pub use self::{
 };
 use super::color;
 use crate::fonts::{
-	Face, FaceData, FaceId, FaceStyle, FontSystem, SYSTEM_MONO, SYSTEM_UI, family_key, match_face,
+	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, SYSTEM_MONO, SYSTEM_UI, family_key,
+	match_face,
 };
 
 /// A DirectWrite object kept across threads.
@@ -142,6 +144,9 @@ struct Collection {
 	/// listed on the first lookup: `fonts`' families, then the typographic
 	/// families of names `fonts` lacks.
 	families:    Option<HashMap<String, FamilyAt>>,
+	/// `fonts`' families as [`installed_families`] lists them, on its first
+	/// call.
+	listing:     Option<Arc<[FamilyInfo]>>,
 }
 
 /// Where a family is: its collection and index there.
@@ -219,6 +224,7 @@ fn with_collection<R>(f: impl FnOnce(&mut Collection) -> R) -> Option<R> {
 				collection.typographic = typographic();
 				collection.generation += 1;
 				collection.families = None;
+				collection.listing = None;
 				collection.checked = now;
 			},
 			(Some(collection), _) => collection.checked = now,
@@ -229,6 +235,7 @@ fn with_collection<R>(f: impl FnOnce(&mut Collection) -> R) -> Option<R> {
 					generation:  0,
 					checked:     now,
 					families:    None,
+					listing:     None,
 				});
 			},
 			(None, None) => return None,
@@ -242,6 +249,83 @@ fn with_collection<R>(f: impl FnOnce(&mut Collection) -> R) -> Option<R> {
 /// [`RECHECK`].
 pub fn installed_generation() -> u64 {
 	with_collection(|collection| collection.generation).unwrap_or(0)
+}
+
+/// The installed families (those of the weight-stretch-style model, as
+/// Chrome lists them), each once by its English name, with whether each is
+/// fixed-pitch.
+pub fn installed_families(_fonts: &FontSystem) -> Arc<[FamilyInfo]> {
+	with_collection(|collection| {
+		Arc::clone(
+			collection
+				.listing
+				.get_or_insert_with(|| list_installed(&collection.fonts)),
+		)
+	})
+	.unwrap_or_else(|| Arc::from([]))
+}
+
+/// Every family of `fonts` by its English name (its first one without),
+/// fixed-pitch (`IDWriteFont1::IsMonospacedFont`) and symbolic
+/// (`IDWriteFont::IsSymbolFont`) as its first face is.
+fn list_installed(fonts: &IDWriteFontCollection) -> Arc<[FamilyInfo]> {
+	let _span = tracing::debug_span!("font_family_listing").entered();
+	// SAFETY: plain getter on a live collection.
+	let count = unsafe { fonts.GetFontFamilyCount() };
+	let mut seen = HashSet::default();
+	let mut families = Vec::new();
+	for index in 0..count {
+		// SAFETY: `index` is below the family count.
+		let Ok(family) = (unsafe { fonts.GetFontFamily(index) }) else {
+			continue;
+		};
+		// SAFETY: plain getter on a live family.
+		let Some(name) = unsafe { family.GetFamilyNames() }
+			.ok()
+			.and_then(|names| english(&names))
+		else {
+			continue;
+		};
+		// SAFETY: plain getter on a live family.
+		let Ok(font) = (unsafe { family.GetFont(0) }) else {
+			continue;
+		};
+		// SAFETY: plain getters on a live font.
+		let (mono, symbol) = unsafe {
+			(
+				font
+					.cast::<IDWriteFont1>()
+					.is_ok_and(|font| font.IsMonospacedFont().as_bool()),
+				font.IsSymbolFont().as_bool(),
+			)
+		};
+		if seen.insert(family_key(&name)) {
+			families.push(FamilyInfo { name, mono, symbol, registered: false });
+		}
+	}
+	tracing::debug!(count = families.len(), "font families listed");
+	Arc::from(families)
+}
+
+/// The `en-us` string of `strings`, else its first.
+fn english(strings: &IDWriteLocalizedStrings) -> Option<String> {
+	let mut index = 0;
+	let mut exists = BOOL(0);
+	// SAFETY: the out pointers are live locals.
+	let found = unsafe { strings.FindLocaleName(w!("en-us"), &raw mut index, &raw mut exists) };
+	let index = if found.is_ok() && exists.as_bool() {
+		index
+	} else {
+		0
+	};
+	// SAFETY: `index` is a listed string's or 0, checked by the getters; the
+	// buffer holds the string and its terminating NUL.
+	unsafe {
+		let len = strings.GetStringLength(index).ok()? as usize;
+		let mut buffer = vec![0u16; len + 1];
+		strings.GetString(index, &mut buffer).ok()?;
+		Some(String::from_utf16_lossy(&buffer[..len]))
+	}
 }
 
 /// Adds every family of `fonts` (the typographic collection or not) to

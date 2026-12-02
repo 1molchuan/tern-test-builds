@@ -12,7 +12,7 @@ use std::{
 	path::Path,
 	ptr::{self, NonNull},
 	sync::{
-		Once,
+		Arc, Once,
 		atomic::{AtomicU64, Ordering},
 	},
 };
@@ -23,19 +23,19 @@ use harfrust::{
 };
 use objc2_core_foundation::{
 	CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
-	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFString, CFType, CFURL,
-	CGAffineTransform, CGSize,
+	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFSet, CFString, CFType, CFURL,
+	CGAffineTransform, CGSize, kCFTypeSetCallBacks,
 };
 use objc2_core_graphics::{CGDataProvider, CGFont};
 use objc2_core_text::{
 	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontManagerError,
-	CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontOrientation, CTFontSymbolicTraits,
-	CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
+	CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontOrientation, CTFontStylisticClass,
+	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
 use smallvec::SmallVec;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 
 #[cfg(target_os = "macos")]
 pub use self::raster::prefetch_rasterization;
@@ -44,8 +44,8 @@ pub use self::raster::{glyph_mask, rasterize};
 pub use self::raster::{prepare_raster, rasterize_prepared};
 use super::shared::SharedFaces;
 use crate::fonts::{
-	Face, FaceData, FaceId, FaceStyle, FontInstance, FontSystem, Presentation, SYSTEM_MONO,
-	SYSTEM_UI, emoji_presentation, family_key, interpolate, match_face,
+	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontInstance, FontSystem, Presentation,
+	SYSTEM_MONO, SYSTEM_UI, emoji_presentation, family_key, interpolate, match_face,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -459,6 +459,100 @@ fn list_families() -> HashMap<String, String> {
 		families.entry(family_key(&name)).or_insert(name);
 	}
 	families
+}
+
+/// The installed families as [`installed_families`] last listed them, and
+/// the [`installed_generation`] it listed them at.
+static LISTING: parking_lot::Mutex<Option<(u64, Arc<[FamilyInfo]>)>> =
+	parking_lot::Mutex::new(None);
+
+/// The installed families, each once, with whether each is fixed-pitch;
+/// listed again when fonts were installed since.
+pub fn installed_families(_fonts: &FontSystem) -> Arc<[FamilyInfo]> {
+	let generation = installed_generation();
+	let mut listing = LISTING.lock();
+	if let Some((at, families)) = listing.as_ref()
+		&& *at == generation
+	{
+		return Arc::clone(families);
+	}
+	let families = list_installed();
+	*listing = Some((generation, Arc::clone(&families)));
+	families
+}
+
+/// Every installed family CoreText lists (leaving out hidden `.`-prefixed
+/// ones and `LastResort`): fixed-pitch when a face of it has the monospace
+/// trait, symbolic when its regular face is of the symbolic class.
+fn list_installed() -> Arc<[FamilyInfo]> {
+	let _span = tracing::debug_span!("font_family_listing").entered();
+	let mono = with_trait(CTFontSymbolicTraits::TraitMonoSpace.0);
+	// A family with one symbolic face (Hoefler Text's ornaments) is not one.
+	let symbolic = with_trait(CTFontStylisticClass::ClassSymbolic.0);
+	let families = families_now();
+	let Some((_, names)) = families.as_ref() else {
+		return Arc::from([]);
+	};
+	names
+		.iter()
+		.filter(|(_, name)| !name.starts_with('.') && *name != "LastResort")
+		.map(|(key, name)| FamilyInfo {
+			name:       name.clone(),
+			mono:       mono.contains(key),
+			symbol:     symbolic.contains(key) && symbolic_face(name),
+			registered: false,
+		})
+		.collect()
+}
+
+/// The [`family_key`]s of the installed families with a face whose symbolic
+/// traits include `bits`: one query for those faces, far cheaper than
+/// reading every face's traits.
+fn with_trait(bits: u32) -> HashSet<String> {
+	// SAFETY: reading immutable CoreText and CoreFoundation constants.
+	let (family_attr, traits_attr, symbolic, callbacks) = unsafe {
+		(
+			kCTFontFamilyNameAttribute,
+			kCTFontTraitsAttribute,
+			kCTFontSymbolicTrait,
+			&raw const kCFTypeSetCallBacks,
+		)
+	};
+	let bits = CFNumber::new_i64(i64::from(bits));
+	let traits = CFDictionary::<CFString, CFNumber>::from_slices(&[symbolic], &[&bits]);
+	let traits: &CFType = &traits;
+	let attributes = CFDictionary::<CFString, CFType>::from_slices(&[traits_attr], &[traits]);
+	// SAFETY: the dictionary maps CFString attribute names to CF values.
+	let descriptor = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+	let mut keys = [ptr::from_ref(traits_attr).cast::<c_void>()];
+	// SAFETY: `keys` holds one live CFString for the call; the callbacks
+	// retain it.
+	let mandatory = unsafe { CFSet::new(None, keys.as_mut_ptr(), 1, callbacks) };
+	// SAFETY: plain CoreText query; the set names the attribute matched.
+	let Some(found) = (unsafe { descriptor.matching_font_descriptors(mandatory.as_deref()) }) else {
+		return HashSet::default();
+	};
+	// SAFETY: the array holds only font descriptors.
+	let found = unsafe { found.cast_unchecked::<CTFontDescriptor>() };
+	found
+		.iter()
+		.filter_map(|descriptor| {
+			// SAFETY: plain getter on a live descriptor.
+			let name = unsafe { descriptor.attribute(family_attr) }?;
+			Some(family_key(&name.downcast_ref::<CFString>()?.to_string()))
+		})
+		.collect()
+}
+
+/// Whether family `name`'s regular face is of the symbolic class (pictures,
+/// not letters: Webdings, Zapf Dingbats, Apple Color Emoji).
+fn symbolic_face(name: &str) -> bool {
+	let name = CFString::from_str(name);
+	// SAFETY: a null matrix selects the identity transform.
+	let font = unsafe { CTFont::with_name(&name, BASE_SIZE, ptr::null()) };
+	// SAFETY: plain getter on a live font.
+	let traits = unsafe { font.symbolic_traits() }.0;
+	traits & CTFontSymbolicTraits::ClassMaskTrait.0 == CTFontStylisticClass::ClassSymbolic.0
 }
 
 /// CoreText's best match for family `name` at a CSS weight and style, which

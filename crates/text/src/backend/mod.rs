@@ -31,20 +31,20 @@ pub use advances::Advances;
 pub use coretext::prefetch_rasterization;
 #[cfg(coretext)]
 pub use coretext::{
-	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask,
+	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask, installed_families,
 	installed_generation, prefetch_families, rasterize, register_font_folder, system,
 };
 #[cfg(all(coretext, feature = "gfx"))]
 pub use coretext::{prepare_raster, rasterize_prepared};
 #[cfg(dwrite)]
 pub use dwrite::{
-	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, rasterize,
-	system,
+	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_families,
+	installed_generation, rasterize, system,
 };
 #[cfg(portable)]
 pub use portable::{
-	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_generation, latin,
-	rasterize, system,
+	FaceHandle, Installed, SizedHandle, fallback, glyph_mask, installed_families,
+	installed_generation, latin, rasterize, system,
 };
 
 /// Largest bitmap edge rasterized, in device px.

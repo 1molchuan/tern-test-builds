@@ -687,6 +687,64 @@
 	}
 }
 
+/* font picker (font.rs): the families, each name drawn in its own face, a mono picker's under section labels, over a
+   specimen of the highlighted one */
+.pop.font-pop {
+	width: 280px;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	z-index: 96;
+	.font-list {
+		max-height: 268px;
+		padding: var(--menu-pad);
+		overflow-y: auto;
+		scrollbar-width: thin;
+	}
+	.ck-group {
+		padding: 8px 9px 3px;
+		font-size: var(--fs-meta);
+		font-weight: 500;
+		line-height: 16px;
+		color: var(--t3);
+	}
+	.mi {
+		cursor: default;
+		.ck-label {
+			font-size: 14px;
+		}
+		.ck-sub,
+		.ck-check {
+			flex: none;
+			margin-left: 8px;
+			font: var(--fs-meta) var(--sans);
+			color: var(--t3);
+		}
+		.ck-check {
+			color: var(--accent-ink);
+		}
+	}
+	/* two lines of prose or one of code, whatever the face, so the card keeps its height as the highlight moves */
+	.font-spec {
+		flex: none;
+		height: 48px;
+		box-sizing: content-box;
+		padding: 11px 14px 12px;
+		border-top: 1px solid var(--l1);
+		font-size: 18px;
+		line-height: 24px;
+		color: var(--t1);
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		line-clamp: 2;
+		&.code {
+			height: 24px;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
+	}
+}
+
 /* color picker: theme-tuned swatches, a none swatch, recents, hex */
 .pop.cp {
 	min-width: 0;

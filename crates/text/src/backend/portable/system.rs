@@ -8,11 +8,11 @@
 use std::{
 	env,
 	path::{Path, PathBuf},
-	sync::{LazyLock, Once, OnceLock},
+	sync::{Arc, LazyLock, Once, OnceLock},
 };
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
-use skrifa::MetadataProvider;
+use skrifa::{FontRef, MetadataProvider};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
@@ -21,8 +21,9 @@ use super::FaceHandle;
 use crate::{
 	backend::shared::SharedFaces,
 	fonts::{
-		Face, FaceData, FaceId, FaceStyle, FontSystem, Presentation, SYSTEM_MONO, SYSTEM_UI,
-		cjk_shared, emoji_presentation, family_key, has_color_tables, match_face,
+		Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, Presentation, SYSTEM_MONO,
+		SYSTEM_UI, cjk_shared, emoji_presentation, family_key, has_color_tables, match_face,
+		symbolic,
 	},
 };
 
@@ -48,13 +49,15 @@ type Blocks = Box<[u64; BLOCK_WORDS]>;
 /// Font faces of a set of directories, indexed by family.
 struct Index {
 	/// Face headers (names, style, weight, file and collection index).
-	db:    Database,
+	db:       Database,
 	/// [`family_key`] of every family and PostScript name → faces.
-	names: HashMap<String, SmallVec<[ID; 4]>>,
+	names:    HashMap<String, SmallVec<[ID; 4]>>,
 	/// Every face once, in coverage-scan order (normal width, upright,
 	/// regular weight first) with its cmap blocks, computed on the first scan
 	/// that reaches the face.
-	scan:  Vec<(ID, OnceLock<Blocks>)>,
+	scan:     Vec<(ID, OnceLock<Blocks>)>,
+	/// Every family once, as [`Index::families`] lists it on first use.
+	families: OnceLock<Vec<FamilyInfo>>,
 }
 
 impl Index {
@@ -95,7 +98,43 @@ impl Index {
 			.map(|face| (face.id, OnceLock::new()))
 			.collect();
 		tracing::info!(count = order.len(), elapsed = ?start.elapsed(), "font database loaded");
-		Self { db, names, scan }
+		Self { db, names, scan, families: OnceLock::new() }
+	}
+
+	/// Every family once (by [`family_key`] of its first name): fixed-pitch
+	/// when a face of it is, symbolic when its most regular face is.
+	fn families(&self) -> &[FamilyInfo] {
+		self.families.get_or_init(|| {
+			let mut at: HashMap<String, usize> = HashMap::default();
+			let mut families: Vec<FamilyInfo> = Vec::new();
+			for &(id, _) in &self.scan {
+				let Some(face) = self.db.face(id) else {
+					continue;
+				};
+				let Some((name, _)) = face.families.first() else {
+					continue;
+				};
+				let key = family_key(name);
+				if let Some(&i) = at.get(&key) {
+					families[i].mono |= face.monospaced;
+					continue;
+				}
+				let symbol = self
+					.db
+					.with_face_data(id, |data, index| {
+						FontRef::from_index(data, index).is_ok_and(|font| symbolic(&font))
+					})
+					.unwrap_or(false);
+				at.insert(key, families.len());
+				families.push(FamilyInfo {
+					name: name.clone(),
+					mono: face.monospaced,
+					symbol,
+					registered: false,
+				});
+			}
+			families
+		})
 	}
 
 	/// The face CSS font matching picks from family `key` at `weight`/style,
@@ -263,6 +302,19 @@ impl Installed {
 			.indexes()
 			.find_map(|index| index.family(&key, weight, italic))
 	}
+}
+
+/// The installed families (the added directories' first), each once, with
+/// whether each is fixed-pitch.
+pub fn installed_families(fonts: &FontSystem) -> Arc<[FamilyInfo]> {
+	let mut seen = HashSet::default();
+	fonts
+		.installed
+		.indexes()
+		.flat_map(Index::families)
+		.filter(|family| seen.insert(family_key(&family.name)))
+		.cloned()
+		.collect()
 }
 
 /// Installed font files' bytes by path, shared by every [`FontSystem`] and

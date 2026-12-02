@@ -628,11 +628,23 @@
 }
 
 /* a size beside its family's field (`stepper_input`): just the number */
-.pf-in + .pf-step {
+.pf-in + .pf-step,
+.pf-font-drop + .pf-step {
 	flex: none;
+	.v {
+		min-width: 28px;
+	}
 }
-.pf-in + .pf-step .v {
-	min-width: 28px;
+/* a font field (`font`): its chevron lies over the field's end (20px, 5px in: back over the row's 8px gap), the text
+   clear of it, and the row lays out as if it were not there */
+.pf-in.pf-font {
+	padding-right: 30px;
+}
+.pf-ctl > .pf-font-drop {
+	margin: 0 5px 0 -33px;
+}
+.pf-in.open + .pf-font-drop {
+	color: var(--accent-ink);
 }
 
 /* segmented: the kit's one segmented control (.seg.mode-seg with its sliding .mthumb, slide_thumb); .pf-seg only

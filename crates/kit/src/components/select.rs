@@ -1349,23 +1349,37 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, mode: Suggestions) {
 		list.filter(ui, &text);
 		list
 	};
-	let list = list.root;
 	ui.set_attr(field.input, "aria-expanded", "true");
 	ui.add_class(field.root, "open");
-	// Window px into the list's style: over its zoom (an app may zoom
-	// popovers); the gaps are the list's own px.
-	let r = ui.rect(field.root);
-	let z = ui.current_zoom(list);
+	hang(ui, list.root, field.root);
+}
+
+/// Places popover `pop` under `anchor`, at least as wide (over it when
+/// there is no room below and there is above), within the window.
+pub(super) fn hang<A: 'static>(ui: &mut Ui<A>, pop: NodeId, anchor: NodeId) {
+	// Window px into the popover's style: over its zoom (an app may zoom
+	// popovers); the gaps are the popover's own px.
+	let r = ui.rect(anchor);
+	let z = ui.current_zoom(pop);
 	let gap = 4.0 * z;
-	ui.style(list)
+	ui.style(pop)
 		.set(P::Left, r.x / z)
 		.set(P::Top, (r.y + r.h + gap) / z)
+		.clear(P::Bottom)
 		.set(P::MinWidth, r.w / z);
-	ui.rect(list);
-	let stencil_ui::gfx::Size { w: _, h } = ui.box_size(list);
-	let vh = ui.viewport.h;
+	ui.rect(pop);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(pop);
+	let (vw, vh) = (ui.viewport.w, ui.viewport.h);
 	if r.y + r.h + gap + h > vh - 8.0 * z && r.y - gap - h >= 8.0 * z {
-		ui.style(list).set(P::Top, (r.y - gap - h) / z);
+		// Held by its bottom edge: what grows later grows away from the
+		// anchor.
+		ui.style(pop)
+			.clear(P::Top)
+			.set(P::Bottom, (vh - r.y + gap) / z);
+	}
+	if r.x + w > vw - 8.0 * z {
+		ui.style(pop)
+			.set(P::Left, (vw - 8.0 * z - w).max(8.0 * z) / z);
 	}
 }
 

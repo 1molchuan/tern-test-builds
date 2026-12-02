@@ -1,0 +1,16 @@
+# Settings › Appearance › Font, picking a family: a click on the field lists the families there
+# are, the fixed-pitch ones first and the rest under Other fonts, each name drawn in its own face (a
+# symbol font's in the interface's, the built-in ones marked), over a specimen of the highlighted
+# one: look-alike characters and operators a font may join into ligatures. Typing narrows the list
+# to the family being typed (names starting with it, then a word, then anywhere) and highlights the
+# best match; ↓ moves the highlight and the specimen follows. The installed fonts are the machine's.
+ready
+prefs search font
+wait 200
+click input.pf-font
+wait 300
+shot prefs-font-picker
+type "mon"
+key Down
+wait 300
+shot prefs-font-picker-typed

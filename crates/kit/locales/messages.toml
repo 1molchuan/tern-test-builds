@@ -2383,6 +2383,21 @@ vi = "Tăng"
 zh-Hans = "增大"
 zh-Hant = "增大"
 
+[font.built_in]
+en = "Built in"
+
+[font.monospaced]
+en = "Monospaced"
+
+[font.other_fonts]
+en = "Other fonts"
+
+[font.show_fonts]
+en = "Show fonts"
+
+[font.specimen_text]
+en = "The quick brown fox jumps over the lazy dog"
+
 [form.required]
 en = "Required"
 ar = "مطلوب"

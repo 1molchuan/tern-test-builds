@@ -31,7 +31,7 @@ use stencil_db::sqlite::{
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_kit::{
-	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
+	ColorWell, ColorWellHandle, FontField, FontFieldHandle, NumberField, NumberHandle, NumberRange,
 	grid::{Align as GridAlign, CellStyle},
 };
 use stencil_tern_icons::Icon;
@@ -526,18 +526,6 @@ pub fn serial_count(settings: &BrowseSettings) -> usize {
 	settings.cond_formats.values().map(Vec::len).sum()
 }
 
-/// Font families the font field suggests.
-pub const FONTS: [&str; 8] = [
-	"Ioskeley Mono Term",
-	"Geist",
-	"Helvetica Neue",
-	"Menlo",
-	"Georgia",
-	"Times New Roman",
-	"Courier New",
-	"Arial",
-];
-
 /// The format toolbar (DB4S `formatFrame`), in the column bar.
 pub struct Toolbar {
 	/// `.sq-fmt`.
@@ -545,7 +533,7 @@ pub struct Toolbar {
 	/// Shown.
 	pub open: bool,
 	/// Font family.
-	font:     ComboHandle<Tern>,
+	font:     FontFieldHandle<Tern>,
 	/// Font size.
 	size:     NumberHandle,
 	/// Bold, italic, underline.
@@ -597,11 +585,10 @@ impl Toolbar {
 			</div>
 		);
 		stencil_kit::Toolbar::attach(ui, r.root);
-		let font = Combo::<Tern>::default()
+		let font = FontField::<Tern>::default()
 			.sm(true)
 			.label(tr!("sqlite.browse_formats.font"))
 			.placeholder(tr!("sqlite.browse_formats.grid_font"))
-			.suggestions(FONTS.map(String::from).to_vec())
 			.on_change(move |app: &mut Tern, v: &str| {
 				if !v.trim().is_empty() {
 					change(app, id, &Change::Font(v.trim().to_owned()));

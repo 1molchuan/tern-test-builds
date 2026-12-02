@@ -27,7 +27,11 @@ use std::{
 	sync::{Arc, LazyLock},
 };
 
-use stencil_kit::{caret::CursorStyle, cell::CellAdjust};
+use stencil_kit::{
+	caret::CursorStyle,
+	cell::CellAdjust,
+	font::{families, quoted_families},
+};
 use stencil_math::Vec2;
 use stencil_sys::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
@@ -135,38 +139,6 @@ pub fn command_args(program: &str, command: &str) -> Vec<String> {
 /// ([`font_family`]).
 pub const FONT_FAMILY: &str = "\"SF Mono\", \"Ioskeley Mono Term\", monospace";
 
-/// CSS generic family keywords: typed bare, one stays a keyword.
-const GENERICS: [&str; 13] = [
-	"serif",
-	"sans-serif",
-	"monospace",
-	"cursive",
-	"fantasy",
-	"system-ui",
-	"ui-serif",
-	"ui-sans-serif",
-	"ui-monospace",
-	"ui-rounded",
-	"math",
-	"emoji",
-	"fangsong",
-];
-
-/// The families of `list` (a CSS family list, or names separated by
-/// commas with or without quotes), each trimmed and unquoted, empty ones
-/// dropped; a bare generic keyword comes as its keyword.
-fn families(list: &str) -> impl Iterator<Item = (&str, Option<&'static str>)> {
-	list.split(',').filter_map(|entry| {
-		let entry = entry.trim();
-		let name = entry.trim_matches(['"', '\'']).trim();
-		let bare = name.len() == entry.len();
-		let generic = GENERICS
-			.into_iter()
-			.find(|g| bare && g.eq_ignore_ascii_case(name));
-		(!name.is_empty()).then_some((name, generic))
-	})
-}
-
 /// The grid's CSS family list (`--tv-font`).
 ///
 /// The families `typed` names
@@ -229,29 +201,6 @@ pub fn text_families(list: &str) -> Vec<Family> {
 	families(list)
 		.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
 		.collect()
-}
-
-/// The families `typed` names as a CSS family list, quoted (generics
-/// bare); empty when it names none.
-pub fn quoted_families(typed: &str) -> String {
-	let mut css = String::new();
-	for (name, generic) in families(typed) {
-		if !css.is_empty() {
-			css.push_str(", ");
-		}
-		if let Some(generic) = generic {
-			css.push_str(generic);
-		} else {
-			css.push('"');
-			css.extend(
-				name
-					.chars()
-					.filter(|&c| !matches!(c, '"' | '\\') && !c.is_control()),
-			);
-			css.push('"');
-		}
-	}
-	css
 }
 
 /// A grid text style with a font setting of its own: the Font setting's

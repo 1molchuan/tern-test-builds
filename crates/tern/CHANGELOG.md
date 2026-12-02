@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Font picker**: font fields in Settings and the database format bar list your installed fonts as you type, each in its own face, monospaced first, over a sample showing look-alike characters and ligatures
 - File, note and browser blocks close with one click on the × at the right end of their toolbar
 
 #### Plugins

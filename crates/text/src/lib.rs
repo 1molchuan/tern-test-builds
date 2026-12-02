@@ -75,8 +75,8 @@ pub use bidi::Direction;
 #[cfg(portable)]
 pub use fonts::MissingHook;
 pub use fonts::{
-	EmojiVariant, Error, Face, FaceData, FaceId, Family, FontMetrics, FontSystem, LineHeight,
-	TextStyle, TextTransform,
+	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontMetrics, FontSystem,
+	LineHeight, TextStyle, TextTransform, family_key,
 };
 pub use layout::{
 	Align, BoxAlign, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun, InlineItem, Line,

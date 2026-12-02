@@ -55,6 +55,7 @@ pub mod composer;
 mod dialog;
 mod empty;
 pub mod field;
+pub mod font;
 pub mod form;
 pub mod grid;
 mod inline_edit;
@@ -104,6 +105,7 @@ pub use self::{
 	dialog::*,
 	empty::*,
 	field::*,
+	font::{FontField, FontFieldHandle, FontKind, FontPicker},
 	grid::{Grid, GridEvent, GridHost, GridModel},
 	inline_edit::*,
 	json_tree::{JsonAction, JsonTree, JsonValue},

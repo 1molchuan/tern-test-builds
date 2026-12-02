@@ -90,10 +90,10 @@ use std::{borrow::Cow, rc::Rc};
 use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior,
-	ScrollBlock, Shortcut, Tag, TimerId, Ui, ui,
+	ScrollBlock, Shortcut, Tag, TimerId, Ui, text::FamilyInfo, ui,
 };
 
-use super::Kbds;
+use super::{FontPicker, Kbds};
 use crate::focus::{self, Axis};
 
 /// How long a text field waits after the last keystroke before saving (ms).
@@ -274,6 +274,9 @@ struct Editor<A: PrefsApp> {
 	place:       A::Place,
 	/// The suggestions' list, once built.
 	list:        NodeId,
+	/// The setting names fonts: the suggestions are families, each in its
+	/// own face ([`FontPicker::suggest`]), not [`PrefsApp::suggest`]'s.
+	fonts:       Option<FontPicker>,
 }
 
 /// Where a stacked page opened from a search result lands ([`show_at`]):
@@ -3012,16 +3015,56 @@ pub fn text<A: PrefsApp>(
 	get: Get<A, String>,
 	set: Set<A, String>,
 ) -> NodeId {
+	text_row(app, sec, label, hint, placeholder, get, set, None)
+}
+
+/// A font family row: a [`text`] row picking among the families there are
+/// ([`FontPicker`]); returns its control slot.
+///
+/// Saved shortly after typing or a pick. Stacked, its editor suggests the
+/// families. A size stepper goes beside the field.
+pub fn font<A: PrefsApp>(
+	app: &mut A,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	placeholder: &str,
+	picker: FontPicker,
+	get: Get<A, String>,
+	set: Set<A, String>,
+) -> NodeId {
+	text_row(app, sec, label, hint, placeholder, get, set, Some(picker))
+}
+
+/// A text row ([`text`]), picking fonts with `fonts` ([`font`]).
+fn text_row<A: PrefsApp>(
+	app: &mut A,
+	sec: NodeId,
+	label: &str,
+	hint: &str,
+	placeholder: &str,
+	get: Get<A, String>,
+	set: Set<A, String>,
+	fonts: Option<FontPicker>,
+) -> NodeId {
 	let ctl = row(app, sec, label, hint);
 	if app.prefs().stacked {
-		link_row(app, ctl, label, placeholder, get, set);
+		link_row(app, ctl, label, placeholder, get, set, fonts);
 		return ctl;
 	}
 	if app.prefs().form == Form::Sheet && !app.prefs().wide() {
 		stack(app, ctl);
 	}
 	let input = text_input(app, ctl, placeholder, get, set);
-	app.ui().set_attr(input, "aria-label", label.to_owned());
+	let ui = app.ui();
+	ui.set_attr(input, "aria-label", label.to_owned());
+	if let Some(picker) = fonts {
+		// The chevron lies over the field's end (`prefs.css`).
+		ui.add_class(input, "pf-font");
+		let drop = ui!(ui, ctl => <button class="fld-drop pf-font-drop"/>).root;
+		super::decorative_glyph(ui, |g| g.chev, drop);
+		picker.attach(ui, input, Some(drop));
+	}
 	ctl
 }
 
@@ -3035,6 +3078,7 @@ fn link_row<A: PrefsApp>(
 	placeholder: &str,
 	get: Get<A, String>,
 	set: Set<A, String>,
+	fonts: Option<FontPicker>,
 ) {
 	let place = app.place(ctl, &|s| set(s, format!("{}\u{1}", get(s))));
 	let value = get(app.settings(place));
@@ -3080,6 +3124,7 @@ fn link_row<A: PrefsApp>(
 			set,
 			place,
 			list: NodeId::default(),
+			fonts,
 		});
 		app.render();
 	});
@@ -3138,17 +3183,29 @@ fn editor<A: PrefsApp>(app: &mut A) {
 }
 
 /// Fills the editor's suggestions for `value` (hidden with their heading
-/// when there are none).
+/// when there are none): each what picking it sets, the family it names
+/// (drawn in) when it picks a font.
 fn suggestions<A: PrefsApp>(app: &mut A, value: &str) {
-	let Some((label, list, set, place)) = app
+	let Some((label, list, set, place, fonts)) = app
 		.prefs()
 		.edit
 		.as_ref()
-		.map(|e| (e.label.clone(), e.list, e.set, e.place))
+		.map(|e| (e.label.clone(), e.list, e.set, e.place, e.fonts))
 	else {
 		return;
 	};
-	let found = app.suggest(&label, value);
+	let found: Vec<(String, Option<FamilyInfo>)> = match fonts {
+		Some(picker) => picker
+			.suggest(&app.ui().fonts, value, value.len())
+			.into_iter()
+			.map(|(family, picked)| (picked, Some(family)))
+			.collect(),
+		None => app
+			.suggest(&label, value)
+			.into_iter()
+			.map(|s| (s, None))
+			.collect(),
+	};
 	let ui = app.ui();
 	ui.clear_children(list);
 	let head = ui.parent(list).and_then(|sec| {
@@ -3161,10 +3218,10 @@ fn suggestions<A: PrefsApp>(app: &mut A, value: &str) {
 		ui.set_attr(head, "hidden", found.is_empty());
 	}
 	ui.set_attr(list, "hidden", found.is_empty());
-	for s in found {
+	for (s, family) in found {
 		let on = s == value;
 		let picked = s.clone();
-		ui!(ui, list =>
+		let r = ui!(ui, list =>
 			<button class="pf-row pf-pick-s" role="option" aria-selected={on.to_string()}
 				on:click={move |app: &mut A, _| {
 					set(app.settings(place), picked.clone());
@@ -3172,10 +3229,13 @@ fn suggestions<A: PrefsApp>(app: &mut A, value: &str) {
 					save(app, place);
 					back(app);
 				}}>
-				<span>{s}</span>
+				<span ref=text>{family.as_ref().map_or(s, |f| f.name.clone())}</span>
 				if on { <span class="pf-chk" aria-hidden="true"><i:check/></span> }
 			</button>
 		);
+		if let Some(family) = family.filter(|f| !f.symbol) {
+			super::font::set_family(ui, r.text, &family.name);
+		}
 	}
 }
 

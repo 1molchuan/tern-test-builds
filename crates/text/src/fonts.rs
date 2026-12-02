@@ -4,6 +4,7 @@
 
 use std::{
 	borrow::Cow,
+	collections::hash_map::Entry,
 	hash::{Hash, Hasher},
 	ops::Deref,
 	path::{Path, PathBuf},
@@ -14,6 +15,7 @@ use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, NormalizedCoord, Size},
+	raw::{TableProvider, tables::cmap::PlatformId},
 	string::StringId,
 };
 use smallvec::SmallVec;
@@ -667,6 +669,50 @@ pub fn family_key(name: &str) -> String {
 		.collect()
 }
 
+/// A font family a font picker offers ([`FontSystem::families`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyInfo {
+	/// The family's name as the platform lists it (or as it was registered):
+	/// what a family list names it by.
+	pub name:       String,
+	/// Whether its faces are fixed-pitch, fit for a terminal grid and code.
+	pub mono:       bool,
+	/// Whether it draws pictures, not letters (Webdings, Zapf Dingbats,
+	/// emoji): its name drawn in it reads as nothing.
+	pub symbol:     bool,
+	/// Whether the app registered it ([`FontSystem::add_face_data`]) rather
+	/// than the system having it installed.
+	pub registered: bool,
+}
+
+/// Whether `font` is fixed-pitch: its `post` table says so, or `i`, `M` and
+/// `W` (narrow, wide and widest in any proportional face) advance alike.
+fn fixed_pitch(font: &skrifa::FontRef) -> bool {
+	if font.post().is_ok_and(|post| post.is_fixed_pitch() != 0) {
+		return true;
+	}
+	let charmap = font.charmap();
+	let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+	let advance = |ch| metrics.advance_width(charmap.map(ch)?);
+	let i = advance('i');
+	i.is_some() && i == advance('M') && i == advance('W')
+}
+
+/// Whether `font` draws pictures, not letters: its `OS/2` family class is
+/// Symbolic, or its `cmap` is a Windows symbol one (Webdings, Wingdings).
+pub fn symbolic(font: &skrifa::FontRef) -> bool {
+	const SYMBOLIC_CLASS: i16 = 12;
+	font
+		.os2()
+		.is_ok_and(|os2| os2.s_family_class() >> 8 == SYMBOLIC_CLASS)
+		|| font.cmap().is_ok_and(|cmap| {
+			cmap
+				.encoding_records()
+				.iter()
+				.any(|r| r.platform_id() == PlatformId::Windows && r.encoding_id() == 0)
+		})
+}
+
 /// Told of each character no registered or installed face draws as text
 /// ([`FontSystem::on_missing`]), once per character.
 #[cfg(portable)]
@@ -978,6 +1024,47 @@ impl FontSystem {
 		self
 			.registrations
 			.push(Registration::Alias { family, to: to.to_owned() });
+	}
+
+	/// Every family a family list can name, sorted by name: the registered
+	/// `@font-face` families, then the installed ones no registered one
+	/// shadows ([`family_key`]), each once. Platform faces' names starting
+	/// with `.` (hidden system faces) are left out.
+	///
+	/// The installed ones are listed once per change to the installed fonts
+	/// ([`backend::installed_generation`]); the first listing asks the
+	/// platform's font service about every installed face.
+	pub fn families(&self) -> Vec<FamilyInfo> {
+		let _span = tracing::debug_span!("font_families").entered();
+		let mut at = HashMap::<String, usize>::default();
+		let mut families: Vec<FamilyInfo> = Vec::new();
+		for registration in &self.registrations {
+			let Registration::Face { family, data, .. } = registration else {
+				continue;
+			};
+			let font = skrifa::FontRef::from_index(data, 0).ok();
+			let mono = font.as_ref().is_some_and(fixed_pitch);
+			let key = family_key(family);
+			if let Some(&i) = at.get(&key) {
+				families[i].mono |= mono;
+				continue;
+			}
+			at.insert(key, families.len());
+			families.push(FamilyInfo {
+				name: family.clone(),
+				mono,
+				symbol: font.as_ref().is_some_and(symbolic),
+				registered: true,
+			});
+		}
+		for family in backend::installed_families(self).iter() {
+			if let Entry::Vacant(slot) = at.entry(family_key(&family.name)) {
+				slot.insert(families.len());
+				families.push(family.clone());
+			}
+		}
+		families.sort_by_cached_key(|family| family.name.to_lowercase());
+		families
 	}
 
 	/// The faces and aliases registered so far, for renderers that rebuild

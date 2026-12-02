@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use stencil_db::sqlite::ident::Quotes;
 use stencil_kit::{
-	MenuItem,
+	FontKind, FontPicker, MenuItem,
 	prefs::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
@@ -38,6 +38,10 @@ const ENCODINGS: [&str; 4] = ["UTF-8", "UTF-16", "UTF-16le", "UTF-16be"];
 
 /// The types a new field may get in Edit Table (DB4S's).
 const FIELD_TYPES: [&str; 5] = ["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"];
+
+/// The pickers of the grid's and the SQL editor's family: one family,
+/// fixed-pitch ones first.
+const FONTS: FontPicker = FontPicker { kind: FontKind::Mono, list: false };
 
 /// The font sizes the steppers allow (pt).
 fn font_steps() -> Steps {
@@ -438,12 +442,13 @@ fn database(app: &mut Tern) {
 /// Edit Cell, and what dragging from the structure writes.
 fn browser(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.databases.data_browser"));
-	text(
+	kit::font(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.databases.font"),
 		&stencil_i18n::tr!("prefs.databases.the_grid_s_font_family_empty_uses"),
 		&stencil_i18n::tr!("prefs.databases.monospace"),
+		FONTS,
 		|s| s.sqlite.browse_font.clone(),
 		|s, v| s.sqlite.browse_font = v,
 	);
@@ -635,12 +640,13 @@ fn browser(app: &mut Tern) {
 /// layout.
 fn sql(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.databases.sql_editor"));
-	text(
+	kit::font(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.databases.font"),
 		&stencil_i18n::tr!("prefs.databases.the_sql_editor_s_font_family_empty"),
 		&stencil_i18n::tr!("prefs.databases.monospace"),
+		FONTS,
 		|s| s.sqlite.editor_font.clone(),
 		|s, v| s.sqlite.editor_font = v,
 	);

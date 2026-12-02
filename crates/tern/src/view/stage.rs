@@ -75,6 +75,7 @@ use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
+	font::quoted_families,
 	motion::{
 		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, px, timing,
 		translate,
@@ -1450,7 +1451,7 @@ fn sync_face(app: &mut Tern) {
 	let faces = Faces::of(s);
 	let css = FontStyle::ALL.map(|face| match face {
 		FontStyle::Regular => profile::font_family(face.typed(s)),
-		_ => profile::quoted_families(face.typed(s)),
+		_ => quoted_families(face.typed(s)),
 	});
 	let mono = profile::font_list(&faces.code, profile::MONO_FAMILY);
 	let sans = profile::font_list(&faces.ui, profile::SANS_FAMILY);
@@ -1470,7 +1471,7 @@ fn sync_face(app: &mut Tern) {
 			style.clear_var("--tv-thicken");
 		}
 	}
-	let named = !profile::quoted_families(&faces.code).is_empty();
+	let named = !quoted_families(&faces.code).is_empty();
 	let html = app.ui.root();
 	let mut style = app.ui.style(html);
 	style.var("--sans", &sans).var("--mono", &mono);

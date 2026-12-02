@@ -36,13 +36,13 @@ use serde_json::{Value, json};
 use stencil_color::Rgba;
 use stencil_i18n::tr;
 use stencil_kit::{
-	Menu, MenuItem,
+	FontKind, FontPicker, Menu, MenuItem,
 	caret::{CaretShape, Pulse, Trail},
 	cell::CellAdjust,
 	focus,
 	prefs::{
-		Get, Set, Steps, actions, row, section, segmented, stack, stepper, stepper_input, switch,
-		text,
+		self, Get, Set, Steps, actions, row, section, segmented, stack, stepper, stepper_input,
+		switch, text,
 	},
 };
 use stencil_math::Vec2;
@@ -87,6 +87,10 @@ fn columns(app: &mut Tern, tiles: &[NodeId]) -> usize {
 		.max(1)
 }
 
+/// The pickers of the grid's and code's families (Font, its styles, Code
+/// font): fixed-pitch families first, each field a family list.
+const GRID_FONTS: FontPicker = FontPicker { kind: FontKind::Mono, list: true };
+
 /// The font sizes beside the Font and UI font fields: whole px, the number
 /// alone.
 const SIZES: Steps = Steps::new(FONT_RANGE.0 as i64, FONT_RANGE.1 as i64, 1);
@@ -119,21 +123,23 @@ pub fn build(app: &mut Tern) {
 		|s, v| s.font_weight = u16::try_from(v).unwrap_or(DEFAULT_WEIGHT),
 		Steps::new(i64::from(WEIGHT_RANGE.0), i64::from(WEIGHT_RANGE.1), 100),
 	);
-	text(
+	prefs::font(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.code_font"),
 		&stencil_i18n::tr!("prefs.appearance.monospace_text_outside_the_grid_editors_and"),
 		&stencil_i18n::tr!("prefs.appearance.ioskeley_mono_term"),
+		GRID_FONTS,
 		|s| s.code_font.clone(),
 		|s, v| s.code_font = v,
 	);
-	let ctl = text(
+	let ctl = prefs::font(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.ui_font"),
 		&stencil_i18n::tr!("prefs.appearance.the_interface_s_family_or_several_in"),
 		"Geist",
+		FontPicker { kind: FontKind::Text, list: true },
 		|s| s.ui_font.clone(),
 		|s, v| s.ui_font = v,
 	);
@@ -866,7 +872,8 @@ fn font_row(app: &mut Tern, sec: NodeId, style: FontStyle) {
 			(|s| s.font_family_bold_italic.clone(), |s, v| s.font_family_bold_italic = v)
 		},
 	};
-	let ctl = text(app, sec, &tr!(font_keys(style).0), &hint, &placeholder, get, set);
+	let ctl =
+		prefs::font(app, sec, &tr!(font_keys(style).0), &hint, &placeholder, GRID_FONTS, get, set);
 	if let Some(&input) = app.ui.children(ctl).first() {
 		app.ui
 			.on(input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {

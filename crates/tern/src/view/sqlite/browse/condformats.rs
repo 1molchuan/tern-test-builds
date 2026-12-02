@@ -11,8 +11,8 @@
 use stencil_db::sqlite::format::{self, Align, CondFormat};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
-	SelectOption, Side, form,
+	Checkbox, ColorWell, Dialog, DialogHandle, DialogSize, FontField, NumberField, NumberRange,
+	Select, SelectOption, Side, form,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -21,7 +21,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::formats::{self as fmt, Defaults, FONTS};
+use super::formats::{self as fmt, Defaults};
 use crate::view::Tern;
 
 /// The open manager.
@@ -267,12 +267,11 @@ fn row(
 			}
 		})
 		.mount(ui, r.colors);
-	Combo::<Tern>::default()
+	FontField::<Tern>::default()
 		.sm(true)
 		.label(tr!("sqlite.browse_condformats.font"))
 		.placeholder(tr!("sqlite.browse_condformats.grid_font"))
 		.value(f.font.clone())
-		.suggestions(FONTS.map(String::from).to_vec())
 		.on_change(move |app: &mut Tern, v: &str| {
 			let v = v.trim().to_owned();
 			set(app, id, i, |f| f.font = v);

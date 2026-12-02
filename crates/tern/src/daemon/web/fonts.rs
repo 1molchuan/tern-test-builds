@@ -29,6 +29,7 @@ use parking_lot::Mutex;
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::hex;
 use stencil_hash::HashMap;
+use stencil_kit::font::quoted_families;
 use stencil_ui::text::{FaceData, FaceId, FontSystem, TextStyle};
 
 use super::{Body, Head, Response, Server, log, origin_allowed, respond, send};
@@ -205,7 +206,7 @@ fn families(tab: Option<&str>, host: &Settings) -> String {
 	let tab = tab
 		.filter(|list| list.len() <= MAX_FAMILIES)
 		.and_then(stencil_editor::file::percent_decode)
-		.map_or_default(|list| profile::quoted_families(&list));
+		.map_or_default(|list| quoted_families(&list));
 	let host = profile::configured_families(host);
 	[tab, host]
 		.into_iter()
