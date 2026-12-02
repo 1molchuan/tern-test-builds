@@ -1,6 +1,6 @@
 /* Sessions: the session button in the tab bar and the palette's scope
    tabs. The button is a quiet tab-height chip that ends in a hairline
-   before the tabs. */
+   before the tabs, hidden while there is one session (sessions.rs). */
 
 .tn-session-tab {
 	position: relative;
@@ -34,6 +34,9 @@
 	}
 	&:active {
 		transform: scale(0.97);
+	}
+	&[hidden] {
+		display: none;
 	}
 	.ico {
 		width: 13px;

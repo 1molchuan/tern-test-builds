@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
 
+### Changed
+
+- While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
+
 ### Fixed
 
 - Tab peek and zoomed tmux rows no longer pick up stray backgrounds and borders
