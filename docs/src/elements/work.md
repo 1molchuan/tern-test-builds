@@ -176,8 +176,9 @@ ui.node("tool", {
 <figcaption>Collapsed with <code>preview = { tail = 3 }</code>. The chevron and the Copy and Rerun buttons show on hover.</figcaption>
 </figure>
 
-**Fold.** With Tern's *Fold work* switch (Settings › Agents › Chat; off by default) on, two or more
-consecutive steps among `main`'s children go under one `div.sf-work-head` reading
+**Fold.** With Tern's *Fold work* switch (Settings › Agents › Chat; off by default) on,
+consecutive steps among `main`'s children (a lone call included, events alone not)
+go under one `div.sf-work-head` reading
 "Worked for 12.3s" (the summed `took`), or a shimmering "Working" while the agent
 still works on it. A step is a `tool` node, or a reply (a `col`
 or `message` with `chatPart = "reply"`) holding only thoughts (`chatPart =
@@ -214,18 +215,16 @@ files and the accent when it ran an outside program, its tooltip in words
 (`"read"` leaves none). The Spotlight notes on a step (role
 `omp.tool.spotlight`) always fold: the line reads their star and the tokens they
 saved together ("★ 2.2k"), a click on it running the first note's `click` action
-(omp opens the comparison). A run shows its last step whole (`.sf-work-now`) under
-the lines of the four before it, the head naming the tools and count of the
-steps before those (their icons and "+12"), until the agent goes on after it: a
-reply with more than thoughts and no failure (`interrupted`, omp's
-`omp.assistant.abort` and `omp.error*`) once nothing in it streams (no `md` with
-`stream`, no `live` thought), or another tool call, unless a reply that has not
-finished (still streaming, interrupted or failed) came before it with no prompt
-between. A cancel, an interrupted reply (its partial text and the call it cut
-included), a failed request, a prompt alone, thoughts or an answer still
-streaming leave it open. It then folds
-to its head, and a click on the head lines up
-every step. A click on a line opens its step under it (`.sf-work-open`), the line
+(omp opens the comparison). A run shows the lines of its last five steps, the
+head naming the tools and count of the steps before those (their icons and
+"+12"); a thought read in full (Tern's *Fold thinking* off) counts a step per
+step of its rail, so the head holds the first ones of a long thought. While the
+agent works on the run (nothing follows it but an answer still streaming, no
+finished turn's usage footer is in it and its last call is not `cancelled`), its
+last step shows whole (`.sf-work-now`); once an answer, a cancel, an interrupted
+reply, a failed request, a prompt or the turn's end comes, that step folds to its
+line too. A click on the head lines up every step, and a second folds them back.
+A click on a line opens its step under it (`.sf-work-open`), the line
 standing for its own head: what the step folds away (its thoughts, a tool's hidden
 body) opens, while a tool or card collapsed to a `preview` keeps it, its button
 opening the rest. A second click folds it back, closing what opened. The blocks of a run

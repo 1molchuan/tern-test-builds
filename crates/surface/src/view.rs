@@ -1718,6 +1718,13 @@ pub struct Transcript {
 	pub folds:              HashMap<String, fold::Head>,
 	/// `main`: what of the work fold closes and grows in ([`fold::Motion`]).
 	pub(crate) fold_motion: fold::Motion,
+	/// How many steps each thought body's rail reads, by its `md` id, at the
+	/// node's version ([`kinds::md::rail_len`]): the work fold counts a thought
+	/// reading inline by them.
+	pub(crate) rail_lens:   HashMap<String, (u64, usize)>,
+	/// The first steps of each thought body's rail the work fold holds out of
+	/// sight, by its `md` id ([`kinds::md::skip`]).
+	pub(crate) rail_skips:  HashMap<String, usize>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
 	pub thoughts:           HashMap<String, thoughts::Chain>,

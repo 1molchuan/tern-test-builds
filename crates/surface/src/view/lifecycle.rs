@@ -50,6 +50,8 @@ impl View {
 				aside:       false,
 				folds:       HashMap::default(),
 				fold_motion: fold::Motion::default(),
+				rail_lens:   HashMap::default(),
+				rail_skips:  HashMap::default(),
 				thoughts:    HashMap::default(),
 			},
 			scrolling: Scrolling::default(),

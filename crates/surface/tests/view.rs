@@ -11998,19 +11998,19 @@ fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	]}]]));
 	pane.sync();
 	let heads = with_class(&pane, "sf-work-head");
-	assert_eq!(heads.len(), 1, "one tool and its note make no run");
-	assert_eq!(work_lines(&pane), ["Bash", "Read"], "a finished run reads its steps' lines");
+	assert_eq!(heads.len(), 2, "one tool and its note make a run of their own");
+	assert_eq!(work_lines(&pane), ["Bash", "Read", "Bash"], "a finished run reads its steps' lines");
 	pane.click(heads[0]);
 	pane.sync();
 	pane.pass(FOLDED_MS);
-	assert_eq!(work_lines(&pane), ["Bash", "Read"], "notes add no step");
+	assert_eq!(work_lines(&pane), ["Bash", "Read", "Bash"], "notes add no step");
 	let ui = &pane.app.ui;
-	for id in ["t1", "n1", "t2", "n2", "n3"] {
+	for id in ["t1", "n1", "t2", "n2", "n3", "t3", "n4"] {
 		let el = pane.el(id).expect("drawn");
 		let folded = ui.has_class(el, "sf-work") && ui.has_class(el, "sf-folded");
 		assert!(folded, "{id} folds with its run");
 	}
-	for id in ["q", "a", "t3", "n4"] {
+	for id in ["q", "a", "b"] {
 		assert!(!ui.has_class(pane.el(id).expect("drawn"), "sf-work"), "{id} is no run's");
 	}
 }
@@ -12634,53 +12634,40 @@ fn the_rewind_caption_over_a_runs_answer_leaves_its_time_and_over_a_step_splits_
 }
 
 #[test]
-fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
+fn a_cancelled_run_folds_its_last_step_at_once() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		bash("t0", "Build it", "done"),
-		bash("t1", "Test it", "cancelled"),
-		json!({"id": "x", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		bash("t1", "Test it", "running"),
+	]);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t1").expect("drawn"), "sf-work-now"),
+		"the call running shows whole"
+	);
+	// The user cancels: omp cuts the call and labels the abort.
+	pane.frame(json!([
+		["set", "t1", {"status": "cancelled"}],
+		["add", "x", "main", null, {"id": "x", "k": "col", "p": {"role": "omp.assistant"}, "c": [
 			{"id": "x.0", "k": "text", "p": {"role": "omp.assistant.abort",
 				"spans": [{"t": "Operation aborted", "s": "error"}]}},
-		]}),
-		json!({"id": "p2", "k": "card", "p": {"role": "omp.user"}, "c": [
-			{"id": "p2.md", "k": "md", "p": {"text": "Go on"}},
-		]}),
-	]);
-	assert_eq!(work_lines(&pane), ["Build it"], "neither the cancel nor the prompt folds it");
-	assert!(
-		pane
-			.app
-			.ui
-			.has_class(pane.el("t1").expect("drawn"), "sf-work-now")
-	);
-	// Interrupted while writing, the reply's partial text answers nothing
-	// either.
-	pane.frame(
-		json!([["add", "x.md", "x", "x.0", {"id": "x.md", "k": "md", "p": {"text": "So the"}}]]),
-	);
-	pane.sync();
-	assert_eq!(work_lines(&pane), ["Build it"], "the interrupted reply folds nothing");
-	pane.frame(json!([["add", "t2", "main", null, bash("t2", "Retry it", "running")]]));
+		]}],
+	]));
 	pane.sync();
 	pane.pass(FOLDED_MS);
-	assert_eq!(
-		work_lines(&pane),
-		["Build it", "Test it"],
-		"the agent going on folds it to its lines"
-	);
-	assert!(
-		pane
-			.app
-			.ui
-			.has_class(pane.el("t1").expect("drawn"), "sf-folded")
-	);
+	assert_eq!(work_lines(&pane), ["Build it", "Test it"], "nothing works on it: it folds");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(pane.el("t1").expect("drawn"), "sf-folded"));
+	let head = with_class(&pane, "sf-work-head")[0];
+	assert!(!ui.has_class(head, "working"));
 }
 
 #[test]
-fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open() {
+fn a_run_folds_once_its_answer_finishes_or_its_turn_is_cut_or_ends() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	// The last head's label, and whether it reads the agent still working.
@@ -12733,36 +12720,69 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 		["add", "t4", "main", null, bash("t4", "Write it", "cancelled")],
 	]));
 	pane.sync();
+	pane.pass(FOLDED_MS);
+	let cut = ["Build it", "Test it", "Tag it", "Push it", "Write it"];
 	assert_eq!(
 		work_lines(&pane),
-		["Build it", "Test it", "Tag it"],
-		"neither the interrupted reply nor its call folds it"
+		cut,
+		"the interrupted run folds, and the call it cut is a run of its own, folded too"
 	);
-	assert!(!reads(&pane).1, "an interrupted run is open, yet nothing works on it");
+	assert_eq!(reads(&pane), ("Worked".to_owned(), false), "nothing works on the cut call");
 	pane.frame(json!([["add", "p3", "main", null, {"id": "p3", "k": "card",
 		"p": {"role": "omp.user"}, "c": [{"id": "p3.md", "k": "md", "p": {"text": "Go on"}}]}]]));
 	pane.sync();
-	assert_eq!(work_lines(&pane), ["Build it", "Test it", "Tag it"], "nor the prompt alone");
+	assert_eq!(work_lines(&pane), cut, "the prompt changes none of it");
+	// A lone call shows whole while it runs, under a head of its own.
 	pane.frame(json!([["add", "t5", "main", null, bash("t5", "Push again", "running")]]));
 	pane.sync();
-	pane.pass(FOLDED_MS);
-	assert_eq!(
-		work_lines(&pane),
-		["Build it", "Test it", "Tag it", "Push it"],
-		"the call after the prompt folds it to its lines"
+	assert_eq!(work_lines(&pane), cut);
+	assert_eq!(reads(&pane), ("Working".to_owned(), true));
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t5").expect("drawn"), "sf-work-now")
 	);
 	// A turn ending on its calls leaves its footer in an empty reply: done.
-	pane.frame(json!([["add", "t6", "main", null, bash("t6", "Tag again", "running")]]));
-	pane.sync();
-	assert!(reads(&pane).1, "nothing after the run: the agent works on it");
 	pane.frame(json!([
-		["set", "t6", {"status": "done"}],
+		["set", "t5", {"status": "done"}],
 		["add", "z", "main", null, {"id": "z", "k": "col", "p": {"role": "omp.assistant"}, "c": [
 			{"id": "z.usage", "k": "row", "p": {"role": "omp.turn.usage"}},
 		]}],
 	]));
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(reads(&pane), ("Worked".to_owned(), false), "the turn's footer ends it");
+	assert!(work_lines(&pane).ends_with(&["Push again".to_owned()]), "its call folds to a line");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t5").expect("drawn"), "sf-folded")
+	);
+}
+
+#[test]
+fn a_lone_call_between_answers_shows_whole_while_it_runs_then_folds_under_its_head() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		answer("a0"),
+		bash("t0", "Count it", "running"),
+	]);
+	let ui = &pane.app.ui;
+	let call = pane.el("t0").expect("drawn");
+	assert!(ui.has_class(call, "sf-work-now") && !ui.has_class(call, "sf-folded"));
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "it heads a run of its own");
+	pane.frame(json!([
+		["set", "t0", {"status": "done"}],
+		["add", "a1", "main", null, answer("a1")],
+	]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), ["Count it"], "the agent went on: it folds to its line");
+	assert!(pane.app.ui.has_class(call, "sf-folded"));
 }
 
 #[test]
@@ -13089,6 +13109,58 @@ fn with_thoughts_expanded_a_thought_reads_inline_its_first_step_marked_by_the_br
 			.any(|&c| ui.has_class(c, "sf-step-ic"))
 	};
 	assert!(brain(steps[0]) && !brain(steps[1]), "the brain marks the first step alone");
+}
+
+#[test]
+fn a_long_thought_read_inline_counts_its_rail_steps_so_its_head_folds_it() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.thoughts = true;
+	let text = (0..8)
+		.map(|i| format!("I'm checking part {i} of the cache."))
+		.collect::<Vec<_>>()
+		.join("\n\n");
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "r0.k0", "k": "section", "p": {"role": "omp.thinking", "head": "r0.k0/head",
+				"collapsible": true, "collapsed": true, "took": 288_000}, "c": [
+				{"id": "r0.k0/head", "k": "text", "p": {"text": "Thought"}},
+				{"id": "r0.k0/body", "k": "md", "p": {"text": text}},
+			]},
+		]}),
+		answer("a"),
+	]);
+	// The rail's steps shown, and whether the first of them holds the brain.
+	let shown = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let rail = pane.el("r0.k0/body").expect("drawn");
+		let steps: Vec<NodeId> = ui
+			.children(rail)
+			.iter()
+			.copied()
+			.filter(|&c| ui.has_class(c, "sf-step"))
+			.collect();
+		let brain = steps.first().is_some_and(|&s| {
+			ui.children(s)
+				.iter()
+				.any(|&c| ui.has_class(c, "sf-step-ic"))
+		});
+		(steps.len(), brain)
+	};
+	assert_eq!(shown(&pane), (5, true), "one thought of eight steps shows its last five");
+	let more = with_class(&pane, "sf-work-more")[0];
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+3");
+	let head = with_class(&pane, "sf-work-head")[0];
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(shown(&pane), (8, true), "the head lines up every step");
+	assert!(pane.app.ui.parent(more).is_none(), "it holds nothing");
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(shown(&pane), (5, true), "and folds them back to the last five");
 }
 
 #[test]

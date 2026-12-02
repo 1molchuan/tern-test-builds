@@ -53,12 +53,12 @@
 
 /* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for 12.3s ›" heads a
    run of tool calls and thoughts read one line per step (icon · intent, the command and time on
-   hover). A run still growing shows its last step whole (.sf-work-now) under the lines of the
-   four before it; a finished one folds to its head, which lines up every step. The head, the
-   lines and a step shown whole stack flush: they take back main's gap (--sf-work-gap, which
-   each chat sheet sets to its own). A line's icon sits where a tool head's does and its text
-   where a thought's does, so a step shown whole lines up with the lines. Chat sheets restyle
-   all of it. */
+   hover). A run the agent still works on shows its last step whole (.sf-work-now) under the lines
+   of the four before it; once it does not, that step folds to its line too, and the head lines
+   up every step. The head, the lines and a step shown whole stack flush: they take back main's
+   gap (--sf-work-gap, which each chat sheet sets to its own). A line's icon sits where a tool
+   head's does and its text where a thought's does, so a step shown whole lines up with the
+   lines. Chat sheets restyle all of it. */
 .sf-main {
 	--sf-work-gap: var(--sf-block-gap);
 }

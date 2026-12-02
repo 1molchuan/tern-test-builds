@@ -28,13 +28,14 @@
 //! run's last step: they fold inside the reply, its line sits before it; the
 //! thoughts opening an answer no work comes before in the turn are a run of
 //! their own, that one step. A
-//! run of one tool call gets no head, nor does one of events alone (its blocks
-//! show as themselves); one thought alone does. While the agent still works
-//! on a run (nothing after it but an answer being written, no finished turn's
-//! footer in it, [`Run::working`]), its head reads "Working", shimmering,
-//! its chevron as once the run is done (`›` while it holds steps, `⌄` showing
-//! every one). The head's duration runs from the first step's that is no event,
-//! by its `at` (when the program says the block began), to where the last of
+//! run of events alone gets no head (its blocks show as themselves); one step
+//! of the agent's own, a lone call or thought, does. While the agent still
+//! works on a run (nothing after it but an answer being written, no finished
+//! turn's footer in it, its last call not one the turn cut, `cancelled`:
+//! [`Run::working`]), its head reads "Working", shimmering, its chevron as
+//! once the run is done (`›` while it holds steps, `⌄` showing every one).
+//! The head's duration runs from the first step's that is no event, by its
+//! `at` (when the program says the block began), to where the last of
 //! them ended ([`ended`]: a block's `at` plus its own `took`) or its answer's
 //! `at` when that comes later, plus the thoughts opening that answer: a run a
 //! toast, an interrupt or a prompt ends still reads the time it took. Without
@@ -64,18 +65,17 @@
 //! the line reads their star and the tokens they saved together ("★ 2.2k",
 //! [`Spot`]), always shown, and a click on it runs the first note's click
 //! action. The steps the head holds add theirs up on its line ([`More`]).
-//! Which steps show ([`Head::show`]):
-//! - a run shows the lines of its last [`RECENT`] + 1 steps, open or done,
-//!   holding the steps before them only when two or more (else they show);
-//! - an open run shows its last step whole (`sf-work-now`), and a thought still
-//!   streaming whole until it ends;
-//! - a run is done once the agent goes on after it, its last step then a line
-//!   too, never whole: a reply that answers ([`answer`]: more than thoughts, no
-//!   failure, not `interrupted`) once nothing in it streams ([`streams`]), or a
-//!   tool call, unless it follows a reply that has not finished (streaming,
-//!   interrupted, failed) with no prompt between; so a cancel, an interrupted
-//!   reply and the call it cut, a failed request, a prompt alone, thoughts, an
-//!   event or an answer still being written leave it open;
+//! Which steps show ([`Head::plan`]):
+//! - a run shows its last [`RECENT`] + 1 steps, working or not, holding the
+//!   ones before them only when two or more (else they show); a thought reading
+//!   inline counts a step per step of its rail ([`Body`]), so the head holds
+//!   the first ones of a long one and its rail shows the rest
+//!   ([`kinds::md::skip`]);
+//! - while the agent works on the run ([`Run::working`]), its last step shows
+//!   whole (`sf-work-now`), and a thought still streaming whole until it ends;
+//!   once it does not, whether it answered, went on with a call, was cancelled
+//!   or interrupted, failed, or the turn ended, that step is a line too, never
+//!   whole;
 //! - the steps the head holds while others show read on a line of their own
 //!   under it (and under its pictures), over the lines that show: their tools'
 //!   icons, "+12" and the tokens their Spotlight notes saved ([`More`]);
@@ -142,7 +142,7 @@ use crate::{
 	view::{self, Cx, State},
 };
 
-/// Steps a run still growing shows as lines above its last.
+/// Steps a run shows above its last before the head holds the rest.
 const RECENT: usize = 4;
 
 /// How long the fold's motion runs (ms): what folds closing, and what takes
@@ -165,10 +165,11 @@ pub struct Head {
 	more:         More,
 	/// The pictures the run's reads showed, right under the head.
 	shots:        Shots,
-	/// The run's steps, first to last (two or more).
+	/// The run's steps, first to last.
 	steps:        Vec<Step>,
-	/// Another block follows the run.
-	done:         bool,
+	/// The agent still works on the run ([`Run::working`]): its last step
+	/// shows whole.
+	working:      bool,
 	/// Its thoughts read inline ([`Show::Inline`]) rather than as "Thought
 	/// for 3s" lines: thoughts never fold ([`Env::expand_thoughts`]).
 	///
@@ -220,24 +221,54 @@ impl Head {
 		self.all = all;
 	}
 
-	/// What step `i` shows.
-	fn show(&self, i: usize) -> Show {
+	/// What each step shows, and how many steps the head holds in all.
+	///
+	/// A step counts one, a thought reading inline one per step of its rail
+	/// ([`Step::units`]): the run shows its last [`RECENT`] + 1 and the head
+	/// holds those before, the first steps of a thought's rail when it holds
+	/// only part of it.
+	fn plan(&self) -> (Vec<Plan>, usize) {
 		let last = self.steps.len() - 1;
-		let all = self.all();
-		if !self.done && (i == last || self.steps[i].live) {
-			// The growing step, or a thought still streaming.
-			Show::Now
-		} else if !all && last.saturating_sub(RECENT) >= 2 && i + RECENT < last {
-			// Held only two or more at once: the row holding them takes a
-			// line, so holding one saves nothing.
-			Show::Gone
-		} else if self.inline && matches!(self.steps[i].act, Act::Thoughts) {
-			Show::Inline
-		} else if self.opened.contains(&self.steps[i].ids[0]) {
-			Show::Open
-		} else {
-			Show::Line
-		}
+		// The growing step, or a thought still streaming.
+		let now = |i: usize| (self.working && i == last) || self.steps[i].live;
+		let inline = |i: usize| self.inline && matches!(self.steps[i].act, Act::Thoughts);
+		let units = |i: usize| {
+			if inline(i) && !now(i) {
+				self.steps[i].units()
+			} else {
+				1
+			}
+		};
+		let total: usize = (0..=last).map(units).sum();
+		// Held only two or more at once: the row holding them takes a line,
+		// so holding one saves nothing.
+		let mut left = match total.saturating_sub(RECENT + 1) {
+			n if n >= 2 && !self.all() => n,
+			_ => 0,
+		};
+		let mut held = 0;
+		let plan = (0..=last)
+			.map(|i| {
+				if now(i) {
+					return Plan { show: Show::Now, held: 0 };
+				}
+				let n = units(i);
+				let take = left.min(n);
+				left -= take;
+				held += take;
+				let show = if take == n {
+					Show::Gone
+				} else if inline(i) {
+					Show::Inline
+				} else if self.opened.contains(&self.steps[i].ids[0]) {
+					Show::Open
+				} else {
+					Show::Line
+				};
+				Plan { show, held: take }
+			})
+			.collect();
+		(plan, held)
 	}
 }
 
@@ -385,15 +416,21 @@ impl More {
 		}
 	}
 
-	/// Shows the steps of `steps` that `gone` holds; none held, or nothing
-	/// else showing, it keeps what it showed for [`place`] to take it out.
-	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], gone: &[bool]) {
-		let held = gone.iter().filter(|&&g| g).count();
-		self.shown_row = held > 0 && held < steps.len();
+	/// Shows the `held` steps `plan` holds of `steps` ([`Head::plan`]); none
+	/// held, or nothing else showing, it keeps what it showed for [`place`]
+	/// to take it out.
+	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], plan: &[Plan], held: usize) {
+		self.shown_row = held > 0 && plan.iter().any(|p| p.show != Show::Gone);
 		if !self.shown_row {
 			return;
 		}
-		let held_steps = || steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s);
+		let held_steps = || {
+			steps
+				.iter()
+				.zip(plan)
+				.filter(|(_, p)| p.held > 0)
+				.map(|(s, _)| s)
+		};
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
 		for step in held_steps() {
 			let icon = step.icon();
@@ -435,6 +472,15 @@ impl More {
 	}
 }
 
+/// What a step shows, and how many of its steps the head holds: all when
+/// [`Show::Gone`], the first ones of a thought's rail when
+/// [`Show::Inline`], else none.
+#[derive(Clone, Copy)]
+struct Plan {
+	show: Show,
+	held: usize,
+}
+
 /// What a step shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Show {
@@ -467,12 +513,13 @@ impl Show {
 
 /// One run of steps, from the document.
 struct Run {
-	/// Its steps (two or more).
+	/// Its steps.
 	steps: Vec<Step>,
 	/// How long it took (the module docs say how), none when nothing says.
 	took:  Option<f64>,
-	/// Nothing follows it but an answer still being written, and no step
-	/// holds a finished turn's footer ([`footer`]).
+	/// Nothing follows it but an answer still being written, no step holds a
+	/// finished turn's footer ([`footer`]) and its last call is not one the
+	/// turn cut (`cancelled`).
 	live:  bool,
 	/// Another block follows it.
 	done:  bool,
@@ -609,19 +656,31 @@ enum Act {
 struct Step {
 	/// Its blocks, the work block first: `main`'s children, or the thought
 	/// sections opening an answer's reply.
-	ids:  Vec<String>,
+	ids:    Vec<String>,
 	/// The block of `main` its line sits before: its first, or the reply
 	/// its thoughts open.
-	at:   String,
+	at:     String,
 	/// How long it took (ms), when the program says.
-	took: Option<f64>,
+	took:   Option<f64>,
 	/// What it is.
-	act:  Act,
+	act:    Act,
 	/// The Spotlight note on it, as its line shows it.
-	spot: Option<Spot>,
+	spot:   Option<Spot>,
 	/// A thought still streaming: it shows whole, folding into no line until
-	/// it ends ([`Head::show`]).
-	live: bool,
+	/// it ends ([`Head::plan`]).
+	live:   bool,
+	/// A thought's bodies, while thoughts read inline: what the head counts
+	/// it by and holds of it ([`Head::plan`]).
+	bodies: Vec<Body>,
+}
+
+/// A thought step's body (an `md` right under a thought section, which
+/// draws on a rail, [`kinds::md`]): its id, the step's block holding it
+/// (an index into [`Step::ids`]) and how many steps its rail reads.
+struct Body {
+	md:    String,
+	block: usize,
+	steps: usize,
 }
 
 /// A step's Spotlight notes as its line shows them: their star and the
@@ -1034,11 +1093,23 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 /// Finds the runs again: the heads and lines no run wants go, blocks outside
 /// every run lose the marks, and each head reads its run.
 fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
-	let runs = if cx.env.fold_work {
+	let mut runs = if cx.env.fold_work {
 		runs(cx.doc(), main)
 	} else {
 		Vec::new()
 	};
+	// Thoughts read inline count by their rails' steps.
+	if cx.env.expand_thoughts {
+		let doc = cx.doc();
+		let lens = &mut cx.st.transcript.rail_lens;
+		for step in runs
+			.iter_mut()
+			.flat_map(|r| &mut r.steps)
+			.filter(|s| matches!(s.act, Act::Thoughts))
+		{
+			step.bodies = bodies(doc, &step.ids, lens);
+		}
+	}
 	let keep: HashSet<&str> = runs.iter().map(|r| r.steps[0].ids[0].as_str()).collect();
 	// Every block the runs drawn marked, to unmark those no run wants now.
 	let marked: Vec<String> = cx
@@ -1138,7 +1209,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		cx.ui
 			.set_attr(head.el, "aria-label", aria.trim_end().to_owned());
 		head.steps = run.steps;
-		head.done = run.done;
+		head.working = working;
 		head.inline = cx.env.expand_thoughts;
 		for step in &head.steps {
 			if let Some(line) = head.lines.get_mut(&step.ids[0]) {
@@ -1147,6 +1218,58 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		}
 		draw_shots(cx, &key, shots);
 	}
+	release_rails(cx.ui, cx.st);
+}
+
+/// Shows whole again the rails whose first steps a head held ([`apply`])
+/// that no run's thought counts any more: its run or thought gone, or
+/// thoughts no longer reading inline.
+fn release_rails<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
+	if st.transcript.rail_skips.is_empty() {
+		return;
+	}
+	let stale: Vec<String> = {
+		let counted: HashSet<&str> = st
+			.transcript
+			.folds
+			.values()
+			.flat_map(|h| &h.steps)
+			.flat_map(|s| &s.bodies)
+			.map(|b| b.md.as_str())
+			.collect();
+		st.transcript
+			.rail_skips
+			.keys()
+			.filter(|md| !counted.contains(md.as_str()))
+			.cloned()
+			.collect()
+	};
+	for md in stale {
+		kinds::md::skip(ui, st, &md, 0);
+	}
+}
+
+/// The bodies of thought step blocks `ids` (thought-only replies, or the
+/// thought sections opening an answer), their rails' steps counted
+/// ([`kinds::md::rail_len`], remembered in `lens`).
+fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize)>) -> Vec<Body> {
+	let mut out = Vec::new();
+	for (block, id) in ids.iter().enumerate() {
+		let Some(node) = doc.get(id) else {
+			continue;
+		};
+		let own = view::is_thought(node);
+		let sections = std::iter::once(node)
+			.filter(|_| own)
+			.chain(doc.children(node).filter(|k| !own && view::is_thought(k)));
+		for section in sections {
+			for md in doc.children(section).filter(|k| k.kind() == Kind::Md) {
+				let steps = kinds::md::rail_len(lens, md);
+				out.push(Body { md: md.id().to_owned(), block, steps });
+			}
+		}
+	}
+	out
 }
 
 /// Mounts a head for the run starting at `key`, with its toggle handlers.
@@ -1168,7 +1291,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		more,
 		shots,
 		steps: Vec::new(),
-		done: false,
+		working: false,
 		inline: false,
 		all: false,
 		opened: HashSet::default(),
@@ -1532,11 +1655,11 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 	let Some(head) = st.transcript.folds.get_mut(&key) else {
 		return false;
 	};
-	let show = head.show(i);
-	if show.blocks() {
+	let Plan { show, held } = head.plan().0[i];
+	if show.blocks() && held == 0 {
 		return false;
 	}
-	if show == Show::Gone {
+	if held > 0 {
 		head.show_all(true);
 	}
 	head.opened.insert(head.steps[i].ids[0].clone());
@@ -1554,10 +1677,8 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
-	let gone: Vec<bool> = (0..head.steps.len())
-		.map(|i| head.show(i) == Show::Gone)
-		.collect();
-	head.more.draw(ui, &head.steps, &gone);
+	let (plan, held) = head.plan();
+	head.more.draw(ui, &head.steps, &plan, held);
 	let main = st.regions[0];
 	let motion = &mut st.transcript.fold_motion;
 	let expanded = |all: bool| if all { "true" } else { "false" };
@@ -1578,12 +1699,35 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	let hand = ms.is_some() && motion.moving.contains(key);
 	// Steps whose disclosures their opening opened close now.
 	let mut shut: Vec<&str> = Vec::new();
-	for (i, step) in head.steps.iter().enumerate() {
-		let show = head.show(i);
+	// The rails whose first steps the head holds, as they change.
+	let mut skips: Vec<(String, usize)> = Vec::new();
+	for (step, &Plan { show, held }) in head.steps.iter().zip(&plan) {
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
+		// A thought shown in part: its rails' first steps stay out of sight,
+		// and a block whose every rail they cover folds with them.
+		let held = if show == Show::Inline { held } else { 0 };
+		let mut left = held;
+		for body in &step.bodies {
+			let n = left.min(body.steps);
+			left -= n;
+			if st.transcript.rail_skips.get(&body.md).copied().unwrap_or(0) != n {
+				skips.push((body.md.clone(), n));
+			}
+		}
+		let covered = |block: usize| {
+			let mut end = None;
+			let mut sum = 0;
+			for body in &step.bodies {
+				sum += body.steps;
+				if body.block == block {
+					end = Some(sum);
+				}
+			}
+			end.is_some_and(|end| end <= held)
+		};
 		let mut closing = false;
-		for id in &step.ids {
-			let folded = !show.blocks() || notes.contains(id);
+		for (j, id) in step.ids.iter().enumerate() {
+			let folded = !show.blocks() || notes.contains(id) || (held > 0 && covered(j));
 			let el = st.nodes.get(id).map(|m| m.el);
 			let closes = el.is_some_and(|el| {
 				if !folded {
@@ -1648,6 +1792,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			st.toggle(ui, &id);
 		}
 	}
+	for (md, n) in skips {
+		kinds::md::skip(ui, st, &md, n);
+	}
 }
 
 /// Seats the head and lines of the run at `key` right before the first
@@ -1666,6 +1813,7 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 	};
 	let motion = &mut st.transcript.fold_motion;
 	let moving = motion.moving.remove(key) && ms.is_some();
+	let (plan, _) = head.plan();
 	for (i, step) in head.steps.iter().enumerate() {
 		let block = st
 			.nodes
@@ -1674,7 +1822,7 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 			.filter(|&el| ui.parent(el) == Some(region));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
 		let lined = line.is_some_and(|line| {
-			if head.show(i).line() {
+			if plan[i].show.line() {
 				motion.stay(ui, line);
 				return true;
 			}
@@ -2014,7 +2162,7 @@ fn ease_top<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: f32, ms: f64) {
 	);
 }
 
-/// The runs of steps among `main`'s children (two steps or more).
+/// The runs of steps among `main`'s children.
 fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
@@ -2022,8 +2170,8 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	// chains to it, as `crate::thoughts` draws them.
 	let mut thinking = false;
 	// Runs a prompt, a cancel or another block of no finished answer ended:
-	// they fold once the agent goes on (a finished answer, a tool call), not
-	// before.
+	// they are done once the agent goes on (a finished answer, a tool call),
+	// not before ([`Run::working`]).
 	let mut waiting: Vec<usize> = Vec::new();
 	// The last reply since the last prompt has not finished (it streams, was
 	// interrupted or failed): a call after it, such as the one an interrupted
@@ -2100,9 +2248,7 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 							step.took = sum(step.took, took);
 							step.ids.extend(ids);
 						} else {
-							let at = (**id).to_owned();
-							let act = Act::Thoughts;
-							cur.push(Step { ids, at, took, act, spot: None, live });
+							cur.push(Step::opening(ids, id, took, live));
 						}
 					}
 					close(doc, &mut out, &mut cur, finished, Some(node));
@@ -2111,9 +2257,7 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 				// turn: they are its run's one step, folding once it ends.
 				(None, Some(node)) if answer(doc, node) => {
 					if let Some((ids, took, live)) = opening_thoughts(doc, node) {
-						let at = (**id).to_owned();
-						let act = Act::Thoughts;
-						cur.push(Step { ids, at, took, act, spot: None, live });
+						cur.push(Step::opening(ids, id, took, live));
 					}
 					close(doc, &mut out, &mut cur, finished, Some(node));
 				},
@@ -2181,7 +2325,27 @@ fn footer(node: &Node) -> bool {
 impl Step {
 	/// The step of work block `id` (also where its line sits).
 	fn new(id: &str, took: Option<f64>, act: Act) -> Self {
-		Self { ids: vec![id.to_owned()], at: id.to_owned(), took, act, spot: None, live: false }
+		Self {
+			ids: vec![id.to_owned()],
+			at: id.to_owned(),
+			took,
+			act,
+			spot: None,
+			live: false,
+			bodies: Vec::new(),
+		}
+	}
+
+	/// The step of thought sections `ids` opening reply `at`, before its
+	/// answer ([`opening_thoughts`]).
+	fn opening(ids: Vec<String>, at: &str, took: Option<f64>, live: bool) -> Self {
+		Self { ids, live, ..Self::new(at, took, Act::Thoughts) }
+	}
+
+	/// What the head counts it as ([`Head::plan`]): its bodies' rail steps,
+	/// at least one.
+	fn units(&self) -> usize {
+		self.bodies.iter().map(|b| b.steps).sum::<usize>().max(1)
 	}
 
 	/// Its icon: the tool's, a brain for thoughts, an event's own.
@@ -2293,12 +2457,10 @@ fn empty_reply(doc: &Document, block: &Node) -> bool {
 	part::chat(block) == Some(Chat::Reply) && doc.children(block).all(footer)
 }
 
-/// Ends the run in `cur`, keeping it when it has two steps or more, or one
-/// that is thinking (its thought's rail reads under the head), and not only
-/// events: `done` when the agent went on after it, `next` the block ending
-/// it.
+/// Ends the run in `cur`, keeping it unless it holds only events: `done`
+/// when the agent went on after it, `next` the block ending it.
 fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, next: Option<&Node>) {
-	if cur.iter().all(Step::is_event) || matches!(&cur[..], [s] if matches!(s.act, Act::Call(_))) {
+	if cur.iter().all(Step::is_event) {
 		cur.clear();
 		return;
 	}
@@ -2320,7 +2482,14 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 		(end >= start).then_some(end - start)
 	};
 	let took = stamped().or_else(|| steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b));
-	let live = next.is_none_or(|n| streams(doc, n))
+	// The turn cut its last call (an interrupt, a cancel): nothing works on
+	// it, whether a block follows or not.
+	let cut = steps
+		.iter()
+		.rfind(|s| !s.is_event())
+		.is_some_and(|s| matches!(&s.act, Act::Call(c) if c.status == "cancelled"));
+	let live = !cut
+		&& next.is_none_or(|n| streams(doc, n))
 		&& !steps
 			.iter()
 			.flat_map(|s| &s.ids)

@@ -253,10 +253,11 @@ pub(super) struct Rail {
 
 impl Rail {
 	/// Puts chunk views `roots` (one per chunk, in order) on `steps` under
-	/// `el`; `picked` holds the steps the user opened (true) or folded,
-	/// `stream` says the thought is still being written and `hold` that
-	/// every step stays open ([`hold`]). A shown step that opens or folds
-	/// goes on `moves` with its height, to ease from it ([`ease`]).
+	/// `el`, all but the first `skip` the work fold holds ([`Rail::seat`]);
+	/// `picked` holds the steps the user opened (true) or folded, `stream`
+	/// says the thought is still being written and `hold` that every step
+	/// stays open ([`hold`]). A shown step that opens or folds goes on
+	/// `moves` with its height, to ease from it ([`ease`]).
 	#[expect(clippy::too_many_arguments, reason = "one draw of the rail's inputs")]
 	pub(super) fn draw<A: 'static>(
 		&mut self,
@@ -267,6 +268,7 @@ impl Rail {
 		picked: Option<&HashMap<usize, bool>>,
 		stream: bool,
 		hold: bool,
+		skip: usize,
 		moves: &mut Vec<(NodeId, f32)>,
 	) {
 		self.held = hold;
@@ -288,6 +290,7 @@ impl Rail {
 			self.els.push(Els { step, head, rep, n });
 		}
 		let newest = steps.len().saturating_sub(1);
+		let skip = skip.min(steps.len());
 		let mut kids = Vec::new();
 		for (i, (step, els)) in steps.iter().zip(&self.els).enumerate() {
 			let head = roots[step.head];
@@ -301,7 +304,7 @@ impl Rail {
 			}
 			ui.toggle_class(els.step, "sf-step-live", stream && i == newest);
 			kids.clear();
-			if i == 0 {
+			if i == skip {
 				kids.push(*self.ic.get_or_insert_with(|| brain(ui)));
 			}
 			kids.push(els.head);
@@ -327,7 +330,7 @@ impl Rail {
 				}
 			}
 		}
-		let shown: Vec<NodeId> = self.els[..steps.len()].iter().map(|e| e.step).collect();
+		let shown: Vec<NodeId> = self.els[skip..steps.len()].iter().map(|e| e.step).collect();
 		view::place(ui, el, &shown);
 		ui.toggle_class(el, "sf-rail", true);
 		// Every chunk is on a step now: the steps gone hold none (nor the
@@ -342,6 +345,41 @@ impl Rail {
 			ui.remove(gone.step);
 		}
 		self.steps = steps;
+	}
+
+	/// Shows the steps from `skip` on under `el`, the first of them marked
+	/// by the brain: the work fold holds those before out of sight, a long
+	/// thought reading inline in a run showing its last few steps
+	/// ([`crate::fold`]). `el` goes on `moves` with its height, to ease from
+	/// it ([`ease`]). A no-op until the rail is drawn.
+	pub(super) fn seat<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		el: NodeId,
+		skip: usize,
+		moves: &mut Vec<(NodeId, f32)>,
+	) {
+		if self.els.is_empty() {
+			return;
+		}
+		changing(ui, el, moves);
+		let shown: Vec<NodeId> = self.els[skip.min(self.els.len())..]
+			.iter()
+			.map(|e| e.step)
+			.collect();
+		view::place(ui, el, &shown);
+		if let (Some(ic), Some(&first)) = (self.ic, shown.first()) {
+			// Before the step's head, past its generated pseudo-elements.
+			let at = ui
+				.children(first)
+				.iter()
+				.copied()
+				.find(|&c| ui.node(c).pseudo.is_none());
+			if at != Some(ic) {
+				ui.lift(ic);
+				ui.insert_before(first, ic, at);
+			}
+		}
 	}
 
 	/// Takes the rail away from `el`, whose chunk views were placed in it
@@ -433,11 +471,29 @@ pub(super) fn hold(
 /// Puts shown step `step` on `moves` with its laid-out height when it is
 /// about to open (`open`) or fold.
 fn moving<A: 'static>(ui: &Ui<A>, step: NodeId, open: bool, moves: &mut Vec<(NodeId, f32)>) {
-	let layout = ui.node(step).layout();
-	if ui.has_class(step, "sf-step-open") != open && layout.has_box {
-		moves.retain(|&(el, _)| el != step);
-		moves.push((step, layout.height));
+	if ui.has_class(step, "sf-step-open") != open {
+		changing(ui, step, moves);
 	}
+}
+
+/// Puts `el` on `moves` with its laid-out height, about to change, when it
+/// has a box.
+fn changing<A: 'static>(ui: &Ui<A>, el: NodeId, moves: &mut Vec<(NodeId, f32)>) {
+	let layout = ui.node(el).layout();
+	if layout.has_box {
+		moves.retain(|&(m, _)| m != el);
+		moves.push((el, layout.height));
+	}
+}
+
+/// How many steps thought body `src` reads once finished: its chunks as the
+/// `md` kind cuts them ([`super::render`]), grouped by [`steps`].
+pub(super) fn count(src: &str) -> usize {
+	let chunks = stencil_markdown::chunk_iter(src).eager().map(|range| {
+		let chunk = &src[range];
+		(chunk, line(chunk), false)
+	});
+	steps(chunks).len()
 }
 
 /// Eases the steps on `st`'s rail moves, now laid out, from the height they

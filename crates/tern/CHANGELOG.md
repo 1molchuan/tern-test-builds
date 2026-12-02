@@ -60,6 +60,9 @@ versions (`src/changelog.rs`).
 
 - The @ picker stays inside the pane and highlights the right file when the interface is zoomed in
 - In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
+- In folded work, a single tool call between replies (such as an eval) folds under its own "Worked for …" row once the agent moves on, instead of staying open in full
+- In folded work, the last step folds too when the work is cancelled, interrupted or ends the turn, instead of staying open until the agent goes on
+- A "Worked for …" row over a long thought (Fold thinking off) shows its last few steps and opens the rest on a click, instead of always showing it in full
 
 #### iOS & Android
 

@@ -97,6 +97,7 @@ use std::{
 };
 
 use stencil_diagram_view::figure;
+use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
@@ -691,12 +692,55 @@ pub(crate) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 	rail::ease(ui, st)
 }
 
-/// Forgets the typing, the rails holding their steps open and the steps
-/// picked on the rails of nodes no longer in `doc`.
+/// Forgets the typing, the rails holding their steps open, the steps picked
+/// on the rails, and the rails counted or held by the work fold, of nodes no
+/// longer in `doc`.
 pub(crate) fn prune(st: &mut State, doc: &Document) {
 	st.clocks.typing.retain(|id, _| doc.get(id).is_some());
 	st.clocks.rails.retain(|id, _| doc.get(id).is_some());
 	st.local.steps.retain(|id, _| doc.get(id).is_some());
+	st.transcript
+		.rail_lens
+		.retain(|id, _| doc.get(id).is_some());
+	st.transcript
+		.rail_skips
+		.retain(|id, _| doc.get(id).is_some());
+}
+
+/// How many steps thought body `node` reads on its rail once finished
+/// ([`rail::count`]), remembered in `lens` at the node's version so a body
+/// is counted again only when it changed.
+pub(crate) fn rail_len(lens: &mut HashMap<String, (u64, usize)>, node: &Node) -> usize {
+	let version = node.version();
+	if let Some(&(at, n)) = lens.get(node.id())
+		&& at == version
+	{
+		return n;
+	}
+	let n = rail::count(Props(node.props()).str("text").unwrap_or_default());
+	lens.insert(node.id().to_owned(), (version, n));
+	n
+}
+
+/// Leaves the first `n` steps of thought body `id`'s rail out of sight (0:
+/// none), for the work fold showing a long thought's last steps
+/// ([`crate::fold`]); a drawn rail eases to its new height ([`rail::ease`]).
+pub(crate) fn skip<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, n: usize) {
+	let skips = &mut st.transcript.rail_skips;
+	let was = if n == 0 {
+		skips.remove(id)
+	} else {
+		skips.insert(id.to_owned(), n)
+	};
+	if was.unwrap_or(0) == n {
+		return;
+	}
+	let Some(m) = st.nodes.get(id) else {
+		return;
+	};
+	if let Some(s) = m.get::<MdState<A>>() {
+		s.rail.seat(ui, m.el, n, &mut st.rail_moves);
+	}
 }
 
 /// Draws the chunks whose views are missing or stale, in order.
@@ -781,6 +825,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			st.local.steps.get(id),
 			s.stream,
 			hold,
+			st.transcript.rail_skips.get(id).copied().unwrap_or(0),
 			&mut st.rail_moves,
 		);
 	}
