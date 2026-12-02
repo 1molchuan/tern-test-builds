@@ -14,9 +14,9 @@
 //! document under it; `-stencil-wheel` keeps the wheel with the view and lets
 //! the rest through), the paint order (views stack like their elements
 //! paint), the elements marked as holes painting above it
-//! ([`Document::set_native_hole`]), which the view does not cover (a
-//! terminal floating over a page), and what else paints above it over it
-//! ([`NativeLayer::occluders`]: a menu, a dialog, a floating card), so no
+//! ([`Document::set_native_hole`]), which the view does not cover while they
+//! show (a terminal floating over a page), and what else paints above it over
+//! it ([`NativeLayer::occluders`]: a menu, a dialog, a floating card), so no
 //! element ever has to be listed for a view to make way. Decoration the
 //! views may hide ([`Document::set_native_decor`]: a wash dimming a pane, a
 //! ring around it) is no occluder.
@@ -112,8 +112,9 @@ pub struct NativeLayer {
 	/// The view shows its scrollbars: the element's `scrollbar-width` is not
 	/// `none`.
 	pub scrollbars:  bool,
-	/// The holes painting above it that overlap what shows: indices into the
-	/// holes [`Document::native_layers`] filled.
+	/// The holes painting above it that show (neither invisible nor faded
+	/// out) and overlap what shows of it: indices into the holes
+	/// [`Document::native_layers`] filled.
 	pub holes:       Range<usize>,
 	/// What paints above it over part of what shows, as boxes (indices into
 	/// the boxes [`Document::native_layers`] filled, after the holes): those
@@ -202,7 +203,10 @@ impl Document {
 	}
 
 	/// Marks element `node` as a hole in the native views it paints above
-	/// (`true`) or unmarks it: the views do not cover it ([`NativeHole`]).
+	/// (`true`) or unmarks it: the views do not cover it ([`NativeHole`])
+	/// while it shows, neither `visibility: hidden` nor faded out to nothing
+	/// (its and its ancestors' opacity), so one shown on hover or fading out
+	/// leaves the pointer with the view while it is not there to see.
 	pub fn set_native_hole(&mut self, node: NodeId, hole: bool) {
 		let holes = &mut self.native_views.holes;
 		let at = holes.iter().position(|&n| n == node);
@@ -451,6 +455,35 @@ mod tests {
 		assert!(layers[0].holes.is_empty(), "painting above them, nothing cuts it");
 		doc.remove(over);
 		assert!(!doc.is_native_hole(over), "a removed element is no hole");
+	}
+
+	#[test]
+	fn a_hole_cuts_only_while_it_shows() {
+		let (mut doc, stage, _) = scene("position:absolute;left:0;top:0;width:200px;height:200px");
+		let wrap = doc.create(Tag::Div);
+		doc.append(stage, wrap);
+		let hole = doc.create(Tag::Div);
+		let at = "position:absolute;left:50px;top:50px;width:100px;height:100px;background:#fff";
+		doc.set_native_hole(hole, true);
+		doc.append(wrap, hole);
+		let cuts = |doc: &mut Document| {
+			let (layers, holes) = derive(doc);
+			(holes[layers[0].holes.clone()].len(), layers[0].occluded())
+		};
+		doc.set_style(hole, at);
+		assert_eq!(cuts(&mut doc), (1, false), "shown, it cuts through the page");
+		doc.set_style(hole, format!("{at};opacity:0"));
+		assert_eq!(cuts(&mut doc), (0, false), "faded out, the page keeps the pointer there");
+		doc.set_style(hole, at);
+		doc.set_style(wrap, "opacity:0");
+		assert_eq!(cuts(&mut doc), (0, false), "an ancestor faded out fades it");
+		doc.set_style(wrap, "");
+		doc.set_style(hole, format!("{at};visibility:hidden"));
+		assert_eq!(cuts(&mut doc), (0, false), "invisible, it cuts nothing");
+		let child = doc.create(Tag::Div);
+		doc.set_style(child, "position:absolute;inset:0;visibility:visible;background:#000");
+		doc.append(hole, child);
+		assert_eq!(cuts(&mut doc), (0, true), "what shows inside an invisible hole covers the page");
 	}
 
 	#[test]

@@ -139,11 +139,6 @@ impl<T> Banner<T> {
 		self.card
 	}
 
-	/// Its close button.
-	pub const fn close(&self) -> Option<NodeId> {
-		self.close
-	}
-
 	/// Whether it is up (not leaving).
 	pub const fn is_up(&self) -> bool {
 		self.up
@@ -190,11 +185,6 @@ pub trait BannerHost: HasUi {
 	/// Card `slot` was dismissed (swiped off, its close button): it slides
 	/// off.
 	fn dismissed(&mut self, slot: NodeId);
-
-	/// The pointer came to rest on card `slot` (`on`) or left it.
-	fn hovered(&mut self, slot: NodeId, on: bool) {
-		let _ = (slot, on);
-	}
 }
 
 /// Puts `slot` (mounted under the stack's root, holding `card`, with an
@@ -363,7 +353,6 @@ fn hover<A: BannerHost>(app: &mut A, slot: NodeId, on: bool) {
 	if let Some(b) = app.stack_mut().get_mut(slot) {
 		b.hover = on;
 	}
-	app.hovered(slot, on);
 	if on {
 		disarm(app, slot);
 	} else {

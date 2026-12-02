@@ -23,15 +23,17 @@ use crate::{
 pub struct Scratch {
 	/// Slots and holes in paint order: item index, element, whether it is a
 	/// hole.
-	marks:  Vec<(usize, NodeId, bool)>,
+	marks:   Vec<(usize, NodeId, bool)>,
 	/// What `marks` were collected from: the paint order's
 	/// [`Plan::items_id`] and the document's hole count of changes; `None`
 	/// before the first collection.
-	marked: Option<(u64, u64)>,
+	marked:  Option<(u64, u64)>,
 	/// The slots' elements `marks` were collected for, in slot order.
-	slots:  Vec<NodeId>,
+	slots:   Vec<NodeId>,
 	/// Visible hole boxes with the item index they paint at.
-	holes:  Vec<(usize, NativeHole)>,
+	holes:   Vec<(usize, NativeHole)>,
+	/// The holes that show ([`shows`]), whose content is no occluder.
+	cutting: Vec<NodeId>,
 }
 
 impl Scratch {
@@ -90,11 +92,15 @@ fn fill(
 ) {
 	let plan = &*plan(doc);
 	scratch.mark(doc, plan);
-	let Scratch { marks, holes: boxes, .. } = scratch;
+	let Scratch { marks, holes: boxes, cutting, .. } = scratch;
 	boxes.clear();
+	cutting.clear();
 	for &(at, node, is_hole) in &*marks {
-		if is_hole
-			&& let Some((full, _)) = shown(doc, plan, at)
+		if !is_hole || !shows(doc, node) {
+			continue;
+		}
+		cutting.push(node);
+		if let Some((full, _)) = shown(doc, plan, at)
 			&& let Some(rect) = visible(full, clip(plan, at))
 		{
 			let radius = radius(doc, node) * scale(plan, at);
@@ -135,7 +141,7 @@ fn fill(
 				.map(|(_, hole)| *hole),
 		);
 		let start_cover = holes.len();
-		occluders(doc, plan, at, node, &seen, holes);
+		occluders(doc, plan, at, node, &seen, cutting, holes);
 		let n = doc.node(node);
 		let (transform, zoom) = transform(plan, at);
 		layers.push(NativeLayer {
@@ -161,16 +167,17 @@ fn fill(
 /// listed is left out): a box that paints something of its own
 /// ([`paints`]), shows (not invisible, not faded out, not clipped away) and
 /// is neither inside the slot's element (its own content, which the view
-/// covers), nor inside an element marked as a hole (which the view does not
-/// cover) or as decoration (which it may hide), nor inside a later slot's
-/// element (whose own view stacks above it). Overlay scrollbars are no
-/// cover.
+/// covers), nor inside a hole that shows (`cutting`, which the view does not
+/// cover) or an element marked as decoration (which it may hide), nor
+/// inside a later slot's element (whose own view stacks above it). Overlay
+/// scrollbars are no cover.
 fn occluders(
 	doc: &Document,
 	plan: &Plan,
 	at: usize,
 	slot: NodeId,
 	seen: &gfx::Rect,
+	cutting: &[NodeId],
 	out: &mut Vec<NativeHole>,
 ) {
 	let views = &doc.native_views;
@@ -198,7 +205,7 @@ fn occluders(
 		if out[start..].iter().any(inside)
 			|| doc.inclusive_ancestors(node).any(|a| {
 				a == slot
-					|| views.holes.contains(&a)
+					|| cutting.contains(&a)
 					|| views.decor.contains(&a)
 					|| views.slots.iter().any(|s| s.node == a)
 			})
@@ -209,6 +216,13 @@ fn occluders(
 		let radius = radius(doc, node) * scale(plan, item_at);
 		out.push(NativeHole { rect, radius });
 	}
+}
+
+/// Whether hole `node` shows: it is not invisible (`visibility`) nor faded
+/// out (its and its ancestors' opacity, running animations included). One
+/// that does not cuts nothing: the pointer there stays with the view.
+fn shows(doc: &Document, node: NodeId) -> bool {
+	!convert::hidden(&doc.node(node).style.computed) && alpha(doc, node) > 0.0
 }
 
 /// Whether box `n` paints something of its own: a background, border or

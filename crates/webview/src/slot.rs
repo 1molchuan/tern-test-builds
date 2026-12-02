@@ -35,7 +35,8 @@
 //! the paint order (views stack like their elements paint), and the elements
 //! marked as holes painting above it
 //! ([`Document::set_native_hole`](stencil_ui::Document::set_native_hole)),
-//! which the view does not cover (a terminal floating over a page).
+//! which the view does not cover while they show (a terminal floating over a
+//! page).
 //!
 //! Where the host's engine draws pages offscreen, a page shows in the
 //! document itself ([`WebSlot::in_scene`]): the element's screen draws each
@@ -245,8 +246,9 @@ pub struct WebLayer {
 	/// it was, invisible and taking no input (so it stays live and can still
 	/// take a snapshot).
 	pub frozen:      bool,
-	/// The holes painting above it that overlap what shows: indices into
-	/// the holes [`WebDocument::web_layers`] filled.
+	/// The holes painting above it that show and overlap what shows of it
+	/// ([`NativeLayer::holes`]): indices into the holes
+	/// [`WebDocument::web_layers`] filled.
 	pub holes:       Range<usize>,
 	/// What the document paints above it over what shows, as boxes
 	/// ([`NativeLayer::occluders`]; indices into the holes

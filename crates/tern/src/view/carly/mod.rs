@@ -6,8 +6,9 @@
 //! corner while the pointer is over her)
 //! over a card holding her last answer, no thread: each question replaces
 //! it, while omp keeps the conversation. She stays
-//! above web pages: the pill, the card and the × cut holes in the native
-//! views under them (native-view holes, `Document::set_native_hole`).
+//! above web pages: the pill, the card and the × (while it shows) cut holes
+//! in the native views under them (native-view holes,
+//! `Document::set_native_hole`).
 //!
 //! She runs on the user's omp ([`stencil_carly`]: `omp --mode rpc` on the
 //! model Settings › Carly picks, `@smol` by default): in a desktop window's
@@ -203,8 +204,6 @@ struct Nodes {
 	input:  NodeId,
 	/// The microphone button.
 	mic:    NodeId,
-	/// The × on the pill's corner.
-	close:  NodeId,
 	/// The card under the pill.
 	card:   NodeId,
 	/// The turns.
@@ -457,9 +456,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div id="carly" class="tn-carly" role="dialog" aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")} tabindex="-1" hidden
 			data-phase="idle" on:keydown={escape}>
-			<div ref=pill class="cy-pill"
-				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
-				on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
+			<div ref=pill class="cy-pill">
 				<span class="cy-glow" aria-hidden="true"></span>
 				<div class="cy-face">
 					<button ref=orb class="cy-orb" title={stencil_i18n::tr!("files_carly.carly_mod.carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")}
@@ -484,8 +481,6 @@ pub fn mount(app: &mut Tern) {
 				</button>
 			</div>
 			<button ref=close class="cy-close" title={stencil_i18n::tr!("files_carly.carly_mod.close_esc")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.close_carly")}
-				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
-				on:pointerleave={|app: &mut Tern, _| hover(app, false)}
 				on:click={|app: &mut Tern, _| close(app)}>
 				<i:x/>
 			</button>
@@ -503,6 +498,7 @@ pub fn mount(app: &mut Tern) {
 	let input = composer(ui, r.editor, None);
 	ui.set_native_hole(r.pill, true);
 	ui.set_native_hole(r.card, true);
+	ui.set_native_hole(r.close, true);
 	// The ticks go round the ring; `--i` staggers their fade (carly.css).
 	for i in 0..SPIN_TICKS {
 		let tick = ui.create(Tag::Span);
@@ -520,7 +516,6 @@ pub fn mount(app: &mut Tern) {
 		sphere: r.sphere,
 		input,
 		mic: r.mic,
-		close: r.close,
 		card: r.card,
 		log: r.log,
 		notice: r.notice,
@@ -885,7 +880,6 @@ pub fn close(app: &mut Tern) {
 	{
 		agent.voice_stop();
 	}
-	hover(app, false);
 	let c = &mut app.carly;
 	c.open = false;
 	c.peek = false;
@@ -1023,13 +1017,6 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 	}
 	sync(app);
 	poll(app);
-}
-
-/// The pointer over the pill (or the ×) shows the corner's × (CSS
-/// `:hover`); over a web page it cuts through the page then, as the pill
-/// and the card always do.
-fn hover(app: &mut Tern, on: bool) {
-	app.ui.set_native_hole(app.carly.nodes.close, on);
 }
 
 /// Starts a new conversation: Carly saves what matters first.

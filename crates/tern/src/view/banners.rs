@@ -9,9 +9,9 @@
 //! app icon wearing the alert's badge, the pane's label (and its session when
 //! it is another one) and what happened. A newer entry for a pane whose card
 //! is up shows on that card, which nudges. A card is never wider than the
-//! stack: long labels ellipsize. A card over a web page cuts through it
-//! (a native-view hole, `Document::set_native_hole`): the native page draws
-//! above the document.
+//! stack: long labels ellipsize. A card over a web page cuts through it,
+//! and so does its × while it shows (native-view holes,
+//! `Document::set_native_hole`): the native page draws above the document.
 //!
 //! A card leaves one of four ways:
 //! - **Seen**: its entries went (a click on it goes to the pane, focusing it
@@ -457,6 +457,7 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 		</div>
 	);
 	ui.set_native_hole(r.card, true);
+	ui.set_native_hole(r.x, true);
 	let note = Note {
 		pane:   e.pane,
 		seqs:   vec![e.seq],
@@ -553,8 +554,7 @@ const fn stay(alert: Alert) -> f64 {
 }
 
 /// The cards' clocks run while the window is in front; a click goes to the
-/// card's pane; a dismissed card's entries are dismissed; the × cuts
-/// through a web page only while the pointer rests on its card.
+/// card's pane; a dismissed card's entries are dismissed.
 impl BannerHost for Tern {
 	type Data = Note;
 
@@ -607,14 +607,6 @@ impl BannerHost for Tern {
 			self.session.dismiss_entry(seq);
 		}
 		self.render();
-	}
-
-	/// The × overhangs the card while it shows; a hole ignores opacity, so
-	/// it cuts through a page only then.
-	fn hovered(&mut self, slot: NodeId, on: bool) {
-		if let Some(x) = banner(self, slot).and_then(Banner::close) {
-			self.ui.set_native_hole(x, on);
-		}
 	}
 }
 
