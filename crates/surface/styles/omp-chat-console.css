@@ -320,7 +320,7 @@
 .sf-chat-console .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
 	color: var(--omp-error, var(--bad));
 }
-.sf-chat-console .sf-work-row > .sf-work-spot {
+.sf-chat-console :is(.sf-work-row, .sf-work-more) > .sf-work-spot {
 	font: inherit;
 }
 /* a thought shown whole in a run: its words on the column, as the lines' */

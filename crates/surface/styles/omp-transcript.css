@@ -322,8 +322,8 @@
 	display: none;
 }
 /* the Spotlight figure of the step ("★ 1.2k"), always shown at the line's end; a pill on hover
-   when a click opens the comparison */
-.sf-work-row > .sf-work-spot {
+   when a click opens the comparison. The steps the head holds sum theirs after their count. */
+:is(.sf-work-row, .sf-work-more) > .sf-work-spot {
 	display: flex;
 	align-items: center;
 	flex: none;
@@ -334,7 +334,7 @@
 	color: var(--t4);
 	transition: background-color 0.15s var(--ease);
 }
-.sf-work-row > .sf-work-spot[data-tone='accent'] {
+:is(.sf-work-row, .sf-work-more) > .sf-work-spot[data-tone='accent'] {
 	font-weight: 500;
 	color: var(--sf-c-accent);
 }

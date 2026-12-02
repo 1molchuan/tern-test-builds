@@ -12804,6 +12804,7 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 			.filter(|&&c| ui.has_class(c, "sf-work-more-ic") && !ui.has_class(c, "sf-hidden"))
 			.count();
 		assert_eq!(kinds, 1);
+		assert!(ui.has_class(pane.child(more, "sf-work-spot"), "sf-hidden"), "no note, no star");
 	}
 	{
 		let ui = &pane.app.ui;
@@ -12937,6 +12938,40 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	for id in ["n0", "n1"] {
 		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} stays folded");
 	}
+}
+
+#[test]
+fn the_spotlight_figures_of_the_steps_the_head_holds_add_up_on_its_line() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let note = |id: &str, tone: &str, words: &str| {
+		json!({"id": id, "k": "text", "p": {"role": "omp.tool.spotlight", "tone": tone,
+			"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": format!("spotlight: {words}")}]}})
+	};
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	for i in 0..7 {
+		blocks.push(bash(&format!("t{i}"), &format!("Step {i}"), "done"));
+		match i {
+			0 => blocks.extend([
+				note("n0", "muted", "held out · would save 374 toks"),
+				note("n1", "accent", "saved 1.8K toks"),
+			]),
+			1 => blocks.push(note("n2", "accent", "saved 441 toks")),
+			2 => blocks.push(note("n3", "accent", "reshaped, +15 toks")),
+			3 => blocks.push(note("n4", "accent", "saved 9K toks")),
+			_ => {},
+		}
+	}
+	blocks.push(bash("t7", "Step 7", "running"));
+	pane.main(&blocks);
+	assert_eq!(work_lines(&pane), ["Step 3", "Step 4", "Step 5", "Step 6"]);
+	let more = with_class(&pane, "sf-work-more")[0];
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+3");
+	let spot = pane.child(more, "sf-work-spot");
+	assert!(!pane.app.ui.has_class(spot, "sf-hidden"));
+	// 374 + 1.8k + 441 − 15, not the 9k of a step that shows.
+	assert_eq!(pane.child_text(more, "sf-work-spot"), "\u{f005}2.6k");
+	assert_eq!(attr(&pane, spot, "data-tone").as_deref(), Some("accent"), "any applied");
 }
 
 /// The notes stay unmounted stubs: the figure runs the note's action from

@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
 
+#### omp & agent chats
+
+- In folded work, the row counting the hidden steps ("+46") adds up their Spotlight savings next to the count (★ 8.3k)
+
 ### Changed
 
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones

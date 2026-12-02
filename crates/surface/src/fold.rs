@@ -63,7 +63,8 @@
 //! The Spotlight notes on a step (role `omp.tool.spotlight`) always fold:
 //! the line reads their star and the tokens they saved together ("★ 2.2k",
 //! [`Spot`]), always shown, and a click on it runs the first note's click
-//! action. Which steps show ([`Head::show`]):
+//! action. The steps the head holds add theirs up on its line ([`More`]).
+//! Which steps show ([`Head::show`]):
 //! - a run shows the lines of its last [`RECENT`] + 1 steps, open or done,
 //!   holding the steps before them only when two or more (else they show);
 //! - an open run shows its last step whole (`sf-work-now`), and a thought still
@@ -77,7 +78,7 @@
 //!   event or an answer still being written leave it open;
 //! - the steps the head holds while others show read on a line of their own
 //!   under it (and under its pictures), over the lines that show: their tools'
-//!   icons and "+12" ([`More`]);
+//!   icons, "+12" and the tokens their Spotlight notes saved ([`More`]);
 //! - a click on the head, open or done, lines up every step, and folds them
 //!   back to the last few; a click on the steps it holds lines them up too;
 //! - a click on a line shows its step under it (`sf-work-open`), its
@@ -339,13 +340,18 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 /// The head's note of the steps it holds while others show, a line of its
 /// own (`div.sf-deco.sf-work-more`) under the head and its pictures, over
 /// the lines that show: the icons of their tools, first seen first, up to
-/// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
-/// on the head does. A thought step held reads a brain.
+/// [`More::ICONS`], their count ("+12") and the tokens their Spotlight notes
+/// saved, summed as their lines would read them ("★ 9.8k"); a click lines
+/// them up, as one on the head does. A thought step held reads a brain.
 struct More {
 	el:        NodeId,
 	icons:     [NodeId; Self::ICONS],
 	shown:     [Option<Icon>; Self::ICONS],
 	count:     NodeId,
+	/// The held steps' Spotlight figure, hidden when none has a note.
+	spot:      NodeId,
+	/// The Spotlight spans drawn.
+	spans:     Vec<Span>,
 	/// It holds steps while others show: [`place`] seats it.
 	shown_row: bool,
 }
@@ -365,8 +371,18 @@ impl More {
 			ic
 		});
 		let count = el_in(ui, el, Tag::Span, "sf-work-more-count");
+		let spot = el_in(ui, el, Tag::Span, "sf-work-spot");
+		ui.add_class(spot, "sf-hidden");
 		on_flip(cx, el, key);
-		Self { el, icons, shown: [None; Self::ICONS], count, shown_row: false }
+		Self {
+			el,
+			icons,
+			shown: [None; Self::ICONS],
+			count,
+			spot,
+			spans: Vec::new(),
+			shown_row: false,
+		}
 	}
 
 	/// Shows the steps of `steps` that `gone` holds; none held, or nothing
@@ -377,8 +393,9 @@ impl More {
 		if !self.shown_row {
 			return;
 		}
+		let held_steps = || steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s);
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
-		for step in steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s) {
+		for step in held_steps() {
 			let icon = step.icon();
 			if !kinds.contains(&icon) {
 				kinds.push(icon);
@@ -396,6 +413,25 @@ impl More {
 			ui.toggle_class(ic, "sf-hidden", icon.is_none());
 		}
 		ui.set_text(self.count, &format!("+{held}"));
+		// The star of the first note whose shaping applied, else the first's.
+		let accent = |s: &Spot| s.tone.as_deref() == Some("accent");
+		let (mut saved, mut lead) = (0.0, None::<&Spot>);
+		for spot in held_steps().filter_map(|s| s.spot.as_ref()) {
+			saved += spot.saved;
+			if lead.is_none_or(|l| !accent(l) && accent(spot)) {
+				lead = Some(spot);
+			}
+		}
+		let spans = lead.map_or_default(|l| figure(&l.star, saved));
+		if self.spans != spans {
+			text::render(ui, self.spot, &spans);
+			ui.toggle_class(self.spot, "sf-hidden", spans.is_empty());
+			self.spans = spans;
+		}
+		match lead.and_then(|l| l.tone.clone()) {
+			Some(tone) => ui.set_attr(self.spot, "data-tone", tone),
+			None => ui.remove_attr(self.spot, "data-tone"),
+		}
 	}
 }
 
@@ -649,15 +685,22 @@ impl Spot {
 
 	/// The star and the figure: "★ 2.2k" saved, "★ +340" spent.
 	fn spans(&self) -> Vec<Span> {
-		let figure = if self.saved < 0.0 {
-			format!("+{}", compact(-self.saved))
-		} else {
-			compact(self.saved)
-		};
-		let mut spans = self.star.clone();
-		spans.push(Span::plain(&figure));
-		spans
+		figure(&self.star, self.saved)
 	}
+}
+
+/// Spotlight star `star` and the tokens `saved` as a figure: "★ 2.2k" saved,
+/// "★ +340" spent (negative `saved`). A step's line ([`Spot::spans`]) and the
+/// head's held steps ([`More`]) read it.
+fn figure(star: &[Span], saved: f64) -> Vec<Span> {
+	let n = if saved < 0.0 {
+		format!("+{}", compact(-saved))
+	} else {
+		compact(saved)
+	};
+	let mut spans = star.to_vec();
+	spans.push(Span::plain(&n));
+	spans
 }
 
 /// What a tool call's line reads.
