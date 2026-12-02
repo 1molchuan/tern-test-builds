@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
+- A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
 
 ### Fixed
 

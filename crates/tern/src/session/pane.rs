@@ -753,7 +753,8 @@ impl Pane {
 
 	/// What to call the pane: the program's [`title`](Self::title), else the
 	/// running command, else an agent block's program, else the working
-	/// directory's name.
+	/// directory's name, but at home a shell's (`zsh`): `~` alone names a
+	/// tab too narrow to hit.
 	pub fn label(&self) -> String {
 		if let Some(title) = self.display_title() {
 			return title.into_owned();
@@ -776,6 +777,11 @@ impl Pane {
 			.and_then(|c| c.split_whitespace().next())
 		{
 			return program.to_owned();
+		}
+		if self.dir.path == home_dir()
+			&& let Some(shell) = self.command_word()
+		{
+			return shell.to_owned();
 		}
 		dir_name(&self.dir.path)
 	}

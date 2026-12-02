@@ -933,8 +933,9 @@ fn shell_titles_that_restate_the_directory_fall_back_to_its_name() {
 	let p = s.pane_mut(id).expect("the pane");
 	(p.dir.path, p.dir.host) = (home_dir(), None);
 	assert_eq!(label(&mut s, "can@far.invalid: ~"), "can@far.invalid: ~");
+	// This machine's home: the shell names it, not a lone `~`.
 	if let Some(me) = stencil_sys::user::host_name() {
-		assert_eq!(label(&mut s, &format!("can@{me}: ~")), "~");
+		assert_eq!(label(&mut s, &format!("can@{me}: ~")), word_base(profile::shell()));
 	}
 }
 
