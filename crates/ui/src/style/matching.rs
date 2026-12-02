@@ -1371,6 +1371,24 @@ impl AncestorDeps {
 						!= 0))
 	}
 
+	/// The `:has()` argument groups some element below `node` is in; every
+	/// group when there are too many elements to look at.
+	pub(super) fn has_below(&self, doc: &Document, node: NodeId) -> u32 {
+		if self.has_args.generation == 0 {
+			return 0;
+		}
+		self.has_args.below(doc, node)
+	}
+
+	/// Whether element `n` matches a context compound of a `:has()`
+	/// argument (`.ctx` in `:has(:is(.ctx .x))`): a change of its features
+	/// may flip matches anywhere below its parent ([`HasReach::Siblings`]).
+	pub(super) fn has_context(&self, n: &Node) -> bool {
+		(self.has_inside.any || self.has_beside.any)
+			&& !self.has_contexts.is_empty()
+			&& self.has_contexts.matches_node(n)
+	}
+
 	/// Pushes onto `out` (once each) the elements whose `:has()` may match
 	/// differently after `change` at element `node` (its features changed,
 	/// it was inserted or is about to leave), with what each flip
@@ -1397,10 +1415,10 @@ impl AncestorDeps {
 		// lets match, so their anchors may be anywhere below its parent (and
 		// above it: every `:has()` with one has no depth).
 		let n = &nodes[node];
-		if change.states.map_or_else(
-			|| !self.has_contexts.is_empty() && self.has_contexts.matches_node(n),
-			|states| states & self.has_context_states != 0,
-		) {
+		if change
+			.states
+			.map_or_else(|| self.has_context(n), |states| states & self.has_context_states != 0)
+		{
 			out.push((node, HasReach::Siblings));
 		}
 		let mut below = if !change.subtree || n.children.is_empty() {

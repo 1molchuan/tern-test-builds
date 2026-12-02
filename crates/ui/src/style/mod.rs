@@ -280,6 +280,16 @@ struct HasSeen {
 	generation: u32,
 	/// The `:has()` argument groups it was in.
 	groups:     u32,
+	/// The [`Styles::has_epoch`] it came in at, never styled, into a tree
+	/// whose changes wait for one anchor search before the next style walk
+	/// ([`has_event`]); 0 for none.
+	fresh:      u64,
+	/// While `fresh`, the root of that tree: the element that came in never
+	/// styled under a parent outside such a tree.
+	root:       NodeId,
+	/// On such a root, the argument groups the changes inside its tree were
+	/// in, before and after ([`flush_has_changes`]); `None` while none waits.
+	pending:    Option<u32>,
 }
 
 /// The selector-relevant features of an element at its last match.
@@ -714,6 +724,12 @@ pub struct Styles {
 	/// Boundaries [`update_hiding`] re-checked, for tests.
 	#[cfg(test)]
 	hiding_examined: usize,
+	/// Counts style walks: an element that came in during the current count
+	/// ([`HasSeen::fresh`]) has had no `:has()` marks consumed since.
+	has_epoch: u64,
+	/// Roots of trees built since the last walk whose changes wait for their
+	/// anchor search ([`HasSeen::pending`], [`flush_has_changes`]).
+	has_pending: Vec<NodeId>,
 	/// Demand resolution publishes existing inputs, not a new DOM mutation.
 	pub(crate) demand_resolution: bool,
 	/// Shared `::selection` styles, with a weak handle on the vars they were
@@ -752,6 +768,8 @@ impl Default for Styles {
 			hiding_moved: Vec::new(),
 			#[cfg(test)]
 			hiding_examined: 0,
+			has_epoch: 1,
+			has_pending: Vec::new(),
 			demand_resolution: false,
 			selection_cache: HashMap::default(),
 			selection_prune: SELECTION_PRUNE_MIN,
@@ -1281,6 +1299,9 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 		doc.styles.initial = initial;
 		doc.extensions.refresh_undeclared();
 	}
+	// The walk consumes `:has()` marks: changes in trees that came in before
+	// it search anchors again ([`has_event`]).
+	doc.styles.has_epoch += 1;
 	let mut walk = std::mem::take(&mut doc.styles.walk);
 	let registrations = css::registrations();
 	if full
@@ -1300,6 +1321,7 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 }
 
 fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
+	flush_has_changes(doc);
 	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
 	doc.styles.dirty = false;
 	let full = std::mem::take(&mut doc.styles.full);
@@ -1399,6 +1421,7 @@ impl Document {
 	/// laying out or draining unrelated dirty branches. Use
 	/// [`Self::resolve_styles`] when the read includes its whole subtree.
 	pub fn resolve_pending_styles(&mut self, node: NodeId) {
+		flush_has_changes(self);
 		if !self.styles_pending(node) {
 			return;
 		}
@@ -1489,7 +1512,7 @@ impl Document {
 	/// the computed styles are already current.
 	#[must_use]
 	pub fn styles_pending(&self, node: NodeId) -> bool {
-		self.styles.dirty && may_restyle(self, node)
+		self.styles.dirty && (!self.styles.has_pending.is_empty() || may_restyle(self, node))
 	}
 }
 
@@ -2131,6 +2154,17 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 /// matched nothing there before (a leaving one is recorded as standing
 /// nowhere); groups read before the sheets' arguments changed count as
 /// every group.
+///
+/// An element never styled that comes in under a parent outside such a
+/// tree roots one until the next style walk ([`HasSeen::fresh`]): changes
+/// inside it, and to it in place, add the groups they concern to the root
+/// and search no anchors. Before the walk the root searches once for all of
+/// them ([`flush_has_changes`]): what it reaches from its place reaches
+/// whatever a change further down would, and the elements of the tree match
+/// anew when its root is first styled, the whole tree with it. A view built
+/// in place, its root inserted first and each element appended and given
+/// its classes and attributes after, searches twice instead of once per
+/// change.
 fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
 	let n = &doc.nodes[node];
 	if n.is_text() || n.pseudo.is_some() {
@@ -2138,6 +2172,7 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 	}
 	let parent = n.parent;
 	let seen = n.style.cache.has_seen;
+	let epoch = doc.styles.has_epoch;
 	let (generation, groups) = doc.styles.deps.has_groups(doc, node);
 	let came = event == HasEvent::Entered || seen.parent != parent;
 	let before = if came {
@@ -2152,14 +2187,72 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 	} else {
 		parent
 	};
-	doc.nodes[node].style.cache.has_seen = HasSeen { parent: stands, generation, groups };
-	let change = HasChange {
-		groups: before | groups,
-		states: None,
-		subtree: came || event == HasEvent::Leaving,
-		index,
+	// The tree this change stays inside: its parent's, or its own when it
+	// roots one and changed in place.
+	let tree = match parent.map(|p| doc.nodes[p].style.cache.has_seen) {
+		Some(p) if p.fresh == epoch => Some(p.root),
+		_ if event == HasEvent::Changed && seen.fresh == epoch && seen.root == node => Some(node),
+		_ => None,
 	};
-	apply_has_change(doc, node, change);
+	let (fresh, root) = match (tree, event) {
+		(Some(root), HasEvent::Entered) => (epoch, root),
+		(Some(root), HasEvent::Changed) => (seen.fresh, root),
+		(None, HasEvent::Entered) if !n.style.cache.styled => (epoch, node),
+		_ => (0, NodeId::default()),
+	};
+	doc.nodes[node].style.cache.has_seen =
+		HasSeen { parent: stands, generation, groups, fresh, root, pending: None };
+	let Some(tree) = tree else {
+		let change = HasChange {
+			groups: before | groups,
+			states: None,
+			subtree: came || event == HasEvent::Leaving,
+			index,
+		};
+		apply_has_change(doc, node, change);
+		return;
+	};
+	// A root changed in place may flip matches beside it through a context
+	// compound; inside the tree, its first style re-matches them.
+	if tree == node && doc.styles.deps.has_context(&doc.nodes[node]) {
+		mark_has_reach(doc, node, HasReach::Siblings);
+	}
+	let below = if event != HasEvent::Changed && !doc.nodes[node].children.is_empty() {
+		doc.styles.deps.has_below(doc, node)
+	} else {
+		0
+	};
+	let root = &mut doc.nodes[tree].style.cache.has_seen;
+	let waiting = root.pending.is_some();
+	root.pending = Some(root.pending.unwrap_or(0) | before | groups | below);
+	if !waiting {
+		doc.styles.has_pending.push(tree);
+	}
+}
+
+/// Searches the anchors the changes inside each tree built since the last
+/// walk may flip, from its root ([`has_event`]); run before a walk or a path
+/// read consumes the marks. A root that left its place since searched then,
+/// with everything below it.
+fn flush_has_changes(doc: &mut Document) {
+	if doc.styles.has_pending.is_empty() {
+		return;
+	}
+	let epoch = doc.styles.has_epoch;
+	for root in std::mem::take(&mut doc.styles.has_pending) {
+		if !doc.contains(root) {
+			continue;
+		}
+		let seen = &mut doc.nodes[root].style.cache.has_seen;
+		let Some(groups) = seen.pending.take() else {
+			continue;
+		};
+		if seen.fresh != epoch || seen.root != root {
+			continue;
+		}
+		let change = HasChange { groups, states: None, subtree: false, index: None };
+		apply_has_change(doc, root, change);
+	}
 }
 
 /// A state flag changed in place. An argument such as `:has(~ :hover)`
@@ -2188,17 +2281,22 @@ fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
 	let mut anchors = SmallVec::new();
 	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
 	for (anchor, reach) in anchors {
-		let target = match reach {
-			HasReach::Anchor => anchor,
-			HasReach::Siblings => doc.nodes[anchor].parent.unwrap_or(anchor),
-		};
-		let cache = &mut doc.nodes[target].style.cache;
-		match reach {
-			HasReach::Anchor => cache.has_changed = true,
-			HasReach::Siblings => cache.rematch_below = true,
-		}
-		doc.mark_own_style(target);
+		mark_has_reach(doc, anchor, reach);
 	}
+}
+
+/// Marks what a flip of the `:has()` at `anchor` re-matches ([`HasReach`]).
+fn mark_has_reach(doc: &mut Document, anchor: NodeId, reach: HasReach) {
+	let target = match reach {
+		HasReach::Anchor => anchor,
+		HasReach::Siblings => doc.nodes[anchor].parent.unwrap_or(anchor),
+	};
+	let cache = &mut doc.nodes[target].style.cache;
+	match reach {
+		HasReach::Anchor => cache.has_changed = true,
+		HasReach::Siblings => cache.rematch_below = true,
+	}
+	doc.mark_own_style(target);
 }
 
 /// The child list of element `parent` changed by the removal of the child

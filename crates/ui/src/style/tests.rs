@@ -1468,6 +1468,47 @@ fn has_follows_changes_below_and_beside_its_anchor() {
 }
 
 #[test]
+fn has_follows_trees_built_in_place() {
+	let mut doc = doc_with(
+		".card:has(.x){margin-left:1px} li:has(+ .sel){margin-right:2px} .box:has(:is(.ctx ~ * \
+		 .y)){margin-top:3px}",
+	);
+	let body = doc.body();
+	let left = |doc: &mut Document, n| px(&style(doc, n), Property::MarginLeft);
+	let card = el(&mut doc, body, Tag::Div, "card");
+	assert_eq!(left(&mut doc, card), 0.0);
+	// A root inserted first, then filled and given classes deep below.
+	let root = el(&mut doc, card, Tag::Div, "");
+	let mid = el(&mut doc, root, Tag::Div, "");
+	let deep = el(&mut doc, mid, Tag::Span, "");
+	doc.add_class(deep, "x");
+	assert_eq!(left(&mut doc, card), 1.0, "a class given inside the new tree");
+	// Once styled, changes in the tree search the anchors again.
+	doc.remove_class(deep, "x");
+	assert_eq!(left(&mut doc, card), 0.0, "the class removed after a style walk");
+	let late = el(&mut doc, mid, Tag::I, "");
+	restyle(&mut doc);
+	doc.add_class(late, "x");
+	assert_eq!(left(&mut doc, card), 1.0, "an element added after a walk, changed after the next");
+	// A new root changed where it stands: the anchors beside it.
+	let list = el(&mut doc, body, Tag::Ul, "");
+	let first = el(&mut doc, list, Tag::Li, "");
+	assert_eq!(px(&style(&mut doc, first), Property::MarginRight), 0.0);
+	let second = el(&mut doc, list, Tag::Li, "");
+	doc.add_class(second, "sel");
+	assert_eq!(px(&style(&mut doc, first), Property::MarginRight), 2.0);
+	// A new root turning into a context compound: the anchors it lets match
+	// beside it.
+	let boxed = el(&mut doc, body, Tag::Div, "box");
+	el(&mut doc, boxed, Tag::Span, "y");
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginTop), 0.0);
+	let ctx = doc.create(Tag::Div);
+	doc.insert_before(body, ctx, Some(boxed));
+	doc.add_class(ctx, "ctx");
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginTop), 3.0);
+}
+
+#[test]
 fn a_context_inside_has_reaches_anchors_below_it() {
 	let mut doc = doc_with(".box:has(:is(.ctx .x)){margin-left:1px}");
 	let body = doc.body();
