@@ -2277,7 +2277,16 @@ pub(crate) fn state_changed(doc: &mut Document, node: NodeId, flag: ElementState
 }
 
 /// Applies the anchor reach computed for a structural, feature or state change.
+///
+/// A change inside a tree off the document whose root no style pass reached
+/// has none to apply: inserting that root matches its whole tree afresh (an
+/// element never styled re-matches everything below it), so a view built
+/// off the document and inserted once skips the anchor search per element.
 fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
+	let top = doc.inclusive_ancestors(node).last().unwrap_or(node);
+	if top != doc.root() && !doc.nodes[top].style.cache.styled {
+		return;
+	}
 	let mut anchors = SmallVec::new();
 	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
 	for (anchor, reach) in anchors {

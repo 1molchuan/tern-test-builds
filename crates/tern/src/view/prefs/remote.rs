@@ -119,7 +119,8 @@ pub(super) fn mark_rest(app: &mut Tern) {
 	if host(app).is_none() {
 		return;
 	}
-	let rows = app.ui.query_all(".pf-row").unwrap_or_default();
+	let page = app.prefs.kit.target();
+	let rows = app.ui.query_all_in(page, ".pf-row").unwrap_or_default();
 	for row in rows {
 		if let Some(&ctl) = app.ui.children(row).last() {
 			mark(app, ctl, "", Side::VIEWER);

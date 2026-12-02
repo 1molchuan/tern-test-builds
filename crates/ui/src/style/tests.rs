@@ -1468,6 +1468,27 @@ fn has_follows_changes_below_and_beside_its_anchor() {
 }
 
 #[test]
+fn has_follows_trees_changed_off_the_document() {
+	let mut doc = doc_with(".card:has(> .x){margin-left:1px}");
+	let body = doc.body();
+	let margin = |doc: &mut Document, n| px(&style(doc, n), Property::MarginLeft);
+	// Built off the document, the `.x` arriving after its anchor.
+	let fresh = doc.create(Tag::Div);
+	let card = el(&mut doc, fresh, Tag::Div, "card");
+	let x = el(&mut doc, card, Tag::Span, "x");
+	doc.append(body, fresh);
+	assert_eq!(margin(&mut doc, card), 1.0);
+	doc.remove_class(x, "x");
+	assert_eq!(margin(&mut doc, card), 0.0, "a change once inserted");
+	// A styled tree changed while off the document, back under the same
+	// parent: its anchor re-matches.
+	doc.detach(fresh);
+	doc.add_class(x, "x");
+	doc.append(body, fresh);
+	assert_eq!(margin(&mut doc, card), 1.0);
+}
+
+#[test]
 fn has_follows_trees_built_in_place() {
 	let mut doc = doc_with(
 		".card:has(.x){margin-left:1px} li:has(+ .sel){margin-right:2px} .box:has(:is(.ctx ~ * \

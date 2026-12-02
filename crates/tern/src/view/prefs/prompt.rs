@@ -306,7 +306,8 @@ pub fn build_collapse(app: &mut Tern, sec: NodeId) {
 	if let Some(row) = app.ui.parent(collapse) {
 		app.prefs.prompt.switches.push(row);
 	}
-	refresh(app);
+	// The samples were just drawn with the saved design.
+	mark(app);
 }
 
 /// Stores the blank-line switch over the preset (`None` when it is the
@@ -451,11 +452,24 @@ fn build_own_char(app: &mut Tern) {
 
 // ------------------------------------------------------------- state
 
-/// Shows the saved design everywhere on the page: checks each list's
-/// chosen option, marks the preset's own choices, redraws every part's
-/// samples with the design, dims what does nothing, and sets the "Custom"
-/// marker and reset button.
+/// Shows the saved design everywhere on the page ([`mark`]) and redraws
+/// every part's samples with it.
 fn refresh(app: &mut Tern) {
+	mark(app);
+	let config = app.session.settings.prompt_config();
+	let Picker { dark, .. } = app.prefs.prompt;
+	let ui = &mut app.ui;
+	for row in &mut app.prefs.prompt.parts {
+		for (pick, _, swatch) in &mut row.options {
+			swatch.sample.set_bar(ui, pick_bar(&config, pick, dark));
+		}
+	}
+}
+
+/// Shows the saved design everywhere on the page but in the samples:
+/// checks each list's chosen option, marks the preset's own choices, dims
+/// what does nothing, and sets the "Custom" marker and reset button.
+fn mark(app: &mut Tern) {
 	let settings = &app.session.settings;
 	let config = settings.prompt_config();
 	let design = config.resolve();
@@ -464,7 +478,6 @@ fn refresh(app: &mut Tern) {
 	let off = !settings.native_prompt;
 	let custom = !config.parts.is_preset();
 	let label = localized_prompt_style_label(config.style);
-	let Picker { dark, .. } = app.prefs.prompt;
 	let ui = &mut app.ui;
 	let picker = &mut app.prefs.prompt;
 	if let Some(row) = picker.presets {
@@ -491,17 +504,16 @@ fn refresh(app: &mut Tern) {
 			);
 		}
 	}
-	for row in &mut picker.parts {
+	for row in &picker.parts {
 		let part = row.part;
 		ui.toggle_class(row.row, "off", off || imported || !part.applies(&design));
 		let current = part.current(&design);
 		let own = part.current(&preset);
-		for (pick, option, swatch) in &mut row.options {
+		for (pick, option, _) in &row.options {
 			let on = *pick == current;
 			ui.toggle_class(*option, "on", on);
 			ui.toggle_class(*option, "pre", *pick == own);
 			ui.set_attr(*option, "aria-checked", on.to_string());
-			swatch.sample.set_bar(ui, pick_bar(&config, pick, dark));
 		}
 		if let Some(list) = row
 			.options

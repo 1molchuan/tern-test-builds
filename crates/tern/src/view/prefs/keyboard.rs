@@ -19,7 +19,12 @@
 //! Under the phone shell the page is the key row and the input method
 //! alone: a phone has no keys to bind.
 
-use std::{borrow::Cow, collections::BTreeMap, rc::Rc};
+use std::{
+	borrow::Cow,
+	collections::BTreeMap,
+	mem::{Discriminant, discriminant},
+	rc::Rc,
+};
 
 use smallvec::SmallVec;
 use stencil_i18n::tr;
@@ -535,6 +540,7 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 	let keymap = keymap::current();
 	let defaults = Keymap::defaults(settings);
 	let mut all: Vec<&Action> = Vec::new();
+	let mut seen = ByAction::<()>::default();
 	let commands: Vec<Action> = Command::ALL
 		.into_iter()
 		.map(Action::Run)
@@ -558,20 +564,20 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 			Action::Run(Command::NewWorkplane) => !workplane(),
 			_ => false,
 		};
-		if !unsupported && !all.contains(&action) {
+		if !unsupported && seen.entry(action).1 {
 			all.push(action);
 		}
 	}
+	let (bound, by_default) = (ByAction::keys_of(&keymap), ByAction::keys_of(&defaults));
 	let mut rows = Vec::new();
 	let mut tabs: Vec<Chord> = Vec::new();
 	let mut tabs_changed = false;
 	for action in all {
-		let now: Vec<&[Shortcut]> = keymap.keys(action).collect();
-		let was: Vec<&[Shortcut]> = defaults.keys(action).collect();
+		let (now, was) = (bound.get(action), by_default.get(action));
 		let changed = now.len() != was.len() || now.iter().any(|s| !was.contains(s));
 		if let Action::Tab(n) = action {
 			tabs_changed |= changed;
-			for &keys in &now {
+			for &keys in now {
 				let bind = (keys.to_vec(), action.clone());
 				if let Some(chord) = tabs.iter_mut().find(|c| same_row(&c.binds[0].0, keys)) {
 					chord.binds.push(bind);
@@ -622,6 +628,63 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 	});
 	rows.sort_by_key(|r| (r.topic, r.order));
 	rows.into_iter().map(Rc::new).collect()
+}
+
+/// An action's bucket in [`ByAction`]: its variant, a command's own.
+type Bucket = (Discriminant<Action>, Option<Discriminant<Command>>);
+
+/// Values by action, for the hundreds of actions [`rows`] looks up:
+/// [`Action`] has no `Hash`, so actions are bucketed by variant (a command by
+/// its own) and compared whole only within a bucket.
+#[derive(Default)]
+struct ByAction<'a, T>(stencil_hash::HashMap<Bucket, Vec<(&'a Action, T)>>);
+
+impl<'a, T: Default> ByAction<'a, T> {
+	/// `action`'s value, made the first time, and whether it was.
+	fn entry(&mut self, action: &'a Action) -> (&mut T, bool) {
+		let list = self.0.entry(bucket(action)).or_default();
+		let found = list.iter().position(|(a, _)| *a == action);
+		let i = found.unwrap_or_else(|| {
+			list.push((action, T::default()));
+			list.len() - 1
+		});
+		(&mut list[i].1, found.is_none())
+	}
+}
+
+impl<'a> ByAction<'a, Vec<&'a [Shortcut]>> {
+	/// The keys `keymap` binds to each action, in its order
+	/// ([`Keymap::keys`]), read in one pass.
+	fn keys_of(keymap: &'a Keymap) -> Self {
+		let mut by = Self::default();
+		for (keys, actions) in keymap.binds() {
+			for action in actions {
+				let (list, _) = by.entry(action);
+				if list.last() != Some(&keys.as_slice()) {
+					list.push(keys);
+				}
+			}
+		}
+		by
+	}
+
+	/// The keys bound to `action`.
+	fn get(&self, action: &Action) -> &[&'a [Shortcut]] {
+		self
+			.0
+			.get(&bucket(action))
+			.and_then(|list| list.iter().find(|(a, _)| *a == action))
+			.map_or(&[], |(_, keys)| keys.as_slice())
+	}
+}
+
+/// [`Bucket`] of `action`.
+const fn bucket(action: &Action) -> Bucket {
+	let command = match action {
+		Action::Run(command) => Some(discriminant(command)),
+		_ => None,
+	};
+	(discriminant(action), command)
 }
 
 /// Whether tab-by-number keys `a` and `b` share a row: the same chords

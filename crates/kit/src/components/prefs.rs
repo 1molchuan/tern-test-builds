@@ -477,6 +477,13 @@ impl<A: PrefsApp> Prefs<A> {
 		&self.query
 	}
 
+	/// Where [`section`] appends: while [`PrefsApp::build`] runs, the
+	/// element off the document its page builds into (the app finishes the
+	/// rows it just built there), else the document.
+	pub const fn target(&self) -> NodeId {
+		self.into
+	}
+
 	/// `.pf`, the page root.
 	pub const fn root(&self) -> NodeId {
 		self.root
@@ -1067,7 +1074,13 @@ fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	} else {
 		app.prefs().found = None;
 		header(app, page);
-		app.build(page);
+		let off = app.ui().create(Tag::Div);
+		build_off(app, page, off);
+		let ui = app.ui();
+		for child in ui.children(off).to_vec() {
+			ui.append(doc, child);
+		}
+		ui.remove(off);
 	}
 	app.ui()
 		.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
@@ -1120,10 +1133,10 @@ fn land_on<A: PrefsApp>(app: &mut A, land: &Land) {
 	let doc = app.prefs().doc;
 	let ui = app.ui();
 	let Some(sec) = ui
-		.query_all(".pf-sec")
+		.query_all_in(doc, ".pf-sec")
 		.unwrap_or_default()
 		.into_iter()
-		.find(|&s| within(ui, s, doc) && search_text(ui, s) == land.section)
+		.find(|&s| search_text(ui, s) == land.section)
 	else {
 		return;
 	};
@@ -1436,7 +1449,13 @@ fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 	let Some(focused) = ui.focused() else {
 		return;
 	};
-	let stops = stops(ui, doc);
+	// Typing in the search field (or the nav) stands on no stop: no walk
+	// over every result.
+	let stops = if within(ui, focused, doc) {
+		stops(ui, doc)
+	} else {
+		Vec::new()
+	};
 	let at = stop_of(ui, &stops, focused);
 	let on_stop = at.is_some_and(|i| stops[i] == focused);
 	let in_nav = within(ui, focused, groups);
@@ -1580,6 +1599,17 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	focus::rove(app.ui(), into);
 }
 
+/// Builds `page` ([`PrefsApp::build`]) into `into`, an element off the
+/// document no style pass reached yet, for the caller to insert: the
+/// elements a page adds there skip the `:has()` search each change in the
+/// document costs, and inserting them matches them once.
+fn build_off<A: PrefsApp>(app: &mut A, page: A::Page, into: NodeId) {
+	app.prefs().into = into;
+	app.build(page);
+	let p = app.prefs();
+	p.into = p.doc;
+}
+
 /// The headline and lead; in a wide sheet the page's name alone (its column
 /// of pages already says where this is).
 fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
@@ -1622,8 +1652,9 @@ fn results<A: PrefsApp>(app: &mut A) {
 				<div ref=body class="pf-part-b"/>
 			</section>
 		);
-		app.prefs().into = r.body;
-		app.build(page);
+		// Off the document while its page builds ([`build_off`]).
+		app.ui().detach(r.root);
+		build_off(app, page, r.body);
 		let stacked = app.prefs().stacked;
 		let ui = app.ui();
 		for sec in ui.children(r.body).to_vec() {
@@ -1652,8 +1683,8 @@ fn results<A: PrefsApp>(app: &mut A) {
 				ui.insert_before(sec, crumb, first);
 			}
 		}
+		ui.append(doc, r.root);
 	}
-	app.prefs().into = doc;
 	let ui = app.ui();
 	let none = ui!(ui, doc =>
 		<div class="pf-none">

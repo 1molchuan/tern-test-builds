@@ -1,13 +1,14 @@
 //! Words people type for a setting that its label and hint don't say, added to
 //! what Settings search matches.
 
-use std::borrow::Cow;
+use stencil_ui::AttrValue;
 
 use crate::view::Tern;
 
 /// Words people type for a setting that its label and hint don't say ("dark
-/// mode" for Appearance), added to what Settings search matches. English: a
-/// translated label keeps these.
+/// mode" for Appearance), added to what Settings search matches on the rows
+/// the page just built (search results build every page in turn). English:
+/// a translated label keeps these.
 pub(super) fn tag(app: &mut Tern) {
 	let table = [
 		(
@@ -30,21 +31,24 @@ pub(super) fn tag(app: &mut Tern) {
 		(stencil_i18n::tr!("prefs.pages.auto_save"), "autosave"),
 		(stencil_i18n::tr!("core.update_view.update_automatically"), "auto update upgrade"),
 	];
-	for row in app.ui.query_all(".pf-row").unwrap_or_default() {
-		let Some(q) = app
-			.ui
-			.attr(row, "data-q")
-			.and_then(|v| v.text())
-			.map(Cow::into_owned)
-		else {
-			continue;
+	let table = table.map(|(label, words)| (label.to_lowercase(), words));
+	// The page just built: a search builds every page in turn, and the
+	// window's document holds every pane's elements besides.
+	let page = app.prefs.kit.target();
+	for row in app.ui.query_all_in(page, ".pf-row").unwrap_or_default() {
+		let tagged = {
+			let Some(q) = app.ui.attr(row, "data-q").and_then(AttrValue::text) else {
+				continue;
+			};
+			let Some((_, words)) = table.iter().find(|(label, words)| {
+				q.strip_prefix(label.as_str())
+					.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+					&& !q.contains(words)
+			}) else {
+				continue;
+			};
+			format!("{q} {words}")
 		};
-		for (label, words) in &table {
-			let label = label.to_lowercase();
-			if (q == label || q.starts_with(&format!("{label} "))) && !q.contains(words) {
-				app.ui.set_attr(row, "data-q", format!("{q} {words}"));
-				break;
-			}
-		}
+		app.ui.set_attr(row, "data-q", tagged);
 	}
 }

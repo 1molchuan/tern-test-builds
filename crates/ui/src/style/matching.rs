@@ -2982,9 +2982,33 @@ impl Document {
 	/// # Errors
 	/// The selector list does not parse.
 	pub fn query_all(&self, selectors: &str) -> Result<Vec<NodeId>, css::ParseError> {
+		self.select(vec![self.root()], selectors)
+	}
+
+	/// Every element below `scope` matching the selector list, in document
+	/// order (DOM `Element.querySelectorAll`): `scope` itself never matches,
+	/// though combinators still see its ancestors. Walks `scope`'s subtree
+	/// alone, where [`Self::query_all`] walks the whole document.
+	///
+	/// # Errors
+	/// The selector list does not parse.
+	pub fn query_all_in(
+		&self,
+		scope: NodeId,
+		selectors: &str,
+	) -> Result<Vec<NodeId>, css::ParseError> {
+		self.select(self.nodes[scope].children.iter().rev().copied().collect(), selectors)
+	}
+
+	/// The elements in the subtrees of `stack` (popped from the end, so last
+	/// first) matching the selector list, in document order.
+	fn select(
+		&self,
+		mut stack: Vec<NodeId>,
+		selectors: &str,
+	) -> Result<Vec<NodeId>, css::ParseError> {
 		let compiled = compiled_list(selectors)?;
 		let mut found = Vec::new();
-		let mut stack = vec![self.root()];
 		while let Some(node) = stack.pop() {
 			let n = &self.nodes[node];
 			if n.tag().is_none() || n.pseudo.is_some() {
