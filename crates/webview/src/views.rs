@@ -20,7 +20,12 @@
 //! [`COVER_WAIT_MS`]), so the cover starts from the page as it last showed;
 //! the element's screen ([`crate::screen`]) then draws it blurred and, from
 //! the frame after (once that frame painted the still), the native view stays
-//! out of sight, live where it was, until nothing overlaps it any more.
+//! out of sight, live where it was, until nothing overlaps it any more. A
+//! still drawn over a box of another size stretches to cover it, the page
+//! zoomed and shifted, so a page covered at another size than its still's
+//! (its element resized under the cover, or it showed covered) lays out at
+//! its element's size out of sight and has its still taken again once that
+//! size holds for [`RETAKE_MS`].
 //!
 //! A page the host draws in the document ([`Host::webview_in_scene`]: its
 //! engine renders offscreen and each frame reaches the element's screen) is
@@ -56,6 +61,11 @@ use crate::{
 /// overlaps it, while its still is on the way (ms): past it, the page is
 /// covered with the still it had (or none).
 pub const COVER_WAIT_MS: f64 = 150.0;
+
+/// How long a covered page's box keeps its new size before its still is
+/// taken again (ms): long enough for the engine to paint the page laid out
+/// at that size, and for a pane's resizing motion to end first.
+pub const RETAKE_MS: f64 = 120.0;
 
 /// How often a stand-in still is refreshed while a page shows as one (ms):
 /// a transformed or translucent page on a host that cannot show it so. A
@@ -229,6 +239,11 @@ struct Live {
 	stand_in:  Option<f64>,
 	/// Whether something painting above it covers it.
 	cover:     Cover,
+	/// While covered, the page's box size its still was last asked for at.
+	taken:     Option<Size>,
+	/// While covered at another size than [`Self::taken`], when its still
+	/// is due again (document ms).
+	retake:    Option<f64>,
 	/// Its page shows in the document ([`Host::webview_in_scene`]): the
 	/// view only takes input.
 	in_scene:  bool,
@@ -440,6 +455,8 @@ impl Views {
 						freeze: false,
 						stand_in: None,
 						cover: Cover::Off,
+						taken: None,
+						retake: None,
 						in_scene: host.webview_in_scene(id),
 					});
 					doc.set_web_stills(node, host.webview_stills());
@@ -522,6 +539,7 @@ impl Views {
 				(false, _) => Cover::Off,
 				(true, Cover::Off) if live.shown && !live.frozen && stills => {
 					doc.web_snapshot(live.node);
+					live.taken = Some(layer.size);
 					Cover::Waiting { since: now, before: still }
 				},
 				(true, Cover::Waiting { since, before })
@@ -532,13 +550,29 @@ impl Views {
 				(true, Cover::Off | Cover::Waiting { .. }) => Cover::On { painted: false },
 				(true, Cover::On { .. }) => Cover::On { painted: true },
 			};
-			doc.set_web_covered(live.node, matches!(live.cover, Cover::On { .. }));
+			let covered = matches!(live.cover, Cover::On { .. });
+			if live.cover == Cover::Off {
+				live.taken = None;
+				live.retake = None;
+			} else if covered && stills && live.taken != Some(layer.size) {
+				live.taken = Some(layer.size);
+				live.retake = Some(now + RETAKE_MS);
+			}
+			if let Some(due) = live.retake
+				&& now >= due
+			{
+				doc.web_snapshot(live.node);
+				live.retake = None;
+			}
+			doc.set_web_covered(live.node, covered);
 			screen::sync(doc, live.node);
 			live.show = rect.is_some() && !stand_in;
 			live.freeze = layer.frozen || live.cover == Cover::On { painted: true };
 			if let Some(rect) = rect.filter(|_| live.show) {
-				if live.freeze && live.shown {
-					// Where it was: the still moves instead.
+				if live.freeze && live.shown && (layer.frozen || live.look.size == layer.size) {
+					// Where it was: the still moves instead. A covered page
+					// resized lays out at its new size out of sight, for its
+					// still to be taken again.
 					live.next.clone_from(&live.look);
 				} else if !live.next.matches(layer, rect, holes) {
 					live.next.assign(layer, rect, holes);
@@ -617,7 +651,7 @@ impl Views {
 					Cover::Waiting { since, .. } => Some(since + COVER_WAIT_MS),
 					Cover::On { painted: false } => Some(now),
 				};
-				[l.stand_in, cover]
+				[l.stand_in, cover, l.retake]
 			})
 			.flatten()
 			.reduce(f64::min)
@@ -787,6 +821,8 @@ mod tests {
 			freeze: false,
 			stand_in: None,
 			cover: Cover::Off,
+			taken: None,
+			retake: None,
 			in_scene: false,
 		});
 		let menu = doc.create(Tag::Div);
@@ -856,5 +892,35 @@ mod tests {
 		assert_eq!(views.due(10.0), Some(10.0 + COVER_WAIT_MS));
 		assert_eq!(frame(&mut doc, &mut views, page, 10.0 + COVER_WAIT_MS), (true, false));
 		assert_eq!(frame(&mut doc, &mut views, page, 20.0 + COVER_WAIT_MS), (true, true));
+	}
+
+	#[test]
+	fn a_page_resized_under_its_cover_lays_out_at_its_new_size_and_is_taken_again() {
+		let (mut doc, page, menu, mut views) = scene();
+		frame(&mut doc, &mut views, page, 0.0);
+		doc.set_style(
+			menu,
+			"position:absolute;left:0;top:0;width:400px;height:300px;background:rgba(0,0,0,.4)",
+		);
+		frame(&mut doc, &mut views, page, 10.0);
+		assert!(doc.take_web_requests(page).snapshot);
+		still(&mut doc, page);
+		frame(&mut doc, &mut views, page, 20.0);
+		assert_eq!(frame(&mut doc, &mut views, page, 30.0), (true, true));
+		assert_eq!(views.live[0].next.rect, Rect::new(0.0, 0.0, 200.0, 200.0), "where it was");
+
+		doc.set_style(page, "position:absolute;left:0;top:0;width:300px;height:200px");
+		assert_eq!(frame(&mut doc, &mut views, page, 40.0), (true, true), "still covered");
+		assert_eq!(
+			views.live[0].next.rect,
+			Rect::new(0.0, 0.0, 300.0, 200.0),
+			"the page lays out at its new size out of sight"
+		);
+		assert!(!doc.take_web_requests(page).snapshot, "not before the size holds");
+		assert_eq!(views.due(40.0), Some(40.0 + RETAKE_MS));
+		frame(&mut doc, &mut views, page, 40.0 + RETAKE_MS);
+		assert!(doc.take_web_requests(page).snapshot, "then its still is taken again");
+		frame(&mut doc, &mut views, page, 50.0 + RETAKE_MS);
+		assert!(!doc.take_web_requests(page).snapshot, "once");
 	}
 }

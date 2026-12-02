@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - Picture-in-picture corner guides no longer show a red traffic-light fill
 - Workplane tiles no longer shrink while pressed
 - Pane header status indicators no longer use palette text styling
+- A web page partly under the park pile no longer shows zoomed in and shifted after its pane changes size, as when you park the pane beside it
 
 #### omp & agent chats
 
