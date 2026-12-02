@@ -1360,23 +1360,15 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 	if space.folded {
 		return;
 	}
-	if cards {
-		for tab in &space.tabs {
-			card(ui, tabs, tab);
-		}
-		ui!(ui, tabs =>
-			<button class="dw-ncard tp-press" aria-label={tr!("phone.shell.new_tab_in", space = &space.name)}
-				on:click={move |app: &mut Tern, _| new_tab_in(app, id)}>
-				<i:plus/><span>{tr!("phone.shell.new_tab")}</span>
-			</button>
-		);
-		return;
-	}
 	if count == 0 {
 		ui!(ui, tabs => <div class="dw-none">{tr!("phone.shell.no_tabs")}</div>);
 	}
 	for tab in &space.tabs {
-		tab_row(ui, tabs, tab);
+		if cards {
+			card(ui, tabs, tab);
+		} else {
+			tab_row(ui, tabs, tab);
+		}
 	}
 }
 
@@ -1488,8 +1480,8 @@ fn need(ui: &mut stencil_ui::Ui<Tern>, el: NodeId, m: &Mark) {
 
 /// Mounts tab `tab`'s card into `tabs` (the drawer's cards): its last
 /// picture ([`super::thumbs`], painted by [`paint_cards`]) or, before it
-/// showed, its icon large; its status chip and pane count over the
-/// picture; its icon, title and directory under it. A tap shows the tab, a
+/// showed, its icon large; its status chip over the picture; its icon,
+/// title, directory and, split, pane count under it. A tap shows the tab, a
 /// long press opens its menu.
 fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let row = &tab.row;
@@ -1506,7 +1498,7 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 					) } else { tr!("phone.shell.tab_description", title = &row.title, sub = sub) }}
 			on:click={move |app: &mut Tern, _| show_tab(app, index)}>
 			<span ref=shot class="dw-shot" class:blank={!tab.shot}><span ref=big class="dw-big"/></span>
-			<span class="dw-cap">
+			<span ref=cap class="dw-cap">
 				<span ref=dk class="dw-dk"/>
 				<span class="dw-tx"><span class="dw-tt">{row.title.clone()}</span><span class="dw-sub">{sub.to_owned()}</span></span>
 			</span>
@@ -1522,7 +1514,7 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		need(ui, c.root, m);
 	}
 	if row.panes > 1 {
-		ui!(ui, c.shot => <span class="dw-np" title={tr!("phone.shell.pane_count", count = row.panes)}>{row.panes.to_string()}</span>);
+		ui!(ui, c.cap => <span class="dw-np" title={tr!("phone.shell.pane_count", count = row.panes)}>{row.panes.to_string()}</span>);
 	}
 	deck::mount(ui, c.dk, &row.deck, None);
 	if !tab.shot {

@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 - **Leaner drawer**: one line at the top holds your host, connection, what's running, search and the cards toggle, and the list runs to the bottom of the screen (Appearance is in Settings)
 - Tabs that need you (a question, a failure, a bell, a finished task) lead the drawer's list, tinted, until you've looked at them, in place of the Needs you row
 - A split tab in the drawer lists only its other panes under it, no longer repeating the one it shows
+- In the drawer's card view, a split tab's pane count sits beside its title instead of over its picture, and the + beside each session replaces the New tab card
 
 ### Fixed
 
@@ -55,6 +56,10 @@ versions (`src/changelog.rs`).
 
 - The @ picker stays inside the pane and highlights the right file when the interface is zoomed in
 - In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
+
+#### iOS & Android
+
+- The current tab's card in the drawer's card view is outlined all the way around, not only below its picture
 
 ## 0.9.41
 
