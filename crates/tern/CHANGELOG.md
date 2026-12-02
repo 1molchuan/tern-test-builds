@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
 - A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
+- Large CSV files show their columns and first rows at once; the row count, filters over every row and Execute SQL follow once the rest of the file is read
 
 #### omp & agent chats
 

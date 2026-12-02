@@ -59,6 +59,15 @@ pub enum Op {
 		/// Read the schema again.
 		schema: bool,
 	},
+	/// Answers once the data file that opened on its leading rows
+	/// ([`Opened::loading`]) is read whole and its table holds every row
+	/// (at once when none is being read). → [`Reply::Landed`] with the
+	/// schema, whose column types may differ; `Err` when the file didn't
+	/// read whole and the table keeps the leading rows.
+	///
+	/// Until then, pages read the leading rows and never end, and every op
+	/// that reads rows but those waits for it.
+	Loaded,
 	/// Write Changes: releases every savepoint. → [`Reply::Landed`].
 	Write,
 	/// Revert Changes: rolls every savepoint back. → [`Reply::Landed`]
@@ -712,6 +721,10 @@ pub struct Opened {
 	pub warnings: Vec<String>,
 	/// The project read with the database's columns, when one was applied.
 	pub project:  Option<Project>,
+	/// A large data file opened on its leading rows and is being read
+	/// whole: [`Op::Loaded`] answers once it is.
+	#[serde(default)]
+	pub loading:  bool,
 }
 
 /// A job's result as a view applies it.
@@ -895,6 +908,7 @@ impl Op {
 			Self::Close
 			| Self::Configure { .. }
 			| Self::Refresh { .. }
+			| Self::Loaded
 			| Self::Write
 			| Self::Revert
 			| Self::Undo

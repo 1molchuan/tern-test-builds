@@ -15,11 +15,13 @@
 //!   [`compare`] SQLite's comparison rules, so pruning agrees with SQLite.
 //!
 //! [`register`] adds the module of every table format in
-//! [`crate::format::FORMATS`] to a connection.
+//! [`crate::format::FORMATS`] to a connection; [`load`] opens a large file
+//! on its leading rows while the rest is read.
 
 pub mod cell;
 pub mod compare;
 pub mod input;
+pub mod load;
 pub mod prune;
 pub mod scan;
 pub mod sort;
@@ -175,6 +177,16 @@ pub fn register(db: &Connection) -> rusqlite::Result<()> {
 pub fn create_sql(module: &str, name: &str, path: &Path) -> String {
 	let path = path.to_string_lossy().replace('\'', "''");
 	format!("CREATE VIRTUAL TABLE \"main\".{} USING {module}('{path}')", source::quote(name))
+}
+
+/// Runs `create` (a [`create_sql`] statement) on `db` with `table` as the
+/// file it names, already open, instead of opening the file again.
+///
+/// # Errors
+///
+/// SQLite refuses the statement.
+pub fn create_with(db: &Connection, create: &str, table: Arc<dyn Table>) -> rusqlite::Result<()> {
+	vtab::handing(table, || db.execute_batch(create))
 }
 
 /// Why a file can't be read as a table.

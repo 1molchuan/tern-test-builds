@@ -2,7 +2,9 @@
 //! between ops, with one function per op.
 //!
 //! [`Session::apply`] runs an [`Op`] to its [`Reply`]; [`crate::sqlite::Db`]
-//! runs it on its worker thread, a daemon in a session of its own.
+//! runs it on its worker thread, a daemon in a session of its own, through
+//! [`Session::run`], which holds the ops that read rows while a data file
+//! is read whole ([`Conn::loading`]) until [`Session::loaded`].
 
 use std::{
 	collections::{HashMap, HashSet},
@@ -62,6 +64,10 @@ pub struct Session {
 	halt:        Arc<AtomicBool>,
 	/// The tickets given up on.
 	canceled:    Canceled,
+	/// The ops waiting for the data file being read whole, in order.
+	parked:      Vec<(Ticket, Op)>,
+	/// Why the last data file didn't read whole, for [`Op::Loaded`].
+	load_error:  Option<String>,
 }
 
 impl Session {
@@ -74,7 +80,56 @@ impl Session {
 			run: None,
 			halt: Arc::new(AtomicBool::new(false)),
 			canceled: Canceled::default(),
+			parked: Vec::new(),
+			load_error: None,
 		}
+	}
+
+	/// Runs `op` (ticket `ticket`) as [`Session::apply`] does, `out` getting
+	/// its events and then its reply (`Event::Done`), unless a data file is
+	/// being read whole ([`Conn::loading`]) and `op` reads its rows: then it
+	/// waits for [`Session::loaded`]. Pages read the leading rows meanwhile;
+	/// opening or closing stops the read and answers what waited.
+	pub fn run(&mut self, ticket: Ticket, op: Op, out: &mut dyn FnMut(Ticket, Event)) {
+		if self.conn.loading() {
+			if waits(&op) {
+				self.parked.push((ticket, op));
+				return;
+			}
+			if matches!(op, Op::Open { .. } | Op::Close) {
+				self.conn.stop_loading();
+				self.replay(out);
+			}
+		}
+		self.answer(ticket, op, out);
+	}
+
+	/// Puts the data file read whole in place once it is
+	/// ([`Conn::finish_loading`]) and runs the ops that waited for it, in
+	/// order; nothing while the read goes on.
+	pub fn loaded(&mut self, out: &mut dyn FnMut(Ticket, Event)) {
+		match self.conn.finish_loading() {
+			None => return,
+			Some(Ok(())) => tracing::debug!("data file read whole"),
+			Some(Err(error)) => {
+				tracing::warn!(%error, "data file kept its leading rows");
+				self.load_error = Some(error.to_string());
+			},
+		}
+		self.replay(out);
+	}
+
+	/// Runs the ops that waited for the data file.
+	fn replay(&mut self, out: &mut dyn FnMut(Ticket, Event)) {
+		for (ticket, op) in std::mem::take(&mut self.parked) {
+			self.answer(ticket, op, out);
+		}
+	}
+
+	/// Applies `op` and hands `out` its events and reply.
+	fn answer(&mut self, ticket: Ticket, op: Op, out: &mut dyn FnMut(Ticket, Event)) {
+		let reply = self.apply(ticket, op, &mut |event| out(ticket, event));
+		out(ticket, Event::Done(Box::new(reply)));
 	}
 
 	/// The tickets given up on, for whoever cancels them.
@@ -117,6 +172,13 @@ impl Session {
 				Reply::Landed(land(c, Ok(String::new()), false))
 			},
 			Op::Refresh { schema } => Reply::Landed(land(c, Ok(String::new()), schema)),
+			Op::Loaded => {
+				let result = self
+					.load_error
+					.take()
+					.map_or_else(|| Ok(String::new()), Err);
+				Reply::Landed(land(c, result, true))
+			},
 			Op::Write => {
 				let result = c
 					.release_all()
@@ -159,7 +221,12 @@ impl Session {
 					.as_deref()
 					.and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
 				let ask = PageAsk { start, asked, lead, encoding, thumbs };
-				Reply::Paged(page(&self.conn, &sql, &ask, self.caps))
+				let loading = self.conn.loading();
+				Reply::Paged(page(&self.conn, &sql, &ask, self.caps).map(|mut page| {
+					// More rows may come with the rest of the file.
+					page.end &= !loading;
+					page
+				}))
 			},
 			Op::Value { sql } => Reply::Value(c.query_value(&sql).map_err(|e| e.to_string())),
 			Op::Rows { sql, limit, readonly } => Reply::Rows(
@@ -543,7 +610,30 @@ fn open(
 			Err(e) => warnings.push(format!("Project: {e}")),
 		}
 	}
-	Ok(Opened { status: status(c), schema: c.schema().clone(), warnings, project: read })
+	Ok(Opened {
+		status: status(c),
+		schema: c.schema().clone(),
+		warnings,
+		project: read,
+		loading: c.loading(),
+	})
+}
+
+/// Whether `op` waits for the data file being read whole
+/// ([`Session::run`]): every op but the pages Browse shows meanwhile and
+/// those that don't read rows.
+const fn waits(op: &Op) -> bool {
+	!matches!(
+		op,
+		Op::Page { .. }
+			| Op::Open { .. }
+			| Op::Close
+			| Op::Configure { .. }
+			| Op::Refresh { .. }
+			| Op::AllowCollation(_)
+			| Op::Pragmas { .. }
+			| Op::Databases
+	)
 }
 
 /// Attaches a project's databases and sets its pragmas.
@@ -1198,17 +1288,17 @@ fn export_tables(
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
+	use std::{fmt::Write as _, sync::Arc};
 
 	use parking_lot::Mutex;
 
 	use super::Session;
 	use crate::sqlite::{
-		Value,
+		ObjectId, Value,
 		conn::{OpenOptions, Source, Target},
 		find,
 		ident::Quotes,
-		ops::{Failed, Op, PageCaps, Reply},
+		ops::{Event, Failed, Op, PageCaps, Reply, Ticket},
 	};
 
 	fn session(rows: usize, caps: PageCaps) -> Session {
@@ -1269,6 +1359,87 @@ mod tests {
 				.is_some_and(|schema| { schema.table(&crate::sqlite::ObjectId::main("t")).is_some() })
 		);
 		assert!(!landed.status.dirty);
+	}
+
+	/// The ops answered while `run` goes: each one's ticket and reply.
+	fn answered(run: impl FnOnce(&mut dyn FnMut(Ticket, Event))) -> Vec<(Ticket, Reply)> {
+		let mut done = Vec::new();
+		run(&mut |ticket, event| {
+			if let Event::Done(reply) = event {
+				done.push((ticket, *reply));
+			}
+		});
+		done
+	}
+
+	#[test]
+	fn a_large_data_file_shows_its_leading_rows_while_the_rest_is_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("big.csv");
+		let mut csv = String::from("n,word\n");
+		for i in 0..20_000 {
+			writeln!(csv, "{i},w{i}").unwrap();
+		}
+		// Past the leading rows, `n` turns out text.
+		csv.push_str("late,end\n");
+		std::fs::write(&path, csv).unwrap();
+		let (tx, woken) = flume::bounded(1);
+		let mut s = Session::new(Arc::new(Mutex::new(Default::default())), PageCaps::default());
+		s.conn_mut().head_bytes = 4 << 10;
+		s.conn_mut()
+			.set_load_wake(stencil_thread::Wake::Channel(tx));
+		let target = Target::File { path, read_only: true };
+		let open = Op::Open {
+			target,
+			options: OpenOptions::default(),
+			quotes: Quotes::Double,
+			project: None,
+		};
+		let sql = String::from("SELECT rowid, n FROM big");
+		let page = Op::Page {
+			model:      1,
+			generation: 0,
+			sql:        sql.clone(),
+			start:      0,
+			asked:      50_000,
+			lead:       1,
+			encoding:   None,
+			thumbs:     false,
+		};
+		let count = Op::Count { model: 1, generation: 0, sql, count_sql: None };
+		let ops = [(1, open), (2, page), (3, count), (4, Op::Loaded)];
+		let first = answered(|out| {
+			for (ticket, op) in ops {
+				s.run(ticket, op, out);
+			}
+		});
+		let n_type = |schema: &crate::sqlite::schema::Schema| {
+			schema.relation(&ObjectId::main("big")).unwrap().fields()[0]
+				.ty
+				.clone()
+		};
+		match &first[..] {
+			[(1, Reply::Opened(Ok(opened))), (2, Reply::Paged(Ok(page)))] => {
+				assert!(opened.loading);
+				assert_eq!(n_type(&opened.schema), "BIGINT", "typed by the leading rows");
+				assert!(page.rows.len() < 20_000 && !page.rows.is_empty(), "{} rows", page.rows.len());
+				assert!(!page.end, "more rows are coming");
+			},
+			other => panic!("the count and Loaded should wait: {other:?}"),
+		}
+		woken
+			.recv_timeout(std::time::Duration::from_secs(30))
+			.unwrap();
+		let rest = answered(|out| s.loaded(out));
+		match &rest[..] {
+			[(3, Reply::Counted(Ok(count))), (4, Reply::Landed(landed))] => {
+				assert_eq!(*count, 20_001);
+				assert!(landed.result.is_ok(), "{landed:?}");
+				assert_eq!(n_type(landed.schema.as_ref().unwrap()), "TEXT", "typed by every row");
+			},
+			other => panic!("{other:?}"),
+		}
+		assert!(!s.conn().loading());
 	}
 
 	#[test]

@@ -1526,6 +1526,11 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 			view.status = opened.status;
 			view.set_schema(opened.schema);
 			view.data_seq += 1;
+			if opened.loading {
+				// The table shows the file's leading rows; once it holds them
+				// all, the schema and every shown row are read again.
+				view.submit("", true, Op::Loaded);
+			}
 			let from_project = view.project.take().map(|(path, _)| path);
 			let warnings = opened.warnings;
 			let mut project_tab = false;

@@ -45,6 +45,10 @@ pub struct TableFormat {
 	/// Opens a file of it.
 	#[cfg(native)]
 	pub(crate) open:      crate::table::Open,
+	/// Opens a large file of it on its leading rows while the rest is read,
+	/// when the format can.
+	#[cfg(native)]
+	pub(crate) head:      Option<crate::table::load::OpenHead>,
 	/// Registers its SQL functions on a connection.
 	#[cfg(native)]
 	pub(crate) functions: Option<fn(&rusqlite::Connection) -> rusqlite::Result<()>>,
@@ -72,6 +76,8 @@ pub const PARQUET: Format = Format {
 		#[cfg(native)]
 		open:                     crate::parquet::open,
 		#[cfg(native)]
+		head:                     None,
+		#[cfg(native)]
 		functions:                Some(crate::parquet::register_functions),
 	}),
 };
@@ -87,6 +93,8 @@ pub const CSV: Format = Format {
 		module:                   "csv",
 		#[cfg(native)]
 		open:                     crate::csv::open,
+		#[cfg(native)]
+		head:                     Some(crate::csv::head),
 		#[cfg(native)]
 		functions:                None,
 	}),

@@ -12,6 +12,7 @@ use std::{
 
 use parking_lot::Mutex;
 use rusqlite::{OpenFlags, functions::FunctionFlags};
+use stencil_thread::Wake;
 
 use super::{
 	Collations, Log, LogInner, NewEncoding, ObjectKind, OpenOptions, OpenReport, RESTOREPOINT, Rows,
@@ -24,7 +25,26 @@ use crate::{
 		query::{self, MAKE_SINGLE_VALUE},
 		schema::{Create, Field, MasterRow, Schema, Table},
 	},
+	table::{
+		self,
+		load::{Head, Loading},
+	},
 };
+
+/// How much of a data file opens at once when its format can open on the
+/// leading rows ([`Conn::loading`]): enough for Browse Data's first page.
+const HEAD_BYTES: u64 = 16 << 20;
+
+/// A data file's table holding its leading rows while the whole file is
+/// read ([`Conn::finish_loading`]).
+struct Pending {
+	/// The read of the whole file.
+	loading: Loading,
+	/// The table's name.
+	name:    String,
+	/// The statement that made it.
+	create:  String,
+}
 
 /// Every live [`Log`] of a [`Conn`], which SQLite's error log reaches.
 static LOGS: LazyLock<Mutex<Vec<std::sync::Weak<Mutex<LogInner>>>>> =
@@ -316,6 +336,12 @@ pub struct Conn {
 	read_only: bool,
 	/// A data file opened as its one table ([`Conn::data_file`]).
 	data_file: bool,
+	/// The data file being read whole ([`Conn::loading`]).
+	pending: Option<Pending>,
+	/// Fires once a data file being read whole is ([`Conn::set_load_wake`]).
+	load_wake: Wake,
+	/// How much of a data file opens at once ([`HEAD_BYTES`]).
+	pub(crate) head_bytes: u64,
 	/// The savepoints set and not yet released, oldest first (DB4S
 	/// `savepointList`); non-empty = unsaved changes.
 	savepoints: Vec<String>,
@@ -343,6 +369,9 @@ impl Conn {
 			path: None,
 			read_only: false,
 			data_file: false,
+			pending: None,
+			load_wake: Wake::Noop,
+			head_bytes: HEAD_BYTES,
 			savepoints: Vec::new(),
 			schema: Schema::new(),
 			load_extension_from_sql: false,
@@ -374,14 +403,16 @@ impl Conn {
 	/// without committing it (decide Write or Revert before). Registers the
 	/// UTF16/UTF16CI collations, the collation stand-in, `REGEXP` (unless
 	/// disabled), [`MAKE_SINGLE_VALUE`] and every table format's module and
-	/// functions ([`crate::table::register`]), sets `foreign_keys`, loads
+	/// functions ([`table::register`]), sets `foreign_keys`, loads
 	/// the extensions, runs the startup SQL on writable databases and reads
 	/// the schema. Extension and startup-SQL failures don't stop it; they
 	/// come back in the report.
 	///
 	/// A [`Target::File`] whose [`crate::format`] opens as a table (a
 	/// Parquet or CSV file) opens read-only as an in-memory database holding
-	/// that one table, named after the file ([`format::table_name`]).
+	/// that one table, named after the file ([`format::table_name`]). A
+	/// large file of a format that can opens on its leading rows and is read
+	/// whole on a thread of its own ([`Conn::loading`]).
 	pub fn open(&mut self, target: Target, options: &OpenOptions) -> Result<OpenReport> {
 		let _span = tracing::debug_span!("sqlite_open").entered();
 		self.close()?;
@@ -393,7 +424,13 @@ impl Conn {
 				if let Some(format) = format::detect(&path).and_then(Format::table) =>
 			{
 				let name = format::table_name(&path);
-				table = Some(crate::table::create_sql(format.module, &name, &path));
+				let create = table::create_sql(format.module, &name, &path);
+				let head = format
+					.head
+					.map(|head| head(&path, self.head_bytes))
+					.transpose()
+					.map_err(|e| Error::Message(e.to_string()))?;
+				table = Some((name, create, head));
 				(rusqlite::Connection::open_in_memory()?, Some(path), true)
 			},
 			Target::Create(path) => {
@@ -416,15 +453,71 @@ impl Conn {
 				(db, Some(path), read_only)
 			},
 		};
-		crate::table::register(&db)?;
+		table::register(&db)?;
 		let data_file = table.is_some();
-		if let Some(create) = table {
+		let mut pending = None;
+		if let Some((name, create, head)) = table {
 			self.log.push(Source::App, create.as_str());
-			db.execute_batch(&create)?;
+			match head {
+				Some(Head { table, rest }) => {
+					table::create_with(&db, &create, table)?;
+					pending = rest.map(|rest| Pending {
+						loading: Loading::spawn(rest, self.load_wake.clone()),
+						name,
+						create,
+					});
+				},
+				None => db.execute_batch(&create)?,
+			}
 		}
 		let report = self.adopt(db, path, read_only, options, &[])?;
 		self.data_file = data_file;
+		self.pending = pending;
 		Ok(report)
+	}
+
+	/// Whether the open data file's table holds only its leading rows
+	/// while the whole file is read ([`Conn::finish_loading`]).
+	pub const fn loading(&self) -> bool {
+		self.pending.is_some()
+	}
+
+	/// Sets what fires once a data file being read whole is, so its owner
+	/// calls [`Conn::finish_loading`] (the next open's read on).
+	pub fn set_load_wake(&mut self, wake: Wake) {
+		self.load_wake = wake;
+	}
+
+	/// Puts the data file read whole in place of its leading rows, once it
+	/// is ([`Conn::loading`]): the table is made again over every row and
+	/// the schema read again. `None` while the read goes on.
+	///
+	/// # Errors
+	///
+	/// The file didn't read whole (changed, unreadable): the table keeps
+	/// its leading rows. SQLite refused making the table again.
+	pub fn finish_loading(&mut self) -> Option<Result<()>> {
+		let whole = self.pending.as_ref()?.loading.take()?;
+		let Pending { name, create, .. } = self.pending.take()?;
+		let whole = match whole {
+			Ok(whole) => whole,
+			Err(error) => return Some(Err(Error::Message(error.to_string()))),
+		};
+		let swapped = (|| {
+			let drop = format!("DROP TABLE \"main\".{}", table::source::quote(&name));
+			self.log.push(Source::App, drop.as_str());
+			self.raw()?.execute_batch(&drop)?;
+			self.log.push(Source::App, create.as_str());
+			table::create_with(self.raw()?, &create, whole)?;
+			self.reload_schema()
+		})();
+		Some(swapped)
+	}
+
+	/// Stops reading the data file whole; its table keeps the leading
+	/// rows.
+	pub fn stop_loading(&mut self) {
+		self.pending = None;
 	}
 
 	/// Makes `db` the open database and sets it up as [`Conn::open`]
@@ -530,6 +623,7 @@ impl Conn {
 		self.path = None;
 		self.read_only = false;
 		self.data_file = false;
+		self.pending = None;
 		self.savepoints.clear();
 		self.schema = Schema::new();
 		Ok(())
@@ -671,7 +765,7 @@ impl Conn {
 				| OpenFlags::SQLITE_OPEN_NO_MUTEX,
 		)?;
 		backup(source, &mut target, progress)?;
-		crate::table::register(&target)?;
+		table::register(&target)?;
 		let read_only = target.is_readonly("main")? || !dir_writable(path);
 		let allowed = self.auto_collations();
 		let startup_sql = self.options.startup_sql.clone();

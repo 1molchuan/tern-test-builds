@@ -14,6 +14,7 @@
 
 use std::{
 	borrow::Cow,
+	cell::RefCell,
 	ffi::{CStr, CString, c_int},
 	ops::Range,
 	path::{Path, PathBuf},
@@ -31,12 +32,27 @@ use rusqlite::{
 };
 
 use crate::table::{
-	Error, Open,
+	Error, Open, Table,
 	prune::{self, Term, Test},
 	scan::{Scan, Walk},
 	sort::{self, Key},
 	source::Source,
 };
+
+thread_local! {
+	/// The table the `CREATE VIRTUAL TABLE` running on this thread opens,
+	/// already open ([`handing`]).
+	static HANDED: RefCell<Option<Arc<dyn Table>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` (a `CREATE VIRTUAL TABLE`) with `table` as what the table it
+/// makes opens, in place of its file.
+pub fn handing<T>(table: Arc<dyn Table>, f: impl FnOnce() -> T) -> T {
+	HANDED.set(Some(table));
+	let out = f();
+	HANDED.take();
+	out
+}
 
 /// A table over one file.
 #[repr(C)]
@@ -86,7 +102,10 @@ unsafe impl<'vtab> VTab<'vtab> for Virtual {
 		// SAFETY: SQLite hands `xConnect` its open connection.
 		let handle = unsafe { db.handle() };
 		let path = resolve(handle, database, &dequote(file));
-		let source = guarded(|| open(&path, &options).map(Source::new))?;
+		let source = match HANDED.take() {
+			Some(table) => Source::new(table),
+			None => guarded(|| open(&path, &options).map(Source::new))?,
+		};
 		let declaration =
 			CString::new(source.declaration()).map_err(|e| module_error(&e.to_string()))?;
 		Ok((Cow::Owned(declaration), Self {

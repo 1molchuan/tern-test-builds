@@ -25,13 +25,20 @@
 //! The statistics let filters skip chunks as they skip Parquet row groups.
 //! Reading parses chunks again, as many in parallel as the pool has threads
 //! ahead of where SQLite reads; the last [`CACHED`] stay decoded.
+//!
+//! A database block opens a large file in two steps ([`head`]): the rows in
+//! about its first bytes at once, as a table of their own, then the whole
+//! file on a thread of its own ([`crate::table::load`]).
 
 use std::{
 	collections::{HashSet, VecDeque},
 	fmt,
 	ops::Range,
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 };
 
 use arrow_array::{
@@ -44,7 +51,11 @@ use rayon::prelude::*;
 use stencil_thread::Qos;
 
 use super::{ParseOptions, Row, parse};
-use crate::table::{self, Batches, Error, Statistics, Table, compare, input::Input};
+use crate::table::{
+	self, Batches, Error, Statistics, Table, compare,
+	input::Input,
+	load::{Head, Rest},
+};
 
 /// About how many bytes a chunk holds.
 const CHUNK: u64 = 1 << 20;
@@ -89,7 +100,25 @@ pub fn open(path: &Path, options: &[(String, String)]) -> Result<Arc<dyn Table>,
 			},
 		}
 	}
-	Ok(Arc::new(File::open(path, separator, header)?))
+	Ok(Arc::new(File::open(path, separator, header, u64::MAX, &AtomicBool::new(false))?))
+}
+
+/// Opens the CSV file at `path` on the rows in about its first `bytes`,
+/// with what reads it whole; whole when it is no longer.
+///
+/// # Errors
+///
+/// As [`open`].
+pub fn head(path: &Path, bytes: u64) -> Result<Head, Error> {
+	let file = File::open(path, None, None, bytes, &AtomicBool::new(false))?;
+	let whole = file.0.starts.last() == Some(&file.0.input.len);
+	let rest = (!whole).then(|| {
+		let path = path.to_owned();
+		Box::new(move |stop: &AtomicBool| {
+			Ok(Arc::new(File::open(&path, None, None, u64::MAX, stop)?) as Arc<dyn Table>)
+		}) as Rest
+	});
+	Ok(Head { table: Arc::new(file), rest })
 }
 
 /// The separator `value` names.
@@ -139,9 +168,17 @@ impl fmt::Debug for File {
 }
 
 impl File {
-	/// Reads the file at `path` as [the module](self) describes; `separator`
-	/// and `header` override what it would find.
-	fn open(path: &Path, separator: Option<u8>, header: Option<bool>) -> Result<Self, Error> {
+	/// Reads the file at `path` as [the module](self) describes, up to the
+	/// first row starting at or past byte `limit`; `separator` and
+	/// `header` override what it would find. Stops with
+	/// [`Error::Interrupted`] once `stop` is set.
+	fn open(
+		path: &Path,
+		separator: Option<u8>,
+		header: Option<bool>,
+		limit: u64,
+		stop: &AtomicBool,
+	) -> Result<Self, Error> {
 		let _span = tracing::debug_span!("csv_open", path = %path.display()).entered();
 		let io = |source| Error::Io { path: path.to_owned(), source };
 		let unreadable = |reason: &str| Error::Format {
@@ -175,13 +212,21 @@ impl File {
 			trim:      false,
 		};
 
-		let starts = boundaries(&input, start as u64, b'"').map_err(io)?;
+		let starts = boundaries(&input, start as u64, b'"', limit, stop).map_err(|e| match e {
+			Some(e) => io(e),
+			None => Error::Interrupted,
+		})?;
 		let width = first.len();
 		let mut chunks = stencil_thread::pool(Qos::User).install(|| {
 			starts
 				.par_windows(2)
 				.enumerate()
-				.map(|(i, w)| tally(path, &input, w[0]..w[1], &options, width, i == 0))
+				.map(|(i, w)| {
+					if stop.load(Ordering::Relaxed) {
+						return Err(Error::Interrupted);
+					}
+					tally(path, &input, w[0]..w[1], &options, width, i == 0)
+				})
 				.collect::<Result<Vec<_>, Error>>()
 		})?;
 		let header = header.unwrap_or_else(|| is_header(&first, &classes(&chunks, width)));
@@ -500,14 +545,25 @@ fn sniff(head: &[u8], given: Option<u8>, cut: bool) -> (u8, Option<Vec<String>>)
 }
 
 /// Where chunks start: `start`, then the first row after every [`CHUNK`]
-/// bytes; then the file's end.
-fn boundaries(input: &Input, start: u64, quote: u8) -> std::io::Result<Vec<u64>> {
+/// bytes; then where they end: the file's end, or the first row starting
+/// at or past `limit` (a chunk ends there however short). `Err(None)` once
+/// `stop` is set.
+fn boundaries(
+	input: &Input,
+	start: u64,
+	quote: u8,
+	limit: u64,
+	stop: &AtomicBool,
+) -> Result<Vec<u64>, Option<std::io::Error>> {
 	let mut starts = vec![start];
-	let mut target = start + CHUNK;
+	let mut target = (start + CHUNK).min(limit);
 	let mut quoted = false;
 	let mut buf = vec![0; BLOCK];
 	let mut pos = start;
 	while pos < input.len {
+		if stop.load(Ordering::Relaxed) {
+			return Err(None);
+		}
 		let n = (input.len - pos).min(BLOCK as u64) as usize;
 		let block = &mut buf[..n];
 		input.read_exact_at(block, pos)?;
@@ -523,7 +579,10 @@ fn boundaries(input: &Input, start: u64, quote: u8) -> std::io::Result<Vec<u64>>
 					};
 					let next = pos + (from + end) as u64 + 1;
 					starts.push(next);
-					target = next + CHUNK;
+					if next >= limit {
+						return Ok(starts);
+					}
+					target = (next + CHUNK).min(limit);
 				}
 			}
 			quoted ^= q < n;

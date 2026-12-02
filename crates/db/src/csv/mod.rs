@@ -21,7 +21,7 @@ use std::{
 };
 
 #[cfg(native)]
-pub(crate) use file::open;
+pub(crate) use file::{head, open};
 use serde::{Deserialize, Serialize};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 

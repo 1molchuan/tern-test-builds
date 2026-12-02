@@ -2,8 +2,10 @@
 //!
 //! The UI hands the worker [`Op`]s ([`Engine::submit`]) whose events it
 //! drains ([`Engine::drain`]). They run one at a time, in order, on an
-//! [`engine::Session`], and the UI checks once the window's [`Wake`] fires
-//! (the worker wakes it after every job). A long statement stops at
+//! [`engine::Session`] (those reading a data file still being read whole
+//! wait for it, [`engine::Session::run`]), and the UI checks once the
+//! window's [`Wake`] fires (the worker wakes it after every job). A long
+//! statement stops at
 //! [`Engine::interrupt`]
 //! (`sqlite3_interrupt`); a long op (import, export) reports
 //! [`Event::Progress`] and stops at its next report once
@@ -41,6 +43,8 @@ enum Job {
 	Hold(flume::Receiver<()>),
 	/// An op and its ticket.
 	Op(Ticket, Box<Op>),
+	/// The data file being read whole may be ([`engine::Session::loaded`]).
+	Loaded,
 }
 
 /// What the UI and the worker share.
@@ -88,7 +92,20 @@ impl Db {
 			events:    Mutex::new(Vec::new()),
 		});
 		let generations = Generations::default();
-		let session = engine::Session::new(Arc::clone(&generations), caps);
+		let mut session = engine::Session::new(Arc::clone(&generations), caps);
+		// The read of a data file asks the worker to put it in place; it
+		// doesn't keep the worker alive.
+		let poke = jobs.downgrade();
+		let loads = Arc::clone(&shared);
+		session.conn_mut().set_load_wake(Wake::new(move || {
+			let Some(jobs) = poke.upgrade() else {
+				return;
+			};
+			loads.queued.fetch_add(1, Ordering::AcqRel);
+			if jobs.send(Job::Loaded).is_err() {
+				loads.queued.fetch_sub(1, Ordering::AcqRel);
+			}
+		}));
 		let log = session.conn().log().clone();
 		let halt = session.halt();
 		let canceled = session.canceled();
@@ -101,28 +118,34 @@ impl Db {
 				tracing::debug!("sqlite worker started");
 				let mut session = session;
 				for job in inbox {
+					// Ops answered by this job; an op waiting for a data file
+					// stays queued until it is.
+					let mut answered = 0;
 					{
 						let _span = tracing::debug_span!("sqlite_job").entered();
+						let mut out = |ticket: Ticket, event: Event| {
+							if matches!(event, Event::Done(_)) {
+								finished.lock().remove(&ticket);
+								answered += 1;
+							}
+							worker.events.lock().push((ticket, event));
+							wake.wake();
+						};
 						match job {
 							#[cfg(test)]
 							Job::Hold(wait) => {
 								wait.recv().ok();
+								answered += 1;
 							},
-							Job::Op(ticket, op) => {
-								let reply = session.apply(ticket, *op, &mut |event| {
-									worker.events.lock().push((ticket, event));
-									wake.wake();
-								});
-								finished.lock().remove(&ticket);
-								worker
-									.events
-									.lock()
-									.push((ticket, Event::Done(Box::new(reply))));
+							Job::Op(ticket, op) => session.run(ticket, *op, &mut out),
+							Job::Loaded => {
+								session.loaded(&mut out);
+								answered += 1;
 							},
 						}
 					}
 					*worker.interrupt.lock() = session.conn().interrupt_handle();
-					worker.queued.fetch_sub(1, Ordering::AcqRel);
+					worker.queued.fetch_sub(answered, Ordering::AcqRel);
 					wake.wake();
 				}
 				if let Err(error) = session.conn_mut().close() {
