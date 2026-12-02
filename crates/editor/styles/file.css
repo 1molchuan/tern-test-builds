@@ -341,7 +341,10 @@
 		border-radius: 5px;
 	}
 }
-.ed-more {
+/* ⋯, and after it the close button of a view that is a block of its own
+   (FileView::add_close) */
+.ed-more,
+.ed-close {
 	width: 26px;
 	height: 26px;
 	border-radius: 7px;

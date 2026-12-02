@@ -93,6 +93,13 @@
 	flex-direction: column;
 	overflow: auto;
 }
+/* the close button ending a browser or file block's own toolbar (stage.rs
+   `closes`): a pane that wears its header (Preferences › Panes, a PiP's
+   strip) closes from the header's, and the phone from the block's sheets */
+.tn-pane:is(.headed, .pip) .tn-bar-x,
+html.tn-phone .tn-bar-x {
+	display: none;
+}
 .tn-head {
 	position: relative;
 	display: none;

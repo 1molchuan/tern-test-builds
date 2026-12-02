@@ -68,8 +68,11 @@ pub struct Parts {
 	pub modes:  NodeId,
 	/// `.ed-mode-t`, the folded mode control.
 	pub toggle: NodeId,
-	/// `⋯`, the bar's last part.
+	/// `⋯`, the bar's last part but for `close`.
 	pub more:   NodeId,
+	/// A block's close button after `⋯`
+	/// ([`FileView::add_close`](crate::FileView::add_close)).
+	pub close:  Option<NodeId>,
 }
 
 /// The toolbar's natural widths in the bar's CSS px (unzoomed), each part
@@ -93,6 +96,8 @@ pub struct Widths {
 	pub modes:   f32,
 	/// The mode control folded into its toggle.
 	pub compact: f32,
+	/// Whether the close button showed (counted in `rest`).
+	pub close:   bool,
 }
 
 /// Which folder crumbs a room shows: the first `lead`, then `…` when
@@ -245,8 +250,10 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
 	let compact = span(p.toggle, &[p.more]);
 	let steps: Vec<f32> = p.steps.iter().map(|&s| w(s)).collect();
 	let gap = w(p.gap);
+	let close = p.close.filter(|&n| has(n));
+	let last = close.unwrap_or(p.more);
 	let l = ui.node(p.bar).layout();
-	let whole = x(p.more) + w(p.more) + (l.padding.right + l.border.right) / z;
+	let whole = x(last) + w(last) + (l.padding.right + l.border.right) / z;
 	Some(Widths {
 		rest: whole - nav - facts - modes - compact - steps.iter().sum::<f32>() - gap,
 		steps,
@@ -256,6 +263,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
 		nav,
 		modes,
 		compact,
+		close: close.is_some(),
 	})
 }
 
@@ -274,6 +282,7 @@ mod tests {
 		nav:     56.0,
 		modes:   140.0,
 		compact: 30.0,
+		close:   false,
 	};
 
 	/// `work › src › tern › files ›`: 50, 40, 50 and 60 px.

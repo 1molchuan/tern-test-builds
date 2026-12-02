@@ -317,6 +317,9 @@ pub struct FileView {
 struct Head {
 	/// `.ed-bar`.
 	bar:       NodeId,
+	/// `.kit-toolbar-menu`: `⋯`, then a block's close button
+	/// ([`FileView::add_close`]).
+	menu:      NodeId,
 	/// Back button.
 	back:      NodeId,
 	/// Forward button.
@@ -562,6 +565,7 @@ impl FileView {
 			root: r.root,
 			head: Head {
 				bar: toolbar.root,
+				menu: toolbar.menu,
 				back,
 				forward,
 				loc: r.loc,
@@ -589,6 +593,7 @@ impl FileView {
 						modes: r.modes,
 						toggle: r.mode_t,
 						more,
+						close: None,
 					},
 					widths: None,
 					seen:   None,
@@ -1104,6 +1109,12 @@ impl FileView {
 		if !ui.node(bar).layout().has_box || ui.has_class(bar, "loc-edit") {
 			return;
 		}
+		// The host's sheets show or hide the close button (a pane wearing
+		// its header): what never gives way changed.
+		let close = f.parts.close.is_some_and(|n| ui.node(n).layout().has_box);
+		if f.widths.as_ref().is_some_and(|w| w.close != close) {
+			f.widths = None;
+		}
 		if f.widths.is_none() {
 			fit::Step::Whole.apply(ui, bar);
 			f.widths = fit::measure(ui, &f.parts).map(|w| fit::Widths { cells: f.facts, ..w });
@@ -1131,6 +1142,22 @@ impl FileView {
 	/// line endings) under its right end.
 	pub const fn toolbar(&self) -> NodeId {
 		self.head.bar
+	}
+
+	/// Ends the toolbar with a close button labelled `label` after `⋯`
+	/// (`.ed-close`), for a view that is a block of its own, and returns it
+	/// for the host to wire. The host's sheets may hide it; the bar fits
+	/// either way.
+	pub fn add_close<A: EditorHost>(&mut self, ui: &mut Ui<A>, label: &str) -> NodeId {
+		let close = IconButton::default()
+			.icon(Icon::X)
+			.label(label)
+			.mount(ui, self.head.menu);
+		ui.add_class(close, "ed-close");
+		let f = &mut self.head.fitting;
+		f.parts.close = Some(close);
+		f.widths = None;
+		close
 	}
 
 	/// The block id.

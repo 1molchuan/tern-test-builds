@@ -1589,12 +1589,20 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Globe, ui, r.glyph);
 		ui.add_class(r.root, "web");
-		BodyView::Web(Box::new(super::browser::mount(ui, r.body, id, page)))
+		let view = super::browser::mount(ui, r.body, id, page);
+		let close = ui!(ui, view.toolbar() =>
+			<button class="icon-btn kit-web-btn" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}><i:x/></button>
+		);
+		closes(ui, close.root, id);
+		BodyView::Web(Box::new(view))
 	} else if let Some((kind, mode, icon)) = file {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(icon, ui, r.glyph);
 		ui.add_class(r.root, "file");
-		BodyView::File(Box::new(FileView::mount(ui, r.body, id, kind, mode, rendered, waker)))
+		let mut view = FileView::mount(ui, r.body, id, kind, mode, rendered, waker);
+		let close = view.add_close(ui, &Command::ClosePane.title());
+		closes(ui, close, id);
+		BodyView::File(Box::new(view))
 	} else if let Some(block) = procs {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Activity, ui, r.glyph);
@@ -3418,6 +3426,17 @@ fn ripple(
 			end_ripple(ui, view);
 		}
 	}));
+}
+
+/// Makes `button`, the close button ending a browser or file block's own
+/// toolbar (`.tn-bar-x`), close block `id` at once, as the header's does;
+/// where the pane wears its header the toolbar's button hides (stage.css).
+fn closes(ui: &mut stencil_ui::Ui<Tern>, button: NodeId, id: u64) {
+	ui.add_class(button, "tn-bar-x");
+	ui.on(button, EventKind::PointerDown, |_app: &mut Tern, ev| ev.stop());
+	ui.on(button, EventKind::Click, move |app: &mut Tern, _| {
+		super::guard::close(app, super::guard::Target::Pane(id));
+	});
 }
 
 /// Closes `view`'s edge ring: its agent finished a turn (stage.css

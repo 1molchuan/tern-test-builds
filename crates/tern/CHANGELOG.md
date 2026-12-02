@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- File, note and browser blocks close with one click on the × at the right end of their toolbar
+
 #### Plugins
 
 - Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
