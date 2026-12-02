@@ -1351,7 +1351,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			}
 		},
 		Action::Git(key) => git::run(app, key),
-		Action::Browser(key) => super::browser::history(app, key),
+		Action::Browser(key) => super::browser::run(app, key),
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
@@ -1847,11 +1847,12 @@ mod tests {
 		assert_eq!(app.session.panes.len(), 1);
 	}
 
-	/// ⌘[ ⌘] (PCs: Alt+← Alt+→) go back and forward in a focused browser
-	/// block's page, as in Safari, and focus stays there; in a terminal ⌘[
-	/// (PCs: Ctrl+Shift+[) still steps to the previous block.
+	/// ⌘[ ⌘] ⌘R (PCs: Alt+← Alt+→ Ctrl+R) go back, forward and reload in a
+	/// focused browser block's page, as in Safari, and focus stays there; in
+	/// a terminal ⌘[ (PCs: Ctrl+Shift+[) still steps to the previous block
+	/// and ⌘R (PCs: Ctrl+R, the shell's history search) reaches the program.
 	#[test]
-	fn history_keys_go_back_in_a_browser_block_and_step_blocks_elsewhere() {
+	fn browser_keys_drive_the_page_and_leave_terminals_alone() {
 		use stencil_webview::{WebDocument as _, WebNav};
 
 		use crate::view::keymap::BrowserKey;
@@ -1871,37 +1872,47 @@ mod tests {
 		app.render();
 		crate::view::browser::sync(&mut app);
 		assert_eq!(app.session.focus_id(), Some(web));
-		let (back, forward, previous) = if keyboard.is_pc() {
+		let (back, forward, reload, previous) = if keyboard.is_pc() {
 			let alt = mods(false, false, true, false);
+			let ctrl = Held { ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
 			let ctrl_shift =
 				Held { shift: true, ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
 			(
 				KeyPress::new(Key::Left, alt),
 				KeyPress::new(Key::Right, alt),
+				KeyPress::new(Key::Char('r'), ctrl),
 				KeyPress::new(Key::Char('['), ctrl_shift),
 			)
 		} else {
 			(
 				KeyPress::new(Key::Char('['), META),
 				KeyPress::new(Key::Char(']'), META),
+				KeyPress::new(Key::Char('r'), META),
 				KeyPress::new(Key::Char('['), META),
 			)
 		};
 
 		let page = app.stage.web(web).expect("the block's view").page();
 		app.ui.take_web_requests(page);
-		for (press, key) in [(&back, BrowserKey::Back), (&forward, BrowserKey::Forward)] {
+		for (press, key) in
+			[(&back, BrowserKey::Back), (&forward, BrowserKey::Forward), (&reload, BrowserKey::Reload)]
+		{
 			let action = Action::Browser(key);
 			assert_eq!(resolve(&app, press), Some(Resolved::Run(action.clone())), "{key:?}");
 			run(&mut app, action);
 		}
-		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back, WebNav::Forward]);
+		assert_eq!(app.ui.take_web_requests(page).navs, [
+			WebNav::Back,
+			WebNav::Forward,
+			WebNav::Reload
+		]);
 		assert_eq!(app.session.focus_id(), Some(web), "focus stays on the browser block");
 
 		app.session.focus(shell);
 		app.render();
 		assert_eq!(app.session.focus_id(), Some(shell));
 		assert_eq!(resolve(&app, &previous), Some(Resolved::Run(Action::Run(Command::PrevPane))));
+		assert_eq!(resolve(&app, &reload), None, "⌘R / Ctrl+R is the program's in a terminal");
 		if keyboard.is_pc() {
 			assert_eq!(resolve(&app, &back), None, "Alt+← is the program's in a terminal");
 		}

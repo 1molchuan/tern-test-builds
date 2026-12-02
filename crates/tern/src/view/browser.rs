@@ -11,7 +11,8 @@
 //! draw a still of its page, `peek`); the focused block's page has keyboard
 //! focus unless its address field holds it; clicking the page focuses the
 //! block; ⌘L focuses the address field; ⌘[ ⌘] (PCs Alt+← Alt+→) move the
-//! page back and forward ([`history`]); a page asking for a new window gets
+//! page back and forward and ⌘R (PCs Ctrl+R, F5) reloads it ([`run`]); a
+//! page asking for a new window gets
 //! a browser block beside, keeping its data in the opener's website data
 //! store. The profile chip in the address bar names the block's store and
 //! switches it ([`super::webdata`]; macOS and Linux). ⌥⌘I and F12 open the
@@ -503,22 +504,18 @@ pub fn focus_field(app: &mut Tern) {
 	}
 }
 
-/// Moves the focused browser block's page back or forward through its
-/// history (⌘[ ⌘], PCs Alt+← Alt+→: `browser.back`, `browser.forward`).
-pub fn history(app: &mut Tern, key: BrowserKey) {
-	let page = app
-		.session
-		.focus_id()
-		.and_then(|id| app.stage.web(id))
-		.map(BrowserView::page);
-	let Some(page) = page else {
+/// Runs browser key `key` on the focused browser block's page: back or
+/// forward through its history (⌘[ ⌘], PCs Alt+← Alt+→: `browser.back`,
+/// `browser.forward`) or reload (⌘R, PCs Ctrl+R and F5: `browser.reload`).
+pub fn run(app: &mut Tern, key: BrowserKey) {
+	let Some(view) = app.session.focus_id().and_then(|id| app.stage.web_mut(id)) else {
 		return;
 	};
-	let nav = match key {
-		BrowserKey::Back => WebNav::Back,
-		BrowserKey::Forward => WebNav::Forward,
-	};
-	app.ui.web_nav(page, nav);
+	match key {
+		BrowserKey::Back => app.ui.web_nav(view.page(), WebNav::Back),
+		BrowserKey::Forward => app.ui.web_nav(view.page(), WebNav::Forward),
+		BrowserKey::Reload => view.reload(&mut app.ui),
+	}
 }
 
 /// Opens the focused browser block's Web Inspector (⌥⌘I, F12).
@@ -648,9 +645,8 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 			.key("reload")
 			.on_click(move |app| {
 				phone_sheet::close(app);
-				if let Some(view) = app.stage.web(id) {
-					let page = view.page();
-					app.ui.web_nav(page, WebNav::Reload);
+				if let Some(view) = app.stage.web_mut(id) {
+					view.reload(&mut app.ui);
 				}
 			})
 			.mount(ui, page);

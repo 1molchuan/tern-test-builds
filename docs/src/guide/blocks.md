@@ -8,7 +8,8 @@ and closes like any other.
 
 **New browser block…** ⇧⌘B (Ctrl+Shift+B) opens a web page in a block.
 **Focus address field** ⌘L (Ctrl+Shift+L) types an address; ⌘[ ⌘] (Alt+←
-Alt+→) go back and forward. **Inspect page** ⌥⌘I (F12) opens the page's
+Alt+→) go back and forward, and ⌘R (Ctrl+R, F5) reloads the page.
+**Inspect page** ⌥⌘I (F12) opens the page's
 inspector. **New browser picture in picture** ⌥⇧⌘B (Ctrl+Alt+Shift+B) floats
 a page over your blocks, and **Open URL in split** opens an address beside
 the focused block.

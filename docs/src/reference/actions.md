@@ -452,6 +452,7 @@ Where focus is in a browser block, its page or its address field (Alt+← and Al
 | --- | --- | --- | --- |
 | browser.back | Back to the previous page | ⌘[ | Alt+← |
 | browser.forward | Forward to the next page | ⌘] | Alt+→ |
+| browser.reload | Reload the page | ⌘R | Ctrl+R, F5 |
 
 ### Git: `git.*`
 

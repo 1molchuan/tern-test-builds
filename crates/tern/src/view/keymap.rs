@@ -92,7 +92,7 @@
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
 //! - `browser.ID`: a browser key ([`BrowserKey::id`]: `browser.back`,
-//!   `browser.forward`), where focus is in a browser block;
+//!   `browser.forward`, `browser.reload`), where focus is in a browser block;
 //! - `git.ID`: a git key ([`GitKey::id`]: `git.next_commit`, `git.stage`, …),
 //!   where focus is in a git block or the Files pane's Changes or Refs tab
 //!   (`keys::git`);
@@ -337,17 +337,20 @@ pub enum BrowserKey {
 	Back,
 	/// Forward to the next page.
 	Forward,
+	/// Load the page again.
+	Reload,
 }
 
 impl BrowserKey {
 	/// Every browser key.
-	pub const ALL: [Self; 2] = [Self::Back, Self::Forward];
+	pub const ALL: [Self; 3] = [Self::Back, Self::Forward, Self::Reload];
 
 	/// Its name in the keymap, after `browser.`.
 	pub const fn id(self) -> &'static str {
 		match self {
 			Self::Back => "back",
 			Self::Forward => "forward",
+			Self::Reload => "reload",
 		}
 	}
 
@@ -356,6 +359,7 @@ impl BrowserKey {
 		match self {
 			Self::Back => "Browser back",
 			Self::Forward => "Browser forward",
+			Self::Reload => "Browser reload",
 		}
 	}
 
@@ -647,6 +651,11 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:alt+left", Action::Browser(BrowserKey::Back)),
 	("apple:cmd+]", Action::Browser(BrowserKey::Forward)),
 	("pc:alt+right", Action::Browser(BrowserKey::Forward)),
+	// ⌘R reloads the page, as in Safari; PCs take Chrome's Ctrl+R and F5.
+	// Elsewhere they stay the program's (Ctrl+R searches the shell history).
+	("apple:cmd+r", Action::Browser(BrowserKey::Reload)),
+	("pc:ctrl+r", Action::Browser(BrowserKey::Reload)),
+	("pc:f5", Action::Browser(BrowserKey::Reload)),
 	("pc:ctrl+shift+]", Action::Run(Command::NextPane)),
 	("cmd+]", Action::Run(Command::NextPane)),
 	("pc:ctrl+shift+[", Action::Run(Command::PrevPane)),
@@ -2244,7 +2253,7 @@ mod tests {
 		assert_eq!(map.keys(&back).next(), Some(alt_left.as_slice()), "Settings shows Alt+←");
 		assert_eq!("browser.back".parse(), Ok(back.clone()));
 		assert_eq!(back.to_string(), "browser.back");
-		assert!("browser.reload".parse::<Action>().is_err());
+		assert!("browser.home".parse::<Action>().is_err());
 	}
 
 	#[test]

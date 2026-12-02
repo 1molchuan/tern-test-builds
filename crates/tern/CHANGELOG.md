@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Font picker**: font fields in Settings and the database format bar list your installed fonts as you type, each in its own face, monospaced first, over a sample showing look-alike characters and ligatures
 - File, note and browser blocks close with one click on the × at the right end of their toolbar
+- ⌘R reloads the page in a browser block (Ctrl+R or F5 on PCs)
 
 #### Plugins
 

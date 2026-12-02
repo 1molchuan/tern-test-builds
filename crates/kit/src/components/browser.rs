@@ -1039,6 +1039,15 @@ impl BrowserView {
 		ui.web_inspect(self.page_el);
 	}
 
+	/// Loads the page again (the toolbar's reload, the app's ⌘R), dropping a
+	/// reload [`Self::schedule_retry`] still has pending.
+	pub fn reload<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(timer) = self.retry.take() {
+			ui.cancel_timer(timer);
+		}
+		ui.web_nav(self.page_el, WebNav::Reload);
+	}
+
 	/// Lists `queries`, the searches predicted for `text`
 	/// ([`BrowserHost::predict`]), under the address field: only while the
 	/// user is typing `text` there with no prediction highlighted, so late
@@ -1338,23 +1347,14 @@ fn page_of<A: BrowserHost>(app: &mut A, id: u64) -> Option<(NodeId, Page)> {
 
 /// A history button (`nav`), or reload (`None`: stop while loading).
 fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
-	let Some((node, page)) = page_of(app, id) else {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
 		return;
 	};
-	let nav = nav.unwrap_or_else(|| {
-		if page.loading.is_some() {
-			WebNav::Stop
-		} else {
-			WebNav::Reload
-		}
-	});
-	if nav == WebNav::Reload
-		&& let Some(BrowserMut { ui, view }) = app.browser(id)
-		&& let Some(timer) = view.retry.take()
-	{
-		ui.cancel_timer(timer);
+	match nav {
+		Some(nav) => ui.web_nav(view.page_el, nav),
+		None if view.page.loading.is_some() => ui.web_nav(view.page_el, WebNav::Stop),
+		None => view.reload(ui),
 	}
-	app.ui().web_nav(node, nav);
 }
 
 /// A press of a mouse's back or forward side button over view `id`: the
