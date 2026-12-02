@@ -27,28 +27,31 @@
 //!   aside by the drawer's width to show it, shrinking a little ([`SHRINK`])
 //!   and rounding its corners ([`ROUND`]) as it goes (X's navigation), while
 //!   the drawer comes from a little behind ([`DEPTH`]) and the scrim dims the
-//!   card. It is Home: the host card (the account's picture or the host's
-//!   initial, the host, `@user` there and the connection, how many hosts; a
-//!   press opens Hosts, [`super::phone_hosts`]), the counts, the search pill
-//!   that stands for the palette ([`super::phone_search`]) beside the cards
-//!   toggle, Needs you while anything does (it opens the Attention sheet), then
-//!   the host's sessions, each heading its tabs (a press on its name folds it,
-//!   `⋯` its actions, `+` a tab there): each tab its Deck icon, title, what it
-//!   runs or its directory and a status chip (what needs you in it, else that
-//!   it runs; [`mark`]), a split tab's panes under it on a tree guide. A press
-//!   on a tab shows it, on a pane focuses it; a swipe left on either offers
-//!   Park and Close ([`super::phone_swipe`]), a long press on a tab its menu.
-//!   As cards, each tab shows its last picture instead ([`super::thumbs`]).
-//!   Then New session, Parked for later (while any are), Carly, Files,
-//!   Settings, and Auto | Dark | Light at its foot. The Deck opens it; the
-//!   scrim, Esc or choosing a row closes it. At the focused pane's root a
-//!   finger pulls it in from the left edge (`#tn-ph-edge`; in a child page that
-//!   edge pops the page instead) and pushes it back out (a sideways drag on it
-//!   or the scrim), following 1:1; let go, it settles by how far it is out and
-//!   how fast it moved ([`FLING`]); cancellation keeps its prior open state. On
-//!   Android, the system owns its reserved Back edges: completing Back, after
-//!   the keyboard and other transients dismiss, closes the open drawer, else
-//!   goes up a level of a child page, else opens the drawer.
+//!   card. It is Home, under one header line: the host card (the account's
+//!   picture or the host's initial, the host and how many hosts, `@user` there
+//!   and the connection; a press opens Hosts, [`super::phone_hosts`]), how many
+//!   panes run, then the search ([`super::phone_search`], which takes the line
+//!   over as a field) and the cards toggle. Under it, the tabs that need you
+//!   ([`mark`]: a failure, a question, a bell, a finish) lead the list, tinted,
+//!   out of their sessions until seen; then the host's sessions, each heading
+//!   its tabs (a press on its name folds it, `⋯` its actions, `+` a tab there):
+//!   each tab its Deck icon, title, what it runs or its directory and a status
+//!   chip (what needs you in it, else that it runs; [`mark`]), a split tab's
+//!   other panes under it on a tree guide (its row stands for the focused one,
+//!   [`panes_of`]). A press on a tab shows it, on a pane focuses it; a swipe
+//!   left on either offers Park and Close ([`super::phone_swipe`]), a long
+//!   press on a tab its menu. As cards, each tab shows its last picture instead
+//!   ([`super::thumbs`]). Then New session, Parked for later (while any are),
+//!   Carly, Files and Settings, the list running to the screen's foot. The Deck
+//!   opens it; the scrim, Esc or choosing a row closes it. At the focused
+//!   pane's root a finger pulls it in from the left edge (`#tn-ph-edge`; in a
+//!   child page that edge pops the page instead) and pushes it back out (a
+//!   sideways drag on it or the scrim), following 1:1; let go, it settles by
+//!   how far it is out and how fast it moved ([`FLING`]); cancellation keeps
+//!   its prior open state. On Android, the system owns its reserved Back edges:
+//!   completing Back, after the keyboard and other transients dismiss, closes
+//!   the open drawer, else goes up a level of a child page, else opens the
+//!   drawer.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -95,10 +98,7 @@ use super::{
 	tabbar::{self, TabRow},
 	touch::{self, Haptic},
 };
-use crate::{
-	session::{Pane, hosts::HostState, place::Place},
-	settings::ThemePref,
-};
+use crate::session::{Pane, hosts::HostState, place::Place};
 
 /// Whether this build is the phone client: its compact windows take the
 /// shell.
@@ -263,23 +263,23 @@ pub(super) struct Drawer {
 	host:               NodeId,
 	/// `@user` and the connection.
 	handle:             NodeId,
-	/// How many hosts there are (`[hidden]` with one).
+	/// The chevron beside the host's name, a pill with the host count while
+	/// there are several (`.many`).
 	hosts:              NodeId,
+	/// The host count in it.
+	hcount:             NodeId,
 	/// Where Retry shows for a stalled host.
 	retry:              NodeId,
-	/// The counts.
-	counts:             NodeId,
-	/// The search pill's row (`.dw-find`; the search mounts its field here).
+	/// Where `N running` shows while any pane runs.
+	run:                NodeId,
+	/// The header line (`.dw-me`), which the search's field takes over
+	/// (`.searching`).
 	pub(super) find:    NodeId,
 	/// The cards toggle.
 	look:               NodeId,
 	/// The list the search's results replace (`.dw-nav`).
 	pub(super) nav:     NodeId,
-	/// Needs you (`[hidden]` while nothing does).
-	needs:              NodeId,
-	/// Its count.
-	ncount:             NodeId,
-	/// The sessions, each heading its tabs.
+	/// The tabs that need you, then the sessions, each heading its tabs.
 	spaces:             NodeId,
 	/// The Parked row (`[hidden]` while none are).
 	parked:             NodeId,
@@ -289,8 +289,6 @@ pub(super) struct Drawer {
 	fmeta:              NodeId,
 	/// The search's results (`.dw-results`).
 	pub(super) results: NodeId,
-	/// The appearance switch.
-	theme:              NodeId,
 }
 
 /// Who the avatars show: the signed-in Stencil account (its picture once
@@ -328,32 +326,31 @@ struct Top {
 #[derive(Clone, Debug, PartialEq)]
 struct Sheet {
 	/// The avatar's.
-	who:    Who,
+	who:     Who,
 	/// The host the current session runs on.
-	host:   String,
+	host:    String,
 	/// `@user` there, when known.
-	user:   Option<String>,
+	user:    Option<String>,
 	/// The connection, for a remote host: its words, tone and detail.
-	link:   Option<(std::borrow::Cow<'static, str>, &'static str, String)>,
+	link:    Option<(std::borrow::Cow<'static, str>, &'static str, String)>,
 	/// Whether it offers Retry: a remote host whose link is stalled,
 	/// reconnecting or failed.
-	retry:  bool,
-	/// Tabs, sessions and running panes on the host.
-	counts: [usize; 3],
-	/// What needs you ([`inbox`]'s count).
-	needs:  usize,
+	retry:   bool,
+	/// Panes running on the host.
+	running: usize,
+	/// The tabs that need you ([`Mark::needs`]), the current session's first,
+	/// out of their sessions.
+	top:     Vec<TabItem>,
 	/// The host's sessions, the current one first.
-	spaces: Vec<Space>,
+	spaces:  Vec<Space>,
 	/// The current session's parked panes.
-	parked: usize,
+	parked:  usize,
 	/// Hosts in the window, this one included.
-	hosts:  usize,
+	hosts:   usize,
 	/// Where Files opens (its row's line).
-	files:  Option<String>,
+	files:   Option<String>,
 	/// Its tabs show as cards.
-	cards:  bool,
-	/// The appearance setting.
-	theme:  ThemePref,
+	cards:   bool,
 }
 
 /// A session in the drawer: its head and its tabs.
@@ -378,11 +375,20 @@ struct Space {
 struct TabItem {
 	/// As the tab lists show it.
 	row:   TabRow,
-	/// The command its focused pane runs, while busy.
-	run:   Option<String>,
-	/// What its status chip says, if anything ([`mark`]).
+	/// Its second line: the command its focused pane runs while busy, else
+	/// that pane's directory (empty when the title says it), after its
+	/// session's name when it leads the list out of another session.
+	sub:   String,
+	/// `sub` is a running command.
+	runs:  bool,
+	/// What needs you in it, else that it runs, over all its panes
+	/// ([`mark`]): its card's chip, and whether it leads the list.
 	mark:  Option<Mark>,
-	/// Its panes, when it is split.
+	/// Its row's chip: [`mark`] over the panes the row stands for (the one
+	/// pane, or a split tab's focused one; none for a named split tab, whose
+	/// panes each carry theirs).
+	chip:  Option<Mark>,
+	/// Its panes but the one its row names ([`panes_of`]), when it is split.
 	panes: Vec<PaneItem>,
 	/// A thumbnail of it is at hand (cards, [`super::thumbs`]).
 	shot:  bool,
@@ -393,8 +399,11 @@ struct TabItem {
 struct Mark {
 	/// Its words (`exit 2`, `waiting`, `running`).
 	words: String,
-	/// Its tone: `bad`, `warn`, `pen` or `live`.
+	/// Its tone: `bad`, `warn`, `pen`, `ok` or `live`.
 	tone:  &'static str,
+	/// It is an inbox entry (anything but running): the tab leads the
+	/// drawer's list until it is seen.
+	needs: bool,
 }
 
 /// A split tab's pane in the drawer.
@@ -408,8 +417,8 @@ struct PaneItem {
 	card:  Card,
 	/// It has its tab's focus.
 	on:    bool,
-	/// It runs a command.
-	busy:  bool,
+	/// Its chip ([`mark`]).
+	mark:  Option<Mark>,
 }
 
 /// Mounts the window card (its top bar and scrim; `#panel` joins it while
@@ -481,39 +490,28 @@ pub fn mount(app: &mut Tern) {
 			aria-hidden="true" hidden on:keydown={drawer_key}
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
 			on:pointercancel={cancel}>
-			<header class="dw-me">
-				<div class="dw-who">
-					<button ref=card class="dw-card tp-press" aria-haspopup="dialog"
-						on:click={|app: &mut Tern, _| super::phone_hosts::open(app)}>
-						<span ref=av class="dw-av" aria-hidden="true"/>
-						<span class="dw-id">
-							<span class="dw-hn"><span ref=host class="dw-host"/><i:chev/></span>
-							<span ref=handle class="dw-handle"/>
+			<header ref=find class="dw-me">
+				<button ref=card class="dw-card tp-press" aria-haspopup="dialog"
+					on:click={|app: &mut Tern, _| super::phone_hosts::open(app)}>
+					<span ref=av class="dw-av" aria-hidden="true"/>
+					<span class="dw-id">
+						<span class="dw-hn">
+							<span ref=host class="dw-host"/>
+							<span ref=hosts class="dw-hosts"><span ref=hcount class="dw-hc"/><i:chev/></span>
 						</span>
-						<span ref=hosts class="dw-hosts" hidden/>
-					</button>
-					<span ref=retry class="dw-retry-at"/>
-				</div>
-				<span ref=counts class="dw-counts"/>
-				<div ref=find class="dw-find">
-					<button class="dw-search tp-press"
-						on:click={|app: &mut Tern, _| super::phone_search::open(app)}>
-						<i:search/><span class="lbl">{tr!("phone.shell.jump_to_tab_file_action")}</span>
-					</button>
-					<button ref=look class="icon-btn dw-look tp-press tp-btn" aria-pressed="false"
-						aria-label={tr!("phone.shell.show_tabs_as_cards")} title={tr!("phone.shell.show_tabs_as_cards")}
-						on:click={|app: &mut Tern, _| toggle_cards(app)}><i:grid/></button>
-				</div>
+						<span ref=handle class="dw-handle"/>
+					</span>
+				</button>
+				<span ref=retry class="dw-retry-at"/>
+				<span ref=run class="dw-run-at"/>
+				<button class="icon-btn dw-search tp-press tp-btn"
+					aria-label={tr!("phone.shell.jump_to_tab_file_action")} title={tr!("phone.shell.jump_to_tab_file_action")}
+					on:click={|app: &mut Tern, _| super::phone_search::open(app)}><i:search/></button>
+				<button ref=look class="icon-btn dw-look tp-press tp-btn" aria-pressed="false"
+					aria-label={tr!("phone.shell.show_tabs_as_cards")} title={tr!("phone.shell.show_tabs_as_cards")}
+					on:click={|app: &mut Tern, _| toggle_cards(app)}><i:grid/></button>
 			</header>
 			<nav ref=nav class="dw-nav" aria-label={tr!("phone.shell.menu")}>
-				<button ref=needs class="dw-needs tp-press" hidden
-					on:click={|app: &mut Tern, _| {
-						close(app);
-						inbox::open(app);
-					}}>
-					<i:bell/><span class="lbl">{tr!("phone.shell.needs_you")}</span><span ref=ncount class="dw-ncount"/>
-					<i:chev-r class="dw-go"/>
-				</button>
 				<div ref=spaces class="dw-spaces"/>
 				<button class="dw-row dw-new tp-press" on:click={|app: &mut Tern, _| run(app, Command::NewSession)}>
 					<i:stack/><span class="lbl">{tr!("phone.shell.new_session")}</span>
@@ -540,10 +538,6 @@ pub fn mount(app: &mut Tern) {
 				</button>
 			</nav>
 			<div ref=results class="dw-results" hidden/>
-			<footer class="dw-foot">
-				<div ref=theme class="dw-theme" role="radiogroup" aria-label={tr!("phone.shell.appearance")}/>
-				<span class="dw-ver">{tr!("phone.shell.version", version = crate::VERSION)}</span>
-			</footer>
 		</aside>
 	);
 	// The drawer translates as one surface; its text and vector icons only
@@ -636,19 +630,17 @@ pub fn mount(app: &mut Tern) {
 		host: d.host,
 		handle: d.handle,
 		hosts: d.hosts,
+		hcount: d.hcount,
 		retry: d.retry,
-		counts: d.counts,
+		run: d.run,
 		find: d.find,
 		look: d.look,
 		nav: d.nav,
-		needs: d.needs,
-		ncount: d.ncount,
 		spaces: d.spaces,
 		parked: d.parked,
 		pcount: d.pcount,
 		fmeta: d.fmeta,
 		results: d.results,
-		theme: d.theme,
 	};
 	super::phone_hosts::mount(app);
 	super::phone_watch::mount(app);
@@ -1065,15 +1057,34 @@ fn sheet(app: &Tern) -> Sheet {
 				.into_iter()
 				.map(|row| {
 					let tab = &s.tabs[row.index];
+					let run = s
+						.pane(tab.focus)
+						.filter(|p| p.busy())
+						.and_then(|p| p.commands.running.as_ref())
+						.map(|r| r.line.clone())
+						.filter(|l| !l.is_empty());
+					let runs = run.is_some();
+					let mut sub = run.unwrap_or_else(|| {
+						s.pane(tab.focused_leaf())
+							.map_or_default(|p| s.place(p).label)
+					});
+					// A tab named after what it runs or where it is says it once.
+					if sub == row.title {
+						sub.clear();
+					}
+					let leaves = tab.root.leaves();
+					let all = mark(s, &leaves);
+					let chip = match leaves.len() {
+						1 => all.clone(),
+						_ if row.named => None,
+						_ => mark(s, &[tab.focused_leaf()]),
+					};
 					TabItem {
-						run: s
-							.pane(tab.focus)
-							.filter(|p| p.busy())
-							.and_then(|p| p.commands.running.as_ref())
-							.map(|r| r.line.clone())
-							.filter(|l| !l.is_empty()),
-						mark: mark(s, tab),
-						panes: panes_of(s, tab),
+						sub,
+						runs,
+						mark: all,
+						chip,
+						panes: panes_of(s, tab, &row),
 						shot: cards && app.thumbs.painter(tab.id).is_some(),
 						row,
 					}
@@ -1083,15 +1094,28 @@ fn sheet(app: &Tern) -> Sheet {
 		.collect();
 	// The current session first, the rest in switcher order.
 	spaces.sort_by_key(|sp| !sp.on);
-	let tabs: Vec<&TabRow> = spaces
+	let running = spaces
 		.iter()
-		.flat_map(|sp| sp.tabs.iter().map(|t| &t.row))
-		.collect();
-	let running = tabs
-		.iter()
-		.flat_map(|row| s.tabs[row.index].root.leaves())
+		.flat_map(|sp| &sp.tabs)
+		.flat_map(|t| s.tabs[t.row.index].root.leaves())
 		.filter(|&pane| s.pane(pane).is_some_and(Pane::busy))
 		.count();
+	let mut top = Vec::new();
+	for sp in &mut spaces {
+		for mut tab in sp
+			.tabs
+			.extract_if(.., |t| t.mark.as_ref().is_some_and(|m| m.needs))
+		{
+			if !sp.on {
+				tab.sub = if tab.sub.is_empty() {
+					sp.name.clone()
+				} else {
+					format!("{} · {}", sp.name, tab.sub)
+				};
+			}
+			top.push(tab);
+		}
+	}
 	Sheet {
 		who: who(app),
 		host: host.map_or_default(|h| h.name.clone()),
@@ -1103,23 +1127,21 @@ fn sheet(app: &Tern) -> Sheet {
 			(words, tone, h.link.state.describe())
 		}),
 		retry: host.is_some_and(|h| !h.is_local() && h.link.state.retryable()),
-		counts: [tabs.len(), spaces.len(), running],
-		needs: s.inbox.len(),
+		running,
+		top,
 		spaces,
 		parked: s.park().len(),
 		hosts: s.hosts().len(),
 		files: super::files::phone::drawer_meta(app),
 		cards,
-		theme: s.settings.theme,
 	}
 }
 
-/// Tab `tab`'s status chip: what needs you in it first (a failure, then a
-/// question, a bell, a finish), else that it runs something. Marks clear as
-/// their entries do, which viewing the pane does.
-fn mark(s: &crate::session::Session, tab: &crate::session::Tab) -> Option<Mark> {
+/// The status chip of panes `leaves`: what needs you in them first (a
+/// failure, then a question, a bell, a finish), else that one runs
+/// something. Marks clear as their entries do, which viewing the pane does.
+fn mark(s: &crate::session::Session, leaves: &[u64]) -> Option<Mark> {
 	use crate::session::Alert;
-	let leaves = tab.root.leaves();
 	let rank = |a: &Alert| match a {
 		Alert::Done(n) | Alert::Exited(n) if *n != 0 => 0,
 		Alert::Failed => 0,
@@ -1131,39 +1153,44 @@ fn mark(s: &crate::session::Session, tab: &crate::session::Tab) -> Option<Mark> 
 		.iter()
 		.filter_map(|&p| s.inbox.latest(p))
 		.min_by_key(rank);
-	let words = |words: &str, tone| Some(Mark { words: words.to_owned(), tone });
+	let needs = |words: &str, tone| Some(Mark { words: words.to_owned(), tone, needs: true });
 	match alert {
 		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => {
-			words(&tr!("phone.shell.exit_status", status = n), "bad")
+			needs(&tr!("phone.shell.exit_status", status = n), "bad")
 		},
-		Some(Alert::Failed) => words(&tr!("phone.shell.mark_failed"), "bad"),
-		Some(Alert::Waiting) => words(&tr!("phone.shell.mark_waiting"), "pen"),
-		Some(Alert::Bell) => words(&tr!("phone.shell.mark_bell"), "warn"),
+		Some(Alert::Failed) => needs(&tr!("phone.shell.mark_failed"), "bad"),
+		Some(Alert::Waiting) => needs(&tr!("phone.shell.mark_waiting"), "pen"),
+		Some(Alert::Bell) => needs(&tr!("phone.shell.mark_bell"), "warn"),
 		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => {
-			words(&tr!("phone.shell.mark_done"), "ok")
+			needs(&tr!("phone.shell.mark_done"), "ok")
 		},
-		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => {
-			words(&tr!("phone.shell.mark_running"), "live")
-		},
+		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => Some(Mark {
+			words: tr!("phone.shell.mark_running").into_owned(),
+			tone:  "live",
+			needs: false,
+		}),
 		None => None,
 	}
 }
 
-/// Tab `tab`'s panes in reading order, when it is split (none otherwise).
-fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneItem> {
+/// Tab `tab`'s panes in reading order, when it is split (none otherwise),
+/// but the focused one when `row` is titled after it: that row stands for it.
+fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab, row: &TabRow) -> Vec<PaneItem> {
 	let leaves = tab.root.leaves();
 	if leaves.len() < 2 {
 		return Vec::new();
 	}
+	let lead = tab.focused_leaf();
 	leaves
 		.into_iter()
+		.filter(|&id| row.named || id != lead)
 		.filter_map(|id| s.pane(id))
 		.map(|p| PaneItem {
 			id:    p.id,
 			label: p.label(),
 			card:  Card::of(s, p),
 			on:    p.id == tab.focus,
-			busy:  p.busy(),
+			mark:  mark(s, &[p.id]),
 		})
 		.collect()
 }
@@ -1215,8 +1242,22 @@ fn sync_drawer(app: &mut Tern) {
 	if let Some((words, tone, detail)) = &next.link {
 		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{words.as_ref()}</span>);
 	}
-	ui.set_attr(d.hosts, "hidden", next.hosts < 2);
-	ui.set_text(d.hosts, &tr!("phone.shell.host_count", count = next.hosts));
+	let many = next.hosts > 1;
+	ui.toggle_class(d.hosts, "many", many);
+	let mut n = std::fmt::NumBuffer::new();
+	ui.set_text(
+		d.hcount,
+		if many {
+			next.hosts.format_into(&mut n)
+		} else {
+			""
+		},
+	);
+	if many {
+		ui.set_attr(d.hosts, "title", tr!("phone.shell.host_count", count = next.hosts));
+	} else {
+		ui.remove_attr(d.hosts, "title");
+	}
 	ui.clear_children(d.retry);
 	if next.retry {
 		ui!(ui, d.retry =>
@@ -1228,20 +1269,12 @@ fn sync_drawer(app: &mut Tern) {
 				}}>{tr!("phone.shell.retry")}</button>
 		);
 	}
-	ui.clear_children(d.counts);
-	let [tabs, sessions, running] = next.counts;
-	for (count, label) in [
-		(tabs, tr!("phone.shell.tab_noun", count = tabs)),
-		(sessions, tr!("phone.shell.session_noun", count = sessions)),
-		(running, tr!("phone.shell.running_count_label").into_owned()),
-	] {
-		ui!(ui, d.counts =>
-			<span class="dw-count"><b>{count.to_string()}</b>{label}</span>
+	ui.clear_children(d.run);
+	if next.running > 0 {
+		ui!(ui, d.run =>
+			<span class="dw-run"><b>{next.running.to_string()}</b>{tr!("phone.shell.running_count_label")}</span>
 		);
 	}
-	ui.set_attr(d.needs, "hidden", next.needs == 0);
-	ui.set_text(d.ncount, &next.needs.to_string());
-	ui.set_attr(d.needs, "aria-label", tr!("phone.shell.needs_count", count = next.needs));
 	ui.toggle_class(d.look, "on", next.cards);
 	ui.set_attr(d.look, "aria-pressed", if next.cards { "true" } else { "false" });
 	let look = if next.cards {
@@ -1253,41 +1286,28 @@ fn sync_drawer(app: &mut Tern) {
 	ui.set_attr(d.look, "title", look);
 	ui.toggle_class(d.spaces, "dw-cards", next.cards);
 	ui.clear_children(d.spaces);
+	if !next.top.is_empty() {
+		let top = ui!(ui, d.spaces =>
+			<div class="dw-tabs dw-top" role="list" aria-label={tr!("phone.shell.needs_you")}/>
+		)
+		.root;
+		for tab in &next.top {
+			if next.cards {
+				card(ui, top, tab);
+			} else {
+				tab_row(ui, top, tab);
+			}
+		}
+	}
 	for space in &next.spaces {
 		list_space(ui, d.spaces, space, next.cards);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);
 	ui.set_text(d.pcount, next.parked.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(d.fmeta, next.files.as_deref().unwrap_or_default());
-	ui.clear_children(d.theme);
-	for (pref, label) in [
-		(ThemePref::System, tr!("phone.shell.auto")),
-		(ThemePref::Dark, tr!("phone.shell.dark")),
-		(ThemePref::Light, tr!("phone.shell.light")),
-	] {
-		let on = next.theme == pref;
-		ui!(ui, d.theme =>
-			<button class="dw-th tp-press" class:on={on} role="radio"
-				aria-checked={if on { "true" } else { "false" }}
-				title={tr!("phone.shell.appearance_title", label = &label)}
-				on:click={move |app: &mut Tern, _| set_theme(app, pref)}>{label}</button>
-		);
-	}
 	app.phone_ui.bar.listed = Some(next);
 	let d = app.phone_ui.bar.drawer;
 	paint_cards(app, d.spaces);
-}
-
-/// Sets the appearance from the drawer's switch, with a selection tick.
-fn set_theme(app: &mut Tern, pref: ThemePref) {
-	if app.session.settings.theme == pref {
-		return;
-	}
-	while app.session.settings.theme != pref {
-		app.session.cycle_theme();
-	}
-	touch::haptic(app, Haptic::Selection);
-	app.render();
 }
 
 /// Mounts session `space` into `host`: its head (a press on its name folds
@@ -1368,12 +1388,7 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let row = &tab.row;
 	let index = row.index;
 	let tab_id = row.id;
-	// A tab named after its directory says it once.
-	let sub = match &tab.run {
-		Some(run) => run.as_str(),
-		None if row.sub == row.title => "",
-		None => row.sub.as_str(),
-	};
+	let sub = tab.sub.as_str();
 	let wrap = super::phone_swipe::wrap(ui, tabs);
 	let super::tabrow::Row::Phone { root, icon, title, sub: sub_node } =
 		super::tabrow::mount(ui, wrap, super::tabrow::Layout::Phone)
@@ -1385,9 +1400,12 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	ui.set_attr(root, "aria-current", if row.on { "true" } else { "false" });
 	ui.set_text(title, &row.title);
 	ui.set_text(sub_node, sub);
-	ui.toggle_class(sub_node, "run", tab.run.is_some());
-	if let Some(m) = &tab.mark {
+	ui.toggle_class(sub_node, "run", tab.runs);
+	if let Some(m) = &tab.chip {
 		ui!(ui, root => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+	}
+	if let Some(m) = &tab.mark {
+		need(ui, root, m);
 	}
 	ui.on(root, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
 		if !super::phone_swipe::swallow(app) {
@@ -1418,12 +1436,20 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		label = tr!("phone.shell.tab_status", label = &label, status = &m.words);
 	}
 	ui.set_attr(root, "aria-label", label);
+	let last = tab.panes.last().map(|p| p.id);
 	for pane in &tab.panes {
 		let id = pane.id;
 		let wrap = super::phone_swipe::wrap(ui, tabs);
 		let p = ui!(ui, wrap =>
-			<button class="dw-pane tp-press" class:on={pane.on && row.on} role="listitem"
-				aria-label={tr!("phone.shell.pane_of_tab", pane = &pane.label, tab = &row.title)}
+			<button class="dw-pane tp-press" class:on={pane.on && row.on} class:last={last == Some(id)}
+				role="listitem"
+				aria-label={{
+					let label = tr!("phone.shell.pane_of_tab", pane = &pane.label, tab = &row.title);
+					match &pane.mark {
+						Some(m) => tr!("phone.shell.tab_status", label = &label, status = &m.words),
+						None => label,
+					}
+				}}
 				on:click={move |app: &mut Tern, _| {
 					if !super::phone_swipe::swallow(app) {
 						show_pane(app, index, id);
@@ -1431,10 +1457,14 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 				}}>
 				<span ref=dk class="dw-dk"/>
 				<span class="dw-tt">{pane.label.clone()}</span>
-				<span ref=live class="dw-live" aria-hidden="true"/>
 			</button>
 		);
-		ui.set_attr(p.live, "hidden", !pane.busy);
+		if let Some(m) = &pane.mark {
+			ui!(ui, p.root => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+		}
+		if let Some(m) = &tab.mark {
+			need(ui, p.root, m);
+		}
 		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
 		super::phone_swipe::actions(ui, wrap, p.root, vec![
 			super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| {
@@ -1447,6 +1477,15 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	}
 }
 
+/// Tints a tab's row or card by what needs you in it (`.need`), when `m`
+/// does: it leads the list.
+fn need(ui: &mut stencil_ui::Ui<Tern>, el: NodeId, m: &Mark) {
+	if m.needs {
+		ui.add_class(el, "need");
+		ui.set_attr(el, "data-tone", m.tone);
+	}
+}
+
 /// Mounts tab `tab`'s card into `tabs` (the drawer's cards): its last
 /// picture ([`super::thumbs`], painted by [`paint_cards`]) or, before it
 /// showed, its icon large; its status chip and pane count over the
@@ -1455,7 +1494,7 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let row = &tab.row;
 	let index = row.index;
-	let sub = tab.run.as_deref().unwrap_or(&row.sub);
+	let sub = tab.sub.as_str();
 	let c = ui!(ui, tabs =>
 		<button class="dw-tcard tp-press" class:on={row.on} data-tab={row.id.to_string()}
 			aria-current={if row.on { "true" } else { "false" }}
@@ -1480,6 +1519,7 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	});
 	if let Some(m) = &tab.mark {
 		ui!(ui, c.shot => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+		need(ui, c.root, m);
 	}
 	if row.panes > 1 {
 		ui!(ui, c.shot => <span class="dw-np" title={tr!("phone.shell.pane_count", count = row.panes)}>{row.panes.to_string()}</span>);

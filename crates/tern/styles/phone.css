@@ -723,43 +723,44 @@ html.tn-phone {
 		display: none;
 	}
 
-	/* ---------- the drawer (Home): the host card (it opens Hosts), the
-	   counts, the search pill and the cards toggle; then Needs you, the
-	   sessions and their tabs, and the destinations */
+	/* ---------- the drawer (Home): one header line (the host card, which
+	   opens Hosts; how many panes run; the search, which takes the line over
+	   as a field; the cards toggle); then the tabs that need you, the sessions
+	   and their tabs, and the destinations */
 	.dw-me {
 		flex: none;
 		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		padding: 14px 12px 12px;
-		box-shadow: inset 0 -1px 0 var(--l1);
-	}
-	.dw-who {
-		display: flex;
 		align-items: center;
-		gap: 4px;
+		gap: 2px;
+		min-height: 56px;
+		padding: 6px 6px 6px 6px;
+		box-shadow: inset 0 -1px 0 var(--l1);
+		&.searching {
+			padding: 6px 8px;
+			> :is(.dw-card, .dw-retry-at, .dw-run-at, .dw-search, .dw-look) {
+				display: none;
+			}
+		}
 	}
 	.dw-card {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		min-height: 60px;
-		padding: 8px 12px 8px 8px;
-		border-radius: 18px;
+		gap: 10px;
+		min-height: 44px;
+		padding: 4px 6px 4px 6px;
+		border-radius: 14px;
 		text-align: left;
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.dw-av {
 		flex: none;
-		width: 42px;
-		height: 42px;
+		width: 34px;
+		height: 34px;
 		border-radius: 999px;
 		display: grid;
 		place-items: center;
-		font: 550 18px/1 var(--sans);
+		font: 550 15px/1 var(--sans);
 		color: #fff;
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.16),
@@ -780,29 +781,47 @@ html.tn-phone {
 		align-items: center;
 		gap: 4px;
 		min-width: 0;
-		> .ico {
-			flex: none;
-			width: 11px;
-			height: 11px;
-			color: var(--t3);
-		}
 	}
 	.dw-host {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 550 17px/22px var(--sans);
+		font: 550 16px/20px var(--sans);
 		letter-spacing: -0.018em;
 		color: var(--t1);
+	}
+	/* the chevron, a pill with the host count while there are several */
+	.dw-hosts {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		color: var(--t3);
+		> .ico {
+			width: 11px;
+			height: 11px;
+		}
+		&.many {
+			height: 20px;
+			padding: 0 5px 0 7px;
+			border-radius: 999px;
+			font: 550 12px/20px var(--sans);
+			font-variant-numeric: tabular-nums;
+			color: var(--accent-ink);
+			background: rgb(from var(--accent) r g b / 12%);
+		}
+	}
+	.dw-hc:empty {
+		display: none;
 	}
 	.dw-handle {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
 		min-width: 0;
 		max-width: 100%;
-		font: 13px/17px var(--sans);
+		font: 12px/16px var(--sans);
 		color: var(--t3);
 		&:empty {
 			display: none;
@@ -838,19 +857,8 @@ html.tn-phone {
 			}
 		}
 	}
-	.dw-hosts {
-		flex: none;
-		height: 24px;
-		padding: 0 9px;
-		border-radius: 999px;
-		font: 500 12px/24px var(--sans);
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b / 12%);
-		&[hidden] {
-			display: none;
-		}
-	}
-	.dw-retry-at:empty {
+	.dw-retry-at:empty,
+	.dw-run-at:empty {
 		display: none;
 	}
 	.dw-retry {
@@ -864,61 +872,38 @@ html.tn-phone {
 		font-weight: 550;
 		color: var(--accent-ink);
 	}
-	.dw-counts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 16px;
-		padding: 0 8px;
-		font-size: 13px;
-		color: var(--t3);
-	}
-	.dw-count b {
-		margin-right: 4px;
-		font-weight: 550;
-		color: var(--t1);
-		font-variant-numeric: tabular-nums;
-	}
-	/* the search pill (the palette's shape here) and the cards toggle */
-	.dw-find {
-		display: flex;
+	/* how many panes run: --live, the color of running */
+	.dw-run {
+		flex: none;
+		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		&.searching {
-			.dw-search,
-			.dw-look {
-				display: none;
-			}
-		}
-	}
-	.dw-search {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		height: 44px;
-		padding: 0 14px;
+		gap: 5px;
+		height: 24px;
+		margin: 0 4px;
+		padding: 0 9px 0 8px;
 		border-radius: 999px;
-		font-size: 15px;
-		color: var(--t3);
-		text-align: left;
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
-		.ico {
-			flex: none;
-			width: 17px;
-			height: 17px;
+		font: 500 12px/24px var(--sans);
+		white-space: nowrap;
+		color: var(--live);
+		background: rgb(from var(--live) r g b / 12%);
+		&::before {
+			content: '';
+			width: 6px;
+			height: 6px;
+			border-radius: 999px;
+			background: var(--live);
 		}
-		.lbl {
-			min-width: 0;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+		b {
+			margin-right: 3px;
+			font-weight: 600;
+			font-variant-numeric: tabular-nums;
 		}
 	}
+	/* the search (the palette's shape here) and the cards toggle */
+	.dw-search,
 	.dw-look {
 		flex: none;
-		width: 44px;
+		width: 40px;
 		height: 44px;
 		border-radius: 999px;
 		color: var(--t2);
@@ -926,12 +911,12 @@ html.tn-phone {
 			width: 19px;
 			height: 19px;
 		}
-		&.on {
-			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b / 14%);
-		}
 	}
-	/* the field the pill turns into */
+	.dw-look.on {
+		color: var(--accent-ink);
+		background-color: rgb(from var(--accent) r g b / 14%);
+	}
+	/* the field the search turns the line into */
 	.dw-q {
 		flex: 1;
 		min-width: 0;
@@ -972,66 +957,21 @@ html.tn-phone {
 		color: var(--accent-ink);
 	}
 
-	/* sessions and destinations: thumb-sized rows */
+	/* the tabs that need you, the sessions and destinations: thumb-sized rows */
 	.dw-nav {
 		flex: 1;
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		padding: 8px 0 12px;
+		/* the list runs under the home indicator, its end scrolling clear */
+		padding: 8px 0 calc(var(--tn-home) + 12px);
 		overflow-y: auto;
 		scrollbar-width: none;
 		&[hidden] {
 			display: none;
 		}
 	}
-	/* what needs you (attention): a tinted row that opens the Attention
-	   sheet */
-	.dw-needs {
-		flex: none;
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		min-height: 52px;
-		margin: 2px 12px 8px;
-		padding: 0 12px 0 16px;
-		border-radius: 16px;
-		font-size: 16px;
-		font-weight: 550;
-		color: var(--t1);
-		text-align: left;
-		background-color: rgb(from var(--ink-pen) r g b / 10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--ink-pen) r g b / 30%);
-		> .ico {
-			flex: none;
-			width: 19px;
-			height: 19px;
-			color: var(--ink-pen);
-		}
-		> .ico.dw-go {
-			width: 14px;
-			height: 14px;
-			color: var(--t4);
-		}
-		.lbl {
-			flex: 1;
-		}
-		&[hidden] {
-			display: none;
-		}
-	}
-	.dw-ncount {
-		flex: none;
-		min-width: 24px;
-		height: 24px;
-		padding: 0 7px;
-		border-radius: 999px;
-		font: 550 13px/24px var(--sans);
-		font-variant-numeric: tabular-nums;
-		text-align: center;
-		color: #fff;
-		background: var(--ink-pen-fill);
-	}
+
 	/* every session on the host, the current one first: its head, then its
 	   tabs */
 	.dw-spaces {
@@ -1118,6 +1058,10 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 	}
+	/* the tabs that need you, leading the list over the sessions */
+	.dw-top {
+		padding-bottom: 6px;
+	}
 	.dw-none {
 		padding: 4px 20px 8px calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap));
 		font-size: 14px;
@@ -1145,18 +1089,24 @@ html.tn-phone {
 			outline: none;
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
 		}
+		/* the bar on the leading edge: the active tab's accent, or the tone
+		   of what needs you in a tab leading the list */
+		&:is(.on, .need)::before {
+			content: '';
+			position: absolute;
+			left: 0;
+			top: 12px;
+			bottom: 12px;
+			width: 3px;
+			border-radius: 0 2px 2px 0;
+			background: var(--tc);
+		}
+		&.need {
+			background-color: color-mix(in srgb, var(--page), var(--tc) 10%);
+		}
 		&.on {
+			--tc: var(--accent);
 			background-color: color-mix(in srgb, var(--page), var(--accent) 10%);
-			&::before {
-				content: '';
-				position: absolute;
-				left: 0;
-				top: 12px;
-				bottom: 12px;
-				width: 3px;
-				border-radius: 0 2px 2px 0;
-				background: var(--accent);
-			}
 			.dw-tt {
 				font-weight: 550;
 			}
@@ -1210,6 +1160,10 @@ html.tn-phone {
 		color: var(--tc);
 		background: rgb(from var(--tc) r g b / 10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b / 28%);
+	}
+	/* a status's color (--tc): on its chip, and on the row or card of a tab
+	   leading the list */
+	:is(.dw-mark, .dw-tab, .dw-pane, .dw-tcard) {
 		&[data-tone='bad'] {
 			--tc: var(--bad);
 		}
@@ -1226,35 +1180,53 @@ html.tn-phone {
 			--tc: var(--ok);
 		}
 	}
-	/* a split tab's panes, indented under it on a tree guide: the one with
-	   focus marked, a live dot on those that run */
+	/* a split tab's other panes, on a tree guide down from just past the
+	   tab's icon: a branch into each pane (├), ending at the last (└); a
+	   pane's own chip on it. The one with focus marked (a named tab lists
+	   them all) */
 	.dw-pane {
+		--dw-guide: calc(var(--dw-lead) + var(--dw-dk) + 6px);
 		position: relative;
 		flex: none;
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
 		width: 100%;
-		height: 44px;
-		padding: 0 16px 0 calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap));
+		height: 40px;
+		padding: 0 14px 0 calc(var(--dw-lead) + var(--dw-dk) + var(--dw-gap) + 6px);
 		text-align: left;
 		/* opaque: its swipe's actions lie under it */
 		background-color: var(--page);
-		/* the guide, down the tab icon's middle */
-		&::before {
+		&::before,
+		&::after {
 			content: '';
 			position: absolute;
-			left: calc(var(--dw-lead) + var(--dw-dk) / 2);
+			left: var(--dw-guide);
+			background: var(--l3);
+		}
+		&::before {
 			top: 0;
 			bottom: 0;
 			width: 1px;
-			background: var(--l2);
+		}
+		&.last::before {
+			bottom: 50%;
+		}
+		/* under a tab leading the list, tinted with it */
+		&.need {
+			background-color: color-mix(in srgb, var(--page), var(--tc) 10%);
+		}
+		/* the branch, across to the tab's words */
+		&::after {
+			top: 50%;
+			width: calc(var(--dw-gap) - 6px);
+			height: 1px;
 		}
 		.dw-dk {
-			width: 20px;
+			width: 18px;
 		}
 		.tn-dk {
-			--dk: 20px;
+			--dk: 18px;
 		}
 		.dw-tt {
 			flex: 1;
@@ -1265,16 +1237,6 @@ html.tn-phone {
 		&.on .dw-tt {
 			color: var(--t1);
 			font-weight: 550;
-		}
-	}
-	.dw-live {
-		flex: none;
-		width: 7px;
-		height: 7px;
-		border-radius: 999px;
-		background: var(--live);
-		&[hidden] {
-			display: none;
 		}
 	}
 	/* the tabs as cards: two up, each its last picture, its chip and pane
@@ -1297,6 +1259,10 @@ html.tn-phone {
 		text-align: left;
 		background-color: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l1);
+		&.need {
+			background-color: rgb(from var(--tc) r g b / 10%);
+			box-shadow: inset 0 0 0 1.5px rgb(from var(--tc) r g b / 55%);
+		}
 		&.on {
 			box-shadow:
 				inset 0 0 0 2px var(--accent),
@@ -1451,7 +1417,7 @@ html.tn-phone {
 		min-height: 0;
 		overflow-y: auto;
 		scrollbar-width: none;
-		padding: 8px 0 12px;
+		padding: 8px 0 calc(var(--tn-home) + 12px);
 		&[hidden] {
 			display: none;
 		}
@@ -1528,40 +1494,6 @@ html.tn-phone {
 		line-height: 20px;
 		color: var(--t3);
 		text-align: center;
-	}
-
-	/* ---------- the appearance switch at the foot: Auto | Dark | Light */
-	.dw-foot {
-		flex: none;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		/* clear of the home indicator */
-		padding: 10px 14px max(14px, calc(var(--tn-home) + 8px)) 12px;
-		box-shadow: inset 0 1px 0 var(--l1);
-	}
-	.dw-theme {
-		display: flex;
-		padding: 3px;
-		border-radius: 999px;
-		background: var(--l1);
-	}
-	.dw-th {
-		height: 38px;
-		padding: 0 14px;
-		border-radius: 999px;
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--t3);
-		&.on {
-			color: var(--t1);
-			background-color: var(--l2);
-		}
-	}
-	.dw-ver {
-		font: 12px var(--sans);
-		color: var(--t4);
 	}
 
 	/* ---------- a row swiped aside on its actions (phone_swipe.rs) */

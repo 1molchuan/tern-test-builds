@@ -2,10 +2,10 @@
 # names the tab and where it is (Find, `/` commands, the bell and New tab at its end); the pane runs
 # edge to edge down to the window's foot, which stays free for a chat's composer, and a split tab
 # shows one pane at a time. The avatar slides the window aside to show the drawer lying under it:
-# who and where you are, the counts, then every session heading its tabs (Deck icon, title,
-# directory; the active one marked) with a split tab's panes under it, New session, Hosts, Files,
-# Settings and the appearance switch. A press on the dimmed window slides it back; a finger pulls
-# it from the left edge, the window following it half out.
+# who and where you are, what runs, search, then every session heading its tabs (Deck icon, title,
+# directory; the active one marked) with a split tab's other panes under it, New session, Files,
+# Settings, running under the home indicator. A press on the dimmed window slides it back; a
+# finger pulls it from the left edge, the window following it half out.
 # Settings open as a list of pages, each pushed with a back arrow; Esc goes back to the list.
 # The palette rises from the bottom. With the software keyboard up (the window short) the top
 # bar slims.

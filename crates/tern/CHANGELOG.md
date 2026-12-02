@@ -32,6 +32,12 @@ versions (`src/changelog.rs`).
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
 - A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
 
+#### iOS & Android
+
+- **Leaner drawer**: one line at the top holds your host, connection, what's running, search and the cards toggle, and the list runs to the bottom of the screen (Appearance is in Settings)
+- Tabs that need you (a question, a failure, a bell, a finished task) lead the drawer's list, tinted, until you've looked at them, in place of the Needs you row
+- A split tab in the drawer lists only its other panes under it, no longer repeating the one it shows
+
 ### Fixed
 
 - Typing in Settings search no longer freezes the window for a moment, however many tabs you have open

@@ -1,8 +1,7 @@
-//! The search pill, the command palette's shape on the phone.
+//! The search, the command palette's shape on the phone.
 //!
-//! It sits in the drawer under the host card (`Jump to tab, file,
-//! action…`). A tap turns
-//! it into a field with the keyboard up, and the drawer's list gives way to
+//! It is the magnifier on the drawer's header line. A tap turns the line
+//! into a field with the keyboard up, and the drawer's list gives way to
 //! the results in place: five scopes that fit (All, Tabs, Actions, Files,
 //! Git) over the palette's own rows, ranked as the palette ranks them, so
 //! desktop habits carry over. Commands that have a new name on the phone

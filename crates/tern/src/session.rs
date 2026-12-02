@@ -3746,11 +3746,6 @@ impl Session {
 		}
 	}
 
-	/// Cycles the appearance (system, light, dark) and saves it.
-	pub fn cycle_theme(&mut self) {
-		self.set_appearance(self.settings.theme.next());
-	}
-
 	/// Sets the appearance (system, light, dark) and saves it.
 	pub fn set_appearance(&mut self, appearance: ThemePref) {
 		self.settings.theme = appearance;

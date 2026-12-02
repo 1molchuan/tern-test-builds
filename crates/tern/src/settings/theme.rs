@@ -92,15 +92,6 @@ pub enum ThemePref {
 }
 
 impl ThemePref {
-	/// The next choice in the palette's cycle: system → light → dark.
-	pub const fn next(self) -> Self {
-		match self {
-			Self::System => Self::Light,
-			Self::Light => Self::Dark,
-			Self::Dark => Self::System,
-		}
-	}
-
 	/// Label for menus and the palette.
 	pub const fn label(self) -> &'static str {
 		match self {
