@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
 - A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
 
+#### omp & agent chats
+
+- An edit or a run of reads touching several files names them in its row (`touch/mod.rs, vfs/mod.rs`) instead of counting them
+
 #### iOS & Android
 
 - **Leaner drawer**: one line at the top holds your host, connection, what's running, search and the cards toggle, and the list runs to the bottom of the screen (Appearance is in Settings)

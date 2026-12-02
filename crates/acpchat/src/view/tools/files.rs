@@ -65,8 +65,8 @@ pub(super) fn read(tool: &Tool, cx: &Cx<'_>) -> Card {
 }
 
 /// omp's read group (`read-tool-group.ts`, content previews on): inline
-/// `Read`; one file → its `path:range` head, several → `N files` over one
-/// row per read (role `omp.tool.file`: range, link, status tone, error
+/// `Read`; one file → its `path:range` head, several → their [`file_names`]
+/// over one row per read (role `omp.tool.file`: range, link, status tone, error
 /// detail); a settled read's content previews under its row (`col` role
 /// `omp.tool.read.preview`), its first lines while the group is collapsed.
 pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
@@ -106,7 +106,7 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 			fail(&mut card, &read_error(tool));
 		}
 	} else {
-		card.target = Some(stencil_i18n::tr!("counts.files", count = targets.len()));
+		card.target = Some(file_names(files.iter().map(|f| f.path.as_str())));
 		card.target_kind = "text";
 		if failed.is_some() {
 			card.tone = Some("error");
@@ -713,7 +713,7 @@ fn structured_hunk(v: &Value) -> Option<Hunk> {
 }
 
 /// omp's edit (`edit.ts`): one file → `Edit` / `Create` / `Delete` ·
-/// `path:line` (link) · `+a −r` · its `diff`; several → `Edit` · `N files`
+/// `path:line` (link) · `+a −r` · its `diff`; several → `Edit` · [`file_names`]
 /// · the total, one `section` per file (role `omp.tool.edit.file`, headed by
 /// its path and stat). A failure shows only its error.
 pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
@@ -762,7 +762,8 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 		},
 		many => {
 			let mut card = Card::new(stencil_i18n::tr!("view_tools_files.edit").into_owned(), "text");
-			card.target = Some(stencil_i18n::tr!("counts.files", count = many.len()));
+			let paths: Vec<String> = many.iter().map(|c| display_path(&c.path, cx.cwd)).collect();
+			card.target = Some(file_names(paths.iter().map(String::as_str)));
 			// omp has no link here; the first file's keeps Clawdi's edit
 			// detection on a path.
 			card.href = Some(file_href(&many[0].path, cx.cwd));
@@ -778,6 +779,62 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 		card.body.clear();
 	}
 	card
+}
+
+/// File names a multi-file head lists before `N more files`.
+const LISTED_FILES: usize = 3;
+
+/// Several files as the head target of a multi-file edit or read group
+/// (omp's `fileNames`): each file's name, led by as many parent directories
+/// as set it apart from the others' (`touch/mod.rs, vfs/mod.rs`); past four
+/// files, the first three and `N more files`.
+fn file_names<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
+	let mut files: Vec<Vec<&str>> = Vec::new();
+	let mut seen: Vec<&str> = Vec::new();
+	for path in paths {
+		if seen.contains(&path) {
+			continue;
+		}
+		seen.push(path);
+		let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+		files.push(if parts.is_empty() { vec![path] } else { parts });
+	}
+	let mut depth = vec![1; files.len()];
+	let label = |depth: &[usize], i: usize| &files[i][files[i].len() - depth[i]..];
+	loop {
+		let mut grow = vec![false; files.len()];
+		for i in 0..files.len() {
+			for j in i + 1..files.len() {
+				if label(&depth, i) == label(&depth, j) {
+					grow[i] = true;
+					grow[j] = true;
+				}
+			}
+		}
+		let mut grew = false;
+		for (i, d) in depth.iter_mut().enumerate() {
+			if grow[i] && *d < files[i].len() {
+				*d += 1;
+				grew = true;
+			}
+		}
+		if !grew {
+			break;
+		}
+	}
+	let mut names: Vec<String> = Vec::new();
+	for i in 0..files.len() {
+		let name = label(&depth, i).join("/");
+		if !names.contains(&name) {
+			names.push(name);
+		}
+	}
+	if names.len() > LISTED_FILES + 1 {
+		let more = stencil_i18n::tr!("counts.more_files", count = names.len() - LISTED_FILES);
+		names.truncate(LISTED_FILES);
+		names.push(more);
+	}
+	names.join(", ")
 }
 
 /// Pushes the `+a −r` total of `changes` (a plain string: Clawdi reads it).
@@ -1223,7 +1280,7 @@ mod tests {
 				],
 				check:   |n| {
 					assert_eq!(p(n, "title"), "Edit");
-					assert_eq!(p(n, "target"), "3 files");
+					assert_eq!(p(n, "target"), "a.rs, new.txt, old.txt");
 					assert_eq!(p(n, "targetKind"), "text");
 					assert_eq!(p(n, "meta"), &json!(["+4 −3"]));
 					assert_eq!(child_roles(n), ["omp.tool.edit.file"; 3]);
@@ -1283,7 +1340,7 @@ mod tests {
 				check:   |n| {
 					assert_eq!(p(n, "role"), "omp.tool.read");
 					assert_eq!(p(n, "title"), "Read");
-					assert_eq!(p(n, "target"), "2 files");
+					assert_eq!(p(n, "target"), "a.ts, b.rs");
 					assert_eq!(p(n, "targetKind"), "text");
 					assert_eq!(p(n, "frame"), "inline");
 					assert_eq!(p(n, "status"), "error");
@@ -1318,6 +1375,25 @@ mod tests {
 			eprintln!("case: {}", case.name);
 			(case.check)(n);
 		}
+	}
+
+	#[test]
+	fn file_names_tell_same_named_files_apart_and_count_past_four() {
+		assert_eq!(
+			super::file_names([
+				"crates/natives/src/ipc/touch/mod.rs",
+				"crates/vfs/src/mod.rs",
+				"crates/natives/src/ipc/touch/mod.rs",
+				"src/lib.rs",
+			]),
+			"touch/mod.rs, src/mod.rs, lib.rs"
+		);
+		assert_eq!(super::file_names(["a/x.rs", "b/a/x.rs"]), "a/x.rs, b/a/x.rs");
+		assert_eq!(super::file_names(["a.rs", "b.rs", "c.rs", "d.rs"]), "a.rs, b.rs, c.rs, d.rs");
+		assert_eq!(
+			super::file_names(["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"]),
+			"a.rs, b.rs, c.rs, 2 more files"
+		);
 	}
 
 	#[test]
