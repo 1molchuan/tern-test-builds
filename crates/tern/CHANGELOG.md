@@ -21,8 +21,16 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tab peek and zoomed tmux rows no longer pick up stray backgrounds and borders
+- Picture-in-picture corner guides no longer show a red traffic-light fill
+- Workplane tiles no longer shrink while pressed
+- Pane header status indicators no longer use palette text styling
+
 #### omp & agent chats
 
+- Provider avatars no longer react like buttons when hovered or pressed
+
+- The @ picker stays inside the pane and highlights the right file when the interface is zoomed in
 - In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
 
 ## 0.9.41

@@ -191,7 +191,7 @@ html.tn-w-git .tn-head .tn-git {
 		opacity: 1;
 	}
 }
-.tn-st {
+:where(.tn-head) .tn-st {
 	display: inline-flex;
 	align-items: center;
 	flex: none;

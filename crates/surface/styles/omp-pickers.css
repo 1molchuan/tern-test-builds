@@ -674,7 +674,7 @@
 	padding: 0 14px 0 18px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
-.pk-ic {
+.sf-picker .pk-ic {
 	flex: none;
 	display: inline-flex;
 	align-items: center;
@@ -683,7 +683,7 @@
 	height: 18px;
 	color: var(--t3);
 }
-.pk-ic .ico {
+.sf-picker .pk-ic .ico {
 	width: 16px;
 	height: 16px;
 }

@@ -11,7 +11,7 @@
 		display: none;
 	}
 }
-.logo {
+:where(#topbar) .logo {
 	width: 32px;
 	height: 32px;
 	display: grid;
@@ -40,7 +40,7 @@
 	flex: 1;
 	min-width: 12px;
 }
-.tile:active {
+:where(button).tile:active {
 	transform: scale(0.97);
 }
 /* the accent button lifts on a black shadow (never a colored glow); a sent one settles on the card.

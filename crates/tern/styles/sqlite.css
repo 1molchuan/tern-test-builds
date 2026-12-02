@@ -23,17 +23,20 @@
 	display: none;
 }
 
-.sq-bar,
-.sq-areas,
-.sq-sheet-head,
-.sq-sheet-pane.sq-plot,
-.sq-sheet-pane.sq-schema,
-.sq-drawer,
-.sq-card,
+.tn-sql
+	:is(
+		.sq-bar,
+		.sq-areas,
+		.sq-sheet-head,
+		.sq-sheet-pane.sq-plot,
+		.sq-sheet-pane.sq-schema,
+		.sq-drawer,
+		.sq-card
+	),
 .tn-sql > .mdl-layer > .mdl {
 	zoom: var(--tn-zoom, 1);
 }
-.sq-bar {
+.tn-sql .sq-bar {
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -271,7 +274,7 @@
 }
 /* a data file (Parquet, CSV) opens read-only as its table: Undo, Revert and
    Write Changes never apply */
-.sq-bar.data :is(.sq-undo, .sq-revert, .sq-write, .sq-div) {
+.tn-sql .sq-bar.data :is(.sq-undo, .sq-revert, .sq-write, .sq-div) {
 	display: none;
 }
 /* a CSV file's Table / Text switch, drawn as a file block's mode control
@@ -295,7 +298,7 @@
 		border-radius: 5px;
 	}
 }
-.sq-bar.narrow {
+.tn-sql .sq-bar.narrow {
 	.sq-dir,
 	.sq-write .lbl {
 		display: none;

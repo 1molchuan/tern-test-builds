@@ -307,7 +307,7 @@
 }
 /* a state in words beside its badge's shape (the session switcher):
    `.tn-st[data-st]` holds a `.tn-sh` shape and the words, in the state's ink */
-.tn-st {
+.tn-st:where([data-st]) {
 	--sh: var(--accent);
 	flex: none;
 	display: inline-flex;

@@ -631,7 +631,7 @@ html:is(.csd-tl, .tl-sys).lay-float.tabs-h.dense-islands {
 html.csd-tl body {
 	--tl-inset: 90px;
 }
-.tl {
+:where(.tl-ctl) .tl {
 	--tl: #ff5f57;
 	position: relative;
 	display: grid;

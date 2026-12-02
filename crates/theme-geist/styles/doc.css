@@ -418,7 +418,7 @@
 	}
 }
 /* a zoom control: out, the percentage, in */
-.zoom {
+:where(.xp-head) .zoom {
 	display: flex;
 	align-items: center;
 	height: 28px;
