@@ -330,6 +330,7 @@ mod tests {
 	#[test]
 	fn names_accept_tern_names_and_omp_aliases() {
 		assert_eq!(named("chev-r"), Some(Icon::ChevR));
+		assert_eq!(named("lock"), Some(Icon::Lock));
 		assert_eq!(named("status.error"), Some(Icon::X));
 		assert_eq!(named("icon.folder"), Some(Icon::Folder));
 		assert_eq!(named("nope"), None);

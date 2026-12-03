@@ -4,11 +4,11 @@
 //! card in the `layer` region while the pointer rests on the node, its host:
 //! the node's element, or the part its kind keeps the card to
 //! ([`crate::kinds::card_host`]: an agent's row). A part of a node can host
-//! a card of its own ([`stencil_term::Node::part_card`]: a `code` fold row's,
-//! part `folds.{i}`), registered by the kind that draws it
-//! ([`Hover::host_part`]); a part host inside a node host wins while the
-//! pointer is over it, being the nearer one. A cited span's run or marker
-//! hosts a card drawn from its sources rather than a node
+//! a card of its own ([`stencil_term::Node::part_card`]: `folds.{i}` for a
+//! code fold row or `marks.{i}` for a Markdown chip), registered by the kind
+//! that draws it ([`Hover::host_part`]); a part host inside a node host wins
+//! while the pointer is over it, being the nearer one. A cited span's run or
+//! marker hosts a card drawn from its sources rather than a node
 //! ([`Hover::host_cite`], [`crate::text::cite_card`]).
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element

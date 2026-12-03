@@ -582,10 +582,10 @@ fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> boo
 	(!data.files.is_empty() || !text) && super::draft::paste(app, data)
 }
 
-/// The clipboard flavors holding a picture in a type programs read as it
-/// is (PNG, JPEG, GIF, WebP), by each host's name for them: a UTI on Apple
-/// hosts, a MIME type on Linux, Android and the web.
-const COPIED_PICTURES: [&str; 8] = [
+/// Raw clipboard types a pane paste reads alongside the standard flavors:
+/// pictures in their copied formats and omp's structured RichText.
+const PANE_FLAVORS: [&str; 9] = [
+	stencil_surface::OMP_RICHTEXT_FLAVOR,
 	"public.png",
 	"public.jpeg",
 	"com.compuserve.gif",
@@ -604,9 +604,8 @@ const BIG_PNG: usize = 4 << 20;
 /// encoded as.
 const JPEG_QUALITY: u8 = 90;
 
-/// The clipboard's standard flavors, with its picture as it was copied
-/// beside them ([`COPIED_PICTURES`], as `custom`): what a pane's paste
-/// hands on ([`paste_pane`]). Read undecoded
+/// The clipboard's standard flavors, with [`PANE_FLAVORS`] as `custom`:
+/// what a pane's paste hands on ([`paste_pane`]). Read undecoded
 /// ([`stencil_window::Clipboard::data_undecoded`]): the image is decoded
 /// ([`stencil_window::Clipboard::data`]) only when no copied flavor is one
 /// programs read, so a paste that hands the copied picture on never pays
@@ -615,7 +614,7 @@ fn pane_data(clipboard: &dyn stencil_window::Clipboard) -> stencil_window::Clipb
 	let mut data = clipboard.data_undecoded();
 	// A copied file's icon is not a pasted image.
 	if data.files.is_empty() {
-		data.custom = clipboard.flavors(&COPIED_PICTURES);
+		data.custom = clipboard.flavors(&PANE_FLAVORS);
 		if !data
 			.custom
 			.iter()
@@ -641,10 +640,10 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// hands them over ([`super::files::drag::paths_text`]: attachments to
 /// omp), else its text, over the composer's selection when there is one. A
 /// program that reads pastes itself (mode 5522) is also offered the
-/// clipboard's image, HTML and files ([`flavors`]); with HTML (styled text,
-/// images inside) the paste is its to read even over the composer's
-/// selection, which goes first (omp turns HTML into Markdown and
-/// attachments). It gets the picture as it was copied where that is a type
+/// clipboard's image, HTML, RichText and files ([`flavors`]). It handles the
+/// paste even over the composer's selection, which goes first: omp can
+/// recognize protected content before it goes into the draft. It gets the
+/// picture as it was copied where that is a type
 /// programs read, not decoded and written out again ([`picture_copied`]);
 /// the rare encode happens off the UI thread ([`hand_on`]). Without
 /// text or files, a program here that reads no pastes gets an empty paste
@@ -671,15 +670,17 @@ pub(super) fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::Clipbo
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| t.screen().paste_events());
-	if reads && data.files.is_empty() && data.html.is_some() {
-		// The program reads the HTML itself: the selection it replaces goes
-		// first.
-		super::composer::insert(app, "");
-	} else if data.files.is_empty()
-		&& let Some(text) = &text
-		&& super::composer::insert(app, text)
-	{
-		return;
+	if data.files.is_empty() && super::composer::focused_grid(app) == Some(pane) {
+		if reads {
+			if text.is_some() || data.html.is_some() || data.image.is_some() || !data.custom.is_empty()
+			{
+				super::composer::insert(app, "");
+			}
+		} else if let Some(text) = &text
+			&& super::composer::insert(app, text)
+		{
+			return;
+		}
 	}
 	let elsewhere = !hosts::on_this_machine(hosts::host_of(pane));
 	let picture = if reads {
@@ -747,7 +748,7 @@ enum Encode {
 struct Pending {
 	/// The text pasted beside the flavors.
 	text:    String,
-	/// The flavors that need no worker: HTML, the file list.
+	/// The flavors that need no worker: HTML, RichText, the file list.
 	rest:    Vec<(String, Vec<u8>)>,
 	/// Where its picture is.
 	picture: Picture,
@@ -770,14 +771,27 @@ pub struct Pastes {
 
 /// The flavors of clipboard `data` beside its picture a paste event offers
 /// (MIME type, bytes): its picture handed on as `picture` says (`custom`
-/// holds it as it was copied, [`pane_data`]), its HTML as `text/html`, its
+/// holds it as it was copied, [`pane_data`]), its HTML and RichText, or its
 /// files as `text/uri-list`. The picture comes apart because it may need a
-/// worker ([`Picture`])); the rest is ready now.
+/// worker ([`Picture`]); the rest is ready now.
 fn flavors(
-	data: stencil_window::ClipboardData,
+	mut data: stencil_window::ClipboardData,
 	picture: PictureAs,
 ) -> (Vec<(String, Vec<u8>)>, Picture) {
 	let mut rest = Vec::new();
+	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
+		rest.push((String::from("text/html"), html.into_bytes()));
+	}
+	if picture == PictureAs::Copied
+		&& data.files.is_empty()
+		&& let Some(i) = data
+			.custom
+			.iter()
+			.position(|(kind, _)| kind == stencil_surface::OMP_RICHTEXT_FLAVOR)
+	{
+		let (_, bytes) = data.custom.remove(i);
+		rest.push((String::from(stencil_surface::OMP_RICHTEXT_MIME), bytes));
+	}
 	// A copied file's icon is not a pasted image.
 	let picture = if data.files.is_empty() {
 		match picture {
@@ -787,9 +801,6 @@ fn flavors(
 	} else {
 		Picture::None
 	};
-	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
-		rest.push((String::from("text/html"), html.into_bytes()));
-	}
 	if !data.files.is_empty() {
 		let mut list = String::new();
 		for url in data
@@ -807,7 +818,7 @@ fn flavors(
 
 /// The clipboard's picture as a program reading pastes takes it
 /// ([`PictureAs::Copied`]): as it was copied when `copied` (the clipboard's
-/// flavors of [`COPIED_PICTURES`], in its order) holds it in a type programs
+/// picture flavors of [`PANE_FLAVORS`], in order) holds it in a type programs
 /// read, told by its bytes: the first of them, or the JPEG beside a PNG over
 /// [`BIG_PNG`]. Else `decoded` encoded anew by a worker ([`Encode::Pixels`]),
 /// a big one compactly. A photo decoded and written out as a PNG is ten
@@ -1992,6 +2003,31 @@ mod tests {
 		let (html, picture) = flavors(data, PictureAs::Copied);
 		assert_eq!(html, [(String::from("text/html"), b"<b>a</b> b".to_vec())]);
 		assert!(matches!(picture, Picture::None));
+	}
+
+	#[test]
+	fn pane_paste_forwards_richtext_with_or_without_html() {
+		let rich = br#"{"v":1,"parts":[{"type":"secret","id":"named"}]}"#;
+		for with_html in [false, true] {
+			let html = "<span>@s:named</span>";
+			let data = pane_data(&ClipboardData {
+				html: with_html.then(|| html.to_owned()),
+				custom: vec![(String::from(stencil_surface::OMP_RICHTEXT_FLAVOR), rich.to_vec())],
+				..ClipboardData::default()
+			});
+			let (rest, picture) = flavors(data, PictureAs::Copied);
+			let expected: Vec<_> = with_html
+				.then_some(("text/html", html.as_bytes()))
+				.into_iter()
+				.chain([(stencil_surface::OMP_RICHTEXT_MIME, rich.as_slice())])
+				.collect();
+			let actual: Vec<_> = rest
+				.iter()
+				.map(|(kind, bytes)| (kind.as_str(), bytes.as_slice()))
+				.collect();
+			assert_eq!(actual, expected);
+			assert!(matches!(picture, Picture::None));
+		}
 	}
 
 	/// A copied file's icon is not offered as a pasted image.

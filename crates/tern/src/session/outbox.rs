@@ -3,14 +3,17 @@
 
 use super::*;
 
-/// Text copied for the view to put on the clipboard, with the HTML a program
-/// offered beside it (an OSC 5522 write: omp's prompt with its images inline).
+/// Text copied for the view to put on the clipboard, with the HTML and
+/// custom flavors a program offered beside it (an OSC 5522 write: omp's
+/// prompt with its structured atoms and inline images).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
 	/// The plain text.
-	pub text: String,
+	pub text:   String,
 	/// The HTML flavor, if the program offered one.
-	pub html: Option<String>,
+	pub html:   Option<String>,
+	/// Custom clipboard flavors (platform type name, raw bytes).
+	pub custom: Vec<(String, Vec<u8>)>,
 }
 
 /// What the session queued for the view to take, oldest first.
@@ -167,7 +170,7 @@ impl Outbox {
 	/// Puts `text` on the clipboard when the view next takes it, replacing
 	/// text not yet taken.
 	pub fn copy(&mut self, text: String) {
-		self.clipboard = Some(Clip { text, html: None });
+		self.clipboard = Some(Clip { text, html: None, custom: Vec::new() });
 	}
 
 	/// What was copied since the last call, if anything, for the view to put

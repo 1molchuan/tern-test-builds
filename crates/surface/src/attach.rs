@@ -51,15 +51,19 @@ pub fn ink(doc: &Document, node: &Node) -> Option<&'static str> {
 		}
 	});
 	let head: String = p.text("head").into_iter().map(|s| s.t).collect();
-	let n: usize = head
+	Some(color(kind, number(&head)?))
+}
+
+/// The ASCII number after the final `#` and any icon prefix.
+fn number(head: &str) -> Option<usize> {
+	let tail = head
 		.rsplit_once('#')?
 		.1
-		.chars()
-		.take_while(|c| c.is_ascii_digit())
-		.collect::<String>()
-		.parse()
-		.ok()?;
-	Some(color(kind, n))
+		.trim_start_matches(|c: char| !c.is_ascii_digit());
+	let end = tail
+		.find(|c: char| !c.is_ascii_digit())
+		.unwrap_or(tail.len());
+	tail[..end].parse().ok()
 }
 
 /// `style` carrying the chip ink ([`ink`]) as `--chip`.
@@ -74,6 +78,21 @@ pub fn tint(doc: &Document, node: &Node, style: InlineStyle) -> InlineStyle {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn iconized_chips_keep_their_palette_number() {
+		for (head, n) in [
+			("📷 #1", 1),
+			("🎬 #2", 2),
+			("📄 #3", 3),
+			("#img42", 42),
+			("img #9", 9),
+			("#\u{f03e}7", 7),
+			("image #4 (old caption)", 4),
+		] {
+			assert_eq!(number(head), Some(n));
+		}
+	}
 
 	#[test]
 	fn the_palette_shifts_by_kind_and_wraps() {

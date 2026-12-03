@@ -23,11 +23,11 @@
 //! of the prop derives the card again; a card node equal to the one before
 //! keeps its stamps, so a renderer redraws only what changed.
 //!
-//! Parts of a node carry cards the same way: each `folds[i].hovercard` of a
-//! `code` node (the card of a fold row, part `folds.{i}`) is materialized as
-//! a **part card** ([`Node::part_card`]), ids `{host}::folds.{i}::hovercard`
+//! Parts of a node carry cards the same way: `folds[i].hovercard` of a
+//! `code` node and `marks[i].hovercard` of an `md` node are materialized as
+//! **part cards** ([`Node::part_card`]), ids `{host}::{part}::hovercard`
 //! and below, at most `MAX_PART_CARDS` per node, derived again on every
-//! `set` of `folds` like the node's own card.
+//! `set` of the part array like the node's own card.
 
 use std::{
 	collections::{HashMap, HashSet},
@@ -53,6 +53,8 @@ const CARD: &str = "hovercard";
 const MAX_CARD_NODES: usize = 4096;
 /// The `code` prop whose entries may carry part cards (see the module docs).
 const FOLDS: &str = "folds";
+/// The `md` prop whose entries may carry part cards (see the module docs).
+const MARKS: &str = "marks";
 /// Most part cards one node materializes; later parts' cards are left out.
 const MAX_PART_CARDS: usize = 256;
 
@@ -1732,23 +1734,31 @@ fn card_id(host: &str, part: Option<&str>) -> Arc<str> {
 /// Whether a `set` of prop `key` on a node of kind `kind` may change its
 /// cards (see the module docs).
 fn derives_cards(kind: Kind, key: &str) -> bool {
-	key == CARD || (kind == Kind::Code && key == FOLDS)
+	key == CARD || part_array(kind) == Some(key)
 }
 
 /// The parts of a node of kind `kind` with props `props` that carry a card
-/// tree, with the tree: each of a `code` node's `folds` with a `hovercard`
-/// (`folds.{i}`), the first [`MAX_PART_CARDS`] of them.
+/// tree, with the tree: `folds.{i}` for code or `marks.{i}` for markdown,
+/// the first [`MAX_PART_CARDS`] entries with a `hovercard`.
 fn part_cards(kind: Kind, props: &Map<String, Value>) -> impl Iterator<Item = (String, &Value)> {
-	let folds = match (kind, props.get(FOLDS)) {
-		(Kind::Code, Some(Value::Array(folds))) => folds.as_slice(),
-		_ => &[],
-	};
-	folds
-		.iter()
-		.enumerate()
-		.filter_map(|(i, fold)| Some((i, fold.get(CARD).filter(|card| !card.is_null())?)))
+	part_array(kind)
+		.and_then(|key| Some((key, props.get(key)?.as_array()?)))
+		.into_iter()
+		.flat_map(|(key, items)| {
+			items.iter().enumerate().filter_map(move |(i, item)| {
+				let card = item.get(CARD).filter(|card| !card.is_null())?;
+				Some((format!("{key}.{i}"), card))
+			})
+		})
 		.take(MAX_PART_CARDS)
-		.map(|(i, card)| (format!("{FOLDS}.{i}"), card))
+}
+
+fn part_array(kind: Kind) -> Option<&'static str> {
+	match kind {
+		Kind::Code => Some(FOLDS),
+		Kind::Md => Some(MARKS),
+		_ => None,
+	}
 }
 
 /// Appends card tree `wire` (`{k, p?, c?}`; `id` and `key` are ignored)

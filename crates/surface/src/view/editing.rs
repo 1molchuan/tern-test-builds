@@ -347,8 +347,11 @@ impl View {
 	/// labels of the pasted texts in its live surface's composer chips as
 	/// those texts.
 	pub fn clipboard(&self, copied: Copied, surfaces: &Surfaces) -> ClipboardData {
-		// Only a range naming no image can be a pasted text's label.
-		if copied.decor.iter().all(|(_, blob)| blob.is_some()) {
+		if !copied
+			.decor
+			.iter()
+			.any(crate::CopiedDecor::needs_attachment)
+		{
 			return copied.clipboard(surfaces, &[]);
 		}
 		let st = self.st.borrow();

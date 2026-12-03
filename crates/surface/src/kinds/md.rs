@@ -33,10 +33,8 @@
 //! text). A click on a drawn image outside a link asks the host to show it
 //! large ([`Output::Image`]).
 //!
-//! Prose draws through [`crate::text::append`], so Nerd codepoints are icon
-//! spans, and each literal run of a `marks` span (`[{t, s}]`, omp's chip,
-//! skill and mention tokens in a sent prompt) is drawn as that span wherever
-//! it occurs in prose ([`marked`]).
+//! Prose and marked runs in inline code draw through [`crate::text::append`],
+//! so Nerd codepoints become icons and `marks` retain their styles.
 //!
 //! A mark linking to a fleet item (`href` `agent://<id>` or `job://<id>`,
 //! with its `status`) is a live chip instead of a link: `span.sf-fleet
@@ -121,8 +119,33 @@ use crate::{
 mod rail;
 mod typing;
 
-/// The `marks` spans a view's prose draws, shared with its chunks' views.
-pub type Marks = Rc<RefCell<Vec<Span>>>;
+/// Inline marks shared by the chunks' Markdown views.
+pub(crate) type Marks = Rc<RefCell<Vec<Mark>>>;
+type MarkHosts = Rc<RefCell<Vec<(NodeId, String)>>>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mark {
+	span: Span,
+	part: Option<String>,
+}
+
+fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
+	if let Some(label) = p.str("marks") {
+		return vec![Mark { span: Span::plain(label), part: None }];
+	}
+	p.arr("marks")
+		.iter()
+		.enumerate()
+		.filter_map(|(i, item)| {
+			let span = Span::parse_item(item)?;
+			let part = item.get("hovercard").and_then(|_| {
+				let part = format!("marks.{i}");
+				node.part_card(&part).map(|_| part)
+			});
+			Some(Mark { span, part })
+		})
+		.collect()
+}
 
 /// One chunk.
 struct Chunk<A: 'static> {
@@ -132,6 +155,8 @@ struct Chunk<A: 'static> {
 	start:    usize,
 	/// Its view, once drawn.
 	view:     Option<MarkdownHandle<A>>,
+	/// Hover hosts reported by the retained view's inline renderers.
+	hosts:    MarkHosts,
 	/// Its source, tokens or definitions changed since its view was drawn.
 	dirty:    bool,
 	/// Its view was last rendered as the provisional tail of a stream.
@@ -200,8 +225,10 @@ pub(crate) struct Content<'a, A: 'static> {
 	pub streaming:   bool,
 	/// Math typesets ([`MarkdownView::math`]).
 	pub math:        bool,
-	/// Source-backed prose marks.
+	/// Source-backed inline marks.
 	pub marks:       Marks,
+	/// Collects the painted inline part hosts, even when a chunk is rebuilt.
+	pub mark_hosts:  MarkHosts,
 	/// The whole document's reference links.
 	pub definitions: Rc<Definitions>,
 	/// The owning surface view.
@@ -226,8 +253,19 @@ pub(crate) fn mount_view<A: HasUi>(
 	parent: NodeId,
 	content: Content<'_, A>,
 ) -> MarkdownHandle<A> {
-	let Content { source, streaming, math, marks, definitions, state: st, images, code_icons } =
-		content;
+	let Content {
+		source,
+		streaming,
+		math,
+		marks,
+		mark_hosts,
+		definitions,
+		state: st,
+		images,
+		code_icons,
+	} = content;
+	let code_marks = Rc::clone(&marks);
+	let code_hosts = Rc::clone(&mark_hosts);
 	let mut view = MarkdownView::<A>::default()
 		.source(footnote_marks(source).into_owned())
 		.breaks(true)
@@ -244,14 +282,25 @@ pub(crate) fn mount_view<A: HasUi>(
 					footnote_ref(ui, el, n);
 					continue;
 				}
-				prose_spans(ui, el, marked(run, &marks.borrow()), linked);
+				if !run.is_empty() {
+					if let Some(spans) = marked(run, &marks.borrow()) {
+						marked_spans(ui, el, spans, linked, &mark_hosts);
+					} else {
+						prose_spans(ui, el, vec![Span::plain(run)], linked);
+					}
+				}
 			}
 		})
-		.on_code_span(|ui, el, code| match code_file(code) {
-			Some(file) if ui.closest(el, "a,.ilink").is_none() => text::append(ui, el, &[file]),
-			_ => {
+		.on_code_span(move |ui, el, code| {
+			if let Some(spans) = marked(code, &code_marks.borrow()) {
+				marked_spans(ui, el, spans, true, &code_hosts);
+			} else if let Some(file) = code_file(code)
+				&& ui.closest(el, "a,.ilink").is_none()
+			{
+				text::append(ui, el, &[file]);
+			} else {
 				ui.append_text(el, code);
-			},
+			}
 		})
 		.on_copy({
 			let st = st.clone();
@@ -454,7 +503,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		});
 	}
 	let s = m.state::<MdState<A>>();
-	let marks = pass.props.then(|| p.text("marks"));
+	let marks = pass.props.then(|| read_marks(node, p));
 	let remark = marks
 		.as_ref()
 		.is_some_and(|marks| *s.marks.borrow() != *marks);
@@ -520,6 +569,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 						src:      part.to_owned(),
 						start:    range.start,
 						view:     None,
+						hosts:    MarkHosts::default(),
 						dirty:    true,
 						live:     false,
 						estimate: None,
@@ -530,6 +580,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		}
 		for gone in s.chunks.drain(parts.len()..) {
+			forget_hosts(cx.st, &gone.hosts);
 			run::lose(cx.st, node.id(), gone.start, |_| false);
 			if let Some(view) = gone.view {
 				cx.ui.remove(view.root);
@@ -780,12 +831,14 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				(line, rail::cut(&chunk.src, line))
 			};
 		}
+		let redraw = chunk.view.is_none() || chunk.dirty;
 		if chunk.view.is_none() {
 			chunk.view = Some(mount_view(cx.ui, el, Content {
 				source:      &rail::shown(&chunk.src, chunk.cut),
 				streaming:   live,
 				math:        s.math,
 				marks:       Rc::clone(&s.marks),
+				mark_hosts:  Rc::clone(&chunk.hosts),
 				definitions: Rc::clone(&s.defs),
 				state:       Rc::downgrade(cx.rc),
 				images:      images.clone(),
@@ -796,6 +849,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		}
 		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
 		if chunk.dirty {
+			forget_hosts(cx.st, &chunk.hosts);
 			view.set_streaming(live);
 			view.set_math(s.math);
 			view.set_code_icons(s.code.icons);
@@ -803,6 +857,11 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
 			chunk.dirty = false;
 			chunk.live = live;
+		}
+		if redraw {
+			for (host, part) in chunk.hosts.borrow().iter() {
+				cx.st.chrome.hover.host_part(*host, id, part);
+			}
 		}
 		if chunk.estimate.is_none() {
 			// A chunk never laid out stands in by its wrapped source rows.
@@ -946,9 +1005,20 @@ pub(crate) fn open_hit<A: HasUi>(
 }
 
 /// Hides the runs of node `id` (still in the document) as it unmounts.
-pub fn unmount<A: 'static>(_ui: &mut Ui<A>, st: &mut State, id: Option<&str>, _m: &mut Mounted) {
+pub fn unmount<A: 'static>(_ui: &mut Ui<A>, st: &mut State, id: Option<&str>, m: &mut Mounted) {
+	if let Some(s) = m.get::<MdState<A>>() {
+		for chunk in &s.chunks {
+			forget_hosts(st, &chunk.hosts);
+		}
+	}
 	if let Some(id) = id {
 		st.resources.runs.hide(id, None);
+	}
+}
+
+fn forget_hosts(st: &mut State, hosts: &MarkHosts) {
+	for (host, _) in hosts.borrow_mut().drain(..) {
+		st.chrome.hover.forget(host);
 	}
 }
 
@@ -1037,6 +1107,44 @@ fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
 	}
 }
 
+/// Draws marked runs, keeping each card's hit target local to its inline run.
+fn marked_spans<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	spans: Vec<(Span, Option<&str>)>,
+	linked: bool,
+	hosts: &MarkHosts,
+) {
+	let mut run = Vec::new();
+	for (span, part) in spans {
+		if let Some(part) = part {
+			prose_spans(ui, el, std::mem::take(&mut run), linked);
+			let start = ui.children(el).len();
+			prose_spans(ui, el, vec![span], linked);
+			let chip = match ui.children(el).get(start..) {
+				Some(&[only]) if !ui.node(only).is_text() => only,
+				Some(children) if !children.is_empty() => {
+					// A plain or icon-split mark needs one inline box for its whole
+					// hit area.
+					let count = children.len();
+					let chip = ui.create(Tag::Span);
+					ui.append(el, chip);
+					for _ in 0..count {
+						let child = ui.children(el)[start];
+						ui.append(chip, child);
+					}
+					chip
+				},
+				_ => continue,
+			};
+			hosts.borrow_mut().push((chip, part.to_owned()));
+		} else {
+			run.push(span);
+		}
+	}
+	prose_spans(ui, el, run, linked);
+}
+
 /// Draws prose `spans` into `el`: fleet mentions as chips ([`fleet_chip`]),
 /// the rest as text with the file paths in it linked unless the prose is
 /// inside a link already.
@@ -1102,28 +1210,31 @@ fn fleet_chip<A: 'static>(ui: &mut Ui<A>, parent: NodeId, span: &Span, id: &str)
 	ui.append(parent, chip);
 }
 
-/// `prose` as spans: plain runs, and each occurrence of a mark's text as a
-/// copy of that mark (the earliest match wins, the longer at a tie).
-pub fn marked(prose: &str, marks: &[Span]) -> Vec<Span> {
+/// Split text when a mark occurs. Earliest match wins; longer wins a tie.
+/// Identical labels use the first mark, including its part card.
+fn marked<'a>(prose: &str, marks: &'a [Mark]) -> Option<Vec<(Span, Option<&'a str>)>> {
 	let mut out = Vec::new();
 	let mut rest = prose;
 	loop {
 		let next = marks
 			.iter()
-			.filter(|m| !m.t.is_empty())
-			.filter_map(|m| rest.find(m.t.as_str()).map(|at| (at, m)))
-			.min_by_key(|&(at, m)| (at, std::cmp::Reverse(m.t.len())));
+			.filter(|m| !m.span.t.is_empty())
+			.filter_map(|m| rest.find(m.span.t.as_str()).map(|at| (at, m)))
+			.min_by_key(|&(at, m)| (at, std::cmp::Reverse(m.span.t.len())));
 		let Some((at, mark)) = next else { break };
 		if at > 0 {
-			out.push(Span::plain(&rest[..at]));
+			out.push((Span::plain(&rest[..at]), None));
 		}
-		out.push(mark.clone());
-		rest = &rest[at + mark.t.len()..];
+		out.push((mark.span.clone(), mark.part.as_deref()));
+		rest = &rest[at + mark.span.t.len()..];
+	}
+	if out.is_empty() {
+		return None;
 	}
 	if !rest.is_empty() {
-		out.push(Span::plain(rest));
+		out.push((Span::plain(rest), None));
 	}
-	out
+	Some(out)
 }
 
 /// Stands in for a Markdown footnote reference's `[^` in the source the
@@ -1316,16 +1427,22 @@ mod tests {
 
 	#[test]
 	fn marks_take_the_earliest_then_longest_match() {
-		let mark = |t: &str| Span { t: t.into(), s: "accent strong".into(), ..Span::default() };
-		let marks = [mark("#1"), mark("#12"), mark("")];
-		assert_eq!(marked("see #12 and #1.", &marks), [
-			Span::plain("see "),
-			mark("#12"),
-			Span::plain(" and "),
-			mark("#1"),
-			Span::plain("."),
+		let mark = |t: &str, part: Option<&str>| Mark {
+			span: Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
+			part: part.map(str::to_owned),
+		};
+		let marks = [mark("#1", None), mark("#12", Some("marks.1")), mark("", None)];
+		assert_eq!(marked("see #12 and #1.", &marks).unwrap(), [
+			(Span::plain("see "), None),
+			(marks[1].span.clone(), Some("marks.1")),
+			(Span::plain(" and "), None),
+			(marks[0].span.clone(), None),
+			(Span::plain("."), None),
 		]);
-		assert_eq!(marked("plain", &marks), [Span::plain("plain")]);
-		assert_eq!(marked("#1#1", &marks), [mark("#1"), mark("#1")]);
+		assert!(marked("plain", &marks).is_none());
+		assert_eq!(marked("#1#1", &marks).unwrap(), [
+			(marks[0].span.clone(), None),
+			(marks[0].span.clone(), None),
+		]);
 	}
 }

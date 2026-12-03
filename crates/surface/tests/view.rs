@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Attachment, AttachmentKind, Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro,
-	Output, Place, Ran, RunId, Shell, Tags,
+	OMP_RICHTEXT_FLAVOR, Output, Place, Ran, RunId, Shell, Tags,
 	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
@@ -828,6 +828,23 @@ fn selected_markdown_copies_as_its_source_on_request() {
 	for syntax in ["**", "](", "`"] {
 		assert!(!plain.contains(syntax), "{syntax} in {plain:?}");
 	}
+}
+
+#[test]
+fn inline_code_keeps_chip_ink_without_restyling_the_command() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "m", "k": "md", "p": {
+		"text": "Pass `Authorization: Bearer lock #1` and run `echo ok`.",
+		"marks": [{"t": "lock #1", "s": "warning strong"}],
+	}})]);
+	pane.sync();
+
+	let marked = all(&pane, ".md code .sf-t-warning.sf-t-strong");
+	assert_eq!(marked.len(), 1);
+	assert_eq!(pane.app.ui.text_content(marked[0]), "lock #1");
+	let code = all(&pane, ".md code");
+	assert_eq!(pane.app.ui.text_content(code[0]), "Authorization: Bearer lock #1");
+	assert_eq!(pane.app.ui.text_content(code[1]), "echo ok");
 }
 
 #[test]
@@ -4735,17 +4752,17 @@ fn the_expand_button_tops_the_attachments_while_they_show() {
 }
 
 #[test]
-fn omp_attachment_chips_take_omp_palettes_colors() {
+fn richtext_attachment_chips_take_omp_palettes_colors() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 			{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
 				{"id": "i1", "k": "card", "p": {"role": "omp.composer.chip", "kind": "image",
-					"head": [{"t": "\u{f03e} #1", "s": "strong"}]}},
+					"head": [{"t": "#📷1", "s": "strong"}]}},
 				{"id": "v2", "k": "card", "p": {"role": "omp.composer.chip", "kind": "video",
-					"head": [{"t": "\u{f03d} #2", "s": "strong"}]}},
+					"head": [{"t": "#🎬2", "s": "strong"}]}},
 				{"id": "p3", "k": "card", "p": {"role": "omp.composer.chip", "kind": "paste",
-					"head": [{"t": "\u{f15c} #3", "s": "strong"}]}},
+					"head": [{"t": "#📄3", "s": "strong"}]}},
 				{"id": "i7", "k": "card", "p": {"role": "omp.composer.chip", "kind": "image",
 					"head": [{"t": "\u{f03e} #7", "s": "strong"}]}},
 				{"id": "other", "k": "card", "p": {"head": "Not a chip"}},
@@ -10736,6 +10753,318 @@ fn copying_an_image_token_copies_the_image() {
 	assert!(gone.html.is_none() && gone.image.is_none());
 }
 
+#[test]
+fn richtext_atom_motion_and_selection_snap_to_whole_chips() {
+	for phone in [false, true] {
+		let atom = json!({"type": "secret", "id": "", "ephemeral": true, "n": 1});
+		let mut pane = Pane::new();
+		pane.phone = phone;
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": "a#🔒1b", "cursor": 1, "decor": [
+						{"from": 1, "to": 5, "atom": true, "richAtom": atom, "plain": ""},
+					],
+				}},
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync();
+
+		let edit = |pane: &mut Pane, cmd| {
+			pane
+				.view
+				.edit(&mut pane.app.ui, EditOp::Command(cmd))
+				.expect("native edit")
+		};
+		let right = edit(&mut pane, EditCommand::MoveRight { extend: false });
+		assert_eq!(right.event.expect("caret move")["cursor"], 5);
+		let left = edit(&mut pane, EditCommand::MoveLeft { extend: false });
+		assert_eq!(left.event.expect("caret move")["cursor"], 1);
+		edit(&mut pane, EditCommand::MoveRight { extend: true });
+		assert_eq!(pane.selected("ed"), "#🔒1");
+		edit(&mut pane, EditCommand::MoveLeft { extend: true });
+		assert_eq!(pane.selected("ed"), "");
+
+		let tap = pane
+			.view
+			.host_select(&mut pane.app.ui, 4, 4)
+			.expect("host moved the caret");
+		assert_eq!(tap.event.expect("snapped caret")["cursor"], 5);
+		pane
+			.view
+			.host_select(&mut pane.app.ui, 4, 2)
+			.expect("host selected part of a chip");
+		let cut = edit(&mut pane, EditCommand::Cut);
+		let event = cut.event.expect("one replacement");
+		assert_eq!(event["from"], 1);
+		assert_eq!(event["to"], 5);
+		let copied = pane
+			.view
+			.clipboard(cut.copy.expect("cut copied the chip"), pane.screen.surfaces());
+		assert_eq!(copied.text.as_deref(), Some(""), "ephemeral chips have no plain fallback");
+		assert_eq!(
+			serde_json::from_slice::<Value>(&copied.custom[0].1).expect("RichText JSON"),
+			json!({"v": 1, "parts": [atom]}),
+		);
+	}
+}
+
+#[test]
+fn richtext_atom_deletion_uses_predicted_offsets_on_desktop_and_phone() {
+	for phone in [false, true] {
+		let mut pane = Pane::new();
+		pane.phone = phone;
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": "a#🔒1#🔒2z", "cursor": 5, "decor": [
+						{"from": 1, "to": 5, "atom": true},
+						{"from": 5, "to": 9, "atom": true},
+					],
+				}},
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync();
+
+		for (cmd, len) in [(EditCommand::DeleteBackward, 10), (EditCommand::DeleteForward, 6)] {
+			let deleted = pane
+				.view
+				.edit(&mut pane.app.ui, EditOp::Command(cmd))
+				.and_then(|edited| edited.event)
+				.expect("atom at the caret is deleted natively");
+			assert_eq!(
+				deleted,
+				json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 1, "to": 5, "text": "", "cursor": 1, "len": len}),
+			);
+		}
+	}
+}
+
+#[test]
+fn richtext_legacy_delete_is_per_decoration_and_only_on_phone() {
+	for phone in [false, true] {
+		let mut pane = Pane::new();
+		pane.phone = phone;
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": "old off #🔒1", "cursor": 3, "decor": [
+						{"from": 0, "to": 3, "s": "strong"},
+						{"from": 4, "to": 7, "s": "strong", "atom": false},
+						{"from": 8, "to": 12, "s": "strong", "atom": true},
+					],
+				}},
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync();
+
+		let backspace = EditOp::Command(EditCommand::DeleteBackward);
+		assert_eq!(pane.view.accepts(&pane.app.ui, backspace), phone);
+		pane.frame(json!([["set", "ed", {"cursor": 7}]]));
+		pane.sync();
+		assert!(!pane.view.accepts(&pane.app.ui, backspace), "explicit false opts out");
+	}
+}
+
+#[test]
+fn richtext_word_motion_word_deletion_and_paste_keep_atoms_whole() {
+	for phone in [false, true] {
+		let mut pane = Pane::new();
+		pane.phone = phone;
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": "a one two b", "cursor": 2, "decor": [{"from": 2, "to": 9, "atom": true}],
+				}},
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync();
+
+		let edit = |pane: &mut Pane, op| {
+			pane
+				.view
+				.edit(&mut pane.app.ui, op)
+				.and_then(|e| e.event)
+				.expect("a program edit")
+		};
+		let right = edit(&mut pane, EditOp::Command(EditCommand::MoveWordRight { extend: false }));
+		assert_eq!(right["cursor"], 9);
+		let left = edit(&mut pane, EditOp::Command(EditCommand::MoveWordLeft { extend: false }));
+		assert_eq!(left["cursor"], 2);
+		let deleted = edit(&mut pane, EditOp::Command(EditCommand::DeleteWordForward));
+		assert_eq!((deleted["from"].as_u64(), deleted["to"].as_u64()), (Some(2), Some(9)));
+		pane.frame(json!([["set", "ed", {"text": "a  b", "cursor": 2, "decor": []}]]));
+		pane.sync();
+		pane.frame(json!([["set", "ed", {
+			"text": "a one two b", "cursor": 9, "decor": [{"from": 2, "to": 9, "atom": true}],
+		}]]));
+		pane.sync();
+		let deleted = edit(&mut pane, EditOp::Command(EditCommand::DeleteWordBackward));
+		assert_eq!((deleted["from"].as_u64(), deleted["to"].as_u64()), (Some(2), Some(9)));
+		pane.frame(json!([["set", "ed", {"text": "a  b", "cursor": 2, "decor": []}]]));
+		pane.sync();
+		pane.frame(json!([["set", "ed", {
+			"text": "a one two b", "cursor": 9, "decor": [{"from": 2, "to": 9, "atom": true}],
+		}]]));
+		pane.sync();
+		pane
+			.view
+			.host_select(&mut pane.app.ui, 4, 6)
+			.expect("select inside chip");
+		let pasted = edit(&mut pane, EditOp::Insert("😀"));
+		assert_eq!(
+			pasted,
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 2, "to": 9, "text": "😀", "cursor": 4, "len": 11}),
+		);
+	}
+}
+
+#[test]
+fn richtext_pointer_selection_maps_through_a_pending_utf16_replacement() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "😀 xx one two Z", "cursor": 0, "decor": [
+					{"from": 6, "to": 13, "s": "strong", "atom": true,
+					 "richAtom": {"type": "secret", "id": "one-two"}, "plain": "@s:one-two"},
+				],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	pane
+		.view
+		.host_select(&mut pane.app.ui, 0, 5)
+		.expect("selects before the chip");
+	pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Insert("q"))
+		.expect("pending replacement");
+	let _ = pane.events();
+
+	let chip = with_class(&pane, "sf-t-strong")[0];
+	let rect = pane.app.ui.rect(chip);
+	let at = |fraction| Vec2::new(rect.x + rect.w * fraction, rect.center().y);
+	pane.press(at(0.8), 1);
+	pane.release(at(0.8));
+	let events = pane.events();
+	let caret = events
+		.iter()
+		.find(|event| event["ev"] == "edit")
+		.expect("pointer caret");
+	assert_eq!(caret["cursor"], 9, "pointer targets the expected end, not the old 13");
+	assert_eq!(caret["len"], 11);
+
+	pane.press(at(0.8), 1);
+	pane.move_to(at(0.2));
+	pane.release(at(0.2));
+	assert_eq!(pane.selected("ed"), "one two");
+	let copy = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.and_then(|e| e.copy)
+		.expect("drag selected the whole atom");
+	let clipboard = pane.view.clipboard(copy, pane.screen.surfaces());
+	assert_eq!(clipboard.text.as_deref(), Some("@s:one-two"));
+}
+
+#[test]
+fn copying_richtext_preserves_atoms_and_exposes_only_plain_projections() {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[stencil_ui::color::Rgba8::new(9, 9, 9, 255)], &mut png)
+		.expect("PNG");
+	let (blob, wire) = image_blob(&png, "image/png");
+	let image = json!({"type": "image", "n": 1, "blob": blob});
+	let secret = json!({"type": "secret", "id": "db"});
+	let paste = json!({"type": "paste", "n": 1, "content": ["x<&\"", secret]});
+	let mut pane = Pane::new();
+	pane.screen.feed(&wire);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "#📷1 #🔒db #📄1", "cursor": 0, "decor": [
+					{"from": 0, "to": 4, "atom": true, "richAtom": image, "plain": ""},
+					{"from": 5, "to": 10, "atom": true, "richAtom": secret, "plain": "@s:db"},
+					{"from": 11, "to": 15, "atom": true, "richAtom": paste, "plain": "x<&\"@s:db"},
+				],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+
+	let copied = copy_all(&mut pane);
+	assert_eq!(copied.text.as_deref(), Some(" @s:db x<&\"@s:db"));
+	assert!(copied.image.is_none(), "an image in mixed content is in HTML, not a bitmap");
+	let [(flavor, bytes)] = copied.custom.as_slice() else {
+		panic!("expected one RichText flavor");
+	};
+	assert_eq!(flavor, OMP_RICHTEXT_FLAVOR);
+	assert_eq!(
+		serde_json::from_slice::<Value>(bytes).expect("RichText JSON"),
+		json!({"v": 1, "parts": [image, " ", secret, " ", paste]}),
+	);
+	let html = copied.html.expect("RichText in HTML");
+	let src = STANDARD.encode(&png);
+	assert!(html.contains(&format!(r#"<img src="data:image/png;base64,{src}" data-omp-atom="#)));
+	assert!(html.contains(r#" alt="">"#));
+	assert!(html.contains(">@s:db</span>"));
+	assert!(html.contains(r#"data-omp-atom="{&quot;"#));
+	assert!(html.contains(r#"x&lt;&amp;\&quot;"#), "quotes in the atom JSON are escaped: {html}");
+	assert!(html.contains(">x&lt;&amp;\"@s:db</span>"));
+	assert!(!html.contains("#🔒") && !html.contains("#📄") && !html.contains("#📷"));
+
+	pane
+		.view
+		.host_select(&mut pane.app.ui, 1, 2)
+		.expect("selecting inside the image");
+	let copy = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.and_then(|edited| edited.copy)
+		.expect("image copied");
+	let alone = pane.view.clipboard(copy, pane.screen.surfaces());
+	assert_eq!(alone.text, None);
+	assert_eq!(alone.image.map(|i| (i.width, i.height)), Some((1, 1)));
+}
+
+#[test]
+fn copying_richtext_with_missing_image_bytes_keeps_metadata_but_no_glyph() {
+	let mut pane = Pane::new();
+	let atom = json!({"type": "image", "n": 1, "blob": "absent"});
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "😀#📷1", "cursor": 0, "decor": [
+					{"from": 2, "to": 6, "atom": true, "richAtom": atom},
+					{"from": 0, "to": 1, "atom": true, "plain": "invalid surrogate offset"},
+				],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+
+	let copy = copy_all(&mut pane);
+	assert_eq!(copy.text.as_deref(), Some("😀"));
+	assert!(copy.image.is_none());
+	assert_eq!(
+		serde_json::from_slice::<Value>(&copy.custom[0].1).expect("RichText JSON"),
+		json!({"v": 1, "parts": ["😀", atom]}),
+	);
+	let html = copy.html.expect("structured HTML without image bytes");
+	assert!(html.contains("😀<span data-omp-atom="));
+	assert!(!html.contains("<img") && !html.contains("#📷"));
+}
+
 /// Selects all of the focused editor and copies it as the host would put it
 /// on the clipboard.
 fn copy_all(pane: &mut Pane) -> stencil_ui::ClipboardData {
@@ -10807,6 +11136,47 @@ fn copying_a_pasted_text_token_copies_its_text() {
 	assert_eq!(copied.text.as_deref(), Some(format!("{image} one\n<two>").as_str()));
 	let html = copied.html.expect("HTML with the image");
 	assert!(html.ends_with("> one<br>&lt;two&gt;</div>"), "{html}");
+
+	let mut decor = token(paste, paste);
+	decor["plain"] = json!("");
+	pane.frame(json!([["set", "ed", {"text": paste, "decor": [decor]}]]));
+	pane.sync();
+	let copied = copy_all(&mut pane);
+	assert_eq!(
+		copied.text.as_deref(),
+		Some(""),
+		"an explicit empty fallback overrides the legacy card"
+	);
+	assert!(copied.html.is_none() && copied.custom.is_empty(), "plain-only isn't structured");
+
+	// A structured paste atom carrying a nested image embeds its hidden bitmap
+	// in HTML while keeping secret atoms on their safe @s:<id> external plain
+	// fallback.
+	let lock = "🔒 #deploy";
+	let mixed = format!("use {lock} {paste}");
+	let mut lock_decor = token(&mixed, lock);
+	lock_decor["atom"] = json!(true);
+	lock_decor["richAtom"] = json!({"type": "secret", "id": "deploy"});
+	lock_decor["plain"] = json!("@s:deploy");
+	let mut paste_decor = token(&mixed, paste);
+	paste_decor["atom"] = json!(true);
+	paste_decor["richAtom"] = json!({
+		"type": "paste",
+		"n": 1,
+		"wrapped": true,
+		"content": ["inside ", {"type": "image", "n": 1, "blob": blob}],
+	});
+	paste_decor["plain"] = json!("inside ");
+	pane.frame(json!([["set", "ed", {"text": mixed, "decor": [lock_decor, paste_decor]}]]));
+	pane.sync();
+	let copied = copy_all(&mut pane);
+	assert_eq!(copied.text.as_deref(), Some("use @s:deploy inside "));
+	assert!(copied.image.is_none());
+	assert_eq!(copied.custom.len(), 1);
+	assert_eq!(copied.custom[0].0, stencil_surface::OMP_RICHTEXT_FLAVOR);
+	let html = copied.html.expect("rich HTML flavor");
+	assert!(html.contains("data-omp-atom="), "{html}");
+	assert!(html.contains(r#"data-omp-image="1" hidden src="data:image/png;base64,"#), "{html}");
 }
 
 #[test]
@@ -11663,6 +12033,58 @@ fn a_hovercard_opens_once_the_pointer_rests_on_its_node_and_closes_after_it_leav
 	assert!(pane.el("pill::hovercard").is_none(), "its nodes go with it");
 	assert!(!pane.app.ui.has_class(pill, "sf-hc-open"));
 	assert_eq!(attr(&pane, pill, "title").as_deref(), Some("2 jobs running"));
+}
+
+#[test]
+fn markdown_marks_open_only_their_own_hovercard_and_forget_old_hosts() {
+	let mut pane = Pane::new();
+	let mark = |label, preview| {
+		json!({"t": label, "s": "strong",
+			"hovercard": {"k": "text", "p": {"text": preview}}
+		})
+	};
+	let prose = mark("#prose", "preview A");
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "reply", "k": "md", "p": {
+			"text": "Before #prose and `#code` after.",
+			"marks": [prose, null, mark("#code", "preview B")]
+		}}
+	]}]]));
+	pane.sync();
+
+	let find = |pane: &Pane, label| {
+		with_class(pane, "sf-t-strong")
+			.into_iter()
+			.find(|&el| pane.app.ui.text_content(el) == label)
+			.expect("inline marked chip")
+	};
+	let a = find(&pane, "#prose");
+	let b = find(&pane, "#code");
+	point_at_el(&mut pane, a);
+	wait(&mut pane, 300.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "ordinary hover delay");
+	wait(&mut pane, 100.0);
+	assert!(pane.el("reply::marks.0::hovercard").is_some());
+	assert!(pane.el("reply::marks.2::hovercard").is_none());
+	assert!(pane.app.ui.has_class(a, "sf-hc-open"));
+
+	point_at_el(&mut pane, b);
+	assert!(pane.el("reply::marks.0::hovercard").is_none());
+	let preview = pane
+		.el("reply::marks.2::hovercard")
+		.expect("inline code's card");
+	assert_eq!(pane.app.ui.text_content(preview), "preview B");
+	assert!(pane.app.ui.has_class(b, "sf-hc-open"));
+
+	pane.frame(json!([["set", "reply", {
+		"marks": [prose, null, {"t": "#code", "s": "strong"}]
+	}]]));
+	pane.sync();
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "old host's card closes on update");
+	let b = find(&pane, "#code");
+	point_at_el(&mut pane, b);
+	wait(&mut pane, 400.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "the same label no longer has a card");
 }
 
 #[test]

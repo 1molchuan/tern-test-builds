@@ -421,12 +421,21 @@ const SHEETS: &[Sheet] = &[
 	sheet!("phone-peek.css", "../../styles/phone-peek.css"),
 ];
 
-/// Puts `clip` on the clipboard: its text, and its HTML when a program
-/// offered some.
-fn copy(ui: &mut Ui<Tern>, clip: Clip) {
-	match clip.html {
-		Some(html) => ui.copy_html(clip.text, html),
-		None => ui.copy(clip.text),
+/// Puts `clip` on the clipboard: its text, HTML, and any structured custom
+/// flavors (such as omp's RichText payload) a program offered.
+fn copy(app: &mut Tern, clip: Clip) {
+	if clip.custom.is_empty() {
+		match clip.html {
+			Some(html) => app.ui.copy_html(clip.text, html),
+			None => app.ui.copy(clip.text),
+		}
+	} else {
+		app.system.set_clipboard(stencil_window::ClipboardData {
+			text: Some(clip.text),
+			html: clip.html,
+			custom: clip.custom,
+			..Default::default()
+		});
 	}
 }
 
@@ -1290,7 +1299,7 @@ impl Tern {
 			}
 		}
 		if let Some(clip) = self.session.out.take_clipboard() {
-			copy(&mut self.ui, clip);
+			copy(self, clip);
 		}
 		if let Some(text) = self.session.out.take_primary() {
 			self.ui.set_primary_selection(text);

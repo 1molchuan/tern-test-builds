@@ -169,6 +169,7 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				streaming:   false,
 				math:        true,
 				marks:       md::Marks::default(),
+				mark_hosts:  Rc::default(),
 				definitions: Rc::default(),
 				state:       Rc::downgrade(cx.rc),
 				images:      None,

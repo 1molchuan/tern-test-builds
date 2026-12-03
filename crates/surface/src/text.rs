@@ -232,35 +232,37 @@ impl Span {
 	pub fn parse(value: &Value) -> Vec<Self> {
 		match value {
 			Value::String(s) => vec![Self::plain(s)],
-			Value::Array(items) => items
-				.iter()
-				.filter_map(|item| match item {
-					Value::String(s) => Some(Self::plain(s)),
-					Value::Object(o) => Some(Self {
-						t:      o
-							.get("t")
-							.and_then(Value::as_str)
-							.unwrap_or_default()
-							.to_owned(),
-						s:      o
-							.get("s")
-							.and_then(Value::as_str)
-							.unwrap_or_default()
-							.to_owned(),
-						fx:     o
-							.get("fx")
-							.and_then(Value::as_str)
-							.unwrap_or_default()
-							.to_owned(),
-						href:   o.get("href").and_then(Value::as_str).map(str::to_owned),
-						title:  o.get("title").and_then(Value::as_str).map(str::to_owned),
-						cite:   Cite::parse_all(o.get("cite")),
-						status: o.get("status").and_then(Value::as_str).map(str::to_owned),
-					}),
-					_ => None,
-				})
-				.collect(),
+			Value::Array(items) => items.iter().filter_map(Self::parse_item).collect(),
 			_ => Vec::new(),
+		}
+	}
+
+	/// Parses one item in a `TspText` span array.
+	pub(crate) fn parse_item(item: &Value) -> Option<Self> {
+		match item {
+			Value::String(s) => Some(Self::plain(s)),
+			Value::Object(o) => Some(Self {
+				t:      o
+					.get("t")
+					.and_then(Value::as_str)
+					.unwrap_or_default()
+					.to_owned(),
+				s:      o
+					.get("s")
+					.and_then(Value::as_str)
+					.unwrap_or_default()
+					.to_owned(),
+				fx:     o
+					.get("fx")
+					.and_then(Value::as_str)
+					.unwrap_or_default()
+					.to_owned(),
+				href:   o.get("href").and_then(Value::as_str).map(str::to_owned),
+				title:  o.get("title").and_then(Value::as_str).map(str::to_owned),
+				cite:   Cite::parse_all(o.get("cite")),
+				status: o.get("status").and_then(Value::as_str).map(str::to_owned),
+			}),
+			_ => None,
 		}
 	}
 

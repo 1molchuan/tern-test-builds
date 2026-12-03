@@ -119,7 +119,7 @@ impl Motion {
 	}
 
 	/// Whether the motion heads towards the text's start.
-	const fn backward(self) -> bool {
+	pub(super) const fn backward(self) -> bool {
 		matches!(self, Self::Left | Self::WordLeft | Self::LineStart | Self::Up | Self::DocStart)
 	}
 }
@@ -376,6 +376,72 @@ pub enum Sent<'a> {
 	Other,
 }
 
+/// One unacknowledged UTF-16 replacement in the text sent to the program.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Splice {
+	pub from:     usize,
+	pub to:       usize,
+	pub inserted: usize,
+}
+
+impl Splice {
+	/// The same transform from the expected text back to the old text.
+	pub const fn inverse(self) -> Self {
+		Self {
+			from:     self.from,
+			to:       self.from + self.inserted,
+			inserted: self.to - self.from,
+		}
+	}
+
+	/// Maps a point through the replacement. `after` associates a point on
+	/// the replaced range with the material after it, rather than before it.
+	pub const fn point(self, at: usize, after: bool) -> usize {
+		if at < self.from || (at == self.from && !after) {
+			at
+		} else if at > self.to || (at == self.to && after) {
+			at - self.to + self.from + self.inserted
+		} else if after {
+			self.from + self.inserted
+		} else {
+			self.from
+		}
+	}
+
+	/// Moves a decoration if untouched, otherwise drops it.
+	pub fn preserve(self, from: usize, to: usize) -> Option<(usize, usize)> {
+		if to <= self.from {
+			Some((from, to))
+		} else if from >= self.to {
+			Some((self.point(from, true), self.point(to, true)))
+		} else {
+			None
+		}
+	}
+}
+
+/// Maps the endpoints of a selection; insertions exactly at its edges don't
+/// belong to it, and if all the selected text is replaced, it collapses.
+pub(super) fn project_selection(mut sel: Sel, splices: impl Iterator<Item = Splice>) -> Sel {
+	for splice in splices {
+		let (from, to) = sel.range();
+		let left = splice.point(from, true);
+		let right = splice.point(to, false).max(left);
+		sel = if sel.anchor <= sel.head {
+			Sel { anchor: left, head: right }
+		} else {
+			Sel { anchor: right, head: left }
+		};
+	}
+	sel
+}
+
+#[derive(Clone, Debug)]
+struct Pending {
+	next:   Echo,
+	splice: Option<Splice>,
+}
+
 /// The program's text and caret as expected after input it has not echoed
 /// yet: one expectation per input, oldest first.
 ///
@@ -393,7 +459,7 @@ pub struct Predict {
 	/// The program's state when the oldest pending expectation went out.
 	base:  Echo,
 	/// Pending expectations, oldest first.
-	queue: VecDeque<Echo>,
+	queue: VecDeque<Pending>,
 	/// When the program first drew after the latest input or match
 	/// (document ms), where the wait runs from; `None` while it has drawn
 	/// nothing since.
@@ -404,18 +470,37 @@ impl Predict {
 	/// The newest expectation: the state the program will show once it
 	/// reads what was sent; `None` without any.
 	pub fn newest(&self) -> Option<&Echo> {
-		self.queue.back()
+		self.queue.back().map(|pending| &pending.next)
+	}
+
+	pub(super) fn has_splices(&self) -> bool {
+		self.queue.iter().any(|pending| pending.splice.is_some())
+	}
+
+	/// Edits from the last acknowledged text to the newest prediction.
+	pub(super) fn splices(&self, now: f64) -> impl DoubleEndedIterator<Item = Splice> + Clone + '_ {
+		let current = !self.expired(now);
+		self
+			.queue
+			.iter()
+			.take(if current { self.queue.len() } else { 0 })
+			.filter_map(|pending| pending.splice)
 	}
 
 	/// Expects the program to show `next` after input sent just now, while
 	/// its last report is `shown` (the base when nothing was pending); the
 	/// wait starts over at its next frame.
-	pub fn expect(&mut self, shown: impl FnOnce() -> Echo, next: Echo) {
+	pub(super) fn expect(
+		&mut self,
+		shown: impl FnOnce() -> Echo,
+		next: Echo,
+		splice: Option<Splice>,
+	) {
 		if self.queue.is_empty() {
 			self.base = shown();
 		}
 		self.drew = None;
-		self.queue.push_back(next);
+		self.queue.push_back(Pending { next, splice });
 	}
 
 	/// The program drew at `now`: the expectations' wait starts, unless it
@@ -454,10 +539,15 @@ impl Predict {
 		let Some(newest) = self.queue.back() else {
 			return;
 		};
-		if newest.is(text, cursor) {
+		if newest.next.is(text, cursor) {
 			self.clear();
-		} else if let Some(i) = self.queue.iter().position(|e| e.is(text, cursor)) {
-			self.base = self.queue.drain(..=i).next_back().unwrap_or_default();
+		} else if let Some(i) = self.queue.iter().position(|e| e.next.is(text, cursor)) {
+			self.base = self
+				.queue
+				.drain(..=i)
+				.next_back()
+				.expect("matched expectation")
+				.next;
 			// It read part of the input: the wait for the rest starts over.
 			self.drew = None;
 		} else if !self.base.is(text, cursor) {
@@ -640,7 +730,11 @@ mod tests {
 		let mut at = echo("", 0);
 		for c in ["a", "b", "c"] {
 			let next = at.typed(c);
-			p.expect(|| echo("", 0), next.clone());
+			p.expect(
+				|| echo("", 0),
+				next.clone(),
+				Some(Splice { from: at.cursor, to: at.cursor, inserted: 1 }),
+			);
 			at = next;
 		}
 		p
@@ -689,7 +783,7 @@ mod tests {
 		assert!(!p.heard(at + 1.0), "the wait already runs");
 		assert!(!p.expired(at + EXPECT_MS));
 		// Typing on stops the wait until the program draws again.
-		p.expect(|| echo("", 0), echo("abcd", 4));
+		p.expect(|| echo("", 0), echo("abcd", 4), None);
 		assert!(!p.expired(at + 3.0 * EXPECT_MS));
 		assert!(p.heard(at + 3.0 * EXPECT_MS));
 		p.reconcile("", 0, at + 3.0 * EXPECT_MS);
@@ -699,7 +793,7 @@ mod tests {
 		p.reconcile("", 0, at + 4.0 * EXPECT_MS + 1.0);
 		assert_eq!(p.newest(), None);
 		// A new queue takes its base and wait afresh.
-		p.expect(|| echo("x", 1), echo("xy", 2));
+		p.expect(|| echo("x", 1), echo("xy", 2), None);
 		p.reconcile("x", 1, at + 6.0 * EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("xy", 2)));
 	}

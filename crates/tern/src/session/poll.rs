@@ -308,15 +308,22 @@ impl Session {
 					ShellEvent::Other(Event::ClipboardWrite { target, data })
 						if target == ClipboardTarget::Clipboard || cfg!(target_os = "linux") =>
 					{
-						let (mut text, mut html) = (None, None);
+						let (mut text, mut html, mut custom) = (None, None, Vec::new());
 						for (mime, bytes) in data {
 							if mime.starts_with("text/plain") && text.is_none() {
 								text = String::from_utf8(bytes).ok();
 							} else if mime.starts_with("text/html") && html.is_none() {
 								html = String::from_utf8(bytes).ok();
+							} else if mime == stencil_surface::OMP_RICHTEXT_MIME
+								&& !custom
+									.iter()
+									.any(|(kind, _)| kind == stencil_surface::OMP_RICHTEXT_FLAVOR)
+							{
+								custom.push((stencil_surface::OMP_RICHTEXT_FLAVOR.to_owned(), bytes));
 							}
 						}
-						let clip = text.map(|text| Clip { text, html });
+						let clip = (text.is_some() || html.is_some() || !custom.is_empty())
+							.then(|| Clip { text: text.unwrap_or_default(), html, custom });
 						// A write already under way when the setting turned
 						// to Never still arrives.
 						match (self.settings.clipboard_write, clip, target) {

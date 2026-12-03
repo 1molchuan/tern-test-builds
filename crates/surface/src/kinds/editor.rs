@@ -134,7 +134,7 @@
 mod clip;
 mod markdown;
 
-use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc, sync::Arc};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
@@ -153,9 +153,11 @@ use stencil_ui::{
 };
 use xutf::Text as _;
 
-pub use self::clip::Copied;
+pub use self::clip::{Copied, CopiedDecor, OMP_RICHTEXT_FLAVOR, OMP_RICHTEXT_MIME};
 use self::markdown::{Look, Preview};
-use super::editing::{self, Echo, Motion, Op, Plan, Predict, Sel, Sent, byte_to_utf16, len16};
+use super::editing::{
+	self, Echo, Motion, Op, Plan, Predict, Sel, Sent, Splice, byte_to_utf16, len16,
+};
 use crate::{
 	icons,
 	kinds::{
@@ -171,29 +173,103 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Decor {
 	/// Start (UTF-16 offset, inclusive).
-	pub from: usize,
+	pub from:      usize,
 	/// End (UTF-16 offset, exclusive).
-	pub to:   usize,
+	pub to:        usize,
 	/// Span style tokens.
-	pub s:    String,
+	pub s:         String,
 	/// Span effect (`shimmer`, `pulse`) or empty.
-	pub fx:   String,
+	pub fx:        String,
 	/// The image blob the range stands for: a native copy copies it
 	/// ([`Copied`]).
-	pub blob: Option<String>,
+	pub blob:      Option<String>,
+	/// Explicit indivisibility; absent means the old phone heuristic may apply.
+	pub atom:      Option<bool>,
+	/// Structured RichText payload, copied without interpreting it.
+	pub rich_atom: Option<Value>,
+	/// Plain-text clipboard fallback for the range.
+	pub plain:     Option<String>,
 }
 
 impl Decor {
 	/// Parses one `decor` entry; entries without numeric bounds are `None`.
-	fn parse(value: &Value) -> Option<Self> {
+	fn parse(value: &Value, text: &str, len: usize) -> Option<Self> {
 		let p = Props(value.as_object()?);
+		let (from, to) = (p.count("from")?, p.count("to")?);
+		let atom = p.bool("atom");
+		let rich_atom = p.get("richAtom").filter(|atom| atom.is_object());
+		let plain = p.str("plain");
+		if from >= to
+			|| (atom == Some(true) || rich_atom.is_some() || plain.is_some())
+				&& (to > len || utf16_boundary(text, from) != from || utf16_boundary(text, to) != to)
+		{
+			return None;
+		}
 		Some(Self {
-			from: p.count("from")?,
-			to:   p.count("to")?,
-			s:    p.str("s").unwrap_or_default().to_owned(),
-			fx:   p.str("fx").unwrap_or_default().to_owned(),
+			from,
+			to,
+			s: p.str("s").unwrap_or_default().to_owned(),
+			fx: p.str("fx").unwrap_or_default().to_owned(),
 			blob: p.str("blob").map(str::to_owned),
+			atom,
+			rich_atom: rich_atom.cloned(),
+			plain: plain.map(str::to_owned),
 		})
+	}
+}
+
+/// One decoration's bounds in the text being edited. While native edits
+/// are pending, these can differ from its bounds as last drawn.
+#[derive(Clone, Copy)]
+struct EditDecor<'a> {
+	from:  usize,
+	to:    usize,
+	decor: &'a Decor,
+}
+
+impl<'a> From<&'a Decor> for EditDecor<'a> {
+	fn from(decor: &'a Decor) -> Self {
+		Self { from: decor.from, to: decor.to, decor }
+	}
+}
+
+impl EditDecor<'_> {
+	fn is_atom(self) -> bool {
+		self.decor.atom == Some(true)
+	}
+}
+
+fn utf16_boundary(text: &str, at: usize) -> usize {
+	byte_to_utf16(text, utf16_to_byte(text, at))
+}
+
+/// A caret cannot land inside an atom. Keyboard motion chooses the edge
+/// in its direction; a tap chooses the nearer UTF-16 boundary.
+fn snap_at<'a>(decor: impl Iterator<Item = EditDecor<'a>>, at: usize, bias: Ordering) -> usize {
+	decor
+		.filter(|d| d.is_atom())
+		.find(|d| d.from < at && at < d.to)
+		.map_or(at, |d| match bias {
+			Ordering::Less => d.from,
+			Ordering::Greater => d.to,
+			Ordering::Equal if at - d.from <= d.to - at => d.from,
+			Ordering::Equal => d.to,
+		})
+}
+
+/// Widens a range to hold any partially covered atoms, preserving direction.
+fn snap_sel<'a>(decor: impl Iterator<Item = EditDecor<'a>> + Clone, sel: Sel) -> Sel {
+	if sel.is_empty() {
+		let at = snap_at(decor, sel.head, Ordering::Equal);
+		return Sel { anchor: at, head: at };
+	}
+	let (from, to) = sel.range();
+	let from = snap_at(decor.clone(), from, Ordering::Less);
+	let to = snap_at(decor, to, Ordering::Greater);
+	if sel.anchor < sel.head {
+		Sel { anchor: from, head: to }
+	} else {
+		Sel { anchor: to, head: from }
 	}
 }
 
@@ -425,8 +501,7 @@ struct Ed {
 	anchor:     Option<usize>,
 	/// The decorations as last sent.
 	decor:      Vec<Decor>,
-	/// ⌫ at a token's end takes the whole token ([`Ed::sel_for`]; a
-	/// phone's, where there is no word-wise delete to reach for).
+	/// Legacy phone fallback: ⌫ at a bold token's end takes it whole.
 	atomic:     bool,
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
 	/// native editing steps aside.
@@ -569,40 +644,146 @@ pub struct Edited {
 }
 
 impl Ed {
-	/// What copying `text`, the text's UTF-16 range from `from`, puts on the
-	/// clipboard: with the `decor` ranges it covers whole, while the
-	/// decorations fit the text (`drawn`: it is the program's, not one
-	/// expected after input it has yet to read).
-	fn copied(&self, text: String, from: usize, drawn: bool) -> Copied {
+	/// The decorations in the text native editing operates on.
+	fn edit_decor(&self, now: f64) -> impl Iterator<Item = EditDecor<'_>> + Clone {
+		let splices = self.predict.splices(now);
+		self.decor.iter().filter_map(move |decor| {
+			let (from, to) = splices
+				.clone()
+				.try_fold((decor.from, decor.to), |(from, to), splice| splice.preserve(from, to))?;
+			Some(EditDecor { from, to, decor })
+		})
+	}
+
+	/// Clipboard projections for the decorations the copied range covers.
+	fn copied(&self, text: String, from: usize, now: f64) -> Copied {
 		let to = from + len16(&text);
-		let mut decor: Vec<(Range<usize>, Option<String>)> = self
-			.decor
-			.iter()
-			.filter(|d| drawn && from <= d.from && d.from < d.to && d.to <= to)
-			.map(|d| {
-				let range = utf16_to_byte(&text, d.from - from)..utf16_to_byte(&text, d.to - from);
-				(range, d.blob.clone())
+		let mut decor: Vec<_> = self
+			.edit_decor(now)
+			.filter(|d| from <= d.from && d.from < d.to && d.to <= to)
+			.map(|d| CopiedDecor {
+				range:     utf16_to_byte(&text, d.from - from)..utf16_to_byte(&text, d.to - from),
+				blob:      d.decor.blob.clone(),
+				rich_atom: d.decor.rich_atom.clone(),
+				plain:     d.decor.plain.clone(),
 			})
 			.collect();
-		decor.sort_by_key(|(range, _)| range.start);
+		decor.sort_by_key(|d| {
+			(d.range.start, d.rich_atom.is_none(), d.plain.is_none(), d.blob.is_none())
+		});
 		Copied { text, decor }
 	}
 
-	/// The selection `op` works on at `cursor` (UTF-16) in the text drawn:
-	/// with [`Ed::atomic`], nothing selected and ⌫ at the end of a token,
-	/// the token, so ⌫ deletes it whole (a decoration styled `strong`:
-	/// omp's file references, mentions and skills); else the selection.
-	fn sel_for(&self, op: Op<'_>, cursor: usize) -> Option<Sel> {
-		let erase = op == Op::Command(EditCommand::DeleteBackward);
-		if !self.atomic || !erase || self.sel.is_some_and(|s| !s.is_empty()) {
-			return self.sel;
+	/// The selection `op` works on, or the whole atom it deletes at `cursor`.
+	fn sel_for(
+		&self,
+		text: &str,
+		op: Op<'_>,
+		cursor: usize,
+		now: f64,
+		mut drawn: impl FnMut(usize, Motion) -> Option<usize>,
+	) -> Option<Sel> {
+		let mut decor = self.edit_decor(now);
+		let sel = self
+			.sel
+			.filter(|_| !(self.predict.expired(now) && self.predict.has_splices()))
+			.or_else(|| {
+				self
+					.predict
+					.newest()
+					.is_none()
+					.then_some(Sel { anchor: self.anchor?, head: cursor })
+			});
+		if let Some(sel) = sel.filter(|s| !s.is_empty()) {
+			return Some(snap_sel(decor, sel));
 		}
-		self
-			.decor
-			.iter()
-			.find(|d| d.from < d.to && d.to == cursor && d.s.split_whitespace().any(|t| t == "strong"))
-			.map(|d| Sel { anchor: d.from, head: d.to })
-			.or(self.sel)
+		let motion = match op {
+			Op::Command(EditCommand::DeleteBackward) => Motion::Left,
+			Op::Command(EditCommand::DeleteForward) => Motion::Right,
+			Op::Command(EditCommand::DeleteWordBackward) => Motion::WordLeft,
+			Op::Command(EditCommand::DeleteWordForward) => Motion::WordRight,
+			Op::Command(EditCommand::DeleteToLineStart) => Motion::LineStart,
+			_ => return None,
+		};
+		if decor.clone().any(EditDecor::is_atom) {
+			let head = if motion.is_drawn() {
+				drawn(cursor, motion)
+			} else {
+				None
+			}
+			.unwrap_or_else(|| editing::step(text, cursor, motion));
+			let sel = Sel { anchor: cursor, head };
+			let (from, to) = sel.range();
+			if from < to
+				&& decor
+					.clone()
+					.any(|d| d.is_atom() && from < d.to && d.from < to)
+			{
+				return Some(snap_sel(decor, sel));
+			}
+		}
+		if motion == Motion::Left && self.atomic {
+			return decor
+				.find(|d| {
+					d.from < d.to
+						&& d.to == cursor
+						&& d.decor.atom.is_none()
+						&& d.decor.s.split_whitespace().any(|t| t == "strong")
+				})
+				.map(|d| Sel { anchor: d.from, head: d.to });
+		}
+		None
+	}
+
+	/// Plans native editing with indivisible atoms; ordinary moves without
+	/// a selection remain the program's except when stepping over an atom.
+	fn plan(
+		&self,
+		text: &str,
+		cursor: usize,
+		sel: Option<Sel>,
+		op: Op<'_>,
+		now: f64,
+		drawn: impl FnMut(usize, Motion) -> Option<usize>,
+	) -> Option<Plan> {
+		let decor = self.edit_decor(now);
+		let motion = match op {
+			Op::Command(cmd) => Motion::of(cmd),
+			Op::Insert(_) => None,
+		};
+		if sel.is_none()
+			&& let Some((
+				m @ (Motion::Left | Motion::Right | Motion::WordLeft | Motion::WordRight),
+				false,
+			)) = motion
+			&& decor.clone().any(EditDecor::is_atom)
+		{
+			let at = editing::step(text, cursor, m);
+			let (from, to) = (at.min(cursor), at.max(cursor));
+			if from < to
+				&& decor
+					.clone()
+					.any(|d| d.is_atom() && from < d.to && d.from < to)
+			{
+				return Some(Plan::Caret(snap_at(decor, at, at.cmp(&cursor))));
+			}
+		}
+		let plan = editing::plan(text, cursor, sel, op, drawn)?;
+		let origin = sel.map_or(cursor, |s| s.head);
+		let bias = |at: usize| match motion {
+			Some((m, _)) if m.is_vertical() => Ordering::Equal,
+			Some((m, _)) if m.backward() => Ordering::Less,
+			Some(_) => Ordering::Greater,
+			None => at.cmp(&origin),
+		};
+		Some(match plan {
+			Plan::Select(mut s) => {
+				s.head = snap_at(decor.clone(), s.head, bias(s.head));
+				Plan::Select(snap_sel(decor, s))
+			},
+			Plan::Caret(at) => Plan::Caret(snap_at(decor, at, bias(at))),
+			plan => plan,
+		})
 	}
 
 	/// The text and caret native editing works on at `now`: the program's
@@ -625,22 +806,64 @@ impl Ed {
 
 	/// Expects the program to show `next` after input sent just now. Never
 	/// for a field drawn as dots, whose drawing is not its text.
-	fn expect(&mut self, next: Echo) {
+	fn expect(&mut self, next: Echo, splice: Option<Splice>) {
 		let (Some(d), false) = (&self.drawn, self.masked()) else {
 			return;
 		};
 		let reported = self.reported;
 		self
 			.predict
-			.expect(|| Echo { text: d.text.clone(), cursor: reported }, next);
+			.expect(|| Echo { text: d.text.clone(), cursor: reported }, next, splice);
+	}
+
+	fn expect_edit(&mut self, next: Echo, from: usize, to: usize, inserted: usize) {
+		let splice = (from != to || inserted != 0).then_some(Splice { from, to, inserted });
+		self.expect(next, splice);
+	}
+
+	fn clear_prediction(&mut self) {
+		if self.predict.has_splices() {
+			self.sel = None;
+		}
+		self.predict.clear();
+	}
+
+	fn expire_prediction(&mut self, now: f64) {
+		if self.predict.expired(now) {
+			self.clear_prediction();
+		}
+	}
+
+	/// Maps a caret in the text the program will hold back to its drawing.
+	fn shown_caret(&self, at: usize, now: f64) -> usize {
+		let at = self
+			.predict
+			.splices(now)
+			.rev()
+			.fold(at, |at, s| s.inverse().point(at, true));
+		snap_at(self.decor.iter().map(EditDecor::from), at, Ordering::Equal)
+	}
+
+	/// Picks whole atoms in the drawing and maps that selection into the
+	/// text the program will hold when Copy, Cut or Paste reaches it.
+	fn select_drawn(&mut self, sel: Sel, now: f64) {
+		let sel = snap_sel(self.decor.iter().map(EditDecor::from), sel);
+		let sel = editing::project_selection(sel, self.predict.splices(now));
+		let sel = snap_sel(self.edit_decor(now), sel);
+		self.sel = (!sel.is_empty()).then_some(sel);
 	}
 
 	/// The caret and anchor drawn: the native selection's, else the
 	/// program's.
-	fn selection(&self) -> (usize, Option<usize>) {
-		self
-			.sel
-			.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
+	fn selection(&self, now: f64) -> (usize, Option<usize>) {
+		if let Some(sel) = self.sel {
+			let shown =
+				editing::project_selection(sel, self.predict.splices(now).rev().map(Splice::inverse));
+			let shown = snap_sel(self.decor.iter().map(EditDecor::from), shown);
+			(shown.head, (!shown.is_empty()).then_some(shown.anchor))
+		} else {
+			(self.cursor, self.anchor)
+		}
 	}
 
 	/// The ghost drawn after the caret and the typing `ahead` of the program
@@ -703,12 +926,12 @@ impl Ed {
 
 	/// The Markdown looks of `text` around the caret and selection drawn;
 	/// none unless it draws its Markdown.
-	fn md(&self, text: &str) -> Vec<(Range<usize>, Look)> {
+	fn md(&self, text: &str, now: f64) -> Vec<(Range<usize>, Look)> {
 		let Some(preview) = &self.preview else {
 			return Vec::new();
 		};
 		let caret = self.focused.then(|| {
-			let (cursor, anchor) = self.selection();
+			let (cursor, anchor) = self.selection(now);
 			let (a, b) = (utf16_to_byte(text, cursor), utf16_to_byte(text, anchor.unwrap_or(cursor)));
 			a.min(b)..a.max(b)
 		});
@@ -725,7 +948,7 @@ impl Ed {
 
 	/// Selects from the double-clicked word `origin` through the word at
 	/// text byte `at`, either way, as a text field's double-click drag does.
-	fn select_words(&mut self, origin: (usize, usize), at: usize) {
+	fn select_words(&mut self, origin: (usize, usize), at: usize, now: f64) {
 		let Some(d) = &self.drawn else { return };
 		let (a, b) = segment::word_at(d.text.as_str(), at);
 		let (anchor, head) = if a < origin.0 {
@@ -733,8 +956,10 @@ impl Ed {
 		} else {
 			(origin.0, b.max(origin.1))
 		};
-		self.sel =
-			Some(Sel { anchor: byte_to_utf16(&d.text, anchor), head: byte_to_utf16(&d.text, head) });
+		self.select_drawn(
+			Sel { anchor: byte_to_utf16(&d.text, anchor), head: byte_to_utf16(&d.text, head) },
+			now,
+		);
 		self.goal = None;
 	}
 
@@ -742,12 +967,12 @@ impl Ed {
 	/// locally.
 	fn reselect<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
 		ui.toggle_class(el, "selecting", self.sel.is_some());
-		let (cursor, anchor) = self.selection();
+		let (cursor, anchor) = self.selection(ui.now);
 		let (Some(flow), Some(caret), Some(d)) = (self.text, self.caret, self.drawn.as_ref()) else {
 			return;
 		};
 		let next = pieces(&d.text, cursor, anchor, &self.decor);
-		let md = self.md(&d.text);
+		let md = self.md(&d.text, ui.now);
 		// No typing draws ahead of the program over a native selection.
 		let ahead = self.ahead_shown(&d.text, ui.now);
 		let ahead = (d.ahead != *ahead).then(|| ahead.into_owned());
@@ -956,7 +1181,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let cursor = p.count("cursor").unwrap_or(usize::MAX);
 	let anchor = p.count("anchor");
-	let decor: Vec<Decor> = p.arr("decor").iter().filter_map(Decor::parse).collect();
+	let len = len16(text);
+	let decor: Vec<_> = p
+		.arr("decor")
+		.iter()
+		.filter_map(|d| Decor::parse(d, text, len))
+		.collect();
 	let gutter = lines(p, "gutter");
 	let virt = lines(p, "virt");
 	// A secret is never highlighted: its colors would tell its tokens.
@@ -993,33 +1223,42 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ed.preview = Some(Preview::parse(text));
 	}
 	ed.focused = focused;
-	let cursor = cursor.min(len16(text));
+	let cursor = utf16_boundary(text, cursor.min(len));
 	// A selection made over the text expected (the host picking a word
 	// typed a moment ago) holds once the program's frame shows that text.
+	ed.expire_prediction(ui.now);
 	let foreseen = ed.predict.newest().is_some_and(|e| e.text == text);
+	let pending_text = ed.predict.has_splices();
 	// A secret's drawing is not its text, and keys go to the field the
 	// program focuses: input sent to this one went elsewhere.
 	if ed.masked() || !focused {
-		ed.predict.clear();
+		ed.clear_prediction();
 	} else {
 		ed.predict.reconcile(text, cursor, ui.now);
 	}
 	if edited {
 		ed.word = None;
 	}
-	if (edited && !foreseen) || mode.is_some() || readonly {
+	if ((edited || pending_text) && !foreseen && ed.predict.newest().is_none())
+		|| mode.is_some()
+		|| readonly
+	{
 		ed.sel = None;
 		ed.word = None;
 		ed.goal = None;
 	}
+	let shown_sel = snap_sel(decor.iter().map(EditDecor::from), Sel {
+		anchor: utf16_boundary(text, anchor.unwrap_or(cursor).min(len)),
+		head:   cursor,
+	});
 	// The program moved its caret itself (←/→, typing): a run of ↑/↓
 	// starts over from where it is.
-	if ed.cursor != cursor {
+	if ed.cursor != shown_sel.head {
 		ed.goal = None;
 	}
-	ed.cursor = cursor;
+	ed.cursor = shown_sel.head;
 	ed.reported = cursor;
-	ed.anchor = anchor;
+	ed.anchor = anchor.map(|_| shown_sel.anchor);
 	ed.modal = mode.is_some() || readonly;
 	ed.ghost.clear();
 	if !secret {
@@ -1030,7 +1269,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
 	let ghost = ed.ghost_shown(&ahead).to_owned();
 	mark_draft(ui, el, text, &ahead);
-	let (cursor, anchor) = ed.selection();
+	let (cursor, anchor) = ed.selection(ui.now);
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
 	let elided = cx
 		.st
@@ -1049,7 +1288,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
-		md: ed.md(text),
+		md: ed.md(text, ui.now),
 		preedit: ed.preedit_shown(),
 		ahead,
 		gutter,
@@ -1314,17 +1553,13 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 		return false;
 	};
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
-	let sel = if d.text == text {
-		ed.sel_for(op, cursor)
-	} else {
-		ed.sel
-	};
 	let mut goal = ed.goal;
-	editing::plan(text, cursor, sel, op, |at, m| {
-		let runs = runs(ui, flow, d.text.len()).filter(|_| current);
+	let mut drawn_at = |at, m| {
+		let runs = current.then(|| runs(ui, flow, d.text.len())).flatten();
 		drawn(ui, runs.as_deref(), text, at, m, &mut goal)
-	})
-	.is_some()
+	};
+	let sel = ed.sel_for(text, op, cursor, ui.now, &mut drawn_at);
+	ed.plan(text, cursor, sel, op, ui.now, drawn_at).is_some()
 }
 
 /// Applies `op` to editor `id` natively ([`super::editing::plan`]).
@@ -1341,18 +1576,15 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	let el = m.el;
 	let now = ui.now;
 	let ed = m.state::<Ed>();
-	ed.predict.expire(now);
+	ed.expire_prediction(now);
 	let Echo { text, cursor } = ed.echo(now)?;
 	let flow = ed.text?;
 	let drawn_text = ed.drawn.as_ref().is_some_and(|d| d.text == text);
-	if drawn_text {
-		ed.sel = ed.sel_for(op, cursor);
-	}
-	let runs = runs(ui, flow, text.len()).filter(|_| drawn_text);
+	let runs = drawn_text.then(|| runs(ui, flow, text.len())).flatten();
 	let mut goal = ed.goal;
-	let plan = editing::plan(&text, cursor, ed.sel, op, |at, m| {
-		drawn(ui, runs.as_deref(), &text, at, m, &mut goal)
-	})?;
+	let mut drawn_at = |at, m| drawn(ui, runs.as_deref(), &text, at, m, &mut goal);
+	let sel = ed.sel_for(&text, op, cursor, now, &mut drawn_at);
+	let plan = ed.plan(&text, cursor, sel, op, now, drawn_at)?;
 	let upright =
 		matches!(op, Op::Command(c) if Motion::of(c).is_some_and(|(m, _)| m.is_vertical()));
 	ed.goal = goal.filter(|_| upright);
@@ -1361,27 +1593,31 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 		// As a mouse selection does ([`pointer_up`]), it replaces the
 		// document's, so Copy finds this one.
 		Plan::Select(s) => {
+			ed.anchor = None;
 			ed.sel = (!s.is_empty()).then_some(s);
 			ui.clear_selection();
 		},
 		Plan::Copy(copied) => {
-			let from = ed.sel.map_or(0, |s| s.range().0);
-			out.copy = Some(ed.copied(copied, from, drawn_text));
+			let from = sel.map_or(0, |s| s.range().0);
+			out.copy = Some(ed.copied(copied, from, now));
 		},
 		// The caret moves at once; the program's next frame confirms it.
 		Plan::Caret(at) => {
+			ed.anchor = None;
 			ed.sel = None;
-			ed.cursor = at;
+			ed.cursor = ed.shown_caret(at, now);
 			out.event = Some(edit_event(id, &text, (at, at), "", at));
-			ed.expect(Echo { text, cursor: at });
+			ed.expect(Echo { text, cursor: at }, None);
 		},
 		// Keys typed before the program answers go to it as usual, landing
 		// after the replacement.
 		Plan::Replace { from, to, text: with, copy } => {
+			ed.anchor = None;
 			ed.sel = None;
-			out.copy = copy.map(|copy| ed.copied(copy, from, drawn_text));
-			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
-			ed.expect(Echo { text, cursor }.replaced(from, to, &with));
+			out.copy = copy.map(|copy| ed.copied(copy, from, now));
+			let inserted = len16(&with);
+			out.event = Some(edit_event(id, &text, (from, to), &with, from + inserted));
+			ed.expect_edit(Echo { text, cursor }.replaced(from, to, &with), from, to, inserted);
 		},
 		// The program's next frame shows the text undone, whatever it was.
 		Plan::Undo => {
@@ -1407,21 +1643,22 @@ pub fn sent<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, sent: Sent<'_>) -> bool
 	}
 	let now = ui.now;
 	let ed = m.state::<Ed>();
-	ed.predict.expire(now);
+	ed.expire_prediction(now);
 	let Some(at) = ed.echo(now) else {
 		return false;
 	};
-	let next = match sent {
+	match sent {
 		Sent::Text(typed) if !typed.is_empty() && !typed.contains(char::is_control) => {
-			Some(at.typed(typed))
+			ed.expect_edit(at.typed(typed), at.cursor, at.cursor, len16(typed));
 		},
-		Sent::Backspace => Some(at.backspace()),
-		Sent::Text(_) | Sent::Other => None,
-	};
-	match next {
-		Some(next) if next != at => ed.expect(next),
-		Some(_) => {},
-		None => ed.predict.clear(),
+		Sent::Backspace => {
+			let next = at.backspace();
+			if next != at {
+				let from = next.cursor;
+				ed.expect_edit(next, from, at.cursor, 0);
+			}
+		},
+		Sent::Text(_) | Sent::Other => ed.clear_prediction(),
 	}
 	redraw_ahead(ui, m)
 }
@@ -1440,7 +1677,14 @@ pub fn lapse<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
 	}
-	m.state::<Ed>().predict.expire(ui.now);
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	let selected = ed.sel.is_some();
+	ed.expire_prediction(ui.now);
+	if selected && ed.sel.is_none() {
+		ed.reselect(ui, el);
+		return true;
+	}
 	redraw_ahead(ui, m)
 }
 
@@ -1466,19 +1710,21 @@ pub fn select<A: 'static>(
 	}
 	let now = ui.now;
 	let ed = m.state::<Ed>();
-	ed.predict.expire(now);
+	ed.expire_prediction(now);
 	let Echo { text, cursor } = ed.echo(now)?;
 	let len = len16(&text);
-	let (anchor, focus) = (anchor.min(len), focus.min(len));
+	let sel = snap_sel(ed.edit_decor(now), Sel { anchor: anchor.min(len), head: focus.min(len) });
+	let (anchor, focus) = (utf16_boundary(&text, sel.anchor), utf16_boundary(&text, sel.head));
 	let mut out = Edited::default();
 	ed.goal = None;
 	ed.word = None;
 	if anchor == focus {
+		ed.anchor = None;
 		ed.sel = None;
 		if focus != cursor {
-			ed.cursor = focus;
+			ed.cursor = ed.shown_caret(focus, now);
 			out.event = Some(edit_event(id, &text, (focus, focus), "", focus));
-			ed.expect(Echo { text, cursor: focus });
+			ed.expect(Echo { text, cursor: focus }, None);
 		}
 	} else {
 		ed.sel = Some(Sel { anchor, head: focus });
@@ -1775,11 +2021,12 @@ pub fn rewrite<A: 'static>(
 	let now = ui.now;
 	let cursor = cursor.min(len16(with));
 	let ed = m.state::<Ed>();
-	ed.predict.expire(now);
+	ed.expire_prediction(now);
 	ed.sel = None;
 	ed.goal = None;
-	let event = edit_event(id, &text, (0, len16(&text)), with, cursor);
-	ed.expect(Echo { text: with.to_owned(), cursor });
+	let len = len16(&text);
+	let event = edit_event(id, &text, (0, len), with, cursor);
+	ed.expect_edit(Echo { text: with.to_owned(), cursor }, 0, len, len16(with));
 	ed.reselect(ui, el);
 	Some(event)
 }
@@ -1865,7 +2112,7 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	ev.prevent();
 	ui.clear_selection();
 	ed.word = Some(word);
-	ed.select_words(word, at);
+	ed.select_words(word, at, ui.now);
 	ed.reselect(ui, el);
 }
 
@@ -1942,14 +2189,14 @@ fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
 	let (Some(flow), Some(d), false) = (ed.text, &ed.drawn, ed.modal) else {
 		return;
 	};
-	let text = d.text.clone();
-	let Some(runs) = runs(ui, flow, text.len()) else {
+	let Some(runs) = runs(ui, flow, d.text.len()) else {
 		return;
 	};
 	let Some(b) = ui.text_position_at(at).and_then(|p| byte_at(&runs, p)) else {
 		return;
 	};
-	let event = place(ed, id, text, b, ui.now);
+	let at = byte_to_utf16(&d.text, b);
+	let event = place(ed, id, at, ui.now);
 	ed.goal = None;
 	ed.reselect(ui, el);
 	if let Some(event) = event {
@@ -1959,23 +2206,26 @@ fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
 	st.dirty = true;
 }
 
-/// Puts editor `id`'s caret at byte `b` of `text` (the text drawn), as a
+/// Puts editor `id`'s caret at UTF-16 offset `shown` in the drawing, as a
 /// click does: the native selection goes, and the `edit` event moving the
-/// program's caret is returned when it moved. Typing the program has yet
-/// to show leaves the caret in a text it will not hold: the event goes as
-/// before (its `len` lets the program drop it), expecting nothing.
-fn place(ed: &mut Ed, id: &str, text: String, b: usize, now: f64) -> Option<Value> {
-	let at = byte_to_utf16(&text, b);
+/// program's caret is returned when it moved. Coordinates from the last
+/// drawing are translated through pending edits before sending an event.
+fn place(ed: &mut Ed, id: &str, shown: usize, now: f64) -> Option<Value> {
+	let shown = snap_at(ed.decor.iter().map(EditDecor::from), shown, Ordering::Equal);
+	ed.anchor = None;
 	ed.sel = None;
-	let expected = ed.echo(now).filter(|e| e.text == text);
-	if at == expected.as_ref().map_or(ed.cursor, |e| e.cursor) {
+	let Echo { text, cursor } = ed.echo(now)?;
+	let at = ed
+		.predict
+		.splices(now)
+		.fold(shown, |at, s| s.point(at, true));
+	let at = snap_at(ed.edit_decor(now), at, Ordering::Equal);
+	ed.cursor = shown;
+	if at == cursor {
 		return None;
 	}
-	ed.cursor = at;
 	let event = edit_event(id, &text, (at, at), "", at);
-	if expected.is_some() {
-		ed.expect(Echo { text, cursor: at });
-	}
+	ed.expect(Echo { text, cursor: at }, None);
 	Some(event)
 }
 
@@ -1995,7 +2245,7 @@ fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	};
 	let ed = m.state::<Ed>();
 	if let Some(at) = ed.byte_under(ui, Vec2::new(ev.x, ev.y)) {
-		ed.select_words(word, at);
+		ed.select_words(word, at, ui.now);
 		ed.reselect(ui, el);
 	}
 }
@@ -2067,7 +2317,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 	let (Some(flow), Some(d)) = (ed.text, &ed.drawn) else {
 		return;
 	};
-	let text = d.text.clone();
+	let text = &d.text;
 	let now = ui.now;
 	let Some(runs) = runs(ui, flow, text.len()) else {
 		return;
@@ -2079,19 +2329,31 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 			picked = Some(picked.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
 		}
 	}
-	let ed = m.state::<Ed>();
-	let mut event = None;
+	let mut selection = None;
+	let mut click = None;
 	if let Some((a, b)) = picked {
-		ed.sel = Some(Sel { anchor: byte_to_utf16(&text, a), head: byte_to_utf16(&text, b) });
+		let reversed = ui.input().selection().is_some_and(
+			|s| matches!((byte_at(&runs, s.anchor), byte_at(&runs, s.focus)), (Some(a), Some(b)) if a > b),
+		);
+		let (anchor, head) = if reversed { (b, a) } else { (a, b) };
+		selection =
+			Some(Sel { anchor: byte_to_utf16(text, anchor), head: byte_to_utf16(text, head) });
 		ui.clear_selection();
 	} else if let Some(b) = ui
 		.text_position_at(Vec2::new(ev.x, ev.y))
 		.and_then(|p| byte_at(&runs, p))
 	{
-		event = place(ed, id, text, b, now);
+		click = Some(byte_to_utf16(text, b));
 	} else {
 		return;
 	}
+	let ed = m.state::<Ed>();
+	let event = if let Some(sel) = selection {
+		ed.select_drawn(sel, now);
+		None
+	} else {
+		click.and_then(|at| place(ed, id, at, now))
+	};
 	ed.goal = None;
 	ed.reselect(ui, el);
 	if let Some(event) = event {
@@ -2585,7 +2847,7 @@ fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	show_eye(ui, el, ed.eye, showing);
 	let ahead = ed.ahead_shown(&text, ui.now).into_owned();
 	let preedit = ed.preedit_shown();
-	let (cursor, anchor) = ed.selection();
+	let (cursor, anchor) = ed.selection(ui.now);
 	if let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) {
 		d.pieces = pieces(&text, cursor, anchor, &ed.decor);
 		d.text = text;

@@ -125,7 +125,7 @@ pub use self::{
 	haptic::Haptic,
 	kinds::{
 		editing::{Op as EditOp, Sent as EditSent},
-		editor::{Copied, Edited, Misspelling},
+		editor::{Copied, CopiedDecor, Edited, Misspelling, OMP_RICHTEXT_FLAVOR, OMP_RICHTEXT_MIME},
 		run::{Ran, RunId, Shell},
 	},
 	view::{

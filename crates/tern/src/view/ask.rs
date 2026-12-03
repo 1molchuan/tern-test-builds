@@ -737,7 +737,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	};
 	match ask {
 		Ask::Copy { target: ClipboardTarget::Clipboard, clip, .. } if button == 0 => {
-			super::copy(&mut app.ui, clip);
+			super::copy(app, clip);
 		},
 		Ask::Copy { target: ClipboardTarget::PrimarySelection, clip, .. } if button == 0 => {
 			app.ui.set_primary_selection(clip.text);
