@@ -540,6 +540,60 @@ fn a_frame_larger_than_any_blob_applies_and_its_snapshot_replays() {
 }
 
 #[test]
+fn a_chunked_frame_applies_however_long_the_host_stalls_between_chunks() {
+	// A window mirroring the daemon's stream may stall for seconds between
+	// two chunks; joining depends on the bytes alone.
+	let mut s = screen(40, 8, 100, crate::SURFACE_BUDGET);
+	s.set_surface_clock(1_000);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("f", &regions()));
+	let body = json!({"sf": "s1", "s": 1, "ops": [
+		["add", "b", "main", null, {"id": "b", "k": "md", "p": {"text": "thinking…"}}],
+	]})
+	.to_string();
+	let stream = chunks("f", "k", body.as_bytes(), body.len() / 2 + 1);
+	let second = stream
+		.windows(2)
+		.rposition(|w| w == b"\x1b_")
+		.expect("two chunks");
+	s.feed(&stream[..second]);
+	s.set_surface_clock(9_000);
+	s.set_surface_clock(60_000);
+	s.feed(&stream[second..]);
+	let errors: Vec<_> = messages(&s.take_replies())
+		.into_iter()
+		.filter(|(_, body)| body["ev"] == "error")
+		.collect();
+	assert_eq!(errors, vec![]);
+	assert_eq!(doc_of(&s).node_text("b"), Some("thinking…"));
+}
+
+#[test]
+fn a_program_going_away_drops_its_unfinished_chunk_sequence_silently() {
+	type End = (&'static str, fn(&mut Screen));
+	let ends: [End; 2] = [
+		("shell prompt", |s| s.feed(b"\x1b]133;A\x07$ ")),
+		("process exit", Screen::close_live_surfaces),
+	];
+	for (end, close) in ends {
+		let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&apc("f", "c=k;m=1", br#"{"sf":"s1","s":1,"ops":["#));
+		close(&mut s);
+		// Nothing is left that the next program's first message would
+		// interrupt.
+		let next = super::wire::split(br#"o;{"id":"s2"}"#).expect("a message");
+		assert_eq!(s.surfaces().chunks.clone().feed(next).1, None, "{end}");
+		s.feed(&msg("o", &json!({"id": "s2"})));
+		let errors: Vec<_> = messages(&s.take_replies())
+			.into_iter()
+			.filter(|(_, body)| body["ev"] == "error")
+			.collect();
+		assert_eq!(errors, vec![], "{end}");
+	}
+}
+
+#[test]
 fn snapshot_replay_reproduces_documents_byte_for_byte() {
 	for seed in 1..20_u64 {
 		let mut rng = Rng(seed.wrapping_mul(0x94d0_49bb_1331_11eb));

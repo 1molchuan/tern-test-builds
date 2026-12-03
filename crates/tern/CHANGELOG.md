@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - omp in a pane uses the Stencil account Tern is signed in to (Spotlight, `omp stream`) when it has no Stencil sign-in of its own
 
+### Fixed
+
+#### omp & agent chats
+
+- omp's thinking, tool calls and edits no longer go missing from a pane after Tern stalls for a moment
+
 ## 0.9.42
 
 ### Added

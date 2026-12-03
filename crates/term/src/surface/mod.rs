@@ -763,8 +763,11 @@ impl Surfaces {
 	}
 
 	/// The program is known gone: it gets no answers until something asks or
-	/// opens, and its name and features go with it.
+	/// opens, and its name and features go with it, as does any chunk
+	/// sequence it left unfinished: silently, as nobody is left to tell, and
+	/// the next program's first message must not read as interrupting it.
 	pub(crate) fn forget_program(&mut self) {
+		self.chunks.reset();
 		self.program = Program::Gone;
 	}
 
@@ -935,7 +938,6 @@ impl Surfaces {
 		self.blobs.clear();
 		self.blob_len = 0;
 		self.sought.clear();
-		self.chunks.reset();
 		self.awaiting.clear();
 		self.forget_program();
 		keys

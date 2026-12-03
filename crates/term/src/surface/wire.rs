@@ -32,8 +32,6 @@ pub(crate) const MAX_MESSAGE: usize = 24 << 20;
 /// stops a runaway sequence, at what one kitty graphics command may already
 /// accumulate ([`MAX_DATA_SZ`]).
 pub(crate) const MAX_FRAME: usize = MAX_DATA_SZ;
-/// A chunk sequence idle this long (host clock, ms) is dropped.
-pub(crate) const CHUNK_TIMEOUT_MS: u64 = 1_000;
 
 /// One TSP message: verb, parameters and body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,8 +164,6 @@ pub(crate) struct Pending {
 	/// The bodies so far; `None` once the sequence passed its limit, its
 	/// remaining chunks then being skipped up to its last.
 	body:   Option<Vec<u8>>,
-	/// Host clock (ms) at the last chunk.
-	last:   u64,
 }
 
 /// What feeding one message to the reassembler gave.
@@ -189,10 +185,10 @@ pub(crate) struct Reassembler {
 }
 
 impl Reassembler {
-	/// Feeds one message at host time `now`. Returns what to handle, plus
+	/// Feeds one message. Returns what to handle, plus
 	/// the error message of a sequence it dropped on the way.
-	pub(crate) fn feed(&mut self, message: Message, now: u64) -> (Option<Joined>, Option<String>) {
-		let mut dropped = self.expire(now);
+	pub(crate) fn feed(&mut self, message: Message) -> (Option<Joined>, Option<String>) {
+		let mut dropped = None;
 		let chunk = message.param("c").map(str::to_owned);
 		let more = message.param("m") == Some("1");
 		if let Some(pending) = self.pending.take_if(|pending| {
@@ -217,9 +213,7 @@ impl Reassembler {
 				.cloned()
 				.collect(),
 			body:   Some(Vec::new()),
-			last:   now,
 		});
-		pending.last = now;
 		let Some(body) = pending.body.as_mut() else {
 			// The rest of a sequence dropped for its size: no message of its own.
 			if !more {
@@ -251,21 +245,8 @@ impl Reassembler {
 		(Some(Joined::Whole(Message { verb, params, body })), dropped)
 	}
 
-	/// Drops a sequence idle for [`CHUNK_TIMEOUT_MS`] at host time `now`,
-	/// returning its error message (none for the rest of one already dropped
-	/// for its size).
-	pub(crate) fn expire(&mut self, now: u64) -> Option<String> {
-		let pending = self.pending.as_ref()?;
-		if now.saturating_sub(pending.last) < CHUNK_TIMEOUT_MS {
-			return None;
-		}
-		let pending = self.pending.take()?;
-		pending.body.is_some().then(|| {
-			format!("chunked {} message c={} dropped: timed out", pending.verb, pending.chunk)
-		})
-	}
-
-	/// Forgets the sequence in progress (RIS).
+	/// Forgets the sequence in progress, silently (RIS, or the program went
+	/// away).
 	pub(crate) fn reset(&mut self) {
 		self.pending = None;
 	}
@@ -339,8 +320,8 @@ mod tests {
 	#[test]
 	fn chunks_join_and_interruptions_drop_them() {
 		let mut r = Reassembler::default();
-		assert_eq!(r.feed(msg("f;c=1;m=1;ab"), 0), (Some(Joined::Partial), None));
-		let (whole, dropped) = r.feed(msg("f;c=1;cd"), 10);
+		assert_eq!(r.feed(msg("f;c=1;m=1;ab")), (Some(Joined::Partial), None));
+		let (whole, dropped) = r.feed(msg("f;c=1;cd"));
 		assert_eq!(
 			whole,
 			Some(Joined::Whole(Message {
@@ -350,13 +331,10 @@ mod tests {
 			}))
 		);
 		assert!(dropped.is_none());
-		r.feed(msg("f;c=2;m=1;ab"), 0);
-		let (whole, dropped) = r.feed(msg("o;{}"), 0);
+		r.feed(msg("f;c=2;m=1;ab"));
+		let (whole, dropped) = r.feed(msg("o;{}"));
 		assert!(matches!(whole, Some(Joined::Whole(m)) if m.verb == "o"));
 		assert!(dropped.is_some_and(|d| d.contains("interrupted")));
-		r.feed(msg("f;c=3;m=1;ab"), 0);
-		assert!(r.expire(999).is_none());
-		assert!(r.expire(1_000).is_some_and(|d| d.contains("timed out")));
 	}
 
 	#[test]
@@ -369,22 +347,18 @@ mod tests {
 		};
 		let overflow = |r: &mut Reassembler| {
 			for _ in 0..3 {
-				assert_eq!(r.feed(chunk(true), 0), (Some(Joined::Partial), None));
+				assert_eq!(r.feed(chunk(true)), (Some(Joined::Partial), None));
 			}
-			r.feed(chunk(true), 0)
+			r.feed(chunk(true))
 		};
 		let over = format!("chunked b message c=1 dropped: over {MAX_MESSAGE} bytes");
 		assert_eq!(overflow(&mut r), (None, Some(over)));
 		// Its remaining chunks join nothing and report nothing.
-		assert_eq!(r.feed(chunk(true), 0), (None, None));
-		assert_eq!(r.feed(chunk(false), 0), (None, None));
-		assert!(matches!(r.feed(msg("o;{}"), 0), (Some(Joined::Whole(m)), None) if m.verb == "o"));
-		// Cut short by another message or by time, it isn't reported again.
+		assert_eq!(r.feed(chunk(true)), (None, None));
+		assert_eq!(r.feed(chunk(false)), (None, None));
+		assert!(matches!(r.feed(msg("o;{}")), (Some(Joined::Whole(m)), None) if m.verb == "o"));
+		// Cut short by another message, it isn't reported again.
 		overflow(&mut r);
-		assert!(matches!(r.feed(msg("o;{}"), 0), (Some(Joined::Whole(_)), None)));
-		overflow(&mut r);
-		assert!(r.expire(1_000).is_none());
-		let (whole, _) = r.feed(msg("b;c=1;QUJD"), 1_000);
-		assert!(matches!(whole, Some(Joined::Whole(m)) if m.body == b"QUJD"));
+		assert!(matches!(r.feed(msg("o;{}")), (Some(Joined::Whole(_)), None)));
 	}
 }

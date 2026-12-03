@@ -1,5 +1,5 @@
 {
-	"about": "a chunk sequence idle for a second of host clock is dropped; its late tail then fails to parse",
+	"about": "a chunk sequence waits for its tail however long the host clock runs: joining reads the bytes alone",
 	"steps": [
 		{
 			"frame": {
@@ -61,7 +61,13 @@
 			"c": [
 				{
 					"id": "main",
-					"k": "col"
+					"k": "col",
+					"c": [
+						{
+							"id": "t1",
+							"k": "text"
+						}
+					]
 				},
 				{
 					"id": "dock",
@@ -77,15 +83,6 @@
 		"settled": [],
 		"focus": null,
 		"suspended": false,
-		"events": [
-			{
-				"ev": "error",
-				"msg": "chunked f message c=b dropped: timed out"
-			},
-			{
-				"ev": "error",
-				"msg": "malformed f body: trailing characters at line 1 column 23"
-			}
-		]
+		"events": []
 	}
 }

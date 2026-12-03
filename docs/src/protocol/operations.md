@@ -143,5 +143,5 @@ applies without laying out anything between it and the viewport.
 | Depth | 64 levels |
 | Stylesheets per surface | 256 KiB of CSS, all sheets together (a sheet past it is rejected whole) |
 | One APC string | 262 144 bytes; Tern abandons a longer one silently. Chunk bodies at the `hello`'s `apc` (65 536) |
-| One chunked message | 400 000 000 bytes joined for a frame, 24 MiB for anything else; a sequence idle for 1 s or interrupted by another TSP message is dropped with `error` |
+| One chunked message | 400 000 000 bytes joined for a frame, 24 MiB for anything else; a sequence interrupted by another TSP message or passing its limit is dropped with `error`, one cut off by RIS or the program ending silently; there is no idle timeout |
 | Surface state per pane | 64 MiB by default ([Retention](#retention)) |

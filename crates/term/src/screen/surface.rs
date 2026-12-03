@@ -243,8 +243,9 @@ impl Screen {
 		self.tsp.block_surfaces = on;
 	}
 
-	/// Advances the host clock (monotonic milliseconds) that times chunk
-	/// inactivity and nodes' ages. The crate never reads wall time; call
+	/// Advances the host clock (monotonic milliseconds) that times nodes'
+	/// ages; chunk reassembly never looks at it, so every copy parsing the
+	/// same bytes joins the same messages. The crate never reads wall time; call
 	/// this before feeding output. Until the first call time stands still,
 	/// and the first call makes whatever arrived before it (a restored
 	/// snapshot included) arrive at `now_ms`.
@@ -257,9 +258,6 @@ impl Screen {
 			}
 		}
 		self.tsp.surfaces.clock = now_ms;
-		if let Some(msg) = self.tsp.surfaces.chunks.expire(now_ms) {
-			self.surface_error(None, None, msg);
-		}
 	}
 
 	/// Every anchor row of the active buffer whose surface exists, oldest
@@ -498,11 +496,7 @@ impl Screen {
 			tracing::debug!(kind = "tsp", bytes = inner.len(), "malformed surface message");
 			return;
 		};
-		let (joined, dropped) = self
-			.tsp
-			.surfaces
-			.chunks
-			.feed(message, self.tsp.surfaces.clock);
+		let (joined, dropped) = self.tsp.surfaces.chunks.feed(message);
 		if let Some(msg) = dropped {
 			self.surface_error(None, None, msg);
 		}

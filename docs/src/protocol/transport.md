@@ -81,11 +81,13 @@ Tern joins one sequence at a time, so send a message's chunks back to back.
 A sequence is dropped with an `error` event
 (`{"ev":"error","msg":"chunked f message c=k7 dropped: interrupted"}`) when
 any TSP message other than its next chunk arrives (no `c`, another `c`, or
-another verb), after 1 s without a chunk (`timed out`), or once the joined
-body would pass its limit: 400 000 000 bytes for a frame, 24 MiB for any
-other message (`over 25165824 bytes`). The rest of a sequence dropped for its
-size is skipped up to its last chunk. RIS drops it silently. A message that
-interrupts a sequence is still handled on its own.
+another verb), or once the joined body would pass its limit: 400 000 000
+bytes for a frame, 24 MiB for any other message (`over 25165824 bytes`). The
+rest of a sequence dropped for its size is skipped up to its last chunk. RIS
+and the program ending (it exits, or the shell prompt returns) drop it
+silently. There is no idle timeout: a sequence waits for its next chunk
+however long that takes. A message that interrupts a sequence is still
+handled on its own.
 
 Don't split a frame to fit: its limit is far past the pane's retention
 budget, which trims a document grown beyond it
