@@ -45,6 +45,16 @@
 //! revokes the whole grant when a refresh token is spent twice, so each
 //! refresh (and each sign-in or sign-out) runs under an exclusive lock
 //! file beside the settings and reloads the session under it.
+//!
+//! The session daemon serves the same session's access tokens to the
+//! programs in its panes (omp, through its `stencil` op) with a guest
+//! worker ([`Worker::guest`]): it refreshes under the same lock and saves
+//! each rotation as a window does, but never deletes or downgrades the
+//! session when the issuer refuses it (a background process may run with
+//! another issuer or secret store than the window that signed in; that
+//! window's own checks end the session), and it hands out the last token it
+//! got again while that has [`REUSE_FOR`] left and the stored session is
+//! still its account's. The refresh token never leaves Tern.
 
 use std::{
 	fmt::Write as _,
@@ -100,6 +110,12 @@ pub const SIGN_IN_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Past this age a launch refreshes the session in the background.
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
+
+/// How long an access token a guest worker hands out again
+/// ([`Worker::guest`]) has left at least; one closer to expiry is replaced
+/// by a refresh. Above the margin omp asks again at, so a token it gets is
+/// never one it would replace at once.
+const REUSE_FOR: Duration = Duration::from_mins(10);
 
 /// How often an idle worker retries saving credentials it already rotated.
 /// This never exchanges another token or performs a network request.
@@ -261,6 +277,8 @@ pub fn now() -> u64 {
 pub struct Tokens {
 	/// The access token Stencil services take as a bearer.
 	pub access_token:  Option<String>,
+	/// How many seconds the access token lasts (`expires_in`).
+	pub expires_in:    Option<u64>,
 	/// The new refresh token (rotated on every refresh).
 	pub refresh_token: Option<String>,
 	/// The claims of the `id_token`, when one came.
@@ -452,7 +470,12 @@ fn tokens(body: &[u8]) -> Result<Tokens, TokenError> {
 		Some(token) => Some(claims(&token).map_err(TokenError::Transient)?),
 		None => None,
 	};
-	Ok(Tokens { access_token: text("access_token"), refresh_token: text("refresh_token"), account })
+	Ok(Tokens {
+		access_token: text("access_token"),
+		expires_in: json.get("expires_in").and_then(Value::as_u64),
+		refresh_token: text("refresh_token"),
+		account,
+	})
 }
 
 /// Trades an authorization `code` for tokens.
@@ -1088,9 +1111,9 @@ pub enum Check {
 	Unreachable(String),
 }
 
-/// What a check with nothing to show for it means, as [`Access::token`]'s
-/// error.
-fn no_token(check: &Check) -> String {
+/// What a check with nothing to show for it means, as an access token
+/// request's error ([`Access::token`], the daemon's `stencil` op).
+pub fn no_token(check: &Check) -> String {
 	match check {
 		Check::Refreshed(_) => {
 			stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_access_token").into_owned()
@@ -1130,35 +1153,73 @@ enum Job {
 	Load,
 	/// Refresh the stored session if no process did for [`CHECK_EVERY`].
 	Check,
-	/// Refresh the stored session and send the access token it brings.
-	Token(Sender<Result<String, String>>),
+	/// Answer with the last access token, else refresh the stored session
+	/// and answer with the one that brings.
+	Token(Answer),
 	/// Wait for this sign-in.
 	SignIn(Flow),
 	/// Revoke and delete the stored session.
 	SignOut,
 }
 
+/// Who gets a [`Job::Token`]'s access token, or the [`Check`] that brought
+/// none, on the worker's thread.
+type Answer = Box<dyn FnOnce(Result<AccessToken, Check>) + Send>;
+
+/// An access token for Stencil services.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessToken {
+	/// The bearer token.
+	pub token:   String,
+	/// When it expires, in Unix seconds.
+	pub expires: u64,
+}
+
+/// The access token a worker got last and the account it came for: handed
+/// out again while it lasts ([`Session::reusable`]).
+struct Issued {
+	access: AccessToken,
+	/// The account's `sub`.
+	sub:    String,
+}
+
 /// Asks the account worker for access tokens from another thread (the
-/// updater's); it lives as long as the worker does.
+/// updater's, the daemon's for its panes' programs); it lives as long as
+/// the worker does.
 #[derive(Clone, Debug)]
 pub struct Access(Sender<Job>);
 
 impl Access {
-	/// A fresh access token: the worker refreshes the session (reporting
-	/// the [`Check`] to the window as a launch check would).
+	/// Asks for an access token: the worker calls `answer` on its thread
+	/// with the one a refresh brings (reporting the [`Check`] to the window
+	/// as a launch check would), else with that check; a guest worker
+	/// ([`Worker::guest`]) answers with the last one it got instead while
+	/// that has [`REUSE_FOR`] left and the stored session is still its
+	/// account's. A stopped worker's answer is [`Check::Unreachable`], at
+	/// once.
+	pub fn request(&self, answer: impl FnOnce(Result<AccessToken, Check>) + Send + 'static) {
+		if let Err(flume::SendError(Job::Token(answer))) = self.0.send(Job::Token(Box::new(answer))) {
+			answer(Err(Check::Unreachable(
+				stencil_i18n::tr!("core.account.the_account_worker_stopped").into_owned(),
+			)));
+		}
+	}
+
+	/// An access token ([`Self::request`]), waited for.
 	///
 	/// # Errors
 	/// Signed out, no Tern access, the issuer unreachable, the worker gone,
 	/// or no answer within `timeout` (a sign-in holds the worker while the
 	/// browser is out).
 	pub fn token(&self, timeout: Duration) -> Result<String, String> {
-		let (tx, rx) = flume::unbounded();
-		self
-			.0
-			.send(Job::Token(tx))
-			.map_err(|_| stencil_i18n::tr!("core.account.the_account_worker_stopped").into_owned())?;
+		let (tx, rx) = flume::bounded(1);
+		self.request(move |answer| {
+			let _ = tx.send(answer);
+		});
 		rx.recv_timeout(timeout)
 			.map_err(|_| stencil_i18n::tr!("core.account.the_account_worker_is_busy").into_owned())?
+			.map(|access| access.token)
+			.map_err(|check| no_token(&check))
 	}
 
 	/// An `Access` whose worker answers every request with `token`.
@@ -1169,8 +1230,8 @@ impl Access {
 		stencil_thread::Builder::new("tern-account-fixed", stencil_thread::Qos::User)
 			.spawn(move || {
 				while let Ok(job) = rx.recv() {
-					if let Job::Token(reply) = job {
-						let _ = reply.send(Ok(token.clone()));
+					if let Job::Token(answer) = job {
+						answer(Ok(AccessToken { token: token.clone(), expires: u64::MAX }));
 					}
 				}
 			})
@@ -1196,10 +1257,26 @@ impl Worker {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(secrets: Secrets, wake: stencil_thread::Wake) -> io::Result<Self> {
+		Self::spawn(secrets, wake, Role::Owner)
+	}
+
+	/// Starts a [`Role::Guest`] worker on `secrets`, for access tokens of
+	/// the session the windows keep there (the session daemon's): it never
+	/// ends or downgrades that session, and reuses its tokens while they
+	/// last. Its events go unwatched: drain them with [`Self::poll`].
+	///
+	/// # Errors
+	/// The thread could not start.
+	pub fn guest(secrets: Secrets) -> io::Result<Self> {
+		Self::spawn(secrets, stencil_thread::Wake::Noop, Role::Guest)
+	}
+
+	/// Starts the thread working as `role`.
+	fn spawn(secrets: Secrets, wake: stencil_thread::Wake, role: Role) -> io::Result<Self> {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-account", stencil_thread::Qos::User)
-			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
+			.spawn(move || work(&rx, &tx, &secrets, &wake, role))?;
 		Ok(Self { jobs, events })
 	}
 
@@ -1253,10 +1330,16 @@ fn work(
 	events: &Sender<Event>,
 	secrets: &Secrets,
 	wake: &stencil_thread::Wake,
+	role: Role,
 ) {
-	tracing::debug!("account worker started");
-	let mut session =
-		Session { directory: crate::settings::config_dir(), lock: None, pending: None };
+	tracing::debug!(?role, "account worker started");
+	let mut session = Session {
+		directory: crate::settings::config_dir(),
+		lock: None,
+		pending: None,
+		issued: None,
+		role,
+	};
 	while let Some(job) = session.recv(jobs, secrets, PERSIST_RETRY) {
 		let event = match job {
 			Job::Load => Event::Loaded(match &session.pending {
@@ -1264,9 +1347,18 @@ fn work(
 				None => Stored::load(secrets),
 			}),
 			Job::Check => Event::Checked(check(&origin(), secrets, false, &mut session).0),
-			Job::Token(reply) => {
-				let (check, token) = check(&origin(), secrets, true, &mut session);
-				let _ = reply.send(token.ok_or_else(|| no_token(&check)));
+			Job::Token(answer) => {
+				if session.role == Role::Guest
+					&& let Some(access) = session.reusable(secrets)
+				{
+					answer(Ok(access));
+					continue;
+				}
+				let (check, access) = check(&origin(), secrets, true, &mut session);
+				match access {
+					Some(access) => answer(Ok(access)),
+					None => answer(Err(check.clone())),
+				}
 				Event::Checked(check)
 			},
 			Job::SignIn(flow) => {
@@ -1307,12 +1399,28 @@ fn work(
 	}
 }
 
+/// What a worker may do to the stored session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+	/// A window's or a Tern command's: it signs in and out, and deletes the
+	/// session (`invalid_grant`) or keeps it without its refresh token
+	/// (`access_denied`) when the issuer refuses it.
+	Owner,
+	/// The session daemon's ([`Worker::guest`]): it only refreshes the
+	/// session and saves each rotation; a refusal leaves the session as it
+	/// is. It hands out its last access token again while that lasts.
+	Guest,
+}
+
 /// A rotation not yet persisted keeps both its credentials and the lock:
 /// another worker must not spend the stale refresh token in the store.
 struct Session {
 	directory: Option<PathBuf>,
 	lock:      Option<File>,
 	pending:   Option<Stored>,
+	/// The access token a guest got last.
+	issued:    Option<Issued>,
+	role:      Role,
 }
 
 impl Session {
@@ -1386,6 +1494,28 @@ impl Session {
 			self.lock = None;
 		}
 	}
+
+	/// The access token this worker got last, while it has [`REUSE_FOR`]
+	/// left and the session (its own unsaved one, else the stored one) still
+	/// holds a refresh token for the account it came for: not signed out,
+	/// waitlisted or signed in to another account since, here or by another
+	/// process. Reads the store, never the lock: a rotation elsewhere leaves
+	/// the token good.
+	fn reusable(&self, secrets: &Secrets) -> Option<AccessToken> {
+		let issued = self.issued.as_ref()?;
+		if issued.access.expires < now().saturating_add(REUSE_FOR.as_secs()) {
+			return None;
+		}
+		let stored;
+		let current = if let Some(pending) = &self.pending {
+			pending
+		} else {
+			stored = Stored::load(secrets).ok().flatten()?;
+			&stored
+		};
+		(current.refresh_token.is_some() && current.account.sub == issued.sub)
+			.then(|| issued.access.clone())
+	}
 }
 
 /// Refreshes the stored session at `origin` under the session lock.
@@ -1396,7 +1526,7 @@ fn check(
 	secrets: &Secrets,
 	token: bool,
 	session: &mut Session,
-) -> (Check, Option<String>) {
+) -> (Check, Option<AccessToken>) {
 	let _span = tracing::debug_span!("account_refresh").entered();
 	if let Err(error) = session.lock() {
 		return (Check::Unreachable(error), None);
@@ -1412,7 +1542,7 @@ fn check_locked(
 	secrets: &Secrets,
 	token: bool,
 	session: &mut Session,
-) -> (Check, Option<String>) {
+) -> (Check, Option<AccessToken>) {
 	if let Err(error) = session.persist(|stored| stored.save(secrets)) {
 		return (
 			Check::Unreachable(stencil_i18n::tr!(
@@ -1436,7 +1566,10 @@ fn check_locked(
 	}
 	let check = match refresh(origin, refresh_token) {
 		Ok(tokens) => {
-			let access = tokens.access_token;
+			let expires = now().saturating_add(tokens.expires_in.unwrap_or(0));
+			let access = tokens
+				.access_token
+				.map(|token| AccessToken { token, expires });
 			// The old token is spent: keep the new one before anything else.
 			let (account, claims) = match tokens.account {
 				Some(account) => (account, CLAIMS),
@@ -1448,6 +1581,11 @@ fn check_locked(
 				checked: now(),
 				claims,
 			};
+			if session.role == Role::Guest {
+				session.issued = access
+					.clone()
+					.map(|access| Issued { access, sub: fresh.account.sub.clone() });
+			}
 			session.pending = Some(fresh);
 			return match session.persist(|stored| stored.save(secrets)) {
 				Ok(Some(fresh)) => {
@@ -1468,16 +1606,20 @@ fn check_locked(
 			};
 		},
 		Err(TokenError::Denied(_)) => {
-			let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
-			tracing::info!("account access denied");
-			if let Err(e) = waitlisted.save(secrets) {
-				tracing::warn!(error = %e, "cannot store account session");
+			tracing::info!(role = ?session.role, "account access denied");
+			if session.role == Role::Owner {
+				let waitlisted = Stored { refresh_token: None, checked: now(), ..stored };
+				if let Err(e) = waitlisted.save(secrets) {
+					tracing::warn!(error = %e, "cannot store account session");
+				}
 			}
 			Check::Denied
 		},
 		Err(TokenError::Invalid(_)) => {
-			tracing::info!("account session expired");
-			if let Err(e) = Stored::delete(secrets) {
+			tracing::info!(role = ?session.role, "account session expired");
+			if session.role == Role::Owner
+				&& let Err(e) = Stored::delete(secrets)
+			{
 				tracing::warn!(error = %e, "cannot delete account session");
 			}
 			Check::SignedOut
@@ -1549,9 +1691,15 @@ mod tests {
 		assert!(matches!(result, Check::SignedOut));
 	}
 
-	/// A worker's session state with a private lock directory.
+	/// A window's session state with a private lock directory.
 	fn session(directory: Option<&Path>) -> Session {
-		Session { directory: directory.map(Path::to_path_buf), lock: None, pending: None }
+		Session {
+			directory: directory.map(Path::to_path_buf),
+			lock:      None,
+			pending:   None,
+			issued:    None,
+			role:      Role::Owner,
+		}
 	}
 
 	#[test]
@@ -1630,6 +1778,109 @@ mod tests {
 				.kind(),
 			io::ErrorKind::WouldBlock
 		);
+	}
+
+	/// Answers one token request on `listener` with `status` and `body`.
+	fn answer_token(listener: &TcpListener, status: u16, body: &str) {
+		let (mut stream, _) = listener.accept().expect("token request");
+		let complete = |request: &[u8]| {
+			let text = String::from_utf8_lossy(request);
+			let Some((head, body)) = text.split_once("\r\n\r\n") else {
+				return false;
+			};
+			let length = head
+				.lines()
+				.filter_map(|line| line.split_once(':'))
+				.find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+				.and_then(|(_, value)| value.trim().parse::<usize>().ok());
+			body.len() >= length.unwrap_or(0)
+		};
+		let (mut request, mut chunk) = (Vec::new(), [0; 1024]);
+		while !complete(&request) {
+			let read = stream.read(&mut chunk).expect("read token request");
+			assert!(read > 0, "token request cut short");
+			request.extend_from_slice(&chunk[..read]);
+		}
+		let reason = if status == 200 { "OK" } else { "Bad Request" };
+		write!(
+			stream,
+			"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: \
+			 {}\r\nConnection: close\r\n\r\n{body}",
+			body.len()
+		)
+		.expect("answer token request");
+	}
+
+	#[test]
+	fn a_guest_never_ends_or_downgrades_the_session_the_issuer_refuses() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, stored) = signed_in();
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listen");
+		let origin = format!("http://{}", listener.local_addr().expect("address"));
+		let mut guest = Session { role: Role::Guest, ..session(Some(tmp.path())) };
+		std::thread::scope(|scope| {
+			let issuer = stencil_thread::Builder::new("test-issuer", stencil_thread::Qos::User)
+				.spawn_scoped(scope, || {
+					answer_token(&listener, 400, r#"{"error":"invalid_grant"}"#);
+					answer_token(&listener, 400, r#"{"error":"access_denied"}"#);
+					answer_token(&listener, 400, r#"{"error":"invalid_grant"}"#);
+				})
+				.expect("spawn issuer");
+			assert!(matches!(check(&origin, &secrets, true, &mut guest), (Check::SignedOut, None)));
+			assert!(matches!(check(&origin, &secrets, true, &mut guest), (Check::Denied, None)));
+			assert_eq!(Stored::load(&secrets).expect("load"), Some(stored.clone()));
+			// A window's worker ends it.
+			let mut owner = session(Some(tmp.path()));
+			assert!(matches!(check(&origin, &secrets, true, &mut owner), (Check::SignedOut, None)));
+			assert_eq!(Stored::load(&secrets).expect("load"), None);
+			issuer.join().expect("issuer");
+		});
+	}
+
+	#[test]
+	fn access_tokens_are_reused_while_they_last_and_the_account_holds() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, stored) = signed_in();
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("listen");
+		let origin = format!("http://{}", listener.local_addr().expect("address"));
+		let mut guest = Session { role: Role::Guest, ..session(Some(tmp.path())) };
+		std::thread::scope(|scope| {
+			let issuer = stencil_thread::Builder::new("test-issuer", stencil_thread::Qos::User)
+				.spawn_scoped(scope, || {
+					answer_token(&listener, 200, r#"{"access_token":"a1","expires_in":3600}"#);
+					answer_token(&listener, 200, r#"{"access_token":"a2","expires_in":60}"#);
+				})
+				.expect("spawn issuer");
+			let first = check(&origin, &secrets, true, &mut guest)
+				.1
+				.expect("a token");
+			assert_eq!(first.token, "a1");
+			assert_eq!(guest.reusable(&secrets), Some(first.clone()));
+			// Another process rotating the session leaves the token good.
+			Stored { refresh_token: Some(String::from("test-refresh-elsewhere")), ..stored.clone() }
+				.save(&secrets)
+				.expect("rotate elsewhere");
+			assert_eq!(guest.reusable(&secrets), Some(first));
+			// Another account, a waitlisted session, none: never the old token.
+			let other = Account { sub: String::from("test-other"), ..Account::default() };
+			for changed in [
+				Some(Stored { account: other, ..stored.clone() }),
+				Some(Stored { refresh_token: None, ..stored.clone() }),
+				None,
+			] {
+				match changed {
+					Some(changed) => changed.save(&secrets).expect("change session"),
+					None => Stored::delete(&secrets).expect("sign out"),
+				}
+				assert_eq!(guest.reusable(&secrets), None);
+			}
+			// A token about to expire is never handed out again.
+			stored.save(&secrets).expect("sign in again");
+			let second = check(&origin, &secrets, true, &mut guest).1;
+			assert_eq!(second.map(|access| access.token).as_deref(), Some("a2"));
+			assert_eq!(guest.reusable(&secrets), None);
+			issuer.join().expect("issuer");
+		});
 	}
 
 	#[test]

@@ -630,6 +630,16 @@
 //! chat that asked keeps its session; an omp whose daemon lists no `fork`
 //! in its welcome forks in place.
 //!
+//! # Stencil account
+//!
+//! A program in a pane gets an access token of the Stencil account this
+//! machine's windows signed in to over the same JSON frames
+//! (`{"id":N,"stencil":{}}`, answered `{"ok":{"token","expires"}}` or a
+//! `signed_out` or `failed` error): omp uses it for Stencil services when
+//! it has no sign-in of its own. The daemon refreshes the windows' session
+//! itself (`server/stencil.rs`), so the refresh token stays in Tern and a
+//! sign-out in a window ends it for the panes too.
+//!
 //! # Screen sharing
 //!
 //! The daemon shares its machine's display with any client it admits (a
@@ -985,6 +995,10 @@ pub fn main() -> ExitCode {
 	// started the daemon, instead of with every compiler.
 	stencil_thread::set(stencil_thread::Qos::User);
 	stencil_thread::uncap();
+	// The Stencil account the panes' programs get tokens of (`stencil` op)
+	// is the one the windows keep.
+	#[cfg(desktop)]
+	stencil_secrets::use_window_store();
 	match server::serve_process(&socket, handoff.as_deref()) {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),

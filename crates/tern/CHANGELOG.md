@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- omp in a pane uses the Stencil account Tern is signed in to (Spotlight, `omp stream`) when it has no Stencil sign-in of its own
+
 ## 0.9.42
 
 ### Added

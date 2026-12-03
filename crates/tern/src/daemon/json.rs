@@ -1,7 +1,7 @@
 //! The JSON script protocol: how a program that does not link Tern (omp)
-//! drives browser blocks and forks itself into a block of its own over the
-//! daemon's socket (see the [module docs](super#browser-automation)),
-//! without Tern's protobuf schema.
+//! drives browser blocks, forks itself into a block of its own and gets the
+//! Stencil account's access tokens over the daemon's socket (see the
+//! [module docs](super#browser-automation)), without Tern's protobuf schema.
 //!
 //! Frames are delimited as on the wire ([`read_frame`]: a
 //! little-endian `u32` length), each payload one UTF-8 JSON object. The
@@ -21,6 +21,10 @@
 //!   one); answered by `{"id":N,"fork":{"ok":{"block":NEW}}}`, with `"tab":TAB`
 //!   beside `block` when it opened tab `TAB` ([`Forked`]), or an error of a
 //!   [`ForkError`] kind.
+//! - `{"id":N,"stencil":{}}`: an access token for Stencil services, of the
+//!   account the windows of this machine signed in to (`server/stencil.rs`);
+//!   answered by `{"id":N,"stencil":{"ok":{"token":T,"expires":E}}}`
+//!   ([`Bearer`]), or an error of a [`NoToken`] kind.
 //!
 //! Members and message kinds a side does not know are skipped; a frame
 //! that is no such object ends the connection. A JSON script is a
@@ -36,13 +40,15 @@
 //! # Example
 //! ```text
 //! → {"hello":{}}
-//! ← {"welcome":{"ops":["browser","fork"]}}
+//! ← {"welcome":{"ops":["browser","fork","stencil"]}}
 //! → {"id":1,"browser":{"op":"open","owner":3,"url":"https://example.com"}}
 //! ← {"id":1,"browser":{"ok":{"block":12,"url":"https://example.com/"}}}
 //! → {"id":2,"fork":{"block":3}}
 //! ← {"id":2,"fork":{"ok":{"block":13}}}
 //! → {"id":3,"fork":{"block":3,"tab":true}}
 //! ← {"id":3,"fork":{"ok":{"block":15,"tab":16}}}
+//! → {"id":4,"stencil":{}}
+//! ← {"id":4,"stencil":{"ok":{"token":"eyJ…","expires":1764770400}}}
 //! ```
 //!
 //! [`ClientKind::Cli`]: super::wire::ClientKind::Cli
@@ -78,6 +84,11 @@ pub(super) enum Message {
 		id: u64,
 		/// The op, or what is wrong with it (answered `invalid`).
 		op: Result<Fork, String>,
+	},
+	/// `{"id":…,"stencil":…}`: an access token, under the script's `id`.
+	Stencil {
+		/// The script's id for the answer.
+		id: u64,
 	},
 }
 
@@ -174,6 +185,44 @@ impl ForkError {
 	}
 }
 
+/// A stencil op's answer's `ok`: an access token for Stencil services.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Bearer {
+	/// The token, sent as `Authorization: Bearer …`.
+	pub(super) token:   String,
+	/// When it expires, in Unix seconds.
+	pub(super) expires: u64,
+}
+
+/// Why a stencil op brought no token; [`Self::kind`] is its answer's
+/// `error.kind`, the text its `error.message`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum NoToken {
+	/// `signed_out`: Tern is signed out of Stencil here, or the account has
+	/// no Tern access.
+	SignedOut(String),
+	/// `failed`: the session could not be read or refreshed now (offline,
+	/// the issuer down, another Tern refreshing it); asking later may work.
+	Failed(String),
+}
+
+impl NoToken {
+	/// The answer's `error.kind`.
+	const fn kind(&self) -> &'static str {
+		match self {
+			Self::SignedOut(_) => "signed_out",
+			Self::Failed(_) => "failed",
+		}
+	}
+
+	/// The answer's `error.message`.
+	fn message(&self) -> &str {
+		match self {
+			Self::SignedOut(message) | Self::Failed(message) => message,
+		}
+	}
+}
+
 /// A frame's members this build reads.
 #[derive(Deserialize)]
 struct Frame<'a> {
@@ -188,6 +237,9 @@ struct Frame<'a> {
 	/// A fork op.
 	#[serde(borrow)]
 	fork:    Option<&'a RawValue>,
+	/// A stencil op.
+	#[serde(borrow)]
+	stencil: Option<&'a RawValue>,
 }
 
 /// A JSON script's frame `payload`.
@@ -210,9 +262,10 @@ pub(super) fn decode(payload: &[u8]) -> Result<Message, DecodeError> {
 			id,
 			op: serde_json::from_str(op.get()).map_err(|error| error.to_string()),
 		}),
-		Frame { browser: Some(_), id: None, .. } | Frame { fork: Some(_), id: None, .. } => {
-			Err(DecodeError::Malformed)
-		},
+		Frame { stencil: Some(_), id: Some(id), .. } => Ok(Message::Stencil { id }),
+		Frame { browser: Some(_), id: None, .. }
+		| Frame { fork: Some(_), id: None, .. }
+		| Frame { stencil: Some(_), id: None, .. } => Err(DecodeError::Malformed),
 		Frame { .. } => Err(DecodeError::Unknown),
 	}
 }
@@ -222,7 +275,9 @@ pub(super) fn decode(payload: &[u8]) -> Result<Message, DecodeError> {
 /// [`fork_answer`]s).
 pub(super) fn encode(reply: &Reply) -> Option<Vec<u8>> {
 	match reply {
-		Reply::Welcome { .. } => Some(br#"{"welcome":{"ops":["browser","fork"]}}"#.to_vec()),
+		Reply::Welcome { .. } => {
+			Some(br#"{"welcome":{"ops":["browser","fork","stencil"]}}"#.to_vec())
+		},
 		// Every answer the relay hands on is JSON (`Relay::answer`).
 		Reply::Browser { id, json } => {
 			Some(format!(r#"{{"id":{id},"browser":{json}}}"#).into_bytes())
@@ -245,6 +300,20 @@ pub(super) fn fork_answer(id: u64, answer: &Result<Forked, ForkError>) -> Vec<u8
 		.into_bytes()
 }
 
+/// The frame payload answering stencil op `id`: the token, or why there is
+/// none.
+pub(super) fn stencil_answer(id: u64, answer: &Result<Bearer, NoToken>) -> Vec<u8> {
+	let answer = match answer {
+		Ok(bearer) => serde_json::json!({ "ok": bearer }),
+		Err(error) => {
+			serde_json::json!({ "error": { "kind": error.kind(), "message": error.message() } })
+		},
+	};
+	serde_json::json!({ "id": id, "stencil": answer })
+		.to_string()
+		.into_bytes()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -257,11 +326,13 @@ mod tests {
 			Ok(Message::Browser { id: 7, json: String::from(r#"{"op":"state", "block":3}"#) }),
 			"the op passes verbatim"
 		);
+		assert_eq!(decode(br#"{"id":9,"stencil":{}}"#), Ok(Message::Stencil { id: 9 }));
 		// A newer script's message kind is skipped.
 		assert_eq!(decode(br#"{"id":8,"capture":{}}"#), Err(DecodeError::Unknown));
 		for broken in [
 			&br#"{"browser":{"op":"state"}}"#[..],
 			br#"{"fork":{"block":3}}"#,
+			br#"{"stencil":{}}"#,
 			br#"{"id":-1,"browser":{}}"#,
 			br#"{"id":1,"browser":"#,
 			b"[7,null,{}]",

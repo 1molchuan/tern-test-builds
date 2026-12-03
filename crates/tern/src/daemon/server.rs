@@ -153,6 +153,7 @@ mod restart;
 mod sessions;
 mod shared_hosts;
 mod sqlite;
+mod stencil;
 #[cfg(unix)]
 mod successor;
 #[cfg(target_os = "macos")]
@@ -233,6 +234,13 @@ enum Note {
 		id:     u64,
 		/// The op, or what is wrong with it.
 		op:     Result<json::Fork, String>,
+	},
+	/// A JSON script asked for an access token ([`Daemon::stencil`]).
+	Stencil {
+		/// The script.
+		client: u64,
+		/// Its id for the answer.
+		id:     u64,
 	},
 	/// A window disconnected.
 	Gone(u64),
@@ -547,6 +555,10 @@ struct Hubs {
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
 	puts:          Option<Sender<PutJob>>,
+	/// The account worker answering scripts' stencil ops (`None` until the
+	/// first).
+	#[cfg(desktop)]
+	account:       Option<crate::account::Worker>,
 }
 
 /// Why the loop ended.
@@ -965,6 +977,7 @@ fn decode_request(id: u64, payload: Vec<u8>, is_json: bool) -> Result<Note, Deco
 				Note::Request(id, Request::Browser { id: op, json })
 			},
 			json::Message::Fork { id: op_id, op } => Note::Fork { client: id, id: op_id, op },
+			json::Message::Stencil { id: op_id } => Note::Stencil { client: id, id: op_id },
 		})
 	} else {
 		Request::decode(Bytes::from(payload)).map(|request| Note::Request(id, request))
@@ -1046,6 +1059,8 @@ impl Daemon {
 				#[cfg(hosts)]
 				plugin_locale: None,
 				puts: None,
+				#[cfg(desktop)]
+				account: None,
 			},
 			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
 			#[cfg(hosts)]
@@ -2148,6 +2163,7 @@ impl Daemon {
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::Fork { client, id, op } => self.fork(client, id, op),
+			Note::Stencil { client, id } => self.stencil(client, id),
 			#[cfg(hosts)]
 			Note::Push(outcome) => self.push_outcome(&outcome),
 			#[cfg(hosts)]
