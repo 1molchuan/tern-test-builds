@@ -12414,6 +12414,27 @@ fn bash(id: &str, intent: &str, status: &str) -> Value {
 	json!({"id": id, "k": "tool", "p": p})
 }
 
+/// omp's thought `id` in `role` (`omp.thinking`, or `omp.thinking.live`
+/// while it streams), a second long, its body `text`.
+fn thought(id: &str, role: &str, text: &str) -> Value {
+	json!({"id": id, "k": "section", "p": {"role": role, "head": format!("{id}/head"),
+		"collapsible": true, "collapsed": true, "took": 1_000}, "c": [
+		{"id": format!("{id}/head"), "k": "text", "p": {"text": "Thought"}},
+		{"id": format!("{id}/body"), "k": "md", "p": {"text": text}},
+	]})
+}
+
+/// Whether each step on the rails of thought bodies `bodies` is open, in
+/// order.
+fn open_steps(pane: &Pane, bodies: &[&str]) -> Vec<bool> {
+	let ui = &pane.app.ui;
+	bodies
+		.iter()
+		.flat_map(|id| ui.children(pane.el(id).expect("drawn")).to_vec())
+		.map(|step| ui.has_class(step, "sf-step-open"))
+		.collect()
+}
+
 #[test]
 fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 	let mut pane = Pane::new();
@@ -13053,14 +13074,10 @@ fn a_click_on_a_spotlight_figure_runs_its_notes_action_and_keeps_the_step_open()
 
 #[test]
 fn thoughts_closing_a_commentary_open_the_next_run_in_its_reply() {
-	let commentary = |thought: &str| {
+	let commentary = |role: &str| {
 		json!({"id": "c", "k": "col", "p": {"role": "omp.assistant"}, "c": [
 			{"id": "c.md", "k": "md", "p": {"text": "Built; testing next."}},
-			{"id": "c.k0", "k": "section", "p": {"role": thought, "head": "c.k0/head",
-				"collapsible": true, "collapsed": true, "took": 2_000}, "c": [
-				{"id": "c.k0/head", "k": "text", "p": {"text": "Thought"}},
-				{"id": "c.k0/body", "k": "md", "p": {"text": "**Picking the tests**"}},
-			]},
+			thought("c.k0", role, "**Picking the tests**"),
 		]})
 	};
 	let mut pane = Pane::new();
@@ -13244,13 +13261,6 @@ fn a_long_thought_read_inline_counts_its_rail_steps_so_its_head_folds_it() {
 
 #[test]
 fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
-	let section = |id: &str, text: &str| {
-		json!({"id": id, "k": "section", "p": {"role": "omp.thinking", "head": format!("{id}/head"),
-			"collapsible": true, "collapsed": true, "took": 1_000}, "c": [
-			{"id": format!("{id}/head"), "k": "text", "p": {"text": "Thought"}},
-			{"id": format!("{id}/body"), "k": "md", "p": {"text": text}},
-		]})
-	};
 	// One reply thinking three times, then `calls` calls.
 	let run = |calls: usize| {
 		let mut pane = Pane::new();
@@ -13259,9 +13269,9 @@ fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
 		let mut blocks = vec![
 			json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 			json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": [
-				section("r0.k0", "**Reading the config**\n\n**Checking the cache**\n\n**Tracing it**"),
-				section("r0.k1", "**Scoping the fix**"),
-				section("r0.k2", "**Testing it**"),
+				thought("r0.k0", "omp.thinking", "**Reading the config**\n\n**Checking the cache**\n\n**Tracing it**"),
+				thought("r0.k1", "omp.thinking", "**Scoping the fix**"),
+				thought("r0.k2", "omp.thinking", "**Testing it**"),
 			]}),
 		];
 		blocks.extend((0..calls).map(|i| bash(&format!("t{i}"), "Build it", "done")));
@@ -13287,12 +13297,11 @@ fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
 		brain(&pane, "r0.k0") && !brain(&pane, "r0.k1") && !brain(&pane, "r0.k2"),
 		"the brain marks the chain's first step alone"
 	);
-	let open: Vec<bool> = ["r0.k0/body", "r0.k1/body", "r0.k2/body"]
-		.iter()
-		.flat_map(|id| pane.app.ui.children(pane.el(id).expect("drawn")).to_vec())
-		.map(|step| pane.app.ui.has_class(step, "sf-step-open"))
-		.collect();
-	assert_eq!(open, [false, false, false, false, true], "the chain's newest step alone is open");
+	assert_eq!(
+		open_steps(&pane, &["r0.k0/body", "r0.k1/body", "r0.k2/body"]),
+		[false, false, false, false, true],
+		"the chain's newest step alone is open"
+	);
 	// Three calls after it: the head holds the first thought's three steps.
 	let mut pane = run(3);
 	let more = with_class(&pane, "sf-work-more")[0];
@@ -13302,6 +13311,34 @@ fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
 	assert_eq!(k0.h, 0.0, "a thought the head holds whole takes no room");
 	assert_eq!(k1.y, more.y + more.h, "the next sits under the steps held");
 	assert!(brain(&pane, "r0.k1") && !brain(&pane, "r0.k2"), "the brain marks the first step shown");
+}
+
+#[test]
+fn a_chain_opened_from_its_line_reads_as_one_rail() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			thought("r0.k0", "omp.thinking", "**Reading the config**\n\n**Checking the cache**"),
+			thought("r0.k1", "omp.thinking", "**Scoping the fix**"),
+		]}),
+		bash("t0", "Build it", "done"),
+		answer("a"),
+	]);
+	pane.pass(FOLDED_MS);
+	pane.click(work_line(&pane, "Thought for 2s"));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	let [k0, k1] = ["r0.k0", "r0.k1"].map(|id| pane.el(id).expect("drawn"));
+	let [k0, k1] = [k0, k1].map(|el| pane.app.ui.rect(el));
+	assert!(k1.h > 0.0, "the thoughts open under their line");
+	assert_eq!(k1.y, k0.y + k0.h, "the second sits as the first's next step");
+	assert_eq!(
+		open_steps(&pane, &["r0.k0/body", "r0.k1/body"]),
+		[false, false, true],
+		"the chain's newest step alone is open"
+	);
 }
 
 #[test]

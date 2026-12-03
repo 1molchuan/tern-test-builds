@@ -888,10 +888,11 @@
 	top: calc(var(--sf-step-mid) + 9px);
 	height: calc(100% - 9px);
 }
-/* a run step's thoughts read inline on one rail (fold.rs, `kinds::md::Seat`): a rail joining the
-   one shown above it takes a dot for the brain and, sharing its reply, takes back the reply's
-   gap, so the two sit as a rail's steps do; one going on draws its last step's line down to the
-   next rail; one whose every step the run's head holds takes no room */
+/* a run step's thoughts read on one rail, inline or opened from its line (fold.rs,
+   `kinds::md::Seat`): a rail joining the one shown above it takes a dot for the brain and, sharing
+   its reply, takes back the reply's gap, so the two sit as a rail's steps do; one going on draws
+   its last step's line down to the next rail; one whose every step the run's head holds takes no
+   room */
 .sf-rail.sf-rail-on > .sf-step:last-child::before {
 	height: 100%;
 }
@@ -912,7 +913,7 @@
 .sf-rail > .sf-step:only-child {
 	padding-left: 0;
 }
-.sf-rail:not(.sf-rail-join) > .sf-step:only-child::after {
+.sf-rail:not(.sf-rail-join):not(.sf-rail-on) > .sf-step:only-child::after {
 	display: none;
 }
 .sf-main > .sf-work .sf-section-body > .sf-rail > .sf-step:only-child,

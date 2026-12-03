@@ -722,10 +722,10 @@ pub(crate) fn rail_len(lens: &mut HashMap<String, (u64, usize)>, node: &Node) ->
 	n
 }
 
-/// Where the work fold seats a thought body's rail in the run step that reads
-/// it inline ([`crate::fold`]): the step's rails read as one, the brain on
-/// the first step shown and one line through the rest. The default stands
-/// alone and shows every step.
+/// Where the work fold seats a thought body's rail in the run step showing it,
+/// inline or opened from its line ([`crate::fold`]): the step's rails read as
+/// one, the brain (inline) on the first step shown and one line through the
+/// rest. The default stands alone and shows every step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Seat {
 	/// The first steps the run's head holds out of sight.

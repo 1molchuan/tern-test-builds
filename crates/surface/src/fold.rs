@@ -59,7 +59,8 @@
 //! ([`crate::kinds::md`]) on the run's columns, the first marked by the brain
 //! and the rest by the rail's dots, the live one keeping its "Thinking…" head,
 //! and the finished thoughts of one step (a chain, [`crate::thoughts`]) on one
-//! rail, the brain on the first step shown ([`kinds::md::Seat`]);
+//! rail, the brain on the first step shown ([`kinds::md::Seat`]), as they are
+//! when opened from their line;
 //! an event reads its own icon and words (a receipt's status glyph and
 //! "`bg_9` failed", its summary on hover; receipts delivered together the
 //! worst one's glyph and how many ended each way, "1 failed, 2 finished"; a
@@ -739,8 +740,9 @@ struct Step {
 	/// A thought still streaming: it shows whole, folding into no line until
 	/// it ends ([`Head::plan`]).
 	live:   bool,
-	/// A thought's bodies, while thoughts read inline: what the head counts
-	/// it by and holds of it ([`Head::plan`]).
+	/// A thought's bodies: what the head counts it by and holds of it while
+	/// thoughts read inline ([`Head::plan`]), and the rails it seats as one
+	/// ([`Seat`]).
 	bodies: Vec<Body>,
 }
 
@@ -1378,17 +1380,16 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		(Vec::new(), 0)
 	};
 	cx.st.transcript.fold_touched.clear();
-	// Thoughts read inline count by their rails' steps.
-	if cx.env.expand_thoughts {
-		let doc = cx.doc();
-		let lens = &mut cx.st.transcript.rail_lens;
-		for step in runs
-			.iter_mut()
-			.flat_map(|r| &mut r.steps)
-			.filter(|s| matches!(s.act, Act::Thoughts))
-		{
-			step.bodies = bodies(doc, &step.ids, lens);
-		}
+	// Thoughts read inline count by their rails' steps, and a step's rails
+	// read as one, inline or opened from its line ([`Seat`]).
+	let doc = cx.doc();
+	let lens = &mut cx.st.transcript.rail_lens;
+	for step in runs
+		.iter_mut()
+		.flat_map(|r| &mut r.steps)
+		.filter(|s| matches!(s.act, Act::Thoughts))
+	{
+		step.bodies = bodies(doc, &step.ids, lens);
 	}
 
 	let stale = forget_tail(cx, &scan.runs[kept..], &runs, force);
@@ -2031,6 +2032,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		// head gives way to its steps once it ends.
 		let inline = show == Show::Inline
 			|| (show == Show::Now && head.inline && matches!(step.act, Act::Thoughts));
+		// Its finished thoughts read on one rail: inline, or opened from its
+		// line.
+		let rail = inline || show == Show::Open;
 		// A thought shown in part: its rails' first steps stay out of sight,
 		// and a block whose every rail they cover folds with them.
 		let held = if show == Show::Inline { held } else { 0 };
@@ -2043,7 +2047,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 				let skip = left.min(body.steps);
 				left -= skip;
 				let mut seat = Seat { skip, ..Seat::default() };
-				if inline && skip < body.steps {
+				if rail && skip < body.steps {
 					if body.live {
 						above = None;
 					} else {

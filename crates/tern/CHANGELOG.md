@@ -67,7 +67,7 @@ versions (`src/changelog.rs`).
 - In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
 - In folded work, a single tool call between replies (such as an eval) folds under its own "Worked for …" row once the agent moves on, instead of staying open in full
 - In folded work, the last step folds too when the work is cancelled, interrupted or ends the turn, instead of staying open until the agent goes on
-- In folded work with Fold thinking off, thoughts in a row read as one list of steps under one brain, without a gap between them
+- In folded work, thoughts in a row read as one list of steps without a gap between them, shown inline (under one brain) or opened from their "Thought for …" line
 - In folded work, thoughts an agent has after a message to you open the "Worked for …" row of the work that follows, instead of trailing under the message on their own
 - A "Worked for …" row over a long thought (Fold thinking off) shows its last few steps and opens the rest on a click, instead of always showing it in full
 - A background command's card under the prompt shows its progress line (such as "so far: 21/22 scored") above its Output button instead of an empty line
