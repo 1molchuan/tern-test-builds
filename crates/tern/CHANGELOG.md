@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Scrolling a long chat with Fold work on no longer stutters, even while an agent streams in another pane
 - Provider avatars no longer react like buttons when hovered or pressed
 - The Spine chat style no longer draws a box outline around the prompt and its bar
 
