@@ -293,7 +293,7 @@ struct HasSeen {
 }
 
 /// The selector-relevant features of an element at its last match.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 struct MatchSig {
 	/// Parent node (a move re-matches the subtree).
 	parent:  Option<NodeId>,
@@ -306,39 +306,33 @@ struct MatchSig {
 }
 
 impl MatchSig {
-	/// Captures a node's features.
-	fn capture(node: &Node) -> Self {
-		Self {
-			parent:  node.parent,
-			classes: node.classes.clone(),
-			attrs:   node
-				.attrs
-				.iter()
-				.filter_map(|(name, value)| {
-					let text = value.text()?;
-					let mut hasher = stencil_hash::hasher();
-					text.hash(&mut hasher);
-					Some((*name, hasher.finish()))
-				})
-				.collect(),
-			state:   node.element_state,
-		}
+	/// Captures the present attributes and their value hashes.
+	fn attributes(node: &Node) -> SmallVec<[(Atom, u64); 2]> {
+		node.attrs
+			.iter()
+			.filter_map(|(name, value)| {
+				let text = value.text()?;
+				let mut hasher = stencil_hash::hasher();
+				text.hash(&mut hasher);
+				Some((*name, hasher.finish()))
+			})
+			.collect()
 	}
 
 	/// Pushes onto `out` the subjects of the descendant invalidation sets
-	/// of every feature that changed from `old` to `self`
-	/// on an element with `tag`: the descendants that may match differently
-	/// are those matching one. False when every descendant may.
+	/// of every feature that changed since the node's last match. False
+	/// when every descendant may match differently.
 	fn descendant_subjects(
 		&self,
-		old: &Self,
-		tag: Option<Tag>,
+		node: &Node,
+		new_attrs: &[(Atom, u64)],
 		deps: &AncestorDeps,
 		root: NodeId,
 		out: &mut Vec<(Subject, NodeId)>,
 	) -> bool {
-		let (old_classes, new_classes) = (old.classes.as_slice(), self.classes.as_slice());
-		let (old_attrs, new_attrs) = (old.attrs.as_slice(), self.attrs.as_slice());
+		let (old_classes, new_classes) = (self.classes.as_slice(), node.classes.as_slice());
+		let old_attrs = self.attrs.as_slice();
+		let tag = node.tag();
 		let had = |name: Atom| old_attrs.iter().any(|(a, _)| *a == name);
 		let has = |name: Atom| new_attrs.iter().any(|(a, _)| *a == name);
 		let mut collect = |feature| {
@@ -360,23 +354,23 @@ impl MatchSig {
 		}
 		STATES
 			.into_iter()
-			.filter(|&f| self.state.contains(f) != old.state.contains(f))
+			.filter(|&f| self.state.contains(f) != node.element_state.contains(f))
 			.all(|f| collect(Feature::State(f)))
 	}
 
 	/// Pushes onto `out` the subjects of the descendant invalidation sets of
-	/// a `:has()` an element with these features and `tag` anchors
+	/// a `:has()` the element anchors
 	/// ([`Feature::Has`]). False when every descendant may match differently.
 	fn has_subjects(
-		&self,
-		tag: Option<Tag>,
+		node: &Node,
+		attrs: &[(Atom, u64)],
 		deps: &AncestorDeps,
 		root: NodeId,
 		out: &mut Vec<(Subject, NodeId)>,
 	) -> bool {
-		let classes = self.classes.as_slice();
-		let has = |name: Atom| self.attrs.iter().any(|(a, _)| *a == name);
-		deps.descendant_subjects(Feature::Has, tag, (classes, &has), (classes, &has), root, out)
+		let classes = node.classes.as_slice();
+		let has = |name: Atom| attrs.iter().any(|(a, _)| *a == name);
+		deps.descendant_subjects(Feature::Has, node.tag(), (classes, &has), (classes, &has), root, out)
 	}
 }
 
@@ -2567,15 +2561,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let mut matched = std::mem::take(&mut walk.matched);
 		sheet::match_rules(doc, node, &walk.bloom, &mut matched);
 		let n = &doc.nodes[node];
-		let sig = MatchSig::capture(n);
+		let attrs = MatchSig::attributes(n);
 		let cache = &n.style.cache;
-		moved = cache.sig.parent != sig.parent;
+		let sig = &cache.sig;
+		moved = sig.parent != n.parent;
+		let classes_changed = !sig.classes.iter().eq(&n.classes);
+		let attrs_changed = sig.attrs != attrs;
 		// A changed feature (or `:has()`) that an ancestor compound tests
 		// re-matches the descendants matching those selectors' subjects; a new
 		// or moved element (or a universal subject not tied to a keyed compound
 		// by `>` steps) re-matches its whole subtree.
 		let deps = &doc.styles.deps;
-		let same = sig == cache.sig;
+		let same = !moved && !classes_changed && !attrs_changed && sig.state == n.element_state;
 		// A `:has()` it anchors on an ancestor compound re-matches the
 		// descendants only when one of those compounds matches it differently
 		// than when they last re-matched for them. That is known while its
@@ -2599,8 +2596,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			&& (!styled
 				|| moved
 				|| (!same
-					&& !sig.descendant_subjects(&cache.sig, n.tag(), deps, node, &mut walk.subjects))
-				|| (has_flipped && !sig.has_subjects(n.tag(), deps, node, &mut walk.subjects)))
+					&& !sig.descendant_subjects(n, &attrs, deps, node, &mut walk.subjects))
+				|| (has_flipped && !MatchSig::has_subjects(n, &attrs, deps, node, &mut walk.subjects)))
 		{
 			rematch_children = true;
 		}
@@ -2621,11 +2618,19 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		{
 			need_cascade = true;
 		}
-		let cache = &mut doc.nodes[node].style.cache;
+		let n = &mut doc.nodes[node];
+		let cache = &mut n.style.cache;
 		if rules_changed {
 			cache.matched.clone_from(&matched);
 		}
-		cache.sig = sig;
+		cache.sig.parent = n.parent;
+		cache.sig.state = n.element_state;
+		if classes_changed {
+			cache.sig.classes.clone_from(&n.classes);
+		}
+		if attrs_changed {
+			cache.sig.attrs = attrs;
+		}
 		cache.has_results = has_results;
 		cache.had_inline = has_inline;
 		matched.clear();

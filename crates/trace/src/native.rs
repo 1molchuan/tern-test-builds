@@ -1,12 +1,22 @@
 //! The subscriber on native systems: log file, standard error, profile
 //! recorder, `log` bridge, panic hook and exit flush.
 
-use std::{io::IsTerminal, path::PathBuf, sync::OnceLock};
+use std::{any::TypeId, io::IsTerminal, path::PathBuf, sync::OnceLock};
 
 use stencil_sys::user::Env;
-use tracing::level_filters::LevelFilter;
+use tracing::{
+	Event, Metadata, Subscriber,
+	level_filters::LevelFilter,
+	span::{Attributes, Id, Record},
+	subscriber::Interest,
+};
 use tracing_log::AsLog;
-use tracing_subscriber::{Layer, filter::Targets, fmt, layer::SubscriberExt};
+use tracing_subscriber::{
+	Layer,
+	filter::Targets,
+	fmt,
+	layer::{Context, SubscriberExt},
+};
 
 use crate::{
 	Config, STDERR_DEFAULT, custom, dependency_level, directives, file, log_default, ours, profile,
@@ -50,6 +60,53 @@ impl Home {
 
 /// Set by [`install`].
 pub static HOME: OnceLock<Home> = OnceLock::new();
+
+// `Filtered` looks up span IDs even for callbacks its inner layer ignores.
+// The loggers don't emit lifecycle events; fmt only needs fields for event context.
+struct LogCallbacks<L, const SPAN_FIELDS: bool = true>(L);
+
+impl<S: Subscriber, L: Layer<S>, const SPAN_FIELDS: bool> Layer<S> for LogCallbacks<L, SPAN_FIELDS> {
+	fn on_layer(&mut self, subscriber: &mut S) {
+		self.0.on_layer(subscriber);
+	}
+
+	fn register_callsite(&self, meta: &'static Metadata<'static>) -> Interest {
+		self.0.register_callsite(meta)
+	}
+
+	fn enabled(&self, meta: &Metadata<'_>, cx: Context<'_, S>) -> bool {
+		self.0.enabled(meta, cx)
+	}
+
+	fn max_level_hint(&self) -> Option<LevelFilter> {
+		self.0.max_level_hint()
+	}
+
+	fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, cx: Context<'_, S>) {
+		// Even the ring must consume its per-layer filter decision for this span.
+		self.0.on_new_span(attrs, id, cx);
+	}
+
+	fn on_record(&self, id: &Id, values: &Record<'_>, cx: Context<'_, S>) {
+		if SPAN_FIELDS {
+			self.0.on_record(id, values, cx);
+		}
+	}
+
+	fn event_enabled(&self, event: &Event<'_>, cx: Context<'_, S>) -> bool {
+		self.0.event_enabled(event, cx)
+	}
+
+	fn on_event(&self, event: &Event<'_>, cx: Context<'_, S>) {
+		self.0.on_event(event, cx);
+	}
+
+	unsafe fn downcast_raw(&self, id: TypeId) -> Option<*const ()> {
+		// SAFETY: the inner layer implements the downcast for its own types,
+		// including the marker tracing-subscriber uses to detect its filter.
+		unsafe { self.0.downcast_raw(id) }
+	}
+}
 
 /// Builds and installs the subscriber for `config`.
 pub fn install(config: Config<'_>) {
@@ -95,25 +152,29 @@ pub fn install(config: Config<'_>) {
 		.clone()
 		.filter(|_| log.is_some() && config.crash.is_some());
 	let log_layer = log.map(|log| {
-		fmt::layer()
-			.with_writer(log)
-			.with_ansi(false)
-			.with_timer(file::Stamp::new())
-			.with_thread_names(true)
-			.with_filter(log_filter)
+		LogCallbacks::<_, true>(
+			fmt::layer()
+				.with_writer(log)
+				.with_ansi(false)
+				.with_timer(file::Stamp::new())
+				.with_thread_names(true)
+				.with_filter(log_filter),
+		)
 	});
 	let stderr_layer = config.stderr.then(|| {
-		fmt::layer()
-			.with_writer(std::io::stderr)
-			.with_ansi(std::io::stderr().is_terminal())
-			.without_time()
-			.with_filter(stderr_filter)
+		LogCallbacks::<_, true>(
+			fmt::layer()
+				.with_writer(std::io::stderr)
+				.with_ansi(std::io::stderr().is_terminal())
+				.without_time()
+				.with_filter(stderr_filter),
+		)
 	});
 	let subscriber = tracing_subscriber::registry()
 		.with(log_layer)
 		.with(stderr_layer)
 		.with(profile::layer())
-		.with(ring::layer().with_filter(ring_filter));
+		.with(LogCallbacks::<_, false>(ring::layer().with_filter(ring_filter)));
 	if tracing::subscriber::set_global_default(subscriber).is_err() {
 		return;
 	}

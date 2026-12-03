@@ -411,8 +411,10 @@ struct Entry {
 	rule:     Rc<Rule>,
 	/// Selector index within the rule.
 	selector: u16,
-	/// When the filing proves the rest of the subject, its required state.
-	state:    Option<ElementState>,
+	/// Required state of the subject.
+	state:    ElementState,
+	/// Once the state is checked the filing proves the whole subject.
+	proven:   bool,
 }
 
 /// An author sheet's registration: the rules it filed and the `@keyframes`
@@ -597,8 +599,8 @@ impl RuleIndex {
 	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
-		let (filing, state) = compiled.filing();
-		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state };
+		let (filing, state, proven) = compiled.filing();
+		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state, proven };
 		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
 			Filing::Parent(keys) => keys
@@ -1200,8 +1202,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	let env = doc.media_env();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
-			if entry.state.is_some_and(|s| !n.element_state.contains(s)) || !entry.filter.admits(bloom)
-			{
+			if !n.element_state.contains(entry.state) || !entry.filter.admits(bloom) {
 				continue;
 			}
 			let rule = &entry.rule;
@@ -1211,12 +1212,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			let matches = if entry.state.is_some() {
-				selector.context_matches(doc, node, n)
-			} else {
-				selector.matches(doc, node)
-			};
-			if !matches {
+			if !selector.matches_candidate(doc, node, n, entry.proven) {
 				continue;
 			}
 			note(&doc.styles, rule);

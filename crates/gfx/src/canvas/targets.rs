@@ -114,7 +114,7 @@ impl Canvas {
 			Tex::Cache(k) => self.caches.cache.get(&k).map(|e| &e.target),
 			Tex::Backdrop(k) => self.caches.backdrop_atlases.get(&k).map(|a| &a.target),
 			Tex::Frame => self.frame.frame_target.as_ref(),
-			Tex::Sense => self.targets.sense.as_ref(),
+			Tex::Sense => self.targets.sense.as_deref(),
 			Tex::Image(_) | Tex::Dummy | Tex::Fragment(_) => None,
 		}
 	}

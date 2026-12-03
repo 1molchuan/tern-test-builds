@@ -1903,9 +1903,9 @@ impl CompiledSelector {
 	/// which every element it matches has; a subject keyed only through
 	/// `:is()`, as `:is(h1, h2)`, by each alternative's), else, when the
 	/// subject is universal and a child (`.row > *`), by its parent's.
-	/// Also returns the subject's remaining state test when the filing
+	/// Also returns the subject's required state and whether the filing
 	/// proves everything else about it.
-	pub(super) fn filing(&self) -> (Filing, Option<ElementState>) {
+	pub(super) fn filing(&self) -> (Filing, ElementState, bool) {
 		let mut keys = SmallVec::new();
 		let filing = match &*self.parts {
 			[.., (_, subject)] if subject.buckets(&mut keys) => Filing::Subject(keys),
@@ -1914,11 +1914,9 @@ impl CompiledSelector {
 			},
 			_ => Filing::Universal,
 		};
-		let state = self
-			.parts
-			.last()
-			.and_then(|(_, subject)| subject.state_after_filing(matches!(filing, Filing::Subject(_))));
-		(filing, state)
+		let (_, subject) = &self.parts[self.parts.len() - 1];
+		let proven = subject.proven_after_filing(matches!(filing, Filing::Subject(_)));
+		(filing, subject.state, proven)
 	}
 
 	/// The bloom hashes the selector's ancestor compounds require.
@@ -1959,11 +1957,18 @@ impl CompiledSelector {
 		})
 	}
 
-	/// Tests the context of an already-matched subject. The rule index
-	/// supplies the subject's element and checked its remaining state, if any.
-	pub(super) fn context_matches(&self, doc: &Document, id: NodeId, node: &Node) -> bool {
+	/// Matches an indexed candidate, reusing its node and any subject proof.
+	pub(super) fn matches_candidate(
+		&self,
+		doc: &Document,
+		id: NodeId,
+		node: &Node,
+		proven: bool,
+	) -> bool {
 		let i = self.parts.len() - 1;
-		i == 0 || MatchCx { doc }.matches_before(&self.parts, i, id, Scope::Document, node.parent)
+		let cx = MatchCx { doc };
+		(proven || cx.compound_matches(&self.parts[i].1, id, node))
+			&& (i == 0 || cx.matches_before(&self.parts, i, id, Scope::Document, node.parent))
 	}
 
 	/// Whether element `node` matches.
@@ -2166,9 +2171,9 @@ impl CompiledCompound {
 	/// proves nothing about the subject. In particular, keep testing
 	/// attributes (the bucket may only require the name) and `:is()`
 	/// alternatives (the key may be just one test of an alternative).
-	fn state_after_filing(&self, own_bucket: bool) -> Option<ElementState> {
+	fn proven_after_filing(&self, own_bucket: bool) -> bool {
 		if self.never || !self.attrs.is_empty() {
-			return None;
+			return false;
 		}
 		let mut keys =
 			self.classes.len() + usize::from(self.tag.is_some()) + usize::from(self.id.is_some());
@@ -2176,10 +2181,10 @@ impl CompiledCompound {
 			match pseudo {
 				CompiledPseudo::State(_) => {},
 				CompiledPseudo::Root => keys += 1,
-				_ => return None,
+				_ => return false,
 			}
 		}
-		(keys <= usize::from(own_bucket)).then_some(self.state)
+		keys <= usize::from(own_bucket)
 	}
 
 	/// Pushes onto `out` (once each) the index buckets of the elements this

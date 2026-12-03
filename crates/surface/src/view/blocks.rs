@@ -20,7 +20,8 @@ pub(super) fn sync_region<A: HasUi>(
 	el: NodeId,
 	reflow: bool,
 ) -> bool {
-	let Some(node) = cx.doc().get(id) else {
+	let doc = cx.doc();
+	let Some(node) = doc.get(id) else {
 		if let Some(m) = cx.st.nodes.remove(id) {
 			for kid in m.kids {
 				release(cx.ui, cx.st, cx.surface.doc(), &kid, id);
@@ -44,13 +45,14 @@ pub(super) fn sync_region<A: HasUi>(
 		}
 		return true;
 	};
-	let mut m = cx
+	let (key, mut m) = cx
 		.st
 		.nodes
-		.remove(id)
-		.unwrap_or_else(|| Mounted::new(node, el));
-	let stale = cx.st.look.force || m.subtree != node.subtree();
-	if m.version != node.version() || cx.st.look.force {
+		.remove_entry(id)
+		.unwrap_or_else(|| (id.to_owned(), Mounted::new(node, el)));
+	let force = cx.st.look.force;
+	let stale = force || m.subtree != node.subtree();
+	if m.version != node.version() || force {
 		let p = Props(node.props());
 		set_attr_opt(cx.ui, el, "data-role", p.str("role"));
 	}
@@ -58,11 +60,20 @@ pub(super) fn sync_region<A: HasUi>(
 		reconcile(cx, node, &mut m, el);
 		m.version = node.version();
 		m.subtree = node.subtree();
-		cx.st.nodes.insert(id.to_owned(), m);
+		cx.st.nodes.insert(key, m);
 		return true;
 	}
-	let mut decor = false;
-	let fresh = blocks(cx, node, reflow, &mut decor);
+	let b = &cx.st.transcript.blocks;
+	let mut decor = b.dirty_from.is_some();
+	// A window-only update can use the existing item model and estimates.
+	let fresh = (reflow
+		|| force
+		|| b.version == u64::MAX
+		|| b.version != node.version()
+		|| b.subtree != node.subtree()
+		|| b.restored != doc.restored()
+		|| b.sigs.len() != node.children().len())
+		&& blocks(cx, node, reflow, &mut decor);
 	// Find the work fold's runs before the window mounts, so a block of a
 	// folded step takes no room and mounts as a lightweight stub.
 	if decor {
@@ -78,13 +89,16 @@ pub(super) fn sync_region<A: HasUi>(
 	};
 	let unfolded = std::mem::take(&mut cx.st.transcript.blocks.unfolded);
 	let mut changed = Vec::new();
-	let mounted = mount_main(cx, node, &mut m, wanted, &mut changed);
+	// A reflow can update estimates without changing the last layout's
+	// window, held items or copied selection yet.
+	let mount = !reflow || stale || fresh || decor || unfolded || cx.ui.items_pending(el);
+	let mounted = mount && mount_main(cx, node, &mut m, wanted, &mut changed);
 	m.version = node.version();
 	m.subtree = node.subtree();
-	cx.st.nodes.insert(id.to_owned(), m);
+	cx.st.nodes.insert(key, m);
 	// Blocks mounted, unmounted or drawn anew take the marks again; the
 	// runs and chains are found again only when what they read changed.
-	if decor || mounted || unfolded || cx.st.look.force {
+	if decor || mounted || unfolded || force {
 		fold::sync(cx, el, &changed, unfolded);
 		thoughts::sync(cx, node, decor);
 	}
@@ -565,9 +579,7 @@ pub(super) fn mount_main<A: HasUi>(
 	let mut hydrated = false;
 	let mut mount = |i: usize| {
 		let id = &ids[i];
-		let was_stub = cx.st.nodes.get(&**id).is_some_and(|m| m.folded_stub)
-			&& !cx.st.transcript.blocks.folded.contains(&**id);
-		let el = mount_block(cx, id)?;
+		let (el, was_stub) = mount_block(cx, id)?;
 		if was_stub {
 			hydrated = true;
 			changed.push(id.to_string());
@@ -668,18 +680,19 @@ pub(super) fn mount_main<A: HasUi>(
 
 /// Mounts or draws block `id` of `main` ([`sync_node`]). A block mounted
 /// before scrolls back rather than arriving: `.sf-back` skips its arrival
-/// animations, which would fade in every block a scroll remounts.
-fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
+/// animations, which would fade in every block a scroll remounts. The
+/// second result reports whether an existing stub was hydrated.
+fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<(NodeId, bool)> {
 	// A block of a folded step mounts as a lightweight stub (its whole tree
 	// is hidden anyway) or keeps the stub it has; `sync_node` hydrates it in
 	// place when the fold opens.
 	if cx.st.transcript.blocks.folded.contains(&**id) {
 		if let Some(m) = cx.st.nodes.get_mut(&**id) {
 			m.drawn = cx.st.walk.pass;
-			return Some(m.el);
+			return Some((m.el, false));
 		}
 		if cx.st.walk.orphans.contains_key(&**id) {
-			return sync_node(cx, id);
+			return sync_node(cx, id).map(|el| (el, false));
 		}
 		let node = cx.doc().get(id)?;
 		let el = cx.ui.create(kinds::tag(node));
@@ -691,14 +704,16 @@ fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
 		m.folded_stub = true;
 		m.drawn = cx.st.walk.pass;
 		cx.st.nodes.insert(id.to_string(), m);
-		return Some(el);
+		return Some((el, false));
 	}
-	let back = !cx.st.nodes.contains_key(&**id) && cx.st.transcript.blocks.listed.contains(id);
+	let prior = cx.st.nodes.get(&**id);
+	let was_stub = prior.is_some_and(|m| m.folded_stub);
+	let back = prior.is_none() && cx.st.transcript.blocks.listed.contains(id);
 	let el = sync_node(cx, id)?;
 	if back {
 		cx.ui.add_class(el, "sf-back");
 	}
-	Some(el)
+	Some((el, was_stub))
 }
 
 /// The most visible real (unfolded) blocks a first or returning fill mounts

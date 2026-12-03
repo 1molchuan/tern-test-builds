@@ -84,7 +84,7 @@ impl Grid {
 				});
 			Span { row, h: f64::from(h).max(row_h) }
 		}));
-		let used = i64::from(screen.used_rows());
+		let used = || i64::from(screen.used_rows());
 		let cleared = owner.is_none() && screen.cleared();
 		let first = owner.map_or_else(|| -i64::try_from(history).unwrap_or(i64::MAX), |(row, _)| row);
 		// Prompt bars: a row's height above their rows, on the main screen.
@@ -105,7 +105,7 @@ impl Grid {
 		} else if !cleared
 			&& (self.surfaces.anchors.iter().any(|&(row, _)| row >= 0) || self.view.spans.grid_bar)
 		{
-			used
+			used()
 		} else {
 			rows
 		};
@@ -131,7 +131,7 @@ impl Grid {
 		// Scrolled out of the viewport, the cursor is at most on the last
 		// row in use.
 		self.view.cursor_at = screen.cursor_cell().map_or_else(
-			|| end.min(used) - 1,
+			|| end.min(used()) - 1,
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
 		let spans = &mut self.view.spans;

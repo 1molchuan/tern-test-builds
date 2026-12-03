@@ -310,15 +310,11 @@ impl Rate {
 
 /// A rate's number as shown: one decimal below 100, whole numbers above.
 pub fn rate_text(value: f64, unit: &str) -> String {
-	let n = if value.abs() < 100.0 {
-		format!("{value:.1}")
-	} else {
-		format!("{value:.0}")
-	};
+	let precision = usize::from(value.abs() < 100.0);
 	if unit.is_empty() {
-		n
+		format!("{value:.precision$}")
 	} else {
-		format!("{n} {unit}")
+		format!("{value:.precision$} {unit}")
 	}
 }
 

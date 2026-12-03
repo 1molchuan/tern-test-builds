@@ -89,9 +89,11 @@ pub struct Bar {
 	pub due: bool,
 	/// The bar element last fitted, its width (px) and its node's subtree
 	/// stamp.
-	fitted:  Option<(NodeId, f32, u64)>,
+	fitted:      Option<(NodeId, f32, u64)>,
+	/// The caption and its last written inset, in CSS px.
+	caption_end: Option<(NodeId, Option<f32>)>,
 	/// The effort glyph merged into the model chip, while drawn.
-	merged:  Option<Merged>,
+	merged:      Option<Merged>,
 }
 
 /// The effort glyph leading the model chip once the effort chip gave way.
@@ -134,11 +136,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.map(|m| m.el)
 	};
 	let deco = |class: &str| {
+		let class = Atom::new(class);
 		cx.ui
 			.children(el)
 			.iter()
 			.copied()
-			.find(|&c| cx.ui.has_class(c, class))
+			.find(|&c| cx.ui.node(c).has_class(class))
 	};
 	let steps = STEPS.map(|item| match item {
 		Item::Deco(class) => deco(class),
@@ -146,12 +149,13 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	});
 	let [place, ..] = steps;
 	let extras = child(doc, bar, "extras");
+	let cut = Atom::new("sf-cut");
 	if cx.st.composer.bar.merged.is_none()
 		&& extras.is_none_or(|n| n.kind() == Kind::Status)
 		&& steps
 			.iter()
 			.flatten()
-			.all(|&item| !cx.ui.has_class(item, "sf-cut"))
+			.all(|&item| !cx.ui.node(item).has_class(cut))
 		&& place.is_none_or(|place| {
 			cx.ui
 				.node(place)
@@ -161,7 +165,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		})
 		&& fits_whole(cx.ui, el)
 	{
-		end_caption(cx, el, steps[USAGE], dictation(cx, bar));
+		end_caption(cx, bar, el, steps[USAGE]);
+		return cx.ui.generation() != before;
+	}
+	// Without items to give way there is nothing to measure.
+	if extras.is_none()
+		&& cx.st.composer.bar.merged.is_none()
+		&& steps.iter().all(Option::is_none)
+	{
+		end_caption(cx, bar, el, None);
 		return cx.ui.generation() != before;
 	}
 	let model = drawn("model");
@@ -169,7 +181,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 
 	// Everything back at its natural width.
 	for &item in steps.iter().flatten() {
-		cx.ui.remove_class(item, "sf-cut");
+		if cx.ui.node(item).has_class(cut) {
+			cx.ui.remove_class(item, "sf-cut");
+		}
 	}
 	if let Some(place) = place {
 		cx.ui.style(place).clear(Property::MaxWidth);
@@ -182,34 +196,37 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		view::with_mounted(cx, extras.id(), kinds::unfit);
 	}
 	cx.ui.add_class(el, "sf-measure");
-	cx.ui.flush();
+	cx.ui.flush_layout();
 
 	let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
-	let mut taken = 0;
+	let mut remaining = steps
+		.into_iter()
+		.enumerate()
+		.filter_map(|(step, item)| item.map(|item| (step, item)))
+		.peekable();
 	let mut merged = false;
-	while taken < STEPS.len() {
+	while let Some((step, item)) = remaining.next() {
 		if overflow(cx.ui, el) - give <= SLACK {
 			break;
 		}
-		let step = taken;
-		taken += 1;
-		let Some(item) = steps[step] else {
-			continue;
-		};
 		cx.ui.add_class(item, "sf-cut");
 		if step == MERGE
 			&& let (Some(model), Some(effort)) = (model, effort)
 		{
 			merged = merge(cx, model, effort);
 		}
-		cx.ui.flush();
+		// Once the last item gives way, only the final, non-measuring
+		// geometry matters. The folder, the first step, is already cut.
+		if remaining.peek().is_some() {
+			cx.ui.flush_layout();
+		}
 	}
 	if let Some(place) = place {
-		// The folder as the steps measured it: its last directory alone.
-		let leaf = cx.ui.box_size(place).w;
 		cx.ui.remove_class(place, "sf-leaf");
-		if !cx.ui.has_class(place, "sf-cut") {
-			cx.ui.flush();
+		if !cx.ui.node(place).has_class(cut) {
+			// Its last measured width was for the last directory alone.
+			let leaf = cx.ui.box_size(place).w;
+			cx.ui.flush_layout();
 			let over = overflow(cx.ui, el);
 			if over > SLACK {
 				let room = cx.ui.box_size(place).w - over;
@@ -237,7 +254,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	{
 		cx.ui.remove(m.el);
 	}
-	end_caption(cx, el, steps[USAGE], dictation(cx, bar));
+	end_caption(cx, bar, el, steps[USAGE]);
 	// The facts were measured whole: fit them to the room they now have.
 	if let Some(extras) = extras {
 		cx.st.refit.push(extras.id().to_owned());
@@ -260,46 +277,44 @@ fn dictation<A: HasUi>(cx: &Cx<'_, A>, bar: &Node) -> Option<NodeId> {
 /// px from the bar's right padding edge to that item's left edge. None while
 /// the usage is cut or absent (the sheet's default). Lays the bar out first:
 /// the fit measured it with nothing shrinking.
-fn end_caption<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	el: NodeId,
-	usage: Option<NodeId>,
-	dictation: Option<NodeId>,
-) {
-	let ui = &mut *cx.ui;
-	let Some(caption) = ui
+fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, bar: &Node, el: NodeId, usage: Option<NodeId>) {
+	let caption_class = Atom::new("sf-caption");
+	let Some(caption) = cx
+		.ui
 		.children(el)
 		.iter()
 		.copied()
-		.find(|&c| ui.has_class(c, "sf-caption"))
+		.find(|&c| cx.ui.node(c).has_class(caption_class))
 	else {
 		return;
 	};
-	let moved = usage.is_some_and(|u| ui.parent(u) == Some(caption));
+	let moved = usage.is_some_and(|u| cx.ui.parent(u) == Some(caption));
 	let bound = if moved {
-		dictation
+		dictation(cx, bar)
 	} else {
-		usage.filter(|&u| !ui.has_class(u, "sf-cut"))
+		usage.filter(|&u| !cx.ui.has_class(u, "sf-cut"))
 	};
-	// Both writes leave the caption alone when the inset is unchanged: a
-	// fit that moved nothing restyles nothing.
-	match bound {
+	let end = match bound {
 		Some(bound) => {
-			if ui.needs_flush() {
-				ui.flush();
+			if cx.ui.needs_flush() {
+				cx.ui.flush_layout();
 			}
-			let l = ui.node(el).layout();
-			let end = l.width - l.border.right - ui.node(bound).layout().x;
-			let end = cx.st.css(end.max(0.0));
-			ui.style(caption).var("--sf-caption-end", Length::Px(end));
+			let l = cx.ui.node(el).layout();
+			let end = l.width - l.border.right - cx.ui.node(bound).layout().x;
+			Some(cx.st.css(end.max(0.0)))
 		},
-		None if moved => {
-			let end = cx.st.css(ui.node(el).layout().padding.right);
-			ui.style(caption).var("--sf-caption-end", Length::Px(end));
-		},
-		None => {
-			ui.style(caption).clear_var("--sf-caption-end");
-		},
+		None if moved => Some(cx.st.css(cx.ui.node(el).layout().padding.right)),
+		None => None,
+	};
+	if cx.st.composer.bar.caption_end == Some((caption, end)) {
+		return;
+	}
+	cx.st.composer.bar.caption_end = Some((caption, end));
+	let mut style = cx.ui.style(caption);
+	if let Some(end) = end {
+		style.var("--sf-caption-end", Length::Px(end));
+	} else {
+		style.clear_var("--sf-caption-end");
 	}
 }
 

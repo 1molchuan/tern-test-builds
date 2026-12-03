@@ -106,6 +106,8 @@ pub struct Found {
 	unfolded: bool,
 	/// The folded step of its thought's rail was opened.
 	stepped:  bool,
+	/// When nothing last hid the match that find could open.
+	checked:  Option<OpenAt>,
 	/// The source and layout the match was last measured from.
 	drawn:    Option<Drawn>,
 	/// Where it is in `main` (window px from `main`'s top left): the
@@ -116,6 +118,13 @@ pub struct Found {
 	ringed:   Option<NodeId>,
 	/// The `div.sf-deco.sf-find` overlay, once made.
 	layer:    Option<NodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OpenAt {
+	doc:       u64,
+	folds:     u64,
+	structure: u64,
 }
 
 /// A match's source and geometry, including changes inside its outer box.
@@ -169,6 +178,7 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 		opened: Vec::new(),
 		unfolded: false,
 		stepped: false,
+		checked: None,
 		drawn: None,
 		boxes: Vec::new(),
 		ringed: None,
@@ -195,13 +205,20 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some(mut found) = cx.st.scrolling.hit.take() else {
 		return false;
 	};
-	let changed = if open(cx, &mut found) {
+	let at = OpenAt {
+		doc: cx.doc().version(),
+		folds: cx.st.transcript.fold_index.revision(),
+		structure: cx.ui.structure_generation(),
+	};
+	let changed = if found.checked != Some(at) && open(cx, &mut found, at) {
 		// Laid out anew by the next sync and fit: measured then.
+		found.checked = None;
 		found.unmark(cx.ui);
 		found.drawn = None;
 		found.boxes.clear();
 		true
 	} else {
+		found.checked = Some(at);
 		mark(cx, &mut found)
 	};
 	cx.st.scrolling.hit = Some(found);
@@ -211,16 +228,23 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Opens the collapsed nodes above the match (a thought chain's follower
 /// by its lead), the folded work run its block is in and the folded step of
 /// a thought's rail it is on, each once per match; true when any opened.
-fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
+fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found, stamp: OpenAt) -> bool {
 	let doc = cx.doc();
 	let mut opened = false;
 	let mut block = found.hit.id.as_str();
-	// The match's node and its ancestors under `main`, for the work fold.
-	let mut chain = vec![block];
+	// Mounts and disclosures can change without affecting the work-fold plan.
+	let check_fold = !found.unfolded
+		&& !cx.st.transcript.folds.is_empty()
+		&& !found
+			.checked
+			.is_some_and(|last| last.doc == stamp.doc && last.folds == stamp.folds);
+	let mut chain = check_fold.then(|| vec![block]);
 	let mut at = doc.get(block).and_then(Node::parent);
 	while let Some(id) = at.filter(|&p| p != "main") {
 		block = id;
-		chain.push(id);
+		if let Some(chain) = &mut chain {
+			chain.push(id);
+		}
 		let target = thoughts::lead_of(cx.st, id).unwrap_or(id);
 		if cx.st.nodes.get(target).and_then(kinds::collapsed) == Some(true)
 			&& !found.opened.iter().any(|o| o == target)
@@ -238,7 +262,7 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		}
 		at = doc.get(id).and_then(Node::parent);
 	}
-	if !found.unfolded
+	if let Some(chain) = chain
 		&& doc.get(block).and_then(Node::parent) == Some("main")
 		&& fold::open(cx.ui, cx.st, &chain)
 	{

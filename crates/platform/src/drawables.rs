@@ -23,7 +23,7 @@
 
 use std::{
 	ptr::NonNull,
-	sync::Arc,
+	sync::{Arc, OnceLock},
 	time::{Duration, Instant},
 };
 
@@ -44,10 +44,13 @@ use parking_lot::Mutex;
 /// case.
 const STALL: Duration = Duration::from_secs(1);
 
-/// Drawables handed out and not yet shown, shared with their presented
-/// handlers (which run on a Metal thread).
+/// Tracks drawables handed out and not yet shown.
 #[derive(Debug)]
-pub struct Drawables(Mutex<Held>);
+pub struct Drawables {
+	held:      Arc<Mutex<Held>>,
+	// Metal retains the same block for each registration; it captures only the count.
+	presented: OnceLock<RcBlock<dyn Fn(NonNull<AnyObject>)>>,
+}
 
 /// [`Drawables`]' count.
 struct Held {
@@ -75,7 +78,10 @@ impl std::fmt::Debug for Held {
 
 impl Default for Drawables {
 	fn default() -> Self {
-		Self(Mutex::new(Held { queued: 0, progress: Instant::now(), waiter: None }))
+		Self {
+			held:      Arc::new(Mutex::new(Held { queued: 0, progress: Instant::now(), waiter: None })),
+			presented: OnceLock::new(),
+		}
 	}
 }
 
@@ -84,7 +90,7 @@ impl Drawables {
 	/// showed it); a handler that never runs is covered by [`STALL`].
 	/// Drawables without presented handlers (the iOS Simulator's) are not
 	/// counted: there `nextDrawable` may block as it would without a count.
-	fn track(self: &Arc<Self>, drawable: &AnyObject) {
+	fn track(&self, drawable: &AnyObject) {
 		// SAFETY: every drawable is an NSObject, whose `respondsToSelector:`
 		// takes a selector and returns a BOOL.
 		let presents: bool =
@@ -93,30 +99,33 @@ impl Drawables {
 			return;
 		}
 		{
-			let mut held = self.0.lock();
+			let mut held = self.held.lock();
 			held.queued += 1;
 			held.progress = Instant::now();
 		}
-		let drawables = Arc::clone(self);
-		let handler = RcBlock::new(move |_: NonNull<AnyObject>| {
-			let waiter = {
-				let mut held = drawables.0.lock();
-				held.queued = held.queued.saturating_sub(1);
-				held.progress = Instant::now();
-				let queued = held.queued;
-				held
-					.waiter
-					.take_if(|(limit, _)| queued + 1 < *limit)
-					.map(|(_, waiter)| waiter)
-			};
-			if let Some(waiter) = waiter {
-				waiter();
-			}
+		let handler = self.presented.get_or_init(|| {
+			let count = Arc::clone(&self.held);
+			RcBlock::new(move |_: NonNull<AnyObject>| {
+				let waiter = {
+					let mut held = count.lock();
+					held.queued = held.queued.saturating_sub(1);
+					held.progress = Instant::now();
+					let queued = held.queued;
+					held
+						.waiter
+						.take_if(|(limit, _)| queued + 1 < *limit)
+						.map(|(_, waiter)| waiter)
+				};
+				if let Some(waiter) = waiter {
+					waiter();
+				}
+			})
 		});
 		// SAFETY: `drawable` is the `id<MTLDrawable>` `nextDrawable` returned;
 		// `addPresentedHandler:` takes an `MTLDrawablePresentedHandler`
-		// (`void (^)(id<MTLDrawable>)`), which the block matches and copies.
-		let () = unsafe { msg_send![drawable, addPresentedHandler: &*handler] };
+		// (`void (^)(id<MTLDrawable>)`), which the block matches. Metal copies
+		// it and can call it from any thread: the only capture is mutex state.
+		let () = unsafe { msg_send![drawable, addPresentedHandler: &**handler] };
 	}
 }
 
@@ -125,7 +134,7 @@ define_class!(
 	// - CAMetalLayer may be subclassed and has no subclassing requirements.
 	// - `MetalLayer` does not implement `Drop`.
 	#[unsafe(super(CAMetalLayer, CALayer, NSObject))]
-	#[ivars = Arc<Drawables>]
+	#[ivars = Drawables]
 	pub struct MetalLayer;
 
 	// SAFETY: `NSObjectProtocol` has no safety requirements.
@@ -137,7 +146,7 @@ define_class!(
 		// UIKit makes a view's layer from `layerClass` with `init`.
 		#[unsafe(method_id(init))]
 		fn init(this: Allocated<Self>) -> Option<Retained<Self>> {
-			let this = this.set_ivars(Arc::default());
+			let this = this.set_ivars(Drawables::default());
 			// SAFETY: CALayer's designated initializer.
 			unsafe { msg_send![super(this), init] }
 		}
@@ -146,7 +155,7 @@ define_class!(
 		// `initWithLayer:`; a copy hands out no drawables of its own.
 		#[unsafe(method_id(initWithLayer:))]
 		fn init_with_layer(this: Allocated<Self>, layer: &AnyObject) -> Option<Retained<Self>> {
-			let this = this.set_ivars(Arc::default());
+			let this = this.set_ivars(Drawables::default());
 			// SAFETY: CALayer's copying initializer with the layer it was given.
 			unsafe { msg_send![super(this), initWithLayer: layer] }
 		}
@@ -180,7 +189,7 @@ impl MetalLayer {
 	/// held than the layer allows, counting the one on screen. A count stuck
 	/// at the limit for [`STALL`] is not trusted.
 	pub fn can_present(&self) -> bool {
-		let held = self.ivars().0.lock();
+		let held = self.ivars().held.lock();
 		held.queued + 1 < self.maximumDrawableCount() || held.progress.elapsed() >= STALL
 	}
 
@@ -190,7 +199,7 @@ impl MetalLayer {
 	pub fn when_presentable(&self, waiter: impl FnOnce() + Send + 'static) {
 		let limit = self.maximumDrawableCount();
 		{
-			let mut held = self.ivars().0.lock();
+			let mut held = self.ivars().held.lock();
 			if held.queued + 1 >= limit {
 				held.waiter = Some((limit, Box::new(waiter)));
 				return;

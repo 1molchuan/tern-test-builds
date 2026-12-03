@@ -1265,12 +1265,25 @@ pub(crate) struct Index {
 	by_block: HashMap<Rc<str>, Rc<str>>,
 	/// The last indexed nodes of each run, sharing their ids with `by_block`.
 	by_run:   HashMap<Rc<str>, Vec<Rc<str>>>,
+	revision: u64,
 }
 
 impl Index {
+	/// The revision of the work runs and their visibility choices used by find.
+	pub(crate) const fn revision(&self) -> u64 {
+		self.revision
+	}
+
+	fn changed(&mut self) {
+		self.revision = self.revision.wrapping_add(1);
+	}
 	/// Replaces the touched runs' entries, removing all old memberships
 	/// first: a block can move from one changed run to another.
 	fn refresh(&mut self, heads: &HashMap<String, Head>, touched: &HashSet<String>) {
+		if touched.is_empty() {
+			return;
+		}
+		self.changed();
 		for key in touched {
 			if let Some(ids) = self.by_run.remove(key.as_str()) {
 				for id in ids {
@@ -1669,6 +1682,8 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 		}
 	}
 	cx.st.transcript.folds.insert(key, head);
+	// Reinserting the head can change the order in which find scans the runs.
+	cx.st.transcript.fold_index.changed();
 }
 
 /// Mounts the line of step `step` (its first block id) of the run at `run`,
@@ -1942,6 +1957,7 @@ fn disclosure(st: &State, id: &str) -> Option<String> {
 /// Shows the run at `key` as its head says, then measures `main` again
 /// (its blocks' heights changed).
 fn refold<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+	st.transcript.fold_index.changed();
 	let plan = apply(ui, st, key, true);
 	let region = st.regions[0];
 	place(ui, st, key, region, &plan);

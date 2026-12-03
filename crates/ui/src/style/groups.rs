@@ -589,8 +589,8 @@ pub(super) struct ValuesDraft<'a> {
 	scratch:       [Vec<Value>; GROUP_COUNT],
 	/// Bitset of built-in groups staged in `scratch`.
 	dirty:         u32,
-	/// Bitset of built-in groups modified more than once (which may revert).
-	rewritten:     u32,
+	/// First proven difference from each base, or `u8::MAX` if unknown.
+	first_diff:    [u8; GROUP_COUNT],
 	/// Staged registered groups (`reset`, `inherited`).
 	reg_dirty:     [Option<Vec<Value>>; 2],
 	/// Bitset of registered groups modified more than once.
@@ -614,7 +614,7 @@ impl<'a> ValuesDraft<'a> {
 			reg_base:      [&reset.registered[0], &inherited.registered[1]],
 			scratch:       SCRATCH.take(),
 			dirty:         0,
-			rewritten:     0,
+			first_diff:    [u8::MAX; GROUP_COUNT],
 			reg_dirty:     [None, None],
 			reg_rewritten: 0,
 			late:          OnceCell::new(),
@@ -644,14 +644,15 @@ impl<'a> ValuesDraft<'a> {
 	pub(super) fn get_mut(&mut self, p: Property) -> &mut Value {
 		if let Some(&(g, i)) = PLACE.get(p.index()) {
 			let g = usize::from(g);
-			let i = usize::from(i);
 			let bit = 1u32 << g;
 			if self.dirty & bit == 0 {
 				self.dirty |= bit;
 				self.scratch[g].extend_from_slice(self.base[g]);
 			}
-			self.rewritten |= bit;
-			return &mut self.scratch[g][i];
+			if self.first_diff[g] == i {
+				self.first_diff[g] = u8::MAX;
+			}
+			return &mut self.scratch[g][usize::from(i)];
 		}
 		let (g, i) = registered_place(p);
 		self.reg_rewritten |= 1 << g;
@@ -672,10 +673,11 @@ impl<'a> ValuesDraft<'a> {
 	fn store(&mut self, p: Property, value: Value) {
 		if let Some(&(g, i)) = PLACE.get(p.index()) {
 			let g = usize::from(g);
-			let i = usize::from(i);
 			let bit = 1u32 << g;
 			if self.dirty & bit == 0 {
 				self.dirty |= bit;
+				self.first_diff[g] = i;
+				let i = usize::from(i);
 				let base = &self.base[g];
 				let scratch = &mut self.scratch[g];
 				scratch.reserve(base.len());
@@ -683,8 +685,10 @@ impl<'a> ValuesDraft<'a> {
 				scratch.push(value);
 				scratch.extend_from_slice(&base[i + 1..]);
 			} else {
-				self.rewritten |= bit;
-				self.scratch[g][i] = value;
+				if self.first_diff[g] == i {
+					self.first_diff[g] = u8::MAX;
+				}
+				self.scratch[g][usize::from(i)] = value;
 			}
 			return;
 		}
@@ -725,15 +729,15 @@ impl<'a> ValuesDraft<'a> {
 			if self.dirty & bit == 0 {
 				return Rc::clone(self.base[g]);
 			}
+			let base = self.base[g];
 			let scratch = &mut self.scratch[g];
-			let rewritten = self.rewritten & bit != 0;
-			let rc = if let Some(old) = old
-				&& (!Rc::ptr_eq(&old.groups[g], self.base[g]) || rewritten)
-				&& old.groups[g].as_ref() == scratch.as_slice()
+			let previous = old.map(|old| &old.groups[g]).filter(|old| !Rc::ptr_eq(old, base));
+			let rc = if let Some(previous) = previous
+				&& previous.as_ref() == scratch.as_slice()
 			{
-				Rc::clone(&old.groups[g])
-			} else if rewritten && scratch.as_slice() == self.base[g].as_ref() {
-				Rc::clone(self.base[g])
+				Rc::clone(previous)
+			} else if self.first_diff[g] == u8::MAX && base.as_ref() == scratch.as_slice() {
+				Rc::clone(base)
 			} else {
 				scratch.drain(..).collect()
 			};

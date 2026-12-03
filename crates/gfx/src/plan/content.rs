@@ -21,6 +21,8 @@ impl Canvas {
 		hash: u64,
 	) {
 		let scale = surf.scale;
+		let glyph_scale = surf.glyph_scale;
+		let scaled = scale != glyph_scale;
 		// Glyph runs have no rect: their paints lie in the scene's px.
 		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.offset, scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
@@ -31,8 +33,7 @@ impl Canvas {
 		// Glyphs only drop clip levels, so the whole stack decides the
 		// pipeline.
 		let pathless = clips_pathless(&surf.clips, surf.clips.len());
-		let pipe = if paint_idx == NONE && effects.is_none() && scale == surf.glyph_scale && pathless
-		{
+		let pipe = if paint_idx == NONE && effects.is_none() && !scaled && pathless {
 			Pipe::Text
 		} else {
 			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
@@ -43,7 +44,7 @@ impl Canvas {
 			content:   hash,
 			placement: [
 				scale,
-				surf.glyph_scale,
+				glyph_scale,
 				surf.anchor.x,
 				surf.anchor.y,
 				offset.x,
@@ -111,7 +112,6 @@ impl Canvas {
 			.map(|r| &scene.glyph_effects[r.clone()]);
 		let placing = tracing::trace_span!("place_glyphs", count = range.len()).entered();
 		for (i, g) in scene.glyphs[range].iter().enumerate() {
-			let effect = run_effects.and_then(|effects| effects.get(i)).copied();
 			// The prepass placed every glyph that found room.
 			let slot = match sh.atlas.lookup(g.key) {
 				Lookup::Placed(slot) => slot,
@@ -121,14 +121,13 @@ impl Canvas {
 					continue;
 				},
 			};
-			let mut ink = Rect::new(
-				g.x + surf.offset[0] + slot.left as f32 / surf.glyph_scale,
-				g.y + surf.offset[1] - slot.top as f32 / surf.glyph_scale,
-				slot.w as f32 / surf.glyph_scale,
-				slot.h as f32 / surf.glyph_scale,
-			);
-			let e = effect.unwrap_or_default();
-			if effect.is_some() {
+			let (tex_w, tex_h) = (slot.w as f32, slot.h as f32);
+			let [left, top, w, h] =
+				(Vec4::new(slot.left as f32, slot.top as f32, tex_w, tex_h) / glyph_scale)
+					.to_array();
+			let mut ink = Rect::new(g.x + surf.offset[0] + left, g.y + surf.offset[1] - top, w, h);
+			let effect = run_effects.and_then(|effects| effects.get(i));
+			let blur = if let Some(e) = effect {
 				if !(e.offset.x.is_finite()
 					&& e.offset.y.is_finite()
 					&& e.scale.x.is_finite()
@@ -148,8 +147,11 @@ impl Canvas {
 					size[0],
 					size[1],
 				);
-			}
-			let quad = ink.outset(3.0 * e.blur.max(0.0));
+				e.blur.max(0.0)
+			} else {
+				0.0
+			};
+			let quad = ink.outset(3.0 * blur);
 			if !quad.intersects(&vis) {
 				clipped = true;
 				continue;
@@ -157,24 +159,23 @@ impl Canvas {
 			if !(quad.x + quad.w > quad.x && quad.y + quad.h > quad.y) {
 				clipped = true;
 			}
-			let mut p = prim(if slot.color {
-				kind::GLYPH_COLOR
-			} else {
-				kind::GLYPH
+			let mut p = prim(match (slot.color, effect.is_some() || scaled) {
+				(false, false) => kind::GLYPH,
+				(true, false) => kind::GLYPH_COLOR,
+				(false, true) => kind::GLYPH_EFFECT,
+				(true, true) => kind::GLYPH_COLOR_EFFECT,
 			});
 			p.quad = quad;
 			p.rect = ink;
-			p.p0 = [slot.page as f32, 0.0, 0.0, 0.0];
-			if effect.is_some() || scale != surf.glyph_scale {
-				p.kind = if slot.color {
-					kind::GLYPH_COLOR_EFFECT
-				} else {
-					kind::GLYPH_EFFECT
-				};
-				p.p0 = [slot.page as f32, e.opacity.clamp(0.0, 1.0), e.blur.max(0.0), 0.0];
+			p.p0 = [slot.page as f32, 0.0, blur, 0.0];
+			if let Some(e) = effect {
+				p.p0[1] = e.opacity.clamp(0.0, 1.0);
 				p.r0 = [e.scale[0].signum(), e.scale[1].signum(), 0.0, 0.0];
+			} else if scaled {
+				p.p0[1] = 1.0;
+				p.r0 = [1.0, 1.0, 0.0, 0.0];
 			}
-			p.p1 = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
+			p.p1 = [slot.x as f32, slot.y as f32, tex_w, tex_h];
 			p.color = color;
 			p.paint = paint_idx;
 			span = Some(match span {

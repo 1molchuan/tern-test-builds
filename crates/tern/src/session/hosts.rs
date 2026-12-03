@@ -41,6 +41,7 @@ use stencil_plugins::{
 	lens::{Lenses, Rules},
 	widget::HostWidget,
 };
+use stencil_term::{Config, Theme};
 #[cfg(desktop)]
 use stencil_thread::Wake;
 use web_time::Instant;
@@ -316,6 +317,8 @@ pub struct Host {
 	pub(super) git:    Option<GitLink>,
 	/// Its plugins ([`HostPlugins`]).
 	pub plugins:       HostPlugins,
+	/// The settings shared by terminal restores while the host's inputs agree.
+	mirror_config:     Option<Arc<Config>>,
 	/// How to reach it (remote hosts).
 	#[cfg(native)]
 	pub(super) spec:   Option<HostSpec>,
@@ -630,6 +633,7 @@ impl Host {
 	/// its screens run the built-in lenses `builtin` leaves on.
 	pub(super) fn local(next: u64, builtin: Registry) -> Self {
 		Self {
+			mirror_config: None,
 			plugins: HostPlugins::new(builtin),
 			id: LOCAL,
 			name: crate::daemon::identity::hostname(),
@@ -658,6 +662,22 @@ impl Host {
 			#[cfg(native)]
 			asked: false,
 		}
+	}
+
+	/// The settings for restoring this host's terminals with the window's current look.
+	pub(super) fn mirror_config(&mut self, theme: &Theme, scrollback: usize) -> Arc<Config> {
+		if let Some(config) = &self.mirror_config
+			&& config.scrollback_lines == scrollback
+			&& &config.theme == theme
+			&& config.lenses.as_ref().is_some_and(|lenses| {
+				std::ptr::addr_eq(Arc::as_ptr(lenses), Arc::as_ptr(&self.plugins.lenses))
+			})
+		{
+			return Arc::clone(config);
+		}
+		let config = Arc::new(super::profile::config(*theme, scrollback, self.plugins.lenses.clone()));
+		self.mirror_config = Some(Arc::clone(&config));
+		config
 	}
 
 	/// Whether it is this machine.
@@ -1625,6 +1645,7 @@ impl Session {
 			.ok_or_else(|| stencil_i18n::tr!("cli.session_hosts.too_many_hosts").into_owned())?;
 		self.hosts.push(Host {
 			id,
+			mirror_config: None,
 			plugins: HostPlugins::new(self.lenses.clone()),
 			named: name.is_some(),
 			name: name.unwrap_or_else(|| spec.name()),

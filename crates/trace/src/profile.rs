@@ -453,11 +453,9 @@ where
 		push(Mark { at, kind: Kind::Begin(span.metadata(), args) });
 	}
 
-	fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
-		let at = now();
-		if ctx.span(id).is_some() {
-			push(Mark { at, kind: Kind::End });
-		}
+	fn on_exit(&self, _: &Id, _: Context<'_, S>) {
+		// `Filtered` has already checked that this ID exists and is enabled.
+		push(Mark { at: now(), kind: Kind::End });
 	}
 }
 

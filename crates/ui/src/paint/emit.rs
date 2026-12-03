@@ -40,7 +40,12 @@
 //! (a terminal block scrolling by) keeps its recording while the window still
 //! covers what shows, and is merely referenced at its new place.
 
-use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
+use std::{
+	cell::{Cell, OnceCell},
+	ops::Range,
+	rc::Rc,
+	sync::Arc,
+};
 
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
@@ -238,14 +243,13 @@ pub struct Emitter<'a> {
 
 /// What the layer of a stacking context holds, for its bounds
 /// ([`Emitter::layer`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Holds {
+enum Holds<'a> {
 	/// The context's subtree, painted inline.
 	Subtree,
 	/// A fragment root's recording over its border box and the ink its
 	/// subtree paints past it ([`overflow_window`]), and what the root paints
 	/// around it itself ([`own_ink`]).
-	Recording,
+	Recording(&'a OnceCell<gfx::Rect>),
 }
 
 /// What of a box [`Emitter::paint_box`] paints.
@@ -849,7 +853,8 @@ impl<'a> Emitter<'a> {
 		let outer = plan.geos[geo as usize];
 		let inner = plan.geos[inner as usize];
 		self.sync(plan, outer.clip);
-		let layer = self.root_layer(plan, push);
+		let overflow = OnceCell::new();
+		let layer = self.root_layer(plan, push, &overflow);
 		let plain = inner.clip == outer.clip
 			&& layer.slot.is_none()
 			&& layer.opacity >= 1.0
@@ -862,7 +867,7 @@ impl<'a> Emitter<'a> {
 		let translation = plain
 			.then(|| geometry::as_translation(&layer.transform))
 			.flatten();
-		let mut barrier = self.placement(plan, push).filter(|_| layer.slot.is_none());
+		let mut barrier = self.placement(plan, push, &overflow).filter(|_| layer.slot.is_none());
 		let (origin, space) = if let Some(t) = translation {
 			// Nothing to composite: the fragment lands at the translation,
 			// its box snapping from there as from a layer's local origin.
@@ -901,7 +906,7 @@ impl<'a> Emitter<'a> {
 			});
 			state.windowed && state.barrier.is_some()
 		};
-		let (fragment, at) = self.record(plan, push, end, seen);
+		let (fragment, at) = self.record(plan, push, end, seen, overflow.into_inner());
 		if windowed_barrier {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
@@ -926,7 +931,7 @@ impl<'a> Emitter<'a> {
 	/// [`Self::check_barriers`] derives again to compare. Its bounds hold the
 	/// recording and the root's own ink ([`Holds::Recording`]) unless the
 	/// root is windowed (its window may reach past its border box).
-	fn root_layer(&mut self, plan: &Plan, push: usize) -> gfx::Layer {
+	fn root_layer(&mut self, plan: &Plan, push: usize, overflow: &OnceCell<gfx::Rect>) -> gfx::Layer {
 		let Item::Push { node, geo, space } = plan.items[push] else {
 			unreachable!("a fragment root's context starts with its layer");
 		};
@@ -935,7 +940,7 @@ impl<'a> Emitter<'a> {
 		let holds = if self.doc.paint.windowed(node) {
 			Holds::Subtree
 		} else {
-			Holds::Recording
+			Holds::Recording(overflow)
 		};
 		self.layer(node, plan.geos[geo as usize].origin, transform, holds)
 	}
@@ -946,7 +951,12 @@ impl<'a> Emitter<'a> {
 	/// [`Self::root_layer`] a layer of its own). `None` when it paints
 	/// inline, or composites under a clip of its own, by more than a
 	/// translation or in a layer a value slot forces.
-	fn placement(&self, plan: &Plan, push: usize) -> Option<super::Placement> {
+	fn placement(
+		&self,
+		plan: &Plan,
+		push: usize,
+		overflow: &OnceCell<gfx::Rect>,
+	) -> Option<super::Placement> {
 		self.fragment_end(plan, push)?;
 		let (Item::Push { node, geo, space: Some(space) }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
@@ -966,10 +976,15 @@ impl<'a> Emitter<'a> {
 			size: gfx::Size::new(n.layout.width, n.layout.height),
 			windowed: false,
 			window: None,
-			full: overflow_window(self.doc, node, self.device),
+			full: self.fragment_overflow(node, overflow),
 			style: Rc::clone(&n.style.computed),
 			layer: None,
 		})
+	}
+
+	/// Measures the root's recording bounds once for its layer and placement.
+	fn fragment_overflow(&self, node: NodeId, overflow: &OnceCell<gfx::Rect>) -> gfx::Rect {
+		*overflow.get_or_init(|| overflow_window(self.doc, node, self.device))
 	}
 
 	/// Before painting: the barrier roots that repainted themselves
@@ -1034,12 +1049,13 @@ impl<'a> Emitter<'a> {
 				}
 				(state.windowed, state.window, state.seen, state.scale, was.layer.is_some())
 			};
-			let mut now = self.placement(plan, at);
+			let overflow = OnceCell::new();
+			let mut now = self.placement(plan, at, &overflow);
 			if let Some(now) = &mut now {
 				now.windowed = windowed;
 				now.window = window;
 				if layered {
-					now.layer = Some(self.root_layer(plan, at));
+					now.layer = Some(self.root_layer(plan, at, &overflow));
 				}
 			}
 			let kept = fragments
@@ -1103,7 +1119,7 @@ impl<'a> Emitter<'a> {
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
-				self.record(plan, at, end, seen);
+				self.record(plan, at, end, seen, None);
 			}
 		}
 	}
@@ -1141,6 +1157,7 @@ impl<'a> Emitter<'a> {
 		push: usize,
 		end: usize,
 		seen: Option<gfx::Rect>,
+		overflow: Option<gfx::Rect>,
 	) -> (Arc<gfx::Fragment>, Vec2) {
 		let (Item::Push { node, geo, .. }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
@@ -1152,7 +1169,7 @@ impl<'a> Emitter<'a> {
 		// What a recording of the whole subtree covers: the border box and
 		// the ink its subtree paints past it, so a fragment draws what the
 		// subtree painted inline would.
-		let overflow = overflow_window(self.doc, node, self.device);
+		let overflow = overflow.unwrap_or_else(|| overflow_window(self.doc, node, self.device));
 		let (seen, covered) = {
 			let fragments = self.doc.paint.fragments.borrow();
 			let state = &fragments[&node];
@@ -1372,7 +1389,7 @@ impl<'a> Emitter<'a> {
 			}
 		})?;
 		self.top();
-		Ok(self.record(plan, push, end, None).0)
+		Ok(self.record(plan, push, end, None, None).0)
 	}
 
 	/// Paints what of fragment root `node` (box at `origin`) lies outside its
@@ -1480,7 +1497,7 @@ impl<'a> Emitter<'a> {
 		node: NodeId,
 		origin: Vec2,
 		transform: Option<Mat4>,
-		holds: Holds,
+		holds: Holds<'_>,
 	) -> gfx::Layer {
 		let doc = self.doc;
 		let n = doc.node(node);
@@ -1520,7 +1537,7 @@ impl<'a> Emitter<'a> {
 		} else {
 			let ink = match holds {
 				Holds::Subtree => source_ink(doc, node),
-				Holds::Recording => own_ink(n).union(&overflow_window(doc, node, self.device)),
+				Holds::Recording(overflow) => own_ink(n).union(&self.fragment_overflow(node, overflow)),
 			};
 			ink.translate(local[0], local[1])
 		};

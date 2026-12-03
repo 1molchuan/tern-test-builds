@@ -160,8 +160,7 @@ impl Accessibility {
 		if !self.active.get() || (self.needs_full.get() && update.tree.is_none()) {
 			return;
 		}
-		let update = self.scaled(update, backing_scale(view));
-		if self.apply(update) {
+		if self.apply(update, backing_scale(view)) {
 			self.needs_full.set(false);
 		}
 	}
@@ -179,7 +178,7 @@ impl Accessibility {
 			return;
 		};
 		let update = TreeUpdate { nodes: Vec::new(), tree: None, tree_id: TreeId::ROOT, focus };
-		self.apply(self.scaled(update, scale));
+		self.apply(update, scale);
 	}
 
 	/// Tells the adapter whether the view has keyboard focus (its window is
@@ -242,7 +241,7 @@ impl Accessibility {
 	/// Applies `update` to the adapter and raises its events after releasing
 	/// the borrow; returns whether the adapter took it (it exists and is not
 	/// in use).
-	fn apply(&self, update: TreeUpdate) -> bool {
+	fn apply(&self, update: TreeUpdate, scale: f64) -> bool {
 		let events = {
 			let Ok(mut adapter) = self.adapter.try_borrow_mut() else {
 				return false;
@@ -250,6 +249,15 @@ impl Accessibility {
 			let Some(adapter) = adapter.as_mut() else {
 				return false;
 			};
+			let previous_focus = self.focus.get();
+			let update = self.scaled(update, scale);
+			if update.tree_id == TreeId::ROOT
+				&& update.tree.is_none()
+				&& update.nodes.is_empty()
+				&& previous_focus == Some(update.focus)
+			{
+				return true;
+			}
 			adapter.update_if_active(|| update)
 		};
 		self.raise(events);
@@ -282,10 +290,19 @@ impl Accessibility {
 		let Some(root) = root else {
 			return update;
 		};
-		if let Some((_, node)) = update.nodes.iter_mut().find(|(id, _)| *id == root) {
+		let same_scale = self.scale.get().to_bits() == scale.to_bits();
+		if let Some(at) = update.nodes.iter().position(|(id, _)| *id == root) {
+			let node = &mut update.nodes[at].1;
+			if update.tree.is_none()
+				&& same_scale
+				&& self.root.borrow().as_ref().is_some_and(|(_, old)| old == node)
+			{
+				update.nodes.remove(at);
+				return update;
+			}
 			self.root.replace(Some((root, node.clone())));
 			scale_root(node, scale);
-		} else if self.scale.get().to_bits() != scale.to_bits()
+		} else if !same_scale
 			&& let Some((_, node)) = self.root.borrow().as_ref()
 		{
 			let mut node = node.clone();
@@ -404,6 +421,9 @@ mod tests {
 			focus:   NodeId(2),
 		};
 		assert!(a11y.scaled(incremental(), 2.0).nodes.is_empty());
+		let mut repeated = incremental();
+		repeated.nodes.push((NodeId(1), tree().nodes.remove(0).1));
+		assert!(a11y.scaled(repeated, 2.0).nodes.is_empty());
 
 		let rescaled = a11y.scaled(incremental(), 1.0);
 		assert_eq!(rescaled.nodes.len(), 1);

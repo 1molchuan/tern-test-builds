@@ -754,10 +754,9 @@ pub struct TargetPool {
 	msaa_ops:         Vec<Option<Msaa>>,
 	/// Filter params copying a target into its shadow.
 	copy_params:      u32,
-	/// This plan's sense row (`Tex::Sense`), made at its upload when it
-	/// senses and handed to the reader with its requests after encoding
-	/// ([`Canvas::take_senses`]).
-	pub(crate) sense: Option<Target>,
+	/// This plan's sense row (`Tex::Sense`), assigned at upload and handed
+	/// to the reader with its requests after encoding ([`Canvas::take_senses`]).
+	pub(crate) sense: Option<crate::sense::SenseTarget>,
 }
 
 /// Caches that outlive a plan: rasters, backdrop results, path tiles and
@@ -788,10 +787,12 @@ pub struct LayerCaches {
 }
 
 /// The uploaded frame streams and whether the last upload is still held whole.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct UploadState {
 	/// Frame of the last upload.
 	uploaded:   u64,
+	/// One-row upload targets; a pending readback keeps its row shared.
+	sense_rows: [Option<crate::sense::SenseTarget>; 3],
 	/// The streams of the plans' instances, data and uniforms with the
 	/// bindings reading them: none before the first upload, and grown ones
 	/// are let go [`POOL_FRAMES`] after the last.
@@ -1080,7 +1081,7 @@ impl Canvas {
 				glyph_scratch:    HashMap::default(),
 				prepared:         None,
 			},
-			stream: UploadState { uploaded: 0, frame_data: None, held: false },
+			stream: UploadState::default(),
 			#[cfg(feature = "custom-gpu")]
 			device: device.clone(),
 			timings: crate::FrameTimings::default(),

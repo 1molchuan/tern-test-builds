@@ -176,8 +176,9 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 		customs:    SmallVec::new(),
 		unresolved: SmallVec::new(),
 	};
-	each_declaration(input, |d| declared.apply(d));
-	let vars = custom_properties(&declared.customs, input.parent.map(|p| &p.vars), input.old_vars);
+	each_declaration::<false>(input, |d| declared.apply(d));
+	let parent = &input.parent.unwrap_or(input.initial).vars;
+	let vars = custom_properties(&declared.customs, parent, input.old_vars);
 	compute(input, &declared, vars)
 }
 
@@ -186,14 +187,15 @@ pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 /// variables takes these.
 pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 	let mut customs: SmallVec<[(&str, &str); 4]> = SmallVec::new();
-	each_declaration(input, |item| {
+	each_declaration::<true>(input, |item| {
 		if let Item::Decl(d) = item
 			&& let DeclValue::Custom { name, value } = &d.value
 		{
 			customs.push((name.as_str(), value.as_str()));
 		}
 	});
-	custom_properties(&customs, input.parent.map(|p| &p.vars), input.old_vars)
+	let parent = &input.parent.unwrap_or(input.initial).vars;
+	custom_properties(&customs, parent, input.old_vars)
 }
 
 /// Calls `f` with every declaration that applies, in ascending cascade
@@ -201,8 +203,12 @@ pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 /// ([`SheetOrigin`]) with presentational hints before the first author rule,
 /// then the inline ones (the typed slots after the text declarations).
 /// `!important` ones walk the ranks in reverse, inline `!important` between
-/// the override's and the user's.
-fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
+/// the override's and the user's. `CUSTOM_ONLY` skips rules that declare no
+/// custom properties, without changing where hints or inline text enter.
+fn each_declaration<'a, const CUSTOM_ONLY: bool>(
+	input: &CascadeInput<'a>,
+	mut f: impl FnMut(Item<'a>),
+) {
 	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
 	let mut hints = Some(input.hints);
 	for m in input.matched.iter().filter(|m| m.pseudo == input.pseudo) {
@@ -210,6 +216,9 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 			&& let Some(hints) = hints.take()
 		{
 			hints.iter().for_each(&mut decl);
+		}
+		if CUSTOM_ONLY && !m.rule.has_custom() {
+			continue;
 		}
 		m.rule
 			.declarations()
@@ -224,7 +233,9 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 			.iter()
 			.filter(|d| !d.important)
 			.for_each(&mut decl);
-		inline.slotted().for_each(|p| f(Item::Slot(p)));
+		if !CUSTOM_ONLY {
+			inline.slotted().for_each(|p| f(Item::Slot(p)));
+		}
 	}
 	let mut decl = |d: &'a Declaration| f(Item::Decl(d));
 	let mut inline = input.inline;
@@ -242,6 +253,9 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 				.for_each(&mut decl);
 		}
 		for m in rank.iter().filter(|m| m.pseudo == input.pseudo) {
+			if CUSTOM_ONLY && !m.rule.has_custom() {
+				continue;
+			}
 			m.rule
 				.declarations()
 				.iter()
@@ -262,15 +276,12 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 /// element's declarations (their own `var()` references substituted).
 fn custom_properties(
 	customs: &[(&str, &str)],
-	parent: Option<&Rc<Vars>>,
+	parent: &Rc<Vars>,
 	old: Option<&Rc<Vars>>,
 ) -> Rc<Vars> {
-	let inherited = || parent.cloned().unwrap_or_default();
 	if customs.is_empty() {
-		return inherited();
+		return Rc::clone(parent);
 	}
-	let empty = Vars::default();
-	let parent_map: &Vars = parent.map_or(&empty, |p| &**p);
 	let mut own: SmallVec<[(&str, &str); 4]> = SmallVec::new();
 	for &(name, raw) in customs {
 		match own.iter_mut().find(|(n, _)| *n == name) {
@@ -278,7 +289,7 @@ fn custom_properties(
 			None => own.push((name, raw)),
 		}
 	}
-	let get = |name: &str| parent_map.get(name).map(|v| &**v);
+	let get = |name: &str| parent.get(name).map(Rc::as_ref);
 	let lookup = |name: &str| match own.iter().find(|(n, _)| *n == name) {
 		Some(&(_, raw)) => match raw.trim() {
 			"initial" => None,
@@ -300,19 +311,17 @@ fn custom_properties(
 			(name, value)
 		})
 		.collect();
-	let values: SmallVec<[(&str, Option<&str>); 4]> = values
-		.iter()
-		.map(|(name, value)| (*name, value.as_deref()))
-		.collect();
+	let values = values.iter().map(|(name, value)| (*name, value.as_deref()));
 	if let Some(old) = old
-		&& old.is_with(parent_map, &values)
+		&& !Rc::ptr_eq(old, parent)
+		&& old.is_with(parent, values.clone())
 	{
 		return Rc::clone(old);
 	}
-	if parent.is_some() && values.iter().all(|&(name, value)| get(name) == value) {
-		return inherited();
+	if values.clone().all(|(name, value)| get(name) == value) {
+		return Rc::clone(parent);
 	}
-	Rc::new(parent_map.with(values, old.map(|old| &**old)))
+	Rc::new(parent.with(values, old.map(Rc::as_ref)))
 }
 
 /// A custom property an element declares and its substituted value (`None`:

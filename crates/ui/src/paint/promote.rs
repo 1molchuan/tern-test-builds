@@ -55,6 +55,8 @@ pub(super) struct Promotion {
 	due:         Option<f64>,
 	/// How busy each root with something to promote under it is.
 	loads:       HashMap<NodeId, Load>,
+	/// A quiet build can still reset a busy streak or advance a cooldown.
+	load_live:   bool,
 	/// Consecutive builds the painters in the last build asked to repaint.
 	timed:       HashMap<NodeId, Timed>,
 	/// The running effects at the last assessment.
@@ -305,24 +307,23 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	// Refuse a root the last build drew without a barrier. One not visited
 	// (e.g. the plan culled its enclosing virtual item) can still work.
 	let last = frame - 1;
-	let ineffective: SmallVec<[NodeId; 4]> = {
-		let fragments = doc.paint.fragments.borrow();
-		p.promoted
-			.keys()
-			.copied()
-			.filter(|t| {
-				fragments
-					.get(t)
-					.is_some_and(|s| s.barrier.is_none() && s.attempted == last)
-			})
-			.collect()
-	};
-	for &t in &ineffective {
+	let promoted = p.promoted.len();
+	p.promoted.retain(|&t, _| {
+		let ineffective = doc
+			.paint
+			.fragments
+			.get_mut()
+			.get(&t)
+			.is_some_and(|s| s.barrier.is_none() && s.attempted == last);
+		if ineffective {
+			p.refused.insert(t, now + REFUSE_MS);
+			doc.set_recording(t, Recording::Inline);
+			tracing::debug!(?t, "promoted root not drawn as a barrier: refused");
+		}
+		!ineffective
+	});
+	if p.promoted.len() != promoted {
 		p.invalidate();
-		p.refused.insert(t, now + REFUSE_MS);
-		p.promoted.remove(&t);
-		doc.set_recording(t, Recording::Inline);
-		tracing::debug!(?t, "promoted root not drawn as a barrier: refused");
 	}
 	let mut next = std::mem::take(&mut p.next);
 	next.clear();
@@ -359,13 +360,15 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 		p.groups.clear();
 		p.stops.clear();
 		p.loads.clear();
+		p.load_live = false;
 		p.due = None;
 		p.next = next;
 		doc.paint.promotion = p;
 		return;
 	}
 	let key = (doc.layout_revision(doc.root()), doc.extensions.reach());
-	if p.assessed != Some(key) || p.sources != next {
+	let mut changed = p.assessed != Some(key) || p.sources != next;
+	if changed {
 		let mut groups = std::mem::take(&mut p.groups);
 		assess_groups(doc, &p, &next, &mut groups);
 		p.loads
@@ -380,34 +383,68 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 		}
 	}
 	p.next = next;
+	if !changed
+		&& p.due.is_none()
+		&& !p.load_live
+		&& (doc.paint.dirty_nodes.is_empty() || p.stops.is_empty())
+	{
+		doc.paint.promotion = p;
+		return;
+	}
 	repainted(doc, &mut p, frame);
-	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
-	// Promoted roots under a root that records every build anyway.
-	let mut shed: SmallVec<[(NodeId, NodeId); 4]> = SmallVec::new();
+	p.load_live = false;
 	for g in &p.groups {
-		if !g.can_promote() {
+		if g.can_promote() {
+			let load = p.loads.entry(g.root).or_default();
+			let was_loaded = load.loaded;
+			let loaded = load.note(g.busy, now);
+			changed |= was_loaded != loaded;
+			p.load_live |= loaded || load.run != 0;
+		} else {
 			// Nothing to promote under it: its load starts over when there is.
 			p.loads.remove(&g.root);
-		} else if p.loads.entry(g.root).or_default().note(g.busy, now) {
-			shed.extend(
-				g.targets
-					.iter()
-					.copied()
-					.filter(|t| p.promoted.contains_key(t))
-					.map(|t| (g.root, t)),
-			);
-		} else {
-			wanted.extend_from_slice(&g.targets);
 		}
 	}
-	for (root, t) in shed {
-		p.promoted.remove(&t);
-		doc.set_recording(t, Recording::Inline);
-		tracing::debug!(?root, ?t, "the root around it records every build: promotion stopped");
+	// Repeated repaints under a root already too busy to promote only
+	// advance its load; they do not change which targets are wanted.
+	if changed || p.due.is_some() {
+		reconcile(doc, &mut p, now);
 	}
-	// Roots promoted already keep their place under the cap.
-	wanted.sort_by_key(|t| !p.promoted.contains_key(t));
-	wanted.truncate(MAX_PROMOTED);
+	doc.paint.promotion = p;
+}
+
+fn reconcile(doc: &mut Document, p: &mut Promotion, now: f64) {
+	for g in &p.groups {
+		if p.loads.get(&g.root).is_some_and(|load| load.loaded) {
+			for &t in &g.targets {
+				if p.promoted.remove(&t).is_some() {
+					doc.set_recording(t, Recording::Inline);
+					let root = g.root;
+					tracing::debug!(
+						?root,
+						?t,
+						"the root around it records every build: promotion stopped"
+					);
+				}
+			}
+		}
+	}
+	// Preserve group/target order within each priority, without collecting
+	// or sorting candidates that cannot make the cap.
+	let mut wanted = SmallVec::<[NodeId; MAX_PROMOTED]>::new();
+	let mut fresh = SmallVec::<[NodeId; MAX_PROMOTED]>::new();
+	for g in &p.groups {
+		if !g.can_promote() || p.loads.get(&g.root).is_some_and(|load| load.loaded) {
+			continue;
+		}
+		for &t in &g.targets {
+			let priority = if p.promoted.contains_key(&t) { &mut wanted } else { &mut fresh };
+			if priority.len() < MAX_PROMOTED {
+				priority.push(t);
+			}
+		}
+	}
+	wanted.extend(fresh.into_iter().take(MAX_PROMOTED - wanted.len()));
 	for &t in &wanted {
 		if let Some(pr) = p.promoted.get_mut(&t) {
 			pr.idle = None;
@@ -417,30 +454,25 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 		}
 	}
 	let mut due: Option<f64> = None;
-	let mut demote: SmallVec<[NodeId; 4]> = SmallVec::new();
-	for (&t, pr) in &mut p.promoted {
+	p.promoted.retain(|&t, pr| {
 		if wanted.contains(&t) {
-			continue;
+			return true;
 		}
 		let since = *pr.idle.get_or_insert(now);
 		if now - since >= DEMOTE_MS || !doc.contains(t) {
-			demote.push(t);
-		} else {
-			due = Some(due.map_or(since + DEMOTE_MS, |d| d.min(since + DEMOTE_MS)));
+			// Ignored for a removed node.
+			doc.set_recording(t, Recording::Inline);
+			return false;
 		}
-	}
-	for t in demote {
-		p.promoted.remove(&t);
-		// Ignored for a removed node.
-		doc.set_recording(t, Recording::Inline);
-	}
+		due = Some(due.map_or(since + DEMOTE_MS, |d| d.min(since + DEMOTE_MS)));
+		true
+	});
 	p.due = due;
 	if let Some(at) = due
 		&& !doc.occluded
 	{
 		doc.wake_at(at);
 	}
-	doc.paint.promotion = p;
 }
 
 /// Assesses the motion sources and removes targets already isolated by a

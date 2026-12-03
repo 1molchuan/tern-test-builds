@@ -733,10 +733,9 @@ impl View {
 			if !moving && *settled {
 				continue;
 			}
-			let text = crate::clock::rate_text(rate.value(now), unit);
-			if ui.text_content(*el) != text {
-				ui.set_text(*el, &text);
-			}
+			// The rate owns a plain text label; set_text checks it in place
+			// before invoking text effects or invalidating layout.
+			ui.set_text(*el, &crate::clock::rate_text(rate.value(now), unit));
 			*settled = !moving;
 			if moving {
 				due(now);

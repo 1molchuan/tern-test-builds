@@ -82,11 +82,9 @@ impl Record {
 		self.nodes.is_empty() && self.subtrees.is_empty()
 	}
 
-	/// Forgets everything recorded, keeping allocations the size of what
-	/// was recorded this time (an update walks the map: a past burst must
-	/// not size it for good).
+	/// Forgets everything recorded, keeping a working set for the next update.
 	pub(super) fn clear(&mut self) {
-		self.nodes.trim();
+		self.nodes.trim_keeping(SCRATCH_RESERVE);
 		self.nodes.clear();
 		self.changed.clear();
 		self.subtrees.clear();
@@ -610,6 +608,8 @@ pub(super) struct Cache {
 	entries:    HashMap<NodeId, Entry>,
 	/// The window node the platform holds (`None` before the first update).
 	window:     Option<Node>,
+	/// Inherited locale used to build the window.
+	window_locale: Locality,
 	/// The focus the platform holds.
 	focus:      Option<AkId>,
 	/// Invalidation pass counter.
@@ -731,18 +731,29 @@ impl Cache {
 	/// with it nor held by the platform already: empty for an update the
 	/// platform can apply (its adapter panics on any of them).
 	pub(super) fn dangling(&self, update: &TreeUpdate) -> Vec<AkId> {
-		let sent: HashSet<AkId> = update.nodes.iter().map(|(id, _)| *id).collect();
+		let mut sent = None;
 		update
 			.nodes
 			.iter()
 			.flat_map(|(_, node)| node.children())
 			.copied()
-			.filter(|&child| !sent.contains(&child) && is_node(child) && !self.live(child))
+			.filter(|&child| {
+				is_node(child)
+					&& !self.live(child)
+					&& !sent
+						.get_or_insert_with(|| {
+							update.nodes.iter().map(|(id, _)| *id).collect::<HashSet<_>>()
+						})
+						.contains(&child)
+			})
 			.collect()
 	}
 
 	/// Marks what the `record`ed changes affect.
 	pub(super) fn invalidate(&mut self, doc: &Document, record: &Record) {
+		if record.is_empty() {
+			return;
+		}
 		let names = Names::new();
 		self.pass += 1;
 		self.scratch.bare.clear();
@@ -1304,19 +1315,34 @@ pub(super) fn update(
 	let locale = Locality::default().at(doc.node(doc.root()), &names);
 	let mut w =
 		Walk { doc, names, cache, sink: Sink::default(), focused: doc.focused(), items: true };
-	w.visit(doc.root(), Ctx::root(locale), false, force);
-	let window = window(doc, title, w.cache.scratch.kids.split_off(0), locale);
+	let walked = w.visit_root(Ctx::root(locale), force);
+	let bounds = window_bounds(doc);
+	let title = title.filter(|t| !t.is_empty());
 	let mut claimed = HashSet::default();
-	match w.cache.window.replace(window) {
-		Some(old) => {
-			let window = w.cache.window.as_ref().expect("window");
-			if old != *window {
-				w.sink.diff(WINDOW, old.children(), window.children());
-				w.sink.nodes.push((WINDOW, window.clone()));
-			}
-		},
-		None => w.reach(WINDOW, &mut claimed),
+	if w.cache.window.as_ref().is_none_or(|old| {
+		old.bounds() != Some(bounds)
+			|| old.label() != title
+			|| w.cache.window_locale != locale
+			|| (walked && old.children() != w.cache.scratch.kids.as_slice())
+	}) {
+		let kids = if walked {
+			w.cache.scratch.kids.clone()
+		} else {
+			w.cache.window.as_ref().expect("window").children().to_vec()
+		};
+		let window = window(bounds, title, kids, locale);
+		match w.cache.window.replace(window) {
+			Some(old) => {
+				let window = w.cache.window.as_ref().expect("window");
+				if old != *window {
+					w.sink.diff(WINDOW, old.children(), window.children());
+					w.sink.nodes.push((WINDOW, window.clone()));
+				}
+			},
+			None => w.reach(WINDOW, &mut claimed),
+		}
 	}
+	w.cache.window_locale = locale;
 	w.settle(claimed);
 	let Walk { cache, sink, focused, .. } = w;
 	let focus = focused
@@ -1337,9 +1363,8 @@ const TRIM_FLOOR: usize = 1024;
 
 /// Scratch lookups alternate between small diffs and subtree-sized walks.
 /// Keep their high-water allocation up to twice this many slots per table;
-/// after an exceptional peak, leave room for another ordinary walk. The
-/// retained tree and `Record::nodes` (iterated even for small diffs) instead
-/// track their live size.
+/// after an exceptional peak, leave room for another ordinary walk. Maps
+/// that retain live tree entries instead track their live size.
 pub(super) const SCRATCH_RESERVE: usize = 4096;
 
 /// A hash table whose capacity can be cut back to its length.
@@ -1418,8 +1443,13 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 		focused: doc.focused(),
 		items: shape == Shape::Platform,
 	};
-	w.visit(doc.root(), Ctx::root(locale), false, true);
-	let window = window(doc, title, std::mem::take(&mut cache.scratch.kids), locale);
+	w.visit_root(Ctx::root(locale), true);
+	let window = window(
+		window_bounds(doc),
+		title,
+		std::mem::take(&mut cache.scratch.kids),
+		locale,
+	);
 	// Everything a fresh walk exposes is reachable.
 	let mut nodes = Vec::with_capacity(cache.entries.len() + 1);
 	nodes.push((WINDOW, window));
@@ -1436,13 +1466,18 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 	TreeUpdate { nodes, tree: Some(info()), tree_id: TreeId::ROOT, focus }
 }
 
-/// The root `Window` node of `doc` titled `title` with children `kids`.
-fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>, locale: Locality) -> Node {
+/// Bounds of the synthetic window in viewport coordinates.
+fn window_bounds(doc: &Document) -> Rect {
+	ak_rect(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport))
+}
+
+/// The root `Window` node titled `title` with children `kids`.
+fn window(bounds: Rect, title: Option<&str>, kids: Vec<AkId>, locale: Locality) -> Node {
 	let mut window = Node::new(Role::Window);
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		window.set_label(title);
 	}
-	window.set_bounds(ak_rect(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport)));
+	window.set_bounds(bounds);
 	window.set_children(kids);
 	locale.apply(&mut window, Locality::default());
 	window
@@ -1498,12 +1533,21 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-	/// Visits `id` and its subtree in context `ctx` (`moved`: an ancestor's
-	/// frame moved; `force`: rebuild everything), pushing what it
-	/// contributes to the current sibling list.
-	fn visit(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
+	/// Visits the root, returning false if the window's cached children stand.
+	fn visit_root(&mut self, ctx: Ctx, force: bool) -> bool {
+		let id = self.doc.root();
 		let n = self.doc.node(id);
-		self.visit_node(id, n, ctx, moved, force);
+		if !force
+			&& n.pseudo.is_none()
+			&& self.cache.window.is_some()
+			&& self.cache.entries.get(&id).is_some_and(|e| {
+				!e.stale && !e.moved && !e.below && e.ctx == ctx && e.parent == n.parent
+			})
+		{
+			return false;
+		}
+		self.visit_node(id, n, ctx, false, force);
+		true
 	}
 
 	/// Visits node `id` (`n`) and its subtree in context `ctx`.
@@ -1694,19 +1738,21 @@ impl<'a> Walk<'a> {
 		} else {
 			old_frame
 		};
-		let inner = match &n.kind {
-			NodeKind::Element(tag) => self.inner(id, *tag, ctx),
-			NodeKind::Text(_) => ctx,
-		};
-		let inner = if exposed { inner.exposed() } else { inner };
-		// The children's frame is this one, or (without a box) the holder's.
-		let children = match frame {
-			Some(_) => Moved::of(any && frame != old_frame, own, perspective(n)),
-			None => Moved::all(any),
-		};
 		let start = self.cache.scratch.kids.len();
-		let walked_kids = walked && (below || children.inline);
+		let shifted = any && frame != old_frame;
+		// With no walked children, their frame and context are immaterial.
+		let walked_kids = walked && (below || own || shifted || (any && frame.is_none()));
 		if walked_kids {
+			// The children's frame is this one, or (without a box) the holder's.
+			let children = match frame {
+				Some(_) => Moved::of(shifted, own, own && perspective(n)),
+				None => Moved::all(any),
+			};
+			let inner = match &n.kind {
+				NodeKind::Element(tag) => self.inner(id, *tag, ctx),
+				NodeKind::Text(_) => ctx,
+			};
+			let inner = if exposed { inner.exposed() } else { inner };
 			for &child in &n.children {
 				let c = doc.node(child);
 				self.visit_node(child, c, inner, children.child(c), false);

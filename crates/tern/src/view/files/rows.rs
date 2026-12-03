@@ -263,10 +263,12 @@ pub struct Slot {
 	name_lc:    String,
 	/// Whether `data-kind` says `dir` (`None`: not set yet).
 	is_dir:     Option<bool>,
-	/// The node shown.
-	node:       NodeIx,
+	/// The entry and compact chain shown.
+	entry:      Option<Row>,
 	/// The tree generation it was filled at.
 	generation: u64,
+	/// The catalog and locale revision of the text it shows.
+	locale:     u64,
 	/// The icon shown.
 	icon:       Option<Icon>,
 	/// Its `<svg>` (mounted with the slot, so a first fill lays out no new
@@ -320,6 +322,8 @@ pub struct Fill<'a> {
 	runs:    Vec<(usize, usize, bool)>,
 	/// The view settings.
 	view:    View,
+	/// The catalog and locale revision for this fill.
+	locale:  u64,
 	/// Places among siblings.
 	sets:    &'a mut Sets,
 	/// How the rows moved, played by this sync's fills.
@@ -368,8 +372,9 @@ impl Fill<'_> {
 			ic,
 			name_lc: String::new(),
 			is_dir: None,
-			node: NodeIx::NONE,
+			entry: None,
 			generation: u64::MAX,
+			locale: u64::MAX,
 			icon: None,
 			svg,
 			label: String::new(),
@@ -396,11 +401,24 @@ impl Fill<'_> {
 		if let Some(motion) = &self.motion {
 			slot.motion = motion.start(ui, node, row);
 		}
-		self.paint(ui, node, slot, r, row);
+		self.refresh(ui, node, slot, r, row);
 	}
 
-	/// Writes row `r` (index `row`) into the slot, only what changed.
-	fn paint(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, r: Row, row: usize) {
+	/// Repaints only when the entry or its row state changed.
+	fn refresh(&mut self, ui: &mut Ui<Tern>, node: NodeId, slot: &mut Slot, r: Row, row: usize) {
+		let bits = self.bits(r, row);
+		if slot.entry != Some(r)
+			|| slot.generation != self.tree.generation()
+			|| slot.row != row
+			|| slot.bits != bits
+			|| slot.locale != self.locale
+		{
+			self.paint(ui, node, slot, r, row, bits);
+		}
+	}
+
+	/// The visible and accessible state of `r` independent of the slot showing it.
+	fn bits(&self, r: Row, row: usize) -> u32 {
 		let tree = self.tree;
 		let tail = r.tail;
 		let kind = tree.kind(tail);
@@ -430,29 +448,43 @@ impl Fill<'_> {
 		set(Bit::CUT, self.cut.contains(&tail) || tree.is_cut(tail));
 		set(Bit::HERE, self.here == Some(tail));
 		set(Bit::HERE_IN, self.here_in.contains(&tail));
-		set(Bit::OPEN_FILE, self.opened.contains_key(&tail));
-		set(Bit::DIRTY, self.opened.get(&tail).copied().unwrap_or(false));
+		let opened = self.opened.get(&tail).copied();
+		set(Bit::OPEN_FILE, opened.is_some());
+		set(Bit::DIRTY, opened == Some(true));
 		set(Bit::CUR, self.cur == Some(tail));
-		set(Bit::MATCH, self.filter.as_ref().is_some_and(|(m, _)| m.contains(&tail)));
+		if let Some((matched, _)) = &self.filter {
+			let matched = matched.contains(&tail);
+			set(Bit::MATCH, matched);
+			set(Bit::DIM, !matched);
+		}
 		// Styling follows the wire value, not the localized row text.
 		set(Bit::DENIED, dir && tree.error(tail) == Some("No permission"));
-		set(
-			Bit::DIM,
-			self
-				.filter
-				.as_ref()
-				.is_some_and(|(m, _)| !m.contains(&tail)),
-		);
+		bits
+	}
+
+	/// Writes row `r` (index `row`) into the slot, only what changed.
+	fn paint(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		node: NodeId,
+		slot: &mut Slot,
+		r: Row,
+		row: usize,
+		bits: u32,
+	) {
+		let tree = self.tree;
+		let tail = r.tail;
+		let dir = bits & Bit::DIR != 0;
 		let status = if dir {
 			tree.aggregate(tail)
 		} else {
 			tree.status(tail)
 		};
-		let fresh = slot.node != r.node || slot.generation != tree.generation() || slot.row != row;
 		// A row element taking another entry (a fold above it moved the rows
 		// through the pool) shows that entry's chevron at once: only a folder
 		// folding in place turns it (`.swap`, files.css).
-		let swapped = slot.node != r.node;
+		let swapped = slot.entry.is_none_or(|old| old.node != r.node);
+		let fresh = swapped || slot.generation != tree.generation() || slot.row != row;
 
 		if slot.depth != r.depth {
 			slot.depth = r.depth;
@@ -590,8 +622,9 @@ impl Fill<'_> {
 			slot.aria.clone_from(&self.text);
 			ui.set_attr(node, "aria-label", self.text.clone());
 		}
-		slot.node = r.node;
+		slot.entry = Some(r);
 		slot.generation = tree.generation();
+		slot.locale = self.locale;
 		slot.bits = bits;
 	}
 
@@ -1007,6 +1040,7 @@ fn run(app: &mut Tern, step: Step) {
 		hits: Vec::new(),
 		text: String::new(),
 		runs: Vec::new(),
+		locale: stencil_i18n::revision(),
 		view: settings,
 		sets: &mut view.sets,
 		motion: if matches!(step, Step::Sync { .. }) {
@@ -1113,7 +1147,7 @@ fn sticky(
 			ui.set_attr(*node, "data-k", k.to_string());
 			ui.style(*node).set(Property::Top, tops[k]);
 			if let Some(r) = fill.flat.get(row) {
-				fill.paint(ui, *node, slot, r, row);
+				fill.refresh(ui, *node, slot, r, row);
 			}
 			ui.remove_attr(*node, "role");
 			ui.remove_attr(*node, "tabindex");

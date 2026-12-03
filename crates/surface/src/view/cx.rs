@@ -22,19 +22,37 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	/// in it is detached, and a child shown elsewhere ([`port`]) stays there.
 	/// Kinds that own their children add the result to [`Mounted::kids`].
 	pub fn place_children<S: AsRef<str>>(&mut self, slot: NodeId, ids: &[S]) -> Vec<String> {
-		let mut els = Vec::with_capacity(ids.len());
-		let mut placed = Vec::with_capacity(ids.len());
+		let mut placed = Vec::new();
+		self.place_children_into(slot, ids, &mut placed);
+		placed
+	}
+
+	/// Draws children into a slot, reusing the mounted id list.
+	pub(crate) fn place_children_into<S: AsRef<str>>(
+		&mut self,
+		slot: NodeId,
+		ids: &[S],
+		placed: &mut Vec<String>,
+	) {
+		placed.reserve(ids.len().saturating_sub(placed.len()));
+		let mut n = 0;
 		for id in ids {
 			let id = id.as_ref();
-			if let Some(el) = sync_node(self, id) {
-				if !self.st.walk.ported.contains_key(id) {
-					els.push(el);
-				}
-				placed.push(id.to_owned());
+			if sync_node(self, id).is_none() {
+				continue;
 			}
+			match placed.get_mut(n) {
+				Some(old) if old != id => {
+					old.clear();
+					old.push_str(id);
+				},
+				Some(_) => {},
+				None => placed.push(id.to_owned()),
+			}
+			n += 1;
 		}
-		place(self.ui, slot, &els);
-		placed
+		placed.truncate(n);
+		walk::place_mounted(self.ui, self.st, slot, placed);
 	}
 
 	/// Removes node `id`'s element and forgets it and its drawn

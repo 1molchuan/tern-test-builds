@@ -99,6 +99,8 @@ pub struct Visibility {
 	listed:         bool,
 	/// Keys an entry of [`VisibilityState::found`].
 	cached:         bool,
+	/// The [`VisibilityState::moves`] generation this box was queued in.
+	queued:         u64,
 	/// The [`VisibilityState::walk`] of the last [`affected`] walk that
 	/// reached it.
 	walked:         u64,
@@ -120,6 +122,8 @@ pub struct VisibilityState {
 	/// next one looks at what lies inside them (and at a virtual container
 	/// whose item one is).
 	pub moved:   Vec<NodeId>,
+	/// Generation of the pending move list.
+	moves:       u64,
 	/// Virtual containers whose items or window changed since the last
 	/// [`check`].
 	pub touched: Vec<NodeId>,
@@ -173,6 +177,7 @@ impl Default for VisibilityState {
 			auto:      Vec::new(),
 			dirty:     false,
 			moved:     Vec::new(),
+			moves:     1,
 			touched:   Vec::new(),
 			lazy:      true,
 			measuring: Vec::new(),
@@ -199,14 +204,15 @@ impl VisibilityState {
 
 	/// Box `id` moved, resized or scrolled: the next [`check`] looks inside
 	/// it.
-	pub fn moved(&mut self, id: NodeId) {
-		if self.dirty {
+	pub fn moved(&mut self, id: NodeId, visibility: &mut Visibility) {
+		if self.dirty || visibility.queued == self.moves {
 			return;
 		}
 		if self.moved.len() >= MOVED_MAX {
 			self.dirty = true;
 			self.moved.clear();
 		} else {
+			visibility.queued = self.moves;
 			self.moved.push(id);
 		}
 	}
@@ -405,6 +411,7 @@ pub fn check(doc: &mut Document) -> bool {
 	}
 	let full = std::mem::take(&mut doc.visibility.dirty);
 	let mut moved = std::mem::take(&mut doc.visibility.moved);
+	doc.visibility.moves += 1;
 	let mut touched = std::mem::take(&mut doc.visibility.touched);
 	let mut scratch = std::mem::take(&mut doc.visibility.scratch);
 	let mut geometry = std::mem::take(&mut doc.visibility.geometry);
@@ -766,14 +773,16 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 pub fn commit_batch(doc: &mut Document) {
 	for id in std::mem::take(&mut doc.visibility.measuring) {
 		if doc.contains(id) {
-			doc.nodes[id].visibility.measuring = false;
-			doc.visibility.moved(id);
+			let v = &mut doc.nodes[id].visibility;
+			v.measuring = false;
+			doc.visibility.moved(id, v);
 		}
 	}
 	for id in std::mem::take(&mut doc.visibility.deferred) {
 		if doc.contains(id) {
-			doc.nodes[id].visibility.deferred = false;
-			doc.visibility.moved(id);
+			let v = &mut doc.nodes[id].visibility;
+			v.deferred = false;
+			doc.visibility.moved(id, v);
 		}
 	}
 }
@@ -812,7 +821,7 @@ pub fn styled(doc: &mut Document, node: NodeId, was: Option<K>, is: Option<K>) {
 		restructured(doc, node);
 	}
 	style::content_visibility_changed(doc, node, matches!(is, Some(K::Auto | K::Hidden)));
-	doc.visibility.moved(node);
+	doc.visibility.moved(node, &mut doc.nodes[node].visibility);
 }
 
 /// Holds every `content-visibility: auto` ancestor of `node` relevant

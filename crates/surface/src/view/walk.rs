@@ -56,46 +56,51 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 	}
 }
 
+/// Repairs a slot only when its drawn children are not already in DOM order.
+pub(super) fn place_mounted<A: 'static>(ui: &mut Ui<A>, st: &State, slot: NodeId, kids: &[String]) {
+	let ported = &st.walk.ported;
+	let els = kids
+		.iter()
+		.filter(|id| ported.is_empty() || !ported.contains_key(id.as_str()))
+		.map(|id| st.nodes[id].el);
+	let current = ui.children(slot);
+	let in_place = if current.len() == kids.len() {
+		current.iter().copied().eq(els.clone())
+	} else {
+		placed_children(ui, slot).eq(els.clone())
+	};
+	if !in_place {
+		let els = els.collect::<Vec<_>>();
+		place(ui, slot, &els);
+	}
+}
+
+fn same_children(kids: &[String], ids: &[Arc<str>]) -> bool {
+	kids.len() == ids.len() && kids.iter().zip(ids).all(|(a, b)| **a == **b)
+}
+
 /// Reconciles `node`'s children into `slot`.
 pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
 	let ids = node.children();
-	if m.kids.len() == ids.len() && m.kids.iter().zip(ids).all(|(a, b)| **a == **b) {
-		// Membership is unchanged, but a child can replace its element or
-		// move slots. Compare the *resulting* elements against the actual
-		// slot, not just their ids or old parents. Only a repair needs a vec.
+	if same_children(&m.kids, ids) {
 		m.kids.retain(|id| sync_node(cx, id).is_some());
-		let ported = &cx.st.walk.ported;
-		let els = m
-			.kids
-			.iter()
-			.filter(|id| !ported.contains_key(id.as_str()))
-			.map(|id| cx.st.nodes[id].el);
-		let kids = cx.ui.children(slot);
-		let in_place = if kids.len() == m.kids.len() {
-			kids.iter().copied().eq(els.clone())
-		} else {
-			placed_children(cx.ui, slot).eq(els.clone())
-		};
-		if !in_place {
-			let els = els.collect::<Vec<_>>();
-			place(cx.ui, slot, &els);
-		}
+		place_mounted(cx.ui, cx.st, slot, &m.kids);
 		return;
 	}
-	let old = std::mem::take(&mut m.kids);
 	// A long child list (a streaming list growing by one) asks by set
 	// rather than scanning every new id per old child.
 	let live: Option<HashSet<&str>> =
 		(ids.len() > LINEAR_LOOKUP).then(|| ids.iter().map(|id| &**id).collect());
-	for old in old {
+	m.kids.retain(|old| {
 		let kept = live
 			.as_ref()
-			.map_or_else(|| ids.iter().any(|id| **id == *old), |live| live.contains(old.as_str()));
+			.map_or_else(|| ids.iter().any(|id| **id == **old), |live| live.contains(old.as_str()));
 		if !kept {
-			release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+			release(cx.ui, cx.st, cx.surface.doc(), old, node.id());
 		}
-	}
-	m.kids = cx.place_children(slot, ids);
+		kept
+	});
+	cx.place_children_into(slot, ids, &mut m.kids);
 }
 
 /// The most entries [`place`] and [`reconcile`] scan per lookup before they
@@ -217,7 +222,13 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 			}
 		},
 		Children::Own => {
-			let old = std::mem::take(&mut m.kids);
+			// A tool draws its children in model order and can reuse the same
+			// id list; other kinds choose which children to draw as they render.
+			let old = if kind == Kind::Tool && same_children(&m.kids, node.children()) {
+				Vec::new()
+			} else {
+				std::mem::take(&mut m.kids)
+			};
 			kinds::render(cx, node, &mut m, pass);
 			for kid in old {
 				if !m.kids.contains(&kid) {

@@ -162,7 +162,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			view::release(cx.ui, cx.st, cx.surface.doc(), &kid, node.id());
 		}
 	} else {
-		let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
+		let ids = node.children();
 		let previews = m
 			.get::<Tool>()
 			.is_some_and(|s| s.collapsed && matches!(s.preview, Preview::Lines(_) | Preview::Tail(_)));
@@ -170,11 +170,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			// Clamped by what its content is estimated to take, so its first
 			// style pass already has what the first fit would add after it and
 			// restyle the whole card for; that fit corrects a wrong guess.
-			let estimate = layout::estimated_height(cx, ids.iter().copied(), cx.st.line);
+			let estimate = layout::estimated_height(cx, ids.iter().map(|id| &**id), cx.st.line);
 			clamp(cx, m, Some(estimate));
 		}
 		if let Some(body) = body {
-			m.kids = cx.place_children(body, &ids);
+			cx.place_children_into(body, ids, &mut m.kids);
 			divide(cx, &m.kids);
 		}
 	}

@@ -41,7 +41,7 @@ mod url;
 use std::{
 	collections::VecDeque,
 	path::PathBuf,
-	sync::atomic::{AtomicU64, Ordering},
+	sync::atomic::{AtomicU16, AtomicU64, Ordering},
 };
 
 use stencil_color::Rgb8;
@@ -472,6 +472,8 @@ pub struct Screen {
 	tsp:       SurfaceState,
 	/// See [`Screen::version`].
 	version:   u64,
+	/// [`Screen::used_rows`] for the current version; zero before it is read.
+	used_rows: AtomicU16,
 }
 
 /// Scrollback, the stashed main grid and the line numbering and markers over
@@ -854,6 +856,7 @@ impl Screen {
 				missing_blobs: Vec::new(),
 			},
 			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+			used_rows: AtomicU16::new(0),
 			config,
 		}
 	}
@@ -871,10 +874,10 @@ impl Screen {
 		self.version
 	}
 
-	/// Takes a new [`Screen::version`]: what the lines read may have
-	/// changed.
+	/// Takes a new [`Screen::version`] and invalidates the occupied row count.
 	fn touch(&mut self) {
 		self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+		*self.used_rows.get_mut() = 0;
 	}
 
 	/// Takes the events raised since the last call, oldest first.

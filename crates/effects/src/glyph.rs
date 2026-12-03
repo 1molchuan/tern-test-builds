@@ -303,8 +303,10 @@ struct Glyphs {
 	morphs:             HashMap<NodeId, PendingMorph>,
 	/// Sparse CSS owners registered by style finalization.
 	css_nodes:          HashSet<NodeId>,
-	/// CSS owners whose style changed since the last publication.
-	css_dirty:          HashSet<NodeId>,
+	/// CSS owners selecting reveal, the only effect that can start on flush.
+	css_reveals:        HashSet<NodeId>,
+	/// CSS owners dirty since publication; `true` if the latest style cleared the effect.
+	css_dirty:          HashMap<NodeId, bool>,
 	/// Published document geometry and text at the last CSS publication.
 	css_layout:         [u64; 2],
 	/// Reduced motion at the last CSS publication.
@@ -331,7 +333,8 @@ impl Glyphs {
 			dirty: Vec::new(),
 			morphs: HashMap::default(),
 			css_nodes: HashSet::default(),
-			css_dirty: HashSet::default(),
+			css_reveals: HashSet::default(),
+			css_dirty: HashMap::default(),
 			css_layout: [0; 2],
 			css_reduced: false,
 			reach: RefCell::default(),
@@ -395,6 +398,7 @@ impl Glyphs {
 		self.remove(node);
 		self.left.remove(&node);
 		self.css_nodes.remove(&node);
+		self.css_reveals.remove(&node);
 		self.css_dirty.remove(&node);
 	}
 
@@ -408,9 +412,12 @@ impl Glyphs {
 		if self.entries.is_empty() {
 			return None;
 		}
-		if !self.reach.borrow().built {
-			self.reach.borrow_mut().build(doc, &self.entries);
+		let cached = self.reach.borrow();
+		if cached.built {
+			return Some(cached);
 		}
+		drop(cached);
+		self.reach.borrow_mut().build(doc, &self.entries);
 		Some(self.reach.borrow())
 	}
 
@@ -515,9 +522,8 @@ impl Glyphs {
 		text_layout(doc, target)
 	}
 
-	/// Publishes CSS-driven glyph state after layout. Only registered owners
-	/// and retained effect entries are visited; static/default documents do
-	/// no work.
+	/// Publishes CSS-driven glyph state after layout: new reveals, dirty CSS
+	/// registrations and retained effect entries.
 	fn css_tick(&mut self, doc: &mut Document) {
 		if self.css_nodes.is_empty() {
 			return;
@@ -532,20 +538,20 @@ impl Glyphs {
 		self.css_layout = layout;
 		self.css_reduced = reduced;
 		let mut pending = std::mem::take(&mut self.css_dirty);
-		let mut nodes = std::mem::take(&mut self.css_nodes);
 		let mut entries = std::mem::take(&mut self.entries);
 		let mut dirty = std::mem::take(&mut self.dirty);
 		let held = entries.len();
-		nodes.retain(|&node| {
-			if !doc.contains(node) {
-				return false;
-			}
-			let mode = text_effect(&doc.node(node).style().computed);
-			if mode == TextEffect::Reveal
-				&& !reduced
-				&& !entries.contains_key(&node)
-				&& (pending.contains(&node) || layout_changed || preference_changed)
-			{
+		let can_start = |entries: &HashMap<NodeId, Entry>, node| {
+			!entries.contains_key(&node)
+				&& (layout_changed || preference_changed || pending.contains_key(&node))
+		};
+		if !reduced && self.css_reveals.iter().any(|&node| can_start(&entries, node)) {
+			// Keep the registration scan's insertion order when starting reveals:
+			// the entry table is also the paint order of retained morph exits.
+			for &node in &self.css_nodes {
+				if !self.css_reveals.contains(&node) || !can_start(&entries, node) {
+					continue;
+				}
 				let mut config = css_config(doc, node, false, 1.0);
 				config.stamp = TextStamp::of(doc, node, layout[0]);
 				config.fingerprint = self.fingerprint(doc, node);
@@ -565,8 +571,12 @@ impl Glyphs {
 				});
 				dirty.push(node);
 			}
-			mode != TextEffect::None
-		});
+		}
+		for (&node, &cleared) in &pending {
+			if cleared {
+				self.css_nodes.remove(&node);
+			}
+		}
 		let mut reach_changed = entries.len() != held;
 		if reach_changed {
 			self.reowned();
@@ -584,7 +594,7 @@ impl Glyphs {
 				return false;
 			}
 			let size = owner_size(doc, owner);
-			let styled = pending.contains(&owner) || size != previous.size;
+			let styled = pending.contains_key(&owner) || size != previous.size;
 			let stamp = if layout_changed {
 				TextStamp::of(doc, target, layout[0])
 			} else {
@@ -641,7 +651,6 @@ impl Glyphs {
 		if reach_changed {
 			self.unreach();
 		}
-		self.css_nodes = nodes;
 		for &node in &dirty {
 			invalidate(doc, node);
 		}
@@ -661,9 +670,15 @@ impl ElementExtension for Glyphs {
 		node: NodeId,
 		style: &ComputedStyle,
 	) -> Interest {
-		if text_effect(style) != TextEffect::None || self.css_nodes.contains(&node) {
+		let mode = text_effect(style);
+		if mode != TextEffect::None || self.css_nodes.contains(&node) {
 			self.css_nodes.insert(node);
-			self.css_dirty.insert(node);
+			if mode == TextEffect::Reveal {
+				self.css_reveals.insert(node);
+			} else {
+				self.css_reveals.remove(&node);
+			}
+			self.css_dirty.insert(node, mode == TextEffect::None);
 			return Interest::Track;
 		}
 		if self.entries.contains_key(&node) || self.left.contains_key(&node) {
@@ -1554,7 +1569,7 @@ impl DocumentGlyphEffects for Document {
 		update(self, |glyphs, doc| {
 			if glyphs.remove(node) {
 				if glyphs.css_nodes.contains(&node) {
-					glyphs.css_dirty.insert(node);
+					glyphs.css_dirty.entry(node).or_insert(false);
 				}
 				invalidate(doc, node);
 			}

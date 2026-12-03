@@ -1354,11 +1354,15 @@ impl<D: Doc> DocWindow<D> {
 	/// Hands the host the accessibility changes since the last update (the
 	/// complete tree with `full`), if any.
 	fn send_accessibility(&mut self, host: &mut Host, full: bool) {
-		let _a11y = tracing::trace_span!("accessibility", full).entered();
 		self.a11y_sent = self.now;
 		self.a11y_due = None;
 		let title = Some(self.title.as_str());
-		if let Some(update) = self.doc.ui().accessibility_update(title, full) {
+		let ui = self.doc.ui();
+		if !full && !ui.accessibility_dirty(title) {
+			return;
+		}
+		let _a11y = tracing::trace_span!("accessibility", full).entered();
+		if let Some(update) = ui.accessibility_update(title, full) {
 			host.update_accessibility(update);
 		}
 	}

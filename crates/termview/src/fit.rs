@@ -40,8 +40,8 @@ impl Grid {
 		}
 		let m = cell.0;
 		ui.style(self.root)
-			.var("--tv-fs", Length::Px(f32::from(m.font)))
-			.var("--tv-lh", Length::Px(m.h));
+			.var("--tv-fs", Length::Px(f32::from(m.font)));
+		self.publish_row_height(ui, m.h);
 		self.sizing.metrics = Some(m);
 		self.sizing.scale = ui.scale;
 		ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
@@ -63,11 +63,18 @@ impl Grid {
 	/// Publishes metrics before layout, so fitting only reads the cells'
 	/// font (the rows in the face last styled: [`Grid::fit`] publishes them
 	/// again when the face changed).
-	pub(super) fn font_style<A: 'static>(&self, ui: &mut Ui<A>) {
+	pub(super) fn font_style<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let h = self.row_height(ui, self.sizing.font);
 		ui.style(self.root)
-			.var("--tv-fs", Length::Px(f32::from(self.sizing.font)))
-			.var("--tv-lh", Length::Px(h));
+			.var("--tv-fs", Length::Px(f32::from(self.sizing.font)));
+		self.publish_row_height(ui, h);
+	}
+
+	fn publish_row_height<A: 'static>(&mut self, ui: &mut Ui<A>, height: f32) {
+		let old = self.sizing.styled_row_h.replace(height);
+		if old.is_none_or(|old| old.to_bits() != height.to_bits()) {
+			ui.style(self.root).var("--tv-lh", Length::Px(height));
+		}
 	}
 
 	/// The height (px) of the rows at font size `font` in the face the cells
@@ -132,7 +139,7 @@ impl Grid {
 			let (h, scale) = (self.row_height(ui, font), ui.scale);
 			let w = self.options.cell_width.apply(advance, scale);
 			// The rows published before layout were the last face's.
-			ui.style(self.root).var("--tv-lh", Length::Px(h));
+			self.publish_row_height(ui, h);
 			self.sizing.face = Some(Face::of(&ui.node(self.drawn.rows_el).style().computed));
 			self.sizing.scale = scale;
 			let m = Metrics { font, w, h, advance };
@@ -147,7 +154,9 @@ impl Grid {
 		let Some(m) = self.sizing.metrics else {
 			return Fit::default();
 		};
-		let gfx::Size { w, h } = self.sizing.size;
+		let Some(gfx::Size { w, h }) = self.sizing.size else {
+			return Fit::default();
+		};
 		let Some((cols, rows)) = grid_size(w - self.sizing.aside, h, m, self.options.padding) else {
 			return Fit::default();
 		};

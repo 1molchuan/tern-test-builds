@@ -3,6 +3,7 @@
 use stencil_color::PremulRgba;
 
 use super::*;
+use crate::sense::SenseTarget;
 
 impl Canvas {
 	/// Puts this plan's instances, data and uniforms where its passes read
@@ -39,15 +40,39 @@ impl Canvas {
 		self.upload_plan(sh, comps_only).then_some(true)
 	}
 
-	/// Writes the needed streams and allocates the plan's sense target.
+	/// Writes the needed streams and assigns the plan's sense target.
 	fn upload_plan(&mut self, sh: &Shared, comps_only: bool) -> bool {
 		self.stage(sh, comps_only);
 		self.stream.uploaded = sh.frame;
 		// Two texels per sense request, read back once the plan's passes ran.
 		let senses = u32::try_from(self.bufs.senses.len()).unwrap_or(u32::MAX / 2);
-		self.targets.sense = (senses > 0)
-			.then(|| crate::renderer::create_target(&self.device, &sh.pipes, 2 * senses, 1));
+		self.targets.sense = (senses > 0).then(|| self.sense_row(sh, 2 * senses));
 		self.stream.held
+	}
+
+	fn sense_row(&mut self, sh: &Shared, width: u32) -> SenseTarget {
+		let mut vacant = None;
+		for slot in &mut self.stream.sense_rows {
+			if let Some(row) = slot {
+				// The batch holds the row until its asynchronous read is done.
+				if SenseTarget::get_mut(row).is_none() {
+					continue;
+				}
+				if row.w >= width {
+					return SenseTarget::clone(row);
+				}
+			}
+			vacant = Some(slot);
+		}
+		let row = SenseTarget::new(create_target(&self.device, &sh.pipes, width, 1));
+		// A stalled reader must not grow the cache; let this row go after
+		// readback if all cached rows are still in flight.
+		if let Some(slot) = vacant
+			&& !row.texture.is_void()
+		{
+			*slot = Some(SenseTarget::clone(&row));
+		}
+		row
 	}
 
 	/// The sense row this plan's passes write and its requests
@@ -58,7 +83,7 @@ impl Canvas {
 	pub(crate) fn take_senses(&mut self) -> Option<crate::sense::SenseBatch> {
 		let target = self.targets.sense.take()?;
 		let tickets = std::mem::take(&mut self.bufs.senses);
-		Some(crate::sense::SenseBatch { texture: target.texture, tickets })
+		Some(crate::sense::SenseBatch { target, tickets })
 	}
 
 	/// Invalidates retained pixels and rasters predicted by an unencoded plan.

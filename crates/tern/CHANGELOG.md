@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - omp in a pane uses the Stencil account Tern is signed in to (Spotlight, `omp stream`) when it has no Stencil sign-in of its own
 
+### Changed
+
+- Smoother scrolling and switching with many panes and agent chats open: each frame takes less work and long frames are rarer
+
 ### Fixed
 
 #### omp & agent chats

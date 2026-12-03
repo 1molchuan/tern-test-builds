@@ -1085,7 +1085,12 @@ impl Session {
 		if pane.is_carly() {
 			return place::Place::default();
 		}
-		place::Place::of(&pane.dir.path, &self.user_home, self.checkout(pane))
+		place::Cached::get(
+			&mut pane.place.borrow_mut(),
+			&pane.dir.path,
+			&self.user_home,
+			self.checkout(pane),
+		)
 	}
 
 	/// Tells the pull request reader ([`crate::pulls`]) which branches the

@@ -53,7 +53,9 @@ use std::sync::{
 	atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(native)]
 use crate::gpu;
+use crate::renderer::Target;
 
 /// Statistics of a backdrop: what lies under a sensing layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +171,13 @@ impl Drop for Ticket {
 	}
 }
 
+/// A sense row shared by its canvas and the batch that reads it.
+#[cfg(native)]
+pub(crate) type SenseTarget = Arc<Target>;
+/// A sense row shared by its canvas and its batch (no readback on the web).
+#[cfg(wasm)]
+pub(crate) type SenseTarget = std::rc::Rc<Target>;
+
 /// A plan's sense row once encoded: the target its requests' draws wrote,
 /// two texels per ticket in order.
 #[derive(Debug)]
@@ -180,7 +189,7 @@ impl Drop for Ticket {
 	)
 )]
 pub struct SenseBatch {
-	pub(crate) texture: gpu::Texture,
+	pub(crate) target:  SenseTarget,
 	pub(crate) tickets: Vec<Ticket>,
 }
 
@@ -215,10 +224,10 @@ pub fn read_back(device: &gpu::Device, batches: Vec<SenseBatch>) {
 /// Reads one batch's row and delivers its tickets.
 #[cfg(native)]
 fn read(device: &gpu::Device, batch: SenseBatch) {
-	let SenseBatch { texture, mut tickets } = batch;
+	let SenseBatch { target, mut tickets } = batch;
 	let n = u32::try_from(tickets.len() * 2).unwrap_or(u32::MAX);
 	let _span = tracing::trace_span!("sense_readback", requests = tickets.len()).entered();
-	let texels = device.read_texture(&texture, [0, 0, n, 1]);
+	let texels = device.read_texture(&target.texture, [0, 0, n, 1]);
 	for (ticket, texels) in tickets.iter_mut().zip(texels.as_chunks::<8>().0) {
 		ticket.stats = BackdropStats::decode(*texels);
 	}

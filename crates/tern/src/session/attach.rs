@@ -2257,13 +2257,16 @@ impl Session {
 		restored: &mut Restored,
 	) -> bool {
 		let _span = tracing::trace_span!("daemon_updates", host).entered();
-		let Some(daemon) = self.host(host).and_then(|h| h.link.client().cloned()) else {
+		let Some(machine) = self.hosts.iter_mut().find(|h| h.id == host) else {
+			return false;
+		};
+		let Some(daemon) = machine.link.client().cloned() else {
 			return false;
 		};
 		let tag = |id: u64| tagged(host, id);
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
-		let config = profile::config(self.looks.theme, self.looks.scrollback, self.host_lenses(host));
+		let config = machine.mirror_config(&self.looks.theme, self.looks.scrollback);
 		// tmux pane mirrors whose screen arrived after the view named them.
 		for mirror in self
 			.panes
@@ -2273,7 +2276,7 @@ impl Session {
 			.flat_map(|t| &mut t.mirrors)
 			.filter(|m| m.term.is_none())
 		{
-			if let Some(term) = daemon.take_terminal(native(mirror.id), config.clone()) {
+			if let Some(term) = daemon.take_terminal(native(mirror.id), (*config).clone()) {
 				mirror.term = Some(term);
 				changed = true;
 			}
@@ -2391,7 +2394,7 @@ impl Session {
 					// the scrollback that waits went with the old one.
 					self.attached.histories.retain(|(id, _)| *id != tag(pane));
 					if self.mirror_host(tag(pane)).is_some() {
-						let term = daemon.take_terminal(pane, config.clone());
+						let term = daemon.take_terminal(pane, (*config).clone());
 						let mirror = self
 							.panes
 							.iter_mut()

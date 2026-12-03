@@ -27,7 +27,7 @@
 //! too, but it goes on its own buffer that a mirroring terminal still
 //! forwards ([`Screen::take_surface_input`]).
 
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use serde_json::{Map, Value, json};
 use stencil_encoding::base64::{Engine as _, STANDARD};
@@ -309,9 +309,11 @@ impl Screen {
 	/// halfway through the redraw ends where the redraw will.
 	#[must_use]
 	pub fn used_rows(&self) -> u16 {
-		// A row below `floor` can never raise `used` above it, so only rows
-		// from `floor` on are scanned: the whole-grid scan fell through to row
-		// 0 on every frame.
+		let cached = self.used_rows.load(Ordering::Relaxed);
+		if cached != 0 {
+			return cached;
+		}
+		// Nothing before `floor` can raise the count.
 		let floor = (self.cursor.row + 1)
 			.max(self.scroll.reached)
 			.min(self.rows);
@@ -322,8 +324,9 @@ impl Screen {
 				line.surface.is_some() || line.has_text()
 			})
 			.map_or(floor, |row| row + 1);
-		let used = content.min(self.rows);
-		u16::try_from(used).unwrap_or(u16::MAX)
+		let used = u16::try_from(content.min(self.rows)).unwrap_or(u16::MAX);
+		self.used_rows.store(used, Ordering::Relaxed);
+		used
 	}
 
 	/// Whether the main screen was erased whole (ED 2, `clear`) and hasn't

@@ -170,28 +170,29 @@ impl Vars {
 	/// Whether this map is `parent.with(own)` (`own` naming each variable
 	/// once), checked without building that: in time of the deltas when
 	/// both share a base, else of every name in scope.
-	pub(super) fn is_with(&self, parent: &Self, own: &[(&str, Option<&str>)]) -> bool {
-		let declared = |name: &str| own.iter().any(|&(n, _)| n == name);
+	pub(super) fn is_with<'a>(
+		&self,
+		parent: &Self,
+		own: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone,
+	) -> bool {
+		let declared = |name: &str| own.clone().any(|(n, _)| n == name);
 		if !Rc::ptr_eq(&self.base, &parent.base) {
-			let added = own
-				.iter()
-				.filter(|&&(name, value)| value.is_some() && parent.get(name).is_none())
-				.count();
-			let removed = own
-				.iter()
-				.filter(|&&(name, value)| value.is_none() && parent.get(name).is_some())
-				.count();
-			return self.len + removed == parent.len + added
-				&& own
-					.iter()
-					.all(|&(name, value)| self.get(name).map(|v| &**v) == value)
+			let mut len = parent.len;
+			for (name, value) in own.clone() {
+				let h = hash(name);
+				if self.at(h, name).map(Rc::as_ref) != value {
+					return false;
+				}
+				len = len + usize::from(value.is_some()) - usize::from(parent.at(h, name).is_some());
+			}
+			return self.len == len
 				&& parent
 					.iter()
 					.all(|(name, value)| declared(name) || self.get(name) == Some(value));
 		}
 		// The delta `parent.with(own)` would have, entry by entry.
 		let mut entries = 0;
-		for &(name, value) in own {
+		for (name, value) in own.clone() {
 			let h = hash(name);
 			match find(&self.delta, h, name) {
 				None if self.base_says(h, name, value) => {},
@@ -443,15 +444,15 @@ mod tests {
 		let parent = root.with([("--a", Some("9"))], None);
 		let own = [("--b", Some("7")), ("--x", Some("1"))];
 		let kid = parent.with(own, None);
-		assert!(kid.is_with(&parent, &own));
+		assert!(kid.is_with(&parent, own.into_iter()));
 		// A value, a name or the parent's delta that differs.
-		assert!(!kid.is_with(&parent, &[("--b", Some("8")), ("--x", Some("1"))]));
-		assert!(!kid.is_with(&parent, &[("--b", Some("7"))]));
-		assert!(!kid.is_with(&root, &own));
+		assert!(!kid.is_with(&parent, [("--b", Some("8")), ("--x", Some("1"))].into_iter()));
+		assert!(!kid.is_with(&parent, [("--b", Some("7"))].into_iter()));
+		assert!(!kid.is_with(&root, own.into_iter()));
 		// A declaration the base's value already says.
 		let same = parent.with([("--c", Some("3"))], None);
-		assert!(same.is_with(&parent, &[("--c", Some("3"))]));
-		assert!(!same.is_with(&parent, &[("--c", None)]));
+		assert!(same.is_with(&parent, [("--c", Some("3"))].into_iter()));
+		assert!(!same.is_with(&parent, [("--c", None)].into_iter()));
 	}
 
 	#[test]
@@ -509,7 +510,8 @@ mod tests {
 		let wide = root.with([("--a", Some("5")), ("--c", Some("3")), ("--d", None)], None);
 		let built = flat(&[("--a", "5"), ("--b", "2"), ("--c", "3")]);
 		assert_eq!(wide, built);
-		assert!(wide.is_with(&root, &[("--a", Some("5")), ("--c", Some("3")), ("--d", None)]));
+		let own = [("--a", Some("5")), ("--c", Some("3")), ("--d", None)];
+		assert!(wide.is_with(&root, own.into_iter()));
 		assert_eq!(changed(&wide, &root), ["--a", "--c"]);
 		assert_eq!(changed(&root, &wide), ["--a", "--c"]);
 		assert_ne!(wide, root);

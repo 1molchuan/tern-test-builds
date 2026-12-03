@@ -401,7 +401,7 @@ impl Grid {
 		if rehit {
 			self.repaint(ui);
 		}
-		self.sync_pulse(ui, shown, rehit);
+		self.sync_pulse(ui, shown, rehit, m);
 		if self.fingers.inline.is_some() {
 			inline::sync(self, ui, term.screen(), m);
 		}
@@ -463,29 +463,46 @@ impl Grid {
 	/// Keeps `.tv-hitpulse` over the find's current match (visible `hit`):
 	/// a new match pops in (`.on`, restarted by alternating `.a`/`.b`, as the
 	/// copy feedback does), a scrolled one only follows.
-	fn sync_pulse<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(u16, u16, u16)>, moved: bool) {
+	fn sync_pulse<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		hit: Option<(u16, u16, u16)>,
+		moved: bool,
+		m: Metrics,
+	) {
 		let pulse = self.flash.pulse;
-		let Some(m) = self.sizing.metrics else { return };
 		let Some((row, col, cols)) = hit else {
-			ui.remove_class(pulse, "on");
+			if self.flash.pulse_rect.take().is_some() {
+				ui.remove_class(pulse, "on");
+			}
 			return;
 		};
-		let top = self.row_top(ui, row);
-		ui.set_style(
-			pulse,
-			InlineStyle::new()
-				.with(P::Left, f32::from(col) * m.w)
-				.with(P::Top, top)
-				.with(P::Width, f32::from(cols) * m.w)
-				.with(P::Height, m.h),
+		let rect = gfx::Rect::new(
+			f32::from(col) * m.w,
+			self.row_top(ui, row),
+			f32::from(cols) * m.w,
+			m.h,
 		);
+		let old = self.flash.pulse_rect.replace(rect);
+		if old != Some(rect) {
+			ui.set_style(
+				pulse,
+				InlineStyle::new()
+					.with(P::Left, rect.x)
+					.with(P::Top, rect.y)
+					.with(P::Width, rect.w)
+					.with(P::Height, rect.h),
+			);
+		}
 		if moved && self.drawn.hit != self.drawn.pulsed {
 			self.drawn.pulsed = self.drawn.hit;
 			self.flash.copy_odd = !self.flash.copy_odd;
 			ui.toggle_class(pulse, "a", self.flash.copy_odd);
 			ui.toggle_class(pulse, "b", !self.flash.copy_odd);
 		}
-		ui.add_class(pulse, "on");
+		if old.is_none() {
+			ui.add_class(pulse, "on");
+		}
 	}
 
 	/// Underlines the host's link over visible `cells` (row, column,

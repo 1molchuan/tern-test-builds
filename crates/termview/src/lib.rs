@@ -690,8 +690,10 @@ fn resized<A: TermHost>(app: &mut A, root: NodeId, size: gfx::Size) {
 		return;
 	};
 	if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
-		grid.sizing.size = size;
-		ui.style(grid.dock.el).var("--tv-h", Length::Px(size.h));
+		let old = grid.sizing.size.replace(size);
+		if old.is_none_or(|old| old.h.to_bits() != size.h.to_bits()) {
+			ui.style(grid.dock.el).var("--tv-h", Length::Px(size.h));
+		}
 	}
 }
 
@@ -968,26 +970,28 @@ struct Typing {
 #[derive(Default)]
 struct Sizing {
 	/// Requested font size (px).
-	font:    u16,
+	font:         u16,
 	/// The measured cell.
-	metrics: Option<Metrics>,
+	metrics:      Option<Metrics>,
 	/// The face (computed family and weight) the cell was measured in.
-	face:    Option<Face>,
+	face:         Option<Face>,
 	/// The device scale the cell was measured at: rows are whole device
 	/// pixels, so another scale measures again.
-	scale:   f32,
+	scale:        f32,
+	/// Row height last published as `--tv-lh`, including before measurement.
+	styled_row_h: Option<f32>,
 	/// Document time the grid last changed size.
-	sized:   f64,
+	sized:        f64,
 	/// The element's layout box (before transforms: a grid moved or scaled
 	/// by a transform, a host's peek or zoom animation, never reflows), as
 	/// its size observer last told it ([`resized`]).
-	size:    gfx::Size,
+	size:         Option<gfx::Size>,
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
-	box_h:   f32,
+	box_h:        f32,
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
-	aside:   f32,
+	aside:        f32,
 }
 
 /// The cells' element and mirrors, and what paints with the runs.
@@ -1211,15 +1215,17 @@ struct Fingers {
 #[derive(Default)]
 struct Flash {
 	/// `.tv-flashes`, the copy flash rectangles' host.
-	flashes:  NodeId,
+	flashes:    NodeId,
 	/// `.tv-copied`, the chip a copy raises.
-	chip:     NodeId,
+	chip:       NodeId,
 	/// `.tv-hitpulse`, the find's current match popping in as it moves.
-	pulse:    NodeId,
+	pulse:      NodeId,
+	/// The hit pulse's last box, `None` while hidden.
+	pulse_rect: Option<gfx::Rect>,
 	/// Document time the copy feedback ends (0: none).
-	copied:   f64,
+	copied:     f64,
 	/// The copy animation's phase (alternates so each copy restarts it).
-	copy_odd: bool,
+	copy_odd:   bool,
 }
 
 /// Where the viewport's top is held inside the surface block it falls in:

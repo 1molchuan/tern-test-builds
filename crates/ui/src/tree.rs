@@ -23,6 +23,8 @@ const REAP_NODES: usize = 1024;
 /// frame that discarded them.
 const REAP_MS: f64 = 8.0;
 
+type ReapBatches = SmallVec<[Vec<Node>; 1]>;
+
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
 	/// node's id never aliases a later node (slotmap versioning). A removed id is still safe to
@@ -1339,14 +1341,14 @@ impl Document {
 	fn free(
 		&mut self,
 		id: NodeId,
-		mut kept: Option<&mut Vec<Vec<Node>>>,
+		mut kept: Option<&mut ReapBatches>,
 		mut on_free: impl FnMut(&mut Self, NodeId),
 	) {
 		if !self.contains(id) {
 			return;
 		}
 		crate::memo::leaving(self, id);
-		self.retain_item_models(id);
+		let mut remaining = self.retain_item_models(id);
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
@@ -1387,11 +1389,16 @@ impl Document {
 			if let Some(freed) = self.nodes.take(node)
 				&& let Some(kept) = &mut kept
 			{
-				if kept.last().is_none_or(|batch| batch.len() >= REAP_NODES) {
-					kept.push(Vec::new());
-				}
-				if let Some(batch) = kept.last_mut() {
+				if let Some(batch) = kept.last_mut().filter(|batch| batch.len() < REAP_NODES) {
 					batch.push(freed);
+				} else {
+					// Size the batch from the prewalk (or the known frontier if
+					// no prewalk ran) so growing it doesn't move large Nodes.
+					let capacity = remaining.max(stack.len() + 1).min(REAP_NODES);
+					remaining = remaining.saturating_sub(capacity);
+					let mut batch = Vec::with_capacity(capacity);
+					batch.push(freed);
+					kept.push(batch);
 				}
 			}
 		}
@@ -1399,14 +1406,17 @@ impl Document {
 	}
 
 	/// Moves nested measurement models out before unlinking their owners.
-	fn retain_item_models(&mut self, id: NodeId) {
+	/// Returns the number of nodes walked, or zero when no walk was needed.
+	fn retain_item_models(&mut self, id: NodeId) -> usize {
 		if self.virtuals.is_empty() || !self.contains(id) {
-			return;
+			return 0;
 		}
+		let mut count = 0;
 		let mut stack = SmallVec::<[NodeId; 24]>::new();
 		stack.push(id);
 		let mut containers = SmallVec::<[NodeId; 8]>::new();
 		while let Some(node) = stack.pop() {
+			count += 1;
 			if self.virtuals.contains_key(&node) {
 				containers.push(node);
 			}
@@ -1423,6 +1433,7 @@ impl Document {
 				crate::memo::dropped(&mut self.memos, container);
 			}
 		}
+		count
 	}
 
 	/// Removes every child of `id`.
@@ -1876,7 +1887,7 @@ impl Document {
 	/// ([`crate::visibility::VisibilityState::moved`]).
 	fn visibility_moved(&mut self, id: NodeId) {
 		if !self.visibility.auto.is_empty() || !self.virtuals.is_empty() {
-			self.visibility.moved(id);
+			self.visibility.moved(id, &mut self.nodes[id].visibility);
 		}
 	}
 
@@ -2129,7 +2140,7 @@ impl<A: 'static> Ui<A> {
 	/// nodes' own storage is dropped on the following frames, at most
 	/// [`REAP_NODES`] nodes each, instead of on this one.
 	pub fn discard(&mut self, id: NodeId) {
-		let mut dead = Vec::new();
+		let mut dead = ReapBatches::new();
 		self.free_subtree(id, Some(&mut dead));
 		let mut delay = REAP_MS;
 		for batch in dead {
@@ -2140,7 +2151,7 @@ impl<A: 'static> Ui<A> {
 
 	/// Frees `id`'s subtree in one pass, dropping its handlers, item closures,
 	/// captures and accessibility listener records alongside each node.
-	fn free_subtree(&mut self, id: NodeId, kept: Option<&mut Vec<Vec<Node>>>) {
+	fn free_subtree(&mut self, id: NodeId, kept: Option<&mut ReapBatches>) {
 		let Self { doc, handlers, items, captures, capturing, .. } = self;
 		doc.free(id, kept, |doc, node| {
 			if !handlers.is_empty()

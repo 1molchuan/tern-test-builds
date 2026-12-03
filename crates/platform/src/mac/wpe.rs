@@ -1188,8 +1188,8 @@ impl PageView {
 		if let (Some(own), Some(layer)) = (this.layer(), this.ivars().layer.as_ref()) {
 			own.addSublayer(layer);
 		}
+		// AppKit doesn't send cursor updates for ActiveAlways areas; pointer moves set it.
 		let options = NSTrackingAreaOptions::MouseMoved
-			| NSTrackingAreaOptions::CursorUpdate
 			| NSTrackingAreaOptions::MouseEnteredAndExited
 			| NSTrackingAreaOptions::ActiveAlways
 			| NSTrackingAreaOptions::InVisibleRect;

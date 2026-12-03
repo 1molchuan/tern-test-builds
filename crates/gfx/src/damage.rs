@@ -556,6 +556,36 @@ struct Prepared {
 	cmds:   Box<[(u64, u32)]>,
 	/// Fingerprints of recorded vertex positions.
 	points: Vec<Positions>,
+	/// One placement of immutable commands that don't change the layer stack.
+	placed: Option<OnceLock<Placed>>,
+}
+
+struct Placed {
+	origin: (u64, u32),
+	start:  usize,
+	hashes: Box<[u64]>,
+}
+
+impl Prepared {
+	fn placed(&self, owner: &Scene, range: std::ops::Range<usize>, origin: Origin) -> Option<&[u64]> {
+		let cache = self.placed.as_ref()?;
+		// Some commands use the anchor's bits directly, not f32 equality.
+		let key = (xy(origin.at.x, origin.at.y), origin.snap.to_bits());
+		let placed = cache.get_or_init(|| Placed {
+			origin: key,
+			start:  range.start,
+			hashes: range
+				.clone()
+				.zip(&owner.local_commands()[range.clone()])
+				.map(|(i, cmd)| cmd_hash(owner, cmd, i, origin, Some(self)))
+				.collect(),
+		});
+		if placed.origin != key {
+			return None;
+		}
+		let start = range.start.checked_sub(placed.start)?;
+		placed.hashes.get(start..start + range.len())
+	}
 }
 
 impl Clone for ChunkHashes {
@@ -577,6 +607,7 @@ impl ChunkHashes {
 	pub(crate) fn prepare(&self, scene: &Scene) {
 		self.0.get_or_init(|| {
 			let mut points = Vec::new();
+			let mut can_place = true;
 			let cmds = scene
 				.local_commands()
 				.iter()
@@ -594,12 +625,17 @@ impl ChunkHashes {
 						Cmd::Stroke { points: span, .. } => {
 							points.push(Positions::new(scene.points[span.range()].iter().copied()));
 						},
+						Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => {
+							can_place = false;
+						},
+						#[cfg(feature = "custom-gpu")]
+						Cmd::Node { .. } => can_place = false,
 						_ => {},
 					}
 					(payload_hash(scene, cmd, i), at)
 				})
 				.collect();
-			Prepared { cmds, points }
+			Prepared { cmds, points, placed: can_place.then(OnceLock::new) }
 		});
 	}
 }
@@ -656,11 +692,10 @@ impl std::fmt::Debug for OpenLayers {
 impl SceneHashes {
 	/// Recomputes the hashes of `scene`, whose images are `images`.
 	///
-	/// A scene hashed again unchanged ([`Scene::stamp`]: an image it draws
-	/// was rewritten in place, a slot moved) rehashes only what reads
-	/// `images`, `slots` or a render node. Its other commands keep the
-	/// hashes [`cmd_hash`] gave them, which only another scene, or this one
-	/// mutated (a new stamp), can change.
+	/// An unchanged scene ([`Scene::stamp`]) rehashes only what reads
+	/// `images`, `slots` or a render node and rebuilds the layer hashes.
+	/// Immutable spliced draws can also keep their hashes across different
+	/// scenes, as long as their enclosing layer's anchor is unchanged.
 	pub fn compute(
 		&mut self,
 		scene: &Scene,
@@ -715,70 +750,77 @@ impl SceneHashes {
 		let open = &mut self.open.0;
 		open.clear();
 		let mut origin = Origin::CANVAS;
-		let commands = scene.segments(0..n).flat_map(|(owner, r)| {
-			let local = owner.local_commands();
+		let mut end = 0;
+		for (owner, range) in scene.segments(0..n) {
+			let start = end;
+			end += range.len();
+			let out = &mut self.cmd[start..end];
 			let cache = owner.cached_hashes.0.get();
-			let start = r.start;
-			local[r]
-				.iter()
-				.enumerate()
-				.map(move |(j, cmd)| (owner, start + j, cmd, cache))
-		});
-		for (i, ((owner, local, cmd, cache), cmd_out)) in
-			commands.zip(self.cmd.iter_mut()).enumerate()
-		{
-			let own = match cmd {
-				Cmd::PushLayer(layer) => {
-					let layer = owner.data.layer(*layer);
-					let mut h = hasher();
-					raster_params(layer, images, &mut h);
-					backdrops += usize::from(layer.reads_backdrop());
-					vibrant += usize::from(layer.vibrancy.is_some());
-					origin = Origin::of(layer);
-					open.push((i, h, (backdrops, vibrant), origin));
-					self.layers.push(i);
-					*cmd_out = 0;
-					continue;
-				},
-				Cmd::PopLayer => {
-					let Some((at, h, before, _)) = open.pop() else {
+			let placed = cache.and_then(|cache| {
+				if same && cache.placed.is_some() {
+					Some(&self.kept[start..end])
+				} else {
+					cache.placed(owner, range.clone(), origin)
+				}
+			});
+			if let Some(hashes) = placed {
+				out.copy_from_slice(hashes);
+				if let Some((_, parent, ..)) = open.last_mut() {
+					for &own in hashes {
+						parent.write_u64(own);
+					}
+				}
+				continue;
+			}
+			let base = range.start;
+			let cmds = &owner.local_commands()[range];
+			for (j, (cmd, cmd_out)) in cmds.iter().zip(out).enumerate() {
+				let i = start + j;
+				let own = match cmd {
+					Cmd::PushLayer(layer) => {
+						let layer = owner.data.layer(*layer);
+						let mut h = hasher();
+						raster_params(layer, images, &mut h);
+						backdrops += usize::from(layer.reads_backdrop());
+						vibrant += usize::from(layer.vibrancy.is_some());
+						origin = Origin::of(layer);
+						open.push((i, h, (backdrops, vibrant), origin));
+						self.layers.push(i);
 						*cmd_out = 0;
 						continue;
-					};
-					origin = open.last().map_or(Origin::CANVAS, |o| o.3);
-					self.end[at] = i + 1;
-					self.backdrop_below[at] = backdrops != before.0;
-					self.vibrant_below[at] = vibrant != before.1;
-					let content = h.finish();
-					self.layer[at] = content;
-					let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
-						*cmd_out = 0;
-						continue;
-					};
-					let layer = owner.data.layer(*layer);
-					let (opacity, transform) = slots.values(layer);
-					let parent = open.last().map_or(Origin::CANVAS, |p| p.3);
-					let at = placement(layer, transform, parent);
-					mix(mix(composite_with_opacity(layer, opacity, images), content), at)
-				},
-				// What live state decides (an image's texels, a render
-				// node's version) is hashed every pass. Every other
-				// command the scene alone decides, so an unchanged one
-				// keeps its hash and a changed one reuses its cached
-				// value or re-hashes it.
-				Cmd::Image { .. } | Cmd::Mask { .. } => {
-					live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
-				},
-				#[cfg(feature = "custom-gpu")]
-				Cmd::Node { .. } => {
-					live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
-				},
-				_ if same => self.kept[i],
-				_ => cmd_hash(owner, cmd, local, origin, cache),
-			};
-			*cmd_out = own;
-			if let Some((_, parent, ..)) = open.last_mut() {
-				parent.write_u64(own);
+					},
+					Cmd::PopLayer => {
+						let Some((at, h, before, _)) = open.pop() else {
+							*cmd_out = 0;
+							continue;
+						};
+						origin = open.last().map_or(Origin::CANVAS, |o| o.3);
+						self.end[at] = i + 1;
+						self.backdrop_below[at] = backdrops != before.0;
+						self.vibrant_below[at] = vibrant != before.1;
+						let content = h.finish();
+						self.layer[at] = content;
+						let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
+							*cmd_out = 0;
+							continue;
+						};
+						let layer = owner.data.layer(*layer);
+						let (opacity, transform) = slots.values(layer);
+						let at = placement(layer, transform, origin);
+						mix(mix(composite_with_opacity(layer, opacity, images), content), at)
+					},
+					Cmd::Image { .. } | Cmd::Mask { .. } => live_hash(owner, cmd, images, origin)
+						.expect("a live command hashes live state"),
+					#[cfg(feature = "custom-gpu")]
+					Cmd::Node { .. } => live_hash(owner, cmd, images, origin)
+						.expect("a live command hashes live state"),
+					_ if same => self.kept[i],
+					_ => cmd_hash(owner, cmd, base + j, origin, cache),
+				};
+				*cmd_out = own;
+				if let Some((_, parent, ..)) = open.last_mut() {
+					parent.write_u64(own);
+				}
 			}
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
@@ -1841,8 +1883,12 @@ mod tests {
 		chunk.pop_layer();
 		chunk.glyphs(&[glyph], &paint);
 		let cached = std::sync::Arc::new(chunk.clone());
+		let mut ink = Scene::new();
+		ink.fill(rect, Radii::ZERO, &paint);
+		ink.glyphs(&[glyph], &paint);
+		let cached_ink = std::sync::Arc::new(ink.clone());
 
-		for under_layer in [false, true] {
+		for under_layer in [true, false, true] {
 			let joined = |shared: bool| {
 				let mut scene = Scene::new();
 				if under_layer {
@@ -1850,8 +1896,10 @@ mod tests {
 				}
 				scene.glyphs(&[glyph], &paint);
 				if shared {
+					scene.append_cached(&cached_ink);
 					scene.append_cached(&cached);
 				} else {
+					scene.append(&mut ink.clone());
 					scene.append(&mut chunk.clone());
 				}
 				scene.extend_glyphs(&[glyph], &paint);

@@ -659,6 +659,17 @@ impl Names {
 }
 
 impl Document {
+	/// Whether an incremental accessibility update has work to do, including
+	/// geometry that [`Self::accessibility_pending`] defers during scrolling.
+	pub fn accessibility_dirty(&self, title: Option<&str>) -> bool {
+		let state = &self.a11y;
+		!state.cache.built()
+			|| !matches!(&state.changes, Changes::Some(record) if record.is_empty())
+			|| state.title.as_deref() != title
+			|| state.focus != self.focused()
+			|| state.contents.values().any(|content| content.generation() != content.seen)
+	}
+
 	/// The accessibility tree changes since the last call, for a window
 	/// titled `title` (see [Updates](self#updates)): `None` when nothing
 	/// the tree shows changed. `full` (an assistive technology just

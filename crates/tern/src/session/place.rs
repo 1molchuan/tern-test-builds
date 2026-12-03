@@ -25,7 +25,7 @@ use std::{
 use stencil_tern_icons::Icon;
 
 use super::tilde;
-use crate::gitinfo::Checkout;
+use crate::gitinfo::{Checkout, Worktree};
 
 /// A pane's directory as the window names it ([`super::Session::place`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,6 +37,41 @@ pub struct Place {
 	/// What kind of directory it is: a folder (scratch directories
 	/// too) or a linked worktree ([`Icon::Tree`]).
 	pub icon:  Icon,
+}
+
+/// One pane's formatted place and the inputs that determine it.
+pub(super) struct Cached {
+	dir:      PathBuf,
+	home:     PathBuf,
+	worktree: Option<(Worktree, Option<String>)>,
+	place:    Place,
+}
+
+impl Cached {
+	/// Reuses the pane's place until its directory, home or linked worktree changes.
+	pub(super) fn get(
+		cache: &mut Option<Self>,
+		dir: &Path,
+		home: &Path,
+		git: Option<&Checkout>,
+	) -> Place {
+		let linked = git.and_then(|g| Some((g.worktree.as_ref()?, g.summary.branch.as_deref())));
+		if let Some(cached) = cache.as_ref()
+			&& cached.dir.as_os_str() == dir.as_os_str()
+			&& cached.home.as_os_str() == home.as_os_str()
+			&& cached.worktree.as_ref().map(|(tree, branch)| (tree, branch.as_deref())) == linked
+		{
+			return cached.place.clone();
+		}
+		let place = Place::of(dir, home, git);
+		*cache = Some(Self {
+			dir: dir.to_owned(),
+			home: home.to_owned(),
+			worktree: linked.map(|(tree, branch)| (tree.clone(), branch.map(str::to_owned))),
+			place: place.clone(),
+		});
+		place
+	}
 }
 
 /// The scratch roots other than `~/tmp`: the system's temporary directory

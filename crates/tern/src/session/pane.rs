@@ -189,6 +189,8 @@ pub struct Pane {
 	/// this machine's name, which a frame asking every pane's label must
 	/// not do again while title and directory hold.
 	pub(super) echo:          RefCell<Option<Echo>>,
+	/// The formatted directory and its inputs, shared by every view of the pane.
+	pub(super) place:         RefCell<Option<super::place::Cached>>,
 	/// What the views outside its surface views last saw of its program's
 	/// surfaces ([`Session::poll`]).
 	pub(super) surface_facts: Option<SurfaceFacts>,
@@ -382,6 +384,7 @@ impl Pane {
 			tmux: None,
 			end_on_success: false,
 			echo: RefCell::new(None),
+			place: RefCell::new(None),
 			surface_facts: None,
 		}
 	}

@@ -791,12 +791,21 @@ impl Dependencies {
 
 	/// Queues the users of an input once each.
 	fn schedule(&mut self, mut head: u32) {
+		let mut last = head;
 		while head != NONE {
-			let user = self.users[head as usize];
+			let link = head;
+			let user = self.users[link as usize];
 			head = user.next;
 			let Some(at) = self.position(user.step) else {
+				// Only live IDs can be copied into the next walk. Splice out
+				// retired links so later replays need not scan them again,
+				// keeping the stored head as an anchor even if it retired.
+				if last != link {
+					self.users[last as usize].next = head;
+				}
 				continue;
 			};
+			last = link;
 			let scheduled = &mut self.scheduled[at as usize];
 			if *scheduled != self.epoch {
 				*scheduled = self.epoch;
