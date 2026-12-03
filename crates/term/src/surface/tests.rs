@@ -1845,6 +1845,19 @@ fn a_surface_that_does_not_listen_is_sent_nothing() {
 }
 
 #[test]
+fn errors_read_the_same_in_every_locale() {
+	// Programs act on them (omp reopens its surface on `unknown surface <sf>`),
+	// so the pane's language must not change them.
+	let de = stencil_i18n::Locale::parse("de").expect("a locale");
+	stencil_i18n::with_locale(de, || {
+		let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+		s.feed(&msg("f", &json!({"sf": "s9", "s": 4, "ops": []})));
+		let error = json!({"ev": "error", "sf": "s9", "s": 4, "msg": "unknown surface s9"});
+		assert_eq!(messages(&s.take_replies()), vec![("e".into(), error)]);
+	});
+}
+
+#[test]
 fn stylesheets_are_set_replaced_and_removed_by_name_under_a_cap() {
 	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
 	let sheet = |name: &str, css: Value| msg("s", &json!({"sf": "s1", "name": name, "css": css}));

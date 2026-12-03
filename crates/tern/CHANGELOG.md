@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's thinking, tool calls and edits no longer go missing from a pane after Tern stalls for a moment
+- omp redraws its view after Tern loses track of it whatever language Tern is set to, not only in English
 
 ## 0.9.42
 

@@ -966,9 +966,7 @@ impl Document {
 			Some("set") => {
 				let id = self.node_id(arg(1))?;
 				let Some(props) = arg(2).and_then(Value::as_object) else {
-					return Err(
-						stencil_i18n::tr!("surface_doc.set_props_must_be_an_object").into_owned(),
-					);
+					return Err("set props must be an object".to_owned());
 				};
 				let node = self.nodes.get_mut(&id).expect("looked up");
 				let mut chat_changed = false;
@@ -1012,7 +1010,7 @@ impl Document {
 			Some("text") => {
 				let id = self.text_node(arg(1))?;
 				let Some(text) = arg(3).and_then(Value::as_str) else {
-					return Err(stencil_i18n::tr!("surface_doc.text_must_be_a_string").into_owned());
+					return Err("text must be a string".to_owned());
 				};
 				let node = self.nodes.get_mut(&id).expect("looked up");
 				match arg(2).and_then(Value::as_str) {
@@ -1026,10 +1024,7 @@ impl Document {
 						node.props.insert("text".into(), Value::String(text.into()));
 					},
 					_ => {
-						return Err(stencil_i18n::tr!(
-							"surface_doc.unknown_text_mode",
-							mode = js_str(arg(2))
-						));
+						return Err(format!("unknown text mode {mode}", mode = js_str(arg(2))));
 					},
 				}
 				node.arrived = now;
@@ -1070,11 +1065,7 @@ impl Document {
 				let (Some(start), Some(end)) =
 					(utf16_to_byte(current, at), utf16_to_byte(current, at + del))
 				else {
-					return Err(stencil_i18n::tr!(
-						"surface_doc.splice_range_splits_a_surrogate_pair",
-						at = at,
-						del = del
-					));
+					return Err(format!("splice range {at}+{del} splits a surrogate pair"));
 				};
 				let insert = js_str(arg(4));
 				let mut next = String::with_capacity(current.len() - (end - start) + insert.len());
@@ -1092,7 +1083,7 @@ impl Document {
 			Some("del") => {
 				let id = self.node_id(arg(1))?;
 				if id == self.root {
-					return Err(stencil_i18n::tr!("surface_doc.cannot_delete_the_root").into_owned());
+					return Err("cannot delete the root".to_owned());
 				}
 				let parent = self.nodes[&id].parent.clone().expect("not the root");
 				self.detach(&id, &parent);
@@ -1146,10 +1137,7 @@ impl Document {
 					Some("start") => ScrollBy::Start,
 					Some("end") => ScrollBy::End,
 					_ => {
-						return Err(stencil_i18n::tr!(
-							"surface_doc.unknown_scroll_amount",
-							amount = js_str(arg(2))
-						));
+						return Err(format!("unknown scroll amount {amount}", amount = js_str(arg(2))));
 					},
 				};
 				let (serial, steps) = match &self.scroll {
@@ -1180,7 +1168,7 @@ impl Document {
 						.map_or_else(|| "undefined".into(), String::from),
 					_ => "undefined".into(),
 				};
-				Err(stencil_i18n::tr!("surface_doc.unknown_op", first = first))
+				Err(format!("unknown op {first}"))
 			},
 		}
 	}
@@ -1196,8 +1184,8 @@ impl Document {
 	) -> Result<(), String> {
 		let wire_id = wire.and_then(Value::as_object).and_then(|o| o.get("id"));
 		if !js_strict_eq(wire_id, id) {
-			return Err(stencil_i18n::tr!(
-				"surface_doc.add_id_mismatch",
+			return Err(format!(
+				"add id {id} does not match node id {node}",
 				id = js_str(id),
 				node = js_str(wire_id)
 			));
@@ -1249,18 +1237,18 @@ impl Document {
 	) -> Result<(), String> {
 		let node = self.node_id(id)?;
 		if node == self.root {
-			return Err(stencil_i18n::tr!("surface_doc.cannot_move_the_root").into_owned());
+			return Err("cannot move the root".to_owned());
 		}
 		let target = self.node_id(parent)?;
 		let mut at = Some(Arc::clone(&target));
 		while let Some(current) = at.take() {
 			if current == node {
-				return Err(stencil_i18n::tr!("surface_doc.move_into_own_subtree", id = js_str(id)));
+				return Err(format!("cannot move {id} into its own subtree", id = js_str(id)));
 			}
 			at.clone_from(&self.nodes[&current].parent);
 		}
 		if js_strict_eq(before, id) {
-			return Err(stencil_i18n::tr!("surface_doc.move_before_itself").into_owned());
+			return Err("move before itself".to_owned());
 		}
 		if !before.is_some_and(Value::is_null) {
 			let sibling_parent = before
@@ -1268,18 +1256,17 @@ impl Document {
 				.and_then(|b| self.nodes.get(b))
 				.and_then(|n| n.parent.as_deref());
 			if sibling_parent != Some(&*target) {
-				return Err(stencil_i18n::tr!(
-					"surface_doc.not_a_child",
+				return Err(format!(
+					"{before} is not a child of {parent}",
 					before = js_str(before),
 					parent = js_str(parent)
 				));
 			}
 		}
 		if self.depth(&target) + 1 + self.height(&node, MAX_DEPTH) > MAX_DEPTH {
-			return Err(stencil_i18n::tr!(
-				"surface_doc.move_of_exceeds_the_depth_limit",
-				node = node.as_ref(),
-				MAX_DEPTH = MAX_DEPTH
+			return Err(format!(
+				"move of {node} exceeds the depth limit ({MAX_DEPTH})",
+				node = node.as_ref()
 			));
 		}
 		let old = self.nodes[&node].parent.clone().expect("not the root");
@@ -1315,26 +1302,19 @@ impl Document {
 		let field = |key: &str| object.and_then(|o| o.get(key));
 		let id = match field("id") {
 			Some(Value::String(id)) if !id.is_empty() => id.as_str(),
-			_ => return Err(stencil_i18n::tr!("surface_doc.node_without_id").into_owned()),
+			_ => return Err("node without id".to_owned()),
 		};
 		let Some(kind) = field("k").and_then(Value::as_str).and_then(Kind::parse) else {
-			return Err(stencil_i18n::tr!("surface_doc.unknown_kind", kind = js_str(field("k"))));
+			return Err(format!("unknown kind {kind}", kind = js_str(field("k"))));
 		};
 		if self.nodes.contains_key(id) || seen.contains(id) {
-			return Err(stencil_i18n::tr!("surface_doc.duplicate_id", id = id));
+			return Err(format!("duplicate id {id}"));
 		}
 		if self.nodes.len() + out.len() >= MAX_NODES {
-			return Err(stencil_i18n::tr!(
-				"surface_doc.surface_node_limit_reached",
-				MAX_NODES = MAX_NODES
-			));
+			return Err(format!("surface node limit ({MAX_NODES}) reached"));
 		}
 		if depth > MAX_DEPTH {
-			return Err(stencil_i18n::tr!(
-				"surface_doc.exceeds_the_depth_limit",
-				id = id,
-				MAX_DEPTH = MAX_DEPTH
-			));
+			return Err(format!("{id} exceeds the depth limit ({MAX_DEPTH})"));
 		}
 		let id: Arc<str> = Arc::from(id);
 		seen.insert(Arc::clone(&id));
@@ -1383,7 +1363,7 @@ impl Document {
 			},
 			Some(Value::String(s)) if s.is_empty() => {},
 			Some(Value::Number(n)) if n.as_f64() == Some(0.0) => {},
-			Some(_) => return Err(stencil_i18n::tr!("surface_doc.node_without_id").into_owned()),
+			Some(_) => return Err("node without id".to_owned()),
 		}
 		Ok(())
 	}
@@ -1463,7 +1443,7 @@ impl Document {
 		id.and_then(Value::as_str)
 			.and_then(|id| self.nodes.get_key_value(id))
 			.map(|(key, _)| Arc::clone(key))
-			.ok_or_else(|| stencil_i18n::tr!("surface_doc.unknown_id", id = js_str(id)))
+			.ok_or_else(|| format!("unknown id {id}", id = js_str(id)))
 	}
 
 	/// [`Document::node_id`] for a node with primary text.
@@ -1471,8 +1451,8 @@ impl Document {
 		let key = self.node_id(id)?;
 		let kind = self.nodes[&key].kind;
 		if !kind.has_text() {
-			return Err(stencil_i18n::tr!(
-				"surface_doc.no_primary_text",
+			return Err(format!(
+				"{key} ({kind}) has no primary text",
 				key = key.as_ref(),
 				kind = kind.as_str()
 			));
@@ -1494,8 +1474,8 @@ impl Document {
 				.iter()
 				.position(|c| *c == sibling.id)
 				.expect("a child of its parent")),
-			_ => Err(stencil_i18n::tr!(
-				"surface_doc.not_a_child",
+			_ => Err(format!(
+				"{before} is not a child of {parent}",
 				before = js_str(before),
 				parent = parent.as_ref()
 			)),
