@@ -65,7 +65,15 @@
 .sf-main {
 	--sf-work-gap: var(--sf-block-gap);
 }
-.sf-main > .sf-work-head {
+/* a run the thoughts closing an answer open starts in that reply, after its words: there its head,
+   lines and steps take back the reply's gap */
+.sf-main > * > :is(.sf-deco, .sf-work) {
+	--sf-work-gap: var(--sf-reply-gap, 0px);
+}
+.sf-main > * > .sf-deco + .sf-work:not(.sf-folded) {
+	margin-top: calc(0px - var(--sf-work-gap));
+}
+.sf-main .sf-work-head {
 	display: flex;
 	align-items: center;
 	gap: 4px;
@@ -77,35 +85,35 @@
 	-webkit-user-select: none;
 	transition: color 0.15s var(--ease);
 }
-.sf-main > .sf-work-head:hover {
+.sf-main .sf-work-head:hover {
 	color: var(--t1);
 	transition-duration: 0s;
 }
-.sf-main > .sf-work-head:focus-visible,
-.sf-main > .sf-work-more:focus-visible,
-.sf-main > .sf-work-line:focus-visible {
+.sf-main .sf-work-head:focus-visible,
+.sf-main .sf-work-more:focus-visible,
+.sf-main .sf-work-line:focus-visible {
 	box-shadow:
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
-.sf-main > .sf-work-head .sf-work-label {
+.sf-main .sf-work-head .sf-work-label {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 /* the pictures the run's reads showed: boxes in a grid over its head, each zooming on a click */
-.sf-main > .sf-work-shots {
+.sf-main .sf-work-shots {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
 }
 /* the pictures render directly below the head (collapsed or open), and any open rows sit
    just beneath them */
-.sf-main > .sf-work-head + .sf-work-shots {
+.sf-main .sf-work-head + .sf-work-shots {
 	margin-top: calc(6px - var(--sf-work-gap));
 }
-.sf-main > .sf-work-shots + :is(.sf-work-more, .sf-work-line, .sf-work:not(.sf-folded)) {
+.sf-main .sf-work-shots + :is(.sf-work-more, .sf-work-line, .sf-work:not(.sf-folded)) {
 	margin-top: calc(6px - var(--sf-work-gap));
 }
 /* square while its picture loads, then as wide as the picture at its height, cropped past half
@@ -131,7 +139,7 @@
 }
 /* the steps an open run holds while its last ones show: its own clickable line below the head,
    with their tools' icons and "+12" */
-.sf-main > .sf-work-more {
+.sf-main .sf-work-more {
 	display: flex;
 	align-items: center;
 	gap: 4px;
@@ -144,21 +152,21 @@
 	-webkit-user-select: none;
 	transition: color 0.15s var(--ease);
 }
-.sf-main > .sf-work-more:hover {
+.sf-main .sf-work-more:hover {
 	color: var(--t1);
 	transition-duration: 0s;
 }
-.sf-main > .sf-work-more .sf-work-more-ic {
+.sf-main .sf-work-more .sf-work-more-ic {
 	display: grid;
 	place-items: center;
 	width: 14px;
 	height: 14px;
 }
-.sf-main > .sf-work-more .sf-work-more-ic .ico {
+.sf-main .sf-work-more .sf-work-more-ic .ico {
 	width: 14px;
 	height: 14px;
 }
-.sf-main > .sf-work-more .sf-work-more-count {
+.sf-main .sf-work-more .sf-work-more-count {
 	margin-left: 2px;
 	font-variant-numeric: tabular-nums;
 	/* its digits and "+" sit between baseline and cap height: their ink rides 1px above the icons' center */
@@ -187,7 +195,7 @@
 .sf-work-row > .sf-work-stat.add.sf-hidden + .sf-work-stat.del {
 	margin-left: 0;
 }
-.sf-main > .sf-work-head .sf-chev {
+.sf-main .sf-work-head .sf-chev {
 	display: grid;
 	place-items: center;
 	flex: none;
@@ -197,14 +205,14 @@
 	transform: rotate(-90deg);
 	transition: transform 0.26s var(--out);
 }
-.sf-main > .sf-work-head .sf-chev .ico {
+.sf-main .sf-work-head .sf-chev .ico {
 	width: 12px;
 	height: 12px;
 }
-.sf-main > .sf-work-head.open .sf-chev {
+.sf-main .sf-work-head.open .sf-chev {
 	transform: none;
 }
-.sf-main > .sf-work-line {
+.sf-main .sf-work-line {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -216,7 +224,7 @@
 	-webkit-user-select: none;
 	transition: color 0.15s var(--ease);
 }
-.sf-main > .sf-work-line:hover {
+.sf-main .sf-work-line:hover {
 	color: var(--t1);
 	transition-duration: 0s;
 }

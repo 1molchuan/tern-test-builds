@@ -13052,6 +13052,59 @@ fn a_click_on_a_spotlight_figure_runs_its_notes_action_and_keeps_the_step_open()
 }
 
 #[test]
+fn thoughts_closing_a_commentary_open_the_next_run_in_its_reply() {
+	let commentary = |thought: &str| {
+		json!({"id": "c", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "c.md", "k": "md", "p": {"text": "Built; testing next."}},
+			{"id": "c.k0", "k": "section", "p": {"role": thought, "head": "c.k0/head",
+				"collapsible": true, "collapsed": true, "took": 2_000}, "c": [
+				{"id": "c.k0/head", "k": "text", "p": {"text": "Thought"}},
+				{"id": "c.k0/body", "k": "md", "p": {"text": "**Picking the tests**"}},
+			]},
+		]})
+	};
+	let mut pane = Pane::new();
+	pane.work = true;
+	// Still thinking past its words: the run before is done, the next works.
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		commentary("omp.thinking.live"),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 2, "the commentary ends one run and its thoughts open the next");
+	let ui = &pane.app.ui;
+	assert!(!ui.has_class(heads[0], "working") && ui.has_class(heads[1], "working"));
+	// It thought, then went on with calls.
+	let mut ops = vec![json!(["set", "c.k0", {"role": "omp.thinking"}])];
+	ops.extend(
+		[bash("t1", "Test it", "done"), bash("t2", "Lint it", "done"), answer("a")]
+			.into_iter()
+			.map(|node| json!(["add", node["id"].clone(), "main", null, node])),
+	);
+	pane.frame(Value::Array(ops));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 2, "the calls after the thoughts join their run");
+	let ui = &pane.app.ui;
+	let reply = pane.el("c").expect("drawn");
+	let kids = ui.children(reply);
+	let at = |el: NodeId| kids.iter().position(|&k| k == el);
+	let [words, thought] = ["c.md", "c.k0"].map(|id| pane.el(id).expect("drawn"));
+	assert!(
+		at(words) < at(heads[1]) && at(heads[1]) < at(thought),
+		"the run's head sits in the reply between its words and the thoughts"
+	);
+	for id in ["c.k0", "t1", "t2"] {
+		let el = pane.el(id).expect("drawn");
+		assert!(ui.has_class(el, "sf-work") && ui.has_class(el, "sf-folded"), "{id} folds");
+	}
+	assert!(!ui.has_class(words, "sf-folded"), "the commentary shows");
+	assert_eq!(work_lines(&pane), ["Build it", "Test it", "Lint it"]);
+}
+
+#[test]
 fn the_thoughts_opening_the_answer_fold_with_the_run_and_intents_read_as_sentences() {
 	let mut pane = Pane::new();
 	pane.work = true;

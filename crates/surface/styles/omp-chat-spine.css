@@ -105,15 +105,15 @@
 }
 
 /* the work fold's head (omp-transcript.css): a Geist row with a hollow dot on the rail */
-.sf-chat-spine.sf-main > .sf-work-head {
+.sf-chat-spine.sf-main .sf-work-head {
 	font: 500 13px/1.3 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t2);
 }
-.sf-chat-spine.sf-main > .sf-work-head:hover {
+.sf-chat-spine.sf-main .sf-work-head:hover {
 	color: var(--t1);
 }
-.sf-chat-spine.sf-main > .sf-work-head::before {
+.sf-chat-spine.sf-main .sf-work-head::before {
 	content: '';
 	position: absolute;
 	z-index: 1;
@@ -132,12 +132,12 @@
 .sf-chat-spine.sf-main {
 	--sf-work-gap: var(--sp-gap);
 }
-.sf-chat-spine.sf-main > :is(.sf-work-more, .sf-work-line) {
+.sf-chat-spine.sf-main :is(.sf-work-more, .sf-work-line) {
 	font: 13px/1.3 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-spine.sf-main > :is(.sf-work-more, .sf-work-line):hover {
+.sf-chat-spine.sf-main :is(.sf-work-more, .sf-work-line):hover {
 	color: var(--t1);
 }
 .sf-chat-spine .sf-work-line > .sf-work-row > .sf-work-ic {

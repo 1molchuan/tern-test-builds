@@ -31,7 +31,7 @@ html.tn-phone {
 	   details in them (time, cost, counts) at their size */
 	.sf-main .sf-tool > .sf-tool-head,
 	.sf-chat-reader .sf-tool > .sf-tool-head,
-	.sf-main > .sf-work-head {
+	.sf-main .sf-work-head {
 		min-height: var(--tp-row);
 	}
 	/* a card's More only while it clamps: `display` here would bring back the empty one

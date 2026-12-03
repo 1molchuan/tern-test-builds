@@ -238,21 +238,21 @@
 
 /* ---------- the work fold: the head is one dim line with ✻ in the gutter, as a
    thought's; the run's blocks keep their own gutter glyphs, no rule ties them */
-.sf-chat-console.sf-main > .sf-work-head {
+.sf-chat-console.sf-main .sf-work-head {
 	min-height: var(--sf-lh);
 	gap: var(--sf-cw);
 	border-radius: 0;
 	font: inherit;
 	color: var(--t4);
 }
-.sf-chat-console.sf-main > .sf-work-head:hover {
+.sf-chat-console.sf-main .sf-work-head:hover {
 	color: var(--t3);
 }
-.sf-chat-console.sf-main > .sf-work-head:focus-visible {
+.sf-chat-console.sf-main .sf-work-head:focus-visible {
 	box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
 	border-radius: 3px;
 }
-.sf-chat-console.sf-main > .sf-work-head::before {
+.sf-chat-console.sf-main .sf-work-head::before {
 	content: '✻';
 	position: absolute;
 	left: calc(0px - var(--cn-gut));
@@ -264,7 +264,7 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
-.sf-chat-console.sf-main > .sf-work-head .sf-chev {
+.sf-chat-console.sf-main .sf-work-head .sf-chev {
 	width: var(--sf-cw);
 	color: inherit;
 }
@@ -272,15 +272,15 @@
 .sf-chat-console.sf-main {
 	--sf-work-gap: var(--cn-gap);
 }
-.sf-chat-console.sf-main > :is(.sf-work-more, .sf-work-line) {
+.sf-chat-console.sf-main :is(.sf-work-more, .sf-work-line) {
 	border-radius: 0;
 	font: inherit;
 	color: var(--t3);
 }
-.sf-chat-console.sf-main > .sf-work-more {
+.sf-chat-console.sf-main .sf-work-more {
 	min-height: var(--sf-lh);
 }
-.sf-chat-console.sf-main > :is(.sf-work-more, .sf-work-line):hover {
+.sf-chat-console.sf-main :is(.sf-work-more, .sf-work-line):hover {
 	color: var(--t1);
 }
 .sf-chat-console .sf-work-line > .sf-work-row {

@@ -27,7 +27,11 @@
 //! thoughts opening the reply that ends a run, before its answer, are the
 //! run's last step: they fold inside the reply, its line sits before it; the
 //! thoughts opening an answer no work comes before in the turn are a run of
-//! their own, that one step. A
+//! their own, that one step. The thoughts closing an answer, after its words
+//! (a model thinking on after a word to the user, before the work it goes on
+//! with), open the next run: its head and their line sit in the reply right
+//! before them ([`Thoughts::closing`]), and while they stream the answer is
+//! no longer being written ([`streams`]). A
 //! run of events alone gets no head (its blocks show as themselves); one step
 //! of the agent's own, a lone call or thought, does. While the agent still
 //! works on a run (nothing after it but an answer being written, no finished
@@ -92,7 +96,8 @@
 //!
 //! The view owns the head, its pictures, the steps it holds and the lines:
 //! `div.sf-deco` elements in `main` right before the first block of the step
-//! they stand for, the head first (`place` leaves
+//! they stand for (in the reply, before thoughts closing an answer,
+//! [`slot`]), the head first (`place` leaves
 //! `.sf-deco` children alone), taken out while that block isn't mounted
 //! (virtualized away). A run's blocks carry `sf-work`,
 //! those not shown `sf-folded` (`omp-transcript.css` hides them). A folded
@@ -542,11 +547,15 @@ struct Checkpoint {
 	resume: Option<Resume>,
 }
 
-/// Scanner state at a run boundary: `cur` is empty and `thinking` is off.
+/// Scanner state at a run boundary: `cur` is empty and `thinking` is off,
+/// unless `closing`.
 #[derive(Clone, Copy, Default)]
 struct Resume {
 	/// Index of the first block not yet read.
 	next:       usize,
+	/// Block `next` ended the run before and was read up to its words: its
+	/// closing thoughts ([`Thoughts::closing`]) open the next run.
+	closing:    bool,
 	/// First emitted run waiting for the agent to go on.
 	waiting:    usize,
 	/// The last non-carried reply since the prompt was interrupted, failed
@@ -716,10 +725,10 @@ enum Act {
 #[derive(PartialEq)]
 struct Step {
 	/// Its blocks, the work block first: `main`'s children, or the thought
-	/// sections opening an answer's reply.
+	/// sections opening or closing an answer's reply.
 	ids:    Vec<String>,
-	/// The block of `main` its line sits before: its first, or the reply
-	/// its thoughts open.
+	/// The block its line sits before: its first (in `main`, or in the reply
+	/// its thoughts close), or the reply its thoughts open.
 	at:     String,
 	/// How long it took (ms), when the program says.
 	took:   Option<f64>,
@@ -1315,9 +1324,10 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, region: NodeId, changed: &[String], un
 				include(key);
 			}
 			// A reply's opening thoughts can join the preceding step, whose
-			// line is anchored to a different block.
+			// line is anchored to a different block, and its closing thoughts
+			// open a run whose head it holds.
 			if let Some(reply) = doc.get(id).filter(|n| part::reply_shaped(n)) {
-				for child in doc.children(reply).take_while(|n| view::is_thought(n)) {
+				for child in doc.children(reply).filter(|n| view::is_thought(n)) {
 					if let Some(key) = transcript.fold_index.by_block.get(child.id()) {
 						include(key);
 					}
@@ -1636,7 +1646,7 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 				.st
 				.nodes
 				.get(&step.at)
-				.is_some_and(|m| cx.ui.parent(m.el) == Some(region))
+				.is_some_and(|m| slot(cx.ui, m.el, region).is_some())
 			&& !head.lines.contains_key(&step.ids[0])
 	};
 	let Some(head) = cx.st.transcript.folds.get(key) else {
@@ -1986,7 +1996,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 	if st
 		.nodes
 		.get(&head.steps[0].at)
-		.is_some_and(|m| ui.parent(m.el) == Some(main))
+		.is_some_and(|m| slot(ui, m.el, main).is_some())
 	{
 		if model || ui.parent(head.el).is_none() {
 			head.more.draw(ui, &head.steps, &plan, held);
@@ -2120,11 +2130,11 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		let open = show == Show::Open;
 		if let Some(line) = head.lines.get_mut(&step.ids[0])
 			&& line.open != Some(open)
-			&& (ui.parent(line.el) == Some(main)
+			&& (slot(ui, line.el, main).is_some()
 				|| st
 					.nodes
 					.get(&step.at)
-					.is_some_and(|m| ui.parent(m.el) == Some(main)))
+					.is_some_and(|m| slot(ui, m.el, main).is_some()))
 		{
 			ui.toggle_class(line.el, "open", open);
 			ui.set_attr(line.el, "aria-expanded", expanded(open));
@@ -2173,10 +2183,9 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 		let block = st
 			.nodes
 			.get(&step.at)
-			.map(|m| m.el)
-			.filter(|&el| ui.parent(el) == Some(region));
+			.and_then(|m| Some((m.el, slot(ui, m.el, region)?)));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
-		let Some(block) = block else {
+		let Some((block, slot)) = block else {
 			let first = (i == 0).then_some([head.el, head.shots.el, head.more.el]);
 			for el in line.into_iter().chain(first.into_iter().flatten()) {
 				if ui.parent(el).is_some() {
@@ -2194,7 +2203,7 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 				motion.stay(ui, line);
 				return true;
 			}
-			let showed = ui.parent(line) == Some(region) && shown(ui, line);
+			let showed = ui.parent(line) == Some(slot) && shown(ui, line);
 			motion.closes(ui, key, line, showed, ms, zoom)
 		});
 		// The first step's: its head, the run's pictures, the steps it holds,
@@ -2206,7 +2215,7 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 				motion.stay(ui, el);
 				true
 			} else {
-				let showed = ui.parent(el) == Some(region) && shown(ui, el);
+				let showed = ui.parent(el) == Some(slot) && shown(ui, el);
 				motion.closes(ui, key, el, showed, ms, zoom)
 			}
 		};
@@ -2241,7 +2250,7 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 			motion.arriving.extend(new);
 		}
 		if n != 0 {
-			seat(ui, region, &decos[..n], block);
+			seat(ui, slot, &decos[..n], block);
 		}
 		if let Some(line) = line.filter(|_| !lined)
 			&& ui.parent(line).is_some()
@@ -2258,10 +2267,18 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId, 
 	}
 }
 
-/// Puts `decos`, in order, right before `block` in `region`, moving them
+/// The element step block `el` sits in, where its decorations go before it:
+/// `region`, or a reply in it whose closing thoughts open a run
+/// ([`Thoughts::closing`]); `None` while `el` isn't mounted there.
+fn slot<A: 'static>(ui: &Ui<A>, el: NodeId, region: NodeId) -> Option<NodeId> {
+	let parent = ui.parent(el)?;
+	(parent == region || ui.parent(parent) == Some(region)).then_some(parent)
+}
+
+/// Puts `decos`, in order, right before `block` in `slot`, moving them
 /// only when they aren't there already.
-fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: NodeId) {
-	let kids = ui.children(region);
+fn seat<A: 'static>(ui: &mut Ui<A>, slot: NodeId, decos: &[NodeId], block: NodeId) {
+	let kids = ui.children(slot);
 	let Some(at) = kids.iter().position(|&c| c == block) else {
 		return;
 	};
@@ -2272,7 +2289,7 @@ fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: Nod
 		return;
 	}
 	for &d in decos {
-		ui.insert_before(region, d, Some(block));
+		ui.insert_before(slot, d, Some(block));
 	}
 }
 
@@ -2541,7 +2558,19 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 	// chains to it, as `crate::thoughts` draws them.
 	let mut thinking = false;
 	let ids = main.children();
-	for (i, id) in ids.iter().enumerate().skip(state.next) {
+	let mut from = state.next;
+	if std::mem::take(&mut state.closing) {
+		if let Some(t) = ids
+			.get(from)
+			.and_then(|id| doc.get(id))
+			.and_then(|n| Thoughts::closing(doc, n))
+		{
+			thinking = !t.live;
+			cur.push(Step::closing(t));
+		}
+		from += 1;
+	}
+	for (i, id) in ids.iter().enumerate().skip(from) {
 		let node = doc.get(id);
 		// A toast shows over the view: the fold passes over it, as over
 		// nothing.
@@ -2581,6 +2610,7 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 		let after_thought =
 			std::mem::replace(&mut thinking, matches!(work, Some(Work::Thoughts(..))));
 		let chains = after_thought && matches!(work, Some(Work::Thoughts(_, false)));
+		let worked = work.is_some();
 		match work {
 			Some(Work::Thoughts(took, _)) if chains => {
 				if let Some(step) = cur.last_mut() {
@@ -2606,12 +2636,12 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 				(Some(step), Some(node)) => {
 					// The reply ending the run: the thoughts opening it are its
 					// last step, or join the thought before them.
-					if let Some((ids, took, live)) = opening_thoughts(doc, node) {
-						if after_thought && !live {
-							step.took = sum(step.took, took);
-							step.ids.extend(ids);
+					if let Some(t) = Thoughts::opening(doc, node) {
+						if after_thought && !t.live {
+							step.took = sum(step.took, t.took);
+							step.ids.extend(t.ids);
 						} else {
-							cur.push(Step::opening(ids, id, took, live));
+							cur.push(Step::opening(t, id));
 						}
 					}
 					close(doc, &mut out, &mut cur, finished, Some(node));
@@ -2619,13 +2649,22 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 				// An answer opening with thoughts, no work before it in the
 				// turn: they are its run's one step, folding once it ends.
 				(None, Some(node)) if answer(doc, node) => {
-					if let Some((ids, took, live)) = opening_thoughts(doc, node) {
-						cur.push(Step::opening(ids, id, took, live));
+					if let Some(t) = Thoughts::opening(doc, node) {
+						cur.push(Step::opening(t, id));
 					}
 					close(doc, &mut out, &mut cur, finished, Some(node));
 				},
 				(_, node) => close(doc, &mut out, &mut cur, false, node),
 			},
+		}
+		// The thoughts closing an answer open the next run.
+		let closing = node
+			.filter(|_| !worked)
+			.and_then(|n| Thoughts::closing(doc, n));
+		let opens = closing.is_some();
+		if let Some(t) = closing {
+			thinking = !t.live;
+			cur.push(Step::closing(t));
 		}
 		if let Some(run) = out.get_mut(ran) {
 			// Waiting is a suffix: a run can close done only on a block
@@ -2634,7 +2673,13 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 				state.waiting = kept + ran + 1;
 			}
 			state.next = i + 1;
-			run.resume = Some(state);
+			// A block whose closing thoughts open the next run is read again
+			// from them.
+			run.resume = Some(if opens {
+				Resume { next: i, closing: true, ..state }
+			} else {
+				state
+			});
 		}
 	}
 	close(doc, &mut out, &mut cur, false, None);
@@ -2660,11 +2705,25 @@ fn answer(doc: &Document, node: &Node) -> bool {
 }
 
 /// Whether reply `node` is still being written: an `md` in it `stream`s or a
-/// thought in it is live. An answer goes on only once it ends, so one the
-/// user interrupts never folds the work before it.
+/// thought in it is live, but for thoughts after its words, which open the
+/// next run ([`Thoughts::closing`]). An answer goes on only once it ends, so
+/// one the user interrupts never folds the work before it.
 fn streams(doc: &Document, node: &Node) -> bool {
-	doc.children(node)
-		.any(|k| part::live(k) || Props(k.props()).flag("stream"))
+	let (mut words, mut live) = (false, false);
+	for kid in doc.children(node) {
+		if Props(kid.props()).flag("stream") {
+			return true;
+		}
+		if view::is_thought(kid) {
+			live |= part::live(kid);
+		} else if !footer(kid) {
+			if live {
+				return true;
+			}
+			words = true;
+		}
+	}
+	live && !words
 }
 
 /// Whether `node` is omp's gallery of what a turn's reads showed.
@@ -2705,10 +2764,18 @@ impl Step {
 		}
 	}
 
-	/// The step of thought sections `ids` opening reply `at`, before its
-	/// answer ([`opening_thoughts`]).
-	fn opening(ids: Vec<String>, at: &str, took: Option<f64>, live: bool) -> Self {
-		Self { ids, live, ..Self::new(at, took, Act::Thoughts) }
+	/// The step of the thoughts opening reply `at`, before its answer
+	/// ([`Thoughts::opening`]).
+	fn opening(t: Thoughts, at: &str) -> Self {
+		Self { ids: t.ids, live: t.live, ..Self::new(at, t.took, Act::Thoughts) }
+	}
+
+	/// The step of the thoughts closing an answer, after its words
+	/// ([`Thoughts::closing`]): the first of the next run, its line in the
+	/// reply right before them.
+	fn closing(t: Thoughts) -> Self {
+		let at = t.ids[0].clone();
+		Self { ids: t.ids, live: t.live, ..Self::new(&at, t.took, Act::Thoughts) }
 	}
 
 	/// What the head counts it as ([`Head::plan`]): its bodies' rail steps,
@@ -2732,21 +2799,60 @@ impl Step {
 	}
 }
 
-/// The thought sections opening reply `node` before its answer (it holds
-/// something else after them): their ids, summed `took` and whether one still
-/// streams; `None` for anything else.
-fn opening_thoughts(doc: &Document, node: &Node) -> Option<(Vec<String>, Option<f64>, bool)> {
-	if !matches!(node.kind(), Kind::Col | Kind::Message) || part::chat(node) != Some(Chat::Reply) {
-		return None;
+/// Thought sections of a reply that are a step of their own, apart from the
+/// rest of it: those opening it before its answer, or closing an answer
+/// after its words.
+struct Thoughts {
+	/// Their ids, in order.
+	ids:  Vec<String>,
+	/// Their summed `took`.
+	took: Option<f64>,
+	/// One still streams.
+	live: bool,
+}
+
+impl Thoughts {
+	/// Thought sections `kids`; `None` without any.
+	fn of(kids: &[&Node]) -> Option<Self> {
+		if kids.is_empty() {
+			return None;
+		}
+		Some(Self {
+			ids:  kids.iter().map(|k| k.id().to_owned()).collect(),
+			took: kids
+				.iter()
+				.map(|k| Props(k.props()).num("took"))
+				.fold(None, sum),
+			live: kids.iter().any(|k| part::live(k)),
+		})
 	}
-	let (mut ids, mut took, mut live) = (Vec::new(), None, false);
-	let mut kids = doc.children(node).peekable();
-	while let Some(kid) = kids.next_if(|k| view::is_thought(k)) {
-		ids.push(kid.id().to_owned());
-		took = sum(took, Props(kid.props()).num("took"));
-		live |= part::live(kid);
+
+	/// The thoughts opening reply `node` before its answer (it holds
+	/// something else after them).
+	fn opening(doc: &Document, node: &Node) -> Option<Self> {
+		if !matches!(node.kind(), Kind::Col | Kind::Message) || part::chat(node) != Some(Chat::Reply)
+		{
+			return None;
+		}
+		let kids: Vec<&Node> = doc.children(node).collect();
+		let n = kids.iter().take_while(|k| view::is_thought(k)).count();
+		if n == kids.len() {
+			return None;
+		}
+		Self::of(&kids[..n])
 	}
-	(!ids.is_empty() && kids.peek().is_some()).then_some((ids, took, live))
+
+	/// The thoughts closing answer `node` after its words, nothing but the
+	/// turn's footer after them: a model thinking on after a word to the user
+	/// (a commentary), before the work it goes on with.
+	fn closing(doc: &Document, node: &Node) -> Option<Self> {
+		if !answer(doc, node) {
+			return None;
+		}
+		let kids: Vec<&Node> = doc.children(node).filter(|k| !footer(k)).collect();
+		let words = kids.iter().rposition(|k| !view::is_thought(k))?;
+		Self::of(&kids[words + 1..])
+	}
 }
 
 /// `a` plus `b`, either when the other is missing.

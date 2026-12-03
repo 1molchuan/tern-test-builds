@@ -2815,12 +2815,12 @@
 
 /* ---------- the work fold (omp-transcript.css): the head on the measure in
    Geist; a step shown whole sits flush with the lines, tighter than the conversation's rhythm */
-.sf-chat-reader.sf-main > .sf-work-shots {
+.sf-chat-reader.sf-main .sf-work-shots {
 	align-self: center;
 	width: 100%;
 	max-width: var(--rd-measure);
 }
-.sf-chat-reader.sf-main > .sf-work-head {
+.sf-chat-reader.sf-main .sf-work-head {
 	align-self: center;
 	width: 100%;
 	max-width: var(--rd-measure);
@@ -2828,7 +2828,7 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 }
-.sf-chat-reader.sf-main > .sf-work-more {
+.sf-chat-reader.sf-main .sf-work-more {
 	align-self: center;
 	width: 100%;
 	max-width: var(--rd-measure);
@@ -2836,19 +2836,19 @@
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-reader.sf-main > .sf-work-more:hover {
+.sf-chat-reader.sf-main .sf-work-more:hover {
 	color: var(--t1);
 }
 /* its lines in the head's face, a shade quieter */
 .sf-chat-reader.sf-main {
 	--sf-work-gap: var(--rd-gap);
 }
-.sf-chat-reader.sf-main > .sf-work-line {
+.sf-chat-reader.sf-main .sf-work-line {
 	font: 13px/1.3 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-reader.sf-main > .sf-work-line:hover {
+.sf-chat-reader.sf-main .sf-work-line:hover {
 	color: var(--t1);
 }
 .sf-chat-reader.sf-main > .sf-work {
