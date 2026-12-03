@@ -268,12 +268,15 @@ fn register_make_single_value(db: &rusqlite::Connection) -> rusqlite::Result<()>
 	)
 }
 
-/// Reads up to `take` rows of `stmt` after skipping `skip`.
+/// Reads up to `take` rows of `stmt` after skipping `skip`; `ahead`, when
+/// given, gets its first rows as soon as they are read
+/// ([`Conn::fetch_ahead`]), and the result holds the rest.
 fn read_rows(
 	stmt: &mut rusqlite::Statement<'_>,
 	skip: u64,
 	take: Option<u64>,
 	encoding: Option<&'static encoding_rs::Encoding>,
+	mut ahead: Option<Ahead<'_>>,
 ) -> Result<Rows> {
 	let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
 	let decltypes = stmt
@@ -297,11 +300,25 @@ fn read_rows(
 				cells.push(Value::from_ref(row.get_ref(i)?, encoding));
 			}
 			out.rows.push(cells);
+			if let Some((rows, take)) = &mut ahead
+				&& out.rows.len() as u64 == *rows
+			{
+				take(Rows {
+					columns:   out.columns.clone(),
+					decltypes: out.decltypes.clone(),
+					rows:      std::mem::take(&mut out.rows),
+				});
+				ahead = None;
+			}
 		}
 		index += 1;
 	}
 	Ok(out)
 }
+
+/// How many of a read's first rows go ahead, and what takes them
+/// ([`Conn::fetch_ahead`]).
+pub type Ahead<'a> = (u64, &'a mut dyn FnMut(Rows));
 
 /// Whether `sql` starts (after whitespace and comments) with a statement
 /// that changes the schema, so DB4S's `executeSQL` reloads it.
@@ -999,6 +1016,32 @@ impl Conn {
 		limit: u64,
 		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<Rows> {
+		self.fetch_with(sql, offset, limit, encoding, None)
+	}
+
+	/// [`Conn::fetch`] in two parts from one statement: `ahead` gets the
+	/// first rows as soon as they are read, the result the rest (all of
+	/// them when there are no more than `ahead` asks for).
+	pub fn fetch_ahead(
+		&self,
+		sql: &str,
+		offset: u64,
+		limit: u64,
+		encoding: Option<&'static encoding_rs::Encoding>,
+		ahead: Ahead<'_>,
+	) -> Result<Rows> {
+		self.fetch_with(sql, offset, limit, encoding, Some(ahead))
+	}
+
+	/// [`Conn::fetch`], with its first rows ahead when asked.
+	fn fetch_with(
+		&self,
+		sql: &str,
+		offset: u64,
+		limit: u64,
+		encoding: Option<&'static encoding_rs::Encoding>,
+		ahead: Option<Ahead<'_>>,
+	) -> Result<Rows> {
 		let _span = tracing::debug_span!("sqlite_fetch", offset, limit).entered();
 		let paged_in_sql = lexer::is_select_like(sql) && !lexer::has_limit_or_compound(sql);
 		let sql = lexer::paged(sql, limit, offset);
@@ -1006,9 +1049,9 @@ impl Conn {
 		let db = self.raw()?;
 		let mut stmt = db.prepare(&sql)?;
 		if paged_in_sql {
-			read_rows(&mut stmt, 0, None, encoding)
+			read_rows(&mut stmt, 0, None, encoding, ahead)
 		} else {
-			read_rows(&mut stmt, offset, Some(limit), encoding)
+			read_rows(&mut stmt, offset, Some(limit), encoding, ahead)
 		}
 	}
 
@@ -1022,7 +1065,7 @@ impl Conn {
 		if !stmt.readonly() || stmt.column_count() == 0 {
 			return Err(Error::Message(stencil_i18n::tr!("database.requires_result").into_owned()));
 		}
-		read_rows(&mut stmt, 0, Some(limit), None)
+		read_rows(&mut stmt, 0, Some(limit), None, None)
 	}
 
 	/// Every row of `sql` (exports, small queries).
@@ -1034,7 +1077,7 @@ impl Conn {
 		self.log.push(Source::App, sql);
 		let db = self.raw()?;
 		let mut stmt = db.prepare(sql)?;
-		read_rows(&mut stmt, 0, None, encoding)
+		read_rows(&mut stmt, 0, None, encoding, None)
 	}
 
 	/// How many rows `sql` returns (DB4S `RowLoader::countRows`):

@@ -32,7 +32,7 @@ use crate::sqlite::{
 mod engine;
 
 #[cfg(native)]
-pub use engine::Conn;
+pub use engine::{Ahead, Conn};
 
 /// Where a log entry came from (the SQL Log's three sources).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

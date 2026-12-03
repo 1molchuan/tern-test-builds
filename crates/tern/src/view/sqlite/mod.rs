@@ -273,6 +273,8 @@ pub struct Inbox {
 	ran:      Vec<(Ticket, stencil_db::sqlite::run::Statement)>,
 	/// Each long op's latest progress: units done and in all.
 	progress: HashMap<Ticket, (u64, Option<u64>)>,
+	/// The pages' rows sent ahead of their replies, oldest first.
+	parts:    Vec<(Ticket, ops::Page)>,
 }
 
 impl Inbox {
@@ -287,6 +289,7 @@ impl Inbox {
 				ops::Event::Progress { done, total } => {
 					self.progress.insert(ticket, (done, total));
 				},
+				ops::Event::Part(page) => self.parts.push((ticket, *page)),
 			}
 		}
 	}
@@ -312,6 +315,15 @@ impl Inbox {
 			.collect()
 	}
 
+	/// The rows page `ticket` sent ahead since the last take, oldest first.
+	pub fn take_parts(&mut self, ticket: Ticket) -> Vec<ops::Page> {
+		self
+			.parts
+			.extract_if(.., |(t, _)| *t == ticket)
+			.map(|(_, page)| page)
+			.collect()
+	}
+
 	/// `ticket`'s latest progress since the last fill: units done and in
 	/// all (when known).
 	pub fn progress(&self, ticket: Ticket) -> Option<(u64, Option<u64>)> {
@@ -323,6 +335,7 @@ impl Inbox {
 		self.replies.clear();
 		self.ran.clear();
 		self.progress.clear();
+		self.parts.clear();
 	}
 }
 

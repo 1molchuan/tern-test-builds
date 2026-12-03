@@ -45,6 +45,10 @@ use crate::settings::sqlite::SqliteSettings;
 /// The next model's id (the engine tells models' paged reads apart by it).
 static NEXT_MODEL: AtomicU32 = AtomicU32::new(1);
 
+/// Rows of a fresh start's first page the engine sends ahead of the rest
+/// (a screenful and more), so they show before the whole page is read.
+const AHEAD: u64 = 256;
+
 /// How sure the model is of its row count (DB4S `RowCount`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowCount {
@@ -252,7 +256,10 @@ impl QueryModel {
 		let first = 0..db.chunk(source.chunk);
 		tracing::debug!(generation, keep, chunk = first.end, "browse query started");
 		self.source = Some(source);
-		self.fetch(db, first);
+		// Rows kept on screen are replaced by the whole page at once, never
+		// by its first rows with the rest gone.
+		let ahead = (!self.replace).then_some(AHEAD);
+		self.fetch(db, first, ahead);
 		self.count_rows(db);
 		self.seq += 1;
 	}
@@ -281,8 +288,9 @@ impl QueryModel {
 		}));
 	}
 
-	/// Queues a page of `range`.
-	fn fetch(&mut self, db: &dyn Engine, range: Range<usize>) {
+	/// Queues a page of `range`, its first `ahead` rows sent ahead when
+	/// given.
+	fn fetch(&mut self, db: &dyn Engine, range: Range<usize>, ahead: Option<u64>) {
 		let Some(source) = &self.source else {
 			return;
 		};
@@ -290,14 +298,15 @@ impl QueryModel {
 			return;
 		}
 		let ticket = db.submit(Op::Page {
-			model:      self.model,
+			model: self.model,
 			generation: self.generation,
-			sql:        source.sql.clone(),
-			start:      u64::try_from(range.start).unwrap_or(u64::MAX),
-			asked:      u64::try_from(range.len()).unwrap_or(u64::MAX),
-			lead:       u32::try_from(source.offset).unwrap_or(u32::MAX),
-			encoding:   source.encoding.map(|e| e.name().to_owned()),
-			thumbs:     source.thumbs,
+			sql: source.sql.clone(),
+			start: u64::try_from(range.start).unwrap_or(u64::MAX),
+			asked: u64::try_from(range.len()).unwrap_or(u64::MAX),
+			lead: u32::try_from(source.offset).unwrap_or(u32::MAX),
+			encoding: source.encoding.map(|e| e.name().to_owned()),
+			thumbs: source.thumbs,
+			ahead,
 		});
 		tracing::debug!(start = range.start, rows = range.len(), "browse page queued");
 		self.fetches.push(Fetch { range, ticket });
@@ -307,6 +316,15 @@ impl QueryModel {
 	/// changed.
 	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
 		let mut changed = false;
+		let parts: Vec<Page> = self
+			.fetches
+			.iter()
+			.flat_map(|fetch| inbox.take_parts(fetch.ticket))
+			.collect();
+		for part in parts {
+			changed = true;
+			self.land(part);
+		}
 		let mut i = 0;
 		while i < self.fetches.len() {
 			let Some(reply) = inbox.take_ticket(self.fetches[i].ticket) else {
@@ -430,7 +448,7 @@ impl QueryModel {
 		{
 			return;
 		}
-		self.fetch(db, page);
+		self.fetch(db, page, None);
 	}
 
 	/// Loads every row (DB4S `completeCache`): select all, copy all, plot.
@@ -466,7 +484,7 @@ impl QueryModel {
 			let mut at = gap.start;
 			while at < gap.end {
 				let end = gap.end.min(at + chunk);
-				self.fetch(db, at..end);
+				self.fetch(db, at..end, None);
 				at = end;
 			}
 		}
@@ -784,6 +802,20 @@ mod tests {
 		m.load_all(&db);
 		settle(&mut m, &db);
 		assert!(m.complete());
+	}
+
+	#[test]
+	fn a_first_page_lands_in_two_parts_without_a_gap() {
+		let db = db(5000);
+		let mut m = QueryModel::new();
+		m.start(&db, source(1000), false);
+		settle(&mut m, &db);
+		for (row, value) in [(0, 1), (255, 256), (256, 257), (999, 1000)] {
+			assert_eq!(m.value(row, 0), Some(&Value::Integer(value)), "row {row}");
+		}
+		assert_eq!(m.value(1000, 0), None);
+		assert_eq!(m.cache().loaded(), 1000);
+		assert_eq!(m.count(), RowCount::Complete(5000));
 	}
 
 	#[test]

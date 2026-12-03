@@ -117,6 +117,10 @@ pub enum Op {
 		encoding:   Option<String>,
 		/// Decode image thumbnails.
 		thumbs:     bool,
+		/// Rows to send ahead as soon as they are read ([`Event::Part`]),
+		/// so the first of a large page show before the rest is read.
+		#[serde(default)]
+		ahead:      Option<u64>,
 	},
 	/// The first value of `sql`'s first row. → [`Reply::Value`].
 	Value {
@@ -599,6 +603,9 @@ pub enum Event {
 	/// One Execute SQL statement ran without pausing the run (the run ops
 	/// stream these before their [`Reply::Paused`]).
 	Ran(Statement),
+	/// The first rows of an [`Op::Page`] that asked for them ahead; its
+	/// [`Reply::Paged`] holds the rest.
+	Part(Box<Page>),
 }
 
 /// How an op ended.

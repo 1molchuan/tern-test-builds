@@ -224,7 +224,7 @@ impl Session {
 				let _span = tracing::debug_span!("browse count", generation).entered();
 				Reply::Counted(count(&self.conn, &sql, count_sql.as_deref(), whole.as_ref()))
 			},
-			Op::Page { model, generation, sql, start, asked, lead, encoding, thumbs } => {
+			Op::Page { model, generation, sql, start, asked, lead, encoding, thumbs, ahead } => {
 				if self.stale(model, generation) {
 					return Reply::Paged(Err(Failed::Stale));
 				}
@@ -232,9 +232,9 @@ impl Session {
 				let encoding = encoding
 					.as_deref()
 					.and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()));
-				let ask = PageAsk { start, asked, lead, encoding, thumbs };
+				let ask = PageAsk { start, asked, lead, encoding, thumbs, ahead };
 				let loading = self.conn.loading();
-				Reply::Paged(page(&self.conn, &sql, &ask, self.caps).map(|mut page| {
+				Reply::Paged(page(&self.conn, &sql, &ask, self.caps, out).map(|mut page| {
 					// More rows may come with the rest of the file.
 					page.end &= !loading;
 					page
@@ -702,16 +702,42 @@ struct PageAsk {
 	encoding: Option<&'static encoding_rs::Encoding>,
 	/// Decode image thumbnails.
 	thumbs:   bool,
+	/// Rows to send ahead of the rest.
+	ahead:    Option<u64>,
 }
 
-/// Reads a page within `caps`, decoding image thumbnails when asked.
-fn page(c: &Conn, sql: &str, ask: &PageAsk, caps: PageCaps) -> Result<Page, Failed> {
-	let rows = c
-		.fetch(sql, ask.start, ask.asked, ask.encoding)
-		.map_err(|e| Failed::Sql(e.to_string()))?;
-	let mut end = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX) < ask.asked;
+/// Reads a page within `caps`, decoding image thumbnails when asked. With
+/// `ask.ahead` (fewer than asked), its first rows go to `out` as an
+/// [`Event::Part`] as soon as they are read, and the page holds the rest.
+fn page(
+	c: &Conn,
+	sql: &str,
+	ask: &PageAsk,
+	caps: PageCaps,
+	out: &mut dyn FnMut(Event),
+) -> Result<Page, Failed> {
+	let mut sent = 0;
+	let rows = match ask.ahead.filter(|&n| n > 0 && n < ask.asked) {
+		Some(n) => {
+			let mut part = |rows: Rows| {
+				sent = n;
+				// More rows follow in the reply.
+				out(Event::Part(Box::new(shape(rows, ask.start, false, ask, caps))));
+			};
+			c.fetch_ahead(sql, ask.start, ask.asked, ask.encoding, (n, &mut part))
+		},
+		None => c.fetch(sql, ask.start, ask.asked, ask.encoding),
+	}
+	.map_err(|e| Failed::Sql(e.to_string()))?;
+	let read = sent + u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
+	Ok(shape(rows, ask.start + sent, read < ask.asked, ask, caps))
+}
+
+/// `rows` as the page from row `start` (`end`: the data ends inside it),
+/// cut to what `caps` let a page carry, thumbnails decoded when asked.
+fn shape(rows: Rows, start: u64, mut end: bool, ask: &PageAsk, caps: PageCaps) -> Page {
 	let mut out = Page {
-		start: ask.start,
+		start,
 		columns: rows.columns,
 		decltypes: rows.decltypes,
 		rows: Vec::with_capacity(rows.rows.len()),
@@ -756,7 +782,7 @@ fn page(c: &Conn, sql: &str, ask: &PageAsk, caps: PageCaps) -> Result<Page, Fail
 		out.rows.push(row);
 	}
 	out.end = end;
-	Ok(out)
+	out
 }
 
 /// The bytes a value carries.
@@ -1363,6 +1389,7 @@ mod tests {
 				lead: 1,
 				encoding: None,
 				thumbs: false,
+				ahead: None,
 			},
 			&mut |_| {},
 		)
@@ -1472,13 +1499,14 @@ mod tests {
 			lead:       1,
 			encoding:   None,
 			thumbs:     false,
+			ahead:      None,
 		};
 		let count = Op::Count {
-			model:      1,
+			model: 1,
 			generation: 0,
-			sql:        sql.clone(),
-			count_sql:  None,
-			whole:      Some(ObjectId::main("big")),
+			sql,
+			count_sql: None,
+			whole: Some(ObjectId::main("big")),
 		};
 		let ops = [(1, open), (2, page), (3, count), (4, Op::Loaded)];
 		let first = answered(|out| {
@@ -1520,6 +1548,55 @@ mod tests {
 			other => panic!("{other:?}"),
 		}
 		assert!(!s.conn().loading());
+	}
+
+	#[test]
+	fn a_page_sends_its_first_rows_ahead_of_the_rest() {
+		let mut s = session(100, PageCaps::default());
+		// What a page asking `asked` rows from `start`, 10 ahead, produces:
+		// each part's and the reply's (start, rows, end).
+		let mut read = |start: u64, asked: u64| {
+			let mut parts = Vec::new();
+			let op = Op::Page {
+				model: 7,
+				generation: 1,
+				sql: String::from("SELECT rowid, a, b FROM t"),
+				start,
+				asked,
+				lead: 1,
+				encoding: None,
+				thumbs: false,
+				ahead: Some(10),
+			};
+			let reply = s.apply(2, op, &mut |event| {
+				if let Event::Part(page) = event {
+					parts.push((page.start, page.rows.len(), page.end, page.rows[0][1].clone()));
+				}
+			});
+			let Reply::Paged(Ok(page)) = reply else {
+				panic!("{reply:?}");
+			};
+			(parts, (page.start, page.rows.len(), page.end, page.rows.first().map(|r| r[1].clone())))
+		};
+		assert_eq!(
+			read(0, 50),
+			(vec![(0, 10, false, Value::Integer(1))], (10, 40, false, Some(Value::Integer(11))))
+		);
+		assert_eq!(
+			read(80, 50),
+			(vec![(80, 10, false, Value::Integer(81))], (90, 10, true, Some(Value::Integer(91)))),
+			"the data ends in the rest"
+		);
+		assert_eq!(
+			read(95, 50),
+			(vec![], (95, 5, true, Some(Value::Integer(96)))),
+			"too few for a part"
+		);
+		assert_eq!(
+			read(0, 10),
+			(vec![], (0, 10, false, Some(Value::Integer(1)))),
+			"no more than ahead"
+		);
 	}
 
 	#[test]
