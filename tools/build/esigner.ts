@@ -204,9 +204,12 @@ export class ESigner {
 			hash: hashes,
 			OTP: await this.#oneTimePassword(credentialId),
 		});
+		// eSigner bills each signature, and a dropped connection may still have signed, so signHash is never
+		// resent. An unbilled, retried call right before it absorbs a stale pooled connection (the usual
+		// ECONNRESET after the scans' idle time), so signHash goes out on one that just answered.
+		await this.#csc("/csc/v0/credentials/info", { credentialID: credentialId });
 		const signatures = need(
 			await this.#csc("/csc/v0/signatures/signHash", {
-				// eSigner bills each signature: a dropped connection may still have signed, so never resend.
 				credentialID: credentialId,
 				SAD: need(authorization, ["SAD"], isString),
 				hash: hashes,
