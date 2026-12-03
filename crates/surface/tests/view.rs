@@ -12824,7 +12824,7 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 			.filter(|&&c| ui.has_class(c, "sf-work-more-ic") && !ui.has_class(c, "sf-hidden"))
 			.count();
 		assert_eq!(kinds, 1);
-		assert!(ui.has_class(pane.child(more, "sf-work-spot"), "sf-hidden"), "no note, no star");
+		assert!(ui.has_class(pane.child(head, "sf-work-spot"), "sf-hidden"), "no note, no star");
 	}
 	{
 		let ui = &pane.app.ui;
@@ -12961,7 +12961,7 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 }
 
 #[test]
-fn the_spotlight_figures_of_the_steps_the_head_holds_add_up_on_its_line() {
+fn the_work_head_sums_spotlight_figures_regardless_of_which_steps_show() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	let note = |id: &str, tone: &str, words: &str| {
@@ -12987,11 +12987,24 @@ fn the_spotlight_figures_of_the_steps_the_head_holds_add_up_on_its_line() {
 	assert_eq!(work_lines(&pane), ["Step 3", "Step 4", "Step 5", "Step 6"]);
 	let more = with_class(&pane, "sf-work-more")[0];
 	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+3");
-	let spot = pane.child(more, "sf-work-spot");
+	let head = with_class(&pane, "sf-work-head")[0];
+	let spot = pane.child(head, "sf-work-spot");
 	assert!(!pane.app.ui.has_class(spot, "sf-hidden"));
-	// 374 + 1.8k + 441 − 15, not the 9k of a step that shows.
-	assert_eq!(pane.child_text(more, "sf-work-spot"), "\u{f005}2.6k");
+	// 374 + 1.8k + 441 − 15 from folded steps, plus 9k from a visible step.
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}11.6k");
 	assert_eq!(attr(&pane, spot, "data-tone").as_deref(), Some("accent"), "any applied");
+
+	// The current step gets a note, then the run finishes and can be expanded.
+	pane.frame(json!([["add", "n5", "main", null, note("n5", "accent", "saved 1K toks")]]));
+	pane.sync();
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}12.6k");
+	pane.frame(json!([["add", "a", "main", null, answer("a")]]));
+	pane.sync();
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(with_class(&pane, "sf-work-more").is_empty(), "all steps show");
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}12.6k");
 }
 
 /// The notes stay unmounted stubs: the figure runs the note's action from

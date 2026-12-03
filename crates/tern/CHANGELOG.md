@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- In folded work, the row counting the hidden steps ("+46") adds up their Spotlight savings next to the count (★ 8.3k)
+- The Working and Worked for headings show the Spotlight total for all steps, even when some steps are folded
 
 ### Changed
 

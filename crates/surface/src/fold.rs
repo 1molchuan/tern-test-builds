@@ -64,7 +64,8 @@
 //! The Spotlight notes on a step (role `omp.tool.spotlight`) always fold:
 //! the line reads their star and the tokens they saved together ("★ 2.2k",
 //! [`Spot`]), always shown, and a click on it runs the first note's click
-//! action. The steps the head holds add theirs up on its line ([`More`]).
+//! action. The head shows the sum for the whole run, whether its steps are
+//! folded or shown.
 //! Which steps show ([`Head::plan`]):
 //! - a run shows its last [`RECENT`] + 1 steps, working or not, holding the
 //!   ones before them only when two or more (else they show); a thought reading
@@ -78,7 +79,7 @@
 //!   too, never whole;
 //! - the steps the head holds while others show read on a line of their own
 //!   under it (and under its pictures), over the lines that show: their tools'
-//!   icons, "+12" and the tokens their Spotlight notes saved ([`More`]);
+//!   icons and "+12" ([`More`]);
 //! - a click on the head, open or done, lines up every step, and folds them
 //!   back to the last few; a click on the steps it holds lines them up too;
 //! - a click on a line shows its step under it (`sf-work-open`), its
@@ -159,6 +160,8 @@ pub struct Head {
 	label:       NodeId,
 	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
 	stat:        [NodeId; 2],
+	/// The Spotlight figure for all the run's steps.
+	spot:        SpotFigure,
 	/// The steps it holds while others show ([`Show::Gone`]): their tools'
 	/// icons and "+12", on a line of their own under the head and its
 	/// pictures.
@@ -219,9 +222,9 @@ impl Head {
 			&& self.shots.drawn == run.shots
 	}
 
-	/// Draws the run's head when its timing, state or stat changed.
-	fn draw_header<A: 'static>(&mut self, ui: &mut Ui<A>, header: Header) {
-		if self.header == Some(header) {
+	/// Refreshes the head and its accessible label.
+	fn draw_header<A: 'static>(&mut self, ui: &mut Ui<A>, header: Header, spot_changed: bool) {
+		if self.header == Some(header) && !spot_changed {
 			return;
 		}
 		let label = header.label();
@@ -230,8 +233,16 @@ impl Head {
 		ui.toggle_class(self.el, "working", working);
 		ui.toggle_class(self.label, "sf-fx-shimmer", working);
 		let stat = header.stat.draw(ui, self.stat);
-		let aria = [label, stat].join(" ");
-		ui.set_attr(self.el, "aria-label", aria.trim_end().to_owned());
+		let mut aria = label;
+		if !stat.is_empty() {
+			aria.push(' ');
+			aria.push_str(&stat);
+		}
+		if let Some(figure) = self.spot.spans.last() {
+			aria.push_str(" · Spotlight ");
+			aria.push_str(&figure.t);
+		}
+		ui.set_attr(self.el, "aria-label", aria);
 		self.header = Some(header);
 		self.working = working;
 	}
@@ -397,18 +408,13 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 /// The head's note of the steps it holds while others show, a line of its
 /// own (`div.sf-deco.sf-work-more`) under the head and its pictures, over
 /// the lines that show: the icons of their tools, first seen first, up to
-/// [`More::ICONS`], their count ("+12") and the tokens their Spotlight notes
-/// saved, summed as their lines would read them ("★ 9.8k"); a click lines
-/// them up, as one on the head does. A thought step held reads a brain.
+/// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
+/// on the head does. A thought step held reads a brain.
 struct More {
 	el:        NodeId,
 	icons:     [NodeId; Self::ICONS],
 	shown:     [Option<Icon>; Self::ICONS],
 	count:     NodeId,
-	/// The held steps' Spotlight figure, hidden when none has a note.
-	spot:      NodeId,
-	/// The Spotlight spans drawn.
-	spans:     Vec<Span>,
 	/// It holds steps while others show: [`place`] seats it.
 	shown_row: bool,
 }
@@ -428,18 +434,8 @@ impl More {
 			ic
 		});
 		let count = el_in(ui, el, Tag::Span, "sf-work-more-count");
-		let spot = el_in(ui, el, Tag::Span, "sf-work-spot");
-		ui.add_class(spot, "sf-hidden");
 		on_flip(cx, el, key);
-		Self {
-			el,
-			icons,
-			shown: [None; Self::ICONS],
-			count,
-			spot,
-			spans: Vec::new(),
-			shown_row: false,
-		}
+		Self { el, icons, shown: [None; Self::ICONS], count, shown_row: false }
 	}
 
 	/// Shows the `held` steps `plan` holds of `steps` ([`Head::plan`]); none
@@ -450,15 +446,8 @@ impl More {
 		if !self.shown_row {
 			return;
 		}
-		let held_steps = || {
-			steps
-				.iter()
-				.zip(plan)
-				.filter(|(_, p)| p.held > 0)
-				.map(|(s, _)| s)
-		};
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
-		for step in held_steps() {
+		for (step, _) in steps.iter().zip(plan).filter(|(_, p)| p.held > 0) {
 			let icon = step.icon();
 			if !kinds.contains(&icon) {
 				kinds.push(icon);
@@ -476,25 +465,6 @@ impl More {
 			ui.toggle_class(ic, "sf-hidden", icon.is_none());
 		}
 		ui.set_text(self.count, &format!("+{held}"));
-		// The star of the first note whose shaping applied, else the first's.
-		let accent = |s: &Spot| s.tone.as_deref() == Some("accent");
-		let (mut saved, mut lead) = (0.0, None::<&Spot>);
-		for spot in held_steps().filter_map(|s| s.spot.as_ref()) {
-			saved += spot.saved;
-			if lead.is_none_or(|l| !accent(l) && accent(spot)) {
-				lead = Some(spot);
-			}
-		}
-		let spans = lead.map_or_default(|l| figure(&l.star, saved));
-		if self.spans != spans {
-			text::render(ui, self.spot, &spans);
-			ui.toggle_class(self.spot, "sf-hidden", spans.is_empty());
-			self.spans = spans;
-		}
-		match lead.and_then(|l| l.tone.clone()) {
-			Some(tone) => ui.set_attr(self.spot, "data-tone", tone),
-			None => ui.remove_attr(self.spot, "data-tone"),
-		}
 	}
 }
 
@@ -833,24 +803,69 @@ impl Spot {
 		self.title = format!("{} · {}", self.title, other.title);
 	}
 
-	/// The star and the figure: "★ 2.2k" saved, "★ +340" spent.
-	fn spans(&self) -> Vec<Span> {
-		figure(&self.star, self.saved)
+	/// The run's total and the step that lends it a star: the first with
+	/// an accent, or the first with a figure if none has an accent.
+	fn total(steps: &[Step]) -> Option<(&Self, f64)> {
+		let mut spots = steps.iter().filter_map(|step| step.spot.as_ref());
+		let first = spots.next()?;
+		let (mut star, mut saved) = (first, first.saved);
+		for spot in spots {
+			saved += spot.saved;
+			if star.tone.as_deref() != Some("accent") && spot.tone.as_deref() == Some("accent") {
+				star = spot;
+			}
+		}
+		Some((star, saved))
 	}
 }
 
-/// Spotlight star `star` and the tokens `saved` as a figure: "★ 2.2k" saved,
-/// "★ +340" spent (negative `saved`). A step's line ([`Spot::spans`]) and the
-/// head's held steps ([`More`]) read it.
-fn figure(star: &[Span], saved: f64) -> Vec<Span> {
-	let n = if saved < 0.0 {
-		format!("+{}", compact(-saved))
-	} else {
-		compact(saved)
-	};
-	let mut spans = star.to_vec();
-	spans.push(Span::plain(&n));
-	spans
+/// The Spotlight star and figure on a run's head or a step's line.
+struct SpotFigure {
+	el:    NodeId,
+	spans: Vec<Span>,
+}
+
+impl SpotFigure {
+	fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
+		let el = el_in(ui, parent, Tag::Span, "sf-work-spot");
+		ui.add_class(el, "sf-hidden");
+		Self { el, spans: Vec::new() }
+	}
+
+	/// Shows "★ 2.2k" saved, "★ +340" spent, or nothing without a figure.
+	/// Reports a text or icon change.
+	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, figure: Option<(&Spot, f64)>) -> bool {
+		let tone = figure.and_then(|(spot, _)| spot.tone.as_ref());
+		match tone {
+			Some(tone) => ui.set_attr(self.el, "data-tone", tone.clone()),
+			None => ui.remove_attr(self.el, "data-tone"),
+		}
+		if let Some((spot, saved)) = figure {
+			let t = if saved < 0.0 {
+				format!("+{}", compact(-saved))
+			} else {
+				compact(saved)
+			};
+			if self
+				.spans
+				.split_last()
+				.is_some_and(|(n, star)| n.t == t && star == spot.star.as_slice())
+			{
+				return false;
+			}
+			self.spans.clear();
+			self.spans.reserve(spot.star.len() + 1);
+			self.spans.extend_from_slice(&spot.star);
+			self.spans.push(Span { t, ..Span::default() });
+		} else if self.spans.is_empty() {
+			return false;
+		} else {
+			self.spans.clear();
+		}
+		text::render(ui, self.el, &self.spans);
+		ui.toggle_class(self.el, "sf-hidden", self.spans.is_empty());
+		true
+	}
 }
 
 /// What a tool call's line reads.
@@ -1135,20 +1150,18 @@ enum Work {
 /// event's `data-kind` (`receipt`, `irc`). The icon's `data-access`
 /// (`write`, `execute`) draws its corner dot.
 struct Line {
-	el:    NodeId,
-	ic:    NodeId,
-	text:  NodeId,
+	el:   NodeId,
+	ic:   NodeId,
+	text: NodeId,
 	/// The lines the step's tools changed ([`Stat::mount`]).
-	stat:  [NodeId; 2],
-	cmd:   NodeId,
-	time:  NodeId,
-	spot:  NodeId,
+	stat: [NodeId; 2],
+	cmd:  NodeId,
+	time: NodeId,
+	spot: SpotFigure,
 	/// The icon drawn.
-	icon:  Option<Icon>,
+	icon: Option<Icon>,
 	/// The last open state drawn on this line and its accessibility state.
-	open:  Option<bool>,
-	/// The Spotlight spans drawn.
-	spans: Vec<Span>,
+	open: Option<bool>,
 }
 
 /// Heads, lines, folds and places the runs of `main`'s blocks in `region`.
@@ -1314,7 +1327,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 			let head = cx.st.transcript.folds.get_mut(&entry.key).unwrap();
 			let mut header = head.header.unwrap();
 			header.done = done;
-			head.draw_header(cx.ui, header);
+			head.draw_header(cx.ui, header, false);
 			cx.st.transcript.fold_touched.insert(entry.key.clone());
 		}
 	}
@@ -1452,8 +1465,8 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 	if head.draws(&run, inline) {
 		return;
 	}
-	head.draw_header(cx.ui, run.header);
 	head.inline = inline;
+	let mut spot_changed = false;
 	if head.steps != run.steps {
 		let firsts: HashSet<&str> = run.steps.iter().map(|s| s.ids[0].as_str()).collect();
 		for (_, line) in head.lines.extract_if(|id, _| !firsts.contains(id.as_str())) {
@@ -1462,12 +1475,14 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 		head.opened.retain(|id| firsts.contains(id.as_str()));
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
 		head.steps = run.steps;
+		spot_changed = head.spot.draw(cx.ui, Spot::total(&head.steps));
 		for step in &head.steps {
 			if let Some(line) = head.lines.get_mut(&step.ids[0]) {
 				draw(cx.ui, line, step);
 			}
 		}
 	}
+	head.draw_header(cx.ui, run.header, spot_changed);
 	draw_shots(cx, key, run.shots);
 	cx.st.transcript.fold_touched.insert(key.to_owned());
 }
@@ -1502,6 +1517,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	let label = el_in(ui, el, Tag::Span, "sf-work-label");
 	let shots = Shots::build(ui);
 	let stat = Stat::mount(ui, el);
+	let spot = SpotFigure::mount(ui, el);
 	let chev = el_in(ui, el, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
@@ -1511,6 +1527,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		el,
 		label,
 		stat,
+		spot,
 		more,
 		shots,
 		steps: Vec::new(),
@@ -1591,13 +1608,12 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 	let stat = Stat::mount(ui, row);
 	let cmd = el_in(ui, row, Tag::Span, "sf-work-cmd");
 	let time = el_in(ui, row, Tag::Span, "sf-work-time");
-	let spot = el_in(ui, row, Tag::Span, "sf-work-spot");
-	ui.add_class(spot, "sf-hidden");
+	let spot = SpotFigure::mount(ui, row);
 	let chev = el_in(ui, row, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
 	let (key, id) = (run.to_owned(), step.to_owned());
-	cx.on(spot, EventKind::Click, move |st: &mut State, ui, ev| {
+	cx.on(spot.el, EventKind::Click, move |st: &mut State, ui, ev| {
 		let click = st
 			.transcript
 			.folds
@@ -1625,7 +1641,7 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 			toggle(ui, st, &key, &id);
 		}
 	});
-	Line { el, ic, text, stat, cmd, time, spot, icon: None, open: None, spans: Vec::new() }
+	Line { el, ic, text, stat, cmd, time, spot, icon: None, open: None }
 }
 
 /// Writes `step` into its line.
@@ -1708,26 +1724,13 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		Some(a) => ui.set_attr(line.ic, "title", a.words()),
 		None => ui.remove_attr(line.ic, "title"),
 	}
-	let spans = step.spot.as_ref().map_or_default(Spot::spans);
-	if line.spans != spans {
-		text::render(ui, line.spot, &spans);
-		ui.toggle_class(line.spot, "sf-hidden", spans.is_empty());
-		line.spans = spans;
+	let spot = step.spot.as_ref();
+	line.spot.draw(ui, spot.map(|s| (s, s.saved)));
+	match spot {
+		Some(s) => ui.set_attr(line.spot.el, "title", s.title.clone()),
+		None => ui.remove_attr(line.spot.el, "title"),
 	}
-	let (title, tone) = step
-		.spot
-		.as_ref()
-		.map_or((None, None), |s| (Some(&s.title), s.tone.as_ref()));
-	match title {
-		Some(title) => ui.set_attr(line.spot, "title", title.clone()),
-		None => ui.remove_attr(line.spot, "title"),
-	}
-	match tone {
-		Some(tone) => ui.set_attr(line.spot, "data-tone", tone.clone()),
-		None => ui.remove_attr(line.spot, "data-tone"),
-	}
-	let clicks = step.spot.as_ref().is_some_and(|s| s.click.is_some());
-	ui.toggle_class(line.spot, "sf-act", clicks);
+	ui.toggle_class(line.spot.el, "sf-act", spot.is_some_and(|s| s.click.is_some()));
 }
 
 /// The user shows every step of the run at `key`, or folds them back.
