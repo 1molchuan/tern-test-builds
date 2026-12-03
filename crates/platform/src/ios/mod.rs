@@ -2,7 +2,8 @@
 //! lays the app's `CAMetalLayer`-backed view out inside the safe area and
 //! above the software keyboard, a display-link frame clock, and the app's
 //! services through UIKit: the general pasteboard, action-sheet context
-//! menus, alerts and document pickers, the share sheet, notifications
+//! menus, alerts and document pickers, the share sheet and images shared to
+//! the app through its share extension (`inbox`), notifications
 //! (`UNUserNotificationCenter`) and remote ones through APNs (`push`), Live
 //! Activities through the app's Swift bridge (`live`), a background task as
 //! the app leaves the screen or a Live Activity's button is answered
@@ -50,6 +51,7 @@ mod gesture;
 mod grace;
 mod haptics;
 mod host;
+mod inbox;
 mod keyrow;
 mod keys;
 #[cfg(feature = "notifications")]

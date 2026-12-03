@@ -4,7 +4,9 @@
 //! [`StencilView`] out inside the safe area and above the software
 //! keyboard. Launches forwarded by [`single_instance`](crate::single_instance)
 //! and URLs the system opens the app with reach the view as events, as do
-//! the device's push token and taps on notifications; a pushed `clear`
+//! images shared to the app through its share extension (`inbox`: as the
+//! scene becomes active or opens a URL, before that URL), the device's push
+//! token and taps on notifications; a pushed `clear`
 //! withdraws its notification here (`push`), and leaving the screen may
 //! begin a background task (`grace`).
 //!
@@ -45,6 +47,7 @@ use super::push;
 use super::{
 	grace,
 	host::Host,
+	inbox,
 	uikit::{
 		self, UIApplicationDelegate, UIApplicationMain, UIKeyboardFrameEndUserInfoKey,
 		UIKeyboardWillChangeFrameNotification, UIResponder, UIScene, UISceneDelegate, UIView,
@@ -133,9 +136,20 @@ fn forward_launches() {
 	}
 }
 
+/// Delivers each share the share extension left in the inbox as an
+/// [`Event::Received`].
+fn receive_shares() {
+	for files in inbox::drain() {
+		deliver(Event::Received(files));
+	}
+}
+
 /// Delivers the URLs of a set of `UIOpenURLContext`s: file URLs as one
-/// [`Event::OpenFiles`], each other one as an [`Event::OpenUrl`].
+/// [`Event::OpenFiles`], each other one as an [`Event::OpenUrl`]. The shares
+/// in the inbox go first: the share extension opens the app with a URL once
+/// it wrote one.
 fn open_url_contexts(contexts: &NSSet<AnyObject>) {
+	receive_shares();
 	let mut files = Vec::new();
 	for context in contexts.iter() {
 		// SAFETY: `URL` takes nothing and returns the context's `NSURL`.
@@ -305,6 +319,7 @@ define_class!(
 				view.request_frame();
 			}
 			deliver(Event::AppPhase(AppPhase::Active));
+			receive_shares();
 		}
 
 		#[unsafe(method(sceneWillResignActive:))]

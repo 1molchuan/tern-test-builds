@@ -1563,6 +1563,11 @@ impl HasSystem for Tern {
 				super::file::open_files(self, paths);
 				return;
 			},
+			#[cfg(native)]
+			SystemEvent::Received(paths) => {
+				super::received::received(self, paths);
+				return;
+			},
 			// A browser tab never gets one: each page is its own instance.
 			#[cfg(native)]
 			SystemEvent::SecondInstance { args, cwd } => {
@@ -1622,7 +1627,7 @@ impl HasSystem for Tern {
 			// the focused pane would.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(native)]
-				if super::pair::open_url(self, url) {
+				if super::received::open_url(url) || super::pair::open_url(self, url) {
 					return;
 				}
 				#[cfg(desktop)]

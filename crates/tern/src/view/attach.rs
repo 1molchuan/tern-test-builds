@@ -111,16 +111,27 @@ fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 /// Reading one picked item: its type and bytes when it is a picture.
 type PictureRead<'a> = io::Result<Option<(&'a str, Vec<u8>)>>;
 
-/// The picker's answer. One picture alone goes to pane `pane` as a pasted
-/// image; anything else the file picker answered goes as files
-/// ([`files`]), and the photo library's or the camera's says it is no
-/// picture programs read.
+/// The picker's answer, attached to pane `pane`'s prompt ([`attach`]).
 fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) {
-	let DialogResult::Open { files: paths, blobs } = result else {
-		return;
-	};
+	if let DialogResult::Open { files: paths, blobs } = result {
+		attach(app, pane, source, paths, blobs);
+	}
+}
+
+/// Attaches files another app shared with Tern ([`super::received`]) to
+/// pane `pane`'s prompt, as the file picker's would be.
+#[cfg(native)]
+pub fn shared(app: &mut Tern, pane: u64, paths: &[PathBuf]) {
+	attach(app, pane, PickSource::Files, paths, &[]);
+}
+
+/// Attaches what `source` handed over to pane `pane`'s prompt. One picture
+/// alone goes as a pasted image; anything else from the file picker goes as
+/// files ([`files`]), and the photo library's or the camera's says it is no
+/// picture programs read.
+fn attach(app: &mut Tern, pane: u64, source: PickSource, paths: &[PathBuf], blobs: &[Blob]) {
 	// One item alone: its name, and its type and bytes when it is a picture.
-	let one: Option<(String, PictureRead<'_>)> = match (blobs.as_slice(), paths.as_slice()) {
+	let one: Option<(String, PictureRead<'_>)> = match (blobs, paths) {
 		// Canceled.
 		([], []) => return,
 		([blob], []) => {

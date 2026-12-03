@@ -8,6 +8,8 @@
 //   extensions-test tools/ios/extensions/tests/sealed-v1.json tools/ios/extensions/tests/activity-v1.json
 import CryptoKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 struct Vector: Decodable {
 	let key_hex: String
@@ -363,6 +365,97 @@ check(
 	"cuts end after a whole word, longest first, never on a bare separator")
 check(wordCuts("aa bb cc dd", longest: 6) == ["aa bb…", "aa…"], "cuts longer than asked are left out")
 check(wordCuts("one-long-word").isEmpty && wordCuts("").isEmpty, "one word, or none, has no cut")
+
+// The share extension's inbox.
+let early = Inbox.id(at: Date(timeIntervalSince1970: 999_999_999.999))
+let later = Inbox.id(at: Date(timeIntervalSince1970: 1_794_330_000))
+check(
+	early.hasPrefix("000999999999999-") && UUID(uuidString: String(early.dropFirst(16))) != nil,
+	"a share's id is its milliseconds as 15 digits, a dash and a UUID")
+check(early < later, "share ids sort by time")
+check(Inbox.id() != Inbox.id(), "shares made at once have their own ids")
+
+func picked(_ types: [String]) -> String? {
+	Inbox.representation(of: types).map { "\($0.type.identifier)\($0.transcode ? " → jpeg" : "")" }
+}
+check(picked(["public.heic", "public.jpeg"]) == "public.jpeg", "a photo offered as HEIC and JPEG is taken as JPEG")
+check(picked(["public.jpeg", "public.png"]) == "public.png", "PNG is preferred to JPEG")
+check(picked(["com.compuserve.gif"]) == "com.compuserve.gif", "a GIF is kept")
+check(picked(["org.webmproject.webp"]) == "org.webmproject.webp", "a WebP is kept")
+check(picked(["public.heic"]) == "public.heic → jpeg", "a HEIC alone is transcoded")
+check(picked(["public.url", "public.tiff"]) == "public.tiff → jpeg", "the first image type is taken")
+check(picked(["com.adobe.pdf", "public.url"]) == nil, "an attachment without an image is passed over")
+
+check(Inbox.name(suggested: "IMG_0001.HEIC", type: .jpeg) == "IMG_0001.jpeg", "a transcoded image takes its type's extension")
+check(Inbox.name(suggested: "Screenshot", type: .png) == "Screenshot.png", "a name without an extension gets one")
+check(Inbox.name(suggested: "trip.summer", type: .jpeg) == "trip.summer.jpeg", "an unknown extension is part of the name")
+check(Inbox.name(suggested: nil, type: .gif) == "Image.gif", "an image without a name is \"Image\"")
+check(Inbox.name(suggested: " ../a/b:c ", type: .png) == "-a-b-c.png", "a name is one path component, not hidden")
+check(Inbox.name(suggested: "..", type: .png) == "Image.png", "a name of dots is \"Image\"")
+check(Inbox.name(suggested: String(repeating: "x", count: 300), type: .png).count == 104, "a long name is cut")
+check(
+	Inbox.unique(["a.png", "b.png", "a.png", "A.PNG", "a 2.png"]) == ["a.png", "b.png", "a 3.png", "A 4.PNG", "a 2.png"],
+	"names shown twice are numbered, past names given later, ignoring case")
+check(Inbox.unique(["x", "x"]) == ["x", "x 2"], "a name without an extension is numbered too")
+
+let root = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-test-\(UUID().uuidString)")
+let inbox = root.appendingPathComponent("Inbox")
+func listing(_ url: URL) -> [String] {
+	((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted()
+}
+/// A 3×2 TIFF, an image type the extension transcodes.
+func tiff() -> URL {
+	let url = root.appendingPathComponent("source.tiff")
+	let context = CGContext(
+		data: nil, width: 3, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+		space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+	context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+	context.fill(CGRect(x: 0, y: 0, width: 3, height: 2))
+	let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil)!
+	CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+	_ = CGImageDestinationFinalize(destination)
+	return url
+}
+do {
+	try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+	let source = tiff()
+	let share = try Inbox.Share(inbox: inbox)
+	try share.add(2, data: Data("third".utf8), name: "shot.png")
+	try share.add(0, copying: source, name: "shot.png")
+	try share.add(1, transcoding: CGImageSourceCreateWithURL(source as CFURL, nil)!, name: "photo.jpeg")
+	check(listing(inbox) == ["." + share.id], "a share being written is hidden")
+	let complete = try share.commit()
+	check(listing(inbox) == [share.id] && complete.lastPathComponent == share.id, "a committed share is renamed to its id")
+	check(listing(complete) == ["0", "1", "2"], "each image is in the directory of its index")
+	check(
+		listing(complete.appendingPathComponent("0")) == ["shot.png"]
+			&& listing(complete.appendingPathComponent("2")) == ["shot 2.png"],
+		"the second image of a name is numbered in the order the user picked")
+	check(
+		FileManager.default.contentsEqual(
+			atPath: complete.appendingPathComponent("0/shot.png").path, andPath: source.path),
+		"a kept image is copied as it is")
+	check(
+		(try? Data(contentsOf: complete.appendingPathComponent("2/shot 2.png"))) == Data("third".utf8),
+		"an image's data is written as it is")
+	let jpeg = CGImageSourceCreateWithURL(complete.appendingPathComponent("1/photo.jpeg") as CFURL, nil)
+	let size = jpeg.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+	check(
+		(jpeg.flatMap(CGImageSourceGetType) as String?) == UTType.jpeg.identifier
+			&& size?[kCGImagePropertyPixelWidth] as? Int == 3 && size?[kCGImagePropertyPixelHeight] as? Int == 2,
+		"a transcoded image is a JPEG of the same size")
+	let dropped = try Inbox.Share(inbox: inbox)
+	try dropped.add(0, data: Data("x".utf8), name: "x.png")
+	dropped.discard()
+	check(listing(inbox) == [share.id], "a discarded share leaves nothing")
+	check(
+		(try? Inbox.Share(inbox: inbox).add(0, transcoding: CGImageSourceCreateWithData(Data("no image".utf8) as CFData, nil)!, name: "x.jpeg"))
+			== nil,
+		"what is not an image does not transcode")
+} catch {
+	check(false, "the inbox is written: \(error)")
+}
+try? FileManager.default.removeItem(at: root)
 
 print(failures == 0 ? "extensions: all checks passed" : "extensions: \(failures) checks failed")
 exit(failures == 0 ? 0 : 1)

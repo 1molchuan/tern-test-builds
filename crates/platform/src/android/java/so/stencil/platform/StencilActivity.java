@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -56,6 +57,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.BreakIterator;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Locale;
 
 /**
@@ -66,7 +68,8 @@ import java.util.Locale;
  * the push service's token and keeps the keys of pushed notifications through it
  * too (PushStore), and shows each host's live update through it (LiveUpdate),
  * whose answer buttons open it. It opens the system's photo picker, camera app and
- * document picker for native code as well, and hands back what the user chose.
+ * document picker for native code as well, and hands back what the user chose. The
+ * images other apps share with Tern it copies into its cache for native code.
  */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
@@ -112,11 +115,13 @@ public final class StencilActivity extends NativeActivity {
     private boolean presented;
     private EditorView editor;
     private View nativeContent;
-    // Native code registered nativeOpenUrl (UI thread only); until then, the
-    // launch link waits here.
+    // Native code registered nativeOpenUrl and nativeReceived (UI thread only);
+    // until then, the launch link and the shares copied, oldest first, wait here.
     private boolean nativeReady;
     private String pendingUrl;
-    // The last intent whose link was forwarded: each delivery opens once.
+    private final ArrayList<String[]> pendingReceived = new ArrayList<>();
+    // The last intent whose link or shared images were forwarded: each delivery
+    // is handled once.
     private Intent forwarded;
     // Native code registered nativeNotificationClicked (UI thread only); until then,
     // the tapped notification that launched the activity waits here.
@@ -160,6 +165,8 @@ public final class StencilActivity extends NativeActivity {
             boolean keyboardVisible, int backGestureLeft, int backGestureRight);
 
     private static native void nativeOpenUrl(String url);
+
+    private static native void nativeReceived(String[] paths);
 
     private static native void nativeNotificationClicked(String id, String action);
 
@@ -261,6 +268,7 @@ public final class StencilActivity extends NativeActivity {
         // already opened.
         if (savedInstanceState == null) {
             forwardUrl(getIntent());
+            forwardReceived(getIntent());
             forwardClick(getIntent());
         }
     }
@@ -270,6 +278,7 @@ public final class StencilActivity extends NativeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         forwardUrl(intent);
+        forwardReceived(intent);
         forwardClick(intent);
     }
 
@@ -780,7 +789,7 @@ public final class StencilActivity extends NativeActivity {
                 }
             }
         } catch (RuntimeException e) {
-            Log.w(TAG, "cannot name a picked item", e);
+            Log.w(TAG, "cannot name an item", e);
         }
         return fallback;
     }
@@ -805,14 +814,148 @@ public final class StencilActivity extends NativeActivity {
         }
     }
 
-    /** Called by native code on the UI thread once nativeOpenUrl is registered. */
-    public void nativeOpenUrlReady() {
+    /**
+     * Copies the images a SEND or SEND_MULTIPLE intent shares into the cache for
+     * native code, once per delivery (UI thread; the copying runs off it).
+     */
+    private void forwardReceived(Intent intent) {
+        if (intent == null || intent == forwarded
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String action = intent.getAction();
+        boolean multiple = Intent.ACTION_SEND_MULTIPLE.equals(action);
+        if (!multiple && !Intent.ACTION_SEND.equals(action)) {
+            return;
+        }
+        forwarded = intent;
+        ArrayList<Uri> stream = new ArrayList<>();
+        // The sender's extras may hold anything: only links are taken.
+        try {
+            if (multiple) {
+                ArrayList<Uri> items = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (items != null) {
+                    for (Object item : items) {
+                        if (item instanceof Uri) {
+                            stream.add((Uri) item);
+                        }
+                    }
+                }
+            } else {
+                Object item = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (item instanceof Uri) {
+                    stream.add((Uri) item);
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot read a share's stream", e);
+        }
+        ArrayList<Uri> clip = new ArrayList<>();
+        ClipData data = intent.getClipData();
+        if (data != null) {
+            for (int i = 0; i < data.getItemCount(); i++) {
+                clip.add(data.getItemAt(i).getUri());
+            }
+        }
+        final ArrayList<Uri> uris = ReceivedShare.items(stream, clip);
+        if (uris.isEmpty()) {
+            Log.w(TAG, "a share carried no items");
+            return;
+        }
+        final String type = intent.getType();
+        new Thread(() -> copyReceived(uris, type), "stencil-share").start();
+    }
+
+    /**
+     * Copies the shared images at {@code uris} (the intent's type {@code type}) into a
+     * new share directory and hands their paths to native code on the UI thread;
+     * items that cannot be read are left out, and nothing is handed over when none
+     * could.
+     */
+    private void copyReceived(ArrayList<Uri> uris, String type) {
+        ContentResolver resolver = getContentResolver();
+        PackageManager packages = getPackageManager();
+        String own = getPackageName();
+        File dir;
+        try {
+            dir = ReceivedShare.newShareDir(
+                    new File(getCacheDir(), ReceivedShare.DIR), System.currentTimeMillis());
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep a share", e);
+            return;
+        }
+        HashSet<String> taken = new HashSet<>();
+        ArrayList<String> paths = new ArrayList<>();
+        for (Uri uri : uris) {
+            // A file link, or one to Tern's own providers, would have Tern send
+            // its private files on the sender's behalf.
+            if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+                Log.w(TAG, "a share item is no content link");
+                continue;
+            }
+            File file = null;
+            try {
+                ProviderInfo provider = packages.resolveContentProvider(uri.getAuthority(), 0);
+                if (provider != null && own.equals(provider.packageName)) {
+                    Log.w(TAG, "a share item is Tern's own");
+                    continue;
+                }
+                String mime = resolver.getType(uri);
+                if (mime == null && type != null && !type.endsWith("/*")) {
+                    mime = type;
+                }
+                if (mime != null && !mime.startsWith("image/")) {
+                    Log.w(TAG, "a share item is no image: " + mime);
+                    continue;
+                }
+                String extension = mime == null
+                        ? null
+                        : MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                file = new File(dir, ReceivedShare.fileName(
+                        displayName(resolver, uri, null), extension, taken));
+                try (InputStream in = resolver.openInputStream(uri)) {
+                    if (in == null) {
+                        throw new IOException("no stream for a share item");
+                    }
+                    ReceivedShare.copy(in, file);
+                }
+                paths.add(file.getAbsolutePath());
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "cannot read a share item", e);
+                if (file != null) {
+                    file.delete();
+                }
+            }
+        }
+        if (paths.isEmpty()) {
+            dir.delete();
+            return;
+        }
+        final String[] received = paths.toArray(new String[0]);
+        runOnUiThread(() -> {
+            if (nativeReady) {
+                nativeReceived(received);
+            } else {
+                pendingReceived.add(received);
+            }
+        });
+    }
+
+    /**
+     * Called by native code on the UI thread once nativeOpenUrl and nativeReceived
+     * are registered.
+     */
+    public void nativeReady() {
         nativeReady = true;
         if (pendingUrl != null) {
             String url = pendingUrl;
             pendingUrl = null;
             nativeOpenUrl(url);
         }
+        for (String[] paths : pendingReceived) {
+            nativeReceived(paths);
+        }
+        pendingReceived.clear();
     }
 
     /**

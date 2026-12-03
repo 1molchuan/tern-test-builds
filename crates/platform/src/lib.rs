@@ -55,8 +55,10 @@
 //!   macOS host's, typing and IMEs come through `UITextInput`, and
 //!   `Host::set_key_row` puts keys above the software keyboard. Context menus
 //!   are action sheets, dialogs alerts and document pickers; the pasteboard,
-//!   share sheet, notifications, Keychain and web views are `UIKit`'s. There is
-//!   no accessibility adapter, Dock, tray, cursor or global shortcut.
+//!   share sheet, notifications, Keychain and web views are `UIKit`'s. Images
+//!   other apps share through the app's share extension arrive as `Received`
+//!   from the inbox in its app group (`StencilAppGroup` in `Info.plist`). There
+//!   is no accessibility adapter, Dock, tray, cursor or global shortcut.
 //! - Windows: [`run`] owns the Win32 message loop and opens
 //!   per-monitor-DPI-aware windows with the native title bar (and the app's
 //!   native menu bar, context menus and notification-area icon): the first, and

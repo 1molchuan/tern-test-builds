@@ -8,6 +8,7 @@
 #   TERN_IOS_IDENTITY='Apple Distribution' TERN_IOS_PROFILE=Tern.mobileprovision \
 #     TERN_IOS_PROFILE_NOTIFY=TernNotify.mobileprovision \
 #     TERN_IOS_PROFILE_ACTIVITY=TernActivity.mobileprovision \
+#     TERN_IOS_PROFILE_SHARE=TernShare.mobileprovision \
 #     TERN_IOS_BUILD_NUMBER=412 tools/ios/testflight.sh 0.9.0 dist --upload
 #
 # tools/ios/build.sh builds the `ci` profile as package-tern.sh ships it, but
@@ -19,7 +20,9 @@
 # Extension; without it the build has none and pushed notifications show
 # only the gateway's fallback text. TERN_IOS_PROFILE_ACTIVITY, one for
 # so.stencil.tern.TernActivity, does the same for the Live Activity's
-# extension, without which the activity does not show. Every profile must
+# extension, without which the activity does not show, and
+# TERN_IOS_PROFILE_SHARE, one for so.stencil.tern.TernShare, for the Share
+# Extension, without which Tern is not in the share sheet. Every profile must
 # carry the app group group.so.stencil.tern, the app's also Push
 # Notifications (its
 # `aps-environment` is then `production`). The app's version is VERSION's

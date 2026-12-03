@@ -153,6 +153,8 @@ pub mod qol;
 pub mod quick;
 pub mod quicklook;
 pub mod read;
+#[cfg(native)]
+pub mod received;
 pub(crate) mod reconnect;
 pub mod record;
 #[cfg(target_os = "macos")]
@@ -295,6 +297,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("sessions.css", "../../styles/sessions.css"),
 	sheet!("hosts.css", "../../styles/hosts.css"),
 	sheet!("pair.css", "../../styles/pair.css"),
+	sheet!("received.css", "../../styles/received.css"),
 	sheet!("scan.css", "../../styles/scan.css"),
 	sheet!("style.css", "../../styles/style.css"),
 	sheet!("tern-prefs.css", "../../styles/prefs.css"),
@@ -547,6 +550,10 @@ pub struct Tern {
 	/// registration, the grants held and a pushed notification's click.
 	#[cfg(native)]
 	pub push:           push::View,
+	/// Pictures another app shared with Tern, waiting for the chat they go
+	/// to ([`received`]).
+	#[cfg(native)]
+	pub received:       received::Received,
 	/// Pane recordings: the clips this window uploads ([`record`]).
 	pub recorder:       record::Recorder,
 	/// The phone shell's views ([`PhoneUi`]).
@@ -996,6 +1003,8 @@ impl Tern {
 			notices: notices::Notices::default(),
 			#[cfg(native)]
 			push: push::View::default(),
+			#[cfg(native)]
+			received: received::Received::default(),
 			recorder: record::Recorder::default(),
 			phone_ui: PhoneUi::default(),
 			peek: peek::Peek::default(),
@@ -1244,6 +1253,8 @@ impl Tern {
 		notices::sync(self);
 		#[cfg(native)]
 		push::sync(self);
+		#[cfg(native)]
+		received::sync(self);
 		attention::sync(self);
 		link::sync(self);
 		complete::sync(self);
@@ -1544,6 +1555,10 @@ impl Tern {
 		peek::screens_changed(self);
 		park::screens_changed(self);
 		find::sync(self);
+		// A chat turning attachments on lists it among where shared
+		// pictures can go.
+		#[cfg(native)]
+		received::sync(self);
 	}
 
 	/// The appearance the settings and the system select: which of the dark

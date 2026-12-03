@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Tern for iOS and assembles target/ios/<sim|device>/Tern.app, with
-# its Notification Service Extension in PlugIns/TernNotify.appex and its
-# Live Activity's WidgetKit extension in PlugIns/TernActivity.appex.
+# its Notification Service Extension in PlugIns/TernNotify.appex, its
+# Live Activity's WidgetKit extension in PlugIns/TernActivity.appex and its
+# Share Extension in PlugIns/TernShare.appex.
 #
 #   tools/ios/build.sh [sim|device] [--release | --profile NAME] [-- CARGO_ARGS...]
 #
@@ -10,7 +11,8 @@
 # (tools/ios/Tern.entitlements: the application identifier the simulator's
 # Keychain needs, the app group the app shares with its extensions, and
 # `aps-environment`; tools/ios/extensions/notify/TernNotify.entitlements;
-# tools/ios/extensions/activity/TernActivity.entitlements) are linked into
+# tools/ios/extensions/activity/TernActivity.entitlements;
+# tools/ios/extensions/share/TernShare.entitlements) are linked into
 # its `__TEXT,__entitlements` section rather than into the signature, which
 # the simulator refuses for an ad-hoc identity.
 # device: aarch64-apple-ios, signed when TERN_IOS_IDENTITY (a codesigning
@@ -22,7 +24,9 @@
 # so) and pushed notifications show the gateway's fallback text. Likewise
 # TERN_IOS_PROFILE_ACTIVITY, a .mobileprovision for
 # so.stencil.tern.TernActivity: without it the Live Activity has nothing to
-# draw it and does not show. Push needs more than the team's wildcard
+# draw it and does not show. And TERN_IOS_PROFILE_SHARE, a .mobileprovision
+# for so.stencil.tern.TernShare: without it Tern is not in the share sheet.
+# Push needs more than the team's wildcard
 # grants: the app's profile must carry Push Notifications
 # (`aps-environment`) and every profile the app group group.so.stencil.tern.
 # An Apple Distribution identity and App Store Connect profiles sign it for
@@ -374,6 +378,35 @@ else
 		"the Live Activity will not show" >&2
 fi
 
+# TernShare.appex, the Share Extension that takes images shared to Tern into
+# the app group's inbox, which the app drains (tools/ios/extensions/share;
+# `test-extensions.sh` tests the inbox's Swift on the Mac).
+share="$app/PlugIns/TernShare.appex"
+if [[ $kind == sim || -n ${TERN_IOS_PROFILE_SHARE:-} ]]; then
+	swift_flags=()
+	if [[ $kind == sim ]]; then
+		swift_flags=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements
+			-Xlinker "$extensions/share/TernShare.entitlements")
+	fi
+	xcrun --sdk "$sdk" swiftc -target "arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$simulator" -sdk "$sdk_path" \
+		-parse-as-library -application-extension -wmo -O -module-name TernShare \
+		-Xlinker -e -Xlinker _NSExtensionMain ${swift_flags[@]+"${swift_flags[@]}"} \
+		-o "$work/TernShare" \
+		"$extensions/shared/Inbox.swift" \
+		"$extensions/share/ShareViewController.swift"
+	mkdir -p "$share"
+	if [[ $profile != debug ]]; then
+		xcrun strip -o "$share/TernShare" "$work/TernShare"
+	else
+		cp "$work/TernShare" "$share/TernShare"
+	fi
+	info_plist tools/ios/extensions/share/Info.plist "$share"
+	plutil -lint "$share/Info.plist" >/dev/null
+else
+	echo "build.sh: TernShare.appex is left out (set TERN_IOS_PROFILE_SHARE to embed it):" \
+		"Tern will not be in the share sheet" >&2
+fi
+
 # Signs a bundle for a device with the entitlements its provisioning profile
 # grants, and embeds the profile.
 sign_device() { # <bundle> <profile>
@@ -393,6 +426,7 @@ sign_device() { # <bundle> <profile>
 if [[ $kind == sim ]]; then
 	codesign --force --sign - --timestamp=none "$notify"
 	codesign --force --sign - --timestamp=none "$activity"
+	codesign --force --sign - --timestamp=none "$share"
 	codesign --force --sign - --timestamp=none "$app"
 elif [[ -n ${TERN_IOS_IDENTITY:-} && -n ${TERN_IOS_PROFILE:-} ]]; then
 	if [[ -d $notify ]]; then
@@ -400,6 +434,9 @@ elif [[ -n ${TERN_IOS_IDENTITY:-} && -n ${TERN_IOS_PROFILE:-} ]]; then
 	fi
 	if [[ -d $activity ]]; then
 		sign_device "$activity" "$TERN_IOS_PROFILE_ACTIVITY"
+	fi
+	if [[ -d $share ]]; then
+		sign_device "$share" "$TERN_IOS_PROFILE_SHARE"
 	fi
 	sign_device "$app" "$TERN_IOS_PROFILE"
 else

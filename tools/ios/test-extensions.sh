@@ -10,7 +10,9 @@
 # key store's value, what the notification extension shows, the `seq` rule,
 # what the Live Activity shows (the sealed state when the text opens, the
 # fallback sentence and no buttons when it does not) and its word-boundary
-# cuts. Needs no simulator and no Xcode project.
+# cuts; and the share extension's inbox (the representation it takes of an
+# image, the names it gives, staging and handing a share over, transcoding
+# to JPEG). Needs no simulator and no Xcode project.
 #
 #   tools/ios/test-extensions.sh
 set -euo pipefail
@@ -25,6 +27,7 @@ xcrun --sdk macosx swiftc -O -wmo -module-name TernExtensionsTest -o "$work/exte
 	tools/ios/extensions/shared/SeqLedger.swift \
 	tools/ios/extensions/shared/ActivityState.swift \
 	tools/ios/extensions/shared/ActivityText.swift \
+	tools/ios/extensions/shared/Inbox.swift \
 	tools/ios/extensions/activity/ActivityScene.swift \
 	tools/ios/extensions/activity/WordCuts.swift \
 	tools/ios/extensions/notify/NotificationService.swift \

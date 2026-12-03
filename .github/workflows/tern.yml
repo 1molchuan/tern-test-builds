@@ -522,10 +522,11 @@ jobs:
          # job's own, which codesign searches; the App Store Connect
          # provisioning profile for so.stencil.tern and the App Store Connect
          # API key (the notarizing one) as files. The profiles of the app's
-         # two extensions (so.stencil.tern.TernNotify,
-         # so.stencil.tern.TernActivity) likewise: tools/ios/build.sh leaves
-         # out an extension that has none, so pushed notifications then show
-         # the gateway's fallback text and the Live Activity nothing.
+         # three extensions (so.stencil.tern.TernNotify,
+         # so.stencil.tern.TernActivity, so.stencil.tern.TernShare) likewise:
+         # tools/ios/build.sh leaves out an extension that has none, so pushed
+         # notifications then show the gateway's fallback text, the Live
+         # Activity nothing, and Tern is not in the share sheet.
          - name: Write the signing keys
            env:
               IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
@@ -533,6 +534,7 @@ jobs:
               IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
               IOS_PROVISIONING_PROFILE_NOTIFY: ${{ secrets.IOS_PROVISIONING_PROFILE_NOTIFY }}
               IOS_PROVISIONING_PROFILE_ACTIVITY: ${{ secrets.IOS_PROVISIONING_PROFILE_ACTIVITY }}
+              IOS_PROVISIONING_PROFILE_SHARE: ${{ secrets.IOS_PROVISIONING_PROFILE_SHARE }}
            run: |
               if [[ -z $IOS_DISTRIBUTION_P12 || -z $IOS_PROVISIONING_PROFILE ]]; then
                  echo "::error::the IOS_DISTRIBUTION_P12 and IOS_PROVISIONING_PROFILE secrets are unset"
@@ -553,6 +555,12 @@ jobs:
                  extensions+=("TERN_IOS_PROFILE_ACTIVITY=$RUNNER_TEMP/tern-activity.mobileprovision")
               else
                  echo "::warning::the IOS_PROVISIONING_PROFILE_ACTIVITY secret is unset: the build has no Live Activity extension"
+              fi
+              if [[ -n $IOS_PROVISIONING_PROFILE_SHARE ]]; then
+                 printf '%s' "$IOS_PROVISIONING_PROFILE_SHARE" | base64 --decode >"$RUNNER_TEMP/tern-share.mobileprovision"
+                 extensions+=("TERN_IOS_PROFILE_SHARE=$RUNNER_TEMP/tern-share.mobileprovision")
+              else
+                 echo "::warning::the IOS_PROVISIONING_PROFILE_SHARE secret is unset: the build has no share extension"
               fi
               keychain=$RUNNER_TEMP/signing.keychain-db
               password=$(openssl rand -hex 24)

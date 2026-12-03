@@ -85,6 +85,18 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tern" />
             </intent-filter>
+            <!-- Pictures shared from another app (Photos, a screenshot, Files…):
+                 Tern copies them and asks which agent chat they go to. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
         <!-- A notification's buttons answer it without opening Tern; only
              Tern's own notifications may send to it. -->

@@ -2,7 +2,9 @@
 # Runs the real activity's Java IME dispatch on the host JVM. Its native method
 # is deliberately unlinked: reaching that exact JNI boundary must fail with
 # UnsatisfiedLinkError, never recursive send calls. No Android framework
-# constructors are run.
+# constructors are run. Then what images shared with the app become
+# (ReceivedShare): the items a share delivers, their copies' names and the
+# share directories.
 #
 #   tools/android/test-input.sh [PATH_TO_ANDROID_JAR]
 #
@@ -46,6 +48,8 @@ EOF
 # language/API compatibility like the APK build; the host JDK supplies java.*.
 "$javac" --release 8 -classpath "$android_jar" -d "$work" \
 	$(find crates/platform/src/android/java -name '*.java') \
-	"$work/so/stencil/platform/R.java" tools/android/tests/StencilActivityDispatchTest.java
+	"$work/so/stencil/platform/R.java" tools/android/tests/StencilActivityDispatchTest.java \
+	tools/android/tests/ReceivedShareTest.java
 "$java" -Xss512k -classpath "$work:$android_jar" \
 	so.stencil.platform.StencilActivityDispatchTest
+"$java" -classpath "$work:$android_jar" so.stencil.platform.ReceivedShareTest

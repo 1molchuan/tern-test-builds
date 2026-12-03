@@ -493,6 +493,9 @@ vi = "hệ thống yêu cầu ứng dụng mở một URL"
 zh-Hans = "系统请求应用打开 URL"
 zh-Hant = "系統請求應用開啟 URL"
 
+[command.receive]
+en = "another app shares files with this one"
+
 [command.permission]
 en = "grant or revoke a privacy permission (headless)"
 ar = "منح إذن خصوصية أو سحبه (بلا واجهة)"
@@ -2337,6 +2340,9 @@ ur = "open-files: PATH... درکار ہے"
 vi = "open-files: cần PATH..."
 zh-Hans = "open-files: 应为 PATH..."
 zh-Hant = "open-files: 應為 PATH..."
+
+[error.receive_usage]
+en = "receive: expected PATH..."
 
 [error.permission_kind]
 en = "permission: expected accessibility|input-monitoring, got {name}"

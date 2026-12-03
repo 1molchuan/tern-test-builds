@@ -56,6 +56,7 @@ pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 		},
 		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
 		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
+		Event::Received(paths) => SystemEvent::Received(paths),
 		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
 		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
 		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
@@ -103,7 +104,7 @@ pub enum Call {
 /// ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
-/// `notification-click`, `open-files`, `open-url`, `second-instance`,
+/// `notification-click`, `open-files`, `open-url`, `receive`, `second-instance`,
 /// `global-shortcut`, `global-input`, `power`, `app-phase`, `push-token`,
 /// `live-activity-token`, `live-activity-answer`, `share-finish` and
 /// `haptic-reply` commands.
@@ -158,6 +159,11 @@ pub enum SystemEvent {
 	/// The system asked the app to open a URL of a scheme it registered
 	/// (also `--open-url` on the launch's or a second launch's command line).
 	OpenUrl(String),
+	/// Another app shared these files with this one through the system's
+	/// share sheet (iOS and Android): copies in the app's temporary storage,
+	/// the app's to read
+	/// ([`Event::Received`](stencil_platform::Event::Received)).
+	Received(Vec<PathBuf>),
 	/// Another launch handed over its command line (`single_instance` in
 	/// [`#[app]`](stencil_window::app)); its `--open-url` / `--open-file`
 	/// requests follow as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`].

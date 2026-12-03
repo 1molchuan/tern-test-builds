@@ -184,8 +184,9 @@ fn unpark(app: &mut Tern, pane: u64, own_tab: bool) {
 }
 
 /// A switcher row (`.ps-row.lg.pw-row`): icon, title, line, a check while
-/// it shows (`on`) and a live dot while it runs (`busy`).
-fn item(
+/// it shows (`on`) and a live dot while it runs (`busy`). The chats shared
+/// pictures can go to are listed in them too ([`super::received`]).
+pub(super) fn item(
 	ui: &mut Ui<Tern>,
 	group: NodeId,
 	deck: &Deck,

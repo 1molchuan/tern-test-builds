@@ -30,6 +30,8 @@
 //!   system asks the app to open files or a URL, or a second launch hands over
 //!   its arguments (from this process's working directory; its `--open-url` /
 //!   `--open-file` requests arrive as their own events).
+//! - `receive PATH...`: another app shares files with this one through the
+//!   system's share sheet (iOS and Android deliver them as copies).
 //! - `power suspend|resume|display-wake|lock|unlock`: a power or session
 //!   change.
 //! - `app-phase active|inactive|background`: a phone app becomes active, is
@@ -89,6 +91,7 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 	),
 	Form::localized("open-files", "PATH...", "command.open_files", crate::i18n::t),
 	Form::localized("open-url", "URL", "command.open_url", crate::i18n::t),
+	Form::localized("receive", "PATH...", "command.receive", crate::i18n::t),
 	Form::localized("second-instance", "[ARG...]", "command.second_instance", crate::i18n::t),
 	Form::localized(
 		"power",
@@ -187,6 +190,8 @@ pub enum Word {
 	OpenFiles(Vec<PathBuf>),
 	/// `open-url URL`: the system asks the app to open a URL.
 	OpenUrl(String),
+	/// `receive PATH...`: another app shares files with this one.
+	Receive(Vec<PathBuf>),
 	/// `second-instance [ARG...]`: a second launch hands over its arguments.
 	SecondInstance(Vec<String>),
 	/// `power suspend|resume|display-wake|lock|unlock`: a power or session
@@ -303,6 +308,12 @@ impl Word {
 				Self::OpenFiles(a.args.iter().map(|t| PathBuf::from(&t.text)).collect())
 			},
 			"open-url" => Self::OpenUrl(a.text()?),
+			"receive" => {
+				if a.is_empty() {
+					return Err(stencil_i18n::tr!("error.receive_usage").into_owned());
+				}
+				Self::Receive(a.args.iter().map(|t| PathBuf::from(&t.text)).collect())
+			},
 			"second-instance" => Self::SecondInstance(a.args.iter().map(|t| t.text.clone()).collect()),
 			"power" => {
 				let word = a.text()?;
@@ -471,6 +482,7 @@ mod tests {
 			"global-shortcut CmdOrCtrl+Shift+K",
 			"open-files /a.txt /b.txt",
 			"open-url example://open?repo=x",
+			"receive /tmp/a.png \"/tmp/b c.jpg\"",
 			"second-instance --repo \"\" /tmp",
 			"second-instance",
 			"power lock",
@@ -508,6 +520,7 @@ mod tests {
 			Word::GlobalShortcut("CmdOrCtrl+Shift+K".parse().unwrap()),
 			Word::OpenFiles(vec!["/a.txt".into(), "/b.txt".into()]),
 			Word::OpenUrl("example://open?repo=x".to_owned()),
+			Word::Receive(vec!["/tmp/a.png".into(), "/tmp/b c.jpg".into()]),
 			Word::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()]),
 			Word::SecondInstance(Vec::new()),
 			Word::Power(PowerEvent::Lock),

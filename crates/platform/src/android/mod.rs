@@ -467,7 +467,7 @@ impl Looper {
 		self.input(&activity);
 		self.release_edge();
 		self.text_input();
-		self.open_urls();
+		self.arrivals();
 		self.picked();
 		#[cfg(feature = "share")]
 		self.shared();
@@ -785,15 +785,19 @@ impl Looper {
 		self.state.ime.push_field(&self.state.activity);
 	}
 
-	/// Delivers the links VIEW intents opened, once the app is attached (the
-	/// launch intent's arrives before the window does).
-	fn open_urls(&mut self) {
+	/// Delivers the links VIEW intents opened and the images SEND intents
+	/// shared, once the app is attached (the launch intent's arrive before
+	/// the window does).
+	fn arrivals(&mut self) {
 		if !self.attached {
 			return;
 		}
-		while let Some(url) = self.state.ime.next_url() {
-			tracing::debug!("opened url delivered");
-			self.dispatch(Event::OpenUrl(url));
+		while let Some(arrival) = self.state.ime.next_arrival() {
+			let event = match arrival {
+				ime::Arrival::Url(url) => Event::OpenUrl(url),
+				ime::Arrival::Files(files) => Event::Received(files),
+			};
+			self.dispatch(event);
 		}
 	}
 

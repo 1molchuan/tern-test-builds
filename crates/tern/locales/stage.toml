@@ -37035,6 +37035,21 @@ vi = "Phần {human_text_bytes} đầu tiên của {human_size}: mở để xem 
 zh-Hans = "前 {human_text_bytes}，共 {human_size}：打开文件查看其余内容"
 zh-Hant = "前 {human_text_bytes}，共 {human_size}：開啟檔案檢視其餘內容"
 
+[stage.received.attach_to_a_chat]
+en = "Attach to a chat"
+
+[stage.received.connecting_to]
+en = "Connecting to {host}…"
+
+[stage.received.no_chats]
+en = "No open chat takes pictures. Start an agent chat, then share again."
+
+[stage.received.pictures]
+en = "{count, plural, one {# picture} other {# pictures}}"
+
+[stage.received.session_on_host]
+en = "{session} on {host}"
+
 [stage.record.can_t_record_this_pane]
 en = "Can't record this pane"
 ar = "يتعذّر تسجيل هذا الجزء"

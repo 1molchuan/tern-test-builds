@@ -218,6 +218,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::Dialog { .. }
 		| Event::OpenFiles(_)
 		| Event::OpenUrl(_)
+		| Event::Received(_)
 		| Event::SecondInstance { .. }
 		| Event::GlobalShortcut(_)
 		| Event::Power(_)

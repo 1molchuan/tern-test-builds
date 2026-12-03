@@ -21,9 +21,9 @@
 //! answer them deterministically through the extension's words ([`commands`]:
 //! `dialog open /a`, `dialog button 1 checked`, `notification-click ID`,
 //! `global-shortcut ACCEL`, `global-input key`, `permission accessibility
-//! on`, `open-files`, `power lock`, `push-token TOKEN`, `live-activity-answer
-//! ID ASK ANSWER`, `share-finish SERVICE`, …); registration there only flips
-//! the recorded state.
+//! on`, `open-files`, `receive PATH`, `power lock`, `push-token TOKEN`,
+//! `live-activity-answer ID ASK ANSWER`, `share-finish SERVICE`, …);
+//! registration there only flips the recorded state.
 //!
 //! ```ignore
 //! // In a click handler:

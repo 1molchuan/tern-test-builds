@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 
 - The Working and Worked for headings show the full Spotlight total, with a shooting star above 10k tokens saved
 
+#### iOS & Android
+
+- **Share pictures to Tern**: Tern is in the share sheet for photos and screenshots; pick the agent chat they go to and they're attached to its prompt
+
 ### Changed
 
 - In Database Structure, a data file's table lists its row count straight away from opening the file instead of counting each of its rows

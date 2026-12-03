@@ -6,6 +6,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
+	path::PathBuf,
 	sync::{
 		OnceLock,
 		atomic::{AtomicBool, AtomicI32, Ordering},
@@ -20,7 +21,7 @@ use jni::{
 	Env, EnvUnowned, JavaVM, NativeMethod,
 	errors::ThrowRuntimeExAndDefault,
 	jni_sig, jni_str,
-	objects::{JClass, JObject, JString, JValue},
+	objects::{JClass, JObject, JObjectArray, JString, JValue},
 	sys::{jboolean, jint, jlong},
 };
 
@@ -68,13 +69,22 @@ struct Pending {
 	edit:       Edit,
 }
 
+/// What another app handed this one through an intent.
+pub(super) enum Arrival {
+	/// A VIEW intent's link.
+	Url(String),
+	/// An `ACTION_SEND` or `ACTION_SEND_MULTIPLE` intent's images, as the
+	/// activity copied them into the cache.
+	Files(Vec<PathBuf>),
+}
+
 /// Java callbacks can only enqueue work; they never enter the native UI.
-/// Opened links ride the same bridge on their own queue: they belong to no
-/// input connection.
+/// Arrivals ride the same bridge on their own queue: they belong to no input
+/// connection.
 struct Bridge {
-	sender: flume::Sender<Pending>,
-	urls:   flume::Sender<String>,
-	wake:   AndroidAppWaker,
+	sender:   flume::Sender<Pending>,
+	arrivals: flume::Sender<Arrival>,
+	wake:     AndroidAppWaker,
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
@@ -127,8 +137,8 @@ pub(super) fn on_ui_thread(
 /// The native side of the activity's text input connection.
 pub(super) struct Ime {
 	receiver:      flume::Receiver<Pending>,
-	/// Links the activity's VIEW intents carried, in delivery order.
-	urls:          flume::Receiver<String>,
+	/// What the activity's VIEW and SEND intents carried, in delivery order.
+	arrivals:      flume::Receiver<Arrival>,
 	generation:    Cell<i64>,
 	/// The focused input's element id while text input is on.
 	input:         Cell<Option<u64>>,
@@ -153,7 +163,7 @@ impl Ime {
 	/// APK.
 	pub fn new(activity: &AndroidApp) -> jni::errors::Result<Self> {
 		let (sender, receiver) = flume::unbounded();
-		let (url_sender, urls) = flume::unbounded();
+		let (arrival_sender, arrivals) = flume::unbounded();
 		// SAFETY: the activity owns the VM for the process's lifetime.
 		let vm = unsafe { JavaVM::from_raw(activity.vm_as_ptr().cast()) };
 		vm.attach_current_thread(|env| -> jni::errors::Result<()> {
@@ -161,10 +171,10 @@ impl Ime {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeEdit, nativeInsets and nativeOpenUrl are static
-			// and their Java signatures exactly match native_edit's,
-			// native_insets' and native_open_url's JNI arguments and void
-			// returns.
+			// SAFETY: nativeEdit, nativeInsets, nativeOpenUrl and
+			// nativeReceived are static and their Java signatures exactly
+			// match native_edit's, native_insets', native_open_url's and
+			// native_received's JNI arguments and void returns.
 			unsafe {
 				env.register_native_methods(class, &[
 					NativeMethod::from_raw_parts(
@@ -182,24 +192,30 @@ impl Ime {
 						jni_str!("(Ljava/lang/String;)V"),
 						native_open_url as *mut c_void,
 					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeReceived"),
+						jni_str!("([Ljava/lang/String;)V"),
+						native_received as *mut c_void,
+					),
 				])?;
 			}
 			Ok(())
 		})?;
 		assert!(
 			BRIDGE
-				.set(Bridge { sender, urls: url_sender, wake: activity.create_waker() })
+				.set(Bridge { sender, arrivals: arrival_sender, wake: activity.create_waker() })
 				.is_ok(),
 			"only one NativeActivity input connection may run"
 		);
-		// The launch intent's link waits in Java until nativeOpenUrl exists.
-		on_ui_thread(activity, "take Android's opened links", |env, activity| {
-			env.call_method(activity, jni_str!("nativeOpenUrlReady"), jni_sig!("()V"), &[])?;
+		// The launch intent's link and the shares copied so far wait in Java
+		// until nativeOpenUrl and nativeReceived exist.
+		on_ui_thread(activity, "take Android's opened links and shares", |env, activity| {
+			env.call_method(activity, jni_str!("nativeReady"), jni_sig!("()V"), &[])?;
 			Ok(())
 		});
 		Ok(Self {
 			receiver,
-			urls,
+			arrivals,
 			generation: Cell::new(0),
 			input: Cell::new(None),
 			shown: Cell::new(false),
@@ -340,9 +356,9 @@ impl Ime {
 		});
 	}
 
-	/// The next link a VIEW intent opened.
-	pub fn next_url(&self) -> Option<String> {
-		self.urls.try_recv().ok()
+	/// The next link a VIEW intent opened or images a SEND intent shared.
+	pub fn next_arrival(&self) -> Option<Arrival> {
+		self.arrivals.try_recv().ok()
 	}
 
 	/// The next edit to handle, counted as handled for the reports that
@@ -431,7 +447,34 @@ extern "system" fn native_open_url<'local>(
 			return Ok(());
 		};
 		let url = url.mutf8_chars(env)?.to_str().into_owned();
-		if bridge.urls.send(url).is_ok() {
+		if bridge.arrivals.send(Arrival::Url(url)).is_ok() {
+			bridge.wake.wake();
+		}
+		Ok(())
+	})
+	.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Called only by StencilActivity.nativeReceived on its UI thread, once per
+/// `ACTION_SEND` or `ACTION_SEND_MULTIPLE` delivery any of whose images it
+/// copied: their absolute paths, in the sender's order.
+extern "system" fn native_received<'local>(
+	mut env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	paths: JObjectArray<'local, JString<'local>>,
+) {
+	env.with_env(|env| -> jni::errors::Result<()> {
+		let Some(bridge) = BRIDGE.get() else {
+			return Ok(());
+		};
+		let count = paths.len(env)?;
+		let mut files = Vec::with_capacity(count);
+		for at in 0..count {
+			let path = paths.get_element(env, at)?;
+			files.push(PathBuf::from(path.mutf8_chars(env)?.to_str().into_owned()));
+		}
+		tracing::debug!(files = files.len(), "share received");
+		if bridge.arrivals.send(Arrival::Files(files)).is_ok() {
 			bridge.wake.wake();
 		}
 		Ok(())
