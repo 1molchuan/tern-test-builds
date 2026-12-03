@@ -9,7 +9,7 @@ name: Tern
 # start from. The binaries carry $GITHUB_SHA (package-tern.sh): installed
 # Tern updates itself to the newest build of another commit from the
 # portable archives (.zip, .tar.gz); people install from the installers: a
-# signed and notarized .dmg on macOS, a per-user setup .exe on Windows
+# signed and notarized .dmg on macOS, an Authenticode-signed setup .exe on Windows
 # (package-tern-setup.sh), the .tar.gz itself on Linux, an APK signed with
 # Tern's release key on Android (which never updates itself). The web client
 # (crates/tern-web) ships in none of them: the `web` job builds it once,
@@ -35,6 +35,14 @@ on:
    push:
       tags: ["tern-v*"]
    workflow_dispatch:
+      inputs:
+         # A tag push takes the mode from its tag's `Signing:` line
+         # (tools/build/release.sh --signing), else best-effort.
+         signing:
+            description: "Windows signing on a release tag: best-effort ships a file unsigned when signing it fails, required fails the release, skip signs nothing"
+            type: choice
+            options: [best-effort, required, skip]
+            default: best-effort
 
 permissions:
    contents: read
@@ -43,6 +51,10 @@ env:
    # Whether the jobs save their build caches (the build job's "Restore the
    # build cache" says who reads them).
    SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/tern-v') }}
+   # SHA-256 of the Stencil Labs, Inc. code signing certificate
+   # tools/build/esigner.ts must sign with (it stops before spending a credit
+   # otherwise). Rotate at renewal.
+   ES_CERTIFICATE_SHA256: 6acb30d3cf5d7212e04c6f497797180943616a4f987a5da1ac2591acf9d75ae1
 
 # A newer run of the same ref waits for the running one instead of
 # cancelling it: a cancelled build saves no cache.
@@ -60,12 +72,32 @@ jobs:
       outputs:
          version: ${{ steps.version.outputs.version }}
          publish: ${{ steps.version.outputs.publish }}
+         signing: ${{ steps.version.outputs.signing }}
       steps:
          - uses: actions/checkout@v4
          # A release tag names the version and publishes; any other ref
-         # builds the workspace version for testing.
+         # builds the workspace version for testing. The Windows signing mode
+         # is the run's input, else the release tag's `Signing:` line, else
+         # best-effort.
          - id: version
+           env:
+              SIGNING: ${{ inputs.signing }}
            run: |
+              signing=$SIGNING
+              if [[ -z $signing && $GITHUB_REF == refs/tags/tern-v* ]]; then
+                 # Explicitly, so the annotated tag object is here to read.
+                 git fetch --quiet --depth=1 origin "+$GITHUB_REF:$GITHUB_REF"
+                 if [[ $(git cat-file -t "$GITHUB_REF") == tag ]]; then
+                    signing=$(git cat-file tag "$GITHUB_REF" | sed -n 's/^Signing: //p' | tail -n 1)
+                 fi
+              fi
+              signing=${signing:-best-effort}
+              case $signing in
+              best-effort | required | skip) ;;
+              *) echo "::error::unknown signing mode $signing"; exit 1 ;;
+              esac
+              echo "signing=$signing" >>"$GITHUB_OUTPUT"
+              echo "Windows signing: $signing"
               if [[ $GITHUB_REF == refs/tags/tern-v* ]]; then
                  version=${GITHUB_REF_NAME#tern-v}
                  [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$ ]] ||
@@ -359,6 +391,7 @@ jobs:
               APPLE_API_KEY_ID: ${{ startsWith(matrix.target, 'macos-') && secrets.APPLE_API_KEY_ID || '' }}
               APPLE_API_ISSUER_ID: ${{ startsWith(matrix.target, 'macos-') && secrets.APPLE_API_ISSUER_ID || '' }}
               TERN_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(matrix.target, 'android-') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+              TERN_WINDOWS_PAYLOAD_DIR: ${{ startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true' && format('{0}/tern', runner.temp) || '' }}
               TERN_WEB_PKG: ${{ github.workspace }}/target/tern-web/pkg
            run: tools/build/package-tern.sh "${{ matrix.target }}" "${{ needs.version.outputs.version }}" dist
 
@@ -366,7 +399,7 @@ jobs:
          # Setup under Wine in stencil-ci's amake/innosetup image, which
          # compiles for either architecture.
          - name: Build the installer
-           if: startsWith(matrix.target, 'windows-')
+           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish != 'true'
            run: |
               version="${{ needs.version.outputs.version }}" target="${{ matrix.target }}"
               tools/build/package-tern-setup.sh "dist/Tern-$version-$target.zip" "$version" "${target#windows-}" dist
@@ -394,10 +427,22 @@ jobs:
                  ~/.cargo/git/db
               key: tern-ci-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+         # Unsigned release inputs are outside publish's tern-* pattern.
+         - name: Stage the Windows release payload
+           if: startsWith(matrix.target, 'windows-') && needs.version.outputs.publish == 'true'
+           uses: actions/upload-artifact@v4
+           with:
+              name: unsigned-${{ matrix.target }}
+              path: ${{ runner.temp }}/tern
+              if-no-files-found: error
+              compression-level: 0
+
          # macOS: the .zip installed Terns update from and the .dmg people
          # install from; Windows the .zip and the setup .exe; Android the
-         # .apk; elsewhere the portable package alone.
+         # .apk; elsewhere the portable package alone. Windows releases
+         # get both their packages from windows-sign instead.
          - uses: actions/upload-artifact@v4
+           if: ${{ !startsWith(matrix.target, 'windows-') || needs.version.outputs.publish != 'true' }}
            with:
               name: tern-${{ matrix.target }}
               path: |
@@ -413,14 +458,81 @@ jobs:
               if-no-files-found: error
               compression-level: 0
 
-   publish:
-      name: Publish to build.stencil.so
+   windows-sign:
+      name: Sign Windows ${{ matrix.arch }}
+      # Pay for signatures only after all package builds and CI succeed.
       # `ci` is skipped when main's run gated the commit.
+      needs: [version, build, main-ci, ci]
       if: >-
          ${{ !cancelled() && needs.version.outputs.publish == 'true'
          && needs.build.result == 'success' && needs.main-ci.result == 'success'
          && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success') }}
-      needs: [version, build, main-ci, ci]
+      runs-on: vmon-large/from=stencil-ci
+      strategy:
+         matrix:
+            arch: [x86_64, arm64]
+      env:
+         VERSION: ${{ needs.version.outputs.version }}
+         ARCH: ${{ matrix.arch }}
+      steps:
+         - uses: actions/checkout@v4
+           with:
+              clean: false
+         # stencil-ci supplies Bun; tools/build/esigner.ts is vendored from
+         # oh-my-pi's scripts/esigner.ts.
+         - name: Prepare the installer icon
+           run: git lfs pull --include "crates/tern/assets/icon/tern.ico"
+         - uses: actions/download-artifact@v4
+           with:
+              name: unsigned-windows-${{ matrix.arch }}
+              path: ${{ runner.temp }}/tern
+
+         # One authorization signs both: the GUI app and the console launcher
+         # a typed `tern` runs. With signing best-effort (the default), here
+         # and below, missing credentials, spent credits or an outage leave
+         # the files unsigned instead of blocking the release; required fails
+         # it, skip signs nothing. esigner.ts replaces a file only after
+         # checking its signature.
+         - name: Sign and verify tern.exe and tern.com
+           if: needs.version.outputs.signing != 'skip'
+           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
+           env:
+              ES_USERNAME: ${{ secrets.ES_USERNAME }}
+              ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+              ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+              ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+           run: bun tools/build/esigner.ts sign --malware-block "$RUNNER_TEMP/tern/tern.exe" "$RUNNER_TEMP/tern/tern.com"
+
+         - name: Archive the signed payload
+           working-directory: ${{ runner.temp }}
+           run: |
+              mkdir dist
+              zip -qr -X "dist/Tern-$VERSION-windows-$ARCH.zip" tern
+
+         - name: Build the installer from the release ZIP
+           run: tools/build/package-tern-setup.sh "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH.zip" "$VERSION" "$ARCH" "$RUNNER_TEMP/dist"
+
+         - name: Sign and verify the installer
+           if: needs.version.outputs.signing != 'skip'
+           continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
+           env:
+              ES_USERNAME: ${{ secrets.ES_USERNAME }}
+              ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
+              ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
+              ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
+           run: bun tools/build/esigner.ts sign --malware-block "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH-setup.exe"
+
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-windows-${{ matrix.arch }}
+              path: ${{ runner.temp }}/dist
+              if-no-files-found: error
+              compression-level: 0
+
+   publish:
+      name: Publish to build.stencil.so
+      needs: [version, windows-sign]
+      if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.windows-sign.result == 'success' }}
       runs-on: vmon-small
       permissions:
          contents: read

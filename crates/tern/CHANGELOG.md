@@ -37,6 +37,10 @@ versions (`src/changelog.rs`).
 - With a single session, the tab bar shows only tabs; ⌃⌘K (Ctrl+Shift+Space) still switches and creates sessions
 - Shell tabs in your home folder are named after the shell (`zsh`) instead of `~`
 
+#### Windows
+
+- The installer and Tern now show Stencil Labs, Inc. as their verified publisher
+
 #### omp & agent chats
 
 - Edits and reads across several files list the file names instead of a count

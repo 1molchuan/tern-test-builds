@@ -11,10 +11,14 @@ the download link once you are admitted.
 - **macOS:** install the app. When your shell can't find the `tern` command,
   Tern links it into the first of `~/.local/bin`, `~/bin`, `/usr/local/bin`
   and `/opt/homebrew/bin` that your shell searches.
-- **Windows:** run the installer. It can add **Open in Tern** to folders and
+- **Windows:** run the installer. It, the portable ZIP's `tern.exe` and the
+  `tern.com` console launcher are signed by **Stencil Labs, Inc.**, which
+  **Properties › Digital Signatures** shows. The installer can add **Open in
+  Tern** to folders and
   Tern to **Open with**; Settings › General › System › Explorer integration
   turns that on or off later.
-- **Linux:** install the build for your machine.
+- **Linux:** install the build for your machine. The build page lists each
+  file's SHA-256 if you want to compare it with `sha256sum`.
 - **Phones and tablets:** see [Tern on iPhone, iPad and
   Android](../guides/mobile.md).
 

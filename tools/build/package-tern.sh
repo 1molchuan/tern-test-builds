@@ -59,7 +59,9 @@
 #            console window), tern/tern.com (stencil-tern-console, the
 #            console launcher a typed `tern` runs), and tern/conpty.dll and
 #            tern/OpenConsole.exe (the pinned NuGet ConPTY, below), zipped
-#            (its installer is package-tern-setup.sh's);
+#            (its installer is package-tern-setup.sh's). For release signing,
+#            TERN_WINDOWS_PAYLOAD_DIR names a new directory in which to leave
+#            the four files instead of writing the ZIP;
 #            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
 #            tern/tern_console.pdb (tern.com's)
 #   Android  Tern-VERSION-TARGET.apk: what people install (Android Tern never
@@ -591,15 +593,22 @@ windows-*)
 	console=build/native/runtimes/$conpty_arch/OpenConsole.exe
 	unzip -q "$nupkg" "$dll" "$console" -d "$stage/conpty"
 
-	mkdir -p "$stage/tern" "$stage/symbols/tern"
-	cp "$bin.exe" "$stage/tern/tern.exe"
-	cp "$(dirname "$bin")/tern-console.exe" "$stage/tern/tern.com"
-	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$stage/tern/"
+	payload=${TERN_WINDOWS_PAYLOAD_DIR:-$stage/tern}
+	mkdir "$payload"
+	mkdir -p "$stage/symbols/tern"
+	cp "$bin.exe" "$payload/tern.exe"
+	cp "$(dirname "$bin")/tern-console.exe" "$payload/tern.com"
+	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$payload/"
 	cp "$(dirname "$bin")"/{tern,tern_console}.pdb "$stage/symbols/tern/"
-	artifact=$out/$name.zip
+	if [[ -n ${TERN_WINDOWS_PAYLOAD_DIR:-} ]]; then
+		artifact=$payload
+	else
+		artifact=$out/$name.zip
+		rm -f "$artifact"
+		(cd "$stage" && zip -qr -X "$artifact" tern)
+	fi
 	symbols=$out/$name-symbols.zip
-	rm -f "$artifact" "$symbols"
-	(cd "$stage" && zip -qr -X "$artifact" tern)
+	rm -f "$symbols"
 	(cd "$stage/symbols" && zip -qr -X "$symbols" tern)
 	;;
 esac

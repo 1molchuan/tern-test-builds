@@ -5,11 +5,13 @@
 # publishes it with those notes to build.stencil.so
 # (.github/workflows/<product>.yml).
 #
-#   tools/build/release.sh PRODUCT [VERSION | patch | minor | major] [-y]
+#   tools/build/release.sh PRODUCT [VERSION | patch | minor | major]
+#                          [--signing best-effort | required | skip] [-y]
 #
 #   tools/build/release.sh tern           # next patch after the newest tern-v* tag
 #   tools/build/release.sh tern minor     # 0.3.4 -> 0.4.0
 #   tools/build/release.sh tern 1.0.0-rc.1
+#   tools/build/release.sh tern --signing required
 #
 # PRODUCT is tern. Without a VERSION it bumps the patch of the newest tag
 # (releasing it when that is a pre-release, 1.1.0-rc.2 -> 1.1.0), or
@@ -19,23 +21,37 @@
 # added to released sections move back to Unreleased), retitles Unreleased
 # `## <version>` under a new, empty Unreleased and prints the notes. It asks
 # before committing, tagging and pushing unless -y is given; declining puts
-# the changelog back.
+# the changelog back. --signing writes a `Signing: <mode>` line into the tag's
+# message, which the release workflow reads: best-effort (its default) ships a
+# file unsigned when signing it fails, required fails the release instead,
+# skip signs nothing.
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 PRODUCT [VERSION | patch | minor | major] [-y]" >&2
+	echo "usage: $0 PRODUCT [VERSION | patch | minor | major] [--signing best-effort | required | skip] [-y]" >&2
 	exit 2
 }
 
 yes=
+signing=
 args=()
-for arg in "$@"; do
-	case $arg in
+while (($#)); do
+	case $1 in
 	-y | --yes) yes=1 ;;
+	--signing)
+		(($# >= 2)) || usage
+		signing=$2
+		shift
+		;;
 	-h | --help) usage ;;
-	*) args+=("$arg") ;;
+	*) args+=("$1") ;;
 	esac
+	shift
 done
+case $signing in
+"" | best-effort | required | skip) ;;
+*) usage ;;
+esac
 ((${#args[@]} >= 1 && ${#args[@]} <= 2)) || usage
 product=${args[0]}
 request=${args[1]:-patch}
@@ -116,7 +132,7 @@ fi
 bun tools/build/changelog.ts cut "$changelog" "$version"
 # Until the notes are committed, any exit puts the changelog back.
 trap 'git checkout --quiet -- "$changelog"' EXIT
-echo "Releasing $product $version${latest:+ (after $latest)} on $(git log -1 --format='%h %s' HEAD)"
+echo "Releasing $product $version${latest:+ (after $latest)} on $(git log -1 --format='%h %s' HEAD)${signing:+, signing $signing}"
 if [[ -z $yes ]]; then
 	read -r -p "Commit these notes, tag $tag and push both? [y/N] " answer
 	[[ $answer == [yY]* ]] || exit 1
@@ -126,7 +142,9 @@ if ! git diff --quiet -- "$changelog"; then
 	git commit --quiet --message "docs($product): cut the $version release notes" -- "$changelog"
 fi
 trap - EXIT
-git tag --annotate "$tag" --message "$product $version" HEAD
+message=(--message "$product $version")
+if [[ -n $signing ]]; then message+=(--message "Signing: $signing"); fi
+git tag --annotate "$tag" "${message[@]}" HEAD
 # Atomic: the tag never lands without the notes it publishes.
 if ! git push --quiet --atomic origin HEAD:refs/heads/main "refs/tags/$tag"; then
 	git tag --delete "$tag" >/dev/null
