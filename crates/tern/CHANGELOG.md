@@ -15,70 +15,55 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Font picker**: font fields in Settings and the database format bar list your installed fonts as you type, each in its own face, monospaced first, over a sample showing look-alike characters and ligatures
-- File, note and browser blocks close with one click on the × at the right end of their toolbar
-- ⌘R reloads the page in a browser block (Ctrl+R or F5 on PCs)
+- **Font picker**: font fields in Settings and the database format bar suggest your installed fonts as you type, each shown in its own face
+- File, note and browser blocks close with a × at the end of their toolbar
+- ⌘R (Ctrl+R or F5 on PCs) reloads a browser block
 
 #### Plugins
 
-- Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
+- Pickers can hold long lists: send a slice with `window`, and Tern asks for more rows with a `range` event as they scroll into view
 
 #### omp & agent chats
 
-- The Working and Worked for headings show the full Spotlight total, with a shooting star above 10k tokens saved
+- Working and Worked for headings show the whole run's Spotlight savings, with a shooting star above 10k tokens
 
 #### iOS & Android
 
-- **Share pictures to Tern**: Tern is in the share sheet for photos and screenshots; pick the agent chat they go to and they're attached to its prompt
+- **Share pictures to Tern**: share photos and screenshots to Tern to attach them to an agent chat's prompt
 
 ### Changed
 
-- In Database Structure, a data file's table lists its row count straight away from opening the file instead of counting each of its rows
-- While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
-- A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
-- Large CSV files show their columns and first rows at once while the rest is read, its progress in the toolbar; the row count and queries over every row follow once it's read
-- Browse Data and Execute SQL results show their first rows before the rest of the page is read, so wide tables appear sooner
+- Large tables, CSV and Parquet files open without freezing the window, showing their first rows while the rest loads
+- With a single session, the tab bar shows only tabs; ⌃⌘K (Ctrl+Shift+Space) still switches and creates sessions
+- Shell tabs in your home folder are named after the shell (`zsh`) instead of `~`
 
 #### omp & agent chats
 
-- An edit or a run of reads touching several files names them in its row (`touch/mod.rs, vfs/mod.rs`) instead of counting them
+- Edits and reads across several files list the file names instead of a count
 
 #### iOS & Android
 
-- **Leaner drawer**: one line at the top holds your host, connection, what's running, search and the cards toggle, and the list runs to the bottom of the screen (Appearance is in Settings)
-- Tabs that need you (a question, a failure, a bell, a finished task) lead the drawer's list, tinted, until you've looked at them, in place of the Needs you row
-- A split tab in the drawer lists only its other panes under it, no longer repeating the one it shows
-- In the drawer's card view, a split tab's pane count sits beside its title instead of over its picture, and the + beside each session replaces the New tab card
+- **Leaner drawer**: host, connection, search and the cards toggle share one top line, tabs that need you lead the list in place of the Needs you row, and split tabs no longer list their shown pane twice (Appearance moved to Settings)
+- Tidier card view: pane counts sit beside titles, a + beside each session replaces the New tab card, and the current tab is outlined all the way around
 
 ### Fixed
 
-- Typing in Settings search no longer freezes the window for a moment, however many tabs you have open
-- Opening a large table, Parquet or CSV file no longer freezes the window for seconds before its rows show
-- With ABKit, browser pages scroll with the keyboard again after a trackpad scroll, and pages with snap points settle on them (needs the matching ABKit build)
-- Tab peek and zoomed tmux rows no longer pick up stray backgrounds and borders
-- Picture-in-picture corner guides no longer show a red traffic-light fill
-- Workplane tiles no longer shrink while pressed
-- Pane header status indicators no longer use palette text styling
-- A web page partly under the park pile no longer shows zoomed in and shifted after its pane changes size, as when you park the pane beside it
+- Typing in Settings search no longer briefly freezes the window
+- With ABKit, pages scroll with the keyboard again after a trackpad scroll and settle on snap points (needs the matching ABKit build)
+- A web page partly under the park pile no longer shows zoomed and shifted after its pane resizes
+- Tab peek, zoomed tmux rows, picture-in-picture guides and pane header status icons no longer show stray colors, backgrounds or borders, and workplane tiles no longer shrink while pressed
 
 #### omp & agent chats
 
-- Scrolling a long chat with Fold work on no longer stutters, even while an agent streams in another pane
-- Provider avatars no longer react like buttons when hovered or pressed
-- The Spine chat style no longer draws a box outline around the prompt and its bar
-
-- The @ picker stays inside the pane and highlights the right file when the interface is zoomed in
-- In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
-- In folded work, a single tool call between replies (such as an eval) folds under its own "Worked for …" row once the agent moves on, instead of staying open in full
-- In folded work, the last step folds too when the work is cancelled, interrupted or ends the turn, instead of staying open until the agent goes on
-- In folded work, thoughts in a row read as one list of steps without a gap between them, shown inline (under one brain) or opened from their "Thought for …" line
-- In folded work, thoughts an agent has after a message to you open the "Worked for …" row of the work that follows, instead of trailing under the message on their own
-- A "Worked for …" row over a long thought (Fold thinking off) shows its last few steps and opens the rest on a click, instead of always showing it in full
-- A background command's card under the prompt shows its progress line (such as "so far: 21/22 scored") above its Output button instead of an empty line
+- Scrolling long chats with Fold work on no longer stutters
+- Fold work also folds lone tool calls, the last step of a cancelled or interrupted run and long thoughts, and keeps consecutive thoughts together with the work they belong to
+- Background jobs that finish together report how many finished, failed or stopped instead of all showing the worst status, and a running command's card shows its progress instead of an empty line
+- The @ picker stays inside the pane when the interface is zoomed in
+- Provider avatars no longer react like buttons, and the Spine style no longer outlines the prompt
 
 #### iOS & Android
 
-- The current tab's card in the drawer's card view is outlined all the way around, not only below its picture
+- Tern no longer closes right after opening on iOS 18 and 26
 
 ## 0.9.41
 

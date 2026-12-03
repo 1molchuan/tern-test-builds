@@ -15,8 +15,10 @@
 //! written off the frame path ([`Archive::tick`]) once the pipelines built
 //! stayed as many for [`STABLE_SUBMITS`] submissions, and as the device
 //! drops; never when nothing was added since the last write. Nothing is
-//! kept without a folder ([`cache::dir`]), which only iOS names: macOS's
-//! own shader cache already keeps a launch's pipelines.
+//! kept without a folder ([`cache::dir`]). Tern names none on macOS, whose
+//! own shader cache already keeps a launch's pipelines, nor on iOS, where
+//! Metal crashed adding to and saving the archive on iOS 18 and 26
+//! (`crates/tern/src/gpu.rs`).
 
 use std::{
 	fmt,

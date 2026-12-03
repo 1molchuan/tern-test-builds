@@ -555,7 +555,10 @@ impl View {
 		}
 		blocks.prompts.checked = key;
 		let (mut n, mut changed) = (0, false);
-		let unknown = (!in_step).then(|| st.text_line().mul_add(ESTIMATE_LINES, st.transcript.spacing.0));
+		let unknown = (!in_step).then(|| {
+			st.text_line()
+				.mul_add(ESTIMATE_LINES, st.transcript.spacing.0)
+		});
 		let reported = &mut st.transcript.prompts;
 		let mut report = |id: &Arc<str>, node: &Node, top: f32, reply: Option<f32>| {
 			match reported.get_mut(n) {
@@ -583,11 +586,7 @@ impl View {
 				},
 				_ => {
 					let mark = Mark { top, reply, label: prompt_label(doc, node).into() };
-					reported.insert(n, Prompt {
-						id: Arc::clone(id),
-						subtree: node.subtree(),
-						mark,
-					});
+					reported.insert(n, Prompt { id: Arc::clone(id), subtree: node.subtree(), mark });
 					changed = true;
 				},
 			}
@@ -602,9 +601,10 @@ impl View {
 				let Some(node) = doc.get(id).filter(|n| is_prompt(n)) else {
 					continue;
 				};
-				let drawn = st.nodes.get(&**id).filter(|m| {
-					ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main)
-				});
+				let drawn = st
+					.nodes
+					.get(&**id)
+					.filter(|m| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
 				let top = drawn.map_or(below, |m| {
 					let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
 					ui.rect(m.el).y - origin
