@@ -1237,6 +1237,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		anim::inserted(self, child);
 		if !self.nodes[child].is_text() {
 			self.unplaced.insert(child);
 		}
@@ -1592,11 +1593,20 @@ impl Document {
 	/// Sets an attribute (`Bool(false)` removes it).
 	pub fn set_attr(&mut self, id: NodeId, name: &str, value: impl Into<AttrValue>) {
 		let name = Atom::new(name);
+		// Literal values stay borrowed and owned values move in without a copy.
 		let value = value.into();
 		let attrs = &mut self.nodes[id].attrs;
 		match attrs.iter_mut().find(|(n, _)| *n == name) {
-			Some((_, current)) if *current == value => return,
-			Some((_, current)) => *current = value,
+			Some((_, current)) => {
+				let same = match (&*current, &value) {
+					(AttrValue::Str(a), AttrValue::Str(b)) => std::ptr::eq::<str>(&**a, &**b) || a == b,
+					(a, b) => a == b,
+				};
+				if same {
+					return;
+				}
+				*current = value;
+			},
 			None => attrs.push((name, value)),
 		}
 		style::attr_changed(self, id, name);
@@ -1879,7 +1889,7 @@ impl Document {
 		self.input.moved_inside(id);
 		let nodes = self.nodes.len();
 		self.a11y.record(id, a11y::Change::Geometry, nodes);
-		self.mark_repaint(id);
+		self.flag_scroll_paint(id);
 	}
 
 	/// Marks `id` for a repaint that changes nothing the accessibility tree

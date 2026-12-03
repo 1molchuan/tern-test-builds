@@ -210,6 +210,8 @@ pub struct Node {
 	kind:     Kind,
 	/// Props, never holding `null`.
 	props:    Map<String, Value>,
+	/// The role and chat classifications derived from the current props.
+	chat:     part::ChatProps,
 	/// Child ids in order.
 	children: Vec<Arc<str>>,
 	/// Parent id (`None` for the root).
@@ -263,9 +265,20 @@ impl Node {
 		self.props.get(key)
 	}
 
+	/// The `role` prop when it is a string.
+	#[must_use]
+	pub fn role(&self) -> Option<&str> {
+		self.chat.role()
+	}
+
+	/// The cached classifications used by the capability-part queries.
+	pub(super) const fn chat_props(&self) -> &part::ChatProps {
+		&self.chat
+	}
+
 	/// Whether the node has a blocking overlay role, regardless of visibility.
 	fn blocking_overlay(&self) -> bool {
-		self.prop("role").is_some_and(part::blocking_overlay_role)
+		self.role().is_some_and(part::blocking_overlay_role)
 	}
 
 	/// The primary text (the `text` prop when it is a string, else empty).
@@ -514,6 +527,7 @@ impl Document {
 			id:       Arc::clone(&root),
 			kind:     Kind::Col,
 			props:    Map::new(),
+			chat:     part::ChatProps::default(),
 			children: Vec::new(),
 			parent:   None,
 			version:  1,
@@ -955,6 +969,7 @@ impl Document {
 					);
 				};
 				let node = self.nodes.get_mut(&id).expect("looked up");
+				let mut chat_changed = false;
 				for (key, value) in props {
 					let old = if value.is_null() {
 						node.props.shift_remove(key)
@@ -963,9 +978,13 @@ impl Document {
 					};
 					node.stamp(key, old.as_ref(), now);
 					node.arrived = now;
+					chat_changed = chat_changed || part::ChatProps::changed(key, old.as_ref(), value);
 					if key == "role" {
-						let was_blocking = old.as_ref().is_some_and(part::blocking_overlay_role);
-						match (was_blocking, part::blocking_overlay_role(value)) {
+						let blocks = |v: Option<&Value>| {
+							v.and_then(Value::as_str)
+								.is_some_and(part::blocking_overlay_role)
+						};
+						match (blocks(old.as_ref()), blocks(Some(value))) {
 							(false, true) => {
 								self.overlays.insert(Arc::clone(&id));
 							},
@@ -975,6 +994,9 @@ impl Document {
 							_ => {},
 						}
 					}
+				}
+				if chat_changed {
+					node.chat.refresh(&node.props);
 				}
 				self.reweigh(&id);
 				self.unsettle(&id);
@@ -1331,6 +1353,7 @@ impl Document {
 		let node = out.push_mut(Node {
 			id: Arc::clone(&id),
 			kind,
+			chat: part::ChatProps::from_props(&props),
 			props,
 			children: Vec::new(),
 			parent: Some(Arc::clone(parent)),
@@ -1771,6 +1794,7 @@ fn card_nodes(
 	let node = out.push_mut(Node {
 		id: Arc::clone(&id),
 		kind,
+		chat: part::ChatProps::from_props(&props),
 		props,
 		children: Vec::new(),
 		parent: Some(Arc::clone(parent)),
@@ -1813,6 +1837,7 @@ fn write_str(out: &mut Vec<u8>, s: &str) {
 fn weight_of(node: &Node) -> usize {
 	NODE_OVERHEAD
 		+ node.id.len()
+		+ node.role().map_or(0, str::len)
 		+ node
 			.props
 			.iter()

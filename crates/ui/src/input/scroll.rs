@@ -754,7 +754,7 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		if !doc.contains(*node) {
 			return false;
 		}
-		doc.mark_repaint(*node);
+		doc.flag_scroll_paint(*node);
 		now - doc.node(*node).input.last_scroll < shown
 	});
 	let fading = !scrolling.is_empty();

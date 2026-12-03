@@ -11,7 +11,35 @@ impl Canvas {
 	/// for an earlier plan was submitted by now. Returns whether every
 	/// stream was written; a failed upload must not be encoded.
 	pub(crate) fn upload(&mut self, sh: &Shared) -> bool {
-		self.stage(sh);
+		self.upload_plan(sh, false)
+	}
+
+	/// Uploads a fragment's plan only when it encodes work. A replay can
+	/// keep the existing streams, or replace only the stream with patched
+	/// composites.
+	pub(super) fn upload_fragment(&mut self, sh: &Shared, replayed: bool) -> bool {
+		let unchanged = replayed && !self.replay.patched;
+		if self.encodes_nothing() {
+			// A later replay must not reuse bytes from before this plan.
+			self.stream.held &= unchanged;
+			return true;
+		}
+		let held = replayed && self.stream.held;
+		if held
+			&& unchanged
+			&& let Some(d) = &mut self.stream.frame_data
+		{
+			d.follow_atlas(&self.device, sh);
+			self.stream.uploaded = sh.frame;
+			return true;
+		}
+		let comps_only = held && self.stream.frame_data.is_some();
+		self.upload_plan(sh, comps_only)
+	}
+
+	/// Writes the needed streams and allocates the plan's sense target.
+	fn upload_plan(&mut self, sh: &Shared, comps_only: bool) -> bool {
+		self.stage(sh, comps_only);
 		self.stream.uploaded = sh.frame;
 		// Two texels per sense request, read back once the plan's passes ran.
 		let senses = u32::try_from(self.bufs.senses.len()).unwrap_or(u32::MAX / 2);
@@ -42,24 +70,6 @@ impl Canvas {
 			.take_if(|data| data.buf.raws.iter().any(gpu::Stream::is_void));
 		self.drop_rasters(frame);
 		self.drop_shadows();
-	}
-
-	/// Whether a replayed plan whose arrays are unchanged
-	/// ([`crate::plan::Replay::patched`]) can draw from the frame streams as
-	/// the last upload left them ([`Self::keep_upload`]): that one wrote all
-	/// of them, and idle shrinking has not let them go since.
-	pub(crate) const fn holds_upload(&self) -> bool {
-		self.stream.held && self.stream.frame_data.is_some()
-	}
-
-	/// [`Self::upload`] for a replayed plan whose arrays the frame streams
-	/// hold ([`Self::holds_upload`]): it only follows the atlas and counts
-	/// as an upload, so the streams are kept.
-	pub(crate) fn keep_upload(&mut self, sh: &Shared) {
-		if let Some(d) = &mut self.stream.frame_data {
-			d.follow_atlas(&self.device, sh);
-		}
-		self.stream.uploaded = sh.frame;
 	}
 
 	/// Whether [`Self::encode`] records nothing for this plan: no node or
@@ -102,8 +112,9 @@ impl Canvas {
 			|| (!clear && draws.is_empty())
 	}
 
-	/// [`Self::upload`]'s writes.
-	pub(super) fn stage(&mut self, sh: &Shared) {
+	/// Writes the plan's streams. A composite-only replay keeps capacities
+	/// and offsets unchanged, so any stream without composites stays bound.
+	fn stage(&mut self, sh: &Shared, comps_only: bool) {
 		let _span = tracing::trace_span!("upload", prims = self.bufs.prims.len()).entered();
 		self.stream.held = false;
 		if self.bufs.prims.is_empty() {
@@ -175,7 +186,12 @@ impl Canvas {
 		};
 		let buf = &mut d.buf;
 		if buf.split {
-			self.stream.held = Region::ALL.into_iter().all(|region| {
+			let regions = if comps_only {
+				&[Region::Comps][..]
+			} else {
+				&Region::ALL
+			};
+			self.stream.held = regions.iter().copied().all(|region| {
 				buf.raws[region as usize].write(sizes[region as usize], |view| write(view, region, 0))
 			});
 			return;
@@ -183,7 +199,8 @@ impl Canvas {
 		// Up to the end of each stream's last region: the unused tails of the
 		// regions before it ride along and are never read.
 		let offsets = Region::ALL.map(|region| buf.offset(region));
-		for regions in [&Region::UNIFORMS[..], &Region::ARRAYS[..]] {
+		let streams = [&Region::UNIFORMS[..], &Region::ARRAYS[..]];
+		for &regions in &streams[usize::from(comps_only)..] {
 			let Some(&last) = regions.last() else {
 				continue;
 			};

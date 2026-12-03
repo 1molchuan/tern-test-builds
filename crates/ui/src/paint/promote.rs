@@ -6,11 +6,11 @@
 //! layer effects (opacity, transforms, filters, shadows), which the
 //! recording around a root draws, promote the smallest box holding it.
 //! Promotion is all or nothing per enclosing root, and demotes a second
-//! after the effect stops. A root that records build after build for
-//! something else (output streaming into it) records the effect with it at
-//! no extra cost, while a promoted element would add a canvas to draw each
-//! frame: promotion under it stops until it has been calm for a while
-//! ([`Load`]).
+//! after the effect stops. A root that continuously repaints unrelated
+//! content records the effect with it at no extra cost, while a promoted
+//! element would add a canvas to draw each frame. Promotion under such a
+//! root pauses until it is calm ([`Load`]). Scrolling and virtual items'
+//! independent mount and update cadence do not count toward this load.
 
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
@@ -106,10 +106,8 @@ enum Motion {
 
 /// A promoted root.
 struct Promoted {
-	/// The build that promoted it.
-	frame: u64,
 	/// Since when (document ms) nothing wanted it.
-	idle:  Option<f64>,
+	idle: Option<f64>,
 }
 
 /// How busy a root with promotion targets under it is with repaints of its
@@ -304,15 +302,19 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	if refused != p.refused.len() {
 		p.invalidate();
 	}
-	// Promoted roots the last build did not draw as barriers isolate nothing.
+	// Refuse a root the last build drew without a barrier. One not visited
+	// (e.g. the plan culled its enclosing virtual item) can still work.
+	let last = frame - 1;
 	let ineffective: SmallVec<[NodeId; 4]> = {
 		let fragments = doc.paint.fragments.borrow();
 		p.promoted
-			.iter()
-			.filter(|(t, pr)| {
-				frame > pr.frame && fragments.get(*t).is_some_and(|s| s.barrier.is_none())
+			.keys()
+			.copied()
+			.filter(|t| {
+				fragments
+					.get(t)
+					.is_some_and(|s| s.barrier.is_none() && s.attempted == last)
 			})
-			.map(|(&t, _)| t)
 			.collect()
 	};
 	for &t in &ineffective {
@@ -333,9 +335,8 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	crate::extension::visit_timed_paint(doc, |node, anchor| {
 		next.push(Source { node, kind: Motion::Text { anchor } });
 	});
-	let last = frame - 1;
-	for &node in &doc.paint.timed {
-		if doc.nodes.get(node).is_none_or(|n| n.painted.is_none()) {
+	for &(node, scrollbar) in &doc.paint.timed.0 {
+		if scrollbar || doc.nodes.get(node).is_none_or(|n| n.painted.is_none()) {
 			continue;
 		}
 		let timed = p.timed.entry(node).or_default();
@@ -382,7 +383,7 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	repainted(doc, &mut p, frame);
 	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
 	// Promoted roots under a root that records every build anyway.
-	let mut shed: SmallVec<[NodeId; 4]> = SmallVec::new();
+	let mut shed: SmallVec<[(NodeId, NodeId); 4]> = SmallVec::new();
 	for g in &p.groups {
 		if !g.can_promote() {
 			// Nothing to promote under it: its load starts over when there is.
@@ -392,16 +393,17 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 				g.targets
 					.iter()
 					.copied()
-					.filter(|t| p.promoted.contains_key(t)),
+					.filter(|t| p.promoted.contains_key(t))
+					.map(|t| (g.root, t)),
 			);
 		} else {
 			wanted.extend_from_slice(&g.targets);
 		}
 	}
-	for t in shed {
+	for (root, t) in shed {
 		p.promoted.remove(&t);
 		doc.set_recording(t, Recording::Inline);
-		tracing::debug!(?t, "the root around it records every build: promotion stopped");
+		tracing::debug!(?root, ?t, "the root around it records every build: promotion stopped");
 	}
 	// Roots promoted already keep their place under the cap.
 	wanted.sort_by_key(|t| !p.promoted.contains_key(t));
@@ -411,7 +413,7 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 			pr.idle = None;
 		} else if !doc.paint.is_fragment(t) {
 			doc.set_recording(t, Recording::Fragment);
-			p.promoted.insert(t, Promoted { frame, idle: None });
+			p.promoted.insert(t, Promoted { idle: None });
 		}
 	}
 	let mut due: Option<f64> = None;
@@ -475,6 +477,8 @@ fn assess_groups(doc: &Document, p: &Promotion, sources: &[Source], groups: &mut
 /// records that no promotion would isolate. A target stops the walk even
 /// in a failed group, and an enclosing root counts its own repaints but
 /// stops the walk to roots above it, even if it isn't itself a barrier.
+/// Virtual containers also stop the load walk: remounting an item or
+/// streaming into it is not evidence that the region around it remains busy.
 fn repainted(doc: &mut Document, p: &mut Promotion, frame: u64) {
 	let mut remaining = 0;
 	for group in &mut p.groups {
@@ -499,6 +503,9 @@ fn repainted(doc: &mut Document, p: &mut Promotion, frame: u64) {
 				break;
 			}
 			*walked = stamp;
+			if doc.virtuals.contains_key(&id) {
+				break;
+			}
 			match p.stops.get(&id) {
 				Some(Stop::Count(group)) => {
 					p.groups[*group].busy = true;
@@ -723,6 +730,50 @@ mod tests {
 		doc.remove(dirty);
 		repainted(&mut doc, &mut p, 3);
 		assert!(p.groups.iter().all(|g| !g.busy), "the old dirty ID no longer counts");
+	}
+
+	/// Viewport and virtual item work repaint but do not penalize the pane,
+	/// even when both happen in one build. Real changes to the pane still do.
+	#[test]
+	fn scrolling_and_virtual_items_do_not_count_toward_pane_load() {
+		let mut doc = Document::new();
+		let [pane, target, list, row] = std::array::from_fn(|_| doc.create(Tag::Div));
+		doc.append(doc.body(), pane);
+		doc.append(pane, target);
+		doc.append(pane, list);
+		doc.set_uniform_items(list, 100, 24.0);
+		doc.append(list, row);
+		doc.set_mounted_items(list, 0, &[row]);
+		super::super::invalidate(&mut doc, 1);
+
+		let mut p = Promotion {
+			groups: vec![Group {
+				root:    pane,
+				targets: smallvec![target],
+				failed:  false,
+				busy:    false,
+			}],
+			..Promotion::default()
+		};
+		p.index_groups();
+		doc.flag_scroll_paint(pane);
+		doc.mark_paint(row);
+		assert!(super::super::invalidate(&mut doc, 2), "the viewport must still repaint");
+		repainted(&mut doc, &mut p, 3);
+		assert!(!p.groups[0].busy);
+
+		for (frame, scroll_first) in [(3, true), (4, false)] {
+			if scroll_first {
+				doc.flag_scroll_paint(pane);
+			}
+			doc.mark_paint(pane);
+			if !scroll_first {
+				doc.flag_scroll_paint(pane);
+			}
+			super::super::invalidate(&mut doc, frame);
+			repainted(&mut doc, &mut p, frame + 1);
+			assert!(p.groups[0].busy, "scroll must not hide a change to the pane");
+		}
 	}
 
 	/// A pane at `(10, 20)` of 400×300 px holding ten text rows and a holder

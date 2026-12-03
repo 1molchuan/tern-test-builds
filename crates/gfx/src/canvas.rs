@@ -20,14 +20,11 @@
 //! canvas after the canvases it draws ([`Schedule`]; one scheduled only
 //! because those plan is dropped when they show nothing new,
 //! [`Fragments::settle`]); each plans, uploads (into its own streams,
-//! [`gpu::Stream`]) and records. Each canvas has a cost estimate (its last
-//! measured render, else [`CMD_MS`] per command); when a level's read-only
-//! canvases cost enough that handing some over ([`HANDOFF_MS`] each) ends
-//! the level sooner ([`offload`]), those go to the renderer's dedicated
-//! interactive planning threads ([`Planners`], parked on a condvar between
-//! jobs), each recording into a recorder of its own ([`gpu::Commands`]),
-//! while the caller renders the rest and then takes back the jobs no
-//! planning thread started ([`Batch`]); otherwise, and always on wasm32,
+//! [`gpu::Stream`]) and records. When its read-only canvases have enough
+//! estimated work to share, contiguous batches go to dedicated interactive
+//! planning threads ([`Planners`], parked between jobs) while the caller
+//! renders the last batch. Recorders go out in level order regardless of
+//! completion order. Otherwise, and always on wasm32,
 //! canvases render in turn on the caller's thread. Canvases rendered on the
 //! caller's thread record into one shared recorder, which the root (or
 //! scratch) canvas then continues ([`Rendered::open`]), so a frame without
@@ -82,16 +79,16 @@
 //! while it holds what shows and is not far larger, so a reference scrolled
 //! by less than the margin plans nothing; a window that moves (or shrinks)
 //! at the same raster scale keeps what it still holds (scroll reuse,
-//! [`Canvas::ensure_frame`]): a target of the same size class is cleared,
-//! the shared texels are copied over and the tile hashes carried along
-//! ([`moved_tiles`]), so only the newly shown tiles redraw; when those are
+//! [`Canvas::ensure_frame`]): it clears the other target of a retained pair,
+//! copies the shared texels over and carries their tile hashes along
+//! ([`moved_tiles`]). Only the newly shown tiles redraw; when those are
 //! most of the window it redraws whole instead and copies nothing
-//! ([`crate::damage::whole_if_most`]). The texture is
-//! sized for the window the references' clips allow ([`Window::cap`]), so a
-//! moving window allocates nothing. Parents composite the window where it
-//! lies ([`Published::at`]). Side renders (captures, thumbnails) share the
-//! canvases and plan them for what they show: a reference wholly inside a
-//! capture gets the whole fragment.
+//! ([`crate::damage::whole_if_most`]). The targets are sized for the window
+//! the references' clips allow ([`Window::cap`]), so a moving window
+//! allocates nothing once the pair is ready. Parents composite the window
+//! where it lies ([`Published::at`]). Side renders (captures, thumbnails)
+//! share the canvases and plan them for what they show: a reference wholly
+//! inside a capture gets the whole fragment.
 
 use std::{
 	collections::VecDeque,
@@ -138,17 +135,14 @@ pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach};
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
 const MAX_DEPTH: usize = 16;
-/// Estimated render cost (ms) per scene command of a canvas without a
-/// measured render to go by (never rendered, or redrawing in full).
+/// Estimated render cost (ms) per scene command when the last measured
+/// render may not be representative (new recording or full redraw).
 #[cfg(native)]
 const CMD_MS: f64 = 0.001;
-/// Cost (ms) of handing a canvas to a planning job and taking it back
-/// (queueing, moving the canvas, a recorder of its own, the caller's cut
-/// early): a canvas cheaper than it never leaves the caller's thread. Waking
-/// a planning thread is not in it: the caller runs the jobs none started in
-/// time.
+/// Minimum worthwhile saving (ms) for dispatching a batch to a parked
+/// planner, including waking it and collecting its recorders.
 #[cfg(native)]
-const HANDOFF_MS: f64 = 0.25;
+const HANDOFF_MS: f64 = 0.025;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -572,9 +566,9 @@ pub struct Window {
 	/// tiles ([`crate::damage::TILE`]) from the raster's, so windows of one
 	/// raster share their tile grid.
 	pub at:  [u32; 2],
-	/// Least texture size of the target: the largest window the
-	/// references' clips allow, so a window moving under them keeps its
-	/// texture's size class.
+	/// Least texture size of the target, with room for the overscan
+	/// the references' clips allow. A modest drop in the space needed
+	/// keeps the capacity, even if the raster briefly grows smaller.
 	pub cap: [u32; 2],
 }
 
@@ -741,10 +735,12 @@ impl PlanBuffers {
 /// recycling and MSAA shadows.
 #[derive(Debug)]
 pub struct TargetPool {
-	/// Frame targets replaced this frame: a parent may still sample one
-	/// through what this canvas published before, so they reach the
-	/// recycler only once the frame ends ([`Canvas::end_frame`]).
+	/// Frame targets switched out this frame: the shift or a parent may
+	/// still read one, so only the end of the frame releases them.
 	retired:          Vec<Target>,
+	/// Second target of a scrolling window, ready to write into once
+	/// the frame that retired it was submitted ([`Canvas::age_pool`]).
+	frame_spare:      Option<Target>,
 	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
 	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
 	pub(crate) pool:  Vec<Option<Target>>,
@@ -805,8 +801,8 @@ struct UploadState {
 
 /// What a fragment canvas's moved window keeps of the one before
 /// ([`Canvas::ensure_frame`]): the texels both hold, `extent` of them,
-/// copied from `src` in the retired target (`Canvas::retired[from]`) to
-/// `dst` in the new one, which is first cleared to transparent.
+/// copied from `src` in the retired target (`TargetPool::retired[from]`)
+/// to `dst` in the active one, which is first cleared to transparent.
 #[derive(Copy, Clone, Debug)]
 struct Shift {
 	from:   usize,
@@ -1062,6 +1058,7 @@ impl Canvas {
 			},
 			targets: TargetPool {
 				retired:      Vec::new(),
+				frame_spare:  None,
 				pool:         Vec::new(),
 				shadows:      Vec::new(),
 				shadow_index: HashMap::default(),
@@ -1207,13 +1204,13 @@ impl Canvas {
 	/// A fragment canvas's frame holds a `window` of its full raster: its
 	/// texture is sized for at least [`Window::cap`], and a window that
 	/// moves or resizes at the same scale and clear color, with the last
-	/// plan's tiles intact, keeps the pixels it still holds instead of
-	/// redrawing in full. Grown in place (same origin and texture), texels
-	/// past the old extent are transparent already; otherwise it takes a
-	/// new target, cleared and given the shared texels when encoded
-	/// ([`Shift`]; the old target is retired). Either way the tile hashes
-	/// carry over where the old window held all of a tile ([`moved_tiles`]),
-	/// so the damage that follows redraws only the rest.
+	/// plan's tiles intact, keeps the pixels it still holds. Grown in place
+	/// (same origin and texture), texels past the old extent are transparent
+	/// already. When the shared texels must move ([`Shift`]), overlapping
+	/// copies within one texture aren't portable; the two targets alternate
+	/// in the same bucket. A full redraw needs only the active target.
+	/// Tile hashes carry over wherever the old window held the whole tile
+	/// ([`moved_tiles`]).
 	pub(crate) fn ensure_frame(&mut self, sh: &Shared, device: &gpu::Device, view: View) {
 		self.frame.shift = None;
 		self.frame.drawable = view.drawable;
@@ -1228,50 +1225,63 @@ impl Canvas {
 		}
 		let at = window.map_or_default(|v| v.at);
 		let [bw, bh] = self.frame.frame_dims;
-		let moved = at != self.frame.frame_at;
 		let fit = self
 			.frame
 			.frame_target
 			.as_ref()
 			.is_some_and(|t| fits(t, bw, bh));
+		let old_at = std::mem::replace(&mut self.frame.frame_at, at);
+		if fit && at == old_at && prev == key {
+			return;
+		}
 		// The window the frame holds, when the new one can keep its pixels.
 		let from = (window.is_some()
 			&& self.frame.frame_target.is_some()
 			&& !self.damage.full_redraw
 			&& prev[2..] == key[2..])
-			.then_some([self.frame.frame_at[0], self.frame.frame_at[1], prev[0], prev[1]]);
+			.then_some([old_at[0], old_at[1], prev[0], prev[1]]);
 		let to = [at[0], at[1], w, h];
-		// Redrawn in full, a moved window keeps a texture that fits too.
-		if fit && (!moved || from.is_none()) {
-			if !moved && prev == key {
-				return;
+		let remap = |damage: &mut DamageState, from| {
+			if !moved_tiles(&damage.tiles, from, to, &mut damage.tile_scratch) {
+				return false;
 			}
-			let grown = from.filter(|f| !moved && w >= f[2] && h >= f[3]);
-			match grown.and_then(|f| moved_tiles(&self.damage.tiles, f, to)) {
-				Some(tiles) => self.damage.tiles = tiles,
-				None => self.damage.full_redraw = true,
+			std::mem::swap(&mut damage.tiles, &mut damage.tile_scratch);
+			true
+		};
+		if fit && at == old_at {
+			let grown = from.filter(|f| w >= f[2] && h >= f[3]);
+			if !grown.is_some_and(|f| remap(&mut self.damage, f)) {
+				self.damage.full_redraw = true;
 			}
-			self.frame.frame_at = at;
 			return;
 		}
-		let t = self.take_target(sh, device, bw, bh);
-		tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], ?at, "frame target replaced");
-		self.frame.frame_at = at;
-		let Some(old) = self.frame.frame_target.replace(t) else {
+		let kept = from.and_then(|f| {
+			let shared = overlap(f, to)?;
+			remap(&mut self.damage, f).then_some(shared)
+		});
+		if kept.is_none() {
 			self.damage.full_redraw = true;
-			return;
-		};
-		let kept =
-			from.and_then(|f| Some((moved_tiles(&self.damage.tiles, f, to)?, overlap(f, to)?)));
-		if let Some((tiles, (src, dst, extent))) = kept {
-			self.damage.tiles = tiles;
+			if fit {
+				return;
+			}
+		}
+		let t = self
+			.targets
+			.frame_spare
+			.take_if(|t| fits(t, bw, bh))
+			.unwrap_or_else(|| self.take_target(sh, device, bw, bh));
+		if !fit {
+			tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], ?at, "frame target replaced");
+		}
+		if let Some((src, dst, extent)) = kept {
 			self.frame.shift = Some(Shift { from: self.targets.retired.len(), src, dst, extent });
 			// A multisampled shadow still holds the old window's pixels.
 			self.forget(Tex::Frame);
-		} else {
-			self.damage.full_redraw = true;
 		}
-		self.targets.retired.push(old);
+		self
+			.targets
+			.retired
+			.extend(self.frame.frame_target.replace(t));
 	}
 
 	/// The persistent frame's texture, once planned.
@@ -1332,8 +1342,8 @@ impl Canvas {
 
 	/// Between frames (for a canvas that did not plan in `frame`, or from
 	/// [`Self::end_frame`]): hands the free pool targets idle for
-	/// [`POOL_FRAMES`] or more and the frame targets replaced this frame to
-	/// the recycler, where any canvas can take them, and once
+	/// [`POOL_FRAMES`] or more and frame targets outside the active pair
+	/// to the recycler, where any canvas can take them, and once
 	/// [`POOL_FRAMES`] passed without an upload lets go of the frame streams
 	/// past the first size. Caches and the frame target stay.
 	pub(crate) fn age_pool(&mut self, sh: &Shared, frame: u64) {
@@ -1351,10 +1361,22 @@ impl Canvas {
 					.flatten(),
 			);
 		}
+		let active = self.frame.frame_target.as_ref();
+		let in_bucket = |t: &Target| active.is_some_and(|a| fits(t, a.w, a.h));
+		if let Some(spare) = self.targets.frame_spare.take_if(|t| !in_bucket(t)) {
+			recycler.put(std::iter::once(spare));
+		}
+		if let Some(shift) = self.frame.shift.take()
+			&& self.targets.frame_spare.is_none()
+			&& in_bucket(&self.targets.retired[shift.from])
+		{
+			// The copy and anything that could still read its source are
+			// already queued. It can be the next shift's destination.
+			self.targets.frame_spare = Some(self.targets.retired.swap_remove(shift.from));
+		}
 		if !self.targets.retired.is_empty() {
 			recycler.put(self.targets.retired.drain(..));
 		}
-		self.frame.shift = None;
 	}
 
 	/// Hands every target of this canvas (frame, pool, layer cache,
@@ -1365,6 +1387,7 @@ impl Canvas {
 		recycler.put(
 			frame
 				.into_iter()
+				.chain(self.targets.frame_spare.take())
 				.chain(self.targets.retired.drain(..))
 				.chain(self.targets.pool.drain(..).flatten())
 				.chain(self.caches.cache.drain().map(|(_, e)| e.target))
@@ -1392,7 +1415,14 @@ impl Canvas {
 		}
 		CanvasMemory {
 			count:      1,
-			frames:     sum(self.frame.frame_target.iter().chain(&self.targets.retired)),
+			frames:     sum(
+				self
+					.frame
+					.frame_target
+					.iter()
+					.chain(&self.targets.frame_spare)
+					.chain(&self.targets.retired),
+			),
 			pool:       sum(self.targets.pool.iter().flatten()),
 			cache:      sum(self.caches.cache.values().map(|e| &e.target)),
 			backdrops:  sum(self.caches.backdrop_atlases.values().map(|a| &a.target)),

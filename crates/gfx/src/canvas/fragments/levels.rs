@@ -423,11 +423,11 @@ impl Fragments {
 	}
 
 	/// Plans, uploads and records every canvas `schedule` plans, level by
-	/// level (each level [`Self::settle`]d first): the level's read-only
+	/// level (each level [`Self::settle`]d first): batches of read-only
 	/// canvases [`offload`] picks by their cost estimates on the planning
-	/// threads, each into a recorder of its own, while the caller's
-	/// thread renders the other ones, then the level's canvases that upload
-	/// while planning, on the caller's thread with write access to `sh`.
+	/// threads, while the caller's thread renders the rest, then the level's
+	/// canvases that upload while planning, on the caller's thread with
+	/// write access to `sh`.
 	/// Every canvas the caller's thread renders records into one shared
 	/// recorder ([`Rendered::open`]), set aside early only before a level's
 	/// worker recorders (which must follow every level below in submission)
@@ -454,18 +454,38 @@ impl Fragments {
 			if level.is_empty() {
 				continue;
 			}
-			let (writers, local): (Vec<FragmentId>, Vec<FragmentId>) = level
+			let (writers, readers): (SmallVec<[FragmentId; 16]>, SmallVec<[FragmentId; 16]>) = level
 				.iter()
-				.partition(|id| self.map.get(*id).is_some_and(|f| f.uploads));
+				.copied()
+				.partition(|id| self.map.get(id).is_some_and(|f| f.uploads));
 			// Snapshot the persistent views in O(1) for this level's readers;
 			// drop it before republishing so `self.views` updates in place.
 			let views = self.views.clone();
 			#[cfg(native)]
-			let local =
-				self.render_offloaded(sh, &gpu.device, &views, schedule, local, &mut stamp, &mut out);
-			for &id in &local {
+			let offloaded = self.render_offloaded(
+				sh,
+				&gpu.device,
+				&views,
+				schedule,
+				&readers,
+				&mut stamp,
+				&mut out,
+			);
+			#[cfg(wasm)]
+			let offloaded = false;
+			if !offloaded {
 				let mut access = Access::Read(sh);
-				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
+				for &id in &readers {
+					self.render_local(
+						&mut access,
+						&gpu.device,
+						&views,
+						schedule,
+						id,
+						&mut stamp,
+						&mut out,
+					);
+				}
 			}
 			for &id in &writers {
 				let mut access = Access::Write(shared_mut(sh), gpu);
@@ -688,12 +708,8 @@ impl Fragments {
 		*spare = schedule;
 	}
 
-	/// Renders a level's read-only canvases `readers` concurrently when
-	/// [`offload`] sends some of them, by their cost estimates, to the
-	/// planning threads: those there and the rest on the caller's thread
-	/// ([`Self::render_parallel`]).
-	/// Returns the canvases left to render in turn on the caller's thread:
-	/// none when the level went parallel, else all of `readers`.
+	/// Renders the level's readers in parallel when their estimated work
+	/// pays for the handoff. `false` leaves all readers for the caller.
 	#[cfg(native)]
 	pub(in crate::canvas) fn render_offloaded(
 		&mut self,
@@ -701,46 +717,29 @@ impl Fragments {
 		device: &gpu::Device,
 		views: &FragViews,
 		schedule: &Schedule,
-		mut readers: Vec<FragmentId>,
+		readers: &[FragmentId],
 		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
-	) -> Vec<FragmentId> {
-		if readers.len() < 2 {
-			return readers;
-		}
+	) -> bool {
 		let Self { map, planners, scheduling, .. } = self;
+		if readers.len() < 2 || planners.lanes == 0 {
+			return false;
+		}
 		scheduling.offload_costs.clear();
 		scheduling.offload_costs.extend(
 			readers
 				.iter()
 				.map(|id| map.get(id).map_or_default(FragCanvas::estimate)),
 		);
-		let off = offload(&scheduling.offload_costs, planners.lanes, &mut scheduling.offload);
-		if !off.contains(&true) {
-			return readers;
-		}
-		let mut at = off.iter();
-		let remote: Vec<FragmentId> = readers
-			.extract_if(.., |_| at.next() != Some(&false))
-			.collect();
-		tracing::trace!(remote = remote.len(), caller = readers.len(), "fragment level in parallel");
-		self.render_parallel(sh, device, views, schedule, (&remote, &readers), stamp, out);
-		Vec::new()
+		let cuts = offload(&scheduling.offload_costs, planners.lanes);
+		!cuts.is_empty()
+			&& self.render_parallel(sh, device, views, schedule, (readers, &cuts), stamp, out)
 	}
 
-	/// Renders one level's read-only canvases concurrently: `remote` as
-	/// jobs of the planning threads ([`Planners`], started on the first such
-	/// level), each into a recorder of its own, and `local` on the
-	/// caller's thread meanwhile, into `out`'s open recorder, after which the
-	/// caller runs the jobs no planning thread started yet itself and waits,
-	/// parked, for those running ([`Batch`]). That recorder is cut first: the
-	/// jobs' follow every level below in submission (and precede the one
-	/// opened next, which holds this level's later canvases, the levels
-	/// above and the frame's own canvas).
-	/// The first canvas sent takes the start timestamp `stamp` when no pass
-	/// took it yet; the jobs' recorders go out in send order. A
-	/// canvas whose plan panicked in a job is dropped (the next frame
-	/// plans it anew).
+	/// Renders the prefix of this level up to `cuts` on the planning
+	/// threads while the caller records the tail. The worker recorders
+	/// submit in reader order, between the previous levels and that tail.
+	/// A panicking worker canvas is dropped and planned anew next frame.
 	#[cfg(native)]
 	pub(in crate::canvas) fn render_parallel(
 		&mut self,
@@ -748,34 +747,44 @@ impl Fragments {
 		device: &gpu::Device,
 		views: &FragViews,
 		schedule: &Schedule,
-		(remote, local): (&[FragmentId], &[FragmentId]),
+		(readers, cuts): (&[FragmentId], &[usize]),
 		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
-	) {
+	) -> bool {
+		let Some(batch) = self.planners.start() else {
+			return false;
+		};
 		out.cut();
-		let mut results: Vec<Option<(FragmentId, Encoded)>> =
-			std::iter::repeat_with(|| None).take(remote.len()).collect();
-		let batch = self.planners.start();
-		// The planners idle between levels: none contends for the lock here.
 		let mut pending = batch.pending.lock();
-		for (slot, &id) in remote.iter().enumerate() {
-			let Some(recording) = schedule.latest.get(&id) else {
+		let mut start = 0;
+		for (slot, &end) in cuts.iter().enumerate() {
+			let mut tasks = pending.spare.pop().unwrap_or_default();
+			tasks.reserve(end - start);
+			for &id in &readers[start..end] {
+				let Some(recording) = schedule.latest.get(&id) else {
+					continue;
+				};
+				let Some(frag) = self.map.remove(&id) else {
+					continue;
+				};
+				tasks.push(Task {
+					id,
+					frag,
+					recording: Arc::clone(recording),
+					hoists: schedule.hoists.contains(&id),
+					encoded: None,
+				});
+			}
+			start = end;
+			if tasks.is_empty() {
+				pending.spare.push(tasks);
 				continue;
-			};
-			let Some(frag) = self.map.remove(&id) else {
-				continue;
-			};
+			}
 			pending.queued.push(Job {
 				slot,
-				id,
-				frag,
-				recording: Arc::clone(recording),
+				tasks,
 				sh: Arc::clone(sh),
-				views: if schedule.hoists.contains(&id) {
-					FragViews::default()
-				} else {
-					views.clone()
-				},
+				views: views.clone(),
 				device: device.clone(),
 				stamp: stamp.take().cloned(),
 			});
@@ -784,49 +793,44 @@ impl Fragments {
 		pending.queued.reverse();
 		let jobs = pending.queued.len();
 		drop(pending);
-		// One parked planner per job, at most all of them.
+		tracing::trace!(
+			remote = start,
+			caller = readers.len() - start,
+			jobs,
+			"fragment level in parallel"
+		);
 		for _ in 0..jobs {
 			batch.ready.notify_one();
 		}
-		for &id in local {
-			self.render_local(&mut Access::Read(sh), device, views, schedule, id, stamp, out);
+		let first = out.planned.len();
+		let mut access = Access::Read(sh);
+		for &id in &readers[start..] {
+			self.render_local(&mut access, device, views, schedule, id, stamp, out);
 		}
-		// Rather than wait for a planner to wake, run what none started.
-		while let Some(job) = batch.reclaim() {
-			self.finish(job.run(), &mut results);
-		}
+		let local = out.planned.len() - first;
 		let mut pending = batch.wait();
-		for done in pending.done.drain(..) {
-			self.finish(done, &mut results);
-		}
-		drop(pending);
-		for (id, (commands, recorded, stamped)) in results.into_iter().flatten() {
-			out.closed.push(commands);
-			out.passes += recorded.passes;
-			out.draws += recorded.draws;
-			out.replayed += u32::from(recorded.replayed);
-			out.upload_failed |= recorded.upload_failed;
-			out.stamped |= stamped;
-			out.planned.push(id);
-		}
-	}
-
-	/// Takes a job's canvas back and records its result in its slot.
-	#[cfg(native)]
-	pub(in crate::canvas) fn finish(
-		&mut self,
-		done: Done,
-		results: &mut [Option<(FragmentId, Encoded)>],
-	) {
-		let Done { slot, id, out } = done;
-		if let Some((frag, result)) = out {
-			self.map.insert(id, frag);
-			if let Some(r) = results.get_mut(slot) {
-				*r = Some((id, result));
+		let Pending { done, spare, .. } = &mut *pending;
+		done.sort_unstable_by_key(|batch| batch.slot);
+		for Done { mut tasks, .. } in done.drain(..) {
+			#[expect(clippy::iter_with_drain, reason = "the emptied batch goes back to `spare`")]
+			for Task { id, frag, encoded, .. } in tasks.drain(..) {
+				let Some((commands, recorded, stamped)) = encoded else {
+					tracing::error!(?id, "planning a fragment canvas panicked; it is dropped");
+					continue;
+				};
+				self.map.insert(id, frag);
+				out.closed.push(commands);
+				out.passes += recorded.passes;
+				out.draws += recorded.draws;
+				out.replayed += u32::from(recorded.replayed);
+				out.upload_failed |= recorded.upload_failed;
+				out.stamped |= stamped;
+				out.planned.push(id);
 			}
-		} else {
-			tracing::error!(?id, "planning a fragment canvas panicked; it is dropped");
+			spare.push(tasks);
 		}
+		out.planned[first..].rotate_left(local);
+		true
 	}
 
 	/// Targets created and backdrop results recomputed by the plans of

@@ -1343,6 +1343,17 @@ impl Clone for Stamp {
 	}
 }
 
+/// Unshared layer allocations recovered from an earlier recording.
+#[derive(Default)]
+struct SpareLayers(Vec<Arc<Layer>>);
+
+impl Clone for SpareLayers {
+	/// Scratch belongs to the recorder, not to a snapshot of its content.
+	fn clone(&self) -> Self {
+		Self::default()
+	}
+}
+
 /// A display list in logical px, replayed by the renderer in order.
 ///
 /// Beside the commands it indexes what the renderer asks of every new
@@ -1390,6 +1401,8 @@ pub struct Scene {
 	stamp:                    Stamp,
 	/// Static hashes from retained chunks. Direct recording leaves this empty.
 	pub(crate) cached_hashes: crate::damage::ChunkHashes,
+	/// Storage for layers in the next recording, with no live payloads.
+	spare_layers:             SpareLayers,
 }
 
 impl fmt::Debug for Scene {
@@ -1503,6 +1516,16 @@ impl Cmd {
 	}
 }
 
+/// Moves the buffer itself when it fits as the destination and leaves at
+/// least as much reusable capacity behind as the source had.
+fn append_owned<T>(dst: &mut Vec<T>, src: &mut Vec<T>) {
+	if !src.is_empty() && dst.is_empty() && dst.capacity() >= src.capacity() {
+		std::mem::swap(dst, src);
+	} else {
+		dst.append(src);
+	}
+}
+
 impl Scene {
 	/// An empty scene.
 	pub fn new() -> Self {
@@ -1512,6 +1535,22 @@ impl Scene {
 	/// Removes every command, keeping allocations.
 	pub fn clear(&mut self) {
 		self.cmds.clear();
+		if let Some(data) = self.data.0.as_deref_mut() {
+			// Keep no more allocations than this recording needed.
+			let spare = &mut self.spare_layers.0;
+			let missing = data.layer.len().saturating_sub(spare.len());
+			spare.extend(
+				data
+					.layer
+					.drain(..)
+					.filter_map(|mut layer| {
+						// Drop filters, shapes and sinks now, not when reused.
+						*Arc::get_mut(&mut layer)? = Layer::new(Rect::default());
+						Some(layer)
+					})
+					.take(missing),
+			);
+		}
 		self.data.clear();
 		self.fixups.clear();
 		self.glyphs.clear();
@@ -1588,16 +1627,30 @@ impl Scene {
 	/// Layer and clip commands continue the destination's stack, just as if
 	/// the commands had been recorded directly into it.
 	pub fn append_cached(&mut self, other: &Self) {
-		self.reserve_for(other);
-		for lease in &other.leases {
-			self.retain_image(lease);
+		if self.leases.is_empty() {
+			self.leases.extend_from_slice(&other.leases);
+		} else {
+			for lease in &other.leases {
+				self.retain_image(lease);
+			}
 		}
+		if other.cmds.is_empty() {
+			return;
+		}
+		// Each buffer has one bulk append (and capacity check). Hashes
+		// additionally zero-fill gaps before copying the prepared range.
+		self.cached_hashes.reserve_append(&other.cached_hashes);
 		let start = self.cmds.len();
-		let bases = self.data.bases();
+		let bases = (!other.fixups.is_empty()).then(|| self.data.bases());
 		let offsets = self.append_payloads(other);
+		self.glyphs.extend_from_slice(&other.glyphs);
+		self.glyph_effects.extend_from_slice(&other.glyph_effects);
+		self.points.extend_from_slice(&other.points);
 		self.data.append_cached(&other.data);
 		self.cmds.extend_from_slice(&other.cmds);
-		self.append_fixups(start, &other.fixups, &bases, offsets);
+		if let Some(bases) = bases {
+			self.append_fixups(start, &other.fixups, &bases, offsets);
+		}
 	}
 
 	/// Moves `other`'s commands and payloads here, in recording order, leaving
@@ -1614,8 +1667,11 @@ impl Scene {
 		let start = self.cmds.len();
 		let bases = self.data.bases();
 		let offsets = self.append_payloads(other);
+		append_owned(&mut self.glyphs, &mut other.glyphs);
+		append_owned(&mut self.glyph_effects, &mut other.glyph_effects);
+		append_owned(&mut self.points, &mut other.points);
 		self.data.append(&mut other.data);
-		self.cmds.append(&mut other.cmds);
+		append_owned(&mut self.cmds, &mut other.cmds);
 		self.append_fixups(start, &other.fixups, &bases, offsets);
 		other.clear();
 	}
@@ -1625,6 +1681,10 @@ impl Scene {
 			return;
 		}
 		let shift = offsets != [0; 3] || *bases != Bases::default();
+		if start == 0 && !shift {
+			self.fixups.extend_from_slice(fixups);
+			return;
+		}
 		self.fixups.extend(fixups.iter().map(|&at| {
 			let i = start + at as usize;
 			if shift {
@@ -1634,7 +1694,7 @@ impl Scene {
 		}));
 	}
 
-	/// Copies the arenas and indexes shared by both append paths.
+	/// Appends the indexes and returns the starting offsets of the payloads.
 	fn append_payloads(&mut self, other: &Self) -> [usize; 3] {
 		let cmd = self.cmds.len() as u32;
 		let images = self.images.len() as u32;
@@ -1644,34 +1704,44 @@ impl Scene {
 			return offsets;
 		}
 		let glyphs = offsets[0];
-		self.glyphs.extend_from_slice(&other.glyphs);
-		self.glyph_effects.extend_from_slice(&other.glyph_effects);
-		self.points.extend_from_slice(&other.points);
 		self
 			.cached_hashes
 			.append(cmd as usize, &other.cached_hashes);
-		self.refs.extend(other.refs.iter().map(|r| Ref {
-			cmd:    cmd + r.cmd,
-			images: images + r.images,
-			slots:  slots + r.slots,
-		}));
-		self
-			.structure
-			.extend(other.structure.iter().map(|&at| cmd + at));
-		self.paths.extend(other.paths.iter().map(|&at| cmd + at));
-		self.glyph_runs.extend(
-			other
-				.glyph_runs
-				.iter()
-				.map(|(range, hash)| (range.start + glyphs..range.end + glyphs, *hash)),
-		);
+		if cmd == 0 && images == 0 && slots == 0 {
+			self.refs.extend_from_slice(&other.refs);
+		} else {
+			self.refs.extend(other.refs.iter().map(|r| Ref {
+				cmd:    cmd + r.cmd,
+				images: images + r.images,
+				slots:  slots + r.slots,
+			}));
+		}
+		let append_indices = |out: &mut Vec<u32>, src: &[u32]| {
+			if cmd == 0 {
+				out.extend_from_slice(src);
+			} else {
+				out.extend(src.iter().map(|&at| cmd + at));
+			}
+		};
+		append_indices(&mut self.structure, &other.structure);
+		append_indices(&mut self.paths, &other.paths);
+		if glyphs == 0 {
+			self.glyph_runs.extend_from_slice(&other.glyph_runs);
+		} else {
+			self.glyph_runs.extend(
+				other
+					.glyph_runs
+					.iter()
+					.map(|(range, hash)| (range.start + glyphs..range.end + glyphs, *hash)),
+			);
+		}
 		self.svg_rasters |= other.svg_rasters;
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
 		#[cfg(feature = "custom-gpu")]
 		let changed_reach = {
-			self.nodes.extend(other.nodes.iter().map(|&at| cmd + at));
+			append_indices(&mut self.nodes, &other.nodes);
 			changed_reach || !other.nodes.is_empty()
 		};
 		if changed_reach {
@@ -1873,7 +1943,13 @@ impl Scene {
 			}
 		}
 		self.slots.extend(layer.slot);
-		let layer = store(&mut self.data.write().layer, Arc::new(layer));
+		let layer = if let Some(mut slot) = self.spare_layers.0.pop() {
+			*Arc::get_mut(&mut slot).expect("spare layers are unshared") = layer;
+			slot
+		} else {
+			Arc::new(layer)
+		};
+		let layer = store(&mut self.data.write().layer, layer);
 		self.push(Cmd::PushLayer(layer));
 	}
 
@@ -2403,6 +2479,23 @@ mod index_tests {
 		assert_eq!(scene.structure_to_last_fragment(), direct.structure_to_last_fragment());
 		assert_eq!(scene.own_slots().collect::<Vec<_>>(), [slot]);
 		assert_eq!(scene.leases.len(), 1);
+	}
+
+	/// Re-recording the producer must not overwrite a cached append's layer.
+	#[test]
+	fn a_cached_layer_survives_reuse_of_its_recording() {
+		let mut chunk = Scene::new();
+		chunk.push_layer(Layer::new(at()));
+		chunk.pop_layer();
+		let mut consumer = Scene::new();
+		consumer.append_cached(&chunk);
+
+		chunk.clear();
+		let next = Rect::new(0.0, 0.0, 10.0, 12.0);
+		chunk.push_layer(Layer::new(next));
+		chunk.pop_layer();
+		assert_eq!(consumer.layers().next().unwrap().1.bounds, at());
+		assert_eq!(chunk.layers().next().unwrap().1.bounds, next);
 	}
 
 	#[test]

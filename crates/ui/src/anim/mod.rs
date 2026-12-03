@@ -385,6 +385,27 @@ impl NodeAnim {
 	}
 }
 
+/// A disconnected root's position in the two-tick restart sequence.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MovePhase {
+	/// Waiting for an insertion of the root itself.
+	Detached,
+	/// Under another detached node: inserting an ancestor may reconnect it.
+	Nested,
+	/// An insertion may have reconnected it; check on the next tick.
+	Queued,
+	/// CSS animations have restarted; clear `fresh` on the next tick.
+	Restarted,
+}
+
+/// Restart state for one disconnected subtree.
+struct Moved {
+	/// Order of disconnection, kept through repeated moves before a restart.
+	order: u64,
+	/// Whether an insertion or the next tick can advance the restart.
+	phase: MovePhase,
+}
+
 /// Document-wide animation state.
 #[derive(Default)]
 pub struct AnimState {
@@ -411,10 +432,14 @@ pub struct AnimState {
 	scratch:                Vec<(Property, Value)>,
 	/// `waapi` size that triggers the next stale-entry sweep.
 	sweep_at:               usize,
-	/// Roots of disconnected subtrees: `false` while awaiting re-insertion,
-	/// `true` once their CSS animations restarted (their `fresh` flags clear
-	/// on the following tick).
-	moved:                  Vec<(NodeId, bool)>,
+	/// Disconnected roots awaiting re-insertion or `fresh` cleanup.
+	moved:                  HashMap<NodeId, Moved>,
+	/// Roots to check on the next tick, with their disconnection order.
+	move_ready:             Vec<(u64, NodeId)>,
+	/// Number of parked roots that may reattach along with an ancestor.
+	move_nested:            usize,
+	/// Order to issue to the next root added to [`Self::moved`].
+	next_move:              u64,
 	/// Roots of subtrees [`Document::lift`] detached since the last tick.
 	lifted:                 Vec<NodeId>,
 	/// Reused subtree walk stack.
@@ -718,7 +743,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 	if !doc.anim.lifted.is_empty() {
 		landed(doc);
 	}
-	if !doc.anim.moved.is_empty() {
+	if !doc.anim.move_ready.is_empty() {
 		reinserted(doc);
 	}
 	slots::sweep(doc);
@@ -821,9 +846,67 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 		}
 	}
 	doc.anim.stack = stack;
-	match doc.anim.moved.iter_mut().find(|(r, _)| *r == root) {
-		Some(entry) => entry.1 = false,
-		None => doc.anim.moved.push((root, false)),
+	// `landed` can disconnect a root already inserted under a detached parent.
+	let phase = if doc.parent(root).is_some() {
+		MovePhase::Nested
+	} else {
+		MovePhase::Detached
+	};
+	let state = &mut doc.anim;
+	match state.moved.entry(root) {
+		std::collections::hash_map::Entry::Occupied(mut entry) => {
+			let moved = entry.get_mut();
+			if matches!(moved.phase, MovePhase::Queued | MovePhase::Restarted) {
+				moved.phase = MovePhase::Queued;
+				return;
+			}
+			state.move_nested -= usize::from(moved.phase == MovePhase::Nested);
+			moved.phase = phase;
+		},
+		std::collections::hash_map::Entry::Vacant(entry) => {
+			entry.insert(Moved { order: state.next_move, phase });
+			state.next_move += 1;
+		},
+	}
+	state.move_nested += usize::from(phase == MovePhase::Nested);
+}
+
+/// Queues a disconnected root once; an already restarted root has a tick
+/// booked.
+fn queue_move(state: &mut AnimState, node: NodeId) {
+	let Some(moved) = state.moved.get_mut(&node) else {
+		return;
+	};
+	match moved.phase {
+		MovePhase::Nested => state.move_nested -= 1,
+		MovePhase::Detached => {},
+		MovePhase::Queued | MovePhase::Restarted => return,
+	}
+	moved.phase = MovePhase::Queued;
+	state.move_ready.push((moved.order, node));
+}
+
+/// Flags previously disconnected roots when this subtree gains a parent.
+pub(crate) fn inserted(doc: &mut Document, child: NodeId) {
+	let state = &mut doc.anim;
+	if state.moved.is_empty() {
+		return;
+	}
+	queue_move(state, child);
+	// A root can have been inserted into a still-detached subtree on an
+	// earlier tick. Then inserting its ancestor also needs to queue the root.
+	if state.move_nested != 0 && !doc.nodes[child].children.is_empty() {
+		let mut stack = std::mem::take(&mut state.stack);
+		stack.extend_from_slice(&doc.nodes[child].children);
+		while let Some(id) = stack.pop() {
+			queue_move(state, id);
+			if state.move_nested == 0 {
+				stack.clear();
+				break;
+			}
+			stack.extend_from_slice(&doc.nodes[id].children);
+		}
+		state.stack = stack;
 	}
 }
 
@@ -863,14 +946,18 @@ fn landed(doc: &mut Document) {
 /// one tick later their `fresh` flags clear; removed ones are dropped.
 fn reinserted(doc: &mut Document) {
 	let now = doc.now;
-	let mut moved = std::mem::take(&mut doc.anim.moved);
+	let mut ready = std::mem::take(&mut doc.anim.move_ready);
 	let mut stack = std::mem::take(&mut doc.anim.stack);
-	moved.retain_mut(|(root, restarted)| {
-		if !doc.nodes.contains_key(*root) {
+	// Nested moves can overlap; retain the order in which roots disconnected,
+	// independent of the order in which their new parent links were installed.
+	ready.sort_unstable_by_key(|&(order, _)| order);
+	ready.retain(|&(_, root)| {
+		let Some(moved) = doc.anim.moved.get(&root) else {
 			return false;
-		}
-		if *restarted {
-			stack.push(*root);
+		};
+		if moved.phase == MovePhase::Restarted {
+			doc.anim.moved.remove(&root);
+			stack.push(root);
 			while let Some(id) = stack.pop() {
 				if let Some(n) = doc.nodes.get_mut(id) {
 					n.anim.fresh = false;
@@ -879,12 +966,20 @@ fn reinserted(doc: &mut Document) {
 			}
 			return false;
 		}
-		if !doc.is_attached(*root) {
-			return true;
+		if !doc.is_attached(root) {
+			let phase = if doc.parent(root).is_some() {
+				doc.anim.move_nested += 1;
+				MovePhase::Nested
+			} else {
+				MovePhase::Detached
+			};
+			doc.anim.moved.get_mut(&root).unwrap().phase = phase;
+			return false;
 		}
+		doc.anim.moved.get_mut(&root).unwrap().phase = MovePhase::Restarted;
 		doc.anim.change_parking();
-		forget_below(&doc.nodes, &mut doc.anim.below_hidden, *root, &mut stack);
-		stack.push(*root);
+		forget_below(&doc.nodes, &mut doc.anim.below_hidden, root, &mut stack);
+		stack.push(root);
 		while let Some(id) = stack.pop() {
 			let Some(n) = doc.nodes.get(id) else {
 				continue;
@@ -904,11 +999,9 @@ fn reinserted(doc: &mut Document) {
 				doc.mark_animated(id);
 			}
 		}
-		*restarted = true;
 		true
 	});
-	moved.append(&mut doc.anim.moved);
-	doc.anim.moved = moved;
+	doc.anim.move_ready = ready;
 	doc.anim.stack = stack;
 }
 
@@ -1074,6 +1167,12 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	if !state.moved.is_empty()
+		&& let Some(moved) = state.moved.remove(&node)
+		&& moved.phase == MovePhase::Nested
+	{
+		state.move_nested -= 1;
+	}
 	if anim.linked {
 		state.linked.retain(|&n| n != node);
 	}

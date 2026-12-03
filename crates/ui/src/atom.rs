@@ -19,7 +19,11 @@ thread_local! {
 struct Interner {
 	ids:     HashMap<Rc<str>, u32>,
 	strings: Vec<Rc<str>>,
+	recent:  [(usize, u32); RECENT_SLOTS],
 }
+
+/// Power-of-two size of the per-thread recent-name cache.
+const RECENT_SLOTS: usize = 256;
 
 /// Names interned at fixed indices, so hot paths compare against a constant
 /// instead of interning the name each time (index `i` is `Atom(i)`).
@@ -32,7 +36,7 @@ impl Default for Interner {
 			.zip(&strings)
 			.map(|(i, s)| (Rc::clone(s), i))
 			.collect();
-		Self { ids, strings }
+		Self { ids, strings, recent: [(0, 0); RECENT_SLOTS] }
 	}
 }
 
@@ -42,14 +46,25 @@ impl Atom {
 
 	/// Interns `s`, returning the same atom for equal strings.
 	pub fn new(s: &str) -> Self {
+		let addr = s.as_ptr().addr();
+		let slot = (addr ^ (addr >> 8) ^ s.len()) & (RECENT_SLOTS - 1);
 		INTERNER.with_borrow_mut(|interner| {
-			if let Some(&id) = interner.ids.get(s) {
-				return Self(id);
+			let (recent_addr, recent_id) = interner.recent[slot];
+			// A temporary string can reuse an address. Verify against the owned
+			// interned text; the cached address is only a hint, never a pointer.
+			if recent_addr == addr && &*interner.strings[recent_id as usize] == s {
+				return Self(recent_id);
 			}
-			let text: Rc<str> = Rc::from(s);
-			let id = u32::try_from(interner.strings.len()).expect("fewer than 2^32 atoms");
-			interner.strings.push(Rc::clone(&text));
-			interner.ids.insert(text, id);
+			let id = if let Some(&id) = interner.ids.get(s) {
+				id
+			} else {
+				let text: Rc<str> = Rc::from(s);
+				let id = u32::try_from(interner.strings.len()).expect("fewer than 2^32 atoms");
+				interner.strings.push(Rc::clone(&text));
+				interner.ids.insert(text, id);
+				id
+			};
+			interner.recent[slot] = (addr, id);
 			Self(id)
 		})
 	}
@@ -84,5 +99,23 @@ impl std::fmt::Debug for Atom {
 impl From<&str> for Atom {
 	fn from(s: &str) -> Self {
 		Self::new(s)
+	}
+}
+
+/// Tests of the recent-name cache.
+#[cfg(test)]
+mod tests {
+	use super::Atom;
+
+	/// A cache hit must not mistake rewritten bytes for the previous name.
+	#[test]
+	fn interning_rechecks_a_reused_address() {
+		let mut bytes = *b"sf-work";
+		let work = Atom::new(std::str::from_utf8(&bytes).unwrap());
+		bytes.copy_from_slice(b"sf-open");
+		let open = Atom::new(std::str::from_utf8(&bytes).unwrap());
+
+		assert_ne!(work, open);
+		assert_eq!(open, Atom::new("sf-open"));
 	}
 }

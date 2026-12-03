@@ -31,6 +31,11 @@ pub(super) fn sync_region<A: HasUi>(
 			for head in heads {
 				head.remove(cx.ui, cx.st);
 			}
+			cx.st.transcript.fold_index = fold::Index::default();
+			cx.st.transcript.fold_motion.clear_pending();
+			cx.st.transcript.fold_scan = fold::Scan::default();
+			cx.st.transcript.fold_touched.clear();
+			cx.st.transcript.rail_skips.clear();
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
 			cx.st.transcript.fill = Filling::default();
@@ -72,14 +77,15 @@ pub(super) fn sync_region<A: HasUi>(
 		cx.ui.wanted_items(el)
 	};
 	let unfolded = std::mem::take(&mut cx.st.transcript.blocks.unfolded);
-	let mounted = mount_main(cx, node, &mut m, wanted);
+	let mut changed = Vec::new();
+	let mounted = mount_main(cx, node, &mut m, wanted, &mut changed);
 	m.version = node.version();
 	m.subtree = node.subtree();
 	cx.st.nodes.insert(id.to_owned(), m);
 	// Blocks mounted, unmounted or drawn anew take the marks again; the
 	// runs and chains are found again only when what they read changed.
-	if decor || mounted || unfolded {
-		fold::sync(cx, node, el, false);
+	if decor || mounted || unfolded || cx.st.look.force {
+		fold::sync(cx, el, &changed, unfolded);
 		thoughts::sync(cx, node, decor);
 	}
 	stale || mounted || unfolded
@@ -180,9 +186,9 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 /// block keeps its laid-out extent by key whatever moves around it; one
 /// not laid out yet stands in by its content rows ([`Wraps`]), counted
 /// again when its content changes or a `rebuild` (a reflow) rewraps it.
-/// Takes every block again after a change to `main`'s child list, else
-/// only those stamped since the last call; sets `decor` when a block's
-/// [`decor_sig`] changed (or all were taken).
+/// Updates the child list as needed and recalculates [`decor_sig`] only
+/// where stamps are new or cannot be compared. Sets `decor` when the fold
+/// has not yet read a child-list or signature change.
 pub(super) fn blocks<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -198,15 +204,19 @@ pub(super) fn blocks<A: HasUi>(
 	let line = cx.st.text_line();
 	let b = &mut cx.st.transcript.blocks;
 	let stamp = |id: &str| doc.get(id).map_or_default(Node::subtree);
-	// A new child list (or a redraw of everything) takes every mark again. A
-	// document read anew (a remote session's after reconnects) can list other
-	// blocks under the same `version`: blocks without a key, which the passes
-	// below look up.
-	let fresh = force
-		|| b.version != node.version()
-		|| b.sigs.len() != ids.len()
-		|| ((rebuild || b.subtree != node.subtree())
-			&& ids.iter().any(|id| !b.keys.contains_key(id)));
+	// A document read anew can list other blocks under the same version
+	// (after a remote reconnect), so don't compare stamps in that case.
+	let reset = force
+		|| b.version == u64::MAX
+		|| b.restored != doc.restored()
+		|| b.subtree > node.subtree()
+		|| (b.version == node.version()
+			&& (b.sigs.len() != ids.len()
+				|| ((rebuild || b.subtree != node.subtree())
+					&& ids.iter().any(|id| !b.keys.contains_key(id)))));
+	let fresh = reset || b.version != node.version();
+	let mut dirty = b.dirty_from;
+	let mut stale = b.stale_from;
 	if fresh {
 		let mut old = std::mem::take(&mut b.keys);
 		b.keys.reserve(ids.len());
@@ -223,18 +233,49 @@ pub(super) fn blocks<A: HasUi>(
 				wraps.rows(doc, &ids[i], cols).max(ESTIMATE_LINES) * line
 			});
 		cx.ui.set_items_copied(main, true);
-		b.sigs.clear();
+		if reset {
+			dirty = Some(0);
+		} else if ids.len() < b.sigs.len() {
+			// A removed tail differs just past the last remaining child.
+			dirty = Some(dirty.map_or(ids.len(), |old| old.min(ids.len())));
+		}
 		b.prompts.clear();
-		for id in ids {
+		let seen = b.subtree;
+		for (i, id) in ids.iter().enumerate() {
 			let block = doc.get(id);
-			b.sigs.push(block.map_or_default(|n| decor_sig(doc, n)));
+			let restamped = block.is_some_and(|n| n.subtree() > seen);
+			if restamped {
+				stale = Some(stale.map_or(i, |old| old.min(i)));
+			}
+			let changed = if let Some((index, sig)) = b.sigs.get_mut(id) {
+				let next = if reset || restamped {
+					block.map_or_default(|n| decor_sig(doc, n))
+				} else {
+					*sig
+				};
+				let changed = *index != i || *sig != next;
+				*index = i;
+				*sig = next;
+				changed
+			} else {
+				stale = Some(stale.map_or(i, |old| old.min(i)));
+				let sig = block.map_or_default(|n| decor_sig(doc, n));
+				b.sigs.insert(Arc::clone(id), (i, sig));
+				true
+			};
+			if changed {
+				dirty = Some(dirty.map_or(i, |old| old.min(i)));
+			}
 			b.prompts.push(block.is_some_and(is_prompt));
+		}
+		for id in old.keys() {
+			b.sigs.remove(id);
 		}
 		b.wraps.retain(|id| keys.contains_key(id));
 		b.listed.retain(|id| keys.contains_key(id));
 		b.folded.retain(|id| keys.contains_key(id));
-		*decor = true;
 		b.version = node.version();
+		b.restored = doc.restored();
 	} else if b.subtree != node.subtree() {
 		// Stamps only grow: the blocks stamped past the last call are the
 		// ones that changed since.
@@ -243,14 +284,16 @@ pub(super) fn blocks<A: HasUi>(
 			let Some(block) = doc.get(id).filter(|n| n.subtree() > seen) else {
 				continue;
 			};
+			stale = Some(stale.map_or(i, |old| old.min(i)));
 			let wraps = &mut b.wraps;
 			cx.ui.restamp_item(main, b.keys[id], block.subtree(), || {
 				wraps.rows(doc, id, cols).max(ESTIMATE_LINES) * line
 			});
 			let sig = decor_sig(doc, block);
-			if b.sigs[i] != sig {
-				b.sigs[i] = sig;
-				*decor = true;
+			let (_, old_sig) = b.sigs.get_mut(id).expect("current block has a signature");
+			if *old_sig != sig {
+				*old_sig = sig;
+				dirty = Some(dirty.map_or(i, |old| old.min(i)));
 			}
 			b.prompts[i] = is_prompt(block);
 		}
@@ -264,6 +307,9 @@ pub(super) fn blocks<A: HasUi>(
 		}
 	}
 	b.subtree = node.subtree();
+	b.dirty_from = dirty;
+	b.stale_from = stale;
+	*decor = dirty.is_some();
 	fresh
 }
 
@@ -454,12 +500,14 @@ impl<F: FnMut(usize, bool)> Lines<F> {
 /// the transcript keeps only its ends mounted; the text of the blocks
 /// between comes from the surface document
 /// ([`stencil_ui::Document::set_item_text`]). True when the blocks mounted
-/// changed.
+/// changed. `changed` collects mounts, releases, hydrations and blocks
+/// whose decorations may have moved relative to them.
 pub(super) fn mount_main<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
 	m: &mut Mounted,
 	wanted: Range<usize>,
+	changed: &mut Vec<String>,
 ) -> bool {
 	let main = cx.st.regions[0];
 	let ids = node.children();
@@ -488,22 +536,19 @@ pub(super) fn mount_main<A: HasUi>(
 	if !same {
 		let mut prev_kids = std::mem::take(&mut cx.st.transcript.blocks.prev_kids);
 		std::mem::swap(&mut prev_kids, &mut m.kids);
-		if ordered_len <= 16 {
-			for old in &prev_kids {
-				if !ordered().any(|i| &*ids[i] == old.as_str()) {
-					release(cx.ui, cx.st, cx.surface.doc(), old, node.id());
-				}
-			}
-		} else {
-			let mut live = HashSet::with_capacity_and_hasher(ordered_len, Default::default());
-			live.extend(ordered().map(|i| &*ids[i]));
-			for old in &prev_kids {
-				if !live.contains(old.as_str()) {
-					release(cx.ui, cx.st, cx.surface.doc(), old, node.id());
-				}
+		let live: Option<HashSet<&str>> =
+			(ordered_len > 16).then(|| ordered().map(|i| &*ids[i]).collect());
+		#[expect(clippy::iter_with_drain, reason = "the emptied list is kept as `prev_kids`")]
+		for old in prev_kids.drain(..) {
+			let kept = live.as_ref().map_or_else(
+				|| ordered().any(|i| &*ids[i] == old.as_str()),
+				|live| live.contains(old.as_str()),
+			);
+			if !kept {
+				release(cx.ui, cx.st, cx.surface.doc(), &old, node.id());
+				changed.push(old);
 			}
 		}
-		prev_kids.clear();
 		cx.st.transcript.blocks.prev_kids = prev_kids;
 	}
 	let mut order = std::mem::take(&mut cx.st.transcript.blocks.next);
@@ -515,8 +560,20 @@ pub(super) fn mount_main<A: HasUi>(
 	mounted.clear();
 	let mut held_pairs = std::mem::take(&mut cx.st.transcript.blocks.held);
 	held_pairs.clear();
+	let mut hydrated = false;
+	let mut mount = |i: usize| {
+		let id = &ids[i];
+		let was_stub = cx.st.nodes.get(&**id).is_some_and(|m| m.folded_stub)
+			&& !cx.st.transcript.blocks.folded.contains(&**id);
+		let el = mount_block(cx, id)?;
+		if was_stub {
+			hydrated = true;
+			changed.push(id.to_string());
+		}
+		Some(el)
+	};
 	for i in held.iter().copied().filter(|&i| i < wanted.start) {
-		if let Some(el) = mount_block(cx, &ids[i]) {
+		if let Some(el) = mount(i) {
 			order.push(el);
 			held_pairs.push((i, el));
 			if !same {
@@ -524,15 +581,11 @@ pub(super) fn mount_main<A: HasUi>(
 			}
 		}
 	}
-	let mut hydrated = false;
 	let first = order.len();
 	for i in wanted.clone() {
-		let was_stub = !cx.st.transcript.blocks.folded.contains(&*ids[i])
-			&& cx.st.nodes.get(&*ids[i]).is_some_and(|m| m.folded_stub);
-		let Some(el) = mount_block(cx, &ids[i]) else {
+		let Some(el) = mount(i) else {
 			break;
 		};
-		hydrated |= was_stub;
 		order.push(el);
 		if !same {
 			mounted.push(i);
@@ -540,7 +593,7 @@ pub(super) fn mount_main<A: HasUi>(
 	}
 	let len = order.len() - first;
 	for i in held.iter().copied().filter(|&i| i >= wanted.end) {
-		if let Some(el) = mount_block(cx, &ids[i]) {
+		if let Some(el) = mount(i) {
 			order.push(el);
 			held_pairs.push((i, el));
 			if !same {
@@ -577,6 +630,30 @@ pub(super) fn mount_main<A: HasUi>(
 		cx.st.transcript.blocks.mounted = mounted;
 		cx.st.transcript.blocks.held = held_pairs;
 		return hydrated;
+	}
+	let prev = &cx.st.transcript.blocks.order;
+	if order != *prev {
+		let live: Option<HashSet<NodeId>> =
+			(order.len() > 16).then(|| order.iter().copied().collect());
+		let mut kept = prev
+			.iter()
+			.copied()
+			.filter(|el| {
+				live
+					.as_ref()
+					.map_or_else(|| order.contains(el), |live| live.contains(el))
+			})
+			.peekable();
+		let mut inserted = false;
+		for (id, &el) in m.kids.iter().zip(&order) {
+			let same = kept.next_if(|&old| old == el).is_some();
+			// `place` inserts before the next block, after any decorations
+			// preceding it. That block must reseat them too.
+			if !same || inserted {
+				changed.push(id.clone());
+			}
+			inserted = !same;
+		}
 	}
 	place(cx.ui, main, &order);
 	cx.ui

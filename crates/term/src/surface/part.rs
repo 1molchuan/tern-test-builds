@@ -22,7 +22,7 @@
 //! 	.count();
 //! ```
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::doc::{Document, Node};
 
@@ -32,10 +32,8 @@ fn text<'n>(node: &'n Node, key: &str) -> Option<&'n str> {
 }
 
 /// Whether omp's `role` value names a question or permission overlay.
-pub(super) fn blocking_overlay_role(value: &Value) -> bool {
-	value.as_str().is_some_and(|role| {
-		role.starts_with("omp.overlay.ask") || role.starts_with("omp.overlay.permission")
-	})
+pub(super) fn blocking_overlay_role(role: &str) -> bool {
+	role.starts_with("omp.overlay.ask") || role.starts_with("omp.overlay.permission")
 }
 
 /// `node`'s composer capability: its `composerPart`, else what its omp role
@@ -50,7 +48,7 @@ pub(super) fn blocking_overlay_role(value: &Value) -> bool {
 #[must_use]
 pub fn composer(node: &Node) -> Option<&str> {
 	text(node, "composerPart").or_else(|| {
-		let role = text(node, "role")?;
+		let role = node.role()?;
 		if role.starts_with("omp.editor") {
 			return Some("composer");
 		}
@@ -77,7 +75,7 @@ pub fn asks(node: &Node) -> bool {
 	node
 		.prop("ask")
 		.and_then(Value::as_bool)
-		.unwrap_or_else(|| text(node, "role") == Some("omp.editor.ask"))
+		.unwrap_or_else(|| node.role() == Some("omp.editor.ask"))
 }
 
 /// Whether a plain Return in composer container `node` keeps the view where
@@ -91,7 +89,7 @@ pub fn stays(node: &Node) -> bool {
 	node
 		.prop("stay")
 		.and_then(Value::as_bool)
-		.unwrap_or_else(|| text(node, "role") == Some("omp.editor.btw"))
+		.unwrap_or_else(|| node.role() == Some("omp.editor.btw"))
 }
 
 /// Whether the field itself or an ancestor is a composer that [`stays`].
@@ -106,7 +104,7 @@ pub fn in_staying_composer(doc: &Document, field: &Node) -> bool {
 pub fn ask_actions(node: &Node) -> bool {
 	match text(node, "composerPart") {
 		Some(part) => part == "actions",
-		None => text(node, "role") == Some("omp.actions"),
+		None => node.role() == Some("omp.actions"),
 	}
 }
 
@@ -121,7 +119,9 @@ pub fn takes_prompts(node: &Node) -> bool {
 	if text(node, "composerPart").is_some() {
 		return !asks(node);
 	}
-	text(node, "role").is_some_and(|role| role == "omp.editor" || role.starts_with("omp.composer"))
+	node
+		.role()
+		.is_some_and(|role| role == "omp.editor" || role.starts_with("omp.composer"))
 }
 
 /// Whether the field itself or an ancestor is part of a prompt composer.
@@ -135,7 +135,7 @@ pub fn in_prompt_composer(doc: &Document, field: &Node) -> bool {
 /// omp's status bar segment (`omp.status.model`).
 #[must_use]
 pub fn model(node: &Node) -> bool {
-	composer(node) == Some("model") || text(node, "role") == Some("omp.status.model")
+	composer(node) == Some("model") || node.role() == Some("omp.status.model")
 }
 
 /// A node's part in a chat transcript (`chatPart`).
@@ -197,6 +197,87 @@ impl Chat {
 	fn parse(name: &str) -> Option<Self> {
 		Self::ALL.into_iter().find(|part| part.name() == name)
 	}
+
+	/// The chat part implied by an omp role.
+	fn from_role(role: &str) -> Option<Self> {
+		Some(match role {
+			"omp.user" => Self::Prompt,
+			"omp.assistant" => Self::Reply,
+			"omp.tool.spotlight" => Self::Note,
+			"omp.working" => Self::Working,
+			"omp.hud" | "omp.tray" => Self::Hud,
+			"omp.queue" => Self::Queue,
+			"omp.welcome" => Self::Welcome,
+			"omp.status-block" => Self::Notice,
+			_ if role.starts_with("omp.thinking") => Self::Thought,
+			_ if role.starts_with("omp.notice.") => Self::Notice,
+			_ => return None,
+		})
+	}
+}
+
+/// The prefix before an omp tool's name in its role.
+const OMP_TOOL_PREFIX: &str = "omp.tool.";
+
+/// Classifications computed when a node's relevant props change.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ChatProps {
+	/// The string role, which also owns any tool suffix.
+	role:         Option<Box<str>>,
+	/// The explicit chat part or the role's fallback part.
+	chat:         Option<Chat>,
+	/// Whether thoughts in this node chain as in a reply.
+	reply_shaped: bool,
+	/// Whether the role's bytes after [`OMP_TOOL_PREFIX`] are a tool name.
+	omp_tool:     bool,
+	/// Whether the live prop or its role fallback says the thought streams.
+	live:         bool,
+}
+
+impl ChatProps {
+	/// Classifies a new node from its props.
+	pub(super) fn from_props(props: &Map<String, Value>) -> Self {
+		let mut chat = Self::default();
+		chat.refresh(props);
+		chat
+	}
+
+	/// Whether changing `key` changes an input to the classification.
+	pub(super) fn changed(key: &str, old: Option<&Value>, new: &Value) -> bool {
+		match key {
+			"role" | "chatPart" => old.and_then(Value::as_str) != new.as_str(),
+			"live" => old.and_then(Value::as_bool) != new.as_bool(),
+			_ => false,
+		}
+	}
+
+	/// Reclassifies after a prop patch, keeping the role allocation if
+	/// unchanged.
+	pub(super) fn refresh(&mut self, props: &Map<String, Value>) {
+		let text = |key| props.get(key).and_then(Value::as_str);
+		let role = text("role");
+		if self.role() != role {
+			self.role = role.map(Box::from);
+		}
+		// Only string parts take precedence; other values use the role.
+		(self.chat, self.reply_shaped) = match text("chatPart") {
+			Some(part) => (Chat::parse(part), part == Chat::Reply.name()),
+			None => (
+				role.and_then(Chat::from_role),
+				role.is_some_and(|role| role.starts_with("omp.assistant")),
+			),
+		};
+		self.omp_tool = role.is_some_and(|role| role.starts_with(OMP_TOOL_PREFIX));
+		self.live = props
+			.get("live")
+			.and_then(Value::as_bool)
+			.unwrap_or_else(|| role == Some("omp.thinking.live"));
+	}
+
+	/// The cached string role.
+	pub(super) fn role(&self) -> Option<&str> {
+		self.role.as_deref()
+	}
 }
 
 /// `node`'s chat part: its `chatPart`, else what its omp role means.
@@ -209,50 +290,32 @@ impl Chat {
 /// own as the HUD's pills are) → hud, `omp.notice.*` and `omp.status-block`
 /// → notice.
 #[must_use]
-pub fn chat(node: &Node) -> Option<Chat> {
-	if let Some(part) = text(node, "chatPart") {
-		return Chat::parse(part);
-	}
-	let role = text(node, "role")?;
-	Some(match role {
-		"omp.user" => Chat::Prompt,
-		"omp.assistant" => Chat::Reply,
-		"omp.tool.spotlight" => Chat::Note,
-		"omp.working" => Chat::Working,
-		"omp.hud" | "omp.tray" => Chat::Hud,
-		"omp.queue" => Chat::Queue,
-		"omp.welcome" => Chat::Welcome,
-		"omp.status-block" => Chat::Notice,
-		_ if role.starts_with("omp.thinking") => Chat::Thought,
-		_ if role.starts_with("omp.notice.") => Chat::Notice,
-		_ => return None,
-	})
+pub const fn chat(node: &Node) -> Option<Chat> {
+	node.chat_props().chat
 }
 
 /// Whether thought `node` still streams: `live: true`, else omp's
 /// `omp.thinking.live`. A live thought joins no chain until it finishes.
 #[must_use]
-pub fn live(node: &Node) -> bool {
-	node
-		.prop("live")
-		.and_then(Value::as_bool)
-		.unwrap_or_else(|| text(node, "role") == Some("omp.thinking.live"))
+pub const fn live(node: &Node) -> bool {
+	node.chat_props().live
 }
 
 /// Whether `node` is a reply or keeps a reply's shape: omp's rewound,
 /// recovered and aborted replies (`omp.assistant.*`) are no turns, yet their
 /// thoughts chain as a reply's do.
 #[must_use]
-pub fn reply_shaped(node: &Node) -> bool {
-	match text(node, "chatPart") {
-		Some(part) => part == Chat::Reply.name(),
-		None => text(node, "role").is_some_and(|role| role.starts_with("omp.assistant")),
-	}
+pub const fn reply_shaped(node: &Node) -> bool {
+	node.chat_props().reply_shaped
 }
 
 /// The tool an omp tool card names (`omp.tool.<name>` on a `card`): the
 /// dialect's spelling of a `tool` node, which the work fold counts alike.
 #[must_use]
 pub fn omp_tool(node: &Node) -> Option<&str> {
-	text(node, "role")?.strip_prefix("omp.tool.")
+	let props = node.chat_props();
+	props
+		.role()
+		.filter(|_| props.omp_tool)
+		.map(|role| &role[OMP_TOOL_PREFIX.len()..])
 }

@@ -1561,8 +1561,8 @@ pub(crate) fn resolve_deferred(doc: &mut Document, node: NodeId) {
 	restyle_for(doc, Some(root));
 }
 
-/// Routes a demand read through the normal ancestor walk without reporting
-/// a DOM change or needlessly re-matching the boundary itself.
+/// Queues a node for child bookkeeping or a demand read through the normal
+/// ancestor walk, without reporting a DOM change or re-matching the node.
 fn request_resolution(doc: &mut Document, node: NodeId) {
 	let mut at = Some(node);
 	while let Some(id) = at {
@@ -2289,21 +2289,22 @@ fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
 	}
 	let mut anchors = SmallVec::new();
 	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
-	for (anchor, reach) in anchors {
-		mark_has_reach(doc, anchor, reach);
+	for (target, reach) in anchors {
+		mark_has_reach(doc, target, reach);
 	}
 }
 
-/// Marks what a flip of the `:has()` at `anchor` re-matches ([`HasReach`]).
-fn mark_has_reach(doc: &mut Document, anchor: NodeId, reach: HasReach) {
+/// Marks the element reached by a possible `:has()` flip ([`HasReach`]).
+fn mark_has_reach(doc: &mut Document, node: NodeId, reach: HasReach) {
 	let target = match reach {
-		HasReach::Anchor => anchor,
-		HasReach::Siblings => doc.nodes[anchor].parent.unwrap_or(anchor),
+		HasReach::Anchor | HasReach::Subject => node,
+		HasReach::Siblings => doc.nodes[node].parent.unwrap_or(node),
 	};
 	let cache = &mut doc.nodes[target].style.cache;
 	match reach {
 		HasReach::Anchor => cache.has_changed = true,
 		HasReach::Siblings => cache.rematch_below = true,
+		HasReach::Subject => {},
 	}
 	doc.mark_own_style(target);
 }
@@ -2330,7 +2331,9 @@ pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize)
 		let cache = &mut doc.nodes[parent].style.cache;
 		cache.children_marked = true;
 		cache.marked_from = cache.marked_from.min(index);
-		doc.mark_style(parent);
+		// Only the children need a structural check. `leaving` and the
+		// `:empty` transition mark any affected selectors on the parent.
+		request_resolution(doc, parent);
 	}
 }
 
@@ -4838,7 +4841,7 @@ mod incremental {
 		assert_eq!(px(&mut doc, rows[7], Property::MarginLeft), 0.0);
 		settle(&mut doc);
 		doc.remove(new);
-		assert_eq!(restyled(&mut doc), 5, "the parent (a removal re-checks it) and the four");
+		assert_eq!(restyled(&mut doc), 4, "the four after it, not the parent");
 		assert_eq!(px(&mut doc, rows[6], Property::MarginLeft), 0.0, "the 7th again");
 	}
 

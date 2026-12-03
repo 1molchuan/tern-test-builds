@@ -2,19 +2,37 @@
 
 use super::*;
 
-/// A fragment canvas to plan, upload and record in a planning job, with
-/// everything it reads.
+/// A contiguous batch of canvases from one dependency level, sharing the
+/// read-only state they plan against.
 #[cfg(native)]
 pub(in crate::canvas) struct Job {
-	/// Its place among the level's offloaded recorders (submission order).
-	pub(in crate::canvas) slot:      usize,
+	/// The batch's position in submission order.
+	pub(in crate::canvas) slot:   usize,
+	/// The canvases in submission order.
+	pub(in crate::canvas) tasks:  Vec<Task>,
+	/// Shared resources placed by the serial prepass.
+	pub(in crate::canvas) sh:     Arc<Shared>,
+	/// The views published before the level began.
+	pub(in crate::canvas) views:  FragViews,
+	/// The device the batch records for.
+	pub(in crate::canvas) device: gpu::Device,
+	/// Start timestamp for the first batch, if not yet written.
+	pub(in crate::canvas) stamp:  Option<Stamp>,
+}
+
+/// One canvas in a planning batch and the space for its result.
+#[cfg(native)]
+pub(in crate::canvas) struct Task {
+	/// The fragment canvas's key.
 	pub(in crate::canvas) id:        FragmentId,
+	/// Taken from the caller's map and reinserted on success.
 	pub(in crate::canvas) frag:      FragCanvas,
+	/// The recording scheduled this frame.
 	pub(in crate::canvas) recording: Arc<Fragment>,
-	pub(in crate::canvas) sh:        Arc<Shared>,
-	pub(in crate::canvas) views:     FragViews,
-	pub(in crate::canvas) device:    gpu::Device,
-	pub(in crate::canvas) stamp:     Option<Stamp>,
+	/// The present pass composites this canvas's references instead.
+	pub(in crate::canvas) hoists:    bool,
+	/// The recorder and counts; `None` if the canvas panicked.
+	pub(in crate::canvas) encoded:   Option<Encoded>,
 }
 
 /// The renderer's dedicated planning threads, [`lanes`] of them, which
@@ -55,12 +73,11 @@ impl Planners {
 		}
 	}
 
-	/// The batch the threads serve, starting them when they are not yet. A
-	/// thread the OS refuses only means fewer helpers: the caller runs every
-	/// job none started.
-	pub(in crate::canvas) fn start(&mut self) -> Arc<Batch> {
+	/// The queue the threads serve, starting them when they are not yet.
+	/// `None` if no planner could start: the caller renders in turn.
+	pub(in crate::canvas) fn start(&mut self) -> Option<Arc<Batch>> {
 		let Self { batch, threads, lanes } = self;
-		threads.get_or_insert_with(|| {
+		let active = threads.get_or_insert_with(|| {
 			(0..*lanes)
 				.filter_map(|i| {
 					let batch = Arc::clone(batch);
@@ -71,7 +88,8 @@ impl Planners {
 				})
 				.collect()
 		});
-		Arc::clone(batch)
+		*lanes = active.len();
+		(!active.is_empty()).then(|| Arc::clone(batch))
 	}
 }
 
@@ -101,10 +119,9 @@ impl std::fmt::Debug for Planners {
 	}
 }
 
-/// The planning jobs of the level in progress, shared by the [`Planners`]
-/// and the caller, which takes back the jobs no planner started once its
-/// own canvases are done and then waits (parked, never spinning or
-/// yielding) only for the jobs running. Between levels it is empty.
+/// The level's job queue, shared by the [`Planners`] and the caller, which
+/// renders the tail of the level before waiting for those jobs. Between
+/// levels it only holds the recycled task storage.
 #[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Batch {
@@ -127,6 +144,8 @@ pub(in crate::canvas) struct Pending {
 	pub(in crate::canvas) running: usize,
 	/// Results of the jobs planners ran.
 	pub(in crate::canvas) done:    Vec<Done>,
+	/// Empty task allocations from the jobs collected so far.
+	pub(in crate::canvas) spare:   Vec<Vec<Task>>,
 	/// The planners return ([`Planners`] dropped).
 	pub(in crate::canvas) stop:    bool,
 }
@@ -146,59 +165,53 @@ impl Batch {
 			let done = MutexGuard::unlocked(&mut pending, || job.run());
 			pending.running -= 1;
 			pending.done.push(done);
-			if pending.running == 0 {
+			if pending.running == 0 && pending.queued.is_empty() {
 				self.idle.notify_one();
 			}
 		}
 	}
 
-	/// The next job no thread started, for the caller to run.
-	pub(in crate::canvas) fn reclaim(&self) -> Option<Job> {
-		self.pending.lock().queued.pop()
-	}
-
-	/// Once nothing is queued, waits until no planner runs a job; the
-	/// planners' results are then in [`Pending::done`].
+	/// Waits for every queued job to report to [`Pending::done`].
 	pub(in crate::canvas) fn wait(&self) -> MutexGuard<'_, Pending> {
 		let mut pending = self.pending.lock();
-		while pending.running > 0 {
+		while pending.running > 0 || !pending.queued.is_empty() {
 			self.idle.wait(&mut pending);
 		}
 		pending
 	}
 }
 
-/// A planning job's result: the canvas back with its recorder, render
-/// passes and whether it wrote the start timestamp; `None` when planning
-/// panicked.
+/// A completed batch, ready to merge back in submission order.
 #[cfg(native)]
 pub(in crate::canvas) struct Done {
 	/// The job's [`Job::slot`].
-	pub(in crate::canvas) slot: usize,
-	pub(in crate::canvas) id:   FragmentId,
-	pub(in crate::canvas) out:  Option<(FragCanvas, Encoded)>,
+	pub(in crate::canvas) slot:  usize,
+	/// Canvases with their individual results, in order.
+	pub(in crate::canvas) tasks: Vec<Task>,
 }
 
 #[cfg(native)]
 impl Job {
-	/// Renders the canvas read-only into a recorder of its own
-	/// ([`FragCanvas::render_alone`]). The shared
-	/// state and published views are dropped before this returns, so the
-	/// caller has them to itself once every result is in.
+	/// Renders a batch with read-only access. Each canvas has its own
+	/// recorder so a panicking canvas can be dropped on its own. The
+	/// shared state and published views are dropped before this returns.
 	pub(in crate::canvas) fn run(self) -> Done {
-		let Self { slot, id, mut frag, recording, sh, views, device, stamp } = self;
-		let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-			let result = frag.render_alone(
-				&mut Access::Read(&sh),
-				&device,
-				&views,
-				id,
-				&recording,
-				stamp.as_ref(),
-			);
-			(frag, result)
-		}));
-		Done { slot, id, out: out.ok() }
+		let Self { slot, mut tasks, sh, views, device, mut stamp } = self;
+		let none = FragViews::default();
+		let mut access = Access::Read(&sh);
+		for Task { id, frag, recording, hoists, encoded } in &mut tasks {
+			let views = if *hoists { &none } else { &views };
+			let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+				frag.render_alone(&mut access, &device, views, *id, recording, stamp.as_ref())
+			}));
+			if let Ok(result) = result {
+				if result.2 {
+					stamp = None;
+				}
+				*encoded = Some(result);
+			}
+		}
+		Done { slot, tasks }
 	}
 }
 

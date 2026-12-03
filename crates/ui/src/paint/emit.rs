@@ -47,7 +47,7 @@ use stencil_hash::HashMap;
 use stencil_math::{Mat4, Size, Vec2};
 
 use super::{
-	Caches, PaintCx, background, convert,
+	Caches, PaintCx, TimedPaint, background, convert,
 	geometry::{self, BoxGeom},
 	look::Look,
 	order::{Item, NO_CLIP, Plan},
@@ -186,7 +186,7 @@ pub struct Emitter<'a> {
 	/// Build counter.
 	pub frame:          u64,
 	/// Nodes whose painting depends on time (repaint next build).
-	pub timed:          &'a mut Vec<NodeId>,
+	pub(super) timed:   &'a mut TimedPaint,
 	/// Whether something asked for another frame.
 	pub animating:      bool,
 	/// Whether a layer moved this build ([`Self::raster`]): it settles at
@@ -294,7 +294,7 @@ struct Enclosing {
 
 impl<'a> Emitter<'a> {
 	/// A writer over `scene` for `doc`.
-	pub fn new(
+	pub(super) fn new(
 		doc: &'a Document,
 		scene: &'a mut gfx::Scene,
 		fonts: &'a mut txt::FontSystem,
@@ -302,7 +302,7 @@ impl<'a> Emitter<'a> {
 		renderer: &'a mut gfx::Renderer,
 		caches: &'a mut Caches,
 		frame: u64,
-		timed: &'a mut Vec<NodeId>,
+		timed: &'a mut TimedPaint,
 	) -> Self {
 		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips, retained, list_scratch } =
 			caches;
@@ -497,6 +497,7 @@ impl<'a> Emitter<'a> {
 						// change inside it changes the recording around it.
 						if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
 							state.barrier = None;
+							state.attempted = self.frame;
 						}
 					}
 					let geo = plan.geos[geo as usize];
@@ -703,13 +704,13 @@ impl<'a> Emitter<'a> {
 			Listing { depth: depth + 1, clip_min: self.clips.active.len(), ..Listing::default() };
 		let parent = std::mem::replace(&mut self.listing, listing);
 		let settling = std::mem::take(&mut self.settling);
-		let timed = self.timed.len();
+		let timed = self.timed.0.len();
 		let start = range.start;
 		let tail = self.item_range(plan, range, None, None, Some(start));
 		let current = std::mem::replace(&mut self.listing, parent);
 		self.listing.culled |= current.culled;
 		self.listing.blocked |= current.blocked;
-		let keep = !current.blocked && !self.settling && timed == self.timed.len();
+		let keep = !current.blocked && !self.settling && timed == self.timed.0.len();
 		self.settling |= settling;
 		std::mem::swap(self.scene, &mut scene);
 		if keep {
@@ -898,6 +899,7 @@ impl<'a> Emitter<'a> {
 			let state = fragments
 				.get_mut(&node)
 				.expect("fragment roots keep their state");
+			state.attempted = self.frame;
 			state.seen = seen.filter(|_| state.windowed);
 			state.barrier = barrier.map(|mut placement| {
 				placement.windowed = state.windowed;
@@ -2002,7 +2004,7 @@ impl<'a> Emitter<'a> {
 			} else {
 				return;
 			};
-			self.timed.push(node);
+			self.timed.scrollbar(node);
 			self.animating = true;
 			alpha
 		};

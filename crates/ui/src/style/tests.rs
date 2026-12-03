@@ -1283,6 +1283,51 @@ fn a_sibling_change_re_matches_the_siblings_not_their_subtrees() {
 	assert_eq!(px(&style(&mut doc, kids[2]), Property::MarginLeft), 3.0, "`:nth-child` from below");
 }
 
+/// A virtual-window splice may preserve both adjacent `:has()` results.
+#[test]
+fn adjacent_has_reaches_only_changed_transcript_blocks() {
+	let mut doc = doc_with(
+		".outside > * + * { margin-top:1px } .main > .reply:has(+ :not(.prompt)) { margin-top:2px } \
+		 .main > .reply:has(+ .usage > .meter) { margin-top:3px } .main > .reply:has(> .footer) + \
+		 .usage { margin-left:4px }",
+	);
+	let body = doc.body();
+	let main = el(&mut doc, body, Tag::Div, "main");
+	let reply = el(&mut doc, main, Tag::Div, "reply");
+	let footer = el(&mut doc, reply, Tag::Div, "footer");
+	doc.append_text(main, "text does not count");
+	let tail = el(&mut doc, main, Tag::Div, "");
+	el(&mut doc, tail, Tag::Div, "");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, reply), Property::MarginTop), 2.0);
+
+	let stub = doc.create(Tag::Div);
+	doc.flush_times = crate::FlushTimes::default();
+	doc.insert_before(main, stub, Some(tail));
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 1, "only the inserted block");
+	doc.flush_times = crate::FlushTimes::default();
+	doc.remove(stub);
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 0, "the adjacent matches still hold");
+
+	let usage = doc.create(Tag::Div);
+	doc.add_class(usage, "usage");
+	el(&mut doc, usage, Tag::Div, "meter");
+	doc.insert_before(main, usage, Some(tail));
+	assert_eq!(px(&style(&mut doc, reply), Property::MarginTop), 3.0);
+	assert_eq!(px(&style(&mut doc, usage), Property::MarginLeft), 4.0);
+
+	doc.flush_times = crate::FlushTimes::default();
+	doc.remove(footer);
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 1, "only the subject after the reply");
+	assert_eq!(px(&style(&mut doc, usage), Property::MarginLeft), 0.0);
+
+	doc.remove(usage);
+	assert_eq!(px(&style(&mut doc, reply), Property::MarginTop), 2.0);
+}
+
 #[test]
 fn complex_is_where_and_not_arguments_follow_their_context() {
 	let mut doc = doc_with(
@@ -1615,10 +1660,7 @@ fn removing_a_child_re_matches_only_its_next_sibling_for_a_leading_plus_selector
 	doc.flush_times = crate::FlushTimes::default();
 	doc.remove(kids[5]);
 	restyle(&mut doc);
-	assert_eq!(
-		doc.flush_times.restyled, 2,
-		"the parent (a removal re-checks it) and the removed child's next sibling"
-	);
+	assert_eq!(doc.flush_times.restyled, 1, "the removed child's next sibling, not the parent");
 	doc.remove(kids[3]);
 	assert_eq!(px(&style(&mut doc, kids[4]), Property::MarginLeft), 2.0, "now after the `.a`");
 	doc.remove_class(kids[2], "a");

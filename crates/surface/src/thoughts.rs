@@ -254,7 +254,7 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 }
 
 /// Whether `block` is a reply-shaped message ([`part::reply_shaped`]).
-fn message(block: &Node) -> bool {
+const fn message(block: &Node) -> bool {
 	matches!(block.kind(), Kind::Col | Kind::Message) && part::reply_shaped(block)
 }
 

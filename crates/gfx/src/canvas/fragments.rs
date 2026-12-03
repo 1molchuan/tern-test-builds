@@ -201,18 +201,6 @@ pub(super) struct Scheduling {
 	/// Estimated render costs of the current level's read-only canvases.
 	#[cfg(native)]
 	pub(super) offload_costs: Vec<f64>,
-	/// Working buffers of [`offload`].
-	#[cfg(native)]
-	pub(super) offload:       OffloadScratch,
-}
-
-/// Reusable working buffers of [`offload`].
-#[cfg(native)]
-#[derive(Debug, Default)]
-pub(super) struct OffloadScratch {
-	pub(super) off:     Vec<bool>,
-	pub(super) by_cost: Vec<usize>,
-	pub(super) lanes:   Vec<f64>,
 }
 
 /// The exact root frame parameters under which the visibility graph holds.
@@ -630,9 +618,8 @@ impl Shown {
 pub struct Rendered {
 	/// How to open a serial recorder after the last one was cut.
 	pub(super) encoding:      Encoding,
-	/// Recorders in submission order (children first): one per canvas
-	/// rendered on a planning worker, and before a level's worker recorders
-	/// the caller's thread's so far (the levels below).
+	/// Recorders in submission order (children first): each level's worker
+	/// recorders after the caller's recorder for the levels below.
 	pub(crate) closed:        Vec<gpu::Commands>,
 	/// The recorder the canvases rendered on the caller's thread since the
 	/// last of `closed` recorded into: left open for the frame's own canvas
@@ -1325,12 +1312,13 @@ impl FragCanvas {
 
 	/// Estimated wall time (ms) of rendering it this frame: its last
 	/// measured render, or at least [`CMD_MS`] per command of the recording
-	/// when it was never rendered or redraws in full.
+	/// when it cannot replay or redraws in full: the last frame may only
+	/// have replayed a small patch.
 	#[cfg(native)]
 	pub(super) fn estimate(&self) -> f64 {
 		let cold = self.cmds as f64 * CMD_MS;
 		match self.cost {
-			Some(ms) if self.canvas.damage.full_redraw => ms.max(cold),
+			Some(ms) if !self.same || self.canvas.damage.full_redraw => ms.max(cold),
 			Some(ms) => ms,
 			None => cold,
 		}
@@ -1370,16 +1358,12 @@ impl FragCanvas {
 			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
 			self.planned = sh.frame;
 		}
-		if !canvas.encodes_nothing() {
-			if replayed && !canvas.replay.patched && canvas.holds_upload() {
-				canvas.keep_upload(sh);
-			} else if !canvas.upload(sh) {
-				canvas.abandon_plan(sh.frame);
-				self.planned = sh.frame;
-				self.complete = false;
-				self.published = None;
-				return Recorded { upload_failed: true, ..Recorded::default() };
-			}
+		if !canvas.upload_fragment(sh, replayed) {
+			canvas.abandon_plan(sh.frame);
+			self.planned = sh.frame;
+			self.complete = false;
+			self.published = None;
+			return Recorded { upload_failed: true, ..Recorded::default() };
 		}
 		self.complete = canvas.bufs.missing == 0;
 		// A moved window's new target is new pixels too, whatever it redraws.
@@ -1439,46 +1423,49 @@ pub(super) fn ms_since(start: web_time::Instant) -> f64 {
 	start.elapsed().as_secs_f64() * 1000.0
 }
 
-/// Which of a dependency level's read-only canvases, of estimated render
-/// costs `costs` (ms), go to `workers` planning threads while the caller's
-/// thread renders the others. Costliest first, each canvas goes where it
-/// would be done soonest: the caller's thread, or the least loaded thread
-/// at [`HANDOFF_MS`] more (ties stay on the caller, and so does every
-/// canvas cheaper than the handoff). All `false` when handing over gains
-/// nothing: the level then renders in turn on the caller's thread.
+/// Exclusive ends of the contiguous batches to send to `workers`, leaving
+/// a final batch for the caller. Balance the estimated render costs (ms),
+/// not the number of canvases: several can be worth sending as a batch even
+/// when no individual canvas would pay for the handoff. Empty when the
+/// longest batch would save too little over rendering the level in turn.
 #[cfg(native)]
-pub(super) fn offload<'a>(
-	costs: &[f64],
-	workers: usize,
-	scratch: &'a mut OffloadScratch,
-) -> &'a [bool] {
-	scratch.off.clear();
-	scratch.off.resize(costs.len(), false);
-	if costs.len() < 2 || workers == 0 {
-		return &scratch.off;
+pub(super) fn offload(costs: &[f64], workers: usize) -> SmallVec<[usize; 4]> {
+	let mut cuts = SmallVec::new();
+	let max_batches = workers.saturating_add(1).min(costs.len());
+	if max_batches < 2 {
+		return cuts;
 	}
-	scratch.by_cost.clear();
-	scratch.by_cost.extend(0..costs.len());
-	scratch
-		.by_cost
-		.sort_by(|&a, &b| costs[b].total_cmp(&costs[a]));
-	let mut caller = 0.0;
-	scratch.lanes.clear();
-	scratch.lanes.resize(workers.min(costs.len() - 1), 0.0_f64);
-	for &i in &scratch.by_cost {
-		let cost = costs[i];
-		let Some(lane) = scratch.lanes.iter_mut().min_by(|a, b| a.total_cmp(b)) else {
-			break;
-		};
-		let there = *lane + cost + HANDOFF_MS;
-		if cost >= HANDOFF_MS && there < caller + cost {
-			*lane = there;
-			scratch.off[i] = true;
-		} else {
-			caller += cost;
+	let total: f64 = costs.iter().sum();
+	if !total.is_finite() {
+		return cuts;
+	}
+	let batches = max_batches.min((total / HANDOFF_MS) as usize);
+	if batches < 2 {
+		return cuts;
+	}
+
+	let mut at = 0;
+	let mut remaining = total;
+	let mut longest: f64 = 0.0;
+	for left in (1..batches).rev() {
+		let target = remaining / (left + 1) as f64;
+		let end = costs.len() - left;
+		let mut load = costs[at];
+		at += 1;
+		// Stop at the boundary nearest the target, leaving at least one
+		// canvas for each remaining batch.
+		while at < end && load < target && costs[at] <= 2.0 * (target - load) {
+			load += costs[at];
+			at += 1;
 		}
+		longest = longest.max(load);
+		remaining -= load;
+		cuts.push(at);
 	}
-	&scratch.off
+	if total - longest.max(remaining) <= HANDOFF_MS {
+		cuts.clear();
+	}
+	cuts
 }
 
 /// Planning threads a level can hand canvases to ([`Planners`]): one less
@@ -1589,13 +1576,12 @@ impl Seen {
 /// each axis what shows (and a texel around it, for anti-aliased clip
 /// edges) grown by [`WINDOW_MARGIN`] onto whole damage tiles, within the
 /// raster. `prev`, the window last planned at this scale with its extent,
-/// stays on an axis while it holds what shows and reaches at most twice
-/// the margin past it: a reference scrolled within the margin keeps it, and
-/// a window grown for a reference showing more (a capture of the whole
-/// fragment) shrinks back once only the smaller part shows. The texture
-/// asked for holds the window the largest visible rect allows, so a window
-/// moving under the same clips keeps its size class. Without anything
-/// shown (no visible rect recorded) the window is the whole raster.
+/// keeps its origin while it holds what shows, and carries its extent
+/// along when it moves. Extent and texture capacity can stay one overscan
+/// step above what the references currently need, so small changes don't
+/// toggle sizes, but a much larger window (e.g. a capture of the whole
+/// fragment) shrinks again. Only the extent is clipped to the raster after
+/// a small shrink; unused texture space needn't be drawn.
 pub(super) fn window_of(
 	prev: Option<(Window, [u32; 2])>,
 	seen: Seen,
@@ -1616,49 +1602,68 @@ pub(super) fn window_of(
 		let n1 = ((hi * scale).ceil() as u32)
 			.saturating_add(1)
 			.clamp(n0 + 1, f);
-		let grown = |m: u32| {
-			let a = n0.saturating_sub(m) / t * t;
-			let b = n1.saturating_add(m).div_ceil(t).saturating_mul(t).min(f);
-			(a, b)
-		};
-		let (lo2, hi2) = grown(2 * WINDOW_MARGIN);
-		let kept = prev
+		let a = n0.saturating_sub(WINDOW_MARGIN) / t * t;
+		let b = n1
+			.saturating_add(WINDOW_MARGIN)
+			.div_ceil(t)
+			.saturating_mul(t)
+			.min(f);
+		let step = 2 * WINDOW_MARGIN;
+		let reach = ((seen.reach.to_array()[axis] * scale).ceil() as u32).saturating_add(2);
+		let wanted = reach
+			.saturating_add(2 * (WINDOW_MARGIN + t))
+			.div_ceil(step)
+			.saturating_mul(step);
+		// Compare before clipping the capacity to the current raster:
+		// content can temporarily end inside a window without affecting
+		// the space the same references will need when it grows again.
+		let limit = wanted.max(b - a).saturating_add(step);
+		let last = prev.filter(|(_, e)| e[axis] <= limit);
+		let kept = last
 			.map(|(w, e)| (w.at[axis], w.at[axis].saturating_add(e[axis])))
-			.filter(|&(a, b)| a <= n0 && n1 <= b && lo2 <= a && b <= hi2);
-		let (a, b) = kept.unwrap_or_else(|| grown(WINDOW_MARGIN));
+			.filter(|&(a, b)| a <= n0 && n1 <= b && b <= f);
+		let (a, b) = kept.unwrap_or_else(|| {
+			let extent = last.map_or(0, |(_, e)| e[axis]).min(f);
+			let end = a
+				.saturating_add(extent)
+				.div_ceil(t)
+				.saturating_mul(t)
+				.min(f);
+			let b = b.max(end);
+			// At the end of the raster, keep the extent by extending
+			// left instead of right. The origin remains tile-aligned.
+			(a.min(b.saturating_sub(extent) / t * t), b)
+		});
 		at[axis] = a;
 		px[axis] = b - a;
-		let reach = ((seen.reach.to_array()[axis] * scale).ceil() as u32).saturating_add(2);
-		cap[axis] = reach
-			.saturating_add(2 * (WINDOW_MARGIN + t))
-			.min(f)
-			.next_multiple_of(2 * WINDOW_MARGIN)
-			.min(f)
-			.max(b - a);
+		let prior_cap = prev.map_or(0, |(w, _)| w.cap[axis]);
+		cap[axis] = wanted.min(f).max(b - a);
+		if prior_cap <= limit {
+			cap[axis] = cap[axis].max(prior_cap);
+		}
 	}
 	(Window { at, cap }, px)
 }
 
-/// The tile hashes a frame target holding window `to` (`[x, y, w, h]`
-/// texels of its full raster) starts from, its pixels drawn for window
-/// `from` with tile hashes `prev`: a tile of `to` all of whose texels in
-/// `to` lay in `from` keeps its hash, the others get [`STALE_TILE`], so the
-/// damage that follows redraws them. `None` when the windows' origins are
-/// not a whole number of tiles apart (their tiles cover other texels) or
-/// `prev` is not of `from`'s tiles.
-pub(super) fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4]) -> Option<Vec<u64>> {
+/// Fills `out` with the starting hashes for window `to` (`[x, y, w, h]`
+/// texels of its full raster). A tile held entirely by `from` keeps its
+/// old hash from `prev`; others get [`STALE_TILE`], so damage redraws them.
+/// Returns false without writing when the origins are not a whole number
+/// of tiles apart or `prev` does not match `from`'s tile count.
+pub(super) fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4], out: &mut Vec<u64>) -> bool {
 	let t = crate::damage::TILE;
 	let [fx, fy, fw, fh] = from;
 	let [tx, ty, tw, th] = to;
 	if !fx.abs_diff(tx).is_multiple_of(t) || !fy.abs_diff(ty).is_multiple_of(t) {
-		return None;
+		return false;
 	}
 	let fnx = fw.div_ceil(t) as usize;
 	if prev.len() != fnx * fh.div_ceil(t) as usize {
-		return None;
+		return false;
 	}
 	let (nx, ny) = (tw.div_ceil(t), th.div_ceil(t));
-	let mut out = Vec::with_capacity(nx as usize * ny as usize);
+	out.clear();
+	out.reserve(nx as usize * ny as usize);
 	for j in 0..ny {
 		let y0 = ty + j * t;
 		let y1 = (y0 + t).min(ty + th);
@@ -1673,7 +1678,7 @@ pub(super) fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4]) -> Option<
 			});
 		}
 	}
-	Some(out)
+	true
 }
 
 /// The texels windows `a` and `b` (`[x, y, w, h]` of one full raster)

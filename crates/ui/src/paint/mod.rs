@@ -546,6 +546,8 @@ pub struct NodePaint {
 	/// Listed for a paint-order update, independently of display-list paint
 	/// invalidation: hit testing and web placement can consume it first.
 	order_pending:     Cell<bool>,
+	/// The pending repaint came only from scrolling or its overlay scrollbar.
+	scroll_only:       bool,
 	/// The computed style `look` was derived from (held, so its address
 	/// cannot name another style while cached).
 	style:             Option<Rc<ComputedStyle>>,
@@ -623,6 +625,22 @@ pub struct Caches {
 	retained:     retained::Cache,
 }
 
+/// Elements repainting every frame, distinguished from fading scrollbars.
+#[derive(Default)]
+struct TimedPaint(Vec<(NodeId, bool)>);
+
+impl TimedPaint {
+	/// The node's paint (other than its scrollbar) wants another frame.
+	fn push(&mut self, node: NodeId) {
+		self.0.push((node, false));
+	}
+
+	/// The node's overlay scrollbar wants another frame.
+	fn scrollbar(&mut self, node: NodeId) {
+		self.0.push((node, true));
+	}
+}
+
 /// Builds a copied chunk can go without use before releasing its buffers.
 const LIST_IDLE_BUILDS: u64 = 120;
 
@@ -683,14 +701,15 @@ pub struct PaintState {
 	shift_walks: Cell<u64>,
 	/// Recording or perspective changes that affect transform slot eligibility.
 	pub(crate) slot_environment_epoch: u64,
-	timed: Vec<NodeId>,
+	timed: TimedPaint,
 	/// Painters' repaint times ([`PaintCx::request_frame_at`]), each from the
 	/// last build that ran its painter, until [`wake_due`] flags them.
 	wakes: Vec<(NodeId, f64)>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).
 	flagged: Vec<NodeId>,
-	/// The live nodes the last build found flagged.
+	/// The live nodes repainted by the last build for reasons other than
+	/// scrolling, for the promotion load heuristic.
 	dirty_nodes: Vec<NodeId>,
 	/// The paint order's [`order::Plan::items_id`] and [`Key`] of the last
 	/// full emit: while both hold and nothing else asks for painting, a build
@@ -742,50 +761,52 @@ pub struct PaintCounts {
 #[derive(Debug)]
 struct Fragmented {
 	/// The renderer canvas its recordings draw into.
-	id:       gfx::FragmentId,
+	id:        gfx::FragmentId,
 	/// The last recording.
-	last:     Option<Arc<gfx::Fragment>>,
+	last:      Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while the root records build after
 	/// build: the renderer still holds `last` when the next one records, but
 	/// has let this one go, so its buffers record the next.
-	spare:    Option<Arc<gfx::Fragment>>,
+	spare:     Option<Arc<gfx::Fragment>>,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
-	version:  u64,
+	version:   u64,
 	/// The device scale `last` was recorded at.
-	scale:    f32,
+	scale:     f32,
 	/// Something `last` shows changed since it was recorded: a repaint in
 	/// the subtree (`stale_from`), or a change without one (an image it
 	/// samples, a retained raster an extension draws, a box placed anew),
 	/// each short of what barrier roots inside record themselves
 	/// (`stale_up`).
-	stale:    bool,
+	stale:     bool,
 	/// How it was last drawn through its recording at a translation (in a
 	/// layer of its own or without one): then it is a barrier, recording a
 	/// change inside it alone while the recording around it stays (drawing
 	/// its newest recording,
 	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
 	/// alike. `None` otherwise.
-	barrier:  Option<Placement>,
+	barrier:   Option<Placement>,
 	/// The images `last` samples itself (not through the fragments it
 	/// references, which list their own), with their versions then.
-	images:   Vec<(gfx::ImageId, Option<u64>)>,
+	images:    Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
-	used:     u64,
+	used:      u64,
+	/// The build that last tried to draw this root in its normal paint order.
+	attempted: u64,
 	/// Records only a window of it around what shows
 	/// ([`Recording::Windowed`]).
-	windowed: bool,
+	windowed:  bool,
 	/// The part of its border-box space `last` holds, or `None` for its
 	/// whole subtree (`full`).
-	window:   Option<gfx::Rect>,
+	window:    Option<gfx::Rect>,
 	/// The part of its border-box space a recording of its whole subtree
 	/// held when `last` was one: its border box and the ink overflowing it
 	/// (`emit::overflow_window`).
-	full:     gfx::Rect,
+	full:      gfx::Rect,
 	/// The shown part of a windowed root, in its border-box space, as
 	/// clipped by the recording that draws it.
-	seen:     Option<gfx::Rect>,
+	seen:      Option<gfx::Rect>,
 }
 
 impl Fragmented {
@@ -807,6 +828,7 @@ impl Fragmented {
 			barrier: None,
 			images: Vec::new(),
 			used: 0,
+			attempted: 0,
 			windowed: false,
 			window: None,
 			full: gfx::Rect::ZERO,
@@ -1242,6 +1264,18 @@ impl Document {
 	/// Flags `id` for repaint with `flags` (which include [`Dirty::PAINT`]),
 	/// listing it for the next build unless it already is.
 	pub(crate) fn flag_paint(&mut self, id: NodeId, flags: Dirty) {
+		self.flag_paint_from(id, flags, false);
+	}
+
+	/// Invalidates paint for a scroll offset or its overlay scrollbar as
+	/// usual, but does not count it as content churn for fragment promotion.
+	pub(crate) fn flag_scroll_paint(&mut self, id: NodeId) {
+		self.flag_paint_from(id, Dirty::PAINT | Dirty::CONTENT, true);
+	}
+
+	/// A mixed repaint counts as content churn, no matter which cause came
+	/// first.
+	fn flag_paint_from(&mut self, id: NodeId, flags: Dirty, scroll: bool) {
 		// Composite-only filter changes can also change an ink extent.
 		if !self.anim.value_slots.is_empty() {
 			self.paint.slot_ink_epoch = self.paint.slot_ink_epoch.wrapping_add(1);
@@ -1250,8 +1284,11 @@ impl Document {
 		if !n.paint.order_pending.replace(true) {
 			self.paint.order.changed.get_mut().push(id);
 		}
-		if !n.dirty.contains(Dirty::PAINT) {
+		if n.dirty.contains(Dirty::PAINT) {
+			n.paint.scroll_only &= scroll;
+		} else {
 			self.paint.flagged.push(id);
+			n.paint.scroll_only = scroll;
 		}
 		n.dirty.insert(flags);
 		self.paint.dirty = true;
@@ -1601,8 +1638,8 @@ pub(crate) fn wake_due(doc: &mut Document) {
 	doc.paint.wakes = wakes;
 }
 
-/// Takes the nodes flagged for repaint (time-based ones included) into
-/// [`PaintState::dirty_nodes`], brings their cached looks up to date and
+/// Takes the nodes flagged for repaint (time-based ones included), returns
+/// whether any were live, brings their cached looks up to date and
 /// bumps generations for build `frame`: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
 /// it), once each. Marks the fragment recordings showing them stale
@@ -1610,11 +1647,11 @@ pub(crate) fn wake_due(doc: &mut Document) {
 /// whether a change reaches a windowed root's window is cached by
 /// generation, so measuring it before a changed descendant's bump would
 /// read that descendant as it was.
-fn invalidate(doc: &mut Document, frame: u64) {
+fn invalidate(doc: &mut Document, frame: u64) -> bool {
 	let timed = std::mem::take(&mut doc.paint.timed);
-	for &id in &timed {
+	for &(id, scrollbar) in &timed.0 {
 		if doc.nodes.contains_key(id) {
-			doc.flag_paint(id, Dirty::PAINT | Dirty::CONTENT);
+			doc.flag_paint_from(id, Dirty::PAINT | Dirty::CONTENT, scrollbar);
 		}
 	}
 	doc.paint.timed = timed;
@@ -1653,15 +1690,19 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	let recordings =
 		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
 	let mut skips = Skips::default();
-	for &id in &dirty {
+	let had_paint = !dirty.is_empty();
+	dirty.retain(|&id| {
 		let n = &mut doc.nodes[id];
 		let content = n.dirty.contains(Dirty::CONTENT);
 		n.dirty.remove(Dirty::CONTENT);
+		let scroll_only = std::mem::take(&mut n.paint.scroll_only);
 		if recordings {
 			stale_from(doc, id, content, frame, &mut skips);
 		}
-	}
+		!scroll_only
+	});
 	doc.paint.dirty_nodes = dirty;
+	had_paint
 }
 
 /// What [`window_skip`] worked out during one `invalidate` call, within
@@ -2161,7 +2202,7 @@ pub(crate) fn capture_in(
 	}
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	let mut caches = std::mem::take(&mut doc.paint.caches);
-	let mut timed = Vec::new();
+	let mut timed = TimedPaint::default();
 	{
 		let mut emitter = emit::Emitter::new(
 			doc,
@@ -2301,7 +2342,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let frame = doc.paint.frame;
 	svg_image::poll(doc);
 	promote::sync(doc, frame);
-	invalidate(doc, frame);
+	let had_paint = invalidate(doc, frame);
 	crate::extension::prepare(doc, gpu, renderer);
 	// Closed panes and the like: their canvases go now, not when they age.
 	for id in doc.paint.removed_fragments.drain(..) {
@@ -2315,7 +2356,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let slots = &doc.anim.value_slots;
 	if (slots.dirty || !slots.released.is_empty())
 		&& !requested
-		&& doc.paint.dirty_nodes.is_empty()
+		&& !had_paint
 		&& doc.paint.fragment_requests.is_empty()
 		&& !doc.capture_pending()
 		&& doc.paint.emitted.is_some()
@@ -2359,7 +2400,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let mut timed = std::mem::take(&mut doc.paint.timed);
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	scene.clear();
-	timed.clear();
+	timed.0.clear();
 	let corners = doc.paint.corners.map(|c| (c.shape(doc.viewport), c.fill));
 	if let Some(((rect, radii), fill)) = corners {
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
@@ -2433,7 +2474,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	ps.scene = scene;
 	ps.emitted = key.map(|k| (plan.items_id, k));
 	ps.caches = caches;
-	ps.animating = animating || !timed.is_empty() || ps.caches.urls.waiting();
+	ps.animating = animating || !timed.0.is_empty() || ps.caches.urls.waiting();
 	ps.dirty = ps.animating || settle_at.is_some();
 	ps.timed = timed;
 	push_slots(doc, Some(&plan), renderer);

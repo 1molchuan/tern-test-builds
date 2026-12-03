@@ -920,40 +920,28 @@ fn a_flight_runs_its_cargo_once() {
 	assert_eq!(failed.land(), None, "a panic on the courier is not the caller's");
 }
 
-/// A lone canvas, canvases cheaper than the handoff, or no worker keep
-/// a level on the caller's thread.
+/// A lone canvas, too little work to share, or no worker keep a level on
+/// the caller's thread.
 #[cfg(native)]
 #[test]
 fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
-	let mut s = OffloadScratch::default();
-	assert_eq!(offload(&[], 4, &mut s), &[] as &[bool]);
-	assert_eq!(offload(&[50.0], 4, &mut s), &[false]);
-	assert_eq!(offload(&[HANDOFF_MS / 2.0; 3], 4, &mut s), &[false; 3]);
-	assert_eq!(
-		offload(&[5.0, 0.01, 0.01], 4, &mut s),
-		&[false; 3],
-		"cheap ones stay with the costly one"
-	);
-	assert_eq!(offload(&[5.0, 5.0], 0, &mut s), &[false; 2], "no worker");
-	assert_eq!(offload(&[f64::NAN, 5.0], 4, &mut s), &[false; 2], "an unknown cost stays");
+	assert!(offload(&[], 4).is_empty());
+	assert!(offload(&[50.0], 4).is_empty());
+	assert!(offload(&[HANDOFF_MS / 2.0; 3], 4).is_empty());
+	assert!(offload(&[5.0, 0.01, 0.01], 4).is_empty(), "too little work beside the costly one");
+	assert!(offload(&[5.0, 5.0], 0).is_empty(), "no worker");
+	assert!(offload(&[f64::NAN, 5.0], 4).is_empty(), "unknown cost");
 }
 
-/// Two or more costly independent canvases spread over the workers, the
-/// costliest staying on the caller's thread, each worker taking a
-/// canvas only while that ends the level sooner.
+/// Workers take batches in reader order, with enough work left over to
+/// overlap on the caller. A level of small canvases can pay as a whole.
 #[cfg(native)]
 #[test]
 fn offload_spreads_costly_canvases_over_the_workers() {
-	let mut s = OffloadScratch::default();
-	assert_eq!(offload(&[1.0, 1.0], 4, &mut s), &[false, true]);
-	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4, &mut s), &[true, false, true, true]);
-	// One worker: it takes two 1 ms canvases (2.5 ms with the handoffs)
-	// while the caller renders 2 + 1 ms.
-	assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1, &mut s), &[false, true, true, false]);
-	// Just above the handoff it still pays off, below it never does.
-	let above = HANDOFF_MS * 1.5;
-	assert_eq!(offload(&[above, above], 1, &mut s), &[false, true]);
-	assert_eq!(offload(&[HANDOFF_MS * 0.9; 2], 1, &mut s), &[false; 2]);
+	assert_eq!(offload(&[1.0, 1.0], 4).as_slice(), &[1]);
+	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4).as_slice(), &[1, 2, 3]);
+	assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1).as_slice(), &[2]);
+	assert_eq!(offload(&[HANDOFF_MS / 2.0; 9], 2).as_slice(), &[3, 6]);
 }
 
 /// A separable 7-tap box blur confined to an area (`v4`, relative to the
@@ -1727,6 +1715,13 @@ fn windows_hold_what_shows_and_move_only_past_their_margin() {
 	assert_eq!(moved.at[1] % t, 0, "on whole tiles");
 	assert!(moved.at[1] < 5299 && moved.at[1] + mpx[1] > 5901, "holding what shows");
 	assert!(mpx[1] <= moved.cap[1]);
+	let (up, upx) = window_of(Some((moved, mpx)), at(4500.0), 1.0, full);
+	assert!(up.at[1] < moved.at[1], "scrolling back moves the window again");
+	assert_eq!(upx, mpx, "a different tile alignment keeps the larger extent");
+	let short = seen(Rect::new(0.0, 0.0, 400.0, 600.0), reach);
+	let (short, spx) = window_of(Some((moved, mpx)), short, 1.0, [400, 688]);
+	assert_eq!(spx, [400, 688], "drawing is constrained to the shorter raster");
+	assert_eq!(short.cap, moved.cap, "but it keeps the capacity for overscan");
 	let whole = seen(Rect::new(0.0, 0.0, 400.0, 20000.0), Size::new(400.0, 20000.0));
 	let (big, bpx) = window_of(Some((moved, mpx)), whole, 1.0, full);
 	assert_eq!((big.at, bpx), ([0, 0], full), "a capture of all of it gets all of it");
@@ -1743,30 +1738,22 @@ fn moved_windows_keep_the_tiles_they_held() {
 	let prev: Vec<u64> = (0..12).collect();
 	let s = STALE_TILE;
 	let from = [0, 0, 300, 512];
-	assert_eq!(
-		moved_tiles(&prev, from, [0, 128, 300, 512]),
-		Some(vec![3, 4, 5, 6, 7, 8, 9, 10, 11, s, s, s]),
-		"scrolled down a tile: the bottom row is new",
-	);
-	assert_eq!(
-		moved_tiles(&prev, from, [128, 0, 172, 256]),
-		Some(vec![1, 2, 4, 5]),
-		"a window within the old one keeps everything, edge tiles included",
-	);
-	assert_eq!(
-		moved_tiles(&prev, from, [0, 0, 400, 128]),
-		Some(vec![0, 1, s, s]),
-		"a tile reaching past the old extent redraws",
-	);
-	assert_eq!(moved_tiles(&prev, from, [0, 100, 300, 512]), None, "off the tile grid");
-	assert_eq!(moved_tiles(&prev[..6], from, [0, 128, 300, 512]), None, "other tiles");
+	let mut out = Vec::new();
+	assert!(moved_tiles(&prev, from, [0, 128, 300, 512], &mut out));
+	assert_eq!(out, [3, 4, 5, 6, 7, 8, 9, 10, 11, s, s, s], "the bottom row is new");
+	assert!(moved_tiles(&prev, from, [128, 0, 172, 256], &mut out));
+	assert_eq!(out, [1, 2, 4, 5], "a window within the old one keeps even edge tiles");
+	assert!(moved_tiles(&prev, from, [0, 0, 400, 128], &mut out));
+	assert_eq!(out, [0, 1, s, s], "a tile reaching past the old extent redraws");
+	assert!(!moved_tiles(&prev, from, [0, 100, 300, 512], &mut out), "off the tile grid");
+	assert!(!moved_tiles(&prev[..6], from, [0, 128, 300, 512], &mut out), "other tiles");
 	assert_eq!(overlap(from, [0, 128, 300, 512]), Some(([0, 128], [0, 0], [300, 384])));
 	assert_eq!(overlap(from, [0, 512, 300, 512]), None);
 }
 
 /// A fragment far taller than the frame rasters only a window around
-/// what shows: scrolled within the margin it plans nothing; scrolled
-/// past it, its window moves keeping the tiles it still holds (no full
+/// what shows: scrolled within its window it plans nothing; scrolled
+/// out of it, its window moves keeping the tiles it still holds (no full
 /// redraw, and the second move allocates nothing), unless those are
 /// few: then it redraws whole and copies none over; and it draws like
 /// its content inlined throughout.
@@ -1823,14 +1810,15 @@ fn tall_fragments_raster_only_a_window_around_what_shows() {
 	assert_eq!(t.canvases, 0, "scrolled within the margin it plans nothing");
 	assert_eq!(renderer.fragments.get(id).unwrap().window, window);
 	check(&mut renderer, 1100.0);
-	// Half a window on, twice, then far enough to keep a tile of five.
+	// Out of the window twice (the second move into the other target of its
+	// pair), then far enough to keep only one tile.
 	for (y, created, kept) in
-		[(1400.0, None, true), (1700.0, Some(0), true), (2200.0, Some(0), false)]
+		[(1400.0, None, true), (1750.0, Some(0), true), (2320.0, Some(0), false)]
 	{
 		let t = frame(&mut renderer, &gpu, &referenced(y));
-		assert_eq!(t.canvases, 1, "scrolled to {y}, past the margin, the window moves");
+		assert_eq!(t.canvases, 1, "scrolled to {y}, out of the window, the window moves");
 		if let Some(created) = created {
-			assert_eq!(t.created, created, "into a target of its size class, recycled");
+			assert_eq!(t.created, created, "into the other target of its pair");
 		}
 		let f = renderer.fragments.get(id).unwrap();
 		assert_ne!(f.window.at, window.at);
@@ -2033,33 +2021,6 @@ fn persistent_views_track_publish_update_overwrite_and_eviction() {
 	assert!(renderer.fragments.views().get(c).is_none());
 	assert_eq!(renderer.fragments.views().len(), 1);
 	assert_synced(&renderer);
-}
-
-/// Reusing [`OffloadScratch`] across schedules of varying sizes and worker
-/// counts produces the exact same decisions as fresh allocations.
-#[cfg(native)]
-#[test]
-fn offload_reused_scratch_matches_fresh_scratch() {
-	let cases: &[(&[f64], usize)] = &[
-		(&[], 4),
-		(&[10.0], 4),
-		(&[1.0, 2.0, 1.0, 1.0, 3.0, 0.5, 2.5, 1.5], 3),
-		(&[2.0, 1.0], 1),
-		(&[HANDOFF_MS * 0.9, HANDOFF_MS * 0.9, HANDOFF_MS * 0.9], 2),
-		(&[f64::NAN, 4.0, 4.0, 0.1, 4.0], 2),
-		(&[2.0, 1.0, 1.0, 1.0], 0),
-		(&[1.5, 1.5, 1.5, 1.5], 4),
-	];
-	let mut reused = OffloadScratch::default();
-	let mut max_off_cap = 0;
-	for &(costs, workers) in cases {
-		let mut fresh = OffloadScratch::default();
-		let expected = offload(costs, workers, &mut fresh).to_vec();
-		let actual = offload(costs, workers, &mut reused);
-		assert_eq!(actual, expected.as_slice());
-		assert!(reused.off.capacity() >= max_off_cap);
-		max_off_cap = reused.off.capacity();
-	}
 }
 
 /// [`Canvas::shadow_for`] and its size index preserve reuse priority

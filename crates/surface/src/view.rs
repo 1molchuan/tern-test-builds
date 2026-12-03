@@ -1696,38 +1696,44 @@ struct Fits {
 /// it heads.
 pub struct Transcript {
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
-	pub(crate) blocks:      Blocks,
+	pub(crate) blocks:       Blocks,
 	/// The prompts [`View::marks`] last reported.
-	prompts:                Vec<Prompt>,
+	prompts:                 Vec<Prompt>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:                   f32,
+	flow:                    f32,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:                (f32, f32),
+	spacing:                 (f32, f32),
 	/// The host paces transcript mounts ([`View::pace`]).
-	paced:                  bool,
+	paced:                   bool,
 	/// Mount budget shared by all syncs and fits in a frame.
-	fill:                   Filling,
+	fill:                    Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
 	/// of its next fit.
-	back:                   bool,
+	back:                    bool,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
-	aside:                  bool,
+	aside:                   bool,
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:              HashMap<String, fold::Head>,
+	pub folds:               HashMap<String, fold::Head>,
+	/// `main`: the work fold's ordered run boundaries for a suffix rescan.
+	pub(crate) fold_scan:    fold::Scan,
+	/// Run keys added, changed, redrawn or removed before placement.
+	pub(crate) fold_touched: HashSet<String>,
+	/// `main`: which fold run owns each block and decoration anchor.
+	pub(crate) fold_index:   fold::Index,
 	/// `main`: what of the work fold closes and grows in ([`fold::Motion`]).
-	pub(crate) fold_motion: fold::Motion,
+	pub(crate) fold_motion:  fold::Motion,
 	/// How many steps each thought body's rail reads, by its `md` id, at the
 	/// node's version ([`kinds::md::rail_len`]): the work fold counts a thought
 	/// reading inline by them.
-	pub(crate) rail_lens:   HashMap<String, (u64, usize)>,
+	pub(crate) rail_lens:    HashMap<String, (u64, usize)>,
 	/// The first steps of each thought body's rail the work fold holds out of
 	/// sight, by its `md` id ([`kinds::md::skip`]).
-	pub(crate) rail_skips:  HashMap<String, usize>,
+	pub(crate) rail_skips:   HashMap<String, usize>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:           HashMap<String, thoughts::Chain>,
+	pub thoughts:            HashMap<String, thoughts::Chain>,
 }
 
 /// The program's `reveal` and `scroll` requests as handled, and the host
@@ -2055,61 +2061,71 @@ struct Filling {
 pub(crate) struct Blocks {
 	/// `main`'s `version` (its child list) `keys` and `sigs` follow;
 	/// `u64::MAX`: take them again.
-	version:             u64,
+	version:               u64,
 	/// `main`'s `subtree` stamp they were brought up to: only blocks
 	/// stamped later changed since.
-	subtree:             u64,
+	subtree:               u64,
+	/// The document's restore stamp when the block stamps were read.
+	restored:              u64,
 	/// Each block's item key by id: never reused for another block.
-	keys:                HashMap<Arc<str>, u64>,
+	keys:                  HashMap<Arc<str>, u64>,
 	/// The last key handed out.
-	next_key:            u64,
+	next_key:              u64,
 	/// The blocks' content as their estimates count it.
-	wraps:               Wraps,
-	/// Each block's [`decor_sig`], in `main`'s order.
-	sigs:                Vec<u64>,
+	wraps:                 Wraps,
+	/// Each block's previous child index and [`decor_sig`], by id.
+	sigs:                  HashMap<Arc<str>, (usize, u64)>,
+	/// Earliest child-list or signature change not yet read by the fold.
+	pub(crate) dirty_from: Option<usize>,
+	/// Earliest new or restamped child since the fold's last rescan, even
+	/// if `decor_sig` did not change. This does not trigger a rescan.
+	pub(crate) stale_from: Option<usize>,
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
 	/// [`View::marks`] reads these instead of every block's props.
-	prompts:             Vec<bool>,
+	prompts:               Vec<bool>,
 	/// The blocks' elements mounted in `main` — the window and the engine's
 	/// held blocks — in child order.
-	order:               Vec<NodeId>,
+	order:                 Vec<NodeId>,
 	/// Scratch for the next child order, reused across sync and fit.
-	next:                Vec<NodeId>,
+	next:                  Vec<NodeId>,
 	/// The blocks ever mounted: one mounted again scrolled back into view.
-	listed:              HashSet<Arc<str>>,
+	listed:                HashSet<Arc<str>>,
 	/// The blocks of the work fold's folded steps: mounted as stubs instead
 	/// of their whole trees.
-	folded:              HashSet<Arc<str>>,
+	folded:                HashSet<Arc<str>>,
 	/// At least one folded block was unfolded since the last `sync_region` and
 	/// needs its stub hydrated.
-	pub(crate) unfolded: bool,
+	pub(crate) unfolded:   bool,
 	/// Scratch block indices mounted in `main`, reused across sync and fit.
-	mounted:             Vec<usize>,
+	mounted:               Vec<usize>,
 	/// Scratch `(index, el)` pairs for held blocks outside `main`'s window.
-	held:                Vec<(usize, NodeId)>,
+	held:                  Vec<(usize, NodeId)>,
 	/// Scratch previous `m.kids` buffer reused when mounted blocks change.
-	prev_kids:           Vec<String>,
+	prev_kids:             Vec<String>,
 }
 
 impl Blocks {
 	/// Nothing taken yet.
 	fn new() -> Self {
 		Self {
-			version:   u64::MAX,
-			subtree:   0,
-			keys:      HashMap::default(),
-			next_key:  0,
-			wraps:     Wraps::default(),
-			sigs:      Vec::new(),
-			prompts:   Vec::new(),
-			order:     Vec::new(),
-			next:      Vec::new(),
-			listed:    HashSet::default(),
-			folded:    HashSet::default(),
-			unfolded:  false,
-			mounted:   Vec::new(),
-			held:      Vec::new(),
-			prev_kids: Vec::new(),
+			version:    u64::MAX,
+			subtree:    0,
+			restored:   0,
+			keys:       HashMap::default(),
+			next_key:   0,
+			wraps:      Wraps::default(),
+			sigs:       HashMap::default(),
+			dirty_from: None,
+			stale_from: None,
+			prompts:    Vec::new(),
+			order:      Vec::new(),
+			next:       Vec::new(),
+			listed:     HashSet::default(),
+			folded:     HashSet::default(),
+			unfolded:   false,
+			mounted:    Vec::new(),
+			held:       Vec::new(),
+			prev_kids:  Vec::new(),
 		}
 	}
 }
