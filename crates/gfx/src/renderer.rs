@@ -1548,7 +1548,11 @@ fn plan_into(
 	fragments.recycle(schedule);
 	let views = rendered.take_views().unwrap_or_else(|| fragments.views());
 	if !independent {
-		let composited = if rendered.pieces.is_some() { &none } else { &views };
+		let composited = if rendered.pieces.is_some() {
+			&none
+		} else {
+			&views
+		};
 		let mut access = Access::Write(shared_mut(sh), gpu);
 		canvas.plan(&mut access, &gpu.device, composited, None, scene, view);
 	}

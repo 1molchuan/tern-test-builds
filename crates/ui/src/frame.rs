@@ -542,11 +542,11 @@ impl Document {
 	/// The mutation and clock inputs not fully represented by layout damage.
 	fn flush_stamp(&self) -> FlushStamp {
 		FlushStamp {
-			generation: self.generation(),
-			frame: self.frames,
-			now: self.now,
-			viewport: self.viewport,
-			scale: self.scale,
+			generation:  self.generation(),
+			frame:       self.frames,
+			now:         self.now,
+			viewport:    self.viewport,
+			scale:       self.scale,
 			preferences: self.preferences(),
 		}
 	}

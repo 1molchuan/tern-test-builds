@@ -33,10 +33,10 @@ type ItemMemos = HashMap<u64, Memo>;
 #[derive(Default)]
 pub struct Memos {
 	/// By live keyed container, then by logical item key.
-	items:   HashMap<NodeId, ItemMemos>,
+	items:              HashMap<NodeId, ItemMemos>,
 	/// Mounted containers' original locations, before bottom-up teardown
 	/// can shift their sibling indices. Removed with the container.
-	sites:   HashMap<NodeId, Site>,
+	sites:              HashMap<NodeId, Site>,
 	/// Elements that may take state back before the next layout.
 	pub(crate) pending: Vec<NodeId>,
 }

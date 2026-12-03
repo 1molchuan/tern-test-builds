@@ -43,20 +43,20 @@ pub(in crate::canvas) struct Task {
 #[cfg(native)]
 pub(in crate::canvas) struct Planners {
 	/// The jobs and results shared with the threads.
-	pub(in crate::canvas) batch:   Arc<Batch>,
+	pub(in crate::canvas) batch: Arc<Batch>,
 	/// The threads (`None`: not started yet).
 	pub(in crate::canvas) threads: Option<Vec<std::thread::JoinHandle<()>>>,
 	/// Threads [`offload`] plans a level's handed-over canvases on and
 	/// [`Self::start`] starts ([`lanes`]); fixed once they started.
-	pub(in crate::canvas) lanes:   usize,
+	pub(in crate::canvas) lanes: usize,
 	/// Empty batch storage, exclusively the caller's.
-	pub(in crate::canvas) spare:   Vec<Vec<Task>>,
+	pub(in crate::canvas) spare: Vec<Vec<Task>>,
 	/// Jobs built without the queue lock, swapped into the inbox at once.
-	pub(in crate::canvas) queued:  Vec<Job>,
+	pub(in crate::canvas) queued: Vec<Job>,
 	/// Results swapped out of the inbox to merge without its lock.
-	pub(in crate::canvas) done:    Vec<Done>,
+	pub(in crate::canvas) done: Vec<Done>,
 	/// Frame and cost (ms) of the last observed handoff delay.
-	late:                          (u64, f64),
+	late: (u64, f64),
 }
 
 #[cfg(native)]
@@ -91,7 +91,14 @@ impl Planners {
 	/// measurements recede; quick levels of the same frame don't mask a stall.
 	pub(in crate::canvas) fn observed(&mut self, frame: u64, delay: f64) {
 		let prior = self.wake_ms(frame);
-		self.late = (frame, delay.max(if frame == self.late.0 { prior } else { prior * 0.5 }));
+		self.late = (
+			frame,
+			delay.max(if frame == self.late.0 {
+				prior
+			} else {
+				prior * 0.5
+			}),
+		);
 	}
 
 	/// Sizes the threads by [`RenderOptions::planner_lanes`] `max` while
@@ -232,7 +239,11 @@ impl Batch {
 		encoding: Encoding,
 	) -> f64 {
 		let mut pending = self.pending.lock();
-		let mut delay: f64 = if pending.queued.is_empty() { 0.0 } else { ms_since(sent) };
+		let mut delay: f64 = if pending.queued.is_empty() {
+			0.0
+		} else {
+			ms_since(sent)
+		};
 		while let Some(job) = pending.queued.pop() {
 			let result = MutexGuard::unlocked(&mut pending, || job.run(encoding));
 			self.finish(&mut pending, result);

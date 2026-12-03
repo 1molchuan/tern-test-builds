@@ -1405,7 +1405,9 @@ mod tests {
 	fn layers_and_alphas(svg: &Svg, tint: Option<&Paint>) -> (usize, Vec<f32>) {
 		let scene = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
 		let cmds = || scene.commands(0..scene.command_count());
-		let layers = cmds().filter(|(_, c)| matches!(c, Cmd::PushLayer(_))).count();
+		let layers = cmds()
+			.filter(|(_, c)| matches!(c, Cmd::PushLayer(_)))
+			.count();
 		let alphas = cmds()
 			.filter_map(|(_, c)| match c {
 				Cmd::FillPath { paint: crate::scene::PaintRef::Solid(c), .. }

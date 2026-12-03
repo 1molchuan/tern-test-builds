@@ -6,7 +6,13 @@ impl Canvas {
 	/// Plans top-level leaf command `at` of a fragment canvas's root surface
 	/// and records its item ([`Leaves`]), or defers it when the last plan
 	/// drew it alike.
-	pub(super) fn top_leaf(&mut self, leaf: (&Scene, &Cmd), sh: &Shared, surf: &mut Surf, at: usize) {
+	pub(super) fn top_leaf(
+		&mut self,
+		leaf: (&Scene, &Cmd),
+		sh: &Shared,
+		surf: &mut Surf,
+		at: usize,
+	) {
 		let hash = self.damage.hashes.cmd[at];
 		let key = mix(hash, surf.clip_hash());
 		if self.leaves.on
@@ -78,7 +84,13 @@ impl Canvas {
 	}
 
 	/// Plans leaf command `at`: one that only draws on `surf`.
-	pub(super) fn plan_leaf(&mut self, (scene, cmd): (&Scene, &Cmd), sh: &Shared, surf: &mut Surf, at: usize) {
+	pub(super) fn plan_leaf(
+		&mut self,
+		(scene, cmd): (&Scene, &Cmd),
+		sh: &Shared,
+		surf: &mut Surf,
+		at: usize,
+	) {
 		let scale = surf.scale;
 		let offset = surf.offset;
 		let moved = |r: &Rect| *r + offset;

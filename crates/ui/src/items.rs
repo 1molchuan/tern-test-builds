@@ -212,61 +212,62 @@ pub struct VirtualGroup {
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
-	model:    Model,
+	model:     Model,
 	/// Identifies this model of the items ([`ItemsRevision`]): taken anew
 	/// whenever the model is replaced.
-	instance: u64,
+	instance:  u64,
 	/// DOM children per item (a grid row's cells).
-	span:     usize,
+	span:      usize,
 	/// The items mounted.
-	window:   Range<usize>,
+	window:    Range<usize>,
 	/// Their elements, `span` per item, in order.
-	elements: Vec<NodeId>,
+	elements:  Vec<NodeId>,
 	/// Element-to-place bindings, bounded by the mounted window.
-	places:   HashMap<NodeId, usize>,
+	places:    HashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
-	keys:     Vec<u64>,
-	/// Key-to-place lookup only while edits have broken the mounted keys' contiguous order.
+	keys:      Vec<u64>,
+	/// Key-to-place lookup only while edits have broken the mounted keys'
+	/// contiguous order.
 	displaced: HashMap<u64, usize>,
 	/// Mounted elements that committed a real measurement, by current key.
-	recorded: HashMap<NodeId, u64>,
+	recorded:  HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
-	wanted:   Range<usize>,
+	wanted:    Range<usize>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
-	css:      gfx::Insets,
+	css:       gfx::Insets,
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
-	axis:     usize,
+	axis:      usize,
 	/// Item px per scrolled px (1 below [`MAX_EXTENT`]).
-	scale:    f32,
+	scale:     f32,
 	/// The viewport's start below the items' origin as last checked: real
 	/// px and item px.
-	view:     (f32, f32),
+	view:      (f32, f32),
 	/// Length of the unexpanded clip along the item axis, zero when clipped
 	/// away.
-	view_len: f32,
+	view_len:  f32,
 	/// The item kept mounted wherever the window is
 	/// ([`Document::pin_item`]; closure-driven containers).
-	pinned:   Option<usize>,
+	pinned:    Option<usize>,
 	/// Items mounted outside `window` and their elements, ascending: the
 	/// pinned item and, in a copied container, those holding the
 	/// selection's ends ([`Document::set_mounted_items_held`]).
-	held:     SmallVec<[(usize, NodeId); 3]>,
+	held:      SmallVec<[(usize, NodeId); 3]>,
 	/// Whether selection copying reads this container's unmounted selected
 	/// items through [`Document::set_item_text`] instead of mounting every
 	/// item between the selection's ends.
-	copied:   bool,
+	copied:    bool,
 	/// The items inside this container holding the selection's ends,
 	/// ascending ([`Self::end_items`]).
-	ends:     SmallVec<[usize; 2]>,
+	ends:      SmallVec<[usize; 2]>,
 	/// The item range the document selection covers here (what a
 	/// non-copied selection keeps mounted).
-	covered:  Range<usize>,
+	covered:   Range<usize>,
 	/// Copy text of unmounted covered items, keyed by item key (uniform
 	/// items: their index) with the content stamp it was stored at and
 	/// whether it is set apart by a blank line; a different stamp makes it
 	/// missing again ([`Document::set_item_text`]).
-	texts:    HashMap<u64, (u64, bool, Rc<str>)>,
+	texts:     HashMap<u64, (u64, bool, Rc<str>)>,
 }
 
 impl Virtual {
@@ -461,8 +462,13 @@ impl Virtual {
 
 	/// First element of a mounted item, including one held outside the window.
 	fn element_or_held(&self, index: usize) -> Option<NodeId> {
-		self.element(index)
-			.or_else(|| self.held.iter().find(|&&(i, _)| i == index).map(|&(_, el)| el))
+		self.element(index).or_else(|| {
+			self
+				.held
+				.iter()
+				.find(|&&(i, _)| i == index)
+				.map(|&(_, el)| el)
+		})
 	}
 
 	/// The index of the mounted item (the pinned one included) whose
@@ -1038,7 +1044,8 @@ pub struct ItemsRevision {
 pub struct ItemPositions {
 	/// The model instance and its geometry revision, not measurement freshness.
 	model:  ItemsRevision,
-	/// The padding offset and the two viewport offsets used by mapped tops, in px bits.
+	/// The padding offset and the two viewport offsets used by mapped tops, in
+	/// px bits.
 	origin: u32,
 	/// Only a mapped container reads these offsets.
 	view:   Option<[u32; 2]>,
@@ -1579,9 +1586,9 @@ impl Document {
 		let v = self.virtuals.get(&container)?;
 		let model = v.keyed_extents().map_or(0, Extents::geometry_revision);
 		Some(ItemPositions {
-			model: ItemsRevision { instance: v.instance, model },
+			model:  ItemsRevision { instance: v.instance, model },
 			origin: v.items_origin().to_bits(),
-			view: v.mapped().then(|| [v.view.0.to_bits(), v.view.1.to_bits()]),
+			view:   v.mapped().then(|| [v.view.0.to_bits(), v.view.1.to_bits()]),
 		})
 	}
 

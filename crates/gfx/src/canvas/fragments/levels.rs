@@ -388,9 +388,10 @@ impl Fragments {
 		let (mut readers, mut writers) = (SmallVec::new(), SmallVec::new());
 		for &id in level {
 			if let Some(run) = schedule.waits.get(&id)
-				&& self.map.get(&id).is_some_and(|f| {
-					!f.composites_stale(&schedule.waiting[run.clone()], &self.map)
-				})
+				&& self
+					.map
+					.get(&id)
+					.is_some_and(|f| !f.composites_stale(&schedule.waiting[run.clone()], &self.map))
 			{
 				tracing::trace!(?id, "fragment canvas kept: what it draws shows nothing new");
 				if let Some(f) = self.map.get_mut(&id) {
@@ -398,12 +399,21 @@ impl Fragments {
 				}
 				continue;
 			}
-			let Some(f) = self.map.get_mut(&id) else { continue };
+			let Some(f) = self.map.get_mut(&id) else {
+				continue;
+			};
 			f.composited.clear();
-			f.composited.extend(f.draws.iter().map(|&kid| {
-				(kid, self.views.get(kid).map(Shown::published))
-			}));
-			if f.uploads { &mut writers } else { &mut readers }.push(id);
+			f.composited.extend(
+				f.draws
+					.iter()
+					.map(|&kid| (kid, self.views.get(kid).map(Shown::published))),
+			);
+			if f.uploads {
+				&mut writers
+			} else {
+				&mut readers
+			}
+			.push(id);
 		}
 		(readers, writers)
 	}
@@ -444,7 +454,11 @@ impl Fragments {
 			if readers.is_empty() && writers.is_empty() {
 				continue;
 			}
-			tracing::trace!(readers = readers.len(), writers = writers.len(), "settled fragment level");
+			tracing::trace!(
+				readers = readers.len(),
+				writers = writers.len(),
+				"settled fragment level"
+			);
 			// Snapshot the persistent views in O(1) for this level's readers;
 			// drop it before republishing so `self.views` updates in place.
 			let views = self.views.clone();
@@ -526,7 +540,8 @@ impl Fragments {
 		let none = FragViews::default();
 		let views = if f.hoists { &none } else { views };
 		let mut writes = stamp.map(Stamp::writes);
-		let recorded = f.render(sh, device, views, id, recording, (out.encoding, &mut out.open), &mut writes);
+		let recorded =
+			f.render(sh, device, views, id, recording, (out.encoding, &mut out.open), &mut writes);
 		if stamp.is_some() && writes.is_none() {
 			*stamp = None;
 			out.stamped = true;
@@ -691,7 +706,9 @@ impl Fragments {
 	/// the actual cost rather than charging the cold command rate every frame.
 	#[cfg_attr(wasm, expect(clippy::unused_self, reason = "only native schedules this work"))]
 	pub(crate) fn finish_root(&mut self, sh: &Shared, caller: &mut CallerWork<'_>) {
-		let Some((commands, plan, run)) = caller.take() else { return };
+		let Some((commands, plan, run)) = caller.take() else {
+			return;
+		};
 		#[cfg(wasm)]
 		let _ = (commands, plan);
 		#[cfg(native)]
@@ -723,10 +740,13 @@ impl Fragments {
 		}
 		// Only measured independent root work counts toward the caller's
 		// tail. Don't manufacture work by prehashing an unsettled level.
-		let caller_ms = caller.as_ref().and_then(|(n, plan, _)| {
-			let prior = scheduling.root_cost[usize::from(*plan)]?;
-			Some(work_ms(Some(prior), *n))
-		}).unwrap_or_default();
+		let caller_ms = caller
+			.as_ref()
+			.and_then(|(n, plan, _)| {
+				let prior = scheduling.root_cost[usize::from(*plan)]?;
+				Some(work_ms(Some(prior), *n))
+			})
+			.unwrap_or_default();
 		let wake = planners.wake_ms(sh.frame);
 		if readers.len() == 1 && caller_ms < wake {
 			return false;
@@ -748,9 +768,8 @@ impl Fragments {
 			jobs = cuts.len(),
 			"fragment handoff estimate"
 		);
-		!cuts.is_empty() && self.render_parallel(
-			sh, device, views, schedule, (readers, &cuts), caller, stamp, out,
-		)
+		!cuts.is_empty()
+			&& self.render_parallel(sh, device, views, schedule, (readers, &cuts), caller, stamp, out)
 	}
 
 	/// Renders the prefix of this level up to `cuts` on the planning
@@ -784,12 +803,7 @@ impl Fragments {
 				let Some(frag) = self.map.remove(&id) else {
 					continue;
 				};
-				tasks.push(Task {
-					id,
-					frag,
-					recording: Arc::clone(recording),
-					encoded: None,
-				});
+				tasks.push(Task { id, frag, recording: Arc::clone(recording), encoded: None });
 			}
 			start = end;
 			if tasks.is_empty() {

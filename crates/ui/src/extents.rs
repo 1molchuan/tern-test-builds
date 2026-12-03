@@ -186,7 +186,8 @@ pub struct Extents<K> {
 	rooms:     Fenwick,
 	/// Last item taking room; only a change of room membership can move it.
 	last_room: Option<usize>,
-	/// Revision of item positions and extents, independent of measurement freshness.
+	/// Revision of item positions and extents, independent of measurement
+	/// freshness.
 	geometry:  u64,
 	/// Space between consecutive items (px).
 	gap:       f32,
@@ -296,7 +297,8 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		self.revision
 	}
 
-	/// Counts changes to item positions, extents and order, not to content stamps.
+	/// Counts changes to item positions, extents and order, not to content
+	/// stamps.
 	pub(crate) const fn geometry_revision(&self) -> u64 {
 		self.geometry
 	}
@@ -607,7 +609,12 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// First item from `from` with a positive extent (not just a gap).
 	pub(crate) fn next_positive(&self, from: usize) -> Option<usize> {
-		self.items.get(from..)?.iter().position(|item| item.extent() > 0.0).map(|i| from + i)
+		self
+			.items
+			.get(from..)?
+			.iter()
+			.position(|item| item.extent() > 0.0)
+			.map(|i| from + i)
 	}
 
 	/// The part of item `index`'s extent after its box (its bottom

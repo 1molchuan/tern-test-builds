@@ -1018,7 +1018,7 @@ mod tests {
 				lead: 0,
 				encoding: None,
 				thumbs: false,
-				ahead:  None,
+				ahead: None,
 			});
 			ticket += 1;
 			let OpReply::Paged(Ok(page)) = reply else {

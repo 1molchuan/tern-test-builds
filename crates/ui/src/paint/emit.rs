@@ -84,7 +84,8 @@ pub(super) struct ListScratch([gfx::Scene; MAX_LIST_DEPTH]);
 
 /// A canvas-less slice of a fragment recording.
 pub(super) struct Listed {
-	/// None for a stable candidate that must run directly (e.g. a nested fragment).
+	/// None for a stable candidate that must run directly (e.g. a nested
+	/// fragment).
 	scene:             Option<Arc<gfx::Scene>>,
 	key:               ListKey,
 	/// The input view when a draw was skipped or a painter may have read it.
@@ -686,7 +687,8 @@ impl<'a> Emitter<'a> {
 		let previous = lists.remove(&node);
 		drop(lists);
 		let (recording, mut images) = previous.map_or_else(Default::default, |l| (l.scene, l.images));
-		let mut scene = recording.and_then(Arc::into_inner)
+		let mut scene = recording
+			.and_then(Arc::into_inner)
 			.unwrap_or_else(|| std::mem::take(&mut self.list_scratch.0[depth]));
 		scene.clear();
 		std::mem::swap(self.scene, &mut scene);

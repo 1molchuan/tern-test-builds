@@ -58,7 +58,9 @@ pub(super) fn drain() -> Vec<Vec<PathBuf>> {
 		tracing::warn!(%error, "cannot make the directory of received shares");
 		return Vec::new();
 	}
-	ids.into_iter().filter_map(|id| take(inbox, &received, id)).collect()
+	ids.into_iter()
+		.filter_map(|id| take(inbox, &received, id))
+		.collect()
 }
 
 /// Moves share `id` from `inbox` into `received`, returning its files; None
@@ -152,7 +154,11 @@ fn older(path: &Path, age: Duration) -> bool {
 
 /// Removes the file or directory `path`.
 fn remove(path: &Path) {
-	let removed = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+	let removed = if path.is_dir() {
+		fs::remove_dir_all(path)
+	} else {
+		fs::remove_file(path)
+	};
 	if let Err(error) = removed {
 		tracing::warn!(%error, "cannot remove an old share");
 	}

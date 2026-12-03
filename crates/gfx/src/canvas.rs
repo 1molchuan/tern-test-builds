@@ -824,7 +824,8 @@ struct Prepared {
 	/// The recording, compared by address (holding the [`Weak`] keeps the
 	/// address from being reused).
 	recording: Weak<Fragment>,
-	/// What the content hashes read besides this recording; `None` until it plans.
+	/// What the content hashes read besides this recording; `None` until it
+	/// plans.
 	key:       Option<u64>,
 	/// The recording draws SVG rasters or render nodes.
 	uploads:   bool,

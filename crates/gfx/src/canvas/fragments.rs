@@ -1342,7 +1342,10 @@ impl FragCanvas {
 	/// fixed cost above the cold rate (uploading or opening a recorder).
 	#[cfg(native)]
 	pub(super) fn estimate(&self) -> f64 {
-		if self.same && !self.canvas.damage.full_redraw && let Some(ms) = self.cost[1] {
+		if self.same
+			&& !self.canvas.damage.full_redraw
+			&& let Some(ms) = self.cost[1]
+		{
 			return ms;
 		}
 		work_ms(self.cost[0].map(|ms| (self.measured, ms)), self.cmds)
@@ -1455,11 +1458,8 @@ impl FragCanvas {
 	) -> Encoded {
 		let mut commands = None;
 		let mut writes = stamp.map(Stamp::writes);
-		let recorded = self.render(
-			sh, device, frags, id, recording,
-			(encoding, &mut commands),
-			&mut writes,
-		);
+		let recorded =
+			self.render(sh, device, frags, id, recording, (encoding, &mut commands), &mut writes);
 		let stamped = stamp.is_some() && writes.is_none();
 		(commands, recorded, stamped)
 	}

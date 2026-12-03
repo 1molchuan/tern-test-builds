@@ -18,8 +18,8 @@ use crate::{
 	Rect,
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, Layer, Mask,
-		Paint, Radii, Scene, Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, Layer, Mask, Paint, Radii,
+		Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -553,7 +553,7 @@ pub(crate) struct ChunkHashes(OnceLock<Prepared>);
 /// Sparse auxiliary geometry for commands with a coordinate per vertex.
 struct Prepared {
 	/// Payload hash and (for a glyph run or polyline) index in `points`.
-	cmds: Box<[(u64, u32)]>,
+	cmds:   Box<[(u64, u32)]>,
 	/// Fingerprints of recorded vertex positions.
 	points: Vec<Positions>,
 }
@@ -572,23 +572,33 @@ impl ChunkHashes {
 	}
 
 	/// Prepare physical payloads on first publication, before the renderer
-	/// knows which layer will enclose the chunk. Nested owners are already prepared.
+	/// knows which layer will enclose the chunk. Nested owners are already
+	/// prepared.
 	pub(crate) fn prepare(&self, scene: &Scene) {
 		self.0.get_or_init(|| {
 			let mut points = Vec::new();
-			let cmds = scene.local_commands().iter().enumerate().map(|(i, cmd)| {
-				let at = points.len() as u32;
-				match cmd {
-					Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
-						points.push(Positions::new(scene.glyphs[range.range()].iter().map(|g| Vec2::new(g.x, g.y))));
-					},
-					Cmd::Stroke { points: span, .. } => {
-						points.push(Positions::new(scene.points[span.range()].iter().copied()));
-					},
-					_ => {},
-				}
-				(payload_hash(scene, cmd, i), at)
-			}).collect();
+			let cmds = scene
+				.local_commands()
+				.iter()
+				.enumerate()
+				.map(|(i, cmd)| {
+					let at = points.len() as u32;
+					match cmd {
+						Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
+							points.push(Positions::new(
+								scene.glyphs[range.range()]
+									.iter()
+									.map(|g| Vec2::new(g.x, g.y)),
+							));
+						},
+						Cmd::Stroke { points: span, .. } => {
+							points.push(Positions::new(scene.points[span.range()].iter().copied()));
+						},
+						_ => {},
+					}
+					(payload_hash(scene, cmd, i), at)
+				})
+				.collect();
 			Prepared { cmds, points }
 		});
 	}
@@ -709,9 +719,14 @@ impl SceneHashes {
 			let local = owner.local_commands();
 			let cache = owner.cached_hashes.0.get();
 			let start = r.start;
-			local[r].iter().enumerate().map(move |(j, cmd)| (owner, start + j, cmd, cache))
+			local[r]
+				.iter()
+				.enumerate()
+				.map(move |(j, cmd)| (owner, start + j, cmd, cache))
 		});
-		for (i, ((owner, local, cmd, cache), cmd_out)) in commands.zip(self.cmd.iter_mut()).enumerate() {
+		for (i, ((owner, local, cmd, cache), cmd_out)) in
+			commands.zip(self.cmd.iter_mut()).enumerate()
+		{
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let layer = owner.data.layer(*layer);
@@ -823,7 +838,8 @@ fn xy(x: f32, y: f32) -> u64 {
 }
 
 /// An odd, index-specific weight: changing one vertex changes its sum. A
-/// weighted sum lets a common translation be applied without reading the vertices.
+/// weighted sum lets a common translation be applied without reading the
+/// vertices.
 #[inline]
 fn weight(i: usize) -> u64 {
 	mix(i as u64, 0x632b_e59b_d9b4_e019) | 1
@@ -864,16 +880,16 @@ fn vertex_hash(points: impl Iterator<Item = Vec2>, o: Origin) -> u64 {
 #[derive(Default)]
 struct Axis {
 	/// First recorded coordinate on this axis.
-	at: f32,
+	at:      f32,
 	/// Maximum exact distance from `at`, for the rounding error bound.
-	span: f64,
+	span:    f64,
 	/// Sum of the weighted local grid coordinates.
-	local: u64,
+	local:   u64,
 	/// Total weight of samples exactly on the local grid.
 	on_grid: u64,
 	/// Fractional residual of each off-grid phase and the accumulated weights
 	/// up to that phase. Integer/half-pixel glyph runs need no allocation.
-	cuts: Vec<(f64, u64)>,
+	cuts:    Vec<(f64, u64)>,
 }
 
 impl Axis {
@@ -881,7 +897,11 @@ impl Axis {
 	fn add(&mut self, p: f32, w: u64) {
 		let d = f64::from(p) - f64::from(self.at);
 		let q = Origin { at: Vec2::ZERO, snap: SNAP }.snapped(p - self.at);
-		self.span = if d.is_finite() { self.span.max(d.abs()) } else { f64::INFINITY };
+		self.span = if d.is_finite() {
+			self.span.max(d.abs())
+		} else {
+			f64::INFINITY
+		};
 		self.local = self.local.wrapping_add(w.wrapping_mul(ticks(q)));
 		let residual = d - f64::from(q);
 		if residual == 0.0 {
@@ -893,11 +913,14 @@ impl Axis {
 		}
 	}
 
-	/// Orders the thresholds at which a translated vertex rounds one tick differently.
+	/// Orders the thresholds at which a translated vertex rounds one tick
+	/// differently.
 	fn finish(&mut self) {
 		self.cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 		self.cuts.dedup_by(|a, b| {
-			if a.0 != b.0 { return false; }
+			if a.0 != b.0 {
+				return false;
+			}
 			b.1 = b.1.wrapping_add(a.1);
 			true
 		});
@@ -919,7 +942,9 @@ impl Axis {
 		let mut sum: u64 = if cut > 0.0 { self.on_grid } else { 0 };
 		if i != 0 {
 			let (r, w) = self.cuts[i - 1];
-			if cut - r <= error { return None; }
+			if cut - r <= error {
+				return None;
+			}
 			sum = sum.wrapping_add(w);
 		}
 		if self.cuts.get(i).is_some_and(|&(r, _)| r - cut <= error) {
@@ -934,7 +959,9 @@ impl Axis {
 	fn placed(&self, from: f32, placed: f32, weights: u64) -> Option<u64> {
 		let delta = f64::from(self.at) - f64::from(from);
 		let bound = self.span + delta.abs();
-		if !(bound < 65_535.0) { return None; }
+		if !(bound < 65_535.0) {
+			return None;
+		}
 		let residual = delta - f64::from(placed);
 		// Bounds the f32 subtraction error for *every* vertex of this axis.
 		let error = (bound + 1.0) * f64::from(f32::EPSILON);
@@ -953,11 +980,11 @@ impl Axis {
 #[derive(Default)]
 struct Positions {
 	/// Exact, unquantized positions when drawn directly on the canvas.
-	canvas: u64,
+	canvas:  u64,
 	/// Total of the index weights; a translation by one tick adds this.
 	weights: u64,
 	/// Local position sums and phase corrections, independently per axis.
-	axes: [Axis; 2],
+	axes:    [Axis; 2],
 }
 
 impl Positions {
@@ -1051,7 +1078,10 @@ fn payload_hash(scene: &Scene, cmd: &Cmd, local: usize) -> u64 {
 		Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => return 0,
 		#[cfg(feature = "custom-gpu")]
 		Cmd::Node { .. } => return 0,
-		Cmd::PushClip(_, radii) => { h.write_u8(1); radii.feed(&mut h); },
+		Cmd::PushClip(_, radii) => {
+			h.write_u8(1);
+			radii.feed(&mut h);
+		},
 		Cmd::PopClip => h.write_u8(2),
 		Cmd::FillPath { path, rule, paint: p } => {
 			let (path, t) = scene.data.path(*path);
@@ -1103,7 +1133,9 @@ fn payload_hash(scene: &Scene, cmd: &Cmd, local: usize) -> u64 {
 			radii.feed(&mut h);
 			widths.feed(&mut h);
 			colors.feed(&mut h);
-			for s in styles { h.write_u8(*s as u8); }
+			for s in styles {
+				h.write_u8(*s as u8);
+			}
 		},
 		Cmd::Ring { radii, width, paint: p, .. } => {
 			h.write_u8(5);
@@ -1148,17 +1180,31 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, local: usize, o: Origin, cache: Option<&Pr
 	let series = || cache.and_then(|c| c.points[c.cmds[local].1 as usize].placed(o));
 	let point = |p: Vec2| xy(o.x(p.x), o.y(p.y));
 	let geo = match cmd {
-		Cmd::PushClip(r, _) | Cmd::Fill { rect: r, .. } | Cmd::Border { rect: r, .. }
-		| Cmd::Ring { rect: r, .. } | Cmd::Shadow { rect: r, .. } | Cmd::Fragment { rect: r, .. } =>
-			mix(point(r.origin()), xy(o.snapped(r.w), o.snapped(r.h))),
-		Cmd::FillPath { path, .. } | Cmd::StrokePath { path, .. } | Cmd::PushPathClip { path, .. } =>
-			point(scene.data.path(*path).1.translation),
+		Cmd::PushClip(r, _)
+		| Cmd::Fill { rect: r, .. }
+		| Cmd::Border { rect: r, .. }
+		| Cmd::Ring { rect: r, .. }
+		| Cmd::Shadow { rect: r, .. }
+		| Cmd::Fragment { rect: r, .. } => mix(point(r.origin()), xy(o.snapped(r.w), o.snapped(r.h))),
+		Cmd::FillPath { path, .. }
+		| Cmd::StrokePath { path, .. }
+		| Cmd::PushPathClip { path, .. } => point(scene.data.path(*path).1.translation),
 		Cmd::SvgRaster { transform, .. } => point(transform.translation),
-		Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } =>
-			series().unwrap_or_else(|| vertex_hash(scene.glyphs[range.range()].iter().map(|g| Vec2::new(g.x, g.y)), o)),
-		Cmd::Stroke { points, .. } =>
-			series().unwrap_or_else(|| vertex_hash(scene.points[points.range()].iter().copied(), o)),
-		// ShapeSet already fingerprints every constituent in absolute coordinates.
+		Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
+			series().unwrap_or_else(|| {
+				vertex_hash(
+					scene.glyphs[range.range()]
+						.iter()
+						.map(|g| Vec2::new(g.x, g.y)),
+					o,
+				)
+			})
+		},
+		Cmd::Stroke { points, .. } => {
+			series().unwrap_or_else(|| vertex_hash(scene.points[points.range()].iter().copied(), o))
+		},
+		// ShapeSet already fingerprints every constituent in absolute
+		// coordinates.
 		Cmd::FillShape { .. } => xy(o.at.x, o.at.y),
 		Cmd::PopClip => return base,
 		_ => unreachable!("layers and live commands are hashed in the stack walk"),
@@ -1719,7 +1765,11 @@ mod tests {
 			let mut s = Scene::new();
 			let rect = Rect::new(x, 0.0, 40.0, 20.0);
 			s.push_layer(Layer::new(rect));
-			if spliced { s.append_cached(&chunk); } else { s.glyphs(&run, &paint); }
+			if spliced {
+				s.append_cached(&chunk);
+			} else {
+				s.glyphs(&run, &paint);
+			}
 			s.pop_layer();
 			let mut tiles = Vec::new();
 			tile_hashes(&[(rect, hashes_of(&s).cmd[1])], Vec2::ZERO, 1.0, [TILE, TILE], 0, &mut tiles);

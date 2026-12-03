@@ -1689,7 +1689,9 @@ impl Scene {
 					return Some((Some(&p.owner), from..from + len));
 				}
 			}
-			let preceding = if i == 0 { 0 } else {
+			let preceding = if i == 0 {
+				0
+			} else {
 				let p = &self.pieces[i - 1];
 				p.end - p.before
 			};
@@ -1700,18 +1702,28 @@ impl Scene {
 	}
 
 	/// Contiguous command ranges with the scene that owns their payloads.
-	pub(crate) fn segments(&self, range: Range<usize>) -> impl Iterator<Item = (&Self, Range<usize>)> {
-		self.runs(range).map(move |(owner, r)| (owner.map_or(self, Arc::as_ref), r))
+	pub(crate) fn segments(
+		&self,
+		range: Range<usize>,
+	) -> impl Iterator<Item = (&Self, Range<usize>)> {
+		self
+			.runs(range)
+			.map(move |(owner, r)| (owner.map_or(self, Arc::as_ref), r))
 	}
 
 	/// The commands in a logical range, with their payload owners.
 	pub(crate) fn commands(&self, range: Range<usize>) -> impl Iterator<Item = (&Self, &Cmd)> {
-		self.segments(range).flat_map(|(s, r)| s.cmds[r].iter().map(move |cmd| (s, cmd)))
+		self
+			.segments(range)
+			.flat_map(|(s, r)| s.cmds[r].iter().map(move |cmd| (s, cmd)))
 	}
 
 	/// Command at a logical index (from a scene index or a checked cursor).
 	pub(crate) fn command(&self, at: usize) -> (&Self, &Cmd) {
-		self.commands(at..at + 1).next().expect("a recorded command")
+		self
+			.commands(at..at + 1)
+			.next()
+			.expect("a recorded command")
 	}
 
 	/// Reads a walk with jumps (e.g. skipping a cached layer). Sequential
@@ -1722,7 +1734,10 @@ impl Scene {
 		let mut cmds = &self.cmds[..self.pieces.first().map_or(self.cmds.len(), |p| p.before)];
 		move |at: usize| {
 			if at.wrapping_sub(start) >= cmds.len() {
-				let (s, r) = self.segments(at..self.command_count()).next().expect("a recorded command");
+				let (s, r) = self
+					.segments(at..self.command_count())
+					.next()
+					.expect("a recorded command");
 				owner = s;
 				cmds = &s.cmds[r];
 				start = at;
@@ -1814,7 +1829,12 @@ impl Scene {
 			p.before += start;
 			p
 		}));
-		self.glyph_runs.extend(other.glyph_runs.iter().map(|&(at, keys)| (start + at, keys)));
+		self.glyph_runs.extend(
+			other
+				.glyph_runs
+				.iter()
+				.map(|&(at, keys)| (start + at, keys)),
+		);
 		self.cached_hashes.clear();
 		append_owned(&mut self.glyphs, &mut other.glyphs);
 		append_owned(&mut self.glyph_effects, &mut other.glyph_effects);
@@ -1844,7 +1864,8 @@ impl Scene {
 	}
 
 	/// Appends the indexes of the logical stream. Physical payload handles and
-	/// glyph-run indexes belong to their segment; none of those are rebased here.
+	/// glyph-run indexes belong to their segment; none of those are rebased
+	/// here.
 	fn append_indexes(&mut self, other: &Self) {
 		let cmd = arena_index(self.command_count());
 		let images = self.images.len() as u32;
@@ -1934,12 +1955,19 @@ impl Scene {
 		self.glyph_runs[i].1
 	}
 
-	/// Each physically indexed glyph run in logical order, with its placement key.
+	/// Each physically indexed glyph run in logical order, with its placement
+	/// key.
 	pub(crate) fn glyph_runs(&self) -> impl Iterator<Item = (u64, &[GlyphInstance])> {
 		self.segments(0..self.command_count()).flat_map(|(s, r)| {
 			let runs = &s.glyph_runs;
-			let lo = if r.start == 0 { 0 } else { runs.partition_point(|&(at, _)| at < r.start) };
-			let hi = if r.end == s.cmds.len() { runs.len() } else {
+			let lo = if r.start == 0 {
+				0
+			} else {
+				runs.partition_point(|&(at, _)| at < r.start)
+			};
+			let hi = if r.end == s.cmds.len() {
+				runs.len()
+			} else {
 				lo + runs[lo..].partition_point(|&(at, _)| at < r.end)
 			};
 			runs[lo..hi].iter().map(move |&(at, keys)| {
@@ -2042,17 +2070,19 @@ impl Scene {
 	/// their own space and are not entered.
 	pub fn layers(&self) -> impl Iterator<Item = (usize, &Layer)> {
 		let mut depth = 0_usize;
-		self.commands(0..self.command_count()).filter_map(move |(owner, cmd)| match cmd {
-			Cmd::PushLayer(layer) => {
-				depth += 1;
-				Some((depth - 1, owner.data.layer(*layer).as_ref()))
-			},
-			Cmd::PopLayer => {
-				depth = depth.saturating_sub(1);
-				None
-			},
-			_ => None,
-		})
+		self
+			.commands(0..self.command_count())
+			.filter_map(move |(owner, cmd)| match cmd {
+				Cmd::PushLayer(layer) => {
+					depth += 1;
+					Some((depth - 1, owner.data.layer(*layer).as_ref()))
+				},
+				Cmd::PopLayer => {
+					depth = depth.saturating_sub(1);
+					None
+				},
+				_ => None,
+			})
 	}
 
 	/// The slots of this scene's own layers, not entering referenced fragments.
@@ -2366,7 +2396,8 @@ impl Scene {
 			&& piece.before == self.cmds.len()
 		{
 			// Joining across a splice changes only the last command. Detach
-			// that run, not the chunk, so both versions remain independently usable.
+			// that run, not the chunk, so both versions remain independently
+			// usable.
 			let last = piece.range.end - 1;
 			let cmd = piece.owner.cmds[last];
 			if let Cmd::Glyphs { paint: p, .. } = cmd
@@ -2737,10 +2768,15 @@ mod index_tests {
 	#[test]
 	fn structure_lists_layers_clips_and_references_to_the_last_reference() {
 		let structural = |scene: &Scene| {
-			let end = scene.commands(0..scene.command_count()).enumerate()
+			let end = scene
+				.commands(0..scene.command_count())
+				.enumerate()
 				.filter_map(|(i, (_, cmd))| matches!(cmd, Cmd::Fragment { .. }).then_some(i + 1))
-				.last().unwrap_or(0);
-			scene.commands(0..end).enumerate()
+				.last()
+				.unwrap_or(0);
+			scene
+				.commands(0..end)
+				.enumerate()
 				.filter_map(|(at, (_, cmd))| {
 					matches!(
 						cmd,
@@ -2750,7 +2786,8 @@ mod index_tests {
 							| Cmd::PushPathClip { .. }
 							| Cmd::PopClip
 							| Cmd::Fragment { .. }
-					).then_some(at as u32)
+					)
+					.then_some(at as u32)
 				})
 				.collect::<Vec<_>>()
 		};
