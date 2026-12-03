@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.42
+
 ### Added
 
 - **Font picker**: font fields in Settings and the database format bar suggest your installed fonts as you type, each shown in its own face
