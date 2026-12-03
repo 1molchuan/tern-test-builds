@@ -53,7 +53,7 @@
 }
 .sf-chat-console [data-role='omp.assistant'],
 .sf-chat-console [data-role='omp.assistant.rewound'] {
-	gap: var(--cn-gap);
+	--sf-reply-gap: var(--cn-gap);
 	padding: 0;
 }
 /* a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */

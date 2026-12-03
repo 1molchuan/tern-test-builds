@@ -26,7 +26,8 @@
 //! every step is open (its head wraps whole, its body shows), so the thought
 //! only grows as it is written and a view pinned to its end never jumps back;
 //! once it is done, they stay open a moment more ([`SETTLE_MS`], [`hold`]),
-//! then only the newest stays open and an older one folds to its head, on as
+//! then only the newest stays open (a chain's newest, where a run reads it
+//! inline as one rail, [`Seat`]) and an older one folds to its head, on as
 //! many lines as Tern's "Thought lines" says ([`crate::Env::thought_lines`],
 //! `--sf-step-lines` on the regions). A step that opens or folds eases its
 //! height from what it showed over the work fold's motion ([`ease`]). A click
@@ -41,6 +42,11 @@
 //! into their steps, a repeat's carrying `.sf-step-again`. The first step
 //! also holds `span.sf-step-ic`, a brain the sheets show in place of its dot
 //! where a work run reads the thought inline (`crate::fold`).
+//!
+//! A run reads the rails of one step as one ([`Seat`]): `sf-rail-join` marks
+//! a rail going on from the one shown above it (its first step takes a dot,
+//! not the brain), `sf-rail-on` one going on to the one below and
+//! `sf-rail-held` one whose every step the run's head holds.
 
 use std::borrow::Cow;
 
@@ -55,7 +61,7 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
-use super::MdState;
+use super::{MdState, Seat};
 use crate::{
 	fold,
 	kinds::chips,
@@ -253,7 +259,7 @@ pub(super) struct Rail {
 
 impl Rail {
 	/// Puts chunk views `roots` (one per chunk, in order) on `steps` under
-	/// `el`, all but the first `skip` the work fold holds ([`Rail::seat`]);
+	/// `el`, seated where the work fold says ([`Rail::seat`]);
 	/// `picked` holds the steps the user opened (true) or folded, `stream`
 	/// says the thought is still being written and `hold` that every step
 	/// stays open ([`hold`]). A shown step that opens or folds goes on
@@ -268,7 +274,7 @@ impl Rail {
 		picked: Option<&HashMap<usize, bool>>,
 		stream: bool,
 		hold: bool,
-		skip: usize,
+		seat: Seat,
 		moves: &mut Vec<(NodeId, f32)>,
 	) {
 		self.held = hold;
@@ -290,7 +296,9 @@ impl Rail {
 			self.els.push(Els { step, head, rep, n });
 		}
 		let newest = steps.len().saturating_sub(1);
-		let skip = skip.min(steps.len());
+		let skip = seat.skip.min(steps.len());
+		// Made with the first step, so a seat moving later finds it.
+		let ic = (!steps.is_empty()).then(|| *self.ic.get_or_insert_with(|| brain(ui)));
 		let mut kids = Vec::new();
 		for (i, (step, els)) in steps.iter().zip(&self.els).enumerate() {
 			let head = roots[step.head];
@@ -304,8 +312,8 @@ impl Rail {
 			}
 			ui.toggle_class(els.step, "sf-step-live", stream && i == newest);
 			kids.clear();
-			if i == skip {
-				kids.push(*self.ic.get_or_insert_with(|| brain(ui)));
+			if i == skip && !seat.above {
+				kids.extend(ic);
 			}
 			kids.push(els.head);
 			for &(chunk, again) in &step.rest {
@@ -313,26 +321,18 @@ impl Rail {
 				kids.push(roots[chunk]);
 			}
 			view::place(ui, els.step, &kids);
+			// The newest step of a chain is in the last rail it goes on to.
 			let open = picked
 				.and_then(|p| p.get(&i))
 				.copied()
-				.unwrap_or(hold || i == newest);
+				.unwrap_or(hold || (i == newest && !seat.below));
 			ui.toggle_class(els.step, "sf-step-title", step.title);
-			moving(ui, els.step, open, moves);
-			ui.toggle_class(els.step, "sf-step-open", open);
-			if step.folds() {
-				ui.set_attr(els.head, "role", "button");
-				ui.set_attr(els.head, "tabindex", "0");
-				ui.set_attr(els.head, "aria-expanded", if open { "true" } else { "false" });
-			} else {
-				for attr in ["role", "tabindex", "aria-expanded"] {
-					ui.remove_attr(els.head, attr);
-				}
-			}
+			show_open(ui, els, step, open, moves);
 		}
 		let shown: Vec<NodeId> = self.els[skip..steps.len()].iter().map(|e| e.step).collect();
 		view::place(ui, el, &shown);
 		ui.toggle_class(el, "sf-rail", true);
+		mark(ui, el, seat, shown.is_empty() && !steps.is_empty());
 		// Every chunk is on a step now: the steps gone hold none (nor the
 		// brain, once the first is gone).
 		if steps.is_empty()
@@ -347,28 +347,43 @@ impl Rail {
 		self.steps = steps;
 	}
 
-	/// Shows the steps from `skip` on under `el`, the first of them marked
-	/// by the brain: the work fold holds those before out of sight, a long
-	/// thought reading inline in a run showing its last few steps
+	/// Shows the steps from `seat.skip` on under `el`, the first of them
+	/// marked by the brain unless a rail above it in its run step shows
+	/// ([`Seat`]), and its newest step open unless one below goes on or the
+	/// user `picked` it: the work fold holds those before out of sight, a
+	/// long thought reading inline in a run showing its last few steps
 	/// ([`crate::fold`]). `el` goes on `moves` with its height, to ease from
 	/// it ([`ease`]). A no-op until the rail is drawn.
 	pub(super) fn seat<A: 'static>(
 		&self,
 		ui: &mut Ui<A>,
 		el: NodeId,
-		skip: usize,
+		seat: Seat,
+		picked: Option<&HashMap<usize, bool>>,
 		moves: &mut Vec<(NodeId, f32)>,
 	) {
 		if self.els.is_empty() {
 			return;
 		}
 		changing(ui, el, moves);
-		let shown: Vec<NodeId> = self.els[skip.min(self.els.len())..]
+		let shown: Vec<NodeId> = self.els[seat.skip.min(self.els.len())..]
 			.iter()
 			.map(|e| e.step)
 			.collect();
 		view::place(ui, el, &shown);
-		if let (Some(ic), Some(&first)) = (self.ic, shown.first()) {
+		mark(ui, el, seat, shown.is_empty());
+		let newest = self.steps.len().saturating_sub(1);
+		if !self.held
+			&& picked.is_none_or(|p| !p.contains_key(&newest))
+			&& let (Some(els), Some(step)) = (self.els.get(newest), self.steps.get(newest))
+		{
+			show_open(ui, els, step, !seat.below, moves);
+		}
+		if seat.above {
+			if let Some(ic) = self.ic {
+				ui.lift(ic);
+			}
+		} else if let (Some(ic), Some(&first)) = (self.ic, shown.first()) {
 			// Before the step's head, past its generated pseudo-elements.
 			let at = ui
 				.children(first)
@@ -398,6 +413,7 @@ impl Rail {
 		self.steps.clear();
 		self.held = false;
 		ui.toggle_class(el, "sf-rail", false);
+		mark(ui, el, Seat::default(), false);
 	}
 
 	/// Whether the last draw kept every step open ([`hold`]).
@@ -424,6 +440,36 @@ impl Rail {
 			.get(i)
 			.is_some_and(|els| ui.has_class(els.step, "sf-step-open"))
 	}
+}
+
+/// Opens or folds `step` (its `els`), easing its height ([`moving`]); a
+/// step with something to fold takes clicks on its head.
+fn show_open<A: 'static>(
+	ui: &mut Ui<A>,
+	els: &Els,
+	step: &Step,
+	open: bool,
+	moves: &mut Vec<(NodeId, f32)>,
+) {
+	moving(ui, els.step, open, moves);
+	ui.toggle_class(els.step, "sf-step-open", open);
+	if step.folds() {
+		ui.set_attr(els.head, "role", "button");
+		ui.set_attr(els.head, "tabindex", "0");
+		ui.set_attr(els.head, "aria-expanded", if open { "true" } else { "false" });
+	} else {
+		for attr in ["role", "tabindex", "aria-expanded"] {
+			ui.remove_attr(els.head, attr);
+		}
+	}
+}
+
+/// Marks rail `el` with where it is seated in its run step ([`Seat`]);
+/// `held`: the run's head holds every step.
+fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId, seat: Seat, held: bool) {
+	ui.toggle_class(el, "sf-rail-join", seat.above);
+	ui.toggle_class(el, "sf-rail-on", seat.below);
+	ui.toggle_class(el, "sf-rail-held", held);
 }
 
 /// The first step's brain (`span.sf-step-ic`), hidden unless a work run

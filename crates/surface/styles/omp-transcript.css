@@ -11,9 +11,12 @@
 .sf-main {
 	--sf-turn-gap: 8px;
 }
+/* --sf-reply-gap: the gap between a reply's parts, which each chat sheet sets to its own, for
+   what takes it back */
 [data-role='omp.assistant'],
 [data-role='omp.assistant.rewound'] {
-	gap: var(--sf-inner-gap);
+	--sf-reply-gap: var(--sf-inner-gap);
+	gap: var(--sf-reply-gap);
 	padding: 0 2px;
 }
 /* `main`'s blocks always take it: its first child is only the first block
@@ -840,13 +843,13 @@
 	> .sf-work-inline
 	.sf-section[data-role='omp.thinking']
 	> .sf-section-body
-	> .sf-rail
+	> .sf-rail:not(.sf-rail-join)
 	> .sf-step:first-child::after,
 .sf-main
 	> *
 	> .sf-section.sf-work-inline[data-role='omp.thinking']
 	> .sf-section-body
-	> .sf-rail
+	> .sf-rail:not(.sf-rail-join)
 	> .sf-step:first-child::after {
 	display: none;
 }
@@ -854,16 +857,42 @@
 	> .sf-work-inline
 	.sf-section[data-role='omp.thinking']
 	> .sf-section-body
-	> .sf-rail
+	> .sf-rail:not(.sf-rail-join)
+	> .sf-step:first-child:not(:last-child)::before,
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail.sf-rail-on:not(.sf-rail-join)
+	> .sf-step:first-child::before,
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail:not(.sf-rail-join)
 	> .sf-step:first-child:not(:last-child)::before,
 .sf-main
 	> *
 	> .sf-section.sf-work-inline[data-role='omp.thinking']
 	> .sf-section-body
-	> .sf-rail
-	> .sf-step:first-child:not(:last-child)::before {
+	> .sf-rail.sf-rail-on:not(.sf-rail-join)
+	> .sf-step:first-child::before {
 	top: calc(var(--sf-step-mid) + 9px);
 	height: calc(100% - 9px);
+}
+/* a run step's thoughts read inline on one rail (fold.rs, `kinds::md::Seat`): a rail joining the
+   one shown above it takes a dot for the brain and, sharing its reply, takes back the reply's
+   gap, so the two sit as a rail's steps do; one going on draws its last step's line down to the
+   next rail; one whose every step the run's head holds takes no room */
+.sf-rail.sf-rail-on > .sf-step:last-child::before {
+	height: 100%;
+}
+* + .sf-section:has(> .sf-section-body > .sf-rail-join) {
+	margin-top: calc(0px - var(--sf-reply-gap, 0px));
+}
+.sf-region.sf-main
+	.sf-section[data-role^='omp.thinking']:has(> .sf-section-body > .sf-rail.sf-rail-held) {
+	display: none;
 }
 .sf-rail > .sf-step {
 	/* its paragraphs' margins stay inside it, so the line runs on through them */
@@ -875,7 +904,7 @@
 .sf-rail > .sf-step:only-child {
 	padding-left: 0;
 }
-.sf-rail > .sf-step:only-child::after {
+.sf-rail:not(.sf-rail-join) > .sf-step:only-child::after {
 	display: none;
 }
 .sf-main > .sf-work .sf-section-body > .sf-rail > .sf-step:only-child,

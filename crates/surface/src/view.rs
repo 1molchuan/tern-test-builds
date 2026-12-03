@@ -1728,9 +1728,9 @@ pub struct Transcript {
 	/// node's version ([`kinds::md::rail_len`]): the work fold counts a thought
 	/// reading inline by them.
 	pub(crate) rail_lens:    HashMap<String, (u64, usize)>,
-	/// The first steps of each thought body's rail the work fold holds out of
-	/// sight, by its `md` id ([`kinds::md::skip`]).
-	pub(crate) rail_skips:   HashMap<String, usize>,
+	/// Where the work fold seats each thought body's rail in its run step,
+	/// by its `md` id, unless where it stands alone ([`kinds::md::seat`]).
+	pub(crate) rail_seats:   HashMap<String, kinds::md::Seat>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
 	pub thoughts:            HashMap<String, thoughts::Chain>,

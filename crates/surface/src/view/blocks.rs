@@ -35,7 +35,7 @@ pub(super) fn sync_region<A: HasUi>(
 			cx.st.transcript.fold_motion.clear_pending();
 			cx.st.transcript.fold_scan = fold::Scan::default();
 			cx.st.transcript.fold_touched.clear();
-			cx.st.transcript.rail_skips.clear();
+			cx.st.transcript.rail_seats.clear();
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
 			cx.st.transcript.fill = Filling::default();

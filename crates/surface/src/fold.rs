@@ -53,7 +53,9 @@
 //! has no line but reads inline (`sf-work-inline`, [`Show::Inline`]): its
 //! rail's steps
 //! ([`crate::kinds::md`]) on the run's columns, the first marked by the brain
-//! and the rest by the rail's dots, the live one keeping its "Thinking…" head;
+//! and the rest by the rail's dots, the live one keeping its "Thinking…" head,
+//! and the finished thoughts of one step (a chain, [`crate::thoughts`]) on one
+//! rail, the brain on the first step shown ([`kinds::md::Seat`]);
 //! an event reads its own icon and words (a receipt's status glyph and
 //! "`bg_9` failed", its summary on hover; receipts delivered together the
 //! worst one's glyph and how many ended each way, "1 failed, 2 finished"; a
@@ -71,7 +73,7 @@
 //!   ones before them only when two or more (else they show); a thought reading
 //!   inline counts a step per step of its rail ([`Body`]), so the head holds
 //!   the first ones of a long one and its rail shows the rest
-//!   ([`kinds::md::skip`]);
+//!   ([`kinds::md::seat`]);
 //! - while the agent works on the run ([`Header::working`]), its last step
 //!   shows whole (`sf-work-now`), and a thought still streaming whole until it
 //!   ends; once it does not, whether it answered, went on with a call, was
@@ -136,7 +138,7 @@ use stencil_ui::{
 use crate::{
 	clock::{self, Format},
 	icons,
-	kinds::{self, chips, media},
+	kinds::{self, chips, md::Seat, media},
 	props::Props,
 	text::{self, Span},
 	thoughts,
@@ -735,12 +737,14 @@ struct Step {
 
 /// A thought step's body (an `md` right under a thought section, which
 /// draws on a rail, [`kinds::md`]): its id, the step's block holding it
-/// (an index into [`Step::ids`]) and how many steps its rail reads.
+/// (an index into [`Step::ids`]), how many steps its rail reads and whether
+/// its thought still streams (it joins no rail of the step until it ends).
 #[derive(PartialEq)]
 struct Body {
 	md:    String,
 	block: usize,
 	steps: usize,
+	live:  bool,
 }
 
 const SPOTLIGHT_STAR: &str = "\u{f005}";
@@ -1400,7 +1404,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	scan.waiting = waiting;
 	cx.st.transcript.fold_scan = scan;
 	for md in stale {
-		kinds::md::skip(cx.ui, cx.st, &md, 0);
+		kinds::md::seat(cx.ui, cx.st, &md, Seat::default());
 	}
 }
 
@@ -1421,7 +1425,7 @@ fn forget_tail<A: HasUi>(
 		.flat_map(|r| &r.steps)
 		.flat_map(|s| s.ids.iter().map(String::as_str))
 		.collect();
-	let counted: Option<HashSet<&str>> = (!cx.st.transcript.rail_skips.is_empty()).then(|| {
+	let counted: Option<HashSet<&str>> = (!cx.st.transcript.rail_seats.is_empty()).then(|| {
 		runs
 			.iter()
 			.flat_map(|r| &r.steps)
@@ -1454,7 +1458,7 @@ fn forget_tail<A: HasUi>(
 					.map(|b| &b.md)
 					.filter(|id| {
 						!counted.contains(id.as_str())
-							&& cx.st.transcript.rail_skips.contains_key(id.as_str())
+							&& cx.st.transcript.rail_seats.contains_key(id.as_str())
 					})
 					.cloned(),
 			);
@@ -1560,9 +1564,10 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize
 			.filter(|_| own)
 			.chain(doc.children(node).filter(|k| !own && view::is_thought(k)));
 		for section in sections {
+			let live = part::live(section);
 			for md in doc.children(section).filter(|k| k.kind() == Kind::Md) {
 				let steps = kinds::md::rail_len(lens, md);
-				out.push(Body { md: md.id().to_owned(), block, steps });
+				out.push(Body { md: md.id().to_owned(), block, steps, live });
 			}
 		}
 	}
@@ -2007,20 +2012,50 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 	let hand = ms.is_some() && motion.moving.contains(key);
 	// Steps whose disclosures their opening opened close now.
 	let mut shut: Vec<&str> = Vec::new();
-	// The rails whose first steps the head holds, as they change.
-	let mut skips: Vec<(String, usize)> = Vec::new();
+	// The rails whose seats change: the first steps the head holds, and the
+	// rails of a step that read on from one another.
+	let mut seats: Vec<(String, Seat)> = Vec::new();
 	for (step, &Plan { show, held }) in head.steps.iter().zip(&plan) {
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
+		// A thought reading inline, also as the growing run's last step: its
+		// head gives way to its steps once it ends.
+		let inline = show == Show::Inline
+			|| (show == Show::Now && head.inline && matches!(step.act, Act::Thoughts));
 		// A thought shown in part: its rails' first steps stay out of sight,
 		// and a block whose every rail they cover folds with them.
 		let held = if show == Show::Inline { held } else { 0 };
 		if model {
+			let mut seated: Vec<Seat> = Vec::with_capacity(step.bodies.len());
 			let mut left = held;
+			// The last finished rail shown so far, which the next one joins.
+			let mut above: Option<usize> = None;
 			for body in &step.bodies {
-				let n = left.min(body.steps);
-				left -= n;
-				if st.transcript.rail_skips.get(&body.md).copied().unwrap_or(0) != n {
-					skips.push((body.md.clone(), n));
+				let skip = left.min(body.steps);
+				left -= skip;
+				let mut seat = Seat { skip, ..Seat::default() };
+				if inline && skip < body.steps {
+					if body.live {
+						above = None;
+					} else {
+						if let Some(i) = above {
+							seated[i].below = true;
+							seat.above = true;
+						}
+						above = Some(seated.len());
+					}
+				}
+				seated.push(seat);
+			}
+			for (body, seat) in step.bodies.iter().zip(seated) {
+				if st
+					.transcript
+					.rail_seats
+					.get(&body.md)
+					.copied()
+					.unwrap_or_default()
+					!= seat
+				{
+					seats.push((body.md.clone(), seat));
 				}
 			}
 		}
@@ -2066,10 +2101,6 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 				ui.toggle_class(el, "sf-folded", folded);
 				ui.toggle_class(el, "sf-work-now", show == Show::Now);
 				ui.toggle_class(el, "sf-work-open", show == Show::Open);
-				// A thought reading inline, also as the growing run's last
-				// step: its head gives way to its steps once it ends.
-				let inline = show == Show::Inline
-					|| (show == Show::Now && head.inline && matches!(step.act, Act::Thoughts));
 				ui.toggle_class(el, "sf-work-inline", inline);
 			}
 		}
@@ -2116,8 +2147,8 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 			st.toggle(ui, &id);
 		}
 	}
-	for (md, n) in skips {
-		kinds::md::skip(ui, st, &md, n);
+	for (md, seat) in seats {
+		kinds::md::seat(ui, st, &md, seat);
 	}
 	plan
 }

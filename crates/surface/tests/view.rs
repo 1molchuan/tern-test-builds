@@ -13190,6 +13190,68 @@ fn a_long_thought_read_inline_counts_its_rail_steps_so_its_head_folds_it() {
 }
 
 #[test]
+fn a_chain_read_inline_is_one_rail_with_the_brain_on_its_first_step_shown() {
+	let section = |id: &str, text: &str| {
+		json!({"id": id, "k": "section", "p": {"role": "omp.thinking", "head": format!("{id}/head"),
+			"collapsible": true, "collapsed": true, "took": 1_000}, "c": [
+			{"id": format!("{id}/head"), "k": "text", "p": {"text": "Thought"}},
+			{"id": format!("{id}/body"), "k": "md", "p": {"text": text}},
+		]})
+	};
+	// One reply thinking three times, then `calls` calls.
+	let run = |calls: usize| {
+		let mut pane = Pane::new();
+		pane.work = true;
+		pane.thoughts = true;
+		let mut blocks = vec![
+			json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+			json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+				section("r0.k0", "**Reading the config**\n\n**Checking the cache**\n\n**Tracing it**"),
+				section("r0.k1", "**Scoping the fix**"),
+				section("r0.k2", "**Testing it**"),
+			]}),
+		];
+		blocks.extend((0..calls).map(|i| bash(&format!("t{i}"), "Build it", "done")));
+		blocks.push(answer("a"));
+		pane.main(&blocks);
+		pane
+	};
+	// Whether thought `id`'s first step shown wears the brain.
+	let brain = |pane: &Pane, id: &str| {
+		let ui = &pane.app.ui;
+		let rail = pane.el(&format!("{id}/body")).expect("drawn");
+		ui.children(rail).first().is_some_and(|&step| {
+			ui.children(step)
+				.iter()
+				.any(|&c| ui.has_class(c, "sf-step-ic"))
+		})
+	};
+	let mut pane = run(1);
+	let [k0, k1, k2] = ["r0.k0", "r0.k1", "r0.k2"].map(|id| pane.el(id).expect("drawn"));
+	let [k0, k1, k2] = [k0, k1, k2].map(|el| pane.app.ui.rect(el));
+	assert_eq!((k1.y, k2.y), (k0.y + k0.h, k1.y + k1.h), "the thoughts sit as one rail's steps");
+	assert!(
+		brain(&pane, "r0.k0") && !brain(&pane, "r0.k1") && !brain(&pane, "r0.k2"),
+		"the brain marks the chain's first step alone"
+	);
+	let open: Vec<bool> = ["r0.k0/body", "r0.k1/body", "r0.k2/body"]
+		.iter()
+		.flat_map(|id| pane.app.ui.children(pane.el(id).expect("drawn")).to_vec())
+		.map(|step| pane.app.ui.has_class(step, "sf-step-open"))
+		.collect();
+	assert_eq!(open, [false, false, false, false, true], "the chain's newest step alone is open");
+	// Three calls after it: the head holds the first thought's three steps.
+	let mut pane = run(3);
+	let more = with_class(&pane, "sf-work-more")[0];
+	assert_eq!(pane.child_text(more, "sf-work-more-count"), "+3");
+	let [k0, k1] = ["r0.k0", "r0.k1"].map(|id| pane.el(id).expect("drawn"));
+	let [more, k0, k1] = [more, k0, k1].map(|el| pane.app.ui.rect(el));
+	assert_eq!(k0.h, 0.0, "a thought the head holds whole takes no room");
+	assert_eq!(k1.y, more.y + more.h, "the next sits under the steps held");
+	assert!(brain(&pane, "r0.k1") && !brain(&pane, "r0.k2"), "the brain marks the first step shown");
+}
+
+#[test]
 fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 	let mut pane = Pane::new();
 	pane.work = true;

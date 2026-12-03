@@ -703,7 +703,7 @@ pub(crate) fn prune(st: &mut State, doc: &Document) {
 		.rail_lens
 		.retain(|id, _| doc.get(id).is_some());
 	st.transcript
-		.rail_skips
+		.rail_seats
 		.retain(|id, _| doc.get(id).is_some());
 }
 
@@ -722,24 +722,40 @@ pub(crate) fn rail_len(lens: &mut HashMap<String, (u64, usize)>, node: &Node) ->
 	n
 }
 
-/// Leaves the first `n` steps of thought body `id`'s rail out of sight (0:
-/// none), for the work fold showing a long thought's last steps
-/// ([`crate::fold`]); a drawn rail eases to its new height ([`rail::ease`]).
-pub(crate) fn skip<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, n: usize) {
-	let skips = &mut st.transcript.rail_skips;
-	let was = if n == 0 {
-		skips.remove(id)
+/// Where the work fold seats a thought body's rail in the run step that reads
+/// it inline ([`crate::fold`]): the step's rails read as one, the brain on
+/// the first step shown and one line through the rest. The default stands
+/// alone and shows every step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Seat {
+	/// The first steps the run's head holds out of sight.
+	pub skip:  usize,
+	/// A rail of the step shows above it: its first step takes a dot, not
+	/// the brain (`sf-rail-join`).
+	pub above: bool,
+	/// A rail of the step shows below it: its last step's line runs on
+	/// (`sf-rail-on`).
+	pub below: bool,
+}
+
+/// Seats thought body `id`'s rail in its run step ([`Seat`]); a drawn rail
+/// eases to its new height ([`rail::ease`]).
+pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: Seat) {
+	let seats = &mut st.transcript.rail_seats;
+	let was = if seat == Seat::default() {
+		seats.remove(id)
 	} else {
-		skips.insert(id.to_owned(), n)
+		seats.insert(id.to_owned(), seat)
 	};
-	if was.unwrap_or(0) == n {
+	if was.unwrap_or_default() == seat {
 		return;
 	}
 	let Some(m) = st.nodes.get(id) else {
 		return;
 	};
 	if let Some(s) = m.get::<MdState<A>>() {
-		s.rail.seat(ui, m.el, n, &mut st.rail_moves);
+		s.rail
+			.seat(ui, m.el, seat, st.local.steps.get(id), &mut st.rail_moves);
 	}
 }
 
@@ -825,7 +841,11 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			st.local.steps.get(id),
 			s.stream,
 			hold,
-			st.transcript.rail_skips.get(id).copied().unwrap_or(0),
+			st.transcript
+				.rail_seats
+				.get(id)
+				.copied()
+				.unwrap_or_default(),
 			&mut st.rail_moves,
 		);
 	}

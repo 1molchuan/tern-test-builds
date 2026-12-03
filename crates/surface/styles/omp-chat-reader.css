@@ -95,7 +95,7 @@
    (the spine, a notebook's Markdown, a Markdown file) */
 .sf-chat-reader [data-role='omp.assistant'],
 .sf-chat-reader [data-role='omp.assistant.rewound'] {
-	gap: 10px;
+	--sf-reply-gap: 10px;
 	padding: 0;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md {
