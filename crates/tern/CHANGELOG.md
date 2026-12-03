@@ -68,6 +68,7 @@ versions (`src/changelog.rs`).
 - In folded work, a single tool call between replies (such as an eval) folds under its own "Worked for …" row once the agent moves on, instead of staying open in full
 - In folded work, the last step folds too when the work is cancelled, interrupted or ends the turn, instead of staying open until the agent goes on
 - A "Worked for …" row over a long thought (Fold thinking off) shows its last few steps and opens the rest on a click, instead of always showing it in full
+- A background command's card under the prompt shows its progress line (such as "so far: 21/22 scored") above its Output button instead of an empty line
 
 #### iOS & Android
 

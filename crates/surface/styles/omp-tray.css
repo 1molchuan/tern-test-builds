@@ -681,14 +681,15 @@
 		> :is([data-role='omp.tray.doing'], [data-role='omp.tray.out']) {
 		display: none;
 	}
-	/* its actions take the model's line (a job's: its stage's) */
+	/* its actions take the model's line (a job's: its stage's, which moves up into the glance's
+	   line when nothing else holds it) */
 	.sf-tray-card:has(> .sf-row[data-role='omp.tray.acts']) {
 		> .sf-row[data-role='omp.tray.meta'] {
 			display: none;
 		}
 		> .sf-row[data-role='omp.tray.glance'] {
 			height: 17px;
-			> [data-role='omp.tray.stage'] {
+			> [data-role='omp.tray.stage']:not(:only-child) {
 				display: none;
 			}
 		}
