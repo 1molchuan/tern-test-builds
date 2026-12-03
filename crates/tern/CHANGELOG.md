@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- The Working and Worked for headings show the Spotlight total for all steps, even when some steps are folded
+- The Working and Worked for headings show the full Spotlight total, with a shooting star above 10k tokens saved
 
 ### Changed
 

@@ -238,9 +238,9 @@ impl Head {
 			aria.push(' ');
 			aria.push_str(&stat);
 		}
-		if let Some(figure) = self.spot.spans.last() {
+		if !self.spot.value.is_empty() {
 			aria.push_str(" · Spotlight ");
-			aria.push_str(&figure.t);
+			aria.push_str(&self.spot.value);
 		}
 		ui.set_attr(self.el, "aria-label", aria);
 		self.header = Some(header);
@@ -743,6 +743,11 @@ struct Body {
 	steps: usize,
 }
 
+const SPOTLIGHT_STAR: &str = "\u{f005}";
+const SPOTLIGHT_SHOOTING_STAR: &str = "\u{f1742}";
+/// Match omp's Spotlight notices: a shooting star above 10k tokens saved.
+const SPOTLIGHT_SHOOTING_TOKENS: f64 = 10_000.0;
+
 /// A step's Spotlight notes as its line shows them: their star and the
 /// tokens they saved together.
 #[derive(PartialEq)]
@@ -753,8 +758,8 @@ struct Spot {
 	/// figure runs it. Read from the document, as the notes stay unmounted
 	/// stubs whose actions no handler holds.
 	click: Option<(String, String)>,
-	/// The first note's icon spans (its star).
-	star:  Vec<Span>,
+	/// The leading note's star, if any.
+	star:  Option<Span>,
 	/// Tokens saved, summed (negative: reshaping cost more).
 	saved: f64,
 	/// `accent` when any note's shaping applied, else the first's `tone`.
@@ -785,7 +790,7 @@ impl Spot {
 		Some(Self {
 			ids: vec![node.id().to_owned()],
 			click,
-			star: spans.iter().filter(icon).cloned().collect(),
+			star: spans.into_iter().find(|s| icon(&s)),
 			saved: saved(&words)?,
 			tone: p.tone().map(str::to_owned),
 			title: words.trim().to_owned(),
@@ -794,24 +799,31 @@ impl Spot {
 
 	/// Adds note `other` of the same step.
 	fn join(&mut self, other: Self) {
+		if other.leads(self) {
+			self.star = other.star;
+			self.tone = other.tone;
+		}
 		self.ids.extend(other.ids);
 		self.click = self.click.take().or(other.click);
 		self.saved += other.saved;
-		if other.tone.as_deref() == Some("accent") {
-			self.tone = other.tone;
-		}
 		self.title = format!("{} · {}", self.title, other.title);
 	}
 
-	/// The run's total and the step that lends it a star: the first with
-	/// an accent, or the first with a figure if none has an accent.
+	/// Prefer an applied note's accent, then a note with a star.
+	fn leads(&self, current: &Self) -> bool {
+		let accent = |s: &Self| s.tone.as_deref() == Some("accent");
+		(!accent(current) && accent(self))
+			|| (accent(current) == accent(self) && current.star.is_none() && self.star.is_some())
+	}
+
+	/// The run's total and the step that lends it a star and tone.
 	fn total(steps: &[Step]) -> Option<(&Self, f64)> {
 		let mut spots = steps.iter().filter_map(|step| step.spot.as_ref());
 		let first = spots.next()?;
 		let (mut star, mut saved) = (first, first.saved);
 		for spot in spots {
 			saved += spot.saved;
-			if star.tone.as_deref() != Some("accent") && spot.tone.as_deref() == Some("accent") {
+			if spot.leads(star) {
 				star = spot;
 			}
 		}
@@ -821,50 +833,97 @@ impl Spot {
 
 /// The Spotlight star and figure on a run's head or a step's line.
 struct SpotFigure {
-	el:    NodeId,
-	spans: Vec<Span>,
+	el:       NodeId,
+	icon:     NodeId,
+	count:    NodeId,
+	star:     Option<Span>,
+	shooting: bool,
+	value:    String,
 }
 
 impl SpotFigure {
 	fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> Self {
 		let el = el_in(ui, parent, Tag::Span, "sf-work-spot");
 		ui.add_class(el, "sf-hidden");
-		Self { el, spans: Vec::new() }
+		let icon = el_in(ui, el, Tag::Span, "sf-work-spot-icon");
+		ui.add_class(icon, "sf-hidden");
+		let count = el_in(ui, el, Tag::Span, "sf-work-spot-count");
+		Self { el, icon, count, star: None, shooting: false, value: String::new() }
 	}
 
 	/// Shows "★ 2.2k" saved, "★ +340" spent, or nothing without a figure.
-	/// Reports a text or icon change.
+	/// Reports a change to the accessible count.
 	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, figure: Option<(&Spot, f64)>) -> bool {
 		let tone = figure.and_then(|(spot, _)| spot.tone.as_ref());
 		match tone {
 			Some(tone) => ui.set_attr(self.el, "data-tone", tone.clone()),
 			None => ui.remove_attr(self.el, "data-tone"),
 		}
-		if let Some((spot, saved)) = figure {
-			let t = if saved < 0.0 {
-				format!("+{}", compact(-saved))
-			} else {
-				compact(saved)
-			};
-			if self
-				.spans
-				.split_last()
-				.is_some_and(|(n, star)| n.t == t && star == spot.star.as_slice())
-			{
-				return false;
-			}
-			self.spans.clear();
-			self.spans.reserve(spot.star.len() + 1);
-			self.spans.extend_from_slice(&spot.star);
-			self.spans.push(Span { t, ..Span::default() });
-		} else if self.spans.is_empty() {
+		let (star, saved) = figure.map_or((None, 0.0), |(spot, saved)| (spot.star.as_ref(), saved));
+		self.draw_star(ui, star, saved);
+		let value = match figure {
+			None => String::new(),
+			Some(_) if saved < 0.0 => format!("+{}", compact(-saved)),
+			Some(_) => compact(saved),
+		};
+		if self.value == value {
 			return false;
-		} else {
-			self.spans.clear();
 		}
-		text::render(ui, self.el, &self.spans);
-		ui.toggle_class(self.el, "sf-hidden", self.spans.is_empty());
+		ui.set_text(self.count, &value);
+		ui.toggle_class(self.el, "sf-hidden", value.is_empty());
+		self.value = value;
 		true
+	}
+
+	/// Keeps the twinkle in phase as the count changes. Only a tier change
+	/// swaps between on-screen stars and plays the arrival on their wrapper.
+	fn draw_star<A: 'static>(&mut self, ui: &mut Ui<A>, star: Option<&Span>, saved: f64) {
+		let known = |s: &Span| matches!(s.t.as_str(), SPOTLIGHT_STAR | SPOTLIGHT_SHOOTING_STAR);
+		let shooting = saved > SPOTLIGHT_SHOOTING_TOKENS && star.is_some_and(known);
+		if self.star.as_ref() == star && self.shooting == shooting {
+			return;
+		}
+		let swaps = self.shooting != shooting
+			&& self.star.as_ref().is_some_and(known)
+			&& star.is_some_and(known);
+		self.star = star.cloned();
+		self.shooting = shooting;
+		ui.toggle_class(self.icon, "sf-hidden", star.is_none());
+		match star {
+			Some(s) if known(s) => {
+				let glyph = if shooting {
+					SPOTLIGHT_SHOOTING_STAR
+				} else {
+					SPOTLIGHT_STAR
+				};
+				if s.t == glyph {
+					text::render(ui, self.icon, std::slice::from_ref(s));
+				} else {
+					text::render(ui, self.icon, &[Span { t: glyph.into(), ..s.clone() }]);
+				}
+			},
+			Some(s) => text::render(ui, self.icon, std::slice::from_ref(s)),
+			None => ui.clear_children(self.icon),
+		}
+		if swaps && !ui.reduced_motion {
+			let from = if shooting {
+				"translateX(-4px) scale(0.8)"
+			} else {
+				"scale(0.85)"
+			};
+			ui.animate(
+				self.icon,
+				frames([
+					Frame::new()
+						.set(Property::Opacity, "0.35")
+						.set(Property::Transform, from),
+					Frame::new()
+						.set(Property::Opacity, "1")
+						.set(Property::Transform, "none"),
+				]),
+				timing(220.0, OUT, Fill::None),
+			);
+		}
 	}
 }
 

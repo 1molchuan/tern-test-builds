@@ -12961,12 +12961,17 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 }
 
 #[test]
-fn the_work_head_sums_spotlight_figures_regardless_of_which_steps_show() {
+fn the_work_heads_full_spotlight_total_changes_star_at_the_notice_threshold() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	let note = |id: &str, tone: &str, words: &str| {
+		let mut spans = Vec::new();
+		if tone == "accent" {
+			spans.push(json!({"t": "\u{f005}", "s": "icon", "fx": "pulse"}));
+		}
+		spans.push(json!({"t": format!("spotlight: {words}")}));
 		json!({"id": id, "k": "text", "p": {"role": "omp.tool.spotlight", "tone": tone,
-			"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": format!("spotlight: {words}")}]}})
+			"spans": spans}})
 	};
 	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
 	for i in 0..7 {
@@ -12978,7 +12983,7 @@ fn the_work_head_sums_spotlight_figures_regardless_of_which_steps_show() {
 			]),
 			1 => blocks.push(note("n2", "accent", "saved 441 toks")),
 			2 => blocks.push(note("n3", "accent", "reshaped, +15 toks")),
-			3 => blocks.push(note("n4", "accent", "saved 9K toks")),
+			3 => blocks.push(note("n4", "accent", "saved 7K toks")),
 			_ => {},
 		}
 	}
@@ -12990,21 +12995,29 @@ fn the_work_head_sums_spotlight_figures_regardless_of_which_steps_show() {
 	let head = with_class(&pane, "sf-work-head")[0];
 	let spot = pane.child(head, "sf-work-spot");
 	assert!(!pane.app.ui.has_class(spot, "sf-hidden"));
-	// 374 + 1.8k + 441 − 15 from folded steps, plus 9k from a visible step.
-	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}11.6k");
+	// 374 + 1.8k + 441 − 15 from folded steps, plus 7k from a visible step.
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}9.6k");
 	assert_eq!(attr(&pane, spot, "data-tone").as_deref(), Some("accent"), "any applied");
 
-	// The current step gets a note, then the run finishes and can be expanded.
-	pane.frame(json!([["add", "n5", "main", null, note("n5", "accent", "saved 1K toks")]]));
+	// Exactly 10k is still a regular star. Crossing it upgrades the glyph
+	// even when the displayed count rounds to the same value.
+	pane.frame(json!([["add", "n5", "main", null, note("n5", "accent", "saved 400 toks")]]));
 	pane.sync();
-	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}12.6k");
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}10k");
+	pane.frame(json!([["add", "n6", "main", null, note("n6", "accent", "saved 1 toks")]]));
+	pane.sync();
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f1742}10k");
+	pane.frame(json!([["add", "n7", "main", null, note("n7", "accent", "reshaped, +501 toks")]]));
+	pane.sync();
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}9.5k");
+
 	pane.frame(json!([["add", "a", "main", null, answer("a")]]));
 	pane.sync();
 	pane.click(head);
 	pane.sync();
 	pane.pass(FOLDED_MS);
 	assert!(with_class(&pane, "sf-work-more").is_empty(), "all steps show");
-	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}12.6k");
+	assert_eq!(pane.child_text(head, "sf-work-spot"), "\u{f005}9.5k");
 }
 
 /// The notes stay unmounted stubs: the figure runs the note's action from

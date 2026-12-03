@@ -326,6 +326,7 @@
 :is(.sf-work-row, .sf-work-head) > .sf-work-spot {
 	display: flex;
 	align-items: center;
+	gap: 4px;
 	flex: none;
 	padding: 0 6px;
 	border-radius: 5px;
@@ -337,6 +338,12 @@
 :is(.sf-work-row, .sf-work-head) > .sf-work-spot[data-tone='accent'] {
 	font-weight: 500;
 	color: var(--sf-c-accent);
+}
+.sf-work-spot-count {
+	-stencil-text-effect: morph;
+	-stencil-text-scale: 0.96 0.96;
+	-stencil-text-blur: 1.5px;
+	-stencil-text-duration: 180ms;
 }
 .sf-work-row > .sf-work-spot.sf-act:hover {
 	background: rgb(from var(--t3) r g b/12%);
