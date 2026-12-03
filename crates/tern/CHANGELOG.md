@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- In Database Structure, a data file's table lists its row count straight away from opening the file instead of counting each of its rows
 - While you have one session, the tab bar holds only tabs: the session button returns with a second session, and ⌃⌘K (Ctrl+Shift+Space) still switches sessions and creates new ones
 - A shell tab in your home folder is named after its shell (`zsh`) instead of `~`
 - Large CSV files show their columns and first rows at once while the rest is read, its progress in the toolbar; the row count and queries over every row follow once it's read

@@ -35,15 +35,16 @@ use crate::{
 /// leading rows ([`Conn::loading`]): enough for Browse Data's first page.
 const HEAD_BYTES: u64 = 16 << 20;
 
-/// A data file's table holding its leading rows while the whole file is
-/// read ([`Conn::finish_loading`]).
-struct Pending {
-	/// The read of the whole file.
-	loading: Loading,
-	/// The table's name.
+/// A data file opened as its one table ([`Conn::data_file`]).
+struct Data {
+	/// The table's name in `main`.
 	name:    String,
 	/// The statement that made it.
 	create:  String,
+	/// The rows it holds: the leading ones while `loading`.
+	table:   Arc<dyn table::Table>,
+	/// The read of the whole file, while it goes on ([`Conn::loading`]).
+	loading: Option<Loading>,
 }
 
 /// Every live [`Log`] of a [`Conn`], which SQLite's error log reaches.
@@ -334,10 +335,8 @@ pub struct Conn {
 	/// Opened read-only (asked for, or the file or its directory is not
 	/// writable).
 	read_only: bool,
-	/// A data file opened as its one table ([`Conn::data_file`]).
-	data_file: bool,
-	/// The data file being read whole ([`Conn::loading`]).
-	pending: Option<Pending>,
+	/// The data file opened as its one table.
+	data: Option<Data>,
 	/// Fires once a data file being read whole is ([`Conn::set_load_wake`]).
 	load_wake: Wake,
 	/// How much of a data file opens at once ([`HEAD_BYTES`]).
@@ -368,8 +367,7 @@ impl Conn {
 			log,
 			path: None,
 			read_only: false,
-			data_file: false,
-			pending: None,
+			data: None,
 			load_wake: Wake::Noop,
 			head_bytes: HEAD_BYTES,
 			savepoints: Vec::new(),
@@ -417,7 +415,7 @@ impl Conn {
 		let _span = tracing::debug_span!("sqlite_open").entered();
 		self.close()?;
 		let flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-		let mut table = None;
+		let mut data = None;
 		let (db, path, read_only) = match target {
 			Target::Memory => (rusqlite::Connection::open_in_memory()?, None, false),
 			Target::File { path, .. }
@@ -425,12 +423,12 @@ impl Conn {
 			{
 				let name = format::table_name(&path);
 				let create = table::create_sql(format.module, &name, &path);
-				let head = format
-					.head
-					.map(|head| head(&path, self.head_bytes))
-					.transpose()
-					.map_err(|e| Error::Message(e.to_string()))?;
-				table = Some((name, create, head));
+				// Opened here, so the connection knows the table it makes.
+				let head = table::vtab::guarded(|| match format.head {
+					Some(head) => head(&path, self.head_bytes),
+					None => (format.open)(&path, &[]).map(|table| Head { table, rest: None }),
+				})?;
+				data = Some((name, create, head));
 				(rusqlite::Connection::open_in_memory()?, Some(path), true)
 			},
 			Target::Create(path) => {
@@ -454,38 +452,40 @@ impl Conn {
 			},
 		};
 		table::register(&db)?;
-		let data_file = table.is_some();
-		let mut pending = None;
-		if let Some((name, create, head)) = table {
-			self.log.push(Source::App, create.as_str());
-			match head {
-				Some(Head { table, rest }) => {
-					table::create_with(&db, &create, table)?;
-					pending = rest.map(|rest| Pending {
-						loading: Loading::spawn(rest, self.load_wake.clone()),
-						name,
-						create,
-					});
-				},
-				None => db.execute_batch(&create)?,
-			}
-		}
+		let data = match data {
+			Some((name, create, Head { table, rest })) => {
+				self.log.push(Source::App, create.as_str());
+				table::create_with(&db, &create, Arc::clone(&table))?;
+				let loading = rest.map(|rest| Loading::spawn(rest, self.load_wake.clone()));
+				Some(Data { name, create, table, loading })
+			},
+			None => None,
+		};
 		let report = self.adopt(db, path, read_only, options, &[])?;
-		self.data_file = data_file;
-		self.pending = pending;
+		self.data = data;
 		Ok(report)
 	}
 
 	/// Whether the open data file's table holds only its leading rows
 	/// while the whole file is read ([`Conn::finish_loading`]).
-	pub const fn loading(&self) -> bool {
-		self.pending.is_some()
+	pub fn loading(&self) -> bool {
+		self.data.as_ref().is_some_and(|d| d.loading.is_some())
 	}
 
 	/// How far the data file being read whole got: units read and in all
 	/// ([`Conn::loading`]).
 	pub fn load_progress(&self) -> Option<(u64, u64)> {
-		self.pending.as_ref().map(|p| p.loading.progress())
+		Some(self.data.as_ref()?.loading.as_ref()?.progress())
+	}
+
+	/// How many rows relation `id` holds, when the connection knows without
+	/// reading them: the data file's table, from what opening it read (a
+	/// Parquet footer, a CSV's whole read), unless the file is still being
+	/// read whole.
+	pub fn known_rows(&self, id: &ObjectId) -> Option<u64> {
+		let data = self.data.as_ref().filter(|d| d.loading.is_none())?;
+		(id.schema == "main" && id.name == data.name)
+			.then(|| data.table.chunks().last().map_or(0, |rows| rows.end))
 	}
 
 	/// Sets what fires as a data file being read whole gets on and once it
@@ -504,27 +504,36 @@ impl Conn {
 	/// The file didn't read whole (changed, unreadable): the table keeps
 	/// its leading rows. SQLite refused making the table again.
 	pub fn finish_loading(&mut self) -> Option<Result<()>> {
-		let whole = self.pending.as_ref()?.loading.take()?;
-		let Pending { name, create, .. } = self.pending.take()?;
+		let data = self.data.as_mut()?;
+		let whole = data.loading.as_ref()?.take()?;
+		data.loading = None;
 		let whole = match whole {
 			Ok(whole) => whole,
 			Err(error) => return Some(Err(Error::Message(error.to_string()))),
 		};
+		let (name, create) = (data.name.clone(), data.create.clone());
 		let swapped = (|| {
 			let drop = format!("DROP TABLE \"main\".{}", table::source::quote(&name));
 			self.log.push(Source::App, drop.as_str());
 			self.raw()?.execute_batch(&drop)?;
 			self.log.push(Source::App, create.as_str());
-			table::create_with(self.raw()?, &create, whole)?;
+			table::create_with(self.raw()?, &create, Arc::clone(&whole))?;
 			self.reload_schema()
 		})();
+		if swapped.is_ok()
+			&& let Some(data) = &mut self.data
+		{
+			data.table = whole;
+		}
 		Some(swapped)
 	}
 
 	/// Stops reading the data file whole; its table keeps the leading
 	/// rows.
 	pub fn stop_loading(&mut self) {
-		self.pending = None;
+		if let Some(data) = &mut self.data {
+			data.loading = None;
+		}
 	}
 
 	/// Makes `db` the open database and sets it up as [`Conn::open`]
@@ -554,7 +563,7 @@ impl Conn {
 		self.db = Some(db);
 		self.path = path;
 		self.read_only = read_only;
-		self.data_file = false;
+		self.data = None;
 		self.savepoints.clear();
 		self.load_extension_from_sql = options.load_extension_from_sql;
 		options.clone_into(&mut self.options);
@@ -629,8 +638,7 @@ impl Conn {
 		}
 		self.path = None;
 		self.read_only = false;
-		self.data_file = false;
-		self.pending = None;
+		self.data = None;
 		self.savepoints.clear();
 		self.schema = Schema::new();
 		Ok(())
@@ -661,7 +669,7 @@ impl Conn {
 	/// its one read-only table, which has no structure to edit: no
 	/// indices, triggers or columns to change.
 	pub const fn data_file(&self) -> bool {
-		self.data_file
+		self.data.is_some()
 	}
 
 	/// The main database's text encoding (`PRAGMA encoding`: `UTF-8`,

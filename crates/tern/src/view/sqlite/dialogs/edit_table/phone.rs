@@ -1091,7 +1091,7 @@ fn ask_save(app: &mut Tern, id: u64) {
 	};
 	let sql = format!("SELECT * FROM {}", original.sql());
 	let count_sql = Some(format!("SELECT count(*) FROM {}", original.sql()));
-	let op = Op::Count { model: u32::MAX, generation: 0, sql, count_sql };
+	let op = Op::Count { model: u32::MAX, generation: 0, sql, count_sql, whole: None };
 	super::super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
 		let rows = match reply {
 			Reply::Counted(Ok(n)) => Some(n),

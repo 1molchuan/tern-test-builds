@@ -37,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 use stencil_db::sqlite::{
 	conn::ObjectKind,
 	ident::{self, ObjectId},
-	ops::{Op, Reply, Ticket},
+	ops::{Failed, Op, Reply, Ticket},
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
@@ -489,12 +489,48 @@ struct Counts {
 	on:      bool,
 	/// The counts by table or view name in `main`.
 	by_name: HashMap<String, u64>,
-	/// The query's error.
+	/// A count's error.
 	error:   Option<String>,
 	/// The schema and data sequences they were counted at.
 	at:      Option<(u64, u64)>,
-	/// The count in flight.
-	pending: Option<Ticket>,
+	/// The counts in flight, by name.
+	pending: Vec<(String, Ticket)>,
+	/// The counts of the round in flight that landed; they replace
+	/// `by_name` once the last one did.
+	round:   HashMap<String, u64>,
+}
+
+impl Counts {
+	/// Takes the counts that landed from `inbox`; whether any did.
+	fn poll(&mut self, inbox: &mut Inbox) -> bool {
+		let mut landed = false;
+		let mut i = 0;
+		while i < self.pending.len() {
+			let Some(reply) = inbox.take_ticket(self.pending[i].1) else {
+				i += 1;
+				continue;
+			};
+			let (name, _) = self.pending.remove(i);
+			landed = true;
+			match reply {
+				Reply::Counted(Ok(rows)) => {
+					self.round.insert(name, rows);
+				},
+				Reply::Counted(Err(Failed::Sql(e))) => self.error = Some(e),
+				Reply::Counted(Err(Failed::Stale)) => {},
+				other => {
+					self.error = Some(tr!(
+						"sqlite.structure.unexpected_reply_other",
+						other = format!("{other:?}")
+					));
+				},
+			}
+		}
+		if landed && self.pending.is_empty() {
+			self.by_name = std::mem::take(&mut self.round);
+		}
+		landed
+	}
 }
 
 /// The Database Structure area.
@@ -550,30 +586,15 @@ impl StructureView {
 
 	/// Whether it waits for a job of its own.
 	pub const fn busy(&self) -> bool {
-		self.counts.pending.is_some() || self.files_job.is_some() || self.tools.busy()
+		!self.counts.pending.is_empty() || self.files_job.is_some() || self.tools.busy()
 	}
 
 	/// Takes its ops' results from `inbox`; whether any landed.
 	pub fn poll(&mut self, inbox: &mut Inbox) -> bool {
-		let counted = if let Some(reply) = inbox.take(&mut self.counts.pending) {
-			match reply {
-				Reply::Rows(Ok(rows)) => {
-					self.counts.by_name = row_counts(rows);
-					self.counts.error = None;
-				},
-				Reply::Rows(Err(e)) => self.counts.error = Some(e),
-				other => {
-					self.counts.error = Some(tr!(
-						"sqlite.structure.unexpected_reply_other",
-						other = format!("{:?}", other)
-					));
-				},
-			}
+		let counted = self.counts.poll(inbox);
+		if counted {
 			self.facts += 1;
-			true
-		} else {
-			false
-		};
+		}
 		let listed = if let Some(reply) = inbox.take(&mut self.files_job) {
 			self.files = match reply {
 				Reply::Databases(Ok(list)) => list.into_iter().collect(),
@@ -774,31 +795,35 @@ fn start_jobs(view: &mut SqliteView) {
 	let at = (view.schema_seq, view.data_seq);
 	// The phone's database page always shows them.
 	let shown = s.counts.on || view.phone.on;
-	if shown && s.counts.at != Some(at) && s.counts.pending.is_none() {
+	if shown && s.counts.at != Some(at) && s.counts.pending.is_empty() {
 		s.counts.at = Some(at);
-		if let Some(sql) = row_counts_sql(&view.schema) {
-			s.counts.pending = Some(db.submit(Op::Rows { sql, limit: None, readonly: false }));
-		} else {
+		s.counts.error = None;
+		// One count per relation: the engine answers those it knows (a data
+		// file's table) without counting.
+		s.counts.pending = view
+			.schema
+			.schemata
+			.get("main")
+			.into_iter()
+			.flat_map(|objects| objects.tables.keys().chain(objects.views.keys()))
+			.map(|name| {
+				let id = ObjectId::main(name.clone());
+				let op = Op::Count {
+					// No model: never stale.
+					model:      u32::MAX,
+					generation: 0,
+					sql:        format!("SELECT * FROM {}", id.qualified()),
+					count_sql:  Some(format!("SELECT COUNT(*) FROM {}", id.qualified())),
+					whole:      Some(id),
+				};
+				(name.clone(), db.submit(op))
+			})
+			.collect();
+		if s.counts.pending.is_empty() {
 			s.counts.by_name.clear();
 			s.facts += 1;
 		}
 	}
-}
-
-/// The row counts by table name in `rows` (name, …, count).
-fn row_counts(rows: stencil_db::sqlite::conn::Rows) -> HashMap<String, u64> {
-	rows
-		.rows
-		.into_iter()
-		.filter_map(|r| {
-			let name = r.first()?.text().into_owned();
-			let n = match r.get(2)? {
-				stencil_db::sqlite::Value::Integer(n) => u64::try_from(*n).ok()?,
-				_ => return None,
-			};
-			Some((name, n))
-		})
-		.collect()
 }
 
 /// The toolbar: Modify and Delete name what the selection is (Detach for
@@ -1198,7 +1223,7 @@ fn row(
 	ui.set_attr(r.root, "title", object.sql.clone());
 	match counts {
 		Some(c) if object.kind.browsable() && object.id.schema == "main" => {
-			match (c.by_name.get(&object.id.name), &c.error, c.pending.is_some()) {
+			match (c.by_name.get(&object.id.name), &c.error, !c.pending.is_empty()) {
 				(Some(n), ..) => ui.set_text(r.count, n.format_into(&mut std::fmt::NumBuffer::new())),
 				(None, Some(e), _) => {
 					ui.set_text(r.count, "!");

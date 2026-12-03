@@ -217,12 +217,12 @@ impl Session {
 				let result = result.map(|()| String::new()).map_err(|e| e.to_string());
 				Reply::Landed(land(c, result, true))
 			},
-			Op::Count { model, generation, sql, count_sql } => {
+			Op::Count { model, generation, sql, count_sql, whole } => {
 				if self.stale(model, generation) {
 					return Reply::Counted(Err(Failed::Stale));
 				}
 				let _span = tracing::debug_span!("browse count", generation).entered();
-				Reply::Counted(count(&self.conn, &sql, count_sql.as_deref()))
+				Reply::Counted(count(&self.conn, &sql, count_sql.as_deref(), whole.as_ref()))
 			},
 			Op::Page { model, generation, sql, start, asked, lead, encoding, thumbs } => {
 				if self.stale(model, generation) {
@@ -668,8 +668,18 @@ fn apply_head(c: &mut Conn, xml: &str, path: &Path, warnings: &mut Vec<String>) 
 	}
 }
 
-/// Counts `sql`'s rows, or runs `count_sql` for them.
-fn count(c: &Conn, sql: &str, count_sql: Option<&str>) -> Result<u64, Failed> {
+/// Counts `sql`'s rows: what the connection knows of relation `whole` when
+/// `sql` reads all of it ([`Conn::known_rows`]), else by running
+/// `count_sql`, or `sql` wrapped in a count.
+fn count(
+	c: &Conn,
+	sql: &str,
+	count_sql: Option<&str>,
+	whole: Option<&ObjectId>,
+) -> Result<u64, Failed> {
+	if let Some(rows) = whole.and_then(|id| c.known_rows(id)) {
+		return Ok(rows);
+	}
 	match count_sql {
 		Some(sql) => c.query_value(sql).map(|v| match v {
 			Value::Integer(i) => u64::try_from(i).unwrap_or(0),
@@ -1385,6 +1395,51 @@ mod tests {
 	}
 
 	#[test]
+	fn a_data_file_counts_its_whole_table_from_what_opening_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("t.parquet");
+		let ids = arrow_array::Int64Array::from_iter_values(0..10_000);
+		let batch =
+			arrow_array::RecordBatch::try_from_iter([("id", Arc::new(ids) as arrow_array::ArrayRef)])
+				.unwrap();
+		let properties = parquet::file::properties::WriterProperties::builder()
+			.set_max_row_group_row_count(Some(1000))
+			.build();
+		let file = std::fs::File::create(&path).unwrap();
+		let mut writer =
+			parquet::arrow::ArrowWriter::try_new(file, batch.schema(), Some(properties)).unwrap();
+		writer.write(&batch).unwrap();
+		writer.close().unwrap();
+		let mut s = Session::new(Arc::new(Mutex::new(Default::default())), PageCaps::default());
+		let open = Op::Open {
+			target:  Target::File { path, read_only: true },
+			options: OpenOptions::default(),
+			quotes:  Quotes::Double,
+			project: None,
+		};
+		assert!(matches!(s.apply(1, open, &mut |_| {}), Reply::Opened(Ok(_))));
+		let mut count = |filter: &str, whole: Option<ObjectId>| {
+			let seen = s.conn().log().since(0).len();
+			let op = Op::Count {
+				model: 1,
+				generation: 0,
+				sql: format!("SELECT * FROM \"main\".\"t\"{filter}"),
+				count_sql: Some(format!("SELECT COUNT(*) FROM \"main\".\"t\"{filter}")),
+				whole,
+			};
+			let reply = s.apply(2, op, &mut |_| {});
+			let ran = s.conn().log().since(seen).len();
+			match reply {
+				Reply::Counted(Ok(rows)) => (rows, ran),
+				other => panic!("{other:?}"),
+			}
+		};
+		assert_eq!(count("", Some(ObjectId::main("t"))), (10_000, 0), "no statement counts it");
+		assert_eq!(count(" WHERE id < 2500", None), (2500, 1), "a filtered count runs");
+		assert_eq!(count("", Some(ObjectId::main("other"))).0, 10_000, "another relation counts");
+	}
+
+	#[test]
 	fn a_large_data_file_shows_its_leading_rows_while_the_rest_is_read() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("big.csv");
@@ -1418,7 +1473,13 @@ mod tests {
 			encoding:   None,
 			thumbs:     false,
 		};
-		let count = Op::Count { model: 1, generation: 0, sql, count_sql: None };
+		let count = Op::Count {
+			model:      1,
+			generation: 0,
+			sql:        sql.clone(),
+			count_sql:  None,
+			whole:      Some(ObjectId::main("big")),
+		};
 		let ops = [(1, open), (2, page), (3, count), (4, Op::Loaded)];
 		let first = answered(|out| {
 			for (ticket, op) in ops {
@@ -1509,6 +1570,7 @@ mod tests {
 			generation: 1,
 			sql:        String::from("SELECT * FROM t"),
 			count_sql:  None,
+			whole:      None,
 		};
 		assert!(matches!(s.apply(3, count, &mut |_| {}), Reply::Counted(Err(Failed::Stale))));
 		assert!(matches!(page(&mut s, 2, 0, 10), Reply::Paged(Ok(p)) if p.rows.len() == 1));

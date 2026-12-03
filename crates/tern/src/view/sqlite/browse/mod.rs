@@ -680,6 +680,7 @@ fn encoding_of(
 fn source_of(query: &Query, meta: &Meta, prefs: &SqliteSettings) -> Source {
 	let mut source = Source::new(query.select_sql(true), prefs);
 	source.count_sql = Some(query.count_sql());
+	source.whole = query.whole().cloned();
 	source.offset = 1;
 	source.encoding = query.encoding;
 	source.affinity = meta

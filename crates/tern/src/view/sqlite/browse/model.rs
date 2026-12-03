@@ -28,7 +28,7 @@ use std::{
 };
 
 use stencil_db::sqlite::{
-	Class, Value, data,
+	Class, ObjectId, Value, data,
 	ops::{Engine, Failed, Op, Page, Reply, Thumb, Ticket},
 	rows::RowCache,
 };
@@ -102,6 +102,9 @@ pub struct Source {
 	/// The count query; `None` counts `sql` itself (`SELECT COUNT(*) FROM
 	/// (sql)`, or by stepping for `PRAGMA`/`EXPLAIN`).
 	pub count_sql: Option<String>,
+	/// The relation `sql` shows every row of, unfiltered (the engine may
+	/// know its count without counting).
+	pub whole:     Option<ObjectId>,
 	/// Leading values per row that are not columns (1 for the browse
 	/// query's rowid, 0 for a plain query).
 	pub offset:    usize,
@@ -125,6 +128,7 @@ impl Source {
 		Self {
 			sql,
 			count_sql: None,
+			whole: None,
 			offset: 0,
 			encoding: None,
 			chunk: usize::try_from(settings.prefetch)
@@ -273,6 +277,7 @@ impl QueryModel {
 			generation: self.generation,
 			sql:        source.sql.clone(),
 			count_sql:  source.count_sql.clone(),
+			whole:      source.whole.clone(),
 		}));
 	}
 
@@ -740,6 +745,7 @@ mod tests {
 		Source {
 			sql: String::from("SELECT rowid, a FROM t"),
 			count_sql: None,
+			whole: None,
 			offset: 1,
 			encoding: None,
 			chunk,

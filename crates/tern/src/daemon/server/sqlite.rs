@@ -1052,6 +1052,7 @@ mod tests {
 					"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c",
 				),
 				count_sql:  None,
+				whole:      None,
 			}),
 		});
 		// An interrupt before the statement starts is lost: repeat until one

@@ -92,6 +92,11 @@ pub enum Op {
 		sql:        String,
 		/// The query counting it, when not `sql` itself.
 		count_sql:  Option<String>,
+		/// The relation `sql` reads every row of, unfiltered: an engine
+		/// that knows how many it holds (a data file's table) answers
+		/// without counting them.
+		#[serde(default)]
+		whole:      Option<ObjectId>,
 	},
 	/// Reads `asked` rows of model `model`'s query from row `start`;
 	/// skipped once the model moved past `generation`. → [`Reply::Paged`].

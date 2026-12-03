@@ -304,6 +304,13 @@ impl Query {
 			.unwrap_or_else(|| ident::quote(column))
 	}
 
+	/// The relation every row of which the query shows (it filters none),
+	/// which an engine may count without reading them
+	/// ([`crate::sqlite::ops::Op::Count`]).
+	pub fn whole(&self) -> Option<&ObjectId> {
+		(self.filters.is_empty() && self.global.is_empty()).then_some(&self.table)
+	}
+
 	/// The `WHERE` clause (empty without filters): every column filter
 	/// AND-ed, then each global term as an OR over the rowid and every
 	/// column, AND-ed (DB4S `buildWherePart`). Filters compare the
