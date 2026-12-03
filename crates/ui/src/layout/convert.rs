@@ -3,7 +3,7 @@
 use stencil_layout::{
 	self as engine, AlignContent, AlignItems, BoxKind, BoxSizing, Clear, Dimension, Display,
 	FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, LengthAuto, Line, MaxTrack,
-	MinTrack, Overflow, Point, Position, Rect, Size, Style,
+	MinTrack, Overflow, OverflowAlignment, Point, Position, Rect, Size, Style,
 };
 
 use crate::{
@@ -266,6 +266,21 @@ const fn align_content(k: Option<K>) -> Option<AlignContent> {
 	})
 }
 
+/// A computed `align-content` / `justify-content`: its keyword (`normal`
+/// as [`AlignContent::Normal`]) and `<overflow-position>`.
+fn content_alignment(v: &Value) -> (AlignContent, OverflowAlignment) {
+	let (overflow, position) = match v {
+		Value::Keyword(k) => (OverflowAlignment::Default, *k),
+		Value::Keywords(list) => match **list {
+			[K::Safe, position] => (OverflowAlignment::Safe, position),
+			[K::Unsafe, position] => (OverflowAlignment::Unsafe, position),
+			_ => return (AlignContent::Normal, OverflowAlignment::Default),
+		},
+		_ => return (AlignContent::Normal, OverflowAlignment::Default),
+	};
+	(align_content(Some(position)).unwrap_or(AlignContent::Normal), overflow)
+}
+
 /// One axis of a `grid-column` / `grid-row`: the start and end `<grid-line>`.
 const fn grid_placement(v: &Value) -> Line<GridPlacement> {
 	let (start, end) = match v {
@@ -308,7 +323,8 @@ pub(super) fn style(
 	} else {
 		Style::DEFAULT.inset
 	};
-	let container = matches!(flags.display, Display::Flex | Display::Grid);
+	let (align_content, align_content_overflow) = content_alignment(cs.get(P::AlignContent));
+	let (justify_content, justify_content_overflow) = content_alignment(cs.get(P::JustifyContent));
 	let style = Style {
 		display: flags.display,
 		kind: flags.kind,
@@ -355,14 +371,10 @@ pub(super) fn style(
 		align_self: align_items(cs.keyword(P::AlignSelf)),
 		justify_items: align_items(cs.keyword(P::JustifyItems)).unwrap_or(AlignItems::Normal),
 		justify_self: align_items(cs.keyword(P::JustifySelf)),
-		// Only flex and grid containers distribute content: a block
-		// container's `align-content` stays `normal`.
-		align_content: if container {
-			align_content(cs.keyword(P::AlignContent)).unwrap_or(AlignContent::Normal)
-		} else {
-			AlignContent::Normal
-		},
-		justify_content: align_content(cs.keyword(P::JustifyContent)).unwrap_or(AlignContent::Normal),
+		align_content,
+		align_content_overflow,
+		justify_content,
+		justify_content_overflow,
 		gap: Size {
 			width:  c.lp_or_zero(cs.get(P::ColumnGap)),
 			height: c.lp_or_zero(cs.get(P::RowGap)),

@@ -300,7 +300,7 @@ impl Envelope {
 		{
 			return None;
 		}
-		let scroll = doc.node(parent).painted_scroll();
+		let scroll = doc.node(parent).painted_scroll(doc.scale);
 		let at = [n.layout.x - scroll[0], n.layout.y - scroll[1]];
 		let ink = paint::emit::ink(doc, node);
 		let bounds = match self {

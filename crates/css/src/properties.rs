@@ -450,6 +450,12 @@ properties! {
 		OverflowWrap => "overflow-wrap", "normal", true, false, Layout;
 		TextWrap => "text-wrap", "wrap", true, false, Layout;
 		TextFit => "text-fit", "none", true, false, Layout;
+		// `none | trim-start | trim-end | trim-both` (css-inline-3 §6.2): trims
+		// a block container's first/last line box to `text-box-edge`.
+		TextBoxTrim => "text-box-trim", "none", false, false, Layout;
+		// `auto | <text-edge>` (css-inline-3 §6.3): the font metrics
+		// `text-box-trim` trims to.
+		TextBoxEdge => "text-box-edge", "auto", true, false, Layout;
 		TextTransform => "text-transform", "none", true, false, Layout;
 		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
 		// `normal | text | emoji | unicode` (css-fonts-4 §6.13): the default
@@ -600,6 +606,7 @@ properties! {
 		GridTemplate => "grid-template", [GridTemplateRows, GridTemplateColumns];
 		Grid => "grid", [GridTemplateRows, GridTemplateColumns, GridAutoFlow, GridAutoRows, GridAutoColumns];
 		Outline => "outline", [OutlineWidth, OutlineStyle, OutlineColor];
+		TextBox => "text-box", [TextBoxTrim, TextBoxEdge];
 	}
 }
 
@@ -711,6 +718,9 @@ const DISPLAY: &[K] = &[
 	K::WebkitBox,
 	K::WebkitInlineBox,
 ];
+/// `<content-position>` keywords an `<overflow-position>` may precede.
+const CONTENT_POSITION: &[K] =
+	&[K::Center, K::Start, K::End, K::FlexStart, K::FlexEnd, K::Left, K::Right];
 /// Box alignment keywords.
 const ALIGN: &[K] = &[
 	K::Normal,
@@ -830,6 +840,18 @@ const NUMERIC: &[K] = &[
 /// Parses a keyword into a value.
 fn kw(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
 	values::keyword(input, allowed).map(Value::Keyword)
+}
+
+/// `align-content` / `justify-content`: a box alignment keyword, or
+/// `safe`/`unsafe` before a `<content-position>`, kept as
+/// `Value::Keywords([overflow, position])`
+/// (<https://www.w3.org/TR/css-align-3/#overflow-values>).
+fn content_alignment(input: &mut Parser<'_>) -> PResult<Value> {
+	let Ok(overflow) = input.try_parse(|i| values::keyword(i, &[K::Safe, K::Unsafe])) else {
+		return kw(input, ALIGN);
+	};
+	let position = values::keyword(input, CONTENT_POSITION)?;
+	Ok(Value::Keywords([overflow, position].into()))
 }
 
 /// Parses one of `allowed` keywords, else a length.
@@ -1338,6 +1360,37 @@ fn color_scheme(input: &mut Parser<'_>) -> PResult<Value> {
 	kw_set(input, K::Normal, &[K::Light, K::Dark])
 }
 
+/// `text-box-trim` keywords.
+const TEXT_BOX_TRIM: &[K] = &[K::None, K::TrimStart, K::TrimEnd, K::TrimBoth];
+
+/// Parses `text-box-edge` (`auto | <text-edge>`, css-inline-3 §6.3), where
+/// `<text-edge>` is `[text | cap | ex | ideographic | ideographic-ink]
+/// [text | alphabetic | ideographic | ideographic-ink]?`: the over edge, then
+/// the under edge. A lone over keyword gives the under edge the same keyword
+/// when it names one (`text`, `ideographic`, `ideographic-ink`), else `text`.
+/// Canonical as Chrome serializes it: one keyword when the under edge is the
+/// one it implies (`cap` for `cap text`), else both.
+fn text_box_edge(input: &mut Parser<'_>) -> PResult<Value> {
+	if input.try_parse(|i| values::keyword(i, &[K::Auto])).is_ok() {
+		return Ok(Value::Keyword(K::Auto));
+	}
+	let over = values::keyword(input, &[K::Text, K::Cap, K::Ex, K::Ideographic, K::IdeographicInk])?;
+	let implied = match over {
+		K::Cap | K::Ex => K::Text,
+		k => k,
+	};
+	let under = input
+		.try_parse(|i| {
+			values::keyword(i, &[K::Text, K::Alphabetic, K::Ideographic, K::IdeographicInk])
+		})
+		.unwrap_or(implied);
+	Ok(if under == implied {
+		Value::Keyword(over)
+	} else {
+		Value::Keywords([over, under].into())
+	})
+}
+
 /// Parses `vertical-align`.
 fn vertical_align(input: &mut Parser<'_>) -> PResult<Value> {
 	length_or(
@@ -1380,12 +1433,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::FlexDirection => kw(input, &[K::Row, K::RowReverse, K::Column, K::ColumnReverse]),
 		P::FlexWrap => kw(input, &[K::Nowrap, K::Wrap, K::WrapReverse]),
 		P::FlexGrow | P::FlexShrink | P::StrokeMiterlimit => non_negative(input),
-		P::AlignItems
-		| P::AlignSelf
-		| P::AlignContent
-		| P::JustifyContent
-		| P::JustifyItems
-		| P::JustifySelf => kw(input, ALIGN),
+		P::AlignItems | P::AlignSelf | P::JustifyItems | P::JustifySelf => kw(input, ALIGN),
+		P::AlignContent | P::JustifyContent => content_alignment(input),
 		P::RowGap | P::ColumnGap => length_or(input, &[K::Normal], false),
 		P::GridTemplateColumns | P::GridTemplateRows => grid_tracks(input),
 		P::GridAutoColumns | P::GridAutoRows => auto_tracks(input).map(Value::GridTracks),
@@ -1484,6 +1533,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TextDecorationSkipInk => kw(input, &[K::Auto, K::None]),
 		P::StencilEllipsisAt => kw(input, &[K::End, K::Middle, K::Path]),
 		P::FieldSizing => kw(input, &[K::Fixed, K::Content]),
+		P::TextBoxTrim => kw(input, TEXT_BOX_TRIM),
+		P::TextBoxEdge => text_box_edge(input),
 		P::LineClamp => {
 			if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::None])) {
 				return Ok(Value::Keyword(k));
@@ -2424,6 +2475,45 @@ fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
 	])
 }
 
+/// Expands `text-box` (`normal | <'text-box-trim'> || <'text-box-edge'>`,
+/// css-inline-3 §6.1): `normal` is `none auto`; an edge alone trims both
+/// sides, a trim alone keeps the edge `auto`.
+fn text_box(input: &mut Parser<'_>) -> PResult<Expanded> {
+	if input
+		.try_parse(|i| i.expect_ident_matching("normal"))
+		.is_ok()
+	{
+		return Ok(vec![
+			(Property::TextBoxTrim, Value::Keyword(K::None)),
+			(Property::TextBoxEdge, Value::Keyword(K::Auto)),
+		]);
+	}
+	let (mut trim, mut edge) = (None, None);
+	while !input.is_exhausted() {
+		if trim.is_none()
+			&& let Ok(t) = input.try_parse(|i| kw(i, TEXT_BOX_TRIM))
+		{
+			trim = Some(t);
+			continue;
+		}
+		if edge.is_none()
+			&& let Ok(e) = input.try_parse(text_box_edge)
+		{
+			edge = Some(e);
+			continue;
+		}
+		let token = input.next()?.clone();
+		return unexpected(&token);
+	}
+	if trim.is_none() && edge.is_none() {
+		return invalid(stencil_i18n::tr!("error.expected_a_keyword"));
+	}
+	Ok(vec![
+		(Property::TextBoxTrim, trim.unwrap_or(Value::Keyword(K::TrimBoth))),
+		(Property::TextBoxEdge, edge.unwrap_or(Value::Keyword(K::Auto))),
+	])
+}
+
 /// Expands `grid-template` (`none` or `rows / columns`).
 fn grid_template(input: &mut Parser<'_>) -> PResult<Expanded> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
@@ -2656,6 +2746,7 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::GridTemplate => grid_template(input),
 			P::Grid => grid(input),
 			P::Outline => outline(input),
+			P::TextBox => text_box(input),
 			other => invalid(stencil_i18n::tr!("error.is_not_a_shorthand", detail = other.name())),
 		}
 	})

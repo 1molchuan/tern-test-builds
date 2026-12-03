@@ -1,7 +1,7 @@
 //! Box alignment shared by block, flex and grid layout
 //! (<https://www.w3.org/TR/css-align-3/>).
 
-use crate::style::{AlignContent, Overflow};
+use crate::style::{AlignContent, Overflow, OverflowAlignment};
 
 /// The first baseline of a box as used to align it, given the baseline it
 /// reported, its border-box height and its `overflow-y`. A scroll
@@ -40,19 +40,21 @@ pub fn contributed_baseline(
 /// `flex-start` or `center`, and then, as they gain `safe` semantics,
 /// `start` when the items overflow
 /// (<https://www.w3.org/TR/css-align-3/#distribution-values>,
-/// <https://github.com/w3c/csswg-drafts/issues/10154>). Callers resolve
-/// `normal` first (unresolved, it acts as `stretch`).
+/// <https://github.com/w3c/csswg-drafts/issues/10154>), as does any keyword
+/// whose `overflow` is `safe`. Callers resolve `normal` first (unresolved,
+/// it acts as `stretch`).
 pub fn apply_alignment_fallback(
 	free_space: f32,
 	num_items: usize,
 	alignment: AlignContent,
+	overflow: OverflowAlignment,
 ) -> AlignContent {
 	debug_assert!(alignment != AlignContent::Normal, "normal resolves before content alignment");
 	let mut keyword = match alignment {
 		AlignContent::Normal => AlignContent::Stretch,
 		keyword => keyword,
 	};
-	let mut safe = false;
+	let mut safe = overflow == OverflowAlignment::Safe;
 	if num_items <= 1 || free_space <= 0.0 {
 		(keyword, safe) = match keyword {
 			AlignContent::Stretch | AlignContent::SpaceBetween => (AlignContent::FlexStart, true),

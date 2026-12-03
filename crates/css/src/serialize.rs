@@ -755,13 +755,17 @@ impl Property {
 	/// `overscroll-behavior`, `place-items`, `place-content`,
 	/// `contain-intrinsic-size`) writes one value when both are equal
 	/// (Chrome's `overscroll-behavior: none none` reads back `none`); `grid`
-	/// writes the one of its forms the values fit ([`write_grid`]); the
-	/// others write every longhand's value, space-separated.
+	/// writes the one of its forms the values fit ([`write_grid`]),
+	/// `text-box` its shortest form ([`write_text_box`]); the others write
+	/// every longhand's value, space-separated.
 	#[must_use]
 	pub fn shorthand_css<'v>(self, values: &'v [&'v Value]) -> impl Display + 'v {
 		fmt::from_fn(move |f| {
 			if let (Self::Grid, &[rows, columns, flow, auto_rows, auto_columns]) = (self, values) {
 				return write_grid([rows, columns, flow, auto_rows, auto_columns], f);
+			}
+			if let (Self::TextBox, &[trim, edge]) = (self, values) {
+				return write_text_box(trim, edge, f);
 			}
 			let pair = matches!(
 				self,
@@ -790,6 +794,19 @@ impl Property {
 			}
 			Ok(())
 		})
+	}
+}
+
+/// The `text-box` shorthand from its trim and edge, shortest first as
+/// Chrome serializes it: `normal` for `none auto`, the edge alone when it
+/// trims both sides, the trim alone when the edge is `auto`.
+fn write_text_box(trim: &Value, edge: &Value, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+	let (trim_css, edge_css) = (trim.css(Property::TextBoxTrim), edge.css(Property::TextBoxEdge));
+	match (trim, edge) {
+		(Value::Keyword(Keyword::None), Value::Keyword(Keyword::Auto)) => f.write_str("normal"),
+		(_, Value::Keyword(Keyword::Auto)) => write!(f, "{trim_css}"),
+		(Value::Keyword(Keyword::TrimBoth), _) => write!(f, "{edge_css}"),
+		_ => write!(f, "{trim_css} {edge_css}"),
 	}
 }
 
@@ -907,7 +924,10 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 					| P::FontVariantNumeric
 					| P::ScrollSnapType
 					| P::ScrollSnapAlign
-					| P::GridAutoFlow,
+					| P::GridAutoFlow
+					| P::TextBoxEdge
+					| P::AlignContent
+					| P::JustifyContent,
 				) => " ",
 				_ => ", ",
 			};
@@ -1638,6 +1658,87 @@ mod tests {
 		all(Property::FontVariantNumeric, &["tabular-nums slashed-zero", "normal"]);
 		all(Property::ScrollSnapType, &["x mandatory", "both", "none"]);
 		all(Property::ScrollSnapAlign, &["start center", "end"]);
+	}
+
+	#[test]
+	fn text_box_family() {
+		use Keyword as K;
+		let kw = Value::Keyword;
+		let (trim, edge) = (Property::TextBoxTrim, Property::TextBoxEdge);
+		all(trim, &["none", "trim-start", "trim-end", "trim-both"]);
+		all(edge, &["auto", "text", "cap alphabetic", "ex", "ideographic", "ideographic-ink text"]);
+		// A lone over edge implies its own under keyword where one exists, else
+		// `text`: the implied pair serializes as the lone keyword.
+		assert_eq!(parse_value(edge, "cap text").ok(), Some(kw(K::Cap)));
+		assert_eq!(parse_value(edge, "text text").ok(), Some(kw(K::Text)));
+		assert_eq!(parse_value(edge, "ideographic ideographic").ok(), Some(kw(K::Ideographic)));
+		assert_eq!(
+			parse_value(edge, "text alphabetic").ok(),
+			Some(Value::Keywords([K::Text, K::Alphabetic].into()))
+		);
+		for (property, bad) in [
+			(trim, "trim-start trim-end"),
+			(trim, "auto"),
+			(edge, "alphabetic"),
+			(edge, "cap cap"),
+			(edge, "text alphabetic text"),
+			(edge, "auto text"),
+			(edge, "none"),
+		] {
+			assert!(parse_value(property, bad).is_err(), "{}: {bad} parsed", property.name());
+		}
+		let expanded = |text: &str| crate::parse_expanded(Property::TextBox, text).ok();
+		let pair = |t, e: Value| Some(vec![(trim, kw(t)), (edge, e)]);
+		assert_eq!(expanded("normal"), pair(K::None, kw(K::Auto)));
+		// A trim alone keeps the edge `auto`; an edge alone trims both sides.
+		assert_eq!(expanded("trim-start"), pair(K::TrimStart, kw(K::Auto)));
+		assert_eq!(
+			expanded("cap alphabetic"),
+			pair(K::TrimBoth, Value::Keywords([K::Cap, K::Alphabetic].into()))
+		);
+		assert_eq!(expanded("ex"), pair(K::TrimBoth, kw(K::Ex)));
+		assert_eq!(expanded("trim-end text"), pair(K::TrimEnd, kw(K::Text)));
+		assert_eq!(expanded("cap trim-both"), pair(K::TrimBoth, kw(K::Cap)));
+		for bad in [
+			"",
+			"normal trim-both",
+			"trim-start trim-end",
+			"cap ex",
+			"text cap",
+			"alphabetic",
+			"trim-both cap,",
+		] {
+			assert_eq!(expanded(bad), None, "{bad} parsed");
+		}
+		// Serialized shortest first, and read back the same.
+		for (text, css) in [
+			("normal", "normal"),
+			("none auto", "normal"),
+			("trim-both", "trim-both"),
+			("trim-both cap alphabetic", "cap alphabetic"),
+			("trim-start", "trim-start"),
+			("trim-end ex", "trim-end ex"),
+			("none text", "none text"),
+		] {
+			let values: Vec<Value> = expanded(text)
+				.unwrap()
+				.into_iter()
+				.map(|(_, v)| v)
+				.collect();
+			let refs: Vec<&Value> = values.iter().collect();
+			let out = Property::TextBox.shorthand_css(&refs).to_string();
+			assert_eq!(out, css, "{text}");
+			assert_eq!(expanded(&out), expanded(text), "{text} -> {out}");
+		}
+	}
+
+	#[test]
+	fn content_alignment_overflow_position() {
+		all(Property::AlignContent, &["center", "safe center", "unsafe end", "space-between"]);
+		all(Property::JustifyContent, &["safe flex-start", "unsafe right"]);
+		for bad in ["safe", "safe space-between", "center safe", "safe unsafe center"] {
+			assert!(parse_value(Property::AlignContent, bad).is_err(), "{bad} parsed");
+		}
 	}
 
 	#[test]

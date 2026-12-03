@@ -109,6 +109,13 @@ pub(super) struct AnonBox {
 	pub children:  Vec<NodeId>,
 	/// Whether this is an anonymous flex/grid item (else an anonymous block).
 	pub flex_item: bool,
+	/// Whether its lines open the holder's in-flow content (the first in-flow
+	/// child of a block container), so its first line is the holder's first
+	/// formatted line, which `text-box-trim: trim-start` trims.
+	first_lines:   bool,
+	/// Whether its lines close it: its last line is the holder's last
+	/// formatted line (`trim-end`).
+	last_lines:    bool,
 	/// Layout cache.
 	pub cache:     Cache,
 	/// Unrounded layout (location relative to the holder's border box).
@@ -169,6 +176,17 @@ impl AnonBox {
 		self.results.clear();
 	}
 
+	/// Records whether the box holds its holder's first and last formatted
+	/// lines ([`Self::first_lines`], [`Self::last_lines`]); a change makes it
+	/// stale, as its paragraph's trim follows them.
+	pub(super) const fn set_formatted_lines(&mut self, first: bool, last: bool) {
+		if self.first_lines != first || self.last_lines != last {
+			self.first_lines = first;
+			self.last_lines = last;
+			self.stale();
+		}
+	}
+
 	/// Marks the items out of date (the content, its styles or the holder's
 	/// may have changed) and drops the cached sizes. The next measure builds
 	/// them again and keeps the shaped text when they came out the same.
@@ -204,6 +222,8 @@ impl AnonBox {
 			&& matches!(para.white_space, text::WhiteSpace::NoWrap | text::WhiteSpace::Pre);
 		// `line-clamp` applies to block containers, whose lines these are.
 		para.line_clamp = para.line_clamp.filter(|_| !self.flex_item);
+		// So does `text-box-trim`, to the holder's first and last lines.
+		para.trim = style::text_box_trim(holder, self.first_lines, self.last_lines);
 		self.para = para;
 		let children = std::mem::take(&mut self.children);
 		for &c in &children {

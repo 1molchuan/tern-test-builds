@@ -94,7 +94,7 @@ fn paragraph_point(
 	pos: gfx::Vec2,
 ) -> Option<gfx::Vec2> {
 	let at = paint::to_local(doc, holder, pos.x, pos.y)?;
-	let scroll = doc.node(holder).painted_scroll();
+	let scroll = doc.node(holder).painted_scroll(doc.scale);
 	Some(at + scroll - inline.origin)
 }
 
@@ -288,7 +288,7 @@ fn paragraph_to_viewport(
 	holder: NodeId,
 	inline: &InlineLayout,
 ) -> impl Fn(gfx::Rect) -> gfx::Rect {
-	let scroll = doc.node(holder).painted_scroll();
+	let scroll = doc.node(holder).painted_scroll(doc.scale);
 	let (ox, oy) = (inline.origin.x, inline.origin.y);
 	let m = paint::to_viewport(doc, holder);
 	move |r| {

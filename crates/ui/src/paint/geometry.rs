@@ -154,9 +154,9 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> Vec2 {
 	let sl = &doc.node(scroller).layout;
 	let client = doc.client_size(scroller);
 	let client = [client.w, client.h];
-	// Whole px like the painted offset it is placed against, so a stuck box
-	// holds still while the scroller pans by fractions of a pixel.
-	let scroll = doc.node(scroller).scroll.map(snap);
+	// Whole device px like the painted offset it is placed against, so a
+	// stuck box holds still while the scroller pans by fractions of a pixel.
+	let scroll = doc.node(scroller).scroll.map(|v| snap(v, doc.scale));
 	// Rects in the scroll container's padding-box content space (scrolled
 	// content coordinates).
 	let border = Vec2::new(sl.border.left, sl.border.top);
@@ -229,7 +229,7 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	let l = &n.layout;
 	let parent = layout::layout_parent(doc, node);
 	let fixed = n.style.computed.is(Property::Position, css::Keyword::Fixed);
-	let painted = parent.map_or_default(|p| doc.node(p).painted_scroll());
+	let painted = parent.map_or_default(|p| doc.node(p).painted_scroll(doc.scale));
 	let scroll = match (content, fixed) {
 		(false, false) => painted,
 		(true, true) => -painted,
@@ -337,26 +337,29 @@ pub fn contains_rounded(r: &gfx::Rect, radii: &gfx::Radii, x: f32, y: f32) -> bo
 	true
 }
 
-/// Rounds a coordinate to whole CSS px, half up. The value is first
-/// quantized to Blink's `LayoutUnit` (1/64 px) so an f32 sum that lands a
-/// hair under `.5` (775.4999…) rounds like the exact layout value.
-pub fn snap(v: f32) -> f32 {
-	((v * 64.0).round() / 64.0 + 0.5).floor()
+/// Rounds CSS px coordinate `v` to whole device pixels (`scale` of them per
+/// CSS px), half up: Blink lays out in device pixels (zoom-for-DSF) and
+/// snaps there. The value is first quantized to Blink's `LayoutUnit` (1/64
+/// device pixel) so an f32 sum that lands a hair under `.5` (775.4999…)
+/// rounds like the exact layout value.
+pub fn snap(v: f32, scale: f32) -> f32 {
+	((v * scale * 64.0).round() / 64.0 + 0.5).floor() / scale
 }
 
-/// Rounds `v` to whole CSS px measured from `origin`: Blink snaps in the local
-/// space of the nearest transform node, whose origin may itself sit at a
-/// fractional (unrounded) translation.
-pub fn snap_from(v: f32, origin: f32) -> f32 {
-	snap(v - origin) + origin
+/// Rounds `v` to whole device pixels measured from `origin` (see [`snap`]):
+/// Blink snaps in the local space of the nearest transform node, whose
+/// origin may itself sit at a fractional (unrounded) translation.
+pub fn snap_from(v: f32, origin: f32, scale: f32) -> f32 {
+	snap(v - origin, scale) + origin
 }
 
 /// Pixel-snaps a box like Blink's `ToPixelSnappedRect`: each edge rounds to
-/// whole CSS px (half up) from the snapping origin `at` (see [`snap_from`]),
-/// before the device scale applies.
-pub fn snap_rect(r: gfx::Rect, at: Vec2) -> gfx::Rect {
-	let (x, y) = (snap_from(r.x, at.x), snap_from(r.y, at.y));
-	let (rr, b) = (snap_from(r.x + r.w, at.x), snap_from(r.y + r.h, at.y));
+/// whole device pixels (half up) from the snapping origin `at` (see
+/// [`snap_from`]). An odd-sized box centered in an even-sized one (13 px in
+/// 26) lies on a half CSS px, a whole device pixel at 2x, and stays there.
+pub fn snap_rect(r: gfx::Rect, at: Vec2, scale: f32) -> gfx::Rect {
+	let (x, y) = (snap_from(r.x, at.x, scale), snap_from(r.y, at.y, scale));
+	let (rr, b) = (snap_from(r.x + r.w, at.x, scale), snap_from(r.y + r.h, at.y, scale));
 	gfx::Rect::new(x, y, (rr - x).max(0.0), (b - y).max(0.0))
 }
 
@@ -375,12 +378,16 @@ pub struct BoxGeom {
 
 impl BoxGeom {
 	/// The geometry of `node` with its border box at `origin`, pixel-snapped
-	/// to whole CSS px from snapping origin `at` like Blink paints boxes.
-	pub fn of(doc: &Document, node: NodeId, origin: Vec2, at: Vec2) -> Self {
+	/// to whole device pixels (`scale` per CSS px) from snapping origin `at`
+	/// like Blink paints boxes.
+	pub fn of(doc: &Document, node: NodeId, origin: Vec2, at: Vec2, scale: f32) -> Self {
 		let n = doc.node(node);
 		let l = &n.layout;
-		let border =
-			snap_rect(gfx::Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)), at);
+		let border = snap_rect(
+			gfx::Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)),
+			at,
+			scale,
+		);
 		let set = super::look::Look::of_node(n).transforms;
 		let radii = if set != 0
 			&& let Some(r) = crate::extension::local_radii(doc, node, set)
@@ -567,14 +574,21 @@ mod tests {
 	}
 
 	#[test]
-	fn boxes_snap_edges_to_whole_css_px_half_up() {
-		let r = snap_rect(gfx::Rect::new(1267.25, 604.5, 10.5, 20.0), Vec2::ZERO);
-		assert_eq!(r, gfx::Rect::new(1267.0, 605.0, 11.0, 20.0));
+	fn boxes_snap_edges_to_whole_device_pixels_half_up() {
+		let r = gfx::Rect::new(1267.25, 604.5, 10.5, 20.0);
+		assert_eq!(snap_rect(r, Vec2::ZERO, 1.0), gfx::Rect::new(1267.0, 605.0, 11.0, 20.0));
+		assert_eq!(snap_rect(r, Vec2::ZERO, 2.0), gfx::Rect::new(1267.5, 604.5, 10.5, 20.0));
+		// 13 px centered in a 26 px chip: a half CSS px is a whole device
+		// pixel at 2x, where the box stays centered.
+		let icon = gfx::Rect::new(220.0, 762.5, 13.0, 13.0);
+		assert_eq!(snap_rect(icon, Vec2::ZERO, 2.0), icon);
+		assert_eq!(snap_rect(icon, Vec2::ZERO, 1.0).y, 763.0);
 		// An f32 sum a hair under a LayoutUnit half still rounds up.
-		assert_eq!(snap(775.499_9), 776.0);
+		assert_eq!(snap(775.499_9, 1.0), 776.0);
+		assert_eq!(snap(775.249_9, 2.0), 775.5);
 		// Under a translate(0.3px, 0.6px) the edges keep the fractional origin.
-		let r = snap_rect(gfx::Rect::new(10.55, 20.6, 5.0, 5.0), Vec2::new(0.3, 0.6));
-		assert!((r.x - 10.3).abs() < 1e-4 && (r.y - 20.6).abs() < 1e-4, "{r:?}");
+		let r = snap_rect(gfx::Rect::new(10.55, 20.6, 5.0, 5.0), Vec2::new(0.3, 0.6), 2.0);
+		assert!((r.x - 10.8).abs() < 1e-4 && (r.y - 20.6).abs() < 1e-4, "{r:?}");
 	}
 
 	#[test]

@@ -7,7 +7,7 @@ use crate::{
 	geometry::{AbsoluteAxis, InBothAbsAxis, Line, Point, Rect, Size},
 	overflow,
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
-	style::{AlignContent, AlignItems, AvailableSpace, BoxSizing},
+	style::{AlignContent, AlignItems, AvailableSpace, BoxSizing, OverflowAlignment},
 	tree::{Layout, LayoutTree, NodeId, SizingMode},
 };
 
@@ -20,6 +20,7 @@ pub(super) fn align_tracks(
 	border: Line<f32>,
 	tracks: &mut [GridTrack],
 	track_alignment_style: AlignContent,
+	overflow: OverflowAlignment,
 ) {
 	let used_size: f32 = tracks.iter().map(|track| track.base_size).sum();
 	let free_space = grid_container_content_box_size - used_size;
@@ -37,7 +38,8 @@ pub(super) fn align_tracks(
 	// alignment so we simply pass zero here. Grid layout is never reversed.
 	let gap = 0.0;
 	let layout_is_reversed = false;
-	let track_alignment = apply_alignment_fallback(free_space, num_tracks, track_alignment_style);
+	let track_alignment =
+		apply_alignment_fallback(free_space, num_tracks, track_alignment_style, overflow);
 
 	// If every track is collapsed then no track receives the alignment offset
 	// below, but the grid's lines should still be aligned within the

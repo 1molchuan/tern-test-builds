@@ -491,6 +491,19 @@ pub enum AlignContent {
 	SpaceEvenly,
 }
 
+/// The `<overflow-position>` of `align-content` / `justify-content`
+/// (<https://www.w3.org/TR/css-align-3/#overflow-values>).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum OverflowAlignment {
+	/// Neither keyword: each algorithm's default.
+	#[default]
+	Default,
+	/// `safe`: content that overflows the box aligns as `start`.
+	Safe,
+	/// `unsafe`: the alignment holds whatever overflows.
+	Unsafe,
+}
+
 /// `flex-direction`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlexDirection {
@@ -642,134 +655,140 @@ pub enum GridPlacement {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
 	/// The formatting context the box establishes.
-	pub display:               Display,
+	pub display: Display,
 	/// Tables, replaced content and form controls size and align
 	/// differently.
-	pub kind:                  BoxKind,
+	pub kind: BoxKind,
 	/// Which box `size`, `min_size` and `max_size` apply to.
-	pub box_sizing:            BoxSizing,
+	pub box_sizing: BoxSizing,
 	/// `overflow-x` / `overflow-y`.
-	pub overflow:              Point<Overflow>,
+	pub overflow: Point<Overflow>,
 	/// In flow or absolutely positioned.
-	pub position:              Position,
+	pub position: Position,
 	/// `float`: a child of a block container taken out of the flow to one
 	/// side ([`crate::float`]); other containers ignore it.
-	pub float:                 Float,
+	pub float: Float,
 	/// `clear`: which earlier floats of its block formatting context a
 	/// block-level box goes below.
-	pub clear:                 Clear,
+	pub clear: Clear,
 	/// `left`, `right`, `top`, `bottom`: relative offsets in flow, the
 	/// containing-block insets of an absolute box.
-	pub inset:                 Rect<LengthAuto>,
+	pub inset: Rect<LengthAuto>,
 	/// `width` / `height`.
-	pub size:                  Size<Dimension>,
+	pub size: Size<Dimension>,
 	/// `min-width` / `min-height` (`auto`: automatic minimum size).
-	pub min_size:              Size<LengthAuto>,
+	pub min_size: Size<LengthAuto>,
 	/// `max-width` / `max-height` (`auto`: `none`).
-	pub max_size:              Size<LengthAuto>,
+	pub max_size: Size<LengthAuto>,
 	/// Margins (percentages of the containing block's width).
-	pub margin:                Rect<LengthAuto>,
+	pub margin: Rect<LengthAuto>,
 	/// Padding (percentages of the containing block's width).
-	pub padding:               Rect<Length>,
+	pub padding: Rect<Length>,
 	/// Border widths.
-	pub border:                Rect<Length>,
+	pub border: Rect<Length>,
 	/// `align-items` of a flex or grid container.
-	pub align_items:           AlignItems,
+	pub align_items: AlignItems,
 	/// `align-self` (`None`: `auto`).
-	pub align_self:            Option<AlignItems>,
+	pub align_self: Option<AlignItems>,
 	/// `justify-items` of a grid container.
-	pub justify_items:         AlignItems,
+	pub justify_items: AlignItems,
 	/// `justify-self` (`None`: `auto`).
-	pub justify_self:          Option<AlignItems>,
-	/// `align-content` of a flex or grid container.
-	pub align_content:         AlignContent,
+	pub justify_self: Option<AlignItems>,
+	/// `align-content` of a block, flex or grid container.
+	pub align_content: AlignContent,
+	/// The `<overflow-position>` of `align-content`.
+	pub align_content_overflow: OverflowAlignment,
 	/// `justify-content` of a flex or grid container.
-	pub justify_content:       AlignContent,
+	pub justify_content: AlignContent,
+	/// The `<overflow-position>` of `justify-content`.
+	pub justify_content_overflow: OverflowAlignment,
 	/// `column-gap` (width) and `row-gap` (height).
-	pub gap:                   Size<Length>,
+	pub gap: Size<Length>,
 	/// `flex-direction`.
-	pub flex_direction:        FlexDirection,
+	pub flex_direction: FlexDirection,
 	/// `flex-wrap`.
-	pub flex_wrap:             FlexWrap,
+	pub flex_wrap: FlexWrap,
 	/// `flex-basis`.
-	pub flex_basis:            Dimension,
+	pub flex_basis: Dimension,
 	/// `flex-grow`.
-	pub flex_grow:             f32,
+	pub flex_grow: f32,
 	/// `flex-shrink`.
-	pub flex_shrink:           f32,
+	pub flex_shrink: f32,
 	/// `grid-template-rows`, `repeat()`s expanded (no line names).
-	pub grid_template_rows:    Vec<TrackSize>,
+	pub grid_template_rows: Vec<TrackSize>,
 	/// `grid-template-columns`.
 	pub grid_template_columns: Vec<TrackSize>,
 	/// `grid-auto-rows`: the sizes implicit rows repeat (empty: `auto`).
-	pub grid_auto_rows:        Vec<TrackSize>,
+	pub grid_auto_rows: Vec<TrackSize>,
 	/// `grid-auto-columns`: the sizes implicit columns repeat (empty:
 	/// `auto`).
-	pub grid_auto_columns:     Vec<TrackSize>,
+	pub grid_auto_columns: Vec<TrackSize>,
 	/// `grid-auto-flow`.
-	pub grid_auto_flow:        GridAutoFlow,
+	pub grid_auto_flow: GridAutoFlow,
 	/// `grid-row-start` / `grid-row-end`.
-	pub grid_row:              Line<GridPlacement>,
+	pub grid_row: Line<GridPlacement>,
 	/// `grid-column-start` / `grid-column-end`.
-	pub grid_column:           Line<GridPlacement>,
+	pub grid_column: Line<GridPlacement>,
 }
 
 impl Style {
 	/// The style of an anonymous block or of a box with initial values.
 	pub const DEFAULT: Self = Self {
-		display:               Display::Block,
-		kind:                  BoxKind::Plain,
-		box_sizing:            BoxSizing::ContentBox,
-		overflow:              Point { x: Overflow::Visible, y: Overflow::Visible },
-		position:              Position::Relative,
-		float:                 Float::None,
-		clear:                 Clear::None,
-		inset:                 Rect {
+		display: Display::Block,
+		kind: BoxKind::Plain,
+		box_sizing: BoxSizing::ContentBox,
+		overflow: Point { x: Overflow::Visible, y: Overflow::Visible },
+		position: Position::Relative,
+		float: Float::None,
+		clear: Clear::None,
+		inset: Rect {
 			left:   LengthAuto::Auto,
 			right:  LengthAuto::Auto,
 			top:    LengthAuto::Auto,
 			bottom: LengthAuto::Auto,
 		},
-		size:                  Size { width: Dimension::Auto, height: Dimension::Auto },
-		min_size:              Size { width: LengthAuto::Auto, height: LengthAuto::Auto },
-		max_size:              Size { width: LengthAuto::Auto, height: LengthAuto::Auto },
-		margin:                Rect {
+		size: Size { width: Dimension::Auto, height: Dimension::Auto },
+		min_size: Size { width: LengthAuto::Auto, height: LengthAuto::Auto },
+		max_size: Size { width: LengthAuto::Auto, height: LengthAuto::Auto },
+		margin: Rect {
 			left:   LengthAuto::ZERO,
 			right:  LengthAuto::ZERO,
 			top:    LengthAuto::ZERO,
 			bottom: LengthAuto::ZERO,
 		},
-		padding:               Rect {
+		padding: Rect {
 			left:   Length::ZERO,
 			right:  Length::ZERO,
 			top:    Length::ZERO,
 			bottom: Length::ZERO,
 		},
-		border:                Rect {
+		border: Rect {
 			left:   Length::ZERO,
 			right:  Length::ZERO,
 			top:    Length::ZERO,
 			bottom: Length::ZERO,
 		},
-		align_items:           AlignItems::Normal,
-		align_self:            None,
-		justify_items:         AlignItems::Normal,
-		justify_self:          None,
-		align_content:         AlignContent::Normal,
-		justify_content:       AlignContent::Normal,
-		gap:                   Size { width: Length::ZERO, height: Length::ZERO },
-		flex_direction:        FlexDirection::Row,
-		flex_wrap:             FlexWrap::NoWrap,
-		flex_basis:            Dimension::Auto,
-		flex_grow:             0.0,
-		flex_shrink:           1.0,
-		grid_template_rows:    Vec::new(),
+		align_items: AlignItems::Normal,
+		align_self: None,
+		justify_items: AlignItems::Normal,
+		justify_self: None,
+		align_content: AlignContent::Normal,
+		align_content_overflow: OverflowAlignment::Default,
+		justify_content: AlignContent::Normal,
+		justify_content_overflow: OverflowAlignment::Default,
+		gap: Size { width: Length::ZERO, height: Length::ZERO },
+		flex_direction: FlexDirection::Row,
+		flex_wrap: FlexWrap::NoWrap,
+		flex_basis: Dimension::Auto,
+		flex_grow: 0.0,
+		flex_shrink: 1.0,
+		grid_template_rows: Vec::new(),
 		grid_template_columns: Vec::new(),
-		grid_auto_rows:        Vec::new(),
-		grid_auto_columns:     Vec::new(),
-		grid_auto_flow:        GridAutoFlow::Row,
-		grid_row:              Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
-		grid_column:           Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
+		grid_auto_rows: Vec::new(),
+		grid_auto_columns: Vec::new(),
+		grid_auto_flow: GridAutoFlow::Row,
+		grid_row: Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
+		grid_column: Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
 	};
 }
 

@@ -103,7 +103,7 @@ pub struct Geo {
 	pub space:  u32,
 	/// Snapping origin in `space` (the nearest transform node's local origin,
 	/// possibly at a fractional translation): box edges and baselines round
-	/// to whole CSS px from here.
+	/// to whole device pixels from here.
 	pub snap:   Vec2,
 }
 
@@ -1175,8 +1175,15 @@ impl Plan {
 
 	/// The renderer's local layer transform. With slot replay deferred,
 	/// compose the new sample at the last emitted origin. The caller
-	/// guarantees that no placement depends on a changing space.
-	pub(super) fn slot_transform(&self, node: NodeId, n: &Node, deferred: bool) -> Option<Mat4> {
+	/// guarantees that no placement depends on a changing space. `scale`:
+	/// device pixels per CSS px.
+	pub(super) fn slot_transform(
+		&self,
+		node: NodeId,
+		n: &Node,
+		deferred: bool,
+		scale: f32,
+	) -> Option<Mat4> {
 		let Item::Push { space: Some(space), .. } = self.items[self.push(node)?] else {
 			return None;
 		};
@@ -1189,7 +1196,7 @@ impl Plan {
 		// present in the plan, shares the unchanged layout basis.
 		t.local = geometry::transform(&n.style.computed, n.layout.width, n.layout.height)
 			.unwrap_or(Mat4::IDENTITY);
-		Some(self.matrix(&t))
+		Some(self.matrix(&t, scale))
 	}
 
 	/// What a hit test last worked out of box `node` and its run, while it
@@ -1587,7 +1594,7 @@ impl Plan {
 			Step::Place { node, geo, base, parent, scroll, sticky } => {
 				let l = &doc.node(node).layout;
 				let base = self.origin_in(base, self.geos[geo as usize].space);
-				let scroll = scroll.map_or_default(|p| doc.node(p).painted_scroll());
+				let scroll = scroll.map_or_default(|p| doc.node(p).painted_scroll(doc.scale));
 				let sticky = if sticky {
 					geometry::sticky_offset(doc, node)
 				} else {
@@ -1609,7 +1616,7 @@ impl Plan {
 					return false;
 				}
 				let t = *t;
-				let m = self.matrix(&t);
+				let m = self.matrix(&t, doc.scale);
 				self.apply(outcome, t.outer, m, t.force_space)
 			},
 			Step::Clip { node, clip, geo, axes } => {
@@ -1763,22 +1770,22 @@ impl Plan {
 	}
 
 	/// The layer transform (local to its outer space) of context transform
-	/// `t` at the current geometry.
-	fn matrix(&self, t: &Transform) -> Mat4 {
+	/// `t` at the current geometry, `scale` device pixels per CSS px.
+	fn matrix(&self, t: &Transform, scale: f32) -> Mat4 {
 		// The parent's perspective, in this box's outer space.
 		let persp = t.persp.map_or(Mat4::IDENTITY, |(_, parent, p)| {
 			let o = self.geos[parent as usize].origin;
 			let to = geometry::translate(o.x, o.y);
 			to * p * to.inverse()
 		});
-		// Blink rounds a transformed element's paint offset to whole CSS px
-		// in the parent's snapping space and drops the subpixel remainder;
+		// Blink rounds a transformed element's paint offset to whole device
+		// px in the parent's snapping space and drops the subpixel remainder;
 		// the transform itself (including a fractional translation) applies
 		// unrounded, and descendants snap from the element's local origin.
 		let outer = self.geos[t.outer as usize];
 		let snapped = [
-			geometry::snap_from(outer.origin.x, outer.snap.x),
-			geometry::snap_from(outer.origin.y, outer.snap.y),
+			geometry::snap_from(outer.origin.x, outer.snap.x, scale),
+			geometry::snap_from(outer.origin.y, outer.snap.y, scale),
 		];
 		persp * geometry::translate(snapped[0], snapped[1]) * t.local
 	}
@@ -2082,7 +2089,7 @@ impl Plan {
 			let t = Transform { node, outer, local, force_space, persp };
 			let slot = &mut rec.slots.transform;
 			let transform = Self::fill(&mut self.transforms, &mut self.live, slot, t);
-			let m = self.matrix(&t);
+			let m = self.matrix(&t, doc.scale);
 			let outcome = if !force_space && geometry::as_translation(&m).is_some() {
 				let g = self.geos[outer as usize];
 				geo = self.geo_in(&mut rec.slots.folded, g);
@@ -2450,11 +2457,12 @@ fn clip_shape(
 	axes: Option<[bool; 2]>,
 ) -> Option<(gfx::Rect, gfx::Radii)> {
 	if let Some(axes) = axes {
-		Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes))
+		Some(BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale).overflow_clip(axes))
 	} else {
 		let n = doc.node(node);
 		let size = gfx::Size::new(n.layout.width, n.layout.height);
-		let border = geometry::snap_rect(gfx::Rect::from_origin_size(geo.origin, size), geo.snap);
+		let border =
+			geometry::snap_rect(gfx::Rect::from_origin_size(geo.origin, size), geo.snap, doc.scale);
 		geometry::clip_path(&n.style.computed, border)
 	}
 }
@@ -2912,7 +2920,9 @@ mod tests {
 				.iter()
 				.map(|&row| {
 					let g = plan.geos[plan.recs.get(row).expect("placed").slots.place as usize];
-					geometry::BoxGeom::of(doc, row, g.origin, g.snap).border.y
+					geometry::BoxGeom::of(doc, row, g.origin, g.snap, doc.scale)
+						.border
+						.y
 				})
 				.collect()
 		};
@@ -2925,7 +2935,7 @@ mod tests {
 			doc.update(step as f64);
 			let now = tops(&doc);
 			assert_eq!(gaps(&now), spacing, "spacing at scroll {y}");
-			assert_eq!(now[0], first[0] - geometry::snap(y), "whole px at scroll {y}");
+			assert_eq!(now[0], first[0] - geometry::snap(y, doc.scale), "whole px at scroll {y}");
 			assert_eq!(doc.node(port).scroll[1], y, "the offset stays fractional");
 			same_geometry_and_hits(&doc);
 		}

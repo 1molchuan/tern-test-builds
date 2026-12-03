@@ -249,6 +249,16 @@ impl Document {
 			}
 			let root = self.root();
 			self.mark_layout(root);
+			if self.fonts.device_scale() != scale {
+				// Layout is in the display's device px (zoom-for-DSF): every
+				// box quantizes to its layout unit again, and the new scale
+				// moves the cascade generation, laying all text out again.
+				self.fonts.set_device_scale(scale);
+				let ids: Vec<NodeId> = self.nodes.keys().collect();
+				for id in ids {
+					self.relayout(id);
+				}
+			}
 			self.visibility.dirty = true;
 		}
 	}

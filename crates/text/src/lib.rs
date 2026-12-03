@@ -80,8 +80,8 @@ pub use fonts::{
 };
 pub use layout::{
 	Align, BoxAlign, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun, InlineItem, Line,
-	OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph, RunGlyphs, Shaped, WhiteSpace,
-	Wrap, layout, layout_around, layout_shaped, shape,
+	OverEdge, OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph, RunGlyphs, Shaped,
+	TextBoxTrim, UnderEdge, WhiteSpace, Wrap, layout, layout_around, layout_shaped, shape,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap};
 pub use registrations::FontRegistrations;

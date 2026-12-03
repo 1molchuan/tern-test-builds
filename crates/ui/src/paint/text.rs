@@ -143,8 +143,8 @@ struct Emit {
 	/// Its line in the retained layout.
 	line:   u32,
 	/// Where the top of its span's inline box (the baseline less
-	/// [`SpanInfo::pad`]) snapped to, in the scene, when its glyphs' y were
-	/// baked.
+	/// [`SpanInfo::pad`]) landed in the scene ([`inline_top`]) when its
+	/// glyphs' y were baked.
 	top:    f32,
 }
 
@@ -279,7 +279,7 @@ impl ParagraphPaint {
 			if moved {
 				let line = emit.line as usize;
 				let layout = &inline.paragraph.lines[line];
-				let top = geometry::snap_from(dy + layout.baseline - info.pad, snap[1]);
+				let top = inline_top(dy + layout.baseline, info.pad, snap[1], e.doc.scale);
 				let key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
 				if bake.y != Some(key) {
 					let base = top + info.pad;
@@ -475,7 +475,7 @@ struct SpanInfo {
 	/// Metrics of the span's primary font when underlined or struck.
 	metrics:    text::FontMetrics,
 	/// Padding-top + border-top of the innermost padded inline box around
-	/// the span: Chrome snaps that box's top, not the baseline, to whole px.
+	/// the span, whose snapped top its glyphs follow ([`inline_top`]).
 	pad:        f32,
 }
 
@@ -494,7 +494,7 @@ pub fn paint_inline(
 	let is_field = n.tag().is_some_and(Tag::is_text_field);
 	// An input scrolls its line by `scroll_x`; a textarea is a scroll
 	// container.
-	let scroll = n.painted_scroll();
+	let scroll = n.painted_scroll(doc.scale);
 	let scroll_x = if n.tag() == Some(Tag::Input) {
 		n.input.scroll_x
 	} else {
@@ -551,7 +551,7 @@ pub fn may_paint(
 	}
 	let doc = e.doc;
 	let n = doc.node(root);
-	let by = origin[1] - n.painted_scroll()[1];
+	let by = origin[1] - n.painted_scroll(doc.scale)[1];
 	let cache = prepared(doc, root, true);
 	n.layout
 		.inline
@@ -757,11 +757,7 @@ fn paragraph(
 			let Some(paint) = &info.paint else {
 				continue;
 			};
-			// Chrome snaps the enclosing inline box's top (baseline minus its
-			// top padding and border) to whole CSS px in the local snapping
-			// space and paints the text that far below it, before the device
-			// scale applies.
-			let top = geometry::snap_from(exact - info.pad, snap[1]);
+			let top = inline_top(exact, info.pad, snap[1], e.doc.scale);
 			let base = top + info.pad;
 			let bake = &mut runs[first + ri];
 			if bake.start == RunPaint::UNBAKED.start {
@@ -864,6 +860,23 @@ fn layout_run<'a>(
 ) -> &'a text::GlyphRun {
 	let line = line as usize;
 	&inline.paragraph.lines[line].runs[at - line_runs[line] as usize]
+}
+
+/// Where the top of a span's inline box, the baseline `exact` less the
+/// box's top padding and border `pad`, lands in the scene: its glyphs paint
+/// `pad` below it, their y then snapped to device pixels
+/// ([`Emitter::snap_y`]). A padded inline box's top snaps to whole device px
+/// from the snapping origin `origin` like its background, which its text keeps
+/// its place in. Any other text keeps its exact baseline and snaps to device
+/// pixels alone, as Blink rounds a text fragment's top to the layout unit (a
+/// device pixel): never further than half a device pixel from where layout
+/// put it.
+fn inline_top(exact: f32, pad: f32, origin: f32, scale: f32) -> f32 {
+	if pad > 0.0 {
+		geometry::snap_from(exact - pad, origin, scale)
+	} else {
+		exact
+	}
 }
 
 /// Paints the underline and line-through of glyph `run` of the span `info`
@@ -1078,7 +1091,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	for holder in holders {
 		let relative = doc.relative_origin(holder, anchor);
-		let geom = BoxGeom::of(doc, holder, relative, stencil_math::Vec2::ZERO);
+		let geom = BoxGeom::of(doc, holder, relative, stencil_math::Vec2::ZERO, doc.scale);
 		let n = doc.node(holder);
 		for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
 			for line in &inline.paragraph.lines {
@@ -1245,7 +1258,10 @@ fn resolve(
 				inline.span_rects(el).next().and_then(|r| {
 					let border = r + holder;
 					let (widths, padding) = inline_insets(es, percent_base);
-					background::text_paint(es, &inline_geom(es, border, widths, padding, snap))
+					background::text_paint(
+						es,
+						&inline_geom(es, border, widths, padding, snap, doc.scale),
+					)
 				})
 			} else {
 				None
@@ -1326,8 +1342,9 @@ fn inline_geom(
 	widths: gfx::Insets,
 	padding: gfx::Insets,
 	at: stencil_math::Vec2,
+	scale: f32,
 ) -> BoxGeom {
-	let border = geometry::snap_rect(border, at);
+	let border = geometry::snap_rect(border, at, scale);
 	BoxGeom { border, radii: convert::radii(style, border.w, border.h), widths, padding }
 }
 
@@ -1414,7 +1431,8 @@ fn decorate_inline(
 				continue;
 			}
 			let style = &*doc.node(decoration.node).style.computed;
-			let geo = inline_geom(style, border, decoration.widths, decoration.padding, e.snap);
+			let geo =
+				inline_geom(style, border, decoration.widths, decoration.padding, e.snap, e.doc.scale);
 			emit::paint_decorations(e, decoration.node, style, &geo, true);
 		}
 	}
@@ -1654,6 +1672,53 @@ mod tests {
 			assert_eq!(slotted.pixels, full.pixels, "t={t}: as a full paint of the moment");
 			kept = doc.fragment(pane).expect("recorded again");
 			doc.paint_counts = Default::default();
+		}
+	}
+
+	/// Text whose baseline lands between CSS px paints on the device pixel
+	/// nearest it, not up to half a CSS px off: at 2x, capitals trimmed to
+	/// `cap alphabetic` end their ink within a device pixel's half of the
+	/// trimmed box's bottom (the baseline) at every fraction of a px.
+	#[test]
+	fn text_baselines_snap_to_device_pixels() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for top in [10.0, 10.2, 10.4, 10.6, 10.8] {
+			let mut doc = Document::new();
+			doc.set_viewport(80.0, 50.0, 2.0);
+			let errors = doc.add_sheet(
+				"t.css",
+				&format!(
+					"body{{margin:0;font:20px/20px sans-serif;color:black}}
+					.t{{position:absolute;left:4px;top:{top}px;text-box:trim-both cap alphabetic}}"
+				),
+			);
+			assert!(errors.is_empty(), "{errors:?}");
+			let t = doc.create(Tag::Div);
+			doc.add_class(t, "t");
+			doc.append(doc.body(), t);
+			doc.append_text(t, "HHH");
+			doc.update(0.0);
+			let baseline = doc.rect(t).bottom();
+			doc.scene(&gpu, &mut renderer);
+			let (scene, glyphs) = doc.last_frame();
+			let image = renderer.render_to_image(&gpu, scene, glyphs, 160, 100, 2.0, Rgba::WHITE);
+			// The bottom edge of the ink: the last row at least half covered.
+			let inked = |row: u32| {
+				let pixels = &image.pixels[(row * image.width) as usize..][..image.width as usize];
+				pixels.iter().any(|p| p.0[0] < 128)
+			};
+			let last = (0..image.height)
+				.rev()
+				.find(|&row| inked(row))
+				.expect("the capitals paint");
+			let bottom = (last + 1) as f32 / 2.0;
+			assert!(
+				(bottom - baseline).abs() <= 0.25 + 1e-3,
+				"top {top}px: ink ends at {bottom}, the baseline is at {baseline}"
+			);
 		}
 	}
 

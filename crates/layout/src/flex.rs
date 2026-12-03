@@ -8,7 +8,7 @@ use crate::{
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
 		AlignContent, AlignItems, AvailableSpace, BoxSizing, Dimension, Display, FlexDirection,
-		FlexWrap, LengthAuto, Overflow, Position,
+		FlexWrap, LengthAuto, Overflow, OverflowAlignment, Position,
 	},
 	tree::{
 		Baselines, Bfc, Layout, LayoutInput, LayoutOutput, LayoutTree, NodeId, RequestedAxis,
@@ -187,23 +187,27 @@ struct AlgoConstants {
 	is_wrap_reverse: bool,
 
 	/// The container's minimum size (border box).
-	min_size:            Size<Option<f32>>,
+	min_size: Size<Option<f32>>,
 	/// The container's maximum size (border box).
-	max_size:            Size<Option<f32>>,
+	max_size: Size<Option<f32>>,
 	/// The container's border widths.
-	border:              Rect<f32>,
+	border: Rect<f32>,
 	/// Padding plus border: between the content box and the border box.
-	content_box_inset:   Rect<f32>,
+	content_box_inset: Rect<f32>,
 	/// Whether the container is a scroll container.
 	is_scroll_container: bool,
 	/// Gaps (width: column gap).
-	gap:                 Size<f32>,
+	gap: Size<f32>,
 	/// `align-items` (`normal` resolved to `stretch`).
-	align_items:         AlignItems,
+	align_items: AlignItems,
 	/// `align-content` (`normal` resolved to `stretch`).
-	align_content:       AlignContent,
+	align_content: AlignContent,
 	/// `justify-content` (`normal` resolved to `flex-start`).
-	justify_content:     AlignContent,
+	justify_content: AlignContent,
+	/// The `<overflow-position>` of `align-content`.
+	align_content_overflow: OverflowAlignment,
+	/// The `<overflow-position>` of `justify-content`.
+	justify_content_overflow: OverflowAlignment,
 
 	/// The container's border-box size, where known.
 	node_outer_size: Size<Option<f32>>,
@@ -670,6 +674,8 @@ fn compute_constants(
 		align_items,
 		align_content,
 		justify_content,
+		align_content_overflow: style.align_content_overflow,
+		justify_content_overflow: style.justify_content_overflow,
 		node_outer_size,
 		node_inner_size,
 		known_main_size_is_definite,
@@ -2205,8 +2211,12 @@ fn distribute_remaining_free_space(flex_lines: &mut [FlexLine<'_>], constants: &
 		let num_items = line.items.len();
 		let layout_reverse = constants.dir.is_reverse();
 		let gap = constants.gap.main(constants.dir);
-		let justify_content_mode =
-			apply_alignment_fallback(free_space, num_items, constants.justify_content);
+		let justify_content_mode = apply_alignment_fallback(
+			free_space,
+			num_items,
+			constants.justify_content,
+			constants.justify_content_overflow,
+		);
 
 		let justify_item = |(i, child): (usize, &mut FlexItem)| {
 			child.offset_main = compute_alignment_offset(
@@ -2417,8 +2427,12 @@ fn align_flex_lines_per_align_content(
 	let free_space =
 		constants.inner_container_size.cross(constants.dir) - total_cross_size - total_cross_axis_gap;
 
-	let align_content_mode =
-		apply_alignment_fallback(free_space, num_lines, constants.align_content);
+	let align_content_mode = apply_alignment_fallback(
+		free_space,
+		num_lines,
+		constants.align_content,
+		constants.align_content_overflow,
+	);
 
 	let align_line = |(i, line): (usize, &mut FlexLine<'_>)| {
 		line.offset_cross = compute_alignment_offset(

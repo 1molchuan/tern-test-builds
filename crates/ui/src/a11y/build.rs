@@ -2505,7 +2505,11 @@ impl<'a> Walk<'a> {
 				painted: gfx::Vec2::ZERO,
 			};
 		}
-		Frame { m: self.matrix(id), scroll: n.scroll, painted: n.painted_scroll() }
+		Frame {
+			m:       self.matrix(id),
+			scroll:  n.scroll,
+			painted: n.painted_scroll(self.doc.scale),
+		}
 	}
 
 	/// The content space → space matrix of element `id` (with a box, exposed
@@ -2529,7 +2533,7 @@ impl<'a> Walk<'a> {
 			&& m.z_axis == Vec4::Z
 			&& m.w_axis.z == 0.0
 			&& m.w_axis.w == 1.0;
-		let scroll = n.painted_scroll();
+		let scroll = n.painted_scroll(self.doc.scale);
 		planar.then(|| m * Mat4::from_translation(-scroll.extend(0.0)))
 	}
 
@@ -2624,7 +2628,7 @@ impl<'a> Walk<'a> {
 		}
 		let local = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
 		if self.cache.scratch.roots.contains_key(&id) {
-			let scroll = n.painted_scroll();
+			let scroll = n.painted_scroll(self.doc.scale);
 			return Some(local.translate(scroll.x, scroll.y));
 		}
 		let m = self.matrix(id);

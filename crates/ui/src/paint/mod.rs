@@ -337,13 +337,13 @@ impl PaintCx<'_> {
 			padding: l.padding,
 		};
 		let fitted = object_fit(fit_keyword(self.style), layout.content_box(), natural);
-		geometry::snap_rect(fitted, self.snap)
+		geometry::snap_rect(fitted, self.snap, self.doc.scale)
 	}
 
 	/// This node's padding box in scene coordinates and its inner corner
 	/// radii, snapped like its background.
 	pub fn padding_box(&self) -> (gfx::Rect, gfx::Radii) {
-		let g = geometry::BoxGeom::of(self.doc, self.node, self.origin, self.snap);
+		let g = geometry::BoxGeom::of(self.doc, self.node, self.origin, self.snap, self.doc.scale);
 		(g.padding_box(), g.padding_radii())
 	}
 
@@ -2072,7 +2072,7 @@ pub(crate) fn capture_in(
 	}
 	let (local_bounds, to_viewport) = if let Some(owner) = inline_owner {
 		let holder = doc.node(owner);
-		let scroll = holder.painted_scroll();
+		let scroll = holder.painted_scroll(doc.scale);
 		let mut local: Option<gfx::Rect> = None;
 		for inline in holder.layout.inline.iter().chain(&holder.layout.anonymous) {
 			let mut include = |rect| {
@@ -2299,6 +2299,7 @@ fn push_slots(doc: &mut Document, plan: Option<&order::Plan>, renderer: &mut gfx
 		renderer.remove_slot(id);
 	}
 	let nodes = &doc.nodes;
+	let scale = doc.scale;
 	for (node, slot) in doc.anim.value_slots.iter_mut() {
 		let Some(n) = nodes.get(node) else {
 			continue;
@@ -2311,7 +2312,7 @@ fn push_slots(doc: &mut Document, plan: Option<&order::Plan>, renderer: &mut gfx
 			transform: slot
 				.drives
 				.transform
-				.then(|| plan.slot_transform(node, n, deferred))
+				.then(|| plan.slot_transform(node, n, deferred, scale))
 				.flatten(),
 		};
 		if slot.pushed != Some(value) {

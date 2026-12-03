@@ -147,6 +147,54 @@ pub struct ParagraphStyle {
 	/// `text-fit`: scaling each line's text to fill its line box (`None`
 	/// is `none`).
 	pub fit:           Option<Fit>,
+	/// `text-box-trim` of the box whose first and last lines these are.
+	pub trim:          TextBoxTrim,
+}
+
+/// The over edge `text-box-trim` trims a first line box to: the first value
+/// of `text-box-edge` (css-inline-3 §6.3), a metric of the root inline box's
+/// primary font measured up from the line's baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum OverEdge {
+	/// `text`: the ascent.
+	Text,
+	/// `cap`: the cap height.
+	Cap,
+	/// `ex`: the x-height.
+	Ex,
+}
+
+/// The under edge `text-box-trim` trims a last line box to: the second value
+/// of `text-box-edge`, measured down from the line's baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnderEdge {
+	/// `text`: the descent.
+	Text,
+	/// `alphabetic`: the baseline itself.
+	Alphabetic,
+}
+
+/// `text-box-trim` (css-inline-3 §6.2) as a paragraph takes it.
+///
+/// It names the sides of the paragraph that are the trimming block
+/// container's first and last formatted lines', and the edges they are
+/// trimmed to.
+///
+/// The paragraph's top moves down to the first line's edge, every line
+/// moving up as much, and its bottom up to the last line's edge: its height
+/// shrinks by both trims. Line boxes keep their whole height (carets,
+/// selection highlights and hit testing span it), so the first line starts
+/// above the paragraph's top and the last ends below its bottom, as glyphs
+/// and boxes reaching past the edges do. An edge outside its line box (a
+/// `line-height` smaller than the content area) grows the paragraph
+/// instead. Lines laid out around floats ([`layout_around`]) are broken
+/// beside them where they were before the trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextBoxTrim {
+	/// Trims the first line box's top to this edge.
+	pub start: Option<OverEdge>,
+	/// Trims the last line box's bottom to this edge.
+	pub end:   Option<UnderEdge>,
 }
 
 /// `text-fit` (CSS Text 5): after wrapping, each line's text scales so the
@@ -216,6 +264,7 @@ impl Default for ParagraphStyle {
 			tab_size:      8.0,
 			direction:     Direction::Ltr,
 			fit:           None,
+			trim:          TextBoxTrim::default(),
 		}
 	}
 }
@@ -542,6 +591,10 @@ struct ItemInfo {
 	ascent:      f32,
 	/// Content area descent.
 	descent:     f32,
+	/// Cap height of the primary font (text items).
+	cap_height:  f32,
+	/// X-height of the primary font (text items).
+	x_height:    f32,
 	/// Tab stop interval.
 	tab:         f32,
 	/// Space advance (for the half-space tab rule).
@@ -561,15 +614,16 @@ struct ItemInfo {
 impl ItemInfo {
 	/// Strut `(above, below)` of this item's text (or a run of it) scaled
 	/// `scale` times: a fixed `line-height` keeps its height around the
-	/// scaled content area, any other scales with the font.
-	fn scaled(&self, (above, below): (f32, f32), scale: f32) -> (f32, f32) {
+	/// scaled content area, any other scales with the font. The half-leading
+	/// floors to whole device px at `device` px per CSS px ([`strut`]).
+	fn scaled(&self, (above, below): (f32, f32), scale: f32, device: f32) -> (f32, f32) {
 		if scale == 1.0 || !self.text {
 			return (above, below);
 		}
 		match self.line_height {
 			LineHeight::Px(height) => {
 				let (ascent, descent) = (self.ascent * scale, self.descent * scale);
-				let above = ascent + ((height - ascent - descent) * 0.5).floor();
+				let above = ascent + ((height - ascent - descent) * device * 0.5).floor() / device;
 				(above, height - above)
 			},
 			_ => (above * scale, below * scale),
@@ -593,6 +647,9 @@ struct Prepared {
 	first_text:  Option<usize>,
 	/// Paragraph embedding level when the text has bidi content.
 	level:       Option<u8>,
+	/// Device px per CSS px the text was shaped for
+	/// ([`FontSystem::device_scale`]).
+	device:      f32,
 }
 
 /// A paragraph's content shaped and segmented ([`shape`]).
@@ -765,12 +822,15 @@ struct Band {
 const MAX_BAND_TRIES: u32 = 4;
 
 /// Splits the half-leading of `line_height` above/below like `LayoutNG`
-/// (`CalculateLeadingSpace`: the ascent side gets the floored half).
-fn strut(metrics: &FontMetrics, line_height: LineHeight, size: f32) -> (f32, f32) {
-	let height = (metrics.line_height(line_height, size) * 64.0).round() / 64.0;
-	let leading = height - (metrics.ascent + metrics.descent);
+/// (`CalculateLeadingSpace`: the ascent side gets the floored half), in
+/// layout units of `device` px per CSS px as Blink lays out under
+/// zoom-for-DSF: the height quantized to 1/64 device px, the half floored
+/// to a whole device px.
+fn strut(metrics: &FontMetrics, line_height: LineHeight, size: f32, device: f32) -> (f32, f32) {
+	let height = (metrics.line_height(line_height, size) * device * 64.0).round() / 64.0;
+	let leading = height - (metrics.ascent + metrics.descent) * device;
 	let above = (leading * 0.5).floor();
-	(metrics.ascent + above, metrics.descent + leading - above)
+	(metrics.ascent + above / device, metrics.descent + (leading - above) / device)
 }
 
 /// Advance of a tab at line position `x`.
@@ -832,13 +892,16 @@ impl Prepared {
 					}
 					let primary = fonts.primary_font(style);
 					let metrics = fonts.font_metrics(primary, style.size);
-					let (above, below) = strut(&metrics, style.line_height, style.size);
+					let (above, below) =
+						strut(&metrics, style.line_height, style.size, fonts.device_scale());
 					let mut info = ItemInfo {
 						span: *span,
 						above,
 						below,
 						ascent: metrics.ascent,
 						descent: metrics.descent,
+						cap_height: metrics.cap_height,
+						x_height: metrics.x_height,
 						text: true,
 						size: style.size,
 						line_height: style.line_height,
@@ -991,6 +1054,7 @@ impl Prepared {
 			white_space: para.white_space,
 			first_text,
 			level: level.map(|base| base.number()),
+			device: fonts.device_scale(),
 		};
 		prepared.keep_nowrap_whole();
 		prepared.shape_items(fonts, items, &text, &item_clusters);
@@ -1087,7 +1151,7 @@ impl Prepared {
 				};
 				let (above, below) = if style.line_height == LineHeight::Normal {
 					let metrics = fonts.font_metrics(font, style.size);
-					strut(&metrics, LineHeight::Normal, style.size)
+					strut(&metrics, LineHeight::Normal, style.size, fonts.device_scale())
 				} else {
 					let info = &self.items[index];
 					(info.above, info.below)
@@ -1494,7 +1558,7 @@ impl Prepared {
 	) -> (f32, f32) {
 		let (mut above, mut below) = self.first_text.map_or_default(|index| {
 			let info = &self.items[index];
-			info.scaled((info.above, info.below), scale)
+			info.scaled((info.above, info.below), scale, self.device)
 		});
 		let mut include = |info: (f32, f32)| {
 			above = above.max(info.0);
@@ -1504,14 +1568,14 @@ impl Prepared {
 			let info = &self.items[cluster.item as usize];
 			if cluster.kind != Kind::Box && cluster.run != u32::MAX {
 				let run = &self.runs[cluster.run as usize];
-				include(info.scaled((run.above, run.below), scale));
+				include(info.scaled((run.above, run.below), scale, self.device));
 			} else if info.align == BoxAlign::Baseline {
 				include((info.above, info.below));
 			}
 		}
 		if let Some(at) = newline {
 			let info = &self.items[self.clusters[at].item as usize];
-			include(info.scaled((info.above, info.below), scale));
+			include(info.scaled((info.above, info.below), scale, self.device));
 		}
 		if let Some(item) = ellipsis {
 			let info = &self.items[item];
@@ -2141,6 +2205,8 @@ impl Prepared {
 		let mut y = 0.0f32;
 		// Each line box's band `(left, width)` when laid out around floats.
 		let mut line_bands: Vec<(f32, f32)> = Vec::new();
+		// The text-fit scales of the first and last lines.
+		let mut edge_scales = (1.0f32, 1.0f32);
 		for (number, range) in lines.iter().enumerate() {
 			let band = bands.map(|bands| bands[number]);
 			if band.is_some_and(|band| band.empty) {
@@ -2235,6 +2301,10 @@ impl Prepared {
 					.push(stops_start..paragraph.stops.len() as u32);
 				y += line.height;
 				paragraph.width = paragraph.width.max(line.width);
+				if paragraph.lines.is_empty() {
+					edge_scales.0 = scale;
+				}
+				edge_scales.1 = scale;
 				paragraph.lines.push(line);
 				continue;
 			}
@@ -2348,6 +2418,10 @@ impl Prepared {
 			}
 			y += line.height;
 			paragraph.width = paragraph.width.max(line.width);
+			if paragraph.lines.is_empty() {
+				edge_scales.0 = scale;
+			}
+			edge_scales.1 = scale;
 			paragraph.lines.push(line);
 		}
 		paragraph.height = y;
@@ -2398,7 +2472,52 @@ impl Prepared {
 			.first()
 			.map_or_else(|| offset_for(container, 0.0), |&(left, room)| left + offset_for(room, 0.0));
 		paragraph.empty_caret = (caret_x, first_strut.map_or_default(|(_, (a, b))| a + b));
+		self.trim_box(&mut paragraph, para.trim, edge_scales);
 		paragraph
+	}
+
+	/// Applies `trim` ([`TextBoxTrim`]) to the built `paragraph`: the
+	/// paragraph's top goes to the first line's over edge of the root inline
+	/// box's primary font (the first text item's), every line moving up as
+	/// much, and its bottom to the last line's under edge. `scales` are the
+	/// text-fit scales of the first and last lines.
+	fn trim_box(&self, paragraph: &mut Paragraph, trim: TextBoxTrim, scales: (f32, f32)) {
+		let Some(root) = self.first_text.map(|index| &self.items[index]) else {
+			return;
+		};
+		let (Some(first), Some(last)) = (paragraph.lines.first(), paragraph.lines.last()) else {
+			return;
+		};
+		let start = trim.start.map_or(0.0, |edge| {
+			let over = match edge {
+				OverEdge::Text => root.ascent,
+				OverEdge::Cap => root.cap_height,
+				OverEdge::Ex => root.x_height,
+			};
+			first.baseline - over * scales.0 - first.y
+		});
+		let end = trim.end.map_or(0.0, |edge| {
+			let under = match edge {
+				UnderEdge::Text => root.descent,
+				UnderEdge::Alphabetic => 0.0,
+			};
+			last.y + last.height - (last.baseline + under * scales.1)
+		});
+		if start == 0.0 && end == 0.0 {
+			return;
+		}
+		for line in &mut paragraph.lines {
+			line.y -= start;
+			line.baseline -= start;
+			for placed in &mut line.boxes {
+				placed.y -= start;
+			}
+		}
+		for stop in &mut paragraph.stops {
+			stop.top -= start;
+			stop.bottom -= start;
+		}
+		paragraph.height -= start + end;
 	}
 
 	/// Places line `clusters` (logical pen positions `xs` from their start,

@@ -5,8 +5,9 @@ use std::path::Path;
 use stencil_color::Rgb8;
 use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
-	GlyphMask, InlineItem, LineHeight, OverflowWrap, Paragraph, ParagraphStyle, TextSnap, TextStyle,
-	TextTransform, WhiteSpace, Wrap, layout, layout_shaped, shape,
+	GlyphMask, InlineItem, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
+	TextBoxTrim, TextSnap, TextStyle, TextTransform, UnderEdge, WhiteSpace, Wrap, layout,
+	layout_shaped, shape,
 };
 
 const FONTS: &str = "tests/fixtures";
@@ -1571,4 +1572,142 @@ fn rtl_lines_break_and_locate_logically() {
 	assert!(start < paragraph.caret(7, 9).0);
 	// Going forward (left) off the first line lands on the second.
 	assert_eq!(paragraph.visual_step(7, 6, false), Some((7, 7)));
+}
+
+/// `text` in `style` laid out `width` wide with `trim`.
+fn trimmed(fonts: &mut FontSystem, style: &TextStyle, width: f32, trim: TextBoxTrim) -> Paragraph {
+	layout(fonts, &text(LOREM, style), Some(width), &ParagraphStyle {
+		trim,
+		..ParagraphStyle::default()
+	})
+}
+
+#[test]
+fn text_box_trim_cuts_the_first_line_to_cap_height_and_the_last_to_the_baseline() {
+	let mut fonts = fonts();
+	let style = sans(14.0);
+	let metrics = fonts.metrics(&style);
+	let full = trimmed(&mut fonts, &style, 200.0, TextBoxTrim::default());
+	let both = TextBoxTrim { start: Some(OverEdge::Cap), end: Some(UnderEdge::Alphabetic) };
+	let cut = trimmed(&mut fonts, &style, 200.0, both);
+	assert!(full.lines.len() >= 3, "{} lines", full.lines.len());
+	assert_eq!(cut.lines.len(), full.lines.len());
+	// The top is the first line's cap height above its baseline, the bottom
+	// the last line's baseline.
+	let start = full.lines[0].baseline - metrics.cap_height;
+	assert_eq!(cut.lines[0].baseline, metrics.cap_height);
+	assert_eq!(cut.height, cut.lines.last().unwrap().baseline);
+	// Every line moves up by the start trim and keeps its whole line box,
+	// carets with it.
+	for (a, b) in full.lines.iter().zip(&cut.lines) {
+		assert_eq!([b.y, b.height, b.baseline], [a.y - start, a.height, a.baseline - start]);
+	}
+	let (caret, cut_caret) = (full.caret(7, 0), cut.caret(7, 0));
+	assert_eq!(cut_caret.1, caret.1 - start);
+	assert_eq!(cut_caret.2, caret.2);
+
+	// Only the start: the bottom keeps the last line's half-leading.
+	let start_only = TextBoxTrim { start: Some(OverEdge::Cap), end: None };
+	let top = trimmed(&mut fonts, &style, 200.0, start_only);
+	assert_eq!(top.height, full.height - start);
+	// Only the end, to the descent.
+	let end_only = TextBoxTrim { start: None, end: Some(UnderEdge::Text) };
+	let bottom = trimmed(&mut fonts, &style, 200.0, end_only);
+	let last = full.lines.last().unwrap();
+	assert_eq!(bottom.height, last.baseline + metrics.descent);
+	assert_eq!(bottom.lines[0].baseline, full.lines[0].baseline);
+	// `ex` trims to the x-height.
+	let ex = TextBoxTrim { start: Some(OverEdge::Ex), end: None };
+	assert_eq!(trimmed(&mut fonts, &style, 200.0, ex).lines[0].baseline, metrics.x_height);
+}
+
+#[test]
+fn text_box_trim_to_text_edges_drops_the_outer_half_leading() {
+	let mut fonts = fonts();
+	let text_edges = TextBoxTrim { start: Some(OverEdge::Text), end: Some(UnderEdge::Text) };
+	let style = sans(14.0);
+	let metrics = fonts.metrics(&style);
+	let content = metrics.ascent + metrics.descent;
+	let full = trimmed(&mut fonts, &style, 200.0, TextBoxTrim::default());
+	let cut = trimmed(&mut fonts, &style, 200.0, text_edges);
+	// The lines between keep their leading; the outer halves go.
+	let lines = full.lines.len() as f32;
+	assert_eq!(full.height, lines * 21.0);
+	assert_eq!(cut.height, (lines - 1.0) * 21.0 + content);
+	assert_eq!(cut.lines[0].baseline, metrics.ascent);
+	// A line box shorter than the content area grows to the edges.
+	let tight = TextStyle { line_height: LineHeight::Number(0.5), ..style };
+	let one = |fonts: &mut FontSystem, trim| {
+		layout(fonts, &text("Canvas", &tight), None, &ParagraphStyle {
+			trim,
+			..ParagraphStyle::default()
+		})
+	};
+	assert_eq!(one(&mut fonts, TextBoxTrim::default()).height, 7.0);
+	let grown = one(&mut fonts, text_edges);
+	assert_eq!(grown.height, content);
+	assert_eq!(grown.lines[0].baseline, metrics.ascent);
+}
+
+#[test]
+fn text_box_trim_cuts_to_the_root_font_not_a_taller_box() {
+	let mut fonts = fonts();
+	let style = sans(14.0);
+	let metrics = fonts.metrics(&style);
+	let mut items = text("A ", &style);
+	items.push(InlineItem::Box {
+		width:    10.0,
+		height:   40.0,
+		baseline: 40.0,
+		align:    BoxAlign::Baseline,
+		span:     8,
+	});
+	let both = TextBoxTrim { start: Some(OverEdge::Cap), end: Some(UnderEdge::Alphabetic) };
+	let cut =
+		layout(&mut fonts, &items, None, &ParagraphStyle { trim: both, ..ParagraphStyle::default() });
+	// The box on the baseline reaches above the trimmed top.
+	let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} != {b}");
+	close(cut.height, metrics.cap_height);
+	close(cut.lines[0].baseline, metrics.cap_height);
+	close(cut.lines[0].boxes[0].y, metrics.cap_height - 40.0);
+}
+
+/// Under a device scale text lays out as Blink does under zoom-for-DSF:
+/// Geist 13px at `line-height: 1.3` has ascent 13.065 and descent 3.835 px.
+/// At 1x they round to 13 and 4 and the -0.1 px leading floors to -1 above:
+/// the baseline sits 12 px down. At 2x they round to 26 and 8 device px and
+/// the half-leading floors to -1 device px: 12.5 px down, where Chrome on a
+/// Retina display puts it. Going back to 1x lays out as before.
+#[test]
+fn line_struts_round_in_device_px() {
+	let mut fonts = fonts();
+	let style = TextStyle { line_height: LineHeight::Number(1.3), ..sans(13.0) };
+	let items = text("Worked 12s", &style);
+	let baseline = |fonts: &mut FontSystem| {
+		let paragraph = layout(fonts, &items, None, &ParagraphStyle::default());
+		let line = &paragraph.lines[0];
+		(line.baseline - line.y, line.height)
+	};
+	let at_1x = baseline(&mut fonts);
+	assert_eq!(at_1x, (12.0, 16.90625));
+	let generation = fonts.cascade_generation();
+	fonts.set_device_scale(2.0);
+	assert_ne!(fonts.cascade_generation(), generation, "a new scale lays text out again");
+	let metrics = fonts.metrics(&style);
+	assert_eq!((metrics.ascent, metrics.descent), (13.0, 4.0));
+	assert_eq!(baseline(&mut fonts), (12.5, 16.898438));
+	fonts.set_device_scale(1.0);
+	assert_eq!(baseline(&mut fonts), at_1x);
+}
+
+/// Metrics round to the nearest device px: Geist's 1.005 em ascent at 14.5
+/// px (14.5725 px) is 15 px at 1x but 14.5 at 2x, as Chrome rounds it at
+/// the zoomed 29 px size.
+#[test]
+fn font_metrics_round_to_device_px() {
+	let mut fonts = fonts();
+	let style = sans(14.5);
+	assert_eq!(fonts.metrics(&style).ascent, 15.0);
+	fonts.set_device_scale(2.0);
+	assert_eq!(fonts.metrics(&style).ascent, 14.5);
 }

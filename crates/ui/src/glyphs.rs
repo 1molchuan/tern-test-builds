@@ -155,7 +155,7 @@ impl Document {
 			position.y += n.layout.y;
 			at = layout::layout_parent(self, id);
 			if let Some(parent) = at {
-				let scroll = self.node(parent).painted_scroll();
+				let scroll = self.node(parent).painted_scroll(self.scale);
 				position -= scroll;
 			}
 		}
@@ -166,7 +166,7 @@ impl Document {
 	/// coordinates: its [`Self::layout_origin`] less its own painted scroll.
 	pub fn content_origin(&self, node: NodeId) -> gfx::Vec2 {
 		let at = self.layout_origin(node);
-		let scroll = self.node(node).painted_scroll();
+		let scroll = self.node(node).painted_scroll(self.scale);
 		at - scroll
 	}
 

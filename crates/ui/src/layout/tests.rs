@@ -2701,3 +2701,368 @@ fn size_containment_ignores_content_height() {
 	assert_eq!(rect(&d, c).h, 6.0);
 	assert_eq!(rect(&d, c).w, 800.0);
 }
+
+/// Asserts `a` and `b` agree to layout precision (1/64 px).
+#[track_caller]
+fn close(a: f32, b: f32, what: &str) {
+	assert!((a - b).abs() <= 1.0 / 64.0, "{what}: {a} vs {b}");
+}
+
+/// The font metrics of `node`'s text.
+fn metrics(d: &mut Document, node: NodeId) -> crate::text::FontMetrics {
+	let style = crate::style::text_style(&d.node(node).style.computed);
+	d.fonts.metrics(&style)
+}
+
+/// The first and last baselines of `node`'s own inline formatting context,
+/// from its border-box top.
+fn baselines(d: &Document, node: NodeId) -> (f32, f32) {
+	let ifc = d.node(node).layout.inline.as_ref().expect("an IFC root");
+	let lines = &ifc.paragraph.lines;
+	(ifc.origin[1] + lines[0].baseline, ifc.origin[1] + lines[lines.len() - 1].baseline)
+}
+
+/// The text-box sheet: `.u` untrimmed, `.t` trimmed by `trim`, both 14px
+/// text on 20px lines.
+fn text_box_doc(trim: &str) -> Document {
+	doc(&format!(".u,.t{{font:14px/20px sans-serif}}.t{{text-box:{trim}}}"))
+}
+
+#[test]
+fn text_box_trim_cuts_a_line_to_its_cap_band() {
+	let mut d = text_box_doc("trim-both cap alphabetic");
+	let body = d.body();
+	let u = el(&mut d, body, Tag::Div, "u");
+	d.append_text(u, "Hello");
+	let t = el(&mut d, body, Tag::Div, "t");
+	d.append_text(t, "Hello");
+	d.flush();
+	let m = metrics(&mut d, t);
+	let (full, _) = baselines(&d, u);
+	let (first, last) = baselines(&d, t);
+	// The box runs from the cap height down to the baseline.
+	close(d.box_size(t).h, m.cap_height, "height");
+	close(first, m.cap_height, "baseline");
+	assert_eq!(first, last);
+	assert!(full > first + 1.0, "the baseline moves up by the start trim");
+	close(rect(&d, t).y, 20.0, "the next box starts below the untrimmed one");
+}
+
+#[test]
+fn text_box_trim_cuts_only_the_outer_sides_of_a_paragraph() {
+	let mut d = text_box_doc("trim-both cap alphabetic");
+	let body = d.body();
+	let text = "several words wrap onto more than one line here";
+	let u = el(&mut d, body, Tag::Div, "u");
+	d.append_text(u, text);
+	let t = el(&mut d, body, Tag::Div, "t");
+	d.append_text(t, text);
+	for n in [u, t] {
+		d.set_style(n, "width:80px");
+	}
+	d.flush();
+	let m = metrics(&mut d, t);
+	let (full_first, full_last) = baselines(&d, u);
+	let (first, last) = baselines(&d, t);
+	let lines = d
+		.node(t)
+		.layout
+		.inline
+		.as_ref()
+		.unwrap()
+		.paragraph
+		.lines
+		.len();
+	assert!(lines >= 3, "{lines} lines");
+	let start = full_first - m.cap_height;
+	close(first, m.cap_height, "first baseline");
+	close(last, full_last - start, "lines between keep their 20px");
+	close(d.box_size(t).h, last, "bottom at the last baseline");
+	close(d.box_size(u).h, (lines * 20) as f32, "untrimmed");
+}
+
+#[test]
+fn text_box_trim_start_alone_keeps_the_bottom_leading() {
+	let mut d = text_box_doc("trim-start cap");
+	let body = d.body();
+	let u = el(&mut d, body, Tag::Div, "u");
+	d.append_text(u, "Hello");
+	let t = el(&mut d, body, Tag::Div, "t");
+	d.append_text(t, "Hello");
+	d.flush();
+	let m = metrics(&mut d, t);
+	let (full, _) = baselines(&d, u);
+	close(baselines(&d, t).0, m.cap_height, "baseline");
+	close(d.box_size(t).h, 20.0 - (full - m.cap_height), "only the top is trimmed");
+}
+
+#[test]
+fn text_box_edge_text_trims_only_half_leading() {
+	let mut d = doc(
+		".t{font:14px/20px sans-serif;text-box:trim-both text}.tight{font:14px/5px \
+		 sans-serif;text-box:text}",
+	);
+	let body = d.body();
+	let t = el(&mut d, body, Tag::Div, "t");
+	d.append_text(t, "Hello");
+	// A line box shorter than the content area grows to its edges.
+	let tight = el(&mut d, body, Tag::Div, "tight");
+	d.append_text(tight, "Hello");
+	d.flush();
+	let m = metrics(&mut d, t);
+	for n in [t, tight] {
+		close(d.box_size(n).h, m.ascent + m.descent, "the content area");
+		close(baselines(&d, n).0, m.ascent, "baseline at the ascent");
+	}
+}
+
+#[test]
+fn text_box_trim_centers_an_icon_on_the_capitals() {
+	let mut d = doc(
+		".row{display:flex;align-items:center;gap:6px}.icon{width:13px;height:13px;flex:none}.\
+		 t{font:14px/20px sans-serif;text-box:trim-both cap alphabetic}",
+	);
+	let body = d.body();
+	let row = el(&mut d, body, Tag::Div, "row");
+	let icon = el(&mut d, row, Tag::Div, "icon");
+	let t = el(&mut d, row, Tag::Span, "t");
+	d.append_text(t, "Settings");
+	d.flush();
+	let m = metrics(&mut d, t);
+	close(d.box_size(row).h, 13.0, "the icon is the taller item");
+	let icon_center = rect(&d, icon).y + 6.5;
+	let baseline = rect(&d, t).y + baselines(&d, t).0;
+	close(icon_center, baseline - m.cap_height * 0.5, "icon center on the cap band's");
+}
+
+#[test]
+fn text_box_trim_edge_cases() {
+	let mut d = doc(
+		".t{font:14px/20px sans-serif;text-box:trim-both cap \
+		 alphabetic}.ib{display:inline-block;width:10px;height:30px}.f{display:flex;font:14px/20px \
+		 sans-serif;text-box:trim-both cap alphabetic}.b{height:10px}",
+	);
+	let body = d.body();
+	// Nothing to trim.
+	let empty = el(&mut d, body, Tag::Div, "t");
+	// An atomic box on the first line overflows the trimmed top.
+	let with_box = el(&mut d, body, Tag::Div, "t");
+	let ib = el(&mut d, with_box, Tag::Span, "ib");
+	d.append_text(with_box, "Hello");
+	// Text right in a flex container is in an anonymous block that does not
+	// trim (css-inline-3: no propagation through flex).
+	let flex = el(&mut d, body, Tag::Div, "f");
+	d.append_text(flex, "Hello");
+	// Runs around a block child: the first trims its top, the last its bottom.
+	let mixed = el(&mut d, body, Tag::Div, "t");
+	d.append_text(mixed, "top");
+	let block = el(&mut d, mixed, Tag::Div, "b");
+	d.append_text(mixed, "bottom");
+	d.flush();
+	let m = metrics(&mut d, with_box);
+	assert_eq!(d.box_size(empty).h, 0.0);
+	close(d.box_size(with_box).h, m.cap_height, "trimmed to the root inline box's cap height");
+	close(rect(&d, ib).y - rect(&d, with_box).y, m.cap_height - 30.0, "the box sticks out above");
+	close(d.box_size(flex).h, 20.0, "untrimmed");
+	let full = {
+		let anon = &d.node(mixed).layout.anonymous;
+		anon[1].origin[1] + anon[1].paragraph.lines[0].baseline
+			- (anon[0].origin[1] + anon[0].paragraph.lines[0].baseline)
+	};
+	let first = d.node(mixed).layout.anonymous[0].paragraph.lines[0].baseline
+		+ d.node(mixed).layout.anonymous[0].origin[1];
+	close(first, m.cap_height, "the first run's top is trimmed");
+	close(d.box_size(mixed).h, first + full, "the last run's bottom is trimmed");
+	// A block put before the first run takes its first formatted line away.
+	let untrimmed = {
+		let anon = &d.node(flex).layout.anonymous[0];
+		anon.origin[1] + anon.paragraph.lines[0].baseline
+	};
+	let before = d.create(Tag::Div);
+	d.add_class(before, "b");
+	let top = d.children(mixed)[0];
+	d.insert_before(mixed, before, Some(top));
+	d.flush();
+	let anon = &d.node(mixed).layout.anonymous[0];
+	close(anon.origin[1], 10.0, "below the new block");
+	close(anon.paragraph.lines[0].baseline, untrimmed, "no longer trimmed");
+	assert_eq!(d.node(block).layout.height, 10.0);
+}
+
+#[test]
+fn align_content_shifts_a_block_containers_content() {
+	let mut d = doc(
+		".b{height:40px;font:14px/20px \
+		 sans-serif}.c{align-content:center}.e{align-content:end}.s{align-content:space-between}.\
+		 a{align-content:space-around}.m{height:auto;min-height:40px}.k{height:10px}",
+	);
+	let body = d.body();
+	let text = |d: &mut Document, class: &str| {
+		let n = el(d, body, Tag::Div, class);
+		d.append_text(n, "Hello");
+		n
+	};
+	let start = text(&mut d, "b");
+	let center = text(&mut d, "b c");
+	let end = text(&mut d, "b e");
+	let between = text(&mut d, "b s");
+	let around = text(&mut d, "b a");
+	let min = text(&mut d, "b c m");
+	// Block children move as one subject.
+	let blocks = el(&mut d, body, Tag::Div, "b c");
+	let first = el(&mut d, blocks, Tag::Div, "k");
+	let second = el(&mut d, blocks, Tag::Div, "k");
+	d.flush();
+	let top = |d: &Document, n| {
+		d.node(n)
+			.layout
+			.inline
+			.as_ref()
+			.expect("an IFC root")
+			.origin[1]
+	};
+	assert_eq!(top(&d, start), 0.0);
+	close(top(&d, center), 10.0, "center");
+	close(top(&d, end), 20.0, "end");
+	close(top(&d, between), 0.0, "space-between falls back to start");
+	close(top(&d, around), 10.0, "space-around falls back to center");
+	close(top(&d, min), 10.0, "centered in the min-height");
+	assert_eq!(d.box_size(min).h, 40.0);
+	close(rect(&d, first).y - rect(&d, blocks).y, 10.0, "first block");
+	close(rect(&d, second).y - rect(&d, blocks).y, 20.0, "second block follows");
+}
+
+#[test]
+fn align_content_overflow_is_safe_unless_unsafe() {
+	let mut d = doc(
+		".b{height:10px;font:14px/20px \
+		 sans-serif}.c{align-content:center}.e{align-content:end}.sc{align-content:safe \
+		 center}.uc{align-content:unsafe center}.ue{align-content:unsafe \
+		 end}.a{align-content:space-evenly}",
+	);
+	let body = d.body();
+	let text = |d: &mut Document, class: &str| {
+		let n = el(d, body, Tag::Div, class);
+		d.append_text(n, "Hello");
+		n
+	};
+	let center = text(&mut d, "b c");
+	let end = text(&mut d, "b e");
+	let safe = text(&mut d, "b sc");
+	let unsafe_center = text(&mut d, "b uc");
+	let unsafe_end = text(&mut d, "b ue");
+	let evenly = text(&mut d, "b a");
+	d.flush();
+	let top = |d: &Document, n| {
+		d.node(n)
+			.layout
+			.inline
+			.as_ref()
+			.expect("an IFC root")
+			.origin[1]
+	};
+	for (n, what) in
+		[(center, "center"), (end, "end"), (safe, "safe center"), (evenly, "space-evenly")]
+	{
+		close(top(&d, n), 0.0, what);
+	}
+	close(top(&d, unsafe_center), -5.0, "unsafe center overflows both edges");
+	close(top(&d, unsafe_end), -10.0, "unsafe end overflows the start");
+}
+
+#[test]
+fn align_content_centers_trimmed_text_on_its_capitals() {
+	let mut d = doc(
+		".t{height:18px;font:12px/18px sans-serif;align-content:center;text-box:trim-both cap \
+		 alphabetic}",
+	);
+	let body = d.body();
+	let t = el(&mut d, body, Tag::Div, "t");
+	d.append_text(t, "AB");
+	d.flush();
+	let m = metrics(&mut d, t);
+	assert_eq!(d.box_size(t).h, 18.0, "the height holds");
+	let (baseline, _) = baselines(&d, t);
+	close(baseline - m.cap_height * 0.5, 9.0, "the cap band's middle is the box's");
+}
+
+/// Text lays out in the device px of the document's display, as Chrome
+/// does under zoom-for-DSF: Geist 13px on 1.3 lines sits its baseline 12px
+/// down at 1x and 12.5px down at 2x (ascent and descent rounded to whole
+/// device px, the half-leading floored to one). Changing the viewport's
+/// scale lays the text out again; returning to 1x restores it exactly.
+#[test]
+fn text_lays_out_in_device_px_of_the_viewport_scale() {
+	let mut d = doc(".g{font:13px/1.3 Geist}");
+	d.fonts
+		.add_face(
+			"Geist",
+			&std::path::Path::new("../text/tests/fixtures").join("GeistVariable.ttf"),
+			(100.0, 900.0),
+			false,
+		)
+		.expect("the fixture face");
+	let body = d.body();
+	let g = el(&mut d, body, Tag::Div, "g");
+	d.append_text(g, "Worked 12s");
+	d.flush();
+	let at_1x = (baselines(&d, g).0, rect(&d, g).h);
+	assert_eq!(at_1x.0, 12.0);
+	d.set_viewport(800.0, 600.0, 2.0);
+	d.flush();
+	assert_eq!(baselines(&d, g).0, 12.5);
+	d.set_viewport(800.0, 600.0, 1.0);
+	d.flush();
+	assert_eq!((baselines(&d, g).0, rect(&d, g).h), at_1x);
+}
+
+/// Boxes quantize to Blink's `LayoutUnit` in device px (zoom-for-DSF): a
+/// 10.005px tall box is 10px at 1x (1/64 px) but 10.0078125 at 2x (1/128
+/// px). Changing the scale lays every box out again, back to 1x exactly.
+#[test]
+fn boxes_quantize_to_layout_units_of_the_device_px() {
+	let mut d = doc(".a{height:10.005px}");
+	let body = d.body();
+	let a = el(&mut d, body, Tag::Div, "a");
+	d.flush();
+	assert_eq!(rect(&d, a).h, 10.0);
+	d.set_viewport(800.0, 600.0, 2.0);
+	d.flush();
+	assert_eq!(rect(&d, a).h, 10.0078125);
+	d.set_viewport(800.0, 600.0, 1.0);
+	d.flush();
+	assert_eq!(rect(&d, a).h, 10.0);
+}
+
+/// A disc marker sizes from its font's ascent in whole device px, as Blink's
+/// `list_marker.cc` does under zoom-for-DSF: Geist 14.5px has a 15px ascent
+/// at 1x (offset 10, bullet 5, 7px down) and 29 device px at 2x (offset 19,
+/// bullet 10 device px, 15 device px down).
+#[test]
+fn disc_markers_size_in_device_px() {
+	let mut d = doc("ul{padding-left:22px;font:14.5px Geist}");
+	d.fonts
+		.add_face(
+			"Geist",
+			&std::path::Path::new("../text/tests/fixtures").join("GeistVariable.ttf"),
+			(100.0, 900.0),
+			false,
+		)
+		.expect("the fixture face");
+	let body = d.body();
+	let ul = el(&mut d, body, Tag::Ul, "");
+	let li = el(&mut d, ul, Tag::Li, "");
+	d.append_text(li, "item");
+	let marker_at = |d: &mut Document| {
+		d.flush();
+		let marker = d.children(li)[0];
+		let l = &d.node(marker).layout;
+		let symbol = l.symbol.expect("disc marker is a symbol");
+		let ifc = d.node(li).layout.inline.as_ref().unwrap();
+		let baseline = ifc.origin[1] + ifc.paragraph.lines[0].baseline;
+		(l.x, baseline - l.y, symbol.rect.y, symbol.rect.w)
+	};
+	assert_eq!(marker_at(&mut d), (-18.0, 15.0, 7.0, 5.0));
+	d.set_viewport(800.0, 600.0, 2.0);
+	assert_eq!(marker_at(&mut d), (-17.5, 14.5, 7.5, 5.0));
+}

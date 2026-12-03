@@ -4536,6 +4536,39 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		tab_size,
 		direction: text::Direction::Ltr,
 		fit: text_fit(style),
+		trim: text::TextBoxTrim::default(),
+	}
+}
+
+/// The trim `text-box-trim` and `text-box-edge` of block container `style`
+/// give its paragraph holding its first formatted line (`first`) and/or its
+/// last (`last`).
+///
+/// `auto` edges are `text`; the ideographic ones, which need the font's
+/// ideographic baselines, trim as `text`.
+pub fn text_box_trim(style: &ComputedStyle, first: bool, last: bool) -> text::TextBoxTrim {
+	let (start, end) = match style.keyword(Property::TextBoxTrim) {
+		Some(Keyword::TrimStart) => (first, false),
+		Some(Keyword::TrimEnd) => (false, last),
+		Some(Keyword::TrimBoth) => (first, last),
+		_ => return text::TextBoxTrim::default(),
+	};
+	let (over, under) = match style.get(Property::TextBoxEdge) {
+		Value::Keyword(k) => (*k, Keyword::Text),
+		Value::Keywords(pair) => (pair[0], pair[1]),
+		_ => (Keyword::Text, Keyword::Text),
+	};
+	text::TextBoxTrim {
+		start: start.then_some(match over {
+			Keyword::Cap => text::OverEdge::Cap,
+			Keyword::Ex => text::OverEdge::Ex,
+			_ => text::OverEdge::Text,
+		}),
+		end:   end.then_some(if under == Keyword::Alphabetic {
+			text::UnderEdge::Alphabetic
+		} else {
+			text::UnderEdge::Text
+		}),
 	}
 }
 

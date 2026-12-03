@@ -93,6 +93,8 @@ keywords! {
 	Legacy => "legacy",
 	Left => "left",
 	Right => "right",
+	Safe => "safe",
+	Unsafe => "unsafe",
 	Top => "top",
 	Bottom => "bottom",
 	Middle => "middle",
@@ -292,6 +294,15 @@ keywords! {
 	// font-variant-emoji (with `normal`, `text`)
 	Emoji => "emoji",
 	Unicode => "unicode",
+	// text-box-trim / text-box-edge (with `none`, `auto`, `text`)
+	TrimStart => "trim-start",
+	TrimEnd => "trim-end",
+	TrimBoth => "trim-both",
+	Cap => "cap",
+	Ex => "ex",
+	Alphabetic => "alphabetic",
+	Ideographic => "ideographic",
+	IdeographicInk => "ideographic-ink",
 	// -stencil-table-shrink
 	Widest => "widest",
 	// pointer-events: only the wheel stops at the element

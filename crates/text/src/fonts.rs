@@ -199,11 +199,13 @@ impl Default for TextStyle {
 /// Vertical metrics of the primary font of a style, in CSS px.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FontMetrics {
-	/// Ascent above the baseline, rounded to whole px like Blink.
+	/// Ascent above the baseline, rounded to whole device px like Blink
+	/// ([`FontSystem::set_device_scale`]).
 	pub ascent:              f32,
-	/// Descent below the baseline (positive), rounded to whole px like Blink.
+	/// Descent below the baseline (positive), rounded to whole device px
+	/// like Blink.
 	pub descent:             f32,
-	/// Line gap, rounded to whole px like Blink.
+	/// Line gap, rounded to whole device px like Blink.
 	pub line_gap:            f32,
 	/// Ascent, descent and line gap as the font gives them, unrounded: the
 	/// line height terminals size their rows by,
@@ -764,9 +766,12 @@ pub struct FontSystem {
 	chains_generation:        u64,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                HashMap<(u32, FaceId, Presentation), Option<FaceId>>,
-	/// Registrations that changed what the cascade answers
-	/// ([`FontSystem::cascade_generation`]).
+	/// Registrations that changed what the cascade answers, and device
+	/// scale changes ([`FontSystem::cascade_generation`]).
 	cascade:                  u64,
+	/// Device px per CSS px vertical metrics round in
+	/// ([`FontSystem::set_device_scale`]).
+	device_scale:             f32,
 	/// The private-use fallback face, loaded on first use.
 	symbols:                  Symbols,
 	/// Faces registered for the cascade alone
@@ -825,6 +830,7 @@ impl FontSystem {
 			chains_generation: 0,
 			fallbacks: HashMap::default(),
 			cascade: 0,
+			device_scale: 1.0,
 			symbols: Symbols::Unregistered,
 			#[cfg(portable)]
 			cascade_faces: Vec::new(),
@@ -985,8 +991,30 @@ impl FontSystem {
 	/// `add_fallback_data`, `add_font_dir` and `on_missing`, portable
 	/// backend): text shaped at another count may draw `.notdef` where a
 	/// face now exists, so layout caches shape it again when it changes.
+	/// A new [`Self::set_device_scale`] counts too: the metrics and line
+	/// struts of text laid out before differ.
 	pub const fn cascade_generation(&self) -> u64 {
 		self.cascade
+	}
+
+	/// Lays text out for a display of `scale` device px per CSS px (1 by
+	/// default), as Blink does under zoom-for-DSF: font ascent, descent and
+	/// line gap round to whole device px ([`FontMetrics`]) and line struts
+	/// floor their half-leading to whole device px, so a baseline lands
+	/// where Chrome puts it on that display. At 1 nothing changes. A new
+	/// scale moves [`Self::cascade_generation`], so text laid out before
+	/// lays out again.
+	pub fn set_device_scale(&mut self, scale: f32) {
+		if self.device_scale != scale {
+			self.device_scale = scale;
+			self.metrics.clear();
+			self.cascade += 1;
+		}
+	}
+
+	/// Device px per CSS px text lays out for ([`Self::set_device_scale`]).
+	pub const fn device_scale(&self) -> f32 {
+		self.device_scale
 	}
 
 	/// Has `hook` told of each character the cascade finds no face to draw
@@ -1198,12 +1226,14 @@ impl FontSystem {
 		}
 		let instance = &self.fonts[font as usize];
 		let face = &self.faces[instance.face as usize];
+		let scale = self.device_scale;
+		let device_px = |v: f32| (v * scale).round() / scale;
 		let metrics = skrifa::FontRef::from_index(&face.data, face.index).map_or_else(
 			|error| {
 				tracing::warn!(id = font, error = %error, "font metrics unavailable");
 				FontMetrics {
-					ascent: (size * 0.8).round(),
-					descent: (size * 0.2).round(),
+					ascent: device_px(size * 0.8),
+					descent: device_px(size * 0.2),
 					extent: size,
 					x_height: size * 0.5,
 					cap_height: size * 0.7,
@@ -1215,9 +1245,9 @@ impl FontSystem {
 			|font| {
 				let m = font.metrics(Size::new(size), LocationRef::new(&instance.coords));
 				FontMetrics {
-					ascent:              m.ascent.round(),
-					descent:             (-m.descent).round(),
-					line_gap:            m.leading.round(),
+					ascent:              device_px(m.ascent),
+					descent:             device_px(-m.descent),
+					line_gap:            device_px(m.leading),
 					extent:              m.ascent - m.descent + m.leading,
 					x_height:            m.x_height.unwrap_or(size * 0.5),
 					cap_height:          m.cap_height.unwrap_or(size * 0.7),

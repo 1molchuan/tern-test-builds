@@ -1400,7 +1400,7 @@ impl<'a> Emitter<'a> {
 			}
 		}
 		let style = &*n.style.computed;
-		let g = BoxGeom::of(doc, node, origin, self.snap);
+		let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
 		if after {
 			paint_outline(self, style, &g);
 		} else {
@@ -1509,8 +1509,11 @@ impl<'a> Emitter<'a> {
 			}
 			return layer;
 		}
-		let border =
-			geometry::snap_rect(gfx::Rect::from_origin_size(local, gfx::Size::new(w, h)), self.snap);
+		let border = geometry::snap_rect(
+			gfx::Rect::from_origin_size(local, gfx::Size::new(w, h)),
+			self.snap,
+			self.doc.scale,
+		);
 		let mask = background::layer_mask(style, w, h);
 		let bounds = if mask.is_some() {
 			border
@@ -1681,7 +1684,7 @@ impl<'a> Emitter<'a> {
 		if self.outside_capture(node) {
 			// An inline-only capture uses its ancestor's paragraph item,
 			// never that ancestor's background, painter or other runs.
-			let g = BoxGeom::of(doc, node, origin, self.snap);
+			let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
 			let axes = look.clip();
 			let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
 			if clipped {
@@ -1751,7 +1754,7 @@ impl<'a> Emitter<'a> {
 			return;
 		}
 		let style = &*n.style.computed;
-		let g = BoxGeom::of(doc, node, origin, self.snap);
+		let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
 		if paints_canvas {
 			let canvas = BoxGeom {
 				border:  gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport),
@@ -1912,7 +1915,7 @@ impl<'a> Emitter<'a> {
 			return;
 		}
 		let style = &*n.style.computed;
-		let g = BoxGeom::of(doc, node, origin, self.snap);
+		let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
 		background::paint_color(self, style, &g, convert::opacity(style));
 	}
 
@@ -1969,7 +1972,7 @@ impl<'a> Emitter<'a> {
 		let n = self.doc.node(node);
 		let look = Look::of_node(n);
 		if look.rim() && !look.hidden() && !self.outside_capture(node) {
-			let g = BoxGeom::of(self.doc, node, origin, self.snap);
+			let g = BoxGeom::of(self.doc, node, origin, self.snap, self.doc.scale);
 			paint_rim(self, &n.style.computed, &g);
 		}
 		if super::order::scrollable(n, &look) && super::order::wants_scrollbar(n, &look) {
@@ -2008,7 +2011,7 @@ impl<'a> Emitter<'a> {
 		.fade(alpha);
 		let paint = gfx::Paint::Solid(color);
 		let radii = gfx::Radii::all(policy.thumb * 0.5);
-		let g = BoxGeom::of(doc, node, origin, self.snap);
+		let g = BoxGeom::of(doc, node, origin, self.snap, doc.scale);
 		for bar in scrollbar::bars(doc, node, &g).into_iter().flatten() {
 			self.scene.fill(bar.thumb, radii, &paint);
 		}
@@ -2089,7 +2092,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	}
 	// What paints under the box's own overflow clip: inline and `svg`
 	// content and in-flow descendants.
-	let scroll = n.painted_scroll()[1];
+	let scroll = n.painted_scroll(doc.scale)[1];
 	let mut content = if l.inline.is_some() || !l.anonymous.is_empty() {
 		let [top, bottom] = text::extent(doc, node);
 		[top - scroll, bottom - scroll]
@@ -2107,7 +2110,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	}
 	let field = n.tag().is_some_and(crate::Tag::is_text_field);
 	if look.clip()[1] || field {
-		let g = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO);
+		let g = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale);
 		let clip = if look.clip()[1] {
 			g.overflow_clip(look.clip()).0
 		} else {
@@ -2494,7 +2497,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 	let look = Look::of_node(n);
 	let extended = look.extensions;
 	if extended != 0 {
-		let content = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO).content_box();
+		let content = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale).content_box();
 		if let Some(ink) = crate::extension::ink(doc, node, style, content, extended) {
 			r = r.union(&ink);
 		}

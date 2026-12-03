@@ -36,7 +36,7 @@ use crate::{
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
 		AlignContent, AlignItems, AvailableSpace, BoxSizing, Display, GridPlacement, Length,
-		MaxTrack, MinTrack, Position, TrackSize,
+		MaxTrack, MinTrack, OverflowAlignment, Position, TrackSize,
 	},
 	tree::{
 		Baselines, Bfc, LayoutInput, LayoutOutput, LayoutTree, NodeId, RequestedAxis, RunMode,
@@ -68,6 +68,8 @@ struct Container {
 	align_content:        AlignContent,
 	/// `justify-content`, `normal` as `stretch`.
 	justify_content:      AlignContent,
+	/// The `<overflow-position>` of `align-content` and `justify-content`.
+	content_overflow:     Line<OverflowAlignment>,
 	/// `align-items`.
 	align_items:          AlignItems,
 	/// `justify-items`.
@@ -178,6 +180,10 @@ impl Container {
 			content_box_inset,
 			align_content,
 			justify_content,
+			content_overflow: Line {
+				start: style.align_content_overflow,
+				end:   style.justify_content_overflow,
+			},
 			align_items,
 			justify_items,
 			available_grid_space,
@@ -209,6 +215,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 		content_box_inset,
 		align_content,
 		justify_content,
+		content_overflow,
 		align_items,
 		justify_items,
 		available_grid_space,
@@ -552,6 +559,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 		Line { start: border.left, end: border.right },
 		&mut columns,
 		justify_content,
+		content_overflow.end,
 	);
 	// Align rows
 	align_tracks(
@@ -560,6 +568,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 		Line { start: border.top, end: border.bottom },
 		&mut rows,
 		align_content,
+		content_overflow.start,
 	);
 
 	// 9. Size, Align, and Position Grid Items

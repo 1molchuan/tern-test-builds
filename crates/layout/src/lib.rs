@@ -68,7 +68,7 @@ pub use self::{
 	style::{
 		AlignContent, AlignItems, AvailableSpace, BoxKind, BoxSizing, Calc, Clear, Dimension,
 		Display, FlexDirection, FlexWrap, Float, GridAutoFlow, GridPlacement, Length, LengthAuto,
-		MaxTrack, MinTrack, Overflow, Position, Style, TrackSize,
+		MaxTrack, MinTrack, Overflow, OverflowAlignment, Position, Style, TrackSize,
 	},
 	tree::{
 		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree,

@@ -145,6 +145,7 @@ const GROUPS: &[&[Property]] = {
 			P::TextOverflow,
 			P::StencilEllipsisAt,
 			P::LineClamp,
+			P::TextBoxTrim,
 		],
 		&[
 			P::TransitionProperty,
@@ -237,6 +238,7 @@ const GROUPS: &[&[Property]] = {
 			P::TabSize,
 			P::BorderCollapse,
 			P::TextDecorationSkipInk,
+			P::TextBoxEdge,
 		],
 		&[P::ListStyleType, P::ListStylePosition, P::ListStyleImage],
 		&[

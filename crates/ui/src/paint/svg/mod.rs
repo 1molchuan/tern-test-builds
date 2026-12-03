@@ -320,7 +320,7 @@ pub(super) fn ink(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 	if !has_content(doc, n) {
 		return None;
 	}
-	let g = geometry::BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO);
+	let g = geometry::BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale);
 	let (m, vp) = viewport(n, &g, parse_view(n))?;
 	let mut sc = Scratch::default();
 	let mut out: Option<[Vec2; 2]> = None;
@@ -359,7 +359,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	if !rendered {
 		return gfx::Rect::default();
 	}
-	let g = geometry::BoxGeom::of(doc, root, Vec2::ZERO, Vec2::ZERO);
+	let g = geometry::BoxGeom::of(doc, root, Vec2::ZERO, Vec2::ZERO, doc.scale);
 	let Some((mut m, vp)) = viewport(rn, &g, parse_view(rn)) else {
 		return gfx::Rect::default();
 	};

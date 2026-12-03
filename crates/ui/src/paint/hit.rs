@@ -236,7 +236,7 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 	} else {
 		Span { lo: Vec2::ZERO, hi: Vec2::new(l.width, l.height) }
 	};
-	let scroll = n.painted_scroll();
+	let scroll = n.painted_scroll(doc.scale);
 	for inline in l.inline.iter().chain(&l.anonymous) {
 		rect = unite(rect, stops(inline, scroll));
 	}
@@ -444,6 +444,7 @@ impl<'a> Probe<'a> {
 							let border = geometry::snap_rect(
 								gfx::Rect::new(bg.origin[0], bg.origin[1], l.width, l.height),
 								bg.snap,
+								self.doc.scale,
 							);
 							if p.x < border.x
 								|| p.y < border.y
@@ -527,12 +528,13 @@ impl<'a> Probe<'a> {
 			let border = geometry::snap_rect(
 				gfx::Rect::new(geo.origin[0], geo.origin[1], l.width, l.height),
 				geo.snap,
+				doc.scale,
 			);
 			if p.x < border.x || p.y < border.y || p.x >= border.right() || p.y >= border.bottom() {
 				return None;
 			}
 		}
-		let g = BoxGeom::of(doc, node, geo.origin, geo.snap);
+		let g = BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale);
 		if svg {
 			let axes = convert::overflow_clip(&n.style.computed);
 			let inside = !(axes[0] || axes[1]) || {
@@ -549,7 +551,7 @@ impl<'a> Probe<'a> {
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) && n.layout.inline.is_none() {
 			return None;
 		}
-		let scroll = n.painted_scroll();
+		let scroll = n.painted_scroll(doc.scale);
 		let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
 		let hit_span = if n.layout.inline.is_some() || !n.layout.anonymous.is_empty() {
 			super::text::hit_span(doc, node, bx, by, p)
@@ -747,7 +749,7 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 		return gfx::Rect::default();
 	};
 	let m = geometry::to_viewport(doc, h);
-	let scroll = doc.node(h).painted_scroll();
+	let scroll = doc.node(h).painted_scroll(doc.scale);
 	inline
 		.span_rects(node)
 		.map(|r| geometry::map_rect(&m, &(r - scroll)))

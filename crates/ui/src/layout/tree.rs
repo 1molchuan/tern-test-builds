@@ -273,9 +273,11 @@ pub(super) fn decode(id: engine::NodeId) -> Ref {
 	}
 }
 
-/// Rounds to `LayoutUnit` precision (1/64 px).
-fn quantize(v: f32) -> f32 {
-	(v * 64.0).round() / 64.0
+/// Rounds CSS px `v` to `LayoutUnit` precision at `scale` device px per CSS
+/// px: 1/64 of a device px, as Blink lays out in device px under
+/// zoom-for-DSF (1/64 CSS px at 1x).
+fn quantize(v: f32, scale: f32) -> f32 {
+	(v * scale * 64.0).round() / (64.0 * scale)
 }
 
 /// A layout request.
@@ -989,7 +991,7 @@ impl Tree<'_> {
 			.input
 			.as_ref()
 			.map_or(0.0, |field| field.natural);
-		gfx::Size::new(quantize(width + FIELD_CARET_ROOM * zoom), height)
+		gfx::Size::new(quantize(width + FIELD_CARET_ROOM * zoom, self.doc.scale), height)
 	}
 
 	/// Height of one line of `n`'s font (resolved `line-height`, at
@@ -997,7 +999,7 @@ impl Tree<'_> {
 	pub(super) fn line_height(&mut self, n: NodeId) -> f32 {
 		let ts = style::text_style(&self.doc.nodes[n].style.computed);
 		let metrics = self.doc.fonts.metrics(&ts);
-		quantize(metrics.line_height(ts.line_height, ts.size))
+		quantize(metrics.line_height(ts.line_height, ts.size), self.doc.scale)
 	}
 
 	/// Shapes a text field's content (value with preedit, or placeholder),
@@ -1223,10 +1225,10 @@ impl Tree<'_> {
 		let data = &self.doc.nodes[n].layout.data;
 		let l = data.unrounded;
 		let kind = data.kind;
-		let x = quantize(l.location.x + offset.x);
-		let y = quantize(l.location.y + offset.y);
-		let width = quantize(l.size.width);
-		let height = quantize(l.size.height);
+		let x = quantize(l.location.x + offset.x, self.doc.scale);
+		let y = quantize(l.location.y + offset.y, self.doc.scale);
+		let width = quantize(l.size.width, self.doc.scale);
+		let height = quantize(l.size.height, self.doc.scale);
 		let border = gfx::Insets::new(l.border.top, l.border.right, l.border.bottom, l.border.left);
 		let padding = self.doc.virtuals.get(&n).map_or_else(
 			|| gfx::Insets::new(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left),
@@ -1243,8 +1245,8 @@ impl Tree<'_> {
 		{
 			scroll_height = scroll_height.max(self.flow_end(n) - border.top + padding.bottom);
 		}
-		let scroll_width = quantize(scroll_width);
-		let scroll_height = quantize(scroll_height);
+		let scroll_width = quantize(scroll_width, self.doc.scale);
+		let scroll_height = quantize(scroll_height, self.doc.scale);
 		let nl = &self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
 		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
@@ -1520,8 +1522,10 @@ impl Tree<'_> {
 		shift: f32,
 	) {
 		let a = &mut self.doc.layout.anon[k];
-		let origin =
-			gfx::Vec2::new(quantize(a.layout.location.x), quantize(a.layout.location.y + shift));
+		let origin = gfx::Vec2::new(
+			quantize(a.layout.location.x, self.doc.scale),
+			quantize(a.layout.location.y + shift, self.doc.scale),
+		);
 		let fresh = std::mem::take(&mut a.fresh);
 		let old = ifcs.get(index);
 		let text_changed =
@@ -1668,8 +1672,10 @@ impl Tree<'_> {
 		};
 		let text = [field.paragraph.width, field.paragraph.height];
 		let client = [nl.width - nl.border.horizontal(), nl.height - nl.border.vertical()];
-		nl.scroll_width = quantize((nl.padding.left + text[0] + nl.padding.right).max(client[0]));
-		nl.scroll_height = quantize((nl.padding.top + text[1] + nl.padding.bottom).max(client[1]));
+		nl.scroll_width =
+			quantize((nl.padding.left + text[0] + nl.padding.right).max(client[0]), self.doc.scale);
+		nl.scroll_height =
+			quantize((nl.padding.top + text[1] + nl.padding.bottom).max(client[1]), self.doc.scale);
 	}
 
 	/// Marks DOM children of `n` (through `display: contents`) that generate no
@@ -1780,10 +1786,10 @@ impl Tree<'_> {
 		let baseline = self.marker_baseline(item, own_baseline);
 		let (width, height) = (paragraph.width, paragraph.height);
 		let rect = [
-			quantize(content_left - width),
-			quantize(baseline - own_baseline),
-			quantize(width),
-			quantize(height),
+			quantize(content_left - width, self.doc.scale),
+			quantize(baseline - own_baseline, self.doc.scale),
+			quantize(width, self.doc.scale),
+			quantize(height, self.doc.scale),
 		];
 		let ml = &mut self.doc.nodes[marker].layout;
 		let changed = !ml.has_box
@@ -1810,10 +1816,10 @@ impl Tree<'_> {
 	}
 
 	/// Places a `disc`/`circle`/`square` outside marker like Blink's symbol
-	/// markers (`list_marker.cc`): sized from the integer ascent of the marker's
-	/// primary font, its box `offset + 7 + 1` px left of the padding box
-	/// (`kCMarkerPaddingPx`), its top at the first line's text top; `own` is
-	/// the baseline of the marker's line ([`Self::marker_baseline`]).
+	/// markers (`list_marker.cc`): sized from the ascent of the marker's
+	/// primary font in whole device px, its box `offset + 7 + 1` px left of the
+	/// padding box (`kCMarkerPaddingPx`), its top at the first line's text top;
+	/// `own` is the baseline of the marker's line ([`Self::marker_baseline`]).
 	fn place_symbol_marker(
 		&mut self,
 		item: NodeId,
@@ -1823,29 +1829,28 @@ impl Tree<'_> {
 		own: f32,
 	) {
 		let metrics = self.doc.fonts.metrics(&style::text_style(cs));
-		let ascent = metrics.ascent as i32;
+		// Blink sizes the symbol in whole layout px: device px under
+		// zoom-for-DSF.
+		let scale = self.doc.scale;
+		let px = |v: i32| v as f32 / scale;
+		let ascent = (metrics.ascent * scale).round() as i32;
 		let offset = ascent * 2 / 3;
 		let bullet = (offset + 1) / 2;
-		let width = (bullet + 2) as f32;
+		let width = px(bullet) + 2.0;
 		let il = &self.doc.nodes[item].layout;
 		// Measured against Chrome: the marker hangs off the padding box, not the
 		// content box.
 		let padding_left = il.border.left;
 		let baseline = self.marker_baseline(item, own);
 		let rect = [
-			quantize(padding_left - (offset + MARKER_PADDING + 1) as f32),
-			quantize(baseline - ascent as f32),
+			quantize(padding_left - px(offset) - (MARKER_PADDING + 1) as f32, scale),
+			quantize(baseline - metrics.ascent, scale),
 			width,
 			metrics.ascent + metrics.descent,
 		];
 		let symbol = MarkerSymbol {
 			shape,
-			rect: gfx::Rect::new(
-				1.0,
-				(3 * (ascent - offset) / 2) as f32,
-				bullet as f32,
-				bullet as f32,
-			),
+			rect: gfx::Rect::new(1.0, px(3 * (ascent - offset) / 2), px(bullet), px(bullet)),
 		};
 		let ml = &mut self.doc.nodes[marker].layout;
 		let changed = !ml.has_box
@@ -2333,6 +2338,20 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 						anons.push(key);
 						children.push(aid(key));
 					},
+				}
+			}
+			// A block container's first and last formatted lines are its first
+			// and last in-flow children's when those are runs (`text-box-trim`);
+			// a flex or grid container's runs have none.
+			let in_flow = |&id: &engine::NodeId| match decode(id) {
+				Ref::Anon(_) => true,
+				Ref::Node(c) => !is_float(&doc.nodes[c].layout.data),
+			};
+			let first = children.iter().position(in_flow).filter(|_| !flex_like);
+			let last = children.iter().rposition(in_flow).filter(|_| !flex_like);
+			for (i, &id) in children.iter().enumerate() {
+				if let Ref::Anon(k) = decode(id) {
+					doc.layout.anon[k].set_formatted_lines(first == Some(i), last == Some(i));
 				}
 			}
 			if order_changed {

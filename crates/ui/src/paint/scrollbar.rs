@@ -126,5 +126,5 @@ pub fn bars_local(doc: &Document, node: NodeId) -> [Option<Bar>; 2] {
 	if !n.layout.has_box || n.is_text() || !Look::of_node(n).scrolls() {
 		return [None; 2];
 	}
-	bars(doc, node, &BoxGeom::of(doc, node, gfx::Vec2::ZERO, gfx::Vec2::ZERO))
+	bars(doc, node, &BoxGeom::of(doc, node, gfx::Vec2::ZERO, gfx::Vec2::ZERO, doc.scale))
 }

@@ -622,3 +622,62 @@ fn image_updates_clip_to_the_image() {
 	doc.update_image(key, region, &rows(region, 16), 16);
 	assert!(!doc.needs_paint(), "the image is gone");
 }
+
+/// Draws its SVG tinted black over its content box, as icons do.
+struct DrawingPaint(gfx::Svg);
+
+impl Painted for DrawingPaint {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		self
+			.0
+			.draw(cx.scene, cx.content, Some(&gfx::Paint::Solid(Rgba::BLACK)));
+	}
+}
+
+#[test]
+fn icons_center_in_their_row_at_every_size() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// The sparkle: symmetric about the viewBox center.
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.45" stroke-linecap="round"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/></svg>"#;
+	let tree = std::sync::Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap());
+	for size in [12.0_f32, 13.0, 14.0, 15.0] {
+		let mut doc = Document::new();
+		// A 26px chip centering the icon: odd sizes land on half CSS px.
+		let css = format!(
+			"body{{margin:0}} .row{{display:flex;align-items:center;height:26px;margin:3px 4px}}
+			.ico{{width:{size}px;height:{size}px}}"
+		);
+		assert!(doc.add_sheet("t.css", &css).is_empty());
+		let row = doc.create(Tag::Div);
+		doc.add_class(row, "row");
+		doc.append(doc.body(), row);
+		let icon = doc.create(Tag::Div);
+		doc.add_class(icon, "ico");
+		doc.append(row, icon);
+		doc.set_painted(icon, DrawingPaint(gfx::Svg::new(std::sync::Arc::clone(&tree))));
+		doc.set_viewport(24.0, 32.0, 2.0);
+		doc.update(0.0);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 48, 64, 2.0, Rgba::TRANSPARENT);
+		let (mut ink, mut sx, mut sy) = (0.0_f64, 0.0_f64, 0.0_f64);
+		for y in 0..image.height {
+			for x in 0..image.width {
+				let a = f64::from(image.pixel(x, y).a());
+				ink += a;
+				sx += a * (f64::from(x) + 0.5);
+				sy += a * (f64::from(y) + 0.5);
+			}
+		}
+		// Device px: the row's center is (4 + size / 2, 3 + 13) CSS px.
+		let (dx, dy) = (sx / ink - f64::from(8.0 + size), sy / ink - 32.0);
+		assert!(
+			dx.abs() < 0.01 && dy.abs() < 0.01,
+			"{size}px icon off center by ({dx}, {dy}) device px"
+		);
+	}
+}

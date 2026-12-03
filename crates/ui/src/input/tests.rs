@@ -5002,8 +5002,12 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 	let over = app.ui.node(s).input.overscroll[1];
 	assert!(over < -20.0 && over > -60.0, "resisted: {over}");
 	assert_eq!(scroll_top(&app, s), 0.0, "the offset stays in range");
-	let painted = crate::paint::geometry::snap(over);
-	assert_eq!(app.ui.node(s).painted_scroll(), gfx::Vec2::new(0.0, painted), "whole px");
+	let painted = crate::paint::geometry::snap(over, app.ui.scale);
+	assert_eq!(
+		app.ui.node(s).painted_scroll(app.ui.scale),
+		gfx::Vec2::new(0.0, painted),
+		"whole device px"
+	);
 	assert!((app.ui.rect(items[0]).y + painted).abs() < 1e-3, "painted pulled down");
 
 	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));

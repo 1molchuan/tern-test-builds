@@ -3,14 +3,14 @@
 
 use crate::{
 	absolute::{self, Area, Candidate, StaticPosition},
-	align::{apply_alignment_fallback, compute_alignment_offset, contributed_baseline},
+	align::contributed_baseline,
 	float::{FloatContext, Floats},
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	overflow,
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
 		AlignContent, AlignItems, AvailableSpace, BoxSizing, Clear, Dimension, Display, Float,
-		LengthAuto, Overflow, Position,
+		LengthAuto, Overflow, OverflowAlignment, Position,
 	},
 	tree::{
 		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree,
@@ -25,13 +25,36 @@ const EPSILON: f32 = 1.0 / 128.0;
 /// takes to fit the room floats leave it before it moves below them.
 const MAX_FIT_TRIES: u32 = 4;
 
-/// The block-axis offset `align-content` gives a block container's in-flow
-/// content for `free_space` between its content box and that content: the
-/// whole stack is one alignment subject, so distributed keywords take their
-/// single-subject fallbacks.
-fn align_content_offset(align_content: AlignContent, free_space: f32) -> f32 {
-	let keyword = apply_alignment_fallback(free_space, 1, align_content);
-	compute_alignment_offset(free_space, 1, 0.0, keyword, false, true)
+/// The block-axis offset `align-content` (with its `<overflow-position>`
+/// `overflow`) gives a block container's in-flow content for `free_space`
+/// between its content box and that content. The whole stack is one
+/// alignment subject, so distributed keywords take their fallbacks
+/// (`stretch` and `space-between` act as `start`, `space-around` and
+/// `space-evenly` as `safe center`), and `flex-*` act as `start`/`end`
+/// (<https://www.w3.org/TR/css-align-3/#distribution-block>). Without
+/// `unsafe` the alignment is safe, as in Blink: content taller than the box
+/// overflows only its end.
+fn align_content_offset(
+	align_content: AlignContent,
+	overflow: OverflowAlignment,
+	free_space: f32,
+) -> f32 {
+	let (fraction, safe) = match align_content {
+		AlignContent::Normal
+		| AlignContent::Start
+		| AlignContent::FlexStart
+		| AlignContent::Stretch
+		| AlignContent::SpaceBetween => return 0.0,
+		AlignContent::Center => (0.5, overflow != OverflowAlignment::Unsafe),
+		AlignContent::End | AlignContent::FlexEnd => (1.0, overflow != OverflowAlignment::Unsafe),
+		AlignContent::SpaceAround | AlignContent::SpaceEvenly => (0.5, true),
+	};
+	fraction
+		* if safe {
+			free_space.max(0.0)
+		} else {
+			free_space
+		}
 }
 
 /// Per-child data accumulated over the algorithm.
@@ -270,6 +293,7 @@ fn inner(
 		|| border.bottom > 0.0;
 
 	let align_content = style.align_content;
+	let align_content_overflow = style.align_content_overflow;
 	let justify_items = style.justify_items;
 
 	// 1. Generate items
@@ -384,18 +408,15 @@ fn inner(
 	// `location.y` before tree commit.
 	//
 	// For block layout the entire stack of in-flow children is treated as a
-	// single alignment subject. That means distribution keywords
-	// (`space-between`, `space-around`, `space-evenly`, `stretch`) must
-	// invoke the single-subject fallback unconditionally — which is what
-	// passing `num_items = 1` to `apply_alignment_fallback` does. The whole
-	// group then shifts by one offset, with zero inter-item gap.
+	// single alignment subject that shifts by one offset, with zero
+	// inter-item gap.
 	if align_content != AlignContent::Normal {
 		let container_inner_height =
 			container_outer_height - resolved_content_box_inset.vertical_axis_sum();
 		let inflow_content_height =
 			intrinsic_outer_height - resolved_content_box_inset.vertical_axis_sum();
 		let free_space = container_inner_height - inflow_content_height;
-		let group_offset = align_content_offset(align_content, free_space);
+		let group_offset = align_content_offset(align_content, align_content_overflow, free_space);
 		first_baseline = first_baseline.map(|baseline| baseline + group_offset);
 		for item in &mut items {
 			if let Some(layout) = item.final_layout.as_mut() {
