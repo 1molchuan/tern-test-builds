@@ -150,9 +150,10 @@ pub fn sync(app: &mut Tern) {
 /// The chooser's title and the line under it: one picture's name, else how
 /// many.
 fn heading(files: &[PathBuf]) -> (String, String) {
-	let sub = match files {
-		[one] => super::upload::name_of(one),
-		_ => tr!("stage.received.pictures", count = files.len()),
+	let sub = if let [one] = files {
+		super::upload::name_of(one)
+	} else {
+		tr!("stage.received.pictures", count = files.len())
 	};
 	(tr!("stage.received.attach_to_a_chat").into_owned(), sub)
 }
@@ -248,7 +249,11 @@ fn fill(app: &mut Tern, chats: Vec<Chat>) {
 				let rows = chats
 					.iter()
 					.map(|c| ListboxRow {
-						group: if headed { c.session.clone() } else { String::new() },
+						group: if headed {
+							c.session.clone()
+						} else {
+							String::new()
+						},
 						label: c.title.clone(),
 						detail: c.place.clone(),
 						selected: c.on,
@@ -264,7 +269,12 @@ fn fill(app: &mut Tern, chats: Vec<Chat>) {
 						// The program's icon in the row's lead.
 						if let Some(lead) = ui.children(row).first().copied() {
 							ui.remove_attr(lead, "hidden");
-							deck::mount(ui, lead, &Deck { cards: vec![cards[i]], ..Deck::default() }, None);
+							deck::mount(
+								ui,
+								lead,
+								&Deck { cards: vec![cards[i]], ..Deck::default() },
+								None,
+							);
 						}
 					})
 					.on_activate(move |app: &mut Tern, &i, _| choose(app, panes[i]));
@@ -277,9 +287,8 @@ fn fill(app: &mut Tern, chats: Vec<Chat>) {
 
 /// ↑ ↓ and ↵ in the dialog move through its list and choose.
 fn key(app: &mut Tern, ev: &mut Event) {
-	let list = match app.received.shown.as_ref().map(|s| &s.how) {
-		Some(&How::Dialog(_, Some(list))) => list,
-		_ => return,
+	let Some(&How::Dialog(_, Some(list))) = app.received.shown.as_ref().map(|s| &s.how) else {
+		return;
 	};
 	if list.key(app, ev, ListboxQuery::Empty) {
 		ev.prevent();

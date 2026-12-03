@@ -104,10 +104,10 @@ pub enum Call {
 /// ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
-/// `notification-click`, `open-files`, `open-url`, `receive`, `second-instance`,
-/// `global-shortcut`, `global-input`, `power`, `app-phase`, `push-token`,
-/// `live-activity-token`, `live-activity-answer`, `share-finish` and
-/// `haptic-reply` commands.
+/// `notification-click`, `open-files`, `open-url`, `receive`,
+/// `second-instance`, `global-shortcut`, `global-input`, `power`, `app-phase`,
+/// `push-token`, `live-activity-token`, `live-activity-answer`, `share-finish`
+/// and `haptic-reply` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
 	/// A haptic request was submitted, refused, or answered by a headless
