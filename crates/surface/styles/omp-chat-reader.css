@@ -1396,43 +1396,18 @@
 	color: var(--t3);
 }
 /* the bar (omp's bottom row under the text): pills · tok/s · facts · usage ·
-   send. The pills' Geist labels and the mono numbers share one baseline: a
-   pill's label fills the pill's line, the numbers the bar's, the rest centers */
+   send, all centered. The labels and numbers trim to their capitals
+   (omp-composer.css), so a pill's glyphs center on its label's caps and the
+   caps of the pills and the numbers share one middle */
 .sf-chat-reader .sf-row[data-role='omp.composer.bar'] {
-	align-items: baseline;
+	align-items: center;
 	min-height: 32px;
 	gap: 6px;
 	margin: 2px -2px 0 -8px;
 }
-.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :not(
-		[data-role='omp.composer.model'],
-		[data-role='omp.composer.effort'],
-		[data-role='omp.composer.rate'],
-		[data-role='omp.composer.usage'],
-		.sf-attach
-	) {
-	align-self: center;
-}
-.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach) {
-	align-items: baseline;
-}
-.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach)
-	> :not(.sf-text) {
-	align-self: center;
-}
-/* + is a pill among the pills: their height and ring, on their line. They stand on the bar's
-   baseline, which a glyph has none of, so the button carries an empty line of their type as
-   tall as itself (`--sf-attach-line`, the folded bar's 24px with the pills') */
+/* + is a pill among the pills: their height and ring */
 .sf-chat-reader .sf-attach {
 	--sf-attach: 28px;
-	--sf-attach-line: var(--sf-attach);
-	height: var(--sf-attach-line);
 	border-radius: 999px;
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -1444,24 +1419,8 @@
 .sf-chat-reader .sf-attach:active {
 	background: var(--l2);
 }
-.sf-chat-reader .sf-row[data-role='omp.composer.bar'] > .sf-attach::after {
-	content: '\200b';
-	font: 500 13px/1 var(--sans);
-	line-height: var(--sf-attach-line);
-}
 .sf-chat-reader.sf-folded .sf-attach {
-	--sf-attach-line: 24px;
-}
-.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
-	> .sf-text {
-	line-height: 28px;
-}
-.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
-	line-height: 32px;
+	height: 24px;
 }
 .sf-chat-reader [data-role='omp.composer.rate'] {
 	margin-left: 6px;
@@ -1562,15 +1521,6 @@
 .sf-chat-reader.sf-folded .sf-row[data-role='omp.composer.bar'] {
 	min-height: 24px;
 	margin: 0 -2px 0 -8px;
-}
-.sf-chat-reader.sf-folded
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
-	> .sf-text,
-.sf-chat-reader.sf-folded
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
-	line-height: 24px;
 }
 .sf-chat-reader.sf-folded
 	:is(

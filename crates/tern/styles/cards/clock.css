@@ -11,7 +11,7 @@
 	.wgc-clock-hero {
 		align-items: flex-end;
 		gap: 12px;
-		padding-bottom: 12px;
+		padding-bottom: 18px;
 	}
 	.wgc-clock-time {
 		display: flex;
@@ -21,6 +21,14 @@
 	.wgc-num {
 		font-size: 28px;
 		line-height: 32px;
+	}
+	/* The time and the zone's last line end at their baselines, so the
+	   hero's flex-end sets them on one line (its padding then counts from
+	   the baseline). */
+	.wgc-num,
+	.wgc-clock-sec,
+	.wgc-clock-name {
+		text-box: trim-end cap alphabetic;
 	}
 	.wgc-clock-sec {
 		font: 500 16px/20px var(--sans);
@@ -34,7 +42,6 @@
 		flex-direction: column;
 		align-items: flex-end;
 		min-width: 0;
-		padding-bottom: 3px;
 	}
 	.wgc-clock-off {
 		font: 500 11.5px/16px var(--sans);

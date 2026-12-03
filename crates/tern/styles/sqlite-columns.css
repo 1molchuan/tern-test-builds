@@ -216,7 +216,8 @@ html:not(.tn-phone) .sq-filter.fld {
 	width: 96px;
 	height: 26px;
 	padding: 0 8px;
-	line-height: 26px;
+	align-content: center;
+	text-box: trim-both cap alphabetic;
 	border-radius: 6px;
 	overflow: hidden;
 	white-space: nowrap;

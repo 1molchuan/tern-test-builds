@@ -1154,7 +1154,9 @@ html.tn-phone {
 		height: 22px;
 		padding: 0 8px;
 		border-radius: 999px;
-		font: 500 12px/22px var(--sans);
+		font: 500 12px var(--sans);
+		align-content: center;
+		text-box: trim-both cap alphabetic;
 		white-space: nowrap;
 		--tc: var(--t3);
 		color: var(--tc);
@@ -1301,7 +1303,6 @@ html.tn-phone {
 			height: 20px;
 			padding: 0 7px;
 			font-size: 11px;
-			line-height: 20px;
 			backdrop-filter: blur(8px);
 		}
 	}

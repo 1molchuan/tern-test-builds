@@ -1070,40 +1070,16 @@
 		inset -1px 0 0 var(--sf-tray-ring),
 		inset 0 1px 0 var(--sf-tray-ring);
 }
-/* the composer's own bottom bar (omp.composer.bar): the same toolbar, in flow */
+/* the composer's own bottom bar (omp.composer.bar): the same toolbar, in flow, all
+   centered: the chips' labels and the numbers trim to their capitals (omp-composer.css) */
 .sf-chat-spine .sf-row[data-role='omp.composer.bar'] {
-	align-items: baseline;
+	align-items: center;
 	height: 30px;
 	min-height: 30px;
 	margin: 0 -8px;
 	gap: 2px;
 }
-/* the chips' Geist labels and the mono numbers on one baseline: a chip's
-   label fills the chip's line, the numbers the bar's, the rest centers */
-.sf-chat-spine
-	.sf-row[data-role='omp.composer.bar']
-	> :not(
-		[data-role='omp.composer.model'],
-		[data-role='omp.composer.effort'],
-		[data-role='omp.composer.rate'],
-		[data-role='omp.composer.usage'],
-		.sf-attach
-	) {
-	align-self: center;
-}
-.sf-chat-spine
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach) {
-	align-items: baseline;
-}
-.sf-chat-spine
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'], .sf-attach)
-	> :not(.sf-text) {
-	align-self: center;
-}
-/* + is a chip among the chips, on their line: an empty line of their type as tall as itself
-   gives its glyph their baseline */
+/* + is a chip among the chips */
 .sf-chat-spine .sf-attach {
 	--sf-attach: 26px;
 	border-radius: 7px;
@@ -1111,21 +1087,6 @@
 }
 .sf-chat-spine .sf-attach:hover {
 	background: var(--l1);
-}
-.sf-chat-spine .sf-row[data-role='omp.composer.bar'] > .sf-attach::after {
-	content: '\200b';
-	font: 12px/26px var(--sans);
-}
-.sf-chat-spine
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
-	> .sf-text {
-	line-height: 26px;
-}
-.sf-chat-spine
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
-	line-height: 30px;
 }
 .sf-chat-spine [data-role='omp.composer.rate'] {
 	margin: 0 6px;
@@ -1230,11 +1191,6 @@
 .sf-chat-spine.sf-folded .sf-row[data-role='omp.composer.bar'] {
 	height: 26px;
 	min-height: 26px;
-}
-.sf-chat-spine.sf-folded
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
-	line-height: 26px;
 }
 /* context: the dock's top hairline fills with usage, from the composer column's edge
    to just short of the pane's right one, where the window's size reads */

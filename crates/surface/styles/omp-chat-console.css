@@ -1165,6 +1165,7 @@
 	font-weight: 600;
 }
 .sf-chat-console .sf-row[data-role='omp.advisor.note'] > .sf-icon {
+	height: 16px;
 	margin-top: calc((var(--sf-lh) - 16px) / 2);
 }
 .sf-chat-console

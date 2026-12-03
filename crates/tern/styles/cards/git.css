@@ -15,9 +15,6 @@
 	/* ---------- head */
 	.wgc-git-head {
 		align-items: flex-start;
-		.wgc-ico {
-			margin-top: 1px;
-		}
 	}
 	.wgc-git-br {
 		font-size: 13px;

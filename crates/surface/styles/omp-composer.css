@@ -602,9 +602,16 @@
 }
 [data-role='omp.composer.model'] > .sf-text {
 	min-width: 0;
-	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: pre;
+}
+/* the chip labels and the bar's numbers trim to their capitals: centered, the
+   chips' glyphs and the numbers center on the labels' caps. Clipped across
+   only: their ascenders and descenders hang out of the trimmed box */
+:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']) > .sf-text,
+.sf-row[data-role='omp.composer.bar'] > :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
+	overflow: clip visible;
+	text-box: trim-both cap alphabetic;
 }
 /* effort: the `effort` glyph (surface.css) and the level; an omp without that kind sends a 4-step meter (▮▮▮▯) */
 [data-role='omp.composer.effort'] .sf-meter {
