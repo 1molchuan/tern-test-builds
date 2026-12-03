@@ -2080,9 +2080,8 @@ pub(crate) struct Blocks {
 	/// Earliest new or restamped child since the fold's last rescan, even
 	/// if `decor_sig` did not change. This does not trigger a rescan.
 	pub(crate) stale_from: Option<usize>,
-	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
-	/// [`View::marks`] reads these instead of every block's props.
-	prompts:               Vec<bool>,
+	/// Prompt indices and the geometry [`View::marks`] last projected them onto.
+	prompts:               queries::Prompts,
 	/// The blocks' elements mounted in `main` — the window and the engine's
 	/// held blocks — in child order.
 	order:                 Vec<NodeId>,
@@ -2117,7 +2116,7 @@ impl Blocks {
 			sigs:       HashMap::default(),
 			dirty_from: None,
 			stale_from: None,
-			prompts:    Vec::new(),
+			prompts:    queries::Prompts::default(),
 			order:      Vec::new(),
 			next:       Vec::new(),
 			listed:     HashSet::default(),

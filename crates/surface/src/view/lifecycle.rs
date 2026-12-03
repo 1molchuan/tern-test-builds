@@ -578,8 +578,9 @@ impl View {
 		let pending = ui.needs_flush();
 		let mut idle = !synced && st.fit_idle(ui, surface);
 		if !idle {
-			// A host fitting outside its frame lays out first.
-			ui.flush();
+			// A standalone host may need layout; consecutive surfaces share
+			// the last snapshot until a writer changes it.
+			ui.flush_layout();
 			if !ui.node(st.regions[0]).layout().has_box {
 				// Nothing shows: what arrived meanwhile is simply there when it
 				// does.

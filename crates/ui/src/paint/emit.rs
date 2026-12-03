@@ -84,7 +84,8 @@ pub(super) struct ListScratch([gfx::Scene; MAX_LIST_DEPTH]);
 
 /// A canvas-less slice of a fragment recording.
 pub(super) struct Listed {
-	scene:             gfx::Scene,
+	/// None for a stable candidate that must run directly (e.g. a nested fragment).
+	scene:             Option<Arc<gfx::Scene>>,
 	key:               ListKey,
 	/// The input view when a draw was skipped or a painter may have read it.
 	culled:            Option<ListView>,
@@ -98,12 +99,6 @@ pub(super) struct Listed {
 	pub(super) images: Vec<(gfx::ImageId, Option<u64>)>,
 	/// Last use or recording, to release idle copies.
 	pub(super) used:   u64,
-	/// Computes reusable hashes on first reuse, not for chunks discarded
-	/// before they ever appear in another recording.
-	hashed:            bool,
-	/// A stable candidate that must be emitted directly, e.g. one with a
-	/// nested fragment. Avoid speculatively copying it again.
-	blocked:           bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -669,17 +664,13 @@ impl<'a> Emitter<'a> {
 			&& list.culled.is_none_or(|was| was == view)
 		{
 			list.used = self.frame;
-			if list.blocked {
+			let Some(scene) = &list.scene else {
 				self.listing.blocked = true;
 				return None;
-			}
+			};
 			let tail = list.tail;
 			self.listing.culled |= list.culled.is_some();
-			if !list.hashed {
-				list.scene.cache_hashes();
-				list.hashed = true;
-			}
-			self.scene.append_cached(&list.scene);
+			self.scene.append_cached(scene);
 			drop(lists);
 			self.counts.chunks_reused += 1;
 			if let Some(index) = tail.map(|offset| range.start + offset) {
@@ -694,10 +685,9 @@ impl<'a> Emitter<'a> {
 		let depth = self.listing.depth;
 		let previous = lists.remove(&node);
 		drop(lists);
-		let (mut scene, mut images) = match previous {
-			Some(list) if !list.blocked => (list.scene, list.images),
-			_ => (std::mem::take(&mut self.list_scratch.0[depth]), Vec::new()),
-		};
+		let (recording, mut images) = previous.map_or_else(Default::default, |l| (l.scene, l.images));
+		let mut scene = recording.and_then(Arc::into_inner)
+			.unwrap_or_else(|| std::mem::take(&mut self.list_scratch.0[depth]));
 		scene.clear();
 		std::mem::swap(self.scene, &mut scene);
 		let listing =
@@ -713,21 +703,24 @@ impl<'a> Emitter<'a> {
 		let keep = !current.blocked && !self.settling && timed == self.timed.0.len();
 		self.settling |= settling;
 		std::mem::swap(self.scene, &mut scene);
-		if keep {
+		images.clear();
+		let scene = if keep {
+			for image in scene.own_image_dependencies() {
+				if !images.iter().any(|&(known, _)| known == image) {
+					images.push((image, self.renderer.image_version(image)));
+				}
+			}
+			let scene = Arc::new(scene);
 			self.scene.append_cached(&scene);
+			Some(scene)
 		} else {
 			self.scene.append(&mut scene);
-			self.list_scratch.0[depth] = std::mem::take(&mut scene);
+			self.list_scratch.0[depth] = scene;
 			if !current.blocked {
 				return Some(tail);
 			}
-		}
-		images.clear();
-		for image in scene.own_image_dependencies() {
-			if !images.iter().any(|&(known, _)| known == image) {
-				images.push((image, self.renderer.image_version(image)));
-			}
-		}
+			None
+		};
 		doc.paint.lists.borrow_mut().insert(node, Listed {
 			scene,
 			key,
@@ -736,8 +729,6 @@ impl<'a> Emitter<'a> {
 			stale: false,
 			images,
 			used: self.frame,
-			hashed: false,
-			blocked: current.blocked,
 		});
 		self.counts.chunks_recorded += u32::from(keep);
 		Some(tail)

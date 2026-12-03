@@ -64,9 +64,13 @@ pub struct FragCanvas {
 	pub(super) uploads:     bool,
 	/// Commands of the recording it plans this frame.
 	pub(super) cmds:        usize,
-	/// Wall time (ms) of its last render: planning, uploading and recording
-	/// (`None` before the first).
-	pub(super) cost:        Option<f64>,
+	/// Last full-plan and replay render times, respectively (ms). A cheap
+	/// patch must not overwrite the estimate for the next new recording.
+	#[cfg(native)]
+	pub(super) cost:        [Option<f64>; 2],
+	/// Commands in the recording from which the full-plan time was measured.
+	#[cfg(native)]
+	pub(super) measured:    usize,
 	/// Its last plan left the fragments its recording references out: the
 	/// present pass draws them over it ([`Schedule::hoists`]). A frame that
 	/// wants it the other way plans it again.
@@ -198,6 +202,10 @@ pub(super) struct Scheduling {
 	pub(super) graph:         WindowGraph,
 	/// Whether the next recycle is taking back a side render's schedule.
 	pub(super) side:          bool,
+	/// (Command count, ms) of the last independent root hash and root
+	/// hash+plan, respectively. A hash-only root is much cheaper.
+	#[cfg(native)]
+	pub(super) root_cost:     [Option<(usize, f64)>; 2],
 	/// Estimated render costs of the current level's read-only canvases.
 	#[cfg(native)]
 	pub(super) offload_costs: Vec<f64>,
@@ -438,7 +446,7 @@ pub(super) fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
 pub(super) struct SchedulingWork<'a> {
 	pub(super) sh:     &'a Shared,
 	pub(super) device: &'a gpu::Device,
-	pub(super) map:    &'a mut HashMap<FragmentId, FragCanvas>,
+	pub(super) map:    &'a mut HashMap<FragmentId, Box<FragCanvas>>,
 	pub(super) born:   &'a mut u64,
 	pub(super) scale:  f32,
 	pub(super) now:    Option<Instant>,
@@ -485,7 +493,7 @@ impl Scheduling {
 			let f = work.map.entry(id).or_insert_with(|| {
 				*work.born += 1;
 				let now = *work.now.get_or_insert_with(Instant::now);
-				FragCanvas::new(work.device, *work.born, now)
+				Box::new(FragCanvas::new(work.device, *work.born, now))
 			});
 			if *side {
 				f.shown = *work.now.get_or_insert_with(Instant::now);
@@ -564,7 +572,7 @@ impl Scheduling {
 			f.px = px;
 			f.window = window;
 			f.hoists = node.hoists;
-			f.cmds = frag.scene.cmds.len();
+			f.cmds = frag.scene.command_count();
 			f.next = Some(View {
 				px,
 				scale: raster,
@@ -602,13 +610,18 @@ pub(super) struct Shown {
 impl Shown {
 	/// What `f` shows parents now (`None` before its first plan).
 	pub(super) fn of(f: &FragCanvas) -> Option<Self> {
-		f.published.as_deref().map(|p| Self {
+		f.published.as_deref().map(Self::published)
+	}
+
+	/// The published properties a change of which invalidates parents.
+	pub(super) fn published(p: &Published) -> Self {
+		Self {
 			generation: p.generation,
 			size:       p.size,
 			scale:      p.scale,
 			at:         p.at,
 			px:         p.px,
-		})
+		}
 	}
 }
 
@@ -637,6 +650,10 @@ pub struct Rendered {
 	/// Of those, the ones that replayed their last plan
 	/// ([`Canvas::replay_plan`]).
 	pub(crate) replayed:      u32,
+	/// Targets created by the fragment canvases.
+	pub(crate) created:       u32,
+	/// Backdrop results recomputed by the fragment canvases.
+	pub(crate) backdrops:     u32,
 	/// Render passes they began.
 	pub(crate) passes:        u32,
 	/// Instanced draws they issued.
@@ -649,6 +666,10 @@ pub struct Rendered {
 	/// once [`Self::submit`] submitted them ([`crate::sense`]).
 	pub(crate) senses:        Vec<crate::sense::SenseBatch>,
 }
+
+/// Independent work on the caller's root canvas: its command count,
+/// whether this includes planning, and the work itself. Taken once.
+pub(crate) type CallerWork<'a> = Option<(usize, bool, &'a mut dyn FnMut(&Shared))>;
 
 /// Where the serial recorders of a frame encode their passes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -774,14 +795,16 @@ pub fn bounds_reach(b: &Rect, origin: crate::Vec2, scale: f32, rect: [u32; 4]) -
 /// render passes it began and draws it issued) and whether it wrote the
 /// start timestamp.
 #[cfg(native)]
-pub(super) type Encoded = (gpu::Commands, Recorded, bool);
+pub(super) type Encoded = (Option<gpu::Commands>, Recorded, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
 /// window frame did not draw stay, unplanned, within their [`Retention`]
 /// ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
-	pub(super) map:        HashMap<FragmentId, FragCanvas>,
+	/// Stable allocations: handing a canvas to a planner or rehashing this
+	/// table moves only the pointer, not all of its retained plan state.
+	pub(super) map:        HashMap<FragmentId, Box<FragCanvas>>,
 	/// Persistent published views of every fragment canvas, kept in sync with
 	/// [`Self::map`].
 	pub(super) views:      FragViews,
@@ -1020,10 +1043,10 @@ impl Hoisting<'_> {
 		// Looked for among its first commands only: a long recording is a
 		// canvas of its own, and is not read again every frame to find out.
 		let Some(first) = scene
-			.cmds_to_last_fragment()
-			.iter()
-			.take(HOIST_PREFIX)
-			.position(|cmd| matches!(cmd, Cmd::Fragment { .. }))
+			.fragment_commands()
+			.next()
+			.map(|at| at as usize)
+			.filter(|&at| at < HOIST_PREFIX)
 		else {
 			return false;
 		};
@@ -1068,7 +1091,7 @@ impl Hoisting<'_> {
 		};
 		// What the scene draws itself: its canvas keeps it.
 		let (mut own, mut layers) = (false, 0_usize);
-		for cmd in &scene.cmds[..first] {
+		for (_, cmd) in scene.commands(0..first) {
 			match cmd {
 				Cmd::PushClip(rect, radii) => {
 					let around = open(&self.clips[..]);
@@ -1100,14 +1123,14 @@ impl Hoisting<'_> {
 			self.pieces.push(Piece { id, at, clip });
 			self.hoists.push(id);
 		}
-		let mut rest = scene.cmds[first..].iter();
-		while let Some(cmd) = rest.next() {
+		let mut rest = scene.commands(first..scene.command_count());
+		while let Some((owner, cmd)) = rest.next() {
 			match cmd {
 				// A layer faded out altogether paints over no reference: it
 				// stays in the scene's own canvas, which draws under them.
-				Cmd::PushLayer(layer) if unseen(scene.data.layer(*layer)) => {
+				Cmd::PushLayer(layer) if unseen(owner.data.layer(*layer)) => {
 					let mut depth = 1_usize;
-					for inner in rest.by_ref() {
+					for (_, inner) in rest.by_ref() {
 						match inner {
 							Cmd::PushLayer(_) => depth += 1,
 							Cmd::PopLayer if depth == 1 => break,
@@ -1135,7 +1158,7 @@ impl Hoisting<'_> {
 					let Some(around) = open(&self.clips[..]) else {
 						return false;
 					};
-					let fragment = scene.data.fragment(*fragment);
+					let fragment = owner.data.fragment(*fragment);
 					let frag = self.latest.get(&fragment.id).unwrap_or(fragment);
 					let (w, h) = (frag.size.w, frag.size.h);
 					if (rect.w - w).abs() > 1e-3 || (rect.h - h).abs() > 1e-3 {
@@ -1279,7 +1302,10 @@ impl FragCanvas {
 			next: None,
 			uploads: false,
 			cmds: 0,
-			cost: None,
+			#[cfg(native)]
+			cost: [None; 2],
+			#[cfg(native)]
+			measured: 0,
 			hoists: false,
 			content: 0,
 			images_hash: 0,
@@ -1298,10 +1324,10 @@ impl FragCanvas {
 	pub(super) fn composites_stale(
 		&self,
 		kids: &[FragmentId],
-		map: &HashMap<FragmentId, Self>,
+		map: &HashMap<FragmentId, Box<Self>>,
 	) -> bool {
 		kids.iter().any(|kid| {
-			let now = map.get(kid).and_then(Shown::of);
+			let now = map.get(kid).and_then(|f| Shown::of(f));
 			self
 				.composited
 				.iter()
@@ -1310,25 +1336,23 @@ impl FragCanvas {
 		})
 	}
 
-	/// Estimated wall time (ms) of rendering it this frame: its last
-	/// measured render, or at least [`CMD_MS`] per command of the recording
-	/// when it cannot replay or redraws in full: the last frame may only
-	/// have replayed a small patch.
+	/// Estimated render time in ms. Use the measured full plan for recordings
+	/// of the same size, not the cold command rate. For a different size,
+	/// scale only the command-dependent part of the measurement; keep any
+	/// fixed cost above the cold rate (uploading or opening a recorder).
 	#[cfg(native)]
 	pub(super) fn estimate(&self) -> f64 {
-		let cold = self.cmds as f64 * CMD_MS;
-		match self.cost {
-			Some(ms) if !self.same || self.canvas.damage.full_redraw => ms.max(cold),
-			Some(ms) => ms,
-			None => cold,
+		if self.same && !self.canvas.damage.full_redraw && let Some(ms) = self.cost[1] {
+			return ms;
 		}
+		work_ms(self.cost[0].map(|ms| (self.measured, ms)), self.cmds)
 	}
 
 	/// Plans this canvas for its scheduled view, uploads and records it into
 	/// `commands` (the first pass it begins takes `stamp`, when still there),
 	/// and publishes the result for parents. The upload is skipped when the
-	/// plan encodes nothing. Returns what it recorded. Sets [`Self::cost`] to
-	/// the wall time this took.
+	/// plan encodes nothing. Returns what it recorded and, on native, saves
+	/// the time for the scheduler's next estimate.
 	pub(super) fn render(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -1336,9 +1360,10 @@ impl FragCanvas {
 		frags: &FragViews,
 		id: FragmentId,
 		recording: &Fragment,
-		commands: &mut gpu::Commands,
+		(encoder, commands): (Encoding, &mut Option<gpu::Commands>),
 		stamp: &mut Option<gpu::Stamp<'_>>,
 	) -> Recorded {
+		#[cfg(native)]
 		let start = web_time::Instant::now();
 		let _span = tracing::trace_span!("fragment_canvas", commands = self.cmds).entered();
 		let view = self.next.take().unwrap_or_else(|| View {
@@ -1355,45 +1380,62 @@ impl FragCanvas {
 		// plan is all a new one would change.
 		let replayed = self.same && canvas.replay_plan(sh, device, frags, &recording.scene, view);
 		if !replayed {
+			canvas.prepare_hashes(sh, &recording.scene, Some(self.deps));
 			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
 			self.planned = sh.frame;
 		}
-		if !canvas.upload_fragment(sh, replayed) {
+		let Some(encode) = canvas.upload_fragment(sh, replayed) else {
 			canvas.abandon_plan(sh.frame);
 			self.planned = sh.frame;
 			self.complete = false;
 			self.published = None;
 			return Recorded { upload_failed: true, ..Recorded::default() };
-		}
+		};
 		self.complete = canvas.bufs.missing == 0;
 		// A moved window's new target is new pixels too, whatever it redraws.
-		if canvas.damage.redraw.as_ref().is_none_or(|r| !r.is_empty()) || canvas.frame.shift.is_some()
-		{
+		let changed = canvas.damage.redraw.as_ref().is_none_or(|r| !r.is_empty())
+			|| canvas.frame.shift.is_some();
+		if changed {
 			self.generation += 1;
 		}
-		self.published = canvas.frame.frame_target.as_ref().map(|t| {
-			#[cfg_attr(
-				wasm,
-				expect(
-					clippy::arc_with_non_send_sync,
-					reason = "wasm GPU handles are not Send; the browser runs one thread"
-				)
-			)]
-			Arc::new(Published {
-				size:       self.size,
-				scale:      self.scale,
-				at:         self.window.at,
-				px:         self.px,
-				dims:       [t.w, t.h],
-				generation: self.generation,
-				tiles:      canvas.damage.tiles.clone(),
-				bind:       t.bind.clone(),
-				blank:      canvas.blank(),
-			})
-		});
-		let mut recorded = canvas.encode(Env { sh, frags }, commands, stamp);
+		// Replay keeps the target, geometry and draw list. With no damaged
+		// tiles it can keep the published bindings and hashes verbatim.
+		if changed || !replayed {
+			self.published = canvas.frame.frame_target.as_ref().map(|t| {
+				#[cfg_attr(
+					wasm,
+					expect(
+						clippy::arc_with_non_send_sync,
+						reason = "wasm GPU handles are not Send; the browser runs one thread"
+					)
+				)]
+				Arc::new(Published {
+					size:       self.size,
+					scale:      self.scale,
+					at:         self.window.at,
+					px:         self.px,
+					dims:       [t.w, t.h],
+					generation: self.generation,
+					tiles:      canvas.damage.tiles.clone(),
+					bind:       t.bind.clone(),
+					blank:      canvas.blank(),
+				})
+			});
+		}
+		let mut recorded = if encode {
+			let commands = commands.get_or_insert_with(|| encoder.commands(device));
+			canvas.encode(Env { sh, frags }, commands, stamp)
+		} else {
+			Recorded::default()
+		};
 		recorded.replayed = replayed;
-		self.cost = Some(ms_since(start));
+		#[cfg(native)]
+		{
+			self.cost[usize::from(replayed)] = Some(ms_since(start));
+			if !replayed {
+				self.measured = self.cmds;
+			}
+		}
 		recorded
 	}
 
@@ -1408,62 +1450,89 @@ impl FragCanvas {
 		frags: &FragViews,
 		id: FragmentId,
 		recording: &Fragment,
+		encoding: Encoding,
 		stamp: Option<&Stamp>,
 	) -> Encoded {
-		let mut commands = device.commands();
+		let mut commands = None;
 		let mut writes = stamp.map(Stamp::writes);
-		let recorded = self.render(sh, device, frags, id, recording, &mut commands, &mut writes);
+		let recorded = self.render(
+			sh, device, frags, id, recording,
+			(encoding, &mut commands),
+			&mut writes,
+		);
 		let stamped = stamp.is_some() && writes.is_none();
 		(commands, recorded, stamped)
 	}
 }
 
 /// Milliseconds since `start`.
+#[cfg(native)]
 pub(super) fn ms_since(start: web_time::Instant) -> f64 {
 	start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Estimated work for `commands`, from a measured recording of the same
+/// kind when available. Model at most the cold command rate as variable;
+/// the rest of the measurement is the fixed cost of processing the canvas.
+#[cfg(native)]
+fn work_ms(last: Option<(usize, f64)>, commands: usize) -> f64 {
+	match last {
+		Some((n, ms)) if n == commands => ms,
+		Some((n, ms)) => {
+			let per_cmd = (ms / n.max(1) as f64).min(CMD_MS);
+			(ms + (commands as f64 - n as f64) * per_cmd).max(0.0)
+		},
+		None => commands as f64 * CMD_MS,
+	}
 }
 
 /// Exclusive ends of the contiguous batches to send to `workers`, leaving
 /// a final batch for the caller. Balance the estimated render costs (ms),
 /// not the number of canvases: several can be worth sending as a batch even
 /// when no individual canvas would pay for the handoff. Empty when the
-/// longest batch would save too little over rendering the level in turn.
+/// caller could not hide the longest worker batch, or a worker batch
+/// would not pay for the estimated wake latency `wake` with margin.
 #[cfg(native)]
-pub(super) fn offload(costs: &[f64], workers: usize) -> SmallVec<[usize; 4]> {
+pub(super) fn offload(costs: &[f64], workers: usize, wake: f64) -> SmallVec<[usize; 4]> {
 	let mut cuts = SmallVec::new();
-	let max_batches = workers.saturating_add(1).min(costs.len());
-	if max_batches < 2 {
+	if costs.len() < 2 || workers == 0 {
 		return cuts;
 	}
 	let total: f64 = costs.iter().sum();
-	if !total.is_finite() {
+	let minimum = wake * 1.25;
+	if !total.is_finite() || total < 2.0 * minimum {
 		return cuts;
 	}
-	let batches = max_batches.min((total / HANDOFF_MS) as usize);
-	if batches < 2 {
-		return cuts;
-	}
-
+	let batches = ((total / minimum) as usize)
+		.min(workers.saturating_add(1))
+		.min(costs.len());
 	let mut at = 0;
 	let mut remaining = total;
 	let mut longest: f64 = 0.0;
+	let slack = total * f64::EPSILON;
 	for left in (1..batches).rev() {
-		let target = remaining / (left + 1) as f64;
-		let end = costs.len() - left;
+		// Discount the late start when dividing the work. Never ship a
+		// prefix that leaves less work here than on any one worker.
+		let target = ((remaining - wake) / (left + 1) as f64).max(minimum);
+		let limit = (remaining * 0.5).min(remaining - longest) + slack;
 		let mut load = costs[at];
+		if load > limit {
+			break;
+		}
 		at += 1;
-		// Stop at the boundary nearest the target, leaving at least one
-		// canvas for each remaining batch.
-		while at < end && load < target && costs[at] <= 2.0 * (target - load) {
+		while at < costs.len() - 1
+			&& load + costs[at] <= limit
+			&& (load < minimum || (load < target && costs[at] < 2.0 * (target - load)))
+		{
 			load += costs[at];
 			at += 1;
 		}
+		if load < minimum || at == costs.len() {
+			break;
+		}
+		cuts.push(at);
 		longest = longest.max(load);
 		remaining -= load;
-		cuts.push(at);
-	}
-	if total - longest.max(remaining) <= HANDOFF_MS {
-		cuts.clear();
 	}
 	cuts
 }

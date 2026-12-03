@@ -536,7 +536,9 @@ fn update_document<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 
 fn update_layout<D: Doc>(doc: &mut D, now_ms: f64) -> (bool, bool) {
 	stencil_ui::run_callbacks(doc);
-	doc.ui().flush();
+	// Item callbacks already brought their final window up to date; only
+	// work those callbacks (or another callback) left pending needs a pass.
+	doc.ui().flush_layout();
 	let mut fitting = false;
 	let observed = stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
 	(fitting, observed)

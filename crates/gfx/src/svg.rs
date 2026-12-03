@@ -1354,11 +1354,12 @@ mod tests {
 	/// the same paints, their transforms and layer bounds equal to within
 	/// rounding.
 	fn assert_same(left: &Scene, right: &Scene) {
-		assert_eq!(left.cmds.len(), right.cmds.len(), "{left:?}\n{right:?}");
-		let same_paint = |a: &crate::scene::PaintRef, b: &crate::scene::PaintRef| {
-			a.with(left, |a| b.with(right, |b| a == b))
-		};
-		for (a, b) in left.cmds.iter().zip(&right.cmds) {
+		let n = left.command_count();
+		assert_eq!(n, right.command_count(), "{left:?}\n{right:?}");
+		for ((left, a), (right, b)) in left.commands(0..n).zip(right.commands(0..n)) {
+			let same_paint = |a: &crate::scene::PaintRef, b: &crate::scene::PaintRef| {
+				a.with(left, |a| b.with(right, |b| a == b))
+			};
 			#[expect(
 				clippy::suspicious_operation_groupings,
 				reason = "left's stroke `ak` against right's `bk` is the intended comparison"
@@ -1403,14 +1404,10 @@ mod tests {
 	/// its solid fills and strokes.
 	fn layers_and_alphas(svg: &Svg, tint: Option<&Paint>) -> (usize, Vec<f32>) {
 		let scene = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
-		let cmds = &scene.cmds;
-		let layers = cmds
-			.iter()
-			.filter(|c| matches!(c, Cmd::PushLayer(_)))
-			.count();
-		let alphas = cmds
-			.iter()
-			.filter_map(|c| match c {
+		let cmds = || scene.commands(0..scene.command_count());
+		let layers = cmds().filter(|(_, c)| matches!(c, Cmd::PushLayer(_))).count();
+		let alphas = cmds()
+			.filter_map(|(_, c)| match c {
 				Cmd::FillPath { paint: crate::scene::PaintRef::Solid(c), .. }
 				| Cmd::StrokePath { paint: crate::scene::PaintRef::Solid(c), .. } => Some(c.a()),
 				_ => None,
@@ -1506,9 +1503,8 @@ mod tests {
 			let mut scene = Scene::new();
 			svg.draw_revealed(&mut scene, Rect::new(0.0, 0.0, 16.0, 16.0), reveal);
 			scene
-				.cmds
-				.iter()
-				.filter(|c| matches!(c, crate::scene::Cmd::FillPath { .. }))
+				.commands(0..scene.command_count())
+				.filter(|(_, c)| matches!(c, crate::scene::Cmd::FillPath { .. }))
 				.count()
 		};
 		assert_eq!(fills(SvgReveal { drawn: 0, progress: 0.0 }), 0);
@@ -1541,9 +1537,8 @@ mod tests {
 		assert_eq!(scene.image_dependencies().count(), 0);
 		assert!(
 			!scene
-				.cmds
-				.iter()
-				.any(|c| matches!(c, crate::scene::Cmd::SvgRaster { .. }))
+				.commands(0..scene.command_count())
+				.any(|(_, c)| matches!(c, crate::scene::Cmd::SvgRaster { .. }))
 		);
 	}
 
@@ -1554,9 +1549,10 @@ mod tests {
 		);
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(5.0, 5.0, 100.0, 100.0), None);
-		assert!(matches!(scene.cmds.first(), Some(crate::scene::Cmd::PushClip(_, _))));
-		assert!(matches!(scene.cmds.last(), Some(crate::scene::Cmd::PopClip)));
-		assert!(scene.cmds.len() < 1000, "off-canvas pattern tiles must not be recorded");
+		let n = scene.command_count();
+		assert!(matches!(scene.command(0).1, crate::scene::Cmd::PushClip(_, _)));
+		assert!(matches!(scene.command(n - 1).1, crate::scene::Cmd::PopClip));
+		assert!(n < 1000, "off-canvas pattern tiles must not be recorded");
 	}
 
 	#[test]

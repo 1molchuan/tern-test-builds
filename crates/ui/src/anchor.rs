@@ -566,15 +566,24 @@ fn moved(doc: &Document, c: NodeId, a: &Anchor) -> Option<f32> {
 
 /// After a layout, moves every line by how far its anchor moved: a held
 /// one's own, a scroll container's offset (clamped to its new range).
-pub fn adjust(doc: &mut Document) {
+/// Returns whether a visible line still needs a selection against this
+/// geometry: its previous anchor went away, or it held no box before.
+pub fn adjust(doc: &mut Document) -> bool {
 	if doc.anchors.is_empty() {
-		return;
+		return false;
 	}
+	let mut reselect = false;
 	let roots: SmallVec<[NodeId; 8]> = doc
 		.anchors
 		.iter()
-		.filter(|(_, a)| !a.stale)
-		.map(|(&c, _)| c)
+		.filter_map(|(&c, a)| {
+			if a.stale {
+				reselect |= doc.nodes[c].layout.has_box;
+				None
+			} else {
+				Some(c)
+			}
+		})
 		.collect();
 	for c in roots {
 		if !doc.contains(c) || !doc.nodes[c].layout.has_box {
@@ -641,6 +650,7 @@ pub fn adjust(doc: &mut Document) {
 				doc.anchors.remove(&c);
 			} else if let Some(a) = doc.anchors.get_mut(&c) {
 				a.stale = true;
+				reselect = true;
 			}
 			continue;
 		}
@@ -662,8 +672,10 @@ pub fn adjust(doc: &mut Document) {
 			}
 		});
 		a.slots = a.slots.iter().filter_map(|s| s.placed(doc, c)).collect();
+		reselect |= !a.holds();
 		doc.anchors.insert(c, a);
 	}
+	reselect
 }
 
 impl Document {

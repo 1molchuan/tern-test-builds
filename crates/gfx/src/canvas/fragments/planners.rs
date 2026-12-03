@@ -1,5 +1,7 @@
 //! Planning threads and the courier handing finished frames to the GPU.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 
 /// A contiguous batch of canvases from one dependency level, sharing the
@@ -26,11 +28,9 @@ pub(in crate::canvas) struct Task {
 	/// The fragment canvas's key.
 	pub(in crate::canvas) id:        FragmentId,
 	/// Taken from the caller's map and reinserted on success.
-	pub(in crate::canvas) frag:      FragCanvas,
+	pub(in crate::canvas) frag:      Box<FragCanvas>,
 	/// The recording scheduled this frame.
 	pub(in crate::canvas) recording: Arc<Fragment>,
-	/// The present pass composites this canvas's references instead.
-	pub(in crate::canvas) hoists:    bool,
 	/// The recorder and counts; `None` if the canvas panicked.
 	pub(in crate::canvas) encoded:   Option<Encoded>,
 }
@@ -49,6 +49,14 @@ pub(in crate::canvas) struct Planners {
 	/// Threads [`offload`] plans a level's handed-over canvases on and
 	/// [`Self::start`] starts ([`lanes`]); fixed once they started.
 	pub(in crate::canvas) lanes:   usize,
+	/// Empty batch storage, exclusively the caller's.
+	pub(in crate::canvas) spare:   Vec<Vec<Task>>,
+	/// Jobs built without the queue lock, swapped into the inbox at once.
+	pub(in crate::canvas) queued:  Vec<Job>,
+	/// Results swapped out of the inbox to merge without its lock.
+	pub(in crate::canvas) done:    Vec<Done>,
+	/// Frame and cost (ms) of the last observed handoff delay.
+	late:                          (u64, f64),
 }
 
 #[cfg(native)]
@@ -59,12 +67,33 @@ impl Default for Planners {
 			batch:   Arc::default(),
 			threads: None,
 			lanes:   lanes(RenderOptions::default().planner_lanes),
+			spare:   Vec::new(),
+			queued:  Vec::new(),
+			done:    Vec::new(),
+			late:    (0, 0.0),
 		}
 	}
 }
 
 #[cfg(native)]
 impl Planners {
+	/// Wake budget in ms. A late claim or a wait on a descheduled worker
+	/// raises the bar immediately; after 32 frames try the normal floor again.
+	pub(in crate::canvas) fn wake_ms(&self, frame: u64) -> f64 {
+		if frame.saturating_sub(self.late.0) < 32 {
+			self.late.1.max(HANDOFF_MS)
+		} else {
+			HANDOFF_MS
+		}
+	}
+
+	/// Remembers unhidden handoff delay. A successful handoff lets older
+	/// measurements recede; quick levels of the same frame don't mask a stall.
+	pub(in crate::canvas) fn observed(&mut self, frame: u64, delay: f64) {
+		let prior = self.wake_ms(frame);
+		self.late = (frame, delay.max(if frame == self.late.0 { prior } else { prior * 0.5 }));
+	}
+
 	/// Sizes the threads by [`RenderOptions::planner_lanes`] `max` while
 	/// they have not started; started ones stay as they are.
 	pub(in crate::canvas) fn set_max(&mut self, max: usize) {
@@ -76,7 +105,7 @@ impl Planners {
 	/// The queue the threads serve, starting them when they are not yet.
 	/// `None` if no planner could start: the caller renders in turn.
 	pub(in crate::canvas) fn start(&mut self) -> Option<Arc<Batch>> {
-		let Self { batch, threads, lanes } = self;
+		let Self { batch, threads, lanes, .. } = self;
 		let active = threads.get_or_insert_with(|| {
 			(0..*lanes)
 				.filter_map(|i| {
@@ -120,38 +149,65 @@ impl std::fmt::Debug for Planners {
 }
 
 /// The level's job queue, shared by the [`Planners`] and the caller, which
-/// renders the tail of the level before waiting for those jobs. Between
-/// levels it only holds the recycled task storage.
+/// renders the tail of the level then claims any jobs still queued.
 #[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Batch {
-	pub(in crate::canvas) pending: Mutex<Pending>,
+	/// Queued or executing jobs. The caller can briefly spin on completion
+	/// without taking the queue lock; results themselves are mutex-protected.
+	remaining: AtomicUsize,
+	/// Protects job ownership, completed results, and the parking predicates.
+	pending:   Mutex<Pending>,
 	/// Signalled once per queued job (to all on stop): wakes a parked
 	/// planner.
-	pub(in crate::canvas) ready:   Condvar,
-	/// Signalled when the last running job reports.
-	pub(in crate::canvas) idle:    Condvar,
+	ready:     Condvar,
+	/// Signalled when the last running job reports to a parked caller.
+	idle:      Condvar,
 }
 
 /// What a [`Batch`] has left and what came back; the lock is only held to
 /// move a job or result in or out (or while the caller queues a level).
 #[cfg(native)]
 #[derive(Default)]
-pub(in crate::canvas) struct Pending {
+struct Pending {
 	/// Jobs no thread started yet, the next one last.
-	pub(in crate::canvas) queued:  Vec<Job>,
-	/// Jobs a planner runs.
-	pub(in crate::canvas) running: usize,
-	/// Results of the jobs planners ran.
-	pub(in crate::canvas) done:    Vec<Done>,
-	/// Empty task allocations from the jobs collected so far.
-	pub(in crate::canvas) spare:   Vec<Vec<Task>>,
+	queued: Vec<Job>,
+	/// The caller is parked for a job already claimed by a worker.
+	parked: bool,
+	/// Results of the claimed jobs, including those the caller took back.
+	done:   Vec<Done>,
 	/// The planners return ([`Planners`] dropped).
-	pub(in crate::canvas) stop:    bool,
+	stop:   bool,
 }
 
 #[cfg(native)]
 impl Batch {
+	/// Publishes a nonempty level in one locked swap and wakes only its lanes.
+	pub(in crate::canvas) fn send(&self, queued: &mut Vec<Job>, lanes: usize) {
+		let jobs = queued.len();
+		{
+			let mut pending = self.pending.lock();
+			self.remaining.store(jobs, Ordering::Relaxed);
+			std::mem::swap(&mut pending.queued, queued);
+		}
+		if jobs >= lanes {
+			self.ready.notify_all();
+		} else {
+			for _ in 0..jobs {
+				self.ready.notify_one();
+			}
+		}
+	}
+
+	/// Completes one claimed job under the queue lock. Only the last
+	/// completion, and only an actually parked caller, needs a signal.
+	fn finish(&self, pending: &mut Pending, done: Done) {
+		pending.done.push(done);
+		if self.remaining.fetch_sub(1, Ordering::Relaxed) == 1 && pending.parked {
+			self.idle.notify_one();
+		}
+	}
+
 	/// A planner's loop: runs the jobs no thread started, parked on
 	/// [`Self::ready`] while none is queued, until stopped.
 	pub(in crate::canvas) fn work(&self) {
@@ -161,23 +217,45 @@ impl Batch {
 				self.ready.wait(&mut pending);
 				continue;
 			};
-			pending.running += 1;
-			let done = MutexGuard::unlocked(&mut pending, || job.run());
-			pending.running -= 1;
-			pending.done.push(done);
-			if pending.running == 0 && pending.queued.is_empty() {
-				self.idle.notify_one();
-			}
+			let done = MutexGuard::unlocked(&mut pending, || job.run(Encoding::Here));
+			self.finish(&mut pending, done);
 		}
 	}
 
-	/// Waits for every queued job to report to [`Pending::done`].
-	pub(in crate::canvas) fn wait(&self) -> MutexGuard<'_, Pending> {
+	/// Helps first: drain jobs no worker claimed, then spin briefly for
+	/// already-running jobs before parking. Returns the exposed delay in
+	/// ms: a batch still unclaimed since `sent`, or time spent joining.
+	pub(in crate::canvas) fn collect(
+		&self,
+		done: &mut Vec<Done>,
+		sent: Instant,
+		encoding: Encoding,
+	) -> f64 {
 		let mut pending = self.pending.lock();
-		while pending.running > 0 || !pending.queued.is_empty() {
-			self.idle.wait(&mut pending);
+		let mut delay: f64 = if pending.queued.is_empty() { 0.0 } else { ms_since(sent) };
+		while let Some(job) = pending.queued.pop() {
+			let result = MutexGuard::unlocked(&mut pending, || job.run(encoding));
+			self.finish(&mut pending, result);
 		}
-		pending
+		if self.remaining.load(Ordering::Relaxed) != 0 {
+			let start = Instant::now();
+			MutexGuard::unlocked(&mut pending, || {
+				for _ in 0..32 {
+					if self.remaining.load(Ordering::Relaxed) == 0 {
+						break;
+					}
+					std::hint::spin_loop();
+				}
+			});
+			pending.parked = true;
+			while self.remaining.load(Ordering::Relaxed) != 0 {
+				self.idle.wait(&mut pending);
+			}
+			pending.parked = false;
+			delay = delay.max(ms_since(start));
+		}
+		std::mem::swap(done, &mut pending.done);
+		delay
 	}
 }
 
@@ -195,14 +273,14 @@ impl Job {
 	/// Renders a batch with read-only access. Each canvas has its own
 	/// recorder so a panicking canvas can be dropped on its own. The
 	/// shared state and published views are dropped before this returns.
-	pub(in crate::canvas) fn run(self) -> Done {
+	fn run(self, encoding: Encoding) -> Done {
 		let Self { slot, mut tasks, sh, views, device, mut stamp } = self;
 		let none = FragViews::default();
 		let mut access = Access::Read(&sh);
-		for Task { id, frag, recording, hoists, encoded } in &mut tasks {
-			let views = if *hoists { &none } else { &views };
+		for Task { id, frag, recording, encoded } in &mut tasks {
+			let views = if frag.hoists { &none } else { &views };
 			let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-				frag.render_alone(&mut access, &device, views, *id, recording, stamp.as_ref())
+				frag.render_alone(&mut access, &device, views, *id, recording, encoding, stamp.as_ref())
 			}));
 			if let Ok(result) = result {
 				if result.2 {

@@ -10,10 +10,10 @@
 //!
 //! Threading. A frame starts with a serial prepass on the caller's thread
 //! ([`Shared::begin_frame`], then [`Canvas::prepare`] for every canvas that
-//! plans: content hashes and every glyph placed in the atlas through the
-//! `GlyphSource`, both kept for a fragment recording planned again
-//! unchanged, [`Canvas::prepare_recording`]). After it, planning reads the
-//! shared state only
+//! plans: place glyphs in the atlas through the `GlyphSource`, reusing the
+//! placement for unchanged recordings). Read-only frames compute content
+//! hashes on the planning threads; frames with shared-state writers freeze
+//! hashes before the first writer. Planning reads the shared state only
 //! ([`Access::Read`]), except in canvases drawing SVG rasters or render
 //! nodes, which upload while planning and so plan on the caller's thread with
 //! [`Access::Write`]. Fragment canvases plan by dependency level, every
@@ -44,8 +44,9 @@
 //! what they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
-//! again). The root (or scratch) canvas plans last on the caller's thread
-//! and the frame submits every recorder at once, in children-first
+//! again). The caller can plan the root during a parallel level when it
+//! reads no fragment targets and no canvas writes shared state; otherwise
+//! it plans the root last. The frame submits every recorder in children-first
 //! order, the shared one last (which a window frame's final pass into its
 //! drawable joins, [`crate::Renderer::present`]). Canvases share nothing
 //! mutable while planning but the [`Recycler`] (below), whose targets every use
@@ -138,11 +139,12 @@ const MAX_DEPTH: usize = 16;
 /// Estimated render cost (ms) per scene command when the last measured
 /// render may not be representative (new recording or full redraw).
 #[cfg(native)]
-const CMD_MS: f64 = 0.001;
-/// Minimum worthwhile saving (ms) for dispatching a batch to a parked
-/// planner, including waking it and collecting its recorders.
+const CMD_MS: f64 = 0.0002;
+/// Floor on the estimated wake and handoff latency (ms) of a parked
+/// planner under load. Dispatch requires a margin above this; a late
+/// claim or a slow join raises the estimate for subsequent frames.
 #[cfg(native)]
-const HANDOFF_MS: f64 = 0.025;
+const HANDOFF_MS: f64 = 0.080;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -822,8 +824,8 @@ struct Prepared {
 	/// The recording, compared by address (holding the [`Weak`] keeps the
 	/// address from being reused).
 	recording: Weak<Fragment>,
-	/// What the content hashes read besides the recording when computed.
-	key:       u64,
+	/// What the content hashes read besides this recording; `None` until it plans.
+	key:       Option<u64>,
 	/// The recording draws SVG rasters or render nodes.
 	uploads:   bool,
 	/// The atlas epoch under which every glyph command of the recording was
@@ -1088,9 +1090,9 @@ impl Canvas {
 
 	/// The serial prepass of a canvas about to plan `scene`, a scene without
 	/// an identity to reuse a prepass by (the window's or a side render's):
-	/// computes the scene's content hashes and places every glyph it draws
-	/// in the atlas ([`Self::place_glyphs`]), so planning only reads the
-	/// atlas. Returns whether the scene draws SVG rasters or render nodes,
+	/// places every glyph it draws in the atlas ([`Self::place_glyphs`]),
+	/// so planning only reads the atlas. Returns whether the scene draws
+	/// SVG rasters or render nodes,
 	/// which upload while planning (the canvas then plans on the
 	/// caller's thread).
 	pub(crate) fn prepare(
@@ -1100,9 +1102,8 @@ impl Canvas {
 		scene: &Scene,
 		glyphs: &mut GlyphPass<'_>,
 	) -> bool {
-		let _span = tracing::trace_span!("prepare", commands = scene.cmds.len()).entered();
+		let _span = tracing::trace_span!("prepare", commands = scene.command_count()).entered();
 		self.caches.prepared = None;
-		self.damage.hashes.compute(scene, &sh.images, &sh.slots);
 		self.place_glyphs(sh, gpu, scene, glyphs).0
 	}
 
@@ -1115,50 +1116,59 @@ impl Canvas {
 			.prepare(&mut sh.path_store, &gpu.device, scene, scale);
 	}
 
-	/// [`Self::prepare`] of fragment `recording`, `key` hashing what its
-	/// content hashes read besides it (the contents of the images it draws,
-	/// [`FragCanvas::deps`]). When the last prepass had the same
-	/// recording ([`Prepared`]) it keeps the content hashes while `key` is
-	/// unchanged, and when it placed every glyph in full under the current
-	/// atlas epoch it only marks their pages used: an unchanged recording
-	/// planned again (a new raster scale, a fragment it draws replanned) is
-	/// not walked again.
+	/// Places the glyphs of `recording` in serial atlas order. When the same
+	/// recording's glyphs were placed in full under this atlas epoch, only
+	/// mark their pages used. Content hashing needs no atlas or write access
+	/// and is postponed until the canvas plans ([`Self::prepare_hashes`]).
 	pub(crate) fn prepare_recording(
 		&mut self,
 		sh: &mut Shared,
 		gpu: &Gpu,
 		recording: &Arc<Fragment>,
-		key: u64,
 		glyphs: &mut GlyphPass<'_>,
 	) -> bool {
 		let scene = &recording.scene;
 		let same = self
 			.caches
 			.prepared
-			.take()
+			.as_ref()
 			.filter(|p| same_recording(&p.recording, recording));
 		let _span =
-			tracing::trace_span!("prepare", commands = scene.cmds.len(), reused = same.is_some())
+			tracing::trace_span!("prepare", commands = scene.command_count(), reused = same.is_some())
 				.entered();
-		let Some(mut p) = same else {
-			self.damage.hashes.compute(scene, &sh.images, &sh.slots);
-			let (uploads, placed) = self.place_glyphs(sh, gpu, scene, glyphs);
-			self.caches.prepared =
-				Some(Prepared { recording: Arc::downgrade(recording), key, uploads, glyphs: placed });
-			return uploads;
-		};
-		// An image rewritten in place: the hashes that name it change.
-		if p.key != key {
-			self.damage.hashes.compute(scene, &sh.images, &sh.slots);
+		if let Some(p) = same
+			&& let Some((epoch, pages)) = p.glyphs
+			&& epoch == sh.atlas.epoch()
+		{
+			sh.atlas.touch(pages, sh.frame);
+			return p.uploads;
+		}
+		let (uploads, placed) = self.place_glyphs(sh, gpu, scene, glyphs);
+		if let Some(p) = &mut self.caches.prepared
+			&& same_recording(&p.recording, recording)
+		{
+			p.glyphs = placed;
+		} else {
+			self.caches.prepared = Some(Prepared {
+				recording: Arc::downgrade(recording),
+				key: None,
+				uploads,
+				glyphs: placed,
+			});
+		}
+		uploads
+	}
+
+	/// Computes the plan's hashes unless the prepared recording and the image
+	/// and slot contents it reads (`key`) still match. A root has no key.
+	pub(crate) fn prepare_hashes(&mut self, sh: &Shared, scene: &Scene, key: Option<u64>) {
+		if let Some(p) = &mut self.caches.prepared {
+			if p.key.is_some() && p.key == key {
+				return;
+			}
 			p.key = key;
 		}
-		match p.glyphs {
-			Some((epoch, pages)) if epoch == sh.atlas.epoch() => sh.atlas.touch(pages, sh.frame),
-			_ => p.glyphs = self.place_glyphs(sh, gpu, scene, glyphs).1,
-		}
-		let uploads = p.uploads;
-		self.caches.prepared = Some(p);
-		uploads
+		self.damage.hashes.compute(scene, &sh.images, &sh.slots);
 	}
 
 	/// [`place_glyphs`] of `scene`, using the runs placed by the last prepass

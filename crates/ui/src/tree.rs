@@ -863,6 +863,8 @@ pub struct Document {
 	/// Style and layout time spent in [`Document::flush`] since a driver last
 	/// took it (frame profiling).
 	pub(crate) flush_times: crate::FlushTimes,
+	/// Inputs to the last completed geometry flush, before its extension hooks.
+	pub(crate) flush_stamp: Option<crate::frame::FlushStamp>,
 	/// The elements behind `flush_times`, recorded while set (a driver's
 	/// diagnostic; takes them with `flush_times`).
 	#[cfg(feature = "inspect")]
@@ -954,6 +956,7 @@ impl Document {
 			input: input::InputState::default(),
 			a11y: a11y::A11yState::default(),
 			flush_times: crate::FlushTimes::default(),
+			flush_stamp: None,
 			#[cfg(feature = "inspect")]
 			work_trace: None,
 			snapshots: crate::snapshot::SnapshotState::default(),
@@ -1002,6 +1005,7 @@ impl Document {
 	/// this document, one value per type. Per-node state is
 	/// [`Document::set_state`]'s instead.
 	pub fn ext<T: Default + 'static>(&mut self) -> &mut T {
+		self.flush_stamp = None;
 		self
 			.exts
 			.entry(TypeId::of::<T>())

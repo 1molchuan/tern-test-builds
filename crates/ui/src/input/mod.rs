@@ -1793,7 +1793,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 	// (app code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
 	let doc: &mut Document = app.ui();
-	doc.flush();
+	doc.flush_layout();
 	if !doc.host.prefs.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
 		// previously accepted travel.
@@ -1811,7 +1811,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		if !dismiss::outside(app, |_| target) {
 			return target;
 		}
-		app.ui().flush();
+		app.ui().flush_layout();
 		hit(app, x, y)
 	};
 	let starts = |phase: ScrollPhase| matches!(phase, ScrollPhase::None | ScrollPhase::Began);
@@ -1819,7 +1819,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		&& kinetic::stop(app, hit_test)
 	{
 		// The handlers of its end may have changed the DOM.
-		app.ui().flush();
+		app.ui().flush_layout();
 	}
 	match &event {
 		InputEvent::PointerDown { .. }
@@ -1952,7 +1952,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 				&& scroll_starts
 				&& dismiss::outside(app, |app| hit(app, x, y))
 			{
-				app.ui().flush();
+				app.ui().flush_layout();
 			}
 			let scale = app.ui().host.prefs.wheel_scale;
 			let delta = gfx::Vec2::new(dx * scale, dy * scale);

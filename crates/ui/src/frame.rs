@@ -137,7 +137,7 @@ fn notify_sizes<A: HasUi>(app: &mut A) -> bool {
 	if ui.size_observers.is_empty() {
 		return false;
 	}
-	ui.flush();
+	ui.flush_layout();
 	let mut i = 0;
 	let mut observed = false;
 	loop {
@@ -217,6 +217,18 @@ impl Document {
 /// Style-and-layout rounds one [`Document::flush`] runs at most while
 /// relevance and virtual windows settle.
 const FLUSH_ROUNDS: u32 = 4;
+
+/// Inputs a clean forced layout may still observe (notably a scroll without
+/// any virtuals, or an extension sampling the clock with no layout damage).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FlushStamp {
+	generation:  u64,
+	frame:       u64,
+	now:         f64,
+	viewport:    gfx::Size,
+	scale:       f32,
+	preferences: Preferences,
+}
 
 /// Milliseconds since `start`.
 fn ms_since(start: Instant) -> f64 {
@@ -495,10 +507,12 @@ impl Document {
 			self.visibility.touch(container);
 		}
 		let before = self.generation();
-		self.flush();
+		self.flush_layout();
 		crate::visibility::commit_batch(self);
-		self.flush();
-		crate::anchor::adjust(self);
+		self.flush_layout();
+		if crate::anchor::adjust(self) {
+			self.flush_stamp = None;
+		}
 		self.generation() != before
 	}
 
@@ -511,10 +525,55 @@ impl Document {
 	/// changed what lays out runs style and layout again, up to
 	/// [`FLUSH_ROUNDS`] times (an unsettled flush asks for the next frame).
 	pub fn flush(&mut self) {
+		self.flush_geometry();
+		// An explicit flush is also a notification, even with no layout work.
+		crate::extension::flushed(self);
+	}
+
+	/// Makes geometry current for a reader. Unlike an explicit [`Self::flush`],
+	/// repeated reads of the same snapshot need not notify extensions again.
+	/// A batch's held measurements and skips wait for its commit, not a read.
+	pub fn flush_layout(&mut self) {
+		if self.flush_geometry() {
+			crate::extension::flushed(self);
+		}
+	}
+
+	/// The mutation and clock inputs not fully represented by layout damage.
+	fn flush_stamp(&self) -> FlushStamp {
+		FlushStamp {
+			generation: self.generation(),
+			frame: self.frames,
+			now: self.now,
+			viewport: self.viewport,
+			scale: self.scale,
+			preferences: self.preferences(),
+		}
+	}
+
+	/// Runs the forced layout pipeline unless this exact geometry is already
+	/// published. Returns whether to publish a new sample to extensions.
+	fn flush_geometry(&mut self) -> bool {
 		layout::sync_fonts(self);
+		if !self.needs_flush()
+			&& !self.visibility.pending()
+			&& self.memos.pending.is_empty()
+			&& let Some(last) = self.flush_stamp
+			&& last.generation == self.generation()
+			&& last.viewport == self.viewport
+			&& last.scale == self.scale
+			&& last.preferences == self.preferences()
+		{
+			// A clock tick alone can move an extension, not a scroll anchor
+			// or a scroll-driven timeline. Sample just the hooks in that case.
+			let stamp = self.flush_stamp();
+			self.flush_stamp = Some(stamp);
+			return last != stamp;
+		}
 		if self.needs_flush() {
 			self.flush_times.flushes += 1;
 		}
+		let mut reselect = false;
 		for round in 0..FLUSH_ROUNDS {
 			if self.styles.dirty {
 				let start = Instant::now();
@@ -530,6 +589,7 @@ impl Document {
 			// stands, whether or not one follows: what lies on them may be
 			// gone before the next.
 			crate::anchor::select(self);
+			reselect = false;
 			let laid_out = self.layout.dirty;
 			if laid_out {
 				let start = Instant::now();
@@ -543,7 +603,7 @@ impl Document {
 				if round > 0 {
 					self.flush_times.rounds += 1;
 				}
-				crate::anchor::adjust(self);
+				reselect = crate::anchor::adjust(self);
 			}
 			// Scroll-driven animations follow the scroll positions and the
 			// scroll ranges as laid out; what they moved restyles this round.
@@ -561,7 +621,7 @@ impl Document {
 			let changed = crate::visibility::check(self);
 			// Recording a measured extent can move a keyed anchor without
 			// changing padding or requiring another layout.
-			crate::anchor::adjust(self);
+			reselect = crate::anchor::adjust(self);
 			if !changed && !linked && !self.anim.scroll_due && !self.visibility.pending() {
 				break;
 			}
@@ -570,7 +630,8 @@ impl Document {
 				self.wake_at(now);
 			}
 		}
-		crate::extension::flushed(self);
+		self.flush_stamp = (!reselect).then(|| self.flush_stamp());
+		true
 	}
 
 	/// Whether style or layout work is pending: reading sizes or positions
@@ -687,7 +748,7 @@ impl Document {
 	/// The node's border box in viewport CSS px after transforms
 	/// (`getBoundingClientRect`), laying out pending changes first.
 	pub fn rect(&mut self, node: NodeId) -> gfx::Rect {
-		self.flush();
+		self.flush_layout();
 		self.rect_now(node)
 	}
 
@@ -704,14 +765,14 @@ impl Document {
 	/// this, so writers convert window px with it ([`Self::zoom_of`],
 	/// [`Self::local_rect`], [`Self::set_uniform_items_css`]).
 	pub fn current_zoom(&mut self, node: NodeId) -> f32 {
-		self.flush();
+		self.flush_layout();
 		style::resolve_deferred(self, node);
 		self.nodes[node].style.computed.zoom()
 	}
 
 	/// The node's [`Self::current_zoom`] as the conversion between window px
 	/// and its own CSS px. Read it once for every number a writer converts:
-	/// each read flushes.
+	/// each read requires current style and layout.
 	pub fn zoom_of(&mut self, node: NodeId) -> Zoom {
 		Zoom(self.current_zoom(node))
 	}

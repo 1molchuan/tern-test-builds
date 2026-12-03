@@ -139,8 +139,9 @@ pub(super) fn walk_refs(
 	let mut clips = vec![bounds];
 	// Depth of nested layers inside a skipped one.
 	let mut skipped = 0_usize;
+	let mut read = scene.reader();
 	for &at in structure {
-		let cmd = &scene.cmds[at as usize];
+		let (scene, cmd) = read(at as usize);
 		if skipped > 0 {
 			match cmd {
 				Cmd::PushLayer(_) => skipped += 1,

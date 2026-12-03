@@ -184,6 +184,10 @@ pub struct Extents<K> {
 	sums:      Fenwick,
 	/// 1 for each item that takes room.
 	rooms:     Fenwick,
+	/// Last item taking room; only a change of room membership can move it.
+	last_room: Option<usize>,
+	/// Revision of item positions and extents, independent of measurement freshness.
+	geometry:  u64,
 	/// Space between consecutive items (px).
 	gap:       f32,
 	/// Counts layout constraints ([`Extents::invalidate`]), from 1.
@@ -203,6 +207,8 @@ impl<K> Default for Extents<K> {
 			positions: HashMap::default(),
 			sums:      Fenwick::default(),
 			rooms:     Fenwick::default(),
+			last_room: None,
+			geometry:  0,
 			gap:       0.0,
 			epoch:     1,
 			bound:     None,
@@ -246,6 +252,8 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				.iter()
 				.map(|item| if item.takes_room() { 1.0 } else { 0.0 }),
 		);
+		self.last_room = self.items.iter().rposition(Item::takes_room);
+		self.geometry += 1;
 		self.revision += 1;
 	}
 
@@ -256,6 +264,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		let item = &mut self.items[index];
 		let state = |item: &Item<K>| (item.estimate, item.boxless, item.measure);
 		let (span, room, before) = (item.span(gap), item.takes_room(), state(item));
+		let px = item.extent();
 		change(item);
 		if state(item) == before {
 			return false;
@@ -266,6 +275,15 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		}
 		if takes != room {
 			self.rooms.add(index, if takes { 1.0 } else { -1.0 });
+			if takes {
+				self.last_room = Some(self.last_room.map_or(index, |last| last.max(index)));
+			} else if self.last_room == Some(index) {
+				let left = self.rooms.prefix(index);
+				self.last_room = (left >= 0.5).then(|| self.rooms.within(left - 0.5));
+			}
+		}
+		if px != item.extent() || room != takes {
+			self.geometry += 1;
 		}
 		self.revision += 1;
 		true
@@ -276,6 +294,11 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	/// moves.
 	pub const fn revision(&self) -> u64 {
 		self.revision
+	}
+
+	/// Counts changes to item positions, extents and order, not to content stamps.
+	pub(crate) const fn geometry_revision(&self) -> u64 {
+		self.geometry
 	}
 
 	/// Starts a new layout constraint: every measurement stays as the
@@ -404,6 +427,9 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				previous.update(i, |old| old.measure = Some(Measure { epoch, ..measure }));
 			}
 		}
+		// The receiving container keeps its instance: retire any projection
+		// of its provisional extents, even if both counters happened to match.
+		previous.geometry = self.geometry + 1;
 		*self = previous;
 	}
 
@@ -579,6 +605,11 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		self.items[index].extent()
 	}
 
+	/// First item from `from` with a positive extent (not just a gap).
+	pub(crate) fn next_positive(&self, from: usize) -> Option<usize> {
+		self.items.get(from..)?.iter().position(|item| item.extent() > 0.0).map(|i| from + i)
+	}
+
 	/// The part of item `index`'s extent after its box (its bottom
 	/// margin): as laid out, else 0.
 	pub fn after(&self, index: usize) -> f32 {
@@ -612,13 +643,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	fn top_at(&self, count: usize) -> f64 {
 		let count = count.min(self.items.len());
 		let sum = self.sums.prefix(count);
-		let rooms = self.rooms.prefix(self.items.len());
-		if rooms < 0.5 {
-			return sum;
-		}
-		// The last item taking room is the `rooms`-th one.
-		let last = self.rooms.within(rooms - 0.5);
-		if count > last {
+		if self.last_room.is_some_and(|last| count > last) {
 			sum - f64::from(self.gap)
 		} else {
 			sum

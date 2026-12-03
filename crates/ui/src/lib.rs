@@ -133,7 +133,7 @@ pub use input::{
 	SwipeKind, TextPos, WheelEvent,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
-pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
+pub use items::{ItemExtent, ItemPositions, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};
 pub use layout::AvailableSpace;
 pub use native_view::{NativeHole, NativeLayer, NativeSlot, NativeView};
 pub use paint::{

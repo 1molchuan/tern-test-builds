@@ -114,7 +114,7 @@ impl Canvas {
 		}
 		let mut cx = Cx { device, scene, scale: device_scale, frags, me };
 		let mut cursor = 0;
-		let span = tracing::trace_span!("plan_cmds", commands = scene.cmds.len()).entered();
+		let span = tracing::trace_span!("plan_cmds", commands = scene.command_count()).entered();
 		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
 		self.flush_backdrops(device, sh, &mut surf);
 		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
@@ -210,7 +210,7 @@ impl Canvas {
 		// Only their opacity may change, without one ceasing to show or
 		// turning opaque (a plan could then fold it).
 		for site in &r.sites {
-			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
+			let Some((scene, Cmd::PushLayer(layer))) = scene.get_command(site.cmd) else {
 				return false;
 			};
 			let layer = sh.slots.resolve(scene.data.layer(*layer));
@@ -235,7 +235,7 @@ impl Canvas {
 				return false;
 			}
 		}
-		let _span = tracing::trace_span!("replay", commands = scene.cmds.len()).entered();
+		let _span = tracing::trace_span!("replay", commands = scene.command_count()).entered();
 		// Patch the items (and composites), noting what they held.
 		let Replay { uses, tiles, sites, hashes, undo, undo_comps, .. } = &mut self.replay;
 		undo.clear();
@@ -254,7 +254,7 @@ impl Canvas {
 			}
 		}
 		for site in sites.iter() {
-			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
+			let Some((scene, Cmd::PushLayer(layer))) = scene.get_command(site.cmd) else {
 				continue;
 			};
 			let layer = sh.slots.resolve(scene.data.layer(*layer));
@@ -325,7 +325,7 @@ impl Canvas {
 			}
 		}
 		for site in sites.iter_mut() {
-			if let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) {
+			if let Some((scene, Cmd::PushLayer(layer))) = scene.get_command(site.cmd) {
 				site.opacity = opacity_of(&sh.slots.resolve(scene.data.layer(*layer)));
 			}
 		}
@@ -394,7 +394,7 @@ impl Canvas {
 				.push(Seg::Draws(std::mem::take(&mut self.leaves.draws)));
 			surf.pending = None;
 			let missing = self.bufs.missing;
-			self.plan_leaf(cx, sh, surf, d.at);
+			self.plan_leaf(cx.scene.command(d.at), sh, surf, d.at);
 			std::mem::swap(&mut surf.clips, &mut self.leaves.clips[d.clips]);
 			surf.pending = None;
 			surf.missing = false;
@@ -644,9 +644,11 @@ impl Canvas {
 		let offset = surf.offset;
 		let moved = |r: &Rect| *r + offset;
 		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
-		while *cursor < scene.cmds.len() {
+		let count = scene.command_count();
+		let mut read = scene.reader();
+		while *cursor < count {
 			let at = *cursor;
-			let cmd = &scene.cmds[at];
+			let (scene, cmd) = read(at);
 			*cursor += 1;
 			surf.pending = None;
 			match cmd {
@@ -682,10 +684,10 @@ impl Canvas {
 				},
 				// The root surface's walk.
 				_ if top && self.leaves.track => {
-					self.top_leaf(cx, sh, surf, at);
+					self.top_leaf((scene, cmd), sh, surf, at);
 					continue;
 				},
-				_ => self.plan_leaf(cx, sh, surf, at),
+				_ => self.plan_leaf((scene, cmd), sh, surf, at),
 			}
 			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
 				self.finish_item(sh, surf, self.damage.hashes.cmd[at]);

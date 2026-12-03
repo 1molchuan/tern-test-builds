@@ -239,7 +239,7 @@ pub(super) fn blocks<A: HasUi>(
 			// A removed tail differs just past the last remaining child.
 			dirty = Some(dirty.map_or(ids.len(), |old| old.min(ids.len())));
 		}
-		b.prompts.clear();
+		b.prompts.reset(ids.len());
 		let seen = b.subtree;
 		for (i, id) in ids.iter().enumerate() {
 			let block = doc.get(id);
@@ -266,7 +266,9 @@ pub(super) fn blocks<A: HasUi>(
 			if changed {
 				dirty = Some(dirty.map_or(i, |old| old.min(i)));
 			}
-			b.prompts.push(block.is_some_and(is_prompt));
+			if block.is_some_and(is_prompt) {
+				b.prompts.push(i);
+			}
 		}
 		for id in old.keys() {
 			b.sigs.remove(id);
@@ -295,7 +297,7 @@ pub(super) fn blocks<A: HasUi>(
 				*old_sig = sig;
 				dirty = Some(dirty.map_or(i, |old| old.min(i)));
 			}
-			b.prompts[i] = is_prompt(block);
+			b.prompts.restamped(i, is_prompt(block));
 		}
 	}
 	if rebuild {

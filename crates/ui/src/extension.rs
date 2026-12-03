@@ -770,13 +770,17 @@ impl Document {
 		if !slot.is::<E>() {
 			return None;
 		}
-		Some(with(self, i, |extension, doc| {
+		let out = with(self, i, |extension, doc| {
 			let extension: &mut dyn Any = extension;
 			match extension.downcast_mut::<E>() {
 				Some(extension) => f(extension, doc),
 				None => unreachable!("checked before moving it out"),
 			}
-		}))
+		});
+		// Even a callback that flushed while the slot was vacant can leave
+		// private extension state to publish when geometry is next read.
+		self.flush_stamp = None;
+		Some(out)
 	}
 
 	/// Notes that an extension's transform of `node`

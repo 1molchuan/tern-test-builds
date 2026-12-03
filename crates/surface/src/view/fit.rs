@@ -222,9 +222,7 @@ pub(super) fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// The blocks just mounted, the bar's fit and a reveal wrote: the
 	// triggers below read the layout with them in.
-	if cx.ui.frame_layout_pending() {
-		cx.ui.flush();
-	}
+	cx.ui.flush_layout();
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.fit.widths;
 	cx.st.fit.widths = widths;
@@ -297,7 +295,7 @@ pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// deepest first. Cap oscillating fits; queued work wakes the next frame.
 	for round in 0..FIT_ROUNDS {
 		// Each level ends laid out, and nothing is written past the last.
-		run_fits(cx, due);
+		run_fits(cx, &due);
 		// Every fitter was fitted to `layout`: when no region's layout moved
 		// and none registered, none of theirs did.
 		let now = regions.map(|el| cx.ui.layout_revision(el));
@@ -416,18 +414,18 @@ const fn has_settle(kind: Kind) -> bool {
 }
 
 /// Runs the fits of `due` once each, deepest first.
-fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
+fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
 	if due.is_empty() {
 		return;
 	}
-	if due.len() > 1 {
-		let mut seen = HashSet::default();
-		due.retain(|id| seen.insert(id.clone()));
-	}
 	let doc = cx.doc();
-	let mut items: Vec<(usize, Kind, String)> = Vec::with_capacity(due.len());
-	for id in due {
-		let Some(m) = cx.st.nodes.get_mut(&id) else {
+	let mut seen = HashSet::default();
+	let mut items = Vec::with_capacity(due.len());
+	for id in due.iter().map(String::as_str) {
+		if due.len() > 1 && !seen.insert(id) {
+			continue;
+		}
+		let Some(m) = cx.st.nodes.get_mut(id) else {
 			continue;
 		};
 		if !cx.ui.layout_ready(m.el) {
@@ -438,7 +436,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		}
 		let kind = m.kind;
 		let mut depth = 0_usize;
-		let mut at = doc.get(&id).and_then(Node::parent);
+		let mut at = doc.get(id).and_then(Node::parent);
 		while let Some(parent) = at {
 			depth += 1;
 			at = doc.get(parent).and_then(Node::parent);
@@ -490,7 +488,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		let region_rev =
 			[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];
 		for (_, _, id) in level {
-			if let Some(m) = cx.st.nodes.get_mut(id) {
+			if let Some(m) = cx.st.nodes.get_mut(*id) {
 				m.layout = cx.ui.layout_revision(m.el);
 				m.region_rev = region_rev;
 				// What the fit drew for, not what the pass began with: a

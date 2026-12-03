@@ -1862,7 +1862,7 @@ impl PathMemo {
 				self.pending.clear();
 			}
 			self.recording = Some(key);
-			for cmd in scene.path_commands() {
+			for (scene, cmd) in scene.path_commands() {
 				if self.shapes.len() >= STORE_SHAPES {
 					break;
 				}

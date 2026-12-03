@@ -226,6 +226,8 @@ pub struct Virtual {
 	places:   HashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
 	keys:     Vec<u64>,
+	/// Key-to-place lookup only while edits have broken the mounted keys' contiguous order.
+	displaced: HashMap<u64, usize>,
 	/// Mounted elements that committed a real measurement, by current key.
 	recorded: HashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
@@ -277,6 +279,7 @@ impl Virtual {
 			elements: Vec::new(),
 			places: HashMap::default(),
 			keys: Vec::new(),
+			displaced: HashMap::default(),
 			recorded: HashMap::default(),
 			wanted: 0..0,
 			css: gfx::Insets::ZERO,
@@ -336,9 +339,10 @@ impl Virtual {
 		let mut groups = SmallVec::new();
 		let mut first = 0;
 		for (end, &child) in children.iter().enumerate() {
+			let place = self.places.get(&child).copied();
 			let index = if let Some(&(index, _)) = self.held.iter().find(|&&(_, el)| el == child) {
 				Some(index)
-			} else if let Some(&place) = self.places.get(&child)
+			} else if let Some(place) = place
 				&& (place + 1).is_multiple_of(self.span)
 			{
 				let item = place / self.span;
@@ -352,9 +356,7 @@ impl Virtual {
 				None
 			};
 			if let Some(index) = index {
-				let item = self
-					.places
-					.get(&child)
+				let item = place
 					.and_then(|place| self.elements.get(place / self.span * self.span))
 					.copied()
 					.unwrap_or(child);
@@ -448,13 +450,19 @@ impl Virtual {
 	/// Mounted item `index`'s first element, resolved by key through edits.
 	fn element(&self, index: usize) -> Option<NodeId> {
 		let place = match &self.model {
-			Model::Keyed(e) if index < e.len() => {
-				self.keys.iter().position(|key| key == e.key(index))?
+			Model::Keyed(e) if !self.displaced.is_empty() && index < e.len() => {
+				*self.displaced.get(e.key(index))?
 			},
-			Model::Uniform { .. } if self.window.contains(&index) => index - self.window.start,
+			_ if self.window.contains(&index) => index - self.window.start,
 			_ => return None,
 		};
 		self.elements.get(place * self.span).copied()
+	}
+
+	/// First element of a mounted item, including one held outside the window.
+	fn element_or_held(&self, index: usize) -> Option<NodeId> {
+		self.element(index)
+			.or_else(|| self.held.iter().find(|&&(i, _)| i == index).map(|&(_, el)| el))
 	}
 
 	/// The index of the mounted item (the pinned one included) whose
@@ -707,8 +715,22 @@ impl Virtual {
 		let len = self.model.len();
 		self.wanted = self.wanted.start.min(len)..self.wanted.end.min(len);
 		if let Model::Keyed(e) = &self.model {
-			let indices = self.keys.iter().filter_map(|key| e.index(key));
-			let (first, end) = indices.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i + 1)));
+			let (mut first, mut end, mut contiguous) = (usize::MAX, 0, true);
+			for (place, key) in self.keys.iter().enumerate() {
+				let Some(i) = e.index(key) else {
+					contiguous = false;
+					continue;
+				};
+				first = first.min(i);
+				end = end.max(i + 1);
+				contiguous &= i - first == place;
+			}
+			self.displaced.clear();
+			if !contiguous && first < end {
+				for (place, &key) in self.keys.iter().enumerate() {
+					self.displaced.entry(key).or_insert(place);
+				}
+			}
 			self.window = if first < end { first..end } else { 0..0 };
 		}
 		if self.pinned.is_some_and(|p| p >= self.model.len()) {
@@ -1008,6 +1030,18 @@ pub struct ItemsRevision {
 	instance: u64,
 	/// Its changes.
 	model:    u64,
+}
+
+/// A virtual container's item geometry: equal keys give the same item tops
+/// and extents, including its padding and any scroll-range mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemPositions {
+	/// The model instance and its geometry revision, not measurement freshness.
+	model:  ItemsRevision,
+	/// The padding offset and the two viewport offsets used by mapped tops, in px bits.
+	origin: u32,
+	/// Only a mapped container reads these offsets.
+	view:   Option<[u32; 2]>,
 }
 
 /// One item's extent, for hosts that place a position on items
@@ -1394,6 +1428,7 @@ impl Document {
 				.map(|(place, &el)| (el, place)),
 		);
 		v.keys.clear();
+		v.displaced.clear();
 		if let Model::Keyed(e) = &v.model {
 			v.keys.extend((first..end).map(|i| *e.key(i)));
 		}
@@ -1538,6 +1573,27 @@ impl Document {
 		v.items_origin() + v.slot_top(index)
 	}
 
+	/// A cache key for item tops and extents. Unlike [`Self::items_revision`],
+	/// a fresh measurement of the same size does not change it.
+	pub fn item_positions(&self, container: NodeId) -> Option<ItemPositions> {
+		let v = self.virtuals.get(&container)?;
+		let model = v.keyed_extents().map_or(0, Extents::geometry_revision);
+		Some(ItemPositions {
+			model: ItemsRevision { instance: v.instance, model },
+			origin: v.items_origin().to_bits(),
+			view: v.mapped().then(|| [v.view.0.to_bits(), v.view.1.to_bits()]),
+		})
+	}
+
+	/// First item from `from` with a positive extent, skipping folded or
+	/// empty items without looking up any mounted elements.
+	pub fn next_positive_item(&self, container: NodeId, from: usize) -> Option<usize> {
+		match &self.virtuals.get(&container)?.model {
+			Model::Keyed(e) => e.next_positive(from),
+			Model::Uniform { len, stride } => (*stride > 0.0 && from < *len).then_some(from),
+		}
+	}
+
 	/// The item at `px` from `container`'s padding-box start on its axis
 	/// (clamped to the items; `None` when there are none).
 	pub fn item_at(&self, container: NodeId, px: f32) -> Option<usize> {
@@ -1578,8 +1634,7 @@ impl Document {
 	/// The first element of mounted item `index` (the pinned one's too).
 	pub fn item_element(&self, container: NodeId, index: usize) -> Option<NodeId> {
 		let v = self.virtuals.get(&container)?;
-		v.element(index)
-			.or_else(|| v.held.iter().find(|&&(i, _)| i == index).map(|&(_, el)| el))
+		v.element_or_held(index)
 	}
 
 	/// The mounted item `el` (an item's element or inside one) belongs to.
@@ -1607,7 +1662,7 @@ impl Document {
 		let Some(v) = self.virtuals.get(&container) else {
 			return ItemExtent { serial: 0, px: 0.0, after: 0.0, epoch: 0, element: None };
 		};
-		let element = self.item_element(container, index);
+		let element = v.element_or_held(index);
 		match &v.model {
 			Model::Keyed(e) => ItemExtent {
 				serial: e.serial(index),
@@ -1666,8 +1721,8 @@ pub fn settle_items<A: HasUi>(app: &mut A) -> bool {
 		return false;
 	}
 	for _ in 0..SETTLE_ROUNDS {
-		app.ui().flush();
 		let ui = app.ui();
+		ui.flush_layout();
 		let due: SmallVec<[NodeId; 4]> = ui
 			.items
 			.keys()
@@ -1682,7 +1737,7 @@ pub fn settle_items<A: HasUi>(app: &mut A) -> bool {
 		}
 	}
 	let ui = app.ui();
-	ui.flush();
+	ui.flush_layout();
 	let pending = ui.items.keys().any(|&c| ui.items_pending(c));
 	if pending {
 		let now = ui.now;

@@ -38,7 +38,7 @@ pub struct Memos {
 	/// can shift their sibling indices. Removed with the container.
 	sites:   HashMap<NodeId, Site>,
 	/// Elements that may take state back before the next layout.
-	pending: Vec<NodeId>,
+	pub(crate) pending: Vec<NodeId>,
 }
 
 /// A structural fingerprint and the content-box size it measured.

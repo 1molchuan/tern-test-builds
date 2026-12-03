@@ -3,6 +3,46 @@
 
 use super::*;
 
+/// Ordered prompt indices for the reconciled list and the inputs last
+/// used to project its marks. A restamped prompt may have a new label.
+#[derive(Default)]
+pub(super) struct Prompts {
+	/// The number of blocks indexed (not just prompts).
+	len:     usize,
+	/// Indices of prompts in block order.
+	indices: Vec<usize>,
+	/// Item geometry and the block-relative padding-box offset.
+	checked: Option<(stencil_ui::ItemPositions, u32)>,
+}
+
+impl Prompts {
+	/// Starts indexing a new child list in order.
+	pub(super) fn reset(&mut self, len: usize) {
+		self.len = len;
+		self.indices.clear();
+		self.checked = None;
+	}
+
+	/// Adds the next prompt while indexing a new child list.
+	pub(super) fn push(&mut self, i: usize) {
+		self.indices.push(i);
+	}
+
+	/// Reconciles membership of a restamped block. Non-prompt edits
+	/// leave the marks current unless they also move the geometry.
+	pub(super) fn restamped(&mut self, i: usize, prompt: bool) {
+		match self.indices.binary_search(&i) {
+			Ok(at) if !prompt => {
+				self.indices.remove(at);
+			},
+			Ok(_) => {},
+			Err(at) if prompt => self.indices.insert(at, i),
+			Err(_) => return,
+		}
+		self.checked = None;
+	}
+}
+
 impl View {
 	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
 	/// where they sit (and so the marks, [`View::marks`]) moves only when it
@@ -493,56 +533,32 @@ impl View {
 		let base = ui
 			.parent(main)
 			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout().border.top);
-		let mut origin = None;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or_default(Node::children);
-		// In step with `main`, the engine has every block as its item and
-		// `blocks` whether it is a prompt: no block's id or props need
-		// looking up.
-		let blocks = &st.transcript.blocks;
+		let blocks = &mut st.transcript.blocks;
 		let len = ui.items_len(main);
 		let in_step = main_node.is_some_and(|m| m.version() == blocks.version)
 			&& len == ids.len()
-			&& blocks.prompts.len() == ids.len();
-		let unknown = st
-			.text_line()
-			.mul_add(ESTIMATE_LINES, st.transcript.spacing.0);
-		// Where item `i` starts in the block, and the reply after it: the
-		// next block taking room.
-		let top_of = |ui: &Ui<A>, i: usize| base + ui.item_top(main, i);
-		let reply_of = |ui: &Ui<A>, i: usize| {
-			(i + 1..len)
-				.find(|&j| ui.item_extent(main, j).px > 0.0)
-				.map(|j| top_of(ui, j))
+			&& blocks.prompts.len == len;
+		// Before reconciliation the prompt labels may already have changed;
+		// out of step even the positions can come from individual DOM boxes.
+		let key = if in_step
+			&& main_node.is_some_and(|m| m.subtree() == blocks.subtree)
+			&& doc.restored() == blocks.restored
+		{
+			ui.item_positions(main).map(|p| (p, base.to_bits()))
+		} else {
+			None
 		};
-		let (mut n, mut y, mut changed) = (0, st.transcript.spacing.1, false);
-		for (i, id) in ids.iter().enumerate() {
-			let below = y;
-			y += unknown;
-			let prompt = if in_step {
-				blocks.prompts[i]
-			} else {
-				doc.get(id).is_some_and(is_prompt)
-			};
-			if !prompt {
-				continue;
-			}
-			let Some(node) = doc.get(id) else {
-				continue;
-			};
-			let drawn = st
-				.nodes
-				.get(&**id)
-				.filter(|m| !in_step && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
-			let (top, reply) = if in_step {
-				(top_of(ui, i), reply_of(ui, i))
-			} else if let Some(m) = drawn {
-				let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
-				(ui.rect(m.el).y - origin, None)
-			} else {
-				(below, None)
-			};
-			match st.transcript.prompts.get_mut(n) {
+		if key.is_some() && key == blocks.prompts.checked {
+			return None;
+		}
+		blocks.prompts.checked = key;
+		let (mut n, mut changed) = (0, false);
+		let unknown = (!in_step).then(|| st.text_line().mul_add(ESTIMATE_LINES, st.transcript.spacing.0));
+		let reported = &mut st.transcript.prompts;
+		let mut report = |id: &Arc<str>, node: &Node, top: f32, reply: Option<f32>| {
+			match reported.get_mut(n) {
 				Some(p) if p.id == *id => {
 					if p.subtree != node.subtree() {
 						p.subtree = node.subtree();
@@ -567,7 +583,7 @@ impl View {
 				},
 				_ => {
 					let mark = Mark { top, reply, label: prompt_label(doc, node).into() };
-					st.transcript.prompts.insert(n, Prompt {
+					reported.insert(n, Prompt {
 						id: Arc::clone(id),
 						subtree: node.subtree(),
 						mark,
@@ -576,18 +592,44 @@ impl View {
 				},
 			}
 			n += 1;
+		};
+		if let Some(unknown) = unknown {
+			let mut y = st.transcript.spacing.1;
+			let mut origin = None;
+			for id in ids {
+				let below = y;
+				y += unknown;
+				let Some(node) = doc.get(id).filter(|n| is_prompt(n)) else {
+					continue;
+				};
+				let drawn = st.nodes.get(&**id).filter(|m| {
+					ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main)
+				});
+				let top = drawn.map_or(below, |m| {
+					let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
+					ui.rect(m.el).y - origin
+				});
+				report(id, node, top, None);
+			}
+		} else {
+			let top = |i| base + ui.item_top(main, i);
+			let mut next = 0;
+			for &i in &st.transcript.blocks.prompts.indices {
+				let id = &ids[i];
+				let Some(node) = doc.get(id) else {
+					continue;
+				};
+				if next <= i {
+					next = ui.next_positive_item(main, i + 1).unwrap_or(len);
+				}
+				report(id, node, top(i), (next < len).then(|| top(next)));
+			}
 		}
-		if st.transcript.prompts.len() > n {
-			st.transcript.prompts.truncate(n);
+		if reported.len() > n {
+			reported.truncate(n);
 			changed = true;
 		}
-		changed.then(|| {
-			st.transcript
-				.prompts
-				.iter()
-				.map(|p| p.mark.clone())
-				.collect()
-		})
+		changed.then(|| reported.iter().map(|p| p.mark.clone()).collect())
 	}
 
 	/// Shows `hit` as the host find's current match, or clears it with

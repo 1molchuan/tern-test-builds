@@ -6,7 +6,7 @@ impl Canvas {
 	/// Plans top-level leaf command `at` of a fragment canvas's root surface
 	/// and records its item ([`Leaves`]), or defers it when the last plan
 	/// drew it alike.
-	pub(super) fn top_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
+	pub(super) fn top_leaf(&mut self, leaf: (&Scene, &Cmd), sh: &Shared, surf: &mut Surf, at: usize) {
 		let hash = self.damage.hashes.cmd[at];
 		let key = mix(hash, surf.clip_hash());
 		if self.leaves.on
@@ -18,7 +18,7 @@ impl Canvas {
 		self.leaves.walked += 1;
 		let first = self.surfaces.items[0].len();
 		let missing = self.bufs.missing;
-		self.plan_leaf(cx, sh, surf, at);
+		self.plan_leaf(leaf, sh, surf, at);
 		self.finish_item(sh, surf, hash);
 		// A run missing glyphs has an item of this frame's: planned again.
 		if self.bufs.missing == missing {
@@ -78,13 +78,12 @@ impl Canvas {
 	}
 
 	/// Plans leaf command `at`: one that only draws on `surf`.
-	pub(super) fn plan_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
-		let scene = cx.scene;
+	pub(super) fn plan_leaf(&mut self, (scene, cmd): (&Scene, &Cmd), sh: &Shared, surf: &mut Surf, at: usize) {
 		let scale = surf.scale;
 		let offset = surf.offset;
 		let moved = |r: &Rect| *r + offset;
 		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
-		match &scene.cmds[at] {
+		match cmd {
 			Cmd::FillPath { path, rule, paint } => {
 				let (path, transform) = scene.data.path(*path);
 				paint.with(scene, |p| self.path_prim(surf, path, *rule, None, placed(transform), p));
@@ -109,7 +108,7 @@ impl Canvas {
 			Cmd::GlyphsEffects { range, effects, paint } => {
 				paint.with(scene, |p| {
 					self.glyph_run(
-						cx,
+						scene,
 						sh,
 						surf,
 						range.range(),
@@ -140,7 +139,7 @@ impl Canvas {
 			},
 			Cmd::Glyphs { range, paint } => {
 				paint.with(scene, |p| {
-					self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]);
+					self.glyph_run(scene, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]);
 				});
 			},
 			Cmd::Image { rect, radii, image, opacity, sampling } => {

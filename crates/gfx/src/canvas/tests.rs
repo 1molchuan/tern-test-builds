@@ -925,12 +925,14 @@ fn a_flight_runs_its_cargo_once() {
 #[cfg(native)]
 #[test]
 fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
-	assert!(offload(&[], 4).is_empty());
-	assert!(offload(&[50.0], 4).is_empty());
-	assert!(offload(&[HANDOFF_MS / 2.0; 3], 4).is_empty());
-	assert!(offload(&[5.0, 0.01, 0.01], 4).is_empty(), "too little work beside the costly one");
-	assert!(offload(&[5.0, 5.0], 0).is_empty(), "no worker");
-	assert!(offload(&[f64::NAN, 5.0], 4).is_empty(), "unknown cost");
+	assert!(offload(&[], 4, HANDOFF_MS).is_empty());
+	assert!(offload(&[50.0], 4, HANDOFF_MS).is_empty());
+	assert!(offload(&[HANDOFF_MS / 2.0; 3], 4, HANDOFF_MS).is_empty());
+	assert!(offload(&[5.0, 0.01, 0.01], 4, HANDOFF_MS).is_empty(), "too little caller work");
+	assert!(offload(&[0.01, 5.0], 4, HANDOFF_MS).is_empty(), "remote too small");
+	assert!(offload(&[0.15, 0.15], 4, 0.3).is_empty(), "recent slow handoff");
+	assert!(offload(&[5.0, 5.0], 0, HANDOFF_MS).is_empty(), "no worker");
+	assert!(offload(&[f64::NAN, 5.0], 4, HANDOFF_MS).is_empty(), "unknown cost");
 }
 
 /// Workers take batches in reader order, with enough work left over to
@@ -938,10 +940,10 @@ fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
 #[cfg(native)]
 #[test]
 fn offload_spreads_costly_canvases_over_the_workers() {
-	assert_eq!(offload(&[1.0, 1.0], 4).as_slice(), &[1]);
-	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4).as_slice(), &[1, 2, 3]);
-	assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1).as_slice(), &[2]);
-	assert_eq!(offload(&[HANDOFF_MS / 2.0; 9], 2).as_slice(), &[3, 6]);
+	assert_eq!(offload(&[1.0, 1.0], 4, HANDOFF_MS).as_slice(), &[1]);
+	assert_eq!(offload(&[1.0, 2.0, 1.0, 1.0], 4, HANDOFF_MS).as_slice(), &[1, 2]);
+	assert_eq!(offload(&[2.0, 1.0, 1.0, 1.0], 1, HANDOFF_MS).as_slice(), &[1]);
+	assert_eq!(offload(&[HANDOFF_MS / 2.0; 9], 2, HANDOFF_MS).as_slice(), &[3, 6]);
 }
 
 /// A separable 7-tap box blur confined to an area (`v4`, relative to the
@@ -1262,22 +1264,27 @@ fn unchanged_recordings_keep_their_hashes() {
 	let mut canvas = Canvas::new(&gpu.device);
 	let id = FragmentId::next();
 	let recording = fragment(1, id);
-	canvas.prepare_recording(sh, &gpu, &recording, 7, &mut GlyphPass::serial(&mut NoGlyphs));
+	let mut prepare = |canvas: &mut Canvas, recording: &Arc<Fragment>, key| {
+		canvas.prepare_recording(sh, &gpu, recording, &mut GlyphPass::serial(&mut NoGlyphs));
+		canvas.prepare_hashes(sh, &recording.scene, Some(key));
+	};
+	prepare(&mut canvas, &recording, 7);
 	let hashes = canvas.damage.hashes.cmd.clone();
-	assert_eq!(hashes.len(), recording.scene.cmds.len());
+	assert_eq!(hashes.len(), recording.scene.command_count());
 	// A prepass that hashes again overwrites the mark.
 	let mark = |canvas: &mut Canvas| canvas.damage.hashes.cmd[0] = !hashes[0];
 	mark(&mut canvas);
-	canvas.prepare_recording(sh, &gpu, &recording, 7, &mut GlyphPass::serial(&mut NoGlyphs));
+	prepare(&mut canvas, &recording, 7);
 	assert_eq!(canvas.damage.hashes.cmd[0], !hashes[0], "the same recording is not hashed again");
-	canvas.prepare_recording(sh, &gpu, &recording, 8, &mut GlyphPass::serial(&mut NoGlyphs));
+	prepare(&mut canvas, &recording, 8);
 	assert_eq!(canvas.damage.hashes.cmd, hashes, "new image contents hash it again");
 	mark(&mut canvas);
 	let copy = fragment(1, id);
-	canvas.prepare_recording(sh, &gpu, &copy, 8, &mut GlyphPass::serial(&mut NoGlyphs));
+	prepare(&mut canvas, &copy, 8);
 	assert_eq!(canvas.damage.hashes.cmd, hashes, "another recording of the same content is hashed");
 	mark(&mut canvas);
 	canvas.prepare(sh, &gpu, &copy.scene, &mut GlyphPass::serial(&mut NoGlyphs));
+	canvas.prepare_hashes(sh, &copy.scene, None);
 	assert_eq!(canvas.damage.hashes.cmd, hashes, "a scene without identity is always hashed");
 }
 

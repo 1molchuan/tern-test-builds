@@ -16,13 +16,15 @@ impl Canvas {
 
 	/// Uploads a fragment's plan only when it encodes work. A replay can
 	/// keep the existing streams, or replace only the stream with patched
-	/// composites.
-	pub(super) fn upload_fragment(&mut self, sh: &Shared, replayed: bool) -> bool {
+	/// composites. `None` means upload failed; otherwise the result says
+	/// whether to open a recorder (a window shift needs one even without
+	/// streams).
+	pub(super) fn upload_fragment(&mut self, sh: &Shared, replayed: bool) -> Option<bool> {
 		let unchanged = replayed && !self.replay.patched;
 		if self.encodes_nothing() {
 			// A later replay must not reuse bytes from before this plan.
 			self.stream.held &= unchanged;
-			return true;
+			return Some(self.frame.shift.is_some());
 		}
 		let held = replayed && self.stream.held;
 		if held
@@ -31,10 +33,10 @@ impl Canvas {
 		{
 			d.follow_atlas(&self.device, sh);
 			self.stream.uploaded = sh.frame;
-			return true;
+			return Some(true);
 		}
 		let comps_only = held && self.stream.frame_data.is_some();
-		self.upload_plan(sh, comps_only)
+		self.upload_plan(sh, comps_only).then_some(true)
 	}
 
 	/// Writes the needed streams and allocates the plan's sense target.

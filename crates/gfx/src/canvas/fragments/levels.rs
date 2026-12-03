@@ -6,13 +6,13 @@ impl Fragments {
 	/// The canvas of fragment `id`, if it has one.
 	#[cfg(test)]
 	pub(crate) fn get(&self, id: FragmentId) -> Option<&FragCanvas> {
-		self.map.get(&id)
+		self.map.get(&id).map(Box::as_ref)
 	}
 
 	/// The canvas of fragment `id`, if it has one, to change.
 	#[cfg(test)]
 	pub(crate) fn get_mut(&mut self, id: FragmentId) -> Option<&mut FragCanvas> {
-		self.map.get_mut(&id)
+		self.map.get_mut(&id).map(Box::as_mut)
 	}
 
 	/// What fragment `id`'s canvas publishes now, if it has a target.
@@ -37,16 +37,6 @@ impl Fragments {
 	/// What every fragment canvas published so far.
 	pub(crate) fn views(&self) -> FragViews {
 		self.views.clone()
-	}
-
-	/// Records `published` as the current view of fragment `id`.
-	pub(in crate::canvas) fn publish_view(&mut self, id: FragmentId, published: Arc<Published>) {
-		self.views.insert(id, published);
-	}
-
-	/// Removes fragment `id` from the persistent published views.
-	pub(in crate::canvas) fn remove_view(&mut self, id: FragmentId) {
-		self.views.remove(id);
 	}
 
 	/// Every fragment canvas.
@@ -352,22 +342,33 @@ impl Fragments {
 
 	/// The serial prepass of every canvas `schedule` plans
 	/// ([`Canvas::prepare_recording`]: a recording planned again unchanged
-	/// reuses its last prepass).
+	/// reuses its last prepass). Returns whether any scheduled fragment can
+	/// mutate shared resources while planning. For such a frame, freeze all
+	/// content hashes before that first writer; otherwise each canvas hashes
+	/// on its planning thread and a canvas that settles away never hashes.
 	pub(crate) fn prepare(
 		&mut self,
 		sh: &mut Shared,
 		gpu: &Gpu,
 		glyphs: &mut GlyphPass<'_>,
 		schedule: &Schedule,
-	) {
+	) -> bool {
+		let mut writers = false;
 		for id in &schedule.order {
 			if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
 				f.canvas.prepare_paths(sh, gpu, &recording.scene, f.scale);
-				f.uploads = f
-					.canvas
-					.prepare_recording(sh, gpu, recording, f.deps, glyphs);
+				f.uploads = f.canvas.prepare_recording(sh, gpu, recording, glyphs);
+				writers |= f.uploads;
 			}
 		}
+		if writers {
+			for id in &schedule.order {
+				if let (Some(f), Some(recording)) = (self.map.get_mut(id), schedule.latest.get(id)) {
+					f.canvas.prepare_hashes(sh, &recording.scene, Some(f.deps));
+				}
+			}
+		}
+		writers
 	}
 
 	/// The canvases of `level` (of `schedule`) that plan, once the levels
@@ -379,47 +380,32 @@ impl Fragments {
 	/// scheduled for them. Each canvas that plans notes what it draws
 	/// ([`FragCanvas::composited`]). Called by [`Self::render`] before each
 	/// level.
-	pub(crate) fn settle(&mut self, schedule: &Schedule, level: &[FragmentId]) -> Vec<FragmentId> {
-		let mut out = Vec::with_capacity(level.len());
+	pub(crate) fn settle(
+		&mut self,
+		schedule: &Schedule,
+		level: &[FragmentId],
+	) -> (SmallVec<[FragmentId; 16]>, SmallVec<[FragmentId; 16]>) {
+		let (mut readers, mut writers) = (SmallVec::new(), SmallVec::new());
 		for &id in level {
-			let new = schedule.waits.get(&id).is_none_or(|run| {
-				self
-					.map
-					.get(&id)
-					.is_none_or(|f| f.composites_stale(&schedule.waiting[run.clone()], &self.map))
-			});
-			if new {
-				self.note_composited(id);
-				out.push(id);
-			} else if let Some(f) = self.map.get_mut(&id) {
+			if let Some(run) = schedule.waits.get(&id)
+				&& self.map.get(&id).is_some_and(|f| {
+					!f.composites_stale(&schedule.waiting[run.clone()], &self.map)
+				})
+			{
 				tracing::trace!(?id, "fragment canvas kept: what it draws shows nothing new");
-				f.next = None;
+				if let Some(f) = self.map.get_mut(&id) {
+					f.next = None;
+				}
+				continue;
 			}
+			let Some(f) = self.map.get_mut(&id) else { continue };
+			f.composited.clear();
+			f.composited.extend(f.draws.iter().map(|&kid| {
+				(kid, self.views.get(kid).map(Shown::published))
+			}));
+			if f.uploads { &mut writers } else { &mut readers }.push(id);
 		}
-		out
-	}
-
-	/// Notes what the fragments canvas `id` draws show as it plans, the
-	/// levels below it rendered ([`FragCanvas::composited`]).
-	pub(in crate::canvas) fn note_composited(&mut self, id: FragmentId) {
-		let Some(mut seen) = self
-			.map
-			.get_mut(&id)
-			.map(|f| std::mem::take(&mut f.composited))
-		else {
-			return;
-		};
-		seen.clear();
-		if let Some(f) = self.map.get(&id) {
-			seen.extend(
-				f.draws
-					.iter()
-					.map(|&kid| (kid, self.map.get(&kid).and_then(Shown::of))),
-			);
-		}
-		if let Some(f) = self.map.get_mut(&id) {
-			f.composited = seen;
-		}
+		(readers, writers)
 	}
 
 	/// Plans, uploads and records every canvas `schedule` plans, level by
@@ -432,7 +418,10 @@ impl Fragments {
 	/// recorder ([`Rendered::open`]), set aside early only before a level's
 	/// worker recorders (which must follow every level below in submission)
 	/// and else left open for the frame's own canvas. The first render pass
-	/// in submission order takes the frame's start timestamp `stamp`.
+	/// in submission order takes the frame's start timestamp `stamp`. When
+	/// root work is independent, a level can send even its last reader
+	/// away while the caller does that work, without moving a GPU pass.
+	#[cfg_attr(wasm, expect(unused_variables, reason = "only native workers overlap the root"))]
 	pub(crate) fn render(
 		&mut self,
 		sh: &mut SharedRef,
@@ -440,6 +429,7 @@ impl Fragments {
 		schedule: &Schedule,
 		stamp: Option<&Stamp>,
 		encoding: Encoding,
+		caller: &mut CallerWork<'_>,
 	) -> Rendered {
 		let mut out = Rendered { encoding, ..Rendered::default() };
 		if schedule.order.is_empty() {
@@ -450,14 +440,11 @@ impl Fragments {
 		let mut stamp = stamp;
 		self.epoch += 1;
 		for level in &schedule.levels {
-			let level = self.settle(schedule, level);
-			if level.is_empty() {
+			let (readers, writers) = self.settle(schedule, level);
+			if readers.is_empty() && writers.is_empty() {
 				continue;
 			}
-			let (writers, readers): (SmallVec<[FragmentId; 16]>, SmallVec<[FragmentId; 16]>) = level
-				.iter()
-				.copied()
-				.partition(|id| self.map.get(id).is_some_and(|f| f.uploads));
+			tracing::trace!(readers = readers.len(), writers = writers.len(), "settled fragment level");
 			// Snapshot the persistent views in O(1) for this level's readers;
 			// drop it before republishing so `self.views` updates in place.
 			let views = self.views.clone();
@@ -468,6 +455,7 @@ impl Fragments {
 				&views,
 				schedule,
 				&readers,
+				caller,
 				&mut stamp,
 				&mut out,
 			);
@@ -492,13 +480,8 @@ impl Fragments {
 				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
 			}
 			drop(views);
-			self.republish(&level);
-		}
-		// The fragment canvases' sense rows go out with their passes.
-		for id in &out.planned {
-			if let Some(f) = self.map.get_mut(id) {
-				out.senses.extend(f.canvas.take_senses());
-			}
+			self.republish(&readers, &mut out);
+			self.republish(&writers, &mut out);
 		}
 		out.views = Some(self.views.clone());
 		out
@@ -507,15 +490,18 @@ impl Fragments {
 	/// Brings [`Self::views`] up to what the canvases of `level` publish after
 	/// they rendered: each one's new target, or none for a canvas without one
 	/// or dropped mid-frame.
-	pub(in crate::canvas) fn republish(&mut self, level: &[FragmentId]) {
+	pub(in crate::canvas) fn republish(&mut self, level: &[FragmentId], out: &mut Rendered) {
 		for &id in level {
-			match self.map.get(&id).and_then(|f| f.published.as_ref()) {
-				Some(published) => {
-					let published = Arc::clone(published);
-					self.publish_view(id, published);
-				},
-				None => self.remove_view(id),
+			if let Some(f) = self.map.get_mut(&id) {
+				out.created += f.canvas.timings.created;
+				out.backdrops += f.canvas.timings.backdrops;
+				out.senses.extend(f.canvas.take_senses());
+				if let Some(published) = &f.published {
+					self.views.insert(id, Arc::clone(published));
+					continue;
+				}
 			}
+			self.views.remove(id);
 		}
 	}
 
@@ -538,16 +524,9 @@ impl Fragments {
 		// A canvas that hoists composites none of the fragments it references:
 		// the present pass draws them over it.
 		let none = FragViews::default();
-		let views = if schedule.hoists.contains(&id) {
-			&none
-		} else {
-			views
-		};
-		let commands = out
-			.open
-			.get_or_insert_with(|| out.encoding.commands(device));
+		let views = if f.hoists { &none } else { views };
 		let mut writes = stamp.map(Stamp::writes);
-		let recorded = f.render(sh, device, views, id, recording, commands, &mut writes);
+		let recorded = f.render(sh, device, views, id, recording, (out.encoding, &mut out.open), &mut writes);
 		if stamp.is_some() && writes.is_none() {
 			*stamp = None;
 			out.stamped = true;
@@ -708,6 +687,22 @@ impl Fragments {
 		*spare = schedule;
 	}
 
+	/// Performs the root's independent work on the caller (once), remembering
+	/// the actual cost rather than charging the cold command rate every frame.
+	#[cfg_attr(wasm, expect(clippy::unused_self, reason = "only native schedules this work"))]
+	pub(crate) fn finish_root(&mut self, sh: &Shared, caller: &mut CallerWork<'_>) {
+		let Some((commands, plan, run)) = caller.take() else { return };
+		#[cfg(wasm)]
+		let _ = (commands, plan);
+		#[cfg(native)]
+		let start = Instant::now();
+		run(sh);
+		#[cfg(native)]
+		{
+			self.scheduling.root_cost[usize::from(plan)] = Some((commands, ms_since(start)));
+		}
+	}
+
 	/// Renders the level's readers in parallel when their estimated work
 	/// pays for the handoff. `false` leaves all readers for the caller.
 	#[cfg(native)]
@@ -718,22 +713,44 @@ impl Fragments {
 		views: &FragViews,
 		schedule: &Schedule,
 		readers: &[FragmentId],
+		caller: &mut CallerWork<'_>,
 		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) -> bool {
 		let Self { map, planners, scheduling, .. } = self;
-		if readers.len() < 2 || planners.lanes == 0 {
+		if readers.is_empty() || planners.lanes == 0 {
+			return false;
+		}
+		// Only measured independent root work counts toward the caller's
+		// tail. Don't manufacture work by prehashing an unsettled level.
+		let caller_ms = caller.as_ref().and_then(|(n, plan, _)| {
+			let prior = scheduling.root_cost[usize::from(*plan)]?;
+			Some(work_ms(Some(prior), *n))
+		}).unwrap_or_default();
+		let wake = planners.wake_ms(sh.frame);
+		if readers.len() == 1 && caller_ms < wake {
 			return false;
 		}
 		scheduling.offload_costs.clear();
 		scheduling.offload_costs.extend(
 			readers
 				.iter()
-				.map(|id| map.get(id).map_or_default(FragCanvas::estimate)),
+				.map(|id| map.get(id).map_or_default(|f| f.estimate())),
 		);
-		let cuts = offload(&scheduling.offload_costs, planners.lanes);
-		!cuts.is_empty()
-			&& self.render_parallel(sh, device, views, schedule, (readers, &cuts), stamp, out)
+		if caller_ms > 0.0 {
+			scheduling.offload_costs.push(caller_ms);
+		}
+		let cuts = offload(&scheduling.offload_costs, planners.lanes, wake);
+		tracing::trace!(
+			estimated_ms = scheduling.offload_costs.iter().sum::<f64>(),
+			caller_ms,
+			wake_ms = wake,
+			jobs = cuts.len(),
+			"fragment handoff estimate"
+		);
+		!cuts.is_empty() && self.render_parallel(
+			sh, device, views, schedule, (readers, &cuts), caller, stamp, out,
+		)
 	}
 
 	/// Renders the prefix of this level up to `cuts` on the planning
@@ -748,17 +765,17 @@ impl Fragments {
 		views: &FragViews,
 		schedule: &Schedule,
 		(readers, cuts): (&[FragmentId], &[usize]),
+		caller: &mut CallerWork<'_>,
 		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) -> bool {
 		let Some(batch) = self.planners.start() else {
 			return false;
 		};
-		out.cut();
-		let mut pending = batch.pending.lock();
+		let planners = &mut self.planners;
 		let mut start = 0;
 		for (slot, &end) in cuts.iter().enumerate() {
-			let mut tasks = pending.spare.pop().unwrap_or_default();
+			let mut tasks = planners.spare.pop().unwrap_or_default();
 			tasks.reserve(end - start);
 			for &id in &readers[start..end] {
 				let Some(recording) = schedule.latest.get(&id) else {
@@ -771,16 +788,15 @@ impl Fragments {
 					id,
 					frag,
 					recording: Arc::clone(recording),
-					hoists: schedule.hoists.contains(&id),
 					encoded: None,
 				});
 			}
 			start = end;
 			if tasks.is_empty() {
-				pending.spare.push(tasks);
+				planners.spare.push(tasks);
 				continue;
 			}
-			pending.queued.push(Job {
+			planners.queued.push(Job {
 				slot,
 				tasks,
 				sh: Arc::clone(sh),
@@ -790,26 +806,30 @@ impl Fragments {
 			});
 		}
 		// Popped from the back: the lowest slots start first.
-		pending.queued.reverse();
-		let jobs = pending.queued.len();
-		drop(pending);
+		let jobs = planners.queued.len();
+		if jobs == 0 {
+			return false;
+		}
+		planners.queued.reverse();
+		out.cut();
+		let sent = Instant::now();
+		batch.send(&mut planners.queued, planners.lanes);
 		tracing::trace!(
 			remote = start,
 			caller = readers.len() - start,
 			jobs,
 			"fragment level in parallel"
 		);
-		for _ in 0..jobs {
-			batch.ready.notify_one();
-		}
+		self.finish_root(sh, caller);
 		let first = out.planned.len();
 		let mut access = Access::Read(sh);
 		for &id in &readers[start..] {
 			self.render_local(&mut access, device, views, schedule, id, stamp, out);
 		}
 		let local = out.planned.len() - first;
-		let mut pending = batch.wait();
-		let Pending { done, spare, .. } = &mut *pending;
+		let delay = batch.collect(&mut self.planners.done, sent, out.encoding);
+		self.planners.observed(sh.frame, delay);
+		let Planners { done, spare, .. } = &mut self.planners;
 		done.sort_unstable_by_key(|batch| batch.slot);
 		for Done { mut tasks, .. } in done.drain(..) {
 			#[expect(clippy::iter_with_drain, reason = "the emptied batch goes back to `spare`")]
@@ -819,7 +839,7 @@ impl Fragments {
 					continue;
 				};
 				self.map.insert(id, frag);
-				out.closed.push(commands);
+				out.closed.extend(commands);
 				out.passes += recorded.passes;
 				out.draws += recorded.draws;
 				out.replayed += u32::from(recorded.replayed);
@@ -831,15 +851,6 @@ impl Fragments {
 		}
 		out.planned[first..].rotate_left(local);
 		true
-	}
-
-	/// Targets created and backdrop results recomputed by the plans of
-	/// `planned`.
-	pub(crate) fn counts(&self, planned: &[FragmentId]) -> (u32, u32) {
-		planned
-			.iter()
-			.filter_map(|id| self.map.get(id))
-			.fold((0, 0), |(c, b), f| (c + f.canvas.timings.created, b + f.canvas.timings.backdrops))
 	}
 
 	/// Ends `frame` for the canvases planned in it and ages the free pool
@@ -993,7 +1004,7 @@ impl Fragments {
 			graph.frame = None;
 		}
 		if let Some(mut f) = self.map.remove(&id) {
-			self.remove_view(id);
+			self.views.remove(id);
 			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
 			f.canvas.recycle_into(&sh.recycler);
 		}

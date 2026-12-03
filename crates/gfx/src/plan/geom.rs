@@ -497,10 +497,12 @@ pub fn fragment_layout(scene: &Scene) -> u64 {
 	if scene.structure_to_last_fragment().is_empty() {
 		return h.finish();
 	}
-	h.write_usize(scene.cmds.len());
+	h.write_usize(scene.command_count());
+	let mut read = scene.reader();
 	for &at in scene.structure() {
 		h.write_u32(at);
-		match &scene.cmds[at as usize] {
+		let (scene, cmd) = read(at as usize);
+		match cmd {
 			Cmd::Fragment { rect, .. } => {
 				h.write_u8(0);
 				rect.feed(&mut h);
@@ -571,7 +573,7 @@ pub fn fragment_refs(
 	let (known, found) = ANALYSED.with_borrow(|analysed| analysed.recall(at, &params, slots));
 	if let Some(refs) = found {
 		for seen in refs.iter() {
-			if let Cmd::Fragment { fragment, .. } = &scene.cmds[seen.cmd as usize] {
+			if let (scene, Cmd::Fragment { fragment, .. }) = scene.command(seen.cmd as usize) {
 				f(scene.data.fragment(*fragment), seen.scale, seen.visible);
 			}
 		}

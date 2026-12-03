@@ -1464,12 +1464,11 @@ struct Frame<'a, 'g> {
 }
 
 /// Starts a frame and plans `frame.scene` into `canvas`: the serial prepass
-/// on this thread ([`Shared::begin_frame`], then the glyphs and hashes of
-/// every canvas that plans), the canvases of the fragments the scene draws
-/// by dependency level (planned, uploaded and encoded, on the interactive
-/// pool when worthwhile), then `canvas` itself on this thread with write access
-/// to the shared state. Fills `canvas`'s counters with the fragments' (and
-/// `fragments_ms` with the wall time they took).
+/// on this thread ([`Shared::begin_frame`], then glyph and path placement),
+/// the fragment canvases by dependency level (hashed, planned, uploaded and
+/// recorded, on the interactive pool when worthwhile), and `canvas` on the
+/// caller, overlapping independent work with that pool. Adds the fragments'
+/// counters to the root's, and records the fragment phase's wall time.
 /// Returns the fragment canvases' work (finished command buffers and the
 /// open encoder `canvas` records into next, [`Rendered::take_encoder`],
 /// unless the courier is finishing it, [`Fragments::finish_early`]) and
@@ -1488,7 +1487,7 @@ fn plan_into(
 	let [r, g, b, _] = clear.clamp().premultiply().0;
 	shared.sense_under = [r, g, b];
 	// Kinds another renderer registered since this one's last frame.
-	shared_mut(sh).pipes.sync_custom(&gpu.device);
+	shared.pipes.sync_custom(&gpu.device);
 	let scale = sane_scale(scale);
 	let span = tracing::trace_span!("prepass").entered();
 	let bounds = crate::Rect::new(0.0, 0.0, px[0] as f32 / scale, px[1] as f32 / scale);
@@ -1505,28 +1504,15 @@ fn plan_into(
 	// Placement still uses the original serial page-touch order, so the
 	// parallel rasterization only changes when the glyphs are drawn, not the
 	// layout they end up in.
-	fragments.prepare(shared, gpu, &mut glyphs, &schedule);
-	// It plans with write access whatever it draws.
+	let writers = fragments.prepare(shared, gpu, &mut glyphs, &schedule);
 	canvas.prepare_paths(shared, gpu, scene, scale);
-	canvas.prepare(shared, gpu, scene, &mut glyphs);
+	let root_writes = canvas.prepare(shared, gpu, scene, &mut glyphs);
+	if writers {
+		canvas.prepare_hashes(shared, scene, None);
+	}
 	shared.atlas.clear_rasters();
 	drop(span);
-	let start = web_time::Instant::now();
-	let mut rendered = fragments.render(sh, gpu, &schedule, stamp, encoding);
-	let fragments_ms = ms_since(start);
-	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
-	fragments.recycle(schedule);
-	let views = rendered.take_views().unwrap_or_else(|| fragments.views());
-	// With the present pass drawing them, `canvas` composites no fragment:
-	// every reference of its scene is a piece.
-	let none = FragViews::default();
-	let composited = if rendered.pieces.is_some() {
-		&none
-	} else {
-		&views
-	};
-	let access = &mut Access::Write(shared_mut(sh), gpu);
-	canvas.plan(access, &gpu.device, composited, None, scene, View {
+	let view = View {
 		px,
 		scale,
 		device: scale,
@@ -1537,11 +1523,38 @@ fn plan_into(
 			Compose::Drawable { origin } => Some(origin),
 			_ => None,
 		},
-	});
-	let (created, backdrops) = fragments.counts(&rendered.planned);
+	};
+	let none = FragViews::default();
+	// Hashes read no fragment targets. When the present pass draws every
+	// reference, the root plan itself reads none either. Overlap this work
+	// with a level of readers, but never move it across a shared-state write.
+	let independent = !writers && !root_writes && schedule.pieces().is_some();
+	let mut root = |sh: &Shared| {
+		canvas.prepare_hashes(sh, scene, None);
+		if independent {
+			canvas.plan(&mut Access::Read(sh), &gpu.device, &none, None, scene, view);
+		}
+	};
+	let mut caller = (!writers).then_some((
+		scene.command_count(),
+		independent,
+		&mut root as &mut dyn FnMut(&Shared),
+	));
+	let start = web_time::Instant::now();
+	let mut rendered = fragments.render(sh, gpu, &schedule, stamp, encoding, &mut caller);
+	let fragments_ms = ms_since(start);
+	fragments.finish_root(sh, &mut caller);
+	rendered.pieces = schedule.pieces().map(<[Piece]>::to_vec);
+	fragments.recycle(schedule);
+	let views = rendered.take_views().unwrap_or_else(|| fragments.views());
+	if !independent {
+		let composited = if rendered.pieces.is_some() { &none } else { &views };
+		let mut access = Access::Write(shared_mut(sh), gpu);
+		canvas.plan(&mut access, &gpu.device, composited, None, scene, view);
+	}
 	let t = &mut canvas.timings;
-	t.created += created;
-	t.backdrops += backdrops;
+	t.created += rendered.created;
+	t.backdrops += rendered.backdrops;
 	t.canvases = rendered.planned.len() as u32;
 	t.replayed = rendered.replayed;
 	t.fragments_ms = fragments_ms;

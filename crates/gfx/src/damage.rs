@@ -8,7 +8,7 @@
 //! Images are named by id and content version ([`image_hash`]), so texels
 //! rewritten in place damage what draws them too.
 
-use std::hash::Hasher;
+use std::{hash::Hasher, sync::OnceLock};
 
 use stencil_color::Rgba;
 use stencil_hash::{ContentHasher, HashMap, hasher};
@@ -18,7 +18,7 @@ use crate::{
 	Rect,
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, GlyphInstance, ImageId, Layer, Mask,
+		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, Layer, Mask,
 		Paint, Radii, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
@@ -435,7 +435,7 @@ fn phase(v: f32) -> f32 {
 /// What a command's geometry is hashed from: the [`anchor`] of the layer it
 /// is drawn in, in whole [`STEP`]s, or the canvas itself, exactly (where
 /// something sits on its canvas decides what is damaged).
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 struct Origin {
 	at:   Vec2,
 	/// [`SNAP`], or 0 to keep every distance as it is.
@@ -546,52 +546,51 @@ fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 	h.finish()
 }
 
-/// Precomputed static hashes of appended chunks. A nonzero hash marked
-/// `inside` was computed against a layer supplied by the chunk itself.
-/// Other hashes hold only on the canvas; an enclosing layer changes them.
-#[derive(Clone, Default)]
-pub struct ChunkHashes {
-	hashes: Vec<u64>,
-	inside: Vec<bool>,
+/// Placement-independent payload fingerprints for one physical buffer.
+#[derive(Default)]
+pub(crate) struct ChunkHashes(OnceLock<Prepared>);
+
+/// Sparse auxiliary geometry for commands with a coordinate per vertex.
+struct Prepared {
+	/// Payload hash and (for a glyph run or polyline) index in `points`.
+	cmds: Box<[(u64, u32)]>,
+	/// Fingerprints of recorded vertex positions.
+	points: Vec<Positions>,
+}
+
+impl Clone for ChunkHashes {
+	/// A mutable copy will populate its own cache if it is ever spliced.
+	fn clone(&self) -> Self {
+		Self::default()
+	}
 }
 
 impl ChunkHashes {
-	/// Capacity for an empty recording replacing a still-held one.
-	pub(crate) fn reserve_like(&mut self, other: &Self) {
-		self.hashes.reserve_exact(other.hashes.len());
-		self.inside.reserve_exact(other.inside.len());
-	}
-
-	/// Room for `other`'s hashes, so appending them does not grow this one
-	/// under the copy.
-	pub(crate) fn reserve_append(&mut self, other: &Self) {
-		self.hashes.reserve(other.hashes.len());
-		self.inside.reserve(other.inside.len());
-	}
-
+	/// Forget the physical commands' hashes on mutation of their recording.
 	pub(crate) fn clear(&mut self) {
-		self.hashes.clear();
-		self.inside.clear();
+		self.0.take();
 	}
 
-	pub(crate) fn invalidate(&mut self, at: usize) {
-		if let Some(hash) = self.hashes.get_mut(at) {
-			*hash = 0;
-		}
-	}
-
-	pub(crate) fn append(&mut self, at: usize, other: &Self) {
-		if !other.hashes.is_empty() {
-			self.hashes.resize(at, 0);
-			self.inside.resize(at, false);
-			self.hashes.extend_from_slice(&other.hashes);
-			self.inside.extend_from_slice(&other.inside);
-		}
-	}
-
-	fn get(&self, at: usize, inside: bool) -> Option<u64> {
-		let hash = *self.hashes.get(at)?;
-		(hash != 0 && self.inside[at] == inside).then_some(hash)
+	/// Prepare physical payloads on first publication, before the renderer
+	/// knows which layer will enclose the chunk. Nested owners are already prepared.
+	pub(crate) fn prepare(&self, scene: &Scene) {
+		self.0.get_or_init(|| {
+			let mut points = Vec::new();
+			let cmds = scene.local_commands().iter().enumerate().map(|(i, cmd)| {
+				let at = points.len() as u32;
+				match cmd {
+					Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
+						points.push(Positions::new(scene.glyphs[range.range()].iter().map(|g| Vec2::new(g.x, g.y))));
+					},
+					Cmd::Stroke { points: span, .. } => {
+						points.push(Positions::new(scene.points[span.range()].iter().copied()));
+					},
+					_ => {},
+				}
+				(payload_hash(scene, cmd, i), at)
+			}).collect();
+			Prepared { cmds, points }
+		});
 	}
 }
 
@@ -658,7 +657,7 @@ impl SceneHashes {
 		images: &HashMap<u64, ImageEntry>,
 		slots: &crate::slots::Slots,
 	) {
-		let n = scene.cmds.len();
+		let n = scene.command_count();
 		let stamp = scene.stamp();
 		let same = self.source == stamp && self.kept.len() == n;
 		self.source = stamp;
@@ -706,10 +705,16 @@ impl SceneHashes {
 		let open = &mut self.open.0;
 		open.clear();
 		let mut origin = Origin::CANVAS;
-		for (i, (cmd, cmd_out)) in scene.cmds.iter().zip(self.cmd.iter_mut()).enumerate() {
+		let commands = scene.segments(0..n).flat_map(|(owner, r)| {
+			let local = owner.local_commands();
+			let cache = owner.cached_hashes.0.get();
+			let start = r.start;
+			local[r].iter().enumerate().map(move |(j, cmd)| (owner, start + j, cmd, cache))
+		});
+		for (i, ((owner, local, cmd, cache), cmd_out)) in commands.zip(self.cmd.iter_mut()).enumerate() {
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
-					let layer = scene.data.layer(*layer);
+					let layer = owner.data.layer(*layer);
 					let mut h = hasher();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(layer.reads_backdrop());
@@ -731,11 +736,11 @@ impl SceneHashes {
 					self.vibrant_below[at] = vibrant != before.1;
 					let content = h.finish();
 					self.layer[at] = content;
-					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
+					let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
 						*cmd_out = 0;
 						continue;
 					};
-					let layer = scene.data.layer(*layer);
+					let layer = owner.data.layer(*layer);
 					let (opacity, transform) = slots.values(layer);
 					let parent = open.last().map_or(Origin::CANVAS, |p| p.3);
 					let at = placement(layer, transform, parent);
@@ -747,17 +752,14 @@ impl SceneHashes {
 				// keeps its hash and a changed one reuses its cached
 				// value or re-hashes it.
 				Cmd::Image { .. } | Cmd::Mask { .. } => {
-					live_hash(scene, cmd, images, origin).expect("a live command hashes live state")
+					live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
 				},
 				#[cfg(feature = "custom-gpu")]
 				Cmd::Node { .. } => {
-					live_hash(scene, cmd, images, origin).expect("a live command hashes live state")
+					live_hash(owner, cmd, images, origin).expect("a live command hashes live state")
 				},
 				_ if same => self.kept[i],
-				_ => scene
-					.cached_hashes
-					.get(i, !open.is_empty())
-					.unwrap_or_else(|| cmd_hash(scene, cmd, origin)),
+				_ => cmd_hash(owner, cmd, local, origin, cache),
 			};
 			*cmd_out = own;
 			if let Some((_, parent, ..)) = open.last_mut() {
@@ -805,50 +807,196 @@ impl SceneHashes {
 		self
 			.refs_in(at)
 			.iter()
-			.fold(self.layer[at], |h, &i| match scene.cmds.get(i as usize) {
-				Some(Cmd::Fragment { fragment, .. }) => {
-					mix(h, shown(scene.data.fragment(*fragment).id))
+			.fold(self.layer[at], |h, &i| match scene.command(i as usize) {
+				(owner, Cmd::Fragment { fragment, .. }) => {
+					mix(h, shown(owner.data.fragment(*fragment).id))
 				},
 				_ => h,
 			})
 	}
 }
 
-/// Hash of a glyph run's glyphs (each one's key and position as hashed from
-/// `o`). Text dominates a frame's hashing, and one hasher would wait out a
-/// multiply per word, so glyphs are dealt round-robin to [`LANES`]
-/// independent hashers, two words per glyph.
-fn glyphs_hash(run: &[GlyphInstance], o: Origin) -> u64 {
-	static EMPTY_LANE: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| hasher().finish());
-	let word =
-		|g: &GlyphInstance| u64::from(o.x(g.x).to_bits()) | u64::from(o.y(g.y).to_bits()) << 32;
-	let (chunks, rest) = run.as_chunks::<LANES>();
-	let lane_hashes = if chunks.is_empty() {
-		[*EMPTY_LANE; LANES]
-	} else {
-		let mut lanes: [_; LANES] = std::array::from_fn(|_| hasher());
-		for chunk in chunks {
-			for (lane, g) in lanes.iter_mut().zip(chunk) {
-				lane.write_u64(g.key.0);
-				lane.write_u64(word(g));
-			}
-		}
-		lanes.map(|lane| lane.finish())
-	};
-	let mut h = hasher();
-	h.write_usize(run.len());
-	for g in rest {
-		h.write_u64(g.key.0);
-		h.write_u64(word(g));
-	}
-	for lane in lane_hashes {
-		h.write_u64(lane);
-	}
-	h.finish()
+/// Packs two exactly represented coordinate components.
+#[inline]
+fn xy(x: f32, y: f32) -> u64 {
+	u64::from(x.to_bits()) | u64::from(y.to_bits()) << 32
 }
 
-/// Hashers [`glyphs_hash`] interleaves: enough to hide multiply latency.
-const LANES: usize = 4;
+/// An odd, index-specific weight: changing one vertex changes its sum. A
+/// weighted sum lets a common translation be applied without reading the vertices.
+#[inline]
+fn weight(i: usize) -> u64 {
+	mix(i as u64, 0x632b_e59b_d9b4_e019) | 1
+}
+
+/// Integer code of a layer-snapped coordinate. In the regular range the grid
+/// is uniform and translations add. Outside it preserve the exact f32 bits
+/// under a disjoint tag; those coordinates use the ordinary vertex walk.
+#[inline]
+fn ticks(q: f32) -> u64 {
+	if q.abs() < 65_536.0 {
+		((q * (1.0 / STEP)) as i64) as u64
+	} else {
+		(1 << 62) | u64::from(q.to_bits())
+	}
+}
+
+/// Geometry of a glyph run or polyline, directly from the coordinates the
+/// raster hashes. Also the reference calculation for numerically ambiguous
+/// placements. Canvas positions are never quantized.
+fn vertex_hash(points: impl Iterator<Item = Vec2>, o: Origin) -> u64 {
+	let (mut x, mut y) = (0_u64, 0_u64);
+	for (i, p) in points.enumerate() {
+		let w = weight(i);
+		let q = o.point(p);
+		let (qx, qy) = if o.snap == 0.0 {
+			(u64::from(q.x.to_bits()), u64::from(q.y.to_bits()))
+		} else {
+			(ticks(q.x), ticks(q.y))
+		};
+		x = x.wrapping_add(w.wrapping_mul(qx));
+		y = y.wrapping_add(w.wrapping_mul(qy));
+	}
+	mix(x, y)
+}
+
+/// One axis of a shape in the first vertex's coordinate system.
+#[derive(Default)]
+struct Axis {
+	/// First recorded coordinate on this axis.
+	at: f32,
+	/// Maximum exact distance from `at`, for the rounding error bound.
+	span: f64,
+	/// Sum of the weighted local grid coordinates.
+	local: u64,
+	/// Total weight of samples exactly on the local grid.
+	on_grid: u64,
+	/// Fractional residual of each off-grid phase and the accumulated weights
+	/// up to that phase. Integer/half-pixel glyph runs need no allocation.
+	cuts: Vec<(f64, u64)>,
+}
+
+impl Axis {
+	/// Includes one local coordinate and its signed distance from the grid.
+	fn add(&mut self, p: f32, w: u64) {
+		let d = f64::from(p) - f64::from(self.at);
+		let q = Origin { at: Vec2::ZERO, snap: SNAP }.snapped(p - self.at);
+		self.span = if d.is_finite() { self.span.max(d.abs()) } else { f64::INFINITY };
+		self.local = self.local.wrapping_add(w.wrapping_mul(ticks(q)));
+		let residual = d - f64::from(q);
+		if residual == 0.0 {
+			self.on_grid = self.on_grid.wrapping_add(w);
+		} else if let Some((_, sum)) = self.cuts.iter_mut().take(4).find(|(r, _)| *r == residual) {
+			*sum = sum.wrapping_add(w);
+		} else {
+			self.cuts.push((residual, w));
+		}
+	}
+
+	/// Orders the thresholds at which a translated vertex rounds one tick differently.
+	fn finish(&mut self) {
+		self.cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+		self.cuts.dedup_by(|a, b| {
+			if a.0 != b.0 { return false; }
+			b.1 = b.1.wrapping_add(a.1);
+			true
+		});
+		let mut prefix = 0_u64;
+		for (_, w) in &mut self.cuts {
+			prefix = prefix.wrapping_add(*w);
+			*w = prefix;
+		}
+	}
+
+	/// Weight of the vertices strictly below `cut`. Very near a threshold the
+	/// recorder's f32 subtraction (or a ties-to-even decision) can move a vertex
+	/// across it. Let the original arithmetic decide rather than guessing.
+	fn below(&self, cut: f64, error: f64) -> Option<u64> {
+		if cut.abs() <= error {
+			return None;
+		}
+		let i = self.cuts.partition_point(|&(r, _)| r < cut);
+		let mut sum: u64 = if cut > 0.0 { self.on_grid } else { 0 };
+		if i != 0 {
+			let (r, w) = self.cuts[i - 1];
+			if cut - r <= error { return None; }
+			sum = sum.wrapping_add(w);
+		}
+		if self.cuts.get(i).is_some_and(|&(r, _)| r - cut <= error) {
+			return None;
+		}
+		Some(sum)
+	}
+
+	/// Translates the local fingerprint to `placed`, the first coordinate as
+	/// snapped by the enclosing layer. Every local vertex moves by the same
+	/// whole ticks plus at most one rounding correction on either side.
+	fn placed(&self, from: f32, placed: f32, weights: u64) -> Option<u64> {
+		let delta = f64::from(self.at) - f64::from(from);
+		let bound = self.span + delta.abs();
+		if !(bound < 65_535.0) { return None; }
+		let residual = delta - f64::from(placed);
+		// Bounds the f32 subtraction error for *every* vertex of this axis.
+		let error = (bound + 1.0) * f64::from(f32::EPSILON);
+		let half = 0.5 * f64::from(STEP);
+		let moved = self.local.wrapping_add(weights.wrapping_mul(ticks(placed)));
+		if self.cuts.is_empty() {
+			return (residual.abs() + error < half).then_some(moved);
+		}
+		let lower = self.below(-half - residual, error)?;
+		let upper = weights.wrapping_sub(self.below(half - residual, error)?);
+		Some(moved.wrapping_sub(lower).wrapping_add(upper))
+	}
+}
+
+/// Exact canvas fingerprint and the two translation-independent layer axes.
+#[derive(Default)]
+struct Positions {
+	/// Exact, unquantized positions when drawn directly on the canvas.
+	canvas: u64,
+	/// Total of the index weights; a translation by one tick adds this.
+	weights: u64,
+	/// Local position sums and phase corrections, independently per axis.
+	axes: [Axis; 2],
+}
+
+impl Positions {
+	/// Prepares all coordinate contributions once when the recording is sealed.
+	fn new(points: impl Iterator<Item = Vec2>) -> Self {
+		let mut result = Self::default();
+		let (mut x, mut y) = (0_u64, 0_u64);
+		for (i, p) in points.enumerate() {
+			if i == 0 {
+				result.axes[0].at = p.x;
+				result.axes[1].at = p.y;
+			}
+			let w = weight(i);
+			result.weights = result.weights.wrapping_add(w);
+			result.axes[0].add(p.x, w);
+			result.axes[1].add(p.y, w);
+			x = x.wrapping_add(w.wrapping_mul(u64::from((p.x + 0.0).to_bits())));
+			y = y.wrapping_add(w.wrapping_mul(u64::from((p.y + 0.0).to_bits())));
+		}
+		result.canvas = mix(x, y);
+		for axis in &mut result.axes {
+			axis.finish();
+		}
+		result
+	}
+
+	/// Places the prepared geometry. No glyph, vertex, effect or paint is
+	/// read unless an axis is outside the uniform grid or too close to a tie.
+	fn placed(&self, o: Origin) -> Option<u64> {
+		if o.snap == 0.0 {
+			return Some(self.canvas);
+		}
+		let [x, y] = &self.axes;
+		Some(mix(
+			x.placed(o.at.x, o.x(x.at), self.weights)?,
+			y.placed(o.at.y, o.y(y.at), self.weights)?,
+		))
+	}
+}
 
 /// Hash of a command showing what can change under an unchanged recording
 /// (an image's texels, a render node's version), its geometry hashed from
@@ -894,147 +1042,95 @@ fn live_hash(
 	}
 }
 
-/// Keeps hashes that depend only on the recorded commands and their origin,
-/// not on live images, render nodes or slot values.
-pub fn cache_scene_hashes(scene: &mut Scene) {
-	let n = scene.cmds.len();
-	let mut cache = std::mem::take(&mut scene.cached_hashes);
-	cache.hashes.resize(n, 0);
-	cache.inside.resize(n, false);
-	let mut origins = smallvec::SmallVec::<[Origin; 8]>::new();
-	for (i, cmd) in scene.cmds.iter().enumerate() {
-		match cmd {
-			Cmd::PushLayer(layer) => origins.push(Origin::of(scene.data.layer(*layer))),
-			Cmd::PopLayer => {
-				origins.pop();
-			},
-			Cmd::Image { .. } | Cmd::Mask { .. } => {},
-			#[cfg(feature = "custom-gpu")]
-			Cmd::Node { .. } => {},
-			_ => {
-				let inside = !origins.is_empty();
-				if cache.get(i, inside).is_none() {
-					let origin = origins.last().copied().unwrap_or(Origin::CANVAS);
-					cache.hashes[i] = cmd_hash(scene, cmd, origin);
-					cache.inside[i] = inside;
-				}
-			},
-		}
-	}
-	scene.cached_hashes = cache;
-}
-
-/// Hash of one command's content, its geometry hashed from `o`, for the
-/// commands the scene alone decides. It is given nothing else to read, so
-/// [`SceneHashes::compute`] keeps its result while the scene is unchanged.
-/// Layers and what [`live_hash`] hashes are the caller's.
-fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
+/// Immutable part of a command: paint, shape, style and content, never
+/// its placement in an enclosing layer. Live commands hash separately.
+fn payload_hash(scene: &Scene, cmd: &Cmd, local: usize) -> u64 {
 	let mut h = hasher();
+	let paint = |h: &mut ContentHasher, p: &crate::scene::PaintRef| p.with(scene, |p| p.feed(h));
 	match cmd {
-		Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => {},
+		Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => return 0,
 		#[cfg(feature = "custom-gpu")]
-		Cmd::Node { .. } => {},
-		Cmd::PushClip(rect, radii) => {
-			h.write_u8(1);
-			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
-		},
+		Cmd::Node { .. } => return 0,
+		Cmd::PushClip(_, radii) => { h.write_u8(1); radii.feed(&mut h); },
 		Cmd::PopClip => h.write_u8(2),
-		Cmd::FillPath { path, rule, paint } => {
-			let (path, transform) = scene.data.path(*path);
+		Cmd::FillPath { path, rule, paint: p } => {
+			let (path, t) = scene.data.path(*path);
 			h.write_u8(13);
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
-			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation).feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			t.matrix2.to_cols_array().feed(&mut h);
+			paint(&mut h, p);
 		},
-		Cmd::StrokePath { path, stroke, paint } => {
-			let (path, transform) = scene.data.path(*path);
-			let (_, stroke_key) = scene.data.stroke(*stroke);
+		Cmd::StrokePath { path, stroke, paint: p } => {
+			let (path, t) = scene.data.path(*path);
 			h.write_u8(14);
 			h.write_u64(path.hash());
-			h.write_u64(*stroke_key);
-			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation).feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			h.write_u64(scene.data.stroke(*stroke).1);
+			t.matrix2.to_cols_array().feed(&mut h);
+			paint(&mut h, p);
 		},
 		Cmd::PushPathClip { path, rule } => {
-			let (path, transform) = scene.data.path(*path);
+			let (path, t) = scene.data.path(*path);
 			h.write_u8(15);
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
-			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation).feed(&mut h);
+			t.matrix2.to_cols_array().feed(&mut h);
 		},
-		Cmd::FillShape { shape, paint } => {
+		Cmd::FillShape { shape, paint: p } => {
 			h.write_u8(11);
 			scene.data.shape(*shape).feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			paint(&mut h, p);
 		},
-		Cmd::GlyphsEffects { range, effects, paint } => {
-			h.write_u8(12);
-			h.write_u64(glyphs_hash(&scene.glyphs[range.range()], o));
-			scene.glyph_effects[effects.range()].feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+		Cmd::Glyphs { range, paint: p } | Cmd::GlyphsEffects { range, paint: p, .. } => {
+			if let Cmd::GlyphsEffects { effects, .. } = cmd {
+				h.write_u8(12);
+				scene.glyph_effects[effects.range()].feed(&mut h);
+			} else {
+				h.write_u8(7);
+			}
+			h.write_usize(range.range().len());
+			h.write_u64(scene.local_glyph_keys(local));
+			paint(&mut h, p);
 		},
-		Cmd::Fill { rect, radii, paint } => {
+		Cmd::Fill { radii, paint: p, .. } => {
 			h.write_u8(3);
-			rel(rect, o).feed(&mut h);
 			radii.get(scene).feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			paint(&mut h, p);
 		},
-		Cmd::Border { rect, radii, style } => {
+		Cmd::Border { radii, style, .. } => {
 			let (widths, colors, styles) = scene.data.border(*style);
 			h.write_u8(4);
-			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			widths.feed(&mut h);
 			colors.feed(&mut h);
-			for s in styles {
-				h.write_u8(*s as u8);
-			}
+			for s in styles { h.write_u8(*s as u8); }
 		},
-		Cmd::Ring { rect, radii, width, paint } => {
+		Cmd::Ring { radii, width, paint: p, .. } => {
 			h.write_u8(5);
-			rel(rect, o).feed(&mut h);
 			radii.get(scene).feed(&mut h);
 			width.feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			paint(&mut h, p);
 		},
-		Cmd::Shadow { rect, radii, shadow } => {
+		Cmd::Shadow { radii, shadow, .. } => {
 			h.write_u8(6);
-			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
 			scene.data.shadow(*shadow).feed(&mut h);
-		},
-		Cmd::Glyphs { range, paint } => {
-			h.write_u8(7);
-			h.write_u64(glyphs_hash(&scene.glyphs[range.range()], o));
-			paint.with(scene, |p| p.feed(&mut h));
 		},
 		Cmd::SvgRaster { source, transform } => {
 			h.write_u8(16);
 			h.write_u64(scene.data.svg(*source).id());
 			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation).feed(&mut h);
 		},
-		Cmd::Stroke { points, width, paint, dash, round_caps } => {
+		Cmd::Stroke { points, width, paint: p, dash, round_caps } => {
 			h.write_u8(10);
-			let pts = &scene.points[points.range()];
-			h.write_usize(pts.len());
-			for p in pts {
-				o.point(*p).feed(&mut h);
-			}
+			h.write_usize(points.range().len());
 			width.feed(&mut h);
-			paint.with(scene, |p| p.feed(&mut h));
+			paint(&mut h, p);
 			dash.map(|d| scene.data.dash(d).as_ref()).feed(&mut h);
 			round_caps.feed(&mut h);
 		},
-		// A leaf: the version stands for the recording, which is never walked.
-		Cmd::Fragment { rect, fragment } => {
+		Cmd::Fragment { fragment, .. } => {
 			h.write_u8(18);
-			rel(rect, o).feed(&mut h);
 			let fragment = scene.data.fragment(*fragment);
 			h.write_u64(fragment.id.get());
 			h.write_u64(fragment.version);
@@ -1042,6 +1138,32 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 		},
 	}
 	h.finish()
+}
+
+/// Combines a command's invariant payload with its position in the actual
+/// open layer (or on its canvas). Cached and directly recorded commands use
+/// identical position codes, even when the layer starts in another segment.
+fn cmd_hash(scene: &Scene, cmd: &Cmd, local: usize, o: Origin, cache: Option<&Prepared>) -> u64 {
+	let base = cache.map_or_else(|| payload_hash(scene, cmd, local), |c| c.cmds[local].0);
+	let series = || cache.and_then(|c| c.points[c.cmds[local].1 as usize].placed(o));
+	let point = |p: Vec2| xy(o.x(p.x), o.y(p.y));
+	let geo = match cmd {
+		Cmd::PushClip(r, _) | Cmd::Fill { rect: r, .. } | Cmd::Border { rect: r, .. }
+		| Cmd::Ring { rect: r, .. } | Cmd::Shadow { rect: r, .. } | Cmd::Fragment { rect: r, .. } =>
+			mix(point(r.origin()), xy(o.snapped(r.w), o.snapped(r.h))),
+		Cmd::FillPath { path, .. } | Cmd::StrokePath { path, .. } | Cmd::PushPathClip { path, .. } =>
+			point(scene.data.path(*path).1.translation),
+		Cmd::SvgRaster { transform, .. } => point(transform.translation),
+		Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } =>
+			series().unwrap_or_else(|| vertex_hash(scene.glyphs[range.range()].iter().map(|g| Vec2::new(g.x, g.y)), o)),
+		Cmd::Stroke { points, .. } =>
+			series().unwrap_or_else(|| vertex_hash(scene.points[points.range()].iter().copied(), o)),
+		// ShapeSet already fingerprints every constituent in absolute coordinates.
+		Cmd::FillShape { .. } => xy(o.at.x, o.at.y),
+		Cmd::PopClip => return base,
+		_ => unreachable!("layers and live commands are hashed in the stack walk"),
+	};
+	mix(base, geo)
 }
 
 /// Per-tile hashes of a surface's drawn items: tile `t` hashes, in drawing
@@ -1266,6 +1388,7 @@ pub fn whole_if_most(rects: &mut Vec<[u32; 4]>, [w, h]: [u32; 2]) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::scene::GlyphInstance;
 
 	#[test]
 	fn changed_tiles_become_merged_rects() {
@@ -1445,8 +1568,8 @@ mod tests {
 			h.compute(&s, &HashMap::default(), &crate::slots::Slots::default());
 			(h.cmd[1], h.layer[0])
 		};
-		// Lengths around the lane count: full chunks, remainders, both.
-		for len in 1..=2 * LANES + 1 {
+		// Every position in runs of several lengths, including a one-glyph run.
+		for len in 1..=9 {
 			let run: Vec<GlyphInstance> = (0..len)
 				.map(|i| GlyphInstance { key: GlyphKey(i as u64 + 1), x: i as f32 * 8.0, y: 15.0 })
 				.collect();
@@ -1577,6 +1700,83 @@ mod tests {
 		assert_eq!(all(&hashes), first(&scene, &slots), "cleared, refilled with as many commands");
 	}
 
+	/// Translating within a tile can move a later glyph across the rounding
+	/// boundary without moving the first one. The spliced and inline ink must
+	/// still damage the same tile, including on fractional grids and ties.
+	#[test]
+	fn translated_run_damages_the_tile_when_only_an_inner_glyph_crosses_a_step() {
+		use crate::scene::GlyphKey;
+		let paint = Paint::Solid(Rgba::BLACK);
+		let run = [
+			GlyphInstance { key: GlyphKey(1), x: 8.0, y: 7.0 },
+			GlyphInstance { key: GlyphKey(2), x: 16.0 + STEP * 0.375, y: 7.0 },
+			GlyphInstance { key: GlyphKey(3), x: 21.0 + 1.0 / 3.0, y: 7.0 },
+		];
+		let mut chunk = Scene::new();
+		chunk.glyphs(&run, &paint);
+		let chunk = std::sync::Arc::new(chunk);
+		let tile = |x, spliced| {
+			let mut s = Scene::new();
+			let rect = Rect::new(x, 0.0, 40.0, 20.0);
+			s.push_layer(Layer::new(rect));
+			if spliced { s.append_cached(&chunk); } else { s.glyphs(&run, &paint); }
+			s.pop_layer();
+			let mut tiles = Vec::new();
+			tile_hashes(&[(rect, hashes_of(&s).cmd[1])], Vec2::ZERO, 1.0, [TILE, TILE], 0, &mut tiles);
+			tiles[0]
+		};
+		for x in [0.0, -STEP / 4.0, STEP / 2.0, -1.0 / 3.0, 9.0, 15.001] {
+			assert_eq!(tile(x, true), tile(x, false), "layer origin {x}");
+		}
+		assert_ne!(tile(0.0, true), tile(-STEP / 4.0, true));
+	}
+
+	/// A nested splice can close a clip supplied by its parent and leave a
+	/// backdrop layer for another segment to finish, including after a move.
+	#[test]
+	fn clips_and_backdrop_layers_cross_nested_splices() {
+		let rect = Rect::new(4.5, 6.25, 30.0, 20.0);
+		let paint = Paint::Solid(Rgba::BLACK);
+		let begin = |s: &mut Scene| {
+			s.push_layer(Layer::new(rect));
+			s.push_clip(rect, Radii::ZERO);
+		};
+		let bridge = |s: &mut Scene| {
+			s.fill(rect, Radii::ZERO, &paint);
+			s.pop_clip();
+			let mut glass = Layer::new(rect);
+			glass.backdrop.push(Filter::Blur(3.0));
+			s.push_layer(glass);
+		};
+		let end = |s: &mut Scene| {
+			s.fill(rect, Radii::all(2.0), &paint);
+			s.pop_layer();
+			s.pop_layer();
+		};
+		let mut direct = Scene::new();
+		begin(&mut direct);
+		bridge(&mut direct);
+		end(&mut direct);
+
+		let mut inner = Scene::new();
+		bridge(&mut inner);
+		let mut outer = Scene::new();
+		begin(&mut outer);
+		outer.append_cached(&std::sync::Arc::new(inner));
+		let mut suffix = Scene::new();
+		suffix.append_cached(&std::sync::Arc::new(outer));
+		end(&mut suffix);
+		let mut composed = Scene::new();
+		composed.append(&mut suffix);
+
+		let a = hashes_of(&direct);
+		let b = hashes_of(&composed);
+		assert_eq!(a.cmd, b.cmd);
+		assert_eq!(a.layer, b.layer);
+		assert_eq!(a.end, b.end);
+		assert_eq!(a.backdrop_below, b.backdrop_below);
+	}
+
 	#[test]
 	fn appended_hashes_preserve_layer_origins_and_glyph_range_edits() {
 		use crate::scene::GlyphKey;
@@ -1590,27 +1790,28 @@ mod tests {
 		chunk.fill(rect, Radii::ZERO, &paint);
 		chunk.pop_layer();
 		chunk.glyphs(&[glyph], &paint);
-		let mut cached = chunk.clone();
-		cached.cache_hashes();
-		assert!(cached.cached_hashes.get(0, false).is_some());
-		assert!(cached.cached_hashes.get(2, true).is_some());
+		let cached = std::sync::Arc::new(chunk.clone());
 
 		for under_layer in [false, true] {
-			let joined = |mut source: Scene| {
+			let joined = |shared: bool| {
 				let mut scene = Scene::new();
 				if under_layer {
 					scene.push_layer(Layer::new(Rect::new(1.0, 2.0, 50.0, 40.0)));
 				}
 				scene.glyphs(&[glyph], &paint);
-				scene.append(&mut source);
+				if shared {
+					scene.append_cached(&cached);
+				} else {
+					scene.append(&mut chunk.clone());
+				}
 				scene.extend_glyphs(&[glyph], &paint);
 				if under_layer {
 					scene.pop_layer();
 				}
 				hashes_of(&scene)
 			};
-			let reused = joined(cached.clone());
-			let direct = joined(chunk.clone());
+			let reused = joined(true);
+			let direct = joined(false);
 			assert_eq!(reused.cmd, direct.cmd);
 			assert_eq!(reused.layer, direct.layer);
 		}
@@ -1660,8 +1861,7 @@ mod tests {
 		let mut chunk = Scene::new();
 		draw(&mut direct, &mut joined, 1.0);
 		draw(&mut direct, &mut chunk, 2.0);
-		joined.append_cached(&chunk);
-		chunk.clear();
+		joined.append_cached(&std::sync::Arc::new(std::mem::take(&mut chunk)));
 		draw(&mut direct, &mut chunk, 3.0);
 		joined.append(&mut chunk);
 		assert_eq!(hashes_of(&joined).cmd, hashes_of(&direct).cmd);

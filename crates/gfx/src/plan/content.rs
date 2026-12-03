@@ -12,7 +12,7 @@ impl Canvas {
 	/// matches; only the clip and paint indices are this frame's.
 	pub(super) fn glyph_run(
 		&mut self,
-		cx: &Cx<'_>,
+		scene: &Scene,
 		sh: &Shared,
 		surf: &mut Surf,
 		range: Range<usize>,
@@ -108,9 +108,9 @@ impl Canvas {
 		let run_effects = effects
 			.as_ref()
 			.filter(|_| !range.is_empty())
-			.map(|r| &cx.scene.glyph_effects[r.clone()]);
+			.map(|r| &scene.glyph_effects[r.clone()]);
 		let placing = tracing::trace_span!("place_glyphs", count = range.len()).entered();
-		for (i, g) in cx.scene.glyphs[range].iter().enumerate() {
+		for (i, g) in scene.glyphs[range].iter().enumerate() {
 			let effect = run_effects.and_then(|effects| effects.get(i)).copied();
 			// The prepass placed every glyph that found room.
 			let slot = match sh.atlas.lookup(g.key) {
@@ -641,9 +641,9 @@ impl Canvas {
 		if (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6 {
 			return None;
 		}
-		let cmds = &cx.scene.cmds;
+		let mut read = cx.scene.reader();
 		let end = self.damage.hashes.end[at];
-		if !matches!(cmds.get(end - 1), Some(Cmd::PopLayer)) {
+		if !matches!(read(end - 1).1, Cmd::PopLayer) {
 			return None;
 		}
 		// Inside a folded layer that fades, its draws fade with that one's.
@@ -659,7 +659,8 @@ impl Canvas {
 		while next < end - 1 {
 			let i = next;
 			next += 1;
-			let (bounds, fadable) = match &cmds[i] {
+			let (scene, cmd) = read(i);
+			let (bounds, fadable) = match cmd {
 				Cmd::PushClip(..) | Cmd::PushPathClip { .. } => {
 					clips += 1;
 					continue;
@@ -674,7 +675,7 @@ impl Canvas {
 					// A nested layer composites as one draw; blending it with
 					// the group's content alone needs the group's raster.
 					next = self.damage.hashes.end[i];
-					let inner = sh.slots.resolve(cx.scene.data.layer(*inner));
+					let inner = sh.slots.resolve(scene.data.layer(*inner));
 					if inner.blend != BlendMode::Normal {
 						return None;
 					}
@@ -695,7 +696,7 @@ impl Canvas {
 					(Some(*rect), true)
 				},
 				Cmd::FillShape { shape, paint } => {
-					(Some(cx.scene.data.shape(*shape).bounds()), solid(paint))
+					(Some(scene.data.shape(*shape).bounds()), solid(paint))
 				},
 				Cmd::Shadow { .. } => (None, true),
 				Cmd::Glyphs { paint, .. }
