@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.43
+
 ### Added
 
 #### omp & agent chats
