@@ -51,10 +51,6 @@ env:
    # Whether the jobs save their build caches (the build job's "Restore the
    # build cache" says who reads them).
    SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/tern-v') }}
-   # SHA-256 of the Stencil Labs, Inc. code signing certificate
-   # tools/build/esigner.ts must sign with (it stops before spending a credit
-   # otherwise). Rotate at renewal.
-   ES_CERTIFICATE_SHA256: 6acb30d3cf5d7212e04c6f497797180943616a4f987a5da1ac2591acf9d75ae1
 
 # A newer run of the same ref waits for the running one instead of
 # cancelling it: a cancelled build saves no cache.
@@ -460,7 +456,7 @@ jobs:
 
    windows-sign:
       name: Sign Windows ${{ matrix.arch }}
-      # Pay for signatures only after all package builds and CI succeed.
+      # Sign only after all package builds and CI succeed.
       # `ci` is skipped when main's run gated the commit.
       needs: [version, build, main-ci, ci]
       if: >-
@@ -468,6 +464,11 @@ jobs:
          && needs.build.result == 'success' && needs.main-ci.result == 'success'
          && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success') }}
       runs-on: vmon-large/from=stencil-ci
+      permissions:
+         contents: read
+         # The OIDC token tools/build/codesign.ts reaches the Cloud KMS
+         # signing key with.
+         id-token: write
       strategy:
          matrix:
             arch: [x86_64, arm64]
@@ -478,8 +479,8 @@ jobs:
          - uses: actions/checkout@v4
            with:
               clean: false
-         # stencil-ci supplies Bun; tools/build/esigner.ts is vendored from
-         # oh-my-pi's scripts/esigner.ts.
+         # stencil-ci supplies Bun; tools/build/codesign.ts and
+         # codesign-chain.pem are vendored from oh-my-pi's scripts/.
          - name: Prepare the installer icon
            run: git lfs pull --include "crates/tern/assets/icon/tern.ico"
          - uses: actions/download-artifact@v4
@@ -487,21 +488,15 @@ jobs:
               name: unsigned-windows-${{ matrix.arch }}
               path: ${{ runner.temp }}/tern
 
-         # One authorization signs both: the GUI app and the console launcher
-         # a typed `tern` runs. With signing best-effort (the default), here
-         # and below, missing credentials, spent credits or an outage leave
-         # the files unsigned instead of blocking the release; required fails
-         # it, skip signs nothing. esigner.ts replaces a file only after
-         # checking its signature.
+         # The GUI app and the console launcher a typed `tern` runs. With
+         # signing best-effort (the default), here and below, a Cloud KMS or
+         # timestamp authority failure leaves the files unsigned instead of
+         # blocking the release; required fails it, skip signs nothing.
+         # codesign.ts replaces a file only after checking its signature.
          - name: Sign and verify tern.exe and tern.com
            if: needs.version.outputs.signing != 'skip'
            continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
-           env:
-              ES_USERNAME: ${{ secrets.ES_USERNAME }}
-              ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
-              ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
-              ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
-           run: bun tools/build/esigner.ts sign --malware-block "$RUNNER_TEMP/tern/tern.exe" "$RUNNER_TEMP/tern/tern.com"
+           run: bun tools/build/codesign.ts sign "$RUNNER_TEMP/tern/tern.exe" "$RUNNER_TEMP/tern/tern.com"
 
          - name: Archive the signed payload
            working-directory: ${{ runner.temp }}
@@ -515,12 +510,7 @@ jobs:
          - name: Sign and verify the installer
            if: needs.version.outputs.signing != 'skip'
            continue-on-error: ${{ needs.version.outputs.signing != 'required' }}
-           env:
-              ES_USERNAME: ${{ secrets.ES_USERNAME }}
-              ES_PASSWORD: ${{ secrets.ES_PASSWORD }}
-              ES_CREDENTIAL_ID: ${{ secrets.ES_CREDENTIAL_ID }}
-              ES_TOTP_SECRET: ${{ secrets.ES_TOTP_SECRET }}
-           run: bun tools/build/esigner.ts sign --malware-block "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH-setup.exe"
+           run: bun tools/build/codesign.ts sign "$RUNNER_TEMP/dist/Tern-$VERSION-windows-$ARCH-setup.exe"
 
          - uses: actions/upload-artifact@v4
            with:
