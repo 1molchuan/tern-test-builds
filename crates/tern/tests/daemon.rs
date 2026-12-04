@@ -893,7 +893,7 @@ fn an_omp_forks_into_a_focused_block_beside_it_or_in_a_tab_that_runs_its_command
 	capture_until(&cli, omp_block, "omp up", |t| t.contains("omp-up"));
 
 	let (mut json, welcome) = JsonScript::connect(&d.socket);
-	assert_eq!(welcome["welcome"]["ops"], json!(["browser", "fork"]), "{welcome}");
+	assert_eq!(welcome["welcome"]["ops"], json!(["browser", "fork", "stencil"]), "{welcome}");
 	// A block running no omp has no session to fork.
 	json.send(&json!({ "id": 1, "fork": { "block": shell } }));
 	let refused = json.next();
