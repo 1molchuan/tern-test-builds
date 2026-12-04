@@ -173,10 +173,10 @@ impl Drop for Ticket {
 
 /// A sense row shared by its canvas and the batch that reads it.
 #[cfg(native)]
-pub(crate) type SenseTarget = Arc<Target>;
+pub type SenseTarget = Arc<Target>;
 /// A sense row shared by its canvas and its batch (no readback on the web).
 #[cfg(wasm)]
-pub(crate) type SenseTarget = std::rc::Rc<Target>;
+pub type SenseTarget = std::rc::Rc<Target>;
 
 /// A plan's sense row once encoded: the target its requests' draws wrote,
 /// two texels per ticket in order.

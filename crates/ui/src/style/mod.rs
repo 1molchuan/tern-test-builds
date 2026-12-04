@@ -308,7 +308,8 @@ struct MatchSig {
 impl MatchSig {
 	/// Captures the present attributes and their value hashes.
 	fn attributes(node: &Node) -> SmallVec<[(Atom, u64); 2]> {
-		node.attrs
+		node
+			.attrs
 			.iter()
 			.filter_map(|(name, value)| {
 				let text = value.text()?;
@@ -370,7 +371,14 @@ impl MatchSig {
 	) -> bool {
 		let classes = node.classes.as_slice();
 		let has = |name: Atom| attrs.iter().any(|(a, _)| *a == name);
-		deps.descendant_subjects(Feature::Has, node.tag(), (classes, &has), (classes, &has), root, out)
+		deps.descendant_subjects(
+			Feature::Has,
+			node.tag(),
+			(classes, &has),
+			(classes, &has),
+			root,
+			out,
+		)
 	}
 }
 
@@ -2595,8 +2603,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		if !rematch_children
 			&& (!styled
 				|| moved
-				|| (!same
-					&& !sig.descendant_subjects(n, &attrs, deps, node, &mut walk.subjects))
+				|| (!same && !sig.descendant_subjects(n, &attrs, deps, node, &mut walk.subjects))
 				|| (has_flipped && !MatchSig::has_subjects(n, &attrs, deps, node, &mut walk.subjects)))
 		{
 			rematch_children = true;

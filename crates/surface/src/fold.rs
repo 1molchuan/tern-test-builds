@@ -1274,9 +1274,10 @@ impl Index {
 		self.revision
 	}
 
-	fn changed(&mut self) {
+	const fn changed(&mut self) {
 		self.revision = self.revision.wrapping_add(1);
 	}
+
 	/// Replaces the touched runs' entries, removing all old memberships
 	/// first: a block can move from one changed run to another.
 	fn refresh(&mut self, heads: &HashMap<String, Head>, touched: &HashSet<String>) {

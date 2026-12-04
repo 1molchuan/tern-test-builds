@@ -86,7 +86,7 @@ const FACTS: usize = 5;
 pub struct Bar {
 	/// A sync changed the view's decos in the bar or how its items measure
 	/// (a new look): the next fit runs even if nothing else moved.
-	pub due: bool,
+	pub due:     bool,
 	/// The bar element last fitted, its width (px) and its node's subtree
 	/// stamp.
 	fitted:      Option<(NodeId, f32, u64)>,
@@ -169,10 +169,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return cx.ui.generation() != before;
 	}
 	// Without items to give way there is nothing to measure.
-	if extras.is_none()
-		&& cx.st.composer.bar.merged.is_none()
-		&& steps.iter().all(Option::is_none)
-	{
+	if extras.is_none() && cx.st.composer.bar.merged.is_none() && steps.iter().all(Option::is_none) {
 		end_caption(cx, bar, el, None);
 		return cx.ui.generation() != before;
 	}

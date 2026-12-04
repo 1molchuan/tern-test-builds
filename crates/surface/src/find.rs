@@ -206,8 +206,8 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return false;
 	};
 	let at = OpenAt {
-		doc: cx.doc().version(),
-		folds: cx.st.transcript.fold_index.revision(),
+		doc:       cx.doc().version(),
+		folds:     cx.st.transcript.fold_index.revision(),
 		structure: cx.ui.structure_generation(),
 	};
 	let changed = if found.checked != Some(at) && open(cx, &mut found, at) {

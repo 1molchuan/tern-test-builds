@@ -667,7 +667,10 @@ impl Document {
 			|| !matches!(&state.changes, Changes::Some(record) if record.is_empty())
 			|| state.title.as_deref() != title
 			|| state.focus != self.focused()
-			|| state.contents.values().any(|content| content.generation() != content.seen)
+			|| state
+				.contents
+				.values()
+				.any(|content| content.generation() != content.seen)
 	}
 
 	/// The accessibility tree changes since the last call, for a window

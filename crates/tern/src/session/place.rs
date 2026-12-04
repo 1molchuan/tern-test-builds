@@ -48,7 +48,8 @@ pub(super) struct Cached {
 }
 
 impl Cached {
-	/// Reuses the pane's place until its directory, home or linked worktree changes.
+	/// Reuses the pane's place until its directory, home or linked worktree
+	/// changes.
 	pub(super) fn get(
 		cache: &mut Option<Self>,
 		dir: &Path,
@@ -59,16 +60,20 @@ impl Cached {
 		if let Some(cached) = cache.as_ref()
 			&& cached.dir.as_os_str() == dir.as_os_str()
 			&& cached.home.as_os_str() == home.as_os_str()
-			&& cached.worktree.as_ref().map(|(tree, branch)| (tree, branch.as_deref())) == linked
+			&& cached
+				.worktree
+				.as_ref()
+				.map(|(tree, branch)| (tree, branch.as_deref()))
+				== linked
 		{
 			return cached.place.clone();
 		}
 		let place = Place::of(dir, home, git);
 		*cache = Some(Self {
-			dir: dir.to_owned(),
-			home: home.to_owned(),
+			dir:      dir.to_owned(),
+			home:     home.to_owned(),
 			worktree: linked.map(|(tree, branch)| (tree.clone(), branch.map(str::to_owned))),
-			place: place.clone(),
+			place:    place.clone(),
 		});
 		place
 	}

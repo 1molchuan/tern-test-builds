@@ -567,7 +567,12 @@ struct Placed {
 }
 
 impl Prepared {
-	fn placed(&self, owner: &Scene, range: std::ops::Range<usize>, origin: Origin) -> Option<&[u64]> {
+	fn placed(
+		&self,
+		owner: &Scene,
+		range: std::ops::Range<usize>,
+		origin: Origin,
+	) -> Option<&[u64]> {
 		let cache = self.placed.as_ref()?;
 		// Some commands use the anchor's bits directly, not f32 equality.
 		let key = (xy(origin.at.x, origin.at.y), origin.snap.to_bits());
@@ -776,47 +781,48 @@ impl SceneHashes {
 			let cmds = &owner.local_commands()[range];
 			for (j, (cmd, cmd_out)) in cmds.iter().zip(out).enumerate() {
 				let i = start + j;
-				let own = match cmd {
-					Cmd::PushLayer(layer) => {
-						let layer = owner.data.layer(*layer);
-						let mut h = hasher();
-						raster_params(layer, images, &mut h);
-						backdrops += usize::from(layer.reads_backdrop());
-						vibrant += usize::from(layer.vibrancy.is_some());
-						origin = Origin::of(layer);
-						open.push((i, h, (backdrops, vibrant), origin));
-						self.layers.push(i);
-						*cmd_out = 0;
-						continue;
-					},
-					Cmd::PopLayer => {
-						let Some((at, h, before, _)) = open.pop() else {
+				let own =
+					match cmd {
+						Cmd::PushLayer(layer) => {
+							let layer = owner.data.layer(*layer);
+							let mut h = hasher();
+							raster_params(layer, images, &mut h);
+							backdrops += usize::from(layer.reads_backdrop());
+							vibrant += usize::from(layer.vibrancy.is_some());
+							origin = Origin::of(layer);
+							open.push((i, h, (backdrops, vibrant), origin));
+							self.layers.push(i);
 							*cmd_out = 0;
 							continue;
-						};
-						origin = open.last().map_or(Origin::CANVAS, |o| o.3);
-						self.end[at] = i + 1;
-						self.backdrop_below[at] = backdrops != before.0;
-						self.vibrant_below[at] = vibrant != before.1;
-						let content = h.finish();
-						self.layer[at] = content;
-						let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
-							*cmd_out = 0;
-							continue;
-						};
-						let layer = owner.data.layer(*layer);
-						let (opacity, transform) = slots.values(layer);
-						let at = placement(layer, transform, origin);
-						mix(mix(composite_with_opacity(layer, opacity, images), content), at)
-					},
-					Cmd::Image { .. } | Cmd::Mask { .. } => live_hash(owner, cmd, images, origin)
-						.expect("a live command hashes live state"),
-					#[cfg(feature = "custom-gpu")]
-					Cmd::Node { .. } => live_hash(owner, cmd, images, origin)
-						.expect("a live command hashes live state"),
-					_ if same => self.kept[i],
-					_ => cmd_hash(owner, cmd, base + j, origin, cache),
-				};
+						},
+						Cmd::PopLayer => {
+							let Some((at, h, before, _)) = open.pop() else {
+								*cmd_out = 0;
+								continue;
+							};
+							origin = open.last().map_or(Origin::CANVAS, |o| o.3);
+							self.end[at] = i + 1;
+							self.backdrop_below[at] = backdrops != before.0;
+							self.vibrant_below[at] = vibrant != before.1;
+							let content = h.finish();
+							self.layer[at] = content;
+							let (owner, Cmd::PushLayer(layer)) = scene.command(at) else {
+								*cmd_out = 0;
+								continue;
+							};
+							let layer = owner.data.layer(*layer);
+							let (opacity, transform) = slots.values(layer);
+							let at = placement(layer, transform, origin);
+							mix(mix(composite_with_opacity(layer, opacity, images), content), at)
+						},
+						Cmd::Image { .. } | Cmd::Mask { .. } => live_hash(owner, cmd, images, origin)
+							.expect("a live command hashes live state"),
+						#[cfg(feature = "custom-gpu")]
+						Cmd::Node { .. } => live_hash(owner, cmd, images, origin)
+							.expect("a live command hashes live state"),
+						_ if same => self.kept[i],
+						_ => cmd_hash(owner, cmd, base + j, origin, cache),
+					};
 				*cmd_out = own;
 				if let Some((_, parent, ..)) = open.last_mut() {
 					parent.write_u64(own);

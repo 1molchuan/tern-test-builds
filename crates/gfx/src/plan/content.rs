@@ -123,8 +123,7 @@ impl Canvas {
 			};
 			let (tex_w, tex_h) = (slot.w as f32, slot.h as f32);
 			let [left, top, w, h] =
-				(Vec4::new(slot.left as f32, slot.top as f32, tex_w, tex_h) / glyph_scale)
-					.to_array();
+				(Vec4::new(slot.left as f32, slot.top as f32, tex_w, tex_h) / glyph_scale).to_array();
 			let mut ink = Rect::new(g.x + surf.offset[0] + left, g.y + surf.offset[1] - top, w, h);
 			let effect = run_effects.and_then(|effects| effects.get(i));
 			let blur = if let Some(e) = effect {

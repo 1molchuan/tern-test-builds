@@ -2556,7 +2556,8 @@ impl StencilView {
 		if self.ivars().tracking_installed.replace(true) {
 			return;
 		}
-		// AppKit doesn't send cursor updates for ActiveAlways areas; pointer moves set it.
+		// AppKit doesn't send cursor updates for ActiveAlways areas; pointer
+		// moves set it.
 		let options = NSTrackingAreaOptions::MouseMoved
 			| NSTrackingAreaOptions::MouseEnteredAndExited
 			| NSTrackingAreaOptions::ActiveAlways

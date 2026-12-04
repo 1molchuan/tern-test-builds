@@ -867,7 +867,9 @@ impl<'a> Emitter<'a> {
 		let translation = plain
 			.then(|| geometry::as_translation(&layer.transform))
 			.flatten();
-		let mut barrier = self.placement(plan, push, &overflow).filter(|_| layer.slot.is_none());
+		let mut barrier = self
+			.placement(plan, push, &overflow)
+			.filter(|_| layer.slot.is_none());
 		let (origin, space) = if let Some(t) = translation {
 			// Nothing to composite: the fragment lands at the translation,
 			// its box snapping from there as from a layer's local origin.
@@ -931,7 +933,12 @@ impl<'a> Emitter<'a> {
 	/// [`Self::check_barriers`] derives again to compare. Its bounds hold the
 	/// recording and the root's own ink ([`Holds::Recording`]) unless the
 	/// root is windowed (its window may reach past its border box).
-	fn root_layer(&mut self, plan: &Plan, push: usize, overflow: &OnceCell<gfx::Rect>) -> gfx::Layer {
+	fn root_layer(
+		&mut self,
+		plan: &Plan,
+		push: usize,
+		overflow: &OnceCell<gfx::Rect>,
+	) -> gfx::Layer {
 		let Item::Push { node, geo, space } = plan.items[push] else {
 			unreachable!("a fragment root's context starts with its layer");
 		};

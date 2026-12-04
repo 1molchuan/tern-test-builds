@@ -295,16 +295,18 @@ impl Accessibility {
 			let node = &mut update.nodes[at].1;
 			if update.tree.is_none()
 				&& same_scale
-				&& self.root.borrow().as_ref().is_some_and(|(_, old)| old == node)
+				&& self
+					.root
+					.borrow()
+					.as_ref()
+					.is_some_and(|(_, old)| old == node)
 			{
 				update.nodes.remove(at);
 				return update;
 			}
 			self.root.replace(Some((root, node.clone())));
 			scale_root(node, scale);
-		} else if !same_scale
-			&& let Some((_, node)) = self.root.borrow().as_ref()
-		{
+		} else if !same_scale && let Some((_, node)) = self.root.borrow().as_ref() {
 			let mut node = node.clone();
 			scale_root(&mut node, scale);
 			update.nodes.push((root, node));

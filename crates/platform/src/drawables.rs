@@ -48,7 +48,8 @@ const STALL: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub struct Drawables {
 	held:      Arc<Mutex<Held>>,
-	// Metal retains the same block for each registration; it captures only the count.
+	// Metal retains the same block for each registration; it captures only the
+	// count.
 	presented: OnceLock<RcBlock<dyn Fn(NonNull<AnyObject>)>>,
 }
 
@@ -79,7 +80,11 @@ impl std::fmt::Debug for Held {
 impl Default for Drawables {
 	fn default() -> Self {
 		Self {
-			held:      Arc::new(Mutex::new(Held { queued: 0, progress: Instant::now(), waiter: None })),
+			held:      Arc::new(Mutex::new(Held {
+				queued:   0,
+				progress: Instant::now(),
+				waiter:   None,
+			})),
 			presented: OnceLock::new(),
 		}
 	}

@@ -417,7 +417,8 @@ impl Fill<'_> {
 		}
 	}
 
-	/// The visible and accessible state of `r` independent of the slot showing it.
+	/// The visible and accessible state of `r` independent of the slot showing
+	/// it.
 	fn bits(&self, r: Row, row: usize) -> u32 {
 		let tree = self.tree;
 		let tail = r.tail;

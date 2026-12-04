@@ -731,7 +731,9 @@ impl<'a> ValuesDraft<'a> {
 			}
 			let base = self.base[g];
 			let scratch = &mut self.scratch[g];
-			let previous = old.map(|old| &old.groups[g]).filter(|old| !Rc::ptr_eq(old, base));
+			let previous = old
+				.map(|old| &old.groups[g])
+				.filter(|old| !Rc::ptr_eq(old, base));
 			let rc = if let Some(previous) = previous
 				&& previous.as_ref() == scratch.as_slice()
 			{

@@ -600,7 +600,8 @@ impl RuleIndex {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
 		let (filing, state, proven) = compiled.filing();
-		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state, proven };
+		let entry =
+			|| Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state, proven };
 		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
 			Filing::Parent(keys) => keys

@@ -62,10 +62,13 @@ impl Home {
 pub static HOME: OnceLock<Home> = OnceLock::new();
 
 // `Filtered` looks up span IDs even for callbacks its inner layer ignores.
-// The loggers don't emit lifecycle events; fmt only needs fields for event context.
+// The loggers don't emit lifecycle events; fmt only needs fields for event
+// context.
 struct LogCallbacks<L, const SPAN_FIELDS: bool = true>(L);
 
-impl<S: Subscriber, L: Layer<S>, const SPAN_FIELDS: bool> Layer<S> for LogCallbacks<L, SPAN_FIELDS> {
+impl<S: Subscriber, L: Layer<S>, const SPAN_FIELDS: bool> Layer<S>
+	for LogCallbacks<L, SPAN_FIELDS>
+{
 	fn on_layer(&mut self, subscriber: &mut S) {
 		self.0.on_layer(subscriber);
 	}

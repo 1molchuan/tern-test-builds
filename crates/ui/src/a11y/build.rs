@@ -605,36 +605,36 @@ struct Scratch {
 #[derive(Default)]
 pub(super) struct Cache {
 	/// What the walk made of each node it visited.
-	entries:    HashMap<NodeId, Entry>,
+	entries:       HashMap<NodeId, Entry>,
 	/// The window node the platform holds (`None` before the first update).
-	window:     Option<Node>,
+	window:        Option<Node>,
 	/// Inherited locale used to build the window.
 	window_locale: Locality,
 	/// The focus the platform holds.
-	focus:      Option<AkId>,
+	focus:         Option<AkId>,
 	/// Invalidation pass counter.
-	pass:       u64,
+	pass:          u64,
 	/// `id` references.
-	refs:       Refs,
+	refs:          Refs,
 	/// Elements with an `id` and `<label for>`s, with their `id` and `for`
 	/// (what `refs` is collected from).
-	holders:    HashMap<NodeId, Held>,
+	holders:       HashMap<NodeId, Held>,
 	/// Elements with `aria-labelledby` or `aria-describedby`.
-	referrers:  HashSet<NodeId>,
+	referrers:     HashSet<NodeId>,
 	/// Boxes whose place in their space follows the scroll or position of a
 	/// space root without their ancestors' frames changing: sticky boxes,
 	/// fixed boxes in a space root's content space and boxes placed outside
 	/// their space root. A change or move of one of their ancestors (all
 	/// their place derives from) refreshes them.
-	dependents: HashSet<NodeId>,
+	dependents:    HashSet<NodeId>,
 	/// Nodes freed since the last update, which forgets them
 	/// ([`Cache::sweep`]).
-	freed:      Vec<NodeId>,
+	freed:         Vec<NodeId>,
 	/// More nodes were freed than `freed` may hold (no update ran for a
 	/// while): the next update checks every node it knows instead.
-	swamped:    bool,
+	swamped:       bool,
 	/// Reused buffers.
-	scratch:    Scratch,
+	scratch:       Scratch,
 }
 
 /// A reference holder's `id` and `<label for>` values.
@@ -742,7 +742,11 @@ impl Cache {
 					&& !self.live(child)
 					&& !sent
 						.get_or_insert_with(|| {
-							update.nodes.iter().map(|(id, _)| *id).collect::<HashSet<_>>()
+							update
+								.nodes
+								.iter()
+								.map(|(id, _)| *id)
+								.collect::<HashSet<_>>()
 						})
 						.contains(&child)
 			})
@@ -1444,12 +1448,7 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 		items: shape == Shape::Platform,
 	};
 	w.visit_root(Ctx::root(locale), true);
-	let window = window(
-		window_bounds(doc),
-		title,
-		std::mem::take(&mut cache.scratch.kids),
-		locale,
-	);
+	let window = window(window_bounds(doc), title, std::mem::take(&mut cache.scratch.kids), locale);
 	// Everything a fresh walk exposes is reachable.
 	let mut nodes = Vec::with_capacity(cache.entries.len() + 1);
 	nodes.push((WINDOW, window));
@@ -1542,8 +1541,7 @@ impl<'a> Walk<'a> {
 			&& self.cache.window.is_some()
 			&& self.cache.entries.get(&id).is_some_and(|e| {
 				!e.stale && !e.moved && !e.below && e.ctx == ctx && e.parent == n.parent
-			})
-		{
+			}) {
 			return false;
 		}
 		self.visit_node(id, n, ctx, false, force);

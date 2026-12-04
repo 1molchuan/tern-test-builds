@@ -477,12 +477,8 @@ impl Grid {
 			}
 			return;
 		};
-		let rect = gfx::Rect::new(
-			f32::from(col) * m.w,
-			self.row_top(ui, row),
-			f32::from(cols) * m.w,
-			m.h,
-		);
+		let rect =
+			gfx::Rect::new(f32::from(col) * m.w, self.row_top(ui, row), f32::from(cols) * m.w, m.h);
 		let old = self.flash.pulse_rect.replace(rect);
 		if old != Some(rect) {
 			ui.set_style(

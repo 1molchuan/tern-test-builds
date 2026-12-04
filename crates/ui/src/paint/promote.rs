@@ -438,7 +438,11 @@ fn reconcile(doc: &mut Document, p: &mut Promotion, now: f64) {
 			continue;
 		}
 		for &t in &g.targets {
-			let priority = if p.promoted.contains_key(&t) { &mut wanted } else { &mut fresh };
+			let priority = if p.promoted.contains_key(&t) {
+				&mut wanted
+			} else {
+				&mut fresh
+			};
 			if priority.len() < MAX_PROMOTED {
 				priority.push(t);
 			}

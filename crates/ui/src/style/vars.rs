@@ -447,12 +447,12 @@ mod tests {
 		assert!(kid.is_with(&parent, own.into_iter()));
 		// A value, a name or the parent's delta that differs.
 		assert!(!kid.is_with(&parent, [("--b", Some("8")), ("--x", Some("1"))].into_iter()));
-		assert!(!kid.is_with(&parent, [("--b", Some("7"))].into_iter()));
+		assert!(!kid.is_with(&parent, std::iter::once(("--b", Some("7")))));
 		assert!(!kid.is_with(&root, own.into_iter()));
 		// A declaration the base's value already says.
 		let same = parent.with([("--c", Some("3"))], None);
-		assert!(same.is_with(&parent, [("--c", Some("3"))].into_iter()));
-		assert!(!same.is_with(&parent, [("--c", None)].into_iter()));
+		assert!(same.is_with(&parent, std::iter::once(("--c", Some("3")))));
+		assert!(!same.is_with(&parent, std::iter::once(("--c", None))));
 	}
 
 	#[test]

@@ -305,7 +305,8 @@ struct Glyphs {
 	css_nodes:          HashSet<NodeId>,
 	/// CSS owners selecting reveal, the only effect that can start on flush.
 	css_reveals:        HashSet<NodeId>,
-	/// CSS owners dirty since publication; `true` if the latest style cleared the effect.
+	/// CSS owners dirty since publication; `true` if the latest style cleared
+	/// the effect.
 	css_dirty:          HashMap<NodeId, bool>,
 	/// Published document geometry and text at the last CSS publication.
 	css_layout:         [u64; 2],
@@ -545,7 +546,12 @@ impl Glyphs {
 			!entries.contains_key(&node)
 				&& (layout_changed || preference_changed || pending.contains_key(&node))
 		};
-		if !reduced && self.css_reveals.iter().any(|&node| can_start(&entries, node)) {
+		if !reduced
+			&& self
+				.css_reveals
+				.iter()
+				.any(|&node| can_start(&entries, node))
+		{
 			// Keep the registration scan's insertion order when starting reveals:
 			// the entry table is also the paint order of retained morph exits.
 			for &node in &self.css_nodes {
