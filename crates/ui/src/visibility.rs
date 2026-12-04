@@ -42,7 +42,7 @@ use stencil_hash::HashMap;
 
 use crate::{
 	Document, Node, NodeId,
-	css::{Keyword as K, Property as P},
+	css::{Keyword as K, Length, Property as P},
 	gfx, layout, style,
 };
 
@@ -313,17 +313,45 @@ fn reach(rect: gfx::Rect, k: f32) -> gfx::Rect {
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
 	/// Border-box origin.
-	pub origin:  gfx::Vec2,
+	pub origin:     gfx::Vec2,
 	/// What the box shows through (its clip viewport and reaches).
-	pub clip:    Clips,
+	pub clip:       Clips,
 	/// What its children show through: `clip`, cut to its padding box along
 	/// the axes its `overflow` clips.
-	pub inner:   Clips,
+	pub inner:      Clips,
 	/// Its children's coordinate origin: `origin` less its scroll offset.
-	pub content: gfx::Vec2,
+	pub content:    gfx::Vec2,
 	/// Inside a mounted virtual item: auto content needs a real first
 	/// measurement before it may stand in at that remembered size.
-	pub item:    bool,
+	pub item:       bool,
+	/// [`Self::item`] for its children: not below a box that clips its
+	/// block axis at a size its contents cannot change ([`holds_height`]),
+	/// whose contents so never reach the item's extent.
+	pub inner_item: bool,
+}
+
+/// Whether `node`'s block size is set whatever its contents measure: a
+/// definite `height`, or a definite `max-height` it is held at.
+fn holds_height(node: &Node) -> bool {
+	let cs = &node.style.computed;
+	let fixed = |p| {
+		cs.length(p)
+			.filter(|l| !matches!(l, Length::Percent(_) | Length::Calc(_)))
+			.and_then(|_| cs.px_opt(p, 0.0))
+	};
+	if fixed(P::Height).is_some() {
+		return true;
+	}
+	fixed(P::MaxHeight).is_some_and(|max| {
+		let l = &node.layout;
+		let edges = l.border.top + l.border.bottom + l.padding.top + l.padding.bottom;
+		let limit = if cs.is(P::BoxSizing, K::BorderBox) {
+			max
+		} else {
+			max + edges
+		};
+		l.height >= limit - 0.5
+	})
 }
 
 /// Boxes placed in the viewport during one pass over many of them, each
@@ -376,13 +404,14 @@ impl Geometry {
 				clip.cut(padding_box(node, origin), axes)
 			};
 			let content = origin - node.scroll;
-			let item = above.is_some_and(|parent| parent.item)
+			let item = above.is_some_and(|parent| parent.inner_item)
 				|| (!doc.virtuals.is_empty()
 					&& node
 						.parent
 						.and_then(|parent| doc.virtuals.get(&parent))
 						.is_some_and(|v| v.owns(n)));
-			let place = Place { origin, clip, inner, content, item };
+			let inner_item = item && !(axes[1] && holds_height(node));
+			let place = Place { origin, clip, inner, content, item, inner_item };
 			self.memo.insert(n, place);
 			above = Some(place);
 		}

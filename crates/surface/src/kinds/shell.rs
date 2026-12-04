@@ -2005,6 +2005,23 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		scroll_panes(cx, shell);
 	}
 	sync_rows(cx, shell, id, [p.arr("original"), p.arr("rows")]);
+	// A command longer than its preview clamps before it first lays out, as
+	// its fit would: the rows past the clip then skip their contents from the
+	// start (`content.css`) rather than all laying out to find it long. A row
+	// takes a line at least, so more rows than lines always clamp.
+	if !shell.clamped
+		&& let Some(lines) = shell.preview
+		&& !cx.opened(node)
+		&& (!shell.expanded || cx.folded(node).is_some())
+		&& shell.order[1].len() - usize::from(shell.titles[1].is_some()) > lines
+	{
+		#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+		let px = lines as f32 * cx.st.line;
+		cx.ui.add_class(root, "clamped");
+		cx.ui
+			.style(body)
+			.var("--sf-clamp", Length::Px(cx.st.css(px)));
+	}
 	draw_pins(cx, shell, id, p.arr("rows"));
 	let lead = shell.lead(cx.ui, split);
 	reserve_tools(cx.ui, shell, lead);

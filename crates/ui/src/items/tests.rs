@@ -358,6 +358,42 @@ fn a_mounted_item_measures_its_whole_content_not_lazy_placeholders() {
 }
 
 #[test]
+fn lazy_content_past_a_held_clip_skips_its_first_layout_in_an_item() {
+	let (mut d, _, c) = scroller(
+		".clip{max-height:60px;overflow:hidden}.lazy{content-visibility:auto;\
+		 contain-intrinsic-height:auto 20px}.inside{height:20px}",
+	);
+	d.sync_items(c, [(0, 0)], |_, _| 1000.0);
+	let item = d.create(Tag::Div);
+	let clip = d.create(Tag::Div);
+	d.add_class(clip, "clip");
+	d.append(item, clip);
+	let rows: Vec<NodeId> = (0..100)
+		.map(|_| {
+			let lazy = d.create(Tag::Div);
+			d.add_class(lazy, "lazy");
+			let inside = d.create(Tag::Div);
+			d.add_class(inside, "inside");
+			d.append(lazy, inside);
+			d.append(clip, lazy);
+			lazy
+		})
+		.collect();
+	d.append(c, item);
+	d.set_mounted_items(c, 0, &[item]);
+	d.take_flush_times();
+	d.flush();
+	assert_eq!(d.item_extent(c, 0).px, 60.0, "the clip holds the item's extent");
+	assert!(!d.skips_contents(rows[0]), "what the clip shows lays out");
+	assert!(d.skips_contents(rows[99]), "what lies far past it does not");
+	let laid_out = d.take_flush_times().laid_out;
+	assert!(
+		laid_out < 2 * rows.len() as u64,
+		"nor did it for a first measurement: {laid_out} boxes laid out"
+	);
+}
+
+#[test]
 fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 	// A host measures the natural 100px rows before fitting them to 40px.
 	let (mut d, s, c) = scroller(".t{height:100px}");

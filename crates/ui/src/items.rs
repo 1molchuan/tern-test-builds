@@ -37,11 +37,14 @@
 //! grows inside a batch); [`Document::end_layout_batch`] commits the final
 //! geometry and checks the windows again.
 //! Auto-skipped content in a mounted item gets a real first measurement
-//! before standing in at its remembered size. A remount retains the previous
-//! measurement, never replacing it with an estimate. Nested measurement state
-//! lives beyond its elements ([`crate::memo`]). Every in-flow child counts
-//! towards the item it precedes, so decorations between items belong to the
-//! following item.
+//! before standing in at its remembered size, unless a box inside the item
+//! clips it at a block size its contents cannot change (a definite `height`,
+//! or a `max-height` it is held at): the item's extent never reads it, so
+//! what lies far past that clip skips from the start. A remount retains the
+//! previous measurement, never replacing it with an estimate. Nested
+//! measurement state lives beyond its elements ([`crate::memo`]). Every
+//! in-flow child counts towards the item it precedes, so decorations between
+//! items belong to the following item.
 //!
 //! Measured sizes replacing estimates above the scrollport are absorbed by
 //! scroll anchoring ([`crate::anchor`]), which holds an item by key and the
