@@ -17,18 +17,18 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- omp in a pane uses the Stencil account Tern is signed in to (Spotlight, `omp stream`) when it has no Stencil sign-in of its own
+- omp uses your Tern Stencil sign-in when it has none of its own
 
 ### Changed
 
-- Smoother scrolling and switching with many panes and agent chats open: each frame takes less work and long frames are rarer
+- Smoother scrolling and tab switching with many panes and agent chats open
 
 ### Fixed
 
 #### omp & agent chats
 
-- omp's thinking, tool calls and edits no longer go missing from a pane after Tern stalls for a moment
-- omp redraws its view after Tern loses track of it whatever language Tern is set to, not only in English
+- Thinking, tool calls and edits no longer go missing after Tern stalls briefly
+- omp chats recover from a hiccup in every language, not only English
 
 ## 0.9.42
 
