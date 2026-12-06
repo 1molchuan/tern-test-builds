@@ -39,11 +39,13 @@ versions (`src/changelog.rs`).
 
 - The first launch after installing no longer stalls iOS's launch while Tern prepares its graphics, which could get Tern closed on slower iPhones and iPads
 - Tern on iPhone and iPad no longer crashes, at times while you type or as it comes back from the background, when the keyboard or the window changes size as a frame is being shown
+- Tern on iPhone and iPad no longer crashes when you pick one of the keyboard's suggestions for a corrected word after sending a message in a composer
 
 #### Linux
 
 - Tern no longer crashes at launch when the Vulkan driver or a Vulkan layer is missing a function; it draws with OpenGL instead
 - Tern no longer crashes at launch on Linux systems whose EGL doesn't provide OpenGL's core functions
+- Tern now opens on the Wayland compositor when `$DISPLAY` is set but the X server or libxcb is unavailable, instead of failing to start
 
 #### macOS
 

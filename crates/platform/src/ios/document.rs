@@ -334,6 +334,22 @@ impl Document {
 		self.parts().into_iter().map(utf16_len).sum()
 	}
 
+	/// UTF-16 position `at` moved by `offset`: `None` past either end of the
+	/// document. A position past the end is one handed out before the
+	/// document dropped what the input system typed ([`Self::forget_typed`]:
+	/// Return sent it, focus moved, the app's caret may have moved), which
+	/// the input system goes on holding: the ranges of the corrections it
+	/// underlined there, which it moves by the length an edit before them
+	/// changed and keeps whatever it gets (a nil range aborts the app). It
+	/// stands for the end, and moving it stays inside the document.
+	pub fn moved(&self, at: usize, offset: isize) -> Option<usize> {
+		let end = self.end();
+		if at > end {
+			return Some(end.saturating_add_signed(offset).min(end));
+		}
+		at.checked_add_signed(offset).filter(|&moved| moved <= end)
+	}
+
 	/// The document's text between UTF-16 offsets `start` and `end`.
 	pub fn text_in(&self, start: usize, end: usize) -> String {
 		utf16_slice(&self.text(), start, end).to_owned()
@@ -747,6 +763,28 @@ mod tests {
 		let mut with_field = doc(field("ab", (2, 2), &[]));
 		with_field.typed("c");
 		assert_eq!(with_field.text_in(0, with_field.end()), "ab", "a field's value is the app's");
+	}
+
+	#[test]
+	fn positions_past_a_forgotten_text_move_inside_the_document() {
+		let mut composer = doc(fieldless(3, true));
+		composer.typed("teh cat sat");
+		let underlined = (9, 12);
+		assert_eq!(composer.moved(11, 1), Some(12), "inside: moves");
+		assert_eq!(composer.moved(12, 1), None, "past the end");
+		assert_eq!(composer.moved(1, -2), None, "before the start");
+		composer.forget_typed();
+		composer.typed("ok");
+		assert_eq!(composer.end(), 3);
+		for offset in [-1, 0, 2] {
+			let start = composer.moved(underlined.0, offset);
+			let end = composer.moved(underlined.1, offset);
+			assert!(
+				start.zip(end).is_some_and(|(s, e)| s <= e && e <= 3),
+				"an underline over the forgotten text moved by {offset}: {start:?}..{end:?}"
+			);
+		}
+		assert_eq!(composer.moved(3, 1), None, "the end is still the end");
 	}
 
 	#[test]

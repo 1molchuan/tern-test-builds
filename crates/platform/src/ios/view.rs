@@ -903,15 +903,16 @@ impl StencilView {
 		Some(Retained::into_super(TextPosition::new(at.clamp(span.start, span.end))))
 	}
 
-	/// `position` moved by `offset`, while inside the document.
+	/// `position` moved by `offset`, while inside the document
+	/// ([`Document::moved`]).
 	fn moved_position(
 		&self,
 		position: &UITextPosition,
 		offset: isize,
 	) -> Option<Retained<UITextPosition>> {
-		let at = text::offset_of(Some(position))?.checked_add_signed(offset)?;
-		let end = self.ivars().document.borrow().end();
-		(at <= end).then(|| Retained::into_super(TextPosition::new(at)))
+		let at = text::offset_of(Some(position))?;
+		let moved = self.ivars().document.borrow().moved(at, offset)?;
+		Some(Retained::into_super(TextPosition::new(moved)))
 	}
 
 	/// The range from `position` one character in `direction` (to the end
