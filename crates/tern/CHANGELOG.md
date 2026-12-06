@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's composer no longer hides below the quick terminal's card in its Summon style
+- Tern no longer crashes when a diff in a chat changes as its width or line wrapping changes
 
 #### Linux
 

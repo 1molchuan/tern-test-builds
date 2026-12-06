@@ -541,8 +541,11 @@ impl DiffState {
 	/// both share ([`carried`]) keep their spans and cells (their number and
 	/// emphasis repainted where those changed), and the rows drawing only such
 	/// lines are kept for [`draw`] in the new model's indices; the others are
-	/// removed.
+	/// removed. The layout, in the old model's indices, goes until [`draw`]
+	/// takes it again: nothing reads it meanwhile ([`Self::set_geometry`]).
 	fn renew<A: 'static>(&mut self, ui: &mut Ui<A>, model: Model) {
+		self.layout.clear();
+		self.stale = true;
 		let old = std::mem::replace(&mut self.model, model);
 		let new = &mut self.model;
 		let maps = [0, 1].map(|side| carried(&old.sides[side], &new.sides[side]));
@@ -657,9 +660,6 @@ impl DiffState {
 			return;
 		}
 		self.geometry = geometry;
-		if self.layout.is_empty() {
-			return;
-		}
 		ui.constrain_items(body, geometry.width, geometry.line);
 		for &line in &self.layout {
 			ui.set_item_estimate(body, line.key(), self.estimate(line));
@@ -1089,7 +1089,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.renew(ui, Model::of(&hunks));
 		s.parsed = parsed;
 		s.source = source;
-		s.stale = true;
 	}
 	let tab = usize::from(cx.env.tab_width.max(1));
 	if s.tab != tab {

@@ -2691,6 +2691,25 @@ fn a_long_diff_mounts_only_its_rows_near_view() {
 	assert!(num > 1000, "the window followed the scroll to row {num}");
 }
 
+/// A diff's text and wrapping changing in one frame: the new rows' height
+/// estimates read the new lines, never the old layout's.
+#[test]
+fn a_diff_shrinking_as_it_starts_wrapping_draws_its_new_rows() {
+	let text = |n: usize| {
+		let added: String = (0..n).map(|i| format!("+line {i}\n")).collect();
+		format!("@@ -0,0 +1,{n} @@\n{added}")
+	};
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "d", "k": "diff",
+		"p": {"text": text(6), "mode": "unified", "wrap": false}})]);
+	pane.sync();
+	assert_eq!(all(&pane, "[data-id='d'] .sf-dl").len(), 6);
+	pane.frame(json!([["set", "d", {"text": text(2), "wrap": true}]]));
+	pane.sync();
+	assert!(!pane.view.crashed(), "the diff draws again");
+	assert_eq!(all(&pane, "[data-id='d'] .sf-dl").len(), 2, "the new rows show");
+}
+
 #[test]
 fn an_unwrapped_diff_scrolls_its_lines_sideways_together() {
 	let long = format!("let x = \"{}\";", "y".repeat(400));
