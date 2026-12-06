@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- omp's composer no longer hides below the quick terminal's card in its Summon style
+
 ## 0.9.43
 
 ### Added

@@ -537,10 +537,11 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 /// How tall Summon's card must be (points, its foot aside) to show what its
 /// tab's blocks show, and whether its foot shows: down
 /// to each terminal's cursor row, as far below as above its first row; the
-/// whole card for a full-screen program, a block that is no terminal (or
-/// whose cells are not measured yet), a terminal scrolled back, and an
-/// overlay that needs the room. The foot shows once anything sits above a
-/// terminal's prompt (its shell's prompt mark, else the cursor's row).
+/// whole card for a full-screen program, a program showing its surface
+/// (omp's chat, its composer docked at the pane's foot), a block that is no
+/// terminal (or whose cells are not measured yet), a terminal scrolled back,
+/// and an overlay that needs the room. The foot shows once anything sits above
+/// a terminal's prompt (its shell's prompt mark, else the cursor's row).
 fn summon_content(app: &mut Tern) -> (f32, bool) {
 	let max = quick(app).panel;
 	if crowded(app) {
@@ -560,7 +561,7 @@ fn summon_content(app: &mut Tern) -> (f32, bool) {
 	for id in ids {
 		let cursor = app.session.pane(id).and_then(|pane| {
 			let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
-			(!screen.alt_screen()).then_some(())?;
+			(!screen.alt_screen() && screen.surfaces().live().is_none()).then_some(())?;
 			let (row, _) = screen.cursor_cell()?;
 			let prompt = (0..=row)
 				.rev()
