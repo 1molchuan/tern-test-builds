@@ -43,6 +43,8 @@ use std::sync::{
 	LazyLock,
 	atomic::{AtomicUsize, Ordering},
 };
+#[cfg(native)]
+use std::{fmt, time::Duration};
 use std::{
 	io,
 	sync::Arc,
@@ -369,7 +371,10 @@ impl Builder {
 }
 
 /// The shared pool of `qos`, started on first use with a thread per core
-/// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`.
+/// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`. When
+/// the OS refuses that many threads (out of memory or thread slots) the pool
+/// starts with fewer, down to one, and the first caller waits until the OS
+/// gives it that one.
 ///
 /// For short CPU-bound jobs: `pool(q).spawn(job)` runs one in the
 /// background, `pool(q).scope(..)` / `pool(q).join(..)` fork and wait (use
@@ -377,10 +382,6 @@ impl Builder {
 /// parallel iterators on this pool instead of rayon's global one. A panic
 /// from `spawn` is logged; `scope`, `join` and `install` re-raise it to the
 /// caller.
-///
-/// # Panics
-///
-/// The OS refused to start the pool's first thread.
 #[cfg(native)]
 pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 	static INTERACTIVE: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Interactive));
@@ -407,8 +408,7 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 ///
 /// # Panics
 ///
-/// Propagates panics from `job` to the caller. On native targets it also panics
-/// if it needs to start the pool and cannot.
+/// Propagates panics from `job` to the caller.
 ///
 /// # Example
 ///
@@ -463,12 +463,55 @@ pub fn fan_out<T>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T))
 	}
 }
 
-/// Builds the pool [`pool`] returns for `qos`.
+/// Builds the pool [`pool`] returns for `qos`, with fewer threads when the OS
+/// refuses some (see [`degrade`]).
 #[cfg(native)]
 fn start(qos: Qos) -> rayon::ThreadPool {
+	let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+	degrade(qos.name(), cores, |threads| build(qos, threads), thread::sleep)
+}
+
+/// Calls `build` with a thread count: 0 (rayon's default) first, then, each
+/// time it fails because the OS refused a thread, half as many as last time
+/// (half of `cores` after the default), down to one. Once even one thread is
+/// refused it asks for one again after a `wait` that doubles up to a second,
+/// until the OS gives one: queued work needs a thread, and an OS out of
+/// threads or memory usually recovers once a burst of threads ends.
+#[cfg(native)]
+fn degrade<T, E: fmt::Display>(
+	pool: &str,
+	cores: usize,
+	mut build: impl FnMut(usize) -> Result<T, E>,
+	mut wait: impl FnMut(Duration),
+) -> T {
+	const FIRST_PAUSE: Duration = Duration::from_millis(10);
+	let mut threads = 0;
+	let mut pause = FIRST_PAUSE;
+	loop {
+		match build(threads) {
+			Ok(built) => return built,
+			Err(error) if threads != 1 => {
+				threads = (if threads == 0 { cores } else { threads } / 2).max(1);
+				tracing::warn!(pool, threads, %error, "the OS refused a pool thread; starting fewer");
+			}
+			Err(error) => {
+				if pause == FIRST_PAUSE {
+					tracing::error!(pool, %error, "the OS refused the pool's only thread; asking again");
+				}
+				wait(pause);
+				pause = (pause * 2).min(Duration::from_secs(1));
+			}
+		}
+	}
+}
+
+/// A pool of `qos` with `threads` threads (0: rayon's default).
+#[cfg(native)]
+fn build(qos: Qos, threads: usize) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
 	#[expect(clippy::disallowed_methods, reason = "the one place pools start")]
 	let builder = rayon::ThreadPoolBuilder::new();
 	builder
+		.num_threads(threads)
 		.thread_name(move |i| format!("stencil-{}-{i}", qos.name()))
 		.start_handler(move |_| set(qos))
 		.panic_handler(move |payload| {
@@ -480,7 +523,6 @@ fn start(qos: Qos) -> rayon::ThreadPool {
 			tracing::error!(pool = qos.name(), message, "pool job panicked");
 		})
 		.build()
-		.unwrap_or_else(|e| panic!("cannot start the {} pool: {e}", qos.name()))
 }
 
 #[cfg(test)]
@@ -489,7 +531,7 @@ mod tests {
 	use std::thread;
 
 	#[cfg(native)]
-	use super::{Builder, PriorityMutex};
+	use super::{Builder, PriorityMutex, degrade};
 	use super::{Qos, fan_out};
 
 	#[cfg(native)]
@@ -536,6 +578,40 @@ mod tests {
 			});
 			assert!(data.iter().all(|&value| value == 1));
 		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_pool_the_os_refuses_threads_starts_with_fewer() {
+		let mut asked = Vec::new();
+		let threads = degrade(
+			"test",
+			12,
+			|threads| {
+				asked.push(threads);
+				if threads > 0 && threads <= 3 { Ok(threads) } else { Err("refused") }
+			},
+			|_| panic!("a pool that got threads waits for none"),
+		);
+		assert_eq!((threads, asked), (3, vec![0, 6, 3]));
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_pool_refused_every_thread_waits_for_one() {
+		let mut asked = Vec::new();
+		let mut waits = Vec::new();
+		let threads = degrade(
+			"test",
+			4,
+			|threads| {
+				asked.push(threads);
+				if asked.len() == 8 { Ok(threads) } else { Err("refused") }
+			},
+			|pause| waits.push(pause.as_millis()),
+		);
+		assert_eq!((threads, asked), (1, vec![0, 2, 1, 1, 1, 1, 1, 1]));
+		assert_eq!(waits, [10, 20, 40, 80, 160]);
 	}
 
 	#[cfg(native)]

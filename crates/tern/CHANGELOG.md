@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when a Markdown file changes while its / menu is open (a reload, an undo or an edit in another window); the menu follows its text or closes
 - Tern no longer crashes when you type or delete in a text field after its text changed while you were drag-selecting in it
 - Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
+- Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
 
 #### omp & agent chats
 
