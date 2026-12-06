@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tern no longer crashes at launch on macOS 12 and earlier
+- Tern no longer crashes when macOS gives it no open or save panel; the dialog closes as canceled
 
 ## 0.9.43
 

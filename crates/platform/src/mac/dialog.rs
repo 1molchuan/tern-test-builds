@@ -17,7 +17,7 @@ use std::{
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
-	MainThreadMarker, MainThreadOnly,
+	ClassType as _, MainThreadMarker, MainThreadOnly, msg_send,
 	rc::{Retained, Weak},
 };
 use objc2_app_kit::{
@@ -236,7 +236,16 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 	let id = DialogId::next();
 	let dialog = dialog.clone();
 	present(view, move |view, window| {
-		let panel = NSOpenPanel::openPanel(view.mtm());
+		// SAFETY: `+[NSOpenPanel openPanel]` takes no arguments and returns
+		// a panel or nil; this runs on the main thread.
+		let panel: Option<Retained<NSOpenPanel>> =
+			unsafe { msg_send![NSOpenPanel::class(), openPanel] };
+		let Some(panel) = panel else {
+			tracing::warn!("macOS gave no open panel; the dialog answers as canceled");
+			let result = DialogResult::Open { files: Vec::new(), blobs: Vec::new() };
+			deliver(&Weak::from(view), id, result);
+			return;
+		};
 		let (files, directories) = match dialog.pick {
 			Pick::Files => (true, false),
 			Pick::Directories => (false, true),
@@ -295,7 +304,20 @@ pub fn save(view: &StencilView, dialog: &SaveDialog, contents: Option<Contents>)
 	let id = DialogId::next();
 	let dialog = dialog.clone();
 	present(view, move |view, window| {
-		let panel = NSSavePanel::savePanel(view.mtm());
+		// SAFETY: `+[NSSavePanel savePanel]` takes no arguments and returns
+		// a panel or nil; this runs on the main thread.
+		let panel: Option<Retained<NSSavePanel>> =
+			unsafe { msg_send![NSSavePanel::class(), savePanel] };
+		let Some(panel) = panel else {
+			tracing::warn!("macOS gave no save panel; the dialog answers as canceled");
+			let result = if contents.is_some() {
+				DialogResult::Written(Ok(false))
+			} else {
+				DialogResult::Save(None)
+			};
+			deliver(&Weak::from(view), id, result);
+			return;
+		};
 		panel.setCanCreateDirectories(true);
 		configure(
 			&panel,
