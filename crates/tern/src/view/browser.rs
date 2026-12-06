@@ -284,12 +284,12 @@ fn predict_agent() -> ureq::Agent {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	ureq::Agent::config_builder()
+	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(PREDICT_TIMEOUT))
 		.user_agent(format!("Tern/{}", crate::VERSION))
-		.build()
-		.into()
+		.build();
+	stencil_thread::ureq::agent(config)
 }
 
 /// The searches Google predicts for `text`.

@@ -124,14 +124,14 @@ pub(crate) fn http_agent(timeout: Duration) -> ureq::Agent {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	ureq::Agent::config_builder()
+	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(timeout))
 		.timeout_connect(Some(timeout.min(Duration::from_secs(10))))
 		.http_status_as_error(false)
 		.max_redirects(0)
-		.build()
-		.into()
+		.build();
+	stencil_thread::ureq::agent(config)
 }
 
 /// Sends one API request with exactly one authentication header.

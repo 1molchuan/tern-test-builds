@@ -781,13 +781,13 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	let agent: ureq::Agent = ureq::Agent::config_builder()
+	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(FETCH_TIMEOUT))
 		.max_redirects(5)
 		.user_agent(format!("Tern/{}", crate::VERSION))
-		.build()
-		.into();
+		.build();
+	let agent = stencil_thread::ureq::agent(config);
 	let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
 	response
 		.body_mut()

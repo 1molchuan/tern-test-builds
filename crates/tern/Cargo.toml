@@ -149,6 +149,8 @@ xxhash-rust.workspace = true
 # Signing in to the Stencil account (`account`),
 # and notebook outputs' `http(s)` images (a browser tab fetches its own).
 ureq.workspace = true
+# ureq agents whose name lookups start their threads there (`stencil_thread::ureq`).
+stencil-thread = { workspace = true, features = ["ureq"] }
 
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]

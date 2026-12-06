@@ -9080,6 +9080,7 @@ dependencies = [
  "rayon",
  "stencil-cfg",
  "tracing",
+ "ureq",
 ]
 
 [[package]]

@@ -23,6 +23,8 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
 - Tern no longer crashes when you pick from a Markdown file's / menu or insert an image right after another change landed in it
 - Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
+- Tern no longer crashes when the system runs low on memory or threads while it signs in, checks for updates, uploads a report, sends a notification or a plugin fetches a page; that request fails instead
+- `tern-remote` no longer crashes after a client's network address changed several times in a row on a flaky connection
 
 #### omp & agent chats
 

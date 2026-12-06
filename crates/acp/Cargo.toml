@@ -22,7 +22,7 @@ stencil-i18n.workspace = true
 stencil-os.workspace = true
 stencil-sys.workspace = true
 stencil-io.workspace = true
-stencil-thread.workspace = true
+stencil-thread = { workspace = true, features = ["ureq"] }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

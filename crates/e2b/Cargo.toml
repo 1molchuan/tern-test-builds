@@ -14,10 +14,8 @@ ureq.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-i18n.workspace = true
+stencil-thread = { workspace = true, features = ["ureq"] }
 tracing.workspace = true
-
-[dev-dependencies]
-stencil-thread.workspace = true
 
 [lints]
 workspace = true

@@ -349,14 +349,14 @@ fn http_agent(timeout: Duration) -> ureq::Agent {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	ureq::Agent::config_builder()
+	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(timeout))
 		.timeout_connect(Some(timeout.min(Duration::from_secs(10))))
 		.http_status_as_error(false)
 		.user_agent(USER_AGENT)
-		.build()
-		.into()
+		.build();
+	stencil_thread::ureq::agent(config)
 }
 
 /// The host of `url` (without scheme, credentials, path or query), for logs;

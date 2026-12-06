@@ -24,7 +24,9 @@
 //! window's UI thread) through a channel and a [`Wake`].
 //!
 //! `clippy.toml` bans `std::thread::spawn` and its kin, so new threads come
-//! through here. Elsewhere than macOS the class is a no-op.
+//! through here. Elsewhere than macOS the class is a no-op. With the `ureq`
+//! feature, [`mod@ureq`] gives ureq agents whose name lookups start their
+//! threads here too.
 //!
 //! # Example
 //!
@@ -54,6 +56,8 @@ use std::{
 use parking_lot::Mutex;
 
 mod lock;
+#[cfg(all(native, feature = "ureq"))]
+pub mod ureq;
 
 pub use lock::{PriorityMutex, PriorityMutexGuard, RawPriorityMutex};
 

@@ -421,14 +421,14 @@ impl Cloud {
 			.provider(TlsProvider::Rustls)
 			.root_certs(RootCerts::PlatformVerifier)
 			.build();
-		let agent = ureq::Agent::config_builder()
+		let config = ureq::Agent::config_builder()
 			.tls_config(tls)
 			.timeout_global(Some(Duration::from_secs(30)))
 			.timeout_connect(Some(Duration::from_secs(10)))
 			.http_status_as_error(false)
 			.max_redirects(0)
-			.build()
-			.into();
+			.build();
+		let agent = stencil_thread::ureq::agent(config);
 		Self { base, auth, agent }
 	}
 

@@ -75,10 +75,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_secrets::Secrets;
-use ureq::{
-	tls::{RootCerts, TlsConfig, TlsProvider},
-	unversioned::resolver::DefaultResolver,
-};
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 mod tcp;
 
@@ -407,7 +404,7 @@ pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
 		.max_redirects(0)
 		.user_agent(format!("Tern/{}", crate::VERSION))
 		.build();
-	ureq::Agent::with_parts(config, tcp::connector(), DefaultResolver::default())
+	ureq::Agent::with_parts(config, tcp::connector(), stencil_thread::ureq::Resolver)
 }
 
 /// Posts `form` to `{origin}{path}`: the status and body.

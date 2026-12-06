@@ -478,12 +478,12 @@ fn http_agent() -> Agent {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	Agent::config_builder()
+	let config = Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(TIMEOUT))
 		.http_status_as_error(false)
 		.allow_non_standard_methods(true)
 		.user_agent(USER_AGENT)
-		.build()
-		.into()
+		.build();
+	stencil_thread::ureq::agent(config)
 }

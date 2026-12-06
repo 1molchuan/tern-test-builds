@@ -153,13 +153,13 @@ fn http_agent(user_agent: &str) -> ureq::Agent {
 		.provider(TlsProvider::Rustls)
 		.root_certs(RootCerts::PlatformVerifier)
 		.build();
-	ureq::Agent::config_builder()
+	let config = ureq::Agent::config_builder()
 		.tls_config(tls)
 		.timeout_global(Some(Duration::from_secs(30)))
 		.timeout_connect(Some(Duration::from_secs(10)))
 		.user_agent(user_agent)
-		.build()
-		.into()
+		.build();
+	stencil_thread::ureq::agent(config)
 }
 
 /// `url`'s body, at most `limit` bytes.

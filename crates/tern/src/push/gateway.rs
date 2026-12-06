@@ -342,14 +342,14 @@ impl Default for Http {
 			.provider(TlsProvider::Rustls)
 			.root_certs(RootCerts::PlatformVerifier)
 			.build();
-		let agent = ureq::Agent::config_builder()
+		let config = ureq::Agent::config_builder()
 			.tls_config(tls)
 			.timeout_global(Some(TIMEOUT))
 			.http_status_as_error(false)
 			.max_redirects(0)
 			.user_agent(format!("Tern/{}", crate::VERSION))
-			.build()
-			.into();
+			.build();
+		let agent = stencil_thread::ureq::agent(config);
 		Self(agent)
 	}
 }

@@ -37,7 +37,7 @@ stencil-surface.workspace = true
 stencil-os.workspace = true
 stencil-sys.workspace = true
 stencil-io.workspace = true
-stencil-thread.workspace = true
+stencil-thread = { workspace = true, features = ["ureq"] }
 tokio.workspace = true
 toml.workspace = true
 # Unused: the features build-time code enables on toml's parsing crates and
