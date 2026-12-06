@@ -1,14 +1,16 @@
 //! The app's main window launch ([`run`]): its GPU device opens on a
 //! thread of its own ([`open_gpu`]) while the app boots and the platform
-//! launches, and the window it shows the app in attaches once both are
-//! ready. On Linux the device must also present to that window: where it
-//! cannot, the device of the other graphics API (Vulkan or OpenGL) draws
-//! instead (`presentable`).
+//! launches, and the window it shows the app in opens once both are
+//! ready: as the platform attaches it, or on iOS once the device is
+//! ready ([`OPENS_WHEN_READY`]). On Linux the device must also present to
+//! that window: where it cannot, the device of the other graphics API
+//! (Vulkan or OpenGL) draws instead (`presentable`).
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc, thread::JoinHandle};
 
+use parking_lot::Mutex;
 use serde_json::Value as Json;
-use stencil_platform::{Event, Host, WindowOptions};
+use stencil_platform::{App as _, Event, Host, Proxy, WindowOptions};
 use stencil_thread::{Builder, Qos};
 #[cfg(target_os = "linux")]
 use stencil_ui::gfx::Surface;
@@ -36,8 +38,64 @@ impl<D: crate::Doc> DocWindow<D> {
 	}
 }
 
-/// The GPU device opening on a thread of its own (its error as text).
-pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
+/// Whether the main window opens once its GPU device is ready, the platform
+/// attaching it before ([`GpuOpening::wake_when_ready`]), instead of the
+/// main thread waiting for the device as the window attaches. iOS ends an
+/// app whose scene takes too long to connect, and the first launch after an
+/// install compiles every pipeline afresh: 3 s on an M4 iPad, several times
+/// that on slower devices.
+const OPENS_WHEN_READY: bool = cfg!(target_os = "ios");
+
+/// The GPU device opening on a thread of its own ([`open_gpu`]).
+pub struct GpuOpening {
+	/// The thread: the device, or its error as text.
+	thread: JoinHandle<Result<Gpu, String>>,
+	/// Who the thread wakes as it ends.
+	waker:  Arc<Mutex<Waker>>,
+}
+
+/// Who [`GpuOpening`]'s thread wakes as it ends.
+enum Waker {
+	/// Nobody yet.
+	Nobody,
+	/// The window the platform attached before the device was ready.
+	Window(Proxy),
+	/// The thread ended or is ending: joining it no longer waits for the
+	/// device.
+	Ended,
+}
+
+/// Marks [`GpuOpening`]'s thread ended and wakes the window waiting for it,
+/// as the thread returns or unwinds.
+struct EndsOpening(Arc<Mutex<Waker>>);
+
+impl Drop for EndsOpening {
+	fn drop(&mut self) {
+		let waker = std::mem::replace(&mut *self.0.lock(), Waker::Ended);
+		if let Waker::Window(proxy) = waker {
+			proxy.wake();
+		}
+	}
+}
+
+impl GpuOpening {
+	/// Wakes the window `proxy` wakes once the device is ready; `false`
+	/// when it already is.
+	fn wake_when_ready(&self, proxy: Proxy) -> bool {
+		let mut waker = self.waker.lock();
+		if matches!(*waker, Waker::Ended) {
+			return false;
+		}
+		*waker = Waker::Window(proxy);
+		true
+	}
+
+	/// Whether the device is ready: joining the thread no longer waits for
+	/// it.
+	fn ready(&self) -> bool {
+		matches!(*self.waker.lock(), Waker::Ended)
+	}
+}
 
 /// Starts opening the GPU device `app` asks for ([`App::gpu_options`],
 /// called on that thread, under the GPU environment variables:
@@ -48,7 +106,10 @@ pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 /// # Errors
 /// The thread could not be spawned.
 pub fn open_gpu(app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
-	Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
+	let waker = Arc::new(Mutex::new(Waker::Nobody));
+	let ends = EndsOpening(Arc::clone(&waker));
+	let thread = Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
+		let _ends = ends;
 		let _span = tracing::debug_span!("gpu_open").entered();
 		let options = crate::gpu_options(app()).map_err(|err| err.to_string());
 		let gpu = options.and_then(|options| open(options).map_err(|err| err.to_string()));
@@ -59,7 +120,8 @@ pub fn open_gpu(app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
 			gpu.warm();
 		}
 		gpu
-	})
+	})?;
+	Ok(GpuOpening { thread, waker })
 }
 
 /// Opens the device `options` pick, on the display server connection the
@@ -147,6 +209,7 @@ pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
 	let options = crate::window::shown(&A::window());
 	stencil_platform::run(options.clone(), Launch::<A> {
 		pending: Some((app, gpu, options, opens)),
+		waited:  Vec::new(),
 		window:  None,
 	})
 }
@@ -155,7 +218,7 @@ pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
 /// when there is none.
 fn opened<A: App>(opening: GpuOpening) -> Gpu {
 	let joined = tracing::debug_span!("gpu_join").entered();
-	let gpu = match opening.join() {
+	let gpu = match opening.thread.join() {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
 			tracing::error!(app = A::NAME, error = %err, "no GPU");
@@ -172,23 +235,26 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 	gpu
 }
 
-/// The main window before and after it attaches: until then the booted
-/// app, its GPU device (still opening on its worker thread, joined on
-/// attach), the window's options and the launch's open
-/// requests; from then on the [`DocWindow`] every callback goes to (the
-/// platform drops events and resizes before attaching).
+/// The main window before and after it opens: until then the booted app,
+/// its GPU device (still opening on its worker thread, joined as the window
+/// opens), the window's options and the launch's open requests; from then on
+/// the [`DocWindow`] every callback goes to (the platform drops events and
+/// resizes before attaching, and a window waiting for its device keeps the
+/// events, [`OPENS_WHEN_READY`]).
 struct Launch<A: App> {
-	/// What the window is built from once it attaches.
+	/// What the window is built from once it opens.
 	pending: Option<(Box<A>, GpuOpening, WindowOptions, Vec<Event>)>,
-	/// The window, once attached.
+	/// Events that came while the attached window waited for its device,
+	/// delivered once it opens.
+	waited:  Vec<Event>,
+	/// The window, once open.
 	window:  Option<DocWindow<A>>,
 }
 
-impl<A: App> stencil_platform::App for Launch<A> {
-	fn attached(&mut self, host: &mut Host) {
-		let Some((app, gpu, options, opens)) = self.pending.take() else {
-			return;
-		};
+impl<A: App> Launch<A> {
+	/// Opens the window on `host` with the device, waiting for it if need be.
+	fn open(&mut self, host: &mut Host) -> Option<&mut DocWindow<A>> {
+		let (app, gpu, options, opens) = self.pending.take()?;
 		let gpu = opened::<A>(gpu);
 		tracing::info!(app = A::NAME, "window opening");
 		let _span = tracing::debug_span!("window_attach").entered();
@@ -200,7 +266,24 @@ impl<A: App> stencil_platform::App for Launch<A> {
 			Some(surface) => window.presenting(surface),
 			None => window,
 		};
-		self.window.insert(window).attached(host);
+		let window = self.window.insert(window);
+		window.attached(host);
+		Some(window)
+	}
+}
+
+impl<A: App> stencil_platform::App for Launch<A> {
+	fn attached(&mut self, host: &mut Host) {
+		if OPENS_WHEN_READY
+			&& self
+				.pending
+				.as_ref()
+				.is_some_and(|(_, gpu, ..)| gpu.wake_when_ready(host.proxy()))
+		{
+			tracing::info!(app = A::NAME, "window waiting for the gpu device");
+			return;
+		}
+		self.open(host);
 	}
 
 	fn resized(&mut self, host: &mut Host, size: stencil_platform::Size, scale: f64) {
@@ -210,22 +293,45 @@ impl<A: App> stencil_platform::App for Launch<A> {
 	}
 
 	fn frame(&mut self, host: &mut Host, time: stencil_platform::FrameTime) {
+		// A window waiting for its device shows the view's background.
 		if let Some(window) = &mut self.window {
 			window.frame(host, time);
 		}
 	}
 
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
-		self
-			.window
-			.as_mut()
-			.is_some_and(|window| window.event(host, event))
+		if let Some(window) = &mut self.window {
+			return window.event(host, event);
+		}
+		self.waited.push(event);
+		true
 	}
 
 	fn wake(&mut self, host: &mut Host) {
 		if let Some(window) = &mut self.window {
 			window.wake(host);
+			return;
 		}
+		if !self
+			.pending
+			.as_ref()
+			.is_some_and(|(_, gpu, ..)| gpu.ready())
+		{
+			return;
+		}
+		let waited = std::mem::take(&mut self.waited);
+		let Some(window) = self.open(host) else {
+			return;
+		};
+		// The platform reported the view's size while there was no window.
+		let size = host.size();
+		if !size.is_empty() {
+			window.resized(host, size, host.scale());
+		}
+		for event in waited {
+			window.event(host, event);
+		}
+		host.request_frame();
 	}
 
 	#[cfg(target_os = "android")]

@@ -30,6 +30,10 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when a diff in a chat changes as its width or line wrapping changes
 - Tern no longer crashes, or shows stale rows in a chat's tables, after reconnecting to a remote machine or reattaching to the daemon
 
+#### iOS & Android
+
+- The first launch after installing no longer stalls iOS's launch while Tern prepares its graphics, which could get Tern closed on slower iPhones and iPads
+
 #### Linux
 
 - Tern no longer crashes at launch when the Vulkan driver or a Vulkan layer is missing a function; it draws with OpenGL instead
