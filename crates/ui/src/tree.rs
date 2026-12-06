@@ -1673,9 +1673,19 @@ impl Document {
 	}
 
 	/// Writes an animation's offset without canceling the motion producing it.
+	/// A non-finite axis (a caller's `0.0 / 0.0`) keeps its offset: every
+	/// box inside would otherwise sit at NaN.
 	pub(crate) fn set_scroll_offset(&mut self, id: NodeId, left: f32, top: f32) {
-		if self.nodes[id].scroll != gfx::Vec2::new(left, top) {
-			self.nodes[id].scroll = gfx::Vec2::new(left, top);
+		let old = self.nodes[id].scroll;
+		if !left.is_finite() || !top.is_finite() {
+			tracing::warn!(?id, left, top, "non-finite scroll offset ignored");
+		}
+		let new = gfx::Vec2::new(
+			if left.is_finite() { left } else { old.x },
+			if top.is_finite() { top } else { old.y },
+		);
+		if old != new {
+			self.nodes[id].scroll = new;
 			self.mark_scrolled(id);
 		}
 	}

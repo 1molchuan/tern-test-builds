@@ -1005,6 +1005,23 @@ mod tests {
 		}
 	}
 
+	/// A scroller handed a NaN offset (a caller's `0.0 / 0.0`) keeps its
+	/// offset on that axis, so what it shows stays measurable.
+	#[test]
+	fn a_nan_scroll_offset_leaves_the_visible_part_measurable() {
+		let mut doc = Document::new();
+		let css = "html,body{margin:0}.port{height:100px;overflow:auto}.leaf{height:300px}";
+		assert!(doc.add_sheet("t.css", css).is_empty());
+		let body = doc.body();
+		let port = el(&mut doc, body, "port");
+		let leaf = el(&mut doc, port, "leaf");
+		doc.flush();
+		doc.set_scroll(port, 0.0, 40.0);
+		doc.set_scroll(port, 0.0, f32::NAN);
+		assert_eq!(doc.node(port).scroll, gfx::Vec2::new(0.0, 40.0));
+		assert_eq!(doc.visible_part(leaf), Some([40.0, 140.0]));
+	}
+
 	/// A 300px scroller of a lead box and a wrapper of `n` groups, each a
 	/// plain box with a child and a `content-visibility: auto` item (a 50px
 	/// placeholder for 120px of content): `(doc, lead, wrapper, plain, items)`.
