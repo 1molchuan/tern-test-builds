@@ -18,6 +18,36 @@ use crate::gpu::{
 /// The validation layers' name.
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
 
+/// The instance commands the renderer calls: Vulkan 1.0 and 1.1 core.
+const CORE: &[&CStr] = &[
+	c"vkDestroyInstance",
+	c"vkEnumeratePhysicalDevices",
+	c"vkEnumerateDeviceExtensionProperties",
+	c"vkGetPhysicalDeviceProperties",
+	c"vkGetPhysicalDeviceProperties2",
+	c"vkGetPhysicalDeviceFeatures",
+	c"vkGetPhysicalDeviceFeatures2",
+	c"vkGetPhysicalDeviceFormatProperties",
+	c"vkGetPhysicalDeviceImageFormatProperties",
+	c"vkGetPhysicalDeviceMemoryProperties",
+	c"vkGetPhysicalDeviceQueueFamilyProperties",
+	c"vkCreateDevice",
+	c"vkGetDeviceProcAddr",
+];
+
+/// `VK_KHR_surface`'s commands.
+const SURFACE: &[&CStr] = &[
+	c"vkDestroySurfaceKHR",
+	c"vkGetPhysicalDeviceSurfaceSupportKHR",
+	c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+	c"vkGetPhysicalDeviceSurfaceFormatsKHR",
+	c"vkGetPhysicalDeviceSurfacePresentModesKHR",
+];
+
+/// `VK_EXT_debug_utils`'s messenger commands.
+const DEBUG_UTILS: &[&CStr] =
+	&[c"vkCreateDebugUtilsMessengerEXT", c"vkDestroyDebugUtilsMessengerEXT"];
+
 /// Whether `name` is among `extensions`.
 fn has(extensions: &[vk::ExtensionProperties], name: &CStr) -> bool {
 	extensions
@@ -163,7 +193,36 @@ impl Instance {
 				return None;
 			},
 		};
+		// A loader or an implicit layer may advertise a version or extension
+		// and still resolve none of some of its commands; ash's stand-in for
+		// a missing one panics in an `extern "system"` frame, which aborts.
+		// So every command is resolved here first, and the Vulkan backend (or
+		// the extension) is unavailable without one.
+		let handle = raw.handle();
+		let resolves = |names: &[&CStr]| {
+			names.iter().all(|name| {
+				// SAFETY: the instance is live and `name` is NUL-terminated.
+				unsafe { entry.get_instance_proc_addr(handle, name.as_ptr()) }.is_some()
+			})
+		};
+		if !resolves(CORE) {
+			tracing::warn!("the vulkan loader lacks core commands; vulkan is unavailable");
+			if resolves(&[c"vkDestroyInstance"]) {
+				// SAFETY: nothing was made of the instance.
+				unsafe { raw.destroy_instance(None) };
+			}
+			return None;
+		}
+		let debug = debug && resolves(DEBUG_UTILS);
 		let enabled_has = |name: &CStr| has(&extensions, name);
+		let surfaces = enabled_has(khr::surface::NAME) && resolves(SURFACE);
+		if enabled_has(khr::surface::NAME) && !surfaces {
+			tracing::warn!("the vulkan loader lacks surface commands; vulkan draws offscreen only");
+		}
+		// A platform's surfaces, where the loader has every command they and
+		// `VK_KHR_surface` take.
+		let platform =
+			|name: &CStr, commands: &[&CStr]| surfaces && enabled_has(name) && resolves(commands);
 		let messenger = debug.then(|| {
 			let utils = ext::debug_utils::Instance::new(&entry, &raw);
 			let info = vk::DebugUtilsMessengerCreateInfoEXT::default()
@@ -185,20 +244,28 @@ impl Instance {
 			tracing::info!("vulkan validation layers on");
 		}
 		Some(Self {
-			surface: enabled_has(khr::surface::NAME)
-				.then(|| khr::surface::Instance::new(&entry, &raw)),
+			surface: surfaces.then(|| khr::surface::Instance::new(&entry, &raw)),
 			#[cfg(target_os = "android")]
-			android: enabled_has(khr::android_surface::NAME)
+			android: platform(khr::android_surface::NAME, &[c"vkCreateAndroidSurfaceKHR"])
 				.then(|| khr::android_surface::Instance::new(&entry, &raw)),
 			#[cfg(target_os = "linux")]
-			wayland: enabled_has(khr::wayland_surface::NAME)
-				.then(|| khr::wayland_surface::Instance::new(&entry, &raw)),
+			wayland: platform(khr::wayland_surface::NAME, &[
+				c"vkCreateWaylandSurfaceKHR",
+				c"vkGetPhysicalDeviceWaylandPresentationSupportKHR",
+			])
+			.then(|| khr::wayland_surface::Instance::new(&entry, &raw)),
 			#[cfg(target_os = "linux")]
-			xcb: enabled_has(khr::xcb_surface::NAME)
-				.then(|| khr::xcb_surface::Instance::new(&entry, &raw)),
+			xcb: platform(khr::xcb_surface::NAME, &[
+				c"vkCreateXcbSurfaceKHR",
+				c"vkGetPhysicalDeviceXcbPresentationSupportKHR",
+			])
+			.then(|| khr::xcb_surface::Instance::new(&entry, &raw)),
 			#[cfg(windows)]
-			win32: enabled_has(khr::win32_surface::NAME)
-				.then(|| khr::win32_surface::Instance::new(&entry, &raw)),
+			win32: platform(khr::win32_surface::NAME, &[
+				c"vkCreateWin32SurfaceKHR",
+				c"vkGetPhysicalDeviceWin32PresentationSupportKHR",
+			])
+			.then(|| khr::win32_surface::Instance::new(&entry, &raw)),
 			messenger: messenger.flatten(),
 			debug,
 			version,
