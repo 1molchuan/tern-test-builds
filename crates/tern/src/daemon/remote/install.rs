@@ -926,10 +926,17 @@ fn sudo_user() -> Option<String> {
 /// (the answer defaults to yes).
 #[cfg(unix)]
 fn ask(user: &str) -> bool {
-	eprint!(
+	use std::io::Write as _;
+	// A closed terminal must not panic the prompt: nobody can answer, so it reads as "no".
+	if write!(
+		std::io::stderr().lock(),
 		"Tern logins need a rule in access.toml as well as the key in authorized_keys.\nLet the \
 		 keys in {user}'s ~/.ssh/authorized_keys log in as {user}? [Y/n] "
-	);
+	)
+	.is_err()
+	{
+		return false;
+	}
 	let mut answer = String::new();
 	if std::io::stdin().read_line(&mut answer).is_err() {
 		return false;
