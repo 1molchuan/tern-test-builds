@@ -1101,6 +1101,9 @@ pub struct View {
 	reload: Rc<Cell<bool>>,
 	/// The crashed page while the view is failed ([`View::fail`]).
 	crash:  Option<Crashed>,
+	/// The document last synced or fitted: its restore stamp and version
+	/// ([`View::follow_doc`]).
+	read:   Option<(u64, u64)>,
 }
 
 /// A failed view's crashed page ([`View::fail`]).

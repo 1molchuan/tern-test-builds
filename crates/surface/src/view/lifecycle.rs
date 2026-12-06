@@ -101,7 +101,7 @@ impl View {
 				}
 			});
 		}
-		Self { st, reload: Rc::new(Cell::new(false)), crash: None }
+		Self { st, reload: Rc::new(Cell::new(false)), crash: None, read: None }
 	}
 
 	/// Has the view, while shown ([`Env::visible`]), fill an empty `main` a
@@ -141,6 +141,7 @@ impl View {
 	/// A panic drawing the document fails this view alone: it shows a
 	/// crashed page until Reload remounts it ([`View::fail`]).
 	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+		self.follow_doc(ui, surface.doc());
 		self
 			.isolated(ui, |view, ui| view.sync_now(ui, surface, env))
 			.unwrap_or_else(|changed| changed)
@@ -498,6 +499,7 @@ impl View {
 	///
 	/// A panic fails this view alone, as in [`View::sync`].
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
+		self.follow_doc(ui, surface.doc());
 		self
 			.isolated(ui, |view, ui| view.fit_now(ui, surface, env))
 			.unwrap_or_else(|changed| changed)
@@ -813,6 +815,22 @@ impl View {
 		};
 		self.fail(ui, &why);
 		Err(true)
+	}
+
+	/// Starts over on a document read anew (a snapshot restored it: the
+	/// window reattached or reconnected to the daemon): its stamps restart,
+	/// so the nodes' stamps the view drew by, and every kind's state kept
+	/// by them, say nothing about it. Such a document carries another
+	/// restore stamp, or a version older than the last one read.
+	fn follow_doc<A: HasUi>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let now = (doc.restored(), doc.version());
+		let anew = self
+			.read
+			.is_some_and(|(restored, version)| restored != now.0 || version > now.1);
+		if anew && self.crash.is_none() {
+			self.remount(ui);
+		}
+		self.read = Some(now);
 	}
 
 	/// Remounts without keeping half-written drawing state. Only the host's

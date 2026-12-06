@@ -10403,6 +10403,48 @@ fn a_toast_restored_from_a_snapshot_stays_quiet_until_it_changes() {
 	);
 }
 
+/// A screen restored under a mounted view (a window reattaching or
+/// reconnecting) starts its stamps over: a table whose stamp in the new
+/// document matches the one the view drew holds other rows, and the view
+/// draws those, not the rows its state kept.
+#[test]
+fn a_table_restored_under_its_view_reads_the_new_rows() {
+	let table = |ids: &[&str], n: usize| {
+		let rows: Vec<Value> = ids
+			.iter()
+			.map(|id| json!({"id": id, "cells": {"name": id}}))
+			.collect();
+		json!({"cols": [{"id": "name", "head": "Name"}], "rows": rows, "empty": format!("none {n}")})
+	};
+	let version = |pane: &Pane| {
+		let surfaces = pane.screen.surfaces();
+		let surface = surfaces.live().expect("the live surface");
+		surface.doc().get("t").expect("the table").version()
+	};
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "t", "k": "table", "p": table(&["a"], 0)},
+	]}]]));
+	let saved = pane.screen.save();
+	for n in 1..40 {
+		pane.frame(json!([["set", "t", table(&["a", "b", "c"], n)]]));
+	}
+	pane.sync();
+	assert_eq!(attached_data_rows(&pane, "sf-tbl-row").len(), 3);
+	let drawn = version(&pane);
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	pane.screen = stencil_term::Screen::restore(&saved, config).expect("restores");
+	let mut n = 100;
+	while version(&pane) < drawn {
+		n += 1;
+		pane.frame(json!([["set", "t", table(&["a"], n)]]));
+	}
+	assert_eq!(version(&pane), drawn, "the new document stamps the table as the old one did");
+	pane.sync();
+	assert!(!pane.view.crashed(), "the view draws the restored table");
+	assert_eq!(attached_data_rows(&pane, "sf-tbl-row").len(), 1, "the restored rows show");
+}
+
 /// A window attaching to a host whose panes hold a run of omp's old status
 /// toasts: the client restores the snapshot, then its clock starts, so the
 /// old nodes arrive at that moment as far as the clock knows. None shows;
