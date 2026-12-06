@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 
 - omp's composer no longer hides below the quick terminal's card in its Summon style
 - Tern no longer crashes when a diff in a chat changes as its width or line wrapping changes
+- Tern no longer crashes when an agent rewrites a reply while it is still typing out, most often in Chinese or Japanese text
 - Tern no longer crashes, or shows stale rows in a chat's tables, after reconnecting to a remote machine or reattaching to the daemon
 
 #### iOS & Android

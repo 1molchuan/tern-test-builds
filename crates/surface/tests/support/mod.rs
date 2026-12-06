@@ -246,6 +246,17 @@ impl Pane {
 	/// Syncs and fits the live surface (else the newest, closed); returns
 	/// whether the DOM changed.
 	pub fn sync(&mut self) -> bool {
+		self.draw(true)
+	}
+
+	/// Fits the live surface without syncing it first: a host frame laid
+	/// out before its view synced what the program sent.
+	pub fn fit(&mut self) -> bool {
+		self.draw(false)
+	}
+
+	/// [`Self::sync`] (`sync`) or [`Self::fit`].
+	fn draw(&mut self, sync: bool) -> bool {
 		let surfaces = self.screen.surfaces();
 		let surface = surfaces
 			.live()
@@ -304,7 +315,7 @@ impl Pane {
 			web:               None,
 		};
 		self.app.ui.begin_layout_batch();
-		let synced = self.view.sync(&mut self.app.ui, surface, &env);
+		let synced = sync && self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
 		let view = &mut self.view;
 		let mut fitted = false;

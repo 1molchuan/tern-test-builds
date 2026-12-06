@@ -510,7 +510,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if remark {
 		*s.marks.borrow_mut() = marks.expect("changed marks were read");
 	}
-	let changed = pass.props && s.source != source;
+	// Any pass reads the node's text as it stands: a fit or a typing step
+	// can come before the pass that brings the node's new props (a fit
+	// before the view syncs, a node the walk did not draw again). The
+	// typing and the chunks follow the text then too, else they would cut
+	// the new text where the old one was cut.
+	let changed = s.source != source;
 	let width = cx.ui.box_size(el).w;
 	let wrap = (cx.st.text_line(), cx.cols(width));
 	if s.wrap != wrap {
@@ -531,7 +536,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		false
 	};
-	let shown = typed(cx, node, &s.source, source, stream, math, pass);
+	let old = changed.then_some(s.source.as_str());
+	let shown = typed(cx, node, old, source, stream, math, pass);
 	let drawn = &source[..shown];
 	if pass.first || shown != s.shown || (changed && s.source.get(..shown) != Some(drawn)) {
 		// A thought's rail steps by paragraph: the one being written is a
@@ -631,12 +637,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
-/// until now: all of it, unless it streams in a shown pane and types out
-/// ([`Typing`]).
+/// until now when that changed: all of it, unless it streams in a shown
+/// pane and types out ([`Typing`]).
 fn typed<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
-	old: &str,
+	old: Option<&str>,
 	source: &str,
 	stream: bool,
 	math: bool,
@@ -658,14 +664,14 @@ fn typed<A: HasUi>(
 		.typing
 		.entry(id.to_owned())
 		.or_insert_with(|| Typing::new(if fresh { 0 } else { source.len() }, now));
-	if pass.props {
-		// Mounted again (back in reach), it shows what it showed; else what
-		// still reads as before.
-		let kept = if pass.first {
-			source.floor_char_boundary(typing.shown())
-		} else {
-			text::common_prefix(old, source)
-		};
+	// Mounted again (back in reach), it shows what it showed; else what
+	// still reads as before.
+	let kept = if pass.first {
+		Some(source.floor_char_boundary(typing.shown()))
+	} else {
+		old.map(|old| text::common_prefix(old, source))
+	};
+	if let Some(kept) = kept {
 		typing.retarget(kept, source.len(), now);
 	}
 	typing.step(source, now, math);

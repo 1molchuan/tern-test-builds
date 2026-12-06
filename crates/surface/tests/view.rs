@@ -413,6 +413,31 @@ fn a_stream_arriving_as_the_view_watches_types_out_and_shows_whole_when_it_ends(
 	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None);
 }
 
+#[test]
+fn a_stream_rewritten_before_the_view_syncs_types_on_from_its_new_text() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": []}]]));
+	pane.sync();
+	let drawn = |pane: &Pane| pane.app.ui.text_content(pane.el("m").expect("md drawn"));
+	pane.frame(json!([["add", "m", "main", null,
+		{"id": "m", "k": "md", "p": {"text": "用".repeat(200), "stream": true}}]]));
+	pane.sync();
+	let typed = drawn(&pane).matches('用').count();
+	assert!((1..200).contains(&typed), "it types out: {typed}");
+	// The program rewrites the text one byte on (every old cut now falls
+	// inside a character), and the block's box moves before the view syncs:
+	// its fit draws the new text, typed on from what still reads as before.
+	let text = format!("a{}", "用".repeat(100));
+	pane.frame(json!([["set", "m", {"text": text}]]));
+	let el = pane.el("m").expect("md drawn");
+	pane.app.ui.set_style(el, "padding-top:4px".to_owned());
+	pane.fit();
+	assert!(text.starts_with(&drawn(&pane)), "{:?}", drawn(&pane));
+	pane.frame(json!([["set", "m", {"stream": null}]]));
+	pane.sync();
+	assert_eq!(drawn(&pane), text, "a finished stream shows whole");
+}
+
 /// Two assistant messages that each hold one finished thought, as omp sends
 /// them when a quiet tool call (a displaced `todo`) sits between.
 fn two_thoughts(second_role: &str) -> Value {
