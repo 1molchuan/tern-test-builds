@@ -344,17 +344,27 @@ fn display_clock() -> Clock {
 /// Starts ([`Tick`]) or stops the clock thread's ticks; the engine calls
 /// from any thread.
 fn run(tick: Option<Tick>) {
-	*TICK.lock() = tick;
-	if tick.is_some() {
-		VSYNC
-			.get_or_init(|| {
-				Builder::new("stencil-web-vsync", Qos::Interactive)
-					.spawn(vsync)
-					.expect("spawning the pages' clock thread")
-					.thread()
-					.clone()
-			})
-			.unpark();
+	let mut current = TICK.lock();
+	*current = tick;
+	if tick.is_none() {
+		return;
+	}
+	// Started under the lock, so two callers never start two threads.
+	if VSYNC.get().is_none() {
+		match Builder::new("stencil-web-vsync", Qos::Interactive).spawn(vsync) {
+			Ok(handle) => {
+				let _ = VSYNC.set(handle.thread().clone());
+			},
+			Err(error) => {
+				// The pages hold still until the next start asks again.
+				tracing::warn!(%error, "cannot start the pages' clock thread");
+				return;
+			},
+		}
+	}
+	drop(current);
+	if let Some(thread) = VSYNC.get() {
+		thread.unpark();
 	}
 }
 

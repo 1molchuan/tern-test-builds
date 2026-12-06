@@ -96,10 +96,9 @@ pub struct Avatars {
 impl Avatars {
 	/// Starts the fetchers; avatars are cached under
 	/// `cache_dir/avatars-v1` (Tern's cache directory). `wake`
-	/// runs on a fetch thread after each avatar is ready.
-	///
-	/// # Panics
-	/// When the operating system cannot start a thread.
+	/// runs on a fetch thread after each avatar is ready. Fewer fetchers
+	/// run when the OS refuses some threads; with none, avatars stay
+	/// initials.
 	pub fn new(cache_dir: Option<PathBuf>, wake: Wake) -> Self {
 		let shared = Arc::new(Shared {
 			queue: Mutex::default(),
@@ -112,9 +111,12 @@ impl Avatars {
 		for index in 0..FETCHERS {
 			let shared = Arc::clone(&shared);
 			// Nobody waits on an avatar: its disc shows initials until it lands.
-			Builder::new(format!("git-avatar-{index}"), Qos::Background)
+			if let Err(error) = Builder::new(format!("git-avatar-{index}"), Qos::Background)
 				.spawn(move || fetch_loop(&shared))
-				.expect("spawn an avatar thread");
+			{
+				tracing::warn!(index, %error, "cannot start an avatar fetcher");
+				break;
+			}
 		}
 		Self { shared, requested: HashSet::new() }
 	}

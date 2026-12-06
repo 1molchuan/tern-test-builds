@@ -696,13 +696,16 @@ struct Worker {
 #[cfg(native)]
 impl Worker {
 	/// Starts the worker thread, in the user class: diagrams on screen wait
-	/// for it.
+	/// for it. When the OS refuses the thread its channels close with it,
+	/// and every job finishes undrawn.
 	fn spawn() -> Self {
 		let (jobs, requests) = flume::unbounded::<Job>();
 		let (finished, done) = flume::unbounded();
-		Builder::new("stencil-diagram-svg", Qos::User)
+		if let Err(error) = Builder::new("stencil-diagram-svg", Qos::User)
 			.spawn(move || work(&requests, &finished))
-			.expect("the OS starts the diagram SVG thread");
+		{
+			tracing::warn!(%error, "cannot start the diagram SVG thread");
+		}
 		Self { jobs, done }
 	}
 

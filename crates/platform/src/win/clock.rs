@@ -1,7 +1,8 @@
 //! The host clock (`QueryPerformanceCounter`) and the [`Pacer`], the frame
 //! clock: a thread that waits for each composition (`DwmFlush`) while frames
 //! are wanted and posts one tick per display refresh to the window, like a
-//! paused-when-idle `CADisplayLink`.
+//! paused-when-idle `CADisplayLink` (a window timer ticks instead when the OS
+//! refuses the thread).
 
 use std::{
 	mem, ptr,
@@ -21,8 +22,15 @@ use windows_sys::Win32::{
 		Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW},
 	},
 	System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
-	UI::WindowsAndMessaging::PostMessageW,
+	UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer},
 };
+
+/// The timer procedure of a [`Pacer`] the OS refused its thread: posts the
+/// tick message, which is the timer's id.
+unsafe extern "system" fn post_tick(hwnd: HWND, _message: u32, id: usize, _time: u32) {
+	// SAFETY: posting to a window handle is thread-safe.
+	unsafe { PostMessageW(hwnd, id as u32, 0, 0) };
+}
 
 /// Refresh interval assumed when the system reports none (60 Hz).
 const FALLBACK_PERIOD: f64 = 1.0 / 60.0;
@@ -108,21 +116,40 @@ impl Pacer {
 			thread: OnceLock::new(),
 		});
 		let worker = Arc::clone(&pacer);
-		let handle = Builder::new("stencil-vsync", Qos::Interactive)
-			.spawn(move || worker.run())
-			.expect("spawning the frame pacing thread");
-		let _ = pacer.thread.set(handle.thread().clone());
+		match Builder::new("stencil-vsync", Qos::Interactive).spawn(move || worker.run()) {
+			Ok(handle) => {
+				let _ = pacer.thread.set(handle.thread().clone());
+			},
+			Err(error) => {
+				tracing::warn!(%error, "cannot start the frame pacing thread; ticking from a timer");
+			},
+		}
 		pacer
 	}
 
-	/// Turns ticks on or off.
+	/// Turns ticks on or off. Called on the window's thread: without the
+	/// pacing thread it arms or ends the window's timer, whose id is the
+	/// tick message ([`post_tick`]).
 	pub fn want(&self, on: bool) {
-		if !on {
-			self.wanted.store(false, Ordering::Relaxed);
-		} else if !self.wanted.swap(true, Ordering::AcqRel)
-			&& let Some(thread) = self.thread.get()
-		{
-			thread.unpark();
+		if self.wanted.swap(on, Ordering::AcqRel) == on {
+			return;
+		}
+		let (hwnd, timer) = (self.hwnd as HWND, self.message as usize);
+		match self.thread.get() {
+			Some(thread) => {
+				if on {
+					thread.unpark();
+				}
+			},
+			None if on => {
+				let ms = (self.period() * 1000.0).round().clamp(1.0, f64::from(u32::MAX)) as u32;
+				// SAFETY: arms a timer of this window, on its thread.
+				unsafe { SetTimer(hwnd, timer, ms, Some(post_tick)) };
+			},
+			None => {
+				// SAFETY: ends a timer of this window, on its thread.
+				unsafe { KillTimer(hwnd, timer) };
+			},
 		}
 	}
 
