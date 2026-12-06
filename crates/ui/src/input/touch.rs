@@ -72,7 +72,7 @@
 use smallvec::SmallVec;
 
 use super::{
-	Drag, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, Unit, assist,
+	Drag, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, assist,
 	dispatch::dispatch,
 	edit, field, focus, gesture,
 	handles::{self, Owner},
@@ -830,8 +830,8 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 			if doc.focused() != Some(node) {
 				focus::set_focus(doc, Some(node), focus::FocusType::Mouse);
 			}
-			if let Some(origin) = field::select_word(doc, node, press.pos) {
-				doc.input.drag = Some(Drag::Field { node, unit: Unit::Word, origin });
+			if let Some(drag) = field::select_word(doc, node, press.pos) {
+				doc.input.drag = Some(drag);
 				doc.input.touch.select = Some(Owner::Field(node));
 				return true;
 			}

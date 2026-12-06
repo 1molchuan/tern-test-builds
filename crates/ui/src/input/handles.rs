@@ -21,6 +21,7 @@
 //! it away and offers the edit menu at the selection.
 
 use stencil_color::Rgba;
+use stencil_textbuf::segment;
 
 use super::{
 	BeforeInput, EditMenu, Selection, TextPos, assist, edit, field,
@@ -393,7 +394,8 @@ fn drag_end<A: HasUi>(app: &mut A, grab: Grab, aim: gfx::Vec2) -> Option<End> {
 				return None;
 			}
 			let at = field::offset_at(doc, node, aim)?;
-			let fixed = fixed.min(doc.node(node).input.field().value.len());
+			// The value may have changed since the grab.
+			let fixed = segment::floor_char(doc.node(node).input.field().value.as_str(), fixed);
 			if at != fixed {
 				field::select(doc, node, at, fixed);
 			}

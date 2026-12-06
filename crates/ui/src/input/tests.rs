@@ -1305,6 +1305,23 @@ fn an_input_deletes_to_its_end_and_ignores_yank() {
 	assert_eq!(app.ui.input_value(input), "hello ");
 }
 
+/// A drag selecting words in a field stops once the value changes under it
+/// (the app clears it): its origin indexes text that is gone, and extending
+/// to it left the selection past the value's end for the next edit.
+#[test]
+fn a_field_drag_stops_selecting_once_the_value_changes() {
+	let (mut app, input) = field_app();
+	send(&mut app, InputEvent::Text("hello world".into()), None);
+	app.ui.update(0.0);
+	send(&mut app, down(2), Some(input));
+	assert_eq!(caret(&app, input), (0, 5), "the double click selects \"hello\"");
+	app.ui.set_input_value(input, "");
+	send(&mut app, move_to(), Some(input));
+	assert_eq!(caret(&app, input), (0, 0));
+	send(&mut app, InputEvent::Text("x".into()), None);
+	assert_eq!(app.ui.input_value(input), "x");
+}
+
 /// The click that brought the window forward (macOS) focuses without moving
 /// a field's caret; the next click places it.
 #[test]

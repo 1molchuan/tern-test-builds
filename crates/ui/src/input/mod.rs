@@ -1335,7 +1335,10 @@ enum Drag {
 		/// Granularity.
 		unit:   Unit,
 		/// Initial range.
-		origin: (usize, usize),
+		origin:     (usize, usize),
+		/// The value generation `origin` indexes ([`FieldState::generation`]):
+		/// once the value changes, the drag selects no more.
+		generation: u64,
 	},
 	/// Selecting document text; `origin` is the initially selected range.
 	Text {

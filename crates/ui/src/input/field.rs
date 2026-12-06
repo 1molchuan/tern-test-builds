@@ -848,32 +848,37 @@ pub(super) fn pointer_down(
 	// The caret shows at once, as a browser's does, even when the press left
 	// it where it was (a click into the field that already had focus).
 	touched(doc, node, false);
-	Some(Drag::Field { node, unit, origin })
+	let generation = doc.node(node).input.field().generation;
+	Some(Drag::Field { node, unit, origin, generation })
 }
 
 /// A touch's long press selects the word at viewport point `pos` in field
-/// `node`. Returns its byte range (the drag's origin); `None` while
-/// composing or before layout.
-pub(super) fn select_word(
-	doc: &mut Document,
-	node: NodeId,
-	pos: gfx::Vec2,
-) -> Option<(usize, usize)> {
+/// `node`. Returns the drag that goes on extending it by words; `None`
+/// while composing or before layout.
+pub(super) fn select_word(doc: &mut Document, node: NodeId, pos: gfx::Vec2) -> Option<Drag> {
 	let offset = offset_at(doc, node, pos)?;
 	let (a, b) = unit_at(doc, node, Unit::Word, offset);
 	select(doc, node, b, a);
-	Some((a, b))
+	let generation = doc.node(node).input.field().generation;
+	Some(Drag::Field { node, unit: Unit::Word, origin: (a, b), generation })
 }
 
-/// Pointer moved to `pos` while selecting in field `node`.
+/// Pointer moved to `pos` while selecting in field `node` from `origin`, a
+/// range of the value at `generation`. A value changed since (typing, an
+/// app setting it, undo) ends the drag: `origin` indexes text that is gone.
 pub(super) fn drag(
 	doc: &mut Document,
 	node: NodeId,
 	unit: Unit,
 	origin: (usize, usize),
+	generation: u64,
 	pos: gfx::Vec2,
 ) {
 	if !is_field(doc, node) {
+		return;
+	}
+	if doc.node(node).input.field().generation != generation {
+		doc.input.drag = None;
 		return;
 	}
 	let Some(offset) = offset_at(doc, node, pos) else {

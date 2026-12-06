@@ -273,7 +273,9 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerIn
 	}
 	if !moved.is_prevented() {
 		match doc.input.drag {
-			Some(Drag::Field { node, unit, origin }) => field::drag(doc, node, unit, origin, p.pos),
+			Some(Drag::Field { node, unit, origin, generation }) => {
+				field::drag(doc, node, unit, origin, generation, p.pos);
+			},
 			Some(Drag::Text { unit, origin }) => {
 				if let Some(hit) = hit {
 					select::drag(doc, hit, unit, origin, p.pos);
