@@ -86,21 +86,29 @@ impl Inspector {
 	/// refresh is pending (the document changed faster than panels
 	/// republish).
 	pub fn serve(&mut self, target: &mut dyn Driver) -> Option<f64> {
-		let link = Rc::clone(&self.link);
-		let mut link = link.borrow_mut();
-		if link.closed {
-			return None;
-		}
-		let requests = std::mem::take(&mut link.requests);
-		let view = link.view;
+		// The link is not borrowed while the target runs: a request can
+		// resize its window, and the platform delivers the devtools window's
+		// own events from inside that call (Windows sends them from
+		// `SetWindowPos`), which read the link. The model is the agent's
+		// until it is published back.
+		let (requests, view, mut model) = {
+			let mut link = self.link.borrow_mut();
+			if link.closed {
+				return None;
+			}
+			let model = std::mem::take(&mut link.model);
+			// What the devtools window reads meanwhile keeps its title.
+			link.model.title.clone_from(&model.title);
+			link.model.version = model.version;
+			(std::mem::take(&mut link.requests), link.view, model)
+		};
 		let generation = target.document().generation();
 		let changed = generation != self.core.generation;
 		let mut cx = Cx::new(target, &mut self.core, view, changed);
-		let model = &mut link.model;
 		for request in requests {
-			self.agent.serve(&mut cx, model, request);
+			self.agent.serve(&mut cx, &mut model, request);
 		}
-		self.agent.publish(&mut cx, model);
+		self.agent.publish(&mut cx, &mut model);
 		let highlight = cx.core.highlight.clone().or_else(|| {
 			cx.core
 				.picking
@@ -113,6 +121,10 @@ impl Inspector {
 		cx.core.generation = doc.generation();
 		cx.core.selection_changed = false;
 		let (published, again) = (cx.published, cx.again);
+		// Requests the devtools window queued meanwhile wait for the next
+		// serve.
+		let mut link = self.link.borrow_mut();
+		link.model = model;
 		if published {
 			link.wake_front();
 		}

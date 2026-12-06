@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Tern and `tern-remote` no longer crash with "failed to wake I/O driver" when Windows runs short of system resources
+- Tern no longer crashes when the devtools' Device toolbar resizes the window it inspects
 
 ## 0.9.43
 

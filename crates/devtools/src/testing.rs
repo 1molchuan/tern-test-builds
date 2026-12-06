@@ -52,6 +52,9 @@ pub struct Fake {
 	pub opened:   Vec<&'static str>,
 	/// The window title ([`Driver::title`]).
 	pub title:    String,
+	/// Runs inside [`Driver::set_viewport`], as the platform delivers other
+	/// windows' events from inside a resize (Windows' `SetWindowPos`).
+	pub resizing: Option<Box<dyn FnMut()>>,
 }
 
 impl Default for Fake {
@@ -70,6 +73,7 @@ impl Default for Fake {
 			gpu:      None,
 			opened:   Vec::new(),
 			title:    String::from("Fake"),
+			resizing: None,
 		}
 	}
 }
@@ -145,6 +149,9 @@ impl Driver for Fake {
 	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {
 		self.viewport = (Size::new(width, height), scale.unwrap_or(self.viewport.1));
 		self.app.ui.set_viewport(width, height, self.viewport.1);
+		if let Some(resizing) = &mut self.resizing {
+			resizing();
+		}
 	}
 
 	fn timeline(&mut self, timeline: Timeline) {

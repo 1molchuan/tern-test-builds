@@ -315,6 +315,24 @@ mod tests {
 		}
 	}
 
+	/// The devtools window's own events, which Windows delivers from inside
+	/// the resize a request makes, find the link free and its title kept.
+	#[test]
+	fn the_devtools_window_reads_the_link_while_a_request_resizes_the_target() {
+		let mut p = Pair::default();
+		let link = std::rc::Rc::clone(&p.front.link);
+		let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+		let read = std::rc::Rc::clone(&seen);
+		p.target.resizing = Some(Box::new(move || {
+			let link = link.borrow();
+			*read.borrow_mut() = Some((link.closed, link.model.title.clone()));
+		}));
+		p.send(Request::Device(R::Rotate));
+		p.settle();
+		assert_eq!(p.target.viewport.0, Size::new(768.0, 1024.0));
+		assert_eq!(*seen.borrow(), Some((false, String::from("Fake"))));
+	}
+
 	#[test]
 	fn presets_rotate_and_detach_restore_the_window_viewport() {
 		let mut p = Pair::default();
