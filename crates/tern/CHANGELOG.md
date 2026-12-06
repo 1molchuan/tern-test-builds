@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - The selected tab's highlight no longer stops halfway across its title when you move to another pane right after switching tabs
 - Tern no longer crashes when you type or delete in a text field after its text changed while you were drag-selecting in it
+- Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
 
 #### omp & agent chats
 

@@ -1449,8 +1449,10 @@ impl DisplayMap {
 		let last = sub + 1 >= self.line_rows(line);
 		let target = x - f64::from(start.indent) + f64::from(start.col);
 		let from = if range.len() > limits::COLUMN_INDEX_BYTES {
+			// A point right of a wrapped row's end reaches columns of later
+			// rows: their checkpoints lie past `next`.
 			let cp = self.checkpoint_col(text, line, target);
-			if (cp.0 as u32) >= start.byte {
+			if (start.byte as usize..=next).contains(&cp.0) {
 				cp
 			} else {
 				(start.byte as usize, start.col)
@@ -1926,5 +1928,24 @@ mod tests {
 			assert_eq!(col, cells::col_from(&line, (0, 0), byte, 4));
 			assert_eq!(map.hit(&text, 0, f64::from(col)), byte, "{byte}");
 		}
+	}
+
+	#[test]
+	fn a_hit_past_a_wrapped_rows_end_ignores_checkpoints_on_later_rows() {
+		// Rows of under 80 columns over an indexed line: a point far right
+		// of the row ending just before the 4096 checkpoint reaches past it,
+		// onto the next row.
+		let line = "x".repeat(limits::COLUMN_INDEX_BYTES * 2);
+		let text = rope(&format!("{line}\n"));
+		let mut map = DisplayMap::new(0..text.len_lines(), 4);
+		map.set_wrap(Some(80), WrapMode::Character);
+		map.measure(&text, 0);
+		let sub = (0..map.line_rows(0))
+			.find(|&sub| map.row(&text, 0, sub).1 > 4096)
+			.unwrap() - 1;
+		let (start, next) = map.row(&text, 0, sub);
+		assert!(next < 4096);
+		let hit = map.hit(&text, u64::from(sub), 200.0);
+		assert!((start.byte as usize..next).contains(&hit), "{hit} not in {start:?}..{next}");
 	}
 }
