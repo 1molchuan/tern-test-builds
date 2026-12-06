@@ -106,9 +106,10 @@ fn stripes_are_busy_and_halfway_bright() {
 /// A scene builder handed the closure that places the sensing chip.
 type Build<'a> = dyn Fn(&mut Scene, &dyn Fn(&mut Scene)) + 'a;
 
-/// Renders in a white window the scene `build` makes around a sensing chip
-/// it places with the closure it is handed; what the chip's sink heard.
-fn sense_in(gpu: &Gpu, build: &Build<'_>) -> Vec<Sensed> {
+/// Renders in a window cleared to `clear` the scene `build` makes around a
+/// sensing chip it places with the closure it is handed; what the chip's
+/// sink heard.
+fn sense_in(gpu: &Gpu, clear: Rgba, build: &Build<'_>) -> Vec<Sensed> {
 	let (sink, got) = sink();
 	let mut scene = Scene::new();
 	let at = Rect::new(8.0, 8.0, 48.0, 20.0);
@@ -120,7 +121,7 @@ fn sense_in(gpu: &Gpu, build: &Build<'_>) -> Vec<Sensed> {
 		scene.pop_layer();
 	};
 	build(&mut scene, &chip);
-	let _ = Renderer::new(gpu).render_to_image(gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::WHITE);
+	let _ = Renderer::new(gpu).render_to_image(gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, clear);
 	let start = std::time::Instant::now();
 	while sink.pending() > 0 {
 		assert!(start.elapsed().as_secs() < 10, "the readback never landed");
@@ -154,14 +155,14 @@ fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
 	let gpu = Gpu::new().unwrap();
 	let window = Rect::new(0.0, 0.0, 64.0, 64.0);
 	assert_light(
-		&sense_in(&gpu, &|scene, chip| {
+		&sense_in(&gpu, Rgba::WHITE, &|scene, chip| {
 			glyphs(scene);
 			chip(scene);
 		}),
 		"beside",
 	);
 	assert_light(
-		&sense_in(&gpu, &|scene, chip| {
+		&sense_in(&gpu, Rgba::WHITE, &|scene, chip| {
 			let mut layer = Layer::new(window);
 			layer.opacity = 0.99;
 			scene.push_layer(layer);
@@ -172,7 +173,7 @@ fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
 		"isolating layer",
 	);
 	assert_light(
-		&sense_in(&gpu, &|scene, chip| {
+		&sense_in(&gpu, Rgba::WHITE, &|scene, chip| {
 			let mut inner = Scene::new();
 			glyphs(&mut inner);
 			chip(&mut inner);
@@ -186,6 +187,35 @@ fn glyphs_on_a_white_window_read_light_through_a_backdrop_root() {
 			scene.fragment(window, &fragment);
 		}),
 		"fragment",
+	);
+}
+
+/// A window drawing its own rounded corners clears the frame transparent
+/// and fills its viewport white itself: a retained fragment's glyphs still
+/// read light over that fill, not over the transparent clear.
+#[test]
+fn glyphs_in_a_fragment_read_light_on_a_window_filling_its_own_ground() {
+	let gpu = Gpu::new().unwrap();
+	let window = Rect::new(0.0, 0.0, 64.0, 64.0);
+	assert_light(
+		&sense_in(&gpu, Rgba::TRANSPARENT, &|scene, chip| {
+			scene.fill(window, Radii::all(8.0), &Paint::Solid(Rgba::WHITE));
+			scene.set_ground(Rgba::WHITE);
+			scene.push_clip(window, Radii::all(8.0));
+			let mut inner = Scene::new();
+			glyphs(&mut inner);
+			chip(&mut inner);
+			let fragment = Arc::new(Fragment {
+				id:      FragmentId::next(),
+				version: 1,
+				size:    window.size(),
+				origin:  stencil_math::Vec2::ZERO,
+				scene:   inner,
+			});
+			scene.fragment(window, &fragment);
+			scene.pop_clip();
+		}),
+		"rounded window",
 	);
 }
 

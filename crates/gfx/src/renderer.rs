@@ -568,9 +568,10 @@ pub struct Shared {
 	pub(crate) split:           bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
 	pub(crate) recycler:        Recycler,
-	/// The frame's background, opaque (its clear color over black): what a
-	/// sensing layer's statistics take to lie behind where its backdrop root
-	/// (an isolating layer, a fragment canvas) left the backdrop transparent
+	/// The frame's background, opaque (over black): the scene's
+	/// [`Scene::ground`], else the clear color. What a sensing layer's
+	/// statistics take to lie behind where its backdrop root (an isolating
+	/// layer, a fragment canvas) left the backdrop transparent
 	/// ([`crate::sense`]).
 	pub(crate) sense_under:     [f32; 3],
 }
@@ -1484,7 +1485,7 @@ fn plan_into(
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
-	let [r, g, b, _] = clear.clamp().premultiply().0;
+	let [r, g, b, _] = scene.ground().unwrap_or(clear).clamp().premultiply().0;
 	shared.sense_under = [r, g, b];
 	// Kinds another renderer registered since this one's last frame.
 	shared.pipes.sync_custom(&gpu.device);

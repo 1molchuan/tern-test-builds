@@ -1456,6 +1456,8 @@ pub struct Scene {
 	pub(crate) cached_hashes: crate::damage::ChunkHashes,
 	/// Storage for layers in the next recording, with no live payloads.
 	spare_layers:             SpareLayers,
+	/// [`Self::ground`].
+	ground:                   Option<Rgba>,
 }
 
 impl fmt::Debug for Scene {
@@ -1638,6 +1640,21 @@ impl Scene {
 		self.reach = OnceLock::new();
 		self.stamp.forget();
 		self.cached_hashes.clear();
+		self.ground = None;
+	}
+
+	/// Declares that the scene paints `color` under all its content itself,
+	/// as a window drawing its own rounded corners does over a frame cleared
+	/// transparent. Senses ([`crate::Layer::sense`]) take it, not the clear
+	/// color, to lie behind what a backdrop root leaves transparent.
+	/// [`Self::clear`] forgets it.
+	pub const fn set_ground(&mut self, color: Rgba) {
+		self.ground = Some(color);
+	}
+
+	/// The color [`Self::set_ground`] declared, if any.
+	pub const fn ground(&self) -> Option<Rgba> {
+		self.ground
 	}
 
 	/// Empty recording with room for the same content, when a painter cannot

@@ -2405,6 +2405,8 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let corners = doc.paint.corners.map(|c| (c.shape(doc.viewport), c.fill));
 	if let Some(((rect, radii), fill)) = corners {
 		scene.fill(rect, radii, &gfx::Paint::Solid(fill));
+		// The frame clears transparent: senses must see the fill instead.
+		scene.set_ground(fill);
 		scene.push_clip(rect, radii);
 	}
 	let key = update(doc, &mut plan, built);

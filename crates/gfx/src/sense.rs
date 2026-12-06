@@ -19,8 +19,9 @@
 //!   it is drawn in, whose content composites over what lies behind it only
 //!   later. Where that content is transparent (glyphs of a terminal whose
 //!   panel is painted outside the root), a sense takes the frame's
-//!   background to lie behind it, opaque (`Shared::sense_under`, the clear
-//!   color of the frame or side render): the glyphs alone would read as
+//!   background to lie behind it, opaque (`Shared::sense_under`: the scene's
+//!   [`Scene::ground`](crate::Scene::ground) when it paints its own, else the
+//!   clear color of the frame or side render): the glyphs alone would read as
 //!   their own color. What an ancestor paints behind the root in another
 //!   color than the background is not seen.
 //! - **Encoding.** Where the job's batch runs, one draw of the filter shader
