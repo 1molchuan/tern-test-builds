@@ -271,7 +271,8 @@ impl Canvas {
 			let local_clip = if let Some((r, radii)) = layer.clip {
 				let radii = radii.clamped(&r);
 				let (a, b) = radii4(&radii);
-				self.push_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, radii.drawn_exponent()]]) as f32
+				self.push_clip_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, radii.drawn_exponent()]])
+					as f32
 			} else {
 				-1.0
 			};

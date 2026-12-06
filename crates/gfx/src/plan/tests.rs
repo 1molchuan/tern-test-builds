@@ -589,3 +589,18 @@ fn rects_union_computes_tight_bounding_box() {
 		Some([5, 10, 45, 65]),
 	);
 }
+
+/// Past 2^24 data rows an `f32` names only some rows: a clip record placed
+/// between them was named by the next one, and the planner's clip walk read
+/// past the data's end (0.9.21 crash).
+#[test]
+fn clip_records_land_on_rows_an_f32_names_exactly() {
+	let exact = |row: usize| row as f32 as usize == row;
+	for row in
+		[0, 7, (1 << 24) - 1, 1 << 24, (1 << 24) + 1, 20_671_195, (1 << 25) + 1, (1 << 26) + 3]
+	{
+		let at = exact_row(row);
+		assert!(at >= row && exact(at), "{row} -> {at}");
+		assert!((row..at).all(|r| !exact(r)), "{row} skips an exact row before {at}");
+	}
+}

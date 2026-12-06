@@ -204,6 +204,14 @@ impl Canvas {
 		at
 	}
 
+	/// Appends a clip record at the next row its `f32` name holds exactly
+	/// ([`exact_row`]), the rows skipped zero.
+	pub(super) fn push_clip_data(&mut self, rows: &[[f32; 4]; 4]) -> u32 {
+		let at = exact_row(self.bufs.data.len());
+		self.bufs.data.resize(at, [0.0; 4]);
+		self.push_data(rows)
+	}
+
 	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
 	pub(super) fn pathless_clip(&self, mut clip: u32) -> bool {
@@ -417,7 +425,7 @@ impl Canvas {
 			None => (rect, radii.clamped(&rect)),
 		};
 		let (a, b) = radii4(&radii);
-		let data = self.push_data(&[rect.to_array(), a, b, [
+		let data = self.push_clip_data(&[rect.to_array(), a, b, [
 			0.0,
 			surf.clip_f(),
 			0.0,
@@ -503,7 +511,7 @@ impl Canvas {
 		let (rect, path_data) = self
 			.push_path(surf, path, rule, None, transform)
 			.unwrap_or_else(|| (Rect::default(), NONE));
-		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
+		let data = self.push_clip_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			2.0,
 			surf.clip_f(),
 			if path_data == NONE {
@@ -563,7 +571,7 @@ impl Canvas {
 	pub(super) fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
 		let shape_index = self.push_shape(shape, surf.offset);
 		let rect = (shape.bounds() + surf.offset).intersect(&surf.visible());
-		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
+		let data = self.push_clip_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			1.0,
 			surf.clip_f(),
 			shape_index as f32,

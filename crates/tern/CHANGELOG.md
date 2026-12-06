@@ -18,6 +18,8 @@ versions (`src/changelog.rs`).
 - The selected tab's highlight no longer stops halfway across its title when you move to another pane right after switching tabs
 - Tern no longer crashes when a Markdown file changes while its / menu is open (a reload, an undo or an edit in another window); the menu follows its text or closes
 - Tern no longer crashes when you type or delete in a text field after its text changed while you were drag-selecting in it
+- Tern no longer crashes when a view is scrolled to an invalid (not-a-number) offset; the view keeps its scroll position instead
+- Tern no longer crashes drawing an extremely detailed view, such as a huge SVG, inside a rounded or clipped area
 - Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
 - Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
 
