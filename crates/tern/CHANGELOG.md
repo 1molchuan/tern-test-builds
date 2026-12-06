@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes at launch when the Vulkan driver or a Vulkan layer is missing a function; it draws with OpenGL instead
 - Tern no longer crashes at launch on Linux systems whose EGL doesn't provide OpenGL's core functions
 
+#### macOS
+
+- Tern no longer crashes at launch on macOS 12 and earlier
+
 ## 0.9.43
 
 ### Added

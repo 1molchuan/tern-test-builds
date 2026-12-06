@@ -12,7 +12,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use objc2::rc::Retained;
+use objc2::{rc::Retained, runtime::AnyClass};
 use objc2_foundation::{NSBundle, NSString};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
@@ -31,9 +31,12 @@ const THROTTLED: Duration = Duration::from_secs(30);
 /// file name, when the bundle carries that plist in `Contents/Library/<dir>`.
 ///
 /// # Errors
-/// [`AgentError::Unavailable`] when the process runs from no bundle, or
-/// from one that does not carry it.
+/// [`AgentError::Unavailable`] before macOS 13 (no `SMAppService`), when
+/// the process runs from no bundle, or from one that does not carry it.
 fn carried(dir: &str, label: impl FnOnce(&str) -> String) -> Result<(String, String), AgentError> {
+	if !service_management() {
+		return Err(AgentError::Unavailable);
+	}
 	let Some(bundle) = super::main_bundle() else {
 		return Err(AgentError::Unavailable);
 	};
@@ -87,10 +90,19 @@ pub fn daemon_registered(daemon: &Daemon) -> Result<bool, AgentError> {
 	allowed(&daemon_service(daemon)?.1)
 }
 
-/// See [`crate::open_login_items`].
+/// See [`crate::open_login_items`]: nothing before macOS 13, which
+/// registers no agents of the app's.
 pub fn open_login_items() {
-	// SAFETY: a class method that only opens System Settings.
-	unsafe { SMAppService::openSystemSettingsLoginItems() };
+	if service_management() {
+		// SAFETY: a class method that only opens System Settings.
+		unsafe { SMAppService::openSystemSettingsLoginItems() };
+	}
+}
+
+/// Whether the system has `SMAppService` (macOS 13 and later); calling it
+/// on an older one panics, as the class is missing.
+fn service_management() -> bool {
+	AnyClass::get(c"SMAppService").is_some()
 }
 
 /// See [`crate::agent_process`].
