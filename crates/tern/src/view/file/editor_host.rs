@@ -198,12 +198,17 @@ impl EditorHost for Tern {
 				);
 				return false;
 			};
-			let tx = self.editor(id).and_then(|EditorMut { ui, view, doc }| {
-				let mut doc = doc?;
-				view.markdown_mut()?.insert_image(ui, &mut doc, &name)
-			});
-			if let Some(tx) = tx {
-				self.edited(id, &tx);
+			let txs = self
+				.editor(id)
+				.and_then(|EditorMut { ui, view, doc }| {
+					let mut doc = doc?;
+					Some(view.markdown_mut()?.insert_image(ui, &mut doc, &name))
+				})
+				.unwrap_or_default();
+			for tx in &txs {
+				self.edited(id, tx);
+			}
+			if !txs.is_empty() {
 				self.selection_changed(id);
 			}
 			true

@@ -66,9 +66,15 @@ pub fn history_step<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
 	}
 }
 
-/// Tells the host what a handler did.
+/// Tells the host what a handler did, after what the editor's last tick
+/// did (already in the document before it).
 pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
-	for did in dids {
+	let parked = app
+		.editor(id)
+		.and_then(|EditorMut { view, .. }| view.markdown_mut())
+		.map(|ed| std::mem::take(&mut ed.parked))
+		.unwrap_or_default();
+	for did in parked.into_iter().chain(dids) {
 		match did {
 			Did::Nothing => {},
 			Did::Moved => app.selection_changed(id),
@@ -87,9 +93,10 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
 			},
 			Did::PickImage => {
 				if !app.pick_image(id)
-					&& let Some(Some(tx)) = with(app, id, |ed, ui, doc| ed.insert_image(ui, doc, ""))
+					&& let Some(txs) = with(app, id, |ed, ui, doc| ed.insert_image(ui, doc, ""))
+					&& !txs.is_empty()
 				{
-					report(app, id, vec![Did::Edited(tx)]);
+					report(app, id, txs.into_iter().map(Did::Edited).collect());
 				}
 			},
 		}

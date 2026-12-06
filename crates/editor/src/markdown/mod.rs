@@ -182,6 +182,9 @@ pub struct MarkdownEditor {
 	folded:      Option<Node>,
 	/// The blocks [`wraps::apply`] last aligned or folded.
 	wrapped:     Vec<NodeId>,
+	/// What a [`Self::tick`] did, already in the document, for the host:
+	/// [`input::report`] tells it before anything done after.
+	parked:      Vec<Did>,
 }
 
 /// Kit's hooks for block `id`: figures' Open shows the diagram large on
@@ -282,6 +285,7 @@ impl MarkdownEditor {
 			keys: None,
 			folded: None,
 			wrapped: Vec::new(),
+			parked: Vec::new(),
 		}
 	}
 
@@ -867,26 +871,34 @@ impl MarkdownEditor {
 	/// Inserts an image of `path` (relative to the document) at the
 	/// selection: the host's answer to a pasted or picked image
 	/// ([`EditorHost::paste_image`], [`EditorHost::pick_image`]). The
-	/// transaction applied to `doc`, for the host to forward.
+	/// transactions applied to `doc`, in order, for the host to forward.
 	pub fn insert_image<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
 		doc: &mut Document,
 		path: &str,
-	) -> Option<Transaction> {
+	) -> Vec<Transaction> {
 		self.show(ui, doc);
 		let image = Image { src: path.to_owned(), alt: String::new(), title: None, tag: None };
 		let hooks = hooks::<A>(self.id);
-		self
+		if self
 			.editor
-			.run(ui, blocks::set_image(image), &mut self.kit.views(&hooks))?;
+			.run(ui, blocks::set_image(image), &mut self.kit.views(&hooks))
+			.is_none()
+		{
+			return Vec::new();
+		}
 		let mut out = Vec::new();
 		self.drain(ui, doc, &mut out);
 		overlay::update(self, ui);
-		out.into_iter().find_map(|d| match d {
-			Did::Edited(tx) => Some(tx),
-			_ => None,
-		})
+		// Every change is in `doc` already: the host hears of each.
+		out
+			.into_iter()
+			.filter_map(|d| match d {
+				Did::Edited(tx) => Some(tx),
+				_ => None,
+			})
+			.collect()
 	}
 
 	/// Frees the uploaded images (the host calls it before dropping the
@@ -995,9 +1007,16 @@ impl MarkdownEditor {
 			self.folded = Some(shown);
 		}
 		dids.retain(|d| !matches!(d, Did::Nothing));
+		// The host has no part in a tick: its changes wait for the next
+		// report, which tells them first (a press handled before the timer
+		// reported a later change first, and the file's replica took it
+		// against a text it did not have).
 		if !dids.is_empty() {
-			let id = self.id;
-			ui.after(0.0, move |app: &mut A| input::report(app, id, dids));
+			if self.parked.is_empty() {
+				let id = self.id;
+				ui.after(0.0, move |app: &mut A| input::report(app, id, Vec::new()));
+			}
+			self.parked.extend(dids);
 		}
 		more |= chrome::tick(self, ui, now);
 		let pull = self.git.pull(doc, now);

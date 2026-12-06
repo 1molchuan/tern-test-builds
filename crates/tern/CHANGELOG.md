@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when a view is scrolled to an invalid (not-a-number) offset; the view keeps its scroll position instead
 - Tern no longer crashes drawing an extremely detailed view, such as a huge SVG, inside a rounded or clipped area
 - Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
+- Tern no longer crashes when you pick from a Markdown file's / menu or insert an image right after another change landed in it
 - Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
 
 #### omp & agent chats

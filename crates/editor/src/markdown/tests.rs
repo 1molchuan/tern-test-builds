@@ -34,6 +34,10 @@ pub(super) struct App {
 	pub doc:    Document,
 	/// Edits the host was told of.
 	pub edited: usize,
+	/// The text as the host's edits made it (`None`: untracked): each one
+	/// applies only to the text the ones before it made, as a file
+	/// replica's do.
+	pub told:   Option<Rope>,
 	/// Links the host was asked to open.
 	pub opened: Vec<OpenTarget>,
 	/// Times the host was asked for an image picker (it has none).
@@ -54,8 +58,11 @@ impl CodeHost for App {
 		crate::file_code(self, id, slot)
 	}
 
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {
+	fn edited(&mut self, _id: u64, tx: &Transaction) {
 		self.edited += 1;
+		if let Some(told) = &mut self.told {
+			told.apply(&tx.changes);
+		}
 	}
 
 	fn open(&mut self, _id: u64, target: &OpenTarget, _mods: Modifiers) {
@@ -215,8 +222,16 @@ pub(super) fn app(text: &str) -> App {
 	ui.set_style(host, "position:absolute;left:0;top:0;width:1280px;height:800px;display:flex");
 	ui.append(body, host);
 	let view = FileView::mount(&mut ui, host, 1, Kind::Markdown, Mode::Rendered, true, waker);
-	let mut app =
-		App { ui, view: Some(view), doc, edited: 0, opened: Vec::new(), picks: 0, pastes: 0 };
+	let mut app = App {
+		ui,
+		view: Some(view),
+		doc,
+		edited: 0,
+		told: None,
+		opened: Vec::new(),
+		picks: 0,
+		pastes: 0,
+	};
 	{
 		let App { ui, view, doc, .. } = &mut app;
 		view.as_mut().expect("mounted").show(ui, Some(doc));
@@ -915,4 +930,39 @@ fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
 	frame(&mut app, 32.0);
 	assert!(shut(&app).is_empty(), "the summary opens it");
 	assert_eq!(app.text(), text, "toggling edits nothing");
+}
+
+#[test]
+fn a_change_a_tick_applied_reaches_the_host_before_a_later_keystrokes() {
+	let text = "Look: \n";
+	let mut app = app(text);
+	goto(&mut app, text.len() - 1);
+	app.told = Some(Rope::from(text));
+	// A change the editor queued outside a handler: the tick puts it in
+	// the document, and the host hears of it later.
+	{
+		let (md, ui, doc) = app.parts();
+		let hooks = super::hooks::<App>(md.id);
+		let image = stencil_markdown::edit::Image {
+			src:   "a.png".into(),
+			alt:   String::new(),
+			title: None,
+			tag:   None,
+		};
+		md.editor
+			.run(
+				ui,
+				stencil_markdown::edit::commands::blocks::set_image(image),
+				&mut md.kit.views(&hooks),
+			)
+			.expect("the image goes in");
+		md.tick(ui, doc, 16.0);
+	}
+	assert_eq!(app.text(), "Look: ![](a.png)\n");
+	// A keystroke before the tick's report: the host hears both, in the
+	// order the document took them.
+	app.type_text("x");
+	stencil_ui::run_callbacks(&mut app);
+	let told = app.told.as_ref().expect("tracked");
+	assert_eq!(told.text(0..told.len()), app.text());
 }

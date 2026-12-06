@@ -283,11 +283,11 @@ fn a_paste_without_text_asks_the_host_for_an_image_it_then_inserts() {
 	paste(&mut app, "");
 	assert_eq!(app.pastes, 1, "the host was asked for the clipboard's image");
 	assert_eq!(app.text(), text, "nothing lands until the host answers");
-	let tx = {
+	let txs = {
 		let (md, ui, doc) = app.parts();
 		md.insert_image(ui, doc, "doc-1.png")
 	};
-	assert!(tx.is_some(), "the host forwards the change");
+	assert!(!txs.is_empty(), "the host forwards the change");
 	assert_eq!(app.text(), "Look: ![](doc-1.png)\n");
 	assert_eq!(app.head(), "Look: ![](doc-1.png)".len(), "the caret after the image");
 }
