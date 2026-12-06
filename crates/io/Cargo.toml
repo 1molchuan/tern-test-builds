@@ -11,6 +11,7 @@ flume.workspace = true
 pollster.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

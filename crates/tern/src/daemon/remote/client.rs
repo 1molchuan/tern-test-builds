@@ -1916,7 +1916,8 @@ impl Link {
 			Auth::KeyFile(path) => KeySource::File(path.clone()),
 		};
 		let (host, user) = (self.spec.host.clone(), self.spec.user.clone());
-		tokio::task::spawn_blocking(move || {
+		// Not tokio's blocking pool: it panics when the OS refuses a thread.
+		stencil_io::unblock("tern-remote-keys", stencil_thread::Qos::User, move || {
 			let home = crate::session::home_dir();
 			let ssh = ssh_config::lookup(&home, &host, user.as_deref());
 			proof::ssh::credentials(

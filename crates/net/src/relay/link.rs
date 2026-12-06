@@ -1151,16 +1151,30 @@ where
 
 /// TCP to `host` (a name or an address) at `port`.
 async fn tcp(host: &str, port: u16) -> Result<TcpStream, RelayError> {
-	let tcp = TcpStream::connect((host, port))
+	let unreachable =
+		|error| RelayError::Unreachable { at: format!("{host}:{port}"), error: Arc::new(error) };
+	let addresses = resolve(host, port).await.map_err(unreachable)?;
+	let tcp = TcpStream::connect(addresses.as_slice())
 		.await
-		.map_err(|error| RelayError::Unreachable {
-			at:    format!("{host}:{port}"),
-			error: Arc::new(error),
-		})?;
+		.map_err(unreachable)?;
 	let _ = tcp.set_nodelay(true);
 	#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 	notsent_lowat(&tcp);
 	Ok(tcp)
+}
+
+/// The addresses of `host` (a name or an address) at `port`. A name is
+/// looked up on a thread of its own ([`stencil_io::unblock`]): tokio's
+/// lookup panics when the OS refuses its blocking thread.
+async fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+	if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+		return Ok(vec![SocketAddr::new(ip, port)]);
+	}
+	let host = host.to_owned();
+	stencil_io::unblock("stencil-relay-resolve", stencil_thread::Qos::User, move || {
+		std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port)).map(Iterator::collect)
+	})
+	.await?
 }
 
 /// Sets [`NOTSENT_LOWAT`] on `tcp`; a socket that refuses it still works,

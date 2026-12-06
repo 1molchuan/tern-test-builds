@@ -8,9 +8,13 @@
 //!   readers.
 //! - [`bounded`]: a helper program's output, waited for synchronously with a
 //!   deadline and a size cap (late or flooding programs are killed and reaped).
+//! - [`unblock`]: blocking work awaited from a task, failing rather than
+//!   panicking when the OS refuses its thread.
 //!
 //! Kept apart from `stencil-thread` so the UI toolkit's threads do not pull in
 //! tokio.
+
+use std::{io, sync::Arc, time::Duration};
 
 use stencil_thread::{Builder, Qos, set};
 
@@ -35,7 +39,8 @@ pub mod process;
 ///
 /// # Panics
 ///
-/// The OS refused to start the runtime or its driving thread.
+/// The OS refused to start the runtime (its I/O driver). While it refuses
+/// the driving thread, the first caller waits and asks again.
 pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
 	use std::sync::LazyLock;
 
@@ -69,8 +74,38 @@ pub fn block_on<F: Future>(operation: F) -> F::Output {
 	pollster::block_on(tokio::task::unconstrained(operation))
 }
 
+/// Runs blocking `work` on a new [`Builder`] thread named `name` in `qos`
+/// and awaits what it returns.
+///
+/// For blocking work a task needs where a refused thread must fail only that
+/// work: `tokio::task::spawn_blocking` panics when the OS refuses a thread
+/// (out of memory or thread slots) and no blocking thread is idle. Each call
+/// starts a thread, so keep it to work that is rare next to its cost (a name
+/// lookup, loading keys). Dropping the future leaves the work running.
+///
+/// # Errors
+///
+/// The OS refused the thread, or `work` panicked.
+pub async fn unblock<T: Send + 'static>(
+	name: &str,
+	qos: Qos,
+	work: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<T> {
+	let (sender, receiver) = flume::bounded(1);
+	Builder::new(name, qos).spawn(move || {
+		// The caller stopped waiting when the receiver is gone.
+		let _ = sender.send(work());
+	})?;
+	receiver
+		.recv_async()
+		.await
+		.map_err(|_| io::Error::other(format!("{name} ended without an answer")))
+}
+
 /// Builds the runtime [`io`] returns for `qos` and starts the thread that
-/// drives it for the life of the process.
+/// drives it for the life of the process, asking again (after a pause that
+/// doubles up to a second) while the OS refuses that thread: nothing on the
+/// runtime runs without it.
 fn drive(service: &str, qos: Qos) -> tokio::runtime::Handle {
 	let name = format!("stencil-{service}-{}", qos.name());
 	let runtime = tokio::runtime::Builder::new_current_thread()
@@ -80,8 +115,23 @@ fn drive(service: &str, qos: Qos) -> tokio::runtime::Handle {
 		.build()
 		.unwrap_or_else(|e| panic!("cannot start the {} I/O runtime: {e}", qos.name()));
 	let handle = runtime.handle().clone();
-	Builder::new(name, qos)
-		.spawn(move || runtime.block_on(std::future::pending::<()>()))
-		.unwrap_or_else(|e| panic!("cannot start the {} I/O thread: {e}", qos.name()));
-	handle
+	// Shared so that a refused thread's closure hands the runtime back.
+	let runtime = Arc::new(runtime);
+	const FIRST_PAUSE: Duration = Duration::from_millis(10);
+	let mut pause = FIRST_PAUSE;
+	loop {
+		let driven = Arc::clone(&runtime);
+		match Builder::new(name.as_str(), qos)
+			.spawn(move || driven.block_on(std::future::pending::<()>()))
+		{
+			Ok(_) => return handle,
+			Err(error) => {
+				if pause == FIRST_PAUSE {
+					tracing::error!(thread = name.as_str(), %error, "the OS refused an I/O thread; asking again");
+				}
+				std::thread::sleep(pause);
+				pause = (pause * 2).min(Duration::from_secs(1));
+			},
+		}
+	}
 }
