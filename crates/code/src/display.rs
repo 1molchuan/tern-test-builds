@@ -1942,7 +1942,8 @@ mod tests {
 		map.measure(&text, 0);
 		let sub = (0..map.line_rows(0))
 			.find(|&sub| map.row(&text, 0, sub).1 > 4096)
-			.unwrap() - 1;
+			.unwrap()
+			- 1;
 		let (start, next) = map.row(&text, 0, sub);
 		assert!(next < 4096);
 		let hit = map.hit(&text, u64::from(sub), 200.0);
