@@ -3396,4 +3396,219 @@ mod update_tests {
 		app.ui.focus(button);
 		assert_eq!(pending(&mut app), (Pending::Urgent, false), "a focus move");
 	}
+
+	/// A xorshift generator: the same mutations on every run.
+	struct Rng(u64);
+
+	impl Rng {
+		/// The next number below `n`.
+		fn below(&mut self, n: usize) -> usize {
+			self.0 ^= self.0 << 13;
+			self.0 ^= self.0 >> 7;
+			self.0 ^= self.0 << 17;
+			(self.0 % n as u64) as usize
+		}
+
+		/// One of `items`.
+		fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+			items[self.below(items.len())]
+		}
+	}
+
+	/// Whether `node` is `of` or inside it.
+	fn inside(ui: &Ui<App>, node: NodeId, of: NodeId) -> bool {
+		let mut at = Some(node);
+		while let Some(n) = at {
+			if n == of {
+				return true;
+			}
+			at = ui.node(n).parent;
+		}
+		false
+	}
+
+	/// Toggles attribute `name` (set to `value`) on `node`.
+	fn toggle(ui: &mut Ui<App>, node: NodeId, name: &str, value: &'static str) {
+		if ui.attr(node, name).is_some() {
+			ui.remove_attr(node, name);
+		} else {
+			ui.set_attr(node, name, value);
+		}
+	}
+
+	/// One random mutation of the nodes in `pool` below `main` (`lists`:
+	/// the virtual containers); only creations while the pool is small.
+	fn mutate(
+		ui: &mut Ui<App>,
+		rng: &mut Rng,
+		pool: &mut Vec<NodeId>,
+		lists: &mut Vec<NodeId>,
+		main: NodeId,
+	) {
+		pool.retain(|&n| ui.contains(n));
+		let field = |ui: &Ui<App>, n: NodeId| {
+			matches!(ui.node(n).kind, NodeKind::Element(Tag::Input | Tag::Textarea))
+		};
+		let parents: Vec<NodeId> = pool
+			.iter()
+			.copied()
+			.filter(|&n| !ui.node(n).is_text() && !field(ui, n))
+			.collect();
+		let inner: Vec<NodeId> = parents.iter().copied().filter(|&n| n != main).collect();
+		let any = rng.pick(pool);
+		let inner = if inner.is_empty() {
+			main
+		} else {
+			rng.pick(&inner)
+		};
+		let parent = rng.pick(&parents);
+		match if pool.len() < 40 { 0 } else { rng.below(20) } {
+			0..=4 => {
+				const TAGS: [Tag; 12] = [
+					Tag::Div,
+					Tag::Div,
+					Tag::Span,
+					Tag::P,
+					Tag::Button,
+					Tag::Section,
+					Tag::Ul,
+					Tag::Li,
+					Tag::A,
+					Tag::Label,
+					Tag::Input,
+					Tag::Textarea,
+				];
+				let tag = rng.pick(&TAGS);
+				let el = ui.create(tag);
+				if tag == Tag::A {
+					ui.set_attr(el, "href", "#");
+				}
+				if !field(ui, el) && rng.below(3) > 0 {
+					pool.push(ui.append_text(el, &format!("t{}", rng.below(100))));
+				}
+				ui.append(parent, el);
+				pool.push(el);
+			},
+			5 => pool.push(ui.append_text(parent, &format!("x{}", rng.below(100)))),
+			6 if any != main => ui.remove(any),
+			7 if any != main && ui.node(any).parent.is_some() => ui.detach(any),
+			8 | 9 if any != main && !inside(ui, parent, any) => {
+				let kids = ui.node(parent).children.clone();
+				let before = (!kids.is_empty() && rng.below(2) == 0)
+					.then(|| rng.pick(&kids))
+					.filter(|&before| before != any);
+				if ui.node(any).parent.is_some() {
+					ui.detach(any);
+				}
+				ui.insert_before(parent, any, before);
+			},
+			10 => toggle(ui, inner, "aria-hidden", "true"),
+			11 => toggle(ui, inner, "inert", ""),
+			12 => toggle(ui, inner, "aria-label", "L"),
+			13 | 14 => {
+				const STYLES: [&str; 12] = [
+					"",
+					"display:none",
+					"visibility:hidden",
+					"display:contents",
+					"display:flex",
+					"height:20px;overflow:auto",
+					"height:15px;overflow:hidden",
+					"position:sticky;top:0",
+					"position:fixed;top:5px",
+					"position:absolute;left:3px;top:2px",
+					"transform:translateX(5px)",
+					"width:10px;white-space:pre-wrap",
+				];
+				ui.set_style(inner, rng.pick(&STYLES));
+			},
+			15 => {
+				const ROLES: [&str; 5] = ["none", "group", "list", "listitem", "presentation"];
+				if ui.attr(inner, "role").is_some() {
+					ui.remove_attr(inner, "role");
+				} else {
+					ui.set_attr(inner, "role", rng.pick(&ROLES));
+				}
+			},
+			16 => {
+				let name = rng.pick(&["id", "aria-labelledby", "aria-describedby", "for"]);
+				ui.set_attr(inner, name, format!("r{}", rng.below(6)));
+			},
+			17 => {
+				let value = format!("v{} w{}\nline", rng.below(100), rng.below(10));
+				match ui.node(any).kind {
+					NodeKind::Text(_) => ui.set_text(any, &value[..rng.below(4)]),
+					NodeKind::Element(Tag::Input | Tag::Textarea) => ui.set_input_value(any, &value),
+					NodeKind::Element(Tag::Button) if inside(ui, any, ui.root()) => ui.focus(any),
+					NodeKind::Element(_) => {},
+				}
+			},
+			18 if inner != main && rng.below(3) == 0 => ui.clear_children(inner),
+			19 if matches!(ui.node(inner).kind, NodeKind::Element(Tag::Div))
+				&& !lists.contains(&inner) =>
+			{
+				ui.set_style(inner, "display:block;height:100px;overflow:auto");
+				ui.set_uniform_items(inner, 1000, 20.0);
+				lists.push(inner);
+			},
+			_ => {},
+		}
+	}
+
+	#[test]
+	fn incremental_updates_keep_the_platform_tree_through_random_mutations() {
+		for seed in 0..120 {
+			let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (seed << 1 | 1));
+			let (mut app, main, _) = app(0);
+			let (mut pool, mut lists) = (vec![main], Vec::new());
+			for _ in 0..80 {
+				mutate(&mut app.ui, &mut rng, &mut pool, &mut lists, main);
+			}
+			app.ui.update(0.0);
+			let first = app
+				.ui
+				.accessibility_update(Some("T"), false)
+				.expect("first tree");
+			let mut platform = Tree::new(first, true);
+			for step in 0..60 {
+				// Now and then frames go by without an update for longer than
+				// the record holds (an idle client, a hidden window), as nodes
+				// come and go.
+				let churn = if rng.below(8) == 0 {
+					100 + rng.below(300)
+				} else {
+					0
+				};
+				for _ in 0..churn {
+					let span = app.ui.create(Tag::Span);
+					app.ui.append(main, span);
+					app.ui.remove(span);
+				}
+				for _ in 0..=rng.below(6) + churn / 5 {
+					mutate(&mut app.ui, &mut rng, &mut pool, &mut lists, main);
+				}
+				lists.retain(|&list| app.ui.contains(list));
+				for &list in &lists {
+					let items: Vec<NodeId> = app
+						.ui
+						.node(list)
+						.children
+						.iter()
+						.copied()
+						.filter(|&c| !app.ui.node(c).is_text())
+						.collect();
+					app.ui.set_mounted_items(list, rng.below(900), &items);
+				}
+				app.ui.update(0.0);
+				if let Some(update) = app.ui.accessibility_update(Some("T"), false) {
+					assert!(
+						update.tree.is_none(),
+						"seed {seed} step {step}: an update lists children the platform lacks"
+					);
+					platform.update_and_process_changes(update, &mut Quiet);
+				}
+				assert_eq!(held(&platform), fresh(&app), "seed {seed} step {step}");
+			}
+		}
+	}
 }
