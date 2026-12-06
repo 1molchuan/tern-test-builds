@@ -126,7 +126,15 @@ static CONNECTION: LazyLock<Result<(XCBConnection, usize), String>> = LazyLock::
 	// Connecting loads libxcb on first use and panics when it is missing
 	// (Wayland-only systems): load it here to report that instead.
 	x11rb::xcb_ffi::load_libxcb().map_err(|err| format!("cannot load libxcb: {err}"))?;
-	XCBConnection::connect(None).map_err(|err| format!("cannot connect to the X server: {err}"))
+	let (conn, screen) = XCBConnection::connect(None)
+		.map_err(|err| format!("cannot connect to the X server: {err}"))?;
+	// libxcb takes the screen from `$DISPLAY` (`:0.N`) without checking that
+	// the server has it; everything after indexes the setup's roots by it.
+	let screens = conn.setup().roots.len();
+	if screen >= screens {
+		return Err(format!("$DISPLAY names screen {screen}, but the X server has {screens}"));
+	}
+	Ok((conn, screen))
 });
 
 /// The X server connection, opened once, with its default screen.
