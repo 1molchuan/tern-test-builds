@@ -2749,10 +2749,17 @@ impl StencilView {
 	/// Presents the frames drawn while `on` inside the Core Animation
 	/// transaction (`presentsWithTransaction`): the drawable of a size change
 	/// shows in the same commit as the view's new bounds, instead of the old
-	/// one stretched to them until a later refresh.
+	/// one stretched to them until a later refresh. The window turns the
+	/// layer's flag on as it takes the size ([`Self::resizing`] says so), once
+	/// the frame another thread is presenting is out: one presented after the
+	/// flag turned on would open a transaction on that thread, whose commit
+	/// lays UIKit's views out off the main thread. Off is safe here: while
+	/// the flag was on, every frame presented on the main thread.
 	fn set_resizing(&self, on: bool) {
 		self.ivars().resizing.set(on);
-		self.metal_layer().setPresentsWithTransaction(on);
+		if !on {
+			self.metal_layer().setPresentsWithTransaction(false);
+		}
 	}
 
 	/// Size or scale changed: `resized` then a synchronous `frame`.

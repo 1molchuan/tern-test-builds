@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The first launch after installing no longer stalls iOS's launch while Tern prepares its graphics, which could get Tern closed on slower iPhones and iPads
+- Tern on iPhone and iPad no longer crashes, at times while you type or as it comes back from the background, when the keyboard or the window changes size as a frame is being shown
 
 #### Linux
 

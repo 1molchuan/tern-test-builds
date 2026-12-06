@@ -2046,7 +2046,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					surface.configure(&self.gpu, width, height);
 				}
 			}
-			#[cfg(target_os = "macos")]
+			// Through the surface, which first waits out the frame another
+			// thread is presenting the other way; the iOS host only says it
+			// resizes and leaves turning the flag on to this.
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			surface.set_present_with_transaction(host.live_resizing());
 		}
 		if !self.setup_ok(host, scope) {

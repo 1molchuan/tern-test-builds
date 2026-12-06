@@ -152,7 +152,6 @@ impl backend::Surface<Metal> for Surface {
 			Acquired::Ready(Drawable {
 				raw: Obj(ProtocolObject::from_retained(drawable)),
 				texture,
-				layer: Obj::clone(&self.layer),
 				presented: Arc::clone(&self.presented),
 			})
 		})
@@ -163,7 +162,6 @@ impl backend::Surface<Metal> for Surface {
 pub struct Drawable {
 	raw:       Obj<ProtocolObject<dyn MTLDrawable>>,
 	texture:   Texture,
-	layer:     Obj<CAMetalLayer>,
 	presented: Arc<AtomicBool>,
 }
 
@@ -179,11 +177,6 @@ impl Drawable {
 	/// The Metal drawable.
 	pub(super) fn raw(&self) -> &ProtocolObject<dyn MTLDrawable> {
 		&self.raw
-	}
-
-	/// Its layer, whose `presentsWithTransaction` says how to present it.
-	pub(super) fn layer(&self) -> &CAMetalLayer {
-		&self.layer
 	}
 
 	/// It is being presented: its layer presented a drawable.
