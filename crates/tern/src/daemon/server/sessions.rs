@@ -1023,14 +1023,22 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Procs { client: from, id });
 				});
-				let sampler = match request {
+				let started = match request {
 					ProcsRequest::Vitals { .. } => {
-						Sampler::Vitals(stencil_procs::VitalsMonitor::start(every, wake))
+						stencil_procs::VitalsMonitor::start(every, wake).map(Sampler::Vitals)
 					},
-					ProcsRequest::Load { panes, .. } => {
-						Sampler::Load { monitor: stencil_procs::Monitor::start(every, wake), panes }
+					ProcsRequest::Load { panes, .. } => stencil_procs::Monitor::start(every, wake)
+						.map(|monitor| Sampler::Load { monitor, panes }),
+					_ => stencil_procs::Monitor::start(every, wake).map(Sampler::Procs),
+				};
+				let sampler = match started {
+					Ok(sampler) => sampler,
+					Err(error) => {
+						tracing::warn!(client = from, id, %error, "cannot start a process sampler");
+						let reply = ProcsReply::Failed(format!("Cannot start the process sampler: {error}"));
+						send_procs(&client.conn.tx, id, serde_json::to_string(&reply));
+						return;
 					},
-					_ => Sampler::Procs(stencil_procs::Monitor::start(every, wake)),
 				};
 				tracing::debug!(client = from, id, every_ms, "daemon process session opened");
 				client

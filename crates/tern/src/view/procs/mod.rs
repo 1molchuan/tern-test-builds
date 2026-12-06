@@ -336,7 +336,11 @@ mod live {
 				if !on {
 					return;
 				}
-				self.monitor = Some(Monitor::start(interval, self.wake.clone()));
+				match Monitor::start(interval, self.wake.clone()) {
+					Ok(monitor) => self.monitor = Some(monitor),
+					// Tried again on the next run.
+					Err(error) => tracing::warn!(%error, "cannot start the process sampler"),
+				}
 				self.told = Some((true, interval));
 				return;
 			}

@@ -30,13 +30,14 @@
 //!
 //! use stencil_thread::Wake;
 //!
-//! let monitor = stencil_procs::Monitor::start(Duration::from_secs(1), Wake::Noop);
+//! let monitor = stencil_procs::Monitor::start(Duration::from_secs(1), Wake::Noop)?;
 //! std::thread::sleep(Duration::from_millis(100));
 //! if let Some(snapshot) = monitor.latest() {
 //! 	let busiest = snapshot.procs.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu));
 //! 	println!("{:?}", busiest.map(|p| &p.name));
 //! }
 //! # }
+//! # Ok::<(), std::io::Error>(())
 //! ```
 
 use std::{path::PathBuf, time::Duration};

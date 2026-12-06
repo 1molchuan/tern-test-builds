@@ -3,6 +3,7 @@
 
 #[cfg(desktop)]
 use std::{
+	io,
 	path::Path,
 	sync::Arc,
 	thread::JoinHandle,
@@ -438,7 +439,11 @@ struct Control {
 #[cfg(desktop)]
 impl VitalsMonitor {
 	/// Starts the thread: samples at once, then every `interval`.
-	pub fn start(interval: Duration, wake: Wake) -> Self {
+	///
+	/// # Errors
+	///
+	/// The OS refused the thread (out of memory or thread slots).
+	pub fn start(interval: Duration, wake: Wake) -> io::Result<Self> {
 		let shared = Arc::new(Shared {
 			control: Mutex::new(Control { interval, paused: false, refresh: false, stop: false }),
 			changed: Condvar::new(),
@@ -448,9 +453,8 @@ impl VitalsMonitor {
 			.spawn({
 				let shared = shared.clone();
 				move || run(&shared, &wake)
-			})
-			.expect("spawn the vitals thread");
-		Self { shared, thread: Some(thread) }
+			})?;
+		Ok(Self { shared, thread: Some(thread) })
 	}
 
 	/// The latest sample, `None` before the first one landed.

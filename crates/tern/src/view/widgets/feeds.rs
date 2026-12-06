@@ -338,7 +338,14 @@ fn sample_here(feeds: &mut Feeds, on: bool) {
 			}
 		},
 		None if on => {
-			feeds.monitor = Some(stencil_procs::VitalsMonitor::start(EVERY, feeds.wake.clone()));
+			match stencil_procs::VitalsMonitor::start(EVERY, feeds.wake.clone()) {
+				Ok(monitor) => feeds.monitor = Some(monitor),
+				Err(error) => {
+					tracing::warn!(%error, "cannot start the vitals sampler");
+					// Tried again the next time the meters show.
+					feeds.sampling = false;
+				},
+			}
 		},
 		None => {},
 	}
@@ -469,7 +476,13 @@ impl ProcFeed {
 			if !stencil_procs::SUPPORTED {
 				return None;
 			}
-			ProcSource::Here(stencil_procs::Monitor::start(every, feeds.wake.clone()))
+			match stencil_procs::Monitor::start(every, feeds.wake.clone()) {
+				Ok(monitor) => ProcSource::Here(monitor),
+				Err(error) => {
+					tracing::warn!(%error, "cannot start the process sampler");
+					return None;
+				},
+			}
 		} else {
 			let client = app.session.screen_client(host).filter(|c| c.runs_procs())?;
 			let session = client.procs_session();

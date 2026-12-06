@@ -1,6 +1,7 @@
 //! The background sampler thread.
 
 use std::{
+	io,
 	sync::Arc,
 	thread::JoinHandle,
 	time::{Duration, Instant},
@@ -40,7 +41,11 @@ struct Control {
 
 impl Monitor {
 	/// Starts the sampler thread.
-	pub fn start(interval: Duration, wake: Wake) -> Self {
+	///
+	/// # Errors
+	///
+	/// The OS refused the thread (out of memory or thread slots).
+	pub fn start(interval: Duration, wake: Wake) -> io::Result<Self> {
 		let shared = Arc::new(Shared {
 			control: Mutex::new(Control { interval, paused: false, refresh: false, stop: false }),
 			changed: Condvar::new(),
@@ -50,9 +55,8 @@ impl Monitor {
 			.spawn({
 				let shared = shared.clone();
 				move || run(&shared, &wake)
-			})
-			.expect("spawn the process sampler thread");
-		Self { shared, thread: Some(thread) }
+			})?;
+		Ok(Self { shared, thread: Some(thread) })
 	}
 
 	/// The latest snapshot, `None` before the first one landed.
@@ -175,7 +179,8 @@ mod tests {
 			Wake::new(move || {
 				wakes.fetch_add(1, Ordering::SeqCst);
 			})
-		});
+		})
+		.unwrap();
 		let first = until(&monitor, 1);
 		let later = until(&monitor, 2);
 		assert!(later.seq > first.seq);
@@ -184,7 +189,7 @@ mod tests {
 
 	#[test]
 	fn paused_holds_until_refresh() {
-		let monitor = Monitor::start(Duration::from_millis(10), Wake::Noop);
+		let monitor = Monitor::start(Duration::from_millis(10), Wake::Noop).unwrap();
 		until(&monitor, 1);
 		monitor.set_paused(true);
 		let held = monitor.latest().unwrap().seq;
