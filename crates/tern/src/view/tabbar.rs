@@ -53,7 +53,8 @@
 //! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
 //! ([`SWAP_OUT_MS`]). Selecting another tab glides the fill the same way
-//! (`update_tabs`); a title or a status change snaps. The fill holds still
+//! (`update_tabs`); a title or a status change snaps, and a fill on its way
+//! goes on to where its tab now is ([`refit`]). The fill holds still
 //! over the frame that shows the tab it glides to ([`hold_motion`]); a
 //! press on a tab lets it set off before then ([`select`]).
 
@@ -192,8 +193,11 @@ struct Motion {
 	/// `.tb-pill`, and `.tb-view` with closed tabs' last frames.
 	nodes: Vec<NodeId>,
 	/// `.tb-view`: the strip's view as tabs opened or closed, which closed
-	/// tabs fade out in and the fill flows in ([`animate_tabs`]).
-	view:  Option<NodeId>,
+	/// tabs fade out in and the fill flows in ([`animate_tabs`]), and where
+	/// it sits in the strip's content.
+	view:  Option<(NodeId, Vec2)>,
+	/// The fill flowing to the active tab ([`glide`]).
+	flow:  Option<Flow>,
 	/// The end.
 	timer: Option<TimerId>,
 }
@@ -201,11 +205,29 @@ struct Motion {
 /// Where the active fill sits: what [`glide`] flows it from and to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
+	/// The active tab ([`TabRow::id`]).
+	tab:   u64,
 	/// The active tab's box in the px of what the fill flows in: the strip's
 	/// content ([`placed`]) or its view ([`seen`]).
 	rect:  Rect,
 	/// Its color label.
 	color: Option<TabColor>,
+}
+
+/// The active fill on its way ([`glide`]): what [`refit`] reshapes when the
+/// tab it flows to moves or resizes before it lands.
+#[derive(Clone, Copy, Debug)]
+struct Flow {
+	/// `.tb-pill`.
+	pill:  NodeId,
+	/// Its liquid body's animation ([`liquid_frames`]).
+	body:  AnimId,
+	/// Its shape.
+	shape: Pill,
+	/// The box it flows from.
+	from:  Rect,
+	/// Where it flows to.
+	to:    Spot,
 }
 
 /// Mounted tab bar refs.
@@ -1131,7 +1153,8 @@ fn sync_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 
 /// Refills the tab buttons of the same tabs in place. Selecting another
 /// tab lands any motion under way and, where the active tab is a floating
-/// fill, glides the fill there ([`glide`]).
+/// fill, glides the fill there ([`glide`]); a fill on its way while tabs
+/// resize goes on to where its tab now is ([`refit`]).
 fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let selected = rows.iter().zip(before).any(|(n, o)| n.on != o.on);
 	let pill = pill(app);
@@ -1171,7 +1194,6 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			&& to.rect.w > 0.0
 		{
 			let mut motion = Motion::default();
-			let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map_or(0, |r| r.id);
 			let shown: &Tern = app;
 			let tabs: Vec<(u64, NodeId, Rect, Rect)> = shown
 				.tabbar
@@ -1182,7 +1204,7 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 					(item.id, item.root, place, place)
 				})
 				.collect();
-			let labels = labels(&shown.ui, (active(before), active(rows)), tabs);
+			let labels = labels(&shown.ui, (from.tab, to.tab), tabs);
 			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to, &labels);
 			motion.timer = Some(app.ui.after(ms, end_motion));
 			app.tabbar.motion = Some(motion);
@@ -1190,6 +1212,8 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 				hold_motion(app);
 			}
 		}
+	} else if resized {
+		refit(app);
 	}
 	if selected {
 		let tabs = app.tabbar.tabs;
@@ -1203,7 +1227,7 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 fn spot(app: &mut Tern, rows: &[TabRow]) -> Option<Spot> {
 	let on = rows.iter().find(|r| r.on)?;
 	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
-	Some(Spot { rect: placed(app, root), color: on.color })
+	Some(Spot { tab: on.id, rect: placed(app, root), color: on.color })
 }
 
 /// Where the active fill sits among `rows` (the tabs the strip shows): the
@@ -1212,7 +1236,7 @@ fn spot(app: &mut Tern, rows: &[TabRow]) -> Option<Spot> {
 fn spot_last(app: &Tern, rows: &[TabRow]) -> Option<Spot> {
 	let on = rows.iter().find(|r| r.on)?;
 	let root = app.tabbar.items.iter().find(|item| item.id == on.id)?.root;
-	Some(Spot { rect: placed_last(app, root), color: on.color })
+	Some(Spot { tab: on.id, rect: placed_last(app, root), color: on.color })
 }
 
 /// Rebuilds the tab buttons; the strip animates from tabs it showed
@@ -1436,6 +1460,16 @@ enum Pill {
 	Capsule,
 }
 
+impl Pill {
+	/// Its corner radius on tab box `tab` (px).
+	fn radius(self, tab: Rect) -> f64 {
+		match self {
+			Self::Capsule => f64::from(tab.h) / 2.0,
+			Self::Rounded => 8.0,
+		}
+	}
+}
+
 /// How the window draws the active tab's fill: a pill that glides, unless
 /// rail, whose column marks the open tab as a card in place.
 fn pill(app: &Tern) -> Option<Pill> {
@@ -1492,14 +1526,14 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			}
 			let active_was = before.iter().find(|r| r.on).and_then(|r| {
 				let &rect = was.get(&r.id)?;
-				Some((r.id, Spot { rect, color: r.color }))
+				Some(Spot { tab: r.id, rect, color: r.color })
 			});
 			(leaving, active_was)
 		},
 		FlipMotion::Spring(TAB_SPRING, Fill::Backwards),
 		|app, tab| {
 			if let Some(row) = on.filter(|row| row.id == tab.key) {
-				active = Some((row.id, Spot { rect: tab.to, color: row.color }));
+				active = Some(Spot { tab: row.id, rect: tab.to, color: row.color });
 			}
 			shown.push((tab.key, tab.node, tab.from.unwrap_or(tab.to), tab.to));
 			if tab.from.is_some() {
@@ -1540,7 +1574,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	// After the tabs, so the first tab stays the strip's first child.
 	let layer = ui!(ui, host => <span class="tb-view" aria-hidden="true"/>).root;
 	pin(ui, layer, view);
-	motion.view = Some(layer);
+	motion.view = Some((layer, view.origin()));
 	motion.nodes.push(layer);
 	for (node, place) in leaving {
 		pin(ui, node, place);
@@ -1552,14 +1586,14 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	}
 	let pill = pill(app);
 	let ui = &mut app.ui;
-	let switched = if let (Some((old, from)), Some((new, to))) = (active_was, active)
+	let switched = if let (Some(from), Some(to)) = (active_was, active)
 		&& !swap
 		&& let Some(pill) = pill
-		&& (old != new || from.rect != to.rect)
+		&& (from.tab != to.tab || from.rect != to.rect)
 	{
-		let labels = labels(ui, (old, new), shown);
+		let labels = labels(ui, (from.tab, to.tab), shown);
 		span = span.max(glide(ui, host, pill, &mut motion, from, to, &labels));
-		old != new
+		from.tab != to.tab
 	} else {
 		false
 	};
@@ -1576,8 +1610,8 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 /// body on its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
 /// (`.flying` on `host`). Its `.tb-fill` layers wear the old tab's color label
 /// and the new one's ([`color`]) and crossfade on the leading end's spring, so
-/// it hands back exactly the new tab's fill. Records it in `motion` and
-/// returns how long it takes (ms).
+/// it hands back exactly the new tab's fill. Records it in `motion` (its
+/// [`Flow`] too) and returns how long it takes (ms).
 fn glide(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,
@@ -1589,18 +1623,16 @@ fn glide(
 ) -> f64 {
 	let (a, b) = (from.rect, to.rect);
 	let over = a.union(&b);
-	let into = motion.view.unwrap_or(host);
+	let into = motion.view.map_or(host, |(view, _)| view);
 	let pill = ui!(ui, into => <span class="tb-pill" aria-hidden="true"/>).root;
 	pin(ui, pill, over);
 	ui.add_class(host, "flying");
-	let radius = match shape {
-		Pill::Capsule => f64::from(b.h) / 2.0,
-		Pill::Rounded => 8.0,
-	};
-	let (keys, leads, ms) = liquid_frames(over, (a, b), radius);
+	let (keys, leads, ms) = liquid_frames(over, (a, b), shape.radius(b));
 	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
-	motion.anims.push(ui.animate(pill, keys, t));
+	let body = ui.animate(pill, keys, t);
+	motion.anims.push(body);
 	motion.nodes.push(pill);
+	motion.flow = Some(Flow { pill, body, shape, from: a, to });
 	ink(ui, motion, (a, b), &leads, labels, t);
 	// The new tab's fill comes in over the old one's as that goes (one
 	// layer, still, when their colors match).
@@ -1625,6 +1657,41 @@ fn glide(
 		}
 	}
 	span
+}
+
+/// Lands the fill on its way ([`Flow`]) where the tab it flows to is now,
+/// after a title or a status change moved or resized that tab: the fill
+/// goes on from the same point of its way to the tab's new box, rather
+/// than landing on the one the tab left and holding there over half its
+/// title until the motion ends.
+fn refit(app: &mut Tern) {
+	let Some(motion) = &app.tabbar.motion else {
+		return;
+	};
+	let Some(flow) = motion.flow else {
+		return;
+	};
+	let origin = motion.view.map_or(Vec2::ZERO, |(_, origin)| origin);
+	let Some(root) = app
+		.tabbar
+		.items
+		.iter()
+		.find(|item| item.id == flow.to.tab)
+		.map(|item| item.root)
+	else {
+		return;
+	};
+	let to = placed(app, root) - origin;
+	if to == flow.to.rect {
+		return;
+	}
+	let over = flow.from.union(&to);
+	let (keys, ..) = liquid_frames(over, (flow.from, to), flow.shape.radius(to));
+	pin(&mut app.ui, flow.pill, over);
+	app.ui.anim_set_keyframes(flow.body, keys);
+	if let Some(motion) = &mut app.tabbar.motion {
+		motion.flow = Some(Flow { to: Spot { rect: to, ..flow.to }, ..flow });
+	}
 }
 
 /// A tab's label as the gliding fill passes over it ([`glide`], [`ink`]):

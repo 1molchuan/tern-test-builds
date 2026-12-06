@@ -2,7 +2,10 @@
 
 use super::{
 	AnimControl, AnimId, AnimPlayState, KeyframeSpec,
-	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
+	effect::{
+		Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, reduce_tracks,
+		resolve,
+	},
 	next_id, refresh,
 	timing::Timing,
 };
@@ -85,6 +88,28 @@ impl Document {
 	/// ```
 	pub fn anim_defer_start(&mut self, id: AnimId) {
 		self.anim_control(id, |e, now| e.defer(now, DEFER_TICKS));
+	}
+
+	/// Swaps animation `id`'s keyframes for `keyframes`, read as
+	/// [`Self::animate`] reads them (WAAPI `KeyframeEffect.setKeyframes()`).
+	/// Its timing, current time, play state, a deferred start and its
+	/// [`crate::Ui::on_finish`] callbacks stay: a motion whose destination
+	/// moved on the way goes on from where it is in its run, to the new one.
+	pub fn anim_set_keyframes(&mut self, id: AnimId, keyframes: Vec<KeyframeSpec>) {
+		let Some(node) = self.anim_node(id) else {
+			return;
+		};
+		crate::style::resolve_deferred(self, node);
+		let Some(n) = self.nodes.get(node) else {
+			return;
+		};
+		let mut tracks = tracks(keyframes, &n.style.base);
+		self.anim_control(id, |e, _| {
+			if e.reduced {
+				reduce_tracks(&mut tracks, &e.timing);
+			}
+			e.tracks = tracks;
+		});
 	}
 
 	/// Pauses an effect (a WAAPI or CSS animation, a CSS transition) at its

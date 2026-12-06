@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The selected tab's highlight no longer stops halfway across its title when you move to another pane right after switching tabs
+
 #### omp & agent chats
 
 - omp's composer no longer hides below the quick terminal's card in its Summon style

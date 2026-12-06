@@ -473,6 +473,29 @@ fn a_deferred_start_holds_the_first_frame_until_two_ticks_pass() {
 }
 
 #[test]
+fn new_keyframes_go_on_from_the_same_point_of_the_run() {
+	let mut h = Harness::new("");
+	h.restyle(style(&[]));
+	let timing = Timing { duration: 100.0, fill: Fill::Forwards, ..Timing::default() };
+	let id = h.animate(vec![opacity_frame(None, "0"), opacity_frame(None, ".4")], timing);
+	h.doc.anim_defer_start(id);
+	h.doc
+		.anim_set_keyframes(id, vec![opacity_frame(None, ".2"), opacity_frame(None, "1")]);
+	assert_close(h.opacity(), 0.2);
+	h.at(40.0);
+	h.at(48.0);
+	assert_close(h.opacity(), 0.2);
+	h.at(98.0);
+	assert_close(h.opacity(), 0.6);
+	h.doc
+		.anim_set_keyframes(id, vec![opacity_frame(None, "0"), opacity_frame(None, ".5")]);
+	assert_close(h.opacity(), 0.25);
+	assert!(!h.at(148.0), "it still ends a duration after its start");
+	assert_eq!(h.doc.take_finished(), vec![id]);
+	assert_close(h.opacity(), 0.5);
+}
+
+#[test]
 fn waapi_fill_forwards_is_replaced_by_later_fill() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[]));
