@@ -24,7 +24,7 @@ use objc2_foundation::{
 	NSURL,
 };
 
-use super::view::StencilView;
+use super::{Post as _, view::StencilView};
 use crate::{DRect, Event, HostError, ShareData, ShareMenu};
 
 thread_local! {
@@ -50,7 +50,7 @@ pub fn share(view: &StencilView, data: &ShareData, anchor: DRect) -> Result<(), 
 	let items = items(data).ok_or(HostError::Unsupported)?;
 	let subject = data.title.as_deref().map(NSString::from_str);
 	let bound = MainThreadBound::new((Weak::from(view), items, subject), view.mtm());
-	DispatchQueue::main().exec_async(move || {
+	DispatchQueue::main().post(move || {
 		let Some(mtm) = MainThreadMarker::new() else {
 			return;
 		};

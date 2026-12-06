@@ -48,6 +48,7 @@ use objc2_foundation::{NSNotFound, NSObjectProtocol, NSPoint, NSProcessInfo, NSR
 use objc2_web_kit::WKWebView;
 
 use super::{
+	Post as _,
 	keys::{self, Modifier, Stroke},
 	webview::{Target, WebView},
 };
@@ -659,7 +660,7 @@ fn after(web: &WKWebView, queue: Queue, settled: Box<dyn FnOnce()>, then: impl F
 	let wait = if hooked { PATIENCE } else { FALLBACK };
 	let late = MainThreadBound::new((once, late_settled), web.mtm());
 	let when = DispatchTime::try_from(wait).unwrap_or(DispatchTime::NOW);
-	let _ = DispatchQueue::main().after(when, move || {
+	let _ = DispatchQueue::main().post_after(when, move || {
 		// SAFETY: this closure runs on the main queue.
 		let mtm = unsafe { objc2::MainThreadMarker::new_unchecked() };
 		let (once, settled) = late.into_inner(mtm);

@@ -43,6 +43,7 @@ use objc2_quartz_core::{
 };
 
 use super::{
+	Post as _,
 	a11y::Accessibility,
 	cursor::{self, ns_cursor},
 	drag::{self, DropTarget, Outgoing, Source},
@@ -1327,7 +1328,7 @@ impl StencilView {
 			return;
 		}
 		let view = MainThreadBound::new(self.retain(), self.mtm());
-		DispatchQueue::main().exec_async(move || {
+		DispatchQueue::main().post(move || {
 			if let Some(mtm) = MainThreadMarker::new() {
 				let view = view.get(mtm);
 				view.ivars().titlebar_relayout.set(false);
@@ -2198,7 +2199,7 @@ impl StencilView {
 			WAITING.with_borrow_mut(|views| views.push(Weak::from(self)));
 		}
 		crate::drawables::when_presentable(&layer, || {
-			DispatchQueue::main().exec_async(draw_waiting);
+			DispatchQueue::main().post(draw_waiting);
 		});
 	}
 

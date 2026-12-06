@@ -35,7 +35,7 @@ use objc2_foundation::{
 };
 
 use super::{
-	app_events,
+	Post as _, app_events,
 	host::{Host, Window},
 	menu, system,
 	view::{StencilView, ViewConfig},
@@ -363,7 +363,7 @@ define_class!(
 			// Released once AppKit is done closing, never inside the
 			// delegate's own callback.
 			let delegate = std::ptr::from_ref(self).addr();
-			DispatchQueue::main().exec_async(move || forget_window(delegate));
+			DispatchQueue::main().post(move || forget_window(delegate));
 		}
 	}
 );

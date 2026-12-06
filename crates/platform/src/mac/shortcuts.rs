@@ -345,7 +345,8 @@ extern "C" fn hot_key_pressed(
 	let Some((owner, accelerator)) = target else {
 		return EVENT_NOT_HANDLED_ERR;
 	};
-	owner.dispatch(Event::GlobalShortcut(accelerator));
+	// An `extern "C"` handler: the app's panic must not unwind out of it.
+	super::contain(|| owner.dispatch(Event::GlobalShortcut(accelerator)));
 	NO_ERR
 }
 

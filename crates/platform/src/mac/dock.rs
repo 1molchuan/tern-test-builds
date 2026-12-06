@@ -20,6 +20,7 @@ use objc2_foundation::{
 	MainThreadMarker, NSData, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 
+use super::Post as _;
 use crate::Progress;
 
 /// Left and right inset of the progress bar (fraction of the tile width).
@@ -120,7 +121,7 @@ impl ProgressBar {
 pub fn after_launch() {
 	static FIRST: Once = Once::new();
 	FIRST.call_once(|| {
-		DispatchQueue::main().exec_async(|| {
+		DispatchQueue::main().post(|| {
 			if let Some(mtm) = MainThreadMarker::new() {
 				install_app_icon(mtm);
 			}

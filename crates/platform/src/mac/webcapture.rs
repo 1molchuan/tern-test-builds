@@ -22,7 +22,7 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSObjectProtocol, NSString};
 use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
-use super::{webcall::js_error, webview::Target};
+use super::{Post as _, webcall::js_error, webview::Target};
 use crate::{
 	DRect, ImageEncoding, WebAnswer, WebViewEvent,
 	webdrive::{EXTENT, MAX_PIXELS},
@@ -154,7 +154,7 @@ fn snapshot(
 		DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
 			DispatchQoS::UserInitiated,
 		))
-		.exec_async(move || {
+		.post(move || {
 			let span = tracing::debug_span!("capture_encode", width, height).entered();
 			let result = encode(&cg, width as usize, height as usize, format)
 				.ok_or_else(|| String::from("capture: the image could not be encoded"));
@@ -164,7 +164,7 @@ fn snapshot(
 			} else {
 				tracing::warn!(width, height, "cannot encode the capture");
 			}
-			DispatchQueue::main().exec_async(move || {
+			DispatchQueue::main().post(move || {
 				// SAFETY: this closure runs on the main queue.
 				let mtm = unsafe { MainThreadMarker::new_unchecked() };
 				target

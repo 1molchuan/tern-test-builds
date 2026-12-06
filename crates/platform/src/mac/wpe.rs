@@ -107,7 +107,7 @@ use stencil_input::Held;
 use stencil_thread::Wake;
 
 use super::{
-	clipboard,
+	Post as _, clipboard,
 	cursor::{self, ns_cursor},
 	input,
 	view::{NOT_FOUND, StencilView, ns_text},
@@ -274,7 +274,7 @@ fn clock(mtm: MainThreadMarker) -> Option<Clock> {
 /// from any thread, the link is the main thread's.
 fn run(tick: Option<Tick>) {
 	*TICK.lock() = tick;
-	DispatchQueue::main().exec_async(|| {
+	DispatchQueue::main().post(|| {
 		let paused = TICK.lock().is_none();
 		LINK.with_borrow(|link| {
 			if let Some(link) = link {
@@ -545,7 +545,7 @@ fn give_back(web: &Weak<Web>, key: usize, n: u64) -> WebRelease {
 		MainThreadMarker::new().expect("frames reach the main thread"),
 	);
 	WebRelease::new(move || {
-		DispatchQueue::main().exec_async(move || {
+		DispatchQueue::main().post(move || {
 			let Some(mtm) = MainThreadMarker::new() else {
 				return;
 			};
@@ -1572,7 +1572,7 @@ impl PageView {
 	/// goes back to the page.
 	fn show_menu(&self, entries: Vec<agent::MenuEntry>) {
 		let view = MainThreadBound::new(self.retain(), self.mtm());
-		DispatchQueue::main().exec_async(move || {
+		DispatchQueue::main().post(move || {
 			let Some(mtm) = MainThreadMarker::new() else {
 				return;
 			};
@@ -1786,7 +1786,7 @@ fn close_later(slot: &Weak<RefCell<Option<Inspector>>>) {
 		return;
 	};
 	let inspector = MainThreadBound::new(inspector, mtm);
-	DispatchQueue::main().exec_async(move || {
+	DispatchQueue::main().post(move || {
 		if let Some(mtm) = MainThreadMarker::new() {
 			drop(inspector.into_inner(mtm));
 		}
@@ -1915,7 +1915,7 @@ fn unplaced(web: &Rc<Web>, mtm: MainThreadMarker) {
 	};
 	let queued = DispatchTime::try_from(UNPLACED)
 		.ok()
-		.map(|when| DispatchQueue::main().after(when, stop));
+		.map(|when| DispatchQueue::main().post_after(when, stop));
 	if !matches!(queued, Some(Ok(()))) {
 		tracing::debug!("a hidden web view's page stays presented");
 	}
@@ -2511,7 +2511,7 @@ fn open(
 	}
 	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
 	let engine = Engine::get(caps)?;
-	Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
+	Pump::start(engine.glib(), || DispatchQueue::main().post(Pump::ready));
 	engine.page(store, proxy, report(web, target, address), sink(web))
 }
 
@@ -2548,7 +2548,7 @@ fn resumed(page: &Page) -> bool {
 /// threads' news drained on the main queue.
 fn agent_caps() -> (Caps, Wake) {
 	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
-	(caps, Wake::new(|| DispatchQueue::main().exec_async(agent::drain)))
+	(caps, Wake::new(|| DispatchQueue::main().post(agent::drain)))
 }
 
 /// The app's host process, started when none runs ([`agent::Host::get`]),
@@ -2578,7 +2578,7 @@ pub fn start_ahead() {
 		let Ok(when) = DispatchTime::try_from(START_AHEAD) else {
 			return;
 		};
-		let queued = DispatchQueue::main().after(when, || {
+		let queued = DispatchQueue::main().post_after(when, || {
 			if enabled() {
 				let (caps, wake) = agent_caps();
 				agent::start_ahead(caps, wake);

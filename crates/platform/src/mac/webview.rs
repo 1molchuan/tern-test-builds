@@ -93,7 +93,7 @@ use objc2_web_kit::{
 
 #[cfg(feature = "webview-drive")]
 use super::webcall::Driver;
-use super::{view::StencilView, webinput, webstore};
+use super::{Post as _, view::StencilView, webinput, webstore};
 use crate::{
 	DRect, Event, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	keycodes::vk,
@@ -1406,13 +1406,13 @@ impl WebViews {
 			DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
 				DispatchQoS::UserInitiated,
 			))
-			.exec_async(move || {
+			.post(move || {
 				let _span = tracing::trace_span!("snapshot_pixels", id = id.0).entered();
 				let Some(still) = pixels(&cg) else {
 					tracing::warn!(id = id.0, "cannot read the web view snapshot's pixels");
 					return;
 				};
-				DispatchQueue::main().exec_async(move || {
+				DispatchQueue::main().post(move || {
 					// SAFETY: this closure runs on the main queue.
 					let mtm = unsafe { MainThreadMarker::new_unchecked() };
 					let view = target.into_inner(mtm);

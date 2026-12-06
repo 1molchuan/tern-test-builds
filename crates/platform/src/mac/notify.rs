@@ -43,7 +43,7 @@ use objc2_user_notifications::{
 };
 use parking_lot::Mutex;
 
-use super::view::StencilView;
+use super::{Post as _, view::StencilView};
 use crate::{Event, HostError, Notification, NotificationAction};
 
 /// The last authorization answer was a refusal.
@@ -130,7 +130,7 @@ define_class!(
 				};
 				let action = (!pushed && &*chosen != default).then(|| chosen.to_string());
 				if let Some(id) = id {
-					DispatchQueue::main().exec_async(move || clicked(id, action));
+					DispatchQueue::main().post(move || clicked(id, action));
 				}
 			}
 			handler.call(());
@@ -317,7 +317,7 @@ fn authorize(
 		let Some(request) = held.lock().take() else {
 			return;
 		};
-		DispatchQueue::main().exec_async(move || {
+		DispatchQueue::main().post(move || {
 			let Some(mtm) = MainThreadMarker::new() else {
 				return;
 			};

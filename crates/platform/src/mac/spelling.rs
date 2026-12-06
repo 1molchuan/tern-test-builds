@@ -22,6 +22,8 @@ use objc2_app_kit::NSSpellChecker;
 use objc2_foundation::{NSArray, NSInteger, NSRange, NSString, NSTextCheckingType};
 use stencil_thread::{Builder, Qos};
 
+use super::Post as _;
+
 /// A unit of work for the spelling thread; `None` when `AppKit` failed to
 /// load.
 type Job = Box<dyn FnOnce(Option<&Speller>) + Send>;
@@ -92,7 +94,7 @@ impl Speller {
 	/// once, on the spelling thread.
 	fn load() -> Option<Self> {
 		if PREPARED.get().is_none() {
-			DispatchQueue::main().exec_async(|| {
+			DispatchQueue::main().post(|| {
 				if let Some(main) = MainThreadMarker::new() {
 					prepare(main);
 				}

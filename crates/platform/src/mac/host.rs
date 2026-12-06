@@ -28,7 +28,7 @@ use super::notify;
 #[cfg(feature = "share")]
 use super::share;
 use super::{
-	clipboard, dialog, dock, secure_input, shell, shortcuts, system,
+	Post as _, clipboard, dialog, dock, secure_input, shell, shortcuts, system,
 	view::{Deferred, StencilView},
 	window,
 };
@@ -1617,7 +1617,7 @@ impl Proxy {
 		}
 		let view = Arc::clone(&self.view);
 		let queued = Arc::clone(&self.queued);
-		DispatchQueue::main().exec_async(move || {
+		DispatchQueue::main().post(move || {
 			// Cleared before the app runs, so a wake posted meanwhile queues
 			// the next one; acquiring makes the work posted before every
 			// covered wake visible to this one.
