@@ -157,6 +157,15 @@ impl GlAdapter {
 		let (display, current) = Display::open(*desc, es)
 			.inspect_err(|e| tracing::debug!(error = %e, "no OpenGL adapter"))
 			.ok()?;
+		// glow queries these as it starts, and its stand-in for a missing
+		// entry point panics.
+		if let Some(missing) = [c"glGetString", c"glGetStringi", c"glGetIntegerv"]
+			.into_iter()
+			.find(|name| display.proc_address(name).is_null())
+		{
+			tracing::debug!(?missing, "no OpenGL adapter: the GL library lacks an entry point");
+			return None;
+		}
 		// SAFETY: `current` is current on this thread, and EGL (WGL) hands
 		// out its GL entry points by name.
 		let info = unsafe {

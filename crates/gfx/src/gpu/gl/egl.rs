@@ -114,6 +114,10 @@ pub struct Display {
 	buffer_age:   bool,
 	/// `eglSwapBuffersWithDamage{KHR,EXT}`, when advertised and loaded.
 	swap_damage:  Option<SwapBuffersWithDamage>,
+	/// The chosen API's GL library, for the core entry points
+	/// `eglGetProcAddress` need not hand out (before EGL 1.5 without
+	/// `EGL_KHR_get_all_proc_addresses`).
+	client:       Option<libloading::Library>,
 	#[cfg(target_os = "linux")]
 	wayland:      Option<Wayland>,
 	#[cfg(target_os = "linux")]
@@ -125,6 +129,23 @@ pub struct Display {
 unsafe impl Send for Display {}
 // SAFETY: as for `Send`.
 unsafe impl Sync for Display {}
+
+/// The GL library of desktop OpenGL (`desktop`) or OpenGL ES, already
+/// loaded by the driver behind EGL where it has one.
+fn client_library(desktop: bool) -> Option<libloading::Library> {
+	let names: &[&str] = match (desktop, cfg!(target_os = "android")) {
+		(_, true) => &["libGLESv2.so"],
+		(true, false) => &["libOpenGL.so.0", "libGL.so.1"],
+		(false, false) => &["libGLESv2.so.2"],
+	};
+	names.iter().find_map(|name| {
+		// SAFETY: a GL library's initializers have no preconditions, and EGL
+		// has loaded it already wherever its driver draws through it.
+		unsafe { libloading::Library::new(name) }
+			.inspect_err(|e| tracing::debug!(name, error = %e, "no GL library"))
+			.ok()
+	})
+}
 
 impl std::fmt::Debug for Display {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -202,6 +223,7 @@ impl Display {
 			debug,
 			buffer_age,
 			swap_damage,
+			client: None,
 			#[cfg(target_os = "linux")]
 			wayland: (platform == Platform::Wayland)
 				.then(Wayland::load)
@@ -243,6 +265,7 @@ impl Display {
 				self.robustness = robustness;
 				match self.create_context() {
 					Ok(context) => {
+						self.client = client_library(desktop);
 						return Ok(move |egl: Arc<Self>| Current::new(egl, context));
 					},
 					Err(e) => tried.push(format!("{} {robustness:?}: {e}", api_name(desktop))),
@@ -374,13 +397,22 @@ impl Display {
 			.create_context(self.handle, config, None, &attributes)
 	}
 
-	/// The address of GL or EGL function `name`; null where there is none.
+	/// The address of GL or EGL function `name`, from EGL else the API's GL
+	/// library; null where there is none.
 	pub fn proc_address(&self, name: &CStr) -> *const c_void {
-		name
+		if let Some(f) = name
 			.to_str()
 			.ok()
 			.and_then(|name| self.lib.get_proc_address(name))
-			.map_or(ptr::null(), |f| f as *const c_void)
+		{
+			return f as *const c_void;
+		}
+		self
+			.client
+			.as_ref()
+			// SAFETY: the symbol is read as an address, never called here.
+			.and_then(|lib| unsafe { lib.get::<*const c_void>(name.to_bytes_with_nul()) }.ok())
+			.map_or(ptr::null(), |symbol| *symbol)
 	}
 
 	/// Makes `context` current on the calling thread, drawing to `surface`
