@@ -188,7 +188,13 @@ static IDENTITY: OnceLock<AppIdentity> = OnceLock::new();
 /// Sets the process's identity; call before [`run`](crate::run) and before
 /// anything that asks for [`app_identity`] (`#[app]`'s command line does).
 /// Later calls are ignored (returns `false`).
+///
+/// On macOS it also resolves the process's main bundle now, while the
+/// app is where it started: a process outliving a move or removal of its
+/// app keeps it (TLS verification and agents need it).
 pub fn set_app_identity(identity: AppIdentity) -> bool {
+	#[cfg(target_os = "macos")]
+	crate::mac::pin_main_bundle();
 	let set = IDENTITY.set(identity).is_ok();
 	if !set {
 		tracing::debug!("the app identity was already set");

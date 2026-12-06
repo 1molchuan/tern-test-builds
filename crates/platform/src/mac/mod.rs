@@ -121,3 +121,14 @@ fn main_bundle() -> Option<Retained<NSBundle>> {
 	// bundle or nil.
 	unsafe { msg_send![NSBundle::class(), mainBundle] }
 }
+
+/// Resolves the main bundle while the app is where the process started.
+/// macOS resolves it on first use and keeps it, and finds none once the
+/// app was moved or deleted under the running process: `SecPolicyCreateSSL`
+/// then returns NULL (a long-running session daemon's HTTPS fetches
+/// panicked in `SecPolicy::create_ssl`) and the agents are unavailable.
+pub fn pin_main_bundle() {
+	if main_bundle().is_none() {
+		tracing::warn!("macOS finds no main bundle for this process");
+	}
+}

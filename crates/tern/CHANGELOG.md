@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 
 - Tern no longer crashes at launch on macOS 12 and earlier
 - Tern no longer crashes when macOS gives it no open or save panel; the dialog closes as canceled
+- Notifications to your phone and commit avatars keep working when Tern.app is moved or deleted while Tern's background session runs, instead of crashing them
 
 ## 0.9.43
 
