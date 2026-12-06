@@ -274,6 +274,8 @@ mod conventions;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, wasm))]
 mod custom_cursor;
 mod dialog;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod dispatch;
 // Shared libraries loaded at run time: the web engines, Linux's sounds.
 #[cfg(any(
 	all(target_os = "linux", any(feature = "webview", feature = "sound")),

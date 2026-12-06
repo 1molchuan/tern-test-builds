@@ -43,8 +43,8 @@ use objc2_user_notifications::{
 };
 use parking_lot::Mutex;
 
-use super::{Post as _, view::StencilView};
-use crate::{Event, HostError, Notification, NotificationAction};
+use super::view::StencilView;
+use crate::{Event, HostError, Notification, NotificationAction, dispatch::Post as _};
 
 /// The last authorization answer was a refusal.
 static DENIED: AtomicBool = AtomicBool::new(false);
