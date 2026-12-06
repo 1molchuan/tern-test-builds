@@ -168,7 +168,7 @@ impl MarkdownEditor {
 		tr.scroll_into_view();
 		let hooks = hooks::<A>(self.id);
 		self.editor.dispatch(ui, tr, &mut self.kit.views(&hooks));
-		self.settle();
+		self.settle(ui);
 		self.dirty = true;
 		self.epoch = ui.now;
 		overlay::update(self, ui);

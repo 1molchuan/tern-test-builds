@@ -451,7 +451,7 @@ impl MarkdownEditor {
 		self
 			.editor
 			.read_text(ui, &edits, &src, selection, &mut self.kit.views(&hooks));
-		self.caught_up(doc);
+		self.caught_up(ui, doc);
 	}
 
 	/// [`Self::show`] for an editor never shown whose text the host read
@@ -470,24 +470,28 @@ impl MarkdownEditor {
 		self
 			.editor
 			.read_parsed(ui, parsed, Some((0, 0)), &mut self.kit.views(&hooks));
-		self.caught_up(doc);
+		self.caught_up(ui, doc);
 	}
 
 	/// The editor's tree is `doc`'s text as it stands: what follows a read.
-	fn caught_up(&mut self, doc: &Document) {
+	fn caught_up<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		self.version = Some(doc.version);
 		self.find.edited();
-		// Selection changes only: the host reads the selection when told.
-		self.settle();
+		self.settle(ui);
 		self.dirty = true;
 		self.note_summary(doc);
 	}
 
-	/// Drops the events of a call that changes no text (a selection
-	/// placed by the host, an outside change read).
-	fn settle(&mut self) {
+	/// Takes the events of a call that changes no text (a selection placed
+	/// by the host, an outside change read): selection changes are dropped
+	/// (the host reads the selection when told), the slash trigger's go to
+	/// the palette, which follows the trigger's range or closes with it.
+	fn settle<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		for ev in self.editor.take_events() {
 			debug_assert!(!matches!(ev, EditorEvent::Changed(_)), "a text change went unapplied");
+			if matches!(ev, EditorEvent::Trigger { .. } | EditorEvent::TriggerExit { .. }) {
+				chrome::event(self, ui, &ev);
+			}
 		}
 	}
 
@@ -622,7 +626,7 @@ impl MarkdownEditor {
 		self
 			.editor
 			.select_offsets(ui, anchor, head, &mut self.kit.views(&hooks));
-		self.settle();
+		self.settle(ui);
 		self.dirty = true;
 		overlay::update(self, ui);
 	}

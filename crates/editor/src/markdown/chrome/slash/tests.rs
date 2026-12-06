@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 
 use stencil_markdown::edit::NodeType;
+use stencil_textbuf::ChangeSet;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, ScrollPhase, gfx::Rect};
 
 use super::{ENTRIES, Open, open_at};
@@ -294,6 +295,28 @@ fn typing_filters_and_a_miss_lets_the_keys_through() {
 	press(&mut app, &mut clock, Key::Escape);
 	assert!(!is_open(&mut app));
 	assert_eq!(app.text(), "/h2");
+}
+
+#[test]
+fn an_outside_change_moves_or_closes_it() {
+	let mut app = app("");
+	let mut clock = Clock(16.0);
+	typed(&mut app, &mut clock, "Zero.");
+	press(&mut app, &mut clock, Key::Enter);
+	typed(&mut app, &mut clock, "/h");
+	// Another window inserts above: the palette follows its `/h`.
+	let len = app.doc.text.len();
+	app.doc.apply_remote(&ChangeSet::insert(len, 0, "Top.\n\n"));
+	clock.tick(&mut app);
+	let range = open(&mut app).range.clone();
+	let doc = &app.md().editor.state().doc;
+	assert_eq!(doc.text_between(range.start, range.end, None, None), "/h");
+	// The file reloads empty: the palette closes (it placed itself at a
+	// position past the new end and panicked).
+	let len = app.doc.text.len();
+	app.doc.apply_remote(&ChangeSet::delete(len, 0..len));
+	clock.tick(&mut app);
+	assert!(!is_open(&mut app));
 }
 
 /// Chooses entry `label` from a fresh palette in an empty document: the
