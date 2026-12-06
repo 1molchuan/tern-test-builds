@@ -3,8 +3,8 @@
 //! The server is picked once per process ([`gpu_display`] and [`run`] agree
 //! on it): `STENCIL_DISPLAY_SERVER=wayland` or `=x11` forces one; otherwise
 //! Wayland when `$WAYLAND_DISPLAY` (or `$WAYLAND_SOCKET`) names a reachable
-//! compositor, else X11 when `$DISPLAY` is set, else the default Wayland
-//! socket.
+//! compositor, else X11 when `$DISPLAY` names a reachable server (with
+//! libxcb installed), else the default Wayland socket.
 //!
 //! Both servers' connections go through their system libraries (libwayland,
 //! libxcb), loaded at run time, so the GPU presents to them directly:
@@ -90,7 +90,7 @@ static KIND: LazyLock<Result<Kind, String>> = LazyLock::new(|| {
 			return Err(format!("STENCIL_DISPLAY_SERVER={other} is neither `wayland` nor `x11`"));
 		},
 		None if set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") => &[Kind::Wayland, Kind::X11],
-		None if set("DISPLAY") => &[Kind::X11],
+		None if set("DISPLAY") => &[Kind::X11, Kind::Wayland],
 		None => &[Kind::Wayland],
 	};
 	let mut errors = Vec::new();
