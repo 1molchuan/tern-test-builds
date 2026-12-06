@@ -1196,13 +1196,17 @@ codegen-units = 1
 # fraction of a megabit. Upstream (main) still has it. The change is also kept
 # as vendor/noq-proto.patch, to reapply on an upgrade; drop it once upstream
 # marks an idle sender app-limited on every ACK.
-# mio 1.2.4 with a `// stencil patch:` fix on Windows: a socket whose
+# mio 1.2.4 with `// stencil patch:` fixes on Windows: a socket whose
 # `IOCTL_AFD_POLL` the kernel had no resources to start
 # (ERROR_NO_SYSTEM_RESOURCES under nonpaged pool pressure) failed the whole
 # poll, and Tokio panics on any poll error, crashing Tern and `tern-remote`.
 # The socket stays queued and the poll retries it within 50 ms instead. The
-# change is also kept as vendor/mio.patch, to reapply on an upgrade; drop it
-# once upstream retries such sockets.
+# waker posted a completion packet on every wake, and one refused under the
+# same pressure crashed them as well ("failed to wake I/O driver"): a wake is
+# left pending for the next poll and posted only while a thread may wait on
+# the port, again until it goes through. The changes are also kept as
+# vendor/mio.patch, to reapply on an upgrade; drop it once upstream retries
+# such sockets and posts no needless wakes.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }

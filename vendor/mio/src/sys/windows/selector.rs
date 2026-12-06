@@ -2,6 +2,7 @@ use super::afd::{self, Afd, AfdPollInfo};
 use super::io_status_block::IoStatusBlock;
 use super::Event;
 use crate::sys::Events;
+use crate::Token;
 
 cfg_net! {
     use crate::sys::event::{
@@ -17,9 +18,7 @@ use std::io;
 use std::marker::PhantomPinned;
 use std::os::windows::io::RawSocket;
 use std::pin::Pin;
-#[cfg(debug_assertions)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -373,7 +372,6 @@ impl Selector {
 
 cfg_io_source! {
     use super::InternalState;
-    use crate::Token;
 
     impl Selector {
         pub(super) fn register(
@@ -402,13 +400,14 @@ cfg_io_source! {
 }
 
 /// stencil patch: how soon a poll retries sockets whose poll could not
-/// start for want of system resources ([`is_shortage`]).
-const SHORTAGE_RETRY: Duration = Duration::from_millis(50);
+/// start for want of system resources ([`is_shortage`]), and the longest a
+/// waker waits between tries to post its wake ([`super::Waker::wake`]).
+pub(super) const SHORTAGE_RETRY: Duration = Duration::from_millis(50);
 
 /// stencil patch: whether `e` says the system was short of memory, pool or
 /// quota (`STATUS_INSUFFICIENT_RESOURCES` from `IOCTL_AFD_POLL` is
 /// `ERROR_NO_SYSTEM_RESOURCES`): transient, unlike the socket being wrong.
-fn is_shortage(e: &io::Error) -> bool {
+pub(super) fn is_shortage(e: &io::Error) -> bool {
     matches!(
         e.raw_os_error().map(|code| code as u32),
         Some(
@@ -422,12 +421,30 @@ fn is_shortage(e: &io::Error) -> bool {
     )
 }
 
+/// stencil patch: what a poll and its waker share. A wake while no thread
+/// waits on the port is left here for the next poll to deliver, instead of
+/// a completion packet ([`super::Waker::wake`]): Tokio wakes its I/O driver
+/// on every task scheduled from another thread and every earlier timer,
+/// mostly while the driver runs rather than waits, and each packet takes
+/// nonpaged pool. Under pool pressure `PostQueuedCompletionStatus` failed
+/// with `ERROR_NO_SYSTEM_RESOURCES`, and Tokio panicked on it ("failed to
+/// wake I/O driver"), crashing Tern and `tern-remote`.
+#[derive(Debug, Default)]
+pub(super) struct Wakeup {
+    /// A thread is in [`SelectorInner::select2`]: it may wait on the port.
+    pub(super) is_polling: AtomicBool,
+    /// A wake the next poll delivers without waiting.
+    pub(super) pending: AtomicBool,
+    /// The waker's token.
+    pub(super) token: AtomicUsize,
+}
+
 #[derive(Debug)]
 pub struct SelectorInner {
     pub(super) cp: Arc<CompletionPort>,
     update_queue: Mutex<VecDeque<Pin<Arc<Mutex<SockState>>>>>,
     afd_group: AfdGroup,
-    is_polling: AtomicBool,
+    wakeup: Arc<Wakeup>,
 }
 
 // We have ensured thread safety by introducing lock manually.
@@ -443,9 +460,15 @@ impl SelectorInner {
                 cp,
                 update_queue: Mutex::new(VecDeque::new()),
                 afd_group: AfdGroup::new(cp_afd),
-                is_polling: AtomicBool::new(false),
+                wakeup: Arc::default(),
             }
         })
+    }
+
+    /// stencil patch: the state the waker of `token` shares with polls.
+    pub(super) fn wakeup(&self, token: Token) -> Arc<Wakeup> {
+        self.wakeup.token.store(token.0, Ordering::Relaxed);
+        Arc::clone(&self.wakeup)
     }
 
     /// # Safety
@@ -474,7 +497,10 @@ impl SelectorInner {
         events: &mut Vec<Event>,
         timeout: Option<Duration>,
     ) -> io::Result<usize> {
-        assert!(!self.is_polling.swap(true, Ordering::AcqRel));
+        // stencil patch: sequentially consistent with the waker, which
+        // posts a packet only when it sees a poll here, after leaving its
+        // wake pending: either this poll sees the wake or the waker sees it.
+        assert!(!self.wakeup.is_polling.swap(true, Ordering::SeqCst));
 
         // stencil patch: sockets whose poll the kernel had no resources to
         // start stay queued, and the wait ends within `SHORTAGE_RETRY` to
@@ -488,13 +514,26 @@ impl SelectorInner {
             result => result.map(|()| timeout)?,
         };
 
+        // stencil patch: a wake left pending while no thread waited is
+        // delivered now, and the port is only drained, not waited on.
+        let woken = self.wakeup.pending.swap(false, Ordering::SeqCst);
+        let timeout = if woken { Some(Duration::ZERO) } else { timeout };
+
         let result = self.cp.get_many(statuses, timeout);
 
-        self.is_polling.store(false, Ordering::Relaxed);
+        self.wakeup.is_polling.store(false, Ordering::Relaxed);
 
+        let woken = if woken {
+            let mut event = Event::new(Token(self.wakeup.token.load(Ordering::Relaxed)));
+            event.set_readable();
+            events.push(event);
+            1
+        } else {
+            0
+        };
         match result {
-            Ok(iocp_events) => Ok(unsafe { self.feed_events(events, iocp_events) }),
-            Err(ref e) if e.raw_os_error() == Some(WAIT_TIMEOUT as i32) => Ok(0),
+            Ok(iocp_events) => Ok(woken + unsafe { self.feed_events(events, iocp_events) }),
+            Err(ref e) if e.raw_os_error() == Some(WAIT_TIMEOUT as i32) => Ok(woken),
             Err(e) => Err(e),
         }
     }
@@ -643,7 +682,7 @@ cfg_io_source! {
         /// GetQueuedCompletionStatusEx() we tell the kernel about the registered
         /// socket event(s) immediately.
         unsafe fn update_sockets_events_if_polling(&self) -> io::Result<()> {
-            if self.is_polling.load(Ordering::Acquire) {
+            if self.wakeup.is_polling.load(Ordering::Acquire) {
                 self.update_sockets_events()
             } else {
                 Ok(())

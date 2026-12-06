@@ -41,6 +41,10 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when macOS gives it no open or save panel; the dialog closes as canceled
 - Notifications to your phone and commit avatars keep working when Tern.app is moved or deleted while Tern's background session runs, instead of crashing them
 
+#### Windows
+
+- Tern and `tern-remote` no longer crash with "failed to wake I/O driver" when Windows runs short of system resources
+
 ## 0.9.43
 
 ### Added
