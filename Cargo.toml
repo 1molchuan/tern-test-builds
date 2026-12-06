@@ -1193,9 +1193,13 @@ codegen-units = 1
 # sessions' controller): a connection that trickled (keep-alives, keystrokes)
 # took its own app-limited samples for the path's bandwidth, left Startup and
 # sank to a four-packet window, so the next paste or screen crawled at a
-# fraction of a megabit. Upstream (main) still has it. The change is also kept
-# as vendor/noq-proto.patch, to reapply on an upgrade; drop it once upstream
-# marks an idle sender app-limited on every ACK.
+# fraction of a megabit. Upstream (main) still has it. Path data restored
+# after a migration failed validation kept an MTU probe in flight that had
+# been acknowledged or lost meanwhile, and draining the path then unwrapped
+# it from the sent packets, crashing `tern-remote`: the restored data counts
+# it lost. The changes are also kept as vendor/noq-proto.patch, to reapply on
+# an upgrade; drop it once upstream marks an idle sender app-limited on every
+# ACK and reconciles restored path data.
 # mio 1.2.4 with `// stencil patch:` fixes on Windows: a socket whose
 # `IOCTL_AFD_POLL` the kernel had no resources to start
 # (ERROR_NO_SYSTEM_RESOURCES under nonpaged pool pressure) failed the whole

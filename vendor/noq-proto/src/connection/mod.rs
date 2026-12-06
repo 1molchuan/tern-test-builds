@@ -2586,7 +2586,24 @@ impl Connection {
                             );
                             debug!("path migration validation failed");
                             path.data.reset_on_path_challenges();
-                            if let Some((_, prev)) = path.prev.take() {
+                            if let Some((_, mut prev)) = path.prev.take() {
+                                // stencil patch: the path data being restored
+                                // stopped hearing of its packets at the migration:
+                                // the MTU probe it had in flight may have been
+                                // acknowledged or lost since, with the data now
+                                // replaced, so it is in flight no more. Upstream
+                                // kept waiting on it, and discarding the path then
+                                // took it from the sent packets unchecked (an
+                                // `unwrap` on `None` in `handle_lost_packets`).
+                                if let Some(probe) = prev.mtud.in_flight_mtu_probe()
+                                    && self.spaces[SpaceId::Data]
+                                        .for_path(path_id)
+                                        .sent_packets
+                                        .get(probe)
+                                        .is_none()
+                                {
+                                    prev.mtud.on_probe_lost();
+                                }
                                 path.data = prev;
                                 self.set_loss_detection_timer(now, path_id);
                             }
