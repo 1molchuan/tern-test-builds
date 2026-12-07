@@ -376,6 +376,8 @@ struct Wrap {
 	/// Rows at any width an estimate wraps at (at least [`ESTIMATE_COLS`]):
 	/// the lines no wider, terminal lines and diff hunk heads.
 	fixed: usize,
+	/// Mount credits, counted along with the estimate, independent of wrapping.
+	cost:  usize,
 	/// The cells of each line wider than [`ESTIMATE_COLS`].
 	wide:  Vec<u32>,
 }
@@ -385,14 +387,22 @@ impl Wrap {
 	fn of(doc: &Document, block: &Node) -> Self {
 		let mut fixed = 0;
 		let mut wide = Vec::new();
+		let mut total = 0;
 		content_lines(doc, block, |cells, filled| {
+			total += cells;
 			if cells > ESTIMATE_COLS {
 				wide.push(u32::try_from(cells).unwrap_or(u32::MAX));
 			} else if cells > 0 || filled {
 				fixed += 1;
 			}
 		});
-		Self { stamp: block.subtree(), fixed, wide }
+		// Short rows and long wrapped prose both cost work to draw. Reuse
+		// this scan rather than reading a reply again on every window shift.
+		let cost = (fixed + wide.len())
+			.div_ceil(16)
+			.max(total.div_ceil(1024))
+			.max(1);
+		Self { stamp: block.subtree(), fixed, cost, wide }
 	}
 
 	/// The rows it takes wrapped at `cols` columns.
@@ -456,19 +466,6 @@ fn content_lines(doc: &Document, block: &Node, line: impl FnMut(usize, bool)) {
 		}
 		stack.extend(doc.children(node));
 	}
-}
-
-/// The rows text `s` takes wrapped at `cols` columns, every line at least
-/// one (a blank line stands in for the margin between Markdown blocks).
-#[expect(clippy::cast_precision_loss, reason = "a row count")]
-pub fn text_rows(s: &str, cols: usize) -> f32 {
-	let mut rows = 0;
-	let line = |cells: usize, filled: bool| {
-		let wrapped = cells.div_ceil(cols);
-		rows += if filled { wrapped.max(1) } else { wrapped };
-	};
-	Lines { col: 0, line }.text(s);
-	rows as f32
 }
 
 /// Splits texts into lines for `line` ([`content_lines`]), the open line
@@ -716,9 +713,9 @@ fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<(NodeId, b
 	Some((el, was_stub))
 }
 
-/// The most visible real (unfolded) blocks a first or returning fill mounts
-/// at once: up to a screenful shows on the first frame instead of hiding
-/// until the whole lookahead fills.
+/// Visible burst in small-block credits, shared across fit and host rounds.
+/// A screenful of short messages shows immediately without treating a
+/// multi-page reply as a single short message.
 const VISIBLE_MOUNT: usize = 12;
 
 /// Mounts the blocks the clip shows at once, then grows the window over the
@@ -731,139 +728,103 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>, ids: &[Arc<str>]) -
 		return wanted;
 	}
 	let main = cx.st.regions[0];
-	let folded = &cx.st.transcript.blocks.folded;
-	let is_free = |i: usize| folded.contains(&*ids[i]);
 	let mounted = cx.ui.mounted_items(main);
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
-	// What the window wants beyond what it holds, budgeted: a folded block
-	// is free.
-	let charged = wanted
-		.clone()
-		.filter(|i| !held.contains(i) && !is_free(*i))
-		.count();
+	let blocks = &cx.st.transcript.blocks;
+	let cost = |i: usize| {
+		if held.contains(&i) || blocks.folded.contains(&*ids[i]) {
+			0
+		} else {
+			blocks.wraps.0.get(&ids[i]).map_or(1, |wrap| wrap.cost)
+		}
+	};
+	let charge = |range: Range<usize>| range.map(cost).sum::<usize>();
+	let charged = charge(wanted.clone());
 	if charged == 0 {
 		return wanted;
 	}
-	// What the clip shows, clamped to the window.
 	let visible = cx.ui.visible_items(main);
 	let visible = visible.start.max(wanted.start)..visible.end.min(wanted.end);
-	// A chat is read from its bottom: reach its end first when that is
-	// nearer the window's end than its start.
 	let from_bottom =
 		visible.is_empty() || (wanted.end - visible.end) <= (visible.start - wanted.start);
-	// Up to a screenful of visible real blocks mounts at once, so the pane's
-	// content shows on the first frame.
-	let visible_real = visible
-		.clone()
-		.filter(|i| !held.contains(i) && !is_free(*i))
-		.count();
-	let immediate = !visible.is_empty() && visible_real <= VISIBLE_MOUNT;
 	let fill = &mut cx.st.transcript.fill;
+	let frame = Some(cx.ui.frame_count());
+	if fill.frame != frame {
+		fill.frame = frame;
+		fill.left = FILL_BLOCKS;
+		fill.visible = VISIBLE_MOUNT;
+	}
+	let visible_cost = charge(visible.clone());
+	let immediate = !visible.is_empty() && visible_cost <= fill.visible;
 	if !fill.hidden
 		&& !immediate
 		&& (mounted.is_empty() || (cx.st.transcript.back && held.is_empty()))
-		&& wanted.len() > FILL_BLOCKS
+		&& charged > FILL_BLOCKS
 	{
 		tracing::debug!(sf = cx.st.sf, blocks = wanted.len(), "paced fill started");
 		cx.ui.add_class(main, "sf-filling");
 		fill.hidden = true;
 	}
-	let frame = Some(cx.ui.frame_count());
-	if fill.frame != frame {
-		fill.frame = frame;
-		fill.left = FILL_BLOCKS;
-	}
 	if charged <= fill.left {
 		fill.left -= charged;
+		fill.visible = fill.visible.saturating_sub(charged);
 		return wanted;
 	}
 	let mut window = if immediate {
-		// The visible blocks and the mounted overlap mount at once.
-		let window = if held.is_empty() {
-			visible.clone()
-		} else if held.start <= visible.end && visible.start <= held.end {
+		fill.left = fill.left.saturating_sub(visible_cost);
+		fill.visible -= visible_cost;
+		fill.hidden = false;
+		cx.ui.remove_class(main, "sf-filling");
+		let joined = !held.is_empty() && held.start <= visible.end && visible.start <= held.end;
+		let window = if joined {
 			held.start.min(visible.start)..held.end.max(visible.end)
 		} else {
 			visible.clone()
 		};
-		let spent = window
-			.clone()
-			.filter(|i| !held.contains(i) && !is_free(*i))
-			.count();
-		fill.left = fill.left.saturating_sub(spent);
-		if window.start <= visible.start && window.end >= visible.end {
-			// The visible part is whole: show the pane now; its lookahead
-			// mounts over the frames after.
-			fill.hidden = false;
-			cx.ui.remove_class(main, "sf-filling");
-		}
-		// A first or returning fill shows its pane before its lookahead.
 		if mounted.is_empty() || cx.st.transcript.back {
 			return window;
 		}
 		window
-	} else if !held.is_empty() {
-		held
+	} else if !held.is_empty()
+		&& (visible.is_empty() || (held.start < visible.end && visible.start < held.end))
+	{
+		held.clone()
 	} else {
-		// Grow from the visible edge, upward for a chat (from the window's
-		// own end before a first layout).
-		let at = if visible.is_empty() {
-			if from_bottom {
-				wanted.end
-			} else {
-				wanted.start
-			}
-		} else if from_bottom {
-			visible.end
+		// On a jump, begin at the edge the reader will see, never at the
+		// far end of the lookahead.
+		let edge = if visible.is_empty() {
+			&wanted
 		} else {
-			visible.start
+			&visible
 		};
+		let at = if from_bottom { edge.end } else { edge.start };
 		at..at
 	};
-	// Reach into the window on the remaining budget, from the bottom up for
-	// a chat; a folded block charges nothing.
-	while fill.left > 0 && window != wanted {
-		if !grow(&mut window, &wanted, from_bottom, fill, &is_free) {
+	while window != wanted {
+		let up = if !visible.is_empty() && window.start > visible.start {
+			true
+		} else if !visible.is_empty() && window.end < visible.end {
+			false
+		} else {
+			window.end == wanted.end || (from_bottom && window.start > wanted.start)
+		};
+		let index = if up { window.start - 1 } else { window.end };
+		let cost = cost(index);
+		// A block larger than the whole allowance gets a frame of its own.
+		// Folded stubs can still join the window on zero credits.
+		let spend = cost.min(FILL_BLOCKS);
+		if spend > fill.left {
 			break;
+		}
+		fill.left -= spend;
+		fill.visible = fill.visible.saturating_sub(cost);
+		if up {
+			window.start = index;
+		} else {
+			window.end += 1;
 		}
 	}
 	window
-}
-
-/// Grows `window` one block toward `bound`: up from its start first when
-/// `from_bottom` (a chat), else down from its end; a folded block charges no
-/// budget. False when `window` already reaches `bound`.
-fn grow(
-	window: &mut Range<usize>,
-	bound: &Range<usize>,
-	from_bottom: bool,
-	fill: &mut Filling,
-	is_free: &dyn Fn(usize) -> bool,
-) -> bool {
-	let (at_end, idx) = if from_bottom {
-		if window.start > bound.start {
-			(false, window.start - 1)
-		} else if window.end < bound.end {
-			(true, window.end)
-		} else {
-			return false;
-		}
-	} else if window.end < bound.end {
-		(true, window.end)
-	} else if window.start > bound.start {
-		(false, window.start - 1)
-	} else {
-		return false;
-	};
-	if !is_free(idx) {
-		fill.left -= 1;
-	}
-	if at_end {
-		window.end += 1;
-	} else {
-		window.start -= 1;
-	}
-	true
 }
 
 /// Ends the paced first fill ([`Filling`]) once the visible blocks are in and

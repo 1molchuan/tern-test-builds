@@ -37,12 +37,14 @@
 //! ([`commit_batch`]), rather than dropping its layout to rebuild it a round
 //! later.
 
+use std::collections::VecDeque;
+
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use crate::{
 	Document, Node, NodeId,
-	css::{Keyword as K, Length, Property as P},
+	css::{Keyword as K, Length, Property as P, Value},
 	gfx, layout, style,
 };
 
@@ -90,6 +92,14 @@ pub struct Visibility {
 	pub remembered: Option<gfx::Size>,
 	/// Has `content-visibility: auto`.
 	pub auto:       bool,
+	/// Descendant auto boxes may take their first offscreen item measurements
+	/// over several frames rather than all in the transaction that mounts them.
+	pace_items:     bool,
+	/// Waiting for an offscreen first measurement.
+	waiting:        bool,
+	/// Kept laid out for this frame's offscreen measurement, including the
+	/// auto ancestors needed to give the measured box a place.
+	probing:        bool,
 	/// First real measurement belongs to the current host layout batch.
 	measuring:      bool,
 	/// Out of reach during the current host layout batch, kept laid out
@@ -129,6 +139,11 @@ pub struct VisibilityState {
 	pub touched: Vec<NodeId>,
 	/// Whether relevance follows the clip viewport ([`Document::set_lazy`]).
 	pub lazy:    bool,
+	/// First measurements opted into frame pacing; not geometry work due in
+	/// this frame. A forced layout must not drain another frame's budget.
+	waiting:     VecDeque<(NodeId, f32)>,
+	/// Auto boxes held for the last frame's offscreen measurements.
+	probing:     Vec<NodeId>,
 	/// Auto boxes taking their first real measurement in the host batch.
 	measuring:   Vec<NodeId>,
 	/// Auto boxes a check in the host batch would have skipped: the commit
@@ -180,6 +195,8 @@ impl Default for VisibilityState {
 			moves:     1,
 			touched:   Vec::new(),
 			lazy:      true,
+			waiting:   VecDeque::new(),
+			probing:   Vec::new(),
 			measuring: Vec::new(),
 			deferred:  Vec::new(),
 			found:     HashMap::default(),
@@ -328,6 +345,8 @@ pub struct Place {
 	/// block axis at a size its contents cannot change ([`holds_height`]),
 	/// whose contents so never reach the item's extent.
 	pub inner_item: bool,
+	/// Inside a subtree opted into paced first measurements.
+	paced:          bool,
 }
 
 /// Whether `node`'s block size is set whatever its contents measure: a
@@ -411,7 +430,8 @@ impl Geometry {
 						.and_then(|parent| doc.virtuals.get(&parent))
 						.is_some_and(|v| v.owns(n)));
 			let inner_item = item && !(axes[1] && holds_height(node));
-			let place = Place { origin, clip, inner, content, item, inner_item };
+			let paced = node.visibility.pace_items || above.is_some_and(|p| p.paced);
+			let place = Place { origin, clip, inner, content, item, inner_item, paced };
 			self.memo.insert(n, place);
 			above = Some(place);
 		}
@@ -770,17 +790,38 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 	if v.activated && near {
 		doc.nodes[id].visibility.activated = false;
 	}
-	if place.item && v.remembered.is_none() && !v.measuring && doc.layout_batch != 0 {
+	let first = place.item && v.remembered.is_none();
+	// In a paced item the actual viewport has first claim. Outside it even
+	// the ordinary one-viewport lookahead waits its turn on a cold mount.
+	// A fixed fallback cannot stand in at the measured height: leave such
+	// boxes on the ordinary item path rather than repeatedly probing them.
+	let paced = first
+		&& place.paced
+		&& doc.visibility.lazy
+		&& matches!(
+			doc.nodes[id].style.computed.get(P::ContainIntrinsicHeight),
+			Value::Remembered(_)
+		);
+	let measure = first && (!paced || v.probing || touches(rect, place.clip.exact));
+	if measure && !v.measuring && doc.layout_batch != 0 {
 		doc.nodes[id].visibility.measuring = true;
 		doc.visibility.measuring.push(id);
 	}
 	let relevant = !doc.visibility.lazy
+		|| measure
 		|| v.measuring
-		|| (place.item && v.remembered.is_none())
+		|| v.probing
 		|| v.activated
-		|| near
+		|| (!paced && near)
 		|| (!v.skipped && touches(rect, place.clip.far))
 		|| focus.holds(doc, id);
+	if paced && !relevant && !v.waiting {
+		doc.nodes[id].visibility.waiting = true;
+		if doc.visibility.waiting.is_empty() {
+			next_measurement(doc);
+		}
+		doc.visibility.waiting.push_back((id, rect.h));
+	}
 	if relevant == v.skipped {
 		if !relevant && doc.layout_batch != 0 {
 			if !v.deferred {
@@ -793,6 +834,84 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 		return true;
 	}
 	false
+}
+
+/// Let the host's repaint grid pace the work, including on a frozen timeline.
+fn next_measurement(doc: &mut Document) {
+	let now = doc.now;
+	let next = doc
+		.frame_policy()
+		.next_tick(crate::anim::AnimClass::Repaint, now);
+	doc.wake_at(next.unwrap_or(now));
+}
+
+/// Admits at most a few offscreen auto boxes once per presented frame.
+/// A list or fence can itself have lazy rows: briefly reopen the path to
+/// each row so its real size also reaches its enclosing block and item.
+/// No probe survives into the next frame and removed nodes cost no layout.
+pub(crate) fn advance_measurements(doc: &mut Document) {
+	// Estimate layout work by the size of the box when it joined the
+	// queue (a skipped ancestor may since have taken its box away).
+	// At most three short paragraphs, or a tall block on its own.
+	const BUDGET: f32 = 240.0;
+	const SCAN: usize = 64;
+	while let Some(id) = doc.visibility.probing.pop() {
+		if let Some(n) = doc.nodes.get_mut(id) {
+			n.visibility.probing = false;
+			doc.visibility.moved(id, &mut n.visibility);
+		}
+	}
+	let mut left = BUDGET;
+	for _ in 0..SCAN {
+		let Some((id, height)) = doc.visibility.waiting.pop_front() else {
+			break;
+		};
+		let Some(n) = doc.nodes.get(id) else { continue };
+		// If the pane was hidden or detached, its first measurements wait
+		// until the boxes return. A skipped auto ancestor, on the other
+		// hand, is exactly the path we need to reopen to finish a list.
+		if !n.visibility.auto
+			|| n.visibility.remembered.is_some()
+			|| (!n.layout.has_box
+				&& !doc
+					.ancestors(id)
+					.find_map(|a| {
+						let n = &doc.nodes[a];
+						n.layout
+							.has_box
+							.then_some(n.visibility.auto && n.visibility.skipped)
+					})
+					.unwrap_or(false))
+		{
+			doc.nodes[id].visibility.waiting = false;
+			continue;
+		}
+		let cost = height.clamp(BUDGET / 3.0, BUDGET);
+		if cost > left {
+			doc.visibility.waiting.push_front((id, height));
+			break;
+		}
+		left -= cost;
+		doc.nodes[id].visibility.waiting = false;
+		let mut at = Some(id);
+		while let Some(id) = at {
+			let n = &mut doc.nodes[id];
+			at = n.parent;
+			if n.visibility.auto && !n.visibility.probing {
+				n.visibility.probing = true;
+				doc.visibility.probing.push(id);
+				if n.visibility.skipped {
+					set_skipped(doc, id, false);
+				}
+			}
+		}
+		if left < BUDGET / 3.0 {
+			break;
+		}
+	}
+	if !doc.visibility.probing.is_empty() || !doc.visibility.waiting.is_empty() {
+		next_measurement(doc);
+	}
 }
 
 /// Releases what the host batch held back once it committed its fitted
@@ -931,6 +1050,18 @@ impl Document {
 	/// Reads the layout as it stands (call after [`Self::flush`]).
 	pub fn skips_contents(&self, node: NodeId) -> bool {
 		skips(&self.nodes[node])
+	}
+
+	/// Lets offscreen `content-visibility: auto` boxes within `root` use
+	/// their intrinsic estimates for a virtual item's initial layout. Real
+	/// sizes replace the estimates on subsequent frames; visible, selected
+	/// or activated content never waits. Other items measure fully as usual.
+	pub fn pace_item_measurements(&mut self, root: NodeId, on: bool) {
+		let v = &mut self.nodes[root].visibility;
+		if v.pace_items != on {
+			v.pace_items = on;
+			self.visibility.moved(root, v);
+		}
 	}
 
 	/// Sets whether `content-visibility: auto` and engine virtual containers
@@ -1125,6 +1256,59 @@ mod tests {
 		assert!(!d.skips_contents(first));
 		d.end_layout_batch();
 		assert!(d.skips_contents(first) && !d.node(content).layout.has_box);
+	}
+
+	#[test]
+	fn a_paced_item_measures_offscreen_descendants_across_frames_not_forced_layouts() {
+		let mut d = Document::new();
+		d.set_viewport(200.0, 100.0, 1.0);
+		let css = "html,body{margin:0}.port{height:100px;overflow:auto}.lazy{content-visibility:\
+		           auto;contain-intrinsic-height:auto 12px}.row{height:40px}";
+		assert!(d.add_sheet("t.css", css).is_empty());
+		let body = d.body();
+		let port = el(&mut d, body, "port");
+		let list = el(&mut d, port, "");
+		d.sync_items(list, [(0, 0)], |_, _| 400.0);
+		let item = el(&mut d, list, "");
+		d.pace_item_measurements(item, true);
+		let first = el(&mut d, item, "row");
+		let mut rows = vec![first];
+		for _ in 0..24 {
+			let group = el(&mut d, item, "lazy");
+			for _ in 0..4 {
+				let line = el(&mut d, group, "lazy");
+				rows.push(el(&mut d, line, "row"));
+			}
+		}
+		d.set_mounted_items(list, 0, &[item]);
+		for _ in 0..8 {
+			d.begin_layout_batch();
+			d.flush();
+			d.end_layout_batch();
+		}
+		assert!(d.node(first).layout.has_box);
+		let full = 97.0 * 40.0;
+		assert!(d.item_extent(list, 0).px < full, "extra fits do not spend a new frame's budget");
+		let last = *rows.last().unwrap();
+		assert!(!d.node(last).layout.has_box, "the distant tail is not measured on mount");
+
+		// Read inside the item before its older groups have their final
+		// heights. The same row should stay on that line as probes settle.
+		let top = d.item_extent(list, 0).px * 0.65;
+		d.set_scroll(port, 0.0, top);
+		d.flush();
+		let y = |d: &Document, row| d.offset_in(row, port)[1] - d.node(port).scroll[1];
+		let read = rows
+			.into_iter()
+			.find(|&row| d.node(row).layout.has_box && (0.0..100.0).contains(&y(&d, row)))
+			.expect("a real visible row");
+		let at = y(&d, read);
+		for _ in 0..64 {
+			d.update(0.0);
+		}
+		assert!((y(&d, read) - at).abs() < 0.5, "older measurements preserve the reading line");
+		assert_eq!(d.item_extent(list, 0).px, full, "nested first measurements reach the item");
+		assert!(!d.node(last).layout.has_box, "a completed probe releases its offscreen path");
 	}
 
 	#[test]

@@ -118,7 +118,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 	}
 
 	/// The text columns `width` px holds at the terminal's cell width, for
-	/// wrapped-height estimates ([`Wraps`], [`text_rows`]): at least
+	/// wrapped-height estimates ([`Wraps`]): at least
 	/// [`ESTIMATE_COLS`]; the viewport's width stands in before layout, and
 	/// without a cell nothing wraps.
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a column count")]

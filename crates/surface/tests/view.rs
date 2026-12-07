@@ -3403,6 +3403,36 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	assert_eq!(settle(&mut paced), want);
 }
 
+#[test]
+fn short_rendered_replies_with_large_sources_do_not_burst_through_a_paced_fit() {
+	let mut pane = Pane::new();
+	pane.view.pace(true);
+	// The sources take work to parse but definitions occupy no lines in
+	// the result. Measuring one reply brings another into the viewport in
+	// the same fit; that must not replenish the frame's mount budget.
+	let defs = (0..256).fold(String::new(), |mut s, i| {
+		writeln!(s, "[reference-{i}]: https://example.com/{i}").expect("write string");
+		s
+	});
+	let blocks: Vec<_> = (0..6)
+		.map(|i| json!({"id":format!("m{i}"),"k":"md","p":{"text":format!("Reply {i}\n\n{defs}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id":"main","k":"col","c":blocks}]]));
+	pane.clip(400.0);
+	let main = pane.region();
+	let mut previous = 0;
+	for _ in 0..16 {
+		pane.sync();
+		let count = pane.app.ui.mounted_items(main).len();
+		assert!(count <= previous + 1, "one frame mounted {previous} → {count} heavy replies");
+		previous = count;
+		if count == 6 && !pane.app.ui.has_class(main, "sf-filling") {
+			return;
+		}
+	}
+	panic!("all six visible replies must eventually show");
+}
+
 /// Frames go on while the timeline stands still (`freeze-anims`): a paced
 /// fill still mounts a few blocks a frame, and ends.
 #[test]
@@ -13143,9 +13173,7 @@ fn a_runs_pictures_zoom_as_one_gallery_across_replies() {
 			.take()
 			.into_iter()
 			.filter_map(|o| match o {
-				Output::Zoom { images, at } => {
-					Some((images.into_iter().map(|z| z.name).collect(), at))
-				},
+				Output::Zoom { images, at } => Some((images.into_iter().map(|z| z.name).collect(), at)),
 				_ => None,
 			})
 			.collect();

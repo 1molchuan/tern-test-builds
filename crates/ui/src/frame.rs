@@ -431,6 +431,7 @@ impl Document {
 	pub fn advance_frame(&mut self, now_ms: f64) -> bool {
 		self.frames += 1;
 		self.set_time(now_ms);
+		crate::visibility::advance_measurements(self);
 		crate::sense::update(self);
 		crate::paint::wake_due(self);
 		anim::tick(self);

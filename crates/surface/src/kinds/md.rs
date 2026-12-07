@@ -62,10 +62,9 @@
 //! keeps to that link.
 //!
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
-//! Every chunk is built; each chunk's `div.md` is a `content-visibility:
-//! auto` box standing in by its source's wrapped rows until laid out (kit
-//! makes the blocks inside lazy the same way), so only what is near the
-//! viewport lays out.
+//! Kit's top-level blocks, long lists' rows and long fences' line groups
+//! are the lazy layout boundaries. The chunk adds no second boundary around
+//! them. A paced transcript measures distant blocks over subsequent frames.
 //! Text selected in it copies as drawn; Copy as Markdown
 //! (`stencil_ui::input::selection_source`) gives the Markdown that draws it
 //! ([`SourceCopy`] on `div.sf-md`): the selection's ends map to the source
@@ -102,9 +101,7 @@ use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Document, Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
-	Component, EventKind, HasUi, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, Ui,
-	css::{Keyword, Property},
-	gfx,
+	Component, EventKind, HasUi, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, Ui, gfx,
 };
 
 pub(crate) use self::typing::Typing;
@@ -113,7 +110,7 @@ use crate::{
 	kinds::run,
 	props::Props,
 	text::{self, Span},
-	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State, text_rows},
+	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State},
 };
 
 mod rail;
@@ -150,25 +147,22 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 /// One chunk.
 struct Chunk<A: 'static> {
 	/// Its source.
-	src:      String,
+	src:   String,
 	/// Byte position in the complete Markdown source.
-	start:    usize,
+	start: usize,
 	/// Its view, once drawn.
-	view:     Option<MarkdownHandle<A>>,
+	view:  Option<MarkdownHandle<A>>,
 	/// Hover hosts reported by the retained view's inline renderers.
-	hosts:    MarkHosts,
+	hosts: MarkHosts,
 	/// Its source, tokens or definitions changed since its view was drawn.
-	dirty:    bool,
+	dirty: bool,
 	/// Its view was last rendered as the provisional tail of a stream.
-	live:     bool,
-	/// The height (px) its view stands in by until laid out; `None` when
-	/// its source or the wrap width changed since it was set.
-	estimate: Option<f32>,
+	live:  bool,
 	/// What it is to a thought's [`rail`], as its source was last drawn.
-	line:     rail::Line,
+	line:  rail::Line,
 	/// Bytes at its start its view leaves out ([`rail::cut`]): offsets in
 	/// the view are offsets in `src` past them.
-	cut:      usize,
+	cut:   usize,
 }
 
 /// A drawn `md` node.
@@ -195,8 +189,6 @@ struct MdState<A: 'static> {
 	marks:    Marks,
 	/// The source's link reference definitions, shared by the chunks.
 	defs:     Rc<Definitions>,
-	/// The line height (px) and wrap columns the estimates were made at.
-	wrap:     (f32, usize),
 }
 
 impl<A: 'static> Default for MdState<A> {
@@ -212,7 +204,6 @@ impl<A: 'static> Default for MdState<A> {
 			rail:     rail::Rail::default(),
 			marks:    Marks::default(),
 			defs:     Rc::default(),
-			wrap:     (0.0, 0),
 		}
 	}
 }
@@ -464,6 +455,26 @@ impl<A: HasUi> SourceCopy for MdCopy<A> {
 	}
 }
 
+/// Only transcript Markdown participates in a paced fill; a dock or layer
+/// widget with a virtual list of its own keeps its normal sizing contract.
+pub(crate) fn pace_measurements<A: 'static>(
+	ui: &mut Ui<A>,
+	doc: &Document,
+	id: &str,
+	el: NodeId,
+	pace: bool,
+) {
+	ui.pace_item_measurements(el, pace && run::in_main(doc, id));
+}
+
+/// Thought bodies read shell prose literally rather than typesetting math.
+fn reads_math(doc: &Document, node: &Node) -> bool {
+	!node
+		.parent()
+		.and_then(|p| doc.get(p))
+		.is_some_and(view::is_thought)
+}
+
 /// Re-renders the chunks whose source, marks, definitions or streaming
 /// changed, and the prefix of the source a typing stream shows by now.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -471,11 +482,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let source = p.str("text").unwrap_or_default();
 	let stream = p.flag("stream");
 	let doc = cx.doc();
-	let math = !node
-		.parent()
-		.and_then(|parent| doc.get(parent))
-		.is_some_and(view::is_thought);
+	let math = reads_math(doc, node);
 	let el = m.el;
+	if pass.first || pass.props {
+		pace_measurements(cx.ui, doc, node.id(), el, cx.st.transcript.paced && cx.env.visible);
+	}
 	if pass.first {
 		let copy =
 			MdCopy::<A> { st: Rc::downgrade(cx.rc), id: node.id().to_owned(), app: PhantomData };
@@ -517,15 +528,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// typing and the chunks follow the text then too, else they would cut
 	// the new text where the old one was cut.
 	let changed = s.source != source;
-	let width = cx.ui.box_size(el).w;
-	let wrap = (cx.st.text_line(), cx.cols(width));
-	if s.wrap != wrap {
-		// Rewrapped: every chunk's estimate is made again.
-		s.wrap = wrap;
-		for chunk in &mut s.chunks {
-			chunk.estimate = None;
-		}
-	}
 	let redefined = if changed {
 		let definitions = stencil_markdown::definitions(source);
 		if *s.defs == definitions {
@@ -569,19 +571,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					part.clone_into(&mut chunk.src);
 					chunk.start = range.start;
 					chunk.dirty = true;
-					chunk.estimate = None;
 				},
 				None => {
 					s.chunks.push(Chunk {
-						src:      part.to_owned(),
-						start:    range.start,
-						view:     None,
-						hosts:    MarkHosts::default(),
-						dirty:    true,
-						live:     false,
-						estimate: None,
-						line:     rail::Line::default(),
-						cut:      0,
+						src:   part.to_owned(),
+						start: range.start,
+						view:  None,
+						hosts: MarkHosts::default(),
+						dirty: true,
+						live:  false,
+						line:  rail::Line::default(),
+						cut:   0,
 					});
 				},
 			}
@@ -621,14 +621,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if !pass.first
 		&& !pass.props
 		&& !stream
-		&& !s.stream
 		&& !s.rail.held()
-		&& shown == s.shown
-		&& s.wrap == wrap
-		&& s
-			.chunks
-			.iter()
-			.all(|c| !c.dirty && c.view.is_some() && c.estimate.is_some())
+		&& s.chunks.iter().all(|c| !c.dirty && c.view.is_some())
 	{
 		m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 		return;
@@ -819,7 +813,6 @@ pub(crate) fn seat<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str, seat: S
 
 /// Draws the chunks whose views are missing or stale, in order.
 fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) {
-	let (line, cols) = s.wrap;
 	let images = cx.env.images.clone();
 	let mut order = Vec::with_capacity(s.chunks.len());
 	let tail = s.chunks.len().saturating_sub(1);
@@ -870,15 +863,6 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				cx.st.chrome.hover.host_part(*host, id, part);
 			}
 		}
-		if chunk.estimate.is_none() {
-			// A chunk never laid out stands in by its wrapped source rows.
-			let px = text_rows(&chunk.src, cols).max(1.0) * line;
-			cx.ui
-				.style(view.root)
-				.set(Property::ContentVisibility, Keyword::Auto)
-				.set(Property::ContainIntrinsicHeight, crate::flow::remembered_height(px));
-			chunk.estimate = Some(px);
-		}
 		cx.ui.toggle_class(view.root, "streaming", live);
 		order.push(view.root);
 		let fences = view.take_fences();
@@ -917,7 +901,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 	}
 }
 
-/// Fits run output panels, and draws again at a new wrap width.
+/// Fits run output panels and brings the drawn chunks up to date.
 ///
 /// A run output panel that moved has the node (and `main`) measure again
 /// once that is laid out.
@@ -925,6 +909,18 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if run::fit(cx, node.id()) {
 		cx.st.refit.push(node.id().to_owned());
 		cx.st.refit.push(String::from("main"));
+	}
+	// A plain, current view reflows through CSS alone. Don't reread its
+	// source, code options or chunk list on every geometry revision. A
+	// changed role in its parent can still turn it into a thought rail.
+	if m.version == node.version()
+		&& let Some(s) = m.get::<MdState<A>>()
+		&& !s.stream
+		&& !s.rail.held()
+		&& s.run_code == cx.env.run_code
+		&& s.math == reads_math(cx.doc(), node)
+	{
+		return;
 	}
 	render(cx, node, m, Pass { first: false, props: false });
 }

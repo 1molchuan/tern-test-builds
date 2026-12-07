@@ -338,7 +338,7 @@ pub(super) fn clip_fades<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	if cx.ui.needs_flush() {
-		cx.ui.flush();
+		cx.ui.flush_layout();
 	}
 	let (ui, st) = (&mut *cx.ui, &mut *cx.st);
 	st.fit.clips.retain(|id| {
@@ -462,7 +462,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
 			// Only when one restored something: the layout the fits measure is
 			// otherwise the one the pass (or the level before) just flushed.
 			if cx.ui.needs_flush() {
-				cx.ui.flush();
+				cx.ui.flush_layout();
 			}
 		}
 		for (_, k, id) in level {
@@ -474,7 +474,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
 			// Every fitter observes its final output, not a transient natural size
 			// restored by `unfit`. Stable writes must not schedule itself again.
 			if cx.ui.needs_flush() {
-				cx.ui.flush();
+				cx.ui.flush_layout();
 			}
 			for (_, k, id) in level {
 				if has_settle(*k) {
@@ -483,7 +483,7 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, due: &[String]) {
 			}
 		}
 		if cx.ui.needs_flush() {
-			cx.ui.flush();
+			cx.ui.flush_layout();
 		}
 		let region_rev =
 			[cx.ui.layout_revision(cx.st.regions[1]), cx.ui.layout_revision(cx.st.regions[2])];

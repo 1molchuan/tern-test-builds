@@ -1715,7 +1715,7 @@ pub struct Transcript {
 	/// `main`: resolved row gap and content top, in px.
 	spacing:                 (f32, f32),
 	/// The host paces transcript mounts ([`View::pace`]).
-	paced:                   bool,
+	pub(crate) paced:        bool,
 	/// Mount budget shared by all syncs and fits in a frame.
 	fill:                    Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
@@ -2047,23 +2047,27 @@ const fn is_output(surface: &Surface) -> bool {
 	matches!(surface.mode(), SurfaceMode::Block | SurfaceMode::Flow)
 }
 
-/// Blocks per frame for a first fill or for lookahead beyond a shown window.
+/// Small-block credits per frame for a first fill or for lookahead.
 const FILL_BLOCKS: usize = 3;
 /// How long `main` takes to fade in once a paced fill ends (ms).
 const FILL_FADE_MS: f64 = 140.0;
 
 /// A paced transcript's frame budget. Only a first fill hides the region;
-/// scrolling an already shown transcript never waits to draw the visible items.
+/// scrolling an already shown transcript prioritizes the visible items.
 #[derive(Default)]
 struct Filling {
 	/// The region is hidden until its initial or returning window has filled.
-	hidden: bool,
+	hidden:  bool,
 	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
 	/// counts for: by the clock, a stopped timeline would never start
 	/// another. Blocks mounted in it wait for its update to measure them.
-	frame:  Option<u64>,
-	/// Blocks it may still mount this frame.
-	left:   usize,
+	frame:   Option<u64>,
+	/// Remaining ordinary mount credits (lookahead and gradual fills).
+	left:    usize,
+	/// Remaining credits for the immediate, visible part of the window.
+	visible: usize,
+	/// First measurements in the mounted Markdown trees are being paced.
+	measure: bool,
 }
 
 /// `main`'s blocks as the items of its engine virtual container, kept in

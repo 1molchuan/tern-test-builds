@@ -108,7 +108,8 @@ impl View {
 	/// few blocks a frame, transparent until its window is whole, then
 	/// fading in: the frame that first shows a long transcript costs a few
 	/// blocks, not its whole window. On later scroll jumps, visible blocks
-	/// mount at once and lookahead fills over subsequent frames. Hidden
+	/// have first claim on the frame; a heavy reply can take the whole
+	/// budget. Lookahead fills over subsequent frames. Hidden
 	/// syncs (thumbnails, captures) mount at once.
 	pub fn pace(&mut self, on: bool) {
 		self.st.borrow_mut().transcript.paced = on;
@@ -119,7 +120,7 @@ impl View {
 	/// paced view ([`View::pace`]) whose window no longer shares a block
 	/// with what it holds (output arrived meanwhile) fills it in as it does
 	/// a first one. A jump while shown (find, scrolling to the end) still
-	/// shows its destination on the first frame.
+	/// prioritizes its destination on the first frame.
 	pub fn returned(&mut self) {
 		self.st.borrow_mut().transcript.back = true;
 	}
@@ -530,6 +531,17 @@ impl View {
 	/// [`View::fit`], panics unguarded.
 	fn fit_now<A: HasUi>(&self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
+		// A view can start pacing after its first draw (a newly warmed page)
+		// or stop for a capture. New Markdown roots pick this up on mount.
+		{
+			let mut st = self.st.borrow_mut();
+			let pace = st.transcript.paced && env.visible;
+			if std::mem::replace(&mut st.transcript.fill.measure, pace) != pace {
+				for (id, m) in st.nodes.iter().filter(|(_, m)| m.kind == Kind::Md) {
+					kinds::md::pace_measurements(ui, surface.doc(), id, m.el, pace);
+				}
+			}
+		}
 		let mut changed = false;
 		for round in 0..4 {
 			// Forced layouts may select windows during fitting, but item extents

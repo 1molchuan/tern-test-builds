@@ -553,7 +553,7 @@ fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, card: NodeId, class: &str) -> Opt
 }
 
 /// Whether node `id` is in `main`.
-fn in_main(doc: &Document, id: &str) -> bool {
+pub(super) fn in_main(doc: &Document, id: &str) -> bool {
 	let mut at = Some(id);
 	while let Some(id) = at {
 		if id == "main" {
