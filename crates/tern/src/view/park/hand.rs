@@ -1412,7 +1412,7 @@ struct Ghost {
 	width:  f32,
 	/// The picture's height, under the caption.
 	height: f32,
-	/// The pane's px per table px.
+	/// Table px per pane px.
 	scale:  f32,
 }
 
@@ -1499,7 +1499,9 @@ fn draw_look(app: &mut Tern) {
 		let slot = gfx::Rect::new(card.slot.left, card.slot.top, hand.laid.width, card.slot.height);
 		let clears = table::clears(&hand.laid);
 		let at = ghost(hand.geometry.table(), hand.geometry.zoom, face.content(), &clears, slot);
-		Some((at, face.glimpse(at.scale)?, card.shown.as_ref()?))
+		// The preview paints in the window's px, under the table's zoom.
+		let painted = at.scale * hand.geometry.zoom;
+		Some((at, face.glimpse(painted)?, card.shown.as_ref()?))
 	});
 	let Some((at, painter, shown)) = shown else {
 		app.ui.remove_class(node, "on");

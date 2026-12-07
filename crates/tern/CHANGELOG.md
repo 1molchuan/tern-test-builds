@@ -79,6 +79,10 @@ versions (`src/changelog.rs`).
 
 - Programs that keep running through an update or restart no longer lose Local Network, Full Disk Access and Tern's other permissions
 
+#### Parked panes
+
+- The preview of a parked pane on a large window shows its chat at full size and centered, instead of shrunk into a corner with empty space beside and below it
+
 ## 0.9.44
 
 ### Fixed

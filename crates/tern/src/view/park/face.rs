@@ -87,8 +87,9 @@ impl Face {
 		Some(Cover { fragment, left: self.left, latest: self.latest, scale: None })
 	}
 
-	/// The hand's preview's painter: the pane at `scale` from where its
-	/// content starts, down to its latest rows, else its foot.
+	/// The hand's preview's painter: the pane at `scale` (window px per pane
+	/// px) from where its content starts, down to its latest rows, else its
+	/// foot.
 	pub fn glimpse(&self, scale: f32) -> Option<Cover> {
 		let fragment = self.fragment.clone()?;
 		Some(Cover { fragment, left: self.left, latest: self.latest, scale: Some(scale) })
@@ -110,7 +111,8 @@ pub(super) struct Cover {
 	fragment: Arc<gfx::Fragment>,
 	left:     f32,
 	latest:   Option<f32>,
-	/// The preview's scale; none covers the box ([`covering`]).
+	/// The preview's window px per pane px; none covers the box
+	/// ([`covering`]).
 	scale:    Option<f32>,
 }
 
@@ -172,10 +174,13 @@ fn top_shown(size: Size, end: f32, shown: f32) -> f32 {
 }
 
 /// The left of the part of a `size` px pane a face `shown` px of the pane
-/// wide shows: from `left` ([`content_left`]), as far as its right edge
-/// allows.
+/// wide shows: from `left` ([`content_left`]), or, wider than the measure
+/// centered in the pane from there (as [`Face::content`] widens a narrow
+/// one), centered on it; as far as the pane's edges allow.
 fn left_shown(size: Size, left: f32, shown: f32) -> f32 {
-	left.clamp(0.0, (size.w - shown).max(0.0))
+	let measure = size.w - 2.0 * left;
+	let spare = if measure > 0.0 { (shown - measure).max(0.0) } else { 0.0 };
+	(left - spare / 2.0).clamp(0.0, (size.w - shown).max(0.0))
 }
 
 /// Draws `face`'s recording of a pane over `rect` from where its content
@@ -792,6 +797,8 @@ mod tests {
 		assert_eq!(left_shown(size, 0.0, 350.0), 0.0);
 		// A chat's measure centered in a wide pane: from where it starts.
 		assert_eq!(left_shown(size, 450.0, 350.0), 450.0);
+		// A face wider than the measure centers it.
+		assert_eq!(left_shown(size, 700.0, 600.0), 600.0);
 		// No further than the pane's right edge allows.
 		assert_eq!(left_shown(size, 1700.0, 350.0), 1450.0);
 		// A face wider than the pane shows it whole.
