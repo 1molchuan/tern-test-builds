@@ -1454,6 +1454,89 @@ fn has_matches_relative_to_its_anchor() {
 }
 
 #[test]
+fn has_anchor_indexes_follow_new_keys_and_empty_alternatives() {
+	let mut doc = doc_with(
+		":is(.a, .b):has(~ .detail:not(:empty)) { margin-left:3px }
+		 [data-run] > :has(+ .detail:not(:empty)) { margin-right:4px }",
+	);
+	assert!(!doc.styles.deps.unkeyed_has_anchors());
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let a = el(&mut doc, row, Tag::Span, "");
+	let b = el(&mut doc, row, Tag::Span, "");
+	let detail = el(&mut doc, row, Tag::Span, "detail");
+	restyle(&mut doc);
+	let text = doc.append_text(detail, "first");
+	restyle(&mut doc);
+	doc.add_class(a, "a");
+	doc.add_class(b, "b");
+	doc.set_attr(row, "data-run", "yes");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 3.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 3.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginRight), 4.0);
+	doc.remove(text);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginRight), 0.0);
+}
+
+#[test]
+fn has_leaf_invalidation_keeps_unkeyed_alternatives_and_stateful_descendants() {
+	let mut doc = doc_with(
+		":is(.named, :not(.off)):has(> .hit) { margin-top:2px }
+		 .box:has(:focus-visible) { margin-left:3px }
+		 .box:has(> :is(.left + .right)) { margin-right:4px }",
+	);
+	let body = doc.body();
+	let boxed = el(&mut doc, body, Tag::Div, "box");
+	let left = el(&mut doc, boxed, Tag::Span, "left");
+	let right = el(&mut doc, boxed, Tag::Span, "right");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginRight), 4.0);
+
+	let between = doc.create(Tag::Span);
+	doc.insert_before(boxed, between, Some(right));
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginRight), 0.0);
+	let hit = doc.create(Tag::Span);
+	doc.add_class(hit, "hit");
+	doc.node_mut(hit)
+		.element_state
+		.set(ElementState::FOCUS_VISIBLE, true);
+	doc.append(left, hit);
+	assert_eq!(px(&style(&mut doc, left), Property::MarginTop), 2.0);
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginLeft), 3.0);
+	doc.detach(hit);
+	assert_eq!(px(&style(&mut doc, boxed), Property::MarginLeft), 0.0);
+}
+
+#[test]
+fn has_anchors_in_tern_sheets_are_keyed() {
+	let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+	let mut doc = doc_with("");
+	for package in ["tern", "surface", "kit", "theme-geist", "shell"] {
+		let mut dirs = vec![crates.join(package).join("styles")];
+		while let Some(dir) = dirs.pop() {
+			for entry in std::fs::read_dir(dir).unwrap() {
+				let path = entry.unwrap().path();
+				if path.is_dir() {
+					dirs.push(path);
+					continue;
+				}
+				if !path.extension().is_some_and(|ext| ext == "css") {
+					continue;
+				}
+				let css = std::fs::read_to_string(&path).unwrap();
+				if css.contains(":has(") {
+					doc.add_sheet(path.to_str().unwrap(), &css);
+					assert!(!doc.styles.deps.unkeyed_has_anchors(), "{}", path.display());
+				}
+			}
+		}
+	}
+}
+
+#[test]
 fn has_follows_changes_below_and_beside_its_anchor() {
 	let mut doc = doc_with(
 		".card:has(.on){margin-left:1px} .card:has(> .on) .title{margin-top:2px} li:has(+ \

@@ -690,7 +690,6 @@ fn add_parsed<D>(
 			.collect();
 		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
 		styles.uses_siblings |= selectors.iter().any(CompiledSelector::uses_siblings);
-		styles.uses_empty |= selectors.iter().any(CompiledSelector::uses_empty);
 		let (parsed, deferred) = match body(rule.declarations) {
 			Body::Parsed(declarations) => (OnceCell::from(Parsed::new(declarations, origin)), None),
 			Body::Deferred(lazy) => (OnceCell::new(), Some(lazy)),

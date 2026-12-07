@@ -163,81 +163,83 @@ impl Default for NodeStyle {
 struct NodeCache {
 	/// Classes in this subtree, this element included. Removals may leave
 	/// bits set; only the absence of a bit rules out descendant selectors.
-	subtree_classes:   u64,
+	subtree_classes:     u64,
 	/// The element has been styled at least once.
-	styled:            bool,
+	styled:              bool,
 	/// A demand read published this node without visiting its children. Its
 	/// child inputs share the deferred plan, but are not a reveal (no fresh
 	/// animations). The frame replays them with its other pending changes.
-	refresh_children:  bool,
+	refresh_children:    bool,
 	/// Opt-in boundary: descendants may retain their last-resolved styles
 	/// while this element is `display: none`.
-	defer_hidden:      bool,
+	defer_hidden:        bool,
 	/// A hidden pass omitted the descendants.
-	deferred:          bool,
+	deferred:            bool,
 	/// An omitted pass recomputed everything (sheets or environment).
-	deferred_full:     bool,
+	deferred_full:       bool,
 	/// An omitted pass re-matched every descendant (a feature a universal
 	/// subject's ancestor compound tests changed, a move).
-	deferred_rematch:  bool,
+	deferred_rematch:    bool,
 	/// What the omitted passes changed in the element's computed style, which
 	/// the children last resolved under the style before: the reveal
 	/// recascades only what that reaches, as one change.
-	deferred_change:   Change,
+	deferred_change:     Change,
 	/// Descendant invalidation subjects active when a hidden pass omitted
 	/// the descendants (a hover or focus change on the boundary or above):
 	/// on resolution they re-match only the descendants they reach, not the
 	/// whole subtree ([`defer_children`]).
-	deferred_subjects: Vec<(Subject, NodeId)>,
+	deferred_subjects:   Vec<(Subject, NodeId)>,
 	/// Sparse descendant dirty paths remain to be consumed on resolution.
-	deferred_dirty:    bool,
+	deferred_dirty:      bool,
 	/// Display under which the children were last resolved, before hiding.
-	deferred_display:  Option<Keyword>,
+	deferred_display:    Option<Keyword>,
 	/// CSS effects parked (or never started) while hidden resume on reveal,
 	/// without restyling clean siblings ([`deferred_animation`]).
-	resume_animation:  bool,
+	resume_animation:    bool,
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
-	deferred_move:     bool,
+	deferred_move:       bool,
 	/// An ancestor's [`Document::retime_subtree`] delay changed: the
 	/// element's CSS animations are retimed ([`retime_below`]).
-	retime:            bool,
+	retime:              bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
-	matched:           Vec<Matched>,
+	matched:             Vec<Matched>,
 	/// Inputs of the last match.
-	sig:               MatchSig,
+	sig:                 MatchSig,
 	/// Inline declarations were present at the last cascade.
-	had_inline:        bool,
+	had_inline:          bool,
 	/// The element's custom properties are not simply its parent's (it
 	/// declares some): what changed in them is not what changed in the
 	/// parent's ([`VarMask::between`]).
-	own_vars:          bool,
+	own_vars:            bool,
 	/// First and last element children at the last restyle (`:first-child` /
 	/// `:last-child` invalidation).
-	edges:             (Option<NodeId>, Option<NodeId>),
+	edges:               (Option<NodeId>, Option<NodeId>),
 	/// The `place` of the last element child when the children were last
 	/// hashed, 0 for none (`:nth-last-*` invalidation: a change of it says
 	/// the element children changed).
-	siblings:          u64,
+	siblings:            u64,
 	/// An element child was marked for restyle since `siblings` was hashed
 	/// ([`child_marked`]): inserted, or a tested class or attribute changed.
-	children_marked:   bool,
+	children_marked:     bool,
 	/// The lowest index in the child list of the children marked since
 	/// `siblings` was hashed, 0 when one was not among the last few
 	/// ([`child_marked`]) and before the first hash: the children before it
 	/// keep their `place` ([`sign_children`]).
-	marked_from:       usize,
+	marked_from:         usize,
 	/// Hash of the element children of the parent up to and including this
 	/// one, with their sibling-tested features, as the parent last hashed
 	/// them ([`sign_children`]; 0 before): one that differs says the element
 	/// or a sibling before it changed (`:nth-child()`, `+`).
-	place:             u64,
+	place:               u64,
 	/// A child was a list item when the walk last left the children: only
 	/// then, or for a child it restyles, does the next walk look at the
 	/// children's `display` to number markers ([`Frame::next_child`]).
-	lists:             bool,
+	lists:               bool,
 	/// What [`mark_has_anchors`] last saw of the element.
-	has_seen:          HasSeen,
+	has_seen:            HasSeen,
+	/// At this sibling-anchor index revision, a child may have a matching key.
+	has_anchor_children: Cell<(u32, bool)>,
 	/// A lower bound on the index, in the child list, of every child with a
 	/// style flag set (`Dirty::STYLE`, `CASCADE`, `ANIMATED` or `DESCENDANT`)
 	/// since the walk last entered the children; `usize::MAX` when none, 0
@@ -246,26 +248,26 @@ struct NodeCache {
 	/// ([`children_changed`], [`children_cleared`]): the walk enters the
 	/// children from there when nothing else reaches them
 	/// ([`Frame::element`]).
-	dirty_from:        usize,
+	dirty_from:          usize,
 	/// How the ancestor compounds holding a `:has()` the element anchors
 	/// matched it when its descendants last re-matched for them
 	/// ([`matching::AncestorDeps::has_results`]); 0 when unknown (never
 	/// tested, or the element's own features changed since).
-	has_results:       u64,
+	has_results:         u64,
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
-	prev:              u64,
+	prev:                u64,
 	/// A `:has()` the element anchors may match differently
 	/// ([`mark_has_anchors`]): the element re-matches, and so do the
 	/// descendants its `:has()` decides for ([`Feature::Has`]).
-	has_changed:       bool,
+	has_changed:         bool,
 	/// A `:has()` one of its children anchors, tested on a sibling
 	/// (`.a:has(.x) + .b`), may match differently: every descendant
 	/// re-matches.
-	rematch_below:     bool,
+	rematch_below:       bool,
 	/// Properties in the last animation overlay. With an unchanged base,
 	/// only these and the current overlay can change computed values.
-	overlay:           Longhands,
+	overlay:             Longhands,
 }
 
 /// What [`mark_has_anchors`] saw of an element when it last ran for it: at
@@ -696,8 +698,6 @@ pub struct Styles {
 	uses_position: bool,
 	/// Some selector uses `:nth-*` / `:*-of-type`.
 	uses_siblings: bool,
-	/// Some selector uses `:empty`.
-	uses_empty: bool,
 	/// The element extensions owning a longhand some rule, keyframe or
 	/// inline style declares ([`crate::extension::owning`]), by
 	/// [`crate::ExtensionId::bit`]. Like selector dependency flags,
@@ -758,7 +758,6 @@ impl Default for Styles {
 			explicit_inherit: Cell::new([0; WORDS]),
 			uses_position: false,
 			uses_siblings: false,
-			uses_empty: false,
 			declared: Cell::new(0),
 			sheet_count: 0,
 			full: true,
@@ -799,10 +798,9 @@ impl Styles {
 		self.deps.tests_class(class)
 	}
 
-	/// Whether some selector uses `:empty`: an element's content filling or
-	/// emptying restyles it.
-	pub(crate) const fn tests_empty(&self) -> bool {
-		self.uses_empty
+	/// Whether filling or emptying this element can change a selector match.
+	pub(crate) fn tests_empty(&self, node: &Node) -> bool {
+		self.deps.tests_empty(node)
 	}
 
 	/// The element extensions owning a longhand some rule, keyframe or
@@ -2190,6 +2188,11 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 		return;
 	}
 	let parent = n.parent;
+	if event != HasEvent::Leaving
+		&& let Some(p) = parent
+	{
+		doc.styles.deps.note_has_child(&doc.nodes[p], n);
+	}
 	let seen = n.style.cache.has_seen;
 	let epoch = doc.styles.has_epoch;
 	let (generation, groups) = doc.styles.deps.has_groups(doc, node);
@@ -2302,12 +2305,15 @@ pub(crate) fn state_changed(doc: &mut Document, node: NodeId, flag: ElementState
 /// element never styled re-matches everything below it), so a view built
 /// off the document and inserted once skips the anchor search per element.
 fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
+	let mut anchors = SmallVec::new();
+	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
+	if anchors.is_empty() {
+		return;
+	}
 	let top = doc.inclusive_ancestors(node).last().unwrap_or(node);
 	if top != doc.root() && !doc.nodes[top].style.cache.styled {
 		return;
 	}
-	let mut anchors = SmallVec::new();
-	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
 	for (target, reach) in anchors {
 		mark_has_reach(doc, target, reach);
 	}

@@ -1309,7 +1309,7 @@ impl Document {
 				}
 			});
 		// Content landing in an empty parent flips its `:empty`.
-		let filled = self.styles.tests_empty()
+		let filled = self.styles.tests_empty(&self.nodes[parent])
 			&& style::has_content(self, child)
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
@@ -1386,7 +1386,9 @@ impl Document {
 		}
 		style::children_changed(self, parent, index.unwrap_or(0));
 		// The last content leaving flips the parent's `:empty`.
-		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent)
+		if self.styles.tests_empty(&self.nodes[parent])
+			&& style::has_content(self, id)
+			&& style::is_empty(self, parent)
 		{
 			self.mark_style(parent);
 		}
@@ -1517,7 +1519,7 @@ impl Document {
 			}
 		}
 		// Its content gone, it turns `:empty`.
-		if emptied && self.styles.tests_empty() {
+		if emptied && self.styles.tests_empty(&self.nodes[id]) {
 			self.mark_style(id);
 		}
 		// Emptying an empty element (`set_text(id, "")` every frame) changes

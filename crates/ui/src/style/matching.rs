@@ -178,7 +178,7 @@ impl Alternative {
 			compound.record_contexts(false, deps);
 			let beside = parts[j + 1].0.is_sibling();
 			let impact = HasImpact::of(compound, &parts[j + 1..], subject);
-			compound.record_has(&Relaxed::default(), &impact, deps);
+			compound.record_has(&Relaxed::default(), None, &impact, deps);
 			if beside {
 				compound.record_sibling(deps);
 			} else {
@@ -264,7 +264,7 @@ impl Relative {
 			.any(|(link, _)| *link == Combinator::SubsequentSibling);
 		let open = parts
 			.iter()
-			.any(|(link, c)| *link == Combinator::Descendant || c.nests_contexts());
+			.any(|(link, c)| *link == Combinator::Descendant || c.nests_ancestor_contexts());
 		let depth = (!open).then(|| {
 			parts
 				.iter()
@@ -871,46 +871,69 @@ impl HasAnchor {
 #[derive(Debug, Default)]
 struct HasAnchors {
 	/// By the first class of their filter.
-	by_class:   HashMap<Atom, Vec<HasAnchor>>,
+	by_class:         HashMap<Atom, Vec<HasAnchor>>,
 	/// By tag, when the filter names no class.
-	by_tag:     HashMap<Tag, Vec<HasAnchor>>,
+	by_tag:           HashMap<Tag, Vec<HasAnchor>>,
 	/// By attribute name, when the filter names neither class nor tag.
-	by_attr:    HashMap<Atom, Vec<HasAnchor>>,
-	/// Those whose filter names no class.
-	rest:       Vec<HasAnchor>,
+	by_attr:          HashMap<Atom, Vec<HasAnchor>>,
+	/// An otherwise unkeyed child of a parent requiring this attribute.
+	by_parent_attr:   HashMap<Atom, Vec<HasAnchor>>,
+	/// Revision of the anchor index; zero is the uncached revision.
+	revision:         u32,
+	/// Those with neither an element key nor a parent key.
+	rest:             Vec<HasAnchor>,
 	/// Whether there is one.
-	any:        bool,
+	any:              bool,
 	/// The deepest [`HasAnchor::depth`].
-	depth:      usize,
+	depth:            usize,
+	/// Groups of open-depth arguments.
+	open_groups:      u32,
+	/// Required states of ungrouped open arguments testing just one compound.
+	open_leaf_states: ElementState,
+	/// An ungrouped open argument cannot be ruled out from a leaf’s state.
+	open_any_leaf:    bool,
 	/// Some has no depth.
-	open:       bool,
+	open:             bool,
 	/// The longest [`HasAnchor::span`] of those neither positional nor far.
-	span:       usize,
+	span:             usize,
 	/// Some is positional.
-	positional: bool,
+	positional:       bool,
 	/// Some is [`HasAnchor::far`].
-	far:        bool,
+	far:              bool,
 	/// The state inputs of the filed anchors.
-	states:     u32,
+	states:           u32,
 	/// The [`HasAnchor::group`]s of those that have one.
-	groups:     u32,
+	groups:           u32,
 	/// Some has no group: any change may flip it.
-	ungrouped:  bool,
+	ungrouped:        bool,
 }
 
 impl HasAnchors {
 	/// Adds `anchor` (once).
-	fn insert(&mut self, anchor: HasAnchor) {
+	fn insert(&mut self, anchor: HasAnchor, parent_attr: Option<Atom>, leaf_state: ElementState) {
 		let (depth, span, positional, far) =
 			(anchor.depth, anchor.span, anchor.positional, anchor.far);
 		let group = anchor.group;
 		let states = anchor.states;
+		match depth {
+			Some(depth) => self.depth = self.depth.max(depth),
+			None => {
+				self.open = true;
+				self.open_groups |= group;
+				if group == 0 {
+					self.open_any_leaf |= leaf_state == ElementState::default();
+					self.open_leaf_states.set(leaf_state, true);
+				}
+			},
+		}
 		let list = if let Some(&class) = anchor.filter.classes.first() {
 			self.by_class.entry(class).or_default()
 		} else if let Some(tag) = anchor.filter.tag {
 			self.by_tag.entry(tag).or_default()
 		} else if let Some(&attr) = anchor.filter.attrs.first() {
 			self.by_attr.entry(attr).or_default()
+		} else if let Some(name) = parent_attr {
+			self.by_parent_attr.entry(name).or_default()
 		} else {
 			&mut self.rest
 		};
@@ -918,14 +941,11 @@ impl HasAnchors {
 			return;
 		}
 		list.push(anchor);
+		self.revision += 1;
 		self.any = true;
 		self.groups |= group;
 		self.states |= states;
 		self.ungrouped |= group == 0;
-		match depth {
-			Some(depth) => self.depth = self.depth.max(depth),
-			None => self.open = true,
-		}
 		if positional {
 			self.positional = true;
 		} else if far {
@@ -933,6 +953,35 @@ impl HasAnchors {
 		} else {
 			self.span = self.span.max(span);
 		}
+	}
+
+	/// Could this element anchor a rule indexed by its own features?
+	fn keyed(&self, n: &Node) -> bool {
+		n.tag().is_some_and(|tag| self.by_tag.contains_key(&tag))
+			|| n.classes.iter().any(|c| self.by_class.contains_key(c))
+			|| n.attrs.iter().any(|(a, _)| self.by_attr.contains_key(a))
+	}
+
+	/// Reject an entire sibling list before locating the changed node or walking
+	/// the list for `~`. A positive may outlive its child; a negative is
+	/// maintained by `note_has_child` on insertions and feature changes.
+	fn may_anchor_children(&self, nodes: &Nodes, parent: &Node) -> bool {
+		if !self.rest.is_empty()
+			|| parent
+				.attrs
+				.iter()
+				.any(|(a, _)| self.by_parent_attr.contains_key(a))
+		{
+			return true;
+		}
+		let cache = &parent.style.cache.has_anchor_children;
+		let (revision, any) = cache.get();
+		if revision == self.revision {
+			return any;
+		}
+		let any = parent.children.iter().any(|c| self.keyed(&nodes[*c]));
+		cache.set((self.revision, any));
+		any
 	}
 
 	/// Whether one may stand `level` levels above the changed element.
@@ -945,6 +994,7 @@ impl HasAnchors {
 	/// its cheap checks first and asks for the filter only when they pass.
 	fn each_matching(
 		&self,
+		nodes: &Nodes,
 		n: &Node,
 		states: Option<u32>,
 		mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool),
@@ -958,6 +1008,15 @@ impl HasAnchors {
 				}
 			}
 		};
+		if !self.by_parent_attr.is_empty()
+			&& let Some(parent) = n.parent
+		{
+			for (name, _) in &nodes[parent].attrs {
+				if let Some(list) = self.by_parent_attr.get(name) {
+					test(list);
+				}
+			}
+		}
 		if !self.rest.is_empty() {
 			test(&self.rest);
 		}
@@ -1168,6 +1227,8 @@ const fn reach_bit(reach: HasReach) -> u8 {
 #[derive(Debug, Default)]
 
 pub(super) struct AncestorDeps {
+	/// Compounds whose own contents are tested by `:empty`.
+	empty:               RelaxedSet,
 	/// Descendant invalidation entries by class.
 	descendant_classes:  HashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by attribute name (`id` included).
@@ -1243,6 +1304,26 @@ pub(super) struct AncestorDeps {
 }
 
 impl AncestorDeps {
+	#[cfg(test)]
+	pub(super) fn unkeyed_has_anchors(&self) -> bool {
+		!self.has_inside.rest.is_empty() || !self.has_beside.rest.is_empty()
+	}
+
+	/// Whether filling or emptying `node` can flip a selector.
+	pub(crate) fn tests_empty(&self, node: &Node) -> bool {
+		!self.empty.is_empty() && self.empty.matches_node(node)
+	}
+
+	/// Keep a cached negative sibling-anchor lookup sound across a new or
+	/// changed child.
+	pub(super) fn note_has_child(&self, parent: &Node, child: &Node) {
+		let anchors = &self.has_beside;
+		let cache = &parent.style.cache.has_anchor_children;
+		if anchors.any && cache.get() == (anchors.revision, false) && anchors.keyed(child) {
+			cache.set((anchors.revision, true));
+		}
+	}
+
 	/// Whether any selector uses a `+` combinator.
 	pub(super) const fn has_adjacent(&self) -> bool {
 		self.adjacent
@@ -1435,7 +1516,13 @@ impl AncestorDeps {
 	/// Records `:has()` argument `rel` anchored at the elements meeting
 	/// `filter`, a flip re-matching what `impact` says, with the context
 	/// compounds of its `:is()` / `:not()` alternatives.
-	fn add_has(&mut self, rel: &Relative, filter: Relaxed, impact: &HasImpact) {
+	fn add_has(
+		&mut self,
+		rel: &Relative,
+		filter: Relaxed,
+		parent_attr: Option<Atom>,
+		impact: &HasImpact,
+	) {
 		let group = rel
 			.heeded()
 			.map_or(0, |compounds| self.has_args.group(compounds));
@@ -1458,10 +1545,14 @@ impl AncestorDeps {
 			swap: AdjacentArg::of(rel).map(Box::new),
 			group,
 		};
+		let leaf_state = match rel.parts.as_ref() {
+			[(_, c)] if c.plain() => c.state,
+			_ => ElementState::default(),
+		};
 		if rel.span == 0 {
-			self.has_inside.insert(anchor);
+			self.has_inside.insert(anchor, parent_attr, leaf_state);
 		} else {
-			self.has_beside.insert(anchor);
+			self.has_beside.insert(anchor, parent_attr, leaf_state);
 		}
 		for compound in rel.compounds() {
 			compound.record_has_contexts(self);
@@ -1554,7 +1645,9 @@ impl AncestorDeps {
 		{
 			out.push((node, HasReach::Siblings));
 		}
-		let mut below = if !change.subtree || n.children.is_empty() {
+		let leaf = n.children.is_empty()
+			|| matches!(n.children.as_slice(), [child] if nodes[*child].is_text());
+		let mut below = if !change.subtree || leaf {
 			Some(0)
 		} else {
 			None
@@ -1575,13 +1668,22 @@ impl AncestorDeps {
 		if !(inside_may || beside_may) {
 			return;
 		}
+		// Do not walk to the root for an unrelated leaf just because another rule
+		// tests an arbitrary descendant (notably `:has(:focus-visible)`).
+		let inside = &self.has_inside;
+		let inside_open = inside.open
+			&& (!change.subtree
+				|| !leaf
+				|| inside.open_any_leaf
+				|| change.groups & inside.open_groups != 0
+				|| n.element_state.intersection(inside.open_leaf_states) != ElementState::default());
 		let element = |c: &&NodeId| is_element_sibling(&nodes[**c]);
 		let mut level = 0;
 		let mut at = Some(node);
 		while let Some(x) = at {
 			let inside_here = level > 0
 				&& inside_may
-				&& self.has_inside.reaches(level)
+				&& (inside_open || level <= inside.depth)
 				&& (self.has_inside.ungrouped
 					|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_inside.groups) != 0);
 			let beside_here = beside_may
@@ -1590,7 +1692,7 @@ impl AncestorDeps {
 					|| self.has_beside.ungrouped
 					|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_beside.groups) != 0);
 			if !inside_here && !beside_here {
-				if !self.has_inside.reaches(level) && !self.has_beside.reaches(level) {
+				if !(inside_open || level <= inside.depth || self.has_beside.reaches(level)) {
 					break;
 				}
 				if level > 0 && below.is_some() {
@@ -1601,7 +1703,7 @@ impl AncestorDeps {
 				let mut seen = 0u8;
 				self
 					.has_inside
-					.each_matching(&nodes[x], change.states, |anchor, meets| {
+					.each_matching(nodes, &nodes[x], change.states, |anchor, meets| {
 						if !((seen & reach_bit(anchor.impact.reach())) == 0
 							&& anchor.reaches(level)
 							&& (anchor.group == 0
@@ -1616,7 +1718,10 @@ impl AncestorDeps {
 					});
 			}
 			let parent = nodes[x].parent;
-			let mut run_beside = beside_here && parent.is_some_and(|p| nodes[p].children.len() > 1);
+			let mut run_beside = beside_here
+				&& parent.is_some_and(|p| {
+					nodes[p].children.len() > 1 && self.has_beside.may_anchor_children(nodes, &nodes[p])
+				});
 			if run_beside
 				&& level > 0
 				&& change.subtree
@@ -1652,9 +1757,11 @@ impl AncestorDeps {
 					let earlier = siblings[..i].iter().rev().filter(element).take(near);
 					for (steps, &sibling) in earlier.enumerate() {
 						let mut seen = 0u8;
-						self
-							.has_beside
-							.each_matching(&nodes[sibling], change.states, |anchor, meets| {
+						self.has_beside.each_matching(
+							nodes,
+							&nodes[sibling],
+							change.states,
+							|anchor, meets| {
 								if !((seen & reach_bit(anchor.impact.reach())) == 0
 									&& anchor.reaches(level)
 									&& (anchor.positional || anchor.far || steps < anchor.span)
@@ -1682,12 +1789,14 @@ impl AncestorDeps {
 								if self.heeds(doc, node, anchor, change, level == 0, &mut below) {
 									anchor.mark(&cx, sibling, &mut seen, out);
 								}
-							});
+							},
+						);
 					}
 					if level == 0 && self.has_beside.positional {
 						for &sibling in siblings[i + 1..].iter().filter(element) {
 							let mut seen = 0u8;
 							self.has_beside.each_matching(
+								nodes,
 								&nodes[sibling],
 								change.states,
 								|anchor, meets| {
@@ -1837,6 +1946,7 @@ impl CompiledSelector {
 			.map(|(combinator, compound)| {
 				let compiled = CompiledCompound::new(compound);
 				compiled.record_names(deps);
+				compiled.record_empty(&Relaxed::default(), &mut deps.empty);
 				compiled.each_state(&Relaxed::default(), &mut |i, source| {
 					deps.state_compounds[i].insert(source);
 				});
@@ -1866,7 +1976,10 @@ impl CompiledSelector {
 			if !compound.never {
 				compound.record_contexts(i == last, deps);
 				let impact = HasImpact::of(compound, &parts[i + 1..], true);
-				compound.record_has(&Relaxed::default(), &impact, deps);
+				let parent_attr = (i > 0 && *combinator == Combinator::Child)
+					.then(|| PrefixIndex::attr_key(&parts[i - 1].1))
+					.flatten();
+				compound.record_has(&Relaxed::default(), parent_attr, &impact, deps);
 			}
 		}
 		// Compounds whose element's match depends on its siblings: the
@@ -1931,21 +2044,6 @@ impl CompiledSelector {
 			.parts
 			.iter()
 			.any(|(_, c)| c.uses(&CompiledPseudo::is_edge))
-	}
-
-	/// Whether the selector uses `:empty` anywhere (inside `:is()` /
-	/// `:not()` / `:has()` too): content filling or emptying an element can
-	/// affect it.
-	pub(super) fn uses_empty(&self) -> bool {
-		let empty = |p: &CompiledPseudo| matches!(p, CompiledPseudo::Empty);
-		let anywhere = |p: &CompiledPseudo| match p {
-			CompiledPseudo::Has(list) => list
-				.iter()
-				.flat_map(Relative::compounds)
-				.any(|c| c.uses(&empty)),
-			other => empty(other),
-		};
-		self.parts.iter().any(|(_, c)| c.uses(&anywhere))
 	}
 
 	/// Whether the selector uses an index-based structural pseudo-class
@@ -2080,27 +2178,50 @@ impl CompiledCompound {
 	/// requirements) as anchored at the element it matches, a flip
 	/// re-matching what `impact` says. Those of its `of S` filters anchor at
 	/// siblings: a flip re-matches everything below the parent.
-	fn record_has(&self, outer: &Relaxed, impact: &HasImpact, deps: &mut AncestorDeps) {
-		if self.never {
+	fn record_has(
+		&self,
+		outer: &Relaxed,
+		parent_attr: Option<Atom>,
+		impact: &HasImpact,
+		deps: &mut AncestorDeps,
+	) {
+		if self.never || self.pseudo.is_empty() {
 			return;
 		}
 		let relaxed = outer.with(self);
+		// Every anchor nested on this element shares its positive :is()
+		// constraints, including a :has() nested inside :not(). Keep the fallback
+		// if even one possible alternative has no key.
+		if relaxed.tag.is_none()
+			&& relaxed.classes.is_empty()
+			&& relaxed.attrs.is_empty()
+			&& let Some(list) = self.pseudo.iter().find_map(|p| match p {
+				CompiledPseudo::Is(list) if list.iter().all(|a| a.never() || a.own().named()) => {
+					Some(list)
+				},
+				_ => None,
+			}) {
+			for alt in list.iter().filter(|a| !a.never()) {
+				self.record_has(&relaxed.with(alt.own()), parent_attr, impact, deps);
+			}
+			return;
+		}
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::Has(list) => {
 					for rel in list.iter().filter(|rel| !rel.never()) {
-						deps.add_has(rel, relaxed.clone(), impact);
+						deps.add_has(rel, relaxed.clone(), parent_attr, impact);
 					}
 				},
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
 					list
 						.iter()
-						.for_each(|alt| alt.own().record_has(&relaxed, impact, deps));
+						.for_each(|alt| alt.own().record_has(&relaxed, parent_attr, impact, deps));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
-					list
-						.iter()
-						.for_each(|c| c.record_has(&Relaxed::default(), &HasImpact::Siblings, deps));
+					list.iter().for_each(|c| {
+						c.record_has(&Relaxed::default(), None, &HasImpact::Siblings, deps)
+					});
 				},
 				_ => {},
 			}
@@ -2135,13 +2256,17 @@ impl CompiledCompound {
 	}
 
 	/// Whether one of its `:is()` / `:not()` alternatives (nested ones and
-	/// those in `of S` filters included) has a context compound.
-	fn nests_contexts(&self) -> bool {
+	/// those in `of S` filters included) has an ancestor context. A sibling
+	/// context is at the same depth as its subject.
+	fn nests_ancestor_contexts(&self) -> bool {
 		self.pseudo.iter().any(|p| match p {
-			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list
-				.iter()
-				.any(|alt| alt.0.len() > 1 || alt.compounds().any(Self::nests_contexts)),
-			CompiledPseudo::NthChild { of: Some(list), .. } => list.iter().any(Self::nests_contexts),
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list.iter().any(|alt| {
+				alt.0.iter().skip(1).any(|(link, _)| !link.is_sibling())
+					|| alt.compounds().any(Self::nests_ancestor_contexts)
+			}),
+			CompiledPseudo::NthChild { of: Some(list), .. } => {
+				list.iter().any(Self::nests_ancestor_contexts)
+			},
 			_ => false,
 		})
 	}
@@ -2258,6 +2383,40 @@ impl CompiledCompound {
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| c.record_names(deps));
+				},
+				_ => {},
+			}
+		}
+	}
+
+	/// Record the requirements of the element whose content `:empty` tests.
+	/// An alternative's subject is its host; a context, relative-selector
+	/// compound, or `of S` filter can test a different element.
+	fn record_empty(&self, outer: &Relaxed, tests: &mut RelaxedSet) {
+		if self.never || self.pseudo.is_empty() {
+			return;
+		}
+		let own = outer.with(self);
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::Empty => tests.insert(own.clone()),
+				CompiledPseudo::Is(list) | CompiledPseudo::Not(list) => {
+					for alt in list.iter().filter(|a| !a.never()) {
+						for (_, context) in &alt.0[..alt.0.len() - 1] {
+							context.record_empty(&Relaxed::default(), tests);
+						}
+						alt.own().record_empty(&own, tests);
+					}
+				},
+				CompiledPseudo::Has(list) => {
+					for c in list.iter().flat_map(Relative::compounds) {
+						c.record_empty(&Relaxed::default(), tests);
+					}
+				},
+				CompiledPseudo::NthChild { of: Some(list), .. } => {
+					for c in list {
+						c.record_empty(&Relaxed::default(), tests);
+					}
 				},
 				_ => {},
 			}
