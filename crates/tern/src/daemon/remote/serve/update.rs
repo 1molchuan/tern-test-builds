@@ -259,17 +259,18 @@ async fn update_service(
 	});
 	let (tx, mut progress) = mpsc::unbounded_channel();
 	let installing = takes.install().clone();
-	let worker = stencil_io::unblock(stencil_thread::Qos::User, move || {
-		let mut report = |downloaded, size| {
-			let _ = tx.send((downloaded, size));
-		};
-		match wanted {
-			Wanted::Build(build) => {
-				update::over_link(build, &installing, crate::commit(), &mut report)
-			},
-			Wanted::Newest(token) => update::fetched(&token, &installing, &mut report),
-		}
-	});
+	let worker =
+		stencil_io::unblock_long("tern-remote-update", stencil_thread::Qos::User, move || {
+			let mut report = |downloaded, size| {
+				let _ = tx.send((downloaded, size));
+			};
+			match wanted {
+				Wanted::Build(build) => {
+					update::over_link(build, &installing, crate::commit(), &mut report)
+				},
+				Wanted::Newest(token) => update::fetched(&token, &installing, &mut report),
+			}
+		});
 	// The client gone meanwhile, the update goes on all the same.
 	let mut listening = true;
 	while let Some((downloaded, size)) = progress.recv().await {

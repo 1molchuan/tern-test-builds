@@ -4,16 +4,19 @@
 //! library's file or socket call, waiting on a child, anything a task or a
 //! caller with a deadline must not block on itself. An idle pool thread takes
 //! the job, and a new thread starts only while every pool thread is busy, up
-//! to twice the cores. Pool threads stay for the life of the process and run
+//! to 64. Pool threads stay for the life of the process and run
 //! each job in that job's [`Qos`], so once the pool has grown, work runs
 //! without starting a thread: when the OS refuses a new one (out of memory or
 //! thread slots), the job waits for a busy thread instead. Only a pool that
 //! has no thread at all fails a job.
 //!
-//! Work that blocks for the life of something (a reader loop, a watcher) takes
-//! a dedicated [`Builder`] thread instead: it would hold a pool thread for
-//! good. Short CPU-bound jobs go to [`pool`](crate::pool). Async code awaits
-//! pool work through `stencil_io::unblock`.
+//! A job that may block for long (a download, waiting on a child) goes to
+//! [`run_long`], which gives it a thread of its own and falls back to the pool
+//! only when the OS refuses that thread. Work that blocks for the life of
+//! something (a reader loop, a watcher) takes a dedicated [`Builder`] thread:
+//! it would hold a pool thread for good. Short CPU-bound jobs go to
+//! [`pool`](crate::pool). Async code awaits pool work through
+//! `stencil_io::unblock` and `stencil_io::unblock_long`.
 //!
 //! # Example
 //!
@@ -28,10 +31,8 @@
 use std::{
 	collections::VecDeque,
 	io,
-	num::NonZero,
 	panic::{self, AssertUnwindSafe},
 	sync::{Arc, LazyLock},
-	thread,
 };
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
@@ -47,19 +48,44 @@ use crate::{Builder, Qos, set};
 ///
 /// The pool has no thread yet and the OS refused to start one.
 pub fn run(qos: Qos, job: impl FnOnce() + Send + 'static) -> io::Result<()> {
-	static POOL: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(limit(), Box::new(start)));
+	static POOL: LazyLock<Arc<Pool>> = LazyLock::new(|| Pool::new(LIMIT, Box::new(start)));
 	POOL.submit(qos, Box::new(job))
 }
 
-/// How many threads the pool grows to: twice the cores, and at least four,
-/// so that on a small machine a few slow lookups or child waits leave threads
-/// for the rest.
-fn limit() -> usize {
-	thread::available_parallelism()
-		.map_or(1, NonZero::get)
-		.saturating_mul(2)
-		.max(4)
+/// Runs `job`, which may block for long, on a thread of its own.
+///
+/// For a download or a wait on a child: on its thread, named `name` and in
+/// `qos`, the job holds no pool thread meanwhile. When the OS refuses that
+/// thread, the job queues on the pool as with [`run`] instead.
+///
+/// # Errors
+///
+/// The OS refused the thread, and [`run`]'s.
+pub fn run_long(name: &str, qos: Qos, job: impl FnOnce() + Send + 'static) -> io::Result<()> {
+	// Shared so that a refused thread's closure leaves the job for the pool.
+	let slot = Arc::new(Mutex::new(Some(job)));
+	let handed = Arc::clone(&slot);
+	let started = Builder::new(name, qos).spawn(move || {
+		let job = handed.lock().take();
+		if let Some(job) = job {
+			job();
+		}
+	});
+	let Err(error) = started else {
+		return Ok(());
+	};
+	tracing::debug!(thread = name, %error, "the OS refused a thread; its job queues on the blocking pool");
+	let job = slot
+		.lock()
+		.take()
+		.expect("a thread the OS refused never took its job");
+	run(qos, job)
 }
+
+/// How many threads the pool grows to. Its jobs wait rather than compute, so
+/// the cores do not bound it: dozens of slow lookups or sync requests at once
+/// still leave threads for the rest.
+const LIMIT: usize = 64;
 
 /// Starts pool thread `index` in `qos`, serving `pool` from then on.
 fn start(pool: Arc<Pool>, index: usize, qos: Qos) -> io::Result<()> {

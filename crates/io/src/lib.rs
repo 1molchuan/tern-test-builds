@@ -9,7 +9,8 @@
 //! - [`bounded`]: a helper program's output, waited for synchronously with a
 //!   deadline and a size cap (late or flooding programs are killed and reaped).
 //! - [`unblock`]: blocking work awaited from a task, on `stencil-thread`'s
-//!   recycled blocking threads; [`lookup`] looks a host name up there.
+//!   recycled blocking threads ([`unblock_long`]: on a thread of its own, for
+//!   work that may block for long); [`lookup`] looks a host name up there.
 //!
 //! Kept apart from `stencil-thread` so the UI toolkit's threads do not pull in
 //! tokio.
@@ -94,18 +95,47 @@ pub fn unblock<T: Send + 'static>(
 	qos: Qos,
 	work: impl FnOnce() -> T + Send + 'static,
 ) -> impl Future<Output = io::Result<T>> {
+	let (job, answer) = answered(work);
+	awaited(blocking::run(qos, job), answer)
+}
+
+/// [`unblock`] for work that may block for long, on a thread of its own.
+///
+/// For a download or a wait on a child: the work starts at once on a thread
+/// named `name` ([`blocking::run_long`]), holding no pool thread meanwhile,
+/// and queues on the pool only when the OS refuses that thread.
+///
+/// # Errors
+///
+/// The OS refused the thread and the pool has none, or `work` panicked.
+pub fn unblock_long<T: Send + 'static>(
+	name: &str,
+	qos: Qos,
+	work: impl FnOnce() -> T + Send + 'static,
+) -> impl Future<Output = io::Result<T>> {
+	let (job, answer) = answered(work);
+	awaited(blocking::run_long(name, qos, job), answer)
+}
+
+/// `work` as a job that sends what it returns to the receiver.
+fn answered<T: Send + 'static>(
+	work: impl FnOnce() -> T + Send + 'static,
+) -> (impl FnOnce() + Send + 'static, flume::Receiver<T>) {
 	let (sender, receiver) = flume::bounded(1);
-	let queued = blocking::run(qos, move || {
+	let job = move || {
 		// The caller stopped waiting when the receiver is gone.
 		let _ = sender.send(work());
-	});
-	async move {
-		queued?;
-		receiver
-			.recv_async()
-			.await
-			.map_err(|_| io::Error::other("blocking work panicked"))
-	}
+	};
+	(job, receiver)
+}
+
+/// The answer of a job, once `queued` says it was queued.
+async fn awaited<T: Send>(queued: io::Result<()>, answer: flume::Receiver<T>) -> io::Result<T> {
+	queued?;
+	answer
+		.recv_async()
+		.await
+		.map_err(|_| io::Error::other("blocking work panicked"))
 }
 
 /// The addresses of `host` (a name or an IP address) at `port`, a name
