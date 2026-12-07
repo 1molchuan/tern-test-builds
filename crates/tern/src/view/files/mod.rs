@@ -874,8 +874,16 @@ fn sync_width(app: &mut Tern, open: bool) {
 	// Where the pane leaves from: where it shows, else its place before the
 	// stage takes its room back (or before it stops floating).
 	let from = if hides { Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root))) } else { None };
+	let shows = open && !was_open && !first;
+	// The widget bar's edge glides with the slide (`.ft-glide`, files.css):
+	// armed before the room changes, as the next rect read restyles it, and
+	// kept through a slide turning around so its glide retargets from where
+	// it shows; any other change of room lands at once. The slide's end
+	// takes it off ([`ride`]).
+	let bar = super::widgets::bar(app);
+	app.ui.toggle_class(bar, "ft-glide", shows || hides);
 	make_room(app, want);
-	if open && !was_open && !first {
+	if shows {
 		slide_in(app, was, shown);
 	} else if let Some(from) = from {
 		slide_out(app, was, from);
@@ -885,10 +893,17 @@ fn sync_width(app: &mut Tern, open: bool) {
 /// Gives the stage's left `room` (px) and floats the pane over it or not.
 /// A margin, not a custom property: a custom property changing on the
 /// stage restyles every element under it (the pane and the terminals
-/// included), a margin restyles the stage alone.
+/// included), a margin restyles the stage alone. The widget bar learns the
+/// room too (`--ft-room` on `#widgetbar`, restyling the bar alone): where
+/// the pane runs on to the window's foot, the bar starts where the stage
+/// does (files.css).
 fn make_room(app: &mut Tern, (room, over): (u16, bool)) {
 	let stage = app.stage.root();
 	app.ui.style(stage).set(P::MarginLeft, f32::from(room));
+	let bar = super::widgets::bar(app);
+	app.ui
+		.style(bar)
+		.var("--ft-room", Length::Px(f32::from(room)));
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "ft-over", over);
 }
@@ -936,9 +951,11 @@ fn slide_out(app: &mut Tern, was: Rect, from: Rect) {
 
 /// Has the pane travel from `from` into its place `to` (viewport px) on
 /// the stage's spring and keeps the slide until it lands: then a pane
-/// sliding in stands with its parts arrived, one sliding out goes.
+/// sliding in stands with its parts arrived, one sliding out goes, and the
+/// widget bar's edge, gliding beside it ([`sync_width`]), stops gliding.
 fn ride(app: &mut Tern, from: Rect, to: Rect, out: bool) {
 	let node = app.tree.root;
+	let bar = super::widgets::bar(app);
 	let travel = flip_spring(
 		&mut app.ui,
 		node,
@@ -954,6 +971,7 @@ fn ride(app: &mut Tern, from: Rect, to: Rect, out: bool) {
 		app.ui.remove_class(node, "enter");
 		app.ui.remove_class(node, "leave");
 		app.ui.remove_attr(node, "inert");
+		app.ui.remove_class(bar, "ft-glide");
 	});
 	app.tree.slide = Some(Slide { anim: travel.map(|(anim, _)| anim), end, out });
 }
@@ -996,6 +1014,9 @@ pub fn depart(app: &mut Tern) -> Option<NodeId> {
 		return None;
 	}
 	stop_slide(app);
+	// A slide it cut short lands the widget bar's edge too.
+	let bar = super::widgets::bar(app);
+	app.ui.remove_class(bar, "ft-glide");
 	app.tree.away = true;
 	app.ui.set_attr(node, "inert", true);
 	Some(node)

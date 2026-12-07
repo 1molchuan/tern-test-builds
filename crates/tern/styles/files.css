@@ -84,6 +84,30 @@
 			1px 0 2px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
 			12px 0 28px -9px light-dark(rgb(0 0 0/20%), rgb(0 0 0/55%));
 	}
+	/* with the widget bar along the window's foot, the pane is the window's own column down to that foot and the bar
+	   starts where the stage does (#widgetbar below): the pane reaches past the cards' feet by the bar's strip (its row,
+	   lift and gutter: layouts.css), and its rows dissolve before the edge, scrolling clear of it at their end */
+	html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) & {
+		bottom: calc(
+			var(--tn-card-in) - 26px * var(--tn-zoom, 1) - var(--tn-wg-lift) - var(--tn-wg-gutter, 0px)
+		);
+		.ft-body {
+			padding-bottom: 28px;
+			scroll-padding-bottom: 28px;
+			mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
+			&.scrolled {
+				mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 28px), transparent);
+			}
+			&.pathed {
+				mask-image: linear-gradient(
+					transparent 24px,
+					#000 36px,
+					#000 calc(100% - 28px),
+					transparent
+				);
+			}
+		}
+	}
 	/* …a card among the cards */
 	html.ft-over:is(.dense-islands, .lay-tiles) & {
 		border-radius: var(--tn-card-r);
@@ -120,6 +144,16 @@
 	&.away {
 		opacity: 0;
 		transition: none;
+	}
+}
+/* the widget bar beside the pane running to the foot (above): it starts at the stage's edge, the pane's room
+   (--ft-room, window px, view/files/mod.rs make_room) in from where it would. While the pane slides in or out
+   (.ft-glide, mod.rs ride) it glides on the panes' spring, view/stage.rs glide_spring(SLIDE_MS): duration
+   2π·280ms/5.35, no bounce, within half a pixel by .5s */
+html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetbar {
+	margin-left: calc(var(--ft-room, 0px) / var(--tn-zoom, 1));
+	&.ft-glide {
+		transition: margin-left 0.5s spring(0.32884s, 0);
 	}
 }
 @keyframes ft-arrive {
