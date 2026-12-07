@@ -482,6 +482,21 @@ impl Document {
 		to_utf16(&field.text, byte)
 	}
 
+	/// Where the keyboard's floating cursor (the space bar held and dragged
+	/// as a trackpad) puts the caret: the position [`Self::closest`] to
+	/// `from`, where the caret stood as the drag began, moved by `by`. The
+	/// point stays inside the field's box, so a drag past its edge reaches the
+	/// lines scrolled out of view only as the field scrolls to the caret,
+	/// never all of them at once.
+	pub fn floating(&self, from: DVec2, by: DVec2) -> usize {
+		let at = from + by;
+		let at = self.field().map_or(at, |field| {
+			let frame = field.frame.as_drect();
+			at.clamp(frame.origin(), DVec2 { x: frame.right(), y: frame.bottom() })
+		});
+		self.closest(at)
+	}
+
 	/// The UTF-16 range of the character under `at` on the line nearest it
 	/// (the nearest character beside the line's ends; the selection without
 	/// geometry).
@@ -894,6 +909,26 @@ mod tests {
 		});
 		assert_eq!(rects[1].rect, DRect { x: 100.0, y: 70.0, w: 50.0, h: 20.0 });
 		assert_eq!((rects[2].rect.w, rects[2].end), (10.0, true));
+	}
+
+	#[test]
+	fn the_floating_cursor_moves_the_caret_by_the_drag() {
+		let doc = doc(field("hello world\nok", (1, 1), &[(0, 6), (6, 11), (12, 14)]));
+		let from = DVec2 { x: 110.0, y: 60.0 };
+		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: 0.0 }), 1, "no drag, no move");
+		assert_eq!(doc.floating(from, DVec2 { x: 20.0, y: 0.0 }), 3, "two characters right");
+		assert_eq!(doc.floating(from, DVec2 { x: 20.0, y: 20.0 }), 9, "and a line down");
+		assert_eq!(doc.floating(from, DVec2 { x: -500.0, y: 0.0 }), 0, "the line's start");
+	}
+
+	#[test]
+	fn the_floating_cursor_stops_at_the_fields_edge() {
+		// Five lines from y 50, the field's box (y 40 to 100) showing the
+		// first three: a long drag down lands on the last one it shows.
+		let doc = doc(field("a\nb\nc\nd\ne", (0, 0), &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]));
+		let from = DVec2 { x: 104.0, y: 60.0 };
+		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: 200.0 }), 4);
+		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: -200.0 }), 0);
 	}
 
 	#[test]

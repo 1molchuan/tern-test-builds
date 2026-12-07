@@ -41,6 +41,7 @@ versions (`src/changelog.rs`).
 
 - Notification banners on iPhone show whole under the status bar instead of half hidden behind the clock and Dynamic Island
 - Notification banners on iPhone keep following your finger after a long press opens their menu, go away with a quick flick up, and no longer time out while you hold them
+- Holding the space bar and sliding moves the cursor in a chat's composer and other text fields on iPhone and iPad
 
 ## 0.9.44
 

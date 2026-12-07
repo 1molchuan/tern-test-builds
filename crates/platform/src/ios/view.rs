@@ -2,9 +2,10 @@
 //! `CAMetalLayer` the app renders into; it owns the display link, the
 //! redraw timer, touch, Apple Pencil and hardware-key translation, the
 //! text-input document the software keyboard (its autocorrection, in inputs
-//! taking prose, and dictation included), IMEs and Apple Pencil's
-//! handwriting (Scribble) edit (`UITextInput` over a [`Document`]), the row
-//! of keys above the keyboard, and it dispatches everything to the [`App`].
+//! taking prose, dictation and its space bar's trackpad included), IMEs and
+//! Apple Pencil's handwriting (Scribble) edit (`UITextInput` over a
+//! [`Document`]), the row of keys above the keyboard, and it dispatches
+//! everything to the [`App`].
 //!
 //! The view stays first responder so hardware keys always arrive; the
 //! software keyboard shows only while a field is focused and the user
@@ -165,6 +166,9 @@ pub struct ViewIvars {
 	/// The app's last answer to [`Event::FindTextFields`]: the fields Apple
 	/// Pencil may write into.
 	text_fields: RefCell<Vec<TextFieldFrame>>,
+	/// The keyboard's floating cursor (the space bar held as a trackpad):
+	/// where its drag began and where the caret stood then, view points.
+	floating: Cell<Option<(DVec2, DVec2)>>,
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
 	/// The software keyboard is wanted (a field is focused and the user
@@ -757,6 +761,22 @@ define_class!(
 			let (start, end) = self.ivars().document.borrow().character_at(to_point(point));
 			Some(Retained::into_super(TextRange::new(start, end)))
 		}
+
+		#[unsafe(method(beginFloatingCursorAtPoint:))]
+		fn begin_floating_cursor(&self, point: CGPoint) {
+			let caret = self.ivars().document.borrow().caret().center();
+			self.ivars().floating.set(Some((to_point(point), caret)));
+		}
+
+		#[unsafe(method(updateFloatingCursorAtPoint:))]
+		fn update_floating_cursor(&self, point: CGPoint) {
+			self.move_floating(to_point(point));
+		}
+
+		#[unsafe(method(endFloatingCursor))]
+		fn end_floating_cursor(&self) {
+			self.ivars().floating.set(None);
+		}
 	}
 
 	// SAFETY: every `UITextInteractionDelegate` method is optional; the
@@ -1188,6 +1208,26 @@ impl StencilView {
 		});
 	}
 
+	/// The keyboard's floating cursor moved to `point`: the caret goes as far
+	/// as the drag went since it began ([`Document::floating`]). The view
+	/// moves the selection itself, so the input delegate hears of it.
+	fn move_floating(&self, point: DVec2) {
+		let Some((origin, caret)) = self.ivars().floating.get() else {
+			return;
+		};
+		let (at, selection) = {
+			let document = self.ivars().document.borrow();
+			(document.floating(caret, point - origin), document.selection())
+		};
+		if selection == (at, at) {
+			return;
+		}
+		let changes = Changes { selection: true, ..Changes::default() };
+		self.notify(changes, false);
+		self.select_text(at, at);
+		self.notify(changes, true);
+	}
+
 	/// The input system moved the selection to UTF-16 `start..end`: the
 	/// field's goes along (inside the marked text while composing).
 	fn select_text(&self, start: usize, end: usize) {
@@ -1297,6 +1337,7 @@ impl StencilView {
 			document: RefCell::new(Document::default()),
 			editing: Cell::new(false),
 			text_fields: RefCell::new(Vec::new()),
+			floating: Cell::new(None),
 			ime: Cell::new(true),
 			keyboard: Cell::new(false),
 			marked_style: RefCell::new(None),
