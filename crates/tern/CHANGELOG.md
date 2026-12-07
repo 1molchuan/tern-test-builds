@@ -20,6 +20,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+#### omp & agent chats
+
+- Fold work is on by default: an agent's tool calls and thoughts group under "Worked for …", one line per step; turn it off in Settings › Agents › Chat or the palette to see every call in full
+
 #### iOS & Android
 
 - **Richer Live Activities**: Lock Screen and Dynamic Island cards now show model provider badges, per-agent progress, subagents and token counts, summarized questions with direct option buttons, and finished-turn receipts (diff stats, duration, tokens and cost)

@@ -668,7 +668,7 @@ pub struct Settings {
 	pub surface_tab_width:       u8,
 	/// Agent work (tool calls and thoughts) in chat transcripts on surfaces
 	/// groups under a "Worked for …" head, one line per step, in every chat
-	/// style; off, each call reads on its own. Off by default.
+	/// style; off, each call reads on its own. On by default.
 	pub surface_fold_work:       bool,
 	/// A thought in chat transcripts on surfaces reads as a "Thought for 5s"
 	/// row that opens into its steps; off, its steps show in full. Off by
@@ -1145,7 +1145,7 @@ impl Default for Settings {
 			surface_md_colors:       None,
 			surface_diffs:           DiffLayout::default(),
 			surface_tab_width:       TAB_WIDTH,
-			surface_fold_work:       false,
+			surface_fold_work:       true,
 			surface_fold_thinking:   false,
 			surface_thought_lines:   1,
 			surface_wrap:            true,
@@ -1451,9 +1451,9 @@ impl Settings {
 			self.unfocused_dim = 0;
 		}
 		if !values.contains_key("surface_fold_work")
-			&& values.get("surface_fold") == Some(&Value::Bool(true))
+			&& let Some(&Value::Bool(fold)) = values.get("surface_fold")
 		{
-			self.surface_fold_work = true;
+			self.surface_fold_work = fold;
 		}
 		if !values.contains_key("surface_fold_thinking")
 			&& values.get("expand_thoughts") == Some(&Value::Bool(false))

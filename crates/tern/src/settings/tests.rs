@@ -456,7 +456,7 @@ fn old_fold_switches_carry_over_to_the_fold_switches() {
 	let dir = std::env::temp_dir().join(format!("tern-settings-chat-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).expect("dir");
 	let cases: &[(&str, bool, bool)] = &[
-		("{}", false, false),
+		("{}", true, false),
 		(r#"{"surface_fold": true, "expand_thoughts": false}"#, true, true),
 		(r#"{"surface_fold": false, "expand_thoughts": true}"#, false, false),
 		(

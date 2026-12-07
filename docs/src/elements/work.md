@@ -176,7 +176,7 @@ ui.node("tool", {
 <figcaption>Collapsed with <code>preview = { tail = 3 }</code>. The chevron and the Copy and Rerun buttons show on hover.</figcaption>
 </figure>
 
-**Fold.** With Tern's *Fold work* switch (Settings › Agents › Chat; off by default) on,
+**Fold.** With Tern's *Fold work* switch (Settings › Agents › Chat; on by default) on,
 consecutive steps among `main`'s children (a lone call included, events alone not)
 go under one `div.sf-work-head` reading
 "Worked for 12.3s" (the summed `took`), or a shimmering "Working" while the agent

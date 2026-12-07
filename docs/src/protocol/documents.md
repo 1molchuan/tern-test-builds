@@ -95,7 +95,7 @@ chain until `live` goes, and *Fold thinking* off leaves its head (a spinner and
 a timer, say) in place. A live thought sent `collapsed` stays folded with
 *Fold thinking* off: hiding thoughts while they stream is the program's choice.
 
-With Tern's *Fold work* switch on (it is off by default), the work fold groups `tool` nodes
+With Tern's *Fold work* switch on (it is on by default), the work fold groups `tool` nodes
 and thought-only replies (see [`tool`](../elements/work.md#tool)). Tern adds
 `data-chat-part` (and `data-live` on a live thought) to the element, so your
 sheets can style the parts.
