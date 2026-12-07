@@ -5,9 +5,13 @@
 //! efficiency core and, on a busy machine, wait tens of milliseconds for a
 //! core. So every thread the workspace starts names its [`Qos`]:
 //!
-//! - [`Builder`]: a dedicated named thread, for long-lived loops and anything
-//!   that blocks (sockets, pipes, child processes, channels, the network, locks
-//!   held across I/O).
+//! - [`Builder`]: a dedicated named thread, for long-lived loops that block
+//!   (sockets, pipes, child processes, channels, the network, locks held across
+//!   I/O).
+//! - [`mod@blocking`]: recycled threads for one-off blocking calls (a name
+//!   lookup, a sync library's request, waiting on a child), which start no
+//!   thread once the pool has grown and wait for a busy one when the OS refuses
+//!   a new thread.
 //! - [`pool`]: a shared rayon pool per class, for short CPU-bound jobs
 //!   (decoding, highlighting, planning, filtering). A job that blocks holds a
 //!   pool thread hostage and stalls every job queued behind it; give it a
@@ -25,8 +29,8 @@
 //!
 //! `clippy.toml` bans `std::thread::spawn` and its kin, so new threads come
 //! through here. Elsewhere than macOS the class is a no-op. With the `ureq`
-//! feature, [`mod@ureq`] gives ureq agents whose name lookups start their
-//! threads here too.
+//! feature, [`mod@ureq`] gives ureq agents whose name lookups run on the
+//! blocking pool.
 //!
 //! # Example
 //!
@@ -55,6 +59,8 @@ use std::{
 
 use parking_lot::Mutex;
 
+#[cfg(native)]
+pub mod blocking;
 mod lock;
 #[cfg(all(native, feature = "ureq"))]
 pub mod ureq;
@@ -375,10 +381,11 @@ impl Builder {
 }
 
 /// The shared pool of `qos`, started on first use with a thread per core
-/// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`. When
-/// the OS refuses that many threads (out of memory or thread slots) the pool
-/// starts with fewer, down to one, and the first caller waits until the OS
-/// gives it that one.
+/// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`.
+///
+/// When the OS refuses that many threads (out of memory or thread slots) the
+/// pool starts with fewer, down to one, and the first caller waits until the
+/// OS gives it that one.
 ///
 /// For short CPU-bound jobs: `pool(q).spawn(job)` runs one in the
 /// background, `pool(q).scope(..)` / `pool(q).join(..)` fork and wait (use
@@ -497,14 +504,14 @@ fn degrade<T, E: fmt::Display>(
 			Err(error) if threads != 1 => {
 				threads = (if threads == 0 { cores } else { threads } / 2).max(1);
 				tracing::warn!(pool, threads, %error, "the OS refused a pool thread; starting fewer");
-			}
+			},
 			Err(error) => {
 				if pause == FIRST_PAUSE {
 					tracing::error!(pool, %error, "the OS refused the pool's only thread; asking again");
 				}
 				wait(pause);
 				pause = (pause * 2).min(Duration::from_secs(1));
-			}
+			},
 		}
 	}
 }
@@ -593,7 +600,11 @@ mod tests {
 			12,
 			|threads| {
 				asked.push(threads);
-				if threads > 0 && threads <= 3 { Ok(threads) } else { Err("refused") }
+				if threads > 0 && threads <= 3 {
+					Ok(threads)
+				} else {
+					Err("refused")
+				}
 			},
 			|_| panic!("a pool that got threads waits for none"),
 		);
@@ -610,7 +621,11 @@ mod tests {
 			4,
 			|threads| {
 				asked.push(threads);
-				if asked.len() == 8 { Ok(threads) } else { Err("refused") }
+				if asked.len() == 8 {
+					Ok(threads)
+				} else {
+					Err("refused")
+				}
 			},
 			|pause| waits.push(pause.as_millis()),
 		);
