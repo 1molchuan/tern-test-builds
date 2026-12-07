@@ -39,7 +39,7 @@ use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 use stencil_thread::{Builder, Qos, Wake};
 use web_time::Instant;
 
-use super::{Inbox, Output, SurfaceClock, Tee};
+use super::{Inbox, Output, ScreenSummary, SurfaceClock, Tee};
 use crate::{Screen, parser::Feed};
 
 /// How long one [`Terminal::pump`](super::Terminal::pump) of a remote
@@ -84,6 +84,9 @@ pub(super) struct Parsed {
 	/// an idle owner's last poll is not the time new output arrived.
 	#[cfg(native)]
 	surface_clock:     Option<(u64, Instant)>,
+	/// The summary last published by the holder of this screen.
+	#[cfg(native)]
+	published:         PublishedSummary,
 	/// Output taken from the inbox; consumed chunks are released as they finish.
 	backlog:           VecDeque<Output>,
 }
@@ -181,39 +184,71 @@ pub(super) fn feed(screen: &mut Screen, mut bytes: Feed<'_>, tee: Option<&mut Te
 	screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
 }
 
+#[cfg(native)]
+type PublishedSummary = ScreenSummary<Arc<str>>;
+
 /// A terminal's [`Parsed`] as its owner holds it (see the
 /// [module docs](self)).
 pub(super) struct Lease {
+	/// The initial, globally unique screen version. Unlike its version this
+	/// stays fixed across edits, so a screen-local surface id can be scoped.
+	pub(super) id: u64,
 	/// The state, shared with the background job.
-	state: Arc<Mutex<Parsed>>,
+	state:         Arc<Mutex<Parsed>>,
 	/// The lock the owner holds, from its first access until its turn ends.
-	held:  OnceCell<ArcMutexGuard<RawMutex, Parsed>>,
+	held:          OnceCell<ArcMutexGuard<RawMutex, Parsed>>,
+	/// The last summary the owner released. No lock to read it until a
+	/// completed worker slice changes it.
+	#[cfg(native)]
+	known:         PublishedSummary,
 	/// The job parsing in the background, once there is one.
 	#[cfg(native)]
-	job:   Option<Arc<Job>>,
+	job:           Option<Arc<Job>>,
 }
 
 impl Lease {
 	/// The state of a terminal showing `screen`, parsed on its owner's
 	/// thread.
 	pub(super) fn new(screen: Screen) -> Self {
+		let id = screen.version();
 		let parsed = Parsed {
 			screen,
 			#[cfg(native)]
 			surface_clock: None,
+			#[cfg(native)]
+			published: ScreenSummary::default(),
 			backlog: VecDeque::new(),
 		};
 		Self {
-			state:              Arc::new(Mutex::new(parsed)),
-			held:               OnceCell::new(),
+			id,
+			state: Arc::new(Mutex::new(parsed)),
+			held: OnceCell::new(),
 			#[cfg(native)]
-			job:                None,
+			known: ScreenSummary::default(),
+			#[cfg(native)]
+			job: None,
 		}
 	}
 
 	/// The screen, locked for the rest of the owner's turn.
 	pub(super) fn screen(&self) -> &Screen {
 		&self.get().screen
+	}
+
+	/// A summary read never takes the parser's lock. Only a summary that
+	/// changed after release needs even the short publication lock.
+	pub(super) fn with_summary<T>(&self, read: impl FnOnce(ScreenSummary<&str>) -> T) -> T {
+		#[cfg(native)]
+		if let Some(job) = &self.job
+			&& self.held.get().is_none()
+		{
+			if !job.summary_changed.load(Ordering::Acquire) {
+				return read(self.known.with_app(self.known.app.as_deref()));
+			}
+			let summary = job.summary.lock().clone();
+			return read(summary.with_app(summary.app.as_deref()));
+		}
+		read(ScreenSummary::of(self.screen()))
 	}
 
 	/// [`Lease::screen`], to change.
@@ -355,7 +390,14 @@ impl Lease {
 		if let Some(job) = &self.job
 			&& job.phase.load(Ordering::Acquire) != ON_OWNER
 		{
-			drop(self.held.take());
+			if let Some(mut state) = self.held.take() {
+				job.publish(&mut state);
+				if job.summary_changed.load(Ordering::Relaxed) {
+					self.known.clone_from(&state.published);
+					job.summary_changed.store(false, Ordering::Release);
+				}
+				drop(state);
+			}
 			// Pairs with the fence in `Job::park`: either the job sees the
 			// state unlocked or this sees the job parked.
 			fence(Ordering::SeqCst);
@@ -373,7 +415,9 @@ impl Lease {
 		}
 		// Switching a partially pumped foreground pane can leave output in
 		// the parsed backlog even with an empty inbox.
-		let backlogged = self.held.get().is_some_and(|state| state.backlogged());
+		// Take the initial lease even for a newly attached screen: its
+		// restored surfaces and status must be published before the job runs.
+		let backlogged = self.get().backlogged();
 		let job = Arc::new(Job {
 			state: Arc::clone(&self.state),
 			inbox: inbox.clone(),
@@ -385,6 +429,8 @@ impl Lease {
 			freed: Condvar::new(),
 			told: AtomicBool::new(false),
 			fresh: AtomicBool::new(false),
+			summary: Mutex::new(ScreenSummary::default()),
+			summary_changed: AtomicBool::new(false),
 			wake,
 		});
 		*inbox.job.lock() = Arc::downgrade(&job);
@@ -452,28 +498,33 @@ enum Worker {
 #[cfg(native)]
 pub(super) struct Job {
 	/// The state the owner leases.
-	state:  Arc<Mutex<Parsed>>,
+	state:           Arc<Mutex<Parsed>>,
+	/// Last complete observation. This lock only copies a handful of
+	/// fields and a shared name; it is never held while parsing.
+	summary:         Mutex<PublishedSummary>,
+	/// Changed since the owner's last released observation.
+	summary_changed: AtomicBool,
 	/// Where the output arrives.
-	inbox:  Inbox,
+	inbox:           Inbox,
 	/// [`IDLE`], [`RUNNING`], [`PARKED`], [`SETTLING`] or [`ON_OWNER`].
-	phase:  AtomicU8,
+	phase:           AtomicU8,
 	/// The worker can sleep across bursts and retires when the pane stays quiet.
-	worker: Mutex<Worker>,
+	worker:          Mutex<Worker>,
 	/// Work arrived, the owner released the screen, or the pane closed.
-	ready:  Condvar,
+	ready:           Condvar,
 	/// The owner waits for the state: the job lets go after its chunk.
-	waits:  AtomicBool,
+	waits:           AtomicBool,
 	/// Held by an owner checking the state before it sleeps on `freed`, and
 	/// by the job telling it the state is free, so the telling is not lost.
-	gate:   Mutex<()>,
+	gate:            Mutex<()>,
 	/// Where an owner waiting for the state sleeps ([`Job::hand_over`]).
-	freed:  Condvar,
+	freed:           Condvar,
 	/// The owner knows of this busy period and needs its end wake.
-	told:   AtomicBool,
+	told:            AtomicBool,
 	/// It parsed output the owner has not pumped yet ([`Lease::pump`]).
-	fresh:  AtomicBool,
+	fresh:           AtomicBool,
 	/// Wakes the owner.
-	wake:   Wake,
+	wake:            Wake,
 }
 
 #[cfg(native)]
@@ -591,6 +642,24 @@ impl Job {
 		}
 	}
 
+	/// Publishes changes while the producer still holds the screen, but
+	/// only takes the publication lock after the comparison and parse.
+	fn publish(&self, state: &mut Parsed) {
+		let summary = ScreenSummary::of(&state.screen);
+		let previous = &state.published;
+		if summary == previous.with_app(previous.app.as_deref()) {
+			return;
+		}
+		let app = if summary.app == previous.app.as_deref() {
+			previous.app.clone()
+		} else {
+			summary.app.map(Arc::from)
+		};
+		state.published = summary.with_app(app);
+		self.summary.lock().clone_from(&state.published);
+		self.summary_changed.store(true, Ordering::Release);
+	}
+
 	/// Parses one bounded slice, yielding to an owner after the chunk in
 	/// hand and checking for terminal teardown between slices.
 	fn slice(&self) {
@@ -610,6 +679,7 @@ impl Job {
 		let (parsed, consumed) = state.parse(JOB_CHUNK, stop, None);
 		if parsed {
 			// Set under the lock, so the owner's pump finds it in the screen.
+			self.publish(&mut state);
 			self.fresh.store(true, Ordering::Release);
 		}
 		let more = state.backlogged();
@@ -720,6 +790,59 @@ mod tests {
 			let _ = write!(text, "line {n}\r\n");
 		}
 		text
+	}
+
+	#[test]
+	fn released_screen_summary_follows_worker_and_owner_edits_without_leasing() {
+		use crate::status::{Blocker, State};
+
+		let (sent, received) = flume::bounded(1);
+		let inbox = Inbox::with_on_consumed(move |bytes, _| {
+			if bytes != 0 {
+				let _ = sent.send(bytes);
+			}
+		});
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let open = b"\x1b_tsp;o;{\"id\":\"chat\",\"mode\":\"screen\",\"chat\":true}\x1b\\";
+		let close = b"\x1b_tsp;x;{\"id\":\"chat\"}\x1b\\";
+		screen.feed(open);
+		let mut term = Terminal::remote(screen, Silent, &inbox);
+		term.parse_in_background(Wake::Noop);
+		let first = term.with_screen_summary(|s| s.chat_doc.expect("restored chat"));
+
+		inbox.push_output(Bytes::from_static(close), 1);
+		assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(1));
+		term.with_screen_summary(|s| assert!(!s.live && s.chat_doc.is_none()));
+		assert!(term.state.held.get().is_none(), "observing must leave the worker its screen");
+
+		term.screen_mut().feed(open);
+		term
+			.screen_mut()
+			.feed(b"\x1b]7501;state=blocked:kind=question\x07");
+		for released in [false, true] {
+			if released {
+				term.release();
+			}
+			term.with_screen_summary(|s| {
+				assert!(s.live_chat);
+				assert_ne!(first.0, s.chat_doc.expect("new chat").0);
+				assert_eq!(s.status, Some((State::Blocked, Some(Blocker::Question))));
+			});
+		}
+		assert!(term.state.held.get().is_none(), "unchanged observations must not take a lease");
+
+		let before = term.with_screen_summary(|s| s.chat_doc.expect("reopened chat"));
+		let frame = concat!(
+			"\x1b_tsp;f;",
+			r#"{"sf":"chat","s":1,"ops":[["set","chat",{"tone":"pending"}]]}"#,
+			"\x1b\\"
+		);
+		inbox.push_output(Bytes::from_static(frame.as_bytes()), 2);
+		assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(2));
+		let after = term.with_screen_summary(|s| s.chat_doc.expect("edited chat"));
+		assert_eq!(before.0, after.0);
+		assert!(after.1 > before.1, "a streamed edit is observable before the next owner pump");
+		assert!(term.state.held.get().is_none());
 	}
 
 	/// A parser that catches up returns even sub-threshold credit without

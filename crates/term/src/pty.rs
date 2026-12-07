@@ -584,6 +584,52 @@ impl SurfaceClock {
 	}
 }
 
+/// The surface and status facts a window can inspect without taking a
+/// background parser's screen. `S` holds the program's `hello` name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenSummary<S> {
+	/// The program named by a listening surface.
+	pub app:       Option<S>,
+	/// The active buffer has a live surface.
+	pub live:      bool,
+	/// That live surface is a chat (not just one kept in history).
+	pub live_chat: bool,
+	/// The newest chat, including a closed transcript, and its document stamp.
+	pub chat_doc:  Option<(crate::SurfaceId, u64)>,
+	/// The state and blocker of the current status record.
+	pub status:    Option<(crate::status::State, Option<crate::status::Blocker>)>,
+}
+
+impl<'a> ScreenSummary<&'a str> {
+	fn of(screen: &'a Screen) -> Self {
+		let surfaces = screen.surfaces();
+		let live = surfaces.live();
+		Self {
+			app:       surfaces.app(),
+			live:      live.is_some(),
+			live_chat: live.is_some_and(crate::Surface::chat),
+			chat_doc:  surfaces
+				.iter()
+				.rfind(|s| s.chat())
+				.map(|s| (s.key(), s.doc().version())),
+			status:    screen.status().current().map(|r| (r.state, r.blocker)),
+		}
+	}
+}
+
+#[cfg(native)]
+impl<S> ScreenSummary<S> {
+	const fn with_app<T>(&self, app: Option<T>) -> ScreenSummary<T> {
+		ScreenSummary {
+			app,
+			live: self.live,
+			live_chat: self.live_chat,
+			chat_doc: self.chat_doc,
+			status: self.status,
+		}
+	}
+}
+
 /// A program on a pseudoterminal, parsed into a [`Screen`].
 ///
 /// Output is read on a background thread into a queue; the UI calls
@@ -1495,6 +1541,20 @@ impl Terminal {
 	#[must_use]
 	pub fn screen(&self) -> &Screen {
 		self.state.screen()
+	}
+
+	/// The identity of this terminal's screen, stable across edits. Surface
+	/// handles and document versions are local to it.
+	#[must_use]
+	pub const fn screen_id(&self) -> u64 {
+		self.state.id
+	}
+
+	/// Reads a coherent summary of the last completed parse without taking
+	/// the screen away from its worker. While the owner holds the screen,
+	/// reads it directly, including edits made since the last pump.
+	pub fn with_screen_summary<T>(&self, read: impl FnOnce(ScreenSummary<&str>) -> T) -> T {
+		self.state.with_summary(read)
 	}
 
 	/// The screen model, for selection changes.

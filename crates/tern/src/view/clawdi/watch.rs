@@ -44,8 +44,36 @@ pub struct Watch {
 	working: Vec<String>,
 }
 
+/// Surface handles and document stamps are local to a terminal screen.
+type ChatStamp = (u64, SurfaceId, u64);
+
+/// One completed parse, observed without taking the parser's screen.
+#[derive(Clone, Copy)]
+struct Activity {
+	doc:     Option<ChatStamp>,
+	busy:    bool,
+	blocker: Option<Blocker>,
+}
+
+impl Activity {
+	fn of(pane: &Pane) -> Option<Self> {
+		pane.with_agent_summary(|summary| Self {
+			doc:     summary.chat_doc.and_then(|(key, version)| {
+				let term = pane.term.as_ref().or(pane.ended.as_ref())?;
+				Some((term.screen_id(), key, version))
+			}),
+			busy:    summary
+				.status
+				.is_some_and(|(state, _)| state == State::Working),
+			blocker: summary.status.and_then(|(_, blocker)| blocker),
+		})
+	}
+}
+
 /// What [`Watch::look`] last saw of one agent pane.
 struct Watched {
+	/// Still an agent in this pass.
+	seen:            bool,
 	/// Its program said it works.
 	working:         bool,
 	/// Its finished turns.
@@ -56,7 +84,7 @@ struct Watched {
 	/// What its chat's overlays asked of the user.
 	overlay:         Option<Ask>,
 	/// The chat looked at, and its document version then.
-	doc:             Option<(SurfaceId, u64)>,
+	doc:             Option<ChatStamp>,
 	/// The model its chat showed then.
 	model:           String,
 	/// Tool calls already reported, or done before the watch began, by key.
@@ -82,22 +110,23 @@ impl Watch {
 	pub fn look(&mut self, session: &Session) -> (Vec<AgentNews>, Option<Vec<String>>) {
 		let mut news = Vec::new();
 		let mut working = Vec::new();
-		let mut agents = Vec::new();
-		for pane in session.panes.iter().filter(|pane| pane.is_agent()) {
-			agents.push(pane.id);
-			let busy = pane.state() == Some(State::Working);
+		for pane in &session.panes {
+			let Some(activity) = Activity::of(pane) else {
+				continue;
+			};
 			let watched = match self.panes.entry(pane.id) {
-				Entry::Vacant(entry) => entry.insert(Watched::baseline(pane, busy)),
+				Entry::Vacant(entry) => entry.insert(Watched::baseline(pane, activity)),
 				Entry::Occupied(entry) => {
 					let watched = entry.into_mut();
-					watched.look(pane, busy, &mut news);
+					watched.look(pane, activity, &mut news);
 					watched
 				},
 			};
+			watched.seen = true;
 			if !exited(pane) {
 				if watched
 					.main
-					.map_or(busy, |state| state == MainState::Working)
+					.map_or(activity.busy, |state| state == MainState::Working)
 				{
 					working.push(if watched.focused {
 						String::new()
@@ -108,7 +137,9 @@ impl Watch {
 				working.extend(watched.subagents.iter().cloned());
 			}
 		}
-		self.panes.retain(|id, _| agents.contains(id));
+		self
+			.panes
+			.retain(|_, watched| std::mem::take(&mut watched.seen));
 		let changed = (working != self.working).then(|| {
 			self.working.clone_from(&working);
 			working
@@ -119,9 +150,10 @@ impl Watch {
 
 impl Watched {
 	/// The baseline of `pane`: what it shows now is no news.
-	fn baseline(pane: &Pane, busy: bool) -> Self {
+	fn baseline(pane: &Pane, activity: Activity) -> Self {
 		let mut watched = Self {
-			working:         busy,
+			seen:            false,
+			working:         activity.busy,
 			turns:           pane.signals.turns,
 			waiting:         None,
 			overlay:         None,
@@ -135,21 +167,19 @@ impl Watched {
 			focused:         false,
 			main:            None,
 		};
-		watched.read(pane, busy, None);
+		watched.read(pane, activity, None);
 		watched
 	}
 
 	/// Adds what changed in `pane` since the last look to `news`.
-	fn look(&mut self, pane: &Pane, busy: bool, news: &mut Vec<AgentNews>) {
+	fn look(&mut self, pane: &Pane, activity: Activity, news: &mut Vec<AgentNews>) {
 		let previous_main = self.main;
 		let had_subagents = !self.subagents.is_empty();
 		let was = self.waiting;
-		self.read(pane, busy || self.working, Some(&mut *news));
+		self.read(pane, activity, Some(&mut *news));
 		// A child completing, or the main session yielding to its children,
 		// is not a completion for the user. The tray describes the main
 		// separately from the viewed composer and remains live while idle.
-		let root = Program::of(pane) != Program::Omp
-			|| pane.status().is_none_or(|record| record.id.is_empty());
 		if pane.signals.turns > self.turns
 			&& finished(
 				previous_main,
@@ -157,7 +187,8 @@ impl Watched {
 				self.focused,
 				had_subagents,
 				!self.subagents.is_empty(),
-				root,
+				Program::of(pane) != Program::Omp
+					|| pane.status().is_none_or(|record| record.id.is_empty()),
 			) {
 			news.push(AgentNews::Finished { agent: name(pane), title: title(pane) });
 		}
@@ -167,22 +198,32 @@ impl Watched {
 		{
 			news.push(AgentNews::Waiting { agent: name(pane), ask, title: title(pane) });
 		}
-		self.working = busy;
+		self.working = activity.busy;
 	}
 
 	/// Reads what `pane` asks of the user, and its chat
 	/// ([`Watched::read_chat`]).
-	fn read(&mut self, pane: &Pane, busy: bool, news: Option<&mut Vec<AgentNews>>) {
-		self.read_chat(pane, busy, news);
-		self.waiting = self.overlay.or_else(|| blocked(pane));
+	fn read(&mut self, pane: &Pane, activity: Activity, news: Option<&mut Vec<AgentNews>>) {
+		if self.doc != activity.doc {
+			self.read_chat(pane, activity.doc, activity.busy || self.working, news);
+		}
+		self.waiting = self.overlay.or_else(|| activity.blocker.map(blocked));
 	}
 
 	/// Reads `pane`'s chat where it changed: its model, what its overlays
 	/// ask, and (into `news`, while `busy`) the files its tool calls edited.
 	/// Without `news`, or in a chat it did not see before, it takes in the
 	/// history without telling.
-	fn read_chat(&mut self, pane: &Pane, busy: bool, news: Option<&mut Vec<AgentNews>>) {
-		let Some(surface) = chat(pane) else {
+	fn read_chat(
+		&mut self,
+		pane: &Pane,
+		stamp: Option<ChatStamp>,
+		busy: bool,
+		news: Option<&mut Vec<AgentNews>>,
+	) {
+		let surface = stamp.and_then(|(screen, ..)| chat(pane).map(|s| (screen, s)));
+		let Some((screen, surface)) = surface else {
+			self.doc = None;
 			self.overlay = None;
 			self.subagents.clear();
 			self.agent_rows.clear();
@@ -193,7 +234,7 @@ impl Watched {
 		let doc = surface.doc();
 		let key = surface.key();
 		let since = match self.doc {
-			Some((seen, version)) if seen == key => {
+			Some((source, seen, version)) if source == screen && seen == key => {
 				if version == doc.version() {
 					return;
 				}
@@ -201,7 +242,7 @@ impl Watched {
 			},
 			_ => None,
 		};
-		self.doc = Some((key, doc.version()));
+		self.doc = Some((screen, key, doc.version()));
 		let dock = doc.get("dock");
 		let dock_changed = since.is_none_or(|since| dock.is_none_or(|dock| dock.subtree() > since));
 		if dock_changed {
@@ -454,11 +495,11 @@ fn asks(doc: &Document, node: &Node) -> Option<Ask> {
 
 /// What `pane`'s status report is blocked on, as the pet tells it: a login
 /// is a permission it needs.
-fn blocked(pane: &Pane) -> Option<Ask> {
-	Some(match pane.status()?.blocker? {
+const fn blocked(blocker: Blocker) -> Ask {
+	match blocker {
 		Blocker::Question => Ask::Question,
 		Blocker::Permission | Blocker::Auth => Ask::Permission,
-	})
+	}
 }
 
 /// Collects into `edits` the file edits of the tool cards at or below

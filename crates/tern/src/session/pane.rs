@@ -191,8 +191,9 @@ pub struct Pane {
 	pub(super) echo:          RefCell<Option<Echo>>,
 	/// The formatted directory and its inputs, shared by every view of the pane.
 	pub(super) place:         RefCell<Option<super::place::Cached>>,
-	/// What the views outside its surface views last saw of its program's
-	/// surfaces ([`Session::poll`]).
+	/// The last streamed frame classified by [`Session::poll`], not the
+	/// current screen. An attach, a direct replay or the background parser
+	/// can change that between polls: use [`Terminal::with_screen_summary`].
 	pub(super) surface_facts: Option<SurfaceFacts>,
 }
 
@@ -288,6 +289,8 @@ pub struct PaneSignals {
 /// changing none of them changes only the pane's screen ([`Session::poll`]).
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct SurfaceFacts {
+	/// Surface handles belong to this terminal, even across a pane reconnect.
+	pub(super) screen:    u64,
 	/// The live surface.
 	pub(super) live:      Option<stencil_term::SurfaceId>,
 	/// Its title.
@@ -301,10 +304,12 @@ pub(super) struct SurfaceFacts {
 }
 
 impl SurfaceFacts {
-	/// What `surfaces` show now.
-	pub(super) fn of(surfaces: &stencil_term::Surfaces) -> Self {
+	/// What `term`'s surfaces show now.
+	pub(super) fn of(term: &Terminal) -> Self {
+		let surfaces = term.screen().surfaces();
 		let live = surfaces.live();
 		Self {
+			screen:    term.screen_id(),
 			live:      live.map(stencil_term::Surface::key),
 			title:     live
 				.and_then(stencil_term::Surface::title)
@@ -315,15 +320,33 @@ impl SurfaceFacts {
 		}
 	}
 
-	/// Whether `surfaces` still show these, without allocating.
-	pub(super) fn holds(&self, surfaces: &stencil_term::Surfaces) -> bool {
+	/// Whether `term` still shows these, without allocating.
+	pub(super) fn holds(&self, term: &Terminal) -> bool {
+		let surfaces = term.screen().surfaces();
 		let live = surfaces.live();
-		self.live == live.map(stencil_term::Surface::key)
+		self.screen == term.screen_id()
+			&& self.live == live.map(stencil_term::Surface::key)
 			&& self.title.as_deref() == live.and_then(stencil_term::Surface::title)
 			&& self.app.as_deref() == surfaces.app()
 			&& self.listening == surfaces.listening()
 			&& self.omp == live.is_some_and(stencil_term::Surface::speaks_omp)
 	}
+}
+
+/// A chat agent's `hello` name. Protocol names are usually lowercase:
+/// don't allocate a normalized name on every window observation.
+fn chat_hello(name: &str) -> bool {
+	let lower;
+	let name = if name
+		.bytes()
+		.any(|b| b.is_ascii_uppercase() || !b.is_ascii())
+	{
+		lower = name.to_lowercase();
+		&lower
+	} else {
+		name
+	};
+	program::Program::named(name).is_chat_agent()
 }
 
 /// A [`Pane::program_title`] verdict on whether a title only names the
@@ -479,27 +502,43 @@ impl Pane {
 	/// program whose live surface is a chat. A plugin block is one exactly
 	/// while its live surface is a chat.
 	pub fn is_agent(&self) -> bool {
-		if !self.body.is_program() {
-			return false;
-		}
-		if self.plugin.is_some() {
-			return self.chat_surface();
-		}
-		if self.agent.command.is_some() {
+		if self.body.is_program() && self.plugin.is_none() && self.agent.command.is_some() {
 			return true;
 		}
-		let hello = self
-			.term
-			.as_ref()
-			.and_then(|t| t.screen().surfaces().app())
-			.is_some_and(|app| program::Program::named(&app.to_lowercase()).is_chat_agent());
-		hello
-			|| self.chat_surface()
-			|| self
-				.commands
-				.running
-				.as_ref()
-				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
+		self.with_agent_summary(|_| ()).is_some()
+	}
+
+	/// Classifies the pane and observes the very same parse. Only a live
+	/// terminal identifies an agent through its surfaces; an agent block
+	/// that exited can still have a chat transcript and a final status.
+	pub(crate) fn with_agent_summary<T>(
+		&self,
+		read: impl FnOnce(stencil_term::ScreenSummary<&str>) -> T,
+	) -> Option<T> {
+		if !self.body.is_program() {
+			return None;
+		}
+		let observe = |summary: stencil_term::ScreenSummary<&str>| {
+			let live = self.term.is_some();
+			let chat = live && summary.live_chat;
+			let agent = if self.plugin.is_some() {
+				chat
+			} else {
+				self.agent.command.is_some()
+					|| chat
+					|| (live && summary.app.is_some_and(chat_hello))
+					|| self
+						.commands
+						.running
+						.as_ref()
+						.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
+			};
+			agent.then(|| read(summary))
+		};
+		match self.term.as_ref().or(self.ended.as_ref()) {
+			Some(term) => term.with_screen_summary(observe),
+			None => observe(stencil_term::ScreenSummary::default()),
+		}
 	}
 
 	/// Whether a chat agent is starting in it: an agent block, or a command
@@ -517,9 +556,6 @@ impl Pane {
 		let Some(term) = self.term.as_ref() else {
 			return false;
 		};
-		if term.screen().surfaces().live().is_some() {
-			return false;
-		}
 		self
 			.commands
 			.running
@@ -527,17 +563,16 @@ impl Pane {
 			.map(|r| r.line.as_str())
 			.or(self.agent.command.as_deref())
 			.is_some_and(program::Program::launches_chat)
+			&& term.with_screen_summary(|summary| !summary.live)
 	}
 
 	/// Whether its live surface is a chat session
 	/// ([`stencil_term::Surface::chat`]).
 	pub(super) fn chat_surface(&self) -> bool {
-		self.term.as_ref().is_some_and(|t| {
-			t.screen()
-				.surfaces()
-				.live()
-				.is_some_and(stencil_term::Surface::chat)
-		})
+		self
+			.term
+			.as_ref()
+			.is_some_and(|term| term.with_screen_summary(|summary| summary.live_chat))
 	}
 
 	/// Carly typed a prompt into it and submitted it (`send_input`,

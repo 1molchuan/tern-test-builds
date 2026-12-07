@@ -382,15 +382,10 @@ impl Session {
 				}
 			}
 			if streamed {
-				let surfaces = term.screen().surfaces();
-				if pane
-					.surface_facts
-					.as_ref()
-					.is_some_and(|f| f.holds(surfaces))
-				{
+				if pane.surface_facts.as_ref().is_some_and(|f| f.holds(term)) {
 					screens = true;
 				} else {
-					pane.surface_facts = Some(SurfaceFacts::of(surfaces));
+					pane.surface_facts = Some(SurfaceFacts::of(term));
 					changed = true;
 				}
 			}
