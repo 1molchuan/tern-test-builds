@@ -611,7 +611,29 @@ pub enum ImageKind {
 	Svg(Box<Tree>),
 }
 
-type EncodedRaster = (Arc<[u8]>, Arc<dyn Codec>);
+type LoadGlyph = dyn Fn() -> Option<(Pixels, Rect)> + Send + Sync;
+
+enum RasterSource {
+	Encoded(Arc<[u8]>, Arc<dyn Codec>),
+	Glyph(Box<LoadGlyph>),
+	Pixels,
+}
+
+impl fmt::Debug for RasterSource {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Encoded(..) => f.write_str("Encoded"),
+			Self::Glyph(_) => f.write_str("Glyph"),
+			Self::Pixels => f.write_str("Pixels"),
+		}
+	}
+}
+
+#[derive(Debug)]
+struct RasterPixels {
+	pixels: Pixels,
+	crop:   Option<Rect>,
+}
 
 #[derive(Debug)]
 struct PixelEncoding {
@@ -623,10 +645,10 @@ struct PixelEncoding {
 /// clones.
 #[derive(Debug)]
 pub struct RasterImage {
-	size:    [u32; 2],
-	encoded: Option<EncodedRaster>,
-	encode:  Option<Box<PixelEncoding>>,
-	pixels:  OnceLock<Option<Pixels>>,
+	size:   [u32; 2],
+	source: RasterSource,
+	encode: Option<Box<PixelEncoding>>,
+	pixels: OnceLock<Option<RasterPixels>>,
 }
 
 impl RasterImage {
@@ -635,7 +657,7 @@ impl RasterImage {
 		let size = codec.probe(&bytes)?;
 		Some(Self {
 			size,
-			encoded: Some((bytes, Arc::clone(codec))),
+			source: RasterSource::Encoded(bytes, Arc::clone(codec)),
 			encode: None,
 			pixels: OnceLock::new(),
 		})
@@ -645,10 +667,10 @@ impl RasterImage {
 	/// serialize.
 	pub fn from_pixels(pixels: Pixels) -> Self {
 		Self {
-			size:    [pixels.width, pixels.height],
-			encoded: None,
-			encode:  None,
-			pixels:  OnceLock::from(Some(pixels)),
+			size:   [pixels.width, pixels.height],
+			source: RasterSource::Pixels,
+			encode: None,
+			pixels: OnceLock::from(Some(RasterPixels { pixels, crop: None })),
 		}
 	}
 
@@ -660,10 +682,25 @@ impl RasterImage {
 		}
 	}
 
+	/// Retains a glyph's intrinsic dimensions and loads its pixels on demand.
+	/// The loader also places the cropped pixels in the image's local units.
+	pub fn from_glyph(
+		size: [u32; 2],
+		load: impl Fn() -> Option<(Pixels, Rect)> + Send + Sync + 'static,
+		encode: fn(&Pixels) -> Vec<u8>,
+	) -> Self {
+		Self {
+			size,
+			source: RasterSource::Glyph(Box::new(load)),
+			encode: Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() })),
+			pixels: OnceLock::new(),
+		}
+	}
+
 	/// Returns the original payload, or lazily encodes supplied pixels when an
 	/// encoder was provided.
 	pub fn bytes(&self) -> &[u8] {
-		if let Some((bytes, _)) = &self.encoded {
+		if let RasterSource::Encoded(bytes, _) = &self.source {
 			return bytes;
 		}
 		let Some(encoding) = &self.encode else {
@@ -671,7 +708,7 @@ impl RasterImage {
 		};
 		encoding
 			.bytes
-			.get_or_init(|| (encoding.encode)(self.pixels().expect("pixel encoder has pixels")))
+			.get_or_init(|| self.pixels().map_or_else(Vec::new, encoding.encode))
 	}
 
 	/// Returns the intrinsic dimensions in pixels without decoding.
@@ -681,11 +718,38 @@ impl RasterImage {
 
 	/// Returns premultiplied pixels, decoding once and caching failures.
 	pub fn pixels(&self) -> Option<&Pixels> {
+		Some(&self.load()?.pixels)
+	}
+
+	/// Returns the decoded pixels and their optional crop in image-local units.
+	/// Without a crop, the pixels fill the destination.
+	pub fn pixels_with_crop(&self) -> Option<(&Pixels, Option<Rect>)> {
+		let image = self.load()?;
+		Some((&image.pixels, image.crop))
+	}
+
+	/// Returns the drawable extent of a cropped glyph, decoding it if needed.
+	/// A failed or empty glyph has an empty extent; other images have no crop.
+	pub fn glyph_crop(&self) -> Option<Rect> {
+		if matches!(self.source, RasterSource::Glyph(_)) {
+			Some(self.load().and_then(|image| image.crop).unwrap_or_default())
+		} else {
+			None
+		}
+	}
+
+	fn load(&self) -> Option<&RasterPixels> {
 		self
 			.pixels
-			.get_or_init(|| {
-				let (bytes, codec) = self.encoded.as_ref()?;
-				codec.decode(bytes)
+			.get_or_init(|| match &self.source {
+				RasterSource::Encoded(bytes, codec) => {
+					Some(RasterPixels { pixels: codec.decode(bytes)?, crop: None })
+				},
+				RasterSource::Glyph(load) => {
+					let (pixels, bounds) = load()?;
+					Some(RasterPixels { pixels, crop: Some(bounds) })
+				},
+				RasterSource::Pixels => None,
 			})
 			.as_ref()
 	}

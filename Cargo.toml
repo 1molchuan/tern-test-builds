@@ -670,6 +670,9 @@ winnow = "1.0.4"
 # and mixed paragraphs.
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"
+# stencil-svg and stencil-text: UAX #50 Vertical_Orientation, which clusters
+# stay upright in vertical text.
+unicode-vo = "0.1.0"
 # Unicode text: grapheme clusters, kitty's terminal cell widths, normalization,
 # general categories and char / UTF-16 index lookups (`unicode-linebreak` stays
 # for UAX #14, `encoding_rs` for legacy encodings).

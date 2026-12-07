@@ -9,12 +9,18 @@ use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_svg::{Group, ImageKind, ImageNode, Node, Pixels, RasterImage};
 use stencil_svg_raster::{Canvas, Space, draw_node};
 
+/// A retained raster operation in the GPU scene.
 #[derive(Clone, Debug)]
 pub enum Raster {
+	/// A source with known drawing bounds.
 	Static(Arc<dyn DeferredRaster>),
+	/// An image whose pixels can occupy only part of its scene bounds.
+	Image(Arc<DeferredSvg>),
+	/// A source that can depend on currentColor.
 	Effect(Arc<ColoredEffect>),
 }
 
+/// A retained filtered or blended group with a currentColor raster cache.
 #[derive(Debug)]
 pub struct ColoredEffect {
 	default:       Arc<dyn DeferredRaster>,
@@ -46,7 +52,7 @@ impl Raster {
 			abs_transform:  Affine2::IDENTITY,
 			bounding_box:   image.bounding_box,
 		}));
-		Self::Static(Arc::new(DeferredSvg {
+		Self::Image(Arc::new(DeferredSvg {
 			id:      deferred_id(),
 			bounds:  image.bounding_box,
 			content: Content::Image(node),
@@ -64,6 +70,7 @@ impl Raster {
 	pub(super) fn bounds(&self) -> Rect {
 		match self {
 			Self::Static(source) => source.bounds(),
+			Self::Image(source) => source.bounds,
 			Self::Effect(effect) => effect.default.bounds(),
 		}
 	}
@@ -71,11 +78,24 @@ impl Raster {
 	pub(super) fn object_bounds(&self) -> Rect {
 		match self {
 			Self::Static(source) => source.bounds(),
+			Self::Image(source) => source.bounds,
 			Self::Effect(effect) => effect.object_bounds,
 		}
 	}
 
 	pub(super) fn draw(&self, scene: &mut Scene, transform: Affine2, current: Rgba) {
+		let transform = if let Self::Image(source) = self
+			&& let Some(crop) = source.glyph_crop()
+		{
+			if crop.is_empty() {
+				return;
+			}
+			// Keep the GPU sampling grid based on the cropped glyph, not on
+			// the strike's transparent margin.
+			transform * Affine2::from_translation(crop.origin())
+		} else {
+			transform
+		};
 		self.with_source(current, |source| scene.deferred(source, transform));
 	}
 
@@ -86,6 +106,7 @@ impl Raster {
 	) -> T {
 		let effect = match self {
 			Self::Static(source) => return action(source),
+			Self::Image(source) => return action(&(Arc::clone(source) as Arc<dyn DeferredRaster>)),
 			Self::Effect(effect) => effect,
 		};
 		let current = if current == Rgba::BLACK {
@@ -112,8 +133,9 @@ impl Raster {
 	}
 }
 
+/// An SVG raster source with stable scene geometry.
 #[derive(Debug)]
-struct DeferredSvg {
+pub struct DeferredSvg {
 	id:      u64,
 	bounds:  Rect,
 	content: Content,
@@ -127,6 +149,16 @@ enum Content {
 }
 
 impl DeferredSvg {
+	fn glyph_crop(&self) -> Option<Rect> {
+		let Content::Image(Node::Image(image)) = &self.content else {
+			return None;
+		};
+		let ImageKind::Raster(raster) = &image.kind else {
+			unreachable!()
+		};
+		raster.glyph_crop()
+	}
+
 	fn effect(bounds: Rect, node: Arc<Node>, current: Rgb8) -> Arc<dyn DeferredRaster> {
 		Arc::new(Self {
 			id: deferred_id(),
@@ -142,7 +174,9 @@ impl DeferredRaster for DeferredSvg {
 	}
 
 	fn bounds(&self) -> Rect {
-		self.bounds
+		self
+			.glyph_crop()
+			.map_or(self.bounds, |crop| Rect::from_origin_size(Vec2::ZERO, crop.size()))
 	}
 
 	fn turbulence(&self) -> Option<&Turbulence> {
@@ -153,7 +187,7 @@ impl DeferredRaster for DeferredSvg {
 	}
 
 	fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels> {
-		let grid = deferred_grid(self.bounds, scale, clip)?;
+		let grid = deferred_grid(self.bounds(), scale, clip)?;
 		let pixels = match &self.content {
 			Content::Image(node) => {
 				let Node::Image(image) = node else {
@@ -163,7 +197,10 @@ impl DeferredRaster for DeferredSvg {
 					unreachable!()
 				};
 				raster.pixels()?;
-				render(node, &grid, scale, self.bounds.origin(), Rgb8::BLACK)?
+				let offset = raster
+					.glyph_crop()
+					.map_or_else(|| self.bounds.origin(), |crop| -crop.origin());
+				render(node, &grid, scale, offset, Rgb8::BLACK)?
 			},
 			Content::Effect { node, current, cache } => {
 				// A cropped result can depend on distant source pixels; render

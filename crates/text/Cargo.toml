@@ -39,6 +39,7 @@ tiny-skia.workspace = true
 tracing.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
+unicode-vo.workspace = true
 # The portable backend's font indexing time (`Instant` on the web too).
 web-time = { workspace = true, optional = true }
 xutf.workspace = true

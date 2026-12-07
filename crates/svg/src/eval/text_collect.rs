@@ -183,9 +183,6 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let element = self.element(node);
 		let kind = self.host.kind(node);
 		let positions = PositionList::new(element, units, kind == Element::TextPath);
-		if positions.starts_chunk(content.vertical, on_path) {
-			content.start_chunk();
-		}
 		let has_positions = !positions.is_empty();
 		if has_positions {
 			let start = content.positions.len() + usize::from(content.pending.is_some());
@@ -246,14 +243,8 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				decoration,
 				style,
 			};
-			if new_path {
-				content.start_chunk();
-			}
 			content.styles.push(run);
 			self.text_children(child, child_index, depth + 1, instance, content, shaping);
-			if new_path {
-				content.start_chunk();
-			}
 		}
 		if has_positions {
 			content.lists.pop();
@@ -486,15 +477,14 @@ impl Decoration {
 }
 
 struct TextContent<N, C> {
-	text:           String,
-	positions:      Vec<CharPosition>,
-	runs:           Vec<(Range<usize>, usize)>,
-	styles:         Vec<RunStyle<N, C>>,
-	lengths:        Vec<TextLength>,
-	lists:          Vec<(usize, PositionList)>,
-	pending:        Option<(CharPosition, usize)>,
-	at_chunk_start: bool,
-	vertical:       bool,
+	text:      String,
+	positions: Vec<CharPosition>,
+	runs:      Vec<(Range<usize>, usize)>,
+	styles:    Vec<RunStyle<N, C>>,
+	lengths:   Vec<TextLength>,
+	lists:     Vec<(usize, PositionList)>,
+	pending:   Option<(CharPosition, usize)>,
+	vertical:  bool,
 }
 
 impl<N, C> TextContent<N, C> {
@@ -507,14 +497,8 @@ impl<N, C> TextContent<N, C> {
 			lengths: Vec::new(),
 			lists: Vec::new(),
 			pending: None,
-			at_chunk_start: true,
 			vertical,
 		}
-	}
-
-	const fn start_chunk(&mut self) {
-		self.pending = None;
-		self.at_chunk_start = true;
 	}
 
 	fn position(&self, on_path: bool) -> CharPosition {
@@ -550,12 +534,11 @@ impl<N, C> TextContent<N, C> {
 	fn push(&mut self, value: &str, run: usize, preserve: bool, on_path: bool) {
 		for ch in value.chars() {
 			let ch = match ch {
-				'\r' | '\n' if !preserve => continue,
 				'\t' | '\r' | '\n' => ' ',
 				ch => ch,
 			};
 			if ch == ' ' && !preserve {
-				if !self.at_chunk_start && !self.text.ends_with(' ') && self.pending.is_none() {
+				if !self.text.is_empty() && !self.text.ends_with(' ') && self.pending.is_none() {
 					self.pending = Some((self.position(on_path), run));
 				}
 				continue;
@@ -571,7 +554,6 @@ impl<N, C> TextContent<N, C> {
 		let start = self.text.len();
 		self.text.push(ch);
 		self.positions.push(position);
-		self.at_chunk_start = false;
 		if let Some((range, previous)) = self.runs.last_mut()
 			&& *previous == run
 		{
@@ -626,11 +608,6 @@ impl PositionList {
 					.map_or_else(Vec::new, |value| parse_number_list(&value))
 			},
 		}
-	}
-
-	const fn starts_chunk(&self, vertical: bool, on_path: bool) -> bool {
-		(!self.x.is_empty() && (!on_path || !vertical))
-			|| (!self.y.is_empty() && (!on_path || vertical))
 	}
 
 	const fn is_empty(&self) -> bool {

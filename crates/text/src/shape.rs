@@ -12,6 +12,7 @@ use harfrust::{
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
+use unicode_vo::{Orientation, char_orientation};
 
 use crate::{
 	backend::Advances,
@@ -435,10 +436,7 @@ fn upright_cluster(cluster: &str, before: &str) -> bool {
 		.find(base)
 		.or_else(|| before.chars().rev().find(base))
 		.is_some_and(|ch| {
-			matches!(u32::from(ch),
-			0x1100..=0x11ff | 0x231a..=0x231b | 0x23e9..=0x23fa | 0x25fd..=0x27bf
-			| 0x2e80..=0xa4cf | 0xa960..=0xa97f | 0xac00..=0xd7ff | 0xf900..=0xfaff
-			| 0xfe10..=0xfe1f | 0xfe30..=0xfe6f | 0xff01..=0xff60 | 0xffe0..=0xffe6
-			| 0x16fe0..=0x18dff | 0x1aff0..=0x1b2ff | 0x1f000..=0x1faff | 0x20000..=0x323af)
+			// CSS `text-orientation: mixed`: U and Tu stay upright, R and Tr turn.
+			matches!(char_orientation(ch), Orientation::Upright | Orientation::TransformedOrUpright)
 		})
 }

@@ -199,6 +199,11 @@ impl<'input> Document<'input> {
 		Node { doc: self, id: self.root_element }
 	}
 
+	/// The number of nodes, including the synthetic root.
+	pub(crate) const fn node_count(&self) -> usize {
+		self.nodes.len()
+	}
+
 	/// All nodes in document order, starting with the synthetic root.
 	pub fn descendants(&self) -> impl Iterator<Item = Node<'_, 'input>> {
 		self.root().descendants()
@@ -210,6 +215,15 @@ impl<'input> Document<'input> {
 			.nodes
 			.get(id.0 as usize)
 			.map(|_| Node { doc: self, id })
+	}
+
+	fn attributes<'a>(
+		&'a self,
+		range: Range<usize>,
+	) -> impl ExactSizeIterator<Item = Attribute<'a, 'input>> + Clone + use<'a, 'input> {
+		self.attributes[range]
+			.iter()
+			.map(move |data| Attribute { doc: self, data })
 	}
 
 	fn data(&self, id: NodeId) -> &NodeData<'input> {
@@ -325,12 +339,11 @@ impl<'a, 'input> Node<'a, 'input> {
 	pub fn attributes(
 		&self,
 	) -> impl ExactSizeIterator<Item = Attribute<'a, 'input>> + Clone + use<'a, 'input> {
-		let doc = self.doc;
-		let attrs = match &self.data().kind {
-			Kind::Element(el) => &doc.attributes[el.attributes.clone()],
-			_ => &[],
+		let range = match &self.data().kind {
+			Kind::Element(el) => el.attributes.clone(),
+			_ => 0..0,
 		};
-		attrs.iter().map(move |data| Attribute { doc, data })
+		self.doc.attributes(range)
 	}
 
 	/// The value of a text or comment node, or an element's first child if text.
@@ -469,7 +482,7 @@ struct Element<'input> {
 	attributes:        Range<usize>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Namespace {
 	None,
 	Xml,
@@ -526,7 +539,10 @@ impl<'input> QName<'input> {
 	}
 
 	fn is_namespace_declaration(&self) -> bool {
-		self.spelling == "xmlns" || self.prefix() == Some("xmlns")
+		matches!(
+			(self.colon, self.spelling.as_bytes()),
+			(None, b"xmlns") | (Some(5), [b'x', b'm', b'l', b'n', b's', b':', ..])
+		)
 	}
 }
 
@@ -541,7 +557,7 @@ impl<'input> RootTag<'input> {
 	/// Parses and validates the prologue and the document element's opening tag.
 	pub(crate) fn parse(text: &'input str) -> Result<Self, Error> {
 		let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
-		let mut parser = Parser::new(text, options, Vec::new());
+		let mut parser = Parser::new(text, options, Vec::new(), 0);
 		let mut cursor = Cursor::original(text);
 		parser.prologue(&mut cursor)?;
 		let (element, ..) = parser.start_tag(&mut cursor, 0, None, Namespace::None)?;
@@ -554,6 +570,12 @@ impl<'input> RootTag<'input> {
 			ns:   self.doc.namespace_uri(self.element.namespace),
 			name: self.element.name.local(),
 		}
+	}
+
+	/// Iterates over the root element's attributes, excluding namespace
+	/// declarations.
+	pub(crate) fn attributes(&self) -> impl ExactSizeIterator<Item = Attribute<'_, 'input>> + '_ {
+		self.doc.attributes(self.element.attributes.clone())
 	}
 
 	/// Finds the normalized value of an unnamespaced attribute on the root.
@@ -576,18 +598,23 @@ struct Parser<'input> {
 }
 
 impl<'input> Parser<'input> {
-	fn new(text: &'input str, options: ParsingOptions, nodes: Vec<NodeData<'input>>) -> Self {
+	fn new(
+		text: &'input str,
+		options: ParsingOptions,
+		nodes: Vec<NodeData<'input>>,
+		attribute_capacity: usize,
+	) -> Self {
 		Self {
 			doc: Document {
 				input: text,
 				nodes,
-				attributes: Vec::new(),
+				attributes: Vec::with_capacity(attribute_capacity),
 				bindings: Vec::new(),
 				root_element: ROOT,
 			},
 			options,
 			current: ROOT,
-			pending: Vec::new(),
+			pending: Vec::with_capacity(attribute_capacity.min(8)),
 			active_prefixes: HashMap::default(),
 			entities: HashMap::default(),
 			entity_bytes: 0,
@@ -598,25 +625,33 @@ impl<'input> Parser<'input> {
 		if options.nodes_limit == 0 {
 			return Err(Error::NodesLimitExceeded(0));
 		}
-		let mut parser = Self::new(text, options, vec![NodeData {
+		// Avoid a separate counting pass on short inputs and bound the estimate
+		// for large text and embedded images, which may contain little markup.
+		let node_capacity = (text.len() / 24 + 2)
+			.min(options.nodes_limit as usize)
+			.min(1024);
+		let attribute_capacity = (text.len() / 16).min(1024);
+		let mut nodes = Vec::with_capacity(node_capacity);
+		nodes.push(NodeData {
 			kind:         Kind::Root,
 			span:         Span { start: 0, end: text.len() },
 			parent:       None,
 			prev_sibling: None,
 			last_child:   None,
 			subtree_end:  1,
-		}]);
+		});
+		let mut parser = Self::new(text, options, nodes, attribute_capacity);
 		let mut cursor = Cursor::original(text);
 		parser.prologue(&mut cursor)?;
 		parser.doc.root_element = parser.start_element(&mut cursor, 0)?;
 		while parser.current != ROOT {
-			if cursor.rest().is_empty() {
+			if cursor.bytes().is_empty() {
 				return Err(Error::UnclosedTag(parser.doc.data(parser.current).span.start));
 			}
 			parser.content(&mut cursor, ROOT, 0)?;
 		}
 		parser.misc(&mut cursor)?;
-		if !cursor.rest().is_empty() {
+		if !cursor.bytes().is_empty() {
 			return Err(Error::InvalidSyntax(cursor.position()));
 		}
 		parser.doc.nodes[0].subtree_end = parser.doc.nodes.len() as u32;
@@ -624,18 +659,15 @@ impl<'input> Parser<'input> {
 	}
 
 	fn prologue(&mut self, cursor: &mut Cursor<'input, '_>) -> Result<(), Error> {
-		cursor.eat("\u{feff}");
-		if cursor
-			.rest()
-			.strip_prefix("<?xml")
-			.and_then(|s| s.bytes().next())
-			.is_some_and(xml_space)
+		cursor.eat(b"\xef\xbb\xbf");
+		if let [b'<', b'?', b'x', b'm', b'l', next, ..] = cursor.bytes()
+			&& xml_space(*next)
 		{
-			cursor.pos += "<?xml".len();
+			cursor.pos += 5;
 			cursor.xml_declaration()?;
 		}
 		self.misc(cursor)?;
-		if cursor.eat("<!DOCTYPE") {
+		if cursor.eat(b"<!DOCTYPE") {
 			self.doctype(cursor)?;
 			self.misc(cursor)?;
 		}
@@ -665,17 +697,21 @@ impl<'input> Parser<'input> {
 		loop {
 			cursor.space();
 			let start = cursor.pos;
-			let comment = if cursor.eat("<!--") {
-				Some(cursor.comment()?)
-			} else if cursor.eat("<?") {
-				cursor.processing_instruction()?;
-				None
-			} else {
-				return Ok(());
+			let comment = match cursor.bytes() {
+				[b'<', b'?', ..] => {
+					cursor.pos += 2;
+					cursor.processing_instruction()?;
+					None
+				},
+				[b'<', b'!', b'-', b'-', ..] => {
+					cursor.pos += 4;
+					Some(cursor.comment()?)
+				},
+				_ => return Ok(()),
 			};
 			if !self.doc.nodes.is_empty() {
-				let kind = comment.map_or(Kind::ProcessingInstruction, |text| {
-					Kind::Comment(cursor.normalized(text, cursor.text_mode()))
+				let kind = comment.map_or(Kind::ProcessingInstruction, |(text, mode)| {
+					Kind::Comment(cursor.normalized(text, mode))
 				});
 				self.push(kind, cursor.source_span(start, cursor.pos))?;
 			}
@@ -710,26 +746,34 @@ impl<'input> Parser<'input> {
 		mut default_namespace: Namespace,
 	) -> Result<(Element<'input>, Span, bool), Error> {
 		let start = cursor.pos;
-		cursor.expect("<")?;
+		cursor.expect_byte(b'<')?;
 		let name = cursor.qname()?;
+		let mut first_declaration = None;
 		let empty = loop {
 			let space = cursor.space();
-			if cursor.eat(">") {
-				break false;
-			}
-			if cursor.eat("/>") {
-				break true;
-			}
-			if !space {
-				return Err(cursor.syntax());
+			match cursor.byte() {
+				Some(b'>') => {
+					cursor.pos += 1;
+					break false;
+				},
+				Some(b'/') if cursor.eat(b"/>") => break true,
+				_ if !space => return Err(cursor.syntax()),
+				_ => {},
 			}
 			let attr_start = cursor.pos;
 			let name = cursor.qname()?;
 			cursor.space();
-			cursor.expect("=")?;
+			cursor.expect_byte(b'=')?;
 			cursor.space();
-			let quoted = cursor.quoted()?;
-			let value = self.attribute_value(cursor, quoted, depth)?;
+			let (quoted, clean) = cursor.scan_quoted::<true>()?;
+			let value = if clean {
+				cursor.value(quoted)
+			} else {
+				self.attribute_value(cursor, quoted, depth)?
+			};
+			if first_declaration.is_none() && name.is_namespace_declaration() {
+				first_declaration = Some(self.pending.len());
+			}
 			self.pending.push(RawAttribute {
 				name,
 				value,
@@ -738,26 +782,28 @@ impl<'input> Parser<'input> {
 			});
 		};
 		let span = cursor.source_span(start, cursor.pos);
-		let first_binding = self.doc.bindings.len();
 		let mut scope = inherited;
-		let mut declared_default = false;
 		let mut pending = std::mem::take(&mut self.pending);
-		for attr in &mut pending {
-			if !attr.name.is_namespace_declaration() {
-				continue;
-			}
-			let default = attr.name.prefix().is_none();
-			if default && std::mem::replace(&mut declared_default, true) {
-				return Err(Error::DuplicateAttribute(attr.span.start));
-			}
-			let index = self.bind(first_binding, scope, attr)?;
-			scope = Some(index);
-			if default {
-				default_namespace = if self.doc.bindings[index].uri.is_empty() {
-					Namespace::None
-				} else {
-					Namespace::Binding(index)
-				};
+		if let Some(first) = first_declaration {
+			let first_binding = self.doc.bindings.len();
+			let mut declared_default = false;
+			for attr in &mut pending[first..] {
+				if !attr.name.is_namespace_declaration() {
+					continue;
+				}
+				let default = attr.name.colon.is_none();
+				if default && std::mem::replace(&mut declared_default, true) {
+					return Err(Error::DuplicateAttribute(attr.span.start));
+				}
+				let index = self.bind(first_binding, scope, attr)?;
+				scope = Some(index);
+				if default {
+					default_namespace = if self.doc.bindings[index].uri.is_empty() {
+						Namespace::None
+					} else {
+						Namespace::Binding(index)
+					};
+				}
 			}
 		}
 		let namespace = match name.prefix() {
@@ -767,7 +813,7 @@ impl<'input> Parser<'input> {
 		let first_attr = self.doc.attributes.len();
 		#[expect(clippy::iter_with_drain, reason = "reuses the scratch Vec capacity")]
 		for attr in pending.drain(..) {
-			if attr.name.is_namespace_declaration() {
+			if first_declaration.is_some() && attr.name.is_namespace_declaration() {
 				continue;
 			}
 			let namespace = match attr.name.prefix() {
@@ -858,11 +904,14 @@ impl<'input> Parser<'input> {
 		let attrs = &self.doc.attributes[range];
 		if attrs.len() <= 8 {
 			for (i, attr) in attrs.iter().enumerate() {
-				let uri = self.doc.namespace_uri(attr.namespace);
-				if attrs[..i]
-					.iter()
-					.any(|a| a.name == attr.name && self.doc.namespace_uri(a.namespace) == uri)
-				{
+				if attrs[..i].iter().any(|a| {
+					a.name == attr.name
+						&& (a.namespace == attr.namespace
+							|| matches!(
+								(self.doc.namespace_uri(a.namespace), self.doc.namespace_uri(attr.namespace)),
+								(Some(left), Some(right)) if ptr::eq(left, right) || left == right
+							))
+				}) {
 					return Err(Error::DuplicateAttribute(attr.span.start));
 				}
 			}
@@ -885,70 +934,109 @@ impl<'input> Parser<'input> {
 		depth: usize,
 	) -> Result<(), Error> {
 		let start = cursor.pos;
-		if cursor.eat("</") {
-			let name = cursor.qname_span()?;
-			cursor.space();
-			cursor.expect(">")?;
-			let span = cursor.source_span(start, cursor.pos);
-			if self.current == floor {
-				return Err(Error::MismatchedClosingTag(span.start));
-			}
-			let end = self.doc.nodes.len() as u32;
-			let node = &mut self.doc.nodes[self.current.0 as usize];
-			let Kind::Element(el) = &node.kind else {
-				unreachable!()
-			};
-			if el.name.spelling != cursor.slice(name) {
-				return Err(Error::MismatchedClosingTag(span.start));
-			}
-			let scope = el.scope;
-			node.span.end = span.end;
-			node.subtree_end = end;
-			self.current = node.parent.unwrap();
-			let inherited = match &self.doc.data(self.current).kind {
-				Kind::Element(el) => el.scope,
-				_ => None,
-			};
-			self.leave_scope(scope, inherited);
-		} else if cursor.eat("<!--") {
-			let text = cursor.comment()?;
-			self.push(
-				Kind::Comment(cursor.normalized(text, cursor.text_mode())),
-				cursor.source_span(start, cursor.pos),
-			)?;
-		} else if cursor.eat("<?") {
-			cursor.processing_instruction()?;
-			self.push(Kind::ProcessingInstruction, cursor.source_span(start, cursor.pos))?;
-		} else if cursor.eat("<![CDATA[") {
-			let text = cursor.until("]]>")?;
-			self.text_literal(cursor, text, cursor.source_span(start, cursor.pos))?;
-		} else if cursor.rest().starts_with('<') {
-			self.start_element(cursor, depth)?;
-		} else {
-			let len = cursor
-				.rest()
-				.find('<')
-				.unwrap_or_else(|| cursor.rest().len());
-			cursor.pos += len;
-			self.text(cursor, Span { start, end: cursor.pos }, depth)?;
+		match cursor.bytes() {
+			[b'<', b'/', ..] => {
+				cursor.pos += 2;
+				self.close_element(cursor, start, floor)?;
+			},
+			[b'<', b'?', ..] => {
+				cursor.pos += 2;
+				cursor.processing_instruction()?;
+				self.push(Kind::ProcessingInstruction, cursor.source_span(start, cursor.pos))?;
+			},
+			[b'<', b'!', b'-', b'-', ..] => {
+				cursor.pos += 4;
+				let (text, mode) = cursor.comment()?;
+				self.push(
+					Kind::Comment(cursor.normalized(text, mode)),
+					cursor.source_span(start, cursor.pos),
+				)?;
+			},
+			[b'<', b'!', b'[', ..] if cursor.has_token(b"<![CDATA[") => {
+				cursor.pos += 9;
+				let (text, clean) = cursor.until_literal(b"]]>")?;
+				self.text_literal(cursor, text, cursor.source_span(start, cursor.pos), clean)?;
+			},
+			[b'<', ..] => {
+				self.start_element(cursor, depth)?;
+			},
+			bytes => {
+				let first = bytes
+					.iter()
+					.position(|&b| matches!(b, b'<' | b'&' | b']') || !plain_text_byte(b))
+					.unwrap_or(bytes.len());
+				if bytes.get(first).is_none_or(|&b| b == b'<') {
+					cursor.pos += first;
+					self.text_literal(
+						cursor,
+						Span { start, end: cursor.pos },
+						cursor.source_span(start, cursor.pos),
+						true,
+					)?;
+				} else {
+					let rest = &bytes[first..];
+					cursor.pos += first + rest.iter().position(|&b| b == b'<').unwrap_or(rest.len());
+					self.text(cursor, Span { start, end: cursor.pos }, first, depth)?;
+				}
+			},
 		}
 		Ok(())
 	}
 
-	fn text(&mut self, cursor: &Cursor<'input, '_>, span: Span, depth: usize) -> Result<(), Error> {
+	fn close_element(
+		&mut self,
+		cursor: &mut Cursor<'input, '_>,
+		start: usize,
+		floor: NodeId,
+	) -> Result<(), Error> {
+		let name = cursor.qname_span()?;
+		cursor.space();
+		cursor.expect_byte(b'>')?;
+		let span = cursor.source_span(start, cursor.pos);
+		if self.current == floor {
+			return Err(Error::MismatchedClosingTag(span.start));
+		}
+		let end = self.doc.nodes.len() as u32;
+		let node = &mut self.doc.nodes[self.current.0 as usize];
+		let Kind::Element(el) = &node.kind else {
+			unreachable!()
+		};
+		if el.name.spelling != cursor.slice(name) {
+			return Err(Error::MismatchedClosingTag(span.start));
+		}
+		let scope = el.scope;
+		node.span.end = span.end;
+		node.subtree_end = end;
+		self.current = node.parent.unwrap();
+		let inherited = match &self.doc.data(self.current).kind {
+			Kind::Element(el) => el.scope,
+			_ => None,
+		};
+		self.leave_scope(scope, inherited);
+		Ok(())
+	}
+
+	fn text(
+		&mut self,
+		cursor: &Cursor<'input, '_>,
+		span: Span,
+		first_special: usize,
+		depth: usize,
+	) -> Result<(), Error> {
 		let raw = cursor.slice(span);
-		if let Some(i) = raw.find("]]>") {
-			return Err(Error::InvalidSyntax(cursor.at(span.start + i)));
+		if let Some(i) = find_token(&raw.as_bytes()[first_special..], b"]]>") {
+			return Err(Error::InvalidSyntax(cursor.at(span.start + first_special + i)));
 		}
 		let mut offset = span.start;
 		while offset < span.end {
 			let rest = cursor.slice(Span { start: offset, end: span.end });
-			let literal_end = offset + rest.find('&').unwrap_or(rest.len());
+			let literal_end = offset + find_byte(rest.as_bytes(), b'&').unwrap_or(rest.len());
 			if offset != literal_end {
 				self.text_literal(
 					cursor,
 					Span { start: offset, end: literal_end },
 					cursor.source_span(offset, literal_end),
+					false,
 				)?;
 			}
 			if literal_end == span.end {
@@ -963,7 +1051,7 @@ impl<'input> Parser<'input> {
 					let replacement = self.entity(name, source.start, depth)?;
 					let mut cursor = Cursor::replacement(&replacement, source);
 					let floor = self.current;
-					while !cursor.rest().is_empty() {
+					while !cursor.bytes().is_empty() {
 						self.content(&mut cursor, floor, depth + 1)?;
 					}
 					if self.current != floor {
@@ -990,10 +1078,15 @@ impl<'input> Parser<'input> {
 		cursor: &Cursor<'input, '_>,
 		raw: Span,
 		source: Span,
+		clean: bool,
 	) -> Result<(), Error> {
 		let text = cursor.slice(raw);
-		cursor.validate_chars(raw)?;
-		let mode = cursor.text_mode();
+		let mode = if clean {
+			Normalize::Preserve
+		} else {
+			cursor.validate_chars(raw)?;
+			cursor.text_mode()
+		};
 		if let Some(value) = self.last_text(source) {
 			if !text.is_empty() {
 				if value.is_empty() {
@@ -1024,7 +1117,7 @@ impl<'input> Parser<'input> {
 		depth: usize,
 	) -> Result<Cow<'input, str>, Error> {
 		let raw = cursor.slice(span);
-		if !raw.contains('&') {
+		if find_byte(raw.as_bytes(), b'&').is_none() {
 			cursor.attribute_literal(raw, span.start)?;
 			return Ok(cursor.normalized(span, Normalize::Attribute));
 		}
@@ -1043,7 +1136,7 @@ impl<'input> Parser<'input> {
 		let mut offset = span.start;
 		while offset < span.end {
 			let rest = cursor.slice(Span { start: offset, end: span.end });
-			let literal_len = rest.find('&').unwrap_or(rest.len());
+			let literal_len = find_byte(rest.as_bytes(), b'&').unwrap_or(rest.len());
 			let (literal, rest) = rest.split_at(literal_len);
 			cursor.attribute_literal(literal, offset)?;
 			append_normalized(out, literal, Normalize::Attribute);
@@ -1078,51 +1171,67 @@ impl<'input> Parser<'input> {
 			cursor.external_id(false)?;
 			cursor.space();
 		}
-		if cursor.eat("[") {
+		if cursor.eat_byte(b'[') {
 			loop {
 				cursor.space();
 				let pos = cursor.position();
-				if cursor.eat("]") {
-					break;
-				}
-				if cursor.eat("<!--") {
-					cursor.comment()?;
-				} else if cursor.eat("<?") {
-					cursor.processing_instruction()?;
-				} else if cursor.eat("<!ENTITY") {
-					if !self.options.allow_dtd {
-						return Err(Error::DtdNotAllowed(pos));
-					}
-					self.entity_declaration(cursor)?;
-				} else if cursor.rest().starts_with('%') {
-					return Err(if self.options.allow_dtd {
-						Error::UnsupportedParameterEntity(pos)
-					} else {
-						Error::DtdNotAllowed(pos)
-					});
-				} else if cursor.eat("<!NOTATION") {
-					cursor.require_space()?;
-					cursor.ncname()?;
-					cursor.require_space()?;
-					if !cursor.external_id(true)? {
-						return Err(cursor.syntax());
-					}
-					cursor.space();
-					cursor.expect(">")?;
-				} else if cursor.eat("<!ELEMENT") || cursor.eat("<!ATTLIST") {
-					cursor.skip_dtd_declaration()?;
-				} else {
-					return Err(cursor.syntax());
+				match cursor.bytes() {
+					[b']', ..] => {
+						cursor.pos += 1;
+						break;
+					},
+					[b'%', ..] => {
+						return Err(if self.options.allow_dtd {
+							Error::UnsupportedParameterEntity(pos)
+						} else {
+							Error::DtdNotAllowed(pos)
+						});
+					},
+					[b'<', b'?', ..] => {
+						cursor.pos += 2;
+						cursor.processing_instruction()?;
+					},
+					[b'<', b'!', b'-', b'-', ..] => {
+						cursor.pos += 4;
+						cursor.comment()?;
+					},
+					[b'<', b'!', b'E', b'N', ..] if cursor.has_token(b"<!ENTITY") => {
+						cursor.pos += 8;
+						if !self.options.allow_dtd {
+							return Err(Error::DtdNotAllowed(pos));
+						}
+						self.entity_declaration(cursor)?;
+					},
+					[b'<', b'!', b'N', ..] if cursor.has_token(b"<!NOTATION") => {
+						cursor.pos += 10;
+						cursor.require_space()?;
+						cursor.ncname()?;
+						cursor.require_space()?;
+						if !cursor.external_id(true)? {
+							return Err(cursor.syntax());
+						}
+						cursor.space();
+						cursor.expect_byte(b'>')?;
+					},
+					[b'<', b'!', b'E', b'L', ..] if cursor.has_token(b"<!ELEMENT") => {
+						cursor.pos += 9;
+						cursor.skip_dtd_declaration()?;
+					},
+					[b'<', b'!', b'A', ..] if cursor.has_token(b"<!ATTLIST") => {
+						cursor.pos += 9;
+						cursor.skip_dtd_declaration()?;
+					},
+					_ => return Err(cursor.syntax()),
 				}
 			}
 			cursor.space();
 		}
-		cursor.expect(">")
+		cursor.expect_byte(b'>')
 	}
 
 	fn entity_declaration(&mut self, cursor: &mut Cursor<'input, '_>) -> Result<(), Error> {
 		cursor.require_space()?;
-		let parameter = cursor.eat("%");
+		let parameter = cursor.eat_byte(b'%');
 		if parameter {
 			cursor.require_space()?;
 		}
@@ -1133,7 +1242,10 @@ impl<'input> Parser<'input> {
 			let raw = cursor.slice(value);
 			cursor.validate_chars(value)?;
 			let mut offset = 0;
-			while let Some(i) = raw[offset..].find(['&', '%']) {
+			while let Some(i) = raw.as_bytes()[offset..]
+				.iter()
+				.position(|&b| matches!(b, b'&' | b'%'))
+			{
 				offset += i;
 				if raw.as_bytes()[offset] == b'%' {
 					return Err(Error::UnsupportedParameterEntity(value.start + offset));
@@ -1143,7 +1255,7 @@ impl<'input> Parser<'input> {
 			}
 			Some(value)
 		} else if cursor.external_id(false)? {
-			if cursor.space() && !parameter && cursor.eat("NDATA") {
+			if cursor.space() && !parameter && cursor.eat(b"NDATA") {
 				cursor.require_space()?;
 				cursor.ncname()?;
 			}
@@ -1152,7 +1264,7 @@ impl<'input> Parser<'input> {
 			return Err(cursor.syntax());
 		};
 		cursor.space();
-		cursor.expect(">")?;
+		cursor.expect_byte(b'>')?;
 		if !parameter {
 			self
 				.entities
@@ -1177,12 +1289,12 @@ impl<'input> Parser<'input> {
 		}
 		// A declaration resolves character references immediately, but general
 		// references remain markup to interpret when the entity is used.
-		if !raw.contains('\r') && !raw.contains("&#") {
+		if find_byte(raw.as_bytes(), b'\r').is_none() && find_token(raw.as_bytes(), b"&#").is_none() {
 			return Ok(Cow::Borrowed(raw));
 		}
 		let mut out = String::new();
 		let mut offset = 0;
-		while let Some(i) = raw[offset..].find("&#") {
+		while let Some(i) = find_token(&raw.as_bytes()[offset..], b"&#") {
 			let i = offset + i;
 			append_normalized(&mut out, &raw[offset..i], Normalize::Text);
 			let (reference, len) = reference(&raw[i..], pos)?;
@@ -1240,8 +1352,12 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		}
 	}
 
-	fn rest(&self) -> &str {
-		&self.input()[self.pos..]
+	fn bytes(&self) -> &[u8] {
+		&self.input().as_bytes()[self.pos..]
+	}
+
+	fn byte(&self) -> Option<u8> {
+		self.bytes().first().copied()
 	}
 
 	fn at(&self, pos: usize) -> usize {
@@ -1268,8 +1384,11 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		let raw = self.slice(span);
 		let changed = match mode {
 			Normalize::Preserve => false,
-			Normalize::Text => raw.contains('\r'),
-			Normalize::Attribute => raw.contains(['\r', '\n', '\t']),
+			Normalize::Text => find_byte(raw.as_bytes(), b'\r').is_some(),
+			Normalize::Attribute => raw
+				.as_bytes()
+				.iter()
+				.any(|&b| matches!(b, b'\r' | b'\n' | b'\t')),
 		};
 		if !changed {
 			return self.value(span);
@@ -1280,34 +1399,63 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	}
 
 	fn syntax(&self) -> Error {
-		if self.rest().is_empty() {
+		if self.bytes().is_empty() {
 			Error::UnexpectedEof(self.position())
 		} else {
 			Error::InvalidSyntax(self.position())
 		}
 	}
 
-	fn eat(&mut self, token: &str) -> bool {
-		if self.rest().starts_with(token) {
-			self.pos += token.len();
+	fn eat_byte(&mut self, byte: u8) -> bool {
+		if self.byte() == Some(byte) {
+			self.pos += 1;
 			true
 		} else {
 			false
 		}
 	}
 
-	fn expect(&mut self, token: &str) -> Result<(), Error> {
-		if self.eat(token) {
+	fn expect_byte(&mut self, byte: u8) -> Result<(), Error> {
+		if self.eat_byte(byte) {
 			Ok(())
-		} else if token.starts_with(self.rest()) {
-			Err(Error::UnexpectedEof(self.at(self.input().len())))
 		} else {
 			Err(self.syntax())
 		}
 	}
 
+	fn has_token<const N: usize>(&self, token: &[u8; N]) -> bool {
+		self.bytes().first_chunk::<N>() == Some(token)
+	}
+
+	fn eat<const N: usize>(&mut self, token: &[u8; N]) -> bool {
+		if self.has_token(token) {
+			self.pos += N;
+			true
+		} else {
+			false
+		}
+	}
+
+	fn expect<const N: usize>(&mut self, token: &[u8; N]) -> Result<(), Error> {
+		if self.eat(token) {
+			Ok(())
+		} else if token.get(..self.bytes().len()) == Some(self.bytes()) {
+			Err(self.eof())
+		} else {
+			Err(self.syntax())
+		}
+	}
+
+	fn eof(&self) -> Error {
+		Error::UnexpectedEof(self.at(self.input().len()))
+	}
+
 	fn space(&mut self) -> bool {
-		let n = self.rest().bytes().take_while(|&b| xml_space(b)).count();
+		let bytes = self.bytes();
+		let n = bytes
+			.iter()
+			.position(|&b| !xml_space(b))
+			.unwrap_or(bytes.len());
 		self.pos += n;
 		n != 0
 	}
@@ -1320,78 +1468,113 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		}
 	}
 
-	fn name_span(&mut self) -> Result<Span, Error> {
-		let start = self.pos;
-		let mut chars = self.rest().char_indices();
-		if !chars.next().is_some_and(|(_, c)| name_start(c)) {
-			return Err(self.syntax());
-		}
-		let len = chars
-			.find_map(|(i, c)| (!name_char(c)).then_some(i))
-			.unwrap_or_else(|| self.rest().len());
-		self.pos += len;
-		Ok(Span { start, end: self.pos })
-	}
-
 	fn ncname(&mut self) -> Result<Span, Error> {
-		let name = self.name_span()?;
-		if self.slice(name).contains(':') {
-			return Err(Error::InvalidNamespacePrefix(self.at(name.start)));
-		}
-		Ok(name)
+		self.name_parts::<false>().map(|(span, _)| span)
 	}
 
 	fn qname_span(&mut self) -> Result<Span, Error> {
-		self.qname_parts().map(|(span, _)| span)
+		self.name_parts::<true>().map(|(span, _)| span)
 	}
 
-	fn qname_parts(&mut self) -> Result<(Span, Option<usize>), Error> {
-		let name = self.name_span()?;
-		let raw = self.slice(name);
-		let colon = raw.find(':');
-		if let Some(i) = colon
-			&& (i == 0 || !is_ncname(&raw[i + 1..]))
-		{
-			return Err(Error::InvalidNamespacePrefix(self.at(name.start)));
-		}
-		Ok((name, colon))
+	fn name_parts<const QUALIFIED: bool>(&mut self) -> Result<(Span, Option<usize>), Error> {
+		let start = self.pos;
+		let raw = &self.input()[start..];
+		let first = ncname_len(raw);
+		let (len, colon) = if raw.as_bytes().get(first) == Some(&b':') {
+			if !QUALIFIED || first == 0 {
+				return Err(Error::InvalidNamespacePrefix(self.at(start)));
+			}
+			let local_start = first + 1;
+			let local = ncname_len(&raw[local_start..]);
+			let end = local_start + local;
+			if local == 0 || raw.as_bytes().get(end) == Some(&b':') {
+				return Err(Error::InvalidNamespacePrefix(self.at(start)));
+			}
+			(end, Some(first))
+		} else if first == 0 {
+			return Err(self.syntax());
+		} else {
+			(first, None)
+		};
+		self.pos += len;
+		Ok((Span { start, end: self.pos }, colon))
 	}
 
 	fn qname(&mut self) -> Result<QName<'input>, Error> {
-		let (span, colon) = self.qname_parts()?;
+		let (span, colon) = self.name_parts::<true>()?;
 		Ok(QName { spelling: self.value(span), colon })
 	}
 
 	fn has_quote(&self) -> bool {
-		self.rest().starts_with(['\'', '"'])
+		matches!(self.byte(), Some(b'\'' | b'"'))
 	}
 
 	fn quoted(&mut self) -> Result<Span, Error> {
-		let quote = match self.rest().as_bytes().first() {
-			Some(b'\'') => "'",
-			Some(b'"') => "\"",
-			_ => return Err(self.syntax()),
-		};
-		self.pos += 1;
-		self.until(quote)
+		self.scan_quoted::<false>().map(|(span, _)| span)
 	}
 
-	fn until(&mut self, terminator: &str) -> Result<Span, Error> {
-		let start = self.pos;
-		let len = self
-			.rest()
-			.find(terminator)
-			.ok_or_else(|| Error::UnexpectedEof(self.at(self.input().len())))?;
+	fn scan_quoted<const ATTRIBUTE: bool>(&mut self) -> Result<(Span, bool), Error> {
+		let Some(quote @ (b'\'' | b'"')) = self.byte() else {
+			return Err(self.syntax());
+		};
+		let start = self.pos + 1;
+		let bytes = &self.bytes()[1..];
+		let first = bytes
+			.iter()
+			.position(|&b| b == quote || (ATTRIBUTE && (b < b' ' || matches!(b, b'&' | b'<' | 0xef))))
+			.ok_or_else(|| self.eof())?;
+		// A missing closing quote takes precedence over errors in the value.
+		let clean = bytes[first] == quote;
+		let len = if clean {
+			first
+		} else {
+			first + find_byte(&bytes[first..], quote).ok_or_else(|| self.eof())?
+		};
 		let end = start + len;
-		self.pos = end + terminator.len();
+		self.pos = end + 1;
+		Ok((Span { start, end }, clean))
+	}
+
+	fn until<const N: usize>(&mut self, terminator: &[u8; N]) -> Result<Span, Error> {
+		let start = self.pos;
+		let len = find_token(self.bytes(), terminator).ok_or_else(|| self.eof())?;
+		let end = start + len;
+		self.pos = end + N;
 		Ok(Span { start, end })
 	}
 
-	fn comment(&mut self) -> Result<Span, Error> {
-		let text = self.until("--")?;
-		self.expect(">")?;
-		self.validate_chars(text)?;
-		Ok(text)
+	fn until_literal<const N: usize>(
+		&mut self,
+		terminator: &[u8; N],
+	) -> Result<(Span, bool), Error> {
+		let start = self.pos;
+		let bytes = self.bytes();
+		let first = bytes
+			.iter()
+			.position(|&b| b == terminator[0] || !plain_text_byte(b))
+			.ok_or_else(|| self.eof())?;
+		let tail = &bytes[first..];
+		let clean = tail.first_chunk::<N>() == Some(terminator);
+		let len = if clean {
+			first
+		} else {
+			first + find_token(tail, terminator).ok_or_else(|| self.eof())?
+		};
+		let end = start + len;
+		self.pos = end + N;
+		Ok((Span { start, end }, clean))
+	}
+
+	fn comment(&mut self) -> Result<(Span, Normalize), Error> {
+		let (text, clean) = self.until_literal(b"--")?;
+		self.expect_byte(b'>')?;
+		let mode = if clean {
+			Normalize::Preserve
+		} else {
+			self.validate_chars(text)?;
+			self.text_mode()
+		};
+		Ok((text, mode))
 	}
 
 	fn validate_chars(&self, span: Span) -> Result<(), Error> {
@@ -1399,14 +1582,21 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	}
 
 	fn validate_literal(&self, value: &str, start: usize) -> Result<(), Error> {
-		if let Some((i, _)) = value.char_indices().find(|&(_, c)| !xml_char(c)) {
-			return Err(Error::InvalidSyntax(self.at(start + i)));
+		// UTF-8 already excludes surrogates. XML excludes only ASCII
+		// controls (except whitespace) and U+FFFE/U+FFFF from valid scalars.
+		let bytes = value.as_bytes();
+		for (i, &b) in bytes.iter().enumerate() {
+			if (b < b' ' && !xml_space(b))
+				|| (b == 0xef && matches!(&bytes[i..], [0xef, 0xbf, 0xbe | 0xbf, ..]))
+			{
+				return Err(Error::InvalidSyntax(self.at(start + i)));
+			}
 		}
 		Ok(())
 	}
 
 	fn attribute_literal(&self, value: &str, start: usize) -> Result<(), Error> {
-		if let Some(i) = value.find('<') {
+		if let Some(i) = find_byte(value.as_bytes(), b'<') {
 			return Err(Error::InvalidSyntax(self.at(start + i)));
 		}
 		self.validate_literal(value, start)
@@ -1417,9 +1607,9 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		if self.slice(name).eq_ignore_ascii_case("xml") {
 			return Err(Error::InvalidSyntax(self.at(name.start)));
 		}
-		if !self.eat("?>") {
+		if !self.eat(b"?>") {
 			self.require_space()?;
-			let data = self.until("?>")?;
+			let data = self.until(b"?>")?;
 			self.validate_chars(data)?;
 		}
 		Ok(())
@@ -1427,13 +1617,14 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 
 	fn xml_declaration(&mut self) -> Result<(), Error> {
 		self.require_space()?;
-		let version = self.pseudo_attribute("version")?;
+		self.expect(b"version")?;
+		let version = self.pseudo_attribute()?;
 		if self.slice(version) != "1.0" {
 			return Err(Error::InvalidSyntax(version.start));
 		}
 		let mut space = self.space();
-		if space && self.rest().starts_with("encoding") {
-			let encoding = self.pseudo_attribute("encoding")?;
+		if space && self.eat(b"encoding") {
+			let encoding = self.pseudo_attribute()?;
 			let mut bytes = self.slice(encoding).bytes();
 			if !bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
 				|| !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
@@ -1442,26 +1633,25 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 			}
 			space = self.space();
 		}
-		if space && self.rest().starts_with("standalone") {
-			let standalone = self.pseudo_attribute("standalone")?;
+		if space && self.eat(b"standalone") {
+			let standalone = self.pseudo_attribute()?;
 			if !matches!(self.slice(standalone), "yes" | "no") {
 				return Err(Error::InvalidSyntax(standalone.start));
 			}
 			self.space();
 		}
-		self.expect("?>")
+		self.expect(b"?>")
 	}
 
-	fn pseudo_attribute(&mut self, name: &str) -> Result<Span, Error> {
-		self.expect(name)?;
+	fn pseudo_attribute(&mut self) -> Result<Span, Error> {
 		self.space();
-		self.expect("=")?;
+		self.expect_byte(b'=')?;
 		self.space();
 		self.quoted()
 	}
 
 	fn external_id(&mut self, notation: bool) -> Result<bool, Error> {
-		if self.eat("PUBLIC") {
+		if self.byte() == Some(b'P') && self.eat(b"PUBLIC") {
 			self.require_space()?;
 			let public_id = self.quoted()?;
 			if !self
@@ -1478,7 +1668,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 			} else {
 				self.require_space()?;
 			}
-		} else if self.eat("SYSTEM") {
+		} else if self.byte() == Some(b'S') && self.eat(b"SYSTEM") {
 			self.require_space()?;
 		} else {
 			return Ok(false);
@@ -1493,12 +1683,13 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		self.qname_span()?;
 		loop {
 			let len = self
-				.rest()
-				.find(['>', '\'', '"', '<', '[', ']', '%'])
+				.bytes()
+				.iter()
+				.position(|&b| matches!(b, b'>' | b'\'' | b'"' | b'<' | b'[' | b']' | b'%'))
 				.ok_or_else(|| Error::UnexpectedEof(self.input().len()))?;
-			self.validate_literal(&self.rest()[..len], self.pos)?;
+			self.validate_chars(Span { start: self.pos, end: self.pos + len })?;
 			self.pos += len;
-			if self.eat(">") {
+			if self.eat_byte(b'>') {
 				return Ok(());
 			}
 			if self.has_quote() {
@@ -1519,19 +1710,21 @@ enum Normalize {
 }
 
 fn append_normalized(out: &mut String, raw: &str, mode: Normalize) {
-	let (changed, replacement): (&[char], _) = match mode {
+	let replacement = match mode {
 		Normalize::Preserve => {
 			out.push_str(raw);
 			return;
 		},
-		Normalize::Text => (&['\r'], '\n'),
-		Normalize::Attribute => (&['\r', '\n', '\t'], ' '),
+		Normalize::Text => '\n',
+		Normalize::Attribute => ' ',
 	};
 	let mut rest = raw;
-	while let Some(i) = rest.find(changed) {
+	while let Some(i) = rest.as_bytes().iter().position(|&b| {
+		b == b'\r' || (matches!(mode, Normalize::Attribute) && matches!(b, b'\n' | b'\t'))
+	}) {
 		out.push_str(&rest[..i]);
 		out.push(replacement);
-		let len = if rest.as_bytes()[i..].starts_with(b"\r\n") {
+		let len = if matches!(&rest.as_bytes()[i..], [b'\r', b'\n', ..]) {
 			2
 		} else {
 			1
@@ -1539,6 +1732,27 @@ fn append_normalized(out: &mut String, raw: &str, mode: Normalize) {
 		rest = &rest[i + len..];
 	}
 	out.push_str(rest);
+}
+
+fn find_byte(bytes: &[u8], byte: u8) -> Option<usize> {
+	bytes.iter().position(|&b| b == byte)
+}
+
+fn find_token<const N: usize>(bytes: &[u8], token: &[u8; N]) -> Option<usize> {
+	let mut offset = 0;
+	while let Some(i) = find_byte(&bytes[offset..], token[0]) {
+		offset += i;
+		if bytes[offset..].first_chunk::<N>() == Some(token) {
+			return Some(offset);
+		}
+		offset += 1;
+	}
+	None
+}
+
+const fn plain_text_byte(b: u8) -> bool {
+	// An 0xef lead byte may start U+FFFE or U+FFFF.
+	matches!(b, b'\n' | b'\t' | b' '..=0xee | 0xf0..=0xff)
 }
 
 const fn xml_char(c: char) -> bool {
@@ -1549,23 +1763,64 @@ const fn xml_space(b: u8) -> bool {
 	matches!(b, b' ' | b'\t' | b'\r' | b'\n')
 }
 
-const fn name_start(c: char) -> bool {
-	matches!(c, ':' | 'A'..='Z' | '_' | 'a'..='z'
-		| '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}'
+const NAME_CONTINUE: u8 = 1;
+const NAME_START: u8 = 2;
+const NAME_UNICODE: u8 = 3;
+
+const NAME_BYTES: [u8; 256] = {
+	let mut table = [0; 256];
+	let mut i = 0;
+	while i < table.len() {
+		table[i] = match i as u8 {
+			b'A'..=b'Z' | b'_' | b'a'..=b'z' => NAME_START,
+			b'-' | b'.' | b'0'..=b'9' => NAME_CONTINUE,
+			0x80..=0xff => NAME_UNICODE,
+			_ => 0,
+		};
+		i += 1;
+	}
+	table
+};
+
+const fn unicode_name_start(c: char) -> bool {
+	matches!(c, '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}'
 		| '\u{370}'..='\u{37d}' | '\u{37f}'..='\u{1fff}' | '\u{200c}'..='\u{200d}'
 		| '\u{2070}'..='\u{218f}' | '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}'
 		| '\u{f900}'..='\u{fdcf}' | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
 }
 
-const fn name_char(c: char) -> bool {
-	name_start(c)
-		|| matches!(c, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
-}
-
-fn is_ncname(name: &str) -> bool {
-	let mut chars = name.chars();
-	chars.next().is_some_and(|c| c != ':' && name_start(c))
-		&& chars.all(|c| c != ':' && name_char(c))
+fn ncname_len(raw: &str) -> usize {
+	let bytes = raw.as_bytes();
+	let Some(&first) = bytes.first() else {
+		return 0;
+	};
+	let mut len = match NAME_BYTES[first as usize] {
+		NAME_START => 1,
+		NAME_UNICODE => {
+			let c = raw.chars().next().unwrap();
+			if !unicode_name_start(c) {
+				return 0;
+			}
+			c.len_utf8()
+		},
+		_ => return 0,
+	};
+	while let Some(&byte) = bytes.get(len) {
+		match NAME_BYTES[byte as usize] {
+			NAME_START | NAME_CONTINUE => len += 1,
+			NAME_UNICODE => {
+				let c = raw[len..].chars().next().unwrap();
+				if !unicode_name_start(c)
+					&& !matches!(c, '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
+				{
+					break;
+				}
+				len += c.len_utf8();
+			},
+			_ => break,
+		}
+	}
+	len
 }
 
 enum Reference<'a> {
@@ -1575,7 +1830,7 @@ enum Reference<'a> {
 
 fn reference(raw: &str, pos: usize) -> Result<(Reference<'_>, usize), Error> {
 	let invalid = Error::InvalidReference(pos);
-	let end = raw.find(';').ok_or(Error::InvalidReference(pos))?;
+	let end = find_byte(raw.as_bytes(), b';').ok_or(Error::InvalidReference(pos))?;
 	let name = &raw[1..end];
 	let c = match name {
 		"amp" => '&',
@@ -1583,29 +1838,29 @@ fn reference(raw: &str, pos: usize) -> Result<(Reference<'_>, usize), Error> {
 		"gt" => '>',
 		"quot" => '"',
 		"apos" => '\'',
-		_ => {
-			if let Some(number) = name.strip_prefix('#') {
-				let (digits, radix) = number
-					.strip_prefix('x')
-					.map_or((number, 10), |digits| (digits, 16));
-				if digits.is_empty()
-					|| !digits
-						.bytes()
-						.all(|b| b.is_ascii_digit() || (radix == 16 && b.is_ascii_hexdigit()))
-				{
-					return Err(invalid);
-				}
-				u32::from_str_radix(digits, radix)
-					.ok()
-					.and_then(char::from_u32)
-					.filter(|&c| xml_char(c))
-					.ok_or(invalid)?
-			} else if is_ncname(name) {
-				return Ok((Reference::Entity(name), end + 1));
+		_ if name.as_bytes().first() == Some(&b'#') => {
+			let (digits, radix) = if name.as_bytes().get(1) == Some(&b'x') {
+				(&name[2..], 16)
 			} else {
+				(&name[1..], 10)
+			};
+			if digits.is_empty()
+				|| !digits
+					.bytes()
+					.all(|b| b.is_ascii_digit() || (radix == 16 && b.is_ascii_hexdigit()))
+			{
 				return Err(invalid);
 			}
+			u32::from_str_radix(digits, radix)
+				.ok()
+				.and_then(char::from_u32)
+				.filter(|&c| xml_char(c))
+				.ok_or(invalid)?
 		},
+		_ if !name.is_empty() && ncname_len(name) == name.len() => {
+			return Ok((Reference::Entity(name), end + 1));
+		},
+		_ => return Err(invalid),
 	};
 	Ok((Reference::Char(c), end + 1))
 }
@@ -1865,6 +2120,92 @@ mod tests {
 		] {
 			assert!(matches!(Document::parse(source), Err(Error::DuplicateAttribute(_))), "{source}");
 		}
+	}
+
+	#[test]
+	fn names_cross_ascii_and_unicode_boundaries() {
+		let source =
+			"<aé:λz-9· xmlns:aé='urn:x' aé:_λ.2\u{300}='v' xmlnsExtra='ordinary'></aé:λz-9·>";
+		let doc = Document::parse(source).unwrap();
+		let root = doc.root_element();
+		assert_eq!(root.tag_name().name(), "λz-9·");
+		assert_eq!(root.tag_name().namespace(), Some("urn:x"));
+		assert_eq!(root.attribute(("urn:x", "_λ.2\u{300}")), Some("v"));
+		assert_eq!(root.attribute("xmlnsExtra"), Some("ordinary"));
+		for source in ["<p:·/>", "<p:\u{300}a/>", "<p:2λ/>", "<p:λ:z/>", "<p:/>"] {
+			assert!(matches!(Document::parse(source), Err(Error::InvalidNamespacePrefix(1))));
+		}
+		for source in ["<·a/>", "<\u{bf}a/>", "<\u{d7}a/>"] {
+			assert!(matches!(Document::parse(source), Err(Error::InvalidSyntax(1))));
+		}
+	}
+
+	#[test]
+	fn quoted_and_text_scans_handle_whitespace_and_unicode() {
+		let source = "<r a='\t' b=\"\n\" c='\r' d=\"\r\n\" e='pré🙂' \
+		              f='&#9;&#xA;&amp;'>pré🙂\t\n&#9;&#xD;&amp;\r\n\r</r>";
+		let doc = Document::parse(source).unwrap();
+		let root = doc.root_element();
+		assert_eq!(root.attributes().map(|a| a.value()).collect::<Vec<_>>(), [
+			" ", " ", " ", " ", "pré🙂", "\t\n&"
+		],);
+		let attr = root.attribute_node("e").unwrap();
+		assert_eq!(attr.value().as_ptr(), source[attr.range_value()].as_ptr());
+		assert_eq!(root.text(), Some("pré🙂\t\n\t\r&\n\n"));
+		for forbidden in ['\u{0}', '\u{fffe}', '\u{ffff}'] {
+			let text = format!("<r>é{forbidden}</r>");
+			assert!(matches!(Document::parse(&text), Err(Error::InvalidSyntax(5))));
+			let attr = format!("<r a='é{forbidden}'/>");
+			assert!(matches!(Document::parse(&attr), Err(Error::InvalidSyntax(8))));
+		}
+	}
+
+	#[test]
+	fn markup_terminator_lookahead_handles_overlap_and_eof() {
+		let source = "<r><![CDATA[élan]]]]><!--a-b--><?p data??></r>";
+		let doc = Document::parse(source).unwrap();
+		let mut children = doc.root_element().children();
+		assert_eq!(children.next().unwrap().text(), Some("élan]]"));
+		assert_eq!(children.next().unwrap().text(), Some("a-b"));
+		assert_eq!(&source[children.next().unwrap().range()], "<?p data??>");
+		for source in ["<r><!--", "<r><!--a-", "<r><!--a--", "<r><![CDATA[x]]", "<r><?p data?"] {
+			assert!(
+				matches!(Document::parse(source), Err(Error::UnexpectedEof(pos)) if pos == source.len())
+			);
+		}
+		assert!(matches!(Document::parse("<r><!--a---></r>"), Err(Error::InvalidSyntax(10))));
+	}
+
+	#[test]
+	fn attributes_require_space_after_a_closing_quote() {
+		for source in ["<r a=''b=\"\"/>", "<r a=\"\"b=''/>"] {
+			assert!(matches!(Document::parse(source), Err(Error::InvalidSyntax(7))));
+		}
+	}
+
+	#[test]
+	fn dense_attributes_survive_arena_and_scratch_growth() {
+		use std::fmt::Write as _;
+
+		let mut source = String::from("<r");
+		for i in 0..96 {
+			write!(source, " a{i}='x'").unwrap();
+		}
+		source.push_str("/>");
+		let doc = Document::parse(&source).unwrap();
+		let root = doc.root_element();
+		for (i, attr) in root.attributes().enumerate() {
+			assert_eq!(attr.name(), format!("a{i}"));
+			assert_eq!(attr.value(), "x");
+		}
+		assert_eq!(root.attributes().len(), 96);
+		assert_eq!(&source[root.attribute_node("a95").unwrap().range()], "a95='x'");
+		source.truncate(source.len() - 2);
+		let duplicate = source.len() + 1;
+		source.push_str(" a95='y'/>");
+		assert!(
+			matches!(Document::parse(&source), Err(Error::DuplicateAttribute(pos)) if pos == duplicate)
+		);
 	}
 
 	#[test]

@@ -152,29 +152,34 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let [filter_units, primitive_units, x, y, width, height] = attrs;
 		let body = body.unwrap_or(node);
 		let filter_bbox = filter_units.as_deref() != Some("userSpaceOnUse");
+		let empty_filter = || {
+			Some(ResolvedFilter {
+				node:       Some(node),
+				rect:       Rect::ZERO,
+				primitives: Vec::new(),
+			})
+		};
 		if filter_bbox && bbox.is_empty() {
-			return None;
+			return empty_filter();
 		}
 		let definition = |node| self.definition_style_with(node, env.units, styled_units);
 		let style = definition(node);
 		let filter_space =
 			Coordinates { bbox, object_bbox: filter_bbox, units: styled_units(env.units, &style) };
-		let w = filter_space.extent(Axis::X);
-		let h = filter_space.extent(Axis::Y);
+		let w = f64::from(filter_space.extent(Axis::X));
+		let h = f64::from(filter_space.extent(Axis::Y));
+		// Avoid inflating integral edges before the rasterizer rounds the bounds
+		// out.
 		let defaults = Rect::new(
-			filter_space.origin(Axis::X) - 0.1 * w,
-			filter_space.origin(Axis::Y) - 0.1 * h,
-			1.2 * w,
-			1.2 * h,
+			(f64::from(filter_space.origin(Axis::X)) - 0.1 * w) as f32,
+			(f64::from(filter_space.origin(Axis::Y)) - 0.1 * h) as f32,
+			(1.2 * w) as f32,
+			(1.2 * h) as f32,
 		);
 		let rect =
 			filter_space.region([x, y, width, height].each_ref().map(Option::as_deref), defaults);
 		if !finite_rect(rect) || rect.is_empty() {
-			return Some(ResolvedFilter {
-				node:       Some(node),
-				rect:       Rect::ZERO,
-				primitives: Vec::new(),
-			});
+			return empty_filter();
 		}
 		if body != node && !scope.push(body, Link::Closing, self.host.order(body)) {
 			return None;
@@ -197,11 +202,20 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		{
 			let style = self.style(child.node, &body_style, &body_units, false);
 			let coords = Coordinates { bbox, object_bbox, units: styled_units(body_units, &style) };
-			let is_image = child.kind() == Element::FeImage;
-			let operation = (!is_image).then(|| parse_primitive(child, &style, coords));
-			let default = operation
-				.as_ref()
-				.map_or(rect, |kind| default_subregion(kind, rect, last_region, &named_regions));
+			let (operation, default) = match child.kind() {
+				Element::FeImage => (None, rect),
+				Element::FeConvolveMatrix => {
+					let input = input(child, Attr::In);
+					let default = input_region(&input, rect, last_region, &named_regions);
+					let kind = convolve_matrix(child, input).unwrap_or_else(transparent);
+					(Some(kind), default)
+				},
+				_ => {
+					let kind = parse_primitive(child, &style, coords);
+					let default = default_subregion(&kind, rect, last_region, &named_regions);
+					(Some(kind), default)
+				},
+			};
 			let attrs = [Attr::X, Attr::Y, Attr::Width, Attr::Height].map(|name| child.attr(name));
 			let viewport = coords.region(attrs.each_ref().map(Option::as_deref), default);
 			let region = if finite_rect(viewport) && !viewport.is_empty() {
@@ -443,15 +457,6 @@ impl Coordinates {
 		}
 	}
 
-	fn frequency(self, value: f32, axis: Axis) -> f32 {
-		if self.object_bbox {
-			let length = self.bbox_extent(axis);
-			if length > 0.0 { value / length } else { 0.0 }
-		} else {
-			value
-		}
-	}
-
 	fn region(self, [x, y, width, height]: [Option<&str>; 4], defaults: Rect) -> Rect {
 		let length = |value: Option<&str>, axis| value.and_then(|v| self.length(v, axis));
 		Rect::new(
@@ -477,6 +482,18 @@ fn input<H: Host>(node: ElementRef<'_, H>, name: Attr) -> FilterInput {
 	}
 }
 
+fn input_region(
+	input: &FilterInput,
+	filter: Rect,
+	last: Rect,
+	named: &HashMap<Cow<'_, str>, Rect>,
+) -> Rect {
+	match input {
+		FilterInput::Reference(name) => named.get(name.as_str()).copied().unwrap_or(last),
+		FilterInput::SourceGraphic | FilterInput::SourceAlpha => filter,
+	}
+}
+
 fn default_subregion(
 	kind: &FilterKind,
 	filter: Rect,
@@ -484,10 +501,7 @@ fn default_subregion(
 	named: &HashMap<Cow<'_, str>, Rect>,
 ) -> Rect {
 	use FilterKind::*;
-	let resolve = |input: &FilterInput| match input {
-		FilterInput::Reference(name) => named.get(name.as_str()).copied().unwrap_or(last),
-		FilterInput::SourceGraphic | FilterInput::SourceAlpha => filter,
-	};
+	let resolve = |input: &FilterInput| input_region(input, filter, last, named);
 	let union = |a: Rect, b: Rect| {
 		if a.is_empty() {
 			b
@@ -627,9 +641,6 @@ fn parse_primitive<H: Host>(
 			};
 			Morphology { input: source(), operator, radius_x, radius_y }
 		},
-		Element::FeConvolveMatrix => {
-			convolve_matrix(node).unwrap_or_else(|| Offset { input: source(), dx: 0.0, dy: 0.0 })
-		},
 		Element::FeDisplacementMap => DisplacementMap {
 			input1:    source(),
 			input2:    other(),
@@ -644,12 +655,14 @@ fn parse_primitive<H: Host>(
 				.filter(|frequencies| frequencies.iter().all(|&f| f >= 0.0))
 				.unwrap_or_default();
 			Turbulence {
-				base_frequency_x: coords.frequency(x, Axis::X),
-				base_frequency_y: coords.frequency(y, Axis::Y),
+				base_frequency_x: x,
+				base_frequency_y: y,
+				// A negative count is zero octaves (nothing drawn), not the
+				// default.
 				num_octaves:      attr(node, Attr::NumOctaves)
 					.as_deref()
-					.and_then(|s| s.parse().ok())
-					.unwrap_or(1),
+					.and_then(|s| s.trim().parse::<i64>().ok())
+					.map_or(1, |octaves| u32::try_from(octaves.max(0)).unwrap_or(u32::MAX)),
 				seed:             number(Attr::Seed, 0.0) as i32,
 				stitch_tiles:     attr(node, Attr::StitchTiles).as_deref() == Some("stitch"),
 				kind:             if attr(node, Attr::Type).as_deref() == Some("fractalNoise") {
@@ -685,7 +698,7 @@ fn parse_primitive<H: Host>(
 				light_source,
 			}
 		},
-		_ => unreachable!("only non-image filter primitives reach this parser"),
+		_ => unreachable!("image and convolution primitives are resolved separately"),
 	}
 }
 
@@ -808,7 +821,7 @@ fn color_channel(name: Option<&str>) -> ColorChannel {
 	}
 }
 
-fn convolve_matrix<H: Host>(node: ElementRef<'_, H>) -> Option<FilterKind> {
+fn convolve_matrix<H: Host>(node: ElementRef<'_, H>, input: FilterInput) -> Option<FilterKind> {
 	let order = attr(node, Attr::Order)
 		.as_deref()
 		.map_or(Some([3.0; 2]), number_pair)?
@@ -845,7 +858,7 @@ fn convolve_matrix<H: Host>(node: ElementRef<'_, H>) -> Option<FilterKind> {
 			}
 		});
 	Some(FilterKind::ConvolveMatrix {
-		input: input(node, Attr::In),
+		input,
 		order_x,
 		order_y,
 		kernel,
@@ -1116,18 +1129,26 @@ mod tests {
 	}
 
 	#[test]
-	fn invalid_convolution_still_produces_a_passthrough_result() {
+	fn invalid_convolution_produces_transparent_black_in_its_subregion() {
 		for attributes in [
 			"order='0' kernelMatrix='1'",
 			"order='-1' kernelMatrix='1'",
+			"order='1 -1' kernelMatrix='1'",
+			"order='0.5' kernelMatrix='1'",
+			"order='' kernelMatrix='1 1 1 1 1 1 1 1 1'",
+			"order='1'",
+			"order='1' kernelMatrix=''",
+			"order='2 1' kernelMatrix='1'",
 			"order='1' kernelMatrix='1 2'",
 			"order='1' kernelMatrix='1' targetX='1'",
+			"order='1' kernelMatrix='1' targetX='-1'",
+			"order='1' kernelMatrix='1' targetY='1'",
 			"order='1' kernelMatrix='1' targetY='-1'",
 		] {
 			let tree = parse(&format!(
 				r#"<svg width="100" height="100">
 					<filter id="f">
-						<feFlood result="paint"/>
+						<feFlood x="2" y="3" width="4" height="5" result="paint"/>
 						<feConvolveMatrix in="paint" result="reused" {attributes}/>
 					</filter>
 					<rect id="target" width="10" height="10" filter="url(#f)"/>
@@ -1135,9 +1156,27 @@ mod tests {
 			));
 			let primitive = &target_filter(&tree).primitives[1];
 			assert_eq!(primitive.result, "reused");
-			assert!(matches!(&primitive.kind, FilterKind::Offset {
-				input: FilterInput::Reference(name), dx: 0.0, dy: 0.0,
-			} if name == "paint"));
+			assert_eq!(primitive.rect, Rect::new(2.0, 3.0, 4.0, 5.0), "{attributes}");
+			assert!(matches!(&primitive.kind, FilterKind::Flood { opacity: 0.0, .. }), "{attributes}");
+		}
+	}
+
+	#[test]
+	fn object_bounding_box_filter_region_is_empty_for_lines() {
+		for (x2, y2) in [(20, 80), (80, 20)] {
+			for units in ["objectBoundingBox", "userSpaceOnUse"] {
+				let tree = parse(&format!(
+					r#"<svg width="100" height="100">
+						<filter id="f" filterUnits="{units}"><feOffset/></filter>
+						<line id="target" x1="20" y1="20" x2="{x2}" y2="{y2}"
+							stroke="red" stroke-width="10" filter="url(#f)"/>
+					</svg>"#
+				));
+				let filter = target_filter(&tree);
+				let empty = units == "objectBoundingBox";
+				assert_eq!(filter.rect.is_empty(), empty, "{x2} {y2} {units}");
+				assert_eq!(filter.primitives.is_empty(), empty, "{x2} {y2} {units}");
+			}
 		}
 	}
 
@@ -1188,7 +1227,7 @@ mod tests {
 	}
 
 	#[test]
-	fn turbulence_resolves_frequency_axes_and_truncates_negative_fractional_seed() {
+	fn turbulence_frequencies_are_unitless_and_fractional_seeds_truncate() {
 		let tree = parse(
 			r#"<svg width="100" height="100">
 				<filter id="f" primitiveUnits="objectBoundingBox">
@@ -1201,8 +1240,8 @@ mod tests {
 		);
 		let primitives = &target_filter(&tree).primitives;
 		assert!(matches!(primitives[0].kind, FilterKind::Turbulence {
-			base_frequency_x: 0.5,
-			base_frequency_y: 0.375,
+			base_frequency_x: 2.0,
+			base_frequency_y: 3.0,
 			seed: -3,
 			num_octaves: 2,
 			stitch_tiles: true,

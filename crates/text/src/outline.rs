@@ -56,20 +56,31 @@ impl FontSystem {
 			return;
 		};
 		let skew = if instance.synthetic_italic { SKEW } else { 0.0 };
-		let basis = Affine2::from_cols_array(&[1.0, 0.0, skew, -1.0, 0.0, 0.0]);
-		let to_path = |x, y| placement * Affine2::from_translation(Vec2::new(x, y)) * basis;
+		let to_path = |reference| {
+			let scale = size / reference;
+			let basis =
+				placement * Affine2::from_cols_array(&[scale, 0.0, skew * scale, -scale, 0.0, 0.0]);
+			move |x, y| Affine2 { translation: placement.transform_point2(Vec2::new(x, y)), ..basis }
+		};
 
 		#[cfg(coretext)]
 		{
+			// Ask CoreText for the same detailed outline regardless of the
+			// requested size; tiny outlines otherwise lose fixed-point precision.
+			const NATIVE_OUTLINE_SIZE: f32 = 1024.0;
 			let face = &mut self.faces[instance.face as usize];
 			let native = if face.color {
 				None
 			} else {
-				face
-					.platform
-					.native_outline_font(&face.data, face.index, size, &instance.variations)
+				face.platform.native_outline_font(
+					&face.data,
+					face.index,
+					NATIVE_OUTLINE_SIZE,
+					&instance.variations,
+				)
 			};
 			if let Some(native) = native {
+				let to_path = to_path(NATIVE_OUTLINE_SIZE);
 				for (glyph, x, y) in glyphs {
 					if glyph != 0 {
 						let mut pen = Pen { sink: &mut *sink, to_path: to_path(x, y) };
@@ -87,20 +98,20 @@ impl FontSystem {
 			return;
 		};
 		let instance = &self.fonts[font as usize];
-		let index = self.faces[instance.face as usize].index;
-		let Ok(face) = FontRef::from_index(&data, index) else {
+		let face = &self.faces[instance.face as usize];
+		let to_path = to_path(face.upem);
+		let Ok(face) = FontRef::from_index(&data, face.index) else {
 			return;
 		};
 		let outlines = face.outline_glyphs();
-		let size = Size::new(size);
+		// Even unhinted scaled TrueType outlines use fixed-point coordinates.
 		let location = LocationRef::new(&instance.coords);
 		for (glyph, x, y) in glyphs {
 			let Some(outline) = outlines.get(GlyphId::from(glyph)) else {
 				continue;
 			};
-			let settings = DrawSettings::unhinted(size, location);
 			let mut pen = Pen { sink: &mut *sink, to_path: to_path(x, y) };
-			let _ = outline.draw(settings, &mut pen);
+			let _ = outline.draw(DrawSettings::unhinted(Size::unscaled(), location), &mut pen);
 		}
 	}
 }

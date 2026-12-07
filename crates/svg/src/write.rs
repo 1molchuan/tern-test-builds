@@ -632,11 +632,13 @@ impl Writer<'_, '_> {
 	}
 
 	fn image(&mut self, image: &ImageNode) {
-		let svg = if let ImageKind::Svg(tree) = &image.kind {
-			Some(tree)
-		} else {
-			None
+		let (svg, crop) = match &image.kind {
+			ImageKind::Svg(tree) => (Some(tree), None),
+			ImageKind::Raster(raster) => (None, raster.glyph_crop()),
 		};
+		if crop.is_some_and(|crop| crop.is_empty()) {
+			return;
+		}
 		self.start(if svg.is_some() { "svg" } else { "image" });
 		self.id(&image.id);
 		if !image.visible {
@@ -650,7 +652,13 @@ impl Writer<'_, '_> {
 			self.root(&tree.root);
 			self.end("svg");
 		} else {
-			self.nums(&[("width", image.size.w), ("height", image.size.h)]);
+			let size = if let Some(crop) = crop {
+				self.nums(&[("x", crop.x), ("y", crop.y)]);
+				crop.size()
+			} else {
+				image.size
+			};
+			self.nums(&[("width", size.w), ("height", size.h)]);
 			self.image_href(&image.kind);
 			self.empty();
 		}

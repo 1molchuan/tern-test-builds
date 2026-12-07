@@ -5,7 +5,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
-use std::{borrow::Cow, mem, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, mem, sync::Arc};
 
 use smallvec::SmallVec;
 use stencil_color::Rgb8;
@@ -32,32 +32,75 @@ use crate::{
 };
 
 struct XmlHost<'doc, 'input, 'opt, 'hooks> {
-	doc:      &'doc Document<'input>,
-	options:  &'opt Options<'hooks>,
-	styles:   StyleIndex,
-	defaults: ComputedStyle,
-	by_id:    HashMap<&'doc str, NodeId>,
-	bare_svg: bool,
+	doc:        &'doc Document<'input>,
+	options:    &'opt Options<'hooks>,
+	styles:     StyleIndex,
+	defaults:   ComputedStyle,
+	by_id:      HashMap<&'doc str, NodeId>,
+	attributes: RefCell<Attributes<'doc>>,
+	bare_svg:   bool,
+}
+
+// Geometry and resource evaluation read several attributes of the same node
+// in succession. Index those names once, including absent attributes.
+struct Attributes<'doc> {
+	node:    Option<NodeId>,
+	indices: [u8; Attr::TEXTS.len()],
+	values:  SmallVec<[&'doc str; 8]>,
+}
+
+impl<'doc> Attributes<'doc> {
+	fn new() -> Self {
+		Self { node: None, indices: [u8::MAX; Attr::TEXTS.len()], values: SmallVec::new() }
+	}
+
+	fn load(&mut self, node: XmlNode<'doc, '_>) {
+		self.node = Some(node.id());
+		self.indices.fill(u8::MAX);
+		self.values.clear();
+		for attr in node.attributes() {
+			let name = match (attr.namespace(), attr.name()) {
+				(None, name) => Attr::from_name(name),
+				(Some(XLINK_NS), "href") => Some(Attr::XlinkHref),
+				(Some(XML_NS), "space") => Some(Attr::XmlSpace),
+				_ => None,
+			};
+			if let Some(name) = name {
+				self.indices[name as usize] = self.values.len() as u8;
+				self.values.push(attr.value());
+			}
+		}
+	}
 }
 
 impl<'doc, 'input, 'opt, 'hooks> XmlHost<'doc, 'input, 'opt, 'hooks> {
 	fn new(doc: &'doc Document<'input>, options: &'opt Options<'hooks>) -> Result<Self, Error> {
+		let bare_svg = doc.root_element().tag_name().namespace().is_none();
 		let mut by_id = HashMap::default();
+		let mut styles = StyleIndex::default();
 		for (i, node) in doc.descendants().filter(XmlNode::is_element).enumerate() {
 			if i == MAX_NODES {
 				return Err(Error::ElementsLimitReached);
 			}
 			if let Some(id) = node.attribute("id").filter(|id| !id.is_empty()) {
+				if by_id.is_empty() {
+					by_id.reserve(doc.node_count().min(64));
+				}
 				by_id.entry(id).or_insert_with(|| node.id());
 			}
+			if node.has_tag_name("style") {
+				styles.add_element(node, bare_svg);
+			}
 		}
+		styles.add_override(options.style_sheet.as_deref());
 		Ok(Self {
 			doc,
 			options,
 			by_id,
-			styles: StyleIndex::new(doc, options.style_sheet.as_deref()),
+			styles,
 			defaults: ComputedStyle::root_defaults(options),
-			bare_svg: doc.root_element().tag_name().namespace().is_none(),
+			attributes: RefCell::new(Attributes::new()),
+			bare_svg,
 		})
 	}
 }
@@ -70,8 +113,19 @@ impl<'doc, 'input> XmlHost<'doc, 'input, '_, '_> {
 			.expect("an XML handle from this host")
 	}
 
+	fn attribute(&self, node: NodeId, name: Attr) -> Option<&'doc str> {
+		let mut attributes = self.attributes.borrow_mut();
+		if attributes.node != Some(node) {
+			attributes.load(self.node(node));
+		}
+		attributes
+			.values
+			.get(usize::from(attributes.indices[name as usize]))
+			.copied()
+	}
+
 	fn id(&self, node: NodeId) -> &str {
-		self.node(node).attribute("id").unwrap_or_default()
+		self.attribute(node, Attr::Id).unwrap_or_default()
 	}
 }
 
@@ -112,13 +166,7 @@ impl Host for XmlHost<'_, '_, '_, '_> {
 	}
 
 	fn attr(&self, node: NodeId, name: Attr) -> Option<Cow<'_, str>> {
-		let node = self.node(node);
-		let value = match name {
-			Attr::XlinkHref => node.attribute((XLINK_NS, "href")),
-			Attr::XmlSpace => node.attribute((XML_NS, "space")),
-			_ => node.attribute(name.text()),
-		};
-		value.map(Cow::Borrowed)
+		self.attribute(node, name).map(Cow::Borrowed)
 	}
 
 	fn characters(&self, node: NodeId) -> Option<&str> {

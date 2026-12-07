@@ -3,8 +3,6 @@
 
 use std::fmt;
 
-use stencil_math::DVec2;
-
 use crate::{
 	Rect, Vec2,
 	gpu_types::{TurbulenceParams, turbulence::*},
@@ -173,46 +171,87 @@ const fn random(seed: i32) -> i32 {
 	if r <= 0 { r + RAND_M } else { r }
 }
 
-/// Skia's lattice permutation and each channel's permuted, normalized gradients
-/// as 16-bit fixed point.
-fn lattice(mut seed: i32) -> ([u8; BLOCK], [[[u16; 2]; BLOCK]; 4]) {
+/// SVG's lattice permutation and normalized gradients before shader packing.
+fn init(mut seed: i32) -> ([u8; BLOCK], [[[f64; 2]; BLOCK]; 4]) {
 	if seed <= 0 {
 		seed = -(seed % (RAND_M - 1)) + 1;
 	}
 	if seed > RAND_M - 1 {
 		seed = RAND_M - 1;
 	}
-	let mut selector = [0u8; BLOCK];
-	let mut noise = [[[0u16; 2]; BLOCK]; 4];
-	for channel in &mut noise {
-		for (i, v) in channel.iter_mut().enumerate() {
-			selector[i] = i as u8;
-			for c in v {
+	let mut selector = std::array::from_fn(|i| i as u8);
+	let mut gradients = [[[0.0; 2]; BLOCK]; 4];
+	for channel in &mut gradients {
+		for gradient in channel {
+			let mut coord = || {
 				seed = random(seed);
-				*c = (seed % (2 * BLOCK as i32)) as u16;
-			}
+				(f64::from(seed % (2 * BLOCK as i32)) - BLOCK as f64) / BLOCK as f64
+			};
+			let (x, y) = (coord(), coord());
+			let length = (x * x + y * y).sqrt();
+			*gradient = [x / length, y / length];
 		}
 	}
 	for i in (1..BLOCK).rev() {
-		let k = selector[i];
 		seed = random(seed);
-		let j = (seed % BLOCK as i32) as usize;
-		selector[i] = selector[j];
-		selector[j] = k;
+		selector.swap(i, (seed % BLOCK as i32) as usize);
 	}
+	(selector, gradients)
+}
+
+fn lattice(seed: i32) -> ([u8; BLOCK], [[[u16; 2]; BLOCK]; 4]) {
+	let (selector, noise) = init(seed);
+	// The shader masks the lookup index instead of duplicating the table.
+	// Fold its second selector lookup into the packed gradient table.
 	let mut gradients = [[[0u16; 2]; BLOCK]; 4];
 	for (out, noise) in gradients.iter_mut().zip(&noise) {
 		for (g, &s) in out.iter_mut().zip(&selector) {
-			let dir = DVec2::from_array(
-				noise[usize::from(s)].map(|v| f64::from((f32::from(v) - BLOCK as f32) / BLOCK as f32)),
-			);
-			// SkPoint::normalize scales in double precision; a zero vector stays
-			// zero.
-			let len = dir.length();
-			let unit = if len == 0.0 { DVec2::ZERO } else { dir / len };
-			let scaled = (unit + DVec2::ONE) * 32767.5 + DVec2::splat(0.5);
-			*g = scaled.to_array().map(|v| v.floor() as u16);
+			*g = noise[usize::from(s)].map(|v| ((v + 1.0) * 32_767.5).round() as u16);
 		}
 	}
 	(selector, gradients)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn lattice_matches_svg_reference_before_and_after_packing() {
+		let cases = [
+			(0, [190, 142, 200, 122, 63, 159, 188, 173], 240, [
+				[0.9959903964832638, -0.08946021525298777],
+				[0.18226100971715328, -0.9832501840004322],
+				[-0.8298136384319196, -0.5580406127446097],
+			]),
+			(20, [0, 96, 157, 7, 237, 138, 81, 28], 16, [
+				[0.27472112789737807, -0.9615239476408232],
+				[0.003921538473484071, 0.9999923107384381],
+				[-0.6559562201683535, -0.7547989382759137],
+			]),
+			(-20, [0, 172, 231, 49, 221, 101, 114, 177], 190, [
+				[-0.3608626217264398, 0.932618983422877],
+				[-0.7252497186667073, -0.6884859080430493],
+				[-0.7884622658209867, -0.6150831288341728],
+			]),
+		];
+		for (seed, head, last, expected) in cases {
+			let (selector, gradients) = init(seed);
+			assert_eq!(selector[..8], head);
+			assert_eq!(selector[255], last);
+			let (packed_selector, packed) = lattice(seed);
+			assert_eq!(packed_selector, selector);
+			for ((channel, index), expected) in [(0, 0), (3, 255), (1, 0)].into_iter().zip(expected) {
+				let slot = selector
+					.iter()
+					.position(|&s| usize::from(s) == index)
+					.unwrap();
+				for (component, expected) in expected.into_iter().enumerate() {
+					assert!((gradients[channel][index][component] - expected).abs() < 1e-15);
+					let decoded = f64::from(packed[channel][slot][component]) * (2.0 / 65_535.0) - 1.0;
+					assert!((decoded - expected).abs() <= 1.0 / 65_535.0);
+				}
+			}
+		}
+	}
 }

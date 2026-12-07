@@ -1,15 +1,14 @@
 //! Selector matching and cascading computed CSS longhands for static SVG
 //! documents.
 
-use std::{array, borrow::Cow, iter, ptr, rc::Rc};
+use std::{array, borrow::Cow, iter, mem::ManuallyDrop, ptr, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_css::{
 	AttrSelector, Calc, Combinator, Compound, CssWide, DeclValue, Declaration, FontFamily,
 	GenericFamily, Keyword as K, Length, LengthContext, MediaEnv, MediaQuery, Position,
-	Property as P, PseudoClass, Scheme, Selector, Value, contains_var, for_each_var,
-	pack_specificity, parse_inline, parse_stylesheet, resolve_unresolved, substitute_vars,
-	svg::presentation_property,
+	Property as P, PseudoClass, Scheme, Selector, Value, contains_var, for_each_var, parse_inline,
+	parse_stylesheet, resolve_unresolved, substitute_vars, svg::presentation_property,
 };
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, Size};
@@ -19,7 +18,7 @@ use crate::{
 	options::{DEFAULT_FONT_SIZE, Options},
 	tree::{ImageRendering, ShapeRendering, TextRendering},
 	units::{UnitsContext, parse_presentation_value, parse_transform},
-	xml::{Document, Node, RootTag, SVG_NS, XML_NS},
+	xml::{Node, RootTag, SVG_NS, XML_NS},
 };
 
 /// Tests a CSS selector against an element in the static SVG document.
@@ -201,34 +200,45 @@ pub(super) struct StyleIndex {
 impl StyleIndex {
 	/// Parses CSS `<style>` elements in document order, then the optional
 	/// override sheet.
-	pub(super) fn new(document: &Document<'_>, style_sheet: Option<&str>) -> Self {
+	#[cfg(test)]
+	fn new(document: &crate::xml::Document<'_>, style_sheet: Option<&str>) -> Self {
 		let mut index = Self::default();
 		let bare_svg = document.root_element().tag_name().namespace().is_none();
 		for node in document.descendants().filter(|n| n.has_tag_name("style")) {
-			let namespace = node.tag_name().namespace();
-			if !(namespace == Some(SVG_NS) || bare_svg && namespace.is_none())
-				|| node
-					.attribute("type")
-					.is_some_and(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("text/css"))
-			{
-				continue;
-			}
-			let mut chunks = node
-				.children()
-				.filter(Node::is_text)
-				.filter_map(|n| n.text());
-			if let Some(first) = chunks.next() {
-				let mut text = Cow::Borrowed(first);
-				for chunk in chunks {
-					text.to_mut().push_str(chunk);
-				}
-				index.add_sheet(&text, 1);
-			}
+			index.add_element(node, bare_svg);
 		}
-		if let Some(sheet) = style_sheet {
-			index.add_sheet(sheet, 2);
-		}
+		index.add_override(style_sheet);
 		index
+	}
+
+	/// Adds the contents of a `<style>` element in document order.
+	pub(super) fn add_element(&mut self, node: Node<'_, '_>, bare_svg: bool) {
+		let namespace = node.tag_name().namespace();
+		if !(namespace == Some(SVG_NS) || bare_svg && namespace.is_none())
+			|| node.attribute("type").is_some_and(|s| {
+				let s = s.trim();
+				!s.is_empty() && !s.eq_ignore_ascii_case("text/css")
+			}) {
+			return;
+		}
+		let mut chunks = node
+			.children()
+			.filter(Node::is_text)
+			.filter_map(|n| n.text());
+		if let Some(first) = chunks.next() {
+			let mut text = Cow::Borrowed(first);
+			for chunk in chunks {
+				text.to_mut().push_str(chunk);
+			}
+			self.add_sheet(&text, 1);
+		}
+	}
+
+	/// Adds the optional author stylesheet after the embedded stylesheets.
+	pub(super) fn add_override(&mut self, sheet: Option<&str>) {
+		if let Some(sheet) = sheet {
+			self.add_sheet(sheet, 2);
+		}
 	}
 
 	fn add_sheet(&mut self, text: &str, tier: u8) {
@@ -388,6 +398,17 @@ const PROPERTIES: &[P] = &[
 	P::UnicodeBidi,
 ];
 const COUNT: usize = PROPERTIES.len();
+const INHERITED: u128 = {
+	let mut mask = 0;
+	let mut i = 0;
+	while i < COUNT {
+		if PROPERTIES[i].builtin_inherited() {
+			mask |= 1 << i;
+		}
+		i += 1;
+	}
+	mask
+};
 const SLOTS: [u8; P::LONGHAND_CAPACITY] = {
 	let mut slots = [u8::MAX; P::LONGHAND_CAPACITY];
 	let mut i = 0;
@@ -414,15 +435,48 @@ struct Defaults {
 }
 
 thread_local! {
+	// CSS Value uses Rc for list payloads, so these are shared across documents
+	// on each parsing thread, not synchronized across threads.
 	static INITIAL: Rc<[Value; COUNT]> = Rc::new(array::from_fn(|i| match PROPERTIES[i] {
 		P::TransformOrigin => Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
 		// With no authored override, decorations use the text paint.
 		P::TextDecorationColor => Value::Keyword(K::None),
 		property => property.initial().expect("an SVG longhand has an initial value"),
 	}));
+	static DEFAULTS: Rc<Defaults> = Rc::new(Defaults::new(&Options::default()));
+	static ROOT_INHERITED: Rc<Store> = {
+		let mut store = Store::default();
+		store.push(
+			slot(P::Color).unwrap(),
+			StoredValue::Scalar(ManuallyDrop::new(Value::Keyword(K::CurrentColor))),
+		);
+		Rc::new(store)
+	};
+	static EMPTY_CUSTOM: Rc<HashMap<String, String>> = Rc::default();
 }
 
 impl Defaults {
+	fn shared(options: &Options<'_>) -> Rc<Self> {
+		DEFAULTS.with(|standard| {
+			let Value::FontFamilies(families) = &standard.font_family else {
+				unreachable!("default font is a family list")
+			};
+			if options.font_size == DEFAULT_FONT_SIZE
+				&& matches!(
+					families.as_ref(),
+					[FontFamily::Named(name)] if *name == options.font_family
+				)
+				&& options.shape_rendering == ShapeRendering::GeometricPrecision
+				&& options.text_rendering == TextRendering::OptimizeLegibility
+				&& options.image_rendering == ImageRendering::OptimizeQuality
+			{
+				Rc::clone(standard)
+			} else {
+				Rc::new(Self::new(options))
+			}
+		})
+	}
+
 	fn new(options: &Options<'_>) -> Self {
 		Self {
 			css:         INITIAL.with(Rc::clone),
@@ -486,13 +540,30 @@ fn default_family(name: &str) -> FontFamily {
 // per-element entry.
 #[derive(Clone, Debug)]
 enum StoredValue {
+	// Style::get lends a Value even for these payloads, none of which own
+	// memory. Do not run Value's destructor on them.
+	Scalar(ManuallyDrop<Value>),
 	Inline(Value),
 	Shared(Rc<Value>),
 	Rule(Rc<[Declaration]>, usize),
 }
 
 impl StoredValue {
-	fn new(value: Cow<'_, Value>, source: Option<(&Rc<[Declaration]>, usize)>) -> Self {
+	fn new(
+		value: Cow<'_, Value>,
+		source: Option<(&Rc<[Declaration]>, usize)>,
+		inherited: bool,
+	) -> Self {
+		if matches!(
+			value.as_ref(),
+			Value::Keyword(_)
+				| Value::Number(_)
+				| Value::Color(_)
+				| Value::Ident(_)
+				| Value::Length(Length::Px(_) | Length::Percent(_))
+		) {
+			return Self::Scalar(ManuallyDrop::new(value.into_owned()));
+		}
 		let share = match value.as_ref() {
 			Value::Dashes(_)
 			| Value::Filters(_)
@@ -513,11 +584,16 @@ impl StoredValue {
 		{
 			return Self::Rule(Rc::clone(declarations), i);
 		}
-		Self::Shared(Rc::new(value.into_owned()))
+		if inherited {
+			Self::Shared(Rc::new(value.into_owned()))
+		} else {
+			Self::Inline(value.into_owned())
+		}
 	}
 
 	fn value(&self) -> &Value {
 		match self {
+			Self::Scalar(value) => value,
 			Self::Inline(value) => value,
 			Self::Shared(value) => value,
 			Self::Rule(declarations, i) => match &declarations[*i].value {
@@ -566,7 +642,7 @@ impl Iterator for SlotIter {
 	}
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Store {
 	slots:  Slots,
 	values: SmallVec<[StoredValue; 4]>,
@@ -584,10 +660,12 @@ impl Store {
 	}
 }
 
-/// The computed SVG longhands of one XML element, including inherited values.
-#[derive(Clone, Debug)]
+/// SVG computed longhands; children share the inherited set until they change
+/// it.
+#[derive(Debug)]
 pub(super) struct ComputedStyle {
-	values:                 Store,
+	inherited:              Rc<Store>,
+	local:                  Store,
 	defaults:               Rc<Defaults>,
 	custom_props:           Rc<HashMap<String, String>>,
 	viewport:               Size,
@@ -600,8 +678,7 @@ impl Style for ComputedStyle {
 	fn get(&self, property: P) -> &Value {
 		let i = slot(property).expect("an SVG style longhand");
 		self
-			.values
-			.get(i)
+			.overrides(i)
 			.map_or_else(|| self.defaults.get(property, i), StoredValue::value)
 	}
 
@@ -611,18 +688,30 @@ impl Style for ComputedStyle {
 }
 
 impl ComputedStyle {
+	fn overrides(&self, i: usize) -> Option<&StoredValue> {
+		let store = if INHERITED & (1 << i) != 0 {
+			&*self.inherited
+		} else {
+			&self.local
+		};
+		store.get(i)
+	}
+
 	/// Creates the style of the synthetic parent of the document element.
 	pub(super) fn root_defaults(options: &Options<'_>) -> Self {
-		let mut values = Store::default();
-		values.push(slot(P::Color).unwrap(), StoredValue::Inline(Value::Keyword(K::CurrentColor)));
 		Self {
-			values,
-			defaults: Rc::new(Defaults::new(options)),
-			custom_props: Rc::new(options.properties.iter().cloned().collect()),
-			viewport: Size::default(),
-			media: None,
+			inherited:              ROOT_INHERITED.with(Rc::clone),
+			local:                  Store::default(),
+			defaults:               Defaults::shared(options),
+			custom_props:           if options.properties.is_empty() {
+				EMPTY_CUSTOM.with(Rc::clone)
+			} else {
+				Rc::new(options.properties.iter().cloned().collect())
+			},
+			viewport:               Size::default(),
+			media:                  None,
 			presentation_transform: None,
-			use_transform_origin: false,
+			use_transform_origin:   false,
 		}
 	}
 
@@ -639,11 +728,13 @@ impl ComputedStyle {
 			height: units.viewport.h,
 			..MediaEnv::default()
 		});
-		let inline = node
-			.attribute("style")
-			.map_or_default(|text| parse_inline(text).0);
+		// Declared first: the cascade borrows the parsed declarations until it
+		// drops.
+		let inline;
 		let mut cascade = Cascade::<false>::default();
-		cascade.presentation(node);
+		inline = cascade
+			.presentation(node)
+			.map_or_else(Vec::new, |text| parse_inline(text).0);
 		index.for_each_match(node, &media, |order, rule| {
 			cascade.declarations(
 				Declarations::Rule(&rule.declarations),
@@ -652,13 +743,33 @@ impl ComputedStyle {
 				order,
 			);
 		});
-		cascade.declarations(Declarations::Inline(&inline), 3, pack_specificity((0, 0, 0)), 0);
+		cascade.declarations(Declarations::Inline(&inline), 3, 0, 0);
 		let custom_props = if cascade.custom.is_empty() {
 			Rc::clone(&parent.custom_props)
 		} else {
 			Rc::new(compute_custom(&cascade.custom, &parent.custom_props))
 		};
-		let mut selected = Selected::new(&cascade.winners, &custom_props, media.color_scheme);
+		let root_origin = node.has_tag_name("svg")
+			&& node
+				.parent_element()
+				.is_none_or(|n| n.has_tag_name("foreignObject"));
+		let origin_slot = slot(P::TransformOrigin).unwrap();
+		let transform_slot = slot(P::Transform).unwrap();
+		let mut style = Self {
+			inherited: Rc::clone(&parent.inherited),
+			local: Store::default(),
+			defaults: Rc::clone(&parent.defaults),
+			custom_props,
+			viewport: units.viewport,
+			media: Some(media),
+			presentation_transform: None,
+			use_transform_origin: root_origin || cascade.get(origin_slot).is_some(),
+		};
+		if cascade.active.0 == 0 && !root_origin {
+			return style;
+		}
+
+		let mut selected = Selected::new(&cascade, &style.custom_props, media.color_scheme);
 		let mut units = *units;
 		let initial = &parent.defaults;
 		let font_size = compute_font_size(
@@ -668,36 +779,36 @@ impl ComputedStyle {
 			initial_font_size(initial),
 			node.parent_element().is_none(),
 		);
-		let root_origin = node.has_tag_name("svg")
-			&& node
-				.parent_element()
-				.is_none_or(|n| n.has_tag_name("foreignObject"));
 		let root_origin_value =
 			Value::Position(Position { x: Length::Percent(50.0), y: Length::Percent(50.0) });
-		let origin_slot = slot(P::TransformOrigin).unwrap();
-		let transform_slot = slot(P::Transform).unwrap();
-		let use_transform_origin = root_origin || cascade.winners[origin_slot].is_some();
-		let mut presentation_transform = None;
-		let mut values = Store::default();
-		let mut active = Slots(cascade.active.0 | parent.values.slots.0);
+		let changes_inheritance = cascade.active.0 & INHERITED != 0;
+		let mut inherited_values = Store::default();
+		let mut active = cascade.active;
+		if changes_inheritance {
+			active.0 |= parent.inherited.slots.0;
+		}
 		if root_origin {
 			active.add(origin_slot);
 		}
 		for i in active {
 			let property = PROPERTIES[i];
-			let default = initial.get(property, i);
-			let inherited = parent.values.get(i);
+			let inherited_property = INHERITED & (1 << i) != 0;
+			let values = if inherited_property {
+				&mut inherited_values
+			} else {
+				&mut style.local
+			};
 			let value = if property == P::FontSize {
 				Some(Cow::Owned(Value::Length(Length::Px(font_size))))
 			} else if i == transform_slot {
 				match selected.transform(i, &units) {
 					SelectedTransform::Attribute(matrix) => {
-						presentation_transform = Some(matrix);
+						style.presentation_transform = Some(matrix);
 						None
 					},
 					SelectedTransform::Css(value) => {
 						if matches!(value.as_deref(), Some(Value::Wide(CssWide::Inherit))) {
-							presentation_transform = parent.presentation_transform;
+							style.presentation_transform = parent.presentation_transform;
 						}
 						value
 					},
@@ -709,11 +820,11 @@ impl ComputedStyle {
 			let inherit = match value.as_deref() {
 				Some(Value::Wide(CssWide::Inherit)) => true,
 				Some(Value::Keyword(K::CurrentColor)) if property == P::Color => true,
-				Some(Value::Wide(CssWide::Unset)) | None => property.inherited(),
+				Some(Value::Wide(CssWide::Unset)) | None => inherited_property,
 				_ => false,
 			};
 			if inherit {
-				if let Some(value) = inherited {
+				if let Some(value) = parent.overrides(i) {
 					values.push(i, value.clone());
 				}
 				continue;
@@ -731,20 +842,15 @@ impl ComputedStyle {
 			});
 			if let Some(value) = value {
 				let value = compute_value(property, value, parent, &units);
-				if value.as_ref() != default {
-					values.push(i, StoredValue::new(value, selected.rule_source(i)));
+				if value.as_ref() != initial.get(property, i) {
+					values.push(i, StoredValue::new(value, selected.rule_source(i), inherited_property));
 				}
 			}
 		}
-		Self {
-			values,
-			defaults: Rc::clone(initial),
-			custom_props,
-			viewport: units.viewport,
-			media: Some(media),
-			presentation_transform,
-			use_transform_origin,
+		if changes_inheritance {
+			style.inherited = Rc::new(inherited_values);
 		}
+		style
 	}
 
 	/// Returns the winning SVG transform attribute and whether it uses the
@@ -781,7 +887,8 @@ struct Ranked<T> {
 
 #[derive(Clone, Copy)]
 enum Input<'a> {
-	Presentation(&'a str),
+	Presentation(&'a str, Option<P>),
+	Keyword(K),
 	Inline(&'a Declaration),
 	Rule(&'a Rc<[Declaration]>, usize),
 }
@@ -797,19 +904,30 @@ pub(super) fn root_dimensions(
 	root: &RootTag<'_>,
 	mut units: UnitsContext,
 ) -> ([Option<f32>; 2], UnitsContext) {
+	// Declared first: the cascade borrows the parsed declarations until it
+	// drops.
+	let declarations;
 	let mut cascade = Cascade::<true>::default();
-	for (property, name) in [(P::Width, "width"), (P::Height, "height"), (P::FontSize, "font-size")]
-	{
-		if let Some(value) = root.attribute(name) {
-			cascade.set(property, PRESENTATION, Input::Presentation(value));
+	let mut inline = None;
+	for attr in root.attributes() {
+		if attr.namespace().is_none() {
+			let property = match attr.name() {
+				"width" => P::Width,
+				"height" => P::Height,
+				"font-size" => P::FontSize,
+				"style" => {
+					inline = Some(attr.value());
+					continue;
+				},
+				_ => continue,
+			};
+			cascade.set(property, PRESENTATION, Input::Presentation(attr.value(), None));
 		}
 	}
-	let inline = root
-		.attribute("style")
-		.map_or_default(|text| parse_inline(text).0);
-	cascade.declarations(Declarations::Inline(&inline), 3, 0, 0);
+	declarations = inline.map_or_else(Vec::new, |text| parse_inline(text).0);
+	cascade.declarations(Declarations::Inline(&declarations), 3, 0, 0);
 	let custom = compute_custom(&cascade.custom, &HashMap::default());
-	let mut selected = Selected::new(&cascade.winners, &custom, MediaEnv::default().color_scheme);
+	let mut selected = Selected::new(&cascade, &custom, MediaEnv::default().color_scheme);
 	let size =
 		compute_font_size(&mut selected, &mut units, DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE, true);
 	let auto = Value::Keyword(K::Auto);
@@ -849,63 +967,93 @@ impl Style for RootSizing<'_> {
 }
 
 struct Cascade<'a, const SIZING_ONLY: bool> {
-	winners: [Option<Ranked<Input<'a>>>; COUNT],
+	winners: SmallVec<[Ranked<Input<'a>>; 6]>,
+	indices: [u8; COUNT],
 	active:  Slots,
 	custom:  HashMap<&'a str, Ranked<&'a str>>,
 }
 
 impl<const SIZING_ONLY: bool> Default for Cascade<'_, SIZING_ONLY> {
 	fn default() -> Self {
-		Self { winners: [None; COUNT], active: Slots::default(), custom: HashMap::default() }
+		Self {
+			winners: SmallVec::new(),
+			indices: [u8::MAX; COUNT],
+			active:  Slots::default(),
+			custom:  HashMap::default(),
+		}
 	}
 }
 
 impl<'a, const SIZING_ONLY: bool> Cascade<'a, SIZING_ONLY> {
+	fn get(&self, i: usize) -> Option<Ranked<Input<'a>>> {
+		self.winners.get(usize::from(self.indices[i])).copied()
+	}
+
 	fn set(&mut self, property: P, rank: Rank, value: Input<'a>) {
 		if SIZING_ONLY && !matches!(property, P::Width | P::Height | P::FontSize) {
 			return;
 		}
 		if let Some(i) = slot(property) {
-			let winner = &mut self.winners[i];
-			if winner.as_ref().is_none_or(|old| rank >= old.rank) {
-				*winner = Some(Ranked { rank, value });
+			if let Some(winner) = self.winners.get_mut(usize::from(self.indices[i])) {
+				if rank >= winner.rank {
+					*winner = Ranked { rank, value };
+				}
+			} else {
+				self.indices[i] = self.winners.len() as u8;
+				self.winners.push(Ranked { rank, value });
 				self.active.add(i);
 			}
 		}
 	}
 
-	fn presentation(&mut self, node: Node<'a, '_>) {
+	fn presentation(&mut self, node: Node<'a, '_>) -> Option<&'a str> {
 		let tag = node.tag_name();
 		if tag.namespace().is_none_or(|ns| ns == SVG_NS)
 			&& (matches!(tag.name(), "marker" | "symbol" | "pattern" | "image")
 				|| (tag.name() == "svg" && node.parent_element().is_some()))
 		{
 			// SVG's UA stylesheet is lower priority than presentation attributes.
-			self.set(P::OverflowX, PRESENTATION, Input::Presentation("hidden"));
-			self.set(P::OverflowY, PRESENTATION, Input::Presentation("hidden"));
+			self.set(P::OverflowX, PRESENTATION, Input::Keyword(K::Hidden));
+			self.set(P::OverflowY, PRESENTATION, Input::Keyword(K::Hidden));
 		}
-		if let Some(space) = node.attribute((XML_NS, "space")).and_then(eval::xml_space) {
-			self.set(P::WhiteSpace, PRESENTATION, Input::Presentation(space));
-		}
+		let mut inline = None;
 		for (i, attr) in node.attributes().enumerate() {
-			if attr.namespace().is_some() {
-				continue;
+			match attr.namespace() {
+				None => {},
+				Some(XML_NS) if attr.name() == "space" => {
+					let hint = match eval::xml_space(attr.value()) {
+						Some("normal") => K::Normal,
+						Some("pre") => K::Pre,
+						_ => continue,
+					};
+					self.set(P::WhiteSpace, PRESENTATION, Input::Keyword(hint));
+					continue;
+				},
+				Some(_) => continue,
 			}
-			let input = Input::Presentation(attr.value());
+			let name = attr.name();
 			let rank = Rank { declaration: i + 1, ..PRESENTATION };
-			if let Some(property) = presentation_property(attr.name()) {
-				self.set(property, rank, input);
-			} else {
-				let shorthand = match attr.name() {
-					"marker" => P::Marker,
-					"overflow" => P::Overflow,
-					_ => continue,
-				};
-				for &property in shorthand.longhands() {
-					self.set(property, rank, input);
-				}
+			match name {
+				"style" => inline = Some(attr.value()),
+				"marker" | "overflow" => {
+					let shorthand = if name == "marker" {
+						P::Marker
+					} else {
+						P::Overflow
+					};
+					let input = Input::Presentation(attr.value(), Some(shorthand));
+					for &property in shorthand.longhands() {
+						self.set(property, rank, input);
+					}
+				},
+				_ => {
+					if let Some(property) = presentation_property(name) {
+						self.set(property, rank, Input::Presentation(attr.value(), None));
+					}
+				},
 			}
 		}
+		inline
 	}
 
 	fn declarations(&mut self, source: Declarations<'a>, tier: u8, specificity: u32, rule: usize) {
@@ -1026,10 +1174,12 @@ fn wide(text: &str) -> Option<CssWide> {
 }
 
 struct Selected<'a, 'cx> {
-	winners:  &'cx [Option<Ranked<Input<'a>>>; COUNT],
-	custom:   &'cx HashMap<String, String>,
-	scheme:   Scheme,
-	expanded: Vec<(&'a Declaration, Vec<(P, Value)>)>,
+	winners:   &'cx [Ranked<Input<'a>>],
+	indices:   &'cx [u8; COUNT],
+	custom:    &'cx HashMap<String, String>,
+	scheme:    Scheme,
+	expanded:  Vec<(&'a Declaration, Vec<(P, Value)>)>,
+	shorthand: SmallVec<[(P, Option<Value>); 2]>,
 }
 
 enum SelectedTransform<'a> {
@@ -1038,12 +1188,33 @@ enum SelectedTransform<'a> {
 }
 
 impl<'a, 'cx> Selected<'a, 'cx> {
-	const fn new(
-		winners: &'cx [Option<Ranked<Input<'a>>>; COUNT],
+	fn new<const SIZING_ONLY: bool>(
+		cascade: &'cx Cascade<'a, SIZING_ONLY>,
 		custom: &'cx HashMap<String, String>,
 		scheme: Scheme,
 	) -> Self {
-		Self { winners, custom, scheme, expanded: Vec::new() }
+		Self {
+			winners: &cascade.winners,
+			indices: &cascade.indices,
+			custom,
+			scheme,
+			expanded: Vec::new(),
+			shorthand: SmallVec::new(),
+		}
+	}
+
+	fn input(&self, i: usize) -> Option<Input<'a>> {
+		self
+			.winners
+			.get(usize::from(self.indices[i]))
+			.map(|winner| winner.value)
+	}
+
+	fn parse_attribute(&self, text: &'a str, property: P, units: &UnitsContext) -> Option<Value> {
+		let Some(text) = self.presentation(text) else {
+			return Some(Value::Wide(CssWide::Unset));
+		};
+		parse_presentation_value(property, &text, units)
 	}
 
 	fn presentation(&self, text: &'a str) -> Option<Cow<'a, str>> {
@@ -1055,27 +1226,34 @@ impl<'a, 'cx> Selected<'a, 'cx> {
 	}
 
 	fn value(&mut self, i: usize, units: &UnitsContext) -> Option<Cow<'a, Value>> {
-		match self.winners[i]?.value {
-			Input::Presentation(text) => {
-				let Some(text) = self.presentation(text) else {
-					return Some(Cow::Owned(Value::Wide(CssWide::Unset)));
-				};
-				parse_presentation_value(PROPERTIES[i], &text, units).map(Cow::Owned)
+		match self.input(i)? {
+			Input::Presentation(text, None) => self
+				.parse_attribute(text, PROPERTIES[i], units)
+				.map(Cow::Owned),
+			Input::Presentation(text, Some(shorthand)) => {
+				// Each expanded longhand uses the same SVG attribute grammar.
+				if let Some((_, value)) = self.shorthand.iter().find(|(p, _)| *p == shorthand) {
+					return value.clone().map(Cow::Owned);
+				}
+				let value = self.parse_attribute(text, PROPERTIES[i], units);
+				self.shorthand.push((shorthand, value.clone()));
+				value.map(Cow::Owned)
 			},
+			Input::Keyword(keyword) => Some(Cow::Owned(Value::Keyword(keyword))),
 			Input::Inline(decl) => Some(self.declaration(i, decl)),
 			Input::Rule(decls, index) => Some(self.declaration(i, &decls[index])),
 		}
 	}
 
 	fn rule_source(&self, i: usize) -> Option<(&'a Rc<[Declaration]>, usize)> {
-		match self.winners[i]?.value {
+		match self.input(i)? {
 			Input::Rule(declarations, index) => Some((declarations, index)),
 			_ => None,
 		}
 	}
 
 	fn transform(&mut self, i: usize, units: &UnitsContext) -> SelectedTransform<'a> {
-		if let Some(Ranked { value: Input::Presentation(text), .. }) = self.winners[i] {
+		if let Some(Input::Presentation(text, _)) = self.input(i) {
 			return match self.presentation(text) {
 				Some(text) if !text.trim().eq_ignore_ascii_case("none") && wide(&text).is_none() => {
 					// The SVG attribute accepts unitless angles and rotate(angle,
@@ -1269,10 +1447,11 @@ fn absolute_calc(calc: &mut Calc, cx: &LengthContext) {
 #[cfg(test)]
 mod tests {
 	use stencil_color::Rgb8;
-	use stencil_css::parse_selectors;
+	use stencil_css::{pack_specificity, parse_selectors};
 	use stencil_math::Vec2;
 
 	use super::*;
+	use crate::xml::Document;
 
 	const UNITS: UnitsContext = UnitsContext {
 		viewport:       Size::new(200.0, 100.0),
@@ -1379,6 +1558,75 @@ mod tests {
 			eval::paint(&resolve(&doc, &index, "presentation"), P::Fill),
 			solid(Rgb8::new(17, 34, 51))
 		);
+	}
+
+	#[test]
+	fn presentation_winners_and_nested_variables_keep_author_precedence() {
+		let doc = Document::parse(
+			r#"
+			<svg style="--extent: 3px">
+				<style>rect { fill: blue; stroke: green !important }</style>
+				<rect id="mixed" fill="red" stroke="red" stroke-width="calc(2 * VaR(--extent))"
+					style="fill: lime; stroke: black"/>
+				<rect id="sheet" fill="red" stroke="red" style="stroke: black !important"/>
+			</svg>
+		"#,
+		)
+		.unwrap();
+		let index = StyleIndex::new(&doc, None);
+		let mixed = resolve(&doc, &index, "mixed");
+		assert_eq!(eval::paint(&mixed, P::Fill), solid(Rgb8::new(0, 255, 0)));
+		assert_eq!(eval::paint(&mixed, P::Stroke), solid(Rgb8::new(0, 128, 0)));
+		assert_eq!(eval::stroke_width(&mixed), 6.0);
+		let sheet = resolve(&doc, &index, "sheet");
+		assert_eq!(eval::paint(&sheet, P::Fill), solid(Rgb8::new(0, 0, 255)));
+		assert_eq!(eval::paint(&sheet, P::Stroke), solid(Rgb8::new(0, 0, 0)));
+	}
+
+	#[test]
+	fn declaration_free_elements_inherit_only_inherited_longhands() {
+		let doc = Document::parse(
+			r#"
+			<svg fill="red" opacity=".25">
+				<g id="pass" fill-rulx="evenodd">
+					<path id="leaf" opacity="inherit" />
+				</g>
+			</svg>
+		"#,
+		)
+		.unwrap();
+		let index = StyleIndex::new(&doc, None);
+		let pass = resolve(&doc, &index, "pass");
+		assert_eq!(eval::paint(&pass, P::Fill), solid(Rgb8::new(255, 0, 0)));
+		assert_eq!(eval::opacity(&pass, P::Opacity), 1.0);
+		assert_eq!(pass.get(P::FillRule), &Value::Keyword(K::Nonzero));
+		let leaf = resolve(&doc, &index, "leaf");
+		assert_eq!(eval::paint(&leaf, P::Fill), solid(Rgb8::new(255, 0, 0)));
+		assert_eq!(eval::opacity(&leaf, P::Opacity), 1.0);
+	}
+
+	#[test]
+	fn css_wide_presentation_values_inherit_or_reset_according_to_the_longhand() {
+		let doc = Document::parse(
+			r#"
+			<svg fill="red" opacity=".25">
+				<path id="inherit" fill="InHeRiT" opacity="inherit"/>
+				<path id="initial" fill="initial" opacity="initial"/>
+				<path id="unset" fill="unset" opacity="unset"/>
+			</svg>
+		"#,
+		)
+		.unwrap();
+		let index = StyleIndex::new(&doc, None);
+		for (id, fill, opacity) in [
+			("inherit", Rgb8::new(255, 0, 0), 0.25),
+			("initial", Rgb8::new(0, 0, 0), 1.0),
+			("unset", Rgb8::new(255, 0, 0), 1.0),
+		] {
+			let style = resolve(&doc, &index, id);
+			assert_eq!(eval::paint(&style, P::Fill), solid(fill));
+			assert_eq!(eval::opacity(&style, P::Opacity), opacity);
+		}
 	}
 
 	#[test]

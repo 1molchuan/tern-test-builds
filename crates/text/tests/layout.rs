@@ -3,6 +3,8 @@
 use std::path::Path;
 
 use stencil_color::Rgb8;
+use stencil_math::{Affine2, Vec2};
+use stencil_path::{PathBuilder, Seg};
 use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
 	GlyphMask, InlineItem, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
@@ -76,12 +78,39 @@ fn widest(paragraph: &Paragraph) -> f32 {
 		.fold(0.0, f32::max)
 }
 
+fn assert_outline_scales(fonts: &mut FontSystem, face: u32, glyph: u16) {
+	let [small, large] = [(0.24, 100.0), (24.0, 1.0)].map(|(size, scale)| {
+		let mut outline = PathBuilder::default();
+		fonts.outline_glyph(face, glyph, size, Affine2::from_scale(Vec2::splat(scale)), &mut outline);
+		outline.segs
+	});
+	assert!(!large.is_empty());
+	assert_eq!(small.len(), large.len());
+	let points = |segment| match segment {
+		Seg::Move(p) | Seg::Line(p) => [p, Vec2::ZERO, Vec2::ZERO],
+		Seg::Quad(a, b) => [a, b, Vec2::ZERO],
+		Seg::Cubic(a, b, c) => [a, b, c],
+		Seg::Close => [Vec2::ZERO; 3],
+	};
+	for (small, large) in small.into_iter().zip(large) {
+		assert_eq!(std::mem::discriminant(&small), std::mem::discriminant(&large));
+		for (small, large) in points(small).into_iter().zip(points(large)) {
+			assert!((small - large).length() < 1e-4, "{small:?} != {large:?}");
+		}
+	}
+}
+
+#[test]
+fn skrifa_outlines_keep_font_precision_when_magnified() {
+	let mut fonts = fonts();
+	let paragraph = layout(&mut fonts, &text("e", &sans(24.0)), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	assert_outline_scales(&mut fonts, run.font, run.glyphs[0].glyph);
+}
+
 #[cfg(all(coretext, target_os = "macos"))]
 #[test]
 fn installed_chinese_fallback_streams_glyph_outlines() {
-	use stencil_math::{Affine2, Vec2};
-	use stencil_path::PathBuilder;
-
 	let mut fonts = fonts();
 	let default = TextStyle { size: 32.0, ..TextStyle::default() };
 	let pingfang =
@@ -115,6 +144,7 @@ fn installed_chinese_fallback_streams_glyph_outlines() {
 		let mut whole_run = PathBuilder::default();
 		fonts.append_glyph_outlines(run, Affine2::IDENTITY, &mut whole_run);
 		assert_eq!(whole_run.segs, outline.segs);
+		assert_outline_scales(&mut fonts, run.font, glyph.glyph);
 	}
 }
 
@@ -125,8 +155,6 @@ fn latin_outline_matches_font_data() {
 		FontRef, GlyphId, MetadataProvider,
 		instance::{LocationRef, Size},
 	};
-	use stencil_math::{Affine2, Vec2};
-	use stencil_path::PathBuilder;
 
 	let mut fonts = fonts();
 	let style = mono(32.0);

@@ -6,6 +6,7 @@ use stencil_css::{
 	FilterFn, Keyword as K, Length, Position, Property as P, Value, svg::parse_presentation,
 };
 use stencil_math::{Affine2, Rect, Size, Vec2};
+use stencil_path::Scanner;
 
 use crate::tree::{Align, PreserveAspectRatio};
 
@@ -53,7 +54,7 @@ pub enum Axis {
 
 /// Resolves an SVG length into current user units.
 pub fn parse_length(s: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
-	let (n, unit) = dimension(s.trim())?;
+	let (n, unit) = dimension(s)?;
 	length(n, unit, axis, ctx)
 }
 
@@ -67,7 +68,7 @@ pub fn parse_length_or_pct_bbox(
 	ctx: &UnitsContext,
 	object_bbox: bool,
 ) -> Option<f32> {
-	let (n, unit) = dimension(s.trim())?;
+	let (n, unit) = dimension(s)?;
 	if object_bbox {
 		match unit {
 			"" => return finite(n * bbox_len),
@@ -105,7 +106,7 @@ fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
 
 /// Parses a single finite SVG number.
 pub fn parse_number(s: &str) -> Option<f32> {
-	let (n, unit) = dimension(s.trim())?;
+	let (n, unit) = dimension(s)?;
 	unit.is_empty().then_some(n)
 }
 
@@ -132,7 +133,7 @@ pub fn parse_length_list(s: &str, axis: Axis, ctx: &UnitsContext) -> Vec<f32> {
 
 /// Parses a number or percentage and clamps it to the legal opacity range.
 pub fn parse_opacity(s: &str) -> Option<f32> {
-	let (n, unit) = dimension(s.trim())?;
+	let (n, unit) = dimension(s)?;
 	Some(
 		match unit {
 			"" => n,
@@ -145,7 +146,7 @@ pub fn parse_opacity(s: &str) -> Option<f32> {
 
 /// Parses an SVG angle, expressed in degrees when no unit is specified.
 pub fn parse_angle_deg(s: &str) -> Option<f32> {
-	let (n, unit) = dimension(s.trim())?;
+	let (n, unit) = dimension(s)?;
 	finite(if unit.is_empty() || unit.eq_ignore_ascii_case("deg") {
 		n
 	} else if unit.eq_ignore_ascii_case("rad") {
@@ -166,8 +167,8 @@ pub(crate) fn parse_presentation_value(
 	raw: &str,
 	units: &UnitsContext,
 ) -> Option<Value> {
-	let raw = raw.trim();
 	parse_presentation(property, raw).or_else(|| {
+		let raw = trim_number(raw);
 		let single_length =
 			|axis| parse_length(raw, axis, units).map(|p| Value::Length(Length::Px(p)));
 		match property {
@@ -242,44 +243,38 @@ fn finite(n: f32) -> Option<f32> {
 }
 
 fn dimension(s: &str) -> Option<(f32, &str)> {
-	let n = number_end(s.as_bytes())?;
-	Some((finite(s[..n].parse().ok()?)?, &s[n..]))
+	let s = trim_number(s);
+	let (value, end) = number_token(s)?;
+	Some((value, &s[end..]))
 }
 
-fn number_end(bytes: &[u8]) -> Option<usize> {
-	let start = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-	let mut i = start;
-	while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-		i += 1;
+fn trim_number(s: &str) -> &str {
+	let s = s.trim_ascii();
+	let bytes = s.as_bytes();
+	let may_be_space = |b: &u8| !b.is_ascii() || *b == b'\x0b';
+	if bytes.first().is_some_and(may_be_space) || bytes.last().is_some_and(may_be_space) {
+		// Preserve the original Unicode whitespace accepted at the edges.
+		s.trim()
+	} else {
+		s
 	}
-	let whole = i - start;
-	if bytes.get(i) == Some(&b'.') {
-		i += 1;
-		let point = i;
-		while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-			i += 1;
-		}
-		if whole == 0 && i == point {
-			return None;
-		}
-	} else if whole == 0 {
+}
+
+fn number_token(s: &str) -> Option<(f32, usize)> {
+	// The caller chooses which leading whitespace is accepted. A number
+	// list, for example, does not allow form feed between SVG tokens.
+	if !matches!(s.as_bytes().first(), Some(b'+' | b'-' | b'.' | b'0'..=b'9')) {
 		return None;
 	}
-	if matches!(bytes.get(i), Some(b'e' | b'E')) {
-		let mut end = i + 1;
-		if matches!(bytes.get(end), Some(b'+' | b'-')) {
-			end += 1;
-		}
-		let first = end;
-		while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-			end += 1;
-		}
-		// An `e` without exponent digits may start an `em` or `ex` suffix.
-		if end != first {
-			i = end;
-		}
-	}
-	Some(i)
+	let mut scanner = Scanner { b: s.as_bytes(), i: 0 };
+	let value = scanner.number()?;
+	// The path scanner also consumes separators. Keep those in the suffix so
+	// the caller can check units and separators under its own grammar.
+	let consumed = s[..scanner.i].trim_ascii_end();
+	let token = consumed
+		.strip_suffix(',')
+		.map_or(consumed, str::trim_ascii_end);
+	Some((value, token.len()))
 }
 
 fn scan_list(
@@ -289,8 +284,7 @@ fn scan_list(
 ) -> Option<()> {
 	s = s.trim_start_matches(svg_space);
 	while !s.is_empty() {
-		let end = number_end(s.as_bytes())?;
-		let n = finite(s[..end].parse().ok()?)?;
+		let (n, end) = number_token(s)?;
 		s = &s[end..];
 		let unit_end = if units && s.starts_with('%') {
 			1
@@ -515,6 +509,15 @@ mod tests {
 		assert_eq!(parse_number("1e309"), None);
 		assert_eq!(parse_opacity("140%"), Some(1.0));
 		assert_eq!(parse_angle_deg(".25turn"), Some(90.0));
+	}
+
+	#[test]
+	fn single_numbers_do_not_consume_list_separators() {
+		assert_eq!(parse_number("\u{2003} +1.e2 \t"), Some(100.0));
+		assert_eq!(parse_number("1,"), None);
+		assert_eq!(parse_length("1,px", Axis::X, &CTX), None);
+		assert_eq!(parse_length("1 px", Axis::X, &CTX), None);
+		assert_eq!(parse_number_list("1,\x0c2"), [1.0]);
 	}
 
 	#[test]

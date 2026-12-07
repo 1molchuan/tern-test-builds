@@ -5,6 +5,7 @@ use std::{borrow::Cow, iter, mem, ops::Range, ptr, sync::Arc};
 use smallvec::SmallVec;
 use stencil_math::{Affine2, Rect, Vec2};
 use stencil_path::{LineCap, LineJoin, Path, PathBuilder, PathSink, Polylines};
+use unicode_vo::{Orientation, char_orientation};
 
 use crate::{
 	Fill, Font, FontFamily, Group, ImageKind, ImageNode, Node, Options, Paint, PaintOrder, PathNode,
@@ -101,9 +102,9 @@ pub enum ColorGlyph {
 	Layers(Vec<ColorGlyphLayer>),
 	/// An image and its destination relative to the baseline.
 	Image {
-		/// The decoded or retained image.
+		/// The glyph image, which can retain a lazy font bitmap.
 		image:  ImageKind,
-		/// The glyph's image extent.
+		/// The image extent before decoding or cropping.
 		bounds: Rect,
 	},
 }
@@ -551,6 +552,7 @@ pub(crate) fn position_text<P>(
 		warps: Vec::new(),
 	};
 	let mut path: Option<PathPlacement<'_>> = None;
+	let mut path_end = None;
 	let mut cursor = Vec2::ZERO;
 	let mut spans = Vec::new();
 	let mut glyphs = Vec::new();
@@ -585,6 +587,8 @@ pub(crate) fn position_text<P>(
 
 	for chunk in text_chunks(input, &chars) {
 		let first_span = chars[chunk.start].span;
+		let on_path = input.spans[first_span].text_path.is_some();
+		let vertical_on_path = vertical && on_path;
 		let start = chars[chunk.start].byte;
 		let end = chars
 			.get(chunk.end)
@@ -607,10 +611,12 @@ pub(crate) fn position_text<P>(
 		shaping.typeset(
 			&input.full_text[start..end],
 			&spans,
-			TextFlow { rtl, vertical },
+			// A text path turns horizontally shaped glyphs, rather than using
+			// the font's vertical advances and origins for upright forms.
+			TextFlow { rtl, vertical: vertical && !on_path },
 			&mut glyphs,
 		);
-		let relative = relative_positions(input, chunk.clone(), &mut shifts);
+		let relative = relative_positions(input, chunk.clone(), on_path, &mut shifts);
 		let start_shift = relative.get(chunk.start);
 		let end_shift = relative.get(chunk.end - 1);
 		let characters = &chars[chunk.clone()];
@@ -631,7 +637,15 @@ pub(crate) fn position_text<P>(
 					.expect("typesetter clusters start at character boundaries");
 			let span_index = first_span + first.span as usize;
 			let glyph_end = glyph_start + glyph_group.len();
-			let ink_width: f32 = glyph_group.iter().map(|glyph| glyph.advance).sum();
+			let width: f32 = glyph_group.iter().map(|glyph| glyph.advance).sum();
+			let ink_width = if vertical_on_path && glyph_group.len() > 1 {
+				glyph_group
+					.iter()
+					.map(|glyph| glyph.advance)
+					.fold(0.0, f32::max)
+			} else {
+				width
+			};
 			if let Some(owner) = word_clusters.get_mut(character - chunk.start) {
 				*owner = Some(clusters.len());
 			}
@@ -641,7 +655,7 @@ pub(crate) fn position_text<P>(
 				character,
 				offset: Vec2::ZERO,
 				ink_width,
-				width: ink_width,
+				width,
 				advance: 0.0,
 				natural_x: 0.0,
 				scale: 1.0,
@@ -717,15 +731,27 @@ pub(crate) fn position_text<P>(
 		let span = &input.spans[chars[chunk.character].span];
 		let next_path = span.text_path.as_deref();
 		if !same_text_path(path.as_ref().map(|path| path.input), next_path) {
-			if let Some(previous) = &path
-				&& let Some(end) = previous.end()
-			{
-				cursor = inline_axes(input.writing_mode, end);
-			}
-			path = next_path.map(|path| PathPlacement::new(path, abs_transform));
-			if path.is_some() {
+			if let Some(next) = next_path {
+				path = Some(PathPlacement::new(next, abs_transform));
 				cursor = Vec2::ZERO;
+			} else if let Some(previous) = path.take() {
+				let endpoint = match path_end {
+					Some(TextPathEnd::Point(point)) => Some(point),
+					Some(TextPathEnd::Distance(distance)) => previous
+						.measured
+						.sample(previous.start_offset + distance)
+						.map(|(point, _)| point),
+					None if vertical => Some(Vec2::ZERO),
+					None => previous
+						.measured
+						.sample(previous.start_offset)
+						.map(|(point, _)| point),
+				};
+				if let Some(point) = endpoint {
+					cursor = inline_axes(input.writing_mode, point);
+				}
 			}
+			path_end = None;
 		}
 
 		let pos = input.position(chunk.character);
@@ -792,8 +818,14 @@ pub(crate) fn position_text<P>(
 			let mut at = origin + cluster.offset;
 			at.y -=
 				metrics.baseline(span.dominant_baseline, span.alignment_baseline) + span.baseline_shift;
+			let path_upright = vertical
+				&& path.is_some()
+				&& input.full_text[chars[cluster.character].byte..]
+					.chars()
+					.next()
+					.is_some_and(upright);
 			if vertical
-				&& !first.upright
+				&& !(first.upright || path_upright)
 				&& span.dominant_baseline == DominantBaseline::Auto
 				&& matches!(
 					span.alignment_baseline,
@@ -808,8 +840,11 @@ pub(crate) fn position_text<P>(
 				vertical,
 				path: path.as_ref(),
 				path_anchor,
+				path_upright,
 			};
-			layout.place(cluster, span, face_metrics, &placement, glyphs);
+			if let Some(end) = layout.place(cluster, span, face_metrics, &placement, glyphs) {
+				path_end = Some(end);
+			}
 		}
 		cursor = if rtl {
 			origin + Vec2::new(low, chunk.end_shift.y - chunk.start_shift.y)
@@ -1060,19 +1095,36 @@ impl RelativePositions<'_> {
 fn relative_positions<'a, P>(
 	input: &TextInput<P>,
 	chunk: Range<usize>,
+	on_path: bool,
 	shifts: &'a mut Vec<Vec2>,
 ) -> RelativePositions<'a> {
 	shifts.clear();
 	let end = chunk.end.min(input.positions.len());
 	let mut offset = Vec2::ZERO;
 	for pos in input.positions.get(chunk.start..end).unwrap_or_default() {
-		offset += inline_axes(input.writing_mode, Vec2::new(pos.dx, pos.dy));
+		let shift = Vec2::new(pos.dx, pos.dy);
+		offset += if on_path {
+			shift
+		} else {
+			inline_axes(input.writing_mode, shift)
+		};
 		shifts.push(offset);
 	}
 	RelativePositions { start: chunk.start, shifts }
 }
 
 impl TypesetMetrics {
+	const fn decoration_metrics(mut self, vertical_on_path: bool) -> Self {
+		if vertical_on_path {
+			let half_height = f32::midpoint(self.ascent, self.descent);
+			self.ascent = half_height;
+			self.underline_position = half_height;
+			self.strikeout_position = 0.0;
+			self.strikeout_thickness = self.underline_thickness;
+		}
+		self
+	}
+
 	// Baseline coordinates are relative to the alphabetic baseline, y down.
 	fn baseline(self, dominant: DominantBaseline, alignment: AlignmentBaseline) -> f32 {
 		use AlignmentBaseline as A;
@@ -1124,7 +1176,11 @@ impl MeasuredPath {
 			.x_axis
 			.length()
 			.max(transform.matrix2.y_axis.length());
-		path.flatten(0.05 / scale.max(1.0), &mut poly);
+		// Limit tangent error on small paths as well as positional error
+		// on paths that are magnified by the text transform.
+		let bounds = path.bounds();
+		let tolerance = (bounds.w.max(bounds.h) / 8192.0).min(0.05 / scale.max(1.0));
+		path.flatten(tolerance, &mut poly);
 		let mut length = 0.0;
 		let mut segments = Vec::new();
 		for &range in &poly.ranges {
@@ -1205,16 +1261,6 @@ impl<'a> PathPlacement<'a> {
 		}
 	}
 
-	fn end(&self) -> Option<Vec2> {
-		let end = self.measured.length
-			+ if self.measured.closed {
-				self.start_offset
-			} else {
-				0.0
-			};
-		self.measured.sample(end).map(|(point, _)| point)
-	}
-
 	fn mid_point(&self, at: f32, anchor: f32) -> Option<(Vec2, Vec2)> {
 		let distance = self.start_offset + at;
 		let allowed = if self.measured.closed {
@@ -1230,28 +1276,38 @@ impl<'a> PathPlacement<'a> {
 	}
 }
 
+enum TextPathEnd {
+	Distance(f32),
+	Point(Vec2),
+}
+
 struct GlyphFrame<'a> {
-	at:          Vec2,
-	rotation:    Option<Affine2>,
-	vertical:    bool,
-	path:        Option<&'a PathPlacement<'a>>,
-	path_anchor: f32,
+	at:           Vec2,
+	rotation:     Option<Affine2>,
+	vertical:     bool,
+	path:         Option<&'a PathPlacement<'a>>,
+	path_anchor:  f32,
+	path_upright: bool,
 }
 
 impl GlyphFrame<'_> {
-	fn frame(&self, offset: f32, center: f32) -> Option<Affine2> {
+	fn frame(&self, offset: f32, center: f32) -> Option<(Affine2, Vec2)> {
 		let at = self.at + Vec2::new(offset, 0.0);
-		let base = if let Some(path) = self.path {
+		let (base, pivot) = if let Some(path) = self.path {
 			let (point, along) = path.mid_point(at.x + center, self.path_anchor)?;
 			let across = along.perp();
 			let origin = point - center * along + at.y * across;
-			Affine2::from_cols_array(&[along.x, along.y, across.x, across.y, origin.x, origin.y])
+			(
+				Affine2::from_cols_array(&[along.x, along.y, across.x, across.y, origin.x, origin.y]),
+				point,
+			)
 		} else if self.vertical {
-			Affine2::from_cols_array(&[0.0, 1.0, -1.0, 0.0, -at.y, at.x])
+			let origin = Vec2::new(-at.y, at.x);
+			(Affine2::from_cols_array(&[0.0, 1.0, -1.0, 0.0, origin.x, origin.y]), origin)
 		} else {
-			Affine2::from_translation(at)
+			(Affine2::from_translation(at), at)
 		};
-		Some(self.rotation.map_or(base, |rotation| base * rotation))
+		Some((self.rotation.map_or(base, |rotation| base * rotation), pivot))
 	}
 }
 
@@ -1365,8 +1421,17 @@ impl Placed {
 
 #[derive(Clone, Copy)]
 enum PlacedKind {
-	Glyph { face: u32, glyph: u16, warp: Option<usize> },
-	Cluster { bounds: Rect, width: f32, join: bool },
+	Glyph {
+		face:  u32,
+		glyph: u16,
+		warp:  Option<usize>,
+	},
+	Cluster {
+		bounds:           Rect,
+		width:            f32,
+		join:             bool,
+		vertical_on_path: bool,
+	},
 }
 
 impl PositionedText {
@@ -1377,11 +1442,20 @@ impl PositionedText {
 		metrics: TypesetMetrics,
 		placement: &GlyphFrame<'_>,
 		glyphs: &[TypesetGlyph],
-	) {
+	) -> Option<TextPathEnd> {
+		let on_path = placement.path.is_some();
+		let vertical_on_path = placement.vertical && on_path;
+		let half_width = cluster.ink_width * 0.5;
 		let frame = placement.frame(0.0, cluster.ink_width * cluster.scale * 0.5);
-		if let Some(frame) = frame {
+		let mut path_end = None;
+		if let Some((frame, pivot)) = frame {
+			if vertical_on_path {
+				// Continuation starts at the last visible cluster's midpoint
+				// plus its advance in user-space x, not farther along the curve.
+				path_end = Some(TextPathEnd::Point(pivot + Vec2::new(cluster.advance, 0.0)));
+			}
 			let height = metrics.ascent + metrics.descent;
-			let top = if glyphs[0].upright {
+			let top = if glyphs[0].upright || placement.path_upright {
 				-height * 0.5
 			} else {
 				-metrics.ascent
@@ -1396,19 +1470,32 @@ impl PositionedText {
 					kind: PlacedKind::Cluster {
 						bounds,
 						width: cluster.advance,
-						join: placement.path.is_none(),
+						join: !on_path,
+						vertical_on_path,
 					},
 				});
 			}
 		}
 
 		const UPRIGHT_TO_INLINE: Affine2 = Affine2::from_cols_array(&[0.0, -1.0, 1.0, 0.0, 0.0, 0.0]);
+		let scale = Affine2::from_scale(Vec2::new(cluster.scale, 1.0));
+		let local_base = if placement.path_upright {
+			// Rotate around the center of the horizontal advance box, with the
+			// font's ascent/descent midpoint on the path baseline.
+			let center = f32::midpoint(metrics.ascent, -metrics.descent);
+			scale
+				* Affine2::from_translation(Vec2::new(half_width + center, half_width))
+				* UPRIGHT_TO_INLINE
+		} else {
+			scale
+		};
+		let frame = frame.map(|(frame, _)| frame);
 		let mut inline = 0.0;
 		let mut last_base = None;
 		for glyph in glyphs {
-			let origin = if glyphs.len() == 1 {
+			let origin = if glyphs.len() == 1 || vertical_on_path {
 				frame
-			} else if placement.path.is_none() {
+			} else if !on_path {
 				frame.map(|frame| {
 					frame * Affine2::from_translation(Vec2::new(inline * cluster.scale, 0.0))
 				})
@@ -1425,18 +1512,28 @@ impl PositionedText {
 					})
 				})
 			} else {
-				let origin =
-					placement.frame(inline * cluster.scale, glyph.advance * cluster.scale * 0.5);
+				let origin = placement
+					.frame(inline * cluster.scale, glyph.advance * cluster.scale * 0.5)
+					.map(|(frame, _)| frame);
 				last_base = Some((origin, inline));
 				origin
 			};
 			if let Some(origin) = origin {
-				let scale = Affine2::from_scale(Vec2::new(cluster.scale, 1.0));
-				let glyph_offset = Affine2::from_translation(Vec2::new(glyph.x, glyph.y));
-				let local = if glyph.upright {
-					scale * UPRIGHT_TO_INLINE * glyph_offset
+				if on_path && !vertical_on_path {
+					path_end = Some(TextPathEnd::Distance(
+						placement.at.x + (inline + glyph.advance) * cluster.scale,
+					));
+				}
+				let (glyph_x, path_inline) = if vertical_on_path {
+					(glyph.x + inline, 0.0)
 				} else {
-					scale * glyph_offset
+					(glyph.x, inline)
+				};
+				let glyph_offset = Affine2::from_translation(Vec2::new(glyph_x, glyph.y));
+				let local = if glyph.upright {
+					local_base * UPRIGHT_TO_INLINE * glyph_offset
+				} else {
+					local_base * glyph_offset
 				};
 				let warp = placement
 					.path
@@ -1444,7 +1541,7 @@ impl PositionedText {
 					.map(|path| {
 						let index = self.warps.len();
 						let at = Vec2::new(
-							path.start_offset + placement.at.x + inline * cluster.scale,
+							path.start_offset + placement.at.x + path_inline * cluster.scale,
 							placement.at.y,
 						);
 						self.warps.push(GlyphWarp {
@@ -1463,6 +1560,7 @@ impl PositionedText {
 			}
 			inline += glyph.advance;
 		}
+		path_end
 	}
 
 	/// Returns the local text bounds for resolving object-bounding-box paints.
@@ -1526,8 +1624,12 @@ impl PositionedText {
 						placed.outline(shaping, span.font_size, &self.warps, &mut current.outline);
 					}
 				},
-				PlacedKind::Cluster { width, join, .. } if span.decoration.has_lines() => {
-					let metrics = self.metrics[placed.span].expect("decorations have metrics");
+				PlacedKind::Cluster { width, join, vertical_on_path, .. }
+					if span.decoration.has_lines() =>
+				{
+					let metrics = self.metrics[placed.span]
+						.expect("decorations have metrics")
+						.decoration_metrics(vertical_on_path);
 					current.decorate(
 						input,
 						DecorationRun { span: placed.span, frame: placed.frame, width, metrics },
@@ -1619,10 +1721,12 @@ impl<'a, N: Copy, P> TextStep<'a, N, P> {
 		let input = self.input;
 		let sources = self.sources;
 		layout.placements.iter().filter_map(move |placed| {
-			let PlacedKind::Cluster { width, bounds, .. } = placed.kind else {
+			let PlacedKind::Cluster { width, bounds, vertical_on_path, .. } = placed.kind else {
 				return None;
 			};
-			let metrics = layout.metrics[placed.span].unwrap_or_default();
+			let metrics = layout.metrics[placed.span]
+				.unwrap_or_default()
+				.decoration_metrics(vertical_on_path);
 			Some(TextCluster {
 				span: &input.spans[placed.span],
 				source: sources[placed.span],
@@ -1805,6 +1909,12 @@ impl<P> TextDecoration<P> {
 			DecorationLine::LineThrough => self.line_through,
 		}
 	}
+}
+
+/// Whether `ch` stays upright in vertical text (CSS `text-orientation: mixed`:
+/// `Vertical_Orientation` U and Tu), the rule the text engine shapes with.
+fn upright(ch: char) -> bool {
+	matches!(char_orientation(ch), Orientation::Upright | Orientation::TransformedOrUpright)
 }
 
 fn same_span_paint(a: &TextSpanInput, b: &TextSpanInput) -> bool {
@@ -3066,7 +3176,7 @@ pub(crate) mod tests {
 	}
 
 	#[test]
-	fn path_spans_keep_relative_normal_displacement_and_return_to_the_path_end() {
+	fn path_spans_keep_relative_normal_displacement_and_continue_from_the_last_glyph() {
 		let tree = read_tree(
 			r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
 			<defs><path id="track" d="M0 20 H50"/></defs>
@@ -3077,8 +3187,200 @@ pub(crate) mod tests {
 			(0.0, 16.0),
 			(14.0, 23.0),
 			(20.0, 19.0),
-			(50.0, 16.0),
+			(30.0, 16.0),
 		]);
+	}
+
+	#[test]
+	fn text_after_a_path_can_override_either_coordinate() {
+		for (attrs, expected) in [
+			("", (15.0, 16.0)),
+			(r#"x="40""#, (40.0, 16.0)),
+			(r#"y="30""#, (15.0, 26.0)),
+			(r#"x="40" y="30""#, (40.0, 26.0)),
+		] {
+			let tree = read_tree(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+				<text><textPath path="M0 20 H80" startOffset="5">A</textPath><tspan {attrs}>B</tspan></text>
+				</svg>"#,
+			));
+			assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+				(5.0, 16.0),
+				expected,
+			]);
+		}
+	}
+
+	#[test]
+	fn text_after_an_unplaced_path_glyph_starts_at_the_start_offset() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<text><textPath path="M0 20 H10" startOffset="7">A</textPath>B</text>
+			</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[(7.0, 16.0)]);
+	}
+
+	#[test]
+	fn alternating_path_and_linear_text_keep_independent_path_origins() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">
+			<text x="5" y="15">A<textPath path="M10 30 H90">B</textPath><tspan>C</tspan><textPath path="M40 40 V75">D</textPath>.</text>
+			</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(5.0, 11.0),
+			(10.0, 26.0),
+			(20.0, 26.0),
+			(44.0, 40.0),
+			(40.0, 46.0),
+		]);
+	}
+
+	#[test]
+	fn collapsed_space_in_a_path_advances_along_it_across_element_boundaries() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">
+			<text x="5" y="15">
+				A
+				<textPath path="M10 30 H22 V80">
+					B
+				</textPath>
+				<tspan> C </tspan>
+				<textPath path="M40 40 V75"> D </textPath>
+				.
+			</text>
+			</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(5.0, 11.0),
+			(10.0, 26.0),
+			(22.0, 34.0),
+			(44.0, 40.0),
+			(40.0, 56.0),
+		]);
+	}
+
+	#[test]
+	fn whitespace_around_an_invalid_text_path_collapses_to_one_space() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<text y="20">A
+<textPath>discarded</textPath>
+B</text>
+			</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 16.0),
+			(20.0, 16.0),
+		]);
+	}
+
+	#[test]
+	fn text_path_dy_translates_the_entire_outline_along_the_normal() {
+		let tree = |dy| {
+			read_tree(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80">
+				<text dy="{dy}"><textPath path="M20 20 V50 H60">A</textPath></text>
+				</svg>"#,
+			))
+		};
+		let baseline = tree(0);
+		let shifted = tree(5);
+		let expected = paths(text_in(baseline.root()).unwrap())
+			.next()
+			.unwrap()
+			.data
+			.transformed(&Affine2::from_translation(Vec2::new(-5.0, 0.0)))
+			.unwrap();
+		let outline = paths(text_in(shifted.root()).unwrap()).next().unwrap();
+		assert_eq!(outline.data.segs(), expected.segs());
+	}
+
+	#[test]
+	fn text_path_glyph_spacing_and_normal_offsets_scale_with_the_path() {
+		let layout = |curve, scale: f32| {
+			let mut path = PathBuilder::default();
+			path.parse(curve);
+			let input = TextInput {
+				full_text: "ABC".into(),
+				spans: vec![TextSpanInput {
+					text_path: Some(Arc::new(TextPathInput {
+						path:         path.finish().unwrap(),
+						start_offset: TextPathOffset::Length(0.0),
+						path_length:  None,
+						reverse:      false,
+						stretch:      false,
+					})),
+					..span(0..3)
+				}],
+				positions: [12.0, -6.0, 3.0]
+					.map(|dy| CharPosition { dy: dy * scale, ..CharPosition::default() })
+					.into(),
+				lengths: vec![TextLength { range: 0..3, length: 30.0 * scale, scale_ink: true }],
+				..TextInput::default()
+			};
+			let mut shaping = SharedShaper::new(&TestTypesetter, "sans-serif");
+			position_text(&input, &mut shaping, Affine2::IDENTITY, false).unwrap()
+		};
+		let large = layout("M20 73 C35 108 85 108 100 73 C115 38 165 38 180 73", 1.0);
+		let small = layout("M.2 .73 C.35 1.08 .85 1.08 1 .73 C1.15 .38 1.65 .38 1.8 .73", 0.01);
+		assert_eq!(large.placements.len(), 3);
+		assert_eq!(small.placements.len(), 3);
+		for (large, small) in large.placements.iter().zip(&small.placements) {
+			assert!((large.frame.translation - 100.0 * small.frame.translation).length() < 0.01);
+		}
+	}
+
+	#[test]
+	fn vertical_text_path_uses_horizontal_glyph_metrics_and_continues_from_the_last_midpoint() {
+		for spacing in [0.0, 5.0] {
+			let mut path = PathBuilder::default();
+			path.parse("M0 20 H17");
+			let input = TextInput {
+				full_text: "字字A".into(),
+				spans: vec![
+					TextSpanInput {
+						text_path: Some(Arc::new(TextPathInput {
+							path:         path.finish().unwrap(),
+							start_offset: TextPathOffset::Length(-3.0),
+							path_length:  None,
+							reverse:      false,
+							stretch:      false,
+						})),
+						letter_spacing: spacing,
+						..span(0..6)
+					},
+					span(6..7),
+				],
+				writing_mode: TextWritingMode::Vertical,
+				..TextInput::default()
+			};
+			let mut shaping = SharedShaper::new(&TestTypesetter, "sans-serif");
+			let layout = position_text(&input, &mut shaping, Affine2::IDENTITY, false).unwrap();
+			let frames = || layout.placements.iter().map(|placed| placed.frame);
+			assert_starts(frames().map(|frame| frame.translation), &[
+				(5.0, 25.0),
+				(15.0 + spacing, 25.0),
+				(19.0 + spacing, 20.0),
+			]);
+			assert_starts(frames().map(|frame| frame.transform_vector2(Vec2::X)), &[
+				(0.0, -1.0),
+				(0.0, -1.0),
+				(0.0, 1.0),
+			]);
+		}
+	}
+
+	#[test]
+	fn vertical_text_path_overline_uses_half_the_font_height() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<text writing-mode="tb" text-decoration="overline"><textPath path="M0 20 H80">字</textPath></text>
+			</svg>"#,
+		);
+		let text = text_in(tree.root()).unwrap();
+		assert_starts(starts(paths(text).next().unwrap()), &[(0.0, 14.0)]);
 	}
 
 	#[test]

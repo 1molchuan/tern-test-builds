@@ -14,6 +14,39 @@ macro_rules! attrs {
 
 			/// Returns the XML spelling of this name.
 			pub const fn text(self) -> &'static str { Self::TEXTS[self as usize] }
+
+			const BY_NAME: [Option<Self>; 256] = {
+				let mut table = [None; 256];
+				$(
+					let mut i = Self::name_bucket($text);
+					while table[i].is_some() {
+						i = (i + 1) & 255;
+					}
+					table[i] = Some(Self::$variant);
+				)*
+				table
+			};
+
+			const fn name_bucket(name: &str) -> usize {
+				let bytes = name.as_bytes();
+				let len = bytes.len();
+				(bytes[0] as usize + 11 * len + 3 * bytes[len - 1] as usize) & 255
+			}
+
+			/// Looks up the exact spelling of an evaluator attribute.
+			pub(super) fn from_name(name: &str) -> Option<Self> {
+				if name.is_empty() {
+					return None;
+				}
+				let mut i = Self::name_bucket(name);
+				while let Some(attr) = Self::BY_NAME[i] {
+					if attr.text() == name {
+						return Some(attr);
+					}
+					i = (i + 1) & 255;
+				}
+				None
+			}
 		}
 
 	};

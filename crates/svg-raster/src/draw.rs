@@ -513,6 +513,9 @@ impl Renderer {
 		let height = (rect.h * scale.y).ceil().clamp(1.0, MAX_TILE_SIDE) as u32;
 		let mut tile = Pixmap::new(width, height)?;
 		let to_tile = Transform::from_scale(width as f32 / rect.w, height as f32 / rect.h);
+		// Rasterize one rounded-up tile, then undo its scale in the shader.
+		// Keeping the device scale instead would snap the repeat period to
+		// whole pixels, shifting every subsequent fractional tile.
 		self.render_group(&pattern.root, to_tile, surface_rect(width, height), &mut tile.as_mut());
 		let placement = to_shape
 			.pre_translate(rect.x, rect.y)
@@ -532,7 +535,7 @@ impl Renderer {
 		}
 		match &image.kind {
 			ImageKind::Raster(raster) => {
-				let bitmap = raster.pixels()?;
+				let (bitmap, crop) = raster.pixels_with_crop()?;
 				let (width, height) = (bitmap.width, bitmap.height);
 				let pixels = PixmapRef::from_bytes(cast_slice(&bitmap.data), width, height)?;
 				let quality = match image.rendering_mode {
@@ -541,8 +544,10 @@ impl Renderer {
 					| ImageRendering::CrispEdges => FilterQuality::Nearest,
 					_ => FilterQuality::Bicubic,
 				};
-				let transform =
-					transform.pre_scale(image.size.w / width as f32, image.size.h / height as f32);
+				let (transform, size) = crop.map_or((transform, image.size), |crop| {
+					(transform.pre_translate(crop.x, crop.y), crop.size())
+				});
+				let transform = transform.pre_scale(size.w / width as f32, size.h / height as f32);
 				let paint = PixmapPaint { quality, ..PixmapPaint::default() };
 				pixmap.draw_pixmap(0, 0, pixels, &paint, transform, None);
 			},
@@ -1070,14 +1075,18 @@ pub const fn to_skia_blend(mode: BlendMode) -> SkiaBlendMode {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
+	use std::sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	};
 
 	use stencil_color::PremulRgba8;
 	use stencil_math::Size;
 	use stencil_path::PathBuilder;
 	use stencil_svg::{
-		Color, Filter, FilterKind, FilterPrimitive, LinearGradient, PaintOrder, Pixels,
-		RadialGradient,
+		Color, ColorGlyph, Filter, FilterKind, FilterPrimitive, Font, LinearGradient, Options,
+		PaintOrder, Pixels, RadialGradient, RasterImage, TextFlow, TypesetGlyph, TypesetMetrics,
+		TypesetSpan, Typesetter, WriteOptions, xml,
 	};
 	use tiny_skia::PathSegment;
 
@@ -1142,6 +1151,96 @@ mod tests {
 
 	fn pixel(pixels: &Pixels, x: u32, y: u32) -> [u8; 4] {
 		pixels.data[(y * pixels.width + x) as usize].0
+	}
+
+	struct BitmapTypesetter(Arc<AtomicUsize>);
+
+	impl Typesetter for BitmapTypesetter {
+		fn typeset(&self, _: &str, _: &[TypesetSpan<'_>], _: TextFlow, out: &mut Vec<TypesetGlyph>) {
+			out.push(TypesetGlyph {
+				span:    0,
+				cluster: 0,
+				face:    1,
+				glyph:   2,
+				x:       0.0,
+				y:       0.0,
+				advance: 8.0,
+				upright: false,
+			});
+		}
+
+		fn metrics(&self, _: Option<u32>, _: &Font, _: f32) -> TypesetMetrics {
+			TypesetMetrics { ascent: 8.0, descent: 2.0, ..Default::default() }
+		}
+
+		fn has_color(&self, _: u32) -> bool {
+			true
+		}
+
+		fn color_glyph(&self, _: u32, _: u16, _: f32) -> Option<ColorGlyph> {
+			let decodes = Arc::clone(&self.0);
+			let image = RasterImage::from_glyph(
+				[8, 8],
+				move || {
+					decodes.fetch_add(1, Ordering::Relaxed);
+					let pixels =
+						Pixels { width: 1, height: 1, data: vec![PremulRgba8([0, 255, 0, 255])] };
+					Some((pixels, rect(2.0, 3.0, 2.0, 2.0)))
+				},
+				|pixels| {
+					PixmapRef::from_bytes(cast_slice(&pixels.data), pixels.width, pixels.height)
+						.unwrap()
+						.encode_png()
+						.unwrap()
+				},
+			);
+			Some(ColorGlyph::Image {
+				image:  ImageKind::Raster(Arc::new(image)),
+				bounds: rect(1.0, -8.0, 8.0, 8.0),
+			})
+		}
+
+		fn outline(&self, _: u32, _: u16, _: f32, _: Affine2, _: &mut dyn stencil_path::PathSink) {}
+	}
+
+	#[test]
+	fn bitmap_glyph_decodes_once_when_drawn_without_changing_tree_bounds() {
+		let decodes = Arc::new(AtomicUsize::new(0));
+		let tree = Tree::from_str(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><text id="glyph" x="10" y="16">📷</text></svg>"#,
+			&Options {
+				typesetter: Some(Arc::new(BitmapTypesetter(Arc::clone(&decodes)))),
+				..Options::default()
+			},
+		)
+		.unwrap();
+		let text = tree.node_by_id("glyph").unwrap();
+		let bounds = text.abs_layer_bounding_box();
+		assert_eq!(bounds, Some(rect(11.0, 8.0, 8.0, 8.0)));
+		assert_eq!(decodes.load(Ordering::Relaxed), 0);
+		for _ in 0..2 {
+			let pixels = rasterize(&tree, &RasterOptions::default()).unwrap();
+			assert_eq!(pixel(&pixels, 13, 11), [0, 255, 0, 255]);
+			assert_eq!(pixel(&pixels, 12, 11), [0; 4]);
+			assert_eq!(text.abs_layer_bounding_box(), bounds);
+			assert_eq!(decodes.load(Ordering::Relaxed), 1);
+		}
+		let svg = tree.to_svg_string(&WriteOptions::default());
+		let doc = xml::Document::parse(&svg).unwrap();
+		let image = doc
+			.descendants()
+			.find(|node| node.has_tag_name("image"))
+			.unwrap();
+		assert_eq!(image.attribute("x"), Some("2"));
+		assert_eq!(image.attribute("y"), Some("3"));
+		assert_eq!(image.attribute("width"), Some("2"));
+		assert!(
+			image
+				.attribute((xml::XLINK_NS, "href"))
+				.unwrap()
+				.starts_with("data:image/png;base64,")
+		);
+		assert_eq!(decodes.load(Ordering::Relaxed), 1);
 	}
 
 	#[test]
@@ -1327,6 +1426,41 @@ mod tests {
 		assert_eq!(pixel(&pm, 5, 0), [0; 4]);
 		assert_eq!(pixel(&pm, 6, 0), [0, 255, 0, 255]);
 		assert_eq!(pixel(&pm, 7, 0), [0; 4]);
+	}
+
+	fn fractional_pattern() -> Pattern {
+		let mut square = solid(rect(0.0, 0.0, 1.25, 1.25), [255, 0, 0]);
+		let Node::Path(path) = &mut square else {
+			unreachable!()
+		};
+		path.rendering_mode = ShapeRendering::GeometricPrecision;
+		Pattern {
+			id:        String::new(),
+			transform: Affine2::IDENTITY,
+			rect:      rect(0.0, 0.0, 2.5, 2.5),
+			root:      group([square]),
+		}
+	}
+
+	#[test]
+	fn fractional_pattern_tile_rounds_up_in_device_space() {
+		let (tile, _) = Renderer::new(Rgb8::BLACK)
+			.pattern_tile(&fractional_pattern(), Transform::from_scale(1.0, 1.5))
+			.unwrap();
+		assert_eq!((tile.width(), tile.height()), (3, 4));
+	}
+
+	#[test]
+	fn fractional_pattern_keeps_coverage_across_tile_boundaries() {
+		let paint = Paint::Pattern(Arc::new(fractional_pattern()));
+		let pm = pixels(group([shape(rect(0.0, 0.0, 6.0, 4.0), paint)]), 6, 4);
+		// In the 3×3 tile the square spans 1.5×1.5 texels. Bicubic sampling
+		// wraps those full, half and quarter texels across each 2.5px period.
+		for (x, y, coverage) in
+			[(0, 0, 221), (0, 2, 119), (2, 2, 64), (3, 2, 87), (4, 2, 9), (5, 2, 119)]
+		{
+			assert_eq!(pixel(&pm, x, y), [coverage, 0, 0, coverage], "({x}, {y})");
+		}
 	}
 
 	#[test]

@@ -12,7 +12,8 @@ use stencil_svg::{
 	TypesetGlyph, TypesetMetrics, TypesetSpan, Typesetter, text::ColorGlyph,
 };
 use stencil_text::{
-	Family, FontMetrics, FontRegistrations, FontSystem, TextStyle, VectorFontStyle,
+	Family, FontMetrics, FontRegistrations, FontSystem, GlyphBitmap, TextStyle, VectorColorRaster,
+	VectorFontStyle,
 };
 
 /// Shares the host's fonts and generic family mappings with SVG text workers.
@@ -235,6 +236,23 @@ fn shape_text(
 	});
 }
 
+fn glyph_bounds(bitmap: &GlyphBitmap, scale: f32) -> Rect {
+	Rect::new(
+		bitmap.left as f32 * scale,
+		-(bitmap.top as f32) * scale,
+		bitmap.width as f32 * scale,
+		bitmap.height as f32 * scale,
+	)
+}
+
+fn glyph_pixels(bitmap: GlyphBitmap) -> Pixels {
+	Pixels {
+		width:  bitmap.width,
+		height: bitmap.height,
+		data:   PremulRgba8::vec_from_bytes(bitmap.data),
+	}
+}
+
 fn encode_glyph(pixels: &Pixels) -> Vec<u8> {
 	let straight: Vec<_> = pixels
 		.data
@@ -307,25 +325,44 @@ impl Typesetter for Bridge {
 		// Prefer a higher-resolution bitmap for small SVG glyphs, which can
 		// subsequently be drawn at any scale or in a rotated glyph frame.
 		let resolution = size.clamp(64.0, 512.0);
-		let bitmap = fonts.vector_color_bitmap(face, glyph, resolution)?;
-		if bitmap.width == 0 || bitmap.height == 0 {
-			return Some(ColorGlyph::Layers(Vec::new()));
-		}
+		let raster = fonts.vector_color_raster(face, glyph, resolution)?;
 		let scale = size / resolution;
-		let bounds = Rect::new(
-			bitmap.left as f32 * scale,
-			-(bitmap.top as f32) * scale,
-			bitmap.width as f32 * scale,
-			bitmap.height as f32 * scale,
-		);
-		let pixels = Pixels {
-			width:  bitmap.width,
-			height: bitmap.height,
-			data:   PremulRgba8::vec_from_bytes(bitmap.data),
+		let (image, bounds) = match raster {
+			VectorColorRaster::Strike { origin: [x, y], size } => {
+				let bounds = Rect::new(
+					x as f32 * scale,
+					y as f32 * scale,
+					size[0] as f32 * scale,
+					size[1] as f32 * scale,
+				);
+				let worker = Arc::clone(&self.worker);
+				let origin = bounds.origin();
+				let image = RasterImage::from_glyph(
+					size,
+					move || {
+						let bitmap = worker
+							.fonts()
+							.lock()
+							.vector_color_bitmap(face, glyph, resolution)?;
+						if bitmap.width == 0 || bitmap.height == 0 {
+							return None;
+						}
+						let crop = glyph_bounds(&bitmap, scale).translate(-origin.x, -origin.y);
+						Some((glyph_pixels(bitmap), crop))
+					},
+					encode_glyph,
+				);
+				(image, bounds)
+			},
+			VectorColorRaster::Painted(bitmap) => {
+				if bitmap.width == 0 || bitmap.height == 0 {
+					return Some(ColorGlyph::Layers(Vec::new()));
+				}
+				let bounds = glyph_bounds(&bitmap, scale);
+				(RasterImage::from_pixels_with_encoder(glyph_pixels(bitmap), encode_glyph), bounds)
+			},
 		};
-		let image =
-			ImageKind::Raster(Arc::new(RasterImage::from_pixels_with_encoder(pixels, encode_glyph)));
-		Some(ColorGlyph::Image { image, bounds })
+		Some(ColorGlyph::Image { image: ImageKind::Raster(Arc::new(image)), bounds })
 	}
 
 	fn outline(

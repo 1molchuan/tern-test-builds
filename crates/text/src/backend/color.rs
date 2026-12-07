@@ -42,7 +42,7 @@ use super::{MAX_EDGE, PAD, SKEW, outline::PathPen};
 use crate::{
 	fonts::{Face, FontInstance},
 	outline::Pen,
-	raster::GlyphBitmap,
+	raster::{GlyphBitmap, VectorColorRaster},
 };
 
 /// CPAL index standing for the text's foreground color.
@@ -416,18 +416,40 @@ pub fn rasterize(
 	glyph: u16,
 	bin: u8,
 ) -> Option<GlyphBitmap> {
+	color_raster(face, font, px, glyph, bin, bitmap, |painted| painted)
+}
+
+/// Probes the bitmap strike instead of rasterizing it for a static SVG tree.
+pub fn vector_raster(
+	face: &mut Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+) -> Option<VectorColorRaster> {
+	color_raster(face, font, px, glyph, 0, bitmap_bounds, VectorColorRaster::Painted)
+}
+
+fn color_raster<T>(
+	face: &mut Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+	bin: u8,
+	from_strike: impl FnOnce(&BitmapGlyph<'_>, f32, f32, f32, f32) -> Option<T>,
+	from_paint: impl FnOnce(GlyphBitmap) -> T,
+) -> Option<T> {
 	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
 	let id = GlyphId::from(glyph);
 	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
 	let shift = f32::from(bin) * 0.25;
 	if let Some(color) = font_ref.color_glyphs().get(id) {
 		let location = LocationRef::new(&font.coords);
-		return colr(&font_ref, &color, location, px / face.upem, skew, shift);
+		return colr(&font_ref, &color, location, px / face.upem, skew, shift).map(from_paint);
 	}
 	if let Some(strike) = font_ref.bitmap_strikes().glyph_for_size(Size::new(px), id) {
-		return bitmap(&strike, px / face.upem, px, skew, shift);
+		return from_strike(&strike, px / face.upem, px, skew, shift);
 	}
-	svg(&font_ref, &mut face.svg, id, face.upem, px, skew, shift)
+	svg(&font_ref, &mut face.svg, id, face.upem, px, skew, shift).map(from_paint)
 }
 
 /// Draws glyph `id`'s element of its OpenType SVG document (`glyph{id}`, or
@@ -554,31 +576,76 @@ fn bitmap(glyph: &BitmapGlyph, units: f32, px: f32, skew: f32, shift: f32) -> Op
 		},
 		BitmapData::Mask(_) => return None,
 	};
+	let (to_device, bounds, factor) =
+		bitmap_frame(glyph, [image.width(), image.height()], units, px, skew, shift)?;
+	let (x0, y0, width, height) = canvas(bounds)?;
+	if factor >= 2 {
+		image = downsample(&image, factor)?;
+	}
+	let mut pixmap = Pixmap::new(width, height)?;
+	let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
+	pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, to_device.post_translate(-x0, -y0), None);
+	Some(crop(pixmap.take(), width as usize, x0 as i32, -y0 as i32))
+}
+
+fn bitmap_bounds(
+	glyph: &BitmapGlyph,
+	units: f32,
+	px: f32,
+	skew: f32,
+	shift: f32,
+) -> Option<VectorColorRaster> {
+	let size = match glyph.data {
+		BitmapData::Png(data) => {
+			// The decoded dimensions come from IHDR, not necessarily the
+			// bitmap table's metrics. sbix uses this same header.
+			let [w, h] = data.get(16..24)?.as_chunks::<4>().0 else {
+				return None;
+			};
+			[u32::from_be_bytes(*w), u32::from_be_bytes(*h)]
+		},
+		BitmapData::Bgra(_) => [glyph.width, glyph.height],
+		BitmapData::Mask(_) => return None,
+	};
+	let (_, bounds, _) = bitmap_frame(glyph, size, units, px, skew, shift)?;
+	let (x, y, width, height) = canvas(bounds)?;
+	let pad = PAD as i32;
+	Some(VectorColorRaster::Strike {
+		origin: [x as i32 + pad, y as i32 + pad],
+		size:   [width - 2 * pad as u32, height - 2 * pad as u32],
+	})
+}
+
+fn bitmap_frame(
+	glyph: &BitmapGlyph,
+	[mut width, mut height]: [u32; 2],
+	units: f32,
+	px: f32,
+	skew: f32,
+	shift: f32,
+) -> Option<(Transform, Rect, u32)> {
 	let (mut sx, mut sy) = (px / glyph.ppem_x, px / glyph.ppem_y);
 	// Left edge and top (y up) of the image around the pen, in device px.
 	let left = glyph.bearing_x * units + glyph.inner_bearing_x * sx;
 	let top = match glyph.placement_origin {
 		Origin::TopLeft => glyph.bearing_y * units + glyph.inner_bearing_y * sy,
 		Origin::BottomLeft => {
-			glyph.bearing_y * units + glyph.inner_bearing_y * sy + image.height() as f32 * sy
+			glyph.bearing_y * units + glyph.inner_bearing_y * sy + height as f32 * sy
 		},
 	};
 	// Emoji strikes are 109–160 ppem: box-filter whole factors first so the
 	// filtered scale below never skips source pixels.
 	let factor = (1.0 / sx.max(sy)).floor();
 	if factor >= 2.0 {
-		image = downsample(&image, factor as u32)?;
+		width = width.div_ceil(factor as u32);
+		height = height.div_ceil(factor as u32);
 		sx *= factor;
 		sy *= factor;
 	}
 	// Image pixels (y down from the image's top) to device px around the pen.
 	let to_device = Transform::from_row(sx, 0.0, -skew * sy, sy, left + skew * top + shift, -top);
-	let image_rect = Rect::from_xywh(0.0, 0.0, image.width() as f32, image.height() as f32)?;
-	let (x0, y0, width, height) = canvas(image_rect.transform(to_device)?)?;
-	let mut pixmap = Pixmap::new(width, height)?;
-	let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
-	pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, to_device.post_translate(-x0, -y0), None);
-	Some(crop(pixmap.take(), width as usize, x0 as i32, -y0 as i32))
+	let bounds = Rect::from_xywh(0.0, 0.0, width as f32, height as f32)?.transform(to_device)?;
+	Some((to_device, bounds, factor as u32))
 }
 
 /// `image` shrunk by a whole `factor`, every output pixel the mean of its
@@ -985,5 +1052,43 @@ const fn blend(mode: CompositeMode) -> BlendMode {
 		CompositeMode::HslColor => BlendMode::Color,
 		CompositeMode::HslLuminosity => BlendMode::Luminosity,
 		_ => BlendMode::SourceOver,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn png_strike_extent_does_not_depend_on_decoding_or_alpha_crop() {
+		let mut image = Pixmap::new(4, 4).unwrap();
+		image.data_mut()[20..24].copy_from_slice(&[255, 0, 0, 255]);
+		let png = image.encode_png().unwrap();
+		let strike = BitmapGlyph {
+			data:             BitmapData::Png(&png[..24]),
+			bearing_x:        2.0,
+			bearing_y:        -8.0,
+			inner_bearing_x:  1.0,
+			inner_bearing_y:  2.0,
+			ppem_x:           16.0,
+			ppem_y:           16.0,
+			width:            0,
+			height:           0,
+			advance:          None,
+			placement_origin: Origin::BottomLeft,
+		};
+		let Some(VectorColorRaster::Strike { origin, size }) =
+			bitmap_bounds(&strike, 1.0, 16.0, 0.0, 0.0)
+		else {
+			panic!("PNG dimensions and bearings are available without the image data");
+		};
+		assert_eq!(origin, [3, 2]);
+		assert_eq!(size, [4, 4]);
+
+		let strike = BitmapGlyph { data: BitmapData::Png(&png), ..strike };
+		let bitmap = bitmap(&strike, 1.0, 16.0, 0.0, 0.0).unwrap();
+		assert_eq!([bitmap.left, -bitmap.top], [4, 3]);
+		assert_eq!([bitmap.width, bitmap.height], [1, 1]);
+		assert_eq!(bitmap.data, [255, 0, 0, 255]);
 	}
 }

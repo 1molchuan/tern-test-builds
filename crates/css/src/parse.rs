@@ -257,7 +257,7 @@ impl Run for Deferred {
 				if Property::from_name(&lower).is_none() {
 					return reject!("error.unknown_property", name = name);
 				}
-				if !(contains_var(raw) || contains_light_dark(raw)) {
+				if !contains_deferred_function(raw) {
 					return reject!("error.a_block_in_the_value_of", name = name);
 				}
 			}
@@ -1012,7 +1012,7 @@ fn declaration_value(
 	raw: &str,
 	important: bool,
 ) -> ResultAt<'_, Vec<Declaration>> {
-	if contains_var(raw) || contains_light_dark(raw) {
+	if contains_deferred_function(raw) {
 		return Ok(vec![Declaration {
 			property,
 			value: DeclValue::Unresolved(raw.to_owned()),
@@ -1034,14 +1034,29 @@ fn declaration_value(
 /// Whether a value contains a `var()` reference at any nesting depth.
 #[must_use]
 pub fn contains_var(raw: &str) -> bool {
-	contains_function(raw, "var")
+	has_function_bytes(raw, b"var(") && contains_function(raw, "var")
 }
 
 /// Whether a value contains a `light-dark()` at any nesting depth (resolved
 /// per element, like `var()`).
 #[must_use]
 pub fn contains_light_dark(raw: &str) -> bool {
-	contains_function(raw, "light-dark")
+	(has_function_bytes(raw, b"light-dark(") || raw.as_bytes().contains(&b'\\'))
+		&& contains_function(raw, "light-dark")
+}
+
+fn has_function_bytes(raw: &str, spelling: &[u8]) -> bool {
+	raw.as_bytes()
+		.windows(spelling.len())
+		.any(|bytes| bytes.eq_ignore_ascii_case(spelling))
+}
+
+fn contains_deferred_function(raw: &str) -> bool {
+	contains_var(raw)
+		|| contains_light_dark(raw)
+		// Declarations historically defer even escaped function names, which
+		// the tokenizer decodes but the substitution scanner cannot expand.
+		|| raw.as_bytes().contains(&b'\\') && contains_function(raw, "var")
 }
 
 /// Whether a value calls function `name` at any nesting depth.
@@ -1055,7 +1070,6 @@ fn contains_function(raw: &str, name: &str) -> bool {
 fn tokens_contain(input: &mut Parser<'_>, name: &str) -> bool {
 	let mut found = false;
 	while let Ok(token) = input.next_including_whitespace_and_comments() {
-		let token = token.clone();
 		match token {
 			Token::Function(called) if called.eq_ignore_ascii_case(name) => found = true,
 			Token::Function(_)
@@ -1304,4 +1318,17 @@ fn substitute_depth<S: AsRef<str>>(
 	}
 	out.push_str(&raw[copied..]);
 	Some(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn variable_detection_distinguishes_functions_from_lookalikes() {
+		assert!(contains_var("calc(2 * VaR(--scale))"));
+		assert!(!contains_var("calc(/* var(--scale) */ 2 * 3)"));
+		assert!(!contains_var(r#"url("VaR(--file)")"#));
+		assert!(!contains_var("not-VaR(--scale)"));
+	}
 }

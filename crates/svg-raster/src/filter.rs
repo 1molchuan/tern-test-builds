@@ -1260,7 +1260,7 @@ fn convolve(
 		|| target_x as usize >= cols
 		|| target_y as usize >= rows
 	{
-		return copy_view(bounds, source, [0; 2]);
+		return bounds.pixmap();
 	}
 	let divisor = if divisor == 0.0 {
 		let sum = kernel.iter().copied().map(f64::from).sum::<f64>() as f32;
@@ -1526,53 +1526,89 @@ fn lighting(
 }
 
 const LATTICE: usize = 256;
-const PERLIN_OFFSET: f64 = 4096.0;
+const TABLE_SIZE: usize = 2 * LATTICE + 2;
+const PERLIN_OFFSET: i64 = 4096;
 
 struct Noise {
-	lattice:   [usize; LATTICE],
-	gradients: [[[f64; 2]; LATTICE]; 4],
+	lattice:   [usize; TABLE_SIZE],
+	/// One table per channel, on the heap: together they are 32 KiB.
+	gradients: Box<[[[f64; 2]; TABLE_SIZE]]>,
 }
 
 impl Noise {
 	fn new(seed: i32) -> Self {
-		const RAND_M: i32 = 2_147_483_647;
-		const RAND_A: i32 = 16_807;
-		const RAND_Q: i32 = 127_773;
-		const RAND_R: i32 = 2_836;
-
-		let mut state = if seed <= 0 {
-			-(seed % (RAND_M - 1)) + 1
-		} else {
-			seed.min(RAND_M - 1)
-		};
+		let mut state = Self::setup_seed(seed);
 		let mut next = || {
-			state = RAND_A * (state % RAND_Q) - RAND_R * (state / RAND_Q);
-			if state <= 0 {
-				state += RAND_M;
-			}
+			state = Self::random(state);
 			state as usize
 		};
 
-		// SVG consumes all the random gradients for R, G, B, and A
-		// in that order, then shuffles a single shared lattice.
-		let gradients = std::array::from_fn(|_| {
-			std::array::from_fn(|_| {
+		// Generate every channel's gradients before shuffling the shared
+		// selector.
+		let mut gradients = vec![[[0.0; 2]; TABLE_SIZE]; 4].into_boxed_slice();
+		for channel in &mut gradients {
+			for gradient in &mut channel[..LATTICE] {
 				let mut coord = || ((next() % (2 * LATTICE)) as f64 - LATTICE as f64) / LATTICE as f64;
-				loop {
-					let (x, y) = (coord(), coord());
-					let length_squared = x * x + y * y;
-					if length_squared > 0.0 && length_squared <= 1.0 {
-						let length = length_squared.sqrt();
-						break [x / length, y / length];
-					}
-				}
-			})
-		});
-		let mut lattice = std::array::from_fn(|i| i);
+				let (x, y) = (coord(), coord());
+				let length = (x * x + y * y).sqrt();
+				*gradient = [x / length, y / length];
+			}
+		}
+		let mut lattice = std::array::from_fn(|i| i & (LATTICE - 1));
 		for i in (1..LATTICE).rev() {
 			lattice.swap(i, next() % LATTICE);
 		}
+		for i in 0..LATTICE + 2 {
+			lattice[LATTICE + i] = lattice[i];
+			for channel in &mut gradients {
+				channel[LATTICE + i] = channel[i];
+			}
+		}
 		Self { lattice, gradients }
+	}
+
+	const fn setup_seed(seed: i32) -> i32 {
+		const MAX_SEED: i32 = 2_147_483_646;
+		if seed <= 0 {
+			-(seed % MAX_SEED) + 1
+		} else if seed > MAX_SEED {
+			MAX_SEED
+		} else {
+			seed
+		}
+	}
+
+	const fn random(seed: i32) -> i32 {
+		let next = 16_807 * (seed % 127_773) - 2_836 * (seed / 127_773);
+		if next <= 0 {
+			next + 2_147_483_647
+		} else {
+			next
+		}
+	}
+
+	fn sum(
+		&self,
+		mut axes: [NoiseAxis; 2],
+		point: [f64; 2],
+		octaves: u32,
+		fractal: bool,
+	) -> [f64; 4] {
+		for (axis, coordinate) in axes.iter_mut().zip(point) {
+			axis.value *= coordinate;
+		}
+		let mut sum = [0.0; 4];
+		let mut amplitude = 1.0;
+		for _ in 0..octaves {
+			for (out, sample) in sum.iter_mut().zip(self.at(axes[0], axes[1])) {
+				*out += amplitude * if fractal { sample } else { sample.abs() };
+			}
+			amplitude *= 0.5;
+			for axis in &mut axes {
+				axis.next_octave();
+			}
+		}
+		sum
 	}
 
 	fn at(&self, x: NoiseAxis, y: NoiseAxis) -> [f64; 4] {
@@ -1580,12 +1616,13 @@ impl Noise {
 		let (y0, y1, dy) = y.lattice();
 		let ix0 = self.lattice[x0];
 		let ix1 = self.lattice[x1];
-		let index = |x, y| self.lattice[(x + y) & (LATTICE - 1)];
+		let index = |x, y| self.lattice[x + y];
 		let indices = [index(ix0, y0), index(ix1, y0), index(ix0, y1), index(ix1, y1)];
 		let fade = |t| t * t * (3.0 - 2.0 * t);
 		let tx = fade(dx);
 		let ty = fade(dy);
-		self.gradients.each_ref().map(|g| {
+		std::array::from_fn(|channel| {
+			let g = &self.gradients[channel];
 			let dot = |i: usize, x, y| {
 				let [gx, gy] = g[i];
 				gx * x + gy * y
@@ -1604,52 +1641,63 @@ impl Noise {
 #[derive(Clone, Copy)]
 struct NoiseAxis {
 	value:  f64,
-	period: f64,
-	wrap:   f64,
+	period: i64,
+	wrap:   i64,
 }
 
 impl NoiseAxis {
-	fn new(frequency: f32, origin: f32, size: f32, stitch: bool) -> Self {
-		let mut frequency = f64::from(frequency);
-		if !frequency.is_finite() || frequency <= 0.0 {
-			return Self { value: 0.0, period: 0.0, wrap: f64::INFINITY };
-		}
-		if !stitch {
-			return Self { value: frequency, period: 0.0, wrap: f64::INFINITY };
-		}
-		let extent = f64::from(size);
-		let cells = extent * frequency;
-		let low = cells.floor();
-		let high = cells.ceil();
-		let period = if cells / low < high / cells {
-			low
-		} else {
-			high
+	fn for_primitive(frequency: [f32; 2], size: [f32; 2], stitch: bool) -> [Self; 2] {
+		// As on the GPU, stitch in whole user units, or not at all if an axis is
+		// empty.
+		let tile = stitch
+			.then(|| size.map(|extent| extent as u32))
+			.filter(|tile| !tile.contains(&0));
+		std::array::from_fn(|i| {
+			Self::new(f64::from(frequency[i]), tile.map(|size| f64::from(size[i])))
+		})
+	}
+
+	fn new(mut frequency: f64, tile: Option<f64>) -> Self {
+		let Some(extent) = tile else {
+			return Self { value: frequency, period: 0, wrap: 0 };
 		};
-		frequency = period / extent;
-		let wrap = (f64::from(origin) * frequency + PERLIN_OFFSET + period).floor();
+		if frequency != 0.0 {
+			let low = (extent * frequency).floor() / extent;
+			let high = (extent * frequency).ceil() / extent;
+			frequency = if low != 0.0 && frequency / low < high / frequency {
+				low
+			} else {
+				high
+			};
+		}
+		let period = (extent * frequency + 0.5) as i64;
+		let wrap = PERLIN_OFFSET.wrapping_add(period);
 		Self { value: frequency, period, wrap }
 	}
 
 	fn lattice(self) -> (usize, usize, f64) {
-		let p = self.value + PERLIN_OFFSET;
-		let floor = p.floor();
-		let index = |i: f64| {
-			let start = self.wrap - self.period;
-			let cell = if self.period > 0.0 && (i < start || i >= self.wrap) {
-				start + (i - start).rem_euclid(self.period)
+		const MASK: i64 = LATTICE as i64 - 1;
+		let p = self.value + PERLIN_OFFSET as f64;
+		let cell = p.trunc();
+		let low = cell as i64;
+		let high = low.wrapping_add(1);
+		let index = |i: i64| {
+			// Compare before masking so the stitched seam uses the first cell
+			// again.
+			let i = if self.period != 0 && i >= self.wrap {
+				i.wrapping_sub(self.period)
 			} else {
 				i
 			};
-			cell.rem_euclid(LATTICE as f64) as usize
+			(i & MASK) as usize
 		};
-		(index(floor), index(floor + 1.0), p - floor)
+		(index(low), index(high), p - cell)
 	}
 
 	fn next_octave(&mut self) {
 		self.value *= 2.0;
-		self.period *= 2.0;
-		self.wrap = 2.0 * self.wrap - PERLIN_OFFSET;
+		self.period = self.period.wrapping_mul(2);
+		self.wrap = self.wrap.wrapping_mul(2).wrapping_sub(PERLIN_OFFSET);
 	}
 }
 
@@ -1663,10 +1711,7 @@ fn turbulence(
 	stitch: bool,
 	kind: TurbulenceKind,
 ) -> Option<Pixmap> {
-	let template = [
-		NoiseAxis::new(frequency[0], rect.x, rect.w, stitch),
-		NoiseAxis::new(frequency[1], rect.y, rect.h, stitch),
-	];
+	let template = NoiseAxis::for_primitive(frequency, [rect.w, rect.h], stitch);
 	let fractal = kind == TurbulenceKind::FractalNoise;
 	if octaves == 0 || template.iter().all(|axis| axis.value == 0.0) {
 		return if fractal {
@@ -1680,26 +1725,17 @@ fn turbulence(
 	// Later octaves are below f64 precision even before quantization.
 	let octaves = octaves.min(54);
 	generate(bounds, |x, y| {
-		let [mut x_axis, mut y_axis] = template;
-		x_axis.value *= f64::from(x) * inv_x;
-		y_axis.value *= f64::from(y) * inv_y;
-		let mut sum = [0.0; 4];
-		let mut amplitude = 1.0;
-		for _ in 0..octaves {
-			for (out, sample) in sum.iter_mut().zip(noise.at(x_axis, y_axis)) {
-				*out += amplitude * if fractal { sample } else { sample.abs() };
-			}
-			amplitude *= 0.5;
-			x_axis.next_octave();
-			y_axis.next_octave();
-		}
-		from_straight(sum.map(|s| {
-			if fractal {
-				(s * 0.5 + 0.5) as f32
+		let point = [f64::from(x) * inv_x, f64::from(y) * inv_y];
+		let [r, g, b, a] = noise.sum(template, point, octaves, fractal).map(|s| {
+			let scaled = s * 255.0;
+			let straight = if fractal {
+				f64::midpoint(scaled, 255.0)
 			} else {
-				s as f32
-			}
-		}))
+				scaled
+			};
+			((straight as f32).clamp(0.0, 255.0) + 0.5) as u8
+		});
+		[mul_byte(r, a), mul_byte(g, a), mul_byte(b, a), a]
 	})
 }
 
@@ -2104,6 +2140,27 @@ mod tests {
 	}
 
 	#[test]
+	fn invalid_convolve_result_is_transparent_and_can_feed_later_primitives() {
+		let pixels = svg_pixels(
+			r#"<svg width="12" height="4">
+				<filter id="invalid">
+					<feConvolveMatrix order="2" kernelMatrix="1"/>
+				</filter>
+				<filter id="chain">
+					<feConvolveMatrix order="2" kernelMatrix="1" result="invalid"/>
+					<feFlood flood-color="lime" result="paint"/>
+					<feComposite in="paint" in2="invalid" operator="out"/>
+				</filter>
+				<rect x="1" y="1" width="3" height="2" fill="red" filter="url(#invalid)"/>
+				<rect x="7" y="1" width="3" height="2" fill="red" filter="url(#chain)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 2, 1), [0; 4]);
+		assert_eq!(pixel(&pixels, 8, 1), [0, 255, 0, 255]);
+	}
+
+	#[test]
 	fn convolve_mirrors_pixels_beyond_the_edge_for_large_kernels() {
 		let colors = [[100, 0, 0, 255], [0, 150, 0, 255], [0, 0, 200, 255]];
 		let pixels = execute(&row(&colors), FilterKind::ConvolveMatrix {
@@ -2187,46 +2244,243 @@ mod tests {
 	}
 
 	#[test]
-	fn perlin_rejects_random_gradient_vectors_outside_the_unit_disk() {
-		let [x, y] = Noise::new(6).gradients[0][0];
-		// Seed 6 first gives (234, 166) / 256, outside the unit disk.
-		let length = 680.0_f64.sqrt();
-		assert!((x - 26.0 / length).abs() < 1e-12);
-		assert!((y + 2.0 / length).abs() < 1e-12);
+	fn perlin_seed_and_random_sequence_match_svg_reference() {
+		for (seed, expected) in [
+			(0, 1),
+			(1, 1),
+			(-1, 2),
+			(-20, 21),
+			(20, 20),
+			(i32::MAX, i32::MAX - 1),
+			(i32::MAX - 1, i32::MAX - 1),
+			(-i32::MAX, 2),
+		] {
+			assert_eq!(Noise::setup_seed(seed), expected);
+		}
+		let mut seed = 1;
+		for expected in [16_807, 282_475_249, 1_622_650_073, 984_943_658, 1_144_108_930] {
+			seed = Noise::random(seed);
+			assert_eq!(seed, expected);
+		}
+	}
+
+	#[test]
+	fn perlin_tables_match_svg_reference() {
+		let cases = [
+			(0, [190, 142, 200, 122, 63, 159, 188, 173], [240, 190, 142], [
+				[0.9959903964832638, -0.08946021525298777],
+				[0.18226100971715328, -0.9832501840004322],
+				[-0.8298136384319196, -0.5580406127446097],
+			]),
+			(20, [0, 96, 157, 7, 237, 138, 81, 28], [16, 0, 96], [
+				[0.27472112789737807, -0.9615239476408232],
+				[0.003921538473484071, 0.9999923107384381],
+				[-0.6559562201683535, -0.7547989382759137],
+			]),
+			(-20, [0, 172, 231, 49, 221, 101, 114, 177], [190, 0, 172], [
+				[-0.3608626217264398, 0.932618983422877],
+				[-0.7252497186667073, -0.6884859080430493],
+				[-0.7884622658209867, -0.6150831288341728],
+			]),
+		];
+		for (seed, head, tail, gradients) in cases {
+			let noise = Noise::new(seed);
+			assert_eq!(noise.lattice[..8], head);
+			assert_eq!([noise.lattice[255], noise.lattice[256], noise.lattice[513]], tail);
+			for (actual, expected) in
+				[noise.gradients[0][0], noise.gradients[3][255], noise.gradients[1][256]]
+					.into_iter()
+					.zip(gradients)
+			{
+				for (a, b) in actual.into_iter().zip(expected) {
+					assert!((a - b).abs() < 1e-15, "seed {seed}: {a} != {b}");
+				}
+			}
+		}
 	}
 
 	#[test]
 	fn perlin_selects_gradients_with_two_lattice_lookups() {
-		let mut noise =
-			Noise { lattice: std::array::from_fn(|i| i), gradients: [[[0.0, 1.0]; LATTICE]; 4] };
+		let mut noise = Noise {
+			lattice:   std::array::from_fn(|i| i),
+			gradients: vec![[[0.0, 1.0]; TABLE_SIZE]; 4].into_boxed_slice(),
+		};
 		noise.lattice.swap(1, 3);
 		for gradients in &mut noise.gradients {
 			gradients[1] = [-1.0, 0.0];
 		}
-		let x = NoiseAxis::new(0.25, 0.0, 1.0, false);
-		let y = NoiseAxis::new(0.0, 0.0, 1.0, false);
+		let x = NoiseAxis::new(0.25, None);
+		let y = NoiseAxis::new(0.0, None);
 		assert_eq!(noise.at(x, y), [0.1171875; 4]);
 	}
 
 	#[test]
-	fn turbulence_stitches_octaves_and_has_distinct_fractal_and_absolute_noise() {
-		let bounds = Bounds::with_size([0, 0], 16, 4);
-		let tile = Rect::new(0.0, 0.0, 8.0, 4.0);
-		let run =
-			|kind| turbulence(bounds, tile, Vec2::ONE, [0.15, 0.32], 3, i32::MIN, true, kind).unwrap();
-		let fractal = run(TurbulenceKind::FractalNoise);
-		let absolute = run(TurbulenceKind::Turbulence);
-		assert_eq!(&fractal.data()[..4], &[64, 64, 64, 128]);
-		assert_eq!(&absolute.data()[..4], &[0; 4]);
-		assert_ne!(&fractal.data()[4..8], &fractal.data()[..4]);
-		for row in fractal
-			.data()
-			.as_chunks::<{ 16 * 4 }>()
-			.0
-			.iter()
-			.chain(absolute.data().as_chunks::<{ 16 * 4 }>().0.iter())
-		{
-			assert_eq!(row[..8 * 4], row[8 * 4..]);
+	fn turbulence_sums_match_reference_values() {
+		let tile = Some([120.0, 120.0]);
+		let cases = [
+			(0, [75.0, 120.0], [0.05, 0.05], 1, false, None, [
+				0.139281561812,
+				0.0323145895032,
+				0.0172355822885,
+				0.105386300493,
+			]),
+			(0, [130.25, 70.5], [0.05, 0.05], 1, false, None, [
+				0.175368852457,
+				0.0588252207322,
+				0.0357696043706,
+				0.0671541387014,
+			]),
+			(0, [75.0, 120.0], [0.1, 0.1], 1, true, None, [
+				-0.0308332875369,
+				0.18795011745,
+				-0.108484453973,
+				0.392661465615,
+			]),
+			(0, [75.0, 120.0], [0.05, 0.01], 3, false, None, [
+				0.297984148813,
+				0.276848425672,
+				0.332867368351,
+				0.365584098324,
+			]),
+			(20, [75.0, 120.0], [0.05, 0.05], 1, false, None, [
+				0.127520780551,
+				0.296033333474,
+				0.137208637634,
+				0.275120267929,
+			]),
+			(-20, [75.0, 120.0], [0.05, 0.05], 2, true, None, [
+				-0.0839579603025,
+				0.142476505255,
+				-0.028972442287,
+				0.276914403214,
+			]),
+			(0, [75.0, 120.0], [0.03, 0.03], 2, false, tile, [
+				0.0154785218173,
+				0.017999496937,
+				0.195838677605,
+				0.309870967251,
+			]),
+			(0, [159.0, 45.0], [0.03, 0.03], 2, true, tile, [
+				0.000762851728914,
+				0.218416852003,
+				-0.216139409556,
+				0.454469699289,
+			]),
+			(0, [125.0, 155.0], [0.03, 0.03], 1, false, tile, [
+				0.0824376261781,
+				0.0660270804804,
+				0.153674297534,
+				0.0408914042614,
+			]),
+			(0, [41.0, 41.0], [0.03, 0.03], 3, true, tile, [
+				-0.0152501486852,
+				0.240193416691,
+				0.00494548899226,
+				0.302056386548,
+			]),
+			(20, [150.5, 60.25], [0.07, 0.07], 2, false, Some([100.0, 50.0]), [
+				0.386990049907,
+				0.311080581255,
+				0.428641719395,
+				0.445261886035,
+			]),
+			(0, [0.0, 0.0], [0.05, 0.05], 1, false, None, [0.0; 4]),
+			(0, [-12.5, 3.75], [0.05, 0.05], 2, true, None, [
+				0.0428625035603,
+				0.479952172192,
+				-0.178538687263,
+				-0.278472020199,
+			]),
+		];
+		for (seed, point, frequencies, octaves, fractal, tile, expected) in cases {
+			let axes =
+				std::array::from_fn(|i| NoiseAxis::new(frequencies[i], tile.map(|size| size[i])));
+			let sum = Noise::new(seed).sum(axes, point, octaves, fractal);
+			for (a, b) in sum.into_iter().zip(expected) {
+				assert!((a - b).abs() < 1e-9, "seed {seed}, point {point:?}: {a} != {b}");
+			}
+		}
+	}
+
+	#[test]
+	fn perlin_truncates_negative_cells_and_adjusts_subcell_tiles() {
+		assert_eq!(NoiseAxis::new(-4096.25, None).lattice(), (0, 1, -0.25));
+		let adjusted = NoiseAxis::new(0.1, Some(8.0));
+		assert_eq!((adjusted.value, adjusted.period, adjusted.wrap), (0.125, 1, 4097));
+
+		let mut stitched = NoiseAxis::new(0.03, Some(120.0));
+		assert_eq!((stitched.value, stitched.period, stitched.wrap), (1.0 / 30.0, 4, 4100));
+		stitched.value = 3.75;
+		assert_eq!(stitched.lattice(), (3, 0, 0.75));
+		stitched.next_octave();
+		assert_eq!((stitched.period, stitched.wrap), (8, 4104));
+		assert_eq!(stitched.lattice(), (7, 0, 0.5));
+	}
+
+	#[test]
+	fn stitch_tile_uses_whole_user_units() {
+		let frequency = 0.03_f32;
+		let setup = |size| {
+			NoiseAxis::for_primitive([frequency; 2], size, true)
+				.map(|axis| (axis.value, axis.period, axis.wrap))
+		};
+		assert_eq!(setup([120.7, 120.2]), setup([120.0, 120.0]));
+		assert_eq!(setup([120.7, 0.2]), [(f64::from(frequency), 0, 0); 2]);
+	}
+
+	#[test]
+	fn stitched_turbulence_repeats_one_tile_later() {
+		let noise = Noise::new(0);
+		let axes = [NoiseAxis::new(0.03, Some(120.0)); 2];
+		assert_eq!(noise.sum(axes, [45.0, 70.0], 3, true), noise.sum(axes, [165.0, 190.0], 3, true));
+	}
+
+	#[test]
+	fn turbulence_with_no_octaves_or_frequency_returns_the_zero_sum() {
+		let bounds = Bounds::with_size([1, 2], 1, 1);
+		let rect = Rect::new(1.0, 2.0, 1.0, 1.0);
+		for (frequency, octaves) in [([0.25, 0.25], 0), ([0.0, 0.0], 3)] {
+			for (kind, expected) in [
+				(TurbulenceKind::Turbulence, [0; 4]),
+				(TurbulenceKind::FractalNoise, [64, 64, 64, 128]),
+			] {
+				let pixels =
+					turbulence(bounds, rect, Vec2::ONE, frequency, octaves, 0, true, kind).unwrap();
+				assert_eq!(pixels.data(), &expected);
+			}
+		}
+	}
+
+	#[test]
+	fn turbulence_quantizes_straight_channels_before_premultiplying() {
+		let pixels = turbulence(
+			Bounds::with_size([75, 120], 1, 1),
+			Rect::new(0.0, 0.0, 200.0, 200.0),
+			Vec2::ONE,
+			[0.1, 0.1],
+			1,
+			0,
+			false,
+			TurbulenceKind::FractalNoise,
+		)
+		.unwrap();
+		assert_eq!(pixels.data(), &[87, 105, 80, 178]);
+	}
+
+	#[test]
+	fn turbulence_samples_integer_device_pixels() {
+		let pixels = svg_pixels(
+			r#"<svg width="200" height="200">
+				<filter id="f"><feTurbulence baseFrequency="0.05 0.05"/></filter>
+				<rect x="50" y="50" width="100" height="100" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		for (x, y, alpha) in [(75, 120, 27), (130, 70, 17), (50, 50, 12), (149, 149, 8)] {
+			assert_eq!(pixel(&pixels, x, y)[3], alpha, "pixel ({x}, {y})");
+		}
+		for (x, y) in [(60, 60), (100, 100), (140, 140), (160, 41), (41, 160)] {
+			assert_eq!(pixel(&pixels, x, y), [0; 4], "pixel ({x}, {y})");
 		}
 	}
 }
