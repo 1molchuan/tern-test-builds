@@ -87,6 +87,9 @@ pub enum Error {
 	/// A qualified name or namespace declaration uses an invalid prefix.
 	#[error("invalid XML namespace prefix at byte {0}")]
 	InvalidNamespacePrefix(usize),
+	/// The input is this many bytes, more than the 4 GiB byte offsets reach.
+	#[error("XML input of {0} bytes exceeds 4 GiB")]
+	InputTooLarge(usize),
 }
 
 /// An index into the node arena of one document.
@@ -561,8 +564,15 @@ impl<'a, 'input> Node<'a, 'input> {
 
 #[derive(Clone, Copy)]
 struct Span {
-	start: usize,
-	end:   usize,
+	start: u32,
+	end:   u32,
+}
+
+/// Refuses input whose byte offsets overflow [`Span`]'s `u32`s.
+fn check_len(text: &str) -> Result<(), Error> {
+	u32::try_from(text.len())
+		.map(drop)
+		.map_err(|_| Error::InputTooLarge(text.len()))
 }
 
 /// Counts `<` and `=` in `bytes`. Per 64-byte chunk the sums fit a `u8`, which
@@ -585,6 +595,7 @@ fn count_markup(bytes: &[u8]) -> (usize, usize) {
 /// `Cow::deref` for the accessors: std's is not `#[inline]`, so across crates
 /// every name, value and namespace read through it stays a call.
 #[inline]
+#[expect(clippy::ptr_arg, reason = "takes the Cow to match it without the Deref call")]
 fn as_str<'a>(text: &'a Cow<'_, str>) -> &'a str {
 	match text {
 		Cow::Borrowed(text) => text,
@@ -593,9 +604,26 @@ fn as_str<'a>(text: &'a Cow<'_, str>) -> &'a str {
 }
 
 impl Span {
+	/// Positions fit a `u32`: [`Document::parse`] and [`RootTag::parse`] refuse
+	/// longer input ([`Error::InputTooLarge`]).
+	#[inline]
+	const fn new(start: usize, end: usize) -> Self {
+		Self { start: start as u32, end: end as u32 }
+	}
+
+	#[inline]
+	const fn start(self) -> usize {
+		self.start as usize
+	}
+
+	#[inline]
+	const fn end(self) -> usize {
+		self.end as usize
+	}
+
 	#[inline]
 	const fn range(self) -> Range<usize> {
-		self.start..self.end
+		self.start()..self.end()
 	}
 }
 
@@ -720,6 +748,7 @@ pub struct RootTag<'input> {
 impl<'input> RootTag<'input> {
 	/// Parses and validates the prologue and the document element's opening tag.
 	pub fn parse(text: &'input str) -> Result<Self, Error> {
+		check_len(text)?;
 		let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
 		let mut parser = Parser::new(text, options, Vec::new(), 0);
 		let mut cursor = Cursor::original(text);
@@ -845,6 +874,7 @@ impl<'input> Parser<'input> {
 	}
 
 	fn parse(text: &'input str, options: ParsingOptions) -> Result<Document<'input>, Error> {
+		check_len(text)?;
 		if options.nodes_limit == 0 {
 			return Err(Error::NodesLimitExceeded(0));
 		}
@@ -857,7 +887,7 @@ impl<'input> Parser<'input> {
 		let mut nodes = Vec::with_capacity(node_capacity);
 		nodes.push(NodeData {
 			kind:         Kind::Root,
-			span:         Span { start: 0, end: text.len() },
+			span:         Span::new(0, text.len()),
 			parent:       ROOT,
 			prev_sibling: ROOT,
 			last_child:   ROOT,
@@ -869,7 +899,7 @@ impl<'input> Parser<'input> {
 		parser.doc.root_element = parser.start_element(&mut cursor, 0)?;
 		while parser.current != ROOT {
 			if cursor.bytes().is_empty() {
-				return Err(Error::UnclosedTag(parser.doc.data(parser.current).span.start));
+				return Err(Error::UnclosedTag(parser.doc.data(parser.current).span.start()));
 			}
 			parser.content(&mut cursor, ROOT, 0)?;
 		}
@@ -900,7 +930,7 @@ impl<'input> Parser<'input> {
 	fn push(&mut self, kind: Kind<'input>, span: Span) -> Result<NodeId, Error> {
 		let index = self.doc.nodes.len() as u32;
 		if index == self.options.nodes_limit {
-			return Err(Error::NodesLimitExceeded(span.start));
+			return Err(Error::NodesLimitExceeded(span.start()));
 		}
 		let id = NodeId(index);
 		let parent = &mut self.doc.nodes[self.current.0 as usize];
@@ -1001,7 +1031,7 @@ impl<'input> Parser<'input> {
 				name,
 				value,
 				span: cursor.source_span(attr_start, cursor.pos),
-				value_span: cursor.source_span(quoted.start, quoted.end),
+				value_span: cursor.source_span(quoted.start(), quoted.end()),
 			});
 		};
 		let span = cursor.source_span(start, cursor.pos);
@@ -1016,7 +1046,7 @@ impl<'input> Parser<'input> {
 				}
 				let default = attr.name.colon.is_none();
 				if default && std::mem::replace(&mut declared_default, true) {
-					return Err(Error::DuplicateAttribute(attr.span.start));
+					return Err(Error::DuplicateAttribute(attr.span.start()));
 				}
 				let index = self.bind(first_binding, scope, attr)?;
 				scope = Some(index);
@@ -1029,14 +1059,14 @@ impl<'input> Parser<'input> {
 				}
 			}
 		}
-		let namespace = self.namespace(&name, default_namespace, span.start)?;
+		let namespace = self.namespace(&name, default_namespace, span.start())?;
 		let first_attr = self.doc.attributes.len();
 		#[expect(clippy::iter_with_drain, reason = "reuses the scratch Vec capacity")]
 		for attr in pending.drain(..) {
 			if first_declaration.is_some() && attr.name.is_namespace_declaration() {
 				continue;
 			}
-			let namespace = self.namespace(&attr.name, Namespace::None, attr.span.start)?;
+			let namespace = self.namespace(&attr.name, Namespace::None, attr.span.start())?;
 			self.doc.attributes.push(AttrData {
 				name: attr.name.into_local(),
 				namespace,
@@ -1100,7 +1130,7 @@ impl<'input> Parser<'input> {
 			|| (prefix == Some("xml")) != (uri == XML_NS)
 			|| (prefix.is_some() && uri.is_empty())
 		{
-			return Err(Error::InvalidNamespacePrefix(attr.span.start));
+			return Err(Error::InvalidNamespacePrefix(attr.span.start()));
 		}
 		let index = self.doc.bindings.len() as u32;
 		let prefix = prefix.map(|prefix| match attr.name.spelling {
@@ -1113,7 +1143,7 @@ impl<'input> Parser<'input> {
 		if let Some(prefix) = &prefix {
 			if let Some(previous) = self.active_prefixes.get_mut(prefix.as_ref()) {
 				if *previous >= first {
-					return Err(Error::DuplicateAttribute(attr.span.start));
+					return Err(Error::DuplicateAttribute(attr.span.start()));
 				}
 				shadowed = Some(std::mem::replace(previous, index));
 			} else {
@@ -1155,7 +1185,7 @@ impl<'input> Parser<'input> {
 								(Some(left), Some(right)) if ptr::eq(left, right) || left == right
 							))
 				}) {
-					return Err(Error::DuplicateAttribute(attr.span.start));
+					return Err(Error::DuplicateAttribute(attr.span.start()));
 				}
 			}
 		} else {
@@ -1167,7 +1197,7 @@ impl<'input> Parser<'input> {
 					resolved => Ok(self.doc.namespace_uri(resolved)),
 				};
 				if !names.insert((namespace, attr.name.as_ref())) {
-					return Err(Error::DuplicateAttribute(attr.span.start));
+					return Err(Error::DuplicateAttribute(attr.span.start()));
 				}
 			}
 		}
@@ -1216,14 +1246,14 @@ impl<'input> Parser<'input> {
 					cursor.pos += first;
 					self.text_literal(
 						cursor,
-						Span { start, end: cursor.pos },
+						Span::new(start, cursor.pos),
 						cursor.source_span(start, cursor.pos),
 						true,
 					)?;
 				} else {
 					let rest = &bytes[first..];
 					cursor.pos += first + rest.iter().position(|&b| b == b'<').unwrap_or(rest.len());
-					self.text(cursor, Span { start, end: cursor.pos }, first, depth)?;
+					self.text(cursor, Span::new(start, cursor.pos), first, depth)?;
 				}
 			},
 		}
@@ -1241,7 +1271,7 @@ impl<'input> Parser<'input> {
 		cursor.expect_byte(b'>')?;
 		let span = cursor.source_span(start, cursor.pos);
 		if self.current == floor {
-			return Err(Error::MismatchedClosingTag(span.start));
+			return Err(Error::MismatchedClosingTag(span.start()));
 		}
 		let end = self.doc.nodes.len() as u32;
 		let node = &mut self.doc.nodes[self.current.0 as usize];
@@ -1249,7 +1279,7 @@ impl<'input> Parser<'input> {
 			unreachable!()
 		};
 		if el.name.spelling != cursor.slice(name) {
-			return Err(Error::MismatchedClosingTag(span.start));
+			return Err(Error::MismatchedClosingTag(span.start()));
 		}
 		let scope = el.scope;
 		node.span.end = span.end;
@@ -1272,21 +1302,21 @@ impl<'input> Parser<'input> {
 	) -> Result<(), Error> {
 		let raw = cursor.slice(span);
 		if let Some(i) = find_token(&raw.as_bytes()[first_special..], b"]]>") {
-			return Err(Error::InvalidSyntax(cursor.at(span.start + first_special + i)));
+			return Err(Error::InvalidSyntax(cursor.at(span.start() + first_special + i)));
 		}
-		let mut offset = span.start;
-		while offset < span.end {
-			let rest = cursor.slice(Span { start: offset, end: span.end });
+		let mut offset = span.start();
+		while offset < span.end() {
+			let rest = cursor.slice(Span::new(offset, span.end()));
 			let literal_end = offset + find_byte(rest.as_bytes(), b'&').unwrap_or(rest.len());
 			if offset != literal_end {
 				self.text_literal(
 					cursor,
-					Span { start: offset, end: literal_end },
+					Span::new(offset, literal_end),
 					cursor.source_span(offset, literal_end),
 					false,
 				)?;
 			}
-			if literal_end == span.end {
+			if literal_end == span.end() {
 				break;
 			}
 			let (reference, len) = reference(&rest[literal_end - offset..], cursor.at(literal_end))?;
@@ -1295,14 +1325,14 @@ impl<'input> Parser<'input> {
 			match reference {
 				Reference::Char(c) => self.text_char(c, source)?,
 				Reference::Entity(name) => {
-					let replacement = self.entity(name, source.start, depth)?;
+					let replacement = self.entity(name, source.start(), depth)?;
 					let mut cursor = Cursor::replacement(&replacement, source);
 					let floor = self.current;
 					while !cursor.bytes().is_empty() {
 						self.content(&mut cursor, floor, depth + 1)?;
 					}
 					if self.current != floor {
-						return Err(Error::UnclosedTag(self.doc.data(self.current).span.start));
+						return Err(Error::UnclosedTag(self.doc.data(self.current).span.start()));
 					}
 				},
 			}
@@ -1365,7 +1395,7 @@ impl<'input> Parser<'input> {
 	) -> Result<Cow<'input, str>, Error> {
 		let raw = cursor.slice(span);
 		if find_byte(raw.as_bytes(), b'&').is_none() {
-			cursor.attribute_literal(raw, span.start)?;
+			cursor.attribute_literal(raw, span.start())?;
 			return Ok(cursor.normalized(span, Normalize::Attribute));
 		}
 		let mut out = String::new();
@@ -1380,9 +1410,9 @@ impl<'input> Parser<'input> {
 		out: &mut String,
 		depth: usize,
 	) -> Result<(), Error> {
-		let mut offset = span.start;
-		while offset < span.end {
-			let rest = cursor.slice(Span { start: offset, end: span.end });
+		let mut offset = span.start();
+		while offset < span.end() {
+			let rest = cursor.slice(Span::new(offset, span.end()));
 			let literal_len = find_byte(rest.as_bytes(), b'&').unwrap_or(rest.len());
 			let (literal, rest) = rest.split_at(literal_len);
 			cursor.attribute_literal(literal, offset)?;
@@ -1397,14 +1427,9 @@ impl<'input> Parser<'input> {
 			match reference {
 				Reference::Char(c) => out.push(c),
 				Reference::Entity(name) => {
-					let replacement = self.entity(name, source.start, depth)?;
+					let replacement = self.entity(name, source.start(), depth)?;
 					let cursor = Cursor::replacement(&replacement, source);
-					self.append_attribute(
-						&cursor,
-						Span { start: 0, end: replacement.len() },
-						out,
-						depth + 1,
-					)?;
+					self.append_attribute(&cursor, Span::new(0, replacement.len()), out, depth + 1)?;
 				},
 			}
 		}
@@ -1495,9 +1520,9 @@ impl<'input> Parser<'input> {
 			{
 				offset += i;
 				if raw.as_bytes()[offset] == b'%' {
-					return Err(Error::UnsupportedParameterEntity(value.start + offset));
+					return Err(Error::UnsupportedParameterEntity(value.start() + offset));
 				}
-				let (_, len) = reference(&raw[offset..], value.start + offset)?;
+				let (_, len) = reference(&raw[offset..], value.start() + offset)?;
 				offset += len;
 			}
 			Some(value)
@@ -1609,7 +1634,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	}
 
 	fn at(&self, pos: usize) -> usize {
-		self.origin.map_or(pos, |s| s.start)
+		self.origin.map_or(pos, |s| s.start())
 	}
 
 	fn position(&self) -> usize {
@@ -1617,7 +1642,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	}
 
 	fn source_span(&self, start: usize, end: usize) -> Span {
-		self.origin.unwrap_or(Span { start, end })
+		self.origin.unwrap_or_else(|| Span::new(start, end))
 	}
 
 	const fn text_mode(&self) -> Normalize {
@@ -1745,7 +1770,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 			(first, None)
 		};
 		self.pos += len;
-		Ok((Span { start, end: self.pos }, colon))
+		Ok((Span::new(start, self.pos), colon))
 	}
 
 	fn qname(&mut self) -> Result<QName<'input>, Error> {
@@ -1780,7 +1805,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		};
 		let end = start + len;
 		self.pos = end + 1;
-		Ok((Span { start, end }, clean))
+		Ok((Span::new(start, end), clean))
 	}
 
 	fn until<const N: usize>(&mut self, terminator: &[u8; N]) -> Result<Span, Error> {
@@ -1788,7 +1813,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		let len = find_token(self.bytes(), terminator).ok_or_else(|| self.eof())?;
 		let end = start + len;
 		self.pos = end + N;
-		Ok(Span { start, end })
+		Ok(Span::new(start, end))
 	}
 
 	fn until_literal<const N: usize>(
@@ -1810,7 +1835,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		};
 		let end = start + len;
 		self.pos = end + N;
-		Ok((Span { start, end }, clean))
+		Ok((Span::new(start, end), clean))
 	}
 
 	fn comment(&mut self) -> Result<(Span, Normalize), Error> {
@@ -1826,7 +1851,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	}
 
 	fn validate_chars(&self, span: Span) -> Result<(), Error> {
-		self.validate_literal(self.slice(span), span.start)
+		self.validate_literal(self.slice(span), span.start())
 	}
 
 	fn validate_literal(&self, value: &str, start: usize) -> Result<(), Error> {
@@ -1853,7 +1878,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 	fn processing_instruction(&mut self) -> Result<(), Error> {
 		let name = self.ncname()?;
 		if self.slice(name).eq_ignore_ascii_case("xml") {
-			return Err(Error::InvalidSyntax(self.at(name.start)));
+			return Err(Error::InvalidSyntax(self.at(name.start())));
 		}
 		if !self.eat(b"?>") {
 			self.require_space()?;
@@ -1868,7 +1893,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		self.expect(b"version")?;
 		let version = self.pseudo_attribute()?;
 		if self.slice(version) != "1.0" {
-			return Err(Error::InvalidSyntax(version.start));
+			return Err(Error::InvalidSyntax(version.start()));
 		}
 		let mut space = self.space();
 		if space && self.eat(b"encoding") {
@@ -1877,14 +1902,14 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 			if !bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
 				|| !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 			{
-				return Err(Error::InvalidSyntax(encoding.start));
+				return Err(Error::InvalidSyntax(encoding.start()));
 			}
 			space = self.space();
 		}
 		if space && self.eat(b"standalone") {
 			let standalone = self.pseudo_attribute()?;
 			if !matches!(self.slice(standalone), "yes" | "no") {
-				return Err(Error::InvalidSyntax(standalone.start));
+				return Err(Error::InvalidSyntax(standalone.start()));
 			}
 			self.space();
 		}
@@ -1907,7 +1932,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 				.bytes()
 				.all(|b| b.is_ascii_alphanumeric() || b" \r\n-'()+,./:=?;!*#@$_%".contains(&b))
 			{
-				return Err(Error::InvalidSyntax(public_id.start));
+				return Err(Error::InvalidSyntax(public_id.start()));
 			}
 			if notation {
 				if !self.space() || !self.has_quote() {
@@ -1935,14 +1960,14 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 				.iter()
 				.position(|&b| matches!(b, b'>' | b'\'' | b'"' | b'<' | b'[' | b']' | b'%'))
 				.ok_or_else(|| Error::UnexpectedEof(self.input().len()))?;
-			self.validate_chars(Span { start: self.pos, end: self.pos + len })?;
+			self.validate_chars(Span::new(self.pos, self.pos + len))?;
 			self.pos += len;
 			if self.eat_byte(b'>') {
 				return Ok(());
 			}
 			if self.has_quote() {
 				let value = self.quoted()?;
-				self.attribute_literal(self.slice(value), value.start)?;
+				self.attribute_literal(self.slice(value), value.start())?;
 			} else {
 				return Err(self.syntax());
 			}
