@@ -30,21 +30,35 @@ type GroupRenderer<'a> = dyn Fn(&Group, Transform, &mut PixmapMut<'_>) + 'a;
 
 /// Executes the filters in order, returning sRGB pixels and their offset in the
 /// source frame. The frame's axes are scaled group-local coordinates; the
-/// caller handles the group translation.
+/// caller handles the group translation. If supplied, `visible` limits the
+/// pixels evaluated by a terminal blur or drop shadow.
 pub fn apply_filters(
 	filters: &[Arc<Filter>],
 	source: &Pixmap,
 	origin: [i32; 2],
 	scale: Vec2,
+	visible: Option<Rect>,
 	current_color: Rgb8,
 	render_group: &GroupRenderer<'_>,
 ) -> Option<(Pixmap, [i32; 2])> {
 	let scale = scale.abs();
-	let mut source_bounds = Bounds::with_size(origin, source.width(), source.height());
+	let canvas = Bounds::with_size(origin, source.width(), source.height());
+	let mut source_bounds = canvas;
 	let mut result: Option<Pixmap> = None;
 	for (i, filter) in filters.iter().enumerate() {
 		let bounds = Bounds::scaled(filter.rect, scale).limited(source_bounds);
-		result = if bounds.is_empty() {
+		let output = if i + 1 == filters.len()
+			&& filter.primitives.last().is_some_and(|primitive| {
+				matches!(
+					primitive.kind,
+					FilterKind::GaussianBlur { .. } | FilterKind::DropShadow { .. }
+				)
+			}) {
+			visible.map_or(bounds, |visible| bounds.intersect(Bounds::scaled(visible, Vec2::ONE)))
+		} else {
+			bounds
+		};
+		result = if output.is_empty() {
 			None
 		} else {
 			let previous = if i == 0 {
@@ -56,9 +70,17 @@ pub fn apply_filters(
 				|| View { region: bounds, ..View::default() },
 				|pixmap| View::new(pixmap.as_ref(), source_bounds, bounds),
 			);
-			Some(apply_filter(filter, source_view, scale, current_color, render_group)?)
+			Some(apply_filter(
+				filter,
+				source_view,
+				canvas,
+				output,
+				scale,
+				current_color,
+				render_group,
+			)?)
 		};
-		source_bounds = bounds;
+		source_bounds = output;
 	}
 	result.map(|pixels| (pixels, [source_bounds.x0, source_bounds.y0]))
 }
@@ -66,6 +88,8 @@ pub fn apply_filters(
 fn apply_filter(
 	filter: &Filter,
 	source: View<'_>,
+	canvas: Bounds,
+	output: Bounds,
 	scale: Vec2,
 	current_color: Rgb8,
 	render_group: &GroupRenderer<'_>,
@@ -73,6 +97,7 @@ fn apply_filter(
 	let mut engine = Engine {
 		scale,
 		source,
+		canvas,
 		linear_source: OnceCell::new(),
 		last: Cached::Unset,
 		named: BTreeMap::new(),
@@ -86,8 +111,13 @@ fn apply_filter(
 			engine.named.entry(name).or_default().remaining += 1;
 		});
 	}
-	for primitive in &filter.primitives {
-		let bounds = Bounds::scaled(primitive.rect, scale).intersect(source.region);
+	for (i, primitive) in filter.primitives.iter().enumerate() {
+		let clip = if i + 1 == filter.primitives.len() {
+			output
+		} else {
+			source.region
+		};
+		let bounds = Bounds::scaled(primitive.rect, scale).intersect(clip);
 		let image = if bounds.is_empty() {
 			Cached::Empty
 		} else {
@@ -109,7 +139,7 @@ fn apply_filter(
 	}
 	engine.named.clear();
 	match engine.last {
-		Cached::Unset | Cached::Empty => source.region.pixmap(),
+		Cached::Unset | Cached::Empty => output.pixmap(),
 		Cached::Ready(image) => {
 			let mut image = Rc::into_inner(image)?;
 			if image.space != SRGB {
@@ -119,14 +149,10 @@ fn apply_filter(
 					convert(&mut image.pixmap, SRGB);
 				}
 			}
-			if image.bounds == source.region {
+			if image.bounds == output {
 				Some(image.pixmap)
 			} else {
-				copy_view(
-					source.region,
-					View::new(image.pixmap.as_ref(), image.bounds, image.bounds),
-					[0; 2],
-				)
+				copy_view(output, View::new(image.pixmap.as_ref(), image.bounds, image.bounds), [0; 2])
 			}
 		},
 	}
@@ -369,6 +395,7 @@ struct NamedResult {
 struct Engine<'a> {
 	scale:         Vec2,
 	source:        View<'a>,
+	canvas:        Bounds,
 	linear_source: OnceCell<Option<Pixmap>>,
 	last:          Cached,
 	named:         BTreeMap<&'a str, NamedResult>,
@@ -415,6 +442,17 @@ impl Engine<'_> {
 		(view, space)
 	}
 
+	fn blur_region(&self, sigma: [f32; 2]) -> Bounds {
+		let region = self.source.region;
+		if uses_box_blur(sigma) {
+			region
+		} else {
+			// The recursive passes have infinite support. Keep the actual
+			// filter/canvas boundary rather than approximating their tails.
+			region.intersect(self.canvas)
+		}
+	}
+
 	fn execute(
 		&self,
 		primitive: &FilterPrimitive,
@@ -429,18 +467,17 @@ impl Engine<'_> {
 					let (source, space) = self.input(source, None);
 					return Some((copy_view(bounds, source, [0; 2])?, space));
 				}
-				gaussian(bounds, self.source.region, input(source), [
-					std_dev_x * scale.x,
-					std_dev_y * scale.y,
-				])
+				let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
+				gaussian(bounds, self.blur_region(sigma), input(source), sigma)
 			},
 			FilterKind::DropShadow { input: source, dx, dy, std_dev_x, std_dev_y, color, opacity } => {
+				let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
 				drop_shadow(
 					bounds,
-					self.source.region,
+					self.blur_region(sigma),
 					input(source),
 					scaled_pair(*dx, *dy, scale),
-					[std_dev_x * scale.x, std_dev_y * scale.y],
+					sigma,
 					in_space(color.resolve(self.current_color), space),
 					*opacity,
 				)
@@ -802,14 +839,26 @@ fn drop_shadow(
 	if opacity == 0 || !dx.is_finite() || !dy.is_finite() {
 		return copy_view(bounds, source, [0; 2]);
 	}
-	let blurred = if source.available.is_empty() || blur_sigma(sigma) == [0.0; 2] {
+	let shadow_bounds = Bounds {
+		x0: (f64::from(bounds.x0) - dx).floor() as i32,
+		y0: (f64::from(bounds.y0) - dy).floor() as i32,
+		x1: (f64::from(bounds.x1) - dx).ceil() as i32,
+		y1: (f64::from(bounds.y1) - dy).ceil() as i32,
+	}
+	.intersect(region);
+	let no_blur = blur_sigma(sigma) == [0.0; 2];
+	let blurred = if no_blur || source.available.is_empty() || shadow_bounds.is_empty() {
 		None
 	} else {
-		Some(gaussian(region, region, source.alpha_only(), sigma)?)
+		Some(gaussian(shadow_bounds, region, source.alpha_only(), sigma)?)
 	};
-	let shadow = blurred
-		.as_ref()
-		.map_or_else(|| source.alpha_only(), |pixels| View::new(pixels.as_ref(), region, region));
+	let shadow = if no_blur {
+		source.alpha_only()
+	} else if let Some(pixels) = &blurred {
+		View::new(pixels.as_ref(), shadow_bounds, shadow_bounds)
+	} else {
+		View::default()
+	};
 	generate(bounds, |x, y| {
 		let fg = source.get(x, y);
 		let a = mul_byte(shadow.sample(f64::from(x) - dx, f64::from(y) - dy)[3], opacity);
@@ -1019,12 +1068,30 @@ fn gaussian(bounds: Bounds, region: Bounds, source: View<'_>, sigma: [f32; 2]) -
 	if source.available.is_empty() || sigma == [0.0; 2] {
 		return copy_view(bounds, source, [0; 2]);
 	}
-	// The primitive subregion clips the result, not intermediate passes.
-	let mut pixels = copy_view(region, source, [0; 2])?;
-	if uses_box_blur(sigma) {
-		let [horizontal, vertical] = sigma.map(box_radii);
+	let radii = uses_box_blur(sigma).then(|| sigma.map(box_radii));
+	let work = if let Some(radii) = radii {
+		box_working_bounds(bounds, region, source.available, radii)
+	} else {
+		// IIR has no finite reach on active axes but never crosses rows or
+		// columns on inactive axes.
+		let mut work = region;
+		if sigma[0] == 0.0 {
+			work.x0 = work.x0.max(bounds.x0).max(source.available.x0);
+			work.x1 = work.x1.min(bounds.x1).min(source.available.x1);
+		}
+		if sigma[1] == 0.0 {
+			work.y0 = work.y0.max(bounds.y0).max(source.available.y0);
+			work.y1 = work.y1.min(bounds.y1).min(source.available.y1);
+		}
+		work
+	};
+	if work.intersect(bounds).is_empty() || work.intersect(source.available).is_empty() {
+		return bounds.pixmap();
+	}
+	let mut pixels = copy_view(work, source, [0; 2])?;
+	if let Some([horizontal, vertical]) = radii {
 		if horizontal != [0; 5] || vertical != [0; 5] {
-			let mut scratch = region.pixmap()?;
+			let mut scratch = work.pixmap()?;
 			let stride = pixels.width() as usize;
 			let mut column_sums = if vertical == [0; 5] {
 				Vec::new()
@@ -1054,11 +1121,31 @@ fn gaussian(bounds: Bounds, region: Bounds, source: View<'_>, sigma: [f32; 2]) -
 	} else {
 		iir_blur(&mut pixels, sigma, source.alpha_only);
 	}
-	if region == bounds {
+	if work == bounds {
 		Some(pixels)
 	} else {
-		copy_view(bounds, View::new(pixels.as_ref(), region, region), [0; 2])
+		copy_view(bounds, View::new(pixels.as_ref(), work, work), [0; 2])
 	}
+}
+
+fn box_working_bounds(
+	output: Bounds,
+	region: Bounds,
+	available: Bounds,
+	radii: [[usize; 5]; 2],
+) -> Bounds {
+	let [x, y] = radii.map(|r| i32::try_from(r.into_iter().sum::<usize>()).unwrap_or(i32::MAX));
+	let outset = |b: Bounds| Bounds {
+		x0: b.x0.saturating_sub(x),
+		y0: b.y0.saturating_sub(y),
+		x1: b.x1.saturating_add(x),
+		y1: b.y1.saturating_add(y),
+	};
+	// Keep the full transparent halo through which intermediate passes can
+	// propagate, but omit pixels unreachable from either input or output.
+	region
+		.intersect(outset(output))
+		.intersect(outset(available.intersect(region)))
 }
 
 fn uses_box_blur([sx, sy]: [f32; 2]) -> bool {
@@ -1941,6 +2028,7 @@ mod tests {
 			source,
 			[0; 2],
 			Vec2::ONE,
+			None,
 			Rgb8::BLACK,
 			&|_, _, _| {},
 		)
@@ -2017,6 +2105,46 @@ mod tests {
 	}
 
 	#[test]
+	fn box_working_area_keeps_only_the_five_pass_halo() {
+		let output = Bounds::with_size([5, 5], 200, 200);
+		let huge = Bounds::with_size([-500, -500], 1000, 1000);
+		let work = box_working_bounds(output, huge, huge, [box_radii(2.0); 2]);
+		assert_eq!([work.x0, work.y0, work.x1, work.y1], [0, 0, 210, 210]);
+	}
+
+	#[test]
+	fn huge_filter_region_blurs_like_a_canvas_sized_region() {
+		let mut source = Pixmap::new(21, 21).unwrap();
+		source.data_mut()[(10 * 21 + 10) * 4..][..4].fill(255);
+		let canvas = Rect::new(0.0, 0.0, 21.0, 21.0);
+		let visible = Rect::new(5.0, 5.0, 11.0, 11.0);
+		for sigma in [1.0, 2.0] {
+			let run = |region| {
+				let blur = primitive(region, FilterKind::GaussianBlur {
+					input:     FilterInput::SourceGraphic,
+					std_dev_x: sigma,
+					std_dev_y: sigma,
+				});
+				let (result, origin) = apply_filters(
+					&[filter(region, vec![blur])],
+					&source,
+					[0; 2],
+					Vec2::ONE,
+					Some(visible),
+					Rgb8::BLACK,
+					&|_, _, _| {},
+				)
+				.unwrap();
+				assert_eq!(origin, [5, 5]);
+				assert_eq!((result.width(), result.height()), (11, 11));
+				assert!(result.data()[(5 * 11 + 5) * 4 + 3] > 0);
+				result
+			};
+			assert_eq!(run(Rect::new(-5000.0, -5000.0, 10000.0, 10000.0)).data(), run(canvas).data(),);
+		}
+	}
+
+	#[test]
 	fn matrix_operations_use_straight_color_and_premultiply_the_result() {
 		let source = row(&[[128, 0, 0, 128], [64, 0, 0, 128]]);
 		let run = |kind| {
@@ -2048,6 +2176,7 @@ mod tests {
 			&row(&[[0; 4]]),
 			[0; 2],
 			Vec2::new(2.0, 1.0),
+			None,
 			Rgb8::BLACK,
 			&|_, _, _| {},
 		)
@@ -2079,6 +2208,7 @@ mod tests {
 			&row(&[[0; 4]]),
 			[0; 2],
 			Vec2::ONE,
+			None,
 			Rgb8::BLACK,
 			&|_, _, _| {},
 		)
@@ -2121,6 +2251,7 @@ mod tests {
 				&source,
 				[0; 2],
 				Vec2::ONE,
+				None,
 				Rgb8::BLACK,
 				&|_, _, _| {},
 			)

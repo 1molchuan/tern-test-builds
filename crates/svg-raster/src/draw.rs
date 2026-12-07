@@ -214,6 +214,11 @@ impl Renderer {
 				&layer,
 				origin,
 				scale,
+				Some(if aligned {
+					visible
+				} else {
+					visible.outset(1.0)
+				}),
 				self.current_color,
 				&|group, transform, pixmap| {
 					let viewport = surface_rect(pixmap.width(), pixmap.height());

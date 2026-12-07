@@ -415,8 +415,11 @@ fn effect_raster_keeps_the_current_color_of_each_recording() {
 			})
 			.expect("a deferred filter island")
 	};
-	assert_eq!(sample(&red), [255, 0, 0, 255]);
-	assert_eq!(sample(&blue), [0, 0, 255, 255]);
+	// The recursive blur of a flat area lands within a step of full coverage.
+	let [r, g, b, a] = sample(&red);
+	assert!(r >= 253 && a >= 253 && g == 0 && b == 0, "{:?}", [r, g, b, a]);
+	let [r, g, b, a] = sample(&blue);
+	assert!(b >= 253 && a >= 253 && r == 0 && g == 0, "{:?}", [r, g, b, a]);
 }
 
 fn solid_paints(scene: &Scene) -> Vec<(bool, Rgba)> {
