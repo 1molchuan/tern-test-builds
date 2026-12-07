@@ -1536,6 +1536,24 @@ impl<N: Copy + Eq> References<N> {
 		self.active.borrow().iter().any(|frame| frame.node == id)
 	}
 
+	/// Whether `marker` is being instantiated, so a shape reaching it again
+	/// draws without it. The outermost paint server entered since is cut:
+	/// Chrome drops a paint whose content leads back to the marker it paints
+	/// in, rather than painting it without that marker.
+	pub(super) fn reenters_marker(&self, marker: N) -> bool {
+		let mut active = self.active.borrow_mut();
+		let Some(start) = active.iter().position(|frame| frame.node == marker) else {
+			return false;
+		};
+		if let Some(paint) = active[start + 1..]
+			.iter_mut()
+			.find(|frame| frame.link == Link::Paint)
+		{
+			paint.cut = true;
+		}
+		true
+	}
+
 	pub(super) fn enter(&self, id: N, link: Link, order: usize) -> Option<ReferenceScope<'_, N>> {
 		let scope = ReferenceScope { references: self, base: self.active.borrow().len() };
 		scope.push(id, link, order).then_some(scope)

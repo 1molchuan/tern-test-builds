@@ -1132,6 +1132,23 @@ fn a_recursive_pattern_drops_the_markers_fill_but_not_its_stroke() {
 }
 
 #[test]
+fn a_pattern_leading_back_to_the_marker_it_fills_is_dropped() {
+	let tree = parse(
+		r#"<svg width="50" height="50">
+			<marker id="marker" markerUnits="userSpaceOnUse">
+				<rect id="head" width="3" height="3" fill="url(#tile)" stroke="blue"/>
+			</marker>
+			<pattern id="tile" patternUnits="userSpaceOnUse" width="8" height="8">
+				<path d="M2 2 H6" stroke="green" marker-start="url(#marker)"/>
+			</pattern>
+			<path d="M10 10 H40" stroke="black" marker-start="url(#marker)"/>
+		</svg>"#,
+	);
+	let head = path(&tree, "head");
+	assert!(head.fill.is_none() && head.stroke.is_some());
+}
+
+#[test]
 fn clip_content_uses_only_direct_shapes_text_or_uses_of_those() {
 	let tree = parse(
 		r##"<svg width="100" height="100">

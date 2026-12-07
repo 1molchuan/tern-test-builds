@@ -472,7 +472,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				return None;
 			}
 			let node = self.host.lookup(ids[i]?)?;
-			if self.host.kind(node) != Element::Marker || self.references.contains(node) {
+			if self.host.kind(node) != Element::Marker || self.references.reenters_marker(node) {
 				return None;
 			}
 			let style = self.definition_style_with(node, env.units, style_units);
