@@ -1495,6 +1495,9 @@ impl<D: Doc> DocWindow<D> {
 		}
 		if web {
 			self.extensions.present(host, now);
+			// Wayland: the commit the present makes carries what they staged.
+			#[cfg(target_os = "linux")]
+			host.flush_webviews();
 		}
 		let presented = match source {
 			FrameSource::Drawn => self.renderer.present(&self.gpu, surface),

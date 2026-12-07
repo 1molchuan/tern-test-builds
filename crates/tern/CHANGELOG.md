@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes at launch when the Vulkan driver or a Vulkan layer is missing a function; it draws with OpenGL instead
 - Tern no longer crashes at launch on Linux systems whose EGL doesn't provide OpenGL's core functions
 - Tern now opens on the Wayland compositor when `$DISPLAY` is set but the X server or libxcb is unavailable, instead of failing to start
+- On KDE Plasma, Tern no longer freezes when you open a browser or switch back to a tab or session with a browser open
 - In light mode, an unfocused chat's folded composer no longer shows its session name, cost and context usage in white on a light background, nor do other glass bars and pills in a pane
 
 #### macOS

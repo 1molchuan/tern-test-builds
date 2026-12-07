@@ -652,6 +652,9 @@ impl Win {
 			self.frame_wanted.set(true);
 		}
 		self.framing.set(false);
+		// Web view geometry no present carried (placed outside the frame's
+		// present), committed once for the window's commit that ends it.
+		self.webviews.flush();
 		native!(&self.native, part => part.end_frame());
 	}
 

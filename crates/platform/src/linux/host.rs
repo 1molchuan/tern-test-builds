@@ -1039,6 +1039,14 @@ impl Host {
 			.place(&self.win, id, rect.as_drect(), look);
 	}
 
+	/// Commits the web views' geometry placed since the window's last commit
+	/// (Wayland; X11 placed it at once), so the window's next commit carries
+	/// it: called right before a frame presents, whose swapchain commits the
+	/// window. Geometry no present carried goes out at the end of the frame.
+	pub fn flush_webviews(&mut self) {
+		self.win.webviews.flush();
+	}
+
 	/// Stacks web views in `order`, back to front, above the ones it leaves
 	/// out (with the window's next commit on Wayland, at once on X11).
 	#[cfg(feature = "webview")]

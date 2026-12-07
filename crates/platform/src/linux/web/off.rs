@@ -34,6 +34,10 @@ impl WebViews {
 	#[inline]
 	pub const fn close_all(&self) {}
 
+	/// No geometry waits for the window's commit.
+	#[inline]
+	pub const fn flush(&self) {}
+
 	/// Nothing to lay out anew.
 	#[inline]
 	pub const fn rescale(&self, _win: &Win) {}

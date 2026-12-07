@@ -98,6 +98,14 @@ impl Presenter {
 		each!(self, p => p.place(page, look, visible));
 	}
 
+	/// Commits what [`place`](Self::place) left for the window's next commit
+	/// (Wayland), right before the window commits; X11 placed it at once.
+	pub fn flush(&mut self) {
+		if let Self::Wayland(p) = self {
+			p.flush();
+		}
+	}
+
 	/// The window's scale changed: an X11 child, placed in pixels, is placed
 	/// anew (Wayland's subsurfaces are in points: nothing changes).
 	pub fn rescaled(&mut self) {

@@ -264,6 +264,15 @@ impl WebViews {
 		win.commit_soon();
 	}
 
+	/// Commits the geometry the views were placed at since the last flush
+	/// (Wayland), once, right before a commit of the window carries it: the
+	/// frame's present, else the frame's end ([`Presenter::flush`]).
+	pub fn flush(&self) {
+		for web in self.views.borrow().iter() {
+			web.present.borrow_mut().flush();
+		}
+	}
+
 	/// Lays every page out again for a new window scale (and places the X11
 	/// windows anew: they are in pixels).
 	pub fn rescale(&self, win: &Win) {

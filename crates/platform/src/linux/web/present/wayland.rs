@@ -14,7 +14,13 @@
 //! pixels copied into shared memory; a GPU buffer the compositor refuses is
 //! read back into shared memory instead. Geometry changes go out with the
 //! window's next commit (the frame the app presents with them): the
-//! container is synchronized with the window until the page's next frame.
+//! container is synchronized with the window until the page's next frame,
+//! and its surfaces are committed once for that commit, however often the
+//! page moved meanwhile ([`Presenter::flush`]). `KWin` (through 6.8.4 at
+//! least, KDE bug 529709) never applies the window's next update once a
+//! synchronized subsurface with subsurfaces of its own commits twice before
+//! its parent does: the whole window stops presenting, frame callbacks and
+//! buffer releases included.
 
 use std::{
 	collections::HashMap,
@@ -196,6 +202,9 @@ pub struct Presenter {
 	mapped:     bool,
 	/// The container is synchronized with the window (geometry pending).
 	synced:     bool,
+	/// Geometry changed since the surfaces were last committed
+	/// ([`flush`](Self::flush)).
+	pending:    bool,
 	/// Shared-memory slots.
 	shm:        [Option<ShmSlot>; SHM_SLOTS],
 	/// Generation of the shared-memory slots (bumped when they are dropped).
@@ -238,6 +247,7 @@ impl Presenter {
 			visible: true,
 			mapped: false,
 			synced: false,
+			pending: false,
 			shm: [None, None, None],
 			generation: 0,
 			dmabufs: HashMap::new(),
@@ -322,7 +332,9 @@ impl Presenter {
 	}
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
-	/// hides it); goes out with the window's next commit.
+	/// hides it); goes out with the window's next commit, committed by
+	/// [`flush`](Self::flush) (or the page's next frame, if that comes
+	/// first).
 	pub fn place(&mut self, page: DRect, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
@@ -332,7 +344,17 @@ impl Presenter {
 		self.sync();
 		let wl = Rc::clone(&self.wl);
 		self.layout(&wl);
-		self.commit(&wl, false);
+		self.pending = true;
+	}
+
+	/// Commits the geometry placed since the last commit, for the window's
+	/// commit that follows: once per window commit, as the container is
+	/// synchronized (see the module).
+	pub fn flush(&mut self) {
+		if self.pending {
+			let wl = Rc::clone(&self.wl);
+			self.commit(&wl, false);
+		}
 	}
 
 	/// Holds the container's changes for the window's next commit.
@@ -448,6 +470,7 @@ impl Presenter {
 			}
 			surface.commit();
 		}
+		self.pending = false;
 		self.mapped = showing && buffer.is_some();
 		// The compositor holds only attached buffers: a hidden page's frame
 		// (a driven page runs on hidden) is free once the next comes, an
