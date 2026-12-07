@@ -17,10 +17,12 @@ use std::{
 	},
 };
 
+use block2::RcBlock;
 use harfrust::{
 	Tag,
 	font::{BuiltinFontFuncs, FontFuncs},
 };
+use objc2::{AnyThread, rc::Retained};
 use objc2_core_foundation::{
 	CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
 	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFSet, CFString, CFType, CFURL,
@@ -35,6 +37,7 @@ use objc2_core_text::{
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
+use objc2_foundation::NSData;
 use skrifa::FontRef;
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
@@ -124,11 +127,29 @@ pub fn derive(
 	unsafe { font.copy_with_attributes(px, matrix, descriptor.as_deref()) }
 }
 
-/// `CGFont` over a copy of `data`.
-pub fn cgfont_from_data(data: &[u8]) -> Option<CFRetained<CGFont>> {
-	let bytes = CFData::from_bytes(data);
-	let provider = CGDataProvider::with_cf_data(Some(&*bytes))?;
-	CGFont::with_data_provider(&provider)
+/// Immutable, toll-free bridge to `CFData` for both CGFont providers and
+/// CoreText's collection descriptors. The native object owns a share of the
+/// backing allocation independently of the face or font system.
+fn shared_font_data(data: &FaceData) -> Retained<NSData> {
+	let owner = data.clone();
+	let bytes: &[u8] = data;
+	let release = RcBlock::new(move |_: NonNull<c_void>, _: usize| {
+		// The block, not NSData's default free(), owns the byte storage.
+		let _keep_alive = &owner;
+	});
+	// SAFETY: this is immutable NSData over the exact pointer and length of
+	// one shared slice. Its copied deallocator block retains the Arc behind
+	// that slice until NSData is done with it, even if a descriptor or font
+	// outlives the caller. Block disposal drops that share on any thread
+	// (FaceData's backing is Send + Sync); neither side frees the raw pointer.
+	unsafe {
+		NSData::initWithBytesNoCopy_length_deallocator(
+			NSData::alloc(),
+			NonNull::from(bytes).cast(),
+			bytes.len(),
+			Some(&release),
+		)
+	}
 }
 
 /// `CTFont` for a `CGFont` at the base matching size.
@@ -735,20 +756,19 @@ fn maps(font: &CTFont, ch: char) -> bool {
 pub struct FaceHandle {
 	/// CoreText font at the base size.
 	ct:              Option<Cf<CTFont>>,
-	/// `CGFont` over the face bytes (data faces only).
-	cg:              Option<Cf<CGFont>>,
 	/// Whether this face needs CoreText rather than an sfnt outline reader.
 	native_outlines: Option<bool>,
 }
 
 impl FaceHandle {
 	/// CoreText font at the base size, created from `data` on first use.
-	fn base(&mut self, data: &[u8], index: u32) -> Option<&CTFont> {
+	fn base(&mut self, data: &FaceData, index: u32) -> Option<&CTFont> {
 		if self.ct.is_none() {
+			let shared = shared_font_data(data);
+			let bytes: &CFData = (*shared).as_ref();
 			if data.starts_with(b"ttcf") {
-				let bytes = CFData::from_bytes(data);
 				// SAFETY: the input is a live Core Foundation byte buffer.
-				let descriptors = unsafe { CTFontManagerCreateFontDescriptorsFromData(&bytes) };
+				let descriptors = unsafe { CTFontManagerCreateFontDescriptorsFromData(bytes) };
 				// SAFETY: the API returns an array of font descriptors.
 				let descriptors = unsafe { descriptors.cast_unchecked::<CTFontDescriptor>() };
 				let descriptor = descriptors.get(index as usize)?;
@@ -758,11 +778,9 @@ impl FaceHandle {
 					CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null())
 				}));
 			} else {
-				if self.cg.is_none() {
-					self.cg = cgfont_from_data(data).map(Cf);
-				}
-				let cg = self.cg.as_ref()?;
-				self.ct = Some(Cf(ctfont_from_cgfont(cg)));
+				let provider = CGDataProvider::with_cf_data(Some(bytes))?;
+				let cg = CGFont::with_data_provider(&provider)?;
+				self.ct = Some(Cf(ctfont_from_cgfont(&cg)));
 			}
 		}
 		self.ct.as_deref()
@@ -772,7 +790,7 @@ impl FaceHandle {
 	/// table, such as a system face using Apple's `hvgl` table.
 	pub fn native_outline_font(
 		&mut self,
-		data: &[u8],
+		data: &FaceData,
 		index: u32,
 		size: f32,
 		variations: &[(Tag, f32)],
@@ -807,7 +825,7 @@ impl FaceHandle {
 
 	/// The face's sfnt with every table, for a face whose `data` lacks its
 	/// glyph outlines (a system face, [`Tables::Shaping`]).
-	pub fn outlines(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+	pub fn outlines(&mut self, data: &FaceData) -> Option<Vec<u8>> {
 		self
 			.base(data, 0)
 			.map(|font| sfnt_from_tables(font, Tables::All))
@@ -815,7 +833,7 @@ impl FaceHandle {
 
 	/// Whether the face carries glyphs a reader without CoreText draws
 	/// ([`GLYPH_TABLES`]).
-	pub fn has_glyph_tables(&mut self, data: &[u8], index: u32) -> bool {
+	pub fn has_glyph_tables(&mut self, data: &FaceData, index: u32) -> bool {
 		self.base(data, index).is_some_and(has_glyph_tables)
 	}
 }
@@ -1064,6 +1082,24 @@ mod tests {
 	use std::sync::Arc;
 
 	use super::*;
+
+	#[test]
+	fn native_data_borrows_face_bytes_until_its_last_owner_drops() {
+		let original = include_bytes!("../../../tests/fixtures/GeistVariable.ttf");
+		let face = FaceData::from(original.to_vec());
+		let weak = Arc::downgrade(&face.shared());
+		let ptr = face.as_ptr();
+		let native = shared_font_data(&face);
+		drop(face);
+		let bytes: &CFData = (*native).as_ref();
+		assert_eq!(bytes.byte_ptr(), ptr);
+		assert!(weak.upgrade().is_some());
+		// SAFETY: the immutable NSData owns its shared slice, and `native`
+		// keeps the NSData live throughout the comparison.
+		assert_eq!(unsafe { bytes.as_bytes_unchecked() }, original.as_slice());
+		drop(native);
+		assert!(weak.upgrade().is_none());
+	}
 
 	/// Font systems share system faces' bytes, the named instances of a
 	/// variable font (`Skia-Regular`, `Skia-Regular_Bold`) share them too,

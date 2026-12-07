@@ -6,7 +6,7 @@ use std::{ops::Range, rc::Rc};
 
 use stencil_layout::{
 	AvailableSpace, Baselines, Bfc, Cache, Clear, Float, FloatContext, Floats, Layout, LayoutInput,
-	LayoutOutput, LayoutTree, Point, Rect, RunMode, Size,
+	LayoutOutput, LayoutTree, Point, Rect, RequestedAxis, RunMode, Size,
 };
 
 use super::{
@@ -144,11 +144,10 @@ pub(super) struct AnonBox {
 	/// ([`Self::invalidate`]).
 	shaped:        Option<text::Shaped>,
 	/// Paragraphs per width constraint (`f32::to_bits`, `None` = unbounded).
-	results:       Vec<(Option<u32>, text::Paragraph)>,
-	/// The paragraph of the last full layout.
-	pub paragraph: text::Paragraph,
-	/// Whether `paragraph` changed since output was last written.
-	pub fresh:     bool,
+	results:       Vec<(Option<u32>, Rc<text::Paragraph>)>,
+	/// The last full layout, shared with the width cache and the published
+	/// inline layout.
+	pub paragraph: Option<Rc<text::Paragraph>>,
 	/// The last full layout flowed around internal or external floats.
 	excluded:      bool,
 }
@@ -343,7 +342,7 @@ impl AnonBox {
 		old: &InlineLayout,
 		node: NodeId,
 		value: &str,
-	) -> Option<text::Paragraph> {
+	) -> Option<Rc<text::Paragraph>> {
 		let para = &self.para;
 		if !self.built
 			|| self.excluded
@@ -362,9 +361,10 @@ impl AnonBox {
 		};
 		value.clone_into(text);
 		let shaped = text::shape(fonts, &self.items, para);
-		let paragraph = text::layout_shaped(fonts, &shaped, &self.items, None, para);
+		let paragraph = Rc::new(text::layout_shaped(fonts, &shaped, &self.items, None, para));
 		self.shaped = Some(shaped);
 		self.results.clear();
+		self.results.push((None, Rc::clone(&paragraph)));
 		let before = &old.paragraph;
 		if before.min_content != paragraph.min_content
 			|| before.max_content != paragraph.max_content
@@ -375,10 +375,9 @@ impl AnonBox {
 				.copied()
 				.eq(line_segments(&paragraph, 0))
 		{
-			self.results.push((None, paragraph));
 			return None;
 		}
-		self.paragraph = paragraph.clone();
+		self.paragraph = Some(Rc::clone(&paragraph));
 		Some(paragraph)
 	}
 
@@ -402,7 +401,7 @@ impl AnonBox {
 		if self.results.len() >= MAX_RESULTS {
 			self.results.remove(0);
 		}
-		self.results.push((key, paragraph));
+		self.results.push((key, Rc::new(paragraph)));
 		self.results.len() - 1
 	}
 
@@ -553,21 +552,8 @@ impl Tree<'_> {
 		basis: Option<f32>,
 		m: gfx::Insets,
 	) -> f32 {
-		let parent = Size { width: basis, height: None };
-		let max = self
-			.size_of(node, None, AvailableSpace::MaxContent, parent)
-			.size
-			.width;
-		match limit {
-			Some(limit) => {
-				let min = self
-					.size_of(node, None, AvailableSpace::MinContent, parent)
-					.size
-					.width;
-				max.min(min.max((limit - m.horizontal()).max(0.0)))
-			},
-			None => max,
-		}
+		let available = limit.map(|w| (w - m.horizontal()).max(0.0));
+		self.shrink_to_fit(node, available, Size { width: basis, height: None })
 	}
 
 	/// Sizes float `node` among the inline content of a line `limit` wide,
@@ -685,7 +671,7 @@ impl Tree<'_> {
 			match decode(c) {
 				Ref::Anon(k) => {
 					let a = &self.doc.layout.anon[k];
-					if let Some(line) = a.paragraph.lines.last() {
+					if let Some(line) = a.paragraph.as_ref().and_then(|p| p.lines.last()) {
 						return Some(a.layout.location.y + line.baseline);
 					}
 				},
@@ -762,6 +748,12 @@ pub(super) fn measure(
 	inputs: LayoutInput,
 	bfc: Bfc<'_>,
 ) -> LayoutOutput {
+	let width_only = inputs.run_mode == RunMode::ComputeSize
+		&& inputs.axis == RequestedAxis::Horizontal
+		&& matches!(bfc, Bfc::Own);
+	if width_only && let Some(width) = inputs.known_dimensions.width {
+		return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+	}
 	{
 		let doc = &mut *tree.doc;
 		let a = &mut doc.layout.anon[k];
@@ -824,15 +816,24 @@ pub(super) fn measure(
 		}
 		a.results.clear();
 	}
+	let width_for = |(min, max): (f32, f32)| match inputs.available_space.width {
+		AvailableSpace::Definite(w) => max.min(min.max(w)),
+		AvailableSpace::MinContent => min,
+		AvailableSpace::MaxContent => max,
+	};
+	// A width probe in its own formatting context places no floats or lines.
+	if width_only {
+		let shaped = a
+			.shaped
+			.get_or_insert_with(|| text::shape(&mut doc.fonts, &a.items, &a.para));
+		let width = width_for(shaped.intrinsic_widths());
+		return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+	}
 	let mut index = a.paragraph_at(&mut doc.fonts, limit);
 	let p = &a.results[index].1;
 	let width = known
 		.width
-		.unwrap_or_else(|| match inputs.available_space.width {
-			AvailableSpace::Definite(w) => p.max_content.min(p.min_content.max(w)),
-			AvailableSpace::MinContent => p.min_content,
-			AvailableSpace::MaxContent => p.max_content,
-		});
+		.unwrap_or_else(|| width_for((p.min_content, p.max_content)));
 	// A shrink-to-fit box (e.g. an anonymous grid item under `justify-items:
 	// center`) lays its lines out in its own width, so `text-align` offsets
 	// are relative to the box rather than to the available space.
@@ -867,7 +868,7 @@ pub(super) fn measure(
 	};
 	let p = around
 		.as_ref()
-		.map_or(&a.results[index].1, |(paragraph, ..)| paragraph);
+		.map_or(a.results[index].1.as_ref(), |(paragraph, ..)| paragraph);
 	let mut overflow = Rect { left: 0.0, right: p.width, top: 0.0, bottom: p.height };
 	let floats_bottom = if let Some((_, placed, bottom)) = &around {
 		for &(i, at) in placed {
@@ -889,10 +890,11 @@ pub(super) fn measure(
 	};
 	if inputs.run_mode == RunMode::PerformLayout {
 		a.excluded = around.is_some();
-		if a.paragraph != *p {
-			a.paragraph = p.clone();
-			a.fresh = true;
-		}
+		let (paragraph, floated) = match around {
+			Some((paragraph, placed, _)) => (Rc::new(paragraph), placed),
+			None => (Rc::clone(&a.results[index].1), Vec::new()),
+		};
+		let paragraph = a.paragraph.insert(paragraph);
 		// The boxes on the lines, each where its line put it, and the floats
 		// where they went. They are laid out once the paragraph is let go of:
 		// their layout takes the tree.
@@ -904,7 +906,7 @@ pub(super) fn measure(
 			doc.nodes[float.node].layout.data.placed = false;
 		}
 		if !a.atomics.is_empty() {
-			for line in &a.paragraph.lines {
+			for line in &paragraph.lines {
 				for placed in &line.boxes {
 					let node = a.spans[placed.span as usize];
 					if let Some(atomic) = a.atomics.iter().find(|at| at.node == node) {
@@ -918,16 +920,9 @@ pub(super) fn measure(
 				}
 			}
 		}
-		if let Some((_, placed, _)) = &around {
-			for &(i, at) in placed {
-				let float = &a.floats[i];
-				placements.push(Placed {
-					node: float.node,
-					size: float.size,
-					margin: float.margin,
-					at,
-				});
-			}
+		for (i, at) in floated {
+			let float = &a.floats[i];
+			placements.push(Placed { node: float.node, size: float.size, margin: float.margin, at });
 		}
 		for p in placements {
 			let basis = tree.basis(p.node, limit, cb);

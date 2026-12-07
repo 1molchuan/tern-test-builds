@@ -14,6 +14,7 @@
 
 use std::ops::Range;
 
+use smallvec::SmallVec;
 use stencil_math::{Rect, Vec2};
 use unicode_bidi::{BidiInfo, Level};
 
@@ -615,6 +616,8 @@ struct Glyph {
 /// A shaping run: consecutive clusters of one item in one font instance.
 #[derive(Clone, Copy, Debug)]
 struct Run {
+	/// First cluster after the run in logical order.
+	end:   usize,
 	/// Font instance id.
 	font:  u32,
 	/// Line-box extent above the baseline (with half-leading).
@@ -702,24 +705,35 @@ struct Prepared {
 /// [`layout_shaped`] lays it out at any width: re-wrapping the same content
 /// at another width (a box resized) skips white-space processing, font
 /// matching and shaping.
-pub struct Shaped(Prepared);
+pub struct Shaped {
+	prepared: Prepared,
+	/// Min- and max-content widths, independent of the width the lines wrap at.
+	widths:   (f32, f32),
+	/// Whether min-content may break between graphemes.
+	anywhere: bool,
+}
 
 impl std::fmt::Debug for Shaped {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Shaped")
-			.field("clusters", &self.0.clusters.len())
-			.field("glyphs", &self.0.glyphs.len())
+			.field("clusters", &self.prepared.clusters.len())
+			.field("glyphs", &self.prepared.glyphs.len())
 			.finish_non_exhaustive()
 	}
 }
 
 impl Shaped {
+	/// Min- and max-content widths without laying out lines or placing glyphs.
+	pub const fn intrinsic_widths(&self) -> (f32, f32) {
+		self.widths
+	}
+
 	/// Takes the sizes of the atomic boxes and floats in `items`, the items
 	/// this was shaped from but for those sizes: what shaping `items` again
 	/// gives, without shaping their text (a box's size feeds only its own
 	/// cluster and line-box extents).
 	pub fn resize_boxes(&mut self, items: &[InlineItem]) {
-		let prepared = &mut self.0;
+		let prepared = &mut self.prepared;
 		for cluster in &mut prepared.clusters {
 			match (cluster.kind, &items[cluster.item as usize]) {
 				(Kind::Box, InlineItem::Box { width, .. })
@@ -735,14 +749,17 @@ impl Shaped {
 				info.descent = height - baseline;
 			}
 		}
+		self.widths = prepared.intrinsic(self.anywhere);
 	}
 }
 
 /// Shapes `items` for [`layout_shaped`], which must get the same `items`
 /// and `para`.
 pub fn shape(fonts: &mut FontSystem, items: &[InlineItem], para: &ParagraphStyle) -> Shaped {
-	let _span = tracing::trace_span!("text_shape", count = items.len()).entered();
-	Shaped(Prepared::new(fonts, items, para))
+	let prepared = Prepared::new(fonts, items, para);
+	let anywhere = para.overflow_wrap == OverflowWrap::Anywhere;
+	let widths = prepared.intrinsic(anywhere);
+	Shaped { prepared, widths, anywhere }
 }
 
 /// Lays out `items` into lines no wider than `max_width` (unbounded when
@@ -765,15 +782,11 @@ pub fn layout_shaped(
 	max_width: Option<f32>,
 	para: &ParagraphStyle,
 ) -> Paragraph {
-	let _span = tracing::trace_span!("text_layout", count = items.len()).entered();
-	let prepared = &shaped.0;
+	let prepared = &shaped.prepared;
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let available = max_width.filter(|w| wraps && w.is_finite());
-	let mut lines = Vec::new();
 	let break_anywhere = para.overflow_wrap.breaks_words();
-	prepared.break_lines(available, break_anywhere, &mut lines);
-	let (min_content, max_content) =
-		prepared.intrinsic(para.overflow_wrap == OverflowWrap::Anywhere);
+	let mut lines: LineRanges = prepared.line_ranges(available, break_anywhere).collect();
 	if para.wrap == Wrap::Balance
 		&& let Some(width) = available
 	{
@@ -784,7 +797,7 @@ pub fn layout_shaped(
 		.map_or(lines.len(), |n| lines.len().min(n as usize));
 	let clamped = kept < lines.len();
 	lines.truncate(kept);
-	prepared.build(fonts, items, &lines, max_width, para, clamped, (min_content, max_content), None)
+	prepared.build(fonts, items, &lines, max_width, para, clamped, shaped.widths, None)
 }
 
 /// The floats beside a paragraph, as [`layout_around`] asks for them.
@@ -833,13 +846,13 @@ pub fn layout_around(
 	exclusions: &mut dyn Exclusions,
 ) -> Paragraph {
 	let _span = tracing::trace_span!("text_layout_around", count = items.len()).entered();
-	let prepared = &shaped.0;
+	let prepared = &shaped.prepared;
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let mut lines = Vec::new();
 	let mut bands = Vec::new();
 	let break_anywhere = para.overflow_wrap.breaks_words();
 	prepared.break_around(wraps, break_anywhere, exclusions, &mut lines, &mut bands);
-	let intrinsic = prepared.intrinsic(para.overflow_wrap == OverflowWrap::Anywhere);
+	let intrinsic = shaped.widths;
 	let kept = para
 		.line_clamp
 		.map_or(lines.len(), |n| lines.len().min(n as usize));
@@ -848,6 +861,12 @@ pub fn layout_around(
 	bands.truncate(kept);
 	prepared.build(fonts, items, &lines, Some(width), para, clamped, intrinsic, Some(&bands))
 }
+
+/// Most labels and short paragraphs never spill their line ranges to the heap.
+type LineRanges = SmallVec<[Range<usize>; 4]>;
+
+/// Scratch pen positions; short labels need no backing allocation.
+type Positions = SmallVec<[f32; 32]>;
 
 /// Where a line laid out around floats goes ([`Prepared::break_around`]).
 #[derive(Clone, Copy, Debug)]
@@ -929,9 +948,13 @@ impl Prepared {
 
 		let mut infos = Vec::with_capacity(items.len());
 		let mut first_text = None;
+		let mut text_items = 0;
+		let mut text_bytes = 0;
 		for (index, item) in items.iter().enumerate() {
 			infos.push(match item {
 				InlineItem::Text { style, span, .. } => {
+					text_items += 1;
+					text_bytes += ranges[index].len();
 					if first_text.is_none() {
 						first_text = Some(index);
 					}
@@ -978,7 +1001,10 @@ impl Prepared {
 			});
 		}
 
-		let mut clusters = Vec::new();
+		// ASCII prose has a cluster per byte. Bound that estimate for long
+		// multibyte text; each non-text item contributes exactly one cluster.
+		let non_text = items.len() - text_items;
+		let mut clusters = Vec::with_capacity(text_bytes.min(1024) + non_text);
 		let mut item_clusters = Vec::with_capacity(items.len());
 		for (index, item) in items.iter().enumerate() {
 			let range = ranges[index].clone();
@@ -1091,10 +1117,11 @@ impl Prepared {
 		if let Some(base) = level {
 			assign_levels(&mut clusters, &text, base);
 		}
+		let text_clusters = clusters.len() - non_text;
 		let mut prepared = Self {
 			clusters,
-			glyphs: Vec::new(),
-			runs: Vec::new(),
+			glyphs: Vec::with_capacity(text_clusters.min(1024)),
+			runs: Vec::with_capacity(text_items.min(text_clusters)),
 			items: infos,
 			white_space: para.white_space,
 			first_text,
@@ -1157,6 +1184,7 @@ impl Prepared {
 			let range = item_clusters[index].clone();
 			fonts.resolve_chain(style, &mut chain);
 			cluster_fonts.clear();
+			cluster_fonts.reserve(range.len());
 			// Runs of clusters share a face: intern its instance once per run.
 			let mut last: Option<(Resolved, u32)> = None;
 			for cluster in &self.clusters[range.clone()] {
@@ -1202,7 +1230,7 @@ impl Prepared {
 					(info.above, info.below)
 				};
 				let run = self.runs.len() as u32;
-				self.runs.push(Run { font, above, below });
+				self.runs.push(Run { end, font, above, below });
 				let base = self.clusters[k].start;
 				let run_end = self.clusters[end - 1].end;
 				shaped.clear();
@@ -1213,6 +1241,7 @@ impl Prepared {
 					&text[base as usize..run_end as usize],
 					&mut shaped,
 				);
+				self.glyphs.reserve(shaped.len());
 				if flags & RIGHT_TO_LEFT == 0 {
 					self.distribute(&shaped, k..end, base, run_end);
 				} else {
@@ -1413,16 +1442,27 @@ impl Prepared {
 	}
 
 	/// Greedy line breaking at `width` (`None` = only forced breaks).
-	fn break_lines(&self, width: Option<f32>, break_anywhere: bool, out: &mut Vec<Range<usize>>) {
-		let count = self.clusters.len();
-		let available = width.unwrap_or(f32::INFINITY);
-		let wraps = width.is_some();
+	fn line_ranges(
+		&self,
+		width: Option<f32>,
+		break_anywhere: bool,
+	) -> impl Iterator<Item = Range<usize>> {
 		let mut start = 0;
-		while start < count {
-			let end = self.break_line(start, available, wraps, break_anywhere, |_, _| None);
-			out.push(start..end);
+		std::iter::from_fn(move || {
+			if start >= self.clusters.len() {
+				return None;
+			}
+			let end = self.break_line(
+				start,
+				width.unwrap_or(f32::INFINITY),
+				width.is_some(),
+				break_anywhere,
+				|_, _| None,
+			);
+			let range = start..end;
 			start = end;
-		}
+			Some(range)
+		})
 	}
 
 	/// Greedy breaking of the line starting at cluster `start` in
@@ -1515,7 +1555,6 @@ impl Prepared {
 			.map_or(0.0, |index| self.items[index].above + self.items[index].below);
 		let collapse = self.collapses();
 		let available = |width: f32| if wraps { width } else { f32::INFINITY };
-		let mut xs = Vec::new();
 		// The floats placed, and those met on the line being broken that wait
 		// for its end.
 		let mut placed: Vec<usize> = Vec::new();
@@ -1559,7 +1598,7 @@ impl Prepared {
 				// Content too wide for the room beside the floats moves below them.
 				if !empty
 					&& wraps
-					&& self.place(range.start, drawn_end, 1.0, &mut xs) > width + EPSILON
+					&& self.place(range.start, drawn_end, 1.0, |_| {}) > width + EPSILON
 					&& let Some(next) = exclusions.below(y, height.max(line_height))
 				{
 					y = next;
@@ -1646,12 +1685,12 @@ impl Prepared {
 		(above, below)
 	}
 
-	/// Pen positions of clusters `start..end` into `xs` (one entry more than
-	/// clusters) and the content width excluding hanging spaces, the
+	/// Emits pen positions for clusters `start..end` (one entry more than
+	/// clusters) and returns the content width excluding hanging spaces, the
 	/// [scalable](Self::scalable) clusters' advances `scale` times theirs.
 	/// When spaces collapse, spaces followed only by end edges take no room
 	/// (Blink removes trailing collapsible spaces inside inline boxes).
-	fn place(&self, start: usize, end: usize, scale: f32, xs: &mut Vec<f32>) -> f32 {
+	fn place(&self, start: usize, end: usize, scale: f32, mut position: impl FnMut(f32)) -> f32 {
 		let mut tail = end;
 		if self.collapses() {
 			while tail > start
@@ -1660,10 +1699,9 @@ impl Prepared {
 				tail -= 1;
 			}
 		}
-		xs.clear();
 		let (mut x, mut width) = (0.0f32, 0.0f32);
 		for (index, cluster) in self.clusters[start..end].iter().enumerate() {
-			xs.push(x);
+			position(x);
 			if start + index >= tail && cluster.kind == Kind::Space {
 				continue;
 			}
@@ -1677,8 +1715,14 @@ impl Prepared {
 				width = x;
 			}
 		}
-		xs.push(x);
+		position(x);
 		width
+	}
+
+	/// Records the pen positions as well as measuring the width.
+	fn positions(&self, start: usize, end: usize, scale: f32, xs: &mut Positions) -> f32 {
+		xs.clear();
+		self.place(start, end, scale, |x| xs.push(x))
 	}
 
 	/// Margin-box width of the floats among clusters `range`.
@@ -1692,12 +1736,12 @@ impl Prepared {
 
 	/// Width of line `range` laid out from x = 0, excluding trailing hanging
 	/// spaces.
-	fn measure(&self, range: Range<usize>, xs: &mut Vec<f32>) -> f32 {
+	fn measure(&self, range: Range<usize>) -> f32 {
 		let mut end = range.end;
 		if end > range.start && self.clusters[end - 1].kind == Kind::Newline {
 			end -= 1;
 		}
-		self.place(range.start, end, 1.0, xs)
+		self.place(range.start, end, 1.0, |_| {})
 	}
 
 	/// Where line `range`'s content ends: before its forced break (whether
@@ -1727,11 +1771,16 @@ impl Prepared {
 	/// box exactly; 1 without any), as `fit` clamps it, every line the
 	/// smallest when consistent. Empty when nothing scales: no fit, or no
 	/// definite width (intrinsic sizing).
-	fn fit_scales(&self, lines: &[Range<usize>], width: Option<f32>, fit: Option<Fit>) -> Vec<f32> {
+	fn fit_scales(
+		&self,
+		lines: &[Range<usize>],
+		width: Option<f32>,
+		fit: Option<Fit>,
+		xs: &mut Positions,
+	) -> Vec<f32> {
 		let (Some(fit), Some(width)) = (fit, width.filter(|w| w.is_finite())) else {
 			return Vec::new();
 		};
-		let mut xs = Vec::new();
 		let last = lines.len().saturating_sub(1);
 		let mut scales: Vec<f32> = lines
 			.iter()
@@ -1741,7 +1790,7 @@ impl Prepared {
 				if fit.lines == FitLines::PerLine && (number == last || newline) {
 					return 1.0;
 				}
-				let used = self.place(range.start, drawn_end, 1.0, &mut xs);
+				let used = self.positions(range.start, drawn_end, 1.0, xs);
 				// What scales: text up to the content's end, not the white
 				// space hanging past it.
 				let scalable: f32 = (range.start..drawn_end)
@@ -1767,13 +1816,11 @@ impl Prepared {
 	/// (min-content, max-content) widths; `break_anywhere` lets min-content
 	/// break between any two graphemes ([`OverflowWrap::Anywhere`]).
 	fn intrinsic(&self, break_anywhere: bool) -> (f32, f32) {
-		let mut lines = Vec::new();
-		self.break_lines(None, false, &mut lines);
-		let mut xs = Vec::new();
-		// Floats on a line sit beside its content.
-		let max = lines
-			.iter()
-			.map(|line| self.measure(line.clone(), &mut xs) + self.floats_width(line.clone()))
+		// Floats on a line sit beside its content. Width alone doesn't need
+		// either a stored list of lines or their per-cluster pen positions.
+		let max = self
+			.line_ranges(None, false)
+			.map(|line| self.measure(line.clone()) + self.floats_width(line))
 			.fold(0.0, f32::max);
 		if !matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap) {
 			let max = ceil_layout_unit(max);
@@ -1848,7 +1895,7 @@ impl Prepared {
 	/// weighs the text's own break opportunities, so such a paragraph goes
 	/// straight to bisection, which re-breaks it anywhere. Prose whose greedy
 	/// lines all end at opportunities balances as without `break_anywhere`.
-	fn balance(&self, width: f32, break_anywhere: bool, lines: &mut Vec<Range<usize>>) {
+	fn balance(&self, width: f32, break_anywhere: bool, lines: &mut LineRanges) {
 		let forced = self.clusters.iter().any(|c| c.kind == Kind::Newline);
 		let count = lines
 			.iter()
@@ -1871,7 +1918,7 @@ impl Prepared {
 			&& !inside_words
 			&& let Some(balanced) = self.score_balance(segment, count, width)
 		{
-			lines.splice(..count, balanced);
+			lines[..count].clone_from_slice(&balanced);
 			return;
 		}
 		// Blink disables bisection for paragraphs with forced breaks.
@@ -1880,7 +1927,7 @@ impl Prepared {
 		}
 		if let Some(width) = self.bisect_balance(width, break_anywhere, inside_words, lines) {
 			lines.clear();
-			self.break_lines(Some(width), break_anywhere, lines);
+			lines.extend(self.line_ranges(Some(width), break_anywhere));
 		}
 	}
 
@@ -1888,7 +1935,6 @@ impl Prepared {
 	/// opportunity (Blink disables balancing for both); `break_anywhere` makes
 	/// every grapheme boundary an opportunity.
 	fn clean(&self, lines: &[Range<usize>], width: f32, break_anywhere: bool) -> bool {
-		let mut xs = Vec::new();
 		let last = lines.len() - 1;
 		lines.iter().enumerate().all(|(index, line)| {
 			let end = &self.clusters[line.end - 1];
@@ -1897,7 +1943,7 @@ impl Prepared {
 				|| line.end == self.clusters.len()
 				|| end.brk != Break::None
 				|| end.kind == Kind::Newline;
-			at_opportunity && self.measure(line.clone(), &mut xs) <= width + EPSILON
+			at_opportunity && self.measure(line.clone()) <= width + EPSILON
 		})
 	}
 
@@ -2037,20 +2083,16 @@ impl Prepared {
 		lines: &[Range<usize>],
 	) -> Option<f32> {
 		let count = lines.len();
-		let mut xs = Vec::new();
-		let sum: f32 = lines
-			.iter()
-			.map(|line| self.measure(line.clone(), &mut xs))
-			.sum();
+		let sum: f32 = lines.iter().map(|line| self.measure(line.clone())).sum();
 		let mut lower = (sum / count as f32 * 0.8 * 64.0).round() as i64;
 		let mut upper = (width * 64.0).floor() as i64;
 		let original = upper;
-		let mut trial = Vec::new();
+		let mut trial = LineRanges::new();
 		while lower + 64 < upper {
 			let middle = i64::midpoint(upper, lower);
 			let at = middle as f32 / 64.0;
 			trial.clear();
-			self.break_lines(Some(at), break_anywhere, &mut trial);
+			trial.extend(self.line_ranges(Some(at), break_anywhere));
 			if trial.len() <= count && self.clean(&trial, at, inside_words) {
 				upper = middle;
 			} else {
@@ -2241,18 +2283,30 @@ impl Prepared {
 		let first_strut = self
 			.first_text
 			.map(|index| (index, (self.items[index].above, self.items[index].below)));
-		let scales = self.fit_scales(lines, max_width, para.fit);
+		let longest = lines.iter().map(Range::len).max().unwrap_or(0);
+		let mut xs = Positions::with_capacity(longest + 1);
+		let scales = self.fit_scales(lines, max_width, para.fit, &mut xs);
+		// An ellipsized or float-only line may discard nearly all its stops;
+		// size those lines after truncation instead of retaining the estimate.
+		let reserve_per_line = para.ellipsis || clamped || bands.is_some();
+		let stop_count = if reserve_per_line {
+			0
+		} else {
+			lines.last().map_or(0, |last| last.end)
+		};
 		let mut paragraph = Paragraph {
+			lines: Vec::with_capacity(lines.len()),
+			stops: Vec::with_capacity(stop_count),
+			line_stops: Vec::with_capacity(lines.len()),
 			min_content,
 			max_content,
 			bidi: self.level.is_some(),
 			rtl: self.level.is_some_and(|level| level % 2 == 1),
 			..Paragraph::default()
 		};
-		let mut xs: Vec<f32> = Vec::new();
 		let mut y = 0.0f32;
 		// Each line box's band `(left, width)` when laid out around floats.
-		let mut line_bands: Vec<(f32, f32)> = Vec::new();
+		let mut line_bands = Vec::with_capacity(bands.map_or(0, <[Band]>::len));
 		// The text-fit scales of the first and last lines.
 		let mut edge_scales = (1.0f32, 1.0f32);
 		for (number, range) in lines.iter().enumerate() {
@@ -2267,7 +2321,7 @@ impl Prepared {
 			let limit = band.map_or(max_width, |band| Some(band.width));
 			let (content_end, mut drawn_end, newline) = self.line_ends(range);
 			let scale = scales.get(number).copied().unwrap_or(1.0);
-			let mut width = self.place(range.start, drawn_end, scale, &mut xs);
+			let mut width = self.positions(range.start, drawn_end, scale, &mut xs);
 
 			let overflows = para.ellipsis && limit.is_some_and(|limit| width > limit + EPSILON);
 			let clamp_end = clamped && number + 1 == lines.len();
@@ -2324,7 +2378,38 @@ impl Prepared {
 			);
 			let baseline = y + above;
 			let height = above + below;
-			let mut line = Line { y, height, baseline, width, ..Line::default() };
+			// Shaping run ids are consecutive in logical order. Ignore unshaped
+			// edges at either end, and count only runs that survive a middle cut.
+			let run_count = |lo: usize, hi: usize| {
+				let mut runs = self.clusters[lo..hi]
+					.iter()
+					.map(|cluster| cluster.run)
+					.filter(|&run| run != u32::MAX);
+				runs
+					.next()
+					.map_or(0, |first| (runs.next_back().unwrap_or(first) - first) as usize + 1)
+			};
+			let runs = if self.runs.is_empty() {
+				0
+			} else if let Some((head, tail, _)) = gap {
+				run_count(range.start, head) + run_count(tail, drawn_end)
+			} else {
+				run_count(range.start, drawn_end)
+			};
+			let mut line = Line {
+				y,
+				height,
+				baseline,
+				width,
+				runs: Vec::with_capacity(runs + usize::from(ellipsis.is_some())),
+				..Line::default()
+			};
+			if reserve_per_line {
+				let skipped = gap.map_or(0, |(head, tail, _)| tail - head);
+				paragraph
+					.stops
+					.reserve(drawn_end - range.start - skipped + usize::from(newline));
+			}
 			// Top edge of a box on this line.
 			let box_top = |info: &ItemInfo| match info.align {
 				BoxAlign::Baseline => baseline - info.above,
@@ -2427,16 +2512,28 @@ impl Prepared {
 					index += 1;
 					continue;
 				}
+				let shaped = &self.runs[cluster.run as usize];
+				let end = stop.min(shaped.end);
+				// LTR glyph ranges are consecutive, except that graphemes
+				// covered by a ligature may have no glyph range.
+				let mut ink = self.clusters[index..end]
+					.iter()
+					.map(|c| c.glyphs)
+					.filter(|&(from, to)| from != to);
+				let count = ink.next().map_or(0, |(from, to)| {
+					(ink.next_back().map_or(to, |(_, last)| last) - from) as usize
+				});
 				let mut run = GlyphRun {
 					span: info.span,
-					font: self.runs[cluster.run as usize].font,
+					font: shaped.font,
+					glyphs: Vec::with_capacity(count),
 					size: info.size * scale,
 					x: x0,
 					text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 					..GlyphRun::default()
 				};
 				let mut pen = x0;
-				while index < stop && self.clusters[index].run == cluster.run {
+				while index < end {
 					let current = &self.clusters[index];
 					let at = xs[index - range.start] + shift;
 					let (first, last) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
@@ -2636,61 +2733,58 @@ impl Prepared {
 		if rtl {
 			stops.extend(newline_stop);
 		}
-		for &index in &order {
-			let index = index as usize;
-			let cluster = &clusters[index];
-			if cluster.kind == Kind::Float {
-				continue;
-			}
-			let info = &self.items[cluster.item as usize];
-			let (top, bottom) = if cluster.kind == Kind::Box {
-				let top = box_top(info, line);
-				(top, top + info.above + info.below)
-			} else {
-				(line.baseline - info.ascent * scale, line.baseline + info.descent * scale)
-			};
-			stops.push(Stop {
-				span: info.span,
-				start: cluster.orig.0,
-				end: cluster.orig.1,
-				x0: lefts[index],
-				x1: lefts[index] + advance(index),
-				top,
-				bottom,
-				newline: false,
-				rtl: levels[index] % 2 == 1,
-			});
-		}
-		if !rtl {
-			stops.extend(newline_stop);
-		}
-
 		let mut visual = 0;
 		while visual < count {
-			let index = order[visual] as usize;
+			let first = visual;
+			let index = order[first] as usize;
 			let cluster = &clusters[index];
-			let info = &self.items[cluster.item as usize];
-			if cluster.kind == Kind::Box {
-				let y = box_top(info, line);
-				line
-					.boxes
-					.push(PlacedBox { span: info.span, x: lefts[index], y });
+			let mut glyph_count = 0;
+			while visual < count && clusters[order[visual] as usize].run == cluster.run {
+				let at = order[visual] as usize;
+				let current = &clusters[at];
+				visual += 1;
+				if current.kind == Kind::Float {
+					continue;
+				}
+				glyph_count += (current.glyphs.1 - current.glyphs.0) as usize;
+				let info = &self.items[current.item as usize];
+				let (top, bottom) = if current.kind == Kind::Box {
+					let top = box_top(info, line);
+					line
+						.boxes
+						.push(PlacedBox { span: info.span, x: lefts[at], y: top });
+					(top, top + info.above + info.below)
+				} else {
+					(line.baseline - info.ascent * scale, line.baseline + info.descent * scale)
+				};
+				stops.push(Stop {
+					span: info.span,
+					start: current.orig.0,
+					end: current.orig.1,
+					x0: lefts[at],
+					x1: lefts[at] + advance(at),
+					top,
+					bottom,
+					newline: false,
+					rtl: levels[at] % 2 == 1,
+				});
 			}
 			if cluster.run == u32::MAX {
-				visual += 1;
 				continue;
 			}
+			let info = &self.items[cluster.item as usize];
 			let mut run = GlyphRun {
 				span: info.span,
 				font: self.runs[cluster.run as usize].font,
+				glyphs: Vec::with_capacity(glyph_count),
 				size: info.size * scale,
 				x: lefts[index],
 				text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 				..GlyphRun::default()
 			};
 			let mut pen = run.x;
-			while visual < count && clusters[order[visual] as usize].run == cluster.run {
-				let index = order[visual] as usize;
+			for &index in &order[first..visual] {
+				let index = index as usize;
 				let current = &clusters[index];
 				let at = lefts[index];
 				let (from, to) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
@@ -2698,10 +2792,12 @@ impl Prepared {
 				run.text_range.start = run.text_range.start.min(current.orig.0 as usize);
 				run.text_range.end = run.text_range.end.max(current.orig.1 as usize);
 				run.width = at + advance(index) - run.x;
-				visual += 1;
 			}
 			run.finish_glyphs(pen);
 			line.runs.push(run);
+		}
+		if !rtl {
+			stops.extend(newline_stop);
 		}
 		if let Some(mut run) = ellipsis {
 			let x = if rtl { first - run.width } else { pen };

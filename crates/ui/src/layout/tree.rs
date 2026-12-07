@@ -10,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 
 use slotmap::{Key, KeyData};
 use stencil_layout::{
-	self as engine, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
+	self as engine, AbsoluteAxis, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
 	CollapsibleMarginSet, Dimension, Display, Float, Layout, LayoutInput, LayoutOutput, LayoutTree,
 	LengthAuto, Line, MarkerLine, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode,
 	Size, SizingMode, Style, block, flex, grid, leaf,
@@ -227,7 +227,7 @@ impl BoxData {
 #[derive(Clone, Debug)]
 pub(super) struct FieldText {
 	/// The value (preedit spliced in at the caret) or the placeholder.
-	pub paragraph: text::Paragraph,
+	pub paragraph: Rc<text::Paragraph>,
 	/// Content height (an input's single line; the empty paragraph's caret
 	/// height when there is no text).
 	pub line:      f32,
@@ -353,6 +353,43 @@ impl Tree<'_> {
 			}
 			node.layout.data.inner = pass;
 			at = node.parent;
+		}
+	}
+
+	/// Measures only the inline axis, without laying out descendants to find a
+	/// block size.
+	pub(super) fn intrinsic_width(
+		&mut self,
+		node: NodeId,
+		space: AvailableSpace,
+		parent: Size<Option<f32>>,
+	) -> f32 {
+		self.measure_child_size(
+			tid(node),
+			Size::NONE,
+			parent,
+			Size { width: space, height: AvailableSpace::MaxContent },
+			SizingMode::InherentSize,
+			AbsoluteAxis::Horizontal,
+			Line::FALSE,
+		)
+	}
+
+	/// A shrink-to-fit border box only needs its minimum when its maximum
+	/// doesn't fit.
+	pub(super) fn shrink_to_fit(
+		&mut self,
+		node: NodeId,
+		available: Option<f32>,
+		parent: Size<Option<f32>>,
+	) -> f32 {
+		let max = self.intrinsic_width(node, AvailableSpace::MaxContent, parent);
+		if let Some(room) = available
+			&& room < max
+		{
+			max.min(room.max(self.intrinsic_width(node, AvailableSpace::MinContent, parent)))
+		} else {
+			max
 		}
 	}
 
@@ -1107,7 +1144,8 @@ impl Tree<'_> {
 		} else {
 			paragraph.height
 		};
-		self.doc.nodes[n].layout.data.input = Some(FieldText { paragraph, line, wrap, cut, natural });
+		self.doc.nodes[n].layout.data.input =
+			Some(FieldText { paragraph: Rc::new(paragraph), line, wrap, cut, natural });
 		line
 	}
 
@@ -1142,20 +1180,12 @@ impl Tree<'_> {
 			None
 		};
 		let width = intrinsic
-			.map(|space| self.size_of(c, None, space, parent).size.width)
+			.map(|space| self.intrinsic_width(c, space, parent))
 			.or_else(|| adjust(cs.px_opt(P::Width, cb.w), 0))
 			.or_else(|| Some(cb.w - left? - right? - m.right - m.left))
 			.unwrap_or_else(|| {
 				let available = cb.w - left.unwrap_or(0.0) - right.unwrap_or(0.0) - m.right - m.left;
-				let max = self
-					.size_of(c, None, AvailableSpace::MaxContent, parent)
-					.size
-					.width;
-				let min = self
-					.size_of(c, None, AvailableSpace::MinContent, parent)
-					.size
-					.width;
-				max.min(min.max(available))
+				self.shrink_to_fit(c, Some(available), parent)
 			})
 			.min(max_w)
 			.max(min_w)
@@ -1526,16 +1556,16 @@ impl Tree<'_> {
 			quantize(a.layout.location.x, self.doc.scale),
 			quantize(a.layout.location.y + shift, self.doc.scale),
 		);
-		let fresh = std::mem::take(&mut a.fresh);
 		let old = ifcs.get(index);
+		let paragraph = a.paragraph.get_or_insert_default();
 		let text_changed =
-			old.is_none_or(|old| old.spans != a.spans || (fresh && old.paragraph != a.paragraph));
+			old.is_none_or(|old| old.spans != a.spans || !old.has_paragraph(paragraph));
 		let reusable =
 			!text_changed && old.is_some_and(|old| old.origin == origin && old.elements == a.elements);
 		let mut changed = false;
 		if !reusable {
 			let ifc =
-				InlineLayout::new(a.paragraph.clone(), a.spans.clone(), origin, a.elements.clone());
+				InlineLayout::new(Rc::clone(paragraph), a.spans.clone(), origin, a.elements.clone());
 			changed = old.is_none_or(|old| !old.same_geometry(&ifc));
 			if index < ifcs.len() {
 				ifcs[index] = ifc;
@@ -1650,9 +1680,9 @@ impl Tree<'_> {
 		let same = nl
 			.inline
 			.as_ref()
-			.is_some_and(|old| old.origin == origin && old.paragraph == *paragraph);
+			.is_some_and(|old| old.origin == origin && old.has_paragraph(paragraph));
 		if !same {
-			let ifc = InlineLayout::new(paragraph.clone(), vec![n], origin, Vec::new());
+			let ifc = InlineLayout::new(Rc::clone(paragraph), vec![n], origin, Vec::new());
 			self.doc.nodes[n].layout.inline = Some(ifc);
 			self.doc.mark_moved(n);
 			self.doc.changed_layout(n);
@@ -1799,14 +1829,15 @@ impl Tree<'_> {
 			|| !ml
 				.inline
 				.as_ref()
-				.is_some_and(|old| old.paragraph == paragraph);
+				.is_some_and(|old| *old.paragraph == paragraph);
 		[ml.x, ml.y, ml.width, ml.height] = rect;
 		ml.border = gfx::Insets::ZERO;
 		ml.padding = gfx::Insets::ZERO;
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
-		ml.inline = Some(InlineLayout::new(paragraph, vec![span], gfx::Vec2::ZERO, Vec::new()));
+		ml.inline =
+			Some(InlineLayout::new(Rc::new(paragraph), vec![span], gfx::Vec2::ZERO, Vec::new()));
 		ml.symbol = None;
 		if changed {
 			self.doc.changed_layout(marker);

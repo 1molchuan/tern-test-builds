@@ -31,9 +31,9 @@ use objc2_core_graphics::{
 use objc2_core_text::{CTFont, CTFontOrientation, CTFontUIFontType};
 use stencil_color::Rgb8;
 
-#[cfg(target_os = "macos")]
-use super::FaceHandle;
 use super::{Cf, derive};
+#[cfg(target_os = "macos")]
+use super::{FaceData, FaceHandle};
 use crate::{
 	backend::{MAX_EDGE, PAD, SKEW},
 	fonts::{Face, FontInstance, SizedFont},
@@ -119,7 +119,10 @@ static PREFETCH_FACE: OnceLock<&'static [u8]> = OnceLock::new();
 #[cfg(target_os = "macos")]
 static DRAW_WARMUP: LazyLock<()> = LazyLock::new(|| {
 	let mut face = FaceHandle::default();
-	if let Some(base) = PREFETCH_FACE.get().and_then(|data| face.base(data, 0)) {
+	if let Some(base) = PREFETCH_FACE
+		.get()
+		.and_then(|data| face.base(&FaceData::from(*data), 0))
+	{
 		let font = derive(base, 16.0, None, &[]);
 		if let Some(glyph) = probe_id(&font) {
 			let _ = raster_glyph(&font, glyph, 0, false, Mask::Antialiased);

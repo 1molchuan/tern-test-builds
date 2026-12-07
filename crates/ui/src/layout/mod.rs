@@ -196,7 +196,7 @@ pub struct MarkerSymbol {
 #[derive(Clone, Debug)]
 pub struct InlineLayout {
 	/// Shaped, wrapped paragraph; positions relative to `origin`.
-	pub paragraph: text::Paragraph,
+	pub paragraph: Rc<text::Paragraph>,
 	/// Span index → the node that produced it (a text node, an inline element,
 	/// or an atomic inline box). Text runs are styled by their node's parent
 	/// element; runs whose span is an element (the holder's strut or the
@@ -218,7 +218,7 @@ impl InlineLayout {
 	/// Laid-out `paragraph` over `spans` (span index → node) and inline
 	/// `elements`, at `origin`, with its fragments indexed by node.
 	fn new(
-		paragraph: text::Paragraph,
+		paragraph: Rc<text::Paragraph>,
 		spans: Vec<NodeId>,
 		origin: Vec2,
 		elements: Vec<inline::InlineElement>,
@@ -226,6 +226,12 @@ impl InlineLayout {
 		let (segments, lines) = inline::segments(&paragraph);
 		let placements = inline::placements(&segments, &lines, &spans, &elements);
 		Self { paragraph, spans, origin, elements, segments, lines, placements }
+	}
+
+	/// The published glyphs usually belong to the same cached layout, requiring
+	/// no scan.
+	fn has_paragraph(&self, paragraph: &Rc<text::Paragraph>) -> bool {
+		Rc::ptr_eq(&self.paragraph, paragraph) || self.paragraph == *paragraph
 	}
 
 	/// Whether line boxes, atomic placements and inline fragments stand.

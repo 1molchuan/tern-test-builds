@@ -64,9 +64,12 @@ fontconfig-parser.workspace = true
 # CoreText: the system's faces and fallback cascade (the emoji, symbol and
 # CJK fonts pages do not bundle).
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2.workspace = true
+objc2.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-core-text.workspace = true
+objc2-foundation = { workspace = true, features = ["NSData", "block2", "objc2-core-foundation"] }
 
 [lints]
 workspace = true

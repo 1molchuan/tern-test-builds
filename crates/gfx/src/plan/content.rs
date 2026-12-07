@@ -113,7 +113,6 @@ impl Canvas {
 			.as_ref()
 			.filter(|_| !range.is_empty())
 			.map(|r| &scene.glyph_effects[r.clone()]);
-		let placing = tracing::trace_span!("place_glyphs", count = range.len()).entered();
 		for (i, g) in scene.glyphs[range].iter().enumerate() {
 			// The prepass placed every glyph that found room.
 			let slot = match sh.atlas.lookup(g.key) {
@@ -187,7 +186,6 @@ impl Canvas {
 			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
 			self.bufs.push_instance(p);
 		}
-		drop(placing);
 		// So far the instances hold no clip, and this paint.
 		let mut wrote = GlyphWrites::Uniform { clip: NONE, paint: paint_idx };
 		self.clip_run(surf, start, span, &mut wrote, paint_idx);

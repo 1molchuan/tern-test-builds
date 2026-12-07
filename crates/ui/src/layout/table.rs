@@ -323,14 +323,9 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	let mut spanning = Vec::new();
 	let parent = Size { width: None, height: None };
 	for slot in &slots {
-		let lo = tree
-			.size_of(slot.cell, None, AvailableSpace::MinContent, parent)
-			.size
-			.width;
+		let lo = tree.intrinsic_width(slot.cell, AvailableSpace::MinContent, parent);
 		let hi = tree
-			.size_of(slot.cell, None, AvailableSpace::MaxContent, parent)
-			.size
-			.width
+			.intrinsic_width(slot.cell, AvailableSpace::MaxContent, parent)
 			.max(lo);
 		if slot.cols == 1 {
 			min[slot.col] = min[slot.col].max(lo);
