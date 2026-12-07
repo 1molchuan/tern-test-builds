@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.44
+
 ### Fixed
 
 - The selected tab's highlight no longer stops halfway when you change panes right after switching tabs
