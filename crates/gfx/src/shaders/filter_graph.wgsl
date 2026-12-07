@@ -148,16 +148,12 @@ fn noise_gradient(i: u32) -> vec4u {
 }
 
 fn graph_turbulence(q: vec2i) -> vec4f {
+	// The pixel center, half a user unit on, as turbulence.wgsl and the CPU
+	// filter read the lattice; a stitched tile repeats from the user origin.
+	let v = (graph_transform(fp.v[3], vec2f(q) + 0.5) + fp.v[5].xy + 0.5) * fp.v[4].xy;
 	let stitched = (fp.flags & GRAPH_STITCH) != 0u;
-	let origin = select(vec2f(0.0), fp.v[5].zw, stitched);
-	var v = (graph_transform(fp.v[3], vec2f(q)) + fp.v[5].xy - origin) * fp.v[4].xy;
-	let period = fp.v[4].zw;
-	if stitched {
-		let safe_period = max(period, vec2f(1.0));
-		v = select(v, v - floor(v / safe_period) * period, period > vec2f(0.0));
-	}
-	let c = noise(v, period, u32(fp.n), stitched, (fp.flags & GRAPH_FRACTAL) != 0u);
-	return premul(floor(c * 255.0 + 0.5) / 255.0);
+	let c = noise(v, fp.v[4].zw, u32(fp.n), stitched, (fp.flags & GRAPH_FRACTAL) != 0u);
+	return floor(vec4f(c.rgb * c.a, c.a) * 255.0 + 0.5) / 255.0;
 }
 
 fn graph_eval(p: vec2f, q: vec2i) -> vec4f {

@@ -449,7 +449,7 @@ impl GraphPasses<'_> {
 				let inv = mapping.inverse();
 				p.v[3] = inv.matrix2.to_cols_array();
 				p.v[4] = [frequency.x, frequency.y, period.x, period.y];
-				p.v[5] = [inv.translation.x, inv.translation.y, stitch_rect.x, stitch_rect.y];
+				p.v[5] = [inv.translation.x, inv.translation.y, 0.0, 0.0];
 				p.row = canvas.bufs.data.len() as u32;
 				canvas.bufs.data.extend(rows);
 			},

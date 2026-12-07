@@ -2667,18 +2667,17 @@ fn turbulence(
 	let [inv_x, inv_y] = [f64::from(device_scale.x).recip(), f64::from(device_scale.y).recip()];
 	// Later octaves are below f64 precision even before quantization.
 	let octaves = octaves.min(54);
+	// Browsers read the lattice at the pixel center, half a user unit on
+	// (Skia's noise coordinates are one-based), and premultiply before they
+	// quantize. The GPU noise shader does the same.
+	let byte = |value: f64| (value * 255.0 + 0.5) as u8;
 	generate(bounds, |x, y| {
-		let point = [f64::from(x) * inv_x, f64::from(y) * inv_y];
+		let point = [(f64::from(x) + 0.5) * inv_x + 0.5, (f64::from(y) + 0.5) * inv_y + 0.5];
 		let [r, g, b, a] = noise.sum(template, point, octaves, fractal).map(|s| {
-			let scaled = s * 255.0;
-			let straight = if fractal {
-				f64::midpoint(scaled, 255.0)
-			} else {
-				scaled
-			};
-			((straight as f32).clamp(0.0, 255.0) + 0.5) as u8
+			let straight = if fractal { f64::midpoint(s, 1.0) } else { s };
+			straight.clamp(0.0, 1.0)
 		});
-		[mul_byte(r, a), mul_byte(g, a), mul_byte(b, a), a]
+		[byte(r * a), byte(g * a), byte(b * a), byte(a)]
 	})
 }
 
@@ -4131,23 +4130,7 @@ mod tests {
 	}
 
 	#[test]
-	fn turbulence_quantizes_straight_channels_before_premultiplying() {
-		let pixels = turbulence(
-			Bounds::with_size([75, 120], 1, 1),
-			Rect::new(0.0, 0.0, 200.0, 200.0),
-			Vec2::ONE,
-			[0.1, 0.1],
-			1,
-			0,
-			false,
-			TurbulenceKind::FractalNoise,
-		)
-		.unwrap();
-		assert_eq!(pixels.data(), &[87, 105, 80, 178]);
-	}
-
-	#[test]
-	fn turbulence_samples_integer_device_pixels() {
+	fn turbulence_reads_the_lattice_where_chrome_does() {
 		let pixels = svg_pixels(
 			r#"<svg width="200" height="200">
 				<filter id="f"><feTurbulence baseFrequency="0.05 0.05"/></filter>
@@ -4155,10 +4138,19 @@ mod tests {
 			</svg>"#,
 			&Options::default(),
 		);
-		for (x, y, alpha) in [(75, 120, 27), (130, 70, 17), (50, 50, 12), (149, 149, 8)] {
+		// Alpha of Chrome's render of this document: the pixel center, half a
+		// user unit on.
+		for (x, y, alpha) in
+			[(50, 50, 21), (149, 149, 21), (90, 90, 88), (64, 133, 103), (60, 60, 5), (140, 140, 4)]
+		{
 			assert_eq!(pixel(&pixels, x, y)[3], alpha, "pixel ({x}, {y})");
 		}
-		for (x, y) in [(60, 60), (100, 100), (140, 140), (160, 41), (41, 160)] {
+		for (x, y, color) in
+			[(50, 50, [9, 12, 12, 21]), (149, 149, [9, 11, 10, 21]), (100, 100, [5, 5, 5, 18])]
+		{
+			assert_eq!(pixel(&pixels, x, y), color, "premultiplied pixel ({x}, {y})");
+		}
+		for (x, y) in [(160, 41), (41, 160)] {
 			assert_eq!(pixel(&pixels, x, y), [0; 4], "pixel ({x}, {y})");
 		}
 	}
