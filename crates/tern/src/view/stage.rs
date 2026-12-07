@@ -1379,8 +1379,10 @@ fn edge_bar(app: &mut Tern, ev: &mut Event) {
 /// The stage resized (its size observer, [`stencil_ui::Ui::observe_size`]):
 /// the session keeps its size (while it has one), an open overview lays out
 /// for it ([`super::peek::stage_resized`]), the pile of parked panes
-/// follows ([`super::park::stage_resized`]) and the settings window takes
-/// or gives up its column of pages ([`super::prefs::stage_resized`]).
+/// follows ([`super::park::stage_resized`]), the settings window takes
+/// or gives up its column of pages ([`super::prefs::stage_resized`]) and
+/// the Files pane pushes the stage or floats over it as the window's width
+/// asks ([`super::files::stage_resized`]).
 fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
 	if size.w > 0.0 && size.h > 0.0 {
 		app.session.stage_size = size;
@@ -1388,6 +1390,7 @@ fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
 	super::peek::stage_resized(app, size);
 	super::park::stage_resized(app, size);
 	super::prefs::stage_resized(app);
+	super::files::stage_resized(app);
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and

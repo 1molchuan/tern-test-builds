@@ -992,6 +992,19 @@ fn stop_slide(app: &mut Tern) -> Option<Rect> {
 	shown
 }
 
+/// Places the pane anew after the stage resized ([`super::stage`]'s size
+/// observer).
+///
+/// The window may have crossed [`NARROW`] or moved the width's cap
+/// ([`clamp_width`]): the pane pushes the stage or floats over it, at once.
+/// A change of room resizes the stage again, which then finds it in place.
+pub fn stage_resized(app: &mut Tern) {
+	if app.tree.mounted && !super::phone::on(app) {
+		let open = shows(app);
+		sync_width(app, open);
+	}
+}
+
 /// The room the pane takes beside the stage (px): its width while shown,
 /// 0 while hidden or floating over a narrow stage. A tab on the stage's
 /// carousel is the stage and this room ([`super::stage`]).

@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The Files pane no longer stays floating over your panes after you widen a narrow window, or pushes them aside after you narrow it
 - Dragging a tab (or a session in the vertical tab list) onto a shorter one beside it now moves it there instead of snapping back
 - Symbols such as ✗ in Mermaid diagrams and SVG figures no longer draw as boxes, and a label holding one such as ✓ keeps the interface font instead of switching font
 - SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
