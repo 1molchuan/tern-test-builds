@@ -81,6 +81,7 @@ use stencil_color::Rgba8;
 
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
+	inline::plain,
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
 	math::{Span as MathSpan, span_at as math_span},
 	tag::{HtmlToken, TagKind, html_tag, html_tokens, is_void, needs_closing, open_elements},
@@ -264,6 +265,17 @@ pub enum Severity {
 	Medium,
 	/// `low`.
 	Low,
+}
+
+impl Cell<'_> {
+	/// The characters of the cell's plain text ([`plain`]): a table view
+	/// tells prose columns from short ones by it.
+	pub fn text_len(&self) -> usize {
+		match self {
+			Self::Inline(content) => inline::plain_len(content),
+			Self::Severity { text, .. } => text.chars().count(),
+		}
+	}
 }
 
 impl Severity {

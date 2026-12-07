@@ -124,6 +124,7 @@ use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
 	Options, RunKind, SourceMap,
 	markup::{self, Element},
+	plain,
 };
 use stencil_media::{Look, Svg};
 use stencil_tex::{Paint, Style};
@@ -201,6 +202,33 @@ impl SelectionSerializer for MarkdownCopy {
 		doc.parent(before)
 			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li))
 	}
+}
+
+/// Characters past which a table cell reads as prose ([`detail_columns`]).
+const PROSE_CELL: usize = 160;
+
+/// The columns a table with header `head` and body `rows` draws under each
+/// row rather than beside it: those after the first holding a cell of over
+/// [`PROSE_CELL`] characters, when two or more do (side by side they split
+/// the width into slivers, every row as tall as its longest). `None` keeps
+/// the grid, as for a table without a head to label the moved columns.
+pub(crate) fn detail_columns(
+	head: &[Vec<Inline<'_>>],
+	rows: &[Vec<Cell<'_>>],
+) -> Option<Vec<bool>> {
+	if head.is_empty() {
+		return None;
+	}
+	let columns = rows.iter().map(Vec::len).max()?;
+	let prose: Vec<bool> = (0..columns)
+		.map(|k| {
+			k > 0
+				&& rows
+					.iter()
+					.any(|row| row.get(k).is_some_and(|cell| cell.text_len() > PROSE_CELL))
+		})
+		.collect();
+	(prose.iter().filter(|&&p| p).count() >= 2).then_some(prose)
 }
 
 /// Copy callback: receives the code block's text.
@@ -1865,7 +1893,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.folds.push((el, Rc::clone(&blocks)));
 		}
 		let on_details = self.hooks.on_details.clone();
-		let toggle = Rc::new(move |app: &mut A| {
+		self.on_press(head, move |app: &mut A| {
 			let ui = app.ui();
 			let open = !ui.has_class(el, "open");
 			ui.toggle_class(el, "open", open);
@@ -1878,21 +1906,25 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				f(app, el, open);
 			}
 		});
-		let click = Rc::clone(&toggle);
+	}
+
+	/// Runs `f` when `el` is clicked, or focused and Space or Enter (no
+	/// modifier) is pressed: a disclosure's summary.
+	fn on_press(&mut self, el: NodeId, f: impl Fn(&mut A) + 'static) {
+		let f = Rc::new(f);
+		let click = Rc::clone(&f);
 		self
 			.ui
-			.on(head, EventKind::Click, move |app: &mut A, _| click(app));
-		self
-			.ui
-			.on(head, EventKind::KeyDown, move |app: &mut A, ev| {
-				if matches!(ev.key, Some(Key::Space | Key::Enter))
-					&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
-				{
-					ev.prevent();
-					ev.stop();
-					toggle(app);
-				}
-			});
+			.on(el, EventKind::Click, move |app: &mut A, _| click(app));
+		self.ui.on(el, EventKind::KeyDown, move |app: &mut A, ev| {
+			if matches!(ev.key, Some(Key::Space | Key::Enter))
+				&& !(ev.mods.primary || ev.mods.secondary || ev.mods.alt)
+			{
+				ev.prevent();
+				ev.stop();
+				f(app);
+			}
+		});
 	}
 
 	/// Records borrowed source bytes without allocating a source-map tree.
@@ -2284,6 +2316,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 
 	/// `div.tbl > table > thead + tbody`, cells aligned per column.
+	/// `div.tbl > table > thead + tbody`, cells aligned per column. With
+	/// columns of prose ([`detail_columns`]; not in a mapped editor, whose
+	/// runs follow the cells in place) each row is a record
+	/// ([`Self::table_record`]) and the head names the columns left beside it.
 	fn table(
 		&mut self,
 		parent: NodeId,
@@ -2293,14 +2329,27 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	) -> NodeId {
 		let wrap = self.el(parent, Tag::Div, &["tbl"]);
 		let table = self.el(wrap, Tag::Table, &[]);
+		let details = if self.sink.is_none() {
+			detail_columns(head, rows)
+		} else {
+			None
+		};
+		let under = |k: usize| details.as_ref().is_some_and(|d| d.get(k) == Some(&true));
 		// An HTML table without a header row has none.
 		if !head.is_empty() {
 			let thead = self.el(table, Tag::Thead, &[]);
 			let tr = self.el(thead, Tag::Tr, &[]);
-			for (k, content) in head.iter().enumerate() {
+			for (k, content) in head.iter().enumerate().filter(|&(k, _)| !under(k)) {
 				let th = self.cell(tr, Tag::Th, align.get(k).copied());
 				self.content(th, content);
 			}
+		}
+		if let Some(details) = &details {
+			let labels: Vec<Cow<'_, str>> = head.iter().map(|h| plain(h)).collect();
+			for row in rows {
+				self.table_record(table, align, details, &labels, row);
+			}
+			return wrap;
 		}
 		let tbody = self.el(table, Tag::Tbody, &[]);
 		for row in rows {
@@ -2308,25 +2357,84 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			self.source_row(tr, |this| {
 				for (k, cell) in row.iter().enumerate() {
 					let td = this.cell(tr, Tag::Td, align.get(k).copied());
-					match cell {
-						Cell::Inline(content) => this.content(td, content),
-						Cell::Severity { level, text } => {
-							let pill = this.el(td, Tag::Span, &["sev", level.class()]);
-							// The colored dot repeats the level the text names.
-							let dot = this.el(pill, Tag::I, &[]);
-							this.ui.set_attr(dot, "aria-hidden", "true");
-							this.source_text(pill, text);
-						},
-					}
+					this.cell_content(td, cell);
 				}
 			});
 		}
 		wrap
 	}
 
-	/// Draws a list item or table row `el` with `draw`, recording the source
-	/// bytes it draws as its source row ([`Built::source_rows`]; rows nested
-	/// in it come first).
+	/// Table row `row` as `tbody.md-rec.open > tr.md-sum + tr.md-det`: the
+	/// summary row holds the columns not in `details`, a chevron leading its
+	/// first cell; the details row's one cell lists the `details` columns
+	/// under their heads (`labels`) in a `dl`. The first cell (click, Space
+	/// or Enter) folds the details.
+	fn table_record(
+		&mut self,
+		table: NodeId,
+		align: &[Align],
+		details: &[bool],
+		labels: &[Cow<'_, str>],
+		row: &[Cell<'_>],
+	) {
+		let rec = self.el(table, Tag::Tbody, &["md-rec", "open"]);
+		let sum = self.el(rec, Tag::Tr, &["md-sum"]);
+		let det = self.el(rec, Tag::Tr, &["md-det"]);
+		let td = self.el(det, Tag::Td, &[]);
+		let span = details.iter().filter(|&&d| !d).count();
+		self.ui.set_attr(td, "colspan", span.to_string());
+		let list = self.el(td, Tag::Dl, &[]);
+		let mut head = None;
+		self.source_row(rec, |this| {
+			for (k, cell) in row.iter().enumerate() {
+				if details.get(k) == Some(&true) {
+					let dt = this.el(list, Tag::Dt, &[]);
+					this
+						.ui
+						.append_text(dt, labels.get(k).map_or("", |l| l.as_ref()));
+					let dd = this.el(list, Tag::Dd, &[]);
+					this.cell_content(dd, cell);
+				} else {
+					let td = this.cell(sum, Tag::Td, align.get(k).copied());
+					if k == 0 {
+						this.icon(td, Icon::ChevR, &["md-chev"]);
+						head = Some(td);
+					}
+					this.cell_content(td, cell);
+				}
+			}
+		});
+		let Some(head) = head else {
+			return;
+		};
+		self.ui.set_attr(head, "tabindex", "0");
+		self.ui.set_attr(sum, "aria-expanded", "true");
+		self.on_press(head, move |app: &mut A| {
+			let ui = app.ui();
+			let open = !ui.has_class(rec, "open");
+			ui.toggle_class(rec, "open", open);
+			ui.set_attr(sum, "aria-expanded", if open { "true" } else { "false" });
+		});
+	}
+
+	/// Draws body cell `cell` into `el`: its inline content, or a severity
+	/// pill.
+	fn cell_content(&mut self, el: NodeId, cell: &Cell<'_>) {
+		match cell {
+			Cell::Inline(content) => self.content(el, content),
+			Cell::Severity { level, text } => {
+				let pill = self.el(el, Tag::Span, &["sev", level.class()]);
+				// The colored dot repeats the level the text names.
+				let dot = self.el(pill, Tag::I, &[]);
+				self.ui.set_attr(dot, "aria-hidden", "true");
+				self.source_text(pill, text);
+			},
+		}
+	}
+
+	/// Draws a list item, table row or record `el` with `draw`, recording the
+	/// source bytes it draws as its source row ([`Built::source_rows`]; rows
+	/// nested in it come first).
 	fn source_row(&mut self, el: NodeId, draw: impl FnOnce(&mut Self)) {
 		let outer = self.drawn.take();
 		draw(self);

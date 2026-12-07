@@ -4,7 +4,7 @@
 
 use stencil_markdown::{Block, ListItem};
 
-use super::{EmbedFence, embed::embed};
+use super::{EmbedFence, detail_columns, embed::embed};
 
 /// A code line's height (px).
 pub const CODE_LINE: f32 = 21.25;
@@ -47,7 +47,11 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 				.sum::<f32>()
 				+ 16.0
 		},
-		Block::Table { rows, .. } => TABLE_HEAD + rows.len() as f32 * TABLE_LINE + 26.0,
+		Block::Table { head, rows, .. } => {
+			// A record's details: a line per column under its row.
+			let under = detail_columns(head, rows).map_or(0, |d| d.iter().filter(|&&p| p).count());
+			TABLE_HEAD + (rows.len() * (1 + under)) as f32 * TABLE_LINE + 26.0
+		},
 		Block::Code { lang, text, closed } => {
 			let fence = EmbedFence { index: None, lang, source: text, partial: streaming && !closed };
 			embed::<A>(lang)

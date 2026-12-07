@@ -765,6 +765,58 @@ fn details_spanning_blocks_fold_them_until_the_summary_opens_it() {
 	assert!(app.ui.has_class(hidden, "md-shut"), "and closes it");
 }
 
+/// A table with two prose columns draws each row as a record: the short
+/// columns stay in the grid under their heads, the prose lists under the row
+/// by its head, open until the row's first cell folds it. A table with one
+/// prose column stays a grid.
+#[test]
+fn prose_columns_fold_under_their_row() {
+	let long = "word ".repeat(40);
+	let src = format!(
+		"| Class | Files | Cause | Fix |\n|---|---:|---|---|\n| Real | 2 | {long}| {long}|\n| \
+		 Artifact | 1 | short | short |\n\n| Name | Notes |\n|---|---|\n| a | {long}|"
+	);
+	let (mut app, md) = mount(&src);
+	let ui = &app.ui;
+	let tables = with_class(ui, md, "tbl");
+	let [records, grid] = tables[..] else {
+		panic!("two tables");
+	};
+	let texts = |els: &[(&str, NodeId)]| {
+		els.iter()
+			.map(|&(_, el)| ui.text_content(el).trim().to_owned())
+			.collect::<Vec<_>>()
+	};
+	let table = elements(ui, records)[0].1;
+	let groups = elements(ui, table);
+	let head = elements(ui, groups[0].1)[0].1;
+	assert_eq!(texts(&elements(ui, head)), ["Class", "Files"]);
+	assert_eq!(with_class(ui, table, "md-rec").len(), 2, "a record per row");
+	let rows = elements(ui, groups[1].1);
+	let [(_, sum), (_, det)] = rows[..] else {
+		panic!("a summary row over a details row");
+	};
+	assert_eq!(texts(&elements(ui, sum)), ["Real", "2"]);
+	let list = elements(ui, elements(ui, det)[0].1)[0].1;
+	let items = elements(ui, list);
+	let labels: Vec<_> = items
+		.iter()
+		.filter(|&&(tag, _)| tag == "dt")
+		.copied()
+		.collect();
+	assert_eq!(texts(&labels), ["Cause", "Fix"]);
+	assert!(ui.node(det).layout().has_box, "open at first");
+	let first = elements(ui, sum)[0].1;
+	let grid_rows = with_class(ui, grid, "md-rec");
+	assert!(grid_rows.is_empty(), "one prose column keeps the grid");
+
+	click(&mut app, first);
+	assert!(!app.ui.node(det).layout().has_box, "the first cell folds the details");
+	assert_eq!(attr(&app.ui, sum, "aria-expanded").as_deref(), Some("false"));
+	click(&mut app, first);
+	assert!(app.ui.node(det).layout().has_box, "and opens them again");
+}
+
 /// With sources on, a complete figure's Source toggle swaps its drawing for
 /// its fence's code and back, its Copy copies that code and a click on its
 /// drawing reports the figure; a figure still streaming offers none of them.

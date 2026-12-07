@@ -203,21 +203,54 @@
 	.md-summary {
 		margin: 0 0 8px;
 		font-weight: 600;
-		.md-chev {
-			display: inline-block;
-			width: 12px;
-			height: 12px;
-			margin-right: 6px;
-			vertical-align: -1px;
-			color: var(--t3);
-			transition: transform 0.15s var(--ease);
-		}
+	}
+	:is(.md-summary, .md-sum) .md-chev {
+		display: inline-block;
+		width: 12px;
+		height: 12px;
+		margin-right: 6px;
+		vertical-align: -1px;
+		color: var(--t3);
+		transition: transform 0.15s var(--ease);
 	}
 	.md-details.toggle > .md-summary {
 		cursor: pointer;
 	}
-	.md-details.open > .md-summary .md-chev {
+	:is(.md-details.open > .md-summary, .md-rec.open > .md-sum) .md-chev {
 		transform: rotate(90deg);
+	}
+	/* a table whose prose columns moved under each row (Builder::table): a record per row, one
+	   rule under it, its first cell folding the details */
+	.md-rec {
+		> .md-sum > td:first-child {
+			cursor: pointer;
+		}
+		&:not(.open) > .md-det {
+			display: none;
+		}
+		&.open > .md-sum > td,
+		&:last-child:not(.open) > .md-sum > td {
+			border-bottom: 0;
+		}
+		&:not(:last-child) > .md-det > td {
+			border-bottom: 1px solid var(--l1);
+		}
+		> .md-det > td {
+			padding-top: 0;
+		}
+		dl {
+			display: grid;
+			grid-template-columns: 9em minmax(0, 1fr);
+			gap: 6px 16px;
+			margin: 0;
+		}
+		dt {
+			font-weight: 500;
+			color: var(--t3);
+		}
+		dd {
+			margin: 0;
+		}
 	}
 	.md-details:not(.open) > .md-details-body {
 		display: none;

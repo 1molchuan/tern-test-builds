@@ -60,17 +60,31 @@ pub fn plain<'a>(nodes: &[Inline<'a>]) -> Cow<'a, str> {
 
 /// Appends the plain text of `nodes` to `out`.
 fn push_plain(out: &mut String, nodes: &[Inline<'_>]) {
+	each_plain(nodes, &mut |s| out.push_str(s));
+}
+
+/// The characters of the plain text of `nodes` ([`plain`]), counted
+/// without building it.
+pub fn plain_len(nodes: &[Inline<'_>]) -> usize {
+	let mut len = 0;
+	each_plain(nodes, &mut |s| len += s.chars().count());
+	len
+}
+
+/// Calls `f` with each piece of the plain text of `nodes` ([`plain`]), in
+/// order.
+fn each_plain(nodes: &[Inline<'_>], f: &mut impl FnMut(&str)) {
 	for node in nodes {
 		match node {
-			Inline::Text(text) | Inline::Code { text, .. } => out.push_str(text),
-			Inline::Math { tex, .. } => out.push_str(tex),
-			Inline::Swatch { text, .. } => out.push_str(text),
-			Inline::Image { alt, .. } => out.push_str(alt),
-			Inline::SoftBreak | Inline::Break => out.push(' '),
+			Inline::Text(text) | Inline::Code { text, .. } => f(text),
+			Inline::Math { tex, .. } => f(tex),
+			Inline::Swatch { text, .. } => f(text),
+			Inline::Image { alt, .. } => f(alt),
+			Inline::SoftBreak | Inline::Break => f(" "),
 			Inline::Link { content, .. }
 			| Inline::Strong(content)
 			| Inline::Em(content)
-			| Inline::Del(content) => push_plain(out, content),
+			| Inline::Del(content) => each_plain(content, f),
 			Inline::Html(_) => {},
 		}
 	}
