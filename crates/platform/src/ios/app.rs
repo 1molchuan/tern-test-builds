@@ -635,6 +635,7 @@ impl StencilViewController {
 			(bounds.size.height - top - bottom).max(0.0),
 		);
 		uikit::set_frame(&self.ivars().stencil, frame);
+		self.ivars().stencil.frame_set();
 	}
 
 	/// How far the keyboard of a frame-change `notification` reaches up into

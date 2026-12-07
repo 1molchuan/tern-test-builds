@@ -2788,6 +2788,21 @@ impl StencilView {
 		self.ivars().resizing.get()
 	}
 
+	/// The controller set the view's frame. Set while one of the app's
+	/// callbacks runs (its sync asking to run under the status bar or the
+	/// home indicator, as a rotation's `layoutSubviews` reports the size
+	/// that flips its layout), the new size is reported as that callback
+	/// returns: `UIKit` does not lay the view out again for a frame set
+	/// inside its own `layoutSubviews`, so the app would keep the old size
+	/// until something else (the keyboard) moved the view. Elsewhere the
+	/// next layout pass reports it.
+	pub(crate) fn frame_set(&self) {
+		let iv = self.ivars();
+		if iv.attached.get() && iv.client.borrow().is_none() {
+			iv.queued.borrow_mut().push(Queued::Resize);
+		}
+	}
+
 	/// Presents the frames drawn while `on` inside the Core Animation
 	/// transaction (`presentsWithTransaction`): the drawable of a size change
 	/// shows in the same commit as the view's new bounds, instead of the old
@@ -2817,6 +2832,10 @@ impl StencilView {
 		}
 		let requested = iv.frame_requested.replace(false);
 		let now = CACurrentMediaTime();
+		// Reported before the app runs: a size its callback sets
+		// ([`Self::frame_set`]) is reported after it against this one, and
+		// stays the last reported.
+		iv.reported.set(Some((size, scale)));
 		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size.as_size(), scale);
@@ -2825,11 +2844,11 @@ impl StencilView {
 		});
 		self.set_resizing(false);
 		if ran.is_none() {
+			iv.reported.set(previous);
 			iv.frame_requested.set(requested);
 			iv.queued.borrow_mut().push(Queued::Resize);
 			return;
 		}
-		iv.reported.set(Some((size, scale)));
 		match previous {
 			None => tracing::info!(width = size.w, height = size.h, scale = scale, "window created"),
 			Some((_, old)) if old.to_bits() != scale.to_bits() => {
