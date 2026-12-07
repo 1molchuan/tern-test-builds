@@ -382,6 +382,14 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	if let Some(longest) = cs.px_opt(P::StencilTableBreak, basis) {
 		yield_long_words(tree, &slots, &mut min, &max, longest, room);
 	}
+	// `-stencil-table-floor`: a column wanting more than the floor keeps at
+	// least that much, so short of room the table overflows (its scroller
+	// scrolls) rather than squeezing prose to a few words a line.
+	if let Some(floor) = cs.px_opt(P::StencilTableFloor, basis) {
+		for (lo, &hi) in min.iter_mut().zip(&max) {
+			*lo = lo.max(hi.min(floor));
+		}
+	}
 	let sum_min: f32 = min.iter().sum();
 	let sum_max: f32 = max.iter().sum();
 	let content_w = if outer.is_some() {

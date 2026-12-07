@@ -292,11 +292,15 @@
 	}
 }
 .tbl {
+	/* what the first column paints over the columns scrolling under it */
+	--tbl-bg: var(--card);
 	margin: 4px 0 22px;
 	border-radius: 12px;
 	box-shadow: 0 0 0 1px var(--l2);
 	overflow: auto;
-	background: var(--card);
+	background: var(--tbl-bg);
+	scroll-timeline-name: --tbl;
+	scroll-timeline-axis: inline;
 }
 .md {
 	/* the widest column wraps first: dates, hashes and other short cells stay on one line. Heads
@@ -306,8 +310,22 @@
 		width: 100%;
 		border-collapse: collapse;
 		-stencil-table-shrink: widest;
+		/* short of room a column keeps a readable width and the table scrolls (.tbl) */
+		-stencil-table-floor: min(14em, 45%);
 		font-size: 13px;
 		line-height: 1.5;
+	}
+	/* a table wider than its box scrolls under its first column, which stays; a rule marks the
+	   edge once anything is under it (the --tbl timeline is inactive while everything fits) */
+	tr:not(.md-det) > :is(th, td):first-child {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		animation: tbl-pin linear both;
+		animation-timeline: --tbl;
+	}
+	td:first-child {
+		background: var(--tbl-bg);
 	}
 	th {
 		text-align: left;
@@ -329,6 +347,12 @@
 	}
 	td code {
 		font-size: 12px;
+	}
+}
+@keyframes tbl-pin {
+	1%,
+	to {
+		box-shadow: 1px 0 0 var(--l2);
 	}
 }
 .sev {

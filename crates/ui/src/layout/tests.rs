@@ -587,6 +587,33 @@ fn table_break_breaks_a_long_word_only_short_of_room() {
 }
 
 #[test]
+fn table_floor_keeps_prose_columns_readable_and_overflows_short_of_room() {
+	// `-stencil-table-floor: 50%`: short of room each prose column keeps half
+	// the container and the table overflows it, where auto layout squeezes
+	// them to fit; the date, wanting less than the floor, keeps its width.
+	let mut d = doc(
+		"table{border-collapse:collapse}td{padding:0}.floor \
+		 table{-stencil-table-floor:50%}.wide{width:4000px}.tight{width:300px}",
+	);
+	let texts = [
+		"06-14",
+		"Brought the ladder back, but only for waits on a message from another agent",
+		"Rescanned work folds before mounting and mounted folded blocks as stubs",
+	];
+	let natural = table_row(&mut d, "wide floor", &texts);
+	let squeezed = table_row(&mut d, "tight", &texts);
+	let floored = table_row(&mut d, "tight floor", &texts);
+	d.flush();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>();
+	let (natural, squeezed, floored) = (w(&natural), w(&squeezed), w(&floored));
+	assert!(natural[1] > 300.0, "with room every column keeps its line: {natural:?}");
+	assert!(near(squeezed.iter().sum(), 300.0) && squeezed[1] < 150.0, "{squeezed:?}");
+	assert!(near(floored[1], 150.0) && near(floored[2], 150.0), "{floored:?}");
+	assert!(near(floored[0], natural[0]), "the date keeps its width: {floored:?}");
+	assert!(floored.iter().sum::<f32>() > 300.0, "the table overflows: {floored:?}");
+}
+
+#[test]
 fn percent_max_width_chip_widens_its_table_column_to_its_longest_word() {
 	// A chip that wraps inside its own box (inline-block, `max-width: 100%`)
 	// adds its own min-content width to its cell's: the column fits the

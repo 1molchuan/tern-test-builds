@@ -206,7 +206,12 @@
 .sf-md .md hr {
 	margin: calc(0.5 * var(--sf-lh)) 0;
 }
+/* a table wider than the text scrolls sideways under its first column, which stays: once anything
+   is under it, it covers it with the pane's fill (at rest the pane shows through, whatever paints
+   it); while columns hide past the right edge, that edge fades. Both timelines are inactive while
+   everything fits */
 .sf-md .md .tbl {
+	--tbl-bg: var(--sp-node, var(--tv-bg, var(--panel)));
 	margin: 12px 0;
 	overflow-x: auto;
 	overflow-y: hidden;
@@ -214,6 +219,30 @@
 	border-radius: 0;
 	box-shadow: none;
 	background: none;
+	scroll-timeline-name: --tbl;
+	scroll-timeline-axis: inline;
+	animation: sf-tbl-edge linear both;
+	animation-timeline: scroll(self inline);
+}
+.sf-md .md tr:not(.md-det) > :is(th, td):first-child {
+	position: sticky;
+	left: 0;
+	z-index: 1;
+	animation: sf-tbl-pin linear both;
+	animation-timeline: --tbl;
+}
+@keyframes sf-tbl-pin {
+	1%,
+	to {
+		background-color: var(--tbl-bg);
+		box-shadow: 1px 0 0 var(--l1);
+	}
+}
+@keyframes sf-tbl-edge {
+	from,
+	96% {
+		mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent);
+	}
 }
 /* tables share the surrounding prose's line box: a cell-height pitch under sans prose is shorter than
    an inline code chip's padded background, so chips on wrapped lines overlap their neighbours */
@@ -222,6 +251,7 @@
 	font-size: inherit;
 	line-height: inherit;
 	-stencil-table-break: 16em;
+	-stencil-table-floor: min(14em, 45%);
 }
 /* cells keep their words whole: `anywhere` (from .md) drops a column's min-content to one letter, so auto
    layout split "Before" to fund the wide column. `break-word` breaks only a word longer than 16em (an

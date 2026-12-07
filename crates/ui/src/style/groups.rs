@@ -197,7 +197,14 @@ const GROUPS: &[&[Property]] = {
 			P::AppRegion,
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
-		&[P::Content, P::All, P::StencilTableShrink, P::StencilTableBreak, P::FieldSizing],
+		&[
+			P::Content,
+			P::All,
+			P::StencilTableShrink,
+			P::StencilTableBreak,
+			P::StencilTableFloor,
+			P::FieldSizing,
+		],
 		&[
 			P::StopColor,
 			P::StopOpacity,
