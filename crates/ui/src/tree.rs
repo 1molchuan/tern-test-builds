@@ -1494,7 +1494,7 @@ impl Document {
 
 	/// Removes every child of `id`.
 	pub fn clear_children(&mut self, id: NodeId) {
-		crate::memo::leaving(self, id);
+		crate::memo::clearing(self, id);
 		// While they still stand where the `:has()` they leave are anchored.
 		for index in 0..self.nodes[id].children.len() {
 			let child = self.nodes[id].children[index];
@@ -1574,8 +1574,8 @@ impl Document {
 				text.clone_into(current);
 				crate::extension::text_changed(self, id);
 				if flips
-					&& self.styles.tests_empty()
 					&& let Some(parent) = self.nodes[id].parent
+					&& self.styles.tests_empty(&self.nodes[parent])
 					&& self.nodes[parent]
 						.children
 						.iter()

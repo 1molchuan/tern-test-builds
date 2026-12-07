@@ -193,10 +193,46 @@ struct Snapshot {
 	sizes: SmallVec<[(u64, RememberedSize); 8]>,
 }
 
+/// Clearing leaves `id` in its slot: no sibling's path changes. An ordinary
+/// subtree with no memo state can therefore be emptied without locating or
+/// visiting its enclosing item. Include `id`: clearing can change its own
+/// remembered box's child-count fingerprint.
+pub fn clearing(doc: &mut Document, id: NodeId) {
+	if doc.virtuals.is_empty()
+		|| !doc
+			.children(id)
+			.iter()
+			.any(|&child| doc.nodes[child].pseudo.is_none())
+	{
+		return;
+	}
+	let mut stack = SmallVec::<[NodeId; 16]>::new();
+	stack.push(id);
+	while let Some(node) = stack.pop() {
+		let n = &doc.nodes[node];
+		if n.pseudo.is_some() {
+			continue;
+		}
+		if (n.visibility.auto && n.visibility.remembered.is_some())
+			|| doc
+				.virtuals
+				.get(&node)
+				.and_then(crate::items::Virtual::keyed_extents)
+				.is_some()
+		{
+			leaving(doc, id);
+			return;
+		}
+		stack.extend_from_slice(&n.children);
+	}
+}
+
 /// Captures mounted metadata, never logical extents. Call before unlinking
 /// an element or extracting its children, even during bottom-up teardown.
 pub fn leaving(doc: &mut Document, id: NodeId) {
-	if doc.virtuals.is_empty() || !doc.contains(id) {
+	// A generated child neither owns a memo path nor shifts ordinary indices.
+	// Text children, on the other hand, do count in `Indices`.
+	if doc.virtuals.is_empty() || !doc.contains(id) || doc.nodes[id].pseudo.is_some() {
 		return;
 	}
 	let mut indices = Indices::default();
@@ -690,6 +726,26 @@ mod tests {
 		assert!(
 			doc.memos.items[&outer].is_empty(),
 			"deleting the owner frees the whole retained subtree"
+		);
+	}
+
+	#[test]
+	fn clearing_a_remembered_box_keeps_its_pre_clear_fingerprint() {
+		let (mut doc, outer, item, before, ..) = nested(4);
+		doc.append_text(before, "content");
+		doc.clear_children(before);
+		doc.remove(item);
+		// Restore runs only after the replacement has its original children.
+		let item = element(&mut doc, outer);
+		let before = element(&mut doc, item);
+		doc.append_text(before, "content");
+		doc.nodes[before].visibility.auto = true;
+		super::arrived(&mut doc, before);
+		doc.set_mounted_items(outer, 0, &[item]);
+		super::restore(&mut doc);
+		assert_eq!(
+			doc.nodes[before].visibility.remembered,
+			Some(stencil_math::Size::new(80.0, 20.0))
 		);
 	}
 
