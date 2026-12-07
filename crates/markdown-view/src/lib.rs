@@ -2318,8 +2318,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// `div.tbl > table > thead + tbody`, cells aligned per column.
 	/// `div.tbl > table > thead + tbody`, cells aligned per column. With
 	/// columns of prose ([`detail_columns`]; not in a mapped editor, whose
-	/// runs follow the cells in place) each row is a record
-	/// ([`Self::table_record`]) and the head names the columns left beside it.
+	/// runs follow the cells in place) the table is `.md-recs`, each row a
+	/// record ([`Self::table_record`]), and the head names the columns left
+	/// beside it.
 	fn table(
 		&mut self,
 		parent: NodeId,
@@ -2340,11 +2341,16 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			let thead = self.el(table, Tag::Thead, &[]);
 			let tr = self.el(thead, Tag::Tr, &[]);
 			for (k, content) in head.iter().enumerate().filter(|&(k, _)| !under(k)) {
-				let th = self.cell(tr, Tag::Th, align.get(k).copied());
+				let mut th = self.cell(tr, Tag::Th, align.get(k).copied());
+				// The titles' head stands where they do, after the chevrons.
+				if k == 0 && details.is_some() {
+					th = self.el(th, Tag::Div, &["md-rec-t"]);
+				}
 				self.content(th, content);
 			}
 		}
 		if let Some(details) = &details {
+			self.ui.add_class(table, "md-recs");
 			let labels: Vec<Cow<'_, str>> = head.iter().map(|h| plain(h)).collect();
 			for row in rows {
 				self.table_record(table, align, details, &labels, row);
@@ -2365,10 +2371,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 
 	/// Table row `row` as `tbody.md-rec.open > tr.md-sum + tr.md-det`: the
-	/// summary row holds the columns not in `details`, a chevron leading its
-	/// first cell; the details row's one cell lists the `details` columns
-	/// under their heads (`labels`) in a `dl`. The first cell (click, Space
-	/// or Enter) folds the details.
+	/// summary row holds the columns not in `details`, its first cell a
+	/// chevron beside the title (`div.md-rec-t`); the details row's one cell
+	/// lists the `details` columns under their heads (`labels`) in a `dl`.
+	/// The first cell (click, Space or Enter) folds the details.
 	fn table_record(
 		&mut self,
 		table: NodeId,
@@ -2399,8 +2405,11 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					if k == 0 {
 						this.icon(td, Icon::ChevR, &["md-chev"]);
 						head = Some(td);
+						let title = this.el(td, Tag::Div, &["md-rec-t"]);
+						this.cell_content(title, cell);
+					} else {
+						this.cell_content(td, cell);
 					}
-					this.cell_content(td, cell);
 				}
 			}
 		});

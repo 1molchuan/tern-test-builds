@@ -205,13 +205,15 @@
 		font-weight: 600;
 	}
 	:is(.md-summary, .md-sum) .md-chev {
-		display: inline-block;
 		width: 12px;
 		height: 12px;
-		margin-right: 6px;
-		vertical-align: -1px;
 		color: var(--t3);
 		transition: transform 0.15s var(--ease);
+	}
+	.md-summary .md-chev {
+		display: inline-block;
+		margin-right: 6px;
+		vertical-align: -1px;
 	}
 	.md-details.toggle > .md-summary {
 		cursor: pointer;
@@ -220,10 +222,25 @@
 		transform: rotate(90deg);
 	}
 	/* a table whose prose columns moved under each row (Builder::table): a record per row, one
-	   rule under it, its first cell folding the details */
+	   rule under it, its first cell folding the details. The chevron stands before the title;
+	   the titles' head, a title's wrapped lines and the details under it share one edge */
+	.md-recs {
+		--md-rec-in: 20px;
+	}
+	.md-rec-t {
+		margin-left: var(--md-rec-in);
+	}
 	.md-rec {
 		> .md-sum > td:first-child {
 			cursor: pointer;
+			.md-chev {
+				float: left;
+				/* centered on the title's first line */
+				margin-top: calc((1lh - 12px) / 2);
+			}
+		}
+		.md-rec-t {
+			font-weight: 600;
 		}
 		&:not(.open) > .md-det {
 			display: none;
@@ -239,17 +256,20 @@
 			padding-top: 0;
 		}
 		dl {
-			display: grid;
-			grid-template-columns: 9em minmax(0, 1fr);
-			gap: 6px 16px;
-			margin: 0;
+			margin: 0 0 0 var(--md-rec-in);
 		}
+		/* each column's head over its text: the details keep the title's edge */
 		dt {
+			margin-top: 8px;
+			font-size: 12px;
 			font-weight: 500;
 			color: var(--t3);
 		}
+		dt:first-child {
+			margin-top: 0;
+		}
 		dd {
-			margin: 0;
+			margin: 2px 0 0;
 		}
 	}
 	.md-details:not(.open) > .md-details-body {
