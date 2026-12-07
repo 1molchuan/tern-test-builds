@@ -33,13 +33,13 @@ use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{MarkdownView, OnImage, Picture};
+use stencil_media::{Svg, SvgFonts};
 use stencil_notebook::MimeBundle;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
-	text::SvgFonts,
 };
 
 use crate::{
@@ -133,8 +133,8 @@ struct Done {
 enum Decoded {
 	/// Raster pixels with their natural CSS size.
 	Raster(Raster),
-	/// Parsed SVG commands, independent of the device scale.
-	Vector(Arc<gfx::Svg>),
+	/// Parsed SVG document, independent of the device scale.
+	Vector(Svg),
 }
 
 /// A decoded raster image, ready to upload.
@@ -157,8 +157,8 @@ enum Slot {
 	Landed(Raster),
 	/// Uploaded raster.
 	Ready(ImageKey, gfx::Size),
-	/// Retained SVG commands.
-	Vector(Arc<gfx::Svg>),
+	/// Retained SVG document.
+	Vector(Svg),
 	/// Unreadable.
 	Missing,
 }
@@ -345,7 +345,7 @@ impl Images {
 		upload(ui, entry);
 		let picture = match &entry.slot {
 			Slot::Ready(image, size) => Picture::Ready { key: *image, size: *size },
-			Slot::Vector(svg) => Picture::Vector { svg: Arc::clone(svg) },
+			Slot::Vector(svg) => Picture::Vector { svg: svg.clone() },
 			Slot::Loading(size) => Picture::Loading { size: *size },
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
@@ -369,7 +369,7 @@ impl Images {
 			entry.pinned |= pinned;
 			return;
 		}
-		let fonts = ui.fonts.svg_fonts();
+		let fonts = SvgFonts::of(&mut ui.fonts);
 		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
 			slot: Slot::Loading(hint),
@@ -661,9 +661,8 @@ fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<(Decoded, Arc<[u8]>)
 		let size = gfx::Size::new(bitmap.width as f32, bitmap.height as f32);
 		return Ok((Decoded::Raster(raster(bitmap.premultiply(), size)), bytes));
 	}
-	let db = fonts.and_then(|fonts| fonts.database_for(&bytes));
-	let svg = stencil_image::svg::Svg::parse_with_fonts(&bytes, db).map_err(|e| e.to_string())?;
-	Ok((Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))), bytes))
+	let svg = Svg::parse(&bytes, fonts).map_err(|e| e.to_string())?;
+	Ok((Decoded::Vector(svg), bytes))
 }
 
 /// A raster from `bitmap`, halved until it fits [`MAX_SIDE`].
@@ -931,14 +930,14 @@ mod tests {
 			)
 			.unwrap();
 		let source = Source::Bytes(Arc::from(&markup[..]));
-		let (Decoded::Vector(svg), _) = run(&source, Some(&fonts.svg_fonts())).unwrap() else {
+		let (Decoded::Vector(svg), _) = run(&source, Some(&SvgFonts::of(&mut fonts))).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
-		assert!(svg.shapes() > 0, "the text is drawn: its glyphs are shapes");
-		let (Decoded::Vector(fontless), _) = run(&source, None).unwrap() else {
+		assert!(svg.drawing().shapes() > 0, "the text is drawn: its glyphs are shapes");
+		let (Decoded::Vector(system), _) = run(&source, None).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
-		assert_eq!(fontless.shapes(), 0, "no fonts, no glyphs");
+		assert!(system.drawing().shapes() > 0, "system fonts supply glyphs without a host registry");
 	}
 
 	#[test]

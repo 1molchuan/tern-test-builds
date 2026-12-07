@@ -35,6 +35,7 @@ use stencil_color::Rgba8;
 use stencil_diagram::{Diagram, Fonts, Parsed, Theme};
 use stencil_hash::HashMap;
 use stencil_kit::Theme as Appearance;
+use stencil_media::{Drawing, Look};
 use stencil_thread::Wake;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
@@ -557,7 +558,7 @@ struct Done {
 	/// The render, `None` when merman rejected the source.
 	diagram: Option<Arc<Diagram>>,
 	/// Retained geometry, `None` when SVG parsing failed.
-	drawing: Option<gfx::Svg>,
+	drawing: Option<Arc<Drawing>>,
 }
 
 /// Diagrams prepared off the UI thread and retained at every drawing size.
@@ -567,7 +568,7 @@ struct Drawings {
 	/// Keys sent and not received yet.
 	pending: HashMap<CacheKey, Pending>,
 	/// Retained drawings; `None` caches a preparation failure.
-	ready:   HashMap<CacheKey, Used<Option<Rc<gfx::Svg>>>>,
+	ready:   HashMap<CacheKey, Used<Option<Arc<Drawing>>>>,
 }
 
 /// A job in flight, possibly awaited by a visible fence.
@@ -642,9 +643,7 @@ impl Drawings {
 
 	/// Caches a finished result, including rejection by the renderer.
 	fn finished(&mut self, done: Done) {
-		self
-			.ready
-			.insert(done.key, Used::new(done.drawing.map(Rc::new)));
+		self.ready.insert(done.key, Used::new(done.drawing));
 		DIAGRAMS.with_borrow_mut(|cache| {
 			cache
 				.entry(done.key)
@@ -678,7 +677,7 @@ impl Jobs {
 			Parsed::new(diagram, &self.fonts)
 				.inspect_err(|e| tracing::debug!(error = %e, "cannot parse a diagram"))
 				.ok()
-				.map(|parsed| gfx::Svg::new(Arc::clone(parsed.tree())))
+				.map(|parsed| Arc::clone(parsed.svg().drawing()))
 		});
 		Done { key, diagram, drawing }
 	}
@@ -911,7 +910,7 @@ fn place(fit: DiagramFit, rect: gfx::Rect, w: f32, h: f32) -> Option<(gfx::Rect,
 
 /// Retained geometry for a source and theme, requesting it only once. Until
 /// parsing finishes, ask for another frame.
-fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: CacheKey) -> Option<Rc<gfx::Svg>> {
+fn drawing(cx: &PaintCx<'_>, diagram: &Arc<Diagram>, key: CacheKey) -> Option<Arc<Drawing>> {
 	let (drawing, waiting) = DRAWINGS.with_borrow_mut(|drawings| {
 		drawings.receive(|_| false);
 		drawings.request(key, None, || Work::Prepare(Arc::clone(diagram)));
@@ -959,7 +958,7 @@ struct Shot {
 	/// Its source and theme.
 	key:     CacheKey,
 	/// The retained geometry.
-	drawing: Rc<gfx::Svg>,
+	drawing: Arc<Drawing>,
 	/// The diagram's size in CSS px.
 	size:    (f32, f32),
 }
@@ -1038,7 +1037,7 @@ fn record(cx: &mut PaintCx<'_>, shot: &Shot, fit: DiagramFit) {
 	}
 	let mut hasher = stencil_hash::hasher();
 	shot.key.hash(&mut hasher);
-	let drawing = Rc::clone(&shot.drawing);
+	let drawing = Arc::clone(&shot.drawing);
 	cx.retained(hasher.finish(), 0, rect, move |cx| {
 		#[cfg(test)]
 		RECORDS.set(RECORDS.get() + 1);
@@ -1049,7 +1048,7 @@ fn record(cx: &mut PaintCx<'_>, shot: &Shot, fit: DiagramFit) {
 		if slice {
 			cx.scene.push_clip(rect, gfx::Radii::ZERO);
 		}
-		drawing.draw(cx.scene, dest, None);
+		drawing.draw(cx.scene, dest, &Look::default());
 		if slice {
 			cx.scene.pop_clip();
 		}

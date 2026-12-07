@@ -61,11 +61,10 @@ mod fonts;
 mod gfx;
 mod i18n;
 mod layout;
+mod outline;
 mod raster;
 mod registrations;
 mod shape;
-#[cfg(feature = "svg")]
-mod svg;
 
 #[cfg(all(target_os = "macos", coretext))]
 pub use backend::prefetch_rasterization;
@@ -76,7 +75,7 @@ pub use bidi::Direction;
 pub use fonts::MissingHook;
 pub use fonts::{
 	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontMetrics, FontSystem,
-	LineHeight, TextStyle, TextTransform, family_key,
+	LineHeight, TextStyle, TextTransform, VectorFontStyle, family_key,
 };
 pub use layout::{
 	Align, BoxAlign, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun, InlineItem, Line,
@@ -85,8 +84,6 @@ pub use layout::{
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap};
 pub use registrations::FontRegistrations;
-#[cfg(feature = "svg")]
-pub use svg::SvgFonts;
 
 /// No-op on macOS's pure-Rust backend, which needs no CoreText
 /// initialization before rasterizing glyphs.

@@ -26,7 +26,9 @@ stencil-input.workspace = true
 stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
 stencil-math.workspace = true
+stencil-media.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }
+stencil-svg.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-tern-icons.workspace = true
@@ -36,7 +38,6 @@ stencil-ui.workspace = true
 stencil-webview.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 xutf.workspace = true
 
 [build-dependencies]

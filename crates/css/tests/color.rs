@@ -36,6 +36,16 @@ fn check(src: &str, expected: Rgba) {
 }
 
 #[test]
+fn legacy_rgb_requires_the_same_unit_for_all_color_channels() {
+	for invalid in ["rgba(0, 50%, 0, 0.5)", "rgba(0%, 127, 0%, 0.5)"] {
+		assert!(parse_value(Property::Color, invalid).is_err(), "{invalid}");
+	}
+	check("rgba(0, 127, 0, 50%)", Rgba([0.0, 127.0 / 255.0, 0.0, 0.5]));
+	check("rgba(0%, 50%, 0%, 0.5)", Rgba([0.0, 0.5, 0.0, 0.5]));
+	check("rgb(0 50% 0 / 50%)", Rgba([0.0, 0.5, 0.0, 0.5]));
+}
+
+#[test]
 fn oklch_reel_palette() {
 	check("oklch(0.77 0.115 210)", Rgba([0.2673, 0.7838, 0.8649, 1.0]));
 	check("oklch(0.76 0.12 150)", Rgba([0.4621, 0.7786, 0.5333, 1.0]));

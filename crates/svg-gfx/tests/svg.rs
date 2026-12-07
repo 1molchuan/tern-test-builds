@@ -1,9 +1,12 @@
-//! Retained SVG compositing compared with resvg across device-scale changes,
-//! and the noise idiom compared with Chrome.
-use std::sync::Arc;
+//! Retained SVG compositing compared with CPU rasterization across device-scale
+//! changes, and the noise idiom compared with Chrome.
+use std::{io::Cursor, sync::Arc};
 
-use stencil_color::Rgba;
-use stencil_gfx::{GlyphImage, GlyphKey, GlyphSource, Gpu, Rect, Renderer, Scene, Svg};
+use stencil_color::{Rgba, Rgba8};
+use stencil_gfx::{GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Rect, Renderer, Scene};
+use stencil_svg::{Options, Tree};
+use stencil_svg_gfx::{Look, Svg};
+use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 struct NoText;
 impl GlyphSource for NoText {
@@ -95,20 +98,27 @@ const NOISE: &[(&str, &str, &[Capture])] = &[
 /// A Chrome capture of a [`NOISE`] case: its device scale and PNG.
 type Capture = (u32, &'static [u8]);
 
-fn render_svg(source: &str) -> stencil_gfx::Image {
-	let tree = Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap());
-	let size = tree.size();
-	let svg = Svg::new(Arc::clone(&tree));
+fn render_svg(source: &str) -> Image {
+	render_with_look(source, &Look::default())
+}
+
+fn render_with_look(source: &str, look: &Look<'_>) -> Image {
+	let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
+	let svg = Svg::new(tree);
 	let gpu = Gpu::new().unwrap();
-	let mut renderer = Renderer::new(&gpu);
+	render_look(&gpu, &mut Renderer::new(&gpu), &svg, look)
+}
+
+fn render_look(gpu: &Gpu, renderer: &mut Renderer, svg: &Svg, look: &Look<'_>) -> Image {
+	let size = svg.size();
 	let mut scene = Scene::new();
-	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.width(), size.height()), None);
+	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), look);
 	renderer.render_to_image(
-		&gpu,
+		gpu,
 		&scene,
 		&mut NoText,
-		size.width() as u32,
-		size.height() as u32,
+		size.w as u32,
+		size.h as u32,
 		1.0,
 		Rgba::TRANSPARENT,
 	)
@@ -143,8 +153,8 @@ fn equal_radial_circles_keep_padded_endpoint_colors() {
 	let image = render_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><radialGradient id="g" cx=".5" cy=".5" r=".25" fr=".25"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"#,
 	);
-	assert_eq!(image.pixel(50, 50), stencil_color::Rgba8::new(255, 0, 0, 255));
-	assert_eq!(image.pixel(95, 50), stencil_color::Rgba8::new(0, 0, 255, 255));
+	assert_eq!(image.pixel(50, 50), Rgba8::new(255, 0, 0, 255));
+	assert_eq!(image.pixel(95, 50), Rgba8::new(0, 0, 255, 255));
 }
 
 #[test]
@@ -152,12 +162,15 @@ fn noise_matches_chrome() {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	for &(name, source, captures) in NOISE {
-		let svg =
-			Svg::new(Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap()));
+		let svg = Svg::new(Arc::new(Tree::from_str(source, &Options::default()).unwrap()));
 		let mut scene = Scene::new();
-		svg.draw(&mut scene, Rect::new(0.0, 0.0, 48.0, 48.0), None);
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, 48.0, 48.0), &Look::default());
 		for &(scale, png) in captures {
-			let chrome = tiny_skia::Pixmap::decode_png(png).unwrap();
+			let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+			let mut chrome = vec![0; reader.output_buffer_size().unwrap()];
+			let capture = reader.next_frame(&mut chrome).unwrap();
+			let channels = capture.color_type.samples();
+			assert!(matches!(capture.color_type, png::ColorType::Rgb | png::ColorType::Rgba));
 			let px = 48 * scale;
 			let ours = renderer.render_to_image(
 				&gpu,
@@ -168,10 +181,17 @@ fn noise_matches_chrome() {
 				scale as f32,
 				Rgba::TRANSPARENT,
 			);
-			assert_eq!((chrome.width(), chrome.height()), (px, px), "{name}");
+			assert_eq!((capture.width, capture.height), (px, px), "{name}");
 			let (mut sum, mut max) = (0u64, 0u8);
-			for (ours, chrome) in ours.pixels.iter().zip(chrome.pixels()) {
-				let chrome = [chrome.red(), chrome.green(), chrome.blue(), chrome.alpha()];
+			for (ours, chrome) in ours
+				.pixels
+				.iter()
+				.zip(chrome[..capture.buffer_size()].chunks_exact(channels))
+			{
+				let chrome =
+					Rgba8::new(chrome[0], chrome[1], chrome[2], chrome.get(3).copied().unwrap_or(255))
+						.premultiply()
+						.0;
 				for (a, b) in ours.premultiply().0.iter().zip(chrome) {
 					let d = a.abs_diff(b);
 					sum += u64::from(d);
@@ -187,35 +207,61 @@ fn noise_matches_chrome() {
 }
 
 #[test]
+fn svg_filters_crop_the_output_and_blends_use_sibling_pixels() {
+	let image = render_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50">
+		<defs>
+			<filter id="blur" filterUnits="userSpaceOnUse" x="30" y="12" width="12" height="12"
+			    color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3"/></filter>
+			<filter id="saturate" color-interpolation-filters="sRGB">
+				<feColorMatrix type="saturate" values="0"/>
+			</filter>
+		</defs>
+		<rect width="24" height="44" fill="yellow"/>
+		<rect x="2" y="2" width="10" height="10" fill="cyan" style="mix-blend-mode: multiply"/>
+		<rect x="2" y="14" width="10" height="10" fill="blue" style="mix-blend-mode: screen"/>
+		<rect x="2" y="26" width="10" height="10" fill="red" filter="url(#saturate)"/>
+		<rect x="32" y="14" width="8" height="8" fill="red" filter="url(#blur)"/>
+		</svg>"#,
+	);
+	assert_eq!(image.pixel(7, 7).0, [0, 255, 0, 255]);
+	assert_eq!(image.pixel(7, 19).0, [255, 255, 255, 255]);
+	let [r, g, b, a] = image.pixel(7, 31).0;
+	assert_eq!([g, b, a], [r, r, 255]);
+	assert!(r.abs_diff(54) <= 1);
+	assert_eq!(image.pixel(29, 18).a(), 0, "blur cannot bleed past the filter region");
+	assert!(image.pixel(30, 18).a() > 0, "blur reaches the crop from the source");
+}
+
+#[test]
 fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
 	for &(name, source) in CASES {
-		let tree = Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap());
+		let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 		let svg = Svg::new(Arc::clone(&tree));
 		let mut scene = Scene::new();
-		svg.draw(&mut scene, Rect::new(0.0, 0.0, 160.0, 96.0), None);
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, 160.0, 96.0), &Look::default());
 		// Keep the higher zoom for the tight comparison of resampled tiles.
 		let enlarged = if name == "patterns" { 16 } else { 4 };
 		for zoom in [1u32, enlarged] {
 			let (w, h) = (160 * zoom, 96 * zoom);
 			let actual =
 				renderer.render_to_image(&gpu, &scene, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
-			let mut expected = tiny_skia::Pixmap::new(w, h).unwrap();
-			expected.fill(tiny_skia::Color::WHITE);
-			resvg::render(
-				&tree,
-				tiny_skia::Transform::from_scale(zoom as f32, zoom as f32),
-				&mut expected.as_mut(),
-			);
+			let expected = rasterize(&tree, &RasterOptions {
+				target: Target::Scale(zoom as f32),
+				background: Some(Rgba8::new(255, 255, 255, 255)),
+				..RasterOptions::default()
+			})
+			.unwrap();
 			let difference: u64 = actual
 				.pixels
 				.iter()
-				.zip(expected.data().as_chunks::<4>().0)
+				.zip(&expected.data)
 				.map(|(a, b)| {
 					a.0[..3]
 						.iter()
-						.zip(&b[..3])
+						.zip(&b.0[..3])
 						.map(|(a, b)| u64::from(a.abs_diff(*b)))
 						.sum::<u64>()
 				})
@@ -232,4 +278,40 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 			assert_eq!(actual, replay, "cached scene changed on replay");
 		}
 	}
+}
+
+#[test]
+fn current_color_uses_the_host_color_and_preserves_fill_opacity() {
+	let image = render_with_look(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><rect width="20" height="12" fill="currentColor" fill-opacity="0.5"/></svg>"#,
+		&Look { current: Rgba::new(0.0, 1.0, 0.0, 1.0), ..Look::default() },
+	);
+	let [r, g, b, a] = image.pixel(10, 6).0;
+	assert_eq!([r, g, b], [0, 255, 0]);
+	assert!(a.abs_diff(128) <= 1);
+}
+
+#[test]
+fn stroke_width_override_expands_coverage_in_an_isolated_group() {
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="16"><g opacity=".8"><rect x="5" y="7" width="10" height="2" fill="red" stroke="black" stroke-width="1"/></g></svg>"#;
+	let svg = Svg::new(Arc::new(Tree::from_str(source, &Options::default()).unwrap()));
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let authored = render_look(&gpu, &mut renderer, &svg, &Look::default());
+	let look = Look { stroke_width: Some(8.0), ..Look::default() };
+	let overridden = render_look(&gpu, &mut renderer, &svg, &look);
+	assert_eq!(authored.pixel(10, 4).a(), 0);
+	assert_eq!(overridden.pixel(10, 4), Rgba8::new(0, 0, 0, 204));
+	assert_eq!(overridden.pixel(10, 2).a(), 0);
+	assert_eq!(render_look(&gpu, &mut renderer, &svg, &Look::default()), authored);
+}
+
+#[test]
+fn default_look_matches_untinted_svg_pixels() {
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><path fill="red" d="M0 0H10V12H0Z"/><path fill="blue" d="M10 0H20V12H10Z"/></svg>"#;
+	let tree = Tree::from_str(source, &Options::default()).unwrap();
+	let expected = rasterize(&tree, &RasterOptions::default())
+		.unwrap()
+		.into_straight();
+	assert_eq!(render_svg(source).pixels, expected);
 }

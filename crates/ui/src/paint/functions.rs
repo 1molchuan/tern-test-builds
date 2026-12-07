@@ -141,7 +141,7 @@ pub struct FilterCx<'a> {
 	pub(super) fonts:    &'a mut txt::FontSystem,
 	pub(super) gpu:      &'a gfx::Gpu,
 	pub(super) renderer: &'a mut gfx::Renderer,
-	pub(super) urls:     &'a mut super::svg_image::UrlCache,
+	pub(super) urls:     &'a mut super::url_image::UrlCache,
 	pub(super) frame:    u64,
 }
 

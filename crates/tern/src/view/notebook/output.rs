@@ -44,6 +44,7 @@ use stencil_encoding::base64::decode_forgiving;
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
+use stencil_media::{Look, RasterOptions, Svg, SvgFonts, Target};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_termview::TermHost as _;
@@ -116,7 +117,7 @@ impl Painted for ShownPicture {
 						.image(cx.content, gfx::Radii::all(0.0), image, 1.0, gfx::Sampling::Linear);
 				}
 			},
-			Picture::Vector { svg } => svg.draw(cx.scene, cx.content, None),
+			Picture::Vector { svg } => svg.drawing().draw(cx.scene, cx.content, &Look::default()),
 			_ => {},
 		}
 	}
@@ -917,13 +918,17 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 		return;
 	};
 	let bitmap = if mime == mime::SVG {
-		stencil_image::svg::rasterize(&bytes, 2.0, None, stencil_image::Limits::NONE).map(|b| {
-			stencil_image::Bitmap {
+		let fonts = SvgFonts::of(&mut app.ui.fonts);
+		Svg::parse(&bytes, Some(&fonts))
+			.and_then(|svg| {
+				svg.rasterize(&RasterOptions { target: Target::Scale(2.0), ..RasterOptions::default() })
+			})
+			.map(|b| stencil_image::Bitmap {
 				width:  b.width,
 				height: b.height,
 				pixels: b.pixels.into_iter().map(|p| p.unpremultiply()).collect(),
-			}
-		})
+			})
+			.map_err(|e| e.to_string())
 	} else {
 		stencil_image::Format::sniff(&bytes)
 			.ok_or_else(|| {
@@ -932,6 +937,7 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 				)
 			})
 			.and_then(|f| stencil_image::decode(f, &bytes, stencil_image::Limits::NONE))
+			.map_err(|e| e.to_string())
 	};
 	match bitmap {
 		Ok(b) => {
@@ -957,7 +963,7 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 				&mut app.ui,
 				ToastLevel::Error,
 				&tr!("blocks.notebook.couldn_t_copy_the_image"),
-				&e.to_string(),
+				&e,
 			);
 		},
 	}

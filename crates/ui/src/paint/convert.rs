@@ -71,7 +71,7 @@ pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask 
 			Rgba::new(r, g, b, 1.0)
 		},
 		gfx::Paint::Mesh(g) => average_colors(g.vertices.iter().map(|v| v.color)),
-		gfx::Paint::SvgGradient(g) => average_colors(g.stops().iter().map(|s| s.color)),
+		gfx::Paint::Gradient(g) => average_colors(g.stops().iter().map(|s| s.color)),
 		// A registered paint's colors are its shader's: dark text's mask.
 		gfx::Paint::Custom { .. } => Rgba::BLACK,
 	};
@@ -195,7 +195,7 @@ pub fn filter_list(style: &ComputedStyle, p: Property) -> &[css::FilterFn] {
 /// CSS color filters operate on straight sRGB channels, preserving alpha
 /// except for `opacity()`. Each matrix is a separate clamped filter pass:
 /// multiplying adjacent matrices would lose CSS's intermediate clipping.
-fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
+pub(super) fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
 	use css::FilterFn as F;
 	let mut m = [[1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0], [
 		0.0, 0.0, 0.0, 1.0, 0.0,

@@ -4,9 +4,13 @@
 //! paths ([`super::color`]).
 
 use skrifa::outline::OutlinePen;
-use tiny_skia::{FillRule, Mask, PathBuilder, Transform};
+use tiny_skia::PathBuilder;
+#[cfg(not(coretext))]
+use tiny_skia::{FillRule, Mask, Transform};
 
+#[cfg(not(coretext))]
 use super::{MAX_EDGE, PAD, SKEW};
+#[cfg(not(coretext))]
 use crate::raster::GlyphBitmap;
 
 /// skrifa outline commands collected into a tiny-skia path.
@@ -38,6 +42,7 @@ impl OutlinePen for PathPen {
 /// its pen (y up), sheared for synthetic italic and shifted right by
 /// x-subpixel `bin` quarter pixels; cropped to its ink, empty without any.
 /// `None` when the glyph is larger than [`MAX_EDGE`].
+#[cfg(not(coretext))]
 pub fn fill(outline: PathBuilder, synthetic_italic: bool, bin: u8) -> Option<GlyphBitmap> {
 	// Glyph space is y-up and device rows run down; synthetic italic shears x
 	// by the glyph-space y, and the bin shifts right in quarter pixels.
@@ -63,6 +68,7 @@ pub fn fill(outline: PathBuilder, synthetic_italic: bool, bin: u8) -> Option<Gly
 
 /// Crops A8 `coverage` (`width` bytes per row, top-left at `left`/`top` with
 /// `top` positive up) to the rows and columns with ink.
+#[cfg(not(coretext))]
 fn crop(coverage: &[u8], width: usize, left: i32, top: i32) -> GlyphBitmap {
 	let (mut x0, mut y0, mut x1, mut y1) = (width, usize::MAX, 0, 0);
 	for (y, row) in coverage.chunks_exact(width).enumerate() {

@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use stencil_math::Vec2;
-use tiny_skia::Path;
+use stencil_path::Path;
 
 use crate::{
 	pattern::PatternPart,

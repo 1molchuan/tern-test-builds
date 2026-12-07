@@ -15,6 +15,7 @@ stencil-highlight.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-markdown.workspace = true
+stencil-media.workspace = true
 stencil-tex.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true

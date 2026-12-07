@@ -542,8 +542,8 @@ fn paint_layer(
 	let Some(mut paint) = layer_paint(e.doc, node, style, i, image, tile.size) else {
 		return;
 	};
-	if matches!(paint, gfx::Paint::SvgGradient(_)) {
-		// An SVG gradient a registered image function makes lies relative
+	if matches!(paint, gfx::Paint::Gradient(_)) {
+		// A transformed gradient a registered image function makes lies relative
 		// to what it fills: one tile, clipped. Registered paint kinds tile
 		// and move like gradients below.
 		e.scene.push_clip(clip, clip_radii);
@@ -639,7 +639,7 @@ fn paint_source(
 /// Tiles a retained vector drawing or uploaded image over `clip`.
 fn paint_image_tiles(
 	e: &mut Emitter<'_>,
-	image: &super::svg_image::UrlImage,
+	image: &super::url_image::UrlImage,
 	clip: &gfx::Rect,
 	radii: &gfx::Radii,
 	tile: gfx::Tile,

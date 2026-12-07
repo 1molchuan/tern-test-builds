@@ -103,6 +103,7 @@ pub mod sense;
 pub mod snapshot;
 mod state;
 pub mod style;
+pub mod svg_mount;
 mod tree;
 mod visibility;
 mod wheel_scroll;

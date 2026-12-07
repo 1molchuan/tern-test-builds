@@ -3,8 +3,10 @@
 //! metrics.
 
 use std::{
+	any::{Any, TypeId},
 	borrow::Cow,
 	collections::hash_map::Entry,
+	fs,
 	hash::{Hash, Hasher},
 	ops::Deref,
 	path::{Path, PathBuf},
@@ -13,9 +15,10 @@ use std::{
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use skrifa::{
-	MetadataProvider,
+	FontRef, MetadataProvider,
+	attribute::Style,
 	instance::{LocationRef, NormalizedCoord, Size},
-	raw::{TableProvider, tables::cmap::PlatformId},
+	raw::{FileRef, TableProvider, tables::cmap::PlatformId},
 	string::StringId,
 };
 use smallvec::SmallVec;
@@ -35,8 +38,27 @@ pub type FaceId = u32;
 
 /// Weight axis tag.
 const WGHT: Tag = Tag::new(b"wght");
+/// Width axis tag.
+const WDTH: Tag = Tag::new(b"wdth");
 /// Optical size axis tag.
 const OPSZ: Tag = Tag::new(b"opsz");
+const ITAL: Tag = Tag::new(b"ital");
+const SLNT: Tag = Tag::new(b"slnt");
+
+/// Design coordinates and matching inputs for an SVG font instance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VectorFontStyle<'a> {
+	/// CSS width as a percentage of the nominal width.
+	pub width:      f32,
+	/// Whether an italic design rather than a slanted roman is requested.
+	pub italic:     bool,
+	/// CSS oblique angle, positive when slanting to the right.
+	pub oblique:    Option<f32>,
+	/// Explicit OpenType coordinates, overriding high-level properties.
+	pub variations: &'a [([u8; 4], f32)],
+}
+
+type InstanceKey = (FaceId, bool, SmallVec<[(Tag, u32); 3]>);
 
 /// Internal family name of the system UI font.
 pub const SYSTEM_UI: &str = "\u{0}system-ui";
@@ -144,6 +166,8 @@ pub struct TextStyle {
 	pub word_spacing:   f32,
 	/// `font-variant-numeric: tabular-nums`.
 	pub tabular_nums:   bool,
+	/// `font-variant-caps: small-caps`.
+	pub small_caps:     bool,
 	/// `line-height`.
 	pub line_height:    LineHeight,
 	/// `text-transform`.
@@ -188,6 +212,7 @@ impl Default for TextStyle {
 			letter_spacing: 0.0,
 			word_spacing:   0.0,
 			tabular_nums:   false,
+			small_caps:     false,
 			line_height:    LineHeight::Normal,
 			transform:      TextTransform::None,
 			nowrap:         false,
@@ -219,9 +244,22 @@ pub struct FontMetrics {
 	pub underline_offset:    f32,
 	/// Underline stroke thickness.
 	pub underline_thickness: f32,
+	/// Distance from the baseline up to the center of the strikeout.
+	pub strikeout_position:  f32,
+	/// Stroke thickness of the strikeout.
+	pub strikeout_thickness: f32,
+	/// Offset below the baseline for a subscript, from the OS/2 table.
+	pub subscript_offset:    Option<f32>,
+	/// Offset above the baseline for a superscript, from the OS/2 table.
+	pub superscript_offset:  Option<f32>,
 }
 
 impl FontMetrics {
+	/// Distance from the baseline down to the center of the underline.
+	pub fn underline_position(&self) -> f32 {
+		self.underline_offset + self.underline_thickness * 0.5
+	}
+
 	/// Line-box height for a CSS `line-height` at font `size`.
 	pub fn line_height(&self, line_height: LineHeight, size: f32) -> f32 {
 		match line_height {
@@ -233,13 +271,12 @@ impl FontMetrics {
 }
 
 /// The sfnt bytes of a face (compiled in, file contents, or tables copied
-/// from CoreText), shared without copying with other font consumers (a
-/// `fontdb` database takes [`Self::shared`] as is).
+/// from CoreText), shared without copying with other font consumers.
 #[derive(Clone)]
 pub struct FaceData(Arc<dyn AsRef<[u8]> + Send + Sync>);
 
 impl FaceData {
-	/// The bytes as `fontdb::Source::Binary` holds them.
+	/// A shared handle to the bytes.
 	pub fn shared(&self) -> Arc<dyn AsRef<[u8]> + Send + Sync> {
 		Arc::clone(&self.0)
 	}
@@ -283,30 +320,35 @@ impl From<Arc<dyn AsRef<[u8]> + Send + Sync>> for FaceData {
 /// A loaded font face: bytes for shaping plus the backend's handle for raster.
 pub struct Face {
 	/// sfnt bytes.
-	pub data:     FaceData,
+	pub data:       FaceData,
 	/// Face index inside a collection.
-	pub index:    u32,
+	pub index:      u32,
 	/// harfrust caches for this face.
-	pub shaper:   ShaperData,
+	pub shaper:     ShaperData,
 	/// Design units per em.
-	pub upem:     f32,
+	pub upem:       f32,
 	/// CSS weight range this face serves (`@font-face` `font-weight`).
-	weight:       (f32, f32),
+	weight:         (f32, f32),
 	/// Whether the face is italic.
-	pub italic:   bool,
+	pub italic:     bool,
 	/// `wght` axis range.
-	wght:         Option<(f32, f32)>,
+	wght:           Option<(f32, f32)>,
+	/// Intrinsic OpenType width class, in CSS percent.
+	width:          f32,
+	/// `wdth` axis range in CSS percent.
+	wdth:           Option<(f32, f32)>,
 	/// `opsz` axis range.
-	opsz:         Option<(f32, f32)>,
+	opsz:           Option<(f32, f32)>,
 	/// Apple private system font (`.SFNS…`), whose weights follow CoreText's
 	/// mapping.
-	apple_ui:     bool,
+	apple_ui:       bool,
 	/// Draws color glyphs.
-	pub color:    bool,
+	pub color:      bool,
 	/// Platform backend state of the face.
-	pub platform: FaceHandle,
+	pub platform:   FaceHandle,
+	pub(crate) svg: backend::color::SvgDocs,
 	/// Codepoint → glyph (0 = missing) cache.
-	cmap:         HashMap<u32, u16>,
+	cmap:           HashMap<u32, u16>,
 }
 
 impl Face {
@@ -320,7 +362,7 @@ impl Face {
 		color: Option<bool>,
 		platform: FaceHandle,
 	) -> Result<Self, String> {
-		let (upem, wght, opsz, os2_weight, has_color) = {
+		let (upem, wght, wdth, opsz, os2_weight, width, has_color) = {
 			let font = skrifa::FontRef::from_index(&data, index).map_err(|e| e.to_string())?;
 			let upem = f32::from(
 				font
@@ -334,7 +376,18 @@ impl Face {
 					.map(|axis| (axis.min_value(), axis.max_value()))
 			};
 			let has_color = has_color_tables(&font);
-			(upem.max(1.0), range(WGHT), range(OPSZ), font.attributes().weight.value(), has_color)
+			let width_class = font.os2().map_or(5, |os2| os2.us_width_class());
+			let width = [50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0]
+				[usize::from(width_class.clamp(1, 9) - 1)];
+			(
+				upem.max(1.0),
+				range(WGHT),
+				range(WDTH),
+				range(OPSZ),
+				font.attributes().weight.value(),
+				width,
+				has_color,
+			)
 		};
 		let shaper = {
 			let font = harfrust::FontRef::from_index(&data, index).map_err(|e| e.to_string())?;
@@ -348,10 +401,13 @@ impl Face {
 			weight: weight.or(wght).unwrap_or((os2_weight, os2_weight)),
 			italic,
 			wght,
+			width,
+			wdth,
 			opsz,
 			apple_ui,
 			color: color.unwrap_or(has_color),
 			platform,
+			svg: backend::color::SvgDocs::default(),
 			cmap: HashMap::default(),
 		})
 	}
@@ -581,12 +637,12 @@ const fn ignorable(ch: char) -> bool {
 pub struct FontInstance {
 	/// Face this instance draws from.
 	pub face:             FaceId,
-	/// User-space variation settings (`wght`, `opsz`).
+	/// User-space variation settings, including explicit OpenType axes.
 	#[cfg_attr(
 		all(portable, not(test)),
 		expect(dead_code, reason = "the portable backend reads `coords`; only tests read it there")
 	)]
-	pub variations:       SmallVec<[(Tag, f32); 2]>,
+	pub variations:       SmallVec<[(Tag, f32); 3]>,
 	/// harfrust instance (normalized coordinates, feature variations).
 	pub shaper:           ShaperInstance,
 	/// Normalized coordinates for skrifa metrics.
@@ -727,7 +783,7 @@ enum Symbols {
 	/// characters too.
 	Unregistered,
 	/// Registered; no private-use character has needed it yet.
-	Unloaded(FaceData),
+	Unloaded(FaceData, u32),
 	/// Loaded as this face.
 	Face(FaceId),
 	/// Its bytes do not parse (a Git LFS pointer when the checkout never ran
@@ -764,6 +820,12 @@ pub struct FontSystem {
 	chains:                   HashMap<u64, SmallVec<[Chain; 1]>>,
 	/// The [`backend::installed_generation`] `chains` were resolved at.
 	chains_generation:        u64,
+	/// Explicitly registered family faces in registration order for vector
+	/// fallback.
+	vector_faces:             Vec<FaceId>,
+	/// Registered vector fallback by (base character, primary face,
+	/// presentation).
+	vector_fallbacks:         HashMap<(char, FaceId, Presentation), Option<FaceId>>,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                HashMap<(u32, FaceId, Presentation), Option<FaceId>>,
 	/// Registrations that changed what the cascade answers, and device
@@ -786,14 +848,16 @@ pub struct FontSystem {
 	told:                     HashSet<char>,
 	/// Interned font instances.
 	pub(crate) fonts:         Vec<FontInstance>,
-	/// (face, wght bits, opsz bits, synthetic italic) → instance id.
-	font_ids:                 HashMap<(FaceId, u32, u32, bool), u32>,
+	/// Face, synthetic italic and ordered design coordinates → instance id.
+	font_ids:                 HashMap<InstanceKey, u32>,
 	/// Interned sized fonts.
 	pub(crate) sized:         Vec<SizedFont>,
 	/// (instance, px bits) → sized id.
 	sized_ids:                HashMap<(u32, u32), u32>,
 	/// (instance, size bits) → metrics.
 	metrics:                  HashMap<(u32, u32), FontMetrics>,
+	/// Unrounded metrics are independent of device scale.
+	vector_metrics:           HashMap<(u32, u32), FontMetrics>,
 	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
 	pub(crate) inks:          HashMap<(u32, u16), Option<Rect>>,
 	/// (instance, glyph) → its ink row by row ([`FontSystem::ink_across`]).
@@ -803,9 +867,11 @@ pub struct FontSystem {
 	/// The registration calls that succeeded, in order
 	/// ([`FontSystem::registrations`]).
 	pub(crate) registrations: Vec<Registration>,
-	/// [`FontSystem::svg_fonts`] since the last face registration.
-	#[cfg(feature = "svg")]
-	pub(crate) svg:           Option<crate::svg::SvgFonts>,
+	/// Host values keyed by type, valid as long as their registrations stand.
+	derived:                  HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+	/// Recently used outline bytes, including failed CoreText table reads.
+	#[cfg(coretext)]
+	outline_faces:            SmallVec<[(FaceId, Option<FaceData>); 4]>,
 }
 
 impl Default for FontSystem {
@@ -828,6 +894,8 @@ impl FontSystem {
 			aliases: HashMap::default(),
 			chains: HashMap::default(),
 			chains_generation: 0,
+			vector_faces: Vec::new(),
+			vector_fallbacks: HashMap::default(),
 			fallbacks: HashMap::default(),
 			cascade: 0,
 			device_scale: 1.0,
@@ -843,12 +911,14 @@ impl FontSystem {
 			sized: Vec::new(),
 			sized_ids: HashMap::default(),
 			metrics: HashMap::default(),
+			vector_metrics: HashMap::default(),
 			inks: HashMap::default(),
 			ink_rows: HashMap::default(),
 			shaping: ShapeCache::default(),
 			registrations: Vec::new(),
-			#[cfg(feature = "svg")]
-			svg: None,
+			derived: HashMap::default(),
+			#[cfg(coretext)]
+			outline_faces: SmallVec::new(),
 		}
 	}
 
@@ -862,9 +932,53 @@ impl FontSystem {
 		italic: bool,
 	) -> Result<(), Error> {
 		let _span = tracing::debug_span!("font_load", path = %path.display()).entered();
-		let data =
-			std::fs::read(path).map_err(|source| Error::Io { path: path.to_owned(), source })?;
+		let data = fs::read(path).map_err(|source| Error::Io { path: path.to_owned(), source })?;
 		self.add_face_data(family, data, weight, italic)
+	}
+
+	/// Registers each readable OpenType face under `dir` in path order,
+	/// returning the number registered.
+	pub fn load_dir(&mut self, dir: &Path) -> usize {
+		let mut paths = Vec::new();
+		collect_font_files(dir, &mut paths);
+		paths.sort_unstable();
+		let mut count = 0;
+		for path in paths {
+			let Ok(bytes) = fs::read(&path) else {
+				continue;
+			};
+			let data = FaceData::from(bytes);
+			let Ok(file) = FileRef::new(&data) else {
+				continue;
+			};
+			for (index, font) in file.fonts().enumerate() {
+				let Ok(font) = font else {
+					continue;
+				};
+				let Some(family) =
+					font_name(&font, [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME])
+				else {
+					continue;
+				};
+				let attributes = font.attributes();
+				let weight = font.axes().get_by_tag(WGHT).map_or_else(
+					|| (attributes.weight.value(), attributes.weight.value()),
+					|axis| (axis.min_value(), axis.max_value()),
+				);
+				let italic = !matches!(attributes.style, Style::Normal);
+				let index = index as u32;
+				if self
+					.add_indexed_face(&family, data.clone(), index, weight, italic)
+					.is_ok()
+				{
+					if family == "Symbols Nerd Font" {
+						self.set_private_use_fallback(data.clone(), index);
+					}
+					count += 1;
+				}
+			}
+		}
+		count
 	}
 
 	/// Registers an `@font-face` from font file bytes: `family` served for CSS
@@ -878,12 +992,27 @@ impl FontSystem {
 		weight: (f32, f32),
 		italic: bool,
 	) -> Result<(), Error> {
-		let data = data.into();
+		self.add_indexed_face(family, data.into(), 0, weight, italic)
+	}
+
+	/// Registers one face of an SFNT file or collection so registration replay
+	/// preserves its index.
+	pub(crate) fn add_indexed_face(
+		&mut self,
+		family: &str,
+		data: FaceData,
+		index: u32,
+		weight: (f32, f32),
+		italic: bool,
+	) -> Result<(), Error> {
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
 		let weight = (weight.0.min(weight.1), weight.0.max(weight.1));
-		let face = Face::new(data.clone(), 0, Some(weight), italic, false, None, Default::default())
-			.map_err(|message| Error::Parse { family: family.to_owned(), message })?;
+		let face =
+			Face::new(data.clone(), index, Some(weight), italic, false, None, Default::default())
+				.map_err(|message| Error::Parse { family: family.to_owned(), message })?;
 		let id = self.push_face(face);
+		self.vector_faces.push(id);
+		self.vector_fallbacks.clear();
 		self
 			.families
 			.entry(normalize_family(family))
@@ -892,13 +1021,11 @@ impl FontSystem {
 		self.registrations.push(Registration::Face {
 			family: family.to_owned(),
 			data,
+			index,
 			weight,
 			italic,
 		});
-		#[cfg(feature = "svg")]
-		{
-			self.svg = None;
-		}
+		self.derived.clear();
 		// The new family may be what a face name read as another's names.
 		self.face_names.clear();
 		self.chains.clear();
@@ -945,10 +1072,7 @@ impl FontSystem {
 		self
 			.registrations
 			.push(Registration::Fallback { name: name.to_owned(), data, index });
-		#[cfg(feature = "svg")]
-		{
-			self.svg = None;
-		}
+		self.derived.clear();
 		self.fallbacks.clear();
 		self.cascade += 1;
 		Ok(())
@@ -970,16 +1094,19 @@ impl FontSystem {
 	/// cascade answered a character before: registered ahead of any text,
 	/// nothing has to shape again).
 	pub fn add_private_use_fallback(&mut self, data: impl Into<FaceData>) {
-		let data = data.into();
-		self.symbols = Symbols::Unloaded(data.clone());
+		self.set_private_use_fallback(data.into(), 0);
+	}
+
+	/// Registers a private-use fallback at its collection index for replay.
+	pub(crate) fn set_private_use_fallback(&mut self, data: FaceData, index: u32) {
+		self.symbols = Symbols::Unloaded(data.clone(), index);
 		self
 			.registrations
 			.retain(|registration| !matches!(registration, Registration::PrivateUse { .. }));
-		self.registrations.push(Registration::PrivateUse { data });
-		#[cfg(feature = "svg")]
-		{
-			self.svg = None;
-		}
+		self
+			.registrations
+			.push(Registration::PrivateUse { data, index });
+		self.derived.clear();
 		if !self.fallbacks.is_empty() {
 			self.fallbacks.clear();
 			self.cascade += 1;
@@ -1052,6 +1179,7 @@ impl FontSystem {
 		self
 			.registrations
 			.push(Registration::Alias { family, to: to.to_owned() });
+		self.derived.clear();
 	}
 
 	/// Every family a family list can name, sorted by name: the registered
@@ -1067,10 +1195,10 @@ impl FontSystem {
 		let mut at = HashMap::<String, usize>::default();
 		let mut families: Vec<FamilyInfo> = Vec::new();
 		for registration in &self.registrations {
-			let Registration::Face { family, data, .. } = registration else {
+			let Registration::Face { family, data, index, .. } = registration else {
 				continue;
 			};
-			let font = skrifa::FontRef::from_index(data, 0).ok();
+			let font = FontRef::from_index(data, *index).ok();
 			let mono = font.as_ref().is_some_and(fixed_pitch);
 			let key = family_key(family);
 			if let Some(&i) = at.get(&key) {
@@ -1102,6 +1230,21 @@ impl FontSystem {
 		FontRegistrations(Arc::from(self.registrations.as_slice()))
 	}
 
+	/// Shares one derived value per type until a registration changes the
+	/// snapshot used to build it.
+	pub fn derived<T: Any + Clone + Send + Sync>(
+		&mut self,
+		build: impl FnOnce(&FontRegistrations) -> T,
+	) -> T {
+		let key = TypeId::of::<T>();
+		if let Some(value) = self.derived.get(&key) {
+			return value.downcast_ref::<T>().unwrap().clone();
+		}
+		let value = build(&self.registrations());
+		self.derived.insert(key, Box::new(value.clone()));
+		value
+	}
+
 	/// Metrics of the primary font of `style` at `style.size`.
 	pub fn metrics(&mut self, style: &TextStyle) -> FontMetrics {
 		let font = self.primary_font(style);
@@ -1126,8 +1269,7 @@ impl FontSystem {
 	}
 
 	/// [`Self::face_for_char`] for consumers that draw glyphs from the face's
-	/// own tables (resvg in diagram rasterization, usvg outlining canvas
-	/// export text). On macOS a face whose glyphs CoreText alone can draw
+	/// own tables. On macOS a face whose glyphs CoreText alone can draw
 	/// (`PingFang`'s `hvgl` outlines on recent macOS) gives way to the first
 	/// face of CoreText's cascade list that maps `ch` with outlines or glyph
 	/// images, such as Hiragino Sans for Chinese. `None` when no such face
@@ -1141,7 +1283,7 @@ impl FontSystem {
 		#[cfg(coretext)]
 		let id = {
 			let face = &mut self.faces[id as usize];
-			if face.platform.has_glyph_tables(&face.data) {
+			if face.platform.has_glyph_tables(&face.data, face.index) {
 				id
 			} else {
 				let mut chain = Vec::new();
@@ -1152,25 +1294,35 @@ impl FontSystem {
 		Some((id, &self.faces[id as usize]))
 	}
 
-	/// Face `id`'s sfnt with its glyph outlines, for consumers that draw
-	/// glyphs themselves (diagram rasterization with resvg). A CoreText
-	/// system face's [`Face::data`] holds only the tables shaping reads, so
-	/// its tables are copied again, all of them; other faces' bytes are
-	/// shared as they are. `None` for an unknown face.
+	/// Shares face `id`'s font bytes with outline consumers, including the full
+	/// tables of a CoreText system face.
 	pub fn outline_data(&mut self, id: FaceId) -> Option<FaceData> {
-		let face = self.faces.get_mut(id as usize)?;
+		#[cfg(not(coretext))]
+		return Some(self.faces.get(id as usize)?.data.clone());
+
 		#[cfg(coretext)]
 		{
-			let outlined = skrifa::FontRef::from_index(&face.data, face.index).is_ok_and(|font| {
-				[b"glyf", b"CFF ", b"CFF2"]
-					.iter()
-					.any(|tag| font.table_data(Tag::new(tag)).is_some())
-			});
-			if !outlined {
-				return face.platform.outlines(&face.data).map(FaceData::from);
+			if let Some(at) = self.outline_faces.iter().position(|(face, _)| *face == id) {
+				self.outline_faces[at..].rotate_left(1);
+			} else {
+				let face = self.faces.get_mut(id as usize)?;
+				let outline = FontRef::from_index(&face.data, face.index).is_ok_and(|font| {
+					[b"glyf", b"CFF ", b"CFF2"]
+						.iter()
+						.any(|tag| font.table_data(Tag::new(tag)).is_some())
+				});
+				let data = if outline || face.data.starts_with(b"ttcf") {
+					Some(face.data.clone())
+				} else {
+					face.platform.outlines(&face.data).map(FaceData::from)
+				};
+				if self.outline_faces.len() == self.outline_faces.inline_size() {
+					self.outline_faces.remove(0);
+				}
+				self.outline_faces.push((id, data));
 			}
+			self.outline_faces.last().and_then(|(_, data)| data.clone())
 		}
-		Some(face.data.clone())
 	}
 
 	/// The family name (the face's `name` table: typographic family, else
@@ -1239,24 +1391,99 @@ impl FontSystem {
 					cap_height: size * 0.7,
 					underline_offset: size / 12.0,
 					underline_thickness: size / 16.0,
+					strikeout_position: size * 0.25,
+					strikeout_thickness: size / 16.0,
 					..FontMetrics::default()
 				}
 			},
 			|font| {
 				let m = font.metrics(Size::new(size), LocationRef::new(&instance.coords));
+				let x_height = m
+					.x_height
+					.filter(|&height| height > 0.0)
+					.unwrap_or(size * 0.5);
+				let thickness = |t: f32| if t > 0.0 { t } else { size / 16.0 };
 				FontMetrics {
-					ascent:              device_px(m.ascent),
-					descent:             device_px(-m.descent),
-					line_gap:            device_px(m.leading),
-					extent:              m.ascent - m.descent + m.leading,
-					x_height:            m.x_height.unwrap_or(size * 0.5),
-					cap_height:          m.cap_height.unwrap_or(size * 0.7),
-					underline_offset:    m.underline.map_or(size / 12.0, |d| -d.offset),
-					underline_thickness: m.underline.map_or(size / 16.0, |d| d.thickness.max(0.0)),
+					ascent: device_px(m.ascent),
+					descent: device_px(-m.descent),
+					line_gap: device_px(m.leading),
+					extent: m.ascent - m.descent + m.leading,
+					x_height,
+					cap_height: m
+						.cap_height
+						.filter(|&height| height > 0.0)
+						.unwrap_or(size * 0.7),
+					underline_offset: m.underline.map_or(size / 12.0, |d| -d.offset),
+					underline_thickness: m.underline.map_or(size / 16.0, |d| thickness(d.thickness)),
+					strikeout_position: m.strikeout.map_or(x_height * 0.5, |d| d.offset),
+					strikeout_thickness: m.strikeout.map_or(size / 16.0, |d| thickness(d.thickness)),
+					..FontMetrics::default()
 				}
 			},
 		);
 		self.metrics.insert(key, metrics);
+		metrics
+	}
+
+	/// Unrounded font-table metrics of the style's primary vector face.
+	pub fn primary_vector_metrics(
+		&mut self,
+		style: &TextStyle,
+		vector: VectorFontStyle<'_>,
+	) -> FontMetrics {
+		let found = self.chain(style)[0];
+		let found = self.vector_face(found, vector.width, style.italic);
+		let id = self.vector_instance(found, style.size, vector);
+		self.vector_metrics(id, style.size)
+	}
+
+	/// Unrounded font-table metrics of the exact instance returned by shaping.
+	pub fn vector_metrics(&mut self, id: u32, size: f32) -> FontMetrics {
+		let key = (id, size.to_bits());
+		if let Some(metrics) = self.vector_metrics.get(&key) {
+			return *metrics;
+		}
+		let instance = &self.fonts[id as usize];
+		let face = &self.faces[instance.face as usize];
+		let Ok(font) = FontRef::from_index(&face.data, face.index) else {
+			return self.font_metrics(id, size);
+		};
+		let m = font.metrics(Size::unscaled(), LocationRef::new(&instance.coords));
+		let scale = size / f32::from(m.units_per_em);
+		let ascent = m.ascent * scale;
+		let descent = -m.descent * scale;
+		let x_height = m
+			.x_height
+			.map_or((ascent + descent) * 0.45, |height| height * scale);
+		let thickness = |t: f32, fallback| if t > 0.0 { t * scale } else { fallback };
+		let underline_thickness = m
+			.underline
+			.map_or(size / 16.0, |line| thickness(line.thickness, size / 16.0));
+		let scripts = font.os2().ok();
+		let metrics = FontMetrics {
+			ascent,
+			descent,
+			line_gap: m.leading * scale,
+			subscript_offset: scripts
+				.as_ref()
+				.map(|os2| f32::from(os2.y_subscript_y_offset()) * scale),
+			superscript_offset: scripts
+				.as_ref()
+				.map(|os2| f32::from(os2.y_superscript_y_offset()) * scale),
+			extent: ascent + descent + m.leading * scale,
+			x_height,
+			cap_height: m.cap_height.map_or(ascent, |height| height * scale),
+			underline_offset: m.underline.map_or(size / 9.0, |line| -line.offset * scale)
+				- underline_thickness * 0.5,
+			underline_thickness,
+			strikeout_position: m
+				.strikeout
+				.map_or(x_height * 0.5, |line| line.offset * scale),
+			strikeout_thickness: m
+				.strikeout
+				.map_or(underline_thickness, |line| thickness(line.thickness, underline_thickness)),
+		};
+		self.vector_metrics.insert(key, metrics);
 		metrics
 	}
 
@@ -1292,6 +1519,67 @@ impl FontSystem {
 	pub(crate) fn resolve_chain(&mut self, style: &TextStyle, chain: &mut Vec<Resolved>) {
 		chain.clear();
 		chain.extend_from_slice(self.chain(style));
+	}
+
+	/// Resolves installed/registered families in preference order, choosing
+	/// genuine width variants within registered families for SVG vector text.
+	pub(crate) fn resolve_vector_chain(
+		&mut self,
+		style: &TextStyle,
+		width: f32,
+		chain: &mut Vec<Resolved>,
+	) {
+		self.resolve_chain(style, chain);
+		for face in chain {
+			*face = self.vector_face(*face, width, style.italic);
+		}
+	}
+
+	fn vector_face(&self, face: Resolved, width: f32, italic: bool) -> Resolved {
+		let distance = |font: &Face| {
+			let (min, max) = font.wdth.unwrap_or((font.width, font.width));
+			let candidate = width.clamp(min, max);
+			(
+				(width <= 100.0 && candidate > width) || (width > 100.0 && candidate < width),
+				(width - candidate).abs(),
+			)
+		};
+		let primary = &self.faces[face.face as usize];
+		if distance(primary) == (false, 0.0) {
+			return face;
+		}
+		let Some(family) = self.families.values().find(|ids| ids.contains(&face.face)) else {
+			return face;
+		};
+		let id = *family
+			.iter()
+			.min_by(|&&a, &&b| {
+				let compare = |id| {
+					let candidate: &Face = &self.faces[id as usize];
+					(
+						distance(candidate),
+						candidate.italic != italic,
+						weight_distance(candidate.weight, face.weight),
+					)
+				};
+				compare(a)
+					.partial_cmp(&compare(b))
+					.unwrap_or(std::cmp::Ordering::Equal)
+			})
+			.expect("registered family has a matched face");
+		let synthetic = italic && !self.faces[id as usize].italic;
+		Resolved { face: id, synthetic, ..face }
+	}
+
+	/// Instantiates an actual `wdth` axis where supported (no synthetic
+	/// scaling).
+	pub(crate) fn vector_instance(
+		&mut self,
+		face: Resolved,
+		size: f32,
+		vector: VectorFontStyle<'_>,
+	) -> u32 {
+		self.instance_at_style(face.face, face.weight, face.synthetic, size, Some(vector))
 	}
 
 	/// [`Self::resolve_chain`] of `style`, memoized in [`Self::chains`]:
@@ -1365,6 +1653,28 @@ impl FontSystem {
 		italic: bool,
 		variant: EmojiVariant,
 	) -> Resolved {
+		self.match_cluster(chain, cluster, italic, variant, false)
+	}
+
+	/// SVG uses the registered font collection for missing glyphs before falling
+	/// through to the system cascade.
+	pub(crate) fn face_for_vector_cluster(
+		&mut self,
+		chain: &[Resolved],
+		cluster: &str,
+		style: &TextStyle,
+	) -> Resolved {
+		self.match_cluster(chain, cluster, style.italic, style.emoji, true)
+	}
+
+	fn match_cluster(
+		&mut self,
+		chain: &[Resolved],
+		cluster: &str,
+		italic: bool,
+		variant: EmojiVariant,
+		vector: bool,
+	) -> Resolved {
 		let primary = chain[0];
 		let Some(ch) = cluster.chars().next() else {
 			return primary;
@@ -1390,6 +1700,14 @@ impl FontSystem {
 		{
 			return found;
 		}
+		if vector
+			&& !private_use(ch)
+			&& let Some(face) = self.vector_fallback(primary.face, ch, presentation)
+			&& self.suitability(face, cluster, presentation, strict) > best.map(|(_, score)| score)
+		{
+			let synthetic = italic && !self.faces[face as usize].italic;
+			return Resolved { face, synthetic, weight: primary.weight };
+		}
 		if let Some(face) = self.fallback(primary.face, ch, presentation)
 			&& self.suitability(face, cluster, presentation, strict) > best.map(|(_, score)| score)
 		{
@@ -1397,6 +1715,44 @@ impl FontSystem {
 			return Resolved { face, synthetic, weight: primary.weight };
 		}
 		best.map_or(primary, |(found, _)| found)
+	}
+
+	fn vector_fallback(
+		&mut self,
+		primary: FaceId,
+		ch: char,
+		presentation: Presentation,
+	) -> Option<FaceId> {
+		let key = (ch, primary, presentation);
+		if let Some(found) = self.vector_fallbacks.get(&key) {
+			return *found;
+		}
+		let base = &self.faces[primary as usize];
+		let (width, italic, weight) = (base.width, base.italic, base.weight.0);
+		let color = presentation == Presentation::Emoji;
+		let mut best = None;
+		for &id in &self.vector_faces {
+			if id == primary {
+				continue;
+			}
+			let face = &mut self.faces[id as usize];
+			let score = (
+				face.color != color,
+				face.width != width,
+				face.italic != italic,
+				(weight - weight.clamp(face.weight.0, face.weight.1)).abs(),
+			);
+			if best.is_some_and(|(previous, _)| previous <= score) || face.glyph(ch) == 0 {
+				continue;
+			}
+			best = Some((score, id));
+			if score == (false, false, false, 0.0) {
+				break;
+			}
+		}
+		let found = best.map(|(_, face)| face);
+		self.vector_fallbacks.insert(key, found);
+		found
 	}
 
 	/// How well `face` suits `cluster` in `presentation`: none when it lacks
@@ -1475,9 +1831,16 @@ impl FontSystem {
 		let id = match &self.symbols {
 			Symbols::Face(id) => *id,
 			Symbols::Unregistered | Symbols::Broken => return None,
-			Symbols::Unloaded(data) => {
-				let face =
-					Face::new(data.clone(), 0, None, false, false, Some(false), FaceHandle::default());
+			Symbols::Unloaded(data, index) => {
+				let face = Face::new(
+					data.clone(),
+					*index,
+					None,
+					false,
+					false,
+					Some(false),
+					FaceHandle::default(),
+				);
 				let face = match face {
 					Ok(face) => face,
 					Err(error) => {
@@ -1661,6 +2024,17 @@ impl FontSystem {
 		synthetic_italic: bool,
 		size: f32,
 	) -> u32 {
+		self.instance_at_style(face, weight, synthetic_italic, size, None)
+	}
+
+	fn instance_at_style(
+		&mut self,
+		face: FaceId,
+		weight: f32,
+		synthetic_italic: bool,
+		size: f32,
+		vector: Option<VectorFontStyle<'_>>,
+	) -> u32 {
 		let f = &self.faces[face as usize];
 		let wght = f.wght.map(|(lo, hi)| {
 			let w = if f.apple_ui {
@@ -1670,19 +2044,65 @@ impl FontSystem {
 			};
 			w.clamp(lo, hi)
 		});
-		let opsz = f.opsz.map(|(lo, hi)| size.clamp(lo, hi));
+		let wdth = vector
+			.zip(f.wdth)
+			.map(|(style, (lo, hi))| style.width.clamp(lo, hi));
+		// SVG requests the nominal design unless an explicit opsz was supplied.
+		let opsz = if vector.is_none() {
+			f.opsz.map(|(lo, hi)| size.clamp(lo, hi))
+		} else {
+			None
+		};
+		let mut variations: SmallVec<[(Tag, f32); 3]> = SmallVec::new();
+		variations.extend(wght.map(|w| (WGHT, w)));
+		variations.extend(wdth.map(|w| (WDTH, w)));
+		variations.extend(opsz.map(|o| (OPSZ, o)));
+		let mut synthetic_italic = synthetic_italic;
+		if let Some(style) = vector
+			&& (style.italic || style.oblique.is_some() || !style.variations.is_empty())
+			&& let Ok(font) = FontRef::from_index(&f.data, f.index)
+		{
+			let axes = font.axes();
+			let mut set_axis = |tag, value: f32| {
+				let Some(axis) = axes.get_by_tag(tag) else {
+					return false;
+				};
+				let value = value.clamp(axis.min_value(), axis.max_value());
+				if let Some((_, current)) = variations.iter_mut().find(|(axis, _)| *axis == tag) {
+					*current = value;
+				} else {
+					variations.push((tag, value));
+				}
+				true
+			};
+			if style.italic {
+				if set_axis(ITAL, 1.0) || set_axis(SLNT, -14.0) {
+					synthetic_italic = false;
+				}
+			} else if let Some(angle) = style.oblique
+				&& (set_axis(SLNT, -angle) || set_axis(ITAL, 1.0))
+			{
+				synthetic_italic = false;
+			}
+			for &(tag, value) in style.variations {
+				let tag = Tag::new(&tag);
+				if set_axis(tag, value) && matches!(tag, ITAL | SLNT) {
+					synthetic_italic = false;
+				}
+			}
+		}
+		variations.sort_unstable_by_key(|(tag, _)| *tag);
 		let key = (
 			face,
-			wght.map_or(u32::MAX, f32::to_bits),
-			opsz.map_or(u32::MAX, f32::to_bits),
 			synthetic_italic,
+			variations
+				.iter()
+				.map(|&(tag, value)| (tag, value.to_bits()))
+				.collect(),
 		);
 		if let Some(&id) = self.font_ids.get(&key) {
 			return id;
 		}
-		let mut variations: SmallVec<[(Tag, f32); 2]> = SmallVec::new();
-		variations.extend(wght.map(|w| (WGHT, w)));
-		variations.extend(opsz.map(|o| (OPSZ, o)));
 		let shaper = harfrust::FontRef::from_index(&f.data, f.index)
 			.map(|font| {
 				ShaperInstance::from_variations(
@@ -1741,6 +2161,29 @@ pub fn font_name(font: &skrifa::FontRef, ids: [StringId; 2]) -> Option<String> {
 	ids.into_iter()
 		.find_map(|id| font.localized_strings(id).english_or_first())
 		.map(|name| name.to_string())
+}
+
+/// Collects font paths without following directory symlinks, so the caller can
+/// sort them once.
+fn collect_font_files(dir: &Path, paths: &mut Vec<PathBuf>) {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+			collect_font_files(&path, paths);
+		} else if path
+			.extension()
+			.and_then(|ext| ext.to_str())
+			.is_some_and(|ext| {
+				["otf", "ttf", "otc", "ttc"]
+					.iter()
+					.any(|kind| ext.eq_ignore_ascii_case(kind))
+			}) {
+			paths.push(path);
+		}
+	}
 }
 
 /// CSS weights of the weight words face names end in, in [`family_key`]

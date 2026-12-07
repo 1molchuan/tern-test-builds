@@ -1,14 +1,14 @@
-//! URL images cached by source: SVG drawing operations stay vector, while
-//! raster formats upload once. The document decodes text-free `data:` SVG
-//! itself and hands every other URL to its [`UrlLoader`]
-//! ([`Document::set_url_loader`]) with the document's fonts, so SVG `<text>`
-//! draws with them and indexing the installed fonts stays off the UI thread.
+//! CSS `url()` images cached by source: SVG drawing operations stay vector,
+//! while raster formats upload once. The document decodes text-free `data:`
+//! SVG itself and hands other images to its [`UrlLoader`] with the document's
+//! fonts so the loader can typeset SVG text off the UI thread.
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use smallvec::{SmallVec, smallvec};
 use stencil_encoding::base64::decode_forgiving;
 use stencil_hash::HashMap;
+use stencil_media::{Look, Svg, SvgFonts};
 
 use crate::{Document, NodeId, gfx, text as txt};
 
@@ -35,19 +35,17 @@ pub struct ImageLimits {
 /// Loads the `url()` images a document does not decode itself.
 ///
 /// Those are backgrounds, masks and filter textures other than text-free
-/// `data:` SVG (a `data:` SVG with `<text>` comes here, so its fonts index
-/// off the UI thread). Installed by the host with
+/// `data:` SVG (a `data:` SVG with `<text>` comes here for typesetting).
+/// Installed by the host with
 /// [`Document::set_url_loader`] (`stencil-ui-loaders`' `FileLoader` reads
 /// local files). Called on the paint path: a load that takes time answers
 /// [`UrlResource::Pending`] and finishes off the UI thread.
 pub trait UrlLoader: 'static {
-	/// The resource at `url` (trimmed), decoded within `limits`; an SVG's
-	/// `<text>` draws with `fonts`, the document's (build its database off the
-	/// UI thread, and only for markup that needs it:
-	/// [`txt::SvgFonts::database_for`]). Called once per cache miss (one dynamic
-	/// call); hits never reach the loader. After [`UrlResource::Pending`], the
-	/// URL is asked for again once [`Self::poll`] reports it.
-	fn load(&self, url: &str, limits: ImageLimits, fonts: &txt::SvgFonts) -> UrlResource;
+	/// Loads the trimmed `url` within `limits`, typesetting SVG text with
+	/// `fonts` via [`Svg::parse`] off the UI thread. Cache hits
+	/// never reach the loader. After [`UrlResource::Pending`], the URL is
+	/// requested again once [`Self::poll`] reports it.
+	fn load(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource;
 
 	/// Reports each URL whose pending load finished since the last call to
 	/// `loaded`; the next [`Self::load`] of it returns the result. Called
@@ -59,7 +57,7 @@ pub trait UrlLoader: 'static {
 /// What a [`UrlLoader`] has for a URL.
 pub enum UrlResource {
 	/// A drawing, kept as vector operations.
-	Svg(gfx::Svg),
+	Svg(Svg),
 	/// Pixels to upload, its CSS size its pixel size.
 	Bitmap(gfx::ImageData),
 	/// Still loading: the URL draws nothing until [`UrlLoader::poll`] reports
@@ -74,7 +72,7 @@ pub enum UrlResource {
 #[derive(Clone)]
 pub enum UrlImage {
 	/// Scale-independent drawing operations.
-	Vector(Arc<gfx::Svg>),
+	Vector(Svg),
 	/// Uploaded pixels and intrinsic dimensions.
 	Raster { image: gfx::ImageLease, size: gfx::Size },
 }
@@ -91,7 +89,7 @@ impl UrlImage {
 	/// Draws the source into `rect`, retaining any sampled upload.
 	pub fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, sampling: gfx::Sampling) {
 		match self {
-			Self::Vector(svg) => svg.draw(scene, rect, None),
+			Self::Vector(svg) => svg.drawing().draw(scene, rect, &Look::default()),
 			Self::Raster { image, .. } => {
 				scene.retain_image(image);
 				scene.image(rect, gfx::Radii::ZERO, image.id(), 1.0, sampling);
@@ -152,7 +150,7 @@ impl UrlCache {
 			};
 		}
 		let state = match self.load(url, fonts) {
-			UrlResource::Svg(svg) => State::Loaded(Some(UrlImage::Vector(Arc::new(svg)))),
+			UrlResource::Svg(svg) => State::Loaded(Some(UrlImage::Vector(svg))),
 			UrlResource::Bitmap(data) => {
 				let size = gfx::Size::new(data.width as f32, data.height as f32);
 				let image = renderer.upload_image(gpu, &data);
@@ -193,7 +191,7 @@ impl UrlCache {
 			let Some(markup) = decode_image_url(url) else {
 				return UrlResource::Failed;
 			};
-			if self.loader.is_none() || !txt::SvgFonts::draws_text(&markup) {
+			if self.loader.is_none() || !SvgFonts::draws_text(&markup) {
 				return parse_svg(&markup);
 			}
 		}
@@ -202,7 +200,7 @@ impl UrlCache {
 				tracing::debug!("no URL loader installed: only data: SVG url() images load");
 				UrlResource::Failed
 			},
-			|loader| loader.load(url, LIMITS, &fonts.svg_fonts()),
+			|loader| loader.load(url, LIMITS, &SvgFonts::of(fonts)),
 		)
 	}
 
@@ -287,8 +285,8 @@ fn is_data_svg(url: &str) -> bool {
 /// SVG markup as a drawing without fonts (`Failed` when it does not parse).
 fn parse_svg(markup: &[u8]) -> UrlResource {
 	let _span = tracing::debug_span!("svg_parse", bytes = markup.len()).entered();
-	match usvg::Tree::from_data(markup, &usvg::Options::default()) {
-		Ok(tree) => UrlResource::Svg(gfx::Svg::new(Arc::new(tree))),
+	match Svg::parse(markup, None) {
+		Ok(svg) => UrlResource::Svg(svg),
 		Err(error) => {
 			tracing::debug!(bytes = markup.len(), %error, "cannot parse a data: SVG image");
 			UrlResource::Failed
@@ -366,7 +364,7 @@ mod tests {
 	}
 
 	impl UrlLoader for Later {
-		fn load(&self, _url: &str, _limits: ImageLimits, _fonts: &txt::SvgFonts) -> UrlResource {
+		fn load(&self, _url: &str, _limits: ImageLimits, _fonts: &SvgFonts) -> UrlResource {
 			self.loads.set(self.loads.get() + 1);
 			if !self.done.get() {
 				return UrlResource::Pending;
@@ -420,7 +418,7 @@ mod tests {
 		assert!(matches!(cache.load(plain, &mut fonts), UrlResource::Svg(_)));
 		assert_eq!(loader.loads.get(), 0, "text-free data: SVG decodes here");
 		assert!(matches!(cache.load(text, &mut fonts), UrlResource::Pending));
-		assert_eq!(loader.loads.get(), 1, "text indexes fonts off the UI thread");
+		assert_eq!(loader.loads.get(), 1, "text goes to the loader for typesetting");
 	}
 
 	#[test]

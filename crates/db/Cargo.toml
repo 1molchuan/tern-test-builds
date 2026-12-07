@@ -17,6 +17,7 @@ serde.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
 stencil-math.workspace = true
+stencil-svg.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 

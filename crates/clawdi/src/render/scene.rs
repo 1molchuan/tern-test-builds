@@ -2,22 +2,22 @@
 //!
 //! The values the compositor queries every frame (ids, transforms, class
 //! tokens, styles, path geometry, clip shapes) are parsed once at load, the
-//! geometry retained as [`gfx::Path`]s so the renderer flattens it once per
+//! geometry retained as shared [`Path`]s so the renderer flattens it once per
 //! scale, not once per frame.
 
 use std::collections::HashMap;
 
 use prost::Message as _;
 use stencil_color::Rgb8;
-use stencil_math::DVec2;
-use stencil_ui::gfx::{self, LineCap, LineJoin};
-use tiny_skia::{Path, PathBuilder, Rect, Transform};
+use stencil_math::{DVec2, Rect, Vec2};
+use stencil_path::{LineCap, LineJoin, Path, PathBuilder};
+use tiny_skia::Transform;
 
 use crate::{
 	assets::pb,
 	motion::ScrollReaction,
 	pattern::model::parse_hex_rgb,
-	render::path::{PathError, numbers, parse_path, parse_transform, push, retain},
+	render::path::{PathError, affine, numbers, parse_path, parse_transform},
 };
 
 /// The pose every lookup falls back to.
@@ -93,9 +93,9 @@ pub struct PoseComponents {
 /// The parsed procedural component paths.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComponentPaths {
-	pub(crate) ear_left:  Option<gfx::Path>,
-	pub(crate) ear_right: Option<gfx::Path>,
-	pub(crate) tail:      Option<gfx::Path>,
+	pub(crate) ear_left:  Option<Path>,
+	pub(crate) ear_right: Option<Path>,
+	pub(crate) tail:      Option<Path>,
 }
 
 /// A set of named poses plus the procedural components they share.
@@ -131,15 +131,9 @@ impl PoseLibrary {
 	/// A library of `poses`; one must be the idle pose.
 	pub fn new(components: PoseComponents, poses: Vec<Pose>) -> Result<Self, PoseLibraryError> {
 		let component_paths = ComponentPaths {
-			ear_left:  parse_path(&components.ear_left_path_d)?
-				.as_ref()
-				.and_then(retain),
-			ear_right: parse_path(&components.ear_right_path_d)?
-				.as_ref()
-				.and_then(retain),
-			tail:      parse_path(&components.tail_path_d)?
-				.as_ref()
-				.and_then(retain),
+			ear_left:  parse_path(&components.ear_left_path_d)?,
+			ear_right: parse_path(&components.ear_right_path_d)?,
+			tail:      parse_path(&components.tail_path_d)?,
 		};
 		let poses: HashMap<String, Pose> = poses
 			.into_iter()
@@ -220,11 +214,9 @@ impl Pose {
 #[derive(Clone, Debug)]
 pub(crate) struct Clip {
 	/// The shapes that never move.
-	fixed:    Option<Path>,
-	/// `fixed` retained for the renderer, when no strip joins it.
-	retained: Option<gfx::Path>,
+	fixed:  Option<Path>,
 	/// The paper strips and their transforms in clip space.
-	strips:   Vec<(RectGeometry, Transform)>,
+	strips: Vec<(RectGeometry, Transform)>,
 }
 
 impl Clip {
@@ -237,19 +229,20 @@ impl Clip {
 			strips: &mut Vec<(RectGeometry, Transform)>,
 		) {
 			let transform = transform.post_concat(node.transform);
-			if node.tag == "path" {
-				let path = node.attr("d").and_then(|d| parse_path(d).ok().flatten());
-				if let Some(path) = path.and_then(|path| path.transform(transform)) {
-					fixed.push_path(&path);
-				}
-			} else if node.tag == "rect"
-				&& let Some(geometry) = node.rect(false)
-			{
-				if node.is("paper-strip-mask") {
-					strips.push((geometry, transform));
-				} else if let Some(path) = geometry.path().and_then(|path| path.transform(transform)) {
-					fixed.push_path(&path);
-				}
+			let path = match node.tag.as_str() {
+				"path" => node.attr("d").and_then(|d| parse_path(d).ok().flatten()),
+				"rect" => node.rect(false).and_then(|geometry| {
+					if node.is("paper-strip-mask") {
+						strips.push((geometry, transform));
+						None
+					} else {
+						geometry.path()
+					}
+				}),
+				_ => None,
+			};
+			if let Some(path) = path.and_then(|path| path.transformed(&affine(transform))) {
+				fixed.segs.extend_from_slice(path.segs());
 			}
 			for child in &node.children {
 				add(child, transform, fixed, strips);
@@ -260,13 +253,7 @@ impl Clip {
 		for child in &clip.children {
 			add(child, Transform::identity(), &mut fixed, &mut strips);
 		}
-		let fixed = fixed.finish();
-		let retained = if strips.is_empty() {
-			fixed.as_ref().and_then(retain)
-		} else {
-			None
-		};
-		Self { fixed, retained, strips }
+		Self { fixed: fixed.finish(), strips }
 	}
 
 	/// The only input that changes an animated clip's geometry.
@@ -276,19 +263,18 @@ impl Clip {
 
 	/// The clip with the paper unrolled to `scroll_progress`; `None` when it
 	/// has no area (it clips everything away).
-	pub(crate) fn path(&self, scroll_progress: f64) -> Option<gfx::Path> {
+	pub(crate) fn path(&self, scroll_progress: f64) -> Option<Path> {
 		if self.strips.is_empty() {
-			return self.retained.clone();
+			return self.fixed.clone();
 		}
-		let mut builder = gfx::PathBuilder::new();
-		if let Some(fixed) = &self.fixed {
-			push(&mut builder, fixed);
-		}
+		let fixed = self.fixed.as_ref().map_or(&[][..], Path::segs);
+		let mut builder = PathBuilder::with_capacity(fixed.len() + 5 * self.strips.len());
+		builder.segs.extend_from_slice(fixed);
 		let height = ScrollReaction::paper_height(scroll_progress);
 		for (geometry, transform) in &self.strips {
 			let strip = RectGeometry { height, ..*geometry };
-			if let Some(path) = strip.path().and_then(|path| path.transform(*transform)) {
-				push(&mut builder, &path);
+			if let Some(quad) = strip.quad(*transform) {
+				builder.push_polyline(&quad, true);
 			}
 		}
 		builder.finish()
@@ -478,16 +464,37 @@ pub struct RectGeometry {
 }
 
 impl RectGeometry {
-	/// The rectangle in drawing units ([`gfx::PathBuilder::push_rect`] skips
-	/// it when inverted or not finite).
-	pub(crate) const fn to_rect(self) -> gfx::Rect {
-		gfx::Rect::new(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
+	/// The rectangle in drawing units.
+	pub(crate) const fn to_rect(self) -> Rect {
+		Rect::new(self.x as f32, self.y as f32, self.width as f32, self.height as f32)
+	}
+
+	/// Appends a valid rectangle in drawing units.
+	pub(super) fn append(self, builder: &mut PathBuilder) {
+		if let Some(corners) = self.corners() {
+			builder.push_polyline(&corners, true);
+		}
 	}
 
 	/// The rectangle as a closed path; `None` when inverted or not finite.
 	fn path(self) -> Option<Path> {
+		PathBuilder::from_rect(self.to_rect())
+	}
+
+	/// The four corners in clip space, clockwise from the top left.
+	fn quad(self, transform: Transform) -> Option<[Vec2; 4]> {
+		let m = affine(transform);
+		let corners = self.corners()?.map(|p| m.transform_point2(p));
+		corners.iter().all(|p| p.is_finite()).then_some(corners)
+	}
+
+	fn corners(self) -> Option<[Vec2; 4]> {
 		let r = self.to_rect();
-		Rect::from_xywh(r.x, r.y, r.w, r.h).map(PathBuilder::from_rect)
+		let (right, bottom) = (r.right(), r.bottom());
+		(right.is_finite() && bottom.is_finite() && right > r.x && bottom > r.y).then(|| {
+			let v = Vec2::new;
+			[v(r.x, r.y), v(right, r.y), v(right, bottom), v(r.x, bottom)]
+		})
 	}
 }
 
@@ -511,7 +518,7 @@ pub struct SceneNode {
 	classes:             Vec<String>,
 	/// The outline it fills and strokes: the path data of a `path`, the
 	/// rectangle of a `rect`.
-	pub(crate) geometry: Option<gfx::Path>,
+	pub(crate) geometry: Option<Path>,
 	pub(crate) clip_id:  Option<String>,
 }
 
@@ -555,9 +562,7 @@ impl SceneNode {
 			}),
 			"rect" => node.rect(false).and_then(RectGeometry::path),
 			_ => None,
-		}
-		.as_ref()
-		.and_then(retain);
+		};
 		node
 	}
 

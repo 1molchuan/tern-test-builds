@@ -6,10 +6,11 @@
 //! [`Scene`] the view rewrites on change and draws in paint only: panning
 //! and zooming never restyle or lay out.
 
-use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
+use std::{cell::RefCell, hash::Hasher, rc::Rc};
 
 use stencil_color::{PremulRgba8, Rgba};
 use stencil_math::{Size, Vec2};
+use stencil_media::{Look, Svg};
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
@@ -42,7 +43,7 @@ pub struct Scene {
 	/// Textures bottom to top.
 	pub draws:    Vec<Draw>,
 	/// A retained SVG, instead of image textures.
-	pub svg:      Option<Arc<gfx::Svg>>,
+	pub svg:      Option<Svg>,
 	/// Where the image is.
 	pub pose:     Option<Pose>,
 	/// The image's size (image px).
@@ -144,7 +145,7 @@ fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
 		Under::Solid(color) => cx.scene.fill(shown, Radii::ZERO, &gfx::Paint::Solid(color)),
 	}
 	if let Some(svg) = &scene.svg {
-		svg.draw(cx.scene, image, None);
+		svg.drawing().draw(cx.scene, image, &Look::default());
 	} else {
 		let sampling = if scene.nearest {
 			Sampling::Nearest

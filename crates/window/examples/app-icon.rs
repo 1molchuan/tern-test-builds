@@ -28,7 +28,9 @@ use std::{
 };
 
 use stencil_color::Rgba8;
-use stencil_image::{Limits, encode_png, svg::Svg};
+use stencil_image::encode_png;
+use stencil_svg::{Options, Tree};
+use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 /// The PNG sizes written to `png/`.
 const PNG_SIZES: [u32; 8] = [16, 32, 48, 64, 128, 256, 512, 1024];
@@ -82,18 +84,18 @@ fn main() -> ExitCode {
 /// The icon's art, parsed once.
 struct Art {
 	/// The master (macOS grid).
-	main:    Svg,
+	main:    Tree,
 	/// The simplified variant for small sizes, if any.
-	small:   Option<Svg>,
+	small:   Option<Tree>,
 	/// The full-bleed opaque variant.
-	full:    Svg,
+	full:    Tree,
 	/// The browser tab icon.
-	favicon: Svg,
+	favicon: Tree,
 }
 
 impl Art {
 	/// The art for an icon `px` wide on the macOS grid.
-	const fn grid(&self, px: u32) -> &Svg {
+	const fn grid(&self, px: u32) -> &Tree {
 		match &self.small {
 			Some(small) if px <= SMALL_MAX => small,
 			_ => &self.main,
@@ -153,13 +155,13 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 	Ok(())
 }
 
-fn parse(path: &Path) -> Result<Svg, String> {
+fn parse(path: &Path) -> Result<Tree, String> {
 	let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-	Svg::parse(&bytes).map_err(|err| format!("{}: {err}", path.display()))
+	Tree::from_data(&bytes, &Options::default()).map_err(|err| format!("{}: {err}", path.display()))
 }
 
 /// A size already rendered on the grid, else a fresh render of `svg`.
-fn grid_or_render(grid: &BTreeMap<u32, Vec<u8>>, svg: &Svg, px: u32) -> Result<Vec<u8>, String> {
+fn grid_or_render(grid: &BTreeMap<u32, Vec<u8>>, svg: &Tree, px: u32) -> Result<Vec<u8>, String> {
 	match grid.get(&px) {
 		Some(bytes) => Ok(bytes.clone()),
 		None => png(&render(svg, px)?, px),
@@ -167,23 +169,15 @@ fn grid_or_render(grid: &BTreeMap<u32, Vec<u8>>, svg: &Svg, px: u32) -> Result<V
 }
 
 /// `svg` (square) rendered `px` × `px`, straight alpha.
-fn render(svg: &Svg, px: u32) -> Result<Vec<Rgba8>, String> {
+fn render(svg: &Tree, px: u32) -> Result<Vec<Rgba8>, String> {
 	let stencil_math::Size { w, h } = svg.size();
 	if w != h {
 		return Err(format!("art must be square, not {w}×{h}"));
 	}
-	let scale = px as f32 / w;
-	if svg.pixel_size(scale) != Some([px, px]) {
-		return Err(format!("{w}-unit art does not land on a {px} px grid"));
-	}
-	let bitmap = svg
-		.rasterize(scale, None, Limits::NONE)
+	let target = Target::Size { width: px, height: px };
+	let pixels = rasterize(svg, &RasterOptions { target, ..Default::default() })
 		.map_err(|err| err.to_string())?;
-	Ok(bitmap
-		.pixels
-		.into_iter()
-		.map(|p| p.unpremultiply())
-		.collect())
+	Ok(pixels.data.into_iter().map(|p| p.unpremultiply()).collect())
 }
 
 /// `pixels` as an RGBA PNG.

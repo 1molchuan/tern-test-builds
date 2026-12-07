@@ -66,6 +66,10 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		(V::Dashes(x), V::Dashes(y)) if !x.is_empty() && !y.is_empty() => {
 			V::Dashes(lerp_dashes(x, y, t))
 		},
+		// Paint server references, including their fallbacks, are discrete.
+		(V::Url(_) | V::PaintUrl(_), _) | (_, V::Url(_) | V::PaintUrl(_)) => {
+			return (a == b).then(|| a.clone());
+		},
 		(V::Native(x), V::Native(y)) => match x.interpolate(y, t) {
 			Some(v) => V::Native(v),
 			None => return (x == y).then(|| a.clone()),

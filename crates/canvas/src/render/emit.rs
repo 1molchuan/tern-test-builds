@@ -4,6 +4,7 @@
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
 use stencil_math::{DAffine2, DSize, DVec2, Mat4, Vec2, Vec3};
+use stencil_path::PathBuilder;
 use stencil_ui::PaintCx;
 
 use super::{
@@ -294,18 +295,11 @@ fn broken_mark(cx: &mut PaintCx<'_>, rect: &DRect, alpha: f32) {
 	}
 	let c = rect.center();
 	let (hw, hh) = (side * 0.5, side * 0.375);
-	let f = |x: f64, y: f64| ((c.x + x) as f32, (c.y + y) as f32);
-	let mut b = gfx::PathBuilder::new();
-	let corners = [f(-hw, -hh), f(hw, -hh), f(hw, hh), f(-hw, hh)];
-	b.move_to(corners[0].0, corners[0].1);
-	for (x, y) in &corners[1..] {
-		b.line_to(*x, *y);
-	}
-	b.close();
-	let (x0, y0) = f(-hw * 1.2, hh * 1.4);
-	let (x1, y1) = f(hw * 1.2, -hh * 1.4);
-	b.move_to(x0, y0);
-	b.line_to(x1, y1);
+	let f = |x: f64, y: f64| (c + DVec2::new(x, y)).as_vec2();
+	let mut b = PathBuilder::with_capacity(7);
+	b.push_polyline(&[f(-hw, -hh), f(hw, -hh), f(hw, hh), f(-hw, hh)], true);
+	b.move_to(f(-hw * 1.2, hh * 1.4));
+	b.line_to(f(hw * 1.2, -hh * 1.4));
 	let Some(path) = b.finish() else {
 		return;
 	};

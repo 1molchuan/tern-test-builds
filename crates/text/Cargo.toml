@@ -1,6 +1,6 @@
 [package]
 name = "stencil-text"
-description = "Text stack: font matching and fallback, glyph rasterization (CoreText on macOS, DirectWrite on Windows, installed fonts plus skrifa + tiny-skia elsewhere), HarfBuzz-compatible shaping, line breaking and paragraph layout."
+description = "Text stack: font matching and fallback, HarfBuzz-compatible shaping, line breaking and paragraph layout, and glyph rasterization with native and portable backends."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,15 +9,13 @@ authors.workspace = true
 [features]
 # Pure-Rust font backend (installed fonts from the font directories, skrifa +
 # tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
-portable = ["dep:tiny-skia", "dep:fontdb", "dep:stencil-image", "dep:web-time"]
+portable = ["dep:fontdb", "dep:web-time"]
 # `impl stencil_gfx::GlyphSource for FontSystem`: the renderer rasterizes
 # atlas misses straight from the registry.
 gfx = ["dep:stencil-gfx"]
-# `FontSystem::svg_fonts`: a usvg font database (installed fonts plus the
-# registered faces) for SVG documents' text.
-svg = ["dep:fontdb"]
 
 [dependencies]
+bytemuck.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
 fontdb = { workspace = true, optional = true }
@@ -29,22 +27,21 @@ skrifa.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-gfx = { workspace = true, optional = true }
-# OpenType SVG glyphs of the portable and DirectWrite backends.
-stencil-image = { workspace = true, optional = true }
+stencil-image.workspace = true
 stencil-math.workspace = true
+stencil-path.workspace = true
+# OpenType SVG glyphs and portable color-glyph painting for SVG output.
+stencil-svg.workspace = true
+stencil-svg-raster.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
-tiny-skia = { workspace = true, optional = true }
+tiny-skia.workspace = true
 tracing.workspace = true
 unicode-bidi.workspace = true
 unicode-linebreak.workspace = true
 # The portable backend's font indexing time (`Instant` on the web too).
 web-time = { workspace = true, optional = true }
 xutf.workspace = true
-
-[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
-stencil-image.workspace = true
-tiny-skia.workspace = true
 
 # The portable backend's index of the font directories.
 [target.'cfg(not(any(target_os = "macos", target_os = "ios", windows)))'.dependencies]

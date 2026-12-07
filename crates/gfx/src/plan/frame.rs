@@ -8,7 +8,7 @@ impl Canvas {
 	/// compositing the canvases of the fragments it references from `frags`
 	/// (`me`: the fragment this canvas draws, if any). Reads the shared
 	/// state only, except where `sh` grants write
-	/// access (SVG rasters and render nodes, planned on the caller's
+	/// access (deferred rasters and render nodes, planned on the caller's
 	/// thread).
 	pub(crate) fn plan(
 		&mut self,
@@ -665,14 +665,20 @@ impl Canvas {
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
-				Cmd::PushPathClip { path, rule } => {
+				Cmd::PushPathClip { path, rule, edges } => {
 					let (path, transform) = scene.data.path(*path);
-					self.path_clip(surf, path, *rule, placed(transform), self.damage.hashes.cmd[at]);
+					self.path_clip(
+						surf,
+						path,
+						(*rule, *edges),
+						placed(transform),
+						self.damage.hashes.cmd[at],
+					);
 				},
 				// Their uploads stay only while plans ask for them: no replay.
-				Cmd::SvgRaster { source, transform } => {
+				Cmd::Deferred { source, transform } => {
 					self.replay.forget();
-					self.plan_svg_raster(sh, surf, scene.data.svg(*source), placed(transform));
+					self.plan_deferred_raster(sh, surf, scene.data.deferred(*source), placed(transform));
 				},
 				#[cfg(feature = "custom-gpu")]
 				Cmd::Node { rect, radii, node } => {

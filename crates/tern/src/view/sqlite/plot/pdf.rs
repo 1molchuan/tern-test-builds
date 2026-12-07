@@ -5,7 +5,7 @@
 //! The file is written by hand: a catalog, one page, the standard
 //! Helvetica in `WinAnsiEncoding` (one of the 14 fonts every reader has,
 //! so nothing is embedded), and one uncompressed content stream. Paths
-//! come from the scene's path data through gfx's SVG path-data parser
+//! come from the scene's path data through the SVG path-data parser
 //! (arcs arrive as cubics), so markers, lines and bars are curves and
 //! rectangles, not pixels. Text is measured with Helvetica's metrics for
 //! its anchors; superscript digits (`1.5×10⁶`) are raised smaller digits,
@@ -14,7 +14,7 @@
 use std::fmt::{self, Write as _};
 
 use stencil_math::{Rect, Size, Vec2};
-use stencil_ui::gfx::svg_path::{Path, Seg};
+use stencil_path::{PathBuilder, Seg};
 
 use super::chart::{Data, Palette, Scene};
 
@@ -160,7 +160,7 @@ struct Content {
 	/// The operators.
 	s:    String,
 	/// Path scratch.
-	path: Path,
+	path: PathBuilder,
 }
 
 impl Content {
@@ -382,7 +382,7 @@ pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u
 	let _span =
 		tracing::debug_span!("plot_pdf", width = w, height = h, series = data.series.len()).entered();
 	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
-	let mut c = Content { s: String::with_capacity(16 * 1024), path: Path::default() };
+	let mut c = Content { s: String::with_capacity(16 * 1024), path: PathBuilder::default() };
 	// PDF space is bottom-up: draw in the scene's px from the top left.
 	let _ = writeln!(c.s, "1 0 0 -1 0 {} cm", N(h));
 	c.fill(&colors.background);
@@ -562,14 +562,14 @@ mod tests {
 
 	#[test]
 	fn text_is_win_ansi_with_raised_superscripts() {
-		let mut c = Content { s: String::new(), path: Path::default() };
+		let mut c = Content { s: String::new(), path: PathBuilder::default() };
 		c.text(10.0, 20.0, 0.0, Anchor::Start, "1.5×10⁶ (a)\\", "#000000");
 		assert!(c.s.contains("1 0 0 -1 10 20 Tm"), "{}", c.s);
 		assert!(c.s.contains("(1.5\\32710) Tj"), "× is WinAnsi 0xD7: {}", c.s);
 		assert!(c.s.contains("/F1 7.7 Tf 4.18 Ts\n(6) Tj"), "{}", c.s);
 		assert!(c.s.contains("/F1 11 Tf 0 Ts\n( \\(a\\)\\\\) Tj"), "{}", c.s);
 		// Anchors shift by Helvetica's widths: "10" is 2 × 556/1000 em.
-		let mut c = Content { s: String::new(), path: Path::default() };
+		let mut c = Content { s: String::new(), path: PathBuilder::default() };
 		c.text(0.0, 0.0, 0.0, Anchor::End, "10", "#000");
 		assert!(c.s.contains("-12.232 0 Td"), "{}", c.s);
 	}

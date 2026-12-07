@@ -11,8 +11,6 @@ stencil-i18n.workspace = true
 stencil-hash.workspace = true
 # Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.
 libfreeform.workspace = true
-# CPU rasterization of PNG exports.
-resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -25,12 +23,12 @@ stencil-image.workspace = true
 # Popover menus and HasUi-based components of the view's chrome.
 stencil-kit.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }
-stencil-text = { workspace = true, features = ["svg"] }
+stencil-media.workspace = true
+stencil-path.workspace = true
+stencil-text.workspace = true
 stencil-ui.workspace = true
 thiserror.workspace = true
-tiny-skia.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 
 [dev-dependencies]
 stencil-checkout.workspace = true

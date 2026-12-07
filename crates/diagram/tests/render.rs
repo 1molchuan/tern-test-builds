@@ -2,11 +2,22 @@
 //! themes and rasterizes; labels measure in their own advances, and colors
 //! and link patterns follow the theme and the source.
 
-use std::path::Path;
+use std::{
+	path::Path,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+};
 
 use stencil_color::Rgba8;
-use stencil_diagram::{Fonts, Parsed, Theme, render};
-use stencil_math::Size;
+use stencil_diagram::{Diagram, Fonts, Parsed, Theme, render};
+use stencil_math::{Affine2, Size};
+use stencil_media::{Limits, RasterOptions, Svg, Target};
+use stencil_svg::{
+	Font, FontFamily, Group, Node, PathBuilder, PathSink, TextFlow, TypesetGlyph, TypesetMetrics,
+	TypesetSpan, Typesetter,
+};
 
 /// The kit's themes, named.
 const THEMES: [(&str, Theme); 2] = [("light", Theme::LIGHT), ("dark", Theme::DARK)];
@@ -105,10 +116,14 @@ fn standalone_svgs_draw_their_labels_without_fonts() {
 	let paper = Rgba8::from(Theme::DARK.paper);
 	let svg = parsed.to_svg(paper);
 	assert!(!svg.contains("<text"), "labels are outlines");
-	let drawn = stencil_image::svg::Svg::parse(svg.as_bytes()).expect("standalone SVG parses");
+	let drawn = Svg::parse(svg.as_bytes(), None).expect("standalone SVG parses");
 	assert_eq!(drawn.size(), Size::new(diagram.width, diagram.height));
-	let limits = stencil_image::Limits { side: 4096, pixels: 16_000_000 };
-	let raster = drawn.rasterize(1.0, None, limits).expect("rasterizes");
+	let raster = drawn
+		.rasterize(&RasterOptions {
+			limits: Limits { side: 4096, pixels: 16_000_000 },
+			..Default::default()
+		})
+		.expect("rasterizes");
 	let bg = paper.premultiply();
 	assert_eq!(raster.pixels[0], bg, "the backdrop fills the corner");
 	assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "opaque");
@@ -155,22 +170,23 @@ fn links_keep_the_pattern_their_source_gives_them() {
 	let diagram = render("flowchart LR\n  A --> B\n  B -.-> C\n  C --> D", &Theme::LIGHT, &fonts)
 		.expect("renders");
 	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
-	fn dashed(group: &usvg::Group) -> usize {
+	fn dashed(group: &Group) -> usize {
 		group
-			.children()
+			.children
 			.iter()
 			.map(|node| match node {
-				usvg::Node::Group(group) => dashed(group),
-				usvg::Node::Path(path) => usize::from(
+				Node::Group(group) => dashed(group),
+				Node::Path(path) => usize::from(
 					path
-						.stroke()
-						.is_some_and(|stroke| stroke.dasharray().is_some()),
+						.stroke
+						.as_ref()
+						.is_some_and(|stroke| stroke.style.dash.is_some()),
 				),
 				_ => 0,
 			})
 			.sum()
 	}
-	assert_eq!(dashed(parsed.tree().root()), 1, "only the dotted link is dashed");
+	assert_eq!(dashed(parsed.svg().tree().root()), 1, "only the dotted link is dashed");
 }
 
 /// A node's box fits its label in its own advances: eight wide letters make a
@@ -191,17 +207,14 @@ fn node_boxes_fit_proportional_labels() {
 	assert!((60.0..85.0).contains(&(wide - narrow)), "{wide} vs {narrow}");
 }
 
-/// Chinese labels draw in the face the text stack falls back to for them (a
-/// system CJK font such as `PingFang` SC, or Hiragino Sans where `PingFang`'s
-/// outlines are `hvgl`) instead of Geist's `.notdef` (it has no CJK) or
-/// nothing, and node boxes fit that face's advances. Without an installed
-/// CJK font resvg can draw there is nothing to fall back to, and nothing to
-/// check.
+/// Chinese labels draw in the fallback face instead of Geist's `.notdef`
+/// or nothing, and node boxes fit that face's advances. The test needs an
+/// installed CJK font.
 #[test]
 fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	let style = stencil_text::TextStyle::default();
 	if stencil_text::FontSystem::new()
-		.drawable_face_for_char(&style, '客')
+		.face_for_char(&style, '客')
 		.is_none()
 	{
 		return;
@@ -222,13 +235,129 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	assert!((25.0..50.0).contains(&wider), "CJK labels widen their box by {wider}px");
 	// Equally wide labels of different ideographs: only drawn glyphs differ
 	// (tofu boxes all look alike).
-	let pixels = |label: &str| {
-		Parsed::new(&diagram(label), &fonts)
-			.and_then(|parsed| parsed.rasterize(2.0))
+	let pixels = |label: &'static str| {
+		let (svg, fallbacks) = RecordingTypesetter::parse(&diagram(label), &fonts, label);
+		assert_eq!(fallbacks, label.chars().count(), "every ideograph uses the fallback");
+		svg.rasterize(&RasterOptions { target: Target::Scale(2.0), ..Default::default() })
 			.expect("rasterizes")
 			.pixels
 	};
 	assert!(pixels("客户端") != pixels("浏览器"), "ideographs draw as tofu");
+}
+
+/// A label character Geist lacks draws in a fallback face while the rest of
+/// the label stays in Geist, also when that face maps the whole label (`✓` in
+/// Lucida Grande on macOS) or shapes it into another glyph count than Geist
+/// (whose `tt` ligature left a `✗` after it a `.notdef` box).
+#[test]
+fn fallback_characters_draw_in_their_face_alone() {
+	let fonts = Fonts::load(fonts_dir());
+	let diagram = render(
+		"sequenceDiagram\n  A->>B: attach ✓\n  A->>B: attach ✗ attached",
+		&Theme::LIGHT,
+		&fonts,
+	)
+	.expect("renders");
+	let (_, fallbacks) = RecordingTypesetter::parse(&diagram, &fonts, "attach");
+	assert_eq!(fallbacks, 2, "both marks draw");
+}
+
+/// Observes fallback glyphs for text containing a label fragment.
+struct RecordingTypesetter {
+	inner:     Arc<dyn Typesetter>,
+	fragment:  &'static str,
+	fallbacks: AtomicUsize,
+}
+
+impl Typesetter for RecordingTypesetter {
+	fn typeset(
+		&self,
+		text: &str,
+		spans: &[TypesetSpan<'_>],
+		flow: TextFlow,
+		out: &mut Vec<TypesetGlyph>,
+	) {
+		let start = out.len();
+		self.inner.typeset(text, spans, flow, out);
+		if !text.contains(self.fragment) {
+			return;
+		}
+		let mut label_faces = vec![None; spans.len()];
+		for glyph in &out[start..] {
+			let ch = text[glyph.cluster as usize..]
+				.chars()
+				.next()
+				.expect("cluster starts at a character");
+			assert_ne!(glyph.glyph, 0, "{ch:?} draws as .notdef");
+			let at = glyph.span as usize;
+			let face = *label_faces[at].get_or_insert_with(|| self.label_face(&spans[at]));
+			if ch.is_ascii() {
+				assert_eq!(glyph.face, face, "{ch:?} left Geist");
+			} else {
+				assert_ne!(glyph.face, face, "{ch:?} did not use a fallback");
+				let mut path = PathBuilder::default();
+				self.inner.outline(
+					glyph.face,
+					glyph.glyph,
+					spans[at].size,
+					Affine2::IDENTITY,
+					&mut path,
+				);
+				assert!(!path.segs.is_empty(), "{ch:?} has no outline");
+				self.fallbacks.fetch_add(1, Ordering::Relaxed);
+			}
+		}
+	}
+
+	fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics {
+		self.inner.metrics(face, font, size)
+	}
+
+	fn outline(
+		&self,
+		face: u32,
+		glyph: u16,
+		size: f32,
+		placement: Affine2,
+		path: &mut dyn PathSink,
+	) {
+		self.inner.outline(face, glyph, size, placement, path);
+	}
+}
+
+impl RecordingTypesetter {
+	/// Parses a diagram while recording the fallback glyphs in the chosen label.
+	fn parse(diagram: &Diagram, fonts: &Fonts, fragment: &'static str) -> (Svg, usize) {
+		let mut options = fonts.options();
+		let recording = Arc::new(Self {
+			inner: options.typesetter.take().expect("diagram has text"),
+			fragment,
+			fallbacks: AtomicUsize::new(0),
+		});
+		options.typesetter = Some(recording.clone());
+		let svg = Svg::parse_with(diagram.svg.as_bytes(), options).expect("parses");
+		(svg, recording.fallbacks.load(Ordering::Relaxed))
+	}
+
+	/// The opaque face handle Geist uses in this span's weight and size.
+	fn label_face(&self, span: &TypesetSpan<'_>) -> u32 {
+		let font = Font { families: vec![FontFamily::Named("Geist".into())], ..(*span.font).clone() };
+		let mut glyphs = Vec::new();
+		self.inner.typeset(
+			"A",
+			&[TypesetSpan {
+				range:          0..1,
+				font:           &font,
+				size:           span.size,
+				letter_spacing: span.letter_spacing,
+				word_spacing:   span.word_spacing,
+				small_caps:     span.small_caps,
+			}],
+			TextFlow::default(),
+			&mut glyphs,
+		);
+		glyphs.first().expect("Geist probe draws").face
+	}
 }
 
 /// Mermaid reads participant ids such as `Box` or `End User` (`end`) as

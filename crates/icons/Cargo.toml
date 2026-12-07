@@ -7,13 +7,14 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+parking_lot.workspace = true
 stencil-color.workspace = true
 stencil-hash.workspace = true
 stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-svg.workspace = true
 stencil-ui.workspace = true
-resvg.workspace = true
-tiny-skia.workspace = true
-usvg.workspace = true
 
 [build-dependencies]
 stencil-icons-build.workspace = true

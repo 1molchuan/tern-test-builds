@@ -94,17 +94,27 @@ pub enum Tag {
 	G,
 	Defs,
 	LinearGradient,
+	RadialGradient,
 	Stop,
 	Path,
 	Circle,
+	Ellipse,
 	Line,
+	Polyline,
+	Polygon,
 	Rect,
+	ClipPath,
 	Mask,
+	Pattern,
+	Use,
+	Symbol,
 	Text,
+	Tspan,
+	Marker,
 }
 
 impl Tag {
-	/// The lowercase HTML name, as type selectors spell it.
+	/// The tag's HTML or SVG spelling.
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::Html => "html",
@@ -157,18 +167,28 @@ impl Tag {
 			Self::G => "g",
 			Self::Defs => "defs",
 			Self::LinearGradient => "linearGradient",
+			Self::RadialGradient => "radialGradient",
 			Self::Stop => "stop",
 			Self::Path => "path",
 			Self::Circle => "circle",
+			Self::Ellipse => "ellipse",
 			Self::Line => "line",
+			Self::Polyline => "polyline",
+			Self::Polygon => "polygon",
 			Self::Rect => "rect",
+			Self::ClipPath => "clipPath",
 			Self::Mask => "mask",
+			Self::Pattern => "pattern",
+			Self::Use => "use",
+			Self::Symbol => "symbol",
 			Self::Text => "text",
+			Self::Tspan => "tspan",
+			Self::Marker => "marker",
 		}
 	}
 
-	/// The tag named `name` (the inverse of [`Tag::name`]; `lineargradient`,
-	/// as case-folding CSS may spell it, too), `None` for names the document
+	/// The tag named `name` (the inverse of [`Tag::name`], also accepting
+	/// case-folded SVG names for CSS), `None` for names the document
 	/// has no element for. Type selectors and TSP `el` nodes resolve names here.
 	pub fn from_name(name: &str) -> Option<Self> {
 		Some(match name {
@@ -222,13 +242,23 @@ impl Tag {
 			"g" => Self::G,
 			"defs" => Self::Defs,
 			"linearGradient" | "lineargradient" => Self::LinearGradient,
+			"radialGradient" | "radialgradient" => Self::RadialGradient,
 			"stop" => Self::Stop,
 			"path" => Self::Path,
 			"circle" => Self::Circle,
+			"ellipse" => Self::Ellipse,
 			"line" => Self::Line,
+			"polyline" => Self::Polyline,
+			"polygon" => Self::Polygon,
 			"rect" => Self::Rect,
+			"clipPath" | "clippath" => Self::ClipPath,
 			"mask" => Self::Mask,
+			"pattern" => Self::Pattern,
+			"use" => Self::Use,
+			"symbol" => Self::Symbol,
 			"text" => Self::Text,
+			"tspan" => Self::Tspan,
+			"marker" => Self::Marker,
 			_ => return None,
 		})
 	}
@@ -250,13 +280,23 @@ impl Tag {
 			Self::G
 				| Self::Defs
 				| Self::LinearGradient
+				| Self::RadialGradient
 				| Self::Stop
 				| Self::Path
 				| Self::Circle
+				| Self::Ellipse
 				| Self::Line
+				| Self::Polyline
+				| Self::Polygon
 				| Self::Rect
+				| Self::ClipPath
 				| Self::Mask
+				| Self::Pattern
+				| Self::Use
+				| Self::Symbol
 				| Self::Text
+				| Self::Tspan
+				| Self::Marker
 		)
 	}
 }
@@ -1170,16 +1210,17 @@ impl Document {
 		id
 	}
 
-	/// Whether `id` is SVG content (an element with [`Tag::is_svg_content`] or
-	/// a text node inside one): painted by the enclosing `svg`, never laid out.
+	/// Whether `id` is painted by an enclosing `svg` rather than laid out:
+	/// an SVG content tag, a nested `svg`, or text inside one of them.
 	pub fn is_svg_content(&self, id: NodeId) -> bool {
 		let n = &self.nodes[id];
 		match n.tag() {
-			Some(tag) => tag.is_svg_content(),
-			None => n
+			Some(Tag::Svg) => n
 				.parent
 				.and_then(|p| self.nodes[p].tag())
-				.is_some_and(Tag::is_svg_content),
+				.is_some_and(|tag| tag == Tag::Svg || tag.is_svg_content()),
+			Some(tag) => tag.is_svg_content(),
+			None => n.parent.is_some_and(|p| self.is_svg_content(p)),
 		}
 	}
 

@@ -47,6 +47,7 @@ use stencil_icons::Icon;
 use stencil_image::{Bitmap, Format, Info};
 use stencil_kit::{IconButton, MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_math::{Rect, Size, Vec2};
+use stencil_media::{Limits, RasterOptions, SvgFonts, Target};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType,
@@ -602,7 +603,7 @@ impl ImageView {
 			self.decode = Some(work::spawn(Decode::new(bytes, target), waker.clone()));
 		} else {
 			self.decode = None;
-			let fonts = ui.fonts.svg_fonts();
+			let fonts = SvgFonts::of(&mut ui.fonts);
 			self.parse = Some(work::spawn(vector::Parse { bytes, fonts }, waker.clone()));
 		}
 		ui.add_class(self.root, "loading");
@@ -828,7 +829,7 @@ impl ImageView {
 		if let Some((_, due)) = self.pending {
 			if now >= due {
 				if let Some((bytes, _)) = self.pending.take() {
-					let fonts = ui.fonts.svg_fonts();
+					let fonts = SvgFonts::of(&mut ui.fonts);
 					self.parse = Some(work::spawn(vector::Parse { bytes, fonts }, self.wake.clone()));
 				}
 			} else {
@@ -891,12 +892,9 @@ impl ImageView {
 		let mut probed = false;
 		let mut backdrop = scene.backdrop;
 		if let Content::Vector(v) = &mut self.content {
-			changed = scene
-				.svg
-				.as_ref()
-				.is_none_or(|svg| !Arc::ptr_eq(svg, &v.drawing));
+			changed = scene.svg.as_ref().is_none_or(|svg| !svg.ptr_eq(&v.svg));
 			if changed {
-				scene.svg = Some(Arc::clone(&v.drawing));
+				scene.svg = Some(v.svg.clone());
 				scene.draws.clear();
 			}
 			probed = v.probed();
@@ -1363,9 +1361,11 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 			// Rendered once, capped at 16 Mpx, for an explicit copy.
 			let Size { w, h } = vec.size();
 			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
-			let limits = stencil_image::Limits { side: 16_384, pixels: 16_000_000 };
-			vec.svg.rasterize(scale, None, limits).ok().map(|b| {
-				let pixels = b.pixels.iter().map(|p| p.unpremultiply()).collect();
+			let limits = Limits { side: 16_384, pixels: 16_000_000 };
+			let target = Target::Scale(scale);
+			let options = RasterOptions { target, limits, ..Default::default() };
+			vec.svg.rasterize(&options).ok().map(|b| {
+				let pixels = b.pixels.into_iter().map(|p| p.unpremultiply()).collect();
 				Arc::new(Bitmap { width: b.width, height: b.height, pixels })
 			})
 		},

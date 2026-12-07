@@ -8,9 +8,9 @@ use std::fmt::Write as _;
 use stencil_color::Rgba;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
-use stencil_math::{DAffine2, DSize, DVec2};
-use stencil_text::{FaceId, FontSystem};
-use usvg::fontdb;
+use stencil_math::{Affine2, DAffine2, DSize, DVec2, Vec2};
+use stencil_path::PathBuilder;
+use stencil_text::FontSystem;
 
 use super::{ExportError, Options};
 use crate::{
@@ -27,6 +27,10 @@ use crate::{
 /// opacity no longer composites as one layer), so a pathologically deep
 /// document cannot exhaust an SVG reader's stack.
 const MAX_DEPTH: usize = 64;
+
+/// Decimal places for SVG coordinates.
+const PRECISION: u8 = 3;
+const COORDINATE_SCALE: f64 = 10_u32.pow(PRECISION as u32) as f64;
 
 /// A written SVG and its view box.
 pub(super) struct Written {
@@ -56,9 +60,7 @@ pub(super) fn write(
 		clips: 0,
 		hatches: Vec::new(),
 		lifts: 0,
-		texts: 0,
-		faces: Faces::default(),
-		outline: usvg::Options::default(),
+		glyph_path: PathBuilder::default(),
 	};
 	let mut met = Vec::new();
 	let ids = match (ids, options.frame) {
@@ -72,7 +74,7 @@ pub(super) fn write(
 		let Some(shape) = doc.shape(root) else {
 			continue;
 		};
-		w.tree(shape, doc.transform(root), opacity(doc, shape))?;
+		w.tree(shape, doc.transform(root), opacity(doc, shape));
 	}
 	let view = match (options.frame, w.bounds) {
 		(Some(frame), _) => frame,
@@ -159,17 +161,6 @@ fn placement(shape: &Shape) -> DAffine2 {
 	DAffine2::from_translation(DVec2::new(shape.x, shape.y)) * DAffine2::from_angle(shape.rotation)
 }
 
-/// The faces text uses, found as it is written.
-#[derive(Default)]
-struct Faces {
-	/// (bold, italic, character) already looked up.
-	seen:   HashSet<(bool, bool, char)>,
-	/// Styles (bold, italic) whose primary face is known.
-	style:  HashSet<(bool, bool)>,
-	/// The faces loaded for outlining and their ids in its database.
-	loaded: HashMap<FaceId, fontdb::ID>,
-}
-
 /// Text placed in a shape's local space.
 struct Block<'t> {
 	/// The laid-out text.
@@ -187,32 +178,28 @@ struct Block<'t> {
 }
 
 struct Writer<'a> {
-	doc:     &'a Doc,
-	look:    Look,
-	theme:   Theme,
-	fonts:   &'a mut FontSystem,
-	body:    String,
+	doc:        &'a Doc,
+	look:       Look,
+	theme:      Theme,
+	fonts:      &'a mut FontSystem,
+	body:       String,
 	/// Page bounds of everything written so far.
-	bounds:  Option<DRect>,
+	bounds:     Option<DRect>,
 	/// Clip paths written so far (their ids).
-	clips:   usize,
+	clips:      usize,
 	/// The colors of the hatching patterns written so far (their ids).
-	hatches: Vec<Rgba>,
+	hatches:    Vec<Rgba>,
 	/// Note shadow filters written so far (their ids).
-	lifts:   usize,
-	/// Text blocks outlined so far (their ids' prefixes).
-	texts:   usize,
-	faces:   Faces,
-	/// What text is shaped and outlined with: its database holds the faces
-	/// in `faces`.
-	outline: usvg::Options<'static>,
+	lifts:      usize,
+	/// Reused outline buffer for the glyphs of one text line.
+	glyph_path: PathBuilder,
 }
 
 impl Writer<'_> {
 	/// Writes `shape` (a group with its descendants) at `m` (local → space
 	/// of the enclosing element) and opacity `alpha`, walking the groups
 	/// with an explicit stack however deep they nest.
-	fn tree(&mut self, shape: &Shape, m: DAffine2, alpha: f32) -> Result<(), ExportError> {
+	fn tree(&mut self, shape: &Shape, m: DAffine2, alpha: f32) {
 		/// A shape to write at a transform, opacity and `<g>` depth, or the
 		/// end of a group element.
 		enum Step {
@@ -233,7 +220,7 @@ impl Writer<'_> {
 				continue;
 			}
 			if !matches!(shape.kind, Kind::Group) {
-				self.shape(shape, m, alpha)?;
+				self.shape(shape, m, alpha);
 				continue;
 			}
 			let children = doc.children(Some(id));
@@ -258,15 +245,14 @@ impl Writer<'_> {
 				}));
 			}
 		}
-		Ok(())
 	}
 
 	/// Writes a non-group shape.
-	fn shape(&mut self, shape: &Shape, m: DAffine2, alpha: f32) -> Result<(), ExportError> {
+	fn shape(&mut self, shape: &Shape, m: DAffine2, alpha: f32) {
 		let outline = geom::outline(shape, self.look);
 		let alpha = alpha * outline.alpha;
 		if alpha <= 0.0 {
-			return Ok(());
+			return;
 		}
 		let block = self.block(shape);
 		let page = self.doc.transform(shape.id);
@@ -349,10 +335,9 @@ impl Writer<'_> {
 			self.image(image);
 		}
 		if let Some(block) = block {
-			self.text(&block)?;
+			self.text(&block);
 		}
 		self.body.push_str("</g>");
-		Ok(())
 	}
 
 	/// The id of the pattern tile hatching in `color` ([`geom::hatch`]'s
@@ -417,7 +402,7 @@ impl Writer<'_> {
 	/// The text `shape` shows, laid out as the renderer lays it out.
 	fn block<'t>(&mut self, shape: &'t Shape) -> Option<Block<'t>> {
 		let look = self.look;
-		let block = match &shape.kind {
+		Some(match &shape.kind {
 			Kind::Geo(Geo { label, .. }) | Kind::Polygon(Polygon { label, .. })
 				if !label.text.trim().is_empty() =>
 			{
@@ -464,79 +449,7 @@ impl Writer<'_> {
 				Block { layout, text: label, style, rect, clip: None, pill: Some(pill) }
 			},
 			_ => return None,
-		};
-		self.load_faces(&block);
-		Some(block)
-	}
-
-	/// Loads the faces `block`'s characters are drawn with, as resvg can draw
-	/// them ([`FontSystem::drawable_face_for_char`]), for outlining; the
-	/// style's primary face also answers to the look's family, which the
-	/// outlined text names.
-	fn load_faces(&mut self, block: &Block) {
-		let key = (block.style.bold, block.style.italic);
-		let style = text::text_style(&block.style, self.look, block.layout.size);
-		if self.faces.style.insert(key) {
-			let primary = self
-				.fonts
-				.drawable_face_for_char(&style, 'a')
-				.map(|(id, f)| (id, f.index));
-			if let Some((id, index)) = primary {
-				self.load(id, index, Some(text::family(self.look)));
-			}
-		}
-		for ch in block
-			.text
-			.chars()
-			.filter(|c| !c.is_whitespace() && !c.is_control())
-		{
-			if self.faces.seen.insert((key.0, key.1, ch)) {
-				let face = self
-					.fonts
-					.drawable_face_for_char(&style, ch)
-					.map(|(id, f)| (id, f.index));
-				if let Some((id, index)) = face {
-					self.load(id, index, None);
-				}
-			}
-		}
-	}
-
-	/// Loads `face` (number `index` in its font file) into the outlining
-	/// database once, also under `family` when given.
-	fn load(&mut self, face: FaceId, index: u32, family: Option<&str>) {
-		let db = self.outline.fontdb_mut();
-		let id = if let Some(&id) = self.faces.loaded.get(&face) {
-			id
-		} else {
-			let Some(data) = self.fonts.outline_data(face) else {
-				return;
-			};
-			let loaded = db.load_font_source(fontdb::Source::Binary(data.shared()));
-			let Some(id) = loaded
-				.into_iter()
-				.find(|&id| db.face(id).is_some_and(|info| info.index == index))
-			else {
-				return;
-			};
-			self.faces.loaded.insert(face, id);
-			id
-		};
-		let Some(family) = family else {
-			return;
-		};
-		let Some(info) = db.face(id) else {
-			return;
-		};
-		if info.families.iter().any(|(name, _)| name == family) {
-			return;
-		}
-		let mut info = info.clone();
-		db.remove_face(id);
-		info
-			.families
-			.insert(0, (family.to_owned(), fontdb::Language::English_UnitedStates));
-		self.faces.loaded.insert(face, db.push_face_info(info));
+		})
 	}
 
 	/// Writes a picture filling the shape's box, cropped, as a `data:` URI.
@@ -586,7 +499,7 @@ impl Writer<'_> {
 	/// Writes a text block: its pill, then its glyphs ([`Self::glyphs`]) and
 	/// underlines in a group titled with the text, which keeps it accessible
 	/// and searchable, clipped when it overflows.
-	fn text(&mut self, block: &Block) -> Result<(), ExportError> {
+	fn text(&mut self, block: &Block) {
 		let color = self.theme.ink(block.style.color);
 		if let Some(pill) = block.pill {
 			let _ = write!(
@@ -622,7 +535,7 @@ impl Writer<'_> {
 			escape(&mut self.body, line);
 		}
 		self.body.push_str("</title>");
-		self.glyphs(block, color)?;
+		self.glyphs(block, color);
 		for r in block.layout.underlines(block.rect.w) {
 			let _ = write!(
 				self.body,
@@ -639,86 +552,32 @@ impl Writer<'_> {
 		if block.clip.is_some() {
 			self.body.push_str("</g>");
 		}
-		Ok(())
 	}
 
-	/// Writes `block`'s lines in `color` as glyph outlines: usvg shapes a
-	/// `<text>` of one `<tspan>` per line (and per piece between tabs) where
-	/// the layout puts it, in the faces the layout drew with
-	/// ([`Self::load_faces`]), and outlines its glyphs, as the PNG export
-	/// draws them.
-	fn glyphs(&mut self, block: &Block, color: Rgba) -> Result<(), ExportError> {
+	/// Writes one outline path per inked line, using its already positioned
+	/// glyphs.
+	fn glyphs(&mut self, block: &Block, color: Rgba) {
 		let layout = &block.layout;
-		let mut svg = String::with_capacity(256);
-		let _ = write!(
-			svg,
-			"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><text \
-			 xml:space=\"preserve\" font-family=\"'{}'\" font-size=\"{}\"",
-			text::family(self.look),
-			num(f64::from(layout.size))
-		);
-		if block.style.bold {
-			svg.push_str(" font-weight=\"700\"");
-		}
-		if block.style.italic {
-			svg.push_str(" font-style=\"italic\"");
-		}
-		paint_attr(&mut svg, "fill", color);
-		svg.push('>');
-		for (i, line) in layout.lines.iter().enumerate() {
-			let shown = block
-				.text
-				.get(line.range.clone())
-				.unwrap_or_default()
-				.trim_end_matches(['\n', '\r']);
-			if shown.trim().is_empty() {
-				continue;
+		for (line, runs) in layout.shaped_lines() {
+			let origin = Vec2::new(
+				(block.rect.x + layout.line_x(line, block.rect.w)) as f32,
+				(block.rect.y + line.baseline) as f32,
+			);
+			let placement = Affine2::from_translation(origin);
+			self.glyph_path.clear();
+			for run in runs {
+				self
+					.fonts
+					.append_glyph_outlines(run, placement, &mut self.glyph_path);
 			}
-			let x0 = block.rect.x + layout.line_x(line, block.rect.w);
-			let y = block.rect.y + line.baseline;
-			// SVG has no tab stops: each piece between tabs starts where the
-			// layout's tab stops put it.
-			let mut start = line.range.start;
-			for (k, piece) in shown.split('\t').enumerate() {
-				let at = start;
-				start += piece.len() + 1;
-				if piece.is_empty() {
-					continue;
-				}
-				let x = if k == 0 {
-					Some(x0)
-				} else {
-					layout.pen_x(i, at).map(|dx| x0 + dx)
-				};
-				match x {
-					Some(x) => {
-						let _ = write!(svg, "<tspan x=\"{}\" y=\"{}\">", num(x), num(y));
-					},
-					// Nothing drawn there to measure: run on after a space.
-					None => svg.push_str("<tspan> "),
-				}
-				escape(&mut svg, piece);
-				svg.push_str("</tspan>");
+			if !self.glyph_path.segs.is_empty() {
+				self.body.push_str("<path d=\"");
+				self.glyph_path.write_d(PRECISION, &mut self.body);
+				self.body.push('"');
+				paint_attr(&mut self.body, "fill", color);
+				self.body.push_str("/>");
 			}
 		}
-		svg.push_str("</text></svg>");
-		let tree = usvg::Tree::from_str(&svg, &self.outline)?;
-		let outlined = tree.to_string(&usvg::WriteOptions {
-			id_prefix: Some(format!("text{}-", self.texts)),
-			coordinates_precision: 3,
-			transforms_precision: 6,
-			indent: usvg::Indent::None,
-			..usvg::WriteOptions::default()
-		});
-		self.texts += 1;
-		// What the document element holds (nothing when it closes itself).
-		let inner = outlined
-			.find('>')
-			.and_then(|open| outlined.get(open + 1..outlined.rfind("</svg>")?));
-		if let Some(inner) = inner {
-			self.body.push_str(inner);
-		}
-		Ok(())
 	}
 }
 
@@ -753,7 +612,7 @@ impl std::fmt::Display for Num {
 
 /// `v` rounded to thousandths, shortest form.
 const fn num(v: f64) -> Num {
-	Num(v, 1000.0)
+	Num(v, COORDINATE_SCALE)
 }
 
 /// Appends ` transform="matrix(…)"` unless `m` is the identity.

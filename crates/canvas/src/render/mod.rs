@@ -24,7 +24,7 @@
 //!
 //! Each shape's outline, text and level-of-detail inputs are cached in its
 //! local space keyed by [`Doc::version`] and rebuilt only when it changes.
-//! Paths are `gfx::Path`s (retained, hashed once), so re-emitting a cached
+//! Outlines are retained and hashed once, so re-emitting a cached
 //! shape is a few command pushes.
 //!
 //! Level of detail, in device px at the raster zoom: ink thinner than
@@ -52,6 +52,7 @@ use std::{
 use stencil_gfx as gfx;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{DAffine2, DVec2, Mat4, Vec3};
+use stencil_path::Path;
 use stencil_text::FontSmoothing;
 use stencil_ui::PaintCx;
 
@@ -171,7 +172,7 @@ pub struct Renderer {
 	/// Caches of the overlay's in-place shapes, keyed by their own id.
 	inplace:   HashMap<Id, Entry>,
 	/// The wet stroke's baked chunks, keyed by their `Arc`'s address.
-	wet:       HashMap<usize, (Arc<geom::Path>, Option<gfx::Path>)>,
+	wet:       HashMap<usize, (Arc<geom::Path>, Option<Path>)>,
 	/// Decoded image assets.
 	images:    Images,
 	/// Emission scratch.

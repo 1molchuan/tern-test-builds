@@ -110,8 +110,8 @@ fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 }
 
 // A primitive's shading before its paint. FXC (Direct3D's compiler)
-// inlines every call, and a `paint` call site brings the whole gradient,
-// mesh and SVG gradient machinery with it; a call per primitive kind
+// inlines every call, and a `paint` call site brings the whole gradient
+// and mesh machinery with it; a call per primitive kind
 // took it about twelve seconds per pipeline, against one with a single call.
 // Kinds report what the paint is applied to instead, and `fs_prim` evaluates
 // the paint once.

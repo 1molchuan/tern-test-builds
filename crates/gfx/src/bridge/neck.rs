@@ -1,4 +1,4 @@
-use super::{BoxBridge, PathBuilder, Radii, Rect};
+use super::{BoxBridge, PathBuilder, Radii, Rect, Vec2};
 
 impl BoxBridge {
 	/// Joins the bottom of `panel` to the top of `dock` at independently moving
@@ -41,15 +41,16 @@ impl BoxBridge {
 		let (ta, tb) = (turn(&a), turn(&b));
 		// The rails share their Bézier y coordinates and their left controls
 		// stay left of their right controls. They cannot cross at any lean.
-		let mut path = PathBuilder::with_capacity(9, 12);
-		path.move_to(a.left, a.back);
-		path.line_to(a.left, a.edge);
-		path.cubic_to(a.left + ta, a.edge, b.left + tb, b.edge, b.left, b.edge);
-		path.line_to(b.left, b.back);
-		path.line_to(b.right, b.back);
-		path.line_to(b.right, b.edge);
-		path.cubic_to(b.right - tb, b.edge, a.right - ta, a.edge, a.right, a.edge);
-		path.line_to(a.right, a.back);
+		let mut path = PathBuilder::with_capacity(9);
+		let v = Vec2::new;
+		path.move_to(v(a.left, a.back));
+		path.line_to(v(a.left, a.edge));
+		path.cubic_to(v(a.left + ta, a.edge), v(b.left + tb, b.edge), v(b.left, b.edge));
+		path.line_to(v(b.left, b.back));
+		path.line_to(v(b.right, b.back));
+		path.line_to(v(b.right, b.edge));
+		path.cubic_to(v(b.right - tb, b.edge), v(a.right - ta, a.edge), v(a.right, a.edge));
+		path.line_to(v(a.right, a.back));
 		path.close();
 		let x = a.left.min(b.left);
 		Some(Self {

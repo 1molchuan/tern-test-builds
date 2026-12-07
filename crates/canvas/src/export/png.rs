@@ -1,8 +1,9 @@
-//! The PNG export: the SVG rasterized with `resvg` (its text already
-//! outlined, so it needs no fonts).
+//! The PNG export: the SVG rasterized with its text already outlined, so
+//! it needs no fonts.
 
 use stencil_color::PremulRgba8;
 use stencil_image::Bitmap;
+use stencil_media::{RasterOptions, Svg, Target};
 
 use super::{ExportError, MAX_PNG_SIDE, SCALE, svg::Written};
 
@@ -25,18 +26,11 @@ pub(super) fn encode(written: &Written, scale: f32) -> Result<Vec<u8>, ExportErr
 /// exceeds [`MAX_PNG_SIDE`]) into straight-alpha pixels.
 pub(super) fn rasterize(written: &Written, scale: f32) -> Result<Bitmap, ExportError> {
 	let (width, height) = size(written.view.w, written.view.h, scale);
-	let tree = usvg::Tree::from_str(&written.svg, &usvg::Options::default())?;
-	let mut pixmap =
-		tiny_skia::Pixmap::new(width, height).ok_or(ExportError::Raster { width, height })?;
-	// The tree is in view box units from its origin; the pixel size rounds
-	// up, so stretch it to fill whole pixels.
-	let size = tree.size();
-	let transform = tiny_skia::Transform::from_scale(
-		width as f32 / size.width().max(f32::EPSILON),
-		height as f32 / size.height().max(f32::EPSILON),
-	);
-	resvg::render(&tree, transform, &mut pixmap.as_mut());
-	let pixels = PremulRgba8::vec_from_bytes(pixmap.take())
+	let bitmap = Svg::parse(written.svg.as_bytes(), None)?
+		.rasterize(&RasterOptions { target: Target::Size { width, height }, ..Default::default() })
+		.map_err(|_| ExportError::Raster { width, height })?;
+	let pixels = bitmap
+		.pixels
 		.into_iter()
 		.map(PremulRgba8::unpremultiply)
 		.collect();

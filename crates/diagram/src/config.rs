@@ -191,8 +191,7 @@ fn theme_css(inks: &Inks) -> String {
 
 /// Rules injected unscoped into the SVG, so every `#id`-scoped mermaid rule
 /// outranks them: arrowheads unstroked, labels in the page body's letter
-/// spacing. Corner radii are CSS properties usvg ignores in stylesheets;
-/// `restyle` writes them as attributes.
+/// spacing. `restyle` sets the themed corner radii as geometry attributes.
 pub fn page_css() -> String {
 	format!("marker path{{stroke:none}}text{{letter-spacing:{LETTER_SPACING_PX}px}}")
 }

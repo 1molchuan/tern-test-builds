@@ -6,9 +6,9 @@
 //! `a.concatenating(b)` (apply `a`, then `b`), and `t.pre_translate(x, y)` is
 //! `t.translatedBy(x:y:)` (translate in `t`'s local space).
 
-use stencil_math::Vec2;
-use stencil_ui::gfx;
-use tiny_skia::{Path, PathBuilder, PathSegment, Transform};
+use stencil_math::{Affine2, Vec2};
+use stencil_path::{Path, PathBuilder, Seg};
+use tiny_skia::Transform;
 
 /// Why a path's `d` attribute could not be parsed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -33,8 +33,8 @@ pub fn parse_path(d: &str) -> Result<Option<Path>, PathError> {
 	let tokens = tokenize(d)?;
 	let mut builder = PathBuilder::new();
 	let mut index = 0;
-	let mut current = (0.0f32, 0.0f32);
-	let mut start = (0.0f32, 0.0f32);
+	let mut current = Vec2::ZERO;
+	let mut start = Vec2::ZERO;
 	let mut command: Option<char> = None;
 	let has_number = |index: usize| matches!(tokens.get(index), Some(Token::Number(_)));
 	let next_number = |index: &mut usize| match tokens.get(*index) {
@@ -43,6 +43,12 @@ pub fn parse_path(d: &str) -> Result<Option<Path>, PathError> {
 			Ok(*n)
 		},
 		_ => Err(PathError::Malformed),
+	};
+	let line_to = |builder: &mut PathBuilder, from, to| {
+		if matches!(builder.segs.last(), None | Some(Seg::Close)) {
+			builder.move_to(from);
+		}
+		builder.line_to(to);
 	};
 	while index < tokens.len() {
 		if let Token::Command(c) = tokens[index] {
@@ -53,41 +59,38 @@ pub fn parse_path(d: &str) -> Result<Option<Path>, PathError> {
 		let relative = raw.is_ascii_lowercase();
 		match raw.to_ascii_uppercase() {
 			'M' => {
-				let x = next_number(&mut index)?;
-				let y = next_number(&mut index)?;
-				current = if relative {
-					(current.0 + x, current.1 + y)
+				let p = Vec2::new(next_number(&mut index)?, next_number(&mut index)?);
+				current = if relative { current + p } else { p };
+				if let Some(Seg::Move(last)) = builder.segs.last_mut() {
+					*last = current;
 				} else {
-					(x, y)
-				};
-				builder.move_to(current.0, current.1);
+					builder.move_to(current);
+				}
 				start = current;
 				command = Some(if relative { 'l' } else { 'L' });
 			},
 			'L' => {
 				while has_number(index) {
-					let x = next_number(&mut index)?;
-					let y = next_number(&mut index)?;
-					current = if relative {
-						(current.0 + x, current.1 + y)
-					} else {
-						(x, y)
-					};
-					builder.line_to(current.0, current.1);
+					let from = current;
+					let p = Vec2::new(next_number(&mut index)?, next_number(&mut index)?);
+					current = if relative { current + p } else { p };
+					line_to(&mut builder, from, current);
 				}
 			},
 			'H' => {
 				while has_number(index) {
+					let from = current;
 					let x = next_number(&mut index)?;
-					current.0 = if relative { current.0 + x } else { x };
-					builder.line_to(current.0, current.1);
+					current.x = if relative { current.x + x } else { x };
+					line_to(&mut builder, from, current);
 				}
 			},
 			'V' => {
 				while has_number(index) {
+					let from = current;
 					let y = next_number(&mut index)?;
-					current.1 = if relative { current.1 + y } else { y };
-					builder.line_to(current.0, current.1);
+					current.y = if relative { current.y + y } else { y };
+					line_to(&mut builder, from, current);
 				}
 			},
 			'Z' => {
@@ -100,6 +103,9 @@ pub fn parse_path(d: &str) -> Result<Option<Path>, PathError> {
 			},
 			_ => return Err(PathError::UnsupportedCommand(raw)),
 		}
+	}
+	if matches!(builder.segs.last(), Some(Seg::Move(_))) {
+		let _ = builder.segs.pop();
 	}
 	Ok(builder.finish())
 }
@@ -220,25 +226,9 @@ pub fn about(px: f64, py: f64, sx: f64, sy: f64, ty: f64) -> Transform {
 		.pre_translate(-px as f32, -py as f32)
 }
 
-/// Appends `path`'s contours to `builder`: pose geometry is parsed, transformed
-/// and hit-tested as tiny-skia paths, then handed to the renderer.
-pub(crate) fn push(builder: &mut gfx::PathBuilder, path: &Path) {
-	for segment in path.segments() {
-		match segment {
-			PathSegment::MoveTo(p) => builder.move_to(p.x, p.y),
-			PathSegment::LineTo(p) => builder.line_to(p.x, p.y),
-			PathSegment::QuadTo(a, p) => builder.quad_to(a.x, a.y, p.x, p.y),
-			PathSegment::CubicTo(a, b, p) => builder.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y),
-			PathSegment::Close => builder.close(),
-		}
-	}
-}
-
-/// `path` retained for the renderer (built once at load, not per frame).
-pub(crate) fn retain(path: &Path) -> Option<gfx::Path> {
-	let mut builder = gfx::PathBuilder::with_capacity(path.len(), path.points().len());
-	push(&mut builder, path);
-	builder.finish()
+/// Converts a pose transform into the affine used by retained outlines.
+pub(super) const fn affine(t: Transform) -> Affine2 {
+	Affine2::from_cols_array(&[t.sx, t.ky, t.kx, t.sy, t.tx, t.ty])
 }
 
 /// Point-in-fill test with the nonzero winding rule; open contours count as
@@ -257,29 +247,24 @@ pub fn winding_contains(path: &Path, x: f32, y: f32) -> bool {
 			*winding -= 1;
 		}
 	};
-	for segment in path.segments() {
-		match segment {
-			PathSegment::MoveTo(p) => {
+	for &seg in path.segs() {
+		match seg {
+			Seg::Move(p) => {
 				if let Some(s) = start {
 					edge(last, s, &mut winding);
 				}
-				start = Some(Vec2::new(p.x, p.y));
-				last = Vec2::new(p.x, p.y);
+				start = Some(p);
+				last = p;
 			},
-			PathSegment::LineTo(p) => {
-				edge(last, Vec2::new(p.x, p.y), &mut winding);
-				last = Vec2::new(p.x, p.y);
+			Seg::Line(p) | Seg::Quad(_, p) | Seg::Cubic(_, _, p) => {
+				edge(last, p, &mut winding);
+				last = p;
 			},
-			PathSegment::Close => {
-				if let Some(s) = start {
+			Seg::Close => {
+				if let Some(s) = start.take() {
 					edge(last, s, &mut winding);
 					last = s;
 				}
-				start = None;
-			},
-			PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => {
-				edge(last, Vec2::new(p.x, p.y), &mut winding);
-				last = Vec2::new(p.x, p.y);
 			},
 		}
 	}
@@ -297,10 +282,7 @@ mod tests {
 	fn parses_absolute_and_relative_commands() {
 		let path = parse_path("M1 1h2v2H1z m4 0 l1 0 0 1Z").unwrap().unwrap();
 		let bounds = path.bounds();
-		assert_eq!(
-			(bounds.left(), bounds.top(), bounds.right(), bounds.bottom()),
-			(1.0, 1.0, 6.0, 3.0)
-		);
+		assert_eq!((bounds.x, bounds.y, bounds.right(), bounds.bottom()), (1.0, 1.0, 6.0, 3.0));
 		assert!(parse_path("").unwrap().is_none());
 	}
 

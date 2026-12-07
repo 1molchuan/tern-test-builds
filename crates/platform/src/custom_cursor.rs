@@ -6,6 +6,10 @@
 use std::fmt::Write as _;
 
 use stencil_input::CursorImage;
+#[cfg(native)]
+use stencil_svg::{Options, Tree};
+#[cfg(native)]
+use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 /// `image` turned `angle` degrees clockwise about its hotspot as an SVG
 /// document, [`CursorImage::size`] units square. Attributes use single
@@ -51,23 +55,20 @@ pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image
 	} else {
 		1.0
 	};
-	let bitmap = stencil_image::svg::rasterize(
-		svg(image, angle).as_bytes(),
-		scale as f32,
-		None,
-		stencil_image::Limits::NONE,
-	)
+	let tree = Tree::from_data(svg(image, angle).as_bytes(), &Options::default())
+		.inspect_err(|err| tracing::warn!(%err, angle, "cannot parse a custom cursor"))
+		.ok()?;
+	let bitmap = rasterize(&tree, &RasterOptions {
+		target: Target::Scale(scale as f32),
+		..RasterOptions::default()
+	})
 	.inspect_err(|err| tracing::warn!(%err, angle, "cannot draw a custom cursor"))
 	.ok()?;
 	Some(crate::Image {
 		width:    bitmap.width,
 		height:   bitmap.height,
 		scale:    f64::from(bitmap.width) / f64::from(image.size),
-		pixels:   bitmap
-			.pixels
-			.into_iter()
-			.map(|p| p.unpremultiply())
-			.collect(),
+		pixels:   bitmap.data.into_iter().map(|p| p.unpremultiply()).collect(),
 		template: false,
 	})
 }

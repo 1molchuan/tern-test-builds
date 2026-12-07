@@ -31,6 +31,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Dragging a tab (or a session in the vertical tab list) onto a shorter one beside it now moves it there instead of snapping back
+- Symbols such as ✗ in Mermaid diagrams and SVG figures no longer draw as boxes, and a label holding one such as ✓ keeps the interface font instead of switching font
+- SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
+- SVG figures and images draw more of what browsers draw: text on a path, text stretched to a length, variable-font settings, color emoji, sized symbols and more filter effects
 
 #### omp & agent chats
 

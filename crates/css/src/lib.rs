@@ -19,6 +19,7 @@
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
 
+mod diagnostic;
 mod functions;
 mod i18n;
 mod interpolate;
@@ -33,6 +34,8 @@ mod properties;
 mod registry;
 mod selectors;
 mod serialize;
+/// SVG presentation-attribute lookup and value parsing.
+pub mod svg;
 mod timing;
 mod uncomment;
 mod urls;
@@ -42,6 +45,7 @@ mod values;
 pub use cssparser::Parser;
 
 pub use crate::{
+	diagnostic::{GrammarError, PResult, invalid},
 	functions::{
 		FilterFnId, FilterIdentity, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
 		register_filter_fn, register_image_fn, register_paint_name,
@@ -70,21 +74,39 @@ pub use crate::{
 	values::{
 		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ConicGradient, ContentItem, CssWide, FilterFn,
 		FitMode, FitTarget, FontFamily, GenericFamily, GridLine, Image, InsetRect, Length,
-		LengthContext, LinearDirection, LinearGradient, PResult, Position, RadialGradient,
+		LengthContext, LinearDirection, LinearGradient, PaintFallback, Position, RadialGradient,
 		RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow, TextFit, Timeline,
-		TrackSize, TransformFn, TransitionTarget, Unit, Value, invalid,
+		TrackSize, TransformFn, TransitionTarget, Unit, Value,
 	},
 };
 
 /// Primitive parsers the grammars apps register ([`Syntax::Native`],
 /// [`register_filter_fn`], [`register_image_fn`]) build on.
 pub mod grammar {
-	pub use crate::{
-		native::{length, nonnegative_length},
-		values::{
-			angle, color, color_or_current, color_stops, ident_lower, image, number, time, url,
-		},
-	};
+	use stencil_color::Rgba;
+
+	use crate::{ColorStop, Image, Length, PResult, Parser, native, values};
+
+	macro_rules! component {
+		($doc:literal, $module:ident:: $name:ident -> $value:ty) => {
+			#[doc = $doc]
+			pub fn $name(input: &mut Parser<'_>) -> PResult<$value> {
+				$module::$name(input).map_err(|error| error.into())
+			}
+		};
+	}
+
+	component!("Parses a finite length or percentage.", native::length -> Length);
+	component!("Parses a finite, nonnegative length or percentage.", native::nonnegative_length -> Length);
+	component!("Parses an angle in degrees.", values::angle -> f32);
+	component!("Parses a color other than `currentColor`.", values::color -> Rgba);
+	component!("Parses a color; `None` represents `currentColor`.", values::color_or_current -> Option<Rgba>);
+	component!("Parses a gradient's color stop list.", values::color_stops -> Vec<ColorStop>);
+	component!("Parses an identifier and lowercases it.", values::ident_lower -> String);
+	component!("Parses an image, including `none`.", values::image -> Image);
+	component!("Parses a number.", values::number -> f32);
+	component!("Parses a time in seconds.", values::time -> f32);
+	component!("Parses a `url()` token.", values::url -> String);
 }
 
 /// The color scheme an element's `light-dark()` picks under: its computed
@@ -134,7 +156,7 @@ impl ParseError {
 		file: &str,
 		line: u32,
 		column: u32,
-		error: &cssparser::ParseError<String>,
+		error: &cssparser::ParseError<diagnostic::Cause<'_>>,
 	) -> Self {
 		Self { file: file.to_owned(), line, column, message: error.to_string() }
 	}

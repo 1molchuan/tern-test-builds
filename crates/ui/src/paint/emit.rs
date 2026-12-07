@@ -56,9 +56,8 @@ use super::{
 	geometry::{self, BoxGeom},
 	look::Look,
 	order::{Item, NO_CLIP, Plan},
-	scrollbar,
-	svg_image::UrlCache,
-	text,
+	scrollbar, text,
+	url_image::UrlCache,
 };
 use crate::{
 	ComputedStyle, Document, Node, NodeId,
@@ -151,94 +150,96 @@ struct Listing {
 /// Scene writer for one build.
 pub struct Emitter<'a> {
 	/// The document (read-only while painting).
-	pub doc:            &'a Document,
+	pub doc:                &'a Document,
 	/// Output display list.
-	pub scene:          &'a mut gfx::Scene,
+	pub scene:              &'a mut gfx::Scene,
 	/// Fonts (taken out of the document for the build).
-	pub fonts:          &'a mut txt::FontSystem,
+	pub fonts:              &'a mut txt::FontSystem,
 	/// GPU for uploads.
-	pub gpu:            &'a gfx::Gpu,
+	pub gpu:                &'a gfx::Gpu,
 	/// Renderer for uploads.
-	pub renderer:       &'a mut gfx::Renderer,
+	pub renderer:           &'a mut gfx::Renderer,
 	/// Retained URL images.
-	pub urls:           &'a mut UrlCache,
+	pub urls:               &'a mut UrlCache,
 	/// Vector mask cache for painters.
-	pub masks:          &'a mut super::MaskCache,
+	pub masks:              &'a mut super::MaskCache,
 	/// Painters' retained sub-scenes ([`super::PaintCx::retained`]).
-	pub retained:       &'a mut super::retained::Cache,
-	/// SVG `text` boxes in user space, measured while painting.
-	pub texts:          &'a mut HashMap<NodeId, gfx::Rect>,
+	pub retained:           &'a mut super::retained::Cache,
+	/// SVG shaping retained for paint and queries.
+	pub(super) texts:       &'a mut super::svg::TextCache,
 	/// User-space SVG outlines retained across scene rebuilds.
-	pub svg_paths:      &'a mut HashMap<NodeId, super::svg::CachedPath>,
+	pub(super) svg_paths:   &'a super::svg::Paths,
+	/// Reusable arena of the inline SVG evaluator's live drawing commands.
+	pub(super) svg_scratch: &'a mut super::svg::Scratch,
 	/// Reused glyph buffer.
-	pub glyphs:         &'a mut Vec<gfx::GlyphInstance>,
+	pub glyphs:             &'a mut Vec<gfx::GlyphInstance>,
 	/// Raster scales of layer roots at the last build: `(ideal, used)`.
-	raster:             &'a mut HashMap<NodeId, super::Raster>,
+	raster:                 &'a mut HashMap<NodeId, super::Raster>,
 	/// Texels per CSS px of the current layer's raster (the device scale at
 	/// the root): glyph sizes and pixel snapping follow it.
-	pub scale:          f32,
+	pub scale:              f32,
 	/// Raster translation of the current layer (texel fractions): local `x`
 	/// lands on texel `x·scale + offset`; see [`gfx::Layer::raster_offset`].
-	pub offset:         Vec2,
+	pub offset:             Vec2,
 	/// Device scale.
-	device:             f32,
+	device:                 f32,
 	/// Document time.
-	pub now:            f64,
+	pub now:                f64,
 	/// Build counter.
-	pub frame:          u64,
+	pub frame:              u64,
 	/// Nodes whose painting depends on time (repaint next build).
-	pub(super) timed:   &'a mut TimedPaint,
+	pub(super) timed:       &'a mut TimedPaint,
 	/// Whether something asked for another frame.
-	pub animating:      bool,
+	pub animating:          bool,
 	/// Whether a layer moved this build ([`Self::raster`]): it settles at
 	/// its exact raster scale and position in a later build.
-	pub settling:       bool,
+	pub settling:           bool,
 	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]):
 	/// the last build's, each replaced by its painter's request when it runs.
-	pub wakes:          Vec<(NodeId, f64)>,
+	pub wakes:              Vec<(NodeId, f64)>,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
-	pub snap:           Vec2,
+	pub snap:               Vec2,
 	/// The element whose background paints the canvas
 	/// ([`super::canvas_source`]).
-	canvas:             NodeId,
+	canvas:                 NodeId,
 	/// Clip bookkeeping, reused across builds.
-	clips:              &'a mut Clips,
+	clips:                  &'a mut Clips,
 	/// Where the current layer's clips start in [`Clips::active`].
-	start:              usize,
+	start:                  usize,
 	/// Clip chain at the current layer's boundary.
-	base:               u32,
+	base:                   u32,
 	/// The clip chain the current layer's pushed clips were last synced to
 	/// ([`Self::sync`]), when still known.
-	synced:             Option<u32>,
+	synced:                 Option<u32>,
 	/// Whether boxes outside the clips are culled (tests turn it off).
-	cull:               bool,
+	cull:                   bool,
 	/// The document's selection bounds when a selection is active, computed
 	/// once per build so paragraph painting does not rebuild endpoint ancestor
 	/// chains per paragraph.
-	pub selection:      Option<crate::input::Bounds>,
+	pub selection:          Option<crate::input::Bounds>,
 	/// Restricts inline runs/decorations to this subtree during capture.
-	pub capture_root:   Option<NodeId>,
+	pub capture_root:       Option<NodeId>,
 	/// Mirror sources omit ancestor effects/clips (the destination applies
 	/// them).
-	capture_local:      bool,
-	capture_viewport:   Option<gfx::Rect>,
+	capture_local:          bool,
+	capture_viewport:       Option<gfx::Rect>,
 	/// Ancestor clip-chain entries omitted while producing a local source.
-	capture_omit_clips: Vec<u32>,
+	capture_omit_clips:     Vec<u32>,
 	/// Bounds of the clips pushed in the current layer with the space they
 	/// are in ([`clip_bounds`]); `None` when it pushed none.
-	view:               Option<(gfx::Rect, u32)>,
+	view:                   Option<(gfx::Rect, u32)>,
 	/// The fragment being recorded: its border box grown by the culling
 	/// slack, the space it is in and the [`Clips::layers`] depth of its top
 	/// level, where culling goes no further than it.
-	bound:              Option<(gfx::Rect, u32, usize)>,
+	bound:                  Option<(gfx::Rect, u32, usize)>,
 	/// Viewport to the local space of the fragment being recorded: layers
 	/// inside settle their rasters on its texel grid, wherever it shows.
-	local:              Option<Mat4>,
+	local:                  Option<Mat4>,
 	/// Side conditions of the current list (if any).
-	listing:            Listing,
-	list_scratch:       &'a mut ListScratch,
+	listing:                Listing,
+	list_scratch:           &'a mut ListScratch,
 	/// Fragment and chunk work so far.
-	pub counts:         super::PaintCounts,
+	pub counts:             super::PaintCounts,
 }
 
 /// What the layer of a stacking context holds, for its bounds
@@ -304,8 +305,18 @@ impl<'a> Emitter<'a> {
 		frame: u64,
 		timed: &'a mut TimedPaint,
 	) -> Self {
-		let Caches { masks, urls, texts, svg_paths, raster, glyphs, clips, retained, list_scratch } =
-			caches;
+		let Caches {
+			masks,
+			urls,
+			texts,
+			svg_paths,
+			svg_scratch,
+			raster,
+			glyphs,
+			clips,
+			retained,
+			list_scratch,
+		} = caches;
 		#[cfg(test)]
 		let cull = !doc.paint.unculled;
 		#[cfg(not(test))]
@@ -321,6 +332,7 @@ impl<'a> Emitter<'a> {
 			retained,
 			texts,
 			svg_paths,
+			svg_scratch,
 			glyphs,
 			raster,
 			scale: doc.scale,
@@ -1921,7 +1933,7 @@ impl<'a> Emitter<'a> {
 				.fold(p.width, f32::max);
 			r = r.union(&gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height)));
 		}
-		if svg && let Some(ink) = super::svg::ink(self.doc, node) {
+		if svg && let Some(ink) = super::svg::ink_cached(self.doc, node, self.svg_paths, self.texts) {
 			r = r.union(&ink);
 		}
 		r.outset(self.slack()).translate(origin[0], origin[1])

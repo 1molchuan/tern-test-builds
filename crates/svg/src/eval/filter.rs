@@ -1,0 +1,1218 @@
+//! Filter templates and numerical operations, independent of the output sink.
+
+use std::borrow::Cow;
+
+use stencil_css::Property as P;
+use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Affine2, Rect, Size, Vec2};
+use stencil_path::Scanner;
+
+use super::{
+	self as eval, Attr, Draw, Element, ElementRef, Evaluator, FilterSpec, GroupKind, Host, Sink,
+	Style,
+	walk::{Environment, Link, ReferenceScope},
+};
+use crate::{
+	ImageRendering, PreserveAspectRatio,
+	tree::{
+		BlendMode, Color, ColorChannel, ColorInterpolation, ColorMatrixKind, CompositeOperator,
+		EdgeMode, FilterInput, FilterKind, LightSource, MorphologyOperator, TransferFunction,
+		TurbulenceKind,
+	},
+	units::{
+		Axis, UnitsContext, parse_href_id, parse_length, parse_length_or_pct_bbox, parse_number,
+		parse_preserve_aspect_ratio,
+	},
+};
+
+/// The image source of an `feImage` operation.
+pub enum FilterImage<I, C> {
+	/// An embedded or host-resolved image.
+	Image(I),
+	/// A referenced SVG element already evaluated into this sink's content.
+	Content(C),
+}
+
+/// An SVG filter primitive, with image payloads supplied by the host and sink.
+pub enum FilterOperation<I, C> {
+	/// A numerical operation in the SVG filter vocabulary.
+	Svg(FilterKind),
+	/// An image or evaluated drawing used as a filter input.
+	Image {
+		/// How the image is fitted into the primitive region.
+		aspect:    PreserveAspectRatio,
+		/// The requested image sampling mode.
+		rendering: ImageRendering,
+		/// The image or referenced drawing.
+		data:      FilterImage<I, C>,
+	},
+}
+
+/// One primitive of a resolved SVG or CSS filter.
+pub struct FilterPrimitive<I, C> {
+	/// Primitive subregion in user space, before the enclosing filter clip for
+	/// viewport-based sources such as `feImage` and `feTurbulence`.
+	pub rect:                Rect,
+	/// Color space for this operation.
+	pub color_interpolation: ColorInterpolation,
+	/// Optional authored name for this primitive's result; empty for the
+	/// default.
+	pub result:              String,
+	/// Operation and explicit inputs.
+	pub operation:           FilterOperation<I, C>,
+}
+
+/// A filter's named definition and operations in the target's local user space.
+pub struct ResolvedFilter<N, I, C> {
+	/// Definition, or `None` for a CSS filter function.
+	pub node:       Option<N>,
+	/// Output region of the complete filter.
+	pub rect:       Rect,
+	/// Primitives in execution order.
+	pub primitives: Vec<FilterPrimitive<I, C>>,
+}
+
+impl<'doc, H: Host> Evaluator<'doc, H> {
+	pub(super) fn resolve_filters<'a, S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		target: H::Node,
+		property: P,
+		bbox: Rect,
+		env: Environment<'_, S::Paint>,
+		specs: impl IntoIterator<Item = (usize, FilterSpec<'a>)>,
+	) -> Vec<S::Filter> {
+		let mut filters = Vec::new();
+		let mut region = bbox;
+		for (index, spec) in specs {
+			match spec {
+				FilterSpec::Url(None) => return Vec::new(),
+				FilterSpec::Url(Some(id)) => {
+					let Some(node) = self
+						.host
+						.lookup(id)
+						.filter(|&node| self.host.kind(node) == Element::Filter)
+					else {
+						let Some(filter) = draw.sink.url_filter(self.host, id) else {
+							// A broken filter reference invalidates the whole list.
+							return Vec::new();
+						};
+						filters.push(filter);
+						continue;
+					};
+					let key = (property == P::Filter)
+						.then(|| self.resource_key(node, bbox, env))
+						.flatten();
+					if let Some((filter, rect)) = key.and_then(|key| draw.sink.cached_filter(key)) {
+						region = rect;
+						filters.push(filter);
+						continue;
+					}
+					let Some(scope) = self
+						.references
+						.enter(node, Link::Closing, self.host.order(node))
+					else {
+						return Vec::new();
+					};
+					let filter = self.filter_element(draw, target, node, &scope, bbox, env);
+					let Some(filter) = filter else { continue };
+					region = filter.rect;
+					let resolved = (draw.sink.filter(self.host, filter), region);
+					if let Some(key) = key {
+						draw.sink.cache_filter(key, &resolved);
+					}
+					filters.push(resolved.0);
+				},
+				FilterSpec::Registered { .. } => filters.extend(
+					draw
+						.sink
+						.registered_filter(self.host, target, property, index, spec, region),
+				),
+				_ => {
+					if let Some(filter) = shorthand(spec, region) {
+						region = filter.rect;
+						filters.push(draw.sink.filter(self.host, filter));
+					}
+				},
+			}
+		}
+		filters
+	}
+
+	fn filter_element<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		target: H::Node,
+		node: H::Node,
+		scope: &ReferenceScope<'_, H::Node>,
+		bbox: Rect,
+		env: Environment<'_, S::Paint>,
+	) -> Option<ResolvedFilter<H::Node, H::Image, S::Content>> {
+		let (attrs, body) = self.filter_template(node);
+		let [filter_units, primitive_units, x, y, width, height] = attrs;
+		let body = body.unwrap_or(node);
+		let filter_bbox = filter_units.as_deref() != Some("userSpaceOnUse");
+		if filter_bbox && bbox.is_empty() {
+			return None;
+		}
+		let definition = |node| self.definition_style_with(node, env.units, styled_units);
+		let style = definition(node);
+		let filter_space =
+			Coordinates { bbox, object_bbox: filter_bbox, units: styled_units(env.units, &style) };
+		let w = filter_space.extent(Axis::X);
+		let h = filter_space.extent(Axis::Y);
+		let defaults = Rect::new(
+			filter_space.origin(Axis::X) - 0.1 * w,
+			filter_space.origin(Axis::Y) - 0.1 * h,
+			1.2 * w,
+			1.2 * h,
+		);
+		let rect =
+			filter_space.region([x, y, width, height].each_ref().map(Option::as_deref), defaults);
+		if !finite_rect(rect) || rect.is_empty() {
+			return Some(ResolvedFilter {
+				node:       Some(node),
+				rect:       Rect::ZERO,
+				primitives: Vec::new(),
+			});
+		}
+		if body != node && !scope.push(body, Link::Closing, self.host.order(body)) {
+			return None;
+		}
+
+		let body_style = if body == node {
+			style
+		} else {
+			definition(body)
+		};
+		let body_units = styled_units(env.units, &body_style);
+		let object_bbox = primitive_units.as_deref() == Some("objectBoundingBox");
+		let mut primitives = Vec::new();
+		let mut named_regions = HashMap::default();
+		let mut last_region = rect;
+		for child in self
+			.element(body)
+			.children()
+			.filter(|n| top_level_primitive(n.kind()))
+		{
+			let style = self.style(child.node, &body_style, &body_units, false);
+			let coords = Coordinates { bbox, object_bbox, units: styled_units(body_units, &style) };
+			let is_image = child.kind() == Element::FeImage;
+			let operation = (!is_image).then(|| parse_primitive(child, &style, coords));
+			let default = operation
+				.as_ref()
+				.map_or(rect, |kind| default_subregion(kind, rect, last_region, &named_regions));
+			let attrs = [Attr::X, Attr::Y, Attr::Width, Attr::Height].map(|name| child.attr(name));
+			let viewport = coords.region(attrs.each_ref().map(Option::as_deref), default);
+			let region = if finite_rect(viewport) && !viewport.is_empty() {
+				viewport.intersect(&rect)
+			} else {
+				Rect::ZERO
+			};
+			let (operation, primitive_rect) = if let Some(operation) = operation {
+				let primitive_rect =
+					if matches!(operation, FilterKind::Turbulence { .. }) && !region.is_empty() {
+						viewport
+					} else {
+						region
+					};
+				(FilterOperation::Svg(operation), primitive_rect)
+			} else if !region.is_empty()
+				&& let Some(image) = child.href().and_then(|href| {
+					self.filter_image(
+						draw,
+						target,
+						child.node,
+						href.trim(),
+						&style,
+						env,
+						coords,
+						viewport,
+					)
+				}) {
+				(
+					FilterOperation::Image {
+						aspect:    attr(child, Attr::PreserveAspectRatio)
+							.as_deref()
+							.map_or_else(Default::default, parse_preserve_aspect_ratio),
+						rendering: eval::image_rendering(&style),
+						data:      image,
+					},
+					viewport,
+				)
+			} else {
+				(FilterOperation::Svg(transparent()), region)
+			};
+			let result = attr(child, Attr::Result).unwrap_or_default();
+			let name = result.to_string();
+			if !result.is_empty() {
+				named_regions.insert(result, region);
+			}
+			last_region = region;
+			primitives.push(FilterPrimitive {
+				rect: primitive_rect,
+				color_interpolation: eval::color_interpolation(&style, P::ColorInterpolationFilters),
+				result: name,
+				operation,
+			});
+		}
+		Some(ResolvedFilter { node: Some(node), rect, primitives })
+	}
+
+	fn filter_template(&self, node: H::Node) -> ([Option<Cow<'doc, str>>; 6], Option<H::Node>) {
+		const ATTRS: [Attr; 6] =
+			[Attr::FilterUnits, Attr::PrimitiveUnits, Attr::X, Attr::Y, Attr::Width, Attr::Height];
+		let mut values = [const { None }; 6];
+		let mut body = None;
+		let mut seen = HashSet::default();
+		let mut current = node;
+		loop {
+			let element = self.element(current);
+			for (value, name) in values.iter_mut().zip(ATTRS) {
+				if value.is_none() {
+					*value = attr(element, name);
+				}
+			}
+			if body.is_none()
+				&& element
+					.children()
+					.any(|child| top_level_primitive(child.kind()))
+			{
+				body = Some(current);
+			}
+			if body.is_some() && values.iter().all(Option::is_some) {
+				break;
+			}
+			let Some(template) = self
+				.href(current)
+				.filter(|&node| self.host.kind(node) == Element::Filter)
+			else {
+				break;
+			};
+			if self.references.contains(template) || !seen.insert(template) {
+				break;
+			}
+			current = template;
+		}
+		(values, body)
+	}
+
+	#[expect(clippy::too_many_arguments, reason = "referenced element and primitive space")]
+	fn filter_image<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		filtered: H::Node,
+		node: H::Node,
+		href: &str,
+		style: &H::Computed<'doc>,
+		env: Environment<'_, S::Paint>,
+		coords: Coordinates,
+		viewport: Rect,
+	) -> Option<FilterImage<H::Image, S::Content>> {
+		let Some(id) = parse_href_id(href) else {
+			return self
+				.host
+				.image(node, href)
+				.map(|(image, _)| FilterImage::Image(image));
+		};
+		let target = self.host.lookup(id).filter(|&target| target != filtered)?;
+		let _scope = self
+			.references
+			.enter(target, Link::Closing, self.host.order(target))?;
+		let scale = if coords.object_bbox {
+			Vec2::new(coords.bbox.w, coords.bbox.h)
+		} else {
+			Vec2::ONE
+		};
+		if scale.x <= 0.0 || scale.y <= 0.0 {
+			return None;
+		}
+		let units = if coords.object_bbox {
+			UnitsContext { viewport: Size::new(1.0, 1.0), ..coords.units }
+		} else {
+			coords.units
+		};
+		let transform = Affine2::from_scale(scale);
+		let env = Environment { absolute: transform, world: transform, instance: true, units, ..env };
+		let mut content = S::Content::default();
+		self.convert(
+			draw,
+			&mut content,
+			target,
+			style,
+			env,
+			Some([Some(viewport.w / scale.x), Some(viewport.h / scale.y)]),
+		);
+		if !draw.sink.has_content(&content) {
+			return None;
+		}
+		if transform != Affine2::IDENTITY {
+			let mut root = S::Content::default();
+			draw.sink.group(
+				self.host,
+				&mut root,
+				node,
+				Self::step::<S>(GroupKind::Anonymous, env.placement(transform)),
+				content,
+			);
+			content = root;
+		}
+		Some(FilterImage::Content(content))
+	}
+}
+
+const fn top_level_primitive(kind: Element) -> bool {
+	kind.filter_primitive()
+		&& !matches!(
+			kind,
+			Element::UnknownFilterPrimitive
+				| Element::FeDistantLight
+				| Element::FePointLight
+				| Element::FeSpotLight
+				| Element::FeFuncA
+				| Element::FeFuncB
+				| Element::FeFuncG
+				| Element::FeFuncR
+				| Element::FeMergeNode
+		)
+}
+
+fn attr<H: Host>(node: ElementRef<'_, H>, name: Attr) -> Option<Cow<'_, str>> {
+	Some(match node.attr(name)? {
+		Cow::Borrowed(value) => Cow::Borrowed(value.trim()),
+		Cow::Owned(value) if value.trim().len() == value.len() => Cow::Owned(value),
+		Cow::Owned(value) => Cow::Owned(value.trim().to_owned()),
+	})
+}
+
+fn styled_units(units: UnitsContext, style: &impl Style) -> UnitsContext {
+	let font_size = style.font_size();
+	let x_height = if units.font_size > 0.0 {
+		units.x_height * (font_size / units.font_size)
+	} else {
+		units.x_height
+	};
+	UnitsContext { font_size, x_height, ..units }
+}
+
+#[derive(Clone, Copy)]
+struct Coordinates {
+	bbox:        Rect,
+	object_bbox: bool,
+	units:       UnitsContext,
+}
+
+impl Coordinates {
+	const fn origin(self, axis: Axis) -> f32 {
+		match (self.object_bbox, axis) {
+			(true, Axis::X) => self.bbox.x,
+			(true, Axis::Y) => self.bbox.y,
+			_ => 0.0,
+		}
+	}
+
+	fn extent(self, axis: Axis) -> f32 {
+		if self.object_bbox {
+			self.bbox_extent(axis)
+		} else {
+			self.units.percent_base(axis)
+		}
+	}
+
+	fn bbox_extent(self, axis: Axis) -> f32 {
+		match axis {
+			Axis::X => self.bbox.w,
+			Axis::Y => self.bbox.h,
+			Axis::Other => self.bbox.w.hypot(self.bbox.h) / std::f32::consts::SQRT_2,
+		}
+	}
+
+	fn length(self, value: &str, axis: Axis) -> Option<f32> {
+		if self.object_bbox {
+			parse_length_or_pct_bbox(value, self.bbox_extent(axis), axis, &self.units, true)
+		} else {
+			parse_length(value, axis, &self.units)
+		}
+	}
+
+	fn number(self, value: f32, axis: Axis) -> f32 {
+		if self.object_bbox {
+			value * self.bbox_extent(axis)
+		} else {
+			value
+		}
+	}
+
+	fn frequency(self, value: f32, axis: Axis) -> f32 {
+		if self.object_bbox {
+			let length = self.bbox_extent(axis);
+			if length > 0.0 { value / length } else { 0.0 }
+		} else {
+			value
+		}
+	}
+
+	fn region(self, [x, y, width, height]: [Option<&str>; 4], defaults: Rect) -> Rect {
+		let length = |value: Option<&str>, axis| value.and_then(|v| self.length(v, axis));
+		Rect::new(
+			length(x, Axis::X).map_or(defaults.x, |v| v + self.origin(Axis::X)),
+			length(y, Axis::Y).map_or(defaults.y, |v| v + self.origin(Axis::Y)),
+			length(width, Axis::X).unwrap_or(defaults.w),
+			length(height, Axis::Y).unwrap_or(defaults.h),
+		)
+	}
+}
+
+fn finite_rect(rect: Rect) -> bool {
+	[rect.x, rect.y, rect.w, rect.h, rect.right(), rect.bottom()]
+		.into_iter()
+		.all(f32::is_finite)
+}
+
+fn input<H: Host>(node: ElementRef<'_, H>, name: Attr) -> FilterInput {
+	match attr(node, name).as_deref() {
+		Some("SourceGraphic") => FilterInput::SourceGraphic,
+		Some("SourceAlpha") => FilterInput::SourceAlpha,
+		name => FilterInput::Reference(name.unwrap_or_default().to_owned()),
+	}
+}
+
+fn default_subregion(
+	kind: &FilterKind,
+	filter: Rect,
+	last: Rect,
+	named: &HashMap<Cow<'_, str>, Rect>,
+) -> Rect {
+	use FilterKind::*;
+	let resolve = |input: &FilterInput| match input {
+		FilterInput::Reference(name) => named.get(name.as_str()).copied().unwrap_or(last),
+		FilterInput::SourceGraphic | FilterInput::SourceAlpha => filter,
+	};
+	let union = |a: Rect, b: Rect| {
+		if a.is_empty() {
+			b
+		} else if b.is_empty() {
+			a
+		} else {
+			a.union(&b)
+		}
+	};
+	match kind {
+		Blend { input1, input2, .. }
+		| Composite { input1, input2, .. }
+		| DisplacementMap { input1, input2, .. } => union(resolve(input1), resolve(input2)),
+		ColorMatrix { input, .. }
+		| ComponentTransfer { input, .. }
+		| ConvolveMatrix { input, .. }
+		| DiffuseLighting { input, .. }
+		| SpecularLighting { input, .. }
+		| DropShadow { input, .. }
+		| GaussianBlur { input, .. }
+		| Morphology { input, .. }
+		| Offset { input, .. } => resolve(input),
+		Merge { inputs } => inputs.iter().map(resolve).reduce(union).unwrap_or(filter),
+		Flood { .. } | Image { .. } | Tile { .. } | Turbulence { .. } => filter,
+	}
+}
+
+const fn transparent() -> FilterKind {
+	FilterKind::Flood { color: Color::Current, opacity: 0.0 }
+}
+
+fn parse_primitive<H: Host>(
+	node: ElementRef<'_, H>,
+	style: &impl Style,
+	coords: Coordinates,
+) -> FilterKind {
+	use FilterKind::*;
+	let number = |name, default| number_attr(node, name, default);
+	let coordinate = |name, axis, default| coords.number(number(name, default), axis);
+	let source = || input(node, Attr::In);
+	let other = || input(node, Attr::In2);
+	let pair = |name, default: f32| {
+		let [x, y] = attr(node, name)
+			.as_deref()
+			.and_then(number_pair)
+			.unwrap_or([default; 2]);
+		if x < 0.0 || y < 0.0 {
+			[0.0; 2]
+		} else {
+			[coords.number(x, Axis::X), coords.number(y, Axis::Y)]
+		}
+	};
+	let flood = || {
+		let (color, opacity) = eval::flood_color(style);
+		let (color, alpha) = color.tree_color();
+		(color, opacity * alpha)
+	};
+	match node.kind() {
+		Element::FeGaussianBlur => {
+			let [std_dev_x, std_dev_y] = pair(Attr::StdDeviation, 0.0);
+			GaussianBlur { input: source(), std_dev_x, std_dev_y }
+		},
+		Element::FeDropShadow => {
+			let (color, opacity) = flood();
+			let [std_dev_x, std_dev_y] = pair(Attr::StdDeviation, 2.0);
+			DropShadow {
+				input: source(),
+				dx: coordinate(Attr::Dx, Axis::X, 2.0),
+				dy: coordinate(Attr::Dy, Axis::Y, 2.0),
+				std_dev_x,
+				std_dev_y,
+				color,
+				opacity,
+			}
+		},
+		Element::FeOffset => Offset {
+			input: source(),
+			dx:    coordinate(Attr::Dx, Axis::X, 0.0),
+			dy:    coordinate(Attr::Dy, Axis::Y, 0.0),
+		},
+		Element::FeFlood => {
+			let (color, opacity) = flood();
+			Flood { color, opacity }
+		},
+		Element::FeColorMatrix => ColorMatrix { input: source(), kind: color_matrix(node) },
+		Element::FeComponentTransfer => {
+			let mut functions = [const { TransferFunction::Identity }; 4];
+			for child in node.children() {
+				let index = match child.kind() {
+					Element::FeFuncR => 0,
+					Element::FeFuncG => 1,
+					Element::FeFuncB => 2,
+					Element::FeFuncA => 3,
+					_ => continue,
+				};
+				functions[index] = transfer_function(child);
+			}
+			let [func_r, func_g, func_b, func_a] = functions;
+			ComponentTransfer { input: source(), func_r, func_g, func_b, func_a }
+		},
+		Element::FeComposite => Composite {
+			input1:   source(),
+			input2:   other(),
+			operator: match attr(node, Attr::Operator).as_deref() {
+				Some("in") => CompositeOperator::In,
+				Some("out") => CompositeOperator::Out,
+				Some("atop") => CompositeOperator::Atop,
+				Some("xor") => CompositeOperator::Xor,
+				Some("lighter") => CompositeOperator::Lighter,
+				Some("arithmetic") => CompositeOperator::Arithmetic {
+					k1: number(Attr::K1, 0.0),
+					k2: number(Attr::K2, 0.0),
+					k3: number(Attr::K3, 0.0),
+					k4: number(Attr::K4, 0.0),
+				},
+				_ => CompositeOperator::Over,
+			},
+		},
+		Element::FeBlend => Blend {
+			mode:   blend_mode(attr(node, Attr::Mode).as_deref()),
+			input1: source(),
+			input2: other(),
+		},
+		Element::FeMerge => Merge {
+			inputs: node
+				.children()
+				.filter(|n| n.kind() == Element::FeMergeNode)
+				.map(|n| input(n, Attr::In))
+				.collect(),
+		},
+		Element::FeMorphology => {
+			let [radius_x, radius_y] = pair(Attr::Radius, 0.0);
+			let operator = if attr(node, Attr::Operator).as_deref() == Some("dilate") {
+				MorphologyOperator::Dilate
+			} else {
+				MorphologyOperator::Erode
+			};
+			Morphology { input: source(), operator, radius_x, radius_y }
+		},
+		Element::FeConvolveMatrix => {
+			convolve_matrix(node).unwrap_or_else(|| Offset { input: source(), dx: 0.0, dy: 0.0 })
+		},
+		Element::FeDisplacementMap => DisplacementMap {
+			input1:    source(),
+			input2:    other(),
+			scale:     coordinate(Attr::Scale, Axis::Other, 0.0),
+			x_channel: color_channel(attr(node, Attr::XChannelSelector).as_deref()),
+			y_channel: color_channel(attr(node, Attr::YChannelSelector).as_deref()),
+		},
+		Element::FeTurbulence => {
+			let [x, y] = attr(node, Attr::BaseFrequency)
+				.as_deref()
+				.and_then(number_pair)
+				.filter(|frequencies| frequencies.iter().all(|&f| f >= 0.0))
+				.unwrap_or_default();
+			Turbulence {
+				base_frequency_x: coords.frequency(x, Axis::X),
+				base_frequency_y: coords.frequency(y, Axis::Y),
+				num_octaves:      attr(node, Attr::NumOctaves)
+					.as_deref()
+					.and_then(|s| s.parse().ok())
+					.unwrap_or(1),
+				seed:             number(Attr::Seed, 0.0) as i32,
+				stitch_tiles:     attr(node, Attr::StitchTiles).as_deref() == Some("stitch"),
+				kind:             if attr(node, Attr::Type).as_deref() == Some("fractalNoise") {
+					TurbulenceKind::FractalNoise
+				} else {
+					TurbulenceKind::Turbulence
+				},
+			}
+		},
+		Element::FeTile => Tile { input: source() },
+		Element::FeDiffuseLighting => {
+			let Some(light_source) = light_source(node, coords) else {
+				return transparent();
+			};
+			DiffuseLighting {
+				input: source(),
+				surface_scale: coordinate(Attr::SurfaceScale, Axis::Other, 1.0),
+				diffuse_constant: number(Attr::DiffuseConstant, 1.0).max(0.0),
+				lighting_color: eval::lighting_color(style).tree_color().0,
+				light_source,
+			}
+		},
+		Element::FeSpecularLighting => {
+			let Some(light_source) = light_source(node, coords) else {
+				return transparent();
+			};
+			SpecularLighting {
+				input: source(),
+				surface_scale: coordinate(Attr::SurfaceScale, Axis::Other, 1.0),
+				specular_constant: number(Attr::SpecularConstant, 1.0).max(0.0),
+				specular_exponent: number(Attr::SpecularExponent, 1.0),
+				lighting_color: eval::lighting_color(style).tree_color().0,
+				light_source,
+			}
+		},
+		_ => unreachable!("only non-image filter primitives reach this parser"),
+	}
+}
+
+fn scan_numbers(text: &str, mut emit: impl FnMut(f32) -> Option<()>) -> Option<()> {
+	let text = text.trim_ascii();
+	if text.ends_with(',') {
+		return None;
+	}
+	let mut scan = Scanner { b: text.as_bytes(), i: 0 };
+	while scan.i < scan.b.len() {
+		emit(scan.number()?)?;
+	}
+	Some(())
+}
+
+fn fixed_numbers<const N: usize>(text: &str) -> Option<([f32; N], usize)> {
+	let mut values = [0.0; N];
+	let mut len = 0;
+	scan_numbers(text, |n| {
+		*values.get_mut(len)? = n;
+		len += 1;
+		Some(())
+	})?;
+	Some((values, len))
+}
+
+fn number_list(text: &str) -> Option<Vec<f32>> {
+	let mut values = Vec::new();
+	scan_numbers(text, |n| {
+		values.push(n);
+		Some(())
+	})?;
+	Some(values)
+}
+
+fn number_pair(text: &str) -> Option<[f32; 2]> {
+	match fixed_numbers(text)? {
+		([x, _], 1) => Some([x, x]),
+		(pair, 2) => Some(pair),
+		_ => None,
+	}
+}
+
+fn number_attr<H: Host>(node: ElementRef<'_, H>, name: Attr, default: f32) -> f32 {
+	attr(node, name)
+		.as_deref()
+		.and_then(parse_number)
+		.unwrap_or(default)
+}
+
+const IDENTITY_MATRIX: [f32; 20] = [
+	1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+	0.0,
+];
+
+fn color_matrix<H: Host>(node: ElementRef<'_, H>) -> ColorMatrixKind {
+	match attr(node, Attr::Type).as_deref() {
+		Some("saturate") => ColorMatrixKind::Saturate(number_attr(node, Attr::Values, 1.0)),
+		Some("hueRotate") => ColorMatrixKind::HueRotate(number_attr(node, Attr::Values, 0.0)),
+		Some("luminanceToAlpha") => ColorMatrixKind::LuminanceToAlpha,
+		_ => ColorMatrixKind::Matrix(
+			match attr(node, Attr::Values).as_deref().and_then(fixed_numbers) {
+				Some((matrix, 20)) => matrix,
+				_ => IDENTITY_MATRIX,
+			},
+		),
+	}
+}
+
+fn transfer_function<H: Host>(node: ElementRef<'_, H>) -> TransferFunction {
+	let samples = || {
+		attr(node, Attr::TableValues)
+			.as_deref()
+			.and_then(number_list)
+			.unwrap_or_default()
+	};
+	match attr(node, Attr::Type).as_deref() {
+		Some("table") => TransferFunction::Table(samples()),
+		Some("discrete") => TransferFunction::Discrete(samples()),
+		Some("linear") => TransferFunction::Linear {
+			slope:     number_attr(node, Attr::Slope, 1.0),
+			intercept: number_attr(node, Attr::Intercept, 0.0),
+		},
+		Some("gamma") => TransferFunction::Gamma {
+			amplitude: number_attr(node, Attr::Amplitude, 1.0),
+			exponent:  number_attr(node, Attr::Exponent, 1.0),
+			offset:    number_attr(node, Attr::Offset, 0.0),
+		},
+		_ => TransferFunction::Identity,
+	}
+}
+
+fn blend_mode(name: Option<&str>) -> BlendMode {
+	match name {
+		Some("multiply") => BlendMode::Multiply,
+		Some("screen") => BlendMode::Screen,
+		Some("overlay") => BlendMode::Overlay,
+		Some("darken") => BlendMode::Darken,
+		Some("lighten") => BlendMode::Lighten,
+		Some("color-dodge") => BlendMode::ColorDodge,
+		Some("color-burn") => BlendMode::ColorBurn,
+		Some("hard-light") => BlendMode::HardLight,
+		Some("soft-light") => BlendMode::SoftLight,
+		Some("difference") => BlendMode::Difference,
+		Some("exclusion") => BlendMode::Exclusion,
+		Some("hue") => BlendMode::Hue,
+		Some("saturation") => BlendMode::Saturation,
+		Some("color") => BlendMode::Color,
+		Some("luminosity") => BlendMode::Luminosity,
+		_ => BlendMode::Normal,
+	}
+}
+
+fn color_channel(name: Option<&str>) -> ColorChannel {
+	match name {
+		Some("R") => ColorChannel::R,
+		Some("G") => ColorChannel::G,
+		Some("B") => ColorChannel::B,
+		_ => ColorChannel::A,
+	}
+}
+
+fn convolve_matrix<H: Host>(node: ElementRef<'_, H>) -> Option<FilterKind> {
+	let order = attr(node, Attr::Order)
+		.as_deref()
+		.map_or(Some([3.0; 2]), number_pair)?
+		.map(f32::trunc);
+	if !order
+		.into_iter()
+		.all(|n| n >= 1.0 && f64::from(n) <= f64::from(u32::MAX))
+	{
+		return None;
+	}
+	let [order_x, order_y] = order.map(|n| n as u32);
+	let kernel = number_list(attr(node, Attr::KernelMatrix).as_deref()?)?;
+	if (order_x as usize).checked_mul(order_y as usize) != Some(kernel.len()) {
+		return None;
+	}
+	let target = |name, order| {
+		attr(node, name)
+			.as_deref()
+			.map_or(Some(order / 2), |s| s.parse::<u32>().ok())
+			.filter(|&n| n < order)
+	};
+	let divisor = attr(node, Attr::Divisor)
+		.as_deref()
+		.and_then(parse_number)
+		.filter(|&n| n != 0.0)
+		.unwrap_or_else(|| {
+			// Sum with extra precision so cancellation (e.g. 8 × .1 − .8) does
+			// not turn a zero-sum edge detector into an enormous multiplier.
+			let sum = kernel.iter().copied().map(f64::from).sum::<f64>() as f32;
+			if sum != 0.0 && sum.is_finite() {
+				sum
+			} else {
+				1.0
+			}
+		});
+	Some(FilterKind::ConvolveMatrix {
+		input: input(node, Attr::In),
+		order_x,
+		order_y,
+		kernel,
+		divisor,
+		bias: number_attr(node, Attr::Bias, 0.0),
+		target_x: target(Attr::TargetX, order_x)?,
+		target_y: target(Attr::TargetY, order_y)?,
+		edge_mode: match attr(node, Attr::EdgeMode).as_deref() {
+			Some("wrap") => EdgeMode::Wrap,
+			Some("mirror") => EdgeMode::Mirror,
+			Some("none") => EdgeMode::None,
+			_ => EdgeMode::Duplicate,
+		},
+		preserve_alpha: attr(node, Attr::PreserveAlpha).as_deref() == Some("true"),
+	})
+}
+
+fn light_source<H: Host>(node: ElementRef<'_, H>, coords: Coordinates) -> Option<LightSource> {
+	for light in node.children() {
+		let pos =
+			|name, axis| coords.number(number_attr(light, name, 0.0), axis) + coords.origin(axis);
+		return Some(match light.kind() {
+			Element::FeDistantLight => LightSource::Distant {
+				azimuth:   number_attr(light, Attr::Azimuth, 0.0),
+				elevation: number_attr(light, Attr::Elevation, 0.0),
+			},
+			Element::FePointLight => LightSource::Point {
+				x: pos(Attr::X, Axis::X),
+				y: pos(Attr::Y, Axis::Y),
+				z: pos(Attr::Z, Axis::Other),
+			},
+			Element::FeSpotLight => LightSource::Spot {
+				x:                   pos(Attr::X, Axis::X),
+				y:                   pos(Attr::Y, Axis::Y),
+				z:                   pos(Attr::Z, Axis::Other),
+				points_at_x:         pos(Attr::PointsAtX, Axis::X),
+				points_at_y:         pos(Attr::PointsAtY, Axis::Y),
+				points_at_z:         pos(Attr::PointsAtZ, Axis::Other),
+				specular_exponent:   number_attr(light, Attr::SpecularExponent, 1.0),
+				limiting_cone_angle: attr(light, Attr::LimitingConeAngle)
+					.as_deref()
+					.and_then(parse_number),
+			},
+			_ => continue,
+		});
+	}
+	None
+}
+
+fn shorthand<N, I, C>(spec: FilterSpec<'_>, mut rect: Rect) -> Option<ResolvedFilter<N, I, C>> {
+	let input = FilterInput::SourceGraphic;
+	let color_matrix = |kind| FilterKind::ColorMatrix { input: FilterInput::SourceGraphic, kind };
+	let kind = match spec {
+		FilterSpec::Url(_) | FilterSpec::Registered { .. } => return None,
+		FilterSpec::Blur(std_dev) => {
+			rect = rect.outset(3.0 * std_dev);
+			FilterKind::GaussianBlur { input, std_dev_x: std_dev, std_dev_y: std_dev }
+		},
+		FilterSpec::DropShadow { dx, dy, std_dev, color } => {
+			let (color, opacity) = color.tree_color();
+			rect = rect.union(&rect.outset(3.0 * std_dev).translate(dx, dy));
+			FilterKind::DropShadow {
+				input,
+				dx,
+				dy,
+				std_dev_x: std_dev,
+				std_dev_y: std_dev,
+				color,
+				opacity,
+			}
+		},
+		FilterSpec::Brightness(value) => rgb_transfer(value, 0.0),
+		FilterSpec::Contrast(value) => rgb_transfer(value, 0.5 * (1.0 - value)),
+		FilterSpec::Grayscale(value) => {
+			color_matrix(mix_matrix(value, [[0.2126, 0.7152, 0.0722]; 3]))
+		},
+		FilterSpec::HueRotate(value) => color_matrix(ColorMatrixKind::HueRotate(value)),
+		FilterSpec::Invert(value) => rgb_transfer(1.0 - 2.0 * value, value),
+		FilterSpec::Opacity(value) => {
+			component_transfer(TransferFunction::Identity, TransferFunction::Linear {
+				slope:     value,
+				intercept: 0.0,
+			})
+		},
+		FilterSpec::Saturate(value) => color_matrix(ColorMatrixKind::Saturate(value)),
+		FilterSpec::Sepia(value) => {
+			color_matrix(mix_matrix(value, [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [
+				0.272, 0.534, 0.131,
+			]]))
+		},
+	};
+	if !finite_rect(rect) || rect.is_empty() {
+		return None;
+	}
+	let primitive = FilterPrimitive {
+		rect,
+		color_interpolation: ColorInterpolation::SRGB,
+		result: String::new(),
+		operation: FilterOperation::Svg(kind),
+	};
+	Some(ResolvedFilter { node: None, rect, primitives: vec![primitive] })
+}
+
+fn component_transfer(rgb: TransferFunction, alpha: TransferFunction) -> FilterKind {
+	FilterKind::ComponentTransfer {
+		input:  FilterInput::SourceGraphic,
+		func_r: rgb.clone(),
+		func_g: rgb.clone(),
+		func_b: rgb,
+		func_a: alpha,
+	}
+}
+
+fn rgb_transfer(slope: f32, intercept: f32) -> FilterKind {
+	component_transfer(TransferFunction::Linear { slope, intercept }, TransferFunction::Identity)
+}
+
+fn mix_matrix(amount: f32, rgb: [[f32; 3]; 3]) -> ColorMatrixKind {
+	let mut matrix = IDENTITY_MATRIX;
+	for (i, row) in rgb.into_iter().enumerate() {
+		for (j, value) in row.into_iter().enumerate() {
+			let k = 5 * i + j;
+			matrix[k] = (value - matrix[k]).mul_add(amount, matrix[k]);
+		}
+	}
+	ColorMatrixKind::Matrix(matrix)
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_color::Rgb8;
+
+	use super::*;
+	use crate::{Filter, Node, Options, Tree, WriteOptions};
+
+	fn parse(source: &str) -> Tree {
+		Tree::from_str(source, &Options::default()).unwrap()
+	}
+
+	fn target_filter(tree: &Tree) -> &Filter {
+		let Some(Node::Group(target)) = tree.node_by_id("target") else {
+			panic!("expected a filtered target")
+		};
+		&target.filters[0]
+	}
+
+	#[test]
+	fn valid_empty_filters_and_invalid_regions_do_not_fall_back_to_source_graphic() {
+		for width in ["120%", "-2", "0"] {
+			let primitive = if width == "120%" { "" } else { "<feFlood/>" };
+			let tree = parse(&format!(
+				r#"<svg width="100" height="100">
+					<filter id="f" width="{width}">{primitive}</filter>
+					<rect id="target" width="10" height="10" filter="url(#f)"/>
+				</svg>"#
+			));
+			assert!(target_filter(&tree).primitives.is_empty());
+		}
+	}
+
+	#[test]
+	fn fe_image_viewport_is_resolved_before_the_filter_clip() {
+		let tree = parse(
+			r##"<svg width="100" height="100">
+				<defs><rect id="image" width="2" height="2"/></defs>
+				<filter id="f" x="0" y="0" width="10" height="10" filterUnits="userSpaceOnUse">
+					<feImage href="#image" x="4" y="5" width="20" height="30"/>
+				</filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"##,
+		);
+		let filter = target_filter(&tree);
+		assert_eq!(filter.rect, Rect::new(0.0, 0.0, 10.0, 10.0));
+		assert_eq!(filter.primitives[0].rect, Rect::new(4.0, 5.0, 20.0, 30.0));
+	}
+
+	#[test]
+	fn primitive_color_and_interpolation_follow_the_filter_definition() {
+		let tree = parse(
+			r##"<svg width="100" height="80">
+				<g color="#ad2329" color-interpolation-filters="sRGB">
+					<filter id="f" filterUnits="userSpaceOnUse" x="10%" y="25%">
+						<feFlood flood-color="currentColor" width="30%"/>
+						<feColorMatrix/>
+					</filter>
+				</g>
+				<rect id="target" width="20" height="20" color="blue" filter="url(#f)"/>
+			</svg>"##,
+		);
+		let filter = target_filter(&tree);
+		assert_eq!([filter.rect.x, filter.rect.y], [10.0, 20.0]);
+		assert!((filter.rect.w - 120.0).abs() < 0.0001);
+		assert!((filter.rect.h - 96.0).abs() < 0.0001);
+		let [flood, matrix] = filter.primitives.as_slice() else {
+			panic!("expected a flood feeding a color matrix")
+		};
+		assert!(matches!(flood.kind, FilterKind::Flood { color: Color::Rgb(c), .. }
+			if c == Rgb8::new(173, 35, 41)));
+		assert_eq!([flood.rect.x, flood.rect.y], [10.0, 20.0]);
+		assert!((flood.rect.w - 30.0).abs() < 0.0001);
+		assert!((flood.rect.h - 96.0).abs() < 0.0001);
+		assert_eq!(matrix.rect, flood.rect);
+		assert_eq!(matrix.color_interpolation, ColorInterpolation::SRGB);
+	}
+
+	#[test]
+	fn convolution_truncates_order_and_defaults_divisor_after_cancellation() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f">
+					<feConvolveMatrix order="3.9 3.1" divisor="0"
+						kernelMatrix=".1 .1 .1 .1 .1 .1 .1 .1 -.8"/>
+					<feConvolveMatrix order="2 1" kernelMatrix="2 4" divisor="0"/>
+				</filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let primitives = &target_filter(&tree).primitives;
+		assert!(matches!(primitives[0].kind, FilterKind::ConvolveMatrix {
+			order_x: 3,
+			order_y: 3,
+			target_x: 1,
+			target_y: 1,
+			divisor: 1.0,
+			..
+		}));
+		assert!(matches!(primitives[1].kind, FilterKind::ConvolveMatrix { divisor: 6.0, .. }));
+	}
+
+	#[test]
+	fn compositing_and_convolution_edge_modes_survive_svg_roundtrip() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f">
+					<feComposite in="SourceGraphic" in2="SourceGraphic" operator="lighter"/>
+					<feConvolveMatrix order="1" kernelMatrix="1" edgeMode="mirror"/>
+				</filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let tree = parse(&tree.to_svg_string(&WriteOptions::default()));
+		let primitives = &target_filter(&tree).primitives;
+		assert!(matches!(primitives[0].kind, FilterKind::Composite {
+			operator: CompositeOperator::Lighter,
+			..
+		}));
+		assert!(matches!(primitives[1].kind, FilterKind::ConvolveMatrix {
+			edge_mode: EdgeMode::Mirror,
+			..
+		}));
+	}
+
+	#[test]
+	fn child_only_elements_do_not_replace_an_inherited_filter_body() {
+		let tree = parse(
+			r##"<svg width="100" height="100">
+				<filter id="base"><feFlood flood-color="red"/></filter>
+				<filter id="f" href="#base"><feDistantLight/></filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"##,
+		);
+		let primitives = &target_filter(&tree).primitives;
+		let [primitive] = primitives.as_slice() else {
+			panic!("expected the inherited flood only");
+		};
+		assert!(matches!(primitive.kind, FilterKind::Flood { color: Color::Rgb(c), .. }
+			if c == Rgb8::new(255, 0, 0)));
+	}
+
+	#[test]
+	fn invalid_convolution_still_produces_a_passthrough_result() {
+		for attributes in [
+			"order='0' kernelMatrix='1'",
+			"order='-1' kernelMatrix='1'",
+			"order='1' kernelMatrix='1 2'",
+			"order='1' kernelMatrix='1' targetX='1'",
+			"order='1' kernelMatrix='1' targetY='-1'",
+		] {
+			let tree = parse(&format!(
+				r#"<svg width="100" height="100">
+					<filter id="f">
+						<feFlood result="paint"/>
+						<feConvolveMatrix in="paint" result="reused" {attributes}/>
+					</filter>
+					<rect id="target" width="10" height="10" filter="url(#f)"/>
+				</svg>"#
+			));
+			let primitive = &target_filter(&tree).primitives[1];
+			assert_eq!(primitive.result, "reused");
+			assert!(matches!(&primitive.kind, FilterKind::Offset {
+				input: FilterInput::Reference(name), dx: 0.0, dy: 0.0,
+			} if name == "paint"));
+		}
+	}
+
+	#[test]
+	fn svg_numeric_offsets_do_not_resolve_percentages_and_negative_blur_disables_both_axes() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f">
+					<feOffset dx="50%" dy="-3"/>
+					<feDropShadow dx="25%" dy="-4"/>
+					<feGaussianBlur stdDeviation="-2 4"/>
+					<feDisplacementMap scale="25%"/>
+				</filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let primitives = &target_filter(&tree).primitives;
+		assert!(matches!(primitives[0].kind, FilterKind::Offset { dx: 0.0, dy: -3.0, .. }));
+		assert!(matches!(primitives[1].kind, FilterKind::DropShadow { dx: 2.0, dy: -4.0, .. }));
+		assert!(matches!(primitives[2].kind, FilterKind::GaussianBlur {
+			std_dev_x: 0.0,
+			std_dev_y: 0.0,
+			..
+		}));
+		assert!(matches!(primitives[3].kind, FilterKind::DisplacementMap { scale: 0.0, .. }));
+	}
+
+	#[test]
+	fn svg_saturation_accepts_values_outside_the_css_function_range() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f">
+					<feColorMatrix type="saturate" values="-2"/>
+					<feColorMatrix type="saturate" values="10"/>
+				</filter>
+				<rect id="target" width="10" height="10" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let primitives = &target_filter(&tree).primitives;
+		assert!(matches!(primitives[0].kind, FilterKind::ColorMatrix {
+			kind: ColorMatrixKind::Saturate(-2.0),
+			..
+		}));
+		assert!(matches!(primitives[1].kind, FilterKind::ColorMatrix {
+			kind: ColorMatrixKind::Saturate(10.0),
+			..
+		}));
+	}
+
+	#[test]
+	fn turbulence_resolves_frequency_axes_and_truncates_negative_fractional_seed() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f" primitiveUnits="objectBoundingBox">
+					<feTurbulence baseFrequency="2 3" numOctaves="2" seed="-3.9" stitchTiles="stitch"
+						x="-.5" width="2"/>
+					<feTurbulence baseFrequency="2 -1"/>
+				</filter>
+				<rect id="target" width="4" height="8" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let primitives = &target_filter(&tree).primitives;
+		assert!(matches!(primitives[0].kind, FilterKind::Turbulence {
+			base_frequency_x: 0.5,
+			base_frequency_y: 0.375,
+			seed: -3,
+			num_octaves: 2,
+			stitch_tiles: true,
+			..
+		}));
+		assert_eq!([primitives[0].rect.x, primitives[0].rect.w], [-2.0, 8.0]);
+		assert!(matches!(primitives[1].kind, FilterKind::Turbulence {
+			base_frequency_x: 0.0,
+			base_frequency_y: 0.0,
+			..
+		}));
+	}
+}

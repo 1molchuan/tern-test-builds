@@ -6,9 +6,10 @@
 use stencil_color::Rgba;
 use stencil_gfx::{
 	ConicGradient, FillRule, GlyphInstance, GlyphKey, Layer, LineStyle, LinearGradient, Mask, Paint,
-	PathBuilder, RadialGradient, Radii, Rect, Scene, Shadow, Shape, ShapeSet, Size, Stop, Vec2,
+	RadialGradient, Radii, Rect, Scene, Shadow, Shape, ShapeSet, Size, Stop, Vec2,
 };
 use stencil_math::Insets;
+use stencil_path::{Path, PathBuilder};
 
 use crate::harness::Case;
 
@@ -280,19 +281,17 @@ fn layers() -> Scene {
 }
 
 /// A star with curved arms: many edges per bin and overlapping contours.
-fn star(cx: f32, cy: f32, r: f32, arms: u32) -> stencil_gfx::Path {
+fn star(cx: f32, cy: f32, r: f32, arms: u32) -> Path {
 	let mut b = PathBuilder::new();
 	let step = std::f32::consts::TAU / arms as f32;
-	b.move_to(cx + r, cy);
+	b.move_to(Vec2::new(cx + r, cy));
 	for k in 0..arms {
 		let a0 = k as f32 * step;
 		let a1 = a0 + step;
 		let mid = a0 + step * 0.5;
 		b.quad_to(
-			cx + 0.35 * r * mid.cos(),
-			cy + 0.35 * r * mid.sin(),
-			cx + r * a1.cos(),
-			cy + r * a1.sin(),
+			Vec2::new(cx + 0.35 * r * mid.cos(), cy + 0.35 * r * mid.sin()),
+			Vec2::new(cx + r * a1.cos(), cy + r * a1.sin()),
 		);
 	}
 	b.close();

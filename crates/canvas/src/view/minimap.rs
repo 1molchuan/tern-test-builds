@@ -24,6 +24,7 @@ use std::rc::Rc;
 use stencil_gfx as gfx;
 use stencil_hash::HashSet;
 use stencil_math::{Affine2, DVec2, Mat4, Vec2};
+use stencil_path::{Path, PathBuilder};
 use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painted, Ui, VarColor};
 
 use super::{CanvasEvent, CanvasHost, Inner, chrome, inner_of, input, settle};
@@ -134,9 +135,9 @@ pub(super) struct Boxes {
 	/// far-off pages keep their precision in `f32`.
 	anchor: DVec2,
 	/// The shapes outside the selection.
-	rest:   Option<gfx::Path>,
+	rest:   Option<Path>,
 	/// The selected shapes and their groups' members.
-	picked: Option<gfx::Path>,
+	picked: Option<Path>,
 }
 
 impl Boxes {
@@ -160,19 +161,22 @@ impl Boxes {
 		self.anchor = content.origin();
 		let least = content.w.max(content.h) * LEAST;
 		let chosen: HashSet<Id> = selection.iter().copied().collect();
-		let mut rest = gfx::PathBuilder::new();
-		let mut picked = gfx::PathBuilder::new();
+		let mut rest = PathBuilder::new();
+		let mut picked = PathBuilder::new();
 		for &id in doc.paint_order() {
 			let b = doc.bounds(id);
 			let grow = (DVec2::splat(least) - DVec2::from(b.size())).max(DVec2::ZERO) * 0.5;
 			let at = b.origin() - grow - self.anchor;
-			// `push_rect` skips an inverted or non-finite rectangle.
 			let size = DVec2::from(b.size()) + grow * 2.0;
 			let rect = gfx::Rect::from_origin_size(at.as_vec2(), gfx::Size::from(size.as_vec2()));
+			let (right, bottom) = (rect.right(), rect.bottom());
+			if !(right.is_finite() && bottom.is_finite() && right > rect.x && bottom > rect.y) {
+				continue;
+			}
 			let selected = !chosen.is_empty()
 				&& std::iter::successors(Some(id), |&s| doc.parent(s)).any(|s| chosen.contains(&s));
 			let path = if selected { &mut picked } else { &mut rest };
-			path.push_rect(rect);
+			path.push_rect(rect.x, rect.y, rect.w, rect.h, 0.0, 0.0);
 		}
 		self.rest = rest.finish();
 		self.picked = picked.finish();

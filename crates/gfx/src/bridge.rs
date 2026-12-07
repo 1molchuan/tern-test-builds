@@ -75,7 +75,7 @@ impl BoxBridge {
 		let r = fillet.max(0.0).min(a.h.min(b.h) * 0.5);
 		let left = Side::new([a.x, b.x], top, bottom, ar[0], br[2], r);
 		let right = Side::new([-a.right(), -b.right()], top, bottom, ar[1], br[3], r);
-		let mut builder = PathBuilder::with_capacity(12, 23);
+		let mut builder = PathBuilder::with_capacity(12);
 		let mut min = Vec2::splat(f32::INFINITY);
 		let mut max = Vec2::splat(f32::NEG_INFINITY);
 		for (right, side) in [(false, left), (true, right)] {
@@ -104,18 +104,18 @@ impl BoxBridge {
 				if i == 0 {
 					let p = map(from);
 					if right {
-						builder.line_to(p.x, p.y);
+						builder.line_to(p);
 					} else {
-						builder.move_to(p.x, p.y);
+						builder.move_to(p);
 					}
 				}
 				let p = map(to);
 				if let Some([a, b]) = controls {
 					let a = map(a);
 					let b = map(b);
-					builder.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y);
+					builder.cubic_to(a, b, p);
 				} else if from != to {
-					builder.line_to(p.x, p.y);
+					builder.line_to(p);
 				}
 			}
 		}
@@ -237,9 +237,7 @@ mod tests {
 	use super::*;
 
 	fn covers(bridge: &BoxBridge, x: f32, y: f32) -> bool {
-		bridge
-			.path
-			.edges(2.0, None)
+		crate::path::path_edges(&bridge.path, 2.0, None)
 			.iter()
 			.filter(|[a, b]| (a.y > y) != (b.y > y) && a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y) > x)
 			.count()

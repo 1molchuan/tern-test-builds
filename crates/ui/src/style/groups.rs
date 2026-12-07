@@ -181,6 +181,8 @@ const GROUPS: &[&[Property]] = {
 			P::StencilBackdropSense,
 			P::ScrollBehavior,
 			P::OverflowAnchor,
+		],
+		&[
 			P::ContentVisibility,
 			P::ContainIntrinsicWidth,
 			P::ContainIntrinsicHeight,
@@ -190,16 +192,20 @@ const GROUPS: &[&[Property]] = {
 			P::AppRegion,
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
+		&[P::Content, P::All, P::StencilTableShrink, P::StencilTableBreak, P::FieldSizing],
 		&[
-			P::Content,
 			P::StopColor,
 			P::StopOpacity,
 			P::Rx,
 			P::Ry,
-			P::All,
-			P::StencilTableShrink,
-			P::StencilTableBreak,
-			P::FieldSizing,
+			P::VectorEffect,
+			P::AlignmentBaseline,
+			P::BaselineShift,
+			P::MaskType,
+			P::FloodColor,
+			P::FloodOpacity,
+			P::LightingColor,
+			P::UnicodeBidi,
 		],
 		// Inherited.
 		&[
@@ -252,6 +258,27 @@ const GROUPS: &[&[Property]] = {
 			P::StrokeOpacity,
 			P::Fill,
 			P::FillOpacity,
+			P::FillRule,
+			P::ClipRule,
+			P::PaintOrder,
+		],
+		&[
+			P::MarkerStart,
+			P::MarkerMid,
+			P::MarkerEnd,
+			P::ShapeRendering,
+			P::ColorInterpolation,
+			P::ColorInterpolationFilters,
+			P::TextRendering,
+		],
+		&[
+			P::TextAnchor,
+			P::DominantBaseline,
+			P::FontStretch,
+			P::FontVariant,
+			P::FontVariationSettings,
+			P::WritingMode,
+			P::Direction,
 		],
 	]
 };
@@ -264,10 +291,12 @@ const GROUP_COUNT: usize = GROUPS.len();
 /// and no group mixes inherited and reset longhands.
 #[expect(clippy::cast_possible_truncation, reason = "32 groups of at most 13 longhands fit `u8`")]
 const PLACE: [(u8, u8); LONGHANDS] = {
+	assert!(GROUP_COUNT <= u32::BITS as usize, "draft group sets are `u32` bitsets");
 	let mut place = [(u8::MAX, u8::MAX); LONGHANDS];
 	let mut g = 0;
 	while g < GROUP_COUNT {
 		let group = GROUPS[g];
+		assert!(group.len() <= 13, "a group holds more than 13 longhands");
 		let mut i = 0;
 		while i < group.len() {
 			let p = group[i];

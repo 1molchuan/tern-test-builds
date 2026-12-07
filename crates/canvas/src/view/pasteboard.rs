@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use stencil_text::SvgFonts;
+use stencil_media::SvgFonts;
 use stencil_ui::Clipboard;
 
 use crate::{
@@ -194,18 +194,19 @@ mod tests {
 	use std::sync::Arc;
 
 	use stencil_color::Rgba8;
+	use stencil_text::FontSystem;
 	use stencil_ui::ClipboardData;
 
 	use super::*;
 
 	/// [`super::read`] with a registry without registered faces.
 	fn read(board: &dyn Clipboard) -> Option<Paste> {
-		super::read(board, &stencil_text::FontSystem::new().svg_fonts())
+		super::read(board, &SvgFonts::from_system(FontSystem::new()))
 	}
 
 	/// [`super::dropped`] with a registry without registered faces.
 	fn dropped(data: stencil_ui::DragData) -> Option<Paste> {
-		super::dropped(data, &stencil_text::FontSystem::new().svg_fonts())
+		super::dropped(data, &SvgFonts::from_system(FontSystem::new()))
 	}
 
 	/// A decoded bitmap of `width` × `height` opaque black pixels at `scale`.

@@ -76,6 +76,87 @@ fn widest(paragraph: &Paragraph) -> f32 {
 		.fold(0.0, f32::max)
 }
 
+#[cfg(all(coretext, target_os = "macos"))]
+#[test]
+fn installed_chinese_fallback_streams_glyph_outlines() {
+	use stencil_math::{Affine2, Vec2};
+	use stencil_path::PathBuilder;
+
+	let mut fonts = fonts();
+	let default = TextStyle { size: 32.0, ..TextStyle::default() };
+	let pingfang =
+		TextStyle { families: vec![Family::Named("PingFang SC".into())], ..default.clone() };
+	for (style, family) in [(&default, None), (&pingfang, Some("PingFang"))] {
+		// The default CJK fallback follows the locale. Also exercise PingFang
+		// explicitly when it is installed so the test covers hvgl on recent
+		// macOS.
+		if let Some(family) = family
+			&& !fonts
+				.resolved_family(style)
+				.is_some_and(|name| name.starts_with(family))
+		{
+			continue;
+		}
+		if fonts.face_for_char(style, '中').is_none() {
+			continue;
+		}
+		let paragraph = layout(&mut fonts, &text("中", style), None, &ParagraphStyle::default());
+		let run = &paragraph.lines[0].runs[0];
+		let glyph = &run.glyphs[0];
+		assert_ne!(glyph.glyph, 0);
+		let mut outline = PathBuilder::default();
+		fonts.outline_glyph(run.font, glyph.glyph, run.size, Affine2::IDENTITY, &mut outline);
+		let [min, max] = outline.bounds().expect("scalable Chinese glyph outline");
+		assert!(min.x < max.x && min.y < 0.0 && min.y < max.y, "{min:?}..{max:?}");
+		assert!(min.y >= -run.size && max.y <= run.size, "{min:?}..{max:?}");
+
+		let origin = Affine2::from_translation(Vec2::new(glyph.x, glyph.y));
+		outline.transform(&origin);
+		let mut whole_run = PathBuilder::default();
+		fonts.append_glyph_outlines(run, Affine2::IDENTITY, &mut whole_run);
+		assert_eq!(whole_run.segs, outline.segs);
+	}
+}
+
+#[cfg(all(coretext, target_os = "macos"))]
+#[test]
+fn latin_outline_matches_font_data() {
+	use skrifa::{
+		FontRef, GlyphId, MetadataProvider,
+		instance::{LocationRef, Size},
+	};
+	use stencil_math::{Affine2, Vec2};
+	use stencil_path::PathBuilder;
+
+	let mut fonts = fonts();
+	let style = mono(32.0);
+	let paragraph = layout(&mut fonts, &text("H", &style), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let glyph = run.glyphs[0].glyph;
+	let (_, face) = fonts.face_for_char(&style, 'H').unwrap();
+	let em = face.upem;
+	let font = FontRef::from_index(&face.data, face.index).unwrap();
+	let expected = font
+		.glyph_metrics(Size::unscaled(), LocationRef::default())
+		.bounds(GlyphId::from(glyph))
+		.unwrap();
+	let mut outline = PathBuilder::default();
+	fonts.outline_glyph(run.font, glyph, em, Affine2::IDENTITY, &mut outline);
+	let [min, max] = outline.bounds().expect("Latin outline");
+	assert!(
+		(min - Vec2::new(expected.x_min, -expected.y_max))
+			.abs()
+			.max_element()
+			< 0.01
+	);
+	assert!(
+		(max - Vec2::new(expected.x_max, -expected.y_min))
+			.abs()
+			.max_element()
+			< 0.01
+	);
+}
+
 #[test]
 fn canvas_width_matches_geist_advances() {
 	let mut fonts = fonts();

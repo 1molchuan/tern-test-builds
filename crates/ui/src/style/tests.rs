@@ -3472,13 +3472,23 @@ fn tag_names_round_trip() {
 		Tag::G,
 		Tag::Defs,
 		Tag::LinearGradient,
+		Tag::RadialGradient,
 		Tag::Stop,
 		Tag::Path,
 		Tag::Circle,
+		Tag::Ellipse,
 		Tag::Line,
+		Tag::Polyline,
+		Tag::Polygon,
 		Tag::Rect,
+		Tag::ClipPath,
 		Tag::Mask,
+		Tag::Pattern,
+		Tag::Use,
+		Tag::Symbol,
 		Tag::Text,
+		Tag::Tspan,
+		Tag::Marker,
 	] {
 		assert_eq!(Tag::from_name(tag.name()), Some(tag));
 	}

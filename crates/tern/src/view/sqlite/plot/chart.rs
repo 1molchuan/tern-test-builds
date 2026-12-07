@@ -1726,7 +1726,7 @@ mod tests {
 		};
 		let doc = svg(&s, &d, &colors, true);
 		assert!(doc.starts_with("<svg") && doc.ends_with("</svg>"));
-		assert!(stencil_image::svg::Svg::parse(doc.as_bytes()).is_ok());
+		assert!(stencil_media::Svg::parse(doc.as_bytes(), None).is_ok());
 		assert!(doc.contains(">s0</text>"));
 	}
 }

@@ -7,16 +7,15 @@ use cssparser::Parser;
 
 use crate::{
 	Length, Property, Value,
-	values::{self, PResult, invalid},
+	diagnostic::{ResultAt, reject},
+	values,
 };
 
 /// Parses finite seconds, optionally strictly positive.
-pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
+pub fn time<'i>(input: &mut Parser<'i>, positive: bool) -> ResultAt<'i, f32> {
 	let value = values::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
-		return invalid(stencil_i18n::tr!(
-			"error.time_must_be_finite_and_nonnegative_positive_where"
-		));
+		return reject!("error.time_must_be_finite_and_nonnegative_positive_where");
 	}
 	Ok(value)
 }
@@ -71,19 +70,17 @@ fn calc_dimension(calc: &crate::Calc) -> Option<bool> {
 }
 /// Parses a finite `<length-percentage>` (`calc()`, `min()`, `max()` and
 /// `clamp()` of length dimension included).
-pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
+pub fn length<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	let state = input.state();
 	let token = input.next()?.clone();
 	let length = if let cssparser::Token::Function(name) = token {
 		let name = name.to_ascii_lowercase();
 		if !matches!(name.as_str(), "calc" | "min" | "max" | "clamp") {
-			return invalid(stencil_i18n::tr!("error.expected_a_length_calculation"));
+			return reject!("error.expected_a_length_calculation");
 		}
-		let calc = input.parse_nested_block(|i| values::math_fn(&name, i))?;
+		let calc = input.parse_nested_block(|i| values::math_fn(name, i))?;
 		if calc_dimension(&calc) != Some(true) || !finite_calc(&calc) {
-			return invalid(stencil_i18n::tr!(
-				"error.invalid_dimensions_or_nonfinite_length_calculation"
-			));
+			return reject!("error.invalid_dimensions_or_nonfinite_length_calculation");
 		}
 		Length::from_calc(calc)
 	} else {
@@ -91,29 +88,27 @@ pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
 		values::length(input, false)?
 	};
 	if !finite_length(&length) {
-		return invalid(stencil_i18n::tr!("error.length_must_be_finite"));
+		return reject!("error.length_must_be_finite");
 	}
 	Ok(length)
 }
 /// Parses a finite `<length-percentage>` that is not negative (a
 /// calculation's sign shows only once it resolves).
-pub fn nonnegative_length(input: &mut Parser<'_>) -> PResult<Length> {
+pub fn nonnegative_length<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	positive_length(input, false)
 }
-fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> {
+fn positive_length<'i>(input: &mut Parser<'i>, strict: bool) -> ResultAt<'i, Length> {
 	let length = length(input)?;
 	if length
 		.split()
 		.is_some_and(|(_, n)| n < 0.0 || (strict && n == 0.0))
 	{
-		return invalid(stencil_i18n::tr!(
-			"error.length_must_be_nonnegative_positive_where_required"
-		));
+		return reject!("error.length_must_be_nonnegative_positive_where_required");
 	}
 	Ok(length)
 }
 /// Parses native extension longhands.
-pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+pub fn property<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	use Property as P;
 	Ok(match property {
 		P::StencilCaretAnimation => {
@@ -123,7 +118,7 @@ pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 					"blink" => Some([0.5, 0.5, 0.0]),
 					"breathe" => Some([0.68, 0.32, 0.07]),
 					"steady" => Some([0.5, 0.0, 0.0]),
-					_ => return invalid(stencil_i18n::tr!("error.unknown_caret_animation")),
+					_ => return reject!("error.unknown_caret_animation"),
 				}
 			} else {
 				input.expect_function_matching("caret")?;
@@ -136,6 +131,6 @@ pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 				})?)
 			})
 		},
-		_ => return invalid(stencil_i18n::tr!("error.not_a_native_effect_property")),
+		_ => return reject!("error.not_a_native_effect_property"),
 	})
 }

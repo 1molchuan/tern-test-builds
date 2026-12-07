@@ -1,22 +1,22 @@
 //! Pre-fallback SVG pass: shapes merman's `<foreignObject>` HTML labels the
 //! way the page's CSS lays them out in Chrome, before merman flattens them
-//! into SVG `<text>` for resvg.
+//! into SVG `<text>` for standalone rendering.
 
 use std::{borrow::Cow, sync::Arc};
 
 use merman::svg::{RenderResult, SvgPostprocessContext, SvgPostprocessor};
-use usvg::roxmltree::{self, Node};
+use stencil_svg::xml::{self, Node};
 
 use crate::{
 	Edit, apply_edits, config, has_class,
 	measure::{self, ASCENT_EM, Advances, DESCENT_EM},
-	own_attribute, set_attribute,
+	set_attribute,
 };
 
 /// `line-height:1.5` of mermaid's label `div`, which the `p` inherits.
 const LABEL_LINE_HEIGHT: f64 = 1.5;
 
-/// Applies the page CSS effects merman's resvg fallback cannot derive from
+/// Applies the page CSS effects merman's SVG text fallback cannot derive from
 /// the label markup, while the labels are still HTML:
 ///
 /// - The root `#id{font-size}` / `#id svg{font-size}` rules take
@@ -56,7 +56,7 @@ impl SvgPostprocessor for PageLabels {
 		_ctx: &SvgPostprocessContext<'_>,
 	) -> RenderResult<Cow<'a, str>> {
 		let edits = {
-			let Ok(doc) = roxmltree::Document::parse(&svg) else {
+			let Ok(doc) = xml::Document::parse(&svg) else {
 				tracing::warn!("the diagram's SVG does not parse; labels keep merman's layout");
 				return Ok(svg);
 			};
@@ -220,7 +220,7 @@ pub fn snap_fallback_baseline(svg: &str, text: Node, edits: &mut Vec<Edit>) {
 	let baseline = ((line_height - ascent - descent) / 2.0).floor() + ascent;
 	set_attribute(svg, text, "y", &(y - line_height / 2.0 + baseline).to_string(), edits);
 	for name in BASELINES {
-		if let Some(attr) = own_attribute(text, name) {
+		if let Some(attr) = text.attribute_node(name) {
 			// Drop ` name="value"` including the separating space.
 			let range = attr.range();
 			edits.push(Edit { at: range.start - 1..range.end, text: String::new() });
@@ -228,7 +228,7 @@ pub fn snap_fallback_baseline(svg: &str, text: Node, edits: &mut Vec<Edit>) {
 	}
 	// merman repeats both in the inline style, which outranks the attributes.
 	// The raw (escaped) value splits at entities' `;` too; rejoining keeps them.
-	if let Some(attr) = own_attribute(text, "style") {
+	if let Some(attr) = text.attribute_node("style") {
 		let range = attr.range_value();
 		let kept: Vec<&str> = svg[range.clone()]
 			.split(';')

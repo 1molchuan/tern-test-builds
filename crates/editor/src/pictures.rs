@@ -18,8 +18,9 @@ use stencil_code::work;
 use stencil_hash::{HashMap, HashSet};
 use stencil_markdown_view::Picture;
 use stencil_math::Size;
+use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::SvgFonts};
+use stencil_ui::{HasUi, ImageKey, Ui, gfx};
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -33,8 +34,8 @@ enum Asset {
 	Decoding(work::Handle<Result<Decoded, String>>),
 	/// Uploaded raster.
 	Ready(ImageKey, Size),
-	/// Retained SVG commands.
-	Vector(Arc<gfx::Svg>),
+	/// An SVG document with a prepared drawing.
+	Vector(Svg),
 	/// Missing or undecodable.
 	Missing,
 }
@@ -43,8 +44,8 @@ enum Asset {
 enum Decoded {
 	/// Premultiplied pixels with their natural size in CSS px.
 	Raster(stencil_image::PremulBitmap, Size),
-	/// Parsed SVG commands, independent of the device scale.
-	Vector(Arc<gfx::Svg>),
+	/// An SVG document with a scale-independent drawing.
+	Vector(Svg),
 }
 
 /// The pictures of one view (see the module docs).
@@ -57,8 +58,8 @@ pub struct Pictures {
 	landed:   HashSet<String>,
 	/// Wakes the window when a decode lands.
 	waker:    Wake,
-	/// The document's fonts SVG `<text>` draws with, as of the last
-	/// [`Self::land`] (none before: such text is not drawn).
+	/// The document's fonts SVG `<text>` draws with, captured by
+	/// [`Self::land`] (system fonts only before that).
 	fonts:    Option<SvgFonts>,
 }
 
@@ -79,7 +80,7 @@ impl Pictures {
 	pub(crate) fn picture(&mut self, src: &str) -> Picture {
 		match self.by_src.get(src) {
 			Some(Asset::Ready(key, size)) => Picture::Ready { key: *key, size: *size },
-			Some(Asset::Vector(svg)) => Picture::Vector { svg: Arc::clone(svg) },
+			Some(Asset::Vector(svg)) => Picture::Vector { svg: svg.clone() },
 			Some(Asset::Missing) => Picture::Missing,
 			Some(Asset::Requested | Asset::Decoding(_)) => Picture::Loading { size: None },
 			None => {
@@ -122,7 +123,7 @@ impl Pictures {
 	/// decoding.
 	pub(crate) fn land<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
 		if self.fonts.is_none() {
-			self.fonts = Some(ui.fonts.svg_fonts());
+			self.fonts = Some(SvgFonts::of(&mut ui.fonts));
 		}
 		let mut busy = false;
 		for (src, asset) in &mut self.by_src {
@@ -228,7 +229,7 @@ fn decode(bytes: &[u8], name: &str, fonts: Option<&SvgFonts>) -> Result<Decoded,
 		}
 		return Ok(Decoded::Raster(bitmap, size));
 	}
-	let db = fonts.and_then(|fonts| fonts.database_for(bytes));
-	let svg = stencil_image::svg::Svg::parse_with_fonts(bytes, db).map_err(|e| e.to_string())?;
-	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
+	let svg = Svg::parse(bytes, fonts).map_err(|e| e.to_string())?;
+	svg.drawing();
+	Ok(Decoded::Vector(svg))
 }

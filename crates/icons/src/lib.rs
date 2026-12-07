@@ -46,6 +46,7 @@ use stencil_color::Rgba8;
 /// Re-exported for generated sets: the `viewBox` size type
 /// ([`stencil_math::Size`]).
 pub use stencil_math::Size;
+use stencil_media::Svg;
 #[doc(hidden)]
 pub use stencil_ui as __ui;
 
@@ -125,6 +126,15 @@ pub trait IconSet: Copy + 'static {
 /// whichever set their app uses. Two are equal when they are the same icon.
 #[derive(Clone, Copy)]
 pub struct AnyIcon(pub(crate) &'static IconData);
+
+impl AnyIcon {
+	/// Returns the shared parsed SVG for drawing or inspecting this icon.
+	/// Its strokes use the kit's icon width unless the drawing overrides it.
+	#[must_use]
+	pub fn svg(self) -> Option<Svg> {
+		paint::parsed(self).map(|icon| icon.svg.clone())
+	}
+}
 
 impl IconSet for AnyIcon {
 	fn data(self) -> &'static IconData {

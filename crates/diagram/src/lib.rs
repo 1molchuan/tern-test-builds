@@ -2,7 +2,7 @@
 //! with explicit raster and SVG exports.
 //!
 //! [`render`] lays a diagram out and draws it in a [`Theme`]'s colors through
-//! merman's resvg-safe SVG pipeline, so labels come out as plain SVG text
+//! merman's portable SVG pipeline, so labels come out as plain SVG text
 //! instead of `<foreignObject>` HTML: labels in the page's sans (Geist),
 //! nodes in rounded hairline boxes, links in solid hairlines unless the
 //! source dashes or thickens them. Text is measured in Geist's own advances
@@ -10,10 +10,9 @@
 //! merman flattens them (`labels`). Colors a source writes itself are tamed
 //! to the theme first: no pale box loses its label on a dark page (`colors`).
 //! [`Parsed`] resolves that SVG to shared geometry with the page's fonts,
-//! also available as premultiplied RGBA through resvg for export.
+//! also available as premultiplied RGBA for export.
 //! Characters those fonts lack (Chinese labels) are measured and
-//! drawn in the faces the text stack falls back to for them, as everywhere
-//! else in the UI, unless resvg cannot draw that face ([`Fonts`]).
+//! drawn in the text stack's fallback faces, as elsewhere in the UI.
 //! Diagrams mermaid rejects although their intent is plain (a `;` in a
 //! sequence message, `(` in an unquoted flowchart label) render as their
 //! author meant them (`lenient`).
@@ -26,7 +25,12 @@ mod labels;
 mod lenient;
 mod measure;
 
-use std::{fmt, ops::Range, path::Path, sync::Arc};
+use std::{
+	fmt,
+	ops::Range,
+	path::Path,
+	sync::{Arc, OnceLock},
+};
 
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
@@ -36,17 +40,17 @@ use parking_lot::Mutex;
 // Listed only for its features ("One build" in the workspace manifest).
 use phf_shared_0_13 as _;
 use skrifa::{
-	MetadataProvider,
-	instance::{LocationRef, Size},
+	FontRef, MetadataProvider,
+	instance::{LocationRef, Size as FontSize},
 };
 use stencil_color::{PremulRgba8, Rgb8, Rgba8};
 use stencil_hash::HashMap;
-use stencil_math::{DRect, DVec2, Rect};
-use stencil_text::{FaceData, FaceId, Family, FontRegistrations, FontSystem, TextStyle};
-use usvg::{
-	fontdb,
-	roxmltree::{self, Node},
+use stencil_math::{DRect, DVec2, Rect, Size};
+use stencil_media::{
+	Error as SvgError, Options, RasterOptions, Svg, SvgFonts, Target, WriteOptions,
 };
+use stencil_svg::xml::{self, Node};
+use stencil_text::{Family, FontRegistrations, FontSystem, TextStyle};
 
 /// SVG id merman scopes the diagram's stylesheet under.
 const DIAGRAM_ID: &str = "mmd";
@@ -119,18 +123,11 @@ pub enum Error {
 	/// The source holds no mermaid diagram.
 	NoDiagram,
 	/// merman's SVG did not parse as XML.
-	Xml(#[from] roxmltree::Error),
+	Xml(#[from] xml::Error),
 	/// The SVG root lacks a positive, finite `viewBox`.
 	ViewBox,
-	/// usvg rejected the SVG.
-	Svg(#[from] usvg::Error),
-	/// The requested raster is empty or exceeds tiny-skia's limits.
-	RasterSize {
-		/// Requested width in pixels.
-		width:  u32,
-		/// Requested height in pixels.
-		height: u32,
-	},
+	/// The SVG could not be parsed or rasterized.
+	Svg(#[from] SvgError),
 }
 
 impl fmt::Display for Error {
@@ -143,16 +140,13 @@ impl fmt::Display for Error {
 			Self::Xml(error) => f.write_str(&tr!("error.xml", reason = Arg::display(error))),
 			Self::ViewBox => f.write_str(&tr!("error.view_box", attribute = "viewBox")),
 			Self::Svg(error) => {
-				f.write_str(&tr!("error.svg", library = "usvg", reason = Arg::display(error)))
-			},
-			Self::RasterSize { width, height } => {
-				f.write_str(&tr!("error.raster_size", width = *width, height = *height))
+				f.write_str(&tr!("error.svg", library = "stencil-media", reason = Arg::display(error)))
 			},
 		}
 	}
 }
 
-/// A rendered diagram: resvg-safe SVG plus its intrinsic size.
+/// A rendered diagram: self-contained SVG plus its intrinsic size.
 #[derive(Clone, Debug)]
 pub struct Diagram {
 	/// Self-contained SVG document (no `<foreignObject>`, root sized to the
@@ -173,7 +167,7 @@ impl Diagram {
 	/// `placeAnn` reads to pin a note under the `limiter` node. `None` when no
 	/// node matches or it has no measurable shape.
 	pub fn node_box(&self, matches: impl Fn(&str) -> bool) -> Option<Rect> {
-		let doc = roxmltree::Document::parse(&self.svg).ok()?;
+		let doc = xml::Document::parse(&self.svg).ok()?;
 		let node = doc.descendants().find(|n| {
 			n.has_tag_name("g") && has_class(*n, "node") && n.attribute("id").is_some_and(&matches)
 		})?;
@@ -253,202 +247,98 @@ fn translation(node: Node) -> DVec2 {
 	DVec2::new(x, it.next().unwrap_or(0.0))
 }
 
-/// Fonts for laying out and rasterizing diagrams and other SVG text drawn as
-/// the page draws it ([`Self::fallback`]).
-///
-/// They are the page's Ioskeley Mono, Geist and Excalifont faces, plus, as
-/// text needs them, the faces the text stack falls back to for characters
-/// those lack (a system CJK font such as `PingFang` SC for Chinese labels),
-/// picked by the same font matching as the UI's own text.
-///
-/// Where only CoreText draws that face's glyphs (`PingFang`'s `hvgl`
-/// outlines), the next cascade face resvg can draw stands in
-/// ([`FontSystem::drawable_face_for_char`]). Fallback faces load on demand
-/// under a lock, so one `Fonts` serves every thread.
-pub struct Fonts(Mutex<FontsInner>);
-
-/// The state behind [`Fonts`].
-struct FontsInner {
-	/// The page faces and the fallback faces loaded so far, shared with every
-	/// usvg parse so faces are loaded once.
-	db:     Arc<fontdb::Database>,
-	/// The text stack over the page faces: its matching (the label family,
-	/// then the platform's cascade) picks the face of a character.
-	text:   FontSystem,
-	/// How many of `text`'s faces are the page's (they come first).
-	page:   u32,
-	/// Per non-ASCII character seen: the face it draws in, `None` when
-	/// nothing maps it.
-	glyphs: HashMap<char, Option<Glyph>>,
-	/// Database faces of the fallback faces loaded so far, by text-stack face.
-	loaded: HashMap<FaceId, fontdb::ID>,
+/// The page's fonts, shared by diagram label measurement and SVG typesetting.
+pub struct Fonts {
+	/// The original page faces, shared with the measuring registry.
+	registrations: FontRegistrations,
+	/// The measuring registry, not needed by users that only typeset SVG.
+	labels:        OnceLock<Mutex<LabelFonts>>,
+	/// The page fonts and generic mappings used to lay out SVG text.
+	svg:           SvgFonts,
 }
 
-/// The face a non-ASCII character draws in.
-#[derive(Clone, Copy)]
-struct Glyph {
-	/// The fallback face in [`FontsInner::db`], `None` for a page face.
-	fallback: Option<fontdb::ID>,
-	/// The character's advance in em.
-	advance:  f64,
+struct LabelFonts {
+	fonts:    FontSystem,
+	style:    TextStyle,
+	advances: HashMap<char, Option<f64>>,
 }
 
-impl FontsInner {
-	/// `ch`'s face, resolved once.
-	fn glyph(&mut self, ch: char) -> Option<Glyph> {
-		if let Some(&found) = self.glyphs.get(&ch) {
-			return found;
-		}
-		let found = self.resolve(ch);
-		self.glyphs.insert(ch, found);
-		found
+impl LabelFonts {
+	fn new(fonts: FontSystem) -> Self {
+		let style =
+			TextStyle { families: vec![Family::Named(SANS_FAMILY.to_owned())], ..Default::default() };
+		Self { fonts, style, advances: HashMap::default() }
 	}
-
-	/// The face the text stack draws `ch` of a label with and its advance
-	/// there; a face that is not a page face is loaded into the database.
-	fn resolve(&mut self, ch: char) -> Option<Glyph> {
-		let style = TextStyle {
-			families: vec![Family::Named(SANS_FAMILY.to_owned())],
-			..TextStyle::default()
-		};
-		let (id, face) = self.text.drawable_face_for_char(&style, ch)?;
-		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
-		let glyph = font.charmap().map(ch)?;
-		let advance = font
-			.glyph_metrics(Size::unscaled(), LocationRef::default())
-			.advance_width(glyph)?;
-		let advance = f64::from(advance) / f64::from(face.upem);
-		if id < self.page {
-			return Some(Glyph { fallback: None, advance });
-		}
-		let index = face.index;
-		let face = if let Some(&loaded) = self.loaded.get(&id) {
-			loaded
-		} else {
-			// resvg draws glyph outlines, which a system face's shaping
-			// bytes may lack. A collection loads all its faces; the text
-			// stack's is the one at its index.
-			let data = self.text.outline_data(id)?;
-			let db = Arc::make_mut(&mut self.db);
-			let ids = db.load_font_source(fontdb::Source::Binary(data.shared()));
-			let loaded = ids
-				.into_iter()
-				.find(|&loaded| db.face(loaded).is_some_and(|info| info.index == index))?;
-			tracing::debug!(face = %font_name(db, loaded), "diagram fallback font loaded");
-			self.loaded.insert(id, loaded);
-			loaded
-		};
-		Some(Glyph { fallback: Some(face), advance })
-	}
-}
-
-/// The PostScript name of database face `id`, for logs.
-fn font_name(db: &fontdb::Database, id: fontdb::ID) -> &str {
-	db.face(id)
-		.map_or_default(|face| face.post_script_name.as_str())
 }
 
 impl Fonts {
-	/// Loads every font in `dir` (recursively) and maps the page's generic
-	/// families onto them: Ioskeley Mono answers to `monospace`, Geist to
-	/// `sans-serif`, Excalifont to `cursive`. Unreadable files are skipped.
+	/// Loads the readable fonts in `dir` and its subdirectories as page faces.
 	pub fn load(dir: &Path) -> Self {
-		let mut db = fontdb::Database::new();
-		db.load_fonts_dir(dir);
-		Self::from_db(db)
+		let mut fonts = FontSystem::new();
+		fonts.load_dir(dir);
+		let registrations = fonts.registrations();
+		Self::new(registrations, OnceLock::from(Mutex::new(LabelFonts::new(fonts))))
 	}
 
-	/// [`Self::load`] from a document's registered faces, shared without
-	/// copying; its private-use fallback (Nerd Fonts' icons) draws the
-	/// private-use characters no page face maps, as in the document.
-	/// Unparsable data is skipped.
+	/// Uses a document's registered faces, including its private-use fallback.
 	pub fn from_registrations(fonts: &FontRegistrations) -> Self {
-		let mut db = fontdb::Database::new();
-		for data in fonts.faces() {
-			db.load_font_source(fontdb::Source::Binary(data.shared()));
-		}
-		let mut this = Self::from_db(db);
-		if let Some(symbols) = fonts.private_use() {
-			this
-				.0
-				.get_mut()
-				.text
-				.add_private_use_fallback(symbols.clone());
-		}
-		this
+		Self::new(fonts.clone(), OnceLock::new())
 	}
 
-	/// Maps the page's generic families onto `db`: Ioskeley Mono answers to
-	/// `monospace`, Geist to `sans-serif`, Excalifont to `cursive`. The text
-	/// stack gets the same faces under the same families.
-	fn from_db(mut db: fontdb::Database) -> Self {
-		db.set_monospace_family(MONO_FAMILY);
-		db.set_sans_serif_family(SANS_FAMILY);
-		db.set_cursive_family(CURSIVE_FAMILY);
-		let mut text = FontSystem::new();
-		let mut page = 0;
-		for face in db.faces().filter(|face| face.index == 0) {
-			let data: FaceData = match &face.source {
-				fontdb::Source::Binary(data) => Arc::clone(data).into(),
-				// Font files ([`Self::load`]).
-				_ => match db.with_face_data(face.id, |data, _| data.to_vec()) {
-					Some(data) => data.into(),
-					None => continue,
-				},
-			};
-			let weight = f32::from(face.weight.0);
-			let italic = face.style != fontdb::Style::Normal;
-			if text
-				.add_face_data(&face.families[0].0, data, (weight, weight), italic)
-				.is_ok()
-			{
-				page += 1;
-			}
-		}
-		Self(Mutex::new(FontsInner {
-			db: Arc::new(db),
-			text,
-			page,
-			glyphs: HashMap::default(),
-			loaded: HashMap::default(),
-		}))
+	/// Maps SVG generic names to their page faces for text in figures and
+	/// diagrams.
+	fn new(registrations: FontRegistrations, labels: OnceLock<Mutex<LabelFonts>>) -> Self {
+		let svg = SvgFonts::from_system(registrations.font_system())
+			.with_generic("sans-serif", SANS_FAMILY)
+			.with_generic("system-ui", SANS_FAMILY)
+			.with_generic("monospace", MONO_FAMILY)
+			.with_generic("ui-monospace", MONO_FAMILY)
+			.with_generic("cursive", CURSIVE_FAMILY)
+			.with_generic("serif", SANS_FAMILY)
+			.with_generic("ui-serif", SANS_FAMILY)
+			.with_generic("fantasy", SANS_FAMILY)
+			.with_fallback(SANS_FAMILY);
+		Self { registrations, labels, svg }
 	}
 
-	/// Advances in em of the printable ASCII characters and those of `text`
-	/// (labels decode entities such as `#quot;` into ASCII), each in the
-	/// face it draws in: Geist, else the face the text stack falls back to.
+	/// Advances in em of the printable ASCII characters and those in `text`,
+	/// which covers both source characters and entities decoded by Mermaid.
 	fn advances(&self, text: &str) -> measure::Advances {
-		let mut inner = self.0.lock();
+		let mut labels = self
+			.labels
+			.get_or_init(|| Mutex::new(LabelFonts::new(self.registrations.font_system())))
+			.lock();
+		let LabelFonts { fonts, style, advances } = &mut *labels;
 		(' '..='~')
 			.chain(text.chars())
-			.filter_map(|ch| Some((ch, inner.glyph(ch)?.advance)))
+			.filter_map(|ch| {
+				advances
+					.entry(ch)
+					.or_insert_with(|| advance(fonts, style, ch))
+					.map(|em| (ch, em))
+			})
 			.collect()
 	}
 
-	/// The font database for parsing SVG `text` with usvg, the fallback faces
-	/// of its characters loaded, and the `select_fallback` of a
-	/// [`usvg::FontResolver`] that picks them: a character no face of the
-	/// text's families maps draws in the face the text stack falls back to
-	/// for it, else in any face of the database that maps it.
-	pub fn fallback(
-		&self,
-		text: &str,
-	) -> (Arc<fontdb::Database>, usvg::FallbackSelectionFn<'static>) {
-		let mut inner = self.0.lock();
-		let faces: HashMap<char, fontdb::ID> = text
-			.chars()
-			.filter_map(|ch| Some((ch, inner.glyph(ch)?.fallback?)))
-			.collect();
-		let others = usvg::FontResolver::default_fallback_selector();
-		let select: usvg::FallbackSelectionFn<'static> = Box::new(move |ch, used, db| {
-			faces
-				.get(&ch)
-				.copied()
-				.filter(|face| !used.contains(face))
-				.or_else(|| others(ch, used, db))
-		});
-		(Arc::clone(&inner.db), select)
+	/// SVG parse options that draw text with the page's fonts and sans default.
+	pub fn options(&self) -> Options<'static> {
+		Options {
+			font_family: SANS_FAMILY.to_owned(),
+			typesetter: Some(self.svg.typesetter()),
+			..Options::default()
+		}
 	}
+}
+
+/// The advance of `ch` in em, in the label face or its layout fallback.
+fn advance(fonts: &mut FontSystem, style: &TextStyle, ch: char) -> Option<f64> {
+	let (_, face) = fonts.face_for_char(style, ch)?;
+	let font = FontRef::from_index(&face.data, face.index).ok()?;
+	let glyph = font.charmap().map(ch)?;
+	let advance = font
+		.glyph_metrics(FontSize::unscaled(), LocationRef::default())
+		.advance_width(glyph)?;
+	Some(f64::from(advance) / f64::from(face.upem))
 }
 
 /// A rasterized diagram.
@@ -514,39 +404,23 @@ fn render_source(source: &str, theme: &Theme, fonts: &Fonts) -> Result<Diagram, 
 /// fonts. Keep one per diagram, independent of the final drawing scale.
 #[derive(Clone, Debug)]
 pub struct Parsed {
-	/// The parsed SVG.
-	tree:   Arc<usvg::Tree>,
-	/// viewBox width in CSS px.
-	width:  f32,
-	/// viewBox height in CSS px.
-	height: f32,
+	svg: Svg,
 }
 
 impl Parsed {
 	/// Parses `diagram`'s SVG with the page's `fonts`, characters they lack
 	/// in their fallback faces.
 	pub fn new(diagram: &Diagram, fonts: &Fonts) -> Result<Self, Error> {
-		let (fontdb, select_fallback) = fonts.fallback(&diagram.svg);
-		let options = usvg::Options {
-			font_family: SANS_FAMILY.to_owned(),
-			fontdb,
-			font_resolver: usvg::FontResolver {
-				select_font: usvg::FontResolver::default_font_selector(),
-				select_fallback,
-			},
-			..Default::default()
-		};
-		let tree = usvg::Tree::from_str(&diagram.svg, &options)?;
-		Ok(Self { tree: Arc::new(tree), width: diagram.width, height: diagram.height })
+		Ok(Self { svg: Svg::parse_with(diagram.svg.as_bytes(), fonts.options())? })
 	}
 
-	/// Shared parsed geometry, with text resolved to outlines.
-	pub const fn tree(&self) -> &Arc<usvg::Tree> {
-		&self.tree
+	/// The shared SVG document, with text resolved to outlines.
+	pub const fn svg(&self) -> &Svg {
+		&self.svg
 	}
 
 	/// Rasterizes the diagram at `scale` device pixels per CSS px onto a
-	/// transparent pixmap.
+	/// transparent background.
 	pub fn rasterize(&self, scale: f32) -> Result<Raster, Error> {
 		self.raster(scale, None)
 	}
@@ -560,50 +434,20 @@ impl Parsed {
 	/// The diagram as a standalone SVG over opaque `background`: text as
 	/// outlines, so it draws without the page fonts (a viewer's copy).
 	pub fn to_svg(&self, background: Rgba8) -> String {
-		svg_over(&self.tree, background)
+		self
+			.svg
+			.to_svg_string(&WriteOptions { background: Some(background), ..WriteOptions::default() })
 	}
 
 	/// Rasterizes at `scale` onto `background`, else transparent.
 	fn raster(&self, scale: f32, background: Option<Rgba8>) -> Result<Raster, Error> {
-		let width = (self.width * scale).ceil() as u32;
-		let height = (self.height * scale).ceil() as u32;
-		let mut pixmap =
-			tiny_skia::Pixmap::new(width, height).ok_or(Error::RasterSize { width, height })?;
-		if let Some(Rgba8([r, g, b, a])) = background {
-			pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, a));
-		}
-		let size = self.tree.size();
-		let transform = tiny_skia::Transform::from_scale(
-			scale * self.width / size.width(),
-			scale * self.height / size.height(),
-		);
-		resvg::render(&self.tree, transform, &mut pixmap.as_mut());
-		Ok(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
+		let bitmap = self.svg.rasterize(&RasterOptions {
+			target: Target::Scale(scale),
+			background,
+			..RasterOptions::default()
+		})?;
+		Ok(Raster { width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels })
 	}
-}
-
-/// Parsed `tree` as a standalone SVG over opaque `background`: text as the
-/// outlines it was laid out in, so it draws without those fonts (a viewer's
-/// copy: [`Parsed::to_svg`], kit's SVG figures).
-pub fn svg_over(tree: &usvg::Tree, background: Rgba8) -> String {
-	let mut svg = tree.to_string(&usvg::WriteOptions::default());
-	// usvg writes the root in user units from the origin: the backdrop goes
-	// first inside it.
-	let size = tree.size();
-	if let Some(at) = svg
-		.find("<svg")
-		.and_then(|s| svg[s..].find('>').map(|e| s + e + 1))
-	{
-		let Rgba8([r, g, b, a]) = background;
-		let rect = format!(
-			"<rect width=\"{}\" height=\"{}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-opacity=\"{}\"/>",
-			size.width(),
-			size.height(),
-			f32::from(a) / 255.0
-		);
-		svg.insert_str(at, &rect);
-	}
-	svg
 }
 
 /// One pending byte-range replacement in the SVG ([`restyle`]) or a mermaid
@@ -615,15 +459,13 @@ struct Edit {
 	text: String,
 }
 
-/// Applies the overrides usvg cannot evaluate from CSS and sizes the root to
-/// its viewBox.
+/// Applies page-specific overrides and sizes the root to its viewBox.
 ///
 /// - The unscoped rules ([`config::page_css`]) go in first, so every
 ///   `#id`-scoped mermaid rule outranks them as in the browser.
-/// - Corner radii, CSS geometry properties usvg ignores in stylesheets, are
-///   written as `rx`/`ry` attributes: [`config::NODE_RADIUS`] on node boxes,
-///   [`config::CLUSTER_RADIUS`] on clusters (mermaid's own `.statediagram-state
-///   rect.basic{rx:5px}` outranks both).
+/// - Corner radii are written as `rx`/`ry` attributes: [`config::NODE_RADIUS`]
+///   on node boxes, [`config::CLUSTER_RADIUS`] on clusters (mermaid's own
+///   `.statediagram-state rect.basic{rx:5px}` outranks both).
 /// - State end markers take mermaid's `stateEnd` colors (ring `lineColor` on
 ///   `mainBkg`, dot `stateBorder`); merman draws an older `specialStateColor`
 ///   design.
@@ -632,7 +474,7 @@ struct Edit {
 fn restyle(mut svg: String, inks: &colors::Inks) -> Result<Diagram, Error> {
 	let mut edits = Vec::new();
 	let size = {
-		let doc = roxmltree::Document::parse(&svg)?;
+		let doc = xml::Document::parse(&svg)?;
 		let root = doc.root_element();
 		let size = view_box_size(root)?;
 		set_attribute(&svg, root, "width", &size.w.to_string(), &mut edits);
@@ -673,7 +515,7 @@ fn apply_edits(text: &mut String, mut edits: Vec<Edit>) {
 }
 
 /// The width and height of the root `viewBox`, in CSS px.
-fn view_box_size(root: Node) -> Result<stencil_math::Size, Error> {
+fn view_box_size(root: Node) -> Result<Size, Error> {
 	let view_box = root.attribute("viewBox").ok_or(Error::ViewBox)?;
 	let mut numbers = view_box
 		.split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -685,7 +527,7 @@ fn view_box_size(root: Node) -> Result<stencil_math::Size, Error> {
 		return Err(Error::ViewBox);
 	};
 	if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
-		Ok(stencil_math::Size::new(width, height))
+		Ok(Size::new(width, height))
 	} else {
 		Err(Error::ViewBox)
 	}
@@ -768,22 +610,12 @@ fn corner_radius(rect: Node) -> Option<&'static str> {
 /// Sets attribute `name` on `node` to `value` (XML-safe), replacing or
 /// inserting it.
 fn set_attribute(svg: &str, node: Node, name: &str, value: &str, edits: &mut Vec<Edit>) {
-	if let Some(attr) = own_attribute(node, name) {
+	if let Some(attr) = node.attribute_node(name) {
 		edits.push(Edit { at: attr.range_value(), text: value.to_owned() });
 	} else {
 		let at = tag_name_end(svg, node);
 		edits.push(Edit { at: at..at, text: format!(" {name}=\"{value}\"") });
 	}
-}
-
-/// `node`'s un-namespaced attribute `name`, with its source position.
-fn own_attribute<'a, 'input>(
-	node: Node<'a, 'input>,
-	name: &str,
-) -> Option<roxmltree::Attribute<'a, 'input>> {
-	node
-		.attributes()
-		.find(|attr| attr.name() == name && attr.namespace().is_none())
 }
 
 /// Byte offset just past an element's tag name, where a new attribute can be

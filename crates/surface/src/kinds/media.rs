@@ -49,12 +49,15 @@ use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
+use stencil_media::{Look, Svg as MediaSvg, SvgFonts};
+use stencil_svg::xml;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, PaintCx, Painted, Tag, Ui,
+	AvailableSpace, Document, EventKind, HasUi, InlineStyle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Length, Property as P},
 	gfx::{self, ImageData, ImageFormat},
+	svg_mount,
 };
 
 use crate::{
@@ -222,9 +225,10 @@ struct ImageState {
 	raster:  bool,
 	/// The pending decode's generation.
 	loading: Option<u64>,
-	/// Decoded pixel size (an SVG's `viewBox` size).
+	/// Natural image size in whole pixels.
 	pixels:  (u32, u32),
-	/// The blob is SVG, mounted as inline `svg` DOM (see [`mount_svg`]).
+	/// The blob is SVG, mounted as live DOM or retained drawing (see
+	/// [`mount_svg`]).
 	vector:  bool,
 	/// The pen shown over an image a click annotates ([`show_click`]).
 	edit:    Option<NodeId>,
@@ -745,6 +749,15 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 	{
 		ui.set_intrinsic(svg, Some(size));
 		let mut style = InlineStyle::new().with(P::MaxWidth, Length::Percent(100.0));
+		if ui.node(svg).tag() == Some(Tag::Div) {
+			// A painted div does not have the replaced element's intrinsic
+			// width. Set it here; its painter supplies the proportional height
+			// after layout applies max-width.
+			let width = shown
+				.max_h
+				.map_or(size.w, |mh| size.w.min(mh * (size.w / size.h)));
+			style = style.with(P::Width, width);
+		}
 		if let Some(mh) = shown.max_h {
 			style = style.with(P::MaxHeight, mh);
 		}
@@ -986,191 +999,73 @@ fn painted<A: 'static>(
 /// The MIME type of blobs mounted as inline SVG.
 const SVG_MIME: &str = "image/svg+xml";
 
-/// The largest SVG blob mounted inline; bigger ones show the placeholder.
-const SVG_MAX_BYTES: usize = 256 * 1024;
-
-/// The SVG element tags an inline image mounts: the ones stencil-ui's SVG
-/// module draws. Every other element (`script`, `foreignObject`, `image`,
-/// `use`, `title`, …) has nothing to draw it and is dropped with its subtree.
-const SVG_TAGS: [Tag; 10] = [
-	Tag::G,
-	Tag::Defs,
-	Tag::LinearGradient,
-	Tag::Stop,
-	Tag::Path,
-	Tag::Circle,
-	Tag::Line,
-	Tag::Rect,
-	Tag::Mask,
-	Tag::Text,
-];
-
-/// An SVG element to mount: its tag, attributes and children.
-#[derive(Debug, PartialEq)]
-struct SvgEl {
-	/// The element (`Tag::Svg` at the root).
-	tag:      Tag,
-	/// Attributes as written, ids and local references prefixed.
-	attrs:    Vec<(String, String)>,
-	/// Child elements, or the text of a `text` element.
-	children: Vec<SvgChild>,
-}
-
-/// A child of an SVG element to mount.
-#[derive(Debug, PartialEq)]
-enum SvgChild {
-	/// An element.
-	El(SvgEl),
-	/// Text content (inside `text` only).
-	Text(String),
-}
-
-/// An SVG document to mount and its `viewBox` size (else `width`/`height`).
-#[derive(Debug, PartialEq)]
-struct Svg {
-	/// The root `svg` element.
-	root: SvgEl,
-	/// The natural size in px.
-	size: Size,
-}
-
-/// Parses SVG `bytes` into the elements Tern draws ([`SVG_TAGS`]).
-/// Attributes pass through as written: nothing in an SVG runs or loads, and
-/// the cascade reads only presentation attributes (inline `style` and event
-/// handlers do nothing). Two are rewritten: every `id` and local `url(#id)`
-/// gets `prefix`, so two mounted copies never share ids, and the root drops
-/// `width`/`height`, so CSS sizes it. `tabindex` is dropped: it would let the
-/// drawing take keyboard focus from the pane. `None` for a non-`svg`
-/// document, one without a size, or one over [`SVG_MAX_BYTES`].
-fn parse_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
-	if bytes.len() > SVG_MAX_BYTES {
-		return None;
-	}
-	let doc = usvg::roxmltree::Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
-	let root = doc.root_element();
-	if root.tag_name().name() != "svg" {
-		return None;
-	}
-	let num = |name: &str| {
-		root
-			.attribute(name)
-			.and_then(|v| v.trim_end_matches("px").parse::<f32>().ok())
-	};
-	let view: Vec<f32> = root
-		.attribute("viewBox")
-		.map_or_default(|v| v.split([' ', ',']).filter_map(|n| n.parse().ok()).collect());
-	let size = match view[..] {
-		[_, _, w, h] => Size::new(w, h),
-		_ => Size::new(num("width")?, num("height")?),
-	};
-	let mut el = svg_el(Tag::Svg, root, prefix);
-	el.attrs
-		.retain(|(name, _)| !matches!(name.as_str(), "width" | "height"));
-	Some(Svg { root: el, size })
-}
-
-/// Parses one element and its subtree (see [`parse_svg`]).
-fn svg_el(tag: Tag, node: usvg::roxmltree::Node<'_, '_>, prefix: &str) -> SvgEl {
-	let attrs = node
-		.attributes()
-		.filter(|a| a.namespace().is_none() && a.name() != "tabindex")
-		.map(|a| {
-			let value = if a.name() == "id" {
-				format!("{prefix}-{}", a.value())
-			} else {
-				prefix_refs(a.value(), prefix)
-			};
-			(a.name().to_owned(), value)
-		})
-		.collect();
-	let children = node
-		.children()
-		.filter_map(|child| {
-			if child.is_text() {
-				return (tag == Tag::Text)
-					.then(|| SvgChild::Text(child.text().unwrap_or_default().to_owned()));
-			}
-			let tag = SVG_TAGS
-				.into_iter()
-				.find(|t| t.name() == child.tag_name().name())?;
-			Some(SvgChild::El(svg_el(tag, child, prefix)))
-		})
-		.collect();
-	SvgEl { tag, attrs, children }
-}
-
-/// `value` with every local `url(#id)` (quoted or not) pointing at the
-/// `prefix`ed id; other references stay as written.
-fn prefix_refs(value: &str, prefix: &str) -> String {
-	let mut out = String::with_capacity(value.len());
-	let mut rest = value;
-	while let Some(at) = rest.find("url(") {
-		let (head, tail) = rest.split_at(at + "url(".len());
-		out.push_str(head);
-		let inner = tail.trim_start_matches([' ', '"', '\'']);
-		out.push_str(&tail[..tail.len() - inner.len()]);
-		rest = match inner.strip_prefix('#') {
-			Some(id) => {
-				out.push('#');
-				out.push_str(prefix);
-				out.push('-');
-				id
-			},
-			None => inner,
-		};
-	}
-	out.push_str(rest);
-	out
-}
-
-/// Mounts SVG `bytes` into `el` (before `over`) as `svg.sf-img-svg[role=img]`
-/// DOM, so the cascade styles and animates it (gradients, strokes, keyframes);
-/// ids are prefixed with `prefix`. Returns the natural size, or `None` when the
-/// bytes do not parse as a sized SVG ([`parse_svg`]).
+/// Mounts SVG `bytes` into `el` (before `over`) as `.sf-img-svg[role=img]`.
+/// Live DOM responds to CSS and keyframes; complex SVGs paint into a div.
+/// Returns the natural size, or `None` if the bytes cannot be parsed.
 fn mount_svg<A: 'static>(
 	ui: &mut Ui<A>,
 	el: NodeId,
 	over: Option<NodeId>,
 	bytes: &[u8],
-	prefix: &str,
+	scope: &str,
 ) -> Option<(u32, u32)> {
-	let svg = parse_svg(bytes, prefix)?;
-	let root = build_svg(ui, &svg.root);
+	if bytes.len() > svg_mount::MAX_BYTES {
+		return None;
+	}
+	let source = xml::Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
+	let (root, size) = match svg_mount::mount(ui, el, over, &source, Some(scope)) {
+		Ok((root, size)) => {
+			// Surface sizes the live root itself; nested SVGs keep their
+			// dimensions.
+			ui.remove_attr(root, "width");
+			ui.remove_attr(root, "height");
+			(root, size)
+		},
+		Err(svg_mount::Error::Unsupported) => {
+			drop(source);
+			let fonts = SvgFonts::of(&mut ui.fonts);
+			let svg = MediaSvg::parse(bytes, Some(&fonts)).ok()?;
+			let size = svg.size();
+			let root = ui.create(Tag::Div);
+			ui.set_painted(root, SvgPicture(svg));
+			ui.insert_before(el, root, over);
+			(root, size)
+		},
+		Err(_) => return None,
+	};
 	ui.add_class(root, "sf-img-svg");
 	ui.set_attr(root, "role", "img");
-	ui.insert_before(el, root, over);
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "SVG sizes are small positive px"
 	)]
-	Some((svg.size.w.max(1.0).round() as u32, svg.size.h.max(1.0).round() as u32))
+	Some((size.w.max(1.0).round() as u32, size.h.max(1.0).round() as u32))
 }
 
-/// Creates the DOM of a parsed element.
-fn build_svg<A: 'static>(ui: &mut Ui<A>, svg: &SvgEl) -> NodeId {
-	let el = ui.create(svg.tag);
-	for (name, value) in &svg.attrs {
-		if name == "class" {
-			for class in value.split_ascii_whitespace() {
-				ui.add_class(el, class);
-			}
-		} else {
-			ui.set_attr(el, name, value.clone());
-		}
+/// A standalone SVG drawn by the full renderer.
+struct SvgPicture(MediaSvg);
+
+impl Painted for SvgPicture {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let size = self.0.size();
+		let scale = (cx.content.w / size.w).min(cx.content.h / size.h);
+		let dest = gfx::Rect::from_center_size(cx.content.center(), size * scale);
+		let look = Look { current: cx.style.color(P::Color), ..Look::default() };
+		self.0.drawing().draw(cx.scene, dest, &look);
 	}
-	for child in &svg.children {
-		match child {
-			SvgChild::El(child) => {
-				let child = build_svg(ui, child);
-				ui.append(el, child);
-			},
-			SvgChild::Text(text) => {
-				ui.append_text(el, text);
-			},
-		}
+
+	fn measure(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		_known: [Option<f32>; 2],
+		available: [AvailableSpace; 2],
+	) -> Option<Size> {
+		let size = doc.node(node).intrinsic.unwrap_or_else(|| self.0.size());
+		let width = available[0].unwrap_or(size.w).max(0.0);
+		Some(Size::new(width, width * (size.h / size.w)))
 	}
-	el
 }
 
 /// Mounts the placeholder card into `el`, before `over`.
@@ -1470,55 +1365,99 @@ mod tests {
 	}
 
 	#[test]
-	fn svg_parser_keeps_attributes_drops_undrawn_elements_and_prefixes_ids() {
-		let attr = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><foreignObject/></svg>"#;
-		let svg = parse_svg(src, "n1").expect("parses");
-		assert_eq!(svg.size, Size::new(64.0, 32.0));
-		// No fixed list to fall off: an attribute the drawing relies on (its
-		// font) reaches the cascade; only the root's size goes to CSS.
-		assert_eq!(svg.root.attrs, [
-			attr("viewBox", "0 0 64 32"),
-			attr("font-family", "Geist, sans-serif"),
-			attr("letter-spacing", "1"),
-		]);
-		let [SvgChild::El(grad), SvgChild::El(path)] = &svg.root.children[..] else {
-			panic!("{:?}", svg.root.children)
+	fn live_svg_keeps_attributes_and_prefixes_ids() {
+		let src = br##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:link="http://www.w3.org/1999/xlink" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><linearGradient id="g"><stop offset="0"/></linearGradient><path id="p" d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><svg width="8" height="4"><use link:href="#p"/></svg><text><tspan>caption</tspan></text></svg>"##;
+		let mut ui = Ui::<()>::new();
+		let body = ui.body();
+		assert_eq!(mount_svg(&mut ui, body, None, src, "n1"), Some((64, 32)));
+		let root = ui.children(body)[0];
+		assert_eq!(ui.node(root).tag(), Some(Tag::Svg));
+		let attr = |node, name| {
+			ui.attr(node, name)
+				.and_then(stencil_ui::AttrValue::text)
+				.unwrap()
 		};
-		assert_eq!((grad.tag, &grad.attrs[..]), (Tag::LinearGradient, &[attr("id", "n1-g")][..]));
-		assert_eq!(path.attrs, [
-			attr("d", "M0 0h1"),
-			attr("fill", "url(#n1-g)"),
-			attr("mask", "url( '#n1-m')"),
-			attr("stroke", "url(other.svg#g)"),
-		]);
-		assert!(parse_svg(b"<html/>", "n1").is_none());
-		assert!(parse_svg(&vec![b' '; SVG_MAX_BYTES + 1], "n1").is_none());
+		// Attributes the drawing relies on reach the cascade; only the outer
+		// viewport's dimensions come from the surface's sizing.
+		assert_eq!(attr(root, "viewBox"), "0 0 64 32");
+		assert_eq!(attr(root, "font-family"), "Geist, sans-serif");
+		assert_eq!(attr(root, "letter-spacing"), "1");
+		assert!(ui.attr(root, "width").is_none());
+		assert!(ui.attr(root, "height").is_none());
+		let [grad, path, nested, text] = ui.children(root) else {
+			panic!("SVG children")
+		};
+		assert_eq!(ui.node(*grad).tag(), Some(Tag::LinearGradient));
+		assert_eq!(attr(*grad, "id"), "n1-g");
+		assert_eq!(attr(*path, "id"), "n1-p");
+		assert_eq!(attr(*path, "d"), "M0 0h1");
+		assert_eq!(attr(*path, "fill"), "url(#n1-g)");
+		assert_eq!(attr(*path, "mask"), "url(#n1-m)");
+		assert_eq!(attr(*path, "stroke"), "url(other.svg#g)");
+		assert!(ui.attr(*path, "tabindex").is_none());
+		let [use_el] = ui.children(*nested) else {
+			panic!("nested SVG child")
+		};
+		assert_eq!(ui.node(*nested).tag(), Some(Tag::Svg));
+		assert_eq!(attr(*nested, "width"), "8");
+		assert_eq!(attr(*nested, "height"), "4");
+		assert_eq!(ui.node(*use_el).tag(), Some(Tag::Use));
+		assert_eq!(attr(*use_el, "xlink:href"), "#n1-p");
+		let [tspan] = ui.children(*text) else {
+			panic!("text span")
+		};
+		assert_eq!(ui.node(*tspan).tag(), Some(Tag::Tspan));
+		assert_eq!(ui.text_content(*tspan), "caption");
+		assert!(mount_svg(&mut ui, body, None, b"<html/>", "n1").is_none());
+		assert!(
+			mount_svg(&mut ui, body, None, &vec![b' '; svg_mount::MAX_BYTES + 1], "n1").is_none()
+		);
+	}
+
+	#[test]
+	fn inline_svg_style_is_resolved_and_mounted_as_a_painted_image() {
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32" style="fill:#ff0000"/></svg>"#;
+		let mut ui = Ui::<()>::new();
+		ui.set_viewport(20.0, 40.0, 1.0);
+		let el = ui.create(Tag::Div);
+		let root = ui.root();
+		ui.append(root, el);
+		let pixels = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
+		let child = ui.children(el)[0];
+		assert_eq!(ui.node(child).tag(), Some(Tag::Div));
+		let bitmap = ui
+			.painted::<SvgPicture>(child)
+			.expect("inline SVG styles require the full renderer")
+			.0
+			.rasterize(&Default::default())
+			.expect("rasterizable");
+		assert_eq!(bitmap.pixel(32, 16).0, [255, 0, 0, 255]);
+		let state = ImageState { vector: true, pixels, ..ImageState::default() };
+		let shown = Shown {
+			builtin: String::new(),
+			blob:    String::new(),
+			alt:     String::new(),
+			size:    (None, None),
+			max_h:   None,
+		};
+		size_image(&mut ui, el, &state, &shown);
+		assert_eq!(ui.rect(child).size(), Size::new(20.0, 10.0));
 	}
 
 	#[test]
 	fn builtin_images_keep_their_animation_hooks() {
-		for (name, svg) in BUILTIN_IMAGES {
-			let svg = parse_svg(svg, "b").unwrap_or_else(|| panic!("{name} parses"));
-			assert!(svg.size.w > 0.0 && svg.size.h > 0.0, "{name}");
-		}
-		let omp = parse_svg(BUILTIN_IMAGES[0].1, "b").expect("omp");
-		let mut classes = Vec::new();
-		let mut stack = vec![&omp.root];
-		while let Some(el) = stack.pop() {
-			classes.extend(
-				el.attrs
-					.iter()
-					.filter(|(n, _)| *n == "class")
-					.map(|(_, v)| v.as_str()),
-			);
-			stack.extend(el.children.iter().filter_map(|c| match c {
-				SvgChild::El(el) => Some(el),
-				SvgChild::Text(_) => None,
-			}));
-		}
-		for hook in ["trace", "mark", "s0", "s1", "s2"] {
-			assert!(classes.contains(&hook), "{hook} in {classes:?}");
+		let mut doc = Document::new();
+		let body = doc.body();
+		for (index, (name, svg)) in BUILTIN_IMAGES.iter().enumerate() {
+			let source = xml::Document::parse(str::from_utf8(svg).unwrap()).unwrap();
+			let (root, size) = svg_mount::mount(&mut doc, body, None, &source, None)
+				.unwrap_or_else(|_| panic!("{name} mounts as DOM"));
+			assert!(size.w > 0.0 && size.h > 0.0, "{name}");
+			if index == 0 {
+				for hook in [".trace", ".mark", ".s0", ".s1", ".s2"] {
+					assert!(!doc.query_all_in(root, hook).unwrap().is_empty(), "{hook}");
+				}
+			}
 		}
 	}
 

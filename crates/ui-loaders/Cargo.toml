@@ -1,6 +1,6 @@
 [package]
 name = "stencil-ui-loaders"
-description = "Host-side resource loaders for stencil-ui documents: CSS url() images read from local files and decoded with stencil-image on a worker pool."
+description = "Asynchronous host resource loaders for stencil-ui documents: local and data URL raster images and SVG drawings with host fonts."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,6 +12,7 @@ stencil-hash.workspace = true
 bytemuck.workspace = true
 flume.workspace = true
 stencil-image.workspace = true
+stencil-media.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
@@ -20,6 +21,7 @@ tracing.workspace = true
 stencil-cfg.workspace = true
 
 [dev-dependencies]
+stencil-svg.workspace = true
 stencil-color.workspace = true
 
 [lints]

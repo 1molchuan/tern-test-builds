@@ -1,0 +1,234 @@
+//! Options and resource resolution hooks for reading and writing SVG.
+
+use std::sync::Arc;
+
+use stencil_color::{Rgb8, Rgba8};
+use stencil_math::Size;
+
+use crate::{
+	Typesetter,
+	tree::{Codec, ImageKind, ImageRendering, RasterImage, ShapeRendering, TextRendering, Tree},
+};
+
+pub(crate) const DEFAULT_DPI: f32 = 96.0;
+pub(crate) const DEFAULT_FONT_SIZE: f32 = 12.0;
+pub(crate) const DEFAULT_SIZE: Size = Size::new(100.0, 100.0);
+
+/// Controls document parsing, inherited rendering hints, and resource loading.
+pub struct Options<'a> {
+	/// Pixels per inch used to resolve physical units.
+	pub dpi:                 f32,
+	/// Font family used when no family is specified.
+	pub font_family:         String,
+	/// Font size used when no size is specified, in CSS pixels.
+	pub font_size:           f32,
+	/// Preferred languages for matching `systemLanguage`.
+	pub languages:           Vec<String>,
+	/// Default shape rendering hint.
+	pub shape_rendering:     ShapeRendering,
+	/// Default text rendering hint.
+	pub text_rendering:      TextRendering,
+	/// Default image rendering hint.
+	pub image_rendering:     ImageRendering,
+	/// Fallback viewport size when the document does not supply one.
+	pub default_size:        Size,
+	/// Additional CSS rules applied when parsing the document.
+	pub style_sheet:         Option<String>,
+	/// Inherited environment custom properties used unless the document sets
+	/// them.
+	pub properties:          Vec<(String, String)>,
+	/// Supplies shaped glyphs, metrics, and outlines; `None` omits text.
+	pub typesetter:          Option<Arc<dyn Typesetter>>,
+	/// Supplies metadata and pixels for raster images; `None` skips them by
+	/// default.
+	pub codec:               Option<Arc<dyn Codec>>,
+	/// Hooks for resolving embedded and external image references.
+	pub image_href_resolver: ImageHrefResolver<'a>,
+}
+
+impl Default for Options<'_> {
+	fn default() -> Self {
+		Self {
+			dpi:                 DEFAULT_DPI,
+			font_family:         "Times New Roman".into(),
+			font_size:           DEFAULT_FONT_SIZE,
+			languages:           vec!["en".into()],
+			shape_rendering:     ShapeRendering::GeometricPrecision,
+			text_rendering:      TextRendering::OptimizeLegibility,
+			image_rendering:     ImageRendering::OptimizeQuality,
+			default_size:        DEFAULT_SIZE,
+			style_sheet:         None,
+			properties:          Vec::new(),
+			typesetter:          None,
+			codec:               None,
+			image_href_resolver: ImageHrefResolver::default(),
+		}
+	}
+}
+
+/// One explicit OpenType axis coordinate: the axis tag and its value.
+pub type Variation = ([u8; 4], f32);
+
+/// A resolved font request, before selection of a concrete face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Font {
+	/// Requested families in preference order.
+	pub families:        Vec<FontFamily>,
+	/// Requested face style.
+	pub style:           FontStyle,
+	/// Requested face width.
+	pub stretch:         FontStretch,
+	/// Requested face weight.
+	pub weight:          FontWeight,
+	/// Authored width in percent, when specified as a number rather than a
+	/// class.
+	pub stretch_percent: Option<f32>,
+	/// Explicit OpenType axis coordinates, in cascade order.
+	pub variations:      Option<Arc<[Variation]>>,
+}
+
+/// A named or generic CSS font family.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FontFamily {
+	/// The generic serif family.
+	Serif,
+	/// The generic sans-serif family.
+	SansSerif,
+	/// The generic cursive family.
+	Cursive,
+	/// The generic fantasy family.
+	Fantasy,
+	/// The generic monospace family.
+	Monospace,
+	/// A literal family name.
+	Named(String),
+}
+
+/// The requested face style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontStyle {
+	/// An upright face.
+	#[default]
+	Normal,
+	/// An italic face.
+	Italic,
+	/// An oblique face.
+	Oblique,
+}
+
+/// The requested face width.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontStretch {
+	/// The narrowest width class.
+	UltraCondensed,
+	/// A width wider than ultra-condensed.
+	ExtraCondensed,
+	/// A condensed width.
+	Condensed,
+	/// A slightly condensed width.
+	SemiCondensed,
+	/// The standard width.
+	#[default]
+	Normal,
+	/// A slightly expanded width.
+	SemiExpanded,
+	/// An expanded width.
+	Expanded,
+	/// A width narrower than ultra-expanded.
+	ExtraExpanded,
+	/// The widest width class.
+	UltraExpanded,
+}
+
+/// A numeric CSS face weight (400 is normal, 700 is bold).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontWeight(
+	/// Numeric face weight.
+	pub u16,
+);
+
+impl Default for FontWeight {
+	fn default() -> Self {
+		Self(400)
+	}
+}
+
+/// Resolves an embedded image from the MIME type and decoded data of a data
+/// URL.
+pub type ImageHrefDataResolverFn<'a> =
+	Box<dyn Fn(&str, Arc<[u8]>, &Options<'_>) -> Option<ImageKind> + Send + Sync + 'a>;
+
+/// Resolves an image reference that is not a data URL.
+pub type ImageHrefStringResolverFn<'a> =
+	Box<dyn Fn(&str, &Options<'_>) -> Option<ImageKind> + Send + Sync + 'a>;
+
+/// Hooks for resolving the `href` of an SVG image.
+pub struct ImageHrefResolver<'a> {
+	/// Resolves a data URL after its payload has been decoded.
+	pub resolve_data:   ImageHrefDataResolverFn<'a>,
+	/// Resolves other references. The default does not access files or networks.
+	pub resolve_string: ImageHrefStringResolverFn<'a>,
+}
+
+impl Default for ImageHrefResolver<'_> {
+	fn default() -> Self {
+		Self {
+			resolve_data:   Box::new(|mime, bytes, options| {
+				let mime = mime.split(';').next().unwrap_or_default().trim();
+				if mime.eq_ignore_ascii_case("image/svg+xml") {
+					return Tree::from_data(&bytes, options)
+						.ok()
+						.map(|tree| ImageKind::Svg(Box::new(tree)));
+				}
+				RasterImage::from_encoded(bytes, options.codec.as_ref()?)
+					.map(|image| ImageKind::Raster(Arc::new(image)))
+			}),
+			resolve_string: Box::new(|_, _| None),
+		}
+	}
+}
+
+/// Controls the formatting and colors of serialized SVG.
+#[derive(Clone, Debug)]
+pub struct WriteOptions {
+	/// Optional prefix added to emitted IDs and their references.
+	pub id_prefix:             Option<String>,
+	/// Replaces inherited `currentColor` when exporting for a specific host.
+	pub current_color:         Option<Rgb8>,
+	/// Emits a root backdrop rectangle covering the document's viewBox behind
+	/// all content.
+	pub background:            Option<Rgba8>,
+	/// Number of fractional digits for coordinates.
+	pub coordinates_precision: u8,
+	/// Number of fractional digits for transforms.
+	pub transforms_precision:  u8,
+	/// Indentation of nested elements.
+	pub indent:                Indent,
+	/// Indentation of multi-line attributes, or inline attributes if `None`.
+	pub attributes_indent:     Indent,
+}
+
+impl Default for WriteOptions {
+	fn default() -> Self {
+		Self {
+			id_prefix:             None,
+			current_color:         None,
+			background:            None,
+			coordinates_precision: 8,
+			transforms_precision:  8,
+			indent:                Indent::Spaces(4),
+			attributes_indent:     Indent::None,
+		}
+	}
+}
+
+/// Whitespace used for each level of indentation in the serializer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Indent {
+	/// No indentation.
+	None,
+	/// A given number of spaces per level.
+	Spaces(u8),
+	/// One tab per level.
+	Tabs,
+}

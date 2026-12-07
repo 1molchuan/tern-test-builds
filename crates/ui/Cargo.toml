@@ -40,12 +40,15 @@ stencil-input.workspace = true
 stencil-layout.workspace = true
 stencil-macros.workspace = true
 stencil-math.workspace = true
-stencil-text = { workspace = true, features = ["gfx", "svg"] }
+stencil-media.workspace = true
+stencil-path.workspace = true
+stencil-svg.workspace = true
+stencil-svg-gfx.workspace = true
+stencil-text = { workspace = true, features = ["gfx"] }
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 web-time.workspace = true
 
 [build-dependencies]
@@ -54,7 +57,6 @@ stencil-cfg.workspace = true
 [dev-dependencies]
 stencil-checkout.workspace = true
 accesskit_consumer.workspace = true
-resvg.workspace = true
 stencil-image.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 

@@ -6,16 +6,17 @@ use std::{
 	hash::{Hash, Hasher},
 };
 
-use cssparser::{Parser, Token};
+use cssparser::{ParseError as CssError, Parser, Token};
 use stencil_color::Rgba;
 
 use crate::{
+	diagnostic::{Cause, ResultAt, reject, unexpected},
 	keywords::Keyword as K,
 	registry::Syntax,
 	values::{
-		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, PResult,
-		Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackSize, TransitionTarget, Value,
-		invalid, unexpected,
+		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length,
+		PaintFallback, Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackSize,
+		TransitionTarget, Value,
 	},
 };
 
@@ -534,6 +535,31 @@ properties! {
 		Rx => "rx", "auto", false, true, Paint;
 		Ry => "ry", "auto", false, true, Paint;
 		All => "all", "unset", false, false, Layout;
+		FillRule => "fill-rule", "nonzero", true, false, Paint;
+		ClipRule => "clip-rule", "nonzero", true, false, Paint;
+		PaintOrder => "paint-order", "normal", true, false, Paint;
+		VectorEffect => "vector-effect", "none", false, false, Paint;
+		TextAnchor => "text-anchor", "start", true, false, Paint;
+		DominantBaseline => "dominant-baseline", "auto", true, false, Paint;
+		AlignmentBaseline => "alignment-baseline", "auto", false, false, Paint;
+		BaselineShift => "baseline-shift", "baseline", false, true, Paint;
+		MarkerStart => "marker-start", "none", true, false, Paint;
+		MarkerMid => "marker-mid", "none", true, false, Paint;
+		MarkerEnd => "marker-end", "none", true, false, Paint;
+		MaskType => "mask-type", "luminance", false, false, Paint;
+		ShapeRendering => "shape-rendering", "auto", true, false, Paint;
+		TextRendering => "text-rendering", "auto", true, false, Paint;
+		ColorInterpolation => "color-interpolation", "srgb", true, false, Paint;
+		ColorInterpolationFilters => "color-interpolation-filters", "linearrgb", true, false, Paint;
+		FloodColor => "flood-color", "black", false, true, Paint;
+		FloodOpacity => "flood-opacity", "1", false, true, Paint;
+		LightingColor => "lighting-color", "white", false, true, Paint;
+		FontStretch => "font-stretch", "normal", true, false, Paint;
+		FontVariant => "font-variant", "normal", true, false, Paint;
+		WritingMode => "writing-mode", "horizontal-tb", true, false, Paint;
+		Direction => "direction", "ltr", true, false, Paint;
+		UnicodeBidi => "unicode-bidi", "normal", false, false, Paint;
+		FontVariationSettings => "font-variation-settings", "normal", true, false, Paint;
 	}
 	shorthands {
 		Margin => "margin", [MarginTop, MarginRight, MarginBottom, MarginLeft];
@@ -574,10 +600,9 @@ properties! {
 		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", [ContainIntrinsicWidth];
 		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", [ContainIntrinsicHeight];
 		// Logical box sides, mapped for `writing-mode: horizontal-tb` and
-		// `direction: ltr` (the engine has no `direction`): inline start/end
-		// are left/right, block start/end are top/bottom. They expand at parse
-		// time, so a later physical declaration overrides an earlier logical
-		// one and vice versa.
+		// `direction: ltr` (the layout engine does not use either property):
+		// inline start/end are left/right, block start/end are top/bottom.
+		// They expand at parse time, so the later declaration wins.
 		MarginInline => "margin-inline", [MarginLeft, MarginRight];
 		MarginBlock => "margin-block", [MarginTop, MarginBottom];
 		MarginInlineStart => "margin-inline-start", [MarginLeft];
@@ -607,6 +632,7 @@ properties! {
 		Grid => "grid", [GridTemplateRows, GridTemplateColumns, GridAutoFlow, GridAutoRows, GridAutoColumns];
 		Outline => "outline", [OutlineWidth, OutlineStyle, OutlineColor];
 		TextBox => "text-box", [TextBoxTrim, TextBoxEdge];
+		Marker => "marker", [MarkerStart, MarkerMid, MarkerEnd];
 	}
 }
 
@@ -638,12 +664,8 @@ pub const ALIASES: &[(&str, Property)] = &[
 /// `-moz-osx-font-smoothing` is Firefox-only: Chrome drops it too.
 /// `-webkit-box-orient` only pairs with `display: -webkit-box`, which always
 /// lays out as its vertical (line-clamp) form.
-pub const IGNORED_PROPERTIES: &[&str] = &[
-	"-moz-osx-font-smoothing",
-	"text-rendering",
-	"-webkit-tap-highlight-color",
-	"-webkit-box-orient",
-];
+pub const IGNORED_PROPERTIES: &[&str] =
+	&["-moz-osx-font-smoothing", "-webkit-tap-highlight-color", "-webkit-box-orient"];
 
 impl Property {
 	/// Looks up a property by name (ASCII case-insensitive), including vendor
@@ -683,13 +705,16 @@ pub fn translate_webkit_mask_composite(raw: &str) -> String {
 }
 
 /// Parses a CSS-wide keyword.
-pub fn css_wide(input: &mut Parser<'_>) -> PResult<CssWide> {
-	let name = values::ident_lower(input)?;
-	match name.as_str() {
-		"inherit" => Ok(CssWide::Inherit),
-		"initial" => Ok(CssWide::Initial),
-		"unset" => Ok(CssWide::Unset),
-		_ => invalid(stencil_i18n::tr!("error.not_a_css_wide_keyword")),
+pub fn css_wide<'i>(input: &mut Parser<'i>) -> ResultAt<'i, CssWide> {
+	let name = input.expect_ident()?;
+	if name.eq_ignore_ascii_case("inherit") {
+		Ok(CssWide::Inherit)
+	} else if name.eq_ignore_ascii_case("initial") {
+		Ok(CssWide::Initial)
+	} else if name.eq_ignore_ascii_case("unset") {
+		Ok(CssWide::Unset)
+	} else {
+		reject!("error.not_a_css_wide_keyword")
 	}
 }
 
@@ -838,7 +863,7 @@ const NUMERIC: &[K] = &[
 ];
 
 /// Parses a keyword into a value.
-fn kw(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
+fn kw<'i>(input: &mut Parser<'i>, allowed: &[K]) -> ResultAt<'i, Value> {
 	values::keyword(input, allowed).map(Value::Keyword)
 }
 
@@ -846,7 +871,7 @@ fn kw(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
 /// `safe`/`unsafe` before a `<content-position>`, kept as
 /// `Value::Keywords([overflow, position])`
 /// (<https://www.w3.org/TR/css-align-3/#overflow-values>).
-fn content_alignment(input: &mut Parser<'_>) -> PResult<Value> {
+fn content_alignment<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let Ok(overflow) = input.try_parse(|i| values::keyword(i, &[K::Safe, K::Unsafe])) else {
 		return kw(input, ALIGN);
 	};
@@ -855,7 +880,7 @@ fn content_alignment(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses one of `allowed` keywords, else a length.
-fn length_or(input: &mut Parser<'_>, allowed: &[K], unitless: bool) -> PResult<Value> {
+fn length_or<'i>(input: &mut Parser<'i>, allowed: &[K], unitless: bool) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, allowed)) {
 		return Ok(Value::Keyword(k));
 	}
@@ -863,7 +888,7 @@ fn length_or(input: &mut Parser<'_>, allowed: &[K], unitless: bool) -> PResult<V
 }
 
 /// Parses a comma-separated list of keywords.
-fn kw_list(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
+fn kw_list<'i>(input: &mut Parser<'i>, allowed: &[K]) -> ResultAt<'i, Value> {
 	input
 		.parse_comma_separated(|i| values::keyword(i, allowed))
 		.map(|list| Value::Keywords(list.into()))
@@ -871,26 +896,26 @@ fn kw_list(input: &mut Parser<'_>, allowed: &[K]) -> PResult<Value> {
 
 /// Parses a space-separated set of keywords (`none` / `normal` alone allowed if
 /// listed first).
-fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
+fn kw_set<'i>(input: &mut Parser<'i>, alone: K, allowed: &[K]) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| values::keyword(i, &[alone])).is_ok() {
 		return Ok(Value::Keyword(alone));
 	}
 	let mut list = Vec::new();
 	while let Ok(k) = input.try_parse(|i| values::keyword(i, allowed)) {
 		if list.contains(&k) {
-			return invalid(stencil_i18n::tr!("error.duplicate", detail = k.name()));
+			return reject!("error.duplicate", detail = k.name());
 		}
 		list.push(k);
 	}
 	if list.is_empty() {
-		return invalid(stencil_i18n::tr!("error.expected_a_keyword"));
+		return reject!("error.expected_a_keyword");
 	}
 	Ok(Value::Keywords(list.into()))
 }
 
 /// Parses `contain`: `none | strict | content | [size || inline-size ||
 /// layout || style || paint]`, `size` and `inline-size` exclusive.
-fn contain(input: &mut Parser<'_>) -> PResult<Value> {
+fn contain<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::None, K::Strict, K::Content])) {
 		return Ok(Value::Keyword(k));
 	}
@@ -899,14 +924,14 @@ fn contain(input: &mut Parser<'_>) -> PResult<Value> {
 		&& list.contains(&K::Size)
 		&& list.contains(&K::InlineSize)
 	{
-		return invalid(stencil_i18n::tr!("error.size_and_inline_size_are_exclusive"));
+		return reject!("error.size_and_inline_size_are_exclusive");
 	}
 	Ok(set)
 }
 
 /// Parses `text-fit`: `[none | grow | shrink] [consistent | per-line |
 /// per-line-all]? <percentage>?`, in that order (CSS Text 5).
-fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
+fn text_fit<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let mode = match values::keyword(input, &[K::None, K::Grow, K::Shrink])? {
 		K::Grow => Some(values::FitMode::Grow),
 		K::Shrink => Some(values::FitMode::Shrink),
@@ -920,7 +945,7 @@ fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
 		};
 	let limit = match input.try_parse(Parser::expect_percentage) {
 		Ok(fraction) if fraction < 0.0 => {
-			return invalid(stencil_i18n::tr!("error.text_fit_takes_no_negative_limit"));
+			return reject!("error.text_fit_takes_no_negative_limit");
 		},
 		Ok(fraction) => Some(fraction),
 		Err(_) => None,
@@ -929,7 +954,7 @@ fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `<line-width>` (`thin` / `medium` / `thick` map to 1 / 3 / 5 px).
-fn line_width(input: &mut Parser<'_>) -> PResult<Length> {
+fn line_width<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Thin, K::Medium, K::Thick])) {
 		return Ok(Length::Px(match k {
 			K::Thin => 1.0,
@@ -939,33 +964,33 @@ fn line_width(input: &mut Parser<'_>) -> PResult<Length> {
 	}
 	let l = values::length(input, false)?;
 	if matches!(l, Length::Percent(_)) {
-		return invalid(stencil_i18n::tr!("error.line_widths_cannot_be_percentages"));
+		return reject!("error.line_widths_cannot_be_percentages");
 	}
 	Ok(l)
 }
 
 /// Parses a color value (`currentColor` becomes a keyword).
-fn color_value(input: &mut Parser<'_>) -> PResult<Value> {
+fn color_value<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	Ok(values::color_or_current(input)?.map_or(Value::Keyword(K::CurrentColor), Value::Color))
 }
 
 /// Parses an `<alpha-value>` clamped to `0..=1`.
-fn alpha(input: &mut Parser<'_>) -> PResult<Value> {
+fn alpha<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	Ok(Value::Number(values::number_or_percent(input)?.clamp(0.0, 1.0)))
 }
 
 /// Parses a non-negative number.
-fn non_negative(input: &mut Parser<'_>) -> PResult<Value> {
+fn non_negative<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let n = values::number(input)?;
 	if n < 0.0 {
-		return invalid(stencil_i18n::tr!("error.negative_value"));
+		return reject!("error.negative_value");
 	}
 	Ok(Value::Number(n))
 }
 
 /// Parses `zoom`: `normal` or a non-negative number or percentage, with `0`
 /// (like `normal`) meaning no zoom, as browsers treat it.
-fn zoom(input: &mut Parser<'_>) -> PResult<Value> {
+fn zoom<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input
 		.try_parse(|i| i.expect_ident_matching("normal"))
 		.is_ok()
@@ -973,14 +998,63 @@ fn zoom(input: &mut Parser<'_>) -> PResult<Value> {
 		return Ok(Value::Number(1.0));
 	}
 	match values::number_or_percent(input)? {
-		n if n < 0.0 => invalid(stencil_i18n::tr!("error.negative_zoom")),
+		n if n < 0.0 => reject!("error.negative_zoom"),
 		0.0 => Ok(Value::Number(1.0)),
 		n => Ok(Value::Number(n)),
 	}
 }
 
+/// Parses `font-stretch`: a named width or a non-negative percentage.
+fn font_stretch<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if let Ok(k) = input.try_parse(|i| {
+		values::keyword(i, &[
+			K::UltraCondensed,
+			K::ExtraCondensed,
+			K::Condensed,
+			K::SemiCondensed,
+			K::Normal,
+			K::SemiExpanded,
+			K::Expanded,
+			K::ExtraExpanded,
+			K::UltraExpanded,
+		])
+	}) {
+		return Ok(Value::Keyword(k));
+	}
+	let pct = input.expect_percentage()?;
+	if pct < 0.0 {
+		return reject!("error.negative_value");
+	}
+	Ok(Value::Length(Length::Percent(pct * 100.0)))
+}
+
+/// Parses a comma-separated list of OpenType design coordinates.
+fn font_variation_settings<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if input
+		.try_parse(|input| input.expect_ident_matching("normal"))
+		.is_ok()
+	{
+		return Ok(Value::Keyword(K::Normal));
+	}
+	let settings = input.parse_comma_separated(|input| {
+		let tag = input.expect_string()?;
+		let Ok(tag) = <[u8; 4]>::try_from(tag.as_bytes()) else {
+			return Err(CssError::custom(Cause::Literal(
+				"OpenType variation tags must be four printable ASCII characters",
+			)));
+		};
+		if !tag.iter().all(|byte| (0x20..=0x7e).contains(byte)) {
+			return Err(CssError::custom(Cause::Literal(
+				"OpenType variation tags must be four printable ASCII characters",
+			)));
+		}
+		Ok((tag, input.expect_number()?))
+	})?;
+	Ok(Value::FontVariations(settings.into()))
+}
+
 /// Parses a `font-weight`.
-fn font_weight(input: &mut Parser<'_>) -> PResult<Value> {
+fn font_weight<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Number { value, .. } if (1.0..=1000.0).contains(&value) => Ok(Value::Number(value)),
@@ -989,14 +1063,14 @@ fn font_weight(input: &mut Parser<'_>) -> PResult<Value> {
 			"bold" => Ok(Value::Number(700.0)),
 			"bolder" => Ok(Value::Keyword(K::Bolder)),
 			"lighter" => Ok(Value::Keyword(K::Lighter)),
-			_ => invalid(stencil_i18n::tr!("error.unexpected_in_font_weight", name = &*name)),
+			_ => reject!("error.unexpected_in_font_weight", name = name),
 		},
-		t => unexpected(&t),
+		t => unexpected(t),
 	}
 }
 
 /// Parses `line-height`.
-fn line_height(input: &mut Parser<'_>) -> PResult<Value> {
+fn line_height<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input
 		.try_parse(|i| i.expect_ident_matching("normal"))
 		.is_ok()
@@ -1009,13 +1083,29 @@ fn line_height(input: &mut Parser<'_>) -> PResult<Value> {
 	values::length(input, false).map(Value::Length)
 }
 
-/// Parses a font size (lengths only).
-fn font_size(input: &mut Parser<'_>) -> PResult<Value> {
+/// Parses an absolute or relative font size.
+fn font_size<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if let Ok(size) = input.try_parse(|i| {
+		kw(i, &[
+			K::XxSmall,
+			K::XSmall,
+			K::Small,
+			K::Medium,
+			K::Large,
+			K::XLarge,
+			K::XxLarge,
+			K::XxxLarge,
+			K::Smaller,
+			K::Larger,
+		])
+	}) {
+		return Ok(size);
+	}
 	values::length(input, false).map(Value::Length)
 }
 
 /// Parses `transition-property`.
-fn transition_properties(input: &mut Parser<'_>) -> PResult<Value> {
+fn transition_properties<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	input
 		.parse_comma_separated(|i| {
 			let name = values::ident_lower(i)?;
@@ -1030,19 +1120,19 @@ fn transition_properties(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses an `animation-name` entry.
-fn animation_name(input: &mut Parser<'_>) -> PResult<Option<String>> {
+fn animation_name<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Option<String>> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(None),
 		Token::Ident(name) => Ok(Some(name.to_string())),
 		Token::QuotedString(name) => Ok(Some(name.to_string())),
-		t => unexpected(&t),
+		t => unexpected(t),
 	}
 }
 
 /// Parses an `animation-timeline` entry: `auto | none | <dashed-ident> |
 /// scroll([nearest | root | self] || [block | inline | x | y])`.
-fn timeline(input: &mut Parser<'_>) -> PResult<Timeline> {
+fn timeline<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Timeline> {
 	if input
 		.try_parse(|i| i.expect_function_matching("scroll"))
 		.is_ok()
@@ -1060,7 +1150,7 @@ fn timeline(input: &mut Parser<'_>) -> PResult<Timeline> {
 					"inline" if axis.is_none() => axis = Some(ScrollAxis::Inline),
 					"x" if axis.is_none() => axis = Some(ScrollAxis::X),
 					"y" if axis.is_none() => axis = Some(ScrollAxis::Y),
-					_ => return invalid(stencil_i18n::tr!("error.unexpected_in_scroll", name = &*name)),
+					_ => return reject!("error.unexpected_in_scroll", name = name),
 				}
 			}
 			Ok(Timeline::Scroll(scroller.unwrap_or_default(), axis.unwrap_or_default()))
@@ -1071,15 +1161,15 @@ fn timeline(input: &mut Parser<'_>) -> PResult<Timeline> {
 		Token::Ident(name) if name.starts_with("--") => Ok(Timeline::Named(name.to_string())),
 		Token::Ident(name) if name.eq_ignore_ascii_case("auto") => Ok(Timeline::Auto),
 		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(Timeline::None),
-		t => unexpected(&t),
+		t => unexpected(t),
 	}
 }
 
 /// Parses an `animation-range` entry: `normal`, one `<length-percentage>`
 /// (the start; the end stays `normal`) or two edges, each `normal` or a
 /// `<length-percentage>` scroll offset (percentages of the scroll range).
-fn animation_range(input: &mut Parser<'_>) -> PResult<[Option<Length>; 2]> {
-	let edge = |i: &mut Parser<'_>| -> PResult<Option<Length>> {
+fn animation_range<'i>(input: &mut Parser<'i>) -> ResultAt<'i, [Option<Length>; 2]> {
+	let edge = |i: &mut Parser<'i>| -> ResultAt<'i, Option<Length>> {
 		if i.try_parse(|i| i.expect_ident_matching("normal")).is_ok() {
 			Ok(None)
 		} else {
@@ -1093,7 +1183,7 @@ fn animation_range(input: &mut Parser<'_>) -> PResult<[Option<Length>; 2]> {
 
 /// Parses one of the keywords `alone`, or a comma-separated list of
 /// `<dashed-ident>`s (case-sensitive) into [`Value::Idents`].
-fn dashed_idents_or(input: &mut Parser<'_>, alone: &[K]) -> PResult<Value> {
+fn dashed_idents_or<'i>(input: &mut Parser<'i>, alone: &[K]) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, alone)) {
 		return Ok(Value::Keyword(k));
 	}
@@ -1102,14 +1192,14 @@ fn dashed_idents_or(input: &mut Parser<'_>, alone: &[K]) -> PResult<Value> {
 			let token = i.next()?.clone();
 			match token {
 				Token::Ident(name) if name.starts_with("--") => Ok(name.to_string()),
-				t => unexpected(&t),
+				t => unexpected(t),
 			}
 		})
 		.map(Value::Idents)
 }
 
 /// Parses an iteration count (`infinite` is `f32::INFINITY`).
-fn iteration_count(input: &mut Parser<'_>) -> PResult<f32> {
+fn iteration_count<'i>(input: &mut Parser<'i>) -> ResultAt<'i, f32> {
 	if input
 		.try_parse(|i| i.expect_ident_matching("infinite"))
 		.is_ok()
@@ -1118,13 +1208,13 @@ fn iteration_count(input: &mut Parser<'_>) -> PResult<f32> {
 	}
 	let n = values::number(input)?;
 	if n < 0.0 {
-		return invalid(stencil_i18n::tr!("error.negative_iteration_count"));
+		return reject!("error.negative_iteration_count");
 	}
 	Ok(n)
 }
 
 /// Parses `content`.
-fn content(input: &mut Parser<'_>) -> PResult<Value> {
+fn content<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Normal, K::None])) {
 		return Ok(Value::Keyword(k));
 	}
@@ -1134,32 +1224,53 @@ fn content(input: &mut Parser<'_>) -> PResult<Value> {
 		match token {
 			Token::QuotedString(s) => items.push(ContentItem::Str(s.to_string())),
 			Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
-				let attr = input
-					.parse_nested_block(|i| -> PResult<String> { Ok(i.expect_ident()?.to_string()) })?;
+				let attr = input.parse_nested_block(|i| -> ResultAt<'i, String> {
+					Ok(i.expect_ident()?.to_string())
+				})?;
 				items.push(ContentItem::Attr(attr));
 			},
-			t => return unexpected(&t),
+			t => return unexpected(t),
 		}
 	}
 	if items.is_empty() {
-		return invalid(stencil_i18n::tr!("error.expected_content"));
+		return reject!("error.expected_content");
 	}
 	Ok(Value::Content(items))
 }
 
 /// Parses `fill` / `stroke` paint.
-fn paint(input: &mut Parser<'_>) -> PResult<Value> {
-	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-		return Ok(Value::Keyword(K::None));
-	}
-	if let Ok(u) = input.try_parse(values::url) {
-		return Ok(Value::Url(u));
+fn paint<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	let start = input.state();
+	let url = match input.next()? {
+		Token::Ident(name) => {
+			if let Some(keyword) =
+				values::matching_keyword(name, &[K::None, K::ContextFill, K::ContextStroke])
+			{
+				return Ok(Value::Keyword(keyword));
+			}
+			false
+		},
+		Token::UnquotedUrl(_) => true,
+		Token::Function(name) => name.eq_ignore_ascii_case("url"),
+		_ => false,
+	};
+	input.reset(&start);
+	if url && let Ok(url) = input.try_parse(values::url) {
+		if input.is_exhausted() {
+			return Ok(Value::Url(url));
+		}
+		let fallback = if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+			PaintFallback::None
+		} else {
+			values::color_or_current(input)?.map_or(PaintFallback::CurrentColor, PaintFallback::Color)
+		};
+		return Ok(Value::PaintUrl(Box::new((url, fallback))));
 	}
 	color_value(input)
 }
 
 /// Parses `stroke-dasharray`.
-fn dasharray(input: &mut Parser<'_>) -> PResult<Value> {
+fn dasharray<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Value::Keyword(K::None));
 	}
@@ -1171,15 +1282,23 @@ fn dasharray(input: &mut Parser<'_>) -> PResult<Value> {
 		dashes.push(values::length(input, true)?);
 	}
 	if dashes.is_empty() {
-		return invalid(stencil_i18n::tr!("error.expected_dash_lengths"));
+		return reject!("error.expected_dash_lengths");
 	}
 	Ok(Value::Dashes(dashes))
 }
 
-/// Parses `clip-path` (`none` or `inset()`).
-fn clip_path(input: &mut Parser<'_>) -> PResult<Value> {
+/// Parses `none` or a bare `url()` reference.
+fn url_or_none<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Value::Keyword(K::None));
+	}
+	values::url(input).map(Value::Url)
+}
+
+/// Parses `clip-path` (`none`, `url()` or `inset()`).
+fn clip_path<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	if let Ok(value) = input.try_parse(url_or_none) {
+		return Ok(value);
 	}
 	input.expect_function_matching("inset")?;
 	input.parse_nested_block(|i| {
@@ -1195,14 +1314,14 @@ fn clip_path(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses `transform-origin` / `perspective-origin` (an optional z offset is
 /// ignored).
-fn origin(input: &mut Parser<'_>) -> PResult<Value> {
+fn origin<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let p = values::position(input)?;
 	let _ = input.try_parse(|i| values::length(i, false));
 	Ok(Value::Position(p))
 }
 
 /// Parses `will-change`.
-fn will_change(input: &mut Parser<'_>) -> PResult<Value> {
+fn will_change<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
 		return Ok(Value::Keyword(K::Auto));
 	}
@@ -1212,7 +1331,7 @@ fn will_change(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `scrollbar-color`.
-fn scrollbar_color(input: &mut Parser<'_>) -> PResult<Value> {
+fn scrollbar_color<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
 		return Ok(Value::Keyword(K::Auto));
 	}
@@ -1222,7 +1341,7 @@ fn scrollbar_color(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `list-style-type`.
-fn list_style_type(input: &mut Parser<'_>) -> PResult<Value> {
+fn list_style_type<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(s) = input.try_parse(|i| i.expect_string_cloned()) {
 		return Ok(Value::Str(s.to_string()));
 	}
@@ -1230,12 +1349,12 @@ fn list_style_type(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses one `<image>` or `none` (`list-style-image`, `-stencil-rim`).
-fn one_image(input: &mut Parser<'_>) -> PResult<Value> {
+fn one_image<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	values::image(input).map(|i| Value::Images([i].into()))
 }
 
 /// Parses one border-corner radius (`h [v]`).
-fn radius(input: &mut Parser<'_>) -> PResult<Value> {
+fn radius<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let h = values::length(input, false)?;
 	let v = input
 		.try_parse(|i| values::length(i, false))
@@ -1245,17 +1364,17 @@ fn radius(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses `-stencil-rim-width: hairline | <length>` (non-negative, no
 /// percentages).
-fn rim_width(input: &mut Parser<'_>) -> PResult<Value> {
+fn rim_width<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Hairline])) {
 		return Ok(Value::Keyword(k));
 	}
 	let l = values::length(input, false)?;
 	match l {
 		Length::Percent(_) => {
-			invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_a_percentage"))
+			reject!("error.stencil_rim_width_cannot_be_a_percentage")
 		},
 		Length::Px(px) if px < 0.0 => {
-			invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_negative"))
+			reject!("error.stencil_rim_width_cannot_be_negative")
 		},
 		l => Ok(Value::Length(l)),
 	}
@@ -1264,7 +1383,7 @@ fn rim_width(input: &mut Parser<'_>) -> PResult<Value> {
 /// Parses `corner-shape: round | squircle | continuous |
 /// superellipse(<number>)` (one shape for all four corners). The keywords stay
 /// keywords; `superellipse(K)` is [`Value::Number`] `K` (exponent `2^K`).
-fn corner_shape(input: &mut Parser<'_>) -> PResult<Value> {
+fn corner_shape<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Round, K::Squircle, K::Continuous])) {
 		return Ok(Value::Keyword(k));
 	}
@@ -1273,7 +1392,7 @@ fn corner_shape(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `grid-column` / `grid-row`: `<grid-line> [ / <grid-line> ]?`.
-fn grid_placement(input: &mut Parser<'_>) -> PResult<Value> {
+fn grid_placement<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let start = grid_line(input)?;
 	let end = if input.try_parse(|i| i.expect_delim('/')).is_ok() {
 		grid_line(input)?
@@ -1284,7 +1403,7 @@ fn grid_placement(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses one `<grid-line>`: `auto`, `span <integer>` or a line number.
-fn grid_line(input: &mut Parser<'_>) -> PResult<GridLine> {
+fn grid_line<'i>(input: &mut Parser<'i>) -> ResultAt<'i, GridLine> {
 	if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
 		return Ok(GridLine::Auto);
 	}
@@ -1293,14 +1412,14 @@ fn grid_line(input: &mut Parser<'_>) -> PResult<GridLine> {
 		if let Ok(span) = u16::try_from(n) {
 			return Ok(GridLine::Span(span));
 		}
-		return invalid(stencil_i18n::tr!("error.a_grid_line_span_must_be_1_65535", n = n));
+		return Err(CssError::custom(Cause::GridSpan(n)));
 	}
 	let n = values::integer(input)?;
 	Ok(GridLine::Line(i16::try_from(n).unwrap_or(if n < 0 { i16::MIN } else { i16::MAX })))
 }
 
 /// Parses `grid-template-rows` / `-columns`.
-fn grid_tracks(input: &mut Parser<'_>) -> PResult<Value> {
+fn grid_tracks<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Value::Keyword(K::None));
 	}
@@ -1311,19 +1430,19 @@ fn grid_tracks(input: &mut Parser<'_>) -> PResult<Value> {
 /// presses it to by the time its long press fires (stencil-ui's touch input
 /// animates `scale` toward it); `auto` leaves the hold to an ancestor's,
 /// `none` holds nothing here or above.
-fn hold(input: &mut Parser<'_>) -> PResult<Value> {
+fn hold<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Auto, K::None])) {
 		return Ok(Value::Keyword(k));
 	}
 	let n = values::number(input)?;
 	if !n.is_finite() || n <= 0.0 {
-		return invalid(stencil_i18n::tr!("error.stencil_hold_must_be_a_positive_number"));
+		return reject!("error.stencil_hold_must_be_a_positive_number");
 	}
 	Ok(Value::Number(n))
 }
 
 /// Parses `touch-action`.
-fn touch_action(input: &mut Parser<'_>) -> PResult<Value> {
+fn touch_action<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Auto, K::None, K::Manipulation])) {
 		return Ok(Value::Keyword(k));
 	}
@@ -1333,7 +1452,7 @@ fn touch_action(input: &mut Parser<'_>) -> PResult<Value> {
 /// Parses `scroll-snap-type` (`none | [x | y | block | inline | both]
 /// [mandatory | proximity]?`) into `none` or `[axis, strictness]`
 /// (strictness defaults to `proximity`).
-fn scroll_snap_type(input: &mut Parser<'_>) -> PResult<Value> {
+fn scroll_snap_type<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| values::keyword(i, &[K::None])).is_ok() {
 		return Ok(Value::Keyword(K::None));
 	}
@@ -1346,7 +1465,7 @@ fn scroll_snap_type(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses `scroll-snap-align` (`[none | start | end | center]{1,2}`) into
 /// `[block, inline]` (a single value applies to both axes).
-fn scroll_snap_align(input: &mut Parser<'_>) -> PResult<Value> {
+fn scroll_snap_align<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	const SNAP: &[K] = &[K::None, K::Start, K::End, K::Center];
 	let block = values::keyword(input, SNAP)?;
 	let inline = input
@@ -1356,7 +1475,7 @@ fn scroll_snap_align(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `color-scheme`.
-fn color_scheme(input: &mut Parser<'_>) -> PResult<Value> {
+fn color_scheme<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	kw_set(input, K::Normal, &[K::Light, K::Dark])
 }
 
@@ -1370,7 +1489,7 @@ const TEXT_BOX_TRIM: &[K] = &[K::None, K::TrimStart, K::TrimEnd, K::TrimBoth];
 /// when it names one (`text`, `ideographic`, `ideographic-ink`), else `text`.
 /// Canonical as Chrome serializes it: one keyword when the under edge is the
 /// one it implies (`cap` for `cap text`), else both.
-fn text_box_edge(input: &mut Parser<'_>) -> PResult<Value> {
+fn text_box_edge<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| values::keyword(i, &[K::Auto])).is_ok() {
 		return Ok(Value::Keyword(K::Auto));
 	}
@@ -1392,7 +1511,7 @@ fn text_box_edge(input: &mut Parser<'_>) -> PResult<Value> {
 }
 
 /// Parses `vertical-align`.
-fn vertical_align(input: &mut Parser<'_>) -> PResult<Value> {
+fn vertical_align<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	length_or(
 		input,
 		&[K::Baseline, K::Sub, K::Super, K::TextTop, K::TextBottom, K::Middle, K::Top, K::Bottom],
@@ -1402,7 +1521,7 @@ fn vertical_align(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses the grammar of one longhand (the whole value; the caller checks
 /// exhaustion).
-pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	use Property as P;
 	match property {
 		P::Display => kw(input, DISPLAY),
@@ -1458,7 +1577,9 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::BorderLeftColor
 		| P::OutlineColor
 		| P::TextDecorationColor
-		| P::StopColor => color_value(input),
+		| P::StopColor
+		| P::FloodColor
+		| P::LightingColor => color_value(input),
 		P::CaretColor | P::AccentColor => {
 			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
 				return Ok(Value::Keyword(K::Auto));
@@ -1506,7 +1627,9 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			Err(_) => values::non_negative_length(input).map(Value::Length),
 		},
 		P::BoxShadow => values::shadows(input).map(Value::Shadows),
-		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity => alpha(input),
+		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity | P::FloodOpacity => {
+			alpha(input)
+		},
 		P::Transform => values::transforms(input).map(Value::Transforms),
 		P::Translate => values::translate_property(input).map(Value::Transforms),
 		P::Rotate => values::rotate_property(input).map(Value::Transforms),
@@ -1522,6 +1645,9 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::FontSize => font_size(input),
 		P::FontWeight => font_weight(input),
 		P::FontStyle => kw(input, &[K::Normal, K::Italic, K::Oblique]),
+		P::FontStretch => font_stretch(input),
+		P::FontVariant => kw(input, &[K::Normal, K::SmallCaps]),
+		P::FontVariationSettings => font_variation_settings(input),
 		P::LineHeight => line_height(input),
 		P::LetterSpacing | P::WordSpacing => length_or(input, &[K::Normal], false),
 		P::TextAlign => {
@@ -1541,7 +1667,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			}
 			match values::integer(input)? {
 				n if n >= 1 => Ok(Value::Integer(n)),
-				_ => invalid(stencil_i18n::tr!("error.line_clamp_needs_a_positive_integer")),
+				_ => reject!("error.line_clamp_needs_a_positive_integer"),
 			}
 		},
 		P::WhiteSpace => {
@@ -1580,10 +1706,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			if (0..=255).contains(&strength) {
 				Ok(Value::Integer(strength))
 			} else {
-				values::invalid(stencil_i18n::tr!(
-					"error.thickening_strength_is_outside_0_255",
-					strength = strength.to_string()
-				))
+				Err(CssError::custom(Cause::Thickening(strength)))
 			}
 		},
 		P::TabSize => {
@@ -1641,12 +1764,77 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::Stroke | P::Fill => paint(input),
 		P::StrokeWidth | P::StrokeDashoffset => values::length(input, true).map(Value::Length),
 		P::StrokeLinecap => kw(input, &[K::Butt, K::Round, K::Square]),
-		P::StrokeLinejoin => kw(input, &[K::Miter, K::Round, K::Bevel]),
+		P::StrokeLinejoin => kw(input, &[K::Miter, K::MiterClip, K::Round, K::Bevel]),
 		P::StrokeDasharray => dasharray(input),
-		P::All => invalid(stencil_i18n::tr!("error.all_only_accepts_css_wide_keywords")),
+		P::FillRule | P::ClipRule => kw(input, &[K::Nonzero, K::Evenodd]),
+		P::PaintOrder => kw_set(input, K::Normal, &[K::Fill, K::Stroke, K::Markers]),
+		P::VectorEffect => kw(input, &[K::None, K::NonScalingStroke]),
+		P::TextAnchor => kw(input, &[K::Start, K::Middle, K::End]),
+		P::DominantBaseline => kw(input, &[
+			K::Auto,
+			K::TextBottom,
+			K::Alphabetic,
+			K::Ideographic,
+			K::Middle,
+			K::Central,
+			K::Mathematical,
+			K::Hanging,
+			K::TextTop,
+			K::TextBeforeEdge,
+			K::TextAfterEdge,
+		]),
+		P::AlignmentBaseline => kw(input, &[
+			K::Auto,
+			K::Baseline,
+			K::TextBottom,
+			K::Alphabetic,
+			K::Ideographic,
+			K::Middle,
+			K::Central,
+			K::Mathematical,
+			K::Hanging,
+			K::TextTop,
+			K::BeforeEdge,
+			K::TextBeforeEdge,
+			K::AfterEdge,
+			K::TextAfterEdge,
+		]),
+		P::BaselineShift => length_or(input, &[K::Baseline, K::Sub, K::Super], true),
+		P::MarkerStart | P::MarkerMid | P::MarkerEnd => url_or_none(input),
+		P::MaskType => kw(input, &[K::Luminance, K::Alpha]),
+		P::ShapeRendering => {
+			kw(input, &[K::Auto, K::OptimizeSpeed, K::CrispEdges, K::GeometricPrecision])
+		},
+		P::TextRendering => {
+			kw(input, &[K::Auto, K::OptimizeSpeed, K::OptimizeLegibility, K::GeometricPrecision])
+		},
+		P::ColorInterpolation | P::ColorInterpolationFilters => {
+			kw(input, &[K::Auto, K::Srgb, K::LinearRgb])
+		},
+		P::WritingMode => kw(input, &[
+			K::HorizontalTb,
+			K::VerticalRl,
+			K::VerticalLr,
+			K::Lr,
+			K::LrTb,
+			K::Rl,
+			K::RlTb,
+			K::Tb,
+			K::TbRl,
+		]),
+		P::Direction => kw(input, &[K::Ltr, K::Rtl]),
+		P::UnicodeBidi => kw(input, &[
+			K::Normal,
+			K::Embed,
+			K::Isolate,
+			K::BidiOverride,
+			K::IsolateOverride,
+			K::Plaintext,
+		]),
+		P::All => reject!("error.all_only_accepts_css_wide_keywords"),
 		other => match other.syntax() {
 			Some(syntax) => syntax.parse(input),
-			None => invalid(stencil_i18n::tr!("error.is_not_a_longhand", detail = other.name())),
+			None => reject!("error.is_not_a_longhand", detail = other.name()),
 		},
 	}
 }
@@ -1698,6 +1886,7 @@ impl Property {
 			| Self::WordSpacing
 			| Self::StrokeWidth
 			| Self::StrokeDashoffset
+			| Self::BaselineShift
 			| Self::VerticalAlign
 			| Self::StencilRimWidth => Value::Length(Length::Px(n)),
 			Self::BorderTopLeftRadius
@@ -1710,9 +1899,11 @@ impl Property {
 				Value::Integer(n as i32)
 			},
 			// Clamped like the `<alpha-value>` grammar.
-			Self::Opacity | Self::StrokeOpacity | Self::FillOpacity | Self::StopOpacity => {
-				Value::Number(n.clamp(0.0, 1.0))
-			},
+			Self::Opacity
+			| Self::StrokeOpacity
+			| Self::FillOpacity
+			| Self::StopOpacity
+			| Self::FloodOpacity => Value::Number(n.clamp(0.0, 1.0)),
 			Self::FlexGrow
 			| Self::FlexShrink
 			| Self::StrokeMiterlimit
@@ -1748,7 +1939,7 @@ impl Property {
 
 /// Parses a longhand value including CSS-wide keywords, requiring full
 /// consumption.
-pub fn longhand_value(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
+pub fn longhand_value<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	if let Ok(w) = input.try_parse(|i| i.parse_entirely(css_wide)) {
 		return Ok(Value::Wide(w));
 	}
@@ -1763,10 +1954,10 @@ pub fn longhand_value(property: Property, input: &mut Parser<'_>) -> PResult<Val
 pub type Expanded = Vec<(Property, Value)>;
 
 /// Parses 1–4 box-side values in CSS order (top, right, bottom, left).
-fn sides<T: Clone>(
-	input: &mut Parser<'_>,
-	mut one: impl FnMut(&mut Parser<'_>) -> PResult<T>,
-) -> PResult<[T; 4]> {
+fn sides<'i, T: Clone>(
+	input: &mut Parser<'i>,
+	mut one: impl FnMut(&mut Parser<'i>) -> ResultAt<'i, T>,
+) -> ResultAt<'i, [T; 4]> {
 	let first = one(input)?;
 	let mut rest = Vec::with_capacity(3);
 	while rest.len() < 3 {
@@ -1786,14 +1977,14 @@ fn sides<T: Clone>(
 }
 
 /// Expands a four-sides shorthand using the longhand grammar of the first side.
-fn four_sides(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+fn four_sides<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let longs = shorthand.longhands();
 	let values = sides(input, |i| longhand(longs[0], i))?;
 	Ok(longs.iter().copied().zip(values).collect())
 }
 
 /// Parses `width || style || color` for borders and outlines.
-fn line(input: &mut Parser<'_>) -> PResult<(Length, Value, Value)> {
+fn line<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (Length, Value, Value)> {
 	let mut width = None;
 	let mut style = None;
 	let mut color = None;
@@ -1819,7 +2010,7 @@ fn line(input: &mut Parser<'_>) -> PResult<(Length, Value, Value)> {
 		break;
 	}
 	if width.is_none() && style.is_none() && color.is_none() {
-		return invalid(stencil_i18n::tr!("error.expected_a_width_style_or_color"));
+		return reject!("error.expected_a_width_style_or_color");
 	}
 	Ok((
 		width.unwrap_or(Length::Px(3.0)),
@@ -1830,11 +2021,11 @@ fn line(input: &mut Parser<'_>) -> PResult<(Length, Value, Value)> {
 
 /// Parses `<border-radius>` syntax (`h{1,4} [/ v{1,4}]`) into `(h, v)` pairs in
 /// corner order (top-left, top-right, bottom-right, bottom-left).
-fn corner_radii(input: &mut Parser<'_>) -> PResult<[(Length, Length); 4]> {
-	let non_negative = |i: &mut Parser<'_>| {
+fn corner_radii<'i>(input: &mut Parser<'i>) -> ResultAt<'i, [(Length, Length); 4]> {
+	let non_negative = |i: &mut Parser<'i>| {
 		let l = values::length(i, false)?;
 		match l.split() {
-			Some((_, v)) if v < 0.0 => invalid(stencil_i18n::tr!("error.negative_radius")),
+			Some((_, v)) if v < 0.0 => reject!("error.negative_radius"),
 			_ => Ok(l),
 		}
 	};
@@ -1850,7 +2041,7 @@ fn corner_radii(input: &mut Parser<'_>) -> PResult<[(Length, Length); 4]> {
 }
 
 /// Expands `border-radius` (`h{1,4} [/ v{1,4}]`).
-fn border_radius(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn border_radius<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let radii = corner_radii(input)?;
 	let corners = [
 		Property::BorderTopLeftRadius,
@@ -1888,7 +2079,7 @@ struct Layer {
 }
 
 /// Parses one background (`mask == false`) or mask (`mask == true`) layer.
-fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
+fn layer<'i>(input: &mut Parser<'i>, mask: bool) -> ResultAt<'i, Layer> {
 	let mut image = None;
 	let mut position = None;
 	let mut size = None;
@@ -1956,7 +2147,7 @@ fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
 	}
 	if !input.is_exhausted() {
 		let token = input.next()?.clone();
-		return unexpected(&token);
+		return unexpected(token);
 	}
 	let (origin, clip) = match boxes.as_slice() {
 		[] => (None, None),
@@ -1964,7 +2155,7 @@ fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
 		[o, c, ..] => (Some(*o), Some(*c)),
 	};
 	if origin == Some(K::Text) || origin == Some(K::NoClip) {
-		return invalid(stencil_i18n::tr!("error.invalid_origin_box"));
+		return reject!("error.invalid_origin_box");
 	}
 	Ok(Layer {
 		image: image.unwrap_or(Image::None),
@@ -1980,21 +2171,21 @@ fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
 }
 
 /// Parses a `background-attachment` keyword (accepted and dropped).
-fn attachment_keyword(input: &mut Parser<'_>) -> PResult<()> {
+fn attachment_keyword<'i>(input: &mut Parser<'i>) -> ResultAt<'i, ()> {
 	let name = values::ident_lower(input)?;
 	if matches!(name.as_str(), "scroll" | "fixed" | "local") {
 		Ok(())
 	} else {
-		invalid(stencil_i18n::tr!("error.unexpected_in_background", name = &*name))
+		reject!("error.unexpected_in_background", name = name)
 	}
 }
 
 /// Expands `background` or `mask` layers.
-fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
+fn layers<'i>(input: &mut Parser<'i>, mask: bool) -> ResultAt<'i, Expanded> {
 	let layers = input.parse_comma_separated(|i| layer(i, mask))?;
 	let last = layers.len() - 1;
 	if layers.iter().take(last).any(|l| l.color.is_some()) {
-		return invalid(stencil_i18n::tr!("error.only_the_final_background_layer_may_have_a"));
+		return reject!("error.only_the_final_background_layer_may_have_a");
 	}
 	let default_origin = if mask { K::BorderBox } else { K::PaddingBox };
 	let mut images = Vec::with_capacity(layers.len());
@@ -2044,7 +2235,7 @@ fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
 }
 
 /// Expands `font` (`[style || weight] size[/line-height] family`).
-fn font(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn font<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut style = None;
 	let mut weight = None;
 	for _ in 0..3 {
@@ -2085,7 +2276,7 @@ fn font(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands `flex`.
-fn flex(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn flex<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let out = |g: f32, s: f32, b: Value| {
 		vec![
 			(Property::FlexGrow, Value::Number(g)),
@@ -2119,7 +2310,7 @@ fn flex(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if grow.is_none() && basis.is_none() {
-		return invalid(stencil_i18n::tr!("error.expected_flex_factors_or_a_basis"));
+		return reject!("error.expected_flex_factors_or_a_basis");
 	}
 	Ok(out(
 		grow.unwrap_or(1.0),
@@ -2129,7 +2320,7 @@ fn flex(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands a two-value `a [b]` shorthand where `b` defaults to `a`.
-fn pair(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+fn pair<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let longs = shorthand.longhands();
 	let a = longhand(longs[0], input)?;
 	let b = if input.is_exhausted() {
@@ -2143,7 +2334,7 @@ fn pair(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
 /// Parses one `contain-intrinsic-width`/`-height` value: `none`, a
 /// non-negative `<length>`, or `auto` before either (the size last laid out,
 /// else that value: [`Value::Remembered`]).
-fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
+fn intrinsic<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let auto = input.try_parse(|i| values::keyword(i, &[K::Auto])).is_ok();
 	let length = if input.try_parse(|i| values::keyword(i, &[K::None])).is_ok() {
 		None
@@ -2155,7 +2346,7 @@ fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
 				if v < 0.0
 		);
 		if negative || matches!(l, Length::Percent(_)) {
-			return invalid(stencil_i18n::tr!("error.expected_a_non_negative_length_or_none"));
+			return reject!("error.expected_a_non_negative_length_or_none");
 		}
 		Some(l)
 	};
@@ -2168,7 +2359,7 @@ fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Expands `contain-intrinsic-size`: one value for both axes, or the width
 /// then the height.
-fn intrinsic_pair(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn intrinsic_pair<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let width = intrinsic(input)?;
 	let height = if input.is_exhausted() {
 		width.clone()
@@ -2179,7 +2370,7 @@ fn intrinsic_pair(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands `flex-flow`.
-fn flex_flow(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn flex_flow<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut direction = None;
 	let mut wrap = None;
 	for _ in 0..2 {
@@ -2198,7 +2389,7 @@ fn flex_flow(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if direction.is_none() && wrap.is_none() {
-		return invalid(stencil_i18n::tr!("error.expected_a_flex_direction_or_wrap"));
+		return reject!("error.expected_a_flex_direction_or_wrap");
 	}
 	Ok(vec![
 		(Property::FlexDirection, direction.unwrap_or(Value::Keyword(K::Row))),
@@ -2219,7 +2410,7 @@ struct TransitionItem {
 }
 
 /// Parses one `transition` item.
-fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
+fn transition_item<'i>(input: &mut Parser<'i>) -> ResultAt<'i, TransitionItem> {
 	let mut property = None;
 	let mut duration = None;
 	let mut delay = None;
@@ -2231,7 +2422,7 @@ fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
 			} else if delay.is_none() {
 				delay = Some(t);
 			} else {
-				return invalid(stencil_i18n::tr!("error.too_many_times_in_transition"));
+				return reject!("error.too_many_times_in_transition");
 			}
 			continue;
 		}
@@ -2252,7 +2443,7 @@ fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
 			continue;
 		}
 		let token = input.next()?.clone();
-		return unexpected(&token);
+		return unexpected(token);
 	}
 	Ok(TransitionItem {
 		property: property.unwrap_or(TransitionTarget::All),
@@ -2263,7 +2454,7 @@ fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
 }
 
 /// Expands `transition`.
-fn transition(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn transition<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let items = input.parse_comma_separated(transition_item)?;
 	let mut properties = Vec::with_capacity(items.len());
 	let mut durations = Vec::with_capacity(items.len());
@@ -2307,7 +2498,7 @@ struct AnimationItem {
 }
 
 /// Parses one `animation` item.
-fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
+fn animation_item<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AnimationItem> {
 	let mut item = AnimationItem::default();
 	while !input.is_exhausted() {
 		if let Ok(t) = input.try_parse(values::time) {
@@ -2316,7 +2507,7 @@ fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
 			} else if item.delay.is_none() {
 				item.delay = Some(t);
 			} else {
-				return invalid(stencil_i18n::tr!("error.too_many_times_in_animation"));
+				return reject!("error.too_many_times_in_animation");
 			}
 			continue;
 		}
@@ -2340,7 +2531,7 @@ fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
 				item.has_name = true;
 				continue;
 			},
-			t => return unexpected(t),
+			_ => return unexpected(token),
 		};
 		let keyword = K::from_name(&name);
 		match keyword {
@@ -2361,14 +2552,14 @@ fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
 					item.name = Some(n.to_string());
 				}
 			},
-			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_animation", name = &*name)),
+			_ => return reject!("error.unexpected_in_animation", name = name),
 		}
 	}
 	Ok(item)
 }
 
 /// Expands `animation`.
-fn animation(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn animation<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let items = input.parse_comma_separated(animation_item)?;
 	let mut names = Vec::with_capacity(items.len());
 	let mut durations = Vec::with_capacity(items.len());
@@ -2401,7 +2592,7 @@ fn animation(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands `text-decoration` (`line || style || color`).
-fn text_decoration(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn text_decoration<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut line = None;
 	let mut style = None;
 	let mut color = None;
@@ -2427,7 +2618,7 @@ fn text_decoration(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if line.is_none() && style.is_none() && color.is_none() {
-		return invalid(stencil_i18n::tr!("error.expected_a_text_decoration"));
+		return reject!("error.expected_a_text_decoration");
 	}
 	Ok(vec![
 		(Property::TextDecorationLine, line.unwrap_or(Value::Keyword(K::None))),
@@ -2438,7 +2629,7 @@ fn text_decoration(input: &mut Parser<'_>) -> PResult<Expanded> {
 
 /// Expands `list-style` (`type || position || image`; a lone `none` sets type
 /// and image).
-fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn list_style<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut nones = 0;
 	let mut ty = None;
 	let mut position = None;
@@ -2465,7 +2656,7 @@ fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
 			continue;
 		}
 		let token = input.next()?.clone();
-		return unexpected(&token);
+		return unexpected(token);
 	}
 	let ty = ty.unwrap_or(Value::Keyword(if nones > 0 { K::None } else { K::Disc }));
 	Ok(vec![
@@ -2478,7 +2669,7 @@ fn list_style(input: &mut Parser<'_>) -> PResult<Expanded> {
 /// Expands `text-box` (`normal | <'text-box-trim'> || <'text-box-edge'>`,
 /// css-inline-3 §6.1): `normal` is `none auto`; an edge alone trims both
 /// sides, a trim alone keeps the edge `auto`.
-fn text_box(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn text_box<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	if input
 		.try_parse(|i| i.expect_ident_matching("normal"))
 		.is_ok()
@@ -2503,10 +2694,10 @@ fn text_box(input: &mut Parser<'_>) -> PResult<Expanded> {
 			continue;
 		}
 		let token = input.next()?.clone();
-		return unexpected(&token);
+		return unexpected(token);
 	}
 	if trim.is_none() && edge.is_none() {
-		return invalid(stencil_i18n::tr!("error.expected_a_keyword"));
+		return reject!("error.expected_a_keyword");
 	}
 	Ok(vec![
 		(Property::TextBoxTrim, trim.unwrap_or(Value::Keyword(K::TrimBoth))),
@@ -2515,7 +2706,7 @@ fn text_box(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands `grid-template` (`none` or `rows / columns`).
-fn grid_template(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn grid_template<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(vec![
 			(Property::GridTemplateRows, Value::Keyword(K::None)),
@@ -2530,7 +2721,7 @@ fn grid_template(input: &mut Parser<'_>) -> PResult<Expanded> {
 
 /// Parses `<track-size>+` (`grid-auto-rows` / `-columns`), stopping before a
 /// `/` (the `grid` shorthand's separator).
-fn auto_tracks(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
+fn auto_tracks<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<TrackSize>> {
 	let mut tracks = vec![values::track_size(input)?];
 	loop {
 		let state = input.state();
@@ -2546,7 +2737,7 @@ fn auto_tracks(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
 /// Parses `grid-auto-flow` (`[row | column] || dense`) into its canonical
 /// form, as Chrome serializes it: `row`, `column`, `dense` (row dense) or
 /// `[column, dense]`.
-fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
+fn grid_auto_flow<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	let (mut direction, mut dense) = (None, false);
 	loop {
 		let found = input.try_parse(|i| {
@@ -2554,7 +2745,7 @@ fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
 			match k {
 				K::Dense if !dense => Ok(k),
 				K::Row | K::Column if direction.is_none() => Ok(k),
-				_ => invalid(stencil_i18n::tr!("error.grid_auto_flow_repeats_a_keyword")),
+				_ => reject!("error.grid_auto_flow_repeats_a_keyword"),
 			}
 		});
 		match found {
@@ -2564,7 +2755,7 @@ fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
 		}
 	}
 	Ok(match (direction, dense) {
-		(None, false) => return invalid(stencil_i18n::tr!("error.expected_row_column_or_dense")),
+		(None, false) => return reject!("error.expected_row_column_or_dense"),
 		(Some(k), false) => Value::Keyword(k),
 		(None | Some(K::Row), true) => Value::Keyword(K::Dense),
 		(Some(k), true) => Value::Keywords([k, K::Dense].into()),
@@ -2573,13 +2764,13 @@ fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses the `grid` shorthand's `auto-flow && dense?`; returns whether it
 /// was dense.
-fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
+fn auto_flow_keyword<'i>(input: &mut Parser<'i>) -> ResultAt<'i, bool> {
 	let (mut flow, mut dense) = (false, false);
 	loop {
 		let found = input.try_parse(|i| match values::ident_lower(i)?.as_str() {
 			"auto-flow" if !flow => Ok(true),
 			"dense" if !dense => Ok(false),
-			_ => invalid(stencil_i18n::tr!("error.expected_auto_flow_or_dense")),
+			_ => reject!("error.expected_auto_flow_or_dense"),
 		});
 		match found {
 			Ok(true) => flow = true,
@@ -2588,7 +2779,7 @@ fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
 		}
 	}
 	if !flow {
-		return invalid(stencil_i18n::tr!("error.expected_auto_flow"));
+		return reject!("error.expected_auto_flow");
 	}
 	Ok(dense)
 }
@@ -2598,7 +2789,7 @@ fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
 /// `auto-flow && dense? <auto-rows>? / <columns>`. Every longhand it does not
 /// set resets to its initial value, as in Chrome (which leaves the gaps
 /// alone: fixture `grid-shorthand.html`). Named areas are not supported.
-fn grid(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn grid<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let none = || Value::Keyword(K::None);
 	let auto = || Value::GridTracks(vec![TrackSize::Auto]);
 	let expanded = |rows, columns, flow, auto_rows, auto_columns| {
@@ -2611,7 +2802,7 @@ fn grid(input: &mut Parser<'_>) -> PResult<Expanded> {
 		]
 	};
 	if input
-		.try_parse(|i| -> PResult<()> {
+		.try_parse(|i| -> ResultAt<'i, ()> {
 			i.expect_ident_matching("none")?;
 			Ok(i.expect_exhausted()?)
 		})
@@ -2648,7 +2839,7 @@ fn grid(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands `outline`.
-fn outline(input: &mut Parser<'_>) -> PResult<Expanded> {
+fn outline<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let (width, style, color) = line(input)?;
 	Ok(vec![
 		(Property::OutlineWidth, Value::Length(width)),
@@ -2658,7 +2849,7 @@ fn outline(input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands one border side or all sides.
-fn border(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+fn border<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let (width, style, color) = line(input)?;
 	let longs = shorthand.longhands();
 	let per_side = longs.len() / 3;
@@ -2675,7 +2866,7 @@ fn border(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
 }
 
 /// Expands a shorthand's value (CSS-wide keywords apply to every longhand).
-pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<Expanded> {
+pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	if let Ok(w) = input.try_parse(|i| i.parse_entirely(css_wide)) {
 		return Ok(shorthand
 			.longhands()
@@ -2746,8 +2937,16 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::GridTemplate => grid_template(input),
 			P::Grid => grid(input),
 			P::Outline => outline(input),
+			P::Marker => {
+				let value = url_or_none(input)?;
+				Ok(vec![
+					(P::MarkerStart, value.clone()),
+					(P::MarkerMid, value.clone()),
+					(P::MarkerEnd, value),
+				])
+			},
 			P::TextBox => text_box(input),
-			other => invalid(stencil_i18n::tr!("error.is_not_a_shorthand", detail = other.name())),
+			other => reject!("error.is_not_a_shorthand", detail = other.name()),
 		}
 	})
 }

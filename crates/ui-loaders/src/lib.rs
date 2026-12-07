@@ -2,10 +2,10 @@
 //!
 //! [`FileLoader`] is the [`UrlLoader`] for CSS `url()` images that name local
 //! files (paths and `file://` URLs) or are `data:` rasters and SVG with
-//! `<text>`: it reads and decodes them with `stencil-image` on the user
-//! worker pool, so painting never waits on the disk, a codec or indexing
-//! fonts, and the document repaints what used them once they land. SVG text
-//! draws with the document's fonts.
+//! `<text>`: it reads and decodes them on the user worker pool, so painting
+//! never waits on disk, decoding or SVG typesetting. SVG text draws with the
+//! document's fonts, and the document repaints what used the images once they
+//! land.
 //!
 //! Apps list [`Files`] in `#[app(plugins = [..])]`, which installs one on
 //! the app's document; other documents install their own:
@@ -26,11 +26,10 @@ use std::{
 };
 
 use stencil_hash::{HashMap, HashSet};
-use stencil_image::svg::Svg;
+use stencil_media::{Svg, SvgFonts};
 use stencil_ui::{
 	HasUi, ImageLimits, Plugin, Ui, UrlLoader, UrlResource, decode_image_url, gfx,
 	headless::{self, Phase},
-	text::SvgFonts,
 };
 
 /// A finished load: its URL and what it loaded as.
@@ -233,7 +232,7 @@ fn read(url: &str) -> Option<Vec<u8>> {
 }
 
 /// `bytes` as a raster when `stencil-image` knows the format, else as SVG,
-/// with `fonts`' database when it has text (text-free SVG skips building it).
+/// typesetting any SVG text with `fonts`.
 fn decode(bytes: &[u8], limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 	let limits = stencil_image::Limits { side: limits.side, pixels: limits.pixels };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
@@ -253,8 +252,8 @@ fn decode(bytes: &[u8], limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 			},
 		};
 	}
-	match Svg::parse_with_fonts(bytes, fonts.database_for(bytes)) {
-		Ok(svg) => UrlResource::Svg(gfx::Svg::new(svg.shared_tree())),
+	match Svg::parse(bytes, Some(fonts)) {
+		Ok(svg) => UrlResource::Svg(svg),
 		Err(error) => {
 			tracing::debug!(bytes = bytes.len(), %error, "cannot parse SVG CSS image");
 			UrlResource::Failed
@@ -306,13 +305,13 @@ mod tests {
 				false,
 			)
 			.unwrap();
-		fonts.svg_fonts()
+		SvgFonts::of(&mut fonts)
 	}
 
 	#[test]
 	fn loads_local_svg_and_raster_files() {
 		let dir = files("sync");
-		let fonts = stencil_ui::text::FontSystem::new().svg_fonts();
+		let fonts = SvgFonts::of(&mut stencil_ui::text::FontSystem::new());
 		let UrlResource::Svg(drawing) = load(&path(&dir, "a.svg"), LIMITS, &fonts) else {
 			panic!("SVG geometry must stay vector");
 		};
@@ -345,9 +344,10 @@ mod tests {
 		let UrlResource::Svg(drawing) = load(&path(&dir, "t.svg"), LIMITS, &fonts()) else {
 			panic!("an SVG with text must parse");
 		};
-		assert!(drawing.shapes() > 0, "the text is drawn: its glyphs are shapes");
-		let fontless = Svg::parse(markup.as_bytes()).unwrap();
-		assert_eq!(gfx::Svg::new(fontless.shared_tree()).shapes(), 0, "no fonts, no glyphs");
+		assert!(drawing.drawing().shapes() > 0, "the text is drawn: its glyphs are shapes");
+		let fontless =
+			stencil_svg::Tree::from_data(markup.as_bytes(), &stencil_svg::Options::default()).unwrap();
+		assert!(fontless.root().children.is_empty(), "no fonts, no glyphs");
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
@@ -356,7 +356,7 @@ mod tests {
 		let dir = files("async");
 		let loader = FileLoader::new();
 		let url = path(&dir, "b.png");
-		let fonts = stencil_ui::text::FontSystem::new().svg_fonts();
+		let fonts = SvgFonts::of(&mut stencil_ui::text::FontSystem::new());
 		assert!(matches!(loader.load(&url, LIMITS, &fonts), UrlResource::Pending));
 		assert!(matches!(loader.load(&url, LIMITS, &fonts), UrlResource::Pending), "one job per URL");
 		assert!(settle_files(), "the settler waits for the load");

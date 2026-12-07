@@ -299,9 +299,9 @@ fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
 #[test]
 fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 	let mut builder = PathBuilder::new();
-	builder.move_to(-128.0, -128.0);
-	builder.line_to(128.0, 128.0);
-	builder.line_to(128.0, -128.0);
+	builder.move_to(Vec2::splat(-128.0));
+	builder.line_to(Vec2::splat(128.0));
+	builder.line_to(Vec2::new(128.0, -128.0));
 	builder.close();
 	let path = builder.finish().unwrap();
 	let mut scene = Scene::new();
@@ -324,7 +324,7 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 	builder.push_circle(32.0, 32.0, 28.0);
 	builder.push_circle(32.0, 32.0, 10.0);
 	let path = builder.finish().unwrap();
-	let clip = PathBuilder::from_circle(32.0, 32.0, 25.0).unwrap();
+	let clip = PathBuilder::from_circle(Vec2::splat(32.0), 25.0).unwrap();
 	for zoom in [1.0, 8.0] {
 		let transform = stencil_math::Affine2::from_scale(stencil_math::Vec2::splat(zoom));
 		let size = (64.0 * zoom) as u32;
@@ -409,8 +409,8 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 	let mut scene = Scene::new();
 	scene.fill_path(&path, FillRule::NonZero, transform, &paint);
 	let mut builder = PathBuilder::new();
-	builder.move_to(10.0, 40.0);
-	builder.line_to(30.0, 40.0);
+	builder.move_to(Vec2::new(10.0, 40.0));
+	builder.line_to(Vec2::new(30.0, 40.0));
 	let line = builder.finish().unwrap();
 	scene.stroke_path(
 		&line,
@@ -1445,8 +1445,8 @@ fn far_scene(far: f32) -> Scene {
 	layer.raster_offset = Some(Vec2::splat(0.0));
 	scene.push_layer(layer);
 	let mut icon = PathBuilder::new();
-	icon.push_rect(Rect::new(4.0, 4.0, 18.0, 22.0));
-	icon.push_rect(Rect::new(8.5, 8.5, 9.0, 13.0));
+	icon.push_rect(4.0, 4.0, 18.0, 22.0, 0.0, 0.0);
+	icon.push_rect(8.5, 8.5, 9.0, 13.0, 0.0, 0.0);
 	icon.push_circle(13.0, 15.0, 2.75);
 	let icon = icon.finish().unwrap();
 	let at = stencil_math::Affine2::from_translation(stencil_math::Vec2::new(0.0, far));

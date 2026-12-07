@@ -79,7 +79,7 @@ pub struct Memory {
 	pub recycler:    u64,
 	/// Glyph atlas textures.
 	pub glyphs:      u64,
-	/// Uploaded images (pictures, SVG rasters, captured frames).
+	/// Uploaded images (pictures, deferred rasters, captured frames).
 	pub images:      u64,
 	/// Freed image textures kept for reuse.
 	pub free_images: u64,

@@ -59,7 +59,7 @@ pub struct FragCanvas {
 	pub(super) published:   Option<Arc<Published>>,
 	/// What this frame plans it for ([`Fragments::schedule`]).
 	pub(super) next:        Option<View>,
-	/// Its recording draws SVG rasters or render nodes: it plans on
+	/// Its recording draws deferred rasters or render nodes: it plans on
 	/// the caller's thread ([`Canvas::prepare_recording`]).
 	pub(super) uploads:     bool,
 	/// Commands of the recording it plans this frame.

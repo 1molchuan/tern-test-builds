@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use stencil_color::{Rgba, Rgba8};
+use stencil_media::{Look, Svg, Tint, TintPaints};
 use stencil_ui::{Document, ImageKey, PaintCx, Painted, Tag, gfx};
 
 const CSS: &str = r#"
@@ -624,13 +625,15 @@ fn image_updates_clip_to_the_image() {
 }
 
 /// Draws its SVG tinted black over its content box, as icons do.
-struct DrawingPaint(gfx::Svg);
+struct DrawingPaint(Svg);
 
 impl Painted for DrawingPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		self
-			.0
-			.draw(cx.scene, cx.content, Some(&gfx::Paint::Solid(Rgba::BLACK)));
+		let tint = gfx::Paint::Solid(Rgba::BLACK);
+		self.0.drawing().draw(cx.scene, cx.content, &Look {
+			tint: Some(Tint { paints: TintPaints::All(&tint), strokes_only: false }),
+			..Look::default()
+		});
 	}
 }
 
@@ -642,8 +645,8 @@ fn icons_center_in_their_row_at_every_size() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	// The sparkle: symmetric about the viewBox center.
-	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.45" stroke-linecap="round"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/></svg>"#;
-	let tree = std::sync::Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap());
+	let source = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.45" stroke-linecap="round"><path d="M8 2v3M8 11v3M2 8h3M11 8h3"/></svg>"#;
+	let svg = Svg::parse(source, None).unwrap();
 	for size in [12.0_f32, 13.0, 14.0, 15.0] {
 		let mut doc = Document::new();
 		// A 26px chip centering the icon: odd sizes land on half CSS px.
@@ -658,7 +661,7 @@ fn icons_center_in_their_row_at_every_size() {
 		let icon = doc.create(Tag::Div);
 		doc.add_class(icon, "ico");
 		doc.append(row, icon);
-		doc.set_painted(icon, DrawingPaint(gfx::Svg::new(std::sync::Arc::clone(&tree))));
+		doc.set_painted(icon, DrawingPaint(svg.clone()));
 		doc.set_viewport(24.0, 32.0, 2.0);
 		doc.update(0.0);
 		let scene = doc.scene(&gpu, &mut renderer).clone();

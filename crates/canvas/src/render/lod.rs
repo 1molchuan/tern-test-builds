@@ -5,8 +5,8 @@
 //! hundreds of sub-pixel edges per bin is what makes dense ink slow when
 //! zoomed out; the thinned copy looks the same.
 
-use stencil_gfx as gfx;
 use stencil_math::DVec2;
+use stencil_path::Path;
 
 use super::entry::to_gfx;
 use crate::{
@@ -45,16 +45,12 @@ pub fn tolerance(bucket: i32) -> f64 {
 /// Thinned copies of one path by scale bucket, built on first use; only
 /// the [`MAX_LEVELS`] buckets built last are kept.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Levels(Vec<(i32, Option<gfx::Path>)>);
+pub(super) struct Levels(Vec<(i32, Option<Path>)>);
 
 impl Levels {
 	/// The copy for `bucket`, built by `build` the first time (`None`:
 	/// draw the full path).
-	pub fn get(
-		&mut self,
-		bucket: i32,
-		build: impl FnOnce() -> Option<gfx::Path>,
-	) -> Option<&gfx::Path> {
+	pub fn get(&mut self, bucket: i32, build: impl FnOnce() -> Option<Path>) -> Option<&Path> {
 		let i = self
 			.0
 			.iter()
@@ -103,7 +99,7 @@ impl Thin {
 	/// The thinned copy to draw at `dpp` device px per local unit, `None`
 	/// to draw the full path; `ink` is the entry's ink (an ink outline's
 	/// source).
-	pub fn at(&mut self, dpp: f64, ink: Option<&Ink>) -> Option<&gfx::Path> {
+	pub fn at(&mut self, dpp: f64, ink: Option<&Ink>) -> Option<&Path> {
 		if self.mean * dpp >= DENSE_PX {
 			return None;
 		}
@@ -123,7 +119,7 @@ impl Thin {
 
 /// The center line of `ink` thinned to within `tol` local units (`None`
 /// for fewer than two points).
-pub(super) fn centerline(ink: &Ink, tol: f64) -> Option<gfx::Path> {
+pub(super) fn centerline(ink: &Ink, tol: f64) -> Option<Path> {
 	let points = flatten::simplify(&ink::centerline(ink), tol, false);
 	(points.len() >= 2)
 		.then(|| to_gfx(&geom::Path::polyline(&points, false)))

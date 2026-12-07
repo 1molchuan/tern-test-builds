@@ -3,6 +3,8 @@ use std::{path::Path, sync::Arc};
 use serde_json::json;
 use stencil_color::Rgba8;
 use stencil_math::DVec2;
+use stencil_media::{RasterOptions, Svg};
+use stencil_path::PathBuilder;
 use stencil_text::FontSystem;
 
 use super::*;
@@ -242,8 +244,8 @@ fn svg_draws_every_kind() {
 	let page = hex(Theme::new(false).chrome.page);
 	assert!(svg.contains(&format!("<rect x=\"{}\"", view_box(&svg).x)));
 	assert!(svg.contains(&format!("fill=\"{page}\"")));
-	// Well-formed enough for usvg.
-	usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+	// The native SVG parser accepts the export.
+	Svg::parse(svg.as_bytes(), None).unwrap();
 }
 
 #[test]
@@ -257,7 +259,7 @@ fn svg_and_png_draw_every_form() {
 			b.shape(mirrored).rotation = 0.5;
 			let doc = b.doc(look);
 			let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
-			usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+			Svg::parse(svg.as_bytes(), None).unwrap();
 			// Only paths painted without `fill="none"` fill something: the
 			// fill, flat in either look.
 			let fills = svg
@@ -383,18 +385,11 @@ fn sketch_look_draws_hand_drawn_strokes() {
 /// The glyph paths of the (one) text block after its `<title>`.
 fn glyph_paths(svg: &str) -> Vec<&str> {
 	let at = svg.find("</title>").expect("a titled text block");
-	svg[at..].split("<path ").skip(1).collect()
-}
-
-/// The leftmost x of a glyph path's points (its ink, near its pen).
-fn ink_left(path: &str) -> f64 {
-	let d = &path[path.find(" d=\"").unwrap() + 4..];
-	d[..d.find('"').unwrap()]
-		.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace())
-		.filter(|n| !n.is_empty())
-		.map(|n| n.parse::<f64>().unwrap())
-		.step_by(2)
-		.fold(f64::INFINITY, f64::min)
+	svg[at..]
+		.split("<path d=\"")
+		.skip(1)
+		.map(|path| path.split_once('"').unwrap().0)
+		.collect()
 }
 
 #[test]
@@ -408,11 +403,11 @@ fn text_exports_as_glyph_outlines_any_viewer_draws() {
 		assert!(svg.contains("<title>Sketchy</title>"), "{look:?}: {svg}");
 		assert_eq!(glyph_paths(&svg).len(), 1, "{look:?}: one line of glyphs: {svg}");
 		// A viewer without any fonts draws it.
-		let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
-		let size = tree.size().to_int_size();
-		let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
-		resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-		assert!(pixmap.pixels().iter().any(|p| p.alpha() > 0), "{look:?}: the text draws");
+		let bitmap = Svg::parse(svg.as_bytes(), None)
+			.unwrap()
+			.rasterize(&RasterOptions::default())
+			.unwrap();
+		assert!(bitmap.pixels.iter().any(|p| p.0[3] > 0), "{look:?}: the text draws");
 	}
 }
 
@@ -496,9 +491,24 @@ fn text_after_a_tab_starts_at_the_layout_tab_stop() {
 
 	let svg = svg(&doc, Some(&[boxed]), false, &Options::default(), &mut fonts).unwrap();
 	let paths = glyph_paths(&svg);
-	assert_eq!(paths.len(), 2, "a and b are runs of their own: {svg}");
+	assert_eq!(paths.len(), 1, "both glyphs share the same line path: {svg}");
+	let between = area.x + f64::midpoint(tab_stop, space);
+	let mut contour = PathBuilder::default();
+	let (mut a, mut x) = (f64::INFINITY, f64::INFINITY);
+	for d in paths[0].split_inclusive('Z') {
+		contour.clear();
+		contour.parse(d);
+		let [min, _] = contour.hull().expect("a closed glyph contour");
+		let left = f64::from(min.x);
+		if left < between {
+			a = a.min(left);
+		} else {
+			x = x.min(left);
+		}
+	}
+	assert!(a < between, "a draws before the tab stop");
 	// b's ink starts at its pen plus its left side bearing.
-	let (pen, x) = (area.x + tab_stop, ink_left(paths[1]));
+	let pen = area.x + tab_stop;
 	let bearing = f64::from(laid.size) * 0.2;
 	assert!((pen..pen + bearing).contains(&x), "b's ink at {x}, the layout puts its pen at {pen}");
 }
@@ -526,7 +536,7 @@ fn deeply_nested_groups_export_on_a_small_stack() {
 	let want = DEPTH as f64 - Options::default().padding;
 	// Less the outline's margin for strokes and sketching.
 	assert!((want - 16.0..=want).contains(&x), "{x} vs {want}");
-	usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+	Svg::parse(svg.as_bytes(), None).unwrap();
 }
 
 #[test]
@@ -541,9 +551,7 @@ fn png_decodes_at_twice_the_view_size() {
 	assert_eq!(info.height, (written.view.h * 2.0).ceil() as u32);
 }
 
-/// Chinese text draws in a face resvg can draw instead of coming out blank
-/// (on macOS, `PingFang` carries only `hvgl` outlines). Without such an
-/// installed CJK font there is nothing to check.
+/// Chinese text draws using an installed CJK face, including platform fallback.
 #[test]
 fn png_draws_chinese_text() {
 	let style = stencil_text::TextStyle {

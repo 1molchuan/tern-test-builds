@@ -1,5 +1,7 @@
 use super::*;
-use crate::{GlyphSource, Gpu, Renderer};
+use crate::{
+	DeferredPixels, DeferredRaster, GlyphSource, Gpu, Renderer, deferred_grid, deferred_id,
+};
 
 struct NoGlyphs;
 
@@ -56,26 +58,38 @@ fn held_layers_keep_their_density_under_magnification() {
 }
 
 #[test]
-fn deferred_svg_tiles_reuse_uploads_and_retire_with_source() {
+fn deferred_tiles_reuse_uploads_and_retire_with_source() {
+	#[derive(Debug)]
+	struct SolidRaster(u64);
+
+	impl DeferredRaster for SolidRaster {
+		fn id(&self) -> u64 {
+			self.0
+		}
+
+		fn bounds(&self) -> Rect {
+			Rect::new(0.0, 0.0, 32.0, 32.0)
+		}
+
+		fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels> {
+			let grid = deferred_grid(self.bounds(), scale, clip)?;
+			let [width, height] = grid.size;
+			let rgba = vec![255; width as usize * height as usize * 4];
+			Some(DeferredPixels { width, height, rgba, placement: grid.placement })
+		}
+	}
+
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	// Exercise tiling without requiring a huge viewport or allocation.
 	crate::renderer::shared_mut(&mut renderer.sh).max_dim = 16;
-	let tree = usvg::Tree::from_str(
-		r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
-		<defs><filter id="blur"><feGaussianBlur stdDeviation="1"/></filter></defs>
-		<rect x="4" y="4" width="24" height="24" fill="red" filter="url(#blur)"/>
-		</svg>"#,
-		&usvg::Options::default(),
-	)
-	.unwrap();
-	let svg = crate::Svg::new(Arc::new(tree));
+	let source: Arc<dyn DeferredRaster> = Arc::new(SolidRaster(deferred_id()));
 	let mut scene = Scene::new();
-	svg.draw(&mut scene, Rect::new(0.0, 0.0, 32.0, 32.0), None);
+	scene.deferred(&source, Affine2::IDENTITY);
 	let mut glyphs = NoGlyphs;
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
 	let uploaded = renderer.sh.images.len();
-	assert!(uploaded > 1, "visible effect output is tiled, not downscaled");
+	assert!(uploaded > 1, "visible raster output is tiled, not downscaled");
 	assert!(
 		renderer
 			.sh
@@ -94,15 +108,15 @@ fn deferred_svg_tiles_reuse_uploads_and_retire_with_source() {
 	assert!(
 		renderer
 			.sh
-			.svg_rasters
+			.deferred_rasters
 			.values()
 			.flat_map(|cache| &cache.entries)
 			.any(|entry| entry.scale == 2.0)
 	);
 	scene.clear();
-	drop(svg);
+	drop(source);
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
-	assert!(renderer.sh.svg_rasters.is_empty());
+	assert!(renderer.sh.deferred_rasters.is_empty());
 	assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
 }
 

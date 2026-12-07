@@ -1915,57 +1915,20 @@ fn clear_style_flags(doc: &mut Document, node: NodeId) {
 	n.style.cache.resume_animation = false;
 }
 
-/// SVG presentation attributes and the longhands they set, as hints. Values
-/// use CSS syntax, except that bare numbers are accepted for lengths.
-const PRESENTATION: &[(&str, Property)] = &[
-	("fill", Property::Fill),
-	("fill-opacity", Property::FillOpacity),
-	("stroke", Property::Stroke),
-	("stroke-width", Property::StrokeWidth),
-	("stroke-linecap", Property::StrokeLinecap),
-	("stroke-linejoin", Property::StrokeLinejoin),
-	("stroke-miterlimit", Property::StrokeMiterlimit),
-	("stroke-dasharray", Property::StrokeDasharray),
-	("stroke-dashoffset", Property::StrokeDashoffset),
-	("stroke-opacity", Property::StrokeOpacity),
-	("stop-color", Property::StopColor),
-	("stop-opacity", Property::StopOpacity),
-	("opacity", Property::Opacity),
-	("display", Property::Display),
-	("visibility", Property::Visibility),
-	("color", Property::Color),
-	("font-family", Property::FontFamily),
-	("font-size", Property::FontSize),
-	("font-weight", Property::FontWeight),
-	("font-style", Property::FontStyle),
-	("letter-spacing", Property::LetterSpacing),
-	("word-spacing", Property::WordSpacing),
-	("filter", Property::Filter),
-	("pointer-events", Property::PointerEvents),
-	("cursor", Property::Cursor),
-	("transform-origin", Property::TransformOrigin),
-	("rx", Property::Rx),
-	("ry", Property::Ry),
-];
-
-/// The longhand SVG presentation attribute `name` sets on a `tag` element
-/// (`width` / `height` only on `svg`), if any.
+/// The longhand a live SVG hint sets; dimensions on other tags remain geometry.
 fn presentation_property(tag: Tag, name: Atom) -> Option<Property> {
-	if !(tag == Tag::Svg || tag.is_svg_content()) {
-		return None;
+	match css::svg::presentation_property(&name.text())? {
+		Property::Width | Property::Height if !matches!(tag, Tag::Svg | Tag::Use | Tag::Symbol) => {
+			None
+		},
+		// Attribute transforms have a different grammar and origin from CSS
+		// transforms.
+		Property::Transform => None,
+		// The SVG painter resolves mask attributes in SVG user space, not as CSS
+		// images.
+		Property::MaskImage if name.is("mask") => None,
+		property => Some(property),
 	}
-	if tag == Tag::Svg {
-		if name.is("width") {
-			return Some(Property::Width);
-		}
-		if name.is("height") {
-			return Some(Property::Height);
-		}
-	}
-	PRESENTATION
-		.iter()
-		.find(|(attr, _)| name.is(attr))
-		.map(|&(_, p)| p)
 }
 
 /// Presentational hints of an SVG element: its valid presentation attributes
@@ -1978,6 +1941,38 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 	if !(tag == Tag::Svg || tag.is_svg_content()) {
 		return out;
 	}
+	if let Some(space) = n
+		.attr(Atom::new("xml:space"))
+		.and_then(crate::AttrValue::text)
+		&& let Some(space) = stencil_svg::eval::xml_space(&space)
+	{
+		out.push(css::Declaration {
+			property:  Property::WhiteSpace,
+			value:     DeclValue::Value(Value::Keyword(if space == "pre" {
+				Keyword::Pre
+			} else {
+				Keyword::Normal
+			})),
+			important: false,
+		});
+	}
+	// A shorthand is the default for any longhand not individually set.
+	for (attr, first, others) in [
+		("marker", Property::MarkerStart, &[Property::MarkerMid, Property::MarkerEnd][..]),
+		("overflow", Property::OverflowX, &[Property::OverflowY][..]),
+	] {
+		if let Some(value) = n.attr(Atom::new(attr)).and_then(crate::AttrValue::text)
+			&& let Some(value) = css::svg::parse_presentation(first, &value)
+		{
+			for property in std::iter::once(first).chain(others.iter().copied()) {
+				out.push(css::Declaration {
+					property,
+					value: DeclValue::Value(value.clone()),
+					important: false,
+				});
+			}
+		}
+	}
 	for (name, value) in &n.attrs {
 		let Some(property) = presentation_property(tag, *name) else {
 			continue;
@@ -1985,20 +1980,38 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 		let Some(text) = value.text() else {
 			continue;
 		};
-		let text = text.trim();
-		let parsed = css::parse_value(property, text).ok().or_else(|| {
-			// Presentation attributes accept unitless lengths (`font-size="21"`).
-			text
-				.parse::<f32>()
-				.is_ok()
-				.then(|| css::parse_value(property, &format!("{text}px")).ok())
-				.flatten()
-		});
-		if let Some(value) = parsed {
+		if let Some(value) = css::svg::parse_presentation(property, &text) {
 			out.push(css::Declaration { property, value: DeclValue::Value(value), important: false });
 		}
 	}
 	out
+}
+
+/// Computes an SVG instance's style with its shadow-tree parent. Rules still
+/// match the original DOM node, not its position in the instance.
+pub(crate) fn svg_instance_style(
+	doc: &Document,
+	node: NodeId,
+	parent: &ComputedStyle,
+) -> ComputedStyle {
+	let n = doc.node(node);
+	let hints = presentational_hints(n);
+	let mut style = cascade(&CascadeInput {
+		matched:     &n.style.cache.matched,
+		pseudo:      None,
+		inline:      n.inline.as_deref(),
+		hints:       &hints,
+		parent:      Some(parent),
+		initial:     &doc.styles.initial,
+		viewport:    doc.viewport,
+		blockify:    false,
+		svg_content: true,
+		old_vars:    Some(&n.style.base.vars),
+		old_values:  Some(&n.style.base.values),
+		reads_reset: Cell::new(false),
+	});
+	cascade::apply_overlay(&mut style, n.anim.overlay(), doc.viewport);
+	style
 }
 
 /// Invalidation for a changed attribute `name` of `node`
@@ -2042,7 +2055,11 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		doc.changed(node);
 	} else if !svg || tested {
 		doc.mark_style(node);
-	} else if presentation_property(tag, name).is_some() {
+	} else if presentation_property(tag, name).is_some()
+		|| name.is("marker")
+		|| name.is("overflow")
+		|| name.is("xml:space")
+	{
 		doc.mark_cascade(node);
 	} else {
 		doc.mark_paint(node);
@@ -2714,7 +2731,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				initial: &doc.styles.initial,
 				viewport: doc.viewport,
 				blockify,
-				svg_content: n.tag().is_some_and(Tag::is_svg_content),
+				svg_content: doc.is_svg_content(node),
 				old_vars: styled.then_some(&n.style.base.vars),
 				old_values: styled.then_some(&n.style.base.values),
 				reads_reset: Cell::new(false),
@@ -3933,7 +3950,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 			initial:     &doc.styles.initial,
 			viewport:    doc.viewport,
 			blockify:    false,
-			svg_content: n.tag().is_some_and(Tag::is_svg_content),
+			svg_content: doc.is_svg_content(node),
 			old_vars:    Some(&base.vars),
 			old_values:  None,
 			reads_reset: Cell::new(false),
@@ -4370,6 +4387,7 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 		letter_spacing: style.px_opt(Property::LetterSpacing, 0.0).unwrap_or(0.0),
 		word_spacing: style.px_opt(Property::WordSpacing, 0.0).unwrap_or(0.0),
 		tabular_nums,
+		small_caps: false,
 		line_height,
 		transform: match style.keyword(Property::TextTransform) {
 			Some(Keyword::Uppercase) => text::TextTransform::Uppercase,

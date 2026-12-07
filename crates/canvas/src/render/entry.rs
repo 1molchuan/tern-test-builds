@@ -7,6 +7,7 @@ use std::sync::Arc;
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
 use stencil_math::{DAffine2, DInsets, DSize, DVec2};
+use stencil_path::{Path, PathBuilder};
 use stencil_text::{FontSystem, GlyphMask};
 
 use super::lod::{self, Levels, Thin};
@@ -37,7 +38,7 @@ pub(super) enum Draw {
 #[derive(Clone, Debug)]
 pub(super) struct Part {
 	/// The geometry, local.
-	pub path:  gfx::Path,
+	pub path:  Path,
 	/// Fill or stroke.
 	pub draw:  Draw,
 	/// The color, resolved for the theme.
@@ -64,7 +65,7 @@ impl InkLod {
 	/// The center line to draw at `dpp` device px per local unit, thinned
 	/// for its scale and built on first use (`None` for fewer than two
 	/// points).
-	pub fn line(&mut self, dpp: f64) -> Option<&gfx::Path> {
+	pub fn line(&mut self, dpp: f64) -> Option<&Path> {
 		let b = lod::bucket(dpp);
 		let Self { lines, ink, .. } = self;
 		lines.get(b, || lod::centerline(ink, lod::tolerance(b)))
@@ -362,27 +363,14 @@ fn overflows(layout: &TextLayout, area: DRect) -> bool {
 }
 
 /// `path` as a retained `gfx` path (`None` when it draws nothing).
-pub(super) fn to_gfx(path: &geom::Path) -> Option<gfx::Path> {
-	let mut b = gfx::PathBuilder::with_capacity(path.els.len(), path.els.len() * 2);
-	let f = |p: DVec2| (p.x as f32, p.y as f32);
+pub(super) fn to_gfx(path: &geom::Path) -> Option<Path> {
+	let mut b = PathBuilder::with_capacity(path.els.len());
 	for el in &path.els {
 		match *el {
-			geom::El::Move(p) => {
-				let (x, y) = f(p);
-				b.move_to(x, y);
-			},
-			geom::El::Line(p) => {
-				let (x, y) = f(p);
-				b.line_to(x, y);
-			},
-			geom::El::Quad(c, p) => {
-				let ((cx, cy), (x, y)) = (f(c), f(p));
-				b.quad_to(cx, cy, x, y);
-			},
-			geom::El::Cubic(c1, c2, p) => {
-				let ((ax, ay), (bx, by), (x, y)) = (f(c1), f(c2), f(p));
-				b.cubic_to(ax, ay, bx, by, x, y);
-			},
+			geom::El::Move(p) => b.move_to(p.as_vec2()),
+			geom::El::Line(p) => b.line_to(p.as_vec2()),
+			geom::El::Quad(c, p) => b.quad_to(c.as_vec2(), p.as_vec2()),
+			geom::El::Cubic(c1, c2, p) => b.cubic_to(c1.as_vec2(), c2.as_vec2(), p.as_vec2()),
 			geom::El::Close => b.close(),
 		}
 	}

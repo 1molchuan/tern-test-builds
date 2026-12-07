@@ -1,15 +1,14 @@
-//! GPU side of the SVG noise idiom ([`Turbulence`]): one pipeline drawing
-//! Chrome's noise (`shaders/turbulence.wgsl`) into an SVG raster image.
+//! Draws [`Turbulence`] noise into deferred raster tiles on the GPU.
 //!
-//! Planning ([`Canvas::render_turbulence`]) records a render for each SVG
-//! raster cache miss; [`Canvas::encode_turbulence`] encodes them ahead of
+//! Planning ([`Canvas::render_turbulence`]) records a render for each noise
+//! tile cache miss; [`Canvas::encode_turbulence`] encodes them ahead of
 //! the canvas's planned ops, so every canvas samples finished renders in the
 //! same submission.
 
 use stencil_color::PremulRgba;
 
 use crate::{
-	Gpu,
+	DeferredGrid, Gpu, Turbulence,
 	canvas::Canvas,
 	gpu::{
 		self, Bind, BufferDesc, BufferUses, Cull, Entry, EntryKind, LayoutDesc, Load, PassDesc,
@@ -17,7 +16,6 @@ use crate::{
 	},
 	gpu_types::TurbulenceParams,
 	renderer::{Shared, TARGET_FORMAT},
-	svg::{Grid, Turbulence},
 };
 
 /// The noise pipeline and the layout of its parameters, built when the first
@@ -82,7 +80,7 @@ impl Canvas {
 		gpu: &Gpu,
 		noise: &Turbulence,
 		scale: f32,
-		grid: Grid,
+		grid: DeferredGrid,
 	) -> u64 {
 		let device = &gpu.device;
 		let pipe = sh

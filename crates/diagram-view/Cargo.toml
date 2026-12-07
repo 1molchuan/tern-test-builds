@@ -10,16 +10,15 @@ authors.workspace = true
 stencil-hash.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
-resvg.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true
 stencil-kit.workspace = true
 stencil-math.workspace = true
+stencil-media.workspace = true
+stencil-svg.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
-tiny-skia.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 
 [build-dependencies]
 stencil-cfg.workspace = true

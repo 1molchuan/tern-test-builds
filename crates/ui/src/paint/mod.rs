@@ -66,8 +66,8 @@ mod promote;
 pub(crate) mod retained;
 pub(crate) mod scrollbar;
 pub(crate) mod svg;
-mod svg_image;
 pub(crate) mod text;
+mod url_image;
 pub(crate) mod vibrancy;
 
 use std::{
@@ -86,7 +86,7 @@ pub use self::{
 	geometry::to_viewport,
 	hit::{Hits, hits},
 	masks::MaskCache,
-	svg_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
+	url_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
 };
 pub(crate) use self::{
 	convert::accent,
@@ -608,11 +608,13 @@ pub struct Raster {
 #[derive(Default)]
 pub struct Caches {
 	masks:        MaskCache,
-	urls:         svg_image::UrlCache,
-	/// SVG `text` boxes (user space) measured at their last paint.
-	texts:        HashMap<NodeId, gfx::Rect>,
-	/// User-space SVG geometry and its scale-aware preparation caches.
-	svg_paths:    HashMap<NodeId, svg::CachedPath>,
+	urls:         url_image::UrlCache,
+	/// Shaping retained for inline SVG queries and later paints.
+	texts:        svg::TextCache,
+	/// User-space SVG geometry retained across paints and queries.
+	svg_paths:    svg::Paths,
+	/// Reusable drawing arena for the shared SVG evaluator.
+	svg_scratch:  svg::Scratch,
 	/// Per transformed layer root: its raster at the last build.
 	raster:       HashMap<NodeId, Raster>,
 	glyphs:       Vec<gfx::GlyphInstance>,
@@ -982,12 +984,8 @@ impl PaintState {
 			.flatten();
 		self.removed_fragments.extend(fragment.or(parked));
 		self.caches.retained.forget(node);
-		if !self.caches.texts.is_empty() {
-			self.caches.texts.remove(&node);
-		}
-		if !self.caches.svg_paths.is_empty() {
-			self.caches.svg_paths.remove(&node);
-		}
+		self.caches.texts.remove(node);
+		self.caches.svg_paths.get_mut().remove(&node);
 		if !self.caches.raster.is_empty() {
 			self.caches.raster.remove(&node);
 		}
@@ -2341,7 +2339,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	let requested = doc.paint.dirty;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
-	svg_image::poll(doc);
+	url_image::poll(doc);
 	promote::sync(doc, frame);
 	let had_paint = invalidate(doc, frame);
 	crate::extension::prepare(doc, gpu, renderer);

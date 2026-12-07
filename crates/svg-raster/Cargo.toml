@@ -1,0 +1,21 @@
+[package]
+name = "stencil-svg-raster"
+description = "CPU rasterization and filter evaluation for resolved Stencil SVG scenes."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+stencil-color.workspace = true
+stencil-i18n.workspace = true
+stencil-math.workspace = true
+stencil-path.workspace = true
+stencil-svg.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

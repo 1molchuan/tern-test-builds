@@ -26,14 +26,16 @@ use objc2_core_foundation::{
 	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFSet, CFString, CFType, CFURL,
 	CGAffineTransform, CGSize, kCFTypeSetCallBacks,
 };
-use objc2_core_graphics::{CGDataProvider, CGFont};
+use objc2_core_graphics::{CGDataProvider, CGFont, CGPath, CGPathElement, CGPathElementType};
 use objc2_core_text::{
-	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontManagerError,
+	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames,
+	CTFontManagerCreateFontDescriptorsFromData, CTFontManagerError,
 	CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontOrientation, CTFontStylisticClass,
 	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
+use skrifa::FontRef;
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 
@@ -620,9 +622,9 @@ const HEAVY_TABLES: [&[u8; 4]; 13] = [
 	b"COLR", b"CPAL", b"hvgl",
 ];
 
-/// Tables a glyph reader without CoreText draws glyphs from (resvg: outlines,
-/// SVG documents, color bitmaps). Apple's `hvgl` outlines, the only ones
-/// `PingFang` carries on recent macOS, are not among them.
+/// Tables a glyph reader without CoreText draws glyphs from (stencil-svg:
+/// outlines, SVG documents, color bitmaps). Apple's `hvgl` outlines, the only
+/// ones `PingFang` carries on recent macOS, are not among them.
 const GLYPH_TABLES: [&[u8; 4]; 6] = [b"glyf", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"SVG "];
 
 /// Which of a CoreText font's tables [`sfnt_from_tables`] copies.
@@ -732,36 +734,143 @@ fn maps(font: &CTFont, ch: char) -> bool {
 #[derive(Default)]
 pub struct FaceHandle {
 	/// CoreText font at the base size.
-	ct: Option<Cf<CTFont>>,
+	ct:              Option<Cf<CTFont>>,
 	/// `CGFont` over the face bytes (data faces only).
-	cg: Option<Cf<CGFont>>,
+	cg:              Option<Cf<CGFont>>,
+	/// Whether this face needs CoreText rather than an sfnt outline reader.
+	native_outlines: Option<bool>,
 }
 
 impl FaceHandle {
 	/// CoreText font at the base size, created from `data` on first use.
-	fn base(&mut self, data: &[u8]) -> Option<&CTFont> {
+	fn base(&mut self, data: &[u8], index: u32) -> Option<&CTFont> {
 		if self.ct.is_none() {
-			if self.cg.is_none() {
-				self.cg = cgfont_from_data(data).map(Cf);
+			if data.starts_with(b"ttcf") {
+				let bytes = CFData::from_bytes(data);
+				// SAFETY: the input is a live Core Foundation byte buffer.
+				let descriptors = unsafe { CTFontManagerCreateFontDescriptorsFromData(&bytes) };
+				// SAFETY: the API returns an array of font descriptors.
+				let descriptors = unsafe { descriptors.cast_unchecked::<CTFontDescriptor>() };
+				let descriptor = descriptors.get(index as usize)?;
+				// SAFETY: the descriptor came from CoreText; the font matrix is
+				// absent.
+				self.ct = Some(Cf(unsafe {
+					CTFont::with_font_descriptor(&descriptor, BASE_SIZE, ptr::null())
+				}));
+			} else {
+				if self.cg.is_none() {
+					self.cg = cgfont_from_data(data).map(Cf);
+				}
+				let cg = self.cg.as_ref()?;
+				self.ct = Some(Cf(ctfont_from_cgfont(cg)));
 			}
-			let cg = self.cg.as_ref()?;
-			self.ct = Some(Cf(ctfont_from_cgfont(cg)));
 		}
 		self.ct.as_deref()
+	}
+
+	/// Creates the varied, sized font for a face with no standard outline
+	/// table, such as a system face using Apple's `hvgl` table.
+	pub fn native_outline_font(
+		&mut self,
+		data: &[u8],
+		index: u32,
+		size: f32,
+		variations: &[(Tag, f32)],
+	) -> Option<CFRetained<CTFont>> {
+		const STANDARD: [&[u8; 4]; 3] = [b"glyf", b"CFF ", b"CFF2"];
+		let native = if let Some(native) = self.native_outlines {
+			native
+		} else {
+			// Registered fonts already have their full tables. System
+			// faces omit heavy tables from the shaping sfnt.
+			let standard = FontRef::from_index(data, index).is_ok_and(|font| {
+				STANDARD
+					.iter()
+					.any(|tag| font.table_data(Tag::new(tag)).is_some())
+			});
+			let native = !standard
+				&& self.base(data, index).is_some_and(|font| {
+					!table_tags(font).into_iter().any(|tag| {
+						STANDARD
+							.iter()
+							.any(|kind| u32::from_be_bytes(**kind) == tag)
+					})
+				});
+			self.native_outlines = Some(native);
+			native
+		};
+		if !native {
+			return None;
+		}
+		Some(derive(self.base(data, index)?, f64::from(size), None, variations))
 	}
 
 	/// The face's sfnt with every table, for a face whose `data` lacks its
 	/// glyph outlines (a system face, [`Tables::Shaping`]).
 	pub fn outlines(&mut self, data: &[u8]) -> Option<Vec<u8>> {
 		self
-			.base(data)
+			.base(data, 0)
 			.map(|font| sfnt_from_tables(font, Tables::All))
 	}
 
 	/// Whether the face carries glyphs a reader without CoreText draws
 	/// ([`GLYPH_TABLES`]).
-	pub fn has_glyph_tables(&mut self, data: &[u8]) -> bool {
-		self.base(data).is_some_and(has_glyph_tables)
+	pub fn has_glyph_tables(&mut self, data: &[u8], index: u32) -> bool {
+		self.base(data, index).is_some_and(has_glyph_tables)
+	}
+}
+
+/// Streams an untransformed, y-up CoreText glyph outline into `pen`.
+pub fn native_outline_glyph<P: skrifa::outline::OutlinePen>(
+	font: &CTFont,
+	glyph: u16,
+	pen: &mut P,
+) {
+	unsafe extern "C-unwind" fn apply<P: skrifa::outline::OutlinePen>(
+		info: *mut c_void,
+		element: NonNull<CGPathElement>,
+	) {
+		// SAFETY: `CGPathApply` passes the live pen pointer and a path
+		// element valid for this call. Each element type specifies its point
+		// count.
+		unsafe {
+			let pen = &mut *info.cast::<P>();
+			let element = element.as_ref();
+			let point = |index| {
+				let p = *element.points.as_ptr().add(index);
+				(p.x as f32, p.y as f32)
+			};
+			match element.r#type {
+				CGPathElementType::MoveToPoint => {
+					let (x, y) = point(0);
+					pen.move_to(x, y);
+				},
+				CGPathElementType::AddLineToPoint => {
+					let (x, y) = point(0);
+					pen.line_to(x, y);
+				},
+				CGPathElementType::AddQuadCurveToPoint => {
+					let (cx, cy) = point(0);
+					let (x, y) = point(1);
+					pen.quad_to(cx, cy, x, y);
+				},
+				CGPathElementType::AddCurveToPoint => {
+					let (ax, ay) = point(0);
+					let (bx, by) = point(1);
+					let (x, y) = point(2);
+					pen.curve_to(ax, ay, bx, by, x, y);
+				},
+				CGPathElementType::CloseSubpath => pen.close(),
+				_ => {},
+			}
+		}
+	}
+
+	// SAFETY: a null matrix selects the identity transform. CoreText returns
+	// no path for an out-of-range glyph or one without a scalable outline.
+	if let Some(path) = unsafe { font.path_for_glyph(glyph, ptr::null()) } {
+		// SAFETY: `apply` receives the live pen pointer only during this call.
+		unsafe { CGPath::apply(Some(&path), ptr::from_mut(pen).cast(), Some(apply::<P>)) };
 	}
 }
 
@@ -829,7 +938,7 @@ fn system_face(fonts: &mut FontSystem, font: CFRetained<CTFont>) -> Option<FaceI
 	let italic = is_italic(&font);
 	let color = is_color(&font);
 	let apple_ui = postscript.starts_with('.');
-	let handle = FaceHandle { ct: Some(Cf(font)), cg: None };
+	let handle = FaceHandle { ct: Some(Cf(font)), ..FaceHandle::default() };
 	let face = Face::new(data, 0, None, italic, apple_ui, Some(color), handle)
 		.map_err(|error| {
 			tracing::warn!(family = %postscript, error = %error, "cannot parse CoreText font");
@@ -853,7 +962,7 @@ pub fn fallback(
 	presentation: Presentation,
 ) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
-	let base = face.platform.base(&face.data)?;
+	let base = face.platform.base(&face.data, face.index)?;
 	let selector = match presentation {
 		Presentation::Emoji if !emoji_presentation(ch) => Some('\u{FE0F}'),
 		Presentation::Text if emoji_presentation(ch) => Some('\u{FE0E}'),
@@ -875,7 +984,7 @@ pub fn fallback(
 /// either test are never loaded.
 pub fn drawable_fallback(fonts: &mut FontSystem, primary: FaceId, ch: char) -> Option<FaceId> {
 	let face = &mut fonts.faces[primary as usize];
-	let base = face.platform.base(&face.data)?;
+	let base = face.platform.base(&face.data, face.index)?;
 	// SAFETY: plain CoreText query; `None` selects the user's languages.
 	let list = unsafe { base.default_cascade_list_for_languages(None) }?;
 	// SAFETY: the array holds only font descriptors.
@@ -910,7 +1019,7 @@ impl Advances {
 	/// Advances of `font` (an instance of `face`) at `size` CSS px; `None`
 	/// when CoreText cannot load the face.
 	pub fn new(face: &mut Face, font: &FontInstance, size: f32) -> Option<Self> {
-		let base = face.platform.base(&face.data)?;
+		let base = face.platform.base(&face.data, face.index)?;
 		let font = derive(base, f64::from(size), None, &font.variations);
 		Some(Self { font: Cf(font), glyphs: HashMap::default() })
 	}

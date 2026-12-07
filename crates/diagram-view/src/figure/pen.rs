@@ -1,4 +1,4 @@
-//! A streamed figure drawn on shape by shape ([`gfx::SvgReveal`]) instead of
+//! A streamed figure drawn on shape by shape ([`SvgReveal`]) instead of
 //! appearing in jumps as drawings land.
 //!
 //! Shapes are drawn one after another in paint order. A shape drawn with
@@ -13,7 +13,7 @@
 //! Hurrying a shape keeps its progress and speed where they are and only
 //! brings its end closer, so no hand-off jumps.
 
-use stencil_ui::gfx::SvgReveal;
+use stencil_media::SvgReveal;
 
 /// Longest a shape keeps drawing once the next one is ready, in ms.
 const HANDOFF: f64 = 100.0;

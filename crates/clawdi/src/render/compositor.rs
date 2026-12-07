@@ -18,8 +18,9 @@ use std::{
 };
 
 use stencil_color::Rgb8;
-use stencil_math::{Affine2, DVec2, DVec3, Mat4, Size};
-use stencil_ui::gfx::{self, FillRule, LineCap, LineJoin, PathBuilder, StrokeStyle};
+use stencil_math::{DVec2, DVec3, Mat4, Size, Vec2};
+use stencil_path::{FillRule, LineCap, LineJoin, Path, PathBuilder, StrokeStyle};
+use stencil_ui::gfx;
 use tiny_skia::Transform;
 
 use crate::{
@@ -30,7 +31,7 @@ use crate::{
 		PetSkin,
 		cells::{CellMappings, CellPixelMapping},
 		dynamic::{dynamic_transform, hunting_amount, stretch_pose_peak},
-		path::numbers,
+		path::{affine, numbers},
 		rhythm::{
 			BREATHE_STEPS, KNEAD_PERIOD, KNEAD_STEPS, TAIL_STEPS, blinking, breathe_phase, ear_angles,
 			idle_tail_angle, phase,
@@ -606,12 +607,6 @@ fn solid(color: Rgb8) -> gfx::Paint {
 	gfx::Paint::Solid(color.into())
 }
 
-/// `t` as the renderer's affine: tiny-skia maps `x' = sx·x + kx·y + tx` and
-/// `y' = ky·x + sy·y + ty`.
-const fn affine(t: Transform) -> Affine2 {
-	Affine2::from_cols_array(&[t.sx, t.ky, t.kx, t.sy, t.tx, t.ty])
-}
-
 /// Drawing attributes in effect at a node.
 #[derive(Clone, Copy, Default)]
 struct Inherited {
@@ -642,7 +637,7 @@ impl Inherited {
 #[derive(Default)]
 struct GeometryCache {
 	spots: HashMap<usize, SpotPaths>,
-	paper: HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
+	paper: HashMap<usize, VecDeque<(u64, Option<Path>)>>,
 }
 
 #[derive(Default)]
@@ -656,7 +651,7 @@ struct SpotPaths {
 struct SpotRun {
 	first: usize,
 	color: Rgb8,
-	path:  Option<gfx::Path>,
+	path:  Option<Path>,
 }
 
 impl SpotPaths {
@@ -689,7 +684,7 @@ impl SpotPaths {
 }
 
 impl GeometryCache {
-	fn clip(&mut self, clip: &crate::render::scene::Clip, progress: f64) -> Option<gfx::Path> {
+	fn clip(&mut self, clip: &crate::render::scene::Clip, progress: f64) -> Option<Path> {
 		const HEIGHTS: usize = 32;
 		let Some(height) = clip.paper_height_key(progress) else {
 			// Fixed clips are already retained by the immutable pose.
@@ -806,8 +801,8 @@ impl Recorder<'_> {
 		self.draw_pattern(node, ctm);
 		if state.pose == PetPose::Idle && state.yawn != 0 && node.is("face-js") {
 			// Both idle rigs share the same face coordinates.
-			static MOUTH: LazyLock<gfx::Path> =
-				LazyLock::new(|| PathBuilder::from_circle(0.0, 0.0, 1.0).unwrap());
+			static MOUTH: LazyLock<Path> =
+				LazyLock::new(|| PathBuilder::from_circle(Vec2::ZERO, 1.0).unwrap());
 			let open = f32::from(state.yawn) / 16.0;
 			let mouth = ctm.pre_translate(14.0, 18.5);
 			if self.skip_user_patches {
@@ -847,14 +842,14 @@ impl Recorder<'_> {
 		*self.ink = Some(self.ink.map_or(mapped, |ink| ink.union(&mapped)));
 	}
 
-	fn fill(&mut self, path: &gfx::Path, color: Rgb8, ctm: Transform) {
+	fn fill(&mut self, path: &Path, color: Rgb8, ctm: Transform) {
 		self.mark(path.bounds(), 0.0, ctm);
 		self
 			.scene
 			.fill_path(path, FillRule::NonZero, affine(ctm), &solid(color));
 	}
 
-	fn stroke(&mut self, path: &gfx::Path, style: Inherited, ctm: Transform) {
+	fn stroke(&mut self, path: &Path, style: Inherited, ctm: Transform) {
 		let Some(color) = style
 			.stroke
 			.and_then(|s| self.colors.resolve(Some(s), style.heat_overlay))
@@ -879,7 +874,7 @@ impl Recorder<'_> {
 			.stroke_path(path, &stroke, affine(ctm), &solid(color));
 	}
 
-	fn draw_path(&mut self, path: &gfx::Path, ctm: Transform, style: Inherited) {
+	fn draw_path(&mut self, path: &Path, ctm: Transform, style: Inherited) {
 		if let Some(color) = self.colors.resolve(style.fill, style.heat_overlay) {
 			self.fill(path, color, ctm);
 		}
@@ -971,7 +966,8 @@ impl Recorder<'_> {
 			let mut group = None;
 			let mut flush = |builder: &mut PathBuilder, group| {
 				if let Some((first, color)) = group {
-					let path = std::mem::take(builder).finish();
+					let path = builder.finish();
+					builder.clear();
 					cached.runs.push(SpotRun { first, color, path });
 				}
 			};
@@ -1015,7 +1011,8 @@ impl Recorder<'_> {
 	}
 
 	fn flush_spots(&mut self, builder: &mut PathBuilder, color: Option<Rgb8>, ctm: Transform) {
-		let path = std::mem::take(builder).finish();
+		let path = builder.finish();
+		builder.clear();
 		if let (Some(path), Some(color)) = (path, color) {
 			self.fill(&path, color, ctm);
 		}
@@ -1028,9 +1025,6 @@ impl Recorder<'_> {
 		cell_y: i32,
 		builder: &mut PathBuilder,
 	) {
-		let push = |builder: &mut PathBuilder, geometry: RectGeometry| {
-			builder.push_rect(geometry.to_rect());
-		};
 		if target.is_stretch_body {
 			match target
 				.mapping
@@ -1048,12 +1042,13 @@ impl Recorder<'_> {
 		}
 		let stamp = |builder: &mut PathBuilder| {
 			if let Some(frame) = target.frame {
-				push(builder, RectGeometry {
+				RectGeometry {
 					x:      frame.x + f64::from(cell_x) * frame.width,
 					y:      frame.y + f64::from(cell_y) * frame.height,
 					width:  frame.width,
 					height: frame.height,
-				});
+				}
+				.append(builder);
 			}
 		};
 		let Some(mapping) = target.mapping else {
@@ -1066,7 +1061,7 @@ impl Recorder<'_> {
 		{
 			Some(points) => {
 				for p in points {
-					push(builder, RectGeometry { x: p.x, y: p.y, width: 1.0, height: 1.0 });
+					RectGeometry { x: p.x, y: p.y, width: 1.0, height: 1.0 }.append(builder);
 				}
 			},
 			None if target.stamp_missing => stamp(builder),
@@ -1079,7 +1074,7 @@ impl Recorder<'_> {
 		let Some(block) = morph.block(block_x, block_y) else {
 			return;
 		};
-		builder.push_rect(block.morphed(self.state).to_rect());
+		block.morphed(self.state).append(builder);
 	}
 
 	fn draw_mochi_body_and_pattern(&mut self, ctm: Transform) {
@@ -1089,7 +1084,7 @@ impl Recorder<'_> {
 		};
 		let mut builder = PathBuilder::new();
 		for stretch_rect in &morph.paint_order {
-			builder.push_rect(stretch_rect.morphed(self.state).to_rect());
+			stretch_rect.morphed(self.state).append(&mut builder);
 		}
 		self.flush_spots(&mut builder, Some(body), ctm);
 		if self.skip_user_patches {

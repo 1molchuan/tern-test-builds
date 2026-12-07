@@ -938,7 +938,7 @@ fn has_url(value: &Value) -> bool {
 		_ => false,
 	};
 	match value {
-		Value::Url(_) => true,
+		Value::Url(_) | Value::PaintUrl(_) => true,
 		Value::Images(images) => images.iter().any(image),
 		Value::Filters(filters) => filters.iter().any(|f| match f {
 			css::FilterFn::Url(_) => true,

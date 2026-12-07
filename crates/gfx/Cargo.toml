@@ -1,27 +1,24 @@
 [package]
 name = "stencil-gfx"
-description = "Renderer and compositor on its own GPU layer over the system's graphics API: primitives, glyph atlas, layers, effects, backdrop filters, offscreen targets and readback."
+description = "GPU renderer and compositor for primitives, paths, images, glyphs, layers and effects, with offscreen rendering and readback."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 autotests = false
 
-# `usvg` is a public dependency, re-exported from `lib.rs`; tiny-skia and
-# resvg stay private.
 [dependencies]
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
 bytemuck.workspace = true
 parking_lot.workspace = true
-resvg.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-math.workspace = true
+stencil-path.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 web-time.workspace = true
 
 [build-dependencies]
@@ -146,7 +143,7 @@ custom-gpu = []
 # runs edited shader files without rebuilding).
 shader-patch = []
 
-# One test binary for every file in tests/ (it.rs): see its docs.
+# One test binary for every renderer integration test.
 [[test]]
 name = "it"
 path = "tests/it.rs"

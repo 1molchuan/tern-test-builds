@@ -1,9 +1,7 @@
-// Chrome's SVG noise (`feTurbulence`, optionally followed by `feColorMatrix`)
-// into one SVG raster image: Skia's Perlin noise shader at float precision,
-// its 8-bit premultiplied store, then the color filters Blink folds into the
-// draw of that result (the color matrix and every `color-interpolation-filters`
-// conversion), unpremultiplied and in float. Output: premultiplied sRGB.
-// Parameters: `TurbulenceParams` (gpu_types.rs), built by svg/turbulence.rs.
+// Draws a deferred tile using Skia's Perlin noise at float precision, then
+// folds color space conversions and a color matrix over the quantized
+// 8-bit premultiplied noise as straight colors. Output: premultiplied sRGB.
+// Parameters: `TurbulenceParams` (gpu_types.rs), built by turbulence.rs.
 
 const FRACTAL: u32 = 1u;
 const STITCH: u32 = 2u;
@@ -103,7 +101,7 @@ fn noise(p: vec2<f32>) -> vec4<f32> {
 	var ratio = 1.0;
 	let stitched = (u.flags & STITCH) != 0u;
 	let fractal = (u.flags & FRACTAL) != 0u;
-	// Blink caps octaves at nine even if the SVG asks for more.
+	// Higher octaves are not visible at 8-bit output precision.
 	let octaves = min(u.octaves, 9u);
 	for (var octave = 0u; octave < octaves; octave++) {
 		let lo = floor(v);

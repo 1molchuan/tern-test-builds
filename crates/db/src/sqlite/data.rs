@@ -358,14 +358,7 @@ pub fn image(bytes: &[u8]) -> Option<Image> {
 
 /// The intrinsic size of the SVG (or gzip-compressed SVGZ) `bytes` hold.
 pub fn svg_size(bytes: &[u8]) -> Option<Size> {
-	let gzip = bytes.starts_with(&[0x1f, 0x8b]);
-	let head = &bytes[..bytes.len().min(4096)];
-	if !gzip && !head.array_windows().any(|w| w == b"<svg") {
-		return None;
-	}
-	stencil_image::svg::Svg::parse(bytes)
-		.ok()
-		.map(|svg| svg.size())
+	stencil_svg::probe(bytes)
 }
 
 /// A byte count as people read it: `512.00 B`, `1.50 KiB` (DB4S

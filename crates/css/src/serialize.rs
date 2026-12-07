@@ -36,9 +36,10 @@ use crate::{
 	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ConicGradient,
 	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
 	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
-	MediaQuery, Nth, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
-	RadialSize, RepeatStyle, Scheme, ScrollAxis, Scroller, Selector, Shadow, StepPosition, Syntax,
-	TextFit, Timeline, TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
+	MediaQuery, Nth, PaintFallback, Position, Property, PseudoClass, PseudoElement, RadialGradient,
+	RadialShape, RadialSize, RepeatStyle, Scheme, ScrollAxis, Scroller, Selector, Shadow,
+	StepPosition, Syntax, TextFit, Timeline, TimingFunction, TrackSize, TransformFn,
+	TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -756,8 +757,9 @@ impl Property {
 	/// `contain-intrinsic-size`) writes one value when both are equal
 	/// (Chrome's `overscroll-behavior: none none` reads back `none`); `grid`
 	/// writes the one of its forms the values fit ([`write_grid`]),
-	/// `text-box` its shortest form ([`write_text_box`]); the others write
-	/// every longhand's value, space-separated.
+	/// `text-box` its shortest form ([`write_text_box`]), and `marker` writes
+	/// a single shared value or nothing if the longhands differ. The others
+	/// write every longhand's value, space-separated.
 	#[must_use]
 	pub fn shorthand_css<'v>(self, values: &'v [&'v Value]) -> impl Display + 'v {
 		fmt::from_fn(move |f| {
@@ -766,6 +768,13 @@ impl Property {
 			}
 			if let (Self::TextBox, &[trim, edge]) = (self, values) {
 				return write_text_box(trim, edge, f);
+			}
+			if let (Self::Marker, &[start, mid, end]) = (self, values) {
+				return if start == mid && mid == end {
+					write!(f, "{}", start.css(Self::MarkerStart))
+				} else {
+					Ok(())
+				};
 			}
 			let pair = matches!(
 				self,
@@ -905,6 +914,15 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::Percentage(p) => write!(f, "{p}%"),
 		Value::Color(c) => write!(f, "{}", CssColor(*c)),
 		Value::Url(u) => write!(f, "{}", Url(u)),
+		Value::PaintUrl(paint) => {
+			let (url, fallback) = paint.as_ref();
+			write!(f, "{} ", Url(url))?;
+			match fallback {
+				PaintFallback::None => f.write_str(Keyword::None.name()),
+				PaintFallback::CurrentColor => f.write_str(Keyword::CurrentColor.name()),
+				PaintFallback::Color(c) => write!(f, "{}", CssColor(*c)),
+			}
+		},
 		Value::Position(p) => write!(f, "{p}"),
 		Value::Remembered(None) => f.write_str("auto none"),
 		Value::Remembered(Some(l)) => write!(f, "auto {l}"),
@@ -926,6 +944,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 					| P::ScrollSnapAlign
 					| P::GridAutoFlow
 					| P::TextBoxEdge
+					| P::PaintOrder
 					| P::AlignContent
 					| P::JustifyContent,
 				) => " ",
@@ -979,6 +998,16 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::GridPlacement(start, GridLine::Auto) => write!(f, "{start}"),
 		Value::GridPlacement(start, end) => write!(f, "{start} / {end}"),
 		Value::FontFamilies(list) => write!(f, "{}", Sep(list, ", ")),
+		Value::FontVariations(list) => {
+			for (i, (tag, value)) in list.iter().enumerate() {
+				if i != 0 {
+					f.write_str(", ")?;
+				}
+				let tag = str::from_utf8(tag).map_err(|_| fmt::Error)?;
+				write!(f, "{} {value}", Quoted(tag))?;
+			}
+			Ok(())
+		},
 		Value::Content(list) => write!(f, "{}", Sep(list, " ")),
 		Value::Dashes(list) => write_list(list, ", ", f),
 		Value::ClipInset(rect) => write!(f, "{rect}"),
@@ -2058,15 +2087,66 @@ mod tests {
 		all(Property::ListStyleType, &["\"-\"", "disc", "\"\\\"\"", "none"]);
 		all(Property::WillChange, &["transform, opacity", "auto"]);
 		all(Property::ScrollbarColor, &["red blue", "#0008 rgb(1 2 3 / 0.5)", "auto"]);
-		all(Property::Fill, &["url(#grad)", "none", "red", "currentcolor"]);
-		all(Property::Stroke, &["url(\"a b.svg#x\")"]);
+	}
+
+	#[test]
+	fn svg_paint_servers() {
+		all(Property::Fill, &[
+			"url(#grad)",
+			"none",
+			"red",
+			"currentcolor",
+			"context-fill",
+			"context-stroke",
+			"url(#g) none",
+			"url(#g) currentColor",
+			"url(#g) red",
+		]);
+		all(Property::Stroke, &["url(\"a b.svg#x\")", "url(\"a b.svg#x\") #1234"]);
+		assert_eq!(parse_value(Property::Fill, "url(#g)").ok(), Some(Value::Url("#g".into())));
+		assert!(matches!(
+			parse_value(Property::Fill, "url(#g) red"),
+			Ok(Value::PaintUrl(paint)) if matches!(paint.as_ref(), (url, PaintFallback::Color(_)) if url == "#g")
+		));
+		assert!(parse_value(Property::Fill, "url(#g) context-stroke").is_err());
+		assert!(parse_value(Property::Fill, "url(#g) red blue").is_err());
+	}
+
+	#[test]
+	fn svg_paint_order_and_markers() {
+		all(Property::PaintOrder, &["normal", "stroke", "markers fill", "stroke markers fill"]);
+		assert!(parse_value(Property::PaintOrder, "stroke fill stroke").is_err());
+		assert!(parse_value(Property::PaintOrder, "normal markers").is_err());
+
+		let marker = crate::parse_expanded(Property::Marker, "url(#tip)").expect("marker");
+		let url = Value::Url("#tip".into());
+		assert_eq!(marker, [
+			(Property::MarkerStart, url.clone()),
+			(Property::MarkerMid, url.clone()),
+			(Property::MarkerEnd, url.clone()),
+		]);
+		let css = Property::Marker
+			.shorthand_css(&[&url, &url, &url])
+			.to_string();
+		assert_eq!(crate::parse_expanded(Property::Marker, &css).ok(), Some(marker));
+		let none = Value::Keyword(Keyword::None);
+		assert_eq!(
+			Property::Marker
+				.shorthand_css(&[&url, &none, &url])
+				.to_string(),
+			""
+		);
+		assert!(crate::parse_expanded(Property::Marker, "url(#tip) none").is_err());
 	}
 
 	#[test]
 	fn dashes_and_clip() {
 		all(Property::StrokeDasharray, &["4 2", "4px, 2px, 1em", "none", "50%"]);
+		all(Property::StrokeLinejoin, &["miter-clip"]);
+		assert_eq!(parse_value(Property::ClipPath, "url(#c)").ok(), Some(Value::Url("#c".into())));
 		all(Property::ClipPath, &[
 			"none",
+			"url(#c)",
 			"inset(10px)",
 			"inset(1px 2px)",
 			"inset(1px 2px 3px)",

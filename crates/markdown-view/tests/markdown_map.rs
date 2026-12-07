@@ -5,15 +5,16 @@
 //! follow their host's answers in place; task boxes are toggles only for an
 //! editable view.
 
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
 use serde_json::Value;
 use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
 use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_math::Size;
+use stencil_media::Svg;
 use stencil_ui::{
 	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
-	gfx::{self, ImageData, ImageFormat, usvg},
+	gfx::{self, ImageData, ImageFormat},
 };
 
 /// Minimal app hosting the view.
@@ -177,16 +178,15 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 
 #[test]
 fn vector_images_fill_in_place_and_compare_by_shared_identity() {
-	let tree = Arc::new(
-		usvg::Tree::from_data(
-			br#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path d="M0 0H240V120Z"/></svg>"#,
-			&usvg::Options::default(),
-		)
-		.unwrap(),
-	);
-	let picture = Picture::Vector { svg: Arc::new(gfx::Svg::new(Arc::clone(&tree))) };
+	let svg = Svg::parse(
+		br#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path d="M0 0H240V120Z"/></svg>"#,
+		None,
+	)
+	.unwrap();
+	let independent = Svg::from_tree(svg.tree().clone());
+	let picture = Picture::Vector { svg };
 	assert_eq!(picture, picture.clone());
-	assert_ne!(picture, Picture::Vector { svg: Arc::new(gfx::Svg::new(tree)) });
+	assert_ne!(picture, Picture::Vector { svg: independent });
 
 	let (mut app, root) = app();
 	let answer =

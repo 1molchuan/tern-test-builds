@@ -158,6 +158,35 @@ const INK_PX: f32 = 64.0;
 const INK_ALPHA: u8 = 12;
 
 impl FontSystem {
+	/// Whether an instance can draw glyphs with their own palette.
+	pub fn vector_face_has_color(&self, font: u32) -> bool {
+		self
+			.fonts
+			.get(font as usize)
+			.is_some_and(|font| self.faces[font.face as usize].color)
+	}
+
+	/// Ordered, palette-painted outlines of a color glyph when its paint graph
+	/// is expressible as a sequence of vector fills.
+	pub fn vector_color_layers(
+		&self,
+		font: u32,
+		glyph: u16,
+		size: f32,
+	) -> Option<Vec<stencil_svg::text::ColorGlyphLayer>> {
+		let instance = self.fonts.get(font as usize)?;
+		let face = &self.faces[instance.face as usize];
+		backend::color::vector_layers(face, instance, size, glyph)
+	}
+
+	/// Draws the native bitmap or full OpenType color paint graph of a glyph
+	/// at the requested pixels per em, without text smoothing.
+	pub fn vector_color_bitmap(&mut self, font: u32, glyph: u16, px: f32) -> Option<GlyphBitmap> {
+		let instance = self.fonts.get(font as usize)?;
+		let face = &mut self.faces[instance.face as usize];
+		backend::color::rasterize(face, instance, px, glyph, 0)
+	}
+
 	/// Rasterizes the glyph identified by `key` with the platform backend;
 	/// `None` when the key is unknown or rasterization fails.
 	pub fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphBitmap> {

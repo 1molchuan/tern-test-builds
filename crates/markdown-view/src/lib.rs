@@ -125,6 +125,7 @@ use stencil_markdown::{
 	Options, RunKind, SourceMap,
 	markup::{self, Element},
 };
+use stencil_media::{Look, Svg};
 use stencil_tex::{Paint, Style};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx,
@@ -289,11 +290,11 @@ pub enum Picture {
 		/// Natural size in CSS px.
 		size: gfx::Size,
 	},
-	/// Retained SVG commands, shown at [`gfx::Svg::size`] in CSS px and
+	/// Retained SVG commands, shown at [`Svg::size`] in CSS px and
 	/// fitted to the column without rasterizing at the device scale.
 	Vector {
 		/// Shared, parsed vector image; no host-owned upload to release.
-		svg: Arc<gfx::Svg>,
+		svg: Svg,
 	},
 	/// Still loading: a placeholder holds `size` when known (no layout jump
 	/// when it arrives), else a chip shows.
@@ -309,7 +310,7 @@ impl PartialEq for Picture {
 	fn eq(&self, other: &Self) -> bool {
 		match (self, other) {
 			(Self::Ready { key: a, size: sa }, Self::Ready { key: b, size: sb }) => a == b && sa == sb,
-			(Self::Vector { svg: a }, Self::Vector { svg: b }) => Arc::ptr_eq(a, b),
+			(Self::Vector { svg: a }, Self::Vector { svg: b }) => a.ptr_eq(b),
 			(Self::Loading { size: a }, Self::Loading { size: b }) => a == b,
 			(Self::Missing, Self::Missing) => true,
 			_ => false,
@@ -795,7 +796,7 @@ enum Art {
 	/// An upload the host owns.
 	Raster(ImageKey),
 	/// A parsed vector image.
-	Vector(Arc<gfx::Svg>),
+	Vector(Svg),
 }
 
 impl Painted for FramePaint {
@@ -812,7 +813,7 @@ impl Painted for FramePaint {
 			},
 			Art::Vector(svg) => {
 				cx.scene.push_clip(rect, radii);
-				svg.draw(cx.scene, rect, None);
+				svg.drawing().draw(cx.scene, rect, &Look::default());
 				cx.scene.pop_clip();
 			},
 		}

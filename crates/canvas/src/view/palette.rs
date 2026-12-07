@@ -32,6 +32,7 @@ use stencil_kit::{
 	Button, ColorPicker, ColorSpectrumClasses, ColorSpectrumHandle, Segmented, SegmentedHandle,
 };
 use stencil_math::{DVec2, Vec2};
+use stencil_path::PathBuilder;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui,
 };
@@ -379,13 +380,13 @@ fn hex(Rgba8([r, g, b, _]): Rgba8) -> String {
 /// Appends an arc of radius `r` around `c` from screen angle `a0` to `a1`
 /// (radians, clockwise from +x as y points down) as cubics, moving to its
 /// start when `first`, else drawing a line there.
-fn arc_to(pb: &mut gfx::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: bool) {
+fn arc_to(pb: &mut PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: bool) {
 	let at = |a: f64| c + DVec2::new(a.cos(), a.sin()) * r;
 	let p = at(a0);
 	if first {
-		pb.move_to(p.x as f32, p.y as f32);
+		pb.move_to(p.as_vec2());
 	} else {
-		pb.line_to(p.x as f32, p.y as f32);
+		pb.line_to(p.as_vec2());
 	}
 	let n = ((a1 - a0).abs() / (PI / 2.0)).ceil().max(1.0);
 	let d = (a1 - a0) / n;
@@ -396,7 +397,7 @@ fn arc_to(pb: &mut gfx::PathBuilder, c: DVec2, r: f64, a0: f64, a1: f64, first: 
 		let t0 = DVec2::new(-s.sin(), s.cos()) * k;
 		let t1 = DVec2::new(-(s + d).sin(), (s + d).cos()) * k;
 		let (p1, p2) = (p0 + t0, p3 - t1);
-		pb.cubic_to(p1.x as f32, p1.y as f32, p2.x as f32, p2.y as f32, p3.x as f32, p3.y as f32);
+		pb.cubic_to(p1.as_vec2(), p2.as_vec2(), p3.as_vec2());
 	}
 }
 
@@ -425,7 +426,7 @@ impl Painted for Band {
 		let (a0, a1) = ((lo - 90.0).to_radians(), (hi - 90.0).to_radians());
 		let end = |a: f64| c + DVec2::new(a.cos(), a.sin()) * RADIUS * s;
 		let half = BAND / 2.0 * s;
-		let mut pb = gfx::PathBuilder::new();
+		let mut pb = PathBuilder::new();
 		arc_to(&mut pb, c, RADIUS * s + half, a0, a1, true);
 		arc_to(&mut pb, end(a1), half, a1, a1 + PI, false);
 		arc_to(&mut pb, c, RADIUS * s - half, a1, a0, false);
@@ -479,7 +480,7 @@ impl Painted for Ring {
 		};
 		for i in 0..HUES {
 			let a = f64::from(i) * step - PI / 2.0;
-			let mut pb = gfx::PathBuilder::new();
+			let mut pb = PathBuilder::new();
 			// A hair past the next part, so no seams show.
 			arc_to(&mut pb, c, radius, a, a + step * 1.15, true);
 			let Some(path) = pb.finish() else {

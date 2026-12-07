@@ -92,6 +92,7 @@ use std::{
 use stencil_i18n::tr;
 use stencil_kit::Menu;
 use stencil_math::{DVec2, Vec2};
+use stencil_media::SvgFonts;
 use stencil_text::FontSystem;
 use stencil_ui::{
 	Clipboard, Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painted,
@@ -675,7 +676,7 @@ impl CanvasView {
 		};
 		// ⇧⌘V on a canvas mapping its own keys pastes in place.
 		let in_place = in_place || std::mem::take(&mut inner.state.borrow_mut().in_place);
-		let fonts = app.ui().fonts.svg_fonts();
+		let fonts = SvgFonts::of(&mut app.ui().fonts);
 		let Some(paste) = read(board, &fonts) else {
 			return false;
 		};
@@ -698,7 +699,7 @@ impl CanvasView {
 		files: Vec<Vec<u8>>,
 		at: Option<DVec2>,
 	) -> bool {
-		let fonts = app.ui().fonts.svg_fonts();
+		let fonts = SvgFonts::of(&mut app.ui().fonts);
 		let pictures: Vec<Picture> = files
 			.into_iter()
 			.filter_map(|bytes| Picture::decode(bytes, &fonts))
@@ -1272,7 +1273,7 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			};
 			let origin = inner.sync_size(ui);
 			let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
-			let fonts = ui.fonts.svg_fonts();
+			let fonts = SvgFonts::of(&mut ui.fonts);
 			if let Some(paste) = pasteboard::dropped(data, &fonts) {
 				inner
 					.state

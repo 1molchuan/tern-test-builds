@@ -12,13 +12,11 @@
 
 #[cfg(not(coretext))]
 mod advances;
-#[cfg(not(coretext))]
-mod color;
+pub mod color;
 #[cfg(coretext)]
 mod coretext;
 #[cfg(dwrite)]
 mod dwrite;
-#[cfg(not(coretext))]
 mod outline;
 #[cfg(portable)]
 mod portable;
@@ -32,7 +30,8 @@ pub use coretext::prefetch_rasterization;
 #[cfg(coretext)]
 pub use coretext::{
 	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask, installed_families,
-	installed_generation, prefetch_families, rasterize, register_font_folder, system,
+	installed_generation, native_outline_glyph, prefetch_families, rasterize, register_font_folder,
+	system,
 };
 #[cfg(all(coretext, feature = "gfx"))]
 pub use coretext::{prepare_raster, rasterize_prepared};
@@ -52,4 +51,4 @@ const MAX_EDGE: f64 = 2048.0;
 /// Transparent margin around the glyph bounds before cropping, in device px.
 const PAD: f64 = 2.0;
 /// Horizontal shear of synthetic italic (x += `SKEW` · y, y up), like Skia.
-const SKEW: f32 = 0.25;
+pub const SKEW: f32 = 0.25;

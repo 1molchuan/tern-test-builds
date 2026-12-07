@@ -1,7 +1,10 @@
-//! Content commands: glyph runs, SVG rasters, nodes, images, masks, strokes,
-//! folds.
+//! Content commands: glyph runs, deferred rasters, nodes, images, masks,
+//! strokes, folds.
 
 use super::*;
+use crate::{
+	DeferredPixels, DeferredRaster, ImageData, ImageFormat, ImageId, deferred_grid, stretch,
+};
 
 impl Canvas {
 	/// Plans a glyph run whose command hashes to `hash`. An unclipped run
@@ -265,14 +268,13 @@ impl Canvas {
 		*wrote = GlyphWrites::Mixed { stack: end - kept..end, paint };
 	}
 
-	/// Evaluates only retained raster/effect commands, at the active surface's
-	/// final scale. Ordinary SVG geometry never reaches this path.
-	pub(super) fn plan_svg_raster(
+	/// Evaluates a retained pixel source at the active surface's final scale.
+	pub(super) fn plan_deferred_raster(
 		&mut self,
 		sh: &mut Access<'_>,
 		surf: &mut Surf,
-		source: &Arc<crate::svg::DeferredSvg>,
-		transform: stencil_math::Affine2,
+		source: &Arc<dyn DeferredRaster>,
+		transform: Affine2,
 	) {
 		let [a, b, c, d, x, y] = transform.to_cols_array();
 		if ![a, b, c, d, x, y].iter().all(|v| v.is_finite())
@@ -287,7 +289,7 @@ impl Canvas {
 			Vec4::new(x, y, 0.0, 1.0),
 		);
 		let bounds = source.bounds();
-		let scale = surf.scale * crate::path::stretch(transform);
+		let scale = surf.scale * stretch(transform);
 		if !scale.is_finite() || scale <= 0.0 || bounds.is_empty() {
 			return;
 		}
@@ -297,9 +299,9 @@ impl Canvas {
 			return;
 		}
 		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
-		// Canvases drawing SVG rasters are planned with write access.
+		// Canvases drawing deferred rasters are planned with write access.
 		let Some((sh, gpu)) = sh.write() else {
-			debug_assert!(false, "an SVG raster planned without write access to the shared state");
+			debug_assert!(false, "a deferred raster planned without write access to the shared state");
 			return;
 		};
 		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
@@ -307,6 +309,7 @@ impl Canvas {
 		// Leave two further texels for outward float-grid rounding in the
 		// source, so upload never silently crops at the GPU dimension limit.
 		let edge = i64::from(sh.max_dim.saturating_sub(4).max(1));
+		let id = source.id();
 		let mut top = need[1];
 		while top < need[1] + need[3] {
 			let height = edge.min(need[1] + need[3] - top);
@@ -314,7 +317,7 @@ impl Canvas {
 			while left < need[0] + need[2] {
 				let width = edge.min(need[0] + need[2] - left);
 				let requested = [left - 1, top - 1, width + 2, height + 2];
-				let cached = sh.svg_rasters.get_mut(&source.id()).and_then(|cache| {
+				let cached = sh.deferred_rasters.get_mut(&id).and_then(|cache| {
 					cache
 						.entries
 						.iter_mut()
@@ -331,29 +334,31 @@ impl Canvas {
 						requested[3] as f32 / scale,
 					);
 					let raster = match source.turbulence() {
-						Some(noise) => source.grid(scale, clip).map(|grid| {
+						Some(noise) => deferred_grid(bounds, scale, clip).map(|grid| {
 							let image = self.render_turbulence(sh, gpu, noise, scale, grid);
-							(crate::ImageId(image), grid.placement)
+							(ImageId(image), grid.placement)
 						}),
-						None => source.rasterize(scale, clip).map(|(pixmap, placement)| {
-							let image = sh.upload_image(gpu, &crate::ImageData {
-								width:  pixmap.width(),
-								height: pixmap.height(),
-								format: crate::ImageFormat::Rgba8Premul,
-								bytes:  pixmap.take(),
-							});
-							(image, placement)
-						}),
+						None => source.rasterize(scale, clip).map(
+							|DeferredPixels { width, height, rgba, placement }| {
+								let image = sh.upload_image(gpu, &ImageData {
+									width,
+									height,
+									format: ImageFormat::Rgba8Premul,
+									bytes: rgba,
+								});
+								(image, placement)
+							},
+						),
 					};
 					raster.map(|(image, placement)| {
-						sh.svg_rasters
-							.entry(source.id())
-							.or_insert_with(|| SvgRasterCache {
+						sh.deferred_rasters
+							.entry(id)
+							.or_insert_with(|| DeferredRasterCache {
 								source:  Arc::downgrade(source),
 								entries: Vec::new(),
 							})
 							.entries
-							.push(SvgRasterEntry {
+							.push(DeferredRasterEntry {
 								rect: requested,
 								scale,
 								bounds: placement,

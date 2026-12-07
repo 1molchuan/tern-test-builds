@@ -6,8 +6,8 @@
 //!   same [`crate::geom::outline`]s, [`crate::text`] layouts and
 //!   [`crate::theme`] colors the renderer draws, text as the outlines of its
 //!   glyphs in the faces the canvas laid it out in.
-//! - [`png`]: that SVG rasterized with `resvg` ("Export PNG" and the image
-//!   flavor of copied shapes).
+//! - [`png`]: that SVG rasterized on the CPU ("Export PNG" and the image flavor
+//!   of copied shapes).
 //! - [`file`] and [`open`]: the portable single-file canvas.
 //!
 //! # The portable file
@@ -72,10 +72,9 @@ pub enum ExportError {
 	/// The selection, or the document, paints nothing.
 	#[error("{}", stencil_i18n::tr!("error.empty"))]
 	Empty,
-	/// The written SVG, or a text block's while outlining its glyphs, did not
-	/// parse (a bug in the SVG writer).
+	/// The written SVG did not parse (a bug in the SVG writer).
 	#[error("{}", stencil_i18n::tr!("error.svg", error = _0.to_string()))]
-	Svg(#[from] usvg::Error),
+	Svg(#[from] stencil_media::Error),
 	/// The raster could not be allocated.
 	#[error("{}", stencil_i18n::tr!("error.raster", width = *width, height = *height))]
 	Raster {
@@ -113,8 +112,7 @@ pub enum ExportError {
 ///
 /// # Errors
 /// [`ExportError::Empty`] when the shapes paint nothing (an empty
-/// selection or document) and no [`Options::frame`] is given
-/// ([`ExportError::Svg`] would be a bug in the SVG writer).
+/// selection or document) and no [`Options::frame`] is given.
 pub fn svg(
 	doc: &Doc,
 	ids: Option<&[Id]>,

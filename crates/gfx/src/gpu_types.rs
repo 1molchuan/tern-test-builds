@@ -68,7 +68,7 @@ pub mod fmode {
 	pub const DISPLACE: u32 = 7;
 	/// Constant color (clearing scissored damage).
 	pub const FILL: u32 = 8;
-	/// Premultiplied sRGB luminance as alpha for SVG masks.
+	/// Premultiplied sRGB luminance as mask alpha.
 	pub const LUMINANCE_TO_ALPHA: u32 = 15;
 	/// Texel copy into an inset surface; v0.xy is the target origin.
 	pub const COPY_OFFSET: u32 = 18;
@@ -184,25 +184,23 @@ impl FParams {
 
 /// Flags of [`TurbulenceParams::flags`].
 pub mod turbulence {
-	/// `fractalNoise` (else `turbulence`).
+	/// Accumulate signed noise instead of absolute values.
 	pub const FRACTAL: u32 = 1;
-	/// `stitchTiles="stitch"` over a nonempty tile.
+	/// Repeat seamlessly across a nonempty tile.
 	pub const STITCH: u32 = 2;
-	/// The noise is linearRGB (the `feTurbulence`'s
-	/// `color-interpolation-filters`).
+	/// The noise is in linear RGB.
 	pub const LINEAR: u32 = 4;
-	/// An `feColorMatrix` follows.
+	/// A color matrix follows.
 	pub const MATRIX: u32 = 8;
 	/// The color matrix runs in linearRGB.
 	pub const MATRIX_LINEAR: u32 = 16;
 }
 
-/// Uniforms of `shaders/turbulence.wgsl`: one render of an SVG noise
-/// filter ([`crate::svg::Turbulence::params`]).
+/// Uniforms of `shaders/turbulence.wgsl` for one [`crate::Turbulence`] tile.
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct TurbulenceParams {
-	/// Device px from the SVG origin to the target's top-left texel corner.
+	/// Device px from the source origin to the target's top-left texel corner.
 	pub offset:    Vec2,
 	/// Device px per user unit.
 	pub scale:     f32,

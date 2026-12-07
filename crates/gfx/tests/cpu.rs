@@ -60,9 +60,9 @@ fn scene() -> Scene {
 	scene.fill(glass, Radii::all(12.0), &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.3)));
 	scene.pop_layer();
 	let mut path = stencil_gfx::PathBuilder::new();
-	path.move_to(30.0, 100.0);
-	path.cubic_to(50.0, 70.0, 70.0, 120.0, 90.0, 90.0);
-	path.line_to(90.0, 110.0);
+	path.move_to(Vec2::new(30.0, 100.0));
+	path.cubic_to(Vec2::new(50.0, 70.0), Vec2::new(70.0, 120.0), Vec2::new(90.0, 90.0));
+	path.line_to(Vec2::new(90.0, 110.0));
 	path.close();
 	scene.fill_path(
 		&path.finish().expect("path"),

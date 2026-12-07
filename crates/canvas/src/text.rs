@@ -15,8 +15,8 @@ use std::ops::Range;
 use stencil_gfx as gfx;
 use stencil_math::DVec2;
 use stencil_text::{
-	Family, FontSystem, GlyphMask, InlineItem, LineHeight, OverflowWrap, Paragraph, ParagraphStyle,
-	TextSnap, WhiteSpace,
+	Family, FontSystem, GlyphMask, GlyphRun, InlineItem, LineHeight, OverflowWrap, Paragraph,
+	ParagraphStyle, TextSnap, WhiteSpace,
 };
 
 use crate::{
@@ -221,6 +221,14 @@ fn layout_at(
 }
 
 impl TextLayout {
+	/// Pairs each line's placement metrics with its shaped runs in visual order.
+	pub(crate) fn shaped_lines(&self) -> impl Iterator<Item = (&TextLine, &[GlyphRun])> {
+		self
+			.lines
+			.iter()
+			.zip(self.paragraph.lines.iter().map(|line| line.runs.as_slice()))
+	}
+
 	/// Where `line` starts in a box `box_w` wide, by the alignment.
 	#[must_use]
 	pub fn line_x(&self, line: &TextLine, box_w: f64) -> f64 {
@@ -250,10 +258,10 @@ impl TextLayout {
 	) {
 		let d = f64::from(density);
 		let scale = (units * d) as f32;
-		for (line, laid) in self.paragraph.lines.iter().zip(&self.lines) {
-			let x0 = origin.x + self.line_x(laid, box_w) * units;
-			let baseline = origin.y + laid.baseline * units;
-			for run in &line.runs {
+		for (line, runs) in self.shaped_lines() {
+			let x0 = origin.x + self.line_x(line, box_w) * units;
+			let baseline = origin.y + line.baseline * units;
+			for run in runs {
 				let keys = self
 					.paragraph
 					.run_glyphs(fonts, run, mask, TextSnap::None, scale);
@@ -275,10 +283,9 @@ impl TextLayout {
 	/// index into [`TextLayout::lines`]): the pen x of the leftmost glyph
 	/// drawing a byte at or after `byte`, layout units from the line's start
 	/// before alignment ([`TextLayout::line_x`]). `None` when the line draws
-	/// nothing there. Exporters place text after a tab with it, where the
-	/// layout's tab stops put it.
-	#[must_use]
-	pub fn pen_x(&self, line: usize, byte: usize) -> Option<f64> {
+	/// nothing there.
+	#[cfg(test)]
+	pub(crate) fn pen_x(&self, line: usize, byte: usize) -> Option<f64> {
 		let end = self.lines.get(line)?.range.end;
 		self
 			.paragraph

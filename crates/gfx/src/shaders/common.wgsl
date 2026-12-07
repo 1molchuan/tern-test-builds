@@ -566,8 +566,8 @@ fn mesh_paint(base: u32, p: vec2f) -> vec4f {
 	return color / max(coverage_sum, 1.0);
 }
 
-// SVG hard stops choose the last stop at an equal offset.
-fn svg_stops(base: u32, count: u32, t: f32) -> vec4f {
+// A hard stop chooses the last of the stops at an equal offset.
+fn straight_stops(base: u32, count: u32, t: f32) -> vec4f {
 	if count == 0u { return vec4f(0.0); }
 	if t < data[base].x { return data[base + 1u]; }
 	let i = stop_search(base, 2u, count, t, true);
@@ -580,8 +580,8 @@ fn svg_stops(base: u32, count: u32, t: f32) -> vec4f {
 	return mix(data[at - 1u], data[at + 1u], f);
 }
 
-// SVG uses two-circle radial gradients and straight-alpha stop interpolation.
-fn svg_gradient(base: u32, p_in: vec2f) -> vec4f {
+// Transformed gradients use two radial circles and straight-alpha stop interpolation.
+fn transformed_gradient(base: u32, p_in: vec2f) -> vec4f {
 	let h = data[base];
 	let geo = data[base + 1u];
 	let focus = data[base + 2u];
@@ -658,7 +658,7 @@ fn svg_gradient(base: u32, p_in: vec2f) -> vec4f {
 	} else if h.z > 0.5 {
 		t = fract(t);
 	}
-	let color = svg_stops(base + 5u, u32(h.y), t);
+	let color = straight_stops(base + 5u, u32(h.y), t);
 	return vec4f(color.rgb * color.a, color.a);
 }
 
@@ -683,7 +683,7 @@ fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 		return vec4f(0.0);
 	}
 	if h.x > 4.5 {
-		return paint_dither(svg_gradient(base, p_in), fp);
+		return paint_dither(transformed_gradient(base, p_in), fp);
 	}
 	if h.x > 2.5 {
 		return paint_dither(mesh_paint(base, p_in), fp);

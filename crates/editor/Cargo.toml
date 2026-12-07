@@ -28,6 +28,7 @@ stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-markdown-view.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }
+stencil-media.workspace = true
 stencil-mesh.workspace = true
 stencil-model.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
@@ -36,7 +37,7 @@ stencil-model.workspace = true
 stencil-platform.workspace = true
 stencil-os.workspace = true
 stencil-tex.workspace = true
-stencil-text = { workspace = true, features = ["svg"] }
+stencil-text.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true

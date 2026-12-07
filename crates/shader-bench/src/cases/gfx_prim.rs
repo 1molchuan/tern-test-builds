@@ -5,10 +5,11 @@
 use stencil_color::Rgba;
 use stencil_gfx::{
 	Dash, FillRule, GlyphEffect, GlyphInstance, GlyphKey, ImageData, ImageFormat, LineStyle,
-	LinearGradient, Paint, PathBuilder, RadialGradient, Radii, Rect, RenderOptions, Sampling, Scene,
-	Shadow, Size, Stop, Vec2,
+	LinearGradient, Paint, RadialGradient, Radii, Rect, RenderOptions, Sampling, Scene, Shadow,
+	Size, Stop, Vec2,
 };
 use stencil_math::Insets;
+use stencil_path::PathBuilder;
 
 use crate::harness::Case;
 
@@ -230,16 +231,14 @@ fn paths() -> Scene {
 	let mut s = Scene::new();
 	grid(100.0, 80.0, 2, |r, i| {
 		let mut p = PathBuilder::new();
-		p.move_to(r.x, r.y + r.h * 0.5);
+		let start = Vec2::new(r.x, r.y + r.h * 0.5);
+		p.move_to(start);
 		p.cubic_to(
-			r.x + r.w * 0.3,
-			r.y - r.h * 0.2,
-			r.x + r.w * 0.7,
-			r.y + r.h * 1.2,
-			r.x + r.w,
-			r.y + r.h * 0.5,
+			Vec2::new(r.x + r.w * 0.3, r.y - r.h * 0.2),
+			Vec2::new(r.x + r.w * 0.7, r.y + r.h * 1.2),
+			Vec2::new(r.x + r.w, start.y),
 		);
-		p.quad_to(r.x + r.w * 0.5, r.y + r.h, r.x, r.y + r.h * 0.5);
+		p.quad_to(Vec2::new(r.x + r.w * 0.5, r.y + r.h), start);
 		p.close();
 		let p = p.finish().expect("a finite path");
 		s.fill_path(&p, FillRule::NonZero, stencil_math::Affine2::IDENTITY, &Paint::Solid(color(i)));

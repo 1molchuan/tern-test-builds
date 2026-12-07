@@ -14,8 +14,12 @@ use std::{
 use parking_lot::Mutex;
 use stencil_color::Rgba;
 use stencil_hash::HashSet;
+use stencil_math::Affine2;
 
-use crate::{Insets, Rect, Size, Vec2, limits::MAX_SHAPES};
+use crate::{
+	DeferredRaster, Edges, FillRule, Gradient, Insets, Path, PreparedStroke, Rect, Size,
+	StrokeStyle, Vec2, limits::MAX_SHAPES, prepare_stroke,
+};
 
 /// Per-corner elliptical radii `[rx, ry]`, CSS `border-radius` order, and
 /// the corners' superellipse exponent.
@@ -517,8 +521,8 @@ pub enum Paint {
 	Radial(RadialGradient),
 	/// Conic gradient.
 	Conic(ConicGradient),
-	/// SVG gradient with its own coordinate transform, focal circle and spread.
-	SvgGradient(Arc<crate::svg::SvgGradient>),
+	/// A gradient with its own coordinate transform, focal circle and spread.
+	Gradient(Arc<Gradient>),
 	/// Vertex-colored triangles.
 	Mesh(Mesh),
 	/// A registered paint kind ([`crate::register_paint`]): its encoder
@@ -556,7 +560,7 @@ impl Paint {
 			},
 			Self::Radial(g) => g.center += d,
 			Self::Conic(g) => g.center += d,
-			Self::SvgGradient(g) => Arc::make_mut(g).translate(dx, dy),
+			Self::Gradient(g) => Arc::make_mut(g).translate(dx, dy),
 			Self::Mesh(g) => {
 				for v in Arc::make_mut(&mut g.vertices) {
 					v.position += d;
@@ -568,10 +572,10 @@ impl Paint {
 		}
 	}
 
-	/// Tiles the paint's geometry with `tile` (SVG gradients draw one tile).
+	/// Tiles the paint's geometry with `tile` when the paint supports tiling.
 	pub const fn set_tile(&mut self, tile: Tile) {
 		match self {
-			Self::Solid(_) | Self::SvgGradient(_) => {},
+			Self::Solid(_) | Self::Gradient(_) => {},
 			Self::Linear(g) => g.tile = Some(tile),
 			Self::Radial(g) => g.tile = Some(tile),
 			Self::Conic(g) => g.tile = Some(tile),
@@ -717,7 +721,8 @@ pub enum Sampling {
 	Nearest,
 }
 
-/// Dash pattern for [`Scene::stroke`] (SVG `stroke-dasharray` / `-dashoffset`).
+/// Dash pattern for [`Scene::stroke`], with alternating lengths and a starting
+/// offset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dash {
 	/// Alternating on/off lengths in logical px; odd lengths repeat twice.
@@ -732,7 +737,7 @@ pub struct Dash {
 pub enum Filter {
 	/// Four rows on straight sRGB RGBA; fifth column is bias.
 	ColorMatrix([[f32; 5]; 4]),
-	/// SVG luminance masking: premultiplied sRGB luminance becomes alpha.
+	/// Converts premultiplied sRGB luminance to alpha for luminance masks.
 	/// Unlike a straight-alpha color matrix, preserves source opacity.
 	LuminanceToAlpha,
 	/// Gaussian blur with this sigma in logical px (CSS `blur(r)` has sigma
@@ -1112,17 +1117,20 @@ pub enum Cmd {
 	PopClip,
 	FillPath {
 		path:  u32,
-		rule:  crate::FillRule,
+		rule:  FillRule,
+		edges: Edges,
 		paint: PaintRef,
 	},
 	StrokePath {
 		path:   u32,
 		stroke: u32,
+		edges:  Edges,
 		paint:  PaintRef,
 	},
 	PushPathClip {
-		path: u32,
-		rule: crate::FillRule,
+		path:  u32,
+		rule:  FillRule,
+		edges: Edges,
 	},
 	FillShape {
 		shape: u32,
@@ -1158,9 +1166,9 @@ pub enum Cmd {
 		range: Span,
 		paint: PaintRef,
 	},
-	SvgRaster {
+	Deferred {
 		source:    u32,
-		transform: stencil_math::Affine2,
+		transform: Affine2,
 	},
 	Image {
 		rect:     Rect,
@@ -1194,6 +1202,61 @@ pub enum Cmd {
 }
 
 const _: () = assert!(std::mem::size_of::<Cmd>() <= 64);
+
+/// A read-only view of a scene command, with retained payloads resolved.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum RecordedCommand<'a> {
+	/// Intersects drawing with a rounded rectangular clip.
+	PushClip(Rect, Radii),
+	/// Removes the most recently pushed clip.
+	PopClip,
+	/// Begins an offscreen layer or other compositing group.
+	PushLayer(&'a Layer),
+	/// Composites the most recently pushed layer.
+	PopLayer,
+	/// Fills a path in local paint coordinates.
+	FillPath {
+		/// The outline in its local coordinates.
+		path:      &'a Path,
+		/// How overlapping contours determine the interior.
+		rule:      FillRule,
+		/// How to sample the fill boundary.
+		edges:     Edges,
+		/// Placement of the path in the scene.
+		transform: Affine2,
+		/// The local fill paint.
+		paint:     &'a Paint,
+	},
+	/// Draws a prepared stroke along a path.
+	StrokePath {
+		/// The centerline in its local coordinates.
+		path:      &'a Path,
+		/// The stroke whose local width and joins define the outline.
+		stroke:    &'a PreparedStroke,
+		/// How to sample the stroke boundary.
+		edges:     Edges,
+		/// Placement of the path and its stroke in the scene.
+		transform: Affine2,
+		/// The local stroke paint.
+		paint:     &'a Paint,
+	},
+	/// Draws pixels evaluated at the final device scale.
+	Deferred {
+		/// The immutable source of the pixels.
+		source:    &'a Arc<dyn DeferredRaster>,
+		/// Placement of the source in the scene.
+		transform: Affine2,
+	},
+	/// A command whose payload is not available through this inspection API.
+	Other,
+}
+
+impl AsMut<Self> for Scene {
+	fn as_mut(&mut self) -> &mut Self {
+		self
+	}
+}
 
 /// The payload arrays have identical ownership/relocation rules. Keep their
 /// origin, capacity reservation and both append paths together: a new arena
@@ -1298,11 +1361,11 @@ arenas! {
 	corners: Radii,
 	layer: Arc<Layer>,
 	path: (crate::Path, stencil_math::Affine2),
-	stroke: (Arc<tiny_skia::Stroke>, u64),
+	stroke: PreparedStroke,
 	shape: ShapeSet,
 	border: (Insets, [Rgba; 4], [LineStyle; 4]),
 	shadow: Shadow,
-	svg: Arc<crate::svg::DeferredSvg>,
+	deferred: Arc<dyn DeferredRaster>,
 	fragment: Arc<Fragment>,
 	dash: Arc<Dash>,
 	#[cfg(feature = "custom-gpu")]
@@ -1437,8 +1500,8 @@ pub struct Scene {
 	paths:                    Vec<u32>,
 	/// Physical command and key fold of each locally recorded glyph run.
 	glyph_runs:               Vec<(usize, u64)>,
-	/// This scene itself needs write access while planning a deferred SVG.
-	svg_rasters:              bool,
+	/// This scene itself needs write access while planning a deferred raster.
+	deferred_rasters:         bool,
 	/// Images the scene's own draws and layer filters sample: one entry per
 	/// use, in recording order.
 	images:                   Vec<ImageId>,
@@ -1544,7 +1607,7 @@ impl Cmd {
 				id!(path, path);
 				paint(remap, p);
 			},
-			Self::StrokePath { path, stroke, paint: p } => {
+			Self::StrokePath { path, stroke, paint: p, .. } => {
 				id!(path, path);
 				id!(stroke, stroke);
 				paint(remap, p);
@@ -1569,7 +1632,7 @@ impl Cmd {
 			},
 			Self::Border { style, .. } => id!(style, border),
 			Self::Shadow { shadow, .. } => id!(shadow, shadow),
-			Self::SvgRaster { source, .. } => id!(source, svg),
+			Self::Deferred { source, .. } => id!(source, deferred),
 			Self::Image { radii, .. } => corners(remap, radii),
 			Self::Mask { paint: p, .. } => paint(remap, p),
 			#[cfg(feature = "custom-gpu")]
@@ -1632,7 +1695,7 @@ impl Scene {
 		self.structure.clear();
 		self.paths.clear();
 		self.glyph_runs.clear();
-		self.svg_rasters = false;
+		self.deferred_rasters = false;
 		self.images.clear();
 		self.slots.clear();
 		#[cfg(feature = "custom-gpu")]
@@ -1680,8 +1743,9 @@ impl Scene {
 		scene
 	}
 
-	/// Number of commands including the shared ranges.
-	pub(crate) fn command_count(&self) -> usize {
+	/// Returns the number of commands including ranges shared with other
+	/// recordings.
+	pub fn command_count(&self) -> usize {
 		self.cmds.len() + self.pieces.last().map_or(0, |p| p.end - p.before)
 	}
 
@@ -1741,6 +1805,54 @@ impl Scene {
 			.commands(at..at + 1)
 			.next()
 			.expect("a recorded command")
+	}
+
+	/// Borrows the payload of the command at `index` without exposing its
+	/// internal storage.
+	///
+	/// # Panics
+	/// Panics if `index` is not less than [`Self::command_count`].
+	pub fn inspect_command<T>(
+		&self,
+		index: usize,
+		inspect: impl FnOnce(RecordedCommand<'_>) -> T,
+	) -> T {
+		let (scene, command) = self.command(index);
+		match *command {
+			Cmd::PushClip(rect, radii) => inspect(RecordedCommand::PushClip(rect, radii)),
+			Cmd::PopClip => inspect(RecordedCommand::PopClip),
+			Cmd::PushLayer(layer) => inspect(RecordedCommand::PushLayer(scene.data.layer(layer))),
+			Cmd::PopLayer => inspect(RecordedCommand::PopLayer),
+			Cmd::FillPath { path, rule, edges, paint } => {
+				let (path, transform) = scene.data.path(path);
+				paint.with(scene, |paint| {
+					inspect(RecordedCommand::FillPath {
+						path,
+						rule,
+						edges,
+						transform: *transform,
+						paint,
+					})
+				})
+			},
+			Cmd::StrokePath { path, stroke, edges, paint } => {
+				let (path, transform) = scene.data.path(path);
+				let stroke = scene.data.stroke(stroke);
+				paint.with(scene, |paint| {
+					inspect(RecordedCommand::StrokePath {
+						path,
+						stroke,
+						edges,
+						transform: *transform,
+						paint,
+					})
+				})
+			},
+			Cmd::Deferred { source, transform } => {
+				inspect(RecordedCommand::Deferred { source: scene.data.deferred(source), transform })
+			},
+			_ => inspect(RecordedCommand::Other),
+		}
 	}
 
 	/// Reads a walk with jumps (e.g. skipping a cached layer). Sequential
@@ -1908,7 +2020,7 @@ impl Scene {
 		};
 		append_indices(&mut self.structure, &other.structure);
 		append_indices(&mut self.paths, &other.paths);
-		self.svg_rasters |= other.svg_rasters;
+		self.deferred_rasters |= other.deferred_rasters;
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
@@ -1955,7 +2067,7 @@ impl Scene {
 				let keys = run_keys(0, &self.glyphs[range.range()]);
 				self.glyph_runs.push((self.cmds.len(), keys));
 			},
-			Cmd::SvgRaster { .. } => self.svg_rasters = true,
+			Cmd::Deferred { .. } => self.deferred_rasters = true,
 			_ => {},
 		}
 		self.cmds.push(cmd);
@@ -2003,7 +2115,7 @@ impl Scene {
 		if !self.nodes.is_empty() {
 			return true;
 		}
-		self.svg_rasters
+		self.deferred_rasters
 	}
 
 	/// Notes that a recorded draw or layer filter samples `image`.
@@ -2027,7 +2139,7 @@ impl Scene {
 	/// too) once. The scene's own handles can repeat. Iteration reads the
 	/// scene's image uses and references, never its other commands, and a
 	/// referenced fragment lists what it reaches once, when first asked.
-	/// Immutable deferred SVG sources own their renderer-local uploads; they
+	/// Immutable deferred sources own their renderer-local uploads; they
 	/// have no externally mutable image revision to track here.
 	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
 		let tail = self.refs.last().map_or_default(|r| r.images as usize);
@@ -2254,16 +2366,23 @@ impl Scene {
 	/// Fills retained curves. Paint coordinates are local path user coordinates,
 	/// not offsets from the path's bounding box. Open contours close implicitly.
 	#[inline]
-	pub fn fill_path(
+	pub fn fill_path(&mut self, path: &Path, rule: FillRule, transform: Affine2, paint: &Paint) {
+		self.fill_path_edges(path, rule, transform, paint, Edges::Smooth);
+	}
+
+	/// Fills retained curves in local paint coordinates using the given edge
+	/// sampling.
+	pub fn fill_path_edges(
 		&mut self,
-		path: &crate::Path,
-		rule: crate::FillRule,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		rule: FillRule,
+		transform: Affine2,
 		paint: &Paint,
+		edges: Edges,
 	) {
 		let path = store(&mut self.data.write().path, (path.clone(), transform));
 		let paint = self.paint(paint);
-		self.push(Cmd::FillPath { path, rule, paint });
+		self.push(Cmd::FillPath { path, rule, edges, paint });
 	}
 
 	/// Strokes retained curves with local-space caps, joins, miter and dashes,
@@ -2271,46 +2390,66 @@ impl Scene {
 	#[inline]
 	pub fn stroke_path(
 		&mut self,
-		path: &crate::Path,
-		stroke: &crate::StrokeStyle,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		stroke: &StrokeStyle,
+		transform: Affine2,
 		paint: &Paint,
 	) {
 		if stroke.width <= 0.0 || !stroke.width.is_finite() {
 			return;
 		}
-		let (stroke, stroke_key) = path.stroke_style(stroke);
-		self.stroke_path_styled(path, &stroke, stroke_key, transform, paint);
+		let stroke = prepare_stroke(path, stroke);
+		self.stroke_prepared(path, &stroke, transform, paint);
 	}
 
-	/// [`Self::stroke_path`] with a style of positive finite width that
-	/// `path` interned already (`Path::stroke_style`, converted to
-	/// tiny-skia), for retained drawings that stroke it every build.
+	/// Strokes `path` with a reusable prepared style, including after trimming
+	/// the path.
 	#[inline]
-	pub(crate) fn stroke_path_styled(
+	pub fn stroke_prepared(
 		&mut self,
-		path: &crate::Path,
-		stroke: &Arc<tiny_skia::Stroke>,
-		stroke_key: u64,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		stroke: &PreparedStroke,
+		transform: Affine2,
 		paint: &Paint,
 	) {
+		self.stroke_prepared_edges(path, stroke, transform, paint, Edges::Smooth);
+	}
+
+	/// Strokes `path` with a reusable prepared style using the given edge
+	/// sampling.
+	pub fn stroke_prepared_edges(
+		&mut self,
+		path: &Path,
+		stroke: &PreparedStroke,
+		transform: Affine2,
+		paint: &Paint,
+		edges: Edges,
+	) {
+		if !stroke.is_visible() {
+			return;
+		}
 		let path = store(&mut self.data.write().path, (path.clone(), transform));
-		let stroke = store(&mut self.data.write().stroke, (Arc::clone(stroke), stroke_key));
+		let stroke = store(&mut self.data.write().stroke, stroke.clone());
 		let paint = self.paint(paint);
-		self.push(Cmd::StrokePath { path, stroke, paint });
+		self.push(Cmd::StrokePath { path, stroke, edges, paint });
 	}
 
 	/// Intersects the clip with retained curves, balanced by [`Self::pop_clip`].
 	#[inline]
-	pub fn push_path_clip(
+	pub fn push_path_clip(&mut self, path: &Path, rule: FillRule, transform: Affine2) {
+		self.push_path_clip_edges(path, rule, transform, Edges::Smooth);
+	}
+
+	/// Intersects the clip with retained curves using the given edge sampling.
+	pub fn push_path_clip_edges(
 		&mut self,
-		path: &crate::Path,
-		rule: crate::FillRule,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		rule: FillRule,
+		transform: Affine2,
+		edges: Edges,
 	) {
 		let path = store(&mut self.data.write().path, (path.clone(), transform));
-		self.push(Cmd::PushPathClip { path, rule });
+		self.push(Cmd::PushPathClip { path, rule, edges });
 	}
 
 	/// Fills a retained smooth-union analytic shape.
@@ -2449,15 +2588,11 @@ impl Scene {
 		self.glyphs(glyphs, paint);
 	}
 
-	/// Records immutable SVG pixels without decoding or allocating a texture.
+	/// Records a pixel source for evaluation at the final device scale.
 	#[inline]
-	pub(crate) fn svg_raster(
-		&mut self,
-		source: &Arc<crate::svg::DeferredSvg>,
-		transform: stencil_math::Affine2,
-	) {
-		let source = store(&mut self.data.write().svg, Arc::clone(source));
-		self.push(Cmd::SvgRaster { source, transform });
+	pub fn deferred(&mut self, source: &Arc<dyn DeferredRaster>, transform: Affine2) {
+		let source = store(&mut self.data.write().deferred, Arc::clone(source));
+		self.push(Cmd::Deferred { source, transform });
 	}
 
 	/// An uploaded image stretched over `rect`, clipped to `radii`, its

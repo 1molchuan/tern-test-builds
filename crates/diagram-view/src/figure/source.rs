@@ -1,27 +1,12 @@
-//! A figure's source text: theming, namespaces, sizing and the repair of a
-//! source still being written. Pure text work, independent of how the
-//! figure is drawn.
-//!
-//! A figure colors itself through theme tokens (`var(--fg)`, `var(--c3)`,
-//! `currentColor`) and leaves its canvas transparent; [`prepare`] resolves
-//! the tokens against a [`Palette`] textually (usvg has no `var()`), so the
-//! same source draws in every theme. While a reply streams, [`repair`]
-//! turns the source written so far into a well-formed document that draws
-//! what has arrived.
-//!
-//! Parsing never reads files or the network: `<image href>` resolves only
-//! `data:` URLs.
+//! A figure's palette and source text: intrinsic sizing, labels and repair
+//! of a source still being streamed.
 
-use std::{borrow::Cow, fmt::Write as _, ops::Range};
+use std::{borrow::Cow, ops::Range};
 
 use stencil_color::Rgba8;
 use stencil_math::Size;
-
-/// The SVG namespace, injected on a root that lacks it.
-const SVG_NS: &str = "http://www.w3.org/2000/svg";
-
-/// The `XLink` namespace, injected when a figure uses `xlink:` without it.
-const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+use stencil_media::probe;
+use stencil_svg::xml::{self, Document, ParsingOptions, XLINK_NS};
 
 /// Theme tokens a figure colors through (`var(--fg)` …), in [`Palette`]
 /// order: text, quiet text, a raised surface, hairlines, the accent, the
@@ -37,64 +22,32 @@ pub const TOKENS: [&str; 14] = [
 pub struct Palette(pub [Rgba8; TOKENS.len()]);
 
 impl Palette {
-	/// The color of token `name` (without its `--`), `None` for a name not in
-	/// [`TOKENS`].
-	pub fn get(&self, name: &str) -> Option<Rgba8> {
-		TOKENS
-			.iter()
-			.position(|token| *token == name)
-			.map(|at| self.0[at])
-	}
-
 	/// The text color (`--fg`, `currentColor`).
 	pub const fn fg(&self) -> Rgba8 {
 		self.0[0]
 	}
 }
 
-/// Parse options for figures without fonts (validation, sizing): file
-/// `href`s never resolve.
-fn bare_options() -> usvg::Options<'static> {
-	usvg::Options { image_href_resolver: image_hrefs(), ..usvg::Options::default() }
-}
-
-/// An `<image href>` resolver for `data:` URLs only: nothing a figure
-/// names is read from disk.
-pub(super) fn image_hrefs() -> usvg::ImageHrefResolver<'static> {
-	usvg::ImageHrefResolver {
-		resolve_string: Box::new(|_, _| None),
-		..usvg::ImageHrefResolver::default()
-	}
-}
-
-/// The intrinsic size in CSS px of figure `svg`, when usvg takes it.
+/// The intrinsic size in CSS px of a valid figure `svg`.
 ///
 /// Checks it is well-formed XML with an SVG root and a usable size, without
 /// laying out its content: whether a finished fence draws as a figure.
 pub fn size(svg: &str) -> Option<Size> {
-	use usvg::roxmltree::{Document, ParsingOptions};
 	let svg = normalize(svg);
-	let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
-	let doc = Document::parse_with_options(&svg, options)
+	parse_figure_xml(&svg)
 		.inspect_err(|e| tracing::debug!(error = %e, "an SVG figure is not well-formed"))
 		.ok()?;
-	let root = doc.root_element().tag_name();
-	if root.name() != "svg" || root.namespace() != Some(SVG_NS) {
-		return None;
-	}
-	root_size(&svg)
+	probe(svg.as_bytes())
 }
 
 /// The intrinsic size in CSS px figure `svg` will have, from its root tag.
 ///
-/// Read from the root start tag alone: available as soon as that tag is
-/// complete, before any content (a streamed figure holds its box from the
-/// start). `None` before then, for a root that is not `<svg>`, or a size
-/// usvg rejects.
+/// Read from the root start tag and any preceding entity declarations:
+/// available as soon as that tag is complete, before any content.
+/// `None` before then, for a root that is not `<svg>`, or for an invalid size.
 pub fn root_size(svg: &str) -> Option<Size> {
-	let doc = root_only(svg)?;
-	let tree = usvg::Tree::from_str(&normalize(&doc), &bare_options()).ok()?;
-	Some(Size::new(tree.size().width(), tree.size().height()))
+	let (tag, _) = root_tag(svg)?;
+	probe(normalize(&svg[..tag.end]).as_bytes())
 }
 
 /// What figure `svg` says it shows: its root's `aria-label`, entities
@@ -103,147 +56,50 @@ pub fn root_size(svg: &str) -> Option<Size> {
 pub fn label(svg: &str) -> Option<String> {
 	let root = root_only(svg)?;
 	let root = normalize(&root);
-	let doc = usvg::roxmltree::Document::parse(&root).ok()?;
+	let doc = parse_figure_xml(&root).ok()?;
 	let label = doc.root_element().attribute("aria-label")?.trim();
 	(!label.is_empty()).then(|| label.to_owned())
 }
 
-/// The root start tag of `svg` as a document of its own (closed right after
-/// it), once that tag is complete.
-fn root_only(svg: &str) -> Option<Cow<'_, str>> {
-	let (tag, name) = root_tag(svg)?;
-	let tag = &svg[tag];
-	Some(if tag.ends_with("/>") {
-		Cow::Borrowed(tag)
-	} else {
-		Cow::Owned(format!("{tag}</{name}>"))
+fn parse_figure_xml(svg: &str) -> Result<Document<'_>, xml::Error> {
+	Document::parse_with_options(svg, ParsingOptions {
+		allow_dtd: true,
+		..ParsingOptions::default()
 	})
 }
 
-/// Figure `svg` ready to parse for `palette`.
-///
-/// Every `var(--token)` (with or without a fallback) is replaced by the
-/// token's color (an unknown token by its fallback, else the text color);
-/// the root gets `color` (so `currentColor` is the text color) and
-/// `font-family="sans-serif"` (the UI's sans face, not usvg's Times) unless
-/// it sets them, and the SVG (and, when used, `XLink`) namespace declared.
-pub fn prepare(svg: &str, palette: &Palette) -> String {
-	declare(&themed(svg, palette), Some(palette.fg())).into_owned()
-}
-
-/// `svg` with its namespaces declared ([`prepare`] without the palette).
-fn normalize(svg: &str) -> Cow<'_, str> {
-	declare(svg, None)
-}
-
-/// `svg` with the root attributes it lacks added: the namespaces, and with
-/// text color `fg` the `color` and `font-family`.
-fn declare(svg: &str, fg: Option<Rgba8>) -> Cow<'_, str> {
-	let Some((tag, name)) = root_tag(svg) else {
-		return Cow::Borrowed(svg);
-	};
-	let attrs = attr_names(&svg[tag.clone()]);
-	let lacks = |attr: &str| !attrs.contains(&attr);
-	let mut extra = String::new();
-	if lacks("xmlns") {
-		let _ = write!(extra, " xmlns=\"{SVG_NS}\"");
-	}
-	if svg.contains("xlink:") && lacks("xmlns:xlink") {
-		let _ = write!(extra, " xmlns:xlink=\"{XLINK_NS}\"");
-	}
-	if let Some(fg) = fg {
-		if lacks("color") {
-			let _ = write!(extra, " color=\"{}\"", hex(fg));
-		}
-		if lacks("font-family") {
-			extra.push_str(" font-family=\"sans-serif\"");
-		}
-	}
-	if extra.is_empty() {
-		return Cow::Borrowed(svg);
-	}
-	let at = tag.start + 1 + name.len();
-	Cow::Owned(format!("{}{extra}{}", &svg[..at], &svg[at..]))
-}
-
-/// `#rrggbb`, or `#rrggbbaa` when translucent.
-fn hex(Rgba8([r, g, b, a]): Rgba8) -> String {
-	if a == u8::MAX {
-		format!("#{r:02x}{g:02x}{b:02x}")
+/// The prolog and root start tag of `svg`, closed right after that tag.
+/// Keep the prolog so entity references in root attributes can resolve.
+fn root_only(svg: &str) -> Option<Cow<'_, str>> {
+	let (tag, name) = root_tag(svg)?;
+	let prefix = &svg[..tag.end];
+	Some(if prefix.ends_with("/>") {
+		Cow::Borrowed(prefix)
 	} else {
-		format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-	}
+		Cow::Owned(format!("{prefix}</{name}>"))
+	})
 }
 
-/// `src` with every `var(…)` resolved against `palette`. A `var(` whose
-/// parenthesis is still open (a streamed `<style>`) stays as written.
-fn themed<'s>(src: &'s str, palette: &Palette) -> Cow<'s, str> {
-	if !src.contains("var(") {
-		return Cow::Borrowed(src);
-	}
-	let mut out = String::with_capacity(src.len());
-	let mut rest = src;
-	while let Some(at) = rest.find("var(") {
-		let word = rest[..at]
-			.bytes()
-			.next_back()
-			.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-		let args = &rest[at + 4..];
-		let close = (!word).then(|| close_paren(args)).flatten();
-		let Some(close) = close else {
-			out.push_str(&rest[..at + 4]);
-			rest = args;
-			continue;
-		};
-		out.push_str(&rest[..at]);
-		out.push_str(&resolve(&args[..close], palette));
-		rest = &args[close + 1..];
-	}
-	out.push_str(rest);
-	Cow::Owned(out)
-}
-
-/// The byte offset of the `)` closing an argument list that starts at
-/// `args` (just after its `(`).
-fn close_paren(args: &str) -> Option<usize> {
-	let mut depth = 0_usize;
-	for (at, b) in args.bytes().enumerate() {
-		match b {
-			b'(' => depth += 1,
-			b')' if depth == 0 => return Some(at),
-			b')' => depth -= 1,
-			_ => {},
-		}
-	}
-	None
-}
-
-/// The color `var(args)` stands for.
-fn resolve(args: &str, palette: &Palette) -> String {
-	let (name, fallback) = args.split_once(',').unwrap_or((args, ""));
-	if let Some(color) = name
-		.trim()
-		.strip_prefix("--")
-		.and_then(|token| palette.get(token))
+/// Declares `XLink` for figures that use its prefix without a root declaration.
+pub(super) fn normalize(svg: &str) -> Cow<'_, str> {
+	if svg.contains("xlink:")
+		&& let Some((tag, name)) = root_tag(svg)
+		&& !declares_xlink(&svg[tag.clone()])
 	{
-		return hex(color);
-	}
-	let fallback = fallback.trim();
-	if fallback.is_empty() {
-		hex(palette.fg())
+		let at = tag.start + 1 + name.len();
+		Cow::Owned(format!("{} xmlns:xlink=\"{XLINK_NS}\"{}", &svg[..at], &svg[at..]))
 	} else {
-		themed(fallback, palette).into_owned()
+		Cow::Borrowed(svg)
 	}
 }
 
-/// The names of the attributes of start tag `tag` (`<name …>`).
-fn attr_names(tag: &str) -> Vec<&str> {
+/// Whether start tag `tag` binds the `XLink` prefix.
+fn declares_xlink(tag: &str) -> bool {
 	let body = tag
 		.trim_start_matches('<')
 		.trim_end_matches('>')
 		.trim_end_matches('/');
 	let b = body.as_bytes();
-	let mut names = Vec::new();
 	// Skip the element name.
 	let mut at = b
 		.iter()
@@ -257,8 +113,8 @@ fn attr_names(tag: &str) -> Vec<&str> {
 		while at < b.len() && !b[at].is_ascii_whitespace() && b[at] != b'=' {
 			at += 1;
 		}
-		if at > start {
-			names.push(&body[start..at]);
+		if &body[start..at] == "xmlns:xlink" {
+			return true;
 		}
 		while at < b.len() && b[at].is_ascii_whitespace() {
 			at += 1;
@@ -283,7 +139,7 @@ fn attr_names(tag: &str) -> Vec<&str> {
 			at += 1;
 		}
 	}
-	names
+	false
 }
 
 /// One markup construct of a scan.
@@ -314,18 +170,32 @@ fn mark(src: &str, at: usize) -> Option<(Mark<'_>, usize)> {
 	// A tag or declaration ends at the first `>` outside quotes (and, in a
 	// declaration, outside its `[…]` internal subset).
 	let (mut quote, mut depth) = (None, 0_usize);
-	let end = rest.bytes().enumerate().skip(1).find_map(|(i, b)| {
+	let bytes = rest.as_bytes();
+	let mut end = 1;
+	loop {
+		let b = *bytes.get(end)?;
 		match (quote, b) {
 			(Some(q), _) if b == q => quote = None,
 			(Some(_), _) => {},
 			(None, b'"' | b'\'') => quote = Some(b),
 			(None, b'[') if declaration => depth += 1,
 			(None, b']') if declaration => depth = depth.saturating_sub(1),
-			(None, b'>') if depth == 0 => return Some(i),
+			(None, b'<') if depth != 0 => {
+				let subset = &rest[end..];
+				if let Some(comment) = subset.strip_prefix("<!--") {
+					end += 4 + comment.find("-->")? + 3;
+					continue;
+				}
+				if let Some(instruction) = subset.strip_prefix("<?") {
+					end += 2 + instruction.find("?>")? + 2;
+					continue;
+				}
+			},
+			(None, b'>') if depth == 0 => break,
 			_ => {},
 		}
-		None
-	})?;
+		end += 1;
+	}
 	let past = at + end + 1;
 	if declaration {
 		return Some((Mark::Other, past));
@@ -437,6 +307,9 @@ pub fn repair(partial: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_media::Svg;
+	use stencil_svg::Options;
+
 	use super::*;
 
 	const ROOT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">"#;
@@ -509,9 +382,9 @@ mod tests {
 		let source = r#"<svg width="120" height="60"><rect width="120" height="60" fill="var(--surface)"/><text x="4" y="20" font-size="14">a &amp; b</text><circle cx="90" cy="30" r="2"#;
 		for end in 0..=source.len() {
 			if let Some(svg) = repair(&source[..end]) {
-				let svg = prepare(&svg, &Palette::default());
 				assert!(size(&svg).is_some(), "{svg}");
-				usvg::Tree::from_str(&svg, &bare_options()).unwrap_or_else(|e| panic!("{e}: {svg}"));
+				Svg::parse_with(normalize(&svg).as_bytes(), Options::default())
+					.unwrap_or_else(|e| panic!("{e}: {svg}"));
 			}
 		}
 	}
@@ -541,26 +414,29 @@ mod tests {
 	}
 
 	#[test]
-	fn tokens_resolve_to_the_palette() {
-		let mut palette = Palette::default();
-		palette.0[0] = Rgba8([1, 2, 3, 255]);
-		palette.0[4] = Rgba8([16, 32, 48, 255]);
-		palette.0[2] = Rgba8([255, 255, 255, 128]);
-		let svg = prepare(
-			r#"<svg viewBox="0 0 1 1"><style>.a{fill:var(--accent)}</style><rect fill="var( --surface )" stroke="var(--nope, var(--accent))"/><text fill="var(--nope)">avar(--fg)</text></svg>"#,
-			&palette,
-		);
+	fn dtd_entities_resolve_in_figure_root_attributes() {
+		let partial = r#"<!DOCTYPE svg [
+			<!-- brackets and quotes here are not DTD syntax: ] > " -->
+			<!ENTITY viewport "0 0 640 200">
+			<!ENTITY title "Sales figures">
+		]><svg viewBox="&viewport;" aria-label="&title;"><rect"#;
+		let expected = Some(Size::new(640.0, 200.0));
+		assert_eq!(root_size(partial), expected);
+		assert_eq!(label(partial).as_deref(), Some("Sales figures"));
+
+		let finished = format!("{partial}/></svg>");
+		assert_eq!(size(&finished), expected);
+	}
+
+	#[test]
+	fn only_an_unbound_xlink_prefix_needs_a_declaration() {
+		let own = r##"<svg xmlns="http://www.w3.org/2000/svg" color="red" font-family="mono"><use xlink:href="#a"/>"##;
+		let normalized = normalize(own);
 		assert_eq!(
-			svg,
-			r##"<svg xmlns="http://www.w3.org/2000/svg" color="#010203" font-family="sans-serif" viewBox="0 0 1 1"><style>.a{fill:#102030}</style><rect fill="#ffffff80" stroke="#102030"/><text fill="#010203">avar(--fg)</text></svg>"##
-		);
-		let own = prepare(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" color="red" font-family="mono"><use xlink:href="#a"/>"##,
-			&palette,
-		);
-		assert_eq!(
-			own,
+			normalized,
 			r##"<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" color="red" font-family="mono"><use xlink:href="#a"/>"##
 		);
+		assert!(matches!(normalize(&normalized), Cow::Borrowed(_)));
+		assert!(matches!(normalize("<svg/>"), Cow::Borrowed(_)));
 	}
 }

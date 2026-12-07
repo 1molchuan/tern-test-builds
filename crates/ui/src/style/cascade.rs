@@ -480,6 +480,10 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			length(l, &mut units);
 			*l = Length::Px(l.resolve(&units.cx));
 			units.cx.percent_base = 0.0;
+		} else if let Value::Keyword(keyword) = size
+			&& let Some(px) = font_size_keyword(keyword, parent_size, zoom)
+		{
+			size = Value::Length(Length::Px(px));
 		}
 		values.set(Property::FontSize, size);
 	}
@@ -531,6 +535,25 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	}
 	let values = values.finish(input.old_values);
 	ComputedStyle { values, vars, reads_viewport: units.read_viewport, reads_scheme }
+}
+
+/// Computes CSS absolute sizes against the default 16px medium size, and
+/// relative sizes against the rezoomed parent.
+fn font_size_keyword(keyword: Keyword, parent: f32, zoom: f32) -> Option<f32> {
+	let absolute = match keyword {
+		Keyword::XxSmall => 9.0,
+		Keyword::XSmall => 10.0,
+		Keyword::Small => 13.0,
+		Keyword::Medium => 16.0,
+		Keyword::Large => 18.0,
+		Keyword::XLarge => 24.0,
+		Keyword::XxLarge => 32.0,
+		Keyword::XxxLarge => 48.0,
+		Keyword::Smaller => return Some(parent / 1.2),
+		Keyword::Larger => return Some(parent * 1.2),
+		_ => return None,
+	};
+	Some(absolute * zoom)
 }
 
 /// Whether a cascaded value goes in as it is: no unit conversion touches it

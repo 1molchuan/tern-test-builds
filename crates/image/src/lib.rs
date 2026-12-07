@@ -32,8 +32,6 @@
 //!   read from the headers without decoding a pixel. EXIF is read by a small
 //!   bounds-checked TIFF reader (`exif`), ICC names by an equally small tag
 //!   reader (`icc`).
-//! - **SVG** ([`svg`]): a parsed [`svg::Svg`] rasterized at any scale, whole or
-//!   one pixel region of it, without reparsing on zoom.
 //! - **Upload preparation** ([`Bitmap::premultiply`], [`mips`], [`halve`],
 //!   [`tile`]): premultiplied alpha, a box-filtered mip pyramid and tiles no
 //!   larger than a GPU texture.
@@ -82,7 +80,6 @@ mod ktx;
 mod mips;
 mod orient;
 mod psd;
-pub mod svg;
 mod texture;
 mod tga;
 mod tiff;
@@ -112,8 +109,7 @@ pub struct Bitmap<P = Rgba8> {
 	pub pixels: Vec<P>,
 }
 
-/// A bitmap of premultiplied pixels: what [`mips`], [`svg::Svg::rasterize`]
-/// and GPU uploads work in.
+/// A bitmap of premultiplied pixels for mip pyramids and GPU uploads.
 pub type PremulBitmap = Bitmap<PremulRgba8>;
 
 impl<P: Copy> Bitmap<P> {
@@ -363,6 +359,9 @@ pub struct Limits {
 }
 
 impl Limits {
+	/// Standard limits for embedded or untrusted images, such as SVG `<image>`
+	/// or CSS `url()`.
+	pub const EMBEDDED: Self = Self { side: 4096, pixels: 16_777_216 };
 	/// No limit beyond what the decoders can address.
 	pub const NONE: Self = Self { side: u32::MAX, pixels: u64::MAX };
 
@@ -370,9 +369,25 @@ impl Limits {
 	pub const fn allow(self, width: u32, height: u32) -> bool {
 		width <= self.side && height <= self.side && (width as u64) * (height as u64) <= self.pixels
 	}
+
+	/// Reads header dimensions without decoding pixels, returning `None` if
+	/// the header cannot be read or the dimensions exceed these limits.
+	pub fn probe(self, bytes: &[u8]) -> Option<[u32; 2]> {
+		let image = info(bytes).ok()?;
+		self
+			.allow(image.width, image.height)
+			.then_some([image.width, image.height])
+	}
+
+	/// Detects the image format and decodes to premultiplied RGBA, returning
+	/// `None` on failure or if the image exceeds these limits.
+	pub fn decode_premul(self, bytes: &[u8]) -> Option<PremulBitmap> {
+		let format = Format::sniff(bytes)?;
+		Some(decode(format, bytes, self).ok()?.premultiply())
+	}
 }
 
-/// Why decoding or rasterizing failed.
+/// Why reading or allocating an image failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
 	/// The data is not a valid image of the format (the codec's message), or
@@ -418,6 +433,22 @@ mod tests {
 		};
 		let premul = bitmap.premultiply();
 		assert_eq!(premul.pixels, [PremulRgba8([100, 50, 0, 128]), PremulRgba8([0, 0, 0, 0])]);
+	}
+
+	#[test]
+	fn probe_and_decode_premul_enforce_limits() {
+		let mut png = Vec::new();
+		encode_png(2, 1, &[Rgba8([200, 100, 0, 128]); 2], &mut png).unwrap();
+
+		assert_eq!(Limits::EMBEDDED.probe(&png), Some([2, 1]));
+		let bitmap = Limits::EMBEDDED.decode_premul(&png).unwrap();
+		assert_eq!((bitmap.width, bitmap.height), (2, 1));
+		assert_eq!(bitmap.pixels, [PremulRgba8([100, 50, 0, 128]); 2]);
+
+		for limits in [Limits { side: 1, pixels: 2 }, Limits { side: 2, pixels: 1 }] {
+			assert_eq!(limits.probe(&png), None);
+			assert!(limits.decode_premul(&png).is_none());
+		}
 	}
 
 	#[test]

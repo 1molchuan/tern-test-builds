@@ -1,18 +1,17 @@
-//! Inline SVG against resvg: each case's markup is built into the document
-//! through the DOM API (elements, attributes, classes, text; its `<style>` as
-//! a stylesheet), rendered offscreen, and compared per pixel with resvg
-//! rendering the same markup.
+//! Inline SVG built through the DOM API and compared with the native SVG CPU
+//! rasterizer or with direct pixel assertions.
 
 #![allow(
 	clippy::literal_string_with_formatting_args,
 	reason = "CSS rules in SVG markup look like format arguments"
 )]
 
-use std::{fmt::Write as _, path::Path, sync::Arc};
+use std::{fmt::Write as _, path::Path};
 
-use resvg::{tiny_skia, usvg};
 use stencil_color::{Rgba, Rgba8};
-use stencil_ui::{Document, NodeId, Tag, css::Property, gfx};
+use stencil_media::{RasterOptions, Svg, SvgFonts, Target};
+use stencil_svg::xml;
+use stencil_ui::{Document, NodeId, Tag, css::Property, gfx, svg_mount};
 
 /// Device px per CSS px.
 const SCALE: f32 = 2.0;
@@ -21,55 +20,50 @@ fn fonts_dir() -> &'static Path {
 	Path::new("../text/tests/fixtures")
 }
 
-fn tag(name: &str) -> Tag {
-	match name {
-		"svg" => Tag::Svg,
-		"g" => Tag::G,
-		"defs" => Tag::Defs,
-		"linearGradient" => Tag::LinearGradient,
-		"stop" => Tag::Stop,
-		"path" => Tag::Path,
-		"circle" => Tag::Circle,
-		"line" => Tag::Line,
-		"rect" => Tag::Rect,
-		"mask" => Tag::Mask,
-		"text" => Tag::Text,
-		other => panic!("unsupported tag {other}"),
+/// Mounts test markup, replaying fixture CSS through the live document cascade.
+fn build(doc: &mut Document, parent: NodeId, xml: &xml::Document<'_>) -> NodeId {
+	let mut spans = Vec::new();
+	let mut inline = Vec::new();
+	let mut index = 0usize;
+	for el in xml.descendants().filter(xml::Node::is_element) {
+		if el.has_tag_name("style") {
+			let errors = doc.add_sheet("case.css", el.text().unwrap_or_default());
+			assert!(errors.is_empty(), "{errors:?}");
+			spans.push(el.range());
+			continue;
+		}
+		if let Some(style) = el.attribute_node("style") {
+			spans.push(style.range());
+			inline.push((index, style.value()));
+		}
+		index += 1;
 	}
-}
-
-/// Builds `el` under `parent` with the DOM API; `<style>` content becomes a
-/// stylesheet.
-fn build(doc: &mut Document, parent: NodeId, el: usvg::roxmltree::Node<'_, '_>) -> Option<NodeId> {
-	let name = el.tag_name().name();
-	if name == "style" {
-		let errors = doc.add_sheet("case.css", el.text().unwrap_or_default());
-		assert!(errors.is_empty(), "{errors:?}");
-		return None;
-	}
-	let id = doc.create(tag(name));
-	for a in el.attributes() {
-		match a.name() {
-			"class" => a
-				.value()
-				.split_whitespace()
-				.for_each(|c| doc.add_class(id, c)),
-			"style" => doc.set_style(id, a.value()),
-			"xmlns" => {},
-			n => doc.set_attr(id, n, a.value().to_owned()),
+	let (cleaned, parsed);
+	let source = if spans.is_empty() {
+		xml
+	} else {
+		let input = xml.input_text();
+		spans.sort_unstable_by_key(|span| span.start);
+		let mut output = String::with_capacity(input.len());
+		let mut end = 0;
+		for span in spans {
+			output.push_str(&input[end..span.start]);
+			end = span.end;
+		}
+		output.push_str(&input[end..]);
+		cleaned = output;
+		parsed = xml::Document::parse(&cleaned).unwrap();
+		&parsed
+	};
+	let (root, _) = svg_mount::mount(doc, parent, None, source, None).unwrap();
+	if !inline.is_empty() {
+		let children = doc.query_all_in(root, "*").unwrap();
+		for (index, style) in inline {
+			let node = index.checked_sub(1).map_or(root, |index| children[index]);
+			doc.set_style(node, style);
 		}
 	}
-	doc.append(parent, id);
-	for child in el.children() {
-		if child.is_element() {
-			build(doc, id, child);
-		} else if let Some(t) = child.text()
-			&& !t.trim().is_empty()
-		{
-			doc.append_text(id, t);
-		}
-	}
-	Some(id)
+	root
 }
 
 /// A document with the page fonts and `svg` mounted at the top-left.
@@ -80,15 +74,15 @@ fn document(svg: &str) -> (Document, NodeId) {
 		.unwrap();
 	let errors = doc.add_sheet("base.css", "body{margin:0}svg{display:block}");
 	assert!(errors.is_empty(), "{errors:?}");
-	let xml = usvg::roxmltree::Document::parse(svg).unwrap();
+	let xml = xml::Document::parse(svg).unwrap();
 	let body = doc.body();
-	let root = build(&mut doc, body, xml.root_element()).unwrap();
+	let root = build(&mut doc, body, &xml);
 	(doc, root)
 }
 
 /// Size of the case's root `svg` in CSS px.
 fn size(svg: &str) -> (u32, u32) {
-	let xml = usvg::roxmltree::Document::parse(svg).unwrap();
+	let xml = xml::Document::parse(svg).unwrap();
 	let r = xml.root_element();
 	let n = |a: &str| r.attribute(a).unwrap().parse::<u32>().unwrap();
 	(n("width"), n("height"))
@@ -103,18 +97,24 @@ fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Im
 	renderer.render_to_image(gpu, &scene, &mut doc.fonts, w * 2, h * 2, SCALE, Rgba::WHITE)
 }
 
-/// resvg's rendering of `svg` over white (opaque, so its premultiplied
+/// Native CPU rendering of `svg` over white (opaque, so its premultiplied
 /// pixels are also straight).
-fn reference(svg: &str, w: u32, h: u32) -> Vec<Rgba8> {
-	let mut db = usvg::fontdb::Database::new();
-	db.load_font_file(fonts_dir().join("GeistVariable.ttf"))
+fn reference(doc: &mut Document, svg: &str, w: u32, h: u32) -> Vec<Rgba8> {
+	let fonts = SvgFonts::of(&mut doc.fonts);
+	let svg = Svg::parse(svg.as_bytes(), Some(&fonts)).unwrap();
+	let bitmap = svg
+		.rasterize(&RasterOptions {
+			target: Target::Scale(SCALE),
+			background: Some(Rgba::WHITE.to_rgba8()),
+			..RasterOptions::default()
+		})
 		.unwrap();
-	let opt = usvg::Options { fontdb: Arc::new(db), ..usvg::Options::default() };
-	let tree = usvg::Tree::from_str(svg, &opt).unwrap();
-	let mut pix = tiny_skia::Pixmap::new(w * 2, h * 2).unwrap();
-	pix.fill(tiny_skia::Color::WHITE);
-	resvg::render(&tree, tiny_skia::Transform::from_scale(SCALE, SCALE), &mut pix.as_mut());
-	Rgba8::vec_from_bytes(pix.take())
+	assert_eq!((bitmap.width, bitmap.height), (w * 2, h * 2));
+	bitmap
+		.pixels
+		.into_iter()
+		.map(|pixel| pixel.unpremultiply())
+		.collect()
 }
 
 /// `(mean |Δ| over all pixels, mean |Δ| over pixels either side inked)` of
@@ -139,9 +139,9 @@ fn diff(a: &[Rgba8], b: &[Rgba8]) -> (f64, f64) {
 }
 
 /// Renders `svg` with the document at time `now` and `refsvg` (the same
-/// picture in markup resvg supports) with resvg, saves both under
-/// `target/svg-tests/`, and asserts the mean differences stay under
-/// `max_all` / `max_ink`.
+/// picture in markup supported by the CPU renderer) with native rasterization,
+/// saves both under `target/svg-tests/`, and asserts the mean differences stay
+/// under `max_all` / `max_ink`.
 fn check(
 	gpu: &gfx::Gpu,
 	name: &str,
@@ -154,7 +154,7 @@ fn check(
 	let (w, h) = size(svg);
 	let (mut doc, _) = document(svg);
 	let image = ours(gpu, &mut doc, w, h, now);
-	let refr = reference(refsvg, w, h);
+	let refr = reference(&mut doc, refsvg, w, h);
 	let out = Path::new("../../target/svg-tests");
 	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
@@ -197,16 +197,10 @@ const THREAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
 </g>
 </svg>"#;
 
-/// Length of the thread's cubic in user units (resvg ignores `pathLength`,
-/// so its markup spells dashes in user units).
-const THREAD_LEN: f32 = 424.946;
-
 #[test]
 fn thread_gradient_dash_and_glow() {
 	let Some(gpu) = gpu() else { return };
-	let dash = format!("stroke-dasharray:{} {}", 0.7 * THREAD_LEN, THREAD_LEN);
 	let refsvg = THREAD
-		.replace("stroke-dasharray:0.7 1", &dash)
 		.replace("filter:blur(3px)", "filter:url(#blur)")
 		.replace(
 			"<defs>",
@@ -288,20 +282,13 @@ fn mask_reveals_filled_outline() {
 </mask></defs>
 <path class="ink" mask="url(#m1)" d="M20,84 L60,44 L110,74 L160,34 L200,64 L200,56 L160,26 L110,66 L60,36 L20,76 Z"/>
 </svg>"##;
-	// The polyline is 228.909 user units long.
-	let refsvg = svg.replace(
-		"stroke-dasharray:1 1;stroke-dashoffset:0.45",
-		"stroke-dasharray:228.909 228.909;stroke-dashoffset:103.009",
-	);
-	check(&gpu, "mask", svg, &refsvg, 0.0, 0.3, 6.0);
+	check(&gpu, "mask", svg, svg, 0.0, 0.3, 6.0);
 }
 
-/// SVG text fill, transforms and anchors. resvg has no CoreGraphics font
-/// smoothing, so the text opts into `antialiased` like the page does. Off
-/// macOS glyphs rasterize like Chrome's on Linux, which ignores the opt-in:
-/// light hinting snaps stems and baselines to whole pixels (an `l` a pixel
-/// wider than resvg draws it) and Linux's mask gamma darkens edges, so the
-/// edges differ more there; a misplaced run, anchor or fill still costs
+/// SVG text fill, transforms and anchors. The CPU reference paints outlines,
+/// whereas the atlas uses platform font smoothing. Off macOS, light hinting
+/// snaps stems and baselines to whole pixels and mask gamma darkens edges, so
+/// the edges differ more there; a misplaced run, anchor or fill still costs
 /// tens per inked pixel.
 #[test]
 fn text_fill() {
@@ -383,7 +370,7 @@ fn opacity_transition_advances_with_time() {
 }
 
 /// `.threads .pulse{animation:flow 1.6s linear infinite}` moves the dash with
-/// document time; compared against resvg at the equivalent offset.
+/// document time; compared against the CPU renderer at the equivalent offset.
 #[test]
 fn dashoffset_keyframes_advance_with_time() {
 	let Some(gpu) = gpu() else { return };
@@ -408,11 +395,9 @@ fn dashoffset_keyframes_advance_with_time() {
 	let start = offset(&doc);
 	let image = ours(&gpu, &mut doc, 200, 60, 400.0);
 	assert_ne!(start, offset(&doc), "dash offset moved");
-	// 400 ms into 1.6 s: offset 0.75 of the 184.618-unit path (resvg ignores
-	// `pathLength`).
+	// 400 ms into 1.6 s: offset 0.75 of the normalized path length.
 	let still = animated
-		.replace("animation:flow 1.6s linear infinite", "stroke-dashoffset:138.464")
-		.replace("stroke-dasharray:.2 .8", "stroke-dasharray:36.924 147.694")
+		.replace("animation:flow 1.6s linear infinite", "stroke-dashoffset:.75")
 		.replace("@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}", "");
 	let out = Path::new("../../target/svg-tests");
 	std::fs::create_dir_all(out).unwrap();
@@ -423,15 +408,11 @@ fn dashoffset_keyframes_advance_with_time() {
 		&image.pixels,
 	)
 	.unwrap();
-	stencil_image::write_png(&out.join("keyframes-ref.png"), 400, 120, &refr_of(&still)).unwrap();
-	let (all, ink) = diff(&image.pixels, &refr_of(&still));
+	let refr = reference(&mut doc, &still, 200, 60);
+	stencil_image::write_png(&out.join("keyframes-ref.png"), 400, 120, &refr).unwrap();
+	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all < 0.2 && ink < 6.0, "keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
-}
-
-/// resvg's 200×60 rendering of `svg`.
-fn refr_of(svg: &str) -> Vec<Rgba8> {
-	reference(svg, 200, 60)
 }
 
 /// Per-frame attribute writes stay cheap: presentation attributes re-run only
@@ -513,8 +494,19 @@ fn ui_macro_builds_svg_elements() {
 	let body = ui.body();
 	let r = stencil_ui::ui!(ui, body =>
 		<svg ref=svg viewBox="0 0 10 10">
-			<defs><linearGradient ref=grad id="g"><stop offset="0"/></linearGradient></defs>
-			<g transform="rotate(5)"><path ref=path d="M0 0L10 10"/><circle r="2"/><line/><rect/><text>"hi"</text></g>
+			<defs>
+				<linearGradient ref=grad id="g"><stop offset="0"/></linearGradient>
+				<radialGradient/>
+				<clipPath/>
+				<pattern/>
+				<symbol/>
+				<marker/>
+			</defs>
+			<g transform="rotate(5)">
+				<path ref=path d="M0 0L10 10"/><circle r="2"/><ellipse/>
+				<line/><polygon/><polyline/><rect/><text><tspan>"hi"</tspan></text>
+			</g>
+			<use/>
 			<mask/>
 		</svg>
 	);
@@ -545,7 +537,7 @@ fn glow_blur_scales_with_ctm_under_group_opacity() {
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><defs><filter id="b" filterUnits="userSpaceOnUse" x="-50" y="-50" width="300" height="220"><feGaussianBlur stdDeviation="6"/></filter></defs>{}</svg>"#,
 		inner.replace("style=\"filter:blur(6px)\"", "filter=\"url(#b)\"")
 	);
-	let refr = reference(&refsvg, 200, 120);
+	let refr = reference(&mut doc, &refsvg, 200, 120);
 	let out = Path::new("../../target/svg-tests");
 	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
@@ -642,4 +634,191 @@ fn a_fractional_svg_keeps_its_size_as_it_moves() {
 			"at top {top}: {ink:.1} device px² of ink, not {want:.1}"
 		);
 	}
+}
+
+/// Interior samples use CSS coordinates, away from antialiased edges.
+fn sample(image: &gfx::Image, x: u32, y: u32) -> Rgba8 {
+	image.pixel(x * 2, y * 2)
+}
+
+#[test]
+fn basic_svg_shapes_follow_live_style_and_hit_geometry() {
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="45">
+<style>.even{fill-rule:evenodd}</style>
+<ellipse cx="14" cy="12" rx="11" ry="6" fill="#f00"/>
+<polygon points="30,5 52,5 41,25" fill="#00f"/>
+<polyline points="58,20 68,6 78,20" fill="none" stroke="#008000" stroke-width="4"/>
+<path class="even" d="M84 4H98V24H84Z M87 8H95V20H87Z"/>
+<rect x="10" y="29" width="20" height="12" fill="#00f" stroke="#f00" stroke-width="6" paint-order="stroke fill"/>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let [ellipse, polygon, polyline, even, ordered] = [0, 1, 2, 3, 4].map(|i| doc.children(root)[i]);
+	doc.set_viewport(100.0, 45.0, SCALE);
+	doc.update(0.0);
+	assert_eq!(doc.hit_test(14.0, 12.0), Some(ellipse));
+	assert_eq!(doc.hit_test(14.0, 20.0), Some(root));
+	assert_eq!(doc.hit_test(41.0, 13.0), Some(polygon));
+	assert_eq!(doc.hit_test(62.0, 14.0), Some(polyline));
+	assert_eq!(doc.hit_test(90.0, 14.0), Some(root));
+	assert_eq!(doc.hit_test(85.0, 14.0), Some(even));
+
+	let Some(gpu) = gpu() else { return };
+	let image = ours(&gpu, &mut doc, 100, 45, 0.0);
+	assert_eq!(sample(&image, 14, 12), Rgba8([255, 0, 0, 255]));
+	assert_eq!(sample(&image, 41, 13), Rgba8([0, 0, 255, 255]));
+	assert_eq!(sample(&image, 12, 35), Rgba8([0, 0, 255, 255]));
+	doc.remove_attr(ordered, "paint-order");
+	let image = ours(&gpu, &mut doc, 100, 45, 16.0);
+	assert_eq!(sample(&image, 12, 35), Rgba8([255, 0, 0, 255]));
+}
+
+#[test]
+fn radial_gradient_inherits_stops_and_keeps_affine_focus() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="110" height="62">
+<defs>
+ <radialGradient id="base" cx=".5" cy=".5" r=".5" spreadMethod="reflect">
+  <stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/>
+ </radialGradient>
+ <radialGradient id="focus" href="#base" fx=".25" fy=".3" fr=".08"/>
+</defs>
+<g transform="translate(5 4) skewX(15)">
+ <rect x="0" y="0" width="80" height="50" fill="url(#focus)"/>
+</g>
+<rect x="95" y="4" width="10" height="10" fill="url(#missing) #008000"/>
+</svg>"##;
+	let (mut doc, _) = document(svg);
+	let image = ours(&gpu, &mut doc, 110, 62, 0.0);
+	let Rgba8([red, _, blue, _]) = sample(&image, 29, 19);
+	assert!(red > 225 && blue < 30, "the inherited gradient peaks at its transformed focus");
+	let Rgba8([red, _, blue, _]) = sample(&image, 82, 29);
+	assert!(blue > red, "the opposite edge is closer to the outer circle");
+	assert_eq!(sample(&image, 99, 7), Rgba8([0, 128, 0, 255]));
+}
+
+#[test]
+fn clip_rules_nested_clips_and_alpha_masks() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40">
+<style>.donut{clip-rule:evenodd}.clipped{clip-path:url(#clip)} #alpha{mask-type:alpha}</style>
+<defs>
+ <clipPath id="strip" clipPathUnits="objectBoundingBox"><rect width=".7" height="1"/></clipPath>
+ <clipPath id="clip" clipPathUnits="objectBoundingBox" clip-path="url(#strip)">
+  <path class="donut" d="M0 0H1V1H0Z M.3 .3H.6V.7H.3Z"/>
+ </clipPath>
+ <mask id="alpha" x="0" y="0" width="1" height="1"><rect x="53" width="17" height="40" fill="#000"/></mask>
+</defs>
+<rect class="clipped" x="4" y="4" width="40" height="32" fill="#00f"/>
+<rect x="53" y="4" width="40" height="32" fill="#f00" mask="url(#alpha)"/>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let image = ours(&gpu, &mut doc, 100, 40, 0.0);
+	assert_eq!(sample(&image, 10, 20), Rgba8([0, 0, 255, 255]));
+	assert_eq!(sample(&image, 20, 20), Rgba8([255, 255, 255, 255]), "even-odd clip hole");
+	assert_eq!(sample(&image, 37, 20), Rgba8([255, 255, 255, 255]), "nested strip clip");
+	assert_eq!(doc.hit_test(20.0, 20.0), Some(root));
+	assert_eq!(sample(&image, 60, 20), Rgba8([255, 0, 0, 255]), "black has alpha");
+	assert_eq!(sample(&image, 80, 20), Rgba8([255, 255, 255, 255]), "outside the alpha mask");
+}
+
+#[test]
+fn svg_use_retargets_hits_and_viewports_clip_unless_visible() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="110" height="40">
+<defs><symbol id="icon" viewBox="0 0 10 10"><rect width="14" height="100%"/></symbol>
+<use id="loop" href="#loop"/></defs>
+<use x="5" y="5" width="20" height="20" fill="#f00" xlink:href="#icon"/>
+<use href="#loop"/>
+<svg x="35" y="5" width="20" height="20" viewBox="0 0 10 10"><rect width="100%" height="16" fill="#00f"/></svg>
+<svg x="70" y="5" width="20" height="20" viewBox="0 0 10 10" overflow="visible"><rect width="16" height="100%" fill="#008000"/></svg>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let instance = doc.children(root)[1];
+	let nested = doc.children(root)[3];
+	let shape = doc.children(nested)[0];
+	let image = ours(&gpu, &mut doc, 110, 40, 0.0);
+	assert_eq!(sample(&image, 10, 10), Rgba8([255, 0, 0, 255]));
+	assert_eq!(sample(&image, 28, 10), Rgba8([255, 255, 255, 255]), "symbol clips");
+	assert_eq!(sample(&image, 41, 22), Rgba8([0, 0, 255, 255]));
+	assert_eq!(sample(&image, 41, 30), Rgba8([255, 255, 255, 255]), "nested SVG clips");
+	assert_eq!(sample(&image, 95, 10), Rgba8([0, 128, 0, 255]), "visible overflow");
+	assert_eq!(doc.hit_test(10.0, 10.0), Some(instance));
+	assert_eq!(doc.hit_test(28.0, 10.0), Some(root));
+	assert_eq!(doc.hit_test(41.0, 22.0), Some(shape));
+	assert_eq!(doc.hit_test(41.0, 30.0), Some(root));
+}
+
+#[test]
+fn patterns_tile_inside_fill_and_stroke_and_markers_take_context_paint() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="55">
+<defs>
+ <pattern id="cells" patternUnits="userSpaceOnUse" width="8" height="8" viewBox="0 0 2 2">
+  <rect width="1" height="2" fill="#00f"/>
+ </pattern>
+ <pattern id="tile" href="#cells" patternTransform="translate(2 0)"/>
+ <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8"
+  viewBox="0 0 8 8" refX="0" refY="4" orient="auto-start-reverse">
+  <polygon points="0,0 8,4 0,8" fill="context-stroke"/>
+ </marker>
+</defs>
+<rect x="2" y="2" width="35" height="20" fill="url(#tile)"/>
+<path d="M2 28H37" stroke="url(#tile)" stroke-width="4"/>
+<line x1="20" y1="42" x2="53" y2="42" stroke="#008000" stroke-width="2" marker="url(#arrow)"/>
+</svg>"##;
+	let (mut doc, _) = document(svg);
+	let image = ours(&gpu, &mut doc, 90, 55, 0.0);
+	for y in [12, 28] {
+		assert_eq!(sample(&image, 12, y), Rgba8([0, 0, 255, 255]));
+		assert_eq!(sample(&image, 16, y), Rgba8([255, 255, 255, 255]));
+	}
+	assert_eq!(
+		sample(&image, 12, 25),
+		Rgba8([255, 255, 255, 255]),
+		"pattern stops at stroke coverage"
+	);
+	assert_eq!(sample(&image, 16, 42), Rgba8([0, 128, 0, 255]), "start marker reverses");
+	assert_eq!(sample(&image, 57, 42), Rgba8([0, 128, 0, 255]), "end marker points forward");
+}
+
+#[test]
+fn svg_tspan_positions_baselines_and_glyph_strokes() {
+	let Some(gpu) = gpu() else { return };
+	// A 2px stroke nearly covers Geist's 24px H stems in the default
+	// fill-then-stroke order.
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="50">
+<text font-family="Geist" font-size="x-large" fill="#00f" x="3" y="34">H<tspan x="38" y="8"
+ dx="2" dy="2" dominant-baseline="text-top" fill="#f00" stroke="#008000" stroke-width="1"
+ opacity=".75">H<tspan dx="4" fill="none">I</tspan></tspan></text>
+</svg>"##;
+	let (mut doc, root) = document(svg);
+	let image = ours(&gpu, &mut doc, 90, 50, 0.0);
+	let text = doc.children(root)[0];
+	assert_eq!(doc.node(text).style().computed.font_size(), 24.0);
+	let span = doc
+		.children(text)
+		.iter()
+		.copied()
+		.find(|&node| doc.node(node).tag() == Some(Tag::Tspan))
+		.unwrap();
+	let bounds = doc.rect(span);
+	assert!(!bounds.is_empty(), "the positioned span has its own bounds");
+	assert_eq!(doc.hit_test(bounds.x + 2.0, bounds.center().y), Some(span));
+	let any = |xs: std::ops::Range<u32>, ys: std::ops::Range<u32>, color: fn(Rgba8) -> bool| {
+		ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+			.any(|(x, y)| color(sample(&image, x, y)))
+	};
+	assert!(any(3..25, 16..34, |Rgba8([r, g, b, _])| b > r.max(g)), "parent uses its own paint");
+	assert!(
+		any(41..58, 12..33, |Rgba8([r, g, b, _])| r > 200 && g < 145 && b < 145),
+		"tspan fill sits below the text-top baseline"
+	);
+	assert!(
+		any(40..75, 12..33, |Rgba8([r, g, b, _])| g > r.max(b) && r > 25),
+		"glyph stroke is green and inherits group opacity"
+	);
+	assert!(
+		!any(38..78, 0..8, |Rgba8([r, g, b, _])| r.min(g).min(b) < 230),
+		"no glyph ink above the top baseline"
+	);
 }

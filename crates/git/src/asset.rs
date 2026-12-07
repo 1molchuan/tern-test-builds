@@ -296,14 +296,14 @@ fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
 }
 
 #[cfg(desktop)]
-/// One side of `path` from `source` of `size` bytes (`None`: it does not
-/// exist): over [`MAX_FILE_BYTES`] a placeholder, else read and classified
-/// with LFS pointers resolved from `store`.
-fn side(repo: &Repo, source: &Source, size: Option<u64>, path: &str, store: Option<&Path>) -> Side {
+/// One side from `source` of `size` bytes (`None`: it does not exist):
+/// over [`MAX_FILE_BYTES`] a placeholder, else read and classified with
+/// LFS pointers resolved from `store`.
+fn side(repo: &Repo, source: &Source, size: Option<u64>, store: Option<&Path>) -> Side {
 	match size {
 		None => Side::Empty,
 		Some(size) if size > MAX_FILE_BYTES => Side::TooLarge { size, lfs: None },
-		Some(_) => bytes_of(repo, source).map_or(Side::Empty, |bytes| classify(&bytes, path, store)),
+		Some(_) => bytes_of(repo, source).map_or(Side::Empty, |bytes| classify(&bytes, store)),
 	}
 }
 
@@ -319,8 +319,8 @@ pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, Gi
 	let store = lfs_store(repo);
 	let store = store.as_deref();
 	Ok(Some(Assets {
-		old: side(repo, &old, old_size, &req.path, store),
-		new: side(repo, &new, new_size, &req.path, store),
+		old: side(repo, &old, old_size, store),
+		new: side(repo, &new, new_size, store),
 	}))
 }
 
@@ -333,8 +333,8 @@ pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> 
 	let store = lfs_store(repo);
 	let store = store.as_deref();
 	let assets = Assets {
-		old: side(repo, &old, size_of(repo, &old), &req.path, store),
-		new: side(repo, &new, size_of(repo, &new), &req.path, store),
+		old: side(repo, &old, size_of(repo, &old), store),
+		new: side(repo, &new, size_of(repo, &new), store),
 	};
 	Ok((!assets.is_text()).then_some(assets))
 }
@@ -416,15 +416,15 @@ pub fn lfs_object_path(store: &Path, oid: &str) -> PathBuf {
 /// become [`Side::LfsMissing`], oversized ones [`Side::TooLarge`]), then
 /// images and other NUL-bearing content are media (with their bytes) and
 /// the rest is text.
-pub fn classify(bytes: &[u8], path: &str, store: Option<&Path>) -> Side {
+pub fn classify(bytes: &[u8], store: Option<&Path>) -> Side {
 	let Some(pointer) = parse_lfs_pointer(bytes) else {
-		return content(bytes, path, None);
+		return content(bytes, None);
 	};
 	if pointer.size > MAX_FILE_BYTES {
 		return Side::TooLarge { size: pointer.size, lfs: Some(pointer.oid) };
 	}
 	match lfs_object(store, &pointer) {
-		Some(object) => content(&object, path, Some(pointer.oid)),
+		Some(object) => content(&object, Some(pointer.oid)),
 		None => Side::LfsMissing { oid: pointer.oid, size: pointer.size },
 	}
 }
@@ -439,9 +439,9 @@ fn lfs_object(store: Option<&Path>, pointer: &LfsPointer) -> Option<Vec<u8>> {
 /// Classifies resolved content (see [`classify`]): an image the viewer
 /// draws ([`picture`]) or anything with a NUL in its head is media, the
 /// rest text.
-fn content(bytes: &[u8], path: &str, lfs: Option<String>) -> Side {
+fn content(bytes: &[u8], lfs: Option<String>) -> Side {
 	let size = bytes.len() as u64;
-	if picture(bytes, path) || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
+	if picture(bytes) || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
 		Side::Media { size, lfs, bytes: Arc::from(bytes) }
 	} else {
 		Side::Text { size, lfs }
@@ -497,33 +497,16 @@ pub fn path_is_image(path: &str) -> bool {
 	has_extension(path, RASTER_EXTENSIONS) || has_extension(path, SVG_EXTENSIONS)
 }
 
-/// Whether `bytes` is an image the viewer draws: a raster (by its magic
-/// number) whose headers read, or an SVG document (named so, or holding an
-/// `<svg` tag) that parses with a size.
-fn picture(bytes: &[u8], path: &str) -> bool {
+/// Whether `bytes` has raster headers or an SVG viewport with a nonempty
+/// pixel grid at 1×.
+fn picture(bytes: &[u8]) -> bool {
 	if Format::sniff(bytes).is_some() {
 		return stencil_image::info(bytes).is_ok();
 	}
-	svg_named_or_tagged(bytes, path)
-		&& stencil_image::svg::Svg::parse(bytes)
-			.ok()
-			.and_then(|svg| svg.pixel_size(1.0))
-			.is_some()
-}
-
-/// Whether `bytes` claims to be SVG: `path` names it so, or its text head
-/// holds an `<svg` tag.
-fn svg_named_or_tagged(bytes: &[u8], path: &str) -> bool {
-	if has_extension(path, SVG_EXTENSIONS) {
-		return true;
-	}
-	let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
-	if head.contains(&0) {
-		return false;
-	}
-	let text = String::from_utf8_lossy(head).to_ascii_lowercase();
-	text.match_indices("<svg").any(|(at, _)| {
-		matches!(text.as_bytes().get(at + 4), Some(b' ' | b'\n' | b'\r' | b'\t' | b'>'))
+	stencil_svg::probe(bytes).is_some_and(|size| {
+		[size.w, size.h]
+			.into_iter()
+			.all(|side| side > 0.0 && f64::from(side) <= f64::from(u32::MAX))
 	})
 }
 
@@ -567,17 +550,17 @@ mod tests {
 		fs::write(&object, b"hello lfs\n").unwrap();
 
 		// Present with the recorded size: the object's content is classified.
-		assert_eq!(classify(pointer(10).as_bytes(), "a.txt", Some(&store)), Side::Text {
+		assert_eq!(classify(pointer(10).as_bytes(), Some(&store)), Side::Text {
 			size: 10,
 			lfs:  Some(OID.to_owned()),
 		});
 		// Size mismatch or no store: missing.
 		let missing = Side::LfsMissing { oid: OID.to_owned(), size: 11 };
-		assert_eq!(classify(pointer(11).as_bytes(), "a.txt", Some(&store)), missing);
-		assert_eq!(classify(pointer(11).as_bytes(), "a.txt", None), missing);
+		assert_eq!(classify(pointer(11).as_bytes(), Some(&store)), missing);
+		assert_eq!(classify(pointer(11).as_bytes(), None), missing);
 		// Larger than the guard: never read.
 		let huge = MAX_FILE_BYTES + 1;
-		assert_eq!(classify(pointer(huge).as_bytes(), "a.bin", Some(&store)), Side::TooLarge {
+		assert_eq!(classify(pointer(huge).as_bytes(), Some(&store)), Side::TooLarge {
 			size: huge,
 			lfs:  Some(OID.to_owned()),
 		});
@@ -594,20 +577,20 @@ mod tests {
 			lfs:   None,
 			bytes: Arc::from(bytes),
 		};
-		// By magic regardless of extension; the viewer decodes the file itself.
-		assert_eq!(classify(&png, "x.dat", None), media(&png));
+		// The raster is recognized by its magic number and headers.
+		assert_eq!(classify(&png, None), media(&png));
 
 		let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2.5"><rect width="4" height="2" fill="red"/></svg>"#;
-		assert_eq!(classify(svg, "icon.txt", None), media(svg), "svg sniffed from its tag");
+		assert_eq!(classify(svg, None), media(svg), "svg sniffed from its tag");
 		assert!(path_is_image("icons/Mark.SVG") && path_is_image("a.webp"));
 		assert!(!path_is_image("model.stl"));
 
-		assert_eq!(classify(b"a\0b", "x.bin", None), media(b"a\0b"));
-		assert_eq!(classify(b"plain", "x.txt", None), Side::Text { size: 5, lfs: None });
+		assert_eq!(classify(b"a\0b", None), media(b"a\0b"));
+		assert_eq!(classify(b"plain", None), Side::Text { size: 5, lfs: None });
 		// A broken image is media only when binary; a broken SVG is text.
 		let broken = b"\x89PNG\r\n\x1a\n\0junk";
-		assert_eq!(classify(broken, "x.png", None), media(broken));
-		assert_eq!(classify(b"<svg", "broken.svg", None), Side::Text { size: 4, lfs: None });
+		assert_eq!(classify(broken, None), media(broken));
+		assert_eq!(classify(b"<svg", None), Side::Text { size: 4, lfs: None });
 	}
 
 	#[test]

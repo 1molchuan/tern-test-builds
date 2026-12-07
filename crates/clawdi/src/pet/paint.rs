@@ -11,9 +11,10 @@ use std::{f32::consts::PI, sync::Arc};
 
 use stencil_color::Rgba;
 use stencil_math::{Affine2, Mat4, Vec2};
+use stencil_path::{FillRule, LineCap, LineJoin, PathBuilder, StrokeStyle};
 use stencil_ui::{
 	PaintCx, Painted,
-	gfx::{self, FillRule, LineCap, LineJoin, Paint, PathBuilder, Radii, StrokeStyle},
+	gfx::{self, Paint, Radii},
 };
 
 use crate::{render::Frame, state::ReactionBadge};
@@ -172,14 +173,11 @@ fn draw_steam(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 		let base = origin.y + cy + 14.0 * scale;
 		let rise = p * 18.0 * scale;
 		let mut b = PathBuilder::new();
-		b.move_to(x, base - rise);
+		b.move_to(Vec2::new(x, base - rise));
 		b.cubic_to(
-			x - 3.0 * scale,
-			base - 2.0 * scale - rise,
-			x + 4.0 * scale,
-			base - 4.0 * scale - rise,
-			x + 1.5 * scale,
-			base - 6.0 * scale - rise,
+			Vec2::new(x - 3.0 * scale, base - 2.0 * scale - rise),
+			Vec2::new(x + 4.0 * scale, base - 4.0 * scale - rise),
+			Vec2::new(x + 1.5 * scale, base - 6.0 * scale - rise),
 		);
 		stroke_path(scene, b, &stroke, red.with_alpha(alpha));
 	}
@@ -214,12 +212,11 @@ fn draw_hearts(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 		let base = Vec2::new(x, y);
 		let pt = |px: f32, py: f32| base + Vec2::new(px, py) * size;
 		let mut b = PathBuilder::new();
-		let m = pt(0.0, 0.38);
-		b.move_to(m.x, m.y);
-		curve(&mut b, pt(-0.3, 0.18), pt(-0.5, 0.08), pt(-0.5, -0.1));
-		curve(&mut b, pt(-0.5, -0.42), pt(-0.06, -0.42), pt(0.0, -0.12));
-		curve(&mut b, pt(0.06, -0.42), pt(0.5, -0.42), pt(0.5, -0.1));
-		curve(&mut b, pt(0.5, 0.08), pt(0.3, 0.18), pt(0.0, 0.38));
+		b.move_to(pt(0.0, 0.38));
+		b.cubic_to(pt(-0.3, 0.18), pt(-0.5, 0.08), pt(-0.5, -0.1));
+		b.cubic_to(pt(-0.5, -0.42), pt(-0.06, -0.42), pt(0.0, -0.12));
+		b.cubic_to(pt(0.06, -0.42), pt(0.5, -0.42), pt(0.5, -0.1));
+		b.cubic_to(pt(0.5, 0.08), pt(0.3, 0.18), pt(0.0, 0.38));
 		b.close();
 		fill_path(scene, b, pink.with_alpha(alpha));
 	}
@@ -255,10 +252,10 @@ fn draw_zs(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 		let y = origin.y + cy + 13.0 * scale - p * 11.0 * scale;
 		let half = size / 2.0;
 		let mut b = PathBuilder::new();
-		b.move_to(x - half, y - half);
-		b.line_to(x + half, y - half);
-		b.line_to(x - half, y + half);
-		b.line_to(x + half, y + half);
+		b.move_to(Vec2::new(x - half, y - half));
+		b.line_to(Vec2::new(x + half, y - half));
+		b.line_to(Vec2::new(x - half, y + half));
+		b.line_to(Vec2::new(x + half, y + half));
 		stroke_path(scene, b, &round_stroke((0.16 * size).max(1.2)), ink.with_alpha(alpha));
 	}
 }
@@ -352,22 +349,18 @@ fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: Vec2, h: f32,
 		ReactionBadge::Ask => {
 			let orange = Rgba::new(1.0, 149.0 / 255.0, 0.0, alpha);
 			let mut b = PathBuilder::new();
-			let p = pt(-0.17, -0.16);
-			b.move_to(p.x, p.y);
-			curve(&mut b, pt(-0.17, -0.44), pt(0.17, -0.44), pt(0.17, -0.16));
-			curve(&mut b, pt(0.17, 0.0), pt(0.0, -0.04), pt(0.0, 0.06));
-			let p = pt(0.0, 0.14);
-			b.line_to(p.x, p.y);
+			b.move_to(pt(-0.17, -0.16));
+			b.cubic_to(pt(-0.17, -0.44), pt(0.17, -0.44), pt(0.17, -0.16));
+			b.cubic_to(pt(0.17, 0.0), pt(0.0, -0.04), pt(0.0, 0.06));
+			b.line_to(pt(0.0, 0.14));
 			stroke_path(scene, b, &line, orange);
 			dot(scene, pt(0.0, 0.36), h * 0.075, orange);
 		},
 		ReactionBadge::Error => {
 			let red = Rgba::new(1.0, 59.0 / 255.0, 48.0 / 255.0, alpha);
 			let mut b = PathBuilder::new();
-			let p = pt(0.0, -0.38);
-			b.move_to(p.x, p.y);
-			let p = pt(0.0, 0.1);
-			b.line_to(p.x, p.y);
+			b.move_to(pt(0.0, -0.38));
+			b.line_to(pt(0.0, 0.1));
 			stroke_path(scene, b, &round_stroke((h * 0.16).max(2.0)), red);
 			dot(scene, pt(0.0, 0.36), h * 0.085, red);
 		},
@@ -391,10 +384,8 @@ fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: Vec2, h: f32,
 			let rule = round_stroke((h * 0.09).max(1.4));
 			for y in [-0.05, 0.16] {
 				let mut b = PathBuilder::new();
-				let p0 = pt(-0.13, y);
-				let p1 = pt(0.13, y);
-				b.move_to(p0.x, p0.y);
-				b.line_to(p1.x, p1.y);
+				b.move_to(pt(-0.13, y));
+				b.line_to(pt(0.13, y));
 				stroke_path(scene, b, &rule, slate);
 			}
 		},
@@ -402,25 +393,21 @@ fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: Vec2, h: f32,
 	}
 }
 
-/// A cubic segment to `to` through `c1`, `c2`.
-fn curve(b: &mut PathBuilder, c1: Vec2, c2: Vec2, to: Vec2) {
-	b.cubic_to(c1.x, c1.y, c2.x, c2.y, to.x, to.y);
-}
-
 /// A rounded rectangle contour.
 fn push_round_rect(b: &mut PathBuilder, r: gfx::Rect, radius: f32) {
 	// Cubic quarter circles (kappa).
 	let k = radius * 0.552_284_8;
 	let (l, t, rt, bm) = (r.x, r.y, r.right(), r.bottom());
-	b.move_to(l + radius, t);
-	b.line_to(rt - radius, t);
-	b.cubic_to(rt - radius + k, t, rt, t + radius - k, rt, t + radius);
-	b.line_to(rt, bm - radius);
-	b.cubic_to(rt, bm - radius + k, rt - radius + k, bm, rt - radius, bm);
-	b.line_to(l + radius, bm);
-	b.cubic_to(l + radius - k, bm, l, bm - radius + k, l, bm - radius);
-	b.line_to(l, t + radius);
-	b.cubic_to(l, t + radius - k, l + radius - k, t, l + radius, t);
+	let v = Vec2::new;
+	b.move_to(v(l + radius, t));
+	b.line_to(v(rt - radius, t));
+	b.cubic_to(v(rt - radius + k, t), v(rt, t + radius - k), v(rt, t + radius));
+	b.line_to(v(rt, bm - radius));
+	b.cubic_to(v(rt, bm - radius + k), v(rt - radius + k, bm), v(rt - radius, bm));
+	b.line_to(v(l + radius, bm));
+	b.cubic_to(v(l + radius - k, bm), v(l, bm - radius + k), v(l, bm - radius));
+	b.line_to(v(l, t + radius));
+	b.cubic_to(v(l, t + radius - k), v(l + radius - k, t), v(l + radius, t));
 	b.close();
 }
 

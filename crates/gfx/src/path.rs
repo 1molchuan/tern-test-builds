@@ -1,15 +1,15 @@
 //! Immutable curves retained until their effective device scale is known.
 //! Only geometry is prepared on the CPU; winding and coverage run on the GPU.
 //!
-//! The vector vocabulary ([`PathBuilder`], [`FillRule`], [`StrokeStyle`])
-//! belongs to gfx; tiny-skia only does the geometry work behind it.
+//! The renderer accepts shared stencil-path outlines and keeps its geometry
+//! private.
 
 use std::{
 	collections::hash_map,
 	hash::Hasher,
 	ops::Range,
 	sync::{
-		Arc,
+		Arc, OnceLock,
 		atomic::{AtomicU64, Ordering},
 	},
 };
@@ -17,6 +17,7 @@ use std::{
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, DRect, DVec2, Mat2, Size, Vec2};
+use stencil_path::{FillRule, LineCap, LineJoin, Path, Seg, StrokeStyle};
 use tiny_skia::{PathSegment, Stroke};
 
 use crate::{
@@ -26,207 +27,128 @@ use crate::{
 	limits::{MAX_BIN_EDGES, MAX_BIN_SPLITS},
 };
 
-/// Which regions of a self-overlapping path count as inside, for
-/// [`crate::Scene::fill_path`] and [`crate::Scene::push_path_clip`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+fn skia_stroke(style: &StrokeStyle) -> Stroke {
+	Stroke {
+		width:       style.width,
+		miter_limit: style.miter_limit,
+		line_cap:    match style.cap {
+			LineCap::Butt => tiny_skia::LineCap::Butt,
+			LineCap::Round => tiny_skia::LineCap::Round,
+			LineCap::Square => tiny_skia::LineCap::Square,
+		},
+		line_join:   match style.join {
+			LineJoin::Miter => tiny_skia::LineJoin::Miter,
+			LineJoin::MiterClip => tiny_skia::LineJoin::MiterClip,
+			LineJoin::Round => tiny_skia::LineJoin::Round,
+			LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
+		},
+		dash:        style
+			.dash
+			.as_ref()
+			.and_then(|(intervals, offset)| tiny_skia::StrokeDash::new(intervals.to_vec(), *offset)),
+	}
+}
+
+/// How to sample the boundary of one path draw or clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
-pub enum FillRule {
-	/// Inside where the winding number is nonzero (SVG `nonzero`).
+pub enum Edges {
+	/// Antialias the boundary using partial pixel coverage.
 	#[default]
-	NonZero = 0,
-	/// Inside where an odd number of edges is crossed (SVG `evenodd`).
-	EvenOdd = 1,
+	Smooth,
+	/// Use a hard winding test without antialiasing.
+	Crisp,
 }
 
-/// The shape drawn at open contour ends, for [`StrokeStyle::cap`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum LineCap {
-	/// Ends flush with the endpoint.
-	#[default]
-	Butt,
-	/// A half-disc beyond the endpoint.
-	Round,
-	/// A half-square beyond the endpoint.
-	Square,
-}
-
-/// The shape drawn where segments meet, for [`StrokeStyle::join`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum LineJoin {
-	/// A sharp corner, beveled past [`StrokeStyle::miter_limit`].
-	#[default]
-	Miter,
-	/// A sharp corner, clipped at [`StrokeStyle::miter_limit`] (SVG
-	/// `miter-clip`).
-	MiterClip,
-	/// A circular arc.
-	Round,
-	/// A straight cut across the corner.
-	Bevel,
-}
-
-/// How [`crate::Scene::stroke_path`] outlines a path: caps, joins and dashes
-/// in the path's local space. Scenes intern it per path, so restating an
-/// equal style every frame converts and allocates nothing.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StrokeStyle {
-	/// Line width in local units; non-positive or non-finite draws nothing.
-	pub width:       f32,
-	/// Open contour ends.
-	pub cap:         LineCap,
-	/// Segment joins.
-	pub join:        LineJoin,
-	/// Miter length limit, in widths, before a miter join bevels.
-	pub miter_limit: f32,
-	/// Dash intervals (on, off, …) and the offset into them. An invalid
-	/// pattern (odd count, negative interval, zero sum) strokes solid.
-	pub dash:        Option<(Arc<[f32]>, f32)>,
-}
-
-impl Default for StrokeStyle {
-	/// A solid one-unit line with butt caps, miter joins and a miter limit
-	/// of 4.
-	fn default() -> Self {
-		Self {
-			width:       1.0,
-			cap:         LineCap::Butt,
-			join:        LineJoin::Miter,
-			miter_limit: 4.0,
-			dash:        None,
-		}
-	}
-}
-
-impl StrokeStyle {
-	/// The tiny-skia stroke the renderer expands; built once per interned
-	/// style ([`Path::stroke_style`]).
-	fn to_skia(&self) -> Stroke {
-		Stroke {
-			width:       self.width,
-			miter_limit: self.miter_limit,
-			line_cap:    match self.cap {
-				LineCap::Butt => tiny_skia::LineCap::Butt,
-				LineCap::Round => tiny_skia::LineCap::Round,
-				LineCap::Square => tiny_skia::LineCap::Square,
-			},
-			line_join:   match self.join {
-				LineJoin::Miter => tiny_skia::LineJoin::Miter,
-				LineJoin::MiterClip => tiny_skia::LineJoin::MiterClip,
-				LineJoin::Round => tiny_skia::LineJoin::Round,
-				LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
-			},
-			dash:        self.dash.as_ref().and_then(|(intervals, offset)| {
-				tiny_skia::StrokeDash::new(intervals.to_vec(), *offset)
-			}),
-		}
-	}
-}
-
-/// Builds a [`Path`] from contours of lines and curves; every drawing that
-/// hands gfx vector geometry starts here.
+/// An outline style prepared once for repeated strokes, including trimmed
+/// versions of the path.
 #[derive(Clone, Debug)]
-pub struct PathBuilder(tiny_skia::PathBuilder);
-
-impl Default for PathBuilder {
-	fn default() -> Self {
-		Self::new()
-	}
+pub struct PreparedStroke {
+	stroke: Arc<Stroke>,
+	key:    u64,
 }
 
-impl PathBuilder {
-	/// An empty builder.
-	pub fn new() -> Self {
-		Self(tiny_skia::PathBuilder::new())
-	}
-
-	/// An empty builder with room for `verbs` segments and `points` points,
-	/// for callers that know their path's size.
-	pub fn with_capacity(verbs: usize, points: usize) -> Self {
-		Self(tiny_skia::PathBuilder::with_capacity(verbs, points))
-	}
-
-	/// A closed rectangle path; `None` when `rect` is inverted or not finite.
-	pub fn from_rect(rect: Rect) -> Option<Path> {
-		skia_rect(rect).map(|r| Path::from_skia(tiny_skia::PathBuilder::from_rect(r)))
-	}
-
-	/// A closed circle path; `None` when the radius is not positive or finite.
-	pub fn from_circle(cx: f32, cy: f32, radius: f32) -> Option<Path> {
-		tiny_skia::PathBuilder::from_circle(cx, cy, radius).map(Path::from_skia)
-	}
-
-	/// Starts a contour at `(x, y)`.
-	pub fn move_to(&mut self, x: f32, y: f32) {
-		self.0.move_to(x, y);
-	}
-
-	/// A straight segment to `(x, y)`.
-	pub fn line_to(&mut self, x: f32, y: f32) {
-		self.0.line_to(x, y);
-	}
-
-	/// A quadratic Bézier through control `(x1, y1)` to `(x, y)`.
-	pub fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-		self.0.quad_to(x1, y1, x, y);
-	}
-
-	/// A cubic Bézier through controls `(x1, y1)`, `(x2, y2)` to `(x, y)`.
-	pub fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-		self.0.cubic_to(x1, y1, x2, y2, x, y);
-	}
-
-	/// Closes the current contour back to its start.
-	pub fn close(&mut self) {
-		self.0.close();
-	}
-
-	/// Adds a closed rectangle contour; skips an inverted or non-finite one.
-	pub fn push_rect(&mut self, rect: Rect) {
-		if let Some(r) = skia_rect(rect) {
-			self.0.push_rect(r);
+impl PreparedStroke {
+	/// Returns a conservative local-space bound of applying this stroke to
+	/// `path`.
+	pub fn bounds(&self, path: &Path) -> Rect {
+		let s = &self.stroke;
+		if !self.is_visible() {
+			return Rect::default();
 		}
+		let cap = if s.line_cap == tiny_skia::LineCap::Square {
+			std::f32::consts::SQRT_2
+		} else {
+			1.0
+		};
+		let join = match s.line_join {
+			tiny_skia::LineJoin::Miter | tiny_skia::LineJoin::MiterClip => s.miter_limit,
+			_ => 1.0,
+		};
+		path.bounds().outset(s.width * 0.5 * cap.max(join))
 	}
 
-	/// Adds a closed circle contour.
-	pub fn push_circle(&mut self, cx: f32, cy: f32, radius: f32) {
-		self.0.push_circle(cx, cy, radius);
+	/// Returns the identity of this interned style, for comparing recorded
+	/// strokes.
+	pub const fn key(&self) -> u64 {
+		self.key
 	}
 
-	/// The retained path; `None` when it is empty or has a non-finite point.
-	pub fn finish(self) -> Option<Path> {
-		self.0.finish().map(Path::from_skia)
+	pub(crate) fn is_visible(&self) -> bool {
+		let width = self.stroke.width;
+		width > 0.0 && width.is_finite()
 	}
 }
 
-fn skia_rect(r: Rect) -> Option<tiny_skia::Rect> {
-	tiny_skia::Rect::from_xywh(r.x, r.y, r.w, r.h)
+#[derive(Debug, Default)]
+struct RenderPath {
+	source:   OnceLock<Source>,
+	prepared: Mutex<Vec<Prepared>>,
+	styles:   Mutex<Vec<(StrokeStyle, PreparedStroke)>>,
 }
-
-/// A cheap-clone immutable path, including its quadratic/cubic curves and
-/// contours. Built with [`PathBuilder`].
-#[derive(Clone, Debug)]
-pub struct Path(Arc<Inner>, bool);
 
 #[derive(Debug)]
-struct Inner {
-	path:     tiny_skia::Path,
-	hash:     u64,
-	prepared: Mutex<Vec<Prepared>>,
-	styles:   Mutex<Vec<(StrokeStyle, Arc<Stroke>, u64)>>,
+struct Source {
+	outline: Option<tiny_skia::Path>,
+	hash:    u64,
 }
 
 #[derive(Debug)]
 struct Prepared {
 	scale:  f32,
-	stroke: Option<Stroke>,
+	stroke: Option<Arc<Stroke>>,
 	edges:  Arc<[[Vec2; 2]]>,
 }
 
-impl Path {
-	/// Retains path geometry without rasterizing or flattening it.
-	pub(crate) fn from_skia(path: tiny_skia::Path) -> Self {
+fn render_path(path: &Path) -> &RenderPath {
+	path.slot(RenderPath::default)
+}
+
+impl Source {
+	fn new(path: &Path) -> Self {
+		let segs = path.segs();
+		let points = segs
+			.iter()
+			.map(|s| match s {
+				Seg::Move(_) | Seg::Line(_) => 1,
+				Seg::Quad(..) => 2,
+				Seg::Cubic(..) => 3,
+				Seg::Close => 0,
+			})
+			.sum();
+		let mut out = tiny_skia::PathBuilder::with_capacity(segs.len(), points);
+		for &seg in segs {
+			match seg {
+				Seg::Move(p) => out.move_to(p.x, p.y),
+				Seg::Line(p) => out.line_to(p.x, p.y),
+				Seg::Quad(c, p) => out.quad_to(c.x, c.y, p.x, p.y),
+				Seg::Cubic(a, b, p) => out.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y),
+				Seg::Close => out.close(),
+			}
+		}
+		let outline = out.finish();
 		let mut hash = stencil_hash::hasher();
-		for segment in path.segments() {
+		for segment in outline.iter().flat_map(tiny_skia::Path::segments) {
 			match segment {
 				PathSegment::MoveTo(p) => {
 					hash.write_u8(0);
@@ -247,239 +169,91 @@ impl Path {
 				PathSegment::Close => hash.write_u8(4),
 			}
 		}
-		Self(
-			Arc::new(Inner {
-				path,
-				hash: hash.finish(),
-				prepared: Mutex::new(Vec::new()),
-				styles: Mutex::new(Vec::new()),
-			}),
-			true,
-		)
+		Self { outline, hash: hash.finish() }
+	}
+}
+
+impl RenderPath {
+	fn source(&self, path: &Path) -> &Source {
+		self.source.get_or_init(|| Source::new(path))
 	}
 
-	/// The box of the path's points, curve control points included: a
-	/// conservative bound of what a fill covers, in path units.
-	pub fn bounds(&self) -> Rect {
-		let b = self.0.path.bounds();
-		Rect::new(b.x(), b.y(), b.width(), b.height())
-	}
-
-	/// Selects smooth edge coverage (the default) or a hard winding test.
-	/// Curve geometry and its preparation cache remain shared.
-	pub const fn with_antialias(mut self, antialias: bool) -> Self {
-		self.1 = antialias;
-		self
-	}
-
-	pub(crate) const fn antialias(&self) -> bool {
-		self.1
-	}
-
-	pub(crate) fn hash(&self) -> u64 {
-		crate::damage::mix(self.0.hash, u64::from(self.1))
-	}
-
-	// Intern the complete style by its semantic equality: an equal style
-	// restated every frame reuses the converted tiny-skia stroke and its key.
-	pub(crate) fn stroke_style(&self, stroke: &StrokeStyle) -> (Arc<Stroke>, u64) {
-		static NEXT: AtomicU64 = AtomicU64::new(1);
-		let mut styles = self.0.styles.lock();
-		if let Some(i) = styles.iter().position(|(s, ..)| s == stroke) {
-			styles[i..].rotate_left(1);
-			let (_, style, key) = styles.last().expect("promoted entry");
-			return (style.clone(), *key);
-		}
-		let key = NEXT.fetch_add(1, Ordering::Relaxed);
-		let style = Arc::new(stroke.to_skia());
-		if styles.len() == 16 {
-			styles.remove(0);
-		}
-		styles.push((stroke.clone(), style.clone(), key));
-		(style, key)
-	}
-
-	pub(crate) fn edges(&self, scale: f32, stroke: Option<&Stroke>) -> Arc<[[Vec2; 2]]> {
+	fn edges(&self, path: &Path, scale: f32, stroke: Option<&PreparedStroke>) -> Arc<[[Vec2; 2]]> {
 		// Round upward to quarter octaves: zoom reuse never sacrifices the
 		// requested tolerance. Bound caches on long-lived, animated paths.
 		let scale = 2.0_f32.powf((scale.max(1e-6).log2() * 4.0).ceil() / 4.0);
-		let find = |cache: &mut Vec<Prepared>| {
-			let i = cache
-				.iter()
-				.position(|p| p.scale == scale && p.stroke.as_ref() == stroke)?;
+		let stroke = stroke.map(|s| &s.stroke);
+		let mut cache = self.prepared.lock();
+		if let Some(i) = cache
+			.iter()
+			.position(|p| p.scale == scale && p.stroke.as_ref() == stroke)
+		{
 			cache[i..].rotate_left(1);
-			cache.last().map(|p| p.edges.clone())
-		};
-		let hit = find(&mut self.0.prepared.lock());
-		if let Some(edges) = hit {
-			return edges;
+			return cache.last().expect("promoted entry").edges.clone();
 		}
-		let outline;
-		let dashed;
-		let path = if let Some(stroke) = stroke {
-			let source = if let Some(dash) = &stroke.dash {
-				dashed = self.0.path.dash(dash, scale);
-				let Some(dashed) = &dashed else {
-					return Arc::from([]);
-				};
-				dashed
-			} else {
-				&self.0.path
-			};
-			outline = source.stroke(stroke, scale);
-			let Some(outline) = &outline else {
-				return Arc::from([]);
-			};
-			outline
-		} else {
-			&self.0.path
+		let edges = match &self.source(path).outline {
+			Some(path) => prepare_edges(path, scale, stroke.map(Arc::as_ref)),
+			None => Arc::from([]),
 		};
-		let edges: Arc<[[Vec2; 2]]> = flatten(path, 0.125 / scale).into();
-		let mut cache = self.0.prepared.lock();
-		// Another thread may have prepared the same key meanwhile.
-		if let Some(edges) = find(&mut cache) {
-			return edges;
-		}
 		if cache.len() == 4 {
 			cache.remove(0);
 		}
 		cache.push(Prepared { scale, stroke: stroke.cloned(), edges: edges.clone() });
 		edges
 	}
+}
 
-	/// The first `fraction` (0–1) of this path's length as a pen traces it:
-	/// contour after contour, each from its start (an outline being drawn
-	/// on). `None` while that is empty.
-	pub(crate) fn trimmed(&self, fraction: f32) -> Option<Self> {
-		let path = &self.0.path;
-		let mut left = fraction.clamp(0.0, 1.0) * pieces(path).map(Piece::length).sum::<f32>();
-		let mut out = tiny_skia::PathBuilder::new();
-		for piece in pieces(path) {
-			if left <= 0.0 {
-				break;
-			}
-			let length = piece.length();
-			if length <= left {
-				piece.push(&mut out);
-				left -= length;
-			} else {
-				piece.head(piece.at_length(left)).push(&mut out);
-				break;
-			}
-		}
-		Some(Self::from_skia(out.finish()?).with_antialias(self.1))
+/// Interns a local stroke style so subsequent recordings can reuse its
+/// prepared representation, even on a trimmed version of `path`.
+pub fn prepare_stroke(path: &Path, stroke: &StrokeStyle) -> PreparedStroke {
+	static NEXT: AtomicU64 = AtomicU64::new(1);
+	let mut styles = render_path(path).styles.lock();
+	if let Some(i) = styles.iter().position(|(s, _)| s == stroke) {
+		styles[i..].rotate_left(1);
+		return styles.last().expect("promoted entry").1.clone();
 	}
+	let prepared = PreparedStroke {
+		key:    NEXT.fetch_add(1, Ordering::Relaxed),
+		stroke: Arc::new(skia_stroke(stroke)),
+	};
+	if styles.len() == 16 {
+		styles.remove(0);
+	}
+	styles.push((stroke.clone(), prepared.clone()));
+	prepared
 }
 
-/// Chords a curve is measured by ([`Piece::length`]).
-const CURVE_CHORDS: u8 = 16;
-
-/// One piece of a path's outline, from where the pen is.
-#[derive(Clone, Copy, Debug)]
-enum Piece {
-	/// A contour starts at the point.
-	Move(Vec2),
-	/// Straight between the points; `true` when it closes its contour.
-	Line(Vec2, Vec2, bool),
-	/// Quadratic Bézier: start, control, end.
-	Quad(Vec2, Vec2, Vec2),
-	/// Cubic Bézier: start, two controls, end.
-	Cubic(Vec2, Vec2, Vec2, Vec2),
+pub fn path_hash(path: &Path) -> u64 {
+	render_path(path).source(path).hash
 }
 
-/// `path`'s pieces in drawing order.
-fn pieces(path: &tiny_skia::Path) -> impl Iterator<Item = Piece> + '_ {
-	let point = |p: tiny_skia::Point| Vec2::new(p.x, p.y);
-	let (mut start, mut at) = (Vec2::ZERO, Vec2::ZERO);
-	path.segments().map(move |segment| {
-		let piece = match segment {
-			PathSegment::MoveTo(p) => {
-				start = point(p);
-				Piece::Move(start)
-			},
-			PathSegment::LineTo(p) => Piece::Line(at, point(p), false),
-			PathSegment::QuadTo(c, p) => Piece::Quad(at, point(c), point(p)),
-			PathSegment::CubicTo(c1, c2, p) => Piece::Cubic(at, point(c1), point(c2), point(p)),
-			PathSegment::Close => Piece::Line(at, start, true),
+fn prepare_edges(path: &tiny_skia::Path, scale: f32, stroke: Option<&Stroke>) -> Arc<[[Vec2; 2]]> {
+	let outline;
+	let dashed;
+	let path = if let Some(stroke) = stroke {
+		let source = if let Some(dash) = &stroke.dash {
+			dashed = path.dash(dash, scale);
+			let Some(dashed) = &dashed else {
+				return Arc::from([]);
+			};
+			dashed
+		} else {
+			path
 		};
-		at = piece.end();
-		piece
-	})
+		outline = source.stroke(stroke, scale);
+		let Some(outline) = &outline else {
+			return Arc::from([]);
+		};
+		outline
+	} else {
+		path
+	};
+	flatten(path, 0.125 / scale).into()
 }
 
-impl Piece {
-	/// Where it ends.
-	const fn end(self) -> Vec2 {
-		match self {
-			Self::Move(p) | Self::Line(_, p, _) | Self::Quad(.., p) | Self::Cubic(.., p) => p,
-		}
-	}
-
-	/// Its first `t` (curve parameter, 0–1), split off by de Casteljau.
-	fn head(self, t: f32) -> Self {
-		match self {
-			Self::Move(_) => self,
-			Self::Line(a, b, _) => Self::Line(a, a.lerp(b, t), false),
-			Self::Quad(a, c, b) => {
-				let (ac, cb) = (a.lerp(c, t), c.lerp(b, t));
-				Self::Quad(a, ac, ac.lerp(cb, t))
-			},
-			Self::Cubic(a, c1, c2, b) => {
-				let (p, q, r) = (a.lerp(c1, t), c1.lerp(c2, t), c2.lerp(b, t));
-				let (pq, qr) = (p.lerp(q, t), q.lerp(r, t));
-				Self::Cubic(a, p, pq, pq.lerp(qr, t))
-			},
-		}
-	}
-
-	/// Its length: exact for lines, over [`CURVE_CHORDS`] chords for curves.
-	fn length(self) -> f32 {
-		match self {
-			Self::Move(_) => 0.0,
-			Self::Line(a, b, _) => a.distance(b),
-			Self::Quad(..) | Self::Cubic(..) => self.chords().map(|(_, length)| length).sum(),
-		}
-	}
-
-	/// The curve parameter `length` along it (by [`Self::length`]'s
-	/// measure), for a `length` short of its whole.
-	fn at_length(self, length: f32) -> f32 {
-		if let Self::Line(a, b, _) = self {
-			return (length / a.distance(b)).clamp(0.0, 1.0);
-		}
-		let step = 1.0 / f32::from(CURVE_CHORDS);
-		let mut walked = 0.0;
-		for (t, chord) in self.chords() {
-			if walked + chord >= length {
-				return t - step + step * (length - walked) / chord.max(f32::EPSILON);
-			}
-			walked += chord;
-		}
-		1.0
-	}
-
-	/// A curve's chords: the parameter each ends at, and its length.
-	fn chords(self) -> impl Iterator<Item = (f32, f32)> {
-		let mut from = self.head(0.0).end();
-		(1..=CURVE_CHORDS).map(move |i| {
-			let t = f32::from(i) / f32::from(CURVE_CHORDS);
-			let to = self.head(t).end();
-			let chord = from.distance(to);
-			from = to;
-			(t, chord)
-		})
-	}
-
-	/// Appends it to `out`.
-	fn push(self, out: &mut tiny_skia::PathBuilder) {
-		match self {
-			Self::Move(p) => out.move_to(p.x, p.y),
-			Self::Line(_, _, true) => out.close(),
-			Self::Line(_, b, false) => out.line_to(b.x, b.y),
-			Self::Quad(_, c, b) => out.quad_to(c.x, c.y, b.x, b.y),
-			Self::Cubic(_, c1, c2, b) => out.cubic_to(c1.x, c1.y, c2.x, c2.y, b.x, b.y),
-		}
-	}
+#[cfg(test)]
+pub fn path_edges(path: &Path, scale: f32, stroke: Option<&PreparedStroke>) -> Arc<[[Vec2; 2]]> {
+	render_path(path).edges(path, scale, stroke)
 }
 
 /// Conservative maximum stretch, including shear and reflection.
@@ -1269,7 +1043,7 @@ pub struct TileCache {
 /// A stroke drawn lately and the token its outlines are keyed by.
 #[derive(Debug)]
 struct Stroked {
-	stroke: Stroke,
+	stroke: PreparedStroke,
 	token:  u64,
 	/// Plan that last drew with it.
 	used:   u64,
@@ -1296,7 +1070,7 @@ struct Outline {
 	id:     u64,
 	/// The path whose curves these are (the last one drawn, of equal ones).
 	path:   Path,
-	/// Its flattened edges ([`Path::edges`]).
+	/// Its flattened edges ([`RenderPath::edges`]).
 	edges:  Arc<[[Vec2; 2]]>,
 	/// Bounds of the edges under the linear part padded by a device px,
 	/// relative to the translation; `None` when there are none or some are
@@ -1314,7 +1088,7 @@ impl Outline {
 		tiles: &mut Tiles,
 		issued: &mut u64,
 		path: &Path,
-		stroke: Option<&Stroke>,
+		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		scale: f32,
 	) -> Option<Self> {
@@ -1326,7 +1100,7 @@ impl Outline {
 		{
 			return None;
 		}
-		let edges = path.edges(scale * stretch, stroke);
+		let edges = render_path(path).edges(path, scale * stretch, stroke);
 		let padded = tiles.local(&edges, transform.matrix2, scale);
 		*issued += 1;
 		Some(Self { id: *issued, path: path.clone(), edges, padded, used: 0 })
@@ -1422,7 +1196,7 @@ impl TileCache {
 	/// restated by another path or recording names the same outlines. Past
 	/// [`STROKES`] the one drawn with longest ago gives way; no token is
 	/// handed out twice, so none outlives its stroke.
-	fn stroke_token(&mut self, stroke: Option<&Stroke>) -> u64 {
+	fn stroke_token(&mut self, stroke: Option<&PreparedStroke>) -> u64 {
 		let Some(stroke) = stroke else {
 			return 0;
 		};
@@ -1430,7 +1204,7 @@ impl TileCache {
 		if let Some(known) = self
 			.strokes
 			.iter_mut()
-			.find(|known| known.stroke == *stroke)
+			.find(|known| known.stroke.stroke == stroke.stroke)
 		{
 			known.used = frame;
 			return known.token;
@@ -1455,8 +1229,8 @@ impl TileCache {
 	pub fn append(
 		&mut self,
 		path: &Path,
-		rule: FillRule,
-		stroke: Option<&Stroke>,
+		(rule, edges): (FillRule, Edges),
+		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		visible: Rect,
 		scale: f32,
@@ -1466,8 +1240,9 @@ impl TileCache {
 			return None;
 		}
 		let frame = self.frame;
+		let source = render_path(path).source(path);
 		let key = Shape {
-			curves: path.0.hash,
+			curves: source.hash,
 			stroke: self.stroke_token(stroke),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
@@ -1477,10 +1252,10 @@ impl TileCache {
 		let outline = match self.shapes.entry(key) {
 			hash_map::Entry::Occupied(slot) => {
 				let known = slot.into_mut();
-				if !Arc::ptr_eq(&known.path.0, &path.0) {
-					if known.path.0.path == path.0.path {
+				if known.path != *path {
+					if render_path(&known.path).source(&known.path).outline == source.outline {
 						// Equal curves built again: its next draws compare by
-						// address.
+						// outline identity.
 						known.path = path.clone();
 					} else {
 						// Another path under the same hash takes the slot.
@@ -1551,7 +1326,7 @@ impl TileCache {
 				}
 			},
 		}
-		head(&mut data[base..], grid_corner(origin, t), rule, path.antialias());
+		head(&mut data[base..], grid_corner(origin, t), rule, edges == Edges::Smooth);
 		Some((bounds, base as u32))
 	}
 }
@@ -1677,21 +1452,26 @@ impl PathStore {
 		&mut self,
 		device: &gpu::Device,
 		path: &Path,
-		stroke: Option<&Stroke>,
+		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		scale: f32,
 	) -> Option<Stored> {
-		if !self.keeps() || path.0.path.verbs().len() > STORE_CURVES {
+		if !self.keeps() {
+			return None;
+		}
+		let render = render_path(path);
+		let source = render.source(path);
+		if source.outline.as_ref()?.verbs().len() > STORE_CURVES {
 			return None;
 		}
 		let key = Shape {
-			curves: path.hash(),
+			curves: source.hash,
 			stroke: self.cache.stroke_token(stroke),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
 		};
 		if let Some((known, store)) = self.shapes.get(&key)
-			&& (Arc::ptr_eq(&known.0, &path.0) || known.0.path == path.0.path)
+			&& (known == path || render_path(known).source(known).outline == source.outline)
 		{
 			return *store;
 		}
@@ -1718,7 +1498,7 @@ impl PathStore {
 			{
 				return None;
 			}
-			let edges = path.edges(scale * stretch, stroke);
+			let edges = render.edges(path, scale * stretch, stroke);
 			let extent = tiles.local(&edges, transform.matrix2, scale)?;
 			let step = TILE_PX / scale;
 			if !(step.is_finite() && step > 0.0) {
@@ -1773,8 +1553,7 @@ struct Stored {
 impl Stored {
 	fn append(
 		self,
-		path: &Path,
-		rule: FillRule,
+		(rule, edges): (FillRule, Edges),
 		transform: Affine2,
 		visible: Rect,
 		scale: f32,
@@ -1798,27 +1577,26 @@ impl Stored {
 		let base = data.len();
 		data.push([0.0, 0.0, self.step, width as f32]);
 		data.push([height as f32, 0.0, 0.0, self.at as f32]);
-		head(&mut data[base..], grid_corner(origin, t), rule, path.antialias());
+		head(&mut data[base..], grid_corner(origin, t), rule, edges == Edges::Smooth);
 		Some((bounds, base as u32))
 	}
 }
 
-/// A command's path/style addresses are pinned by the prepared scene. They
-/// only identify a memo entry; the renderer-wide cache uses curve and
-/// stroke equality to share between different recordings.
+/// Uses the retained path and style identities for a memo entry; the
+/// renderer-wide cache uses curve and stroke equality across recordings.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 struct MemoKey {
-	path:   usize,
-	stroke: Option<usize>,
+	path:   u64,
+	stroke: Option<u64>,
 	linear: [u32; 4],
 	scale:  u32,
 }
 
 impl MemoKey {
-	fn new(path: &Path, stroke: Option<&Stroke>, t: Affine2, scale: f32) -> Self {
+	fn new(path: &Path, stroke: Option<&PreparedStroke>, t: Affine2, scale: f32) -> Self {
 		Self {
-			path:   Arc::as_ptr(&path.0).addr(),
-			stroke: stroke.map(|stroke| std::ptr::from_ref(stroke).addr()),
+			path:   path.id(),
+			stroke: stroke.map(PreparedStroke::key),
 			linear: t.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
 		}
@@ -1830,7 +1608,7 @@ impl MemoKey {
 #[derive(Debug)]
 struct Request {
 	path:      Path,
-	stroke:    Option<Stroke>,
+	stroke:    Option<PreparedStroke>,
 	transform: Affine2,
 	scale:     f32,
 }
@@ -1873,7 +1651,7 @@ impl PathMemo {
 					},
 					Cmd::StrokePath { path, stroke, .. } => {
 						let (path, transform) = scene.data.path(*path);
-						(path, Some(scene.data.stroke(*stroke).0.as_ref()), *transform)
+						(path, Some(scene.data.stroke(*stroke)), *transform)
 					},
 					_ => unreachable!("only path commands are indexed"),
 				};
@@ -1899,8 +1677,8 @@ impl PathMemo {
 	pub(crate) fn append(
 		&mut self,
 		path: &Path,
-		rule: FillRule,
-		stroke: Option<&Stroke>,
+		coverage: (FillRule, Edges),
+		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		visible: Rect,
 		scale: f32,
@@ -1909,7 +1687,7 @@ impl PathMemo {
 		self.recording?;
 		let key = MemoKey::new(path, stroke, transform, scale);
 		if let Some(stored) = self.shapes.get(&key) {
-			stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data))
+			stored.and_then(|stored| stored.append(coverage, transform, visible, scale, data))
 		} else {
 			if self.pending.len() < STORE_SHAPES {
 				self.pending.entry(key).or_insert_with(|| Request {
@@ -1926,7 +1704,39 @@ impl PathMemo {
 
 #[cfg(test)]
 mod tests {
+	use stencil_path::PathBuilder;
+
 	use super::*;
+
+	#[test]
+	fn shared_outline_prepares_once_across_two_scenes() {
+		let outline = PathBuilder::from_circle(Vec2::splat(18.0), 9.0).unwrap();
+		let paint = crate::Paint::Solid(stencil_color::Rgba::WHITE);
+		let transform = Affine2::IDENTITY;
+		let mut smooth = crate::Scene::new();
+		smooth.fill_path(&outline, FillRule::NonZero, transform, &paint);
+		let mut crisp = crate::Scene::new();
+		crisp.fill_path_edges(&outline, FillRule::NonZero, transform, &paint, Edges::Crisp);
+
+		let draw = |scene: &crate::Scene| {
+			let (owner, cmd) = scene.path_commands().next().unwrap();
+			let crate::scene::Cmd::FillPath { path, rule, edges, .. } = *cmd else {
+				panic!("expected a fill");
+			};
+			let (path, transform) = owner.data.path(path);
+			let mut cache = TileCache::default();
+			let mut rows = Vec::new();
+			let (_, at) = cache
+				.append(path, (rule, edges), None, *transform, VISIBLE, 1.0, &mut rows)
+				.unwrap();
+			let prepared = cache.shapes.into_values().next().unwrap().edges;
+			(prepared, rows[at as usize + 1][2])
+		};
+		let (smooth, aa) = draw(&smooth);
+		let (crisp, hard) = draw(&crisp);
+		assert!(Arc::ptr_eq(&smooth, &crisp), "independent scenes share the prepared geometry");
+		assert_eq!((aa, hard), (1.0, 0.0), "edge sampling belongs to each draw");
+	}
 
 	#[test]
 	fn stored_path_rows_match_inline_rows_without_relocation() {
@@ -1935,7 +1745,7 @@ mod tests {
 		let path = builder.finish().unwrap();
 		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
 		let transform = Affine2::from_translation(Vec2::splat(4.0));
-		let edges = path.edges(2.0, None);
+		let edges = path_edges(&path, 2.0, None);
 		let tiles = Tiles::new(&edges, transform, visible, 2.0).unwrap();
 		let mut scratch = Vec::new();
 		const OFFSET: usize = 41;
@@ -1970,7 +1780,7 @@ mod tests {
 		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
 		let mut data = Vec::new();
 		let placement = second
-			.append(&path, FillRule::EvenOdd, move_by, visible, 2.0, &mut data)
+			.append((FillRule::EvenOdd, Edges::Smooth), move_by, visible, 2.0, &mut data)
 			.unwrap();
 		assert_eq!((placement.1, data.len()), (0, 2));
 		assert_eq!(data[1], [second.height as f32, 1.0, 1.0, first.at as f32]);
@@ -1978,8 +1788,7 @@ mod tests {
 		assert!(
 			second
 				.append(
-					&path,
-					FillRule::EvenOdd,
+					(FillRule::EvenOdd, Edges::Smooth),
 					move_by,
 					Rect::new(25.0, 25.0, 3.0, 3.0),
 					2.0,
@@ -1998,14 +1807,14 @@ mod tests {
 	#[test]
 	fn open_contours_close_independently_and_curves_refine() {
 		let mut b = PathBuilder::new();
-		b.move_to(0.0, 0.0);
-		b.quad_to(5.0, 10.0, 10.0, 0.0);
-		b.move_to(20.0, 0.0);
-		b.line_to(25.0, 5.0);
-		b.line_to(30.0, 0.0);
+		b.move_to(Vec2::ZERO);
+		b.quad_to(Vec2::new(5.0, 10.0), Vec2::new(10.0, 0.0));
+		b.move_to(Vec2::new(20.0, 0.0));
+		b.line_to(Vec2::new(25.0, 5.0));
+		b.line_to(Vec2::new(30.0, 0.0));
 		let p = b.finish().unwrap();
-		let coarse = p.edges(1.0, None);
-		let fine = p.edges(64.0, None);
+		let coarse = path_edges(&p, 1.0, None);
+		let fine = path_edges(&p, 64.0, None);
 		assert!(fine.len() > coarse.len());
 		assert!(fine.contains(&[Vec2::new(10.0, 0.0), Vec2::new(0.0, 0.0)]));
 		assert!(fine.contains(&[Vec2::new(30.0, 0.0), Vec2::new(20.0, 0.0)]));
@@ -2056,14 +1865,14 @@ mod tests {
 	#[test]
 	fn tile_reference_winding_matches_full_self_intersecting_contours() {
 		let mut b = PathBuilder::new();
-		b.move_to(-40.0, -40.0);
-		b.line_to(100.0, 100.0);
-		b.line_to(-40.0, 100.0);
-		b.line_to(100.0, -40.0);
+		b.move_to(Vec2::splat(-40.0));
+		b.line_to(Vec2::splat(100.0));
+		b.line_to(Vec2::new(-40.0, 100.0));
+		b.line_to(Vec2::new(100.0, -40.0));
 		b.close();
-		b.push_rect(Rect::new(-100.0, -100.0, 300.0, 300.0));
+		b.push_rect(-100.0, -100.0, 300.0, 300.0, 0.0, 0.0);
 		let p = b.finish().unwrap();
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 96.0, 96.0), 1.0).unwrap();
 		for y in 0..24 {
@@ -2081,13 +1890,14 @@ mod tests {
 		let wedges = 200;
 		for i in 0..wedges {
 			let angle = |k: f32| (i as f32 + k) * std::f32::consts::TAU / wedges as f32;
-			b.move_to(64.0, 64.0);
-			b.line_to(64.0 + 60.0 * angle(0.0).cos(), 64.0 + 60.0 * angle(0.0).sin());
-			b.line_to(64.0 + 60.0 * angle(0.5).cos(), 64.0 + 60.0 * angle(0.5).sin());
+			b.move_to(Vec2::splat(64.0));
+			let point = |k| Vec2::splat(64.0) + Vec2::new(angle(k).cos(), angle(k).sin()) * 60.0;
+			b.line_to(point(0.0));
+			b.line_to(point(0.5));
 			b.close();
 		}
 		let p = b.finish().unwrap();
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 128.0, 128.0), 1.0).unwrap();
 		let fullest = tiles.bins[..tiles.count]
@@ -2127,11 +1937,11 @@ mod tests {
 		let mut b = PathBuilder::new();
 		for y in 0..32 {
 			for x in 0..32 {
-				b.push_rect(Rect::new(32.3 + x as f32, 32.3 + y as f32, 0.4, 0.4));
+				b.push_rect(32.3 + x as f32, 32.3 + y as f32, 0.4, 0.4, 0.0, 0.0);
 			}
 		}
 		let p = b.finish().unwrap();
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		let tiles =
 			Tiles::new(&edges, Affine2::IDENTITY, Rect::new(0.0, 0.0, 128.0, 128.0), 1.0).unwrap();
 		let leaves = (0..tiles.count).filter(|&i| tiles.splits[i][0] == 0);
@@ -2167,14 +1977,22 @@ mod tests {
 	fn drawn(
 		cache: &mut TileCache,
 		path: &Path,
-		stroke: Option<&Stroke>,
+		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		scale: f32,
 		base: usize,
 	) -> (Rect, Vec<[f32; 4]>) {
 		let mut data = vec![[0.0; 4]; base];
 		let (bounds, at) = cache
-			.append(path, FillRule::NonZero, stroke, transform, VISIBLE, scale, &mut data)
+			.append(
+				path,
+				(FillRule::NonZero, Edges::Smooth),
+				stroke,
+				transform,
+				VISIBLE,
+				scale,
+				&mut data,
+			)
 			.unwrap();
 		assert_eq!(at as usize, base);
 		(bounds, data.split_off(base))
@@ -2183,17 +2001,17 @@ mod tests {
 	#[test]
 	fn moved_paths_reuse_rows_identical_to_fresh_ones() {
 		let mut b = PathBuilder::new();
-		b.move_to(-30.0, -30.0);
-		b.line_to(60.0, 70.0);
-		b.line_to(-30.0, 70.0);
-		b.line_to(60.0, -30.0);
+		b.move_to(Vec2::splat(-30.0));
+		b.line_to(Vec2::new(60.0, 70.0));
+		b.line_to(Vec2::new(-30.0, 70.0));
+		b.line_to(Vec2::new(60.0, -30.0));
 		b.close();
 		b.push_circle(15.0, 20.0, 25.0);
 		let p = b.finish().unwrap();
 		let linear = Mat2::from_scale_angle(Vec2::new(1.5, 0.75), 0.3);
 		let at = |x: f32, y: f32| Affine2::from_mat2_translation(linear, Vec2::new(x, y));
 		let scale = 2.0;
-		let edges = p.edges(scale * stretch(at(0.0, 0.0)), None);
+		let edges = path_edges(&p, scale * stretch(at(0.0, 0.0)), None);
 		let mut cache = TileCache::default();
 		cache.begin();
 		drawn(&mut cache, &p, None, at(300.25, 380.5), scale, 0);
@@ -2217,13 +2035,13 @@ mod tests {
 	#[test]
 	fn a_path_drawn_at_several_places_is_one_placement() {
 		let mut b = PathBuilder::new();
-		b.move_to(0.3, 0.3);
-		b.line_to(12.7, 0.3);
-		b.line_to(6.1, 13.9);
+		b.move_to(Vec2::splat(0.3));
+		b.line_to(Vec2::new(12.7, 0.3));
+		b.line_to(Vec2::new(6.1, 13.9));
 		b.close();
 		let p = b.finish().unwrap();
 		let at = |x: f32, y: f32| Affine2::from_translation(Vec2::new(x, y));
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		// Grid corners whose f32 rounding differs.
 		let places = [at(100.3, 40.7), at(613.1, 811.9)];
 		let mut cache = TileCache::default();
@@ -2242,9 +2060,9 @@ mod tests {
 
 	fn triangle(x: f32) -> PathBuilder {
 		let mut b = PathBuilder::new();
-		b.move_to(x, 0.3);
-		b.line_to(x + 12.4, 0.3);
-		b.line_to(x + 5.8, 13.9);
+		b.move_to(Vec2::new(x, 0.3));
+		b.line_to(Vec2::new(x + 12.4, 0.3));
+		b.line_to(Vec2::new(x + 5.8, 13.9));
 		b.close();
 		b
 	}
@@ -2263,12 +2081,12 @@ mod tests {
 		cache.begin();
 		cache.tiles.edges.clear();
 		let again = build();
-		let edges = again.edges(1.0, None);
+		let edges = path_edges(&again, 1.0, None);
 		assert_eq!(drawn(&mut cache, &again, None, place, 1.0, 5), fresh(&edges, place, 1.0, 5));
 		assert!(cache.tiles.edges.is_empty(), "the rebuilt path is not prepared again");
 		// Other curves are another outline.
 		let other = triangle(0.4).finish().unwrap();
-		let edges = other.edges(1.0, None);
+		let edges = path_edges(&other, 1.0, None);
 		assert_eq!(drawn(&mut cache, &other, None, place, 1.0, 0), fresh(&edges, place, 1.0, 0));
 	}
 
@@ -2280,28 +2098,28 @@ mod tests {
 		let mut cache = TileCache::default();
 		cache.begin();
 		drawn(&mut cache, &p, None, place, 1.0, 0);
-		let wide = StrokeStyle { width: 3.0, ..StrokeStyle::default() }.to_skia();
-		let edges = p.edges(1.0, Some(&wide));
+		let wide = prepare_stroke(&p, &StrokeStyle { width: 3.0, ..StrokeStyle::default() });
+		let edges = path_edges(&p, 1.0, Some(&wide));
 		assert_eq!(
 			drawn(&mut cache, &p, Some(&wide), place, 1.0, 0),
 			fresh(&edges, place, 1.0, 0),
 			"stroked"
 		);
-		let thin = StrokeStyle { width: 1.5, ..StrokeStyle::default() }.to_skia();
-		let edges = p.edges(1.0, Some(&thin));
+		let thin = prepare_stroke(&p, &StrokeStyle { width: 1.5, ..StrokeStyle::default() });
+		let edges = path_edges(&p, 1.0, Some(&thin));
 		assert_eq!(
 			drawn(&mut cache, &p, Some(&thin), place, 1.0, 0),
 			fresh(&edges, place, 1.0, 0),
 			"another stroke"
 		);
-		let edges = p.edges(2.0, None);
+		let edges = path_edges(&p, 2.0, None);
 		assert_eq!(
 			drawn(&mut cache, &p, None, place, 2.0, 0),
 			fresh(&edges, place, 2.0, 0),
 			"another scale"
 		);
 		let turned = Affine2::from_angle_translation(0.4, at);
-		let edges = p.edges(stretch(turned), None);
+		let edges = path_edges(&p, stretch(turned), None);
 		assert_eq!(
 			drawn(&mut cache, &p, None, turned, 1.0, 0),
 			fresh(&edges, turned, 1.0, 0),
@@ -2310,9 +2128,9 @@ mod tests {
 		// Each is found again as drawn first.
 		cache.begin();
 		cache.tiles.edges.clear();
-		let edges = p.edges(1.0, Some(&wide));
+		let edges = path_edges(&p, 1.0, Some(&wide));
 		assert_eq!(drawn(&mut cache, &p, Some(&wide), place, 1.0, 9), fresh(&edges, place, 1.0, 9));
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		assert_eq!(drawn(&mut cache, &p, None, place, 1.0, 9), fresh(&edges, place, 1.0, 9));
 		assert!(cache.tiles.edges.is_empty(), "neither is prepared again");
 	}
@@ -2322,7 +2140,7 @@ mod tests {
 		let p = triangle(0.3).finish().unwrap();
 		let other = triangle(2.0).finish().unwrap();
 		let at = |x: f32, y: f32| Affine2::from_translation(Vec2::new(x, y));
-		let edges = p.edges(1.0, None);
+		let edges = path_edges(&p, 1.0, None);
 		let place = at(100.3, 40.7);
 		let mut cache = TileCache::default();
 		cache.begin();
@@ -2378,8 +2196,8 @@ mod tests {
 	#[test]
 	fn stroke_dashes_and_caps_are_geometry_not_images() {
 		let mut b = PathBuilder::new();
-		b.move_to(0.0, 0.0);
-		b.line_to(20.0, 0.0);
+		b.move_to(Vec2::ZERO);
+		b.line_to(Vec2::new(20.0, 0.0));
 		let p = b.finish().unwrap();
 		let stroke = StrokeStyle {
 			width: 2.0,
@@ -2387,7 +2205,7 @@ mod tests {
 			dash: Some((Arc::from([4.0, 4.0]), 0.0)),
 			..StrokeStyle::default()
 		};
-		let edges = p.edges(1.0, Some(&stroke.to_skia()));
+		let edges = path_edges(&p, 1.0, Some(&prepare_stroke(&p, &stroke)));
 		assert!(edges.iter().any(|e| e[0].x < 0.0 || e[1].x < 0.0));
 		assert!(edges.len() >= 12);
 		let mut scene = crate::Scene::new();
@@ -2403,38 +2221,39 @@ mod tests {
 	#[test]
 	fn a_trimmed_path_traces_contours_in_order_from_their_starts() {
 		let mut b = PathBuilder::new();
-		b.move_to(0.0, 0.0);
-		b.line_to(10.0, 0.0);
-		b.move_to(0.0, 5.0);
-		b.line_to(10.0, 5.0);
+		b.move_to(Vec2::ZERO);
+		b.line_to(Vec2::new(10.0, 0.0));
+		b.move_to(Vec2::new(0.0, 5.0));
+		b.line_to(Vec2::new(10.0, 5.0));
 		// A closed 10-unit square: 60 units in all.
-		b.move_to(20.0, 0.0);
-		b.line_to(30.0, 0.0);
-		b.line_to(30.0, 10.0);
-		b.line_to(20.0, 10.0);
+		b.move_to(Vec2::new(20.0, 0.0));
+		b.line_to(Vec2::new(30.0, 0.0));
+		b.line_to(Vec2::new(30.0, 10.0));
+		b.line_to(Vec2::new(20.0, 10.0));
 		b.close();
 		let p = b.finish().unwrap();
-		let last = |fraction: f32| pieces(&p.trimmed(fraction).unwrap().0.path).last().unwrap();
+		let last = |fraction| *p.trimmed(fraction).unwrap().segs().last().unwrap();
 		assert!(p.trimmed(0.0).is_none());
-		assert!(
-			matches!(last(0.25), Piece::Line(_, end, false) if end == Vec2::new(5.0, 5.0)),
+		assert_eq!(
+			last(0.25),
+			Seg::Line(Vec2::new(5.0, 5.0)),
 			"the first contour whole, half the second"
 		);
 		assert!(
-			matches!(last(0.9), Piece::Line(_, end, false) if end.distance(Vec2::new(20.0, 6.0)) < 1e-4),
+			matches!(last(0.9), Seg::Line(end) if end.distance(Vec2::new(20.0, 6.0)) < 1e-4),
 			"partway along the closing side"
 		);
-		assert!(matches!(last(1.0), Piece::Line(_, _, true)), "closed once whole");
+		assert_eq!(last(1.0), Seg::Close, "closed once whole");
 
 		// A straight cubic: half its length is its middle.
 		let mut b = PathBuilder::new();
-		b.move_to(0.0, 0.0);
-		b.cubic_to(2.0, 0.0, 9.0, 0.0, 10.0, 0.0);
+		b.move_to(Vec2::ZERO);
+		b.cubic_to(Vec2::new(2.0, 0.0), Vec2::new(9.0, 0.0), Vec2::new(10.0, 0.0));
 		let p = b.finish().unwrap();
-		let end = pieces(&p.trimmed(0.5).unwrap().0.path)
-			.last()
-			.unwrap()
-			.end();
+		let trimmed = p.trimmed(0.5).unwrap();
+		let Some(Seg::Cubic(.., end)) = trimmed.segs().last() else {
+			panic!("expected a trimmed cubic");
+		};
 		assert!(end.distance(Vec2::new(5.0, 0.0)) < 0.1, "{end}");
 	}
 }

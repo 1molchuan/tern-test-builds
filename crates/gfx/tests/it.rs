@@ -20,4 +20,3 @@ mod native_effects;
 mod node;
 mod offscreen;
 mod sense;
-mod svg;

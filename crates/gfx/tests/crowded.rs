@@ -165,9 +165,9 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 		builder.line_to(x0, y0);
 		builder.line_to(x1, y1);
 		builder.close();
-		retained.move_to(64.0, 64.0);
-		retained.line_to(x0, y0);
-		retained.line_to(x1, y1);
+		retained.move_to(Vec2::splat(64.0));
+		retained.line_to(Vec2::new(x0, y0));
+		retained.line_to(Vec2::new(x1, y1));
 		retained.close();
 	}
 	let outline = builder.finish().unwrap();

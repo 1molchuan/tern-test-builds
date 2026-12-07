@@ -47,9 +47,7 @@ use crate::{
 pub struct FaceHandle {
 	/// The light target's engine (with the autohinter's per-glyph styles),
 	/// chosen when the face is first hinted.
-	engine:         Option<Engine>,
-	/// OpenType SVG documents parsed so far.
-	pub(super) svg: color::SvgDocs,
+	engine: Option<Engine>,
 }
 
 /// Per-size state: the hinter, created on the first raster.

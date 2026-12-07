@@ -12,11 +12,9 @@
 //! once the GPU ran every frame that may read it.
 //!
 //! [`Path`] fills, strokes and clips retain Bézier outlines and evaluate
-//! coverage at the final device scale. [`Svg`] converts parsed documents into
-//! these operations, including vector masks and patterns; embedded images
-//! and isolated filter/blend effects use deferred pixel surfaces, and the
-//! SVG noise idiom renders like Chrome's on the GPU (converting from linear
-//! light internally).
+//! coverage at the final device scale. A [`DeferredRaster`] produces pixels
+//! for just the requested region and density, or supplies a [`Turbulence`]
+//! noise shader to evaluate on the GPU.
 //!
 //! Apps extend the vocabulary without patching gfx: registered filter passes
 //! ([`Filter::Custom`], [`register_filter`], [`Renderer::register_filter`]),
@@ -75,10 +73,12 @@ mod bridge;
 mod canvas;
 mod custom;
 mod damage;
+mod deferred;
 #[cfg(target_os = "macos")]
 mod external;
 pub mod gpu;
 mod gpu_types;
+mod gradient;
 mod i18n;
 mod image;
 mod limits;
@@ -96,9 +96,8 @@ mod sense;
 mod shader_patch;
 mod slots;
 mod surface;
-mod svg;
-pub mod svg_path;
 mod timing;
+mod turbulence;
 mod turbulence_render;
 
 pub use atlas::AtlasGeometry;
@@ -108,23 +107,25 @@ pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
+pub use deferred::{DeferredGrid, DeferredPixels, DeferredRaster, deferred_grid, deferred_id};
 #[cfg(target_os = "macos")]
 pub use external::ExternalImage;
 pub use gpu::Error;
+pub use gradient::{Gradient, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
 #[cfg(feature = "custom-gpu")]
 pub use node::{NodeEncode, NodeState, NodeUpload, RenderNode};
 pub use options::RenderOptions;
-pub use path::{FillRule, LineCap, LineJoin, Path, PathBuilder, StrokeStyle};
+pub use path::{Edges, PreparedStroke, prepare_stroke, stretch};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
 	BlendMode, ConicGradient, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
 	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient,
-	Mask, Mesh, MeshVertex, Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet,
-	Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
+	Mask, Mesh, MeshVertex, Paint, RadialGradient, Radii, RecordedCommand, Sampling, Scene, Shadow,
+	Shape, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
 };
 pub use scope::ErrorScope;
 pub use sense::{BackdropStats, Sense, SenseSink, Sensed};
@@ -133,13 +134,10 @@ pub use shader_patch::patch_wgsl;
 pub use shader_patch::{ShaderPatch, set_shader_patch};
 pub use slots::{SlotId, SlotValue};
 pub use stencil_math::{Insets, Rect, Size, Vec2};
+pub use stencil_path::{FillRule, LineCap, LineJoin, Path, PathBuilder, StrokeStyle};
 pub use surface::{Presented, Surface};
-pub use svg::{Svg, SvgGradient, SvgReveal};
 pub use timing::FrameTimings;
-/// Public dependency: [`Svg::new`] converts a parsed `usvg` tree, which
-/// callers build themselves (custom font resolvers, image hrefs) and share
-/// with CPU rasterizers.
-pub use usvg;
+pub use turbulence::{Turbulence, TurbulenceColorMatrix, TurbulenceDesc};
 /// Keeps what the GPU's API compiles in `dir` between launches.
 ///
 /// That is FXC's bytecode on Direct3D 11 (seconds for the large shaders),
@@ -1271,8 +1269,8 @@ mod tests {
 		// WARP beside a VM's GPU on Windows.
 		let windows = Policy { linux: false, ..LINUX };
 		let warp = adapter(Direct3D11, Cpu, 0x1414, "Microsoft Basic Render Driver");
-		let svga = adapter(Direct3D11, Other, 0x15ad, "VMware SVGA 3D");
-		assert_eq!(rank(&[warp, svga], windows), [(1, Reason::Hardware), (0, Reason::Software)]);
+		let vmware = adapter(Direct3D11, Other, 0x15ad, "VMware SVGA 3D");
+		assert_eq!(rank(&[warp, vmware], windows), [(1, Reason::Hardware), (0, Reason::Software)]);
 		// Only software: Vulkan's before GL's.
 		let only = [mesa_software(OpenGl), mesa_software(Vulkan)];
 		assert_eq!(rank(&only, LINUX), [(1, Reason::Software), (0, Reason::Software)]);

@@ -2,7 +2,7 @@
 //! RGBA for the color atlas: COLRv0/v1 paint graphs drawn with tiny-skia
 //! (palette 0, the foreground color black like CoreText's emoji), embedded
 //! PNG or BGRA bitmaps (CBDT, sbix) scaled to the size, and OpenType SVG
-//! documents drawn with resvg (`currentColor` black too).
+//! documents drawn with stencil-svg-raster (`currentColor` black too).
 //!
 //! A glyph in several color tables takes COLR (v1 before v0), then a bitmap,
 //! then SVG. Chrome draws COLR and bitmap strikes on every platform but never
@@ -10,6 +10,9 @@
 //! outline Chrome would draw and every glyph Chrome colors matches it;
 //! bitmaps before SVG is also FreeType's order.
 
+use std::sync::{Arc, LazyLock};
+
+use bytemuck::cast_slice_mut;
 use skrifa::{
 	FontRef, GlyphId, MetadataProvider, Tag,
 	bitmap::{BitmapData, BitmapGlyph, Origin},
@@ -18,8 +21,17 @@ use skrifa::{
 	outline::{DrawSettings, OutlineGlyphCollection},
 	raw::{TableProvider, types::BoundingBox},
 };
-use stencil_image::svg::{Svg, usvg};
-use stencil_math::Vec2;
+use smallvec::SmallVec;
+use stencil_color::Rgb8;
+use stencil_image::Limits;
+use stencil_math::{Affine2, Vec2};
+use stencil_path::PathBuilder as VectorPathBuilder;
+use stencil_svg::{
+	BaseGradient, Codec, Color as SvgColor, Fill, LinearGradient as SvgLinearGradient, Options,
+	Paint as SvgPaint, Pixels, RadialGradient as SvgRadialGradient, SpreadMethod as SvgSpreadMethod,
+	Stop, Tree, decompress_svgz, text::ColorGlyphLayer, xml,
+};
+use stencil_svg_raster::{Canvas, Space, draw, draw_node};
 use tiny_skia::{
 	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
 	PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode,
@@ -29,6 +41,7 @@ use tiny_skia::{
 use super::{MAX_EDGE, PAD, SKEW, outline::PathPen};
 use crate::{
 	fonts::{Face, FontInstance},
+	outline::Pen,
 	raster::GlyphBitmap,
 };
 
@@ -38,6 +51,24 @@ const FOREGROUND: u16 = 0xffff;
 /// Parsed SVG documents a face keeps: emoji fonts hold one document per
 /// glyph, rasterized again at every size and subpixel bin.
 const SVG_DOCS: usize = 8;
+
+/// Gives glyph SVGs access to embedded raster data without resolving external
+/// URLs.
+#[derive(Debug)]
+struct SvgImageCodec;
+
+impl Codec for SvgImageCodec {
+	fn probe(&self, bytes: &[u8]) -> Option<[u32; 2]> {
+		Limits::EMBEDDED.probe(bytes)
+	}
+
+	fn decode(&self, bytes: &[u8]) -> Option<Pixels> {
+		let image = Limits::EMBEDDED.decode_premul(bytes)?;
+		Some(Pixels { width: image.width, height: image.height, data: image.pixels })
+	}
+}
+
+static SVG_IMAGE_CODEC: LazyLock<Arc<dyn Codec>> = LazyLock::new(|| Arc::new(SvgImageCodec));
 
 /// The parsed OpenType SVG documents of a face by offset in its `SVG `
 /// table (several glyphs may share one), at most [`SVG_DOCS`], the most
@@ -63,10 +94,10 @@ impl SvgDocs {
 
 /// A parsed OpenType SVG document.
 pub struct SvgDoc {
-	/// The tree.
-	svg:   Svg,
-	/// Canvas units (what usvg maps the root `viewBox` onto) to font units
-	/// per axis.
+	/// The glyph document in canvas coordinates.
+	tree:  Tree,
+	/// Canvas units (what stencil-svg maps the root `viewBox` onto) to font
+	/// units per axis.
 	scale: Vec2,
 }
 
@@ -80,39 +111,33 @@ impl SvgDoc {
 	fn parse(bytes: &[u8], upem: f32) -> Option<Self> {
 		let inflated;
 		let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-			inflated = usvg::decompress_svgz(bytes).ok()?;
+			inflated = decompress_svgz(bytes).ok()?;
 			&inflated[..]
 		} else {
 			bytes
 		};
 		let text = std::str::from_utf8(bytes).ok()?;
-		let xml_options = usvg::roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-		let xml = usvg::roxmltree::Document::parse_with_options(text, xml_options).ok()?;
-		let options = usvg::Options {
-			image_href_resolver: usvg::ImageHrefResolver {
-				resolve_string: Box::new(|_, _| None),
-				..usvg::ImageHrefResolver::default()
-			},
-			..usvg::Options::default()
-		};
-		let svg = Svg::from_xml(&xml, &options).ok()?;
+		let xml_options = xml::ParsingOptions { allow_dtd: true, ..Default::default() };
+		let xml = xml::Document::parse_with_options(text, xml_options).ok()?;
+		let options = Options { codec: Some(Arc::clone(&SVG_IMAGE_CODEC)), ..Options::default() };
+		let tree = Tree::from_xml(&xml, &options).ok()?;
 		let root = xml.root_element();
-		// usvg maps a viewBox onto `width`/`height`, or onto its own size
+		// stencil-svg maps a viewBox onto `width`/`height`, or onto its own size
 		// when they are missing or percentages.
 		let scale = if has_view_box(root.attribute("viewBox")) {
-			let stencil_math::Size { w, h } = svg.size();
+			let size = tree.size();
 			Vec2::new(
-				viewport_scale(root.attribute("width"), w, upem),
-				viewport_scale(root.attribute("height"), h, upem),
+				viewport_scale(root.attribute("width"), size.w, upem),
+				viewport_scale(root.attribute("height"), size.h, upem),
 			)
 		} else {
 			Vec2::ONE
 		};
-		Some(Self { svg, scale })
+		Some(Self { tree, scale })
 	}
 }
 
-/// Whether `view_box` is one usvg applies: four numbers, positive size.
+/// Whether `view_box` is one stencil-svg applies: four numbers, positive size.
 fn has_view_box(view_box: Option<&str>) -> bool {
 	let Some(view_box) = view_box else {
 		return false;
@@ -125,7 +150,7 @@ fn has_view_box(view_box: Option<&str>) -> bool {
 	matches!(numbers[..], [_, _, w, h] if w > 0.0 && h > 0.0)
 }
 
-/// The factor from `size`, the canvas extent usvg gave one axis of a
+/// The factor from `size`, the canvas extent stencil-svg gave one axis of a
 /// `viewBox` document, to the viewport in font units: a `width`/`height`
 /// `length` in user units is the canvas extent itself; a missing one is
 /// the em square, a percentage that share of it.
@@ -138,6 +163,246 @@ fn viewport_scale(length: Option<&str>, size: f32, upem: f32) -> f32 {
 		},
 	};
 	upem * share / size
+}
+
+/// Retains the outline geometry and palettes of COLR paint graphs that can be
+/// represented by SVG fills. Sweep gradients, clipping intersections and
+/// destination-dependent composites still use the full color painter.
+pub fn vector_layers(
+	face: &Face,
+	instance: &FontInstance,
+	size: f32,
+	glyph: u16,
+) -> Option<Vec<ColorGlyphLayer>> {
+	let font = FontRef::from_index(&face.data, face.index).ok()?;
+	let glyph = font.color_glyphs().get(GlyphId::from(glyph))?;
+	let location = LocationRef::new(&instance.coords);
+	let scale = size / face.upem;
+	let skew = if instance.synthetic_italic { SKEW } else { 0.0 };
+	let basis = Affine2::from_cols_array(&[scale, 0.0, skew * scale, -scale, 0.0, 0.0]);
+	let outlines = font.outline_glyphs();
+	let palettes = font.color_palettes();
+	let palette = palettes.get(0);
+	let mut painter = VectorPainter {
+		outlines: &outlines,
+		location,
+		colors: palette.as_ref().map_or_default(|palette| palette.colors()),
+		transforms: smallvec::smallvec![basis],
+		clips: SmallVec::new(),
+		layers: Vec::new(),
+		supported: true,
+	};
+	glyph.paint(location, &mut painter).ok()?;
+	painter.supported.then_some(painter.layers)
+}
+
+enum VectorClip {
+	Glyph(GlyphId, Affine2),
+	Box(stencil_math::Rect),
+}
+
+struct VectorPainter<'a> {
+	outlines:   &'a OutlineGlyphCollection<'a>,
+	location:   LocationRef<'a>,
+	colors:     &'a [Color],
+	transforms: SmallVec<[Affine2; 4]>,
+	clips:      SmallVec<[VectorClip; 2]>,
+	layers:     Vec<ColorGlyphLayer>,
+	supported:  bool,
+}
+
+impl VectorPainter<'_> {
+	fn transform(&self) -> Affine2 {
+		*self
+			.transforms
+			.last()
+			.expect("a vector glyph has a baseline transform")
+	}
+
+	fn color(&self, index: u16, alpha: f32) -> (SvgColor, f32) {
+		let (rgb, palette_alpha) = self
+			.colors
+			.get(usize::from(index))
+			.filter(|_| index != FOREGROUND)
+			.map_or((Rgb8::BLACK, 255), |color| {
+				(Rgb8::new(color.red, color.green, color.blue), color.alpha)
+			});
+		(SvgColor::Rgb(rgb), f32::from(palette_alpha) * (1.0 / 255.0) * alpha.clamp(0.0, 1.0))
+	}
+
+	fn add(&mut self, glyph: GlyphId, outline: Affine2, brush: Brush<'_>, transform: Affine2) {
+		if !self.supported {
+			return;
+		}
+		let Some(glyph) = self.outlines.get(glyph) else {
+			return;
+		};
+		let mut path = VectorPathBuilder::default();
+		if glyph
+			.draw(DrawSettings::unhinted(Size::unscaled(), self.location), &mut Pen {
+				sink:    &mut path,
+				to_path: outline,
+			})
+			.is_err()
+		{
+			self.supported = false;
+			return;
+		}
+		let Some(path) = path.finish() else { return };
+		let bounds = path.tight_bounds();
+		for clip in &self.clips {
+			if let VectorClip::Box(rect) = clip
+				&& (bounds.x < rect.x
+					|| bounds.y < rect.y
+					|| bounds.x + bounds.w > rect.x + rect.w
+					|| bounds.y + bounds.h > rect.y + rect.h)
+			{
+				self.supported = false;
+				return;
+			}
+		}
+		let base = |stops: &[ColorStop], extend| BaseGradient {
+			id: String::new(),
+			transform,
+			spread_method: match extend {
+				Extend::Repeat => SvgSpreadMethod::Repeat,
+				Extend::Reflect => SvgSpreadMethod::Reflect,
+				_ => SvgSpreadMethod::Pad,
+			},
+			stops: stops
+				.iter()
+				.map(|stop| {
+					let (color, opacity) = self.color(stop.palette_index, stop.alpha);
+					Stop { offset: stop.offset, color, opacity }
+				})
+				.collect(),
+		};
+		let (paint, opacity) = match brush {
+			Brush::Solid { palette_index, alpha } => {
+				let (color, opacity) = self.color(palette_index, alpha);
+				(SvgPaint::Color(color), opacity)
+			},
+			Brush::LinearGradient { p0, p1, color_stops, extend } => (
+				SvgPaint::LinearGradient(Arc::new(SvgLinearGradient {
+					base: base(color_stops, extend),
+					x1:   p0.x,
+					y1:   p0.y,
+					x2:   p1.x,
+					y2:   p1.y,
+				})),
+				1.0,
+			),
+			Brush::RadialGradient { c0, r0, c1, r1, color_stops, extend } if r1 > r0 => (
+				SvgPaint::RadialGradient(Arc::new(SvgRadialGradient {
+					base: base(color_stops, extend),
+					fx:   c0.x,
+					fy:   c0.y,
+					fr:   r0.max(0.0),
+					cx:   c1.x,
+					cy:   c1.y,
+					r:    r1,
+				})),
+				1.0,
+			),
+			_ => {
+				self.supported = false;
+				return;
+			},
+		};
+		self
+			.layers
+			.push(ColorGlyphLayer { path, fill: Fill { paint, opacity, rule: Default::default() } });
+	}
+}
+
+const fn vector_transform(transform: skrifa::color::Transform) -> Affine2 {
+	Affine2::from_cols_array(&[
+		transform.xx,
+		transform.yx,
+		transform.xy,
+		transform.yy,
+		transform.dx,
+		transform.dy,
+	])
+}
+
+impl ColorPainter for VectorPainter<'_> {
+	fn push_transform(&mut self, transform: skrifa::color::Transform) {
+		self
+			.transforms
+			.push(self.transform() * vector_transform(transform));
+	}
+
+	fn pop_transform(&mut self) {
+		self.transforms.pop();
+	}
+
+	fn push_clip_glyph(&mut self, glyph: GlyphId) {
+		self.clips.push(VectorClip::Glyph(glyph, self.transform()));
+	}
+
+	fn push_clip_box(&mut self, clip: BoundingBox<f32>) {
+		let transform = self.transform();
+		if transform.matrix2.x_axis.y != 0.0 || transform.matrix2.y_axis.x != 0.0 {
+			self.supported = false;
+		}
+		let rect = stencil_math::Rect::new(
+			clip.x_min,
+			clip.y_min,
+			clip.x_max - clip.x_min,
+			clip.y_max - clip.y_min,
+		);
+		self.clips.push(VectorClip::Box(rect.transform(&transform)));
+	}
+
+	fn pop_clip(&mut self) {
+		self.clips.pop();
+	}
+
+	fn fill(&mut self, brush: Brush<'_>) {
+		let mut outlines = self.clips.iter().filter_map(|clip| match *clip {
+			VectorClip::Glyph(glyph, transform) => Some((glyph, transform)),
+			VectorClip::Box(_) => None,
+		});
+		if let Some((glyph, outline)) = outlines.next()
+			&& outlines.next().is_none()
+		{
+			self.add(glyph, outline, brush, self.transform());
+		} else {
+			self.supported = false;
+		}
+	}
+
+	fn fill_glyph(
+		&mut self,
+		glyph: GlyphId,
+		brush_transform: Option<skrifa::color::Transform>,
+		brush: Brush<'_>,
+	) {
+		if self
+			.clips
+			.iter()
+			.any(|clip| matches!(clip, VectorClip::Glyph(..)))
+		{
+			self.supported = false;
+			return;
+		}
+		let transform = self.transform();
+		self.add(
+			glyph,
+			transform,
+			brush,
+			transform * brush_transform.map_or(Affine2::IDENTITY, vector_transform),
+		);
+	}
+
+	fn push_layer(&mut self, composite_mode: CompositeMode) {
+		self.supported &= matches!(composite_mode, CompositeMode::SrcOver);
+	}
+
+	fn pop_layer_with_mode(&mut self, composite_mode: CompositeMode) {
+		self.supported &= matches!(composite_mode, CompositeMode::SrcOver);
+	}
 }
 
 /// Rasterizes the color form of `glyph` (COLR paint graph, else embedded
@@ -162,7 +427,7 @@ pub fn rasterize(
 	if let Some(strike) = font_ref.bitmap_strikes().glyph_for_size(Size::new(px), id) {
 		return bitmap(&strike, px / face.upem, px, skew, shift);
 	}
-	svg(&font_ref, &mut face.platform.svg, id, face.upem, px, skew, shift)
+	svg(&font_ref, &mut face.svg, id, face.upem, px, skew, shift)
 }
 
 /// Draws glyph `id`'s element of its OpenType SVG document (`glyph{id}`, or
@@ -202,23 +467,35 @@ fn svg(
 		.get(offset as usize..)?
 		.get(..record.svg_doc_length() as usize)?;
 	let doc = docs.get(offset, || SvgDoc::parse(bytes, upem))?;
-	let element = match doc.svg.element(&format!("glyph{}", id.to_u32())) {
-		Some(element) => element,
-		None if record.start_glyph_id() == record.end_glyph_id() => doc.svg.root(),
+	let element = doc.tree.node_by_id(&format!("glyph{}", id.to_u32()));
+	let bounds = match element {
+		Some(node) => node.abs_layer_bounding_box(),
+		None if record.start_glyph_id() == record.end_glyph_id() => {
+			doc.tree.root.abs_layer_bounding_box
+		},
 		None => return None,
 	};
-	let Some(bounds) = element.bounds() else {
+	let Some(bounds) = bounds.filter(|rect| !rect.is_empty()) else {
 		return Some(GlyphBitmap { color: true, ..GlyphBitmap::default() });
 	};
 	// Font units (y down) to device px around the pen; synthetic italic
 	// shears x by the glyph-space (y up) height.
 	let scale = px / upem;
-	let to_device = Transform::from_row(scale, 0.0, -skew * scale, scale, shift, 0.0)
-		.pre_scale(doc.scale.x, doc.scale.y);
-	let (left, top, width, height) = canvas(bounds.transform(to_device)?)?;
-	let mut pixmap = Pixmap::new(width, height)?;
-	element.render(to_device.post_translate(-left, -top), &mut pixmap.as_mut());
-	Some(crop(pixmap.data(), width as usize, left as i32, -top as i32))
+	let (sx, sy) = (scale * doc.scale.x, scale * doc.scale.y);
+	let to_device = Affine2::from_cols_array(&[sx, 0.0, -skew * sy, sy, shift, 0.0]);
+	let bounds = bounds.transform(&to_device);
+	let (left, top, width, height) =
+		canvas(Rect::from_ltrb(bounds.x, bounds.y, bounds.right(), bounds.bottom())?)?;
+	let mut pixels = vec![0; width as usize * height as usize * 4];
+	let mut canvas = Canvas { width, height, pixels: cast_slice_mut(&mut pixels) };
+	let transform =
+		Affine2 { translation: to_device.translation - Vec2::new(left, top), ..to_device };
+	if let Some(node) = element {
+		draw_node(node, Space::Document, transform, Rgb8::BLACK, &mut canvas);
+	} else {
+		draw(&doc.tree, transform, Rgb8::BLACK, &mut canvas);
+	}
+	Some(crop(pixels, width as usize, left as i32, -top as i32))
 }
 
 /// Paints a COLR glyph at `scale` device px per font unit.
@@ -258,7 +535,7 @@ fn colr(
 	};
 	glyph.paint(location, &mut painter).ok()?;
 	let pixmap = painter.layers.swap_remove(0);
-	Some(crop(pixmap.data(), width as usize, left as i32, -top as i32))
+	Some(crop(pixmap.take(), width as usize, left as i32, -top as i32))
 }
 
 /// Draws an embedded bitmap glyph, scaled from its strike's ppem to `px`.
@@ -301,7 +578,7 @@ fn bitmap(glyph: &BitmapGlyph, units: f32, px: f32, skew: f32, shift: f32) -> Op
 	let mut pixmap = Pixmap::new(width, height)?;
 	let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
 	pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, to_device.post_translate(-x0, -y0), None);
-	Some(crop(pixmap.data(), width as usize, x0 as i32, -y0 as i32))
+	Some(crop(pixmap.take(), width as usize, x0 as i32, -y0 as i32))
 }
 
 /// `image` shrunk by a whole `factor`, every output pixel the mean of its
@@ -345,7 +622,7 @@ fn canvas(bounds: Rect) -> Option<(f32, f32, u32, u32)> {
 
 /// Crops premultiplied RGBA `pixels` (`width` px per row, top-left at
 /// `left`/`top` with `top` positive up) to the pixels with alpha.
-fn crop(pixels: &[u8], width: usize, left: i32, top: i32) -> GlyphBitmap {
+fn crop(mut pixels: Vec<u8>, width: usize, left: i32, top: i32) -> GlyphBitmap {
 	let (mut x0, mut y0, mut x1, mut y1) = (width, usize::MAX, 0, 0);
 	for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
 		let pixels = row.as_chunks::<4>().0;
@@ -360,17 +637,23 @@ fn crop(pixels: &[u8], width: usize, left: i32, top: i32) -> GlyphBitmap {
 	if x0 >= x1 {
 		return GlyphBitmap { color: true, ..GlyphBitmap::default() };
 	}
-	let mut data = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-	for row in pixels.chunks_exact(width * 4).take(y1).skip(y0) {
-		data.extend_from_slice(&row[x0 * 4..x1 * 4]);
+	let stride = width * 4;
+	let row_size = (x1 - x0) * 4;
+	let start = y0 * stride + x0 * 4;
+	if start != 0 || row_size != stride {
+		for row in 0..y1 - y0 {
+			let at = start + row * stride;
+			pixels.copy_within(at..at + row_size, row * row_size);
+		}
 	}
+	pixels.truncate(row_size * (y1 - y0));
 	GlyphBitmap {
-		width: (x1 - x0) as u32,
+		width:  (x1 - x0) as u32,
 		height: (y1 - y0) as u32,
-		left: left + x0 as i32,
-		top: top - y0 as i32,
-		data,
-		color: true,
+		left:   left + x0 as i32,
+		top:    top - y0 as i32,
+		data:   pixels,
+		color:  true,
 	}
 }
 

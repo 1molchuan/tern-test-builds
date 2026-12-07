@@ -48,13 +48,13 @@ use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::Size;
+use stencil_media::{Drawing, Error as SvgError, Look, RasterOptions, Svg, Target, WriteOptions};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
-use usvg::fontdb;
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor};
 
 use self::pen::Pen;
-pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
+pub use self::source::{Palette, TOKENS, label, repair, root_size, size};
 
 /// Least time between two drawings of a figure still being written, in ms.
 pub const STREAM_MS: f64 = 200.0;
@@ -68,76 +68,22 @@ const LOST_MS: f64 = 10_000.0;
 const KEEP: usize = 48;
 
 /// Largest raster [`raster`] draws, in pixels.
-const MAX_PIXELS: f32 = 16e6;
+const MAX_PIXELS: u32 = 16_000_000;
 
 /// The page fonts ([`crate::adopt_fonts`]) every figure parse draws text
 /// with, loaded by the first.
 static FONTS: LazyLock<Fonts> = LazyLock::new(crate::page_fonts);
 
-/// The draw backend's form of a prepared figure: retained vector geometry.
-pub type Drawing = gfx::Svg;
-
-/// The draw backend seam, worker side: prepared (repaired, themed,
-/// namespaced) `svg` as a [`Drawing`]; `None` when it does not parse.
-fn build(svg: &str) -> Option<Drawing> {
-	let tree = parse(svg)
-		.inspect_err(|e| tracing::debug!(error = %e, bytes = svg.len(), "a figure does not parse"))
-		.ok()?;
-	Some(gfx::Svg::new(Arc::new(tree)))
-}
-
-/// The draw backend seam, paint side: `drawing` stretched over `rect`, as
-/// far as `reveal` has drawn it.
-fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect, reveal: gfx::SvgReveal) {
-	drawing.draw_revealed(cx.scene, rect, reveal);
-}
-
-/// Parses prepared `svg` with the page [`FONTS`]: text as outlines in the
-/// faces [`select_font`] picks, characters those lack in the faces the text
-/// stack falls back to, `<image href>` only from `data:` URLs.
-fn parse(svg: &str) -> Result<usvg::Tree, usvg::Error> {
-	let (fontdb, select_fallback) = FONTS.fallback(svg);
-	let options = usvg::Options {
-		// Text naming no family draws in the page's sans face.
-		font_family: fontdb.family_name(&fontdb::Family::SansSerif).to_owned(),
-		fontdb,
-		font_resolver: usvg::FontResolver { select_font: Box::new(select_font), select_fallback },
-		image_href_resolver: source::image_hrefs(),
-		..usvg::Options::default()
-	};
-	usvg::Tree::from_str(svg, &options)
-}
-
-/// The face of figure text in `font`, its families matched as the UI's text
-/// matches them: the CSS generics usvg takes for names (`system-ui`,
-/// `ui-sans-serif`, `ui-monospace`, `-apple-system` …) are the page faces
-/// [`FONTS`] maps their generics to, and a list naming no page face ends in
-/// the sans face, so no text goes undrawn for want of a font.
-fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
-	let families: Vec<fontdb::Family<'_>> = font
-		.families()
+/// Parses a figure with inherited palette properties and the page's fonts.
+/// The default image resolver only reads images embedded in `data:` URLs.
+fn parse(svg: &str, palette: &Palette) -> Result<Svg, SvgError> {
+	let mut options = FONTS.options();
+	options.properties = TOKENS
 		.iter()
-		.map(|family| match family {
-			usvg::FontFamily::Serif => fontdb::Family::Serif,
-			usvg::FontFamily::SansSerif => fontdb::Family::SansSerif,
-			usvg::FontFamily::Cursive => fontdb::Family::Cursive,
-			usvg::FontFamily::Fantasy => fontdb::Family::Fantasy,
-			usvg::FontFamily::Monospace => fontdb::Family::Monospace,
-			usvg::FontFamily::Named(name) => match Family::from_name(name) {
-				Family::SystemUi => fontdb::Family::SansSerif,
-				Family::Monospace => fontdb::Family::Monospace,
-				Family::Cursive => fontdb::Family::Cursive,
-				Family::Named(_) => fontdb::Family::Name(name),
-			},
-		})
-		.chain([fontdb::Family::SansSerif])
+		.zip(palette.0)
+		.map(|(token, color)| (format!("--{token}"), color.to_string()))
 		.collect();
-	db.query(&fontdb::Query {
-		families: &families,
-		weight:   fontdb::Weight(font.weight()),
-		stretch:  font.stretch().into(),
-		style:    font.style().into(),
-	})
+	Svg::parse_with(source::normalize(svg).as_bytes(), options)
 }
 
 /// One figure's state, shared by its painter and kept across rebuilds.
@@ -156,7 +102,7 @@ pub struct State {
 	/// The palette they make; `None` until first read.
 	palette: Option<Palette>,
 	/// The drawing shown and its key.
-	shown:   Option<(u64, Rc<Drawing>)>,
+	shown:   Option<(u64, Arc<Drawing>)>,
 	/// How far the shown drawing is drawn on, once a build was partial;
 	/// `None` draws it whole.
 	pen:     Option<Pen>,
@@ -182,7 +128,7 @@ impl State {
 	/// its text's last change if later. A headless capture paints only when
 	/// it shoots, then waits for the drawing: its shapes have been drawing
 	/// on since their text came.
-	fn show(&mut self, key: u64, drawing: Rc<Drawing>, now: f64) {
+	fn show(&mut self, key: u64, drawing: Arc<Drawing>, now: f64) {
 		if let Some(pen) = &mut self.pen {
 			pen.arrive(drawing.shapes(), self.built.max(self.paints[1]).min(now));
 		}
@@ -216,7 +162,7 @@ impl State {
 struct Job {
 	/// The drawing's key.
 	key:     u64,
-	/// The source to draw (not yet themed).
+	/// The source to draw.
 	source:  Arc<str>,
 	/// The palette to theme it with.
 	palette: Palette,
@@ -227,14 +173,19 @@ struct Done {
 	/// The job's key.
 	key:     u64,
 	/// The drawing; `None` when the source did not parse.
-	drawing: Option<Drawing>,
+	drawing: Option<Arc<Drawing>>,
 }
 
 /// Runs a job.
 fn run(job: Job) -> Done {
 	let _span = tracing::trace_span!("figure_prepare", bytes = job.source.len()).entered();
-	let svg = prepare(&job.source, &job.palette);
-	Done { key: job.key, drawing: build(&svg) }
+	let drawing = parse(&job.source, &job.palette)
+		.inspect_err(
+			|e| tracing::debug!(error = %e, bytes = job.source.len(), "a figure does not parse"),
+		)
+		.ok()
+		.map(|svg| Arc::clone(svg.drawing()));
+	Done { key: job.key, drawing }
 }
 
 /// Runs jobs in the user pool (the figure on screen waits for its drawing).
@@ -315,7 +266,7 @@ struct Figures {
 	/// Keys sent and not received yet.
 	pending: HashSet<u64>,
 	/// Finished drawings by key, `None` for a source that did not parse.
-	done:    HashMap<u64, Option<Rc<Drawing>>>,
+	done:    HashMap<u64, Option<Arc<Drawing>>>,
 	/// Keys of [`Self::done`], oldest first.
 	order:   VecDeque<u64>,
 	/// Figure states by (markdown root, fence position).
@@ -355,7 +306,7 @@ impl Figures {
 				return any;
 			};
 			self.pending.remove(&done.key);
-			self.done.insert(done.key, done.drawing.map(Rc::new));
+			self.done.insert(done.key, done.drawing);
 			self.order.push_back(done.key);
 			while self.order.len() > KEEP {
 				if let Some(old) = self.order.pop_front() {
@@ -542,8 +493,12 @@ impl Painted for FigurePaint {
 			cx.request_frame();
 		}
 		if let Some((_, drawing)) = shown {
-			let rect = cx.content;
-			draw(cx, drawing, rect, reveal.unwrap_or(gfx::SvgReveal::ALL));
+			let look = Look { current: palette.fg().into(), ..Look::default() };
+			if let Some(reveal) = reveal {
+				drawing.draw_revealed(cx.scene, cx.content, &look, reveal);
+			} else {
+				drawing.draw(cx.scene, cx.content, &look);
+			}
 		}
 	}
 }
@@ -645,9 +600,9 @@ pub struct Raster {
 
 /// Figure `source` (repaired when unfinished) parsed for `palette` on this
 /// thread; `None` when it does not parse.
-fn standalone(source: &str, palette: &Palette) -> Option<usvg::Tree> {
-	let svg = prepare(&repair(source).unwrap_or_else(|| source.to_owned()), palette);
-	parse(&svg).ok()
+fn standalone(source: &str, palette: &Palette) -> Option<Svg> {
+	let repaired = repair(source);
+	parse(repaired.as_deref().unwrap_or(source), palette).ok()
 }
 
 /// Figure `source` drawn for `palette` as a standalone SVG over opaque
@@ -656,7 +611,11 @@ fn standalone(source: &str, palette: &Palette) -> Option<usvg::Tree> {
 /// Text is outlines in the page fonts, so it draws as the figure does
 /// anywhere. `None` when it does not parse.
 pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<String> {
-	Some(stencil_diagram::svg_over(&standalone(source, palette)?, background))
+	Some(standalone(source, palette)?.to_svg_string(&WriteOptions {
+		background: Some(background),
+		current_color: Some(palette.fg().rgb()),
+		..WriteOptions::default()
+	}))
 }
 
 /// Figure `source` drawn for `palette` as pixels on this thread (Copy
@@ -665,24 +624,33 @@ pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<Stri
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
-	clippy::cast_precision_loss,
-	reason = "positive pixel sizes capped far below 2^24 per side"
+	reason = "rounding to whole pixels before clamping to the allocation limit"
 )]
 pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Raster> {
-	let tree = standalone(source, palette)?;
-	let (w, h) = (tree.size().width(), tree.size().height());
-	let scale = scale.min((MAX_PIXELS / (w * h).max(1.0)).sqrt());
-	let (width, height) = ((w * scale).ceil().max(1.0) as u32, (h * scale).ceil().max(1.0) as u32);
-	let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
-	let Rgba8([r, g, b, a]) = background;
-	pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, a));
-	let transform = tiny_skia::Transform::from_scale(width as f32 / w, height as f32 / h);
-	resvg::render(&tree, transform, &mut pixmap.as_mut());
-	Some(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
+	let svg = standalone(source, palette)?;
+	let Size { w, h } = svg.size();
+	let (w, h) = (f64::from(w), f64::from(h));
+	let scale = f64::from(scale).min((f64::from(MAX_PIXELS) / (w * h).max(1.0)).sqrt());
+	let width = ((w * scale).ceil() as u32).clamp(1, MAX_PIXELS);
+	let height = ((h * scale).ceil() as u32).clamp(1, MAX_PIXELS / width);
+	let bitmap = svg
+		.rasterize(&RasterOptions {
+			target: Target::Size { width, height },
+			background: Some(background),
+			current_color: palette.fg().rgb(),
+			..RasterOptions::default()
+		})
+		.ok()?;
+	Some(Raster { width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels })
 }
 
 #[cfg(test)]
 mod tests {
+	use std::borrow::Cow;
+
+	use stencil_math::Affine2;
+	use stencil_svg::{Color, Font, FontFamily, Node, Paint, PathBuilder, TextFlow, TypesetSpan};
+
 	use super::*;
 
 	/// Makes the Geist theme's faces the page fonts, with the Nerd Fonts
@@ -727,18 +695,41 @@ mod tests {
 		assert!(pixels("ui-monospace") == mono, "ui-monospace draws in the mono face");
 	}
 
-	/// Chinese text draws in the face the text stack falls back to for it (a
-	/// system CJK font) instead of the page face's `.notdef` boxes. Without an
-	/// installed CJK font resvg can draw there is nothing to fall back to, and
-	/// nothing to check.
+	/// Chinese text draws in a fallback face instead of the page face's
+	/// `.notdef` boxes. The test needs an installed CJK font.
 	#[test]
 	fn cjk_text_draws_in_the_fallback_face() {
 		let style = stencil_ui::text::TextStyle::default();
 		if stencil_ui::text::FontSystem::new()
-			.drawable_face_for_char(&style, '中')
+			.face_for_char(&style, '中')
 			.is_none()
 		{
 			return;
+		}
+		page_fonts();
+		let typesetter = FONTS.options().typesetter.expect("the page typesetter");
+		let text = "A中文";
+		let font = Font { families: vec![FontFamily::SansSerif], ..Default::default() };
+		let span = TypesetSpan {
+			range:          0..text.len(),
+			font:           &font,
+			size:           20.0,
+			letter_spacing: 0.0,
+			word_spacing:   0.0,
+			small_caps:     false,
+		};
+		let mut glyphs = Vec::new();
+		typesetter.typeset(text, &[span], TextFlow::default(), &mut glyphs);
+		let [label, chinese @ ..] = glyphs.as_slice() else {
+			panic!("no glyphs")
+		};
+		assert_eq!(chinese.len(), 2, "both ideographs shape");
+		for glyph in chinese {
+			assert_ne!(glyph.face, label.face, "uses the layout fallback");
+			assert_ne!(glyph.glyph, 0, "not .notdef");
+			let mut path = PathBuilder::default();
+			typesetter.outline(glyph.face, glyph.glyph, 20.0, Affine2::IDENTITY, &mut path);
+			assert!(!path.segs.is_empty(), "the fallback glyph has outlines");
 		}
 		// Different ideographs: only drawn glyphs differ (tofu boxes all look
 		// alike).
@@ -767,6 +758,70 @@ mod tests {
 		let mut st = fresh();
 		st.source = Some((hash_of, source));
 		(st, hash((hash_of, Palette::default())))
+	}
+
+	#[test]
+	fn palette_properties_and_current_color_draw_without_rewriting_the_source() {
+		page_fonts();
+		let mut palette = Palette::default();
+		let fg = Rgba8([1, 2, 3, 255]);
+		let accent = Rgba8([16, 32, 48, 255]);
+		let surface = Rgba8([255, 255, 255, 128]);
+		let c3 = Rgba8([72, 98, 125, 255]);
+		(palette.0[0], palette.0[2], palette.0[4], palette.0[10]) = (fg, surface, accent, c3);
+		let source = r#"<svg viewBox="0 0 20 12">
+			<style>.accent{fill:var(--accent)}</style>
+			<rect id="main" x="2" y="2" width="8" height="8" fill="var(--c3)" stroke="currentColor" stroke-width="2"/>
+			<rect id="surface" x="12" y="2" width="6" height="2" fill="var( --surface )" stroke="var(--nope, var(--accent))"/>
+			<rect id="rule" class="accent" x="12" y="5" width="6" height="2"/>
+			<rect id="fallback" x="12" y="8" width="6" height="2" fill="var(--nope, currentColor)"/>
+			<text x="0" y="20" font-size="8">avar(--fg)</text>
+		</svg>"#;
+		assert!(matches!(super::source::normalize(source), Cow::Borrowed(_)));
+		let svg = parse(source, &palette).expect("figure parses");
+		let path = |id| {
+			svg.tree()
+				.root()
+				.children
+				.iter()
+				.find_map(|node| match node {
+					Node::Path(path) if path.id == id => Some(path),
+					_ => None,
+				})
+				.expect("rectangle was parsed")
+		};
+		let main = path("main");
+		assert!(
+			matches!(main.fill.as_ref().unwrap().paint, Paint::Color(Color::Rgb(c)) if c == c3.rgb())
+		);
+		assert!(matches!(main.stroke.as_ref().unwrap().paint, Paint::Color(Color::Current)));
+		let coated = path("surface");
+		let fill = coated.fill.as_ref().expect("surface fill");
+		assert!(matches!(fill.paint, Paint::Color(Color::Rgb(c)) if c == surface.rgb()));
+		assert!((fill.opacity - f32::from(surface.a()) / 255.0).abs() < 0.001);
+		assert!(
+			matches!(coated.stroke.as_ref().unwrap().paint, Paint::Color(Color::Rgb(c)) if c == accent.rgb())
+		);
+		assert!(
+			matches!(path("rule").fill.as_ref().unwrap().paint, Paint::Color(Color::Rgb(c)) if c == accent.rgb())
+		);
+		assert!(matches!(
+			path("fallback").fill.as_ref().unwrap().paint,
+			Paint::Color(Color::Current)
+		));
+
+		let paper = Rgba8([255; 4]);
+		let raster = raster(source, &palette, 1.0, paper).expect("figure rasterizes");
+		assert_eq!(raster.pixels[5 * 20 + 5], c3.premultiply(), "fill uses --c3");
+		assert_eq!(raster.pixels[5 * 20 + 2], fg.premultiply(), "stroke uses currentColor");
+
+		let export = to_svg(source, &palette, paper).expect("figure exports");
+		let exported = Svg::parse(export.as_bytes(), None).expect("export parses");
+		let pixels = exported
+			.rasterize(&RasterOptions::default())
+			.expect("export rasterizes")
+			.pixels;
+		assert_eq!(pixels, raster.pixels, "standalone SVG retains the figure's colors");
 	}
 
 	const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#;

@@ -1,6 +1,6 @@
 [package]
 name = "stencil-image"
-description = "Image codecs shared by every crate: PNG, JPEG, GIF and WebP stills and animations, BMP, ICO, TIFF, AVIF and PSD stills, and the texture formats 3D models use (TGA, Radiance HDR, DDS, KTX, KTX2 and Basis Universal with BCn, ETC, ASTC and UASTC blocks), decoded to RGBA8 under size limits, header metadata (EXIF, ICC, density), JPEG previews (EXIF thumbnails and DCT-scaled decodes), SVG rasterization, mip pyramids and tiling, and RGBA8 PNG and baseline JPEG encoding."
+description = "Raster image and texture codecs: bounded RGBA8 decoding of stills and animations, metadata, JPEG previews, mip pyramids and tiling, and PNG and baseline JPEG encoding."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,14 +14,12 @@ image-webp.workspace = true
 miniz_oxide.workspace = true
 png.workspace = true
 rav1d.workspace = true
-resvg.workspace = true
 ruzstd.workspace = true
 stencil-color.workspace = true
 stencil-math.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-usvg.workspace = true
 zune-jpeg.workspace = true
 
 [build-dependencies]

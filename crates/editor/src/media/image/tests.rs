@@ -507,7 +507,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let drawing = {
 		let scene = app.image().scene.borrow();
 		assert!(scene.draws.is_empty());
-		Arc::clone(scene.svg.as_ref().expect("retained SVG"))
+		scene.svg.as_ref().expect("retained SVG").clone()
 	};
 	// Pixel readout and explicit bitmap export still use the parsed source.
 	let origin = app.stage_at();
@@ -531,7 +531,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	{
 		let image = app.image();
 		let scene = image.scene.borrow();
-		assert!(Arc::ptr_eq(&drawing, scene.svg.as_ref().expect("retained SVG")));
+		assert!(drawing.ptr_eq(scene.svg.as_ref().expect("retained SVG")));
 		assert!(scene.draws.is_empty());
 		assert_eq!(scene.pose, image.camera.as_ref().map(Camera::pose));
 	}
@@ -558,8 +558,15 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	app.frame(now + 100.0);
 	assert_eq!(app.image().facts().width, 100);
 	let now = app.until(now + 160.0, "the replacement drawing", |a| a.image().facts().width == 200);
-	let edited_drawing = Arc::clone(app.image().scene.borrow().svg.as_ref().expect("edited SVG"));
-	assert!(!Arc::ptr_eq(&drawing, &edited_drawing));
+	let edited_drawing = app
+		.image()
+		.scene
+		.borrow()
+		.svg
+		.as_ref()
+		.expect("edited SVG")
+		.clone();
+	assert!(!drawing.ptr_eq(&edited_drawing));
 	{
 		let App { ui, view, .. } = &mut app;
 		view
@@ -572,15 +579,16 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	app.until(now + 160.0, "the error chip", |a| a.ui.has_class(err, "on"));
 	assert_eq!(app.image().facts().width, 200);
 	assert!(app.image().failure().is_none());
-	assert!(Arc::ptr_eq(
-		&edited_drawing,
-		app.image()
-			.scene
-			.borrow()
-			.svg
-			.as_ref()
-			.expect("last good SVG")
-	));
+	assert!(
+		edited_drawing.ptr_eq(
+			app.image()
+				.scene
+				.borrow()
+				.svg
+				.as_ref()
+				.expect("last good SVG")
+		)
+	);
 }
 
 #[test]

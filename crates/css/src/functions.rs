@@ -21,7 +21,7 @@ use std::sync::{
 use cssparser::Parser;
 use parking_lot::Mutex;
 
-use crate::values::{PResult, Value};
+use crate::{PResult, Value};
 
 /// Parses a registered function's arguments into the values it keeps.
 ///

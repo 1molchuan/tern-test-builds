@@ -221,13 +221,13 @@ impl Feed for Paint {
 				g.repeating.feed(h);
 				g.tile.feed(h);
 			},
-			Self::SvgGradient(g) => {
+			Self::Gradient(g) => {
 				h.write_u8(6);
 				g.transform.to_cols_array().feed(h);
 				g.geometry.feed(h);
 				g.focus.feed(h);
 				g.radial.feed(h);
-				h.write_u8(g.spread);
+				h.write_u8(g.spread as u8);
 				g.stops.as_ref().feed(h);
 			},
 			Self::Mesh(mesh) => {
@@ -1131,27 +1131,30 @@ fn payload_hash(scene: &Scene, cmd: &Cmd, local: usize) -> u64 {
 			radii.feed(&mut h);
 		},
 		Cmd::PopClip => h.write_u8(2),
-		Cmd::FillPath { path, rule, paint: p } => {
+		Cmd::FillPath { path, rule, edges, paint: p } => {
 			let (path, t) = scene.data.path(*path);
 			h.write_u8(13);
-			h.write_u64(path.hash());
+			h.write_u64(crate::path::path_hash(path));
 			h.write_u8(*rule as u8);
+			h.write_u8(*edges as u8);
 			t.matrix2.to_cols_array().feed(&mut h);
 			paint(&mut h, p);
 		},
-		Cmd::StrokePath { path, stroke, paint: p } => {
+		Cmd::StrokePath { path, stroke, edges, paint: p } => {
 			let (path, t) = scene.data.path(*path);
 			h.write_u8(14);
-			h.write_u64(path.hash());
-			h.write_u64(scene.data.stroke(*stroke).1);
+			h.write_u64(crate::path::path_hash(path));
+			h.write_u64(scene.data.stroke(*stroke).key());
+			h.write_u8(*edges as u8);
 			t.matrix2.to_cols_array().feed(&mut h);
 			paint(&mut h, p);
 		},
-		Cmd::PushPathClip { path, rule } => {
+		Cmd::PushPathClip { path, rule, edges } => {
 			let (path, t) = scene.data.path(*path);
 			h.write_u8(15);
-			h.write_u64(path.hash());
+			h.write_u64(crate::path::path_hash(path));
 			h.write_u8(*rule as u8);
+			h.write_u8(*edges as u8);
 			t.matrix2.to_cols_array().feed(&mut h);
 		},
 		Cmd::FillShape { shape, paint: p } => {
@@ -1196,9 +1199,9 @@ fn payload_hash(scene: &Scene, cmd: &Cmd, local: usize) -> u64 {
 			radii.feed(&mut h);
 			scene.data.shadow(*shadow).feed(&mut h);
 		},
-		Cmd::SvgRaster { source, transform } => {
+		Cmd::Deferred { source, transform } => {
 			h.write_u8(16);
-			h.write_u64(scene.data.svg(*source).id());
+			h.write_u64(scene.data.deferred(*source).id());
 			transform.matrix2.to_cols_array().feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint: p, dash, round_caps } => {
@@ -1237,7 +1240,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, local: usize, o: Origin, cache: Option<&Pr
 		Cmd::FillPath { path, .. }
 		| Cmd::StrokePath { path, .. }
 		| Cmd::PushPathClip { path, .. } => point(scene.data.path(*path).1.translation),
-		Cmd::SvgRaster { transform, .. } => point(transform.translation),
+		Cmd::Deferred { transform, .. } => point(transform.translation),
 		Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
 			series().unwrap_or_else(|| {
 				vertex_hash(

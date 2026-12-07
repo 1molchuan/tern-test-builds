@@ -13,7 +13,7 @@ stencil-icons.workspace = true
 stencil-icons-build.workspace = true
 
 [dev-dependencies]
-usvg.workspace = true
+stencil-svg.workspace = true
 
 [lints]
 workspace = true

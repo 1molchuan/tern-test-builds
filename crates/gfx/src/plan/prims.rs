@@ -1,6 +1,7 @@
 //! Leaf primitives: clips, paths, shapes, paints, borders and shadows.
 
 use super::*;
+use crate::{Edges, FillRule, Path, PreparedStroke};
 
 impl Canvas {
 	/// Plans top-level leaf command `at` of a fragment canvas's root surface
@@ -96,18 +97,20 @@ impl Canvas {
 		let moved = |r: &Rect| *r + offset;
 		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
 		match cmd {
-			Cmd::FillPath { path, rule, paint } => {
+			Cmd::FillPath { path, rule, edges, paint } => {
 				let (path, transform) = scene.data.path(*path);
-				paint.with(scene, |p| self.path_prim(surf, path, *rule, None, placed(transform), p));
+				paint.with(scene, |p| {
+					self.path_prim(surf, path, (*rule, *edges), None, placed(transform), p);
+				});
 			},
-			Cmd::StrokePath { path, stroke, paint } => {
+			Cmd::StrokePath { path, stroke, edges, paint } => {
 				let (path, transform) = scene.data.path(*path);
-				let stroke = &scene.data.stroke(*stroke).0;
+				let stroke = scene.data.stroke(*stroke);
 				paint.with(scene, |p| {
 					self.path_prim(
 						surf,
 						path,
-						crate::FillRule::NonZero,
+						(FillRule::NonZero, *edges),
 						Some(stroke),
 						placed(transform),
 						p,
@@ -445,10 +448,10 @@ impl Canvas {
 	pub(super) fn push_path(
 		&mut self,
 		surf: &Surf,
-		path: &crate::Path,
-		rule: crate::FillRule,
-		stroke: Option<&tiny_skia::Stroke>,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		coverage: (FillRule, Edges),
+		stroke: Option<&PreparedStroke>,
+		transform: Affine2,
 	) -> Option<(Rect, u32)> {
 		let visible = surf.visible();
 		if visible.is_empty() {
@@ -458,11 +461,11 @@ impl Canvas {
 		self
 			.caches
 			.path_memo
-			.append(path, rule, stroke, transform, support, surf.scale, &mut self.bufs.data)
+			.append(path, coverage, stroke, transform, support, surf.scale, &mut self.bufs.data)
 			.or_else(|| {
 				self.caches.path_tiles.append(
 					path,
-					rule,
+					coverage,
 					stroke,
 					transform,
 					support,
@@ -475,10 +478,10 @@ impl Canvas {
 	pub(super) fn path_prim(
 		&mut self,
 		surf: &mut Surf,
-		path: &crate::Path,
-		rule: crate::FillRule,
-		stroke: Option<&tiny_skia::Stroke>,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		coverage: (FillRule, Edges),
+		stroke: Option<&PreparedStroke>,
+		transform: Affine2,
 		paint: &Paint,
 	) {
 		// Path paints are evaluated in the path's own space.
@@ -486,7 +489,7 @@ impl Canvas {
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
-		let Some((bounds, base)) = self.push_path(surf, path, rule, stroke, transform) else {
+		let Some((bounds, base)) = self.push_path(surf, path, coverage, stroke, transform) else {
 			return;
 		};
 		let inverse = transform.inverse();
@@ -503,13 +506,13 @@ impl Canvas {
 	pub(super) fn path_clip(
 		&mut self,
 		surf: &mut Surf,
-		path: &crate::Path,
-		rule: crate::FillRule,
-		transform: stencil_math::Affine2,
+		path: &Path,
+		coverage: (FillRule, Edges),
+		transform: Affine2,
 		hash: u64,
 	) {
 		let (rect, path_data) = self
-			.push_path(surf, path, rule, None, transform)
+			.push_path(surf, path, coverage, None, transform)
 			.unwrap_or_else(|| (Rect::default(), NONE));
 		let data = self.push_clip_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			2.0,
@@ -612,7 +615,7 @@ impl Canvas {
 
 	/// Data index and solid color for a paint drawn at `scale` device px per
 	/// logical px; gradient geometry is offset by `origin` (the primitive's
-	/// rect origin) unless tiled, an SVG gradient's (in the space the
+	/// rect origin) unless tiled, a transformed gradient's (in the space the
 	/// primitive is evaluated in) by `shift`.
 	pub(super) fn push_paint(
 		&mut self,
@@ -641,13 +644,18 @@ impl Canvas {
 				let geo = [center.x, center.y, g.angle, 0.0];
 				self.push_gradient(2.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
-			Paint::SvgGradient(g) => {
+			Paint::Gradient(g) => {
 				let inv = (Affine2::from_translation(shift) * g.transform).inverse();
 				if !inv.is_finite() {
 					return (NONE, PremulRgba::default());
 				}
 				let base = self.push_data(&[
-					[if g.radial { 6.0 } else { 5.0 }, g.stops.len() as f32, g.spread as f32, 0.0],
+					[
+						if g.radial { 6.0 } else { 5.0 },
+						g.stops.len() as f32,
+						f32::from(g.spread as u8),
+						0.0,
+					],
 					g.geometry,
 					g.focus,
 					[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0],
@@ -657,8 +665,8 @@ impl Canvas {
 				let mut previous = f32::NEG_INFINITY;
 				for stop in g.stops.iter() {
 					previous = stop.offset.max(previous);
-					// SVG interpolates straight colors, then premultiplies the
-					// result.
+					// This gradient interpolates straight colors before
+					// premultiplying.
 					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().0]);
 				}
 				(base, PremulRgba::default())

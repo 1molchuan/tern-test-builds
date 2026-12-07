@@ -21,11 +21,13 @@ use parking_lot::Mutex;
 use stencil_math::Vec2;
 
 use crate::{
+	PResult,
+	diagnostic::{Cause, ResultAt, Text, reject},
 	keywords::Keyword,
 	properties::{
 		ALIASES, BUILTIN_LONGHAND_COUNT, IGNORED_PROPERTIES, Invalidation, Meta, Property,
 	},
-	values::{self, Length, PResult, Value, invalid},
+	values::{self, Length, Value},
 };
 
 /// A registered longhand's value grammar and the [`Value`] it parses to.
@@ -66,7 +68,7 @@ pub enum Syntax {
 
 impl Syntax {
 	/// Parses a value of this syntax (the caller checks exhaustion).
-	pub(crate) fn parse(&self, input: &mut Parser<'_>) -> PResult<Value> {
+	pub(crate) fn parse<'i>(&self, input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		Ok(match self {
 			Self::Number => Value::Number(values::number(input)?),
 			Self::Length => Value::Length(length(input)?),
@@ -89,9 +91,9 @@ impl Syntax {
 				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)
 			},
 			Self::Pair(_) | Self::List(_) => {
-				return invalid(stencil_i18n::tr!("error.unsupported_registered_syntax"));
+				return reject!("error.unsupported_registered_syntax");
 			},
-			Self::Native { parse, .. } => parse(input)?,
+			Self::Native { parse, .. } => parse(input).map_err(|error| error.into::<Cause<'i>>())?,
 		})
 	}
 
@@ -120,19 +122,19 @@ impl Syntax {
 }
 
 /// Parses a `<length>`: a `<length-percentage>` but a bare percentage.
-fn length(input: &mut Parser<'_>) -> PResult<Length> {
+fn length<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	match values::length(input, false)? {
-		Length::Percent(_) => invalid(stencil_i18n::tr!("error.expected_a_length_not_a_percentage")),
+		Length::Percent(_) => reject!("error.expected_a_length_not_a_percentage"),
 		l => Ok(l),
 	}
 }
 
 /// Parses one of `names`, returning its static spelling.
-fn ident(input: &mut Parser<'_>, names: &'static [&'static str]) -> PResult<&'static str> {
-	let name = values::ident_lower(input)?;
-	match names.iter().find(|&&n| n == name) {
+fn ident<'i>(input: &mut Parser<'i>, names: &'static [&'static str]) -> ResultAt<'i, &'static str> {
+	let name = input.expect_ident_cloned()?;
+	match names.iter().find(|&&n| name.eq_ignore_ascii_case(n)) {
 		Some(&n) => Ok(n),
-		None => invalid(stencil_i18n::tr!("error.unexpected_identifier", name = &*name)),
+		None => reject!("error.unexpected_identifier", name = Text::Lowercase(name)),
 	}
 }
 

@@ -1864,12 +1864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "float-cmp"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
-
-[[package]]
 name = "flume"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1922,7 +1916,6 @@ version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
 dependencies = [
- "fontconfig-parser",
  "log",
  "memmap2",
  "slotmap",
@@ -3527,12 +3520,6 @@ dependencies = [
  "byteorder-lite",
  "quick-error",
 ]
-
-[[package]]
-name = "imagesize"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65b27460c2c92b037f3f94c538ed9a3342f3fdf923606781629ccb35f82d042a"
 
 [[package]]
 name = "indexmap"
@@ -5847,12 +5834,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pico-args"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
-
-[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6500,24 +6481,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "resvg"
-version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1572844b6727a1bf842190e9947641a68ac44bed83f50afb4bd1407a2564bee8"
-dependencies = [
- "bytemuck",
- "gif",
- "image-webp",
- "log",
- "pico-args",
- "rgb",
- "svgtypes",
- "tiny-skia",
- "usvg",
- "zune-jpeg",
-]
-
-[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6525,15 +6488,6 @@ checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 dependencies = [
  "crypto-bigint",
  "hmac",
-]
-
-[[package]]
-name = "rgb"
-version = "0.8.53"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
-dependencies = [
- "bytemuck",
 ]
 
 [[package]]
@@ -7114,6 +7068,7 @@ dependencies = [
  "stencil-i18n",
  "stencil-math",
  "stencil-model",
+ "stencil-path",
  "stencil-ui",
  "tracing-subscriber",
 ]
@@ -7192,15 +7147,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a"
 dependencies = [
  "bitflags 2.13.2",
-]
-
-[[package]]
-name = "simplecss"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a9c6883ca9c3c7c90e888de77b7a5c849c779d25d74a1269b0218b14e8b136c"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -7478,7 +7424,6 @@ name = "stencil-canvas"
 version = "0.1.0"
 dependencies = [
  "libfreeform",
- "resvg",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -7498,6 +7443,8 @@ dependencies = [
  "stencil-image",
  "stencil-kit",
  "stencil-math",
+ "stencil-media",
+ "stencil-path",
  "stencil-spelling",
  "stencil-system",
  "stencil-text",
@@ -7507,9 +7454,7 @@ dependencies = [
  "stencil-ui",
  "stencil-window",
  "thiserror 2.0.21",
- "tiny-skia",
  "tracing",
- "usvg",
 ]
 
 [[package]]
@@ -7585,6 +7530,7 @@ dependencies = [
  "stencil-i18n",
  "stencil-kit",
  "stencil-math",
+ "stencil-path",
  "stencil-platform",
  "stencil-spelling",
  "stencil-system",
@@ -7673,6 +7619,7 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-math",
+ "stencil-svg",
  "stencil-thread",
  "tempfile",
  "tracing",
@@ -7719,7 +7666,6 @@ dependencies = [
  "merman",
  "parking_lot",
  "phf_shared 0.13.1",
- "resvg",
  "serde_json",
  "skrifa",
  "stencil-checkout",
@@ -7728,11 +7674,11 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-math",
+ "stencil-media",
+ "stencil-svg",
  "stencil-text",
  "thiserror 2.0.21",
- "tiny-skia",
  "tracing",
- "usvg",
  "xutf",
 ]
 
@@ -7742,7 +7688,6 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "parking_lot",
- "resvg",
  "stencil-cfg",
  "stencil-color",
  "stencil-diagram",
@@ -7750,12 +7695,12 @@ dependencies = [
  "stencil-hash",
  "stencil-kit",
  "stencil-math",
+ "stencil-media",
+ "stencil-svg",
  "stencil-theme-geist",
  "stencil-thread",
  "stencil-ui",
- "tiny-skia",
  "tracing",
- "usvg",
 ]
 
 [[package]]
@@ -7809,6 +7754,7 @@ dependencies = [
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-math",
+ "stencil-media",
  "stencil-mesh",
  "stencil-model",
  "stencil-os",
@@ -7909,7 +7855,6 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "parking_lot",
  "pollster",
- "resvg",
  "smallvec",
  "stencil-cfg",
  "stencil-checkout",
@@ -7918,11 +7863,11 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-math",
+ "stencil-path",
  "stencil-thread",
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",
- "usvg",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -7951,6 +7896,7 @@ dependencies = [
  "stencil-image",
  "stencil-io",
  "stencil-math",
+ "stencil-svg",
  "stencil-sys",
  "stencil-textbuf",
  "stencil-thread",
@@ -8054,14 +8000,15 @@ dependencies = [
 name = "stencil-icons"
 version = "0.1.0"
 dependencies = [
- "resvg",
+ "bytemuck",
+ "parking_lot",
  "stencil-color",
  "stencil-hash",
  "stencil-icons-build",
  "stencil-math",
+ "stencil-media",
+ "stencil-svg",
  "stencil-ui",
- "tiny-skia",
- "usvg",
 ]
 
 [[package]]
@@ -8083,7 +8030,6 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-image-io",
  "png",
- "resvg",
  "ruzstd",
  "sqzer-rav1d",
  "stencil-cfg",
@@ -8094,7 +8040,6 @@ dependencies = [
  "stencil-thread",
  "thiserror 2.0.21",
  "tracing",
- "usvg",
  "zune-jpeg",
 ]
 
@@ -8222,6 +8167,7 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown",
  "stencil-math",
+ "stencil-media",
  "stencil-tex",
  "stencil-theme-geist",
  "stencil-ui",
@@ -8237,6 +8183,24 @@ dependencies = [
  "glam",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "stencil-media"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "stencil-color",
+ "stencil-gfx",
+ "stencil-image",
+ "stencil-math",
+ "stencil-path",
+ "stencil-svg",
+ "stencil-svg-gfx",
+ "stencil-svg-raster",
+ "stencil-text",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -8382,6 +8346,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-path"
+version = "0.1.0"
+dependencies = [
+ "stencil-math",
+]
+
+[[package]]
 name = "stencil-platform"
 version = "0.1.0"
 dependencies = [
@@ -8435,6 +8406,8 @@ dependencies = [
  "stencil-input",
  "stencil-io",
  "stencil-math",
+ "stencil-svg",
+ "stencil-svg-raster",
  "stencil-sys",
  "stencil-thread",
  "stencil-trace",
@@ -8701,8 +8674,10 @@ dependencies = [
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-math",
+ "stencil-media",
  "stencil-model",
  "stencil-shell",
+ "stencil-svg",
  "stencil-term",
  "stencil-termview",
  "stencil-tern-icons",
@@ -8714,8 +8689,54 @@ dependencies = [
  "stencil-webview",
  "tiny-skia",
  "tracing",
- "usvg",
  "xutf",
+]
+
+[[package]]
+name = "stencil-svg"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "smallvec",
+ "stencil-color",
+ "stencil-css",
+ "stencil-encoding",
+ "stencil-hash",
+ "stencil-math",
+ "stencil-path",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "stencil-svg-gfx"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "png",
+ "stencil-color",
+ "stencil-gfx",
+ "stencil-math",
+ "stencil-path",
+ "stencil-svg",
+ "stencil-svg-raster",
+ "tracing",
+]
+
+[[package]]
+name = "stencil-svg-raster"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "stencil-color",
+ "stencil-i18n",
+ "stencil-math",
+ "stencil-path",
+ "stencil-svg",
+ "thiserror 2.0.21",
+ "tiny-skia",
+ "tracing",
 ]
 
 [[package]]
@@ -8894,11 +8915,13 @@ dependencies = [
  "stencil-markdown",
  "stencil-markdown-view",
  "stencil-math",
+ "stencil-media",
  "stencil-mesh",
  "stencil-model",
  "stencil-net",
  "stencil-notebook",
  "stencil-os",
+ "stencil-path",
  "stencil-platform",
  "stencil-plugins",
  "stencil-procs",
@@ -8959,7 +8982,7 @@ version = "0.1.0"
 dependencies = [
  "stencil-icons",
  "stencil-icons-build",
- "usvg",
+ "stencil-svg",
 ]
 
 [[package]]
@@ -9025,6 +9048,7 @@ dependencies = [
 name = "stencil-text"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "fontconfig-parser",
  "fontdb",
  "harfrust",
@@ -9040,6 +9064,9 @@ dependencies = [
  "stencil-i18n",
  "stencil-image",
  "stencil-math",
+ "stencil-path",
+ "stencil-svg",
+ "stencil-svg-raster",
  "stencil-thread",
  "thiserror 2.0.21",
  "tiny-skia",
@@ -9130,7 +9157,6 @@ dependencies = [
  "flume",
  "hashbrown 0.17.1",
  "parking_lot",
- "resvg",
  "slotmap",
  "smallvec",
  "stencil-cfg",
@@ -9146,13 +9172,16 @@ dependencies = [
  "stencil-layout",
  "stencil-macros",
  "stencil-math",
+ "stencil-media",
+ "stencil-path",
+ "stencil-svg",
+ "stencil-svg-gfx",
  "stencil-text",
  "stencil-textbuf",
  "stencil-thread",
  "stencil-ui",
  "tiny-skia",
  "tracing",
- "usvg",
  "web-time",
 ]
 
@@ -9167,6 +9196,8 @@ dependencies = [
  "stencil-hash",
  "stencil-image",
  "stencil-math",
+ "stencil-media",
+ "stencil-svg",
  "stencil-thread",
  "stencil-ui",
  "tracing",
@@ -9234,6 +9265,8 @@ dependencies = [
  "stencil-math",
  "stencil-platform",
  "stencil-spelling",
+ "stencil-svg",
+ "stencil-svg-raster",
  "stencil-sys",
  "stencil-theme-geist",
  "stencil-thread",
@@ -9252,9 +9285,6 @@ name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6637bab7722d379c8b41ba849228d680cc12d0a45ba1fa2b48f2a30577a06731"
-dependencies = [
- "float-cmp",
-]
 
 [[package]]
 name = "strsim"
@@ -9963,22 +9993,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "unicode-script"
-version = "0.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "383ad40bb927465ec0ce7720e033cb4ca06912855fc35db31b5755d0de75b1ee"
-
-[[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
-
-[[package]]
-name = "unicode-vo"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1d386ff53b415b7fe27b50bb44679e2cc4660272694b7b6f3326d8480823a94"
 
 [[package]]
 name = "unicode-width"
@@ -10064,34 +10082,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_derive",
-]
-
-[[package]]
-name = "usvg"
-version = "0.49.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d09b73ee83641d390ad7ffd9000f347b16eb128e437675b6ff277ea5c7fcf22c"
-dependencies = [
- "base64 0.23.1",
- "data-url",
- "flate2",
- "fontdb",
- "harfrust",
- "imagesize",
- "kurbo",
- "log",
- "pico-args",
- "roxmltree 0.21.2",
- "simplecss",
- "siphasher",
- "skrifa",
- "strict-num",
- "svgtypes",
- "tiny-skia-path",
- "unicode-bidi",
- "unicode-script",
- "unicode-vo",
- "xmlwriter",
 ]
 
 [[package]]
@@ -10888,12 +10878,6 @@ checksum = "d7d8a75eaf6557bb84a65ace8609883db44a29951042ada9b393151532e41fcb"
 dependencies = [
  "xml-rs",
 ]
-
-[[package]]
-name = "xmlwriter"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xutf"

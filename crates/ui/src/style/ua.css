@@ -202,19 +202,31 @@ input::placeholder,
 textarea::placeholder {
 	color: #757575;
 }
-svg:not(:root) {
+svg:not(:root),
+symbol,
+marker {
 	overflow: hidden;
 }
 g,
 defs,
 linearGradient,
+radialGradient,
 stop,
 path,
 circle,
+ellipse,
 line,
+polyline,
+polygon,
 rect,
+clipPath,
 mask,
-text {
+pattern,
+use,
+symbol,
+text,
+tspan,
+marker {
 	transform-origin: 0 0;
 }
 

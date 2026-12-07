@@ -82,7 +82,7 @@ pub enum El {
 }
 
 /// A vector path in a shape's local units; the renderer turns it into a
-/// `gfx::Path`, the SVG exporter into path data.
+/// shared retained outline, the SVG exporter into path data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
 	/// The elements, in order.

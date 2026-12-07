@@ -14,7 +14,7 @@
 //! placement for unchanged recordings). Read-only frames compute content
 //! hashes on the planning threads; frames with shared-state writers freeze
 //! hashes before the first writer. Planning reads the shared state only
-//! ([`Access::Read`]), except in canvases drawing SVG rasters or render
+//! ([`Access::Read`]), except in canvases drawing deferred rasters or render
 //! nodes, which upload while planning and so plan on the caller's thread with
 //! [`Access::Write`]. Fragment canvases plan by dependency level, every
 //! canvas after the canvases it draws ([`Schedule`]; one scheduled only
@@ -150,7 +150,7 @@ const HANDOFF_MS: f64 = 0.080;
 pub enum Access<'a> {
 	/// Read-only: any thread.
 	Read(&'a Shared),
-	/// With write access, on the caller's thread: SVG rasters and render
+	/// With write access, on the caller's thread: deferred rasters and render
 	/// nodes upload while planning.
 	Write(&'a mut Shared, &'a Gpu),
 }
@@ -708,7 +708,7 @@ pub struct PlanBuffers {
 	pub(crate) ops:               Vec<Op>,
 	/// Filter params of the plan's damage clear (the clear color).
 	pub(crate) clear_params:      u32,
-	/// SVG noise renders planned this plan, encoded before `ops`.
+	/// Noise tile renders recorded by this plan, encoded before `ops`.
 	pub(crate) turbulence_passes: Vec<crate::turbulence_render::TurbulencePass>,
 	/// External render node renders planned this plan, encoded before `ops`.
 	#[cfg(feature = "custom-gpu")]
@@ -828,7 +828,7 @@ struct Prepared {
 	/// What the content hashes read besides this recording; `None` until it
 	/// plans.
 	key:       Option<u64>,
-	/// The recording draws SVG rasters or render nodes.
+	/// The recording draws deferred rasters or render nodes.
 	uploads:   bool,
 	/// The atlas epoch under which every glyph command of the recording was
 	/// placed in full, and the pages they use; `None` when one was not (a
@@ -846,7 +846,7 @@ fn same_recording(weak: &Weak<Fragment>, arc: &Arc<Fragment>) -> bool {
 /// only glyph identities. A run in `prev` under the current atlas epoch
 /// only marks its pages used. Records in `out` (not cleared) every glyph
 /// run placed in full: the epoch then and its
-/// pages. Returns whether the scene draws SVG rasters or render nodes,
+/// pages. Returns whether the scene draws deferred rasters or render nodes,
 /// and, when every glyph command was placed in full under one atlas
 /// epoch, that epoch and the pages they use.
 fn place_glyphs(
@@ -1094,7 +1094,7 @@ impl Canvas {
 	/// an identity to reuse a prepass by (the window's or a side render's):
 	/// places every glyph it draws in the atlas ([`Self::place_glyphs`]),
 	/// so planning only reads the atlas. Returns whether the scene draws
-	/// SVG rasters or render nodes,
+	/// deferred rasters or render nodes,
 	/// which upload while planning (the canvas then plans on the
 	/// caller's thread).
 	pub(crate) fn prepare(

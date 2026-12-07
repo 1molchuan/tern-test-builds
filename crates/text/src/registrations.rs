@@ -14,6 +14,8 @@ pub enum Registration {
 		family: String,
 		/// The font file.
 		data:   FaceData,
+		/// Face index in a collection.
+		index:  u32,
 		/// CSS weight range.
 		weight: (f32, f32),
 		/// Italic style.
@@ -32,7 +34,9 @@ pub enum Registration {
 	/// [`FontSystem::add_private_use_fallback`]: at most one, the latest.
 	PrivateUse {
 		/// The font file.
-		data: FaceData,
+		data:  FaceData,
+		/// Face index in a collection.
+		index: u32,
 	},
 	/// [`FontSystem::alias`].
 	Alias {
@@ -61,8 +65,8 @@ impl FontRegistrations {
 		let mut fonts = FontSystem::new();
 		for registration in self.0.iter() {
 			let replayed = match registration {
-				Registration::Face { family, data, weight, italic } => {
-					fonts.add_face_data(family, data.clone(), *weight, *italic)
+				Registration::Face { family, data, index, weight, italic } => {
+					fonts.add_indexed_face(family, data.clone(), *index, *weight, *italic)
 				},
 				#[cfg(portable)]
 				Registration::Fallback { name, data, index } => {
@@ -70,8 +74,8 @@ impl FontRegistrations {
 				},
 				#[cfg(not(portable))]
 				Registration::Fallback { .. } => Ok(()),
-				Registration::PrivateUse { data } => {
-					fonts.add_private_use_fallback(data.clone());
+				Registration::PrivateUse { data, index } => {
+					fonts.set_private_use_fallback(data.clone(), *index);
 					Ok(())
 				},
 				Registration::Alias { family, to } => {
@@ -91,7 +95,7 @@ impl FontRegistrations {
 	/// ([`FontSystem::add_private_use_fallback`]), when one is registered.
 	pub fn private_use(&self) -> Option<&FaceData> {
 		self.0.iter().find_map(|registration| match registration {
-			Registration::PrivateUse { data } => Some(data),
+			Registration::PrivateUse { data, .. } => Some(data),
 			_ => None,
 		})
 	}

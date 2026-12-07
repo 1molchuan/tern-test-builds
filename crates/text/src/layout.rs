@@ -22,7 +22,7 @@ use crate::{
 	breaks::{self, Break},
 	fonts::{FontMetrics, FontSystem, LineHeight, Resolved, TextStyle},
 	raster::{GlyphKey, GlyphMask, TextSnap},
-	shape::{NO_LIGATURES, RIGHT_TO_LEFT, ShapedGlyph, TABULAR_NUMS},
+	shape::{NO_LIGATURES, RIGHT_TO_LEFT, SMALL_CAPS, ShapedGlyph, TABULAR_NUMS},
 };
 
 /// Tolerance for "fits in the available width" comparisons, in CSS px.
@@ -382,6 +382,41 @@ pub struct GlyphRun {
 }
 
 impl GlyphRun {
+	/// Places a cluster's glyphs in visual order and completes each preceding
+	/// pen's advance.
+	fn push_cluster_glyphs(
+		&mut self,
+		glyphs: &[Glyph],
+		at: f32,
+		scale: f32,
+		cluster: u32,
+		pen: &mut f32,
+	) {
+		for glyph in glyphs {
+			let next = at + glyph.pen * scale;
+			if let Some(previous) = self.glyphs.last_mut() {
+				previous.advance = next - *pen;
+			}
+			*pen = next;
+			self.glyphs.push(PlacedGlyph {
+				glyph: glyph.id,
+				x: at + glyph.x * scale,
+				y: glyph.y * scale,
+				cluster,
+				advance: 0.0,
+			});
+		}
+	}
+
+	/// Completes the final glyph's advance to the run's end, then discards
+	/// invisible glyphs.
+	fn finish_glyphs(&mut self, pen: f32) {
+		if let Some(last) = self.glyphs.last_mut() {
+			last.advance = self.x + self.width - pen;
+		}
+		self.drop_invisible();
+	}
+
 	/// Drops the glyphs of a run whose font size is 0 (`font-size: 0`): it
 	/// keeps its text range and caret stops but paints nothing. Rasterizers
 	/// read size 0 as the font's own size (CoreText's 12pt), so a 0px run
@@ -404,6 +439,9 @@ pub struct PlacedGlyph {
 	pub y:       f32,
 	/// Byte offset of the glyph's grapheme cluster in the span's source text.
 	pub cluster: u32,
+	/// Distance to the next pen in visual order, including spacing but not glyph
+	/// positioning offsets.
+	pub advance: f32,
 }
 
 /// A positioned atomic inline box.
@@ -450,8 +488,13 @@ impl RunGlyphs {
 	/// the nearest pixel (bin 0); the bitmap's `left` is relative to the
 	/// returned origin.
 	pub fn key(&self, glyph: &PlacedGlyph, device_x: f32) -> (GlyphKey, f32) {
+		self.key_for(glyph.glyph, device_x)
+	}
+
+	/// Atlas key and device pen for an already positioned glyph ID.
+	pub fn key_for(&self, glyph: u16, device_x: f32) -> (GlyphKey, f32) {
 		if self.snap == TextSnap::Pixel {
-			return (GlyphKey::new(self.sized, glyph.glyph, 0, self.mask), device_x.round());
+			return (GlyphKey::new(self.sized, glyph, 0, self.mask), device_x.round());
 		}
 		let mut origin = device_x.floor();
 		let mut bin = ((device_x - origin) * 4.0).round() as u8;
@@ -459,7 +502,7 @@ impl RunGlyphs {
 			bin = 0;
 			origin += 1.0;
 		}
-		(GlyphKey::new(self.sized, glyph.glyph, bin, self.mask), origin)
+		(GlyphKey::new(self.sized, glyph, bin, self.mask), origin)
 	}
 }
 
@@ -560,11 +603,13 @@ struct Cluster {
 #[derive(Clone, Copy, Debug)]
 struct Glyph {
 	/// Glyph id.
-	id: u16,
-	/// X from the cluster start.
-	x:  f32,
+	id:  u16,
+	/// X from the cluster start, including the shaper's positioning offset.
+	x:   f32,
 	/// Y offset from the baseline.
-	y:  f32,
+	y:   f32,
+	/// Pen x from the cluster start before the positioning offset.
+	pen: f32,
 }
 
 /// A shaping run: consecutive clusters of one item in one font instance.
@@ -1215,8 +1260,9 @@ impl Prepared {
 			for glyph in group {
 				self.glyphs.push(Glyph {
 					id: glyph.glyph,
-					x:  pen + glyph.x_offset,
-					y:  glyph.y_offset,
+					x: pen + glyph.x_offset,
+					y: glyph.y_offset,
+					pen,
 				});
 				pen += glyph.advance;
 			}
@@ -1262,8 +1308,9 @@ impl Prepared {
 			for glyph in group {
 				self.glyphs.push(Glyph {
 					id: glyph.glyph,
-					x:  pen + glyph.x_offset,
-					y:  glyph.y_offset,
+					x: pen + glyph.x_offset,
+					y: glyph.y_offset,
+					pen,
 				});
 				pen += glyph.advance;
 			}
@@ -1280,6 +1327,7 @@ impl Prepared {
 			let (first, last) = (cluster.glyphs.0 as usize, cluster.glyphs.1 as usize);
 			for glyph in &mut self.glyphs[first..last] {
 				glyph.x -= left;
+				glyph.pen -= left;
 			}
 			left += cluster.width;
 		}
@@ -2387,22 +2435,23 @@ impl Prepared {
 					text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 					..GlyphRun::default()
 				};
+				let mut pen = x0;
 				while index < stop && self.clusters[index].run == cluster.run {
 					let current = &self.clusters[index];
 					let at = xs[index - range.start] + shift;
 					let (first, last) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
-					run.glyphs
-						.extend(self.glyphs[first..last].iter().map(|glyph| PlacedGlyph {
-							glyph:   glyph.id,
-							x:       at + glyph.x * scale,
-							y:       glyph.y * scale,
-							cluster: current.orig.0,
-						}));
+					run.push_cluster_glyphs(
+						&self.glyphs[first..last],
+						at,
+						scale,
+						current.orig.0,
+						&mut pen,
+					);
 					run.text_range.end = current.orig.1 as usize;
 					run.width = xs[index - range.start + 1] + shift - x0;
 					index += 1;
 				}
-				run.drop_invisible();
+				run.finish_glyphs(pen);
 				line.runs.push(run);
 			}
 			if let Some(found) = ellipsis {
@@ -2639,24 +2688,19 @@ impl Prepared {
 				text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 				..GlyphRun::default()
 			};
+			let mut pen = run.x;
 			while visual < count && clusters[order[visual] as usize].run == cluster.run {
 				let index = order[visual] as usize;
 				let current = &clusters[index];
 				let at = lefts[index];
 				let (from, to) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
-				run.glyphs
-					.extend(self.glyphs[from..to].iter().map(|glyph| PlacedGlyph {
-						glyph:   glyph.id,
-						x:       at + glyph.x * scale,
-						y:       glyph.y * scale,
-						cluster: current.orig.0,
-					}));
+				run.push_cluster_glyphs(&self.glyphs[from..to], at, scale, current.orig.0, &mut pen);
 				run.text_range.start = run.text_range.start.min(current.orig.0 as usize);
 				run.text_range.end = run.text_range.end.max(current.orig.1 as usize);
 				run.width = at + advance(index) - run.x;
 				visual += 1;
 			}
-			run.drop_invisible();
+			run.finish_glyphs(pen);
 			line.runs.push(run);
 		}
 		if let Some(mut run) = ellipsis {
@@ -2731,8 +2775,13 @@ impl Mark {
 			.glyphs
 			.iter()
 			.map(|g| {
-				let placed =
-					PlacedGlyph { glyph: g.glyph, x: pen + g.x_offset, y: g.y_offset, cluster };
+				let placed = PlacedGlyph {
+					glyph: g.glyph,
+					x: pen + g.x_offset,
+					y: g.y_offset,
+					cluster,
+					advance: g.advance,
+				};
 				pen += g.advance;
 				placed
 			})
@@ -2773,10 +2822,28 @@ fn shape_flags(style: &TextStyle) -> u8 {
 	if style.tabular_nums {
 		flags |= TABULAR_NUMS;
 	}
+	if style.small_caps {
+		flags |= SMALL_CAPS;
+	}
 	if style.letter_spacing != 0.0 {
 		flags |= NO_LIGATURES;
 	}
 	flags
+}
+
+impl FontSystem {
+	/// Prepares atlas keys for one font instance from the shaper at a
+	/// device-pixel size.
+	pub fn run_glyphs(&mut self, font: u32, px: f32, mask: GlyphMask, snap: TextSnap) -> RunGlyphs {
+		let sized = self.sized_font(font, px);
+		let face = self.fonts[font as usize].face;
+		let mask = if self.faces[face as usize].color {
+			GlyphMask::Antialiased
+		} else {
+			mask
+		};
+		RunGlyphs { sized, font, px, mask, snap }
+	}
 }
 
 impl Paragraph {
@@ -2793,15 +2860,7 @@ impl Paragraph {
 		snap: TextSnap,
 		scale: f32,
 	) -> RunGlyphs {
-		let px = run.size * scale;
-		let sized = fonts.sized_font(run.font, px);
-		let face = fonts.fonts[run.font as usize].face;
-		let mask = if fonts.faces[face as usize].color {
-			GlyphMask::Antialiased
-		} else {
-			mask
-		};
-		RunGlyphs { sized, font: run.font, px, mask, snap }
+		fonts.run_glyphs(run.font, run.size * scale, mask, snap)
 	}
 
 	/// Takes span `span`'s source byte offsets (caret stops, glyph clusters,

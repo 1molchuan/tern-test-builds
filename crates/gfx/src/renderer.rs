@@ -1,13 +1,13 @@
-//! Shared GPU resources (pipelines, glyph atlas, images, SVG rasters,
+//! Shared GPU resources (pipelines, glyph atlas, images, deferred rasters,
 //! render nodes) and the public [`Renderer`] entry points. Per-target state and
 //! command encoding live in `canvas.rs`, scene traversal in `plan.rs`.
 //!
 //! Threading: the shared state sits in a [`SharedRef`] (an `Arc`; an `Rc` on
 //! wasm32, which plans on one thread) that the frame's planning
 //! threads read while fragment canvases plan (see `canvas.rs`); every write
-//! (images, SVG rasters, render nodes, the glyph atlas, options) happens on the
-//! caller's thread between those phases, when it holds the only handle. A
-//! frame records the fragment canvases rendered on the caller's thread,
+//! (images, deferred rasters, render nodes, the glyph atlas, options) happens
+//! on the caller's thread between those phases, when it holds the only handle.
+//! A frame records the fragment canvases rendered on the caller's thread,
 //! then the root canvas and its drawable pass (a side render: its scratch
 //! canvas) into one recorder, submitted once; only fragment canvases
 //! rendered on planning threads add recorders of their own, submitted
@@ -36,7 +36,7 @@ use stencil_hash::HashMap;
 use stencil_math::{Rect, Vec2};
 
 use crate::{
-	Gpu, Presented, RenderOptions, Surface,
+	DeferredRaster, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry, GlyphPass},
 	canvas::{
 		Access, Canvas, Compose, Encoding, Env, FragViews, Fragments, Piece, Published, Recorded,
@@ -303,21 +303,27 @@ pub struct BackdropAtlas {
 	pub used:   u64,
 }
 
-/// Renderer-local pixels for an immutable retained SVG source.
+/// Renderer-local pixels for an immutable deferred source.
 #[derive(Debug)]
-pub struct SvgRasterCache {
-	pub source:  Weak<crate::svg::DeferredSvg>,
-	pub entries: Vec<SvgRasterEntry>,
+pub struct DeferredRasterCache {
+	/// Tracks the source's lifetime without keeping it alive.
+	pub source:  Weak<dyn DeferredRaster>,
+	/// Uploaded tiles available for reuse at matching scales.
+	pub entries: Vec<DeferredRasterEntry>,
 }
 
+/// One uploaded tile and the region it can satisfy on later draws.
 #[derive(Debug)]
-pub struct SvgRasterEntry {
+pub struct DeferredRasterEntry {
 	/// Requested pixel-grid rectangle in source-local coordinates.
 	pub rect:   [i64; 4],
+	/// Device pixels per source-local unit.
 	pub scale:  f32,
 	/// Actual placement returned by the source.
 	pub bounds: crate::Rect,
+	/// The tile's renderer-owned image.
 	pub image:  crate::ImageId,
+	/// Most recent frame to reference the tile.
 	pub used:   u64,
 }
 
@@ -519,61 +525,61 @@ pub type SharedRef = Arc<Shared>;
 pub type SharedRef = Rc<Shared>;
 
 /// State every canvas plans and encodes against: pipelines, the glyph atlas,
-/// images, SVG rasters, render nodes, the frame counter and options-derived
-/// edges.
+/// images, deferred rasters, render nodes, the frame counter and
+/// options-derived edges.
 #[derive(Debug)]
 pub struct Shared {
-	pub(crate) pipes:           Pipelines,
-	pub(crate) atlas:           Atlas,
+	pub(crate) pipes:            Pipelines,
+	pub(crate) atlas:            Atlas,
 	/// 1x1 transparent placeholder target.
-	pub(crate) dummy:           Target,
-	pub(crate) images:          HashMap<u64, ImageEntry>,
+	pub(crate) dummy:            Target,
+	pub(crate) images:           HashMap<u64, ImageEntry>,
 	/// Changes to externally addressable image contents.
-	pub(crate) image_epoch:     u64,
-	pub(crate) path_store:      crate::path::PathStore,
+	pub(crate) image_epoch:      u64,
+	pub(crate) path_store:       crate::path::PathStore,
 	/// Values of the layers' animated slots ([`Renderer::set_slot`]).
-	pub(crate) slots:           crate::slots::Slots,
-	free_images:                FreeImages,
+	pub(crate) slots:            crate::slots::Slots,
+	free_images:                 FreeImages,
 	/// Imported images ([`Renderer::import_image`]) and those let go of
 	/// until they go back.
 	#[cfg(target_os = "macos")]
-	pub(crate) externals:       crate::external::Externals,
-	retired_images:             Arc<Mutex<Vec<ImageId>>>,
-	image_leases:               HashMap<u64, Weak<ImageRetirement>>,
-	next_image:                 u64,
-	pub(crate) svg_rasters:     HashMap<u64, SvgRasterCache>,
-	/// The SVG noise pipeline, built when the first noise draws.
-	pub(crate) turbulence_pipe: Option<crate::turbulence_render::TurbulencePipe>,
+	pub(crate) externals:        crate::external::Externals,
+	retired_images:              Arc<Mutex<Vec<ImageId>>>,
+	image_leases:                HashMap<u64, Weak<ImageRetirement>>,
+	next_image:                  u64,
+	pub(crate) deferred_rasters: HashMap<u64, DeferredRasterCache>,
+	/// The noise pipeline, built when the first noise draws.
+	pub(crate) turbulence_pipe:  Option<crate::turbulence_render::TurbulencePipe>,
 	/// External render nodes' renders, by [`crate::node::NodeRef::key`].
 	#[cfg(feature = "custom-gpu")]
-	pub(crate) nodes:           HashMap<usize, crate::node::NodeGpu>,
+	pub(crate) nodes:            HashMap<usize, crate::node::NodeGpu>,
 	/// What each kind of render node keeps per renderer
 	/// ([`crate::NodeUpload::state`]).
 	#[cfg(feature = "custom-gpu")]
-	pub(crate) node_states:     crate::node::NodeStates,
+	pub(crate) node_states:      crate::node::NodeStates,
 	/// Scratch of [`crate::node::Shared::retire_nodes`]: surviving render
 	/// image -> last frame drawn, kept for its capacity.
 	#[cfg(feature = "custom-gpu")]
-	pub(crate) drawn:           HashMap<u64, u64>,
+	pub(crate) drawn:            HashMap<u64, u64>,
 	/// Counter of planned frames (window frames and side renders).
-	pub(crate) frame:           u64,
-	pub(crate) max_dim:         u32,
+	pub(crate) frame:            u64,
+	pub(crate) max_dim:          u32,
 	/// Edge coverage slope of [`Op::Pass`] draws ([`Globals::edge`]): MSAA
 	/// narrows it to the sample spacing, anti-aliasing off makes it a step.
-	pub(crate) edge:            f32,
+	pub(crate) edge:             f32,
 	/// Edge coverage slope of single-sample [`Op::Compose`] draws.
-	pub(crate) pixel_edge:      f32,
+	pub(crate) pixel_edge:       f32,
 	/// Canvases keep their per-frame arrays in a stream per binding
 	/// ([`splits_frame_data`]).
-	pub(crate) split:           bool,
+	pub(crate) split:            bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
-	pub(crate) recycler:        Recycler,
+	pub(crate) recycler:         Recycler,
 	/// The frame's background, opaque (over black): the scene's
 	/// [`Scene::ground`], else the clear color. What a sensing layer's
 	/// statistics take to lie behind where its backdrop root (an isolating
 	/// layer, a fragment canvas) left the backdrop transparent
 	/// ([`crate::sense`]).
-	pub(crate) sense_under:     [f32; 3],
+	pub(crate) sense_under:      [f32; 3],
 }
 
 /// A side render's canvas, reused by later side renders of its size.
@@ -1567,11 +1573,11 @@ fn plan_into(
 }
 
 impl Shared {
-	/// Starts a frame: frees retired images, superseded SVG rasters and idle
-	/// node renders, then advances the frame counter and the glyph atlas.
+	/// Starts a frame: frees retired images, superseded deferred rasters and
+	/// idle node renders, then advances the frame counter and the glyph atlas.
 	pub(crate) fn begin_frame(&mut self) {
 		self.drain_retired_images();
-		self.retire_svg_rasters();
+		self.retire_deferred_rasters();
 		#[cfg(feature = "custom-gpu")]
 		self.retire_nodes();
 		self.frame += 1;
@@ -1697,7 +1703,7 @@ impl Shared {
 	}
 
 	/// Inserts a `size` image that a GPU render draws into (a render node's
-	/// or SVG noise: render target and sampled like an upload); returns its
+	/// or a noise source: render target and sampled like an upload); returns its
 	/// id.
 	pub(crate) fn insert_render_image(&mut self, device: &gpu::Device, [w, h]: [u32; 2]) -> u64 {
 		// Copy destination too: like any image, it may be handed to
@@ -1714,10 +1720,10 @@ impl Shared {
 	/// Releases dead sources and superseded scale/viewport variants. The
 	/// latest variants stay cached while their retained source remains alive,
 	/// even when an enclosing layer reuses its own raster without traversal.
-	pub(crate) fn retire_svg_rasters(&mut self) {
+	pub(crate) fn retire_deferred_rasters(&mut self) {
 		let frame = self.frame;
 		let images = &mut self.images;
-		self.svg_rasters.retain(|_, cache| {
+		self.deferred_rasters.retain(|_, cache| {
 			let alive = cache.source.strong_count() > 0;
 			let refreshed = cache.entries.iter().any(|entry| entry.used == frame);
 			cache.entries.retain(|entry| {
@@ -1839,7 +1845,7 @@ impl Renderer {
 			retired_images: Arc::new(Mutex::new(Vec::new())),
 			image_leases: HashMap::default(),
 			next_image: 1,
-			svg_rasters: HashMap::default(),
+			deferred_rasters: HashMap::default(),
 			turbulence_pipe: None,
 			#[cfg(feature = "custom-gpu")]
 			nodes: HashMap::default(),
@@ -2087,7 +2093,7 @@ impl Renderer {
 		);
 		let sh = shared_mut(&mut self.sh);
 		sh.atlas.clear();
-		for (_, cache) in sh.svg_rasters.drain() {
+		for (_, cache) in sh.deferred_rasters.drain() {
 			for entry in cache.entries {
 				sh.images.remove(&entry.image.0);
 			}

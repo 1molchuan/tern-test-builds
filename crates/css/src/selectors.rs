@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 
 use crate::{
 	ParseError,
-	values::{PResult, invalid, unexpected},
+	diagnostic::{ResultAt, reject, unexpected},
 };
 
 /// How a compound relates to the one before it.
@@ -380,7 +380,7 @@ pub fn parse_selectors(src: &str) -> Result<Vec<Selector>, ParseError> {
 }
 
 /// Parses a comma-separated selector list.
-pub fn selector_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
+pub fn selector_list<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Selector>> {
 	input.parse_comma_separated(|i| {
 		let draft = draft(i, Place::Plain)?;
 		let specificity = pack_specificity(draft.own_specificity());
@@ -408,12 +408,12 @@ pub fn selector_list(input: &mut Parser<'_>) -> PResult<Vec<Selector>> {
 /// # Errors
 /// Syntax errors; a parent with a pseudo-element (`&` cannot stand for one);
 /// a selector that starts with a combinator and also holds `&`.
-pub fn nested_selector_list(
-	input: &mut Parser<'_>,
+pub fn nested_selector_list<'i>(
+	input: &mut Parser<'i>,
 	parents: &[Selector],
-) -> PResult<Vec<Selector>> {
+) -> ResultAt<'i, Vec<Selector>> {
 	if parents.iter().any(|p| p.pseudo_element.is_some()) {
-		return invalid(stencil_i18n::tr!("error.rules_cannot_nest_inside_a_pseudo_element_s"));
+		return reject!("error.rules_cannot_nest_inside_a_pseudo_element_s");
 	}
 	let drafts = input.parse_comma_separated(|i| draft(i, Place::Nested))?;
 	let amp = unpack(parents.iter().map(|p| p.specificity).max().unwrap_or(0));
@@ -484,17 +484,15 @@ impl Draft {
 
 	/// Pushes this selector resolved against `parents` (`amp`: what one `&`
 	/// counts) onto `out`.
-	fn nest(
+	fn nest<'i>(
 		self,
 		parents: &[Selector],
 		amp: (u32, u32, u32),
 		out: &mut Vec<Selector>,
-	) -> PResult<()> {
+	) -> ResultAt<'i, ()> {
 		let amps = count(self.parts.iter().filter(|(_, _, has_amp)| *has_amp).count());
 		if amps > 0 && self.leading.is_some() {
-			return invalid(stencil_i18n::tr!(
-				"error.a_nested_selector_starting_with_a_combinator_cannot"
-			));
+			return reject!("error.a_nested_selector_starting_with_a_combinator_cannot");
 		}
 		let mut specificity = self.own_specificity();
 		for _ in 0..amps.max(1) {
@@ -572,7 +570,7 @@ fn splice(
 }
 
 /// Parses one complex selector standing at `place`.
-fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
+fn draft<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Draft> {
 	input.skip_whitespace();
 	let leading = if place.leads() {
 		input
@@ -582,7 +580,7 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 					Token::Delim('>') => Ok(Combinator::Child),
 					Token::Delim('+') => Ok(Combinator::NextSibling),
 					Token::Delim('~') => Ok(Combinator::SubsequentSibling),
-					t => unexpected(&t),
+					t => unexpected(t),
 				}
 			})
 			.ok()
@@ -601,7 +599,7 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 			pseudo_element = pe;
 			input.skip_whitespace();
 			if !input.is_exhausted() {
-				return invalid(stencil_i18n::tr!("error.a_pseudo_element_must_end_the_selector"));
+				return reject!("error.a_pseudo_element_must_end_the_selector");
 			}
 			break;
 		}
@@ -645,7 +643,7 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 			None if input.is_exhausted() => break,
 			None => {
 				let token = input.next()?.clone();
-				return unexpected(&token);
+				return unexpected(token);
 			},
 		}
 	}
@@ -669,11 +667,11 @@ fn pseudo_element_named(name: &str) -> Option<PseudoElement> {
 /// Parses a compound selector standing at `place` and an optional trailing
 /// pseudo-element; sets `amp` when `&` stands in it (only a nested rule's
 /// selector may hold one).
-fn compound(
-	input: &mut Parser<'_>,
+fn compound<'i>(
+	input: &mut Parser<'i>,
 	place: Place,
 	amp: &mut bool,
-) -> PResult<(Compound, Option<PseudoElement>)> {
+) -> ResultAt<'i, (Compound, Option<PseudoElement>)> {
 	let mut out = Compound::default();
 	let mut any = false;
 	let mut pseudo_element = None;
@@ -687,14 +685,14 @@ fn compound(
 			Token::Delim('*') if !any => {},
 			Token::Delim('&') if place == Place::Nested => *amp = true,
 			Token::Delim('&') => {
-				return invalid(stencil_i18n::tr!("error.nesting_selector_outside_nested_rule"));
+				return reject!("error.nesting_selector_outside_nested_rule");
 			},
 			Token::IDHash(id) => out.id = Some(id.to_string()),
 			Token::Delim('.') => {
 				let class = input.next_including_whitespace()?.clone();
 				match class {
 					Token::Ident(c) => out.classes.push(c.to_string()),
-					t => return unexpected(&t),
+					t => return unexpected(t),
 				}
 			},
 			Token::SquareBracketBlock => out.attrs.push(input.parse_nested_block(attribute)?),
@@ -708,10 +706,7 @@ fn compound(
 								match pseudo_element_named(&name) {
 									Some(pe) => pe,
 									None => {
-										return invalid(stencil_i18n::tr!(
-											"error.unsupported_pseudo_element",
-											name = &*name
-										));
+										return reject!("error.unsupported_pseudo_element", name = name);
 									},
 								}
 							},
@@ -723,7 +718,7 @@ fn compound(
 								})?;
 								PseudoElement::Highlight(HighlightName::new(&name))
 							},
-							t => return unexpected(&t),
+							t => return unexpected(t),
 						};
 						pseudo_element = Some(pe);
 						any = true;
@@ -747,6 +742,18 @@ fn compound(
 							"only-child" => PseudoClass::OnlyChild,
 							"first-of-type" => PseudoClass::NthOfType(Nth::FIRST),
 							"last-of-type" => PseudoClass::NthLastOfType(Nth::FIRST),
+							"only-of-type" => PseudoClass::Is(vec![Selector {
+								parts:          vec![(Combinator::Descendant, Compound {
+									pseudo: vec![
+										PseudoClass::NthOfType(Nth::FIRST),
+										PseudoClass::NthLastOfType(Nth::FIRST),
+									],
+									..Compound::default()
+								})],
+								pseudo_element: None,
+								// Despite the two predicates, this is one pseudo-class.
+								specificity:    pack_specificity((0, 1, 0)),
+							}]),
 							"root" => PseudoClass::Root,
 							"empty" => PseudoClass::Empty,
 							"checked" => PseudoClass::Checked,
@@ -755,10 +762,7 @@ fn compound(
 							"-stencil-backdrop-light" => PseudoClass::BackdropLight,
 							"-stencil-backdrop-busy" => PseudoClass::BackdropBusy,
 							_ => {
-								return invalid(stencil_i18n::tr!(
-									"error.unsupported_pseudo_class",
-									lower = &*lower
-								));
+								return reject!("error.unsupported_pseudo_class", lower = lower);
 							},
 						});
 					},
@@ -775,15 +779,13 @@ fn compound(
 								PseudoClass::Has(input.parse_nested_block(|i| arguments(i, Place::Has))?)
 							},
 							"has" => {
-								return invalid(stencil_i18n::tr!(
-									"error.has_cannot_stand_inside_a_has_argument"
-								));
+								return reject!("error.has_cannot_stand_inside_a_has_argument");
 							},
-							_ => input.parse_nested_block(|i| structural(&lower, i, inner))?,
+							_ => input.parse_nested_block(|i| structural(lower, i, inner))?,
 						};
 						out.pseudo.push(pseudo);
 					},
-					t => return unexpected(&t),
+					t => return unexpected(t),
 				}
 			},
 			_ => {
@@ -795,7 +797,7 @@ fn compound(
 	}
 	if !any {
 		let token = input.next()?.clone();
-		return unexpected(&token);
+		return unexpected(token);
 	}
 	Ok((out, pseudo_element))
 }
@@ -804,11 +806,11 @@ fn compound(
 /// `:where()` (`place` [`Place::Plain`] or [`Place::InHas`]) or the relative
 /// ones of `:has()` ([`Place::Has`]; the first combinator, a descendant step
 /// unless written, links each to the anchor). No `&`, no pseudo-element.
-fn arguments(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Selector>> {
+fn arguments<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Vec<Selector>> {
 	input.parse_comma_separated(|i| {
 		let draft = draft(i, place)?;
 		if draft.pseudo_element.is_some() {
-			return invalid(stencil_i18n::tr!("error.pseudo_elements_are_not_allowed_in_a_selector"));
+			return reject!("error.pseudo_elements_are_not_allowed_in_a_selector");
 		}
 		let specificity = pack_specificity(draft.own_specificity());
 		let mut parts: Vec<_> = draft
@@ -825,12 +827,12 @@ fn arguments(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Selector>> {
 
 /// Parses a comma-separated compound list (`of S` arguments) standing at
 /// `place`.
-fn compound_list(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Compound>> {
+fn compound_list<'i>(input: &mut Parser<'i>, place: Place) -> ResultAt<'i, Vec<Compound>> {
 	input.parse_comma_separated(|i| {
 		i.skip_whitespace();
 		let (c, pe) = compound(i, place, &mut false)?;
 		if pe.is_some() {
-			return invalid(stencil_i18n::tr!("error.pseudo_elements_are_not_allowed_in_a_selector"));
+			return reject!("error.pseudo_elements_are_not_allowed_in_a_selector");
 		}
 		i.skip_whitespace();
 		Ok(c)
@@ -841,18 +843,18 @@ fn compound_list(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Compound>>
 /// standing at `place`. Any other name is reported as unsupported before its
 /// arguments are read, which another grammar (`:host(.a)`) would fail as an
 /// unexpected token.
-fn structural(name: &str, input: &mut Parser<'_>, place: Place) -> PResult<PseudoClass> {
-	let nth = |i: &mut Parser<'_>| -> PResult<Nth> {
+fn structural<'i>(name: String, input: &mut Parser<'i>, place: Place) -> ResultAt<'i, PseudoClass> {
+	let nth = |i: &mut Parser<'i>| -> ResultAt<'i, Nth> {
 		let (a, b) = cssparser::parse_nth(i)?;
 		Ok(Nth { a, b })
 	};
-	let of = |i: &mut Parser<'_>| -> PResult<Option<Vec<Compound>>> {
+	let of = |i: &mut Parser<'i>| -> ResultAt<'i, Option<Vec<Compound>>> {
 		if i.try_parse(|i| i.expect_ident_matching("of")).is_ok() {
 			return compound_list(i, place).map(Some);
 		}
 		Ok(None)
 	};
-	Ok(match name {
+	Ok(match name.as_str() {
 		"nth-child" => {
 			let n = nth(input)?;
 			PseudoClass::NthChild(n, of(input)?)
@@ -863,12 +865,12 @@ fn structural(name: &str, input: &mut Parser<'_>, place: Place) -> PResult<Pseud
 		},
 		"nth-of-type" => PseudoClass::NthOfType(nth(input)?),
 		"nth-last-of-type" => PseudoClass::NthLastOfType(nth(input)?),
-		_ => return invalid(stencil_i18n::tr!("error.unsupported_pseudo_class_2", name = name)),
+		_ => return reject!("error.unsupported_pseudo_class_2", name = name),
 	})
 }
 
 /// Parses the inside of `[...]`.
-fn attribute(input: &mut Parser<'_>) -> PResult<AttrSelector> {
+fn attribute<'i>(input: &mut Parser<'i>) -> ResultAt<'i, AttrSelector> {
 	let name = input.expect_ident()?.to_ascii_lowercase();
 	if input.is_exhausted() {
 		return Ok(AttrSelector {
@@ -886,7 +888,7 @@ fn attribute(input: &mut Parser<'_>) -> PResult<AttrSelector> {
 		Token::PrefixMatch => AttrOp::Prefix,
 		Token::SuffixMatch => AttrOp::Suffix,
 		Token::SubstringMatch => AttrOp::Substring,
-		t => return unexpected(&t),
+		t => return unexpected(t),
 	};
 	let value = input.expect_ident_or_string()?.to_string();
 	let case_insensitive = input.try_parse(|i| i.expect_ident_matching("i")).is_ok();

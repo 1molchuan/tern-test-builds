@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
-use stencil_image::{Bitmap, Format, Limits, svg::Svg};
+use stencil_image::{Bitmap, Format, Limits};
 use stencil_math::DVec2;
-use stencil_text::SvgFonts;
+use stencil_media::{Limits as RasterLimits, RasterOptions, Svg, SvgFonts, Target};
 
 use super::{Clip, Core, Measure, Paste};
 use crate::{
@@ -173,7 +173,7 @@ impl Picture {
 		if !svg {
 			return None;
 		}
-		let svg = Svg::parse_with_fonts(t.as_bytes(), fonts.database_for(t.as_bytes()))
+		let svg = Svg::parse(t.as_bytes(), Some(fonts))
 			.inspect_err(|error| tracing::debug!(%error, "pasted SVG did not parse"))
 			.ok()?;
 		let size = svg.size();
@@ -184,8 +184,15 @@ impl Picture {
 		}
 		// Twice its size, for sharp zooming, within the picture limit.
 		let scale = 2.0_f64.min(f64::from(MAX_PICTURE_SIDE) / side) as f32;
-		let premul = svg.rasterize(scale, None, DECODE_LIMITS).ok()?;
-		let pixels: Vec<Rgba8> = premul.pixels.iter().map(|p| p.unpremultiply()).collect();
+		let limits = RasterLimits { side: DECODE_LIMITS.side, pixels: DECODE_LIMITS.pixels };
+		let premul = svg
+			.rasterize(&RasterOptions { target: Target::Scale(scale), limits, ..Default::default() })
+			.ok()?;
+		let pixels: Vec<Rgba8> = premul
+			.pixels
+			.into_iter()
+			.map(|p| p.unpremultiply())
+			.collect();
 		let size = DVec2::new(f64::from(w), f64::from(h));
 		encode(premul.width, premul.height, &pixels, size, false)
 	}
@@ -687,6 +694,8 @@ fn paste_pictures(core: &mut Core, pictures: Vec<Picture>, at: DVec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use stencil_text::FontSystem;
+
 	use super::*;
 	use crate::{
 		editor::{Command, Editor},
@@ -695,7 +704,7 @@ mod tests {
 
 	/// SVG fonts of a registry without registered faces.
 	fn fonts() -> SvgFonts {
-		stencil_text::FontSystem::new().svg_fonts()
+		SvgFonts::from_system(FontSystem::new())
 	}
 
 	/// Measures monospaced text: 0.6 em per char, 1.2 em per line, wrapping

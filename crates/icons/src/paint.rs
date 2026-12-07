@@ -2,13 +2,17 @@
 //! retains the icon's geometry at every scale, tinted with the computed
 //! `stroke` (stroke icons) or `color` (fill icons); color icons keep their
 //! own paint, mixed ones with their `currentColor` parts in `color`.
-//! `url(#ag)` keeps its SVG gradient. Explicit [`IconSet::mask`] exports
-//! remain rasterized.
+//! `url(#ag)` uses the page's accent gradient. Explicit [`IconSet::mask`]
+//! exports remain rasterized.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::{Arc, LazyLock, OnceLock};
 
-use stencil_color::{Rgb8, Rgba8};
+use bytemuck::allocation::cast_vec;
+use parking_lot::Mutex;
+use stencil_color::{Rgb8, Rgba, Rgba8};
 use stencil_hash::HashMap;
+use stencil_media::{Look, Options, RasterOptions, Svg, Target, Tint, TintPaints};
+use stencil_svg::eval::{positive_size, rect_transform};
 use stencil_ui::{
 	ComputedStyle, Handle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Property, Value},
@@ -17,9 +21,16 @@ use stencil_ui::{
 
 use crate::{AnyIcon, IconSet, IconStyle};
 
-/// The page's `<linearGradient id="ag">` (index.html L748): `#44cfff → #3b6cff`
-/// along the bounding box diagonal.
-const AG_STOPS: [Rgb8; 2] = [Rgb8([0x44, 0xcf, 0xff]), Rgb8([0x3b, 0x6c, 0xff])];
+/// The page's `#ag` gradient goes from top-left to bottom-right.
+static AG_STOPS: LazyLock<Arc<[gfx::Stop]>> = LazyLock::new(|| {
+	Arc::from([gfx::Stop { offset: 0.0, color: Rgba::from_u32(0x44cfff) }, gfx::Stop {
+		offset: 1.0,
+		color:  Rgba::from_u32(0x3b6cff),
+	}])
+});
+
+/// A stroke icon's base paint and the kit's `.ico` width for raster exports.
+const STROKE_STYLE: &str = "svg { stroke: currentColor; stroke-width: 1.45px }";
 
 /// A mounted icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,55 +81,53 @@ impl IconHandle {
 
 /// An icon's painted content; never culled, as strokes reach past the box.
 struct IconPainted {
-	icon:  AnyIcon,
-	/// How it paints: the icon's own, kept here so that a paint reads it
-	/// beside the rest of its state.
-	style: IconStyle,
-	/// The drawing of the last paint under its [`tree`] key: a repaint in
-	/// the same look takes it from here, without a lookup in the shared
-	/// cache. The key names all a drawing depends on and every paint
-	/// compares it, so nothing else invalidates it.
-	last:  Option<(TreeKey, Option<Rc<ParsedIcon>>)>,
-}
-
-/// What an icon's computed style asks of its drawing ([`IconPainted::draw`]).
-struct Look {
-	/// The stroke width in viewBox units; 0 unless a stroke icon.
-	stroke_width: f32,
-	/// Whether it strokes with the page's `#ag` gradient.
-	gradient:     bool,
-	/// A mixed icon's `currentColor`.
-	current:      Option<Rgba8>,
-	/// The tint; `None` draws the file's own paint (a color icon, or a
-	/// stroke icon keeping its `#ag` gradient stroke).
-	tint:         Option<gfx::Paint>,
+	icon:   AnyIcon,
+	parsed: OnceLock<Option<Arc<ParsedIcon>>>,
 }
 
 impl IconPainted {
-	fn new(icon: AnyIcon) -> Self {
-		Self { icon, style: icon.style(), last: None }
+	const fn new(icon: AnyIcon) -> Self {
+		Self { icon, parsed: OnceLock::new() }
 	}
 
-	/// Draws the icon as `look` says, fitted into `rect`: its retained
-	/// drawing mapped onto the box and tinted, nothing parsed or looked up
-	/// while the look's stroke width, gradient and current color stay.
-	fn draw(&mut self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look) {
-		if let Some(gfx::Paint::Solid(c)) = &look.tint
-			&& c.a() <= 0.0
+	fn parsed(&self) -> Option<&ParsedIcon> {
+		self.parsed.get_or_init(|| parsed(self.icon)).as_deref()
+	}
+
+	fn look(&self, style: &ComputedStyle) -> Look<'_> {
+		match self.icon.style() {
+			IconStyle::Stroke => {
+				let stroke_width = Some(stroke_width(style));
+				if let Value::Url(url) = style.get(Property::Stroke)
+					&& url.trim_start_matches('#') == "ag"
+					&& let Some(parsed) = self.parsed()
+				{
+					// The paint server replaces the stroke, not any authored fill.
+					return Look { current: Rgba::BLACK, tint: Some(parsed.accent()), stroke_width };
+				}
+				Look { current: style.color(Property::Stroke), stroke_width, tint: None }
+			},
+			IconStyle::Fill | IconStyle::Mixed => {
+				Look { current: style.color(Property::Color), ..Look::default() }
+			},
+			IconStyle::Color => Look::default(),
+		}
+	}
+
+	/// Maps the shared drawing onto `rect` without changing the parsed document.
+	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look<'_>) {
+		if look.tint.is_none()
+			&& look.current.a() <= 0.0
+			&& matches!(self.icon.style(), IconStyle::Stroke | IconStyle::Fill)
 		{
 			return;
 		}
-		let key = (self.icon, look.stroke_width.to_bits(), look.gradient, look.current);
-		if !matches!(&self.last, Some((last, _)) if *last == key) {
-			let parsed = tree(self.icon, look.stroke_width, look.gradient, look.current);
-			self.last = Some((key, parsed));
-		}
-		let Some((_, Some(parsed))) = &self.last else {
+		let Some(parsed) = self.parsed() else {
 			return;
 		};
 		// A box off the icon's aspect fits it centered, as SVG's default
 		// `xMidYMid meet` does (a wide logo in a square mark).
-		let gfx::Size { w, h } = parsed.drawing.size();
+		let gfx::Size { w, h } = parsed.svg.size();
 		let scale = (rect.w / w).min(rect.h / h);
 		let fit = gfx::Rect::new(
 			rect.x + (rect.w - w * scale) / 2.0,
@@ -126,7 +135,7 @@ impl IconPainted {
 			w * scale,
 			h * scale,
 		);
-		parsed.drawing.draw(scene, fit, look.tint.as_ref());
+		parsed.svg.drawing().draw(scene, fit, look);
 	}
 }
 
@@ -136,21 +145,7 @@ impl Painted for IconPainted {
 		if rect.w <= 0.0 || rect.h <= 0.0 {
 			return;
 		}
-		let stroke_width = match self.style {
-			IconStyle::Stroke => stroke_width(cx.style),
-			IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
-		};
-		let (tint, gradient) = match self.style {
-			IconStyle::Stroke => match cx.style.get(Property::Stroke) {
-				Value::Url(url) if url.trim_start_matches('#') == "ag" => (None, true),
-				_ => (Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))), false),
-			},
-			IconStyle::Fill => (Some(gfx::Paint::Solid(cx.style.color(Property::Color))), false),
-			IconStyle::Mixed | IconStyle::Color => (None, false),
-		};
-		let current =
-			(self.style == IconStyle::Mixed).then(|| cx.style.color(Property::Color).to_rgba8());
-		self.draw(cx.scene, rect, &Look { stroke_width, gradient, current, tint });
+		self.draw(cx.scene, rect, &self.look(cx.style));
 	}
 
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
@@ -175,132 +170,85 @@ fn stroke_width(style: &ComputedStyle) -> f32 {
 	width.max(0.0)
 }
 
-/// The source to parse for `icon`: its file with `currentColor` as `current`
-/// when given (a mixed icon), plus the page's `#ag` gradient definition when
-/// stroking with it (objectBoundingBox units, so each shape gets its own
-/// diagonal, as in Chrome).
-fn document(icon: AnyIcon, gradient: bool, current: Option<Rgba8>) -> String {
-	let source = match current {
-		Some(color) => icon.source().replace("currentColor", &color.to_string()),
-		None => icon.source().to_owned(),
-	};
-	if !gradient {
-		return source;
-	}
-	let defs = format!(
-		r#"<defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs>"#,
-		AG_STOPS[0], AG_STOPS[1]
-	);
-	// After the root start tag (build.rs checked there is one).
-	let root_end = source
-		.find("<svg")
-		.and_then(|at| source[at..].find('>').map(|end| at + end + 1));
-	let mut doc = source;
-	doc.insert_str(root_end.unwrap_or(0), &defs);
-	doc
+/// One icon's shared document and lazily prepared object-bounding-box accent.
+pub struct ParsedIcon {
+	/// The parsed document shared by painting and mask exports.
+	pub(super) svg: Svg,
+	accent:         OnceLock<Vec<gfx::Paint>>,
 }
 
-/// The user stylesheet that paints a stroke icon at `stroke_width` (in
-/// viewBox units), black (tinted when drawn) or with the `#ag` gradient; CSS
-/// beats the file's presentation attributes. Fill icons keep their
-/// `currentColor` fill, also tinted when drawn; color icons keep their file
-/// as it is.
-fn style_sheet(icon: AnyIcon, stroke_width: f32, gradient: bool) -> Option<String> {
-	match icon.style() {
-		IconStyle::Stroke => {
-			let stroke = if gradient { "url(#ag)" } else { "#000" };
-			Some(format!("svg{{stroke:{stroke};stroke-width:{stroke_width}}}"))
-		},
-		IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => None,
+impl ParsedIcon {
+	fn accent(&self) -> Tint<'_> {
+		let paints = self.accent.get_or_init(|| {
+			self
+				.svg
+				.drawing()
+				.shape_boxes()
+				.iter()
+				.map(|&bounds| {
+					// An object-relative paint server has no paint on a zero-area
+					// box.
+					if !positive_size(bounds.size()) {
+						return gfx::Paint::Solid(Rgba::TRANSPARENT);
+					}
+					gfx::Paint::Gradient(Arc::new(gfx::Gradient::linear(
+						rect_transform(bounds),
+						gfx::Vec2::ZERO,
+						gfx::Vec2::ONE,
+						gfx::Spread::Pad,
+						Arc::clone(&AG_STOPS),
+					)))
+				})
+				.collect()
+		});
+		Tint { paints: TintPaints::PerShape(paints), strokes_only: true }
 	}
 }
 
-/// An icon's shared parsed geometry for live drawing and explicit export.
-struct ParsedIcon {
-	/// Parsed source, also used by explicit raster export.
-	tree:    Arc<usvg::Tree>,
-	/// Retained commands, shared across rendered sizes and colors.
-	drawing: gfx::Svg,
+/// One entry per icon across all sets and threads; `None` caches a parse
+/// failure.
+type Icons = HashMap<AnyIcon, Option<Arc<ParsedIcon>>>;
+static ICONS: LazyLock<Mutex<Icons>> = LazyLock::new(Mutex::default);
+
+/// Parses the original source once, sharing it between painting and export.
+pub fn parsed(icon: AnyIcon) -> Option<Arc<ParsedIcon>> {
+	ICONS
+		.lock()
+		.entry(icon)
+		.or_insert_with(|| {
+			let source = icon.source().as_bytes();
+			let svg = match icon.style() {
+				IconStyle::Stroke => Svg::parse_with(source, Options {
+					style_sheet: Some(STROKE_STYLE.into()),
+					..Options::default()
+				}),
+				_ => Svg::parse(source, None),
+			}
+			.ok()?;
+			Some(Arc::new(ParsedIcon { svg, accent: OnceLock::new() }))
+		})
+		.clone()
 }
-
-/// What a parsed drawing depends on: the icon, its stroke-width bits,
-/// whether it strokes with the `#ag` gradient and a mixed icon's current
-/// color.
-type TreeKey = (AnyIcon, u32, bool, Option<Rgba8>);
-
-/// Parsed drawings by key; independent of rendered size. `None` caches a
-/// parse failure.
-type TreeCache = HashMap<TreeKey, Option<Rc<ParsedIcon>>>;
-
-/// Mixed icons parsed in this many colors at most; a color past them starts
-/// the cache over (a `color` transition must not grow it without bound).
-const MIXED_COLORS: usize = 64;
-
-thread_local! {
-	/// Parsed trees of every icon but the mixed ones.
-	static TREES: RefCell<TreeCache> = RefCell::new(HashMap::default());
-	/// Parsed trees of mixed icons, one per current color.
-	static MIXED: RefCell<TreeCache> = RefCell::new(HashMap::default());
-}
-
-/// The parsed tree for `icon` at `stroke_width`, a mixed icon's
-/// `currentColor` as `current`, cached.
-fn tree(
-	icon: AnyIcon,
-	stroke_width: f32,
-	gradient: bool,
-	current: Option<Rgba8>,
-) -> Option<Rc<ParsedIcon>> {
-	let key = (icon, stroke_width.to_bits(), gradient, current);
-	let cache = if current.is_some() { &MIXED } else { &TREES };
-	cache.with_borrow_mut(|trees| {
-		if current.is_some() && trees.len() >= MIXED_COLORS && !trees.contains_key(&key) {
-			trees.clear();
-		}
-		trees
-			.entry(key)
-			.or_insert_with(|| {
-				let options = usvg::Options {
-					style_sheet: style_sheet(icon, stroke_width, gradient),
-					..usvg::Options::default()
-				};
-				usvg::Tree::from_str(&document(icon, gradient, current), &options)
-					.ok()
-					.map(|tree| {
-						let tree = Arc::new(tree);
-						Rc::new(ParsedIcon { drawing: gfx::Svg::new(Arc::clone(&tree)), tree })
-					})
-			})
-			.clone()
-	})
-}
-
-/// The kit's `.ico` stroke width (viewBox units, so it scales with the
-/// icon).
-const ICO_STROKE: f32 = 1.45;
 
 /// [`IconSet::mask`]: `icon` rasterized to `size` pixels as a black,
 /// straight-alpha RGBA mask.
-pub fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
-	let Some(mut pixmap) = tiny_skia::Pixmap::new(size[0], size[1]) else {
+pub fn mask(icon: AnyIcon, [width, height]: [u32; 2]) -> Vec<Rgba8> {
+	if width == 0 || height == 0 {
+		return Vec::new();
+	}
+	let Some(parsed) = parsed(icon) else {
 		return Vec::new();
 	};
-	let stroke_width = match icon.style() {
-		IconStyle::Stroke => ICO_STROKE,
-		IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
+	let Ok(bitmap) = parsed.svg.rasterize(&RasterOptions {
+		target: Target::Size { width, height },
+		current_color: Rgb8::BLACK,
+		..RasterOptions::default()
+	}) else {
+		return Vec::new();
 	};
-	if let Some(tree) = tree(icon, stroke_width, false, None) {
-		let (vw, vh) = {
-			let size = icon.size();
-			(size.w, size.h)
-		};
-		#[expect(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
-		let transform = tiny_skia::Transform::from_scale(size[0] as f32 / vw, size[1] as f32 / vh);
-		resvg::render(&tree.tree, transform, &mut pixmap.as_mut());
-	}
 	// Black keeps premultiplied and straight alpha identical; zero the
 	// color so antialiased edges stay black too.
-	let mut pixels = Rgba8::vec_from_bytes(pixmap.take());
+	let mut pixels: Vec<Rgba8> = cast_vec(bitmap.pixels);
 	for px in &mut pixels {
 		*px = Rgb8::BLACK.with_alpha(px.a());
 	}
@@ -309,33 +257,36 @@ pub fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_color::Rgba;
+	use std::sync::Arc;
 
-	use super::{IconPainted, Look, Rgb8, Rgba8, document, gfx, tree};
+	use stencil_math::Affine2;
+	use stencil_svg::{Color, Node, Paint};
+	use stencil_ui::{
+		ComputedStyle,
+		css::{Length, Property, Value},
+	};
+
+	use super::{AG_STOPS, IconPainted, Look, Rgb8, Rgba, Rgba8, gfx, parsed};
 	use crate::{AnyIcon, Icon, IconData, IconSet, IconStyle};
 
 	#[test]
 	fn every_icon_parses_plain_and_with_the_gradient() {
-		for icon in Icon::ALL.iter().map(|icon| icon.any()) {
-			for (sw, gradient) in [(1.45, false), (2.0, false), (1.45, true)] {
-				assert!(
-					tree(icon, sw, gradient, None).is_some(),
-					"{} does not parse: {}",
-					icon.name(),
-					document(icon, gradient, None)
-				);
+		let mut style = ComputedStyle::initial();
+		style.set(Property::Stroke, Value::Url("#ag".into()));
+		style.set(Property::StrokeWidth, Value::Number(1.45));
+		for &icon in Icon::ALL {
+			let painted = IconPainted::new(icon.any());
+			let parsed = painted
+				.parsed()
+				.unwrap_or_else(|| panic!("{} does not parse", icon.name()));
+			let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, parsed.svg.size());
+			let mut scene = gfx::Scene::new();
+			painted.draw(&mut scene, rect, &Look::default());
+			if icon.style() == IconStyle::Stroke {
+				painted.draw(&mut scene, rect, &Look { stroke_width: Some(2.0), ..Look::default() });
+				painted.draw(&mut scene, rect, &painted.look(&style));
 			}
 		}
-	}
-
-	/// The first path's stroke width and whether it strokes with a gradient.
-	fn first_stroke(tree: &usvg::Tree) -> Option<(f32, bool)> {
-		tree.root().children().iter().find_map(|node| match node {
-			usvg::Node::Path(path) => path
-				.stroke()
-				.map(|s| (s.width().get(), matches!(s.paint(), usvg::Paint::LinearGradient(_)))),
-			_ => None,
-		})
 	}
 
 	#[test]
@@ -350,10 +301,6 @@ mod tests {
 
 	#[test]
 	fn the_stroke_width_is_in_view_box_units_under_zoom() {
-		use stencil_ui::{
-			ComputedStyle,
-			css::{Length, Property, Value},
-		};
 		let mut style = ComputedStyle::initial();
 		style.set(Property::StrokeWidth, Value::Length(Length::Px(1.45)));
 		assert_eq!(super::stroke_width(&style), 1.45);
@@ -368,10 +315,106 @@ mod tests {
 
 	#[test]
 	fn the_element_stroke_overrides_the_file() {
-		let thick = tree(Icon::Check.any(), 3.0, false, None).expect("check parses");
-		assert_eq!(first_stroke(&thick.tree), Some((3.0, false)));
-		let accent = tree(Icon::Check.any(), 1.45, true, None).expect("check parses");
-		assert_eq!(first_stroke(&accent.tree), Some((1.45, true)));
+		// This file is authored at 1.25; a raster mask uses the kit's 1.45.
+		let icon = Icon::BrushMonoline.any();
+		let svg = icon.svg().expect("brush-monoline parses");
+		let path = svg
+			.tree()
+			.root
+			.children
+			.iter()
+			.find_map(|node| match node {
+				Node::Path(path) if path.stroke.is_some() => Some(path),
+				_ => None,
+			})
+			.expect("brush-monoline has a stroke");
+		let stroke = path.stroke.as_ref().unwrap();
+		assert_eq!(stroke.style.width, 1.45);
+		assert!(matches!(&stroke.paint, Paint::Color(Color::Current)));
+
+		let painted = IconPainted::new(icon);
+		let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, svg.size());
+		let mut style = ComputedStyle::initial();
+		style.set(Property::StrokeWidth, Value::Number(3.0));
+		let current = Rgba::from_u32(0xc70007);
+		style.set(Property::Stroke, Value::Color(current));
+		let look = painted.look(&style);
+		assert_eq!(look.current, current);
+		assert_eq!(look.stroke_width, Some(3.0));
+		assert!(look.tint.is_none());
+		let mut scene = gfx::Scene::new();
+		painted.draw(&mut scene, rect, &look);
+		let stroke_style = gfx::StrokeStyle { width: 3.0, ..stroke.style.clone() };
+		let thick = gfx::prepare_stroke(&path.data, &stroke_style);
+		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
+			matches!(cmd, gfx::RecordedCommand::StrokePath {
+				stroke, paint: gfx::Paint::Solid(color), ..
+			} if stroke.key() == thick.key() && *color == current)
+		})));
+
+		style.set(Property::Stroke, Value::Url("#ag".into()));
+		let look = painted.look(&style);
+		let mut scene = gfx::Scene::new();
+		painted.draw(&mut scene, rect, &look);
+		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
+			let gfx::RecordedCommand::StrokePath {
+				stroke, paint: gfx::Paint::Gradient(gradient), ..
+			} = cmd
+			else {
+				return false;
+			};
+			assert_eq!(gradient.stops(), [
+				gfx::Stop { offset: 0.0, color: Rgba::from_u32(0x44cfff) },
+				gfx::Stop { offset: 1.0, color: Rgba::from_u32(0x3b6cff) },
+			]);
+			stroke.key() == thick.key()
+		})));
+	}
+
+	#[test]
+	fn the_accent_uses_the_strokes_object_box_and_leaves_the_fill_alone() {
+		let mut style = ComputedStyle::initial();
+		style.set(Property::Stroke, Value::Url("#ag".into()));
+		style.set(Property::StrokeWidth, Value::Number(3.0));
+		let rect = gfx::Rect::new(0.0, 0.0, 16.0, 16.0);
+		for (icon, transform, filled) in [
+			(Icon::Check, Some([9.0, 0.0, 0.0, 7.0, 3.5, 4.5]), false),
+			(Icon::FillSolid, Some([10.5, 0.0, 0.0, 10.5, 2.75, 2.75]), true),
+			(Icon::Minus, None, false),
+		] {
+			let expected = transform.map(|m| {
+				gfx::Paint::Gradient(Arc::new(gfx::Gradient::linear(
+					Affine2::from_cols_array(&m),
+					gfx::Vec2::ZERO,
+					gfx::Vec2::ONE,
+					gfx::Spread::Pad,
+					Arc::clone(&AG_STOPS),
+				)))
+			});
+			let painted = IconPainted::new(icon.any());
+			let mut scene = gfx::Scene::new();
+			painted.draw(&mut scene, rect, &painted.look(&style));
+			let (mut saw_gradient, mut saw_fill) = (false, false);
+			for i in 0..scene.command_count() {
+				scene.inspect_command(i, |cmd| match cmd {
+					gfx::RecordedCommand::FillPath { paint, .. } => {
+						assert_eq!(paint, &gfx::Paint::Solid(Rgba::BLACK));
+						saw_fill = true;
+					},
+					gfx::RecordedCommand::StrokePath { paint, .. } => {
+						if let Some(expected) = &expected {
+							assert_eq!(paint, expected, "{icon:?}");
+							saw_gradient = true;
+						} else {
+							assert_eq!(paint, &gfx::Paint::Solid(Rgba::TRANSPARENT));
+						}
+					},
+					_ => {},
+				});
+			}
+			assert_eq!(saw_gradient, expected.is_some(), "{icon:?}");
+			assert_eq!(saw_fill, filled, "{icon:?}");
+		}
 	}
 
 	/// A mixed mark: a square in `currentColor` beside one in brand red.
@@ -384,21 +427,42 @@ mod tests {
 
 	#[test]
 	fn a_mixed_icon_paints_current_color_and_keeps_its_own() {
-		let mixed = AnyIcon(&MIXED);
-		let fills = |current: Rgba8| {
-			let parsed = tree(mixed, 0.0, false, Some(current)).expect("the mixed mark parses");
-			let mut fills = Vec::new();
-			parsed.tree.root().children().iter().for_each(|node| {
-				if let usvg::Node::Path(path) = node
-					&& let Some(usvg::Paint::Color(c)) = path.fill().map(usvg::Fill::paint)
-				{
-					fills.push([c.red, c.green, c.blue]);
+		let icon = AnyIcon(&MIXED);
+		let svg = icon.svg().expect("the mixed mark parses");
+		let colors: Vec<_> = svg
+			.tree()
+			.root
+			.children
+			.iter()
+			.filter_map(|node| {
+				let Node::Path(path) = node else {
+					return None;
+				};
+				match &path.fill.as_ref()?.paint {
+					Paint::Color(color) => Some(*color),
+					_ => None,
 				}
-			});
-			fills
-		};
-		assert_eq!(fills(Rgba8([0xee, 0xee, 0xf0, 0xff])), [[0xee, 0xee, 0xf0], [0xc7, 0, 7]]);
-		assert_eq!(fills(Rgba8([0x11, 0x11, 0x12, 0xff])), [[0x11, 0x11, 0x12], [0xc7, 0, 7]]);
+			})
+			.collect();
+		assert_eq!(colors, [Color::Current, Color::Rgb(Rgb8([0xc7, 0, 7]))]);
+
+		let painted = IconPainted::new(icon);
+		let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, svg.size());
+		for current in [Rgba::from_u32(0xeeeef0), Rgba::from_u32(0x111112)] {
+			let mut scene = gfx::Scene::new();
+			painted.draw(&mut scene, rect, &Look { current, ..Look::default() });
+			let fills: Vec<_> = (0..scene.command_count())
+				.filter_map(|i| {
+					scene.inspect_command(i, |cmd| match cmd {
+						gfx::RecordedCommand::FillPath { paint: gfx::Paint::Solid(color), .. } => {
+							Some(*color)
+						},
+						_ => None,
+					})
+				})
+				.collect();
+			assert_eq!(fills, [current, Rgba::from_u32(0xc70007)]);
+		}
 	}
 
 	/// A mark with nested groups: a translucent `currentColor` square under
@@ -411,7 +475,7 @@ mod tests {
 	};
 
 	/// What `painted` draws into `rect` as `look`, as the scene's debug text.
-	fn drawn(painted: &mut IconPainted, rect: gfx::Rect, look: &Look) -> String {
+	fn drawn(painted: &IconPainted, rect: gfx::Rect, look: &Look<'_>) -> String {
 		let mut scene = gfx::Scene::new();
 		painted.draw(&mut scene, rect, look);
 		format!("{scene:?}")
@@ -419,12 +483,12 @@ mod tests {
 
 	/// Paints `looks` one after another with one painter: each draws what a
 	/// painter new to it draws, and not what the look before it drew.
-	fn repaints(icon: AnyIcon, looks: &[(gfx::Rect, Look)]) {
-		let mut reused = IconPainted::new(icon);
+	fn repaints(icon: AnyIcon, looks: &[(gfx::Rect, Look<'_>)]) {
+		let reused = IconPainted::new(icon);
 		let mut before = String::new();
 		for (rect, look) in looks {
-			let now = drawn(&mut reused, *rect, look);
-			assert_eq!(now, drawn(&mut IconPainted::new(icon), *rect, look), "{icon:?}");
+			let now = drawn(&reused, *rect, look);
+			assert_eq!(now, drawn(&IconPainted::new(icon), *rect, look), "{icon:?}");
 			assert_ne!(now, before, "{icon:?} drew the look before again");
 			before = now;
 		}
@@ -434,27 +498,23 @@ mod tests {
 	fn a_repaint_in_another_look_or_box_draws_what_a_first_paint_does() {
 		let small = gfx::Rect::new(4.0, 6.0, 16.0, 16.0);
 		let large = gfx::Rect::new(4.0, 6.0, 24.0, 20.0);
-		let tint = |red: f32| Some(gfx::Paint::Solid(Rgba::new(red, 0.5, 0.5, 1.0)));
-		let stroke = |stroke_width: f32, tint: Option<gfx::Paint>| Look {
-			stroke_width,
-			gradient: tint.is_none(),
-			current: None,
+		let icon = Icon::Check.any();
+		let parsed = parsed(icon).expect("check parses");
+		let accent = parsed.accent();
+		let stroke = |width: f32, red: f32, tint| Look {
+			stroke_width: Some(width),
+			current: Rgba::new(red, 0.5, 0.5, 1.0),
 			tint,
 		};
-		repaints(Icon::Check.any(), &[
-			(small, stroke(1.45, tint(0.0))),
-			(small, stroke(3.0, tint(0.0))),
-			(small, stroke(3.0, tint(1.0))),
-			(large, stroke(3.0, tint(1.0))),
-			(large, stroke(3.0, None)),
-			(small, stroke(1.45, tint(0.0))),
+		repaints(icon, &[
+			(small, stroke(1.45, 0.0, None)),
+			(small, stroke(3.0, 0.0, None)),
+			(small, stroke(3.0, 1.0, None)),
+			(large, stroke(3.0, 1.0, None)),
+			(large, stroke(3.0, 1.0, Some(accent))),
+			(small, stroke(1.45, 0.0, None)),
 		]);
-		let mixed = |current: Rgba8| Look {
-			stroke_width: 0.0,
-			gradient:     false,
-			current:      Some(current),
-			tint:         None,
-		};
+		let mixed = |current: Rgba8| Look { current: current.into(), ..Look::default() };
 		repaints(AnyIcon(&NESTED), &[
 			(small, mixed(Rgba8([0xee, 0xee, 0xf0, 0xff]))),
 			(small, mixed(Rgba8([0x11, 0x11, 0x12, 0xff]))),

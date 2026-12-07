@@ -1,15 +1,22 @@
 //! harfrust shaping with a result cache keyed by (text, instance, size,
 //! features).
 
-use std::hash::{Hash, Hasher};
+use std::{
+	hash::{Hash, Hasher},
+	ops::Range,
+};
 
 use harfrust::{
 	Direction, Feature, ShapeOptions, ShapePlan, Tag, UnicodeBuffer, font::FontFuncs, script,
 };
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 
-use crate::{backend::Advances, fonts::FontSystem};
+use crate::{
+	backend::Advances,
+	fonts::{FontSystem, TextStyle, VectorFontStyle},
+};
 
 /// Shaping flag: enable `tnum` (`font-variant-numeric: tabular-nums`).
 pub const TABULAR_NUMS: u8 = 1;
@@ -19,6 +26,13 @@ pub const NO_LIGATURES: u8 = 2;
 /// Shaping flag: shape right to left (an odd bidi level's run); glyphs come
 /// out in visual order, their clusters descending.
 pub const RIGHT_TO_LEFT: u8 = 4;
+/// Shaping flag: enable `smcp` (`font-variant-caps: small-caps`).
+pub const SMALL_CAPS: u8 = 8;
+/// Shaping flag: use the font's vertical advances, origins and substitutions.
+const TOP_TO_BOTTOM: u8 = 16;
+/// Read advances and positioning from font tables rather than a platform
+/// scaler.
+const FONT_UNITS: u8 = 32;
 
 /// Entries kept across both cache generations; the current one rotates at half.
 const MAX_ENTRIES: usize = 16_384;
@@ -149,6 +163,144 @@ impl FontSystem {
 		});
 	}
 
+	/// Shapes each range of a single unbroken vector line, in bidi visual
+	/// order. The callback receives the style index, font instance, upright
+	/// orientation and each glyph, whose cluster indexes the original text.
+	/// Rotation and authored positioning can then be applied to entire clusters.
+	pub fn shape_vector_line(
+		&mut self,
+		text: &str,
+		spans: &[(Range<usize>, TextStyle, VectorFontStyle<'_>)],
+		rtl: bool,
+		vertical: bool,
+		mut glyph: impl FnMut(usize, u32, bool, ShapedGlyph),
+	) {
+		let mut chain = Vec::new();
+		let mut units = Vec::<(Range<usize>, u32, bool)>::new();
+		let mut shaped = Vec::new();
+		let mut shape_visual_run = |visual: Range<usize>, rtl: bool| {
+			let first = spans.partition_point(|(range, ..)| range.end <= visual.start);
+			let end = first + spans[first..].partition_point(|(range, ..)| range.start < visual.end);
+			let mut shape_span = |group: Range<usize>| {
+				let (range, style, vector) = &spans[group.start];
+				let start = range.start.max(visual.start);
+				let end = spans[group.end - 1].0.end.min(visual.end);
+				if start >= end || style.size <= 0.0 || !style.size.is_finite() {
+					return;
+				}
+				self.resolve_vector_chain(style, vector.width, &mut chain);
+				units.clear();
+				let mut last = None;
+				for (offset, cluster) in xutf::grapheme_indices_str(&text[start..end]) {
+					let at = start + offset;
+					let end = at + cluster.len();
+					let upright = vertical && upright_cluster(cluster, &text[visual.start..at]);
+					let matched = self.face_for_vector_cluster(&chain, cluster, style);
+					let font = match last {
+						Some((previous, font)) if previous == matched => font,
+						_ => {
+							let font = self.vector_instance(matched, style.size, *vector);
+							last = Some((matched, font));
+							font
+						},
+					};
+					if let Some((range, previous, orientation)) = units.last_mut()
+						&& *previous == font
+						&& *orientation == upright
+					{
+						range.end = end;
+					} else {
+						units.push((at..end, font, upright));
+					}
+				}
+				let mut shape_unit = |(range, font, upright): &(Range<usize>, u32, bool)| {
+					let flags = FONT_UNITS
+						| (if *upright {
+							TOP_TO_BOTTOM
+						} else if rtl {
+							RIGHT_TO_LEFT
+						} else {
+							0
+						})
+						| if style.letter_spacing == 0.0 {
+							0
+						} else {
+							NO_LIGATURES
+						}
+						| (if style.small_caps { SMALL_CAPS } else { 0 });
+					shaped.clear();
+					let context = (&text[visual.start..range.start], &text[range.end..visual.end]);
+					if context.0.is_empty() && context.1.is_empty() {
+						self.shape(*font, style.size, flags, &text[range.clone()], &mut shaped);
+					} else {
+						self.shape_with_context(
+							*font,
+							style.size,
+							flags,
+							&text[range.clone()],
+							context,
+							&mut shaped,
+						);
+					}
+					if *upright && rtl {
+						shaped.reverse();
+						for cluster in shaped.chunk_by_mut(|a, b| a.cluster == b.cluster) {
+							cluster.reverse();
+						}
+					}
+					for &g in &shaped {
+						let cluster = range.start + g.cluster as usize;
+						let index = group.start
+							+ spans[group.clone()].partition_point(|(range, ..)| range.end <= cluster);
+						glyph(index, *font, *upright, ShapedGlyph { cluster: cluster as u32, ..g });
+					}
+				};
+				if rtl {
+					units.iter().rev().for_each(&mut shape_unit);
+				} else {
+					units.iter().for_each(&mut shape_unit);
+				}
+			};
+			// A paint-only tspan boundary does not break kerning, ligatures, or
+			// grapheme fallback. Paint still comes from the cluster's first
+			// scalar.
+			let same_face = |a: usize, b: usize| spans[a].1 == spans[b].1 && spans[a].2 == spans[b].2;
+			if rtl {
+				let mut next = end;
+				while next > first {
+					let mut start = next - 1;
+					while start > first && same_face(start - 1, start) {
+						start -= 1;
+					}
+					shape_span(start..next);
+					next = start;
+				}
+			} else {
+				let mut start = first;
+				while start < end {
+					let mut next = start + 1;
+					while next < end && same_face(start, next) {
+						next += 1;
+					}
+					shape_span(start..next);
+					start = next;
+				}
+			}
+		};
+		if text.is_ascii() && (!rtl || text.bytes().all(|b| b.is_ascii_alphanumeric())) {
+			shape_visual_run(0..text.len(), false);
+		} else {
+			let bidi = BidiInfo::new(text, Some(if rtl { Level::rtl() } else { Level::ltr() }));
+			for para in &bidi.paragraphs {
+				let (levels, runs) = bidi.visual_runs(para, para.range.clone());
+				for range in runs {
+					let rtl = levels[range.start].is_rtl();
+					shape_visual_run(range, rtl);
+				}
+			}
+		}
+	}
+
 	/// Runs harfrust for [`FontSystem::shape`].
 	fn shape_uncached(
 		&mut self,
@@ -158,12 +310,29 @@ impl FontSystem {
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
+		self.shape_with_context(font, size, flags, text, ("", ""), out);
+	}
+
+	fn shape_with_context(
+		&mut self,
+		font: u32,
+		size: f32,
+		flags: u8,
+		text: &str,
+		context: (&str, &str),
+		out: &mut Vec<ShapedGlyph>,
+	) {
 		let _span = tracing::trace_span!("shape", id = font, bytes = text.len()).entered();
 		let key = (font, size.to_bits());
-		let mut advances = self.shaping.advances.remove(&key).or_else(|| {
-			let instance = &self.fonts[font as usize];
-			Advances::new(&mut self.faces[instance.face as usize], instance, size)
-		});
+		let vertical = flags & TOP_TO_BOTTOM != 0;
+		let mut advances = if flags & FONT_UNITS != 0 {
+			None
+		} else {
+			self.shaping.advances.remove(&key).or_else(|| {
+				let instance = &self.fonts[font as usize];
+				Advances::new(&mut self.faces[instance.face as usize], instance, size)
+			})
+		};
 		let instance = &self.fonts[font as usize];
 		let face = &self.faces[instance.face as usize];
 		let mut funcs = advances
@@ -172,7 +341,6 @@ impl FontSystem {
 		let font_ref = match harfrust::FontRef::from_index(&face.data, face.index) {
 			Ok(font_ref) => font_ref,
 			Err(error) => {
-				// Once per run shaped (results are cached): not a warning.
 				tracing::debug!(id = font, error = %error, "cannot parse font for shaping");
 				return;
 			},
@@ -182,23 +350,32 @@ impl FontSystem {
 			.shaper(&font_ref)
 			.instance(Some(&instance.shaper))
 			.build();
-		let direction = if flags & RIGHT_TO_LEFT != 0 {
+		let direction = if vertical {
+			Direction::TopToBottom
+		} else if flags & RIGHT_TO_LEFT != 0 {
 			Direction::RightToLeft
 		} else {
 			Direction::LeftToRight
 		};
 		let mut buffer = self.shaping.buffer.take().unwrap_or_default();
 		buffer.push_str(text);
+		if !context.0.is_empty() {
+			buffer.set_pre_context(context.0);
+		}
+		if !context.1.is_empty() {
+			buffer.set_post_context(context.1);
+		}
 		buffer.set_direction(direction);
 		buffer.guess_segment_properties();
 		let script = Some(buffer.script()).filter(|&s| s != script::UNKNOWN);
-		let mut features: SmallVec<[Feature; 6]> = SmallVec::new();
+		let mut features: SmallVec<[Feature; 7]> = SmallVec::new();
 		if flags & TABULAR_NUMS != 0 {
 			features.push(Feature::new(Tag::new(b"tnum"), 1, ..));
 		}
+		if flags & SMALL_CAPS != 0 {
+			features.push(Feature::new(Tag::new(b"smcp"), 1, ..));
+		}
 		if flags & NO_LIGATURES != 0 {
-			// Blink turns off common, discretionary, historical and contextual
-			// ligatures when letter-spacing is non-zero.
 			for tag in [b"liga", b"clig", b"dlig", b"hlig", b"calt"] {
 				features.push(Feature::new(Tag::new(tag), 0, ..));
 			}
@@ -208,9 +385,8 @@ impl FontSystem {
 			.plans
 			.entry((font, script, flags))
 			.or_insert_with(|| ShapePlan::new(&shaper, direction, script, None, &features));
-		// Blink shapes at a 16.16 fixed-point scale (GPOS values scale with it)
-		// with advances from Skia/CoreText; harfrust's builtin advances would
-		// round variation deltas to whole font units.
+		// Blink shapes at 16.16 fixed-point scale with backend advances.
+		// For vertical text HarfRust reads the font's vmtx and vertical origin.
 		let scale = (f64::from(size) * 65536.0).trunc() as i32;
 		let options = ShapeOptions::new()
 			.plan(Some(&*plan))
@@ -233,7 +409,11 @@ impl FontSystem {
 				.map(|(info, pos)| ShapedGlyph {
 					glyph:    info.glyph_id as u16,
 					cluster:  info.cluster,
-					advance:  px(pos.x_advance),
+					advance:  if vertical {
+						-px(pos.y_advance)
+					} else {
+						px(pos.x_advance)
+					},
 					x_offset: px(pos.x_offset),
 					y_offset: -px(pos.y_offset),
 				}),
@@ -243,4 +423,22 @@ impl FontSystem {
 			self.shaping.advances.insert(key, advances);
 		}
 	}
+}
+
+fn upright_cluster(cluster: &str, before: &str) -> bool {
+	let base = |ch: &char| {
+		!matches!(*ch, '\u{200c}' | '\u{200d}')
+			&& (ch.is_ascii() || bidi_class(*ch) != BidiClass::NSM)
+	};
+	cluster
+		.chars()
+		.find(base)
+		.or_else(|| before.chars().rev().find(base))
+		.is_some_and(|ch| {
+			matches!(u32::from(ch),
+			0x1100..=0x11ff | 0x231a..=0x231b | 0x23e9..=0x23fa | 0x25fd..=0x27bf
+			| 0x2e80..=0xa4cf | 0xa960..=0xa97f | 0xac00..=0xd7ff | 0xf900..=0xfaff
+			| 0xfe10..=0xfe1f | 0xfe30..=0xfe6f | 0xff01..=0xff60 | 0xffe0..=0xffe6
+			| 0x16fe0..=0x18dff | 0x1aff0..=0x1b2ff | 0x1f000..=0x1faff | 0x20000..=0x323af)
+		})
 }

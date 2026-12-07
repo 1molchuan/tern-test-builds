@@ -602,12 +602,10 @@ enum Base {
 #[derive(Default)]
 pub struct FaceHandle {
 	/// The DirectWrite face.
-	base:           Base,
+	base:         Base,
 	/// A registered face's bytes as DirectWrite reads them; dropped after
 	/// `base`.
-	registration:   Option<files::Registration>,
-	/// OpenType SVG documents parsed so far.
-	pub(super) svg: color::SvgDocs,
+	registration: Option<files::Registration>,
 }
 
 impl FaceHandle {

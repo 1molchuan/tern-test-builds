@@ -1,0 +1,2232 @@
+//! CPU execution of resolved SVG filter primitives.
+
+use std::{
+	cell::OnceCell,
+	collections::{BTreeMap, VecDeque},
+	rc::Rc,
+	sync::{Arc, LazyLock},
+};
+
+use bytemuck::cast_slice;
+use stencil_color::Rgb8;
+use stencil_math::{Rect, Vec2, Vec3};
+use stencil_svg::{
+	Align, ColorChannel,
+	ColorInterpolation::{self, LinearRGB, SRGB},
+	ColorMatrixKind, CompositeOperator, EdgeMode, Filter, FilterImageKind, FilterInput, FilterKind,
+	FilterPrimitive, Group, ImageKind, ImageRendering, LightSource, MorphologyOperator,
+	PreserveAspectRatio, TransferFunction, TurbulenceKind,
+};
+use tiny_skia::{
+	BlendMode, Color as SkiaColor, FilterQuality, Pixmap, PixmapMut, PixmapPaint, PixmapRef,
+	Transform,
+};
+
+use super::draw::to_skia_blend;
+
+const MAX_SIDE: i32 = 4096;
+type Pixel = [u8; 4];
+type GroupRenderer<'a> = dyn Fn(&Group, Transform, &mut PixmapMut<'_>) + 'a;
+
+/// Executes the filters in order, returning sRGB pixels and their offset in the
+/// source frame. The frame's axes are scaled group-local coordinates; the
+/// caller handles the group translation.
+pub fn apply_filters(
+	filters: &[Arc<Filter>],
+	source: &Pixmap,
+	origin: [i32; 2],
+	scale: Vec2,
+	current_color: Rgb8,
+	render_group: &GroupRenderer<'_>,
+) -> Option<(Pixmap, [i32; 2])> {
+	let scale = scale.abs();
+	let mut source_bounds = Bounds::with_size(origin, source.width(), source.height());
+	let mut result: Option<Pixmap> = None;
+	for (i, filter) in filters.iter().enumerate() {
+		let bounds = Bounds::scaled(filter.rect, scale).limited(source_bounds);
+		result = if bounds.is_empty() {
+			None
+		} else {
+			let previous = if i == 0 {
+				Some(source)
+			} else {
+				result.as_ref()
+			};
+			let source_view = previous.map_or_else(
+				|| View { region: bounds, ..View::default() },
+				|pixmap| View::new(pixmap.as_ref(), source_bounds, bounds),
+			);
+			Some(apply_filter(filter, source_view, scale, current_color, render_group)?)
+		};
+		source_bounds = bounds;
+	}
+	result.map(|pixels| (pixels, [source_bounds.x0, source_bounds.y0]))
+}
+
+fn apply_filter(
+	filter: &Filter,
+	source: View<'_>,
+	scale: Vec2,
+	current_color: Rgb8,
+	render_group: &GroupRenderer<'_>,
+) -> Option<Pixmap> {
+	let mut engine = Engine {
+		scale,
+		source,
+		linear_source: OnceCell::new(),
+		last: Cached::Unset,
+		named: BTreeMap::new(),
+		current_color,
+		render_group,
+	};
+	// Named rasters can be large. Keep only results a later input can still
+	// reach, in addition to the implicit previous result.
+	for primitive in &filter.primitives {
+		for_each_reference(&primitive.kind, |name| {
+			engine.named.entry(name).or_default().remaining += 1;
+		});
+	}
+	for primitive in &filter.primitives {
+		let bounds = Bounds::scaled(primitive.rect, scale).intersect(source.region);
+		let image = if bounds.is_empty() {
+			Cached::Empty
+		} else {
+			let (pixmap, space) = engine.execute(primitive, bounds)?;
+			Cached::Ready(Rc::new(Raster { pixmap, bounds, space, converted: OnceCell::new() }))
+		};
+		for_each_reference(&primitive.kind, |name| {
+			if let Some(entry) = engine.named.get_mut(name) {
+				entry.remaining -= 1;
+				if entry.remaining == 0 {
+					engine.named.remove(name);
+				}
+			}
+		});
+		if let Some(entry) = engine.named.get_mut(primitive.result.as_str()) {
+			entry.current = image.clone();
+		}
+		engine.last = image;
+	}
+	engine.named.clear();
+	match engine.last {
+		Cached::Unset | Cached::Empty => source.region.pixmap(),
+		Cached::Ready(image) => {
+			let mut image = Rc::into_inner(image)?;
+			if image.space != SRGB {
+				if let Some(converted) = image.converted.into_inner() {
+					image.pixmap = converted;
+				} else {
+					convert(&mut image.pixmap, SRGB);
+				}
+			}
+			if image.bounds == source.region {
+				Some(image.pixmap)
+			} else {
+				copy_view(
+					source.region,
+					View::new(image.pixmap.as_ref(), image.bounds, image.bounds),
+					[0; 2],
+				)
+			}
+		},
+	}
+}
+
+fn for_each_reference<'a>(kind: &'a FilterKind, mut visit: impl FnMut(&'a str)) {
+	use FilterKind::*;
+	let mut input = |input: &'a FilterInput| {
+		if let FilterInput::Reference(name) = input
+			&& !name.is_empty()
+		{
+			visit(name);
+		}
+	};
+	match kind {
+		Blend { input1, input2, .. }
+		| Composite { input1, input2, .. }
+		| DisplacementMap { input1, input2, .. } => {
+			input(input1);
+			input(input2);
+		},
+		ColorMatrix { input: source, .. }
+		| ComponentTransfer { input: source, .. }
+		| ConvolveMatrix { input: source, .. }
+		| DiffuseLighting { input: source, .. }
+		| SpecularLighting { input: source, .. }
+		| DropShadow { input: source, .. }
+		| GaussianBlur { input: source, .. }
+		| Morphology { input: source, .. }
+		| Offset { input: source, .. }
+		| Tile { input: source } => input(source),
+		Merge { inputs } => inputs.iter().for_each(input),
+		Flood { .. } | Image { .. } | Turbulence { .. } => {},
+	}
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Bounds {
+	x0: i32,
+	y0: i32,
+	x1: i32,
+	y1: i32,
+}
+
+impl Bounds {
+	fn scaled(rect: Rect, scale: Vec2) -> Self {
+		if !(rect.w > 0.0
+			&& rect.h > 0.0
+			&& scale.x > 0.0
+			&& scale.y > 0.0
+			&& [rect.x, rect.y, rect.w, rect.h, scale.x, scale.y]
+				.into_iter()
+				.all(f32::is_finite))
+		{
+			return Self::default();
+		}
+		let (x, y, w, h) =
+			(f64::from(rect.x), f64::from(rect.y), f64::from(rect.w), f64::from(rect.h));
+		let (sx, sy) = (f64::from(scale.x), f64::from(scale.y));
+		Self {
+			x0: (x * sx).floor() as i32,
+			y0: (y * sy).floor() as i32,
+			x1: ((x + w) * sx).ceil() as i32,
+			y1: ((y + h) * sy).ceil() as i32,
+		}
+	}
+
+	fn with_size([x0, y0]: [i32; 2], width: u32, height: u32) -> Self {
+		Self {
+			x0,
+			y0,
+			x1: (i64::from(x0) + i64::from(width)).min(i64::from(i32::MAX)) as i32,
+			y1: (i64::from(y0) + i64::from(height)).min(i64::from(i32::MAX)) as i32,
+		}
+	}
+
+	fn limited(self, source: Self) -> Self {
+		let crop = |a: i32, b: i32, s0: i32, s1: i32| {
+			let (a, b, max) = (i64::from(a), i64::from(b), i64::from(MAX_SIDE));
+			if b - a <= max {
+				return (a as i32, b as i32);
+			}
+			let center = i64::midpoint(i64::from(s0), i64::from(s1));
+			let start = (center - max / 2).clamp(a, b - max);
+			(start as i32, (start + max) as i32)
+		};
+		// Prefer the portion of a huge filter region around the source crop.
+		let (x0, x1) = crop(self.x0, self.x1, source.x0, source.x1);
+		let (y0, y1) = crop(self.y0, self.y1, source.y0, source.y1);
+		Self { x0, y0, x1, y1 }
+	}
+
+	fn intersect(self, rhs: Self) -> Self {
+		Self {
+			x0: self.x0.max(rhs.x0),
+			y0: self.y0.max(rhs.y0),
+			x1: self.x1.min(rhs.x1),
+			y1: self.y1.min(rhs.y1),
+		}
+	}
+
+	fn translated(self, [dx, dy]: [i64; 2]) -> Self {
+		let shift = |v, d| {
+			i64::from(v)
+				.saturating_add(d)
+				.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+		};
+		Self {
+			x0: shift(self.x0, dx),
+			y0: shift(self.y0, dy),
+			x1: shift(self.x1, dx),
+			y1: shift(self.y1, dy),
+		}
+	}
+
+	const fn contains(self, x: i32, y: i32) -> bool {
+		x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
+	}
+
+	const fn is_empty(self) -> bool {
+		self.x1 <= self.x0 || self.y1 <= self.y0
+	}
+
+	fn pixmap(self) -> Option<Pixmap> {
+		Pixmap::new(
+			u32::try_from(i64::from(self.x1) - i64::from(self.x0)).ok()?,
+			u32::try_from(i64::from(self.y1) - i64::from(self.y0)).ok()?,
+		)
+	}
+}
+
+#[derive(Clone, Copy, Default)]
+struct View<'a> {
+	pixels:     Option<PixmapRef<'a>>,
+	bitmap:     Bounds,
+	region:     Bounds,
+	available:  Bounds,
+	alpha_only: bool,
+}
+
+impl<'a> View<'a> {
+	fn new(pixels: PixmapRef<'a>, bitmap: Bounds, region: Bounds) -> Self {
+		Self {
+			pixels: Some(pixels),
+			bitmap,
+			region,
+			available: bitmap.intersect(region),
+			alpha_only: false,
+		}
+	}
+
+	fn get(self, x: i32, y: i32) -> Pixel {
+		if !self.available.contains(x, y) {
+			return [0; 4];
+		}
+		let Some(pixels) = self.pixels else {
+			return [0; 4];
+		};
+		let index = pixel_index(self.bitmap, pixels.width(), x, y);
+		let p = &pixels.data()[index..index + 4];
+		if self.alpha_only {
+			[0, 0, 0, p[3]]
+		} else {
+			[p[0], p[1], p[2], p[3]]
+		}
+	}
+
+	fn sample(self, x: f64, y: f64) -> Pixel {
+		if !(x > f64::from(self.available.x0) - 1.0
+			&& y > f64::from(self.available.y0) - 1.0
+			&& x < f64::from(self.available.x1)
+			&& y < f64::from(self.available.y1))
+		{
+			return [0; 4];
+		}
+		let (ix, iy) = (x.floor() as i64, y.floor() as i64);
+		let (tx, ty) = ((x - ix as f64) as f32, (y - iy as f64) as f32);
+		let a = self.get_wide(ix, iy);
+		if tx == 0.0 && ty == 0.0 {
+			return a;
+		}
+		let b = self.get_wide(ix + 1, iy);
+		let c = self.get_wide(ix, iy + 1);
+		let d = self.get_wide(ix + 1, iy + 1);
+		std::array::from_fn(|i| {
+			let top = lerp(f32::from(a[i]), f32::from(b[i]), tx);
+			let bottom = lerp(f32::from(c[i]), f32::from(d[i]), tx);
+			lerp(top, bottom, ty).round() as u8
+		})
+	}
+
+	fn get_wide(self, x: i64, y: i64) -> Pixel {
+		match (i32::try_from(x), i32::try_from(y)) {
+			(Ok(x), Ok(y)) => self.get(x, y),
+			_ => [0; 4],
+		}
+	}
+
+	const fn alpha_only(self) -> Self {
+		Self { alpha_only: true, ..self }
+	}
+}
+
+struct Raster {
+	pixmap:    Pixmap,
+	bounds:    Bounds,
+	space:     ColorInterpolation,
+	converted: OnceCell<Pixmap>,
+}
+
+impl Raster {
+	fn view(&self, space: ColorInterpolation) -> View<'_> {
+		let pixels = if space == self.space {
+			&self.pixmap
+		} else {
+			self.converted.get_or_init(|| {
+				let mut pixels = self.pixmap.clone();
+				convert(&mut pixels, space);
+				pixels
+			})
+		};
+		View::new(pixels.as_ref(), self.bounds, self.bounds)
+	}
+}
+
+#[derive(Clone, Default)]
+enum Cached {
+	#[default]
+	Unset,
+	Empty,
+	Ready(Rc<Raster>),
+}
+
+#[derive(Default)]
+struct NamedResult {
+	remaining: usize,
+	current:   Cached,
+}
+
+struct Engine<'a> {
+	scale:         Vec2,
+	source:        View<'a>,
+	linear_source: OnceCell<Option<Pixmap>>,
+	last:          Cached,
+	named:         BTreeMap<&'a str, NamedResult>,
+	current_color: Rgb8,
+	render_group:  &'a GroupRenderer<'a>,
+}
+
+impl Engine<'_> {
+	fn input(
+		&self,
+		input: &FilterInput,
+		space: Option<ColorInterpolation>,
+	) -> (View<'_>, ColorInterpolation) {
+		if let FilterInput::Reference(name) = input {
+			let cached = match self.named.get(name.as_str()).map(|entry| &entry.current) {
+				None | Some(Cached::Unset) => &self.last,
+				Some(cached) => cached,
+			};
+			match cached {
+				Cached::Unset => {},
+				Cached::Empty => return (View::default(), space.unwrap_or(SRGB)),
+				Cached::Ready(image) => {
+					let space = space.unwrap_or(image.space);
+					return (image.view(space), space);
+				},
+			}
+		}
+		let space = space.unwrap_or(SRGB);
+		if matches!(input, FilterInput::SourceAlpha) {
+			return (self.source.alpha_only(), space);
+		}
+		if space == SRGB {
+			return (self.source, space);
+		}
+		let linear = self.linear_source.get_or_init(|| {
+			let mut pixels = copy_view(self.source.available, self.source, [0; 2])?;
+			convert(&mut pixels, LinearRGB);
+			Some(pixels)
+		});
+		let view = linear.as_ref().map_or_else(
+			|| View { region: self.source.region, ..View::default() },
+			|pixels| View::new(pixels.as_ref(), self.source.available, self.source.region),
+		);
+		(view, space)
+	}
+
+	fn execute(
+		&self,
+		primitive: &FilterPrimitive,
+		bounds: Bounds,
+	) -> Option<(Pixmap, ColorInterpolation)> {
+		let space = primitive.color_interpolation;
+		let input = |source| self.input(source, Some(space)).0;
+		let scale = self.scale;
+		let pixels = match &primitive.kind {
+			FilterKind::GaussianBlur { input: source, std_dev_x, std_dev_y } => {
+				if *std_dev_x == 0.0 && *std_dev_y == 0.0 {
+					let (source, space) = self.input(source, None);
+					return Some((copy_view(bounds, source, [0; 2])?, space));
+				}
+				gaussian(bounds, input(source), [std_dev_x * scale.x, std_dev_y * scale.y])
+			},
+			FilterKind::DropShadow { input: source, dx, dy, std_dev_x, std_dev_y, color, opacity } => {
+				drop_shadow(
+					bounds,
+					input(source),
+					scaled_pair(*dx, *dy, scale),
+					[std_dev_x * scale.x, std_dev_y * scale.y],
+					in_space(color.resolve(self.current_color), space),
+					*opacity,
+				)
+			},
+			FilterKind::Offset { input: source, dx, dy } => {
+				let (source, space) = self.input(source, None);
+				return Some((offset(bounds, source, scaled_pair(*dx, *dy, scale))?, space));
+			},
+			FilterKind::Flood { color, opacity } => {
+				let mut pixels = bounds.pixmap()?;
+				let alpha = byte(*opacity);
+				if alpha != 0 {
+					let [r, g, b] = color.resolve(self.current_color).0;
+					pixels.fill(SkiaColor::from_rgba8(r, g, b, alpha));
+				}
+				return Some((pixels, SRGB));
+			},
+			FilterKind::ColorMatrix { input: source, kind } => {
+				color_matrix(bounds, input(source), kind)
+			},
+			FilterKind::ComponentTransfer { input: source, func_r, func_g, func_b, func_a } => {
+				transfer(bounds, input(source), [func_r, func_g, func_b, func_a])
+			},
+			FilterKind::Composite { operator, input1, input2 } => {
+				composite(bounds, input(input1), input(input2), *operator)
+			},
+			FilterKind::Blend { mode, input1, input2 } => {
+				let mut pixels = copy_view(bounds, input(input2), [0; 2])?;
+				paint(&mut pixels, bounds, input(input1), to_skia_blend(*mode))?;
+				Some(pixels)
+			},
+			FilterKind::Merge { inputs } => {
+				let mut pixels = bounds.pixmap()?;
+				for source in inputs {
+					paint(&mut pixels, bounds, input(source), BlendMode::SourceOver)?;
+				}
+				Some(pixels)
+			},
+			FilterKind::Morphology { input: source, operator, radius_x, radius_y } => {
+				if (*radius_x == 0.0 && *radius_y == 0.0) || *radius_x < 0.0 || *radius_y < 0.0 {
+					let (source, space) = self.input(source, None);
+					return Some((copy_view(bounds, source, [0; 2])?, space));
+				}
+				morphology(bounds, input(source), *operator, scaled_pair(*radius_x, *radius_y, scale))
+			},
+			FilterKind::ConvolveMatrix {
+				input: source,
+				order_x,
+				order_y,
+				kernel,
+				divisor,
+				bias,
+				target_x,
+				target_y,
+				edge_mode,
+				preserve_alpha,
+			} => convolve(
+				bounds,
+				input(source),
+				kernel,
+				[*order_x, *order_y],
+				[*target_x, *target_y],
+				*divisor,
+				*bias,
+				*edge_mode,
+				*preserve_alpha,
+			),
+			FilterKind::DisplacementMap { input1, input2, scale: amount, x_channel, y_channel } => {
+				// The working color space only applies to the map, not the
+				// displaced image.
+				let (source, source_space) = self.input(input1, None);
+				let map = input(input2);
+				let [sx, sy] = scaled_pair(*amount, *amount, scale);
+				let pixels = generate(bounds, |x, y| {
+					let pixel = map.get(x, y);
+					let dx = (f64::from(channel(pixel, *x_channel)) - 0.5) * sx;
+					let dy = (f64::from(channel(pixel, *y_channel)) - 0.5) * sy;
+					source.sample(f64::from(x) + dx, f64::from(y) + dy)
+				})?;
+				return Some((pixels, source_space));
+			},
+			FilterKind::Turbulence {
+				base_frequency_x,
+				base_frequency_y,
+				num_octaves,
+				seed,
+				stitch_tiles,
+				kind,
+			} => turbulence(
+				bounds,
+				primitive.rect,
+				scale,
+				[*base_frequency_x, *base_frequency_y],
+				*num_octaves,
+				*seed,
+				*stitch_tiles,
+				*kind,
+			),
+			FilterKind::Tile { input: source } => {
+				let (source, space) = self.input(source, None);
+				return Some((tile(bounds, source)?, space));
+			},
+			FilterKind::Image { aspect, rendering_mode, data } => {
+				let pixels = render_image(
+					bounds,
+					primitive.rect,
+					scale,
+					*aspect,
+					*rendering_mode,
+					data,
+					self.render_group,
+				)?;
+				return Some((pixels, SRGB));
+			},
+			FilterKind::DiffuseLighting {
+				input: source,
+				surface_scale,
+				diffuse_constant,
+				lighting_color,
+				light_source,
+			} => lighting(
+				bounds,
+				self.source.region,
+				self.input(source, None).0,
+				scale,
+				*surface_scale,
+				*diffuse_constant,
+				None,
+				in_space(lighting_color.resolve(self.current_color), space),
+				*light_source,
+			),
+			FilterKind::SpecularLighting {
+				input: source,
+				surface_scale,
+				specular_constant,
+				specular_exponent,
+				lighting_color,
+				light_source,
+			} => lighting(
+				bounds,
+				self.source.region,
+				self.input(source, None).0,
+				scale,
+				*surface_scale,
+				*specular_constant,
+				Some(*specular_exponent),
+				in_space(lighting_color.resolve(self.current_color), space),
+				*light_source,
+			),
+		}?;
+		Some((pixels, space))
+	}
+}
+
+fn scaled_pair(x: f32, y: f32, scale: Vec2) -> [f64; 2] {
+	[f64::from(x) * f64::from(scale.x), f64::from(y) * f64::from(scale.y)]
+}
+
+fn pixel_index(bounds: Bounds, width: u32, x: i32, y: i32) -> usize {
+	let col = (i64::from(x) - i64::from(bounds.x0)) as usize;
+	let row = (i64::from(y) - i64::from(bounds.y0)) as usize;
+	(row * width as usize + col) * 4
+}
+
+fn generate(bounds: Bounds, mut f: impl FnMut(i32, i32) -> Pixel) -> Option<Pixmap> {
+	let mut pixels = bounds.pixmap()?;
+	let coords = (bounds.y0..bounds.y1).flat_map(|y| (bounds.x0..bounds.x1).map(move |x| (x, y)));
+	for (output, (x, y)) in pixels
+		.data_mut()
+		.as_chunks_mut::<4>()
+		.0
+		.iter_mut()
+		.zip(coords)
+	{
+		output.copy_from_slice(&f(x, y));
+	}
+	Some(pixels)
+}
+
+fn copy_view(bounds: Bounds, source: View<'_>, shift: [i64; 2]) -> Option<Pixmap> {
+	let mut output = bounds.pixmap()?;
+	let overlap = bounds.intersect(source.available.translated(shift));
+	if let Some(pixels) = source.pixels.filter(|_| !overlap.is_empty()) {
+		let out_width = output.width();
+		let len = (overlap.x1 - overlap.x0) as usize * 4;
+		let sx = (i64::from(overlap.x0) - shift[0]) as i32;
+		for y in overlap.y0..overlap.y1 {
+			let sy = (i64::from(y) - shift[1]) as i32;
+			let src = pixel_index(source.bitmap, pixels.width(), sx, sy);
+			let dst = pixel_index(bounds, out_width, overlap.x0, y);
+			let out = &mut output.data_mut()[dst..dst + len];
+			let src = &pixels.data()[src..src + len];
+			if source.alpha_only {
+				for (dst, src) in out
+					.as_chunks_mut::<4>()
+					.0
+					.iter_mut()
+					.zip(src.as_chunks::<4>().0)
+				{
+					dst[3] = src[3];
+				}
+			} else {
+				out.copy_from_slice(src);
+			}
+		}
+	}
+	Some(output)
+}
+
+fn paint(
+	output: &mut Pixmap,
+	bounds: Bounds,
+	source: View<'_>,
+	blend_mode: BlendMode,
+) -> Option<()> {
+	let overlap = bounds.intersect(source.available);
+	if overlap.is_empty() {
+		return Some(());
+	}
+	// PixmapRef has no row-strided views. Only materialize a cropped copy when
+	// the destination would expose clipped source pixels or needs alpha alone.
+	let cropped;
+	let (pixels, bitmap) = if source.alpha_only || bounds.intersect(source.bitmap) != overlap {
+		cropped = copy_view(overlap, source, [0; 2])?;
+		(cropped.as_ref(), overlap)
+	} else {
+		(source.pixels?, source.bitmap)
+	};
+	let paint = PixmapPaint { blend_mode, ..PixmapPaint::default() };
+	output.draw_pixmap(
+		bitmap.x0 - bounds.x0,
+		bitmap.y0 - bounds.y0,
+		pixels,
+		&paint,
+		Transform::identity(),
+		None,
+	);
+	Some(())
+}
+
+struct TransferTables {
+	srgb_to_linear: [u8; 256],
+	linear_to_srgb: [u8; 256],
+}
+
+static TABLES: LazyLock<TransferTables> = LazyLock::new(|| TransferTables {
+	srgb_to_linear: std::array::from_fn(|i| {
+		let x = i as f32 / 255.0;
+		byte(if x <= 0.04045 {
+			x / 12.92
+		} else {
+			((x + 0.055) / 1.055).powf(2.4)
+		})
+	}),
+	linear_to_srgb: std::array::from_fn(|i| {
+		let x = i as f32 / 255.0;
+		byte(if x <= 0.003_130_8 {
+			x * 12.92
+		} else {
+			1.055 * x.powf(1.0 / 2.4) - 0.055
+		})
+	}),
+});
+
+fn byte(value: f32) -> u8 {
+	(value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn mul_byte(a: u8, b: u8) -> u8 {
+	((u16::from(a) * u16::from(b) + 127) / 255) as u8
+}
+
+fn straight_byte(value: u8, a: u8) -> usize {
+	if a == 0 {
+		0
+	} else {
+		((usize::from(value) * 255 + usize::from(a) / 2) / usize::from(a)).min(255)
+	}
+}
+
+fn convert(pixels: &mut Pixmap, to: ColorInterpolation) {
+	let lut = match to {
+		LinearRGB => &TABLES.srgb_to_linear,
+		SRGB => &TABLES.linear_to_srgb,
+	};
+	for pixel in pixels.data_mut().as_chunks_mut::<4>().0 {
+		let a = pixel[3];
+		if a != 0 {
+			for c in &mut pixel[..3] {
+				*c = mul_byte(lut[straight_byte(*c, a)], a);
+			}
+		}
+	}
+}
+
+fn in_space(color: Rgb8, space: ColorInterpolation) -> [u8; 3] {
+	match space {
+		SRGB => color.0,
+		LinearRGB => color.0.map(|x| TABLES.srgb_to_linear[usize::from(x)]),
+	}
+}
+
+fn premul(pixel: [f32; 4]) -> Pixel {
+	let [r, g, b, a] = pixel;
+	let a = byte(a);
+	[byte(r).min(a), byte(g).min(a), byte(b).min(a), a]
+}
+
+fn from_straight([r, g, b, a]: [f32; 4]) -> Pixel {
+	let a = a.clamp(0.0, 1.0);
+	premul([r.clamp(0.0, 1.0) * a, g.clamp(0.0, 1.0) * a, b.clamp(0.0, 1.0) * a, a])
+}
+
+fn straight([r, g, b, a]: Pixel) -> [f32; 4] {
+	let a_float = f32::from(a);
+	if a == 0 {
+		[0.0; 4]
+	} else {
+		[f32::from(r) / a_float, f32::from(g) / a_float, f32::from(b) / a_float, a_float / 255.0]
+	}
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+	a + (b - a) * t
+}
+
+fn channel([r, g, b, a]: Pixel, channel: ColorChannel) -> f32 {
+	let c = match channel {
+		ColorChannel::R => r,
+		ColorChannel::G => g,
+		ColorChannel::B => b,
+		ColorChannel::A => return f32::from(a) / 255.0,
+	};
+	if a == 0 {
+		0.0
+	} else {
+		f32::from(c) / f32::from(a)
+	}
+}
+
+fn offset(bounds: Bounds, source: View<'_>, [dx, dy]: [f64; 2]) -> Option<Pixmap> {
+	if dx.fract() == 0.0 && dy.fract() == 0.0 {
+		copy_view(bounds, source, [dx as i64, dy as i64])
+	} else {
+		generate(bounds, |x, y| source.sample(f64::from(x) - dx, f64::from(y) - dy))
+	}
+}
+
+fn drop_shadow(
+	bounds: Bounds,
+	source: View<'_>,
+	[dx, dy]: [f64; 2],
+	sigma: [f32; 2],
+	[r, g, b]: [u8; 3],
+	opacity: f32,
+) -> Option<Pixmap> {
+	let opacity = byte(opacity);
+	if opacity == 0 || !dx.is_finite() || !dy.is_finite() {
+		return copy_view(bounds, source, [0; 2]);
+	}
+	let shadow_bounds = Bounds {
+		x0: (f64::from(bounds.x0) - dx).floor() as i32,
+		y0: (f64::from(bounds.y0) - dy).floor() as i32,
+		x1: (f64::from(bounds.x1) - dx).ceil() as i32,
+		y1: (f64::from(bounds.y1) - dy).ceil() as i32,
+	};
+	if shadow_bounds.is_empty() {
+		return copy_view(bounds, source, [0; 2]);
+	}
+	let blurred = gaussian(shadow_bounds, source.alpha_only(), sigma)?;
+	let shadow = View::new(blurred.as_ref(), shadow_bounds, shadow_bounds);
+	generate(bounds, |x, y| {
+		let fg = source.get(x, y);
+		let a = mul_byte(shadow.sample(f64::from(x) - dx, f64::from(y) - dy)[3], opacity);
+		let bg = [mul_byte(r, a), mul_byte(g, a), mul_byte(b, a), a];
+		std::array::from_fn(|i| fg[i].saturating_add(mul_byte(bg[i], 255 - fg[3])))
+	})
+}
+
+fn color_matrix(bounds: Bounds, source: View<'_>, kind: &ColorMatrixKind) -> Option<Pixmap> {
+	let m = match *kind {
+		ColorMatrixKind::Matrix(m) => m,
+		ColorMatrixKind::Saturate(s) => [
+			0.213 + 0.787 * s,
+			0.715 - 0.715 * s,
+			0.072 - 0.072 * s,
+			0.0,
+			0.0,
+			0.213 - 0.213 * s,
+			0.715 + 0.285 * s,
+			0.072 - 0.072 * s,
+			0.0,
+			0.0,
+			0.213 - 0.213 * s,
+			0.715 - 0.715 * s,
+			0.072 + 0.928 * s,
+			0.0,
+			0.0,
+			0.0,
+			0.0,
+			0.0,
+			1.0,
+			0.0,
+		],
+		ColorMatrixKind::HueRotate(degrees) => {
+			let (s, c) = degrees.to_radians().sin_cos();
+			[
+				0.213 + 0.787 * c - 0.213 * s,
+				0.715 - 0.715 * c - 0.715 * s,
+				0.072 - 0.072 * c + 0.928 * s,
+				0.0,
+				0.0,
+				0.213 - 0.213 * c + 0.143 * s,
+				0.715 + 0.285 * c + 0.140 * s,
+				0.072 - 0.072 * c - 0.283 * s,
+				0.0,
+				0.0,
+				0.213 - 0.213 * c - 0.787 * s,
+				0.715 - 0.715 * c + 0.715 * s,
+				0.072 + 0.928 * c + 0.072 * s,
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				1.0,
+				0.0,
+			]
+		},
+		ColorMatrixKind::LuminanceToAlpha => [
+			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2125, 0.7154,
+			0.0721, 0.0, 0.0,
+		],
+	};
+	generate(bounds, |x, y| {
+		let [r, g, b, a] = straight(source.get(x, y));
+		from_straight(std::array::from_fn(|i| {
+			let j = 5 * i;
+			m[j] * r + m[j + 1] * g + m[j + 2] * b + m[j + 3] * a + m[j + 4]
+		}))
+	})
+}
+
+fn transfer(bounds: Bounds, source: View<'_>, functions: [&TransferFunction; 4]) -> Option<Pixmap> {
+	let luts = functions.map(|func| {
+		std::array::from_fn::<u8, 256, _>(|i| {
+			let x = i as f32 / 255.0;
+			byte(match func {
+				TransferFunction::Identity => x,
+				TransferFunction::Table(table) => match table.as_slice() {
+					[] => x,
+					[v] => *v,
+					_ => {
+						let position = f64::from(x) * (table.len() - 1) as f64;
+						let index = (position as usize).min(table.len() - 2);
+						lerp(table[index], table[index + 1], (position - index as f64) as f32)
+					},
+				},
+				TransferFunction::Discrete(table) => {
+					if table.is_empty() {
+						x
+					} else {
+						table[((i as u128 * table.len() as u128 / 255) as usize).min(table.len() - 1)]
+					}
+				},
+				TransferFunction::Linear { slope, intercept } => slope * x + intercept,
+				TransferFunction::Gamma { amplitude, exponent, offset } => {
+					amplitude * x.powf(*exponent) + offset
+				},
+			})
+		})
+	});
+	generate(bounds, |x, y| {
+		let [r, g, b, a] = source.get(x, y);
+		let alpha = luts[3][usize::from(a)];
+		[
+			mul_byte(luts[0][straight_byte(r, a)], alpha),
+			mul_byte(luts[1][straight_byte(g, a)], alpha),
+			mul_byte(luts[2][straight_byte(b, a)], alpha),
+			alpha,
+		]
+	})
+}
+
+fn composite(
+	bounds: Bounds,
+	foreground: View<'_>,
+	backdrop: View<'_>,
+	operator: CompositeOperator,
+) -> Option<Pixmap> {
+	generate(bounds, |x, y| {
+		let src = foreground.get(x, y).map(|p| f32::from(p) / 255.0);
+		let dst = backdrop.get(x, y).map(|p| f32::from(p) / 255.0);
+		let (sa, da) = (src[3], dst[3]);
+		let (s, d) = match operator {
+			CompositeOperator::Over => (1.0, 1.0 - sa),
+			CompositeOperator::In => (da, 0.0),
+			CompositeOperator::Out => (1.0 - da, 0.0),
+			CompositeOperator::Atop => (da, 1.0 - sa),
+			CompositeOperator::Xor => (1.0 - da, 1.0 - sa),
+			CompositeOperator::Lighter => (1.0, 1.0),
+			CompositeOperator::Arithmetic { k1, k2, k3, k4 } => {
+				return premul(std::array::from_fn(|i| {
+					k1 * src[i] * dst[i] + k2 * src[i] + k3 * dst[i] + k4
+				}));
+			},
+		};
+		premul(std::array::from_fn(|i| s * src[i] + d * dst[i]))
+	})
+}
+
+fn tile(bounds: Bounds, input: View<'_>) -> Option<Pixmap> {
+	let Bounds { x0, y0, x1, y1 } = input.region;
+	if input.available.is_empty() {
+		return bounds.pixmap();
+	}
+	generate(bounds, |x, y| {
+		let wrap = |v, lo, hi| {
+			(i64::from(lo) + (i64::from(v) - i64::from(lo)).rem_euclid(i64::from(hi) - i64::from(lo)))
+				as i32
+		};
+		input.get(wrap(x, x0, x1), wrap(y, y0, y1))
+	})
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+	X,
+	Y,
+}
+
+impl Axis {
+	const fn span(self, b: Bounds) -> std::ops::Range<i32> {
+		match self {
+			Self::X => b.x0..b.x1,
+			Self::Y => b.y0..b.y1,
+		}
+	}
+
+	fn lines(self, target: Bounds, source: Bounds) -> std::ops::Range<i32> {
+		let across = match self {
+			Self::X => Self::Y,
+			Self::Y => Self::X,
+		};
+		let (target, source) = (across.span(target), across.span(source));
+		target.start.max(source.start)..target.end.min(source.end)
+	}
+
+	const fn point(self, along: i32, across: i32) -> (i32, i32) {
+		match self {
+			Self::X => (along, across),
+			Self::Y => (across, along),
+		}
+	}
+
+	fn read(self, source: View<'_>, along: i32, across: i32) -> Pixel {
+		let (x, y) = self.point(along, across);
+		source.get(x, y)
+	}
+
+	fn write(self, bounds: Bounds, output: &mut Pixmap, along: i32, across: i32, pixel: Pixel) {
+		let (x, y) = self.point(along, across);
+		let i = pixel_index(bounds, output.width(), x, y);
+		output.data_mut()[i..i + 4].copy_from_slice(&pixel);
+	}
+}
+
+const fn horizontal_bounds(bounds: Bounds, source: View<'_>) -> Bounds {
+	Bounds { y0: source.available.y0, y1: source.available.y1, ..bounds }
+}
+
+fn gaussian(bounds: Bounds, source: View<'_>, [sx, sy]: [f32; 2]) -> Option<Pixmap> {
+	if source.available.is_empty() {
+		return bounds.pixmap();
+	}
+	match (sx > 0.0, sy > 0.0) {
+		(false, false) => copy_view(bounds, source, [0; 2]),
+		(true, false) => blur_axis(bounds, source, Axis::X, sx),
+		(false, true) => blur_axis(bounds, source, Axis::Y, sy),
+		(true, true) => {
+			let rows = horizontal_bounds(bounds, source);
+			let horizontal = blur_axis(rows, source, Axis::X, sx)?;
+			let horizontal = View::new(horizontal.as_ref(), rows, rows);
+			blur_axis(bounds, horizontal, Axis::Y, sy)
+		},
+	}
+}
+
+fn blur_axis(bounds: Bounds, source: View<'_>, axis: Axis, sigma: f32) -> Option<Pixmap> {
+	let mut output = bounds.pixmap()?;
+	let input_span = axis.span(source.available);
+	let line_span = axis.lines(bounds, source.available);
+	let output_span = axis.span(bounds);
+	if sigma <= 6.0 {
+		let radius = (sigma * 3.0).ceil() as i32;
+		let mut weights = [0.0; 37];
+		let weights = &mut weights[..(2 * radius + 1) as usize];
+		let mut sum = 0.0;
+		for (weight, x) in weights.iter_mut().zip(-radius..=radius) {
+			let p = x as f32 / sigma;
+			*weight = (-0.5 * p * p).exp();
+			sum += *weight;
+		}
+		for weight in weights.iter_mut() {
+			*weight /= sum;
+		}
+		let radius = i64::from(radius);
+		for line in line_span {
+			for pos in output_span.clone() {
+				let origin = i64::from(pos) - radius;
+				let start = origin.max(i64::from(input_span.start));
+				let end = (i64::from(pos) + radius + 1).min(i64::from(input_span.end));
+				let mut value = [0.0; 4];
+				for sample in start..end {
+					let pixel = axis.read(source, sample as i32, line);
+					let w = weights[(sample - origin) as usize];
+					for (a, v) in value.iter_mut().zip(pixel) {
+						*a += f32::from(v) * w;
+					}
+				}
+				axis.write(bounds, &mut output, pos, line, value.map(|v| v.round() as u8));
+			}
+		}
+	} else {
+		let d =
+			(f64::from(sigma) * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5).floor() as i64;
+		// Each normalized tap is at most 1/d. Beyond this limit even a
+		// fully opaque input scanline cannot contribute half of one byte.
+		if d <= 510 * (i64::from(input_span.end) - i64::from(input_span.start)) {
+			let kernel = BoxKernel::new(d);
+			for line in line_span {
+				kernel.scanline(
+					source,
+					bounds,
+					&mut output,
+					axis,
+					line,
+					input_span.clone(),
+					output_span.clone(),
+				);
+			}
+		}
+	}
+	Some(output)
+}
+
+struct BoxKernel {
+	steps:     [(i64, i64); 6],
+	center:    i64,
+	last_step: i64,
+	divisor:   f64,
+}
+
+impl BoxKernel {
+	fn new(d: i64) -> Self {
+		let odd = d % 2 != 0;
+		let last = if odd { d } else { d + 1 };
+		let steps = if odd {
+			[(0, 1), (d, -3), (2 * d, 3), (3 * d, -1), (0, 0), (0, 0)]
+		} else {
+			[(0, 1), (d, -2), (d + 1, -1), (2 * d, 1), (2 * d + 1, 2), (3 * d + 1, -1)]
+		};
+		let last_step = 2 * d + last;
+		Self {
+			steps,
+			center: (last_step - 3) / 2,
+			last_step,
+			divisor: d as f64 * d as f64 * last as f64,
+		}
+	}
+
+	// Fuse the SVG three box passes: each pass is a pair of finite
+	// differences followed by a running sum. Their product is a handful
+	// of impulses and three running sums. Seed the sums at the first pixel
+	// to avoid allocating a padded scanline, even for enormous sigmas.
+	fn scanline(
+		&self,
+		source: View<'_>,
+		bounds: Bounds,
+		output: &mut Pixmap,
+		axis: Axis,
+		line: i32,
+		input: std::ops::Range<i32>,
+		target: std::ops::Range<i32>,
+	) {
+		let mut level = [0i64; 4];
+		let mut first = [0i64; 4];
+		let mut second = [0i64; 4];
+		let initial = i64::from(target.start) - 1 + self.center;
+		for pos in input.clone() {
+			let distance = initial - i64::from(pos);
+			if !(0..self.last_step).contains(&distance) {
+				continue;
+			}
+			let [mut c0, mut c1, mut c2] = [0; 3];
+			for (shift, sign) in self.steps {
+				let t = distance - shift;
+				if t >= 0 {
+					c0 += sign * ((t + 1) * (t + 2) / 2);
+					c1 += sign * (t + 1);
+					c2 += sign;
+				}
+			}
+			let p = axis.read(source, pos, line);
+			for (i, v) in p.into_iter().map(i64::from).enumerate() {
+				level[i] += c0 * v;
+				first[i] += c1 * v;
+				second[i] += c2 * v;
+			}
+		}
+		let input = i64::from(input.start)..i64::from(input.end);
+		for pos in target {
+			let origin = i64::from(pos) + self.center;
+			for (shift, sign) in self.steps {
+				let at = origin - shift;
+				if sign != 0 && input.contains(&at) {
+					let p = axis.read(source, at as i32, line);
+					for (s, v) in second.iter_mut().zip(p) {
+						*s += sign * i64::from(v);
+					}
+				}
+			}
+			for i in 0..4 {
+				first[i] += second[i];
+				level[i] += first[i];
+			}
+			axis.write(
+				bounds,
+				output,
+				pos,
+				line,
+				level.map(|v| (v as f64 / self.divisor).round() as u8),
+			);
+		}
+	}
+}
+
+fn morphology(
+	bounds: Bounds,
+	source: View<'_>,
+	operator: MorphologyOperator,
+	radius: [f64; 2],
+) -> Option<Pixmap> {
+	let [rx, ry] = radius.map(|r| r.round().min(f64::from(u32::MAX)) as i64);
+	match (rx, ry) {
+		(0, 0) => copy_view(bounds, source, [0; 2]),
+		(_, 0) => morphology_axis(bounds, source, Axis::X, rx, operator),
+		(0, _) => morphology_axis(bounds, source, Axis::Y, ry, operator),
+		(..) => {
+			let rows = horizontal_bounds(bounds, source);
+			let horizontal = morphology_axis(rows, source, Axis::X, rx, operator)?;
+			morphology_axis(bounds, View::new(horizontal.as_ref(), rows, rows), Axis::Y, ry, operator)
+		},
+	}
+}
+
+fn morphology_axis(
+	bounds: Bounds,
+	source: View<'_>,
+	axis: Axis,
+	radius: i64,
+	operator: MorphologyOperator,
+) -> Option<Pixmap> {
+	let mut output = bounds.pixmap()?;
+	let input = axis.span(source.available);
+	let output_span = axis.span(bounds);
+	let lines = axis.lines(bounds, source.available);
+	let (start, end) = (i64::from(input.start), i64::from(input.end));
+	let erode = operator == MorphologyOperator::Erode;
+	let mut queues: [VecDeque<(i64, u8)>; 4] = std::array::from_fn(|_| VecDeque::new());
+	for line in lines {
+		queues.iter_mut().for_each(VecDeque::clear);
+		let mut next = start.max(i64::from(output_span.start) - radius);
+		for pos in output_span.clone() {
+			let lo = i64::from(pos) - radius;
+			let hi = i64::from(pos) + radius + 1;
+			if erode && (lo < start || hi > end) {
+				continue;
+			}
+			for queue in &mut queues {
+				while queue.front().is_some_and(|&(i, _)| i < lo) {
+					queue.pop_front();
+				}
+			}
+			next = next.max(lo);
+			while next < hi.min(end) {
+				let p = axis.read(source, next as i32, line);
+				for (queue, value) in queues.iter_mut().zip(p) {
+					while queue
+						.back()
+						.is_some_and(|&(_, v)| if erode { v >= value } else { v <= value })
+					{
+						queue.pop_back();
+					}
+					queue.push_back((next, value));
+				}
+				next += 1;
+			}
+			let pixel = std::array::from_fn(|i| queues[i].front().map_or(0, |&(_, value)| value));
+			axis.write(bounds, &mut output, pos, line, pixel);
+		}
+	}
+	Some(output)
+}
+
+fn convolve(
+	bounds: Bounds,
+	source: View<'_>,
+	kernel: &[f32],
+	[cols, rows]: [u32; 2],
+	[target_x, target_y]: [u32; 2],
+	divisor: f32,
+	bias: f32,
+	edge_mode: EdgeMode,
+	preserve_alpha: bool,
+) -> Option<Pixmap> {
+	let (cols, rows) = (cols as usize, rows as usize);
+	if cols == 0
+		|| rows == 0
+		|| cols.checked_mul(rows) != Some(kernel.len())
+		|| target_x as usize >= cols
+		|| target_y as usize >= rows
+	{
+		return copy_view(bounds, source, [0; 2]);
+	}
+	let divisor = if divisor == 0.0 {
+		let sum = kernel.iter().copied().map(f64::from).sum::<f64>() as f32;
+		if sum == 0.0 || !sum.is_finite() {
+			1.0
+		} else {
+			sum
+		}
+	} else {
+		divisor
+	};
+	let edge = |v: i64, lo: i32, hi: i32| {
+		let (lo, hi) = (i64::from(lo), i64::from(hi));
+		if hi <= lo {
+			return None;
+		}
+		match edge_mode {
+			EdgeMode::None => (lo..hi).contains(&v).then_some(v as i32),
+			EdgeMode::Duplicate => Some(v.clamp(lo, hi - 1) as i32),
+			EdgeMode::Wrap => Some((lo + (v - lo).rem_euclid(hi - lo)) as i32),
+			EdgeMode::Mirror => {
+				let width = hi - lo;
+				let pos = (v - lo).rem_euclid(2 * width);
+				Some((lo + pos.min(2 * width - 1 - pos)) as i32)
+			},
+		}
+	};
+	let region = source.region;
+	generate(bounds, |x, y| {
+		let (x0, y0) = (i64::from(x) - i64::from(target_x), i64::from(y) - i64::from(target_y));
+		let mut sum = [0.0; 4];
+		for (j, row) in kernel.rchunks_exact(cols).enumerate() {
+			let Some(y) = edge(y0 + j as i64, region.y0, region.y1) else {
+				continue;
+			};
+			for (i, &weight) in row.iter().rev().enumerate() {
+				if weight == 0.0 {
+					continue;
+				}
+				let Some(x) = edge(x0 + i as i64, region.x0, region.x1) else {
+					continue;
+				};
+				let p = source.get(x, y);
+				let p = if preserve_alpha {
+					straight(p)
+				} else {
+					p.map(|v| f32::from(v) / 255.0)
+				};
+				for (out, v) in sum.iter_mut().zip(p) {
+					*out += v * weight;
+				}
+			}
+		}
+		let alpha = if preserve_alpha {
+			f32::from(source.get(x, y)[3]) / 255.0
+		} else {
+			sum[3] / divisor + bias
+		};
+		let [r, g, b, _] = sum.map(|v| v / divisor + bias * alpha);
+		if preserve_alpha {
+			from_straight([r, g, b, alpha])
+		} else {
+			premul([r, g, b, alpha])
+		}
+	})
+}
+
+fn render_image(
+	bounds: Bounds,
+	viewport: Rect,
+	scale: Vec2,
+	aspect: PreserveAspectRatio,
+	rendering: ImageRendering,
+	data: &FilterImageKind,
+	render_group: &GroupRenderer<'_>,
+) -> Option<Pixmap> {
+	let mut pixels = bounds.pixmap()?;
+	let (device_x, device_y) = (f64::from(scale.x), f64::from(scale.y));
+	let (x, y, w, h) =
+		(f64::from(viewport.x), f64::from(viewport.y), f64::from(viewport.w), f64::from(viewport.h));
+	let image = match data {
+		FilterImageKind::Image(image) => image,
+		FilterImageKind::Use(group) => {
+			// A referenced SVG element is rendered like <use>, not stretched to
+			// the image viewport according to its ink bounds.
+			let transform = Transform::from_row(
+				scale.x,
+				0.0,
+				0.0,
+				scale.y,
+				(x * device_x - f64::from(bounds.x0)) as f32,
+				(y * device_y - f64::from(bounds.y0)) as f32,
+			);
+			render_group(group, transform, &mut pixels.as_mut());
+			return Some(pixels);
+		},
+	};
+	let [width, height] = match image {
+		ImageKind::Raster(image) => image.size().map(f64::from),
+		ImageKind::Svg(tree) => {
+			let size = tree.size();
+			[f64::from(size.w), f64::from(size.h)]
+		},
+	};
+	if !(width > 0.0 && height > 0.0) {
+		return Some(pixels);
+	}
+	let mut sx = w / width;
+	let mut sy = h / height;
+	let (mut tx, mut ty) = (x, y);
+	if aspect.align != Align::None {
+		let s = if aspect.slice { sx.max(sy) } else { sx.min(sy) };
+		let ax = match aspect.align {
+			Align::XMinYMin | Align::XMinYMid | Align::XMinYMax => 0.0,
+			Align::XMaxYMin | Align::XMaxYMid | Align::XMaxYMax => 1.0,
+			_ => 0.5,
+		};
+		let ay = match aspect.align {
+			Align::XMinYMin | Align::XMidYMin | Align::XMaxYMin => 0.0,
+			Align::XMinYMax | Align::XMidYMax | Align::XMaxYMax => 1.0,
+			_ => 0.5,
+		};
+		tx += (w - width * s) * ax;
+		ty += (h - height * s) * ay;
+		sx = s;
+		sy = s;
+	}
+	let transform = Transform::from_row(
+		(sx * device_x) as f32,
+		0.0,
+		0.0,
+		(sy * device_y) as f32,
+		(tx * device_x - f64::from(bounds.x0)) as f32,
+		(ty * device_y - f64::from(bounds.y0)) as f32,
+	);
+	if ![transform.sx, transform.sy, transform.tx, transform.ty]
+		.into_iter()
+		.all(f32::is_finite)
+	{
+		return Some(pixels);
+	}
+	match image {
+		ImageKind::Raster(raster) => {
+			if let Some(bitmap) = raster.pixels()
+				&& let Some(image) =
+					PixmapRef::from_bytes(cast_slice(&bitmap.data), bitmap.width, bitmap.height)
+			{
+				let quality = match rendering {
+					ImageRendering::OptimizeQuality | ImageRendering::Smooth => FilterQuality::Bilinear,
+					ImageRendering::HighQuality => FilterQuality::Bicubic,
+					ImageRendering::OptimizeSpeed
+					| ImageRendering::CrispEdges
+					| ImageRendering::Pixelated => FilterQuality::Nearest,
+				};
+				let paint = PixmapPaint { quality, ..PixmapPaint::default() };
+				pixels.draw_pixmap(0, 0, image, &paint, transform, None);
+			}
+		},
+		ImageKind::Svg(tree) => {
+			render_group(tree.root(), transform, &mut pixels.as_mut());
+		},
+	}
+	Some(pixels)
+}
+
+fn lighting(
+	bounds: Bounds,
+	filter_region: Bounds,
+	source: View<'_>,
+	scale: Vec2,
+	surface: f32,
+	constant: f32,
+	exponent: Option<f32>,
+	color: [u8; 3],
+	light: LightSource,
+) -> Option<Pixmap> {
+	enum PreparedLight {
+		Distant(Vec3),
+		Point(Vec3),
+		Spot { origin: Vec3, direction: Vec3, focus: f32, cutoff: f32 },
+	}
+	let light = match light {
+		LightSource::Distant { azimuth, elevation } => {
+			let (sa, ca) = azimuth.to_radians().sin_cos();
+			let (se, ce) = elevation.to_radians().sin_cos();
+			PreparedLight::Distant(Vec3::new(ca * ce, sa * ce, se))
+		},
+		LightSource::Point { x, y, z } => PreparedLight::Point(Vec3::new(x, y, z)),
+		LightSource::Spot {
+			x,
+			y,
+			z,
+			points_at_x,
+			points_at_y,
+			points_at_z,
+			specular_exponent,
+			limiting_cone_angle,
+		} => {
+			let origin = Vec3::new(x, y, z);
+			PreparedLight::Spot {
+				origin,
+				direction: (Vec3::new(points_at_x, points_at_y, points_at_z) - origin)
+					.normalize_or_zero(),
+				focus: specular_exponent,
+				cutoff: limiting_cone_angle.map_or(0.0, |a| a.to_radians().cos()),
+			}
+		},
+	};
+	let color = color.map(|v| f32::from(v) / 255.0);
+	let alpha = |x, y| f32::from(source.get(x, y)[3]) / 255.0;
+	generate(bounds, |x, y| {
+		let left = if x > filter_region.x0 { x - 1 } else { x };
+		let right = if x < filter_region.x1 - 1 { x + 1 } else { x };
+		let top = if y > filter_region.y0 { y - 1 } else { y };
+		let bottom = if y < filter_region.y1 - 1 { y + 1 } else { y };
+		// At an edge, SVG's Sobel kernels omit the missing smoothing
+		// taps and use a one-sided difference along the affected axis.
+		let mut gx = 0.0;
+		let mut gy = 0.0;
+		for row in top..=bottom {
+			gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
+		}
+		for col in left..=right {
+			gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
+		}
+		let dx = 2.0 * gx * scale.x / ((bottom - top + 2) * (right - left).max(1)) as f32;
+		let dy = 2.0 * gy * scale.y / ((right - left + 2) * (bottom - top).max(1)) as f32;
+		let normal = Vec3::new(-surface * dx, -surface * dy, 1.0).normalize_or_zero();
+		let position = Vec3::new(x as f32 / scale.x, y as f32 / scale.y, alpha(x, y) * surface);
+		let (l, attenuation) = match light {
+			PreparedLight::Distant(direction) => (direction, 1.0),
+			PreparedLight::Point(origin) => ((origin - position).normalize_or_zero(), 1.0),
+			PreparedLight::Spot { origin, direction, focus, cutoff } => {
+				let l = (origin - position).normalize_or_zero();
+				let cos = -l.dot(direction);
+				(
+					l,
+					if cos > 0.0 && cos >= cutoff {
+						cos.min(1.0).powf(focus)
+					} else {
+						0.0
+					},
+				)
+			},
+		};
+		let (factor, specular) = if let Some(exponent) = exponent {
+			let half = (l + Vec3::Z).normalize_or_zero();
+			let dot = normal.dot(half);
+			(
+				if dot > 0.0 && l != Vec3::ZERO {
+					dot.min(1.0).powf(exponent)
+				} else {
+					0.0
+				},
+				true,
+			)
+		} else {
+			(normal.dot(l).max(0.0), false)
+		};
+		let [r, g, b] = color.map(|v| byte(v * factor * constant * attenuation));
+		[r, g, b, if specular { r.max(g).max(b) } else { 255 }]
+	})
+}
+
+const LATTICE: usize = 256;
+const PERLIN_OFFSET: f64 = 4096.0;
+
+struct Noise {
+	lattice:   [usize; LATTICE],
+	gradients: [[[f64; 2]; LATTICE]; 4],
+}
+
+impl Noise {
+	fn new(seed: i32) -> Self {
+		const RAND_M: i32 = 2_147_483_647;
+		const RAND_A: i32 = 16_807;
+		const RAND_Q: i32 = 127_773;
+		const RAND_R: i32 = 2_836;
+
+		let mut state = if seed <= 0 {
+			-(seed % (RAND_M - 1)) + 1
+		} else {
+			seed.min(RAND_M - 1)
+		};
+		let mut next = || {
+			state = RAND_A * (state % RAND_Q) - RAND_R * (state / RAND_Q);
+			if state <= 0 {
+				state += RAND_M;
+			}
+			state as usize
+		};
+
+		// SVG consumes all the random gradients for R, G, B, and A
+		// in that order, then shuffles a single shared lattice.
+		let gradients = std::array::from_fn(|_| {
+			std::array::from_fn(|_| {
+				let mut coord = || ((next() % (2 * LATTICE)) as f64 - LATTICE as f64) / LATTICE as f64;
+				loop {
+					let (x, y) = (coord(), coord());
+					let length_squared = x * x + y * y;
+					if length_squared > 0.0 && length_squared <= 1.0 {
+						let length = length_squared.sqrt();
+						break [x / length, y / length];
+					}
+				}
+			})
+		});
+		let mut lattice = std::array::from_fn(|i| i);
+		for i in (1..LATTICE).rev() {
+			lattice.swap(i, next() % LATTICE);
+		}
+		Self { lattice, gradients }
+	}
+
+	fn at(&self, x: NoiseAxis, y: NoiseAxis) -> [f64; 4] {
+		let (x0, x1, dx) = x.lattice();
+		let (y0, y1, dy) = y.lattice();
+		let ix0 = self.lattice[x0];
+		let ix1 = self.lattice[x1];
+		let index = |x, y| self.lattice[(x + y) & (LATTICE - 1)];
+		let indices = [index(ix0, y0), index(ix1, y0), index(ix0, y1), index(ix1, y1)];
+		let fade = |t| t * t * (3.0 - 2.0 * t);
+		let tx = fade(dx);
+		let ty = fade(dy);
+		self.gradients.each_ref().map(|g| {
+			let dot = |i: usize, x, y| {
+				let [gx, gy] = g[i];
+				gx * x + gy * y
+			};
+			let a = dot(indices[0], dx, dy);
+			let b = dot(indices[1], dx - 1.0, dy);
+			let c = dot(indices[2], dx, dy - 1.0);
+			let d = dot(indices[3], dx - 1.0, dy - 1.0);
+			let top = a + (b - a) * tx;
+			let bottom = c + (d - c) * tx;
+			top + (bottom - top) * ty
+		})
+	}
+}
+
+#[derive(Clone, Copy)]
+struct NoiseAxis {
+	value:  f64,
+	period: f64,
+	wrap:   f64,
+}
+
+impl NoiseAxis {
+	fn new(frequency: f32, origin: f32, size: f32, stitch: bool) -> Self {
+		let mut frequency = f64::from(frequency);
+		if !frequency.is_finite() || frequency <= 0.0 {
+			return Self { value: 0.0, period: 0.0, wrap: f64::INFINITY };
+		}
+		if !stitch {
+			return Self { value: frequency, period: 0.0, wrap: f64::INFINITY };
+		}
+		let extent = f64::from(size);
+		let cells = extent * frequency;
+		let low = cells.floor();
+		let high = cells.ceil();
+		let period = if cells / low < high / cells {
+			low
+		} else {
+			high
+		};
+		frequency = period / extent;
+		let wrap = (f64::from(origin) * frequency + PERLIN_OFFSET + period).floor();
+		Self { value: frequency, period, wrap }
+	}
+
+	fn lattice(self) -> (usize, usize, f64) {
+		let p = self.value + PERLIN_OFFSET;
+		let floor = p.floor();
+		let index = |i: f64| {
+			let start = self.wrap - self.period;
+			let cell = if self.period > 0.0 && (i < start || i >= self.wrap) {
+				start + (i - start).rem_euclid(self.period)
+			} else {
+				i
+			};
+			cell.rem_euclid(LATTICE as f64) as usize
+		};
+		(index(floor), index(floor + 1.0), p - floor)
+	}
+
+	fn next_octave(&mut self) {
+		self.value *= 2.0;
+		self.period *= 2.0;
+		self.wrap = 2.0 * self.wrap - PERLIN_OFFSET;
+	}
+}
+
+fn turbulence(
+	bounds: Bounds,
+	rect: Rect,
+	device_scale: Vec2,
+	frequency: [f32; 2],
+	octaves: u32,
+	seed: i32,
+	stitch: bool,
+	kind: TurbulenceKind,
+) -> Option<Pixmap> {
+	let template = [
+		NoiseAxis::new(frequency[0], rect.x, rect.w, stitch),
+		NoiseAxis::new(frequency[1], rect.y, rect.h, stitch),
+	];
+	let fractal = kind == TurbulenceKind::FractalNoise;
+	if octaves == 0 || template.iter().all(|axis| axis.value == 0.0) {
+		return if fractal {
+			generate(bounds, |_, _| [64, 64, 64, 128])
+		} else {
+			bounds.pixmap()
+		};
+	}
+	let noise = Noise::new(seed);
+	let [inv_x, inv_y] = [f64::from(device_scale.x).recip(), f64::from(device_scale.y).recip()];
+	// Later octaves are below f64 precision even before quantization.
+	let octaves = octaves.min(54);
+	generate(bounds, |x, y| {
+		let [mut x_axis, mut y_axis] = template;
+		x_axis.value *= f64::from(x) * inv_x;
+		y_axis.value *= f64::from(y) * inv_y;
+		let mut sum = [0.0; 4];
+		let mut amplitude = 1.0;
+		for _ in 0..octaves {
+			for (out, sample) in sum.iter_mut().zip(noise.at(x_axis, y_axis)) {
+				*out += amplitude * if fractal { sample } else { sample.abs() };
+			}
+			amplitude *= 0.5;
+			x_axis.next_octave();
+			y_axis.next_octave();
+		}
+		from_straight(sum.map(|s| {
+			if fractal {
+				(s * 0.5 + 0.5) as f32
+			} else {
+				s as f32
+			}
+		}))
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_svg::{Color, ImageHrefResolver, Options, Pixels, Tree};
+
+	use super::*;
+	use crate::{RasterOptions, rasterize};
+
+	fn svg_pixels(source: &str, options: &Options<'_>) -> Pixels {
+		let tree = Tree::from_str(source, options).unwrap();
+		rasterize(&tree, &RasterOptions::default()).unwrap()
+	}
+
+	fn pixel(pixels: &Pixels, x: u32, y: u32) -> Pixel {
+		pixels.data[(y * pixels.width + x) as usize].0
+	}
+
+	#[test]
+	fn valid_empty_and_missing_url_filters_have_different_results() {
+		for url in ["#missing", "other.svg#f"] {
+			let pixels = svg_pixels(
+				&format!(
+					r#"<svg width="12" height="4">
+						<defs><filter id="empty"/></defs>
+						<rect x="1" y="1" width="3" height="2" fill="red"
+							filter="url(#empty)"/>
+						<rect x="7" y="1" width="3" height="2" fill="red"
+							filter="grayscale(1) url({url})"/>
+					</svg>"#
+				),
+				&Options::default(),
+			);
+			assert_eq!(pixel(&pixels, 2, 1), [0; 4]);
+			assert_eq!(pixel(&pixels, 8, 1), [255, 0, 0, 255], "{url}");
+		}
+	}
+
+	#[test]
+	fn local_fe_image_uses_authored_geometry_without_fitting_its_bounds() {
+		let pixels = svg_pixels(
+			r##"<svg width="12" height="8">
+				<defs>
+					<rect id="stamp" width="4" height="4" fill="red"/>
+					<filter id="f" filterUnits="userSpaceOnUse" x="4" y="2" width="6" height="4">
+						<feImage href="#stamp" x="2" y="1" width="10" height="6"
+							preserveAspectRatio="none"/>
+					</filter>
+				</defs>
+				<rect width="12" height="8" filter="url(#f)"/>
+			</svg>"##,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 4, 2), [255, 0, 0, 255]);
+		assert_eq!(pixel(&pixels, 5, 4), [255, 0, 0, 255]);
+		for (x, y) in [(3, 2), (4, 1), (6, 2), (5, 5)] {
+			assert_eq!(pixel(&pixels, x, y), [0; 4], "{x}, {y}");
+		}
+	}
+
+	#[test]
+	fn local_fe_image_uses_primitive_bounding_box_units() {
+		let pixels = svg_pixels(
+			r##"<svg width="12" height="8">
+				<defs><rect id="stamp" width=".25" height=".5" fill="red"/></defs>
+				<filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="objectBoundingBox"
+					x="0" y="0" width="12" height="8">
+					<feImage href="#stamp" x=".25" y=".25" width=".75" height=".75"/>
+				</filter>
+				<rect x="4" width="8" height="8" filter="url(#f)"/>
+			</svg>"##,
+			&Options::default(),
+		);
+		for (x, y) in [(6, 2), (7, 5)] {
+			assert_eq!(pixel(&pixels, x, y), [255, 0, 0, 255], "{x}, {y}");
+		}
+		for (x, y) in [(5, 2), (8, 2), (6, 6)] {
+			assert_eq!(pixel(&pixels, x, y), [0; 4], "{x}, {y}");
+		}
+	}
+
+	#[test]
+	fn external_fe_image_fits_its_intrinsic_size_before_clipping() {
+		let options = Options {
+			image_href_resolver: ImageHrefResolver {
+				resolve_string: Box::new(|href, options| {
+					(href == "art.svg").then(|| {
+						ImageKind::Svg(Box::new(
+							Tree::from_str(
+								r#"<svg width="2" height="1"><rect width="2" height="1" fill="red"/></svg>"#,
+								options,
+							)
+							.unwrap(),
+						))
+					})
+				}),
+				..ImageHrefResolver::default()
+			},
+			..Options::default()
+		};
+		let pixels = svg_pixels(
+			r#"<svg width="8" height="8">
+				<filter id="f" filterUnits="userSpaceOnUse" x="2" y="0" width="6" height="8">
+					<feImage href="art.svg" x="0" y="0" width="8" height="8"/>
+				</filter>
+				<rect width="8" height="8" filter="url(#f)"/>
+			</svg>"#,
+			&options,
+		);
+		assert_eq!(pixel(&pixels, 2, 2), [255, 0, 0, 255]);
+		assert_eq!(pixel(&pixels, 7, 5), [255, 0, 0, 255]);
+		for (x, y) in [(1, 2), (2, 1), (2, 6)] {
+			assert_eq!(pixel(&pixels, x, y), [0; 4], "{x}, {y}");
+		}
+	}
+
+	#[test]
+	fn unavailable_and_self_referenced_images_produce_transparent_named_results() {
+		for href in ["#target", "#missing", "unavailable.svg"] {
+			let pixels = svg_pixels(
+				&format!(
+					r#"<svg width="8" height="8">
+						<filter id="f">
+							<feImage href="{href}" result="image"/>
+							<feOffset in="image"/>
+						</filter>
+						<rect id="target" width="8" height="8" fill="red" filter="url(#f)"/>
+					</svg>"#
+				),
+				&Options::default(),
+			);
+			assert_eq!(pixel(&pixels, 4, 4), [0; 4], "{href}");
+		}
+	}
+
+	fn primitive(rect: Rect, kind: FilterKind) -> FilterPrimitive {
+		FilterPrimitive { rect, color_interpolation: SRGB, result: String::new(), kind }
+	}
+
+	fn filter(rect: Rect, primitives: Vec<FilterPrimitive>) -> Arc<Filter> {
+		Arc::new(Filter { id: String::new(), rect, primitives })
+	}
+
+	fn row(pixels: &[Pixel]) -> Pixmap {
+		let mut row = Pixmap::new(pixels.len() as u32, 1).unwrap();
+		for (out, pixel) in row.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+			out.copy_from_slice(pixel);
+		}
+		row
+	}
+
+	fn execute(source: &Pixmap, kind: FilterKind) -> Pixmap {
+		let rect = Rect::new(0.0, 0.0, source.width() as f32, source.height() as f32);
+		apply_filters(
+			&[filter(rect, vec![primitive(rect, kind)])],
+			source,
+			[0; 2],
+			Vec2::ONE,
+			Rgb8::BLACK,
+			&|_, _, _| {},
+		)
+		.unwrap()
+		.0
+	}
+
+	#[test]
+	fn gaussian_impulse_uses_normalized_separable_kernel() {
+		let mut source = [[0; 4]; 7];
+		source[3] = [255; 4];
+		let result = execute(&row(&source), FilterKind::GaussianBlur {
+			input:     FilterInput::SourceGraphic,
+			std_dev_x: 1.0,
+			std_dev_y: 0.0,
+		});
+		let expected = [1, 14, 62, 102, 62, 14, 1].map(|v| [v; 4]);
+		assert_eq!(result.data(), expected.as_flattened());
+	}
+
+	#[test]
+	fn large_gaussian_impulse_has_centered_even_and_odd_box_kernels() {
+		let mut source = [[0; 4]; 41];
+		source[20] = [255; 4];
+		let source = row(&source);
+		for (sigma, center) in [(6.4, 16), (7.0, 15)] {
+			let result = execute(&source, FilterKind::GaussianBlur {
+				input:     FilterInput::SourceGraphic,
+				std_dev_x: sigma,
+				std_dev_y: 0.0,
+			});
+			let alpha: Vec<_> = result
+				.data()
+				.as_chunks::<4>()
+				.0
+				.iter()
+				.map(|p| p[3])
+				.collect();
+			assert_eq!(alpha[20], center);
+			assert!(alpha[..20].iter().eq(alpha[21..].iter().rev()));
+		}
+	}
+
+	#[test]
+	fn matrix_operations_use_straight_color_and_premultiply_the_result() {
+		let source = row(&[[128, 0, 0, 128], [64, 0, 0, 128]]);
+		let run = |kind| {
+			execute(&source, FilterKind::ColorMatrix { input: FilterInput::SourceGraphic, kind })
+		};
+		assert_eq!(run(ColorMatrixKind::LuminanceToAlpha).data(), &[0, 0, 0, 54, 0, 0, 0, 27]);
+		assert_eq!(run(ColorMatrixKind::Saturate(0.0)).data(), &[27, 27, 27, 128, 14, 14, 14, 128]);
+		let swap_and_fade = [
+			0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+			0.5, 0.0,
+		];
+		assert_eq!(run(ColorMatrixKind::Matrix(swap_and_fade)).data(), &[0, 0, 64, 64, 0, 0, 32, 64]);
+	}
+
+	#[test]
+	fn flood_and_scaled_offsets_preserve_clipping_and_chained_origin() {
+		let rect = Rect::new(-2.0, 1.0, 6.0, 2.0);
+		let flood = primitive(Rect::new(-1.0, 1.0, 1.0, 1.0), FilterKind::Flood {
+			color:   Color::Rgb(Rgb8::new(200, 100, 0)),
+			opacity: 0.5,
+		});
+		let shift = |input, dx| primitive(rect, FilterKind::Offset { input, dx, dy: 0.0 });
+		let filters = [
+			filter(rect, vec![flood, shift(FilterInput::Reference(String::new()), 1.0)]),
+			filter(rect, vec![shift(FilterInput::SourceGraphic, -0.5)]),
+		];
+		let (result, origin) = apply_filters(
+			&filters,
+			&row(&[[0; 4]]),
+			[0; 2],
+			Vec2::new(2.0, 1.0),
+			Rgb8::BLACK,
+			&|_, _, _| {},
+		)
+		.unwrap();
+		assert_eq!(origin, [-4, 1]);
+		let mut expected = [[0; 4]; 24];
+		expected[3..5].fill([100, 50, 0, 128]);
+		assert_eq!(result.data(), expected.as_flattened());
+	}
+
+	#[test]
+	fn color_interpolation_converts_named_inputs_and_the_final_output() {
+		let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
+		let mut flood = primitive(rect, FilterKind::Flood {
+			color:   Color::Rgb(Rgb8::new(128, 0, 0)),
+			opacity: 1.0,
+		});
+		flood.result = "red".to_owned();
+		let mut linear = primitive(rect, FilterKind::ColorMatrix {
+			input: FilterInput::Reference("red".to_owned()),
+			kind:  ColorMatrixKind::Matrix([
+				0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+				0.0, 1.0, 0.0,
+			]),
+		});
+		linear.color_interpolation = LinearRGB;
+		let result = apply_filters(
+			&[filter(rect, vec![flood, linear])],
+			&row(&[[0; 4]]),
+			[0; 2],
+			Vec2::ONE,
+			Rgb8::BLACK,
+			&|_, _, _| {},
+		)
+		.unwrap()
+		.0;
+		assert_eq!(result.data(), &[93, 0, 0, 255]);
+	}
+
+	#[test]
+	fn drop_shadow_uses_alpha_opacity_and_stays_behind_the_input() {
+		let result =
+			execute(&row(&[[128, 0, 0, 128], [0, 128, 0, 128], [0; 4]]), FilterKind::DropShadow {
+				input:     FilterInput::SourceGraphic,
+				dx:        1.0,
+				dy:        0.0,
+				std_dev_x: 0.0,
+				std_dev_y: 0.0,
+				color:     Color::Rgb(Rgb8::new(0, 0, 255)),
+				opacity:   0.5,
+			});
+		assert_eq!(result.data(), &[128, 0, 0, 128, 0, 128, 32, 160, 0, 0, 64, 64]);
+	}
+
+	#[test]
+	fn composite_in_and_arithmetic_operate_on_premultiplied_channels() {
+		let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
+		let source = row(&[[128, 0, 0, 128]]);
+		let run = |operator| {
+			let flood = primitive(rect, FilterKind::Flood {
+				color:   Color::Rgb(Rgb8::new(0, 0, 255)),
+				opacity: 64.0 / 255.0,
+			});
+			let composite = primitive(rect, FilterKind::Composite {
+				operator,
+				input1: FilterInput::SourceGraphic,
+				input2: FilterInput::Reference(String::new()),
+			});
+			apply_filters(
+				&[filter(rect, vec![flood, composite])],
+				&source,
+				[0; 2],
+				Vec2::ONE,
+				Rgb8::BLACK,
+				&|_, _, _| {},
+			)
+			.unwrap()
+			.0
+		};
+		assert_eq!(run(CompositeOperator::In).data(), &[32, 0, 0, 32]);
+		assert_eq!(run(CompositeOperator::Lighter).data(), &[128, 0, 64, 192]);
+		assert_eq!(
+			run(CompositeOperator::Arithmetic { k1: 0.5, k2: 0.5, k3: 0.5, k4: 16.0 / 255.0 }).data(),
+			&[80, 16, 48, 128]
+		);
+	}
+
+	#[test]
+	fn component_transfer_interpolates_straight_rgb_and_updates_alpha() {
+		let result = execute(&row(&[[64, 32, 16, 128]]), FilterKind::ComponentTransfer {
+			input:  FilterInput::SourceGraphic,
+			func_r: TransferFunction::Table(vec![1.0, 0.0]),
+			func_g: TransferFunction::Discrete(vec![0.1, 0.9]),
+			func_b: TransferFunction::Linear { slope: 2.0, intercept: 0.0 },
+			func_a: TransferFunction::Gamma { amplitude: 0.5, exponent: 1.0, offset: 0.0 },
+		});
+		assert_eq!(result.data(), &[32, 7, 16, 64]);
+	}
+
+	#[test]
+	fn morphology_grows_and_shrinks_a_two_axis_neighborhood() {
+		let mut source = Pixmap::new(5, 5).unwrap();
+		source.data_mut()[48..52].copy_from_slice(&[80, 40, 0, 160]);
+		let run = |image, operator| {
+			execute(image, FilterKind::Morphology {
+				input: FilterInput::SourceGraphic,
+				operator,
+				radius_x: 1.0,
+				radius_y: 1.0,
+			})
+		};
+		let grown = run(&source, MorphologyOperator::Dilate);
+		let mut expected = [[0; 4]; 25];
+		for start in [6, 11, 16] {
+			expected[start..start + 3].fill([80, 40, 0, 160]);
+		}
+		assert_eq!(grown.data(), expected.as_flattened());
+		assert_eq!(run(&grown, MorphologyOperator::Erode).data(), source.data());
+	}
+
+	#[test]
+	fn fractional_morphology_radius_rounds_to_the_nearest_pixel() {
+		let clear = [0; 4];
+		let red = [255, 0, 0, 255];
+		let original = [clear, clear, red, clear, clear];
+		let source = row(&original);
+		let expanded = [clear, red, red, red, clear];
+		for (radius, expected) in [(0.25, original), (0.5, expanded), (1.25, expanded)] {
+			let pixels = execute(&source, FilterKind::Morphology {
+				input:    FilterInput::SourceGraphic,
+				operator: MorphologyOperator::Dilate,
+				radius_x: radius,
+				radius_y: 0.0,
+			});
+			assert_eq!(pixels.data(), expected.as_flattened(), "radius {radius}");
+		}
+	}
+
+	#[test]
+	fn zero_or_invalid_morphology_radius_preserves_even_low_intensity_input() {
+		for radius in ["0", "", "-2 2", "1 2 3"] {
+			let pixels = svg_pixels(
+				&format!(
+					r##"<svg width="8" height="8">
+						<filter id="f"><feMorphology radius="{radius}"/></filter>
+						<rect width="8" height="8" fill="#010203" filter="url(#f)"/>
+					</svg>"##
+				),
+				&Options::default(),
+			);
+			assert_eq!(pixel(&pixels, 4, 4), [1, 2, 3, 255], "{radius}");
+		}
+	}
+
+	#[test]
+	fn flood_and_offsets_do_not_quantize_low_intensity_srgb_via_linear_rgb() {
+		let pixels = svg_pixels(
+			r##"<svg width="8" height="8">
+				<filter id="f" color-interpolation-filters="linearRGB">
+					<feFlood flood-color="#010203"/>
+					<feOffset dx="1"/>
+				</filter>
+				<rect width="8" height="8" filter="url(#f)"/>
+			</svg>"##,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 4, 4), [1, 2, 3, 255]);
+	}
+
+	#[test]
+	fn convolve_mirrors_pixels_beyond_the_edge_for_large_kernels() {
+		let colors = [[100, 0, 0, 255], [0, 150, 0, 255], [0, 0, 200, 255]];
+		let pixels = execute(&row(&colors), FilterKind::ConvolveMatrix {
+			input:          FilterInput::SourceGraphic,
+			order_x:        3,
+			order_y:        1,
+			kernel:         vec![1.0, 0.0, 0.0],
+			divisor:        1.0,
+			bias:           0.0,
+			target_x:       0,
+			target_y:       0,
+			edge_mode:      EdgeMode::Mirror,
+			preserve_alpha: false,
+		});
+		assert_eq!(pixels.data(), [colors[2], colors[2], colors[1]].as_flattened());
+	}
+
+	#[test]
+	fn convolve_preserve_alpha_uses_straight_neighborhood_colors() {
+		let source = row(&[[32, 0, 0, 64], [0, 128, 0, 128]]);
+		let run = |preserve_alpha| {
+			execute(&source, FilterKind::ConvolveMatrix {
+				input: FilterInput::SourceGraphic,
+				order_x: 2,
+				order_y: 1,
+				kernel: vec![0.0, 1.0],
+				divisor: 1.0,
+				bias: 0.0,
+				target_x: 1,
+				target_y: 0,
+				edge_mode: EdgeMode::None,
+				preserve_alpha,
+			})
+		};
+		assert_eq!(&run(true).data()[4..8], &[64, 0, 0, 128]);
+		assert_eq!(&run(false).data()[4..8], &[32, 0, 0, 64]);
+	}
+
+	#[test]
+	fn spot_falloff_uses_the_authored_exponent() {
+		let pixels = svg_pixels(
+			r#"<svg width="2" height="1">
+				<filter id="f" color-interpolation-filters="sRGB">
+					<feDiffuseLighting surfaceScale="0">
+						<feSpotLight z="1" specularExponent="-1"/>
+					</feDiffuseLighting>
+				</filter>
+				<rect width="2" height="1" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 1, 0), [255; 4]);
+	}
+
+	#[test]
+	fn missing_light_is_transparent_not_the_unfiltered_source() {
+		let pixels = svg_pixels(
+			r#"<svg width="2" height="2">
+				<filter id="f"><feDiffuseLighting/></filter>
+				<rect width="2" height="2" fill="red" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 1, 1), [0; 4]);
+	}
+
+	#[test]
+	fn zero_specular_exponent_produces_an_unfocused_highlight() {
+		let pixels = svg_pixels(
+			r#"<svg width="2" height="2">
+				<filter id="f">
+					<feSpecularLighting specularExponent="0">
+						<feDistantLight elevation="0"/>
+					</feSpecularLighting>
+				</filter>
+				<rect width="2" height="2" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 1, 1), [255; 4]);
+	}
+
+	#[test]
+	fn perlin_rejects_random_gradient_vectors_outside_the_unit_disk() {
+		let [x, y] = Noise::new(6).gradients[0][0];
+		// Seed 6 first gives (234, 166) / 256, outside the unit disk.
+		let length = 680.0_f64.sqrt();
+		assert!((x - 26.0 / length).abs() < 1e-12);
+		assert!((y + 2.0 / length).abs() < 1e-12);
+	}
+
+	#[test]
+	fn perlin_selects_gradients_with_two_lattice_lookups() {
+		let mut noise =
+			Noise { lattice: std::array::from_fn(|i| i), gradients: [[[0.0, 1.0]; LATTICE]; 4] };
+		noise.lattice.swap(1, 3);
+		for gradients in &mut noise.gradients {
+			gradients[1] = [-1.0, 0.0];
+		}
+		let x = NoiseAxis::new(0.25, 0.0, 1.0, false);
+		let y = NoiseAxis::new(0.0, 0.0, 1.0, false);
+		assert_eq!(noise.at(x, y), [0.1171875; 4]);
+	}
+
+	#[test]
+	fn turbulence_stitches_octaves_and_has_distinct_fractal_and_absolute_noise() {
+		let bounds = Bounds::with_size([0, 0], 16, 4);
+		let tile = Rect::new(0.0, 0.0, 8.0, 4.0);
+		let run =
+			|kind| turbulence(bounds, tile, Vec2::ONE, [0.15, 0.32], 3, i32::MIN, true, kind).unwrap();
+		let fractal = run(TurbulenceKind::FractalNoise);
+		let absolute = run(TurbulenceKind::Turbulence);
+		assert_eq!(&fractal.data()[..4], &[64, 64, 64, 128]);
+		assert_eq!(&absolute.data()[..4], &[0; 4]);
+		assert_ne!(&fractal.data()[4..8], &fractal.data()[..4]);
+		for row in fractal
+			.data()
+			.as_chunks::<{ 16 * 4 }>()
+			.0
+			.iter()
+			.chain(absolute.data().as_chunks::<{ 16 * 4 }>().0.iter())
+		{
+			assert_eq!(row[..8 * 4], row[8 * 4..]);
+		}
+	}
+}

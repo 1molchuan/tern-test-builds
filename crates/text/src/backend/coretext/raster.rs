@@ -119,7 +119,7 @@ static PREFETCH_FACE: OnceLock<&'static [u8]> = OnceLock::new();
 #[cfg(target_os = "macos")]
 static DRAW_WARMUP: LazyLock<()> = LazyLock::new(|| {
 	let mut face = FaceHandle::default();
-	if let Some(base) = PREFETCH_FACE.get().and_then(|data| face.base(data)) {
+	if let Some(base) = PREFETCH_FACE.get().and_then(|data| face.base(data, 0)) {
 		let font = derive(base, 16.0, None, &[]);
 		if let Some(glyph) = probe_id(&font) {
 			let _ = raster_glyph(&font, glyph, 0, false, Mask::Antialiased);
@@ -235,7 +235,7 @@ pub fn prepare_raster(face: &mut Face, font: &FontInstance, sized: &mut SizedFon
 	await_prefetch();
 	let skew = font.synthetic_italic;
 	if sized.platform.0.is_none() {
-		let base = face.platform.base(&face.data)?;
+		let base = face.platform.base(&face.data, face.index)?;
 		let matrix =
 			CGAffineTransform { a: 1.0, b: 0.0, c: f64::from(SKEW), d: 1.0, tx: 0.0, ty: 0.0 };
 		let ct = derive(base, f64::from(sized.px), skew.then_some(&matrix), &font.variations);
