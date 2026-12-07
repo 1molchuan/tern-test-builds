@@ -89,6 +89,9 @@ struct Usage {
 	heading:  String,
 	/// Each window, pooled.
 	windows:  Vec<Win>,
+	/// The account rows' column labels (`5h`, `Fab`): one per cell of every
+	/// row.
+	columns:  Vec<String>,
 	/// The accounts with a headline window (none for a single account).
 	accounts: Vec<Row>,
 	/// The other accounts.
@@ -133,8 +136,6 @@ struct Row {
 /// One account's cell in one window.
 #[derive(Clone, Debug, PartialEq)]
 struct CellView {
-	/// `5h`, `Fab`.
-	label: String,
 	/// `13%`.
 	pct:   String,
 	/// The share spent, 0–1.
@@ -171,11 +172,13 @@ enum Shape {
 	/// [`Body::Empty`], whole.
 	Empty(String, Option<String>),
 	/// [`Body::Usage`]: its heading, each window's name and whether it has a mark,
-	/// each account's name and cell labels, the other accounts whole.
+	/// the account columns' labels, each account's name and which columns it
+	/// has a cell in, the other accounts whole.
 	Usage {
 		heading:  String,
 		windows:  Vec<(String, bool)>,
-		accounts: Vec<(String, String, Vec<Option<String>>)>,
+		columns:  Vec<String>,
+		accounts: Vec<(String, String, Vec<bool>)>,
 		others:   Vec<Other>,
 	},
 }
@@ -193,16 +196,13 @@ impl Body {
 					.iter()
 					.map(|w| (w.name.clone(), w.mark.is_some()))
 					.collect(),
+				columns:  u.columns.clone(),
 				accounts: u
 					.accounts
 					.iter()
 					.map(|r| {
-						let labels = r
-							.cells
-							.iter()
-							.map(|c| c.as_ref().map(|c| c.label.clone()))
-							.collect();
-						(r.local.clone(), r.domain.clone(), labels)
+						let has = r.cells.iter().map(Option::is_some).collect();
+						(r.local.clone(), r.domain.clone(), has)
 					})
 					.collect(),
 				others:   u.others.clone(),
@@ -408,14 +408,19 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			}
 		})
 		.collect();
-	let accounts: Vec<Row> = if many {
-		counted
+	let (labels, accounts) = if many {
+		let labels: Vec<String> = columns
+			.iter()
+			.map(|&i| window_name(p, &p.windows[i], true))
+			.collect();
+		let rows = counted
 			.iter()
 			.enumerate()
-			.map(|(n, a)| row(p, a, n, &columns, now))
-			.collect()
+			.map(|(n, a)| row(a, n, &columns, &labels, now))
+			.collect();
+		(labels, rows)
 	} else {
-		Vec::new()
+		(Vec::new(), Vec::new())
 	};
 	let mut others: Vec<Other> = p
 		.accounts
@@ -452,12 +457,12 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 	} else {
 		String::from("Limits")
 	};
-	(Body::Usage(Usage { heading, windows, accounts, others }), sub)
+	(Body::Usage(Usage { heading, windows, columns: labels, accounts, others }), sub)
 }
 
-/// Account `a` (the `n`th) of provider `p` as a row of cells for windows
-/// `columns`.
-fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -> Row {
+/// Account `a` (the `n`th) as a row of cells for windows `columns`, named
+/// `labels`.
+fn row(a: &Account, n: usize, columns: &[usize], labels: &[String], now: Timestamp) -> Row {
 	let (local, domain) = who(a.who.as_deref(), n);
 	let bind = a.binding(columns);
 	let mut title = a.who.clone().unwrap_or_else(|| {
@@ -468,9 +473,9 @@ fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -
 	}
 	let cells = columns
 		.iter()
-		.map(|&i| {
+		.zip(labels)
+		.map(|(&i, label)| {
 			let c = a.cells.get(i)?.as_ref()?;
-			let label = window_name(p, &p.windows[i], true);
 			let reset = c
 				.resets
 				.map_or_else(|| String::from("—"), |at| left(at, now));
@@ -479,7 +484,6 @@ fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -
 				let _ = write!(title, " (resets in {})", left(at, now));
 			}
 			Some(CellView {
-				label,
 				pct: pct(c.used, c.exhausted),
 				used: c.used,
 				level: level(c.used, c.exhausted),
@@ -785,15 +789,16 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 							</div>
 						</div>
 					);
-					let cells = a
-						.cells
+					let cells = u
+						.columns
 						.iter()
-						.map(|c| {
-							if let Some(c) = c {
+						.zip(&a.cells)
+						.map(|(label, c)| {
+							if c.is_some() {
 								let k = ui!(ui, r.root =>
 									<div class="wgc-usage-cell">
 										<div class="wgc-usage-cl">
-											<span class="wgc-usage-clab">{c.label.clone()}</span>
+											<span class="wgc-usage-clab">{label.clone()}</span>
 											<span ref=pct class="wgc-usage-cp"/>
 										</div>
 										<div class="wgc-meter"><div ref=fill class="wgc-fill"/></div>
@@ -802,7 +807,16 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 								);
 								Some(CellParts { root: k.root, pct: k.pct, fill: k.fill, reset: k.reset })
 							} else {
-								ui!(ui, r.root => <div class="wgc-usage-cell none" aria-hidden="true"><span>"—"</span></div>);
+								// The column's label line, unseen, sizes it as the column's cells.
+								ui!(ui, r.root =>
+									<div class="wgc-usage-cell none" aria-hidden="true">
+										<div class="wgc-usage-cl">
+											<span class="wgc-usage-clab">{label.clone()}</span>
+											<span class="wgc-usage-cp"/>
+										</div>
+										<span>"—"</span>
+									</div>
+								);
 								None
 							}
 						})

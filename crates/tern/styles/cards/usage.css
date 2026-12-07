@@ -8,7 +8,8 @@
      .wgc-usage-track > .wgc-usage-fill + .wgc-usage-tick (pooled: the share of the account
        that resets first)
    .wgc-usage-accts > .wgc-usage-acct  an account: .wgc-usage-who, then a
-     .wgc-usage-cell per window (`.bind`: the one that stops it first)
+     .wgc-usage-cell per window (`.bind`: the one that stops it first; `.none`:
+     no limit there, its column's label line kept unseen to size it)
    .wgc-usage-others > .wgc-usage-other  an account without a window
    `data-level` ok/warn/bad on windows and cells sets `--u`. */
 
@@ -180,11 +181,15 @@
 		color: var(--t3);
 	}
 	.wgc-usage-cell {
-		flex: none;
+		/* as wide as its column's label beside a full share, 68–120px: every row's
+		   cell in a column carries the same label, so the column lines up; a longer
+		   label, or a row too narrow for its cells, ends the label in an ellipsis */
+		flex: 0 1 auto;
 		display: flex;
 		flex-direction: column;
 		box-sizing: border-box;
-		width: 68px;
+		min-width: 68px;
+		max-width: 120px;
 		padding: 3px 6px 2px;
 		border-radius: 6px;
 		/* the binding window: a tint, no outline; its figure stays ink */
@@ -201,6 +206,10 @@
 			align-self: stretch;
 			font: 11px var(--sans);
 			color: var(--t4);
+			> .wgc-usage-cl {
+				visibility: hidden;
+				height: 0;
+			}
 		}
 		.wgc-meter {
 			height: 3px;
@@ -216,10 +225,17 @@
 		white-space: nowrap;
 	}
 	.wgc-usage-clab {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-size: 11px;
 		color: var(--t3);
 	}
 	.wgc-usage-cp {
+		flex: none;
+		/* as wide as `100%`, the widest share, so a column's cells match */
+		min-width: 2.64em;
+		text-align: right;
 		font: 500 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);

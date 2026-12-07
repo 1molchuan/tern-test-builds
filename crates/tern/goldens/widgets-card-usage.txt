@@ -18,3 +18,9 @@ shot widgets-card-usage-codex
 widgets card usage:github-copilot
 wait 400
 shot widgets-card-usage-copilot
+# Google AI Ultra: two accounts held back under one untimed window, its name (`Retry-after`) wider
+# than a cell's: the column widens to fit it beside the share.
+widgets set cwd git spacer cpu memory usage:google-ai-ultra clock
+widgets card usage:google-ai-ultra
+wait 400
+shot widgets-card-usage-ultra

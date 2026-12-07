@@ -743,6 +743,16 @@ pub fn fixture(now: Timestamp) -> Report {
 		let week = limit("openai-codex", "7d", 7 * DAY, None, used, Some(resets));
 		report("openai-codex", Some(email), plan, vec![week])
 	};
+	// A Google AI Ultra account held back until `resets` minutes from now: an
+	// untimed window named wider than an account cell.
+	let ultra = |email: &str, resets: i64| {
+		report("google-ai-ultra", Some(email), "ultra", vec![json!({
+			"scope": {"provider": "google-ai-ultra", "windowId": "retry-after"},
+			"window": {"id": "retry-after", "label": "Retry-after", "resetsAt": at(resets)},
+			"amount": {"usedFraction": 1.0, "unit": "percent"},
+			"status": "exhausted",
+		})])
+	};
 	let doc = json!({
 		"generatedAt": at(-2),
 		"capacity": {
@@ -757,6 +767,7 @@ pub fn fixture(now: Timestamp) -> Report {
 			],
 			"github-copilot": [{"window": "Monthly", "accounts": 1, "usedAccounts": 0.2747}],
 			"xai-oauth": [{"window": "7d", "durationMs": 7 * DAY, "accounts": 1, "usedAccounts": 0.03}],
+			"google-ai-ultra": [{"window": "Retry-after", "accounts": 2, "usedAccounts": 2.0}],
 		},
 		"reports": [
 			claude("ada@example.com", "max", Some((0.13, Some(231))), (0.78, 2 * 1440 + 381), (0.51, 2 * 1440 + 381)),
@@ -782,6 +793,8 @@ pub fn fixture(now: Timestamp) -> Report {
 			report("xai-oauth", Some("ada@example.com"), "supergrok", vec![
 				limit("xai-oauth", "1w", 7 * DAY, None, 0.03, Some(3 * 1440 + 240)),
 			]),
+			ultra("ada@example.com", 14 * 60 + 59),
+			ultra("grace@hopper.dev", 6 * 60 + 5),
 		],
 		"accountsWithoutUsage": [
 			{"provider": "openai-codex", "type": "oauth", "email": "ken@example.com"},
