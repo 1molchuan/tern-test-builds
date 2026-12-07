@@ -1222,7 +1222,7 @@ mod tests {
 		let now = Timestamp::from_millisecond(NOW).expect("a valid time");
 		let report = fixture(now);
 		let names: Vec<&str> = report.providers.iter().map(|p| p.name.as_str()).collect();
-		assert_eq!(names, ["Claude", "Codex", "Copilot", "Grok"]);
+		assert_eq!(names, ["Claude", "Codex", "Copilot", "Google Ai Ultra", "Grok"]);
 		let claude = report.provider("anthropic").expect("claude");
 		assert_eq!((claude.windows.len(), claude.accounts.len(), claude.quiet.len()), (4, 7, 1));
 		let spent = claude
