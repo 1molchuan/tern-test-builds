@@ -37,8 +37,9 @@
 //! crosses text; every other pane keeps an edge with its neighbors' and
 //! stays glass. A change during a motion retargets it: every
 //! pane glides on from where it shows, at the speed it had. When the Files
-//! pane hides, the panes grow into its room as into a closed neighbor's
-//! ([`grow_from`]).
+//! pane shows, the panes give it room as to a split's new pane; when it
+//! hides, they grow into its room as into a closed neighbor's, and the pane
+//! rides their edge either way ([`resize_from`], [`glide_spring`]).
 //!
 //! **Switching tabs.** When a press selects another tab, the stage keeps
 //! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
@@ -2441,8 +2442,9 @@ pub fn sync(app: &mut Tern) {
 			}
 		}
 		app.stage.laid.clone_from(&laid);
-		present(app, retained.as_ref(), &mut paths);
-		present(app, retained.as_ref(), &mut exits);
+		let size = app.ui.box_size(app.stage.root);
+		present(app, retained.as_ref(), &mut paths, size);
+		present(app, retained.as_ref(), &mut exits, size);
 		rearranged = !paths.is_empty() || !exits.is_empty() || retained.is_some();
 		if rearranged {
 			let mut motion = retained.unwrap_or_default();
@@ -3144,9 +3146,9 @@ fn start_motion(
 /// ([`Travel::at`]) or its glide ([`presented`], stage px into fractions).
 /// A change during a motion carries on from there, at the speed it had.
 /// A pane that stays ([`Path::kept`]) then grows, moves or shrinks from
-/// where it shows.
-fn present(app: &Tern, motion: Option<&Motion>, paths: &mut Paths) {
-	let size = app.ui.box_size(app.stage.root);
+/// where it shows. `size` is the stage's box the motion under way set off
+/// in (its glides' px are fractions of it).
+fn present(app: &Tern, motion: Option<&Motion>, paths: &mut Paths, size: Size) {
 	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
 	}
@@ -3329,35 +3331,54 @@ fn start_slide(app: &mut Tern) {
 	}
 }
 
-/// Grows the panes on screen out of the stage's old box `was` (viewport
-/// px) into the larger one it now has, over `ms`.
+/// Moves the panes on screen out of the stage's old box `was` (viewport
+/// px) into the one it now has, over `ms` ([`glide_spring`]).
 ///
-/// The Files pane gave its room back. As under a closed neighbor, each
-/// pane is laid out at its new size at once (one resize) and uncovered
-/// from where it stood, its content riding the moving edge; the dividers
-/// travel with them. A rearrangement under way lands first; [`end_motion`]
-/// lands this one.
-pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
-	end_motion(app);
+/// The Files pane took its room or gave it back. Beside a split's new
+/// pane, each pane gives way, its box traveling (its grid reflows as it
+/// goes); into a closed neighbor's room, each is laid out at its new size
+/// at once and uncovered from where it stood. Their content rides the
+/// moving edge and the dividers travel with them. A rearrangement under
+/// way lands first, the panes setting off from where it showed them (a
+/// slide turning around); [`end_motion`] lands this one.
+pub fn resize_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	let now = app.ui.rect(app.stage.root);
-	let Some(laid) = &app.stage.laid else {
-		return;
-	};
-	if was == now || now.w <= 0.0 || now.h <= 0.0 {
+	if was == now {
 		return;
 	}
-	// Where each pane stood, in fractions of the stage now.
+	// Where each pane shows in the old box: its place there, or where a
+	// resize under way has it (one turning around).
+	let mut paths: Paths = app.stage.laid.as_ref().map_or_default(|laid| {
+		laid.panes
+			.iter()
+			.map(|&(id, to)| (id, Path::kept(to, to)))
+			.collect()
+	});
+	present(app, app.stage.motion.as_ref(), &mut paths, Size::from(was.size()));
+	end_motion(app);
+	if paths.is_empty() || now.w <= 0.0 || now.h <= 0.0 {
+		return;
+	}
+	// The same, in fractions of the stage now. From rest, as the Files
+	// pane's slide beside them, so their edges stay together.
 	let scale = Vec2::from(was.size()) / Vec2::from(now.size());
 	let off = (was.origin() - now.origin()) / Vec2::from(now.size());
-	let before =
-		|r: Rect| Rect::from_origin_size(off + r.origin() * scale, r.size() * Size::from(scale));
-	let paths: Paths = laid
-		.panes
-		.iter()
-		.map(|&(id, to)| (id, Path::kept(before(to), to)))
-		.collect();
-	// Done as the Files pane's slide is, so their edges meet.
+	for (_, p) in &mut paths {
+		let from = Rect::from_origin_size(
+			off + p.from.origin() * scale,
+			p.from.size() * Size::from(scale),
+		);
+		*p = Path::kept(from, p.to);
+	}
 	start_motion(app, &paths, &[], &[], pane_glide(ms), None);
+}
+
+/// The spring [`resize_from`] moves the panes on over `ms`, as stiffness
+/// and damping: the Files pane's slide rides it beside them, so its edge
+/// and theirs stay together.
+pub fn glide_spring(ms: f64) -> (f64, f64) {
+	let SpringParams { k, c } = pane_glide(ms).spring;
+	(k, c)
 }
 
 /// What sets a pane's ripple off ([`ripple`]).

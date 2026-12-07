@@ -66,7 +66,7 @@ use stencil_files::{
 };
 use stencil_kit::{
 	Kbd, ToastLevel, TypeAhead,
-	motion::{OUT, flip, timing},
+	motion::{flip_spring, presented},
 	rows as vrows,
 };
 use stencil_tern_icons::Icon;
@@ -74,6 +74,7 @@ use stencil_ui::{
 	Event, EventKind, Items, NodeId, PointerButton, Retention, ScrollBlock, Tag, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
+	gfx::Rect,
 	ui,
 };
 
@@ -90,8 +91,22 @@ const NARROW: f32 = 480.0;
 /// Below this pane width (px) the header's tools that the More menu also
 /// holds (pin, new file, collapse all) hide, so the name keeps room.
 const NARROW_HEAD: u16 = 248;
-/// How long the pane's slide takes (ms).
+/// How long the pane's slide takes (ms): the stage's panes give way or grow
+/// back over it too.
 const SLIDE_MS: f64 = 280.0;
+/// How long the pane's parts take to arrive one after another as it slides
+/// in (ms; files.css `.enter`).
+const ENTER_MS: f64 = 320.0;
+
+/// The pane riding the stage's edge in or out ([`sync_width`]).
+struct Slide {
+	/// Its travel (`None`: it showed where it lands).
+	anim: Option<AnimId>,
+	/// The timer that ends it.
+	end:  TimerId,
+	/// It is sliding out.
+	out:  bool,
+}
 
 /// What the header last showed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -220,15 +235,14 @@ pub struct TreeView {
 	loading_at:   Option<f64>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
 	width:        Option<(u16, bool)>,
-	/// Shown (the stage narrows or widens at once: [`sync_width`]).
+	/// Shown (the stage's margin changes at once: [`sync_width`]).
 	open:         bool,
 	/// The pane's on state when this window keeps its own apart from the
 	/// setting: the quick terminal's, hidden as it opens whatever the other
 	/// windows show ([`super::quick::mount`]).
 	pub own:      Option<bool>,
-	/// The slide-out under way: the pane's travel and the timer that hides
-	/// it.
-	leaving:      Option<(Option<AnimId>, TimerId)>,
+	/// The slide in or out under way.
+	slide:        Option<Slide>,
 	/// The pane left with a tab sliding out on the carousel and is out of
 	/// its room until the carousel settles ([`depart`], [`land`]).
 	away:         bool,
@@ -818,10 +832,11 @@ fn remember_scroll(app: &mut Tern) {
 
 /// Sets the stage's `margin-left`: the pane's width while shown (0 when it
 /// overlays a narrow stage, or hidden). The pane hangs outside the stage, so
-/// it slides inside the room the margin makes: showing narrows the stage
-/// first and slides the pane into the room; hiding gives the room back at
-/// once and slides the pane out past the panel's edge, glued to the stage's
-/// panes growing into it ([`super::stage::grow_from`]). One resize each way.
+/// it rides the stage's edge: the margin changes at once and the stage's
+/// panes give way or grow back from where they stood
+/// ([`super::stage::resize_from`]) as the pane slides in or out beside
+/// them on their spring. A slide under way turns around from where it
+/// shows.
 fn sync_width(app: &mut Tern, open: bool) {
 	let width = clamp_width(app, app.session.settings.file_tree.width);
 	let panel = app.ui.viewport.w;
@@ -843,53 +858,110 @@ fn sync_width(app: &mut Tern, open: bool) {
 	let away = come_back(app);
 	app.tree.open = open;
 	app.tree.width = Some(want);
-	// A margin, not a custom property: a custom property changing on the
-	// stage restyles every element under it (the pane and the terminals
-	// included), a margin restyles the stage alone.
-	let set = move |app: &mut Tern| {
-		let stage = app.stage.root();
-		app.ui.style(stage).set(P::MarginLeft, f32::from(want.0));
-		let html = app.ui.root();
-		app.ui.toggle_class(html, "ft-over", want.1);
-	};
+	let shown = stop_slide(app);
+	let was = app.ui.rect(app.stage.root());
+	let hides = !open && was_open && !away;
+	// Where the pane leaves from: where it shows, else its place before the
+	// stage takes its room back (or before it stops floating).
+	let from = if hides { Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root))) } else { None };
+	make_room(app, want);
+	if open && !was_open && !first {
+		slide_in(app, was, shown);
+	} else if let Some(from) = from {
+		slide_out(app, was, from);
+	}
+}
+
+/// Gives the stage's left `room` (px) and floats the pane over it or not.
+/// A margin, not a custom property: a custom property changing on the
+/// stage restyles every element under it (the pane and the terminals
+/// included), a margin restyles the stage alone.
+fn make_room(app: &mut Tern, (room, over): (u16, bool)) {
+	let stage = app.stage.root();
+	app.ui.style(stage).set(P::MarginLeft, f32::from(room));
+	let html = app.ui.root();
+	app.ui.toggle_class(html, "ft-over", over);
+}
+
+/// Slides the shown pane into its room beside the stage's panes giving way
+/// from the stage's old box `was` (viewport px), its edge on theirs: from
+/// where it shows (`shown`, a slide out turning around), else from their
+/// old edge, else (the stage kept its box: a narrow stage it floats over,
+/// a carousel that settled) in from the window's edge. Its parts arrive
+/// one after another (`.enter`, files.css); a pane turning around shows
+/// them already.
+fn slide_in(app: &mut Tern, was: Rect, shown: Option<Rect>) {
 	let node = app.tree.root;
-	// A pane still sliding out turns around: its slide and the stage's
-	// growth land first.
-	if let Some((slide, end)) = app.tree.leaving.take() {
-		app.ui.cancel_timer(end);
-		if let Some(slide) = slide {
-			app.ui.anim_cancel(slide);
+	// Laid out where it lands ([`sync`] keeps it on).
+	app.ui.add_class(node, "on");
+	let to = app.ui.rect(node);
+	let dx = app.ui.rect(app.stage.root()).x - was.x;
+	let from = shown.unwrap_or_else(|| {
+		if dx.abs() < 0.5 {
+			Rect::new(-to.w, to.y, to.w, to.h)
+		} else {
+			to.translate(-dx, 0.0)
 		}
-		super::stage::end_motion(app);
+	});
+	if shown.is_none() {
+		app.ui.add_class(node, "enter");
+	}
+	super::stage::resize_from(app, was, SLIDE_MS);
+	ride(app, from, to, false);
+}
+
+/// Slides the hidden pane out from `from` (viewport px) beside the stage's
+/// panes growing into its room from the stage's old box `was`, its edge on
+/// theirs, fading. Hits pass through the leaving pane: `inert`, not
+/// `pointer-events`, which every element under it inherits (restyling them
+/// all twice).
+fn slide_out(app: &mut Tern, was: Rect, from: Rect) {
+	let node = app.tree.root;
+	let to = app.ui.rect(node);
+	app.ui.add_class(node, "leave");
+	app.ui.set_attr(node, "inert", true);
+	super::stage::resize_from(app, was, SLIDE_MS);
+	ride(app, from, to, true);
+}
+
+/// Has the pane travel from `from` into its place `to` (viewport px) on
+/// the stage's spring and keeps the slide until it lands: then a pane
+/// sliding in stands with its parts arrived, one sliding out goes.
+fn ride(app: &mut Tern, from: Rect, to: Rect, out: bool) {
+	let node = app.tree.root;
+	let travel = flip_spring(
+		&mut app.ui,
+		node,
+		from,
+		to,
+		super::stage::glide_spring(SLIDE_MS),
+		Fill::None,
+	);
+	let ms = travel.map_or(0.0, |(_, ms)| ms);
+	let ms = if out { ms } else { ms.max(ENTER_MS) };
+	let end = app.ui.after(ms, move |app: &mut Tern| {
+		app.tree.slide = None;
+		app.ui.remove_class(node, "enter");
 		app.ui.remove_class(node, "leave");
 		app.ui.remove_attr(node, "inert");
+	});
+	app.tree.slide = Some(Slide { anim: travel.map(|(anim, _)| anim), end, out });
+}
+
+/// Stops the slide under way where the pane shows, returning that place
+/// (viewport px; `None`: no slide, or one that had arrived).
+fn stop_slide(app: &mut Tern) -> Option<Rect> {
+	let slide = app.tree.slide.take()?;
+	let node = app.tree.root;
+	let shown = presented(&app.ui, node).map(|p| p.rect);
+	app.ui.cancel_timer(slide.end);
+	if let Some(anim) = slide.anim {
+		app.ui.anim_cancel(anim);
 	}
-	if open && !was_open && !first {
-		// Make room (or float over a narrow stage), then slide into it.
-		set(app);
-		slide_in(app, node);
-	} else if !open && was_open && !away {
-		// Give the room back at once and ride out with the stage's edge as
-		// its panes grow into it. Hits pass through the leaving pane:
-		// `inert`, not `pointer-events`, which every element under it
-		// inherits (restyling them all twice).
-		app.ui.remove_class(node, "enter");
-		app.ui.add_class(node, "leave");
-		app.ui.set_attr(node, "inert", true);
-		let (was, from) = (app.ui.rect(app.stage.root()), app.ui.rect(node));
-		set(app);
-		let to = app.ui.rect(node);
-		let slide = flip(&mut app.ui, node, from, to, 1.0, timing(SLIDE_MS, OUT, Fill::None));
-		super::stage::grow_from(app, was, SLIDE_MS);
-		let end = app.ui.after(SLIDE_MS, move |app: &mut Tern| {
-			app.tree.leaving = None;
-			app.ui.remove_class(node, "leave");
-			app.ui.remove_attr(node, "inert");
-		});
-		app.tree.leaving = Some((slide, end));
-	} else {
-		set(app);
-	}
+	app.ui.remove_class(node, "enter");
+	app.ui.remove_class(node, "leave");
+	app.ui.remove_attr(node, "inert");
+	shown
 }
 
 /// The room the pane takes beside the stage (px): its width while shown,
@@ -910,21 +982,21 @@ pub fn depart(app: &mut Tern) -> Option<NodeId> {
 		app.ui.add_class(node, "away");
 		return None;
 	}
-	if !app.tree.mounted || !app.tree.open || app.tree.leaving.is_some() {
+	if !app.tree.mounted || !app.tree.open || app.tree.slide.as_ref().is_some_and(|s| s.out) {
 		return None;
 	}
+	stop_slide(app);
 	app.tree.away = true;
-	app.ui.remove_class(node, "enter");
 	app.ui.set_attr(node, "inert", true);
 	Some(node)
 }
 
 /// Brings the pane back once the carousel settles ([`depart`]): it slides
-/// into its room as when shown.
+/// into its room from the window's edge.
 pub fn land(app: &mut Tern) {
 	if come_back(app) {
-		let node = app.tree.root;
-		slide_in(app, node);
+		let was = app.ui.rect(app.stage.root());
+		slide_in(app, was, None);
 	}
 }
 
@@ -938,13 +1010,6 @@ fn come_back(app: &mut Tern) -> bool {
 	app.ui.remove_class(node, "away");
 	app.ui.remove_attr(node, "inert");
 	true
-}
-
-/// Slides the pane into its room (`.enter`, files.css).
-fn slide_in(app: &mut Tern, node: NodeId) {
-	app.ui.add_class(node, "enter");
-	app.ui
-		.after(SLIDE_MS, move |app: &mut Tern| app.ui.remove_class(node, "enter"));
 }
 
 /// `width` within [`MIN_TREE_WIDTH`]…min([`MAX_TREE_WIDTH`], 45% of the

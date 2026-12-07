@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
+- The Files pane sits on the window's glass instead of in a card of its own in Tiles and with Islands, and the panes make room for it as it slides in instead of jumping aside
 
 #### omp & agent chats
 

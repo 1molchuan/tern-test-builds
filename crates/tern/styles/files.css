@@ -42,26 +42,40 @@
 	html.glass & {
 		background: rgb(from var(--ink) r g b/2.5%);
 	}
-	/* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
-	html.dense-islands & {
-		top: var(--tn-island-gap);
-		bottom: var(--tn-island-gap);
-		margin-right: var(--tn-island-gap);
-		width: calc(var(--ft-w, 256px) - var(--tn-island-gap));
-		border-radius: var(--tn-card-r);
-	}
-	html.lay-tiles & {
-		top: var(--tn-tile-gap);
-		bottom: var(--tn-tile-gap);
-		margin-right: var(--tn-tile-gap);
-		width: calc(var(--ft-w, 256px) - 2 * var(--tn-tile-gap));
-		border-radius: var(--tn-card-r);
-	}
+	/* islands and tiles, where every pane is a card: no card of its own. The pane lies on the window's glass beside the
+	   cards, as the tab bar does above them, from their top to their foot (--tn-card-in, their inset); its rules stop
+	   where its rows' plates do (6px in from each side) */
 	html.dense-islands &,
 	html.lay-tiles & {
-		background: var(--panel);
-		box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
-		overflow: hidden;
+		top: var(--tn-card-in);
+		bottom: var(--tn-card-in);
+		background: none;
+		box-shadow: none;
+		.ft-head {
+			box-shadow: none;
+		}
+		.ft-tabs,
+		.ft-filter,
+		.ft-foot {
+			box-shadow: none;
+			background-image: linear-gradient(var(--l1), var(--l1));
+			background-repeat: no-repeat;
+			background-size: calc(100% - 12px) 1px;
+			background-position: 50% 100%;
+		}
+		.ft-foot {
+			background-position: 50% 0;
+		}
+		.ft-filter {
+			transition: background-image 0.15s var(--ease);
+			&:focus-within {
+				background-image: linear-gradient(
+					rgb(from var(--accent) r g b/55%),
+					rgb(from var(--accent) r g b/55%)
+				);
+				transition: background-image 0s;
+			}
+		}
 	}
 	/* narrow windows: the pane floats over the stage instead of pushing it, on the popovers' glass with their
 	   shadow ladder turned to its open side */
@@ -78,32 +92,47 @@
 			1px 0 2px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
 			12px 0 28px -9px light-dark(rgb(0 0 0/20%), rgb(0 0 0/55%));
 	}
-	/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in.
-     Hiding gives the room back at once and the pane rides out past the panel's edge (a transform from Rust), glued to
-     the stage's panes growing into it (view/files/mod.rs sync_width, stage.rs grow_from). A leaving pane is [inert], so
-     hits pass through it */
+	/* …a card among the cards */
+	html.ft-over:is(.dense-islands, .lay-tiles) & {
+		border-radius: var(--tn-card-r);
+		overflow: hidden;
+	}
+	/* show/hide: the pane rides the stage's edge on its spring as the stage's panes give way or grow back (a transform
+	   from Rust: view/files/mod.rs sync_width, stage.rs resize_from). Sliding in, its parts arrive one after another
+	   (.enter: the header, the tabs and filter, the rows, the foot; the rows' fragment root, .ft-main, takes no opacity
+	   of its own); sliding out, it fades as it goes (.leave, [inert], so hits pass through it), and one turning around
+	   comes back from that fade */
+	transition: opacity 0.2s var(--ease);
 	&.enter {
-		animation: ft-in 0.28s var(--out) both;
+		> :is(.ft-head, .ft-tabs, .ft-filter, .ft-foot),
+		> .ft-main > * {
+			animation: ft-arrive 0.22s var(--out) both;
+		}
+		> :is(.ft-tabs, .ft-filter) {
+			animation-delay: 0.03s;
+		}
+		> .ft-main > * {
+			animation-delay: 0.06s;
+		}
+		> .ft-foot {
+			animation-delay: 0.1s;
+		}
 	}
 	&.leave {
 		display: flex;
+		opacity: 0;
+		transition: opacity 0.14s var(--ease);
 	}
 	/* away with a tab that slid out on Tiles' carousel while another slide runs (view/stage.rs `Slide`): back in its
 	   room, unseen, until the carousel settles and it slides in again */
 	&.away {
 		opacity: 0;
+		transition: none;
 	}
 }
-@keyframes ft-in {
+@keyframes ft-arrive {
 	from {
-		transform: translateX(-14px);
 		opacity: 0;
-		clip-path: inset(0 100% 0 0);
-	}
-	to {
-		transform: none;
-		opacity: 1;
-		clip-path: inset(0 0 0 0);
 	}
 }
 
