@@ -192,6 +192,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		[flag, rest @ ..] if flag == "--host" => host::main(rest),
 		[target] if !target.starts_with('-') => client_main(target, false),
 		[flag, target] if flag == "--punch" && !target.starts_with('-') => client_main(target, true),
+		[target, flag] if flag == "--punch" && !target.starts_with('-') => client_main(target, true),
 		_ => {
 			stencil_trace::errln!("{}", usage());
 			ExitCode::from(2)

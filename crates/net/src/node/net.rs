@@ -11,7 +11,6 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use socket2::{Domain, Protocol, Socket, Type};
 use tokio::{
 	sync::{broadcast, watch},
 	task::AbortHandle,
@@ -36,13 +35,6 @@ use crate::{
 	tls::{self, ClientAuth, Congestion, TlsOpts},
 };
 
-/// The send and receive buffers a node asks for on its UDP socket: a
-/// stream at gigabit rates outruns the defaults (on macOS 64 KiB to send,
-/// so sends stall on a full buffer, and 768 KiB to receive, so bursts are
-/// dropped). The kernel caps what it grants (`kern.ipc.maxsockbuf`, 8 MiB
-/// on macOS; `net.core.rmem_max`/`wmem_max` on Linux).
-const SOCKET_BUFFER: usize = 4 << 20;
-
 /// The node's TLS and QUIC settings for the connections it accepts
 /// ([`tls::server_config`]), without keep-alives of its own.
 ///
@@ -64,8 +56,8 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 
 /// The node's endpoint, serving `server`: on `direct`, else on
 /// [`DEFAULT_MESH_PORT`] of every address (IPv6 dual-stack, IPv4 when
-/// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
-/// datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]
+/// that fails), its socket buffers raised to [`crate::live::SOCKET_BUFFER`] and
+/// its datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]
 /// ([`tls::endpoint_config`]); with its link to the relay `relaying` names
 /// ([`punch::bind`]), advertising `candidates` for direct paths and
 /// punching through NAT as `punch` says.
@@ -81,31 +73,10 @@ fn bind_endpoint(
 	punch: PunchConfig,
 ) -> io::Result<punch::Bound> {
 	let socket = match direct {
-		Some(addr) => udp_socket(addr)?,
-		None => udp_socket(SocketAddr::from(([0u16; 8], DEFAULT_MESH_PORT)))
-			.or_else(|_| udp_socket(SocketAddr::from(([0u8; 4], DEFAULT_MESH_PORT))))?,
+		Some(addr) => crate::live::bind_udp(addr)?,
+		None => crate::live::bind_dual_stack_udp(DEFAULT_MESH_PORT)?,
 	};
 	punch::bind(socket, tls::endpoint_config(), Some(server), relaying, candidates, punch)
-}
-
-/// A UDP socket bound to `addr` (an IPv6 one dual-stack), with
-/// [`SOCKET_BUFFER`]s where the kernel grants them (a smaller grant is
-/// not an error: the socket works, slower).
-fn udp_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
-	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
-	if addr.is_ipv6()
-		&& let Err(error) = socket.set_only_v6(false)
-	{
-		tracing::debug!(%error, "the node's socket is IPv6 only");
-	}
-	if let Err(error) = socket.set_send_buffer_size(SOCKET_BUFFER) {
-		tracing::debug!(%error, "the node's socket keeps its default send buffer");
-	}
-	if let Err(error) = socket.set_recv_buffer_size(SOCKET_BUFFER) {
-		tracing::debug!(%error, "the node's socket keeps its default receive buffer");
-	}
-	socket.bind(&addr.into())?;
-	Ok(socket.into())
 }
 
 /// How a node binds and behaves: its key, its endpoints, the protocols it

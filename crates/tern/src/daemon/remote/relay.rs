@@ -16,7 +16,6 @@
 //! the app knows it will dial a host through the relay.
 
 use std::{
-	net::SocketAddr,
 	path::PathBuf,
 	sync::atomic::{AtomicBool, Ordering},
 	time::Duration,
@@ -188,9 +187,7 @@ pub(super) fn client() -> Result<Client, String> {
 /// when that fails), linked to the relay `relaying` names, its direct paths
 /// advertising this host's addresses.
 fn bind(relaying: Relaying) -> Result<(RelayLink, Direct, Puncher), String> {
-	let socket = std::net::UdpSocket::bind(SocketAddr::from(([0u16; 8], 0)))
-		.or_else(|_| std::net::UdpSocket::bind(SocketAddr::from(([0u8; 4], 0))))
-		.map_err(|e| e.to_string())?;
+	let socket = stencil_net::live::bind_dual_stack_udp(0).map_err(|e| e.to_string())?;
 	let punch::Bound { link, direct, punch, .. } = punch::bind(
 		socket,
 		tls::endpoint_config(),

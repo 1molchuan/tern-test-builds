@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Accepted `tern remote doctor HOST --punch` as well as `--punch HOST`
+
 ### Changed
 
 #### Windows

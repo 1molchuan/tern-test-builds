@@ -94,12 +94,38 @@ fn socket(addr: SocketAddr) -> io::Result<Box<dyn noq::AsyncUdpSocket>> {
 	Ok(Box::new(Mux::new(bind_udp(addr)?, None, None)?.0))
 }
 
+/// The send and receive buffers requested on a UDP socket: a
+/// stream at gigabit rates outruns the defaults (on macOS 64 KiB to send,
+/// so sends stall on a full buffer, and 768 KiB to receive, so bursts are
+/// dropped). The kernel caps what it grants (`kern.ipc.maxsockbuf`, 8 MiB
+/// on macOS; `net.core.rmem_max`/`wmem_max` on Linux).
+pub(crate) const SOCKET_BUFFER: usize = 4 << 20;
+
+/// Raises both UDP buffers where the kernel allows it.
+pub(crate) fn tune_udp(socket: &socket2::SockRef<'_>) {
+	if let Err(error) = socket.set_send_buffer_size(SOCKET_BUFFER) {
+		tracing::debug!(%error, "the UDP socket keeps its default send buffer");
+	}
+	if let Err(error) = socket.set_recv_buffer_size(SOCKET_BUFFER) {
+		tracing::debug!(%error, "the UDP socket keeps its default receive buffer");
+	}
+}
+
+/// Binds a wildcard UDP socket, preferring IPv6 dual-stack over IPv4.
+///
+/// # Errors
+/// When neither wildcard address can be bound on `port`.
+pub fn bind_dual_stack_udp(port: u16) -> io::Result<std::net::UdpSocket> {
+	bind_udp(SocketAddr::from(([0u16; 8], port)))
+		.or_else(|_| bind_udp(SocketAddr::from(([0u8; 4], port))))
+}
+
 /// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system
 /// allows (as noq's `Endpoint::client` and `Endpoint::server` bind).
 ///
 /// # Errors
 /// When the address cannot be bound (in use, not this host's).
-pub(crate) fn bind_udp(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
+pub fn bind_udp(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
 	use socket2::{Domain, Protocol, Socket, Type};
 	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
 	if addr.is_ipv6()
@@ -107,6 +133,7 @@ pub(crate) fn bind_udp(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
 	{
 		tracing::debug!(%error, "the UDP socket is IPv6 only");
 	}
+	tune_udp(&socket2::SockRef::from(&socket));
 	socket.bind(&addr.into())?;
 	Ok(socket.into())
 }
@@ -196,6 +223,19 @@ impl Watchdog {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn udp_bind_requests_large_buffers_and_can_bind_a_wildcard() -> io::Result<()> {
+		let addr = SocketAddr::from(([127, 0, 0, 1], 0));
+		let socket = bind_udp(addr)?;
+		let buffers = socket2::SockRef::from(&socket);
+		assert!(buffers.send_buffer_size()? >= 64 << 10);
+		assert!(buffers.recv_buffer_size()? >= 64 << 10);
+		let wildcard = bind_dual_stack_udp(0)?.local_addr()?;
+		assert!(wildcard.ip().is_unspecified());
+		assert_ne!(wildcard.port(), 0);
+		Ok(())
+	}
 
 	/// A watch notes a stall once, at exactly the quiet window and not a
 	/// millisecond before, and the first datagram after it ends the stall;

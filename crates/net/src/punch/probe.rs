@@ -22,7 +22,7 @@ use parking_lot::Mutex;
 use tokio::{
 	net::UdpSocket,
 	task::{AbortHandle, JoinSet},
-	time::{Instant, MissedTickBehavior, interval, sleep_until},
+	time::{Instant, MissedTickBehavior, interval, sleep_until, timeout_at},
 };
 
 use crate::punch::{
@@ -291,9 +291,9 @@ impl Drop for ProbeInbox {
 /// paths, and confirms on the first pong; then requires a 1200-byte probe to
 /// round-trip, since QUIC cannot use the path otherwise.
 ///
-/// Answers pings and sized probes throughout. Once both directions carried a
-/// sized probe it returns after a short settle; when only this side's did, it
-/// keeps answering for up to [`LINGER`] so the peer finishes too.
+/// Returns as soon as the sized probe round-trips. A background task keeps
+/// answering pings and sized probes for up to [`LINGER`] (or a short settle
+/// if the peer's sized probe already arrived), never past `deadline`.
 ///
 /// # Errors
 /// [`ProbeError::Timeout`] when no pong came before `deadline`,
@@ -301,29 +301,21 @@ impl Drop for ProbeInbox {
 /// datagrams, [`ProbeError::Closed`] when the inbox closed.
 pub async fn punch_shared(
 	udp: &UdpHandle,
-	inbox: &ProbeInbox,
+	inbox: ProbeInbox,
 	mut targets: Vec<SocketAddr>,
 	deadline: Instant,
 ) -> Result<SocketAddr, ProbeError> {
 	let probes = Probes::new(inbox.tag());
 	let mut confirmed: Option<SocketAddr> = None;
-	let mut sized = false;
 	let mut answered_big = false;
-	let mut done: Option<Instant> = None;
 	let mut tick = interval(PUNCH_INTERVAL);
 	tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 	loop {
-		let stop = done.map_or(deadline, |at| at.min(deadline));
 		tokio::select! {
-			() = sleep_until(stop) => {
-				return match confirmed {
-					Some(peer) if sized => Ok(peer),
-					Some(peer) => Err(ProbeError::MtuFailed(peer)),
-					None => Err(ProbeError::Timeout),
-				};
+			() = sleep_until(deadline) => {
+				return Err(confirmed.map_or(ProbeError::Timeout, ProbeError::MtuFailed));
 			}
 			_ = tick.tick() => match confirmed {
-				Some(_) if sized => {}
 				Some(peer) => {
 					let _ = udp.send_raw(peer, probes.packet(Kind::Big)).await;
 				}
@@ -345,27 +337,36 @@ pub async fn punch_shared(
 					}
 					Kind::Big => {
 						let _ = udp.send_raw(source, probes.packet(Kind::BigPong)).await;
-						if !answered_big {
-							answered_big = true;
-							if sized {
-								let settle = Instant::now() + SETTLE;
-								done = Some(done.map_or(settle, |at| at.min(settle)));
-							}
-						}
+						answered_big = true;
 					}
 					Kind::Pong if confirmed.is_none() => {
 						confirmed = Some(source);
 						let _ = udp.send_raw(source, probes.packet(Kind::Big)).await;
 					}
-					Kind::BigPong if !sized && confirmed == Some(source) => {
-						sized = true;
-						done = Some(Instant::now() + if answered_big { SETTLE } else { LINGER });
+					Kind::BigPong if confirmed == Some(source) => {
+						let linger_until = (Instant::now() + if answered_big { SETTLE } else { LINGER }).min(deadline);
+						spawn_linger(udp.clone(), inbox, probes, linger_until);
+						return Ok(source);
 					}
 					_ => {}
 				}
 			}
 		}
 	}
+}
+
+/// Keeps the attempt registered to answer trailing probes while QUIC starts.
+fn spawn_linger(udp: UdpHandle, inbox: ProbeInbox, probes: Probes, linger_until: Instant) {
+	tokio::spawn(timeout_at(linger_until, async move {
+		while let Some((kind, source)) = inbox.recv().await {
+			let reply = match kind {
+				Kind::Ping => Kind::Pong,
+				Kind::Big => Kind::BigPong,
+				_ => continue,
+			};
+			let _ = udp.send_raw(source, probes.packet(reply)).await;
+		}
+	}));
 }
 
 /// The hard side of birthday-paradox port guessing: `socket_count` fresh
@@ -479,6 +480,7 @@ pub async fn port_guess_hard(
 	let socket = sockets.swap_remove(index);
 	drop(sockets);
 	let socket = Arc::try_unwrap(socket).map_err(|_| ProbeError::Closed)?;
+	crate::live::tune_udp(&socket2::SockRef::from(&socket));
 	Ok((socket, peer))
 }
 
@@ -763,8 +765,8 @@ mod tests {
 		let (inbox_a, inbox_b) = (a.demux.register(tag.clone()), b.demux.register(tag));
 		let deadline = Instant::now() + WAIT;
 		let (to_b, to_a) = tokio::join!(
-			punch_shared(&a.udp, &inbox_a, vec![b.udp.local_addr()], deadline),
-			punch_shared(&b.udp, &inbox_b, vec![a.udp.local_addr()], deadline),
+			punch_shared(&a.udp, inbox_a, vec![b.udp.local_addr()], deadline),
+			punch_shared(&b.udp, inbox_b, vec![a.udp.local_addr()], deadline),
 		);
 		assert_eq!(to_b.unwrap(), b.udp.local_addr());
 		assert_eq!(to_a.unwrap(), a.udp.local_addr());

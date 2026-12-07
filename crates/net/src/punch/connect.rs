@@ -954,7 +954,7 @@ impl Shared {
 		let (punched, mut won) = watch::channel(false);
 		let punch = async {
 			if let Some(Punching { targets, inbox }) = punching
-				&& let Ok(peer) = probe::punch_shared(&self.udp, &inbox, targets, deadline).await
+				&& let Ok(peer) = probe::punch_shared(&self.udp, inbox, targets, deadline).await
 			{
 				self.udp.permit(peer, PERMIT_FOR);
 				punched.send_replace(true);
@@ -1082,7 +1082,7 @@ impl Dial {
 		}
 		if !plan.punch.is_empty() {
 			let (dial, targets) = (self.clone(), plan.punch);
-			race.spawn(async move { dial.punch(&targets, &punch_inbox).await });
+			race.spawn(async move { dial.punch(&targets, punch_inbox).await });
 			direct += 1;
 		}
 		if let Some(guessing) = guessing {
@@ -1183,11 +1183,7 @@ impl Dial {
 	}
 
 	/// Punches toward `targets` and dials the first path that answers.
-	async fn punch(
-		&self,
-		targets: &[(SocketAddr, Method)],
-		inbox: &ProbeInbox,
-	) -> Result<Won, Lost> {
+	async fn punch(&self, targets: &[(SocketAddr, Method)], inbox: ProbeInbox) -> Result<Won, Lost> {
 		let first = targets
 			.first()
 			.map_or(Method::UdpPunch, |&(_, method)| method);
@@ -1310,7 +1306,7 @@ impl Dial {
 				match reach(method, ours, &theirs, observed) {
 					Ok(addrs) => {
 						let targets: Vec<_> = addrs.into_iter().map(|addr| (addr, method)).collect();
-						self.punch(&targets, &inbox).await
+						self.punch(&targets, inbox).await
 					},
 					Err(reason) => return skipped(reason),
 				}
