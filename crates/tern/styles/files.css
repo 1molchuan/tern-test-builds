@@ -867,9 +867,12 @@
 }
 
 /* the path line (rows.rs path): the folders the scrolled rows sit in, one row tall over the body's top, outermost
-   first. The outer folders give way first, down to an ellipsis, so the innermost stays whole. Each is a button: a
-   hover plate there at once, gone over .15s; the cursor's folder reads selected. The rows fade out under the line
-   (.pathed) and, with no line, at the body's top once it scrolls (.scrolled) */
+   first, each a crumb (its separator and its name). The outer folders give way first, down to an ellipsis, so the
+   innermost (.last) stays whole. A name is a button: a hover plate there at once, gone over .15s; the cursor's folder
+   reads selected. When the folders change, those both lines share stay and the rest roll with the rows: in from
+   below and out the top scrolling down (.rise, .rise-out), the other way up (.sink, .sink-out), resolving from a
+   blur; one leaving lies out of the flow where it stood (Rust sets its left and width) until it is gone. The rows
+   fade out under the line (.pathed) and, with no line, at the body's top once it scrolls (.scrolled) */
 .ft-path {
 	position: absolute;
 	z-index: 3;
@@ -888,13 +891,45 @@
 	&.on {
 		display: flex;
 	}
+	.ft-crumb {
+		display: flex;
+		align-items: center;
+		gap: 1px;
+		flex: 0 100 auto;
+		min-width: 28px;
+		&.last {
+			flex: 0 1 auto;
+			min-width: 0;
+			.ft-seg {
+				color: var(--t2);
+			}
+		}
+		&.rise {
+			animation: ft-crumb-rise 0.2s var(--out) backwards;
+		}
+		&.sink {
+			animation: ft-crumb-sink 0.2s var(--out) backwards;
+		}
+		&.rise-out,
+		&.sink-out {
+			position: absolute;
+			top: 2px;
+			pointer-events: none;
+		}
+		&.rise-out {
+			animation: ft-crumb-rise-out 0.14s var(--ease) forwards;
+		}
+		&.sink-out {
+			animation: ft-crumb-sink-out 0.14s var(--ease) forwards;
+		}
+	}
 	.ft-sep {
 		flex: none;
 		color: var(--t4);
 	}
 	.ft-seg {
-		flex: 0 100 auto;
-		min-width: 18px;
+		flex: 0 1 auto;
+		min-width: 0;
 		height: 20px;
 		line-height: 20px;
 		padding: 0 4px;
@@ -904,11 +939,6 @@
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
-		&:last-child {
-			flex: 0 1 auto;
-			min-width: 0;
-			color: var(--t2);
-		}
 		&:hover {
 			background-color: var(--row-hover);
 			color: var(--t1);
@@ -923,6 +953,34 @@
 		.ft.focus &.on {
 			background-color: var(--row-cur);
 		}
+	}
+}
+@keyframes ft-crumb-rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+		filter: blur(2px);
+	}
+}
+@keyframes ft-crumb-sink {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+		filter: blur(2px);
+	}
+}
+@keyframes ft-crumb-rise-out {
+	to {
+		opacity: 0;
+		transform: translateY(-6px);
+		filter: blur(2px);
+	}
+}
+@keyframes ft-crumb-sink-out {
+	to {
+		opacity: 0;
+		transform: translateY(6px);
+		filter: blur(2px);
 	}
 }
 .ft-body {

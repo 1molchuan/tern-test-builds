@@ -1075,8 +1075,9 @@ fn run(app: &mut Tern, step: Step) {
 				}
 			}
 			let scroll = ui.node(view.body).scroll[1] / zoom;
-			view.top = scroll;
-			path(ui, view.body, view.path, &mut view.segs, &fill, scroll, all || layout);
+			let was = std::mem::replace(&mut view.top, scroll);
+			let line = Line { body: view.body, node: view.path, zoom };
+			path(ui, line, &mut view.segs, &fill, (was, scroll), all || layout);
 		},
 	}
 }
@@ -1087,73 +1088,136 @@ pub fn scrolled(app: &mut Tern) {
 }
 
 /// The path line over the body's top: the folders the scrolled rows sit
-/// in ([`folders`]), outermost first, one `span.ft-seg` each (a compact
-/// chain's folders as its row names them) between `›` separators. A press
-/// on one scrolls its row back under the line ([`super::input`]); a drop
-/// on one lands in that folder ([`super::drag`]); the cursor's folder
-/// reads as selected. The segments are rebuilt only when the folders
-/// change or the rows refill (`refill`), so a scroll within a folder
-/// touches nothing but the classes.
+/// in ([`folders`]), outermost first, one `span.ft-crumb` each (a `›`
+/// separator but for the first, and a `span.ft-seg` naming the folder, a
+/// compact chain's folders as its row names them). A press on a name
+/// scrolls its row back under the line ([`super::input`]); a drop on one
+/// lands in that folder ([`super::drag`]); the cursor's folder reads as
+/// selected.
+///
+/// The folders both lines share stay put; the rest roll as the rows do:
+/// scrolling down (or a deeper line when nothing scrolled), the old ones
+/// leave upward and the new ones arrive from below, and the other way
+/// scrolling up (`.rise`, `.sink`, `.rise-out`, `.sink-out`: files.css).
+/// One leaving lies out of the flow where it stood until it is gone
+/// ([`CRUMB_OUT_MS`]), so what arrives takes its place at once. A refill
+/// (`refill`) renames the kept ones in place; a scroll within a folder
+/// touches nothing but classes.
 ///
 /// The body fades out at its top once scrolled (`.scrolled`) and under the
 /// line while it shows (`.pathed`, files.css); the line lies over the rows
 /// there, so they take no clicks.
 fn path(
 	ui: &mut Ui<Tern>,
-	body: NodeId,
-	line: NodeId,
+	Line { body, node: line, zoom }: Line,
 	segs: &mut Vec<Seg>,
 	fill: &Fill<'_>,
-	scroll: f32,
+	(was, scroll): (f32, f32),
 	refill: bool,
 ) {
 	let (tree, flat) = (fill.tree, fill.flat);
 	let rows = folders(flat, scroll, stencil_kit::TREE_ROW);
 	ui.toggle_class(body, "scrolled", scroll >= 0.5);
 	ui.toggle_class(body, "pathed", !rows.is_empty());
-	let same = segs.len() == rows.len()
-		&& segs
-			.iter()
-			.zip(&rows)
-			.all(|(s, &row)| s.row == row && flat.get(row).is_some_and(|r| r.tail == s.tail));
-	if refill || !same {
-		ui.clear_children(line);
-		segs.clear();
-		for (k, &row) in rows.iter().enumerate() {
+	let kept = segs
+		.iter()
+		.zip(&rows)
+		.take_while(|(s, row)| flat.get(**row).is_some_and(|r| r.tail == s.tail))
+		.count();
+	for (s, &row) in segs.iter_mut().zip(&rows).take(kept) {
+		if s.row != row {
+			s.row = row;
+			ui.set_attr(s.name, "data-row", row.to_string());
+		}
+		if refill && let Some(r) = flat.get(row) {
+			ui.set_text(s.name, &chain_name(tree, r));
+		}
+	}
+	if kept < segs.len() || kept < rows.len() {
+		let down = if (scroll - was).abs() >= 0.5 { scroll > was } else { rows.len() > segs.len() };
+		let at = ui.rect(line);
+		for s in segs.drain(kept..) {
+			let r = ui.rect(s.node);
+			ui.remove_class(s.node, "last");
+			ui.remove_class(s.node, "rise");
+			ui.remove_class(s.node, "sink");
+			ui.style(s.node).set(Property::Left, (r.x - at.x) / zoom);
+			ui.style(s.node).set(Property::Width, r.w / zoom);
+			ui.add_class(s.node, if down { "rise-out" } else { "sink-out" });
+			let node = s.node;
+			ui.after(CRUMB_OUT_MS, move |app: &mut Tern| {
+				if app.ui.contains(node) {
+					app.ui.remove(node);
+				}
+				if app.ui.contains(line) && app.ui.children(line).is_empty() {
+					app.ui.remove_class(line, "on");
+				}
+			});
+		}
+		for (k, &row) in rows.iter().enumerate().skip(kept) {
 			let Some(r) = flat.get(row) else {
 				continue;
 			};
+			let node = ui.create(Tag::Span);
+			ui.add_class(node, "ft-crumb");
+			ui.add_class(node, if down { "rise" } else { "sink" });
 			if k > 0 {
 				let sep = ui.create(Tag::Span);
 				ui.add_class(sep, "ft-sep");
 				ui.append_text(sep, "›");
-				ui.append(line, sep);
+				ui.append(node, sep);
 			}
-			// A compact chain's folders, as its row names them.
-			let mut names = Vec::with_capacity(usize::from(r.span) + 1);
-			let mut at = r.tail;
-			loop {
-				names.push(tree.name_str(at));
-				if at == r.node || at == NodeIx::NONE {
-					break;
-				}
-				at = tree.parent(at);
-			}
-			names.reverse();
-			let node = ui.create(Tag::Span);
-			ui.add_class(node, "ft-seg");
-			ui.set_attr(node, "data-row", row.to_string());
-			ui.append_text(node, &names.join(" / "));
+			let name = ui.create(Tag::Span);
+			ui.add_class(name, "ft-seg");
+			ui.set_attr(name, "data-row", row.to_string());
+			ui.append_text(name, &chain_name(tree, r));
+			ui.append(node, name);
 			ui.append(line, node);
-			segs.push(Seg { row, tail: r.tail, node });
+			segs.push(Seg { row, tail: r.tail, node, name });
 		}
-		ui.toggle_class(line, "on", !segs.is_empty());
+		let last = segs.len().checked_sub(1);
+		for (k, s) in segs.iter().enumerate() {
+			ui.toggle_class(s.node, "last", Some(k) == last);
+		}
+		if !segs.is_empty() {
+			ui.add_class(line, "on");
+		}
 	}
 	// The cursor on a folder the line names: that folder reads as selected.
 	let cursor = fill.sel.cursor().and_then(|&key| flat.find(tree, key));
 	for s in &*segs {
-		ui.toggle_class(s.node, "on", cursor == Some(s.row));
+		ui.toggle_class(s.name, "on", cursor == Some(s.row));
 	}
+}
+
+/// The path line's elements ([`path`]).
+struct Line {
+	/// The body (`div.ft-body`) it lies over.
+	body: NodeId,
+	/// `div.ft-path`.
+	node: NodeId,
+	/// The pane's zoom: its lengths are the sheet's px times it.
+	zoom: f32,
+}
+
+/// How long a folder takes to leave the path line (ms; files.css
+/// `.ft-crumb.rise-out`, `.sink-out`).
+const CRUMB_OUT_MS: f64 = 140.0;
+
+/// What folder row `r` reads as: its name, a compact chain's folders
+/// joined as its row shows them.
+fn chain_name(tree: &Tree, r: Row) -> String {
+	let mut names = Vec::with_capacity(usize::from(r.span) + 1);
+	let mut at = r.tail;
+	loop {
+		names.push(tree.name_str(at));
+		if at == r.node || at == NodeIx::NONE {
+			break;
+		}
+		at = tree.parent(at);
+	}
+	names.reverse();
+	names.join(" / ")
 }
 
 /// A folder the path line names ([`path`]).
@@ -1162,8 +1226,10 @@ pub struct Seg {
 	row:  usize,
 	/// Its entry (a compact chain's last folder).
 	tail: NodeIx,
-	/// Its `span.ft-seg`.
+	/// Its `span.ft-crumb`.
 	node: NodeId,
+	/// Its name, `span.ft-seg`.
+	name: NodeId,
 }
 
 /// The rows of the folders the path line names, outermost first.
