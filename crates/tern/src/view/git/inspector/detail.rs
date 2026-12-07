@@ -341,6 +341,9 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 				on:click={move |app: &mut Tern, _| git::pages::drop_stash(app, id, index)}>{tr!("git.inspector_detail.drop")}</button>
 		);
 	} else {
+		// Three peer actions don't fit the island as words beside glyphs:
+		// each stands as a glyph over its caption (`.gp-tools`).
+		app.ui.add_class(pill, "gp-tools");
 		let local = c.commit.as_ref().is_some_and(|c| c.local);
 		let commit = c.id.clone();
 		let o = origin;
@@ -658,6 +661,7 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	}
 	let _ = ui.rect(body);
 	let overflow = ui.max_scroll(body)[1] > 0.5;
+	ui.toggle_class(body, "cut", !open && overflow);
 	ui.toggle_class(more, "show", open || overflow);
 	ui.set_text(
 		more,

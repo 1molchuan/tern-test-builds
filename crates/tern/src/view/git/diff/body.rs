@@ -460,7 +460,17 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 	if let Some(error) = &open.error {
 		return Some(Show::Error(error.clone()));
 	}
-	let pending = || streaming(open);
+	// The phone has no column bar to say the changes are still loading, and
+	// a provisional file there reads as one without changes: it keeps the
+	// skeleton until the diff arrives.
+	let phone = crate::view::phone::on(app);
+	let pending = || {
+		if phone {
+			Show::Loading
+		} else {
+			streaming(open)
+		}
+	};
 	let of_doc = |doc: &Rc<DiffDoc>| {
 		if doc.assets.is_some() {
 			Show::Assets(Rc::clone(doc))

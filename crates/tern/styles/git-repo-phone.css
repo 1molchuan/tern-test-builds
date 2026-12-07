@@ -373,6 +373,10 @@ html.tn-phone {
 			zoom: var(--kg-phone-lanes);
 			overflow-x: clip;
 		}
+		/* more lanes than the gutter holds: they fade where it cuts them */
+		.kg.clip .kg-c.kg-lanes {
+			mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+		}
 		.kg-c.kg-msg {
 			grid-column: 2 / 5;
 			grid-row: 1;
@@ -444,7 +448,8 @@ html.tn-phone {
 			border-radius: 999px;
 			font: 500 13px/22px var(--sans);
 		}
-		/* the working tree: its name over its counts, a chevron at its end */
+		/* a working tree: its name over its counts (a linked one's chip leading them); none of a
+		   commit's SHA, author or date */
 		.kg-row.wip {
 			.kg-c.kg-msg {
 				grid-column: 2 / 6;
@@ -455,12 +460,16 @@ html.tn-phone {
 				row-gap: 4px;
 				padding-bottom: 0;
 			}
+			.kg-c:is(.kg-sha, .kg-author, .kg-date) {
+				display: none;
+			}
 			.kg-subj {
 				flex: 0 0 100%;
 			}
 			.kg-counts {
 				display: flex;
 				gap: 6px;
+				min-width: 0;
 			}
 			.cnt {
 				height: 22px;
@@ -909,6 +918,26 @@ html.tn-phone {
 			box-shadow: none;
 		}
 	}
+	/* a page's actions as a toolbar (a commit's, a branch's): each a glyph over its caption,
+	   sharing the island evenly, the primary on its filled face */
+	.gp-pill.gp-tools .gp-b:not(.gp-dots) {
+		flex: 1 1 0;
+		min-width: 0;
+		flex-direction: column;
+		gap: 3px;
+		padding: 0 6px;
+		border-radius: 22px;
+		font: 500 11px/13px var(--sans);
+		svg {
+			width: 19px;
+			height: 19px;
+		}
+		span {
+			max-width: 100%;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 
 	/* ---------- menus: a long press's actions (under a commit's peek) */
 	.gp-layer {
@@ -1267,6 +1296,28 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 			letter-spacing: -0.025em;
 			text-wrap: balance;
 		}
+		/* the body: no nested scroll and no resize grip under a finger; a long one is cut and
+		   fades into Show more, which opens it whole */
+		.ki-body {
+			overflow-y: hidden;
+			padding: 10px 12px;
+			border-radius: 12px;
+			font: 15px/22px var(--sans);
+			&.cut {
+				mask-image: linear-gradient(#000 calc(100% - 40px), transparent calc(100% - 6px));
+			}
+		}
+		.ki-grip {
+			display: none;
+		}
+		.ki-msg-foot {
+			height: auto;
+		}
+		.ki-more {
+			height: 40px;
+			padding: 0 12px;
+			font-size: 15px;
+		}
 	}
 	.gp-np {
 		display: inline-flex;
@@ -1490,14 +1541,20 @@ html.tn-phone {
 	}
 	.gp-pseg {
 		display: flex;
-		margin: 0 4px 14px;
+		margin: 0 var(--ps-card-in) 14px;
 		gap: 4px;
 		padding: 4px;
 		border-radius: 16px;
 		background: var(--gp-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		.gp-pm {
-			flex: 1;
+			flex: 1 1 0;
+			min-width: 0;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: 0 4px;
+			white-space: nowrap;
 			height: 40px;
 			border-radius: 12px;
 			font: 500 14px/20px var(--sans);

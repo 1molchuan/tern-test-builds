@@ -67,6 +67,10 @@ const ROW_H: f32 = 24.0;
 const PHONE_ROW_H: f32 = 62.0;
 /// How much larger the lanes draw on the phone (`.gp .kg-lanes`'s zoom).
 const PHONE_LANES: f32 = 1.25;
+/// The widest the lanes draw on the phone, as a share of the screen's
+/// width: past it they are cut and fade (`.kg.clip`), so the subjects keep
+/// their room in a repository of many branches.
+const PHONE_LANES_SHARE: f32 = 0.3;
 /// Room the phone's second line keeps beside the ref chips for the SHA and
 /// author (px).
 const PHONE_META_W: f32 = 150.0;
@@ -304,17 +308,19 @@ impl Wip {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Cols {
 	/// Branch/Tag width.
-	refs:   f32,
+	refs:    f32,
 	/// Lanes width.
-	lanes:  f32,
+	lanes:   f32,
+	/// The lanes are wider than [`Cols::lanes`] and cut at its edge.
+	clipped: bool,
 	/// Message width (it gives way when the panel is narrow).
-	msg:    f32,
+	msg:     f32,
 	/// Author column shown.
-	author: bool,
+	author:  bool,
 	/// Date column shown.
-	date:   bool,
+	date:    bool,
 	/// SHA column shown.
-	sha:    bool,
+	sha:     bool,
 }
 
 impl Cols {
@@ -899,16 +905,22 @@ fn sync_search(app: &mut Tern, id: u64) {
 /// for.
 fn cols(app: &Tern, id: u64) -> Cols {
 	let s = &app.session.settings.git;
-	let lanes = super::repo(app, id).map_or(1, |r| r.snap.layout.width.max(1));
+	let auto = auto_lanes(super::repo(app, id).map_or(1, |r| r.snap.layout.width.max(1)));
+	// The phone has no column heads to drag: its lanes size themselves, up
+	// to a share of the screen.
+	let lanes = if crate::view::phone::on(app) {
+		auto.min((app.ui.viewport.w * PHONE_LANES_SHARE / PHONE_LANES).max(LANES_MIN))
+	} else {
+		s.graph_column_width.map_or(auto, |w| w.max(LANES_MIN))
+	};
 	Cols {
-		refs:   s.ref_column_width.max(REFS_MIN),
-		lanes:  s
-			.graph_column_width
-			.map_or_else(|| auto_lanes(lanes), |w| w.max(LANES_MIN)),
-		msg:    s.message_column_width.max(MSG_MIN),
+		refs: s.ref_column_width.max(REFS_MIN),
+		lanes,
+		clipped: lanes < auto,
+		msg: s.message_column_width.max(MSG_MIN),
 		author: s.show_commit_author,
-		date:   s.show_commit_date,
-		sha:    s.show_commit_sha,
+		date: s.show_commit_date,
+		sha: s.show_commit_sha,
 	}
 }
 
@@ -937,6 +949,7 @@ fn sync_cols(app: &mut Tern, id: u64) {
 	ui.toggle_class(root, "no-author", !next.author);
 	ui.toggle_class(root, "no-date", !next.date);
 	ui.toggle_class(root, "no-sha", !next.sha);
+	ui.toggle_class(root, "clip", next.clipped);
 	let refilled = g.cols.is_some_and(|c| c.refs != next.refs);
 	g.cols = Some(next);
 	if refilled {
@@ -1399,14 +1412,22 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 				remotes: Vec::new(),
 				head:    false,
 			};
-			let wrap = ui!(ui, slot.refs => <div class="kg-chips"/>).root;
-			mount_chip_el(app, wrap, &chip, wip.color);
 			let (icon, what) = (chip.icon(), noun(wip.kind));
-			let ui = &mut app.ui;
 			ui!(ui, slot.msg => <span class="kg-wip-ic wt">{icon}</span>);
 			ui!(ui, slot.msg => <span class="kg-subj">{tr!("git.graph.uncommitted_changes_in_value", value = &wip.name)}</span>);
-			ui!(ui, slot.msg =>
-				<span class="kg-counts"><span class="cnt wt">{tr!("git.graph.count_plural_one_change_other_changes", count = wip.staged)}</span></span>
+			let counts = ui!(ui, slot.msg => <span class="kg-counts"/>).root;
+			// The phone's row has no Branch/Tag column: the chip leads the
+			// counts on its second line.
+			let host = if crate::view::phone::on(app) {
+				counts
+			} else {
+				slot.refs
+			};
+			let wrap = ui!(&mut app.ui, host => <div class="kg-chips"/>).root;
+			mount_chip_el(app, wrap, &chip, wip.color);
+			let ui = &mut app.ui;
+			ui!(ui, counts =>
+				<span class="cnt wt">{tr!("git.graph.count_plural_one_change_other_changes", count = wip.staged)}</span>
 			);
 			ui.set_attr(
 				slot.root,

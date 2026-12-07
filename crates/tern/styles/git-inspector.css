@@ -1723,6 +1723,7 @@
 		gap: 8px;
 		min-height: 34px;
 	}
+	/* borderless fields in the composer: the caret marks focus, never a ring */
 	.ki-summary,
 	.ki-desc {
 		display: block;
@@ -1731,6 +1732,9 @@
 		outline: none;
 		padding: 0;
 		background: transparent;
+		&:focus-visible {
+			box-shadow: none;
+		}
 	}
 	.fld.fld-area.ki-sum-frame,
 	.fld.fld-area.ki-desc-frame {

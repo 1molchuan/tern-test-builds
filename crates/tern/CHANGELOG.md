@@ -74,6 +74,9 @@ versions (`src/changelog.rs`).
 - Turning an iPhone to landscape and back no longer leaves a gap under a chat's composer until you tap it
 - Holding a chat's composer on iPhone raises its agents in one motion, as wide as the composer, instead of showing them, folding and rising again
 - The + in a chat's composer on iPhone is bigger and opens its menu on the first tap, even at its edges
+- Git on iPhone shows every commit's subject in repositories with many branches, instead of the graph's lanes pushing them off the screen
+- Git's commit and branch pages on iPhone fit their action buttons instead of piling them on each other, and a long message fades into Show more
+- Git's Changes page on iPhone no longer lays the commit bar over the files under it, and a file's diff waits for its changes instead of showing the file without them
 
 #### macOS
 

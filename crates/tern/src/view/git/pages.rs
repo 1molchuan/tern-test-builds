@@ -1550,13 +1550,13 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	// scroll.
 	let host = ui.parent(page).unwrap_or(page);
 	let pill =
-		ui!(ui, host => <div class="gp-pill gp-bpill" role="toolbar" aria-label={tr!("git.pages.full_actions", full = stencil_i18n::Arg::display(&full))}/>)
+		ui!(ui, host => <div class="gp-pill gp-bpill gp-tools" role="toolbar" aria-label={tr!("git.pages.full_actions", full = stencil_i18n::Arg::display(&full))}/>)
 			.root;
 	if !m.current {
 		let (b1, b2, into) = (m.branch.clone(), m.branch.clone(), m.head.clone());
 		ui!(ui, pill =>
 			<button class="gp-b gp-prim tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| checkout(app, id, &b1.full())}><i:check/>{tr!("git.pages.checkout")}</button>
+				on:click={move |app: &mut Tern, _| checkout(app, id, &b1.full())}><i:check/><span>{tr!("git.pages.checkout")}</span></button>
 		);
 		ui!(ui, pill =>
 			<button class="gp-b tp-press tp-btn"
@@ -1567,7 +1567,7 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 					});
 					touch::haptic(app, Haptic::Success);
 					app.render();
-				}}><i:merge/>{tr!("git.pages.merge_into_value", value = &m.head)}</button>
+				}}><i:merge/><span>{tr!("git.pages.merge_into_value", value = &m.head)}</span></button>
 		);
 	}
 	let b3 = m.branch.clone();
