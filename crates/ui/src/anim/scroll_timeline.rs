@@ -49,16 +49,22 @@ use crate::{
 #[derive(Clone, Debug)]
 struct CachedLink {
 	/// Effect id (`Effect::id`).
+	effect_id:     u64,
 	/// `NodeAnim::tracks_epoch` when this entry was recorded; bumps on every
 	/// style/animation change of the linked node (timeline, range, timing,
 	/// play-state).
+	tracks_epoch:  u64,
 	/// `Cache::resolve_epoch` when `source` was resolved.
+	resolve_epoch: u64,
 	/// `Document::structure_generation` when `source` was resolved (covers DOM
 	/// insert/remove/reparent, `overflow`, and `layout.has_box` changes).
+	structure_gen: u64,
 	/// Resolved `(source, axis)` for the link's timeline, or `None` while
 	/// inactive (no matching/unambiguous rendered scroll container).
+	source:        Option<(NodeId, usize)>,
 	/// Last `(offset, max)` of `source` along `axis` used to compute
 	/// `link.local`, or `None` if not yet evaluated or inactive.
+	last_position: Option<(f32, f32)>,
 }
 
 /// Snapshot of the document epochs at the end of a clean [`sync`] pass.
@@ -503,6 +509,10 @@ fn scrolls(doc: &Document, node: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use crate::{
+		Document, NodeId, ScrollBehavior, Tag,
+		css::{Property, Value},
+	};
 
 	fn opacity(doc: &Document, node: NodeId) -> Option<f32> {
 		match doc.node(node).style.computed.get(Property::Opacity) {
@@ -526,10 +536,16 @@ mod tests {
 		#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces")]
 		let errors = doc.add_sheet(
 			"cache.css",
+			"html,body{margin:0}.s{height:100px;overflow-y:auto}.c{height:400px}.\
+			 named{scroll-timeline-name:--t}@keyframes \
+			 fade{from{opacity:0}to{opacity:1}}.bar{height:10px;animation:fade linear \
+			 both;animation-timeline:--t;animation-range:0 100px}",
 		);
 		assert!(errors.is_empty(), "{errors:?}");
 
 		let body = doc.body();
+		// Outer scroller names `--t`; inner scroller sits inside it without
+		// naming `--t` yet.
 		let outer = div(&mut doc, body, "s named");
 		let inner = div(&mut doc, outer, "s");
 		let bar = div(&mut doc, inner, "bar");
@@ -547,6 +563,8 @@ mod tests {
 		doc.update(16.0);
 		assert!((opacity(&doc, bar).unwrap() - 0.2).abs() < 1e-3, "resolved to outer (20/100)");
 
+		// (a) Nearer ancestor `inner` gains `scroll-timeline-name: --t`
+		// (Invalidation::None).
 		doc.add_class(inner, "named");
 		doc.update(32.0);
 		assert!(
@@ -554,6 +572,8 @@ mod tests {
 			"nearer ancestor gaining the timeline name must invalidate the cached source"
 		);
 
+		// (b) Moving `bar` under `other` (reparenting) must resolve to `other`
+		// (80/100).
 		doc.detach(bar);
 		doc.append(other, bar);
 		doc.update(48.0);
@@ -562,6 +582,8 @@ mod tests {
 			"moving the linked node under another named ancestor must resolve to the new source"
 		);
 
+		// Removing `other`'s timeline name must make `bar` inactive (base opacity
+		// 1.0).
 		doc.remove_class(other, "named");
 		doc.update(64.0);
 		assert!(
