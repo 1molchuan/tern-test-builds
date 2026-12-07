@@ -6154,7 +6154,8 @@ fn a_folding_composer_closes_its_bar_up_to_the_end_where_send_stood() {
 			]},
 		]},
 	]}]]));
-	pane.caption = "CUDA: Optimize CUDA kernel for fused MoE decode and the rest of the session".into();
+	pane.caption =
+		"CUDA: Optimize CUDA kernel for fused MoE decode and the rest of the session".into();
 	pane.sync();
 	let bar = pane.el("n.bar").expect("bar drawn");
 	let usage = pane.el("n.usage").expect("usage drawn");
