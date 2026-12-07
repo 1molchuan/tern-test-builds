@@ -7,6 +7,8 @@
 
 pub mod reaction;
 
+use stencil_tern_icons::Icon;
+
 /// News about the agents in Tern's panes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentNews {
@@ -113,6 +115,22 @@ impl AgentProvider {
 			Self::Xai => "xai",
 			Self::Mistral => "mistral",
 			Self::MiniMax => "minimax",
+		}
+	}
+
+	/// The provider's logo in Tern's icon set, shown on its badge.
+	pub const fn icon(self) -> Icon {
+		match self {
+			Self::OpenAi => Icon::ProviderOpenai,
+			Self::Anthropic => Icon::ProviderAnthropic,
+			Self::Google => Icon::ProviderGemini,
+			Self::Zai => Icon::ProviderZai,
+			Self::Kimi => Icon::ProviderKimiCode,
+			Self::DeepSeek => Icon::ProviderDeepseek,
+			Self::Qwen => Icon::ProviderQwenPortal,
+			Self::Xai => Icon::ProviderXai,
+			Self::Mistral => Icon::ProviderMistral,
+			Self::MiniMax => Icon::ProviderMinimax,
 		}
 	}
 

@@ -1,5 +1,6 @@
-//! The bundled resources: pose libraries, cell mappings, pattern presets,
-//! provider logos and sounds.
+//! The bundled resources: pose libraries, cell mappings, pattern presets
+//! and sounds. Provider logos come from Tern's icon set
+//! ([`crate::agents::AgentProvider::icon`]).
 //!
 //! Every file under `crates/clawdi/assets` the app reads at runtime is baked
 //! into the binary; the parsed pose libraries and cell mappings are built
@@ -7,10 +8,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use crate::{
-	agents::AgentProvider,
-	render::{PetSkin, cells::CellMappings, scene::PoseLibrary},
-};
+use crate::render::{PetSkin, cells::CellMappings, scene::PoseLibrary};
 
 /// `poses.pb`: the cat's pose library.
 pub const CAT_POSES: &[u8] = include_bytes!("../assets/poses.pb");
@@ -18,22 +16,6 @@ pub const CAT_POSES: &[u8] = include_bytes!("../assets/poses.pb");
 pub const FLOWER_POSES: &[u8] = include_bytes!("../assets/skins/flower-claude/flower-poses.pb");
 /// `cell-mappings.pb`: pattern cell → pose pixel maps.
 pub const CELL_MAPPINGS: &[u8] = include_bytes!("../assets/cell-mappings.pb");
-
-/// The SVG mark for a model provider.
-pub const fn provider_logo(provider: AgentProvider) -> &'static str {
-	match provider {
-		AgentProvider::OpenAi => include_str!("../assets/logos/openai.svg"),
-		AgentProvider::Anthropic => include_str!("../assets/logos/anthropic.svg"),
-		AgentProvider::Google => include_str!("../assets/logos/google.svg"),
-		AgentProvider::Zai => include_str!("../assets/logos/zai.svg"),
-		AgentProvider::Kimi => include_str!("../assets/logos/kimi.svg"),
-		AgentProvider::DeepSeek => include_str!("../assets/logos/deepseek.svg"),
-		AgentProvider::Qwen => include_str!("../assets/logos/qwen.svg"),
-		AgentProvider::Xai => include_str!("../assets/logos/xai.svg"),
-		AgentProvider::Mistral => include_str!("../assets/logos/mistral.svg"),
-		AgentProvider::MiniMax => include_str!("../assets/logos/minimax.svg"),
-	}
-}
 
 /// Task-complete meow (16-bit PCM WAV, mono 22.05 kHz, as every host plays
 /// it).
@@ -106,8 +88,5 @@ mod tests {
 				.is_some()
 		);
 		assert!(mappings.pixels("sleep-curl", "head", 0, 0).is_some());
-		for provider in AgentProvider::ALL {
-			assert!(provider_logo(provider).starts_with("<svg"));
-		}
 	}
 }

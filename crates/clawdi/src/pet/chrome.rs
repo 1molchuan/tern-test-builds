@@ -5,15 +5,15 @@
 //! [`super::paint`].
 
 use stencil_math::{DRect, DSize};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
-	NodeId, Tag, Ui,
+	Component, NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},
 };
 
 use super::{Pet, paint::ease_out_back};
 use crate::{
 	agents::AgentProvider,
-	assets::provider_logo,
 	motion::layout::CatHitTester,
 	state::{EditPop, PetPose, RenderState, SpeechKind},
 };
@@ -94,13 +94,7 @@ impl Chrome {
 		let dots = [0, 1, 2].map(|_| div(ui, thinking, "tdot"));
 		let providers = AgentProvider::ALL
 			.into_iter()
-			.map(|provider| {
-				let segment = segment(ui, thinking, provider_logo(provider));
-				if provider == AgentProvider::Anthropic {
-					ui.add_class(segment.logo, "anthropic");
-				}
-				segment
-			})
+			.map(|provider| segment(ui, thinking, provider.icon()))
 			.collect();
 		let badge_canvas = div(ui, root, "canvas overlay");
 		let hits = [0, 1, 2].map(|_| div(ui, root, "hit stowed"));
@@ -290,12 +284,13 @@ fn div(ui: &mut Ui<Pet>, parent: NodeId, classes: &str) -> NodeId {
 	el
 }
 
-/// A provider badge with the `svg` logo.
-fn segment(ui: &mut Ui<Pet>, parent: NodeId, svg: &str) -> Segment {
+/// A provider badge with the `icon` logo, sized by `.mark`.
+fn segment(ui: &mut Ui<Pet>, parent: NodeId, icon: Icon) -> Segment {
 	let count = div(ui, parent, "count stowed");
-	let logo = div(ui, parent, "mark stowed");
-	let url = format!("url('data:image/svg+xml,{}')", escape_svg(svg));
-	ui.style(logo).text(P::BackgroundImage, &url);
+	let logo = icon.mount(ui, parent).root;
+	ui.style(logo).clear(P::Width).clear(P::Height);
+	ui.add_class(logo, "mark");
+	ui.add_class(logo, "stowed");
 	Segment { count, logo, shown: Some(0) }
 }
 
@@ -316,22 +311,6 @@ fn update_segment(ui: &mut Ui<Pet>, segment: &mut Segment, count: u32) {
 		stencil_i18n::format_uint(&stencil_i18n::active_locale(), u64::from(count))
 	};
 	ui.set_text(segment.count, &text);
-}
-
-/// Percent-encodes the characters a single-quoted CSS `url()` of an SVG
-/// data URL cannot hold.
-fn escape_svg(svg: &str) -> String {
-	let mut out = String::with_capacity(svg.len() + 32);
-	for ch in svg.trim().chars() {
-		match ch {
-			'%' => out.push_str("%25"),
-			'#' => out.push_str("%23"),
-			'\'' => out.push_str("%27"),
-			'\n' | '\r' | '\t' => out.push(' '),
-			_ => out.push(ch),
-		}
-	}
-	out
 }
 
 /// Sets `el`'s text when it differs from `shown`.

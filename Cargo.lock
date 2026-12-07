@@ -7588,6 +7588,7 @@ dependencies = [
  "stencil-platform",
  "stencil-spelling",
  "stencil-system",
+ "stencil-tern-icons",
  "stencil-theme-geist",
  "stencil-ui",
  "stencil-window",

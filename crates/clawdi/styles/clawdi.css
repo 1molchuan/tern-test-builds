@@ -128,11 +128,4 @@ body {
 	margin-left: 2px;
 	height: 13px;
 	width: 13px;
-	background-size: contain;
-	background-repeat: no-repeat;
-	background-position: center;
-}
-.mark.anthropic {
-	/* The Anthropic mark is cropped to its glyphs (24 × 16.48). */
-	width: 19px;
 }
