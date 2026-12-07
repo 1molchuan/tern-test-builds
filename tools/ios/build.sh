@@ -28,7 +28,9 @@
 # for so.stencil.tern.TernShare: without it Tern is not in the share sheet.
 # Push needs more than the team's wildcard
 # grants: the app's profile must carry Push Notifications
-# (`aps-environment`) and every profile the app group group.so.stencil.tern.
+# (`aps-environment`) and every profile the app group group.so.stencil.tern;
+# tools/ios/dev-profiles.sh (`just tern-ios-profiles`) makes development
+# profiles that do.
 # An Apple Distribution identity and App Store Connect profiles sign it for
 # TestFlight (tools/ios/testflight.sh).
 # The Live Activity's Swift (tools/ios/extensions) reaches the Rust

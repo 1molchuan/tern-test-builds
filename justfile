@@ -499,28 +499,39 @@ check-tern-web:
 tern-ios *args:
     tools/ios/build.sh device {{ args }}
 
-# TERN_IOS_IDENTITY defaults to Can's development certificate, TERN_IOS_PROFILE to the newest of
-# Xcode's `iOS Team Provisioning Profile: *` (Xcode regenerates it, under a new file name, whenever
-# it registers a device); args go to build.sh. Prints cargo's `Finished` line and the app path, or
-# on failure the compiler errors (else the log's last 20 lines: actool, codesign, …). A locked login
-# keychain (as over SSH, where codesign can't ask for it and fails with errSecInternalComponent) is
-# unlocked first, asking for its password.
+# TERN_IOS_IDENTITY defaults to Can's development certificate. Each TERN_IOS_PROFILE* defaults to
+# the newest of Xcode's `iOS Team Provisioning Profile: <bundle id>` for its bundle, which
+# `tern-ios-profiles` makes and which grant push, the app group and the extensions. Without the
+# app's, the app is signed with Xcode's `iOS Team Provisioning Profile: *` (regenerated, under a new
+# file name, whenever Xcode registers a device), which grants neither push nor the app group;
+# build.sh leaves out each extension without a profile. args go to build.sh. Prints cargo's
+# `Finished` line, build.sh's warnings and the app path, or on failure the compiler errors (else the
+# log's last 20 lines: actool, codesign, …). A locked login keychain (as over SSH, where codesign
+# can't ask for it and fails with errSecInternalComponent) is unlocked first, asking for its password.
 # Build a signed Tern.app for an iOS device and verify its signature (`signed-ok`), e.g. `just tern-ios-signed --release`.
 [group('ios')]
 tern-ios-signed *args:
     #!/usr/bin/env bash
     set -euo pipefail
     export TERN_IOS_IDENTITY="${TERN_IOS_IDENTITY:-86C0142AEA0EEC36A960B468125EBA61C1C3CCDF}"
+    # Name<TAB>file of each profile in Xcode's directory, newest first.
+    profiles=$(ls -t "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision |
+        while IFS= read -r file; do
+            printf '%s\t%s\n' "$(security cms -D -i "$file" 2>/dev/null | plutil -extract Name raw -o - -)" "$file"
+        done)
+    pick() { awk -F'\t' -v name="$1" '$1 == name { print $2; exit }' <<<"$profiles"; }
     if [[ -z ${TERN_IOS_PROFILE:-} ]]; then
-        while IFS= read -r profile; do
-            name=$(security cms -D -i "$profile" 2>/dev/null | plutil -extract Name raw -o - -)
-            if [[ $name == 'iOS Team Provisioning Profile: *' ]]; then
-                TERN_IOS_PROFILE=$profile
-                break
-            fi
-        done < <(ls -t "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision)
+        TERN_IOS_PROFILE=$(pick 'iOS Team Provisioning Profile: so.stencil.tern')
+        if [[ -z $TERN_IOS_PROFILE ]]; then
+            echo "tern-ios-signed: no profile for so.stencil.tern (just tern-ios-profiles makes it):" \
+                "signing with the team's wildcard one, without push" >&2
+            TERN_IOS_PROFILE=$(pick 'iOS Team Provisioning Profile: *')
+        fi
     fi
     export TERN_IOS_PROFILE="${TERN_IOS_PROFILE:?no 'iOS Team Provisioning Profile: *' in Xcode}"
+    export TERN_IOS_PROFILE_NOTIFY="${TERN_IOS_PROFILE_NOTIFY:-$(pick 'iOS Team Provisioning Profile: so.stencil.tern.TernNotify')}"
+    export TERN_IOS_PROFILE_ACTIVITY="${TERN_IOS_PROFILE_ACTIVITY:-$(pick 'iOS Team Provisioning Profile: so.stencil.tern.TernActivity')}"
+    export TERN_IOS_PROFILE_SHARE="${TERN_IOS_PROFILE_SHARE:-$(pick 'iOS Team Provisioning Profile: so.stencil.tern.TernShare')}"
     if ! security show-keychain-info >/dev/null 2>&1; then
         security unlock-keychain
     fi
@@ -530,8 +541,14 @@ tern-ios-signed *args:
         grep -A1 '^error' "$log" || tail -n 20 "$log"
         exit 1
     fi
-    grep -E 'Finished `|Tern.app$' "$log"
+    grep -E 'Finished `|^build\.sh: |Tern.app$' "$log"
     codesign --verify --strict target/ios/device/Tern.app && echo signed-ok
+
+# Make or renew, through Xcode's account, the development profiles `tern-ios-signed` signs with
+# (push, app group, extensions); again after adding a device.
+[group('ios')]
+tern-ios-profiles:
+    tools/ios/dev-profiles.sh
 
 # DEVICE is a name or id from `xcrun devicectl list devices`, or `iphone`/`ipad`: the one paired
 # device of that kind. Runs share target/ios/device/Tern.app, which each rebuilds from scratch, so
