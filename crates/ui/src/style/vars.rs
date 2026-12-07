@@ -27,7 +27,7 @@ use stencil_hash::FixedState;
 type Table<V> = HashTable<(Rc<str>, V)>;
 
 /// A base: names with their text.
-type Flat = Table<Rc<str>>;
+pub(super) type Flat = Table<Rc<str>>;
 
 /// The hash every table here files `name` under.
 fn hash(name: &str) -> u64 {
@@ -98,18 +98,38 @@ fn find<'t, V>(table: &'t Table<V>, h: u64, name: &str) -> Option<&'t (Rc<str>, 
 #[derive(Clone, Debug, Default)]
 pub struct Vars {
 	/// Shared by every map built over the element that flattened it.
-	base:  Rc<Flat>,
+	base:       Rc<Flat>,
 	/// Over `base`: `Some` sets a name, `None` removes it (an `initial`
 	/// or invalid declaration).
-	delta: Table<Option<Rc<str>>>,
+	delta:      Table<Option<Rc<str>>>,
 	/// Names in scope.
-	len:   usize,
+	len:        usize,
+	/// Bitmask of [`bit`] for every name present in `delta` (conservative
+	/// superset: a bit may remain set if a delta entry is later removed, and
+	/// clears when `delta` is empty or flattened).
+	delta_bits: u64,
 }
 
 impl Vars {
 	/// The raw text of `name` (`--accent` → `"#0af"`).
 	pub fn get(&self, name: &str) -> Option<&Rc<str>> {
 		self.at(hash(name), name)
+	}
+
+	/// The shared base table address (weakly holdable) and a conservative
+	/// [`bit`] mask of every name overridden in `delta`. When a declaration
+	/// reads no name whose bit is in `delta_bits` (and transitively none of
+	/// its referenced values do), it resolves identically to any other `Vars`
+	/// sharing `base` whose `delta_bits` also disjointly skips those reads.
+	pub(super) fn base_weak(&self) -> (usize, Weak<Flat>, u64) {
+		(Rc::as_ptr(&self.base).addr(), Rc::downgrade(&self.base), self.delta_bits)
+	}
+
+	/// Address of the shared base table and conservative [`bit`] mask of names
+	/// overridden in `delta` (without touching `base`'s weak count).
+	#[inline]
+	pub(super) fn base_key(&self) -> (usize, u64) {
+		(Rc::as_ptr(&self.base).addr(), self.delta_bits)
 	}
 
 	/// How many names are in scope.
@@ -284,10 +304,12 @@ impl Vars {
 
 	/// The text of `name`, hashed `h`.
 	fn at(&self, h: u64, name: &str) -> Option<&Rc<str>> {
-		match find(&self.delta, h, name) {
-			Some((_, value)) => value.as_ref(),
-			None => find(&self.base, h, name).map(|(_, value)| value),
+		if !self.delta.is_empty()
+			&& let Some((_, value)) = find(&self.delta, h, name)
+		{
+			return value.as_ref();
 		}
+		find(&self.base, h, name).map(|(_, value)| value)
 	}
 
 	/// Whether `base` holds `value` for `name` (hashed `h`), `None` as no
@@ -309,8 +331,12 @@ impl Vars {
 		if self.base_says(h, name, value) {
 			if let Ok(entry) = self.delta.find_entry(h, named) {
 				entry.remove();
+				if self.delta.is_empty() {
+					self.delta_bits = 0;
+				}
 			}
 		} else {
+			self.delta_bits |= bit(name);
 			match self.delta.find_mut(h, named) {
 				Some((_, Some(slot))) if value == Some(&**slot) => {},
 				Some((_, slot)) => *slot = value.map(Rc::from),
@@ -330,7 +356,9 @@ impl Vars {
 	fn over(&self, base: &Rc<Flat>) -> Option<Self> {
 		let most = base.len() / 2;
 		let mut delta = Table::default();
+		let mut delta_bits = 0u64;
 		let mut put = |name: &Rc<str>, h: u64, value: Option<&Rc<str>>| {
+			delta_bits |= bit(name);
 			delta.insert_unique(h, (Rc::clone(name), value.cloned()), |(n, _)| hash(n));
 			delta.len() <= most
 		};
@@ -346,7 +374,7 @@ impl Vars {
 				return None;
 			}
 		}
-		Some(Self { base: Rc::clone(base), delta, len: self.len })
+		Some(Self { base: Rc::clone(base), delta, len: self.len, delta_bits })
 	}
 
 	/// Folds `delta` into a base of this map's own.
@@ -365,6 +393,7 @@ impl Vars {
 				(None, Entry::Vacant(_)) => {},
 			}
 		}
+		self.delta_bits = 0;
 	}
 }
 
@@ -387,7 +416,12 @@ impl FromIterator<(Rc<str>, Rc<str>)> for Vars {
 				},
 			}
 		}
-		Self { len: base.len(), base: Rc::new(base), delta: Table::default() }
+		Self {
+			len:        base.len(),
+			base:       Rc::new(base),
+			delta:      Table::default(),
+			delta_bits: 0,
+		}
 	}
 }
 

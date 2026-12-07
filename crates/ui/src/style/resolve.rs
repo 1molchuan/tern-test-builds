@@ -59,14 +59,31 @@ pub(super) fn resolve_picking(
 	vars: &Vars,
 	scheme: Scheme,
 ) -> (Option<Expanded>, bool) {
-	let lookup = |name: &str| vars.get(name).map(|v| &**v);
+	let (expanded, picked, _) = resolve_picking_tracking(property, raw, vars, scheme);
+	(expanded, picked)
+}
+
+/// [`resolve_picking`], also returning the [`super::vars::bit`] mask of every
+/// custom property name looked up during substitution (including missing
+/// names and transitive references).
+pub(super) fn resolve_picking_tracking(
+	property: Property,
+	raw: &str,
+	vars: &Vars,
+	scheme: Scheme,
+) -> (Option<Expanded>, bool, u64) {
+	let reads = std::cell::Cell::new(0u64);
+	let lookup = |name: &str| {
+		reads.set(reads.get() | super::vars::bit(name));
+		vars.get(name).map(|v| &**v)
+	};
 	let Some(substituted) = css::substitute_vars(raw, &lookup) else {
-		return (None, false);
+		return (None, false, reads.get());
 	};
 	let text = css::pick_light_dark(&substituted, scheme);
 	// Picking drops at least the `light-dark(` of each call it picks.
 	let picked = text.len() != substituted.len();
-	(parse_memoized(property, &text), picked)
+	(parse_memoized(property, &text), picked, reads.get())
 }
 
 /// Parses substituted, picked text `text` of `property`, memoized.

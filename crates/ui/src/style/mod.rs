@@ -2091,15 +2091,17 @@ fn presentation_property(tag: Tag, name: Atom) -> Option<Property> {
 /// as author-level declarations (empty for other elements).
 fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 	let mut out = SmallVec::new();
+	if n.attrs.is_empty() {
+		return out;
+	}
 	let Some(tag) = n.tag() else {
 		return out;
 	};
 	if !(tag == Tag::Svg || tag.is_svg_content()) {
 		return out;
 	}
-	if let Some(space) = n
-		.attr(Atom::new("xml:space"))
-		.and_then(crate::AttrValue::text)
+	if let Some(atom) = Atom::lookup("xml:space")
+		&& let Some(space) = n.attr(atom).and_then(crate::AttrValue::text)
 		&& let Some(space) = stencil_svg::eval::xml_space(&space)
 	{
 		out.push(css::Declaration {
@@ -2117,7 +2119,8 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 		("marker", Property::MarkerStart, &[Property::MarkerMid, Property::MarkerEnd][..]),
 		("overflow", Property::OverflowX, &[Property::OverflowY][..]),
 	] {
-		if let Some(value) = n.attr(Atom::new(attr)).and_then(crate::AttrValue::text)
+		if let Some(atom) = Atom::lookup(attr)
+			&& let Some(value) = n.attr(atom).and_then(crate::AttrValue::text)
 			&& let Some(value) = css::svg::parse_presentation(first, &value)
 		{
 			for property in std::iter::once(first).chain(others.iter().copied()) {
@@ -2954,7 +2957,11 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let new = if let Some(style) = shared {
 			Cascaded::Shared(style)
 		} else {
-			let hints = presentational_hints(n);
+			let hints = if hinted {
+				presentational_hints(n)
+			} else {
+				SmallVec::new()
+			};
 			let input = CascadeInput {
 				matched: &n.style.cache.matched,
 				pseudo: None,
@@ -3803,26 +3810,26 @@ fn finalize(
 	}
 	let n = &doc.nodes[node];
 	let base = Rc::clone(&n.style.base);
+	let anim_overlay = n.anim.overlay();
 	let mut overlay: Longhands = [0; WORDS];
-	for (property, _) in n.anim.overlay() {
-		let i = property.index();
-		overlay[i / 64] |= 1 << (i % 64);
-	}
-	let candidates: Longhands = std::array::from_fn(|i| overlay[i] | n.style.cache.overlay[i]);
-	// Only overlay properties can differ from the base: skip the copy when
-	// none does.
-	let overlaid = n
-		.anim
-		.overlay()
-		.iter()
-		.any(|(property, value)| base.get(*property) != value);
-	let computed = if overlaid {
-		let mut effective = (*base).clone();
-		overlay_lengths(doc, node, &mut effective);
-		Rc::new(effective)
-	} else {
+	let computed = if anim_overlay.is_empty() {
 		base
+	} else {
+		let mut overlaid = false;
+		for (property, value) in anim_overlay {
+			let i = property.index();
+			overlay[i / 64] |= 1 << (i % 64);
+			overlaid |= !groups::value_eq(base.get(*property), value);
+		}
+		if overlaid {
+			let mut effective = (*base).clone();
+			overlay_lengths(doc, node, &mut effective);
+			Rc::new(effective)
+		} else {
+			base
+		}
 	};
+	let candidates: Longhands = std::array::from_fn(|i| overlay[i] | n.style.cache.overlay[i]);
 	let old = Rc::clone(&doc.nodes[node].style.computed);
 	doc.nodes[node].style.cache.overlay = overlay;
 	if !first && Rc::ptr_eq(&old, &computed) {
@@ -3903,7 +3910,7 @@ fn finalize(
 		crate::visibility::styled(doc, node, was, is);
 	}
 	restyled_boundary(doc, node, &old, &computed);
-	if old.get(Property::Perspective) != computed.get(Property::Perspective) {
+	if !groups::value_eq(old.get(Property::Perspective), computed.get(Property::Perspective)) {
 		doc.paint.invalidate_slot_environment();
 	}
 	doc.restyle_fragments(node, &old, &computed);
@@ -4219,12 +4226,11 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 				.any(|d| matches!(d.value, DeclValue::Custom { .. }))
 		});
 	let vars = if has_own_custom {
-		let hints = presentational_hints(n);
 		let input = CascadeInput {
 			matched:     &n.style.cache.matched,
 			pseudo:      None,
 			inline:      n.inline.as_deref(),
-			hints:       &hints,
+			hints:       &[],
 			parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
 			initial:     &doc.styles.initial,
 			lengths:     lengths(doc, node == doc.root()),
@@ -4297,6 +4303,29 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	let n = &doc.nodes[node];
 	let host = Rc::clone(&n.style.computed);
 	let matched = n.style.cache.matched.as_slice();
+	let has_pseudo_rules = matched.iter().any(|m| m.pseudo.is_some());
+	let list_marker = !host.is(Property::Display, Keyword::None)
+		&& host.is(Property::Display, Keyword::ListItem)
+		&& !host.is(Property::ListStyleType, Keyword::None);
+	if !has_pseudo_rules && !list_marker {
+		let style = &mut doc.nodes[node].style;
+		let highlights_changed = style.spelling_error.is_some() || !style.highlights.is_empty();
+		let scrollbar_changed = style.hide_scrollbar;
+		style.before = None;
+		style.after = None;
+		style.marker = None;
+		style.placeholder = None;
+		style.selection = None;
+		style.spelling_error = None;
+		if !style.highlights.is_empty() {
+			style.highlights = Box::default();
+		}
+		style.hide_scrollbar = false;
+		if scrollbar_changed || highlights_changed {
+			doc.mark_repaint(node);
+		}
+		return;
+	}
 	let styles = &doc.styles;
 	let run =
 		|kind: PseudoElement, parent: &ComputedStyle, blockify: bool, old_values: Option<&Values>| {

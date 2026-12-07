@@ -23,7 +23,10 @@
 use std::{
 	cell::{Cell, OnceCell},
 	rc::Rc,
-	sync::atomic::{AtomicU32, Ordering},
+	sync::{
+		Arc,
+		atomic::{AtomicU32, Ordering},
+	},
 };
 
 use super::ComputedStyle;
@@ -408,6 +411,36 @@ pub(super) fn initial_value(p: Property) -> Value {
 	p.initial().unwrap_or(Value::Keyword(Keyword::Auto))
 }
 
+/// Value equality that short-circuits shared `Rc`/`Arc` payloads by pointer
+/// before comparing element by element (matching [`Values`]'s `Rc::ptr_eq`
+/// shortcut at the group level).
+#[inline]
+pub(super) fn value_eq(a: &Value, b: &Value) -> bool {
+	match (a, b) {
+		(Value::Images(x), Value::Images(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Positions(x), Value::Positions(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Sizes(x), Value::Sizes(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Repeats(x), Value::Repeats(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Keywords(x), Value::Keywords(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Timings(x), Value::Timings(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Times(x), Value::Times(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::TransitionProperties(x), Value::TransitionProperties(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::AnimationNames(x), Value::AnimationNames(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::IterationCounts(x), Value::IterationCounts(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Timelines(x), Value::Timelines(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::Ranges(x), Value::Ranges(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::FontFamilies(x), Value::FontFamilies(y)) if Rc::ptr_eq(x, y) => true,
+		(Value::FontVariations(x), Value::FontVariations(y)) if Arc::ptr_eq(x, y) => true,
+		_ => a == b,
+	}
+}
+
+/// Element-wise [`value_eq`] over two equal-length value slices.
+#[inline]
+fn slice_eq(a: &[Value], b: &[Value]) -> bool {
+	a.len() == b.len() && a.iter().zip(b).all(|(x, y)| value_eq(x, y))
+}
+
 /// The bit of longhand `p`'s group in a set of groups: built-in groups take
 /// bits `0..GROUP_COUNT`, the registered reset and inherited groups the next
 /// two ([`Values::departs`]).
@@ -482,12 +515,12 @@ impl Values {
 	fn registered_eq(&self, other: &Self, g: usize) -> bool {
 		let (a, b) = (&self.registered[g], &other.registered[g]);
 		if a.len() == b.len() {
-			return Rc::ptr_eq(a, b) || a == b;
+			return Rc::ptr_eq(a, b) || slice_eq(a, b);
 		}
 		members(g)
 			.enumerate()
 			.take(a.len().max(b.len()))
-			.all(|(i, p)| self.registered_at(g, i, p) == other.registered_at(g, i, p))
+			.all(|(i, p)| value_eq(self.registered_at(g, i, p), other.registered_at(g, i, p)))
 	}
 
 	/// The value of longhand `p`.
@@ -544,7 +577,7 @@ impl Values {
 	/// that value already.
 	#[inline]
 	pub(super) fn set(&mut self, p: Property, value: Value) {
-		if *self.get(p) != value {
+		if !value_eq(self.get(p), &value) {
 			self.store(p, value);
 		}
 	}
@@ -552,7 +585,7 @@ impl Values {
 	/// [`Self::set`] with a copy of `value`, made only when it differs.
 	#[inline]
 	pub(super) fn copy(&mut self, p: Property, value: &Value) {
-		if self.get(p) != value {
+		if !value_eq(self.get(p), value) {
 			self.store(p, value.clone());
 		}
 	}
@@ -581,7 +614,7 @@ impl Values {
 		self.groups[FIRST_INHERITED..]
 			.iter()
 			.zip(&other.groups[FIRST_INHERITED..])
-			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
+			.all(|(a, b)| Rc::ptr_eq(a, b) || slice_eq(a, b))
 			&& self.registered_eq(other, 1)
 	}
 
@@ -593,7 +626,7 @@ impl Values {
 				continue;
 			}
 			for (&p, (x, y)) in GROUPS[g].iter().zip(a.iter().zip(b.iter())) {
-				if x != y {
+				if !value_eq(x, y) {
 					f(p);
 				}
 			}
@@ -603,7 +636,7 @@ impl Values {
 				continue;
 			}
 			for (i, p) in members(g).enumerate().take(a.len().max(b.len())) {
-				if self.registered_at(g, i, p) != other.registered_at(g, i, p) {
+				if !value_eq(self.registered_at(g, i, p), other.registered_at(g, i, p)) {
 					f(p);
 				}
 			}
@@ -617,14 +650,15 @@ impl PartialEq for Values {
 			.groups
 			.iter()
 			.zip(&other.groups)
-			.all(|(a, b)| Rc::ptr_eq(a, b) || a == b)
+			.all(|(a, b)| Rc::ptr_eq(a, b) || slice_eq(a, b))
 			&& (0..2).all(|g| self.registered_eq(other, g))
 	}
 }
 thread_local! {
-	/// Reusable per-group staging buffers for [`ValuesDraft`].
-	static SCRATCH: Cell<[Vec<Value>; GROUP_COUNT]> =
-		const { Cell::new([const { Vec::new() }; GROUP_COUNT]) };
+	/// Reusable per-group staging buffers for [`ValuesDraft`], boxed so
+	/// taking and returning them is a single pointer move instead of moving
+	/// and dropping every `Vec` per cascade.
+	static SCRATCH: Cell<Option<Box<[Vec<Value>; GROUP_COUNT]>>> = const { Cell::new(None) };
 }
 
 /// Stages longhand writes during a cascade so each modified group allocates
@@ -636,7 +670,7 @@ pub(super) struct ValuesDraft<'a> {
 	/// Starting registered groups (`reset`, `inherited`).
 	reg_base:      [&'a Rc<[Value]>; 2],
 	/// Per-group scratch buffers, returned to [`SCRATCH`] on drop.
-	scratch:       [Vec<Value>; GROUP_COUNT],
+	scratch:       Option<Box<[Vec<Value>; GROUP_COUNT]>>,
 	/// Bitset of built-in groups staged in `scratch`.
 	dirty:         u32,
 	/// First proven difference from each base, or `u8::MAX` if unknown.
@@ -653,6 +687,9 @@ impl<'a> ValuesDraft<'a> {
 	/// Starts staging values sharing inherited groups with `inherited` and
 	/// reset groups with `reset`.
 	pub(super) fn new(inherited: &'a Values, reset: &'a Values) -> Self {
+		let scratch = SCRATCH
+			.take()
+			.unwrap_or_else(|| Box::new([const { Vec::new() }; GROUP_COUNT]));
 		Self {
 			base:          std::array::from_fn(|g| {
 				if GROUP_INHERITED[g] {
@@ -662,13 +699,31 @@ impl<'a> ValuesDraft<'a> {
 				}
 			}),
 			reg_base:      [&reset.registered[0], &inherited.registered[1]],
-			scratch:       SCRATCH.take(),
+			scratch:       Some(scratch),
 			dirty:         0,
 			first_diff:    [u8::MAX; GROUP_COUNT],
 			reg_dirty:     [None, None],
 			reg_rewritten: 0,
 			late:          OnceCell::new(),
 		}
+	}
+
+	/// The borrowed scratch buffers (always `Some` until [`Drop`]).
+	#[inline]
+	fn scratch(&self) -> &[Vec<Value>; GROUP_COUNT] {
+		self
+			.scratch
+			.as_deref()
+			.expect("ValuesDraft scratch present")
+	}
+
+	/// Mutable reference to the scratch buffers (always `Some` until [`Drop`]).
+	#[inline]
+	fn scratch_mut(&mut self) -> &mut [Vec<Value>; GROUP_COUNT] {
+		self
+			.scratch
+			.as_deref_mut()
+			.expect("ValuesDraft scratch present")
 	}
 
 	/// The current staged value of longhand `p`.
@@ -678,7 +733,7 @@ impl<'a> ValuesDraft<'a> {
 			let g = usize::from(g);
 			let i = usize::from(i);
 			if self.dirty & (1 << g) != 0 {
-				return &self.scratch[g][i];
+				return &self.scratch()[g][i];
 			}
 			return &self.base[g][i];
 		}
@@ -697,12 +752,13 @@ impl<'a> ValuesDraft<'a> {
 			let bit = 1u32 << g;
 			if self.dirty & bit == 0 {
 				self.dirty |= bit;
-				self.scratch[g].extend_from_slice(self.base[g]);
+				let base = self.base[g];
+				self.scratch_mut()[g].extend_from_slice(base);
 			}
 			if self.first_diff[g] == i {
 				self.first_diff[g] = u8::MAX;
 			}
-			return &mut self.scratch[g][usize::from(i)];
+			return &mut self.scratch_mut()[g][usize::from(i)];
 		}
 		let (g, i) = registered_place(p);
 		self.reg_rewritten |= 1 << g;
@@ -728,8 +784,8 @@ impl<'a> ValuesDraft<'a> {
 				self.dirty |= bit;
 				self.first_diff[g] = i;
 				let i = usize::from(i);
-				let base = &self.base[g];
-				let scratch = &mut self.scratch[g];
+				let base = self.base[g];
+				let scratch = &mut self.scratch_mut()[g];
 				scratch.reserve(base.len());
 				scratch.extend_from_slice(&base[..i]);
 				scratch.push(value);
@@ -738,7 +794,7 @@ impl<'a> ValuesDraft<'a> {
 				if self.first_diff[g] == i {
 					self.first_diff[g] = u8::MAX;
 				}
-				self.scratch[g][usize::from(i)] = value;
+				self.scratch_mut()[g][usize::from(i)] = value;
 			}
 			return;
 		}
@@ -758,7 +814,7 @@ impl<'a> ValuesDraft<'a> {
 	/// Sets longhand `p` to `value` unless it already holds that value.
 	#[inline]
 	pub(super) fn set(&mut self, p: Property, value: Value) {
-		if *self.get(p) != value {
+		if !value_eq(self.get(p), &value) {
 			self.store(p, value);
 		}
 	}
@@ -766,7 +822,7 @@ impl<'a> ValuesDraft<'a> {
 	/// [`Self::set`] cloning `value` only when it differs.
 	#[inline]
 	pub(super) fn copy(&mut self, p: Property, value: &Value) {
-		if self.get(p) != value {
+		if !value_eq(self.get(p), value) {
 			self.store(p, value.clone());
 		}
 	}
@@ -774,21 +830,28 @@ impl<'a> ValuesDraft<'a> {
 	/// Builds [`Values`], reusing equal groups from `old` (or `base` when
 	/// rewritten back) without allocating new `Rc<[Value]>`s.
 	pub(super) fn finish(mut self, old: Option<&Values>) -> Values {
+		let scratch_all = self
+			.scratch
+			.as_deref_mut()
+			.expect("ValuesDraft scratch present");
+		let dirty = self.dirty;
+		let first_diff = &self.first_diff;
+		let base_all = &self.base;
 		let groups = std::array::from_fn(|g| {
 			let bit = 1u32 << g;
-			if self.dirty & bit == 0 {
-				return Rc::clone(self.base[g]);
+			if dirty & bit == 0 {
+				return Rc::clone(base_all[g]);
 			}
-			let base = self.base[g];
-			let scratch = &mut self.scratch[g];
+			let base = base_all[g];
+			let scratch = &mut scratch_all[g];
 			let previous = old
 				.map(|old| &old.groups[g])
 				.filter(|old| !Rc::ptr_eq(old, base));
 			let rc = if let Some(previous) = previous
-				&& previous.as_ref() == scratch.as_slice()
+				&& slice_eq(previous, scratch)
 			{
 				Rc::clone(previous)
-			} else if self.first_diff[g] == u8::MAX && base.as_ref() == scratch.as_slice() {
+			} else if first_diff[g] == u8::MAX && slice_eq(base, scratch) {
 				Rc::clone(base)
 			} else {
 				scratch.drain(..).collect()
@@ -804,10 +867,10 @@ impl<'a> ValuesDraft<'a> {
 			let rewritten = self.reg_rewritten & (1 << g) != 0;
 			if let Some(old) = old
 				&& (!Rc::ptr_eq(&old.registered[g], self.reg_base[g]) || rewritten)
-				&& old.registered[g].as_ref() == reg.as_slice()
+				&& slice_eq(&old.registered[g], &reg)
 			{
 				Rc::clone(&old.registered[g])
-			} else if rewritten && reg.as_slice() == self.reg_base[g].as_ref() {
+			} else if rewritten && slice_eq(&reg, self.reg_base[g]) {
 				Rc::clone(self.reg_base[g])
 			} else {
 				reg.into_iter().collect()
@@ -819,13 +882,14 @@ impl<'a> ValuesDraft<'a> {
 
 impl Drop for ValuesDraft<'_> {
 	fn drop(&mut self) {
-		let mut d = self.dirty;
-		while d != 0 {
-			let g = d.trailing_zeros() as usize;
-			d &= d - 1;
-			self.scratch[g].clear();
+		if let Some(mut scratch) = self.scratch.take() {
+			let mut d = self.dirty;
+			while d != 0 {
+				let g = d.trailing_zeros() as usize;
+				d &= d - 1;
+				scratch[g].clear();
+			}
+			SCRATCH.set(Some(scratch));
 		}
-		let empty = std::mem::replace(&mut self.scratch, [const { Vec::new() }; GROUP_COUNT]);
-		SCRATCH.set(empty);
 	}
 }

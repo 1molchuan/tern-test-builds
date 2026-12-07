@@ -417,6 +417,9 @@ struct Entry {
 	state:    ElementState,
 	/// Once the state is checked the filing proves the whole subject.
 	proven:   bool,
+	/// Single-compound selector whose subject is already proven: no
+	/// `matches_candidate` call needed after `state` passes.
+	trivial:  bool,
 }
 
 /// An author sheet's registration: the rules it filed and the `@keyframes`
@@ -604,8 +607,15 @@ impl RuleIndex {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
 		let (filing, state, proven) = compiled.filing();
-		let entry =
-			|| Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state, proven };
+		let trivial = proven && compiled.is_single();
+		let entry = || Entry {
+			filter: filter.clone(),
+			rule: Rc::clone(rule),
+			selector,
+			state,
+			proven,
+			trivial,
+		};
 		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
 			Filing::Parent(keys) => keys
@@ -1278,7 +1288,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			if !selector.matches_candidate(doc, node, entry.proven) {
+			if !entry.trivial && !selector.matches_candidate(doc, node, entry.proven) {
 				continue;
 			}
 			note(&doc.styles, rule);

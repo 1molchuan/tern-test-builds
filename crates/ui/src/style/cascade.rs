@@ -14,8 +14,9 @@ use super::{
 	ComputedStyle, InlineStyle, Longhands, Vars, font_selection, for_each_longhand,
 	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
-	resolve::{Expanded, resolve_picking},
+	resolve::{Expanded, resolve_picking_tracking},
 	sheet::{Matched, SheetOrigin},
+	vars::Flat as VarsBase,
 };
 use crate::{
 	css::{
@@ -383,7 +384,7 @@ fn custom_properties(
 			let value = match raw.trim() {
 				"initial" => None,
 				"inherit" | "unset" => get(name).map(Cow::Borrowed),
-				raw if css::contains_var(raw) => css::substitute_vars(raw, &lookup).map(Cow::Owned),
+				raw if has_var_bytes(raw) => css::substitute_vars(raw, &lookup).map(Cow::Owned),
 				raw => Some(Cow::Borrowed(raw)),
 			};
 			(name, value)
@@ -405,6 +406,17 @@ fn custom_properties(
 /// A custom property an element declares and its substituted value (`None`:
 /// guaranteed-invalid), borrowed until it goes into a new map.
 type Own<'a> = (&'a str, Option<Cow<'a, str>>);
+
+/// Fast ASCII check for a `var(` substring (case-insensitive).
+/// `css::substitute_vars` scans for literal `var(` (not CSS-escaped names) and
+/// skips strings/comments itself, so a value without `var(` never substitutes
+/// anything and skips full `cssparser` tokenization.
+#[inline]
+fn has_var_bytes(raw: &str) -> bool {
+	raw.as_bytes()
+		.windows(4)
+		.any(|w| w.eq_ignore_ascii_case(b"var("))
+}
 
 /// Turns declared values into computed values.
 #[expect(
@@ -454,6 +466,7 @@ fn compute(
 	let mut declared_values = DECLARED_VALUES.take();
 	let mut declared_zoom = None;
 	let mut declared_size = None;
+	let mut line = None;
 	let mut fresh: Longhands = [0; WORDS];
 	// Longhands whose value is the parent's.
 	let mut inherited: Longhands = std::array::from_fn(|w| inherits[w] & !declared.mask[w]);
@@ -517,6 +530,8 @@ fn compute(
 					match p {
 						Property::Zoom => declared_zoom = Some(value),
 						Property::FontSize => declared_size = Some(value),
+						Property::LineHeight => line = Some(value),
+						_ if font_property(p) || unitless(&value) => values.set(p, value),
 						_ => declared_values.push((p, value)),
 					}
 				},
@@ -554,18 +569,6 @@ fn compute(
 				absolutize(values.get_mut(p), &mut units);
 			}
 		});
-	}
-	// Install the font-selection properties before measuring any current-font
-	// unit. The common plain declarations were copied above without cloning.
-	let mut line = None;
-	for (p, value) in
-		declared_values.extract_if(.., |(p, _)| font_property(*p) || *p == Property::LineHeight)
-	{
-		if p == Property::LineHeight {
-			line = Some(value);
-		} else {
-			values.set(p, value);
-		}
 	}
 	if let Value::Keyword(k @ (Keyword::Bolder | Keyword::Lighter)) =
 		*values.get(Property::FontWeight)
@@ -700,14 +703,28 @@ const fn unitless(value: &Value) -> bool {
 			| Value::Integer(_)
 			| Value::Percentage(_)
 			| Value::Time(_)
+			| Value::CaretAnimation(_)
+			| Value::NumberPair(_)
+			| Value::TextFit(_)
+			| Value::Url(_)
+			| Value::PaintUrl(_)
+			| Value::SvgPath(_)
+			| Value::Repeats(_)
 			| Value::Keywords(_)
 			| Value::FontFamilies(_)
+			| Value::FontVariations(_)
+			| Value::FontOblique(_)
+			| Value::Content(_)
+			| Value::Idents(_)
+			| Value::Colors(_)
+			| Value::Str(_)
 			| Value::Timings(_)
 			| Value::Times(_)
 			| Value::TransitionProperties(_)
 			| Value::AnimationNames(_)
 			| Value::IterationCounts(_)
 			| Value::Timelines(_)
+			| Value::GridPlacement(..)
 			| Value::Ident(_)
 	)
 }
@@ -727,8 +744,25 @@ struct Resolution {
 	picked:   bool,
 }
 
+/// A [`resolve`] result valid for any [`Vars`] sharing `base` whose `delta`
+/// overrides none of the custom properties in `reads`.
+struct BaseResolution {
+	/// The shared base table, held weakly so its address cannot be reused
+	/// while cached.
+	base:     Weak<VarsBase>,
+	/// The declared text.
+	raw:      Box<str>,
+	/// Conservative [`super::vars::bit`] mask of every custom property name
+	/// looked up during substitution.
+	reads:    u64,
+	/// What it resolved to.
+	expanded: Option<Expanded>,
+	/// Whether it picked a `light-dark()` branch.
+	picked:   bool,
+}
+
 /// The property, whether the scheme is dark, and the addresses of the custom
-/// properties and of the declared text, with its length.
+/// properties (or their shared base) and of the declared text, with its length.
 type ResolutionKey = (Property, bool, usize, usize, usize);
 
 /// [`Resolution`]s kept at most; the memo starts over past it.
@@ -737,8 +771,11 @@ const RESOLUTIONS: usize = 2048;
 /// [`resolve`] results by declaration, custom properties and scheme.
 #[derive(Default)]
 struct Resolutions {
-	/// The results.
+	/// Exact-`Vars` results.
 	entries:       HashMap<ResolutionKey, Resolution>,
+	/// Base-`Vars` results, shared across elements whose `delta` does not
+	/// touch any custom property read by the declaration.
+	base_entries:  HashMap<ResolutionKey, BaseResolution>,
 	/// [`css::registrations`] when they were computed.
 	registrations: usize,
 }
@@ -757,9 +794,10 @@ thread_local! {
 /// The result is a pure function of the property, the declared text, the
 /// values in `vars` (a map is never changed once shared), the scheme and
 /// the registered longhands and functions. An entry is used only for the
-/// same `vars` allocation and equal text, and all go when something
-/// registers. Also returns whether it picked a `light-dark()` branch
-/// ([`resolve_picking`]).
+/// same `vars` allocation (or the same shared `Vars` base when neither the
+/// cached resolution nor `vars`'s delta touches any looked-up variable) and
+/// equal text, and all go when something registers. Also returns whether it
+/// picked a `light-dark()` branch ([`resolve_picking`]).
 fn resolve_kept(
 	property: Property,
 	raw: &str,
@@ -767,34 +805,63 @@ fn resolve_kept(
 	scheme: Scheme,
 ) -> (Option<Expanded>, bool) {
 	let dark = scheme == Scheme::Dark;
-	let key = (property, dark, Rc::as_ptr(vars).addr(), raw.as_ptr().addr(), raw.len());
+	let raw_addr = raw.as_ptr().addr();
+	let key = (property, dark, Rc::as_ptr(vars).addr(), raw_addr, raw.len());
+	let (base_addr, delta_bits) = vars.base_key();
+	let base_key = (property, dark, base_addr, raw_addr, raw.len());
 	let registrations = css::registrations();
 	let kept = RESOLVED.with_borrow_mut(|memo| {
 		if memo.registrations != registrations {
 			memo.entries.clear();
+			memo.base_entries.clear();
 			memo.registrations = registrations;
 		}
-		memo
+		if let Some(hit) = memo
 			.entries
 			.get(&key)
 			.filter(|hit| std::ptr::eq(hit.vars.as_ptr(), Rc::as_ptr(vars)) && *hit.raw == *raw)
+		{
+			return Some((hit.expanded.clone(), hit.picked));
+		}
+		memo
+			.base_entries
+			.get(&base_key)
+			.filter(|hit| {
+				hit.base.as_ptr().addr() == base_addr
+					&& (hit.reads & delta_bits) == 0
+					&& *hit.raw == *raw
+			})
 			.map(|hit| (hit.expanded.clone(), hit.picked))
 	});
 	if let Some(kept) = kept {
 		return kept;
 	}
-	let (expanded, picked) = resolve_picking(property, raw, vars, scheme);
+	let (expanded, picked, reads) = resolve_picking_tracking(property, raw, vars, scheme);
 	RESOLVED.with_borrow_mut(|memo| {
 		if memo.entries.len() >= RESOLUTIONS {
 			memo.entries.clear();
 		}
-		let resolution = Resolution {
-			vars: Rc::downgrade(vars),
-			raw: raw.into(),
-			expanded: expanded.clone(),
-			picked,
-		};
-		memo.entries.insert(key, resolution);
+		if memo.base_entries.len() >= RESOLUTIONS {
+			memo.base_entries.clear();
+		}
+		if (reads & delta_bits) == 0 {
+			let (_, base, _) = vars.base_weak();
+			memo.base_entries.insert(base_key, BaseResolution {
+				base,
+				raw: raw.into(),
+				reads,
+				expanded: expanded.clone(),
+				picked,
+			});
+		} else {
+			let resolution = Resolution {
+				vars: Rc::downgrade(vars),
+				raw: raw.into(),
+				expanded: expanded.clone(),
+				picked,
+			};
+			memo.entries.insert(key, resolution);
+		}
 	});
 	(expanded, picked)
 }

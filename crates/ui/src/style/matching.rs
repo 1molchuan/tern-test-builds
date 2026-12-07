@@ -2076,6 +2076,12 @@ impl CompiledSelector {
 		})
 	}
 
+	/// Whether this selector has only a single compound (no combinators).
+	#[inline]
+	pub(super) const fn is_single(&self) -> bool {
+		self.parts.len() == 1
+	}
+
 	/// Matches an indexed candidate, reusing any subject proof.
 	pub(super) fn matches_candidate(&self, doc: &Document, id: NodeId, proven: bool) -> bool {
 		SelectorMatcher(MatchCx { doc }).matches(&self.parts, id, SelectorScope::Document, proven)
@@ -2298,18 +2304,28 @@ impl CompiledCompound {
 			})
 	}
 
-	/// A subject with only state flags and at most one tag, id, class or
-	/// `:root` test needs no compound match: when that test is present,
-	/// its own bucket must have supplied the candidate. A parent bucket
-	/// proves nothing about the subject. In particular, keep testing
-	/// attributes (the bucket may only require the name) and `:is()`
-	/// alternatives (the key may be just one test of an alternative).
+	/// A subject with only state flags and at most one tag, id, class,
+	/// `:root`, exact case-sensitive `[name=value]`, or presence `[name]`
+	/// test needs no compound match: when that test is present, its own
+	/// bucket must have supplied the candidate. A parent bucket proves
+	/// nothing about the subject. `:is()` alternatives keep testing (the
+	/// key may be just one test of an alternative).
 	fn proven_after_filing(&self, own_bucket: bool) -> bool {
-		if self.never || !self.attrs.is_empty() {
+		if self.never {
 			return false;
 		}
 		let mut keys =
 			self.classes.len() + usize::from(self.tag.is_some()) + usize::from(self.id.is_some());
+		match self.attrs.as_slice() {
+			[] => {},
+			[(_, a)]
+				if a.op == css::AttrOp::Exists
+					|| (a.op == css::AttrOp::Equals && !a.case_insensitive) =>
+			{
+				keys += 1;
+			},
+			_ => return false,
+		}
 		for pseudo in &self.pseudo {
 			match pseudo {
 				CompiledPseudo::State(_) => {},
@@ -3164,38 +3180,47 @@ fn element_features(node: &Node, values: &BloomValues, mut f: impl FnMut(u32)) {
 	}
 }
 
-/// Number of slots in the ancestor bloom filter (a power of two).
-const BLOOM_SLOTS: usize = 4096;
-/// Mask selecting a slot from hash bits.
+/// Number of 64-bit words in the 4096-bit ancestor bloom filter.
+const BLOOM_WORDS: usize = 64;
+/// Mask selecting a slot from hash bits (0..4096).
 const BLOOM_MASK: u32 = 4095;
 
 /// Membership filter over the current ancestor path. Descending records
-/// only newly occupied slots, so ascending never rehashes an element.
-#[derive(Debug, Default)]
+/// only newly occupied bits, so ascending never rehashes an element.
+#[derive(Debug)]
 pub(super) struct Bloom {
-	occupied: Vec<u8>,
+	occupied: [u64; BLOOM_WORDS],
 	trail:    Vec<u16>,
 	/// Which attribute values need to be represented in the filter.
 	values:   BloomValues,
+}
+
+impl Default for Bloom {
+	fn default() -> Self {
+		Self { occupied: [0; BLOOM_WORDS], trail: Vec::new(), values: BloomValues::default() }
+	}
 }
 
 impl Bloom {
 	/// Reuses an empty filter after a walk or a partial ancestor-path read.
 	pub(super) fn ensure(&mut self, values: BloomValues) {
 		self.values = values;
-		self.occupied.resize(BLOOM_SLOTS, 0);
 		self.pop(0);
 	}
 
-	/// The two counter slots of a hash.
+	/// The two bit slots of a hash.
+	#[inline]
 	const fn slots(hash: u32) -> [usize; 2] {
 		[(hash & BLOOM_MASK) as usize, ((hash >> 12) & BLOOM_MASK) as usize]
 	}
 
 	/// Whether a feature may be present.
+	#[inline]
 	fn may_contain(&self, hash: u32) -> bool {
 		let [a, b] = Self::slots(hash);
-		self.occupied[a] & self.occupied[b] != 0
+		let wa = (self.occupied[a >> 6] >> (a & 63)) & 1;
+		let wb = (self.occupied[b >> 6] >> (b & 63)) & 1;
+		(wa & wb) != 0
 	}
 
 	/// Adds an element's features (entering its subtree).
@@ -3203,8 +3228,10 @@ impl Bloom {
 		let start = self.trail.len();
 		element_features(node, &self.values, |h| {
 			for slot in Self::slots(h) {
-				if self.occupied[slot] == 0 {
-					self.occupied[slot] = 1;
+				let word = &mut self.occupied[slot >> 6];
+				let bit = 1u64 << (slot & 63);
+				if *word & bit == 0 {
+					*word |= bit;
 					#[expect(clippy::cast_possible_truncation, reason = "12-bit bloom slot")]
 					self.trail.push(slot as u16);
 				}
@@ -3216,7 +3243,8 @@ impl Bloom {
 	/// Restores the filter to the checkpoint returned by [`Self::push`].
 	pub(super) fn pop(&mut self, start: usize) {
 		for slot in self.trail.drain(start..) {
-			self.occupied[usize::from(slot)] = 0;
+			let slot = usize::from(slot);
+			self.occupied[slot >> 6] &= !(1u64 << (slot & 63));
 		}
 	}
 }

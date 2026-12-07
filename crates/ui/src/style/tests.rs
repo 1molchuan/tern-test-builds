@@ -3855,3 +3855,62 @@ fn inline_writes_recascade_without_rematching() {
 	assert_eq!(px(&doc.node(pseudo).style.computed, Property::MarginLeft), 7.0);
 	assert_eq!(doc.node(host).style.cache.matched.as_ptr(), matched, "still no re-match");
 }
+
+/// Base-level `resolve_kept` caching shares resolutions across elements with
+/// unrelated custom-property deltas, yet never reuses a base entry when a
+/// delta overrides a direct or fallback `var()` dependency.
+#[test]
+fn resolve_kept_base_memo_respects_direct_and_fallback_deltas() {
+	let mut doc = doc_with(
+		":root{--b:10px;--c:1px;--d:2px;--e:3px;--f:4px}
+		 .box{margin-left:var(--a, var(--b))}",
+	);
+	let body = doc.body();
+	let unrelated = el(&mut doc, body, Tag::Div, "box");
+	doc.style(unrelated).var("--other", "1");
+	let direct = el(&mut doc, body, Tag::Div, "box");
+	doc.style(direct).var("--a", "20px");
+	let fallback = el(&mut doc, body, Tag::Div, "box");
+	doc.style(fallback).var("--b", "30px");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, unrelated), Property::MarginLeft), 10.0);
+	assert_eq!(px(&style(&mut doc, direct), Property::MarginLeft), 20.0);
+	assert_eq!(px(&style(&mut doc, fallback), Property::MarginLeft), 30.0);
+	// Mutating the base fallback variable invalidates base-cached entries.
+	doc.style(doc.root()).var("--b", "40px");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, unrelated), Property::MarginLeft), 40.0);
+	assert_eq!(px(&style(&mut doc, direct), Property::MarginLeft), 20.0);
+	assert_eq!(px(&style(&mut doc, fallback), Property::MarginLeft), 30.0);
+}
+
+/// Single-attribute selectors filed as proven (`[name]`, `[name=value]`) match
+/// only matching attribute states, including boolean `false` and value edits.
+#[test]
+fn proven_attribute_buckets_match_exact_and_presence_states() {
+	let mut doc = doc_with(
+		"[data-mode=dark]{margin-left:12px}
+		 [data-flag]{margin-top:8px}
+		 [data-mode=dark i]{margin-right:4px}",
+	);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "");
+	let b = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(a, "data-mode", "dark");
+	doc.set_attr(a, "data-flag", true);
+	doc.set_attr(b, "data-mode", "DARK");
+	doc.set_attr(b, "data-flag", false);
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 12.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginTop), 8.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginRight), 4.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginTop), 0.0);
+	assert_eq!(px(&style(&mut doc, b), Property::MarginRight), 4.0);
+	doc.set_attr(a, "data-mode", "light");
+	doc.set_attr(a, "data-flag", false);
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginTop), 0.0);
+	assert_eq!(px(&style(&mut doc, a), Property::MarginRight), 0.0);
+}
