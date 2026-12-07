@@ -1010,6 +1010,7 @@ mod tests {
 	#[test]
 	fn a_nan_scroll_offset_leaves_the_visible_part_measurable() {
 		let mut doc = Document::new();
+		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 		let css = "html,body{margin:0}.port{height:100px;overflow:auto}.leaf{height:300px}";
 		assert!(doc.add_sheet("t.css", css).is_empty());
 		let body = doc.body();

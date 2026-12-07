@@ -79,7 +79,7 @@ impl Default for Planners {
 impl Planners {
 	/// Wake budget in ms. A late claim or a wait on a descheduled worker
 	/// raises the bar immediately; after 32 frames try the normal floor again.
-	pub(in crate::canvas) fn wake_ms(&self, frame: u64) -> f64 {
+	pub(in crate::canvas) const fn wake_ms(&self, frame: u64) -> f64 {
 		if frame.saturating_sub(self.late.0) < 32 {
 			self.late.1.max(HANDOFF_MS)
 		} else {

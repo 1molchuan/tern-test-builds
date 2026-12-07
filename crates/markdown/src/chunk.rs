@@ -106,7 +106,7 @@ impl ChunkIter<'_> {
 	/// or not, where [`chunk_iter`] waits for its `\n`: for a view that reads
 	/// a stream's paragraphs one at a time (a thought's steps). An append may
 	/// then change the chunk before the last too, as an unfinished line
-	/// turns out to continue it (`` `` `` growing into a bare fence).
+	/// turns out to continue it (an opening fence growing into a bare one).
 	#[must_use]
 	pub const fn eager(mut self) -> Self {
 		self.eager = true;

@@ -1035,7 +1035,8 @@ impl Daemon {
 					Ok(sampler) => sampler,
 					Err(error) => {
 						tracing::warn!(client = from, id, %error, "cannot start a process sampler");
-						let reply = ProcsReply::Failed(format!("Cannot start the process sampler: {error}"));
+						let reply =
+							ProcsReply::Failed(format!("Cannot start the process sampler: {error}"));
 						send_procs(&client.conn.tx, id, serde_json::to_string(&reply));
 						return;
 					},

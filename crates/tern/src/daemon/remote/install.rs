@@ -927,7 +927,8 @@ fn sudo_user() -> Option<String> {
 #[cfg(unix)]
 fn ask(user: &str) -> bool {
 	use std::io::Write as _;
-	// A closed terminal must not panic the prompt: nobody can answer, so it reads as "no".
+	// A closed terminal must not panic the prompt: nobody can answer, so it
+	// reads as "no".
 	if write!(
 		std::io::stderr().lock(),
 		"Tern logins need a rule in access.toml as well as the key in authorized_keys.\nLet the \

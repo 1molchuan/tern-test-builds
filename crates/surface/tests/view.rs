@@ -953,9 +953,10 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 	let mut pane = Pane::new();
 	pane.chat = Chat::Console;
 	// Distinct paragraphs: a step said again folds into its first.
-	let text: String = (1..=8)
-		.map(|i| format!("Opening paragraph {i}, which must remain visible.\n\n"))
-		.collect();
+	let mut text = String::new();
+	for i in 1..=8 {
+		let _ = write!(text, "Opening paragraph {i}, which must remain visible.\n\n");
+	}
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
 			"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
@@ -2721,7 +2722,10 @@ fn a_long_diff_mounts_only_its_rows_near_view() {
 #[test]
 fn a_diff_shrinking_as_it_starts_wrapping_draws_its_new_rows() {
 	let text = |n: usize| {
-		let added: String = (0..n).map(|i| format!("+line {i}\n")).collect();
+		let mut added = String::new();
+		for i in 0..n {
+			let _ = writeln!(added, "+line {i}");
+		}
 		format!("@@ -0,0 +1,{n} @@\n{added}")
 	};
 	let mut pane = Pane::new();
@@ -11104,7 +11108,7 @@ fn copying_richtext_preserves_atoms_and_exposes_only_plain_projections() {
 	assert!(html.contains(r#" alt="">"#));
 	assert!(html.contains(">@s:db</span>"));
 	assert!(html.contains(r#"data-omp-atom="{&quot;"#));
-	assert!(html.contains(r#"x&lt;&amp;\&quot;"#), "quotes in the atom JSON are escaped: {html}");
+	assert!(html.contains(r"x&lt;&amp;\&quot;"), "quotes in the atom JSON are escaped: {html}");
 	assert!(html.contains(">x&lt;&amp;\"@s:db</span>"));
 	assert!(!html.contains("#🔒") && !html.contains("#📄") && !html.contains("#📷"));
 

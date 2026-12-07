@@ -892,8 +892,7 @@ impl MarkdownEditor {
 		self.drain(ui, doc, &mut out);
 		overlay::update(self, ui);
 		// Every change is in `doc` already: the host hears of each.
-		out
-			.into_iter()
+		out.into_iter()
 			.filter_map(|d| match d {
 				Did::Edited(tx) => Some(tx),
 				_ => None,

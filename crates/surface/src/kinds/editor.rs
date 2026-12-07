@@ -185,7 +185,7 @@ pub struct Decor {
 	pub blob:      Option<String>,
 	/// Explicit indivisibility; absent means the old phone heuristic may apply.
 	pub atom:      Option<bool>,
-	/// Structured RichText payload, copied without interpreting it.
+	/// Structured `RichText` payload, copied without interpreting it.
 	pub rich_atom: Option<Value>,
 	/// Plain-text clipboard fallback for the range.
 	pub plain:     Option<String>,

@@ -1,5 +1,5 @@
 //! What a native copy or cut of an editor's text puts on the clipboard
-//! ([`super::edit`]): plain text for external apps and structured RichText
+//! ([`super::edit`]): plain text for external apps and structured `RichText`
 //! for another composer, with image bytes embedded in HTML.
 
 use std::{fmt::Write as _, ops::Range, sync::Arc};
@@ -43,7 +43,7 @@ pub struct CopiedDecor {
 	pub range:     Range<usize>,
 	/// The image blob, when one is available.
 	pub blob:      Option<String>,
-	/// The structured RichText atom.
+	/// The structured `RichText` atom.
 	pub rich_atom: Option<Value>,
 	/// External-app text in place of the displayed label.
 	pub plain:     Option<String>,
@@ -172,7 +172,7 @@ fn rich_json(text: &str, parts: &[Part<'_>]) -> Vec<u8> {
 		if let Some(atom) = part.atom {
 			wire.parts.push(WirePart::Atom(atom));
 		} else {
-			let plain = part.plain.unwrap_or(&text[part.range.clone()]);
+			let plain = part.plain.unwrap_or_else(|| &text[part.range.clone()]);
 			if !plain.is_empty() {
 				wire.parts.push(WirePart::Text(plain));
 			}
@@ -279,7 +279,7 @@ fn html(text: &str, parts: &[Part<'_>], surfaces: &Surfaces) -> String {
 	let mut nested = Vec::new();
 	for part in parts {
 		escape(&mut out, &text[at..part.range.start], false);
-		let label = part.plain.unwrap_or(&text[part.range.clone()]);
+		let label = part.plain.unwrap_or_else(|| &text[part.range.clone()]);
 		if let Some(image) = &part.image {
 			if let Some(n) = part.atom.and_then(|a| a.get("n")).and_then(Value::as_u64) {
 				emitted.push(n);

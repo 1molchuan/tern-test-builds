@@ -701,8 +701,8 @@ impl Worker {
 	fn spawn() -> Self {
 		let (jobs, requests) = flume::unbounded::<Job>();
 		let (finished, done) = flume::unbounded();
-		if let Err(error) = Builder::new("stencil-diagram-svg", Qos::User)
-			.spawn(move || work(&requests, &finished))
+		if let Err(error) =
+			Builder::new("stencil-diagram-svg", Qos::User).spawn(move || work(&requests, &finished))
 		{
 			tracing::warn!(%error, "cannot start the diagram SVG thread");
 		}

@@ -583,7 +583,7 @@ fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> boo
 }
 
 /// Raw clipboard types a pane paste reads alongside the standard flavors:
-/// pictures in their copied formats and omp's structured RichText.
+/// pictures in their copied formats and omp's structured `RichText`.
 const PANE_FLAVORS: [&str; 9] = [
 	stencil_surface::OMP_RICHTEXT_FLAVOR,
 	"public.png",
@@ -640,7 +640,7 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// hands them over ([`super::files::drag::paths_text`]: attachments to
 /// omp), else its text, over the composer's selection when there is one. A
 /// program that reads pastes itself (mode 5522) is also offered the
-/// clipboard's image, HTML, RichText and files ([`flavors`]). It handles the
+/// clipboard's image, HTML, `RichText` and files ([`flavors`]). It handles the
 /// paste even over the composer's selection, which goes first: omp can
 /// recognize protected content before it goes into the draft. It gets the
 /// picture as it was copied where that is a type
@@ -748,7 +748,7 @@ enum Encode {
 struct Pending {
 	/// The text pasted beside the flavors.
 	text:    String,
-	/// The flavors that need no worker: HTML, RichText, the file list.
+	/// The flavors that need no worker: HTML, `RichText`, the file list.
 	rest:    Vec<(String, Vec<u8>)>,
 	/// Where its picture is.
 	picture: Picture,
@@ -771,7 +771,7 @@ pub struct Pastes {
 
 /// The flavors of clipboard `data` beside its picture a paste event offers
 /// (MIME type, bytes): its picture handed on as `picture` says (`custom`
-/// holds it as it was copied, [`pane_data`]), its HTML and RichText, or its
+/// holds it as it was copied, [`pane_data`]), its HTML and `RichText`, or its
 /// files as `text/uri-list`. The picture comes apart because it may need a
 /// worker ([`Picture`]); the rest is ready now.
 fn flavors(

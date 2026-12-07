@@ -548,7 +548,7 @@ fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 
 /// Placement-independent payload fingerprints for one physical buffer.
 #[derive(Default)]
-pub(crate) struct ChunkHashes(OnceLock<Prepared>);
+pub struct ChunkHashes(OnceLock<Prepared>);
 
 /// Sparse auxiliary geometry for commands with a coordinate per vertex.
 struct Prepared {
@@ -889,7 +889,7 @@ fn xy(x: f32, y: f32) -> u64 {
 /// weighted sum lets a common translation be applied without reading the
 /// vertices.
 #[inline]
-fn weight(i: usize) -> u64 {
+const fn weight(i: usize) -> u64 {
 	mix(i as u64, 0x632b_e59b_d9b4_e019) | 1
 }
 
@@ -1007,7 +1007,7 @@ impl Axis {
 	fn placed(&self, from: f32, placed: f32, weights: u64) -> Option<u64> {
 		let delta = f64::from(self.at) - f64::from(from);
 		let bound = self.span + delta.abs();
-		if !(bound < 65_535.0) {
+		if bound.is_nan() || bound >= 65_535.0 {
 			return None;
 		}
 		let residual = delta - f64::from(placed);

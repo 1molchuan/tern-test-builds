@@ -612,7 +612,7 @@ pub(super) fn clip_index(clips: &[ClipEntry], kept: usize) -> u32 {
 /// be named by its neighbour, and the walks over its links would read the
 /// wrong rows or past the data's end.
 pub(super) const fn exact_row(row: usize) -> usize {
-	let bits = usize::BITS - row.leading_zeros();
+	let bits = row.bit_width();
 	row.next_multiple_of(1 << bits.saturating_sub(f32::MANTISSA_DIGITS))
 }
 

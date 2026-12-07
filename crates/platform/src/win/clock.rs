@@ -142,7 +142,9 @@ impl Pacer {
 				}
 			},
 			None if on => {
-				let ms = (self.period() * 1000.0).round().clamp(1.0, f64::from(u32::MAX)) as u32;
+				let ms = (self.period() * 1000.0)
+					.round()
+					.clamp(1.0, f64::from(u32::MAX)) as u32;
 				// SAFETY: arms a timer of this window, on its thread.
 				unsafe { SetTimer(hwnd, timer, ms, Some(post_tick)) };
 			},

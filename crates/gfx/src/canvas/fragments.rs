@@ -614,7 +614,7 @@ impl Shown {
 	}
 
 	/// The published properties a change of which invalidates parents.
-	pub(super) fn published(p: &Published) -> Self {
+	pub(super) const fn published(p: &Published) -> Self {
 		Self {
 			generation: p.generation,
 			size:       p.size,
@@ -669,7 +669,7 @@ pub struct Rendered {
 
 /// Independent work on the caller's root canvas: its command count,
 /// whether this includes planning, and the work itself. Taken once.
-pub(crate) type CallerWork<'a> = Option<(usize, bool, &'a mut dyn FnMut(&Shared))>;
+pub type CallerWork<'a> = Option<(usize, bool, &'a mut dyn FnMut(&Shared))>;
 
 /// Where the serial recorders of a frame encode their passes.
 #[derive(Clone, Copy, Debug, Default)]

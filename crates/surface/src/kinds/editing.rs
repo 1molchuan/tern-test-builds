@@ -409,7 +409,7 @@ impl Splice {
 	}
 
 	/// Moves a decoration if untouched, otherwise drops it.
-	pub fn preserve(self, from: usize, to: usize) -> Option<(usize, usize)> {
+	pub const fn preserve(self, from: usize, to: usize) -> Option<(usize, usize)> {
 		if to <= self.from {
 			Some((from, to))
 		} else if from >= self.to {

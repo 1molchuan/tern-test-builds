@@ -3,7 +3,7 @@
 //! stack of paragraphs.
 //!
 //! Models summarize their thinking in a few shapes: bold titles, one per
-//! summary part, bare (OpenAI's `**Checking the cache**`) or each over a
+//! summary part, bare (`OpenAI`'s `**Checking the cache**`) or each over a
 //! paragraph (Gemini's); first-person paragraphs (Anthropic's), which turn to
 //! "Still writing the parser..." while the model writes at length, often the
 //! same line several times in a row. A paragraph opening with "Still " reads
@@ -35,10 +35,10 @@
 //! view keeps over that default ([`crate::view::Local::steps`]); find opens a
 //! folded step holding the match ([`super::open_hit`]).
 //!
-//! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
-//! [.sf-step-live] > (div.sf-step-head > div.md +
-//! span.sf-step-rep(span.sf-step-ring
-//! + span.sf-step-n)) + div.md…`: the chunks' views ([`super::Chunk`]) moved
+//! DOM: `div.sf-md.sf-rail` > `div.sf-step[.sf-step-title][.sf-step-open]`
+//! `[.sf-step-live]` > (`div.sf-step-head` > `div.md` +
+//! `span.sf-step-rep`(`span.sf-step-ring` + `span.sf-step-n`)) + `div.md…`:
+//! the chunks' views ([`super::Chunk`]) moved
 //! into their steps, a repeat's carrying `.sf-step-again`. The first step
 //! also holds `span.sf-step-ic`, a brain the sheets show in place of its dot
 //! where a work run reads the thought inline (`crate::fold`).

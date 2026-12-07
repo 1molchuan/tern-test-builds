@@ -1,7 +1,9 @@
-//! The gradient selection tint: [`selection_tint`] samples the theme's two
-//! wash colors at a height and relights the blend for the background, so
-//! selections carry the wash's gradient down the window. (Text relit to a
-//! minimum contrast is `Rgb8::with_contrast`.)
+//! The gradient selection tint.
+//!
+//! [`selection_tint`] samples the theme's two wash colors at a height and
+//! relights the blend for the background, so selections carry the wash's
+//! gradient down the window. (Text relit to a minimum contrast is
+//! `Rgb8::with_contrast`.)
 
 use stencil_ui::color::{Oklch, Rgb8};
 

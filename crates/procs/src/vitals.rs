@@ -449,11 +449,10 @@ impl VitalsMonitor {
 			changed: Condvar::new(),
 			latest:  Mutex::new(None),
 		});
-		let thread = Builder::new("vitals", Qos::Utility)
-			.spawn({
-				let shared = shared.clone();
-				move || run(&shared, &wake)
-			})?;
+		let thread = Builder::new("vitals", Qos::Utility).spawn({
+			let shared = shared.clone();
+			move || run(&shared, &wake)
+		})?;
 		Ok(Self { shared, thread: Some(thread) })
 	}
 

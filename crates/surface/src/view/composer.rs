@@ -220,7 +220,7 @@ pub(super) fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) ->
 /// ([`Env::focused`]): the user ([`Env::fold_unfocused`]) and the composer
 /// (`foldUnfocused`) let it fold. The tray folds to its dots with it
 /// ([`crate::tray::sync`]).
-pub(crate) fn unfocused_fold<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+pub fn unfocused_fold<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
 	!env.focused
 		&& env.fold_unfocused
 		&& composer_node(st, doc)

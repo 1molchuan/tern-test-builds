@@ -1714,7 +1714,10 @@ fn card_id(host: &str, part: Option<&str>) -> Arc<str> {
 /// Whether a `set` of prop `key` on a node of kind `kind` may change its
 /// cards (see the module docs).
 fn derives_cards(kind: Kind, key: &str) -> bool {
-	key == CARD || part_array(kind) == Some(key)
+	if key == CARD {
+		return true;
+	}
+	part_array(kind) == Some(key)
 }
 
 /// The parts of a node of kind `kind` with props `props` that carry a card
@@ -1733,7 +1736,7 @@ fn part_cards(kind: Kind, props: &Map<String, Value>) -> impl Iterator<Item = (S
 		.take(MAX_PART_CARDS)
 }
 
-fn part_array(kind: Kind) -> Option<&'static str> {
+const fn part_array(kind: Kind) -> Option<&'static str> {
 	match kind {
 		Kind::Code => Some(FOLDS),
 		Kind::Md => Some(MARKS),

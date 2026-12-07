@@ -1331,9 +1331,9 @@ enum Drag {
 	/// byte range (anchor twice for character drags).
 	Field {
 		/// The field.
-		node:   NodeId,
+		node:       NodeId,
 		/// Granularity.
-		unit:   Unit,
+		unit:       Unit,
 		/// Initial range.
 		origin:     (usize, usize),
 		/// The value generation `origin` indexes ([`FieldState::generation`]):

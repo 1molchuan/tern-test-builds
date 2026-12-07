@@ -422,7 +422,7 @@ const SHEETS: &[Sheet] = &[
 ];
 
 /// Puts `clip` on the clipboard: its text, HTML, and any structured custom
-/// flavors (such as omp's RichText payload) a program offered.
+/// flavors (such as omp's `RichText` payload) a program offered.
 fn copy(app: &mut Tern, clip: Clip) {
 	if clip.custom.is_empty() {
 		match clip.html {

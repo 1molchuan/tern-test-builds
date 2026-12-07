@@ -4508,7 +4508,9 @@ pub fn overflow_wrap(style: &ComputedStyle) -> text::OverflowWrap {
 	}
 }
 
-/// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
+/// Reads the computed properties [`text::ParagraphStyle`] needs.
+///
+/// Covers `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
 /// `text-overflow`, `-stencil-ellipsis-at`, `line-clamp`, `text-align`,
 /// `tab-size` and `text-fit`. `ellipsis` mirrors `text-overflow: ellipsis`;
 /// layout applies it only where it is effective (overflow clipped, no

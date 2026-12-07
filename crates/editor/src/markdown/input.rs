@@ -72,8 +72,7 @@ pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
 	let parked = app
 		.editor(id)
 		.and_then(|EditorMut { view, .. }| view.markdown_mut())
-		.map(|ed| std::mem::take(&mut ed.parked))
-		.unwrap_or_default();
+		.map_or_default(|ed| std::mem::take(&mut ed.parked));
 	for did in parked.into_iter().chain(dids) {
 		match did {
 			Did::Nothing => {},

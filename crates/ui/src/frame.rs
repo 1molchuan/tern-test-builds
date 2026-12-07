@@ -221,7 +221,7 @@ const FLUSH_ROUNDS: u32 = 4;
 /// Inputs a clean forced layout may still observe (notably a scroll without
 /// any virtuals, or an extension sampling the clock with no layout damage).
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct FlushStamp {
+pub struct FlushStamp {
 	generation:  u64,
 	frame:       u64,
 	now:         f64,
@@ -550,7 +550,7 @@ impl Document {
 	}
 
 	/// The mutation and clock inputs not fully represented by layout damage.
-	fn flush_stamp(&self) -> FlushStamp {
+	const fn flush_stamp(&self) -> FlushStamp {
 		FlushStamp {
 			generation:  self.generation(),
 			frame:       self.frames,
