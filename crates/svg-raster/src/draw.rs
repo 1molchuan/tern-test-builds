@@ -1429,32 +1429,46 @@ mod tests {
 		pixels.data[(y * pixels.width + x) as usize].0
 	}
 
-	#[test]
-	fn minification_integrates_svg_image_pixels_without_changing_nearest() {
-		let raster = Arc::new(RasterImage::from_pixels(Pixels {
+	/// An 8×8 image whose columns are white where `white` says so, drawn
+	/// `side` pixels wide and tall.
+	fn striped(white: fn(u32) -> bool, side: u32, rendering_mode: ImageRendering) -> Pixels {
+		let raster = RasterImage::from_pixels(Pixels {
 			width:  8,
 			height: 8,
 			data:   (0..64)
 				.map(|i| {
-					let v = if i % 4 == 0 { 255 } else { 0 };
+					let v = if white(i % 8) { 255 } else { 0 };
 					PremulRgba8([v, v, v, 255])
 				})
 				.collect(),
-		}));
-		let draw = |rendering_mode| {
-			let image = ImageNode {
-				id: String::new(),
-				visible: true,
-				size: Size::new(2.0, 2.0),
-				rendering_mode,
-				kind: ImageKind::Raster(Arc::clone(&raster)),
-				abs_transform: Affine2::IDENTITY,
-				bounding_box: rect(0.0, 0.0, 2.0, 2.0),
-			};
-			pixels(group(vec![Node::Image(Box::new(image))]), 2, 2)
+		});
+		let size = Size::splat(side as f32);
+		let image = ImageNode {
+			id: String::new(),
+			visible: true,
+			size,
+			rendering_mode,
+			kind: ImageKind::Raster(Arc::new(raster)),
+			abs_transform: Affine2::IDENTITY,
+			bounding_box: rect(0.0, 0.0, size.w, size.h),
 		};
-		let smooth = draw(ImageRendering::HighQuality);
-		let nearest = draw(ImageRendering::Pixelated);
+		pixels(group(vec![Node::Image(Box::new(image))]), side, side)
+	}
+
+	#[test]
+	fn mild_minification_samples_the_original_image() {
+		// One-texel stripes are flat gray in the half-size level. Below 2x
+		// minification they still show.
+		let drawn = striped(|x| x % 2 == 1, 5, ImageRendering::HighQuality);
+		let row = [0, 1, 2, 3, 4].map(|x| pixel(&drawn, x, 2)[0]);
+		let contrast = row.iter().max().unwrap() - row.iter().min().unwrap();
+		assert!(contrast > 100, "{row:?}");
+	}
+
+	#[test]
+	fn minification_integrates_svg_image_pixels_without_changing_nearest() {
+		let smooth = striped(|x| x % 4 == 0, 2, ImageRendering::HighQuality);
+		let nearest = striped(|x| x % 4 == 0, 2, ImageRendering::Pixelated);
 		for y in 0..2 {
 			for x in 0..2 {
 				assert_eq!(pixel(&smooth, x, y), [64, 64, 64, 255]);

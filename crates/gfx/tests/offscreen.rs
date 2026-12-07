@@ -2025,18 +2025,37 @@ fn nearest_sampling_magnifies_texels_into_exact_blocks() {
 	assert_eq!(again, img);
 }
 
+/// A square opaque image whose columns are white where `white` says so.
+fn striped(side: u32, white: fn(u32) -> bool) -> ImageData {
+	let bytes = (0..side * side)
+		.flat_map(|i| {
+			let v = if white(i % side) { 255 } else { 0 };
+			[v, v, v, 255]
+		})
+		.collect();
+	ImageData { width: side, height: side, format: ImageFormat::Rgba8Premul, bytes }
+}
+
+#[test]
+fn mildly_minified_images_sample_the_original_level() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	// One-texel stripes are flat gray in the half-size level. Below 2x
+	// minification they still show.
+	let image = renderer.upload_mipmapped_image(&gpu, &striped(8, |x| x % 2 == 1));
+	let mut scene = Scene::new();
+	scene.image(Rect::new(0.0, 0.0, 5.0, 5.0), Radii::ZERO, image, 1.0, Sampling::HighQuality);
+	let drawn = renderer.render_to_image(&gpu, &scene, &mut Blocks, 5, 5, 1.0, Rgba::BLACK);
+	let row = [0, 1, 2, 3, 4].map(|x| drawn.pixel(x, 2).0[0]);
+	let contrast = row.iter().max().unwrap() - row.iter().min().unwrap();
+	assert!(contrast > 100, "{row:?}");
+}
+
 #[test]
 fn minified_images_keep_isolated_mips_and_flat_images_stay_editable() {
 	let gpu = Gpu::new().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
-	let mut bytes = Vec::new();
-	for _ in 0..12 {
-		for x in 0..12 {
-			let v = if x % 4 == 0 { 255 } else { 0 };
-			bytes.extend_from_slice(&[v, v, v, 255]);
-		}
-	}
-	let data = ImageData { width: 12, height: 12, format: ImageFormat::Rgba8Premul, bytes };
+	let data = striped(12, |x| x % 4 == 0);
 	let image = renderer.upload_mipmapped_image(&gpu, &data);
 	let editable = renderer.upload_image(&gpu, &data);
 	let green = renderer.upload_mipmapped_image(&gpu, &ImageData {

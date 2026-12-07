@@ -11,7 +11,7 @@ use std::{
 use bytemuck::allocation::cast_vec;
 use stencil_color::{
 	PremulRgba8, Rgb8, Rgba8, filter,
-	sampling::{Sampling, next_mip},
+	sampling::{Sampling, mip_level, next_mip},
 };
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::AxisPath;
@@ -780,13 +780,16 @@ impl RasterImage {
 		Some((&image.pixels, image.crop))
 	}
 
-	/// Selects a prefiltered level for CPU drawing, lazily caching the
-	/// pyramid on the shared source. `footprint` is source texels per
-	/// device pixel along the larger axis of the sampling footprint.
+	/// Selects the prefiltered level [`mip_level`] names for CPU drawing,
+	/// lazily caching the pyramid on the shared source. `footprint` is source
+	/// texels per device pixel along the larger axis of the sampling footprint.
 	pub fn sampled_pixels(&self, sampling: Sampling, footprint: f32) -> Option<&Pixels> {
 		let original = self.pixels()?;
-		let footprint = footprint.max(1.0);
-		if sampling != Sampling::HighQuality || footprint < std::f32::consts::SQRT_2 {
+		let level = match sampling {
+			Sampling::HighQuality => mip_level(footprint) as usize,
+			Sampling::Linear | Sampling::Nearest => 0,
+		};
+		if level == 0 {
 			return Some(original);
 		}
 		let levels = self.mips.get_or_init(|| {
@@ -802,7 +805,6 @@ impl RasterImage {
 			}
 			levels
 		});
-		let level = footprint.log2().round().max(1.0) as usize;
 		Some(
 			levels
 				.get(level - 1)
