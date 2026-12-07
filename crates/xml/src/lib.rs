@@ -168,7 +168,7 @@ impl<'a> Attribute<'a, '_> {
 	/// The attribute's local name, without any prefix.
 	#[inline]
 	pub fn name(&self) -> &'a str {
-		as_str(&self.data.name)
+		self.doc.name(self.data.name)
 	}
 
 	/// The normalized attribute value with references resolved.
@@ -198,6 +198,8 @@ pub struct Document<'input> {
 	nodes:        Vec<NodeData<'input>>,
 	attributes:   Vec<AttrData<'input>>,
 	bindings:     Vec<Binding<'input>>,
+	/// Names spelled by entity replacement text rather than the input.
+	generated:    String,
 	root_element: NodeId,
 }
 
@@ -268,6 +270,31 @@ impl<'input> Document<'input> {
 		self.attributes[range]
 			.iter()
 			.map(move |data| Attribute { doc: self, data })
+	}
+
+	/// The full spelling of a stored name.
+	#[inline]
+	fn name(&self, name: Name) -> &str {
+		self.name_from(name, name.start)
+	}
+
+	/// The part of a stored name after its prefix.
+	#[inline]
+	fn local(&self, name: Name) -> &str {
+		self.name_from(name, name.local)
+	}
+
+	#[inline]
+	fn name_from(&self, name: Name, start: u32) -> &str {
+		let text = if name.generated {
+			self.generated.as_str()
+		} else {
+			self.input
+		};
+		// SAFETY: `Parser::store_name` took `start..end` from `text` itself: in
+		// bounds, with `start` at the name's start or right after its ASCII
+		// colon, so both ends are char boundaries.
+		unsafe { text.get_unchecked(start as usize..name.end as usize) }
 	}
 
 	#[inline]
@@ -359,7 +386,7 @@ impl<'a, 'input> Node<'a, 'input> {
 	#[inline]
 	pub fn tag_name(&self) -> ExpandedName<'a> {
 		if let Kind::Element(el) = &self.data().kind {
-			ExpandedName { ns: self.doc.namespace_uri(el.namespace), name: el.name.local() }
+			ExpandedName { ns: self.doc.namespace_uri(el.namespace), name: self.doc.local(el.name) }
 		} else {
 			ExpandedName { ns: None, name: "" }
 		}
@@ -370,7 +397,7 @@ impl<'a, 'input> Node<'a, 'input> {
 	#[inline]
 	pub fn qualified_name(&self) -> &'a str {
 		match &self.data().kind {
-			Kind::Element(el) => as_str(&el.name.spelling),
+			Kind::Element(el) => self.doc.name(el.name),
 			_ => "",
 		}
 	}
@@ -378,7 +405,7 @@ impl<'a, 'input> Node<'a, 'input> {
 	/// Whether this is an element with the given case-sensitive local name.
 	#[inline]
 	pub fn has_tag_name(&self, name: &str) -> bool {
-		matches!(&self.data().kind, Kind::Element(el) if el.name.local() == name)
+		matches!(&self.data().kind, Kind::Element(el) if self.doc.local(el.name) == name)
 	}
 
 	/// Find a normalized attribute value by its expanded name.
@@ -649,21 +676,21 @@ impl NodeId {
 
 enum Kind<'input> {
 	Root,
-	Element(Element<'input>),
+	Element(Element),
 	Text(Cow<'input, str>),
 	Comment(Cow<'input, str>),
 	ProcessingInstruction,
 }
 
-struct Element<'input> {
-	name:              QName<'input>,
+struct Element {
+	name:              Name,
 	namespace:         Namespace,
 	default_namespace: Namespace,
 	scope:             Option<u32>,
 	attributes:        Range<u32>,
 }
 
-impl Element<'_> {
+impl Element {
 	/// This element's slice of [`Document::attributes`].
 	#[inline]
 	const fn attribute_range(&self) -> Range<usize> {
@@ -686,8 +713,20 @@ struct Binding<'input> {
 	shadowed: Option<u32>,
 }
 
+/// A name in [`Document::input`] or, when `generated`, in
+/// [`Document::generated`]: 16 bytes where a `Cow` and its colon took 32.
+#[derive(Clone, Copy)]
+struct Name {
+	start:     u32,
+	/// Where the local part starts: `start` when the name has no prefix.
+	local:     u32,
+	end:       u32,
+	generated: bool,
+}
+
 struct AttrData<'input> {
-	name:       Cow<'input, str>,
+	/// The local name; the prefix is resolved into `namespace`.
+	name:       Name,
 	namespace:  Namespace,
 	value:      Cow<'input, str>,
 	span:       Span,
@@ -706,7 +745,7 @@ struct QName<'input> {
 	colon:    Option<u32>,
 }
 
-impl<'input> QName<'input> {
+impl QName<'_> {
 	#[inline]
 	fn prefix(&self) -> Option<&str> {
 		self.colon.map(|i| &as_str(&self.spelling)[..i as usize])
@@ -715,19 +754,6 @@ impl<'input> QName<'input> {
 	#[inline]
 	fn local(&self) -> &str {
 		&as_str(&self.spelling)[self.colon.map_or(0, |i| i as usize + 1)..]
-	}
-
-	fn into_local(self) -> Cow<'input, str> {
-		let Some(i) = self.colon.map(|i| i as usize) else {
-			return self.spelling;
-		};
-		match self.spelling {
-			Cow::Borrowed(s) => Cow::Borrowed(&s[i + 1..]),
-			Cow::Owned(mut s) => {
-				s.drain(..=i);
-				Cow::Owned(s)
-			},
-		}
 	}
 
 	fn is_namespace_declaration(&self) -> bool {
@@ -742,7 +768,7 @@ impl<'input> QName<'input> {
 /// arena.
 pub struct RootTag<'input> {
 	doc:     Document<'input>,
-	element: Element<'input>,
+	element: Element,
 }
 
 impl<'input> RootTag<'input> {
@@ -813,13 +839,13 @@ impl<'input> RootTag<'input> {
 	pub fn tag_name(&self) -> ExpandedName<'_> {
 		ExpandedName {
 			ns:   self.doc.namespace_uri(self.element.namespace),
-			name: self.element.name.local(),
+			name: self.doc.local(self.element.name),
 		}
 	}
 
 	/// The root's original qualified name, including any prefix.
 	pub fn qualified_name(&self) -> &str {
-		&self.element.name.spelling
+		self.doc.name(self.element.name)
 	}
 
 	/// Iterates over the root element's attributes, excluding namespace
@@ -832,7 +858,7 @@ impl<'input> RootTag<'input> {
 	pub fn attribute(&self, name: &str) -> Option<&str> {
 		self.doc.attributes[self.element.attribute_range()]
 			.iter()
-			.find(|attr| matches!(attr.namespace, Namespace::None) && attr.name == name)
+			.find(|attr| matches!(attr.namespace, Namespace::None) && self.doc.name(attr.name) == name)
 			.map(|attr| attr.value.as_ref())
 	}
 }
@@ -861,6 +887,7 @@ impl<'input> Parser<'input> {
 				nodes,
 				attributes: Vec::with_capacity(attribute_capacity),
 				bindings: Vec::new(),
+				generated: String::new(),
 				root_element: ROOT,
 			},
 			options,
@@ -997,7 +1024,7 @@ impl<'input> Parser<'input> {
 		depth: usize,
 		inherited: Option<u32>,
 		mut default_namespace: Namespace,
-	) -> Result<(Element<'input>, Span, bool), Error> {
+	) -> Result<(Element, Span, bool), Error> {
 		let start = cursor.pos;
 		cursor.expect_byte(b'<')?;
 		let name = cursor.qname()?;
@@ -1067,8 +1094,9 @@ impl<'input> Parser<'input> {
 				continue;
 			}
 			let namespace = self.namespace(&attr.name, Namespace::None, attr.span.start())?;
+			let name = self.store_name(attr.name.local(), None);
 			self.doc.attributes.push(AttrData {
-				name: attr.name.into_local(),
+				name,
 				namespace,
 				value: attr.value,
 				span: attr.span,
@@ -1078,6 +1106,7 @@ impl<'input> Parser<'input> {
 		self.pending = pending;
 		let attributes = first_attr as u32..self.doc.attributes.len() as u32;
 		self.check_attributes(first_attr..self.doc.attributes.len())?;
+		let name = self.store_name(as_str(&name.spelling), name.colon);
 		Ok((Element { name, namespace, default_namespace, scope, attributes }, span, empty))
 	}
 
@@ -1173,12 +1202,31 @@ impl<'input> Parser<'input> {
 		}
 	}
 
+	/// Stores `spelling`, a name the cursor read with its colon at `colon`, as
+	/// a range of the input when it lies there, else of `generated`.
+	fn store_name(&mut self, spelling: &str, colon: Option<u32>) -> Name {
+		let (start, generated) = if let Some(range) = self.doc.input.substr_range(spelling) {
+			(range.start as u32, false)
+		} else {
+			let start = self.doc.generated.len() as u32;
+			self.doc.generated.push_str(spelling);
+			(start, true)
+		};
+		Name {
+			start,
+			local: colon.map_or(start, |colon| start + colon + 1),
+			end: start + spelling.len() as u32,
+			generated,
+		}
+	}
+
 	fn check_attributes(&self, range: Range<usize>) -> Result<(), Error> {
 		let attrs = &self.doc.attributes[range];
 		if attrs.len() <= 8 {
 			for (i, attr) in attrs.iter().enumerate() {
+				let name = self.doc.name(attr.name);
 				if attrs[..i].iter().any(|a| {
-					a.name == attr.name
+					self.doc.name(a.name) == name
 						&& (a.namespace == attr.namespace
 							|| matches!(
 								(self.doc.namespace_uri(a.namespace), self.doc.namespace_uri(attr.namespace)),
@@ -1196,7 +1244,7 @@ impl<'input> Parser<'input> {
 					Namespace::Unbound(index) => Err(index),
 					resolved => Ok(self.doc.namespace_uri(resolved)),
 				};
-				if !names.insert((namespace, attr.name.as_ref())) {
+				if !names.insert((namespace, self.doc.name(attr.name))) {
 					return Err(Error::DuplicateAttribute(attr.span.start()));
 				}
 			}
@@ -1274,14 +1322,14 @@ impl<'input> Parser<'input> {
 			return Err(Error::MismatchedClosingTag(span.start()));
 		}
 		let end = self.doc.nodes.len() as u32;
-		let node = &mut self.doc.nodes[self.current.0 as usize];
-		let Kind::Element(el) = &node.kind else {
+		let Kind::Element(el) = &self.doc.data(self.current).kind else {
 			unreachable!()
 		};
-		if el.name.spelling != cursor.slice(name) {
+		if self.doc.name(el.name) != cursor.slice(name) {
 			return Err(Error::MismatchedClosingTag(span.start()));
 		}
 		let scope = el.scope;
+		let node = &mut self.doc.nodes[self.current.0 as usize];
 		node.span.end = span.end;
 		node.subtree_end = end;
 		self.current = node.parent;
@@ -2315,6 +2363,28 @@ mod tests {
 		assert_eq!(g.attribute("title"), Some("Hello R&D!"));
 		assert_eq!(&xml[g.range()], "&item;");
 		assert_eq!(root.last_child().unwrap().text(), Some("Hello R&D!a\rb"));
+	}
+
+	#[test]
+	fn names_spelled_by_character_references_in_entities() {
+		let markup = |close: &str| {
+			format!(
+				"<!DOCTYPE r [<!ENTITY e \"<p:n&#x6d; xmlns:p='urn:p' a&#x62;='1' \
+				 p:c='2'>t</{close}>\">]><r>&e;</r>"
+			)
+		};
+		let xml = markup("p:n&#x6d;");
+		let doc = Document::parse_with_options(&xml, dtd()).unwrap();
+		let el = doc.root_element().first_child().unwrap();
+		assert_eq!(el.tag_name().namespace(), Some("urn:p"));
+		assert_eq!(el.tag_name().name(), "nm");
+		assert_eq!(el.qualified_name(), "p:nm");
+		assert_eq!(el.attribute("ab"), Some("1"));
+		assert_eq!(el.attribute(("urn:p", "c")), Some("2"));
+		assert!(matches!(
+			Document::parse_with_options(&markup("p:nn"), dtd()),
+			Err(Error::MismatchedClosingTag(_))
+		));
 	}
 
 	#[test]
