@@ -959,13 +959,19 @@ struct PickerState {
 	/// Width (px) the bar's buttons took at each fold level they overflowed
 	/// ([`Fold::None`], [`Fold::Esc`]): it unfolds once that much is back.
 	fold_need:    [f32; 2],
-	/// An md sheet's height for its rows (`--pk-fit`, the region's CSS px);
-	/// 0 until the first fit.
+	/// An md sheet's height (`--pk-fit`, the region's CSS px): its chrome
+	/// and rows when anchored to the composer, [`hold_h`](Self::hold_h)
+	/// otherwise; 0 until the first fit.
 	fit_h:        f32,
-	/// A query is narrowing the rows: the sheet keeps the height it had.
+	/// The tallest height an md sheet's chrome and rows asked for while a
+	/// query or another scope or tab narrowed them (what they ask for now
+	/// otherwise): a centered sheet keeps it, an anchored one is placed for
+	/// it, so narrowing rows never moves it to the composer's other side.
+	hold_h:       f32,
+	/// A query is narrowing the rows ([`hold_h`](Self::hold_h)).
 	filtering:    bool,
 	/// The scope or tab moved since the sheet opened: like a query, a
-	/// smaller set of rows keeps the sheet's height.
+	/// smaller set of rows holds [`hold_h`](Self::hold_h).
 	rescoped:     bool,
 	/// The program's query and caret (UTF-16) as drawn, while the picker
 	/// has a search.

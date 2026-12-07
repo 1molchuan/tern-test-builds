@@ -14936,6 +14936,65 @@ fn scope_bar_holds_the_search_and_rows_the_scopes_after_the_active_one() {
 }
 
 #[test]
+fn a_sheet_by_the_composer_hugs_the_rows_a_query_leaves() {
+	fn rows(n: usize) -> Value {
+		(0..n)
+			.map(|i| json!({"id": format!("i{i}"), "label": format!("item {i}")}))
+			.collect()
+	}
+	/// Lets the sheet's height ease out.
+	fn settle(pane: &mut Pane) {
+		pane.sync();
+		pane.now += 2000.0;
+		pane.app.ui.update(pane.now);
+	}
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "@", "cursor": 1}},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"modal": false,
+				"size": "md",
+				"search": "bar",
+				"anchor": {"caret": "ed"},
+				"query": "",
+				"scopes": [
+					{"id": "files", "label": "Files", "icon": "file"},
+					{"id": "models", "label": "Models", "icon": "cpu"},
+				],
+				"items": rows(12),
+				"selected": "i0",
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	settle(&mut pane);
+	let picker = pane.el("pk").expect("the picker");
+	let sheet = all(&pane, ".pk-sheet")[0];
+	let full = pane.app.ui.rect(sheet);
+	let drop = pane.app.ui.has_class(picker, "drop");
+
+	// Two rows left: the sheet shrinks to them on the side it was on, its
+	// edge by the composer where it was.
+	pane.frame(json!([["set", "pk", {"query": "item 1", "items": rows(2), "selected": "i0"}]]));
+	settle(&mut pane);
+	let narrowed = pane.app.ui.rect(sheet);
+	assert!(narrowed.h < full.h / 2.0, "full {full:?}, narrowed {narrowed:?}");
+	assert_eq!(pane.app.ui.has_class(picker, "drop"), drop);
+	let edge = |r: gfx::Rect| if drop { r.y } else { r.bottom() };
+	assert!((edge(narrowed) - edge(full)).abs() < 0.5, "full {full:?}, narrowed {narrowed:?}");
+
+	// The query cleared: every row back, the sheet as tall as before.
+	pane.frame(json!([["set", "pk", {"query": "", "items": rows(12), "selected": "i0"}]]));
+	settle(&mut pane);
+	assert!((pane.app.ui.rect(sheet).h - full.h).abs() < 0.5);
+}
+
+#[test]
 fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	/// The picker node: its search as `search`, the query `query` typed as
 	/// offsets 9.. of the editor's text.

@@ -38,8 +38,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		let caret = caret.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		ui.toggle_class(root, "at-composer", composer.is_some());
-		let want = if ps.fit_h > 0.0 {
-			ps.fit_h.min(RISE_MAX_H)
+		let want = if ps.hold_h > 0.0 {
+			ps.hold_h.min(RISE_MAX_H)
 		} else {
 			RISE_MAX_H
 		};
@@ -139,8 +139,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	// An md sheet is as tall as its chrome and rows (CSS caps it): a short
 	// list is not a mostly empty sheet. While a query narrows the rows, and
-	// once another scope or tab shows, it keeps its height, so typing or
-	// switching does not make it jump.
+	// once another scope or tab shows, a centered sheet keeps its height, so
+	// typing or switching does not make it jump. A sheet anchored to the
+	// composer hugs its rows (its edge by the composer stays, the height
+	// eases) and is placed for the height held.
 	if ui.has_class(root, "sz-md") {
 		if ui.frame_layout_pending() {
 			ui.flush();
@@ -160,11 +162,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			rows
 		};
 		let fit = ((chrome + rows) / zoom).ceil();
-		let fit = if ps.filtering || ps.rescoped {
-			fit.max(ps.fit_h)
+		ps.hold_h = if ps.filtering || ps.rescoped {
+			fit.max(ps.hold_h)
 		} else {
 			fit
 		};
+		let fit = if ps.placed.is_some() { fit } else { ps.hold_h };
 		if (fit - ps.fit_h).abs() > 0.5 {
 			ps.fit_h = fit;
 			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));
