@@ -285,7 +285,9 @@ macro_rules! impl_vec {
 			#[inline(always)]
 			pub fn is_finite(self) -> bool {
 				use ::std::simd::num::SimdFloat;
-				self.simd().is_finite().all()
+
+				use $crate::bvec::Reduce;
+				self.simd().is_finite().reduce_all()
 			}
 
 			/// Per component, whether it is finite.
@@ -299,7 +301,9 @@ macro_rules! impl_vec {
 			#[inline(always)]
 			pub fn is_nan(self) -> bool {
 				use ::std::simd::num::SimdFloat;
-				self.simd().is_nan().any()
+
+				use $crate::bvec::Reduce;
+				self.simd().is_nan().reduce_any()
 			}
 
 			/// Per component, whether it is NaN.
@@ -342,7 +346,9 @@ macro_rules! impl_vec {
 			/// Per component, Euclidean division ([`f64::div_euclid`]).
 			#[inline(always)]
 			pub fn div_euclid(self, rhs: Self) -> Self {
-				use ::std::simd::{Select, StdFloat, cmp::SimdPartialOrd};
+				use ::std::simd::{Select, cmp::SimdPartialOrd};
+
+				use $crate::round::Rounding;
 				let (a, b) = (self.simd(), rhs.simd());
 				let q = (a / b).trunc();
 				let zero = ::std::simd::Simd::splat(0.0);
@@ -436,28 +442,28 @@ macro_rules! impl_vec {
 			/// Each component rounded half away from zero.
 			#[inline(always)]
 			pub fn round(self) -> Self {
-				use ::std::simd::StdFloat;
+				use $crate::round::Rounding;
 				Self::of(self.simd().round())
 			}
 
 			/// Each component rounded down.
 			#[inline(always)]
 			pub fn floor(self) -> Self {
-				use ::std::simd::StdFloat;
+				use $crate::round::Rounding;
 				Self::of(self.simd().floor())
 			}
 
 			/// Each component rounded up.
 			#[inline(always)]
 			pub fn ceil(self) -> Self {
-				use ::std::simd::StdFloat;
+				use $crate::round::Rounding;
 				Self::of(self.simd().ceil())
 			}
 
 			/// Each component rounded toward zero.
 			#[inline(always)]
 			pub fn trunc(self) -> Self {
-				use ::std::simd::StdFloat;
+				use $crate::round::Rounding;
 				Self::of(self.simd().trunc())
 			}
 
@@ -568,7 +574,11 @@ macro_rules! impl_vec {
 			/// `max_abs_diff`.
 			#[inline(always)]
 			pub fn abs_diff_eq(self, rhs: Self, max_abs_diff: $T) -> bool {
-				(self - rhs).abs().cmple(Self::splat(max_abs_diff)).all()
+				use ::std::simd::{cmp::SimdPartialOrd, num::SimdFloat};
+
+				use $crate::bvec::Reduce;
+				let max = ::std::simd::Simd::splat(max_abs_diff);
+				(self.simd() - rhs.simd()).abs().simd_le(max).reduce_all()
 			}
 
 			/// This vector with its length clamped to `min..=max`.
@@ -663,7 +673,10 @@ macro_rules! impl_vec {
 		impl PartialEq for $Vec {
 			#[inline(always)]
 			fn eq(&self, rhs: &Self) -> bool {
-				self.cmpeq(*rhs).all()
+				use ::std::simd::cmp::SimdPartialEq;
+
+				use $crate::bvec::Reduce;
+				self.simd().simd_eq(rhs.simd()).reduce_all()
 			}
 		}
 

@@ -1,8 +1,10 @@
 //! The API every column-major matrix shares, defined once: [`impl_mat!`]
 //! adds element-wise arithmetic, column access, comparisons and formatting
 //! over a matrix's column vectors, so each operation runs on SIMD lanes a
-//! column at a time. Each matrix's own file adds its constructors, products,
-//! determinant and inverse.
+//! column at a time; whole-matrix tests (`==`, `is_finite`) combine the
+//! columns' masks and reduce once, without a branch per column. Each
+//! matrix's own file adds its constructors, products, determinant and
+//! inverse.
 
 /// Implements the shared matrix API on `$Mat`: `$C` columns of `$R`-element
 /// `$Col` vectors, named in `[field index, …]` order; `$LEN` is `$R * $C`.
@@ -85,13 +87,19 @@ macro_rules! impl_mat {
 			/// Whether every element is finite.
 			#[inline]
 			pub fn is_finite(&self) -> bool {
-				true $(&& self.$c.is_finite())+
+				use ::std::simd::num::SimdFloat;
+
+				use $crate::bvec::Reduce;
+				($(self.$c.simd().is_finite())&+).reduce_all()
 			}
 
 			/// Whether any element is NaN.
 			#[inline]
 			pub fn is_nan(&self) -> bool {
-				false $(|| self.$c.is_nan())+
+				use ::std::simd::num::SimdFloat;
+
+				use $crate::bvec::Reduce;
+				($(self.$c.simd().is_nan())|+).reduce_any()
 			}
 
 			/// The absolute value of each element.
@@ -104,7 +112,11 @@ macro_rules! impl_mat {
 			/// `max_abs_diff`.
 			#[inline]
 			pub fn abs_diff_eq(&self, rhs: Self, max_abs_diff: $T) -> bool {
-				true $(&& self.$c.abs_diff_eq(rhs.$c, max_abs_diff))+
+				use ::std::simd::{cmp::SimdPartialOrd, num::SimdFloat};
+
+				use $crate::bvec::Reduce;
+				let max = ::std::simd::Simd::splat(max_abs_diff);
+				($((self.$c.simd() - rhs.$c.simd()).abs().simd_le(max))&+).reduce_all()
 			}
 
 			/// The element-wise sum.
@@ -142,7 +154,10 @@ macro_rules! impl_mat {
 		impl PartialEq for $Mat {
 			#[inline]
 			fn eq(&self, rhs: &Self) -> bool {
-				true $(&& self.$c == rhs.$c)+
+				use ::std::simd::cmp::SimdPartialEq;
+
+				use $crate::bvec::Reduce;
+				($(self.$c.simd().simd_eq(rhs.$c.simd()))&+).reduce_all()
 			}
 		}
 

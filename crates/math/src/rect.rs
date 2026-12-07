@@ -379,19 +379,23 @@ macro_rules! rect {
 			/// bottom edges out.
 			#[inline(always)]
 			pub fn contains(&self, p: $Vec2) -> bool {
-				p.cmpge(self.origin()).all() && p.cmplt(self.max()).all()
+				let p = p.simd();
+				(p.simd_ge(self.origin().simd()) & p.simd_lt(self.max().simd())).all()
 			}
 
 			/// Whether `p` lies inside or on any edge.
 			#[inline(always)]
 			pub fn contains_inclusive(&self, p: $Vec2) -> bool {
-				p.cmpge(self.origin()).all() && p.cmple(self.max()).all()
+				let p = p.simd();
+				(p.simd_ge(self.origin().simd()) & p.simd_le(self.max().simd())).all()
 			}
 
 			/// Whether `o` lies entirely inside, edges included.
 			#[inline(always)]
 			pub fn contains_rect(&self, o: &Self) -> bool {
-				self.contains_inclusive(o.origin()) && self.contains_inclusive(o.max())
+				let (a, b) = (self.edges(), o.edges());
+				(b.simd_ge(simd_swizzle!(a, [0, 1, 0, 1])) & b.simd_le(simd_swizzle!(a, [2, 3, 2, 3])))
+					.all()
 			}
 
 			/// The bounds of this rectangle's corners under `m`.

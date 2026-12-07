@@ -1,6 +1,42 @@
 //! Boolean vectors: per-component results of vector comparisons
 //! ([`Vec2::cmplt`](crate::Vec2::cmplt), …) and masks for
 //! [`Vec2::select`](crate::Vec2::select).
+//!
+//! `any` and `all` reduce the components as a SIMD mask ([`Reduce`]): on a
+//! comparison's result (`a.cmplt(b).all()`) the bools fold away and the
+//! compare's lanes reduce in their register (`addp` on NEON, `movmskps` on
+//! SSE); an `&&` chain over the bools spilled them to the stack instead.
+
+use std::simd::{Mask, MaskElement};
+
+/// `all` and `any` over a mask of any vector's lane count, the reductions
+/// every type's `==`, `is_finite` and [`BVec3::all`] end in. Three lanes pad
+/// to four (with the reduction's identity): LLVM reduces a 3-lane mask lane
+/// by lane, through the stack on x86.
+pub trait Reduce {
+	/// Whether every lane is set.
+	fn reduce_all(self) -> bool;
+	/// Whether any lane is set.
+	fn reduce_any(self) -> bool;
+}
+
+macro_rules! reduce {
+	($($N:literal => $padded:literal),+) => {$(
+		impl<T: MaskElement> Reduce for Mask<T, $N> {
+			#[inline(always)]
+			fn reduce_all(self) -> bool {
+				self.resize::<$padded>(true).all()
+			}
+
+			#[inline(always)]
+			fn reduce_any(self) -> bool {
+				self.resize::<$padded>(false).any()
+			}
+		}
+	)+};
+}
+
+reduce!(2 => 2, 3 => 4, 4 => 4);
 
 macro_rules! bvec {
 	($(#[$doc:meta])* $BVec:ident, $N:literal, [$($f:ident $i:literal),+]) => {
@@ -47,14 +83,14 @@ macro_rules! bvec {
 
 			/// Whether any component is true.
 			#[inline(always)]
-			pub const fn any(self) -> bool {
-				false $(|| self.$f)+
+			pub fn any(self) -> bool {
+				Mask::<i32, $N>::from_array(self.into()).reduce_any()
 			}
 
 			/// Whether every component is true.
 			#[inline(always)]
-			pub const fn all(self) -> bool {
-				true $(&& self.$f)+
+			pub fn all(self) -> bool {
+				Mask::<i32, $N>::from_array(self.into()).reduce_all()
 			}
 
 			/// Component `index`.

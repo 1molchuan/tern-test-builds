@@ -13,7 +13,9 @@
 //! bytes, `DVec2` 16. Every operation loads its operands into
 //! [`std::simd`] lanes, computes there and stores back, so chained math stays
 //! in vector registers (NEON on Arm, SSE2 on x86, simd128 on wasm) while
-//! values keep the layout GPU buffers and file formats expect.
+//! values keep the layout GPU buffers and file formats expect. Comparisons
+//! reduce as masks in those registers, and rounding is an instruction or a
+//! few lane ops on every target, never a libm call per lane (`round`).
 //!
 //! Every float type is [`bytemuck::Pod`] and converts to and from its array
 //! form (`[f32; 2]` for `Vec2`, `[f32; 16]` and `[[f32; 4]; 4]` for `Mat4`,
@@ -49,6 +51,7 @@ mod mat3;
 mod mat4;
 mod quat;
 mod rect;
+mod round;
 #[cfg(feature = "serde")]
 mod serde;
 mod vec;

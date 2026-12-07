@@ -151,16 +151,26 @@ macro_rules! affine2 {
 				self.matrix2 * rhs
 			}
 
+			/// The columns' lanes: `x_axis`, `y_axis`, `translation`.
+			#[inline(always)]
+			const fn simd(&self) -> [::std::simd::Simd<$T, 2>; 3] {
+				[self.matrix2.x_axis.simd(), self.matrix2.y_axis.simd(), self.translation.simd()]
+			}
+
 			/// Whether every element is finite.
 			#[inline]
 			pub fn is_finite(&self) -> bool {
-				self.matrix2.is_finite() && self.translation.is_finite()
+				use ::std::simd::num::SimdFloat;
+				let [x, y, z] = self.simd();
+				(x.is_finite() & y.is_finite() & z.is_finite()).all()
 			}
 
 			/// Whether any element is NaN.
 			#[inline]
 			pub fn is_nan(&self) -> bool {
-				self.matrix2.is_nan() || self.translation.is_nan()
+				use ::std::simd::num::SimdFloat;
+				let [x, y, z] = self.simd();
+				(x.is_nan() | y.is_nan() | z.is_nan()).any()
 			}
 
 			/// The inverse transform (non-finite when the linear part is
@@ -175,8 +185,11 @@ macro_rules! affine2 {
 			/// `max_abs_diff`.
 			#[inline]
 			pub fn abs_diff_eq(&self, rhs: Self, max_abs_diff: $T) -> bool {
-				self.matrix2.abs_diff_eq(rhs.matrix2, max_abs_diff)
-					&& self.translation.abs_diff_eq(rhs.translation, max_abs_diff)
+				use ::std::simd::{cmp::SimdPartialOrd, num::SimdFloat};
+				let ([a, b, c], [d, e, f]) = (self.simd(), rhs.simd());
+				let max = ::std::simd::Simd::splat(max_abs_diff);
+				((a - d).abs().simd_le(max) & (b - e).abs().simd_le(max) & (c - f).abs().simd_le(max))
+					.all()
 			}
 		}
 
@@ -190,7 +203,9 @@ macro_rules! affine2 {
 		impl PartialEq for $Affine2 {
 			#[inline]
 			fn eq(&self, rhs: &Self) -> bool {
-				self.matrix2 == rhs.matrix2 && self.translation == rhs.translation
+				use ::std::simd::cmp::SimdPartialEq;
+				let ([a, b, c], [d, e, f]) = (self.simd(), rhs.simd());
+				(a.simd_eq(d) & b.simd_eq(e) & c.simd_eq(f)).all()
 			}
 		}
 
