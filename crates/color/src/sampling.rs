@@ -8,8 +8,8 @@ pub enum Sampling {
 	Linear,
 	/// Exact texel fetches with no interpolation or mip selection.
 	Nearest,
-	/// Bilinear magnification, and minification from the mip level
-	/// [`mip_level`] names.
+	/// Bilinear magnification, and minification from the finest mip level
+	/// that is not magnified (`sample_image` in gfx's `common.wgsl`).
 	HighQuality,
 }
 
@@ -17,19 +17,6 @@ pub enum Sampling {
 pub const fn mip_count([width, height]: [u32; 2]) -> u32 {
 	let max = if width > height { width } else { height };
 	max.bit_width()
-}
-
-/// The mip level (0 is the original) [`Sampling::HighQuality`] draws from
-/// when one device pixel spans `footprint` texels.
-///
-/// It is the finest level that is not magnified, as Chrome and Skia choose:
-/// rounding to the nearer level instead stretches a half-size level over up
-/// to 1.4 times its pixels. `sample_image` in gfx's `common.wgsl` computes
-/// the same level.
-pub const fn mip_level(footprint: f32) -> u32 {
-	// floor(log2(f)) for f >= 1 is the bit position of f's integer part.
-	let texels = footprint as u32;
-	if texels < 2 { 0 } else { texels.ilog2() }
 }
 
 /// The next GPU-compatible mip: floor-halved dimensions with at least one
@@ -111,21 +98,4 @@ pub fn taps(src: u32, dst: u32) -> Vec<Taps> {
 			Taps { first: first as usize, weights }
 		})
 		.collect()
-}
-
-#[cfg(test)]
-mod tests {
-	use super::mip_level;
-
-	#[test]
-	fn mip_level_is_the_finest_level_that_is_not_magnified() {
-		for (footprint, level) in
-			[(0.6, 0), (1.0, 0), (1.99, 0), (2.0, 1), (3.99, 1), (4.0, 2), (1000.0, 9)]
-		{
-			assert_eq!(mip_level(footprint), level, "{footprint}");
-		}
-		for degenerate in [0.0, -3.0, f32::NAN] {
-			assert_eq!(mip_level(degenerate), 0, "{degenerate}");
-		}
-	}
 }

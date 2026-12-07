@@ -37,6 +37,7 @@ stencil-css.workspace = true
 stencil-encoding.workspace = true
 stencil-gfx.workspace = true
 stencil-i18n.workspace = true
+stencil-image.workspace = true
 stencil-input.workspace = true
 stencil-layout.workspace = true
 stencil-macros.workspace = true

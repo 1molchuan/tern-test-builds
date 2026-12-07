@@ -7,22 +7,19 @@ use stencil_color::PremulRgba8;
 
 use crate::{Rect, Sampling, Turbulence, Vec2};
 
-/// An immutable pixel source evaluated only for the region and density that are
-/// drawn.
+/// An immutable pixel source the renderer draws on the GPU only where it is
+/// visible: original image texels or a noise shader (`Scene::deferred`).
 pub trait DeferredRaster: fmt::Debug + Send + Sync {
 	/// Returns a process-unique source ID for renderer-local cache entries.
 	fn id(&self) -> u64;
 	/// Returns the source's full extent in user units.
 	fn bounds(&self) -> Rect;
-	/// Renders the clipped region in premultiplied RGBA at `scale` device pixels
-	/// per user unit.
-	fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels>;
-	/// Supplies original texels when the source is itself an image rather
-	/// than a raster effect. The pixels are immutable for this source ID.
+	/// Supplies original texels that fill [`Self::bounds`] when the source is
+	/// an image. The pixels are immutable for this source ID.
 	fn image(&self) -> Option<DeferredImage<'_>> {
 		None
 	}
-	/// Supplies a noise shader in place of CPU rasterization, when applicable.
+	/// Supplies the noise shader when the source is turbulence.
 	fn turbulence(&self) -> Option<&Turbulence> {
 		None
 	}
@@ -36,26 +33,6 @@ pub struct DeferredImage<'a> {
 	pub pixels:   &'a [PremulRgba8],
 	/// How the original pixels should be sampled.
 	pub sampling: Sampling,
-}
-
-/// One deferred raster tile, ready for upload and positioned in user units.
-#[derive(Debug)]
-pub struct DeferredPixels {
-	/// Width in texels.
-	pub width:     u32,
-	/// Height in texels.
-	pub height:    u32,
-	/// Premultiplied RGBA8 bytes in tightly packed row order.
-	pub rgba:      Vec<u8>,
-	/// The area these pixels cover in source-local user units.
-	pub placement: Rect,
-}
-
-impl DeferredPixels {
-	/// Takes ownership of premultiplied pixels without copying them for upload.
-	pub fn from_premul(width: u32, height: u32, pixels: Vec<PremulRgba8>, placement: Rect) -> Self {
-		Self { width, height, rgba: bytemuck::allocation::cast_vec(pixels), placement }
-	}
 }
 
 /// Allocates a process-unique ID for a retained deferred source.

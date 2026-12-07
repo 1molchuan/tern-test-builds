@@ -44,7 +44,7 @@ use stencil_encoding::base64::decode_forgiving;
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
-use stencil_media::{Look, RasterOptions, Svg, SvgFonts, Target};
+use stencil_media::{Look, Svg, SvgFonts};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_termview::TermHost as _;
@@ -912,61 +912,84 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// Copy image: the picture on the clipboard (SVG rasterized at 2×).
+/// Copy image: the picture on the clipboard (SVG drawn at 2× on the GPU,
+/// as the screen draws it).
 fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 	let Some(bytes) = payload.bytes() else {
 		return;
 	};
-	let bitmap = if mime == mime::SVG {
+	if mime == mime::SVG {
 		let fonts = SvgFonts::of(&mut app.ui.fonts);
-		Svg::parse(&bytes, Some(&fonts))
+		let picture = Svg::parse(&bytes, Some(&fonts))
+			.map_err(|e| e.to_string())
 			.and_then(|svg| {
-				svg.rasterize(&RasterOptions { target: Target::Scale(2.0), ..RasterOptions::default() })
-			})
-			.map(|b| stencil_image::Bitmap {
-				width:  b.width,
-				height: b.height,
-				pixels: b.pixels.into_iter().map(|p| p.unpremultiply()).collect(),
-			})
-			.map_err(|e| e.to_string())
-	} else {
-		stencil_image::Format::sniff(&bytes)
-			.ok_or_else(|| {
-				stencil_image::Error::Malformed(
-					tr!("blocks.notebook.unknown_image_format").into_owned(),
-				)
-			})
-			.and_then(|f| stencil_image::decode(f, &bytes, stencil_image::Limits::NONE))
-			.map_err(|e| e.to_string())
-	};
+				stencil_ui::picture::Picture::at_scale(svg, 2.0)
+					.filter(|p| {
+						let b = p.bounds();
+						u64::from(b.width) * u64::from(b.height) <= stencil_ui::picture::MAX_PIXELS
+					})
+					.ok_or_else(|| tr!("blocks.notebook.image_too_large").into_owned())
+			});
+		match picture {
+			Ok(picture) => {
+				let size = picture.size;
+				let data = stencil_window::ClipboardData::default();
+				stencil_ui::picture::copy(app, picture, 1.0, data, move |app: &mut Tern, data| {
+					if let Some(data) = data {
+						copied(app, data, size);
+					} else {
+						let [w, h] = size;
+						copy_failed(app, &tr!("blocks.notebook.w_h_px", w = w, h = h));
+					}
+				});
+			},
+			Err(e) => copy_failed(app, &e),
+		}
+		return;
+	}
+	let bitmap = stencil_image::Format::sniff(&bytes)
+		.ok_or_else(|| {
+			stencil_image::Error::Malformed(tr!("blocks.notebook.unknown_image_format").into_owned())
+		})
+		.and_then(|f| stencil_image::decode(f, &bytes, stencil_image::Limits::NONE));
 	match bitmap {
 		Ok(b) => {
-			let (w, h) = (b.width, b.height);
-			app.system.set_clipboard(stencil_window::ClipboardData {
-				image: Some(stencil_window::Image {
-					width:    w,
-					height:   h,
-					scale:    1.0,
-					pixels:   Arc::from(b.pixels),
-					template: false,
-				}),
+			let size = [b.width, b.height];
+			let image = stencil_window::Image {
+				width:    b.width,
+				height:   b.height,
+				scale:    1.0,
+				pixels:   Arc::from(b.pixels),
+				template: false,
+			};
+			let data = stencil_window::ClipboardData {
+				image: Some(image),
 				..stencil_window::ClipboardData::default()
-			});
-			stencil_kit::toast(
-				&mut app.ui,
-				&tr!("blocks.notebook.copied_the_image"),
-				&tr!("blocks.notebook.w_h_px", w = w, h = h),
-			);
+			};
+			copied(app, data, size);
 		},
-		Err(e) => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				&tr!("blocks.notebook.couldn_t_copy_the_image"),
-				&e,
-			);
-		},
+		Err(e) => copy_failed(app, &e.to_string()),
 	}
+}
+
+/// Puts `data`, an image of `size` pixels, on the clipboard and says so.
+fn copied(app: &mut Tern, data: stencil_window::ClipboardData, [w, h]: [u32; 2]) {
+	app.system.set_clipboard(data);
+	stencil_kit::toast(
+		&mut app.ui,
+		&tr!("blocks.notebook.copied_the_image"),
+		&tr!("blocks.notebook.w_h_px", w = w, h = h),
+	);
+}
+
+/// Says the image could not be copied, for `reason`.
+fn copy_failed(app: &mut Tern, reason: &str) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Error,
+		&tr!("blocks.notebook.couldn_t_copy_the_image"),
+		reason,
+	);
 }
 
 /// The file extension and filter name for `mime`.

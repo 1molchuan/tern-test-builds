@@ -2,16 +2,14 @@
 //! retains the icon's geometry at every scale, tinted with the computed
 //! `stroke` (stroke icons) or `color` (fill icons); color icons keep their
 //! own paint, mixed ones with their `currentColor` parts in `color`.
-//! `url(#ag)` uses the page's accent gradient. Explicit [`IconSet::mask`]
-//! exports remain rasterized.
+//! `url(#ag)` uses the page's accent gradient.
 
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use bytemuck::allocation::cast_vec;
 use parking_lot::Mutex;
-use stencil_color::{Rgb8, Rgba, Rgba8};
+use stencil_color::Rgba;
 use stencil_hash::HashMap;
-use stencil_media::{Look, Options, RasterOptions, Svg, Target, Tint, TintPaints};
+use stencil_media::{Look, Options, Svg, Tint, TintPaints};
 use stencil_svg::eval::{positive_size, rect_transform};
 use stencil_ui::{
 	ComputedStyle, Handle, NodeId, PaintCx, Painted, Tag, Ui,
@@ -29,7 +27,7 @@ static AG_STOPS: LazyLock<Arc<[gfx::Stop]>> = LazyLock::new(|| {
 	}])
 });
 
-/// A stroke icon's base paint and the kit's `.ico` width for raster exports.
+/// A stroke icon's base paint and the kit's `.ico` width.
 const STROKE_STYLE: &str = "svg { stroke: currentColor; stroke-width: 1.45px }";
 
 /// A mounted icon.
@@ -172,7 +170,8 @@ fn stroke_width(style: &ComputedStyle) -> f32 {
 
 /// One icon's shared document and lazily prepared object-bounding-box accent.
 pub struct ParsedIcon {
-	/// The parsed document shared by painting and mask exports.
+	/// The parsed document shared by painting and
+	/// [`AnyIcon::svg`](crate::AnyIcon::svg).
 	pub(super) svg: Svg,
 	accent:         OnceLock<Vec<gfx::Paint>>,
 }
@@ -236,33 +235,9 @@ pub fn parsed(icon: AnyIcon) -> Option<Arc<ParsedIcon>> {
 		.clone()
 }
 
-/// [`IconSet::mask`]: `icon` rasterized to `size` pixels as a black,
-/// straight-alpha RGBA mask.
-pub fn mask(icon: AnyIcon, [width, height]: [u32; 2]) -> Vec<Rgba8> {
-	if width == 0 || height == 0 {
-		return Vec::new();
-	}
-	let Some(parsed) = parsed(icon) else {
-		return Vec::new();
-	};
-	let Ok(bitmap) = parsed.svg.rasterize(&RasterOptions {
-		target: Target::Size { width, height },
-		current_color: Rgb8::BLACK,
-		..RasterOptions::default()
-	}) else {
-		return Vec::new();
-	};
-	// Black keeps premultiplied and straight alpha identical; zero the
-	// color so antialiased edges stay black too.
-	let mut pixels: Vec<Rgba8> = cast_vec(bitmap.pixels);
-	for px in &mut pixels {
-		*px = Rgb8::BLACK.with_alpha(px.a());
-	}
-	pixels
-}
-
 #[cfg(test)]
 mod tests {
+	use stencil_color::{Rgb8, Rgba8};
 	use stencil_math::Affine2;
 	use stencil_svg::{Color, Node, Paint};
 	use stencil_ui::{
@@ -270,8 +245,8 @@ mod tests {
 		css::{Length, Property, Value},
 	};
 
-	use super::{IconPainted, Look, Rgb8, Rgba, Rgba8, accent_gradient, gfx, parsed};
-	use crate::{AnyIcon, Icon, IconData, IconSet, IconStyle};
+	use super::{IconPainted, Look, Rgba, accent_gradient, gfx, parsed};
+	use crate::{AnyIcon, Icon, IconData, IconStyle};
 
 	#[test]
 	fn every_icon_parses_plain_and_with_the_gradient() {
@@ -294,16 +269,6 @@ mod tests {
 	}
 
 	#[test]
-	fn masks_are_black_with_coverage_in_alpha() {
-		let mask = Icon::Check.mask([32, 32]);
-		assert_eq!(mask.len(), 32 * 32);
-		assert!(mask.iter().any(|px| px.a() == 255));
-		assert!(mask.iter().any(|px| px.a() == 0));
-		assert!(mask.iter().all(|px| px.rgb() == Rgb8::BLACK));
-		assert!(Icon::Check.mask([0, 16]).is_empty());
-	}
-
-	#[test]
 	fn the_stroke_width_is_in_view_box_units_under_zoom() {
 		let mut style = ComputedStyle::initial();
 		style.set(Property::StrokeWidth, Value::Length(Length::Px(1.45)));
@@ -319,7 +284,7 @@ mod tests {
 
 	#[test]
 	fn the_element_stroke_overrides_the_file() {
-		// This file is authored at 1.25; a raster mask uses the kit's 1.45.
+		// This file is authored at 1.25; its parsed document uses the kit's 1.45.
 		let icon = Icon::BrushMonoline.any();
 		let svg = icon.svg().expect("brush-monoline parses");
 		let path = svg

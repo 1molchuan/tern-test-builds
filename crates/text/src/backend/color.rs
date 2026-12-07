@@ -1,8 +1,10 @@
 //! Color glyphs of the portable and DirectWrite backends as premultiplied
 //! RGBA for the color atlas: COLRv0/v1 paint graphs drawn with tiny-skia
 //! (palette 0, the foreground color black like CoreText's emoji), embedded
-//! PNG or BGRA bitmaps (CBDT, sbix) scaled to the size, and OpenType SVG
-//! documents drawn with stencil-svg-raster (`currentColor` black too).
+//! PNG or BGRA bitmaps (CBDT, sbix) scaled to the size. OpenType SVG
+//! documents never reach the CPU: `svg_slot` lays one out for the GPU to
+//! draw into the atlas, [`svg_document`] for SVG text (`currentColor` black
+//! too).
 //!
 //! A glyph in several color tables takes COLR (v1 before v0), then a bitmap,
 //! then SVG. Chrome draws COLR and bitmap strikes on every platform but never
@@ -12,7 +14,6 @@
 
 use std::sync::{Arc, LazyLock};
 
-use bytemuck::cast_slice_mut;
 use skrifa::{
 	FontRef, GlyphId, MetadataProvider, Tag,
 	bitmap::{BitmapData, BitmapGlyph, Origin},
@@ -27,11 +28,10 @@ use stencil_image::Limits;
 use stencil_math::{Affine2, Vec2};
 use stencil_path::PathBuilder as VectorPathBuilder;
 use stencil_svg::{
-	BaseGradient, Codec, Color as SvgColor, Fill, LinearGradient as SvgLinearGradient, Options,
-	Paint as SvgPaint, Pixels, RadialGradient as SvgRadialGradient, SpreadMethod as SvgSpreadMethod,
-	Stop, Tree, decompress_svgz, text::ColorGlyphLayer,
+	BaseGradient, Codec, Color as SvgColor, Fill, Group, LinearGradient as SvgLinearGradient, Node,
+	Options, Paint as SvgPaint, Pixels, RadialGradient as SvgRadialGradient,
+	SpreadMethod as SvgSpreadMethod, Stop, Tree, decompress_svgz, text::ColorGlyphLayer,
 };
-use stencil_svg_raster::{Canvas, Space, draw, draw_node};
 use stencil_xml as xml;
 use tiny_skia::{
 	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
@@ -39,7 +39,7 @@ use tiny_skia::{
 	SweepGradient, Transform,
 };
 
-use super::{MAX_EDGE, PAD, outline::PathPen};
+use super::{MAX_EDGE, PAD, outline::PathPen, svg_ink::SvgInk};
 use crate::{
 	fonts::{Face, FontInstance},
 	outline::Pen,
@@ -50,7 +50,7 @@ use crate::{
 const FOREGROUND: u16 = 0xffff;
 
 /// Parsed SVG documents a face keeps: emoji fonts hold one document per
-/// glyph, rasterized again at every size and subpixel bin.
+/// glyph, laid out again at every size and subpixel bin.
 const SVG_DOCS: usize = 8;
 
 /// Gives glyph SVGs access to embedded raster data without resolving external
@@ -108,7 +108,8 @@ impl SvgDoc {
 	/// root viewport is the em square unless `width`/`height` give it in
 	/// font units, and a `viewBox` maps onto that viewport; without a
 	/// `viewBox` one user unit is one font unit. Images load from data URLs
-	/// only, never from files.
+	/// only, never from files. `currentColor` is black, as the glyph draws
+	/// the same in every text color.
 	fn parse(bytes: &[u8], upem: f32) -> Option<Self> {
 		let inflated;
 		let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
@@ -120,7 +121,11 @@ impl SvgDoc {
 		let text = std::str::from_utf8(bytes).ok()?;
 		let xml_options = xml::ParsingOptions { allow_dtd: true, ..Default::default() };
 		let xml = xml::Document::parse_with_options(text, xml_options).ok()?;
-		let options = Options { codec: Some(Arc::clone(&SVG_IMAGE_CODEC)), ..Options::default() };
+		let options = Options {
+			codec: Some(Arc::clone(&SVG_IMAGE_CODEC)),
+			current_color: Some(Rgb8::BLACK),
+			..Options::default()
+		};
 		let tree = Tree::from_xml(&xml, &options).ok()?;
 		let root = xml.root_element();
 		// stencil-svg maps a viewBox onto `width`/`height`, or onto its own size
@@ -408,11 +413,12 @@ impl ColorPainter for VectorPainter<'_> {
 }
 
 /// Rasterizes the color form of `glyph` (COLR paint graph, else embedded
-/// bitmap, else SVG document) of `font` at `px` device px and x-subpixel
-/// `bin`; `None` when the glyph has no color form (its outline draws
-/// instead) or is too large.
+/// bitmap) of `font` at `px` device px and x-subpixel `bin`; `None` when the
+/// glyph has neither (an SVG glyph draws on the GPU, `svg_slot`; anything
+/// else draws its outline, as an SVG glyph does where it is measured on the
+/// CPU) or is too large.
 pub fn rasterize(
-	face: &mut Face,
+	face: &Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
@@ -460,7 +466,7 @@ pub fn vector_strike(
 /// Measures the raster destination without decoding a strike or painting a
 /// glyph.
 pub fn vector_bounds(
-	face: &mut Face,
+	face: &Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
@@ -542,7 +548,7 @@ impl RasterMode for Draw {
 }
 
 fn color_raster<M: RasterMode>(
-	face: &mut Face,
+	face: &Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
@@ -556,23 +562,137 @@ fn color_raster<M: RasterMode>(
 		let location = LocationRef::new(&font.coords);
 		return colr::<M>(&font_ref, &color, location, px / face.upem, skew, shift);
 	}
-	if let Some(strike) = font_ref.bitmap_strikes().glyph_for_size(Size::new(px), id) {
-		return M::strike(&strike, px / face.upem, px, skew, shift);
-	}
-	svg::<M>(&font_ref, &mut face.svg, id, face.upem, px, skew, shift)
+	let strike = font_ref
+		.bitmap_strikes()
+		.glyph_for_size(Size::new(px), id)?;
+	M::strike(&strike, px / face.upem, px, skew, shift)
 }
 
-/// Measures or draws `glyph{id}` in its OpenType SVG document, or the whole
-/// document when it describes only that glyph. Font units are y down.
-fn svg<M: RasterMode>(
-	font: &FontRef,
-	docs: &mut SvgDocs,
-	id: GlyphId,
-	upem: f32,
+/// An OpenType SVG color glyph laid out for a raster of its own
+/// ([`svg_slot`]).
+#[cfg(all(feature = "gfx", not(coretext)))]
+pub struct SvgSlot {
+	/// Raster left minus pen x, device px.
+	pub left: i32,
+	/// Baseline to raster top (positive up), device px.
+	pub top:  i32,
+	/// Raster width and height, device px; zero for an empty drawing.
+	pub size: [u32; 2],
+	/// The glyph alone, its canvas the raster: one user unit per device px.
+	pub tree: Tree,
+}
+
+/// `glyph`'s OpenType SVG drawing laid out for the glyph atlas at `px`
+/// device px and x-subpixel `bin`, where its color form is SVG (no COLR
+/// glyph, no bitmap at `px`): the raster padded around its ink like a COLR
+/// one, for the GPU to draw (`FontSystem`'s `GlyphSource::scene`). `None`
+/// for any other glyph, and one too large (its outline draws instead).
+#[cfg(all(feature = "gfx", not(coretext)))]
+pub fn svg_slot(
+	face: &mut Face,
+	font: &FontInstance,
 	px: f32,
-	skew: f32,
-	shift: f32,
-) -> Option<M::Glyph> {
+	glyph: u16,
+	bin: u8,
+) -> Option<SvgSlot> {
+	let skew = font.skew;
+	let shift = f32::from(bin) * 0.25;
+	let upem = face.upem;
+	let source = svg_source(face, px, GlyphId::from(glyph))?;
+	let to_device = font_to_px(px / upem, skew, shift);
+	let Some(bounds) = source.bounds(to_device) else {
+		let tree = Tree { size: stencil_math::Size::ZERO, root: Group::default() };
+		return Some(SvgSlot { left: 0, top: 0, size: [0; 2], tree });
+	};
+	let frame = canvas(Rect::from_ltrb(bounds.x, bounds.y, bounds.right(), bounds.bottom())?)?;
+	let [left, top] = frame.origin;
+	let [width, height] = frame.size;
+	let to_canvas = Affine2::from_translation(-Vec2::new(left, top)) * to_device;
+	let tree = source.tree(to_canvas, stencil_math::Size::new(width as f32, height as f32));
+	Some(SvgSlot { left: left as i32, top: -top as i32, size: frame.size, tree })
+}
+
+/// `glyph`'s OpenType SVG drawing as a document of its own for SVG text,
+/// where its color form is SVG: user units are sized baseline coordinates
+/// (`px` per em, y down, the origin the pen, synthetic italic applied) moved
+/// so the canvas starts at the returned extent's origin. The extent is the
+/// drawing's bounds padded by a pixel of a raster at
+/// `px.clamp(64, 512)` px, so its edges antialias inside an image's clip;
+/// empty, with an empty tree, for an empty drawing. `None` for any other
+/// glyph.
+pub fn svg_document(
+	face: &mut Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+) -> Option<(Tree, stencil_math::Rect)> {
+	let upem = face.upem;
+	let source = svg_source(face, px, GlyphId::from(glyph))?;
+	let to_px = font_to_px(px / upem, font.skew, 0.0);
+	let Some(bounds) = source.bounds(to_px) else {
+		let tree = Tree { size: stencil_math::Size::ZERO, root: Group::default() };
+		return Some((tree, stencil_math::Rect::ZERO));
+	};
+	let pad = px / px.clamp(64.0, 512.0);
+	let extent = stencil_math::Rect::new(
+		bounds.x - pad,
+		bounds.y - pad,
+		bounds.w + 2.0 * pad,
+		bounds.h + 2.0 * pad,
+	);
+	let to_canvas = Affine2::from_translation(-extent.origin()) * to_px;
+	Some((source.tree(to_canvas, extent.size()), extent))
+}
+
+/// Where `glyph`'s OpenType SVG drawing puts ink at `px` px per em, where
+/// its color form is SVG (as [`svg_slot`] draws it, at bin 0): row by row,
+/// measured on its shapes' outlines ([`SvgInk`]). No rows for an empty
+/// drawing; `None` for any other glyph.
+pub fn svg_ink(face: &mut Face, font: &FontInstance, px: f32, glyph: u16) -> Option<SvgInk> {
+	let upem = face.upem;
+	let source = svg_source(face, px, GlyphId::from(glyph))?;
+	let to_font = font_to_px(px / upem, font.skew, 0.0);
+	let Some(bounds) = source.bounds(to_font) else {
+		return Some(SvgInk::default());
+	};
+	let to_px = to_font * Affine2::from_scale(source.doc.scale);
+	Some(match source.node {
+		None => SvgInk::of_group(&source.doc.tree.root, to_px, bounds),
+		Some(node) => SvgInk::of(node, to_px, bounds),
+	})
+}
+
+/// Font units (y down) to px around the pen at `scale` px per unit, `shift`
+/// px right; synthetic italic shears x by the glyph-space (y up) height.
+fn font_to_px(scale: f32, skew: f32, shift: f32) -> Affine2 {
+	Affine2::from_cols_array(&[scale, 0.0, -skew * scale, scale, shift, 0.0])
+}
+
+/// An OpenType SVG glyph's drawing in its parsed document.
+struct SvgSource<'a> {
+	doc:  &'a SvgDoc,
+	/// The `glyph{id}` element; `None` for the whole document, which
+	/// describes only this glyph.
+	node: Option<&'a Node>,
+}
+
+/// The SVG drawing of glyph `id` of `face` at `px`, where SVG is its color
+/// form: the face draws color, and the glyph has no COLR paint graph and no
+/// bitmap at `px` ([`color_raster`]'s order). Its document is parsed into
+/// the face's [`SvgDocs`] on a miss.
+fn svg_source(face: &mut Face, px: f32, id: GlyphId) -> Option<SvgSource<'_>> {
+	if !face.color {
+		return None;
+	}
+	let font = FontRef::from_index(&face.data, face.index).ok()?;
+	if font.color_glyphs().get(id).is_some()
+		|| font
+			.bitmap_strikes()
+			.glyph_for_size(Size::new(px), id)
+			.is_some()
+	{
+		return None;
+	}
 	let table = font.svg().ok()?;
 	let list = table.svg_document_list().ok()?;
 	let records = list.document_records();
@@ -587,6 +707,7 @@ fn svg<M: RasterMode>(
 			}
 		})
 		.ok()?];
+	let whole = record.start_glyph_id() == record.end_glyph_id();
 	// Document offsets count from the document list.
 	let offset = table
 		.svg_document_list_offset()
@@ -597,40 +718,67 @@ fn svg<M: RasterMode>(
 		.as_bytes()
 		.get(offset as usize..)?
 		.get(..record.svg_doc_length() as usize)?;
-	let doc = docs.get(offset, || SvgDoc::parse(bytes, upem))?;
-	let element = doc.tree.node_by_id(&format!("glyph{}", id.to_u32()));
-	let bounds = match element {
-		Some(node) => node.abs_layer_bounding_box(),
-		None if record.start_glyph_id() == record.end_glyph_id() => {
-			doc.tree.root.abs_layer_bounding_box
-		},
-		None => return None,
-	};
-	let Some(bounds) = bounds.filter(|rect| !rect.is_empty()) else {
-		return Some(M::empty());
-	};
-	// Font units (y down) to device px around the pen; synthetic italic
-	// shears x by the glyph-space (y up) height.
-	let scale = px / upem;
-	let (sx, sy) = (scale * doc.scale.x, scale * doc.scale.y);
-	let to_device = Affine2::from_cols_array(&[sx, 0.0, -skew * sy, sy, shift, 0.0]);
-	let bounds = bounds.transform(&to_device);
-	let frame = canvas(Rect::from_ltrb(bounds.x, bounds.y, bounds.right(), bounds.bottom())?)?;
-	M::canvas(frame, |frame| {
-		let [width, height] = frame.size;
-		let mut pixels = vec![0; width as usize * height as usize * 4];
-		let mut canvas = Canvas { width, height, pixels: cast_slice_mut(&mut pixels) };
-		let transform = Affine2 {
-			translation: to_device.translation - Vec2::from_array(frame.origin),
-			..to_device
+	let upem = face.upem;
+	let doc = face.svg.get(offset, || SvgDoc::parse(bytes, upem))?;
+	match doc.tree.node_by_id(&format!("glyph{}", id.to_u32())) {
+		Some(node) => Some(SvgSource { doc, node: Some(node) }),
+		None if whole => Some(SvgSource { doc, node: None }),
+		None => None,
+	}
+}
+
+impl SvgSource<'_> {
+	/// Its compositing bounds through `to_px` (font units to px), `None`
+	/// when it draws nothing.
+	fn bounds(&self, to_px: Affine2) -> Option<stencil_math::Rect> {
+		let bounds = match self.node {
+			Some(node) => node.abs_layer_bounding_box(),
+			None => self.doc.tree.root.abs_layer_bounding_box,
+		}?;
+		let to_px = to_px * Affine2::from_scale(self.doc.scale);
+		Some(bounds.transform(&to_px)).filter(|rect| !rect.is_empty())
+	}
+
+	/// A tree of `size` drawing it alone as its document places it, with its
+	/// own effects and its ancestors' transforms but not their effects;
+	/// `to_canvas` maps font units (y down) to the tree's canvas.
+	fn tree(&self, to_canvas: Affine2, size: stencil_math::Size) -> Tree {
+		let to_canvas = to_canvas * Affine2::from_scale(self.doc.scale);
+		let root = match self.node {
+			None => placed_group(&self.doc.tree.root, to_canvas),
+			Some(Node::Group(group)) => placed_group(group, to_canvas),
+			Some(node) => {
+				let transform = to_canvas * node.abs_transform();
+				let local = node.stroke_bounding_box();
+				Group {
+					transform,
+					abs_transform: transform,
+					bounding_box: node.bounding_box(),
+					abs_bounding_box: node.bounding_box().transform(&transform),
+					stroke_bounding_box: local,
+					layer_bounding_box: local,
+					abs_layer_bounding_box: Some(local.transform(&transform)),
+					children: vec![node.clone()],
+					..Group::default()
+				}
+			},
 		};
-		if let Some(node) = element {
-			draw_node(node, Space::Document, transform, Rgb8::BLACK, &mut canvas);
-		} else {
-			draw(&doc.tree, transform, Rgb8::BLACK, &mut canvas);
-		}
-		Some(frame.crop(pixels))
-	})
+		Tree { size, root }
+	}
+}
+
+/// `group` as the root of a tree whose canvas `to_canvas` maps the
+/// document onto: its own effects stay, its ancestors' transforms join its
+/// own.
+fn placed_group(group: &Group, to_canvas: Affine2) -> Group {
+	let transform = to_canvas * group.abs_transform;
+	Group {
+		transform,
+		abs_transform: transform,
+		abs_bounding_box: group.bounding_box.transform(&transform),
+		abs_layer_bounding_box: Some(group.layer_bounding_box.transform(&transform)),
+		..group.clone()
+	}
 }
 
 /// Measures or paints a COLR glyph at `scale` device px per font unit.

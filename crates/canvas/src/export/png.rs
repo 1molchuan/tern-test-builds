@@ -1,16 +1,26 @@
-//! The PNG export: the SVG rasterized with its text already outlined, so
-//! it needs no fonts.
+//! The PNG export: the SVG, its text already outlined so it needs no fonts,
+//! as a [`Picture`] the host draws on the GPU ([`stencil_ui::Ui::picture`]),
+//! and those pixels encoded.
 
-use stencil_color::PremulRgba8;
-use stencil_image::Bitmap;
-use stencil_media::{RasterOptions, Svg, Target};
+use stencil_image::PremulBitmap;
+use stencil_media::Svg;
+use stencil_ui::picture::Picture;
 
 use super::{ExportError, MAX_PNG_SIDE, SCALE, svg::Written};
 
-/// Rasterizes `written` at `scale` px per page unit (shrunk so neither side
-/// exceeds [`MAX_PNG_SIDE`]) and encodes it as PNG.
-pub(super) fn encode(written: &Written, scale: f32) -> Result<Vec<u8>, ExportError> {
-	let bitmap = rasterize(written, scale)?;
+/// `written` as a picture at `scale` px per page unit, shrunk so neither
+/// side exceeds [`MAX_PNG_SIDE`].
+pub(super) fn picture(written: &Written, scale: f32) -> Result<Picture, ExportError> {
+	let (width, height) = size(written.view.w, written.view.h, scale);
+	Ok(Picture::new(Svg::parse(written.svg.as_bytes(), None)?, [width, height]))
+}
+
+/// The drawn `pixels` of a picture of `size` px as PNG bytes.
+pub(super) fn encode(size: [u32; 2], pixels: Option<PremulBitmap>) -> Result<Vec<u8>, ExportError> {
+	let [width, height] = size;
+	let bitmap = pixels
+		.ok_or(ExportError::Raster { width, height })?
+		.unpremultiply();
 	let mut out = Vec::new();
 	stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, &mut out)?;
 	tracing::debug!(
@@ -22,25 +32,10 @@ pub(super) fn encode(written: &Written, scale: f32) -> Result<Vec<u8>, ExportErr
 	Ok(out)
 }
 
-/// Rasterizes `written` at `scale` px per page unit (shrunk so neither side
-/// exceeds [`MAX_PNG_SIDE`]) into straight-alpha pixels.
-pub(super) fn rasterize(written: &Written, scale: f32) -> Result<Bitmap, ExportError> {
-	let (width, height) = size(written.view.w, written.view.h, scale);
-	let bitmap = Svg::parse(written.svg.as_bytes(), None)?
-		.rasterize(&RasterOptions { target: Target::Size { width, height }, ..Default::default() })
-		.map_err(|_| ExportError::Raster { width, height })?;
-	let pixels = bitmap
-		.pixels
-		.into_iter()
-		.map(PremulRgba8::unpremultiply)
-		.collect();
-	Ok(Bitmap { width, height, pixels })
-}
-
 /// The pixel size of a `w`×`h` page-unit view at `scale` px per unit,
 /// the scale shrunk so neither side exceeds [`MAX_PNG_SIDE`], at least one
 /// pixel each way. A scale that is not positive and finite is [`SCALE`].
-pub(super) fn size(w: f64, h: f64, scale: f32) -> (u32, u32) {
+fn size(w: f64, h: f64, scale: f32) -> (u32, u32) {
 	let scale = if scale.is_finite() && scale > 0.0 {
 		scale
 	} else {

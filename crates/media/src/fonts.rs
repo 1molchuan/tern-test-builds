@@ -118,7 +118,8 @@ impl SvgFonts {
 	}
 
 	/// Resolves an intrinsic color glyph from a live font system without
-	/// creating a second font worker. Bitmaps retain their cropped extent.
+	/// creating a second font worker. Bitmaps retain their cropped extent;
+	/// OpenType SVG glyphs are embedded SVG images.
 	pub fn color_glyph(
 		fonts: &mut FontSystem,
 		face: u32,
@@ -317,6 +318,14 @@ fn color_glyph(
 ) -> Option<ColorGlyph> {
 	if let Some(layers) = fonts.vector_color_layers(face, glyph, size) {
 		return Some(ColorGlyph::Layers(layers));
+	}
+	// OpenType SVG stays vector: both renderers draw the glyph's document as
+	// an embedded SVG image.
+	if let Some((tree, bounds)) = fonts.vector_color_svg(face, glyph, size) {
+		if bounds.is_empty() {
+			return Some(ColorGlyph::Layers(Vec::new()));
+		}
+		return Some(ColorGlyph::Image { image: ImageKind::Svg(Box::new(tree)), bounds });
 	}
 	// Keep live atlas/texture placement unchanged. For the SVG worker, fit
 	// the original strike directly so the output transform is the only

@@ -578,6 +578,7 @@ impl ClipboardFill {
 			text: self.text.clone(),
 			html: self.html.clone(),
 			image: None,
+			svg_image: None,
 			files: self.files.clone(),
 			custom,
 		})

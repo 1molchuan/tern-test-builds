@@ -11,11 +11,11 @@ authors.workspace = true
 # tiny-skia) on macOS, iOS and Windows too, instead of CoreText or DirectWrite.
 portable = ["dep:fontdb", "dep:web-time"]
 # `impl stencil_gfx::GlyphSource for FontSystem`: the renderer rasterizes
-# atlas misses straight from the registry.
-gfx = ["dep:stencil-gfx"]
+# atlas misses straight from the registry, and draws OpenType SVG glyphs on
+# the GPU from the scenes svg-gfx lowers their documents to.
+gfx = ["dep:stencil-gfx", "dep:stencil-svg-gfx"]
 
 [dependencies]
-bytemuck.workspace = true
 stencil-css.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
@@ -33,7 +33,7 @@ stencil-math.workspace = true
 stencil-path.workspace = true
 # OpenType SVG glyphs and portable color-glyph painting for SVG output.
 stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
+stencil-svg-gfx = { workspace = true, optional = true }
 stencil-thread.workspace = true
 stencil-xml.workspace = true
 thiserror.workspace = true

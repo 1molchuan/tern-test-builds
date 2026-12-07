@@ -20,9 +20,9 @@ use serde::{Deserialize, Serialize};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
-use stencil_image::{Bitmap, Format, Limits};
+use stencil_image::{Bitmap, Format, Limits, PremulBitmap};
 use stencil_math::DVec2;
-use stencil_media::{Limits as RasterLimits, RasterOptions, Svg, SvgFonts, Target};
+use stencil_media::{Svg, SvgFonts};
 
 use super::{Clip, Core, Measure, Paste};
 use crate::{
@@ -146,26 +146,53 @@ pub struct Picture {
 	pub size:   DVec2,
 }
 
-impl Picture {
-	/// An image file as a picture: PNG, JPEG, GIF and WebP as they are,
-	/// other raster formats re-encoded as PNG, SVG rasterized; one longer
-	/// than [`MAX_PICTURE_SIDE`] scaled down to it, SVG text in `fonts`.
-	/// `None` when `bytes` are no image.
+/// An image file read for a paste ([`Decoded::read`]): a picture, or an SVG
+/// document the host draws first.
+#[derive(Clone, Debug)]
+pub enum Decoded {
+	/// Ready to paste.
+	Picture(Picture),
+	/// To draw, then paste ([`SvgPicture`]).
+	Svg(SvgPicture),
+}
+
+impl Decoded {
+	/// An image file: PNG, JPEG, GIF and WebP pictures as they are, other
+	/// raster formats re-encoded as PNG, one longer than
+	/// [`MAX_PICTURE_SIDE`] scaled down to it; SVG to draw, its text in
+	/// `fonts`. `None` when `bytes` are no image.
 	#[must_use]
-	pub fn decode(bytes: Vec<u8>, fonts: &SvgFonts) -> Option<Self> {
+	pub fn read(bytes: Vec<u8>, fonts: &SvgFonts) -> Option<Self> {
 		match Format::sniff(&bytes) {
-			Some(format) => Self::raster(bytes, format),
+			Some(format) => Picture::raster(bytes, format).map(Self::Picture),
 			None => std::str::from_utf8(&bytes)
 				.ok()
-				.and_then(|text| Self::svg(text, fonts)),
+				.and_then(|text| SvgPicture::parse(text, fonts))
+				.map(Self::Svg),
 		}
 	}
+}
 
-	/// SVG markup (a file's, or text copied from a design tool) as a picture
-	/// at its own size, its text in `fonts` (the document's); `None` when
-	/// `text` is no SVG document.
+/// SVG markup to paste as a picture once drawn: the host draws [`Self::svg`]
+/// over [`Self::pixels`] ([`stencil_ui::Ui::picture`]) and pastes
+/// [`Picture::drawn`].
+#[derive(Clone, Debug)]
+pub struct SvgPicture {
+	/// The document.
+	pub svg:    Svg,
+	/// The pixel grid it draws over: twice its size, for sharp zooming,
+	/// within [`MAX_PICTURE_SIDE`].
+	pub pixels: [u32; 2],
+	/// The size it shows at, page units: its own.
+	pub size:   DVec2,
+}
+
+impl SvgPicture {
+	/// SVG markup (a file's, or text copied from a design tool), its text in
+	/// `fonts` (the document's); `None` when `text` is no SVG document or
+	/// has no size.
 	#[must_use]
-	pub fn svg(text: &str, fonts: &SvgFonts) -> Option<Self> {
+	pub fn parse(text: &str, fonts: &SvgFonts) -> Option<Self> {
 		let t = text.trim_start();
 		let svg = t.starts_with("<svg")
 			|| (t.starts_with("<?xml") || t.starts_with("<!DOCTYPE svg") || t.starts_with("<!--"))
@@ -182,19 +209,19 @@ impl Picture {
 		if !(side.is_finite() && side > 0.0) {
 			return None;
 		}
-		// Twice its size, for sharp zooming, within the picture limit.
 		let scale = 2.0_f64.min(f64::from(MAX_PICTURE_SIDE) / side) as f32;
-		let limits = RasterLimits { side: DECODE_LIMITS.side, pixels: DECODE_LIMITS.pixels };
-		let premul = svg
-			.rasterize(&RasterOptions { target: Target::Scale(scale), limits, ..Default::default() })
-			.ok()?;
-		let pixels: Vec<Rgba8> = premul
-			.pixels
-			.into_iter()
-			.map(|p| p.unpremultiply())
-			.collect();
-		let size = DVec2::new(f64::from(w), f64::from(h));
-		encode(premul.width, premul.height, &pixels, size, false)
+		let pixels = svg.pixel_size(scale)?;
+		Some(Self { svg, pixels, size: DVec2::new(f64::from(w), f64::from(h)) })
+	}
+}
+
+impl Picture {
+	/// The premultiplied `pixels` an [`SvgPicture`] drew as a PNG picture
+	/// showing at its `size`.
+	#[must_use]
+	pub fn drawn(pixels: PremulBitmap, size: DVec2) -> Option<Self> {
+		let bitmap = pixels.unpremultiply();
+		encode(bitmap.width, bitmap.height, &bitmap.pixels, size, false)
 	}
 
 	/// A bitmap (a pasteboard's, `scale` pixels per point) as a PNG picture.
@@ -939,9 +966,9 @@ mod tests {
 
 	#[test]
 	fn a_retina_screenshot_shows_at_its_point_size() {
-		let shot = Picture::decode(png_at(400, 200, 144.0), &fonts()).expect("a picture");
+		let shot = decode(png_at(400, 200, 144.0));
 		assert_eq!((shot.width, shot.height, shot.size), (400, 200, DVec2::new(200.0, 100.0)));
-		let plain = Picture::decode(png_at(400, 200, 72.0), &fonts()).expect("a picture");
+		let plain = decode(png_at(400, 200, 72.0));
 		assert_eq!(plain.size, DVec2::new(400.0, 200.0));
 		let mut ed = editor(Vec::new());
 		assert!(ed.paste(Paste::Pictures(vec![shot]), None, &mut Mono));
@@ -956,20 +983,42 @@ mod tests {
 		let pixels = vec![Rgba8::new(9, 9, 9, 255); 5000 * 2];
 		let mut bmp = Vec::new();
 		stencil_image::encode_bmp(5000, 2, &pixels, &mut bmp).expect("encodes");
-		let picture = Picture::decode(bmp, &fonts()).expect("a picture");
+		let picture = decode(bmp);
 		assert_eq!(picture.mime, "image/png");
 		assert_eq!((picture.width, picture.height), (2500, 1), "halved to fit");
 		assert_eq!(picture.size, DVec2::new(5000.0, 2.0), "it still shows at its size");
-		assert!(Picture::decode(b"not a picture".to_vec(), &fonts()).is_none());
+		assert!(Decoded::read(b"not a picture".to_vec(), &fonts()).is_none());
 	}
 
+	/// A raster image file read as a ready picture.
+	fn decode(bytes: Vec<u8>) -> Picture {
+		match Decoded::read(bytes, &fonts()) {
+			Some(Decoded::Picture(picture)) => picture,
+			other => panic!("not a ready picture: {other:?}"),
+		}
+	}
+
+	/// Draws on the GPU.
 	#[test]
-	fn svg_markup_rasterizes_at_twice_its_size() {
+	fn svg_markup_draws_at_twice_its_size() {
 		let svg = r#"<?xml version="1.0"?>
 			<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
-		let picture = Picture::decode(svg.as_bytes().to_vec(), &fonts()).expect("a picture");
+		let Some(Decoded::Svg(svg)) = Decoded::read(svg.as_bytes().to_vec(), &fonts()) else {
+			panic!("an SVG to draw")
+		};
+		assert_eq!((svg.pixels, svg.size), ([60, 20], DVec2::new(30.0, 10.0)));
+		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+		let request = stencil_ui::picture::Picture::new(svg.svg, svg.pixels);
+		let pixels =
+			stencil_ui::picture::render(&gpu, &mut renderer, &mut FontSystem::new(), &request)
+				.expect("drawn");
+		let picture = Picture::drawn(pixels, svg.size).expect("a picture");
 		assert_eq!((picture.width, picture.height, picture.size), (60, 20, DVec2::new(30.0, 10.0)));
-		assert!(Picture::svg("<b>not svg</b>", &fonts()).is_none());
+		let format = Format::sniff(&picture.bytes).expect("an image");
+		let back = stencil_image::decode(format, &picture.bytes, Limits::NONE).expect("decodes");
+		assert_eq!(back.pixel(30, 10), Rgba8::new(0, 0, 0, 255), "the black rect fills it");
+		assert!(SvgPicture::parse("<b>not svg</b>", &fonts()).is_none());
 	}
 
 	#[test]

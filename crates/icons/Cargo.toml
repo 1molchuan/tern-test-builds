@@ -7,7 +7,6 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-bytemuck.workspace = true
 parking_lot.workspace = true
 stencil-color.workspace = true
 stencil-hash.workspace = true

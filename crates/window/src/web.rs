@@ -68,6 +68,9 @@ pub async fn mount<A: App>(
 	let role = format!("{}-web", A::NAME);
 	stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, &role)));
 	stencil_platform::set_app_identity(A::identity());
+	stencil_ui::picture::set_web_rasterizer(|job| {
+		stencil_platform::rasterize_svg(job.svg, job.size, job.region, job.done);
+	});
 	let gpu = Gpu::open()
 		.await
 		.map_err(|err| JsError::new(&err.to_string()))?;

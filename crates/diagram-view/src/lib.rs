@@ -1,5 +1,5 @@
 //! Drawn content views: mermaid diagrams ([`DiagramView`]) laid out by
-//! `stencil-diagram`, and SVG figures ([`figure`]) rasterized from the SVG
+//! `stencil-diagram`, and SVG figures ([`figure`]) drawn from the SVG
 //! documents of markdown fences. Both prepare their drawings on worker
 //! threads; [`install`] registers [`settle_diagrams`] and
 //! [`figure::settle_figures`] so offscreen captures wait for them.
@@ -51,7 +51,7 @@ static PAGE_FONTS: OnceLock<FontRegistrations> = OnceLock::new();
 /// Does nothing when a document gave them already or `fonts` has none
 /// registered. Views call it as they
 /// attach (with their document's fonts); hosts that draw without a view
-/// ([`diagram_raster`], [`figure::raster`]) call it first. Copies the
+/// ([`diagram_picture`], [`figure::picture`]) call it first. Copies the
 /// registration list once.
 pub fn adopt_fonts(fonts: &FontSystem) {
 	if PAGE_FONTS.get().is_some() {

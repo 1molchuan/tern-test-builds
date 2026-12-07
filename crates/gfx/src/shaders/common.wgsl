@@ -70,8 +70,9 @@ fn sample_image(uv: vec2f, mode: f32, duvdx: vec2f, duvdy: vec2f) -> vec4f {
 	if mode == 2.0 {
 		let dims = vec2f(textureDimensions(tex));
 		let footprint = max(length(duvdx * dims), length(duvdy * dims));
-		// The finest level that is not magnified, as
-		// `stencil_color::sampling::mip_level` picks on the CPU.
+		// The finest level that is not magnified, as Chrome and Skia
+		// choose: rounding to the nearer level stretches a half-size level
+		// over up to 1.4 times its pixels.
 		lod = floor(log2(max(footprint, 1.0)));
 	}
 	return textureSampleLevel(tex, lin, uv, lod);

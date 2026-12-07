@@ -118,6 +118,7 @@ fn uploads_do_not_change_draws_already_submitted() {
 				dst_at: [0; 2],
 				size,
 				layers: 1,
+				dst_layer: 0,
 			});
 		}
 		device.submit([commands], None);
@@ -210,12 +211,13 @@ fn submissions_past_the_backlog_wait_and_keep_what_each_one_read() {
 			pass.draw(0..3, 0..1);
 		}
 		commands.copy(&TextureCopy {
-			src:    &target,
-			src_at: [0; 2],
-			dst:    &frames,
-			dst_at: [frame, 0],
-			size:   [1, 1],
-			layers: 1,
+			src:       &target,
+			src_at:    [0; 2],
+			dst:       &frames,
+			dst_at:    [frame, 0],
+			size:      [1, 1],
+			layers:    1,
+			dst_layer: 0,
 		});
 		device.submit([commands], None);
 	}

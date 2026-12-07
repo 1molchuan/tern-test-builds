@@ -696,10 +696,10 @@ impl ComputedStyle {
 	/// Creates the style of the synthetic parent of the document element.
 	pub(super) fn root_defaults(options: &Options<'_>) -> Self {
 		let mut values = Store::default();
-		values.push(
-			slot(P::Color).unwrap(),
-			StoredValue::Scalar(ManuallyDrop::new(Value::Keyword(K::CurrentColor))),
-		);
+		let color = options
+			.current_color
+			.map_or(Value::Keyword(K::CurrentColor), |rgb| Value::Color(rgb.into()));
+		values.push(slot(P::Color).unwrap(), StoredValue::Scalar(ManuallyDrop::new(color)));
 		Self {
 			shared:                 Rc::new(InheritedStyle {
 				values,

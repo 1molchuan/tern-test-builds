@@ -159,9 +159,10 @@ pub trait EditorHost: CodeHost {
 	fn request_paste(&mut self, _id: u64) {}
 
 	/// Puts the image `id` shows on the clipboard (⌘C, the context menu's
-	/// Copy image): straight-alpha RGBA, as the platform clipboard's
-	/// `ClipboardData.image` takes it. Hosts without a clipboard ignore it.
-	fn copy_image(&mut self, _id: u64, _image: &stencil_image::Bitmap) {}
+	/// Copy image): `data` with its image set, natively its pixels, in the
+	/// browser its SVG for the page to draw inside the copy's gesture
+	/// ([`stencil_ui::picture::copy`]). Hosts without a clipboard ignore it.
+	fn copy_image(&mut self, _id: u64, _data: stencil_ui::ClipboardData) {}
 
 	/// The hex view of block `id` with its document, if any.
 	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {

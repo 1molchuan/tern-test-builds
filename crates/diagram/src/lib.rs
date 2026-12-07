@@ -1,5 +1,5 @@
 //! Mermaid diagrams rendered natively: merman layout + retained SVG geometry,
-//! with explicit raster and SVG exports.
+//! with an explicit SVG export.
 //!
 //! [`render`] lays a diagram out and draws it in a [`Theme`]'s colors through
 //! merman's portable SVG pipeline, so labels come out as plain SVG text
@@ -10,7 +10,7 @@
 //! merman flattens them (`labels`). Colors a source writes itself are tamed
 //! to the theme first: no pale box loses its label on a dark page (`colors`).
 //! [`Parsed`] resolves that SVG to shared geometry with the page's fonts,
-//! also available as premultiplied RGBA for export.
+//! the document a host draws or exports.
 //! Characters those fonts lack (Chinese labels) are measured and
 //! drawn in the text stack's fallback faces, as elsewhere in the UI.
 //! Diagrams mermaid rejects although their intent is plain (a `;` in a
@@ -43,12 +43,10 @@ use skrifa::{
 	FontRef, MetadataProvider,
 	instance::{LocationRef, Size as FontSize},
 };
-use stencil_color::{PremulRgba8, Rgb8, Rgba8};
+use stencil_color::{Rgb8, Rgba8};
 use stencil_hash::HashMap;
 use stencil_math::{DRect, DVec2, Rect, Size};
-use stencil_media::{
-	Error as SvgError, Options, RasterOptions, Svg, SvgFonts, Target, WriteOptions,
-};
+use stencil_media::{Error as SvgError, Options, Svg, SvgFonts, WriteOptions};
 use stencil_text::{Family, FontRegistrations, FontSystem, TextStyle};
 use stencil_xml::{self as xml, Node};
 
@@ -115,7 +113,7 @@ impl Theme {
 	}
 }
 
-/// Errors from rendering or rasterizing a diagram.
+/// Errors from rendering or parsing a diagram.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// merman could not parse, lay out or emit the source.
@@ -126,7 +124,7 @@ pub enum Error {
 	Xml(#[from] xml::Error),
 	/// The SVG root lacks a positive, finite `viewBox`.
 	ViewBox,
-	/// The SVG could not be parsed or rasterized.
+	/// The SVG could not be parsed.
 	Svg(#[from] SvgError),
 }
 
@@ -341,17 +339,6 @@ fn advance(fonts: &mut FontSystem, style: &TextStyle, ch: char) -> Option<f64> {
 	Some(f64::from(advance) / f64::from(face.upem))
 }
 
-/// A rasterized diagram.
-#[derive(Clone, Debug)]
-pub struct Raster {
-	/// Width in pixels.
-	pub width:  u32,
-	/// Height in pixels.
-	pub height: u32,
-	/// Row-major premultiplied pixels, `width * height` of them.
-	pub pixels: Vec<PremulRgba8>,
-}
-
 /// Lays mermaid `source` out and draws it to SVG in `theme`'s colors,
 /// measuring its labels in `fonts` (characters Geist lacks in their fallback
 /// faces).
@@ -419,34 +406,12 @@ impl Parsed {
 		&self.svg
 	}
 
-	/// Rasterizes the diagram at `scale` device pixels per CSS px onto a
-	/// transparent background.
-	pub fn rasterize(&self, scale: f32) -> Result<Raster, Error> {
-		self.raster(scale, None)
-	}
-
-	/// [`Self::rasterize`] onto opaque `background` (a raster that stands on
-	/// its own: a copied image).
-	pub fn rasterize_on(&self, scale: f32, background: Rgba8) -> Result<Raster, Error> {
-		self.raster(scale, Some(background))
-	}
-
 	/// The diagram as a standalone SVG over opaque `background`: text as
 	/// outlines, so it draws without the page fonts (a viewer's copy).
 	pub fn to_svg(&self, background: Rgba8) -> String {
 		self
 			.svg
 			.to_svg_string(&WriteOptions { background: Some(background), ..WriteOptions::default() })
-	}
-
-	/// Rasterizes at `scale` onto `background`, else transparent.
-	fn raster(&self, scale: f32, background: Option<Rgba8>) -> Result<Raster, Error> {
-		let bitmap = self.svg.rasterize(&RasterOptions {
-			target: Target::Scale(scale),
-			background,
-			..RasterOptions::default()
-		})?;
-		Ok(Raster { width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels })
 	}
 }
 

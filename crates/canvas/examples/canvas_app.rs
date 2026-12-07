@@ -155,7 +155,7 @@ impl CanvasHost for App {
 					.system
 					.save_dialog_then(dialog, move |app: &mut Self, result| {
 						if let DialogResult::Save(Some(path)) = result
-							&& let Err(e) = app.export(kind, &path)
+							&& let Err(e) = app.export(kind, path)
 						{
 							tracing::warn!(%e, "export failed");
 						}
@@ -233,14 +233,29 @@ impl App {
 			.ok_or_else(|| CommandError::Failed(format!("{command}: the pen is not down")))
 	}
 
-	/// Writes `kind` of the selection (else the document) to `path`.
-	fn export(&mut self, kind: Export, path: &std::path::Path) -> Result<(), String> {
+	/// Writes `kind` of the selection (else the document) to `path`: a PNG
+	/// once it is drawn.
+	fn export(&mut self, kind: Export, path: std::path::PathBuf) -> Result<(), String> {
 		let dark = Theme::current(&self.ui) == Theme::Dark;
 		let Self { ui, view, .. } = self;
 		let view = view.as_ref().ok_or("no canvas")?;
 		let bytes = match kind {
-			Export::Png => view.picture(ImageFormat::Png, dark, &mut ui.fonts),
-			Export::Svg => view.picture(ImageFormat::Svg, dark, &mut ui.fonts),
+			Export::Png => {
+				let picture = view
+					.picture(dark, &mut ui.fonts)
+					.map_err(|e| e.to_string())?;
+				let size = picture.size;
+				ui.picture(picture, move |_: &mut Self, pixels| {
+					let written = export::png(size, pixels)
+						.map_err(|e| e.to_string())
+						.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+					if let Err(e) = written {
+						tracing::warn!(%e, "export failed");
+					}
+				});
+				return Ok(());
+			},
+			Export::Svg => view.svg(dark, &mut ui.fonts).map(String::into_bytes),
 			Export::Canvas => Ok(export::file(view.editor().doc())),
 		}
 		.map_err(|e| e.to_string())?;
@@ -248,39 +263,36 @@ impl App {
 	}
 
 	/// Puts the selection (else the document) on the clipboard as `format`:
-	/// SVG as its markup (text) and an SVG image, PNG as a bitmap.
+	/// SVG as its markup (text) and an SVG image, PNG as a bitmap once it is
+	/// drawn.
 	fn copy_as(&mut self, format: ImageFormat) -> Result<(), String> {
 		let dark = Theme::current(&self.ui) == Theme::Dark;
 		let Self { ui, view, system, .. } = self;
 		let view = view.as_ref().ok_or("no canvas")?;
-		let bytes = view
-			.picture(format, dark, &mut ui.fonts)
-			.map_err(|e| e.to_string())?;
-		let data = match format {
-			ImageFormat::Svg => ClipboardData {
-				text: Some(String::from_utf8_lossy(&bytes).into_owned()),
-				custom: vec![("public.svg-image".to_owned(), bytes)],
-				..ClipboardData::default()
+		match format {
+			ImageFormat::Svg => {
+				let svg = view.svg(dark, &mut ui.fonts).map_err(|e| e.to_string())?;
+				system.set_clipboard(ClipboardData {
+					custom: vec![("public.svg-image".to_owned(), svg.clone().into_bytes())],
+					text: Some(svg),
+					..ClipboardData::default()
+				});
 			},
 			ImageFormat::Png => {
-				let sniffed = stencil_image::Format::sniff(&bytes).ok_or("not an image")?;
-				let limits =
-					stencil_image::Limits { side: export::MAX_PNG_SIDE, pixels: 128 * 1024 * 1024 };
-				let bitmap =
-					stencil_image::decode(sniffed, &bytes, limits).map_err(|e| e.to_string())?;
-				ClipboardData {
-					image: Some(stencil_window::Image {
-						width:    bitmap.width,
-						height:   bitmap.height,
-						scale:    f64::from(export::SCALE),
-						pixels:   std::sync::Arc::from(bitmap.pixels.as_slice()),
-						template: false,
-					}),
-					..ClipboardData::default()
-				}
+				let picture = view
+					.picture(dark, &mut ui.fonts)
+					.map_err(|e| e.to_string())?;
+				let scale = f64::from(export::SCALE);
+				let data = ClipboardData::default();
+				stencil_ui::picture::copy(self, picture, scale, data, |app: &mut Self, data| {
+					if let Some(data) = data {
+						app.system.set_clipboard(data);
+					} else {
+						tracing::warn!("copy as PNG not drawn");
+					}
+				});
 			},
-		};
-		system.set_clipboard(data);
+		}
 		Ok(())
 	}
 

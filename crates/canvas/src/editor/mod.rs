@@ -43,7 +43,7 @@ use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 pub use self::{
-	clipboard::Picture,
+	clipboard::{Decoded, Picture, SvgPicture},
 	core::Core,
 	note::{NOTE_SIZE, Side},
 	script::{Batch, End, Make, ScriptError},
@@ -522,7 +522,7 @@ pub enum Paste {
 	Shapes(Import),
 	/// Plain text: a text box.
 	Text(String),
-	/// Pictures, laid out together ([`Picture::decode`] reads image files).
+	/// Pictures, laid out together ([`Decoded::read`] reads image files).
 	Pictures(Vec<Picture>),
 }
 

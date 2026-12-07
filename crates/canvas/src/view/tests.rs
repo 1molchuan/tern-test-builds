@@ -378,11 +378,9 @@ fn copy_and_export_as_hand_the_host_the_selection_or_the_whole_canvas() {
 	let App { ui, view, .. } = &mut app;
 	let view = view.as_ref().expect("mounted");
 	let paths = |ui: &mut Ui<App>| {
-		let svg = view
-			.picture(ImageFormat::Svg, false, &mut ui.fonts)
-			.expect("draws");
-		String::from_utf8(svg)
-			.expect("utf-8")
+		view
+			.svg(false, &mut ui.fonts)
+			.expect("draws")
 			.matches("<path ")
 			.count()
 	};

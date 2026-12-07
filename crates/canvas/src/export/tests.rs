@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use serde_json::json;
 use stencil_color::Rgba8;
 use stencil_math::DVec2;
-use stencil_media::{RasterOptions, Svg};
+use stencil_media::Svg;
 use stencil_path::PathBuilder;
 use stencil_text::FontSystem;
 
@@ -18,6 +18,13 @@ use crate::{
 	text,
 	theme::Theme,
 };
+
+/// `picture` drawn on the GPU as the screen draws it.
+fn draw(picture: &stencil_ui::picture::Picture) -> stencil_image::PremulBitmap {
+	let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+	let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+	stencil_ui::picture::render(&gpu, &mut renderer, &mut FontSystem::new(), picture).expect("drawn")
+}
 
 /// A font system with the repository's Geist, Ioskeley Mono and Excalifont.
 fn fonts() -> FontSystem {
@@ -280,8 +287,8 @@ fn svg_and_png_draw_every_form() {
 				usize::from(!form.is_open())
 			};
 			assert_eq!(fills, expected, "{form:?} in {look:?}: {svg}");
-			let bytes = png(&doc, None, false, &Options::default(), &mut fonts(), 1.0).unwrap();
-			assert!(bytes.starts_with(b"\x89PNG"), "{form:?}");
+			let picture = picture(&doc, None, false, &Options::default(), &mut fonts(), 1.0).unwrap();
+			assert!(picture.size.iter().all(|&side| side > 0), "{form:?}");
 		}
 	}
 }
@@ -333,8 +340,8 @@ fn a_frame_shows_what_meets_it_and_exports_even_when_empty() {
 	assert_eq!(view_box(&svg), DRect::new(-20.0, -20.0, 300.0, 200.0));
 	assert!(svg.contains("inside") && !svg.contains("far"), "{svg}");
 	let empty = Options { frame: Some(DRect::new(-900.0, -900.0, 50.0, 50.0)), ..options };
-	let blank = png(&doc, None, false, &empty, &mut fonts(), 1.0).unwrap();
-	assert!(blank.starts_with(b"\x89PNG"), "an empty area still exports its page");
+	let blank = picture(&doc, None, false, &empty, &mut fonts(), 1.0).unwrap();
+	assert_eq!(blank.size, [50, 50], "an empty area still exports its page");
 }
 
 #[test]
@@ -360,7 +367,7 @@ fn nothing_to_export_is_an_error() {
 	let (b, _) = every_kind();
 	let doc = b.doc(Look::Clean);
 	assert!(matches!(
-		png(&doc, Some(&[]), false, &Options::default(), &mut fonts, SCALE),
+		picture(&doc, Some(&[]), false, &Options::default(), &mut fonts, SCALE),
 		Err(ExportError::Empty)
 	));
 }
@@ -392,6 +399,7 @@ fn glyph_paths(svg: &str) -> Vec<&str> {
 		.collect()
 }
 
+/// Draws on the GPU.
 #[test]
 fn text_exports_as_glyph_outlines_any_viewer_draws() {
 	for look in [Look::Clean, Look::Mono, Look::Sketch] {
@@ -403,10 +411,10 @@ fn text_exports_as_glyph_outlines_any_viewer_draws() {
 		assert!(svg.contains("<title>Sketchy</title>"), "{look:?}: {svg}");
 		assert_eq!(glyph_paths(&svg).len(), 1, "{look:?}: one line of glyphs: {svg}");
 		// A viewer without any fonts draws it.
-		let bitmap = Svg::parse(svg.as_bytes(), None)
-			.unwrap()
-			.rasterize(&RasterOptions::default())
-			.unwrap();
+		let picture =
+			stencil_ui::picture::Picture::at_scale(Svg::parse(svg.as_bytes(), None).unwrap(), 1.0)
+				.unwrap();
+		let bitmap = draw(&picture);
 		assert!(bitmap.pixels.iter().any(|p| p.0[3] > 0), "{look:?}: the text draws");
 	}
 }
@@ -539,19 +547,27 @@ fn deeply_nested_groups_export_on_a_small_stack() {
 	Svg::parse(svg.as_bytes(), None).unwrap();
 }
 
+/// Draws on the GPU.
 #[test]
 fn png_decodes_at_twice_the_view_size() {
 	let (b, _) = every_kind();
 	let doc = b.doc(Look::Clean);
 	let mut fonts = fonts();
 	let written = svg::write(&doc, None, false, &Options::default(), &mut fonts).unwrap();
-	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
+	let picture = picture(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
+	let size = picture.size;
+	let bytes = png(size, Some(draw(&picture))).unwrap();
 	let info = stencil_image::info(&bytes).unwrap();
 	assert_eq!(info.width, (written.view.w * 2.0).ceil() as u32);
 	assert_eq!(info.height, (written.view.h * 2.0).ceil() as u32);
+	assert!(
+		matches!(png(size, None), Err(ExportError::Raster { width, height }) if [width, height] == size),
+		"a picture that did not draw says its size"
+	);
 }
 
-/// Chinese text draws using an installed CJK face, including platform fallback.
+/// Chinese text draws using an installed CJK face, including platform
+/// fallback. Draws on the GPU.
 #[test]
 fn png_draws_chinese_text() {
 	let style = stencil_text::TextStyle {
@@ -564,7 +580,10 @@ fn png_draws_chinese_text() {
 	let png_of = |label: &str| {
 		let mut b = Builder::new();
 		b.add(0.0, 0.0, rect(300.0, 80.0, label));
-		png(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts(), SCALE).unwrap()
+		let picture =
+			picture(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts(), SCALE)
+				.unwrap();
+		draw(&picture).pixels
 	};
 	assert!(png_of("浏览器") != png_of(""), "Chinese text draws");
 }
@@ -578,11 +597,11 @@ fn png_of_a_huge_document_is_clamped() {
 	let view = svg::write(&doc, None, false, &Options::default(), &mut fonts)
 		.unwrap()
 		.view;
-	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
-	let info = stencil_image::info(&bytes).unwrap();
-	assert_eq!(info.width, MAX_PNG_SIDE);
+	let picture = picture(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
+	let [width, height] = picture.size;
+	assert_eq!(width, MAX_PNG_SIDE);
 	let scale = f64::from(MAX_PNG_SIDE) / view.w;
-	assert_eq!(info.height, (view.h * scale).ceil() as u32);
+	assert_eq!(height, (view.h * scale).ceil() as u32);
 }
 
 #[test]

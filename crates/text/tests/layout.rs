@@ -1383,22 +1383,51 @@ fn mean_opaque<'a>(pixels: impl Iterator<Item = &'a [u8; 4]>) -> [u32; 3] {
 	[0, 1, 2].map(|c| (mean(c) + 8) / 16 * 16)
 }
 
-/// OpenType SVG glyphs draw in color on the portable backend: one document
-/// shared by two glyphs renders only each glyph's `glyph{id}` element, its
-/// `viewBox` mapped onto the em square; a single-glyph document without one
-/// draws whole in font units, y down from the baseline; synthetic italic
-/// shears it; glyphs without a document keep their outline.
-#[cfg(not(coretext))]
+/// The box of the pixels with alpha in `pixels` (premultiplied RGBA, `width`
+/// px per row) relative to `pen`: left, top (up from the baseline), width,
+/// height, as a [`stencil_text::GlyphBitmap`] places its pixels.
+#[cfg(all(not(coretext), feature = "gfx"))]
+fn ink_box(pixels: &[[u8; 4]], width: usize, pen: [i32; 2]) -> (i32, i32, u32, u32) {
+	let inked = pixels
+		.iter()
+		.enumerate()
+		.filter(|(_, p)| p[3] != 0)
+		.map(|(i, _)| ((i % width) as i32, (i / width) as i32));
+	let (x0, y0, x1, y1) = inked.fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, (x, y)| {
+		(b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1))
+	});
+	assert!(x0 < x1, "no ink");
+	(x0 - pen[0], pen[1] - y0, (x1 - x0) as u32, (y1 - y0) as u32)
+}
+
+/// OpenType SVG glyphs draw in color on the GPU on the portable backend:
+/// one document shared by two glyphs renders only each glyph's `glyph{id}`
+/// element, its `viewBox` mapped onto the em square; a single-glyph document
+/// without one draws whole in font units, y down from the baseline;
+/// synthetic italic shears it and the subpixel bin shifts it; a shadow
+/// takes its alpha in the shadow's color; glyphs without a document keep
+/// their outline. Rasterized on the CPU an SVG glyph is its outline, as
+/// Chrome draws it; its ink is measured on its drawing, and SVG text gets
+/// it as a vector document.
+#[cfg(all(not(coretext), feature = "gfx"))]
 #[test]
-fn opentype_svg_glyphs_rasterize_in_color() {
+fn opentype_svg_glyphs_draw_in_color_on_the_gpu() {
+	use stencil_color::Rgba;
+	use stencil_gfx as gfx;
+
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut fonts = fonts();
 	let plain = std::fs::read(Path::new(FONTS).join("Excalifont-Regular.ttf")).unwrap();
-	let gid = |fonts: &mut FontSystem, ch: &str| {
-		let style = TextStyle { families: vec![Family::Named("Excalifont".into())], ..sans(50.0) };
+	let gid = |fonts: &mut FontSystem, family: &str, ch: &str, italic: bool| {
+		let style = TextStyle { families: vec![Family::Named(family.into())], italic, ..sans(50.0) };
 		let paragraph = layout(fonts, &text(ch, &style), None, &ParagraphStyle::default());
-		paragraph.lines[0].runs[0].glyphs[0].glyph
+		let run = &paragraph.lines[0].runs[0];
+		(run.font, run.glyphs[0].glyph)
 	};
-	let [a, b, c] = ["A", "B", "C"].map(|ch| gid(&mut fonts, ch));
+	let [a, b, c] = ["A", "B", "C"].map(|ch| gid(&mut fonts, "Excalifont", ch, false).1);
 	let upem = units_per_em(&plain);
 	let shared = format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 100 100 100">
@@ -1414,35 +1443,105 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 	fonts
 		.add_face_data("SVG Test", font, (400.0, 400.0), false)
 		.unwrap();
-	let raster =
-		|fonts: &mut FontSystem, ch: &str, italic: bool| raster_50(fonts, "SVG Test", ch, italic);
-	let dominant = |data: &[u8]| mean_opaque(data.as_chunks::<4>().0.iter());
+	// The glyph alone at 50 px, its pen `x` device px right of (40, 80), in
+	// a 120 px square over transparency.
+	let mut draw = |fonts: &mut FontSystem, ch: &str, italic: bool, x: f32, shadow: bool| {
+		let (font, glyph) = gid(fonts, "SVG Test", ch, italic);
+		let glyphs = fonts.run_glyphs(font, 50.0, GlyphMask::Antialiased, TextSnap::None);
+		let (key, origin) = glyphs.key_for(glyph, x);
+		let (key, paint) = if shadow {
+			(key.alpha_only(), Rgba::new(0.0, 0.0, 1.0, 1.0))
+		} else {
+			(key, Rgba::BLACK)
+		};
+		let mut scene = gfx::Scene::new();
+		let instance =
+			gfx::GlyphInstance { key: gfx::GlyphKey(key.0), x: 40.0 + origin, y: 80.0 };
+		scene.glyphs(&[instance], &gfx::Paint::Solid(paint));
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, fonts, [120, 120], 1.0, Rgba::TRANSPARENT)
+			.expect("the frame renders");
+		pixels.into_iter().map(|p| p.0).collect::<Vec<_>>()
+	};
+	let place = |pixels: &[[u8; 4]]| ink_box(pixels, 120, [40, 80]);
+	let dominant = |pixels: &[[u8; 4]]| mean_opaque(pixels.iter());
 	// 50 px per em: the rect spans x 5..30 px and the baseline up to 40 px.
-	let rect = raster(&mut fonts, "A", false);
-	assert!(rect.color);
-	assert_eq!((rect.left, rect.top, rect.width, rect.height), (5, 40, 25, 40), "{rect:?}");
-	assert_eq!(dominant(&rect.data), [224, 16, 16]);
-	assert_color_raster_placement_50(&mut fonts, "SVG Test", &rect);
+	let rect = draw(&mut fonts, "A", false, 0.0, false);
+	assert_eq!(place(&rect), (5, 40, 25, 40));
+	assert_eq!(dominant(&rect), [224, 16, 16]);
 	// The circle of the same document, alone: x 10..30, 15..35 px up.
-	let circle = raster(&mut fonts, "B", false);
-	assert!(circle.color);
-	assert_eq!(
-		(circle.left, circle.top, circle.width, circle.height),
-		(10, 35, 20, 20),
-		"{circle:?}"
-	);
-	assert_eq!(dominant(&circle.data), [16, 48, 224]);
+	let circle = draw(&mut fonts, "B", false, 0.0, false);
+	assert_eq!(place(&circle), (10, 35, 20, 20));
+	assert_eq!(dominant(&circle), [16, 48, 224]);
 	// Font units without a viewBox: half an em above to a quarter below.
-	let whole = raster(&mut fonts, "C", false);
-	assert!(whole.color);
-	assert_eq!((whole.left, whole.top, whole.width, whole.height), (0, 25, 25, 38), "{whole:?}");
-	assert_eq!(dominant(&whole.data), [16, 160, 16]);
+	let whole = draw(&mut fonts, "C", false, 0.0, false);
+	assert_eq!(place(&whole), (0, 25, 25, 38));
+	assert_eq!(dominant(&whole), [16, 160, 16]);
 	// Synthetic italic shears the top 40 px right by a quarter of that.
-	let slanted = raster(&mut fonts, "A", true);
-	assert!(slanted.color);
-	assert_eq!((slanted.left, slanted.top, slanted.height), (5, 40, 40), "{slanted:?}");
-	assert!((35..=36).contains(&slanted.width), "{slanted:?}");
-	assert!(!raster(&mut fonts, "D", false).color);
+	let slanted = draw(&mut fonts, "A", true, 0.0, false);
+	let (left, top, width, height) = place(&slanted);
+	assert_eq!((left, top, height), (5, 40, 40), "{:?}", place(&slanted));
+	assert!((35..=36).contains(&width), "{width}");
+	// Half a pixel right: the edge columns half covered.
+	let shifted = draw(&mut fonts, "A", false, 0.5, false);
+	assert_eq!(place(&shifted), (5, 40, 26, 40));
+	let row = 80 - 20;
+	for x in [45, 70] {
+		let alpha = shifted[row * 120 + x][3];
+		assert!((120..=136).contains(&alpha), "column {x}: {alpha}");
+	}
+	// A shadow: the rect's coverage in the shadow's blue.
+	let shadow = draw(&mut fonts, "A", false, 0.0, true);
+	assert_eq!(place(&shadow), (5, 40, 25, 40));
+	assert_eq!(dominant(&shadow), [0, 0, 256]);
+	let outline = draw(&mut fonts, "D", false, 0.0, false);
+	assert!(outline.iter().any(|p| p[3] != 0), "the outline draws");
+	assert!(outline.iter().all(|p| p[..3] == [0; 3]), "in the black text color");
+
+	// Rasterized on the CPU, the glyph is its outline.
+	let (font, rect_glyph) = gid(&mut fonts, "SVG Test", "A", false);
+	assert!(!raster_50(&mut fonts, "SVG Test", "A", false).color);
+	assert!(fonts.vector_color_bitmap(font, rect_glyph, 50.0).is_none());
+	// Its ink is its drawing's outlines: the rect spans 0.1..0.6 em across
+	// and 0.8 em up to the baseline, in whole 64th-of-an-em rows (its top
+	// row, 51.2 px up, is partly inked); the circle (0.4, -0.5) r 0.2 em
+	// follows its curve row by row, not its box.
+	let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+	let ink = fonts.ink(font, rect_glyph).unwrap();
+	assert!(
+		near(ink.x, 0.1) && near(ink.y, -52.0 / 64.0) && near(ink.w, 0.5) && near(ink.h, 52.0 / 64.0),
+		"{ink:?}"
+	);
+	let (left, right) = fonts.ink_across(font, rect_glyph, -0.5, -0.4).unwrap();
+	assert!(near(left, 0.1) && near(right, 0.6), "{left}..{right}");
+	assert_eq!(fonts.ink_across(font, rect_glyph, 0.1, 0.2), None);
+	let (_, circle_glyph) = gid(&mut fonts, "SVG Test", "B", false);
+	let within_a_row = |a: f32, b: f32| (a - b).abs() < 1.0 / 64.0;
+	let (left, right) = fonts.ink_across(font, circle_glyph, -0.5, -0.45).unwrap();
+	assert!(within_a_row(left, 0.2) && within_a_row(right, 0.6), "{left}..{right}");
+	// The row just below the circle's top holds a short chord (0.33..0.47
+	// em), where the circle's box spans 0.2..0.6.
+	let (left, right) = fonts.ink_across(font, circle_glyph, -0.7, -0.69).unwrap();
+	assert!(left > 0.3 && right < 0.5, "{left}..{right}");
+	assert_eq!(fonts.ink_across(font, circle_glyph, -0.25, -0.2), None);
+	// SVG text draws it as a document of its own, padded by a 64th of an em.
+	let (tree, extent) = fonts.vector_color_svg(font, rect_glyph, 50.0).unwrap();
+	let pad = 50.0 / 64.0;
+	let expected =
+		stencil_math::Rect::new(5.0 - pad, -40.0 - pad, 25.0 + 2.0 * pad, 40.0 + 2.0 * pad);
+	assert!(
+		[extent.x - expected.x, extent.y - expected.y, extent.w - expected.w, extent.h - expected.h]
+			.iter()
+			.all(|d| d.abs() < 1e-3),
+		"{extent:?}"
+	);
+	assert_eq!(tree.size, extent.size());
+	let (outline_font, outline_glyph) = gid(&mut fonts, "SVG Test", "D", false);
+	assert!(
+		fonts
+			.vector_color_svg(outline_font, outline_glyph, 50.0)
+			.is_none()
+	);
 }
 
 /// A COLR version 1 gradient maps through the glyph's transform once: glyph A

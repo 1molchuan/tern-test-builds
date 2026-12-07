@@ -2,7 +2,7 @@
 //! ([`system`]), cascade fallback over the registered then the installed
 //! faces, advances from skrifa ([`super::advances`]), skrifa outlines
 //! filled by tiny-skia ([`super::outline`]) and color glyphs (COLR, embedded
-//! bitmaps, SVG) painted by [`super::color`].
+//! bitmaps) painted by [`super::color`]; OpenType SVG glyphs draw on the GPU.
 //!
 //! Outlines rasterize like Chrome's text on Linux: hinted for fontconfig's
 //! default `hintslight` (Skia's `kSlight`, FreeType's `FT_LOAD_TARGET_LIGHT`),

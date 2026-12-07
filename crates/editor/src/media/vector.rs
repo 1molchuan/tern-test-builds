@@ -1,22 +1,31 @@
-//! SVG: parsed once on a worker and retained as vector drawing operations;
-//! the worker measures its backdrop on a small raster too.
+//! SVG: parsed once on a worker and retained as vector drawing operations.
 //!
 //! The painter draws the retained SVG at the camera's current transform;
-//! panning and zooming need no background raster work. The parsed source is
-//! shared with explicit bitmap export and the one-pixel readout worker.
+//! panning and zooming need no background raster work. Pictures of the
+//! parsed source drawn on the GPU ([`Ui::picture`], as the screen draws it)
+//! measure its backdrop before it shows ([`Measure`]) and answer the pixel
+//! readout: a [`BLOCK`]-px block of the grid around the pointer read back
+//! once the view settles, the pixels near it looked up in that copy.
 
-use std::{convert::identity, sync::Arc};
+use std::{cell::RefCell, convert::identity, rc::Rc, sync::Arc};
 
-use stencil_code::work::{self, Budget, Handle, Task};
+use stencil_code::work::{Budget, Task};
 use stencil_color::Rgba8;
 use stencil_math::{Size, Vec2};
-use stencil_media::{Limits, RasterOptions, Region, Svg, SvgFonts, Target};
+use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
+use stencil_ui::{
+	Ui,
+	picture::{Picture, PixelRect, PremulBitmap},
+};
 
 use super::backdrop::Backdrop;
 
-/// The longer side (px) of the raster an SVG's backdrop is measured on.
+/// The longer side (px) of the picture an SVG's backdrop is measured on.
 const MEASURE_SIDE: f32 = 256.0;
+
+/// Side (px) of the grid-aligned blocks the pixel readout reads back.
+const BLOCK: u32 = 64;
 
 /// Parses SVG source and retains its drawing on a worker, with the
 /// document's SVG fonts (the installed fonts and the registered faces) so
@@ -29,16 +38,14 @@ pub struct Parse {
 }
 
 impl Task for Parse {
-	type Out = Result<Vector, String>;
+	type Out = Result<Svg, String>;
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("svg_parse", bytes = self.bytes.len()).entered();
 		out.push(
 			Svg::parse(&self.bytes, Some(&self.fonts))
-				.map(|svg| {
-					let backdrop = backdrop(&svg);
+				.inspect(|svg| {
 					svg.drawing();
-					Vector { svg, backdrop, probe: None, read: None }
 				})
 				.map_err(|err| err.to_string()),
 		);
@@ -46,47 +53,89 @@ impl Task for Parse {
 	}
 }
 
-/// What `svg` reads on, measured on a raster [`MEASURE_SIDE`] px on its
-/// longer side (the checkerboard when it does not render).
-fn backdrop(svg: &Svg) -> Backdrop {
-	let size = svg.size();
-	let target = Target::Scale(MEASURE_SIDE / size.w.max(size.h));
-	svg.rasterize(&RasterOptions { target, ..Default::default() })
-		.map_or(Backdrop::Checker, |raster| Backdrop::of(&raster, identity))
+/// A picture's answer as the view polls it.
+#[derive(Default)]
+enum Slot {
+	/// Not drawn yet.
+	#[default]
+	Waiting,
+	/// Drawn: its pixels, or `None` when they could not be drawn.
+	Done(Option<PremulBitmap>),
 }
 
-/// A pixel in the SVG rendered at a particular device scale.
-#[derive(Clone, Copy, PartialEq)]
-struct Pixel {
-	/// Device px per SVG px.
-	scale: f32,
-	/// The pixel in raster px.
-	at:    (u32, u32),
+/// A picture asked of the UI ([`Ui::picture`]), answered at a later paint.
+struct Asked {
+	/// The answer once it lands.
+	slot: Rc<RefCell<Slot>>,
 }
 
-/// Reads the color of one rendered pixel on a worker.
-struct PixelTask {
-	/// The drawing.
+impl Asked {
+	/// Asks for `picture`; `wake` runs the view's tick when it lands.
+	fn new<A: 'static>(ui: &mut Ui<A>, picture: Picture, wake: &Wake) -> Self {
+		let slot = Rc::new(RefCell::new(Slot::Waiting));
+		let (answer, wake) = (Rc::clone(&slot), wake.clone());
+		ui.picture(picture, move |_: &mut A, pixels| {
+			*answer.borrow_mut() = Slot::Done(pixels);
+			wake.wake();
+		});
+		Self { slot }
+	}
+
+	/// The answer, once.
+	fn take(&self) -> Slot {
+		self.slot.take()
+	}
+}
+
+/// A parsed SVG waiting for its backdrop: what it reads on is measured on a
+/// picture [`MEASURE_SIDE`] px on its longer side before it shows, so no
+/// frame shows it on the wrong backdrop.
+pub struct Measure {
+	/// The parsed source.
 	svg:   Svg,
-	/// The requested pixel and scale.
-	pixel: Pixel,
+	/// The measuring picture; `None` when the SVG has no drawable size.
+	asked: Option<Asked>,
 }
 
-impl Task for PixelTask {
-	type Out = Rgba8;
+impl Measure {
+	/// Asks for `svg`'s measuring picture; `wake` runs the view's tick when
+	/// it lands.
+	pub fn new<A: 'static>(ui: &mut Ui<A>, svg: Svg, wake: &Wake) -> Self {
+		let Size { w, h } = svg.size();
+		let asked = Picture::at_scale(svg.clone(), MEASURE_SIDE / w.max(h))
+			.map(|picture| Asked::new(ui, picture, wake));
+		Self { svg, asked }
+	}
 
-	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
-		let (x, y) = self.pixel.at;
-		let clip = Some(Region { x, y, width: 1, height: 1 });
-		let limits = Limits { side: 1, pixels: 1 };
-		let target = Target::Scale(self.pixel.scale);
-		let options = RasterOptions { target, clip, limits, ..Default::default() };
-		if let Ok(px) = self.svg.rasterize(&options)
-			&& let Some(&p) = px.pixels.first()
-		{
-			out.push(p.unpremultiply());
-		}
-		true
+	/// The vector to show once its backdrop is measured (the checkerboard
+	/// when the picture could not be drawn); `None` while it is drawn.
+	pub fn landed(&mut self) -> Option<Vector> {
+		let pixels = match &self.asked {
+			Some(asked) => match asked.take() {
+				Slot::Waiting => return None,
+				Slot::Done(pixels) => pixels,
+			},
+			None => None,
+		};
+		let backdrop = pixels.map_or(Backdrop::Checker, |pixels| Backdrop::of(&pixels, identity));
+		Some(Vector { svg: self.svg.clone(), backdrop, shown: None, asked: None })
+	}
+}
+
+/// A block of the SVG drawn at one device scale.
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+	/// Device px per SVG px.
+	scale:  f32,
+	/// The part, in px of the whole SVG's grid at `scale`.
+	region: PixelRect,
+}
+
+impl View {
+	/// Whether this view holds pixel `(x, y)` of the grid at `scale`.
+	fn holds(&self, scale: f32, (x, y): (u32, u32)) -> bool {
+		let PixelRect { x: left, y: top, width, height } = self.region;
+		self.scale == scale && (left..left + width).contains(&x) && (top..top + height).contains(&y)
 	}
 }
 
@@ -96,10 +145,11 @@ pub struct Vector {
 	pub svg:      Svg,
 	/// What shows under its transparent pixels.
 	pub backdrop: Backdrop,
-	/// The pixel readout in flight.
-	probe:        Option<(Pixel, Handle<Rgba8>)>,
-	/// The last pixel read and its color.
-	read:         Option<(Pixel, Rgba8)>,
+	/// The block read back for the readout, or `None` when it could not be
+	/// drawn.
+	shown:        Option<(View, Option<PremulBitmap>)>,
+	/// The readback in flight.
+	asked:        Option<(View, Asked)>,
 }
 
 impl Vector {
@@ -108,38 +158,55 @@ impl Vector {
 		self.svg.size()
 	}
 
-	/// Returns the color under SVG point `at` at the shown scale, or asks
-	/// a worker for it (`None` until [`Self::probed`] lands the answer).
-	pub fn probe(&mut self, at: Vec2, scale: f32, wake: &Wake) -> Option<Rgba8> {
+	/// Returns the color under SVG point `at` at the shown scale from the
+	/// block read back around it, or asks for that block when the view is
+	/// `settled`: `None` until [`Self::probed`] lands it. A new block only
+	/// once the pointer leaves the last or the scale changes, none while the
+	/// camera moves.
+	pub fn probe<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		at: Vec2,
+		scale: f32,
+		settled: bool,
+		wake: &Wake,
+	) -> Option<Rgba8> {
 		let size = self.size();
-		let [w, h] = self.svg.pixel_size(Target::Scale(scale))?;
-		let px = ((at.x / size.w * w as f32) as u32).min(w - 1);
-		let py = ((at.y / size.h * h as f32) as u32).min(h - 1);
-		let pixel = Pixel { scale, at: (px, py) };
-		if let Some((_, color)) = self.read.filter(|(p, _)| *p == pixel) {
-			return Some(color);
+		let [w, h] = self.svg.pixel_size(scale)?;
+		let px = ((at.x / size.w * w as f32).max(0.0) as u32).min(w - 1);
+		let py = ((at.y / size.h * h as f32).max(0.0) as u32).min(h - 1);
+		if let Some((view, pixels)) = &self.shown
+			&& view.holds(scale, (px, py))
+		{
+			let pixels = pixels.as_ref()?;
+			let (x, y) = (px - view.region.x, py - view.region.y);
+			return Some(pixels.pixel(x, y).unpremultiply());
 		}
-		if self.probe.as_ref().is_none_or(|(p, _)| *p != pixel) {
-			self.probe =
-				Some((pixel, work::spawn(PixelTask { svg: self.svg.clone(), pixel }, wake.clone())));
+		if !settled
+			|| self
+				.asked
+				.as_ref()
+				.is_some_and(|(view, _)| view.holds(scale, (px, py)))
+		{
+			return None;
 		}
+		let (x, y) = (px / BLOCK * BLOCK, py / BLOCK * BLOCK);
+		let region = PixelRect::new(x, y, BLOCK.min(w - x), BLOCK.min(h - y));
+		let picture = Picture { region: Some(region), ..Picture::new(self.svg.clone(), [w, h]) };
+		self.asked = Some((View { scale, region }, Asked::new(ui, picture, wake)));
 		None
 	}
 
-	/// The color a probe found, once it lands (true when it changed).
+	/// Lands the block read back (true when it did).
 	pub fn probed(&mut self) -> bool {
-		let Some((pixel, probe)) = &self.probe else {
+		let Some((view, asked)) = &self.asked else {
 			return false;
 		};
-		let mut got = None;
-		let done = probe.drain(|color| got = Some((*pixel, color)));
-		if done {
-			self.probe = None;
-		}
-		if got.is_some() && got != self.read {
-			self.read = got;
-			return true;
-		}
-		false
+		let Slot::Done(pixels) = asked.take() else {
+			return false;
+		};
+		self.shown = Some((*view, pixels));
+		self.asked = None;
+		true
 	}
 }

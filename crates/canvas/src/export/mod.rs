@@ -1,13 +1,14 @@
 //! Export of a canvas: shapes as a standalone SVG or a PNG, and the whole
-//! document as a portable file. All of it runs on the CPU.
+//! document as a portable file.
 //!
 //! - [`svg`]: the shapes (a selection with its descendants, else everything)
 //!   cropped to their page bounds plus [`Options::padding`], drawn from the
 //!   same [`crate::geom::outline`]s, [`crate::text`] layouts and
 //!   [`crate::theme`] colors the renderer draws, text as the outlines of its
 //!   glyphs in the faces the canvas laid it out in.
-//! - [`png`]: that SVG rasterized on the CPU ("Export PNG" and the image flavor
-//!   of copied shapes).
+//! - [`picture`] and [`png`]: that SVG as a picture the host draws on the GPU
+//!   as the screen draws it ([`stencil_ui::Ui::picture`]), and its pixels as
+//!   PNG ("Export PNG" and the image flavor of copied shapes).
 //! - [`file`] and [`open`]: the portable single-file canvas.
 //!
 //! # The portable file
@@ -30,7 +31,9 @@ mod svg;
 #[cfg(test)]
 mod tests;
 
+use stencil_image::PremulBitmap;
 use stencil_text::FontSystem;
+use stencil_ui::picture::Picture;
 
 pub use self::file::{EXTENSION, FORMAT, file, open};
 use crate::{
@@ -75,7 +78,7 @@ pub enum ExportError {
 	/// The written SVG did not parse (a bug in the SVG writer).
 	#[error("{}", stencil_i18n::tr!("error.svg", error = _0.to_string()))]
 	Svg(#[from] stencil_media::Error),
-	/// The raster could not be allocated.
+	/// The picture could not be drawn at that size.
 	#[error("{}", stencil_i18n::tr!("error.raster", width = *width, height = *height))]
 	Raster {
 		/// Width asked for.
@@ -124,46 +127,38 @@ pub fn svg(
 	Ok(svg::write(doc, ids, dark, options, fonts)?.svg)
 }
 
-/// [`svg`] rasterized at `scale` pixels per page unit ([`SCALE`] is the
-/// usual one; anything not positive and finite uses it), as PNG bytes.
+/// [`svg`] as a picture at `scale` pixels per page unit.
 ///
-/// The scale shrinks so that neither side exceeds [`MAX_PNG_SIDE`]. Text
-/// draws as [`svg`] outlines it, so the raster matches the canvas whatever
-/// fonts the system has.
+/// The host draws it ([`stencil_ui::Ui::picture`]) and hands the pixels to
+/// [`png`], or encodes them as it likes (a JPEG for a photo). [`SCALE`] is
+/// the usual scale; anything not positive and finite uses it. It shrinks so
+/// that neither side exceeds [`MAX_PNG_SIDE`]. Text draws as [`svg`]
+/// outlines it, so the pixels match the canvas whatever fonts the system
+/// has.
 ///
 /// # Errors
 /// [`ExportError::Empty`] when the shapes paint nothing and no
-/// [`Options::frame`] is given,
-/// [`ExportError::Raster`] when the pixels cannot be allocated,
-/// [`ExportError::Encode`] when encoding fails ([`ExportError::Svg`] would be
-/// a bug in the SVG writer).
-pub fn png(
+/// [`Options::frame`] is given ([`ExportError::Svg`] would be a bug in the
+/// SVG writer).
+pub fn picture(
 	doc: &Doc,
 	ids: Option<&[Id]>,
 	dark: bool,
 	options: &Options,
 	fonts: &mut FontSystem,
 	scale: f32,
-) -> Result<Vec<u8>, ExportError> {
-	let _span = tracing::debug_span!("export_png", scale).entered();
+) -> Result<Picture, ExportError> {
+	let _span = tracing::debug_span!("export_picture", scale).entered();
 	let written = svg::write(doc, ids, dark, options, fonts)?;
-	png::encode(&written, scale)
+	png::picture(&written, scale)
 }
 
-/// [`png`]'s raster before it is encoded: straight-alpha pixels, for a host
-/// that picks the encoding itself (a JPEG for a photo).
+/// The `pixels` [`stencil_ui::Ui::picture`] drew of a [`picture`] of `size`
+/// pixels ([`Picture::size`]), as PNG bytes.
 ///
 /// # Errors
-/// As [`png`], but for encoding.
-pub fn raster(
-	doc: &Doc,
-	ids: Option<&[Id]>,
-	dark: bool,
-	options: &Options,
-	fonts: &mut FontSystem,
-	scale: f32,
-) -> Result<stencil_image::Bitmap, ExportError> {
-	let _span = tracing::debug_span!("export_raster", scale).entered();
-	let written = svg::write(doc, ids, dark, options, fonts)?;
-	png::rasterize(&written, scale)
+/// [`ExportError::Raster`] when nothing was drawn (`pixels` is `None`),
+/// [`ExportError::Encode`] when encoding fails.
+pub fn png(size: [u32; 2], pixels: Option<PremulBitmap>) -> Result<Vec<u8>, ExportError> {
+	png::encode(size, pixels)
 }

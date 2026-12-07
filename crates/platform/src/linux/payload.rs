@@ -47,11 +47,12 @@ impl Payload {
 	/// [`Host::clipboard`](crate::Host::clipboard) answers.
 	pub fn clipboard(data: &ClipboardData) -> Self {
 		let clip = ClipboardData {
-			text:   data.text.clone(),
-			html:   data.html.clone(),
-			image:  data.image.clone(),
-			files:  data.files.clone(),
-			custom: Vec::new(),
+			text:      data.text.clone(),
+			html:      data.html.clone(),
+			image:     data.image.clone(),
+			svg_image: None,
+			files:     data.files.clone(),
+			custom:    Vec::new(),
 		};
 		let mut payload = Self { clip, ..Self::default() };
 		if let Some(text) = &data.text {
@@ -198,7 +199,7 @@ pub fn clipboard_of<'a>(
 	} else {
 		None
 	};
-	ClipboardData { text, html, image, files, custom: Vec::new() }
+	ClipboardData { text, html, image, svg_image: None, files, custom: Vec::new() }
 }
 
 /// What a drag carries from its flavors: files and URLs from its URI list,

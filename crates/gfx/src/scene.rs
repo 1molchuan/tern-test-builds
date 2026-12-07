@@ -606,6 +606,29 @@ pub struct GlyphImage {
 	pub color:  bool,
 }
 
+/// A glyph the renderer draws on the GPU into its atlas slot instead of
+/// uploading a bitmap ([`GlyphSource::scene`]): stencil-text's OpenType SVG
+/// color glyphs, whose documents only svg-gfx can lower.
+#[derive(Debug)]
+pub struct GlyphScene {
+	/// Slot width in device px.
+	pub width:  u32,
+	/// Slot height in device px.
+	pub height: u32,
+	/// Horizontal bearing: slot left minus pen x, device px.
+	pub left:   i32,
+	/// Vertical bearing: distance from the baseline up to the slot top,
+	/// device px.
+	pub top:    i32,
+	/// What the slot shows: device px with the slot's top-left at the
+	/// origin, drawn at scale 1 over transparency. Its own glyph runs are
+	/// not drawn.
+	pub scene:  Scene,
+	/// True for the color atlas (premultiplied RGBA); false keeps only the
+	/// scene's alpha as A8 coverage, as a color glyph's shadow wants.
+	pub color:  bool,
+}
+
 /// Lazily rasterizes glyphs for the atlas on first use.
 ///
 /// The atlas caches bitmaps by [`GlyphKey`] for the renderer's lifetime, so a
@@ -615,6 +638,13 @@ pub struct GlyphImage {
 pub trait GlyphSource {
 	/// Bitmap for `key`, or `None` for glyphs with no ink (spaces).
 	fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage>;
+
+	/// The scene the GPU draws `key` from, for a glyph that has one; asked
+	/// before [`rasterize`](Self::rasterize) on every atlas miss, so `None`
+	/// (the default) leaves the glyph to the bitmap path.
+	fn scene(&mut self, _key: GlyphKey) -> Option<GlyphScene> {
+		None
+	}
 
 	/// Whether [`rasterize_batch`](Self::rasterize_batch) generally costs less
 	/// than rasterizing many keys one by one.

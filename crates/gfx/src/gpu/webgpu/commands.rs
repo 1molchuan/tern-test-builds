@@ -252,6 +252,7 @@ impl backend::Commands<WebGpu> for Commands {
 		forms.dst.set_texture(&copy.dst.0.raw);
 		forms.dst_origin.set_x(copy.dst_at[0]);
 		forms.dst_origin.set_y(copy.dst_at[1]);
+		forms.dst_origin.set_z(copy.dst_layer);
 		forms.extent.set_width(copy.size[0]);
 		forms.extent.set_height(copy.size[1]);
 		forms.extent.set_depth_or_array_layers(copy.layers);

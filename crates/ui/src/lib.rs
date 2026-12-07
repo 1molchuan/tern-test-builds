@@ -93,6 +93,7 @@ mod native_view;
 pub mod paint;
 mod painted;
 mod painter_animation;
+pub mod picture;
 pub mod placement;
 mod plugin;
 pub mod retention;

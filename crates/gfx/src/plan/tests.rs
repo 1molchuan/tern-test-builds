@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-	DeferredPixels, DeferredRaster, FilterColorSpace, FilterComposite, FilterGraph, FilterInput,
-	FilterNode, FilterOp, GlyphSource, Gpu, Renderer, deferred_grid, deferred_id,
+	DeferredRaster, FilterColorSpace, FilterComposite, FilterGraph, FilterInput, FilterNode,
+	FilterOp, GlyphSource, Gpu, Renderer, deferred_id,
 };
 
 struct NoGlyphs;
@@ -265,39 +265,67 @@ fn held_layers_keep_their_density_under_magnification() {
 	);
 }
 
-#[test]
-fn deferred_tiles_reuse_uploads_and_retire_with_source() {
-	#[derive(Debug)]
-	struct SolidRaster(u64);
+/// An original image filling `[0, w] x [0, h]` user units.
+#[derive(Debug)]
+struct TestImage {
+	id:       u64,
+	size:     [u32; 2],
+	pixels:   Vec<stencil_color::PremulRgba8>,
+	sampling: Sampling,
+}
 
-	impl DeferredRaster for SolidRaster {
-		fn id(&self) -> u64 {
-			self.0
-		}
+impl TestImage {
+	/// Opaque texels whose channels change at every texel, so a misplaced or
+	/// missing texel at a seam shows.
+	fn source([w, h]: [u32; 2], sampling: Sampling) -> Arc<dyn DeferredRaster> {
+		let pixels = (0..h)
+			.flat_map(|y| {
+				(0..w).map(move |x| {
+					let n = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) >> 7;
+					stencil_color::PremulRgba8([
+						(x * 255 / w) as u8,
+						(n & 0xff) as u8,
+						((x + y) * 7 % 256) as u8,
+						255,
+					])
+				})
+			})
+			.collect();
+		Arc::new(Self { id: deferred_id(), size: [w, h], pixels, sampling })
+	}
+}
 
-		fn bounds(&self) -> Rect {
-			Rect::new(0.0, 0.0, 32.0, 32.0)
-		}
-
-		fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels> {
-			let grid = deferred_grid(self.bounds(), scale, clip)?;
-			let [width, height] = grid.size;
-			let rgba = vec![255; width as usize * height as usize * 4];
-			Some(DeferredPixels { width, height, rgba, placement: grid.placement })
-		}
+impl DeferredRaster for TestImage {
+	fn id(&self) -> u64 {
+		self.id
 	}
 
+	fn bounds(&self) -> Rect {
+		Rect::new(0.0, 0.0, self.size[0] as f32, self.size[1] as f32)
+	}
+
+	fn image(&self) -> Option<crate::DeferredImage<'_>> {
+		Some(crate::DeferredImage {
+			size:     self.size,
+			pixels:   &self.pixels,
+			sampling: self.sampling,
+		})
+	}
+}
+
+#[test]
+fn oversize_images_upload_intrinsic_tiles_once_and_retire_with_source() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	// Exercise tiling without requiring a huge viewport or allocation.
 	crate::renderer::shared_mut(&mut renderer.sh).max_dim = 16;
-	let source: Arc<dyn DeferredRaster> = Arc::new(SolidRaster(deferred_id()));
+	let source = TestImage::source([40, 40], Sampling::HighQuality);
 	let mut scene = Scene::new();
 	scene.deferred(&source, Affine2::IDENTITY);
 	let mut glyphs = NoGlyphs;
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
 	let uploaded = renderer.sh.images.len();
-	assert!(uploaded > 1, "visible raster output is tiled, not downscaled");
+	assert!(uploaded > 1, "an image past the size limit is tiled, not downscaled");
 	assert!(
 		renderer
 			.sh
@@ -307,25 +335,67 @@ fn deferred_tiles_reuse_uploads_and_retire_with_source() {
 	);
 	let handles: Vec<_> = renderer.sh.images.keys().copied().collect();
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
+	renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT, None);
 	assert_eq!(renderer.sh.images.len(), uploaded);
 	assert!(
 		handles.iter().all(|id| renderer.sh.images.contains_key(id)),
-		"identical views reuse uploads"
-	);
-	renderer.plan_frame(&gpu, &scene, &mut glyphs, 64, 64, 2.0, Rgba::TRANSPARENT, None);
-	assert!(
-		renderer
-			.sh
-			.deferred_rasters
-			.values()
-			.flat_map(|cache| &cache.entries)
-			.any(|entry| entry.scale == 2.0)
+		"other views and scales reuse the intrinsic tiles"
 	);
 	scene.clear();
 	drop(source);
 	renderer.plan_frame(&gpu, &scene, &mut glyphs, 32, 32, 1.0, Rgba::TRANSPARENT, None);
 	assert!(renderer.sh.deferred_rasters.is_empty());
 	assert!(renderer.sh.images.is_empty(), "dead retained sources release GPU images");
+}
+
+#[test]
+fn oversize_image_tiles_draw_like_one_texture() {
+	const SIDE: u32 = 128;
+	let gpu = Gpu::new().unwrap();
+	let render = |renderer: &mut Renderer, source: &Arc<dyn DeferredRaster>, transform| {
+		let mut scene = Scene::new();
+		scene.deferred(source, transform);
+		renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [SIDE; 2], 1.0, Rgba::TRANSPARENT)
+			.unwrap()
+	};
+	let seam = Vec2::splat(120.0);
+	let views = [
+		("1:1", Affine2::from_translation(Vec2::splat(-60.0))),
+		(
+			"magnified and turned",
+			Affine2::from_translation(Vec2::splat(64.0))
+				* Affine2::from_scale_angle_translation(Vec2::splat(2.5), 0.3, Vec2::ZERO)
+				* Affine2::from_translation(-seam),
+		),
+		(
+			"minified",
+			Affine2::from_translation(Vec2::splat(3.3)) * Affine2::from_scale(Vec2::splat(0.4)),
+		),
+	];
+	for sampling in [Sampling::HighQuality, Sampling::Linear, Sampling::Nearest] {
+		// Even sides keep the first mip levels' texels aligned across seams.
+		let source = TestImage::source([300, 300], sampling);
+		let mut one = Renderer::new(&gpu);
+		assert!(one.sh.max_dim >= 300);
+		let mut tiled = Renderer::new(&gpu);
+		crate::renderer::shared_mut(&mut tiled.sh).max_dim = SIDE;
+		for (view, transform) in views {
+			let expected = render(&mut one, &source, transform);
+			let actual = render(&mut tiled, &source, transform);
+			assert!(tiled.sh.images.len() > 1, "{sampling:?} {view}: drawn from several tiles");
+			// Texel coordinates measured from a tile's origin round differently
+			// from the whole image's, which can flip a nearest texel or move a
+			// bilinear weight at a sample exactly between texels. A seam would
+			// differ along a whole row or column of the view.
+			let differing = expected
+				.iter()
+				.zip(&actual)
+				.filter(|(a, b)| a.0.into_iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 1))
+				.count();
+			assert!(differing <= 8, "{sampling:?} {view}: {differing} pixels differ from one texture");
+		}
+	}
 }
 
 fn draws(tex: Tex) -> Vec<Draw> {

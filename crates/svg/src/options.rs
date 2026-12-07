@@ -45,6 +45,11 @@ pub struct Options<'a> {
 	pub codec:               Option<Arc<dyn Codec>>,
 	/// Hooks for resolving embedded and external image references.
 	pub image_href_resolver: ImageHrefResolver<'a>,
+	/// What `currentColor` is where the document sets no `color`; `None`
+	/// leaves it to the drawing host ([`crate::Color::Current`]). stencil-text
+	/// fixes it to black for OpenType SVG glyphs, which draw the same
+	/// wherever they are placed.
+	pub current_color:       Option<Rgb8>,
 }
 
 impl Default for Options<'_> {
@@ -63,6 +68,7 @@ impl Default for Options<'_> {
 			typesetter:          None,
 			codec:               None,
 			image_href_resolver: ImageHrefResolver::default(),
+			current_color:       None,
 		}
 	}
 }

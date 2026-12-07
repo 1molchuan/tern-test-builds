@@ -21,6 +21,8 @@ stencil-encoding.workspace = true
 stencil-gfx.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
+# The clipboard image a still copies (`ClipboardData.image`).
+stencil-input.workspace = true
 stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
 stencil-i18n.workspace = true

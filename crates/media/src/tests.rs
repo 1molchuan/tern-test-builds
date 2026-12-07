@@ -1,11 +1,13 @@
 use std::{path::Path, sync::Arc};
 
+use stencil_color::Rgba;
+use stencil_gfx::{Gpu, Rect, Renderer, Scene};
 use stencil_math::Affine2;
 use stencil_path::PathBuilder;
 use stencil_svg::{Font, FontFamily, FontStretch, TextFlow, TypesetSpan};
 use stencil_text::FontSystem;
 
-use crate::{RasterOptions, Svg, SvgFonts, probe};
+use crate::{Look, Svg, SvgFonts, probe};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../text/tests/fixtures");
 
@@ -169,14 +171,18 @@ fn parse_draws_text_and_an_embedded_png() {
 		<text x="4" y="25" font-family="Geist" font-size="20">SVG</text>
 		<image x="64" y="4" width="8" height="8" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/5ncLrgAAAABJRU5ErkJggg=="/>
 	</svg>"#;
-	let fonts = SvgFonts::from_system(fixture_fonts());
-	let svg = Svg::parse(markup, Some(&fonts)).unwrap();
+	let mut fonts = fixture_fonts();
+	let svg = Svg::parse(markup, Some(&SvgFonts::of(&mut fonts))).unwrap();
 	assert_eq!(probe(markup), Some(svg.size()));
 
-	let bitmap = svg.rasterize(&RasterOptions::default()).unwrap();
-	assert_eq!((bitmap.width, bitmap.height), (80, 32));
+	let gpu = Gpu::new().expect("GPU");
+	let mut scene = Scene::new();
+	svg.drawing()
+		.draw(&mut scene, Rect::new(0.0, 0.0, 80.0, 32.0), &Look::default());
+	let image =
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut fonts, 80, 32, 1.0, Rgba::TRANSPARENT);
 	assert!(
-		bitmap
+		image
 			.pixels
 			.as_chunks::<80>()
 			.0
@@ -184,7 +190,7 @@ fn parse_draws_text_and_an_embedded_png() {
 			.any(|row| row[..64].iter().any(|p| p.0[3] != 0)),
 		"text must draw ink"
 	);
-	assert_eq!(bitmap.pixels[(8 * bitmap.width + 68) as usize].0, [0, 0, 255, 255]);
+	assert_eq!(image.pixel(68, 8).0, [0, 0, 255, 255]);
 }
 
 #[test]

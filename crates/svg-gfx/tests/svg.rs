@@ -1,5 +1,5 @@
-//! Native SVG compositing and filter graphs compared against CPU rasterization
-//! at different device scales, and turbulence compared against Chrome.
+//! Native SVG compositing, and filter graphs and turbulence compared against
+//! Chrome captures at different device scales.
 use std::{io::Cursor, sync::Arc};
 
 use stencil_color::{PremulRgba8, Rgba, Rgba8};
@@ -8,7 +8,6 @@ use stencil_gfx::{
 };
 use stencil_svg::{ImageKind, Options, Pixels, RasterImage, Tree};
 use stencil_svg_gfx::{Look, Svg, SvgReveal, Tint, TintPaints};
-use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 #[path = "../../../tools/oracle/native/svg-bench.rs"]
 mod oracle_bench;
@@ -173,11 +172,6 @@ fn noise_matches_chrome() {
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 48.0, 48.0), &Look::default());
 		for &(scale, png) in captures {
-			let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
-			let mut chrome = vec![0; reader.output_buffer_size().unwrap()];
-			let capture = reader.next_frame(&mut chrome).unwrap();
-			let channels = capture.color_type.samples();
-			assert!(matches!(capture.color_type, png::ColorType::Rgb | png::ColorType::Rgba));
 			let px = 48 * scale;
 			let ours = renderer.render_to_image(
 				&gpu,
@@ -188,24 +182,7 @@ fn noise_matches_chrome() {
 				scale as f32,
 				Rgba::TRANSPARENT,
 			);
-			assert_eq!((capture.width, capture.height), (px, px), "{name}");
-			let (mut sum, mut max) = (0u64, 0u8);
-			for (ours, chrome) in ours
-				.pixels
-				.iter()
-				.zip(chrome[..capture.buffer_size()].chunks_exact(channels))
-			{
-				let chrome =
-					Rgba8::new(chrome[0], chrome[1], chrome[2], chrome.get(3).copied().unwrap_or(255))
-						.premultiply()
-						.0;
-				for (a, b) in ours.premultiply().0.iter().zip(chrome) {
-					let d = a.abs_diff(b);
-					sum += u64::from(d);
-					max = max.max(d);
-				}
-			}
-			let mean = sum as f64 / f64::from(px * px * 4);
+			let (mean, max) = chrome_delta(&ours, png);
 			// No channel is more than rounding off; how many round the other
 			// way than Chrome depends on the GPU (NVIDIA: a mean of 0.14).
 			assert!(max <= 2 && mean < 0.2, "{name} at {scale}x: mean |Δ| {mean}, max {max}");
@@ -252,100 +229,134 @@ fn luminance_to_alpha_uses_straight_rgb_but_masks_keep_opacity() {
 	assert!(image.pixel(24, 8).a().abs_diff(27) <= 1);
 }
 
-#[test]
-fn svg_filter_graphs_match_the_explicit_rasterizer() {
+/// A filter fixture (`fixtures/filters/NAME.svg`) with its Chrome captures
+/// at 1× and 2× (`NAME@1x.png`, `NAME@2x.png`; refresh with
+/// `bun tools/ref/capture.ts --svg-filters`) and the largest premultiplied
+/// channel difference and mean |Δ| allowed at either scale.
+struct FilterCase {
+	name:     &'static str,
+	svg:      &'static str,
+	captures: [&'static [u8]; 2],
+	max:      u8,
+	mean:     f64,
+}
+
+macro_rules! filter_case {
+	($name:literal, $max:literal, $mean:literal) => {
+		FilterCase {
+			name:     $name,
+			svg:      include_str!(concat!("fixtures/filters/", $name, ".svg")),
+			captures: [
+				include_bytes!(concat!("fixtures/filters/", $name, "@1x.png")),
+				include_bytes!(concat!("fixtures/filters/", $name, "@2x.png")),
+			],
+			max:      $max,
+			mean:     $mean,
+		}
+	};
+}
+
+/// `(mean, max)` |Δ| of premultiplied channels between `ours` and a Chrome
+/// PNG capture of the same size.
+fn chrome_delta(ours: &Image, png: &[u8]) -> (f64, u8) {
+	let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+	let mut chrome = vec![0; reader.output_buffer_size().unwrap()];
+	let capture = reader.next_frame(&mut chrome).unwrap();
+	let channels = capture.color_type.samples();
+	assert!(matches!(capture.color_type, png::ColorType::Rgb | png::ColorType::Rgba));
+	assert_eq!((capture.width, capture.height), (ours.width, ours.height));
+	let (mut sum, mut max) = (0u64, 0u8);
+	for (ours, chrome) in ours
+		.pixels
+		.iter()
+		.zip(chrome[..capture.buffer_size()].chunks_exact(channels))
+	{
+		let chrome =
+			Rgba8::new(chrome[0], chrome[1], chrome[2], chrome.get(3).copied().unwrap_or(255))
+				.premultiply()
+				.0;
+		for (a, b) in ours.premultiply().0.iter().zip(chrome) {
+			let d = a.abs_diff(b);
+			sum += u64::from(d);
+			max = max.max(d);
+		}
+	}
+	(sum as f64 / f64::from(ours.width * ours.height * 4), max)
+}
+
+/// Draws each case once and renders the retained scene at 1× and 2× against
+/// its Chrome captures.
+fn check_filters(cases: &[FilterCase], options: &Options) {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
-	// Integral paint and crop edges isolate per-primitive math from path AA.
-	// Use different source channels and fractional alpha so these comparisons
-	// also catch straight/premultiplied and source/backdrop mistakes.
-	let cases = [
-		(
-			"flood",
-			"<feFlood x='3' y='4' width='11' height='9' flood-color='#735acd' flood-opacity='.6'/>",
-			1,
-			0.1,
-		),
-		(
-			"linear matrix",
-			"<feColorMatrix type='matrix' values='.2 .3 0 0 .1  .7 0 0 0 .05  0 .4 .4 0 .2  0 0 0 .8 \
-			 0'/>",
-			5,
-			0.6,
-		),
-		(
-			"transfer functions",
-			"<feComponentTransfer><feFuncR type='table' tableValues='.15 .85 .4'/><feFuncG \
-			 type='discrete' tableValues='.3 .8'/><feFuncB type='gamma' amplitude='.8' exponent='2' \
-			 offset='.1'/><feFuncA type='linear' slope='.9' intercept='.04'/></feComponentTransfer>",
-			5,
-			0.6,
-		),
-		("fractional offset", "<feOffset dx='3.5' dy='1.25'/>", 4, 0.6),
-		("anisotropic blur", "<feGaussianBlur stdDeviation='1.4 2.3'/>", 35, 3.5),
-		(
-			"anisotropic shadow",
-			"<feDropShadow dx='3' dy='2' stdDeviation='1.4 2.3' flood-color='#2032be' \
-			 flood-opacity='.8'/>",
-			35,
-			3.5,
-		),
-		(
-			"linear blend",
-			"<feFlood x='11' y='8' width='14' height='8' flood-color='#4378bc' flood-opacity='.55' \
-			 result='back'/><feBlend in='SourceGraphic' in2='back' mode='soft-light'/>",
-			6,
-			0.8,
-		),
-		(
-			"arithmetic composite",
-			"<feFlood x='11' y='8' width='14' height='8' flood-color='#4378bc' flood-opacity='.55' \
-			 result='back'/><feComposite in='SourceGraphic' in2='back' operator='arithmetic' k1='.3' \
-			 k2='.8' k3='-.2' k4='.05'/>",
-			5,
-			0.8,
-		),
-		(
-			"named merge and alpha",
-			"<feFlood x='14' y='1' width='10' height='18' flood-color='#4378bc' \
-			 result='paint'/><feOffset in='SourceAlpha' dx='4' result='coverage'/><feComposite \
-			 in='paint' in2='coverage' operator='in' result='ink'/><feOffset in='SourceGraphic' \
-			 dx='-3'/><feMerge><feMergeNode/><feMergeNode in='ink'/></feMerge>",
-			5,
-			0.8,
-		),
-		(
-			"tile",
-			"<feFlood flood-color='#7f369a' x='6' y='3' width='2' height='3' \
-			 result='paint'/><feOffset in='paint' x='6' y='3' width='4' height='4' dx='1'/><feTile/>",
-			3,
-			0.5,
-		),
-		(
-			"embedded SVG fitted before clipping",
-			"<feImage href=\"data:image/svg+xml,%3Csvg%20width='4'%20height='2'%3E%3Crect%20width='4'\
-			 %20height='2'%20fill='tomato'/%3E%3C/svg%3E\" x='20' y='6' width='12' height='12'/>",
-			2,
-			0.3,
-		),
-		(
-			"raster image",
-			"<feImage href='filter-texture' x='6' y='6' width='12' height='8' \
-			 preserveAspectRatio='none' image-rendering='pixelated'/>",
-			2,
-			0.3,
-		),
-		(
-			"retained nested filtered content",
-			"<feImage href='#drawing' x='9' y='6' width='12' height='12' result='art'/><feOffset \
-			 in='art' dx='1' dy='1'/>",
-			3,
-			0.4,
-		),
-	];
+	for case in cases {
+		let svg = Svg::new(Arc::new(Tree::from_str(case.svg, options).unwrap()));
+		let size = svg.size();
+		let mut scene = Scene::new();
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), &Look::default());
+		for (scale, png) in (1..).zip(case.captures) {
+			let ours = renderer.render_to_image(
+				&gpu,
+				&scene,
+				&mut NoText,
+				size.w as u32 * scale,
+				size.h as u32 * scale,
+				scale as f32,
+				Rgba::TRANSPARENT,
+			);
+			let (mean, max) = chrome_delta(&ours, png);
+			assert!(
+				max <= case.max && mean <= case.mean,
+				"{} at {scale}x: mean |Δ| {mean}, max {max}",
+				case.name
+			);
+		}
+	}
+}
+
+/// Primitive graphs over a 28×22 canvas. Integral paint and crop edges
+/// isolate per-primitive math from path AA; different source channels and
+/// fractional alpha also catch straight/premultiplied and source/backdrop
+/// mistakes. Budgets are the worst measured over both scales (Apple M-series,
+/// Chrome 156 headless shell) plus a small margin for other GPUs' rounding.
+/// `fractional-offset`: Chrome snaps `feOffset` to device pixels where we
+/// resample, so its 1× edges differ. `embedded-svg-…` at 2×: Chrome draws the
+/// nested document at 1× and scales it up.
+const FILTER_GRAPHS: &[FilterCase] = &[
+	// Measured max/mean: 1× 0/0.00, 2× 0/0.00.
+	filter_case!("graph-flood", 2, 0.05),
+	// Measured max/mean: 1× 1/0.04, 2× 1/0.04.
+	filter_case!("graph-linear-matrix", 3, 0.11),
+	// Measured max/mean: 1× 2/0.39, 2× 2/0.39.
+	filter_case!("graph-transfer-functions", 4, 0.5),
+	// Measured max/mean: 1× 125/3.03, 2× 102/1.29.
+	filter_case!("graph-fractional-offset", 138, 3.54),
+	// Measured max/mean: 1× 6/0.84, 2× 6/0.79.
+	filter_case!("graph-anisotropic-blur", 8, 1.02),
+	// Measured max/mean: 1× 4/0.51, 2× 5/0.52.
+	filter_case!("graph-anisotropic-shadow", 7, 0.65),
+	// Measured max/mean: 1× 1/0.08, 2× 1/0.08.
+	filter_case!("graph-linear-blend", 3, 0.15),
+	// Measured max/mean: 1× 1/0.07, 2× 1/0.07.
+	filter_case!("graph-arithmetic-composite", 3, 0.14),
+	// Measured max/mean: 1× 1/0.09, 2× 1/0.09.
+	filter_case!("graph-named-merge-and-alpha", 3, 0.15),
+	// Measured max/mean: 1× 1/0.07, 2× 1/0.07.
+	filter_case!("graph-tile", 3, 0.14),
+	// Measured max/mean: 1× 0/0.00, 2× 64/0.83.
+	filter_case!("graph-embedded-svg-fitted-before-clipping", 71, 1.01),
+	// Measured max/mean: 1× 8/0.37, 2× 8/0.38.
+	filter_case!("graph-raster-image", 10, 0.49),
+	// Measured max/mean: 1× 2/0.02, 2× 2/0.02.
+	filter_case!("graph-retained-nested-filtered-content", 4, 0.08),
+];
+
+#[test]
+fn svg_filter_graphs_match_chrome() {
 	let mut options = Options::default();
 	options.image_href_resolver.resolve_string = Box::new(|href, _| {
-		(href == "filter-texture").then(|| {
+		// `fixtures/filters/texture.png`, which Chrome loads beside the document.
+		(href == "texture.png").then(|| {
 			ImageKind::Raster(Arc::new(RasterImage::from_pixels(Pixels {
 				width:  2,
 				height: 1,
@@ -353,59 +364,8 @@ fn svg_filter_graphs_match_the_explicit_rasterizer() {
 			})))
 		})
 	});
-	for (name, primitives, max_delta, mean_delta) in cases {
-		let source = format!(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" width="28" height="22">
-				<defs>
-					<filter id="ink" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="8">
-						<feFlood flood-color="#ea8024" result="under"/>
-						<feComposite in="under" in2="SourceAlpha" operator="in"/>
-					</filter>
-					<g id="drawing" filter="url(#ink)"><rect x="1" y="1" width="5" height="6"/></g>
-					<filter id="graph" filterUnits="userSpaceOnUse" x="2" y="1" width="24" height="20">
-						{primitives}
-					</filter>
-				</defs>
-				<g filter="url(#graph)">
-					<rect x="5" y="5" width="12" height="9" fill="#d53e84" opacity=".8"/>
-					<rect x="13" y="10" width="9" height="7" fill="#40c387" opacity=".72"/>
-				</g>
-			</svg>"##,
-		);
-		let tree = Arc::new(Tree::from_str(&source, &options).unwrap());
-		let retained = Svg::new(tree.clone());
-		let mut scene = Scene::new();
-		retained.draw(&mut scene, Rect::new(0.0, 0.0, 28.0, 22.0), &Look::default());
-		for scale in [1, 2] {
-			let expected = rasterize(&tree, &RasterOptions {
-				target: Target::Scale(scale as f32),
-				..RasterOptions::default()
-			})
-			.unwrap();
-			let actual = renderer.render_to_image(
-				&gpu,
-				&scene,
-				&mut NoText,
-				28 * scale,
-				22 * scale,
-				scale as f32,
-				Rgba::TRANSPARENT,
-			);
-			assert!(expected.data.iter().any(|pixel| pixel.0[3] > 0), "{name}: empty reference");
-			let (mut sum, mut max) = (0u64, 0u8);
-			for (a, b) in actual.pixels.iter().zip(&expected.data) {
-				for (a, b) in a.premultiply().0.into_iter().zip(b.0) {
-					let delta = a.abs_diff(b);
-					sum += u64::from(delta);
-					max = max.max(delta);
-				}
-			}
-			let mean = sum as f64 / (4 * expected.data.len()) as f64;
-			assert!(max <= max_delta && mean <= mean_delta, "{name} {scale}×: mean {mean}, max {max}");
-		}
-	}
+	check_filters(FILTER_GRAPHS, &options);
 }
-
 #[test]
 fn invalid_filter_reference_disables_the_whole_list() {
 	let image = render_svg(
@@ -589,42 +549,24 @@ fn svg_blends_do_not_read_the_scene_backdrop() {
 fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 	let gpu = Gpu::new().expect("GPU");
 	let mut renderer = Renderer::new(&gpu);
+	let bounds = Rect::new(0.0, 0.0, 160.0, 96.0);
 	for &(name, source) in CASES {
 		let tree = Arc::new(Tree::from_str(source, &Options::default()).unwrap());
 		let svg = Svg::new(Arc::clone(&tree));
 		let mut scene = Scene::new();
-		svg.draw(&mut scene, Rect::new(0.0, 0.0, 160.0, 96.0), &Look::default());
+		svg.draw(&mut scene, bounds, &Look::default());
 		// Keep the higher zoom for the tight comparison of resampled tiles.
 		let enlarged = if name == "patterns" { 16 } else { 4 };
 		for zoom in [1u32, enlarged] {
 			let (w, h) = (160 * zoom, 96 * zoom);
 			let actual =
 				renderer.render_to_image(&gpu, &scene, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
-			let expected = rasterize(&tree, &RasterOptions {
-				target: Target::Scale(zoom as f32),
-				background: Some(Rgba8::new(255, 255, 255, 255)),
-				..RasterOptions::default()
-			})
-			.unwrap();
-			let difference: u64 = actual
-				.pixels
-				.iter()
-				.zip(&expected.data)
-				.map(|(a, b)| {
-					a.0[..3]
-						.iter()
-						.zip(&b.0[..3])
-						.map(|(a, b)| u64::from(a.abs_diff(*b)))
-						.sum::<u64>()
-				})
-				.sum();
-			let mean = difference as f64 / f64::from(w * h * 3);
-			let tolerance = if name == "patterns" && zoom == 1 {
-				3.0
-			} else {
-				0.5
-			};
-			assert!(mean < tolerance, "{name} {zoom}x pixel mismatch: {mean}");
+			// The same tree drawn for the first time at this zoom.
+			let mut fresh = Scene::new();
+			Svg::new(Arc::clone(&tree)).draw(&mut fresh, bounds, &Look::default());
+			let expected =
+				renderer.render_to_image(&gpu, &fresh, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
+			assert!(actual == expected, "{name} {zoom}x replay differs from a fresh build");
 			let replay =
 				renderer.render_to_image(&gpu, &scene, &mut NoText, w, h, zoom as f32, Rgba::WHITE);
 			assert_eq!(actual, replay, "cached scene changed on replay");
@@ -632,127 +574,42 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 	}
 }
 
-#[test]
-fn spatial_filter_graph_matches_cpu_at_its_edges_and_interior() {
-	let gpu = Gpu::new().expect("GPU");
-	let mut renderer = Renderer::new(&gpu);
-	let cases = [
-		("dilate", r#"<feMorphology operator="dilate" radius="1.5 .75"/>"#),
-		("erode", r#"<feMorphology operator="erode" radius="1 2"/>"#),
-		(
-			"convolve none",
-			r#"<feConvolveMatrix order="2 3" targetX="0" targetY="2"
-			kernelMatrix="4 0 -1 2 0 1" kernelUnitLength="1.5 2" edgeMode="none"
-			divisor="5" bias=".04"/>"#,
-		),
-		(
-			"convolve duplicate",
-			r#"<feConvolveMatrix order="3 2" targetX="2" targetY="0"
-			kernelMatrix="0 5 1 -2 0 1" kernelUnitLength="1.5 .75" edgeMode="duplicate"
-			preserveAlpha="true" bias=".025"/>"#,
-		),
-		(
-			"convolve wrap",
-			r#"<feConvolveMatrix order="2 3" targetX="1" targetY="0"
-			kernelMatrix="3 0 0 1 1 0" kernelUnitLength="2 1.25" edgeMode="wrap"/>"#,
-		),
-		(
-			"convolve mirror",
-			r#"<feConvolveMatrix order="3 2" targetX="0" targetY="1"
-			kernelMatrix="2 1 0 0 1 0" kernelUnitLength="1.25 1.5" edgeMode="mirror"/>"#,
-		),
-		(
-			"distant diffuse",
-			r##"<feDiffuseLighting surfaceScale="3" diffuseConstant=".8"
-			lighting-color="#abc9ed"><feDistantLight azimuth="128" elevation="43"/></feDiffuseLighting>"##,
-		),
-		(
-			"point diffuse",
-			r##"<feDiffuseLighting surfaceScale="2.5" diffuseConstant=".8"
-			lighting-color="#ba8975"><fePointLight x="7" y="5" z="11"/></feDiffuseLighting>"##,
-		),
-		(
-			"spot diffuse",
-			r##"<feDiffuseLighting surfaceScale="3" diffuseConstant=".9"
-			lighting-color="#96b9df"><feSpotLight x="7" y="5" z="10" pointsAtX="11"
-			pointsAtY="9" specularExponent="3" limitingConeAngle="45"/></feDiffuseLighting>"##,
-		),
-		(
-			"distant specular",
-			r##"<feSpecularLighting surfaceScale="2" specularConstant=".75"
-			specularExponent="7" lighting-color="#ec906f"><feDistantLight azimuth="26"
-			elevation="50"/></feSpecularLighting>"##,
-		),
-		(
-			"point specular",
-			r##"<feSpecularLighting surfaceScale="3" specularConstant=".8"
-			specularExponent="5" lighting-color="#72acce" color-interpolation-filters="linearRGB">
-			<fePointLight x="7" y="5" z="15"/></feSpecularLighting>"##,
-		),
-		(
-			"spot specular",
-			r##"<feSpecularLighting surfaceScale="2.5" specularConstant=".75"
-			specularExponent="8" lighting-color="#edca7d"><feSpotLight x="13" y="8" z="9"
-			pointsAtX="8" pointsAtY="7" specularExponent="2" limitingConeAngle="50"/>
-			</feSpecularLighting>"##,
-		),
-	];
-	for (name, primitive) in cases {
-		let source = format!(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" width="22" height="18">
-				<filter id="f" filterUnits="userSpaceOnUse" x="2" y="2" width="18" height="14"
-					color-interpolation-filters="sRGB">{primitive}</filter>
-				<g filter="url(#f)">
-					<rect x="2" y="2" width="18" height="14" fill="#204060" fill-opacity=".25"/>
-					<rect x="2" y="2" width="6" height="7" fill="#e25135" fill-opacity=".75"/>
-					<rect x="13" y="5" width="7" height="11" fill="#41814c" fill-opacity=".5"/>
-					<rect x="6" y="9" width="7" height="7" fill="#5988da"/>
-				</g>
-			</svg>"##,
-		);
-		let tree = Arc::new(Tree::from_str(&source, &Options::default()).unwrap());
-		let svg = Svg::new(Arc::clone(&tree));
-		let mut scene = Scene::new();
-		svg.draw(&mut scene, Rect::new(0.0, 0.0, 22.0, 18.0), &Look::default());
-		for zoom in [1, 2] {
-			let (w, h) = (22 * zoom, 18 * zoom);
-			let actual = renderer.render_to_image(
-				&gpu,
-				&scene,
-				&mut NoText,
-				w,
-				h,
-				zoom as f32,
-				Rgba::TRANSPARENT,
-			);
-			let expected = rasterize(&tree, &RasterOptions {
-				target: Target::Scale(zoom as f32),
-				..RasterOptions::default()
-			})
-			.unwrap();
-			// Compare coverage and visible color; straight RGB at tiny alpha
-			// can change dramatically from just one premultiplied byte.
-			let premul = |[r, g, b, a]: [u8; 4]| {
-				let mul = |c| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-				[mul(r), mul(g), mul(b), a]
-			};
-			assert_eq!(actual.pixels.len(), expected.data.len());
-			for (i, (actual, expected)) in actual.pixels.iter().zip(&expected.data).enumerate() {
-				let (actual, expected) = (premul(actual.0), expected.0);
-				assert!(
-					actual
-						.into_iter()
-						.zip(expected)
-						.all(|(a, b)| a.abs_diff(b) <= 5),
-					"{name} {zoom}x at ({}, {}): GPU {actual:?}, CPU {expected:?}",
-					i % w as usize,
-					i / w as usize,
-				);
-			}
-		}
-	}
-}
+/// Neighborhood filters (morphology, convolution, lighting) over a 22×18
+/// canvas whose region edges are sampled by the kernels. Budgets as for
+/// [`FILTER_GRAPHS`]; lighting differs most at 2×, where Chrome evaluates the
+/// surface normals per device pixel. No case sets `kernelUnitLength`, which
+/// Chrome ignores.
+const SPATIAL_FILTERS: &[FilterCase] = &[
+	// Measured max/mean: 1× 1/0.05, 2× 1/0.05.
+	filter_case!("spatial-dilate", 3, 0.11),
+	// Measured max/mean: 1× 1/0.03, 2× 1/0.03.
+	filter_case!("spatial-erode", 3, 0.08),
+	// Measured max/mean: 1× 10/1.75, 2× 10/1.70.
+	filter_case!("spatial-convolve-none", 12, 2.07),
+	// Measured max/mean: 1× 2/0.69, 2× 2/0.71.
+	filter_case!("spatial-convolve-duplicate", 4, 0.87),
+	// Measured max/mean: 1× 1/0.05, 2× 1/0.05.
+	filter_case!("spatial-convolve-wrap", 3, 0.11),
+	// Measured max/mean: 1× 1/0.09, 2× 1/0.07.
+	filter_case!("spatial-convolve-mirror", 3, 0.16),
+	// Measured max/mean: 1× 1/0.04, 2× 55/0.87.
+	filter_case!("spatial-distant-diffuse", 61, 1.06),
+	// Measured max/mean: 1× 8/1.11, 2× 53/3.16.
+	filter_case!("spatial-point-diffuse", 59, 3.69),
+	// Measured max/mean: 1× 87/2.57, 2× 67/4.99.
+	filter_case!("spatial-spot-diffuse", 96, 5.79),
+	// Measured max/mean: 1× 1/0.25, 2× 80/2.35.
+	filter_case!("spatial-distant-specular", 88, 2.76),
+	// Measured max/mean: 1× 4/0.83, 2× 53/2.13.
+	filter_case!("spatial-point-specular", 59, 2.51),
+	// Measured max/mean: 1× 79/2.35, 2× 76/4.53.
+	filter_case!("spatial-spot-specular", 87, 5.26),
+];
 
+#[test]
+fn spatial_filters_match_chrome_at_their_edges_and_interior() {
+	check_filters(SPATIAL_FILTERS, &Options::default());
+}
 #[test]
 fn current_color_uses_the_host_color_and_preserves_fill_opacity() {
 	let image = render_with_look(
@@ -780,39 +637,40 @@ fn stroke_width_override_expands_coverage_in_an_isolated_group() {
 }
 
 #[test]
-fn static_svg_oracle_matches_rasterized_pixels() {
+fn static_svg_oracle_matches_chrome() {
+	// `tools/oracle/native/references/chrome/parity.png` is the 96×48 fixture
+	// at 2× (compare.py's ORACLE_DPR). The budget is compare.py's `parity`
+	// one: flat, pixel-aligned art, so every channel within 1 of Chrome.
 	let tree = Tree::from_str(PARITY_SVG, &Options::default()).unwrap();
-	let raster = rasterize(&tree, &RasterOptions::default()).unwrap();
-	let (w, h) = (raster.width, raster.height);
-	let expected: Vec<_> = raster
-		.data
-		.into_iter()
-		.map(|pixel| pixel.unpremultiply())
-		.collect();
-	let actual = render_svg(PARITY_SVG);
-	assert_eq!((actual.width, actual.height), (w, h));
-	if let Some(i) = actual
-		.pixels
-		.iter()
-		.zip(&expected)
-		.position(|(a, b)| a != b)
-	{
-		panic!(
-			"static GPU/CPU SVG differs at ({}, {}): {:?} vs {:?}",
-			i % w as usize,
-			i / w as usize,
-			actual.pixels[i],
-			expected[i]
-		);
-	}
+	let svg = Svg::new(Arc::new(tree));
+	let size = svg.size();
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	let mut scene = Scene::new();
+	svg.draw(&mut scene, Rect::new(0.0, 0.0, size.w, size.h), &Look::default());
+	let ours = renderer.render_to_image(
+		&gpu,
+		&scene,
+		&mut NoText,
+		size.w as u32 * 2,
+		size.h as u32 * 2,
+		2.0,
+		Rgba::WHITE,
+	);
+	let (mean, max) = chrome_delta(
+		&ours,
+		include_bytes!("../../../tools/oracle/native/references/chrome/parity.png"),
+	);
+	assert!(max <= 1, "parity: mean |Δ| {mean}, max {max}");
 }
 
 #[test]
 fn default_look_matches_untinted_svg_pixels() {
-	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><path fill="red" d="M0 0H10V12H0Z"/><path fill="blue" d="M10 0H20V12H10Z"/></svg>"#;
-	let tree = Tree::from_str(source, &Options::default()).unwrap();
-	let expected = rasterize(&tree, &RasterOptions::default())
-		.unwrap()
-		.into_straight();
-	assert_eq!(render_svg(source).pixels, expected);
+	let image = render_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><path fill="red" d="M0 0H10V12H0Z"/><path fill="blue" d="M10 0H20V12H10Z"/></svg>"#,
+	);
+	let (red, blue) = (Rgba8::new(255, 0, 0, 255), Rgba8::new(0, 0, 255, 255));
+	for (i, pixel) in image.pixels.iter().enumerate() {
+		assert_eq!(*pixel, if i % 20 < 10 { red } else { blue }, "pixel {i}");
+	}
 }

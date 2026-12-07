@@ -1,5 +1,6 @@
-//! App-facing SVG loading with font and image support and shared CPU and GPU
-//! drawing.
+//! App-facing SVG loading with font and image support and a lazily prepared
+//! GPU drawing. One-off pixels (exports, copies) come from that drawing
+//! through `stencil_ui::picture`.
 
 mod fonts;
 #[cfg(test)]
@@ -9,21 +10,19 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 pub use fonts::SvgFonts;
 use fonts::system_typesetter;
-use stencil_image::{Limits as ImageLimits, PremulBitmap};
+use stencil_image::Limits as ImageLimits;
 use stencil_math::Size;
+/// Why a source did not load as an SVG document.
+pub use stencil_svg::Error;
 /// Controls SVG parsing and resource loading.
 pub use stencil_svg::Options;
 /// Controls the formatting and colors of serialized SVG.
 pub use stencil_svg::WriteOptions;
 /// Reads an SVG's intrinsic size without building a document.
 pub use stencil_svg::probe;
-use stencil_svg::{Codec, Error as ParseError, Pixels, Tree};
+use stencil_svg::{Codec, Pixels, Tree};
 /// Retained GPU drawing and its appearance and reveal controls.
 pub use stencil_svg_gfx::{Look, Svg as Drawing, SvgReveal, Tint, TintPaints};
-/// Controls the raster grid, crop, backdrop, inherited color, and allocation
-/// limits.
-pub use stencil_svg_raster::{Limits, RasterOptions, Region, Target};
-use stencil_svg_raster::{RasterError, rasterize};
 
 /// Adapts the app's image decoders to the SVG tree's resource interface.
 #[derive(Debug)]
@@ -92,8 +91,7 @@ impl Svg {
 		Ok(Self::from_tree(Arc::new(tree)))
 	}
 
-	/// Wraps an existing resolved tree for CPU and GPU drawing without parsing
-	/// it again.
+	/// Wraps an existing resolved tree for drawing without parsing it again.
 	pub fn from_tree(tree: Arc<Tree>) -> Self {
 		Self(Arc::new(Document { tree, drawing: OnceLock::new() }))
 	}
@@ -104,10 +102,20 @@ impl Svg {
 		Arc::ptr_eq(&self.0, &other.0)
 	}
 
-	/// The pixel grid [`Self::rasterize`] produces for `target`, without
-	/// rendering; `None` when it is empty or not finite.
-	pub fn pixel_size(&self, target: Target) -> Option<[u32; 2]> {
-		stencil_svg_raster::pixel_size(self.size(), target)
+	/// The pixel grid of the document at `scale` pixels per CSS px, each side
+	/// rounded up to at least one pixel; `None` when `scale` is not positive
+	/// and finite or a side overflows. What a picture at that scale renders
+	/// (`stencil_ui::picture::Picture::at_scale`).
+	pub fn pixel_size(&self, scale: f32) -> Option<[u32; 2]> {
+		if !(scale.is_finite() && scale > 0.0) {
+			return None;
+		}
+		let Size { w, h } = self.size();
+		let side = |css: f32| {
+			let px = (f64::from(css) * f64::from(scale)).ceil();
+			(px.is_finite() && px <= f64::from(u32::MAX)).then(|| (px as u32).max(1))
+		};
+		Some([side(w)?, side(h)?])
 	}
 
 	/// Returns the resolved tree so callers can inspect the document or share it
@@ -130,32 +138,9 @@ impl Svg {
 			.get_or_init(|| Arc::new(Drawing::new(Arc::clone(&self.0.tree))))
 	}
 
-	/// Renders the document to a premultiplied bitmap for CPU export or upload.
-	///
-	/// # Errors
-	///
-	/// Returns a raster error for an invalid target or a region outside the
-	/// allocation limits.
-	pub fn rasterize(&self, options: &RasterOptions) -> Result<PremulBitmap, Error> {
-		let Pixels { width, height, data } = rasterize(&self.0.tree, options)?;
-		Ok(PremulBitmap { width, height, pixels: data })
-	}
-
 	/// Writes the resolved document as standalone SVG with the requested
 	/// formatting.
 	pub fn to_svg_string(&self, options: &WriteOptions) -> String {
 		self.0.tree.to_svg_string(options)
 	}
-}
-
-/// An SVG loading or CPU rasterization failure reported by the underlying
-/// renderer.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-	/// The source could not be parsed as an SVG document.
-	#[error(transparent)]
-	Parse(#[from] ParseError),
-	/// The document could not be rasterized into the requested target.
-	#[error(transparent)]
-	Raster(#[from] RasterError),
 }

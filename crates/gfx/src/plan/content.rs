@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-	DeferredPixels, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps, stretch,
+	DeferredImage, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps, stretch,
 };
 
 impl Canvas {
@@ -266,7 +266,9 @@ impl Canvas {
 		*wrote = GlyphWrites::Mixed { stack: end - kept..end, paint };
 	}
 
-	/// Evaluates a retained pixel source at the active surface's final scale.
+	/// Draws a retained pixel source at the active surface's final scale:
+	/// an original image from its texels (split into textures past the size
+	/// limit), noise through its GPU pass.
 	pub(super) fn plan_deferred_raster(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -301,80 +303,115 @@ impl Canvas {
 			debug_assert!(false, "a deferred raster planned without write access to the shared state");
 			return;
 		};
-		if let Some(original) = source.image()
-			&& original
-				.size
-				.into_iter()
-				.all(|side| side > 0 && side <= sh.max_dim)
-		{
+		if let Some(original) = source.image() {
+			let [width, height] = original.size;
+			if width == 0 || height == 0 || original.pixels.len() < width as usize * height as usize {
+				return;
+			}
 			let id = source.id();
-			let frame = sh.frame;
-			let cached = sh
-				.deferred_rasters
-				.get_mut(&id)
-				.and_then(|cache| cache.entries.iter_mut().find(|entry| entry.scale == 0.0));
-			let image = if let Some(entry) = cached {
-				entry.used = frame;
-				entry.image
+			let mipmaps = if original.sampling == Sampling::HighQuality {
+				Mipmaps::Immutable
 			} else {
-				let image = sh.upload_pixels(
-					gpu,
-					original.size,
-					ImageFormat::Rgba8Premul,
-					bytemuck::cast_slice(original.pixels),
-					if original.sampling == Sampling::HighQuality {
-						Mipmaps::Immutable
-					} else {
-						Mipmaps::None
-					},
-				);
-				sh.deferred_rasters
-					.entry(id)
-					.or_insert_with(|| DeferredRasterCache {
-						source:  Arc::downgrade(source),
-						entries: Vec::new(),
-					})
-					.entries
-					.push(DeferredRasterEntry {
-						rect: [0; 4],
-						scale: 0.0, // Intrinsic pixels are shared across all drawing scales.
-						bounds,
-						image,
-						used: frame,
-					});
-				image
+				Mipmaps::None
 			};
+			let sampling = -crate::image::shader_sampling(original.sampling);
 			let inverse = transform.inverse().matrix2;
 			let fringe = inverse.x_axis.length().max(inverse.y_axis.length()) / surf.scale;
-			let comp = Comp {
-				m,
-				quad: bounds.outset(fringe),
-				src: bounds,
-				shape: Rect::default(),
-				sr0: [0.0; 4],
-				sr1: [0.0; 4],
-				mask: [0.0; 4],
-				params: [1.0, 0.0, surf.clip_f(), -crate::image::shader_sampling(original.sampling)],
-				extra: [1.0, 1.0, 0.0, 0.0],
+			let (guard, stride) = image_tiles(sh.max_dim);
+			// Source-local start and length of texels `[t0, t1)` of `size` along
+			// an axis; the image's own ends land exactly on its bounds.
+			let span = |start: f32, extent: f32, size: u32, t0: u32, t1: u32| {
+				(start + extent * (t0 as f32 / size as f32), extent * ((t1 - t0) as f32 / size as f32))
 			};
-			self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
+			for (y0, y1) in tile_spans(height, sh.max_dim, stride) {
+				for (x0, x1) in tile_spans(width, sh.max_dim, stride) {
+					let (qx, qw) = span(bounds.x, bounds.w, width, x0, x1);
+					let (qy, qh) = span(bounds.y, bounds.h, height, y0, y1);
+					if Rect::new(qx, qy, qw, qh).intersect(&visible).is_empty() {
+						continue;
+					}
+					let rect = [x0, y0, x1 - x0, y1 - y0].map(i64::from);
+					// Intrinsic texels serve every drawing scale.
+					let cached = sh.deferred_rasters.get_mut(&id).and_then(|cache| {
+						cache
+							.entries
+							.iter_mut()
+							.find(|entry| entry.scale == 0.0 && entry.rect == rect)
+					});
+					let (image, src) = if let Some(entry) = cached {
+						entry.used = sh.frame;
+						(entry.image, entry.bounds)
+					} else {
+						let [tx0, ty0] = [x0, y0].map(|t| t.saturating_sub(guard));
+						let [tx1, ty1] = [(x1 + guard).min(width), (y1 + guard).min(height)];
+						let (sx, sw) = span(bounds.x, bounds.w, width, tx0, tx1);
+						let (sy, sh_) = span(bounds.y, bounds.h, height, ty0, ty1);
+						let src = Rect::new(sx, sy, sw, sh_);
+						let size = [tx1 - tx0, ty1 - ty0];
+						let texels = tile_texels(&original, [tx0, ty0], size);
+						let image = sh.upload_pixels(
+							gpu,
+							size,
+							ImageFormat::Rgba8Premul,
+							bytemuck::cast_slice(&texels),
+							mipmaps,
+						);
+						sh.deferred_rasters
+							.entry(id)
+							.or_insert_with(|| DeferredRasterCache {
+								source:  Arc::downgrade(source),
+								entries: Vec::new(),
+							})
+							.entries
+							.push(DeferredRasterEntry {
+								rect,
+								scale: 0.0,
+								bounds: src,
+								image,
+								used: sh.frame,
+							});
+						(image, src)
+					};
+					// Outer edges extend by a device pixel for their anti-aliased
+					// fringe. Seams draw disjoint quads whose texture reaches the
+					// guard beyond them, so source coverage stays whole there.
+					let [left, right] =
+						[x0 == 0, x1 == width].map(|edge| if edge { fringe } else { 0.0 });
+					let [top, bottom] =
+						[y0 == 0, y1 == height].map(|edge| if edge { fringe } else { 0.0 });
+					let comp = Comp {
+						m,
+						quad: Rect::new(qx - left, qy - top, qw + left + right, qh + top + bottom),
+						src,
+						shape: Rect::default(),
+						sr0: [0.0; 4],
+						sr1: [0.0; 4],
+						mask: [0.0; 4],
+						params: [1.0, 0.0, surf.clip_f(), sampling],
+						extra: [1.0, 1.0, 0.0, 0.0],
+					};
+					self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
+				}
+			}
 			return;
 		}
+		let Some(noise) = source.turbulence() else {
+			return;
+		};
 		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
 		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
 		// quads so transformed tile boundaries never double-composite.
 		// Leave two further texels for outward float-grid rounding in the
 		// source, so upload never silently crops at the GPU dimension limit.
 		let edge = i64::from(sh.max_dim.saturating_sub(4).max(1));
-		let noise = source.turbulence();
 		// Canonicalize modest noise tiles before consulting the cache. Clipped
 		// uses of one tile otherwise populate one texture per distinct clip;
 		// enormous regions still evaluate only the requested visible tiles.
-		let complete_noise = noise.and_then(|_| {
+		let complete = {
 			let full = texel_rect(&bounds, scale, Vec2::ZERO, f32::MAX);
 			let limit = edge.min(1024);
 			(full[2] <= limit && full[3] <= limit).then_some(full)
-		});
+		};
 		let id = source.id();
 		let mut top = need[1];
 		while top < need[1] + need[3] {
@@ -382,7 +419,7 @@ impl Canvas {
 			let mut left = need[0];
 			while left < need[0] + need[2] {
 				let width = edge.min(need[0] + need[2] - left);
-				let requested = complete_noise.unwrap_or([left - 1, top - 1, width + 2, height + 2]);
+				let requested = complete.unwrap_or([left - 1, top - 1, width + 2, height + 2]);
 				let cached = sh.deferred_rasters.get_mut(&id).and_then(|cache| {
 					cache
 						.entries
@@ -399,25 +436,8 @@ impl Canvas {
 						requested[2] as f32 / scale,
 						requested[3] as f32 / scale,
 					);
-					let raster = match noise {
-						Some(noise) => deferred_grid(bounds, scale, clip).map(|grid| {
-							let image = self.render_turbulence(sh, gpu, noise, scale, grid);
-							(ImageId(image), grid.placement)
-						}),
-						None => source.rasterize(scale, clip).map(
-							|DeferredPixels { width, height, rgba, placement }| {
-								let image = sh.upload_pixels(
-									gpu,
-									[width, height],
-									ImageFormat::Rgba8Premul,
-									&rgba,
-									Mipmaps::None,
-								);
-								(image, placement)
-							},
-						),
-					};
-					raster.map(|(image, placement)| {
+					deferred_grid(bounds, scale, clip).map(|grid| {
+						let image = ImageId(self.render_turbulence(sh, gpu, noise, scale, grid));
 						sh.deferred_rasters
 							.entry(id)
 							.or_insert_with(|| DeferredRasterCache {
@@ -428,11 +448,11 @@ impl Canvas {
 							.push(DeferredRasterEntry {
 								rect: requested,
 								scale,
-								bounds: placement,
+								bounds: grid.placement,
 								image,
 								used: sh.frame,
 							});
-						(image, placement)
+						(image, grid.placement)
 					})
 				};
 				if let Some((image, placement)) = raster {
@@ -879,4 +899,44 @@ impl Canvas {
 			}
 		}
 	}
+}
+
+/// Guard texels and interior stride of an image split into textures of at
+/// most `max_dim` texels per side, for drawing deferred images. The
+/// guard repeats each neighbor's edge texels, so bilinear taps and the first
+/// mip levels near a seam read what one texture would (exactly through level
+/// `log2(guard) - 1`, 8 at the usual 16384 limit) and source coverage stays
+/// whole there until a device pixel spans `2 * guard` texels. A power-of-two
+/// guard dividing the stride keeps every texture origin on mip block bounds.
+fn image_tiles(max_dim: u32) -> (u32, u32) {
+	let guard = 1 << (max_dim / 32).max(2).ilog2();
+	(guard, (max_dim.saturating_sub(2 * guard) / guard * guard).max(1))
+}
+
+/// Interior texel spans `[start, end)` along an image axis of `size` texels:
+/// the whole axis when one texture holds it, else `stride`-texel spans.
+fn tile_spans(size: u32, max_dim: u32, stride: u32) -> impl Iterator<Item = (u32, u32)> {
+	let stride = if size <= max_dim { size } else { stride };
+	(0..size)
+		.step_by(stride as usize)
+		.map(move |start| (start, (start + stride).min(size)))
+}
+
+/// The `size` texels at `origin` of an image's rows, borrowed when they are
+/// the whole image.
+fn tile_texels<'a>(
+	image: &DeferredImage<'a>,
+	[x, y]: [u32; 2],
+	[w, h]: [u32; 2],
+) -> Cow<'a, [stencil_color::PremulRgba8]> {
+	if [w, h] == image.size {
+		return Cow::Borrowed(image.pixels);
+	}
+	let (stride, x, w) = (image.size[0] as usize, x as usize, w as usize);
+	let mut texels = Vec::with_capacity(w * h as usize);
+	for row in y as usize..(y + h) as usize {
+		let start = row * stride + x;
+		texels.extend_from_slice(&image.pixels[start..start + w]);
+	}
+	Cow::Owned(texels)
 }

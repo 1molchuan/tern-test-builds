@@ -43,17 +43,19 @@ pub struct Begin {
 #[derive(Debug)]
 pub struct Texels {
 	/// The source.
-	pub src:    Arc<TextureInner>,
+	pub src:       Arc<TextureInner>,
 	/// Its top-left texel read.
-	pub src_at: [u32; 2],
+	pub src_at:    [u32; 2],
 	/// The destination.
-	pub dst:    Arc<TextureInner>,
+	pub dst:       Arc<TextureInner>,
 	/// Its top-left texel written.
-	pub dst_at: [u32; 2],
+	pub dst_at:    [u32; 2],
 	/// Width and height.
-	pub size:   [u32; 2],
+	pub size:      [u32; 2],
 	/// Layers, from 0.
-	pub layers: u32,
+	pub layers:    u32,
+	/// The destination layer the first one lands in.
+	pub dst_layer: u32,
 }
 
 /// One recorded command.
@@ -202,12 +204,13 @@ impl Commands<Gl> for GlCommands {
 	fn copy(&mut self, copy: &TextureCopy<'_, Gl>) {
 		let texture = |t: &GlTexture| Arc::clone(&t.0);
 		self.ops.push(Op::Copy(Box::new(Texels {
-			src:    texture(copy.src),
-			src_at: copy.src_at,
-			dst:    texture(copy.dst),
-			dst_at: copy.dst_at,
-			size:   copy.size,
-			layers: copy.layers,
+			src:       texture(copy.src),
+			src_at:    copy.src_at,
+			dst:       texture(copy.dst),
+			dst_at:    copy.dst_at,
+			size:      copy.size,
+			layers:    copy.layers,
+			dst_layer: copy.dst_layer,
 		})));
 	}
 }

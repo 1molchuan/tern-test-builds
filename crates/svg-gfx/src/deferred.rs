@@ -1,13 +1,8 @@
 use std::sync::Arc;
 
-use stencil_color::{PremulRgba8, Rgb8};
-use stencil_gfx::{
-	DeferredImage, DeferredPixels, DeferredRaster, Scene, Turbulence, TurbulenceDesc, deferred_grid,
-	deferred_id,
-};
-use stencil_math::{Affine2, Rect, Size, Vec2};
-use stencil_svg::{ImageKind, ImageNode, ImageRendering, Node, RasterImage};
-use stencil_svg_raster::{Canvas, Space, draw_node};
+use stencil_gfx::{DeferredImage, DeferredRaster, Scene, Turbulence, TurbulenceDesc, deferred_id};
+use stencil_math::{Affine2, Rect, Vec2};
+use stencil_svg::{ImageNode, ImageRendering, RasterImage};
 
 /// Retained source pixels or a GPU noise producer at the final raster density.
 #[derive(Clone, Debug)]
@@ -21,25 +16,16 @@ enum RasterSource {
 
 impl Raster {
 	pub(super) fn image(image: &ImageNode, raster: &Arc<RasterImage>) -> Self {
-		Self::new(image.bounding_box, image.size, image.rendering_mode, raster)
+		Self::new(image.bounding_box, image.rendering_mode, raster)
 	}
 
-	pub(super) fn new(
-		bounds: Rect,
-		size: Size,
-		rendering_mode: ImageRendering,
-		raster: &Arc<RasterImage>,
-	) -> Self {
-		let node = Node::Image(Box::new(ImageNode {
-			id: String::new(),
-			visible: true,
-			size,
-			rendering_mode,
-			kind: ImageKind::Raster(raster.clone()),
-			abs_transform: Affine2::IDENTITY,
-			bounding_box: bounds,
-		}));
-		Self(RasterSource::Image(Arc::new(Source { id: deferred_id(), bounds, node })))
+	pub(super) fn new(bounds: Rect, rendering: ImageRendering, raster: &Arc<RasterImage>) -> Self {
+		Self(RasterSource::Image(Arc::new(Source {
+			id: deferred_id(),
+			bounds,
+			raster: raster.clone(),
+			rendering,
+		})))
 	}
 
 	pub(super) fn noise(desc: TurbulenceDesc) -> Self {
@@ -65,7 +51,7 @@ impl Raster {
 			},
 			RasterSource::Image(image) => {
 				source = image.clone();
-				if let Some(crop) = image.info().0.glyph_crop() {
+				if let Some(crop) = image.raster.glyph_crop() {
 					if crop.is_empty() {
 						return;
 					}
@@ -96,11 +82,6 @@ impl DeferredRaster for Noise {
 		self.noise.crop()
 	}
 
-	fn rasterize(&self, _scale: f32, _clip: Rect) -> Option<DeferredPixels> {
-		// The planner renders this source with its GPU turbulence pass.
-		None
-	}
-
 	fn turbulence(&self) -> Option<&Turbulence> {
 		Some(&self.noise)
 	}
@@ -108,21 +89,10 @@ impl DeferredRaster for Noise {
 
 #[derive(Debug)]
 struct Source {
-	id:     u64,
-	bounds: Rect,
-	node:   Node,
-}
-
-impl Source {
-	fn info(&self) -> (&RasterImage, ImageRendering) {
-		let Node::Image(image) = &self.node else {
-			unreachable!("deferred image owns an image node")
-		};
-		let ImageKind::Raster(raster) = &image.kind else {
-			unreachable!("only raster images need deferred decoding")
-		};
-		(raster, image.rendering_mode)
-	}
+	id:        u64,
+	bounds:    Rect,
+	raster:    Arc<RasterImage>,
+	rendering: ImageRendering,
 }
 
 impl DeferredRaster for Source {
@@ -132,47 +102,19 @@ impl DeferredRaster for Source {
 
 	fn bounds(&self) -> Rect {
 		self
-			.info()
-			.0
+			.raster
 			.glyph_crop()
 			.map_or(self.bounds, |crop| Rect::from_origin_size(Vec2::ZERO, crop.size()))
 	}
 
 	fn image(&self) -> Option<DeferredImage<'_>> {
-		let (raster, rendering) = self.info();
-		if raster.glyph_crop().is_some() {
-			return None;
-		}
-		let pixels = raster.pixels()?;
+		// A glyph's decoded pixels fill its crop, which `bounds` places at
+		// the origin (`Raster::draw` translates to it).
+		let pixels = self.raster.pixels()?;
 		Some(DeferredImage {
 			size:     [pixels.width, pixels.height],
 			pixels:   &pixels.data,
-			sampling: rendering.sampling(),
+			sampling: self.rendering.sampling(),
 		})
-	}
-
-	fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels> {
-		let grid = deferred_grid(self.bounds(), scale, clip)?;
-		let (image, _) = self.info();
-		image.pixels()?;
-		let offset = image
-			.glyph_crop()
-			.map_or_else(|| self.bounds.origin(), |crop| -crop.origin());
-		let [width, height] = grid.size;
-		let count = (width as usize).checked_mul(height as usize)?;
-		let mut data = Vec::new();
-		data.try_reserve_exact(count).ok()?;
-		data.resize(count, PremulRgba8::default());
-		let transform = Affine2::from_scale_angle_translation(
-			Vec2::splat(scale),
-			0.0,
-			offset * scale - grid.origin,
-		);
-		draw_node(&self.node, Space::Parent, transform, Rgb8::BLACK, &mut Canvas {
-			width,
-			height,
-			pixels: &mut data,
-		});
-		Some(DeferredPixels::from_premul(width, height, data, grid.placement))
 	}
 }

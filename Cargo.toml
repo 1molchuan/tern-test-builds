@@ -94,7 +94,6 @@ stencil-sshkey = { path = "crates/sshkey" }
 stencil-surface = { path = "crates/surface" }
 stencil-svg = { path = "crates/svg" }
 stencil-svg-gfx = { path = "crates/svg-gfx" }
-stencil-svg-raster = { path = "crates/svg-raster" }
 stencil-xml = { path = "crates/xml" }
 stencil-system = { path = "crates/system" }
 stencil-sys = { path = "crates/sys" }

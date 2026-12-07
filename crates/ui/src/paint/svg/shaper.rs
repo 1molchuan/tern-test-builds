@@ -9,8 +9,10 @@ use stencil_math::Affine2;
 use stencil_media::SvgFonts;
 use stencil_path::PathSink;
 use stencil_svg::{
-	Font, ImageKind, Shaper, TextFlow, TypesetGlyph, TypesetMetrics, TypesetSpan, text::ColorGlyph,
+	Font, ImageKind, Shaper, TextFlow, Tree, TypesetGlyph, TypesetMetrics, TypesetSpan,
+	text::ColorGlyph,
 };
+use stencil_svg_gfx::Svg;
 
 use crate::{NodeId, font_metrics::PaintFonts, gfx, text::FontSystem};
 
@@ -74,9 +76,10 @@ impl Cache {
 			colors.retain(|_, entry| entry.used.saturating_add(1) >= frame);
 		}
 		let entry = colors.entry(key).or_insert_with(|| CachedColor {
-			glyph: SvgFonts::color_glyph(fonts, key.face, key.glyph, f32::from_bits(key.size)),
-			image: None,
-			used:  frame,
+			glyph:   SvgFonts::color_glyph(fonts, key.face, key.glyph, f32::from_bits(key.size)),
+			image:   None,
+			drawing: None,
+			used:    frame,
 		});
 		entry.used = frame;
 		entry.glyph.clone()
@@ -112,6 +115,22 @@ impl Cache {
 		entry.image = Some(lease.clone());
 		Some(lease)
 	}
+
+	/// The retained drawing of an OpenType SVG color glyph cached under
+	/// `key` (an embedded SVG image), converted on first use.
+	pub(super) fn color_svg(&self, key: ColorKey) -> Option<Arc<Svg>> {
+		let mut colors = self.colors.borrow_mut();
+		let entry = colors.get_mut(&key)?;
+		if let Some(drawing) = &entry.drawing {
+			return Some(Arc::clone(drawing));
+		}
+		let Some(ColorGlyph::Image { image: ImageKind::Svg(tree), .. }) = &entry.glyph else {
+			return None;
+		};
+		let drawing = Arc::new(Svg::new(Arc::new(Tree::clone(tree))));
+		entry.drawing = Some(Arc::clone(&drawing));
+		Some(drawing)
+	}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,9 +147,12 @@ impl ColorKey {
 }
 
 struct CachedColor {
-	glyph: Option<ColorGlyph>,
-	image: Option<gfx::ImageLease>,
-	used:  u64,
+	glyph:   Option<ColorGlyph>,
+	/// A bitmap glyph's pixels on the GPU.
+	image:   Option<gfx::ImageLease>,
+	/// An OpenType SVG glyph's retained drawing.
+	drawing: Option<Arc<Svg>>,
+	used:    u64,
 }
 
 #[derive(Default)]

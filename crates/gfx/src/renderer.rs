@@ -1578,6 +1578,16 @@ fn sane_scale(scale: f32) -> f32 {
 	}
 }
 
+/// Where [`Renderer::draw_into`] draws a frame.
+struct Offscreen<'a> {
+	/// The texture drawn into, at least `size`.
+	target: &'a gpu::Texture,
+	/// The frame's size, device px, drawn into the target's top-left.
+	size:   [u32; 2],
+	/// A copy out of the target recorded after the frame, in its submission.
+	then:   Option<&'a TextureCopy<'a>>,
+}
+
 /// What a frame plans into a canvas ([`plan_into`]).
 struct Frame<'a, 'g> {
 	scene:    &'a Scene,
@@ -2529,7 +2539,7 @@ impl Renderer {
 			return Presented::Shown;
 		}
 		let target = drawable.texture().clone();
-		self.submit_frame(gpu, &target, drawn, Some(drawable));
+		self.submit_frame(gpu, &target, drawn, Some(drawable), None);
 		self.screen = Some(screen);
 		self.present_damage_base = next_base;
 		self.end_window_frame();
@@ -2700,13 +2710,51 @@ impl Renderer {
 	) {
 		let (w, h) = (width_px.clamp(1, self.sh.max_dim), height_px.clamp(1, self.sh.max_dim));
 		let _span = tracing::trace_span!("render_offscreen", width = w, height = h).entered();
-		let format = Format::Bgra8;
-		let target = self.offscreen_target(&gpu.device, [w, h], format);
+		let target = self.offscreen_target(&gpu.device, [w, h], Format::Bgra8);
+		self.draw_into(
+			gpu,
+			scene,
+			glyphs,
+			Offscreen { target: &target, size: [w, h], then: None },
+			scale,
+			clear,
+		);
+	}
+
+	/// Draws `scene` (device px at scale 1, over transparency) into the
+	/// top-left `copy.size` of `copy.src`, then records `copy`, into a glyph
+	/// atlas page, in the same submission ([`crate::GlyphScene`]); the
+	/// scene's own glyph runs draw nothing.
+	pub(crate) fn paint_glyph(&mut self, gpu: &Gpu, scene: &Scene, copy: &TextureCopy<'_>) {
+		/// A glyph scene's glyph runs: none have ink.
+		struct Inkless;
+		impl GlyphSource for Inkless {
+			fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
+				None
+			}
+		}
+		let out = Offscreen { target: copy.src, size: copy.size, then: Some(copy) };
+		self.draw_into(gpu, scene, &mut Inkless, out, 1.0, Rgba::TRANSPARENT);
+	}
+
+	/// Draws and submits a window frame of `scene` into `out.target`, the
+	/// final pass copying the root canvas ([`Self::render_offscreen`],
+	/// [`Self::paint_glyph`]).
+	fn draw_into(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		out: Offscreen<'_>,
+		scale: f32,
+		clear: Rgba,
+	) {
+		let format = out.target.format();
 		self.drop_drawn(gpu);
 		// Offscreen renders mutate `self.root` without presenting to a window.
 		self.present_damage_base = None;
 		self.root.timings.acquire_ms = 0.0;
-		let placement = Placement { size: [w, h], origin: None, format, opaque: None };
+		let placement = Placement { size: out.size, origin: None, format, opaque: None };
 		self.draw_frame(
 			gpu,
 			placement,
@@ -2718,7 +2766,7 @@ impl Renderer {
 			Encoding::Here,
 		);
 		if let Some(drawn) = self.drawn.take() {
-			self.submit_frame(gpu, &target, drawn, None);
+			self.submit_frame(gpu, out.target, drawn, None, out.then);
 			self.root.timings.present_ms = 0.0;
 			self.end_window_frame();
 		}
@@ -2983,19 +3031,24 @@ impl Renderer {
 		self.root.timings.encode_ms = ms(start);
 	}
 
-	/// Records the frame's final pass into `target` and submits any pending
-	/// work with it, ending the frame's GPU timing, then presents `present`,
-	/// the drawable `target` is of, with that submission.
+	/// Records the frame's final pass into `target` (then `then`, a copy out
+	/// of it) and submits any pending work with it, ending the frame's GPU
+	/// timing, then presents `present`, the drawable `target` is of, with
+	/// that submission.
 	fn submit_frame(
 		&mut self,
 		gpu: &Gpu,
 		target: &gpu::Texture,
 		drawn: Drawn,
 		present: Option<gpu::Drawable>,
+		then: Option<&TextureCopy<'_>>,
 	) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
-		let (commands, rendered) = self.record_present(gpu, target, drawn, Encoding::Here);
+		let (mut commands, rendered) = self.record_present(gpu, target, drawn, Encoding::Here);
+		if let Some(copy) = then {
+			commands.copy(copy);
+		}
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);
 		let start = web_time::Instant::now();
@@ -3324,12 +3377,13 @@ impl Renderer {
 		));
 		if let Some(frame) = self.scratch[i].canvas.frame_texture() {
 			commands.copy(&TextureCopy {
-				src:    frame,
-				src_at: [0, 0],
-				dst:    &texture,
-				dst_at: [0, 0],
-				size:   [w, h],
-				layers: 1,
+				src:       frame,
+				src_at:    [0, 0],
+				dst:       &texture,
+				dst_at:    [0, 0],
+				size:      [w, h],
+				layers:    1,
+				dst_layer: 0,
 			});
 		}
 		self.submit_side_render(gpu, commands, i, rendered);
@@ -3364,6 +3418,17 @@ impl Renderer {
 			None => vec![Rgba8::TRANSPARENT; (w * h) as usize],
 		};
 		crate::Image { width: w, height: h, pixels }
+	}
+
+	/// Hands the offscreen canvases side renders keep for reuse to the
+	/// recycler, which keeps only a few small ones: after one-off exports
+	/// (`stencil_ui::picture`) whose sizes no later frame reuses, so their
+	/// targets do not stay allocated while the window idles.
+	pub fn release_side_canvases(&mut self) {
+		let recycler = &self.sh.recycler;
+		for mut scratch in self.scratch.drain(..) {
+			scratch.canvas.recycle_into(recycler);
+		}
 	}
 
 	/// Reads a side render's exact premultiplied RGBA pixels, in row order.
@@ -3457,6 +3522,70 @@ mod tests {
 		assert_eq!(&renderer.offscreen_texels(&gpu)[offset..offset + 4], &[255; 4]);
 	}
 
+	/// Glyphs a source draws as scenes land in their atlas slots texel for
+	/// texel, on a page past the first too, and an A8 one keeps the scene's
+	/// alpha as coverage in the paint's color.
+	#[test]
+	fn glyph_scenes_fill_their_atlas_slots_on_every_page() {
+		use crate::{AtlasGeometry, GlyphInstance, GlyphScene};
+
+		const COLORS: [[u8; 3]; 6] =
+			[[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255], [255, 0, 255]];
+		/// Keys 0..6 are 30 px color squares of `COLORS`; 6 and 7
+		/// half-transparent squares for the A8 atlas.
+		struct Squares;
+		impl GlyphSource for Squares {
+			fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+				None
+			}
+
+			fn scene(&mut self, key: GlyphKey) -> Option<GlyphScene> {
+				let mut scene = Scene::new();
+				let color = COLORS
+					.get(key.0 as usize)
+					.map_or(Rgba::new(1.0, 0.0, 0.0, 0.5), |c| {
+						Rgba::new(
+							f32::from(c[0]) / 255.0,
+							f32::from(c[1]) / 255.0,
+							f32::from(c[2]) / 255.0,
+							1.0,
+						)
+					});
+				scene.fill(Rect::new(0.0, 0.0, 30.0, 30.0), Radii::ZERO, &Paint::Solid(color));
+				let color = (key.0 as usize) < COLORS.len();
+				Some(GlyphScene { width: 30, height: 30, left: 0, top: 30, scene, color })
+			}
+		}
+
+		let gpu = Gpu::new().unwrap();
+		// Four squares to a page: the color ones need a second.
+		let geometry = AtlasGeometry { page: 64, mono_pages: 1, color_pages: 2 };
+		let mut renderer = Renderer::with_atlas_geometry(&gpu, geometry);
+		let glyphs: Vec<_> = (0..8)
+			.map(|key| GlyphInstance { key: GlyphKey(key), x: 40.0 * key as f32, y: 30.0 })
+			.collect();
+		let mut scene = Scene::new();
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut Squares, [320, 30], 1.0, Rgba::TRANSPARENT)
+			.unwrap();
+		for key in 0..8 {
+			let expected = match COLORS.get(key) {
+				Some(&[r, g, b]) => [r, g, b, 255],
+				None => [128; 4],
+			};
+			for (x, y) in [(0, 0), (29, 29), (15, 15)] {
+				let pixel = pixels[y * 320 + 40 * key + x].0;
+				assert!(
+					pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 1),
+					"glyph {key} at {x},{y}: {pixel:?}"
+				);
+			}
+			assert_eq!(pixels[15 * 320 + 40 * key + 30].0, [0; 4], "glyph {key} ends at its slot");
+		}
+		assert_eq!(gpu.failures(), 0);
+	}
+
 	#[cfg(target_os = "macos")]
 	#[test]
 	fn deferred_frames_show_uploaded_glyphs_and_preserve_retained_pixels() {
@@ -3500,7 +3629,7 @@ mod tests {
 				Encoding::Ahead,
 			);
 			let drawn = renderer.drawn.take().unwrap();
-			renderer.submit_frame(&gpu, &target, drawn, None);
+			renderer.submit_frame(&gpu, &target, drawn, None, None);
 			renderer.end_window_frame();
 			reference.render_offscreen(&gpu, &scene, &mut Blocks, size[0], size[1], 1.0, Rgba::BLACK);
 			let pixels = renderer.offscreen_texels(&gpu);

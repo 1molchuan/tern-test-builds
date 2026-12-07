@@ -11,29 +11,48 @@ use std::{
 
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8ClampedArray};
 use stencil_color::Rgba8;
+use stencil_image::PixelRect;
+use stencil_input::SvgImage;
 use wasm_bindgen::{Clamped, JsCast, JsValue, closure::Closure};
 use web_sys::{
 	Blob, BlobPropertyBag, CanvasRenderingContext2d, ClipboardItem, DataTransfer, Document, File,
 	HtmlCanvasElement, ImageBitmap, ImageData,
 };
 
-use super::{host::Host, shared::Shared};
+use super::{
+	host::Host,
+	picture::{CANVAS_PIXELS, draw, load, tiles},
+	shared::Shared,
+};
 use crate::{ClipboardData, EditCommand, Event, Image};
 
 /// The clipboard as the page last saw it.
 #[derive(Default)]
 pub struct Clipboard {
 	/// What the last paste carried, or what the page last wrote.
-	data:   RefCell<ClipboardData>,
-	/// Counts pastes, so an image decoded late never replaces a newer
-	/// paste.
-	pastes: Cell<u64>,
+	data:    RefCell<ClipboardData>,
+	/// Counts pastes and writes, so an image decoded late never replaces
+	/// newer contents.
+	changes: Cell<u64>,
 }
 
 impl Clipboard {
-	/// Replaces the remembered contents.
-	fn set(&self, data: ClipboardData) {
+	/// Replaces the remembered contents, answering their change count.
+	fn set(&self, data: ClipboardData) -> u64 {
 		self.data.replace(data);
+		let change = self.changes.get().wrapping_add(1);
+		self.changes.set(change);
+		change
+	}
+
+	/// Remembers `image` as the decoded image of the contents of change
+	/// `change`, unless newer contents replaced them.
+	fn decoded(&self, change: u64, image: Option<Image>) -> bool {
+		if self.changes.get() != change {
+			return false;
+		}
+		self.data.borrow_mut().image = image;
+		true
 	}
 
 	/// The remembered flavors' media types, distinct: `text/plain` and
@@ -104,11 +123,12 @@ impl Host {
 	pub fn clipboard(&self) -> ClipboardData {
 		let data = self.shared.clipboard.data.borrow();
 		ClipboardData {
-			text:   data.text.clone(),
-			html:   data.html.clone(),
-			image:  data.image.clone(),
-			files:  data.files.clone(),
-			custom: Vec::new(),
+			text:      data.text.clone(),
+			html:      data.html.clone(),
+			image:     data.image.clone(),
+			svg_image: None,
+			files:     data.files.clone(),
+			custom:    Vec::new(),
 		}
 	}
 
@@ -121,11 +141,12 @@ impl Host {
 	pub fn clipboard_undecoded(&self) -> ClipboardData {
 		let data = self.shared.clipboard.data.borrow();
 		ClipboardData {
-			text:   data.text.clone(),
-			html:   data.html.clone(),
-			image:  None,
-			files:  data.files.clone(),
-			custom: Vec::new(),
+			text:      data.text.clone(),
+			html:      data.html.clone(),
+			image:     None,
+			svg_image: None,
+			files:     data.files.clone(),
+			custom:    Vec::new(),
 		}
 	}
 
@@ -175,8 +196,6 @@ impl Host {
 /// delivers [`EditCommand::Paste`], after decoding its first image file when
 /// it has one.
 pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
-	let paste = shared.clipboard.pastes.get().wrapping_add(1);
-	shared.clipboard.pastes.set(paste);
 	let flavor = |kind: &str| {
 		transfer
 			.as_ref()
@@ -209,7 +228,7 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 				.filter_map(|index| files.get(index))
 				.find(|file| file.type_().starts_with("image/"))
 		});
-	shared.clipboard.set(data);
+	let paste = shared.clipboard.set(data);
 	let Some(file) = image else {
 		shared.dispatch(Event::Command(EditCommand::Paste));
 		return;
@@ -224,12 +243,11 @@ pub fn paste(shared: &Shared, transfer: Option<DataTransfer>) {
 		let Some(shared) = weak.upgrade() else {
 			return;
 		};
-		// A newer paste owns the clipboard (and its own `Paste`).
-		if shared.clipboard.pastes.get() != paste {
-			return;
+		// Newer contents own the clipboard (and a newer paste its own
+		// `Paste`).
+		if shared.clipboard.decoded(paste, image) {
+			shared.dispatch(Event::Command(EditCommand::Paste));
 		}
-		shared.clipboard.data.borrow_mut().image = image;
-		shared.dispatch(Event::Command(EditCommand::Paste));
 	});
 }
 
@@ -244,19 +262,20 @@ async fn decode(window: &web_sys::Window, document: &Document, file: &File) -> O
 		.dyn_into()
 		.ok()?;
 	let (width, height) = (bitmap.width(), bitmap.height());
-	let pixels = context(document, width, height).and_then(|context| {
+	let image = context(document, width, height).and_then(|context| {
 		context
 			.draw_image_with_image_bitmap(&bitmap, 0.0, 0.0)
 			.ok()?;
-		context
-			.get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
-			.ok()
+		read(&context, width, height, 1.0)
 	});
 	bitmap.close();
-	let pixels = Reflect::get(pixels?.as_ref(), &JsValue::from_str("data"))
-		.ok()?
-		.dyn_into::<Uint8ClampedArray>()
-		.ok()?;
+	image
+}
+
+/// The straight-alpha pixels of `context`'s `width` × `height` canvas, at
+/// `scale` pixels per point.
+fn read(context: &CanvasRenderingContext2d, width: u32, height: u32, scale: f64) -> Option<Image> {
+	let pixels = image_data(context, width, height)?;
 	let len = pixels.length() as usize;
 	if !len.is_multiple_of(4) {
 		return None;
@@ -270,11 +289,31 @@ async fn decode(window: &web_sys::Window, document: &Document, file: &File) -> O
 	// SAFETY: `copy_to_uninit` wrote every byte of the slice (it panics when
 	// the lengths differ, and they are equal by construction).
 	let pixels = unsafe { rgba.assume_init() };
-	Some(Image { width, height, scale: 1.0, pixels, template: false })
+	Some(Image { width, height, scale, pixels, template: false })
+}
+
+/// The straight-alpha RGBA bytes of `context`'s top-left `width` ×
+/// `height` pixels (`getImageData`).
+pub(super) fn image_data(
+	context: &CanvasRenderingContext2d,
+	width: u32,
+	height: u32,
+) -> Option<Uint8ClampedArray> {
+	let data = context
+		.get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
+		.ok()?;
+	Reflect::get(data.as_ref(), &JsValue::from_str("data"))
+		.ok()?
+		.dyn_into()
+		.ok()
 }
 
 /// A 2D context of a new `width` × `height` canvas (`None` when empty).
-fn context(document: &Document, width: u32, height: u32) -> Option<CanvasRenderingContext2d> {
+pub(super) fn context(
+	document: &Document,
+	width: u32,
+	height: u32,
+) -> Option<CanvasRenderingContext2d> {
 	if width == 0 || height == 0 {
 		return None;
 	}
@@ -288,15 +327,21 @@ fn context(document: &Document, width: u32, height: u32) -> Option<CanvasRenderi
 	canvas.get_context("2d").ok()??.dyn_into().ok()
 }
 
-/// [`Host::set_clipboard`]: remembers `data` (without files) and writes it
-/// through the copy or cut event being handled when it has no image (with
-/// its UTF-8 custom flavors), else through the Clipboard API (without
-/// custom flavors).
+/// [`Host::set_clipboard`]: remembers `data` (without files; an SVG image
+/// as its pixels once the browser has drawn them) and writes it through the
+/// copy or cut event being handled when it has no image (with its UTF-8
+/// custom flavors), else through the Clipboard API (without custom
+/// flavors).
 pub fn write(shared: &Shared, data: &ClipboardData) {
-	shared
-		.clipboard
-		.set(ClipboardData { files: Vec::new(), ..data.clone() });
-	if data.image.is_none() {
+	let change =
+		shared
+			.clipboard
+			.set(ClipboardData { files: Vec::new(), svg_image: None, ..data.clone() });
+	let svg_png = data
+		.svg_image
+		.clone()
+		.map(|svg| svg_png(shared, change, svg));
+	if data.image.is_none() && data.svg_image.is_none() {
 		let transfer = shared
 			.clipboard_event
 			.borrow()
@@ -335,9 +380,9 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 		return;
 	};
 	let text = data.text.as_deref().unwrap_or_default();
-	let rich = data.html.is_some() || data.image.is_some();
+	let rich = data.html.is_some() || data.image.is_some() || data.svg_image.is_some();
 	let item = if rich {
-		item(&shared.document, data)
+		item(&shared.document, data, svg_png)
 	} else {
 		None
 	};
@@ -354,8 +399,13 @@ pub fn write(shared: &Shared, data: &ClipboardData) {
 }
 
 /// A `ClipboardItem` holding `data`'s text, HTML and image (as a promised
-/// PNG); `None` when the browser has no `ClipboardItem`.
-fn item(document: &Document, data: &ClipboardData) -> Option<ClipboardItem> {
+/// PNG: `svg_png` for its SVG image); `None` when the browser has no
+/// `ClipboardItem`.
+fn item(
+	document: &Document,
+	data: &ClipboardData,
+	svg_png: Option<Promise>,
+) -> Option<ClipboardItem> {
 	let window = web_sys::window()?;
 	if !Reflect::has(&window, &JsValue::from_str("ClipboardItem")).unwrap_or(false) {
 		return None;
@@ -373,7 +423,8 @@ fn item(document: &Document, data: &ClipboardData) -> Option<ClipboardItem> {
 			let _ = Reflect::set(&record, &JsValue::from_str(kind), &blob);
 		}
 	}
-	if let Some(png) = data.image.as_ref().and_then(|image| png(document, image)) {
+	let png = svg_png.or_else(|| png(document, data.image.as_ref()?));
+	if let Some(png) = png {
 		let _ = Reflect::set(&record, &JsValue::from_str("image/png"), &png);
 	}
 	ClipboardItem::new_with_record_from_str_to_blob_promise(&record).ok()
@@ -392,8 +443,57 @@ fn png(document: &Document, image: &Image) -> Option<Promise> {
 	let bytes: &[u8] = bytemuck::cast_slice(&image.pixels);
 	let pixels = ImageData::new_with_u8_clamped_array_and_sh(Clamped(bytes), width, height).ok()?;
 	context.put_image_data(&pixels, 0.0, 0.0).ok()?;
-	let canvas = context.canvas()?;
-	Some(Promise::new(&mut |resolve: Function, reject: Function| {
+	Some(encode(&context.canvas()?))
+}
+
+/// The copied `svg` drawn once, stretched over its size: remembered as the
+/// pixels of clipboard change `change` (unless newer contents replaced it)
+/// and encoded as PNG. Answers the promise of the PNG `Blob`, rejected when
+/// the browser cannot draw or encode it, or when it exceeds what one canvas
+/// may hold ([`CANVAS_PIXELS`]; the remembered pixels are drawn in tiles
+/// then).
+fn svg_png(shared: &Shared, change: u64, svg: SvgImage) -> Promise {
+	let weak = shared.weak();
+	let document = shared.document.clone();
+	wasm_bindgen_futures::future_to_promise(async move {
+		let remember = |image: Option<Image>| {
+			if image.is_none() {
+				tracing::debug!("cannot draw the copied SVG image");
+			}
+			if let Some(shared) = weak.upgrade() {
+				shared.clipboard.decoded(change, image);
+			}
+		};
+		let (width, height) = (svg.width, svg.height);
+		let size = [width, height];
+		let region = PixelRect::new(0, 0, width, height);
+		let Some(image) = load(&svg.svg).await else {
+			remember(None);
+			return Err(JsValue::from_str("SVG loading failed"));
+		};
+		if u64::from(width) * u64::from(height) > CANVAS_PIXELS {
+			remember(tiles(&document, &image, size, region).map(|bitmap| {
+				let bitmap = bitmap.unpremultiply();
+				Image { width, height, scale: svg.scale, pixels: bitmap.pixels.into(), template: false }
+			}));
+			return Err(JsValue::from_str("the image is too large for one canvas"));
+		}
+		let context = draw(&document, &image, size, region);
+		remember(
+			context
+				.as_ref()
+				.and_then(|context| read(context, width, height, svg.scale)),
+		);
+		let canvas = context
+			.and_then(|context| context.canvas())
+			.ok_or_else(|| JsValue::from_str("SVG drawing failed"))?;
+		wasm_bindgen_futures::JsFuture::from(encode(&canvas)).await
+	})
+}
+
+/// `canvas` encoded as PNG (`toBlob`): a promise of the `Blob`.
+fn encode(canvas: &HtmlCanvasElement) -> Promise {
+	Promise::new(&mut |resolve: Function, reject: Function| {
 		let failed = reject.clone();
 		let done = Closure::once_into_js(move |blob: JsValue| {
 			let _ = if blob.is_null() {
@@ -405,5 +505,5 @@ fn png(document: &Document, image: &Image) -> Option<Promise> {
 		if let Err(error) = canvas.to_blob(done.unchecked_ref()) {
 			let _ = failed.call1(&JsValue::UNDEFINED, &error);
 		}
-	}))
+	})
 }

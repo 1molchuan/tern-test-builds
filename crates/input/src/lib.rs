@@ -19,7 +19,7 @@ mod image;
 mod key;
 mod pointer;
 
-pub use clipboard::{Clipboard, ClipboardData, MARKDOWN_FLAVOR};
+pub use clipboard::{Clipboard, ClipboardData, MARKDOWN_FLAVOR, SvgImage};
 pub use conventions::{Held, Keymap};
 pub use cursor::{Cursor, CursorId, CursorImage, register_cursor};
 pub use drag::{Blob, DragData, DragKinds, DragOps, DropOp};

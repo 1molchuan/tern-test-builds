@@ -52,6 +52,7 @@ mod input;
 mod menu;
 #[cfg(feature = "notifications")]
 mod notify;
+mod picture;
 #[cfg(feature = "secrets")]
 pub mod secrets;
 #[cfg(any(feature = "share", feature = "associations"))]
@@ -80,6 +81,7 @@ mod webview {
 use std::rc::Rc;
 
 pub use host::{Host, Proxy};
+pub use picture::rasterize_svg;
 pub use shared::touch_first;
 use shared::{INPUT_FONT_MIN, Shared};
 use web_sys::HtmlCanvasElement;

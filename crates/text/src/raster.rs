@@ -3,7 +3,7 @@
 
 use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 use stencil_math::Rect;
-use stencil_svg::Pixels;
+use stencil_svg::{Pixels, Tree};
 
 use crate::{backend, fonts::FontSystem};
 
@@ -232,8 +232,20 @@ impl FontSystem {
 		backend::color::vector_bounds(face, instance, px, glyph)
 	}
 
+	/// The OpenType SVG drawing of a glyph whose color form is SVG, as a
+	/// document of its own in sized baseline coordinates (`px` per em, y
+	/// down) and its padded extent there, for SVG text to draw as a vector
+	/// image; an empty extent and tree for an empty drawing. `None` when its
+	/// COLR or bitmap form comes first, or it has no SVG drawing.
+	pub fn vector_color_svg(&mut self, font: u32, glyph: u16, px: f32) -> Option<(Tree, Rect)> {
+		let instance = self.fonts.get(font as usize)?;
+		let face = &mut self.faces[instance.face as usize];
+		backend::color::svg_document(face, instance, px, glyph)
+	}
+
 	/// Draws the native bitmap or full OpenType color paint graph of a glyph
-	/// at the requested pixels per em, without text smoothing.
+	/// at the requested pixels per em, without text smoothing; `None` for an
+	/// SVG glyph ([`Self::vector_color_svg`]).
 	pub fn vector_color_bitmap(&mut self, font: u32, glyph: u16, px: f32) -> Option<GlyphBitmap> {
 		let instance = self.fonts.get(font as usize)?;
 		let face = &mut self.faces[instance.face as usize];
@@ -258,19 +270,24 @@ impl FontSystem {
 	/// Where glyph `glyph` of font instance `font` (a [`crate::GlyphRun`]'s
 	/// `font`) puts ink, in ems from its pen origin on the baseline:
 	/// `[x, y, width, height]`, y down. Measured on the drawn glyph, color
-	/// bitmaps included, so an emoji's transparent margin is no ink; `None`
-	/// for a glyph without ink. Cached per glyph.
+	/// bitmaps included, so an emoji's transparent margin is no ink; an
+	/// OpenType SVG glyph, which the GPU draws, on its drawing's outlines row
+	/// by row (`svg_ink`). `None` for a glyph without ink. Cached per glyph.
 	pub fn ink(&mut self, font: u32, glyph: u16) -> Option<Rect> {
 		if let Some(&ink) = self.inks.get(&(font, glyph)) {
 			return ink;
 		}
-		let sized = self.sized_font(font, INK_PX);
-		let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
-		let ink = self.rasterize(key).and_then(|bitmap| {
-			let Rect { x, y, w, h } = ink_box(&bitmap)?;
-			let (left, top) = (bitmap.left as f32, bitmap.top as f32);
-			Some(Rect::new((left + x) / INK_PX, (y - top) / INK_PX, w / INK_PX, h / INK_PX))
-		});
+		let ink = if let Some(svg) = self.svg_ink(font, glyph) {
+			InkRows::of_svg(&svg).bounds()
+		} else {
+			let sized = self.sized_font(font, INK_PX);
+			let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
+			self.rasterize(key).and_then(|bitmap| {
+				let Rect { x, y, w, h } = ink_box(&bitmap)?;
+				let (left, top) = (bitmap.left as f32, bitmap.top as f32);
+				Some(Rect::new((left + x) / INK_PX, (y - top) / INK_PX, w / INK_PX, h / INK_PX))
+			})
+		};
 		self.inks.insert((font, glyph), ink);
 		ink
 	}
@@ -280,7 +297,9 @@ impl FontSystem {
 	/// `(left, right)` in ems from its pen origin, `None` without ink in that
 	/// band. An underline that skips ink (`text-decoration-skip-ink: auto`)
 	/// leaves a glyph's extent across its band out. Measured row by row on
-	/// the glyph drawn at [`INK_PX`] (a 64th of an em), cached per glyph.
+	/// the glyph drawn at [`INK_PX`] (a 64th of an em); for an OpenType SVG
+	/// glyph, on the outlines of its drawing that cross each row
+	/// (`svg_ink`). Cached per glyph.
 	pub fn ink_across(
 		&mut self,
 		font: u32,
@@ -289,14 +308,31 @@ impl FontSystem {
 		bottom: f32,
 	) -> Option<(f32, f32)> {
 		if !self.ink_rows.contains_key(&(font, glyph)) {
-			let sized = self.sized_font(font, INK_PX);
-			let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
-			let rows = self
-				.rasterize(key)
-				.map_or_else(InkRows::default, |bitmap| InkRows::of(&bitmap));
+			let rows = if let Some(svg) = self.svg_ink(font, glyph) {
+				InkRows::of_svg(&svg)
+			} else {
+				let sized = self.sized_font(font, INK_PX);
+				let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
+				self
+					.rasterize(key)
+					.map_or_else(InkRows::default, |bitmap| InkRows::of(&bitmap))
+			};
 			self.ink_rows.insert((font, glyph), rows);
 		}
 		self.ink_rows[&(font, glyph)].across(top, bottom)
+	}
+
+	/// The ink of `glyph`'s OpenType SVG drawing at [`INK_PX`] row by row,
+	/// where SVG is its color form ([`backend::color::svg_ink`]): measured on
+	/// its outlines, as the GPU draws it and no pixel is read. `None` for any
+	/// other glyph, and under CoreText, which draws SVG glyphs itself.
+	fn svg_ink(&mut self, font: u32, glyph: u16) -> Option<backend::svg_ink::SvgInk> {
+		if cfg!(coretext) {
+			return None;
+		}
+		let instance = self.fonts.get(font as usize)?;
+		let face = &mut self.faces[instance.face as usize];
+		backend::color::svg_ink(face, instance, INK_PX, glyph)
 	}
 }
 
@@ -332,6 +368,32 @@ impl InkRows {
 			})
 			.collect();
 		Self { top: bitmap.top, rows }
+	}
+
+	/// The ink rows of an OpenType SVG glyph's drawing at [`INK_PX`]
+	/// ([`backend::svg_ink`]).
+	fn of_svg(svg: &backend::svg_ink::SvgInk) -> Self {
+		let rows = svg
+			.rows
+			.iter()
+			.map(|&(left, right)| (left / INK_PX, right / INK_PX))
+			.collect();
+		Self { top: -svg.first, rows }
+	}
+
+	/// The box around every row's ink, in ems (`[x, y, width, height]`, y
+	/// down); `None` without ink.
+	fn bounds(&self) -> Option<Rect> {
+		let inked = |&(_, &(left, right)): &(usize, &(f32, f32))| left < right;
+		let mut rows = self.rows.iter().enumerate().filter(inked);
+		let (first, &(mut left, mut right)) = rows.next()?;
+		let mut last = first;
+		for (row, &(l, r)) in rows {
+			(left, right, last) = (left.min(l), right.max(r), row);
+		}
+		let top = (first as i32 - self.top) as f32 / INK_PX;
+		let bottom = (last as i32 + 1 - self.top) as f32 / INK_PX;
+		Some(Rect::new(left, top, right - left, bottom - top))
 	}
 
 	/// The inked extent of the rows between `top` and `bottom` (ems below

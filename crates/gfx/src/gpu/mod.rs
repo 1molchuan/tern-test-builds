@@ -1123,12 +1123,8 @@ impl<B: Backend> Commands<B> {
 				&& within(copy.src_at[1], height, copy.src.size[1])
 				&& within(copy.dst_at[0], width, copy.dst.size[0])
 				&& within(copy.dst_at[1], height, copy.dst.size[1])
-				&& copy.layers
-					<= copy
-						.src
-						.layers
-						.unwrap_or(1)
-						.min(copy.dst.layers.unwrap_or(1)),
+				&& copy.layers <= copy.src.layers.unwrap_or(1)
+				&& within(copy.dst_layer, copy.layers, copy.dst.layers.unwrap_or(1)),
 			format_args!("texture copy: not made for it, or outside a texture"),
 		);
 		let (Some(commands), Some(src), Some(dst)) = (&mut self.raw, &copy.src.raw, &copy.dst.raw)
@@ -1148,6 +1144,7 @@ impl<B: Backend> Commands<B> {
 			dst_at: copy.dst_at,
 			size: copy.size,
 			layers: copy.layers,
+			dst_layer: copy.dst_layer,
 		});
 	}
 }

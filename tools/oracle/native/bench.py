@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixtures" / "filters.svg"
 PIPELINE = ("restyle_leaf", "layout", "scene_scroll")
-SVG = ("svg_parse", "svg_raster")
+SVG = ("svg_parse",)
 ITERS, WARMUP = 13, 3
 
 

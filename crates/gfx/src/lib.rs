@@ -108,9 +108,8 @@ pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
-pub use deferred::{
-	DeferredGrid, DeferredImage, DeferredPixels, DeferredRaster, deferred_grid, deferred_id,
-};
+pub(crate) use deferred::{DeferredGrid, deferred_grid};
+pub use deferred::{DeferredImage, DeferredRaster, deferred_id};
 #[cfg(target_os = "macos")]
 pub use external::ExternalImage;
 pub use filter_graph::{
@@ -130,9 +129,9 @@ pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
-	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LayerOutputClip, LineStyle,
-	Mask, Mesh, MeshVertex, Paint, Radii, RecordedCommand, Sampling, Scene, Shadow, Shape, ShapeSet,
-	Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
+	GlyphInstance, GlyphKey, GlyphScene, GlyphSource, ImageId, ImageLease, Layer, LayerOutputClip,
+	LineStyle, Mask, Mesh, MeshVertex, Paint, Radii, RecordedCommand, Sampling, Scene, Shadow,
+	Shape, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
 };
 pub use scope::ErrorScope;
 pub use sense::{BackdropStats, Sense, SenseSink, Sensed};

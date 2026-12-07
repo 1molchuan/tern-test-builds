@@ -22,6 +22,7 @@ mod outline;
 mod portable;
 #[cfg(not(dwrite))]
 mod shared;
+pub mod svg_ink;
 
 #[cfg(not(coretext))]
 pub use advances::Advances;

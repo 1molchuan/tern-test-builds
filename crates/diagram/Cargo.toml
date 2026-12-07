@@ -33,6 +33,8 @@ xutf.workspace = true
 stencil-checkout.workspace = true
 stencil-image.workspace = true
 stencil-svg.workspace = true
+# Draws diagrams on the GPU as the screen does (tests, `render_all`).
+stencil-ui.workspace = true
 
 [lints]
 workspace = true

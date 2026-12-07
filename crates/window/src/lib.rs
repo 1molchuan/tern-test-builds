@@ -209,6 +209,8 @@ mod channel;
 #[cfg(native)]
 pub mod cli;
 mod convert;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod cursors;
 #[cfg(native)]
 mod driver;
 mod extension;

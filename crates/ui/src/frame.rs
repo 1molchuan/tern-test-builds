@@ -681,13 +681,14 @@ impl Document {
 
 	/// Whether the next paint captures the frame: for retained subtrees
 	/// ([`Self::subtree_capture_pending`]), an extension
-	/// ([`crate::ElementExtension::capture_pending`]: a screen transition) or a
-	/// screenshot. Drivers that do not paint every frame (headless ones)
-	/// paint then.
+	/// ([`crate::ElementExtension::capture_pending`]: a screen transition), a
+	/// screenshot or a picture ([`crate::picture`]). Drivers that do not
+	/// paint every frame (headless ones) paint then.
 	pub fn capture_pending(&self) -> bool {
 		self.subtree_capture_pending()
 			|| crate::extension::capture_pending(self)
 			|| self.screenshot_pending()
+			|| self.picture_pending()
 	}
 
 	/// Uploads pending images, brings the display list up to date and returns
@@ -696,7 +697,9 @@ impl Document {
 	/// captured ([`crate::snapshot`]), the extensions end the scene
 	/// ([`crate::ElementExtension::end_scene`],
 	/// [`crate::ExtensionDesc::finish`]: a screen transition draws over it or
-	/// captures it) and a requested screenshot is taken.
+	/// captures it) and a requested screenshot is taken. Pictures queued
+	/// since the last paint ([`crate::picture`]) render whether or not the
+	/// scene changed.
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
 		// A frame that only pushed value slots keeps the scene as it was:
@@ -707,6 +710,8 @@ impl Document {
 			#[cfg(feature = "capture")]
 			crate::screenshot::end_scene(self, gpu, renderer);
 		}
+		#[cfg(native)]
+		self.render_pictures(gpu, renderer);
 		&self.paint.scene
 	}
 

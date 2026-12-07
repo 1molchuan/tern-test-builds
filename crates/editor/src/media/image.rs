@@ -45,13 +45,15 @@ use stencil_code::{
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
 use stencil_image::{Bitmap, Format, Info};
-use stencil_kit::{IconButton, MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_kit::{
+	IconButton, MenuItem, ToastLevel, motion::fling::VelocityTracker, toast, toast_level,
+};
 use stencil_math::{Rect, Size, Vec2};
-use stencil_media::{Limits, RasterOptions, SvgFonts, Target};
+use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType,
-	ScrollPhase, Ui, css::Property as P, ui,
+	ClipboardData, Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton,
+	PointerType, ScrollPhase, Ui, css::Property as P, picture::Picture, ui,
 };
 
 use super::{
@@ -61,7 +63,7 @@ use super::{
 	meta::{self, Subject},
 	paint::{self, Shared},
 	pyramid::{Decode, Decoded, Live, Pyramid},
-	vector::{self, Vector},
+	vector::{self, Measure, Vector},
 };
 use crate::{
 	EditorHost, ImageMut,
@@ -256,7 +258,9 @@ pub struct ImageView {
 	/// The still decoder.
 	decode:      Option<Handle<Decoded>>,
 	/// The SVG parser and retained drawing builder.
-	parse:       Option<Handle<Result<Vector, String>>>,
+	parse:       Option<Handle<Result<Svg, String>>>,
+	/// A parsed SVG whose backdrop is being measured, shown once it is.
+	measure:     Option<Measure>,
 	/// The headers (rasters).
 	info:        Option<Box<Info>>,
 	/// The file's name.
@@ -448,6 +452,7 @@ impl ImageView {
 			content: Content::None,
 			decode: None,
 			parse: None,
+			measure: None,
 			info: None,
 			name: String::new(),
 			bytes: Arc::from(&[][..]),
@@ -591,6 +596,7 @@ impl ImageView {
 		self.readout = None;
 		self.copy = None;
 		self.bytes = Arc::clone(&bytes);
+		self.measure = None;
 		if Format::sniff(&bytes).is_some() {
 			self.parse = None;
 			// The fitted size in device px (the window's until laid out),
@@ -661,6 +667,7 @@ impl ImageView {
 	pub fn settled(&self) -> bool {
 		self.decode.is_none()
 			&& self.parse.is_none()
+			&& self.measure.is_none()
 			&& self.pending.is_none()
 			&& ((self.parked && !self.unshown())
 				|| self.failure.is_some()
@@ -802,15 +809,21 @@ impl ImageView {
 
 	/// The pixel under stage point `at`, with its color when known now: a
 	/// still's from its exact pixels, decoded again when released.
-	fn read(&mut self, at: Option<Vec2>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
+	fn read<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		at: Option<Vec2>,
+		dpr: f32,
+	) -> Option<(u32, u32, Rgba8)> {
 		let at = at?;
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
 		let pixel = |b: &Bitmap| (x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)));
 		match &mut self.content {
 			Content::Vector(v) => {
-				let p = cam.to_image(at);
-				v.probe(p, cam.pose().k * dpr, &self.wake)
+				let settled = !cam.moving() && !cam.dragging();
+				let (p, k) = (cam.to_image(at), cam.pose().k);
+				v.probe(ui, p, k * dpr, settled, &self.wake)
 					.map(|c| (x, y, c))
 			},
 			Content::Raster(p) => pixel(&*p.exact(&self.wake)?),
@@ -958,7 +971,7 @@ impl ImageView {
 		// answers asynchronously at the current camera scale, a still once
 		// its exact pixels land.
 		if self.pointer.is_some() && (repaint || probed) {
-			let readout = self.read(self.pointer, dpr);
+			let readout = self.read(ui, self.pointer, dpr);
 			if readout != self.readout {
 				self.readout = readout;
 				self.facts_dirty = true;
@@ -1197,38 +1210,40 @@ impl ImageView {
 			self.parse = None;
 		}
 		match parsed {
-			Some(Ok(vector)) => {
-				let size = vector.size();
-				if !matches!(self.content, Content::Vector(_)) {
-					self.release(ui);
-				}
-				self.content = Content::Vector(Box::new(vector));
-				self.readout = None;
-				match &mut self.camera {
-					Some(cam) => cam.set_image(size, 1.0),
-					None => self.camera = Some(Camera::new(size, 1.0)),
-				}
-				ui.set_attr(
-					self.stage,
-					"aria-label",
-					stencil_i18n::tr!(
-						"media_image.stage",
-						name = &self.name,
-						width = size.w.round().to_string(),
-						height = size.h.round().to_string(),
-					),
-				);
-				ui.set_text(self.err, "");
-				ui.remove_class(self.err, "on");
-				self.facts_dirty = true;
-			},
-			Some(Err(err)) if matches!(self.content, Content::Vector(_)) => {
+			Some(Ok(svg)) => self.measure = Some(Measure::new(ui, svg, &self.wake)),
+			Some(Err(err)) if matches!(self.content, Content::Vector(_)) || self.measure.is_some() => {
 				// A live edit that does not parse: the last drawing stays.
 				ui.set_text(self.err, &stencil_i18n::tr!("media_image.svg_error", error = &err));
 				ui.add_class(self.err, "on");
 			},
 			Some(Err(err)) => self.fail(ui, Failure { kind: FailureKind::Unsupported, detail: err }),
 			None => {},
+		}
+		if let Some(vector) = self.measure.as_mut().and_then(Measure::landed) {
+			self.measure = None;
+			let size = vector.size();
+			if !matches!(self.content, Content::Vector(_)) {
+				self.release(ui);
+			}
+			self.content = Content::Vector(Box::new(vector));
+			self.readout = None;
+			match &mut self.camera {
+				Some(cam) => cam.set_image(size, 1.0),
+				None => self.camera = Some(Camera::new(size, 1.0)),
+			}
+			ui.set_attr(
+				self.stage,
+				"aria-label",
+				stencil_i18n::tr!(
+					"media_image.stage",
+					name = &self.name,
+					width = size.w.round().to_string(),
+					height = size.h.round().to_string(),
+				),
+			);
+			ui.set_text(self.err, "");
+			ui.remove_class(self.err, "on");
+			self.facts_dirty = true;
 		}
 		if let Content::Anim(p) = &self.content
 			&& let Some(err) = &p.error
@@ -1347,38 +1362,77 @@ type Deferred<A> = Box<dyn FnOnce(&mut A)>;
 /// are decoded again when released; an SVG copies as rendered at the
 /// device scale.
 pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(bitmap) = with(app, id, |ui, v| match &mut v.content {
+	let Some(Some(copy)) = with(app, id, |ui, v| match &mut v.content {
 		Content::Raster(p) => {
 			let full = p.exact(&v.wake);
 			if full.is_none() {
 				let copy: Deferred<A> = Box::new(move |app: &mut A| copy_image(app, id));
 				v.copy = Some(Box::new(copy));
 			}
-			full
+			full.map(Clip::Pixels)
 		},
-		Content::Anim(p) => p.bitmap().cloned(),
+		Content::Anim(p) => p.bitmap().cloned().map(Clip::Pixels),
 		Content::Vector(vec) => {
-			// Rendered once, capped at 16 Mpx, for an explicit copy.
+			// Drawn once, capped at 16 Mpx, for an explicit copy.
 			let Size { w, h } = vec.size();
 			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
-			let limits = Limits::INTERACTIVE;
-			let target = Target::Scale(scale);
-			let options = RasterOptions { target, limits, ..Default::default() };
-			vec.svg.rasterize(&options).ok().map(|b| {
-				let pixels = b.pixels.into_iter().map(|p| p.unpremultiply()).collect();
-				Arc::new(Bitmap { width: b.width, height: b.height, pixels })
-			})
+			Picture::at_scale(vec.svg.clone(), scale).map(Clip::Picture)
 		},
 		Content::None => None,
-	})
-	.flatten() else {
+	}) else {
 		return;
 	};
-	app.copy_image(id, &bitmap);
+	match copy {
+		Clip::Pixels(bitmap) => {
+			let image = stencil_input::Image {
+				width:    bitmap.width,
+				height:   bitmap.height,
+				scale:    1.0,
+				pixels:   Arc::from(bitmap.pixels.as_slice()),
+				template: false,
+			};
+			let data = ClipboardData { image: Some(image), ..ClipboardData::default() };
+			copied(app, id, data, [bitmap.width, bitmap.height]);
+		},
+		Clip::Picture(picture) => copy_picture(app, id, picture),
+	}
+}
+
+/// What Copy Image copies.
+enum Clip {
+	/// A still's or an animation frame's pixels.
+	Pixels(Arc<Bitmap>),
+	/// An SVG, drawn for the copy.
+	Picture(Picture),
+}
+
+/// Copies `picture` of block `id` ([`stencil_ui::picture::copy`]): once
+/// drawn natively, at once in the browser.
+fn copy_picture<A: EditorHost>(app: &mut A, id: u64, picture: Picture) {
+	let size = picture.size;
+	stencil_ui::picture::copy(app, picture, 1.0, ClipboardData::default(), move |app, data| {
+		let Some(data) = data else {
+			let [width, height] = size;
+			toast_level(
+				app.ui(),
+				ToastLevel::Error,
+				&stencil_i18n::tr!("media_image.copy_failed"),
+				&stencil_i18n::tr!("media_image.pixel_dimensions", width = width, height = height),
+			);
+			return;
+		};
+		copied(app, id, data, size);
+	});
+}
+
+/// Hands `data`, an image of `size` pixels from block `id`, to
+/// [`EditorHost::copy_image`] and says so.
+fn copied<A: EditorHost>(app: &mut A, id: u64, data: ClipboardData, [width, height]: [u32; 2]) {
+	app.copy_image(id, data);
 	toast(
 		app.ui(),
 		&stencil_i18n::tr!("media_image.copied_image"),
-		&stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height),
+		&stencil_i18n::tr!("media_common.dimensions", width = width, height = height),
 	);
 }
 
@@ -1388,17 +1442,9 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	let ui = app.ui();
 	let theme = stencil_kit::Theme::current(ui.document());
-	let Some(raster) = stencil_diagram_view::diagram_raster(source, theme, ui.scale.max(2.0)) else {
-		return;
-	};
-	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
-	let bitmap = Bitmap { width: raster.width, height: raster.height, pixels };
-	app.copy_image(id, &bitmap);
-	toast(
-		app.ui(),
-		&stencil_i18n::tr!("media_image.copied_image"),
-		&stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height),
-	);
+	if let Some(picture) = stencil_diagram_view::diagram_picture(source, theme, ui.scale.max(2.0)) {
+		copy_picture(app, id, picture);
+	}
 }
 
 /// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
@@ -1571,7 +1617,7 @@ fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 			return None;
 		}
 		v.pointer = Some(at);
-		let readout = v.read(Some(at), ui.scale);
+		let readout = v.read(ui, Some(at), ui.scale);
 		(readout != v.readout).then(|| {
 			v.readout = readout;
 			v.facts_dirty = true;

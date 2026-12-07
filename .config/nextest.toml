@@ -20,6 +20,17 @@ platform = 'cfg(target_os = "macos")'
 filter = '''
     package(stencil-gfx) | package(stencil-effects)
     | (package(stencil-model) & (binary(=render) | test(/^render::tests::/)))
+    | (package(stencil-svg-gfx) & binary(=svg))
+    | (package(stencil-ui) & (test(/^picture::/) | test(/^svg::/)))
+    | (package(stencil-media) & test(=tests::parse_draws_text_and_an_embedded_png))
+    | (package(stencil-surface) & test(/^kinds::media::tests::(external_svg_image_uses_the_retained_renderer|inline_svg_style_is_resolved_and_mounted_as_a_painted_image)$/))
+    | (package(stencil-window) & test(/^cursors::/))
+    | (package(stencil-diagram) & binary(=render))
+    | (package(stencil-diagram-view) & test(/^figure::tests::/))
+    | (package(stencil-editor) & test(/^media::image::tests::an_svg_/))
+    | (package(stencil-canvas) & test(/^(export::tests::(text_exports_as_glyph_outlines_any_viewer_draws|png_)|editor::clipboard::tests::svg_markup_draws)/))
+    | (package(stencil-text) & test(/opentype_svg_glyphs_draw_in_color_on_the_gpu/))
+    | (package(stencil-tern) & test(/^view::(carly::canvas::tests::a_shot_maps|annotate::tests::)/))
 '''
 test-group = "gpu"
 

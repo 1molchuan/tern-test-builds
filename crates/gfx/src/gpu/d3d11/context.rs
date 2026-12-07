@@ -813,7 +813,7 @@ impl Immediate {
 			unsafe {
 				self.context.CopySubresourceRegion(
 					&copy.dst.0.raw,
-					copy.dst.subresource(0, layer),
+					copy.dst.subresource(0, copy.dst_layer + layer),
 					copy.dst_at[0],
 					copy.dst_at[1],
 					0,

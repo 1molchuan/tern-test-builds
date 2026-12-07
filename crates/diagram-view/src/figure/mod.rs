@@ -44,14 +44,14 @@ use std::{
 	sync::{Arc, LazyLock},
 };
 
-use stencil_color::{PremulRgba8, Rgba8};
+use stencil_color::Rgba8;
 use stencil_diagram::Fonts;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::Size;
-use stencil_media::{Drawing, Error as SvgError, Look, RasterOptions, Svg, Target, WriteOptions};
+use stencil_media::{Drawing, Error as SvgError, Look, Svg, WriteOptions};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor};
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, picture::Picture};
 
 use self::pen::Pen;
 pub use self::source::{Palette, TOKENS, label, repair, root_size, size};
@@ -67,7 +67,7 @@ const LOST_MS: f64 = 10_000.0;
 /// into its window, a theme switched back).
 const KEEP: usize = 48;
 
-/// Largest raster [`raster`] draws, in pixels.
+/// Largest picture [`picture`] asks for, in pixels.
 const MAX_PIXELS: u32 = 16_000_000;
 
 /// The page fonts ([`crate::adopt_fonts`]) every figure parse draws text
@@ -587,17 +587,6 @@ pub fn palette_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Palette> {
 	})
 }
 
-/// A figure drawn standalone: `width`×`height` premultiplied pixels.
-#[derive(Clone, Debug)]
-pub struct Raster {
-	/// Width in pixels.
-	pub width:  u32,
-	/// Height in pixels.
-	pub height: u32,
-	/// Row-major premultiplied pixels.
-	pub pixels: Vec<PremulRgba8>,
-}
-
 /// Figure `source` (repaired when unfinished) parsed for `palette` on this
 /// thread; `None` when it does not parse.
 fn standalone(source: &str, palette: &Palette) -> Option<Svg> {
@@ -618,40 +607,72 @@ pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<Stri
 	}))
 }
 
-/// Figure `source` drawn for `palette` as pixels on this thread (Copy
-/// Image): `scale` device px per CSS px (capped at 16 Mpx), over
-/// `background`. `None` when it does not parse.
+/// Figure `source` for `palette` as a picture that stands on its own (Copy
+/// Image), or `None` when it does not parse.
+///
+/// `scale` device px per CSS px (capped at 16 Mpx) over `background`;
+/// parsed on this thread, drawn by [`Ui::picture`].
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
 	reason = "rounding to whole pixels before clamping to the allocation limit"
 )]
-pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Raster> {
+pub fn picture(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Picture> {
 	let svg = standalone(source, palette)?;
 	let Size { w, h } = svg.size();
 	let (w, h) = (f64::from(w), f64::from(h));
 	let scale = f64::from(scale).min((f64::from(MAX_PIXELS) / (w * h).max(1.0)).sqrt());
 	let width = ((w * scale).ceil() as u32).clamp(1, MAX_PIXELS);
 	let height = ((h * scale).ceil() as u32).clamp(1, MAX_PIXELS / width);
-	let bitmap = svg
-		.rasterize(&RasterOptions {
-			target: Target::Size { width, height },
-			background: Some(background),
-			current_color: palette.fg().rgb(),
-			..RasterOptions::default()
-		})
-		.ok()?;
-	Some(Raster { width: bitmap.width, height: bitmap.height, pixels: bitmap.pixels })
+	Some(Picture {
+		background: Some(background),
+		current_color: palette.fg().rgb(),
+		..Picture::new(svg, [width, height])
+	})
 }
 
 #[cfg(test)]
 mod tests {
-	use std::borrow::Cow;
+	use std::{borrow::Cow, cell::RefCell};
 
+	use stencil_color::PremulRgba8;
 	use stencil_math::Affine2;
 	use stencil_svg::{Color, Font, FontFamily, Node, Paint, PathBuilder, TextFlow, TypesetSpan};
+	use stencil_ui::{
+		gfx::{Gpu, Renderer},
+		picture::PremulBitmap,
+		text::FontSystem,
+	};
 
 	use super::*;
+
+	thread_local! {
+		/// The GPU pictures draw on, as the screen draws them; `None` without
+		/// one.
+		static PAINTER: RefCell<Option<(Gpu, Renderer, FontSystem)>> = RefCell::new(
+			Gpu::new().ok().map(|gpu| {
+				let renderer = Renderer::new(&gpu);
+				(gpu, renderer, FontSystem::new())
+			}),
+		);
+	}
+
+	/// Whether this machine has no GPU to draw on (the test skips).
+	fn no_gpu() -> bool {
+		let none = PAINTER.with_borrow(Option::is_none);
+		if none {
+			tracing::warn!("no GPU; skipping");
+		}
+		none
+	}
+
+	/// `picture`'s premultiplied pixels, drawn on the GPU ([`no_gpu`] first).
+	fn draw(picture: &Picture) -> PremulBitmap {
+		PAINTER.with_borrow_mut(|painter| {
+			let (gpu, renderer, glyphs) = painter.as_mut().expect("GPU");
+			stencil_ui::picture::render(gpu, renderer, glyphs, picture).expect("the picture draws")
+		})
+	}
 
 	/// Makes the Geist theme's faces the page fonts, with the Nerd Fonts
 	/// symbols as their private-use fallback (as Tern's documents have them),
@@ -676,13 +697,16 @@ mod tests {
 		let svg = format!(
 			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">{text}</text></svg>"##
 		);
-		raster(&svg, &Palette::default(), 1.0, Rgba8([255, 255, 255, 255]))
-			.expect("the figure parses")
-			.pixels
+		let picture = picture(&svg, &Palette::default(), 1.0, Rgba8([255, 255, 255, 255]))
+			.expect("the figure parses");
+		draw(&picture).pixels
 	}
 
 	#[test]
 	fn css_generics_draw_in_the_page_faces_the_ui_maps_them_to() {
+		if no_gpu() {
+			return;
+		}
 		let sans = pixels("sans-serif");
 		let mono = pixels("monospace");
 		assert!(sans.iter().any(|&px| px != sans[0]), "the sans face inks");
@@ -733,6 +757,9 @@ mod tests {
 		}
 		// Different ideographs: only drawn glyphs differ (tofu boxes all look
 		// alike).
+		if no_gpu() {
+			return;
+		}
 		for families in ["sans-serif", "monospace", "'Noto Sans SC', sans-serif"] {
 			assert!(line(families, "中文") != line(families, "测试"), "{families} draws tofu");
 		}
@@ -742,6 +769,9 @@ mod tests {
 	/// the document's private-use fallback, not as `.notdef` boxes.
 	#[test]
 	fn nerd_font_icons_draw_in_the_private_use_fallback() {
+		if no_gpu() {
+			return;
+		}
 		for families in ["sans-serif", "monospace"] {
 			let branch = line(families, "\u{e0a0}");
 			assert!(branch.iter().any(|&px| px != branch[0]), "{families} inks the icon");
@@ -810,17 +840,17 @@ mod tests {
 			Paint::Color(Color::Current)
 		));
 
+		if no_gpu() {
+			return;
+		}
 		let paper = Rgba8([255; 4]);
-		let raster = raster(source, &palette, 1.0, paper).expect("figure rasterizes");
+		let raster = draw(&picture(source, &palette, 1.0, paper).expect("figure parses"));
 		assert_eq!(raster.pixels[5 * 20 + 5], c3.premultiply(), "fill uses --c3");
 		assert_eq!(raster.pixels[5 * 20 + 2], fg.premultiply(), "stroke uses currentColor");
 
 		let export = to_svg(source, &palette, paper).expect("figure exports");
 		let exported = Svg::parse(export.as_bytes(), None).expect("export parses");
-		let pixels = exported
-			.rasterize(&RasterOptions::default())
-			.expect("export rasterizes")
-			.pixels;
+		let pixels = draw(&Picture::at_scale(exported, 1.0).expect("a drawable size")).pixels;
 		assert_eq!(pixels, raster.pixels, "standalone SVG retains the figure's colors");
 	}
 
@@ -875,6 +905,9 @@ mod tests {
 
 	#[test]
 	fn families_without_a_page_face_fall_back_to_the_sans_face() {
+		if no_gpu() {
+			return;
+		}
 		let sans = pixels("sans-serif");
 		for families in ["Nowhere Sans", "serif", "fantasy", "ui-serif, 'Nowhere Sans'"] {
 			assert!(pixels(families) == sans, "{families} draws in the sans face");

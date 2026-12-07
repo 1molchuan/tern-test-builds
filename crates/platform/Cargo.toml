@@ -109,8 +109,6 @@ objc2-user-notifications = { workspace = true, optional = true }
 objc2-web-kit = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
-stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 # The keysyms of the keys WPE WebKit's pages get (`webengine::keys`).
 xkbcommon-dl = { workspace = true, optional = true }
 
@@ -130,8 +128,6 @@ objc2-security = { workspace = true, optional = true }
 objc2-user-notifications = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
-stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 stencil-gfx.workspace = true
@@ -140,8 +136,6 @@ stencil-gfx.workspace = true
 accesskit_windows.workspace = true
 serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
-stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 windows.workspace = true
 windows-collections = { workspace = true, optional = true }
 windows-core.workspace = true
@@ -163,8 +157,6 @@ getrandom = { workspace = true, optional = true }
 libc.workspace = true
 pollster.workspace = true
 stencil-image.workspace = true
-stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 wayland-backend.workspace = true
 wayland-client.workspace = true
 wayland-cursor.workspace = true
@@ -182,14 +174,13 @@ ndk.workspace = true
 ndk-sys.workspace = true
 rustls-platform-verifier.workspace = true
 stencil-image.workspace = true
-stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
+stencil-image.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["HtmlImageElement"] }
 
 [[example]]
 name = "tray"

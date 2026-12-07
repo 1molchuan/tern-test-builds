@@ -23,20 +23,25 @@ pub const MARKDOWN_FLAVOR: &str = if cfg!(target_vendor = "apple") {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipboardData {
 	/// Plain text.
-	pub text:   Option<String>,
+	pub text:      Option<String>,
 	/// HTML markup (a fragment).
-	pub html:   Option<String>,
+	pub html:      Option<String>,
 	/// A bitmap.
-	pub image:  Option<Image>,
+	pub image:     Option<Image>,
+	/// An image the browser draws from SVG as the PNG it writes, inside the
+	/// copy's user gesture (where a write after the picture is rendered could
+	/// be refused). Only the web host reads it; native exports render the
+	/// picture first and set [`Self::image`] (`stencil_ui::picture::copy`).
+	pub svg_image: Option<SvgImage>,
 	/// File paths (macOS, Windows).
-	pub files:  Vec<PathBuf>,
+	pub files:     Vec<PathBuf>,
 	/// Raw flavors by type name, in order: a UTI on Apple hosts
 	/// (`com.apple.drawing`), a registered clipboard format name on
 	/// Windows, a MIME type on Linux and the web. Writes put them beside
 	/// the standard flavors (on the same pasteboard item on Apple hosts);
 	/// a host's standard read ([`Clipboard::data`]) leaves them empty: read
 	/// them with [`Clipboard::flavors`].
-	pub custom: Vec<(String, Vec<u8>)>,
+	pub custom:    Vec<(String, Vec<u8>)>,
 }
 
 impl ClipboardData {
@@ -45,6 +50,7 @@ impl ClipboardData {
 		self.text.is_none()
 			&& self.html.is_none()
 			&& self.image.is_none()
+			&& self.svg_image.is_none()
 			&& self.files.is_empty()
 			&& self.custom.is_empty()
 	}
@@ -72,6 +78,20 @@ impl ClipboardData {
 		}
 		types
 	}
+}
+
+/// A standalone SVG document for the web host to draw as the clipboard's
+/// image ([`ClipboardData::svg_image`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SvgImage {
+	/// The document, its background and `currentColor` written in.
+	pub svg:    String,
+	/// Width in pixels the document is stretched over.
+	pub width:  u32,
+	/// Height in pixels the document is stretched over.
+	pub height: u32,
+	/// Pixels per point of the drawn image ([`Image::scale`]).
+	pub scale:  f64,
 }
 
 /// The clipboard a paste reads, on demand.
@@ -117,11 +137,12 @@ impl Clipboard for ClipboardData {
 
 	fn data_undecoded(&self) -> ClipboardData {
 		Self {
-			text:   self.text.clone(),
-			html:   self.html.clone(),
-			image:  None,
-			files:  self.files.clone(),
-			custom: Vec::new(),
+			text:      self.text.clone(),
+			html:      self.html.clone(),
+			image:     None,
+			svg_image: None,
+			files:     self.files.clone(),
+			custom:    Vec::new(),
 		}
 	}
 

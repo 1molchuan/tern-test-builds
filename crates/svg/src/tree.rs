@@ -9,10 +9,7 @@ use std::{
 };
 
 use bytemuck::allocation::cast_vec;
-use stencil_color::{
-	PremulRgba8, Rgb8, Rgba8, filter,
-	sampling::{Sampling, mip_level, next_mip},
-};
+use stencil_color::{PremulRgba8, Rgb8, Rgba8, filter, sampling::Sampling};
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::AxisPath;
 use stencil_xml as xml;
@@ -705,7 +702,6 @@ pub struct RasterImage {
 	source: RasterSource,
 	encode: Option<Box<PixelEncoding>>,
 	pixels: OnceLock<Option<RasterPixels>>,
-	mips:   OnceLock<Vec<Pixels>>,
 }
 
 impl RasterImage {
@@ -717,7 +713,6 @@ impl RasterImage {
 			source: RasterSource::Encoded(bytes, Arc::clone(codec)),
 			encode: None,
 			pixels: OnceLock::new(),
-			mips: OnceLock::new(),
 		})
 	}
 
@@ -729,7 +724,6 @@ impl RasterImage {
 			source: RasterSource::Pixels,
 			encode: None,
 			pixels: OnceLock::from(Some(RasterPixels { pixels, crop: None })),
-			mips:   OnceLock::new(),
 		}
 	}
 
@@ -745,7 +739,6 @@ impl RasterImage {
 			source: RasterSource::Glyph(Box::new(load)),
 			encode: Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() })),
 			pixels: OnceLock::new(),
-			mips: OnceLock::new(),
 		}
 	}
 
@@ -771,46 +764,6 @@ impl RasterImage {
 	/// Returns premultiplied pixels, decoding once and caching failures.
 	pub fn pixels(&self) -> Option<&Pixels> {
 		Some(&self.load()?.pixels)
-	}
-
-	/// Returns the decoded pixels and their optional crop in image-local units.
-	/// Without a crop, the pixels fill the destination.
-	pub fn pixels_with_crop(&self) -> Option<(&Pixels, Option<Rect>)> {
-		let image = self.load()?;
-		Some((&image.pixels, image.crop))
-	}
-
-	/// Selects the prefiltered level [`mip_level`] names for CPU drawing,
-	/// lazily caching the pyramid on the shared source. `footprint` is source
-	/// texels per device pixel along the larger axis of the sampling footprint.
-	pub fn sampled_pixels(&self, sampling: Sampling, footprint: f32) -> Option<&Pixels> {
-		let original = self.pixels()?;
-		let level = match sampling {
-			Sampling::HighQuality => mip_level(footprint) as usize,
-			Sampling::Linear | Sampling::Nearest => 0,
-		};
-		if level == 0 {
-			return Some(original);
-		}
-		let levels = self.mips.get_or_init(|| {
-			let mut levels: Vec<Pixels> = Vec::new();
-			loop {
-				let src = levels.last().unwrap_or(original);
-				let Some(([width, height], pixels)) =
-					next_mip(bytemuck::cast_slice::<_, [u8; 4]>(&src.data), [src.width, src.height])
-				else {
-					break;
-				};
-				levels.push(Pixels { width, height, data: cast_vec(pixels) });
-			}
-			levels
-		});
-		Some(
-			levels
-				.get(level - 1)
-				.or_else(|| levels.last())
-				.unwrap_or(original),
-		)
 	}
 
 	/// Returns the drawable extent of a cropped glyph, decoding it if needed.
@@ -987,7 +940,7 @@ impl ImageRendering {
 		}
 	}
 
-	/// Sampling policy used by both CPU and GPU image drawing.
+	/// Sampling policy for drawing the image.
 	pub const fn sampling(self) -> Sampling {
 		match self {
 			Self::OptimizeSpeed | Self::CrispEdges | Self::Pixelated => Sampling::Nearest,

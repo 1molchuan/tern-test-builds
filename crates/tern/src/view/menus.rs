@@ -96,19 +96,30 @@ fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::fig
 		.computed
 		.var_color("--page")
 		.map_or(stencil_ui::color::Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
-	let Some(raster) =
-		stencil_diagram_view::figure::raster(source, palette, app.ui.scale.max(2.0), page)
+	let Some(picture) =
+		stencil_diagram_view::figure::picture(source, palette, app.ui.scale.max(2.0), page)
 	else {
 		return;
 	};
-	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
-	let bitmap = stencil_image::Bitmap { width: raster.width, height: raster.height, pixels };
-	stencil_editor::EditorHost::copy_image(app, 0, &bitmap);
-	stencil_kit::toast(
-		&mut app.ui,
-		&stencil_i18n::tr!("core.menus.copied_image"),
-		&format!("{} × {}", bitmap.width, bitmap.height),
-	);
+	let [width, height] = picture.size;
+	let data = stencil_ui::ClipboardData::default();
+	stencil_ui::picture::copy(app, picture, 1.0, data, move |app: &mut Tern, data| {
+		let Some(data) = data else {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				&stencil_i18n::tr!("blocks.notebook.couldn_t_copy_the_image"),
+				&stencil_i18n::tr!("blocks.notebook.w_h_px", w = width, h = height),
+			);
+			return;
+		};
+		stencil_editor::EditorHost::copy_image(app, 0, data);
+		stencil_kit::toast(
+			&mut app.ui,
+			&stencil_i18n::tr!("core.menus.copied_image"),
+			&format!("{width} × {height}"),
+		);
+	});
 }
 
 /// The focused node when it is outside every popover, for

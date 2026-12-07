@@ -4,11 +4,11 @@ use stencil_color::Rgba;
 use stencil_math::{Affine2, Rect, Vec2};
 use stencil_path::{DecorationLine, Path, PathBuilder};
 use stencil_svg::{
-	Color, Fill, Paint, PaintOrder, Shaper, TextRendering,
+	Color, Fill, ImageKind, Paint, PaintOrder, Shaper, TextRendering,
 	eval::{Bounds, GlyphRun, GradientKind, PositionedGlyph, TextStep},
 	text::{ColorGlyph, ColorGlyphLayer, GlyphContour, TextPath},
 };
-use stencil_svg_gfx::emit;
+use stencil_svg_gfx::{Look, emit};
 
 use super::{
 	super::{mat4, shaper::ColorKey},
@@ -35,8 +35,20 @@ pub(super) struct DecorationShadow {
 }
 
 enum ColorInk {
-	Layers { layers: Vec<ColorGlyphLayer>, paint_map: Affine2 },
-	Image { key: ColorKey, bounds: Rect },
+	Layers {
+		layers:    Vec<ColorGlyphLayer>,
+		paint_map: Affine2,
+	},
+	/// A bitmap glyph's pixels.
+	Image {
+		key:    ColorKey,
+		bounds: Rect,
+	},
+	/// An OpenType SVG glyph's document, drawn as vectors.
+	Svg {
+		key:    ColorKey,
+		bounds: Rect,
+	},
 }
 
 impl Scratch {
@@ -512,6 +524,7 @@ impl ColorDraw {
 				};
 				ColorInk::Layers { layers, paint_map }
 			},
+			ColorGlyph::Image { image: ImageKind::Svg(_), bounds } => ColorInk::Svg { key, bounds },
 			ColorGlyph::Image { bounds, .. } => ColorInk::Image { key, bounds },
 		};
 		Some(Self { placement, ink })
@@ -524,7 +537,7 @@ impl ColorDraw {
 				.map(|layer| layer.path.bounds())
 				.reduce(|a, b| a.union(&b))
 				.expect("a color draw has at least one layer"),
-			ColorInk::Image { bounds, .. } => *bounds,
+			ColorInk::Image { bounds, .. } | ColorInk::Svg { bounds, .. } => *bounds,
 		};
 		bounds.transform(&self.placement)
 	}
@@ -552,24 +565,42 @@ impl ColorDraw {
 					return;
 				};
 				e.scene.retain_image(&image);
-				let x = map.matrix2.x_axis;
-				let y = map.matrix2.y_axis;
-				let warped = x.y != 0.0 || y.x != 0.0 || x.x <= 0.0 || y.y <= 0.0;
-				let rect = if warped {
-					let mut layer = gfx::Layer::new(*bounds);
-					layer.transform = mat4(&map);
-					e.scene.push_layer(layer);
-					*bounds
-				} else {
-					bounds.transform(&map)
+				placed(e.scene, map, *bounds, |scene, rect| {
+					scene.image(rect, gfx::Radii::ZERO, image.id(), 1.0, gfx::Sampling::Linear);
+				});
+			},
+			ColorInk::Svg { key, bounds } => {
+				let Some(drawing) = e.texts.color_svg(*key) else {
+					return;
 				};
-				e.scene
-					.image(rect, gfx::Radii::ZERO, image.id(), 1.0, gfx::Sampling::Linear);
-				if warped {
-					e.scene.pop_layer();
-				}
+				// Its document fixed `currentColor` to black.
+				placed(e.scene, map, *bounds, |scene, rect| {
+					drawing.draw(scene, rect, &Look::default());
+				});
 			},
 		}
+	}
+}
+
+/// Draws glyph content of `bounds` (glyph space) through `map` with `draw`,
+/// given its rect: mapped straight when `map` keeps it upright and
+/// unmirrored, else in a layer carrying `map`.
+fn placed(
+	scene: &mut gfx::Scene,
+	map: Affine2,
+	bounds: Rect,
+	draw: impl FnOnce(&mut gfx::Scene, Rect),
+) {
+	let x = map.matrix2.x_axis;
+	let y = map.matrix2.y_axis;
+	if x.y != 0.0 || y.x != 0.0 || x.x <= 0.0 || y.y <= 0.0 {
+		let mut layer = gfx::Layer::new(bounds);
+		layer.transform = mat4(&map);
+		scene.push_layer(layer);
+		draw(scene, bounds);
+		scene.pop_layer();
+	} else {
+		draw(scene, bounds.transform(&map));
 	}
 }
 

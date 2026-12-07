@@ -417,6 +417,8 @@ pub use associations::{
 pub use associations::{
 	is_default_for_scheme, register as register_associations, unregister as unregister_associations,
 };
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use custom_cursor::{image as cursor_image, set_cursor_rasterizer};
 pub use dialog::{
 	Contents, DialogId, DialogResponse, DialogResult, FileFilter, MessageBox, MessageKind,
 	OpenDialog, Pick, PickSource, SaveDialog,
@@ -469,7 +471,7 @@ pub use system::{
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 #[cfg(wasm)]
-pub use web::{Host, Mount, Proxy, touch_first};
+pub use web::{Host, Mount, Proxy, rasterize_svg, touch_first};
 #[cfg(feature = "webview-drive")]
 pub use webcall::{
 	DialogKind, DownloadState, ImageEncoding, PointerAction, WebAnswer, WebCall, WebCookie, WebEdit,

@@ -50,12 +50,13 @@ pub(super) struct Stamp {
 /// A texel copy between textures.
 #[derive(Debug)]
 pub(super) struct TexelCopy {
-	pub src:    Texture,
-	pub src_at: [u32; 2],
-	pub dst:    Texture,
-	pub dst_at: [u32; 2],
-	pub size:   [u32; 2],
-	pub layers: u32,
+	pub src:       Texture,
+	pub src_at:    [u32; 2],
+	pub dst:       Texture,
+	pub dst_at:    [u32; 2],
+	pub size:      [u32; 2],
+	pub layers:    u32,
+	pub dst_layer: u32,
 }
 
 /// One recorded command.
@@ -232,12 +233,13 @@ impl backend::Commands<Direct3D11> for Commands {
 	fn copy(&mut self, copy: &TextureCopy<'_, Direct3D11>) {
 		let index = self.recorded.copies.len();
 		self.recorded.copies.push(TexelCopy {
-			src:    copy.src.clone(),
-			src_at: copy.src_at,
-			dst:    copy.dst.clone(),
-			dst_at: copy.dst_at,
-			size:   copy.size,
-			layers: copy.layers,
+			src:       copy.src.clone(),
+			src_at:    copy.src_at,
+			dst:       copy.dst.clone(),
+			dst_at:    copy.dst_at,
+			size:      copy.size,
+			layers:    copy.layers,
+			dst_layer: copy.dst_layer,
 		});
 		self.recorded.list.push(Command::Copy(index));
 	}

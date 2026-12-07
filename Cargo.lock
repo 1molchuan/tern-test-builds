@@ -7549,6 +7549,7 @@ dependencies = [
  "stencil-media",
  "stencil-svg",
  "stencil-text",
+ "stencil-ui",
  "stencil-xml",
  "thiserror 2.0.21",
  "tracing",
@@ -7624,6 +7625,7 @@ dependencies = [
  "stencil-i18n",
  "stencil-icons",
  "stencil-image",
+ "stencil-input",
  "stencil-kit",
  "stencil-markdown",
  "stencil-markdown-view",
@@ -7874,7 +7876,6 @@ dependencies = [
 name = "stencil-icons"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "parking_lot",
  "stencil-color",
  "stencil-hash",
@@ -8073,9 +8074,7 @@ dependencies = [
  "stencil-path",
  "stencil-svg",
  "stencil-svg-gfx",
- "stencil-svg-raster",
  "stencil-text",
- "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -8283,8 +8282,6 @@ dependencies = [
  "stencil-input",
  "stencil-io",
  "stencil-math",
- "stencil-svg",
- "stencil-svg-raster",
  "stencil-sys",
  "stencil-thread",
  "stencil-trace",
@@ -8602,25 +8599,6 @@ dependencies = [
  "stencil-math",
  "stencil-path",
  "stencil-svg",
- "stencil-svg-raster",
- "tracing",
-]
-
-[[package]]
-name = "stencil-svg-raster"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "parking_lot",
- "smallvec",
- "stencil-color",
- "stencil-i18n",
- "stencil-math",
- "stencil-path",
- "stencil-svg",
- "stencil-xml",
- "thiserror 2.0.21",
- "tiny-skia",
  "tracing",
 ]
 
@@ -8935,7 +8913,6 @@ name = "stencil-text"
 version = "0.1.0"
 dependencies = [
  "block2",
- "bytemuck",
  "fontconfig-parser",
  "fontdb",
  "harfrust",
@@ -8956,7 +8933,7 @@ dependencies = [
  "stencil-math",
  "stencil-path",
  "stencil-svg",
- "stencil-svg-raster",
+ "stencil-svg-gfx",
  "stencil-thread",
  "stencil-xml",
  "thiserror 2.0.21",
@@ -9158,10 +9135,9 @@ dependencies = [
  "stencil-kit",
  "stencil-macros",
  "stencil-math",
+ "stencil-media",
  "stencil-platform",
  "stencil-spelling",
- "stencil-svg",
- "stencil-svg-raster",
  "stencil-sys",
  "stencil-theme-geist",
  "stencil-thread",

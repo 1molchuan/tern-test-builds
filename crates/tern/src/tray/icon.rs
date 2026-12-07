@@ -1,14 +1,17 @@
-//! The tray's icon: Tern's mark ([`Icon::Tern`]) as a template image the
-//! system tints like its own status icons, plain and with the dot that says
-//! a pane waits on its user.
+//! The tray's icon: Tern's mark (the `tern` icon, `assets/tray.png`, which
+//! `just tern-icons` renders) as a template image the system tints like its
+//! own status icons, plain and with the dot that says a pane waits on its
+//! user.
 
 use std::sync::Arc;
 
 use stencil_color::{Rgb8, Rgba8};
-use stencil_icons::IconSet as _;
+use stencil_image::{Format, Limits};
 use stencil_math::Vec2;
 use stencil_platform::Image;
-use stencil_tern_icons::Icon;
+
+/// The mark, [`SIZE`] pixels square: black, its coverage in alpha.
+const MARK: &[u8] = include_bytes!("../../assets/tray.png");
 
 /// The icon's side in pixels: 18 pt, what a menu bar item and a tray slot
 /// give an icon, at [`SCALE`].
@@ -39,11 +42,13 @@ pub(super) struct Icons {
 }
 
 impl Icons {
-	/// Rasterizes both from the mark's vector data, once: the tray shows
-	/// clones of them.
+	/// Decodes both from the mark, once: the tray shows clones of them.
 	pub(super) fn new() -> Self {
-		let mut mark = Icon::Tern.mask([SIZE, SIZE]);
-		// A mark that could not be drawn leaves an empty icon, not a panic
+		let mut mark = stencil_image::decode(Format::Png, MARK, Limits::NONE)
+			.ok()
+			.filter(|mark| [mark.width, mark.height] == [SIZE, SIZE])
+			.map_or_else(Vec::new, |mark| mark.pixels);
+		// A mark that could not be decoded leaves an empty icon, not a panic
 		// in the host.
 		mark.resize((SIZE * SIZE) as usize, Rgba8::TRANSPARENT);
 		let dotted = dotted(&mark);

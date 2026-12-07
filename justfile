@@ -429,10 +429,12 @@ remote-bench *args:
     target/debug/examples/remote_bench {{ args }}
 
 # Re-render Tern's app icon (crates/tern/assets/icon) from its art (tern.svg, tern-small.svg for
-# 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/.
+# 16–32 px, tern-full.svg, web/favicon.svg): png/tern-N.png, tern.icns, tern.ico, web/ and ios/;
+# and the tray's 36 px template mark (crates/tern/assets/tray.png) from the tern icon.
 [group('tern')]
 tern-icons:
     cargo run -p stencil-window --example app-icon --locked -- crates/tern/assets/icon tern
+    cargo run -p stencil-window --example mask --locked -- crates/tern-icons/svg/tern.svg 36 crates/tern/assets/tray.png
 
 # ---------------------------------------------------------------------------
 # Cloud

@@ -80,8 +80,8 @@ impl<'a> Look<'a> {
 /// A parsed SVG converted once into immutable retained drawing operations.
 ///
 /// Blend modes see only the drawing's own content. Construction needs no
-/// GPU context and the result can be shared across threads. Raster export
-/// is provided by `stencil-svg-raster`.
+/// GPU context and the result can be shared across threads. One-off pixels
+/// (exports, copies) render it through `stencil_ui::picture`.
 #[derive(Debug)]
 pub struct Svg {
 	size:    Size,
@@ -254,7 +254,7 @@ impl FilterArt {
 				let [w, h] = raster.size();
 				let size = Size::new(w as f32, h as f32);
 				let bounds = Rect::from_origin_size(Vec2::ZERO, size);
-				FilterArtSource::Raster(Raster::new(bounds, size, view.rendering, raster), size)
+				FilterArtSource::Raster(Raster::new(bounds, view.rendering, raster), size)
 			},
 		};
 		Self { source, binding: Mutex::new(None) }

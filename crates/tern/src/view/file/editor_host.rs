@@ -322,17 +322,8 @@ impl EditorHost for Tern {
 		Some(stencil_editor::ImageMut { ui, view: view.image_mut()? })
 	}
 
-	fn copy_image(&mut self, _id: u64, image: &stencil_image::Bitmap) {
-		self.system.set_clipboard(stencil_window::ClipboardData {
-			image: Some(stencil_window::Image {
-				width:    image.width,
-				height:   image.height,
-				scale:    1.0,
-				pixels:   Arc::from(image.pixels.as_slice()),
-				template: false,
-			}),
-			..stencil_window::ClipboardData::default()
-		});
+	fn copy_image(&mut self, _id: u64, data: stencil_window::ClipboardData) {
+		self.system.set_clipboard(data);
 	}
 
 	fn request_paste(&mut self, _id: u64) {

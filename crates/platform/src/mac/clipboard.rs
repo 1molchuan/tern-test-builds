@@ -50,11 +50,12 @@ pub fn read_undecoded() -> ClipboardData {
 	let _span = tracing::debug_span!("clipboard_read").entered();
 	let dropped = drag::read(&pasteboard);
 	ClipboardData {
-		text:   dropped.text,
-		html:   pasteboard.stringForType(html).map(|html| html.to_string()),
-		image:  None,
-		files:  dropped.files,
-		custom: Vec::new(),
+		text:      dropped.text,
+		html:      pasteboard.stringForType(html).map(|html| html.to_string()),
+		image:     None,
+		svg_image: None,
+		files:     dropped.files,
+		custom:    Vec::new(),
 	}
 }
 

@@ -98,6 +98,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, PointerType, Tag, Ui,
 	css::{Length, Property as P},
+	picture::{Picture, PremulBitmap},
 	ui,
 };
 
@@ -1180,9 +1181,9 @@ pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {
 	}
 }
 
-/// Done: sends the program the result ([`render`]) and closes. A program
-/// that went in the meantime, or a result that does not render, says so
-/// and keeps the annotator open.
+/// Done: draws the result ([`picture`]), then sends it to the program and
+/// closes ([`deliver`]). A program that went in the meantime, or a result
+/// that does not draw, says so and keeps the annotator open.
 fn done(app: &mut Tern) {
 	let Some(target) = app.annotator.open.as_ref().map(|s| s.target.clone()) else {
 		return;
@@ -1215,15 +1216,35 @@ fn done(app: &mut Tern) {
 		);
 		return;
 	}
-	let event = match render(app) {
+	let picture = match picture(app) {
+		Ok(picture) => picture,
+		Err(error) => {
+			attach_failed(app, &error);
+			return;
+		},
+	};
+	let size = picture.size;
+	app.ui
+		.picture(picture, move |app: &mut Tern, pixels| deliver(app, &target, size, pixels));
+}
+
+/// Sends the program at `target` the drawn result, `pixels` of a `size`
+/// picture, and closes; nothing when the annotator closed meanwhile (or
+/// went to another picture). A result that does not encode says so and
+/// keeps the annotator open.
+fn deliver(app: &mut Tern, target: &Target, size: [u32; 2], pixels: Option<PremulBitmap>) {
+	if app
+		.annotator
+		.open
+		.as_ref()
+		.is_none_or(|s| s.target != *target)
+	{
+		return;
+	}
+	let event = match change(size, pixels) {
 		Ok(value) => json!({"ev": "change", "sf": target.sf, "id": target.node, "value": value}),
 		Err(error) => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				&tr!("stage.annotate.can_t_attach_the_annotated_image"),
-				&error,
-			);
+			attach_failed(app, &error);
 			return;
 		},
 	};
@@ -1237,10 +1258,20 @@ fn done(app: &mut Tern) {
 	close(app);
 }
 
-/// The result as the `change` value, `{mime, data, w, h}`: the picture as
-/// cropped with what was drawn over it (what reaches past its edges cut
-/// off), at its own pixels, in the light theme the annotator draws in.
-fn render(app: &mut Tern) -> Result<Value, String> {
+/// Says the result could not be attached, and why.
+fn attach_failed(app: &mut Tern, error: &str) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Error,
+		&tr!("stage.annotate.can_t_attach_the_annotated_image"),
+		error,
+	);
+}
+
+/// The result to draw: the picture as cropped with what was drawn over it
+/// (what reaches past its edges cut off), at its own pixels, in the light
+/// theme the annotator draws in.
+fn picture(app: &mut Tern) -> Result<Picture, String> {
 	let Tern { annotator, ui, .. } = app;
 	let shown = annotator
 		.open
@@ -1257,8 +1288,17 @@ fn render(app: &mut Tern) -> Result<Value, String> {
 		(((frame.x + frame.w) * scale).ceil() / scale, ((frame.y + frame.h) * scale).ceil() / scale);
 	let frame = DRect::new(x0, y0, x1 - x0, y1 - y0);
 	let options = export::Options { padding: 0.0, background: false, frame: Some(frame) };
-	let bitmap = export::raster(editor.doc(), None, false, &options, &mut ui.fonts, scale as f32)
-		.map_err(|error| error.to_string())?;
+	export::picture(editor.doc(), None, false, &options, &mut ui.fonts, scale as f32)
+		.map_err(|error| error.to_string())
+}
+
+/// The drawn result, `pixels` of a `size` picture ([`picture`]), as the
+/// `change` value, `{mime, data, w, h}`.
+fn change(size: [u32; 2], pixels: Option<PremulBitmap>) -> Result<Value, String> {
+	let [width, height] = size;
+	let bitmap = pixels
+		.ok_or_else(|| export::ExportError::Raster { width, height }.to_string())?
+		.unpremultiply();
 	let (mime, bytes) = super::window::encoded(bitmap.width, bitmap.height, &bitmap.pixels, true)
 		.ok_or_else(|| tr!("stage.annotate.the_picture_did_not_encode").into_owned())?;
 	Ok(json!({"mime": mime, "data": STANDARD.encode(bytes), "w": bitmap.width, "h": bitmap.height}))
@@ -1362,9 +1402,13 @@ mod tests {
 		.expect("the canvas shows")
 	}
 
-	/// The result, decoded.
+	/// The result, drawn on the GPU and decoded.
 	fn result(app: &mut Tern) -> Bitmap {
-		let value = render(app).expect("it renders");
+		let picture = picture(app).expect("it renders");
+		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+		let pixels = stencil_ui::picture::render(&gpu, &mut renderer, &mut app.ui.fonts, &picture);
+		let value = change(picture.size, pixels).expect("it encodes");
 		let bytes = STANDARD
 			.decode(value["data"].as_str().expect("base64 data"))
 			.expect("base64");

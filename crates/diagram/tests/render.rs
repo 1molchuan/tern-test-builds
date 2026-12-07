@@ -1,6 +1,6 @@
 //! Every mermaid source the web prototype can render lays out in both kit
-//! themes and rasterizes; labels measure in their own advances, and colors
-//! and link patterns follow the theme and the source.
+//! themes and draws (on the GPU, as the screen does); labels measure in their
+//! own advances, and colors and link patterns follow the theme and the source.
 
 use std::{
 	path::Path,
@@ -13,10 +13,15 @@ use std::{
 use stencil_color::Rgba8;
 use stencil_diagram::{Diagram, Fonts, Parsed, Theme, render};
 use stencil_math::{Affine2, Size};
-use stencil_media::{Limits, RasterOptions, Svg, Target};
+use stencil_media::Svg;
 use stencil_svg::{
 	Font, FontFamily, Group, Node, PathBuilder, PathSink, TextFlow, TypesetGlyph, TypesetMetrics,
 	TypesetSpan, Typesetter,
+};
+use stencil_ui::{
+	gfx::{Gpu, Renderer},
+	picture::{Picture, PremulBitmap, render as draw_picture},
+	text::FontSystem,
 };
 
 /// The kit's themes, named.
@@ -47,10 +52,11 @@ fn fonts_dir() -> &'static Path {
 }
 
 #[test]
-fn every_fixture_renders_and_rasterizes_in_both_themes() {
+fn every_fixture_renders_and_draws_in_both_themes() {
 	let fixtures = fixtures();
 	assert!(!fixtures.is_empty(), "no fixtures found");
 	let fonts = Fonts::load(fonts_dir());
+	let mut gpu = Painter::new();
 	let mut failures = Vec::new();
 	for (name, source) in &fixtures {
 		for (theme_name, theme) in &THEMES {
@@ -69,8 +75,9 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 			if diagram.svg.contains("<foreignObject") {
 				failures.push(format!("{label}: SVG still contains <foreignObject>"));
 			}
-			match Parsed::new(&diagram, &fonts).and_then(|parsed| parsed.rasterize(2.0)) {
-				Ok(raster) => {
+			match Parsed::new(&diagram, &fonts) {
+				Ok(parsed) => {
+					let raster = gpu.draw(&at_2x(parsed.svg()));
 					let expected = raster.width as usize * raster.height as usize;
 					if raster.width == 0 || raster.height == 0 || raster.pixels.len() != expected {
 						failures.push(format!(
@@ -86,7 +93,7 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 						failures.push(format!("{label}: background is not transparent"));
 					}
 				},
-				Err(err) => failures.push(format!("{label}: rasterize: {err}")),
+				Err(err) => failures.push(format!("{label}: parse: {err}")),
 			}
 		}
 	}
@@ -94,13 +101,14 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 }
 
 #[test]
-fn rasters_on_a_background_are_opaque_in_the_theme_background() {
+fn pictures_on_a_background_are_opaque_in_the_theme_background() {
 	let fonts = Fonts::load(fonts_dir());
 	for (name, theme) in &THEMES {
 		let diagram = render("graph LR\n  A --> B", theme, &fonts).expect("renders");
 		let parsed = Parsed::new(&diagram, &fonts).expect("parses");
 		let paper = Rgba8::from(theme.paper);
-		let raster = parsed.rasterize_on(2.0, paper).expect("rasterizes");
+		let picture = Picture { background: Some(paper), ..at_2x(parsed.svg()) };
+		let raster = Painter::new().draw(&picture);
 		let bg = paper.premultiply();
 		assert_eq!(raster.pixels[0], bg, "{name}: the corner shows the background");
 		assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "{name}: every pixel is opaque");
@@ -118,12 +126,8 @@ fn standalone_svgs_draw_their_labels_without_fonts() {
 	assert!(!svg.contains("<text"), "labels are outlines");
 	let drawn = Svg::parse(svg.as_bytes(), None).expect("standalone SVG parses");
 	assert_eq!(drawn.size(), Size::new(diagram.width, diagram.height));
-	let raster = drawn
-		.rasterize(&RasterOptions {
-			limits: Limits { side: 4096, pixels: 16_000_000 },
-			..Default::default()
-		})
-		.expect("rasterizes");
+	let picture = Picture::at_scale(drawn, 1.0).expect("a drawable size");
+	let raster = Painter::new().draw(&picture);
 	let bg = paper.premultiply();
 	assert_eq!(raster.pixels[0], bg, "the backdrop fills the corner");
 	assert!(raster.pixels.iter().all(|px| px.0[3] == 255), "opaque");
@@ -235,12 +239,11 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	assert!((25.0..50.0).contains(&wider), "CJK labels widen their box by {wider}px");
 	// Equally wide labels of different ideographs: only drawn glyphs differ
 	// (tofu boxes all look alike).
-	let pixels = |label: &'static str| {
+	let mut gpu = Painter::new();
+	let mut pixels = |label: &'static str| {
 		let (svg, fallbacks) = RecordingTypesetter::parse(&diagram(label), &fonts, label);
 		assert_eq!(fallbacks, label.chars().count(), "every ideograph uses the fallback");
-		svg.rasterize(&RasterOptions { target: Target::Scale(2.0), ..Default::default() })
-			.expect("rasterizes")
-			.pixels
+		gpu.draw(&at_2x(&svg)).pixels
 	};
 	assert!(pixels("客户端") != pixels("浏览器"), "ideographs draw as tofu");
 }
@@ -389,13 +392,37 @@ fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
 	assert!(keywords == renamed, "keyword-named participants draw differently");
 }
 
-/// Rasterizes `source` at 1x in the light theme.
-fn pixels(fonts: &Fonts, source: &str) -> (u32, u32, Vec<stencil_color::PremulRgba8>) {
+/// Draws `source` at 1x in the light theme on the GPU.
+fn pixels(fonts: &Fonts, source: &str) -> PremulBitmap {
 	let diagram = render(source, &Theme::LIGHT, fonts).expect("renders");
-	let raster = Parsed::new(&diagram, fonts)
-		.and_then(|parsed| parsed.rasterize(1.0))
-		.expect("rasterizes");
-	(raster.width, raster.height, raster.pixels)
+	let parsed = Parsed::new(&diagram, fonts).expect("parses");
+	let picture = Picture::at_scale(parsed.svg().clone(), 1.0).expect("a drawable size");
+	Painter::new().draw(&picture)
+}
+
+/// `svg` at 2 device px per CSS px over a transparent background.
+fn at_2x(svg: &Svg) -> Picture {
+	Picture::at_scale(svg.clone(), 2.0).expect("a drawable size")
+}
+
+/// A GPU that draws pictures as the screen does.
+struct Painter {
+	gpu:      Gpu,
+	renderer: Renderer,
+	fonts:    FontSystem,
+}
+
+impl Painter {
+	fn new() -> Self {
+		let gpu = Gpu::new().expect("GPU");
+		let renderer = Renderer::new(&gpu);
+		Self { gpu, renderer, fonts: FontSystem::new() }
+	}
+
+	/// `picture`'s premultiplied pixels.
+	fn draw(&mut self, picture: &Picture) -> PremulBitmap {
+		draw_picture(&self.gpu, &mut self.renderer, &mut self.fonts, picture).expect("draws")
+	}
 }
 
 /// Mermaid ends a sequence statement at `;` and at a line break, so it

@@ -1059,7 +1059,7 @@ impl Worker {
 					0,
 					dx,
 					dy,
-					0,
+					copy.dst_layer as i32,
 					width,
 					height,
 					copy.layers as i32,
@@ -1072,7 +1072,7 @@ impl Worker {
 			gl.disable(glow::SCISSOR_TEST);
 			for layer in 0..copy.layers {
 				src.attach(gl, glow::READ_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, layer);
-				dst.attach(gl, glow::DRAW_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, layer);
+				dst.attach(gl, glow::DRAW_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, copy.dst_layer + layer);
 				gl.blit_framebuffer(
 					sx,
 					sy,

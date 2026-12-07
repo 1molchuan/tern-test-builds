@@ -152,6 +152,19 @@ impl Bitmap<Rgba8> {
 	}
 }
 
+impl PremulBitmap {
+	/// The bitmap with its color channels divided by alpha (straight alpha,
+	/// what PNG files and clipboards hold), converted in place (no
+	/// allocation).
+	pub fn unpremultiply(self) -> Bitmap {
+		let mut pixels: Vec<Rgba8> = bytemuck::allocation::cast_vec(self.pixels);
+		for px in &mut pixels {
+			*px = PremulRgba8(px.0).unpremultiply();
+		}
+		Bitmap { width: self.width, height: self.height, pixels }
+	}
+}
+
 /// A rectangle of whole pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PixelRect {

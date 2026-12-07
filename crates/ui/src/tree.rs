@@ -905,6 +905,9 @@ pub struct Document {
 	/// Screenshots ([`crate::screenshot`]).
 	#[cfg(feature = "capture")]
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
+	/// One-off SVG renders waiting for a paint ([`crate::picture`]).
+	#[cfg(native)]
+	pub(crate) pictures: crate::picture::PictureState,
 	/// Native view slots and holes ([`crate::native_view`]).
 	pub(crate) native_views: crate::native_view::NativeViews,
 	/// `content-visibility` relevance ([`crate::visibility`]).
@@ -1093,6 +1096,8 @@ impl Document {
 			snapshots: crate::snapshot::SnapshotState::default(),
 			#[cfg(feature = "capture")]
 			screenshot: crate::screenshot::ScreenshotState::default(),
+			#[cfg(native)]
+			pictures: crate::picture::PictureState::default(),
 			native_views: crate::native_view::NativeViews::default(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: HashMap::default(),

@@ -54,7 +54,11 @@ use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
 use stencil_math::DVec2;
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_ui::{
+	Component, NodeId, Ui,
+	picture::{self as pictures, Picture},
+	ui,
+};
 use stencil_window::{Clipboard, ClipboardData};
 
 use super::{
@@ -958,59 +962,88 @@ fn selection(app: &Tern, id: u64) -> Vec<stencil_canvas::model::Id> {
 	view_of(&app.stage, &app.annotator, id).map_or_default(|v| v.editor().selection().to_vec())
 }
 
-/// Page area `area` of block `id` as PNG bytes in the window's theme, at
-/// `scale` px per page unit: the shapes on the page's color.
-pub fn shot(app: &mut Tern, id: u64, area: DRect, scale: f32) -> Result<Vec<u8>, String> {
+/// Page area `area` of block `id` in the window's theme, at `scale` px per
+/// page unit (the shapes on the page's color), drawn and handed to `then`
+/// as PNG bytes.
+///
+/// # Errors
+/// When block `id` is no canvas block.
+pub fn shot(
+	app: &mut Tern,
+	id: u64,
+	area: DRect,
+	scale: f32,
+	then: impl FnOnce(&mut Tern, Result<Vec<u8>, String>) + 'static,
+) -> Result<(), String> {
 	let dark = app.theme == Theme::Dark;
-	let Tern { stage, ui, .. } = app;
-	let editor = stage
-		.canvas(id)
-		.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?
-		.view
-		.editor();
-	let options = export::Options { frame: Some(area), ..export::Options::default() };
-	export::png(editor.doc(), None, dark, &options, &mut ui.fonts, scale).map_err(|e| e.to_string())
+	let picture = {
+		let Tern { stage, ui, .. } = app;
+		let editor = stage
+			.canvas(id)
+			.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?
+			.view
+			.editor();
+		let options = export::Options { frame: Some(area), ..export::Options::default() };
+		export::picture(editor.doc(), None, dark, &options, &mut ui.fonts, scale)
+			.map_err(|e| e.to_string())?
+	};
+	let size = picture.size;
+	app.ui.picture(picture, move |app: &mut Tern, pixels| {
+		then(app, export::png(size, pixels).map_err(|e| e.to_string()));
+	});
+	Ok(())
 }
 
-/// Shapes `ids` of canvas `id` as PNG bytes in the window's theme, or the
-/// whole canvas when `ids` is `None`.
-fn png(app: &mut Tern, id: u64, ids: Option<&[stencil_canvas::model::Id]>) -> Option<Vec<u8>> {
+/// Shapes `ids` of canvas `id` as a picture to draw in the window's theme,
+/// or the whole canvas when `ids` is `None`.
+fn picture(app: &mut Tern, id: u64, ids: Option<&[stencil_canvas::model::Id]>) -> Option<Picture> {
 	let dark = app.theme == Theme::Dark;
 	let Tern { stage, annotator, ui, .. } = app;
 	let editor = view_of(stage, annotator, id)?.editor();
-	export::png(editor.doc(), ids, dark, &export::Options::default(), &mut ui.fonts, export::SCALE)
-		.inspect_err(|error| tracing::debug!(%error, "canvas not rendered as PNG"))
+	let options = export::Options::default();
+	export::picture(editor.doc(), ids, dark, &options, &mut ui.fonts, export::SCALE)
+		.inspect_err(|error| tracing::debug!(%error, "canvas not drawn as a picture"))
 		.ok()
 }
 
-/// PNG `bytes` as the pasteboard's bitmap.
-fn bitmap(bytes: &[u8]) -> Option<stencil_window::Image> {
-	let format = stencil_image::Format::sniff(bytes)?;
-	let limits = stencil_image::Limits { side: export::MAX_PNG_SIDE, pixels: 128 * 1024 * 1024 };
-	let bitmap = stencil_image::decode(format, bytes, limits).ok()?;
-	Some(stencil_window::Image {
-		width:    bitmap.width,
-		height:   bitmap.height,
-		scale:    f64::from(export::SCALE),
-		pixels:   std::sync::Arc::from(bitmap.pixels.as_slice()),
-		template: false,
-	})
+/// Says the canvas made no picture to copy.
+fn nothing_to_copy(app: &mut Tern) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("blocks.canvas.nothing_to_copy"),
+		&tr!("blocks.canvas.the_canvas_is_empty"),
+	);
 }
 
-/// Puts `clip` on the pasteboard: the canvas's own flavor, its text and a
-/// picture (`png`, else rendered from the clip's shapes while they exist).
-/// The web's Clipboard API carries no custom flavor, so there the clip
-/// also rides in the HTML flavor ([`Clip::html`]).
-fn put_clip(app: &mut Tern, id: u64, clip: Clip, png_bytes: Option<Vec<u8>>) {
-	let png_bytes = png_bytes.or_else(|| png(app, id, Some(&clip.ids)));
-	let image = png_bytes.as_deref().and_then(bitmap);
+/// Puts `clip` on the pasteboard in one write: the canvas's own flavor, its
+/// text and a picture (`picture`, else drawn from the clip's shapes while
+/// they exist; [`pictures::copy`]): natively once the picture is drawn
+/// (without it when it does not draw), in the browser at once, inside the
+/// copy's gesture. The web's Clipboard API carries no custom flavor, so
+/// there the clip also rides in the HTML flavor ([`Clip::html`]).
+fn put_clip(app: &mut Tern, id: u64, clip: Clip, picture: Option<Picture>) {
+	let picture = picture.or_else(|| self::picture(app, id, Some(&clip.ids)));
 	let html = cfg!(wasm).then(|| clip.html());
-	app.system.set_clipboard(ClipboardData {
+	let data = ClipboardData {
 		text: clip.text,
 		html,
-		image,
 		custom: vec![(CLIP_TYPE.to_owned(), clip.data)],
 		..ClipboardData::default()
+	};
+	let Some(picture) = picture else {
+		app.system.set_clipboard(data);
+		return;
+	};
+	#[cfg(native)]
+	let plain = data.clone();
+	let scale = f64::from(export::SCALE);
+	pictures::copy(app, picture, scale, data, move |app: &mut Tern, data| {
+		#[cfg(native)]
+		let data = data.or(Some(plain));
+		if let Some(data) = data {
+			app.system.set_clipboard(data);
+		}
 	});
 }
 
@@ -1044,7 +1077,7 @@ fn cut(app: &mut Tern, id: u64) -> bool {
 	if ids.is_empty() {
 		return false;
 	}
-	let picture = png(app, id, Some(&ids));
+	let picture = picture(app, id, Some(&ids));
 	let Some(clip) = CanvasView::cut(app, id) else {
 		return false;
 	};
@@ -1310,10 +1343,19 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 #[cfg(wasm)]
 const fn export_dialog(_: &mut Tern, _: u64, _: Export) {}
 
+/// What an export writes: bytes, or a picture to draw first (PNG).
+#[cfg(native)]
+enum Exported {
+	/// The file's bytes.
+	Bytes(Vec<u8>),
+	/// The picture whose pixels the PNG holds.
+	Picture(Picture),
+}
+
 /// Canvas `id` as `what`: the selection (else the whole canvas) for the
 /// pictures, the whole canvas for the canvas file.
 #[cfg(native)]
-fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String> {
+fn exported(app: &mut Tern, id: u64, what: Export) -> Result<Exported, String> {
 	let dark = app.theme == Theme::Dark;
 	let Tern { stage, annotator, ui, .. } = app;
 	let editor = view_of(stage, annotator, id)
@@ -1323,23 +1365,51 @@ fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String
 	let ids = (!selection.is_empty()).then_some(selection.as_slice());
 	let options = export::Options::default();
 	match what {
-		Export::Png => export::png(editor.doc(), ids, dark, &options, &mut ui.fonts, export::SCALE),
-		Export::Svg => {
-			export::svg(editor.doc(), ids, dark, &options, &mut ui.fonts).map(String::into_bytes)
+		Export::Png => {
+			export::picture(editor.doc(), ids, dark, &options, &mut ui.fonts, export::SCALE)
+				.map(Exported::Picture)
 		},
-		Export::Canvas => Ok(export::file(editor.doc())),
+		Export::Svg => export::svg(editor.doc(), ids, dark, &options, &mut ui.fonts)
+			.map(|svg| Exported::Bytes(svg.into_bytes())),
+		Export::Canvas => Ok(Exported::Bytes(export::file(editor.doc()))),
 	}
 	.map_err(|error| error.to_string())
 }
 
-/// Writes block `id` as `what` to `path`; a failure says why.
+/// Writes block `id` as `what` to `path` (a PNG once it is drawn); a
+/// failure says why.
 #[cfg(native)]
 fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
-	let written = export_bytes(app, id, what).and_then(|bytes| {
-		crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes.as_slice())])
-			.map(|_| ())
-			.map_err(|error| error.to_string())
-	});
+	match exported(app, id, what) {
+		Ok(Exported::Bytes(bytes)) => {
+			let written = save_export(path, &bytes);
+			export_written(app, path, written);
+		},
+		Ok(Exported::Picture(picture)) => {
+			let size = picture.size;
+			let path = path.to_owned();
+			app.ui.picture(picture, move |app: &mut Tern, pixels| {
+				let written = export::png(size, pixels)
+					.map_err(|error| error.to_string())
+					.and_then(|bytes| save_export(&path, &bytes));
+				export_written(app, &path, written);
+			});
+		},
+		Err(error) => export_written(app, path, Err(error)),
+	}
+}
+
+/// Saves `bytes` to `path`.
+#[cfg(native)]
+fn save_export(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+	crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes)])
+		.map(|_| ())
+		.map_err(|error| error.to_string())
+}
+
+/// Says why writing an export to `path` failed, when it did.
+#[cfg(native)]
+fn export_written(app: &mut Tern, path: &std::path::Path, written: Result<(), String>) {
 	if let Err(error) = written {
 		let name = path
 			.file_name()
@@ -1358,17 +1428,18 @@ fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
 fn copy_png(app: &mut Tern, id: u64) {
 	let selection = selection(app, id);
 	let ids = (!selection.is_empty()).then_some(selection.as_slice());
-	let Some(image) = png(app, id, ids).as_deref().and_then(bitmap) else {
-		stencil_kit::toast_level(
-			&mut app.ui,
-			ToastLevel::Info,
-			&tr!("blocks.canvas.nothing_to_copy"),
-			&tr!("blocks.canvas.the_canvas_is_empty"),
-		);
+	let Some(picture) = picture(app, id, ids) else {
+		nothing_to_copy(app);
 		return;
 	};
-	app.system
-		.set_clipboard(ClipboardData { image: Some(image), ..ClipboardData::default() });
+	let scale = f64::from(export::SCALE);
+	pictures::copy(app, picture, scale, ClipboardData::default(), |app: &mut Tern, data| {
+		if let Some(data) = data {
+			app.system.set_clipboard(data);
+		} else {
+			nothing_to_copy(app);
+		}
+	});
 }
 
 /// The pane menu's canvas rows for block `id`: export and copy as a

@@ -12,7 +12,10 @@ use stencil_image::encode_png;
 use stencil_math::{Size, Vec2};
 use stencil_textbuf::Transaction;
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui};
+use stencil_ui::{
+	HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui,
+	gfx::{Gpu, Renderer},
+};
 use stencil_webview::{WebDocument as _, WebEvent};
 
 use super::*;
@@ -34,6 +37,8 @@ struct App {
 	larger: bool,
 	/// Pictures it was asked to show large.
 	large:  u32,
+	/// The GPU pictures ([`Ui::picture`]) draw on, once one is asked for.
+	gpu:    Option<(Gpu, Renderer)>,
 }
 
 impl HasUi for App {
@@ -75,8 +80,8 @@ impl EditorHost for App {
 		self.active += 1;
 	}
 
-	fn copy_image(&mut self, _id: u64, image: &Bitmap) {
-		self.copied = Some((image.width, image.height));
+	fn copy_image(&mut self, _id: u64, data: stencil_ui::ClipboardData) {
+		self.copied = data.image.map(|image| (image.width, image.height));
 	}
 
 	fn view_image(&mut self, _id: u64) -> bool {
@@ -101,7 +106,16 @@ fn app(kind: Kind) -> App {
 	ui.append(body, host);
 	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Wake::Noop);
 	view.ensure_image(&mut ui);
-	App { ui, view: Some(view), copied: None, picks: 0, active: 0, larger: false, large: 0 }
+	App {
+		ui,
+		view: Some(view),
+		copied: None,
+		picks: 0,
+		active: 0,
+		larger: false,
+		large: 0,
+		gpu: None,
+	}
 }
 
 impl App {
@@ -125,17 +139,26 @@ impl App {
 			.load(ui, Arc::from(bytes), name, &waker);
 	}
 
-	/// One frame at `now`: layout, due timers, then the view's tick.
+	/// One frame at `now`: layout, due timers, then the view's tick; painted
+	/// on the GPU when a picture waits for a paint (as a window paints).
 	fn frame(&mut self, now: f64) -> bool {
 		self.ui.update(now);
 		stencil_ui::run_callbacks(self);
-		let Self { ui, view, .. } = self;
+		let Self { ui, view, gpu, .. } = self;
 		let more = view
 			.as_mut()
 			.and_then(FileView::image_mut)
 			.expect("mounted")
 			.tick(ui, now);
-		self.ui.update(now);
+		ui.update(now);
+		if ui.capture_pending() {
+			let (gpu, renderer) = gpu.get_or_insert_with(|| {
+				let gpu = Gpu::new().expect("GPU");
+				let renderer = Renderer::new(&gpu);
+				(gpu, renderer)
+			});
+			ui.scene(gpu, renderer);
+		}
 		more
 	}
 
@@ -521,6 +544,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let now = app.until(now, "the SVG pixel", |a| a.image().facts().pointer.is_some());
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(255, 0, 0, 255))));
 	copy_image(&mut app, 1);
+	let now = app.until(now, "the copied SVG", |a| a.copied.is_some());
 	assert_eq!(app.copied, Some((200, 100)));
 	// A zoom changes only the painter's pose: the drawing is ready while
 	// the camera moves, with no settle timer or raster upload to wait for.

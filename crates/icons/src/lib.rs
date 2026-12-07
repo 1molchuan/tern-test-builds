@@ -12,9 +12,8 @@
 //! `<svg>` element whose painter draws retained geometry fitted to the
 //! element's box with its computed `stroke` and `stroke-width` (kit's `.ico`
 //! rule) or `color`, or, for a color icon, its own paint (a mixed icon's
-//! `currentColor` parts in `color`). [`IconSet::mask`] rasterizes one outside
-//! a document (native menu and tray icons). Widgets that take an icon of any
-//! set store it as an [`AnyIcon`].
+//! `currentColor` parts in `color`). Widgets that take an icon of any set
+//! store it as an [`AnyIcon`].
 //!
 //! ```ignore
 //! use stencil_icons::Icon;
@@ -42,7 +41,6 @@ use std::{
 
 pub use files::Entry;
 pub use paint::IconHandle;
-use stencil_color::Rgba8;
 /// Re-exported for generated sets: the `viewBox` size type
 /// ([`stencil_math::Size`]).
 pub use stencil_math::Size;
@@ -111,14 +109,6 @@ pub trait IconSet: Copy + 'static {
 	/// The icon as an [`AnyIcon`], for widgets that take icons of any set.
 	fn any(self) -> AnyIcon {
 		AnyIcon(self.data())
-	}
-
-	/// The icon rasterized to `size` pixels as a straight-alpha RGBA mask:
-	/// black, with coverage in alpha, stroked at the kit's `.ico` weight
-	/// (1.45 at 16 px, scaled with the size). `width * height` pixels,
-	/// row-major from the top-left; empty for an empty size.
-	fn mask(self, size: [u32; 2]) -> Vec<Rgba8> {
-		paint::mask(self.any(), size)
 	}
 }
 

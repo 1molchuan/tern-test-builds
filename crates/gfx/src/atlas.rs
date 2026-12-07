@@ -7,11 +7,12 @@
 use std::collections::hash_map::Entry;
 
 use stencil_hash::HashMap;
+use stencil_math::Rect;
 
 use crate::{
-	Gpu,
+	Filter, Gpu, Layer, Renderer,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
-	scene::{GlyphImage, GlyphKey, GlyphSource, Scene},
+	scene::{GlyphImage, GlyphKey, GlyphScene, GlyphSource, Scene},
 };
 
 /// Atlas page edge in texels.
@@ -173,12 +174,13 @@ impl Sheet {
 		}
 		let mut commands = gpu.device.commands();
 		commands.copy(&TextureCopy {
-			src:    &self.texture,
-			src_at: [0, 0],
-			dst:    &texture,
-			dst_at: [0, 0],
-			size:   [self.edge, self.edge],
-			layers: old,
+			src:       &self.texture,
+			src_at:    [0, 0],
+			dst:       &texture,
+			dst_at:    [0, 0],
+			size:      [self.edge, self.edge],
+			layers:    old,
+			dst_layer: 0,
 		});
 		gpu.device.submit([commands], None);
 		self.texture = texture;
@@ -274,20 +276,46 @@ impl<'a> GlyphPass<'a> {
 		Self { source, collect: None }
 	}
 
-	/// Rasterizes `key`, collecting (and rasterizing the batch) on the first
-	/// miss if collecting. Another page eviction can expose misses after
-	/// collection.
-	fn rasterize(&mut self, atlas: &mut Atlas, key: GlyphKey) -> Option<GlyphImage> {
+	/// Rasterizes `key`, or takes the scene the GPU draws it from, collecting
+	/// (and rasterizing the batch) on the first miss if collecting. Another
+	/// page eviction can expose misses after collection.
+	fn rasterize(&mut self, atlas: &mut Atlas, key: GlyphKey) -> Option<Miss> {
 		if let Some(collect) = self.collect.take() {
 			collect(atlas);
 			atlas.rasterize_queued(self.source);
 		}
-		match atlas.batch_keys.remove(&key) {
+		let batched = atlas.batch_keys.remove(&key);
+		if let Some(scene) = self.source.scene(key) {
+			return Some(Miss::Scene(Box::new(scene)));
+		}
+		match batched {
 			Some(at) => atlas.batch[at].1.take(),
 			None => self.source.rasterize(key),
 		}
+		.map(Miss::Image)
 	}
 }
+
+/// What fills a missed glyph's slot.
+enum Miss {
+	/// A bitmap uploaded from memory.
+	Image(GlyphImage),
+	/// A scene the GPU draws into the slot ([`Painter::paint`]).
+	Scene(Box<GlyphScene>),
+}
+
+/// Painter atlas pages: a glyph scene draws no glyph runs, so the painter's
+/// own atlas stays at its smallest.
+const PAINTER_ATLAS: AtlasGeometry =
+	AtlasGeometry { page: 16, mono_pages: 1, color_pages: 1 };
+
+/// A color matrix (straight RGBA rows, bias last) that keeps alpha and
+/// makes the color white: premultiplied, every channel is the alpha, so an
+/// A8 target keeps the coverage.
+const WHITE: [[f32; 5]; 4] =
+	[[0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 0.0, 1.0], [
+		0.0, 0.0, 0.0, 1.0, 0.0,
+	]];
 
 /// Glyph cache over the A8 and RGBA atlases, filled lazily from a
 /// [`GlyphSource`].
@@ -311,6 +339,8 @@ pub struct Atlas {
 	textures:   u64,
 	/// Glyphs that found no room (every page in use this frame) so far.
 	unplaced:   u64,
+	/// Draws [`GlyphScene`]s for their slots, made on the first one.
+	painter:    Option<Box<Painter>>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -360,6 +390,7 @@ impl Atlas {
 			epoch:                0,
 			textures:             0,
 			unplaced:             0,
+			painter:              None,
 			#[cfg(test)]
 			lookups:              0,
 		}
@@ -531,26 +562,36 @@ impl Atlas {
 			sheet.pages[slot.page as usize].last_used = frame;
 			return Some(slot);
 		}
-		let Some(img) = glyphs.rasterize(self, key) else {
+		let Some(miss) = glyphs.rasterize(self, key) else {
 			self.glyphs.insert(key.0, None);
 			return None;
 		};
-		if img.width == 0 || img.height == 0 {
+		let (width, height, left, top, color) = match &miss {
+			Miss::Image(img) => (img.width, img.height, img.left, img.top, img.color),
+			Miss::Scene(glyph) => (glyph.width, glyph.height, glyph.left, glyph.top, glyph.color),
+		};
+		if width == 0 || height == 0 {
 			self.glyphs.insert(key.0, None);
 			return None;
 		}
-		let color = img.color;
 		let sheet = if color {
 			&mut self.color
 		} else {
 			&mut self.mono
 		};
-		let (w, h) = (img.width.min(sheet.edge - 1), img.height.min(sheet.edge - 1));
-		let stride = img.width.checked_mul(sheet.bpp);
-		let bytes = stride.and_then(|s| (s as usize).checked_mul(img.height as usize));
-		let Some(stride) = stride.filter(|_| bytes.is_some_and(|n| img.data.len() >= n)) else {
-			self.glyphs.insert(key.0, None);
-			return None;
+		let (w, h) = (width.min(sheet.edge - 1), height.min(sheet.edge - 1));
+		// A bitmap's row bytes; a scene has none.
+		let stride = match &miss {
+			Miss::Image(img) => {
+				let stride = width.checked_mul(sheet.bpp);
+				let bytes = stride.and_then(|s| (s as usize).checked_mul(height as usize));
+				let Some(stride) = stride.filter(|_| bytes.is_some_and(|n| img.data.len() >= n)) else {
+					self.glyphs.insert(key.0, None);
+					return None;
+				};
+				stride
+			},
+			Miss::Scene(_) => 0,
 		};
 		if w == 0 || h == 0 {
 			self.glyphs.insert(key.0, None);
@@ -574,11 +615,19 @@ impl Atlas {
 			self.unplaced += 1;
 			return None;
 		};
-		gpu.device.write_texture(
-			&sheet.texture,
-			&TextureWrite { at: [x, y], size: [w, h], layer: page, mip: 0, stride },
-			&img.data,
-		);
+		match miss {
+			Miss::Image(img) => gpu.device.write_texture(
+				&sheet.texture,
+				&TextureWrite { at: [x, y], size: [w, h], layer: page, mip: 0, stride },
+				&img.data,
+			),
+			Miss::Scene(glyph) => {
+				let painter = self
+					.painter
+					.get_or_insert_with(|| Box::new(Painter::new(gpu)));
+				painter.paint(gpu, *glyph, &sheet.texture, page, [x, y], [w, h]);
+			},
+		}
 		if let Some(p) = evicted {
 			tracing::debug!(page = p, color, "evicting a glyph atlas page");
 			self
@@ -586,8 +635,89 @@ impl Atlas {
 				.retain(|_, s| s.is_none_or(|s| s.color != color || s.page != p));
 			self.epoch += 1;
 		}
-		let slot = GlyphSlot { page, x, y, w, h, left: img.left, top: img.top, color };
+		let slot = GlyphSlot { page, x, y, w, h, left, top, color };
 		self.glyphs.insert(key.0, Some(slot));
 		Some(slot)
+	}
+}
+
+/// Draws [`GlyphScene`]s into atlas slots: a renderer of its own and, per
+/// atlas format, one target every glyph draws into the top-left corner of,
+/// a power of two on each side that grows to the largest glyph seen, so a
+/// run of new glyphs allocates no texture per glyph.
+#[derive(Debug)]
+struct Painter {
+	renderer: Renderer,
+	/// The RGBA target.
+	color:    Option<gpu::Texture>,
+	/// The A8 target.
+	mono:     Option<gpu::Texture>,
+}
+
+impl Painter {
+	fn new(gpu: &Gpu) -> Self {
+		Self {
+			renderer: Renderer::with_atlas_geometry(gpu, PAINTER_ATLAS),
+			color:    None,
+			mono:     None,
+		}
+	}
+
+	/// Draws `glyph` and copies its `size` texels into `page` of the atlas
+	/// array `dst` at `at`, in one submission after the uploads queued so
+	/// far: no texel visits the CPU. A glyph for the A8 atlas is drawn
+	/// white ([`WHITE`]) into an A8 target, which keeps its alpha.
+	fn paint(
+		&mut self,
+		gpu: &Gpu,
+		glyph: GlyphScene,
+		dst: &gpu::Texture,
+		page: u32,
+		at: [u32; 2],
+		size: [u32; 2],
+	) {
+		let _span = tracing::trace_span!("glyph_scene", width = size[0], height = size[1]).entered();
+		let mut scene = glyph.scene;
+		let (format, target) = if glyph.color {
+			(Format::Rgba8, &mut self.color)
+		} else {
+			let mut layer = Layer::new(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32));
+			layer.filters.push(Filter::ColorMatrix(WHITE));
+			let mut white = Scene::new();
+			white.push_layer(layer);
+			white.append(&mut scene);
+			white.pop_layer();
+			scene = white;
+			(Format::R8, &mut self.mono)
+		};
+		let max = gpu.device.caps().max_texture_size;
+		let fits = |t: &gpu::Texture| {
+			let [w, h] = t.size();
+			size[0] <= w && size[1] <= h
+		};
+		if !target.as_ref().is_some_and(fits) {
+			let old = target.as_ref().map_or([0; 2], |t| t.size());
+			let edge = |i: usize| size[i].next_power_of_two().max(old[i]).min(max);
+			tracing::debug!(width = edge(0), height = edge(1), ?format, "glyph painter target");
+			*target = Some(gpu.device.texture(&TextureDesc::new(
+				"glyph painter target",
+				format,
+				[edge(0), edge(1)],
+				Uses::TARGET | Uses::COPY_SRC,
+			)));
+		}
+		let Some(target) = target else {
+			return;
+		};
+		let copy = TextureCopy {
+			src: target,
+			src_at: [0, 0],
+			dst,
+			dst_at: at,
+			size,
+			layers: 1,
+			dst_layer: page,
+		};
+		self.renderer.paint_glyph(gpu, &scene, &copy);
 	}
 }

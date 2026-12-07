@@ -103,12 +103,13 @@ pub use self::{
 	input::{button, pencil, phase, pointer},
 	measure::Measurer,
 	menu::{MenuCommand, menu_items},
-	pasteboard::read,
+	pasteboard::{Incoming, read},
 };
 use crate::{
 	camera::Scrolling,
 	editor::{
-		Button, Clip, Command, Editor, Measure, MenuFacts, Paste, Picture, Request, StyleEdit, Tool,
+		Button, Clip, Command, Decoded, Editor, Measure, MenuFacts, Paste, Picture, Request,
+		StyleEdit, SvgPicture, Tool,
 	},
 	export::{self, ExportError},
 	model::{Change, Form, Look, Paper, Snapshot},
@@ -537,28 +538,42 @@ impl CanvasView {
 		Ref::map(self.inner.state.borrow(), |s| &s.editor)
 	}
 
-	/// The selection (else every shape) as `format` in the light or `dark`
-	/// theme, its text laid out with `fonts` (the document's `ui.fonts`):
-	/// what Copy as and Export as hand over.
+	/// The selection (else every shape) as a standalone SVG ([`export::svg`])
+	/// in the light or `dark` theme, its text laid out with `fonts` (the
+	/// document's `ui.fonts`): what Copy as SVG and Export as SVG hand over.
 	///
 	/// # Errors
-	/// [`ExportError::Empty`] when nothing paints, and the encoders'
-	/// errors ([`export::png`]).
+	/// [`ExportError::Empty`] when nothing paints.
+	pub fn svg(&self, dark: bool, fonts: &mut FontSystem) -> Result<String, ExportError> {
+		self.export(|doc, ids, options| export::svg(doc, ids, dark, options, fonts))
+	}
+
+	/// The selection (else every shape) as a picture at [`export::SCALE`]
+	/// ([`export::picture`]) in the light or `dark` theme, its text laid out
+	/// with `fonts` (the document's `ui.fonts`): what Copy as PNG and Export
+	/// as PNG draw ([`Ui::picture`]) and encode ([`export::png`]).
+	///
+	/// # Errors
+	/// [`ExportError::Empty`] when nothing paints.
 	pub fn picture(
 		&self,
-		format: ImageFormat,
 		dark: bool,
 		fonts: &mut FontSystem,
-	) -> Result<Vec<u8>, ExportError> {
+	) -> Result<stencil_ui::picture::Picture, ExportError> {
+		self
+			.export(|doc, ids, options| export::picture(doc, ids, dark, options, fonts, export::SCALE))
+	}
+
+	/// Runs `f` on the document, the selection (`None`: nothing selected)
+	/// and the default export options.
+	fn export<R>(
+		&self,
+		f: impl FnOnce(&crate::doc::Doc, Option<&[crate::model::Id]>, &export::Options) -> R,
+	) -> R {
 		let st = self.inner.state.borrow();
 		let selection = st.editor.selection();
 		let ids = (!selection.is_empty()).then_some(selection);
-		let doc = st.editor.doc();
-		let options = export::Options::default();
-		match format {
-			ImageFormat::Svg => export::svg(doc, ids, dark, &options, fonts).map(String::into_bytes),
-			ImageFormat::Png => export::png(doc, ids, dark, &options, fonts, export::SCALE),
-		}
+		f(st.editor.doc(), ids, &export::Options::default())
 	}
 
 	/// Gives the canvas the keyboard.
@@ -677,22 +692,22 @@ impl CanvasView {
 		// ⇧⌘V on a canvas mapping its own keys pastes in place.
 		let in_place = in_place || std::mem::take(&mut inner.state.borrow_mut().in_place);
 		let fonts = SvgFonts::of(&mut app.ui().fonts);
-		let Some(paste) = read(board, &fonts) else {
+		let Some(incoming) = read(board, &fonts) else {
 			return false;
 		};
-		Self::edit(app, key, |e, m| {
+		land(app, key, incoming, move |e, paste, m| {
 			if in_place {
 				e.paste_in_place(paste, m)
 			} else {
 				e.paste(paste, at, m)
 			}
 		})
-		.unwrap_or(false)
 	}
 
 	/// Inserts the image files among `files` (their bytes), laid out
 	/// together around page point `at` (the view center when `None`) as one
-	/// undo step; `false` when none is an image the canvas reads.
+	/// undo step, once any SVG among them is drawn; `false` when none is an
+	/// image the canvas reads.
 	pub fn paste_images<A: CanvasHost>(
 		app: &mut A,
 		key: u64,
@@ -700,18 +715,17 @@ impl CanvasView {
 		at: Option<DVec2>,
 	) -> bool {
 		let fonts = SvgFonts::of(&mut app.ui().fonts);
-		let pictures: Vec<Picture> = files
+		let pictures: Vec<Decoded> = files
 			.into_iter()
-			.filter_map(|bytes| Picture::decode(bytes, &fonts))
+			.filter_map(|bytes| Decoded::read(bytes, &fonts))
 			.collect();
 		if pictures.is_empty() {
 			return false;
 		}
-		Self::edit(app, key, |e, m| {
+		land(app, key, Incoming::Pictures(pictures), move |e, paste, m| {
 			let at = at.map(|p| e.camera().to_view(p));
-			e.paste(Paste::Pictures(pictures), at, m)
+			e.paste(paste, at, m)
 		})
-		.unwrap_or(false)
 	}
 
 	/// Applies an edit made elsewhere to canvas `key`.
@@ -1274,18 +1288,87 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			let origin = inner.sync_size(ui);
 			let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
 			let fonts = SvgFonts::of(&mut ui.fonts);
-			if let Some(paste) = pasteboard::dropped(data, &fonts) {
-				inner
-					.state
-					.borrow_mut()
-					.editor
-					.paste(paste, Some(at), &mut Measurer(&mut ui.fonts));
-			}
+			let incoming = pasteboard::dropped(data, &fonts);
 			ui.focus(inner.surface);
-			settle(app, &inner, true);
+			match incoming {
+				Some(incoming) => {
+					land(app, key, incoming, move |e, paste, m| e.paste(paste, Some(at), m));
+				},
+				None => settle(app, &inner, true),
+			}
 		},
 		_ => {},
 	}
+}
+
+/// Lands `incoming` on canvas `key` through `place` (the editor's paste,
+/// with where it goes): at once, or, with SVG documents among its pictures,
+/// once every one of them is drawn ([`Ui::picture`]), all of them together
+/// and in order, an SVG that does not draw left out. Whether anything
+/// lands (or is on its way).
+fn land<A: CanvasHost>(
+	app: &mut A,
+	key: u64,
+	incoming: Incoming,
+	place: impl FnOnce(&mut Editor, Paste, &mut dyn Measure) -> bool + 'static,
+) -> bool {
+	/// Pictures waiting for their SVGs to be drawn.
+	struct Gathering<F> {
+		/// In paste order; `None` while drawing, or when it did not draw.
+		slots: Vec<Option<Picture>>,
+		/// SVGs still drawing.
+		left:  usize,
+		/// Lands them, once.
+		place: Option<F>,
+	}
+
+	let decoded = match incoming {
+		Incoming::Paste(paste) => {
+			return CanvasView::edit(app, key, |e, m| place(e, paste, m)).unwrap_or(false);
+		},
+		Incoming::Pictures(decoded) => decoded,
+	};
+	let mut slots = Vec::with_capacity(decoded.len());
+	let mut svgs = Vec::new();
+	for decoded in decoded {
+		match decoded {
+			Decoded::Picture(picture) => slots.push(Some(picture)),
+			Decoded::Svg(svg) => {
+				svgs.push((slots.len(), svg));
+				slots.push(None);
+			},
+		}
+	}
+	if svgs.is_empty() {
+		let pictures = slots.into_iter().flatten().collect();
+		return CanvasView::edit(app, key, |e, m| place(e, Paste::Pictures(pictures), m))
+			.unwrap_or(false);
+	}
+	let left = svgs.len();
+	let gathering = Rc::new(RefCell::new(Gathering { slots, left, place: Some(place) }));
+	for (slot, SvgPicture { svg, pixels, size }) in svgs {
+		let gathering = Rc::clone(&gathering);
+		let request = stencil_ui::picture::Picture::new(svg, pixels);
+		app.ui().picture(request, move |app: &mut A, drawn| {
+			let (pictures, place) = {
+				let mut g = gathering.borrow_mut();
+				g.slots[slot] = drawn.and_then(|drawn| Picture::drawn(drawn, size));
+				g.left -= 1;
+				if g.left > 0 {
+					return;
+				}
+				let pictures: Vec<Picture> =
+					std::mem::take(&mut g.slots).into_iter().flatten().collect();
+				(pictures, g.place.take())
+			};
+			if let Some(place) = place
+				&& !pictures.is_empty()
+			{
+				CanvasView::edit(app, key, |e, m| place(e, Paste::Pictures(pictures), m));
+			}
+		});
+	}
+	true
 }
 
 #[cfg(test)]

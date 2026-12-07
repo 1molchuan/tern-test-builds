@@ -424,12 +424,13 @@ impl Canvas {
 					let resolved = self.texture_of(env, *target);
 					for r in self.blend_rects(*target, *rect) {
 						commands.copy(&TextureCopy {
-							src:    resolved,
-							src_at: [r[0], r[1]],
-							dst:    self.texture_of(env, *scratch),
-							dst_at: [r[0] - rect[0], r[1] - rect[1]],
-							size:   [r[2], r[3]],
-							layers: 1,
+							src:       resolved,
+							src_at:    [r[0], r[1]],
+							dst:       self.texture_of(env, *scratch),
+							dst_at:    [r[0] - rect[0], r[1] - rect[1]],
+							size:      [r[2], r[3]],
+							layers:    1,
+							dst_layer: 0,
 						});
 					}
 					let msaa = self.targets.msaa_ops.get(i).copied().flatten();
@@ -549,12 +550,13 @@ impl Canvas {
 					// a reused `dst` held before.
 					let (s, d) = (self.target_of(env, *src), self.target_of(env, *dst));
 					commands.copy(&TextureCopy {
-						src:    &s.texture,
-						src_at: [0, 0],
-						dst:    &d.texture,
-						dst_at: [0, 0],
-						size:   [(extent[0] + 1).min(s.w).min(d.w), (extent[1] + 1).min(s.h).min(d.h)],
-						layers: 1,
+						src:       &s.texture,
+						src_at:    [0, 0],
+						dst:       &d.texture,
+						dst_at:    [0, 0],
+						size:      [(extent[0] + 1).min(s.w).min(d.w), (extent[1] + 1).min(s.h).min(d.h)],
+						layers:    1,
+						dst_layer: 0,
 					});
 				},
 				// Ops reading frame data were skipped above without it.
@@ -628,12 +630,13 @@ impl Canvas {
 		}
 		drop(self.begin_cleared(env, commands, Tex::Frame, [new.w, new.h], stamp));
 		commands.copy(&TextureCopy {
-			src:    &old.texture,
-			src_at: shift.src,
-			dst:    &new.texture,
-			dst_at: shift.dst,
-			size:   shift.extent,
-			layers: 1,
+			src:       &old.texture,
+			src_at:    shift.src,
+			dst:       &new.texture,
+			dst_at:    shift.dst,
+			size:      shift.extent,
+			layers:    1,
+			dst_layer: 0,
 		});
 		1
 	}

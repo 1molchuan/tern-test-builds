@@ -18,7 +18,7 @@ use stencil_media::SvgFonts;
 use stencil_ui::Clipboard;
 
 use crate::{
-	editor::{CLIP_TYPE, Clip, Paste, Picture},
+	editor::{CLIP_TYPE, Clip, Decoded, Paste, Picture, SvgPicture},
 	freeform,
 	model::Ids,
 };
@@ -43,18 +43,28 @@ const IMAGE_TYPES: &[&str] = &[
 	"image/tiff",
 ];
 
+/// What a paste or a drop brings ([`read`], [`dropped`]).
+#[derive(Debug)]
+pub enum Incoming {
+	/// Shapes or text, ready for the editor.
+	Paste(Paste),
+	/// Pictures laid out together, in order, once every SVG among them is
+	/// drawn.
+	Pictures(Vec<Decoded>),
+}
+
 /// What pasting `board` puts on a canvas (see the module docs).
 ///
 /// `None` when it holds nothing a canvas shows. Reads its standard flavors
 /// ([`Clipboard::data`]) at most once: decoding the bitmap can be slow.
 /// SVG text draws in `fonts` (the document's [`SvgFonts`]).
-pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
+pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Incoming> {
 	let types = board.types();
 	let has = |kind: &str| types.iter().any(|t| t == kind);
 	if has(CLIP_TYPE)
 		&& let Some((_, bytes)) = board.flavors(&[CLIP_TYPE]).into_iter().next()
 	{
-		return Some(Paste::Clip(bytes));
+		return Some(Incoming::Paste(Paste::Clip(bytes)));
 	}
 	if types.iter().any(|t| freeform::native(t)) {
 		let wanted: Vec<&str> = types
@@ -64,16 +74,16 @@ pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
 			.collect();
 		// The importer's ids only need to be distinct: a paste mints its own.
 		if let Some(import) = freeform::import(board.flavors(&wanted), &mut Ids::new(1)) {
-			return Some(Paste::Shapes(import));
+			return Some(Incoming::Paste(Paste::Shapes(import)));
 		}
 	}
 	let standard = board.data();
 	if let Some(bytes) = standard.html.as_deref().and_then(Clip::from_html) {
-		return Some(Paste::Clip(bytes));
+		return Some(Incoming::Paste(Paste::Clip(bytes)));
 	}
 	let pictures = files(&standard.files, fonts);
 	if !pictures.is_empty() {
-		return Some(Paste::Pictures(pictures));
+		return Some(Incoming::Pictures(pictures));
 	}
 	let raw: Vec<&str> = IMAGE_TYPES.iter().copied().filter(|t| has(t)).collect();
 	let mut flavored = if raw.is_empty() {
@@ -84,13 +94,14 @@ pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
 	flavored.sort_by_key(|(kind, _)| raw.iter().position(|t| t == kind));
 	let picture = flavored
 		.into_iter()
-		.find_map(|(_, bytes)| Picture::decode(bytes, fonts))
+		.find_map(|(_, bytes)| Decoded::read(bytes, fonts))
 		.or_else(|| {
 			let image = standard.image.as_ref()?;
 			Picture::bitmap(image.width, image.height, image.scale, &image.pixels)
+				.map(Decoded::Picture)
 		});
 	if let Some(picture) = picture {
-		return Some(Paste::Pictures(vec![picture]));
+		return Some(Incoming::Pictures(vec![picture]));
 	}
 	let text = standard
 		.text
@@ -102,25 +113,25 @@ pub fn read(board: &dyn Clipboard, fonts: &SvgFonts) -> Option<Paste> {
 
 /// What a system drag drops: its image files and blobs laid out together,
 /// else its text, else its links (one per line). SVG text draws in `fonts`.
-pub fn dropped(data: stencil_ui::DragData, fonts: &SvgFonts) -> Option<Paste> {
+pub fn dropped(data: stencil_ui::DragData, fonts: &SvgFonts) -> Option<Incoming> {
 	let mut pictures = files(&data.files, fonts);
 	pictures.extend(
 		data
 			.blobs
 			.into_iter()
-			.filter_map(|blob| Picture::decode(blob.bytes.to_vec(), fonts)),
+			.filter_map(|blob| Decoded::read(blob.bytes.to_vec(), fonts)),
 	);
 	if !pictures.is_empty() {
-		return Some(Paste::Pictures(pictures));
+		return Some(Incoming::Pictures(pictures));
 	}
 	if let Some(text) = data.text.filter(|t| !t.trim().is_empty()) {
 		return Some(text_or_svg(text, fonts));
 	}
-	(!data.urls.is_empty()).then(|| Paste::Text(data.urls.join("\n")))
+	(!data.urls.is_empty()).then(|| Incoming::Paste(Paste::Text(data.urls.join("\n"))))
 }
 
 /// The image files among `paths`, read from disk.
-fn files(paths: &[PathBuf], fonts: &SvgFonts) -> Vec<Picture> {
+fn files(paths: &[PathBuf], fonts: &SvgFonts) -> Vec<Decoded> {
 	paths
 		.iter()
 		.filter_map(|path| {
@@ -128,15 +139,15 @@ fn files(paths: &[PathBuf], fonts: &SvgFonts) -> Vec<Picture> {
 				.inspect_err(|e| tracing::debug!(path = %path.display(), %e, "file unread"))
 				.ok()
 		})
-		.filter_map(|bytes| Picture::decode(bytes, fonts))
+		.filter_map(|bytes| Decoded::read(bytes, fonts))
 		.collect()
 }
 
 /// SVG markup as a picture, other text as a text box.
-fn text_or_svg(text: String, fonts: &SvgFonts) -> Paste {
-	match Picture::svg(&text, fonts) {
-		Some(picture) => Paste::Pictures(vec![picture]),
-		None => Paste::Text(text),
+fn text_or_svg(text: String, fonts: &SvgFonts) -> Incoming {
+	match SvgPicture::parse(&text, fonts) {
+		Some(svg) => Incoming::Pictures(vec![Decoded::Svg(svg)]),
+		None => Incoming::Paste(Paste::Text(text)),
 	}
 }
 
@@ -200,12 +211,12 @@ mod tests {
 	use super::*;
 
 	/// [`super::read`] with a registry without registered faces.
-	fn read(board: &dyn Clipboard) -> Option<Paste> {
+	fn read(board: &dyn Clipboard) -> Option<Incoming> {
 		super::read(board, &SvgFonts::from_system(FontSystem::new()))
 	}
 
 	/// [`super::dropped`] with a registry without registered faces.
-	fn dropped(data: stencil_ui::DragData) -> Option<Paste> {
+	fn dropped(data: stencil_ui::DragData) -> Option<Incoming> {
 		super::dropped(data, &SvgFonts::from_system(FontSystem::new()))
 	}
 
@@ -227,9 +238,16 @@ mod tests {
 		bytes
 	}
 
-	fn pictures(paste: Option<Paste>) -> Vec<Picture> {
-		match paste {
-			Some(Paste::Pictures(p)) => p,
+	/// The pictures `incoming` brings, every one ready.
+	fn pictures(incoming: Option<Incoming>) -> Vec<Picture> {
+		match incoming {
+			Some(Incoming::Pictures(p)) => p
+				.into_iter()
+				.map(|d| match d {
+					Decoded::Picture(p) => p,
+					Decoded::Svg(svg) => panic!("an SVG to draw: {svg:?}"),
+				})
+				.collect(),
 			other => panic!("not pictures: {other:?}"),
 		}
 	}
@@ -244,7 +262,7 @@ mod tests {
 			text: Some("hi".into()),
 			..ClipboardData::default()
 		};
-		assert!(matches!(read(&board), Some(Paste::Clip(b)) if b.starts_with(b"{")));
+		assert!(matches!(read(&board), Some(Incoming::Paste(Paste::Clip(b))) if b.starts_with(b"{")));
 	}
 
 	#[test]
@@ -263,7 +281,7 @@ mod tests {
 			image: Some(bitmap(1, 1, 1.0)),
 			..ClipboardData::default()
 		};
-		assert!(matches!(read(&board), Some(Paste::Clip(b)) if b == clip.data));
+		assert!(matches!(read(&board), Some(Incoming::Paste(Paste::Clip(b))) if b == clip.data));
 		assert_eq!(strip_html(&html), "a < b & c\nnext", "other apps get the text");
 	}
 
@@ -306,19 +324,23 @@ mod tests {
 	fn text_pastes_as_text_svg_markup_as_a_picture_and_bare_html_as_its_text() {
 		let text = |t: &str| ClipboardData { text: Some(t.into()), ..ClipboardData::default() };
 		assert!(
-			matches!(read(&text("https://tldraw.dev")), Some(Paste::Text(t)) if t == "https://tldraw.dev")
+			matches!(read(&text("https://tldraw.dev")), Some(Incoming::Paste(Paste::Text(t))) if t == "https://tldraw.dev")
 		);
 		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
-		let got = pictures(read(&text(svg)));
-		assert_eq!(
-			(got[0].size, got[0].mime.as_str()),
-			(stencil_math::DVec2::new(30.0, 10.0), "image/png")
-		);
+		let Some(Incoming::Pictures(got)) = read(&text(svg)) else {
+			panic!("pictures")
+		};
+		let [Decoded::Svg(got)] = got.as_slice() else {
+			panic!("one SVG to draw: {got:?}")
+		};
+		assert_eq!((got.size, got.pixels), (stencil_math::DVec2::new(30.0, 10.0), [60, 20]));
 		let html = ClipboardData {
 			html: Some("<p>One</p><p>Two &amp; <b>three</b></p><script>x()</script>".into()),
 			..ClipboardData::default()
 		};
-		assert!(matches!(read(&html), Some(Paste::Text(t)) if t == "One\nTwo & three"));
+		assert!(
+			matches!(read(&html), Some(Incoming::Paste(Paste::Text(t))) if t == "One\nTwo & three")
+		);
 		assert!(read(&text("  \n")).is_none());
 	}
 
@@ -344,7 +366,7 @@ mod tests {
 			..stencil_ui::DragData::default()
 		};
 		assert!(
-			matches!(dropped(links), Some(Paste::Text(t)) if t == "https://a.example\nhttps://b.example")
+			matches!(dropped(links), Some(Incoming::Paste(Paste::Text(t))) if t == "https://a.example\nhttps://b.example")
 		);
 	}
 }

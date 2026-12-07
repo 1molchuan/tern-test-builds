@@ -16,8 +16,9 @@
 //!   and `web/icon-maskable-512.png`,
 //! - `ios/AppIcon-1024.png` (RGB, no alpha channel).
 //!
-//! Every output is a pure function of the art, so rerunning it rewrites the
-//! same bytes.
+//! The art is drawn on the GPU through the svg-gfx drawing the screen shows
+//! ([`stencil_ui::picture::render`]); on one device every output is a pure
+//! function of the art, so rerunning it rewrites the same bytes.
 
 use std::{
 	borrow::Cow,
@@ -29,8 +30,12 @@ use std::{
 
 use stencil_color::Rgba8;
 use stencil_image::encode_png;
-use stencil_svg::{Options, Tree};
-use stencil_svg_raster::{RasterOptions, Target, rasterize};
+use stencil_media::Svg;
+use stencil_ui::{
+	gfx::{Gpu, Renderer},
+	picture::{Picture, render},
+	text::FontSystem,
+};
 
 /// The PNG sizes written to `png/`.
 const PNG_SIZES: [u32; 8] = [16, 32, 48, 64, 128, 256, 512, 1024];
@@ -84,18 +89,18 @@ fn main() -> ExitCode {
 /// The icon's art, parsed once.
 struct Art {
 	/// The master (macOS grid).
-	main:    Tree,
+	main:    Svg,
 	/// The simplified variant for small sizes, if any.
-	small:   Option<Tree>,
+	small:   Option<Svg>,
 	/// The full-bleed opaque variant.
-	full:    Tree,
+	full:    Svg,
 	/// The browser tab icon.
-	favicon: Tree,
+	favicon: Svg,
 }
 
 impl Art {
 	/// The art for an icon `px` wide on the macOS grid.
-	const fn grid(&self, px: u32) -> &Tree {
+	const fn grid(&self, px: u32) -> &Svg {
 		match &self.small {
 			Some(small) if px <= SMALL_MAX => small,
 			_ => &self.main,
@@ -117,6 +122,7 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 		full:    parse(&dir.join(format!("{stem}-full.svg")))?,
 		favicon: parse(&dir.join("web/favicon.svg"))?,
 	};
+	let mut painter = Painter::new()?;
 
 	// Each grid size renders once and is shared by the PNGs, icns and ico.
 	let mut grid = BTreeMap::new();
@@ -126,7 +132,7 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 		.map(|(_, px, _)| px);
 	for px in PNG_SIZES.into_iter().chain(ICO).chain(icns_png) {
 		if let Entry::Vacant(slot) = grid.entry(px) {
-			slot.insert(png(&render(art.grid(px), px)?, px)?);
+			slot.insert(png(&painter.render(art.grid(px), px)?, px)?);
 		}
 	}
 
@@ -137,7 +143,7 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 	for (ty, px, payload) in ICNS {
 		let data = match payload {
 			Payload::Png => Cow::Borrowed(grid[&px].as_slice()),
-			Payload::Argb => Cow::Owned(argb(&render(art.grid(px), px)?)),
+			Payload::Argb => Cow::Owned(argb(&painter.render(art.grid(px), px)?)),
 		};
 		entries.push((ty, data));
 	}
@@ -145,39 +151,63 @@ fn run(dir: &Path, stem: &str) -> Result<(), String> {
 	write(&dir.join(format!("{stem}.ico")), &ico(&ICO.map(|px| (px, grid[&px].as_slice())))?)?;
 
 	let web = dir.join("web");
-	write(&web.join("favicon-32.png"), &png(&render(&art.favicon, 32)?, 32)?)?;
-	write(&web.join("apple-touch-icon.png"), &png(&render(&art.full, 180)?, 180)?)?;
-	write(&web.join("icon-192.png"), &grid_or_render(&grid, &art.main, 192)?)?;
+	write(&web.join("favicon-32.png"), &png(&painter.render(&art.favicon, 32)?, 32)?)?;
+	write(&web.join("apple-touch-icon.png"), &png(&painter.render(&art.full, 180)?, 180)?)?;
+	write(&web.join("icon-192.png"), &grid_or_render(&grid, &mut painter, &art.main, 192)?)?;
 	write(&web.join("icon-512.png"), &grid[&512])?;
-	write(&web.join("icon-maskable-512.png"), &png(&render(&art.full, 512)?, 512)?)?;
+	write(&web.join("icon-maskable-512.png"), &png(&painter.render(&art.full, 512)?, 512)?)?;
 
-	write(&dir.join("ios/AppIcon-1024.png"), &png_opaque(&render(&art.full, 1024)?, 1024)?)?;
+	write(&dir.join("ios/AppIcon-1024.png"), &png_opaque(&painter.render(&art.full, 1024)?, 1024)?)?;
 	Ok(())
 }
 
-fn parse(path: &Path) -> Result<Tree, String> {
+fn parse(path: &Path) -> Result<Svg, String> {
 	let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-	Tree::from_data(&bytes, &Options::default()).map_err(|err| format!("{}: {err}", path.display()))
+	Svg::parse(&bytes, None).map_err(|err| format!("{}: {err}", path.display()))
 }
 
 /// A size already rendered on the grid, else a fresh render of `svg`.
-fn grid_or_render(grid: &BTreeMap<u32, Vec<u8>>, svg: &Tree, px: u32) -> Result<Vec<u8>, String> {
+fn grid_or_render(
+	grid: &BTreeMap<u32, Vec<u8>>,
+	painter: &mut Painter,
+	svg: &Svg,
+	px: u32,
+) -> Result<Vec<u8>, String> {
 	match grid.get(&px) {
 		Some(bytes) => Ok(bytes.clone()),
-		None => png(&render(svg, px)?, px),
+		None => png(&painter.render(svg, px)?, px),
 	}
 }
 
-/// `svg` (square) rendered `px` × `px`, straight alpha.
-fn render(svg: &Tree, px: u32) -> Result<Vec<Rgba8>, String> {
-	let stencil_math::Size { w, h } = svg.size();
-	if w != h {
-		return Err(format!("art must be square, not {w}×{h}"));
+/// The GPU device the art is drawn on, with its renderer and fonts.
+struct Painter {
+	/// The device.
+	gpu:      Gpu,
+	/// Draws the art's scenes.
+	renderer: Renderer,
+	/// The glyphs of any text in the art.
+	fonts:    FontSystem,
+}
+
+impl Painter {
+	/// Opens the default device.
+	fn new() -> Result<Self, String> {
+		let gpu = Gpu::new().map_err(|err| format!("no GPU: {err}"))?;
+		let renderer = Renderer::new(&gpu);
+		Ok(Self { gpu, renderer, fonts: FontSystem::new() })
 	}
-	let target = Target::Size { width: px, height: px };
-	let pixels = rasterize(svg, &RasterOptions { target, ..Default::default() })
-		.map_err(|err| err.to_string())?;
-	Ok(pixels.data.into_iter().map(|p| p.unpremultiply()).collect())
+
+	/// `svg` (square) rendered `px` × `px`, straight alpha.
+	fn render(&mut self, svg: &Svg, px: u32) -> Result<Vec<Rgba8>, String> {
+		let stencil_math::Size { w, h } = svg.size();
+		if w != h {
+			return Err(format!("art must be square, not {w}×{h}"));
+		}
+		let picture = Picture::new(svg.clone(), [px, px]);
+		render(&self.gpu, &mut self.renderer, &mut self.fonts, &picture)
+			.map(|bitmap| bitmap.unpremultiply().pixels)
+			.ok_or_else(|| format!("cannot draw the art at {px} px"))
+	}
 }
 
 /// `pixels` as an RGBA PNG.

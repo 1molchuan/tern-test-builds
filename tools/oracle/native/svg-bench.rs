@@ -4,7 +4,6 @@
 use std::{hint::black_box, time::Instant};
 
 use stencil_svg::{Options, Tree};
-use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 fn measure<T>(name: &str, mut work: impl FnMut() -> T) {
 	const WARMUP: usize = 3;
@@ -38,7 +37,4 @@ fn svg_microbench() {
 	let source = std::fs::read_to_string(fixture).unwrap();
 	let opts = Options::default();
 	measure("svg_parse", || Tree::from_str(black_box(&source), &opts).unwrap());
-	let tree = Tree::from_str(&source, &opts).unwrap();
-	let render = RasterOptions { target: Target::Scale(2.0), ..RasterOptions::default() };
-	measure("svg_raster", || rasterize(black_box(&tree), &render).unwrap());
 }

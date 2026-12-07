@@ -672,8 +672,8 @@ pub enum Outcome {
 	Wait(Pending),
 }
 
-/// A host tool waiting for terminal output, a Lua coroutine or a process
-/// sample.
+/// A host tool waiting for terminal output, a Lua coroutine, a process
+/// sample, a host's settings or a canvas picture.
 pub enum Pending {
 	/// A terminal's command output.
 	Term(Wait),
@@ -684,6 +684,8 @@ pub enum Pending {
 	Processes(ProcessWait),
 	/// A remote host's daemon answering for its settings.
 	HostPrefs(ops::settings::HostWait),
+	/// A canvas shot's picture being drawn.
+	Shot(super::canvas::ShotWait),
 }
 
 impl Pending {
@@ -695,6 +697,7 @@ impl Pending {
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
 			Self::HostPrefs(wait) => wait.step(app, now),
+			Self::Shot(wait) => wait.step(now),
 		}
 	}
 
@@ -706,6 +709,7 @@ impl Pending {
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
 			Self::HostPrefs(wait) => wait.due(app, now),
+			Self::Shot(wait) => wait.due(now),
 		}
 	}
 
@@ -716,6 +720,7 @@ impl Pending {
 			Self::Term(wait) => deadline(wait),
 			Self::Processes(wait) => wait.deadline(),
 			Self::HostPrefs(wait) => wait.deadline(),
+			Self::Shot(wait) => wait.deadline(),
 		}
 	}
 
@@ -727,6 +732,7 @@ impl Pending {
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
 			Self::HostPrefs(wait) => wait.deadline(),
+			Self::Shot(wait) => wait.deadline(),
 		}
 	}
 }

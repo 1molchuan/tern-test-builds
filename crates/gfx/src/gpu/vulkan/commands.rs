@@ -692,16 +692,16 @@ impl backend::Commands<Vulkan> for Commands {
 				sync::LATER_ACCESS,
 			),
 		];
-		let layers = |inner: &super::resources::TextureInner| vk::ImageSubresourceLayers {
+		let layers = |inner: &super::resources::TextureInner, base| vk::ImageSubresourceLayers {
 			aspect_mask:      inner.aspect,
 			mip_level:        0,
-			base_array_layer: 0,
+			base_array_layer: base,
 			layer_count:      copy.layers,
 		};
 		let region = vk::ImageCopy {
-			src_subresource: layers(src),
+			src_subresource: layers(src, 0),
 			src_offset:      vk::Offset3D { x: copy.src_at[0] as i32, y: copy.src_at[1] as i32, z: 0 },
-			dst_subresource: layers(dst),
+			dst_subresource: layers(dst, copy.dst_layer),
 			dst_offset:      vk::Offset3D { x: copy.dst_at[0] as i32, y: copy.dst_at[1] as i32, z: 0 },
 			extent:          vk::Extent3D { width: copy.size[0], height: copy.size[1], depth: 1 },
 		};

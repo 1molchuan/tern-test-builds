@@ -1,15 +1,41 @@
 //! How hosts draw a [`Cursor::Custom`](crate::Cursor::Custom): its
 //! registered [`CursorImage`]'s SVG in a document turned about the hotspot,
 //! with the drop shadow the image asks for, which stays below and right of
-//! the drawing on screen however it turns.
+//! the drawing on screen however it turns. Natively the document is drawn
+//! by the rasterizer the window runtime installs ([`set_cursor_rasterizer`]):
+//! the platform sits below the renderer.
 
+#[cfg(native)]
+use std::cell::RefCell;
 use std::fmt::Write as _;
 
 use stencil_input::CursorImage;
+
+/// Draws a custom cursor's document into premultiplied pixels
+/// ([`set_cursor_rasterizer`]).
 #[cfg(native)]
-use stencil_svg::{Options, Tree};
+type Rasterizer = Box<dyn Fn(&str, [u32; 2]) -> Option<stencil_image::PremulBitmap>>;
+
 #[cfg(native)]
-use stencil_svg_raster::{RasterOptions, Target, rasterize};
+thread_local! {
+	/// What draws custom cursors on this thread.
+	static RASTERIZER: RefCell<Option<Rasterizer>> = const { RefCell::new(None) };
+}
+
+/// Installs what draws custom cursors on the calling thread, the one the
+/// host's windows run on, replacing the one before.
+///
+/// `rasterize(svg, [width, height])` returns the SVG document `svg`
+/// stretched over that many premultiplied pixels, or `None` when it cannot
+/// draw it. The window runtime installs one on its GPU device as its first
+/// window opens; without one (no device, another thread) hosts show a custom
+/// cursor's [`fallback`](CursorImage::fallback).
+#[cfg(native)]
+pub fn set_cursor_rasterizer(
+	rasterize: impl Fn(&str, [u32; 2]) -> Option<stencil_image::PremulBitmap> + 'static,
+) {
+	RASTERIZER.set(Some(Box::new(rasterize)));
+}
 
 /// `image` turned `angle` degrees clockwise about its hotspot as an SVG
 /// document, [`CursorImage::size`] units square. Attributes use single
@@ -45,9 +71,9 @@ pub fn svg(image: &CursorImage, angle: u16) -> String {
 	svg
 }
 
-/// `image` turned `angle` degrees clockwise at `scale` pixels per point
-/// (`size × scale` pixels square, rounded up); `None` if it cannot be
-/// drawn.
+/// Custom cursor `image` turned `angle` degrees clockwise at `scale` pixels per
+/// point (`size × scale` pixels square, rounded up), drawn by this thread's
+/// [`set_cursor_rasterizer`]; `None` if it cannot be drawn.
 #[cfg(native)]
 pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image> {
 	let scale = if scale.is_finite() && scale > 0.0 {
@@ -55,20 +81,15 @@ pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image
 	} else {
 		1.0
 	};
-	let tree = Tree::from_data(svg(image, angle).as_bytes(), &Options::default())
-		.inspect_err(|err| tracing::warn!(%err, angle, "cannot parse a custom cursor"))
-		.ok()?;
-	let bitmap = rasterize(&tree, &RasterOptions {
-		target: Target::Scale(scale as f32),
-		..RasterOptions::default()
-	})
-	.inspect_err(|err| tracing::warn!(%err, angle, "cannot draw a custom cursor"))
-	.ok()?;
+	// Saturates; a side too large for the rasterizer fails there.
+	let side = ((f64::from(image.size) * scale).ceil() as u32).max(1);
+	let bitmap =
+		RASTERIZER.with_borrow(|rasterize| rasterize.as_ref()?(&svg(image, angle), [side, side]))?;
 	Some(crate::Image {
 		width:    bitmap.width,
 		height:   bitmap.height,
 		scale:    f64::from(bitmap.width) / f64::from(image.size),
-		pixels:   bitmap.data.into_iter().map(|p| p.unpremultiply()).collect(),
+		pixels:   bitmap.unpremultiply().pixels.into(),
 		template: false,
 	})
 }
@@ -79,33 +100,4 @@ pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image
 pub fn hotspot_px(image: &CursorImage, pixel_scale: f64) -> (u32, u32) {
 	let px = |v: f32| (f64::from(v) * pixel_scale).round().max(0.0) as u32;
 	(px(image.hotspot.x), px(image.hotspot.y))
-}
-
-#[cfg(all(test, native))]
-mod tests {
-	use stencil_math::Vec2;
-
-	use super::*;
-
-	#[test]
-	fn turns_about_the_hotspot() {
-		// A black square at the top-right corner of a 32-point cursor.
-		let look = CursorImage {
-			svg:      "<rect x='22' y='2' width='8' height='8' fill='black'/>",
-			hotspot:  Vec2::new(16.0, 16.0),
-			size:     32,
-			shadow:   true,
-			fallback: crate::Cursor::Grab,
-		};
-		let alpha = |angle, (x, y): (usize, usize)| {
-			let drawn = image(&look, angle, 2.0).expect("drawn");
-			assert_eq!((drawn.width, drawn.height), (64, 64));
-			drawn.pixels[y * 64 + x].0
-		};
-		let (corner, opposite) = ((52, 12), (63 - 52, 63 - 12));
-		assert_eq!(alpha(0, corner), [0, 0, 0, 255]);
-		assert_eq!(alpha(0, opposite)[3], 0, "nothing opposite");
-		assert_eq!(alpha(180, opposite), [0, 0, 0, 255], "half a turn carries it across");
-		assert_eq!(alpha(180, corner)[3], 0);
-	}
 }

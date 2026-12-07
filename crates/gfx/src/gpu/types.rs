@@ -590,20 +590,23 @@ impl<'a, H: Handles> PassDesc<'a, H> {
 }
 
 /// A texel copy between two textures of one format, outside passes: mip 0
-/// of the first `layers` layers.
+/// of `src`'s first `layers` layers into `dst`'s layers from `dst_layer`.
 pub struct TextureCopy<'a, H: Handles> {
 	/// Where the texels come from ([`Uses::COPY_SRC`]).
-	pub src:    &'a H::Texture,
+	pub src:       &'a H::Texture,
 	/// Top-left texel read.
-	pub src_at: [u32; 2],
+	pub src_at:    [u32; 2],
 	/// Where they go ([`Uses::COPY_DST`]); never `src`.
-	pub dst:    &'a H::Texture,
+	pub dst:       &'a H::Texture,
 	/// Top-left texel written.
-	pub dst_at: [u32; 2],
+	pub dst_at:    [u32; 2],
 	/// Width and height copied, inside both textures.
-	pub size:   [u32; 2],
+	pub size:      [u32; 2],
 	/// Array layers copied, from layer 0 (1 for plain textures).
-	pub layers: u32,
+	pub layers:    u32,
+	/// The layer of `dst` that `src`'s layer 0 lands in (0 for plain
+	/// textures). The glyph atlas fills one page of its array this way.
+	pub dst_layer: u32,
 }
 
 /// Where texels written from memory land in a texture.

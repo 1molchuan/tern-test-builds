@@ -1138,9 +1138,22 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::SvgElement;
+	use stencil_ui::{
+		SvgElement,
+		picture::{self, Picture},
+		text::FontSystem,
+	};
 
 	use super::*;
+
+	/// `svg` at 1× through the export path, straight alpha.
+	fn render(svg: &MediaSvg) -> stencil_image::Bitmap {
+		let gpu = gfx::Gpu::new().expect("GPU");
+		let picture = Picture::at_scale(svg.clone(), 1.0).unwrap();
+		picture::render(&gpu, &mut gfx::Renderer::new(&gpu), &mut FontSystem::new(), &picture)
+			.unwrap()
+			.unpremultiply()
+	}
 
 	/// A 1×1 two-frame GIF: red for 100 ms, then blue for 200 ms, looping
 	/// forever when `forever` (a NETSCAPE block), else playing once.
@@ -1424,12 +1437,11 @@ mod tests {
 			<image href="file:///not-a-host-asset.png" width="8" height="4"/></svg>"#;
 		assert_eq!(mount_svg(&mut ui, body, None, source, "n1"), Some((8, 4)));
 		let root = ui.children(body)[0];
-		let bitmap = ui
-			.painted::<SvgPicture>(root)
-			.expect("external image requires the retained renderer")
-			.0
-			.rasterize(&Default::default())
-			.unwrap();
+		let bitmap = render(
+			&ui.painted::<SvgPicture>(root)
+				.expect("external image requires the retained renderer")
+				.0,
+		);
 		assert_eq!(bitmap.pixel(4, 2).0, [0, 0, 255, 255]);
 	}
 
@@ -1444,12 +1456,11 @@ mod tests {
 		let pixels = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
 		let child = ui.children(el)[0];
 		assert_eq!(ui.node(child).tag(), Some(Tag::Div));
-		let bitmap = ui
-			.painted::<SvgPicture>(child)
-			.expect("inline SVG styles require the full renderer")
-			.0
-			.rasterize(&Default::default())
-			.expect("rasterizable");
+		let bitmap = render(
+			&ui.painted::<SvgPicture>(child)
+				.expect("inline SVG styles require the full renderer")
+				.0,
+		);
 		assert_eq!(bitmap.pixel(32, 16).0, [255, 0, 0, 255]);
 		let state = ImageState { vector: true, pixels, ..ImageState::default() };
 		let shown = Shown {

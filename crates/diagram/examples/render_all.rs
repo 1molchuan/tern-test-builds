@@ -1,6 +1,6 @@
-//! Renders every fixture in both themes at 2x into
-//! `target/diagrams/<name>-<theme>.png` (plus the `.svg` it rasterized) for
-//! visual review.
+//! Renders every fixture in both themes at 2x on the GPU, as the screen draws
+//! it, into `target/diagrams/<name>-<theme>.png` (plus the `.svg` it drew)
+//! for visual review.
 
 use std::{
 	fs::File,
@@ -8,14 +8,22 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_diagram::{Fonts, Parsed, Raster, Theme, i18n, render};
+use stencil_diagram::{Fonts, Parsed, Theme, i18n, render};
 use stencil_i18n::tr;
+use stencil_ui::{
+	gfx::{Gpu, Renderer},
+	picture::{self, Picture, PremulBitmap},
+	text::FontSystem,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let manifest = stencil_checkout::crate_dir!();
 	let fonts = Fonts::load(&manifest.join("../text/tests/fixtures"));
 	let out_dir = manifest.join("../../target/diagrams");
 	std::fs::create_dir_all(&out_dir)?;
+	let gpu = Gpu::new()?;
+	let mut renderer = Renderer::new(&gpu);
+	let mut glyphs = FontSystem::new();
 
 	let mut fixtures: Vec<PathBuf> = std::fs::read_dir(manifest.join("tests/fixtures"))?
 		.map(|entry| entry.map(|entry| entry.path()))
@@ -33,19 +41,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		for (theme_name, theme) in [("light", Theme::LIGHT), ("dark", Theme::DARK)] {
 			let target = out_dir.join(format!("{name}-{theme_name}.png"));
 			let rendered = render(&source, &theme, &fonts).and_then(|diagram| {
-				let raster = Parsed::new(&diagram, &fonts)?.rasterize(2.0)?;
-				Ok((diagram, raster))
+				let parsed = Parsed::new(&diagram, &fonts)?;
+				Ok((diagram, parsed))
 			});
 			match rendered {
-				Ok((diagram, raster)) => {
+				Ok((diagram, parsed)) => {
+					let raster = Picture::at_scale(parsed.svg().clone(), 2.0)
+						.and_then(|p| picture::render(&gpu, &mut renderer, &mut glyphs, &p))
+						.expect("the GPU draws the diagram");
 					std::fs::write(target.with_extension("svg"), &diagram.svg)?;
-					write_png(&target, &raster)?;
+					let (width, height) = (raster.width, raster.height);
+					write_png(&target, raster)?;
 					println!(
 						"{}",
 						tr!(@i18n, "example.rendered",
 							path = target.to_string_lossy(),
-							width = raster.width,
-							height = raster.height
+							width = width,
+							height = height
 						)
 					);
 				},
@@ -70,8 +82,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Writes `raster` as an 8-bit RGBA PNG, un-premultiplying alpha.
-fn write_png(path: &Path, raster: &Raster) -> std::io::Result<()> {
-	let pixels: Vec<_> = raster.pixels.iter().map(|px| px.unpremultiply()).collect();
+fn write_png(path: &Path, raster: PremulBitmap) -> std::io::Result<()> {
+	let bitmap = raster.unpremultiply();
 	let file = BufWriter::new(File::create(path)?);
-	stencil_image::encode_png(raster.width, raster.height, &pixels, file)
+	stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, file)
 }

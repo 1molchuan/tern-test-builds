@@ -132,17 +132,18 @@ pub fn read() -> ClipboardData {
 	// SAFETY: `URLs` returns the items' URLs, or nil.
 	let urls: Option<Retained<NSArray<NSURL>>> = unsafe { msg_send![&*board, URLs] };
 	ClipboardData {
-		text:   text_of(&board, &items),
-		html:   html.map(|html| String::from_utf8_lossy_owned(html.to_vec())),
-		image:  picture(&board, &items),
-		files:  urls.map_or_default(|urls| {
+		text:      text_of(&board, &items),
+		html:      html.map(|html| String::from_utf8_lossy_owned(html.to_vec())),
+		image:     picture(&board, &items),
+		svg_image: None,
+		files:     urls.map_or_default(|urls| {
 			urls
 				.iter()
 				.filter(|u| u.isFileURL())
 				.filter_map(|u| u.to_file_path())
 				.collect()
 		}),
-		custom: Vec::new(),
+		custom:    Vec::new(),
 	}
 }
 

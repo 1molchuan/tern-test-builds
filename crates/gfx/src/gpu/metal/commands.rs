@@ -103,12 +103,13 @@ struct RecordedPass {
 }
 
 struct RecordedCopy {
-	src:    Texture,
-	src_at: [u32; 2],
-	dst:    Texture,
-	dst_at: [u32; 2],
-	size:   [u32; 2],
-	layers: u32,
+	src:       Texture,
+	src_at:    [u32; 2],
+	dst:       Texture,
+	dst_at:    [u32; 2],
+	size:      [u32; 2],
+	layers:    u32,
+	dst_layer: u32,
 }
 
 /// Most idle recordings a device keeps for the next window frames.
@@ -203,12 +204,13 @@ impl Recorded {
 				Op::Copy(i) => {
 					let copy = &copies[i];
 					commands.copy_now(&TextureCopy {
-						src:    &copy.src,
-						src_at: copy.src_at,
-						dst:    &copy.dst,
-						dst_at: copy.dst_at,
-						size:   copy.size,
-						layers: copy.layers,
+						src:       &copy.src,
+						src_at:    copy.src_at,
+						dst:       &copy.dst,
+						dst_at:    copy.dst_at,
+						size:      copy.size,
+						layers:    copy.layers,
+						dst_layer: copy.dst_layer,
 					});
 				},
 			}
@@ -905,8 +907,8 @@ impl backend::Commands<Metal> for Commands {
 	}
 
 	fn copy(&mut self, copy: &TextureCopy<'_, Metal>) {
-		let layers = 0..copy.layers;
-		if !copy.src.holds(copy.src_at, copy.size, layers.clone(), 0)
+		let layers = copy.dst_layer..copy.dst_layer + copy.layers;
+		if !copy.src.holds(copy.src_at, copy.size, 0..copy.layers, 0)
 			|| !copy.dst.holds(copy.dst_at, copy.size, layers, 0)
 			|| copy.src.format() != copy.dst.format()
 		{
@@ -918,12 +920,13 @@ impl backend::Commands<Metal> for Commands {
 		if let Some(recorded) = &mut self.deferred {
 			recorded.ops.push(Op::Copy(recorded.copies.len()));
 			recorded.copies.push(RecordedCopy {
-				src:    copy.src.clone(),
-				src_at: copy.src_at,
-				dst:    copy.dst.clone(),
-				dst_at: copy.dst_at,
-				size:   copy.size,
-				layers: copy.layers,
+				src:       copy.src.clone(),
+				src_at:    copy.src_at,
+				dst:       copy.dst.clone(),
+				dst_at:    copy.dst_at,
+				size:      copy.size,
+				layers:    copy.layers,
+				dst_layer: copy.dst_layer,
 			});
 		} else {
 			self.copy_now(copy);
@@ -1037,7 +1040,7 @@ impl Commands {
 					origin(copy.src_at),
 					size,
 					copy.dst.raw(),
-					layer,
+					copy.dst_layer as usize + layer,
 					0,
 					origin(copy.dst_at),
 				);

@@ -41,7 +41,7 @@ use stencil_thread::Wake;
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	Component, ComputedStyle, Document, Handle, HasUi, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
-	gfx,
+	gfx, picture::Picture,
 };
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
@@ -438,7 +438,7 @@ thread_local! {
 	/// Foreground work was queued since the last layout settler.
 	static LAYOUT_QUEUED: Cell<bool> = const { Cell::new(false) };
 	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
-	/// ([`diagram`]) or drawn ([`diagram_raster`], [`diagram_svg`]) on this
+	/// ([`diagram`]) or exported ([`diagram_picture`], [`diagram_svg`]) on this
 	/// thread.
 	static FONTS: Fonts = crate::page_fonts();
 	/// Diagram recordings made on this thread.
@@ -446,25 +446,22 @@ thread_local! {
 	static RECORDS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Largest copied raster, in pixels ([`diagram_raster`]).
+/// Largest copied picture, in pixels ([`diagram_picture`]).
 const COPY_PIXELS: f32 = 16e6;
 
-/// Mermaid `source` drawn in the kit's colors for `appearance` as a
-/// standalone raster, or `None`.
+/// Mermaid `source` laid out in the kit's colors for `appearance` as a
+/// picture that stands on its own (Copy Image), or `None` when the source
+/// does not render.
 ///
-/// Drawn at `scale` device px per CSS px (capped at 16 Mpx) over the theme's
-/// paper, on this thread: a raster that stands on its own (Copy Image).
-/// `None` when the source does not render.
-pub fn diagram_raster(
-	source: &str,
-	appearance: Appearance,
-	scale: f32,
-) -> Option<stencil_diagram::Raster> {
+/// `scale` device px per CSS px (capped at 16 Mpx) over the theme's paper;
+/// laid out and parsed on this thread, drawn by [`Ui::picture`].
+pub fn diagram_picture(source: &str, appearance: Appearance, scale: f32) -> Option<Picture> {
 	let theme = kit_theme(appearance);
 	let diagram = diagram(source, &theme)?;
 	let cap = (COPY_PIXELS / (diagram.width * diagram.height).max(1.0)).sqrt();
 	let parsed = FONTS.with(|fonts| Parsed::new(&diagram, fonts).ok())?;
-	parsed.rasterize_on(scale.min(cap), theme.paper.into()).ok()
+	let picture = Picture::at_scale(parsed.svg().clone(), scale.min(cap))?;
+	Some(Picture { background: Some(theme.paper.into()), ..picture })
 }
 
 /// Mermaid `source` drawn in the kit's colors for `appearance` as a

@@ -9,8 +9,14 @@
 use std::{fmt::Write as _, path::Path};
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_media::{Look, RasterOptions, Svg, SvgFonts, Target};
-use stencil_ui::{Document, NodeId, SvgElement, Tag, css::Property, gfx, svg_mount};
+use stencil_media::{Look, Svg, SvgFonts};
+use stencil_ui::{
+	Document, NodeId, SvgElement, Tag,
+	css::Property,
+	gfx,
+	picture::{self, Picture},
+	svg_mount,
+};
 use stencil_xml as xml;
 
 /// Device px per CSS px.
@@ -119,24 +125,17 @@ fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Im
 	renderer.render_to_image(gpu, scene, fonts, w * 2, h * 2, SCALE, Rgba::WHITE)
 }
 
-/// Native CPU rendering of `svg` over white (opaque, so its premultiplied
-/// pixels are also straight).
-fn reference(doc: &mut Document, svg: &str, w: u32, h: u32) -> Vec<Rgba8> {
+/// Native static rendering of `svg` over white through the export path
+/// (opaque, so its premultiplied pixels are also straight).
+fn reference(gpu: &gfx::Gpu, doc: &mut Document, svg: &str, w: u32, h: u32) -> Vec<Rgba8> {
 	let fonts = SvgFonts::of(&mut doc.fonts);
 	let svg = Svg::parse(svg.as_bytes(), Some(&fonts)).unwrap();
-	let bitmap = svg
-		.rasterize(&RasterOptions {
-			target: Target::Scale(SCALE),
-			background: Some(Rgba::WHITE.to_rgba8()),
-			..RasterOptions::default()
-		})
-		.unwrap();
+	let mut picture = Picture::at_scale(svg, SCALE).unwrap();
+	picture.background = Some(Rgba::WHITE.to_rgba8());
+	let bitmap =
+		picture::render(gpu, &mut gfx::Renderer::new(gpu), &mut doc.fonts, &picture).unwrap();
 	assert_eq!((bitmap.width, bitmap.height), (w * 2, h * 2));
-	bitmap
-		.pixels
-		.into_iter()
-		.map(|pixel| pixel.unpremultiply())
-		.collect()
+	bitmap.unpremultiply().pixels
 }
 
 /// `(mean |Δ| over all pixels, mean |Δ| over pixels either side inked)` of
@@ -161,7 +160,7 @@ fn diff(a: &[Rgba8], b: &[Rgba8]) -> (f64, f64) {
 }
 
 /// Renders `svg` with the document at time `now` and `refsvg` (the same
-/// picture in markup supported by the CPU renderer) with native rasterization,
+/// picture in markup supported by the static renderer) through the export path,
 /// saves both under `target/svg-tests/`, and asserts the mean differences stay
 /// under `max_all` / `max_ink`.
 fn check(
@@ -176,7 +175,7 @@ fn check(
 	let (w, h) = size(svg);
 	let (mut doc, _) = document(svg);
 	let image = ours(gpu, &mut doc, w, h, now);
-	let refr = reference(&mut doc, refsvg, w, h);
+	let refr = reference(gpu, &mut doc, refsvg, w, h);
 	let out = Path::new("../../target/svg-tests");
 	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
@@ -404,8 +403,7 @@ fn native_browser_oracle() {
 	let root = Path::new(&root);
 	let live = root.join("live");
 	let still = root.join("static");
-	let cpu = root.join("raster");
-	for dir in [&live, &still, &cpu] {
+	for dir in [&live, &still] {
 		std::fs::create_dir_all(dir).unwrap();
 	}
 
@@ -428,25 +426,6 @@ fn native_browser_oracle() {
 		let fonts = SvgFonts::of(&mut doc.fonts);
 		let svg = Svg::parse(source.as_bytes(), Some(&fonts)).unwrap();
 		write_oracle_image(&still, name, &static_svg(&gpu, &mut doc, &svg, w, h));
-		let image = svg
-			.rasterize(&RasterOptions {
-				target: Target::Scale(SCALE),
-				background: Some(Rgba::WHITE.to_rgba8()),
-				..RasterOptions::default()
-			})
-			.unwrap();
-		let pixels: Vec<_> = image
-			.pixels
-			.into_iter()
-			.map(|pixel| pixel.unpremultiply())
-			.collect();
-		stencil_image::write_png(
-			&cpu.join(format!("{name}.png")),
-			image.width,
-			image.height,
-			&pixels,
-		)
-		.unwrap();
 	}
 }
 
@@ -701,7 +680,7 @@ fn dashoffset_keyframes_advance_with_time() {
 		&image.pixels,
 	)
 	.unwrap();
-	let refr = reference(&mut doc, &still, 200, 60);
+	let refr = reference(&gpu, &mut doc, &still, 200, 60);
 	stencil_image::write_png(&out.join("keyframes-ref.png"), 400, 120, &refr).unwrap();
 	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("keyframes @400ms: mean |Δ| {all:.3} (ink {ink:.2})");
@@ -909,7 +888,7 @@ fn glow_blur_scales_with_ctm_under_group_opacity() {
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><defs><filter id="b" filterUnits="userSpaceOnUse" x="-50" y="-50" width="300" height="220"><feGaussianBlur stdDeviation="6"/></filter></defs>{}</svg>"#,
 		inner.replace("style=\"filter:blur(6px)\"", "filter=\"url(#b)\"")
 	);
-	let refr = reference(&mut doc, &refsvg, 200, 120);
+	let refr = reference(&gpu, &mut doc, &refsvg, 200, 120);
 	let out = Path::new("../../target/svg-tests");
 	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(

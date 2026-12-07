@@ -176,6 +176,7 @@ pub fn read(owner: HWND) -> ClipboardData {
 		text: global_text(get(u32::from(CF_UNICODETEXT))),
 		html: with_bytes(get(FORMATS.html), parse_html).flatten(),
 		image,
+		svg_image: None,
 		files,
 		custom: Vec::new(),
 	};

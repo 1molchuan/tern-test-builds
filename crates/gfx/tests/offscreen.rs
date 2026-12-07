@@ -59,6 +59,7 @@ fn metal_uploads_precede_recorders_even_when_recorded_in_reverse() {
 			dst_at: [0, 0],
 			size,
 			layers: 1,
+			dst_layer: 0,
 		});
 		commands
 	};

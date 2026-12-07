@@ -2,16 +2,51 @@
 //! (feature `gfx`).
 
 use stencil_gfx::{GlyphImage, GlyphKey as AtlasKey};
+#[cfg(not(coretext))]
+use stencil_gfx::{GlyphScene, Scene};
+// CoreText draws SVG glyphs itself; the scenes serve the other backends.
+#[cfg(coretext)]
+use stencil_svg_gfx as _;
 
 use crate::{FontSystem, GlyphBitmap, GlyphKey};
 
 /// Rasterizes the glyphs a renderer's atlas misses (`&mut fonts` is the
 /// `&mut dyn GlyphSource` of `Renderer::draw` and `render_to_image`): one
-/// dynamic call per atlas miss.
+/// dynamic call per atlas miss. OpenType SVG color glyphs are drawn by the
+/// GPU instead, from the scene svg-gfx lowers their document to.
 impl stencil_gfx::GlyphSource for FontSystem {
 	fn rasterize(&mut self, key: AtlasKey) -> Option<GlyphImage> {
 		let key = GlyphKey(key.0);
 		Self::rasterize(self, key).map(|bitmap| glyph_image(key, bitmap))
+	}
+
+	// CoreText draws SVG glyphs itself.
+	#[cfg(not(coretext))]
+	fn scene(&mut self, key: AtlasKey) -> Option<GlyphScene> {
+		use std::sync::Arc;
+
+		use stencil_math::Rect;
+		use stencil_svg_gfx::{Look, Svg};
+
+		let key = GlyphKey(key.0);
+		let sized = self.sized.get(key.sized() as usize)?;
+		let font = &self.fonts[sized.font as usize];
+		let face = &mut self.faces[font.face as usize];
+		let slot = crate::backend::color::svg_slot(face, font, sized.px, key.glyph(), key.bin())?;
+		let [width, height] = slot.size;
+		let mut scene = Scene::new();
+		if width != 0 && height != 0 {
+			let canvas = Rect::new(0.0, 0.0, width as f32, height as f32);
+			Svg::new(Arc::new(slot.tree)).draw(&mut scene, canvas, &Look::default());
+		}
+		Some(GlyphScene {
+			width,
+			height,
+			left: slot.left,
+			top: slot.top,
+			scene,
+			color: !key.wants_alpha_only(),
+		})
 	}
 
 	#[cfg(coretext)]

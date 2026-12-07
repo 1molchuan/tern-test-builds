@@ -782,6 +782,8 @@ impl<D: Doc> DocWindow<D> {
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
 				*shared = Rc::downgrade(&gpu);
+				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+				crate::cursors::install(&gpu);
 			}
 		});
 		let scope = gpu.error_scope();
@@ -2280,6 +2282,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
+		// Exports (`Ui::picture`) answer whether or not this frame painted:
+		// offscreen while hidden, and `None` while the GPU is lost.
+		#[cfg(native)]
+		self.doc.ui().render_pictures(&self.gpu, &mut self.renderer);
 		// Hit-test the final frame, not a provisional tree between fit and
 		// display-list preparation. This also runs when no scene was needed:
 		// cursor-only changes and scroll holds don't require painting.

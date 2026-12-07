@@ -326,12 +326,13 @@ macro_rules! narrow {
 			copy: &TextureCopy<'a, Either<A, B>>,
 		) -> Result<TextureCopy<'a, $T>, Error> {
 			Ok(TextureCopy {
-				src:    copy.src.$side()?,
-				src_at: copy.src_at,
-				dst:    copy.dst.$side()?,
-				dst_at: copy.dst_at,
-				size:   copy.size,
-				layers: copy.layers,
+				src:       copy.src.$side()?,
+				src_at:    copy.src_at,
+				dst:       copy.dst.$side()?,
+				dst_at:    copy.dst_at,
+				size:      copy.size,
+				layers:    copy.layers,
+				dst_layer: copy.dst_layer,
 			})
 		}
 	};

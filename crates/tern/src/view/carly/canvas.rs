@@ -6,7 +6,7 @@
 //! is the block's own: this window's edits to it, the user's and Carly's
 //! alike.
 
-use std::fmt::Write as _;
+use std::{cell::RefCell, fmt::Write as _, rc::Rc, time::Duration};
 
 use serde_json::{Map, Value, json};
 use stencil_canvas::{
@@ -18,8 +18,9 @@ use stencil_canvas::{
 };
 use stencil_carly::{Answer, Image, Tool};
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use web_time::Instant;
 
-use super::tools::{Builtin, Outcome};
+use super::tools::{Builtin, Outcome, Pending};
 use crate::view::{
 	Tern,
 	canvas::{
@@ -34,6 +35,9 @@ const STEPS: u64 = 20;
 const SHOT_SIDE: f64 = 1568.0;
 /// The most px per page unit a shot takes (a small area stays sharp).
 const SHOT_SCALE: f64 = 2.0;
+/// How long a shot waits for its picture: a window that paints no frames
+/// draws none.
+const SHOT_WAIT: Duration = Duration::from_secs(10);
 /// Shapes a history step names per verb before it counts the rest.
 const NAMED: usize = 6;
 
@@ -79,7 +83,7 @@ pub fn builtins() -> [Builtin; 4] {
 			},
 		},
 		Builtin {
-			run:  |app, call| shot(app, &call.args).into(),
+			run:  |app, call| shot(app, &call.args),
 			tool: Tool {
 				name:        "canvas_shot".into(),
 				label:       "Look at canvas".into(),
@@ -283,16 +287,46 @@ fn edit(app: &mut Tern, args: &Value) -> Result<Value, String> {
 	script::edit(app, id, edits)
 }
 
-/// `canvas_shot`.
-fn shot(app: &mut Tern, args: &Value) -> Answer {
+/// `canvas_shot`: answers once the picture is drawn (the next paint).
+fn shot(app: &mut Tern, args: &Value) -> Outcome {
 	match picture(app, args) {
-		Ok(answer) => answer,
-		Err(why) => Answer::err(why),
+		Ok(wait) => Outcome::Wait(Pending::Shot(wait)),
+		Err(why) => Answer::err(why).into(),
 	}
 }
 
-/// The shot's answer: the mapping in words, the picture after it.
-fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
+/// A `canvas_shot` waiting for its picture to be drawn.
+pub struct ShotWait {
+	/// Its answer, once drawn.
+	answer:   Rc<RefCell<Option<Answer>>>,
+	/// When it gives up.
+	deadline: Instant,
+}
+
+impl ShotWait {
+	/// Its answer once the picture is drawn, an error past the deadline.
+	pub fn step(&self, now: Instant) -> Option<Answer> {
+		self.answer.borrow_mut().take().or_else(|| {
+			(now >= self.deadline).then(|| {
+				Answer::err(format!("The canvas was not drawn within {} seconds.", SHOT_WAIT.as_secs()))
+			})
+		})
+	}
+
+	/// Whether [`Self::step`] answers now.
+	pub fn due(&self, now: Instant) -> bool {
+		self.answer.borrow().is_some() || now >= self.deadline
+	}
+
+	/// When it gives up.
+	pub const fn deadline(&self) -> Instant {
+		self.deadline
+	}
+}
+
+/// Asks for the shot's picture, answered with the mapping in words and the
+/// picture after it.
+fn picture(app: &mut Tern, args: &Value) -> Result<ShotWait, String> {
 	let id = target(app, args)?;
 	CanvasView::sync_view(app, id);
 	let (area, met) = {
@@ -314,8 +348,20 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 		return Err(String::from("the area needs a positive w and h"));
 	}
 	let scale = (SHOT_SIDE / area.w.max(area.h)).min(SHOT_SCALE);
-	let png = canvas::shot(app, id, area, scale as f32)?;
-	let (width, height) = stencil_image::info(&png).map_or_default(|i| (i.width, i.height));
+	let answer = Rc::new(RefCell::new(None));
+	let slot = Rc::clone(&answer);
+	canvas::shot(app, id, area, scale as f32, move |app: &mut Tern, png| {
+		*slot.borrow_mut() =
+			Some(png.map_or_else(Answer::err, |png| described(id, area, met, scale, &png)));
+		super::poll_shared(app);
+	})?;
+	Ok(ShotWait { answer, deadline: Instant::now() + SHOT_WAIT })
+}
+
+/// The shot of page `area` of block `id` (`met` shapes in it, `scale` px
+/// per unit): how its pixels map to the page, then `png`.
+fn described(id: u64, area: geom::DRect, met: usize, scale: f64, png: &[u8]) -> Answer {
+	let (width, height) = stencil_image::info(png).map_or_default(|i| (i.width, i.height));
 	let round = script::round;
 	let (x, y, s) = (round(area.x), round(area.y), (scale * 1000.0).round() / 1000.0);
 	let text = format!(
@@ -325,8 +371,8 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 		round(area.w),
 		round(area.h),
 	);
-	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(&png) };
-	Ok(Answer::ok(text).with_image(image))
+	let image = Image { mime: String::from("image/png"), data: STANDARD.encode(png) };
+	Answer::ok(text).with_image(image)
 }
 
 /// `canvas_history`.
@@ -660,13 +706,30 @@ mod tests {
 		assert!(call(&mut app, "canvas_edit", json!({"edits": [attached]})).error);
 	}
 
+	/// Draws on the GPU.
 	#[test]
 	fn a_shot_maps_its_picture_to_the_page() {
 		let mut app = app();
 		let rect = json!({"op": "add", "type": "rect", "x": 0, "y": 0, "w": 100, "h": 50});
 		assert!(!call(&mut app, "canvas_edit", json!({"edits": [rect]})).error);
 		let area = json!({"area": {"x": -50, "y": -50, "w": 400, "h": 200}});
-		let shot = call(&mut app, "canvas_shot", area);
+		let call = Call {
+			id:     String::from("t"),
+			name:   String::from("canvas_shot"),
+			args:   area,
+			origin: Origin::User,
+		};
+		let Outcome::Wait(mut wait) = super::super::tools::run(&mut app, &call) else {
+			panic!("the shot waits for its picture")
+		};
+		assert!(wait.step(&mut app, Instant::now()).is_none(), "not drawn before a paint");
+		let gpu = stencil_ui::gfx::Gpu::new().expect("GPU");
+		let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+		app.ui.scene(&gpu, &mut renderer);
+		stencil_ui::run_callbacks(&mut app);
+		let shot = wait
+			.step(&mut app, Instant::now())
+			.expect("answered once drawn");
 		assert!(!shot.error, "{}", shot.text);
 		let [image] = shot.images.as_slice() else {
 			panic!("one picture: {}", shot.text)

@@ -13,7 +13,6 @@ stencil-gfx.workspace = true
 stencil-math.workspace = true
 stencil-path.workspace = true
 stencil-svg.workspace = true
-stencil-svg-raster.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
