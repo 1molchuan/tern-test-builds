@@ -1,7 +1,7 @@
 /* Chat style Console (stencil_surface::Chat::Console): omp's terminal look
    drawn natively. Every rule is scoped to .sf-chat-console, the class the
    view puts on the regions, and restyles the DOM the omp-*.css role sheets
-   draw. Design reference: research/explorations/omp-chat/4-console.html.
+   draw.
 
    One mono face on the pane's cell grid (--sf-fs / --sf-lh / --sf-cw), a
    3-cell glyph gutter left of the column (❯ you, ● a tool tinted by status,

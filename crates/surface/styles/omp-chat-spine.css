@@ -1,7 +1,6 @@
 /* Chat style Spine (stencil_surface::Chat::Spine): the turn as an activity
    timeline. Every rule is scoped to .sf-chat-spine, the class the view puts
    on the regions, and restyles the DOM the omp-*.css role sheets draw.
-   Design reference: research/explorations/omp-chat/3-spine.html.
 
    One column (920px; Tern's Chat width widens it); main's blocks sit 40px right of a rail (a 1px --l2
    line drawn as main's background, fading out after the last block) and

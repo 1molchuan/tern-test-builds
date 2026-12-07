@@ -1,7 +1,7 @@
 /* Chat style Reader (the default; stencil_surface::Chat::Reader): a
    conversation to read. Every rule is scoped to .sf-chat-reader, the class
    the view puts on the regions, and restyles the DOM the omp-*.css role
-   sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
+   sheets draw.
    Prose, code and tables in Geist on an 880px measure (--rd-measure) centered in the pane,
    blocks 20px apart; the user's turn a right-hand bubble; tools, thoughts and reads as quiet
    rows (no rings) with source cards and file pills; code as a headed card;

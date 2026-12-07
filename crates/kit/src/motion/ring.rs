@@ -2,12 +2,11 @@
 //! subagents on, each card placed by its angle from the front and seen in
 //! perspective.
 //!
-//! The math is the agent canvas page's (`research/explorations/agent-canvas`,
-//! index.html L2116-2163): a ring of equal cards about a horizontal axis,
+//! A ring of equal cards about a horizontal axis,
 //! [`S`] degrees apart, the front card flat and at its full size, the others
 //! smaller, tilted, fogged and blurred by their distance from the front.
 //! Points project into px about the ring's axis (the front card's center);
-//! a host adds where that axis sits. All math is `f64` like the page's, so
+//! a host adds where that axis sits. All math is `f64` like JavaScript's, so
 //! formatted transforms match Chrome's strings digit for digit.
 
 /// The perspective a ring is seen in (px): the eye's distance from the
@@ -189,8 +188,8 @@ pub fn blur_at(d: f64) -> f64 {
 }
 
 /// Projects ring-space (`x`, `y`, `z`) into px about the ring's axis
-/// (`proj3`), tilted by `par` about the ring's center; `None` is the page's
-/// `flat`.
+/// (`proj3`), tilted by `par` about the ring's center; `None` leaves it
+/// flat.
 pub fn proj3(x: f64, y: f64, z: f64, par: Option<&Par>) -> Projected {
 	let (mut x, mut y, mut z) = (x, y, z + RZ);
 	if let Some(par) = par {
@@ -263,8 +262,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_page_ring_solves_to_its_values() {
-		// The page's `solveRing` for its 640 px sheets in an 860 px cluster.
+	fn solves_640px_sheets_in_an_860px_cluster() {
 		let r = Ring::solve(640.0, 580.0, 860.0);
 		assert!((r.h - 454.0).abs() < 1e-12, "H {}", r.h);
 		assert!((r.ry - 472.200_229_090_511_1).abs() < 1e-9, "Ry {}", r.ry);
