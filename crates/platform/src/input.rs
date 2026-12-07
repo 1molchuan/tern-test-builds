@@ -338,7 +338,11 @@ pub enum Event {
 	/// ([`Host::accessibility_active`](crate::Host::accessibility_active)).
 	AccessibilityRead {
 		/// The platform holds no tree of the app's yet: send a complete one.
-		full: bool,
+		full:         bool,
+		/// The client only asked for the focused element (`AXFocusedUIElement`),
+		/// so the app may send just the ancestor chain to the focused element
+		/// without hydrating the full tree or keeping per-frame updates active.
+		focused_only: bool,
 	},
 	/// An assistive technology asked for an action on a node of the window's
 	/// accessibility tree (press, focus, scroll, set value, …).

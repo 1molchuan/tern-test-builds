@@ -42,11 +42,18 @@ const QUIET: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Accessibility {
-	view:    RefCell<Option<Weak<StencilView>>>,
-	tree:    RefCell<Tree>,
-	proxies: RefCell<HashMap<NodeId, Retained<StencilA11yNode>>>,
-	read:    Cell<Option<Instant>>,
-	busy:    Cell<bool>,
+	view:        RefCell<Option<Weak<StencilView>>>,
+	tree:        RefCell<Tree>,
+	proxies:     RefCell<HashMap<NodeId, Retained<StencilA11yNode>>>,
+	read:        Cell<Option<Instant>>,
+	/// True while the current `AccessibilityRead` asked for a focused-only
+	/// snapshot rather than the full tree.
+	shallow_req: Cell<bool>,
+	/// True after a client has read the full tree (`accessibilityChildren`,
+	/// `accessibilityHitTest:`, or a proxy's children/linked list). Only then
+	/// does [`Self::is_active`] stay true for per-frame updates.
+	full_active: Cell<bool>,
+	busy:        Cell<bool>,
 }
 impl Accessibility {
 	pub fn new() -> Self {
@@ -60,6 +67,8 @@ impl Accessibility {
 	pub fn close(&self) {
 		self.view.take();
 		self.read.set(None);
+		self.shallow_req.set(false);
+		self.full_active.set(false);
 		self.tree.take();
 		let proxies = self.proxies.take();
 		for proxy in proxies.values() {
@@ -71,37 +80,53 @@ impl Accessibility {
 	}
 
 	pub fn is_active(&self) -> bool {
-		self.read.get().is_some_and(|at| at.elapsed() < QUIET)
+		self.full_active.get() && self.read.get().is_some_and(|at| at.elapsed() < QUIET)
 	}
 
-	fn refresh(&self, view: &StencilView) -> bool {
+	fn refresh(&self, view: &StencilView, focused_only: bool) -> bool {
 		if self.view.borrow().is_none() {
 			return false;
 		}
 		if !self.busy.replace(true) {
-			self.read.set(Some(Instant::now()));
-			let full = self.tree.borrow().root.is_none();
-			view.dispatch(Event::AccessibilityRead { full });
+			let now = Instant::now();
+			let shallow = focused_only && !self.is_active();
+			let full = {
+				let tree = self.tree.borrow();
+				tree.root.is_none() || (!shallow && tree.shallow)
+			};
+			self.read.set(Some(now));
+			if !shallow {
+				self.full_active.set(true);
+			}
+			self.shallow_req.set(shallow);
+			view.dispatch(Event::AccessibilityRead { full, focused_only: shallow });
+			self.shallow_req.set(false);
 			self.busy.set(false);
 		}
 		true
 	}
 
 	/// A client can keep a proxy without going through the view again. Wake
-	/// the producer on its first read after a quiet interval, too.
-	fn touch(&self, view: &StencilView) {
+	/// the producer on its first read after a quiet interval, or promote a
+	/// focused-only snapshot to the full tree when the client walks children,
+	/// linked elements, or hit testing.
+	fn touch(&self, view: &StencilView, need_full: bool) {
 		if !self.busy.get() {
-			if self.is_active() {
+			if need_full && self.tree.borrow().shallow {
+				self.refresh(view, false);
+			} else if self.is_active() {
 				self.read.set(Some(Instant::now()));
-			} else {
-				self.refresh(view);
+			} else if need_full {
+				self.refresh(view, false);
+			} else if !self.tree.borrow().shallow {
+				self.refresh(view, false);
 			}
 		}
 	}
 
 	pub fn attached(&self, view: &StencilView) {
 		if self.read.get().is_some() && self.tree.borrow().root.is_none() {
-			self.refresh(view);
+			self.refresh(view, !self.full_active.get());
 		}
 	}
 
@@ -109,11 +134,25 @@ impl Accessibility {
 		if self.read.get().is_none() {
 			return;
 		}
+		let shallow = self.shallow_req.get();
 		let events = {
 			let proxies = self.proxies.borrow();
-			self.tree.borrow_mut().apply(update, &proxies)
+			let mut tree = self.tree.borrow_mut();
+			tree.shallow = shallow;
+			tree.apply(update, &proxies)
 		};
-		self.raise(view, events);
+		if shallow {
+			let mut proxies = self.proxies.borrow_mut();
+			for (id, kind) in events.changes {
+				if kind == Change::Destroyed
+					&& let Some(p) = proxies.remove(&id)
+				{
+					p.invalidate();
+				}
+			}
+		} else {
+			self.raise(view, events);
+		}
 	}
 
 	pub fn set_view_focused(&self, focused: bool) {
@@ -136,7 +175,7 @@ impl Accessibility {
 	}
 
 	pub fn children(&self, view: &StencilView) -> Option<*mut AnyObject> {
-		if !self.refresh(view) {
+		if !self.refresh(view, false) {
 			return None;
 		}
 		let root = self.tree.borrow().root?;
@@ -144,7 +183,7 @@ impl Accessibility {
 	}
 
 	pub fn focused(&self, view: &StencilView) -> Option<*mut AnyObject> {
-		if !self.refresh(view) {
+		if !self.refresh(view, true) {
 			return None;
 		}
 		let tree = self.tree.borrow();
@@ -157,7 +196,7 @@ impl Accessibility {
 	}
 
 	pub fn hit_test(&self, view: &StencilView, p: NSPoint) -> Option<*mut AnyObject> {
-		if !self.refresh(view) {
+		if !self.refresh(view, false) {
 			return None;
 		}
 		let p = to_view(view, p)?;

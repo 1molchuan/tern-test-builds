@@ -811,6 +811,15 @@ impl Document {
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
 		build::tree(self, title, build::Shape::Inspection)
 	}
+
+	/// A shallow accessibility tree holding only the window, the focused
+	/// element, its ancestor chain and its own content: leaves
+	/// [`Document::accessibility_update`]'s change tracking alone so
+	/// focused-only platform queries (`AXFocusedUIElement`) do not hydrate the
+	/// whole document.
+	pub fn accessibility_focused(&self, title: Option<&str>) -> TreeUpdate {
+		build::focused(self, title)
+	}
 }
 
 /// Whether node `id` (live or not) is `focus` or inside it. The walk up

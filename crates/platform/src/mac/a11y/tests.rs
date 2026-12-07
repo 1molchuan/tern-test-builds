@@ -295,3 +295,36 @@ fn controls_expose_native_role_pairs_values_and_only_applicable_selectors() {
 	n.set_scroll_x(42.);
 	assert_eq!(roles::role(&n).to_string(), "AXScrollArea");
 }
+
+#[test]
+fn replacement_tree_prunes_stale_nodes_from_previous_shallow_snapshot() {
+	let mut t = Tree::default();
+	let proxies = observed(&[2, 3]);
+	// First shallow snapshot focused on node 3 under group 2.
+	t.apply(
+		update(
+			[
+				(1, node(Role::Window, &[2])),
+				(2, node(Role::Group, &[3])),
+				(3, node(Role::TextInput, &[])),
+			],
+			Some(1),
+			3,
+		),
+		&proxies,
+	);
+	assert!(t.node(NodeId(2)).is_some());
+	assert!(t.node(NodeId(3)).is_some());
+
+	// Next shallow snapshot focuses node 4 directly under window 1 (node 2 & 3
+	// omitted).
+	let e = t.apply(
+		update([(1, node(Role::Window, &[4])), (4, node(Role::Button, &[]))], Some(1), 4),
+		&proxies,
+	);
+	assert!(t.node(NodeId(2)).is_none());
+	assert!(t.node(NodeId(3)).is_none());
+	assert!(t.node(NodeId(4)).is_some());
+	assert!(e.changes.contains(&(NodeId(2), Change::Destroyed)));
+	assert!(e.changes.contains(&(NodeId(3), Change::Destroyed)));
+}

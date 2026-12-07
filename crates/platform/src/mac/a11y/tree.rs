@@ -26,10 +26,13 @@ pub(super) struct Events {
 
 #[derive(Default)]
 pub(super) struct Tree {
-	pub nodes: HashMap<NodeId, Entry>,
-	pub root:  Option<NodeId>,
-	pub focus: Option<NodeId>,
-	pub key:   bool,
+	pub nodes:   HashMap<NodeId, Entry>,
+	pub root:    Option<NodeId>,
+	pub focus:   Option<NodeId>,
+	pub key:     bool,
+	/// True while `nodes` holds only a focused-element chain snapshot rather
+	/// than the complete document tree.
+	pub shallow: bool,
 }
 
 impl Tree {
@@ -55,11 +58,26 @@ impl Tree {
 		let mut detached = Vec::new();
 		let mut attached = Vec::new();
 		let mut selection = Vec::new();
-		if let Some(info) = update.tree
-			&& let Some(old) = self.root.replace(info.root)
-			&& old != info.root
-		{
-			detached.push((None, old));
+		if let Some(info) = update.tree {
+			if let Some(old) = self.root.replace(info.root)
+				&& old != info.root
+			{
+				detached.push((None, old));
+			}
+			// A replacement tree may omit nodes that a previous full or shallow
+			// snapshot held under a different parent chain; detach any node not
+			// present in the replacement update so it is pruned cleanly below.
+			// Only prune unmentioned nodes when the replacement update carries
+			// nodes (a root-reparent update with empty `nodes` keeps existing
+			// descendants attached under the promoted root).
+			if !update.nodes.is_empty() {
+				let keep: HashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+				for (&id, entry) in &self.nodes {
+					if id != info.root && !keep.contains(&id) {
+						detached.push((entry.parent, id));
+					}
+				}
+			}
 		}
 		for (id, node) in update.nodes {
 			let old = self.nodes.get(&id);

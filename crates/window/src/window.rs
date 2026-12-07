@@ -1370,10 +1370,19 @@ impl<D: Doc> DocWindow<D> {
 	/// A client is about to read the accessibility tree
 	/// ([`Event::AccessibilityRead`]): the tree it reads is the document as
 	/// it is now, laid out first if it changed since the last frame.
-	fn read_accessibility(&mut self, host: &mut Host, full: bool) {
+	/// `focused_only` answers `AXFocusedUIElement` probes without hydrating
+	/// the whole document or mutating incremental change tracking.
+	fn read_accessibility(&mut self, host: &mut Host, full: bool, focused_only: bool) {
 		let ui = self.doc.ui();
 		if ui.needs_flush() {
 			ui.flush();
+		}
+		if focused_only {
+			let _a11y =
+				tracing::trace_span!("accessibility", full = false, focused_only = true).entered();
+			let update = ui.accessibility_focused(Some(self.title.as_str()));
+			host.update_accessibility(update);
+			return;
 		}
 		self.a11y_full &= !full;
 		self.send_accessibility(host, full);
@@ -2446,8 +2455,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			return false;
 		}
 		// A client reading the tree is no input: nothing else runs for it.
-		if let Event::AccessibilityRead { full } = event {
-			self.read_accessibility(host, full);
+		if let Event::AccessibilityRead { full, focused_only } = event {
+			self.read_accessibility(host, full, focused_only);
 			return true;
 		}
 		let injected = self.injecting;

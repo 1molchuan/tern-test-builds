@@ -98,7 +98,7 @@ define_class!(
 		#[unsafe(method_id(accessibilityHitTest:))]
 		fn hit(&self, p: NSPoint) -> Option<Retained<Self>> {
 			self
-				.read(|v, t, id, _| {
+				.read_full(|v, t, id, _| {
 					let mut p = to_view(v, p)?;
 					if let Some(parent) = t.parent(id) {
 						p = t.transform(parent).inverse() * p;
@@ -446,13 +446,25 @@ impl StencilA11yNode {
 	}
 
 	fn read<R>(&self, f: impl FnOnce(&StencilView, &Tree, NodeId, &Node) -> R) -> Option<R> {
+		self.read_with(false, f)
+	}
+
+	fn read_full<R>(&self, f: impl FnOnce(&StencilView, &Tree, NodeId, &Node) -> R) -> Option<R> {
+		self.read_with(true, f)
+	}
+
+	fn read_with<R>(
+		&self,
+		need_full: bool,
+		f: impl FnOnce(&StencilView, &Tree, NodeId, &Node) -> R,
+	) -> Option<R> {
 		let iv = self.ivars();
 		if !iv.valid.get() {
 			return None;
 		}
 		let view = iv.view.load()?;
 		let ax = view.accessibility();
-		ax.touch(&view);
+		ax.touch(&view, need_full);
 		if !iv.valid.get() {
 			return None;
 		}
@@ -475,7 +487,7 @@ impl StencilA11yNode {
 	}
 
 	fn list(&self, list: List) -> Option<Elements> {
-		self.read(|v, t, id, n| {
+		self.read_full(|v, t, id, n| {
 			let mut elements = Vec::new();
 			let mut add = |id| elements.push(v.accessibility().proxy(v, id));
 			match list {

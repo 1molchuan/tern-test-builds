@@ -1084,3 +1084,43 @@ fn painted_content_exposes_its_text_by_generation() {
 	let tree = app.ui.accessibility_tree(Some("Test"));
 	assert_ne!(find(&tree, grid).map(Node::role), Some(Role::MultilineTextInput));
 }
+
+#[test]
+fn focused_snapshot_omits_siblings_keeps_bounds_and_leaves_incremental_cache_unbuilt() {
+	let mut app = app();
+	let body = app.ui.body();
+	let scroller = el(&mut app, body, Tag::Div, &[]);
+	app.ui
+		.set_style(scroller, "overflow:auto;height:100px;width:200px");
+	let sibling_box = el(&mut app, scroller, Tag::Div, &[]);
+	for i in 0..20 {
+		let item = el(&mut app, sibling_box, Tag::Button, &[]);
+		app.ui.append_text(item, &format!("Sibling {i}"));
+	}
+	let input = el(&mut app, scroller, Tag::Input, &[("aria-label", "Prompt")]);
+	app.ui.set_style(input, "height:24px;width:160px");
+	app.ui.set_input_value(input, "hello");
+	app.ui.focus(input);
+	app.ui.update(0.0);
+
+	let shallow = app.ui.accessibility_focused(Some("Tern"));
+	let full = app.ui.accessibility_tree(Some("Tern"));
+
+	assert_eq!(shallow.focus, node_id(input));
+	assert!(shallow.tree.is_some());
+	assert!(shallow.nodes.len() < 10, "only ancestor chain + focused runs: {}", shallow.nodes.len());
+	let s_input = node(&shallow, input);
+	let f_input = node(&full, input);
+	assert_eq!(s_input.role(), f_input.role());
+	assert_eq!(s_input.label(), f_input.label());
+	assert_eq!(s_input.value(), f_input.value());
+	assert_eq!(s_input.bounds(), f_input.bounds());
+	assert_eq!(s_input.text_selection(), f_input.text_selection());
+	assert_eq!(
+		node(&shallow, scroller).transform(),
+		node(&full, scroller).transform(),
+		"ancestor space root transform must match for screen bounds"
+	);
+	// Incremental full-tree cache was never hydrated by the focused-only probe.
+	assert!(app.ui.accessibility_dirty(Some("Tern")));
+}

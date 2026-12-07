@@ -1317,8 +1317,15 @@ pub(super) fn update(
 	cache.scratch.visited.clear();
 	let names = Names::new();
 	let locale = Locality::default().at(doc.node(doc.root()), &names);
-	let mut w =
-		Walk { doc, names, cache, sink: Sink::default(), focused: doc.focused(), items: true };
+	let mut w = Walk {
+		doc,
+		names,
+		cache,
+		sink: Sink::default(),
+		focused: doc.focused(),
+		items: true,
+		chain: None,
+	};
 	let walked = w.visit_root(Ctx::root(locale), force);
 	let bounds = window_bounds(doc);
 	let title = title.filter(|t| !t.is_empty());
@@ -1446,6 +1453,7 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 		sink: Sink::default(),
 		focused: doc.focused(),
 		items: shape == Shape::Platform,
+		chain: None,
 	};
 	w.visit_root(Ctx::root(locale), true);
 	let window = window(window_bounds(doc), title, std::mem::take(&mut cache.scratch.kids), locale);
@@ -1456,6 +1464,74 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 	for (id, e) in cache.entries.drain() {
 		if let Out::Exposed(node) = e.out {
 			if doc.focused() == Some(id) {
+				focus = node_id(id);
+			}
+			nodes.push((node_id(id), node));
+			nodes.extend(e.runs);
+		}
+	}
+	TreeUpdate { nodes, tree: Some(info()), tree_id: TreeId::ROOT, focus }
+}
+
+/// A shallow tree of `doc` for a window titled `title` covering only the
+/// ancestor chain to the focused element (and that element's own subtree).
+pub(super) fn focused(doc: &Document, title: Option<&str>) -> TreeUpdate {
+	let _span = tracing::trace_span!("a11y_focused").entered();
+	let names = Names::new();
+	let locale = Locality::default().at(doc.node(doc.root()), &names);
+	let Some(target) = doc.focused().filter(|&id| doc.contains(id)) else {
+		let window = window(window_bounds(doc), title, Vec::new(), locale);
+		return TreeUpdate {
+			nodes:   vec![(WINDOW, window)],
+			tree:    Some(info()),
+			tree_id: TreeId::ROOT,
+			focus:   WINDOW,
+		};
+	};
+	let mut chain = HashMap::default();
+	let mut cur = target;
+	while let Some(parent) = doc.node(cur).parent {
+		chain.insert(parent, cur);
+		cur = parent;
+	}
+	if cur != doc.root() {
+		let window = window(window_bounds(doc), title, Vec::new(), locale);
+		return TreeUpdate {
+			nodes:   vec![(WINDOW, window)],
+			tree:    Some(info()),
+			tree_id: TreeId::ROOT,
+			focus:   WINDOW,
+		};
+	}
+	let needs_refs = std::iter::once(target)
+		.chain(chain.keys().copied())
+		.any(|id| {
+			let n = doc.node(id);
+			names::refers(n, &names) || names::id_of(n, &names).is_some()
+		});
+	let refs = if needs_refs {
+		Refs::collect(doc, &names, doc.nodes.keys())
+	} else {
+		Refs::default()
+	};
+	let mut cache = Cache { refs, ..Cache::default() };
+	let mut w = Walk {
+		doc,
+		names,
+		cache: &mut cache,
+		sink: Sink::default(),
+		focused: Some(target),
+		items: true,
+		chain: Some(&chain),
+	};
+	w.visit_root(Ctx::root(locale), true);
+	let window = window(window_bounds(doc), title, std::mem::take(&mut cache.scratch.kids), locale);
+	let mut nodes = Vec::with_capacity(cache.entries.len() + 1);
+	nodes.push((WINDOW, window));
+	let mut focus = WINDOW;
+	for (id, e) in cache.entries.drain() {
+		if let Out::Exposed(node) = e.out {
+			if id == target {
 				focus = node_id(id);
 			}
 			nodes.push((node_id(id), node));
@@ -1529,6 +1605,9 @@ struct Walk<'a> {
 	/// A virtual container's unnamed items stay nodes of their own
 	/// ([`Shape`]).
 	items:   bool,
+	/// When present, each ancestor on the path to [`Self::focused`] maps to
+	/// the single child to descend into so siblings stay unwalked.
+	chain:   Option<&'a HashMap<NodeId, NodeId>>,
 }
 
 impl<'a> Walk<'a> {
@@ -1598,6 +1677,11 @@ impl<'a> Walk<'a> {
 		let doc = self.doc;
 		let n = doc.node(id);
 		let shown = Shown::of(&n.style.computed);
+		if let Some(only) = self.chain.and_then(|chain| chain.get(&id).copied()) {
+			let c = doc.node(only);
+			self.visit_node(only, c, ctx, moved.child(c), force);
+			return;
+		}
 		for &child in &n.children {
 			let c = doc.node(child);
 			if c.is_text()
@@ -2059,8 +2143,14 @@ impl<'a> Walk<'a> {
 			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), !skipped, frame, false);
 			return;
 		};
+		let on_chain = self.chain.is_some_and(|chain| chain.contains_key(&id));
 		let mut node = Node::new(role);
-		self.describe(&mut node, id, n, role);
+		// Skip subtree-walking accessible name computation for ancestors on a
+		// focused-only probe: those elements are only needed for parent links
+		// and space transforms unless a client promotes to the full tree.
+		if !on_chain {
+			self.describe(&mut node, id, n, role);
+		}
 		let generic = role == Role::GenericContainer;
 		let anonymous = generic && !rootable && !ctx.item && silent(&node);
 		let child_ctx = if anonymous { inner } else { inner.exposed() };
@@ -2073,7 +2163,12 @@ impl<'a> Walk<'a> {
 		let mut runs = Vec::new();
 		let mut painted = None;
 		let mut walked = false;
-		if tag.is_text_field() {
+		if on_chain {
+			if !skipped {
+				self.children(id, child_ctx, moved, force);
+				walked = true;
+			}
+		} else if tag.is_text_field() {
 			self.field(&mut node, id, n, &mut runs);
 		} else if let Some(edit) = edit {
 			walked = self.edit(&mut node, id, edit, child_ctx, moved, force, &mut runs);
