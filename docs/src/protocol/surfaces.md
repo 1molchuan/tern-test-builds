@@ -401,7 +401,8 @@ mounted.
 | --- | --- | --- |
 | `omp.tape` | `col` | `start` and `now` (ms since the epoch: the axis runs from `start` to the live edge at `now`), `follow` (`true` while the cursor rides the live edge). Children: one `omp.tape.lane` per item, in the tray's order. |
 | `omp.tape.lane` | `col` | `ref` (the card's), `name`, `kind` (`agent` or `job`), `status` (the tray's), `meta` (a short line under the name; without it the lane's own duration). Children: its `omp.tape.span`s. |
-| `omp.tape.span` | `row` | `t0`, `t1` (ms since the epoch; leave `t1` out while it is open, and it runs to `now`), `state` (`run`, `ok`, `err`), `label` (a short sentence: "Edit dialog.css"), `target` (optional: `{"kind": "file" \| "agent" \| "job" \| "url", "value": …, "line": …}`, the door the inspector offers). |
+| `omp.tape.span` | `row` | `t0`, `t1` (ms since the epoch; leave `t1` out while it is open, and it runs to `now`), `state` (`run`, `ok`, `err`), `label` (a short sentence: "Edit dialog.css"), `target` (optional: `{"kind": "file" \| "agent" \| "job" \| "url", "value": …, "line": …}`, the door the inspector offers). Children: a shell call's or job's `omp.tape.cmd`s, oldest first; from two on, Tern lists them under the step and ticks them along its block. |
+| `omp.tape.cmd` | `row` | A program the span's run started: `t0`, `t1` (ms since the epoch; leave `t1` out while it runs), `state` (`run`, `ok`, `err`: its exit), `label` (its source on one line: `rg -n 'fn main' src`), `runs` (how many times it ran, when more than once: such a command spans their summed time, ending at its last run). |
 
 The cursor follows the live edge until the user moves it: a press or drag on
 a track or the scrubber, ←/→ by 30 s, Home to the start, End or Follow live

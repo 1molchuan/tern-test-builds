@@ -135,6 +135,62 @@ fn the_cursor_picks_the_moment_and_its_door() {
 	assert!(p.app.ui.has_class(root, "follow"));
 }
 
+/// The elements matching `sel`.
+fn all(p: &Pane, sel: &str) -> Vec<NodeId> {
+	p.app.ui.query_all(sel).expect("selector")
+}
+
+#[test]
+fn a_shell_step_breaks_down_into_its_programs_and_the_cursor_follows_them() {
+	let cmd = |id: &str, t0: u64, t1: u64, state: &str, label: &str| json!({"id": id, "k": "row", "p": {"role": "omp.tape.cmd", "t0": t0, "t1": t1, "state": state, "label": label}});
+	let mut p = Pane::new();
+	p.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "ov", "k": "overlay", "p": {"role": "omp.overlay.tape", "size": "full", "modal": true}, "c": [
+				{"id": "tape", "k": "col", "p": {"role": "omp.tape", "start": 0, "now": 120_000, "follow": true}, "c": [
+					{"id": "l1", "k": "col", "p": {"role": "omp.tape.lane", "ref": "UxPrefs", "name": "UxPrefs",
+						"kind": "agent", "status": "failed"}, "c": [
+						{"id": "s0", "k": "row", "p": {"role": "omp.tape.span", "t0": 10_000, "t1": 100_000,
+							"state": "err", "label": "Bash cargo · tail · cargo", "tool": "bash"}, "c": [
+							cmd("c0", 10_000, 50_000, "ok", "cargo build 2>&1"),
+							cmd("c1", 10_000, 50_000, "ok", "tail -3"),
+							cmd("c2", 50_000, 99_000, "err", "cargo test prefs"),
+						]},
+					]},
+				]},
+			]},
+		]}],
+	]));
+	p.sync();
+	let rows = all(&p, ".sf-tape-cmds > .sf-tape-cmd");
+	let ui = &p.app.ui;
+	let labels: Vec<String> = all(&p, ".sf-tape-cmd-l")
+		.into_iter()
+		.map(|el| ui.text_content(el))
+		.collect();
+	assert_eq!(labels, ["cargo build 2>&1", "tail -3", "cargo test prefs"]);
+	let state = ui.attr(rows[2], "data-state").and_then(|v| v.text());
+	assert_eq!(state.as_deref(), Some("err"));
+	// The step's block ticks where each ran.
+	let ticks = all(&p, ".sf-tape-span > .sf-tape-cmdtick");
+	assert_eq!(ticks.len(), 3);
+	// Past the step, nothing runs.
+	assert!(all(&p, ".sf-tape-cmd.at").is_empty());
+
+	// A command puts the cursor at its start, marking it: where one ends and
+	// the next begins, the one beginning.
+	p.click(rows[2]);
+	p.sync();
+	assert_eq!(text(&p, ".sf-tape-time"), "Time cursor · 00:50");
+	assert_eq!(all(&p, ".sf-tape-cmd.at"), [rows[2]]);
+	// Two that started together: the first.
+	p.click(rows[1]);
+	p.sync();
+	assert_eq!(text(&p, ".sf-tape-time"), "Time cursor · 00:10");
+	assert_eq!(all(&p, ".sf-tape-cmd.at"), [rows[0]]);
+}
+
 #[test]
 fn a_job_opens_its_output_once_and_closes() {
 	let mut p = pane();

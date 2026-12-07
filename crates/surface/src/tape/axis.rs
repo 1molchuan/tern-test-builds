@@ -495,6 +495,7 @@ mod tests {
 			label:  String::new(),
 			tool:   None,
 			target: None,
+			cmds:   Vec::new(),
 		};
 		Lane { spans: vec![span], ..Lane::default() }
 	}

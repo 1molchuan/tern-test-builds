@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - Slide an image up or down to close the image viewer: drag it, or swipe with two fingers on the trackpad
 - Accepted `tern remote doctor HOST --punch` as well as `--punch HOST`
 
+#### omp & agent chats
+
+- The Work Tape breaks a shell command that ran several programs into them: under its step, each program's command, a bar showing when in the step it ran, how long it took and whether it failed, the one at the time cursor marked; click one to move the cursor there. Its block on the lane shows a tick where each ran (needs the latest omp)
+
 ### Changed
 
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it

@@ -5,11 +5,15 @@
 //! no terminal. `omp.tape` (a `col`, props `start` and `now` in ms epoch,
 //! `follow`) holds one `omp.tape.lane` per fleet item in the glance's order
 //! (props `ref`, `name`, `kind` `agent`|`job`, `status` in the fleet's
-//! grammar, optional `meta`), each holding its `omp.tape.span` leaves (props
+//! grammar, optional `meta`), each holding its `omp.tape.span` rows (props
 //! `t0`, `t1` (none while open), `state` `run`|`ok`|`err`, `label`, the
 //! `tool` the call ran, an optional `target` `{kind: file|agent|job|url,
-//! value, line?}`). The Tape draws its children itself
-//! ([`crate::kinds::Children::Own`]): they are data, none of them is mounted.
+//! value, line?}`). A shell call's or job's span holds the `omp.tape.cmd`
+//! leaves of the programs its run started, oldest first (props `t0`, `t1`,
+//! `state`, `label` its source, `runs` when more than one): from two on, the
+//! span breaks down into them ([`Span::breakdown`]). The Tape draws its
+//! children itself ([`crate::kinds::Children::Own`]): they are data, none of
+//! them is mounted.
 //!
 //! What it shows, top to bottom:
 //! - a head: Work Tape, a LIVE badge while the cursor follows the live edge,
@@ -24,14 +28,17 @@
 //! - the lanes: a name column with the state's glyph and `meta` (else the
 //!   lane's own duration), and a track where every span is a block from `t0` to
 //!   `t1` (or to `now` while open) in its kind's color, red when it failed,
-//!   striped while it runs, its label when it has room;
+//!   striped while it runs, its label when it has room, a tick along its foot
+//!   per command of its breakdown where that command ran;
 //! - below them, the selected lane's steps as a list, the moment's row marked,
-//!   and the moment inspector: the span of the selected lane under the cursor
-//!   ([`moment`]), its state, kind, label and times, its door ([`door`]) when
-//!   it is about something else than its lane (a file, a link, another item),
-//!   the lane's steps and where its time went by kind (time between calls being
-//!   Thinking), Retry for a failed lane and the lane's own way in: Open agent
-//!   thread, or Open job output;
+//!   each step that breaks down followed by its commands (state, source, runs,
+//!   a bar where in the step it ran, how long it took), the one running at the
+//!   cursor ([`running`]) marked; and the moment inspector: the span of the
+//!   selected lane under the cursor ([`moment`]), its state, kind, label and
+//!   times, its door ([`door`]) when it is about something else than its lane
+//!   (a file, a link, another item), the lane's steps and where its time went
+//!   by kind (time between calls being Thinking), Retry for a failed lane and
+//!   the lane's own way in: Open agent thread, or Open job output;
 //! - a foot: the cursor's time, whether it follows, the keys.
 //!
 //! Time maps to a virtual axis ([`axis`]): idle stretches long enough fold to
@@ -44,8 +51,8 @@
 //! overview while it shows everything, frames a new one. A window reaching
 //! the live edge moves with it. The cursor sits at the live edge
 //! (following) until moved: a press or drag on the ruler, a click on a
-//! track (a drag too while the whole axis shows) or on a step of the list
-//! puts it there (a press on a lane selects it too), ←/→ step it
+//! track (a drag too while the whole axis shows) or on a step or command of
+//! the list puts it there (a press on a lane selects it too), ←/→ step it
 //! ([`View::step_ms`]), crossing a fold in one step, `,`/`.` to the lane's
 //! previous or next span, Home goes to the start, End and Follow live back to
 //! the live edge; reaching the live edge follows again. The window follows the
@@ -84,12 +91,17 @@
 //! - a lane: `div.sf-tape-lane[role=option][data-status][data-kind]
 //!   [aria-selected]` holding `div.sf-tape-label` (`div.sf-tape-name`,
 //!   `div.sf-tape-meta`) and `div.sf-tape-track` > `div.sf-tape-strip` of
-//!   `div.sf-tape-span[data-state][data-cat][.open][.at][.narrow][.tiny]`;
+//!   `div.sf-tape-span[data-state][data-cat][.open][.at][.narrow][.tiny]` (its
+//!   breakdown's `i.sf-tape-cmdtick[data-state][.alt]` among its glyph and
+//!   label);
 //! - `div.sf-tape-lower`: `div.sf-tape-log` (`div.sf-tape-log-head`,
 //!   `div.sf-tape-calls[role=list]` of `div.sf-tape-call[data-state]
-//!   [data-cat][.at]`) and `aside.sf-tape-insp`: `div.sf-tape-insp-body` (the
-//!   moment, the door `button.sf-tape-door`, the lane's `div.sf-tape-mix`) over
-//!   `div.sf-tape-acts`;
+//!   [data-cat][.at]`, one that breaks down followed by
+//!   `div.sf-tape-cmds[role=list]` of `div.sf-tape-cmd[data-state][.at]`: its
+//!   glyph, `span.sf-tape-cmd-l`, `span.sf-tape-cmd-r`, `span.sf-tape-cmd-w` >
+//!   `i.sf-tape-cmd-b`, `span.sf-tape-cmd-d`) and `aside.sf-tape-insp`:
+//!   `div.sf-tape-insp-body` (the moment, the door `button.sf-tape-door`, the
+//!   lane's `div.sf-tape-mix`) over `div.sf-tape-acts`;
 //! - `div.sf-tape-foot`.
 //!
 //! Places are inline `left` and `width` percents, never custom properties,
@@ -132,6 +144,11 @@ pub const ROLE: &str = "omp.tape";
 const LANE: &str = "omp.tape.lane";
 /// A span's role.
 const SPAN: &str = "omp.tape.span";
+/// A command's role: a program a shell span's run started.
+const CMD: &str = "omp.tape.cmd";
+/// A span breaks down into its commands from this many: one command is the
+/// span itself.
+const BREAKDOWN_MIN: usize = 2;
 /// Spans narrower than this (px) show their glyph alone.
 const NARROW_W: f32 = 52.0;
 /// Spans narrower than this (px) show their color alone.
@@ -322,6 +339,8 @@ struct Span {
 	tool:   Option<String>,
 	/// What it was about.
 	target: Option<Target>,
+	/// The programs its shell run started, oldest first.
+	cmds:   Vec<Cmd>,
 }
 
 impl Span {
@@ -330,10 +349,72 @@ impl Span {
 		self.t1.unwrap_or(now).max(self.t0)
 	}
 
+	/// The commands it breaks down into: none below [`BREAKDOWN_MIN`].
+	fn breakdown(&self) -> &[Cmd] {
+		if self.cmds.len() < BREAKDOWN_MIN {
+			&[]
+		} else {
+			&self.cmds
+		}
+	}
+
 	/// Its kind of work in a lane of a `job` or an agent.
 	fn cat(&self, job: bool) -> Cat {
 		Cat::of(self.tool.as_deref(), job)
 	}
+}
+
+/// A program a shell span's run started (`omp.tape.cmd`).
+#[derive(Clone, Debug, PartialEq)]
+struct Cmd {
+	/// When it began (ms epoch).
+	t0:    f64,
+	/// When it ended; `None` while it runs.
+	t1:    Option<f64>,
+	/// How it went.
+	state: SpanState,
+	/// Its source on one line.
+	label: String,
+	/// How many times it ran: a command run more than once spans their
+	/// summed time, ending at its last run.
+	runs:  u32,
+}
+
+impl Cmd {
+	/// Reads an `omp.tape.cmd` row; `None` for another row or one without
+	/// `t0`.
+	fn parse(p: Props<'_>) -> Option<Self> {
+		if p.str("role") != Some(CMD) {
+			return None;
+		}
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a count")]
+		let runs = p.num("runs").filter(|r| *r >= 1.0).map_or(1, |r| r as u32);
+		Some(Self {
+			t0: p.num("t0")?,
+			t1: p.num("t1"),
+			state: SpanState::parse(p.str("state")),
+			label: p.str("label").unwrap_or_default().to_owned(),
+			runs,
+		})
+	}
+
+	/// When it ends on an axis ending at `now`: a running one runs to it.
+	fn end(&self, now: f64) -> f64 {
+		self.t1.unwrap_or(now).max(self.t0)
+	}
+}
+
+/// The command of `cmds` (oldest first) running at `at` on an axis ending
+/// at `now`: the latest-started one covering it, the first of those that
+/// started together.
+fn running(cmds: &[Cmd], at: f64, now: f64) -> Option<usize> {
+	let mut found: Option<usize> = None;
+	for (i, c) in cmds.iter().enumerate() {
+		if c.t0 <= at && at <= c.end(now) && found.is_none_or(|f| cmds[f].t0 < c.t0) {
+			found = Some(i);
+		}
+	}
+	found
 }
 
 /// One fleet item and its spans.
@@ -507,6 +588,12 @@ fn read(doc: &Document, node: &Node) -> (f64, f64, Option<bool>, Vec<Lane>) {
 					label:  sp.str("label").unwrap_or_default().to_owned(),
 					tool:   sp.str("tool").filter(|t| !t.is_empty()).map(str::to_owned),
 					target: sp.obj("target").and_then(Target::parse),
+					cmds:   s
+						.children()
+						.iter()
+						.filter_map(|id| doc.get(id))
+						.filter_map(|c| Cmd::parse(Props(c.props())))
+						.collect(),
 				})
 			})
 			.collect();
@@ -545,6 +632,8 @@ struct SpanEl {
 	shown: Option<(Span, f32, f32, bool)>,
 	/// How much of it shows at its width ([`Fits`]).
 	fits:  Fits,
+	/// A tick along it per command of its breakdown, where the command ran.
+	ticks: Vec<NodeId>,
 }
 
 /// How much of a span shows at its drawn width.
@@ -602,6 +691,25 @@ struct Call {
 	dur:   NodeId,
 	/// The span, start and duration it shows.
 	shown: Option<(Span, String, String)>,
+	/// Its span's breakdown, listed under it.
+	cmds:  Option<Cmds>,
+}
+
+/// A step's commands as drawn: a list after its row.
+struct Cmds {
+	el:   NodeId,
+	rows: Vec<CmdRow>,
+}
+
+/// A drawn command of a step: its state, source, runs, where in the step
+/// it ran and how long it took.
+struct CmdRow {
+	el:    NodeId,
+	glyph: NodeId,
+	label: NodeId,
+	runs:  NodeId,
+	bar:   NodeId,
+	dur:   NodeId,
 }
 
 /// The selected lane's steps as drawn.
@@ -612,6 +720,9 @@ struct Log {
 	calls: Vec<Call>,
 	/// The moment's step.
 	at:    Option<usize>,
+	/// The moment's command running at the cursor: its step and its place
+	/// in the step's breakdown.
+	cmd:   Option<(usize, usize)>,
 }
 
 /// The inspector's parts.
@@ -1278,26 +1389,36 @@ fn wire<A: HasUi>(
 		ev.stop();
 		press(st, ui, &key, Press::Fit, ev);
 	});
-	// A step of the list puts the cursor at its start; a double click fits
-	// the window to it.
+	// A step of the list, or a command under it, puts the cursor at its
+	// start; a double click fits the window to it.
 	for (kind, focus) in [(EventKind::Click, false), (EventKind::DblClick, true)] {
 		let key = id.to_owned();
 		cx.on(calls, kind, move |st, ui, ev| {
 			let Some(t) = tape_mut(st, &key) else { return };
-			let Some(row) = ui.closest(ev.target, ".sf-tape-call") else {
+			let hit = if let Some(row) = ui.closest(ev.target, ".sf-tape-cmd") {
+				t.log.calls.iter().enumerate().find_map(|(k, c)| {
+					let j = c.cmds.as_ref()?.rows.iter().position(|r| r.el == row)?;
+					Some((k, Some(j)))
+				})
+			} else {
+				ui.closest(ev.target, ".sf-tape-call")
+					.and_then(|row| t.log.calls.iter().position(|c| c.el == row))
+					.map(|k| (k, None))
+			};
+			let Some((k, j)) = hit else { return };
+			let Some(span) = t.lane().and_then(|l| l.spans.get(k)) else {
 				return;
 			};
-			let Some(k) = t.log.calls.iter().position(|c| c.el == row) else {
-				return;
-			};
-			let Some(span) = t.lane().and_then(|l| l.spans.get(k)).cloned() else {
-				return;
+			let now = t.axis.now;
+			let (t0, t1) = match j.and_then(|j| span.cmds.get(j)) {
+				Some(c) => (c.t0, c.end(now)),
+				None => (span.t0, span.end(now)),
 			};
 			ev.stop();
 			if focus {
-				t.view = View::focus(&t.axis, span.t0, span.end(t.axis.now));
+				t.view = View::focus(&t.axis, t0, t1);
 			}
-			t.place(span.t0);
+			t.place(t0);
 			draw(ui, t);
 		});
 	}
@@ -1938,8 +2059,14 @@ fn draw_rows<A: 'static>(
 				let glyph = fleet::glyph(ui, el, Status::Running);
 				ui.add_class(glyph, "sf-tape-glyph");
 				let label = add(ui, el, Tag::Span, "sf-tape-sl");
-				row.spans
-					.push(SpanEl { el, glyph, label, shown: None, fits: Fits::All });
+				row.spans.push(SpanEl {
+					el,
+					glyph,
+					label,
+					shown: None,
+					fits: Fits::All,
+					ticks: Vec::new(),
+				});
 			}
 			let s = &mut row.spans[k];
 			let (ua, ub) = (t.axis.u(span.t0), t.axis.u(span.end(now)));
@@ -1973,24 +2100,33 @@ fn draw_rows<A: 'static>(
 						.t1
 						.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start, len));
 					let took = span.t1.map(|e| format!(" · {}", duration(e - span.t0)));
-					ui.set_attr(
-						s.el,
-						"title",
-						format!(
-							"{} · {} – {end}{} · {}",
-							span.label,
-							clock(span.t0 - start, len),
-							took.unwrap_or_default(),
-							cat.word(),
-						),
+					let mut title = format!(
+						"{} · {} – {end}{} · {}",
+						span.label,
+						clock(span.t0 - start, len),
+						took.unwrap_or_default(),
+						cat.word(),
 					);
+					title.extend(
+						span
+							.breakdown()
+							.iter()
+							.map(|c| format!("\n{} · {}", c.label, cmd_took(c))),
+					);
+					ui.set_attr(s.el, "title", title);
 				}
 				ui.toggle_class(s.el, "at", here);
 				ui.style(s.el)
 					.set(Property::Left, Length::Percent(l))
 					.set(Property::Width, Length::Percent(w));
+				draw_ticks(ui, s, span, &t.axis, (ua, ub));
 			}
-			s.shown = Some((span.clone(), l, w, here));
+			// Only a changed span is copied again.
+			if !fresh && let Some(shown) = &mut s.shown {
+				(shown.1, shown.2, shown.3) = (l, w, here);
+			} else {
+				s.shown = Some((span.clone(), l, w, here));
+			}
 			// What it holds at its drawn width, which zooming changes.
 			#[expect(clippy::cast_possible_truncation, reason = "px")]
 			let fits = Fits::of(((ub - ua) / span_u) as f32 * width);
@@ -2015,6 +2151,43 @@ fn draw_rows<A: 'static>(
 		.collect();
 	place(ui, grid, &els);
 	t.rows = rows;
+}
+
+/// Draws a tick along span `s` (at `ua..ub` on the virtual axis) per
+/// command of `span`'s breakdown, from where the command began to where it
+/// ended, as a share of the span.
+fn draw_ticks<A: 'static>(
+	ui: &mut Ui<A>,
+	s: &mut SpanEl,
+	span: &Span,
+	axis: &Axis,
+	(ua, ub): (f64, f64),
+) {
+	let cmds = span.breakdown();
+	while s.ticks.len() < cmds.len() {
+		let tick = add(ui, s.el, Tag::I, "sf-tape-cmdtick");
+		ui.toggle_class(tick, "alt", s.ticks.len() % 2 == 1);
+		s.ticks.push(tick);
+	}
+	for tick in s.ticks.drain(cmds.len()..) {
+		ui.remove(tick);
+	}
+	let su = (ub - ua).max(f64::EPSILON);
+	for (c, &tick) in cmds.iter().zip(&s.ticks) {
+		let (ca, cb) = (axis.u(c.t0), axis.u(c.end(axis.now)));
+		#[expect(clippy::cast_possible_truncation, reason = "a percent of the span")]
+		let (l, w) = (((ca - ua) / su * 100.0) as f32, ((cb - ca) / su * 100.0) as f32);
+		ui.set_attr(tick, "data-state", c.state.name());
+		ui.style(tick)
+			.set(Property::Left, Length::Percent(l))
+			.set(Property::Width, Length::Percent(w));
+	}
+}
+
+/// How long command `c` took, or that it runs.
+fn cmd_took(c: &Cmd) -> String {
+	c.t1
+		.map_or_else(|| Status::Running.word().into_owned(), |e| duration(e - c.t0))
 }
 
 /// A lane's row for `r`, empty.
@@ -2049,11 +2222,11 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, r: &str) -> Row {
 fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (calls, log_h, log_n) = (d.calls, d.log_h, d.log_n);
-	let (start, len) = (t.axis.start, t.axis.len());
+	let (start, now, len, at) = (t.axis.start, t.axis.now, t.axis.len(), t.at());
 	let mom = t.moment_index();
 	let Some(lane) = t.sel_index().map(|i| &t.lanes[i]) else {
 		for c in t.log.calls.drain(..) {
-			ui.remove(c.el);
+			remove_call(ui, c);
 		}
 		set(ui, log_h, "");
 		set(ui, log_n, "");
@@ -2074,18 +2247,18 @@ fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 			let glyph = fleet::glyph(ui, el, Status::Running);
 			let dur = label(ui, el, "sf-tape-call-d", "");
 			log.calls
-				.push(Call { el, time, glyph, label: label_el, dur, shown: None });
+				.push(Call { el, time, glyph, label: label_el, dur, shown: None, cmds: None });
 		}
 		let c = &mut log.calls[k];
 		let time = clock(span.t0 - start, len);
 		let took = span
 			.t1
 			.map_or_else(|| Status::Running.word().into_owned(), |e| duration(e - span.t0));
-		if c
+		let changed = c
 			.shown
 			.as_ref()
-			.is_none_or(|(s, tm, tk)| s != span || *tm != time || *tk != took)
-		{
+			.is_none_or(|(s, tm, tk)| s != span || *tm != time || *tk != took);
+		if changed {
 			ui.set_attr(c.el, "data-state", span.state.name());
 			ui.set_attr(c.el, "data-cat", span.cat(lane.job).name());
 			fleet::shape(ui, c.glyph, span.state.status());
@@ -2095,9 +2268,13 @@ fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 			set(ui, c.dur, &took);
 			c.shown = Some((span.clone(), time, took));
 		}
+		// An open step's commands are placed along a span that grows.
+		if changed || span.t1.is_none() {
+			draw_cmds(ui, calls, c, span, now);
+		}
 	}
 	for c in log.calls.drain(lane.spans.len()..) {
-		ui.remove(c.el);
+		remove_call(ui, c);
 	}
 	if new_lane || log.at != mom {
 		if let Some(c) = log.at.and_then(|i| log.calls.get(i)) {
@@ -2111,6 +2288,90 @@ fn draw_log<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 		}
 		log.at = mom;
 		log.lane = Some(lane.r#ref.clone());
+	}
+	// The moment's command at the cursor, once it breaks down.
+	let cmd = mom.and_then(|k| running(lane.spans[k].breakdown(), at, now).map(|j| (k, j)));
+	let row =
+		|log: &Log, (k, j): (usize, usize)| Some(log.calls.get(k)?.cmds.as_ref()?.rows.get(j)?.el);
+	if new_lane || log.cmd != cmd {
+		if let Some(el) = log.cmd.and_then(|was| row(log, was)) {
+			ui.remove_class(el, "at");
+			ui.remove_attr(el, "aria-current");
+		}
+		if let Some(el) = cmd.and_then(|now_at| row(log, now_at)) {
+			ui.add_class(el, "at");
+			ui.set_attr(el, "aria-current", "true");
+			ui.scroll_into_view_within(el, calls, ScrollBlock::Nearest);
+		}
+		log.cmd = cmd;
+	}
+}
+
+/// Removes step `c` from the list, with its commands.
+fn remove_call<A: 'static>(ui: &mut Ui<A>, c: Call) {
+	ui.remove(c.el);
+	if let Some(x) = c.cmds {
+		ui.remove(x.el);
+	}
+}
+
+/// Draws `span`'s breakdown in a list after its step `c` (in `calls`), or
+/// removes it once the span has none: each command's state, source, runs,
+/// a bar where in the span it ran, and how long it took.
+fn draw_cmds<A: 'static>(ui: &mut Ui<A>, calls: NodeId, c: &mut Call, span: &Span, now: f64) {
+	let cmds = span.breakdown();
+	if cmds.is_empty() {
+		if let Some(x) = c.cmds.take() {
+			ui.remove(x.el);
+		}
+		return;
+	}
+	let x = c.cmds.get_or_insert_with(|| {
+		let el = ui.create(Tag::Div);
+		ui.add_class(el, "sf-tape-cmds");
+		ui.set_attr(el, "role", "list");
+		let kids = ui.children(calls);
+		let next = kids
+			.iter()
+			.position(|&e| e == c.el)
+			.and_then(|i| kids.get(i + 1).copied());
+		ui.insert_before(calls, el, next);
+		Cmds { el, rows: Vec::new() }
+	});
+	let (t0, len) = (span.t0, (span.end(now) - span.t0).max(1.0));
+	for (j, cmd) in cmds.iter().enumerate() {
+		if x.rows.len() <= j {
+			let el = add(ui, x.el, Tag::Div, "sf-tape-cmd");
+			ui.set_attr(el, "role", "listitem");
+			let glyph = fleet::glyph(ui, el, Status::Running);
+			let label_el = label(ui, el, "sf-tape-cmd-l", "");
+			let runs = label(ui, el, "sf-tape-cmd-r", "");
+			let track = add(ui, el, Tag::Span, "sf-tape-cmd-w");
+			ui.set_attr(track, "aria-hidden", "true");
+			let bar = add(ui, track, Tag::I, "sf-tape-cmd-b");
+			let dur = label(ui, el, "sf-tape-cmd-d", "");
+			x.rows
+				.push(CmdRow { el, glyph, label: label_el, runs, bar, dur });
+		}
+		let r = &x.rows[j];
+		ui.set_attr(r.el, "data-state", cmd.state.name());
+		fleet::shape(ui, r.glyph, cmd.state.status());
+		set(ui, r.label, &cmd.label);
+		ui.set_attr(r.label, "title", cmd.label.clone());
+		ui.toggle_class(r.runs, "sf-hidden", cmd.runs < 2);
+		set(ui, r.runs, &format!("×{}", cmd.runs));
+		set(ui, r.dur, &cmd_took(cmd));
+		#[expect(clippy::cast_possible_truncation, reason = "a percent of the span")]
+		let (l, w) = (
+			((cmd.t0 - t0) / len * 100.0).clamp(0.0, 100.0) as f32,
+			((cmd.end(now) - cmd.t0) / len * 100.0) as f32,
+		);
+		ui.style(r.bar)
+			.set(Property::Left, Length::Percent(l))
+			.set(Property::Width, Length::Percent(w.min(100.0 - l)));
+	}
+	for r in x.rows.drain(cmds.len()..) {
+		ui.remove(r.el);
 	}
 }
 
@@ -2324,7 +2585,38 @@ mod tests {
 			label:  String::new(),
 			tool:   None,
 			target: None,
+			cmds:   Vec::new(),
 		}
+	}
+
+	/// A command from `t0` to `t1` s.
+	fn cmd(t0: f64, t1: Option<f64>) -> Cmd {
+		Cmd {
+			t0:    t0 * 1000.0,
+			t1:    t1.map(|t| t * 1000.0),
+			state: SpanState::Ok,
+			label: String::new(),
+			runs:  1,
+		}
+	}
+
+	#[test]
+	fn the_cursor_marks_the_command_running_then_and_one_command_is_no_breakdown() {
+		// A pipeline's two stages started together, then a command running on.
+		let cmds = [cmd(10.0, Some(20.0)), cmd(10.0, Some(15.0)), cmd(20.0, None)];
+		let now = 60_000.0;
+		assert_eq!(running(&cmds, 5_000.0, now), None);
+		// Started together: the first of them.
+		assert_eq!(running(&cmds, 12_000.0, now), Some(0));
+		// Where one ends and the next begins: the one beginning.
+		assert_eq!(running(&cmds, 20_000.0, now), Some(2));
+		// A running one runs to the live edge, and no further.
+		assert_eq!(running(&cmds, now, now), Some(2));
+		assert_eq!(running(&cmds[..2], 30_000.0, now), None);
+		let one = Span { cmds: vec![cmd(10.0, Some(20.0))], ..span(10.0, Some(20.0)) };
+		assert!(one.breakdown().is_empty());
+		let two = Span { cmds: cmds[..2].to_vec(), ..span(10.0, Some(20.0)) };
+		assert_eq!(two.breakdown().len(), 2);
 	}
 
 	#[test]

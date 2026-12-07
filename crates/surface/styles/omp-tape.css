@@ -553,6 +553,27 @@
 			display: none;
 		}
 	}
+	/* a shell call's programs along its foot: a tick from where each began to where it ended,
+	   every other one fainter so neighbours read apart; gone once the block is too narrow */
+	> .sf-tape-cmdtick {
+		position: absolute;
+		bottom: 2px;
+		height: 3px;
+		min-width: 1px;
+		border-radius: 1.5px;
+		background: var(--tc-ink);
+		opacity: 0.55;
+		&.alt {
+			opacity: 0.3;
+		}
+		&[data-state='err'] {
+			background: var(--bad-ink);
+			opacity: 1;
+		}
+	}
+	&:is(.narrow, .tiny) > .sf-tape-cmdtick {
+		display: none;
+	}
 	/* the moment: the selected lane's span under the cursor, ringed in the accent (state, never a
 	   glow) */
 	&.at {
@@ -646,6 +667,88 @@
 	color: var(--bad-ink);
 }
 .sf-tape-call-d {
+	flex: none;
+	min-width: 48px;
+	text-align: right;
+	color: var(--t3);
+	font: 400 11px/16px var(--sans);
+}
+
+/* a step's programs under it, hung from a guide under its swatch: each one's state, its source,
+   how often it ran, a bar across the step's time where it ran, how long it took; the one
+   running at the cursor marked */
+.sf-tape-cmds {
+	margin: 0 0 4px 58px;
+	padding-left: 6px;
+	box-shadow: inset 1px 0 0 var(--l1);
+}
+.sf-tape-cmd {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 20px;
+	padding: 0 10px 0 4px;
+	border-radius: 5px;
+	color: var(--t3);
+	cursor: default;
+	&:hover {
+		background: var(--row-hover);
+	}
+	&.at {
+		background: var(--row-cur);
+		color: var(--t1);
+	}
+	> .sf-fg {
+		flex: none;
+		scale: 0.75;
+	}
+	&[data-state='ok'] > .sf-fg {
+		--fg-c: var(--t4);
+	}
+	&[data-state='err'] > .sf-tape-cmd-l {
+		color: var(--bad-ink);
+	}
+}
+.sf-tape-cmd-l {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font: 400 11px/16px var(--mono);
+}
+.sf-tape-cmd-r {
+	flex: none;
+	color: var(--t4);
+	font: 500 10.5px/16px var(--sans);
+}
+.sf-tape-cmd-w {
+	flex: none;
+	position: relative;
+	width: 64px;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--l1);
+}
+.sf-tape-cmd-b {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	min-width: 2px;
+	border-radius: 2px;
+	background: var(--tc-run);
+	.sf-tape-cmd[data-state='err'] & {
+		background: var(--bad);
+	}
+	.sf-tape-cmd[data-state='run'] & {
+		background-image: repeating-linear-gradient(
+			-45deg,
+			rgb(255 255 255 / 30%) 0 3px,
+			transparent 3px 6px
+		);
+	}
+}
+.sf-tape-cmd-d {
 	flex: none;
 	min-width: 48px;
 	text-align: right;
