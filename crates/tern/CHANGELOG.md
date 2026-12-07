@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - Holding the space bar and sliding moves the cursor in a chat's composer and other text fields on iPhone and iPad
 - A long draft scrolled back in a chat's composer no longer jumps down to the cursor when the keyboard changes height
 - The `@`, `^` and `#` suggestions in a chat on iPhone sit above the composer instead of over it, a tap inserts one, and they look as on the Mac: the chosen row highlighted, categories as icon buttons
+- The ⋯ sheet on iPhone names a tab once and its header no longer runs into Done or the rows under it
 
 ## 0.9.44
 

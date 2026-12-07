@@ -1,7 +1,8 @@
 //! The pane & tab sheet on the phone: ⋯ in the top bar opens it over the
 //! focused pane and its tab ([`phone_sheet`], at Large).
 //!
-//! Headed by the pane (its icon, what it is called, its tab and directory),
+//! Headed by the pane (its icon, then what it is called over its tab, when
+//! that is named otherwise, and its directory, left-aligned out to Done),
 //! it starts with a search field (the palette, for when you know the name but
 //! not the place) and four quick tiles: Files and Git at the pane's folder,
 //! Find, and the pane's Note. Then **This pane**: Watch in corner (picture in
@@ -54,24 +55,30 @@ pub fn open(app: &mut Tern) {
 	let status = super::widgets::status(s);
 	let pane = s.focused();
 	let title = pane.map_or_else(|| tab_title.clone(), |p| p.label());
-	let sub = if status.place.path.is_empty() {
-		tab_title
-	} else {
-		format!("{tab_title} · {}", status.place.path)
+	// the line under the title adds what it doesn't say: the tab, unless it is
+	// named like the pane, and the directory
+	let tab_part = (tab_title != title).then_some(tab_title);
+	let sub = match (tab_part, status.place.path.is_empty()) {
+		(Some(tab), false) => format!("{tab} · {}", status.place.path),
+		(Some(tab), true) => tab,
+		(None, _) => status.place.path.clone(),
 	};
 	let deck = pane.map(|p| Deck::pane(s, p));
-	let (title, sub) = pane
-		.and_then(|p| super::file::sheets::phone_more_title(app, p.id))
-		.unwrap_or((title, sub));
-	let spec = Spec::new(title)
-		.sub(sub)
-		.class("ps-actions")
-		.at(Detent::Large);
-	phone_sheet::open(app, spec, move |app, parts| build(app, parts, deck.as_ref()));
+	// a file page heads the sheet with the file instead, leaving the tab unnamed
+	let file = pane.and_then(|p| super::file::sheets::phone_more_title(app, p.id));
+	let tab_named = file.is_none();
+	let (title, sub) = file.unwrap_or((title, sub));
+	let mut spec = Spec::new(title).class("ps-actions").at(Detent::Large);
+	if !sub.is_empty() {
+		spec = spec.sub(sub);
+	}
+	phone_sheet::open(app, spec, move |app, parts| {
+		build(app, parts, deck.as_ref(), tab_named);
+	});
 }
 
-/// Fills the sheet.
-fn build(app: &mut Tern, parts: Parts, deck: Option<&Deck>) {
+/// Fills the sheet; `tab_named` when its header already names the tab.
+fn build(app: &mut Tern, parts: Parts, deck: Option<&Deck>, tab_named: bool) {
 	if let Some(deck) = deck {
 		deck::mount(&mut app.ui, parts.lead, deck, None);
 	}
@@ -82,7 +89,7 @@ fn build(app: &mut Tern, parts: Parts, deck: Option<&Deck>) {
 		super::file::sheets::phone_more(app, pane, parts.page);
 	}
 	this_pane(app, parts.page);
-	this_tab(app, parts.page);
+	this_tab(app, parts.page, tab_named);
 }
 
 /// The search field: the palette, scoped to everything (its pill on Home is
@@ -200,19 +207,25 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 	}
 }
 
-/// This tab: Rename…, Color, Send to cloud, Limits, Close tab.
-fn this_tab(app: &mut Tern, page: NodeId) {
+/// This tab: Rename…, Color, Send to cloud, Limits, Close tab. Its heading
+/// names the tab only when the header (`tab_named`) doesn't already.
+fn this_tab(app: &mut Tern, page: NodeId, tab_named: bool) {
 	let s = &app.session;
 	let Some((id, color, limits)) = s.tab().map(|t| (t.id, t.color, t.limits)) else {
 		return;
 	};
-	let title = s.tab().map_or_default(|t| s.tab_title(t));
+	let heading = if tab_named {
+		tr!("phone.actions.this_tab").into_owned()
+	} else {
+		let title = s.tab().map_or_default(|t| s.tab_title(t));
+		tr!("phone.actions.this_tab_title", title = &title)
+	};
 	// Bring back stands in for Send where the tab is in the cloud.
 	let cloud = [Command::BringBackFromCloud, Command::SendToCloud]
 		.into_iter()
 		.find(|c| c.available(app));
 	let ui = &mut app.ui;
-	phone_sheet::section(ui, page, &tr!("phone.actions.this_tab_title", title = &title));
+	phone_sheet::section(ui, page, &heading);
 	let group = phone_sheet::group(ui, page, &tr!("phone.actions.this_tab"));
 	Row::new(tr!("phone.actions.rename"))
 		.icon(Command::Rename.icon())

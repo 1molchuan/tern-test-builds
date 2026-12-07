@@ -12,9 +12,19 @@
 
 html.tn-phone {
 	--ps-in: var(--ph-sheet-inset);
-	/* the sheet's foot corners run concentric with the screen's (its ~62pt
+	/* the sheet's foot corners run concentric with the screen's (its ~55pt
 	   corner less the inset) */
 	--ps-r: var(--ph-sheet-r);
+	/* one inset for everything inside it: the header's sides and every card
+	   (groups, the search field, tiles), so they share the sheet's two edges */
+	--ps-card-in: 12px;
+	/* one radius for every card (groups, tiles, the search field): iOS's
+	   inset-grouped section card (26pt, apple-layout iOS lists). The sheet's
+	   corner less the inset (35) would make a 76px tile a stadium, and no card
+	   runs along the sheet's corners: the header holds the top ones (its icon
+	   and Done, capsules concentric with them) and the body's foot padding the
+	   bottom ones. A card as short as a control rounds to a capsule */
+	--ps-card-r: 26px;
 	/* the foot's inset: its pill lands on the floating bar's island (38pt off
 	   the screen's sides and foot, clear of the home indicator), concentric
 	   with the screen like every foot bar */
@@ -90,7 +100,17 @@ html.tn-phone {
 		column-gap: 10px;
 		min-height: 52px;
 		/* symmetric, so the middle column is the sheet's middle */
-		padding: 0 12px 8px;
+		padding: 0 var(--ps-card-in) 8px;
+	}
+	/* the pane & tab sheet heads with what it acts on: the pane's icon, then
+	   its name and line read from it, left-aligned, out to Done (a share
+	   sheet's header), so a long name ellipsizes in all the room there is */
+	.ps-actions:not(.ps-pushed) > .ps-head:has(> .ps-start > .ps-lead:not(:empty)) {
+		grid-template-columns: max-content minmax(0, 1fr) max-content;
+		column-gap: 12px;
+		.ps-titles {
+			text-align: left;
+		}
 	}
 	.ps-side {
 		display: flex;
@@ -109,9 +129,11 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 40px;
-		height: 40px;
-		border-radius: 12px;
+		width: 44px;
+		height: 44px;
+		/* concentric with the sheet's corner it sits in, as Done is: a
+		   capsule, as tall as Done */
+		border-radius: 999px;
 		background: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		.tn-dk {
@@ -124,11 +146,12 @@ html.tn-phone {
 	.ps-sheet.ps-pushed .ps-lead {
 		display: none;
 	}
+	/* stretched, not centered: a centered line is as wide as its text and
+	   would run out over the sides instead of ellipsizing */
 	.ps-titles {
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		align-items: center;
 		gap: 1px;
 		/* HIG: the title centered between Cancel and Done */
 		text-align: center;
@@ -234,15 +257,19 @@ html.tn-phone {
 	}
 
 	/* ---------- sections and groups */
+	/* in line with the rows' icons */
 	.ps-section {
-		margin: 22px 32px 8px;
+		margin: 22px calc(var(--ps-card-in) + 16px) 8px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		font: 500 13px/16px var(--sans);
 		color: var(--t3);
 	}
 	.ps-group {
-		margin: 0 16px;
+		margin: 0 var(--ps-card-in);
 		overflow: hidden;
-		border-radius: 24px;
+		border-radius: var(--ps-card-r);
 		background: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
@@ -364,7 +391,7 @@ html.tn-phone {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 		gap: 8px;
-		margin: 10px 12px 0;
+		margin: 12px var(--ps-card-in) 0;
 	}
 	.ps-tile {
 		display: flex;
@@ -375,7 +402,7 @@ html.tn-phone {
 		min-width: 0;
 		height: 76px;
 		padding: 0 4px;
-		border-radius: 18px;
+		border-radius: var(--ps-card-r);
 		background: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		color: var(--t1);
@@ -483,15 +510,22 @@ html.tn-phone {
 	}
 
 	/* ---------- the pane & tab sheet (phone_actions.rs) */
+	/* its cards stack 12px apart from the header down, the agent's groups
+	   (phone_agent.rs, an omp chat's) included when they lead or follow
+	   one another without a heading */
+	.ps-actions .ps-page > .ps-group:first-child,
+	.ps-actions .ps-page > .ps-group + .ps-group {
+		margin-top: 12px;
+	}
 	.ps-search {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		width: calc(100% - 24px);
+		width: calc(100% - 2 * var(--ps-card-in));
 		height: 44px;
-		margin: 2px 12px 0;
+		margin: 12px var(--ps-card-in) 0;
 		padding: 0 14px;
-		border-radius: 14px;
+		border-radius: var(--ps-card-r);
 		background: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		font: 400 15px/20px var(--sans);
