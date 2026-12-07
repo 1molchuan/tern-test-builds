@@ -46,6 +46,29 @@ check:
 check-windows:
     cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc
 
+# Lint the workspace for macOS (aarch64-apple-darwin) from any host (off a Mac: the macOS SDK at $SDKROOT or $TERN_MACOS_SDK, clang and llvm-ar).
+[group('build & check')]
+check-macos:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # On the target itself this is `just clippy`: a --target build would keep
+    # its own directory under target/ and check every dependency again.
+    if [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]]; then
+        exec cargo clippy --workspace --all-targets --locked
+    fi
+    sdk=${SDKROOT:-${TERN_MACOS_SDK:-}}
+    if [[ -z $sdk || ! -d $sdk ]]; then
+        echo "check-macos: set SDKROOT or TERN_MACOS_SDK to a macOS SDK (tools/build/package-tern.sh pins the one CI uses)" >&2
+        exit 1
+    fi
+    rustup target add aarch64-apple-darwin
+    # As package-tern.sh's macOS legs: the C and C++ the build scripts hold
+    # (ring, zstd-sys, Luau, ...) compile with clang for the target, and
+    # cc-rs takes the SDK from SDKROOT instead of asking xcrun for it.
+    # Checking links nothing, so no linker is set.
+    SDKROOT=$sdk CC_aarch64_apple_darwin=clang CXX_aarch64_apple_darwin=clang++ AR_aarch64_apple_darwin=llvm-ar \
+        cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin
+
 # Build the Windows app (cargo-xwin fetches the MSVC CRT and SDK) into target/xwin.
 [group('build & check')]
 build-windows *args:
@@ -587,4 +610,4 @@ clean:
 
 # Reproduce CI locally before pushing.
 [group('housekeeping')]
-ci: fmt-check clippy check-windows test
+ci: fmt-check clippy check-macos check-windows test

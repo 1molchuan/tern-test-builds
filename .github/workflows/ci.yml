@@ -13,12 +13,20 @@ name: CI
 #   profile, then the doctests) on a vmon runner of the stencil-ci image
 #   (tools/ci/vmon/stencil_ci_template.py; its pre-built checkout is kept
 #   with `clean: false`).
-# - `macos`: `just clippy` and `just test` on Blacksmith's macOS host, the
-#   platform Tern is written on and the only one with Metal.
+# - `macos-clippy`: `just check-macos`, clippy for aarch64-apple-darwin on a
+#   stencil-ci vmon runner, against the macOS SDK and with the clang
+#   package-tern.sh's macOS legs build with. Checking links nothing, so
+#   the lints need no Mac.
+# - `macos-test`: `just test` on Blacksmith's macOS host, the platform Tern
+#   is written on and the only one with Metal. Pushes to main and the
+#   tag runs tern.yml calls this from (a `push` there too) run it; pull
+#   requests skip it, as macOS minutes cost several times Linux's. A
+#   macOS-only test failure surfaces on main, and a release tag still
+#   waits for it.
 # - `windows`: `just check-windows`'s clippy for x86_64-pc-windows-msvc,
 #   through the cargo-xwin and MSVC sysroot stencil-ci bakes in.
 #
-# `linux` and `macos` link with mold: the compilers run the `ld` in
+# `linux` and `macos-test` link with mold: the compilers run the `ld` in
 # $COMPILER_PATH ahead of the system's. On Linux that is the mold package's
 # (stencil-ci bakes it in); on macOS mold's Mach-O linker, which no mold
 # release has yet, built once per pinned commit and cached. Unlike linker
@@ -176,8 +184,64 @@ jobs:
                  ~/.cargo/git/db
               key: ci-linux-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-   macos:
-      name: macOS (clippy, tests)
+   macos-clippy:
+      name: macOS (clippy)
+      runs-on: vmon-large/from=stencil-ci
+      steps:
+         - uses: actions/checkout@v4
+           with:
+              clean: false
+
+         - name: Fetch LFS assets
+           run: git lfs pull --include "assets/**,crates/**"
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - name: Install just
+           uses: taiki-e/install-action@v2
+           with:
+              tool: just
+
+         - name: Restore the build cache
+           uses: actions/cache/restore@v4
+           with:
+              path: |
+                 target
+                 ~/.cargo/registry/index
+                 ~/.cargo/registry/cache
+                 ~/.cargo/git/db
+              key: ci-macos-clippy-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              restore-keys: |
+                 ci-macos-clippy-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+                 ci-macos-clippy-
+
+         - name: Restore unchanged files' mtimes
+           run: tools/build/cache-mtimes.py apply
+
+         # The SDK is stencil-ci's $TERN_MACOS_SDK (package-tern.sh's pin).
+         - name: Clippy for aarch64-apple-darwin
+           run: just check-macos
+
+         - name: Record the cache's source tree
+           if: github.ref == 'refs/heads/main'
+           run: tools/build/cache-mtimes.py record
+
+         - name: Save the build cache
+           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           uses: actions/cache/save@v4
+           with:
+              path: |
+                 target
+                 ~/.cargo/registry/index
+                 ~/.cargo/registry/cache
+                 ~/.cargo/git/db
+              key: ci-macos-clippy-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+   macos-test:
+      name: macOS (tests)
+      # Not for pull requests: see the header.
+      if: github.event_name != 'pull_request'
       runs-on: blacksmith-12vcpu-macos-26
       env:
          # The mold commit ld64.mold is built from.
@@ -233,16 +297,13 @@ jobs:
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
-              key: ci-macos-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
               restore-keys: |
-                 ci-macos-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
-                 ci-macos-
+                 ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+                 ci-macos-test-
 
          - name: Restore unchanged files' mtimes
            run: tools/build/cache-mtimes.py apply
-
-         - name: Clippy
-           run: just clippy
 
          - name: Test
            run: just test
@@ -260,7 +321,7 @@ jobs:
                  ~/.cargo/registry/index
                  ~/.cargo/registry/cache
                  ~/.cargo/git/db
-              key: ci-macos-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+              key: ci-macos-test-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
    windows:
       name: Windows (clippy)
