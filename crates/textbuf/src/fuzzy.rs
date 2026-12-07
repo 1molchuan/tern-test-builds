@@ -14,41 +14,93 @@ pub struct Match {
 	pub hits:  Vec<usize>,
 }
 
+/// [`fuzzy`] score of a hit right after the previous one.
+const RUN: f64 = 6.0;
+/// [`fuzzy`] score of any other hit.
+const HIT: f64 = 1.0;
+/// [`fuzzy`] bonus for a hit on a word start.
+const START: f64 = 4.0;
+/// [`fuzzy`] cost per text char skipped before a hit.
+const GAP: f64 = 0.05;
+
 /// Subsequence match of `q` in `s` (the page's `fuzzy`): consecutive and
-/// word-start hits score higher, gaps cost a little. `None` when some query
-/// char is missing; an empty query matches everything with score 0.
+/// word-start hits score higher, gaps cost a little, and the best-scoring
+/// placement of the query wins (`abkit` marks `ABKit` in `Install ABKit`,
+/// not the `a` of `Install`). Spaces in `q` are skipped. `None` when some
+/// query char is missing; an empty query matches everything with score 0.
 pub fn fuzzy(q: &str, s: &str) -> Option<Match> {
-	let mut m = Match::default();
+	/// One query char's best placements so far.
+	#[derive(Clone, Copy)]
+	struct Row {
+		/// Best score with the char on the previous text char.
+		last: f64,
+		/// Best `score + GAP * at` over its placements so far, and that `at`.
+		far:  (f64, usize),
+	}
+	let q: Vec<char> = q.chars().map(lower).filter(|&c| c != ' ').collect();
 	if q.is_empty() {
-		return Some(m);
+		return Some(Match::default());
 	}
-	let mut text = s.chars().map(lower).enumerate();
-	let (mut ti, mut prev, mut preceding) = (0_usize, None::<usize>, None::<char>);
-	for ch in q.chars().map(lower).filter(|&c| c != ' ') {
-		let (k, before) = loop {
-			let (k, c) = text.next()?;
-			let before = preceding;
-			preceding = Some(c);
-			if c == ch {
-				break (k, before);
-			}
-		};
-		m.score += if prev.is_some_and(|p| k == p + 1) {
-			6.0
+	// Most labels lack some query char: reject them before the table.
+	let mut text = s.chars().map(lower);
+	if !q.iter().all(|&ch| text.any(|c| c == ch)) {
+		return None;
+	}
+	let n = q.len();
+	let mut rows = vec![Row { last: f64::NEG_INFINITY, far: (f64::NEG_INFINITY, 0) }; n];
+	// `back[k * (n - 1) + j - 1]`: the hit before query char `j` on text char
+	// `k`.
+	let mut back = vec![0; (n - 1) * s.chars().count()];
+	let (mut end, mut before) = ((f64::NEG_INFINITY, 0), None::<char>);
+	for (k, c) in s.chars().map(lower).enumerate() {
+		let start = if before.is_none_or(|b| b.is_whitespace() || matches!(b, '/' | '.' | '_' | '-'))
+		{
+			START
 		} else {
-			1.0
+			0.0
 		};
-		if before.is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '.' | '_' | '-')) {
-			m.score += 4.0;
+		#[expect(clippy::cast_precision_loss, reason = "label lengths are tiny")]
+		let at = k as f64;
+		// Descending, so row `j - 1` still holds its placements before `k`.
+		for j in (0..n).rev() {
+			let mut here = f64::NEG_INFINITY;
+			if c == q[j] {
+				if j == 0 {
+					here = HIT + start - GAP * at;
+				} else if rows[j - 1].far.0 > f64::NEG_INFINITY {
+					let prev = rows[j - 1];
+					// `far` includes `k - 1`, where the run always scores higher.
+					let run = prev.last + RUN;
+					let gap = prev.far.0 + HIT - GAP * (at - 1.0);
+					let (score, from) = if run >= gap {
+						(run, k - 1)
+					} else {
+						(gap, prev.far.1)
+					};
+					here = score + start;
+					back[k * (n - 1) + j - 1] = from;
+				}
+			}
+			let row = &mut rows[j];
+			row.last = here;
+			if here + GAP * at > row.far.0 {
+				row.far = (here + GAP * at, k);
+			}
+			if j == n - 1 && here > end.0 {
+				end = (here, k);
+			}
 		}
-		#[expect(clippy::cast_precision_loss, reason = "label gaps are tiny")]
-		let gap = (k - ti) as f64;
-		m.score -= gap * 0.05;
-		m.hits.push(k);
-		prev = Some(k);
-		ti = k + 1;
+		before = Some(c);
 	}
-	Some(m)
+	let mut hits = vec![0; n];
+	let mut k = end.1;
+	for j in (0..n).rev() {
+		hits[j] = k;
+		if j > 0 {
+			k = back[k * (n - 1) + j - 1];
+		}
+	}
+	Some(Match { score: end.0, hits })
 }
 
 /// An item ranked by [`rank`], with matched character indices.
@@ -152,8 +204,12 @@ pub fn long_match(q: &str, s: &str) -> Option<Match> {
 	let qc: Vec<char> = q.chars().map(lower).collect();
 	let t: Vec<char> = s.chars().map(lower).collect();
 	if let Some(at) = t.windows(qc.len()).position(|w| w == qc.as_slice()) {
-		let start = at == 0 || !t[at - 1].is_alphanumeric();
-		let score = 6.0 * qc.len() as f64 - if start { 1.0 } else { 5.0 } - at as f64 * 0.01;
+		let start = if at == 0 || !t[at - 1].is_alphanumeric() {
+			START
+		} else {
+			0.0
+		};
+		let score = HIT + start + RUN * (qc.len() - 1) as f64 - at as f64 * 0.01;
 		return Some(Match { score, hits: (at..at + qc.len()).collect() });
 	}
 	let chars = qc.iter().filter(|c| !c.is_whitespace()).count() as f64;
@@ -209,6 +265,16 @@ mod tests {
 	}
 
 	#[test]
+	fn fuzzy_marks_the_best_placement_not_the_first() {
+		let m = fuzzy("abkit", "Install ABKit").expect("matches");
+		assert_eq!(m.hits, [8, 9, 10, 11, 12]);
+		// a: 1 + 4 (word start) - 8 * 0.05, then four consecutive hits.
+		assert!((m.score - 28.6).abs() < 1e-9, "{}", m.score);
+		// A later word start beats an earlier mid-word char.
+		assert_eq!(fuzzy("tl", "xtx tl").expect("matches").hits, [4, 5]);
+	}
+
+	#[test]
 	fn fuzzy_skips_spaces_and_scores_gaps() {
 		let m = fuzzy("s l", "session-lifecycle").expect("matches");
 		assert_eq!(m.hits, [0, 8]);
@@ -218,7 +284,6 @@ mod tests {
 
 	#[test]
 	fn long_match_takes_the_contained_run_and_drops_scattered_hits() {
-		// Greedy `fuzzy` scatters `theme` over `teh th…`; the run counts.
 		let m = long_match("theme", "teh thing theme").expect("contains the query");
 		assert_eq!(m.hits, [10, 11, 12, 13, 14]);
 		// Scored as `fuzzy` scores the same run at a word start, less 0.01
