@@ -475,16 +475,17 @@ impl Win {
 	/// full-screen changes; the first configure starts frames.
 	pub fn configure(&self, size: Option<DSize>, states: States) {
 		let was = self.states.replace(states);
-		let dictated = native!(&self.native, part => part.sizes_window());
+		let free = self.floats();
 		let size = match size {
-			Some(size) if dictated || states.constrained() => size,
+			Some(size) if !free => size,
 			Some(size) => size.max(self.min_size),
 			None => self.wanted.get(),
 		};
 		if !states.constrained() {
 			self.wanted.set(size);
 		}
-		self.size.set(size);
+		let shown = if free { self.floating_size(size) } else { size };
+		self.size.set(shown);
 		let first = !self.configured.replace(true);
 		if was.fullscreen != states.fullscreen {
 			self.dispatch(Event::Fullscreen(states.fullscreen));
@@ -499,6 +500,26 @@ impl Win {
 		}
 		if self.sync() {
 			self.frame_wanted.set(true);
+		}
+		self.notify_resize();
+	}
+
+	/// Whether the window takes the size it wants: the server neither sizes
+	/// it (X11) nor constrains it (maximized, full screen, tiled).
+	const fn floats(&self) -> bool {
+		!native!(&self.native, part => part.sizes_window()) && !self.states.get().constrained()
+	}
+
+	/// The size a floating window shows for the size it wants (points).
+	fn floating_size(&self, wanted: DSize) -> DSize {
+		native!(&self.native, part => part.floating_size(self, wanted))
+	}
+
+	/// The scale changed: a floating window takes the size its wanted size
+	/// has at the new scale, then the app hears of both.
+	pub fn rescaled(&self) {
+		if self.floats() {
+			self.size.set(self.floating_size(self.wanted.get()));
 		}
 		self.notify_resize();
 	}
@@ -684,6 +705,7 @@ impl Win {
 		let size = size.max(self.min_size);
 		self.wanted.set(size);
 		let free = !self.states.get().constrained();
+		let size = if free { self.floating_size(size) } else { size };
 		native!(&self.native, part => part.request_geometry(self, at, free.then_some(size)));
 		if free {
 			self.size.set(size);

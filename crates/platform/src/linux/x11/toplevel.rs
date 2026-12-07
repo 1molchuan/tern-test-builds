@@ -527,6 +527,11 @@ impl Toplevel {
 		true
 	}
 
+	/// `size` itself: the window manager sizes the window.
+	pub const fn floating_size(&self, _win: &Win, size: DSize) -> DSize {
+		size
+	}
+
 	/// No-op: the window manager's frame needs nothing from the client.
 	pub const fn sync(&self, _win: &Win) -> bool {
 		false

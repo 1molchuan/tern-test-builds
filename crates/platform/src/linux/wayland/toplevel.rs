@@ -432,8 +432,11 @@ pub struct Toplevel {
 	/// The serial of the latest `xdg_surface.configure`, acknowledged and
 	/// applied once the events read with it are dispatched.
 	unacked:     Cell<Option<u32>>,
-	/// The compositor's fractional scale.
+	/// The compositor's fractional scale, as applied.
 	fraction:    Cell<Option<f64>>,
+	/// A fractional scale that arrived, until [`Toplevel::apply_configure`]
+	/// applies it: frames drawn meanwhile keep the size and scale they had.
+	next_scale:  Cell<Option<f64>>,
 	/// The compositor's preferred integer scale (`wl_surface` v6).
 	preferred:   Cell<Option<i32>>,
 	/// Outputs the surface is on.
@@ -525,6 +528,7 @@ impl Toplevel {
 			pending: Cell::new((0, 0, States::default())),
 			unacked: Cell::new(None),
 			fraction: Cell::new(None),
+			next_scale: Cell::new(None),
 			preferred: Cell::new(None),
 			outputs: RefCell::new(Vec::new()),
 			callbacks: Cell::new(0),
@@ -609,12 +613,18 @@ impl Toplevel {
 	}
 
 	/// Acknowledges and applies `win`'s latest configure, if one arrived
-	/// since the last call. The loop calls it once the events read together
-	/// are dispatched: of the configures an interactive resize streams in
-	/// meanwhile, only the latest is rendered (xdg-shell lets a client skip
-	/// to it), so the window keeps up with the pointer instead of rendering
-	/// each intermediate size in turn.
+	/// since the last call, else a new fractional scale. The loop calls it
+	/// once the events read together are dispatched: of the configures an
+	/// interactive resize streams in meanwhile, only the latest is rendered
+	/// (xdg-shell lets a client skip to it), so the window keeps up with the
+	/// pointer instead of rendering each intermediate size in turn; and a
+	/// scale change that comes with a configure (`KWin` sends both) renders
+	/// once, at the configure's size on the new scale's grid.
 	pub fn apply_configure(&self, win: &Win) {
+		let rescaled = self
+			.next_scale
+			.take()
+			.is_some_and(|scale| self.fraction.replace(Some(scale)) != Some(scale));
 		if let Some(serial) = self.unacked.take() {
 			match &self.role {
 				Role::Xdg(xdg) => {
@@ -628,6 +638,8 @@ impl Toplevel {
 			let size =
 				(width > 0 && height > 0).then(|| DSize { w: f64::from(width), h: f64::from(height) });
 			win.configure(size, states);
+		} else if rescaled {
+			win.rescaled();
 		}
 	}
 
@@ -635,6 +647,23 @@ impl Toplevel {
 	/// constrain it) and the buffers the window presents set its size.
 	pub const fn sizes_window(&self) -> bool {
 		false
+	}
+
+	/// The size (points) a floating window takes for `size`: on a fractional
+	/// scale, a resizable toplevel's is one whose device size is whole pixels
+	/// ([`on_grid`]). A half-pixel size has no exact place on screen:
+	/// `KWin` draws it one way when it composites the window and another
+	/// when it shows it on a hardware plane, which it does while the window
+	/// redraws at 20 fps or more, so the window shifted by a pixel each time
+	/// an animation started or ended. Layer surfaces and fixed-size windows
+	/// keep the size they ask for.
+	pub fn floating_size(&self, win: &Win, size: DSize) -> DSize {
+		match (&self.role, self.fraction.get(), &self.viewport) {
+			(Role::Xdg(_), Some(scale), Some(_)) if win.resizable => {
+				on_grid(size, scale, win.min_size)
+			},
+			_ => size,
+		}
 	}
 
 	/// Whether the window shows its client-side frame: decorations are the
@@ -775,12 +804,11 @@ impl Toplevel {
 
 	// ------------------------------------------------------------ scale
 
-	/// The compositor's fractional scale (`wp_fractional_scale_v1`).
+	/// The compositor's fractional scale (`wp_fractional_scale_v1`): applied
+	/// by [`Self::apply_configure`].
 	pub fn set_fraction(&self, win: &Win, scale: f64) {
-		if self.fraction.replace(Some(scale)) != Some(scale) {
-			tracing::debug!(id = win.id, scale, "scale changed");
-			win.notify_resize();
-		}
+		tracing::debug!(id = win.id, scale, "scale changed");
+		self.next_scale.set(Some(scale));
 	}
 
 	/// The compositor's preferred integer scale (`wl_surface` v6).
@@ -1283,9 +1311,51 @@ impl Toplevel {
 	}
 }
 
+/// Coarsest grid (points) [`on_grid`] snaps to: the scales that need a
+/// coarser one (1.05, 1.1, 1.15: 10 to 20 points) would make resizing step
+/// visibly.
+const MAX_GRID_STEP: u32 = 8;
+
+/// `size` (points) shrunk to the nearest size whose device size at `scale`
+/// is whole pixels, or grown to the nearest one when that would go below
+/// `min`. Unchanged on whole scales and on scales whose grid is coarser than
+/// [`MAX_GRID_STEP`].
+fn on_grid(size: DSize, scale: f64, min: DSize) -> DSize {
+	// `wp_fractional_scale_v1` scales are in 120ths.
+	let n = (scale * 120.0).round() as u32;
+	let Some(step) = (1..=MAX_GRID_STEP).find(|k| (k * n).is_multiple_of(120)) else {
+		return size;
+	};
+	if step == 1 {
+		return size;
+	}
+	let snap = |v: f64, min: f64| {
+		let down = v.round() as u32 / step * step;
+		// The least size on the grid not below `min`, nor empty.
+		let least = (min.ceil().max(1.0) as u32).next_multiple_of(step);
+		f64::from(down.max(least))
+	};
+	DSize { w: snap(size.w, min.w), h: snap(size.h, min.h) }
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn floating_sizes_cover_whole_device_pixels() {
+		let size = |w, h| DSize { w, h };
+		let none = size(0.0, 0.0);
+		// 1.25: device size 1312.5 x 647.5 → 1310 x 645.
+		assert_eq!(on_grid(size(1050.0, 518.0), 1.25, none), size(1048.0, 516.0));
+		assert_eq!(on_grid(size(1052.0, 520.0), 1.25, none), size(1052.0, 520.0), "on the grid");
+		assert_eq!(on_grid(size(1051.0, 519.0), 1.5, none), size(1050.0, 518.0));
+		assert_eq!(on_grid(size(1051.0, 519.0), 1.75, none), size(1048.0, 516.0));
+		assert_eq!(on_grid(size(1051.0, 519.0), 2.0, none), size(1051.0, 519.0), "whole scale");
+		assert_eq!(on_grid(size(1051.0, 519.0), 1.1, none), size(1051.0, 519.0), "grid too coarse");
+		assert_eq!(on_grid(size(401.0, 301.0), 1.25, size(401.0, 301.0)), size(404.0, 304.0), "min");
+		assert_eq!(on_grid(size(3.0, 2.0), 1.25, none), size(4.0, 4.0), "never empty");
+	}
 
 	#[test]
 	fn configure_states_decode_in_native_order() {
