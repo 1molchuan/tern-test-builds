@@ -118,7 +118,8 @@ impl Renderer {
 		if group.opacity == 0.0 || !transform.is_finite() {
 			return;
 		}
-		if group.is_isolated() {
+		let canvas = surface_rect(pixmap.width(), pixmap.height());
+		if group.is_isolated() && !clip_is_redundant(group, transform, canvas) {
 			let _ = self.render_isolated(group, transform, viewport, pixmap);
 		} else {
 			self.render_children(group, transform, viewport, pixmap);
@@ -871,6 +872,65 @@ fn crop_layer(layer: Pixmap, origin: [i32; 2], crop: Rect) -> Option<(Pixmap, [i
 	Some((Pixmap::from_vec(bytes, size)?, [x, y]))
 }
 
+/// Whether `group` is isolated only by a rectangle clip that contains every
+/// pixel it can draw, so its children draw straight onto the parent. A nested
+/// `svg` or a `symbol` instance whose viewport holds its content is one.
+fn clip_is_redundant(group: &Group, transform: Transform, canvas: Rect) -> bool {
+	let Some(clip) = &group.clip_path else {
+		return false;
+	};
+	if group.opacity < 1.0
+		|| group.blend_mode != BlendMode::Normal
+		|| group.mask.is_some()
+		|| !group.filters.is_empty()
+		|| blends_with_backdrop(group)
+	{
+		return false;
+	}
+	let Some((a, c, _)) = rectangle_clip(clip, transform) else {
+		return false;
+	};
+	let Some(region) = content_bounds(group).and_then(|bounds| mapped_rect(bounds, transform))
+	else {
+		return false;
+	};
+	let drawn = covering_pixels(region.intersect(&canvas));
+	!drawn.is_empty()
+		&& a.x.min(c.x) <= drawn.x
+		&& a.y.min(c.y) <= drawn.y
+		&& a.x.max(c.x) >= drawn.right()
+		&& a.y.max(c.y) >= drawn.bottom()
+}
+
+/// The union of what `group`'s children draw, in its coordinates, before its
+/// own clip narrows it; `None` when a child's box is not in those coordinates.
+fn content_bounds(group: &Group) -> Option<Rect> {
+	let mut bounds: Option<Rect> = None;
+	for child in &group.children {
+		let child = match child {
+			Node::Group(child) => child.layer_bounding_box.transform(&child.transform),
+			child if child.abs_transform() == group.abs_transform => child.stroke_bounding_box(),
+			_ => return None,
+		};
+		if !child.is_empty() {
+			bounds = Some(bounds.map_or(child, |bounds| bounds.union(&child)));
+		}
+	}
+	bounds
+}
+
+/// Whether a descendant blends with what lies behind `group`, which a layer
+/// for the group would hide from it.
+fn blends_with_backdrop(group: &Group) -> bool {
+	group.children.iter().any(|child| match child {
+		Node::Group(child) => {
+			child.blend_mode != BlendMode::Normal
+				|| (!child.is_isolated() && blends_with_backdrop(child))
+		},
+		_ => false,
+	})
+}
+
 fn rectangle_clip(clip: &ClipPath, transform: Transform) -> Option<(Point, Point, bool)> {
 	if clip.clip_path.is_some() {
 		return None;
@@ -1380,6 +1440,39 @@ mod tests {
 		let mut root = group([solid(bounds, [0; 3])]);
 		root.recompute_bounds();
 		Arc::new(ClipPath { id: String::new(), transform, clip_path, root })
+	}
+
+	#[test]
+	fn rectangle_clip_holding_the_content_needs_no_layer() {
+		let canvas = rect(0.0, 0.0, 6.0, 2.0);
+		let clipped = |bounds| {
+			let mut root = group([solid(rect(1.0, 0.0, 3.0, 1.0), [255; 3])]);
+			root.clip_path = Some(clip(bounds, Affine2::IDENTITY, None));
+			root.recompute_bounds();
+			root
+		};
+		let redundant = |root: &Group| clip_is_redundant(root, Transform::identity(), canvas);
+		assert!(redundant(&clipped(rect(0.0, 0.0, 6.0, 2.0))));
+		assert!(redundant(&clipped(rect(1.0, 0.0, 3.0, 1.0))));
+		// Cutting a column of the content, or part of one, takes the layer.
+		assert!(!redundant(&clipped(rect(2.0, 0.0, 4.0, 2.0))));
+		assert!(!redundant(&clipped(rect(1.5, 0.0, 4.0, 2.0))));
+
+		// A child that blends with the backdrop needs the group's layer.
+		let mut blending = clipped(rect(0.0, 0.0, 6.0, 2.0));
+		let mut child = group([solid(rect(1.0, 0.0, 1.0, 1.0), [255; 3])]);
+		child.blend_mode = BlendMode::Multiply;
+		blending.children.push(Node::Group(Box::new(child)));
+		blending.recompute_bounds();
+		assert!(!redundant(&blending));
+
+		// With or without the layer, a clip draws the same pixels.
+		let cut = pixels(clipped(rect(2.0, 0.0, 4.0, 2.0)), 6, 2);
+		assert_eq!(pixel(&cut, 1, 0), [0; 4]);
+		assert_eq!(pixel(&cut, 2, 0), [255; 4]);
+		let whole = pixels(clipped(rect(0.0, 0.0, 6.0, 2.0)), 6, 2);
+		assert_eq!(pixel(&whole, 1, 0), [255; 4]);
+		assert_eq!(pixel(&whole, 4, 0), [0; 4]);
 	}
 
 	#[test]
