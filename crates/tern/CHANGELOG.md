@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 
 - Tab numbers show only once ⌥ (Alt on PCs) has been held alone for half a second, so chords such as ⌃⌥⇧ no longer flash them
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
+- Clicking a file in the Files pane's Changes view shows its diff instead of the whole file: in the tab's git block, else on its own over your panes
 - The Files pane sits on the window's glass instead of in a card of its own in Tiles and with Islands, with slightly bolder names, and the panes make room for it as it slides in instead of jumping aside
 - Pane cards in Tiles and with Islands have rounder corners
 - Scrolled into a folder, the Files pane names the folders you're in on one line at its top instead of pinning a row for each; click one to fold it

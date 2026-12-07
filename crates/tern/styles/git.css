@@ -149,6 +149,11 @@
 		flex-direction: column;
 	}
 }
+/* a git block glimpsed over the tab while it shows a file (view/git/mod.rs): the diff surface alone, its toolbar out of
+   sight and its inspector closed until the file closes or the glimpse is kept */
+.gb.surface-only .gb-tools {
+	display: none;
+}
 .gr-empty {
 	display: none;
 	.gb.review &.on {

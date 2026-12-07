@@ -733,13 +733,11 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 			list.cursor = Some(to);
 		}
 		refill(app, sheet);
-		// A file glimpsed from the Changes tab follows its cursor.
+		// A diff glimpsed from the Changes tab follows its cursor.
 		let glimpsing = sheet == Sheet::Changes
-			&& app
-				.session
-				.glimpse()
-				.and_then(|g| app.session.pane(g.pane))
-				.is_some_and(|p| p.file().is_some());
+			&& sheet
+				.root(app)
+				.is_some_and(|root| glimpsed(app, &root).is_some());
 		if glimpsing {
 			open_item(app, sheet, i, to);
 		}
@@ -1291,37 +1289,23 @@ fn stage_button(
 	ui!(&mut app.ui, b => <span class="kp-sc">{icon}</span>);
 }
 
-/// Opens `request` of the sheet's repository. In a block on it, in its
-/// diff surface (closed instead when it already shows it). From the
-/// Changes tab or a linked worktree's sheet in another repository's block:
-/// in the diff surface of the tab's git block
-/// on that repository (the working tree selected, so no commit's inspector
-/// stays beside it), else the worktree file glimpsed, its gutter showing
-/// the change; a file no longer on disk has no file block to show it, so
-/// a git block opens for its diff.
+/// Opens `request` of the sheet's repository in a git block's diff
+/// surface. In a block on it, its own (closed instead when it already
+/// shows it). From the Changes tab or a linked worktree's sheet in another
+/// repository's block: the tab's git block on that repository, else the
+/// one glimpsed over the tab ([`glimpsed`]), else a new one glimpsed there,
+/// which shows the diff alone; the working tree selected, so no commit's
+/// inspector stays beside it.
 fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	let Some(root) = sheet.root(app) else {
 		return;
 	};
 	let own = matches!(sheet, Sheet::Block(id) if git::root(app, id).as_ref() == Some(&root));
 	if !own {
-		let path = stencil_files::proto::join(&root.root, request.path.as_bytes());
-		let block = git::block_for(app, &root);
-		// Another host's disk is not here to ask: its working tree says
-		// whether the file is gone.
-		let on_disk = if crate::session::hosts::on_this_machine(root.host) {
-			path.is_file()
-		} else {
-			app.session.repos.get(&root).is_some_and(|repo| {
-				!repo.snap.working.files.iter().any(|f| {
-					f.path == request.path
-						&& (f.unstaged == Some(Change::Deleted)
-							|| f.unstaged.is_none() && f.staged == Some(Change::Deleted))
-				})
-			})
-		};
-		if block.is_none() && on_disk {
-			let file = crate::session::file::FileRef { host: root.host, path };
+		if git::block_for(app, &root)
+			.or_else(|| glimpsed(app, &root))
+			.is_none()
+		{
 			// Presses on the sheet show another file in the glimpse.
 			let from = match sheet {
 				Sheet::Changes => Some(app.tree.root),
@@ -1330,16 +1314,8 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 			if let Some(from) = from {
 				crate::view::glimpse::set_invoker(app, from);
 			}
-			crate::view::file::open(app, crate::view::file::Open {
-				file,
-				line: None,
-				col: None,
-				how: crate::view::file::Where::Glimpse,
-			});
-			return;
-		}
-		if block.or_else(|| git::reveal(app, &root)).is_none() {
-			return;
+			app.session
+				.new_git(root.clone(), crate::view::file::Where::Glimpse);
 		}
 		app.session.repos.with(&root, |repo, _| repo.select_wip());
 	}
@@ -1368,6 +1344,14 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		git::diff::focus(app, id);
 	}
 	app.render();
+}
+
+/// The active tab's glimpse when it is a git block on `root` other than a
+/// review: where [`open`] shows the diffs of a sheet on `root` that has no
+/// git block in the tab.
+fn glimpsed(app: &Tern, root: &Place) -> Option<u64> {
+	let id = app.session.glimpse()?.pane;
+	(git::root(app, id).as_ref() == Some(root) && !git::review::is(app, id)).then_some(id)
 }
 
 /// The working-tree file Changes tab row element `row` (`.ki-file`) shows,

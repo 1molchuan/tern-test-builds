@@ -16,6 +16,11 @@
 //! working tree's changes, its diff surface beside that side's files, over
 //! the tab as a glimpse (the Branch widget's click).
 //!
+//! Any other git block glimpsed over the tab (a click on a file in the
+//! Changes tab with no git block in the tab) shows just its diff surface
+//! while a file is open: no toolbar, no inspector ([`sync_layout`]); they
+//! come back once the file closes or the glimpse is kept.
+//!
 //! The Files pane's Changes tab shows the working tree too ([`changes`]),
 //! and the ref digest is its Refs tab ([`refs`]); both follow the focused
 //! block's repository, else the focused pane's checkout
@@ -623,10 +628,13 @@ fn sync_layout(app: &mut Tern, id: u64) {
 		.pane(id)
 		.and_then(Pane::git)
 		.is_some_and(|g| g.review);
-	let inspector = reviews || repo.is_some_and(|r| r.sel != Selection::None);
 	let surface = repo.is_some_and(|r| r.open.is_some());
+	// A glimpse showing a file shows the file alone.
+	let only = surface && !reviews && session.is_glimpse(id);
+	let inspector = reviews || (!only && repo.is_some_and(|r| r.sel != Selection::None));
 	let (root, state) = (view.regions.root, view.regions.state);
 	ui.toggle_class(root, "review", reviews);
+	ui.toggle_class(root, "surface-only", only);
 	ui.toggle_class(root, "insp-open", inspector);
 	ui.toggle_class(root, "surface-open", surface);
 	ui.style(root).var("--insp", Length::Px(width));
