@@ -45,7 +45,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		};
 		// The scope bar stands between the sheet and its anchor.
 		let want = if ps.barred {
-			want + bar::HEIGHT + bar::SHEET_GAP
+			want + bar::lift(ps.tap)
 		} else {
 			want
 		};
@@ -541,11 +541,7 @@ fn fit_aside<A: 'static>(
 	layer_w: f32,
 	kids: bool,
 ) {
-	let lift = if ps.barred {
-		bar::HEIGHT + bar::SHEET_GAP
-	} else {
-		0.0
-	};
+	let lift = if ps.barred { bar::lift(ps.tap) } else { 0.0 };
 	let at = ps
 		.placed
 		.filter(|_| kids)

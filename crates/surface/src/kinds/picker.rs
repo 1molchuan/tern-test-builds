@@ -74,7 +74,11 @@
 //! (`.aside-l`: on the sheet's left).
 //!
 //! On a phone the sheet is a phone sheet ([`super::picker_phone`]: `.ph`,
-//! a grabber first in `pk-sheet`, rows at touch heights, a tap applies).
+//! a grabber first in `pk-sheet`, rows at touch heights, a tap applies),
+//! but for the mention bar (`modal: false`, `search: "bar"`: omp's `@`, `^`
+//! and `#`), which keeps the desktop's bar and list docked above the
+//! composer at touch sizes (`.pk-tap`, [`Density::Tap`]): a row tap
+//! applies, the draft stays whole in the composer.
 
 use std::{
 	hash::{Hash, Hasher},
@@ -96,6 +100,7 @@ use stencil_ui::{
 };
 
 use crate::{
+	Haptic,
 	clock::{Format, Timer},
 	icons,
 	kinds::{chips, editor, list, picker_level, picker_phone},
@@ -108,6 +113,8 @@ use crate::{
 const GROUP_H: f32 = 32.0;
 /// Group header height on a phone (px).
 const GROUP_H_PHONE: f32 = 40.0;
+/// A row's height in a phone's mention bar (px): a touch target.
+const TAP_ROW_H: f32 = 44.0;
 /// Group header height in a snug picker (px).
 const GROUP_H_SNUG: f32 = 26.0;
 /// How much a snug picker scales its sheet's contents (CSS `zoom` on the
@@ -229,6 +236,7 @@ impl Layout {
 		}
 		let snug = density == Density::Snug;
 		match self {
+			Self::Rows | Self::Tiles if density == Density::Tap => TAP_ROW_H,
 			// Tiles draw no rows: the hidden list keeps the rows' heights.
 			Self::Rows | Self::Tiles if snug => 30.0,
 			Self::Rows | Self::Tiles => 36.0,
@@ -759,14 +767,18 @@ fn stop_timers(timers: &mut Timers, id: &str, entry: usize, timed: u8) {
 enum Density {
 	Regular,
 	Snug,
+	/// A phone sheet's rows ([`Layout::row_h`]).
 	Touch,
+	/// A phone's mention bar: the desktop's one-line rows at a touch height
+	/// ([`TAP_ROW_H`]).
+	Tap,
 }
 
 impl Density {
 	/// A group header's height (px).
 	const fn group_h(self) -> f32 {
 		match self {
-			Self::Regular => GROUP_H,
+			Self::Regular | Self::Tap => GROUP_H,
 			Self::Snug => GROUP_H_SNUG,
 			Self::Touch => GROUP_H_PHONE,
 		}
@@ -979,12 +991,16 @@ struct PickerState {
 	/// The query is selected whole ([`select_all`]): typing replaces it,
 	/// ⌫ clears it. A new query or caret ends it.
 	all:          bool,
-	/// The phone sheet's parts and state; `None` off a phone.
+	/// The phone sheet's parts and state; `None` off a phone and for a
+	/// phone's mention bar ([`Self::tap`]).
 	phone:        Option<picker_phone::Phone>,
+	/// A mention bar on a phone (`.pk-tap`, [`touch_bar`]): the desktop's
+	/// bar and list at touch sizes, a row tap applies.
+	tap:          bool,
 	/// The level slider docked above the action bar, once mounted.
 	level:        Option<picker_level::Level>,
 	/// The sheet rises from the composer (`anchor: "composer"` or
-	/// `{ caret }`, off a phone).
+	/// `{ caret }`, off a phone sheet).
 	at_composer:  bool,
 	/// Optional editor id whose caret horizontally anchors the sheet.
 	anchor_caret: Option<String>,
@@ -1169,6 +1185,8 @@ impl PickerState {
 	const fn density(&self) -> Density {
 		if self.phone.is_some() {
 			Density::Touch
+		} else if self.tap {
+			Density::Tap
 		} else if self.snug {
 			Density::Snug
 		} else {
@@ -2082,6 +2100,13 @@ fn hover_tile<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, hot: Option<
 	}
 }
 
+/// Whether a picker with props `p` is a mention bar (`modal: false`,
+/// `search: "bar"`: omp's `@`, `^` and `#`), which a phone draws as the
+/// desktop does, at touch sizes ([`PickerState::tap`]).
+fn touch_bar(p: Props<'_>) -> bool {
+	p.get("modal") == Some(&Value::Bool(false)) && p.str("search") == Some("bar")
+}
+
 fn picker_state<'a>(st: &'a mut State, id: &str) -> Option<&'a mut PickerState> {
 	st.nodes
 		.get_mut(id)?
@@ -2153,6 +2178,13 @@ fn click<A: 'static>(
 			let Some(ps) = picker_state(st, id) else {
 				return;
 			};
+			// A phone's mention bar applies the row tapped, as its sheets do.
+			if ps.tap && !off {
+				st.event(json!({ "ev": "select", "id": id, "item": v }));
+				st.event(json!({ "ev": "activate", "id": id, "item": v }));
+				st.out.push(Output::Haptic(Haptic::Selection));
+				return;
+			}
 			// A disabled row still selects (the program may offer a way to
 			// enable it) but never activates.
 			let again = !off
@@ -2163,7 +2195,10 @@ fn click<A: 'static>(
 			st.event(json!({ "ev": ev, "id": id, "item": v }));
 		},
 		"scope" | "tab" | "strip" => {
-			picker_phone::chip_tap(st, id);
+			// A tap on a phone: the selection haptic.
+			if picker_state(st, id).is_some_and(|ps| ps.phone.is_some() || ps.tap) {
+				st.out.push(Output::Haptic(Haptic::Selection));
+			}
 			st.event(json!({ "ev": "action", "id": id, "act": kind, "value": v }));
 		},
 		"act" => st.event(json!({ "ev": "action", "id": id, "act": v })),

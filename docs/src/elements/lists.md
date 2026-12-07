@@ -1316,7 +1316,8 @@ selectable list in your own layout use [`list`](#list).
   over the composer's top, and at most 380px tall (no taller than the room above it). When its
   rows need more than that room and there is more below (a composer high in a
   fresh session), it drops from the composer's bottom instead (`.drop`).
-  Without a drawn composer, and on a phone, it sits as without `anchor`.
+  Without a drawn composer, and on a phone (but for an inline scope bar,
+  below), it sits as without `anchor`.
 - **At the caret.** With `anchor = { caret = "<editor id>" }` the sheet sits
   by that editor's caret line instead, as a completion list does: its left
   edge 16px left of the caret, its top 4px under the line while it fits
@@ -1360,7 +1361,15 @@ selectable list in your own layout use [`list`](#list).
   query draws the buttons into the pill, and an emptied one gives them
   back. A Tern that
   predates `"bar"` draws the search in the head and the scopes as its scope
-  menu. Without an `anchor`, and on a phone, it is `"head"`.
+  menu. Without an `anchor` it is `"head"`, and on a phone too unless the
+  picker is inline (`modal = false`).
+  - **On a phone** an inline (`modal = false`) picker with `search = "bar"`
+    keeps this shape instead of becoming a phone sheet (`.pk-tap`): sheet and
+    bar always rise above your composer, folded or spread on the keyboard, as
+    wide as the screen less 8px, and never cover it. Rows are 44px, the bar
+    and its buttons 40px, and those that leave the pill less than 220px are
+    cut. A tap on a row sends `select` then `activate`; a tap on a button
+    sends the `scope` action. The editor shows its text whole.
   - **Typing into the bar.** With `anchor = { caret = id, query = { from, to } }`
     the bar is where the query is typed (`.sq-held`): `from` and `to` are
     UTF-16 offsets into that editor's `text`, the part of it the `query`
@@ -1437,7 +1446,7 @@ builder.
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
 | `anchor` | `"composer"` \| `{ caret = string, query = { number, number } }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above). `query` (optional) is the part of that editor's `text`, as UTF-16 offsets `{ from, to }`, the picker's `query` is typed as: a scope bar shows it in the editor's place (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
-| `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone |
+| `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone, but for an inline picker's `"bar"` |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |

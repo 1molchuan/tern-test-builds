@@ -48,7 +48,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		dom
 	} else {
 		let dom = build(cx, node, root);
-		let phone = cx.env.phone.then(|| {
+		let tap = cx.env.phone && touch_bar(Props(node.props()));
+		cx.ui.toggle_class(root, "pk-tap", tap);
+		let phone = (cx.env.phone && !tap).then(|| {
 			picker_phone::build(cx, node.id(), picker_phone::Frame {
 				root,
 				dim: dom.dim,
@@ -63,6 +65,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let ps = m.state::<PickerState>();
 		ps.dom = Some(dom);
 		ps.phone = phone;
+		ps.tap = tap;
 		ps.level = Some(level);
 		node.id().clone_into(&mut ps.id);
 		dom
@@ -111,7 +114,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// leads the column heads' row and the head actions top the scopes.
 	// Snug rows (`density: "snug"`): shorter rows and group headers, tighter
 	// rail and level (`.snug`).
-	let snug = p.str("density") == Some("snug") && ps.phone.is_none();
+	let snug = p.str("density") == Some("snug") && ps.phone.is_none() && !ps.tap;
 	if snug != ps.snug {
 		ps.snug = snug;
 		ui.toggle_class(root, "snug", snug);
@@ -199,11 +202,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.drawn.remove("order");
 	}
 	// The bar is where the query is typed (`anchor.query`): its anchor
-	// editor leaves that part of its text, and its caret, to the pill.
+	// editor leaves that part of its text, and its caret, to the pill. Not
+	// on a phone, whose text input keeps its caret and selection on the
+	// draft as typed.
 	let elided = ps
 		.anchor_caret
 		.clone()
-		.filter(|_| barred)
+		.filter(|_| barred && !ps.tap)
 		.zip(anchor_query(anchor));
 	if elided.is_some() || ps.elides {
 		ps.elides = elided.is_some();
@@ -313,7 +318,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 	if ps.barred {
 		let fresh = changed(&mut ps.drawn, "bar", &json!([get("scopes"), get("scope")]));
-		let bar = ps.bar.get_or_insert_with(|| bar::build(ui, root));
+		let bar = ps.bar.get_or_insert_with(|| bar::build(ui, root, ps.tap));
 		if fresh {
 			bar.draw(ui, p.arr("scopes"), p.str("scope"));
 		}

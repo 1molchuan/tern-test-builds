@@ -1,5 +1,7 @@
 //! omp's `@` file strip on a phone: the crumb steps back out of a folder
 //! through the composer's text, and a file reference deletes as one token.
+//! omp's mention bar (`@`, `^`, `#`) docks above the composer, where a
+//! finger's tap on a row inserts it.
 
 use serde_json::{Value, json};
 use stencil_surface::EditOp;
@@ -44,6 +46,59 @@ impl Pane {
 		self.sync();
 	}
 
+	/// Lays the pane out as a phone host does with the keyboard up: a
+	/// 390×508 window, the chat over the composer, the layer over both.
+	fn keyboard_up(&mut self) {
+		let ui = &mut self.app.ui;
+		ui.set_viewport(390.0, 508.0, 1.0);
+		ui.set_style(self.host, "height:380px".to_owned());
+		let layer = ui.children(ui.body())[2];
+		ui.set_style(layer, "position:absolute;left:0;top:0;width:390px;height:508px".to_owned());
+		ui.flush();
+		self.sync();
+	}
+
+	/// omp's `@` palette over the composer editor `in`: three files, the
+	/// first selected, under the scopes' bar, reading up from it.
+	fn mention_bar(&mut self) {
+		let file = |name: &str, dir: &str| {
+			json!({"id": format!("file:{dir}/{name}"), "label": name, "icon": "file",
+				"facts": {"right": dir}})
+		};
+		let items = [
+			file("main.rs", "crates/tern/src"),
+			file("picker.rs", "crates/surface/src/kinds"),
+			file("lists.md", "docs/src/elements"),
+		];
+		let order: Vec<&Value> = items.iter().map(|i| &i["id"]).collect();
+		self.frame(json!([["add", "mp", "layer", null, {"id": "mp", "k": "picker", "p": {
+			"role": "omp.mention-picker", "modal": false, "size": "md", "density": "snug",
+			"layout": "rows", "search": "bar", "flow": "up", "preview": "none",
+			"anchor": {"caret": "in"},
+			"columns": [{"id": "right", "format": "text", "priority": 1, "min": 6}],
+			"items": items, "order": order, "selected": "file:crates/tern/src/main.rs",
+			"scopes": [
+				{"id": "files", "label": "Files", "icon": "file"},
+				{"id": "models", "label": "Models", "icon": "cpu"},
+				{"id": "chat", "label": "Chat", "icon": "message"}
+			],
+			"query": "", "placeholder": "Search"
+		}}]]));
+		for _ in 0..3 {
+			self.sync();
+		}
+	}
+
+	/// The attached elements with class `class`.
+	fn all_by_class(&self, class: &str) -> Vec<NodeId> {
+		let ui = &self.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.filter(|&id| ui.is_attached(id) && ui.has_class(id, class))
+			.collect()
+	}
+
 	/// The attached element with class `class`.
 	fn by_class(&self, class: &str) -> NodeId {
 		let ui = &self.app.ui;
@@ -67,6 +122,41 @@ fn the_crumb_steps_back_out_of_the_folder() {
 	pane.sync();
 	assert_eq!(pane.events(), [
 		json!({"ev": "edit", "sf": "s1", "id": "in", "from": 9, "to": 13, "text": "", "cursor": 9, "len": 13})
+	]);
+}
+
+#[test]
+fn the_mention_bar_docks_above_the_composer_and_a_tap_inserts() {
+	let mut pane = Pane::phone_editor("look at @", 9, json!([]));
+	pane.keyboard_up();
+	pane.mention_bar();
+	let composer = pane.el("k").expect("composer drawn");
+	let top = pane.app.ui.rect(composer).y;
+	let rows: Vec<NodeId> = pane
+		.all_by_class("pk-row")
+		.into_iter()
+		.filter(|&r| pane.app.ui.attr(r, "data-pk").is_some())
+		.collect();
+	assert_eq!(rows.len(), 3, "every file a row");
+	let parts = [pane.by_class("pk-sheet"), pane.by_class("pk-sbar")];
+	for el in parts.into_iter().chain(rows.iter().copied()) {
+		let r = pane.app.ui.rect(el);
+		assert!(r.h > 0.0, "drawn");
+		assert!(r.bottom() <= top, "{r:?} clears the composer's top {top}");
+	}
+	let row = rows
+		.iter()
+		.copied()
+		.find(|&r| pane.app.ui.text_content(r).contains("picker.rs"))
+		.expect("picker.rs drawn");
+	pane.events();
+	let at = pane.middle(row);
+	pane.tap_at(at);
+	pane.sync();
+	let item = "file:crates/surface/src/kinds/picker.rs";
+	assert_eq!(pane.events(), [
+		json!({"ev": "select", "sf": "s1", "id": "mp", "item": item}),
+		json!({"ev": "activate", "sf": "s1", "id": "mp", "item": item}),
 	]);
 }
 

@@ -45,25 +45,6 @@ html.tn-phone {
 		&.ph-held > .pk-sheet {
 			transition: none;
 		}
-		/* modeless inline palette (`modal: false`): docked cleanly above the composer without a dim backdrop */
-		&.ph-inline {
-			padding: 0 8px 8px;
-			> .pk-sheet {
-				padding-top: 4px;
-				border-radius: 18px;
-				max-height: 56%;
-				box-shadow: var(
-					--pop-shadow,
-					0 0 0 0.5px var(--pop-edge),
-					inset 0 1px 0 var(--glass-hi),
-					0 14px 36px -10px rgba(0, 0, 0, 0.32)
-				);
-			}
-			.pk-grab,
-			.pk-head {
-				display: none;
-			}
-		}
 		/* large: the pane under the top bar, attached to the bottom edge */
 		&:is(.ph-lg, .ph-up) {
 			padding: 6px 0 0;
@@ -1029,5 +1010,42 @@ html.tn-phone .sf-picker.ph.sf-ghost {
 @keyframes ph-dim-out {
 	to {
 		opacity: 0;
+	}
+}
+
+/* omp's mention bar (`@`, `^`, `#`: `modal: false`, `search: "bar"`; picker.rs `.pk-tap`): no phone
+   sheet but the desktop's list and scope bar (omp-pickers.css), docked above the composer as wide as
+   the screen less 8px (picker/fit.rs), at touch sizes: 44px one-line rows (picker.rs `TAP_ROW_H`),
+   a 40px bar (bar.rs `TAP_HEIGHT`) whose bubbles a finger hits, the label at the phone's text size.
+   No hover tint where a finger taps */
+html.tn-phone .sf-picker.pk-tap {
+	&.sz-md.sq-bar.at-composer {
+		--pk-sbar: 46px;
+		.pk-sbar {
+			height: 40px;
+		}
+	}
+	.pk-sheet {
+		border-radius: 20px;
+	}
+	.pk-rows {
+		margin: 0 6px;
+	}
+	.pk-rows .pk-row:not(.grp) {
+		gap: 12px;
+		padding: 0 12px 0 14px;
+		border-radius: 14px;
+		&:hover {
+			background: none;
+		}
+	}
+	.pk-selbar {
+		border-radius: 14px;
+	}
+	.pk-label {
+		font-size: var(--tp-text, 15px);
+	}
+	.pk-sb-pill .pk-search {
+		font-size: var(--tp-text, 15px);
 	}
 }

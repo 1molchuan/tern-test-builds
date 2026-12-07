@@ -61,13 +61,24 @@ use super::*;
 
 /// The bar's height (px), a bubble's diameter, and the gap between it and
 /// the sheet, as `omp-pickers.css` sizes them (`--pk-sbar`).
-pub(super) const HEIGHT: f32 = 34.0;
-pub(super) const SHEET_GAP: f32 = 6.0;
+const HEIGHT: f32 = 34.0;
+const SHEET_GAP: f32 = 6.0;
+/// The bar's height on a phone (`.pk-tap`): bubbles a finger hits.
+const TAP_HEIGHT: f32 = 40.0;
+
+/// How far the bar lifts its sheet off the anchor: its height and the gap
+/// (`tap`: on a phone, [`TAP_HEIGHT`]).
+pub(super) const fn lift(tap: bool) -> f32 {
+	(if tap { TAP_HEIGHT } else { HEIGHT }) + SHEET_GAP
+}
 /// Gap (px) between the pill and the first bubble and between bubbles.
 const GAP: f64 = 6.0;
 /// The least width (px) the pill keeps: bubbles that would take more are
 /// cut from the row's end.
 const PILL_MIN: f64 = 132.0;
+/// [`PILL_MIN`] on a phone (`.pk-tap`), whose pill shows the selected item
+/// at the phone's text size.
+const TAP_PILL_MIN: f64 = 220.0;
 /// The size (a share of a bubble) of a blob waiting inside the pill's end:
 /// the active scope's and the cut ones'. Small enough to lie more than the
 /// body's smoothness inside the pill's edge, which then never swells
@@ -143,9 +154,9 @@ impl Rest {
 	/// Where the body rests in a bar `w` by `d` px with `n` scopes, `active`
 	/// one of them: the bubbles after the pill in the scopes' order from the
 	/// one after the active scope, wrapping, as many as leave the pill
-	/// [`PILL_MIN`]; the pill takes the room they leave. While a query is
+	/// `pill_min`; the pill takes the room they leave. While a query is
 	/// typed (`typing`) that is all of it: no bubble shows.
-	fn of(n: usize, active: Option<usize>, w: f64, d: f64, typing: bool) -> Self {
+	fn of(n: usize, active: Option<usize>, w: f64, d: f64, typing: bool, pill_min: f64) -> Self {
 		let order: Vec<usize> = match active {
 			Some(a) => (1..n).map(|k| (a + k) % n).collect(),
 			None => (0..n).collect(),
@@ -156,7 +167,7 @@ impl Rest {
 			clippy::cast_sign_loss,
 			reason = "a small nonnegative count"
 		)]
-		let room = ((w - PILL_MIN) / slot).floor().max(0.0) as usize;
+		let room = ((w - pill_min) / slot).floor().max(0.0) as usize;
 		let shown = if typing { 0 } else { order.len().min(room) };
 		#[expect(clippy::cast_precision_loss, reason = "a small count")]
 		let pill = (w - shown as f64 * slot).max(0.0);
@@ -274,57 +285,60 @@ pub(super) enum Ghost {
 
 /// The scope bar's parts and motion ([`PickerState::bar`]).
 pub(super) struct Bar {
-	root:    NodeId,
+	root:     NodeId,
 	/// The layers wearing the whole body's union: its face, its shadow's
 	/// clip and caster, its contact line and its rim.
-	whole:   [NodeId; 5],
+	whole:    [NodeId; 5],
 	/// The active scope's ring: the pill and the incoming bubble.
-	ring:    NodeId,
-	pill:    NodeId,
+	ring:     NodeId,
+	pill:     NodeId,
 	/// The pill's leading icon: the active scope's, else the search glyph.
-	lead:    NodeId,
+	lead:     NodeId,
 	/// The selected item's fact, else the active scope's count, at the
 	/// pill's end.
-	count:   NodeId,
+	count:    NodeId,
 	/// The active scope's count.
-	scope_n: String,
+	scope_n:  String,
 	/// The selected item's fact, shown in the count's place.
-	fact:    Option<String>,
+	fact:     Option<String>,
 	/// The selected item's icon, shown in the search glyph's place.
-	item_ic: Option<Icon>,
+	item_ic:  Option<Icon>,
 	/// The id of the item the bar shows.
-	item:    Option<String>,
+	item:     Option<String>,
 	/// The pill's active face (`aria-hidden`, laid over the pill): the
 	/// active scope's icon and count in its hue, revealed by the ring's
 	/// moving hue as the scope changes ([`Bar::flow`]) rather than faded.
-	hot:     NodeId,
+	hot:      NodeId,
 	/// The hot face's icon and count.
-	hot_ic:  NodeId,
-	hot_n:   NodeId,
+	hot_ic:   NodeId,
+	hot_n:    NodeId,
 	/// The picker's search line, once the pill took it in ([`Bar::adopt`]).
-	search:  Option<NodeId>,
-	row:     NodeId,
-	scopes:  Vec<Scope>,
-	active:  Option<usize>,
+	search:   Option<NodeId>,
+	row:      NodeId,
+	scopes:   Vec<Scope>,
+	active:   Option<usize>,
 	/// A query is typed: the pill takes the whole bar ([`Bar::type_in`]).
-	typing:  bool,
+	typing:   bool,
 	/// `-stencil-shape`, where the app registered it.
-	shape:   Option<P>,
+	shape:    Option<P>,
 	/// What the last fit laid out.
-	rest:    Option<Rest>,
+	rest:     Option<Rest>,
 	/// The body as it settled last (while no [`Motion`] runs: as it is).
-	settled: Body,
+	settled:  Body,
 	/// The scopes or the active one changed since the last fit.
-	moved:   bool,
-	motion:  Option<Motion>,
+	moved:    bool,
+	motion:   Option<Motion>,
 	/// Which of the pill face's two dissolves ran last.
-	face:    bool,
+	face:     bool,
 	/// Where the bar was last put ([`Bar::moor`]).
-	moored:  Option<Rise>,
+	moored:   Option<Rise>,
+	/// The least width the pill keeps ([`PILL_MIN`], [`TAP_PILL_MIN`]).
+	pill_min: f64,
 }
 
-/// Builds the bar's fixed parts under picker element `root`.
-pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
+/// Builds the bar's fixed parts under picker element `root` (`tap`: on a
+/// phone).
+pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, tap: bool) -> Bar {
 	let bar = el(ui, root, Tag::Div, "pk-sbar");
 	let layer = |ui: &mut Ui<A>, class: &str| {
 		let e = el(ui, bar, Tag::Span, class);
@@ -378,6 +392,7 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		motion: None,
 		face: false,
 		moored: None,
+		pill_min: if tap { TAP_PILL_MIN } else { PILL_MIN },
 	}
 }
 
@@ -779,7 +794,7 @@ pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
 		let over = ui.scroll_size(search).w - ui.client_size(search).w;
 		ui.set_scroll(search, over.max(0.0), 0.0);
 	}
-	let rest = Rest::of(bar.scopes.len(), bar.active, w, d, bar.typing);
+	let rest = Rest::of(bar.scopes.len(), bar.active, w, d, bar.typing, bar.pill_min);
 	let moved = std::mem::take(&mut bar.moved);
 	if !moved && bar.rest.as_ref() == Some(&rest) {
 		return;
@@ -872,8 +887,8 @@ mod tests {
 
 	#[test]
 	fn the_row_starts_after_the_active_scope_and_wraps() {
-		assert_eq!(row(&Rest::of(5, None, 600.0, D, false)), [0, 1, 2, 3, 4]);
-		let rest = Rest::of(5, Some(2), 600.0, D, false);
+		assert_eq!(row(&Rest::of(5, None, 600.0, D, false, PILL_MIN)), [0, 1, 2, 3, 4]);
+		let rest = Rest::of(5, Some(2), 600.0, D, false, PILL_MIN);
 		assert_eq!(row(&rest), [3, 4, 0, 1]);
 		// The active scope waits inside the pill's end, and the pill takes
 		// the room its bubble gave up.
@@ -885,20 +900,20 @@ mod tests {
 	#[test]
 	fn bubbles_that_would_starve_the_pill_are_cut_from_the_rows_end() {
 		// Nine bubbles want 360px beside a pill of at least 132.
-		let rest = Rest::of(9, None, 400.0, D, false);
+		let rest = Rest::of(9, None, 400.0, D, false, PILL_MIN);
 		assert_eq!(row(&rest), [0, 1, 2, 3, 4, 5]);
 		assert_eq!(rest.pill, 400.0 - 6.0 * SLOT);
 		// However few fit, the scope after the active one leads them.
-		assert_eq!(row(&Rest::of(9, Some(7), 220.0, D, false)), [8, 0]);
-		let none = Rest::of(9, Some(7), 150.0, D, false);
+		assert_eq!(row(&Rest::of(9, Some(7), 220.0, D, false, PILL_MIN)), [8, 0]);
+		let none = Rest::of(9, Some(7), 150.0, D, false, PILL_MIN);
 		assert!(row(&none).is_empty());
 		assert_eq!(none.pill, 150.0);
 	}
 
 	#[test]
 	fn the_next_scope_flows_into_the_pill_and_the_old_one_buds_off_the_rows_end() {
-		let from = Rest::of(4, Some(0), 600.0, D, false);
-		let to = Rest::of(4, Some(1), 600.0, D, false);
+		let from = Rest::of(4, Some(0), 600.0, D, false, PILL_MIN);
+		let to = Rest::of(4, Some(1), 600.0, D, false, PILL_MIN);
 		let mut body = from.body();
 		let goals = plan(&mut body, &to);
 		// The pill's neighbour slides into its end from where it is.
@@ -921,8 +936,8 @@ mod tests {
 	fn a_scope_far_down_the_row_goes_where_it_is_as_the_old_one_leaves_the_pill() {
 		// Back a scope: the row's last bubble becomes active, three slots
 		// from the pill.
-		let from = Rest::of(4, Some(1), 600.0, D, false);
-		let to = Rest::of(4, Some(0), 600.0, D, false);
+		let from = Rest::of(4, Some(1), 600.0, D, false, PILL_MIN);
+		let to = Rest::of(4, Some(0), 600.0, D, false, PILL_MIN);
 		let mut body = from.body();
 		let goals = plan(&mut body, &to);
 		assert_eq!((goals[0].x, goals[0].s), (from.blobs[0].0, 0.0));
@@ -934,7 +949,7 @@ mod tests {
 
 	#[test]
 	fn an_opening_bar_pours_its_bubbles_out_of_the_pills_end() {
-		let to = Rest::of(4, None, 600.0, D, false);
+		let to = Rest::of(4, None, 600.0, D, false, PILL_MIN);
 		let mut body = to.folded();
 		let goals = plan(&mut body, &to);
 		let end = to.pill - D / 2.0;
@@ -947,8 +962,8 @@ mod tests {
 
 	#[test]
 	fn a_typed_query_takes_the_whole_bar_and_gives_the_bubbles_back_in_place() {
-		let scopes = Rest::of(4, Some(1), 600.0, D, false);
-		let typed = Rest::of(4, Some(1), 600.0, D, true);
+		let scopes = Rest::of(4, Some(1), 600.0, D, false, PILL_MIN);
+		let typed = Rest::of(4, Some(1), 600.0, D, true, PILL_MIN);
 		assert!(row(&typed).is_empty());
 		assert_eq!(typed.pill, 600.0);
 		// Typing: the pill reaches over the row. A bubble far from its new

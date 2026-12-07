@@ -1,7 +1,8 @@
 //! Pickers on a phone ([`crate::Env::phone`]).
 //!
-//! Every `picker` becomes a bottom phone sheet in the grammar of
-//! `omp-phone.css`, and omp's model sheet gets its phone verbs.
+//! Every `picker` but the mention bar (`.pk-tap`, drawn as on the desktop)
+//! becomes a bottom phone sheet in the grammar of `omp-phone.css`, and
+//! omp's model sheet gets its phone verbs.
 //! [`super::picker`] calls in here at build, render, row draw, fit and click;
 //! the desktop never reaches this module.
 //!
@@ -522,8 +523,6 @@ pub(super) fn render<A: 'static>(
 	let root_lg = ui.has_class(f.root, "sz-lg") || ui.has_class(f.root, "sz-screen");
 	ui.toggle_class(f.root, "ph-lg", root_lg);
 	ui.toggle_class(f.root, "ph-roles", ph.roles);
-	let inline = ui.has_class(f.root, "pk-inline");
-	ui.toggle_class(f.root, "ph-inline", inline);
 
 	// The model sheet: browsing models (not assigning, no strip open).
 	let title = head(drawn, "title").and_then(Value::as_str).unwrap_or("");
@@ -1241,13 +1240,6 @@ pub(super) fn tap<A: 'static>(
 	apply(st, id, item);
 	st.out.push(Output::Haptic(Haptic::Selection));
 	true
-}
-
-/// A tap on a scope, tab or strip chip: the selection haptic on a phone.
-pub(super) fn chip_tap(st: &mut State, id: &str) {
-	if picker::phone_of(st, id).is_some() {
-		st.out.push(Output::Haptic(Haptic::Selection));
-	}
 }
 
 /// A click on a phone part of picker `id` (`kind`/`v` its `data-pk`/`data-v`).

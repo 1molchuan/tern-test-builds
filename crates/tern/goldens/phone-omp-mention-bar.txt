@@ -1,0 +1,31 @@
+# omp's `@` palette (`search: "bar"`, `flow: "up"`) on an iPhone, the composer typed in and spread on the
+# keyboard (the window short of its height stands in for it): no sheet, but the desktop's mention bar at touch
+# sizes, docked above the composer as wide as the screen less 8px, so the draft stays in sight and a finger's
+# taps never land in the text field. The list reads up from the bar in one-line 44px rows (icon, label, its
+# folder dim at the end), the selected one tinted with the accent edge; then the pill (the selected item's
+# icon, the query and its completion, its fact) and the scopes as round 44px icon bubbles, cut from the row's
+# end where the width runs out. Bare `@` (file predictions), then Files, Models (`^`), and a typed query, where
+# the pill takes the whole bar.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-omp-mention-bar.jsonl" until 1
+wait 600
+click "[data-role='omp.editor']"
+wait 600
+size 390 508 3
+home-indicator 0
+wait 600
+surface-play "goldens/fixtures/phone-omp-mention-bar.jsonl" from 1 until 2
+wait 900
+shot phone-omp-mention-bar
+surface-play "goldens/fixtures/phone-omp-mention-bar.jsonl" from 2 until 3
+wait 900
+shot phone-omp-mention-bar-files
+surface-play "goldens/fixtures/phone-omp-mention-bar.jsonl" from 3 until 4
+wait 900
+shot phone-omp-mention-bar-models
+surface-play "goldens/fixtures/phone-omp-mention-bar.jsonl" from 4 until 6
+wait 900
+shot phone-omp-mention-bar-typed

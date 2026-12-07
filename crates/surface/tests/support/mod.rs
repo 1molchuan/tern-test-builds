@@ -537,6 +537,19 @@ impl Pane {
 		});
 	}
 
+	/// A finger's tap at `(x, y)`: down and lifted there.
+	pub fn tap_at(&mut self, at: Vec2) {
+		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
+			x:       at.x,
+			y:       at.y,
+			button:  PointerButton::Primary,
+			clicks:  1,
+			pointer: FINGER,
+			mods:    Modifiers::default(),
+		});
+		self.lift(at);
+	}
+
 	/// Lifts the finger at `(x, y)`.
 	pub fn lift(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
