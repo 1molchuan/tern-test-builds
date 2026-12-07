@@ -276,18 +276,19 @@ pub(crate) fn mount_view<A: HasUi>(
 		.fences(true)
 		.sources(true)
 		.on_prose(move |ui, el, prose| {
-			let linked = ui.closest(el, "a,.ilink").is_some();
 			for (run, note) in footnote_runs(prose) {
 				if let Some(n) = note {
 					footnote_ref(ui, el, n);
 					continue;
 				}
-				if !run.is_empty() {
-					if let Some(spans) = marked(run, &marks.borrow()) {
-						marked_spans(ui, el, spans, linked, &mark_hosts);
-					} else {
-						prose_spans(ui, el, vec![Span::plain(run)], linked);
-					}
+				if let Some(spans) = marked(run, &marks.borrow()) {
+					let linked = ui.closest(el, "a,.ilink").is_some();
+					marked_spans(ui, el, spans, linked, &mark_hosts);
+				} else if may_name_file(run) || run.chars().any(text::is_icon) {
+					let linked = ui.closest(el, "a,.ilink").is_some();
+					prose_spans(ui, el, vec![Span::plain(run)], linked);
+				} else {
+					ui.append_text(el, run);
 				}
 			}
 		})
@@ -875,7 +876,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			cx.ui
 				.style(view.root)
 				.set(Property::ContentVisibility, Keyword::Auto)
-				.text(Property::ContainIntrinsicHeight, &format!("auto {px}px"));
+				.set(Property::ContainIntrinsicHeight, crate::flow::remembered_height(px));
 			chunk.estimate = Some(px);
 		}
 		cx.ui.toggle_class(view.root, "streaming", live);
@@ -1274,25 +1275,22 @@ fn footnote_marks(src: &str) -> Cow<'_, str> {
 }
 
 /// `prose` split into plain runs and footnote numbers ([`footnote_marks`]).
-fn footnote_runs(prose: &str) -> Vec<(&str, Option<&str>)> {
-	if !prose.contains(FOOTNOTE) {
-		return vec![(prose, None)];
-	}
-	let mut out = Vec::new();
-	let mut rest = prose;
-	while let Some(at) = rest.find(FOOTNOTE) {
-		if at > 0 {
-			out.push((&rest[..at], None));
+fn footnote_runs(mut prose: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+	std::iter::from_fn(move || {
+		if prose.is_empty() {
+			return None;
 		}
-		let tail = &rest[at + FOOTNOTE.len_utf8()..];
-		let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-		out.push(("", Some(&tail[..digits])));
-		rest = &tail[digits..];
-	}
-	if !rest.is_empty() {
-		out.push((rest, None));
-	}
-	out
+		if let Some(tail) = prose.strip_prefix(FOOTNOTE) {
+			let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+			let (note, rest) = tail.split_at(digits);
+			prose = rest;
+			Some(("", Some(note)))
+		} else {
+			let (run, rest) = prose.split_at(prose.find(FOOTNOTE).unwrap_or(prose.len()));
+			prose = rest;
+			Some((run, None))
+		}
+	})
 }
 
 /// Draws footnote `n` as a superscript citation chip (`span.sf-fnref`,

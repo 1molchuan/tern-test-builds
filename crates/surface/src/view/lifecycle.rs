@@ -612,7 +612,13 @@ impl View {
 		crate::transition::play(&mut cx);
 		let reflow = respace(&mut cx);
 		let main = cx.st.regions[0];
+		// Fit the dock before materializing main's window. Its bar can use
+		// the current layout when everything fits; dirtying it with newly
+		// mounted transcript blocks would force natural-width trials instead.
+		// The facts still run in fit_pass, after the bar has given them room.
 		let mut changed = synced || eased;
+		changed |= crate::bar::fit(&mut cx);
+		glide_bar(&mut cx);
 		// The window the last layout wants: what scrolled into reach mounts,
 		// what left it goes ([`mount_main`]).
 		if (reflow || cx.ui.items_pending(main))
@@ -628,9 +634,6 @@ impl View {
 		fit_slot(&mut cx);
 		// A fork's strip mounts as it scrolls into reach: its pills with it.
 		changed |= crate::rewind::sync(&mut cx);
-		// Before the fits: the bar leaves its facts to their own fit.
-		changed |= crate::bar::fit(&mut cx);
-		glide_bar(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
 		changed |= fit_expand(&mut cx);

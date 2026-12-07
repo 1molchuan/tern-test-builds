@@ -13440,6 +13440,12 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	blocks.push(bash("t6", "Step 6", "running"));
 	pane.main(&blocks);
 	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
+	assert!(
+		!pane.app.ui.nodes.iter().any(|(id, _)| {
+			pane.app.ui.has_class(id, "sf-work-row") && !pane.app.ui.is_attached(id)
+		}),
+		"mounting a closed run must not build the rows its head holds out of sight"
+	);
 	// A line under the head says what it holds: one kind of step, two of them.
 	let more = with_class(&pane, "sf-work-more")[0];
 	{

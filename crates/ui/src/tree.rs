@@ -23,7 +23,36 @@ const REAP_NODES: usize = 1024;
 /// frame that discarded them.
 const REAP_MS: f64 = 8.0;
 
-type ReapBatches = SmallVec<[Vec<Node>; 1]>;
+type ReapBatches = SmallVec<[ReapBatch; 1]>;
+
+/// One frame's discarded storage. Fill chunks without reallocating and
+/// copying large `Node`s, even when the size of the subtree is not known.
+#[derive(Default)]
+struct ReapBatch {
+	chunks: SmallVec<[Vec<Node>; 1]>,
+	len:    usize,
+}
+
+impl ReapBatch {
+	fn keep(batches: &mut ReapBatches, node: Node, frontier: usize) {
+		if batches.last().is_none_or(|b| b.len == REAP_NODES) {
+			batches.push(Self::default());
+		}
+		let batch = batches.last_mut().expect("a batch was opened");
+		if batch.chunks.last().is_none_or(|c| c.len() == c.capacity()) {
+			// A wide subtree already has these nodes waiting; for a deep
+			// one grow geometrically, without moving any earlier chunk.
+			let capacity = frontier.max(batch.len).min(REAP_NODES - batch.len);
+			batch.chunks.push(Vec::with_capacity(capacity));
+		}
+		batch
+			.chunks
+			.last_mut()
+			.expect("a chunk was opened")
+			.push(node);
+		batch.len += 1;
+	}
+}
 
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
@@ -1382,23 +1411,36 @@ impl Document {
 	fn free(
 		&mut self,
 		id: NodeId,
-		mut kept: Option<&mut ReapBatches>,
-		mut on_free: impl FnMut(&mut Self, NodeId),
+		kept: Option<&mut ReapBatches>,
+		on_free: impl FnMut(&mut Self, NodeId),
 	) {
 		if !self.contains(id) {
 			return;
 		}
 		crate::memo::leaving(self, id);
-		let mut remaining = self.retain_item_models(id);
 		if let Some(parent) = self.unlink(id) {
 			crate::extension::unlinked(self, id, parent, false);
 		}
+		self.free_unlinked(id, kept, on_free);
+	}
+
+	/// The original item paths are captured and the root is detached.
+	fn free_unlinked(
+		&mut self,
+		id: NodeId,
+		mut kept: Option<&mut ReapBatches>,
+		mut on_free: impl FnMut(&mut Self, NodeId),
+	) {
+		let mut containers = SmallVec::<[NodeId; 8]>::new();
 		let mut stack = SmallVec::<[NodeId; 32]>::new();
 		stack.push(id);
 		while let Some(node) = stack.pop() {
 			let Some(n) = self.nodes.get_mut(node) else {
 				continue;
 			};
+			if !self.virtuals.is_empty() && self.virtuals.contains_key(&node) {
+				containers.push(node);
+			}
 			stack.extend_from_slice(&n.children);
 			n.children.clear();
 			let tracked = n.tracked;
@@ -1430,39 +1472,12 @@ impl Document {
 			if let Some(freed) = self.nodes.take(node)
 				&& let Some(kept) = &mut kept
 			{
-				if let Some(batch) = kept.last_mut().filter(|batch| batch.len() < REAP_NODES) {
-					batch.push(freed);
-				} else {
-					// Size the batch from the prewalk (or the known frontier if
-					// no prewalk ran) so growing it doesn't move large Nodes.
-					let capacity = remaining.max(stack.len() + 1).min(REAP_NODES);
-					remaining = remaining.saturating_sub(capacity);
-					let mut batch = Vec::with_capacity(capacity);
-					batch.push(freed);
-					kept.push(batch);
-				}
+				ReapBatch::keep(kept, freed, stack.len() + 1);
 			}
 		}
-		self.prune_native_views();
-	}
-
-	/// Moves nested measurement models out before unlinking their owners.
-	/// Returns the number of nodes walked, or zero when no walk was needed.
-	fn retain_item_models(&mut self, id: NodeId) -> usize {
-		if self.virtuals.is_empty() || !self.contains(id) {
-			return 0;
-		}
-		let mut count = 0;
-		let mut stack = SmallVec::<[NodeId; 24]>::new();
-		stack.push(id);
-		let mut containers = SmallVec::<[NodeId; 8]>::new();
-		while let Some(node) = stack.pop() {
-			count += 1;
-			if self.virtuals.contains_key(&node) {
-				containers.push(node);
-			}
-			stack.extend_from_slice(&self.nodes[node].children);
-		}
+		// Transfer inner models to their still-registered owners first. The
+		// transfer reads the original sites captured by memo::leaving, not
+		// DOM ancestry, so finding these containers costs no extra tree walk.
 		for container in containers.into_iter().rev() {
 			if let Some(model) = self
 				.virtuals
@@ -1474,7 +1489,7 @@ impl Document {
 				crate::memo::dropped(&mut self.memos, container);
 			}
 		}
-		count
+		self.prune_native_views();
 	}
 
 	/// Removes every child of `id`.
@@ -1494,11 +1509,10 @@ impl Document {
 				self.nodes[id].children.push(child);
 			} else {
 				emptied |= style::has_content(self, child);
-				self.retain_item_models(child);
 				self.nodes[child].parent = None;
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
-				self.remove(child);
+				self.free_unlinked(child, None, |_, _| {});
 				removed = true;
 			}
 		}

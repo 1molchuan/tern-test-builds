@@ -1229,6 +1229,13 @@ enum Work {
 /// (`write`, `execute`) draws its corner dot.
 struct Line {
 	el:   NodeId,
+	/// A folded-away step only needs its event target until it first shows.
+	body: Option<LineBody>,
+	/// The last open state drawn on this line and its accessibility state.
+	open: Option<bool>,
+}
+
+struct LineBody {
 	ic:   NodeId,
 	text: NodeId,
 	/// The lines the step's tools changed ([`Stat::mount`]).
@@ -1238,8 +1245,6 @@ struct Line {
 	spot: SpotFigure,
 	/// The icon drawn.
 	icon: Option<Icon>,
-	/// The last open state drawn on this line and its accessibility state.
-	open: Option<bool>,
 }
 
 /// Heads, lines, folds and places the runs of `main`'s blocks in `region`.
@@ -1569,8 +1574,10 @@ fn draw_run<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, run: Run) {
 		head.steps = run.steps;
 		spot_changed = head.spot.draw(cx.ui, Spot::total(&head.steps));
 		for step in &head.steps {
-			if let Some(line) = head.lines.get_mut(&step.ids[0]) {
-				draw(cx.ui, line, step);
+			if let Some(line) = head.lines.get_mut(&step.ids[0])
+				&& let Some(body) = &mut line.body
+			{
+				draw(cx.ui, line.el, body, step);
 			}
 		}
 	}
@@ -1654,9 +1661,8 @@ fn on_flip<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, key: &str) {
 	});
 }
 
-/// Draws a line for each step of the run at `key` whose first block is
-/// mounted and has none, so a flip ([`flip`], [`toggle`]) finds the lines
-/// it shows.
+/// Registers the line targets of mounted steps, so a flip can show them
+/// synchronously. A target gets its contents when the plan seats its line.
 fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 	let missing = |cx: &Cx<'_, A>, head: &Head, step: &Step| {
 		// A thought reading inline has no line.
@@ -1681,8 +1687,7 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 		let step = &head.steps[i];
 		if i == first || missing(cx, &head, step) {
 			let id = step.ids[0].clone();
-			let mut line = line(cx, &key, &id);
-			draw(cx.ui, &mut line, step);
+			let line = line(cx, &key, &id);
 			head.lines.insert(id, line);
 		}
 	}
@@ -1694,8 +1699,39 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 /// Mounts the line of step `step` (its first block id) of the run at `run`,
 /// with its open handlers.
 fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
-	let ui = &mut *cx.ui;
-	let el = deco(ui, "sf-work-line");
+	let el = deco(cx.ui, "sf-work-line");
+	let (key, id) = (run.to_owned(), step.to_owned());
+	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		if view::click_selected(ui) {
+			return;
+		}
+		if ui.closest(ev.target, ".sf-work-spot").is_some()
+			&& let Some((note, act)) = st
+				.transcript
+				.folds
+				.get(&key)
+				.and_then(|h| h.steps.iter().find(|s| s.ids[0] == id))
+				.and_then(|s| s.spot.as_ref()?.click.clone())
+		{
+			view::run_action(st, ui, &note, &act, ev);
+		} else {
+			toggle(ui, st, &key, &id);
+		}
+	});
+	let (key, id) = (run.to_owned(), step.to_owned());
+	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			toggle(ui, st, &key, &id);
+		}
+	});
+	Line { el, body: None, open: None }
+}
+
+/// Builds the row only once a mounted step has a line to show. The many
+/// boxless steps under a closed head need no labels, icons or figures.
+fn line_body<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> LineBody {
 	let row = el_in(ui, el, Tag::Div, "sf-work-row");
 	let ic = el_in(ui, row, Tag::Span, "sf-work-ic");
 	ui.set_attr(ic, "aria-hidden", "true");
@@ -1707,40 +1743,11 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 	let chev = el_in(ui, row, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
-	let (key, id) = (run.to_owned(), step.to_owned());
-	cx.on(spot.el, EventKind::Click, move |st: &mut State, ui, ev| {
-		let click = st
-			.transcript
-			.folds
-			.get(&key)
-			.and_then(|h| h.steps.iter().find(|s| s.ids[0] == id))
-			.and_then(|s| s.spot.as_ref()?.click.clone());
-		if let Some((note, act)) = click
-			&& !view::click_selected(ui)
-		{
-			ev.stop();
-			view::run_action(st, ui, &note, &act, ev);
-		}
-	});
-	let (key, id) = (run.to_owned(), step.to_owned());
-	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
-		ev.stop();
-		if !view::click_selected(ui) {
-			toggle(ui, st, &key, &id);
-		}
-	});
-	let (key, id) = (run.to_owned(), step.to_owned());
-	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
-			ev.prevent();
-			toggle(ui, st, &key, &id);
-		}
-	});
-	Line { el, ic, text, stat, cmd, time, spot, icon: None, open: None }
+	LineBody { ic, text, stat, cmd, time, spot, icon: None }
 }
 
 /// Writes `step` into its line.
-fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
+fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, line: &mut LineBody, step: &Step) {
 	// A thought's label says how long it took.
 	let time = match &step.act {
 		Act::Call(_) => step
@@ -1760,28 +1767,28 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		Act::Call(c) => {
 			let text = c.intent.as_deref().unwrap_or(&c.title);
 			ui.set_text(line.cmd, &c.cmd);
-			ui.toggle_class(line.el, "bare", c.intent.is_none());
+			ui.toggle_class(el, "bare", c.intent.is_none());
 			ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
-			ui.set_attr(line.el, "data-state", c.status.clone());
-			ui.remove_attr(line.el, "data-kind");
+			ui.set_attr(el, "data-state", c.status.clone());
+			ui.remove_attr(el, "data-kind");
 			let stat = c.stat.draw(ui, line.stat);
 			let label =
 				joined([text.to_owned(), stat, c.cmd.clone(), c.access.map_or_default(Access::words)]);
-			ui.set_attr(line.el, "aria-label", label);
+			ui.set_attr(el, "aria-label", label);
 			text.to_owned()
 		},
 		Act::Event(e) => {
 			ui.set_text(line.cmd, &e.cmd);
-			ui.toggle_class(line.el, "bare", false);
+			ui.toggle_class(el, "bare", false);
 			ui.toggle_class(line.text, "sf-fx-shimmer", false);
 			match e.state {
-				Some(state) => ui.set_attr(line.el, "data-state", state),
-				None => ui.remove_attr(line.el, "data-state"),
+				Some(state) => ui.set_attr(el, "data-state", state),
+				None => ui.remove_attr(el, "data-state"),
 			}
-			ui.set_attr(line.el, "data-kind", e.kind);
+			ui.set_attr(el, "data-kind", e.kind);
 			let stat = e.stat.draw(ui, line.stat);
 			ui.set_attr(
-				line.el,
+				el,
 				"aria-label",
 				joined([e.text.clone(), stat, e.cmd.clone(), String::new()]),
 			);
@@ -1791,16 +1798,16 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 			let text = thoughts::label(step.took);
 			Stat::default().draw(ui, line.stat);
 			ui.set_text(line.cmd, "");
-			ui.toggle_class(line.el, "bare", false);
+			ui.toggle_class(el, "bare", false);
 			ui.toggle_class(line.text, "sf-fx-shimmer", false);
-			ui.remove_attr(line.el, "data-state");
-			ui.remove_attr(line.el, "data-kind");
-			ui.set_attr(line.el, "aria-label", text.clone());
+			ui.remove_attr(el, "data-state");
+			ui.remove_attr(el, "data-kind");
+			ui.set_attr(el, "aria-label", text.clone());
 			text
 		},
 	};
 	let icon = step.icon();
-	ui.toggle_class(line.el, "thought", matches!(step.act, Act::Thoughts));
+	ui.toggle_class(el, "thought", matches!(step.act, Act::Thoughts));
 	ui.set_text(line.text, &text);
 	ui.set_text(line.time, &time);
 	if line.icon != icon {
@@ -2154,13 +2161,18 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		}
 		let open = show == Show::Open;
 		if let Some(line) = head.lines.get_mut(&step.ids[0])
-			&& line.open != Some(open)
+			&& (line.open != Some(open) || (show.line() && line.body.is_none()))
 			&& (slot(ui, line.el, main).is_some()
 				|| st
 					.nodes
 					.get(&step.at)
 					.is_some_and(|m| slot(ui, m.el, main).is_some()))
 		{
+			if show.line() && line.body.is_none() {
+				let mut body = line_body(ui, line.el);
+				draw(ui, line.el, &mut body, step);
+				line.body = Some(body);
+			}
 			ui.toggle_class(line.el, "open", open);
 			ui.set_attr(line.el, "aria-expanded", expanded(open));
 			line.open = Some(open);

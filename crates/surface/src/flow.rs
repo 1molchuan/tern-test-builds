@@ -16,7 +16,7 @@
 use stencil_term::{Kind, Node};
 use stencil_ui::{
 	HasUi, InlineStyle,
-	css::{Keyword, Property},
+	css::{Keyword, Length, Property, Value},
 };
 
 use crate::{
@@ -58,7 +58,12 @@ pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> I
 		.css(view::content_rows(doc, node, cols).max(1.0) * cx.st.text_line());
 	style
 		.with(Property::ContentVisibility, Keyword::Auto)
-		.with_text(Property::ContainIntrinsicHeight, &format!("auto {px}px"))
+		.with(Property::ContainIntrinsicHeight, remembered_height(px))
+}
+
+/// `auto <estimate>px`: keep the measured height once laid out.
+pub(crate) const fn remembered_height(estimate: f32) -> Value {
+	Value::Remembered(Some(Length::Px(estimate)))
 }
 
 /// Whether `parent` lays its child `child` out in a single vertical stack

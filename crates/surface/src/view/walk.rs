@@ -44,7 +44,18 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 	}
 	cur.retain(keeps);
 	for (i, &el) in els.iter().enumerate() {
-		if cur.get(i) == Some(&el) {
+		if i == cur.len() {
+			// A fresh slot, or a retained list growing at the end: none
+			// of the remaining children can already be in the slot.
+			for &tail in &els[i..] {
+				if ui.parent(tail).is_some() {
+					ui.lift(tail);
+				}
+				ui.append(slot, tail);
+			}
+			break;
+		}
+		if cur[i] == el {
 			continue;
 		}
 		ui.lift(el);

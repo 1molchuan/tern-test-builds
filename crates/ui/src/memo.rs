@@ -10,7 +10,7 @@
 //! child indices. It never copies a logical size model. When a nested
 //! container itself goes, [`unmounted`] moves its actual [`Extents`] and
 //! its item memos into the containing item's memo. Descendant containers
-//! must be handed over before their ancestors, while the tree is linked.
+//! must be handed over before their owning models are removed.
 //! Ordinary window shifts touch no unmounted part of a logical sequence.
 //!
 //! [`restore`] returns that owned model once a replacement container is
@@ -323,8 +323,8 @@ fn snapshot(doc: &mut Document, spot: Spot, root: bool) {
 }
 
 /// Moves a removed keyed container into its owner's memo. Call after
-/// removing it from `doc.virtuals`, deepest container first, but before
-/// unlinking any of the subtree. [`leaving`] captured its original path.
+/// removing it from `doc.virtuals`, deepest container first. Only the
+/// owning model must still exist: [`leaving`] captured the original path.
 pub fn unmounted(doc: &mut Document, container: NodeId, extents: Extents<u64>) {
 	let items = doc.memos.items.remove(&container).unwrap_or_default();
 	let Some(site) = doc.memos.sites.remove(&container) else {
@@ -595,6 +595,24 @@ mod tests {
 			"outer freshness cannot refresh an inner stamp"
 		);
 		assert!(doc.memos.items[&outer][&7].lists.is_empty(), "restoration consumes ownership");
+	}
+
+	#[test]
+	fn removing_an_item_preserves_the_measured_extent_two_lists_deep() {
+		let (mut doc, outer, item, _, _, row) = nested(4);
+		let inner = element(&mut doc, row);
+		doc.sync_items(inner, [(99, 0)], |_, _| 12.0);
+		let mut measured = Extents::default();
+		measured.sync([(99, 0)], |_, _| 12.0);
+		measured.record(&99, 147.0, 0.0);
+		doc.restore_items(inner, measured);
+
+		doc.remove(item);
+		let (_, _, row) = remount(&mut doc, outer, 4, 0);
+		let inner = element(&mut doc, row);
+		doc.sync_items(inner, [(99, 0)], |_, _| 12.0);
+		super::restore(&mut doc);
+		assert_eq!(model(&doc, inner).extent(0), 147.0);
 	}
 
 	#[test]
