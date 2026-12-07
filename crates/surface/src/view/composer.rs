@@ -207,6 +207,41 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 	}
 }
 
+/// Slides the bar's items that a fold flip moved ([`sync_fold`]: the end
+/// slot left the row or rejoined it) from their last frame's places into
+/// their new ones, across only: the rows' height motion carries the bar down
+/// and up. Runs once the bar's fit laid the new row out.
+pub(super) fn glide_bar<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let glide = std::mem::take(&mut cx.st.composer.fold.glide);
+	if glide.is_empty() || cx.st.out_of_sight() {
+		return;
+	}
+	if cx.ui.needs_flush() {
+		cx.ui.flush_layout();
+	}
+	for (el, from) in glide {
+		if !cx.ui.contains(el) {
+			continue;
+		}
+		if let Some(anim) = cx.st.composer.fold.anims.remove(&el) {
+			cx.ui.anim_cancel(anim);
+		}
+		let dx = cx.st.css(from - cx.ui.node(el).layout().x);
+		if dx.abs() < 0.5 {
+			continue;
+		}
+		let anim = cx.ui.animate(
+			el,
+			frames([
+				Frame::new().set(Property::Translate, format!("{dx}px 0px")),
+				Frame::new().set(Property::Translate, "0px 0px"),
+			]),
+			timing(FOLD_MS, TimingFunction::CubicBezier(0.2, 0.7, 0.2, 1.0), Fill::None),
+		);
+		cx.st.composer.fold.anims.insert(el, anim);
+	}
+}
+
 /// Whether the dock's composer folds to its one row: the pane lost the keys
 /// ([`unfocused_fold`]), or the program folds it itself
 /// (`folded`: its keys are elsewhere in its document, such as on omp's
@@ -233,6 +268,19 @@ pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let folded = composer_folds(cx.env, cx.st, cx.doc());
 	let flipped = cx.st.composer.fold.folded != folded;
 	cx.st.composer.fold.folded = folded;
+	if flipped {
+		// The end slot leaves the bar's row or rejoins it (omp-composer.css):
+		// the caption's end moves with the usage, and what moved glides.
+		cx.st.composer.bar.due = true;
+		cx.st.composer.fold.glide = bar_el(cx).map_or_default(|bar| {
+			cx.ui
+				.children(bar)
+				.iter()
+				.filter(|&&c| cx.ui.node(c).layout().has_box)
+				.map(|&c| (c, cx.ui.node(c).layout().x))
+				.collect()
+		});
+	}
 	let rows = composer_rows(cx);
 	cx.st
 		.composer

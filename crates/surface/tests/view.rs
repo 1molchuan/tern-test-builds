@@ -6139,6 +6139,52 @@ fn a_long_caption_ends_before_a_wide_usage() {
 }
 
 #[test]
+fn a_folding_composer_closes_its_bar_up_to_the_end_where_send_stood() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(400.0, 600.0, 1.0);
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "n.ed", "k": "editor", "p": {"text": "", "cursor": 0, "maxLines": 8}},
+			]},
+			{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "n.extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}},
+				{"id": "n.usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$0.13", "wrap": "none"}},
+				{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+			]},
+		]},
+	]}]]));
+	pane.caption = "CUDA: Optimize CUDA kernel for fused MoE decode and the rest of the session".into();
+	pane.sync();
+	let bar = pane.el("n.bar").expect("bar drawn");
+	let usage = pane.el("n.usage").expect("usage drawn");
+	let open = pane.app.ui.rect(usage);
+	pane.focused = false;
+	pane.sync();
+	pane.pass(400.0);
+	pane.pass(100.0);
+	let ui = &mut pane.app.ui;
+	let caption = ui
+		.children(bar)
+		.iter()
+		.copied()
+		.find(|&c| ui.has_class(c, "sf-caption"))
+		.expect("the caption sits in the bar");
+	let end = ui.rect(bar);
+	let folded = ui.rect(usage);
+	let cap = ui.rect(caption);
+	assert!(folded.x > open.x + 10.0, "the usage ({folded:?}) left the send slot ({open:?})");
+	assert!(
+		(folded.x + folded.w - (end.x + end.w)).abs() <= 0.5,
+		"the usage ({folded:?}) ends at the bar's end ({end:?})"
+	);
+	assert!(
+		(cap.x + cap.w - folded.x).abs() <= 0.5,
+		"the caption ({cap:?}) runs up to the usage ({folded:?})"
+	);
+}
+
+#[test]
 fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [

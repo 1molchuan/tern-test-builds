@@ -1059,8 +1059,10 @@
    `max-height` the view measures (view.rs `sync_fold`, FOLD_MS) while the
    bar's chips, facts and send fade and sink and the caption, laid over
    their place, fades in; and back. Nothing in the bar changes width (a
-   text box squeezed to nothing keeps its ellipsis), so the usage never
-   moves. The context hairline stays on its edge; the working row, queue
+   text box squeezed to nothing keeps its ellipsis); only the end slot
+   (Send, Stop, Skip & send) leaves the row, so the usage and dictation
+   glide to the bar's end rather than stopping short of an empty slot
+   (composer.rs `glide_bar`). The context hairline stays on its edge; the working row, queue
    and HUD above it stay too, so a running pane still says what it is
    doing. The caption only shows folded: focused, the tab (or the pane
    header) names the pane. A draft the pane holds unsent follows the name
@@ -1304,8 +1306,8 @@
 		opacity 0.22s var(--ease) 0.1s,
 		transform 0.32s var(--ease);
 }
-/* the chips, facts and send fade and sink; their boxes, and so the usage, stay put. The same
-   list times the chips' and Stop's pointer feedback: tints ease away over .15s and land at
+/* the chips, facts and send fade and sink; their boxes stay put, but for the end slot's (below).
+   The same list times the chips' and Stop's pointer feedback: tints ease away over .15s and land at
    once under the pointer, a press dips on the pointerdown frame and releases over .3s */
 .sf-row[data-role='omp.composer.bar']
 	> :is(
@@ -1380,6 +1382,21 @@
 	opacity: 0;
 	transform: translateY(3px);
 	pointer-events: none;
+}
+/* the end slot fades over its place at the bar's end, out of the row: what stays shown closes up
+   to the end, balancing the caption's inset at the start */
+.sf-folded
+	.sf-row[data-role='omp.composer.bar']
+	> :is(
+		[data-role='omp.composer.send'],
+		[data-role='omp.composer.stop'],
+		[data-role='omp.composer.skip']
+	) {
+	position: absolute;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	margin: auto 0;
 }
 .sf-folded [data-role='omp.composer.usage'],
 .sf-folded .sf-caption-draft {

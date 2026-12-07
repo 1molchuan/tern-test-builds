@@ -1657,8 +1657,12 @@ struct ComposerFold {
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
 	heights:    HashMap<NodeId, f32>,
-	/// Height motions, canceled when focus changes again before they land.
+	/// Height motions and the bar's glides, canceled when focus changes again
+	/// before they land.
 	anims:      HashMap<NodeId, AnimId>,
+	/// The bar's items and their left edges (px in the bar) at the last
+	/// frame, taken as the fold flips, for [`glide_bar`].
+	glide:      Vec<(NodeId, f32)>,
 	/// New unfocused rows measured at the frame's first layout, then folded.
 	due:        Vec<NodeId>,
 	/// When the unfold under way lands (document ms): its caps come off at

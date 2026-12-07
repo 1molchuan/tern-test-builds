@@ -677,20 +677,6 @@ html.tn-phone {
 	.sf-chat-reader [data-role='omp.composer.usage'] {
 		font-size: 11px;
 	}
-	/* folded, the pill shows no Send or Stop: their slot closes, so the usage keeps to the pill's
-	   end and the status has the room */
-	.sf-chat-reader.sf-folded
-		.sf-row[data-role='omp.composer.bar']
-		> :is(
-			[data-role='omp.composer.send'],
-			[data-role='omp.composer.stop'],
-			[data-role='omp.composer.skip']
-		) {
-		width: 0;
-		min-width: 0;
-		padding: 0;
-		overflow: hidden;
-	}
 	/* the context meter keeps its look (the line on the composer's top edge, its share and window
 	   over it); folded, the pill under it is the target (a tap unfolds it), so a finger passes
 	   through the meter */

@@ -630,6 +630,7 @@ impl View {
 		changed |= crate::rewind::sync(&mut cx);
 		// Before the fits: the bar leaves its facts to their own fit.
 		changed |= crate::bar::fit(&mut cx);
+		glide_bar(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
 		changed |= fit_expand(&mut cx);
