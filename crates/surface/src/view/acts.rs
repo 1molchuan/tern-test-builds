@@ -23,6 +23,10 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				}
 				continue;
 			},
+			Do::Zoom(gallery) => {
+				zoom(cx, &id, node, Some(&gallery), mods);
+				continue;
+			},
 			Do::Action(act) => act,
 		};
 		if item.is_none()
@@ -72,41 +76,7 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 					None => send_action(cx, &id, node, &act, None, mods),
 				}
 			},
-			"zoom" => {
-				// The images beside it step with it (a message's attachments).
-				let zoomed = |n: &Node| {
-					let p = Props(n.props());
-					let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
-					cx.env.surfaces.blob(blob)?;
-					Some((n.id().to_owned(), Zoomed {
-						blob: blob.to_owned(),
-						name: p
-							.str("alt")
-							.or_else(|| p.str("title"))
-							.unwrap_or_default()
-							.to_owned(),
-						href: p.str("href").or_else(|| p.str("path")).map(str::to_owned),
-					}))
-				};
-				let doc = cx.doc();
-				let row: Vec<(String, Zoomed)> = node
-					.parent()
-					.and_then(|p| doc.get(p))
-					.map_or_default(|p| doc.children(p).filter_map(zoomed).collect());
-				let at = row.iter().position(|(n, _)| *n == id);
-				let (images, at) = match at {
-					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
-					None => {
-						if let Some((_, z)) = zoomed(node) {
-							(vec![z], 0)
-						} else {
-							send_action(cx, &id, node, &act, None, mods);
-							continue;
-						}
-					},
-				};
-				cx.st.out.push(Output::Zoom { images, at });
-			},
+			"zoom" => zoom(cx, &id, node, None, mods),
 			"annotate" => {
 				// The picture the program offers to have drawn on; with none
 				// held, the act is the program's own.
@@ -142,6 +112,49 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			_ => send_action(cx, &id, node, &act, None, mods),
 		}
 	}
+}
+
+/// Shows image `node` (`id`) large ([`Output::Zoom`]) with the images that
+/// step with it: those of `gallery` (node ids) when given, else the images
+/// beside it (a message's attachments). Off an image, or one whose picture
+/// is gone, the `zoom` act is the program's own.
+fn zoom<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	id: &str,
+	node: &Node,
+	gallery: Option<&[String]>,
+	mods: Modifiers,
+) {
+	let zoomed = |n: &Node| {
+		let p = Props(n.props());
+		let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
+		cx.env.surfaces.blob(blob)?;
+		Some((n.id().to_owned(), Zoomed {
+			blob: blob.to_owned(),
+			name: p
+				.str("alt")
+				.or_else(|| p.str("title"))
+				.unwrap_or_default()
+				.to_owned(),
+			href: p.str("href").or_else(|| p.str("path")).map(str::to_owned),
+		}))
+	};
+	let doc = cx.doc();
+	let row: Vec<(String, Zoomed)> = match gallery {
+		Some(ids) => ids.iter().filter_map(|g| doc.get(g)).filter_map(zoomed).collect(),
+		None => node
+			.parent()
+			.and_then(|p| doc.get(p))
+			.map_or_default(|p| doc.children(p).filter_map(zoomed).collect()),
+	};
+	let (images, at) = match row.iter().position(|(n, _)| n == id) {
+		Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
+		None => match zoomed(node) {
+			Some((_, z)) => (vec![z], 0),
+			None => return send_action(cx, id, node, "zoom", None, mods),
+		},
+	};
+	cx.st.out.push(Output::Zoom { images, at });
 }
 
 /// Resolves action `act` on row `item` of `node` (a `table` row): `select`
@@ -492,6 +505,21 @@ pub fn run_item_action<A: 'static>(
 ) {
 	commit_composition(st, ui);
 	queue_act(st, id, Some(item), act, ev.mods);
+}
+
+/// Zooms image node `id` on the next sync, after the composition under way
+/// ([`commit_composition`]), stepping through the image nodes `gallery`
+/// ([`Do::Zoom`]).
+pub fn run_zoom<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	id: &str,
+	gallery: Rc<[String]>,
+	mods: Modifiers,
+) {
+	commit_composition(st, ui);
+	st.pointer.acts.push(Act { id: id.to_owned(), item: None, what: Do::Zoom(gallery), mods });
+	st.dirty = true;
 }
 
 /// Queues action `act` on node `id` (row `item` of it) for the next sync.

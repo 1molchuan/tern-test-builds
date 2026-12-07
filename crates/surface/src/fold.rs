@@ -395,14 +395,18 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 	for b in boxes {
 		cx.ui.remove(b);
 	}
+	// The zoomed picture steps through all of them, though several replies
+	// hold them.
+	let gallery: Rc<[String]> = shots.iter().map(|s| s.id.clone()).collect();
 	let mut drawn = Vec::with_capacity(shots.len());
 	for shot in &shots {
 		let b = el_in(cx.ui, el, Tag::Div, "sf-work-shot");
 		cx.ui.set_attr(b, "title", shot.name.clone());
 		let id = shot.id.clone();
+		let gallery = gallery.clone();
 		cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
 			ev.stop();
-			view::run_action(st, ui, &id, "zoom", ev);
+			view::run_zoom(st, ui, &id, gallery.clone(), ev.mods);
 		});
 		media::thumb(cx, &shot.key(), b, Some(&shot.blob), 8.0);
 		drawn.push(b);

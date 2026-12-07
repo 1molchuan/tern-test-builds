@@ -13100,6 +13100,59 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	]);
 }
 
+/// A picture zoomed from the boxes under a run's head steps through all of
+/// them (←/→ in the host's lightbox), though each reply holds its own.
+#[test]
+fn a_runs_pictures_zoom_as_one_gallery_across_replies() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let pngs = [image_png(160, 100), image_png(300, 100), image_png(100, 300)];
+	for (_, wire) in &pngs {
+		pane.screen.feed(wire);
+	}
+	let reads = |id: &str, images: &[usize]| {
+		let images: Vec<Value> = images
+			.iter()
+			.map(|&i| json!({"id": format!("i{i}"), "k": "image", "p": {"role": "omp.reads.image", "blob": pngs[i].0, "alt": format!("t{i}.png")}}))
+			.collect();
+		json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": format!("{id}.r"), "k": "col", "p": {"role": "omp.reads"}, "c": [
+				{"id": format!("{id}.r.i"), "k": "row", "p": {"role": "omp.reads.images"}, "c": images},
+			]},
+		]})
+	};
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Shoot it", "done"),
+		reads("g0", &[0]),
+		bash("t1", "Shoot again", "done"),
+		reads("g1", &[1, 2]),
+		bash("t2", "Compare", "done"),
+		answer("a"),
+	]);
+	let shots = with_class(&pane, "sf-work-shots");
+	assert_eq!(shots.len(), 1, "one strip for the run");
+	let boxes = pane.app.ui.children(shots[0]).to_vec();
+	assert_eq!(boxes.len(), 3);
+	pane.app.ui.flush();
+	for (at, &b) in boxes.iter().enumerate() {
+		pane.click(b);
+		pane.sync();
+		let zooms: Vec<(Vec<String>, usize)> = pane
+			.view
+			.take()
+			.into_iter()
+			.filter_map(|o| match o {
+				Output::Zoom { images, at } => {
+					Some((images.into_iter().map(|z| z.name).collect(), at))
+				},
+				_ => None,
+			})
+			.collect();
+		assert_eq!(zooms, [(vec!["t0.png".into(), "t1.png".into(), "t2.png".into()], at)]);
+	}
+}
+
 #[test]
 fn an_omp_notice_rides_with_the_step_before_it() {
 	let mut pane = Pane::new();

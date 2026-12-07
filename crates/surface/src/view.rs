@@ -1355,6 +1355,10 @@ enum Do {
 	Flip,
 	/// Copies a thought's text ([`crate::thoughts::text`]): its Copy button.
 	CopyThought,
+	/// Zooms the image, stepping through these image nodes rather than the
+	/// images beside it: a work fold's pictures, which several replies hold
+	/// ([`crate::fold`]).
+	Zoom(Rc<[String]>),
 }
 
 /// A node's `actions` prop.
