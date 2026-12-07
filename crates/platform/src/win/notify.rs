@@ -254,8 +254,8 @@ pub unsafe fn clicked(lparam: LPARAM) -> Event {
 fn toast_xml(notification: &Notification) -> String {
 	let mut xml = format!(
 		r#"<toast launch="{LAUNCH}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>"#,
-		escape(&notification.title),
-		escape(&notification.body),
+		stencil_xml::value(&notification.title, stencil_xml::Escape::Text),
+		stencil_xml::value(&notification.body, stencil_xml::Escape::Text),
 	);
 	if !notification.actions.is_empty() {
 		xml.push_str("<actions>");
@@ -263,8 +263,8 @@ fn toast_xml(notification: &Notification) -> String {
 			let _ = write!(
 				xml,
 				r#"<action content="{}" arguments="{}" activationType="foreground"/>"#,
-				escape(label),
-				escape(&format!("{ACTION}{id}")),
+				stencil_xml::value(label, stencil_xml::Escape::Attribute),
+				stencil_xml::value(&format!("{ACTION}{id}"), stencil_xml::Escape::Attribute),
 			);
 		}
 		xml.push_str("</actions>");
@@ -274,22 +274,6 @@ fn toast_xml(notification: &Notification) -> String {
 	}
 	xml.push_str("</toast>");
 	xml
-}
-
-/// `text` with the XML special characters escaped.
-fn escape(text: &str) -> String {
-	let mut escaped = String::with_capacity(text.len());
-	for c in text.chars() {
-		match c {
-			'&' => escaped.push_str("&amp;"),
-			'<' => escaped.push_str("&lt;"),
-			'>' => escaped.push_str("&gt;"),
-			'"' => escaped.push_str("&quot;"),
-			'\'' => escaped.push_str("&apos;"),
-			_ => escaped.push(c),
-		}
-	}
-	escaped
 }
 
 /// The action id in a toast's activation `arguments`; `None` for a click on

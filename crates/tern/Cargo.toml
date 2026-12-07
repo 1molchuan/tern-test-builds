@@ -12,6 +12,7 @@ name = "tern"
 path = "src/main.rs"
 
 [dependencies]
+stencil-xml.workspace = true
 stencil-hash.workspace = true
 flume.workspace = true
 # The devtools (`devtools` in the keymap) and the FPS meter (`devtools`

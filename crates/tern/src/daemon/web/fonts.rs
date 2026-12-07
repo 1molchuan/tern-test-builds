@@ -205,7 +205,7 @@ fn parse_chars(list: &str) -> Option<Vec<char>> {
 fn families(tab: Option<&str>, host: &Settings) -> String {
 	let tab = tab
 		.filter(|list| list.len() <= MAX_FAMILIES)
-		.and_then(stencil_editor::file::percent_decode)
+		.and_then(stencil_encoding::percent::decode_str)
 		.map_or_default(|list| quoted_families(&list));
 	let host = profile::configured_families(host);
 	[tab, host]

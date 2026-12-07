@@ -81,11 +81,11 @@ pub(super) fn file_url_text(
 	} else {
 		rest.split_at(rest.find('/')?)
 	};
-	let mut path = stencil_editor::file::percent_decode(path)?;
+	let mut path = stencil_encoding::percent::decode_str(path)?.into_owned();
 	if windows && stencil_editor::file::drive_path(&path).len() < path.len() {
 		path.remove(0);
 	} else if windows && !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
-		let authority = stencil_editor::file::percent_decode(authority)?;
+		let authority = stencil_encoding::percent::decode_str(authority)?;
 		if server(&authority) {
 			path = format!(r"\\{authority}{}", path.replace('/', "\\"));
 		}

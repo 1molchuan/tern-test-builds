@@ -24,11 +24,7 @@ pub fn resolve_urls<'a>(css: &'a str, plugin: &str, dir: Option<&Path>) -> Cow<'
 	};
 	stencil_ui::css::rewrite_urls(css, &mut |url| {
 		let url = url.trim();
-		if url.starts_with('#')
-			|| url
-				.get(..5)
-				.is_some_and(|s| s.eq_ignore_ascii_case("data:"))
-		{
+		if url.starts_with('#') || stencil_encoding::data_url::strip_scheme(url).is_some() {
 			return None;
 		}
 		let Some(root) = &root else {

@@ -46,8 +46,7 @@ use std::{borrow::Cow, path::Path, sync::Arc};
 
 use location::{close_location, location_key};
 pub use location::{
-	drive_path, fragment_position, has_scheme, location_target, path_link, percent_decode,
-	split_position,
+	drive_path, fragment_position, has_scheme, location_target, path_link, split_position,
 };
 use stencil_code::{
 	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget, WrapMode,

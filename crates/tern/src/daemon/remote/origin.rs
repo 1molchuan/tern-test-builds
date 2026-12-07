@@ -407,12 +407,12 @@ fn file_target(url: &str) -> Option<(String, &str)> {
 	let end = rest.find(['?', '#']).unwrap_or(rest.len());
 	let slash = rest[..end].rfind('/')?;
 	let (folder, tail) = (&rest[..=slash], &rest[slash + 1..]);
-	let folder = stencil_editor::file::percent_decode(folder)?;
+	let folder = stencil_encoding::percent::decode_str(folder)?;
 	let drive = folder.as_bytes();
 	let folder = if drive.len() >= 3 && drive[1].is_ascii_alphabetic() && drive[2] == b':' {
 		folder[1..].to_owned()
 	} else {
-		folder
+		folder.into_owned()
 	};
 	Some((folder, tail))
 }
@@ -591,8 +591,8 @@ fn resolve(target: &str, root: impl FnOnce(&str) -> Option<String>) -> Result<St
 	let mut last = "";
 	for segment in rest.split('/') {
 		last = segment;
-		let name = stencil_editor::file::percent_decode(segment).ok_or(Status::Bad)?;
-		match name.as_str() {
+		let name = stencil_encoding::percent::decode_str(segment).ok_or(Status::Bad)?;
+		match name.as_ref() {
 			"" | "." => continue,
 			".." => return Err(Status::Forbidden),
 			name if name.contains(['/', '\\', '\0']) => return Err(Status::Forbidden),

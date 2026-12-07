@@ -28,7 +28,11 @@ use std::{
 	time::SystemTime,
 };
 
-use stencil_encoding::base64::{decode_forgiving, decode_head};
+use stencil_encoding::{
+	base64::{decode_forgiving, decode_head},
+	data_url::{DataUrl, strip_scheme},
+	percent,
+};
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
@@ -513,7 +517,10 @@ fn read_from<R>(
 	let path;
 	let from = if let Some(name) = src.strip_prefix("attachment:") {
 		let (mime, data) = attachments
-			.and_then(|a| a.get(name).or_else(|| a.get(&percent_decode(name))))
+			.and_then(|a| {
+				a.get(name)
+					.or_else(|| a.get(percent::decode_str_lossy(name).as_ref()))
+			})
 			.and_then(|bundle| {
 				bundle
 					.0
@@ -526,11 +533,13 @@ fn read_from<R>(
 		} else {
 			Src::Base64(data)
 		}
-	} else if let Some(uri) = src.strip_prefix("data:") {
-		decoded = data_uri(uri)?;
-		match &decoded {
-			DataUri::Base64(b) => Src::Base64(b),
-			DataUri::Bytes(b) => Src::Bytes(b),
+	} else if strip_scheme(src).is_some() {
+		let data = DataUrl::parse_with_legacy_base64(src)?;
+		decoded = data.encoded_payload();
+		if data.is_base64() {
+			Src::Base64(std::str::from_utf8(&decoded).ok()?)
+		} else {
+			Src::Bytes(&decoded)
 		}
 	} else if src.starts_with("http://") || src.starts_with("https://") {
 		Src::Url(src)
@@ -803,57 +812,6 @@ fn hash(bytes: &[u8]) -> u64 {
 	h.finish()
 }
 
-/// A `data:` URI's payload (after `data:`).
-enum DataUri {
-	/// Base64.
-	Base64(String),
-	/// Percent-decoded bytes.
-	Bytes(Vec<u8>),
-}
-
-/// Splits a `data:` URI (after `data:`) into its payload.
-fn data_uri(uri: &str) -> Option<DataUri> {
-	let (head, data) = uri.split_once(',')?;
-	if head.split(';').any(|p| p.eq_ignore_ascii_case("base64")) {
-		Some(DataUri::Base64(percent_decode(data)))
-	} else {
-		Some(DataUri::Bytes(percent_decode(data).into_bytes()))
-	}
-}
-
-/// A `data:` URI's (after `data:`) payload decoded, or why it has none.
-pub fn data_bytes(uri: &str) -> Result<Vec<u8>, String> {
-	match data_uri(uri) {
-		Some(DataUri::Base64(data)) => decode_forgiving(data.as_bytes()).map_err(|e| e.to_string()),
-		Some(DataUri::Bytes(bytes)) => Ok(bytes),
-		None => Err(String::from("a data: URI without a payload")),
-	}
-}
-
-/// `text` with `%XX` escapes decoded (invalid ones kept).
-pub fn percent_decode(text: &str) -> String {
-	if !text.contains('%') {
-		return text.to_owned();
-	}
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		if bytes[i] == b'%'
-			&& let Some(hex) = bytes.get(i + 1..i + 3)
-			&& let Ok(hex) = std::str::from_utf8(hex)
-			&& let Ok(b) = u8::from_str_radix(hex, 16)
-		{
-			out.push(b);
-			i += 3;
-		} else {
-			out.push(bytes[i]);
-			i += 1;
-		}
-	}
-	String::from_utf8_lossy_owned(out)
-}
-
 /// The file image source `src` names: `file://`, absolute, `~/`, or
 /// relative to `dir`; query and fragment dropped. `~/` is this machine's
 /// home `here`, else left for the host's hub to expand.
@@ -862,13 +820,13 @@ pub fn local_path(dir: &Path, src: &str, here: bool) -> Option<PathBuf> {
 	if src.is_empty() || src.contains("://") && !src.starts_with("file://") {
 		return None;
 	}
-	let src = percent_decode(src.strip_prefix("file://").unwrap_or(src));
+	let src = percent::decode_str_lossy(src.strip_prefix("file://").unwrap_or(src));
 	let path = if let Some(rest) = src.strip_prefix("~/").filter(|_| here) {
 		std::env::home_dir()?.join(rest)
 	} else if src.starts_with("~/") {
-		PathBuf::from(&src)
+		PathBuf::from(src.as_ref())
 	} else {
-		let p = PathBuf::from(&src);
+		let p = PathBuf::from(src.as_ref());
 		if p.is_absolute() { p } else { dir.join(p) }
 	};
 	Some(path)
@@ -877,12 +835,11 @@ pub fn local_path(dir: &Path, src: &str, here: bool) -> Option<PathBuf> {
 /// The size a PNG or GIF header (inside the first bytes of `src`)
 /// promises, in px: the placeholder holds it until the image lands.
 pub fn header_size(src: Src<'_>) -> Option<gfx::Size> {
-	let head: Vec<u8> = match src {
-		Src::Base64(data) => decode_head(data.as_bytes(), 24)?,
-		Src::Bytes(bytes) => bytes.get(..32)?.to_vec(),
+	let [w, h] = match src {
+		Src::Base64(data) => dimensions(&decode_head(data.as_bytes(), 24)?),
+		Src::Bytes(bytes) => dimensions(bytes),
 		Src::Path(_) | Src::Host(..) | Src::Url(_) => return None,
-	};
-	let [w, h] = dimensions(&head)?;
+	}?;
 	Some(gfx::Size::new(w as f32, h as f32))
 }
 
@@ -976,9 +933,21 @@ mod tests {
 		assert_eq!(local_path(dir, "/abs.png#frag", true), Some(PathBuf::from("/abs.png")));
 		assert_eq!(local_path(dir, "ftp://x/y.png", true), None);
 		assert_eq!(local_path(dir, "~/a.png", false), Some(PathBuf::from("~/a.png")));
-		assert!(matches!(data_uri("image/png;base64,AAAA"), Some(DataUri::Base64(b)) if b == "AAAA"));
-		assert!(
-			matches!(data_uri("image/svg+xml;utf8,%3Csvg%3E"), Some(DataUri::Bytes(b)) if b == b"<svg>")
-		);
+	}
+
+	#[test]
+	fn notebook_data_urls_provide_binary_image_headers() {
+		let dir = Path::new("/nb");
+		let gif = b"GIF89a\x80\x00\x20\x00\x00\x00\x00";
+		let payload = STANDARD.encode(gif).replacen('R', "%52", 1);
+		let base64 = format!("DaTa:IMAGE/GIF;BaSe64,{payload}");
+		let legacy = format!("data:image/gif;BaSe64;name=plot.gif,{payload}");
+		for url in [base64.as_str(), legacy.as_str(), "data:image/gif,GIF89a%80%00%20%00%00%00%00"] {
+			assert_eq!(
+				read_from(0, dir, None, url, header_size).flatten(),
+				Some(gfx::Size::new(128.0, 32.0)),
+			);
+		}
+		assert!(read_from(0, dir, None, "DATA:image/gif;base64", |_| ()).is_none());
 	}
 }

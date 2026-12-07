@@ -79,7 +79,8 @@ impl Serializer {
 		self.indent();
 		let tag = if self.key { "key" } else { "string" };
 		write!(self.out, "<{tag}>").expect("writing to String");
-		write!(Escaped(&mut self.out), "{value}").expect("writing to String");
+		write!(stencil_xml::Escaped(&mut self.out, stencil_xml::Escape::Text), "{value}")
+			.expect("writing to String");
 		writeln!(self.out, "</{tag}>").expect("writing to String");
 	}
 
@@ -109,31 +110,6 @@ impl Serializer {
 		self.depth -= 1;
 		self.indent();
 		writeln!(self.out, "</{tag}>").expect("writing to String");
-	}
-}
-
-/// Escapes each formatted fragment without allocating an intermediate string.
-struct Escaped<'a>(&'a mut String);
-
-impl Write for Escaped<'_> {
-	fn write_str(&mut self, text: &str) -> fmt::Result {
-		let mut start = 0;
-		for (index, byte) in text.bytes().enumerate() {
-			let replacement = match byte {
-				b'&' => "&amp;",
-				b'<' => "&lt;",
-				b'>' => "&gt;",
-				b'\"' => "&quot;",
-				// XML normalizes literal carriage returns to line feeds.
-				b'\r' => "&#13;",
-				_ => continue,
-			};
-			self.0.push_str(&text[start..index]);
-			self.0.push_str(replacement);
-			start = index + 1;
-		}
-		self.0.push_str(&text[start..]);
-		Ok(())
 	}
 }
 

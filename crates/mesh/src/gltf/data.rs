@@ -9,7 +9,10 @@ use std::{
 	cell::{Cell, OnceCell, RefCell},
 };
 
-use stencil_encoding::base64::decode_forgiving;
+use stencil_encoding::{
+	data_url::{DataUrl, strip_scheme},
+	percent,
+};
 
 use super::{
 	json::{Accessor, Root},
@@ -424,7 +427,7 @@ fn decode_meshopt(data: &[u8], meshopt: &super::json::Meshopt) -> Option<Vec<u8>
 pub enum Uri {
 	/// A `data:` URI's media type and bytes.
 	Data {
-		/// The media type (`image/png`), maybe empty.
+		/// The media type (`image/png`); `text/plain` if the URL omits it.
 		media: String,
 		/// The decoded payload.
 		bytes: Vec<u8>,
@@ -439,55 +442,15 @@ pub enum Uri {
 impl Uri {
 	/// What `uri` names.
 	pub fn new(uri: &str) -> Self {
-		let Some(rest) = uri.strip_prefix("data:") else {
-			let decoded = if uri.contains('%') {
-				String::from_utf8_lossy_owned(percent_decode(uri))
-			} else {
-				uri.to_owned()
-			};
-			return Self::Path(resolve("", &decoded));
+		if strip_scheme(uri).is_none() {
+			return Self::Path(resolve("", &percent::decode_str_lossy(uri)));
+		}
+		let Some(data) = DataUrl::parse(uri) else {
+			return Self::Broken;
 		};
-		data_uri(rest).map_or(Self::Broken, |(media, bytes)| Self::Data { media, bytes })
-	}
-}
-
-/// A `data:` URI's media type and bytes (`rest` follows `data:`).
-fn data_uri(rest: &str) -> Option<(String, Vec<u8>)> {
-	let (head, payload) = rest.split_once(',')?;
-	let (media, base64) = match head.strip_suffix(";base64") {
-		Some(media) => (media, true),
-		None => (head, false),
-	};
-	let media = media.split(';').next().unwrap_or_default().to_owned();
-	let bytes = if base64 {
-		decode_forgiving(payload.as_bytes()).ok()?
-	} else {
-		percent_decode(payload)
-	};
-	Some((media, bytes))
-}
-
-/// `text` with `%XX` escapes decoded.
-fn percent_decode(text: &str) -> Vec<u8> {
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |b: u8| char::from(b).to_digit(16);
-		match (
-			bytes[i],
-			bytes.get(i + 1).copied().and_then(hex),
-			bytes.get(i + 2).copied().and_then(hex),
-		) {
-			(b'%', Some(hi), Some(lo)) => {
-				out.push((hi * 16 + lo) as u8);
-				i += 3;
-			},
-			(b, ..) => {
-				out.push(b);
-				i += 1;
-			},
+		match data.decode() {
+			Ok(bytes) => Self::Data { media: data.media_type().to_owned(), bytes: bytes.into_owned() },
+			Err(_) => Self::Broken,
 		}
 	}
-	out
 }

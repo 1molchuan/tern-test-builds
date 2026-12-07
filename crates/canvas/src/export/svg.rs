@@ -487,7 +487,7 @@ impl Writer<'_> {
 		self
 			.body
 			.push_str(" preserveAspectRatio=\"none\" xlink:href=\"data:");
-		escape(&mut self.body, &asset.mime);
+		stencil_xml::escape(&mut self.body, &asset.mime, stencil_xml::Escape::Attribute);
 		self.body.push_str(";base64,");
 		STANDARD.encode_string(&asset.bytes, &mut self.body);
 		self.body.push_str("\"/>");
@@ -532,7 +532,7 @@ impl Writer<'_> {
 			if i > 0 {
 				self.body.push('\n');
 			}
-			escape(&mut self.body, line);
+			title_text(&mut self.body, line);
 		}
 		self.body.push_str("</title>");
 		self.glyphs(block, color);
@@ -692,18 +692,15 @@ impl std::fmt::Display for Pt {
 	}
 }
 
-/// Appends `text` escaped for XML text and attribute values, dropping the
-/// control characters XML cannot hold.
-fn escape(out: &mut String, text: &str) {
-	for ch in text.chars() {
-		match ch {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			'\t' => out.push(' '),
-			c if c.is_control() => {},
-			c => out.push(c),
+/// Preserve the source title's handling of control characters.
+fn title_text(out: &mut String, text: &str) {
+	let mut start = 0;
+	for (i, ch) in text.char_indices().filter(|(_, ch)| ch.is_control()) {
+		stencil_xml::escape(out, &text[start..i], stencil_xml::Escape::Text);
+		if ch == '\t' {
+			out.push(' ');
 		}
+		start = i + ch.len_utf8();
 	}
+	stencil_xml::escape(out, &text[start..], stencil_xml::Escape::Text);
 }

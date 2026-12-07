@@ -18,12 +18,11 @@
 
 use std::{
 	collections::BTreeMap,
-	fmt::Write as _,
 	path::{Path, PathBuf},
 };
 
-use quick_xml::events::{BytesStart, Event};
 use serde::{Deserialize, Serialize};
+use stencil_xml::{Document, Node as XmlNode, RootTag, Writer};
 
 use crate::sqlite::{
 	Error, ObjectId, Result,
@@ -547,14 +546,8 @@ pub struct Head {
 /// Whether `xml` is a project file (its root is `sqlb_project`), so a file
 /// the user opens is read as a project rather than a database.
 pub fn is_project(xml: &str) -> bool {
-	let mut reader = quick_xml::Reader::from_str(xml);
-	loop {
-		match reader.read_event() {
-			Ok(Event::Start(e) | Event::Empty(e)) => return e.name().as_ref() == "sqlb_project",
-			Ok(Event::Eof) | Err(_) => return false,
-			Ok(_) => {},
-		}
-	}
+	// DB4S matches the lexical XML name, irrespective of the default namespace.
+	RootTag::parse(xml).is_ok_and(|root| root.qualified_name() == "sqlb_project")
 }
 
 /// `path` with the project extension appended unless it already ends in
@@ -585,10 +578,11 @@ pub fn schema_columns(
 /// attached databases. `project_path` is the project file (relative
 /// database paths resolve against its directory).
 pub fn head(xml: &str, project_path: &Path) -> Result<Head> {
-	let root = parse_root(xml)?;
+	let doc = parse_project(xml)?;
+	let root = Node(doc.root_element());
 	let mut head = Head::default();
-	for node in &root.children {
-		match node.name.as_str() {
+	for node in root.elements() {
+		match node.name() {
 			"db" => {
 				head.read_only = node.attr("readonly").is_some_and(|v| to_int(v) != 0);
 				let (db, relocated) = resolve_db(node.attr("path").unwrap_or_default(), project_path);
@@ -612,10 +606,11 @@ pub fn read(
 	mut columns: impl FnMut(&ObjectId) -> Option<Vec<String>>,
 ) -> Result<Project> {
 	let _span = tracing::debug_span!("sqlite_project_read", bytes = xml.len()).entered();
-	let root = parse_root(xml)?;
+	let doc = parse_project(xml)?;
+	let root = Node(doc.root_element());
 	let mut project = Project::default();
-	for node in &root.children {
-		match node.name.as_str() {
+	for node in root.elements() {
+		match node.name() {
 			"db" => {
 				project.read_only = node.attr("readonly").is_some_and(|v| to_int(v) != 0);
 				let path = node.attr("path").unwrap_or_default();
@@ -650,7 +645,9 @@ pub fn write(
 ) -> String {
 	let _span = tracing::debug_span!("sqlite_project_write").entered();
 	let mut x = Xml::default();
-	x.out.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
+	x.writer
+		.raw_mut()
+		.push_str(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
 	x.open("sqlb_project", &[]);
 
 	let path = project
@@ -721,36 +718,35 @@ pub fn write(
 	x.close("tab_sql");
 
 	x.close("sqlb_project");
-	x.out
+	x.writer.finish()
 }
 
 // ---------------------------------------------------------------- reading
 
 /// A parsed XML element.
-#[derive(Default)]
-struct Node {
-	name:     String,
-	attrs:    Vec<(String, String)>,
-	children: Vec<Self>,
-	text:     String,
-}
+#[derive(Clone, Copy)]
+struct Node<'a, 'input>(XmlNode<'a, 'input>);
 
-impl Node {
-	fn attr(&self, name: &str) -> Option<&str> {
-		self
-			.attrs
-			.iter()
-			.find(|(k, _)| k == name)
-			.map(|(_, v)| v.as_str())
+impl<'a, 'input> Node<'a, 'input> {
+	fn name(self) -> &'a str {
+		self.0.qualified_name()
 	}
 
-	fn children<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Self> + 'a {
-		self.children.iter().filter(move |c| c.name == name)
+	fn attr(self, name: &str) -> Option<&'a str> {
+		self.0.attribute(name)
+	}
+
+	fn elements(self) -> impl Iterator<Item = Self> {
+		self.0.children().filter(XmlNode::is_element).map(Self)
+	}
+
+	fn children(self, name: &str) -> impl Iterator<Item = Self> {
+		self.elements().filter(move |child| child.name() == name)
 	}
 
 	/// An attribute as an integer the way Qt's `toInt` reads it (0 when
 	/// missing or malformed).
-	fn int(&self, name: &str) -> i64 {
+	fn int(self, name: &str) -> i64 {
 		self.attr(name).map_or_default(to_int)
 	}
 }
@@ -759,94 +755,14 @@ fn to_int(text: &str) -> i64 {
 	text.trim().parse().unwrap_or(0)
 }
 
-fn xml_error(e: impl std::fmt::Display) -> Error {
-	Error::Parse(stencil_i18n::tr!("project.invalid", error = e.to_string()))
-}
-
-fn element(e: &BytesStart<'_>) -> Result<Node> {
-	let name = e.name().as_ref().to_owned();
-	let mut attrs = Vec::new();
-	for attr in e.attributes() {
-		let attr = attr.map_err(xml_error)?;
-		let key = attr.key.as_ref().to_owned();
-		let value = attr
-			.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-			.map_err(xml_error)?
-			.into_owned();
-		attrs.push((key, value));
+fn parse_project(xml: &str) -> Result<Document<'_>> {
+	let doc = Document::parse(xml).map_err(|error| {
+		Error::Parse(stencil_i18n::tr!("project.invalid", error = error.to_string()))
+	})?;
+	if Node(doc.root_element()).name() != "sqlb_project" {
+		return Err(Error::Parse(stencil_i18n::tr!("project.missing_root").into_owned()));
 	}
-	Ok(Node { name, attrs, ..Node::default() })
-}
-
-/// Parses the document and returns its `sqlb_project` root.
-fn parse_root(xml: &str) -> Result<Node> {
-	let mut reader = quick_xml::Reader::from_str(xml);
-	let mut stack: Vec<Node> = vec![Node::default()];
-	loop {
-		match reader.read_event().map_err(xml_error)? {
-			Event::Start(e) => stack.push(element(&e)?),
-			Event::Empty(e) => {
-				let node = element(&e)?;
-				stack
-					.last_mut()
-					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?
-					.children
-					.push(node);
-			},
-			Event::End(_) => {
-				let node = stack
-					.pop()
-					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?;
-				stack
-					.last_mut()
-					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?
-					.children
-					.push(node);
-			},
-			Event::Text(t) => {
-				if let Some(top) = stack.last_mut() {
-					top.text.push_str(&t.xml10_content());
-				}
-			},
-			Event::CData(t) => {
-				if let Some(top) = stack.last_mut() {
-					top.text.push_str(&t.xml10_content());
-				}
-			},
-			Event::GeneralRef(r) => {
-				let ch = match r.resolve_char_ref().map_err(xml_error)? {
-					Some(ch) => ch,
-					None => match &*r {
-						"lt" => '<',
-						"gt" => '>',
-						"amp" => '&',
-						"apos" => '\'',
-						"quot" => '"',
-						other => {
-							return Err(xml_error(stencil_i18n::tr!(
-								"project.unknown_entity",
-								other = other
-							)));
-						},
-					},
-				};
-				if let Some(top) = stack.last_mut() {
-					top.text.push(ch);
-				}
-			},
-			Event::Eof => break,
-			_ => {},
-		}
-	}
-	let document = stack
-		.pop()
-		.filter(|_| stack.is_empty())
-		.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unexpected_eof")))?;
-	document
-		.children
-		.into_iter()
-		.find(|n| n.name == "sqlb_project")
-		.ok_or_else(|| Error::Parse(stencil_i18n::tr!("project.missing_root").into_owned()))
+	Ok(doc)
 }
 
 /// DB4S's rule: a stored path that does not exist is appended to the
@@ -864,7 +780,7 @@ fn resolve_db(path: &str, project_path: &Path) -> (PathBuf, bool) {
 	(dir.join(relative), true)
 }
 
-fn read_pragmas(node: &Node) -> Pragmas {
+fn read_pragmas(node: Node<'_, '_>) -> Pragmas {
 	let mut pragmas = Pragmas::default();
 	for name in
 		["foreign_keys", "case_sensitive_like", "temp_store", "wal_autocheckpoint", "synchronous"]
@@ -876,7 +792,7 @@ fn read_pragmas(node: &Node) -> Pragmas {
 	pragmas
 }
 
-fn read_attached(node: &Node) -> Vec<Attached> {
+fn read_attached(node: Node<'_, '_>) -> Vec<Attached> {
 	node
 		.children("db")
 		.map(|db| Attached {
@@ -886,9 +802,9 @@ fn read_attached(node: &Node) -> Vec<Attached> {
 		.collect()
 }
 
-fn read_window(node: &Node, project: &mut Project) {
-	for child in &node.children {
-		match child.name.as_str() {
+fn read_window(node: Node<'_, '_>, project: &mut Project) {
+	for child in node.elements() {
+		match child.name() {
 			"main_tabs" => {
 				project.main_tabs = child
 					.attr("open")
@@ -909,8 +825,8 @@ fn read_window(node: &Node, project: &mut Project) {
 	}
 }
 
-fn read_structure(node: &Node) -> StructureState {
-	let int = |n: &Node, k: &str| i32::try_from(n.int(k)).unwrap_or(0);
+fn read_structure(node: Node<'_, '_>) -> StructureState {
+	let int = |n: Node<'_, '_>, k: &str| i32::try_from(n.int(k)).unwrap_or(0);
 	StructureState {
 		column_widths: node
 			.children("column_width")
@@ -924,13 +840,13 @@ fn read_structure(node: &Node) -> StructureState {
 }
 
 fn read_browse(
-	node: &Node,
+	node: Node<'_, '_>,
 	project: &mut Project,
 	columns: &mut impl FnMut(&ObjectId) -> Option<Vec<String>>,
 ) {
 	project.browse_tabs.clear();
-	for child in &node.children {
-		match child.name.as_str() {
+	for child in node.elements() {
+		match child.name() {
 			"table" => {
 				let table = deserialise_id(child.attr("table").unwrap_or_default())
 					.unwrap_or_else(|| ObjectId::main(""));
@@ -983,7 +899,7 @@ fn read_browse(
 	}
 }
 
-fn read_table_settings(node: &Node, names: &[String]) -> BrowseSettings {
+fn read_table_settings(node: Node<'_, '_>, names: &[String]) -> BrowseSettings {
 	let mut s = BrowseSettings {
 		show_rowid: node.int("show_row_id") != 0,
 		encoding: node.attr("encoding").unwrap_or_default().to_owned(),
@@ -997,10 +913,10 @@ fn read_table_settings(node: &Node, names: &[String]) -> BrowseSettings {
 	if node.attr("freeze_columns").is_some() {
 		s.frozen_columns = usize::try_from(node.int("freeze_columns")).unwrap_or(0);
 	}
-	let index = |n: &Node| usize::try_from(n.int("index")).ok();
-	let int32 = |n: &Node, k: &str| i32::try_from(n.int(k)).unwrap_or(0);
-	for child in &node.children {
-		match child.name.as_str() {
+	let index = |n: Node<'_, '_>| usize::try_from(n.int("index")).ok();
+	let int32 = |n: Node<'_, '_>, k: &str| i32::try_from(n.int(k)).unwrap_or(0);
+	for child in node.elements() {
+		match child.name() {
 			"sort" => {
 				for c in child.children("column") {
 					if let Some(name) = index(c).and_then(|i| names.get(i)) {
@@ -1045,8 +961,8 @@ fn read_table_settings(node: &Node, names: &[String]) -> BrowseSettings {
 				}
 			},
 			"plot_y_axes" => {
-				for axis in &child.children {
-					let target = match axis.name.as_str() {
+				for axis in child.elements() {
+					let target = match axis.name() {
 						"y_axis" => &mut s.plot.y1,
 						"y2_axis" => &mut s.plot.y2,
 						_ => continue,
@@ -1072,7 +988,7 @@ fn read_table_settings(node: &Node, names: &[String]) -> BrowseSettings {
 	s
 }
 
-fn read_cond_formats(node: &Node) -> BTreeMap<usize, Vec<CondFormat>> {
+fn read_cond_formats(node: Node<'_, '_>) -> BTreeMap<usize, Vec<CondFormat>> {
 	let mut map: BTreeMap<usize, Vec<CondFormat>> = BTreeMap::new();
 	for column in node.children("column") {
 		let Ok(index) = usize::try_from(column.int("index")) else {
@@ -1096,10 +1012,10 @@ fn read_cond_formats(node: &Node) -> BTreeMap<usize, Vec<CondFormat>> {
 	map
 }
 
-fn read_sql(node: &Node, project: &mut Project) {
+fn read_sql(node: Node<'_, '_>, project: &mut Project) {
 	project.sql_tabs.clear();
-	for child in &node.children {
-		match child.name.as_str() {
+	for child in node.elements() {
+		match child.name() {
 			"sql" => {
 				let tab = match child.attr("filename") {
 					Some(file) => SqlTab {
@@ -1111,7 +1027,7 @@ fn read_sql(node: &Node, project: &mut Project) {
 					},
 					None => SqlTab {
 						title:  child.attr("name").unwrap_or_default().to_owned(),
-						source: SqlSource::Text(child.text.clone()),
+						source: SqlSource::Text(child.0.child_text().into_owned()),
 						cursor: 0,
 					},
 				};
@@ -1253,32 +1169,26 @@ fn write_cond_formats(x: &mut Xml, tag: &str, map: &BTreeMap<usize, Vec<CondForm
 	x.close(tag);
 }
 
-/// A minimal `QXmlStreamWriter`: no formatting, childless elements
-/// self-closed, the same escapes.
+/// DB4S compact output self-closes elements with no content.
 #[derive(Default)]
 struct Xml {
-	out:     String,
-	/// The last start tag is still open without its `>`: closing now
-	/// self-closes it.
+	writer:  Writer,
 	pending: bool,
 }
 
 impl Xml {
 	fn finish_start(&mut self) {
 		if self.pending {
-			self.out.push('>');
+			self.writer.enter();
 			self.pending = false;
 		}
 	}
 
 	fn start(&mut self, name: &str, attrs: &[(&str, &str)]) {
 		self.finish_start();
-		self.out.push('<');
-		self.out.push_str(name);
-		for (key, value) in attrs {
-			let _ = write!(self.out, " {key}=\"");
-			escape(&mut self.out, value, true);
-			self.out.push('"');
+		self.writer.start(name);
+		for &(key, value) in attrs {
+			self.writer.attr(key, value);
 		}
 	}
 
@@ -1289,16 +1199,15 @@ impl Xml {
 
 	fn empty(&mut self, name: &str, attrs: &[(&str, &str)]) {
 		self.start(name, attrs);
-		self.out.push_str("/>");
+		self.writer.empty();
 	}
 
 	fn close(&mut self, name: &str) {
-		// An element closed right after opening is written self-closed.
 		if self.pending {
-			self.out.push_str("/>");
+			self.writer.empty();
 			self.pending = false;
 		} else {
-			let _ = write!(self.out, "</{name}>");
+			self.writer.end(name);
 		}
 	}
 
@@ -1306,26 +1215,9 @@ impl Xml {
 		self.open(name, attrs);
 		if !text.is_empty() {
 			self.finish_start();
-			escape(&mut self.out, text, false);
+			self.writer.text(text);
 		}
 		self.close(name);
-	}
-}
-
-/// `QXmlStreamWriter`'s escaping: `<>&"` always, tabs and line breaks in
-/// attributes.
-fn escape(out: &mut String, text: &str, attribute: bool) {
-	for c in text.chars() {
-		match c {
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'&' => out.push_str("&amp;"),
-			'"' => out.push_str("&quot;"),
-			'\n' if attribute => out.push_str("&#10;"),
-			'\r' if attribute => out.push_str("&#13;"),
-			'\t' if attribute => out.push_str("&#9;"),
-			c => out.push(c),
-		}
 	}
 }
 
@@ -1472,6 +1364,18 @@ mod tests {
 		let h = head(xml, Path::new("/elsewhere/p.sqbpro")).unwrap();
 		assert!(h.read_only && h.relocated);
 		assert_eq!(h.db, Path::new("/elsewhere/abs/x.db"));
+	}
+
+	#[test]
+	fn reads_default_namespaced_projects_by_lexical_name() {
+		let xml = r#"<sqlb_project xmlns="urn:vendor" xmlns:p="urn:vendor">
+			<db path=":memory:" readonly="1"/><p:db readonly="0"/>
+			</sqlb_project>"#;
+		let path = project_path();
+		assert!(is_project(xml));
+		assert!(head(xml, &path).unwrap().read_only);
+		assert!(read(xml, &path, columns).unwrap().read_only);
+		assert!(!is_project(r#"<p:sqlb_project xmlns:p="urn:vendor"/>"#));
 	}
 
 	#[test]

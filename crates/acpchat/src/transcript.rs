@@ -1489,28 +1489,7 @@ fn local_path(uri: &str) -> Option<String> {
 	if !path.starts_with('/') {
 		return None;
 	}
-	percent_decode(path)
-}
-
-/// `text` with its `%XX` escapes decoded; `None` when that isn't UTF-8.
-fn percent_decode(text: &str) -> Option<String> {
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |b: u8| char::from(b).to_digit(16);
-		if bytes[i] == b'%'
-			&& let (Some(hi), Some(lo)) =
-				(bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b)))
-		{
-			out.push(u8::try_from(hi * 16 + lo).unwrap_or(b'%'));
-			i += 3;
-		} else {
-			out.push(bytes[i]);
-			i += 1;
-		}
-	}
-	String::from_utf8(out).ok()
+	Some(stencil_encoding::percent::decode_str(path)?.into_owned())
 }
 
 /// The assistant messages of `turns` (turn entries, steer segments

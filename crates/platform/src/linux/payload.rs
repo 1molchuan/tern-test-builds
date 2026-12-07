@@ -250,33 +250,13 @@ fn parse_uris(list: &str) -> (Vec<PathBuf>, Vec<String>) {
 			.filter(|path| path.starts_with('/'));
 		match local {
 			Some(path) => {
-				files.push(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(path))));
+				let bytes = stencil_encoding::percent::decode(path.as_bytes());
+				files.push(PathBuf::from(std::ffi::OsString::from_vec(bytes.into_owned())));
 			},
 			None => urls.push(line.to_owned()),
 		}
 	}
 	(files, urls)
-}
-
-/// Decodes `%XX` escapes.
-fn percent_decode(text: &str) -> Vec<u8> {
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |at: usize| bytes.get(at).and_then(|&b| char::from(b).to_digit(16));
-		match (bytes[i], hex(i + 1), hex(i + 2)) {
-			(b'%', Some(high), Some(low)) => {
-				out.push((high * 16 + low) as u8);
-				i += 3;
-			},
-			(byte, ..) => {
-				out.push(byte);
-				i += 1;
-			},
-		}
-	}
-	out
 }
 
 /// `image` as an RGBA PNG.

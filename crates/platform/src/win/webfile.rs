@@ -301,7 +301,8 @@ fn file_path(url: &str) -> Option<PathBuf> {
 		.filter(|s| s.eq_ignore_ascii_case("file://"))
 		.map(|_| &url[7..])?;
 	let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-	let decoded = percent_decode(rest)?;
+	let decoded = stencil_encoding::percent::decode_strict(rest.as_bytes())?;
+	let decoded = std::str::from_utf8(&decoded).ok()?;
 	let path = match decoded.strip_prefix('/') {
 		// `file:///C:/…`: a drive path.
 		Some(local) => local.replace('/', "\\"),
@@ -313,24 +314,6 @@ fn file_path(url: &str) -> Option<PathBuf> {
 		},
 	};
 	Some(PathBuf::from(path))
-}
-
-/// `s` with `%XX` escapes decoded (as UTF-8).
-fn percent_decode(s: &str) -> Option<String> {
-	let b = s.as_bytes();
-	let mut out = Vec::with_capacity(b.len());
-	let mut i = 0;
-	while i < b.len() {
-		if b[i] == b'%' {
-			let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-			out.push(u8::from_str_radix(hex, 16).ok()?);
-			i += 3;
-		} else {
-			out.push(b[i]);
-			i += 1;
-		}
-	}
-	String::from_utf8(out).ok()
 }
 
 #[cfg(test)]
@@ -348,6 +331,8 @@ mod tests {
 			Some(PathBuf::from(r"\\server\share\clip.mp4"))
 		);
 		assert_eq!(file_path("file://localhost/D:/x.mp3"), Some(PathBuf::from(r"D:\x.mp3")));
+		assert_eq!(file_path("file:///C:/bad%+a.pdf"), None);
+		assert_eq!(file_path("file:///C:/bad%ff.pdf"), None);
 		assert_eq!(file_path("https://example.com/a.pdf"), None);
 	}
 

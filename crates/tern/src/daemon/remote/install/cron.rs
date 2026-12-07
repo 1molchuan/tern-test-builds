@@ -123,7 +123,8 @@ mod tests {
 		let agents = home.path().join("Library/LaunchAgents");
 		fs::create_dir_all(&agents).unwrap();
 		let marker = home.path().join("started");
-		let path = super::super::xml_escape(&marker.to_string_lossy());
+		let marker_path = marker.to_string_lossy();
+		let path = stencil_xml::value(&marker_path, stencil_xml::Escape::Text);
 		fs::write(
 			agents.join(format!("{label}.plist")),
 			format!(

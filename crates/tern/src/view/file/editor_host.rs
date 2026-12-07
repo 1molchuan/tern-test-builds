@@ -141,9 +141,12 @@ impl EditorHost for Tern {
 			return;
 		}
 		// A `data:` URI carries its bytes.
-		if let Some(uri) = path.strip_prefix("data:") {
-			let bytes = crate::view::notebook::output::images::data_bytes(uri);
-			answer_asset(self, id, path, bytes.map(Arc::from));
+		if stencil_encoding::data_url::strip_scheme(path).is_some() {
+			let bytes = stencil_encoding::data_url::DataUrl::parse_with_legacy_base64(path)
+				.ok_or_else(|| String::from("a data: URI without a payload"))
+				.and_then(|data| data.decode().map_err(|error| error.to_string()))
+				.map(|bytes| Arc::from(bytes.as_ref()));
+			answer_asset(self, id, path, bytes);
 			return;
 		}
 		if crate::view::git::diff::media::owner(id).is_some()

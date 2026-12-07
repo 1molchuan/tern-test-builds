@@ -1605,14 +1605,13 @@ fn file_url_to_path(url: &[u8]) -> Result<PathBuf, Errno> {
 	if !host.is_empty() && !host.eq_ignore_ascii_case(b"localhost") {
 		return Err(Errno::Unknown);
 	}
-	let mut path = rest[slash..].to_vec();
-	if let Some(cut) = path.iter().position(|&b| b == b'?' || b == b'#') {
-		path.truncate(cut);
-	}
-	if path.first() != Some(&b'/') {
-		return Err(Errno::Einval);
-	}
-	Ok(stencil_os::path::from_vec(url_decode(&path)))
+	let path = &rest[slash..];
+	let end = path
+		.iter()
+		.position(|&b| b == b'?' || b == b'#')
+		.unwrap_or(path.len());
+	let bytes = stencil_encoding::percent::decode(&path[..end]);
+	Ok(stencil_os::path::from_vec(bytes.into_owned()))
 }
 
 /// Strips trailing whitespace from a URI list line.
@@ -1625,35 +1624,6 @@ const fn trim(mut line: &[u8]) -> &[u8] {
 		}
 	}
 	line
-}
-
-/// Percent-decodes a URI path.
-fn url_decode(data: &[u8]) -> Vec<u8> {
-	let mut out = Vec::with_capacity(data.len());
-	let mut i = 0;
-	while i < data.len() {
-		if data[i] == b'%'
-			&& i + 2 < data.len()
-			&& let (Some(hi), Some(lo)) = (hex(data[i + 1]), hex(data[i + 2]))
-		{
-			out.push(hi << 4 | lo);
-			i += 3;
-			continue;
-		}
-		out.push(data[i]);
-		i += 1;
-	}
-	out
-}
-
-/// The value of one hexadecimal digit.
-const fn hex(b: u8) -> Option<u8> {
-	match b {
-		b'0'..=b'9' => Some(b - b'0'),
-		b'a'..=b'f' => Some(b - b'a' + 10),
-		b'A'..=b'F' => Some(b - b'A' + 10),
-		_ => None,
-	}
 }
 
 /// Appends a raw file name to a directory path (dropped file names are not

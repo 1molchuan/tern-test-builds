@@ -1261,13 +1261,6 @@ pub struct Palette {
 }
 
 /// Escapes text for XML.
-fn xml(text: &str) -> String {
-	text
-		.replace('&', "&amp;")
-		.replace('<', "&lt;")
-		.replace('>', "&gt;")
-		.replace('"', "&quot;")
-}
 
 /// `scene` as a standalone SVG document in `colors` (Save as SVG), with a
 /// legend of `data`'s series when asked.
@@ -1329,7 +1322,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 				t.at + 3.0,
 				base + 10.0,
 				colors.dim,
-				xml(&t.text)
+				stencil_xml::value(&t.text, stencil_xml::Escape::Text)
 			);
 		} else {
 			let mut lines = t.text.splitn(2, ' ');
@@ -1340,11 +1333,16 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 				t.at,
 				base + 15.0,
 				colors.dim,
-				xml(first)
+				stencil_xml::value(first, stencil_xml::Escape::Text)
 			);
 			// Date-times break after the date (no other tick has a space).
 			if let Some(second) = lines.next() {
-				let _ = write!(s, r#"<tspan x="{:.1}" dy="13">{}</tspan>"#, t.at, xml(second));
+				let _ = write!(
+					s,
+					r#"<tspan x="{:.1}" dy="13">{}</tspan>"#,
+					t.at,
+					stencil_xml::value(second, stencil_xml::Escape::Text)
+				);
 			}
 			s.push_str("</text>");
 		}
@@ -1356,7 +1354,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 			fx - 6.0,
 			t.at + 4.0,
 			colors.dim,
-			xml(&t.text)
+			stencil_xml::value(&t.text, stencil_xml::Escape::Text)
 		);
 	}
 	for t in &scene.y2_ticks {
@@ -1366,7 +1364,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 			fx + fw + 6.0,
 			t.at + 4.0,
 			colors.dim,
-			xml(&t.text)
+			stencil_xml::value(&t.text, stencil_xml::Escape::Text)
 		);
 	}
 	let _ = write!(
@@ -1375,14 +1373,14 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 		fx + fw / 2.0,
 		h - 6.0,
 		colors.text,
-		xml(&scene.x_label)
+		stencil_xml::value(&scene.x_label, stencil_xml::Escape::Text)
 	);
 	let _ = write!(
 		s,
 		r#"<text transform="translate(12 {:.1}) rotate(-90)" text-anchor="middle" fill="{}">{}</text>"#,
 		fy + fh / 2.0,
 		colors.text,
-		xml(&scene.y1_label)
+		stencil_xml::value(&scene.y1_label, stencil_xml::Escape::Text)
 	);
 	if scene.y2.is_some() {
 		let _ = write!(
@@ -1391,7 +1389,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 			w - 10.0,
 			fy + fh / 2.0,
 			colors.text,
-			xml(&scene.y2_label)
+			stencil_xml::value(&scene.y2_label, stencil_xml::Escape::Text)
 		);
 	}
 	if legend && !data.series.is_empty() {
@@ -1427,7 +1425,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 				lx + 20.0,
 				y + 4.0,
 				colors.text,
-				xml(&series.name)
+				stencil_xml::value(&series.name, stencil_xml::Escape::Text)
 			);
 		}
 	}

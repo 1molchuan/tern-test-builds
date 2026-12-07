@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
-use stencil_encoding::base64::decode_forgiving;
+use stencil_encoding::data_url::DataUrl;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::DVec2;
 
@@ -672,12 +672,13 @@ impl<'a> Import<'a> {
 
 /// The bytes of a base64 `data:` URL as an asset.
 fn decode_data_url(url: &str) -> Option<Asset> {
-	let rest = url.strip_prefix("data:")?;
-	let (header, data) = rest.split_once(',')?;
-	let declared = header.strip_suffix(";base64")?;
-	let bytes = decode_forgiving(data.as_bytes()).ok()?;
-	let asset = Asset::image(bytes)?;
-	if !declared.is_empty() && declared != asset.mime {
+	let data = DataUrl::parse(url)?;
+	if !data.is_base64() {
+		return None;
+	}
+	let asset = Asset::image(data.decode().ok()?.into_owned())?;
+	let declared = data.media_type();
+	if !declared.eq_ignore_ascii_case(&asset.mime) {
 		tracing::debug!(declared, mime = asset.mime, "image data URL declares another type");
 	}
 	Some(asset)

@@ -10,7 +10,9 @@
 //! decoded, lowercased, without the `user-content-` prefix GitHub gives the
 //! ids it draws.
 
-use std::{borrow::Cow, collections::HashMap};
+use std::collections::HashMap;
+
+use stencil_encoding::percent;
 
 use crate::{Block, Inline, Options, parse_mapped};
 
@@ -94,40 +96,12 @@ impl Slugger {
 /// decoded, lowercased, without GitHub's `user-content-` prefix.
 pub fn fragment(fragment: &str) -> String {
 	let raw = fragment.strip_prefix('#').unwrap_or(fragment);
-	let decoded = percent_decode(raw);
+	let decoded = percent::decode_str_lossy(raw);
 	let lower = decoded.to_lowercase();
 	match lower.strip_prefix("user-content-") {
 		Some(rest) => rest.to_owned(),
 		None => lower,
 	}
-}
-
-/// `s` with its `%XX` escapes decoded (invalid UTF-8 replaced).
-fn percent_decode(s: &str) -> Cow<'_, str> {
-	if !s.contains('%') {
-		return Cow::Borrowed(s);
-	}
-	let b = s.as_bytes();
-	let mut out = Vec::with_capacity(b.len());
-	let mut i = 0;
-	while i < b.len() {
-		let hex = |c: u8| {
-			char::from(c)
-				.to_digit(16)
-				.and_then(|d| u8::try_from(d).ok())
-		};
-		if b[i] == b'%'
-			&& let (Some(hi), Some(lo)) =
-				(b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex))
-		{
-			out.push((hi << 4) | lo);
-			i += 3;
-			continue;
-		}
-		out.push(b[i]);
-		i += 1;
-	}
-	Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The headings of Markdown `src` with their anchors ([`Slugger`]) and the

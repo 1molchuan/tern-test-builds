@@ -25,6 +25,7 @@ use std::{
 	sync::Once,
 };
 
+use stencil_encoding::data_url;
 use stencil_hash::{HashMap, HashSet};
 use stencil_media::{Svg, SvgFonts};
 use stencil_ui::{
@@ -217,7 +218,7 @@ fn load(url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 
 /// The bytes `url` names; `None` (logged) when it cannot be read.
 fn read(url: &str) -> Option<Vec<u8>> {
-	if url.starts_with("data:") {
+	if data_url::strip_scheme(url).is_some() {
 		let bytes = decode_image_url(url);
 		if bytes.is_none() {
 			tracing::debug!("cannot decode a data: CSS image");
@@ -345,6 +346,11 @@ mod tests {
 			panic!("an SVG with text must parse");
 		};
 		assert!(drawing.drawing().shapes() > 0, "the text is drawn: its glyphs are shapes");
+		let url = format!("DaTa:IMAGE/SVG+XML;charset=utf-8,{markup}");
+		let UrlResource::Svg(drawing) = load(&url, LIMITS, &fonts()) else {
+			panic!("the loader must recognize an uppercase data URL scheme");
+		};
+		assert!(drawing.drawing().shapes() > 0);
 		let fontless =
 			stencil_svg::Tree::from_data(markup.as_bytes(), &stencil_svg::Options::default()).unwrap();
 		assert!(fontless.root().children.is_empty(), "no fonts, no glyphs");

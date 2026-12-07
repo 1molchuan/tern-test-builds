@@ -11,6 +11,7 @@ stencil-math.workspace = true
 stencil-hash.workspace = true
 bytemuck.workspace = true
 flume.workspace = true
+stencil-encoding.workspace = true
 stencil-image.workspace = true
 stencil-media.workspace = true
 stencil-thread.workspace = true

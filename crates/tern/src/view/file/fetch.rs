@@ -80,7 +80,8 @@ pub(super) fn asset_path(base: &FileRef, src: &str) -> PathBuf {
 	if let Some((path, ..)) = super::paths::file_url(src, base.host, &base.dir()) {
 		return normalize(&path);
 	}
-	let name = stencil_editor::file::percent_decode(src).unwrap_or_else(|| src.to_owned());
+	let name = stencil_encoding::percent::decode_str(src);
+	let name = name.as_deref().unwrap_or(src);
 	let dir = base.dir();
 	if let Some(rest) = name.strip_prefix('/')
 		&& crate::session::hosts::on_this_machine(base.host)
@@ -89,7 +90,7 @@ pub(super) fn asset_path(base: &FileRef, src: &str) -> PathBuf {
 	{
 		return normalize(&root.join(rest));
 	}
-	normalize(&super::paths::anchored(base.host, Path::new(&name), || dir))
+	normalize(&super::paths::anchored(base.host, Path::new(name), || dir))
 }
 
 /// Drops owner `key`'s reads under way (a surface media viewer's file, its

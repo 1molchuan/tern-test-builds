@@ -2096,7 +2096,7 @@ fn file_name(path: &str) -> String {
 /// `path` as the popover lists it: a `data:` URI by its MIME type alone
 /// (`data:image/png`), not its payload.
 fn display(path: &str) -> &str {
-	if path.starts_with("data:") {
+	if stencil_encoding::data_url::strip_scheme(path).is_some() {
 		path.split([';', ',']).next().unwrap_or(path)
 	} else {
 		path
@@ -2106,7 +2106,7 @@ fn display(path: &str) -> &str {
 /// The image at `path` (a file, a `data:` URI or a name like
 /// `image/png`) as a material's note names it: a file by its name.
 fn image_name(path: &str) -> String {
-	if path.starts_with("data:") || path.starts_with("image/") {
+	if stencil_encoding::data_url::strip_scheme(path).is_some() || path.starts_with("image/") {
 		display(path).to_owned()
 	} else {
 		file_name(path)

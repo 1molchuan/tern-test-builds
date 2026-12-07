@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_encoding::base64::decode_python;
+use stencil_encoding::{base64::decode_python, percent};
 
 use super::{Screen, ShellInput};
 use crate::{
@@ -758,7 +758,10 @@ fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 		let slash = rest.find('/')?;
 		let (host, rest) = rest.split_at(slash);
 		let end = rest.find(['?', '#']).unwrap_or(rest.len());
-		(percent_decode(host), percent_decode(&rest[..end]))
+		(
+			percent::decode_str_lossy(host).into_owned(),
+			percent::decode_str_lossy(&rest[..end]).into_owned(),
+		)
 	};
 	let path = path.replace('\0', "");
 	if path.is_empty() {
@@ -808,37 +811,6 @@ fn drive_url(path: &str) -> bool {
 		&& bytes[1].is_ascii_alphabetic()
 		&& bytes[2] == b':'
 		&& matches!(bytes.get(3), None | Some(b'/'))
-}
-
-/// `urllib.parse.unquote` for UTF-8: `%XX` becomes its byte, everything else
-/// is kept (including a lone `%`), and the result is valid UTF-8.
-fn percent_decode(text: &str) -> String {
-	let bytes = text.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		if bytes[i] == b'%'
-			&& i + 2 < bytes.len()
-			&& let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
-		{
-			out.push(hi * 16 + lo);
-			i += 3;
-			continue;
-		}
-		out.push(bytes[i]);
-		i += 1;
-	}
-	String::from_utf8_lossy_owned(out)
-}
-
-/// The value of one hex digit.
-const fn hex(byte: u8) -> Option<u8> {
-	match byte {
-		b'0'..=b'9' => Some(byte - b'0'),
-		b'a'..=b'f' => Some(byte - b'a' + 10),
-		b'A'..=b'F' => Some(byte - b'A' + 10),
-		_ => None,
-	}
 }
 
 fn parse_prompt_mark(options: &[u8], kind: &mut Prompt, settings: &mut PromptSettings) {
@@ -912,7 +884,7 @@ fn decode_cmdline(text: &str) -> String {
 	let (kind, value) = text.split_once('=').unwrap_or((text, ""));
 	match kind {
 		"cmdline" => first_shell_word(value),
-		"cmdline_url" => percent_decode(value),
+		"cmdline_url" => percent::decode_str_lossy(value).into_owned(),
 		_ => String::new(),
 	}
 }

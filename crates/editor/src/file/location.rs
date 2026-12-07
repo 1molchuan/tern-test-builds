@@ -104,13 +104,13 @@ pub fn path_link(href: &str) -> (String, Option<u32>, Option<u32>) {
 	let (path, fragment) = href
 		.split_once('#')
 		.map_or((href, None), |(p, f)| (p, Some(f)));
-	let path = percent_decode(path).unwrap_or_else(|| path.to_owned());
-	let (path, line, col) = split_position(&path);
+	let decoded = stencil_encoding::percent::decode_str(path).unwrap_or(Cow::Borrowed(path));
+	let (path, line, col) = split_position(&decoded);
 	if line.is_some() {
 		return (path.to_owned(), line, col);
 	}
 	let (line, col) = fragment.map_or_default(fragment_position);
-	(path.to_owned(), line, col)
+	(decoded.into_owned(), line, col)
 }
 
 /// The first line of a `start-end` range (`10-20`).
@@ -130,27 +130,6 @@ pub fn fragment_position(fragment: &str) -> (Option<u32>, Option<u32>) {
 		.split_once(['C', 'c', ':'])
 		.map_or((f, None), |(l, c)| (l, Some(c)));
 	(line.parse().ok(), col.and_then(|c| c.parse().ok()))
-}
-
-/// `s` with its `%XX` escapes decoded; `None` when that is not UTF-8.
-pub fn percent_decode(s: &str) -> Option<String> {
-	let bytes = s.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		let hex = |b: u8| char::from(b).to_digit(16);
-		if bytes[i] == b'%'
-			&& let (Some(h), Some(l)) =
-				(bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b)))
-		{
-			out.push(u8::try_from(h * 16 + l).unwrap_or(b'?'));
-			i += 3;
-		} else {
-			out.push(bytes[i]);
-			i += 1;
-		}
-	}
-	String::from_utf8(out).ok()
 }
 
 /// A `file://` URL's path as a local path: on Windows `/C:/x` (or `/C:\x`)

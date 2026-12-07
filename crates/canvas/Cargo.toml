@@ -7,6 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-xml.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
 # Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.

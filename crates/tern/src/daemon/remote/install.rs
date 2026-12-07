@@ -519,13 +519,13 @@ fn service_words(text: &str) -> Vec<String> {
 	if let Some(exec) = text.lines().find_map(|l| l.strip_prefix("ExecStart=")) {
 		return systemd_words(exec);
 	}
-	text
-		.split("<string>")
-		.skip(1)
-		.filter_map(|s| {
-			s.split_once("</string>")
-				.map(|(value, _)| xml_unescape(value))
-		})
+	let options = stencil_xml::ParsingOptions { allow_dtd: true, ..Default::default() };
+	let Ok(doc) = stencil_xml::Document::parse_with_options(text, options) else {
+		return Vec::new();
+	};
+	doc.descendants()
+		.filter(|node| node.has_tag_name("string"))
+		.map(|node| node.child_text().into_owned())
 		.collect()
 }
 
@@ -566,9 +566,10 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 			args.insert(0, String::from("--user"));
 			File {
 				path: path.with_file_name("so.stencil.tern.remote-login.plist"),
-				text: LOGIN_PLIST
-					.replace("@UID@", &uid.to_string())
-					.replace("@AGENT@", &xml_escape(&path.to_string_lossy())),
+				text: LOGIN_PLIST.replace("@UID@", &uid.to_string()).replace(
+					"@AGENT@",
+					&stencil_xml::value(&path.to_string_lossy(), stencil_xml::Escape::Text),
+				),
 				mode: 0o644,
 			}
 		});
@@ -604,7 +605,8 @@ fn unit(template: &str, service: &Service<'_>, args: &[String]) -> String {
 /// The launchd plist for `service`, run with `args`, logging to `log`.
 #[cfg(unix)]
 fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
-	let string = |s: &str| format!("<string>{}</string>", xml_escape(s));
+	let string =
+		|s: &str| format!("<string>{}</string>", stencil_xml::value(s, stencil_xml::Escape::Text));
 	let args = args.iter().fold(String::new(), |mut out, a| {
 		let _ = writeln!(out, "\t\t{}", string(a));
 		out
@@ -613,7 +615,12 @@ fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 		String::new()
 	} else {
 		let vars = service.env.iter().fold(String::new(), |mut out, (k, v)| {
-			let _ = writeln!(out, "\t\t<key>{}</key>\n\t\t{}", xml_escape(k), string(v));
+			let _ = writeln!(
+				out,
+				"\t\t<key>{}</key>\n\t\t{}",
+				stencil_xml::value(k, stencil_xml::Escape::Text),
+				string(v)
+			);
 			out
 		});
 		format!("\t<key>EnvironmentVariables</key>\n\t<dict>\n{vars}\t</dict>\n")
@@ -627,10 +634,13 @@ fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 				""
 			},
 		)
-		.replace("@TERN@", &xml_escape(&service.exe.to_string_lossy()))
+		.replace(
+			"@TERN@",
+			&stencil_xml::value(&service.exe.to_string_lossy(), stencil_xml::Escape::Text),
+		)
 		.replace("@ARGS@\n", &args)
 		.replace("@ENV@\n", &env)
-		.replace("@LOG@", &xml_escape(&log.to_string_lossy()))
+		.replace("@LOG@", &stencil_xml::value(&log.to_string_lossy(), stencil_xml::Escape::Text))
 }
 
 /// The policy to install: [`ACCESS`] and an active rule per user in
@@ -734,24 +744,6 @@ fn systemd_words(line: &str) -> Vec<String> {
 		}
 		words.push(word);
 	}
-}
-
-/// `s` escaped for XML text.
-#[cfg(unix)]
-fn xml_escape(s: &str) -> String {
-	s.replace('&', "&amp;")
-		.replace('<', "&lt;")
-		.replace('>', "&gt;")
-		.replace('"', "&quot;")
-}
-
-/// [`xml_escape`] undone.
-#[cfg(unix)]
-fn xml_unescape(s: &str) -> String {
-	s.replace("&quot;", "\"")
-		.replace("&gt;", ">")
-		.replace("&lt;", "<")
-		.replace("&amp;", "&")
 }
 
 /// The Linux PAM profile for the system rooted at `host`: Debian's

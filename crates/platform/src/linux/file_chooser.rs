@@ -153,18 +153,8 @@ fn uri_path(uri: &str) -> Option<PathBuf> {
 	if !path.starts_with('/') {
 		return None;
 	}
-	let mut bytes = Vec::with_capacity(path.len());
-	let mut iter = path.bytes();
-	while let Some(byte) = iter.next() {
-		if byte == b'%' {
-			let hex = [iter.next()?, iter.next()?];
-			let hex = std::str::from_utf8(&hex).ok()?;
-			bytes.push(u8::from_str_radix(hex, 16).ok()?);
-		} else {
-			bytes.push(byte);
-		}
-	}
-	Some(PathBuf::from(OsString::from_vec(bytes)))
+	let bytes = stencil_encoding::percent::decode_strict(path.as_bytes())?;
+	Some(PathBuf::from(OsString::from_vec(bytes.into_owned())))
 }
 
 /// Calls `method` and waits for its `Response`: the chosen paths, or
@@ -297,5 +287,6 @@ mod tests {
 		assert_eq!(response_paths(1, &HashMap::new()), Some(Vec::new()));
 		assert_eq!(response_paths(2, &HashMap::new()), None);
 		assert_eq!(uri_path("file:///bad%2"), None);
+		assert_eq!(uri_path("file:///bad%+a"), None);
 	}
 }

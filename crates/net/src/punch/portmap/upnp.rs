@@ -6,6 +6,7 @@ use std::{
 	time::Duration,
 };
 
+use stencil_xml::{Document, Node, ParsingOptions};
 use tokio::{
 	io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
 	net::{TcpStream, UdpSocket},
@@ -83,7 +84,7 @@ impl Lease {
 			 NewEnabled><NewPortMappingDescription>stencil</\
 			 NewPortMappingDescription><NewLeaseDuration>{lifetime}</NewLeaseDuration>"
 		);
-		soap(self, "AddPortMapping", &arguments).await?;
+		soap(self, "AddPortMapping", &arguments, |_| Ok(())).await?;
 		Ok(())
 	}
 
@@ -95,7 +96,7 @@ impl Lease {
 			 NewProtocol>",
 			self.port
 		);
-		soap(self, "DeletePortMapping", &arguments).await?;
+		soap(self, "DeletePortMapping", &arguments, |_| Ok(())).await?;
 		Ok(())
 	}
 }
@@ -116,12 +117,14 @@ pub(super) async fn map(
 	}
 	let xml = xml_string(reply.body)?;
 	let lease = wan_service(&xml, &location, gateway, lan, port)?;
-	let reply = soap(&lease, "GetExternalIPAddress", "").await?;
-	let address = text(&reply, "NewExternalIPAddress")
-		.ok_or_else(|| protocol_error(NAME, "response has no external IPv4 address"))?;
-	let ip = address
-		.parse()
-		.map_err(|_| protocol_error(NAME, format!("invalid external IPv4 address {address:?}")))?;
+	let ip = soap(&lease, "GetExternalIPAddress", "", |root| {
+		let address = text(root, "NewExternalIPAddress")
+			.ok_or_else(|| protocol_error(NAME, "response has no external IPv4 address"))?;
+		address
+			.parse()
+			.map_err(|_| protocol_error(NAME, format!("invalid external IPv4 address {address:?}")))
+	})
+	.await?;
 	let external = SocketAddrV4::new(external_ipv4(NAME, ip)?, port);
 	let mut mapping = Mapping {
 		protocol: Protocol::Upnp,
@@ -179,7 +182,9 @@ fn wan_service(
 	lan: Ipv4Addr,
 	port: u16,
 ) -> Result<Lease, PortmapError> {
-	for service in elements(xml, "service") {
+	let doc = parse_xml(xml)?;
+	let root = doc.root_element();
+	for service in elements(root, "service") {
 		let Some(kind) = text(service, "serviceType") else {
 			continue;
 		};
@@ -191,7 +196,7 @@ fn wan_service(
 		) {
 			let control = text(service, "controlURL")
 				.ok_or_else(|| protocol_error(NAME, "WAN service has no controlURL"))?;
-			let base = text(xml, "URLBase");
+			let base = text(root, "URLBase");
 			let control = resolve(location, base.as_deref(), &control, gateway)?;
 			return Ok(Lease { control, service: kind.into_owned(), lan, port });
 		}
@@ -224,7 +229,12 @@ fn resolve(
 	Endpoint::new(url, gateway)
 }
 
-async fn soap(lease: &Lease, action: &str, arguments: &str) -> Result<String, PortmapError> {
+async fn soap<T>(
+	lease: &Lease,
+	action: &str,
+	arguments: &str,
+	read: impl FnOnce(Node<'_, '_>) -> Result<T, PortmapError>,
+) -> Result<T, PortmapError> {
 	let body = format!(
 		"<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
 		 s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
@@ -233,97 +243,69 @@ async fn soap(lease: &Lease, action: &str, arguments: &str) -> Result<String, Po
 	);
 	let reply = post(&lease.control, &lease.service, action, &body).await?;
 	let xml = xml_string(reply.body)?;
-	soap_reply(action, reply.status, &xml)?;
-	Ok(xml)
+	let doc = match parse_xml(&xml) {
+		Ok(doc) => doc,
+		Err(_) if !(200..300).contains(&reply.status) => {
+			return Err(PortmapError::Http { status: reply.status, detail: action.into() });
+		},
+		Err(error) => return Err(error),
+	};
+	let root = doc.root_element();
+	soap_reply(action, reply.status, root)?;
+	read(root)
 }
 
 fn xml_string(bytes: Vec<u8>) -> Result<String, PortmapError> {
 	String::from_utf8(bytes).map_err(|_| protocol_error(NAME, "invalid UTF-8 XML reply"))
 }
 
-fn soap_reply(action: &str, status: u16, xml: &str) -> Result<(), PortmapError> {
-	if let Some(code) = text(xml, "errorCode") {
+fn parse_xml(xml: &str) -> Result<Document<'_>, PortmapError> {
+	// Some gateways omit namespace bindings. We select by local name and
+	// already limit HTTP bodies; leave DTD entities disabled.
+	let options = ParsingOptions { allow_unbound_prefixes: true, ..ParsingOptions::default() };
+	Document::parse_with_options(xml, options)
+		.map_err(|error| protocol_error(NAME, format!("invalid XML reply: {error}")))
+}
+
+fn soap_reply(action: &str, status: u16, root: Node<'_, '_>) -> Result<(), PortmapError> {
+	if let Some(code) = text(root, "errorCode") {
 		let code = code
 			.parse()
 			.map_err(|_| protocol_error(NAME, "invalid SOAP fault code"))?;
-		let description = text(xml, "errorDescription")
+		let description = text(root, "errorDescription")
 			.map_or_else(|| "unspecified SOAP fault".into(), Cow::into_owned);
 		return Err(PortmapError::SoapFault { code, description });
 	}
 	if !(200..300).contains(&status) {
-		let detail = text(xml, "faultstring").map_or_else(|| action.into(), Cow::into_owned);
+		let detail = text(root, "faultstring").map_or_else(|| action.into(), Cow::into_owned);
 		return Err(PortmapError::Http { status, detail });
 	}
 	let expected = format!("{action}Response");
-	if elements(xml, &expected).next().is_none() {
+	if elements(root, &expected).next().is_none() {
 		return Err(protocol_error(NAME, format!("reply has no {expected}")));
 	}
 	Ok(())
 }
 
-fn elements<'a>(mut xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
-	std::iter::from_fn(move || {
-		loop {
-			let (_, rest) = xml.split_once('<')?;
-			if let Some(comment) = rest.strip_prefix("!--") {
-				xml = comment.split_once("-->")?.1;
-				continue;
-			}
-			let (opening, rest) = rest.split_once('>')?;
-			xml = rest;
-			let qualified = opening
-				.split_ascii_whitespace()
-				.next()
-				.unwrap_or("")
-				.trim_end_matches('/');
-			if qualified.starts_with(['/', '!', '?']) || qualified.rsplit(':').next() != Some(name) {
-				continue;
-			}
-			if opening.trim_end().ends_with('/') {
-				return Some("");
-			}
-			let (end, rest) = xml.match_indices("</").find_map(|(end, _)| {
-				let close = xml[end + 2..].strip_prefix(qualified)?;
-				Some((end, close.trim_start().strip_prefix('>')?))
-			})?;
-			let value = &xml[..end];
-			xml = rest;
-			return Some(value);
-		}
+fn elements<'a, 'input>(
+	root: Node<'a, 'input>,
+	name: &str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+	root
+		.descendants()
+		.filter(move |node| node.has_tag_name(name))
+}
+
+fn text<'a>(root: Node<'a, '_>, name: &str) -> Option<Cow<'a, str>> {
+	Some(match elements(root, name).next()?.child_text() {
+		Cow::Borrowed(text) => Cow::Borrowed(text.trim()),
+		Cow::Owned(mut text) => {
+			text.truncate(text.trim_end().len());
+			let leading = text.len() - text.trim_start().len();
+			drop(text.drain(..leading));
+			Cow::Owned(text)
+		},
 	})
-}
-
-fn text<'a>(xml: &'a str, name: &str) -> Option<Cow<'a, str>> {
-	elements(xml, name)
-		.next()
-		.map(|value| unescape(value.trim()))
-}
-
-fn unescape(value: &str) -> Cow<'_, str> {
-	let Some((prefix, mut rest)) = value.split_once('&') else {
-		return Cow::Borrowed(value);
-	};
-	let mut decoded = String::with_capacity(value.len());
-	decoded.push_str(prefix);
-	loop {
-		if let Some((replacement, tail)) =
-			[("lt;", '<'), ("gt;", '>'), ("quot;", '"'), ("apos;", '\''), ("amp;", '&')]
-				.into_iter()
-				.find_map(|(entity, character)| rest.strip_prefix(entity).map(|tail| (character, tail)))
-		{
-			decoded.push(replacement);
-			rest = tail;
-		} else {
-			decoded.push('&');
-		}
-		if let Some((prefix, tail)) = rest.split_once('&') {
-			decoded.push_str(prefix);
-			rest = tail;
-		} else {
-			decoded.push_str(rest);
-			return Cow::Owned(decoded);
-		}
-	}
 }
 
 struct Response {
@@ -525,12 +507,14 @@ mod tests {
 
 	#[test]
 	fn xml_extracts_named_elements_and_unescapes_text_once() {
-		let xml = "<?xml version=\"1.0\"?><device><!--<service>fake</service>--><other:\
-		           serviceName>not a service</other:serviceName><a:service x=\"y\"><a:controlURL> \
+		let xml = "<?xml version=\"1.0\"?><device xmlns:other=\"urn:other\" \
+		           xmlns:a=\"urn:a\"><!--<service>fake</service>--><other:serviceName>not a \
+		           service</other:serviceName><a:service x=\"y\"><a:controlURL> \
 		           /ctl?x=1&amp;y=&amp;lt; </a:controlURL></a:service><service /></device>";
-		let mut services = elements(xml, "service");
+		let doc = parse_xml(xml).unwrap();
+		let mut services = elements(doc.root_element(), "service");
 		assert_eq!(text(services.next().unwrap(), "controlURL").as_deref(), Some("/ctl?x=1&y=&lt;"));
-		assert_eq!(services.next(), Some(""));
+		assert!(services.next().unwrap().text().is_none());
 		assert_eq!(services.next(), None);
 	}
 
@@ -539,11 +523,19 @@ mod tests {
 		let xml = "<s:Fault><detail><u:UPnPError><errorCode>725</\
 		           errorCode><errorDescription>Permanent &amp; \
 		           enabled</errorDescription></u:UPnPError></detail></s:Fault>";
-		assert!(matches!(soap_reply("AddPortMapping", 500, xml), Err(PortmapError::SoapFault {
+		let reply = |status, xml| {
+			let doc = parse_xml(xml)?;
+			soap_reply("AddPortMapping", status, doc.root_element())
+		};
+		assert!(matches!(reply(500, xml), Err(PortmapError::SoapFault {
 			code: 725, description
 		}) if description == "Permanent & enabled"));
-		assert!(soap_reply("AddPortMapping", 200, "<u:AddPortMappingResponse />").is_ok());
-		assert!(matches!(soap_reply("AddPortMapping", 500, "<faultstring>refused</faultstring>"),
+		assert!(reply(200, "<u:AddPortMappingResponse xmlns:u=\"urn:upnp\" />").is_ok());
+		assert!(reply(200, "<u:AddPortMappingResponse />").is_ok());
+		let entity = "<!DOCTYPE r [<!ENTITY x \
+		              'expanded'>]><u:AddPortMappingResponse>&x;</u:AddPortMappingResponse>";
+		assert!(reply(200, entity).is_err());
+		assert!(matches!(reply(500, "<faultstring>refused</faultstring>"),
 			Err(PortmapError::Http { status: 500, detail }) if detail == "refused"));
 	}
 
