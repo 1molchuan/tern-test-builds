@@ -42,6 +42,10 @@ pub struct Document {
 	marked:           String,
 	/// The IME's selection inside `marked` (UTF-16 start, end).
 	marked_selection: (usize, usize),
+	/// The keyboard's floating cursor (the space bar held as a trackpad)
+	/// is dragging the caret: points stay inside the field's box
+	/// ([`Self::closest`]).
+	floating:         bool,
 	/// Without a field, in an input taking prose: what the input system
 	/// typed, the document before the marked text (see the module docs).
 	typed:            String,
@@ -158,7 +162,7 @@ impl Document {
 		let caret = self.input.as_ref().map(|old| old.caret) != input.map(|new| new.caret);
 		let geometry = match (old, new) {
 			(Some(old), Some(new)) if old.id == new.id => {
-				caret || old.frame != new.frame || old.lines != new.lines
+				caret || old.frame != new.frame || (old.lines != new.lines && !keeps_lines(old, new))
 			},
 			_ => false,
 		};
@@ -167,7 +171,12 @@ impl Document {
 
 	/// Takes the app's text input (`None`: text input off, which ends any
 	/// composition). The typed text goes with the element it was typed in.
-	pub fn set_input(&mut self, input: Option<TextInput>) {
+	/// A report of the same field and value without lines keeps the lines
+	/// it had: the app lays the field out a frame after the caret moves
+	/// (a program's composer redraws its suggestion away, its Markdown at
+	/// the caret), meanwhile positions still have their places
+	/// ([`Self::closest`], [`Self::caret_rect`]).
+	pub fn set_input(&mut self, mut input: Option<TextInput>) {
 		if self.forgets(input.as_ref()) {
 			self.typed.clear();
 		}
@@ -175,7 +184,20 @@ impl Document {
 			self.marked.clear();
 			self.marked_selection = (0, 0);
 		}
+		let old = self.input.take().and_then(|old| old.field);
+		if let Some(new) = input.as_mut().and_then(|input| input.field.as_mut())
+			&& let Some(old) = old.filter(|old| keeps_lines(old, new))
+		{
+			new.lines = old.lines;
+		}
 		self.input = input;
+	}
+
+	/// The keyboard's floating cursor began (`true`) or ended dragging the
+	/// caret. `UIKit` moves the caret itself, to the position nearest the
+	/// cursor at every step ([`Self::closest`]).
+	pub const fn set_floating(&mut self, floating: bool) {
+		self.floating = floating;
 	}
 
 	/// Whether taking `input` drops the typed text: text input goes off,
@@ -467,10 +489,20 @@ impl Document {
 	}
 
 	/// The UTF-16 position nearest `at`: the character edge nearest it on
-	/// the line nearest it (the selection's end without geometry).
+	/// the line nearest it (the selection's end without geometry). While
+	/// the floating cursor drags the caret ([`Self::set_floating`]) the
+	/// point stays inside the field's box, so a drag past its edge reaches
+	/// the lines scrolled out of view only as the field scrolls to the
+	/// caret, never all of them at once.
 	pub fn closest(&self, at: DVec2) -> usize {
 		let Some((field, lines)) = self.geometry() else {
 			return self.selection().1;
+		};
+		let at = if self.floating {
+			let frame = field.frame.as_drect();
+			at.clamp(frame.origin(), DVec2 { x: frame.right(), y: frame.bottom() })
+		} else {
+			at
 		};
 		let line = nearest_line(lines, at.y);
 		let (byte, _) = line
@@ -480,21 +512,6 @@ impl Document {
 			.copied()
 			.unwrap_or_default();
 		to_utf16(&field.text, byte)
-	}
-
-	/// Where the keyboard's floating cursor (the space bar held and dragged
-	/// as a trackpad) puts the caret: the position [`Self::closest`] to
-	/// `from`, where the caret stood as the drag began, moved by `by`. The
-	/// point stays inside the field's box, so a drag past its edge reaches the
-	/// lines scrolled out of view only as the field scrolls to the caret,
-	/// never all of them at once.
-	pub fn floating(&self, from: DVec2, by: DVec2) -> usize {
-		let at = from + by;
-		let at = self.field().map_or(at, |field| {
-			let frame = field.frame.as_drect();
-			at.clamp(frame.origin(), DVec2 { x: frame.right(), y: frame.bottom() })
-		});
-		self.closest(at)
 	}
 
 	/// The UTF-16 range of the character under `at` on the line nearest it
@@ -559,6 +576,13 @@ impl Document {
 		let field = self.field().filter(|_| !self.is_composing())?;
 		(!field.lines.is_empty()).then_some((field, field.lines.as_slice()))
 	}
+}
+
+/// Whether the app's report `new` of field `old` keeps `old`'s lines: the
+/// same field and value, reported without lines while the app has yet to
+/// lay out what it redrew ([`Document::set_input`]).
+fn keeps_lines(old: &TextField, new: &TextField) -> bool {
+	new.lines.is_empty() && old.id == new.id && old.text == new.text
 }
 
 /// The field's selection, ordered and clamped to its value's character
@@ -912,23 +936,42 @@ mod tests {
 	}
 
 	#[test]
-	fn the_floating_cursor_moves_the_caret_by_the_drag() {
-		let doc = doc(field("hello world\nok", (1, 1), &[(0, 6), (6, 11), (12, 14)]));
-		let from = DVec2 { x: 110.0, y: 60.0 };
-		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: 0.0 }), 1, "no drag, no move");
-		assert_eq!(doc.floating(from, DVec2 { x: 20.0, y: 0.0 }), 3, "two characters right");
-		assert_eq!(doc.floating(from, DVec2 { x: 20.0, y: 20.0 }), 9, "and a line down");
-		assert_eq!(doc.floating(from, DVec2 { x: -500.0, y: 0.0 }), 0, "the line's start");
+	fn a_caret_moved_ahead_of_the_apps_layout_keeps_its_lines() {
+		// The keyboard's trackpad drags the caret of a program's composer
+		// from the end of "hello world": each step selects the position
+		// nearest the floating cursor (`closestPositionToPoint:`), and the
+		// app answers with the caret there and no lines (the composer
+		// redraws, its suggestion gone, and lays out on its next frame) and
+		// its caret box where the program last drew it (`field` puts it at
+		// x 1).
+		let mut doc = doc(field("hello world", (11, 11), &[(0, 11)]));
+		let step = |doc: &mut Document, x: f64| {
+			let at = doc.closest(DVec2 { x, y: 60.0 });
+			doc.select(at, at);
+			doc.set_input(Some(field("hello world", (at, at), &[])));
+			at
+		};
+		assert_eq!(step(&mut doc, 160.0), 6);
+		assert_eq!(step(&mut doc, 130.0), 3, "the next step still finds its place");
+		assert_eq!(doc.caret_rect(3).x, 130.0, "the caret shows there, not at the app's box");
+		// The drag ends; the app's next frame lays the text out again.
+		doc.set_input(Some(field("hello world", (3, 3), &[(0, 11)])));
+		assert_eq!((doc.selection(), doc.caret_rect(3).x), ((3, 3), 130.0));
+		// Other text has other lines: none until the app lays it out.
+		doc.set_input(Some(field("hello", (3, 3), &[])));
+		assert_eq!(doc.caret_rect(3).x, 1.0);
 	}
 
 	#[test]
 	fn the_floating_cursor_stops_at_the_fields_edge() {
 		// Five lines from y 50, the field's box (y 40 to 100) showing the
 		// first three: a long drag down lands on the last one it shows.
-		let doc = doc(field("a\nb\nc\nd\ne", (0, 0), &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]));
-		let from = DVec2 { x: 104.0, y: 60.0 };
-		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: 200.0 }), 4);
-		assert_eq!(doc.floating(from, DVec2 { x: 0.0, y: -200.0 }), 0);
+		let mut doc = doc(field("a\nb\nc\nd\ne", (0, 0), &[(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]));
+		doc.set_floating(true);
+		assert_eq!(doc.closest(DVec2 { x: 104.0, y: 260.0 }), 4);
+		assert_eq!(doc.closest(DVec2 { x: 104.0, y: -140.0 }), 0);
+		doc.set_floating(false);
+		assert_eq!(doc.closest(DVec2 { x: 104.0, y: 260.0 }), 8);
 	}
 
 	#[test]

@@ -166,9 +166,6 @@ pub struct ViewIvars {
 	/// The app's last answer to [`Event::FindTextFields`]: the fields Apple
 	/// Pencil may write into.
 	text_fields: RefCell<Vec<TextFieldFrame>>,
-	/// The keyboard's floating cursor (the space bar held as a trackpad):
-	/// where its drag began and where the caret stood then, view points.
-	floating: Cell<Option<(DVec2, DVec2)>>,
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
 	/// The software keyboard is wanted (a field is focused and the user
@@ -762,20 +759,20 @@ define_class!(
 			Some(Retained::into_super(TextRange::new(start, end)))
 		}
 
+		// The keyboard's floating cursor (the space bar held as a
+		// trackpad). `UIKit` moves the caret itself: after it tells the
+		// view where the cursor is, each step selects the position nearest
+		// it (`closestPositionToPoint:`, `setSelectedTextRange:`), inside
+		// its own `selectionWillChange:` and `selectionDidChange:`. The view
+		// only holds that point inside the field ([`Document::closest`]).
 		#[unsafe(method(beginFloatingCursorAtPoint:))]
-		fn begin_floating_cursor(&self, point: CGPoint) {
-			let caret = self.ivars().document.borrow().caret().center();
-			self.ivars().floating.set(Some((to_point(point), caret)));
-		}
-
-		#[unsafe(method(updateFloatingCursorAtPoint:))]
-		fn update_floating_cursor(&self, point: CGPoint) {
-			self.move_floating(to_point(point));
+		fn begin_floating_cursor(&self, _point: CGPoint) {
+			self.ivars().document.borrow_mut().set_floating(true);
 		}
 
 		#[unsafe(method(endFloatingCursor))]
 		fn end_floating_cursor(&self) {
-			self.ivars().floating.set(None);
+			self.ivars().document.borrow_mut().set_floating(false);
 		}
 	}
 
@@ -1208,26 +1205,6 @@ impl StencilView {
 		});
 	}
 
-	/// The keyboard's floating cursor moved to `point`: the caret goes as far
-	/// as the drag went since it began ([`Document::floating`]). The view
-	/// moves the selection itself, so the input delegate hears of it.
-	fn move_floating(&self, point: DVec2) {
-		let Some((origin, caret)) = self.ivars().floating.get() else {
-			return;
-		};
-		let (at, selection) = {
-			let document = self.ivars().document.borrow();
-			(document.floating(caret, point - origin), document.selection())
-		};
-		if selection == (at, at) {
-			return;
-		}
-		let changes = Changes { selection: true, ..Changes::default() };
-		self.notify(changes, false);
-		self.select_text(at, at);
-		self.notify(changes, true);
-	}
-
 	/// The input system moved the selection to UTF-16 `start..end`: the
 	/// field's goes along (inside the marked text while composing).
 	fn select_text(&self, start: usize, end: usize) {
@@ -1337,7 +1314,6 @@ impl StencilView {
 			document: RefCell::new(Document::default()),
 			editing: Cell::new(false),
 			text_fields: RefCell::new(Vec::new()),
-			floating: Cell::new(None),
 			ime: Cell::new(true),
 			keyboard: Cell::new(false),
 			marked_style: RefCell::new(None),
