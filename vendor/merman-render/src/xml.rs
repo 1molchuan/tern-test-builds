@@ -395,7 +395,7 @@ mod tests {
 
         let rooted = format!("<root>{normalized}</root>");
         let document =
-            roxmltree::Document::parse(&rooted).expect("normalized XHTML must remain valid XML");
+            stencil_xml::Document::parse(&rooted).expect("normalized XHTML must remain valid XML");
         let image = document
             .descendants()
             .find(|node| node.has_tag_name("img"))
@@ -412,7 +412,7 @@ mod tests {
 
         let rooted = format!("<root>{normalized}</root>");
         let document =
-            roxmltree::Document::parse(&rooted).expect("normalized XHTML must remain valid XML");
+            stencil_xml::Document::parse(&rooted).expect("normalized XHTML must remain valid XML");
         let input = document
             .descendants()
             .find(|node| node.has_tag_name("input"))

@@ -1445,7 +1445,7 @@ mod tests {
             .unwrap();
 
         let rooted = document.complete(out).unwrap();
-        let document = roxmltree::Document::parse(&rooted).unwrap();
+        let document = stencil_xml::Document::parse(&rooted).unwrap();
         let root = document.root_element();
         assert_eq!(root.attribute("id"), Some(diagram_id.as_str()));
         assert_eq!(root.attribute("viewBox"), Some("1 2 30 40"));

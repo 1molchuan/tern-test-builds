@@ -402,30 +402,40 @@ fn annotate_folded_stereotype(out: &mut String, start: usize) -> Result<()> {
     // The fragment is our own complete label group, so byte ranges can be applied
     // without reparsing the entire diagram or depending on literal label content.
     let fragment = &out[start..];
-    let document = roxmltree::Document::parse(fragment).map_err(|error| Error::InvalidModel {
+    let document = stencil_xml::Document::parse(fragment).map_err(|error| Error::InvalidModel {
         message: format!("invalid prepared Usecase stereotype label: {error}"),
     })?;
-    if let Some(span) = document
+    // stencil patch: find both edits before changing `out`; stencil-xml's
+    // iterators are opaque, so a temporary one would keep `out` borrowed.
+    let label = document
         .descendants()
-        .find(|node| node.has_tag_name("span") && node.attribute("class") == Some("nodeLabel"))
-    {
+        .find(|node| node.has_tag_name("span") && node.attribute("class") == Some("nodeLabel"));
+    let label_text = label.map(|span| {
         let container = span
             .children()
             .find(|node| node.has_tag_name("p"))
             .unwrap_or(span);
-        if let Some(text) = container.first_child().filter(|node| node.is_text()) {
-            let range = text.range();
-            out.insert_str(start + range.end, "</span>");
-            out.insert_str(start + range.start, "<span class=\"usecase-stereotype\">");
-        }
-    } else if let Some(span) = document
-        .descendants()
-        .find(|node| node.has_tag_name("tspan") && node.children().any(|child| child.is_text()))
-        && let Some(attribute) = span
-            .attributes()
-            .find(|attribute| attribute.name() == "class")
-    {
-        let insertion = attribute.range_value().end;
+        container
+            .first_child()
+            .filter(|node| node.is_text())
+            .map(|text| text.range())
+    });
+    let class_end = if label.is_some() {
+        None
+    } else {
+        document
+            .descendants()
+            .find(|node| node.has_tag_name("tspan") && node.children().any(|child| child.is_text()))
+            .and_then(|span| {
+                span.attributes()
+                    .find(|attribute| attribute.name() == "class")
+            })
+            .map(|attribute| attribute.range_value().end)
+    };
+    if let Some(Some(range)) = label_text {
+        out.insert_str(start + range.end, "</span>");
+        out.insert_str(start + range.start, "<span class=\"usecase-stereotype\">");
+    } else if let Some(insertion) = class_end {
         out.insert_str(start + insertion, " usecase-stereotype");
     }
     Ok(())

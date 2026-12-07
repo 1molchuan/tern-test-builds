@@ -1172,8 +1172,9 @@ codegen-units = 1
 
 # merman-render 0.9.2 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section) and omit invalid
-# `transform: none` from plain-SVG fallback labels.
-# Drop once upstream ships them. The changes are also kept as
+# `transform: none` from plain-SVG fallback labels, and that parse XML and
+# `data:` URLs with stencil-xml and stencil-encoding. Drop the fixes once
+# upstream ships them. The changes are also kept as
 # vendor/merman-render.patch, to reapply on an upgrade.
 # tracing-core 0.1.36 removes automatic source metadata only under
 # stencil_shipping; normal builds keep upstream diagnostics. See its CHANGELOG.

@@ -16,12 +16,13 @@ pub(super) fn normalize_renderer_ids<'a>(
         return Ok(svg);
     }
     execution.checkpoint()?;
-    let document = roxmltree::Document::parse(&svg)
+    let document = stencil_xml::Document::parse(&svg)
         .map_err(|error| Error::svg_postprocess("normalize-embedding-ids", error.to_string()))?;
     let mut removed = Vec::new();
     for (index, node) in document.descendants().enumerate() {
         checkpoint_loop(index, &mut || execution.checkpoint())?;
-        if !node.has_tag_name(("http://www.w3.org/2000/svg", "path"))
+        // stencil patch: stencil-xml matches namespaces through `tag_name()`.
+        if !is_svg_element(node, "path")
             || !node.attribute("class").is_some_and(|classes| {
                 classes
                     .split_ascii_whitespace()
@@ -33,7 +34,7 @@ pub(super) fn normalize_renderer_ids<'a>(
         let Some(parent) = node.parent_element() else {
             continue;
         };
-        if !parent.has_tag_name(("http://www.w3.org/2000/svg", "g")) {
+        if !is_svg_element(parent, "g") {
             continue;
         }
         let classes = parent.attribute("class").unwrap_or_default();
@@ -72,6 +73,10 @@ pub(super) fn normalize_renderer_ids<'a>(
     Ok(Cow::Owned(output))
 }
 
+fn is_svg_element(node: stencil_xml::Node<'_, '_>, name: &str) -> bool {
+    node.has_tag_name(name) && node.tag_name().namespace() == Some(stencil_xml::SVG_NS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,7 +104,7 @@ mod tests {
             let output = pipeline
                 .process_with_metadata(MINDMAP, &metadata, &session)
                 .unwrap();
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let target = document
                 .descendants()
                 .filter(|node| node.attribute("id") == Some("embed-node"))

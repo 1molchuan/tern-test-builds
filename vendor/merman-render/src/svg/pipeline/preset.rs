@@ -229,7 +229,7 @@ mod tests {
             .into_string();
 
         assert!(!out.contains("NaN"), "{out}");
-        let document = roxmltree::Document::parse(&out).expect("valid generic resvg-safe SVG");
+        let document = stencil_xml::Document::parse(&out).expect("valid generic resvg-safe SVG");
         let point = document
             .descendants()
             .find(|node| node.has_tag_name("circle"))

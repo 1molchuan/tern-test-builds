@@ -738,7 +738,7 @@ mod tests {
     use std::cell::RefCell;
 
     fn has_background_rect(svg: &str, color: &str, width: &str, height: &str) -> bool {
-        let document = roxmltree::Document::parse(svg).unwrap();
+        let document = stencil_xml::Document::parse(svg).unwrap();
         document.descendants().any(|node| {
             node.has_tag_name("rect")
                 && node.attribute("fill") == Some(color)
@@ -1919,7 +1919,7 @@ mod tests {
                 metrics.width, metrics.height,
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).expect("valid fallback SVG");
+            let document = stencil_xml::Document::parse(&output).expect("valid fallback SVG");
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| {
@@ -1965,7 +1965,7 @@ mod tests {
                     r#"<svg xmlns="http://www.w3.org/2000/svg" style="font-size:16px"><foreignObject width="{limit}" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="white-space:{white_space};width:{limit}px">{label}</div></foreignObject></svg>"#,
                 );
                 let output = render_fallback(&svg, measurer.as_ref());
-                let document = roxmltree::Document::parse(&output).expect("valid fallback SVG");
+                let document = stencil_xml::Document::parse(&output).expect("valid fallback SVG");
                 let rows: Vec<_> = document
                     .descendants()
                     .filter(|node| node.has_tag_name("text"))
@@ -1995,7 +1995,7 @@ mod tests {
                     r#"<svg xmlns="http://www.w3.org/2000/svg" style="font-size:16px"><foreignObject width="20" height="48" text-anchor="{anchor}"><div xmlns="http://www.w3.org/1999/xhtml" style="white-space:pre-wrap;width:20px">{label}</div></foreignObject></svg>"#
                 );
                 let output = render_fallback(&svg, measurer.as_ref());
-                let document = roxmltree::Document::parse(&output).expect("valid fallback SVG");
+                let document = stencil_xml::Document::parse(&output).expect("valid fallback SVG");
                 let rows: Vec<_> = document
                     .descendants()
                     .filter(|node| node.has_tag_name("text"))
@@ -2032,7 +2032,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="100" height="24"><div style="white-space:break-spaces;width:100px">{label}</div></foreignObject></svg>"#
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let row = document
                 .descendants()
                 .find(|node| node.has_tag_name("text"))
@@ -2048,7 +2048,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="200" height="72"><div style="white-space:{mode};width:200px">  a  <br/><br/> b </div></foreignObject></svg>"#
             );
             let output = foreign_object_label_fallback_svg_text(&svg);
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| node.has_tag_name("text"))
@@ -2068,7 +2068,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="20" height="48" text-anchor="{anchor}"><div style="white-space:normal;width:20px">{label}</div></foreignObject></svg>"#
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| node.has_tag_name("text"))
@@ -2090,7 +2090,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="60" height="48"><div style="white-space:break-spaces;width:60px">{label}</div></foreignObject></svg>"#
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| node.has_tag_name("text"))
@@ -2141,7 +2141,7 @@ mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="8000" height="48"><div style="white-space:break-spaces;width:8000px">{label}</div></foreignObject></svg>"#
         );
         let output = render_fallback(&svg, &measurer);
-        let document = roxmltree::Document::parse(&output).unwrap();
+        let document = stencil_xml::Document::parse(&output).unwrap();
         assert_eq!(
             document
                 .descendants()
@@ -2175,7 +2175,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="10" height="48"><div style="white-space:{parent};width:10px">{label}</div></foreignObject></svg>"#
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| node.has_tag_name("text"))
@@ -2217,7 +2217,7 @@ mod tests {
             .with_width_callback(|text, _| text.chars().count() as f64 * 10.0);
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="100" height="48"><div style="white-space:pre-wrap;width:100px">a&amp;lt;br&amp;gt;  b</div></foreignObject></svg>"#;
         let output = render_fallback(svg, measurer.as_ref());
-        let document = roxmltree::Document::parse(&output).unwrap();
+        let document = stencil_xml::Document::parse(&output).unwrap();
         let rows: Vec<_> = document
             .descendants()
             .filter(|node| node.has_tag_name("text"))
@@ -2274,7 +2274,7 @@ mod tests {
                 r#"<svg xmlns="http://www.w3.org/2000/svg"><foreignObject width="{width}" height="48"><div style="white-space:{parent};width:{width}px">{label}</div></foreignObject></svg>"#
             );
             let output = render_fallback(&svg, measurer.as_ref());
-            let document = roxmltree::Document::parse(&output).unwrap();
+            let document = stencil_xml::Document::parse(&output).unwrap();
             let rows: Vec<_> = document
                 .descendants()
                 .filter(|node| node.has_tag_name("text"))

@@ -80,7 +80,7 @@ fn validate(
     let limits = execution.resource_policy();
     let mut checkpoint = || execution.checkpoint();
     checkpoint()?;
-    let document = roxmltree::Document::parse(svg).map_err(|error| {
+    let document = stencil_xml::Document::parse(svg).map_err(|error| {
         static_validation_error(format!("rendered SVG is not valid XML: {error}"))
     })?;
     checkpoint()?;
@@ -96,7 +96,7 @@ fn validate(
     let mut ids = BTreeSet::new();
     for (iteration, node) in document
         .descendants()
-        .filter(roxmltree::Node::is_element)
+        .filter(stencil_xml::Node::is_element)
         .enumerate()
     {
         checkpoint_loop(iteration, &mut checkpoint)?;
@@ -115,7 +115,7 @@ fn validate(
     let mut attribute_iteration = 0usize;
     for (node_iteration, node) in document
         .descendants()
-        .filter(roxmltree::Node::is_element)
+        .filter(stencil_xml::Node::is_element)
         .enumerate()
     {
         checkpoint_loop(node_iteration, &mut checkpoint)?;
@@ -275,7 +275,7 @@ fn validate(
 }
 
 fn validate_browser_reference_expansion(
-    document: &roxmltree::Document<'_>,
+    document: &stencil_xml::Document<'_>,
     execution: SvgPostprocessExecution<'_>,
 ) -> Result<()> {
     let mut checkpoint = || execution.checkpoint();
@@ -283,7 +283,7 @@ fn validate_browser_reference_expansion(
     let mut elements = Vec::new();
     for (iteration, node) in document
         .descendants()
-        .filter(roxmltree::Node::is_element)
+        .filter(stencil_xml::Node::is_element)
         .enumerate()
     {
         checkpoint_loop(iteration, &mut checkpoint)?;
@@ -341,7 +341,7 @@ fn validate_browser_reference_expansion(
 }
 
 fn unnamespaced_attribute<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
+    node: stencil_xml::Node<'a, 'input>,
     name: &str,
 ) -> Option<&'a str> {
     node.attributes()
@@ -350,7 +350,7 @@ fn unnamespaced_attribute<'a, 'input>(
 }
 
 fn is_inside_svg_foreign_object(
-    node: roxmltree::Node<'_, '_>,
+    node: stencil_xml::Node<'_, '_>,
     execution: SvgPostprocessExecution<'_>,
 ) -> Result<bool> {
     let mut checkpoint = || execution.checkpoint();

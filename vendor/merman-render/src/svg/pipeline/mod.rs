@@ -804,7 +804,7 @@ mod tests {
                 .process_to_string(svg, &session)
                 .unwrap();
             assert_eq!(out, "<svg><text>ABCD</text></svg>", "{preset:?}");
-            roxmltree::Document::parse(&out).expect("pipeline output must remain XML 1.0");
+            stencil_xml::Document::parse(&out).expect("pipeline output must remain XML 1.0");
         }
     }
 
@@ -961,7 +961,7 @@ mod tests {
                 assert!(out.contains("media-exact"), "{out}");
                 assert!(!out.contains("media-over"), "{out}");
 
-                let document = roxmltree::Document::parse(&out).expect("valid sanitized SVG");
+                let document = stencil_xml::Document::parse(&out).expect("valid sanitized SVG");
                 let inline_exact = document
                     .descendants()
                     .find(|node| node.attribute("id") == Some("inline-exact"))

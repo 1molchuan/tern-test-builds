@@ -3,6 +3,8 @@ use cssparser::{Delimiter, Parser};
 use merman_core::svg_security::{MermaidSvgUriRepresentation, admit_mermaid_svg_uri_attribute};
 use std::borrow::Cow;
 use std::convert::Infallible;
+// stencil patch: `data:` URLs through stencil-encoding instead of data-url.
+use stencil_encoding::{data_url::DataUrl, percent};
 
 use super::css_sanitize::sanitize_css_value_with_checkpoints;
 use super::presentation_fallback::is_mermaid_missing_amount_hsl;
@@ -408,20 +410,14 @@ fn normalize_url_attr_for_scheme_check(value: &str) -> String {
 
 pub(in crate::svg::pipeline) fn is_safe_data_image_url(value: &str) -> bool {
     let decoded = merman_core::entities::decode_html_entities_to_unicode(value);
-    let Ok(url) = data_url::DataUrl::process(decoded.as_ref()) else {
+    let Some(url) = DataUrl::parse(decoded.as_ref()) else {
         return false;
     };
-    let mime = url.mime_type();
-    let approved_mime = mime.matches("image", "png")
-        || mime.matches("image", "jpeg")
-        || mime.matches("image", "jpg")
-        || mime.matches("image", "gif")
-        || mime.matches("image", "webp");
-    approved_mime
-        && has_valid_percent_encoding(decoded.as_ref())
-        && url
-            .decode(|_| Ok::<(), std::convert::Infallible>(()))
-            .is_ok()
+    let mime = url.media_type();
+    let approved_mime = ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]
+        .iter()
+        .any(|approved| mime.eq_ignore_ascii_case(approved));
+    approved_mime && has_valid_percent_encoding(decoded.as_ref()) && url.decode().is_ok()
 }
 
 fn has_valid_percent_encoding(data_url: &str) -> bool {
@@ -431,16 +427,7 @@ fn has_valid_percent_encoding(data_url: &str) -> bool {
     let encoded_body = encoded_body
         .split_once('#')
         .map_or(encoded_body, |(body, _)| body);
-    let mut bytes = encoded_body.bytes();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%'
-            && (!bytes.next().is_some_and(|byte| byte.is_ascii_hexdigit())
-                || !bytes.next().is_some_and(|byte| byte.is_ascii_hexdigit()))
-        {
-            return false;
-        }
-    }
-    true
+    percent::decode_strict(encoded_body.as_bytes()).is_some()
 }
 
 fn normalize_px_attribute(name: &str, value: &str) -> Option<String> {
@@ -1201,7 +1188,7 @@ mod tests {
         let svg = r#"<svg><text style="font-family:&quot;a;b&quot;,sans-serif;--data:url(data:image/png;base64,AAAA);stroke:#333"/></svg>"#;
 
         let out = sanitize_element_attributes(svg);
-        roxmltree::Document::parse(&out).expect("sanitized style must remain valid XML");
+        stencil_xml::Document::parse(&out).expect("sanitized style must remain valid XML");
 
         assert!(
             out.contains("font-family:&quot;a;b&quot;,sans-serif"),

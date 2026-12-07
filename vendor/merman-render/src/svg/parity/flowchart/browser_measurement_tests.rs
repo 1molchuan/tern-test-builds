@@ -203,9 +203,9 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
                 .join(format!("{name}.svg")),
         )
         .unwrap();
-        let actual = roxmltree::Document::parse(&svg).unwrap();
-        let expected = roxmltree::Document::parse(&reference).unwrap();
-        let identities = |document: &roxmltree::Document<'_>| {
+        let actual = stencil_xml::Document::parse(&svg).unwrap();
+        let expected = stencil_xml::Document::parse(&reference).unwrap();
+        let identities = |document: &stencil_xml::Document<'_>| {
             let mut ids = document
                 .descendants()
                 .filter_map(|n| {
@@ -224,7 +224,7 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         if name.ends_with("newshapesset6_lr_md_html_false_094") {
             // Joining outer lines restores only the whitespace introduced by wrapping.
             // Inner spans retain their literal text, including escaped <strong> markup.
-            let labels = |document: &roxmltree::Document<'_>| {
+            let labels = |document: &stencil_xml::Document<'_>| {
                 document
                     .descendants()
                     .filter(|n| n.has_tag_name("text"))
@@ -271,14 +271,14 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
                     "{name}/{id}: {attribute}"
                 );
             }
-            let commands = |n: roxmltree::Node<'_, '_>| {
+            let commands = |n: stencil_xml::Node<'_, '_>| {
                 n.attribute("d")
                     .unwrap()
                     .chars()
                     .filter(char::is_ascii_uppercase)
                     .collect::<String>()
             };
-            let coordinates = |n: roxmltree::Node<'_, '_>| {
+            let coordinates = |n: stencil_xml::Node<'_, '_>| {
                 number
                     .find_iter(n.attribute("d").unwrap())
                     .map(|m| m.as_str().parse::<f64>().unwrap())

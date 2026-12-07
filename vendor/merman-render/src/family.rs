@@ -2225,7 +2225,7 @@ mod tests {
     }
 
     fn decode_edge_label_positions(svg: &str) -> std::collections::HashMap<String, (f64, f64)> {
-        let document = roxmltree::Document::parse(svg).expect("valid flowchart SVG");
+        let document = stencil_xml::Document::parse(svg).expect("valid flowchart SVG");
         let mut positions = std::collections::HashMap::new();
         for edge_label in document.descendants().filter(|node| {
             node.has_tag_name("g")
@@ -3126,7 +3126,7 @@ A self-loop-edge@-->|self loop semantic owner keeps wrapped label rows through t
         };
 
         assert!(!rendered_svg.contains("cyclic-special"), "{}", rendered_svg);
-        let document = roxmltree::Document::parse(&rendered_svg).expect("valid self-loop SVG");
+        let document = stencil_xml::Document::parse(&rendered_svg).expect("valid self-loop SVG");
         let logical_path = document.descendants().any(|node| {
             node.has_tag_name("path") && node.attribute("data-id") == Some("self-loop-edge")
         });
@@ -3261,7 +3261,7 @@ linkStyle 0 font-size:12px,font-style:italic
             svg
         };
 
-        let document = roxmltree::Document::parse(&rendered_svg).expect("valid Swimlane SVG");
+        let document = stencil_xml::Document::parse(&rendered_svg).expect("valid Swimlane SVG");
         let label_group = document
             .descendants()
             .find(|node| {
