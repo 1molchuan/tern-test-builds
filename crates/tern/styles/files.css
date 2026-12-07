@@ -29,7 +29,6 @@
 }
 /* the content follows the font size (view/zoom.rs); the pane's width (--ft-w, the stage's margin) and its grip stay window px */
 .ft-head,
-.ft-tabs,
 .ft-filter,
 .ft-main,
 .ft-foot {
@@ -52,7 +51,6 @@
 		background: none;
 		box-shadow: none;
 		.ft-head,
-		.ft-tabs,
 		.ft-foot {
 			box-shadow: none;
 		}
@@ -98,11 +96,11 @@
 	   comes back from that fade */
 	transition: opacity 0.2s var(--ease);
 	&.enter {
-		> :is(.ft-head, .ft-tabs, .ft-filter, .ft-foot),
+		> :is(.ft-head, .ft-filter, .ft-foot),
 		> .ft-main > * {
 			animation: ft-arrive 0.22s var(--out) both;
 		}
-		> :is(.ft-tabs, .ft-filter) {
+		> .ft-filter {
 			animation-delay: 0.03s;
 		}
 		> .ft-main > * {
@@ -345,56 +343,106 @@
 	}
 }
 
-/* ---------- tabs: Files · Changes · Refs (view/files/mod.rs), shown only in a git checkout. A git tab's body (.ft-tab, styled by
-   git-inspector.css and the Refs tab's sheet) lies over the tree, which stays laid out but hidden (rows and scroll survive the switch);
-   the tree's header tools and filter are the Files tab's */
-.ft-tabs {
-	height: 30px;
-	flex: none;
+/* ---------- views: Files · Changes · Branches & tags (view/files/switch.rs), offered only in a git checkout (.on). They
+   drop out of the header's Hide button as one body with it (.open on both): the button takes the body's face and squares
+   its foot, and the column hangs from it, right-aligned, its corner under the button square and a concave shoulder
+   joining the two (-stencil-bridge). The column unrolls downward as its rows arrive one after another; it folds back
+   faster, the rows together. A git tab's body (.ft-tab, styled by git-inspector.css and the Refs tab's sheet) lies over
+   the tree, which stays laid out but hidden (rows and scroll survive the switch); the tree's header tools and filter are
+   the Files tab's */
+.ft .ft-hide.open {
+	color: var(--t1);
+	background: var(--pop-face);
+	border-radius: 6px 6px 0 0;
+	-stencil-bridge: bridge(--ft-views bottom 6px 2px);
+}
+.ft-views {
+	position: absolute;
+	z-index: 20;
+	top: calc(50% + var(--ft-hb) / 2);
+	right: var(--ft-he);
 	display: none;
-	align-items: center;
-	gap: 2px;
-	padding: 0 8px;
-	box-shadow: inset 0 -1px 0 var(--l1);
+	flex-direction: column;
+	gap: 1px;
+	min-width: 176px;
+	padding: 4px;
+	border-radius: 7px 0 7px 7px;
+	background: var(--pop-face);
+	box-shadow:
+		0 12px 28px -12px rgb(0 0 0/45%),
+		0 3px 8px -4px rgb(0 0 0/25%);
+	-stencil-bridge-name: --ft-views;
+	opacity: 0;
+	clip-path: inset(0 -32px 100% -32px);
+	transition:
+		opacity 0.12s var(--ease),
+		clip-path 0.14s var(--ease);
 	&.on {
 		display: flex;
 	}
-}
-.ft-t {
-	width: 28px;
-	height: 22px;
-	border-radius: 6px;
-	display: grid;
-	place-items: center;
-	color: var(--t3);
-	transition:
-		background 0.15s var(--ease),
-		color 0.15s var(--ease),
-		transform 0.3s var(--out);
-	.ico {
-		width: 14px;
-		height: 14px;
-	}
-	&:hover {
-		color: var(--t1);
-		background: var(--l1);
+	&.open {
+		opacity: 1;
+		clip-path: inset(0 -32px -48px -32px);
 		transition:
-			background 0s,
-			color 0s,
-			transform 0.3s var(--out);
+			opacity 0.16s var(--ease),
+			clip-path 0.3s var(--out);
 	}
-	&:active {
-		transition: transform 0.1s var(--out);
+	.ft-view {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		height: 28px;
+		padding: 0 10px 0 8px;
+		border: none;
+		border-radius: 4px;
+		background-color: transparent;
+		font: 13px var(--sans);
+		color: var(--t2);
+		white-space: nowrap;
+		cursor: default;
+		opacity: 0;
+		transform: translateY(-4px);
+		transition:
+			opacity 0.1s var(--ease),
+			transform 0.14s var(--ease),
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			flex: none;
+			width: 14px;
+			height: 14px;
+			color: var(--t3);
+		}
+		&:hover,
+		&:focus-visible {
+			outline: none;
+			color: var(--t1);
+			background-color: var(--l2);
+		}
+		&.on {
+			color: var(--t1);
+			background-color: rgb(from var(--accent) r g b/10%);
+			.ico {
+				color: var(--accent-ink);
+			}
+		}
 	}
-	&.on {
-		color: var(--t1);
-		background: var(--l2);
-	}
-	&:focus-visible {
-		outline: none;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	&.open .ft-view {
+		opacity: 1;
+		transform: none;
+		transition:
+			opacity 0.2s var(--ease) calc(40ms + var(--i) * 24ms),
+			transform 0.3s var(--out) calc(40ms + var(--i) * 24ms),
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		&:hover,
+		&:focus-visible {
+			transition:
+				opacity 0.2s var(--ease),
+				transform 0.3s var(--out),
+				background-color 0s,
+				color 0s;
+		}
 	}
 }
 .ft-tab {

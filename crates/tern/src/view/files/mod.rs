@@ -10,8 +10,9 @@
 //!
 //! Tabs: **Files** (the tree), **Changes** (the working tree's staging
 //! lists and commit composer, [`crate::view::git::changes`]) and **Refs**
-//! (the ref digest, [`crate::view::git::refs`]). The strip shows only while
-//! the pane follows a git checkout ([`crate::view::git::focused_root`]);
+//! (the ref digest, [`crate::view::git::refs`]). They drop down from the
+//! header's Hide button ([`switch`]) only while the pane follows a git
+//! checkout ([`crate::view::git::focused_root`]);
 //! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
 //! over the tree, which stays laid out (hidden, not removed), so coming
 //! back finds its rows and scroll as they were; the tree's keys apply on
@@ -22,7 +23,7 @@
 //! ```text
 //! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows)
 //!   header.ft-head  glyph · root name · host chip · pin · new file · collapse · more · hide
-//!   div.ft-tabs[role=tablist]  Files · Changes · Refs (shown in a git checkout)
+//!     div.ft-views[role=tablist]  Files · Changes · Branches & tags, dropped from hide ([`switch`])
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main                 a retained fragment ([`sync_retention`])
 //!     div.ft-body[role=tree]   the scroller: div.rows virtual container (rows.rs)
@@ -54,6 +55,7 @@ pub mod menu;
 pub mod ops;
 pub mod phone;
 pub mod rows;
+mod switch;
 
 use std::{
 	collections::HashMap,
@@ -157,15 +159,19 @@ pub struct TreeView {
 	pub root:     NodeId,
 	/// The header's folder glyph.
 	glyph:        NodeId,
-	/// The tab strip.
+	/// The views' column under the Hide button (`role=tablist`).
 	tabs:         NodeId,
-	/// Its Files, Changes and Refs buttons.
+	/// Its Files, Changes and Refs rows.
 	tab_buttons:  [NodeId; 3],
+	/// The Hide button, the views' door.
+	hide:         NodeId,
+	/// The view switcher.
+	switch:       switch::Switch,
 	/// The Changes tab's body.
 	changes:      NodeId,
 	/// The Refs tab's body.
 	refs:         NodeId,
-	/// The tab shown and whether the strip shows, as last drawn.
+	/// The tab shown and whether the pane offers its views, as last drawn.
 	tab_shown:    Option<(FilesTab, bool)>,
 	/// The header (`.pinned` while the pin shows at rest).
 	header:       NodeId,
@@ -355,7 +361,7 @@ pub fn show_tab(app: &mut Tern, tab: FilesTab) {
 	app.render();
 }
 
-/// Brings the strip and the bodies to the tab shown.
+/// Brings the views' column and the bodies to the tab shown.
 fn sync_tabs(app: &mut Tern) {
 	let repo = in_repo(app);
 	let shown = (tab(app), repo);
@@ -365,9 +371,14 @@ fn sync_tabs(app: &mut Tern) {
 	let had_focus = has_focus(app);
 	app.tree.tab_shown = Some(shown);
 	let t = &app.tree;
-	let (root, tabs, buttons) = (t.root, t.tabs, t.tab_buttons);
+	let (root, tabs, buttons, hide) = (t.root, t.tabs, t.tab_buttons, t.hide);
 	let ui = &mut app.ui;
 	ui.toggle_class(tabs, "on", repo);
+	if repo {
+		ui.set_attr(hide, "aria-haspopup", "true");
+	} else {
+		ui.remove_attr(hide, "aria-haspopup");
+	}
 	for (button, of) in buttons.into_iter().zip(TABS) {
 		let on = of == shown.0;
 		ui.toggle_class(button, "on", on);
@@ -376,13 +387,16 @@ fn sync_tabs(app: &mut Tern) {
 	stencil_kit::focus::rove(ui, tabs);
 	ui.toggle_class(root, "t-changes", shown.0 == FilesTab::Changes);
 	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
-	// Focus stays in the pane, on the tab now shown (on the strip while
-	// its arrows move through it).
-	let on_strip = app
+	if !repo {
+		switch::fold(app);
+	}
+	// Focus stays in the pane, on the tab now shown (on the views while
+	// their arrows move through them).
+	let on_views = app
 		.ui
 		.focused()
 		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == tabs));
-	if had_focus && !on_strip {
+	if had_focus && !on_views {
 		focus_tab(app);
 	}
 }
@@ -422,18 +436,18 @@ fn mount(app: &mut Tern) {
 					<span ref=plugins class="ft-plugins"/>
 					<button class="icon-btn ft-hb ft-rv" title={stencil_i18n::tr!("files_carly.files_mod.more")} aria-label={stencil_i18n::tr!("files_carly.files_mod.more")}
 						on:click={|app: &mut Tern, ev| menu::more(app, ev.current)}><i:more/></button>
-					<button class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
+					<button ref=hide class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
 						on:click={|app: &mut Tern, _| toggle(app)}><i:sidebar/></button>
 				</div>
+				<div ref=tabs class="ft-views" role="tablist" aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
+					<button ref=t_files class="ft-view" role="tab" aria-selected="true" style="--i:0"
+						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Files)}><i:files/><span>{stencil_i18n::tr!("files_carly.files_mod.files")}</span></button>
+					<button ref=t_changes class="ft-view" role="tab" aria-selected="false" style="--i:1"
+						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Changes)}><i:diff/><span>{stencil_i18n::tr!("files_carly.files_mod.changes")}</span></button>
+					<button ref=t_refs class="ft-view" role="tab" aria-selected="false" style="--i:2"
+						on:click={|app: &mut Tern, _| switch::choose(app, FilesTab::Refs)}><i:branch/><span>{stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")}</span></button>
+				</div>
 			</header>
-			<div ref=tabs class="ft-tabs" role="tablist" aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
-				<button ref=t_files class="icon-btn ft-t" role="tab" aria-selected="true" title={stencil_i18n::tr!("files_carly.files_mod.files")} aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}
-					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Files)}><i:files/></button>
-				<button ref=t_changes class="icon-btn ft-t" role="tab" aria-selected="false" title={stencil_i18n::tr!("files_carly.files_mod.changes")} aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")}
-					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Changes)}><i:diff/></button>
-				<button ref=t_refs class="icon-btn ft-t" role="tab" aria-selected="false" title={stencil_i18n::tr!("files_carly.files_mod.branches_and_tags")} aria-label={stencil_i18n::tr!("files_carly.files_mod.refs")}
-					on:click={|app: &mut Tern, _| show_tab(app, FilesTab::Refs)}><i:branch/></button>
-			</div>
 			<div ref=filter class="ft-filter" hidden="true">
 				<i:funnel/>
 				<input ref=input type="text" placeholder={stencil_i18n::tr!("files_carly.files_mod.filter_files")} spellcheck="false" aria-label={stencil_i18n::tr!("files_carly.files_mod.filter_files")}/>
@@ -467,6 +481,7 @@ fn mount(app: &mut Tern) {
 	t.glyph = r.glyph;
 	t.tabs = r.tabs;
 	t.tab_buttons = [r.t_files, r.t_changes, r.t_refs];
+	t.hide = r.hide;
 	t.changes = r.changes;
 	t.refs = r.refs;
 	t.name = r.name;
@@ -484,7 +499,8 @@ fn mount(app: &mut Tern) {
 	t.state = r.state;
 	t.main = r.main;
 	t.items = Some(items);
-	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Row);
+	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Column);
+	switch::attach(app);
 	input::attach(app);
 	drag::attach(app);
 	filetree::restore_tab(&mut app.session);
@@ -680,6 +696,7 @@ pub fn sync(app: &mut Tern) {
 		// No pointer rests on a hidden row, and the keys go back to the
 		// block.
 		app.tree.hover = None;
+		switch::fold(app);
 		if has_focus(app) {
 			app.ui.blur();
 			super::stage::focus_grid(app);

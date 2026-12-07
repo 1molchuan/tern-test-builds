@@ -3,7 +3,9 @@
 ready
 files fixture git
 ready
-click ".ft-t[aria-label=Changes]"
+click .ft-hide right
+wait 400
+click ".ft-views .ft-view:nth-child(2)"
 git wait
 hover ".ki-row.ki-file[data-path='src/view/rows.rs'] .ki-name"
 wait 1000

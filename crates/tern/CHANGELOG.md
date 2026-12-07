@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - Pane cards in Tiles and with Islands have rounder corners
 - Scrolled into a folder, the Files pane names the folders you're in on one line at its top instead of pinning a row for each; click one to fold it
 - The Files pane's footer no longer shows the branch; the Branch widget does
+- The Files pane's Files, Changes and Branches & tags views drop down from its Hide button when you rest the pointer on it or right-click it, instead of taking a row of tabs
 
 #### omp & agent chats
 
