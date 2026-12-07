@@ -53,6 +53,7 @@ pub mod account;
 pub mod acp;
 #[cfg(native)]
 pub mod activity;
+pub mod agent_snapshot;
 #[cfg(desktop)]
 pub mod agents;
 #[cfg(desktop)]

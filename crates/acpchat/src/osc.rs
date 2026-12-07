@@ -25,6 +25,8 @@ pub const STATUS_CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 /// The most bytes a status `msg` carries before base64 (the protocol's
 /// decoded limit).
 const STATUS_MSG_MAX: usize = 2048;
+/// The most bytes a status `model` carries (the protocol's limit).
+const STATUS_MODEL_MAX: usize = 96;
 
 /// The user variable naming the open session (`<agent>:<session>`).
 pub const SESSION_VAR: &str = "tern_acp_session";
@@ -82,11 +84,30 @@ impl Kind {
 	}
 }
 
+/// Optional metadata on a program status (OSC 7501) report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusMeta<'a> {
+	/// Active model id or name (sanitized to protocol-safe ASCII, at most 96
+	/// bytes).
+	pub model:  Option<&'a str>,
+	/// Token count for the active or finished turn (emitted when > 0 on
+	/// `working`, `blocked`, `done`, or `error`).
+	pub tokens: Option<u64>,
+}
+
 /// OSC 7501: the program status report `state=<state>[:kind=<kind>]:app=<app>
-/// [:msg=<base64>]`, terminated by ST. `kind` goes with [`State::Blocked`]
-/// only and `msg` with blocked and error only, as one control-free line of at
-/// most 2048 bytes (dropped when nothing printable remains).
-pub fn status(state: State, kind: Option<Kind>, app: &str, msg: Option<&str>) -> Vec<u8> {
+/// [:msg=<base64>][:model=<model>][:tokens=<n>]`, terminated by ST. `kind`
+/// goes with [`State::Blocked`] only, `msg` with blocked and error only (one
+/// control-free line of at most 2048 bytes, dropped when nothing printable
+/// remains), and `tokens` with `working`, `blocked`, `done` and `error` when
+/// non-zero.
+pub fn status(
+	state: State,
+	kind: Option<Kind>,
+	app: &str,
+	msg: Option<&str>,
+	meta: StatusMeta<'_>,
+) -> Vec<u8> {
 	let mut body = format!("state={}", state.name());
 	if state == State::Blocked
 		&& let Some(kind) = kind
@@ -106,7 +127,37 @@ pub fn status(state: State, kind: Option<Kind>, app: &str, msg: Option<&str>) ->
 		body.push_str(":msg=");
 		body.push_str(&STANDARD.encode(line));
 	}
+	if let Some(model) = meta.model.and_then(status_model) {
+		body.push_str(":model=");
+		body.push_str(&model);
+	}
+	if matches!(state, State::Working | State::Blocked | State::Done | State::Error)
+		&& let Some(tokens) = meta.tokens.filter(|&n| n > 0)
+	{
+		body.push_str(":tokens=");
+		body.push_str(&tokens.to_string());
+	}
 	format!("\x1b]7501;{body}\x1b\\").into_bytes()
+}
+
+/// Sanitizes `model` to OSC 7501 `model` characters (`alnum | _ | . | + | - |
+/// /`), mapping whitespace and `:` to `-`, capped at [`STATUS_MODEL_MAX`]
+/// bytes.
+fn status_model(model: &str) -> Option<String> {
+	let clean: String = model
+		.chars()
+		.filter_map(|c| {
+			if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-' | '/') {
+				Some(c)
+			} else if c.is_ascii_whitespace() || c == ':' {
+				Some('-')
+			} else {
+				None
+			}
+		})
+		.take(STATUS_MODEL_MAX)
+		.collect();
+	(!clean.is_empty()).then_some(clean)
 }
 
 /// `text` as one line without control characters, whitespace runs collapsed,
@@ -239,24 +290,49 @@ mod tests {
 
 	#[test]
 	fn reports_carry_kind_and_msg_only_where_the_protocol_reads_them() {
+		let empty = StatusMeta::default();
 		assert_eq!(
-			status(State::Working, None, "claude", Some("x")),
+			status(State::Working, None, "claude", Some("x"), empty),
 			b"\x1b]7501;state=working:app=claude\x1b\\"
 		);
 		assert_eq!(
-			status(State::Done, Some(Kind::Question), "claude", None),
+			status(State::Done, Some(Kind::Question), "claude", None, empty),
 			b"\x1b]7501;state=done:app=claude\x1b\\"
 		);
-		let blocked = status(State::Blocked, Some(Kind::Permission), "codex", Some("Run npm test"));
+		let blocked =
+			status(State::Blocked, Some(Kind::Permission), "codex", Some("Run npm test"), empty);
 		assert!(blocked.starts_with(b"\x1b]7501;state=blocked:kind=permission:app=codex:msg="));
 		assert_eq!(msg_of(&blocked).as_deref(), Some("Run npm test"));
-		let error = status(State::Error, None, "gemini", Some("  quota\n\texceeded \x07 "));
+		let error = status(State::Error, None, "gemini", Some("  quota\n\texceeded \x07 "), empty);
 		assert_eq!(msg_of(&error).as_deref(), Some("quota exceeded"));
 		assert_eq!(
-			status(State::Error, None, "gemini", Some(" \n ")),
+			status(State::Error, None, "gemini", Some(" \n "), empty),
 			b"\x1b]7501;state=error:app=gemini\x1b\\"
 		);
 		assert_eq!(STATUS_CLEAR, b"\x1b]7501;state=clear\x1b\\");
+	}
+
+	#[test]
+	fn reports_carry_sanitized_model_and_nonzero_tokens() {
+		let meta = StatusMeta { model: Some("Claude Opus 4.5"), tokens: Some(182_000) };
+		assert_eq!(
+			status(State::Working, None, "omp", None, meta),
+			b"\x1b]7501;state=working:app=omp:model=Claude-Opus-4.5:tokens=182000\x1b\\"
+		);
+		// Idle drops tokens; zero tokens is omitted.
+		assert_eq!(
+			status(State::Idle, None, "omp", None, meta),
+			b"\x1b]7501;state=idle:app=omp:model=Claude-Opus-4.5\x1b\\"
+		);
+		assert_eq!(
+			status(State::Done, None, "omp", None, StatusMeta {
+				model:  Some("anthropic:claude/opus"),
+				tokens: Some(0),
+			}),
+			b"\x1b]7501;state=done:app=omp:model=anthropic-claude/opus\x1b\\"
+		);
+		let long = "a".repeat(120);
+		assert_eq!(status_model(&long).map(|s| s.len()), Some(STATUS_MODEL_MAX));
 	}
 
 	#[test]
@@ -267,7 +343,7 @@ mod tests {
 		assert!(line.starts_with(&"a".repeat(2000)));
 		assert!(line.ends_with('é'));
 		assert_eq!(status_line("one\r\ntwo"), Some("one two".to_owned()));
-		let app = status(State::Idle, None, "my:app;x", None);
+		let app = status(State::Idle, None, "my:app;x", None, StatusMeta::default());
 		assert_eq!(app, b"\x1b]7501;state=idle:app=myappx\x1b\\");
 	}
 

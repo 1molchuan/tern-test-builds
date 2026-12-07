@@ -60,7 +60,7 @@ use stencil_system::{AppPhase, Notification, NotificationAction, NotificationCha
 
 use super::{Tern, inbox::Row};
 use crate::{
-	attention::{self, Answer, Approval},
+	attention::{self, Answer, Prompt},
 	inbox::{Entry, notice_body},
 	session::{
 		Alert, Session,
@@ -378,14 +378,14 @@ impl Answer {
 	/// What the notification says once answered.
 	fn outcome(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Once => tr!("phone.notices.allowed_once"),
+			Self::Once | Self::Option(_) => tr!("phone.notices.allowed_once"),
 			Self::Session => tr!("phone.notices.allowed_for_this_session"),
 			Self::Deny => tr!("phone.notices.denied"),
 		}
 	}
 }
 
-impl Approval {
+impl Prompt {
 	/// The notification's buttons for it. The answers that let the program
 	/// go on need the device unlocked; denying and opening Tern do not.
 	fn actions(&self) -> Vec<NotificationAction> {
@@ -405,9 +405,9 @@ impl Approval {
 }
 
 /// The approval pane `pane`'s program waits on, if it asks one
-/// ([`attention::approval`]).
-fn approval(s: &Session, pane: u64) -> Option<Approval> {
-	attention::approval(s.pane(pane)?.term.as_ref()?.screen())
+/// ([`attention::prompt`]).
+fn approval(s: &Session, pane: u64) -> Option<Prompt> {
+	attention::prompt(s.pane(pane)?.term.as_ref()?.screen(), "").filter(Prompt::is_tool_approval)
 }
 
 /// Answers the approval pane `pane` waits on from its notification; false
@@ -416,11 +416,16 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 	let Some(asked) = approval(&app.session, pane) else {
 		return false;
 	};
-	let event = asked.event(answer);
+	let events = asked.events(answer);
+	if events.is_empty() {
+		return false;
+	}
 	let Some(term) = app.session.pane_mut(pane).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
-	term.respond(|s| s.surface_event(&event));
+	for event in events {
+		term.respond(|s| s.surface_event(&event));
+	}
 	let label = app.session.pane(pane).map_or_default(|p| p.label());
 	let body = if answer == Answer::Deny {
 		String::from(answer.outcome())
@@ -612,8 +617,20 @@ mod tests {
 
 	#[test]
 	fn the_answers_that_let_a_program_go_on_need_the_device_unlocked() {
-		let asked =
-			Approval { surface: String::from("s:1"), node: String::from("n"), scopes: true };
+		let make = |scopes| Prompt {
+			kind: attention::AskKind::Permission,
+			text: String::from("Allow?"),
+			short: String::from("Allow?"),
+			detail: None,
+			options: Vec::new(),
+			scopes,
+			action: attention::PromptAction::ToolApproval {
+				surface: String::from("s:1"),
+				node: String::from("n"),
+				scopes,
+			},
+		};
+		let asked = make(true);
 		let flags: Vec<_> = asked
 			.actions()
 			.into_iter()
@@ -625,7 +642,7 @@ mod tests {
 			(String::from("deny"), false),
 			(String::from("open"), false),
 		]);
-		let plain = Approval { scopes: false, ..asked };
+		let plain = make(false);
 		let ids: Vec<_> = plain.actions().into_iter().map(|a| a.id).collect();
 		assert_eq!(ids, ["allow-once", "deny", "open"]);
 	}

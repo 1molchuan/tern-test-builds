@@ -220,7 +220,16 @@ private final class Activities: Sendable {
 			running = self.running(grant: grant)
 		}
 		if let running {
-			let fallback = LocalizedStringResource(String.LocalizationValue(text.phase.fallback))
+			let alertText: String = {
+				if let askText = text.ask?.text, !askText.isEmpty {
+					return askText
+				}
+				if !text.message.isEmpty {
+					return text.message
+				}
+				return text.phase.fallback
+			}()
+			let body = LocalizedStringResource(String.LocalizationValue(alertText))
 			jobs.yield {
 				// A state shown that does not open (a push the host did not
 				// seal) has no place in the order: anything of the host's
@@ -231,7 +240,7 @@ private final class Activities: Sendable {
 				}
 				await running.update(
 					content,
-					alertConfiguration: alert ? AlertConfiguration(title: "Tern", body: fallback, sound: .default) : nil)
+					alertConfiguration: alert ? AlertConfiguration(title: "Tern", body: body, sound: .default) : nil)
 			}
 			return .shown
 		}

@@ -348,15 +348,127 @@ check(
 check(
 	scene(state("waiting", text: "\"host\":\"studio\","), label: "").host == nil,
 	"a key stored without a label shows no host, never the text's")
-let secondVersion = TernActivityState(
-	state: "waiting", working: 0, waiting: 2, since: 0, seq: 1,
-	sealed: seal(
-		"{\"v\":2,\"host\":\"devbox\",\"state\":\"waiting\",\"working\":0,\"waiting\":2,\"since\":0,\"seq\":1}", key: liveKey,
-		grant: live.grant, id: live.id, kind: live.kind))
-let foreign = scene(secondVersion)
+for badVersion in [0, 3, 99] {
+	let unknownVersion = TernActivityState(
+		state: "waiting", working: 0, waiting: 2, since: 0, seq: 1,
+		sealed: seal(
+			"{\"v\":\(badVersion),\"host\":\"devbox\",\"state\":\"waiting\",\"working\":0,\"waiting\":2,\"since\":0,\"seq\":1}",
+			key: liveKey, grant: live.grant, id: live.id, kind: live.kind))
+	let foreign = scene(unknownVersion)
+	check(
+		!foreign.isOpen && foreign.message == "2 agents need you" && foreign.ask == nil,
+		"a text of unknown version \(badVersion) falls back to the clear sentence")
+}
+
+// Live Activity v2: multi-agent working, structured questions, display-only
+// asks, finished-turn receipts and formatters.
+func sealV2(_ plaintext: String, state: String, working: Int = 1, waiting: Int = 0) -> TernActivityState {
+	TernActivityState(
+		state: state, working: working, waiting: waiting, since: 1_794_330_000, seq: 42,
+		sealed: seal(plaintext, key: liveKey, grant: live.grant, id: live.id, kind: live.kind), at: 1_794_330_042)
+}
+
+let v2WorkingJSON = """
+	{"v":2,"host":"studio","label":"omp · stencil","title":"Migrating Live Activities to v2",\
+	"message":"Editing views","state":"working","working":3,"waiting":0,\
+	"since":1794330000,"at":1794330042,"seq":42,\
+	"agents":[\
+	{"app":"omp","vendor":"anthropic","model":"Opus 4.5","state":"working","since":1794330000,"step":"editing store.rs","progress":60,"tokens":182400,"subs":2},\
+	{"app":"codex","vendor":"openai","model":"GPT-5","state":"working","since":1794330010,"step":"running tests","progress":40,"tokens":64000,"subs":1},\
+	{"app":"omp","vendor":"anthropic","model":"Haiku 4.5","state":"finished","since":1794330020,"step":"indexed symbols","progress":100,"tokens":21400,"subs":0}]}
+	"""
+let v2Working = scene(sealV2(v2WorkingJSON, state: "working", working: 3, waiting: 0))
+check(v2Working.isOpen && v2Working.phase == .working, "v2 working multi-agent text opens")
+check(v2Working.headline == "Migrating Live Activities to v2", "v2 working headline prefers title over message")
+check(v2Working.agents.count == 3, "v2 working decodes all 3 agents")
 check(
-	!foreign.isOpen && foreign.message == "2 agents need you" && foreign.ask == nil,
-	"a text of another version falls back to the clear sentence")
+	v2Working.lead?.vendor == "anthropic" && v2Working.lead?.model == "Opus 4.5"
+		&& v2Working.lead?.step == "editing store.rs" && v2Working.lead?.progress == 60
+		&& v2Working.lead?.tokens == 182_400 && v2Working.lead?.subs == 2,
+	"v2 lead agent fields decode cleanly")
+check(v2Working.totalSubagents == 3, "totalSubagents sums subs across all agents")
+check(v2Working.totalTokens == 267_800, "totalTokens sums tokens across all agents")
+check(v2Working.leadProgress == 0.5, "leadProgress averages working agents' progress (60 and 40 -> 0.5)")
+check(v2Working.spoken.contains("Opus 4.5") && v2Working.spoken.contains("Migrating Live Activities to v2"),
+	"v2 working VoiceOver includes headline and models")
+
+let v2QuestionJSON = """
+	{"v":2,"host":"studio","label":"omp · api","message":"Waiting for input",\
+	"state":"waiting","working":1,"waiting":1,"since":1794330000,"at":1794330042,"seq":43,\
+	"agents":[{"app":"omp","vendor":"anthropic","model":"Opus 4.5","state":"waiting","since":1794330000,"tokens":91000}],\
+	"ask":{"id":"ask-db","kind":"question","text":"Which database should sessions use?",\
+	"short":"Which DB?","detail":"SQLite keeps one file; Postgres scales out",\
+	"scopes":false,"options":["SQLite","Postgres"],"expires":1794330600}}
+	"""
+let v2Question = scene(sealV2(v2QuestionJSON, state: "waiting", working: 1, waiting: 1))
+check(v2Question.isOpen && v2Question.phase == .waiting, "v2 waiting question opens")
+check(v2Question.headline == "Which database should sessions use?", "v2 waiting headline prefers ask.text")
+check(v2Question.questionShort == "Which DB?", "v2 questionShort uses ask.short")
+check(v2Question.questionDetail == "SQLite keeps one file; Postgres scales out", "v2 questionDetail uses ask.detail")
+check(
+	v2Question.ask?.id == "ask-db" && v2Question.ask?.kind == .question
+		&& v2Question.ask?.options == ["SQLite", "Postgres"],
+	"v2 question ask is answerable with kind and options")
+let v2QuestionExpired = scene(
+	sealV2(v2QuestionJSON, state: "waiting", working: 1, waiting: 1),
+	at: Date(timeIntervalSince1970: 1_794_330_600))
+check(
+	v2QuestionExpired.ask == nil && v2QuestionExpired.prompt?.text == "Which database should sessions use?"
+		&& v2QuestionExpired.headline == "Which database should sessions use?",
+	"an expired v2 ask hides buttons while keeping prompt text for display")
+
+let v2DisplayOnlyJSON = """
+	{"v":2,"host":"studio","label":"omp · api","message":"Waiting",\
+	"state":"waiting","working":0,"waiting":1,"since":1794330000,"at":1794330042,"seq":44,\
+	"ask":{"kind":"question","text":"Review migration plan in terminal","short":"Review?","expires":1794330600}}
+	"""
+let v2DisplayOnly = scene(sealV2(v2DisplayOnlyJSON, state: "waiting", working: 0, waiting: 1))
+check(
+	v2DisplayOnly.isOpen && v2DisplayOnly.ask == nil
+		&& v2DisplayOnly.prompt?.text == "Review migration plan in terminal"
+		&& v2DisplayOnly.headline == "Review migration plan in terminal"
+		&& v2DisplayOnly.questionShort == "Review?",
+	"a v2 ask without an id is display-only and not answerable")
+
+let v2EmptyIDJSON = """
+	{"v":2,"host":"studio","state":"waiting","working":0,"waiting":1,"since":1794330000,"seq":45,\
+	"ask":{"id":"","kind":"permission","text":"Confirm","expires":1794330600}}
+	"""
+check(
+	scene(sealV2(v2EmptyIDJSON, state: "waiting", working: 0, waiting: 1)).ask == nil,
+	"a v2 ask with an empty id is not answerable")
+
+let v2DoneJSON = """
+	{"v":2,"host":"studio","label":"omp · stencil","title":"Live Activity v2 upgrade",\
+	"message":"Finished turn","state":"finished","working":0,"waiting":0,\
+	"since":1794330000,"at":1794330843,"seq":46,\
+	"agents":[{"app":"omp","vendor":"anthropic","model":"Opus 4.5","state":"finished","since":1794330000}],\
+	"done":{"added":142,"removed":38,"files":9,"duration_s":843,"tokens":1200000,"cents":84}}
+	"""
+let v2Done = scene(sealV2(v2DoneJSON, state: "finished", working: 0, waiting: 0))
+check(v2Done.isOpen && v2Done.phase == .finished && v2Done.headline == "Live Activity v2 upgrade", "v2 finished opens with title")
+check(
+	v2Done.done?.added == 142 && v2Done.done?.removed == 38 && v2Done.done?.files == 9
+		&& v2Done.done?.durationS == 843 && v2Done.done?.tokens == 1_200_000 && v2Done.done?.cents == 84
+		&& v2Done.done?.hasMetrics == true,
+	"v2 finished decodes all receipt metrics")
+check(v2Done.spoken.contains("+142 -38") && v2Done.spoken.contains("$0.84"), "v2 finished VoiceOver includes receipt")
+
+check(
+	ActivityScene.formatTokens(950) == "950"
+		&& ActivityScene.formatTokens(21_400) == "21k"
+		&& ActivityScene.formatTokens(182_400) == "182k"
+		&& ActivityScene.formatTokens(1_240_000) == "1.2M",
+	"formatTokens formats raw, k and M counts")
+check(
+	ActivityScene.formatDuration(42) == "42s"
+		&& ActivityScene.formatDuration(843) == "14m 03s"
+		&& ActivityScene.formatDuration(3_725) == "1h 02m",
+	"formatDuration formats seconds, minutes and hours")
+check(
+	ActivityScene.formatCost(cents: 84) == "$0.84"
+		&& ActivityScene.formatCost(cents: 1_250) == "$12.50",
+	"formatCost formats cents as USD")
 
 // Cutting after a whole word.
 check(collapsed(" a  b\n\tc ") == "a b c", "runs of spaces and line breaks collapse to one space")

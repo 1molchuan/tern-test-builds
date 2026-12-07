@@ -11,6 +11,7 @@ import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -63,7 +64,7 @@ final class LiveUpdate {
     static final String EXTRA_GRANT = "so.stencil.platform.extra.LIVE_UPDATE_GRANT";
     /** The id of the approval answered (String). */
     static final String EXTRA_ASK = "so.stencil.platform.extra.LIVE_UPDATE_ASK";
-    /** The answer: allow-once or deny (String). */
+    /** The answer: allow-once, allow-session, deny, or opt:0..opt:3 (String). */
     static final String EXTRA_ANSWER = "so.stencil.platform.extra.LIVE_UPDATE_ANSWER";
 
     /** show's answer: the state shows, or a newer one does. */
@@ -301,10 +302,22 @@ final class LiveUpdate {
             builder.setTimeoutAfter(timeout);
         }
         if (running && state.ask != null) {
-            builder.addAction(answer(context, grant, state.ask, "allow-once",
-                    labels.get("allow", 0)))
-                    .addAction(answer(context, grant, state.ask, "deny",
-                            labels.get("deny", 0)));
+            if (state.askInfo != null && !state.askInfo.options.isEmpty()) {
+                int count = Math.min(state.askInfo.options.size(), 3);
+                for (int i = 0; i < count; i++) {
+                    builder.addAction(answer(context, grant, state.ask, "opt:" + i,
+                            state.askInfo.options.get(i)));
+                }
+            } else {
+                builder.addAction(answer(context, grant, state.ask, "allow-once",
+                        labels.get("allow", 0)));
+                if (state.askInfo != null && state.askInfo.scopes) {
+                    builder.addAction(answer(context, grant, state.ask, "allow-session",
+                            "Allow session"));
+                }
+                builder.addAction(answer(context, grant, state.ask, "deny",
+                        labels.get("deny", 0)));
+            }
         }
         if (running && Build.VERSION.SDK_INT >= PROMOTED_SDK) {
             Promoted.request(builder, state, labels);
@@ -368,11 +381,52 @@ final class LiveUpdate {
         static void request(Notification.Builder builder, LiveUpdateState state,
                 LiveUpdateState.Labels labels) {
             builder.getExtras().putBoolean(REQUEST_PROMOTED, true);
-            if (state.ask != null) {
+            if (state.shortChip != null && !state.shortChip.isEmpty()) {
+                builder.setShortCriticalText(state.shortChip);
+            } else if (state.ask != null) {
                 builder.setShortCriticalText(labels.get("ask", 0));
             }
             if (state.phase == LiveUpdateState.Phase.WORKING) {
-                builder.setStyle(new Notification.ProgressStyle().setProgressIndeterminate(true));
+                Notification.ProgressStyle style = new Notification.ProgressStyle();
+                int count = state.agents.size();
+                if (count > 0) {
+                    int segmentLength = 100 / count;
+                    for (LiveUpdateState.Agent agent : state.agents) {
+                        style.addProgressSegment(
+                                new Notification.ProgressStyle.Segment(segmentLength)
+                                        .setColor(vendorOrPhaseColor(agent)));
+                    }
+                    int progress = state.leadProgress();
+                    if (progress >= 0) {
+                        int total = segmentLength * count;
+                        style.setProgress((progress * total) / 100);
+                    } else {
+                        style.setProgressIndeterminate(true);
+                    }
+                } else {
+                    style.setProgressIndeterminate(true);
+                }
+                builder.setStyle(style);
+            }
+        }
+
+        private static int vendorOrPhaseColor(LiveUpdateState.Agent agent) {
+            switch (agent.vendor.toLowerCase(Locale.US)) {
+                case "anthropic": return 0xFFD97757;
+                case "openai": return 0xFF10A37F;
+                case "google": return 0xFF4285F4;
+                case "xai": return 0xFF71717A;
+                case "deepseek": return 0xFF4D6BFE;
+                case "mistral": return 0xFFFF7000;
+                case "meta": return 0xFF0668E1;
+                case "qwen": return 0xFF615CED;
+                default:
+                    switch (agent.phase) {
+                        case WAITING: return 0xFFF59E0B;
+                        case FINISHED: return 0xFF22C55E;
+                        case FAILED: return 0xFFEF4444;
+                        default: return 0xFF3B82F6;
+                    }
             }
         }
     }

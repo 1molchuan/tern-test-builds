@@ -63,6 +63,11 @@ public final class LiveUpdateStateTest {
         ordersBySealedSeqOnly(new File(args[1], "live-sealed"));
         showsStatesInOrder(new File(args[1], "live-order"));
         keepsItsOrderOnceForgotten(new File(args[1], "live-forgotten"));
+        v2MultiAgentWorking(keys);
+        v2WaitingQuestionAndDisplayOnlyAsk(keys);
+        v2FinishedTurnReceipt(keys);
+        v2CompactFormatters();
+        v2RejectsUnknownVersionsAndMalformedFields(keys);
         System.out.println("Android live update checks passed");
     }
 
@@ -249,8 +254,10 @@ public final class LiveUpdateStateTest {
             // Tampered with, cut short, and no payload at all.
             sealed.substring(0, 40) + flipped + sealed.substring(41),
             sealed.substring(0, sealed.length() - 4), "AAAA", "", "not base64url!",
-            // Opens, but is not version 1 of the text with all it must say.
-            seal(grant, good.replace("\"v\":1", "\"v\":2")),
+            // Opens, but is not version 1 or 2 of the text with all it must say.
+            seal(grant, good.replace("\"v\":1", "\"v\":3")),
+            seal(grant, good.replace("\"v\":1", "\"v\":99")),
+            seal(grant, good.replace("\"v\":1", "\"v\":0")),
             seal(grant, good.replace("\"state\":\"waiting\",", "")),
             seal(grant, good.replace("\"state\":\"waiting\"", "\"state\":7")),
             seal(grant, good.replace("\"working\":0", "\"working\":true")),
@@ -364,6 +371,232 @@ public final class LiveUpdateStateTest {
         check(!shows(store, at(next)), "a state shown again was not remembered");
         check(store.advance(grant, grant + ".pane-999", next + 1),
                 "the update's floor turned a newer notification away");
+    }
+
+    private static void v2MultiAgentWorking(PushStore keys) throws Exception {
+        // Multi-agent working without explicit title: summarizes agent + subagent counts and
+        // lists each agent's model, step, and compact token count.
+        String multi = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp\",\"state\":\"working\","
+                + "\"working\":3,\"waiting\":0,\"since\":1794330000,\"seq\":201,"
+                + "\"agents\":["
+                + "{\"app\":\"omp\",\"vendor\":\"anthropic\",\"model\":\"Opus 4.5\","
+                + "\"state\":\"working\",\"since\":1794330000,\"step\":\"editing store.rs\","
+                + "\"progress\":62,\"tokens\":182000,\"subs\":2},"
+                + "{\"app\":\"codex\",\"vendor\":\"openai\",\"model\":\"GPT-5\","
+                + "\"state\":\"working\",\"since\":1794330010,\"step\":\"reviewing diff\","
+                + "\"progress\":80,\"tokens\":64000,\"subs\":0}"
+                + "]}";
+        LiveUpdateState state = read(keys, multi);
+        check(state != null, "v2 multi-agent state was not read");
+        check(state.phase == LiveUpdateState.Phase.WORKING && state.running(),
+                "v2 multi-agent phase was not working");
+        check(state.agents.size() == 2, "expected 2 agents, got " + state.agents.size());
+        LiveUpdateState.Agent first = state.agents.get(0);
+        check("omp".equals(first.app) && "anthropic".equals(first.vendor)
+                && "Opus 4.5".equals(first.model) && first.progress == 62
+                && first.tokens == 182000L && first.subs == 2,
+                "first agent fields did not parse cleanly");
+        check(state.leadProgress() == 71,
+                "expected aggregate leadProgress 71, got " + state.leadProgress());
+        check("3 agents \u00b7 2 subagents".equals(state.title),
+                "unexpected multi-agent title: " + state.title);
+        check("Opus 4.5: editing store.rs (182k) \u00b7 GPT-5: reviewing diff (64k)"
+                .equals(state.text), "unexpected multi-agent text: " + state.text);
+        check(state.shortChip == null && state.ask == null,
+                "working state should not carry ask or shortChip");
+
+        // Single-agent working with explicit session title and indeterminate progress.
+        String single = "{\"v\":2,\"host\":\"devbox\",\"title\":\"Refactor auth\","
+                + "\"state\":\"working\",\"working\":1,\"waiting\":0,"
+                + "\"since\":1794330000,\"seq\":202,"
+                + "\"agents\":["
+                + "{\"app\":\"omp\",\"vendor\":\"anthropic\",\"model\":\"Opus 4.5\","
+                + "\"state\":\"working\",\"step\":\"editing store.rs\","
+                + "\"tokens\":182000,\"subs\":2}"
+                + "]}";
+        LiveUpdateState one = read(keys, single);
+        check(one != null, "v2 single-agent state was not read");
+        check("Refactor auth".equals(one.title), "explicit v2 title was lost: " + one.title);
+        check("Opus 4.5: editing store.rs \u00b7 182k tok \u00b7 2 subagents".equals(one.text),
+                "unexpected single-agent text: " + one.text);
+        check(one.leadProgress() == -1,
+                "agent without progress should be indeterminate: " + one.leadProgress());
+        check(one.agents.get(0).progress == -1, "absent progress should be -1");
+
+        // Agents list is capped at 4 even if more are supplied.
+        String five = "{\"v\":2,\"host\":\"devbox\",\"state\":\"working\",\"working\":5,"
+                + "\"waiting\":0,\"since\":1794330000,\"seq\":203,\"agents\":["
+                + "{\"model\":\"A1\",\"state\":\"working\"},"
+                + "{\"model\":\"A2\",\"state\":\"working\"},"
+                + "{\"model\":\"A3\",\"state\":\"working\"},"
+                + "{\"model\":\"A4\",\"state\":\"working\"},"
+                + "{\"model\":\"A5\",\"state\":\"working\"}"
+                + "]}";
+        LiveUpdateState capped = read(keys, five);
+        check(capped != null && capped.agents.size() == 4,
+                "agents array should cap at 4, got "
+                + (capped == null ? "null" : capped.agents.size()));
+    }
+
+    private static void v2WaitingQuestionAndDisplayOnlyAsk(PushStore keys) throws Exception {
+        long expires = NOW + 600;
+        String question = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp \u00b7 api\","
+                + "\"state\":\"waiting\",\"working\":0,\"waiting\":1,"
+                + "\"since\":1794330000,\"seq\":210,"
+                + "\"agents\":[{\"app\":\"omp\",\"vendor\":\"anthropic\",\"model\":\"Opus 4.5\","
+                + "\"state\":\"waiting\",\"since\":1794330000}],"
+                + "\"ask\":{\"id\":\"ask-42\",\"kind\":\"question\","
+                + "\"text\":\"Which database should sessions use?\","
+                + "\"short\":\"Which DB?\","
+                + "\"detail\":\"SQLite keeps one file; Postgres scales out\","
+                + "\"scopes\":false,\"options\":[\"SQLite\",\"Postgres\"],"
+                + "\"expires\":" + expires + "}}";
+        LiveUpdateState state = read(keys, question);
+        check(state != null, "v2 waiting question was not read");
+        check("ask-42".equals(state.ask), "answerable question id lost: " + state.ask);
+        check(state.askInfo != null && state.askInfo.answerable(NOW),
+                "askInfo should be answerable before expiry");
+        check(!state.askInfo.answerable(expires), "askInfo should not be answerable at expiry");
+        check("question".equals(state.askInfo.kind), "unexpected ask kind: " + state.askInfo.kind);
+        check(state.askInfo.options.size() == 2
+                && "SQLite".equals(state.askInfo.options.get(0))
+                && "Postgres".equals(state.askInfo.options.get(1)),
+                "ask options did not parse cleanly");
+        check("Which DB?".equals(state.shortChip), "unexpected shortChip: " + state.shortChip);
+        check("Which database should sessions use?".equals(state.title),
+                "waiting title should be ask.text: " + state.title);
+        check("Opus 4.5 \u00b7 SQLite keeps one file; Postgres scales out".equals(state.text),
+                "unexpected waiting context text: " + state.text);
+
+        // Permission ask with scopes=true and no options falls back cleanly.
+        String scoped = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp \u00b7 api\","
+                + "\"state\":\"waiting\",\"working\":0,\"waiting\":1,"
+                + "\"since\":1794330000,\"seq\":211,"
+                + "\"ask\":{\"id\":\"perm-9\",\"kind\":\"permission\","
+                + "\"text\":\"Run cargo test?\",\"short\":\"Allow?\","
+                + "\"scopes\":true,\"expires\":" + expires + "}}";
+        LiveUpdateState perm = read(keys, scoped);
+        check(perm != null && "perm-9".equals(perm.ask) && perm.askInfo.scopes
+                && perm.askInfo.options.isEmpty(),
+                "scoped permission ask did not parse cleanly");
+        check("Allow?".equals(perm.shortChip), "unexpected permission shortChip: " + perm.shortChip);
+        check("Run cargo test?".equals(perm.title), "unexpected perm title: " + perm.title);
+        check("omp \u00b7 api on devbox".equals(perm.text),
+                "unexpected perm fallback text: " + perm.text);
+
+        // Display-only ask (no id, no expires): shows headline + shortChip, NOT answerable!
+        String displayOnly = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp \u00b7 api\","
+                + "\"state\":\"waiting\",\"working\":0,\"waiting\":1,"
+                + "\"since\":1794330000,\"seq\":212,"
+                + "\"ask\":{\"kind\":\"plan\",\"text\":\"Review migration plan\","
+                + "\"short\":\"Review plan\",\"options\":[\"Approve\",\"Revise\"]}}";
+        LiveUpdateState view = read(keys, displayOnly);
+        check(view != null, "display-only v2 ask was dropped");
+        check(view.ask == null, "display-only ask must not be answerable");
+        check(view.askInfo != null && !view.askInfo.answerable(NOW)
+                && "plan".equals(view.askInfo.kind),
+                "display-only askInfo state was wrong");
+        check("Review plan".equals(view.shortChip),
+                "display-only ask should still expose shortChip: " + view.shortChip);
+        check("Review migration plan".equals(view.title),
+                "display-only ask title wrong: " + view.title);
+        check("2 options".equals(view.text),
+                "display-only ask options context wrong: " + view.text);
+
+        // Non-empty id without expires is also NOT answerable.
+        String noExpiry = "{\"v\":2,\"host\":\"devbox\",\"state\":\"waiting\","
+                + "\"working\":0,\"waiting\":1,\"since\":1794330000,\"seq\":213,"
+                + "\"ask\":{\"id\":\"no-exp\",\"text\":\"Approve?\"}}";
+        LiveUpdateState unexp = read(keys, noExpiry);
+        check(unexp != null && unexp.ask == null && !unexp.askInfo.answerable(NOW),
+                "ask without expires must not be answerable");
+
+        // Waiting ask when phase is working must NOT be answerable and shortChip must be null.
+        String notWaiting = question.replace("\"state\":\"waiting\"", "\"state\":\"working\"");
+        LiveUpdateState moved = read(keys, notWaiting);
+        check(moved != null && moved.ask == null && moved.shortChip == null,
+                "working state must not expose ask or shortChip");
+    }
+
+    private static void v2FinishedTurnReceipt(PushStore keys) throws Exception {
+        String full = "{\"v\":2,\"host\":\"devbox\",\"title\":\"Refactor auth\","
+                + "\"label\":\"omp \u00b7 api\",\"state\":\"finished\","
+                + "\"working\":0,\"waiting\":0,\"since\":1794330000,\"seq\":220,"
+                + "\"done\":{\"added\":142,\"removed\":38,\"files\":9,"
+                + "\"duration_s\":843,\"tokens\":1200000,\"cents\":84}}";
+        LiveUpdateState state = read(keys, full);
+        check(state != null && !state.running(), "v2 finished state was not read or still running");
+        check(state.done != null && state.done.hasMetrics(), "done metrics missing");
+        check("Refactor auth".equals(state.title), "unexpected finished title: " + state.title);
+        check("+142 \u221238 \u00b7 9 files \u00b7 14m 03s \u00b7 1.2M tok \u00b7 $0.84"
+                .equals(state.text), "unexpected finished receipt: " + state.text);
+
+        // Partial metrics omit zero parts cleanly and use singular "1 file".
+        String partial = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp \u00b7 api\","
+                + "\"state\":\"finished\",\"working\":0,\"waiting\":0,"
+                + "\"since\":1794330000,\"seq\":221,"
+                + "\"done\":{\"added\":12,\"removed\":0,\"files\":1,"
+                + "\"duration_s\":45,\"tokens\":0,\"cents\":0}}";
+        LiveUpdateState part = read(keys, partial);
+        check(part != null && "omp \u00b7 api".equals(part.title),
+                "partial receipt fell back to wrong title: " + (part == null ? "null" : part.title));
+        check("+12 \u00b7 1 file \u00b7 45s".equals(part.text),
+                "partial receipt did not omit zero parts: " + part.text);
+
+        // All-zero done object falls back to normal finished formatting.
+        String zero = "{\"v\":2,\"host\":\"devbox\",\"label\":\"omp \u00b7 api\","
+                + "\"state\":\"finished\",\"working\":0,\"waiting\":0,"
+                + "\"since\":1794330000,\"seq\":222,\"done\":{}}";
+        LiveUpdateState empty = read(keys, zero);
+        check(empty != null && empty.done != null && !empty.done.hasMetrics(),
+                "empty done should report hasMetrics() == false");
+        check("omp \u00b7 api".equals(empty.title) && "Finished".equals(empty.text),
+                "empty done did not fall back to v1 finished wording: " + empty.text);
+    }
+
+    private static void v2CompactFormatters() {
+        check("450".equals(LiveUpdateState.formatTokens(450)), "formatTokens(450)");
+        check("1k".equals(LiveUpdateState.formatTokens(1_000)), "formatTokens(1000)");
+        check("1.5k".equals(LiveUpdateState.formatTokens(1_500)), "formatTokens(1500)");
+        check("64k".equals(LiveUpdateState.formatTokens(64_000)), "formatTokens(64000)");
+        check("182k".equals(LiveUpdateState.formatTokens(182_000)), "formatTokens(182000)");
+        check("1.2M".equals(LiveUpdateState.formatTokens(1_200_000)), "formatTokens(1200000)");
+        check("12M".equals(LiveUpdateState.formatTokens(12_000_000)), "formatTokens(12000000)");
+        check("0s".equals(LiveUpdateState.formatDuration(0)), "formatDuration(0)");
+        check("45s".equals(LiveUpdateState.formatDuration(45)), "formatDuration(45)");
+        check("2m".equals(LiveUpdateState.formatDuration(120)), "formatDuration(120)");
+        check("14m 03s".equals(LiveUpdateState.formatDuration(843)), "formatDuration(843)");
+        check("1h".equals(LiveUpdateState.formatDuration(3600)), "formatDuration(3600)");
+        check("1h 05m".equals(LiveUpdateState.formatDuration(3900)), "formatDuration(3900)");
+        check("$0.00".equals(LiveUpdateState.formatCost(0)), "formatCost(0)");
+        check("$0.84".equals(LiveUpdateState.formatCost(84)), "formatCost(84)");
+        check("$12.05".equals(LiveUpdateState.formatCost(1205)), "formatCost(1205)");
+    }
+
+    private static void v2RejectsUnknownVersionsAndMalformedFields(PushStore keys)
+            throws Exception {
+        String base = "{\"v\":2,\"host\":\"devbox\",\"state\":\"working\",\"working\":1,"
+                + "\"waiting\":0,\"since\":1794330000,\"seq\":230}";
+        check(read(keys, base) != null, "minimal v2 payload should be accepted");
+        String[] bad = {
+            base.replace("\"v\":2", "\"v\":3"),
+            base.replace("\"v\":2", "\"v\":99"),
+            base.replace("\"v\":2", "\"v\":0"),
+            base.replace("\"v\":2", "\"v\":-1"),
+            base.replace("}", ",\"title\":7}"),
+            base.replace("}", ",\"agents\":\"omp\"}"),
+            base.replace("}", ",\"agents\":[7]}"),
+            base.replace("}", ",\"agents\":[{\"model\":\"Opus\"}]}"),
+            base.replace("}", ",\"agents\":[{\"state\":\"working\",\"progress\":\"half\"}]}"),
+            base.replace("}", ",\"done\":42}"),
+            base.replace("}", ",\"done\":{\"added\":\"10\"}}"),
+            base.replace("}", ",\"ask\":{\"scopes\":\"yes\"}}"),
+            base.replace("}", ",\"ask\":{\"options\":[1,2]}}"),
+        };
+        for (String payload : bad) {
+            check(read(keys, payload) == null,
+                    "malformed or unsupported v2 payload was accepted: " + payload);
+        }
     }
 
     /** A store in {@code dir} that holds the vector's key for the grant and for OTHER. */

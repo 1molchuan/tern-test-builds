@@ -118,8 +118,17 @@ offer() {
 	local file=$preview/states/$1.json now sealed
 	now=$(date +%s)
 	keys_json "$(jq -r '.host_label // "devbox"' "$file")"
-	sealed=$(jq -c --argjson now "$now" --argjson seq "$seq" '{v: 1} + (.text | {host, label, message}) +
-		(if .text.ask then {ask: (.text.ask | {id, scopes, expires: ($now + .expires_in_s)})} else {} end) +
+	sealed=$(jq -c --argjson now "$now" --argjson seq "$seq" '
+		{v: (.v // (if (.text.title != null or .text.agents != null or .text.done != null or
+			.text.ask.kind != null or .text.ask.text != null or .text.ask.short != null or
+			.text.ask.detail != null or .text.ask.options != null) then 2 else 1 end))} +
+		(.text | {host, label, message}) +
+		(if .text.title != null then {title: .text.title} else {} end) +
+		(if .text.agents != null then {agents: [.text.agents[] |
+			(. + {since: (if .since != null then .since else ($now - (.age_s // 0)) end)} | del(.age_s))]} else {} end) +
+		(if .text.ask != null then {ask: (.text.ask |
+			(if .expires_in_s != null then (. + {expires: ($now + .expires_in_s)} | del(.expires_in_s)) else . end))} else {} end) +
+		(if .text.done != null then {done: .text.done} else {} end) +
 		{state, working, waiting, since: ($now - (.age_s // 0)), at: $now, seq: $seq}' "$file" |
 		"$bin/seal" $key $grant $grant.activity activity)
 	jq -c --arg grant $grant --arg sealed "$sealed" --argjson now "$now" --argjson seq "$seq" \

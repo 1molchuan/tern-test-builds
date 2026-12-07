@@ -3,19 +3,67 @@
 import SwiftUI
 import WidgetKit
 
-/// Tern's mark in the phase's colour: the compact presentation's leading
-/// side, and all of the minimal one.
-struct IslandMark: View {
+/// Compact leading Dynamic Island view: bare crisp vendor glyphs when v2
+/// agents are present, otherwise Tern's mark in the phase's colour.
+struct IslandCompactLeading: View {
 	/// What to show.
 	let scene: ActivityScene
 
 	var body: some View {
 		let palette = TernPalette(.dark)
-		TernMark()
-			.fill(scene.isStale ? Color.gray : palette.tone(scene.phase))
-			.frame(width: 22, height: 16)
-			.accessibilityElement()
-			.accessibilityLabel(scene.spoken)
+		Group {
+			if scene.isOpen, !scene.agents.isEmpty, !scene.isStale {
+				HStack(spacing: 4) {
+					ForEach(Array(scene.agents.prefix(2).enumerated()), id: \.offset) { _, agent in
+						AgentGlyph(vendor: agent.vendor, app: agent.app, phase: agent.phase, palette: palette)
+							.frame(width: 14, height: 14)
+					}
+				}
+				.padding(.leading, 2)
+			} else {
+				TernMark()
+					.fill(scene.isStale ? Color.gray : palette.tone(scene.phase))
+					.frame(width: 22, height: 16)
+			}
+		}
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(scene.spoken)
+	}
+}
+
+/// Minimal Dynamic Island view: circular progress ring around the lead
+/// vendor glyph when v2 telemetry is present, otherwise Tern's mark.
+struct IslandMinimal: View {
+	/// What to show.
+	let scene: ActivityScene
+
+	var body: some View {
+		let palette = TernPalette(.dark)
+		Group {
+			if scene.isOpen, let lead = scene.lead, !scene.isStale {
+				let ring = palette.tone(scene.phase)
+				ZStack {
+					Circle().stroke(palette.track, lineWidth: 2)
+					if let progress = scene.leadProgress {
+						Circle()
+							.trim(from: 0, to: max(0.08, progress))
+							.stroke(ring, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+							.rotationEffect(.degrees(-90))
+					} else {
+						Circle().stroke(ring, lineWidth: 1.75)
+					}
+					AgentGlyph(vendor: lead.vendor, app: lead.app, phase: lead.phase, palette: palette)
+						.frame(width: 11, height: 11)
+				}
+				.frame(width: 20, height: 20)
+			} else {
+				TernMark()
+					.fill(scene.isStale ? Color.gray : palette.tone(scene.phase))
+					.frame(width: 20, height: 15)
+			}
+		}
+		.accessibilityElement(children: .ignore)
+		.accessibilityLabel(scene.spoken)
 	}
 }
 
@@ -68,9 +116,17 @@ private struct IslandStatus: View {
 						Text("Working").foregroundStyle(palette.tone(.working))
 					}
 				case .waiting:
-					Text(scene.ask == nil ? "Waiting" : "Allow?").foregroundStyle(palette.tone(.waiting))
+					Text(scene.questionShort)
+						.foregroundStyle(palette.tone(.waiting))
+						.minimumScaleFactor(0.8)
 				case .finished:
-					Text("Done").foregroundStyle(palette.tone(.finished))
+					if let done = scene.done, done.added > 0 || done.removed > 0 {
+						Text(done.added > 0 ? "+\(done.added)" : "−\(done.removed)")
+							.monospacedDigit()
+							.foregroundStyle(palette.tone(.finished))
+					} else {
+						Text("Done").foregroundStyle(palette.tone(.finished))
+					}
 				case .failed:
 					Text("Failed").foregroundStyle(palette.tone(.failed))
 				}
@@ -92,31 +148,60 @@ private struct IslandStatus: View {
 	}
 }
 
-/// The expanded presentation's top left, beside the camera: the mark and the
-/// phase's chip.
+/// The expanded presentation's top left, beside the camera: crisp vendor
+/// glyph(s) (or Tern's mark) and the model or agent count.
 struct IslandExpandedLeading: View {
 	/// What to show.
 	let scene: ActivityScene
 
 	var body: some View {
 		let palette = TernPalette(.dark)
-		HStack(spacing: 8) {
-			TernMark()
-				.fill(scene.isStale ? Color.gray : palette.tone(scene.phase))
-				.frame(width: 22, height: 16)
-			if !scene.isStale, scene.isOpen {
-				StatusChip(text: scene.status, phase: scene.phase, palette: palette)
+		HStack(spacing: 6) {
+			if scene.isOpen, !scene.agents.isEmpty, !scene.isStale {
+				if scene.agents.count == 1, let lead = scene.lead {
+					AgentGlyph(vendor: lead.vendor, app: lead.app, phase: lead.phase, palette: palette)
+						.frame(width: 15, height: 15)
+				} else {
+					HStack(spacing: 3) {
+						ForEach(Array(scene.agents.prefix(3).enumerated()), id: \.offset) { _, agent in
+							AgentGlyph(vendor: agent.vendor, app: agent.app, phase: agent.phase, palette: palette)
+								.frame(width: 13, height: 13)
+						}
+					}
+				}
+				Text(leadingLabel)
+					.font(.subheadline.weight(.semibold))
+					.foregroundStyle(.primary)
+					.lineLimit(1)
+			} else {
+				TernMark()
+					.fill(scene.isStale ? Color.gray : palette.tone(scene.phase))
+					.frame(width: 22, height: 16)
+				if !scene.isStale, scene.isOpen {
+					StatusChip(text: scene.status, phase: scene.phase, palette: palette)
+				}
 			}
 		}
-		.padding(.leading, 4)
+		.padding(.leading, 6)
+		.padding(.top, 2)
 		.dynamicTypeSize(...DynamicTypeSize.large)
 		.accessibilityElement(children: .ignore)
 		.accessibilityLabel(scene.spoken)
 	}
+
+	private var leadingLabel: String {
+		if scene.agents.count > 1 {
+			return "\(scene.agents.count) agents"
+		}
+		if let model = scene.lead?.model, !model.isEmpty {
+			return model
+		}
+		return scene.label ?? scene.status
+	}
 }
 
-/// The expanded presentation's top right: the timer, or the agents still
-/// working when no time is counted.
+/// The expanded presentation's top right: the timer, borderless Done check,
+/// or the agents still working when no time is counted.
 struct IslandExpandedTrailing: View {
 	/// What to show.
 	let scene: ActivityScene
@@ -128,41 +213,190 @@ struct IslandExpandedTrailing: View {
 				Elapsed(since: since)
 					.font(.subheadline.weight(.semibold))
 					.foregroundStyle(palette.tone(scene.phase))
+			} else if scene.phase == .finished, !scene.isStale {
+				HStack(spacing: 4) {
+					Image(systemName: "checkmark.circle.fill")
+						.font(.caption.weight(.semibold))
+					Text("Done")
+						.font(.subheadline.weight(.semibold))
+				}
+				.foregroundStyle(palette.tone(.finished))
 			} else if let also = scene.alsoWorking, !scene.isStale {
 				Text(also).font(.caption).foregroundStyle(.secondary).lineLimit(1)
 			}
 		}
-		.padding(.trailing, 4)
+		.padding(.trailing, 6)
+		.padding(.top, 2)
 		.dynamicTypeSize(...DynamicTypeSize.large)
 		.accessibilityHidden(true)
 	}
 }
 
-/// The expanded presentation below the camera: who, what the agent is doing
-/// or asking, and Deny and Allow while an approval can be answered. A
-/// question that needs both its lines above the buttons takes the line that
-/// says who. VoiceOver hears the words from the leading region, and here
-/// the buttons.
+/// The expanded presentation below the camera: phase-aware headline, progress
+/// bar or receipt pills, and interactive answer buttons while waiting.
 @available(iOS 17.2, *)
 struct IslandExpandedBottom: View {
 	/// What to show.
 	let scene: ActivityScene
 
 	var body: some View {
-		ViewThatFits(in: .vertical) {
-			if scene.label != nil || scene.host != nil {
-				content(who: true)
+		let palette = TernPalette(.dark)
+		Group {
+			switch scene.phase {
+			case .waiting:
+				waitingBottom(palette)
+			case .working:
+				if scene.isOpen, !scene.agents.isEmpty {
+					workingBottom(palette)
+				} else {
+					legacyBottom(palette)
+				}
+			case .finished:
+				if scene.isOpen, scene.done?.hasMetrics == true || scene.title != nil {
+					finishedBottom(palette)
+				} else {
+					legacyBottom(palette)
+				}
+			case .failed:
+				legacyBottom(palette)
 			}
-			content(who: false)
 		}
 		.opacity(scene.isStale ? 0.7 : 1)
-		.padding(.horizontal, 4)
-		.padding(.bottom, 2)
+		.padding(.horizontal, 6)
+		.padding(.top, 4)
+		.padding(.bottom, 4)
 		.dynamicTypeSize(...(scene.ask == nil ? DynamicTypeSize.xxLarge : .large))
 		.accessibilityElement(children: .contain)
 	}
 
-	private func content(who: Bool) -> some View {
+	private func waitingBottom(_ palette: TernPalette) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			if scene.isStale {
+				staleRow
+			}
+			Text(scene.headline)
+				.font(.subheadline.weight(.semibold))
+				.foregroundStyle(.primary)
+				.lineLimit(2)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.accessibilityHidden(true)
+			if let detail = scene.questionDetail, !scene.isStale {
+				Text(detail)
+					.font(.caption)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+					.truncationMode(.tail)
+					.padding(.top, 2)
+					.accessibilityHidden(true)
+			}
+			if let ask = scene.ask {
+				AnswerButtons(
+					grant: scene.grant, ask: ask, palette: palette, height: 36, cornerRadius: 16
+				)
+				.padding(.top, 10)
+			}
+		}
+	}
+
+	private func workingBottom(_ palette: TernPalette) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			if scene.isStale {
+				staleRow
+			}
+			Text(scene.headline)
+				.font(.subheadline.weight(.semibold))
+				.foregroundStyle(.primary)
+				.lineLimit(1)
+				.truncationMode(.tail)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.accessibilityHidden(true)
+			if scene.agents.count >= 2 {
+				VStack(spacing: 4) {
+					ForEach(Array(scene.agents.prefix(2).enumerated()), id: \.offset) { _, agent in
+						AgentLane(agent: agent, palette: palette)
+					}
+				}
+				.padding(.top, 6)
+				.accessibilityHidden(true)
+			} else if let only = scene.lead {
+				if only.progress != nil {
+					SegmentedProgressBar(agents: [only], palette: palette, height: 4)
+						.padding(.top, 6)
+						.accessibilityHidden(true)
+				}
+				if let summary = workingSummary {
+					Text(summary)
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.monospacedDigit()
+						.lineLimit(1)
+						.truncationMode(.tail)
+						.padding(.top, 5)
+						.accessibilityHidden(true)
+				}
+			}
+		}
+	}
+
+	private var workingSummary: String? {
+		var parts: [String] = []
+		for agent in scene.agents.prefix(3) {
+			let name = !agent.model.isEmpty ? agent.model : agent.app
+			if !name.isEmpty, let tokens = agent.tokens {
+				parts.append("\(name) \(ActivityScene.formatTokens(tokens))")
+			} else if !name.isEmpty {
+				parts.append(name)
+			} else if let tokens = agent.tokens {
+				parts.append("\(ActivityScene.formatTokens(tokens)) tok")
+			}
+		}
+		if scene.totalSubagents > 0 {
+			parts.append("+\(scene.totalSubagents) \(scene.totalSubagents == 1 ? "sub" : "subs")")
+		}
+		return parts.isEmpty ? nil : parts.joined(separator: " · ")
+	}
+
+	private func finishedBottom(_ palette: TernPalette) -> some View {
+		VStack(alignment: .leading, spacing: 0) {
+			if scene.isStale {
+				staleRow
+			}
+			Text(scene.headline)
+				.font(.callout.weight(.semibold))
+				.foregroundStyle(.primary)
+				.lineLimit(2)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.accessibilityHidden(true)
+			if let done = scene.done, done.hasMetrics {
+				ReceiptRow(done: done, palette: palette)
+					.padding(.top, 6)
+					.accessibilityHidden(true)
+			}
+		}
+	}
+
+	private var staleRow: some View {
+		HStack {
+			Spacer()
+			LastSeen(date: scene.lastSeen)
+				.font(.caption)
+				.foregroundStyle(.secondary)
+				.fixedSize()
+		}
+		.padding(.bottom, 2)
+		.accessibilityHidden(true)
+	}
+
+	private func legacyBottom(_ palette: TernPalette) -> some View {
+		ViewThatFits(in: .vertical) {
+			if scene.label != nil || scene.host != nil {
+				legacyContent(who: true, palette: palette)
+			}
+			legacyContent(who: false, palette: palette)
+		}
+	}
+
+	private func legacyContent(who: Bool, palette: TernPalette) -> some View {
 		VStack(alignment: .leading, spacing: 0) {
 			if who || scene.isStale {
 				WhoRow(scene: scene, note: scene.timer == nil ? nil : scene.alsoWorking) {
@@ -181,8 +415,8 @@ struct IslandExpandedBottom: View {
 			MessageText(scene: scene)
 				.accessibilityHidden(true)
 			if let ask = scene.ask {
-				AnswerButtons(grant: scene.grant, ask: ask, palette: TernPalette(.dark), height: 40)
-					.padding(.top, 10)
+				AnswerButtons(grant: scene.grant, ask: ask, palette: palette, height: 36)
+					.padding(.top, 8)
 			}
 		}
 	}

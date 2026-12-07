@@ -27,6 +27,14 @@ pub(super) fn legacy_current(models: &legacy::Models) -> &str {
 }
 
 impl App {
+	/// The active model's name, when the session reports one.
+	pub(super) fn active_model(&self) -> Option<&str> {
+		match select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model) {
+			Some((_, s)) => current_name(s),
+			None => self.session.legacy.as_ref().map(legacy_current),
+		}
+	}
+
 	/// Renders the whole view (only while the surface is open) and moves
 	/// the caret to the field that should hold it.
 	pub(super) fn render(&mut self, ui: &mut Ui) {
@@ -69,12 +77,13 @@ impl App {
 			logo: self.screen.logo.as_ref().map(|(_, id)| id.as_str()),
 			fork,
 		});
+		let age = self.prompts.turn.as_mut().map(|turn| {
+			*turn
+				.age
+				.get_or_insert_with(|| i64::try_from(turn.started.elapsed().as_millis()).unwrap_or(0))
+		});
 		let config = &self.transcript.session.config;
-		let model = match select_of(config, &acp::SessionConfigOptionCategory::Model) {
-			Some((_, s)) => current_name(s),
-			None => self.session.legacy.as_ref().map(legacy_current),
-		}
-		.unwrap_or(&self.launch.agent.name);
+		let model = self.active_model().unwrap_or(&self.launch.agent.name);
 		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
 			.and_then(|(_, s)| current_name(s));
 		let mode = match self
@@ -105,11 +114,6 @@ impl App {
 			},
 			std::borrow::Cow::Borrowed,
 		);
-		let age = self.prompts.turn.as_mut().map(|turn| {
-			*turn
-				.age
-				.get_or_insert_with(|| i64::try_from(turn.started.elapsed().as_millis()).unwrap_or(0))
-		});
 		let usage = self.transcript.session.usage.as_ref();
 		let readonly =
 			self.agent.client.is_none() || self.sign_in.signed_out || self.agent.install.is_some();

@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
 	composer::Attachment,
-	model::Tone,
+	model::{Entry, Tone},
 	osc, prompt,
 	transcript::{End, now_ms},
 	view::dock::Queued,
@@ -193,7 +193,25 @@ impl App {
 			}
 			return;
 		};
-		let report = osc::status(state, kind, &self.launch.agent.id, msg);
+		let tokens = self
+			.transcript
+			.session
+			.usage
+			.as_ref()
+			.map(|u| u.used)
+			.or_else(|| {
+				self
+					.transcript
+					.items()
+					.iter()
+					.rev()
+					.find_map(|item| match &item.entry {
+						Entry::Turn(turn) => turn.usage.map(|u| u.total),
+						_ => None,
+					})
+			});
+		let meta = osc::StatusMeta { model: self.active_model(), tokens };
+		let report = osc::status(state, kind, &self.launch.agent.id, msg, meta);
 		if self.status.reported.as_ref() != Some(&report) {
 			ui.raw(&report);
 			self.status.reported = Some(report);

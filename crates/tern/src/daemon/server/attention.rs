@@ -25,7 +25,7 @@ use super::{
 	wire::{ClientSummary, PaneSummary, Summary},
 };
 use crate::{
-	attention::{self, Approval, AttentionState},
+	attention::{self, AttentionState, Prompt},
 	daemon::QUICK_WINDOW,
 };
 
@@ -44,8 +44,8 @@ pub(super) struct Attention {
 	message:  String,
 	/// When it entered `state`.
 	since:    Instant,
-	/// The structured approval it waits on.
-	approval: Option<Approval>,
+	/// The structured prompt it waits on (approval, question, or plan review).
+	prompt:   Option<Prompt>,
 	/// It waits with a notification, not a status report: no report will
 	/// say it stopped, so the user typing into it does.
 	noticed:  bool,
@@ -79,7 +79,7 @@ impl Attention {
 			state:                  AttentionState::Idle,
 			message:                String::new(),
 			since:                  Instant::now(),
-			approval:               None,
+			prompt:                 None,
 			noticed:                false,
 			#[cfg(hosts)]
 			entered:                Vec::new(),
@@ -96,10 +96,10 @@ impl Attention {
 		self.began
 	}
 
-	/// The structured approval it waits on.
+	/// The structured prompt it waits on.
 	#[cfg(hosts)]
-	pub(super) const fn approval(&self) -> Option<&Approval> {
-		self.approval.as_ref()
+	pub(super) const fn prompt(&self) -> Option<&Prompt> {
+		self.prompt.as_ref()
 	}
 
 	/// Which of its questions the approval it waits on is: never the same
@@ -180,21 +180,21 @@ impl Attention {
 	pub(super) fn ended(&mut self) {
 		if matches!(self.state, AttentionState::Working | AttentionState::Waiting) {
 			self.enter(AttentionState::Idle, String::new(), false);
-			self.approval = None;
+			self.prompt = None;
 		}
 	}
 
-	/// Reads the approval it waits on from `screen`, after its state or a
-	/// surface changed.
+	/// Reads the structured prompt it waits on from `screen`, after its state
+	/// or a surface changed.
 	pub(super) fn settle(&mut self, screen: &Screen) {
-		let approval = (self.state == AttentionState::Waiting)
-			.then(|| attention::approval(screen))
+		let prompt = (self.state == AttentionState::Waiting)
+			.then(|| attention::prompt(screen, &self.message))
 			.flatten();
 		#[cfg(hosts)]
-		if approval != self.approval {
+		if prompt != self.prompt {
 			self.question += 1;
 		}
-		self.approval = approval;
+		self.prompt = prompt;
 	}
 
 	/// It is in `state` from now on (since before, when it already was),
@@ -264,7 +264,11 @@ impl Pane {
 			state: self.attention.state,
 			message: self.attention.message.clone(),
 			state_ms: 0,
-			approval: self.attention.approval.clone(),
+			approval: self
+				.attention
+				.prompt
+				.as_ref()
+				.and_then(Prompt::tool_approval),
 			shown,
 		}
 	}

@@ -36,7 +36,10 @@ use std::{
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 
 use super::send::End;
-use crate::activity::{Ask, Phase, Shown};
+use crate::{
+	activity::{Ask, Phase, Shown},
+	attention::Prompt,
+};
 
 /// How many seconds a view shows a state before it calls itself stale: the
 /// host has not been heard of for that long.
@@ -67,6 +70,10 @@ const ALERT_LIFE: Duration = Duration::from_secs(30);
 /// How many seconds a Lock Screen may answer an approval after it was
 /// first shown one.
 pub(in crate::daemon) const ASK_S: u64 = 600;
+
+/// Minimum interval between telemetry-only updates (tokens, progress, step)
+/// so active streaming agents do not burn push budget.
+pub(in crate::daemon) const TELEMETRY_EVERY: Duration = Duration::from_secs(30);
 
 /// What a post does to a surface: the gateway's `event`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,30 +193,34 @@ pub(in crate::daemon) enum Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::daemon) struct Surface {
 	/// How it stands with the gateway.
-	stand:       Stand,
+	stand:         Stand,
 	/// The state last posted.
-	posted:      Option<Shown>,
+	posted:        Option<Shown>,
+	/// When `posted` was sent (for telemetry coalescing).
+	posted_at:     Option<Instant>,
+	/// Deferred flush deadline for coalesced telemetry-only updates.
+	telemetry_due: Option<Instant>,
 	/// Since when nothing has been under way.
-	idle:        Option<Instant>,
+	idle:          Option<Instant>,
 	/// A push started one in this stretch of work: no second one is
 	/// started beside it.
-	started:     bool,
+	started:       bool,
 	/// A push found nothing to start one with in this stretch of work
 	/// (the phone handed the gateway no token for it): none is tried again.
-	unstartable: bool,
+	unstartable:   bool,
 	/// The token the gateway may still hold is of a surface that ended (by
 	/// the host's own end, or by the app coming to the front): being told
 	/// it is gone says nothing of the next one.
-	ended:       bool,
+	ended:         bool,
 	/// How many times in a row its state was posted again for a token on
 	/// its way.
-	tries:       u8,
+	tries:         u8,
 	/// The host's user was at the machine at the last look.
-	here:        bool,
+	here:          bool,
 	/// A push would have started one, but for the host's user being at
 	/// the machine: nothing is posted until they are gone, and then the
 	/// start is made.
-	withheld:    bool,
+	withheld:      bool,
 }
 
 /// A state for an end that leaves nothing on the phone, when the host no
@@ -222,7 +233,10 @@ const fn blank() -> Shown {
 		since:   0,
 		label:   String::new(),
 		message: String::new(),
+		title:   String::new(),
+		agents:  Vec::new(),
 		ask:     None,
+		done:    None,
 	}
 }
 
@@ -231,15 +245,17 @@ impl Surface {
 	/// (`runs`) or not as far as its file says.
 	pub(in crate::daemon) const fn new(runs: bool) -> Self {
 		Self {
-			stand:       if runs { Stand::Running } else { Stand::Idle },
-			posted:      None,
-			idle:        None,
-			started:     false,
-			unstartable: false,
-			ended:       false,
-			tries:       0,
-			here:        false,
-			withheld:    false,
+			stand:         if runs { Stand::Running } else { Stand::Idle },
+			posted:        None,
+			posted_at:     None,
+			telemetry_due: None,
+			idle:          None,
+			started:       false,
+			unstartable:   false,
+			ended:         false,
+			tries:         0,
+			here:          false,
+			withheld:      false,
 		}
 	}
 
@@ -275,7 +291,12 @@ impl Surface {
 	pub(in crate::daemon) fn next(&self) -> Option<Instant> {
 		match self.stand {
 			Stand::Awaiting { at, .. } => Some(at),
-			Stand::Running => self.idle.map(|since| since + IDLE_END),
+			Stand::Running => match (self.idle.map(|since| since + IDLE_END), self.telemetry_due) {
+				(Some(a), Some(b)) => Some(a.min(b)),
+				(Some(a), None) => Some(a),
+				(None, Some(b)) => Some(b),
+				(None, None) => None,
+			},
 			Stand::Idle | Stand::Off | Stand::Stopped => None,
 		}
 	}
@@ -290,19 +311,36 @@ impl Surface {
 		true
 	}
 
-	/// Whether `shown` differs from the state last posted in what is worth
-	/// a post. A label alone is not: a program may change its title many
-	/// times a second, and the next post says the new one.
-	fn changed(&self, shown: Option<&Shown>) -> bool {
+	/// Whether `shown` differs from the state last posted in a way worth an
+	/// immediate post (phase, counts, ask, message, title, receipt, or roster
+	/// membership/model/subagents). A bare pane label alone is not.
+	fn immediate_changed(&self, shown: Option<&Shown>) -> bool {
 		match (&self.posted, shown) {
 			(None, None) => false,
 			(Some(posted), Some(shown)) => {
 				(posted.phase, posted.working, posted.waiting, posted.since)
 					!= (shown.phase, shown.working, shown.waiting, shown.since)
 					|| posted.message != shown.message
+					|| posted.title != shown.title
 					|| posted.ask != shown.ask
+					|| posted.done != shown.done
+					|| posted.agents.len() != shown.agents.len()
+					|| posted
+						.agents
+						.iter()
+						.zip(&shown.agents)
+						.any(|(a, b)| a.structural_key() != b.structural_key())
 			},
 			(None, Some(_)) | (Some(_), None) => true,
+		}
+	}
+
+	/// Whether only volatile telemetry (`tokens`, `progress`, `step`) moved
+	/// since `posted`: coalesced to [`TELEMETRY_EVERY`] at normal priority.
+	fn telemetry_changed(&self, shown: Option<&Shown>) -> bool {
+		match (&self.posted, shown) {
+			(Some(posted), Some(shown)) => posted.agents != shown.agents,
+			_ => false,
 		}
 	}
 
@@ -313,16 +351,20 @@ impl Surface {
 	}
 
 	/// The post giving it `shown`, alerting or not.
-	fn update(&mut self, shown: &Shown, alert: bool) -> Post {
+	fn update(&mut self, shown: &Shown, alert: bool, now: Instant) -> Post {
 		self.stand = Stand::Running;
 		self.posted = Some(shown.clone());
+		self.posted_at = Some(now);
+		self.telemetry_due = None;
 		Post { event: Event::Update, shown: shown.clone(), alert, dismiss_s: 0 }
 	}
 
 	/// The post starting one on a phone that runs none, showing `shown`.
-	fn start(&mut self, shown: &Shown) -> Post {
+	fn start(&mut self, shown: &Shown, now: Instant) -> Post {
 		self.stand = Stand::Running;
 		self.posted = Some(shown.clone());
+		self.posted_at = Some(now);
+		self.telemetry_due = None;
 		Post { event: Event::Start, shown: shown.clone(), alert: true, dismiss_s: 0 }
 	}
 
@@ -350,7 +392,7 @@ impl Surface {
 		let resumed = self.withheld && !seen.here;
 		self.withheld &= seen.here;
 		self.here = seen.here;
-		let changed = self.changed(seen.shown) || resumed;
+		let changed = self.immediate_changed(seen.shown) || resumed;
 		let alert = seen.announced || seen.owed;
 		match (self.stand, seen.shown) {
 			(Stand::Stopped, _) => None,
@@ -377,14 +419,13 @@ impl Surface {
 					return None;
 				}
 				Some(if anew {
-					self.start(shown)
+					self.start(shown, seen.now)
 				} else {
-					self.update(shown, alert)
+					self.update(shown, alert, seen.now)
 				})
 			},
-			(Stand::Awaiting { at, .. }, Some(shown)) => {
-				(changed || seen.announced || at <= seen.now).then(|| self.update(shown, alert))
-			},
+			(Stand::Awaiting { at, .. }, Some(shown)) => (changed || seen.announced || at <= seen.now)
+				.then(|| self.update(shown, alert, seen.now)),
 			(Stand::Awaiting { .. }, None) => {
 				self.rest();
 				None
@@ -395,8 +436,19 @@ impl Surface {
 					.is_some_and(|since| seen.now.saturating_duration_since(since) >= IDLE_END);
 				if over && !seen.announced {
 					Some(self.end(shown.clone(), DISMISS_S))
+				} else if changed || seen.announced {
+					Some(self.update(shown, alert, seen.now))
+				} else if self.telemetry_changed(Some(shown)) {
+					let due = self.posted_at.map_or(seen.now, |t| t + TELEMETRY_EVERY);
+					if seen.now >= due {
+						Some(self.update(shown, false, seen.now))
+					} else {
+						self.telemetry_due = Some(due);
+						None
+					}
 				} else {
-					(changed || seen.announced).then(|| self.update(shown, alert))
+					self.telemetry_due = None;
+					None
 				}
 			},
 			(Stand::Running, None) => {
@@ -518,7 +570,7 @@ impl Asks {
 		&mut self,
 		pane: u64,
 		question: u64,
-		scopes: bool,
+		prompt: &Prompt,
 		at: u64,
 		mint: impl FnOnce() -> Option<String>,
 	) -> Option<Ask> {
@@ -534,7 +586,16 @@ impl Asks {
 				.insert(pane, Asked { question, id, expires: at + ASK_S });
 		}
 		let asked = self.0.get(&pane)?;
-		(at < asked.expires).then(|| Ask { id: asked.id.clone(), scopes, expires: asked.expires })
+		(at < asked.expires).then(|| Ask {
+			id:      asked.id.clone(),
+			kind:    prompt.kind,
+			text:    prompt.text.clone(),
+			short:   prompt.short.clone(),
+			detail:  prompt.detail.clone(),
+			scopes:  prompt.scopes,
+			options: prompt.options.clone(),
+			expires: Some(asked.expires),
+		})
 	}
 
 	/// Pane `pane`'s question was answered through its id, which takes no
@@ -591,7 +652,26 @@ mod tests {
 			since,
 			label: String::from("omp · api"),
 			message: String::new(),
+			title: String::new(),
+			agents: Vec::new(),
 			ask: None,
+			done: None,
+		}
+	}
+
+	fn test_prompt(scopes: bool) -> Prompt {
+		Prompt {
+			kind: crate::attention::AskKind::Permission,
+			text: String::from("Allow?"),
+			short: String::from("Allow?"),
+			detail: None,
+			options: Vec::new(),
+			scopes,
+			action: crate::attention::PromptAction::ToolApproval {
+				surface: String::from("s1"),
+				node: String::from("n1"),
+				scopes,
+			},
 		}
 	}
 
@@ -641,7 +721,7 @@ mod tests {
 		// A new title alone is not worth a post; the next one says it.
 		let titled = Shown { label: String::from("⠋ omp · api"), ..said.clone() };
 		assert_eq!(surface.look(&seen(Some(&titled), later)), None);
-		let ask = Ask { id: String::from("q"), scopes: false, expires: 9 };
+		let ask = Ask { id: String::from("q"), expires: Some(9), ..Ask::default() };
 		let asks = Shown { ask: Some(ask), ..titled };
 		let post = surface.look(&seen(Some(&asks), later)).expect("a post");
 		assert_eq!(post.shown.label, "⠋ omp · api");
@@ -997,6 +1077,54 @@ mod tests {
 	}
 
 	#[test]
+	fn telemetry_only_updates_coalesce_to_thirty_seconds_at_low_priority() {
+		use crate::activity::AgentSummary;
+
+		let now = Instant::now();
+		let mut base = shown(1, 0, 5);
+		base.agents = vec![AgentSummary {
+			app:      String::from("omp"),
+			vendor:   String::from("anthropic"),
+			model:    String::from("Opus 4.5"),
+			state:    Phase::Working,
+			since:    5,
+			step:     String::from("reading"),
+			progress: Some(10),
+			tokens:   Some(10_000),
+			subs:     0,
+		}];
+		let mut surface = running(&base, now);
+		assert_eq!(surface.next(), None);
+
+		// Token/step bump 10s later is deferred until now + TELEMETRY_EVERY.
+		let mut bumped = base.clone();
+		bumped.agents[0].tokens = Some(50_000);
+		bumped.agents[0].step = String::from("editing store.rs");
+		let t10 = now + Duration::from_secs(10);
+		assert_eq!(surface.look(&seen(Some(&bumped), t10)), None);
+		assert_eq!(surface.next(), Some(now + TELEMETRY_EVERY));
+
+		// At 30s it flushes silently at normal priority (not urgent).
+		let t30 = now + TELEMETRY_EVERY;
+		let post = surface
+			.look(&seen(Some(&bumped), t30))
+			.expect("coalesced flush");
+		assert_eq!(post.event, Event::Update);
+		assert!(!post.alert && !post.urgent());
+		assert_eq!(post.shown.agents[0].tokens, Some(50_000));
+		assert_eq!(surface.next(), None);
+
+		// A subagent spawning is structural and posts immediately without waiting
+		// 30s.
+		let mut sub = bumped;
+		sub.agents[0].subs = 2;
+		let post = surface
+			.look(&seen(Some(&sub), t30 + Duration::from_secs(2)))
+			.expect("immediate");
+		assert_eq!(post.shown.agents[0].subs, 2);
+	}
+
+	#[test]
 	fn each_question_takes_one_id_good_for_ten_minutes() {
 		let mut asks = Asks::default();
 		let mut minted = 0;
@@ -1004,23 +1132,35 @@ mod tests {
 			minted += 1;
 			Some(format!("id-{minted}"))
 		};
-		let first = asks.ask(7, 1, true, 100, &mut mint).expect("an ask");
-		assert_eq!(first, Ask { id: String::from("id-1"), scopes: true, expires: 700 });
+		let scoped = test_prompt(true);
+		let plain = test_prompt(false);
+		let first = asks.ask(7, 1, &scoped, 100, &mut mint).expect("an ask");
+		assert_eq!(first, Ask {
+			id:      String::from("id-1"),
+			kind:    crate::attention::AskKind::Permission,
+			text:    String::from("Allow?"),
+			short:   String::from("Allow?"),
+			detail:  None,
+			scopes:  true,
+			options: Vec::new(),
+			expires: Some(700),
+		});
 		// The same question keeps its id and its time.
-		assert_eq!(asks.ask(7, 1, true, 400, &mut mint), Some(first));
+		assert_eq!(asks.ask(7, 1, &scoped, 400, &mut mint), Some(first));
 		assert_eq!(asks.of("id-1", 699), Some((7, 1)));
 		assert_eq!(asks.expires(100), Some(700));
 		// Past it no Lock Screen answers, and no new id extends it.
-		assert_eq!(asks.ask(7, 1, true, 700, &mut mint), None);
+		assert_eq!(asks.ask(7, 1, &scoped, 700, &mut mint), None);
 		assert_eq!(asks.of("id-1", 700), None);
 		assert_eq!(asks.expires(700), None);
 		// The pane's next question is another one; so is another pane's.
-		let second = asks.ask(7, 2, false, 800, &mut mint).expect("an ask");
-		assert_eq!(second, Ask { id: String::from("id-2"), scopes: false, expires: 1400 });
+		let second = asks.ask(7, 2, &plain, 800, &mut mint).expect("an ask");
+		assert_eq!(second.id, "id-2");
+		assert!(!second.scopes && second.expires == Some(1400));
 		assert_eq!(asks.of("id-1", 800), None, "the earlier question's id names nothing");
 		assert_eq!(
 			asks
-				.ask(9, 1, false, 900, &mut mint)
+				.ask(9, 1, &plain, 900, &mut mint)
 				.map(|ask| ask.id)
 				.as_deref(),
 			Some("id-3")
@@ -1036,10 +1176,10 @@ mod tests {
 		// the same question.
 		asks.spend(9);
 		assert_eq!(asks.of("id-3", 900), None);
-		assert_eq!(asks.ask(9, 1, false, 900, &mut mint), None);
+		assert_eq!(asks.ask(9, 1, &plain, 900, &mut mint), None);
 		assert_eq!(
 			asks
-				.ask(9, 2, false, 900, &mut mint)
+				.ask(9, 2, &plain, 900, &mut mint)
 				.map(|ask| ask.id)
 				.as_deref(),
 			Some("id-4")
@@ -1049,7 +1189,8 @@ mod tests {
 	#[test]
 	fn without_an_id_to_give_nothing_is_asked_and_minted_ids_differ() {
 		let mut asks = Asks::default();
-		assert_eq!(asks.ask(7, 1, true, 100, || None), None);
+		let scoped = test_prompt(true);
+		assert_eq!(asks.ask(7, 1, &scoped, 100, || None), None);
 		assert_eq!(asks.expires(0), None);
 		let (first, second) = (mint().expect("an id"), mint().expect("an id"));
 		assert_ne!(first, second);

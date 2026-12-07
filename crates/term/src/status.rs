@@ -49,6 +49,10 @@ const MAX_KEY: usize = 16;
 const MAX_ID: (usize, usize, usize) = (128, 32, 8);
 /// Most bytes of `app`.
 const MAX_APP: usize = 32;
+/// Most bytes of `model`.
+const MAX_MODEL: usize = 96;
+/// Most bytes of `tokens` (`u64::MAX` in decimal).
+const MAX_TOKENS: usize = 20;
 /// Most bytes of `msg`, encoded and decoded.
 const MAX_MSG: (usize, usize) = (2732, 2048);
 /// Most bytes of `title`, encoded and decoded.
@@ -148,6 +152,10 @@ pub struct Record {
 	pub title:    Option<String>,
 	/// One line: what it is doing, waiting for, or finished.
 	pub msg:      Option<String>,
+	/// The active model id or name, when reported.
+	pub model:    Option<String>,
+	/// Token count for the active or finished turn, when reported.
+	pub tokens:   Option<u64>,
 }
 
 impl Record {
@@ -177,6 +185,12 @@ impl Record {
 		}
 		if let Some(msg) = &self.msg {
 			put("msg", &STANDARD.encode(msg));
+		}
+		if let Some(model) = &self.model {
+			put("model", model);
+		}
+		if let Some(tokens) = self.tokens {
+			put("tokens", &tokens.to_string());
 		}
 		out
 	}
@@ -329,6 +343,8 @@ impl Records {
 			app: None,
 			title: None,
 			msg: None,
+			model: None,
+			tokens: None,
 		}));
 		self.mapped = true;
 		change
@@ -440,6 +456,8 @@ fn parse(body: &[u8]) -> Option<Report> {
 	let mut app = None;
 	let mut title = None;
 	let mut msg = None;
+	let mut model = None;
+	let mut tokens = None;
 	for pair in body.split(|&b| b == b':') {
 		// A pair without `=` is malformed and skipped.
 		let Some(eq) = pair.iter().position(|&b| b == b'=') else {
@@ -453,6 +471,8 @@ fn parse(body: &[u8]) -> Option<Report> {
 		let limit = match key {
 			b"id" => MAX_ID.0,
 			b"app" => MAX_APP,
+			b"model" => MAX_MODEL,
+			b"tokens" => MAX_TOKENS,
 			b"title" => MAX_TITLE.0,
 			b"msg" => MAX_MSG.0,
 			_ => usize::MAX,
@@ -478,6 +498,8 @@ fn parse(body: &[u8]) -> Option<Report> {
 			b"kind" => &mut kind,
 			b"progress" => &mut progress,
 			b"app" => &mut app,
+			b"model" => &mut model,
+			b"tokens" => &mut tokens,
 			b"title" => {
 				title = Some(text(value, MAX_TITLE)?).filter(|t| !t.is_empty());
 				continue;
@@ -520,6 +542,15 @@ fn parse(body: &[u8]) -> Option<Report> {
 		.filter(|p| !p.is_empty() && p.iter().all(u8::is_ascii_digit))
 		.and_then(|p| std::str::from_utf8(p).ok()?.parse::<u8>().ok())
 		.filter(|&p| p <= 100);
+	let model = model
+		.filter(|m| !m.is_empty() && m.iter().all(|&b| is_model(b)))
+		.map(|m| String::from_utf8(m.to_vec()))
+		.transpose()
+		.ok()?;
+	let tokens = tokens
+		.filter(|_| matches!(state, State::Working | State::Blocked | State::Done | State::Error))
+		.filter(|t| !t.is_empty() && t.iter().all(u8::is_ascii_digit))
+		.and_then(|t| std::str::from_utf8(t).ok()?.parse::<u64>().ok());
 	Some(Report::Set(Record {
 		id: id.unwrap_or_default(),
 		state,
@@ -528,6 +559,8 @@ fn parse(body: &[u8]) -> Option<Report> {
 		app,
 		title,
 		msg,
+		model,
+		tokens,
 	}))
 }
 
@@ -582,6 +615,11 @@ const fn is_name(b: u8) -> bool {
 	b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'+' | b'-')
 }
 
+/// Whether `b` may appear in `model`.
+const fn is_model(b: u8) -> bool {
+	is_name(b) || b == b'/'
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -630,6 +668,8 @@ mod tests {
 				app:      None,
 				title:    None,
 				msg:      None,
+				model:    None,
+				tokens:   None,
 			})
 		);
 	}
@@ -805,9 +845,48 @@ mod tests {
 	}
 
 	#[test]
+	fn model_and_tokens_parse_with_limits_and_state_filtering() {
+		let records = after(&["state=working:app=omp:model=anthropic/claude-opus-4.5:tokens=182000"]);
+		let root = records.get("").expect("root");
+		assert_eq!(root.model.as_deref(), Some("anthropic/claude-opus-4.5"));
+		assert_eq!(root.tokens, Some(182_000));
+
+		// `tokens` is ignored on `idle`, accepted on `working`, `blocked`,
+		// `done`, `error`.
+		let records = after(&[
+			"state=idle:id=a:model=gpt-5:tokens=42",
+			"state=done:id=b:tokens=99",
+			"state=error:id=c:tokens=7",
+			"state=blocked:id=d:tokens=12",
+		]);
+		assert_eq!(records.get("a").and_then(|r| r.model.as_deref()), Some("gpt-5"));
+		assert_eq!(records.get("a").and_then(|r| r.tokens), None);
+		assert_eq!(records.get("b").and_then(|r| r.tokens), Some(99));
+		assert_eq!(records.get("c").and_then(|r| r.tokens), Some(7));
+		assert_eq!(records.get("d").and_then(|r| r.tokens), Some(12));
+
+		// Invalid chars or non-numeric tokens drop just that field.
+		let records = after(&["state=working:model=bad,model:tokens=12x"]);
+		let root = records.get("").expect("root");
+		assert_eq!((root.model.as_deref(), root.tokens), (None, None));
+
+		// Past-limit values discard the whole report.
+		let too_long_model = "a".repeat(MAX_MODEL + 1);
+		let too_long_tokens = "9".repeat(MAX_TOKENS + 1);
+		let records = after(&[
+			&format!("state=working:model={too_long_model}"),
+			&format!("state=working:tokens={too_long_tokens}"),
+		]);
+		assert!(records.is_empty());
+	}
+
+	#[test]
 	fn saved_records_restore_in_order_with_their_flags() {
 		let mut records = after(&[
-			&format!("state=blocked:kind=auth:app=brew:msg={}", b64("Password needed")),
+			&format!(
+				"state=blocked:kind=auth:app=brew:model=anthropic/opus-4.5:tokens=4200:msg={}",
+				b64("Password needed")
+			),
 			&format!("state=working:id=us/east:progress=40:title={}", b64("US East")),
 			"state=done:id=eu",
 		]);

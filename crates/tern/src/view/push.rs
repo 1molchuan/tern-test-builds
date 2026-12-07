@@ -833,7 +833,9 @@ mod tests {
 		app.session
 			.pane(pane)
 			.and_then(|p| p.term.as_ref())
-			.is_some_and(|term| crate::attention::approval(term.screen()).is_some())
+			.is_some_and(|term| {
+				crate::attention::prompt(term.screen(), "").is_some_and(|p| p.is_tool_approval())
+			})
 	}
 
 	#[test]
@@ -1262,7 +1264,9 @@ mod tests {
 			(Some("waiting"), Some(0), Some(1))
 		);
 		assert_eq!(second["message"].as_str(), Some("Allow edit?"));
-		assert!(second.get("ask").is_none());
+		assert!(second["ask"].get("id").is_none(), "only the host mints answerable ids");
+		assert_eq!(second["ask"]["text"].as_str(), Some("Allow edit?"));
+		assert_eq!(second["ask"]["short"].as_str(), Some("Edit file?"));
 		assert!(second["seq"].as_u64() > first["seq"].as_u64(), "a view never goes back");
 		assert!(second["since"].as_u64() >= first["since"].as_u64());
 		assert_eq!(app.push.live.nudged("g2"), 1);

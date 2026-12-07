@@ -30,8 +30,18 @@ struct ActivityScene {
 	/// What the agent is doing or asking; without one, the phase in a few
 	/// words, and when the text did not open, the fallback sentence.
 	let message: String
-	/// The approval the buttons answer; nil unless the text opened, says an
-	/// agent waits and carries an approval whose time has not passed.
+	/// Optional session title or headline from v2 text.
+	let title: String?
+	/// Per-agent live status rows from v2 text.
+	let agents: [TernActivityText.Agent]
+	/// Finished-turn receipt metrics from v2 text.
+	let done: TernActivityText.Done?
+	/// The prompt carried by the text for display even when display-only or
+	/// expired; interactive buttons read ``ask`` instead.
+	let prompt: TernActivityText.Ask?
+	/// The approval or question the buttons answer; nil unless the text
+	/// opened, says an agent waits and carries a prompt with an `id` whose
+	/// time has not passed.
 	let ask: TernActivityText.Ask?
 	/// How many agents are working and how many wait.
 	let working, waiting: Int
@@ -58,6 +68,10 @@ struct ActivityScene {
 			host = key.flatMap { $0.host.isEmpty ? nil : $0.host }
 			label = text.label.isEmpty ? nil : text.label
 			message = text.message.isEmpty ? Self.plain(text.phase) : text.message
+			title = text.title.flatMap { $0.isEmpty ? nil : $0 }
+			agents = text.agents
+			done = text.done
+			prompt = text.ask
 			ask = text.answerable(at: now)
 		} else {
 			phase = state.phase
@@ -68,6 +82,10 @@ struct ActivityScene {
 			host = nil
 			label = nil
 			message = Self.fallback(state.phase, working: working, waiting: waiting)
+			title = nil
+			agents = []
+			done = nil
+			prompt = nil
 			ask = nil
 		}
 	}
@@ -113,6 +131,109 @@ struct ActivityScene {
 		isStale || (phase != .working && phase != .waiting) ? nil : since
 	}
 
+	/// The lead agent, when per-agent telemetry is present.
+	var lead: TernActivityText.Agent? {
+		agents.first
+	}
+
+	/// The primary headline shown for the current phase.
+	var headline: String {
+		guard isOpen else {
+			return message
+		}
+		switch phase {
+		case .waiting:
+			if let promptText = prompt?.text, !promptText.isEmpty {
+				return promptText
+			}
+			return message
+		case .working, .finished:
+			if let title, !title.isEmpty {
+				return title
+			}
+			return message
+		case .failed:
+			return message
+		}
+	}
+
+	/// Compact trailing label for the Dynamic Island while waiting.
+	var questionShort: String {
+		if let short = prompt?.short, !short.isEmpty {
+			return short
+		}
+		return ask != nil ? "Allow?" : "Waiting"
+	}
+
+	/// Optional subtitle or context beneath a waiting question.
+	var questionDetail: String? {
+		prompt?.detail.flatMap { $0.isEmpty ? nil : $0 }
+	}
+
+	/// Total active subagents across all reported agents.
+	var totalSubagents: Int {
+		agents.reduce(0) { $0 + max($1.subs, 0) }
+	}
+
+	/// Total live tokens across all reported agents.
+	var totalTokens: UInt64 {
+		agents.reduce(0) { $0 &+ ($1.tokens ?? 0) }
+	}
+
+	/// Mean progress `0.0...1.0` across working agents that report progress.
+	var leadProgress: Double? {
+		let values = agents.filter { $0.phase == .working }.compactMap(\.progress)
+		guard !values.isEmpty else {
+			return nil
+		}
+		let sum = values.reduce(0) { $0 + min(max($1, 0), 100) }
+		return Double(sum) / Double(values.count * 100)
+	}
+
+	/// Compact token count formatting (`950`, `21k`, `182k`, `1.2M`).
+	static func formatTokens(_ n: UInt64) -> String {
+		if n < 1_000 {
+			return "\(n)"
+		}
+		if n < 1_000_000 {
+			let k = (n + 500) / 1_000
+			if k >= 1_000 {
+				return "1M"
+			}
+			return "\(k)k"
+		}
+		let tenths = (n + 50_000) / 100_000
+		if tenths >= 100 {
+			let whole = (n + 500_000) / 1_000_000
+			return "\(whole)M"
+		}
+		let whole = tenths / 10
+		let frac = tenths % 10
+		return frac == 0 ? "\(whole)M" : "\(whole).\(frac)M"
+	}
+
+	/// Compact duration formatting (`42s`, `14m 03s`, `1h 02m`).
+	static func formatDuration(_ seconds: UInt32) -> String {
+		if seconds < 60 {
+			return "\(seconds)s"
+		}
+		if seconds < 3_600 {
+			let m = seconds / 60
+			let s = seconds % 60
+			return "\(m)m \(s < 10 ? "0" : "")\(s)s"
+		}
+		let h = seconds / 3_600
+		let m = (seconds % 3_600) / 60
+		return "\(h)h \(m < 10 ? "0" : "")\(m)m"
+	}
+
+	/// USD cost formatting from cents (`$0.84`, `$12.50`).
+	static func formatCost(cents: UInt32) -> String {
+		let dollars = cents / 100
+		let rem = cents % 100
+		return "$\(dollars).\(rem < 10 ? "0" : "")\(rem)"
+	}
+
 	/// Everything a presentation shows, as one sentence for VoiceOver.
 	var spoken: String {
 		var parts = ["Tern"]
@@ -122,9 +243,34 @@ struct ActivityScene {
 		if let label {
 			parts.append(label)
 		}
-		parts.append(message)
+		parts.append(headline)
 		if isOpen {
+			let models = agents.compactMap { $0.model.isEmpty ? nil : $0.model }
+			if !models.isEmpty {
+				parts.append(models.joined(separator: ", "))
+			}
 			parts.append(status)
+			if phase == .finished, let done, done.hasMetrics {
+				var metrics: [String] = []
+				if done.added > 0 || done.removed > 0 {
+					metrics.append("+\(done.added) -\(done.removed)")
+				}
+				if done.files > 0 {
+					metrics.append("\(done.files) \(done.files == 1 ? "file" : "files")")
+				}
+				if done.durationS > 0 {
+					metrics.append(Self.formatDuration(done.durationS))
+				}
+				if done.tokens > 0 {
+					metrics.append("\(Self.formatTokens(done.tokens)) tokens")
+				}
+				if done.cents > 0 {
+					metrics.append(Self.formatCost(cents: done.cents))
+				}
+				if !metrics.isEmpty {
+					parts.append(metrics.joined(separator: ", "))
+				}
+			}
 		}
 		if let alsoWorking {
 			parts.append(alsoWorking)

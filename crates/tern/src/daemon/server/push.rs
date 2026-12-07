@@ -519,24 +519,80 @@ impl Daemon {
 			.iter()
 			.filter(|(_, p)| p.shadow.is_none())
 			.map(|(&pane, p)| {
+				let state = p.attention.state();
+				let label = p.label();
+				let message = p.attention.message().to_owned();
+				let since = since_epoch(p.attention.began()).as_secs();
+				let elapsed_s = u32::try_from(at.saturating_sub(since)).unwrap_or(u32::MAX);
+				let snap = crate::agent_snapshot::snapshot(
+					p.term.screen(),
+					&p.program,
+					&label,
+					state == AttentionState::Finished,
+					elapsed_s,
+				);
 				// Only this host gives a question the id an answer names.
-				let ask = p.attention.approval().and_then(|asked| {
-					asks.ask(pane, p.attention.question(), asked.scopes, at, push::mint)
-				});
+				let ask = match p.attention.prompt() {
+					Some(prompt) if prompt.answerable() => {
+						asks.ask(pane, p.attention.question(), prompt, at, push::mint)
+					},
+					Some(prompt) => Some(activity::Ask {
+						id:      String::new(),
+						kind:    prompt.kind,
+						text:    prompt.text.clone(),
+						short:   prompt.short.clone(),
+						detail:  prompt.detail.clone(),
+						scopes:  false,
+						options: Vec::new(),
+						expires: None,
+					}),
+					None if state == AttentionState::Waiting && !message.is_empty() => {
+						let kind = match p.term.screen().status().current().and_then(|r| r.blocker) {
+							Some(stencil_term::status::Blocker::Question) => {
+								crate::attention::AskKind::Question
+							},
+							_ => crate::attention::AskKind::Permission,
+						};
+						let text = crate::agent_snapshot::summarize_question(&message, 96);
+						let short = crate::agent_snapshot::short_question(kind.as_str(), &text);
+						Some(activity::Ask {
+							id: String::new(),
+							kind,
+							text,
+							short,
+							detail: None,
+							scopes: false,
+							options: Vec::new(),
+							expires: None,
+						})
+					},
+					None => None,
+				};
 				activity::Pane {
-					label: p.label(),
-					state: p.attention.state(),
-					message: p.attention.message().to_owned(),
-					since: since_epoch(p.attention.began()).as_secs(),
+					label,
+					state,
+					message,
+					since,
 					ask,
+					app: snap.app,
+					vendor: snap.vendor,
+					model: snap.model,
+					title: snap.title,
+					step: snap.step,
+					progress: snap.progress,
+					tokens: snap.tokens,
+					subs: snap.subs,
+					done: snap.done.map(activity::Done::from),
 				}
 			})
 			.collect();
 		let asking = &self.panes;
 		asks.keep(|pane| {
-			asking
-				.get(&pane)
-				.is_some_and(|p| p.attention.approval().is_some())
+			asking.get(&pane).is_some_and(|p| {
+				p.attention
+					.prompt()
+					.is_some_and(crate::attention::Prompt::answerable)
+			})
 		});
 		self.push.ask_due = asks
 			.expires(at)
@@ -591,6 +647,7 @@ impl Daemon {
 					let asks = &self.push.asks;
 					live.asked.retain(|id| asks.of(id, at).is_some());
 					if let Some(ask) = &post.shown.ask
+						&& ask.answerable()
 						&& !live.asked.contains(&ask.id)
 					{
 						live.asked.push(ask.id.clone());
@@ -615,7 +672,7 @@ impl Daemon {
 			&& live
 				.surface
 				.posted()
-				.is_some_and(|shown| shown.ask.is_some());
+				.is_some_and(|shown| shown.ask.as_ref().is_some_and(activity::Ask::answerable));
 		self.push.store.surface(grant, runs);
 		match self.push.store.get(grant) {
 			Some(given) if asks => self.push.poller.poll(given),
@@ -793,18 +850,24 @@ impl Daemon {
 				continue;
 			};
 			let asked = self.panes.get_mut(&pane).and_then(|p| {
-				let approval = p.attention.approval()?.clone();
-				(p.attention.question() == question).then_some((p, approval))
+				let prompt = p.attention.prompt()?.clone();
+				(p.attention.question() == question).then_some((p, prompt))
 			});
-			let Some((p, approval)) = asked else {
+			let Some((p, prompt)) = asked else {
 				tracing::debug!(%device, pane, "an answer to a question its pane left; dropped");
 				continue;
 			};
-			let event = approval.event(answer);
+			let events = prompt.events(answer);
+			if events.is_empty() {
+				tracing::debug!(%device, pane, answer = answer.as_str(), "an answer does not apply to this prompt; dropped");
+				continue;
+			}
 			// As a window's input does: it answers what the pane waited
 			// with, and reaches the program through its terminal.
 			p.attention.answered();
-			p.term.respond(|screen| screen.surface_event(&event));
+			for event in events {
+				p.term.respond(|screen| screen.surface_event(&event));
+			}
 			// One answer per question: its buttons leave the surfaces.
 			self.push.asks.spend(pane);
 			self.push.stale = true;

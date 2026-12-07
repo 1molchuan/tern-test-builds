@@ -488,37 +488,11 @@ fn tools(
 	}
 }
 
-/// The file and line counts a done tool card shows: its target path (its
-/// `file://` link when it has one) and a `+a −r` stat among its `meta`.
+/// The file and line counts a done tool card shows, delegating to the
+/// shared snapshot parser.
 fn edit(node: &Node) -> Option<FileEdit> {
-	let props = node.props();
-	let path = props
-		.get("href")
-		.and_then(|href| href.as_str()?.strip_prefix("file://"))
-		.map(str::to_owned)
-		.or_else(|| {
-			let target = props.get("target")?.as_str()?;
-			// `path:line` points into the file.
-			let path = target
-				.rsplit_once(':')
-				.filter(|(_, line)| line.bytes().all(|b| b.is_ascii_digit()))
-				.map_or(target, |(path, _)| path);
-			Some(path.to_owned())
-		})?;
-	let (added, removed) = props
-		.get("meta")?
-		.as_array()?
-		.iter()
-		.find_map(|meta| stat(meta.as_str()?))?;
+	let (path, added, removed) = crate::agent_snapshot::tool_edit(node)?;
 	Some(FileEdit { path, added, removed })
-}
-
-/// A `+2 −1` line stat (a typographic or ASCII minus).
-fn stat(meta: &str) -> Option<(u32, u32)> {
-	let mut parts = meta.split_whitespace();
-	let added = parts.next()?.strip_prefix('+')?.parse().ok()?;
-	let removed = parts.next()?.strip_prefix(['−', '-'])?.parse().ok()?;
-	parts.next().is_none().then_some((added, removed))
 }
 
 /// The agent's name on the pet's bubbles.
@@ -670,9 +644,9 @@ mod tests {
 
 	#[test]
 	fn reads_line_stats() {
-		assert_eq!(stat("+2 −1"), Some((2, 1)));
-		assert_eq!(stat("+34 -0"), Some((34, 0)));
-		assert_eq!(stat("4 steps"), None);
-		assert_eq!(stat("+2 −1 lines"), None);
+		assert_eq!(crate::agent_snapshot::edit_stat("+2 −1"), Some((2, 1)));
+		assert_eq!(crate::agent_snapshot::edit_stat("+34 -0"), Some((34, 0)));
+		assert_eq!(crate::agent_snapshot::edit_stat("4 steps"), None);
+		assert_eq!(crate::agent_snapshot::edit_stat("+2 −1 lines"), None);
 	}
 }

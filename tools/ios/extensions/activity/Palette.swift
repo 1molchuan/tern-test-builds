@@ -18,6 +18,14 @@ struct TernPalette {
 	let badFill: Color
 	/// `--live-fill`: `--live` darkened likewise.
 	let liveFill: Color
+	/// Subtle track fill for progress bars and neutral pills.
+	let track: Color
+	/// Hairline stroke for bordered capsules and metric pills.
+	let pillStroke: Color
+	/// Circular badge fill behind a vendor glyph.
+	let avatarFill: Color
+	/// Background cutout ring behind overlapping avatars.
+	let cutout: Color
 	private let dark: Bool
 
 	/// The tokens' values for `scheme`.
@@ -30,6 +38,10 @@ struct TernPalette {
 		okFill = Color(hex: dark ? 0x137348 : 0x167A4D)
 		badFill = Color(hex: dark ? 0xB52C35 : 0xBF3038)
 		liveFill = Color(hex: dark ? 0x6D37B5 : 0x7540BD)
+		track = Color.primary.opacity(dark ? 0.14 : 0.10)
+		pillStroke = Color.primary.opacity(dark ? 0.18 : 0.14)
+		avatarFill = Color(hex: dark ? 0x1C1C20 : 0xF4F4F6)
+		cutout = Color(hex: dark ? 0x0B0B0D : 0xFFFFFF)
 	}
 
 	/// The colour of small text that says `phase`: the tone on a dark
@@ -54,6 +66,22 @@ struct TernPalette {
 		case .waiting: warn
 		case .finished: ok
 		case .failed: bad
+		}
+	}
+
+	/// The accent colour for a canonical provider name, falling back to
+	/// ``tone(_:)`` when unknown.
+	func vendorColor(_ vendor: String, phase: TernActivityPhase) -> Color {
+		switch vendor.lowercased() {
+		case "anthropic": Color(hex: dark ? 0xD97757 : 0xC25E3A)
+		case "openai": Color(hex: dark ? 0x10A37F : 0x0B8767)
+		case "google": Color(hex: dark ? 0x5E9BFF : 0x2563EB)
+		case "xai": Color(hex: dark ? 0xE5E7EB : 0x374151)
+		case "deepseek": Color(hex: dark ? 0x6B8CFF : 0x3B5CE6)
+		case "mistral": Color(hex: dark ? 0xFF9E2C : 0xD97706)
+		case "meta": Color(hex: dark ? 0x3B82F6 : 0x1D4ED8)
+		case "qwen": Color(hex: dark ? 0x8B5CF6 : 0x6D28D9)
+		default: tone(phase)
 		}
 	}
 }

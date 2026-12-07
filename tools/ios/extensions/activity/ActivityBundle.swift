@@ -41,11 +41,11 @@ struct TernLiveActivity: Widget {
 					IslandExpandedBottom(scene: scene)
 				}
 			} compactLeading: {
-				IslandMark(scene: scene)
+				IslandCompactLeading(scene: scene)
 			} compactTrailing: {
 				IslandCompactTrailing(scene: scene)
 			} minimal: {
-				IslandMark(scene: scene)
+				IslandMinimal(scene: scene)
 			}
 			.keylineTint(scene.isStale ? .gray : TernPalette(.dark).tone(scene.phase))
 		}

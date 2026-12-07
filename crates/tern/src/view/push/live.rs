@@ -222,22 +222,93 @@ fn message(s: &Session, pane: &Pane) -> String {
 
 /// Host `host`'s panes that are not at rest, as its surface counts them:
 /// each since `stood` first saw it so (`now` for one it has not seen).
-/// None carries an `ask`: only the host mints them.
+/// Prompts carry summarized text for display without an id: only the host
+/// mints answerable ids.
 fn panes(s: &Session, host: HostId, stood: &[Stood], now: u64) -> Vec<activity::Pane> {
 	s.panes
 		.iter()
 		.filter(|pane| host_of(pane.id) == host)
 		.filter_map(|pane| {
 			let state = standing(s, pane);
-			(state != AttentionState::Idle).then(|| activity::Pane {
-				label: pane.label(),
-				state,
-				message: message(s, pane),
-				since: stood
+			(state != AttentionState::Idle).then(|| {
+				let label = pane.label();
+				let msg = message(s, pane);
+				let since = stood
 					.iter()
 					.find(|known| known.pane == pane.id)
-					.map_or(now, |known| known.since),
-				ask: None,
+					.map_or(now, |known| known.since);
+				let elapsed_s = u32::try_from(now.saturating_sub(since)).unwrap_or(u32::MAX);
+				let screen = pane
+					.term
+					.as_ref()
+					.or(pane.ended.as_ref())
+					.map(|t| t.screen());
+				let snap = screen
+					.map(|sc| {
+						let program = pane.program_name();
+						crate::agent_snapshot::snapshot(
+							sc,
+							&program,
+							&label,
+							state == AttentionState::Finished,
+							elapsed_s,
+						)
+					})
+					.unwrap_or_default();
+				let ask = if state == AttentionState::Waiting {
+					screen
+						.and_then(|sc| crate::attention::prompt(sc, &msg))
+						.map(|p| activity::Ask {
+							id:      String::new(),
+							kind:    p.kind,
+							text:    p.text,
+							short:   p.short,
+							detail:  p.detail,
+							scopes:  false,
+							options: Vec::new(),
+							expires: None,
+						})
+						.or_else(|| {
+							(!msg.is_empty()).then(|| {
+								let kind = match pane.status().and_then(|r| r.blocker) {
+									Some(stencil_term::status::Blocker::Question) => {
+										crate::attention::AskKind::Question
+									},
+									_ => crate::attention::AskKind::Permission,
+								};
+								let text = crate::agent_snapshot::summarize_question(&msg, 96);
+								let short = crate::agent_snapshot::short_question(kind.as_str(), &text);
+								activity::Ask {
+									id: String::new(),
+									kind,
+									text,
+									short,
+									detail: None,
+									scopes: false,
+									options: Vec::new(),
+									expires: None,
+								}
+							})
+						})
+				} else {
+					None
+				};
+				activity::Pane {
+					label,
+					state,
+					message: msg,
+					since,
+					ask,
+					app: snap.app,
+					vendor: snap.vendor,
+					model: snap.model,
+					title: snap.title,
+					step: snap.step,
+					progress: snap.progress,
+					tokens: snap.tokens,
+					subs: snap.subs,
+					done: snap.done.map(activity::Done::from),
+				}
 			})
 		})
 		.collect()
@@ -391,7 +462,10 @@ mod tests {
 			since: 1_794_330_000,
 			label: String::from("omp · api"),
 			message: String::new(),
+			title: String::new(),
+			agents: Vec::new(),
 			ask: None,
+			done: None,
 		}
 	}
 

@@ -551,7 +551,7 @@
 //! only when it opens as that grant's, names the question its pane asks
 //! right now and comes before the id expired, by giving the pane's program
 //! the event the approval's own buttons send
-//! ([`crate::attention::Approval::event`]). Each id takes one answer;
+//! ([`crate::attention::Prompt::events`]). Each id takes one answer;
 //! anything else is dropped and logged.
 //!
 //! # Browser automation

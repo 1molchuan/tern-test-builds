@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+#### iOS & Android
+
+- **Richer Live Activities**: Lock Screen and Dynamic Island cards now show model provider badges, per-agent progress, subagents and token counts, summarized questions with direct option buttons, and finished-turn receipts (diff stats, duration, tokens and cost)
+
 #### Windows
 
 - New panes run PowerShell 7 when it's installed (else Windows PowerShell), and PowerShell starts without your `$PROFILE` scripts
