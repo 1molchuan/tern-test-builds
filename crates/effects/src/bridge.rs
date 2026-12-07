@@ -23,7 +23,7 @@ use std::{
 
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
-use stencil_math::{Vec2, Vec4};
+use stencil_math::{Mat4, Vec2, Vec4};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	PaintCx,
@@ -359,12 +359,35 @@ fn host_rect(doc: &Document, id: NodeId) -> Option<Rect> {
 	{
 		return None;
 	}
-	let m = paint::to_viewport(doc, id);
-	if m.x_axis != Vec4::X || m.y_axis != Vec4::Y || m.z_axis != Vec4::Z || m.w_axis.w != 1.0 {
+	// A host scaled in place (a hold pressing it in) stands at its box at
+	// rest about its center: what rests on it doesn't jump as it springs
+	// back, and its own painted bridge scales with it.
+	let (parent, own) = paint::to_parent(doc, id);
+	let outer = parent.map_or(Mat4::IDENTITY, |p| paint::to_viewport(doc, p));
+	let axis_aligned = |m: Mat4| {
+		m.x_axis.y == 0.0
+			&& m.x_axis.z == 0.0
+			&& m.x_axis.w == 0.0
+			&& m.y_axis.x == 0.0
+			&& m.y_axis.z == 0.0
+			&& m.y_axis.w == 0.0
+	};
+	if outer.x_axis != Vec4::X
+		|| outer.y_axis != Vec4::Y
+		|| outer.z_axis != Vec4::Z
+		|| outer.w_axis.w != 1.0
+		|| own.x_axis.x <= 0.0
+		|| own.y_axis.y <= 0.0
+		|| !axis_aligned(own)
+		|| own.z_axis != Vec4::Z
+		|| own.w_axis.z != 0.0
+		|| own.w_axis.w != 1.0
+	{
 		return None;
 	}
-	let origin = Vec2::new(m.w_axis.x, m.w_axis.y);
-	Some(Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)))
+	let half = Vec2::new(l.width, l.height) * 0.5;
+	let center = (outer * own).transform_point3(half.extend(0.0)).truncate();
+	Some(Rect::from_origin_size(center - half, gfx::Size::new(l.width, l.height)))
 }
 
 fn partner_box(doc: &Document, id: NodeId, radius: Option<f32>) -> Option<(Rect, Radii, f32)> {

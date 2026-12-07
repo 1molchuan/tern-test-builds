@@ -13,7 +13,7 @@
 //! face (`#panel.ph-risen`), which the join needs; [`fit`] takes that off
 //! once it is gone.
 
-use stencil_ui::{NodeId, css::Property as P};
+use stencil_ui::{NodeId, css::Property as P, gfx::Rect};
 
 use super::Tern;
 
@@ -47,7 +47,12 @@ pub fn seat(app: &mut Tern, root: NodeId, from: NodeId, x: f32) -> bool {
 	if !super::phone::on(app) || !app.ui.contains(from) {
 		return false;
 	}
-	let r = app.ui.rect(from);
+	// Its box at rest, as the bridge takes it (`stencil_effects`): the hold
+	// that opened the menu has it pressed in about its center, and it springs
+	// back as the menu rises.
+	let pressed = app.ui.rect(from);
+	let size = app.ui.box_size(from);
+	let r = Rect::from_center_size(pressed.center(), size);
 	let bar = super::phone::top_bar(app);
 	let room = r.y - app.ui.rect(bar).bottom() - ROOM;
 	if r.is_empty() || room < LEAST {
