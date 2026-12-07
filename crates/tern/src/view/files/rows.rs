@@ -1166,9 +1166,11 @@ pub struct Seg {
 	node: NodeId,
 }
 
-/// The folders the path line names at scroll offset `scroll` (the sheet's
-/// px, rows `row_h` tall; [`super::zoom`]): those enclosing the row under
-/// the line's lower edge, outermost first; none before the body scrolls.
+/// The rows of the folders the path line names, outermost first.
+///
+/// At scroll offset `scroll` (the sheet's px, rows `row_h` tall;
+/// [`super::zoom`]): those enclosing the row under the line's lower edge;
+/// none before the body scrolls.
 pub fn folders(flat: &Flat, scroll: f32, row_h: f32) -> Vec<usize> {
 	if scroll < 0.5 || flat.is_empty() {
 		return Vec::new();
