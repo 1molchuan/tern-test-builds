@@ -779,6 +779,12 @@ impl ImageView {
 		self.camera.as_ref().is_none_or(Camera::is_fit)
 	}
 
+	/// Whether the picture is larger than the view on some axis, so a drag
+	/// or two-finger scroll pans it (the lightbox pulls one that is not).
+	pub fn pannable(&self) -> bool {
+		self.camera.as_ref().is_some_and(Camera::pannable)
+	}
+
 	/// Whether a pinch reached the end of the zoom range since the last
 	/// call ([`Camera::take_limit`]).
 	pub fn take_zoom_limit(&mut self) -> bool {

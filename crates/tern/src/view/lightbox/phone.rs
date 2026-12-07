@@ -12,8 +12,8 @@
 //!   bar at the foot: Fit, 100% (pressed while they hold), Copy (the image, or
 //!   the source while it shows) and Share… (the system share sheet with the
 //!   picture as a file, or the source as text). Several images step with round
-//!   ‹ › buttons at the sides. A fitted picture follows a finger down and
-//!   closes past [`DISMISS_PX`] or on a flick; short of that it settles back.
+//!   ‹ › buttons at the sides. A picture not zoomed in pulled up or down closes
+//!   it ([`super::pull`]).
 //! - A 3D model turns under a drag, with inertia, and zooms with a pinch (the
 //!   model view's stage, which only here takes a finger: the chat's figure
 //!   leaves drags to the transcript); its bar holds Reset (the camera flies
@@ -30,12 +30,9 @@ use serde_json::{Value, json};
 use stencil_code::work::{self, Budget, Handle, Task};
 use stencil_editor::{EditorHost, ImageMut, ImageView, MediaFacts, Zoom, media::copy_image};
 use stencil_highlight::Grammar;
-use stencil_kit::{Segmented, SegmentedHandle, motion::fling::VelocityTracker};
+use stencil_kit::{Segmented, SegmentedHandle};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, Event, EventKind, NodeId, PointerButton, PointerType, Tag, Ui, css::Property as P,
-	gfx::Rect, ui,
-};
+use stencil_ui::{Component, NodeId, Tag, Ui, gfx::Rect, ui};
 use stencil_window::ShareData;
 
 use super::{
@@ -48,13 +45,6 @@ use super::{
 
 /// How many times the 3D viewer shows its hint chip.
 pub const HINTS: u8 = 2;
-/// How far a fitted picture follows a finger down before letting go closes
-/// it (px).
-const DISMISS_PX: f32 = 110.0;
-/// A flick down at least this fast closes it (px/s).
-const DISMISS_SPEED: f64 = 700.0;
-/// How far a finger moves before a swipe down is told from a pan (px).
-const SLOP: f32 = 10.0;
 /// How long Copy reads "Copied" (ms).
 const COPIED_MS: f64 = 1200.0;
 
@@ -70,8 +60,6 @@ pub(super) struct Chrome {
 	seg_slot: NodeId,
 	/// The switch, once a figure showed.
 	seg:      Option<SegmentedHandle>,
-	/// `.tn-lb-body`: the frame, the source and the side buttons.
-	body:     NodeId,
 	/// `code` in `pre.tn-lb-src`.
 	code:     NodeId,
 	/// The shot (index) whose source the code holds.
@@ -88,8 +76,6 @@ pub(super) struct Chrome {
 	share:    Option<NodeId>,
 	/// Spin and Source (models).
 	tools:    Option<(NodeId, NodeId)>,
-	/// A finger pulling a fitted picture down.
-	swipe:    Option<Swipe>,
 	/// The picture being written for the share sheet, its name and where
 	/// the sheet points.
 	sharing:  Option<Sharing>,
@@ -99,16 +85,11 @@ pub(super) struct Chrome {
 /// where the sheet points.
 type Sharing = (Handle<Result<PathBuf, String>>, String, Rect);
 
-/// A finger pulling a fitted picture down to close it.
-struct Swipe {
-	/// Where it touched down.
-	start:    stencil_math::Vec2,
-	/// How far down it pulled (px).
-	dy:       f32,
-	/// It moved down far enough to be a swipe, not a pan.
-	active:   bool,
-	/// Its samples, for a flick.
-	velocity: VelocityTracker,
+impl Chrome {
+	/// Whether the source shows in place of the drawing.
+	pub(super) const fn source_shown(&self) -> bool {
+		self.source
+	}
 }
 
 /// Mounts the phone's lightbox into `host`: a picture's (Fit, 100%, Copy,
@@ -144,7 +125,6 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 		sub_text: String::new(),
 		seg_slot: r.seg,
 		seg: None,
-		body: r.body,
 		code: r.code,
 		built: None,
 		source: false,
@@ -153,7 +133,6 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 		copy: r.root,
 		share: None,
 		tools: None,
-		swipe: None,
 		sharing: None,
 	};
 	if model {
@@ -194,10 +173,6 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 		chrome.zooms = Some((f.fit, f.hundred));
 		chrome.copy = f.copy;
 		chrome.share = Some(f.share);
-		ui.on_capture(r.body, EventKind::PointerDown, swipe_down);
-		ui.on_capture(r.body, EventKind::PointerMove, swipe_move);
-		ui.on_capture(r.body, EventKind::PointerUp, swipe_up);
-		ui.on_capture(r.body, EventKind::PointerCancel, swipe_cancel);
 	}
 	let parts = Parts {
 		root:  r.root,
@@ -256,7 +231,6 @@ pub(super) fn shown(app: &mut Tern) {
 			seg.set_value(ui, "diagram");
 		}
 	}
-	ch.swipe = None;
 	ch.pressed = (false, false);
 	let text = sub_line(&lb.shots, lb.at, None);
 	ui.set_text(ch.sub, &text);
@@ -602,119 +576,6 @@ fn spin(app: &mut Tern) {
 	}
 	touch::haptic(app, Haptic::Selection);
 	app.render();
-}
-
-/// A finger lands on a fitted picture: it may pull it down.
-fn swipe_down(app: &mut Tern, ev: &mut Event) {
-	if ev.pointer.kind != PointerType::Touch || ev.button != PointerButton::Primary {
-		return;
-	}
-	let in_frame = app.ui.closest(ev.target, ".tn-lb-frame").is_some();
-	let Some(lb) = app.lightbox.open.as_mut() else {
-		return;
-	};
-	let fitted = lb.view.as_ref().is_some_and(ImageView::fitted);
-	let Some(ch) = lb.phone.as_mut() else {
-		return;
-	};
-	ch.swipe = None;
-	if !in_frame || !fitted || ch.source {
-		return;
-	}
-	let mut velocity = VelocityTracker::default();
-	velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	ch.swipe =
-		Some(Swipe { start: stencil_math::Vec2::new(ev.x, ev.y), dy: 0.0, active: false, velocity });
-}
-
-/// The finger moves: once it goes down more than sideways it pulls the
-/// picture 1:1, shrinking it a little as the page fades; the image view
-/// sees no more of it. A pan or a turn up lets it go.
-fn swipe_move(app: &mut Tern, ev: &mut Event) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
-		return;
-	};
-	let Some(ch) = lb.phone.as_mut() else {
-		return;
-	};
-	let Some(sw) = ch.swipe.as_mut() else {
-		return;
-	};
-	sw.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let (dx, dy) = (ev.x - sw.start.x, ev.y - sw.start.y);
-	if !sw.active {
-		if dy > SLOP && dy > dx.abs() {
-			sw.active = true;
-			ui.add_class(lb.root, "swiping");
-		} else {
-			if dx.abs() > SLOP || dy < -SLOP {
-				ch.swipe = None;
-			}
-			return;
-		}
-	}
-	sw.dy = dy.max(0.0);
-	let height = ui.box_size(ch.body).h.max(1.0);
-	let pulled = (sw.dy / height).min(1.0);
-	let scale = 1.0 - 0.15 * pulled;
-	ui.style(lb.frame)
-		.text(P::Transform, &format!("translateY({:.1}px) scale({scale:.3})", sw.dy));
-	ui.style(lb.root).text(
-		P::BackgroundColor,
-		&format!("rgb(from var(--page) r g b / {:.3})", 1.0 - 0.7 * pulled),
-	);
-	ev.stop();
-}
-
-/// The finger lifts: far enough or flicked, the viewer closes; else the
-/// picture settles back.
-fn swipe_up(app: &mut Tern, ev: &mut Event) {
-	let Some(ch) = app.lightbox.open.as_mut().and_then(|lb| lb.phone.as_mut()) else {
-		return;
-	};
-	let Some(mut sw) = ch.swipe.take() else {
-		return;
-	};
-	if !sw.active {
-		return;
-	}
-	sw.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let vy = sw.velocity.velocity(ev.time).y;
-	if sw.dy > DISMISS_PX || vy > DISMISS_SPEED {
-		// After the release finishes its dispatch through the closing view.
-		app.ui.after(0.0, |app: &mut Tern| {
-			close(app);
-		});
-	} else {
-		settle(app);
-	}
-}
-
-/// The press ended without a release (a second finger came for a pinch):
-/// the picture settles back.
-fn swipe_cancel(app: &mut Tern, _ev: &mut Event) {
-	let pulled = app
-		.lightbox
-		.open
-		.as_mut()
-		.and_then(|lb| lb.phone.as_mut())
-		.and_then(|ch| ch.swipe.take())
-		.is_some_and(|sw| sw.active);
-	if pulled {
-		settle(app);
-	}
-}
-
-/// Puts a pulled picture back where it rests (CSS eases it there).
-fn settle(app: &mut Tern) {
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_ref() else {
-		return;
-	};
-	ui.style(lb.frame).clear(P::Transform);
-	ui.style(lb.root).clear(P::BackgroundColor);
-	ui.remove_class(lb.root, "swiping");
 }
 
 /// Keeps the chrome in step with the view each frame: the sub-line once its

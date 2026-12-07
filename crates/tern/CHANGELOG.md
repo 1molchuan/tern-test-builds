@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Slide an image up or down to close the image viewer: drag it, or swipe with two fingers on the trackpad
 - Accepted `tern remote doctor HOST --punch` as well as `--punch HOST`
 
 ### Changed

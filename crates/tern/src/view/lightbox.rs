@@ -16,10 +16,12 @@
 //! beside the clicked one (a message's attachment row) come along: ←/→
 //! and the side buttons step through them, the bar counting `2 / 3`. The
 //! bar names the image and carries the view's zoom menu, Open (when the
-//! program named the image's file or page) and Close. Esc, Close or a
-//! press anywhere off the image (the margin, beside a fitted image) closes
-//! it. Right-click: Copy image, Copy color, Fit, Actual size, Open. The
-//! overlay is always dark (its own `data-theme`), as photo viewers are.
+//! program named the image's file or page) and Close. Esc, Close, a
+//! press anywhere off the image (the margin, beside a fitted image) or
+//! pulling an image that is not zoomed in up or down (dragged, or two
+//! fingers on the trackpad: [`pull`]) closes it. Right-click: Copy image,
+//! Copy color, Fit, Actual size, Open. The overlay is always dark (its own
+//! `data-theme`), as photo viewers are.
 //!
 //! On the phone the lightbox is a full-screen viewer with the chat's way
 //! back, a figure's Diagram | Source switch and a glass bar of Fit, 100%,
@@ -43,9 +45,11 @@ use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, Modifiers, NodeId, Ui, ui};
 
+use self::pull::Pull;
 use super::Tern;
 
 mod phone;
+mod pull;
 
 /// The id the lightbox's image view is hosted under (no block has it).
 pub const BLOCK: u64 = u64::MAX - 2;
@@ -117,6 +121,8 @@ struct Shown {
 	shots: Vec<Shot>,
 	/// The one shown.
 	at:    usize,
+	/// A gesture pulling the picture away.
+	pull:  Pull,
 }
 
 /// The overlay's parts a lightbox keeps, whichever chrome it wears.
@@ -164,6 +170,7 @@ fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 	} else {
 		(desktop(ui, layer.root), None)
 	};
+	pull::wire(ui, parts.root);
 	ui.toggle_class(parts.root, "gallery", gallery);
 	stencil_kit::focus::contain(ui, parts.root);
 	app.lightbox.layer = Some(layer);
@@ -180,6 +187,7 @@ fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 		phone: chrome,
 		shots,
 		at,
+		pull: Pull::Idle,
 	});
 	show(app, at);
 	if source {
@@ -340,6 +348,7 @@ pub fn open_model(app: &mut Tern, lang: &str, source: String) {
 		phone: Some(chrome),
 		shots: Vec::new(),
 		at:    0,
+		pull:  Pull::Idle,
 	});
 	app.render();
 }
@@ -355,6 +364,7 @@ fn show(app: &mut Tern, at: usize) {
 		return;
 	};
 	lb.at = at;
+	pull::reset(ui, lb);
 	if let Some(view) = lb.view.take() {
 		view.unmount(ui);
 	}
@@ -610,6 +620,7 @@ pub fn close(app: &mut Tern) -> bool {
 	let Some(mut lb) = app.lightbox.open.take() else {
 		return false;
 	};
+	pull::stop(&mut app.ui, &lb.pull);
 	if let Some(view) = lb.view.take() {
 		view.unmount(&mut app.ui);
 	}

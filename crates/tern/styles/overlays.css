@@ -658,10 +658,28 @@ html:not(.tn-phone) div.tn-find {
 	   buttons stand midway between them */
 	--lb-bar: 48px;
 	--lb-under: 32px;
-	background: rgba(6, 6, 8, 0.95);
+	/* the backdrop, which a pull fades (lightbox/pull.rs) */
+	--lb-dim: rgba(6, 6, 8, 0.95);
+	background-color: var(--lb-dim);
 	-webkit-backdrop-filter: blur(14px) saturate(120%);
 	backdrop-filter: blur(14px) saturate(120%);
 	animation: tnLbIn 0.2s var(--out);
+	transition:
+		background-color 0.3s var(--out),
+		opacity 0.2s var(--ease);
+	/* a pull moves the image 1:1 as the chrome steps aside; let go far enough, the image slides
+	   out as the overlay fades */
+	&.pulling,
+	&.pulling .tn-lb-frame {
+		transition: none;
+	}
+	&.pulling :is(.tn-lb-bar, .tn-lb-nav) {
+		opacity: 0;
+		pointer-events: none;
+	}
+	&.leaving {
+		opacity: 0;
+	}
 }
 @keyframes tnLbIn {
 	from {
@@ -675,6 +693,7 @@ html:not(.tn-phone) div.tn-find {
 	align-items: center;
 	gap: 10px;
 	height: var(--lb-bar);
+	transition: opacity 0.16s var(--ease);
 	zoom: var(--tn-zoom, 1);
 	padding: 0 10px 0 calc(max(84px, var(--tl-inset, 0px)) / var(--tn-zoom, 1));
 }
@@ -727,6 +746,7 @@ html:not(.tn-phone) div.tn-find {
 	min-height: 0;
 	display: flex;
 	animation: tnLbZoom 0.24s var(--out);
+	transition: transform 0.3s var(--out);
 	margin: 0 calc(72px * var(--tn-zoom, 1)) calc(var(--lb-under) * var(--tn-zoom, 1));
 }
 @keyframes tnLbZoom {
@@ -756,6 +776,7 @@ html:not(.tn-phone) div.tn-find {
 	height: 40px;
 	margin-top: calc((var(--lb-bar) - var(--lb-under) - 40px) / 2);
 	border-radius: 50%;
+	transition: opacity 0.16s var(--ease);
 	zoom: var(--tn-zoom, 1);
 	background: rgba(255, 255, 255, 0.08);
 	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
@@ -998,8 +1019,8 @@ html.tn-touch .tn-an {
    Diagram | Source switch; the picture, its source (cross-fading .16s) or the 3D model edge
    to edge under them, clear of a glass bar of 44px controls floating over the home
    indicator; round ‹ › at the sides for several images. A finger pulling a fitted picture
-   down (.swiping) moves it 1:1 as the page fades and the chrome steps aside. Phone chrome
-   keeps its size whatever the font size. */
+   up or down (.pulling) moves it 1:1 as the page fades and the chrome steps aside. Phone
+   chrome keeps its size whatever the font size. */
 html.tn-phone {
 	--lb-foot: calc(68px + max(12px, var(--tn-home)));
 	/* a pushed full-screen viewer owns the bar: its Back stands where the menu button was */
@@ -1008,13 +1029,9 @@ html.tn-phone {
 		z-index: 40;
 	}
 	.tn-lb.phone {
-		background-color: var(--page);
+		--lb-dim: var(--page);
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
-		transition: background-color 0.3s var(--out);
-		&.swiping {
-			transition: none;
-		}
 		.tn-lb-frame {
 			position: absolute;
 			inset: 0 0 var(--lb-foot);
@@ -1023,7 +1040,7 @@ html.tn-phone {
 				transform 0.3s var(--out),
 				opacity 0.16s var(--ease);
 		}
-		&.swiping .tn-lb-frame {
+		&.pulling .tn-lb-frame {
 			transition: none;
 		}
 		&.source .tn-lb-frame {
@@ -1053,7 +1070,7 @@ html.tn-phone {
 			opacity: 1;
 			pointer-events: auto;
 		}
-		&.swiping :is(.tn-lb-top, .tn-lb-foot) {
+		&.pulling :is(.tn-lb-top, .tn-lb-foot) {
 			opacity: 0;
 			pointer-events: none;
 		}
