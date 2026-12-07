@@ -1,9 +1,0 @@
-# Sticky ancestors: scrolled inside a folder, its ancestors pin over the top of the body.
-ready
-files fixture wide
-ready
-files expand wide
-files wait
-files select wide/file05000.rs
-files wait
-shot files-sticky

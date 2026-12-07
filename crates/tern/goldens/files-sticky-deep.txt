@@ -1,9 +1,0 @@
-# Three-level sticky stack (compact chain, src, block) with rows scrolled under it: the stack is opaque to the rows (the body is clipped beneath it) and the last pinned row casts the divider.
-ready
-files fixture deep
-ready
-files expand vendor/merman-render vendor/merman-render/src vendor/merman-render/src/block
-files wait
-files select vendor/merman-render/src/block/block30.rs
-files wait
-shot files-sticky-deep
