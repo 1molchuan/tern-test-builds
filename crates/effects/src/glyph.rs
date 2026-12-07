@@ -738,9 +738,9 @@ impl ElementExtension for Glyphs {
 	/// Culling must not discard ink transformed outside ordinary text
 	/// bounds: whether `node` is inside, above or anchors an enabled owner.
 	fn affects_subtree(&self, doc: &Document, node: NodeId) -> bool {
-		self
-			.reach(doc)
-			.is_some_and(|cached| cached.marks.get(&node).is_some_and(|mark| mark.affected))
+		self.reach(doc).is_some_and(|cached| {
+			cached.affected && cached.marks.get(&node).is_some_and(|mark| mark.affected)
+		})
 	}
 
 	/// Finite conservative capture ink in `node`'s local coordinates.
@@ -1038,14 +1038,17 @@ impl ElementExtension for Glyphs {
 #[derive(Default)]
 struct Reach {
 	/// Whether the rest still describes the owners and the tree.
-	built: bool,
+	built:    bool,
+	/// Whether any owner is enabled: without one no mark is affected, and
+	/// culling asks about every painted box.
+	affected: bool,
 	/// Every node at, inside or above an owner, and enabled owners' anchors;
 	/// absent nodes are untouched by effects.
-	marks: HashMap<NodeId, Mark>,
+	marks:    HashMap<NodeId, Mark>,
 	/// `(node, owner)` for each inclusive ancestor `node` of each owner.
-	above: HashSet<(NodeId, NodeId)>,
+	above:    HashSet<(NodeId, NodeId)>,
 	/// Retained traversal scratch: a node and its nearest owner.
-	stack: Vec<(NodeId, NodeId)>,
+	stack:    Vec<(NodeId, NodeId)>,
 }
 
 /// What [`Reach`] knows about a node.
@@ -1063,8 +1066,10 @@ impl Reach {
 	fn build(&mut self, doc: &Document, entries: &HashMap<NodeId, Entry>) {
 		self.marks.clear();
 		self.above.clear();
+		self.affected = false;
 		for (&target, entry) in entries {
 			let enabled = entry.enabled();
+			self.affected |= enabled;
 			if enabled {
 				self
 					.marks
