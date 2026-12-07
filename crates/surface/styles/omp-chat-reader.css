@@ -1447,8 +1447,8 @@
 	font-variant-numeric: tabular-nums;
 }
 .sf-chat-reader .sf-meter[data-role='omp.composer.context'] {
-	left: 22px;
-	right: 22px;
+	left: 28px;
+	right: 28px;
 }
 .sf-chat-reader [data-role='omp.composer.send'] {
 	margin-left: auto;
