@@ -499,6 +499,9 @@ pub struct AnimState {
 	/// Scroll positions the document doesn't own, `(offset, max)` per
 	/// element ([`Document::set_timeline_scroll`]).
 	sources:                HashMap<NodeId, (crate::gfx::Vec2, crate::gfx::Vec2)>,
+	/// Cached scroll-timeline resolutions and per-sync epochs
+	/// ([`scroll_timeline::Cache`]).
+	scroll_cache:           scroll_timeline::Cache,
 }
 
 impl AnimState {
@@ -803,7 +806,7 @@ pub(crate) fn style_changed(
 	old: Option<&ComputedStyle>,
 	new: &ComputedStyle,
 ) {
-	scroll_timeline::restyled(doc, node, new);
+	scroll_timeline::restyled(doc, node, old, new);
 	let styles = &doc.styles;
 	let reduced = doc.reduced_motion;
 	restyled(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, old, new, |name| {
@@ -1192,12 +1195,14 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 	}
 	if anim.linked {
 		state.linked.retain(|&n| n != node);
+		state.scroll_cache.forget(node);
 	}
 	if anim.named {
 		state.named.retain(|&n| n != node);
+		state.scroll_cache.invalidate_resolution();
 	}
-	if !state.sources.is_empty() {
-		state.sources.remove(&node);
+	if !state.sources.is_empty() && state.sources.remove(&node).is_some() {
+		state.scroll_cache.invalidate_source_set();
 	}
 	state.value_slots.forget(node);
 	if !state.below_hidden.is_empty() {
