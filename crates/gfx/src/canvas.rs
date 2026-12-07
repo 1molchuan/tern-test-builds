@@ -1109,13 +1109,16 @@ impl Canvas {
 		self.place_glyphs(sh, gpu, scene, glyphs).0
 	}
 
-	/// Places the paths of `scene` at the canvas's base raster scale. A
-	/// nested raster whose scale differs first uses inline rows.
+	/// Resolves `scene`'s paths in the shared store, promoting exact inline
+	/// grids from earlier plans. Planning bins a cold path only where drawn.
 	pub(crate) fn prepare_paths(&mut self, sh: &mut Shared, gpu: &Gpu, scene: &Scene, scale: f32) {
-		self
-			.caches
-			.path_memo
-			.prepare(&mut sh.path_store, &gpu.device, scene, scale);
+		self.caches.path_memo.prepare(
+			&mut sh.path_store,
+			&gpu.device,
+			&mut self.caches.path_tiles,
+			scene,
+			scale,
+		);
 	}
 
 	/// Places the glyphs of `recording` in serial atlas order. When the same

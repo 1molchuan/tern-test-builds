@@ -727,29 +727,23 @@ impl Tiles {
 	/// edges. Rows are named by their index in `out` ([`relocate`] moves a
 	/// block).
 	fn encode(&self, out: &mut Vec<[f32; 4]>) -> usize {
-		self.encode_at(out, 0)
-	}
-
-	/// `offset` fixes the destination row of scratch row zero at encoding
-	/// time, so rows uploaded to the persistent store are never relocated.
-	fn encode_at(&self, out: &mut Vec<[f32; 4]>, offset: usize) -> usize {
 		let base = out.len();
 		out.push([0.0, 0.0, self.size, self.width as f32]);
 		out.push([self.height as f32, 0.0, 0.0, 0.0]);
 		let records = out.len();
 		out.resize(records + self.count * 2, [0.0; 4]);
-		let edge_base = (out.len() + offset) as u32;
+		let edge_base = out.len() as u32;
 		out.extend_from_slice(bytemuck::cast_slice::<[Vec2; 2], [f32; 4]>(&self.tile_edges));
 		let lists = out.len() - base;
 		let bins = self.bins[..self.count].iter().zip(&self.references);
 		for (i, (bin, reference)) in bins.enumerate() {
 			let [factor, first] = self.splits[i];
 			if factor > 0 {
-				out[records + 2 * i] = [(offset + records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				out[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
 				out[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
 				continue;
 			}
-			let indices = out.len() + offset;
+			let indices = out.len();
 			// Four indices per row; endpoints are clipped and tile-relative.
 			for chunk in bin.chunks(4) {
 				let mut row = [0.0; 4];
@@ -968,7 +962,7 @@ const SWEEP_PLANS: u64 = 16;
 const SPARE_GRIDS: usize = 32;
 /// Largest evicted row buffer kept for its allocation.
 const SPARE_BYTES: usize = 64 << 10;
-/// Strokes a canvas tells apart at a time ([`TileCache::stroke_token`]).
+/// Strokes a cache tells apart at a time ([`Strokes::token`]).
 const STROKES: usize = 64;
 /// Data rows an `f32` names exactly: a block ending within them holds its
 /// row indices as the integers they are.
@@ -1024,8 +1018,8 @@ fn head(rows: &mut [[f32; 4]], corner: Vec2, rule: FillRule, antialias: bool) {
 pub struct TileCache {
 	/// Scratch preparing the paths that miss.
 	tiles:   Tiles,
-	/// Strokes drawn lately ([`Self::stroke_token`]).
-	strokes: Vec<Stroked>,
+	/// Strokes drawn lately.
+	strokes: Strokes,
 	/// The outlines drawn, by what they depend on.
 	shapes:  HashMap<Shape, Outline>,
 	/// Rows of the placements drawn.
@@ -1036,8 +1030,52 @@ pub struct TileCache {
 	bytes:   usize,
 	/// Plans begun.
 	frame:   u64,
-	/// Stroke tokens and outline ids handed out, each once.
+	/// Outline ids handed out, each once.
 	issued:  u64,
+}
+
+#[derive(Debug, Default)]
+struct Strokes {
+	known:  Vec<Stroked>,
+	issued: u64,
+}
+
+impl Strokes {
+	/// The token by stroke value, so equal strokes built independently share
+	/// their geometry. Evicting a stroke never recycles its token.
+	fn token(&mut self, stroke: Option<&PreparedStroke>, frame: u64) -> u64 {
+		let Some(stroke) = stroke else {
+			return 0;
+		};
+		if let Some(known) = self
+			.known
+			.iter_mut()
+			.find(|s| s.stroke.stroke == stroke.stroke)
+		{
+			known.used = frame;
+			return known.token;
+		}
+		self.issued += 1;
+		let fresh = Stroked { stroke: stroke.clone(), token: self.issued, used: frame };
+		if self.known.len() < STROKES {
+			self.known.push(fresh);
+		} else if let Some(oldest) = self.known.iter_mut().min_by_key(|s| s.used) {
+			*oldest = fresh;
+		}
+		self.issued
+	}
+
+	/// A lookup during promotion must not enroll a stroke the canvas never drew.
+	fn known(&self, stroke: Option<&PreparedStroke>) -> Option<u64> {
+		match stroke {
+			None => Some(0),
+			Some(stroke) => self
+				.known
+				.iter()
+				.find(|s| s.stroke.stroke == stroke.stroke)
+				.map(|s| s.token),
+		}
+	}
 }
 
 /// A stroke drawn lately and the token its outlines are keyed by.
@@ -1055,7 +1093,7 @@ struct Shape {
 	/// Hash of the path's curves; the outline holds the path, which every
 	/// hit compares.
 	curves: u64,
-	/// Token of the stroke ([`TileCache::stroke_token`]), 0 for a fill.
+	/// Token of the stroke ([`Strokes::token`]), 0 for a fill.
 	stroke: u64,
 	/// Bits of the transform's linear part.
 	linear: [u32; 4],
@@ -1134,6 +1172,14 @@ struct Cached {
 }
 
 impl Cached {
+	/// Rebase these exact indices for a frame copy or a persistent upload.
+	fn move_to(&mut self, base: usize) {
+		if self.at != base {
+			relocate(&mut self.rows, self.bins, self.lists, self.at, base);
+			self.at = base;
+		}
+	}
+
 	/// Bytes it holds allocated, its map entry included.
 	const fn bytes(&self) -> usize {
 		size_of::<[f32; 4]>() * self.rows.capacity() + size_of::<(Placed, Self)>()
@@ -1192,31 +1238,38 @@ impl TileCache {
 		KEEP_PLANS
 	}
 
-	/// The token of `stroke` (0 for a fill), by value: an equal stroke
-	/// restated by another path or recording names the same outlines. Past
-	/// [`STROKES`] the one drawn with longest ago gives way; no token is
-	/// handed out twice, so none outlives its stroke.
-	fn stroke_token(&mut self, stroke: Option<&PreparedStroke>) -> u64 {
-		let Some(stroke) = stroke else {
-			return 0;
-		};
-		let frame = self.frame;
-		if let Some(known) = self
-			.strokes
-			.iter_mut()
-			.find(|known| known.stroke.stroke == stroke.stroke)
+	/// The exact, uncropped rows already drawn inline that can be promoted to
+	/// a renderer-wide block. No speculative binning of invisible, cropped,
+	/// or over-budget paths in the serial prepass.
+	fn full_grid(
+		&mut self,
+		path: &Path,
+		stroke: Option<&PreparedStroke>,
+		key: Shape,
+		scale: f32,
+	) -> Option<(DRect, usize, usize, &mut Cached)> {
+		let stroke = self.strokes.known(stroke)?;
+		let outline = self.shapes.get(&Shape { stroke, ..key })?;
+		if outline.path != *path
+			&& render_path(&outline.path).source(&outline.path).outline
+				!= render_path(path).source(path).outline
 		{
-			known.used = frame;
-			return known.token;
+			return None;
 		}
-		self.issued += 1;
-		let fresh = Stroked { stroke: stroke.clone(), token: self.issued, used: frame };
-		if self.strokes.len() < STROKES {
-			self.strokes.push(fresh);
-		} else if let Some(oldest) = self.strokes.iter_mut().min_by_key(|known| known.used) {
-			*oldest = fresh;
+		let extent = outline.padded?;
+		let step = f64::from(TILE_PX / scale);
+		let width = (extent.size().w / step).ceil().max(1.0) as usize;
+		let height = (extent.size().h / step).ceil().max(1.0) as usize;
+		if width.saturating_mul(height) > STORE_GRID_BINS {
+			return None;
 		}
-		self.issued
+		let grid = Placed {
+			outline: outline.id,
+			origin: extent.origin().to_array().map(f64::to_bits),
+			width,
+			height,
+		};
+		Some((extent, width, height, self.cached.get_mut(&grid)?))
 	}
 
 	/// Appends to `data` the rows `path_cov` reads for `path`, stroked with
@@ -1243,7 +1296,7 @@ impl TileCache {
 		let source = render_path(path).source(path);
 		let key = Shape {
 			curves: source.hash,
-			stroke: self.stroke_token(stroke),
+			stroke: self.strokes.token(stroke, frame),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
 		};
@@ -1300,9 +1353,8 @@ impl TileCache {
 				// The indices move with the block: in the cache while they
 				// stay exact there (the next plan likely draws it at the same
 				// row again), else in the copy.
-				if cached.at != base && base + cached.rows.len() <= EXACT_ROWS {
-					relocate(&mut cached.rows, cached.bins, cached.lists, cached.at, base);
-					cached.at = base;
+				if base + cached.rows.len() <= EXACT_ROWS {
+					cached.move_to(base);
 				}
 				data.extend_from_slice(&cached.rows);
 				if cached.at != base {
@@ -1349,16 +1401,16 @@ pub struct PathStore {
 	/// unused row where the GPU had no room for them, so the primitive
 	/// pipelines' bindings stay whole. Without rows every path is encoded
 	/// with the frame that draws it.
-	buffer: Option<gpu::Buffer>,
+	buffer:  Option<gpu::Buffer>,
 	/// `buffer` holds rows.
-	keeps:  bool,
-	epoch:  u64,
+	keeps:   bool,
+	epoch:   u64,
 	/// Next free row. Row zero is reserved to distinguish inline headers.
-	next:   usize,
-	full:   bool,
-	cache:  TileCache,
-	shapes: HashMap<Shape, (Path, Option<Stored>)>,
-	rows:   Vec<[f32; 4]>,
+	next:    usize,
+	full:    bool,
+	frame:   u64,
+	strokes: Strokes,
+	shapes:  HashMap<Shape, (Path, Stored)>,
 }
 
 impl PathStore {
@@ -1384,9 +1436,9 @@ impl PathStore {
 			epoch: 0,
 			next: 1,
 			full: false,
-			cache: TileCache::default(),
+			frame: 0,
+			strokes: Strokes::default(),
 			shapes: HashMap::default(),
-			rows: Vec::new(),
 		}
 	}
 
@@ -1445,99 +1497,60 @@ impl PathStore {
 				self.epoch = self.epoch.wrapping_add(1);
 			}
 		}
-		self.cache.begin();
+		self.frame += 1;
 	}
 
 	fn keep(
 		&mut self,
 		device: &gpu::Device,
+		cache: &mut TileCache,
 		path: &Path,
 		stroke: Option<&PreparedStroke>,
 		transform: Affine2,
 		scale: f32,
 	) -> Option<Stored> {
-		if !self.keeps() {
+		if !self.keeps() || (self.shapes.is_empty() && cache.cached.is_empty()) {
 			return None;
 		}
-		let render = render_path(path);
-		let source = render.source(path);
+		let source = render_path(path).source(path);
 		if source.outline.as_ref()?.verbs().len() > STORE_CURVES {
 			return None;
 		}
 		let key = Shape {
 			curves: source.hash,
-			stroke: self.cache.stroke_token(stroke),
+			stroke: self.strokes.token(stroke, self.frame),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
 		};
-		if let Some((known, store)) = self.shapes.get(&key)
+		if let Some((known, stored)) = self.shapes.get(&key)
 			&& (known == path || render_path(known).source(known).outline == source.outline)
 		{
-			return *store;
+			return Some(*stored);
 		}
 		if self.full {
 			return None;
 		}
-		if self.shapes.len() >= STORE_SHAPES {
-			// Too many names even when most of them were rejected.
+		let (extent, width, height, cached) = cache.full_grid(path, stroke, key, scale)?;
+		if cached.rows.len() > STORE_BLOCK_ROWS {
+			return None;
+		}
+		let end = self.next + cached.rows.len();
+		if self.shapes.len() >= STORE_SHAPES || end * size_of::<[f32; 4]>() > STORE_BYTES as usize {
 			self.full = true;
 			return None;
 		}
-		let tiles = &mut self.cache.tiles;
-		// A store that keeps has its rows' buffer.
+		let at = self.next;
 		let buffer = self.buffer.as_ref()?;
-		let mut build = || {
-			let transform = Affine2 { translation: Vec2::ZERO, ..transform };
-			let stretch = stretch(transform);
-			if !scale.is_finite()
-				|| scale <= 0.0
-				|| !stretch.is_finite()
-				|| stretch <= 0.0
-				|| !transform.is_finite()
-				|| transform.matrix2.determinant() == 0.0
-			{
-				return None;
-			}
-			let edges = render.edges(path, scale * stretch, stroke);
-			let extent = tiles.local(&edges, transform.matrix2, scale)?;
-			let step = TILE_PX / scale;
-			if !(step.is_finite() && step > 0.0) {
-				return None;
-			}
-			let size = f64::from(step);
-			let width = (extent.size().w / size).ceil().max(1.0) as usize;
-			let height = (extent.size().h / size).ceil().max(1.0) as usize;
-			if width.saturating_mul(height) > STORE_GRID_BINS {
-				return None;
-			}
-			tiles.bin(extent.origin(), width, height, scale);
-			if tiles.count * 2 + tiles.tile_edges.len() + 2 > STORE_BLOCK_ROWS {
-				return None;
-			}
-			self.rows.clear();
-			tiles.encode_at(&mut self.rows, self.next);
-			if self.rows.len() > STORE_BLOCK_ROWS {
-				return None;
-			}
-			let end = self.next + self.rows.len();
-			if end * size_of::<[f32; 4]>() > STORE_BYTES as usize {
-				self.full = true;
-				return None;
-			}
-			let at = self.next;
-			self.next = end;
-			device.write_buffer(
-				buffer,
-				(at * size_of::<[f32; 4]>()) as u64,
-				bytemuck::cast_slice(&self.rows),
-			);
-			Some(Stored { extent, step, width, height, at })
-		};
-		let store = build();
-		if !self.full {
-			self.shapes.insert(key, (path.clone(), store));
-		}
-		store
+		cached.move_to(at);
+		device.write_buffer(
+			buffer,
+			(at * size_of::<[f32; 4]>()) as u64,
+			bytemuck::cast_slice(&cached.rows),
+		);
+		self.next = end;
+		let stored = Stored { extent, step: TILE_PX / scale, width, height, at };
+		self.shapes.insert(key, (path.clone(), stored));
+		Some(stored)
 	}
 }
 
@@ -1603,8 +1616,8 @@ impl MemoKey {
 	}
 }
 
-/// A path seen at a surface scale not predictable from the canvas view.
-/// The first draw is inline; the next prepass can populate its exact scale.
+/// A draw whose rows are not in the store, including a nested raster at
+/// another scale. The next prepass can promote the exact inline grid.
 #[derive(Debug)]
 struct Request {
 	path:      Path,
@@ -1625,6 +1638,7 @@ impl PathMemo {
 		&mut self,
 		store: &mut PathStore,
 		device: &gpu::Device,
+		cache: &mut TileCache,
 		scene: &crate::Scene,
 		scale: f32,
 	) {
@@ -1658,13 +1672,17 @@ impl PathMemo {
 				self
 					.shapes
 					.entry(MemoKey::new(path, stroke, transform, scale))
-					.or_insert_with(|| store.keep(device, path, stroke, transform, scale));
+					.or_insert_with(|| store.keep(device, cache, path, stroke, transform, scale));
 			}
+			// A cold path has no inline rows yet. Its first actual draw queues
+			// one promotion attempt (including at a nested raster's scale).
+			self.shapes.retain(|_, stored| stored.is_some());
 		}
 		for (key, request) in self.pending.drain() {
 			self.shapes.entry(key).or_insert_with(|| {
 				store.keep(
 					device,
+					cache,
 					&request.path,
 					request.stroke.as_ref(),
 					request.transform,
@@ -1739,7 +1757,7 @@ mod tests {
 	}
 
 	#[test]
-	fn stored_path_rows_match_inline_rows_without_relocation() {
+	fn promoted_path_rows_match_inline_rows_at_the_upload_offset() {
 		let mut builder = PathBuilder::new();
 		builder.push_circle(12.0, 14.0, 10.0);
 		let path = builder.finish().unwrap();
@@ -1749,7 +1767,8 @@ mod tests {
 		let tiles = Tiles::new(&edges, transform, visible, 2.0).unwrap();
 		let mut scratch = Vec::new();
 		const OFFSET: usize = 41;
-		tiles.encode_at(&mut scratch, OFFSET);
+		let lists = tiles.encode(&mut scratch);
+		relocate(&mut scratch, tiles.count, lists, 0, OFFSET);
 		let mut inline = vec![[0.0; 4]; OFFSET];
 		tiles.encode(&mut inline);
 		assert_eq!(scratch, inline[OFFSET..], "same bin and edge indices at the same rows");
@@ -1768,14 +1787,16 @@ mod tests {
 			builder.finish().unwrap()
 		};
 		let path = circle();
-		let first = store
-			.keep(&gpu.device, &path, None, Affine2::IDENTITY, 2.0)
-			.unwrap();
+		let mut cache = TileCache::default();
+		let keep = |store: &mut PathStore, cache: &mut TileCache, path: &Path, transform| {
+			store.keep(&gpu.device, cache, path, None, transform, 2.0)
+		};
+		assert!(keep(&mut store, &mut cache, &path, Affine2::IDENTITY).is_none());
+		drawn(&mut cache, &path, None, Affine2::IDENTITY, 2.0, 0);
+		let first = keep(&mut store, &mut cache, &path, Affine2::IDENTITY).unwrap();
 		let used = store.next;
 		let move_by = Affine2::from_translation(Vec2::splat(4.0));
-		let second = store
-			.keep(&gpu.device, &circle(), None, move_by, 2.0)
-			.unwrap();
+		let second = keep(&mut store, &mut TileCache::default(), &circle(), move_by).unwrap();
 		assert_eq!((first.at, store.next), (second.at, used), "no upload on the second canvas");
 		let visible = Rect::new(0.0, 0.0, 96.0, 96.0);
 		let mut data = Vec::new();
