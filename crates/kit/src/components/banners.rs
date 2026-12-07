@@ -8,11 +8,12 @@
 //!   [`arm`]) waits while the pointer rests on it or a hand holds it;
 //!   [`BannerHost::expire`] runs once it runs out.
 //! - **Swipe to dismiss**: two or three fingers swiping right over it
-//!   ([`SwipeFollow`]), or a press dragging it right past [`SLOP`], take it
-//!   along (`.held`), fading as it goes; let go past the swipe's commit
-//!   threshold ([`SwipeTuning`](stencil_ui::SwipeTuning)) and it slides off
-//!   ([`dismiss`]: `.go`, [`BannerHost::dismissed`]), short of that it springs
-//!   back (`.back`). Its close button and a discrete three-finger swipe right
+//!   ([`SwipeFollow`]), or a press dragging it sideways past [`SLOP`] (up or
+//!   down is the app's: [`sideways`]), take it along (`.held`), fading as it
+//!   goes; let go past the swipe's commit threshold
+//!   ([`SwipeTuning`](stencil_ui::SwipeTuning)) and it slides off ([`dismiss`]:
+//!   `.go`, [`BannerHost::dismissed`]), short of that it springs back
+//!   (`.back`). Its close button and a discrete three-finger swipe right
 //!   dismiss it at once.
 //! - **Leaving**: dismissed, faded ([`fade`]: `.out`) or taken down by the app
 //!   ([`take_down`]), its slot closes ([`close`]: `.gone`) so the cards below
@@ -154,11 +155,21 @@ impl<T> Banner<T> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Press {
 	/// Where it went down (window px).
-	x0:    f32,
+	x0:       f32,
 	/// Where it went down (window px).
-	y0:    f32,
-	/// It passed [`SLOP`] sideways and the card follows it.
-	moved: bool,
+	y0:       f32,
+	/// Past [`SLOP`]: whether it went sideways (the card follows it) or up
+	/// or down ([`sideways`]).
+	sideways: Option<bool>,
+}
+
+/// Which way a press that traveled (`dx`, `dy`) window px went.
+///
+/// Past [`SLOP`]: `Some(true)` sideways, where the card follows it,
+/// `Some(false)` up or down, left to the app (a phone's card swiped up);
+/// `None` within it. The first answer holds for the rest of the press.
+pub fn sideways(dx: f32, dy: f32) -> Option<bool> {
+	(dx.abs().max(dy.abs()) >= SLOP).then_some(dx.abs() >= dy.abs())
 }
 
 /// An app showing a [`Stack`]: where it keeps it and what its cards do.
@@ -388,7 +399,7 @@ fn follow<A: BannerHost>(app: &mut A, slot: NodeId, dx: f32) {
 
 /// The hand on card `slot` let go short of dismissing it: it springs back
 /// (`.back`) and its clock starts over.
-fn spring<A: BannerHost>(app: &mut A, slot: NodeId) {
+pub fn spring<A: BannerHost>(app: &mut A, slot: NodeId) {
 	let Some(b) = app.stack_mut().get_mut(slot).filter(|b| b.up) else {
 		return;
 	};
@@ -438,7 +449,8 @@ fn swipe<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
 }
 
 /// A primary press on card `slot` (not on its close button) may become a
-/// drag; the keyboard stays where it was.
+/// drag; its clock waits while it is down (a finger never hovers) and the
+/// keyboard stays where it was.
 fn press<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
 	ev.keep_focus();
 	if ev.button != PointerButton::Primary {
@@ -460,41 +472,53 @@ fn press<A: BannerHost>(app: &mut A, slot: NodeId, ev: &mut Event) {
 	if !b.up || b.is_held() {
 		return;
 	}
-	b.press = Some(Press { x0: ev.x, y0: ev.y, moved: false });
+	b.press = Some(Press { x0: ev.x, y0: ev.y, sideways: None });
 	let card = b.card;
+	disarm(app, slot);
 	app.ui().set_pointer_capture(card);
 }
 
-/// The pointer moving with a press on card `slot`: once it went [`SLOP`]
-/// sideways more than up or down, the card follows it.
+/// The pointer moving with a press on card `slot`: once it went past
+/// [`SLOP`] sideways ([`sideways`]), the card follows it.
 fn drag<A: BannerHost>(app: &mut A, slot: NodeId, ev: &Event) {
-	let Some(Press { x0, y0, moved }) = app.stack().get(slot).and_then(|b| b.press) else {
+	let Some(Press { x0, y0, sideways: locked }) = app.stack().get(slot).and_then(|b| b.press)
+	else {
 		return;
 	};
-	let (dx, dy) = (ev.x - x0, ev.y - y0);
-	if !moved {
-		if dx.abs() < SLOP || dx.abs() < dy.abs() {
-			return;
-		}
+	let dx = ev.x - x0;
+	let way = locked.or_else(|| sideways(dx, ev.y - y0));
+	if locked.is_none()
+		&& let Some(way) = way
+	{
 		if let Some(b) = app.stack_mut().get_mut(slot) {
-			b.press = Some(Press { x0, y0, moved: true });
+			b.press = Some(Press { x0, y0, sideways: Some(way) });
 		}
-		hold(app, slot);
+		if way {
+			hold(app, slot);
+		}
 	}
-	follow(app, slot, dx);
+	if way == Some(true) {
+		follow(app, slot, dx);
+	}
 }
 
 /// The press on card `slot` let go: dragged past the swipe's commit
-/// threshold it dismisses the card, shorter it springs back; unmoved, it
-/// stays a click.
+/// threshold it dismisses the card, shorter it springs back; otherwise its
+/// clock starts over and it stays a click (unmoved) or the app's swipe.
 fn release<A: BannerHost>(app: &mut A, slot: NodeId, ev: &Event) {
+	// A touch's long press dispatches a secondary press and release of its
+	// own: the finger is still down.
+	if ev.button != PointerButton::Primary {
+		return;
+	}
 	let Some(b) = app.stack_mut().get_mut(slot) else {
 		return;
 	};
-	let Some(Press { x0, moved, .. }) = b.press.take() else {
+	let Some(Press { x0, sideways, .. }) = b.press.take() else {
 		return;
 	};
-	if !moved {
+	if sideways != Some(true) {
+		arm(app, slot);
 		return;
 	}
 	b.dragged = true;
@@ -507,14 +531,14 @@ fn release<A: BannerHost>(app: &mut A, slot: NodeId, ev: &Event) {
 }
 
 /// The host took the press on card `slot` away: a dragged card springs
-/// back.
+/// back, any other's clock starts over.
 fn let_go<A: BannerHost>(app: &mut A, slot: NodeId) {
 	let Some(b) = app.stack_mut().get_mut(slot) else {
 		return;
 	};
-	if let Some(Press { moved, .. }) = b.press.take()
-		&& moved
-	{
-		spring(app, slot);
+	match b.press.take() {
+		Some(Press { sideways: Some(true), .. }) => spring(app, slot),
+		Some(_) => arm(app, slot),
+		None => {},
 	}
 }

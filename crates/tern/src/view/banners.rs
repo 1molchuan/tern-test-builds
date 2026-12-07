@@ -24,8 +24,9 @@
 //! - **Landed**: after [`STAY_MS`] ([`WAITING_MS`] for a program waiting on
 //!   you) it slides off to the right like a swiped one, and the bell's count
 //!   takes its entries in once it is gone ([`inbox::land`]). The clock waits
-//!   while the pointer rests on the card and while the window is in the
-//!   background; more than [`MAX`] cards send the oldest early.
+//!   while the pointer rests on the card or a finger holds it and while the
+//!   window is in the background; more than [`MAX`] cards send the oldest
+//!   early.
 //! - **Stowed**: opening the inbox puts every card away, its list shows them.
 //!
 //! Its slot in the stack opens as a card arrives and closes once it left, so
@@ -34,17 +35,18 @@
 //!
 //! **On the phone** (`html.tn-phone`) one card shows face up, borrowing the
 //! top bar, the older ones as edges under it that open the Attention sheet
-//! ([`super::attention`]). A finger swiping it up stows it to the bell (a
-//! light impact), sliding up and away as a timed-out one does; short of a
-//! third of its height it springs back; a long press offers Open, Dismiss
-//! and Mute this tab. One waiting on
-//! you arrives with a warning haptic, a failure with an error one.
+//! ([`super::attention`]). A finger swiping it up past a third of its height,
+//! or flicking it up, stows it to the bell (a light impact), sliding up and
+//! away as a timed-out one does; short of that it springs back. A long press
+//! offers Open, Dismiss and Mute this tab; the finger sliding on from there
+//! closes the menu and takes the card. One waiting on you arrives with a
+//! warning haptic, a failure with an error one.
 
 use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
 	banners::{self, Banner, BannerHost, BannerTimes, Stack},
-	motion::{Frame, OUT, frames, timing},
+	motion::{Frame, OUT, fling::VelocityTracker, frames, timing},
 };
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -75,6 +77,9 @@ const STAY_MS: f64 = 8_000.0;
 const WAITING_MS: f64 = 15_000.0;
 /// How far past its height a phone card slides up as it goes (px).
 const GO_PAST: f32 = 48.0;
+/// A flick up at least this fast stows a phone card however short it went
+/// (px/s).
+const FLICK: f64 = 500.0;
 /// The cards' transitions (ms; `.out`, `.go`, `.back`, `.gone` in
 /// banners.css).
 const TIMES: BannerTimes = BannerTimes { fade: 200.0, go: 240.0, back: 320.0, close: 300.0 };
@@ -113,10 +118,24 @@ pub struct Note {
 	body:   NodeId,
 	/// What it shows.
 	shown:  Option<Shown>,
-	/// A finger on it (the phone): where it went down.
-	press:  Option<Vec2>,
+	/// A finger on it (the phone).
+	finger: Option<Finger>,
 	/// That finger swiped it up or down: its lift is no tap.
 	swiped: bool,
+}
+
+/// A finger on a phone card.
+#[derive(Debug)]
+struct Finger {
+	/// Where it went down.
+	at:       Vec2,
+	/// Past the slop: whether it went up or down, the card following it,
+	/// rather than sideways, the kit's drag ([`banners::sideways`]).
+	vertical: Option<bool>,
+	/// Its long press opened the card's menu; sliding on closes it.
+	menu:     bool,
+	/// Its moves, for a flick.
+	velocity: VelocityTracker,
 }
 
 /// What a card shows: its newest entry still listed, the pane's session
@@ -348,35 +367,56 @@ fn phone_press(app: &mut Tern, slot: NodeId, ev: &mut Event) {
 	if !phone::on(app) {
 		return;
 	}
+	let Some(b) = app.banners.stack.get_mut(slot) else {
+		return;
+	};
 	if ev.button == PointerButton::Secondary {
 		ev.prevent();
 		ev.stop();
+		if let Some(f) = &mut b.data.finger {
+			f.menu = true;
+		}
 		card_menu(app, slot, ev.x, ev.y);
 		return;
 	}
-	if let Some(b) = app.banners.stack.get_mut(slot).filter(|b| b.is_up()) {
-		b.data.press = Some(Vec2::new(ev.x, ev.y));
+	if b.is_up() {
+		let mut velocity = VelocityTracker::default();
+		velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
+		let at = Vec2::new(ev.x, ev.y);
+		b.data.finger = Some(Finger { at, vertical: None, menu: false, velocity });
 		b.data.swiped = false;
 	}
 }
 
-/// The finger moving: going up more than sideways, the card follows it
-/// (resisting downward).
+/// The finger moving: past the slop up or down more than sideways, the
+/// card follows it (resisting downward); past it any way, the menu its long
+/// press opened closes.
 fn phone_move(app: &mut Tern, slot: NodeId, ev: &Event) {
 	let Some(b) = app.banners.stack.get_mut(slot) else {
 		return;
 	};
-	let Some(press) = b.data.press else {
+	let card = b.card();
+	let Some(f) = &mut b.data.finger else {
 		return;
 	};
-	let d = Vec2::new(ev.x, ev.y) - press;
-	if !b.data.swiped {
-		if d.y.abs() < banners::SLOP || d.y.abs() < d.x.abs() {
+	f.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
+	let d = Vec2::new(ev.x, ev.y) - f.at;
+	let mut close = false;
+	if f.vertical.is_none() {
+		let Some(sideways) = banners::sideways(d.x, d.y) else {
 			return;
-		}
-		b.data.swiped = true;
+		};
+		f.vertical = Some(!sideways);
+		close = std::mem::take(&mut f.menu);
+		b.data.swiped = !sideways;
 	}
-	let card = b.card();
+	let follows = b.data.swiped;
+	if close {
+		super::menus::close(app);
+	}
+	if !follows {
+		return;
+	}
 	let y = if d.y > 0.0 { d.y * 0.2 } else { d.y };
 	app.ui.add_class(card, "held");
 	app.ui
@@ -384,26 +424,40 @@ fn phone_move(app: &mut Tern, slot: NodeId, ev: &Event) {
 		.text(P::Transform, &format!("translateY({y:.1}px)"));
 }
 
-/// The finger lifted: swiped up past a third of the card, it stows into the
-/// bell; short of that it springs back.
+/// The finger lifted: swiped up past a third of the card (not flicked back
+/// down) or flicked up, it stows into the bell; short of that it springs
+/// back. The long press's own (secondary) release leaves the finger down.
 fn phone_release(app: &mut Tern, slot: NodeId, ev: &Event) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
 	let Some(b) = app.banners.stack.get_mut(slot) else {
 		return;
 	};
-	let Some(Vec2 { y: y0, .. }) = b.data.press.take() else {
+	let Some(mut f) = b.data.finger.take().filter(|f| f.vertical == Some(true)) else {
 		return;
 	};
-	if !b.data.swiped {
-		return;
-	}
-	let card = b.card();
-	let h = app.ui.rect(card).h.max(1.0);
-	app.ui.remove_class(card, "held");
-	if y0 - ev.y > h / 3.0 {
+	f.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
+	let vy = f.velocity.velocity(ev.time).y;
+	let h = app.ui.rect(b.card()).h.max(1.0);
+	if vy < -FLICK || (f.at.y - ev.y > h / 3.0 && vy < FLICK) {
 		touch::haptic(app, Haptic::Light);
 		fly(app, slot);
 	} else {
-		app.ui.style(card).clear(P::Transform);
+		banners::spring(app, slot);
+	}
+}
+
+/// The system took the finger away: a card it swiped springs back.
+fn phone_cancel(app: &mut Tern, slot: NodeId) {
+	let swiped = app
+		.banners
+		.stack
+		.get_mut(slot)
+		.and_then(|b| b.data.finger.take())
+		.is_some_and(|f| f.vertical == Some(true));
+	if swiped {
+		banners::spring(app, slot);
 	}
 }
 
@@ -468,7 +522,7 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 		sub:    r.sub,
 		body:   r.body,
 		shown:  None,
-		press:  None,
+		finger: None,
 		swiped: false,
 	};
 	banners::push(app, r.root, r.card, Some(r.x), note);
@@ -482,6 +536,7 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 	ui.on(r.card, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| {
 		phone_release(app, slot, ev);
 	});
+	ui.on(r.card, EventKind::PointerCancel, move |app: &mut Tern, _| phone_cancel(app, slot));
 	r.root
 }
 
