@@ -28,30 +28,31 @@
 //!   and rounding its corners ([`ROUND`]) as it goes (X's navigation), while
 //!   the drawer comes from a little behind ([`DEPTH`]) and the scrim dims the
 //!   card. It is Home, under one header line: the host card (the account's
-//!   picture or the host's initial, the host and how many hosts, `@user` there
-//!   and the connection; a press opens Hosts, [`super::phone_hosts`]), how many
-//!   panes run, then the search ([`super::phone_search`], which takes the line
-//!   over as a field) and the cards toggle. Under it, the tabs that need you
-//!   ([`mark`]: a failure, a question, a bell, a finish) lead the list, tinted,
-//!   out of their sessions until seen; then the host's sessions, each heading
-//!   its tabs (a press on its name folds it, `⋯` its actions, `+` a tab there):
-//!   each tab its Deck icon, title, what it runs or its directory and a status
-//!   chip (what needs you in it, else that it runs; [`mark`]), a split tab's
-//!   other panes under it on a tree guide (its row stands for the focused one,
-//!   [`panes_of`]). A press on a tab shows it, on a pane focuses it; a swipe
-//!   left on either offers Park and Close ([`super::phone_swipe`]), a long
-//!   press on a tab its menu. As cards, each tab shows its last picture instead
-//!   ([`super::thumbs`]). Then New session, Parked for later (while any are),
-//!   Carly, Files and Settings, the list running to the screen's foot. The Deck
-//!   opens it; the scrim, Esc or choosing a row closes it. At the focused
-//!   pane's root a finger pulls it in from the left edge (`#tn-ph-edge`; in a
-//!   child page that edge pops the page instead) and pushes it back out (a
-//!   sideways drag on it or the scrim), following 1:1; let go, it settles by
-//!   how far it is out and how fast it moved ([`FLING`]); cancellation keeps
-//!   its prior open state. On Android, the system owns its reserved Back edges:
-//!   completing Back, after the keyboard and other transients dismiss, closes
-//!   the open drawer, else goes up a level of a child page, else opens the
-//!   drawer.
+//!   picture or the host's initial, the host with a chevron, `@user` there and
+//!   the connection; a press opens Hosts, [`super::phone_hosts`]), then the
+//!   search ([`super::phone_search`], which takes the line over as a field) and
+//!   the cards toggle. Under it, the tabs that need you ([`mark`]: a failure, a
+//!   question, a bell, a finish) lead the list, tinted, out of their sessions
+//!   until seen; then the host's sessions, each heading its tabs (a press on
+//!   its name folds it, `⋯` its actions, `+` a tab there): each tab its Deck
+//!   icon, title, what it runs or its directory and a status chip when
+//!   something in it needs you ([`mark`]), else, while it runs, how long (its
+//!   clock, [`Start`]: `14s`, `4m`, `1h 3m`, moving on only while the drawer is
+//!   open), a split tab's other panes under it on a tree guide (its row stands
+//!   for the focused one, [`panes_of`]). A press on a tab shows it, on a pane
+//!   focuses it; a swipe left on either offers Park and Close
+//!   ([`super::phone_swipe`]), a long press on a tab its menu. As cards, each
+//!   tab shows its last picture instead ([`super::thumbs`]). Then New session,
+//!   Parked for later (while any are), Carly, Files and Settings, the list
+//!   running to the screen's foot. The Deck opens it; the scrim, Esc or
+//!   choosing a row closes it. At the focused pane's root a finger pulls it in
+//!   from the left edge (`#tn-ph-edge`; in a child page that edge pops the page
+//!   instead) and pushes it back out (a sideways drag on it or the scrim),
+//!   following 1:1; let go, it settles by how far it is out and how fast it
+//!   moved ([`FLING`]); cancellation keeps its prior open state. On Android,
+//!   the system owns its reserved Back edges: completing Back, after the
+//!   keyboard and other transients dismiss, closes the open drawer, else goes
+//!   up a level of a child page, else opens the drawer.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -183,6 +184,11 @@ pub struct Phone {
 	topped:            Option<Top>,
 	/// What the drawer last showed.
 	listed:            Option<Sheet>,
+	/// The drawer's running clocks: each row's elapsed time and when its
+	/// work started ([`tick_clocks`]).
+	clocks:            Vec<(NodeId, Start)>,
+	/// The timer that moves them on, while the drawer is open.
+	tick:              Option<stencil_ui::TimerId>,
 	/// The drawer shows its tabs as cards ([`toggle_cards`]).
 	cards:             bool,
 	/// The drawer's search ([`super::phone_search`]).
@@ -263,15 +269,8 @@ pub(super) struct Drawer {
 	host:               NodeId,
 	/// `@user` and the connection.
 	handle:             NodeId,
-	/// The chevron beside the host's name, a pill with the host count while
-	/// there are several (`.many`).
-	hosts:              NodeId,
-	/// The host count in it.
-	hcount:             NodeId,
 	/// Where Retry shows for a stalled host.
 	retry:              NodeId,
-	/// Where `N running` shows while any pane runs.
-	run:                NodeId,
 	/// The header line (`.dw-me`), which the search's field takes over
 	/// (`.searching`).
 	pub(super) find:    NodeId,
@@ -326,31 +325,27 @@ struct Top {
 #[derive(Clone, Debug, PartialEq)]
 struct Sheet {
 	/// The avatar's.
-	who:     Who,
+	who:    Who,
 	/// The host the current session runs on.
-	host:    String,
+	host:   String,
 	/// `@user` there, when known.
-	user:    Option<String>,
+	user:   Option<String>,
 	/// The connection, for a remote host: its words, tone and detail.
-	link:    Option<(std::borrow::Cow<'static, str>, &'static str, String)>,
+	link:   Option<(std::borrow::Cow<'static, str>, &'static str, String)>,
 	/// Whether it offers Retry: a remote host whose link is stalled,
 	/// reconnecting or failed.
-	retry:   bool,
-	/// Panes running on the host.
-	running: usize,
+	retry:  bool,
 	/// The tabs that need you ([`Mark::needs`]), the current session's first,
 	/// out of their sessions.
-	top:     Vec<TabItem>,
+	top:    Vec<TabItem>,
 	/// The host's sessions, the current one first.
-	spaces:  Vec<Space>,
+	spaces: Vec<Space>,
 	/// The current session's parked panes.
-	parked:  usize,
-	/// Hosts in the window, this one included.
-	hosts:   usize,
+	parked: usize,
 	/// Where Files opens (its row's line).
-	files:   Option<String>,
+	files:  Option<String>,
 	/// Its tabs show as cards.
-	cards:   bool,
+	cards:  bool,
 }
 
 /// A session in the drawer: its head and its tabs.
@@ -384,10 +379,12 @@ struct TabItem {
 	/// What needs you in it, else that it runs, over all its panes
 	/// ([`mark`]): its card's chip, and whether it leads the list.
 	mark:  Option<Mark>,
-	/// Its row's chip: [`mark`] over the panes the row stands for (the one
-	/// pane, or a split tab's focused one; none for a named split tab, whose
-	/// panes each carry theirs).
+	/// Its row's chip: what needs you ([`mark`]) in the panes the row stands
+	/// for (the one pane, or a split tab's focused one; none for a named
+	/// split tab, whose panes each carry theirs).
 	chip:  Option<Mark>,
+	/// Without a chip, when that pane's work started: its row's clock.
+	clock: Option<Start>,
 	/// Its panes but the one its row names ([`panes_of`]), when it is split.
 	panes: Vec<PaneItem>,
 	/// A thumbnail of it is at hand (cards, [`super::thumbs`]).
@@ -417,8 +414,67 @@ struct PaneItem {
 	card:  Card,
 	/// It has its tab's focus.
 	on:    bool,
-	/// Its chip ([`mark`]).
+	/// Its status ([`mark`]): its row's chip when it needs you, else only
+	/// its row's spoken label.
 	mark:  Option<Mark>,
+	/// Without a chip, when its work started: its row's clock.
+	clock: Option<Start>,
+}
+
+/// When a pane's work started, which a running row's clock counts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+	/// Its program said it works ([`crate::session::PaneSignals::since`],
+	/// on [`stencil_time::clock::now`]): an agent's turn.
+	Said(jiff::Timestamp),
+	/// Its shell's command started (OSC 133;C, on
+	/// [`stencil_time::clock::instant`]).
+	Ran(std::time::Instant),
+}
+
+impl Start {
+	/// When busy pane `p`'s work started: its program's turn while it says
+	/// it works, else its command's; `None` while it is idle.
+	fn of(p: &Pane) -> Option<Self> {
+		if !p.busy() {
+			return None;
+		}
+		p.signals
+			.since
+			.filter(|_| p.working())
+			.map(Self::Said)
+			.or_else(|| p.commands.running.as_ref().map(|r| Self::Ran(r.started)))
+	}
+
+	/// How long it has run, on the clock it started on.
+	fn elapsed(self) -> std::time::Duration {
+		match self {
+			Self::Said(at) => {
+				std::time::Duration::try_from(stencil_time::clock::now().duration_since(at))
+					.unwrap_or_default()
+			},
+			Self::Ran(at) => stencil_time::clock::since(at),
+		}
+	}
+}
+
+/// A row's clock: `14s` under a minute, `4m` under an hour, then `1h 3m`.
+fn clock_text(d: std::time::Duration) -> String {
+	let s = d.as_secs();
+	match s {
+		0..60 => format!("{s}s"),
+		60..3_600 => format!("{}m", s / 60),
+		_ if s / 60 % 60 == 0 => format!("{}h", s / 3_600),
+		_ => format!("{}h {}m", s / 3_600, s / 60 % 60),
+	}
+}
+
+/// How long until clock text of `d` changes (ms): the next second under a
+/// minute, else the next minute.
+fn clock_next(d: std::time::Duration) -> f64 {
+	let ms = d.as_secs_f64() * 1_000.0;
+	let unit = if ms < 60_000.0 { 1_000.0 } else { 60_000.0 };
+	unit - ms % unit
 }
 
 /// Mounts the window card (its top bar and scrim; `#panel` joins it while
@@ -497,13 +553,12 @@ pub fn mount(app: &mut Tern) {
 					<span class="dw-id">
 						<span class="dw-hn">
 							<span ref=host class="dw-host"/>
-							<span ref=hosts class="dw-hosts"><span ref=hcount class="dw-hc"/><i:chev/></span>
+							<i:chev/>
 						</span>
 						<span ref=handle class="dw-handle"/>
 					</span>
 				</button>
 				<span ref=retry class="dw-retry-at"/>
-				<span ref=run class="dw-run-at"/>
 				<button class="icon-btn dw-search tp-press tp-btn"
 					aria-label={tr!("phone.shell.jump_to_tab_file_action")} title={tr!("phone.shell.jump_to_tab_file_action")}
 					on:click={|app: &mut Tern, _| super::phone_search::open(app)}><i:search/></button>
@@ -629,10 +684,7 @@ pub fn mount(app: &mut Tern) {
 		av: d.av,
 		host: d.host,
 		handle: d.handle,
-		hosts: d.hosts,
-		hcount: d.hcount,
 		retry: d.retry,
-		run: d.run,
 		find: d.find,
 		look: d.look,
 		nav: d.nav,
@@ -830,6 +882,9 @@ pub fn sync(app: &mut Tern) {
 	}
 	if app.phone_ui.bar.open || app.phone_ui.bar.drag.is_some() {
 		sync_drawer(app);
+		if app.phone_ui.bar.tick.is_none() {
+			tick_clocks(app);
+		}
 		super::phone_search::sync(app);
 	}
 }
@@ -1078,12 +1133,23 @@ fn sheet(app: &Tern) -> Sheet {
 						1 => all.clone(),
 						_ if row.named => None,
 						_ => mark(s, &[tab.focused_leaf()]),
+					}
+					.filter(|m| m.needs);
+					let lead = match leaves.len() {
+						1 => leaves.first().copied(),
+						_ if row.named => None,
+						_ => Some(tab.focused_leaf()),
 					};
+					let clock = lead
+						.filter(|_| chip.is_none())
+						.and_then(|p| s.pane(p))
+						.and_then(Start::of);
 					TabItem {
 						sub,
 						runs,
 						mark: all,
 						chip,
+						clock,
 						panes: panes_of(s, tab, &row),
 						shot: cards && app.thumbs.painter(tab.id).is_some(),
 						row,
@@ -1094,12 +1160,6 @@ fn sheet(app: &Tern) -> Sheet {
 		.collect();
 	// The current session first, the rest in switcher order.
 	spaces.sort_by_key(|sp| !sp.on);
-	let running = spaces
-		.iter()
-		.flat_map(|sp| &sp.tabs)
-		.flat_map(|t| s.tabs[t.row.index].root.leaves())
-		.filter(|&pane| s.pane(pane).is_some_and(Pane::busy))
-		.count();
 	let mut top = Vec::new();
 	for sp in &mut spaces {
 		for mut tab in sp
@@ -1127,11 +1187,9 @@ fn sheet(app: &Tern) -> Sheet {
 			(words, tone, h.link.state.describe())
 		}),
 		retry: host.is_some_and(|h| !h.is_local() && h.link.state.retryable()),
-		running,
 		top,
 		spaces,
 		parked: s.park().len(),
-		hosts: s.hosts().len(),
 		files: super::files::phone::drawer_meta(app),
 		cards,
 	}
@@ -1185,12 +1243,16 @@ fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab, row: &TabRow
 		.into_iter()
 		.filter(|&id| row.named || id != lead)
 		.filter_map(|id| s.pane(id))
-		.map(|p| PaneItem {
-			id:    p.id,
-			label: p.label(),
-			card:  Card::of(s, p),
-			on:    p.id == tab.focus,
-			mark:  mark(s, &[p.id]),
+		.map(|p| {
+			let mark = mark(s, &[p.id]);
+			PaneItem {
+				id: p.id,
+				label: p.label(),
+				card: Card::of(s, p),
+				on: p.id == tab.focus,
+				clock: Start::of(p).filter(|_| mark.as_ref().is_none_or(|m| !m.needs)),
+				mark,
+			}
 		})
 		.collect()
 }
@@ -1242,22 +1304,6 @@ fn sync_drawer(app: &mut Tern) {
 	if let Some((words, tone, detail)) = &next.link {
 		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{words.as_ref()}</span>);
 	}
-	let many = next.hosts > 1;
-	ui.toggle_class(d.hosts, "many", many);
-	let mut n = std::fmt::NumBuffer::new();
-	ui.set_text(
-		d.hcount,
-		if many {
-			next.hosts.format_into(&mut n)
-		} else {
-			""
-		},
-	);
-	if many {
-		ui.set_attr(d.hosts, "title", tr!("phone.shell.host_count", count = next.hosts));
-	} else {
-		ui.remove_attr(d.hosts, "title");
-	}
 	ui.clear_children(d.retry);
 	if next.retry {
 		ui!(ui, d.retry =>
@@ -1267,12 +1313,6 @@ fn sync_drawer(app: &mut Tern) {
 					app.session.retry_host(app.session.current_host());
 					app.render();
 				}}>{tr!("phone.shell.retry")}</button>
-		);
-	}
-	ui.clear_children(d.run);
-	if next.running > 0 {
-		ui!(ui, d.run =>
-			<span class="dw-run"><b>{next.running.to_string()}</b>{tr!("phone.shell.running_count_label")}</span>
 		);
 	}
 	ui.toggle_class(d.look, "on", next.cards);
@@ -1286,6 +1326,7 @@ fn sync_drawer(app: &mut Tern) {
 	ui.set_attr(d.look, "title", look);
 	ui.toggle_class(d.spaces, "dw-cards", next.cards);
 	ui.clear_children(d.spaces);
+	let mut clocks = Vec::new();
 	if !next.top.is_empty() {
 		let top = ui!(ui, d.spaces =>
 			<div class="dw-tabs dw-top" role="list" aria-label={tr!("phone.shell.needs_you")}/>
@@ -1295,24 +1336,33 @@ fn sync_drawer(app: &mut Tern) {
 			if next.cards {
 				card(ui, top, tab);
 			} else {
-				tab_row(ui, top, tab);
+				tab_row(ui, top, tab, &mut clocks);
 			}
 		}
 	}
 	for space in &next.spaces {
-		list_space(ui, d.spaces, space, next.cards);
+		list_space(ui, d.spaces, space, next.cards, &mut clocks);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);
 	ui.set_text(d.pcount, next.parked.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(d.fmeta, next.files.as_deref().unwrap_or_default());
 	app.phone_ui.bar.listed = Some(next);
+	app.phone_ui.bar.clocks = clocks;
+	tick_clocks(app);
 	let d = app.phone_ui.bar.drawer;
 	paint_cards(app, d.spaces);
 }
 
 /// Mounts session `space` into `host`: its head (a press on its name folds
-/// it, `⋯` its actions, `+` a tab there), then its tabs as rows or `cards`.
-fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards: bool) {
+/// it, `⋯` its actions, `+` a tab there), then its tabs as rows or `cards`,
+/// adding the rows' running clocks to `clocks`.
+fn list_space(
+	ui: &mut stencil_ui::Ui<Tern>,
+	host: NodeId,
+	space: &Space,
+	cards: bool,
+	clocks: &mut Vec<(NodeId, Start)>,
+) {
 	let id = space.id;
 	let count = space.tabs.len();
 	let super::tabrow::Group::Phone { tabs, select, add } =
@@ -1367,16 +1417,22 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 		if cards {
 			card(ui, tabs, tab);
 		} else {
-			tab_row(ui, tabs, tab);
+			tab_row(ui, tabs, tab, clocks);
 		}
 	}
 }
 
 /// Mounts tab `tab`'s row into `tabs`: its Deck icon, title, the command it
-/// runs or its directory, its status chip; a swipe left offers Park and
-/// Close, a long press its menu. A split tab's panes follow, indented, each
-/// with a Park and Close of its own under a swipe left.
-fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
+/// runs or its directory, its status chip, else how long it has run (its
+/// clock, added to `clocks`); a swipe left offers Park and Close, a long
+/// press its menu. A split tab's panes follow, indented, each with a Park
+/// and Close of its own under a swipe left and its own chip or clock.
+fn tab_row(
+	ui: &mut stencil_ui::Ui<Tern>,
+	tabs: NodeId,
+	tab: &TabItem,
+	clocks: &mut Vec<(NodeId, Start)>,
+) {
 	let row = &tab.row;
 	let index = row.index;
 	let tab_id = row.id;
@@ -1395,6 +1451,9 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	ui.toggle_class(sub_node, "run", tab.runs);
 	if let Some(m) = &tab.chip {
 		ui!(ui, root => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+	}
+	if let Some(start) = tab.clock {
+		clock(ui, root, start, clocks);
 	}
 	if let Some(m) = &tab.mark {
 		need(ui, root, m);
@@ -1451,8 +1510,11 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 				<span class="dw-tt">{pane.label.clone()}</span>
 			</button>
 		);
-		if let Some(m) = &pane.mark {
+		if let Some(m) = pane.mark.as_ref().filter(|m| m.needs) {
 			ui!(ui, p.root => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+		}
+		if let Some(start) = pane.clock {
+			clock(ui, p.root, start, clocks);
 		}
 		if let Some(m) = &tab.mark {
 			need(ui, p.root, m);
@@ -1467,6 +1529,41 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 			}),
 		]);
 	}
+}
+
+/// Mounts a running row's clock (`.dw-time`) into `row`: how long since
+/// `start`, which [`tick_clocks`] moves on while the drawer is open. Its row's
+/// label says that it runs; the clock is for the eye.
+fn clock(
+	ui: &mut stencil_ui::Ui<Tern>,
+	row: NodeId,
+	start: Start,
+	clocks: &mut Vec<(NodeId, Start)>,
+) {
+	let node = ui!(ui, row =>
+		<span class="dw-time" aria-hidden="true">{clock_text(start.elapsed())}</span>
+	)
+	.root;
+	clocks.push((node, start));
+}
+
+/// Moves the drawer's clocks on and sets the timer for their next change,
+/// while it is open (a drag counts); closed, they stand still.
+fn tick_clocks(app: &mut Tern) {
+	let bar = &mut app.phone_ui.bar;
+	if let Some(timer) = bar.tick.take() {
+		app.ui.cancel_timer(timer);
+	}
+	if !(bar.open || bar.drag.is_some()) || bar.clocks.is_empty() {
+		return;
+	}
+	let mut next = f64::INFINITY;
+	for &(node, start) in &bar.clocks {
+		let ran = start.elapsed();
+		app.ui.set_text(node, &clock_text(ran));
+		next = next.min(clock_next(ran));
+	}
+	bar.tick = Some(app.ui.after(next, tick_clocks));
 }
 
 /// Tints a tab's row or card by what needs you in it (`.need`), when `m`
@@ -1730,6 +1827,10 @@ fn set_open(app: &mut Tern, open: bool) {
 	app.phone_ui.bar.open = open;
 	app.phone_ui.bar.seq = app.phone_ui.bar.seq.wrapping_add(1);
 	stop_settling(app);
+	// Closed, its clocks stand still; opening moves them on ([`sync`]).
+	if !open && let Some(timer) = app.phone_ui.bar.tick.take() {
+		app.ui.cancel_timer(timer);
+	}
 	let (win, d, menu) = (app.phone_ui.bar.win, app.phone_ui.bar.drawer, app.phone_ui.bar.bar.menu);
 	let ui = &mut app.ui;
 	// Only these four surfaces change. An ancestor state on <html> makes

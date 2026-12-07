@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - **Richer Live Activities**: Lock Screen and Dynamic Island cards now show model provider badges, per-agent progress, subagents and token counts, summarized questions with direct option buttons, and finished-turn receipts (diff stats, duration, tokens and cost)
+- The drawer on iPhone fits more of each tab's title: a running tab shows how long it has run in place of the running chip, and the header drops its host and running counts
 
 #### Windows
 

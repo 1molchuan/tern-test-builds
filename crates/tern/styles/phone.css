@@ -680,6 +680,10 @@ html.tn-phone {
 		flex-direction: column;
 		overflow: hidden;
 		background: var(--page);
+		/* its rows' words: Callout (16/21), a step under the body's 17, as
+		   a list this narrow sets them so a tab's title has the room */
+		--dw-text: 16px;
+		--dw-text-lh: 21px;
 		/* a third of the way in, it follows the window out (phone.rs DEPTH) */
 		transform: translateX(calc(var(--ph-dw) * -0.3));
 		padding-top: var(--tn-top, 0px);
@@ -729,9 +733,9 @@ html.tn-phone {
 	}
 
 	/* ---------- the drawer (Home): one header line (the host card, which
-	   opens Hosts; how many panes run; the search, which takes the line over
-	   as a field; the cards toggle); then the tabs that need you, the sessions
-	   and their tabs, and the destinations */
+	   opens Hosts; the search, which takes the line over as a field; the
+	   cards toggle); then the tabs that need you, the sessions and their
+	   tabs, and the destinations */
 	.dw-me {
 		flex: none;
 		display: flex;
@@ -742,7 +746,7 @@ html.tn-phone {
 		box-shadow: inset 0 -1px 0 var(--l1);
 		&.searching {
 			padding: 6px 8px;
-			> :is(.dw-card, .dw-retry-at, .dw-run-at, .dw-search, .dw-look) {
+			> :is(.dw-card, .dw-retry-at, .dw-search, .dw-look) {
 				display: none;
 			}
 		}
@@ -781,11 +785,18 @@ html.tn-phone {
 		flex-direction: column;
 		gap: 1px;
 	}
+	/* the host's name, its chevron saying the card opens Hosts */
 	.dw-hn {
 		display: flex;
 		align-items: center;
 		gap: 4px;
 		min-width: 0;
+		> .ico {
+			flex: none;
+			width: 11px;
+			height: 11px;
+			color: var(--t3);
+		}
 	}
 	.dw-host {
 		min-width: 0;
@@ -795,30 +806,6 @@ html.tn-phone {
 		font: 550 16px/20px var(--sans);
 		letter-spacing: -0.018em;
 		color: var(--t1);
-	}
-	/* the chevron, a pill with the host count while there are several */
-	.dw-hosts {
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 2px;
-		color: var(--t3);
-		> .ico {
-			width: 11px;
-			height: 11px;
-		}
-		&.many {
-			height: 20px;
-			padding: 0 5px 0 7px;
-			border-radius: 999px;
-			font: 550 12px/20px var(--sans);
-			font-variant-numeric: tabular-nums;
-			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b / 12%);
-		}
-	}
-	.dw-hc:empty {
-		display: none;
 	}
 	.dw-handle {
 		display: flex;
@@ -862,8 +849,7 @@ html.tn-phone {
 			}
 		}
 	}
-	.dw-retry-at:empty,
-	.dw-run-at:empty {
+	.dw-retry-at:empty {
 		display: none;
 	}
 	.dw-retry {
@@ -876,33 +862,6 @@ html.tn-phone {
 		font-size: 15px;
 		font-weight: 550;
 		color: var(--accent-ink);
-	}
-	/* how many panes run: --live, the color of running */
-	.dw-run {
-		flex: none;
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		height: 24px;
-		margin: 0 4px;
-		padding: 0 9px 0 8px;
-		border-radius: 999px;
-		font: 500 12px/24px var(--sans);
-		white-space: nowrap;
-		color: var(--live);
-		background: rgb(from var(--live) r g b / 12%);
-		&::before {
-			content: '';
-			width: 6px;
-			height: 6px;
-			border-radius: 999px;
-			background: var(--live);
-		}
-		b {
-			margin-right: 3px;
-			font-weight: 600;
-			font-variant-numeric: tabular-nums;
-		}
 	}
 	/* the search (the palette's shape here) and the cards toggle */
 	.dw-search,
@@ -1134,8 +1093,8 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-size: var(--tp-text);
-		line-height: var(--tp-text-lh);
+		font-size: var(--dw-text);
+		line-height: var(--dw-text-lh);
 		font-weight: 400;
 		letter-spacing: -0.02em;
 		color: var(--t1);
@@ -1153,7 +1112,8 @@ html.tn-phone {
 			color: var(--t2);
 		}
 	}
-	/* a tab's status (attention): what needs you in it, else that it runs */
+	/* a tab's status (attention): what needs you in it; on a card, else that
+	   it runs (a row says how long instead, .dw-time) */
 	.dw-mark {
 		flex: none;
 		height: 22px;
@@ -1167,6 +1127,16 @@ html.tn-phone {
 		color: var(--tc);
 		background: rgb(from var(--tc) r g b / 10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b / 28%);
+	}
+	/* how long a running row's work has run (phone.rs clock): bare tabular
+	   figures in --live, the color of running, where a chip would sit */
+	.dw-time {
+		flex: none;
+		font: 500 13px var(--sans);
+		text-box: trim-both cap alphabetic;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: var(--live);
 	}
 	/* a status's color (--tc): on its chip, and on the row or card of a tab
 	   leading the list */
@@ -1349,8 +1319,8 @@ html.tn-phone {
 		gap: 16px;
 		min-height: 48px;
 		padding: 0 20px;
-		font-size: var(--tp-text);
-		line-height: var(--tp-text-lh);
+		font-size: var(--dw-text);
+		line-height: var(--dw-text-lh);
 		font-weight: 400;
 		letter-spacing: -0.02em;
 		color: var(--t1);
