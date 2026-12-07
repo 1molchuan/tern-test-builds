@@ -397,19 +397,7 @@ fn place(app: &mut Tern) {
 		});
 	let offset =
 		travel.clamp(low - held.start - OVERDRAG, high - (held.start + held.size) + OVERDRAG);
-	let center = held.center() + offset;
-	let after = p.slots[from + 1..]
-		.iter()
-		.take_while(|s| {
-			center != s.center() && drag::row_zone(center, s.start, s.size, 0.0) == drag::Zone::After
-		})
-		.count();
-	let before = p.slots[..from]
-		.iter()
-		.rev()
-		.take_while(|s| drag::row_zone(center, s.start, s.size, 0.0) == drag::Zone::Before)
-		.count();
-	p.to = from + after - before;
+	p.to = drop_slot(&p.slots, from, offset);
 	if p.to != from && !p.moved {
 		// A drag now, so the release selects nothing.
 		p.moved = true;
@@ -450,6 +438,28 @@ fn place(app: &mut Tern) {
 		}
 	}
 	app.tab_drag.press = Some(p);
+}
+
+/// The slot the tab in slot `from`, shown `offset` px from its place, drops
+/// into: past every tab whose center its leading edge crossed (its start
+/// heading for the list's start, its end for the end).
+///
+/// The leading edge, not the center: the held tab stops [`OVERDRAG`] px
+/// past the list's ends, where the center of a tab longer than its
+/// neighbor by more than that never reached the neighbor's.
+fn drop_slot(slots: &[Slot], from: usize, offset: f32) -> usize {
+	let held = slots[from];
+	let (start, end) = (held.start + offset, held.start + held.size + offset);
+	let after = slots[from + 1..]
+		.iter()
+		.take_while(|s| end > s.center())
+		.count();
+	let before = slots[..from]
+		.iter()
+		.rev()
+		.take_while(|s| start < s.center())
+		.count();
+	from + after - before
 }
 
 /// The pointer was released over or held by `list`'s host: a drag drops its
@@ -548,4 +558,64 @@ fn release(app: &mut Tern, p: &Press, spring: bool) {
 		Frame::new().set(Property::Transform, translate(dx * (1.0 - x), dy * (1.0 - x)))
 	});
 	app.tab_drag.settle = Some((held.node, anim));
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A tab longer than the one before it, dragged onto it, takes its
+	/// place: held where its travel stops, its center never reached the
+	/// short tab's, and the drop kept the order.
+	#[test]
+	fn a_long_tab_dragged_onto_a_short_one_takes_its_place() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.new_tab();
+		let ids = |app: &Tern| {
+			let s = &app.session;
+			s.space_tabs(s.space)
+				.into_iter()
+				.map(|i| s.tabs[i].id)
+				.collect::<Vec<_>>()
+		};
+		let [short, long] = ids(&app)[..] else {
+			panic!("two tabs");
+		};
+		app.session.name_tab(short, Some("a"));
+		app.session
+			.name_tab(long, Some("SPLIT: Split branch commits into PRs"));
+		app.render();
+		app.ui.update(1000.0);
+		let rect = |app: &mut Tern, id: u64| {
+			let (_, node) = tabbar::tab_nodes(app)
+				.into_iter()
+				.find(|&(tab, _)| tab == id)
+				.expect("the tab shows");
+			app.ui.rect(node)
+		};
+		let (a, b) = (rect(&mut app, short), rect(&mut app, long));
+		assert!(b.w > a.w + 2.0 * OVERDRAG, "the second tab is the longer one");
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let Vec2 { x, y } = b.center();
+		let far = a.x - 100.0;
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		for x in [x - 10.0, far] {
+			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		}
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x: far, y, button, pointer, mods });
+		assert_eq!(ids(&app), [long, short]);
+	}
 }
