@@ -1384,7 +1384,7 @@ impl Doc for Tern {
 				super::screen::window_blurred(self);
 				// ⌥'s release goes to whichever window has focus now, as does
 				// a tap's.
-				tabbar::show_numbers(self, false);
+				tabbar::hold_numbers(self, false);
 				self.input.taps = super::keys::Taps::default();
 				super::termlinks::modifiers(self, Modifiers::default());
 				super::file::window_blurred(self);

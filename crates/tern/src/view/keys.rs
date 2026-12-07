@@ -750,8 +750,9 @@ pub fn install(app: &mut Tern) {
 		.on_capture(body, EventKind::KeyUp, super::surface::tray_keys);
 }
 
-/// The document's capture-phase key listener: shows or hides the tabs'
-/// numbers ([`numbers`]) whatever handles the key, as a focused grid keeps
+/// The document's capture-phase key listener: follows ⌥ alone held for the
+/// tabs' numbers ([`numbers`], [`tabbar::hold_numbers`]) whatever handles
+/// the key, as a focused grid keeps
 /// ⌥⌫ from the document's own listeners. None show while the left ⌥ types
 /// characters ([`option_types`]).
 fn follow_numbers(app: &mut Tern, ev: &mut Event) {
@@ -759,10 +760,10 @@ fn follow_numbers(app: &mut Tern, ev: &mut Event) {
 	let Some(press) = ev.key_press().filter(|_| !super::account::is_shown(app)) else {
 		return;
 	};
-	let shown = tabbar::numbers(app);
+	let held = tabbar::numbers_held(app);
 	let typing = option_types(app, Modifiers { alt: true, alt_right: false, ..press.mods });
 	let down = ev.kind == EventKind::KeyDown;
-	tabbar::show_numbers(app, !typing && numbers(shown, &press, down));
+	tabbar::hold_numbers(app, !typing && numbers(held, &press, down));
 }
 
 /// The document's capture-phase key and pointer press listener: ends the
@@ -1241,20 +1242,20 @@ fn keyup(app: &mut Tern, ev: &mut Event) {
 	}
 }
 
-/// Whether the tabs' numbers show after a key event (`down`: a press;
-/// `shown`: whether they showed before it): from a press of the left ⌥
+/// Whether ⌥ alone is held for the tabs' numbers after a key event (`down`:
+/// a press; `held`: whether it was before it): from a press of the left ⌥
 /// alone until ⌥ goes up, another modifier joins or a key other than a
 /// digit goes down (an ⌥ chord such as ⌥⌫ picks no tab). Hosts report a
 /// modifier key's own flag before (Wayland) or after (macOS, the web) its
 /// change, so ⌥'s own event decides by `down` and every other key by the
 /// flags it carries.
-fn numbers(shown: bool, press: &KeyPress, down: bool) -> bool {
+fn numbers(held: bool, press: &KeyPress, down: bool) -> bool {
 	let m = press.mods;
 	let others = m.secondary || m.shift || m.primary;
 	match press.key {
 		OPTION => down && !others,
 		Key::Other(code) if code.is_modifier() => false,
-		_ => shown && m.alt && !m.alt_right && !others && (!down || digit(press)),
+		_ => held && m.alt && !m.alt_right && !others && (!down || digit(press)),
 	}
 }
 

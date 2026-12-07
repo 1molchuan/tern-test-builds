@@ -6,9 +6,9 @@
 //! wearing its own pane's state ([`deck::Mark`]), title, the focused leaf's
 //! directory, pane count, a gauge while the tab has resource limits
 //! ([`limits_text`]), then the tab's shortcut where a layout shows it
-//! and its color label ([`meta`], [`color`]); while ⌥ alone is held, its
-//! number instead, the digit ⌥N
-//! picks it by ([`number`], [`show_numbers`]); the pointer resting on it
+//! and its color label ([`meta`], [`color`]); once ⌥ alone has stayed down
+//! a moment, its number instead, the digit ⌥N
+//! picks it by ([`number`], [`hold_numbers`]); the pointer resting on it
 //! shows its card ([`super::tabcard`]), and its `title` says the same in
 //! words ([`tooltip`]). While the pane its title names works, a glint
 //! sweeps the title
@@ -265,8 +265,8 @@ pub struct Tabbar {
 	/// Tabs hide before the strip's start and past its end
 	/// (`.tb-tabs.more-start`, `.more-end`; [`follow`]).
 	more:           [bool; 2],
-	/// The tabs show their numbers ([`show_numbers`]).
-	nums:           bool,
+	/// ⌥'s tab numbers ([`hold_numbers`]).
+	nums:           Numbers,
 	/// The tabs picked together by Shift- and ⌘-clicks (Ctrl on PCs), by
 	/// id, as last picked ([`picked`] says which still hold).
 	picked:         Vec<u64>,
@@ -442,7 +442,7 @@ pub fn tooltip(
 /// `before` (appended without one).
 ///
 /// A kit keycap with the digit ⌥N picks it by (`1`…`9`; none past nine), shown
-/// while the tab lists show their numbers ([`show_numbers`]).
+/// while the tab lists show their numbers ([`hold_numbers`]).
 pub fn number(ui: &mut stencil_ui::Ui<Tern>, tab: NodeId, before: Option<NodeId>, nth: usize) {
 	if nth >= 9 {
 		return;
@@ -453,25 +453,60 @@ pub fn number(ui: &mut stencil_ui::Ui<Tern>, tab: NodeId, before: Option<NodeId>
 	ui.insert_before(tab, cap, before);
 }
 
-/// Whether the tab lists show their numbers ([`show_numbers`]).
-pub const fn numbers(app: &Tern) -> bool {
-	app.tabbar.nums
+/// How long ⌥ stays down alone before the tabs show their numbers (ms): the
+/// rest of a chord begun with it (⌃⌥⇧, ⌥⌫, ⌥←) comes well within it, so
+/// chords never flash them.
+const NUMBERS_MS: f64 = 500.0;
+
+/// Where ⌥'s tab numbers stand ([`hold_numbers`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Numbers {
+	#[default]
+	Hidden,
+	/// ⌥ is down alone: they show when the timer fires, [`NUMBERS_MS`] after
+	/// it went down.
+	Held(TimerId),
+	Shown,
 }
 
-/// Shows or hides the tabs' numbers (`keys`: while ⌥ alone is held).
-///
-/// Sets `.tn-nums` on each tab list's host — the tab bar's tabs and `#sidebar`
-/// (the vertical list) — only when it changes, so only those lists restyle.
-pub fn show_numbers(app: &mut Tern, on: bool) {
-	if app.tabbar.nums == on {
-		return;
+/// Whether the tab lists show their numbers ([`hold_numbers`]).
+pub const fn numbers(app: &Tern) -> bool {
+	matches!(app.tabbar.nums, Numbers::Shown)
+}
+
+/// Whether ⌥ alone is held for the tabs' numbers: they show, or will once
+/// it has stayed down for [`NUMBERS_MS`].
+pub const fn numbers_held(app: &Tern) -> bool {
+	!matches!(app.tabbar.nums, Numbers::Hidden)
+}
+
+/// Follows whether ⌥ alone is held (`keys::numbers`): the tabs show their
+/// numbers once it has stayed down for [`NUMBERS_MS`], and hide them (or
+/// never show them) as it ends.
+pub fn hold_numbers(app: &mut Tern, held: bool) {
+	match (held, app.tabbar.nums) {
+		(true, Numbers::Hidden) => {
+			let timer = app.ui.after(NUMBERS_MS, |app: &mut Tern| show_numbers(app, true));
+			app.tabbar.nums = Numbers::Held(timer);
+		}
+		(false, Numbers::Held(timer)) => {
+			app.ui.cancel_timer(timer);
+			app.tabbar.nums = Numbers::Hidden;
+		}
+		(false, Numbers::Shown) => show_numbers(app, false),
+		_ => {}
 	}
-	app.tabbar.nums = on;
+}
+
+/// Shows or hides the tabs' numbers: `.tn-nums` on each tab list's host —
+/// the tab bar's tabs and `#sidebar` (the vertical list) — so only those
+/// lists restyle. An auto-hidden tab column comes out with them.
+fn show_numbers(app: &mut Tern, on: bool) {
+	app.tabbar.nums = if on { Numbers::Shown } else { Numbers::Hidden };
 	for host in [app.tabbar.tabs, app.regions.sidebar] {
 		app.ui.toggle_class(host, "tn-nums", on);
 	}
-	// An auto-hidden tab column comes out to show them once ⌥ stays down.
-	super::sidebar::numbers(app);
+	super::sidebar::sync(app);
 }
 
 /// `#tabbar`.
