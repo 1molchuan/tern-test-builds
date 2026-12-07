@@ -999,9 +999,10 @@ html.tn-phone {
 	}
 
 	/* ---------- banners borrow the top bar: one face up, older ones as edges
-	   under it that open the Attention sheet */
+	   under it that open the Attention sheet; below the status bar over the
+	   bar (--tn-top, iOS), whose clock and Dynamic Island would cover it */
 	#banners.tn-bn-stack {
-		top: 6px;
+		top: calc(var(--tn-top, 0px) + 6px);
 		left: 8px;
 		right: 8px;
 		width: auto;

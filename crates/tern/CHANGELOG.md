@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 - The tray's done count includes every agent folded into its "N done" card instead of counting that card as one (needs the latest omp)
 - The `@` list and other pickers by the composer shrink to the rows left as you type or switch scope instead of keeping empty space below them
 
+#### iOS & Android
+
+- Notification banners on iPhone show whole under the status bar instead of half hidden behind the clock and Dynamic Island
+
 ## 0.9.44
 
 ### Fixed
