@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 - The ⋯ sheet on iPhone names a tab once and its header no longer runs into Done or the rows under it
 - Turning an iPhone to landscape and back no longer leaves a gap under a chat's composer until you tap it
 - Holding a chat's composer on iPhone raises its agents in one motion, as wide as the composer, instead of showing them, folding and rising again
+- The + in a chat's composer on iPhone is bigger and opens its menu on the first tap, even at its edges
 
 ## 0.9.44
 

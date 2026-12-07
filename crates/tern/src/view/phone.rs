@@ -1792,6 +1792,15 @@ const fn moving(app: &Tern) -> [NodeId; 3] {
 	[d.root, d.scrim, app.phone_ui.bar.win]
 }
 
+/// Keeps the edge strip off the screen's edge while a chat's composer
+/// stands open over the keyboard (`composing`): the composer runs to the
+/// edge there, + at its start, and a finger landing on it is the
+/// composer's, never a drawer pull. The menu button still opens the drawer.
+pub(super) fn edge_yields(app: &mut Tern, composing: bool) {
+	let edge = app.phone_ui.bar.drawer.edge;
+	app.ui.toggle_class(edge, "ph-composing", composing);
+}
+
 /// A press on the edge strip: in a child page the page follows the
 /// pointer off ([`super::phone_nav::edge_down`]); at the pane's root the
 /// drawer follows it out.

@@ -95,6 +95,7 @@ pub fn sync(app: &mut Tern) {
 		app.phone_ui.softkeys.chat = chatting;
 		app.ui.toggle_class(panel, "ph-chat", chatting);
 	}
+	super::phone::edge_yields(app, typing && chatting);
 	super::extrakeys::sync(app, typing, chatting);
 }
 

@@ -545,35 +545,35 @@ html.tn-phone {
 			height: 16px;
 		}
 	}
-	/* + (omp-chat-reader.css): a 44px target drawn as the 28px pill it is (the pill its
-	   ::before, which takes the ring and the press), reaching 8px over and under the bar and
-	   into the gaps beside it, so it lays out as the pill does */
+	/* + (omp-chat-reader.css): Send's twin at the bar's other end, a 44px target drawn as a
+	   32px disc (its ::before) of the quiet fill, reaching 6px over and under the bar and into
+	   the gaps beside it, so it lays out as the disc does. It lies over the context meter's
+	   share and window, which run along the composer's foot under it */
 	.sf-chat-reader .sf-attach {
 		--sf-attach: var(--tp-ctl);
 		position: relative;
-		margin: -8px;
+		z-index: 4;
+		margin: -6px;
 		background: none;
 		box-shadow: none;
+		color: var(--t1);
 		&::before {
 			content: '';
 			position: absolute;
-			inset: 8px;
-			border-radius: 999px;
-			box-shadow: inset 0 0 0 1px var(--l2);
+			inset: 6px;
+			border-radius: 50%;
+			background: var(--l1);
 			transition: background-color 0.15s var(--ease);
 		}
 		&:active::before {
-			background: var(--l2);
+			background: var(--l3);
 			transition-duration: 0s;
 		}
 		.ico {
 			position: relative;
-			width: 16px;
-			height: 16px;
+			width: 18px;
+			height: 18px;
 		}
-	}
-	.sf-chat-reader.sf-folded .sf-attach {
-		--sf-attach-line: calc(var(--tp-ctl) - 4px);
 	}
 	/* the folded composer's caption (view/composer.rs `sync_caption`): the top bar names the
 	   session, so the pill says who a message goes to, quiet as a placeholder, or shows the draft

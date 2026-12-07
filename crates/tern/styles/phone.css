@@ -663,6 +663,11 @@ html.tn-phone {
 		   of a chat composer's text (its 8px margin and 16px padding) */
 		width: 20px;
 		touch-action: none;
+		/* while a chat's composer stands open over the keyboard it runs to the edge, + at its
+		   start: a finger there is the composer's (phone.rs `edge_yields`) */
+		&.ph-composing {
+			display: none;
+		}
 	}
 	#tn-drawer {
 		display: flex;
