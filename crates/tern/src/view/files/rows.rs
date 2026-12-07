@@ -1090,10 +1090,10 @@ pub fn scrolled(app: &mut Tern) {
 /// The path line over the body's top: the folders the scrolled rows sit
 /// in ([`folders`]), outermost first, one `span.ft-crumb` each (a `›`
 /// separator but for the first, and a `span.ft-seg` naming the folder, a
-/// compact chain's folders as its row names them). A press on a name
-/// scrolls its row back under the line ([`super::input`]); a drop on one
-/// lands in that folder ([`super::drag`]); the cursor's folder reads as
-/// selected.
+/// compact chain's folders as its row names them). A press on a name folds
+/// that folder and brings its row back below the line ([`super::input`]);
+/// a drop on one lands in that folder ([`super::drag`]); the cursor's
+/// folder reads as selected.
 ///
 /// The folders both lines share stay put; the rest roll as the rows do:
 /// scrolling down (or a deeper line when nothing scrolled), the old ones

@@ -47,13 +47,11 @@ pub fn attach(app: &mut Tern) {
 			else {
 				return;
 			};
-			// The folder scrolls up under the line, which then names it last,
-			// its first rows right below; it doesn't fold.
+			// The folder folds as a press on its row does (⌥: its folders
+			// within too), and its row comes back below the line, selected.
 			ev.prevent();
+			toggle_row(app, i, ev.mods.alt);
 			select_only(app, i);
-			let body = app.tree.body;
-			let to = i as f32 * stencil_kit::TREE_ROW * super::zoom::factor(app);
-			app.ui.set_scroll(body, 0.0, to);
 			focus_rows(app);
 		});
 	app.ui.on(root, EventKind::KeyDown, keydown);
