@@ -95,9 +95,10 @@
 //! draws `button.sf-deco.sf-tray-kill` ("Kill? Press again") over the card's
 //! last line, which sends it, as does the menu's item again.
 //!
-//! The lane under the cards holds the scrubber, the counts per state and
-//! the Tape button (`button.sf-tray-tape`), which sends `fleet.tape=on` on
-//! the tray node.
+//! The lane under the cards holds the scrubber, the counts per state (of
+//! agents and jobs: the done card counts as the `count` finished agents it
+//! stands for) and the Tape button (`button.sf-tray-tape`), which sends
+//! `fleet.tape=on` on the tray node.
 //!
 //! At rest the row is scrolled home; after an interaction it glides home
 //! first ([`tick`]).
@@ -158,7 +159,8 @@
 //! [data-waiting][.stack]…, button.sf-tray-more]`: a dot per card
 //! ([`sync_dots`], in the cards' order as the scrubber's segments, the
 //! settled ones quiet), cards in a row that settled alike (done, stopped)
-//! sharing one with their count after its glyph (`.stack >
+//! sharing one, as does the done card, with how many they stand for after
+//! its glyph (`.stack >
 //! span.sf-tray-pip-n`, [`dot_slots`]), at most [`MAX_DOTS`] dots then a
 //! `+N` pill (its title how many more);
 //! the tray mounts them again when the status row they sat in went
@@ -425,6 +427,9 @@ struct Card {
 	/// It has a closer look (not `look: false`): else nothing expands for
 	/// it and a click opens it.
 	look:    bool,
+	/// How many it stands for (`count`: the done card's finished agents;
+	/// else 1), what the counts per state and a shared dot add up.
+	count:   usize,
 }
 
 /// A drawn tray (see the module docs).
@@ -709,6 +714,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			el,
 			agent,
 			look: cp.bool("look") != Some(false),
+			count: cp.count("count").unwrap_or(1),
 			id: cid,
 		});
 	}
@@ -1115,12 +1121,13 @@ fn decorate<A: 'static>(ui: &mut Ui<A>, c: &Card) {
 	ui.set_text(w, &c.status.word());
 }
 
-/// The counts per state, in urgency order ([`Status::ALL`]).
+/// The counts per state, in urgency order ([`Status::ALL`]): what the cards
+/// stand for, the done card its finished agents.
 fn tally(t: &Tray) -> [usize; Status::ALL.len()] {
 	let mut n = [0; Status::ALL.len()];
 	for c in &t.cards {
 		let i = Status::ALL.iter().position(|s| *s == c.status).unwrap_or(3);
-		n[i] += 1;
+		n[i] += c.count;
 	}
 	n
 }
@@ -2401,15 +2408,17 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	}
 	let mut first = 0;
 	for (run, &el) in slots.chunk_by(|a, b| a == b).zip(&t.pips) {
-		let c = &cards[first];
+		let shared = &cards[first..first + run.len()];
 		first += run.len();
+		let c = &shared[0];
+		let n = shared.iter().map(|c| c.count).sum();
 		mark_status(ui, el, c);
 		if let Some(&g) = ui.children(el).first() {
 			fleet::shape(ui, g, c.status);
 		}
 		ui.set_attr(el, "role", "button");
-		let label = if run.len() > 1 {
-			format!("{} {}", run.len(), c.status.word())
+		let label = if n > 1 {
+			format!("{n} {}", c.status.word())
 		} else {
 			let state = if c.waiting {
 				"waiting"
@@ -2422,7 +2431,7 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		// Its hover opens the floating card, which names it: an empty
 		// `title` keeps the label from doubling as a second tooltip.
 		ui.set_attr(el, "title", "");
-		stack(ui, el, run.len());
+		stack(ui, el, n);
 	}
 	t.dotted = slots.iter().map(|&k| t.pips[k]).collect();
 	t.hidden = cards.len() - slots.len();
@@ -2460,8 +2469,8 @@ fn dot_slots(states: impl IntoIterator<Item = Status>) -> Vec<usize> {
 	slots
 }
 
-/// Writes how many cards dot `el` stands for after its glyph
-/// (`.stack > span.sf-tray-pip-n`) when it is more than one.
+/// Writes how many dot `el` stands for (its cards, the done card's agents)
+/// after its glyph (`.stack > span.sf-tray-pip-n`) when it is more than one.
 fn stack<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) {
 	ui.toggle_class(el, "stack", n > 1);
 	let count = ui.children(el).get(1).copied();

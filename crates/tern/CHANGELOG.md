@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- The tray's done count includes every agent folded into its "N done" card instead of counting that card as one (needs the latest omp)
+
 ## 0.9.44
 
 ### Fixed

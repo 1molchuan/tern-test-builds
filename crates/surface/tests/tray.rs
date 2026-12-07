@@ -1715,6 +1715,32 @@ fn on_one_line_the_tray_is_an_urgency_bar() {
 }
 
 #[test]
+fn the_done_card_counts_as_the_agents_it_stands_for() {
+	let mut done = card("done", "done");
+	done["p"]["item"] = json!("done");
+	done["p"]["count"] = json!(8);
+	let mut p = fleet(vec![card("z", "running"), card("w", "running"), card("v", "done"), done]);
+	let n = |shape: &str, count: &str| (shape.to_owned(), count.to_owned());
+	assert_eq!(counted(&p), [n("running", "2"), n("done", "9")]);
+	let ui = &p.app.ui;
+	let counts = ui.query_all(".sf-tray-counts").expect("selector")[0];
+	assert_eq!(
+		ui.attr(counts, "title").and_then(|v| v.text()).as_deref(),
+		Some("2 running · 9 done")
+	);
+	room(&mut p, tray::ROW_H - 1.0);
+	assert_eq!(tier(&p), "tier-dots");
+	let ui = &p.app.ui;
+	let pips: Vec<String> = ui
+		.query_all(".sf-tray-pip")
+		.expect("selector")
+		.into_iter()
+		.map(|el| ui.text_content(el))
+		.collect();
+	assert_eq!(pips, ["", "", "9"], "the finished agent and the done card's eight share a ✓");
+}
+
+#[test]
 fn the_tape_opens_from_its_button() {
 	let mut p = four();
 	room(&mut p, 400.0);
