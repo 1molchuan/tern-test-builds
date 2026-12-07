@@ -2676,13 +2676,13 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "dim", dim > 0 && !on);
 			ui.toggle_class(view.root, "multi", false);
 			ui.toggle_class(view.root, "lone", false);
-			ui.toggle_class(view.root, "foot", false);
+			edges(ui, view.root, None);
 		} else if floating {
 			// Its box, classes and motion are the PiP view's.
 			ui.toggle_class(view.root, "dim", false);
 			ui.toggle_class(view.root, "multi", false);
 			ui.toggle_class(view.root, "lone", false);
-			ui.toggle_class(view.root, "foot", false);
+			edges(ui, view.root, None);
 		} else {
 			if ui.has_class(view.root, "pip") {
 				unfloated.push((view.root, view.id));
@@ -2700,11 +2700,9 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "dim", dim > 0 && veiled && !on && !standing);
 			ui.toggle_class(view.root, "multi", worn.multi && !standing);
 			ui.toggle_class(view.root, "lone", worn.lone && !standing);
-			// It reaches the stage's foot: the dock layout runs its wash on
-			// down under the dock (`dock.css`). Where it lands counts, not
-			// the box a motion holds it in (as tall as it was and will be).
-			let lands = lands.unwrap_or(r);
-			ui.toggle_class(view.root, "foot", lands.y + lands.h > 1.0 - 1e-3);
+			// Where it lands counts, not the box a motion holds it in (as
+			// tall as it was and will be).
+			edges(ui, view.root, Some(lands.unwrap_or(r)));
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
@@ -3354,7 +3352,7 @@ pub fn resize_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 			.map(|&(id, to)| (id, Path::kept(to, to)))
 			.collect()
 	});
-	present(app, app.stage.motion.as_ref(), &mut paths, Size::from(was.size()));
+	present(app, app.stage.motion.as_ref(), &mut paths, was.size());
 	end_motion(app);
 	if paths.is_empty() || now.w <= 0.0 || now.h <= 0.0 {
 		return;
@@ -3531,6 +3529,19 @@ pub fn end_motion(app: &mut Tern) {
 	if motion.slide.is_some() {
 		app.ui.style(app.stage.root).clear(Property::ClipPath);
 	}
+}
+
+/// Marks the stage's edges pane `root` reaches where it lands (`at`, in
+/// fractions of the stage; `None`: none, off the split): `.edge-l`,
+/// `.edge-t`, `.edge-r` and `.foot`. A card's corners there round more
+/// than between two panes (`style.css`), and the dock layout runs a pane's
+/// wash on down under the dock from the foot (`dock.css`).
+fn edges(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, at: Option<Rect>) {
+	let reach = |f: fn(Rect) -> bool| at.is_some_and(f);
+	ui.toggle_class(root, "edge-l", reach(|r| r.x < 1e-3));
+	ui.toggle_class(root, "edge-t", reach(|r| r.y < 1e-3));
+	ui.toggle_class(root, "edge-r", reach(|r| r.x + r.w > 1.0 - 1e-3));
+	ui.toggle_class(root, "foot", reach(|r| r.y + r.h > 1.0 - 1e-3));
 }
 
 /// Places the divider grips, rebuilding them when the set of splits

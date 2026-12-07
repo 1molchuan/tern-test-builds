@@ -1,7 +1,7 @@
 //! The Files pane's rows: an engine virtual container
 //! ([`stencil_kit::rows`]) whose mounted rows are filled with only what
-//! differs from what they showed ([`Slot`]), and the sticky ancestors over
-//! the top.
+//! differs from what they showed ([`Slot`]), and the path line over the top
+//! ([`path`]).
 //!
 //! DOM of a row (kit `.tree-row`, guides from `--d`):
 //!
@@ -43,7 +43,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Component, NodeId, Tag, Ui,
 	anim::{AnimId, Fill as AnimFill},
-	css::{BgSize, InsetRect, Keyword, Length, Property, Value},
+	css::{BgSize, Length, Property, Value},
 };
 
 use super::Tern;
@@ -97,8 +97,6 @@ impl Sets {
 	}
 }
 
-/// Most sticky ancestors.
-pub const STICKY: usize = 5;
 /// Indent per depth level in px (kit `tree.css`: `--d × 14px`).
 const INDENT: f32 = 14.0;
 /// Folders past this many entries show their count.
@@ -902,14 +900,14 @@ fn group(n: usize) -> String {
 #[derive(Clone, Copy)]
 enum Step {
 	/// Fills the mounted rows again when `all` or `layout` (the row count
-	/// first), then the sticky ancestors.
+	/// first), then the path line.
 	Sync { all: bool, layout: bool },
 	/// Fills the row element the engine just mounted for a row.
 	Mount(NodeId, usize),
 }
 
 /// Fills the mounted rows again (when `all`, or `layout` changed the row
-/// count) and the sticky ancestors.
+/// count) and the path line.
 pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 	let _span = tracing::trace_span!("file_rows_fill", all, layout).entered();
 	run(app, Step::Sync { all, layout });
@@ -1078,120 +1076,108 @@ fn run(app: &mut Tern, step: Step) {
 			}
 			let scroll = ui.node(view.body).scroll[1] / zoom;
 			view.top = scroll;
-			sticky(ui, view.body, view.sticky, &mut view.stickies, &mut fill, scroll);
+			path(ui, view.body, view.path, &mut view.segs, &fill, scroll, all || layout);
 		},
 	}
 }
 
-/// After a scroll: the sticky ancestors follow.
+/// After a scroll: the path line follows.
 pub fn scrolled(app: &mut Tern) {
 	fill(app, false, false);
 }
 
-/// The sticky ancestors of the first row fully visible below them,
-/// outermost first, each in its own element over the body's top. A
-/// folder whose last row reaches the stack is pushed up by it; the body
-/// is clipped under the stack (so nothing shows through on glass) and
-/// its rows there take no clicks.
+/// The path line over the body's top: the folders the scrolled rows sit
+/// in ([`folders`]), outermost first, one `span.ft-seg` each (a compact
+/// chain's folders as its row names them) between `›` separators. A press
+/// on one scrolls its row back under the line ([`super::input`]); a drop
+/// on one lands in that folder ([`super::drag`]); the cursor's folder
+/// reads as selected. The segments are rebuilt only when the folders
+/// change or the rows refill (`refill`), so a scroll within a folder
+/// touches nothing but the classes.
 ///
-/// The [`STICKY`] elements exist from the first fill on, styled and laid
-/// out: an unused one is parked (`.parked`, scaled to nothing: no paint,
-/// no hits) rather than `hidden`, so showing it restyles it alone and lays
-/// out nothing its content doesn't change. The host keeps the full stack's
-/// height, so the stack never lays out what is above it.
-fn sticky(
+/// The body fades out at its top once scrolled (`.scrolled`) and under the
+/// line while it shows (`.pathed`, files.css); the line lies over the rows
+/// there, so they take no clicks.
+fn path(
 	ui: &mut Ui<Tern>,
 	body: NodeId,
-	host: NodeId,
-	stickies: &mut Vec<(NodeId, Slot)>,
-	fill: &mut Fill<'_>,
+	line: NodeId,
+	segs: &mut Vec<Seg>,
+	fill: &Fill<'_>,
 	scroll: f32,
+	refill: bool,
 ) {
-	let (rows, tops) = stack(fill.flat, scroll, stencil_kit::TREE_ROW);
-	let bottom = tops
-		.last()
-		.map_or_default(|t| t + stencil_kit::TREE_ROW)
-		.max(0.0);
-	let clip = if bottom > 0.0 {
-		Value::ClipInset(Box::new(InsetRect {
-			top:    Length::Px(bottom),
-			right:  Length::ZERO,
-			bottom: Length::ZERO,
-			left:   Length::ZERO,
-			radii:  InsetRect::SQUARE,
-		}))
-	} else {
-		Value::Keyword(Keyword::None)
-	};
-	ui.style(body).set(Property::ClipPath, clip);
-	if stickies.is_empty() {
-		ui.style(host)
-			.set(Property::Height, STICKY as f32 * stencil_kit::TREE_ROW);
-	}
-	while stickies.len() < STICKY {
-		let node = ui.create(Tag::Div);
-		ui.add_class(node, "tree-row");
-		ui.add_class(node, "ft-stuck");
-		ui.add_class(node, "parked");
-		ui.style(node)
-			.set(Property::Top, stickies.len() as f32 * stencil_kit::TREE_ROW);
-		ui.append(host, node);
-		let slot = Fill::create(ui, node);
-		ui.remove_attr(node, "role");
-		ui.remove_attr(node, "tabindex");
-		stickies.push((node, slot));
-	}
-	for (k, (node, slot)) in stickies.iter_mut().enumerate() {
-		if let Some(&row) = rows.get(k) {
-			ui.remove_class(*node, "parked");
-			ui.set_attr(*node, "data-row", row.to_string());
-			ui.set_attr(*node, "data-k", k.to_string());
-			ui.style(*node).set(Property::Top, tops[k]);
-			if let Some(r) = fill.flat.get(row) {
-				fill.refresh(ui, *node, slot, r, row);
+	let (tree, flat) = (fill.tree, fill.flat);
+	let rows = folders(flat, scroll, stencil_kit::TREE_ROW);
+	ui.toggle_class(body, "scrolled", scroll >= 0.5);
+	ui.toggle_class(body, "pathed", !rows.is_empty());
+	let same = segs.len() == rows.len()
+		&& segs
+			.iter()
+			.zip(&rows)
+			.all(|(s, &row)| s.row == row && flat.get(row).is_some_and(|r| r.tail == s.tail));
+	if refill || !same {
+		ui.clear_children(line);
+		segs.clear();
+		for (k, &row) in rows.iter().enumerate() {
+			let Some(r) = flat.get(row) else {
+				continue;
+			};
+			if k > 0 {
+				let sep = ui.create(Tag::Span);
+				ui.add_class(sep, "ft-sep");
+				ui.append_text(sep, "›");
+				ui.append(line, sep);
 			}
-			ui.remove_attr(*node, "role");
-			ui.remove_attr(*node, "tabindex");
-			ui.toggle_class(*node, "last", k + 1 == rows.len());
-		} else {
-			ui.add_class(*node, "parked");
-			ui.remove_attr(*node, "data-row");
+			// A compact chain's folders, as its row names them.
+			let mut names = Vec::with_capacity(usize::from(r.span) + 1);
+			let mut at = r.tail;
+			loop {
+				names.push(tree.name_str(at));
+				if at == r.node || at == NodeIx::NONE {
+					break;
+				}
+				at = tree.parent(at);
+			}
+			names.reverse();
+			let node = ui.create(Tag::Span);
+			ui.add_class(node, "ft-seg");
+			ui.set_attr(node, "data-row", row.to_string());
+			ui.append_text(node, &names.join(" / "));
+			ui.append(line, node);
+			segs.push(Seg { row, tail: r.tail, node });
 		}
+		ui.toggle_class(line, "on", !segs.is_empty());
+	}
+	// The cursor on a folder the line names: that folder reads as selected.
+	let cursor = fill.sel.cursor().and_then(|&key| flat.find(tree, key));
+	for s in &*segs {
+		ui.toggle_class(s.node, "on", cursor == Some(s.row));
 	}
 }
 
-/// The pinned stack at scroll offset `scroll` (the sheet's px, rows `row_h`
-/// tall; [`super::zoom`]).
-///
-/// The rows of the folders enclosing the first row fully visible below the
-/// stack, outermost first, and each one's top (px from the body's top; a folder
-/// whose subtree ends under the stack is pushed up).
-pub fn stack(flat: &Flat, scroll: f32, row_h: f32) -> (Vec<usize>, Vec<f32>) {
-	let first = |n: usize| ((scroll / row_h).ceil() as usize + n).min(flat.len().saturating_sub(1));
-	// The stack's height decides which row is first under it: settle on
-	// the largest stack that is exactly the ancestors of the row under it.
-	let mut rows = Vec::new();
-	for n in 0..=STICKY {
-		let mut a = ancestors(flat, first(n));
-		a.truncate(STICKY);
-		if a.len() <= n {
-			if a.len() >= rows.len() {
-				rows = a;
-			}
-			break;
-		}
-		rows = a;
+/// A folder the path line names ([`path`]).
+pub struct Seg {
+	/// Its row.
+	row:  usize,
+	/// Its entry (a compact chain's last folder).
+	tail: NodeIx,
+	/// Its `span.ft-seg`.
+	node: NodeId,
+}
+
+/// The folders the path line names at scroll offset `scroll` (the sheet's
+/// px, rows `row_h` tall; [`super::zoom`]): those enclosing the row under
+/// the line's lower edge, outermost first; none before the body scrolls.
+pub fn folders(flat: &Flat, scroll: f32, row_h: f32) -> Vec<usize> {
+	if scroll < 0.5 || flat.is_empty() {
+		return Vec::new();
 	}
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row index")]
+	let under = (((scroll + row_h) / row_h) as usize).min(flat.len() - 1);
+	let mut rows = ancestors(flat, under);
 	rows.reverse();
-	let tops = rows
-		.iter()
-		.enumerate()
-		.map(|(k, &row)| {
-			let end = flat.subtree_end(row) as f32 * row_h - scroll;
-			(k as f32 * row_h).min(end - row_h)
-		})
-		.collect();
-	(rows, tops)
+	rows
 }
 
 /// Rows of the folders enclosing row `first` that start above it,
@@ -1203,7 +1189,7 @@ pub fn ancestors(flat: &Flat, first: usize) -> Vec<usize> {
 	};
 	let mut depth = row.depth;
 	let mut i = first;
-	while depth > 0 && i > 0 && out.len() < STICKY {
+	while depth > 0 && i > 0 {
 		i -= 1;
 		let r = flat.rows()[i];
 		if r.depth < depth {

@@ -21,7 +21,10 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
-- The Files pane sits on the window's glass instead of in a card of its own in Tiles and with Islands, and the panes make room for it as it slides in instead of jumping aside
+- The Files pane sits on the window's glass instead of in a card of its own in Tiles and with Islands, with slightly bolder names, and the panes make room for it as it slides in instead of jumping aside
+- Pane cards in Tiles and with Islands have rounder corners
+- Scrolled into a folder, the Files pane names the folders you're in on one line at its top instead of pinning a row for each; click one to scroll back to it
+- The Files pane's footer no longer shows the branch; the Branch widget does
 
 #### omp & agent chats
 

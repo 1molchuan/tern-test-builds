@@ -26,12 +26,12 @@
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main                 a retained fragment ([`sync_retention`])
 //!     div.ft-body[role=tree]   the scroller: div.rows virtual container (rows.rs)
-//!     div.ft-sticky            the cursor's ancestors pinned over the top
+//!     div.ft-path              the folders the scrolled rows sit in, over the top (rows.rs)
 //!     div.ft-ta                the type-ahead chip
 //!     div.ft-state             loading, empty, nothing-to-follow and no-match cards
 //!     div.ft-tab.changes       the Changes tab's body (view/git/changes)
 //!     div.ft-tab.refs          the Refs tab's body (view/git/refs.rs)
-//!   footer.ft-foot  git part · meta (shown when either has something)
+//!   footer.ft-foot  the selection's count or "Not live" (shown when either applies)
 //!   div.ft-grip               the resize edge
 //! ```
 //!
@@ -78,7 +78,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{Tern, file, place, zoom};
+use super::{Tern, file, zoom};
 use crate::{
 	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
@@ -117,12 +117,10 @@ struct HeadKey {
 	host:       String,
 	/// Pinned.
 	pinned:     bool,
-	/// Selected count (> 1 replaces the git part).
+	/// Selected count (> 1: the foot counts it).
 	selected:   usize,
 	/// Live.
 	live:       bool,
-	/// The git part's summary.
-	git:        Option<crate::gitinfo::Summary>,
 	/// The host is reconnecting.
 	offline:    bool,
 	/// The block doesn't report its directory.
@@ -177,8 +175,6 @@ pub struct TreeView {
 	host:         NodeId,
 	/// The status footer.
 	foot:         NodeId,
-	/// The footer's git part.
-	git:          place::GitPart,
 	/// Meta text ("3 selected", "Not live").
 	meta:         NodeId,
 	/// The pin button.
@@ -195,14 +191,14 @@ pub struct TreeView {
 	count:        NodeId,
 	/// The scroller.
 	pub body:     NodeId,
-	/// The sticky ancestors.
-	sticky:       NodeId,
+	/// The path line.
+	path:         NodeId,
 	/// The type-ahead chip.
 	ta:           NodeId,
 	/// The state card.
 	state:        NodeId,
-	/// `div.ft-main`: the tree, its pinned stack, the cards and the git
-	/// tabs' bodies.
+	/// `div.ft-main`: the tree, its path line, the cards and the git tabs'
+	/// bodies.
 	main:         NodeId,
 	/// Whether `main` paints into a fragment of its own
 	/// ([`sync_retention`]).
@@ -218,8 +214,8 @@ pub struct TreeView {
 	slots:        HashMap<NodeId, rows::Slot>,
 	/// How the rows moved, for the next fill to play.
 	motion:       Option<rows::Motion>,
-	/// Sticky rows' elements and caches.
-	stickies:     Vec<(NodeId, rows::Slot)>,
+	/// The folders the path line names.
+	segs:         Vec<rows::Seg>,
 	/// Rows' places among their siblings.
 	sets:         rows::Sets,
 	/// The open state the toggles last showed.
@@ -445,15 +441,13 @@ fn mount(app: &mut Tern) {
 			</div>
 			<div ref=main class="ft-main">
 				<div ref=body class="ft-body" role="tree" aria-multiselectable="true" aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}/>
-				<div ref=sticky class="ft-sticky" aria-hidden="true"/>
+				<div ref=path class="ft-path" aria-hidden="true"/>
 				<div ref=ta class="ft-ta" aria-hidden="true"/>
 				<div ref=state class="ft-state"/>
 				<div ref=changes class="ft-tab changes" role="tabpanel" aria-label={stencil_i18n::tr!("files_carly.files_mod.changes")} tabindex="-1"/>
 				<div ref=refs class="ft-tab refs" role="tabpanel" aria-label={stencil_i18n::tr!("files_carly.files_mod.refs")} tabindex="-1"/>
 			</div>
 			<footer ref=foot class="ft-foot">
-				<span ref=git class="tn-git" style="display:none"/>
-				<span class="ft-sp"/>
 				<span ref=meta class="ft-meta"/>
 			</footer>
 			<div class="ft-grip" title={stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width")}
@@ -478,7 +472,6 @@ fn mount(app: &mut Tern) {
 	t.name = r.name;
 	t.host = r.host;
 	t.foot = r.foot;
-	t.git = place::GitPart::mount(&mut app.ui, r.git);
 	t.meta = r.meta;
 	t.pin = r.pin;
 	t.plugins = r.plugins;
@@ -486,7 +479,7 @@ fn mount(app: &mut Tern) {
 	t.input = r.input;
 	t.count = r.count;
 	t.body = r.body;
-	t.sticky = r.sticky;
+	t.path = r.path;
 	t.ta = r.ta;
 	t.state = r.state;
 	t.main = r.main;
@@ -1097,13 +1090,12 @@ fn sync_head(app: &mut Tern) {
 			if app.tree.head.is_some() {
 				app.tree.head = None;
 				let t = &app.tree;
-				let (foot, git, meta, host) = (t.foot, t.git, t.meta, t.host);
+				let (foot, meta, host) = (t.foot, t.meta, t.host);
 				app.ui.set_attr(
 					app.tree.body,
 					"aria-label",
 					stencil_i18n::tr!("files_carly.files_mod.files"),
 				);
-				git.sync(&mut app.ui, None);
 				app.ui.set_text(meta, "");
 				app.ui.remove_class(foot, "on");
 				app.ui.set_text(host, "");
@@ -1127,7 +1119,6 @@ fn sync_head(app: &mut Tern) {
 			pinned,
 			selected: root.shown().2.len(),
 			live: root.live,
-			git: root.summary.clone(),
 			offline: host
 				.is_some_and(|h| !matches!(h.link.state, crate::session::hosts::HostState::Connected)),
 			unreported: app
@@ -1140,8 +1131,7 @@ fn sync_head(app: &mut Tern) {
 		return;
 	}
 	let t = &app.tree;
-	let (name, host, foot, git, meta, pin, root) =
-		(t.name, t.host, t.foot, t.git, t.meta, t.pin, t.root);
+	let (name, host, foot, meta, pin, root) = (t.name, t.host, t.foot, t.meta, t.pin, t.root);
 	let ui = &mut app.ui;
 	// A long name gives way in its middle (`.mid`): the head ends in the
 	// ellipsis, the tail stays whole; `title` holds all of it.
@@ -1170,8 +1160,6 @@ fn sync_head(app: &mut Tern) {
 	ui.set_attr(host, "title", key.host.clone());
 	ui.toggle_class(host, "on", !key.host.is_empty());
 	ui.toggle_class(host, "off", key.offline);
-	let summary = key.git.as_ref().filter(|_| key.selected <= 1);
-	git.sync(ui, summary);
 	let meta_text = if key.selected > 1 {
 		stencil_i18n::tr!(
 			"files_carly.files_mod.count_selected",
@@ -1183,7 +1171,7 @@ fn sync_head(app: &mut Tern) {
 		String::new()
 	};
 	ui.set_text(meta, &meta_text);
-	ui.toggle_class(foot, "on", summary.is_some() || !meta_text.is_empty());
+	ui.toggle_class(foot, "on", !meta_text.is_empty());
 	ui.set_attr(pin, "aria-pressed", if key.pinned { "true" } else { "false" });
 	ui.toggle_class(pin, "on", key.pinned);
 	ui.toggle_class(t.header, "pinned", key.pinned);
@@ -1511,12 +1499,13 @@ fn bring_into_view(app: &mut Tern, i: usize, center: bool) {
 		};
 		ui.reveal_item(items, i, block);
 	}
-	clear_stack(app, i);
+	clear_path(app, i);
 }
 
-/// Rows under the pinned stack are hidden: brings row `i` out below it
-/// (the stack shrinks as it scrolls up, so this settles in a few steps).
-fn clear_stack(app: &mut Tern, i: usize) {
+/// Rows under the path line are hidden: brings row `i` out below it,
+/// unless the line names it (the line comes and goes as the body scrolls,
+/// so this settles in a step or two).
+fn clear_path(app: &mut Tern, i: usize) {
 	let Some(root) = app.session.files.root() else {
 		return;
 	};
@@ -1525,11 +1514,11 @@ fn clear_stack(app: &mut Tern, i: usize) {
 	let row_h = stencil_kit::TREE_ROW;
 	let top = i as f32 * row_h;
 	let z = zoom::factor(app);
-	for _ in 0..=rows::STICKY {
+	for _ in 0..3 {
 		let scroll = app.ui.node(body).scroll[1] / z;
-		let (stack, tops) = rows::stack(flat, scroll, row_h);
-		let bottom = tops.last().map_or_default(|t| t + row_h);
-		if stack.contains(&i) || top >= scroll + bottom - 0.5 {
+		let named = rows::folders(flat, scroll, row_h);
+		let bottom = if named.is_empty() { 0.0 } else { row_h };
+		if named.contains(&i) || top >= scroll + bottom - 0.5 {
 			return;
 		}
 		app.ui.set_scroll(body, 0.0, (top - bottom).max(0.0) * z);

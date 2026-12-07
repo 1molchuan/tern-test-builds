@@ -130,7 +130,7 @@ pub enum Tree {
 	/// 10 000 files in one folder.
 	#[op("wide")]
 	Wide,
-	/// A compact chain over two nested folders (a three-level sticky stack).
+	/// A compact chain over two nested folders (three folders on the path line).
 	#[op("deep")]
 	Deep,
 	/// `small` with a folder without permission.

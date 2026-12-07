@@ -35,27 +35,24 @@ pub fn attach(app: &mut Tern) {
 				activate(app, i, Where::Glimpse, false);
 			}
 		});
-	let sticky = app.tree.sticky;
+	let path = app.tree.path;
 	app.ui
-		.on(sticky, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-			let num = |app: &Tern, n: NodeId, key: &str| {
-				app.ui
-					.attr(n, key)
-					.and_then(|v| v.text())
-					.and_then(|t| t.parse::<usize>().ok())
-			};
-			let Some(stuck) = app.ui.closest(ev.target, ".ft-stuck") else {
+		.on(path, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
+			let Some(i) = app
+				.ui
+				.closest(ev.target, ".ft-seg")
+				.and_then(|seg| app.ui.attr(seg, "data-row"))
+				.and_then(|v| v.text())
+				.and_then(|t| t.parse::<usize>().ok())
+			else {
 				return;
 			};
-			let (Some(i), Some(k)) = (num(app, stuck, "data-row"), num(app, stuck, "data-k")) else {
-				return;
-			};
-			// VS Code: the folder scrolls back to where it sits in the stack,
+			// The folder scrolls up under the line, which then names it last,
 			// its first rows right below; it doesn't fold.
 			ev.prevent();
 			select_only(app, i);
 			let body = app.tree.body;
-			let to = (i.saturating_sub(k)) as f32 * stencil_kit::TREE_ROW * super::zoom::factor(app);
+			let to = i as f32 * stencil_kit::TREE_ROW * super::zoom::factor(app);
 			app.ui.set_scroll(body, 0.0, to);
 			focus_rows(app);
 		});

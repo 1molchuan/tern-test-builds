@@ -29,7 +29,7 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 		content: '';
 		position: absolute;
 		inset: var(--tn-card-in);
-		border-radius: var(--tn-card-r);
+		border-radius: var(--tn-card-r-in);
 		pointer-events: none;
 		box-shadow: var(--tn-card-edge);
 		transition: box-shadow 0.26s var(--out);
@@ -38,15 +38,53 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	&.flying::before {
 		box-shadow: var(--lift-shadow);
 	}
+	/* corners round more where the card meets the stage's edges (.edge-l, .edge-t, .edge-r, .foot: stage.rs
+	   edges) than between two cards; a headed pane's header carries its top corners (zoomed: divided by the zoom),
+	   its body the bottom ones */
+	.tn-body {
+		border-radius: var(--tn-card-r-in);
+	}
+	&.edge-t.edge-l {
+		&::before,
+		.tn-body {
+			border-top-left-radius: var(--tn-card-r);
+		}
+	}
+	&.edge-t.edge-r {
+		&::before,
+		.tn-body {
+			border-top-right-radius: var(--tn-card-r);
+		}
+	}
+	&.foot.edge-r {
+		&::before,
+		.tn-body {
+			border-bottom-right-radius: var(--tn-card-r);
+		}
+	}
+	&.foot.edge-l {
+		&::before,
+		.tn-body {
+			border-bottom-left-radius: var(--tn-card-r);
+		}
+	}
 	&.headed {
 		.tn-head {
 			overflow: hidden;
-			border-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1))
-				calc(var(--tn-card-r) / var(--tn-zoom, 1)) 0 0;
+			border-radius: calc(var(--tn-card-r-in) / var(--tn-zoom, 1))
+				calc(var(--tn-card-r-in) / var(--tn-zoom, 1)) 0 0;
 			background-color: var(--panel);
 		}
+		&.edge-t.edge-l .tn-head {
+			border-top-left-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
+		}
+		&.edge-t.edge-r .tn-head {
+			border-top-right-radius: calc(var(--tn-card-r) / var(--tn-zoom, 1));
+		}
+		&.edge-t .tn-body,
 		.tn-body {
-			border-radius: 0 0 var(--tn-card-r) var(--tn-card-r);
+			border-top-left-radius: 0;
+			border-top-right-radius: 0;
 		}
 	}
 }
@@ -63,12 +101,12 @@ html.dense-islands {
 			background: transparent;
 		}
 		&.row::before {
-			top: var(--tn-card-r);
-			bottom: var(--tn-card-r);
+			top: var(--tn-card-r-in);
+			bottom: var(--tn-card-r-in);
 		}
 		&.col::before {
-			left: var(--tn-card-r);
-			right: var(--tn-card-r);
+			left: var(--tn-card-r-in);
+			right: var(--tn-card-r-in);
 		}
 		&:hover::before,
 		&.dragging::before {

@@ -7,10 +7,13 @@
    from a capture of its last frame (view/mod.rs apply_theme). */
 
 /* ---------- radii: a pane card sits --tn-inset (window px, each layout's: layouts.css) inside the
-   window's corner, so its corners are the window's less that inset, concentric with it; what
-   nests in a card takes the card's less its own padding */
+   window's corner, so its corners between two panes are the window's less that inset, concentric
+   with it (--tn-card-r-in); where it meets the stage's edge, and a card standing alone, they round
+   more, never under 10px (--tn-card-r: style.css picks per corner); what nests in a card takes the
+   card's less its own padding */
 html {
-	--tn-card-r: max(4px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
+	--tn-card-r-in: max(4px, calc(var(--win-r, 16px) - var(--tn-inset, 0px)));
+	--tn-card-r: max(10px, var(--tn-card-r-in));
 }
 
 /* ---------- tokens from the channels */

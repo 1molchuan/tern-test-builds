@@ -365,7 +365,7 @@ fn target_at(app: &Tern, node: NodeId) -> Option<Target> {
 	let items = app.tree.items?;
 	let body = app.tree.body;
 	let row = app.ui.item_index(items, node).or_else(|| {
-		app.ui.closest(node, ".ft-stuck").and_then(|n| {
+		app.ui.closest(node, ".ft-seg").and_then(|n| {
 			app.ui
 				.attr(n, "data-row")
 				.and_then(|v| v.text())
