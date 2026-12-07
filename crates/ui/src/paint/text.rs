@@ -449,8 +449,12 @@ struct Replay {
 	/// The bounds of the runs' line boxes from the paragraph's origin: while
 	/// they lie inside the clips' bounds no run is culled.
 	ink:   gfx::Rect,
-	/// Retained scene recorded for this replay at `(at, dy)`, spliced directly
-	/// into the emitter's scene while neither has changed.
+	/// The last whole paint emitted it where the one before had.
+	still: bool,
+	/// Its commands as emitted at `(at, dy)`, spliced into the emitter's
+	/// scene while neither changes. Kept only once it has been emitted in
+	/// place twice ([`Self::still`]): a paragraph that keeps moving (a scroll)
+	/// emits into the frame's scene directly, allocating nothing.
 	scene: Option<Arc<gfx::Scene>>,
 }
 
@@ -533,6 +537,7 @@ impl ParagraphPaint {
 		self.strokes.clear();
 		self.glyphs.clear();
 		self.replay.at = None;
+		self.replay.still = false;
 		self.replay.scene = None;
 		let total_runs: usize = inline.paragraph.lines.iter().map(|l| l.runs.len()).sum();
 		let total_glyphs: usize = inline
@@ -583,16 +588,17 @@ impl ParagraphPaint {
 			return false;
 		}
 		let moved = dy != replay.dy;
-		if !moved && let Some(cached) = &replay.scene {
+		if moved {
+			replay.scene = None;
+			replay.still = false;
+		} else if let Some(cached) = &replay.scene {
 			e.scene.append_cached(cached);
 			return true;
 		}
-		let mut sub = replay
-			.scene
-			.take()
-			.and_then(Arc::into_inner)
-			.unwrap_or_default();
-		sub.clear();
+		let keep = !moved && std::mem::replace(&mut replay.still, true);
+		let mut kept = keep.then(gfx::Scene::default);
+		let doc_scale = e.doc.scale;
+		let scene = kept.as_mut().unwrap_or(&mut *e.scene);
 		for emit in &mut replay.emits {
 			let info = &spans[emit.span as usize];
 			let Some(paint) = &info.paint else {
@@ -605,17 +611,13 @@ impl ParagraphPaint {
 			if moved {
 				let line = emit.line as usize;
 				let layout = &inline.paragraph.lines[line];
-				let top = inline_top(
-					dy + layout.baseline + run.baseline_shift,
-					info.pad,
-					snap[1],
-					e.doc.scale,
-				);
+				let top =
+					inline_top(dy + layout.baseline + run.baseline_shift, info.pad, snap[1], doc_scale);
 				let key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
 				if bake.y != Some(key) {
 					let base = top + info.pad;
 					for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
-						out.y = e.snap_y(base + glyph.y);
+						out.y = emit::snap_raster(base + glyph.y, scale, oy);
 					}
 					bake.y = Some(key);
 				}
@@ -624,7 +626,7 @@ impl ParagraphPaint {
 			let base = emit.top + info.pad;
 			if info.has_lines {
 				draw_line_decorations(
-					&mut sub,
+					scene,
 					e.fonts,
 					(scale, oy),
 					info,
@@ -636,13 +638,13 @@ impl ParagraphPaint {
 				);
 			}
 			if emit.joined {
-				sub.extend_glyphs(out, paint);
+				scene.extend_glyphs(out, paint);
 			} else {
-				sub.glyphs(out, paint);
+				scene.glyphs(out, paint);
 			}
 			if info.has_lines {
 				draw_line_decorations(
-					&mut sub,
+					scene,
 					e.fonts,
 					(scale, oy),
 					info,
@@ -655,9 +657,11 @@ impl ParagraphPaint {
 			}
 		}
 		replay.dy = dy;
-		let cached = Arc::new(sub);
-		e.scene.append_cached(&cached);
-		replay.scene = Some(cached);
+		if let Some(kept) = kept {
+			let kept = Arc::new(kept);
+			e.scene.append_cached(&kept);
+			replay.scene = Some(kept);
+		}
 		true
 	}
 }
@@ -1186,6 +1190,7 @@ fn paragraph(
 		..
 	} = baked;
 	replay.at = None;
+	replay.still = false;
 	replay.scene = None;
 	replay.emits.clear();
 	// Whether the walk emits the paragraph whole, for the next paint to

@@ -246,6 +246,7 @@ impl Property {
 
 	/// Whether this longhand participates in flow-relative property mapping.
 	#[must_use]
+	#[inline]
 	pub const fn is_logical(self) -> bool {
 		self.0 >= Self::InlineSize.0 && self.0 <= Self::ContainIntrinsicBlockSize.0
 	}
