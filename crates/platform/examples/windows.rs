@@ -198,10 +198,11 @@ mod mac {
 			}
 		}
 
-		fn resized(&mut self, _host: &mut Host, size: Size, scale: f64) {
+		fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
 			self.size = size;
 			self.scale = scale;
 			if let Some(surface) = &mut self.surface {
+				surface.set_present_with_transaction(host.live_resizing());
 				surface.configure(
 					&self.gpu,
 					(f64::from(size.w) * scale).round() as u32,

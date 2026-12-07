@@ -1489,8 +1489,13 @@ impl<D: Doc> DocWindow<D> {
 			return;
 		};
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		if web {
+		if web || host.live_resizing() {
+			// A frame can run after AppKit starts live resize but before it
+			// reports the first new size.
 			surface.set_present_with_transaction(true);
+		}
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		if web {
 			host.begin_geometry();
 		}
 		if web {

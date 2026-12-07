@@ -16,7 +16,7 @@ use objc2_foundation::{NSError, NSUnderlyingErrorKey};
 use objc2_metal::{MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus};
 use parking_lot::Mutex;
 
-use super::{Obj, device::Shared, stopwatch::Stamped};
+use super::{Obj, device::Shared, stopwatch::Stamped, surface::PendingPresent};
 
 /// Command buffers this process committed, on any device.
 static COMMITTED: AtomicU64 = AtomicU64::new(0);
@@ -35,11 +35,14 @@ pub fn committed_command_buffers() -> u64 {
 #[derive(Default)]
 pub(super) struct Done {
 	/// Stream buffers it bound, which cannot be reused while held.
-	pub(super) held:   Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
+	pub(super) held:    Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
 	/// Staging chunks read by the upload blit, if attached to this buffer.
-	pub(super) staged: Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
+	pub(super) staged:  Vec<Arc<Obj<ProtocolObject<dyn MTLBuffer>>>>,
 	/// Timestamps its passes write.
-	pub(super) stamps: Vec<Stamped>,
+	pub(super) stamps:  Vec<Stamped>,
+	/// A scheduled drawable present the layer must drain before it enables
+	/// transactions.
+	pub(super) present: Option<PendingPresent>,
 }
 
 impl Done {
@@ -84,6 +87,7 @@ pub(super) fn commit(
 		}
 		drop(done.held);
 		drop(done.staged);
+		drop(done.present);
 		shared.release_command_buffer();
 		drop(shared);
 		flight.leave(serial);

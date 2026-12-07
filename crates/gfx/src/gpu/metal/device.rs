@@ -653,26 +653,19 @@ impl backend::Device<Metal> for Device {
 				}
 				return Ok(());
 			};
-			let (buffer, done) = match last {
+			let (buffer, mut done) = match last {
 				Some(last) => last,
 				None => (shared.command_buffer()?, Done::default()),
 			};
-			drawable.presented();
+			let transaction = drawable.prepare_present(&buffer, &mut done);
 			done::commit(shared, &buffer, done);
 			drop(upload_order);
-			// Presented here once scheduled, never by Metal from a thread of
-			// its own (`presentDrawable:`): a present reads the layer's
-			// `presentsWithTransaction` as it happens. On, it joins the Core
-			// Animation transaction the window resizes in, so the drawable
-			// shows with the window's new size; that transaction is this
-			// thread's, the main one's while the flag is on. The main thread
-			// turns the flag on once the frame this thread presents is out
-			// (`Surface::set_present_with_transaction`), and a present Metal
-			// made after that would open a transaction on Metal's thread,
-			// whose commit as that thread exits lays the app's views out off
-			// the main thread (UIKit aborts).
-			buffer.waitUntilScheduled();
-			drawable.raw().present();
+			if let Some(drawable) = transaction {
+				// Join the window's transaction on the thread committing it,
+				// never a transaction opened on Metal's scheduling thread.
+				buffer.waitUntilScheduled();
+				drawable.present();
+			}
 			Ok(())
 		})
 	}

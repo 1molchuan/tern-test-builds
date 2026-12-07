@@ -2070,10 +2070,13 @@ impl StencilView {
 	/// contents in lock-step with the window frame.
 	fn set_live_resizing(&self, on: bool) {
 		self.ivars().live_resizing.set(on);
-		if let Some(layer) = self.metal_layer() {
-			layer.setPresentsWithTransaction(on);
-		}
+		// The window enables transactions after draining the courier and
+		// Metal's scheduled presents. Disabling here is safe: every present
+		// made while the flag was on ran synchronously on this thread.
 		if !on {
+			if let Some(layer) = self.metal_layer() {
+				layer.setPresentsWithTransaction(false);
+			}
 			self.request_frame();
 		}
 	}

@@ -13,10 +13,11 @@ use std::{
 use objc2::{ClassType, Message, rc::autoreleasepool, runtime::ProtocolObject};
 use objc2_core_foundation::CGSize;
 use objc2_foundation::NSObjectProtocol;
-use objc2_metal::{MTLDrawable, MTLPixelFormat};
+use objc2_metal::{MTLCommandBuffer, MTLDrawable, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use parking_lot::{Condvar, Mutex};
 
-use super::{Metal, Obj, device::Shared, resources::Texture};
+use super::{Metal, Obj, device::Shared, done::Done, resources::Texture};
 use crate::gpu::{
 	backend,
 	types::{Acquired, Error, Format, Pacing, SurfaceCaps, SurfaceConfig},
@@ -24,18 +25,58 @@ use crate::gpu::{
 
 /// A `CAMetalLayer` presenting the frames of a window.
 pub struct Surface {
-	shared:    Arc<Shared>,
-	layer:     Obj<CAMetalLayer>,
+	shared: Arc<Shared>,
+	layer:  Arc<Layer>,
+}
+
+/// Shared by the surface, its drawables and their pending Metal presents.
+struct Layer {
+	raw:       Obj<CAMetalLayer>,
 	/// A drawable of the layer was presented. Until then every drawable is
 	/// free, so the window's first frame presents whether or not the window
 	/// shows yet.
-	presented: Arc<AtomicBool>,
+	presented: AtomicBool,
+	/// Command buffers with a `presentDrawable:` scheduled handler. Their
+	/// completion handlers release these counts even on a GPU error.
+	pending:   Mutex<usize>,
+	idle:      Condvar,
+}
+
+impl Layer {
+	fn wait_for_presents(&self) {
+		let mut pending = self.pending.lock();
+		while *pending != 0 {
+			self.idle.wait(&mut pending);
+		}
+	}
+}
+
+/// Held in the command buffer's existing completion handler, by which time
+/// its scheduled handler has finished calling `present` on Metal's thread.
+pub(super) struct PendingPresent(Arc<Layer>);
+
+impl Drop for PendingPresent {
+	fn drop(&mut self) {
+		let mut pending = self.0.pending.lock();
+		*pending -= 1;
+		if *pending == 0 {
+			self.0.idle.notify_all();
+		}
+	}
+}
+
+impl crate::gpu::Surface<Metal> {
+	/// The courier has submitted its frame. Wait for Metal's own presents
+	/// before enabling Core Animation transactions on their layer.
+	pub(crate) fn wait_for_presents(&self) {
+		self.raw.layer.wait_for_presents();
+	}
 }
 
 impl fmt::Debug for Surface {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Surface")
-			.field("layer", &self.layer)
+			.field("layer", &self.layer.raw)
 			.finish_non_exhaustive()
 	}
 }
@@ -54,9 +95,13 @@ impl Surface {
 			));
 		}
 		Ok(Self {
-			shared:    Arc::clone(shared),
-			layer:     Obj(layer.retain()),
-			presented: Arc::new(AtomicBool::new(false)),
+			shared: Arc::clone(shared),
+			layer:  Arc::new(Layer {
+				raw:       Obj(layer.retain()),
+				presented: AtomicBool::new(false),
+				pending:   Mutex::new(0),
+				idle:      Condvar::new(),
+			}),
 		})
 	}
 
@@ -66,7 +111,7 @@ impl Surface {
 	/// as a never-presented layer has every drawable free.
 	#[cfg(target_os = "macos")]
 	fn occluded(&self) -> bool {
-		if !self.presented.load(Ordering::Relaxed) {
+		if !self.layer.presented.load(Ordering::Relaxed) {
 			return false;
 		}
 		/// `NSWindowOcclusionStateVisible`.
@@ -74,7 +119,7 @@ impl Surface {
 		autoreleasepool(|_| {
 			// The first layer up with a delegate is the view backing it.
 			use objc2::rc::Retained;
-			let mut layer = Some(Retained::into_super(Retained::clone(&self.layer.0)));
+			let mut layer = Some(Retained::into_super(Retained::clone(&self.layer.raw.0)));
 			while let Some(current) = layer {
 				if let Some(delegate) = current.delegate() {
 					// Another kind of delegate (not a view) leaves the window
@@ -120,7 +165,9 @@ impl backend::Surface<Metal> for Surface {
 	}
 
 	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error> {
-		let layer = &self.layer;
+		// Old drawables present with the old configuration.
+		self.layer.wait_for_presents();
+		let layer = &self.layer.raw;
 		let [width, height] = config.size;
 		// The one 8-bit format a CAMetalLayer takes (`caps`).
 		debug_assert_eq!(config.format, Format::Bgra8, "a CAMetalLayer presents BGRA");
@@ -145,24 +192,32 @@ impl backend::Surface<Metal> for Surface {
 			return Acquired::Occluded;
 		}
 		autoreleasepool(|_| {
-			let Some(drawable) = self.layer.nextDrawable() else {
+			let Some(drawable) = self.layer.raw.nextDrawable() else {
 				return Acquired::Timeout;
 			};
 			let texture = Texture::from_raw(Obj(drawable.texture()), Format::Bgra8);
 			Acquired::Ready(Drawable {
 				raw: Obj(ProtocolObject::from_retained(drawable)),
 				texture,
-				presented: Arc::clone(&self.presented),
+				layer: Arc::clone(&self.layer),
 			})
 		})
 	}
 }
 
+impl Drop for Surface {
+	fn drop(&mut self) {
+		// The owner can reuse the layer and enable transactions on it as
+		// soon as the surface is gone.
+		self.layer.wait_for_presents();
+	}
+}
+
 /// One drawable of a layer: rendered into, then presented by a submission.
 pub struct Drawable {
-	raw:       Obj<ProtocolObject<dyn MTLDrawable>>,
-	texture:   Texture,
-	presented: Arc<AtomicBool>,
+	raw:     Obj<ProtocolObject<dyn MTLDrawable>>,
+	texture: Texture,
+	layer:   Arc<Layer>,
 }
 
 impl fmt::Debug for Drawable {
@@ -174,14 +229,21 @@ impl fmt::Debug for Drawable {
 }
 
 impl Drawable {
-	/// The Metal drawable.
-	pub(super) fn raw(&self) -> &ProtocolObject<dyn MTLDrawable> {
-		&self.raw
-	}
-
-	/// It is being presented: its layer presented a drawable.
-	pub(super) fn presented(&self) {
-		self.presented.store(true, Ordering::Relaxed);
+	/// Queues a normal present before commit, or returns the drawable for
+	/// the calling thread to present inside its Core Animation transaction.
+	pub(super) fn prepare_present(
+		self,
+		buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+		done: &mut Done,
+	) -> Option<Obj<ProtocolObject<dyn MTLDrawable>>> {
+		self.layer.presented.store(true, Ordering::Relaxed);
+		if self.layer.raw.presentsWithTransaction() {
+			return Some(self.raw);
+		}
+		*self.layer.pending.lock() += 1;
+		done.present = Some(PendingPresent(self.layer));
+		buffer.presentDrawable(&self.raw);
+		None
 	}
 }
 

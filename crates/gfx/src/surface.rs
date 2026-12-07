@@ -333,7 +333,7 @@ impl Surface {
 	/// tries again ([`Self::acquire`]) and is late until one takes.
 	fn reconfigure(&mut self, gpu: &Gpu) {
 		#[cfg(native)]
-		self.settle();
+		self.settle_courier();
 		tracing::debug!(config = ?self.config, "configuring the surface");
 		self.configured = true;
 		if let Err(error) = self.inner.configure(&self.config) {
@@ -344,8 +344,9 @@ impl Surface {
 	/// Toggles `CAMetalLayer.presentsWithTransaction` (synchronous presentation
 	/// during live resize): the surface reads the flag from the layer on
 	/// every present and presents inside the Core Animation transaction.
-	/// A change first waits for the frame the renderer's courier thread is
-	/// presenting, which presents the other way.
+	/// A change first settles the courier. Before turning transactions on,
+	/// it also waits out the presents already handed to Metal: they read
+	/// the flag when their scheduled handlers call `present`, not at submit.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	pub fn set_present_with_transaction(&mut self, on: bool) {
 		// SAFETY: `from_metal_layer`'s contract keeps the layer alive and it
@@ -384,9 +385,10 @@ impl Surface {
 	/// when no drawable came in time or the surface stayed outdated
 	/// ([`Presented::Late`]).
 	pub(crate) fn acquire(&mut self, gpu: &Gpu) -> Acquired {
-		// One drawable is out at a time.
+		// One drawable is out to the courier at a time. Once submitted,
+		// its scheduled Metal present can overlap acquiring the next one.
 		#[cfg(native)]
-		self.settle();
+		self.settle_courier();
 		for attempt in 0..2 {
 			if !self.configured {
 				return Acquired::Skip(Presented::Hidden);
@@ -424,9 +426,18 @@ impl Surface {
 
 	/// Returns once no frame is on its way to the surface from another
 	/// thread: the swapchain is the caller's to acquire from, reconfigure
-	/// or drop. Free when none is.
+	/// or drop. On Metal this includes the presents already submitted to
+	/// its scheduling thread, but does not wait for display scanout.
 	#[cfg(native)]
 	pub fn settle(&self) {
+		self.settle_courier();
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		self.inner.wait_for_presents();
+	}
+
+	/// Waits only until the courier has handed the frame to the graphics API.
+	#[cfg(native)]
+	fn settle_courier(&self) {
 		let frame = self.showing.lock().take();
 		if let Some(frame) = frame {
 			frame.wait();
@@ -437,7 +448,8 @@ impl Surface {
 #[cfg(native)]
 impl Drop for Surface {
 	fn drop(&mut self) {
-		self.settle();
+		// Metal drains scheduled presents when the inner surface drops.
+		self.settle_courier();
 	}
 }
 
