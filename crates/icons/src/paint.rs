@@ -263,8 +263,6 @@ pub fn mask(icon: AnyIcon, [width, height]: [u32; 2]) -> Vec<Rgba8> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
-
 	use stencil_math::Affine2;
 	use stencil_svg::{Color, Node, Paint};
 	use stencil_ui::{
@@ -272,7 +270,7 @@ mod tests {
 		css::{Length, Property, Value},
 	};
 
-	use super::{AG_STOPS, IconPainted, Look, Rgb8, Rgba, Rgba8, gfx, parsed};
+	use super::{IconPainted, Look, Rgb8, Rgba, Rgba8, accent_gradient, gfx, parsed};
 	use crate::{AnyIcon, Icon, IconData, IconSet, IconStyle};
 
 	#[test]
