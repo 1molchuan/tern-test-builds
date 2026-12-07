@@ -28,6 +28,14 @@ rustflags = ["-C", "force-frame-pointers=yes"]
 [target.'cfg(target_os = "android")']
 rustflags = ["-A", "clippy::missing_const_for_thread_local"]
 
+# WebAssembly SIMD on every wasm32 build (the web app, Tern's web client and
+# player, the poster generator): std::simd lanes (stencil-math) and
+# stencil-skia's `wide` vectors compile to v128 instructions instead of one
+# scalar op per lane. Every browser since Safari 16.4 (2023) runs it; the
+# wasm-opt flags in the wasm crates' manifests enable it to match.
+[target.'cfg(target_arch = "wasm32")']
+rustflags = ["-C", "target-feature=+simd128"]
+
 # One macOS deployment target for Rust and C. rustc defaults to 11.0 on
 # aarch64, but cc-rs (onig_sys, zstd-sys, …) falls back to the Xcode SDK's
 # DefaultDeploymentTarget, i.e. the host OS (27.2), and the linker then warns

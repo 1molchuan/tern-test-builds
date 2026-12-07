@@ -46,7 +46,7 @@ stencil-image.workspace = true
 # `just live-player` builds with the `wasm-player` cargo profile, which
 # wasm-pack configures as its custom profile: wasm-opt optimizes for size.
 [package.metadata.wasm-pack.profile.custom]
-wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue", "--enable-simd"]
 
 [lints]
 workspace = true
