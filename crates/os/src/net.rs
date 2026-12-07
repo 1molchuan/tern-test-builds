@@ -15,6 +15,18 @@ use std::{
 	net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
+#[cfg(windows)]
+use windows_sys::Win32::{
+	NetworkManagement::{
+		IpHelper::{
+			GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+			GET_ADAPTERS_ADDRESSES_FLAGS, IP_ADAPTER_ADDRESSES_LH,
+		},
+		Ndis::IfOperStatusUp,
+	},
+	Networking::WinSock::SOCKADDR,
+};
+
 /// An IP address of one of this host's network interfaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
@@ -90,97 +102,123 @@ pub fn addresses() -> io::Result<Vec<Address>> {
 /// When `GetAdaptersAddresses` fails.
 #[cfg(windows)]
 pub fn addresses() -> io::Result<Vec<Address>> {
-	use windows_sys::Win32::{
-		Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, NO_ERROR},
-		NetworkManagement::{
-			IpHelper::{
-				GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-				GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
-			},
-			Ndis::IfOperStatusUp,
-		},
-		Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6},
-	};
-	/// Tries at most: an adapter may come between asking the size and
-	/// filling it in.
-	const ATTEMPTS: usize = 4;
-	let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-	// What Microsoft suggests starting with; the call says when it needs more.
-	let mut size: u32 = 15 * 1024;
-	// `u64`s: the adapters' records are 8-byte aligned.
-	let mut buffer: Vec<u64> = Vec::new();
-	let mut attempt = 0;
-	loop {
-		buffer.resize((size as usize).div_ceil(size_of::<u64>()), 0);
-		// SAFETY: `buffer` holds at least `size` writable bytes, aligned for
-		// the records written there.
-		let status = unsafe {
-			GetAdaptersAddresses(
-				u32::from(AF_UNSPEC),
-				flags,
-				std::ptr::null(),
-				buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>(),
-				&raw mut size,
-			)
-		};
-		attempt += 1;
-		match status {
-			NO_ERROR => break,
-			ERROR_NO_DATA => return Ok(Vec::new()),
-			ERROR_BUFFER_OVERFLOW if attempt < ATTEMPTS => {},
-			error => return Err(io::Error::from_raw_os_error(error.cast_signed())),
-		}
-	}
+	let adapters = WindowsAdapters::read(0)?;
 	let mut out = Vec::new();
-	let mut adapter = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
-	while !adapter.is_null() {
-		// SAFETY: `adapter` is a record of the list GetAdaptersAddresses wrote
-		// into `buffer`, alive until it drops.
-		let record = unsafe { &*adapter };
-		adapter = record.Next.cast_const();
-		let interface = if record.FriendlyName.is_null() {
-			String::new()
-		} else {
-			// SAFETY: a non-null `FriendlyName` is a NUL-terminated UTF-16
-			// string in `buffer`.
-			let name = unsafe {
-				let mut len = 0;
-				while *record.FriendlyName.add(len) != 0 {
-					len += 1;
-				}
-				std::slice::from_raw_parts(record.FriendlyName, len)
-			};
-			String::from_utf16_lossy(name)
-		};
+	for record in adapters.records() {
+		// SAFETY: the name belongs to `adapters` and is valid until it drops.
+		let interface = unsafe { windows_friendly_name(record.FriendlyName) };
 		let up = record.OperStatus == IfOperStatusUp;
 		let mut unicast = record.FirstUnicastAddress;
 		while !unicast.is_null() {
-			// SAFETY: `unicast` is a node of the adapter's list, in `buffer`.
+			// SAFETY: `unicast` is a node of the adapter's list, in `adapters`.
 			let entry = unsafe { &*unicast };
 			unicast = entry.Next;
-			let sockaddr = entry.Address.lpSockaddr;
-			if sockaddr.is_null() {
-				continue;
+			// SAFETY: this socket address is from the adapter's unicast list.
+			if let Some(ip) = unsafe { windows_ip(entry.Address.lpSockaddr) } {
+				out.push(Address { interface: interface.clone(), ip, up });
 			}
-			// SAFETY: a non-null `lpSockaddr` points at a socket address
-			// whose family says its layout.
-			let ip = unsafe {
-				match (*sockaddr).sa_family {
-					AF_INET => {
-						let sin = &*sockaddr.cast::<SOCKADDR_IN>();
-						IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr)))
-					},
-					AF_INET6 => {
-						let sin6 = &*sockaddr.cast::<SOCKADDR_IN6>();
-						IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.u.Byte))
-					},
-					_ => continue,
-				}
-			};
-			out.push(Address { interface: interface.clone(), ip, up });
 		}
 	}
 	Ok(out)
+}
+
+#[cfg(windows)]
+struct WindowsAdapters(Vec<u64>);
+
+#[cfg(windows)]
+impl WindowsAdapters {
+	fn read(flags: GET_ADAPTERS_ADDRESSES_FLAGS) -> io::Result<Self> {
+		use windows_sys::Win32::{
+			Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, NO_ERROR},
+			NetworkManagement::IpHelper::GetAdaptersAddresses,
+			Networking::WinSock::AF_UNSPEC,
+		};
+		// An adapter may appear between asking the size and filling it in.
+		const ATTEMPTS: usize = 4;
+		let flags =
+			flags | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+		// Microsoft's recommended initial size. The records are 8-byte aligned.
+		let mut size: u32 = 15 * 1024;
+		let mut buffer: Vec<u64> = Vec::new();
+		let mut attempt = 0;
+		loop {
+			buffer.resize((size as usize).div_ceil(size_of::<u64>()), 0);
+			// SAFETY: `buffer` holds at least `size` writable bytes, aligned for
+			// the records.
+			let status = unsafe {
+				GetAdaptersAddresses(
+					u32::from(AF_UNSPEC),
+					flags,
+					std::ptr::null(),
+					buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>(),
+					&raw mut size,
+				)
+			};
+			attempt += 1;
+			match status {
+				NO_ERROR => return Ok(Self(buffer)),
+				ERROR_NO_DATA => return Ok(Self(Vec::new())),
+				ERROR_BUFFER_OVERFLOW if attempt < ATTEMPTS => {},
+				error => return Err(io::Error::from_raw_os_error(error.cast_signed())),
+			}
+		}
+	}
+
+	fn records(&self) -> impl Iterator<Item = &IP_ADAPTER_ADDRESSES_LH> {
+		let first = (!self.0.is_empty()).then(|| {
+			// SAFETY: a nonempty buffer starts with the first initialized adapter
+			// record.
+			unsafe { &*self.0.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>() }
+		});
+		std::iter::successors(first, |record| {
+			// SAFETY: `Next` is null or points to another record in the same live
+			// buffer.
+			unsafe { record.Next.as_ref() }
+		})
+	}
+}
+
+/// Reads an adapter's socket address, which must be null or valid for its
+/// family.
+#[cfg(windows)]
+unsafe fn windows_ip(sockaddr: *const SOCKADDR) -> Option<IpAddr> {
+	use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+	if sockaddr.is_null() {
+		return None;
+	}
+	// SAFETY: the caller guarantees the address is valid for its family.
+	unsafe {
+		match (*sockaddr).sa_family {
+			AF_INET => {
+				let sin = &*sockaddr.cast::<SOCKADDR_IN>();
+				Some(IpAddr::V4(Ipv4Addr::from(sin.sin_addr.S_un.S_addr.to_ne_bytes())))
+			},
+			AF_INET6 => {
+				let sin6 = &*sockaddr.cast::<SOCKADDR_IN6>();
+				Some(IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.u.Byte)))
+			},
+			_ => None,
+		}
+	}
+}
+
+/// Decodes a pointer that must be null or point to a valid NUL-terminated
+/// UTF-16 name.
+#[cfg(windows)]
+unsafe fn windows_friendly_name(name: *const u16) -> String {
+	if name.is_null() {
+		return String::new();
+	}
+	// SAFETY: the caller guarantees all units through the terminator are
+	// readable.
+	let units = unsafe {
+		let mut len = 0;
+		while *name.add(len) != 0 {
+			len += 1;
+		}
+		std::slice::from_raw_parts(name, len)
+	};
+	String::from_utf16_lossy(units)
 }
 
 /// The HTTPS proxy that macOS network settings turn on.
@@ -274,20 +312,70 @@ pub struct Primary {
 ///
 /// It comes from the system's network state (macOS: the dynamic store's
 /// primary IPv4, else IPv6, service; Linux: `/proc/net/route` and
-/// `/sys/class/net`); a system this does not read (Windows) gives `None`.
-/// Cheap: no process, one IPC or two file reads.
+/// `/sys/class/net`; Windows: up adapters with a gateway, preferring IPv4
+/// and then the lowest interface metric). Other systems give `None`.
 #[must_use]
 #[cfg_attr(
-	not(any(target_os = "macos", target_os = "linux")),
-	expect(clippy::missing_const_for_fn, reason = "macOS and Linux read the system at run time")
+	not(any(target_os = "macos", target_os = "linux", windows)),
+	expect(
+		clippy::missing_const_for_fn,
+		reason = "supported platforms read the system at run time"
+	)
 )]
 pub fn primary() -> Option<Primary> {
 	#[cfg(target_os = "macos")]
 	return primary_macos();
 	#[cfg(target_os = "linux")]
 	return primary_linux();
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(windows)]
+	return primary_windows();
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	None
+}
+
+#[cfg(windows)]
+fn primary_windows() -> Option<Primary> {
+	use windows_sys::Win32::NetworkManagement::IpHelper::{
+		GAA_FLAG_INCLUDE_GATEWAYS, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211,
+		IF_TYPE_SOFTWARE_LOOPBACK, IF_TYPE_TUNNEL,
+	};
+	let adapters = WindowsAdapters::read(GAA_FLAG_INCLUDE_GATEWAYS).ok()?;
+	let (_, record, router) = adapters
+		.records()
+		.filter(|record| {
+			record.OperStatus == IfOperStatusUp && record.IfType != IF_TYPE_SOFTWARE_LOOPBACK
+		})
+		.filter_map(|record| {
+			let mut gateway = record.FirstGatewayAddress;
+			let mut ipv6 = None;
+			while !gateway.is_null() {
+				// SAFETY: `gateway` is a node of this adapter's live gateway list.
+				let entry = unsafe { &*gateway };
+				gateway = entry.Next;
+				// SAFETY: this socket address is from the adapter's gateway list.
+				let Some(ip) = (unsafe { windows_ip(entry.Address.lpSockaddr) }) else {
+					continue;
+				};
+				if ip.is_unspecified() {
+					continue;
+				}
+				if ip.is_ipv4() {
+					return Some(((false, record.Ipv4Metric), record, ip));
+				}
+				ipv6 = ipv6.or(Some(ip));
+			}
+			ipv6.map(|ip| ((true, record.Ipv6Metric), record, ip))
+		})
+		.min_by_key(|(rank, ..)| *rank)?;
+	let kind = match record.IfType {
+		IF_TYPE_ETHERNET_CSMACD => LinkKind::Ethernet,
+		IF_TYPE_IEEE80211 => LinkKind::WiFi,
+		IF_TYPE_TUNNEL => LinkKind::Vpn,
+		_ => LinkKind::Other,
+	};
+	// SAFETY: the name belongs to `adapters` and is valid until it drops.
+	let interface = unsafe { windows_friendly_name(record.FriendlyName) };
+	Some(Primary { interface, kind, label: None, router: Some(router) })
 }
 
 /// Whether `interface` is a tunnel's name (`utun3`, `wg0`, `tailscale0`,
