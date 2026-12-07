@@ -43,12 +43,15 @@ pub struct Look {
 const _: () = assert!(std::mem::size_of::<Look>() == 32);
 
 impl Look {
+	const BACKGROUND: u32 = 1 << 25;
 	const BASIC_CLIP: u32 = 1 << 15;
 	const BLENDS: u32 = 1 << 22;
+	const BORDER: u32 = 1 << 26;
 	const CLIP_X: u32 = 1 << 10;
 	const CLIP_Y: u32 = 1 << 11;
 	const DECORATED: u32 = 1 << 18;
 	const FADABLE: u32 = 1 << 5;
+	const FILTER: u32 = 1 << 29;
 	const FIXED: u32 = 1 << 8;
 	const GRADIENT_RING: u32 = 1 << 24;
 	const HIDDEN: u32 = 1 << 17;
@@ -57,7 +60,15 @@ impl Look {
 	const LAYER: u32 = 1 << 4;
 	const NONE: u32 = 1 << 0;
 	const NO_SCROLLBAR: u32 = 1 << 14;
-	const ORDER_MASK: u32 = !(Self::HIDDEN | Self::DECORATED | Self::OUTLINE | Self::ROUNDED);
+	const ORDER_MASK: u32 = !(Self::HIDDEN
+		| Self::DECORATED
+		| Self::OUTLINE
+		| Self::ROUNDED
+		| Self::BACKGROUND
+		| Self::BORDER
+		| Self::SHADOWS
+		| Self::VIBRANT
+		| Self::FILTER);
 	const OUTLINE: u32 = 1 << 19;
 	const PERSPECTIVE: u32 = 1 << 16;
 	const POSITIONED: u32 = 1 << 7;
@@ -65,9 +76,11 @@ impl Look {
 	const ROUNDED: u32 = 1 << 20;
 	const SCROLL_X: u32 = 1 << 12;
 	const SCROLL_Y: u32 = 1 << 13;
+	const SHADOWS: u32 = 1 << 27;
 	const STACKING: u32 = 1 << 1;
 	const STICKY: u32 = 1 << 9;
 	const TRANSFORM: u32 = 1 << 6;
+	const VIBRANT: u32 = 1 << 28;
 	const Z_SET: u32 = 1 << 2;
 
 	#[inline]
@@ -226,6 +239,36 @@ impl Look {
 		self.has(Self::RIM)
 	}
 
+	/// Paints a `background-color` or `background-image` layer.
+	#[inline]
+	pub const fn background(self) -> bool {
+		self.has(Self::BACKGROUND)
+	}
+
+	/// Some border side is visible with a non-transparent color.
+	#[inline]
+	pub const fn border(self) -> bool {
+		self.has(Self::BORDER)
+	}
+
+	/// Has at least one `box-shadow` entry.
+	#[inline]
+	pub const fn shadows(self) -> bool {
+		self.has(Self::SHADOWS)
+	}
+
+	/// `-stencil-vibrancy` is `primary`, `secondary` or `tertiary`.
+	#[inline]
+	pub const fn vibrant(self) -> bool {
+		self.has(Self::VIBRANT)
+	}
+
+	/// Has a non-empty `filter` list.
+	#[inline]
+	pub const fn filter(self) -> bool {
+		self.has(Self::FILTER)
+	}
+
 	/// Applies a held value-slot decision across animated samples.
 	#[inline]
 	pub(super) const fn set_slotted(&mut self, force_transform: bool) {
@@ -260,12 +303,13 @@ impl Look {
 		// `will-change` of what composites in a layer, and of `filter`.
 		let composites =
 			convert::will_change(style, &["transform", "translate", "rotate", "scale", "opacity"]);
+		let has_filter_list = !convert::filter_list(style, Property::Filter).is_empty();
 		let stacking = (positioned && z.is_some())
 			|| fixed
 			|| sticky
 			|| translucent
 			|| transform
-			|| !convert::filter_list(style, Property::Filter).is_empty()
+			|| has_filter_list
 			|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
 			|| crate::sense::senses(style)
 			|| mask
@@ -292,6 +336,8 @@ impl Look {
 		let rim = convert::rim_image(style).is_some();
 		let shadows = convert::shadows(style);
 		let has_border = bordered(style);
+		let has_bg_image = super::has_background_image(style);
+		let has_bg = has_bg_image || style.color(Property::BackgroundColor).a() > 0.0;
 		let ring = mask
 			&& !(shape || translucent || filters || backdrop || blend || composites || clip_path)
 			&& extensions == 0
@@ -302,7 +348,7 @@ impl Look {
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
 			&& !(local_space || extensions != 0 || outline || rim)
 			&& shadows.is_empty()
-			&& !super::has_background_image(style)
+			&& !has_bg_image
 			&& !background::clips_to_text(style)
 			&& !has_border;
 		let clip = convert::overflow_clip(style);
@@ -311,8 +357,7 @@ impl Look {
 			style.keyword(Property::Display),
 			Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 		);
-		let decorated =
-			extensions != 0 || !shadows.is_empty() || super::has_background(style) || has_border;
+		let decorated = extensions != 0 || !shadows.is_empty() || has_bg || has_border;
 		let mut flags = 0_u32;
 		if convert::display_none(style) {
 			flags |= Self::NONE;
@@ -388,6 +433,24 @@ impl Look {
 		}
 		if ring {
 			flags |= Self::GRADIENT_RING;
+		}
+		if has_bg {
+			flags |= Self::BACKGROUND;
+		}
+		if has_border {
+			flags |= Self::BORDER;
+		}
+		if !shadows.is_empty() {
+			flags |= Self::SHADOWS;
+		}
+		if matches!(
+			style.keyword(Property::StencilVibrancy),
+			Some(Keyword::Primary | Keyword::Secondary | Keyword::Tertiary)
+		) {
+			flags |= Self::VIBRANT;
+		}
+		if has_filter_list {
+			flags |= Self::FILTER;
 		}
 		Self {
 			flags,

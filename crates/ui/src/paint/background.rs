@@ -4,6 +4,7 @@
 use std::{cell::Cell, ptr};
 
 use smallvec::SmallVec;
+use stencil_color::Rgba;
 use stencil_math::Vec2;
 
 use super::{PaintCx, emit::Emitter, geometry::BoxGeom};
@@ -500,11 +501,14 @@ fn tile_layout(
 /// Paints `background-color` and every image layer not clipped to text of
 /// `node` (styled `style`).
 pub fn paint_background(e: &mut Emitter<'_>, node: NodeId, style: &ComputedStyle, g: &BoxGeom) {
-	paint_color(e, style, g, 1.0);
 	let list = images(style, Property::BackgroundImage);
+	paint_color_with(e, style, g, 1.0, list.len().max(1) - 1);
 	for (i, image) in list.iter().enumerate().rev() {
+		if *image == Image::None {
+			continue;
+		}
 		let clip = keyword_at(style, Property::BackgroundClip, i, Keyword::BorderBox);
-		if clip == Keyword::Text || *image == Image::None {
+		if clip == Keyword::Text {
 			continue;
 		}
 		paint_layer(e, node, style, g, i, image, clip);
@@ -515,14 +519,45 @@ pub fn paint_background(e: &mut Emitter<'_>, node: NodeId, style: &ComputedStyle
 /// bottom image layer, its alpha multiplied by `opacity` (an opacity folded
 /// into it, see [`super::order::folds`]).
 pub fn paint_color(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom, opacity: f32) {
-	let bottom = images(style, Property::BackgroundImage).len().max(1) - 1;
 	let color = style.color(Property::BackgroundColor).fade(opacity);
+	if color.a() <= 0.0 {
+		return;
+	}
+	let bottom = images(style, Property::BackgroundImage).len().max(1) - 1;
+	paint_solid_color(e, style, g, color, bottom);
+}
+
+fn paint_color_with(
+	e: &mut Emitter<'_>,
+	style: &ComputedStyle,
+	g: &BoxGeom,
+	opacity: f32,
+	bottom: usize,
+) {
+	let color = style.color(Property::BackgroundColor).fade(opacity);
+	if color.a() <= 0.0 {
+		return;
+	}
+	paint_solid_color(e, style, g, color, bottom);
+}
+
+fn paint_solid_color(
+	e: &mut Emitter<'_>,
+	style: &ComputedStyle,
+	g: &BoxGeom,
+	color: Rgba,
+	bottom: usize,
+) {
 	let color_clip = keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox);
-	if color.a() > 0.0 && color_clip != Keyword::Text {
+	if color_clip != Keyword::Text {
 		let (r, radii) = g.area(color_clip);
 		e.scene.fill(r, radii, &gfx::Paint::Solid(color));
 	}
 }
+
+/// Paints the background color of `style` over `g`, clipped like the
+/// bottom image layer, its alpha multiplied by `opacity` (an opacity folded
+/// into it, see [`super::order::folds`]).
 
 /// Paints one background image layer.
 fn paint_layer(

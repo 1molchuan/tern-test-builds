@@ -1523,7 +1523,7 @@ impl<'a> Emitter<'a> {
 			|| !(if after {
 				look.outline()
 			} else {
-				look.decorated()
+				look.shadows()
 			}) {
 			return;
 		}
@@ -1915,16 +1915,18 @@ impl<'a> Emitter<'a> {
 		let source = self.canvas;
 		let propagated = source != doc.root();
 		let paints_canvas = node == doc.root() && propagated;
-		// Only a box a reaching extension affects may anchor its ink: a probe
-		// spares asking for each box without text.
-		let affected = crate::extension::affects_subtree(doc, node);
-		let has_inline = n.layout.inline.is_some()
-			|| !n.layout.anonymous.is_empty()
-			|| (affected && crate::extension::anchors_inline(doc, node));
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
 		// Element extensions painting this style ([`crate::extension`]).
 		let extended = look.extensions;
 		let painted = n.painted.as_deref();
+		let mut has_inline = n.layout.inline.is_some() || !n.layout.anonymous.is_empty();
+		let mut affected: Option<bool> = None;
+		if !has_inline && crate::extension::affects_subtree(doc, node) {
+			affected = Some(true);
+			has_inline = crate::extension::anchors_inline(doc, node);
+		} else if !has_inline {
+			affected = Some(false);
+		}
 		let content = painted.is_some() || has_inline || svg || extended != 0;
 		if !(paints_canvas
 			|| look.decorated()
@@ -1935,7 +1937,10 @@ impl<'a> Emitter<'a> {
 			// Nothing of its own to paint.
 			return;
 		}
-		let mut cull = self.cull && extended == 0 && !affected && cullable(doc, node, n);
+		let mut cull = self.cull
+			&& extended == 0
+			&& cullable(doc, node, n)
+			&& !affected.unwrap_or_else(|| crate::extension::affects_subtree(doc, node));
 		let border =
 			gfx::Rect::from_origin_size(origin, gfx::Size::new(n.layout.width, n.layout.height));
 		// Painted content's ink, asked only while culling applies: `None`
@@ -1976,10 +1981,10 @@ impl<'a> Emitter<'a> {
 			background::paint_background(self, source, &doc.node(source).style.computed, &canvas);
 		}
 		if own && look.decorated() {
-			if part == Part::Whole {
+			if part == Part::Whole && look.shadows() {
 				paint_outer_shadows(self, style, &g);
 			}
-			paint_inner_decorations(self, node, style, &g, !(propagated && node == source));
+			paint_inner_decorations(self, node, n, look, style, &g, !(propagated && node == source));
 		}
 		if let Some(symbol) = n.layout.symbol {
 			self.marker_symbol(style, &g, symbol);
@@ -2061,7 +2066,7 @@ impl<'a> Emitter<'a> {
 		}
 		// Vibrant ink: the text and icons as one layer reading the glass
 		// under them ([`super::vibrancy`]).
-		let vibrant = if svg || has_inline {
+		let vibrant = if (svg || has_inline) && look.vibrant() {
 			super::vibrancy::of(doc, node, style)
 		} else {
 			None
@@ -2497,8 +2502,12 @@ pub fn paint_decorations(
 	g: &BoxGeom,
 	background: bool,
 ) {
-	paint_outer_shadows(e, style, g);
-	paint_inner_decorations(e, node, style, g, background);
+	let n = e.doc.node(node);
+	let look = Look::of_node(n);
+	if look.shadows() {
+		paint_outer_shadows(e, style, g);
+	}
+	paint_inner_decorations(e, node, n, look, style, g, background);
 }
 
 /// Paints the outer box shadows of `style` around `g`.
@@ -2519,38 +2528,49 @@ fn paint_outer_shadows(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) 
 fn paint_inner_decorations(
 	e: &mut Emitter<'_>,
 	node: NodeId,
+	n: &Node,
+	look: Look,
 	style: &ComputedStyle,
 	g: &BoxGeom,
 	background: bool,
 ) {
-	let shadows = convert::shadows(style);
-	if background {
-		let n = e.doc.node(node);
-		if let Some(width) = background::ring_width(e.doc, node, Look::of_node(n)) {
+	if background && look.background() {
+		if look.gradient_ring()
+			&& let Some(width) = background::ring_width(e.doc, node, look)
+		{
 			background::paint_gradient_ring(e, node, style, g, width);
 			return;
 		}
-		let l = &n.layout;
-		let bled = super::filters::layer_shape(e.doc, node, style, l.width, l.height)
-			.filter(|shape| shape.outset() > 0.0)
-			.map(|shape| BoxGeom {
-				border: g.border.union(&(shape.bounds() + g.border.origin())),
-				radii: gfx::Radii::ZERO,
-				..*g
-			});
+		let bled = if look.shape.is_some() {
+			let l = &n.layout;
+			super::filters::layer_shape(e.doc, node, style, l.width, l.height)
+				.filter(|shape| shape.outset() > 0.0)
+				.map(|shape| BoxGeom {
+					border: g.border.union(&(shape.bounds() + g.border.origin())),
+					radii: gfx::Radii::ZERO,
+					..*g
+				})
+		} else {
+			None
+		};
 		background::paint_background(e, node, style, bled.as_ref().unwrap_or(g));
 	}
-	if shadows.iter().any(|s| s.inset) {
-		let pb = g.padding_box();
-		let pr = g.padding_radii();
-		for s in shadows.iter().rev().filter(|s| s.inset) {
-			let s = convert::shadow(style, s);
-			if s.color.a() > 0.0 {
-				e.scene.shadow(pb, pr, &s);
+	if look.shadows() {
+		let shadows = convert::shadows(style);
+		if shadows.iter().any(|s| s.inset) {
+			let pb = g.padding_box();
+			let pr = g.padding_radii();
+			for s in shadows.iter().rev().filter(|s| s.inset) {
+				let s = convert::shadow(style, s);
+				if s.color.a() > 0.0 {
+					e.scene.shadow(pb, pr, &s);
+				}
 			}
 		}
 	}
-	paint_border(e, style, g);
+	if look.border() {
+		paint_border(e, style, g);
+	}
 }
 
 /// Paints the border of `g` (non-`none` sides with width).
@@ -2562,28 +2582,31 @@ fn paint_border(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		(Property::BorderLeftStyle, Property::BorderLeftColor),
 	];
 	let mut widths = g.widths;
+	if widths == gfx::Insets::ZERO {
+		return;
+	}
 	let mut colors = [Rgba::TRANSPARENT; 4];
 	let mut styles = [gfx::LineStyle::Solid; 4];
 	let mut any = false;
-	for (i, (sp, cp)) in SIDES.iter().enumerate() {
-		let visible = !matches!(style.keyword(*sp), Some(Keyword::None | Keyword::Hidden) | None);
-		colors[i] = style.color(*cp);
-		styles[i] = line_style(style.keyword(*sp));
-		if !visible {
-			match i {
-				0 => widths.top = 0.0,
-				1 => widths.right = 0.0,
-				2 => widths.bottom = 0.0,
-				_ => widths.left = 0.0,
-			}
-		}
+	for (i, &(sp, cp)) in SIDES.iter().enumerate() {
 		let w = match i {
-			0 => widths.top,
-			1 => widths.right,
-			2 => widths.bottom,
-			_ => widths.left,
+			0 => &mut widths.top,
+			1 => &mut widths.right,
+			2 => &mut widths.bottom,
+			_ => &mut widths.left,
 		};
-		any |= w > 0.0 && colors[i].a() > 0.0;
+		if *w <= 0.0 {
+			continue;
+		}
+		let kw = style.keyword(sp);
+		if matches!(kw, Some(Keyword::None | Keyword::Hidden) | None) {
+			*w = 0.0;
+			continue;
+		}
+		let color = style.color(cp);
+		colors[i] = color;
+		styles[i] = line_style(kw);
+		any |= color.a() > 0.0;
 	}
 	if any {
 		e.scene.border(g.border, g.radii, widths, colors, styles);
@@ -2670,6 +2693,9 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
 	let bounds = source_ink(doc, node);
+	if !Look::of_node(n).filter() {
+		return bounds;
+	}
 	super::svg::fragment_filter_bounds(doc, node, bounds).unwrap_or_else(|| {
 		super::filters::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds)
 	})
@@ -2705,10 +2731,17 @@ fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
 
 /// What box `n`'s box shadows and outline reach, in its border-box space.
 fn decorated_extent(n: &Node) -> gfx::Rect {
-	let style = &*n.style.computed;
 	let l = &n.layout;
-	let mut r = convert::shadow_extent(style, l.width, l.height);
-	if let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0) {
+	let look = Look::of_node(n);
+	let style = &*n.style.computed;
+	let mut r = if look.shadows() {
+		convert::shadow_extent(style, l.width, l.height)
+	} else {
+		gfx::Rect::new(0.0, 0.0, l.width, l.height)
+	};
+	if look.outline()
+		&& let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0)
+	{
 		r = r.union(&gfx::Rect::new(0.0, 0.0, l.width, l.height).outset(outset));
 	}
 	r
@@ -2760,7 +2793,9 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 		r = r.union(&text);
 	}
 	let axes = look.clip();
-	if let Some(mut ink) = text::effect_extent(doc, node) {
+	if (l.inline.is_some() || !l.anonymous.is_empty())
+		&& let Some(mut ink) = text::effect_extent(doc, node)
+	{
 		let field = n.tag().is_some_and(crate::Tag::is_text_field);
 		if axes[0] || axes[1] || field {
 			let g = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale);
@@ -2802,7 +2837,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 			}
 		};
 		let cn = doc.node(c);
-		if cn.is_text() || convert::display_none(&cn.style.computed) {
+		if cn.is_text() || Look::of_node(cn).none() {
 			continue;
 		}
 		if !cn.layout.has_box {
