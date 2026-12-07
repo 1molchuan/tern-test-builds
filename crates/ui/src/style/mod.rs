@@ -534,6 +534,7 @@ impl ComputedStyle {
 	}
 
 	/// The value as a keyword, if it is one.
+	#[inline]
 	pub fn keyword(&self, p: Property) -> Option<Keyword> {
 		match self.get(p) {
 			Value::Keyword(k) => Some(*k),
@@ -542,6 +543,7 @@ impl ComputedStyle {
 	}
 
 	/// Whether the value is keyword `k`.
+	#[inline]
 	pub fn is(&self, p: Property, k: Keyword) -> bool {
 		self.keyword(p) == Some(k)
 	}
