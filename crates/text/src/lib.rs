@@ -82,7 +82,7 @@ pub use layout::{
 	OverEdge, OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph, RunGlyphs, Shaped,
 	TextBoxTrim, UnderEdge, WhiteSpace, Wrap, layout, layout_around, layout_shaped, shape,
 };
-pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap, VectorColorRaster};
+pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap, VectorColorBounds};
 pub use registrations::FontRegistrations;
 
 /// No-op on macOS's pure-Rust backend, which needs no CoreText

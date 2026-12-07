@@ -2433,7 +2433,7 @@ pub(crate) mod tests {
 			}
 		}
 
-		fn metrics(&self, face: Option<u32>, font: &Font, _: f32) -> TypesetMetrics {
+		fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics {
 			let ascent = match face {
 				Some(7) => 11.0,
 				None
@@ -2445,6 +2445,13 @@ pub(crate) mod tests {
 				},
 				_ => 8.0,
 			};
+			let (subscript_offset, superscript_offset) = match font.families.first() {
+				Some(FontFamily::Named(name)) if name == "Script Face" => {
+					(Some(size * 0.25), Some(size * 0.5))
+				},
+				Some(FontFamily::Named(name)) if name == "No Script Metrics" => (None, None),
+				_ => (Some(3.0), Some(5.0)),
+			};
 			TypesetMetrics {
 				ascent,
 				descent: if face == Some(7) { 3.0 } else { 2.0 },
@@ -2454,8 +2461,8 @@ pub(crate) mod tests {
 				underline_thickness: 2.0,
 				strikeout_position: 3.0,
 				strikeout_thickness: 2.0,
-				subscript_offset: Some(3.0),
-				superscript_offset: Some(5.0),
+				subscript_offset,
+				superscript_offset,
 			}
 		}
 
@@ -3449,10 +3456,72 @@ B</text>
 	}
 
 	#[test]
+	fn baseline_shift_on_text_is_ignored_for_direct_characters() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<text y="20" baseline-shift="super">A</text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[(0.0, 16.0)]);
+	}
+
+	#[test]
+	fn baseline_shift_on_text_is_ignored_for_tspan_characters() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<text y="20" baseline-shift="super"><tspan>A</tspan><tspan baseline-shift="baseline">B</tspan></text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 16.0),
+			(10.0, 16.0),
+		]);
+	}
+
+	#[test]
+	fn baseline_shift_percentages_use_the_declaring_span_font_size() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+			<text y="60" font-size="12" line-height="20px"><tspan font-size="40" baseline-shift="25%">A<tspan font-size="8">B</tspan></tspan></text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 46.0),
+			(10.0, 46.0),
+		]);
+	}
+
+	#[test]
+	fn baseline_shift_script_keywords_use_the_run_font_and_size() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+			<text y="60" font-size="12"><tspan baseline-shift="super">A<tspan font-family="Script Face" font-size="40" baseline-shift="sub">B</tspan></tspan></text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 51.0),
+			(10.0, 46.0),
+		]);
+	}
+
+	#[test]
+	fn baseline_shift_script_keywords_fall_back_without_os2_metrics() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+			<text y="60" font-family="No Script Metrics" font-size="6"><tspan baseline-shift="super">A</tspan><tspan baseline-shift="sub">B</tspan></text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 41.0),
+			(10.0, 86.0),
+		]);
+	}
+
+	#[test]
 	fn baselines_use_font_script_offsets_and_accumulate_nested_percentages() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text y="20" line-height="20px">A<tspan baseline-shift="super">B<tspan baseline-shift="-25%">C
+			<text y="20" font-size="20" line-height="32px">A<tspan baseline-shift="super">B<tspan baseline-shift="-25%">C
 				<tspan baseline-shift="sub">D</tspan></tspan></tspan><tspan alignment-baseline="mathematical">E</tspan></text>
 		</svg>"#,
 		);

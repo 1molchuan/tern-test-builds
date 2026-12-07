@@ -3,9 +3,11 @@
 use std::{io::Cursor, sync::Arc};
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_gfx::{GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Rect, Renderer, Scene};
+use stencil_gfx::{
+	GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Paint, Radii, Rect, Renderer, Scene,
+};
 use stencil_svg::{Options, Tree};
-use stencil_svg_gfx::{Look, Svg};
+use stencil_svg_gfx::{Look, Svg, SvgReveal, Tint, TintPaints};
 use stencil_svg_raster::{RasterOptions, Target, rasterize};
 
 struct NoText;
@@ -217,8 +219,11 @@ fn svg_filters_crop_the_output_and_blends_use_sibling_pixels() {
 				<feColorMatrix type="saturate" values="0"/>
 			</filter>
 		</defs>
-		<rect width="24" height="44" fill="yellow"/>
-		<rect x="2" y="2" width="10" height="10" fill="cyan" style="mix-blend-mode: multiply"/>
+		<g style="isolation:isolate">
+			<rect width="24" height="13" fill="yellow"/>
+			<rect x="2" y="2" width="10" height="10" fill="cyan" style="mix-blend-mode: multiply"/>
+		</g>
+		<rect y="13" width="24" height="31" fill="yellow"/>
 		<rect x="2" y="14" width="10" height="10" fill="blue" style="mix-blend-mode: screen"/>
 		<rect x="2" y="26" width="10" height="10" fill="red" filter="url(#saturate)"/>
 		<rect x="32" y="14" width="8" height="8" fill="red" filter="url(#blur)"/>
@@ -231,6 +236,74 @@ fn svg_filters_crop_the_output_and_blends_use_sibling_pixels() {
 	assert!(r.abs_diff(54) <= 1);
 	assert_eq!(image.pixel(29, 18).a(), 0, "blur cannot bleed past the filter region");
 	assert!(image.pixel(30, 18).a() > 0, "blur reaches the crop from the source");
+}
+
+#[test]
+fn svg_blends_do_not_read_the_scene_backdrop() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let rect = Rect::new(0.0, 0.0, 24.0, 24.0);
+	let background = Paint::Solid(Rgba::new(1.0, 0.0, 1.0, 1.0));
+	let tints =
+		[Paint::Solid(Rgba::new(1.0, 1.0, 0.0, 1.0)), Paint::Solid(Rgba::new(0.0, 1.0, 1.0, 1.0))];
+	let cases = [
+		(
+			"screen",
+			"blue",
+			[255, 255, 128, 255],
+			&[(false, [128, 0, 255, 255]), (true, [128, 128, 255, 255])][..],
+		),
+		("multiply", "cyan", [128, 255, 0, 255], &[(false, [128, 128, 255, 255])][..]),
+	];
+	for (mode, fill, overlap, passes) in cases {
+		let source = format!(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+				<rect width="10" height="24" fill="yellow"/>
+				<g transform="translate(5 2)">
+					<rect width="12" height="7" fill="{fill}" fill-opacity=".5" style="mix-blend-mode:{mode}"/>
+				</g>
+				<rect x="20" y="2" width="3" height="4" fill="white"/>
+			</svg>"#,
+		);
+		let svg = Svg::new(Arc::new(Tree::from_str(&source, &Options::default()).unwrap()));
+		for &(revealed, uncovered) in passes {
+			let mut scene = Scene::new();
+			scene.fill(rect, Radii::ZERO, &background);
+			if revealed {
+				let tint = Tint { paints: TintPaints::PerShape(&tints), strokes_only: false };
+				let look = Look { tint: Some(tint), ..Look::default() };
+				svg.draw_revealed(&mut scene, rect, &look, SvgReveal { drawn: 2, progress: 0.0 });
+			} else {
+				svg.draw(&mut scene, rect, &Look::default());
+			}
+			let image =
+				renderer.render_to_image(&gpu, &scene, &mut NoText, 24, 24, 1.0, Rgba::TRANSPARENT);
+			let pixel = |x, y, expected: [u8; 4]| {
+				let actual = image.pixel(x, y).0;
+				assert!(
+					actual
+						.into_iter()
+						.zip(expected)
+						.all(|(a, b)| a.abs_diff(b) <= 1),
+					"{mode} ({x}, {y}), revealed {revealed}: {actual:?} != {expected:?}",
+				);
+			};
+			// Yellow is the backdrop in the overlap; magenta shows only through
+			// the source's remaining transparency where the SVG backdrop is empty.
+			pixel(7, 5, overlap);
+			pixel(13, 5, uncovered);
+			pixel(19, 10, [255, 0, 255, 255]);
+			pixel(
+				21,
+				4,
+				if revealed {
+					[255, 0, 255, 255]
+				} else {
+					[255, 255, 255, 255]
+				},
+			);
+		}
+	}
 }
 
 #[test]

@@ -42,7 +42,7 @@ use super::{MAX_EDGE, PAD, SKEW, outline::PathPen};
 use crate::{
 	fonts::{Face, FontInstance},
 	outline::Pen,
-	raster::{GlyphBitmap, VectorColorRaster},
+	raster::{GlyphBitmap, VectorColorBounds},
 };
 
 /// CPAL index standing for the text's foreground color.
@@ -416,46 +416,117 @@ pub fn rasterize(
 	glyph: u16,
 	bin: u8,
 ) -> Option<GlyphBitmap> {
-	color_raster(face, font, px, glyph, bin, bitmap, |painted| painted)
+	color_raster::<Draw>(face, font, px, glyph, bin)
 }
 
-/// Probes the bitmap strike instead of rasterizing it for a static SVG tree.
-pub fn vector_raster(
+/// Measures the raster destination without decoding a strike or painting a
+/// glyph.
+pub fn vector_bounds(
 	face: &mut Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
-) -> Option<VectorColorRaster> {
-	color_raster(face, font, px, glyph, 0, bitmap_bounds, VectorColorRaster::Painted)
+) -> Option<VectorColorBounds> {
+	color_raster::<Measure>(face, font, px, glyph, 0)
 }
 
-fn color_raster<T>(
+trait RasterMode {
+	type Glyph;
+
+	fn empty() -> Self::Glyph;
+
+	fn strike(
+		glyph: &BitmapGlyph,
+		units: f32,
+		px: f32,
+		skew: f32,
+		shift: f32,
+	) -> Option<Self::Glyph>;
+
+	fn canvas(
+		canvas: GlyphCanvas,
+		paint: impl FnOnce(GlyphCanvas) -> Option<GlyphBitmap>,
+	) -> Option<Self::Glyph>;
+}
+
+struct Measure;
+
+impl RasterMode for Measure {
+	type Glyph = VectorColorBounds;
+
+	fn empty() -> Self::Glyph {
+		VectorColorBounds::default()
+	}
+
+	fn strike(
+		glyph: &BitmapGlyph,
+		units: f32,
+		px: f32,
+		skew: f32,
+		shift: f32,
+	) -> Option<Self::Glyph> {
+		bitmap_bounds(glyph, units, px, skew, shift)
+	}
+
+	fn canvas(
+		canvas: GlyphCanvas,
+		_: impl FnOnce(GlyphCanvas) -> Option<GlyphBitmap>,
+	) -> Option<Self::Glyph> {
+		Some(canvas.bounds(0))
+	}
+}
+
+struct Draw;
+
+impl RasterMode for Draw {
+	type Glyph = GlyphBitmap;
+
+	fn empty() -> Self::Glyph {
+		GlyphBitmap { color: true, ..GlyphBitmap::default() }
+	}
+
+	fn strike(
+		glyph: &BitmapGlyph,
+		units: f32,
+		px: f32,
+		skew: f32,
+		shift: f32,
+	) -> Option<Self::Glyph> {
+		bitmap(glyph, units, px, skew, shift)
+	}
+
+	fn canvas(
+		canvas: GlyphCanvas,
+		paint: impl FnOnce(GlyphCanvas) -> Option<GlyphBitmap>,
+	) -> Option<Self::Glyph> {
+		paint(canvas)
+	}
+}
+
+fn color_raster<M: RasterMode>(
 	face: &mut Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
 	bin: u8,
-	from_strike: impl FnOnce(&BitmapGlyph<'_>, f32, f32, f32, f32) -> Option<T>,
-	from_paint: impl FnOnce(GlyphBitmap) -> T,
-) -> Option<T> {
+) -> Option<M::Glyph> {
 	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
 	let id = GlyphId::from(glyph);
 	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
 	let shift = f32::from(bin) * 0.25;
 	if let Some(color) = font_ref.color_glyphs().get(id) {
 		let location = LocationRef::new(&font.coords);
-		return colr(&font_ref, &color, location, px / face.upem, skew, shift).map(from_paint);
+		return colr::<M>(&font_ref, &color, location, px / face.upem, skew, shift);
 	}
 	if let Some(strike) = font_ref.bitmap_strikes().glyph_for_size(Size::new(px), id) {
-		return from_strike(&strike, px / face.upem, px, skew, shift);
+		return M::strike(&strike, px / face.upem, px, skew, shift);
 	}
-	svg(&font_ref, &mut face.svg, id, face.upem, px, skew, shift).map(from_paint)
+	svg::<M>(&font_ref, &mut face.svg, id, face.upem, px, skew, shift)
 }
 
-/// Draws glyph `id`'s element of its OpenType SVG document (`glyph{id}`, or
-/// the whole document when it describes only this glyph) in font units, y
-/// down from the glyph origin, at `px` device px per em of `upem` units.
-fn svg(
+/// Measures or draws `glyph{id}` in its OpenType SVG document, or the whole
+/// document when it describes only that glyph. Font units are y down.
+fn svg<M: RasterMode>(
 	font: &FontRef,
 	docs: &mut SvgDocs,
 	id: GlyphId,
@@ -463,7 +534,7 @@ fn svg(
 	px: f32,
 	skew: f32,
 	shift: f32,
-) -> Option<GlyphBitmap> {
+) -> Option<M::Glyph> {
 	let table = font.svg().ok()?;
 	let list = table.svg_document_list().ok()?;
 	let records = list.document_records();
@@ -498,7 +569,7 @@ fn svg(
 		None => return None,
 	};
 	let Some(bounds) = bounds.filter(|rect| !rect.is_empty()) else {
-		return Some(GlyphBitmap { color: true, ..GlyphBitmap::default() });
+		return Some(M::empty());
 	};
 	// Font units (y down) to device px around the pen; synthetic italic
 	// shears x by the glyph-space (y up) height.
@@ -506,58 +577,65 @@ fn svg(
 	let (sx, sy) = (scale * doc.scale.x, scale * doc.scale.y);
 	let to_device = Affine2::from_cols_array(&[sx, 0.0, -skew * sy, sy, shift, 0.0]);
 	let bounds = bounds.transform(&to_device);
-	let (left, top, width, height) =
-		canvas(Rect::from_ltrb(bounds.x, bounds.y, bounds.right(), bounds.bottom())?)?;
-	let mut pixels = vec![0; width as usize * height as usize * 4];
-	let mut canvas = Canvas { width, height, pixels: cast_slice_mut(&mut pixels) };
-	let transform =
-		Affine2 { translation: to_device.translation - Vec2::new(left, top), ..to_device };
-	if let Some(node) = element {
-		draw_node(node, Space::Document, transform, Rgb8::BLACK, &mut canvas);
-	} else {
-		draw(&doc.tree, transform, Rgb8::BLACK, &mut canvas);
-	}
-	Some(crop(pixels, width as usize, left as i32, -top as i32))
+	let frame = canvas(Rect::from_ltrb(bounds.x, bounds.y, bounds.right(), bounds.bottom())?)?;
+	M::canvas(frame, |frame| {
+		let [width, height] = frame.size;
+		let mut pixels = vec![0; width as usize * height as usize * 4];
+		let mut canvas = Canvas { width, height, pixels: cast_slice_mut(&mut pixels) };
+		let transform = Affine2 {
+			translation: to_device.translation - Vec2::from_array(frame.origin),
+			..to_device
+		};
+		if let Some(node) = element {
+			draw_node(node, Space::Document, transform, Rgb8::BLACK, &mut canvas);
+		} else {
+			draw(&doc.tree, transform, Rgb8::BLACK, &mut canvas);
+		}
+		Some(frame.crop(pixels))
+	})
 }
 
-/// Paints a COLR glyph at `scale` device px per font unit.
-fn colr(
+/// Measures or paints a COLR glyph at `scale` device px per font unit.
+fn colr<M: RasterMode>(
 	font: &FontRef,
 	glyph: &ColorGlyph,
 	location: LocationRef,
 	scale: f32,
 	skew: f32,
 	shift: f32,
-) -> Option<GlyphBitmap> {
+) -> Option<M::Glyph> {
 	// Font units (y up) to device px (y down) around the pen; synthetic
 	// italic shears x by the glyph-space y.
 	let to_device = Transform::from_row(scale, 0.0, skew * scale, -scale, shift, 0.0);
-	let outlines = font.outline_glyphs();
+	let mut outlines = None;
 	let bounds = if let Some(clip) = glyph.bounding_box(location, Size::unscaled()) {
 		box_rect(clip)?.transform(to_device)?
 	} else {
-		let mut bounds =
-			Bounds { outlines: &outlines, location, transforms: vec![to_device], rect: None };
+		let outlines = outlines.insert(font.outline_glyphs());
+		let mut bounds = Bounds { outlines, location, transforms: vec![to_device], rect: None };
 		glyph.paint(location, &mut bounds).ok()?;
 		let Some(rect) = bounds.rect else {
-			return Some(GlyphBitmap { color: true, ..GlyphBitmap::default() });
+			return Some(M::empty());
 		};
 		rect
 	};
-	let (left, top, width, height) = canvas(bounds)?;
-	let palettes = font.color_palettes();
-	let palette = palettes.get(0);
-	let mut painter = Painter {
-		outlines: &outlines,
-		location,
-		colors: palette.as_ref().map_or_default(|palette| palette.colors()),
-		transforms: vec![to_device.post_translate(-left, -top)],
-		clips: vec![None],
-		layers: vec![Pixmap::new(width, height)?],
-	};
-	glyph.paint(location, &mut painter).ok()?;
-	let pixmap = painter.layers.swap_remove(0);
-	Some(crop(pixmap.take(), width as usize, left as i32, -top as i32))
+	M::canvas(canvas(bounds)?, |frame| {
+		let [left, top] = frame.origin;
+		let [width, height] = frame.size;
+		let outlines = outlines.unwrap_or_else(|| font.outline_glyphs());
+		let palettes = font.color_palettes();
+		let palette = palettes.get(0);
+		let mut painter = Painter {
+			outlines: &outlines,
+			location,
+			colors: palette.as_ref().map_or_default(|palette| palette.colors()),
+			transforms: vec![to_device.post_translate(-left, -top)],
+			clips: vec![None],
+			layers: vec![Pixmap::new(width, height)?],
+		};
+		glyph.paint(location, &mut painter).ok()?;
+		Some(frame.crop(painter.layers.swap_remove(0).take()))
+	})
 }
 
 /// Draws an embedded bitmap glyph, scaled from its strike's ppem to `px`.
@@ -578,14 +656,16 @@ fn bitmap(glyph: &BitmapGlyph, units: f32, px: f32, skew: f32, shift: f32) -> Op
 	};
 	let (to_device, bounds, factor) =
 		bitmap_frame(glyph, [image.width(), image.height()], units, px, skew, shift)?;
-	let (x0, y0, width, height) = canvas(bounds)?;
+	let frame = canvas(bounds)?;
+	let [x0, y0] = frame.origin;
+	let [width, height] = frame.size;
 	if factor >= 2 {
 		image = downsample(&image, factor)?;
 	}
 	let mut pixmap = Pixmap::new(width, height)?;
 	let paint = PixmapPaint { quality: FilterQuality::Bicubic, ..PixmapPaint::default() };
 	pixmap.draw_pixmap(0, 0, image.as_ref(), &paint, to_device.post_translate(-x0, -y0), None);
-	Some(crop(pixmap.take(), width as usize, x0 as i32, -y0 as i32))
+	Some(frame.crop(pixmap.take()))
 }
 
 fn bitmap_bounds(
@@ -594,7 +674,7 @@ fn bitmap_bounds(
 	px: f32,
 	skew: f32,
 	shift: f32,
-) -> Option<VectorColorRaster> {
+) -> Option<VectorColorBounds> {
 	let size = match glyph.data {
 		BitmapData::Png(data) => {
 			// The decoded dimensions come from IHDR, not necessarily the
@@ -608,12 +688,7 @@ fn bitmap_bounds(
 		BitmapData::Mask(_) => return None,
 	};
 	let (_, bounds, _) = bitmap_frame(glyph, size, units, px, skew, shift)?;
-	let (x, y, width, height) = canvas(bounds)?;
-	let pad = PAD as i32;
-	Some(VectorColorRaster::Strike {
-		origin: [x as i32 + pad, y as i32 + pad],
-		size:   [width - 2 * pad as u32, height - 2 * pad as u32],
-	})
+	Some(canvas(bounds)?.bounds(PAD as u32))
 }
 
 fn bitmap_frame(
@@ -674,9 +749,29 @@ fn downsample(image: &Pixmap, factor: u32) -> Option<Pixmap> {
 	Some(out)
 }
 
-/// Integer canvas `(left, top, width, height)` around device `bounds` with
-/// [`PAD`]; `None` past [`MAX_EDGE`].
-fn canvas(bounds: Rect) -> Option<(f32, f32, u32, u32)> {
+#[derive(Clone, Copy)]
+struct GlyphCanvas {
+	origin: [f32; 2],
+	size:   [u32; 2],
+}
+
+impl GlyphCanvas {
+	fn bounds(self, inset: u32) -> VectorColorBounds {
+		VectorColorBounds {
+			origin: self.origin.map(|pos| pos as i32 + inset as i32),
+			size:   self.size.map(|extent| extent - 2 * inset),
+		}
+	}
+
+	fn crop(self, pixels: Vec<u8>) -> GlyphBitmap {
+		let [left, top] = self.origin;
+		crop(pixels, self.size[0] as usize, left as i32, -top as i32)
+	}
+}
+
+/// Integer canvas around device `bounds` with [`PAD`]; `None` past
+/// [`MAX_EDGE`].
+fn canvas(bounds: Rect) -> Option<GlyphCanvas> {
 	let left = (f64::from(bounds.left()) - PAD).floor();
 	let right = (f64::from(bounds.right()) + PAD).ceil();
 	let top = (f64::from(bounds.top()) - PAD).floor();
@@ -684,7 +779,10 @@ fn canvas(bounds: Rect) -> Option<(f32, f32, u32, u32)> {
 	if right - left > MAX_EDGE || bottom - top > MAX_EDGE {
 		return None;
 	}
-	Some((left as f32, top as f32, (right - left) as u32, (bottom - top) as u32))
+	Some(GlyphCanvas {
+		origin: [left as f32, top as f32],
+		size:   [(right - left) as u32, (bottom - top) as u32],
+	})
 }
 
 /// Crops premultiplied RGBA `pixels` (`width` px per row, top-left at
@@ -1077,11 +1175,8 @@ mod tests {
 			advance:          None,
 			placement_origin: Origin::BottomLeft,
 		};
-		let Some(VectorColorRaster::Strike { origin, size }) =
-			bitmap_bounds(&strike, 1.0, 16.0, 0.0, 0.0)
-		else {
-			panic!("PNG dimensions and bearings are available without the image data");
-		};
+		let VectorColorBounds { origin, size } = bitmap_bounds(&strike, 1.0, 16.0, 0.0, 0.0)
+			.expect("PNG dimensions and bearings are available without the image data");
 		assert_eq!(origin, [3, 2]);
 		assert_eq!(size, [4, 4]);
 

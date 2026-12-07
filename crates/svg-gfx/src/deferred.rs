@@ -7,7 +7,7 @@ use stencil_gfx::{
 };
 use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_svg::{Group, ImageKind, ImageNode, Node, Pixels, RasterImage};
-use stencil_svg_raster::{Canvas, Space, draw_node};
+use stencil_svg_raster::{Canvas, Limits, Space, draw_node};
 
 /// A retained raster operation in the GPU scene.
 #[derive(Clone, Debug)]
@@ -30,8 +30,8 @@ pub struct ColoredEffect {
 }
 
 impl Raster {
-	pub(super) fn effect(group: Group) -> Self {
-		let bounds = group.layer_bounding_box.transform(&group.transform);
+	/// Retains the group with its visible bounds in parent coordinates.
+	pub(super) fn effect(group: Group, bounds: Rect) -> Self {
 		let object_bounds = group.bounding_box;
 		let node = Arc::new(Node::Group(Box::new(group)));
 		Self::Effect(Arc::new(ColoredEffect {
@@ -203,12 +203,16 @@ impl DeferredRaster for DeferredSvg {
 				render(node, &grid, scale, offset, Rgb8::BLACK)?
 			},
 			Content::Effect { node, current, cache } => {
-				// A cropped result can depend on distant source pixels; render
-				// the whole input, and keep it for other tiles at this scale.
-				let full = deferred_grid(self.bounds, scale, self.bounds)?;
-				if grid.origin == full.origin && grid.size == full.size {
-					render(node, &full, scale, Vec2::ZERO, *current)?
-				} else {
+				// Share a full render across tiles when it fits. Otherwise the
+				// rasterizer still fetches the filter's input for this tile.
+				let limits = Limits::INTERACTIVE;
+				let full = deferred_grid(self.bounds, scale, self.bounds).filter(|full| {
+					let [w, h] = full.size;
+					w <= limits.side && h <= limits.side && u64::from(w) * u64::from(h) <= limits.pixels
+				});
+				if let Some(full) = full
+					&& (grid.origin != full.origin || grid.size != full.size)
+				{
 					let input = {
 						let mut cache = cache.lock();
 						if let Some((cached_scale, input)) = &*cache
@@ -222,6 +226,8 @@ impl DeferredRaster for DeferredSvg {
 						}
 					};
 					crop(&input, &full, &grid)?
+				} else {
+					render(node, &grid, scale, Vec2::ZERO, *current)?
 				}
 			},
 			Content::Noise(_) => return None,

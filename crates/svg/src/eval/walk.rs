@@ -293,14 +293,15 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				value
 					.split(',')
 					.map(str::trim)
-					.filter(|range| !range.is_empty())
-					.any(|range| {
+					.filter(|tag| !tag.is_empty())
+					.any(|tag| {
 						self.host.languages().any(|language| {
-							language.eq_ignore_ascii_case(range)
-								|| (language.as_bytes().get(range.len()) == Some(&b'-')
-									&& language
-										.get(..range.len())
-										.is_some_and(|s| s.eq_ignore_ascii_case(range)))
+							!language.is_empty()
+								&& (tag.eq_ignore_ascii_case(language)
+									|| (tag.as_bytes().get(language.len()) == Some(&b'-')
+										&& tag
+											.get(..language.len())
+											.is_some_and(|prefix| prefix.eq_ignore_ascii_case(language))))
 						})
 					})
 			})
@@ -356,7 +357,11 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			return;
 		}
 		let env = Environment { units: style_units(env.units, &style), ..env };
-		let transform = self.transform(node, &style);
+		let transform = if kind == E::Symbol {
+			Affine2::IDENTITY
+		} else {
+			self.transform(node, &style)
+		};
 		match kind {
 			E::G | E::A | E::Switch => {
 				let env = env.transformed(transform);
@@ -542,7 +547,16 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			},
 			Some(dims),
 		);
-		geometry.output().object.unwrap_or(Rect::ZERO)
+		// Context paints use the instance group's local object bounds: each
+		// child group's box is mapped into its parent before taking the union.
+		// Tight bounds of the transformed outlines can be smaller.
+		<BoundsSink<H::Node> as Sink<H>>::bounds(
+			&mut sink,
+			&mut geometry,
+			env.placement(Affine2::IDENTITY),
+		)
+		.object
+		.unwrap_or(Rect::ZERO)
 	}
 
 	fn recursive_instance(&self, target: H::Node, instance: H::Node) -> bool {

@@ -1,4 +1,4 @@
-use stencil_gfx::RecordedCommand;
+use stencil_gfx::{DeferredRaster, RecordedCommand};
 
 use super::*;
 
@@ -131,6 +131,34 @@ fn an_opacity_over_one_primitive_draws_in_its_alpha() {
 }
 
 #[test]
+fn a_plain_document_keeps_its_viewport_clip_and_fill() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><path d="M2 2h12v12H2z"/></svg>"#,
+	);
+	let rect = Rect::new(0.0, 0.0, 16.0, 16.0);
+	let scene = recorded(&svg, rect, None);
+	assert_eq!(scene.command_count(), 3);
+	assert!(scene.inspect_command(0, |c| matches!(c, RecordedCommand::PushClip(r, _) if r == rect)));
+	assert!(scene.inspect_command(1, |c| matches!(c, RecordedCommand::FillPath { .. })));
+	assert!(scene.inspect_command(2, |c| matches!(c, RecordedCommand::PopClip)));
+}
+
+#[test]
+fn a_native_blend_uses_an_existing_ancestor_layer() {
+	for attrs in [r#"style="isolation:isolate""#, r#"opacity=".5""#] {
+		let svg = parsed(&format!(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+				<g {attrs}><g transform="translate(1 1)">
+					<rect width="8" height="8" style="mix-blend-mode:screen"/>
+				</g></g>
+			</svg>"#,
+		));
+		let (layers, _) = layers_and_alphas(&svg, None);
+		assert_eq!(layers, 2, "{attrs}: only the ancestor and the blend need layers");
+	}
+}
+
+#[test]
 fn the_flat_list_draws_what_the_tree_draws() {
 	// Nested transformed groups, one of them a layer; fills and strokes
 	// in both paint orders, translucent, dashed and in a gradient; a
@@ -234,18 +262,119 @@ fn filter_island_does_not_capture_sibling_geometry() {
 	));
 }
 
+fn recorded_effect(scene: &Scene) -> Arc<dyn DeferredRaster> {
+	(0..scene.command_count())
+		.find_map(|i| {
+			scene.inspect_command(i, |command| match command {
+				RecordedCommand::Deferred { source, .. } => Some(Arc::clone(source)),
+				_ => None,
+			})
+		})
+		.expect("a deferred filter island")
+}
+
+#[test]
+fn huge_filter_region_only_rasterizes_the_visible_output() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+		<filter id="f" filterUnits="userSpaceOnUse" x="-10000" y="-10000" width="100000" height="100000">
+			<feGaussianBlur stdDeviation="2" x="0" y="0" width="100000" height="100000"/>
+		</filter>
+		<rect x="20" y="20" width="160" height="160" fill="seagreen" filter="url(#f)"/>
+		</svg>"#,
+	);
+	let viewport = Rect::new(0.0, 0.0, 200.0, 200.0);
+	let source = recorded_effect(&recorded(&svg, viewport, None));
+	assert_eq!(source.bounds(), viewport);
+	for scale in [1.0, 2.0] {
+		let pixels = source.rasterize(scale, viewport).unwrap();
+		let side = (200.0 * scale) as u32;
+		assert_eq!((pixels.width, pixels.height), (side, side));
+		let center = (side / 2 * (side + 1)) as usize * 4;
+		assert!(pixels.rgba[center + 3] > 0);
+		assert_eq!(pixels.rgba[3], 0);
+		let edge = ((side / 2 * side) as usize + (19.0 * scale) as usize) * 4;
+		assert!(pixels.rgba[edge + 3] > 0, "blur should extend beyond the rect");
+	}
+}
+
+#[test]
+fn an_over_budget_island_rasterizes_the_requested_tile() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="4000001" height="1">
+		<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="4000001" height="1">
+			<feFlood x="20" y="0" width="8" height="1" flood-color="red"/>
+		</filter>
+		<rect x="20" width="8" height="1" filter="url(#f)"/>
+		</svg>"#,
+	);
+	let scene = recorded(&svg, Rect::new(0.0, 0.0, 4000001.0, 1.0), None);
+	let tile = Rect::new(22.0, 0.0, 4.0, 1.0);
+	let pixels = recorded_effect(&scene).rasterize(2.0, tile).unwrap();
+	assert_eq!(pixels.placement, tile);
+	assert_eq!(pixels.rgba.as_chunks::<4>().0, &[[255, 0, 0, 255]; 16]);
+}
+
+#[test]
+fn an_off_viewport_effect_does_not_create_an_island() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
+		<filter id="f"><feGaussianBlur stdDeviation="1"/></filter>
+		<g transform="translate(60 0)"><rect width="20" height="20" filter="url(#f)"/></g>
+		</svg>"#,
+	);
+	assert_eq!(svg.shapes(), 0);
+}
+
+#[test]
+fn ancestor_clip_bounds_an_island_in_its_parent_space() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+		<clipPath id="c"><rect y="2" width="20" height="12"/></clipPath>
+		<filter id="f" filterUnits="userSpaceOnUse" x="-100" y="-100" width="200" height="200">
+			<feGaussianBlur stdDeviation="2"/>
+		</filter>
+		<g transform="translate(30 20)" clip-path="url(#c)">
+			<g transform="translate(4 1)"><rect width="20" height="20" filter="url(#f)"/></g>
+		</g>
+		</svg>"#,
+	);
+	let source = recorded_effect(&recorded(&svg, Rect::new(0.0, 0.0, 80.0, 80.0), None));
+	assert_eq!(source.bounds(), Rect::new(-4.0, 1.0, 20.0, 12.0));
+}
+
+#[test]
+fn a_parent_filter_can_read_a_child_effect_outside_the_viewport() {
+	let svg = parsed(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">
+		<filter id="child" filterUnits="userSpaceOnUse" x="-8" y="8" width="8" height="16">
+			<feGaussianBlur stdDeviation="1"/>
+		</filter>
+		<filter id="parent" filterUnits="userSpaceOnUse" x="-20" y="0" width="40" height="32"
+			color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2"/></filter>
+		<g filter="url(#parent)"><rect x="-7" y="10" width="6" height="12" filter="url(#child)"/></g>
+		</svg>"#,
+	);
+	let source = recorded_effect(&recorded(&svg, Rect::new(0.0, 0.0, 40.0, 40.0), None));
+	let pixels = source
+		.rasterize(1.0, Rect::new(0.0, 16.0, 1.0, 1.0))
+		.unwrap();
+	assert!(pixels.rgba[3] > 0);
+}
+
 #[test]
 fn effect_raster_keeps_local_transform_and_crops_output() {
 	let tree = Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><g transform="translate(20 10)" filter="url(#f)"><path fill="red" d="M0 0H20V20H0Z"/></g></svg>"#, &svg::Options::default()).unwrap();
 	let Node::Group(group) = &tree.root.children[0] else {
 		panic!("filtered group");
 	};
-	let source = Raster::effect((**group).clone());
-	let pixels = source.with_source(Rgba::BLACK, |source| {
-		source
-			.rasterize(2.0, Rect::new(22.0, 12.0, 4.0, 4.0))
-			.unwrap()
-	});
+	let original = group.layer_bounding_box.transform(&group.transform);
+	let scene = recorded(&Svg::new(Arc::new(tree)), Rect::new(0.0, 0.0, 80.0, 80.0), None);
+	let source = recorded_effect(&scene);
+	assert_eq!(source.bounds(), original);
+	let pixels = source
+		.rasterize(2.0, Rect::new(22.0, 12.0, 4.0, 4.0))
+		.unwrap();
 	assert_eq!((pixels.width, pixels.height), (8, 8));
 	assert_eq!(pixels.placement, Rect::new(22.0, 12.0, 4.0, 4.0));
 	assert!(

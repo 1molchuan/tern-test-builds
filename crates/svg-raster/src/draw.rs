@@ -5,9 +5,9 @@ use stencil_color::Rgb8;
 use stencil_math::{Affine2, Rect, Vec2};
 use stencil_path::{FillRule, LineCap, LineJoin, Path, Seg, StrokeStyle};
 use stencil_svg::{
-	BaseGradient, BlendMode, ClipPath, Fill, Group, ImageKind, ImageNode, ImageRendering,
-	Mask as SvgMask, MaskType, Node, Paint, PathNode, Pattern, ShapeRendering, SpreadMethod, Stop,
-	Stroke, Tree,
+	BaseGradient, BlendMode, ClipPath, Fill, FilterKind, Group, ImageKind, ImageNode,
+	ImageRendering, Mask as SvgMask, MaskType, Node, Paint, PathNode, Pattern, ShapeRendering,
+	SpreadMethod, Stop, Stroke, Tree,
 };
 use tiny_skia::{
 	BlendMode as SkiaBlendMode, Color as SkiaColor, FillRule as SkiaFillRule, FilterQuality,
@@ -201,7 +201,13 @@ impl Renderer {
 		} else {
 			local_rect(covering_pixels(region.intersect(&viewport)), origin)
 		};
-		self.render_children(group, at_origin(to_layer, origin), frame, &mut layer.as_mut());
+		if group
+			.filters
+			.first()
+			.is_none_or(|filter| !filter.primitives.is_empty())
+		{
+			self.render_children(group, at_origin(to_layer, origin), frame, &mut layer.as_mut());
+		}
 		if filtered {
 			(layer, origin) = apply_filters(
 				&group.filters,
@@ -467,13 +473,14 @@ impl Renderer {
 			Paint::Pattern(pattern) => {
 				let (pixels, placement) = self.pattern_tile(pattern, transform)?;
 				tile = pixels;
-				SkiaPattern::new(
-					tile.as_ref(),
-					SpreadMode::Repeat,
-					FilterQuality::Bicubic,
-					opacity,
-					placement,
-				)
+				// An axis-aligned tile is only resampled by its sub-pixel snap,
+				// where four taps are as good as sixteen and a third of the cost.
+				let quality = if transform.pre_concat(placement).has_skew() {
+					FilterQuality::Bicubic
+				} else {
+					FilterQuality::Bilinear
+				};
+				SkiaPattern::new(tile.as_ref(), SpreadMode::Repeat, quality, opacity, placement)
 			},
 		};
 		draw(&SkiaPaint { shader, anti_alias, ..SkiaPaint::default() });
@@ -756,10 +763,13 @@ fn filter_output_bounds(group: &Group, scale: Vec2) -> Option<Rect> {
 	// empty: a later primitive (e.g. feFlood) can paint over a transparent
 	// input.
 	let filter = group.filters.last()?;
-	let mut bounds = filter_pixel_bounds(filter.rect, scale)?;
-	if let Some(primitive) = filter.primitives.last() {
-		bounds = bounds.intersect(&filter_pixel_bounds(primitive.rect, scale)?);
+	let primitive = filter.primitives.last()?;
+	// Unresolvable feImage links are represented by a transparent flood.
+	if matches!(primitive.kind, FilterKind::Flood { opacity, .. } if opacity == 0.0) {
+		return None;
 	}
+	let bounds = filter_pixel_bounds(filter.rect, scale)?
+		.intersect(&filter_pixel_bounds(primitive.rect, scale)?);
 	(!bounds.is_empty()).then_some(bounds)
 }
 
@@ -1451,16 +1461,25 @@ mod tests {
 	}
 
 	#[test]
-	fn fractional_pattern_keeps_coverage_across_tile_boundaries() {
+	fn fractional_pattern_keeps_its_period_and_coverage() {
 		let paint = Paint::Pattern(Arc::new(fractional_pattern()));
-		let pm = pixels(group([shape(rect(0.0, 0.0, 6.0, 4.0), paint)]), 6, 4);
-		// In the 3×3 tile the square spans 1.5×1.5 texels. Bicubic sampling
-		// wraps those full, half and quarter texels across each 2.5px period.
-		for (x, y, coverage) in
-			[(0, 0, 221), (0, 2, 119), (2, 2, 64), (3, 2, 87), (4, 2, 9), (5, 2, 119)]
-		{
-			assert_eq!(pixel(&pm, x, y), [coverage, 0, 0, coverage], "({x}, {y})");
+		let pm = pixels(group([shape(rect(0.0, 0.0, 10.0, 5.0), paint)]), 10, 5);
+		// Two 2.5px periods are five whole pixels: the pattern repeats there
+		// exactly, which it would not if the period were snapped to 2 or 3.
+		for y in 0..5 {
+			for x in 0..5 {
+				assert_eq!(pixel(&pm, x, y), pixel(&pm, x + 5, y), "({x}, {y})");
+			}
 		}
+		assert_ne!(pixel(&pm, 0, 0), pixel(&pm, 3, 0));
+		assert_ne!(pixel(&pm, 0, 0), pixel(&pm, 2, 0));
+		// The square covers a quarter of each tile, however it is resampled.
+		let coverage: u32 = (0..5)
+			.flat_map(|y| (0..10).map(move |x| (x, y)))
+			.map(|(x, y)| u32::from(pixel(&pm, x, y)[3]))
+			.sum();
+		let quarter = 10 * 5 * 255 / 4;
+		assert!(coverage.abs_diff(quarter) < quarter / 10, "{coverage} vs {quarter}");
 	}
 
 	#[test]

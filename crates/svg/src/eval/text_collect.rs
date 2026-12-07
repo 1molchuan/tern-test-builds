@@ -61,11 +61,12 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			units: env.units,
 			path: None,
 			opacity: 1.0,
-			baseline_shift: baseline_shift(&style, shaping),
+			// A run accumulates shifts below <text>, not on <text> itself.
+			baseline_shift: BaselineShift::default(),
 			decoration,
 			style,
 		});
-		self.text_children(node, 0, env.depth, env.instance, &mut content, shaping);
+		self.text_children(node, 0, env.depth, env.instance, &mut content);
 		let TextContent { text, mut runs, positions, styles, lengths, .. } = content;
 		let root = &styles[0].style;
 		let mut input = TextInput::<S::Paint> {
@@ -81,7 +82,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			lengths,
 			spans: runs
 				.iter_mut()
-				.map(|(range, index)| styles[*index].span(mem::take(range)))
+				.map(|(range, index)| styles[*index].span(mem::take(range), shaping))
 				.collect(),
 			id: String::new(),
 		};
@@ -174,7 +175,6 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		depth: usize,
 		instance: bool,
 		content: &mut TextContent<H::Node, H::Computed<'doc>>,
-		shaping: &mut (impl Shaper + ?Sized),
 	) {
 		let run = &content.styles[index];
 		let units = run.units;
@@ -239,12 +239,12 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				units: child_units,
 				path,
 				opacity: parent.opacity * eval::opacity(&style, P::Opacity),
-				baseline_shift: parent.baseline_shift + baseline_shift(&style, shaping),
+				baseline_shift: parent.baseline_shift.with_style(&style),
 				decoration,
 				style,
 			};
 			content.styles.push(run);
-			self.text_children(child, child_index, depth + 1, instance, content, shaping);
+			self.text_children(child, child_index, depth + 1, instance, content);
 		}
 		if has_positions {
 			content.lists.pop();
@@ -389,19 +389,22 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 	}
 }
 
-fn baseline_shift(style: &impl Style, shaping: &mut (impl Shaper + ?Sized)) -> f32 {
-	let size = style.font_size();
-	match style.get(P::BaselineShift) {
-		Value::Keyword(keyword @ (K::Sub | K::Super)) => {
-			let metrics = shaping.metrics(None, &eval::font(style), size);
-			if *keyword == K::Sub {
-				-metrics.subscript_offset.unwrap_or(size * 0.2)
-			} else {
-				metrics.superscript_offset.unwrap_or(size * 0.4)
-			}
-		},
-		Value::Length(_) => eval::baseline_shift(style, eval::line_height(style).unwrap_or(size)),
-		_ => 0.0,
+#[derive(Clone, Copy, Default)]
+struct BaselineShift {
+	length: f32,
+	sub:    u32,
+	super_: u32,
+}
+
+impl BaselineShift {
+	fn with_style(mut self, style: &impl Style) -> Self {
+		match style.get(P::BaselineShift) {
+			Value::Keyword(K::Sub) => self.sub += 1,
+			Value::Keyword(K::Super) => self.super_ += 1,
+			Value::Length(_) => self.length += eval::baseline_shift(style, style.font_size()),
+			_ => {},
+		}
+		self
 	}
 }
 
@@ -412,18 +415,33 @@ struct RunStyle<N, C> {
 	path:           Option<Arc<TextPathInput>>,
 	opacity:        f32,
 	decoration:     Decoration,
-	baseline_shift: f32,
+	baseline_shift: BaselineShift,
 }
 
 impl<N, C: Style> RunStyle<N, C> {
-	fn span<Server>(&self, range: Range<usize>) -> TextSpanInput<Server> {
+	fn span<Server>(
+		&self,
+		range: Range<usize>,
+		shaping: &mut (impl Shaper + ?Sized),
+	) -> TextSpanInput<Server> {
 		let style = &self.style;
+		let font = eval::font(style);
+		let font_size = style.font_size();
+		let BaselineShift { length, sub, super_ } = self.baseline_shift;
+		let mut baseline_shift = length;
+		if sub != 0 || super_ != 0 {
+			// All script keywords in the ancestry use the run's font metrics.
+			let metrics = shaping.metrics(None, &font, font_size);
+			// Match resvg's em-based offsets for fonts without OS/2 metrics.
+			baseline_shift -= sub as f32 * metrics.subscript_offset.unwrap_or(font_size / 0.2);
+			baseline_shift += super_ as f32 * metrics.superscript_offset.unwrap_or(font_size / 0.4);
+		}
 		let [underline, overline, line_through] =
 			self.decoration.sources.map(|source| source.is_some());
 		TextSpanInput {
 			range,
-			font: eval::font(style),
-			font_size: style.font_size(),
+			font,
+			font_size,
 			letter_spacing: eval::spacing(style, P::LetterSpacing),
 			word_spacing: eval::spacing(style, P::WordSpacing),
 			visible: eval::visible(style),
@@ -434,7 +452,7 @@ impl<N, C: Style> RunStyle<N, C> {
 			text_anchor: eval::text_anchor(style),
 			dominant_baseline: eval::dominant_baseline(style),
 			alignment_baseline: eval::alignment_baseline(style),
-			baseline_shift: self.baseline_shift,
+			baseline_shift,
 			decoration: TextDecoration {
 				underline,
 				overline,

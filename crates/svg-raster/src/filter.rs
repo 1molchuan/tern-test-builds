@@ -9,7 +9,7 @@ use std::{
 
 use bytemuck::cast_slice;
 use stencil_color::Rgb8;
-use stencil_math::{Rect, Vec2, Vec3};
+use stencil_math::{Rect, Vec2, Vec3, Vec4};
 use stencil_svg::{
 	Align, ColorChannel,
 	ColorInterpolation::{self, LinearRGB, SRGB},
@@ -429,11 +429,15 @@ impl Engine<'_> {
 					let (source, space) = self.input(source, None);
 					return Some((copy_view(bounds, source, [0; 2])?, space));
 				}
-				gaussian(bounds, input(source), [std_dev_x * scale.x, std_dev_y * scale.y])
+				gaussian(bounds, self.source.region, input(source), [
+					std_dev_x * scale.x,
+					std_dev_y * scale.y,
+				])
 			},
 			FilterKind::DropShadow { input: source, dx, dy, std_dev_x, std_dev_y, color, opacity } => {
 				drop_shadow(
 					bounds,
+					self.source.region,
 					input(source),
 					scaled_pair(*dx, *dy, scale),
 					[std_dev_x * scale.x, std_dev_y * scale.y],
@@ -787,6 +791,7 @@ fn offset(bounds: Bounds, source: View<'_>, [dx, dy]: [f64; 2]) -> Option<Pixmap
 
 fn drop_shadow(
 	bounds: Bounds,
+	region: Bounds,
 	source: View<'_>,
 	[dx, dy]: [f64; 2],
 	sigma: [f32; 2],
@@ -797,17 +802,14 @@ fn drop_shadow(
 	if opacity == 0 || !dx.is_finite() || !dy.is_finite() {
 		return copy_view(bounds, source, [0; 2]);
 	}
-	let shadow_bounds = Bounds {
-		x0: (f64::from(bounds.x0) - dx).floor() as i32,
-		y0: (f64::from(bounds.y0) - dy).floor() as i32,
-		x1: (f64::from(bounds.x1) - dx).ceil() as i32,
-		y1: (f64::from(bounds.y1) - dy).ceil() as i32,
+	let blurred = if source.available.is_empty() || blur_sigma(sigma) == [0.0; 2] {
+		None
+	} else {
+		Some(gaussian(region, region, source.alpha_only(), sigma)?)
 	};
-	if shadow_bounds.is_empty() {
-		return copy_view(bounds, source, [0; 2]);
-	}
-	let blurred = gaussian(shadow_bounds, source.alpha_only(), sigma)?;
-	let shadow = View::new(blurred.as_ref(), shadow_bounds, shadow_bounds);
+	let shadow = blurred
+		.as_ref()
+		.map_or_else(|| source.alpha_only(), |pixels| View::new(pixels.as_ref(), region, region));
 	generate(bounds, |x, y| {
 		let fg = source.get(x, y);
 		let a = mul_byte(shadow.sample(f64::from(x) - dx, f64::from(y) - dy)[3], opacity);
@@ -1008,168 +1010,193 @@ const fn horizontal_bounds(bounds: Bounds, source: View<'_>) -> Bounds {
 	Bounds { y0: source.available.y0, y1: source.available.y1, ..bounds }
 }
 
-fn gaussian(bounds: Bounds, source: View<'_>, [sx, sy]: [f32; 2]) -> Option<Pixmap> {
-	if source.available.is_empty() {
-		return bounds.pixmap();
-	}
-	match (sx > 0.0, sy > 0.0) {
-		(false, false) => copy_view(bounds, source, [0; 2]),
-		(true, false) => blur_axis(bounds, source, Axis::X, sx),
-		(false, true) => blur_axis(bounds, source, Axis::Y, sy),
-		(true, true) => {
-			let rows = horizontal_bounds(bounds, source);
-			let horizontal = blur_axis(rows, source, Axis::X, sx)?;
-			let horizontal = View::new(horizontal.as_ref(), rows, rows);
-			blur_axis(bounds, horizontal, Axis::Y, sy)
-		},
-	}
+fn blur_sigma(sigma: [f32; 2]) -> [f32; 2] {
+	sigma.map(|s| if s >= 0.05 { s } else { 0.0 })
 }
 
-fn blur_axis(bounds: Bounds, source: View<'_>, axis: Axis, sigma: f32) -> Option<Pixmap> {
-	let mut output = bounds.pixmap()?;
-	let input_span = axis.span(source.available);
-	let line_span = axis.lines(bounds, source.available);
-	let output_span = axis.span(bounds);
-	if sigma <= 6.0 {
-		let radius = (sigma * 3.0).ceil() as i32;
-		let mut weights = [0.0; 37];
-		let weights = &mut weights[..(2 * radius + 1) as usize];
-		let mut sum = 0.0;
-		for (weight, x) in weights.iter_mut().zip(-radius..=radius) {
-			let p = x as f32 / sigma;
-			*weight = (-0.5 * p * p).exp();
-			sum += *weight;
-		}
-		for weight in weights.iter_mut() {
-			*weight /= sum;
-		}
-		let radius = i64::from(radius);
-		for line in line_span {
-			for pos in output_span.clone() {
-				let origin = i64::from(pos) - radius;
-				let start = origin.max(i64::from(input_span.start));
-				let end = (i64::from(pos) + radius + 1).min(i64::from(input_span.end));
-				let mut value = [0.0; 4];
-				for sample in start..end {
-					let pixel = axis.read(source, sample as i32, line);
-					let w = weights[(sample - origin) as usize];
-					for (a, v) in value.iter_mut().zip(pixel) {
-						*a += f32::from(v) * w;
-					}
+fn gaussian(bounds: Bounds, region: Bounds, source: View<'_>, sigma: [f32; 2]) -> Option<Pixmap> {
+	let sigma = blur_sigma(sigma);
+	if source.available.is_empty() || sigma == [0.0; 2] {
+		return copy_view(bounds, source, [0; 2]);
+	}
+	// The primitive subregion clips the result, not intermediate passes.
+	let mut pixels = copy_view(region, source, [0; 2])?;
+	if uses_box_blur(sigma) {
+		let [horizontal, vertical] = sigma.map(box_radii);
+		if horizontal != [0; 5] || vertical != [0; 5] {
+			let mut scratch = region.pixmap()?;
+			let stride = pixels.width() as usize;
+			let mut column_sums = if vertical == [0; 5] {
+				Vec::new()
+			} else {
+				vec![[0; 4]; stride]
+			};
+			for (rx, ry) in horizontal.into_iter().zip(vertical) {
+				if ry != 0 {
+					let input = pixels.data().as_chunks::<4>().0;
+					let output = scratch.data_mut().as_chunks_mut::<4>().0;
+					box_columns(input, output, &mut column_sums, ry);
+					std::mem::swap(&mut pixels, &mut scratch);
 				}
-				axis.write(bounds, &mut output, pos, line, value.map(|v| v.round() as u8));
+				if rx != 0 {
+					let input = pixels.data().as_chunks::<4>().0;
+					let output = scratch.data_mut().as_chunks_mut::<4>().0;
+					for (input, output) in input
+						.chunks_exact(stride)
+						.zip(output.chunks_exact_mut(stride))
+					{
+						box_row(input, output, rx);
+					}
+					std::mem::swap(&mut pixels, &mut scratch);
+				}
 			}
 		}
 	} else {
-		let d =
-			(f64::from(sigma) * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5).floor() as i64;
-		// Each normalized tap is at most 1/d. Beyond this limit even a
-		// fully opaque input scanline cannot contribute half of one byte.
-		if d <= 510 * (i64::from(input_span.end) - i64::from(input_span.start)) {
-			let kernel = BoxKernel::new(d);
-			for line in line_span {
-				kernel.scanline(
-					source,
-					bounds,
-					&mut output,
-					axis,
-					line,
-					input_span.clone(),
-					output_span.clone(),
-				);
+		iir_blur(&mut pixels, sigma, source.alpha_only);
+	}
+	if region == bounds {
+		Some(pixels)
+	} else {
+		copy_view(bounds, View::new(pixels.as_ref(), region, region), [0; 2])
+	}
+}
+
+fn uses_box_blur([sx, sy]: [f32; 2]) -> bool {
+	sx >= 2.0 || sy >= 2.0
+}
+
+// resvg uses five centered boxes, distributing the variance between the two
+// odd widths nearest the ideal width.
+fn box_radii(sigma: f32) -> [usize; 5] {
+	if sigma == 0.0 {
+		return [0; 5];
+	}
+	let variance = 12.0 * sigma * sigma;
+	let lower = ((variance / 5.0).sqrt() + 1.0).floor() as i32;
+	let lower = (lower - 1) | 1;
+	let w = lower as f32;
+	let lower_count =
+		((variance - 5.0 * w * w - 20.0 * w - 15.0) / (-4.0 * w - 4.0)).round() as usize;
+	let radius = (lower as usize - 1) / 2;
+	std::array::from_fn(|i| radius + usize::from(i >= lower_count))
+}
+
+#[inline]
+fn box_pixel(sum: [i32; 4], reciprocal: f32) -> Pixel {
+	// The bias has ULP 1 and zero low mantissa bits. Adding it rounds
+	// ties to even; the low byte then holds the rounded value (0..=255).
+	let sum = Vec4::from_array(sum.map(|v| v as f32));
+	(sum * reciprocal + Vec4::splat(12_582_912.0))
+		.to_array()
+		.map(|v| v.to_bits() as u8)
+}
+
+#[inline]
+fn box_row(input: &[Pixel], output: &mut [Pixel], radius: usize) {
+	let reciprocal = 1.0 / (2 * radius + 1) as f32;
+	let mut sum = [0; 4];
+	for pixel in input.iter().take(radius) {
+		for (sum, byte) in sum.iter_mut().zip(pixel) {
+			*sum += i32::from(*byte);
+		}
+	}
+	let transparent = [0; 4];
+	let incoming = input
+		.iter()
+		.skip(radius)
+		.chain(std::iter::repeat(&transparent));
+	let outgoing = std::iter::repeat_n(&transparent, radius + 1).chain(input);
+	for ((dst, add), sub) in output.iter_mut().zip(incoming).zip(outgoing) {
+		for i in 0..4 {
+			sum[i] += i32::from(add[i]) - i32::from(sub[i]);
+		}
+		*dst = box_pixel(sum, reciprocal);
+	}
+}
+
+fn box_columns(input: &[Pixel], output: &mut [Pixel], sums: &mut [[i32; 4]], radius: usize) {
+	let stride = sums.len();
+	let reciprocal = 1.0 / (2 * radius + 1) as f32;
+	sums.fill([0; 4]);
+	for row in input.chunks_exact(stride).take(radius) {
+		for (sum, pixel) in sums.iter_mut().zip(row) {
+			for i in 0..4 {
+				sum[i] += i32::from(pixel[i]);
 			}
 		}
 	}
-	Some(output)
-}
-
-struct BoxKernel {
-	steps:     [(i64, i64); 6],
-	center:    i64,
-	last_step: i64,
-	divisor:   f64,
-}
-
-impl BoxKernel {
-	fn new(d: i64) -> Self {
-		let odd = d % 2 != 0;
-		let last = if odd { d } else { d + 1 };
-		let steps = if odd {
-			[(0, 1), (d, -3), (2 * d, 3), (3 * d, -1), (0, 0), (0, 0)]
-		} else {
-			[(0, 1), (d, -2), (d + 1, -1), (2 * d, 1), (2 * d + 1, 2), (3 * d + 1, -1)]
-		};
-		let last_step = 2 * d + last;
-		Self {
-			steps,
-			center: (last_step - 3) / 2,
-			last_step,
-			divisor: d as f64 * d as f64 * last as f64,
+	let height = input.len() / stride;
+	for (y, output) in output.chunks_exact_mut(stride).enumerate() {
+		let add = y + radius;
+		let sub = y.checked_sub(radius + 1);
+		let incoming = (add < height).then(|| &input[add * stride..][..stride]);
+		let outgoing = sub.map(|sub| &input[sub * stride..][..stride]);
+		for (x, (dst, sum)) in output.iter_mut().zip(sums.iter_mut()).enumerate() {
+			let add = incoming.map_or([0; 4], |row| row[x]);
+			let sub = outgoing.map_or([0; 4], |row| row[x]);
+			for i in 0..4 {
+				sum[i] += i32::from(add[i]) - i32::from(sub[i]);
+			}
+			*dst = box_pixel(*sum, reciprocal);
 		}
 	}
+}
 
-	// Fuse the SVG three box passes: each pass is a pair of finite
-	// differences followed by a running sum. Their product is a handful
-	// of impulses and three running sums. Seed the sums at the first pixel
-	// to avoid allocating a padded scanline, even for enormous sigmas.
-	fn scanline(
-		&self,
-		source: View<'_>,
-		bounds: Bounds,
-		output: &mut Pixmap,
-		axis: Axis,
-		line: i32,
-		input: std::ops::Range<i32>,
-		target: std::ops::Range<i32>,
-	) {
-		let mut level = [0i64; 4];
-		let mut first = [0i64; 4];
-		let mut second = [0i64; 4];
-		let initial = i64::from(target.start) - 1 + self.center;
-		for pos in input.clone() {
-			let distance = initial - i64::from(pos);
-			if !(0..self.last_step).contains(&distance) {
-				continue;
-			}
-			let [mut c0, mut c1, mut c2] = [0; 3];
-			for (shift, sign) in self.steps {
-				let t = distance - shift;
-				if t >= 0 {
-					c0 += sign * ((t + 1) * (t + 2) / 2);
-					c1 += sign * (t + 1);
-					c2 += sign;
-				}
-			}
-			let p = axis.read(source, pos, line);
-			for (i, v) in p.into_iter().map(i64::from).enumerate() {
-				level[i] += c0 * v;
-				first[i] += c1 * v;
-				second[i] += c2 * v;
-			}
+const IIR_STEPS: i32 = 4;
+
+fn iir_coefficients(sigma: f32) -> (f64, f64) {
+	if sigma == 0.0 {
+		return (1.0, 1.0);
+	}
+	let sigma = f64::from(sigma);
+	let lambda = sigma * sigma / (2.0 * f64::from(IIR_STEPS));
+	let nu = (1.0 + 2.0 * lambda - (1.0 + 4.0 * lambda).sqrt()) / (2.0 * lambda);
+	(lambda, nu)
+}
+
+fn iir_blur(pixels: &mut Pixmap, [sx, sy]: [f32; 2], alpha_only: bool) {
+	let width = pixels.width() as usize;
+	let (lx, nx) = iir_coefficients(sx);
+	let (ly, ny) = iir_coefficients(sy);
+	let scale = ((nx * ny).sqrt() / (lx * ly).sqrt()).powi(2 * IIR_STEPS);
+	let pixels = pixels.data_mut().as_chunks_mut::<4>().0;
+	let mut plane = vec![0.0; pixels.len()];
+	for channel in (if alpha_only { 3 } else { 0 })..4 {
+		for (value, pixel) in plane.iter_mut().zip(pixels.iter()) {
+			*value = f64::from(pixel[channel]) / 255.0;
 		}
-		let input = i64::from(input.start)..i64::from(input.end);
-		for pos in target {
-			let origin = i64::from(pos) + self.center;
-			for (shift, sign) in self.steps {
-				let at = origin - shift;
-				if sign != 0 && input.contains(&at) {
-					let p = axis.read(source, at as i32, line);
-					for (s, v) in second.iter_mut().zip(p) {
-						*s += sign * i64::from(v);
+		if sx > 0.0 {
+			for row in plane.chunks_exact_mut(width) {
+				for _ in 0..IIR_STEPS {
+					for x in 1..width {
+						row[x] += nx * row[x - 1];
+					}
+					for x in (1..width).rev() {
+						row[x - 1] += nx * row[x];
 					}
 				}
 			}
-			for i in 0..4 {
-				first[i] += second[i];
-				level[i] += first[i];
+		}
+		if sy > 0.0 {
+			let height = plane.len() / width;
+			for _ in 0..IIR_STEPS {
+				for y in 1..height {
+					let (prev, row) = plane.split_at_mut(y * width);
+					for (dst, src) in row[..width].iter_mut().zip(&prev[prev.len() - width..]) {
+						*dst += ny * src;
+					}
+				}
+				for y in (1..height).rev() {
+					let (row, next) = plane.split_at_mut(y * width);
+					let start = row.len() - width;
+					for (dst, src) in row[start..].iter_mut().zip(&next[..width]) {
+						*dst += ny * src;
+					}
+				}
 			}
-			axis.write(
-				bounds,
-				output,
-				pos,
-				line,
-				level.map(|v| (v as f64 / self.divisor).round() as u8),
-			);
+		}
+		for (pixel, value) in pixels.iter_mut().zip(&plane) {
+			pixel[channel] = ((*value * scale) * 255.0) as u8;
 		}
 	}
 }
@@ -1442,13 +1469,18 @@ fn lighting(
 		Point(Vec3),
 		Spot { origin: Vec3, direction: Vec3, focus: f32, cutoff: f32 },
 	}
+	// The engine uses absolute coordinates in the scaled local raster. The
+	// filter region's origin cancels when subtracting the surface position.
 	let light = match light {
 		LightSource::Distant { azimuth, elevation } => {
 			let (sa, ca) = azimuth.to_radians().sin_cos();
 			let (se, ce) = elevation.to_radians().sin_cos();
 			PreparedLight::Distant(Vec3::new(ca * ce, sa * ce, se))
 		},
-		LightSource::Point { x, y, z } => PreparedLight::Point(Vec3::new(x, y, z)),
+		LightSource::Point { x, y, z } => {
+			let sz = scale.x.hypot(scale.y) / std::f32::consts::SQRT_2;
+			PreparedLight::Point(Vec3::new(x * scale.x, y * scale.y, z * sz))
+		},
 		LightSource::Spot {
 			x,
 			y,
@@ -1459,42 +1491,27 @@ fn lighting(
 			specular_exponent,
 			limiting_cone_angle,
 		} => {
-			let origin = Vec3::new(x, y, z);
+			let sz = scale.x.hypot(scale.y) / std::f32::consts::SQRT_2;
+			let origin = Vec3::new(x * scale.x, y * scale.y, z * sz);
+			let target = Vec3::new(points_at_x * scale.x, points_at_y * scale.y, points_at_z * sz);
 			PreparedLight::Spot {
 				origin,
-				direction: (Vec3::new(points_at_x, points_at_y, points_at_z) - origin)
-					.normalize_or_zero(),
+				direction: (target - origin).normalize_or_zero(),
 				focus: specular_exponent,
 				cutoff: limiting_cone_angle.map_or(0.0, |a| a.to_radians().cos()),
 			}
 		},
 	};
 	let color = color.map(|v| f32::from(v) / 255.0);
+	let unfocused = exponent == Some(0.0);
 	let alpha = |x, y| f32::from(source.get(x, y)[3]) / 255.0;
 	generate(bounds, |x, y| {
-		let left = if x > filter_region.x0 { x - 1 } else { x };
-		let right = if x < filter_region.x1 - 1 { x + 1 } else { x };
-		let top = if y > filter_region.y0 { y - 1 } else { y };
-		let bottom = if y < filter_region.y1 - 1 { y + 1 } else { y };
-		// At an edge, SVG's Sobel kernels omit the missing smoothing
-		// taps and use a one-sided difference along the affected axis.
-		let mut gx = 0.0;
-		let mut gy = 0.0;
-		for row in top..=bottom {
-			gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
-		}
-		for col in left..=right {
-			gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
-		}
-		let dx = 2.0 * gx * scale.x / ((bottom - top + 2) * (right - left).max(1)) as f32;
-		let dy = 2.0 * gy * scale.y / ((right - left + 2) * (bottom - top).max(1)) as f32;
-		let normal = Vec3::new(-surface * dx, -surface * dy, 1.0).normalize_or_zero();
-		let position = Vec3::new(x as f32 / scale.x, y as f32 / scale.y, alpha(x, y) * surface);
+		let position = || Vec3::new(x as f32, y as f32, alpha(x, y) * surface);
 		let (l, attenuation) = match light {
 			PreparedLight::Distant(direction) => (direction, 1.0),
-			PreparedLight::Point(origin) => ((origin - position).normalize_or_zero(), 1.0),
+			PreparedLight::Point(origin) => ((origin - position()).normalize_or_zero(), 1.0),
 			PreparedLight::Spot { origin, direction, focus, cutoff } => {
-				let l = (origin - position).normalize_or_zero();
+				let l = (origin - position()).normalize_or_zero();
 				let cos = -l.dot(direction);
 				(
 					l,
@@ -1506,22 +1523,51 @@ fn lighting(
 				)
 			},
 		};
-		let (factor, specular) = if let Some(exponent) = exponent {
-			let half = (l + Vec3::Z).normalize_or_zero();
-			let dot = normal.dot(half);
-			(
+		let [r, g, b] = if unfocused {
+			// pow(x, 0) is 1, even when the surface faces away from the light.
+			// Limit the intensity before tinting to preserve the light's hue.
+			color.map(|v| byte(v * constant.min(1.0) * attenuation))
+		} else {
+			let left = if x > filter_region.x0 { x - 1 } else { x };
+			let right = if x < filter_region.x1 - 1 { x + 1 } else { x };
+			let top = if y > filter_region.y0 { y - 1 } else { y };
+			let bottom = if y < filter_region.y1 - 1 { y + 1 } else { y };
+			// At an edge, SVG's Sobel kernels omit the missing smoothing
+			// taps and use a one-sided difference along the affected axis.
+			let mut gx = 0.0;
+			let mut gy = 0.0;
+			for row in top..=bottom {
+				gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
+			}
+			for col in left..=right {
+				gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
+			}
+			let dx = 2.0 * gx / ((bottom - top + 2) * (right - left).max(1)) as f32;
+			let dy = 2.0 * gy / ((right - left + 2) * (bottom - top).max(1)) as f32;
+			let normal = Vec3::new(-surface * dx, -surface * dy, 1.0).normalize_or_zero();
+			let factor = if let Some(exponent) = exponent {
+				let half = (l + Vec3::Z).normalize_or_zero();
+				let dot = normal.dot(half);
 				if dot > 0.0 && l != Vec3::ZERO {
 					dot.min(1.0).powf(exponent)
 				} else {
 					0.0
-				},
-				true,
-			)
-		} else {
-			(normal.dot(l).max(0.0), false)
+				}
+			} else {
+				normal.dot(l).max(0.0)
+			};
+			color.map(|v| byte(v * factor * constant * attenuation))
 		};
-		let [r, g, b] = color.map(|v| byte(v * factor * constant * attenuation));
-		[r, g, b, if specular { r.max(g).max(b) } else { 255 }]
+		[
+			r,
+			g,
+			b,
+			if exponent.is_some() {
+				r.max(g).max(b)
+			} else {
+				255
+			},
+		]
 	})
 }
 
@@ -1903,38 +1949,70 @@ mod tests {
 	}
 
 	#[test]
-	fn gaussian_impulse_uses_normalized_separable_kernel() {
-		let mut source = [[0; 4]; 7];
-		source[3] = [255; 4];
+	fn iir_impulse_is_symmetric_and_preserves_energy_within_rounding() {
+		let mut source = [[0; 4]; 31];
+		source[15] = [255; 4];
 		let result = execute(&row(&source), FilterKind::GaussianBlur {
 			input:     FilterInput::SourceGraphic,
 			std_dev_x: 1.0,
 			std_dev_y: 0.0,
 		});
-		let expected = [1, 14, 62, 102, 62, 14, 1].map(|v| [v; 4]);
-		assert_eq!(result.data(), expected.as_flattened());
+		let alpha: Vec<_> = result.data().iter().skip(3).step_by(4).copied().collect();
+		assert!(alpha[..15].iter().eq(alpha[16..].iter().rev()));
+		let energy: u32 = alpha.iter().copied().map(u32::from).sum();
+		assert!((248..=255).contains(&energy));
 	}
 
 	#[test]
-	fn large_gaussian_impulse_has_centered_even_and_odd_box_kernels() {
-		let mut source = [[0; 4]; 41];
-		source[20] = [255; 4];
-		let source = row(&source);
-		for (sigma, center) in [(6.4, 16), (7.0, 15)] {
-			let result = execute(&source, FilterKind::GaussianBlur {
-				input:     FilterInput::SourceGraphic,
-				std_dev_x: sigma,
-				std_dev_y: 0.0,
-			});
-			let alpha: Vec<_> = result
-				.data()
-				.as_chunks::<4>()
-				.0
-				.iter()
-				.map(|p| p[3])
-				.collect();
-			assert_eq!(alpha[20], center);
-			assert!(alpha[..20].iter().eq(alpha[21..].iter().rev()));
+	fn reference_box_blur_starts_at_two_on_either_axis() {
+		let below = f32::from_bits(2.0_f32.to_bits() - 1);
+		let above = f32::from_bits(2.0_f32.to_bits() + 1);
+		assert!(!uses_box_blur([below, below]));
+		assert!(uses_box_blur([2.0, 0.0]));
+		assert!(uses_box_blur([0.0, above]));
+		assert_eq!(box_radii(2.0), [1; 5]);
+	}
+
+	#[test]
+	fn box_pass_spreads_an_impulse_evenly_across_its_width() {
+		let clear = [0; 4];
+		let mut input = [clear; 7];
+		input[3] = [255, 0, 0, 255];
+		for (radius, value) in [(1, 85), (2, 51)] {
+			let mut horizontal = [clear; 7];
+			let mut vertical = [clear; 7];
+			box_row(&input, &mut horizontal, radius);
+			box_columns(&input, &mut vertical, &mut [[0; 4]], radius);
+			let mut expected = [clear; 7];
+			expected[3 - radius..=3 + radius].fill([value, 0, 0, value]);
+			assert_eq!(horizontal, expected);
+			assert_eq!(vertical, expected);
+			assert_eq!(horizontal.iter().map(|p| u32::from(p[3])).sum::<u32>(), 255);
+		}
+	}
+
+	#[test]
+	fn zero_deviation_does_not_spread_impulse_on_that_axis() {
+		let mut source = Pixmap::new(13, 13).unwrap();
+		source.data_mut()[(6 * 13 + 6) * 4..][..4].fill(255);
+		for sigma in [1.0, 2.0] {
+			for [sx, sy] in [[sigma, 0.0], [0.0, sigma]] {
+				let result = execute(&source, FilterKind::GaussianBlur {
+					input:     FilterInput::SourceGraphic,
+					std_dev_x: sx,
+					std_dev_y: sy,
+				});
+				let alpha = |x: usize, y: usize| result.data()[(y * 13 + x) * 4 + 3];
+				assert_eq!(alpha(5, 6) > 0, sx > 0.0);
+				assert_eq!(alpha(6, 5) > 0, sy > 0.0);
+				for y in 0..13 {
+					for x in 0..13 {
+						if (sx == 0.0 && x != 6) || (sy == 0.0 && y != 6) {
+							assert_eq!(alpha(x, y), 0);
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -2200,7 +2278,7 @@ mod tests {
 	}
 
 	#[test]
-	fn spot_falloff_uses_the_authored_exponent() {
+	fn spot_falloff_uses_one_for_a_negative_exponent() {
 		let pixels = svg_pixels(
 			r#"<svg width="2" height="1">
 				<filter id="f" color-interpolation-filters="sRGB">
@@ -2212,7 +2290,9 @@ mod tests {
 			</svg>"#,
 			&Options::default(),
 		);
-		assert_eq!(pixel(&pixels, 1, 0), [255; 4]);
+		let [r, g, b, a] = pixel(&pixels, 1, 0);
+		assert_eq!((r, g, a), (g, b, 255));
+		assert!(r.abs_diff(128) <= 1);
 	}
 
 	#[test]
@@ -2228,19 +2308,81 @@ mod tests {
 	}
 
 	#[test]
-	fn zero_specular_exponent_produces_an_unfocused_highlight() {
+	fn zero_specular_exponent_preserves_the_tint_at_full_strength() {
 		let pixels = svg_pixels(
-			r#"<svg width="2" height="2">
-				<filter id="f">
-					<feSpecularLighting specularExponent="0">
-						<feDistantLight elevation="0"/>
+			r#"<svg width="3" height="3">
+				<filter id="f" color-interpolation-filters="sRGB">
+					<feSpecularLighting lighting-color="seagreen" specularConstant="5" specularExponent="0">
+						<feDistantLight elevation="-90"/>
 					</feSpecularLighting>
 				</filter>
-				<rect width="2" height="2" filter="url(#f)"/>
+				<rect width="3" height="3" filter="url(#f)"/>
 			</svg>"#,
 			&Options::default(),
 		);
-		assert_eq!(pixel(&pixels, 1, 1), [255; 4]);
+		assert_eq!(pixel(&pixels, 1, 1), [46, 139, 87, 139]);
+	}
+
+	#[test]
+	fn lighting_at_scale_two_matches_the_same_scene_in_raster_coordinates() {
+		let tree = Tree::from_str(
+			r#"<svg width="12" height="10">
+				<filter id="f" filterUnits="userSpaceOnUse" x="1" y="1" width="10" height="8"
+					color-interpolation-filters="sRGB">
+					<feDiffuseLighting surfaceScale="3">
+						<feSpotLight x="5" y="4" z="6" pointsAtX="7" pointsAtY="6" pointsAtZ="1"/>
+					</feDiffuseLighting>
+				</filter>
+				<rect x="3" y="3" width="6" height="4" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		)
+		.unwrap();
+		let actual = rasterize(&tree, &RasterOptions {
+			target: crate::Target::Scale(2.0),
+			..RasterOptions::default()
+		})
+		.unwrap();
+		let expected = svg_pixels(
+			r#"<svg width="24" height="20">
+				<filter id="f" filterUnits="userSpaceOnUse" x="2" y="2" width="20" height="16"
+					color-interpolation-filters="sRGB">
+					<feDiffuseLighting surfaceScale="3">
+						<feSpotLight x="10" y="8" z="12" pointsAtX="14" pointsAtY="12" pointsAtZ="2"/>
+					</feDiffuseLighting>
+				</filter>
+				<rect x="6" y="6" width="12" height="8" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert!(pixel(&expected, 10, 8)[0] > 0);
+		assert_eq!(actual.data, expected.data);
+	}
+
+	#[test]
+	fn rotated_diffuse_lighting_covers_the_rect_in_its_local_frame() {
+		let pixels = svg_pixels(
+			r#"<svg width="36" height="36">
+				<filter id="f">
+					<feDiffuseLighting><feDistantLight elevation="45"/></feDiffuseLighting>
+				</filter>
+				<rect x="10" y="12" width="16" height="12"
+					transform="rotate(45 18 18)" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		for y in 0..36 {
+			for x in 0..36 {
+				let (dx, dy) = (x as f32 + 0.5 - 18.0, y as f32 + 0.5 - 18.0);
+				let (u, v) = (
+					(dx + dy) * std::f32::consts::FRAC_1_SQRT_2,
+					(dy - dx) * std::f32::consts::FRAC_1_SQRT_2,
+				);
+				if u.abs() < 8.0 && v.abs() < 6.0 {
+					assert_ne!(pixel(&pixels, x, y)[3], 0, "missing light at ({x}, {y})");
+				}
+			}
+		}
 	}
 
 	#[test]

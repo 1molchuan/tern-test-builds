@@ -1361,7 +1361,7 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 			// Rendered once, capped at 16 Mpx, for an explicit copy.
 			let Size { w, h } = vec.size();
 			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
-			let limits = Limits { side: 16_384, pixels: 16_000_000 };
+			let limits = Limits::INTERACTIVE;
 			let target = Target::Scale(scale);
 			let options = RasterOptions { target, limits, ..Default::default() };
 			vec.svg.rasterize(&options).ok().map(|b| {

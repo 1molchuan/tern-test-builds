@@ -4,10 +4,10 @@
 //! on the GPU. Embedded raster images and other effects are deferred.
 //!
 //! Filter islands retain their parsed nodes, not an intrinsic-size bitmap.
-//! An island's full filter input is rendered before cropping its output for
-//! upload.
+//! Their visible output is rasterized at device scale, sharing a full render
+//! across tiles when it fits the raster budget.
 
-use std::{ops::Range, sync::Arc};
+use std::{cell::Cell, ops::Range, sync::Arc};
 
 use deferred::Raster;
 use parking_lot::Mutex;
@@ -88,27 +88,31 @@ impl<'a> Look<'a> {
 
 /// A parsed SVG converted once into immutable retained drawing operations.
 ///
-/// Construction needs no GPU context and the result can be shared across
-/// threads. Raster export is provided by `stencil-svg-raster`.
+/// Blend modes see only the drawing's own content. Construction needs no
+/// GPU context and the result can be shared across threads. Raster export
+/// is provided by `stencil-svg-raster`.
 #[derive(Debug)]
 pub struct Svg {
-	size:  Size,
-	root:  Group,
+	size:    Size,
+	root:    Group,
 	/// Object bounds in shape order ([`Self::shape_boxes`]).
-	boxes: Box<[Rect]>,
+	boxes:   Box<[Rect]>,
 	/// `root` as one list, drawn in its place while every shape is whole.
-	flat:  Option<Flat>,
+	flat:    Option<Flat>,
+	/// A native blend needs the document's backdrop, not the scene's.
+	isolate: bool,
 }
 
 impl Svg {
 	/// Converts an already parsed tree, including flattened text and uses.
 	pub fn new(tree: Arc<Tree>) -> Self {
 		let size = tree.size;
+		let viewport = Rect::from_origin_size(Vec2::ZERO, size);
 		let mut shapes = 0;
 		let root = if let Some(noise) = turbulence::detect(&tree).map(Turbulence::new) {
 			Group {
 				transform:    Affine2::IDENTITY,
-				bounds:       Rect::from_origin_size(Vec2::ZERO, size),
+				bounds:       viewport,
 				width_bounds: Mutex::new(None),
 				opacity:      1.0,
 				isolate:      false,
@@ -121,12 +125,13 @@ impl Svg {
 				whole:        None,
 			}
 		} else {
-			Group::new(&tree.root, false, &mut shapes)
+			Group::new(&tree.root, false, Visibility::new(viewport), &mut shapes)
 		};
 		let mut boxes = vec![Rect::ZERO; shapes as usize].into_boxed_slice();
 		root.collect_boxes(&mut boxes);
 		let flat = Flat::new(&root, size);
-		Self { size, root, boxes, flat }
+		let isolate = root.blends_with_parent();
+		Self { size, root, boxes, flat, isolate }
 	}
 
 	/// The intrinsic SVG canvas size in user units.
@@ -167,12 +172,18 @@ impl Svg {
 		let transform = Affine2::from_translation(rect.origin())
 			* Affine2::from_scale(Vec2::from(rect.size() / self.size));
 		emit::push_rect_clip(scene, rect, Affine2::IDENTITY);
+		if self.isolate {
+			scene.push_layer(Layer::new(rect));
+		}
 		match &self.flat {
 			// Past its last shape a reveal draws every one of them whole.
 			Some(flat) if reveal.drawn > self.shapes() && look.stroke_width.is_none() => {
 				flat.draw(scene, transform, look);
 			},
 			_ => self.root.draw(scene, transform, look, rect, reveal, None),
+		}
+		if self.isolate {
+			scene.pop_layer();
 		}
 		scene.pop_clip();
 	}
@@ -330,14 +341,80 @@ struct SvgMask {
 	parent:    Option<Box<Self>>,
 }
 
+/// A viewport and the bounds of ancestor clips, in one coordinate space.
+#[derive(Clone, Copy)]
+struct Visibility<'a> {
+	bounds:         Rect,
+	to_viewport:    Affine2,
+	clipped_island: Option<&'a Cell<bool>>,
+}
+
+impl Visibility<'_> {
+	const fn new(bounds: Rect) -> Self {
+		Self { bounds, to_viewport: Affine2::IDENTITY, clipped_island: None }
+	}
+
+	fn enter(self, transform: Affine2) -> Self {
+		Self { to_viewport: self.to_viewport * transform, ..self }
+	}
+
+	fn clip(self, bounds: Rect, transform: Affine2) -> Self {
+		let bounds = if bounds.is_empty() {
+			Rect::ZERO
+		} else {
+			self
+				.bounds
+				.intersect(&bounds.transform(&(self.to_viewport * transform)))
+		};
+		Self { bounds, ..self }
+	}
+
+	fn group(self, group: &svg::Group) -> Self {
+		let mut visible = self.enter(group.transform);
+		let mut clip = group.clip_path.as_deref();
+		while let Some(current) = clip {
+			// A resolved clip's geometric bounds are available even if it is
+			// not itself a rectangle.
+			visible = visible
+				.clip(current.root.stroke_bounding_box, current.transform * current.root.transform);
+			clip = current.clip_path.as_deref();
+		}
+		visible
+	}
+
+	fn bound_island(self, bounds: Rect) -> Rect {
+		if bounds.is_empty() {
+			return bounds;
+		}
+		let visible = if self.bounds.is_empty() || self.to_viewport == Affine2::IDENTITY {
+			self.bounds
+		} else {
+			let inverse = self.to_viewport.inverse();
+			if inverse.is_finite() {
+				self.bounds.transform(&inverse)
+			} else {
+				Rect::ZERO
+			}
+		};
+		if visible.contains_rect(&bounds) {
+			bounds
+		} else {
+			if let Some(clipped) = self.clipped_island {
+				clipped.set(true);
+			}
+			bounds.intersect(&visible)
+		}
+	}
+}
+
 impl Group {
 	/// Converts `group`, numbering its shapes on from `shapes`.
-	fn new(group: &svg::Group, clip_only: bool, shapes: &mut u32) -> Self {
+	fn new(group: &svg::Group, clip_only: bool, visible: Visibility<'_>, shapes: &mut u32) -> Self {
 		let first = *shapes;
 		let blend = if clip_only {
 			Some(BlendMode::Normal)
 		} else {
-			emit::blend_mode(group.blend_mode)
+			native_group_blend(group.blend_mode)
 		};
 		let filters = if clip_only {
 			Some(Vec::new())
@@ -349,51 +426,33 @@ impl Group {
 			gpu_filters(&group.filters, source_bounds(group))
 		};
 		let Some(filters) = filters else {
-			let mut deferred = group.clone();
-			if blend.is_some() {
-				deferred.blend_mode = svg::BlendMode::Normal;
-			}
-			let source = Raster::effect(deferred);
-			return Self {
-				transform:    Affine2::IDENTITY,
-				bounds:       source.bounds(),
-				width_bounds: Mutex::new(None),
-				opacity:      1.0,
-				isolate:      false,
-				blend:        blend.unwrap_or_default(),
-				effect:       None,
-				children:     vec![Op::Raster(source, next_shape(shapes))],
-				clip:         None,
-				mask:         None,
-				shapes:       first..*shapes,
-				whole:        None,
-			};
+			return Self::deferred(group, blend, visible, shapes);
 		};
 
-		let effect = (!filters.is_empty()).then(|| {
-			let filter = group.filters.last().unwrap();
-			let crop = filter
-				.primitives
-				.last()
-				.unwrap()
-				.rect
-				.intersect(&filter.rect);
-			Box::new(GpuEffect { filters, crop: rect_path(crop) })
-		});
-		let mut internal_shapes = 0;
-		let child_shapes = if effect.is_some() {
-			&mut internal_shapes
+		let filtered = !filters.is_empty();
+		let local = if clip_only {
+			visible
 		} else {
-			&mut *shapes
+			visible.group(group)
+		};
+		let mut internal_shapes = 0;
+		let clipped_island = Cell::new(false);
+		let (child_shapes, child_visible) = if filtered {
+			(&mut internal_shapes, Visibility { clipped_island: Some(&clipped_island), ..local })
+		} else {
+			(&mut *shapes, local)
 		};
 		let mut children = Vec::with_capacity(group.children.len());
 		for node in &group.children {
 			match node {
-				Node::Group(g) => children.push(Op::Group(Self::new(g, clip_only, child_shapes))),
+				Node::Group(g) => {
+					children.push(Op::Group(Self::new(g, clip_only, child_visible, child_shapes)));
+				},
 				Node::Text(t) => {
 					let text = Self::one(
 						&t.flattened,
 						clip_only,
+						child_visible,
 						Whole::Wipe(t.flattened.bounding_box),
 						child_shapes,
 					);
@@ -405,7 +464,12 @@ impl Group {
 				},
 				Node::Image(image) if image.visible && !clip_only => match &image.kind {
 					ImageKind::Svg(tree) => {
-						children.push(Op::Group(Self::embedded(tree, image.bounding_box, child_shapes)));
+						children.push(Op::Group(Self::embedded(
+							tree,
+							image.bounding_box,
+							child_visible,
+							child_shapes,
+						)));
 					},
 					ImageKind::Raster(raster) => {
 						children.push(Op::Raster(Raster::image(image, raster), next_shape(child_shapes)));
@@ -413,8 +477,23 @@ impl Group {
 				},
 				_ => {},
 			}
+			if filtered && clipped_island.get() {
+				// An off-screen part of a child can still contribute to the
+				// parent's filter. Keep that input in the same CPU island.
+				return Self::deferred(group, blend, visible, shapes);
+			}
 		}
-		let whole = effect.is_some().then(|| {
+		let effect = filtered.then(|| {
+			let filter = group.filters.last().unwrap();
+			let crop = filter
+				.primitives
+				.last()
+				.unwrap()
+				.rect
+				.intersect(&filter.rect);
+			Box::new(GpuEffect { filters, crop: rect_path(crop) })
+		});
+		let whole = filtered.then(|| {
 			next_shape(shapes);
 			Whole::Fade(group.bounding_box)
 		});
@@ -431,13 +510,49 @@ impl Group {
 			mask: if clip_only {
 				None
 			} else {
-				group.mask.as_deref().map(|m| Box::new(SvgMask::new(m)))
+				group
+					.mask
+					.as_deref()
+					.map(|m| Box::new(SvgMask::new(m, local)))
 			},
 			shapes: first..*shapes,
 			whole,
 		};
 		converted.fold_opacity();
 		converted
+	}
+
+	fn deferred(
+		group: &svg::Group,
+		blend: Option<BlendMode>,
+		visible: Visibility<'_>,
+		shapes: &mut u32,
+	) -> Self {
+		let first = *shapes;
+		let bounds = visible.bound_island(group.layer_bounding_box.transform(&group.transform));
+		let children = if bounds.is_empty() {
+			Vec::new()
+		} else {
+			let mut deferred = group.clone();
+			if blend.is_some() {
+				deferred.blend_mode = svg::BlendMode::Normal;
+			}
+			vec![Op::Raster(Raster::effect(deferred, bounds), next_shape(shapes))]
+		};
+		Self {
+			transform: Affine2::IDENTITY,
+			bounds,
+			width_bounds: Mutex::new(None),
+			opacity: 1.0,
+			isolate: false,
+			blend: blend.unwrap_or_default(),
+			effect: None,
+			children,
+			clip: None,
+			mask: None,
+			shapes: first..*shapes,
+			whole: None,
+		}
 	}
 
 	/// Hands a group opacity that covers a single fill or stroke to that
@@ -490,8 +605,14 @@ impl Group {
 
 	/// Converts `group` as the one shape next in `shapes`, drawn part of the
 	/// way as `whole` says.
-	fn one(group: &svg::Group, clip_only: bool, whole: Whole, shapes: &mut u32) -> Self {
-		let mut one = Self::new(group, clip_only, &mut 0);
+	fn one(
+		group: &svg::Group,
+		clip_only: bool,
+		visible: Visibility<'_>,
+		whole: Whole,
+		shapes: &mut u32,
+	) -> Self {
+		let mut one = Self::new(group, clip_only, visible, &mut 0);
 		let shape = next_shape(shapes);
 		one.shapes = shape..shape + 1;
 		one.whole = Some(whole);
@@ -499,19 +620,21 @@ impl Group {
 	}
 
 	/// Fits the embedded canvas in the image viewport and isolates its backdrop.
-	fn embedded(tree: &Tree, rect: Rect, shapes: &mut u32) -> Self {
+	fn embedded(tree: &Tree, rect: Rect, visible: Visibility<'_>, shapes: &mut u32) -> Self {
 		let shape = next_shape(shapes);
 		let bounds = Rect::from_origin_size(Vec2::ZERO, tree.size);
+		let transform = Affine2::from_translation(rect.origin())
+			* Affine2::from_scale(Vec2::from(rect.size() / tree.size));
+		let visible = visible.clip(rect, Affine2::IDENTITY).enter(transform);
 		Self {
-			transform: Affine2::from_translation(rect.origin())
-				* Affine2::from_scale(Vec2::from(rect.size() / tree.size)),
+			transform,
 			bounds,
 			width_bounds: Mutex::new(None),
 			opacity: 1.0,
 			isolate: true,
 			blend: BlendMode::Normal,
 			effect: None,
-			children: vec![Op::Group(Self::new(&tree.root, false, &mut 0))],
+			children: vec![Op::Group(Self::new(&tree.root, false, visible, &mut 0))],
 			clip: Some(Box::new(Clip::Viewport(rect_path(bounds)))),
 			mask: None,
 			shapes: shape..shape + 1,
@@ -526,6 +649,19 @@ impl Group {
 			|| self.effect.is_some()
 			|| self.clip.is_some()
 			|| self.mask.is_some()
+	}
+
+	/// Whether this group or an unisolated descendant blends into the parent.
+	/// A blended layer isolates its children but still blends into its parent.
+	fn blends_with_parent(&self) -> bool {
+		if self.blend != BlendMode::Normal {
+			return !self.children.is_empty();
+		}
+		!self.layered()
+			&& self.children.iter().any(|op| match op {
+				Op::Group(group) => group.blends_with_parent(),
+				_ => false,
+			})
 	}
 
 	/// Records public shapes, not the private paths of a one-shape group, clip,
@@ -755,6 +891,15 @@ impl GpuEffect {
 	}
 }
 
+/// Selects gfx blends that are exact for any destination alpha. On
+/// premultiplied colors, normal is `Cs + Cd*(1-As)`, screen is
+/// `Cs + Cd*(1-Cs)`, and plus is `Cs + Cd` (clamped). Gfx multiply is
+/// `Cs*Cd + Cd*(1-As)` and lacks `Cs*(1-Ad)`, so it needs a CPU island.
+fn native_group_blend(mode: svg::BlendMode) -> Option<BlendMode> {
+	emit::blend_mode(mode)
+		.filter(|mode| matches!(mode, BlendMode::Normal | BlendMode::Screen | BlendMode::Plus))
+}
+
 // A non-isolated child can see this group's backdrop. Rasterize at the
 // first isolation boundary containing the siblings an unsupported blend needs.
 fn needs_backdrop(group: &svg::Group) -> bool {
@@ -764,7 +909,7 @@ fn needs_backdrop(group: &svg::Group) -> bool {
 			Node::Text(t) => &t.flattened,
 			_ => return false,
 		};
-		emit::blend_mode(child.blend_mode).is_none()
+		native_group_blend(child.blend_mode).is_none()
 			|| (!child.is_isolated() && needs_backdrop(child))
 	})
 }
@@ -980,11 +1125,14 @@ impl Brush {
 			svg::Paint::Color(Color::Current) => BrushPaint::Current,
 			svg::Paint::LinearGradient(g) => GradientDef::Linear(Arc::clone(g)).into_brush(opacity),
 			svg::Paint::RadialGradient(g) => GradientDef::Radial(Arc::clone(g)).into_brush(opacity),
-			svg::Paint::Pattern(p) => BrushPaint::Pattern {
-				root:      Group::new(&p.root, false, &mut 0),
-				transform: p.transform,
-				rect:      p.rect,
-				tile_clip: rect_path(Rect::from_origin_size(Vec2::ZERO, p.rect.size())),
+			svg::Paint::Pattern(p) => {
+				let tile = Rect::from_origin_size(Vec2::ZERO, p.rect.size());
+				BrushPaint::Pattern {
+					root:      Group::new(&p.root, false, Visibility::new(tile), &mut 0),
+					transform: p.transform,
+					rect:      p.rect,
+					tile_clip: rect_path(tile),
+				}
 			},
 		};
 		Self { paint, opacity }
@@ -1385,7 +1533,7 @@ impl Clip {
 	fn new(clip: &svg::ClipPath) -> Self {
 		Self::Shapes {
 			transform: clip.transform,
-			root:      Group::new(&clip.root, true, &mut 0),
+			root:      Group::new(&clip.root, true, Visibility::new(Rect::ZERO), &mut 0),
 			parent:    clip.clip_path.as_deref().map(|c| Box::new(Self::new(c))),
 		}
 	}
@@ -1406,12 +1554,16 @@ impl Clip {
 }
 
 impl SvgMask {
-	fn new(mask: &svg::Mask) -> Self {
+	fn new(mask: &svg::Mask, visible: Visibility<'_>) -> Self {
+		let visible = visible.clip(mask.rect, Affine2::IDENTITY);
 		Self {
-			root:      Group::new(&mask.root, false, &mut 0),
+			root:      Group::new(&mask.root, false, visible, &mut 0),
 			clip:      rect_path(mask.rect),
 			luminance: mask.kind == svg::MaskType::Luminance,
-			parent:    mask.mask.as_deref().map(|m| Box::new(Self::new(m))),
+			parent:    mask
+				.mask
+				.as_deref()
+				.map(|m| Box::new(Self::new(m, visible))),
 		}
 	}
 

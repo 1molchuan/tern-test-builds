@@ -149,18 +149,13 @@ pub struct GlyphBitmap {
 	pub color:  bool,
 }
 
-/// The raster form of a glyph whose paint cannot be emitted as vector layers.
-#[derive(Debug)]
-pub enum VectorColorRaster {
-	/// The transformed bitmap strike's extent before cropping transparent edges.
-	Strike {
-		/// Pixel origin relative to the baseline (y down).
-		origin: [i32; 2],
-		/// Width and height in device pixels.
-		size:   [u32; 2],
-	},
-	/// A rasterized OpenType SVG or non-vectorizable COLR glyph.
-	Painted(GlyphBitmap),
+/// The raster destination of a color glyph, before cropping transparent edges.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VectorColorBounds {
+	/// Pixel origin relative to the baseline (y down).
+	pub origin: [i32; 2],
+	/// Width and height in device pixels, both zero for an empty color glyph.
+	pub size:   [u32; 2],
 }
 
 /// The size glyphs are drawn at to measure their ink ([`FontSystem::ink`]):
@@ -193,17 +188,16 @@ impl FontSystem {
 		backend::color::vector_layers(face, instance, size, glyph)
 	}
 
-	/// Measures a native strike without decoding it, or paints a glyph that
-	/// has no vector layers and uses a different OpenType color format.
-	pub fn vector_color_raster(
+	/// Measures the color raster destination without generating any pixels.
+	pub fn vector_color_bounds(
 		&mut self,
 		font: u32,
 		glyph: u16,
 		px: f32,
-	) -> Option<VectorColorRaster> {
+	) -> Option<VectorColorBounds> {
 		let instance = self.fonts.get(font as usize)?;
 		let face = &mut self.faces[instance.face as usize];
-		backend::color::vector_raster(face, instance, px, glyph)
+		backend::color::vector_bounds(face, instance, px, glyph)
 	}
 
 	/// Draws the native bitmap or full OpenType color paint graph of a glyph

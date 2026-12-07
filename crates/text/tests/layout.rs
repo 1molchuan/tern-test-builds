@@ -1333,6 +1333,28 @@ fn raster_50(
 	fonts.rasterize(key).expect("raster")
 }
 
+#[cfg(not(coretext))]
+fn assert_color_raster_placement_50(
+	fonts: &mut FontSystem,
+	family: &str,
+	expected: &stencil_text::GlyphBitmap,
+) {
+	let style = TextStyle { families: vec![Family::Named(family.into())], ..sans(50.0) };
+	let paragraph = layout(fonts, &text("A", &style), None, &ParagraphStyle::default());
+	let run = &paragraph.lines[0].runs[0];
+	let gid = run.glyphs[0].glyph;
+	assert!(fonts.vector_color_layers(run.font, gid, 50.0).is_none());
+	let placement = fonts.vector_color_bounds(run.font, gid, 50.0).unwrap();
+	let [x, y] = placement.origin;
+	let [width, height] = placement.size;
+	// The paint destination includes the transparent canvas margin. Only
+	// the subsequent draw can know which pixels the crop will keep.
+	assert!(x < expected.left && y < -expected.top);
+	assert!(x + width as i32 > expected.left + expected.width as i32);
+	assert!(y + height as i32 > -expected.top + expected.height as i32);
+	assert_eq!(fonts.vector_color_bitmap(run.font, gid, 50.0).as_ref(), Some(expected));
+}
+
 /// Mean color of the opaque ones of premultiplied RGBA `pixels` (over 50),
 /// rounded to a multiple of 16.
 #[cfg(not(coretext))]
@@ -1382,6 +1404,7 @@ fn opentype_svg_glyphs_rasterize_in_color() {
 	assert!(rect.color);
 	assert_eq!((rect.left, rect.top, rect.width, rect.height), (5, 40, 25, 40), "{rect:?}");
 	assert_eq!(dominant(&rect.data), [224, 16, 16]);
+	assert_color_raster_placement_50(&mut fonts, "SVG Test", &rect);
 	// The circle of the same document, alone: x 10..30, 15..35 px up.
 	let circle = raster(&mut fonts, "B", false);
 	assert!(circle.color);
@@ -1433,6 +1456,7 @@ fn colr_gradients_span_the_glyph() {
 	colr.extend_from_slice(&1u32.to_be_bytes());
 	colr.extend_from_slice(&a.to_be_bytes());
 	colr.extend_from_slice(&10u32.to_be_bytes());
+	let paint = colr.len();
 	// PaintGlyph(A) of the PaintTransform after it.
 	colr.extend_from_slice(&[10, 0, 0, 6]);
 	colr.extend_from_slice(&a.to_be_bytes());
@@ -1474,6 +1498,15 @@ fn colr_gradients_span_the_glyph() {
 	assert!(r > 2 * b, "left half {:?}", half(false));
 	let [r, _, b] = half(true);
 	assert!(b > 2 * r, "right half {:?}", half(true));
+
+	// PaintComposite(Src) of the same paint on both sides. The pixels are
+	// unchanged, but Src requires the full painter instead of vector fills.
+	colr.splice(paint..paint, [32, 0, 0, 8, 1, 0, 0, 8]);
+	let font = with_table(&with_table(&plain, *b"COLR", &colr), *b"CPAL", &cpal);
+	fonts
+		.add_face_data("Complex COLR Test", font, (400.0, 400.0), false)
+		.unwrap();
+	assert_color_raster_placement_50(&mut fonts, "Complex COLR Test", &glyph);
 }
 
 /// Preserved-space paragraph style in `direction`.

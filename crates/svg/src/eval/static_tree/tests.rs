@@ -362,24 +362,96 @@ fn standalone_background_covers_the_viewport_not_just_the_viewbox() {
 }
 
 #[test]
-fn system_language_applies_to_the_root_and_matches_in_the_rfc_direction() {
+fn system_language_matches_user_tags_and_only_extends_them_at_subtag_boundaries() {
 	let options = Options { languages: vec!["en-US".into()], ..Options::default() };
 	let rejected = Tree::from_str(
-		r#"<svg systemLanguage="en-GB"><rect id="hidden" width="20" height="20"/></svg>"#,
+		r#"<svg systemLanguage="en"><rect id="hidden" width="20" height="20"/></svg>"#,
 		&options,
 	)
 	.unwrap();
 	assert!(rejected.node_by_id("hidden").is_none());
 	let accepted = Tree::from_str(
-		r#"<svg systemLanguage="en">
+		r#"<svg systemLanguage="en-us">
 			<rect id="british" systemLanguage="en-GB" width="20" height="20"/>
 			<rect id="american" systemLanguage="fr, EN-us" width="20" height="20"/>
+			<rect id="extended" systemLanguage="en-US-x-example" width="20" height="20"/>
 		</svg>"#,
 		&options,
 	)
 	.unwrap();
 	assert!(accepted.node_by_id("british").is_none());
 	assert!(accepted.node_by_id("american").is_some());
+	assert!(accepted.node_by_id("extended").is_some());
+
+	let tree = parse(
+		r#"<svg>
+			<rect id="british" systemLanguage="en-GB" width="20" height="20"/>
+			<rect id="american" systemLanguage="EN-us" width="20" height="20"/>
+			<rect id="empty" systemLanguage="" width="20" height="20"/>
+			<switch>
+				<rect id="whitespace" systemLanguage="  " width="20" height="20"/>
+				<rect id="no-boundary" systemLanguage="eng" width="20" height="20"/>
+				<rect id="selected" systemLanguage="en-US" width="20" height="20"/>
+				<rect id="fallback" width="20" height="20"/>
+			</switch>
+		</svg>"#,
+	);
+	for id in ["british", "american", "selected"] {
+		assert!(tree.node_by_id(id).is_some(), "{id}");
+	}
+	for id in ["empty", "whitespace", "no-boundary", "fallback"] {
+		assert!(tree.node_by_id(id).is_none(), "{id}");
+	}
+}
+
+#[test]
+fn use_ignores_symbol_transforms_but_keeps_viewbox_and_instance_placement() {
+	let tree = parse(
+		r##"<svg width="100" height="60">
+			<symbol id="attribute" transform="skewX(30)" viewBox="0 0 10 10">
+				<rect id="left" y="2" width="4" height="4"/>
+			</symbol>
+			<symbol id="property" style="transform:skewX(30deg)" viewBox="0 0 10 10">
+				<rect id="right" y="2" width="4" height="4"/>
+			</symbol>
+			<use href="#attribute" x="10" width="20" height="20" transform="translate(5)"/>
+			<use href="#property" x="45" width="20" height="20"/>
+		</svg>"##,
+	);
+	let left = path(&tree, "left");
+	assert_eq!(left.bounding_box.transform(&left.abs_transform), Rect::new(15.0, 4.0, 8.0, 8.0));
+	let right = path(&tree, "right");
+	assert_eq!(right.bounding_box.transform(&right.abs_transform), Rect::new(45.0, 4.0, 8.0, 8.0));
+}
+
+#[test]
+fn rectangle_coordinates_and_css_dimensions_agree_on_length_units() {
+	for (length, expected) in [
+		("1cM", 96.0 / 2.54),
+		("1Mm", 96.0 / 25.4),
+		("1Q", 96.0 / 101.6),
+		("1IN", 96.0),
+		("1pT", 96.0 / 72.0),
+		("1Pc", 16.0),
+		("1PX", 1.0),
+		("1eM", 20.0),
+		("1Ex", 10.0),
+		("1CH", 10.0),
+		("1ReM", 16.0),
+		("1vW", 2.0),
+		("1Vh", 1.0),
+		("1vMiN", 1.0),
+		("1VmAx", 2.0),
+	] {
+		let tree = parse(&format!(
+			r#"<svg width="200" height="100" font-size="16"><rect id="rect"
+				font-size="20" x="{length}" y="{length}" width="{length}" height="{length}"/></svg>"#
+		));
+		let rect = path(&tree, "rect").bounding_box;
+		for value in [rect.x, rect.y, rect.w, rect.h] {
+			assert!((value - expected).abs() < 0.001, "{length}: {rect:?}");
+		}
+	}
 }
 
 #[test]
@@ -682,6 +754,46 @@ fn use_context_pattern_is_shared_across_child_shapes_and_text() {
 		let tile = pattern(part.fill.as_ref().map(|fill| &fill.paint));
 		let to_root = part.abs_transform * tile.transform;
 		assert_eq!(to_root.transform_point2(Vec2::ZERO), Vec2::new(10.0, 0.0));
+	}
+}
+
+#[test]
+fn context_pattern_resolves_both_boxes_in_use_group_coordinates() {
+	let tree = parse(
+		r##"<svg width="100" height="100">
+			<pattern id="tile" patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox"
+				width=".2" height=".1">
+				<rect width=".1" height=".05"/>
+			</pattern>
+			<defs><g id="target" transform="rotate(-45)">
+				<rect id="one" width="10" height="10" fill="context-fill" stroke="context-stroke"/>
+				<rect id="two" x="20" y="20" width="10" height="10" fill="context-fill"/>
+			</g></defs>
+			<use id="instance" href="#target" x="10" fill="url(#tile)" stroke="url(#tile)"/>
+		</svg>"##,
+	);
+	let instance = group(&tree, "instance");
+	let one = shape(instance, "one");
+	let two = shape(instance, "two");
+	// The referenced group's local box is 30×30; its rotation yields
+	// a 30√2-by-30√2 box in the use, not the tight 30√2-by-10√2 outline.
+	let diagonal = std::f32::consts::SQRT_2;
+	for (part, brush) in [
+		(one, &one.fill.as_ref().unwrap().paint),
+		(one, &one.stroke.as_ref().unwrap().paint),
+		(two, &two.fill.as_ref().unwrap().paint),
+	] {
+		let tile = pattern(Some(brush));
+		assert!((tile.rect.w - 6.0 * diagonal).abs() < 0.001);
+		assert!((tile.rect.h - 3.0 * diagonal).abs() < 0.001);
+		let cell = tile.root.transform.transform_vector2(Vec2::new(0.1, 0.05));
+		assert!(cell.abs_diff_eq(Vec2::new(3.0, 1.5) * diagonal, 0.001));
+		let to_document = part.abs_transform * tile.transform;
+		assert!(
+			to_document
+				.translation
+				.abs_diff_eq(Vec2::new(10.0, 0.0), 0.001)
+		);
 	}
 }
 

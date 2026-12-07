@@ -54,6 +54,8 @@ pub struct Limits {
 }
 
 impl Limits {
+	/// Allocation budget for an interactive display raster.
+	pub const INTERACTIVE: Self = Self { side: 16_384, pixels: 16_000_000 };
 	/// Allow any region the rasterizer can address.
 	pub const NONE: Self = Self { side: u32::MAX, pixels: u64::MAX };
 }

@@ -674,14 +674,6 @@ impl RasterImage {
 		}
 	}
 
-	/// Retains premultiplied pixels and encodes them only if exported.
-	pub fn from_pixels_with_encoder(pixels: Pixels, encode: fn(&Pixels) -> Vec<u8>) -> Self {
-		Self {
-			encode: Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() })),
-			..Self::from_pixels(pixels)
-		}
-	}
-
 	/// Retains a glyph's intrinsic dimensions and loads its pixels on demand.
 	/// The loader also places the cropped pixels in the image's local units.
 	pub fn from_glyph(

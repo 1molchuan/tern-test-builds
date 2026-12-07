@@ -82,7 +82,7 @@ pub fn parse_length_or_pct_bbox(
 fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
 	// Units are ASCII identifiers. Lowercase on the stack, preserving the
 	// distinction between a number and a unitless percentage reference.
-	let mut lower = [0; 3];
+	let mut lower = [0; 4];
 	let bytes = lower.get_mut(..unit.len())?;
 	bytes.copy_from_slice(unit.as_bytes());
 	bytes.make_ascii_lowercase();
@@ -91,6 +91,7 @@ fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
 		b"pt" => n / 72.0 * ctx.dpi,
 		b"pc" => n / 6.0 * ctx.dpi,
 		b"mm" => n / 25.4 * ctx.dpi,
+		b"q" => n / 101.6 * ctx.dpi,
 		b"cm" => n / 2.54 * ctx.dpi,
 		b"in" => n * ctx.dpi,
 		b"em" => n * ctx.font_size,
@@ -100,6 +101,8 @@ fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
 		b"%" => n / 100.0 * ctx.percent_base(axis),
 		b"vw" => n / 100.0 * ctx.viewport.w,
 		b"vh" => n / 100.0 * ctx.viewport.h,
+		b"vmin" => n / 100.0 * ctx.viewport.w.min(ctx.viewport.h),
+		b"vmax" => n / 100.0 * ctx.viewport.w.max(ctx.viewport.h),
 		_ => return None,
 	})
 }

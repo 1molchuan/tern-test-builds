@@ -679,7 +679,8 @@ fn parse_primitive<H: Host>(
 			};
 			DiffuseLighting {
 				input: source(),
-				surface_scale: coordinate(Attr::SurfaceScale, Axis::Other, 1.0),
+				// Unlike light coordinates, surfaceScale is a height multiplier.
+				surface_scale: number(Attr::SurfaceScale, 1.0),
 				diffuse_constant: number(Attr::DiffuseConstant, 1.0).max(0.0),
 				lighting_color: eval::lighting_color(style).tree_color().0,
 				light_source,
@@ -691,9 +692,9 @@ fn parse_primitive<H: Host>(
 			};
 			SpecularLighting {
 				input: source(),
-				surface_scale: coordinate(Attr::SurfaceScale, Axis::Other, 1.0),
+				surface_scale: number(Attr::SurfaceScale, 1.0),
 				specular_constant: number(Attr::SpecularConstant, 1.0).max(0.0),
-				specular_exponent: number(Attr::SpecularExponent, 1.0),
+				specular_exponent: lighting_exponent(number(Attr::SpecularExponent, 1.0), true),
 				lighting_color: eval::lighting_color(style).tree_color().0,
 				light_source,
 			}
@@ -876,6 +877,14 @@ fn convolve_matrix<H: Host>(node: ElementRef<'_, H>, input: FilterInput) -> Opti
 	})
 }
 
+fn lighting_exponent(value: f32, allow_zero: bool) -> f32 {
+	if value > 0.0 || (allow_zero && value == 0.0) {
+		value
+	} else {
+		1.0
+	}
+}
+
 fn light_source<H: Host>(node: ElementRef<'_, H>, coords: Coordinates) -> Option<LightSource> {
 	for light in node.children() {
 		let pos =
@@ -897,7 +906,10 @@ fn light_source<H: Host>(node: ElementRef<'_, H>, coords: Coordinates) -> Option
 				points_at_x:         pos(Attr::PointsAtX, Axis::X),
 				points_at_y:         pos(Attr::PointsAtY, Axis::Y),
 				points_at_z:         pos(Attr::PointsAtZ, Axis::Other),
-				specular_exponent:   number_attr(light, Attr::SpecularExponent, 1.0),
+				specular_exponent:   lighting_exponent(
+					number_attr(light, Attr::SpecularExponent, 1.0),
+					false,
+				),
 				limiting_cone_angle: attr(light, Attr::LimitingConeAngle)
 					.as_deref()
 					.and_then(parse_number),
@@ -1003,6 +1015,71 @@ mod tests {
 			panic!("expected a filtered target")
 		};
 		&target.filters[0]
+	}
+
+	#[test]
+	fn spot_falloff_defaults_for_nonpositive_exponents_but_specular_lighting_accepts_zero() {
+		for (authored, spot, lighting) in [(-10, 1.0, 1.0), (0, 1.0, 0.0), (2, 2.0, 2.0)] {
+			let tree = parse(&format!(
+				r#"<svg width="20" height="20">
+					<filter id="f">
+						<feSpecularLighting specularExponent="{authored}">
+							<feSpotLight specularExponent="{authored}"/>
+						</feSpecularLighting>
+					</filter>
+					<rect id="target" width="10" height="10" filter="url(#f)"/>
+				</svg>"#
+			));
+			let FilterKind::SpecularLighting {
+				specular_exponent,
+				light_source: LightSource::Spot { specular_exponent: spot_exponent, .. },
+				..
+			} = &target_filter(&tree).primitives[0].kind
+			else {
+				panic!("expected specular lighting with a spot light");
+			};
+			assert_eq!((*spot_exponent, *specular_exponent), (spot, lighting));
+		}
+	}
+
+	#[test]
+	fn bounding_box_lights_use_offsets_and_normalized_diagonal() {
+		let tree = parse(
+			r#"<svg width="100" height="100">
+				<filter id="f" primitiveUnits="objectBoundingBox">
+					<feDiffuseLighting surfaceScale="2">
+						<fePointLight x=".5" y=".25" z=".5"/>
+					</feDiffuseLighting>
+					<feDiffuseLighting>
+						<feSpotLight x=".5" y=".25" z=".5"
+							pointsAtX=".75" pointsAtY=".5" pointsAtZ=".25"/>
+					</feDiffuseLighting>
+				</filter>
+				<rect id="target" x="10" y="20" width="30" height="40" filter="url(#f)"/>
+			</svg>"#,
+		);
+		let [point, spot] = target_filter(&tree).primitives.as_slice() else {
+			panic!("expected two lighting primitives");
+		};
+		let diagonal = 50.0 / std::f32::consts::SQRT_2;
+		let FilterKind::DiffuseLighting {
+			surface_scale,
+			light_source: LightSource::Point { x, y, z },
+			..
+		} = &point.kind
+		else {
+			panic!("expected point lighting");
+		};
+		assert_eq!((*surface_scale, *x, *y, *z), (2.0, 25.0, 30.0, diagonal * 0.5));
+		let FilterKind::DiffuseLighting {
+			light_source: LightSource::Spot { x, y, z, points_at_x, points_at_y, points_at_z, .. },
+			..
+		} = &spot.kind
+		else {
+			panic!("expected spot lighting");
+		};
+		assert_eq!((*x, *y, *z), (25.0, 30.0, diagonal * 0.5));
+		assert_eq!((*points_at_x, *points_at_y, *points_at_z), (32.5, 40.0, diagonal * 0.25));
 	}
 
 	#[test]
