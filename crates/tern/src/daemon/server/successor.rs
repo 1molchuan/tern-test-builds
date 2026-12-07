@@ -21,7 +21,8 @@
 //! what it starts answer for themselves and lose Tern's permissions (Local
 //! Network, Full Disk Access), and nothing can give them back. So an old
 //! daemon that started programs it handed on stays as a bare reaper
-//! ([`Reaper`]): it holds no descriptor, runs no thread but the one that
+//! ([`Reaper`]): it holds no descriptor but those system libraries guard for
+//! themselves ([`close_unguarded`]), runs no thread but the one that
 //! waits for those programs, serves nothing and writes nothing, and exits
 //! once they all ended. It marks itself beside the socket ([`reaping`]):
 //! where it was Tern's launch agent, launchd still takes it for the agent's
@@ -230,10 +231,11 @@ impl Reaper {
 	}
 
 	/// Becomes the bare reaper, the successor serving: every other thread
-	/// stops for good, every descriptor but the standard three closes, stop
-	/// signals end the process again, and it waits for its programs, then
-	/// exits. Nothing it calls from here allocates, locks or logs: a
-	/// stopped thread may hold the allocator's lock.
+	/// stops for good, every descriptor but the standard three and those
+	/// the system guards closes ([`close_unguarded`]), stop signals end the
+	/// process again, and it waits for its programs, then exits. Nothing it
+	/// calls from here allocates, locks or logs: a stopped thread may hold
+	/// the allocator's lock.
 	fn run(mut self) -> ! {
 		// SAFETY: asking for the size writes nothing.
 		let listed = unsafe {
@@ -268,12 +270,12 @@ impl Reaper {
 				fds.set_len(filled);
 				for info in &fds {
 					if info.proc_fd > 2 {
-						libc::close(info.proc_fd);
+						close_unguarded(info.proc_fd);
 					}
 				}
 			} else {
 				for fd in 3..libc::getdtablesize() {
-					libc::close(fd);
+					close_unguarded(fd);
 				}
 			}
 			while !self.programs.is_empty() {
@@ -319,6 +321,64 @@ unsafe fn stop_other_threads() {
 			if thread != me {
 				thread_suspend(thread);
 			}
+		}
+	}
+}
+
+// XNU's descriptor guards (`sys/guarded.h`, private, so libc does not
+// declare them). System libraries guard descriptors they own (libdispatch's
+// kqueues, Network's NECP descriptor); closing one without its guard kills
+// the process (`EXC_GUARD`).
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+	/// Swaps `fd`'s guard `guard` with flags `guardflags` (null and 0: it
+	/// has none) for `nguard` with `nguardflags` (null and 0: none).
+	fn change_fdguard_np(
+		fd: RawFd,
+		guard: *const u64,
+		guardflags: libc::c_uint,
+		nguard: *const u64,
+		nguardflags: libc::c_uint,
+		fdflagsp: *mut libc::c_int,
+	) -> libc::c_int;
+	/// Closes `fd`, guarded with `guard`.
+	fn guarded_close_np(fd: RawFd, guard: *const u64) -> libc::c_int;
+}
+
+/// A guard flag: `close` without the guard kills the process.
+#[cfg(target_os = "macos")]
+const GUARD_CLOSE: libc::c_uint = 1 << 0;
+/// A guard flag every guard needs: `dup` without the guard kills the process.
+#[cfg(target_os = "macos")]
+const GUARD_DUP: libc::c_uint = 1 << 1;
+
+/// Closes descriptor `fd` unless a system library guards it for itself
+/// ([`change_fdguard_np`]). Guarding it tells them apart: the kernel
+/// refuses one guarded already (`EINVAL`), which stays open, and guards
+/// only files, pipes, sockets, kqueues and NECP descriptors (`ENOTSUP`:
+/// unguarded, closes). A number not open (`EBADF`) is left alone. Calls
+/// nothing but the kernel, as [`Reaper::run`] needs.
+///
+/// # Safety
+/// Nothing may use `fd` again unless the system guards it.
+#[cfg(target_os = "macos")]
+unsafe fn close_unguarded(fd: RawFd) {
+	// Any id but zero.
+	let guard: u64 = 1;
+	// SAFETY: as the caller promises; both calls only read `guard`.
+	unsafe {
+		if change_fdguard_np(
+			fd,
+			std::ptr::null(),
+			0,
+			&raw const guard,
+			GUARD_CLOSE | GUARD_DUP,
+			std::ptr::null_mut(),
+		) == 0
+		{
+			guarded_close_np(fd, &raw const guard);
+		} else if *libc::__error() == libc::ENOTSUP {
+			libc::close(fd);
 		}
 	}
 }
@@ -713,6 +773,41 @@ mod tests {
 			*field = -1;
 		}
 		assert_eq!(taken, expected, "the rest of the handoff as sent");
+	}
+
+	/// The reaper closes what it holds but not a descriptor a system
+	/// library guards: closing that would kill it (`EXC_GUARD`) before it
+	/// reaped anything, and the programs it started would lose Tern's
+	/// privacy permissions.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn closing_leaves_guarded_descriptors_open() {
+		let (reader, writer) = std::io::pipe().expect("pipe");
+		let (guarded, plain) = (reader.into_raw_fd(), writer.into_raw_fd());
+		let guard: u64 = 7;
+		// SAFETY: guards a descriptor this test owns; reads `guard` only.
+		let set = unsafe {
+			change_fdguard_np(
+				guarded,
+				std::ptr::null(),
+				0,
+				&raw const guard,
+				GUARD_CLOSE | GUARD_DUP,
+				std::ptr::null_mut(),
+			)
+		};
+		assert_eq!(set, 0, "guards it: {}", io::Error::last_os_error());
+		// SAFETY: both are this test's; only the guarded one is used again.
+		unsafe {
+			close_unguarded(guarded);
+			close_unguarded(plain);
+		}
+		// SAFETY: asks for the flags of a descriptor number.
+		let open = |fd| unsafe { libc::fcntl(fd, libc::F_GETFD) } != -1;
+		assert!(open(guarded), "the guarded one stays open");
+		assert!(!open(plain), "the other closes");
+		// SAFETY: closes the guarded descriptor with its guard.
+		assert_eq!(unsafe { guarded_close_np(guarded, &raw const guard) }, 0);
 	}
 
 	/// An old daemon that never says go (it failed, or left) leaves the

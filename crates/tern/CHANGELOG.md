@@ -57,6 +57,10 @@ versions (`src/changelog.rs`).
 - Holding a chat's composer on iPhone raises its agents in one motion, as wide as the composer, instead of showing them, folding and rising again
 - The + in a chat's composer on iPhone is bigger and opens its menu on the first tap, even at its edges
 
+#### macOS
+
+- Programs that keep running through an update or restart no longer lose Local Network, Full Disk Access and Tern's other permissions
+
 ## 0.9.44
 
 ### Fixed
