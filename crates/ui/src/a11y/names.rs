@@ -162,16 +162,43 @@ pub(super) fn attr_text(n: &Node, name: crate::Atom) -> Option<Cow<'_, str>> {
 		.filter(|text| !text.trim().is_empty())
 }
 
+/// Accname's flat string, normalized as its parts arrive. An inline child
+/// needn't start a word, and whitespace at the very end isn't part of the name.
+#[derive(Default)]
+struct FlatText {
+	value: String,
+	space: bool,
+}
+
+impl FlatText {
+	fn push(&mut self, text: &str) {
+		if text.is_empty() {
+			return;
+		}
+		let mut words = text.split_whitespace();
+		if let Some(first) = words.next() {
+			if !self.value.is_empty() && (self.space || text.starts_with(char::is_whitespace)) {
+				self.value.push(' ');
+			}
+			self.value.push_str(first);
+			for word in words {
+				self.value.push(' ');
+				self.value.push_str(word);
+			}
+		}
+		self.space = text.ends_with(char::is_whitespace);
+	}
+
+	fn finish(self) -> Option<String> {
+		(!self.value.is_empty()).then_some(self.value)
+	}
+}
+
 /// `text` with whitespace runs collapsed to single spaces and trimmed.
 pub(super) fn collapse(text: &str) -> String {
-	let mut out = String::with_capacity(text.len());
-	for word in text.split_whitespace() {
-		if !out.is_empty() {
-			out.push(' ');
-		}
-		out.push_str(word);
-	}
-	out
+	let mut out = FlatText { value: String::with_capacity(text.len()), space: false };
+	out.push(text);
+	out.value
 }
 
 /// Whether element `n` and its subtree are hidden from the accessibility
@@ -209,10 +236,9 @@ pub(super) fn name(
 		_ => {},
 	}
 	if roles::from_content(role) {
-		let mut text = String::new();
+		let mut text = FlatText::default();
 		content(doc, names, id, id, &mut text);
-		let text = collapse(&text);
-		if !text.is_empty() {
+		if let Some(text) = text.finish() {
 			return Some(text);
 		}
 	}
@@ -235,23 +261,22 @@ fn referenced(
 	attr: crate::Atom,
 ) -> Option<String> {
 	let list = n.attr(attr).and_then(AttrValue::text)?;
-	let mut text = String::new();
+	let mut text = FlatText::default();
 	for target in list
 		.split_ascii_whitespace()
 		.filter_map(|id| refs.ids.get(id).copied())
 	{
 		let t = doc.node(target);
-		text.push(' ');
+		text.space = true;
 		if let Some(label) = attr_text(t, names.aria_label) {
-			text.push_str(&label);
+			text.push(&label);
 		} else if t.tag().is_some_and(Tag::is_text_field) {
-			text.push_str(&t.input.field().value);
+			text.push(&t.input.field().value);
 		} else {
 			content(doc, names, target, target, &mut text);
 		}
 	}
-	let text = collapse(&text);
-	(!text.is_empty()).then_some(text)
+	text.finish()
 }
 
 /// A text field's name: its `<label>` (by `for`, else the enclosing one),
@@ -265,10 +290,9 @@ fn field_name(doc: &Document, names: &Names, refs: &Refs, field: NodeId) -> Opti
 				.find(|&a| doc.node(a).tag() == Some(Tag::Label))
 		});
 	if let Some(label) = label {
-		let mut text = String::new();
+		let mut text = FlatText::default();
 		content(doc, names, label, field, &mut text);
-		let text = collapse(&text);
-		if !text.is_empty() {
+		if let Some(text) = text.finish() {
 			return Some(text);
 		}
 	}
@@ -281,7 +305,7 @@ fn field_name(doc: &Document, names: &Names, refs: &Refs, field: NodeId) -> Opti
 /// from content): text nodes, embedded names (`aria-label`, `alt`, a
 /// field's value), a space around block-level elements; skips `skip` (the
 /// field a `<label>` names).
-fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut String) {
+fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut FlatText) {
 	for &child in &doc.node(node).children {
 		let c = doc.node(child);
 		if c.pseudo.is_some() || child == skip {
@@ -289,7 +313,7 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 		}
 		let tag = match &c.kind {
 			NodeKind::Text(text) => {
-				out.push_str(text);
+				out.push(text);
 				continue;
 			},
 			NodeKind::Element(tag) => *tag,
@@ -302,21 +326,21 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 			Some(Keyword::Inline | Keyword::InlineBlock | Keyword::Contents)
 		);
 		if block {
-			out.push(' ');
+			out.space = true;
 		}
 		if let Some(label) = attr_text(c, names.aria_label) {
-			out.push_str(&label);
+			out.push(&label);
 		} else if tag == Tag::Img {
 			if let Some(alt) = attr_text(c, names.alt) {
-				out.push_str(&alt);
+				out.push(&alt);
 			}
 		} else if tag.is_text_field() {
-			out.push_str(&c.input.field().value);
+			out.push(&c.input.field().value);
 		} else if tag != Tag::Svg {
 			content(doc, names, child, skip, out);
 		}
 		if block {
-			out.push(' ');
+			out.space = true;
 		}
 	}
 }

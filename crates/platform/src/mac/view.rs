@@ -509,7 +509,6 @@ define_class!(
 			let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
 			self.update_contents_scale();
 			self.notify_resize(false);
-			self.ivars().accessibility.rescale(self);
 		}
 
 		#[unsafe(method(accessibilityChildren))]

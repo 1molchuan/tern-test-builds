@@ -2060,17 +2060,23 @@ impl<'a> Walk<'a> {
 			return;
 		};
 		let mut node = Node::new(role);
-		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, inner);
+		self.describe(&mut node, id, n, role);
 		let generic = role == Role::GenericContainer;
 		let anonymous = generic && !rootable && !ctx.item && silent(&node);
 		let child_ctx = if anonymous { inner } else { inner.exposed() };
+		// A flattened wrapper contributes only its children: don't compute
+		// its inline fragment bounds, scroll properties, states or actions.
+		// Text providers may still expose the node through their own runs.
+		if !anonymous || tag.is_text_field() || edit.is_some() || content.is_some() {
+			self.fill(&mut node, id, n, tag, role, listeners, focusable, inner);
+		}
 		let mut runs = Vec::new();
 		let mut painted = None;
 		let mut walked = false;
 		if tag.is_text_field() {
-			self.field(&mut node, id, n, disabled, &mut runs);
+			self.field(&mut node, id, n, &mut runs);
 		} else if let Some(edit) = edit {
-			walked = self.edit(&mut node, id, edit, disabled, child_ctx, moved, force, &mut runs);
+			walked = self.edit(&mut node, id, edit, child_ctx, moved, force, &mut runs);
 		} else if let Some(content) = content {
 			node.set_read_only();
 			painted = Some(self.painted_window(&mut node, id, content, &mut runs));
@@ -2110,8 +2116,36 @@ impl<'a> Walk<'a> {
 		}
 	}
 
-	/// Fills element `id`'s name, description, bounds, states and actions;
-	/// returns whether it is disabled.
+	/// The properties that decide whether a generic wrapper is silent.
+	fn describe(&self, node: &mut Node, id: NodeId, n: &DomNode, role: Role) {
+		let names = &self.names;
+		let refs = &self.cache.refs;
+		let name = names::name(self.doc, names, refs, id, role);
+		if let Some(description) = names::description(self.doc, names, refs, id, name.as_deref()) {
+			node.set_description(description);
+		}
+		if let Some(name) = name {
+			node.set_label(name);
+		}
+		let live = match keyword(n.attr(names.aria_live)).as_deref() {
+			Some("polite") => Some(Live::Polite),
+			Some("assertive") => Some(Live::Assertive),
+			Some("off") => Some(Live::Off),
+			_ => match role {
+				Role::Alert => Some(Live::Assertive),
+				Role::Status | Role::Log => Some(Live::Polite),
+				_ => None,
+			},
+		};
+		if let Some(live) = live {
+			node.set_live(live);
+		}
+		if is_true(n.attr(names.aria_busy)) {
+			node.set_busy();
+		}
+	}
+
+	/// Fills the remaining properties of a potentially exposed element.
 	#[expect(
 		clippy::too_many_arguments,
 		reason = "one element's facts, computed once by the caller"
@@ -2126,17 +2160,8 @@ impl<'a> Walk<'a> {
 		listeners: Listeners,
 		focusable: bool,
 		ctx: Ctx,
-	) -> bool {
-		let doc = self.doc;
+	) {
 		let names = self.names;
-		let refs = &self.cache.refs;
-		let name = names::name(doc, &names, refs, id, role);
-		if let Some(description) = names::description(doc, &names, refs, id, name.as_deref()) {
-			node.set_description(description);
-		}
-		if let Some(name) = name {
-			node.set_label(name);
-		}
 		if let Some(AttrValue::Str(author)) = n.attr(names.id) {
 			node.set_author_id(author.as_ref());
 		}
@@ -2167,7 +2192,6 @@ impl<'a> Walk<'a> {
 		node.add_action(Action::ScrollIntoView);
 		self.states(node, n, tag, role, disabled);
 		self.scrolling(node, id, n);
-		disabled
 	}
 
 	/// ARIA states and properties.
@@ -2270,26 +2294,10 @@ impl<'a> Walk<'a> {
 		if is_true(n.attr(names.aria_modal)) {
 			node.set_modal();
 		}
-		let live = match keyword(n.attr(names.aria_live)).as_deref() {
-			Some("polite") => Some(Live::Polite),
-			Some("assertive") => Some(Live::Assertive),
-			Some("off") => Some(Live::Off),
-			_ => match role {
-				Role::Alert => Some(Live::Assertive),
-				Role::Status | Role::Log => Some(Live::Polite),
-				_ => None,
-			},
-		};
-		if let Some(live) = live {
-			node.set_live(live);
-		}
 		let atomic =
 			boolean(n.attr(names.aria_atomic)).unwrap_or(matches!(role, Role::Alert | Role::Status));
 		if atomic {
 			node.set_live_atomic();
-		}
-		if is_true(n.attr(names.aria_busy)) {
-			node.set_busy();
 		}
 		if is_true(n.attr(names.aria_required))
 			|| (tag.is_text_field() && n.attr(names.required).is_some())
@@ -2350,14 +2358,7 @@ impl<'a> Walk<'a> {
 
 	/// A text field's value (masked when it holds a secret), placeholder,
 	/// selection, editing actions and text runs (into `out`).
-	fn field(
-		&mut self,
-		node: &mut Node,
-		id: NodeId,
-		n: &DomNode,
-		disabled: bool,
-		out: &mut Vec<(AkId, Node)>,
-	) {
+	fn field(&mut self, node: &mut Node, id: NodeId, n: &DomNode, out: &mut Vec<(AkId, Node)>) {
 		let names = self.names;
 		let input = n.input.field();
 		let masked = self.doc.is_secret(id);
@@ -2389,7 +2390,7 @@ impl<'a> Walk<'a> {
 			0,
 			(input.anchor, input.caret),
 		));
-		if !disabled {
+		if !node.is_disabled() {
 			node.add_action(Action::SetTextSelection);
 			if !node.is_read_only() {
 				node.add_action(Action::SetValue);
@@ -2414,7 +2415,6 @@ impl<'a> Walk<'a> {
 		node: &mut Node,
 		id: NodeId,
 		edit: &EditState,
-		disabled: bool,
 		ctx: Ctx,
 		moved: Moved,
 		force: bool,
@@ -2428,7 +2428,7 @@ impl<'a> Walk<'a> {
 			self.children(id, ctx, moved, force);
 			return true;
 		};
-		if !disabled {
+		if !node.is_disabled() {
 			node.add_action(Action::SetTextSelection);
 			if !read_only {
 				node.add_action(Action::ReplaceSelectedText);

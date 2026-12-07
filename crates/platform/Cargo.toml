@@ -87,7 +87,6 @@ stencil-sys.workspace = true
 stencil-thread.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-accesskit_macos.workspace = true
 aes-gcm = { workspace = true, optional = true }
 block2.workspace = true
 dispatch2.workspace = true

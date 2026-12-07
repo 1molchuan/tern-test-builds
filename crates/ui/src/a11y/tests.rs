@@ -745,6 +745,22 @@ fn name_precedence_follows_accname() {
 }
 
 #[test]
+fn content_names_join_inline_text_without_inventing_word_boundaries() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button, &[]);
+	app.ui.append_text(button, "  Re");
+	let inline = el(&mut app, button, Tag::Span, &[]);
+	app.ui.set_style(inline, "display:inline");
+	app.ui.append_text(inline, "ad\u{2003}");
+	app.ui.append_text(button, "\n  more");
+	let block = el(&mut app, button, Tag::Div, &[]);
+	app.ui.set_style(block, "display:block");
+	app.ui.append_text(block, "now ");
+	assert_eq!(node(&tree(&mut app), button).label(), Some("Read more now"));
+}
+
+#[test]
 fn hidden_subtrees_are_pruned() {
 	let mut app = app();
 	let body = app.ui.body();

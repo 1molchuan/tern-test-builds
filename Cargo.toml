@@ -120,12 +120,10 @@ stencil-webview = { path = "crates/webview" }
 stencil-window = { path = "crates/window" }
 tern-sdk = { path = "sdk/rust" }
 
-# Accessibility trees (stencil-ui builds them) and the platform adapters that
-# expose them to VoiceOver (AppKit) and UI Automation (Windows); the adapters'
-# tree (stencil-ui's tests apply its incremental updates to it).
+# stencil-ui's incremental accessibility updates feed a native AppKit bridge
+# and the Windows UI Automation adapter. UI tests use the reference consumer.
 accesskit = "0.25.2"
 accesskit_consumer = "0.39.2"
-accesskit_macos = "0.27.2"
 accesskit_windows = "0.35.2"
 # stencil-acp: the Agent Client Protocol's message types (serde only, no
 # JSON schema); `unstable_session_fork` for `session/fork`,
