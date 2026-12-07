@@ -69,8 +69,8 @@ impl Svg {
 		Self::parse_document(bytes, Options::default(), fonts)
 	}
 
-	/// Loads an SVG with the caller's options, supplying the app codec and text
-	/// fonts when absent.
+	/// Loads an SVG with the caller's options, supplying the app codec and any
+	/// fonts needed by the markup when absent.
 	///
 	/// # Errors
 	///
@@ -85,7 +85,7 @@ impl Svg {
 		fonts: Option<&SvgFonts>,
 	) -> Result<Self, Error> {
 		options.codec.get_or_insert_with(codec);
-		if options.typesetter.is_none() && SvgFonts::draws_text(bytes) {
+		if options.typesetter.is_none() && SvgFonts::needs_fonts(bytes) {
 			options.typesetter = Some(fonts.map_or_else(system_typesetter, SvgFonts::typesetter));
 		}
 		let tree = Tree::from_data(bytes, &options)?;

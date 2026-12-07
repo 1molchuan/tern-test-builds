@@ -1551,22 +1551,61 @@ fn lighting(
 	color: [u8; 3],
 	light: LightSource,
 ) -> Option<Pixmap> {
-	enum PreparedLight {
-		Distant(Vec3),
-		Point(Vec3),
-		Spot { origin: Vec3, direction: Vec3, focus: f32, cutoff: f32 },
+	let kernel = Lighting {
+		surface,
+		constant,
+		color: color.map(lighting_alpha),
+		flat: lighting_normal(surface, [0.0; 2]),
+	};
+	if constant == 0.0 || color == [0; 3] {
+		return fill_lighting(
+			bounds,
+			if exponent.is_some() {
+				[0; 4]
+			} else {
+				[0, 0, 0, 255]
+			},
+		);
 	}
-	// The engine uses absolute coordinates in the scaled local raster. The
+	if exponent == Some(0.0) && !matches!(light, LightSource::Spot { .. }) {
+		return fill_lighting(bounds, kernel.unfocused(1.0));
+	}
+
+	// Positions are in absolute coordinates in the scaled local raster. The
 	// filter region's origin cancels when subtracting the surface position.
-	let light = match light {
+	match light {
 		LightSource::Distant { azimuth, elevation } => {
 			let (sa, ca) = azimuth.to_radians().sin_cos();
 			let (se, ce) = elevation.to_radians().sin_cos();
-			PreparedLight::Distant(Vec3::new(ca * ce, sa * ce, se))
+			let light = Vec3::new(ca * ce, sa * ce, se);
+			let flat = surface == 0.0 || source.available.is_empty();
+			match exponent {
+				None => {
+					let shade = |normal: Vec3| kernel.diffuse(normal.dot(light).max(0.0), 1.0);
+					if flat {
+						return fill_lighting(bounds, shade(kernel.flat));
+					}
+					render_lighting(bounds, filter_region, source, |_, _, _, gradient| {
+						shade(kernel.normal(gradient))
+					})
+				},
+				Some(exponent) => {
+					let half = (light + Vec3::Z).normalize_or_zero();
+					let cutoff = kernel.specular_cutoff(exponent);
+					let shade = |normal: Vec3| kernel.specular(normal.dot(half), exponent, cutoff, 1.0);
+					if flat {
+						return fill_lighting(bounds, shade(kernel.flat));
+					}
+					render_lighting(bounds, filter_region, source, |_, _, _, gradient| {
+						shade(kernel.normal(gradient))
+					})
+				},
+			}
 		},
 		LightSource::Point { x, y, z } => {
 			let sz = scale.x.hypot(scale.y) / std::f32::consts::SQRT_2;
-			PreparedLight::Point(Vec3::new(x * scale.x, y * scale.y, z * sz))
+			let origin = Vec3::new(x * scale.x, y * scale.y, z * sz);
+			kernel.positional(bounds, filter_region, source, origin, exponent, |_| 1.0)
 		},
 		LightSource::Spot {
 			x,
@@ -1581,81 +1620,282 @@ fn lighting(
 			let sz = scale.x.hypot(scale.y) / std::f32::consts::SQRT_2;
 			let origin = Vec3::new(x * scale.x, y * scale.y, z * sz);
 			let target = Vec3::new(points_at_x * scale.x, points_at_y * scale.y, points_at_z * sz);
-			PreparedLight::Spot {
-				origin,
-				direction: (target - origin).normalize_or_zero(),
-				focus: specular_exponent,
-				cutoff: limiting_cone_angle.map_or(0.0, |a| a.to_radians().cos()),
-			}
-		},
-	};
-	let color = color.map(|v| f32::from(v) / 255.0);
-	let unfocused = exponent == Some(0.0);
-	let alpha = |x, y| f32::from(source.get(x, y)[3]) / 255.0;
-	generate(bounds, |x, y| {
-		let position = || Vec3::new(x as f32, y as f32, alpha(x, y) * surface);
-		let (l, attenuation) = match light {
-			PreparedLight::Distant(direction) => (direction, 1.0),
-			PreparedLight::Point(origin) => ((origin - position()).normalize_or_zero(), 1.0),
-			PreparedLight::Spot { origin, direction, focus, cutoff } => {
-				let l = (origin - position()).normalize_or_zero();
-				let cos = -l.dot(direction);
-				(
-					l,
-					if cos > 0.0 && cos >= cutoff {
-						cos.min(1.0).powf(focus)
-					} else {
-						0.0
-					},
-				)
-			},
-		};
-		let [r, g, b] = if unfocused {
-			// pow(x, 0) is 1, even when the surface faces away from the light.
-			// Limit the intensity before tinting to preserve the light's hue.
-			color.map(|v| byte(v * constant.min(1.0) * attenuation))
-		} else {
-			let left = if x > filter_region.x0 { x - 1 } else { x };
-			let right = if x < filter_region.x1 - 1 { x + 1 } else { x };
-			let top = if y > filter_region.y0 { y - 1 } else { y };
-			let bottom = if y < filter_region.y1 - 1 { y + 1 } else { y };
-			// At an edge, SVG's Sobel kernels omit the missing smoothing
-			// taps and use a one-sided difference along the affected axis.
-			let mut gx = 0.0;
-			let mut gy = 0.0;
-			for row in top..=bottom {
-				gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
-			}
-			for col in left..=right {
-				gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
-			}
-			let dx = 2.0 * gx / ((bottom - top + 2) * (right - left).max(1)) as f32;
-			let dy = 2.0 * gy / ((right - left + 2) * (bottom - top).max(1)) as f32;
-			let normal = Vec3::new(-surface * dx, -surface * dy, 1.0).normalize_or_zero();
-			let factor = if let Some(exponent) = exponent {
-				let half = (l + Vec3::Z).normalize_or_zero();
-				let dot = normal.dot(half);
-				if dot > 0.0 && l != Vec3::ZERO {
-					dot.min(1.0).powf(exponent)
+			let direction = (target - origin).normalize_or_zero();
+			let cutoff = limiting_cone_angle.map_or(0.0, |a| a.to_radians().cos());
+			kernel.positional(bounds, filter_region, source, origin, exponent, |light| {
+				let cos = -light.dot(direction);
+				if cos > 0.0 && cos >= cutoff {
+					lighting_pow(cos.min(1.0), specular_exponent)
 				} else {
 					0.0
 				}
-			} else {
-				normal.dot(l).max(0.0)
-			};
-			color.map(|v| byte(v * factor * constant * attenuation))
+			})
+		},
+	}
+}
+
+// Use the original rounded division, not a multiply by the rounded reciprocal.
+const LIGHTING_ALPHA: [f32; 256] = {
+	let mut values = [0.0; 256];
+	let mut i = 0;
+	while i < values.len() {
+		values[i] = i as f32 / 255.0;
+		i += 1;
+	}
+	values
+};
+
+#[inline]
+fn lighting_alpha(alpha: u8) -> f32 {
+	LIGHTING_ALPHA[usize::from(alpha)]
+}
+
+#[inline]
+fn lighting_pow(base: f32, exponent: f32) -> f32 {
+	// Other integer powers can round differently from a chain of products.
+	if exponent == 1.0 {
+		base
+	} else {
+		base.powf(exponent)
+	}
+}
+
+#[inline]
+fn lighting_normal(surface: f32, [dx, dy]: [f32; 2]) -> Vec3 {
+	let (nx, ny) = (-surface * dx, -surface * dy);
+	// The last term of the squared length is 1, so a positive reciprocal
+	// is necessarily finite. Keep Vec3's add order and reciprocal scaling.
+	let reciprocal = 1.0 / (nx * nx + ny * ny + 1.0).sqrt();
+	if reciprocal > 0.0 {
+		Vec3::new(nx * reciprocal, ny * reciprocal, reciprocal)
+	} else {
+		Vec3::ZERO
+	}
+}
+
+fn lighting_pixel<const SPECULAR: bool>([r, g, b]: [u8; 3]) -> Pixel {
+	[r, g, b, if SPECULAR { r.max(g).max(b) } else { 255 }]
+}
+
+fn fill_lighting(bounds: Bounds, pixel: Pixel) -> Option<Pixmap> {
+	let mut pixels = bounds.pixmap()?;
+	if pixel != [0; 4] {
+		pixels.data_mut().as_chunks_mut::<4>().0.fill(pixel);
+	}
+	Some(pixels)
+}
+
+struct Lighting {
+	surface:  f32,
+	constant: f32,
+	color:    [f32; 3],
+	flat:     Vec3,
+}
+
+impl Lighting {
+	#[inline]
+	fn normal(&self, gradient: [f32; 2]) -> Vec3 {
+		if gradient == [0.0; 2] {
+			self.flat
+		} else {
+			lighting_normal(self.surface, gradient)
+		}
+	}
+
+	#[inline]
+	fn diffuse(&self, factor: f32, attenuation: f32) -> Pixel {
+		lighting_pixel::<false>(
+			self
+				.color
+				.map(|v| byte(v * factor * self.constant * attenuation)),
+		)
+	}
+
+	const fn specular_cutoff(&self, exponent: f32) -> f32 {
+		// (15/16)^16 < 1/2, so the sharp highlight below this dot
+		// cuts off below a quarter byte even at constant 64.
+		if exponent >= 256.0 && self.constant <= 64.0 {
+			0.9375
+		} else {
+			0.0
+		}
+	}
+
+	#[inline]
+	fn specular(&self, dot: f32, exponent: f32, cutoff: f32, attenuation: f32) -> Pixel {
+		let cutoff = if attenuation > 1.0 { 0.0 } else { cutoff };
+		if dot > cutoff {
+			let factor = lighting_pow(dot.min(1.0), exponent);
+			lighting_pixel::<true>(
+				self
+					.color
+					.map(|v| byte(v * factor * self.constant * attenuation)),
+			)
+		} else {
+			[0; 4]
+		}
+	}
+
+	#[inline]
+	fn unfocused(&self, attenuation: f32) -> Pixel {
+		// pow(x, 0) is 1 even when the surface faces away from the light.
+		// Limit the intensity before tinting to preserve the light's hue.
+		lighting_pixel::<true>(
+			self
+				.color
+				.map(|v| byte(v * self.constant.min(1.0) * attenuation)),
+		)
+	}
+
+	fn positional(
+		&self,
+		bounds: Bounds,
+		filter_region: Bounds,
+		source: View<'_>,
+		origin: Vec3,
+		exponent: Option<f32>,
+		attenuation: impl Fn(Vec3) -> f32,
+	) -> Option<Pixmap> {
+		let direction = |x: i32, y: i32, alpha: f32| {
+			let position = Vec3::new(x as f32, y as f32, alpha * self.surface);
+			(origin - position).normalize_or_zero()
 		};
-		[
-			r,
-			g,
-			b,
-			if exponent.is_some() {
-				r.max(g).max(b)
-			} else {
-				255
+		match exponent {
+			None => render_lighting(bounds, filter_region, source, |x, y, alpha, gradient| {
+				let light = direction(x, y, alpha);
+				let attenuation = attenuation(light);
+				if attenuation == 0.0 {
+					return [0, 0, 0, 255];
+				}
+				self.diffuse(self.normal(gradient).dot(light).max(0.0), attenuation)
+			}),
+			Some(0.0) => generate(bounds, |x, y| {
+				let light = direction(x, y, lighting_alpha(source.get(x, y)[3]));
+				self.unfocused(attenuation(light))
+			}),
+			Some(exponent) => {
+				let cutoff = self.specular_cutoff(exponent);
+				render_lighting(bounds, filter_region, source, |x, y, alpha, gradient| {
+					let light = direction(x, y, alpha);
+					let attenuation = attenuation(light);
+					if attenuation == 0.0 || light == Vec3::ZERO {
+						return [0; 4];
+					}
+					let half = (light + Vec3::Z).normalize_or_zero();
+					self.specular(self.normal(gradient).dot(half), exponent, cutoff, attenuation)
+				})
 			},
-		]
-	})
+		}
+	}
+}
+
+const fn lighting_inset(bounds: Bounds) -> Bounds {
+	Bounds {
+		x0: bounds.x0.saturating_add(1),
+		y0: bounds.y0.saturating_add(1),
+		x1: bounds.x1.saturating_sub(1),
+		y1: bounds.y1.saturating_sub(1),
+	}
+}
+
+struct LightingColumn {
+	alpha: [f32; 3],
+	dy:    f32,
+}
+
+impl LightingColumn {
+	#[inline]
+	fn new(top: Pixel, middle: Pixel, bottom: Pixel) -> Self {
+		let alpha = [top[3], middle[3], bottom[3]].map(lighting_alpha);
+		Self { dy: alpha[2] - alpha[0], alpha }
+	}
+}
+
+fn render_lighting<F: FnMut(i32, i32, f32, [f32; 2]) -> Pixel>(
+	bounds: Bounds,
+	filter_region: Bounds,
+	source: View<'_>,
+	mut shade: F,
+) -> Option<Pixmap> {
+	let mut pixels = bounds.pixmap()?;
+	let width = pixels.width() as usize;
+	let interior = bounds
+		.intersect(lighting_inset(filter_region))
+		.intersect(lighting_inset(source.available));
+	let rows = pixels
+		.data_mut()
+		.as_chunks_mut::<4>()
+		.0
+		.chunks_exact_mut(width);
+	let alpha = |x, y| lighting_alpha(source.get(x, y)[3]);
+	let border = |shade: &mut F, row: &mut [Pixel], x0, y| {
+		for (i, pixel) in row.iter_mut().enumerate() {
+			let x = x0 + i as i32;
+			*pixel = shade(x, y, alpha(x, y), lighting_edge(filter_region, x, y, alpha));
+		}
+	};
+	if let Some(input) = source.pixels.filter(|_| !interior.is_empty()) {
+		let stride = input.width() as usize;
+		let input = input.data().as_chunks::<4>().0;
+		let start = pixel_index(source.bitmap, stride as u32, interior.x0 - 1, interior.y0 - 1) / 4;
+		let col = (interior.x0 - bounds.x0) as usize;
+		let len = (interior.x1 - interior.x0) as usize;
+		for (y, row) in (bounds.y0..bounds.y1).zip(rows) {
+			if !(interior.y0..interior.y1).contains(&y) {
+				border(&mut shade, row, bounds.x0, y);
+				continue;
+			}
+			let (left, row) = row.split_at_mut(col);
+			let (middle, right) = row.split_at_mut(len);
+			border(&mut shade, left, bounds.x0, y);
+			border(&mut shade, right, interior.x1, y);
+
+			let first = start + (y - interior.y0) as usize * stride;
+			let [top, center, bottom] =
+				[first, first + stride, first + 2 * stride].map(|i| &input[i..i + len + 2]);
+			let mut left = LightingColumn::new(top[0], center[0], bottom[0]);
+			let mut mid = LightingColumn::new(top[1], center[1], bottom[1]);
+			let incoming = top[2..].iter().zip(&center[2..]).zip(&bottom[2..]);
+			for ((x, out), ((t, c), b)) in (interior.x0..interior.x1).zip(middle).zip(incoming) {
+				let right = LightingColumn::new(*t, *c, *b);
+				let [tl, ml, bl] = left.alpha;
+				let [tr, mr, br] = right.alpha;
+				// Don't combine the Sobel sums in integer space: each
+				// difference was taken after rounding alpha to f32.
+				let gx = (tr - tl) + 2.0 * (mr - ml) + (br - bl);
+				let gy = left.dy + 2.0 * mid.dy + right.dy;
+				*out = shade(x, y, mid.alpha[1], [2.0 * gx / 8.0, 2.0 * gy / 8.0]);
+				left = mid;
+				mid = right;
+			}
+		}
+	} else {
+		for (y, row) in (bounds.y0..bounds.y1).zip(rows) {
+			border(&mut shade, row, bounds.x0, y);
+		}
+	}
+	Some(pixels)
+}
+
+fn lighting_edge(region: Bounds, x: i32, y: i32, alpha: impl Fn(i32, i32) -> f32) -> [f32; 2] {
+	let left = if x > region.x0 { x - 1 } else { x };
+	let right = if x < region.x1 - 1 { x + 1 } else { x };
+	let top = if y > region.y0 { y - 1 } else { y };
+	let bottom = if y < region.y1 - 1 { y + 1 } else { y };
+	// At an edge, SVG's Sobel kernels omit the missing smoothing
+	// taps and use a one-sided difference along the affected axis.
+	let mut gx = 0.0;
+	let mut gy = 0.0;
+	for row in top..=bottom {
+		gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
+	}
+	for col in left..=right {
+		gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
+	}
+	[
+		2.0 * gx / ((bottom - top + 2) * (right - left).max(1)) as f32,
+		2.0 * gy / ((right - left + 2) * (bottom - top).max(1)) as f32,
+	]
 }
 
 const LATTICE: usize = 256;
@@ -2488,6 +2728,167 @@ mod tests {
 		);
 		assert!(pixel(&expected, 10, 8)[0] > 0);
 		assert_eq!(actual.data, expected.data);
+	}
+
+	#[test]
+	fn specialized_lighting_matches_per_pixel_formulas() {
+		fn reference(
+			bounds: Bounds,
+			region: Bounds,
+			source: View<'_>,
+			scale: Vec2,
+			surface: f32,
+			constant: f32,
+			exponent: Option<f32>,
+			color: [u8; 3],
+			light: LightSource,
+		) -> Pixmap {
+			let alpha = |x, y| f32::from(source.get(x, y)[3]) / 255.0;
+			let color = color.map(|v| f32::from(v) / 255.0);
+			generate(bounds, |x, y| {
+				let sz = scale.x.hypot(scale.y) / std::f32::consts::SQRT_2;
+				let position = Vec3::new(x as f32, y as f32, alpha(x, y) * surface);
+				let (l, attenuation) = match light {
+					LightSource::Distant { azimuth, elevation } => {
+						let (sa, ca) = azimuth.to_radians().sin_cos();
+						let (se, ce) = elevation.to_radians().sin_cos();
+						(Vec3::new(ca * ce, sa * ce, se), 1.0)
+					},
+					LightSource::Point { x, y, z } => {
+						let origin = Vec3::new(x * scale.x, y * scale.y, z * sz);
+						((origin - position).normalize_or_zero(), 1.0)
+					},
+					LightSource::Spot {
+						x,
+						y,
+						z,
+						points_at_x,
+						points_at_y,
+						points_at_z,
+						specular_exponent,
+						limiting_cone_angle,
+					} => {
+						let origin = Vec3::new(x * scale.x, y * scale.y, z * sz);
+						let target =
+							Vec3::new(points_at_x * scale.x, points_at_y * scale.y, points_at_z * sz);
+						let l = (origin - position).normalize_or_zero();
+						let cos = -l.dot((target - origin).normalize_or_zero());
+						let cutoff = limiting_cone_angle.map_or(0.0, |a| a.to_radians().cos());
+						let attenuation = if cos > 0.0 && cos >= cutoff {
+							cos.min(1.0).powf(specular_exponent)
+						} else {
+							0.0
+						};
+						(l, attenuation)
+					},
+				};
+				let [r, g, b] = if exponent == Some(0.0) {
+					color.map(|v| byte(v * constant.min(1.0) * attenuation))
+				} else {
+					let left = if x > region.x0 { x - 1 } else { x };
+					let right = if x < region.x1 - 1 { x + 1 } else { x };
+					let top = if y > region.y0 { y - 1 } else { y };
+					let bottom = if y < region.y1 - 1 { y + 1 } else { y };
+					let mut gx = 0.0;
+					let mut gy = 0.0;
+					for row in top..=bottom {
+						gx += (if row == y { 2.0 } else { 1.0 }) * (alpha(right, row) - alpha(left, row));
+					}
+					for col in left..=right {
+						gy += (if col == x { 2.0 } else { 1.0 }) * (alpha(col, bottom) - alpha(col, top));
+					}
+					let dx = 2.0 * gx / ((bottom - top + 2) * (right - left).max(1)) as f32;
+					let dy = 2.0 * gy / ((right - left + 2) * (bottom - top).max(1)) as f32;
+					let normal = Vec3::new(-surface * dx, -surface * dy, 1.0).normalize_or_zero();
+					let factor = if let Some(exponent) = exponent {
+						let dot = normal.dot((l + Vec3::Z).normalize_or_zero());
+						if dot > 0.0 && l != Vec3::ZERO {
+							dot.min(1.0).powf(exponent)
+						} else {
+							0.0
+						}
+					} else {
+						normal.dot(l).max(0.0)
+					};
+					color.map(|v| byte(v * factor * constant * attenuation))
+				};
+				[
+					r,
+					g,
+					b,
+					if exponent.is_some() {
+						r.max(g).max(b)
+					} else {
+						255
+					},
+				]
+			})
+			.unwrap()
+		}
+
+		let lights = [
+			LightSource::Distant { azimuth: 125.0, elevation: 25.0 },
+			LightSource::Point { x: 0.0, y: 8.0, z: 2.5 },
+			LightSource::Spot {
+				x:                   -0.5,
+				y:                   8.0,
+				z:                   4.0,
+				points_at_x:         1.0,
+				points_at_y:         6.0,
+				points_at_z:         0.0,
+				specular_exponent:   2.25,
+				limiting_cone_angle: Some(36.0),
+			},
+		];
+		let scale = Vec2::new(1.25, 0.75);
+		let color = [211, 73, 137];
+		for (width, height) in [(7, 6), (2, 5), (5, 1), (1, 1)] {
+			let region = Bounds::with_size([-3, 3], width, height);
+			let mut pixmap = region.pixmap().unwrap();
+			for (i, pixel) in pixmap
+				.data_mut()
+				.as_chunks_mut::<4>()
+				.0
+				.iter_mut()
+				.enumerate()
+			{
+				let (x, y) = (i % width as usize, i / width as usize);
+				pixel[3] = if (2..=4).contains(&x) && (2..=4).contains(&y) {
+					71
+				} else {
+					(37 * i + 19 * y) as u8
+				};
+			}
+			let clipped = Bounds { x0: region.x0 + 1, y1: region.y1 - 1, ..region };
+			for (bounds, source) in [
+				(region, View::new(pixmap.as_ref(), region, region)),
+				(region, View::new(pixmap.as_ref(), region, clipped).alpha_only()),
+				(clipped, View::new(pixmap.as_ref(), region, region)),
+			] {
+				if bounds.is_empty() {
+					continue;
+				}
+				for light in lights {
+					for exponent in [None, Some(0.0), Some(1.0), Some(10.0), Some(256.0)] {
+						for surface in [-2.75, 0.0, 3.25] {
+							let constant = 5.0;
+							let actual = lighting(
+								bounds, region, source, scale, surface, constant, exponent, color, light,
+							)
+							.unwrap();
+							let expected = reference(
+								bounds, region, source, scale, surface, constant, exponent, color, light,
+							);
+							assert_eq!(
+								actual.data(),
+								expected.data(),
+								"{width}×{height}, {light:?}, exponent {exponent:?}, surface {surface}",
+							);
+						}
+					}
+				}
+			}
+		}
 	}
 
 	#[test]

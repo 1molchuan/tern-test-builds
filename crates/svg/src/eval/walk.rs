@@ -24,7 +24,7 @@ pub struct Evaluator<'doc, H: Host> {
 	pub(super) host:       &'doc H,
 	pub(super) root:       H::Node,
 	pub(super) root_style: H::Computed<'doc>,
-	units:                 UnitsContext,
+	units:                 UnitsContext<'static>,
 	pub(super) view:       geometry::View,
 	pub(super) references: References<H::Node>,
 	remaining:             Cell<usize>,
@@ -32,7 +32,7 @@ pub struct Evaluator<'doc, H: Host> {
 }
 
 pub(super) struct Environment<'a, P> {
-	pub(super) units:         UnitsContext,
+	pub(super) units:         UnitsContext<'a>,
 	pub(super) absolute:      Affine2,
 	pub(super) world:         Affine2,
 	pub(super) depth:         usize,
@@ -89,7 +89,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			units.viewport = rect.size();
 		}
 		let root_style = host.style(root, None, &units, false);
-		units = style_units(units, &root_style);
+		let mut units = style_units(units, &root_style).without_styles();
 		units.root_font_size = units.font_size;
 		Ok(Self {
 			host,
@@ -113,9 +113,17 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		intrinsic_size(
 			&self.element(self.root),
 			eval::dimensions(&self.root_style),
-			&self.units,
+			&self.root_units(),
 			self.view,
 		)
+	}
+
+	fn root_units(&self) -> UnitsContext<'_> {
+		UnitsContext {
+			font_style: Some(&self.root_style),
+			root_style: Some(&self.root_style),
+			..self.units
+		}
 	}
 
 	/// Evaluates the root and all referenced resources into a sink's content
@@ -150,7 +158,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let env = Environment {
 			units:         UnitsContext {
 				viewport: view.map_or(Size::ZERO, |view| view.vp),
-				..self.units
+				..self.root_units()
 			},
 			absolute:      root.world * transform,
 			world:         root.world * transform,
@@ -260,8 +268,8 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 	pub(super) fn definition_style_with(
 		&self,
 		node: H::Node,
-		mut units: UnitsContext,
-		mut advance: impl FnMut(UnitsContext, &H::Computed<'doc>) -> UnitsContext,
+		units: UnitsContext<'_>,
+		mut advance: impl for<'a> FnMut(UnitsContext<'a>, &'a H::Computed<'doc>) -> UnitsContext<'a>,
 	) -> H::Computed<'doc> {
 		let mut chain = SmallVec::<[H::Node; 8]>::new();
 		let mut current = node;
@@ -278,7 +286,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let mut computed = None;
 		for node in chain.into_iter().rev() {
 			let parent = computed.as_ref().unwrap_or(&self.root_style);
-			units = advance(units, parent);
+			let units = advance(units, parent);
 			computed = Some(self.style(node, parent, &units, false));
 		}
 		computed.expect("at least one definition element")
@@ -356,12 +364,16 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if !eval::display(&style) {
 			return;
 		}
-		let env = Environment { units: style_units(env.units, &style), ..env };
 		let transform = if kind == E::Symbol {
 			Affine2::IDENTITY
 		} else {
 			self.transform(node, &style)
 		};
+		if kind == E::Text {
+			self.text(draw, out, node, style, env.transformed(transform), transform);
+			return;
+		}
+		let env = Environment { units: style_units(env.units, &style), ..env };
 		match kind {
 			E::G | E::A | E::Switch => {
 				let env = env.transformed(transform);
@@ -430,7 +442,6 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			},
 			E::Use => self.instance(draw, out, node, &style, env, transform),
 			E::Image if !env.clip_only => self.image(draw, out, node, &style, env, transform),
-			E::Text => self.text(draw, out, node, style, env.transformed(transform), transform),
 			_ => {
 				if let Some(shape) = shape_kind(kind) {
 					self.shape(draw, out, node, shape, &style, env.transformed(transform), transform);
@@ -593,6 +604,11 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		units: UnitsContext,
 	) -> Option<Path> {
 		let shape = shape_kind(self.host.kind(node))?;
+		let units = if matches!(shape, Shape::Path | Shape::Polyline | Shape::Polygon) {
+			geometry::css_units(Size::default(), 0.0)
+		} else {
+			style_units(units, style)
+		};
 		let input = Outline {
 			shape,
 			size: if shape == Shape::Rect {
@@ -605,11 +621,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			} else {
 				[None; 2]
 			},
-			units: if matches!(shape, Shape::Path | Shape::Polyline | Shape::Polygon) {
-				geometry::css_units(Size::default(), 0.0)
-			} else {
-				geometry::font_units(units, style.font_size())
-			},
+			units,
 		};
 		self.host.outline(node, input, || {
 			use crate::units::Axis;
@@ -1090,6 +1102,8 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if !self.references.is_empty() || env.context.is_some() {
 			return None;
 		}
+		// Metric-dependent lengths use the definition's own style and the
+		// root style. Neither is inherited from the referencing element.
 		let u = env.units;
 		Some(ResourceKey {
 			node,
@@ -1124,9 +1138,9 @@ pub(super) fn intrinsic_size(
 	geometry::positive_size(size).then_some(size)
 }
 
-pub(super) fn style_units(units: UnitsContext, style: &impl Style) -> UnitsContext {
+pub(super) fn style_units<'a>(units: UnitsContext<'a>, style: &'a impl Style) -> UnitsContext<'a> {
 	let font_size = style.font_size();
-	UnitsContext { font_size, x_height: font_size * 0.5, ..units }
+	UnitsContext { font_size, x_height: font_size * 0.5, font_style: Some(style), ..units }
 }
 
 pub(super) fn clips_overflow(style: &impl Style) -> bool {

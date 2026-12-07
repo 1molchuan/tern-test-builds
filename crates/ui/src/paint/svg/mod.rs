@@ -153,7 +153,7 @@ fn viewport(
 	root: NodeId,
 	g: &geometry::BoxGeom,
 	world: Affine2,
-) -> (RootViewport, UnitsContext) {
+) -> (RootViewport, UnitsContext<'static>) {
 	let n = doc.node(root);
 	let l = &n.layout;
 	let size = Size::new(
@@ -167,13 +167,15 @@ fn viewport(
 	(RootViewport { rect, zoom, world, transform_root: false, clip_root: false }, units)
 }
 
-fn units(viewport: Size, font_size: f32) -> UnitsContext {
+fn units(viewport: Size, font_size: f32) -> UnitsContext<'static> {
 	UnitsContext {
 		viewport,
 		dpi: 96.0,
 		font_size,
 		root_font_size: font_size,
 		x_height: font_size * 0.5,
+		font_style: None,
+		root_style: None,
 	}
 }
 

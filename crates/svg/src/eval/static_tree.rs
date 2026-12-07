@@ -20,6 +20,7 @@ use super::{
 	GradientStep, GroupKind, GroupStep, Host, ImageStep, MaskStep, PatternStep, Placement,
 	ResolvedFilter, ResourceKey, RootViewport, ShapeStep, Shaper, Sink, StyleColor, TextStep,
 	geometry,
+	style::dimensions as computed_dimensions,
 	walk::{MAX_NODES, intrinsic_size, stroke_pad},
 };
 use crate::{
@@ -221,7 +222,7 @@ pub fn build_tree(doc: &Document<'_>, options: &Options<'_>) -> Result<Tree, Err
 		..geometry::css_units(options.default_size, options.font_size)
 	};
 	let svg = Evaluator::new(&host, root.id(), units)?;
-	let size = svg.intrinsic_size().ok_or(Error::InvalidSize)?;
+	let mut size = svg.intrinsic_size().ok_or(Error::InvalidSize)?;
 	let mut shaping = options
 		.typesetter
 		.as_deref()
@@ -236,6 +237,15 @@ pub fn build_tree(doc: &Document<'_>, options: &Options<'_>) -> Result<Tree, Err
 	};
 	let mut root = *root;
 	root.recompute_bounds();
+	if svg.view.is_none() && computed_dimensions(&svg.root_style) == [None, None] {
+		// Keep the initial viewport as the percentage basis, but size the
+		// output to the content's far edges in document coordinates.
+		let bounds = root.abs_bounding_box;
+		let measured = Size::new(bounds.right(), bounds.bottom());
+		if geometry::positive_size(measured) {
+			size = measured;
+		}
+	}
 	Ok(Tree { size, root })
 }
 

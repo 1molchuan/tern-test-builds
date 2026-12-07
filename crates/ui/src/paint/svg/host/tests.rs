@@ -1,6 +1,6 @@
 use stencil_math::Vec2;
 use stencil_path::{PathBuilder, Seg};
-use stencil_svg::eval::{Evaluator, RootViewport};
+use stencil_svg::eval::{Evaluator, RootViewport, Shape, dimensions, radii};
 
 use super::*;
 use crate::paint::svg::{scene::Scratch, units};
@@ -83,11 +83,34 @@ fn a_changed_geometry_attribute_rebuilds_the_outline() {
 		}
 		let cursor = Cursor::default();
 		let dom = Dom { doc: &doc, root: svg, paths: &kept, text: &cursor };
-		let input = kept.borrow()[&node]
-			.shape
-			.as_ref()
-			.expect("a kept outline")
-			.input;
+		let bases = units(vp, 16.0);
+		let root_style = dom.style(svg, None, &bases, false);
+		let style = dom.style(node, Some(&root_style), &bases, false);
+		let shape = match tag {
+			Tag::Circle => Shape::Circle,
+			Tag::Rect => Shape::Rect,
+			Tag::Line => Shape::Line,
+			Tag::Path => Shape::Path,
+			_ => unreachable!("the retained outline cases above"),
+		};
+		let font_size = style.font_size();
+		let input = Outline {
+			shape,
+			size: if shape == Shape::Rect { dimensions(&style) } else { [None; 2] },
+			radii: if shape == Shape::Rect { radii(&style) } else { [None; 2] },
+			units: if shape == Shape::Path {
+				units(Size::ZERO, 0.0)
+			} else {
+				UnitsContext {
+					font_size,
+					root_font_size: root_style.font_size(),
+					x_height: font_size * 0.5,
+					font_style: Some(&style),
+					root_style: Some(&root_style),
+					..bases
+				}
+			},
+		};
 		let mut scratch = PathBuilder::default();
 		let path = dom
 			.outline(node, input, || {

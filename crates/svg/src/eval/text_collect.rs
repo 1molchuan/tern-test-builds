@@ -4,9 +4,9 @@
 use std::{mem, ops::Range, sync::Arc};
 
 use stencil_color::Rgba;
-use stencil_css::{Keyword as K, Property as P, Value};
+use stencil_css::{Keyword as K, Property as P};
 use stencil_math::{Affine2, Rect};
-use stencil_path::{FillRule, PathBuilder};
+use stencil_path::{FillRule, PathBuilder, Seg};
 
 use super::{
 	self as eval, Attr, DecorationLines, Draw, Element, ElementRef, Evaluator, GroupKind, Host,
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
 	text::{
-		self, CharPosition, DecorationPaint, Shaper, TextDecoration, TextInput, TextLength,
+		self, CharPosition, DecorationPaint, Shaper, TextDecoration, TextInput, TextLength, TextPath,
 		TextPathInput, TextPathOffset, TextSpanInput, TextWritingMode,
 	},
 	units::{Axis, UnitsContext, parse_length, parse_length_list, parse_number, parse_number_list},
@@ -58,15 +58,14 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		decoration.apply(&style, 0);
 		content.styles.push(RunStyle {
 			node,
-			units: env.units,
-			path: None,
+			units: env.units.without_font_style(),
+			path: TextPath::Linear,
 			opacity: 1.0,
-			// A run accumulates shifts below <text>, not on <text> itself.
-			baseline_shift: BaselineShift::default(),
+			baseline_shift: baseline_shift(&style, shaping),
 			decoration,
 			style,
 		});
-		self.text_children(node, 0, env.depth, env.instance, &mut content);
+		self.text_children(node, 0, env.depth, env.instance, &mut content, shaping);
 		let TextContent { text, mut runs, positions, styles, lengths, .. } = content;
 		let root = &styles[0].style;
 		let mut input = TextInput::<S::Paint> {
@@ -82,16 +81,13 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			lengths,
 			spans: runs
 				.iter_mut()
-				.map(|(range, index)| styles[*index].span(mem::take(range), shaping))
+				.map(|(range, index)| styles[*index].span(mem::take(range)))
 				.collect(),
 			id: String::new(),
 		};
-		let Some(layout) = text::position_text(
-			&input,
-			draw.shaping.as_deref_mut().expect("a shaping backend"),
-			env.absolute,
-			draw.sink.text_clusters(),
-		) else {
+		let Some(layout) =
+			text::position_text(&input, shaping, env.absolute, draw.sink.text_clusters())
+		else {
 			return;
 		};
 		let bbox = layout.bounding_box();
@@ -101,7 +97,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			.zip(runs)
 			.map(|(span, (_, index))| {
 				let data = &styles[index];
-				let view = Environment { units: data.units, ..env };
+				let view = Environment { units: data.units(), ..env };
 				self.text_paint(draw, span, &data.style, bbox, view);
 				if !env.clip_only {
 					for (paint, source) in span
@@ -115,7 +111,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 							continue;
 						}
 						let owner = &styles[source.owner];
-						let owner_env = Environment { units: owner.units, ..env };
+						let owner_env = Environment { units: owner.units(), ..env };
 						let rule = eval::fill_rule(&owner.style, P::FillRule);
 						let fill = if let Some(color) = source.color {
 							Some(ResolvedFill {
@@ -159,7 +155,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				node,
 				root,
 				GroupKind::Leaf,
-				env,
+				Environment { units: styles[0].units(), ..env },
 				transform,
 				body,
 				Some(bbox),
@@ -174,15 +170,16 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		index: usize,
 		depth: usize,
 		instance: bool,
-		content: &mut TextContent<H::Node, H::Computed<'doc>>,
+		content: &mut TextContent<'_, H::Node, H::Computed<'doc>>,
+		shaping: &mut (impl Shaper + ?Sized),
 	) {
 		let run = &content.styles[index];
 		let units = run.units;
-		let on_path = run.path.is_some();
+		let on_path = !matches!(run.path, TextPath::Linear);
 		let preserve = eval::preserves_spaces(&run.style);
 		let element = self.element(node);
 		let kind = self.host.kind(node);
-		let positions = PositionList::new(element, units, kind == Element::TextPath);
+		let positions = PositionList::new(element, run.units(), kind == Element::TextPath);
 		let has_positions = !positions.is_empty();
 		if has_positions {
 			let start = content.positions.len() + usize::from(content.pending.is_some());
@@ -210,24 +207,22 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				continue;
 			}
 			if !matches!(kind, Element::Tspan | Element::A | Element::TextPath | Element::Tref)
-				|| (kind == Element::TextPath && on_path)
+				|| (kind == Element::TextPath && self.host.kind(node) != Element::Text)
 				|| !self.conditions(child)
 				|| !self.visit(depth + 1)
 			{
 				continue;
 			}
 			let parent = &content.styles[index];
-			let style = self.style(child, &parent.style, &units, instance);
+			let style = self.style(child, &parent.style, &parent.units(), instance);
 			if !eval::display(&style) {
 				continue;
 			}
 			let child_units = style_units(units, &style);
-			let new_path = kind == Element::TextPath;
-			let path = if new_path {
-				let Some(path) = self.text_path(child, &child_units) else {
-					continue;
-				};
-				Some(Arc::new(path))
+			let path = if kind == Element::TextPath {
+				self
+					.text_path(child, &child_units)
+					.map_or(TextPath::Invalid, |path| TextPath::Path(Arc::new(path)))
 			} else {
 				parent.path.clone()
 			};
@@ -236,23 +231,26 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			decoration.apply(&style, child_index);
 			let run = RunStyle {
 				node: child,
-				units: child_units,
+				units,
 				path,
 				opacity: parent.opacity * eval::opacity(&style, P::Opacity),
-				baseline_shift: parent.baseline_shift.with_style(&style),
+				baseline_shift: parent.baseline_shift + baseline_shift(&style, shaping),
 				decoration,
 				style,
 			};
 			content.styles.push(run);
-			self.text_children(child, child_index, depth + 1, instance, content);
+			self.text_children(child, child_index, depth + 1, instance, content, shaping);
 		}
 		if has_positions {
 			content.lists.pop();
 		}
 		if start < content.text.len()
 			&& let Some(length) = element.attr(Attr::TextLength)
-			&& let Some(length) =
-				parse_length(&length, if content.vertical { Axis::Y } else { Axis::X }, &units)
+			&& let Some(length) = parse_length(
+				&length,
+				if content.vertical { Axis::Y } else { Axis::X },
+				&content.styles[index].units(),
+			)
 			&& length >= 0.0
 			&& length.is_finite()
 		{
@@ -274,7 +272,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		preserve: bool,
 		on_path: bool,
 		depth: usize,
-		content: &mut TextContent<H::Node, H::Computed<'doc>>,
+		content: &mut TextContent<'_, H::Node, H::Computed<'doc>>,
 	) {
 		if !self.visit(depth) {
 			return;
@@ -325,6 +323,19 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				.filter(|length| length.is_finite() && *length > 0.0);
 			(path.transformed(&transform)?, length)
 		};
+		let mut from = Default::default();
+		if !path.segs().iter().any(|&segment| match segment {
+			Seg::Move(point) => {
+				from = point;
+				false
+			},
+			Seg::Line(point) => point != from,
+			Seg::Quad(control, point) => control != from || point != from,
+			Seg::Cubic(first, second, point) => first != from || second != from || point != from,
+			Seg::Close => false,
+		}) {
+			return None;
+		}
 		let start_offset = element
 			.attr(Attr::StartOffset)
 			.and_then(|offset| {
@@ -389,59 +400,46 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 	}
 }
 
-#[derive(Clone, Copy, Default)]
-struct BaselineShift {
-	length: f32,
-	sub:    u32,
-	super_: u32,
-}
-
-impl BaselineShift {
-	fn with_style(mut self, style: &impl Style) -> Self {
-		match style.get(P::BaselineShift) {
-			Value::Keyword(K::Sub) => self.sub += 1,
-			Value::Keyword(K::Super) => self.super_ += 1,
-			Value::Length(_) => self.length += eval::baseline_shift(style, style.font_size()),
-			_ => {},
-		}
-		self
+fn baseline_shift(style: &impl Style, shaping: &mut (impl Shaper + ?Sized)) -> f32 {
+	let direction = match eval::keyword(style, P::BaselineShift) {
+		Some(K::Sub) => -1.0,
+		Some(K::Super) => 1.0,
+		Some(K::Baseline) => return 0.0,
+		_ => return eval::length(style, P::BaselineShift, style.font_size()).unwrap_or_default(),
+	};
+	let mut font = eval::font(style);
+	if let Some(fallback) = shaping.default_family()
+		&& !font.families.contains(fallback)
+	{
+		font.families.push(fallback.clone());
 	}
+	let metrics = shaping.metrics(None, &font, style.font_size());
+	direction * f32::midpoint(metrics.ascent, metrics.descent)
 }
 
-struct RunStyle<N, C> {
+struct RunStyle<'u, N, C> {
 	node:           N,
 	style:          C,
-	units:          UnitsContext,
-	path:           Option<Arc<TextPathInput>>,
+	units:          UnitsContext<'u>,
+	path:           TextPath,
 	opacity:        f32,
 	decoration:     Decoration,
-	baseline_shift: BaselineShift,
+	baseline_shift: f32,
 }
 
-impl<N, C: Style> RunStyle<N, C> {
-	fn span<Server>(
-		&self,
-		range: Range<usize>,
-		shaping: &mut (impl Shaper + ?Sized),
-	) -> TextSpanInput<Server> {
+impl<N, C: Style> RunStyle<'_, N, C> {
+	fn units(&self) -> UnitsContext<'_> {
+		style_units(self.units, &self.style)
+	}
+
+	fn span<Server>(&self, range: Range<usize>) -> TextSpanInput<Server> {
 		let style = &self.style;
-		let font = eval::font(style);
-		let font_size = style.font_size();
-		let BaselineShift { length, sub, super_ } = self.baseline_shift;
-		let mut baseline_shift = length;
-		if sub != 0 || super_ != 0 {
-			// All script keywords in the ancestry use the run's font metrics.
-			let metrics = shaping.metrics(None, &font, font_size);
-			// Match resvg's em-based offsets for fonts without OS/2 metrics.
-			baseline_shift -= sub as f32 * metrics.subscript_offset.unwrap_or(font_size / 0.2);
-			baseline_shift += super_ as f32 * metrics.superscript_offset.unwrap_or(font_size / 0.4);
-		}
 		let [underline, overline, line_through] =
 			self.decoration.sources.map(|source| source.is_some());
 		TextSpanInput {
 			range,
-			font,
-			font_size,
+			font: eval::font(style),
+			font_size: style.font_size(),
 			letter_spacing: eval::spacing(style, P::LetterSpacing),
 			word_spacing: eval::spacing(style, P::WordSpacing),
 			visible: eval::visible(style),
@@ -452,7 +450,7 @@ impl<N, C: Style> RunStyle<N, C> {
 			text_anchor: eval::text_anchor(style),
 			dominant_baseline: eval::dominant_baseline(style),
 			alignment_baseline: eval::alignment_baseline(style),
-			baseline_shift,
+			baseline_shift: self.baseline_shift,
 			decoration: TextDecoration {
 				underline,
 				overline,
@@ -494,18 +492,18 @@ impl Decoration {
 	}
 }
 
-struct TextContent<N, C> {
+struct TextContent<'u, N, C> {
 	text:      String,
 	positions: Vec<CharPosition>,
 	runs:      Vec<(Range<usize>, usize)>,
-	styles:    Vec<RunStyle<N, C>>,
+	styles:    Vec<RunStyle<'u, N, C>>,
 	lengths:   Vec<TextLength>,
 	lists:     Vec<(usize, PositionList)>,
 	pending:   Option<(CharPosition, usize)>,
 	vertical:  bool,
 }
 
-impl<N, C> TextContent<N, C> {
+impl<N, C> TextContent<'_, N, C> {
 	const fn new(vertical: bool) -> Self {
 		Self {
 			text: String::new(),
@@ -556,8 +554,18 @@ impl<N, C> TextContent<N, C> {
 				ch => ch,
 			};
 			if ch == ' ' && !preserve {
-				if !self.text.is_empty() && !self.text.ends_with(' ') && self.pending.is_none() {
-					self.pending = Some((self.position(on_path), run));
+				if !self.text.is_empty() && !self.text.ends_with(' ') {
+					let leaves_vertical_path = self.vertical
+						&& !on_path
+						&& self.pending.is_some_and(|(_, owner)| {
+							matches!(self.styles[owner].path, TextPath::Path(_))
+						});
+					// When both sides of a vertical path exit supply whitespace,
+					// the collapsed space starts the straight column rather than
+					// becoming the last cluster (and endpoint) on the curve.
+					if self.pending.is_none() || leaves_vertical_path {
+						self.pending = Some((self.position(on_path), run));
+					}
 				}
 				continue;
 			}

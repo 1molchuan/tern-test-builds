@@ -10,6 +10,7 @@ use stencil_path::PathSink;
 use stencil_svg::{
 	Font, FontFamily, FontStretch, FontStyle, ImageKind, Pixels, RasterImage, TextFlow,
 	TypesetGlyph, TypesetMetrics, TypesetSpan, Typesetter, text::ColorGlyph,
+	units::FontLengthMetrics,
 };
 use stencil_text::{
 	Family, FontMetrics, FontRegistrations, FontSystem, GlyphBitmap, TextStyle, VectorColorBounds,
@@ -121,19 +122,76 @@ impl SvgFonts {
 
 	/// Checks whether markup may need a typesetter, conservatively including
 	/// SVGZ without inflating it.
-	pub fn draws_text(markup: &[u8]) -> bool {
-		markup.starts_with(&[0x1f, 0x8b])
-			|| markup.iter().enumerate().any(|(at, &byte)| {
-				if byte != b'<' {
+	pub fn needs_fonts(markup: &[u8]) -> bool {
+		if markup.starts_with(&[0x1f, 0x8b]) {
+			return true;
+		}
+		let mut number = false;
+		let mut base64 = false;
+		markup.iter().enumerate().any(|(at, &byte)| {
+			if base64 {
+				if !matches!(byte, b'"' | b'\'' | b')' | b'<') {
 					return false;
 				}
-				let tag = &markup[at + 1..];
-				let end = tag
-					.iter()
-					.position(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
-					.unwrap_or(tag.len());
-				tag[..end].rsplit(|&b| b == b':').next() == Some(b"text".as_slice())
-			})
+				base64 = false;
+			}
+			let rest = &markup[at + 1..];
+			match byte {
+				b'<' => {
+					number = false;
+					let end = rest
+						.iter()
+						.position(|&b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | b'<'))
+						.unwrap_or(rest.len());
+					rest[..end].rsplit(|&b| b == b':').next() == Some(b"text".as_slice())
+				},
+				b'0'..=b'9' | b'.' if number => {
+					let Some(len) = (match rest.first().map(u8::to_ascii_lowercase) {
+						Some(b'c')
+							if rest
+								.get(..3)
+								.is_some_and(|s| s.eq_ignore_ascii_case(b"cap")) =>
+						{
+							Some(3)
+						},
+						Some(b'c' | b'e' | b'i' | b'l') => rest.get(..2).and_then(|s| {
+							let unit = [s[0].to_ascii_lowercase(), s[1].to_ascii_lowercase()];
+							matches!(&unit, b"ch" | b"ex" | b"ic" | b"lh").then_some(2)
+						}),
+						Some(b'r')
+							if rest
+								.get(..3)
+								.is_some_and(|s| s.eq_ignore_ascii_case(b"rlh")) =>
+						{
+							Some(3)
+						},
+						_ => None,
+					}) else {
+						return false;
+					};
+					rest.get(len).is_some_and(|b| {
+						b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b',' | b')' | b';')
+					})
+				},
+				b';'
+					if rest
+						.get(..7)
+						.is_some_and(|s| s.eq_ignore_ascii_case(b"base64,")) =>
+				{
+					number = false;
+					base64 = true;
+					false
+				},
+				b'+' | b'-' | b'e' | b'E' if number => false,
+				_ => {
+					// Require a delimiter before the number as well, so that
+					// a matching suffix in base64 image data stays inert.
+					number = byte.is_ascii_whitespace()
+						|| matches!(byte, b'"' | b'\'' | b',' | b'(' | b':' | b';' | b'=');
+					false
+				},
+			}
+		})
 	}
 }
 
@@ -183,10 +241,11 @@ fn text_style(
 
 fn vector_style(font: &Font) -> VectorFontStyle<'_> {
 	VectorFontStyle {
-		width:      font.stretch_percent.unwrap_or_else(|| width(font.stretch)),
-		italic:     font.style == FontStyle::Italic,
-		oblique:    (font.style == FontStyle::Oblique).then_some(14.0),
-		variations: font.variations.as_deref().unwrap_or_default(),
+		width:                  font.stretch_percent.unwrap_or_else(|| width(font.stretch)),
+		italic:                 font.style == FontStyle::Italic,
+		oblique:                (font.style == FontStyle::Oblique).then_some(14.0),
+		variations:             font.variations.as_deref().unwrap_or_default(),
+		disable_optical_sizing: font.disable_optical_sizing,
 	}
 }
 
@@ -279,8 +338,6 @@ fn text_metrics(metrics: FontMetrics) -> TypesetMetrics {
 		underline_thickness: metrics.underline_thickness,
 		strikeout_position:  metrics.strikeout_position,
 		strikeout_thickness: metrics.strikeout_thickness,
-		subscript_offset:    metrics.subscript_offset,
-		superscript_offset:  metrics.superscript_offset,
 	}
 }
 
@@ -311,6 +368,23 @@ impl Typesetter for Bridge {
 			let style = text_style(font, size, &self.generics, self.fallback.as_ref());
 			fonts.primary_vector_metrics(&style, vector_style(font))
 		})
+	}
+
+	fn length_metrics(&self, font: &Font, size: f32) -> FontLengthMetrics {
+		let style = text_style(font, size, &self.generics, self.fallback.as_ref());
+		let metrics = self
+			.worker
+			.fonts()
+			.lock()
+			.length_metrics(&style, vector_style(font));
+		FontLengthMetrics {
+			x_height:          metrics.x_height,
+			zero_advance:      metrics.zero_advance,
+			cap_height:        metrics.cap_height,
+			water_advance:     metrics.water_advance,
+			line_height:       metrics.line_height,
+			uses_optical_size: metrics.uses_optical_size,
+		}
 	}
 
 	fn has_color(&self, face: u32) -> bool {

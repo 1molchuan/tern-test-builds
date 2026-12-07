@@ -10,7 +10,7 @@ use stencil_path::Scanner;
 use super::{
 	self as eval, Attr, Draw, Element, ElementRef, Evaluator, FilterSpec, GroupKind, Host, Sink,
 	Style,
-	walk::{Environment, Link, ReferenceScope},
+	walk::{Environment, Link, ReferenceScope, style_units},
 };
 use crate::{
 	ImageRendering, PreserveAspectRatio,
@@ -162,10 +162,10 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if filter_bbox && bbox.is_empty() {
 			return empty_filter();
 		}
-		let definition = |node| self.definition_style_with(node, env.units, styled_units);
+		let definition = |node| self.definition_style_with(node, env.units, style_units);
 		let style = definition(node);
 		let filter_space =
-			Coordinates { bbox, object_bbox: filter_bbox, units: styled_units(env.units, &style) };
+			Coordinates { bbox, object_bbox: filter_bbox, units: style_units(env.units, &style) };
 		let w = f64::from(filter_space.extent(Axis::X));
 		let h = f64::from(filter_space.extent(Axis::Y));
 		// Avoid inflating integral edges before the rasterizer rounds the bounds
@@ -190,7 +190,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		} else {
 			definition(body)
 		};
-		let body_units = styled_units(env.units, &body_style);
+		let body_units = style_units(env.units, &body_style);
 		let object_bbox = primitive_units.as_deref() == Some("objectBoundingBox");
 		let mut primitives = Vec::new();
 		let mut named_regions = HashMap::default();
@@ -201,7 +201,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			.filter(|n| top_level_primitive(n.kind()))
 		{
 			let style = self.style(child.node, &body_style, &body_units, false);
-			let coords = Coordinates { bbox, object_bbox, units: styled_units(body_units, &style) };
+			let coords = Coordinates { bbox, object_bbox, units: style_units(body_units, &style) };
 			let (operation, default) = match child.kind() {
 				Element::FeImage => (None, rect),
 				Element::FeConvolveMatrix => {
@@ -399,24 +399,14 @@ fn attr<H: Host>(node: ElementRef<'_, H>, name: Attr) -> Option<Cow<'_, str>> {
 	})
 }
 
-fn styled_units(units: UnitsContext, style: &impl Style) -> UnitsContext {
-	let font_size = style.font_size();
-	let x_height = if units.font_size > 0.0 {
-		units.x_height * (font_size / units.font_size)
-	} else {
-		units.x_height
-	};
-	UnitsContext { font_size, x_height, ..units }
-}
-
 #[derive(Clone, Copy)]
-struct Coordinates {
+struct Coordinates<'a> {
 	bbox:        Rect,
 	object_bbox: bool,
-	units:       UnitsContext,
+	units:       UnitsContext<'a>,
 }
 
-impl Coordinates {
+impl Coordinates<'_> {
 	const fn origin(self, axis: Axis) -> f32 {
 		match (self.object_bbox, axis) {
 			(true, Axis::X) => self.bbox.x,

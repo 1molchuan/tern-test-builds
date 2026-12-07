@@ -277,6 +277,7 @@ const GROUPS: &[&[Property]] = {
 			P::FontStretch,
 			P::FontVariant,
 			P::FontVariationSettings,
+			P::FontOpticalSizing,
 			P::WritingMode,
 			P::Direction,
 		],

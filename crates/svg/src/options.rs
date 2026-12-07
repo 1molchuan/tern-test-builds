@@ -30,7 +30,8 @@ pub struct Options<'a> {
 	pub text_rendering:      TextRendering,
 	/// Default image rendering hint.
 	pub image_rendering:     ImageRendering,
-	/// Fallback viewport size when the document does not supply one.
+	/// Initial viewport for automatic or relative root dimensions without a
+	/// viewBox, also used if a dimensionless SVG has no measurable bounds.
 	pub default_size:        Size,
 	/// Additional CSS rules applied when parsing the document.
 	pub style_sheet:         Option<String>,
@@ -73,18 +74,20 @@ pub type Variation = ([u8; 4], f32);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Font {
 	/// Requested families in preference order.
-	pub families:        Vec<FontFamily>,
+	pub families:               Vec<FontFamily>,
 	/// Requested face style.
-	pub style:           FontStyle,
+	pub style:                  FontStyle,
 	/// Requested face width.
-	pub stretch:         FontStretch,
+	pub stretch:                FontStretch,
 	/// Requested face weight.
-	pub weight:          FontWeight,
+	pub weight:                 FontWeight,
 	/// Authored width in percent, when specified as a number rather than a
 	/// class.
-	pub stretch_percent: Option<f32>,
+	pub stretch_percent:        Option<f32>,
 	/// Explicit OpenType axis coordinates, in cascade order.
-	pub variations:      Option<Arc<[Variation]>>,
+	pub variations:             Option<Arc<[Variation]>>,
+	/// Use the face's default optical size instead of its size in user units.
+	pub disable_optical_sizing: bool,
 }
 
 /// A named or generic CSS font family.
@@ -175,17 +178,42 @@ impl Default for ImageHrefResolver<'_> {
 		Self {
 			resolve_data:   Box::new(|mime, bytes, options| {
 				let mime = mime.split(';').next().unwrap_or_default().trim();
-				if mime.eq_ignore_ascii_case("image/svg+xml") {
-					return Tree::from_data(&bytes, options)
+				let load_svg = || {
+					Tree::from_data(&bytes, options)
 						.ok()
-						.map(|tree| ImageKind::Svg(Box::new(tree)));
+						.map(|tree| ImageKind::Svg(Box::new(tree)))
+				};
+				if mime.eq_ignore_ascii_case("image/svg+xml") {
+					return load_svg();
 				}
+				let raster_mime =
+					["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"];
+				if has_svg_header(&bytes)
+					&& !raster_mime
+						.iter()
+						.any(|name| mime.eq_ignore_ascii_case(name))
+					&& let Some(svg) = load_svg()
+				{
+					return Some(svg);
+				}
+				// The host codec identifies raster formats from the original bytes.
 				RasterImage::from_encoded(bytes, options.codec.as_ref()?)
 					.map(|image| ImageKind::Raster(Arc::new(image)))
 			}),
 			resolve_string: Box::new(|_, _| None),
 		}
 	}
+}
+
+fn has_svg_header(bytes: &[u8]) -> bool {
+	bytes.starts_with(b"\x1f\x8b")
+		|| bytes
+			.strip_prefix(b"\xef\xbb\xbf")
+			.unwrap_or(bytes)
+			.iter()
+			.copied()
+			.find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+			== Some(b'<')
 }
 
 /// Controls the formatting and colors of serialized SVG.

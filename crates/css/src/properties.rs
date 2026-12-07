@@ -560,6 +560,7 @@ properties! {
 		Direction => "direction", "ltr", true, false, Paint;
 		UnicodeBidi => "unicode-bidi", "normal", false, false, Paint;
 		FontVariationSettings => "font-variation-settings", "normal", true, false, Paint;
+		FontOpticalSizing => "font-optical-sizing", "auto", true, false, Paint;
 	}
 	shorthands {
 		Margin => "margin", [MarginTop, MarginRight, MarginBottom, MarginLeft];
@@ -1648,6 +1649,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::FontStretch => font_stretch(input),
 		P::FontVariant => kw(input, &[K::Normal, K::SmallCaps]),
 		P::FontVariationSettings => font_variation_settings(input),
+		P::FontOpticalSizing => kw(input, &[K::Auto, K::None]),
 		P::LineHeight => line_height(input),
 		P::LetterSpacing | P::WordSpacing => length_or(input, &[K::Normal], false),
 		P::TextAlign => {

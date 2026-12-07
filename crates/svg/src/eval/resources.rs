@@ -1,23 +1,57 @@
 //! Paint servers and recursive drawing resources, evaluated through the
 //! caller's sink.
 
-use std::array;
+use std::{array, cell::OnceCell};
 
 use smallvec::SmallVec;
-use stencil_css::Property as P;
-use stencil_math::{Affine2, Rect};
+use stencil_css::{Property as P, Value};
+use stencil_math::{Affine2, Rect, Size};
 use stencil_path::Path;
 
 use super::{
 	self as eval, Attr, ClipStep, Draw, Element, Evaluator, GradientStep, GradientStop, GroupKind,
 	Host, MaskStep, PaintSpec, PatternStep, ResolvedFill, Sink, Style,
 	geometry::{self, Gradient, Template, TemplateKind},
-	walk::{ContextPaint, Environment, Link, ReferenceScope, clips_overflow},
+	walk::{ContextPaint, Environment, Link, ReferenceScope, clips_overflow, style_units},
 };
 use crate::{
 	FillRule,
-	units::{UnitsContext, around},
+	units::{FontLengthMetrics, UnitsContext, around},
 };
+
+// Paint templates need a definition style only when a raw length refers to it.
+struct LengthStyle<C, F> {
+	computed: OnceCell<C>,
+	resolve:  F,
+}
+
+impl<C: Style, F: Fn() -> C> LengthStyle<C, F> {
+	const fn new(resolve: F) -> Self {
+		Self { computed: OnceCell::new(), resolve }
+	}
+
+	fn style(&self) -> &C {
+		self.computed.get_or_init(&self.resolve)
+	}
+}
+
+impl<C: Style, F: Fn() -> C> Style for LengthStyle<C, F> {
+	fn get(&self, property: P) -> &Value {
+		self.style().get(property)
+	}
+
+	fn viewport(&self) -> Size {
+		self.style().viewport()
+	}
+
+	fn font_size(&self) -> f32 {
+		self.style().font_size()
+	}
+
+	fn font_length_metrics(&self) -> FontLengthMetrics {
+		self.style().font_length_metrics()
+	}
+}
 
 impl<'doc, H: Host> Evaluator<'doc, H> {
 	/// Resolves ordinary fill paint, retaining the already chosen winding rule.
@@ -107,6 +141,8 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				.then_some((target, template_kind(self.host.kind(target))?))
 		})?;
 		let template = Template::new(&chain, |node| self.element(node));
+		let length_style = LengthStyle::new(|| self.definition_style(node, env.units));
+		let units = UnitsContext { font_style: Some(&length_style), ..env.units };
 		let transform = |units, matrix| {
 			let style = self.definition_style(node, units);
 			around(matrix, eval::transform_origin(&style))
@@ -115,7 +151,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			for &id in &chain[1..] {
 				scope.push(id, Link::Paint, self.host.order(id));
 			}
-			let tile = geometry::pattern_tile(&template, Some(bbox), env.units, transform)?;
+			let tile = geometry::pattern_tile(&template, Some(bbox), units, transform)?;
 			let source = template.find(|id, element| {
 				element
 					.children()
@@ -180,7 +216,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 						&template,
 						kind,
 						Some(bbox),
-						env.units,
+						units,
 						|n| template_kind(n.kind()) == Some(kind),
 						transform,
 					)
@@ -276,7 +312,8 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			P::MaskImage,
 			env.units,
 			|draw, node, style, nested| {
-				let geometry = geometry::mask_geometry(&self.element(node), &env.units, || Some(bbox))?;
+				let units = UnitsContext { font_style: Some(style), ..env.units };
+				let geometry = geometry::mask_geometry(&self.element(node), &units, || Some(bbox))?;
 				let space = geometry.content;
 				let units = UnitsContext { viewport: space.viewport, ..env.units };
 				let mask_env = Environment {
@@ -376,20 +413,17 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			if self.host.kind(node) != Element::Marker || self.references.contains(node) {
 				return None;
 			}
-			let style = self.definition_style_with(node, env.units, |units, parent| {
-				geometry::font_units(units, parent.font_size())
-			});
-			let units = geometry::font_units(env.units, style.font_size());
+			let style = self.definition_style_with(node, env.units, style_units);
+			let units = style_units(env.units, &style);
 			let geometry =
 				geometry::marker(&self.element(node), width, units, clips_overflow(&style))?;
-			let units = UnitsContext { viewport: geometry.viewport.vp, ..units };
-			Some((node, style, units, geometry))
+			Some((node, style, geometry))
 		});
 		if markers.iter().all(Option::is_none) {
 			return;
 		}
 		for vertex in path.marker_vertices() {
-			let Some((node, style, units, geometry)) =
+			let Some((node, style, geometry)) =
 				markers[indices[geometry::marker_index(vertex.position)]].as_ref()
 			else {
 				continue;
@@ -399,7 +433,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			let view = geometry.viewport;
 			let outer = env.transformed(placement);
 			let marker_env = Environment {
-				units: *units,
+				units: UnitsContext { viewport: view.vp, ..style_units(env.units, style) },
 				context: Some(context),
 				clip_only: false,
 				..outer.transformed(view.transform)

@@ -1,18 +1,38 @@
 //! SVG numeric grammars and conversions between viewport and user coordinates.
 
-use std::f32::consts::SQRT_2;
+use std::{f32::consts::SQRT_2, fmt, ptr};
 
 use stencil_css::{
-	FilterFn, Keyword as K, Length, Position, Property as P, Value, svg::parse_presentation,
+	CH_EM, FilterFn, Keyword as K, Length, Position, Property as P, Value, svg::parse_presentation,
 };
 use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_path::Scanner;
 
-use crate::tree::{Align, PreserveAspectRatio};
+use crate::{
+	eval::{self, Style},
+	tree::{Align, PreserveAspectRatio},
+};
+
+/// Metrics of the first available font, expressed as fractions of one em.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FontLengthMetrics {
+	/// The height of the lowercase x.
+	pub x_height:          Option<f32>,
+	/// The advance of U+0030 DIGIT ZERO.
+	pub zero_advance:      Option<f32>,
+	/// The height of capital letters.
+	pub cap_height:        Option<f32>,
+	/// The advance of U+6C34, the water ideograph.
+	pub water_advance:     Option<f32>,
+	/// The sum of ascent, descent and line gap.
+	pub line_height:       Option<f32>,
+	/// Whether automatic optical sizing can vary the metrics with font size.
+	pub uses_optical_size: bool,
+}
 
 /// The viewport and typography used to resolve lengths in SVG user units.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UnitsContext {
+#[derive(Clone, Copy)]
+pub struct UnitsContext<'a> {
 	/// The current SVG viewport, expressed in user units.
 	pub viewport:       Size,
 	/// User units in one inch.
@@ -21,11 +41,119 @@ pub struct UnitsContext {
 	pub font_size:      f32,
 	/// The document root's font size.
 	pub root_font_size: f32,
-	/// The current font's x-height.
+	/// X-height to use when no font metrics are supplied.
 	pub x_height:       f32,
+	/// The element's style, consulted only when a length needs it.
+	pub font_style:     Option<&'a dyn Style>,
+	/// The root's style, consulted only when resolving `rlh`.
+	pub root_style:     Option<&'a dyn Style>,
 }
 
-impl UnitsContext {
+impl fmt::Debug for UnitsContext<'_> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("UnitsContext")
+			.field("viewport", &self.viewport)
+			.field("dpi", &self.dpi)
+			.field("font_size", &self.font_size)
+			.field("root_font_size", &self.root_font_size)
+			.field("x_height", &self.x_height)
+			.finish_non_exhaustive()
+	}
+}
+
+impl PartialEq for UnitsContext<'_> {
+	fn eq(&self, other: &Self) -> bool {
+		let same = |a: Option<&dyn Style>, b: Option<&dyn Style>| match (a, b) {
+			(Some(a), Some(b)) => ptr::eq(a, b),
+			(None, None) => true,
+			_ => false,
+		};
+		self.viewport == other.viewport
+			&& self.dpi == other.dpi
+			&& self.font_size == other.font_size
+			&& self.root_font_size == other.root_font_size
+			&& self.x_height == other.x_height
+			&& same(self.font_style, other.font_style)
+			&& same(self.root_style, other.root_style)
+	}
+}
+
+impl UnitsContext<'_> {
+	/// The cacheable scalar bases, without borrowed styles.
+	pub(crate) const fn without_styles(self) -> UnitsContext<'static> {
+		UnitsContext {
+			viewport:       self.viewport,
+			dpi:            self.dpi,
+			font_size:      self.font_size,
+			root_font_size: self.root_font_size,
+			x_height:       self.x_height,
+			font_style:     None,
+			root_style:     None,
+		}
+	}
+
+	/// Removes the current source while retaining the document root's style.
+	pub(crate) const fn without_font_style(mut self) -> Self {
+		self.font_style = None;
+		self
+	}
+
+	/// Returns the `ch` basis, using the first available font if available.
+	pub(crate) fn ch(&self) -> f32 {
+		self.font_metric(|metrics| metrics.zero_advance, CH_EM)
+	}
+
+	fn font_metric(
+		&self,
+		metric: impl FnOnce(FontLengthMetrics) -> Option<f32>,
+		fallback: f32,
+	) -> f32 {
+		self.font_style.map_or(fallback * self.font_size, |style| {
+			metric(style.font_length_metrics()).unwrap_or(fallback) * style.font_size()
+		})
+	}
+
+	fn line_height(style: Option<&dyn Style>, size: f32) -> f32 {
+		const FALLBACK: f32 = 1.2;
+		style.map_or(size * FALLBACK, |style| {
+			eval::line_height(style).unwrap_or_else(|| {
+				style.font_size() * style.font_length_metrics().line_height.unwrap_or(FALLBACK)
+			})
+		})
+	}
+
+	fn logical_viewport(&self) -> [f32; 2] {
+		let vertical = self
+			.font_style
+			.is_some_and(|style| eval::writing_mode(style) != eval::WritingMode::HorizontalTb);
+		let Size { w, h } = self.viewport;
+		if vertical { [h, w] } else { [w, h] }
+	}
+
+	// Dependencies beyond the scalar bases for a host using fallback font
+	// metrics. Looking up a key must never acquire a font backend.
+	pub(crate) fn fallback_style_basis(&self, value: &str) -> Option<f32> {
+		let value = trim_number(value);
+		let suffix = value
+			.as_bytes()
+			.iter()
+			.rev()
+			.take_while(|b| b.is_ascii_alphabetic())
+			.count();
+		let unit = &value.as_bytes()[value.len() - suffix..];
+		if unit.eq_ignore_ascii_case(b"vi") {
+			Some(self.logical_viewport()[0])
+		} else if unit.eq_ignore_ascii_case(b"vb") {
+			Some(self.logical_viewport()[1])
+		} else if unit.eq_ignore_ascii_case(b"lh") {
+			self.font_style.and_then(eval::line_height)
+		} else if unit.eq_ignore_ascii_case(b"rlh") {
+			self.root_style.and_then(eval::line_height)
+		} else {
+			None
+		}
+	}
+
 	/// The viewport diagonal normalized so a square's diagonal equals its width.
 	pub fn diag(&self) -> f32 {
 		self.viewport.w.hypot(self.viewport.h) / SQRT_2
@@ -95,12 +223,25 @@ fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
 		b"cm" => n / 2.54 * ctx.dpi,
 		b"in" => n * ctx.dpi,
 		b"em" => n * ctx.font_size,
-		b"ex" => n * ctx.x_height,
-		b"ch" => n * ctx.font_size * 0.5,
+		b"ex" => {
+			let height = if ctx.font_style.is_some() {
+				ctx.font_metric(|metrics| metrics.x_height, CH_EM)
+			} else {
+				ctx.x_height
+			};
+			n * height
+		},
+		b"ch" => n * ctx.ch(),
+		b"cap" => n * ctx.font_metric(|metrics| metrics.cap_height, 1.0),
+		b"ic" => n * ctx.font_metric(|metrics| metrics.water_advance, 1.0),
+		b"lh" => n * UnitsContext::line_height(ctx.font_style, ctx.font_size),
 		b"rem" => n * ctx.root_font_size,
+		b"rlh" => n * UnitsContext::line_height(ctx.root_style, ctx.root_font_size),
 		b"%" => n / 100.0 * ctx.percent_base(axis),
 		b"vw" => n / 100.0 * ctx.viewport.w,
 		b"vh" => n / 100.0 * ctx.viewport.h,
+		b"vi" => n / 100.0 * ctx.logical_viewport()[0],
+		b"vb" => n / 100.0 * ctx.logical_viewport()[1],
 		b"vmin" => n / 100.0 * ctx.viewport.w.min(ctx.viewport.h),
 		b"vmax" => n / 100.0 * ctx.viewport.w.max(ctx.viewport.h),
 		_ => return None,
@@ -481,12 +622,14 @@ pub fn parse_href_id(s: &str) -> Option<&str> {
 mod tests {
 	use super::*;
 
-	const CTX: UnitsContext = UnitsContext {
+	const CTX: UnitsContext<'static> = UnitsContext {
 		viewport:       Size::new(200.0, 100.0),
 		dpi:            120.0,
 		font_size:      16.0,
 		root_font_size: 10.0,
 		x_height:       7.0,
+		font_style:     None,
+		root_style:     None,
 	};
 
 	#[test]
@@ -496,12 +639,19 @@ mod tests {
 			("2.54cm", Axis::Other, 120.0),
 			("2em", Axis::X, 32.0),
 			("2ex", Axis::X, 14.0),
+			("2ch", Axis::Y, 16.0),
+			("2cap", Axis::Y, 32.0),
+			("2ic", Axis::Y, 32.0),
+			("2lh", Axis::X, 38.4),
 			("2rem", Axis::X, 20.0),
+			("2rlh", Axis::X, 24.0),
 			("50%", Axis::X, 100.0),
 			("50%", Axis::Y, 50.0),
 			("50%", Axis::Other, 50.0 * 2.5_f32.sqrt()),
 			("5vw", Axis::Y, 10.0),
 			("5vh", Axis::X, 5.0),
+			("5vi", Axis::Y, 10.0),
+			("5vb", Axis::X, 5.0),
 		] {
 			assert!((parse_length(text, axis, &CTX).unwrap() - expected).abs() < 0.001, "{text}");
 		}

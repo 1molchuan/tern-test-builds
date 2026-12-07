@@ -180,9 +180,9 @@ impl UrlCache {
 		image
 	}
 
-	/// Text-free `data:` SVG decoded here; anything else from the loader with
-	/// the document's fonts (taken from `fonts` only then). Without a loader,
-	/// `data:` SVG decodes here whatever it holds, its text not drawn.
+	/// `data:` SVG that does not need fonts decodes here; other URLs use the
+	/// loader and document fonts. Without a loader, `data:` SVG decodes here
+	/// with fallback length metrics and no text.
 	fn load(&self, url: &str, fonts: &mut txt::FontSystem) -> UrlResource {
 		if url == INVALID_URL {
 			return UrlResource::Failed;
@@ -191,7 +191,7 @@ impl UrlCache {
 			let Some(markup) = decode_image_url(url) else {
 				return UrlResource::Failed;
 			};
-			if self.loader.is_none() || !SvgFonts::draws_text(&markup) {
+			if self.loader.is_none() || !SvgFonts::needs_fonts(&markup) {
 				return parse_svg(&markup);
 			}
 		}

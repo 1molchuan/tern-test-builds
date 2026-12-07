@@ -17,7 +17,7 @@ use crate::{
 		BlendMode, Color, ColorInterpolation, ImageRendering, MaskType, PaintOrder, ShapeRendering,
 		TextRendering,
 	},
-	units::{around, parse_href_id},
+	units::{FontLengthMetrics, around, parse_href_id},
 };
 
 /// The computed CSS values and coordinate context of one element, including an
@@ -43,6 +43,11 @@ pub trait Style {
 			Value::Length(Length::Px(size)) | Value::Number(size) => *size,
 			_ => 16.0,
 		}
+	}
+
+	/// Returns the first available font's metrics as fractions of one em.
+	fn font_length_metrics(&self) -> FontLengthMetrics {
+		FontLengthMetrics::default()
 	}
 
 	/// Returns the element's computed color, retaining a drawing-context color
@@ -233,7 +238,7 @@ pub struct DecorationLines {
 }
 
 /// The keyword of an SVG longhand, if it is a keyword.
-pub fn keyword(style: &impl Style, property: P) -> Option<K> {
+pub fn keyword(style: &(impl Style + ?Sized), property: P) -> Option<K> {
 	match style.get(property) {
 		Value::Keyword(keyword) => Some(*keyword),
 		_ => None,
@@ -259,7 +264,7 @@ fn number(style: &impl Style, property: P) -> Option<f32> {
 }
 
 fn length_value(
-	style: &impl Style,
+	style: &(impl Style + ?Sized),
 	length: &Length,
 	percent_base: impl FnOnce() -> f32,
 ) -> Option<f32> {
@@ -756,22 +761,23 @@ pub fn color_interpolation(style: &impl Style, property: P) -> ColorInterpolatio
 	}
 }
 
+pub(super) fn font_family(family: &CssFamily) -> FontFamily {
+	match family {
+		CssFamily::Named(name) => FontFamily::Named(name.clone()),
+		CssFamily::Generic(GenericFamily::Serif | GenericFamily::UiSerif) => FontFamily::Serif,
+		CssFamily::Generic(GenericFamily::Monospace | GenericFamily::UiMonospace) => {
+			FontFamily::Monospace
+		},
+		CssFamily::Generic(GenericFamily::Cursive) => FontFamily::Cursive,
+		CssFamily::Generic(GenericFamily::Fantasy) => FontFamily::Fantasy,
+		CssFamily::Generic(_) => FontFamily::SansSerif,
+	}
+}
+
 /// Returns the font matching request for an SVG text run.
 pub fn font(style: &impl Style) -> Font {
 	let families = match style.get(P::FontFamily) {
-		Value::FontFamilies(list) => list
-			.iter()
-			.map(|family| match family {
-				CssFamily::Named(name) => FontFamily::Named(name.clone()),
-				CssFamily::Generic(GenericFamily::Serif | GenericFamily::UiSerif) => FontFamily::Serif,
-				CssFamily::Generic(GenericFamily::Monospace | GenericFamily::UiMonospace) => {
-					FontFamily::Monospace
-				},
-				CssFamily::Generic(GenericFamily::Cursive) => FontFamily::Cursive,
-				CssFamily::Generic(GenericFamily::Fantasy) => FontFamily::Fantasy,
-				CssFamily::Generic(_) => FontFamily::SansSerif,
-			})
-			.collect(),
+		Value::FontFamilies(list) => list.iter().map(font_family).collect(),
 		_ => Vec::new(),
 	};
 	let face = match keyword(style, P::FontStyle) {
@@ -795,7 +801,15 @@ pub fn font(style: &impl Style) -> Font {
 			(width, Some(percent))
 		},
 	};
-	Font { families, style: face, weight, stretch, stretch_percent, variations }
+	Font {
+		families,
+		style: face,
+		weight,
+		stretch,
+		stretch_percent,
+		variations,
+		disable_optical_sizing: keyword(style, P::FontOpticalSizing) == Some(K::None),
+	}
 }
 
 /// Returns the requested width ratio, without rounding it to a font matching
@@ -848,11 +862,10 @@ pub fn spacing(style: &impl Style, property: P) -> f32 {
 }
 
 /// Returns the explicit line height in user units, or `None` for `normal`.
-pub fn line_height(style: &impl Style) -> Option<f32> {
-	let size = style.font_size();
+pub fn line_height(style: &(impl Style + ?Sized)) -> Option<f32> {
 	match style.get(P::LineHeight) {
-		Value::Number(n) => Some(*n * size),
-		Value::Length(l) => length_value(style, l, || size),
+		Value::Number(n) => Some(*n * style.font_size()),
+		Value::Length(l) => length_value(style, l, || style.font_size()),
 		_ => None,
 	}
 }
@@ -921,18 +934,8 @@ pub fn alignment_baseline(style: &impl Style) -> AlignmentBaseline {
 	}
 }
 
-/// Returns a baseline displacement toward the text top, using `percent_base`
-/// for percentages.
-pub fn baseline_shift(style: &impl Style, percent_base: f32) -> f32 {
-	match keyword(style, P::BaselineShift) {
-		Some(K::Sub) => -style.font_size() * 0.2,
-		Some(K::Super) => style.font_size() * 0.4,
-		_ => length(style, P::BaselineShift, percent_base).unwrap_or(0.0),
-	}
-}
-
 /// Returns the writing axes and block direction for SVG text.
-pub fn writing_mode(style: &impl Style) -> WritingMode {
+pub fn writing_mode(style: &(impl Style + ?Sized)) -> WritingMode {
 	match keyword(style, P::WritingMode) {
 		Some(K::VerticalRl | K::Tb | K::TbRl) => WritingMode::VerticalRl,
 		Some(K::VerticalLr) => WritingMode::VerticalLr,

@@ -1,23 +1,33 @@
 //! Selector matching and cascading computed CSS longhands for static SVG
 //! documents.
 
-use std::{array, borrow::Cow, iter, mem::ManuallyDrop, ptr, rc::Rc};
+use std::{
+	array,
+	borrow::Cow,
+	cell::{OnceCell, RefCell},
+	iter,
+	mem::ManuallyDrop,
+	ptr,
+	rc::Rc,
+	sync::Arc,
+};
 
 use smallvec::SmallVec;
 use stencil_css::{
-	AttrSelector, Calc, Combinator, Compound, CssWide, DeclValue, Declaration, FontFamily,
+	AttrSelector, Calc, Combinator, Compound, CssWide, DeclValue, Declaration, FilterFn, FontFamily,
 	GenericFamily, Keyword as K, Length, LengthContext, MediaEnv, MediaQuery, Position,
-	Property as P, PseudoClass, Scheme, Selector, Value, contains_var, for_each_var, parse_inline,
-	parse_stylesheet, resolve_unresolved, substitute_vars, svg::presentation_property,
+	Property as P, PseudoClass, Scheme, Selector, TransformFn, Value, contains_var, for_each_var,
+	parse_inline, parse_stylesheet, resolve_unresolved, substitute_vars, svg::presentation_property,
 };
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, Size};
 
 use crate::{
-	eval::{self, Style},
+	Typesetter,
+	eval::{self, Style, walk::style_units},
 	options::{DEFAULT_FONT_SIZE, Options},
 	tree::{ImageRendering, ShapeRendering, TextRendering},
-	units::{UnitsContext, parse_presentation_value, parse_transform},
+	units::{FontLengthMetrics, UnitsContext, parse_presentation_value, parse_transform},
 	xml::{Node, RootTag, SVG_NS, XML_NS},
 };
 
@@ -335,6 +345,9 @@ const PROPERTIES: &[P] = &[
 	P::FontStyle,
 	P::FontStretch,
 	P::FontVariationSettings,
+	P::FontOpticalSizing,
+	P::WritingMode,
+	P::LineHeight,
 	P::StopColor,
 	P::FloodColor,
 	P::Transform,
@@ -384,7 +397,6 @@ const PROPERTIES: &[P] = &[
 	P::WhiteSpace,
 	P::LetterSpacing,
 	P::WordSpacing,
-	P::LineHeight,
 	P::FontVariant,
 	P::TextDecorationLine,
 	P::TextDecorationStyle,
@@ -393,7 +405,6 @@ const PROPERTIES: &[P] = &[
 	P::DominantBaseline,
 	P::AlignmentBaseline,
 	P::BaselineShift,
-	P::WritingMode,
 	P::Direction,
 	P::UnicodeBidi,
 ];
@@ -660,9 +671,51 @@ impl Store {
 	}
 }
 
+const FONT_METRIC_PROPERTIES: [P; 6] = [
+	P::FontFamily,
+	P::FontStyle,
+	P::FontWeight,
+	P::FontStretch,
+	P::FontVariationSettings,
+	P::FontOpticalSizing,
+];
+
+type FontMetricKey = [Value; FONT_METRIC_PROPERTIES.len()];
+
+struct FontMetricsCache {
+	typesetter: Arc<dyn Typesetter>,
+	faces:      RefCell<Vec<(FontMetricKey, f32, FontLengthMetrics)>>,
+}
+
+impl FontMetricsCache {
+	fn get(&self, style: &ComputedStyle) -> FontLengthMetrics {
+		let key = FONT_METRIC_PROPERTIES.map(|property| style.get(property));
+		let size = style.font_size();
+		let mut faces = self.faces.borrow_mut();
+		if let Some((_, _, metrics)) = faces.iter().find(|(cached, cached_size, metrics)| {
+			(!metrics.uses_optical_size || *cached_size == size)
+				&& key.iter().zip(cached).all(|(&a, b)| a == b)
+		}) {
+			return *metrics;
+		}
+		let mut font = eval::font(style);
+		let Value::FontFamilies(fallback) = &style.defaults.font_family else {
+			unreachable!("default font is a family list")
+		};
+		if !matches!(key[0], Value::FontFamilies(families) if families.contains(&fallback[0])) {
+			let fallback = eval::style::font_family(&fallback[0]);
+			if !font.families.contains(&fallback) {
+				font.families.push(fallback);
+			}
+		}
+		let metrics = self.typesetter.length_metrics(&font, size);
+		faces.push((key.map(Value::clone), size, metrics));
+		metrics
+	}
+}
+
 /// SVG computed longhands; children share the inherited set until they change
 /// it.
-#[derive(Debug)]
 pub(super) struct ComputedStyle {
 	inherited:              Rc<Store>,
 	local:                  Store,
@@ -672,9 +725,20 @@ pub(super) struct ComputedStyle {
 	media:                  Option<MediaEnv>,
 	presentation_transform: Option<Affine2>,
 	use_transform_origin:   bool,
+	font_cache:             Option<Rc<FontMetricsCache>>,
+	font_metrics:           OnceCell<FontLengthMetrics>,
 }
 
 impl Style for ComputedStyle {
+	fn font_length_metrics(&self) -> FontLengthMetrics {
+		self
+			.font_cache
+			.as_ref()
+			.map_or_else(FontLengthMetrics::default, |cache| {
+				*self.font_metrics.get_or_init(|| cache.get(self))
+			})
+	}
+
 	fn get(&self, property: P) -> &Value {
 		let i = slot(property).expect("an SVG style longhand");
 		self
@@ -712,6 +776,13 @@ impl ComputedStyle {
 			media:                  None,
 			presentation_transform: None,
 			use_transform_origin:   false,
+			font_cache:             options.typesetter.as_ref().map(|typesetter| {
+				Rc::new(FontMetricsCache {
+					typesetter: Arc::clone(typesetter),
+					faces:      RefCell::default(),
+				})
+			}),
+			font_metrics:           OnceCell::new(),
 		}
 	}
 
@@ -755,8 +826,13 @@ impl ComputedStyle {
 				.is_none_or(|n| n.has_tag_name("foreignObject"));
 		let origin_slot = slot(P::TransformOrigin).unwrap();
 		let transform_slot = slot(P::Transform).unwrap();
+		let changes_inheritance = cascade.active.0 & INHERITED != 0;
 		let mut style = Self {
-			inherited: Rc::clone(&parent.inherited),
+			inherited: if changes_inheritance {
+				Rc::new(Store::default())
+			} else {
+				Rc::clone(&parent.inherited)
+			},
 			local: Store::default(),
 			defaults: Rc::clone(&parent.defaults),
 			custom_props,
@@ -764,25 +840,33 @@ impl ComputedStyle {
 			media: Some(media),
 			presentation_transform: None,
 			use_transform_origin: root_origin || cascade.get(origin_slot).is_some(),
+			font_cache: parent.font_cache.clone(),
+			font_metrics: OnceCell::new(),
 		};
 		if cascade.active.0 == 0 && !root_origin {
 			return style;
 		}
 
 		let mut selected = Selected::new(&cascade, &style.custom_props, media.color_scheme);
-		let mut units = *units;
 		let initial = &parent.defaults;
-		let font_size = compute_font_size(
-			&mut selected,
-			&mut units,
-			parent.font_size(),
-			initial_font_size(initial),
-			node.parent_element().is_none(),
-		);
+		let root = node.parent_element().is_none();
+		let mut parent_units = style_units(*units, parent);
+		if root {
+			parent_units.root_style = Some(parent);
+		}
+		let font_size = compute_font_size(&mut selected, &parent_units, initial_font_size(initial));
+		let units = UnitsContext {
+			font_size,
+			root_font_size: if root {
+				font_size
+			} else {
+				units.root_font_size
+			},
+			x_height: font_size * 0.5,
+			..*units
+		};
 		let root_origin_value =
 			Value::Position(Position { x: Length::Percent(50.0), y: Length::Percent(50.0) });
-		let changes_inheritance = cascade.active.0 & INHERITED != 0;
-		let mut inherited_values = Store::default();
 		let mut active = cascade.active;
 		if changes_inheritance {
 			active.0 |= parent.inherited.slots.0;
@@ -790,25 +874,26 @@ impl ComputedStyle {
 		if root_origin {
 			active.add(origin_slot);
 		}
+		let mut presentation_transform = None;
 		for i in active {
 			let property = PROPERTIES[i];
 			let inherited_property = INHERITED & (1 << i) != 0;
-			let values = if inherited_property {
-				&mut inherited_values
-			} else {
-				&mut style.local
+			let units = UnitsContext {
+				font_style: Some(&style),
+				root_style: if root { Some(&style) } else { units.root_style },
+				..units
 			};
 			let value = if property == P::FontSize {
 				Some(Cow::Owned(Value::Length(Length::Px(font_size))))
 			} else if i == transform_slot {
 				match selected.transform(i, &units) {
 					SelectedTransform::Attribute(matrix) => {
-						style.presentation_transform = Some(matrix);
+						presentation_transform = Some(matrix);
 						None
 					},
 					SelectedTransform::Css(value) => {
 						if matches!(value.as_deref(), Some(Value::Wide(CssWide::Inherit))) {
-							style.presentation_transform = parent.presentation_transform;
+							presentation_transform = parent.presentation_transform;
 						}
 						value
 					},
@@ -823,33 +908,33 @@ impl ComputedStyle {
 				Some(Value::Wide(CssWide::Unset)) | None => inherited_property,
 				_ => false,
 			};
-			if inherit {
-				if let Some(value) = parent.overrides(i) {
-					values.push(i, value.clone());
-				}
-				continue;
-			}
-			let value = value.filter(|value| !matches!(value.as_ref(), Value::Wide(_)));
-			let value = if matches!(property, P::ShapeRendering | P::TextRendering | P::ImageRendering)
-				&& matches!(value.as_deref(), Some(Value::Keyword(K::Auto)))
-			{
-				None
+			let stored = if inherit {
+				parent.overrides(i).cloned()
 			} else {
-				value
+				let value = value.filter(|value| {
+					!(matches!(value.as_ref(), Value::Wide(_))
+						|| matches!(property, P::ShapeRendering | P::TextRendering | P::ImageRendering)
+							&& matches!(value.as_ref(), Value::Keyword(K::Auto)))
+				});
+				let value = value.or_else(|| {
+					(i == origin_slot && root_origin).then_some(Cow::Borrowed(&root_origin_value))
+				});
+				value.and_then(|value| {
+					let value = compute_value(property, value, parent, &units);
+					(value.as_ref() != initial.get(property, i))
+						.then(|| StoredValue::new(value, selected.rule_source(i), inherited_property))
+				})
 			};
-			let value = value.or_else(|| {
-				(i == origin_slot && root_origin).then_some(Cow::Borrowed(&root_origin_value))
-			});
-			if let Some(value) = value {
-				let value = compute_value(property, value, parent, &units);
-				if value.as_ref() != initial.get(property, i) {
-					values.push(i, StoredValue::new(value, selected.rule_source(i), inherited_property));
-				}
+			if let Some(value) = stored {
+				let values = if inherited_property {
+					Rc::get_mut(&mut style.inherited).expect("a new inherited set")
+				} else {
+					&mut style.local
+				};
+				values.push(i, value);
 			}
 		}
-		if changes_inheritance {
-			style.inherited = Rc::new(inherited_values);
-		}
+		style.presentation_transform = presentation_transform;
 		style
 	}
 
@@ -902,8 +987,8 @@ enum Declarations<'a> {
 /// Resolves only sizing declarations present on the root start tag.
 pub(super) fn root_dimensions(
 	root: &RootTag<'_>,
-	mut units: UnitsContext,
-) -> ([Option<f32>; 2], UnitsContext) {
+	mut units: UnitsContext<'static>,
+) -> ([Option<f32>; 2], UnitsContext<'static>) {
 	// Declared first: the cascade borrows the parsed declarations until it
 	// drops.
 	let declarations;
@@ -915,6 +1000,7 @@ pub(super) fn root_dimensions(
 				"width" => P::Width,
 				"height" => P::Height,
 				"font-size" => P::FontSize,
+				"writing-mode" => P::WritingMode,
 				"style" => {
 					inline = Some(attr.value());
 					continue;
@@ -928,27 +1014,42 @@ pub(super) fn root_dimensions(
 	cascade.declarations(Declarations::Inline(&declarations), 3, 0, 0);
 	let custom = compute_custom(&cascade.custom, &HashMap::default());
 	let mut selected = Selected::new(&cascade, &custom, MediaEnv::default().color_scheme);
-	let size =
-		compute_font_size(&mut selected, &mut units, DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE, true);
+	let size = compute_font_size(&mut selected, &units, DEFAULT_FONT_SIZE);
+	units.font_size = size;
+	units.root_font_size = size;
+	units.x_height = size * 0.5;
 	let auto = Value::Keyword(K::Auto);
+	let normal = Value::Keyword(K::Normal);
 	let style = RootSizing {
-		width:     selected
-			.value(slot(P::Width).unwrap(), &units)
-			.unwrap_or(Cow::Borrowed(&auto)),
-		height:    selected
-			.value(slot(P::Height).unwrap(), &units)
-			.unwrap_or(Cow::Borrowed(&auto)),
-		font_size: Value::Length(Length::Px(size)),
-		viewport:  units.viewport,
+		width:        Cow::Borrowed(&auto),
+		height:       Cow::Borrowed(&auto),
+		font_size:    Value::Length(Length::Px(size)),
+		writing_mode: selected
+			.value(slot(P::WritingMode).unwrap(), &units)
+			.unwrap_or(Cow::Borrowed(&normal)),
+		line_height:  selected
+			.value(slot(P::LineHeight).unwrap(), &units)
+			.unwrap_or(Cow::Borrowed(&normal)),
+		viewport:     units.viewport,
 	};
+	let sizing_units = UnitsContext { font_style: Some(&style), root_style: Some(&style), ..units };
+	let width = selected
+		.value(slot(P::Width).unwrap(), &sizing_units)
+		.unwrap_or(Cow::Borrowed(&auto));
+	let height = selected
+		.value(slot(P::Height).unwrap(), &sizing_units)
+		.unwrap_or(Cow::Borrowed(&auto));
+	let style = RootSizing { width, height, ..style };
 	(eval::dimensions(&style), units)
 }
 
 struct RootSizing<'a> {
-	width:     Cow<'a, Value>,
-	height:    Cow<'a, Value>,
-	font_size: Value,
-	viewport:  Size,
+	width:        Cow<'a, Value>,
+	height:       Cow<'a, Value>,
+	font_size:    Value,
+	writing_mode: Cow<'a, Value>,
+	line_height:  Cow<'a, Value>,
+	viewport:     Size,
 }
 
 impl Style for RootSizing<'_> {
@@ -957,6 +1058,8 @@ impl Style for RootSizing<'_> {
 			P::Width => &self.width,
 			P::Height => &self.height,
 			P::FontSize => &self.font_size,
+			P::WritingMode => &self.writing_mode,
+			P::LineHeight => &self.line_height,
 			_ => unreachable!("the intrinsic size reader only accesses sizing longhands"),
 		}
 	}
@@ -990,7 +1093,9 @@ impl<'a, const SIZING_ONLY: bool> Cascade<'a, SIZING_ONLY> {
 	}
 
 	fn set(&mut self, property: P, rank: Rank, value: Input<'a>) {
-		if SIZING_ONLY && !matches!(property, P::Width | P::Height | P::FontSize) {
+		if SIZING_ONLY
+			&& !matches!(property, P::Width | P::Height | P::FontSize | P::WritingMode | P::LineHeight)
+		{
 			return;
 		}
 		if let Some(i) = slot(property) {
@@ -1035,6 +1140,9 @@ impl<'a, const SIZING_ONLY: bool> Cascade<'a, SIZING_ONLY> {
 			let rank = Rank { declaration: i + 1, ..PRESENTATION };
 			match name {
 				"style" => inline = Some(attr.value()),
+				// Unlike the CSS property, line-height is not a presentation
+				// attribute.
+				"line-height" => {},
 				"marker" | "overflow" => {
 					let shorthand = if name == "marker" {
 						P::Marker
@@ -1314,14 +1422,18 @@ const fn font_context(units: &UnitsContext) -> LengthContext {
 
 fn compute_font_size(
 	selected: &mut Selected<'_, '_>,
-	units: &mut UnitsContext,
-	inherited: f32,
+	units: &UnitsContext<'_>,
 	initial: f32,
-	root: bool,
 ) -> f32 {
-	units.font_size = inherited;
+	let inherited = units.font_size;
 	let value = selected.value(slot(P::FontSize).unwrap(), units);
 	let size = match value.as_deref() {
+		Some(Value::Length(l @ Length::Calc(_))) if has_ch(l) => {
+			let mut l = l.clone();
+			resolve_ch(&mut l, units);
+			l.resolve(&font_context(units))
+		},
+		Some(Value::Length(Length::Ch(n))) => *n * units.ch(),
 		Some(Value::Length(l)) => l.resolve(&font_context(units)),
 		Some(Value::Wide(CssWide::Initial) | Value::Keyword(K::Medium)) => initial,
 		Some(Value::Keyword(K::XxSmall)) => initial * 0.6,
@@ -1335,19 +1447,11 @@ fn compute_font_size(
 		Some(Value::Keyword(K::Larger)) => inherited * 1.2,
 		_ => inherited,
 	};
-	let size = if size.is_finite() && size >= 0.0 {
+	if size.is_finite() && size >= 0.0 {
 		size
 	} else {
 		inherited
-	};
-	units.font_size = size;
-	if inherited > 0.0 {
-		units.x_height *= size / inherited;
 	}
-	if root {
-		units.root_font_size = size;
-	}
-	size
 }
 
 fn valid(property: P, value: &Value) -> bool {
@@ -1395,6 +1499,14 @@ fn compute_value<'a>(
 		};
 		return Cow::Owned(Value::Number(weight));
 	}
+	if property == P::LineHeight
+		&& let Value::Length(l) = value.as_ref()
+		&& !matches!(l, Length::Px(_))
+	{
+		let mut l = l.clone();
+		absolute_length(&mut l, units);
+		return Cow::Owned(Value::Length(Length::Px(l.resolve(&font_context(units)))));
+	}
 	// Computed lengths fix font and viewport units before inheritance;
 	// percentages remain available to the evaluator with their property's
 	// used-value basis.
@@ -1406,38 +1518,139 @@ fn compute_value<'a>(
 		_ => false,
 	};
 	if normalize {
-		let cx = font_context(units);
 		match value.to_mut() {
-			Value::Length(l) => absolute_length(l, &cx),
-			Value::Dashes(list) => list.iter_mut().for_each(|l| absolute_length(l, &cx)),
+			Value::Length(l) => absolute_length(l, units),
+			Value::Dashes(list) => list.iter_mut().for_each(|l| absolute_length(l, units)),
 			Value::Position(p) => {
-				absolute_length(&mut p.x, &cx);
-				absolute_length(&mut p.y, &cx);
+				absolute_length(&mut p.x, units);
+				absolute_length(&mut p.y, units);
 			},
 			_ => unreachable!("only values with length components need normalization"),
+		}
+	} else if has_component_ch(&value) {
+		let mut resolve = |l: &mut Length| resolve_ch(l, units);
+		match value.to_mut() {
+			Value::Transforms(list) => list.iter_mut().for_each(|t| transform_ch(t, &mut resolve)),
+			Value::Filters(list) => {
+				for filter in list {
+					match filter {
+						FilterFn::Blur(l) => resolve(l),
+						FilterFn::DropShadow(shadow) => {
+							resolve(&mut shadow.x);
+							resolve(&mut shadow.y);
+							resolve(&mut shadow.blur);
+						},
+						_ => {},
+					}
+				}
+			},
+			Value::ClipInset(inset) => {
+				resolve(&mut inset.top);
+				resolve(&mut inset.right);
+				resolve(&mut inset.bottom);
+				resolve(&mut inset.left);
+				for (x, y) in &mut inset.radii {
+					resolve(x);
+					resolve(y);
+				}
+			},
+			_ => unreachable!("only values with ch components need normalization"),
 		}
 	}
 	value
 }
 
-fn absolute_length(length: &mut Length, cx: &LengthContext) {
+fn has_ch(length: &Length) -> bool {
+	fn calc_has_ch(calc: &Calc) -> bool {
+		match calc {
+			Calc::Leaf(l) => has_ch(l),
+			Calc::Sum(a, b) | Calc::Difference(a, b) | Calc::Product(a, b) | Calc::Quotient(a, b) => {
+				calc_has_ch(a) || calc_has_ch(b)
+			},
+			Calc::Min(items) | Calc::Max(items) => items.iter().any(calc_has_ch),
+			Calc::Number(_) => false,
+		}
+	}
 	match length {
-		Length::Px(_) | Length::Percent(_) => {},
-		Length::Calc(calc) => absolute_calc(calc, cx),
-		_ => *length = Length::Px(length.resolve(cx)),
+		Length::Ch(_) => true,
+		Length::Calc(calc) => calc_has_ch(calc),
+		_ => false,
 	}
 }
 
-fn absolute_calc(calc: &mut Calc, cx: &LengthContext) {
+fn has_component_ch(value: &Value) -> bool {
+	fn transform_has_ch(transform: &TransformFn) -> bool {
+		match transform {
+			TransformFn::Translate(x, y, z) => has_ch(x) || has_ch(y) || has_ch(z),
+			TransformFn::Perspective(Some(l)) => has_ch(l),
+			TransformFn::Interpolated { from, to, .. } => from.iter().chain(to).any(transform_has_ch),
+			_ => false,
+		}
+	}
+	match value {
+		Value::Transforms(list) => list.iter().any(transform_has_ch),
+		Value::Filters(list) => list.iter().any(|filter| match filter {
+			FilterFn::Blur(l) => has_ch(l),
+			FilterFn::DropShadow(shadow) => {
+				has_ch(&shadow.x) || has_ch(&shadow.y) || has_ch(&shadow.blur)
+			},
+			_ => false,
+		}),
+		Value::ClipInset(inset) => {
+			[&inset.top, &inset.right, &inset.bottom, &inset.left]
+				.into_iter()
+				.any(has_ch)
+				|| inset.radii.iter().any(|(x, y)| has_ch(x) || has_ch(y))
+		},
+		_ => false,
+	}
+}
+
+fn transform_ch(transform: &mut TransformFn, resolve: &mut impl FnMut(&mut Length)) {
+	match transform {
+		TransformFn::Translate(x, y, z) => {
+			resolve(x);
+			resolve(y);
+			resolve(z);
+		},
+		TransformFn::Perspective(Some(l)) => resolve(l),
+		TransformFn::Interpolated { from, to, .. } => {
+			from
+				.iter_mut()
+				.chain(to)
+				.for_each(|f| transform_ch(f, resolve));
+		},
+		_ => {},
+	}
+}
+
+fn resolve_ch(length: &mut Length, units: &UnitsContext<'_>) {
+	match length {
+		Length::Ch(n) => *length = Length::Px(*n * units.ch()),
+		Length::Calc(calc) => map_calc(calc, &mut |l| resolve_ch(l, units)),
+		_ => {},
+	}
+}
+
+fn absolute_length(length: &mut Length, units: &UnitsContext<'_>) {
+	match length {
+		Length::Px(_) | Length::Percent(_) => {},
+		Length::Calc(calc) => map_calc(calc, &mut |l| absolute_length(l, units)),
+		Length::Ch(n) => *length = Length::Px(*n * units.ch()),
+		_ => *length = Length::Px(length.resolve(&font_context(units))),
+	}
+}
+
+fn map_calc(calc: &mut Calc, resolve: &mut impl FnMut(&mut Length)) {
 	match calc {
-		Calc::Leaf(l) => absolute_length(l, cx),
+		Calc::Leaf(l) => resolve(l),
 		Calc::Sum(a, b) | Calc::Difference(a, b) | Calc::Product(a, b) | Calc::Quotient(a, b) => {
-			absolute_calc(a, cx);
-			absolute_calc(b, cx);
+			map_calc(a, resolve);
+			map_calc(b, resolve);
 		},
 		Calc::Min(items) | Calc::Max(items) => {
 			for item in items {
-				absolute_calc(item, cx);
+				map_calc(item, resolve);
 			}
 		},
 		Calc::Number(_) => {},
@@ -1453,12 +1666,14 @@ mod tests {
 	use super::*;
 	use crate::xml::Document;
 
-	const UNITS: UnitsContext = UnitsContext {
+	const UNITS: UnitsContext<'static> = UnitsContext {
 		viewport:       Size::new(200.0, 100.0),
 		dpi:            96.0,
 		font_size:      12.0,
 		root_font_size: 12.0,
 		x_height:       6.0,
+		font_style:     None,
+		root_style:     None,
 	};
 
 	fn find<'a, 'input>(doc: &'a Document<'input>, id: &str) -> Node<'a, 'input> {

@@ -7,14 +7,16 @@ use flate2::{Compression, write::GzEncoder};
 use stencil_color::PremulRgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_math::Vec2;
-use stencil_path::Seg;
+use stencil_path::{PathSink, Seg};
 
 use super::*;
 use crate::{
-	Codec, FilterImageKind, FilterKind, MaskType, Pixels, RasterImage, WriteOptions,
+	Codec, FilterImageKind, FilterKind, Font, FontFamily, MaskType, Pixels, RasterImage, TextFlow,
+	TypesetGlyph, TypesetMetrics, TypesetSpan, Typesetter, WriteOptions,
 	eval::{BoundsSink, HitTestSink, walk::MAX_DEPTH},
 	probe,
 	text::tests::TestTypesetter,
+	units::FontLengthMetrics,
 };
 
 #[test]
@@ -437,9 +439,15 @@ fn rectangle_coordinates_and_css_dimensions_agree_on_length_units() {
 		("1eM", 20.0),
 		("1Ex", 10.0),
 		("1CH", 10.0),
+		("1CaP", 20.0),
+		("1iC", 20.0),
+		("1lH", 24.0),
 		("1ReM", 16.0),
+		("1rLh", 19.2),
 		("1vW", 2.0),
 		("1Vh", 1.0),
+		("1Vi", 2.0),
+		("1vB", 1.0),
 		("1vMiN", 1.0),
 		("1VmAx", 2.0),
 	] {
@@ -452,6 +460,166 @@ fn rectangle_coordinates_and_css_dimensions_agree_on_length_units() {
 			assert!((value - expected).abs() < 0.001, "{length}: {rect:?}");
 		}
 	}
+}
+
+#[derive(Default)]
+struct UnitFonts(AtomicUsize);
+
+impl Typesetter for UnitFonts {
+	fn typeset(&self, _: &str, _: &[TypesetSpan<'_>], _: TextFlow, _: &mut Vec<TypesetGlyph>) {
+		panic!("a length must not shape text");
+	}
+
+	fn metrics(&self, _: Option<u32>, _: &Font, _: f32) -> TypesetMetrics {
+		panic!("lengths must not query the text layout metrics");
+	}
+
+	fn length_metrics(&self, font: &Font, size: f32) -> FontLengthMetrics {
+		self.0.fetch_add(1, Ordering::Relaxed);
+		for family in &font.families {
+			match family {
+				// Noto Sans metrics, divided by its 1000 units per em.
+				FontFamily::Named(name) if name == "Noto Sans" => {
+					return FontLengthMetrics {
+						x_height: Some(0.536),
+						zero_advance: Some(0.572),
+						cap_height: Some(0.714),
+						line_height: Some(1.362),
+						..FontLengthMetrics::default()
+					};
+				},
+				FontFamily::Named(name) if name == "Optical Face" => {
+					return FontLengthMetrics {
+						zero_advance: Some(if size < 24.0 { 0.625 } else { 0.5 }),
+						uses_optical_size: true,
+						..FontLengthMetrics::default()
+					};
+				},
+				FontFamily::Named(name) if name == "Fixture CJK" => {
+					return FontLengthMetrics {
+						water_advance: Some(0.875),
+						line_height: Some(1.5),
+						..FontLengthMetrics::default()
+					};
+				},
+				_ => {},
+			}
+		}
+		FontLengthMetrics::default()
+	}
+
+	fn outline(&self, _: u32, _: u16, _: f32, _: Affine2, _: &mut dyn PathSink) {
+		panic!("a length must not outline glyphs");
+	}
+}
+
+#[test]
+fn rectangle_lengths_use_first_available_font_and_document_root() {
+	let fonts = Arc::new(UnitFonts::default());
+	let options = Options { typesetter: Some(fonts.clone()), ..Options::default() };
+	let tree = Tree::from_str(
+		r#"<svg width="200" height="100" font-size="16" font-family="Missing, 'Noto Sans'" line-height="50">
+			<rect id="ch" font-size="32" x="1ch" width="9ch" height="2"/>
+			<rect id="css-ch" font-size="32" x="1ch" style="width:calc(9ch + 2px)" height="2"/>
+			<rect id="translated" font-size="32" style="transform:translateY(1ch)" width="2" height="2"/>
+			<rect id="ex" font-size="40" x="1ex" width="8ex" height="2"/>
+			<rect id="cap" font-size="40" x="1cap" width="2cap" height="2"/>
+			<rect id="ic-fallback" font-size="32" x="1ic" width="2ic" height="2"/>
+			<rect id="lh" font-size="32" line-height="50" x="1lh" width="2lh" height="2"/>
+			<rect id="root" font-size="32" font-family="Fixture CJK" x="1rlh" width="1rem" height="2"/>
+			<rect id="ic" font-size="32" font-family="Fixture CJK" x="1ic" width="1lh" height="2"/>
+			<rect id="font-size" font-size="2ch" font-family="Fixture CJK" x="1em" width="2" height="2"/>
+		</svg>"#,
+		&options,
+	)
+	.unwrap();
+	for (id, x, width) in [
+		("ch", 18.304, 164.736),
+		("css-ch", 18.304, 166.736),
+		("ex", 21.44, 171.52),
+		("cap", 28.56, 57.12),
+		("ic-fallback", 32.0, 64.0),
+		("lh", 43.584, 87.168),
+		("root", 21.792, 16.0),
+		("ic", 28.0, 48.0),
+		("font-size", 18.304, 2.0),
+	] {
+		let bounds = path(&tree, id).bounding_box;
+		assert!((bounds.x - x).abs() < 0.001 && (bounds.w - width).abs() < 0.001, "{id}: {bounds:?}");
+	}
+	let translated = group(&tree, "translated");
+	assert!((translated.abs_transform.translation.y - 18.304).abs() < 0.001);
+	assert_eq!(fonts.0.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn relative_lengths_use_the_document_default_after_authored_families() {
+	let options = Options {
+		font_family: "Noto Sans".into(),
+		typesetter: Some(Arc::new(UnitFonts::default())),
+		..Options::default()
+	};
+	let tree = Tree::from_str(
+		r#"<svg width="200" height="100">
+			<rect id="bounds" font-family="Missing" font-size="40" x="1ex" width="1cap" height="2"/>
+		</svg>"#,
+		&options,
+	)
+	.unwrap();
+	let bounds = path(&tree, "bounds").bounding_box;
+	assert!((bounds.x - 21.44).abs() < 0.001 && (bounds.w - 28.56).abs() < 0.001);
+}
+
+#[test]
+fn optical_font_metrics_are_reused_only_at_the_same_size() {
+	let fonts = Arc::new(UnitFonts::default());
+	let options = Options { typesetter: Some(fonts.clone()), ..Options::default() };
+	let tree = Tree::from_str(
+		r#"<svg width="200" height="100" font-family="Optical Face">
+			<rect id="small" font-size="16" x="1ch" width="1ch" height="2"/>
+			<rect id="large" font-size="32" x="1ch" width="1ch" height="2"/>
+			<rect id="small-again" font-size="16" x="1ch" width="1ch" height="2"/>
+		</svg>"#,
+		&options,
+	)
+	.unwrap();
+	assert_eq!(path(&tree, "small").bounding_box, Rect::new(10.0, 0.0, 10.0, 2.0));
+	assert_eq!(path(&tree, "large").bounding_box, Rect::new(16.0, 0.0, 16.0, 2.0));
+	assert_eq!(path(&tree, "small-again").bounding_box, Rect::new(10.0, 0.0, 10.0, 2.0));
+	assert_eq!(fonts.0.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn logical_viewport_lengths_follow_the_writing_axes() {
+	let tree = parse(
+		r#"<svg width="200" height="100" writing-mode="vertical-rl">
+			<rect id="axes" x="5vi" y="5vb" width="30vi" height="30vb"/>
+		</svg>"#,
+	);
+	assert_eq!(path(&tree, "axes").bounding_box, Rect::new(5.0, 10.0, 30.0, 60.0));
+	assert_eq!(
+		probe(
+			br#"<svg viewBox="0 0 200 100" writing-mode="vertical-rl" width="50vi" height="25vb"/>"#
+		),
+		Some(Size::new(50.0, 50.0)),
+	);
+}
+
+#[test]
+fn font_metrics_are_not_queried_when_lengths_do_not_need_them() {
+	let fonts = Arc::new(UnitFonts::default());
+	let options = Options { typesetter: Some(fonts.clone()), ..Options::default() };
+	let tree = Tree::from_str(
+		r#"<svg width="200" height="100" font-size="20" style="line-height:150%">
+			<rect id="unchanged" font-family="Noto Sans" x="1em" width="20vw" height="50%"/>
+			<rect id="explicit" font-size="10" x="1lh" y="1rlh" width="10" height="10"/>
+		</svg>"#,
+		&options,
+	)
+	.unwrap();
+	assert_eq!(path(&tree, "unchanged").bounding_box, Rect::new(20.0, 0.0, 40.0, 50.0));
+	assert_eq!(path(&tree, "explicit").bounding_box, Rect::new(30.0, 30.0, 10.0, 10.0));
+	assert_eq!(fonts.0.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -1359,6 +1527,37 @@ fn writer_preserves_the_original_raster_format_and_bytes() {
 }
 
 #[test]
+fn data_image_without_a_recognized_mime_uses_its_contents() {
+	let png = STANDARD.encode(CORRUPT_PNG);
+	let svg = b"<?xml version='1.0'?><svg viewBox='0 0 7 3'><rect width='7' height='3'/></svg>";
+	let svgz = STANDARD.encode(gzip(svg));
+	let svg = STANDARD.encode(svg);
+	let source = format!(
+		r#"<svg width="20" height="10">
+		<image id="png" href="data:;base64,{png}"/>
+		<image id="wrong" href="data:image/unknown;base64,{png}"/>
+		<image id="svg" href="data:;base64,{svg}"/>
+		<image id="svgz" href="data:;base64,{svgz}"/>
+		<image id="explicit" href="data:image/png;base64,{svg}"/>
+	</svg>"#
+	);
+	let options = Options { codec: Some(Arc::new(TestCodec::default())), ..Options::default() };
+	let tree = Tree::from_str(&source, &options).unwrap();
+	for id in ["png", "wrong"] {
+		let raster = raster_image(&tree, id);
+		assert_eq!(raster.size(), [1, 1]);
+		assert_eq!(raster.bytes(), CORRUPT_PNG);
+	}
+	for id in ["svg", "svgz"] {
+		let ImageKind::Svg(embedded) = &image(&tree, id).kind else {
+			panic!("expected embedded SVG {id}");
+		};
+		assert_eq!(embedded.size(), Size::new(7.0, 3.0));
+	}
+	assert!(tree.node_by_id("explicit").is_none());
+}
+
+#[test]
 fn svgz_and_both_svg_image_data_url_encodings_load() {
 	let source = r#"<svg width="20" height="10">
 		<image id="percent" width="10" height="10" href="data:IMAGE/SVG+XML;charset=utf-8,%3Csvg%20viewBox%3D%270%200%201%201%27%3E%3Crect%20width%3D%271%27%20height%3D%271%27%2F%3E%3C%2Fsvg%3E"/>
@@ -1392,6 +1591,27 @@ fn svgz_and_both_svg_image_data_url_encodings_load() {
 		Tree::from_str(r#"<svg width="-1"/>"#, &Options::default()),
 		Err(Error::InvalidSize)
 	));
+}
+
+#[test]
+fn a_root_without_dimensions_or_view_box_uses_its_geometric_far_edges() {
+	let options = Options { default_size: Size::new(80.0, 120.0), ..Options::default() };
+	for (attributes, expected) in [
+		("", Size::new(199.0, 159.0)),
+		("width='50%' height='24'", Size::new(40.0, 24.0)),
+		("viewBox='0 0 30 20'", Size::new(30.0, 20.0)),
+		("style='width: 36px; height: 24px'", Size::new(36.0, 24.0)),
+	] {
+		let svg = format!(
+			"<svg {attributes}><g transform='translate(9 9)'>
+				<rect x='10' y='10' width='225%' height='140' stroke='black' stroke-width='4'/>
+			</g></svg>"
+		);
+		let tree = Tree::from_str(&svg, &options).unwrap();
+		assert_eq!(tree.size(), expected, "{attributes}");
+	}
+	let tree = Tree::from_str("<svg/>", &options).unwrap();
+	assert_eq!(tree.size(), options.default_size);
 }
 
 #[test]

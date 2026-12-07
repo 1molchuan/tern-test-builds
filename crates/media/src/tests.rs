@@ -16,12 +16,64 @@ fn fixture_fonts() -> FontSystem {
 }
 
 #[test]
-fn text_detection_needs_a_text_element() {
-	assert!(SvgFonts::draws_text(b"<svg><text>a</text></svg>"));
-	assert!(SvgFonts::draws_text(b"<svg:text>"), "prefixed elements count");
-	assert!(SvgFonts::draws_text(&[0x1f, 0x8b, 8]), "SVGZ is not inflated to look");
-	assert!(!SvgFonts::draws_text(b"<svg><rect class='text'/></svg>"));
-	assert!(!SvgFonts::draws_text(b"<svg><texture id='prefix:text'/></svg>"));
+fn font_detection_finds_text_and_font_relative_units() {
+	assert!(SvgFonts::needs_fonts(b"<svg><text>a</text></svg>"));
+	assert!(SvgFonts::needs_fonts(b"<svg:text>"), "prefixed elements count");
+	assert!(SvgFonts::needs_fonts(&[0x1f, 0x8b, 8]), "SVGZ is not inflated to look");
+	for markup in [
+		&b"<rect width='12CH'/>"[..],
+		b"<rect x='1ex'/>",
+		b"<rect width='1.cap'/>",
+		b"<rect height='1ic'/>",
+		b"<rect y='1lh'/>",
+		b"<rect height='1rlh'/>",
+		b"<rect style='width:calc(1.2e+2ch);'/>",
+		b"<rect x='-.5ex'/>",
+	] {
+		assert!(SvgFonts::needs_fonts(markup), "{markup:?}");
+	}
+	assert!(!SvgFonts::needs_fonts(b"<svg><rect class='text' width='12px'/></svg>"));
+	assert!(!SvgFonts::needs_fonts(b"<svg><texture id='prefix:text'/></svg>"));
+	assert!(!SvgFonts::needs_fonts(b"<rect id='12chairs' width='2em' height='1vi'/>"));
+	assert!(!SvgFonts::needs_fonts(b"<image href='data:image/png;base64,QU1ch'/>"));
+	assert!(!SvgFonts::needs_fonts(b"<image href='data:image/png;base64,12345ch'/>"));
+}
+
+#[test]
+fn a_shape_only_svg_uses_the_registered_font_for_glyph_heights() {
+	const GEIST: &[u8] = include_bytes!(concat!(
+		env!("CARGO_MANIFEST_DIR"),
+		"/../text/tests/fixtures/GeistVariable.ttf"
+	));
+	let table = |tag: &[u8; 4]| {
+		let count = u16::from_be_bytes([GEIST[4], GEIST[5]]);
+		let record = GEIST[12..]
+			.as_chunks::<16>()
+			.0
+			.iter()
+			.take(usize::from(count))
+			.find(|record| &record[..4] == tag)
+			.unwrap();
+		let at = u32::from_be_bytes(*record[8..].first_chunk().unwrap()) as usize;
+		&GEIST[at..]
+	};
+	let head = table(b"head");
+	let os2 = table(b"OS/2");
+	let units_per_em = f32::from(u16::from_be_bytes([head[18], head[19]]));
+	let x_height = f32::from(i16::from_be_bytes([os2[86], os2[87]]));
+	let cap_height = f32::from(i16::from_be_bytes([os2[88], os2[89]]));
+	let fonts = SvgFonts::from_system(fixture_fonts());
+	let svg = Svg::parse(
+		br#"<svg width="200" height="100" font-family="Geist" font-size="40"
+			style="font-optical-sizing:none"><rect id="bounds" x="1ex" width="1cap" height="2"/></svg>"#,
+		Some(&fonts),
+	)
+	.unwrap();
+	let Some(stencil_svg::Node::Path(path)) = svg.tree().node_by_id("bounds") else {
+		panic!("expected the font-relative rectangle");
+	};
+	assert!((path.bounding_box.x - x_height * 40.0 / units_per_em).abs() < 0.001);
+	assert!((path.bounding_box.w - cap_height * 40.0 / units_per_em).abs() < 0.001);
 }
 
 #[test]

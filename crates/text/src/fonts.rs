@@ -17,7 +17,9 @@ use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
 use skrifa::{
 	FontRef, MetadataProvider,
 	attribute::Style,
+	charmap::Charmap,
 	instance::{LocationRef, NormalizedCoord, Size},
+	metrics::GlyphMetrics,
 	raw::{FileRef, TableProvider, tables::cmap::PlatformId},
 	string::StringId,
 };
@@ -49,13 +51,32 @@ const SLNT: Tag = Tag::new(b"slnt");
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VectorFontStyle<'a> {
 	/// CSS width as a percentage of the nominal width.
-	pub width:      f32,
+	pub width:                  f32,
 	/// Whether an italic design rather than a slanted roman is requested.
-	pub italic:     bool,
+	pub italic:                 bool,
 	/// CSS oblique angle, positive when slanting to the right.
-	pub oblique:    Option<f32>,
+	pub oblique:                Option<f32>,
 	/// Explicit OpenType coordinates, overriding high-level properties.
-	pub variations: &'a [([u8; 4], f32)],
+	pub variations:             &'a [([u8; 4], f32)],
+	/// Leave optical size at the face's default unless explicitly overridden.
+	pub disable_optical_sizing: bool,
+}
+
+/// Primary font metrics as ratios of the em, for font-relative length units.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FontLengthMetrics {
+	/// The x-height, when present in the font.
+	pub x_height:          Option<f32>,
+	/// The advance of '0', when mapped.
+	pub zero_advance:      Option<f32>,
+	/// The cap height, when present in the font.
+	pub cap_height:        Option<f32>,
+	/// The advance of '水', when mapped.
+	pub water_advance:     Option<f32>,
+	/// The unrounded line extent, including line gap.
+	pub line_height:       Option<f32>,
+	/// Whether automatic optical sizing can make these ratios size-dependent.
+	pub uses_optical_size: bool,
 }
 
 type InstanceKey = (FaceId, bool, SmallVec<[(Tag, u32); 3]>);
@@ -248,10 +269,6 @@ pub struct FontMetrics {
 	pub strikeout_position:  f32,
 	/// Stroke thickness of the strikeout.
 	pub strikeout_thickness: f32,
-	/// Offset below the baseline for a subscript, from the OS/2 table.
-	pub subscript_offset:    Option<f32>,
-	/// Offset above the baseline for a superscript, from the OS/2 table.
-	pub superscript_offset:  Option<f32>,
 }
 
 impl FontMetrics {
@@ -743,6 +760,24 @@ pub struct FamilyInfo {
 	pub registered: bool,
 }
 
+fn vector_x_height(
+	fallbacks: &mut HashMap<u32, f32>,
+	id: u32,
+	declared: Option<f32>,
+	upem: f32,
+	outline_top: impl FnOnce() -> Option<f32>,
+) -> f32 {
+	declared.filter(|&height| height > 0.0).unwrap_or_else(|| {
+		*fallbacks
+			.entry(id)
+			.or_insert_with(|| outline_top().unwrap_or(upem * 0.5))
+	})
+}
+
+fn x_outline_top(charmap: &Charmap<'_>, glyphs: &GlyphMetrics<'_>) -> Option<f32> {
+	glyphs.bounds(charmap.map('x')?).map(|bounds| bounds.y_max)
+}
+
 /// Whether `font` is fixed-pitch: its `post` table says so, or `i`, `M` and
 /// `W` (narrow, wide and widest in any proportional face) advance alike.
 fn fixed_pitch(font: &skrifa::FontRef) -> bool {
@@ -858,6 +893,11 @@ pub struct FontSystem {
 	metrics:                  HashMap<(u32, u32), FontMetrics>,
 	/// Unrounded metrics are independent of device scale.
 	vector_metrics:           HashMap<(u32, u32), FontMetrics>,
+	/// Font-relative ratios are shared by all requests using one instance.
+	vector_length_metrics:    HashMap<u32, FontLengthMetrics>,
+	/// Fallback x-height in design units for instances without usable
+	/// `sxHeight`.
+	vector_x_heights:         HashMap<u32, f32>,
 	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
 	pub(crate) inks:          HashMap<(u32, u16), Option<Rect>>,
 	/// (instance, glyph) → its ink row by row ([`FontSystem::ink_across`]).
@@ -912,6 +952,8 @@ impl FontSystem {
 			sized_ids: HashMap::default(),
 			metrics: HashMap::default(),
 			vector_metrics: HashMap::default(),
+			vector_length_metrics: HashMap::default(),
+			vector_x_heights: HashMap::default(),
 			inks: HashMap::default(),
 			ink_rows: HashMap::default(),
 			shaping: ShapeCache::default(),
@@ -1417,7 +1459,6 @@ impl FontSystem {
 					underline_thickness: m.underline.map_or(size / 16.0, |d| thickness(d.thickness)),
 					strikeout_position: m.strikeout.map_or(x_height * 0.5, |d| d.offset),
 					strikeout_thickness: m.strikeout.map_or(size / 16.0, |d| thickness(d.thickness)),
-					..FontMetrics::default()
 				}
 			},
 		);
@@ -1431,10 +1472,55 @@ impl FontSystem {
 		style: &TextStyle,
 		vector: VectorFontStyle<'_>,
 	) -> FontMetrics {
+		let id = self.primary_vector_instance(style, vector);
+		self.vector_metrics(id, style.size)
+	}
+
+	/// Font-relative length metrics from the primary vector face, without glyph
+	/// fallback.
+	pub fn length_metrics(
+		&mut self,
+		style: &TextStyle,
+		vector: VectorFontStyle<'_>,
+	) -> FontLengthMetrics {
+		let id = self.primary_vector_instance(style, vector);
+		let instance = &self.fonts[id as usize];
+		let face = &self.faces[instance.face as usize];
+		let mut metrics = *self.vector_length_metrics.entry(id).or_insert_with(|| {
+			let Ok(font) = FontRef::from_index(&face.data, face.index) else {
+				return FontLengthMetrics::default();
+			};
+			let location = LocationRef::new(&instance.coords);
+			let metrics = font.metrics(Size::unscaled(), location);
+			let glyphs = font.glyph_metrics(Size::unscaled(), location);
+			let charmap = font.charmap();
+			let em = |value| value / face.upem;
+			let advance = |ch| glyphs.advance_width(charmap.map(ch)?).map(em);
+			let x_height =
+				vector_x_height(&mut self.vector_x_heights, id, metrics.x_height, face.upem, || {
+					x_outline_top(&charmap, &glyphs)
+				});
+			FontLengthMetrics {
+				x_height:          Some(em(x_height)),
+				zero_advance:      advance('0'),
+				cap_height:        metrics.cap_height.map(em),
+				water_advance:     advance('水'),
+				line_height:       Some(em(metrics.ascent - metrics.descent + metrics.leading)),
+				uses_optical_size: false,
+			}
+		});
+		// Different requests can intern to the same instance, but only
+		// automatic optical sizing can change its coordinates with font size.
+		metrics.uses_optical_size = !vector.disable_optical_sizing
+			&& face.opsz.is_some()
+			&& !vector.variations.iter().any(|(tag, _)| tag == b"opsz");
+		metrics
+	}
+
+	fn primary_vector_instance(&mut self, style: &TextStyle, vector: VectorFontStyle<'_>) -> u32 {
 		let found = self.chain(style)[0];
 		let found = self.vector_face(found, vector.width, style.italic);
-		let id = self.vector_instance(found, style.size, vector);
-		self.vector_metrics(id, style.size)
+		self.vector_instance(found, style.size, vector)
 	}
 
 	/// Unrounded font-table metrics of the exact instance returned by shaping.
@@ -1448,28 +1534,22 @@ impl FontSystem {
 		let Ok(font) = FontRef::from_index(&face.data, face.index) else {
 			return self.font_metrics(id, size);
 		};
-		let m = font.metrics(Size::unscaled(), LocationRef::new(&instance.coords));
+		let location = LocationRef::new(&instance.coords);
+		let m = font.metrics(Size::unscaled(), location);
 		let scale = size / f32::from(m.units_per_em);
 		let ascent = m.ascent * scale;
 		let descent = -m.descent * scale;
-		let x_height = m
-			.x_height
-			.map_or((ascent + descent) * 0.45, |height| height * scale);
+		let x_height = vector_x_height(&mut self.vector_x_heights, id, m.x_height, face.upem, || {
+			x_outline_top(&font.charmap(), &font.glyph_metrics(Size::unscaled(), location))
+		}) * scale;
 		let thickness = |t: f32, fallback| if t > 0.0 { t * scale } else { fallback };
 		let underline_thickness = m
 			.underline
 			.map_or(size / 16.0, |line| thickness(line.thickness, size / 16.0));
-		let scripts = font.os2().ok();
 		let metrics = FontMetrics {
 			ascent,
 			descent,
 			line_gap: m.leading * scale,
-			subscript_offset: scripts
-				.as_ref()
-				.map(|os2| f32::from(os2.y_subscript_y_offset()) * scale),
-			superscript_offset: scripts
-				.as_ref()
-				.map(|os2| f32::from(os2.y_superscript_y_offset()) * scale),
 			extent: ascent + descent + m.leading * scale,
 			x_height,
 			cap_height: m.cap_height.map_or(ascent, |height| height * scale),
@@ -2047,8 +2127,7 @@ impl FontSystem {
 		let wdth = vector
 			.zip(f.wdth)
 			.map(|(style, (lo, hi))| style.width.clamp(lo, hi));
-		// SVG requests the nominal design unless an explicit opsz was supplied.
-		let opsz = if vector.is_none() {
+		let opsz = if vector.is_none_or(|style| !style.disable_optical_sizing) {
 			f.opsz.map(|(lo, hi)| size.clamp(lo, hi))
 		} else {
 			None
@@ -2080,7 +2159,7 @@ impl FontSystem {
 					synthetic_italic = false;
 				}
 			} else if let Some(angle) = style.oblique
-				&& (set_axis(SLNT, -angle) || set_axis(ITAL, 1.0))
+				&& set_axis(SLNT, -angle)
 			{
 				synthetic_italic = false;
 			}
@@ -2393,7 +2472,13 @@ pub fn weight_distance((lo, hi): (f32, f32), desired: f32) -> (u8, f32) {
 
 #[cfg(test)]
 mod tests {
-	use super::{Family, FontSystem, TextStyle, WGHT, face_name_readings, family_key};
+	use harfrust::Tag;
+	use skrifa::{FontRef, MetadataProvider, instance::Size, raw::TableProvider};
+
+	use super::{
+		Family, FontSystem, OPSZ, SLNT, TextStyle, VectorFontStyle, WGHT, face_name_readings,
+		family_key,
+	};
 	use crate::{InlineItem, ParagraphStyle};
 
 	/// The repository's test fonts.
@@ -2477,6 +2562,143 @@ mod tests {
 		};
 		let font = fonts.primary_font(&style);
 		assert_eq!(fonts.fonts[font as usize].variations.as_slice(), [(WGHT, 300.0)]);
+	}
+
+	// Geist supplies the outlines and variation tables. Replace its one
+	// design axis so the tests can inspect the requested coordinates without
+	// relying on an installed font or adding another binary fixture.
+	fn font_with_axis(tag: &[u8; 4], bounds: [i32; 3]) -> FontSystem {
+		let mut data = include_bytes!("../tests/fixtures/GeistVariable.ttf").to_vec();
+		let axis = {
+			let font = FontRef::from_index(&data, 0).unwrap();
+			let table = font.table_data(Tag::new(b"fvar")).unwrap().as_bytes();
+			let offset = usize::from(u16::from_be_bytes([table[4], table[5]]));
+			table.as_ptr() as usize - data.as_ptr() as usize + offset
+		};
+		assert_eq!(&data[axis..axis + 4], b"wght");
+		data[axis..axis + 4].copy_from_slice(tag);
+		let fixed = data[axis + 4..axis + 16].as_chunks_mut::<4>().0;
+		for (fixed, value) in fixed.iter_mut().zip(bounds) {
+			*fixed = (value << 16).to_be_bytes();
+		}
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face_data("SVG test face", data, (400.0, 400.0), false)
+			.unwrap();
+		fonts
+	}
+
+	#[test]
+	fn vector_optical_size_uses_user_units_unless_disabled_or_overridden() {
+		let mut fonts = font_with_axis(b"opsz", [8, 14, 32]);
+		let vector = VectorFontStyle {
+			width:                  100.0,
+			italic:                 false,
+			oblique:                None,
+			variations:             &[],
+			disable_optical_sizing: false,
+		};
+		let explicit = [(*b"opsz", 20.0)];
+		let nominal = [(*b"opsz", 14.0)];
+		for (size, vector, expected) in [
+			(24.0, vector, Some(24.0)),
+			(80.0, vector, Some(32.0)),
+			(24.0, VectorFontStyle { variations: &explicit, ..vector }, Some(20.0)),
+			(24.0, VectorFontStyle { disable_optical_sizing: true, ..vector }, None),
+			(24.0, VectorFontStyle { variations: &nominal, ..vector }, Some(14.0)),
+			(
+				24.0,
+				VectorFontStyle { disable_optical_sizing: true, variations: &explicit, ..vector },
+				Some(20.0),
+			),
+		] {
+			let id = fonts.instance_at_style(0, 400.0, false, size, Some(vector));
+			let font = &fonts.fonts[id as usize];
+			let actual = font
+				.variations
+				.iter()
+				.find(|(tag, _)| *tag == OPSZ)
+				.map(|&(_, value)| value);
+			assert_eq!(actual, expected);
+			if expected.is_none_or(|value| value == 14.0) {
+				assert!(font.coords.iter().all(|&coord| coord == Default::default()));
+			}
+		}
+
+		let style = TextStyle {
+			families: vec![Family::Named("SVG test face".to_owned())],
+			size: 24.0,
+			..TextStyle::default()
+		};
+		let fixed_at_24 = [(*b"opsz", 24.0)];
+		let manual = VectorFontStyle { variations: &fixed_at_24, ..vector };
+		assert!(!fonts.length_metrics(&style, manual).uses_optical_size);
+		assert!(fonts.length_metrics(&style, vector).uses_optical_size);
+	}
+
+	#[test]
+	fn vector_x_height_uses_the_x_outline_when_os2_cannot_supply_it() {
+		let mut data = include_bytes!("../tests/fixtures/GeistVariable.ttf").to_vec();
+		let weight = 750.0;
+		let (os2, em_ratio) = {
+			let font = FontRef::from_index(&data, 0).unwrap();
+			let os2 = font.table_data(Tag::new(b"OS/2")).unwrap().as_bytes();
+			let offset = os2.as_ptr() as usize - data.as_ptr() as usize;
+			let location = font.axes().location([(WGHT, weight)]);
+			let x = font.charmap().map('x').unwrap();
+			let bounds = font
+				.glyph_metrics(Size::unscaled(), location.coords())
+				.bounds(x)
+				.unwrap();
+			(offset, bounds.y_max / f32::from(font.head().unwrap().units_per_em()))
+		};
+		// OS/2 version 1 predates sxHeight. Leave the outlines and their
+		// variation coordinates untouched.
+		data[os2..os2 + 2].copy_from_slice(&1u16.to_be_bytes());
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face_data("SVG test face", data, (100.0, 900.0), false)
+			.unwrap();
+		let style = TextStyle {
+			families: vec![Family::Named("SVG test face".to_owned())],
+			weight,
+			size: 24.0,
+			..TextStyle::default()
+		};
+		let vector = VectorFontStyle {
+			width:                  100.0,
+			italic:                 false,
+			oblique:                None,
+			variations:             &[],
+			disable_optical_sizing: false,
+		};
+		let baseline = fonts.primary_vector_metrics(&style, vector);
+		let length = fonts.length_metrics(&style, vector);
+		assert!((baseline.x_height - em_ratio * style.size).abs() < 1e-5);
+		assert_eq!(length.x_height, Some(em_ratio));
+	}
+
+	#[test]
+	fn vector_oblique_clamps_negative_slant_and_does_not_synthesize_on_top() {
+		let mut fonts = font_with_axis(b"slnt", [-10, 0, 0]);
+		let oblique = VectorFontStyle {
+			width:                  100.0,
+			italic:                 false,
+			oblique:                Some(14.0),
+			variations:             &[],
+			disable_optical_sizing: false,
+		};
+		let italic = VectorFontStyle { italic: true, oblique: None, ..oblique };
+		for (style, expected) in [
+			(oblique, -10.0),
+			(italic, -10.0),
+			(VectorFontStyle { oblique: Some(6.0), ..oblique }, -6.0),
+		] {
+			let id = fonts.instance_at_style(0, 400.0, true, 24.0, Some(style));
+			let font = &fonts.fonts[id as usize];
+			assert_eq!(font.variations.as_slice(), [(SLNT, expected)]);
+			assert!(!font.synthetic_italic);
+		}
 	}
 
 	#[test]

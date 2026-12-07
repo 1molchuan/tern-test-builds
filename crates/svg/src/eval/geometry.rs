@@ -40,25 +40,16 @@ pub fn length(attrs: &impl Attrs, name: Attr, axis: Axis, units: &UnitsContext) 
 }
 
 /// Supplies the default CSS-pixel and font-relative bases for live SVG lengths.
-pub fn css_units(viewport: Size, font_size: f32) -> UnitsContext {
+pub fn css_units(viewport: Size, font_size: f32) -> UnitsContext<'static> {
 	UnitsContext {
 		viewport,
 		dpi: 96.0,
 		font_size,
 		root_font_size: font_size,
 		x_height: font_size * 0.5,
+		font_style: None,
+		root_style: None,
 	}
-}
-
-/// Replaces current font-relative bases while retaining the viewport, DPI and
-/// root font size.
-pub fn font_units(units: UnitsContext, font_size: f32) -> UnitsContext {
-	let x_height = if units.font_size > 0.0 {
-		units.x_height * (font_size / units.font_size)
-	} else {
-		font_size * 0.5
-	};
-	UnitsContext { font_size, x_height, ..units }
 }
 
 /// Resolves a local fragment, preferring unprefixed `href` over `xlink:href`.
@@ -376,11 +367,11 @@ impl<'a, K: Copy, A: Attrs, F: Fn(K) -> A> Template<'a, K, F> {
 		self.find(|_, a| f(&a.attr(name)?))
 	}
 
-	fn transform(
+	fn transform<'u>(
 		&self,
 		name: Attr,
-		units: UnitsContext,
-		resolve: impl FnOnce(UnitsContext, Affine2) -> Affine2,
+		units: UnitsContext<'u>,
+		resolve: impl FnOnce(UnitsContext<'u>, Affine2) -> Affine2,
 	) -> Affine2 {
 		self
 			.attr(name, |s| Some(parse_transform(s)))
@@ -530,11 +521,11 @@ pub struct PatternTile {
 }
 
 /// Resolves inherited pattern units, tile dimensions, viewBox and transform.
-pub fn pattern_tile<K: Copy, A: Attrs, F: Fn(K) -> A>(
+pub fn pattern_tile<'u, K: Copy, A: Attrs, F: Fn(K) -> A>(
 	template: &Template<'_, K, F>,
 	bbox: Option<Rect>,
-	units: UnitsContext,
-	resolve_transform: impl FnOnce(UnitsContext, Affine2) -> Affine2,
+	units: UnitsContext<'u>,
+	resolve_transform: impl FnOnce(UnitsContext<'u>, Affine2) -> Affine2,
 ) -> Option<PatternTile> {
 	let object = template
 		.attr(Attr::PatternUnits, bbox_units)
@@ -633,13 +624,13 @@ pub(super) fn gradient_uses_bbox<K: Copy, A: Attrs, F: Fn(K) -> A>(
 
 /// Resolves gradient template attributes, allowing only same-kind coordinate
 /// inheritance.
-pub fn gradient_geometry<K: Copy, A: Attrs, F: Fn(K) -> A>(
+pub fn gradient_geometry<'u, K: Copy, A: Attrs, F: Fn(K) -> A>(
 	template: &Template<'_, K, F>,
 	kind: TemplateKind,
 	bbox: Option<Rect>,
-	units: UnitsContext,
+	units: UnitsContext<'u>,
 	matches_kind: impl Fn(&A) -> bool,
-	resolve_transform: impl FnOnce(UnitsContext, Affine2) -> Affine2,
+	resolve_transform: impl FnOnce(UnitsContext<'u>, Affine2) -> Affine2,
 ) -> Option<GradientGeometry> {
 	let object = gradient_uses_bbox(template);
 	let units = UnitsContext {

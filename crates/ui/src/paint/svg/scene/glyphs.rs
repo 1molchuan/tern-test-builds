@@ -3,6 +3,7 @@ use stencil_path::PathBuilder;
 use stencil_svg::{
 	PaintOrder, TextRendering,
 	eval::{Bounds, TextStep},
+	text::TextPath,
 };
 
 use super::{
@@ -34,7 +35,7 @@ impl Scratch {
 			let atlas = !step.clip_only
 				&& step.rendering != TextRendering::GeometricPrecision
 				&& span.stroke.is_none()
-				&& span.text_path.is_none()
+				&& matches!(span.text_path, TextPath::Linear)
 				&& !(decorations.underline || decorations.overline || decorations.line_through)
 				&& span
 					.fill

@@ -71,10 +71,6 @@ pub struct TypesetMetrics {
 	pub strikeout_position:  f32,
 	/// Width across the strikeout.
 	pub strikeout_thickness: f32,
-	/// Recommended baseline displacement down for a subscript.
-	pub subscript_offset:    Option<f32>,
-	/// Recommended baseline displacement up for a superscript.
-	pub superscript_offset:  Option<f32>,
 }
 
 /// Paragraph direction and writing mode for shaping an SVG text chunk.
@@ -124,6 +120,11 @@ pub trait Typesetter: Send + Sync {
 
 	/// Returns the metrics of the shaped face, or the primary face if omitted.
 	fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics;
+
+	/// Returns em ratios from the primary font at `size` for CSS length units.
+	fn length_metrics(&self, _font: &Font, _size: f32) -> crate::units::FontLengthMetrics {
+		crate::units::FontLengthMetrics::default()
+	}
 
 	/// Whether the selected face can return self-painted glyphs.
 	fn has_color(&self, _face: u32) -> bool {
@@ -281,7 +282,7 @@ pub enum TextAnchor {
 /// The baseline to use for positioning a span.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DominantBaseline {
-	/// Use the default (alphabetic) baseline.
+	/// Use the writing mode's default baseline (alphabetic or central).
 	#[default]
 	Auto,
 	/// Align the bottom of the text.
@@ -429,6 +430,26 @@ pub struct TextPathInput {
 	pub stretch:      bool,
 }
 
+/// The layout flow of a span, including unusable `textPath` elements.
+#[derive(Clone, Debug)]
+pub enum TextPath {
+	/// Ordinary linear text.
+	Linear,
+	/// A `textPath` whose geometry is missing or unusable.
+	Invalid,
+	/// Text following a usable path; spans of one element share this allocation.
+	Path(Arc<TextPathInput>),
+}
+
+impl TextPath {
+	fn input(&self) -> Option<&TextPathInput> {
+		match self {
+			Self::Path(path) => Some(path),
+			_ => None,
+		}
+	}
+}
+
 /// Resolved style and paint for a contiguous slice of normalized text.
 #[derive(Clone, Debug)]
 pub struct TextSpanInput<P = Paint> {
@@ -462,8 +483,8 @@ pub struct TextSpanInput<P = Paint> {
 	pub baseline_shift:     f32,
 	/// Lines to paint below, above, or through the text.
 	pub decoration:         TextDecoration<P>,
-	/// Optional text path; all runs of one `textPath` share this allocation.
-	pub text_path:          Option<Arc<TextPathInput>>,
+	/// The span's linear or path layout flow.
+	pub text_path:          TextPath,
 	/// Enable OpenType small capitals when supported by the selected face.
 	pub small_caps:         bool,
 }
@@ -585,9 +606,9 @@ pub(crate) fn position_text<P>(
 			.map_or(&input.spans[index].font, |fonts| &*fonts[index])
 	};
 
-	for chunk in text_chunks(input, &chars) {
+	for (chunk, restart_cursor) in text_chunks(input, &chars) {
 		let first_span = chars[chunk.start].span;
-		let on_path = input.spans[first_span].text_path.is_some();
+		let on_path = input.spans[first_span].text_path.input().is_some();
 		let vertical_on_path = vertical && on_path;
 		let start = chars[chunk.start].byte;
 		let end = chars
@@ -712,6 +733,7 @@ pub(crate) fn position_text<P>(
 			.map_or(0.0, |last| end_shift.x - relative.get(last.character).x);
 		chunks.push(ShapedChunk {
 			character: chunk.start,
+			restart_cursor,
 			clusters: first_cluster..clusters.len(),
 			natural,
 			start_shift,
@@ -727,9 +749,19 @@ pub(crate) fn position_text<P>(
 		adjust_length(&mut clusters, &chars, group, length);
 	}
 
+	let default_baseline = if vertical {
+		AlignmentBaseline::Central
+	} else {
+		AlignmentBaseline::Alphabetic
+	};
 	for chunk in chunks {
 		let span = &input.spans[chars[chunk.character].span];
-		let next_path = span.text_path.as_deref();
+		if chunk.restart_cursor {
+			cursor = Vec2::ZERO;
+			path = None;
+			path_end = None;
+		}
+		let next_path = span.text_path.input();
 		if !same_text_path(path.as_ref().map(|path| path.input), next_path) {
 			if let Some(next) = next_path {
 				path = Some(PathPlacement::new(next, abs_transform));
@@ -788,17 +820,14 @@ pub(crate) fn position_text<P>(
 			(TextAnchor::End, false) | (TextAnchor::Start, true) => -1.0,
 			_ => 0.0,
 		};
+		let mut decoration_run: Option<VerticalDecorationRun> = None;
 		for cluster in clusters {
 			let span = &input.spans[cluster.span];
-			let baseline_is_alphabetic = match span.alignment_baseline {
-				AlignmentBaseline::Alphabetic => true,
-				AlignmentBaseline::Auto | AlignmentBaseline::Baseline => matches!(
-					span.dominant_baseline,
-					DominantBaseline::Auto | DominantBaseline::Alphabetic
-				),
-				_ => false,
-			};
-			let metrics = if span.decoration.has_lines() || !baseline_is_alphabetic {
+			let alignment = span
+				.alignment_baseline
+				.resolve(span.dominant_baseline, default_baseline);
+			let aligns = alignment != default_baseline;
+			let metrics = if span.decoration.has_lines() || aligns {
 				*layout.metrics[cluster.span]
 					.get_or_insert_with(|| shaping.metrics(None, font(cluster.span), span.font_size))
 			} else {
@@ -816,26 +845,48 @@ pub(crate) fn position_text<P>(
 				},
 			};
 			let mut at = origin + cluster.offset;
-			at.y -=
-				metrics.baseline(span.dominant_baseline, span.alignment_baseline) + span.baseline_shift;
+			let alignment_shift = if aligns {
+				metrics.baseline(alignment) - metrics.baseline(default_baseline)
+			} else {
+				0.0
+			};
+			at.y -= alignment_shift + span.baseline_shift;
 			let path_upright = vertical
 				&& path.is_some()
 				&& input.full_text[chars[cluster.character].byte..]
 					.chars()
 					.next()
 					.is_some_and(upright);
-			if vertical
-				&& !(first.upright || path_upright)
-				&& span.dominant_baseline == DominantBaseline::Auto
-				&& matches!(
-					span.alignment_baseline,
-					AlignmentBaseline::Auto | AlignmentBaseline::Baseline
-				) {
-				at.y += f32::midpoint(face_metrics.ascent, -face_metrics.descent);
-			}
+			let center = if vertical && !(first.upright || path_upright) {
+				f32::midpoint(face_metrics.ascent, -face_metrics.descent)
+			} else {
+				0.0
+			};
 			let rotation = input.position(cluster.character).rotate.unwrap_or_default();
+			let decoration_shift = if vertical && path.is_none() && span.decoration.has_lines() {
+				// Upright and sideways glyphs in one straight decoration span
+				// keep their own origins; the line follows the first cluster.
+				let mut run = VerticalDecorationRun {
+					span: cluster.span,
+					end: at + Vec2::new(cluster.advance, 0.0),
+					center,
+				};
+				if rotation == 0.0
+					&& let Some(previous) = decoration_run
+					&& previous.span == run.span
+					&& adjoining(previous.end, at)
+				{
+					run.center = previous.center;
+				}
+				decoration_run = (rotation == 0.0).then_some(run);
+				center - run.center
+			} else {
+				0.0
+			};
+			at.y += center;
 			let placement = GlyphFrame {
 				at,
+				decoration_shift,
 				rotation: (rotation != 0.0).then(|| Affine2::from_angle(rotation.to_radians())),
 				vertical,
 				path: path.as_ref(),
@@ -868,12 +919,20 @@ struct Character {
 }
 
 struct ShapedChunk {
-	character:   usize,
-	clusters:    Range<usize>,
-	natural:     f32,
-	start_shift: Vec2,
-	end_shift:   Vec2,
-	tail_dx:     f32,
+	character:      usize,
+	restart_cursor: bool,
+	clusters:       Range<usize>,
+	natural:        f32,
+	start_shift:    Vec2,
+	end_shift:      Vec2,
+	tail_dx:        f32,
+}
+
+#[derive(Clone, Copy)]
+struct VerticalDecorationRun {
+	span:   usize,
+	end:    Vec2,
+	center: f32,
 }
 
 struct Cluster {
@@ -1038,18 +1097,28 @@ fn same_text_path(a: Option<&TextPathInput>, b: Option<&TextPathInput>) -> bool 
 fn text_chunks<'a, P>(
 	input: &'a TextInput<P>,
 	chars: &'a [Character],
-) -> impl Iterator<Item = Range<usize>> + 'a {
+) -> impl Iterator<Item = (Range<usize>, bool)> + 'a {
 	let mut start = 0;
 	iter::from_fn(move || {
-		let first = chars.get(start)?;
-		let path = input.spans[first.span].text_path.as_deref();
+		let mut restart_cursor = false;
+		let first = loop {
+			let first = chars.get(start)?;
+			if matches!(input.spans[first.span].text_path, TextPath::Invalid) {
+				// There is no path endpoint from which to continue the next
+				// linear characters. An absolute position can start anew.
+				restart_cursor = true;
+			} else if !restart_cursor || starts_anchored_chunk(input.position(start)) {
+				break first;
+			}
+			start += 1;
+		};
+		let path = input.spans[first.span].text_path.input();
 		let mut end = start + 1;
 		while let Some(ch) = chars.get(end) {
-			let pos = input.position(end);
-			if pos.x.is_some()
-				|| pos.y.is_some()
+			let next = &input.spans[ch.span].text_path;
+			if starts_anchored_chunk(input.position(end))
 				|| (ch.span != first.span
-					&& !same_text_path(path, input.spans[ch.span].text_path.as_deref()))
+					&& (matches!(next, TextPath::Invalid) || !same_text_path(path, next.input())))
 			{
 				break;
 			}
@@ -1057,8 +1126,12 @@ fn text_chunks<'a, P>(
 		}
 		let range = start..end;
 		start = end;
-		Some(range)
+		Some((range, restart_cursor))
 	})
+}
+
+const fn starts_anchored_chunk(position: CharPosition) -> bool {
+	position.x.is_some() || position.y.is_some()
 }
 
 fn anchor_offset(anchor: TextAnchor, width: f32) -> f32 {
@@ -1114,8 +1187,8 @@ fn relative_positions<'a, P>(
 }
 
 impl TypesetMetrics {
-	const fn decoration_metrics(mut self, vertical_on_path: bool) -> Self {
-		if vertical_on_path {
+	fn decoration_metrics(mut self, writing: TextWritingMode) -> Self {
+		if writing == TextWritingMode::Vertical {
 			let half_height = f32::midpoint(self.ascent, self.descent);
 			self.ascent = half_height;
 			self.underline_position = half_height;
@@ -1126,22 +1199,8 @@ impl TypesetMetrics {
 	}
 
 	// Baseline coordinates are relative to the alphabetic baseline, y down.
-	fn baseline(self, dominant: DominantBaseline, alignment: AlignmentBaseline) -> f32 {
+	fn baseline(self, alignment: AlignmentBaseline) -> f32 {
 		use AlignmentBaseline as A;
-		use DominantBaseline as D;
-		let alignment = match alignment {
-			A::Auto | A::Baseline => match dominant {
-				D::Auto | D::Alphabetic => A::Alphabetic,
-				D::TextBottom => A::TextAfterEdge,
-				D::Ideographic => A::Ideographic,
-				D::Middle => A::Middle,
-				D::Central => A::Central,
-				D::Mathematical => A::Mathematical,
-				D::Hanging => A::Hanging,
-				D::TextTop => A::TextBeforeEdge,
-			},
-			value => value,
-		};
 		match alignment {
 			A::Auto | A::Baseline | A::Alphabetic => 0.0,
 			A::Middle => -self.x_height * 0.5,
@@ -1150,6 +1209,26 @@ impl TypesetMetrics {
 			A::Hanging => -self.ascent * 0.8,
 			A::BeforeEdge | A::TextBeforeEdge => -self.ascent,
 			A::AfterEdge | A::TextAfterEdge | A::Ideographic => self.descent,
+		}
+	}
+}
+
+impl AlignmentBaseline {
+	const fn resolve(self, dominant: DominantBaseline, default: Self) -> Self {
+		use DominantBaseline as D;
+		match self {
+			Self::Auto | Self::Baseline => match dominant {
+				D::Auto => default,
+				D::Alphabetic => Self::Alphabetic,
+				D::TextBottom => Self::TextAfterEdge,
+				D::Ideographic => Self::Ideographic,
+				D::Middle => Self::Middle,
+				D::Central => Self::Central,
+				D::Mathematical => Self::Mathematical,
+				D::Hanging => Self::Hanging,
+				D::TextTop => Self::TextBeforeEdge,
+			},
+			value => value,
 		}
 	}
 }
@@ -1282,12 +1361,13 @@ enum TextPathEnd {
 }
 
 struct GlyphFrame<'a> {
-	at:           Vec2,
-	rotation:     Option<Affine2>,
-	vertical:     bool,
-	path:         Option<&'a PathPlacement<'a>>,
-	path_anchor:  f32,
-	path_upright: bool,
+	at:               Vec2,
+	decoration_shift: f32,
+	rotation:         Option<Affine2>,
+	vertical:         bool,
+	path:             Option<&'a PathPlacement<'a>>,
+	path_anchor:      f32,
+	path_upright:     bool,
 }
 
 impl GlyphFrame<'_> {
@@ -1430,7 +1510,7 @@ enum PlacedKind {
 		bounds:           Rect,
 		width:            f32,
 		join:             bool,
-		vertical_on_path: bool,
+		decoration_shift: f32,
 	},
 }
 
@@ -1471,7 +1551,7 @@ impl PositionedText {
 						bounds,
 						width: cluster.advance,
 						join: !on_path,
-						vertical_on_path,
+						decoration_shift: placement.decoration_shift,
 					},
 				});
 			}
@@ -1624,15 +1704,20 @@ impl PositionedText {
 						placed.outline(shaping, span.font_size, &self.warps, &mut current.outline);
 					}
 				},
-				PlacedKind::Cluster { width, join, vertical_on_path, .. }
+				PlacedKind::Cluster { width, join, decoration_shift, .. }
 					if span.decoration.has_lines() =>
 				{
 					let metrics = self.metrics[placed.span]
 						.expect("decorations have metrics")
-						.decoration_metrics(vertical_on_path);
+						.decoration_metrics(input.writing_mode);
 					current.decorate(
 						input,
-						DecorationRun { span: placed.span, frame: placed.frame, width, metrics },
+						DecorationRun {
+							span: placed.span,
+							frame: decoration_frame(placed.frame, decoration_shift),
+							width,
+							metrics,
+						},
 						join,
 					);
 				},
@@ -1721,12 +1806,12 @@ impl<'a, N: Copy, P> TextStep<'a, N, P> {
 		let input = self.input;
 		let sources = self.sources;
 		layout.placements.iter().filter_map(move |placed| {
-			let PlacedKind::Cluster { width, bounds, vertical_on_path, .. } = placed.kind else {
+			let PlacedKind::Cluster { width, bounds, decoration_shift, .. } = placed.kind else {
 				return None;
 			};
 			let metrics = layout.metrics[placed.span]
 				.unwrap_or_default()
-				.decoration_metrics(vertical_on_path);
+				.decoration_metrics(input.writing_mode);
 			Some(TextCluster {
 				span: &input.spans[placed.span],
 				source: sources[placed.span],
@@ -1734,6 +1819,7 @@ impl<'a, N: Copy, P> TextStep<'a, N, P> {
 				width,
 				metrics,
 				bounds,
+				decoration_shift,
 			})
 		})
 	}
@@ -1796,15 +1882,16 @@ pub struct PositionedGlyph {
 /// A typographic cluster and any text decoration attached to it.
 pub struct TextCluster<'a, N, P> {
 	/// The computed span, including paints and decorations.
-	pub span:      &'a TextSpanInput<P>,
+	pub span:         &'a TextSpanInput<P>,
 	/// DOM origin and interaction of this cluster.
-	pub source:    TextSource<N>,
+	pub source:       TextSource<N>,
 	/// Maps the cluster's baseline coordinates into the text's local space.
-	pub placement: Affine2,
+	pub placement:    Affine2,
 	/// Inline advance in baseline coordinates before applying `placement`.
-	pub width:     f32,
-	metrics:       TypesetMetrics,
-	bounds:        Rect,
+	pub width:        f32,
+	metrics:          TypesetMetrics,
+	bounds:           Rect,
+	decoration_shift: f32,
 }
 
 impl<N, P> TextCluster<'_, N, P> {
@@ -1825,9 +1912,14 @@ impl<N, P> TextCluster<'_, N, P> {
 	/// Visits underline and overline geometry below glyphs and strikeout
 	/// geometry above them.
 	pub fn decorations(&self) -> impl Iterator<Item = DecorationQuad> {
-		decoration_quads(&self.span.decoration, self.placement, self.width, self.metrics)
-			.into_iter()
-			.flatten()
+		decoration_quads(
+			&self.span.decoration,
+			decoration_frame(self.placement, self.decoration_shift),
+			self.width,
+			self.metrics,
+		)
+		.into_iter()
+		.flatten()
 	}
 }
 
@@ -1853,6 +1945,15 @@ impl DecorationQuad {
 		path.line_to(d);
 		path.close();
 	}
+}
+
+fn decoration_frame(mut frame: Affine2, shift: f32) -> Affine2 {
+	frame.translation.x += shift;
+	frame
+}
+
+fn adjoining(end: Vec2, start: Vec2) -> bool {
+	(end - start).length_squared() < 1e-8
 }
 
 fn decoration_quads<P>(
@@ -2020,7 +2121,7 @@ impl PaintBatch {
 				let end = run.frame.transform_point2(Vec2::new(run.width, 0.0));
 				if run.metrics == next.metrics
 					&& run.frame.matrix2 == next.frame.matrix2
-					&& (end - next.frame.translation).length_squared() < 1e-8
+					&& adjoining(end, next.frame.translation)
 					&& same_decoration_paint(&input.spans[run.span], line, span, line)
 				{
 					run.width += next.width;
@@ -2380,6 +2481,13 @@ pub(crate) mod tests {
 				let upright = flow.vertical && ch == '字';
 				let advance = if upright {
 					15.0
+				} else if matches!(style.font.families.first(), Some(FontFamily::Named(name)) if name == "Optical Test")
+				{
+					if style.font.disable_optical_sizing {
+						14.0
+					} else {
+						style.size
+					}
 				} else if matches!(style.font.families.first(), Some(FontFamily::Named(name)) if name == "Axis Test")
 				{
 					let get = |tag, fallback| {
@@ -2434,35 +2542,29 @@ pub(crate) mod tests {
 		}
 
 		fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics {
-			let ascent = match face {
-				Some(7) => 11.0,
+			let (ascent, descent) = match face {
+				Some(7) => (11.0, 3.0),
+				None if matches!(font.families.first(), Some(FontFamily::Named(name)) if name == "Script Face") => {
+					(size * 0.75, size * 0.25)
+				},
 				None
 					if font.families.iter().any(
 						|family| matches!(family, FontFamily::Named(name) if name == "Default Face"),
 					) =>
 				{
-					9.0
+					(9.0, 2.0)
 				},
-				_ => 8.0,
-			};
-			let (subscript_offset, superscript_offset) = match font.families.first() {
-				Some(FontFamily::Named(name)) if name == "Script Face" => {
-					(Some(size * 0.25), Some(size * 0.5))
-				},
-				Some(FontFamily::Named(name)) if name == "No Script Metrics" => (None, None),
-				_ => (Some(3.0), Some(5.0)),
+				_ => (8.0, 2.0),
 			};
 			TypesetMetrics {
 				ascent,
-				descent: if face == Some(7) { 3.0 } else { 2.0 },
+				descent,
 				x_height: 4.0,
 				cap_height: 6.0,
 				underline_position: 2.0,
 				underline_thickness: 2.0,
 				strikeout_position: 3.0,
 				strikeout_thickness: 2.0,
-				subscript_offset,
-				superscript_offset,
 			}
 		}
 
@@ -2555,7 +2657,7 @@ pub(crate) mod tests {
 			alignment_baseline: AlignmentBaseline::Auto,
 			baseline_shift: 0.0,
 			decoration: TextDecoration::default(),
-			text_path: None,
+			text_path: TextPath::Linear,
 			small_caps: false,
 		}
 	}
@@ -2803,7 +2905,7 @@ pub(crate) mod tests {
 		let text = draw(&TextInput {
 			full_text: "aBCZ".into(),
 			spans: vec![span(0..1), TextSpanInput {
-				text_path: Some(Arc::new(TextPathInput {
+				text_path: TextPath::Path(Arc::new(TextPathInput {
 					path:         path.finish().unwrap(),
 					start_offset: TextPathOffset::Length(0.0),
 					path_length:  None,
@@ -2827,7 +2929,7 @@ pub(crate) mod tests {
 			spans: vec![TextSpanInput {
 				letter_spacing: 10.0,
 				decoration: TextDecoration { underline: true, ..TextDecoration::default() },
-				text_path: Some(Arc::new(TextPathInput {
+				text_path: TextPath::Path(Arc::new(TextPathInput {
 					path:         path.finish().unwrap(),
 					start_offset: TextPathOffset::Length(0.0),
 					path_length:  None,
@@ -2925,6 +3027,35 @@ pub(crate) mod tests {
 			..TextInput::default()
 		});
 		assert_starts(paths(&text).flat_map(starts), &[(21.0, 10.0), (17.0, 24.0), (21.0, 35.0)]);
+	}
+
+	#[test]
+	fn vertical_baselines_measure_from_the_center_of_the_column() {
+		// Primary metrics: ascent 8, descent 2, x-height 4. Move right
+		// by (8 − 2) / 2 minus the selected baseline's height.
+		for property in ["alignment-baseline", "dominant-baseline"] {
+			for (value, dx) in [
+				("auto", 0.0),
+				("hanging", -3.4),
+				("middle", 1.0),
+				("central", 0.0),
+				("alphabetic", 3.0),
+				("ideographic", 5.0),
+				("mathematical", -1.0),
+				("text-before-edge", -5.0),
+				("text-after-edge", 5.0),
+			] {
+				let tree = read_tree(&format!(
+					r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+					<text x="100" y="20" writing-mode="tb" {property}="{value}">字A</text>
+				</svg>"#,
+				));
+				assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+					(97.0 + dx, 24.0),
+					(101.0 + dx, 35.0),
+				]);
+			}
+		}
 	}
 
 	#[test]
@@ -3269,17 +3400,69 @@ pub(crate) mod tests {
 	}
 
 	#[test]
-	fn whitespace_around_an_invalid_text_path_collapses_to_one_space() {
-		let tree = read_tree(
-			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text y="20">A
-<textPath>discarded</textPath>
-B</text>
+	fn an_invalid_text_path_ends_the_anchored_chunk() {
+		for attrs in ["", r##"href="#missing""##, r#"path="M8 16h0 M9 17h0""#] {
+			let tree = read_tree(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+				<text x="100" y="60" text-anchor="middle">Some <textPath {attrs}>long</textPath> text</text>
 			</svg>"#,
+			));
+			// Four glyphs plus the collapsed space each advance ten units,
+			// so the first chunk starts at 100 − 50 / 2.
+			assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+				(75.0, 56.0),
+				(85.0, 56.0),
+				(95.0, 56.0),
+				(105.0, 56.0),
+			]);
+		}
+	}
+
+	#[test]
+	fn an_absolute_position_resumes_text_after_an_invalid_path() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+			<text x="100" y="60" text-anchor="middle">Some <textPath>long</textPath> text <tspan x="100" y="120">next</tspan></text>
+		</svg>"#,
 		);
 		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
-			(0.0, 16.0),
-			(20.0, 16.0),
+			(75.0, 56.0),
+			(85.0, 56.0),
+			(95.0, 56.0),
+			(105.0, 56.0),
+			(80.0, 116.0),
+			(90.0, 116.0),
+			(100.0, 116.0),
+			(110.0, 116.0),
+		]);
+	}
+
+	#[test]
+	fn initial_invalid_path_hides_unanchored_following_text() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+			<text x="100" y="60" text-anchor="middle"><textPath>long</textPath> text</text>
+		</svg>"#,
+		);
+		assert!(text_in(tree.root()).is_none());
+	}
+
+	#[test]
+	fn text_path_nested_in_a_tspan_is_ignored_before_collapsing_whitespace() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+			<text x="100" y="60" text-anchor="middle">Some <tspan><textPath>long</textPath></tspan> text</text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(55.0, 56.0),
+			(65.0, 56.0),
+			(75.0, 56.0),
+			(85.0, 56.0),
+			(105.0, 56.0),
+			(115.0, 56.0),
+			(125.0, 56.0),
+			(135.0, 56.0),
 		]);
 	}
 
@@ -3312,7 +3495,7 @@ B</text>
 			let input = TextInput {
 				full_text: "ABC".into(),
 				spans: vec![TextSpanInput {
-					text_path: Some(Arc::new(TextPathInput {
+					text_path: TextPath::Path(Arc::new(TextPathInput {
 						path:         path.finish().unwrap(),
 						start_offset: TextPathOffset::Length(0.0),
 						path_length:  None,
@@ -3348,7 +3531,7 @@ B</text>
 				full_text: "字字A".into(),
 				spans: vec![
 					TextSpanInput {
-						text_path: Some(Arc::new(TextPathInput {
+						text_path: TextPath::Path(Arc::new(TextPathInput {
 							path:         path.finish().unwrap(),
 							start_offset: TextPathOffset::Length(-3.0),
 							path_length:  None,
@@ -3388,6 +3571,21 @@ B</text>
 		);
 		let text = text_in(tree.root()).unwrap();
 		assert_starts(starts(paths(text).next().unwrap()), &[(0.0, 14.0)]);
+	}
+
+	#[test]
+	fn vertical_text_path_exit_lays_out_the_shared_space_in_the_straight_column() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+			<text writing-mode="tb" letter-spacing="5" text-decoration="overline"><textPath path="M0 20 H12 V80">字 </textPath> 字</text>
+		</svg>"#,
+		);
+		let text = text_in(tree.root()).unwrap();
+		// The last path glyph has midpoint (5, 20) and advance 10.
+		// The linear space starts at (15, 20), then advances 10 + 5.
+		let mut outlines = paths(text);
+		assert_starts(starts(outlines.next().unwrap()), &[(0.0, 14.0), (18.0, 20.0)]);
+		assert_starts(starts(outlines.next().unwrap()), &[(4.0, 25.0), (12.0, 39.0)]);
 	}
 
 	#[test]
@@ -3456,25 +3654,41 @@ B</text>
 	}
 
 	#[test]
-	fn baseline_shift_on_text_is_ignored_for_direct_characters() {
-		let tree = read_tree(
-			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text y="20" baseline-shift="super">A</text>
-		</svg>"#,
-		);
-		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[(0.0, 16.0)]);
+	fn baseline_shift_on_text_moves_its_direct_characters() {
+		for (shift, ink_top) in [("10", 6.0), ("50%", 4.0), ("super", 11.0)] {
+			let tree = read_tree(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+				<text y="20" font-size="24" baseline-shift="{shift}">A</text>
+			</svg>"#,
+			));
+			assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[(0.0, ink_top)]);
+		}
 	}
 
 	#[test]
-	fn baseline_shift_on_text_is_ignored_for_tspan_characters() {
+	fn baseline_shift_on_text_also_moves_and_accumulates_with_its_spans() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text y="20" baseline-shift="super"><tspan>A</tspan><tspan baseline-shift="baseline">B</tspan></text>
+			<text y="40" baseline-shift="10">A<tspan baseline-shift="10">B</tspan><tspan baseline-shift="baseline">C</tspan></text>
 		</svg>"#,
 		);
 		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
-			(0.0, 16.0),
+			(0.0, 26.0),
 			(10.0, 16.0),
+			(20.0, 26.0),
+		]);
+	}
+
+	#[test]
+	fn vertical_baseline_shift_on_text_moves_the_column_right() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">
+			<text x="100" y="20" writing-mode="tb" baseline-shift="10">字<tspan>A</tspan></text>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(107.0, 24.0),
+			(111.0, 35.0),
 		]);
 	}
 
@@ -3482,7 +3696,7 @@ B</text>
 	fn baseline_shift_percentages_use_the_declaring_span_font_size() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
-			<text y="60" font-size="12" line-height="20px"><tspan font-size="40" baseline-shift="25%">A<tspan font-size="8">B</tspan></tspan></text>
+			<text y="60" font-size="12" style="line-height:20px"><tspan font-size="40" baseline-shift="25%">A<tspan font-size="8">B</tspan></tspan></text>
 		</svg>"#,
 		);
 		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
@@ -3492,7 +3706,7 @@ B</text>
 	}
 
 	#[test]
-	fn baseline_shift_script_keywords_use_the_run_font_and_size() {
+	fn baseline_shift_script_keywords_use_the_declaring_font_and_size() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
 			<text y="60" font-size="12"><tspan baseline-shift="super">A<tspan font-family="Script Face" font-size="40" baseline-shift="sub">B</tspan></tspan></text>
@@ -3500,28 +3714,28 @@ B</text>
 		);
 		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
 			(0.0, 51.0),
-			(10.0, 46.0),
+			(10.0, 71.0),
 		]);
 	}
 
 	#[test]
-	fn baseline_shift_script_keywords_fall_back_without_os2_metrics() {
+	fn baseline_shift_scripts_move_by_half_the_font_height_in_either_direction() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
-			<text y="60" font-family="No Script Metrics" font-size="6"><tspan baseline-shift="super">A</tspan><tspan baseline-shift="sub">B</tspan></text>
+			<text y="60" font-family="Script Face" font-size="24"><tspan baseline-shift="super">A</tspan><tspan baseline-shift="sub">B</tspan></text>
 		</svg>"#,
 		);
 		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
-			(0.0, 41.0),
-			(10.0, 86.0),
+			(0.0, 44.0),
+			(10.0, 68.0),
 		]);
 	}
 
 	#[test]
-	fn baselines_use_font_script_offsets_and_accumulate_nested_percentages() {
+	fn baselines_accumulate_script_offsets_and_nested_percentages() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text y="20" font-size="20" line-height="32px">A<tspan baseline-shift="super">B<tspan baseline-shift="-25%">C
+			<text y="20" font-size="20" style="line-height:32px">A<tspan baseline-shift="super">B<tspan baseline-shift="-25%">C
 				<tspan baseline-shift="sub">D</tspan></tspan></tspan><tspan alignment-baseline="mathematical">E</tspan></text>
 		</svg>"#,
 		);
@@ -3530,8 +3744,24 @@ B</text>
 			(0.0, 16.0),
 			(10.0, 11.0),
 			(20.0, 16.0),
-			(40.0, 19.0),
+			(40.0, 21.0),
 			(50.0, 20.0),
+		]);
+	}
+
+	#[test]
+	fn optical_sizing_inherits_and_accepts_a_css_override() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+			<g font-optical-sizing="none">
+				<text font-family="Optical Test" font-size="24" y="20">A<tspan style="font-optical-sizing: auto">B</tspan>C</text>
+			</g>
+		</svg>"#,
+		);
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[
+			(0.0, 16.0),
+			(14.0, 16.0),
+			(38.0, 16.0),
 		]);
 	}
 
@@ -3629,7 +3859,7 @@ B</text>
 		let text = draw(&TextInput {
 			full_text: "لاa".into(),
 			spans: vec![TextSpanInput {
-				text_path: Some(Arc::new(TextPathInput {
+				text_path: TextPath::Path(Arc::new(TextPathInput {
 					path:         path.finish().unwrap(),
 					start_offset: TextPathOffset::Length(0.0),
 					path_length:  None,

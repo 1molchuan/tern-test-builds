@@ -6,7 +6,7 @@ use stencil_math::{Affine2, Rect, Size};
 use stencil_path::Path;
 use stencil_svg::{
 	PreserveAspectRatio,
-	eval::{Attr, Element, Host, Outline, Style, StyleColor},
+	eval::{Attr, Element, Host, Outline, OutlineKey, Style, StyleColor},
 	units::{UnitsContext, parse_transform, parse_url_id},
 };
 
@@ -42,7 +42,7 @@ type View = Option<(Rect, PreserveAspectRatio)>;
 
 struct KeptShape {
 	attrs:  [Option<AttrValue>; 4],
-	input:  Outline,
+	input:  OutlineKey,
 	path:   Option<Path>,
 	bounds: Rect,
 }
@@ -306,7 +306,7 @@ impl Host for Dom<'_> {
 	fn outline(
 		&self,
 		node: NodeId,
-		input: Outline,
+		input: Outline<'_>,
 		build: impl FnOnce() -> Option<Path>,
 	) -> Option<Path> {
 		let n = self.doc.node(node);
@@ -319,6 +319,10 @@ impl Host for Dom<'_> {
 				_ => attr_value(n, name),
 			}
 		});
+		let input = input.fallback_cache_key(values.map(|value| match value {
+			Some(AttrValue::Str(value)) => Some(value.as_ref()),
+			_ => None,
+		}));
 		let mut paths = self.paths.borrow_mut();
 		let entry = paths.entry(node).or_default();
 		if let Some(kept) = &entry.shape

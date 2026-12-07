@@ -117,7 +117,11 @@ pub fn presentation_property(name: &str) -> Option<Property> {
 			_ => return None,
 		},
 		18 if name == "alignment-baseline" => P::AlignmentBaseline,
-		19 if name == "color-interpolation" => P::ColorInterpolation,
+		19 => match name {
+			"color-interpolation" => P::ColorInterpolation,
+			"font-optical-sizing" => P::FontOpticalSizing,
+			_ => return None,
+		},
 		20 if name == "text-decoration-line" => P::TextDecorationLine,
 		21 => match name {
 			"text-decoration-color" => P::TextDecorationColor,

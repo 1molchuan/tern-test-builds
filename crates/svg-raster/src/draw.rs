@@ -561,8 +561,18 @@ impl Renderer {
 					(transform.pre_translate(crop.x, crop.y), crop.size())
 				});
 				let transform = transform.pre_scale(size.w / width as f32, size.h / height as f32);
-				let paint = PixmapPaint { quality, ..PixmapPaint::default() };
-				pixmap.draw_pixmap(0, 0, pixels, &paint, transform, None);
+				if transform.has_skew() && (transform.sx != 0.0 || transform.sy != 0.0) {
+					// draw_pixmap disables edge antialiasing. Draw the same
+					// pattern as a filled rectangle for a slanted outline.
+					let rect = SkiaRect::from_xywh(0.0, 0.0, width as f32, height as f32)?;
+					let shader =
+						SkiaPattern::new(pixels, SpreadMode::Pad, quality, 1.0, Transform::identity());
+					let paint = SkiaPaint { shader, ..SkiaPaint::default() };
+					pixmap.fill_rect(rect, &paint, transform, None);
+				} else {
+					let paint = PixmapPaint { quality, ..PixmapPaint::default() };
+					pixmap.draw_pixmap(0, 0, pixels, &paint, transform, None);
+				}
 			},
 			ImageKind::Svg(tree) => {
 				let rect = Rect::from_origin_size(Vec2::ZERO, image.size);
@@ -1226,6 +1236,45 @@ mod tests {
 
 	fn pixel(pixels: &Pixels, x: u32, y: u32) -> [u8; 4] {
 		pixels.data[(y * pixels.width + x) as usize].0
+	}
+
+	#[test]
+	fn raster_images_antialias_slanted_but_not_axis_aligned_edges() {
+		let image = ImageNode {
+			id:             String::new(),
+			visible:        true,
+			size:           Size::new(4.0, 4.0),
+			rendering_mode: ImageRendering::Pixelated,
+			kind:           ImageKind::Raster(Arc::new(RasterImage::from_pixels(Pixels {
+				width:  1,
+				height: 1,
+				data:   vec![PremulRgba8([255, 0, 0, 255])],
+			}))),
+			abs_transform:  Affine2::IDENTITY,
+			bounding_box:   rect(0.0, 0.0, 4.0, 4.0),
+		};
+		let draw = |transform| {
+			let mut pixmap = Pixmap::new(8, 8).unwrap();
+			Renderer::new(Rgb8::BLACK)
+				.render_image(&image, transform, rect(0.0, 0.0, 8.0, 8.0), &mut pixmap.as_mut())
+				.unwrap();
+			pixmap
+		};
+
+		let slanted = draw(Transform::from_row(1.0, 0.0, 0.5, 1.0, 1.0, 1.0));
+		assert_eq!(slanted.pixel(0, 2).unwrap().alpha(), 0);
+		assert!((1..255).contains(&slanted.pixel(1, 2).unwrap().alpha()));
+		assert_eq!(slanted.pixel(2, 2).unwrap().alpha(), 255);
+
+		let aligned = draw(Transform::from_translate(1.5, 1.0));
+		assert_eq!(aligned.pixel(0, 2).unwrap().alpha(), 0);
+		assert_eq!(aligned.pixel(2, 2).unwrap().alpha(), 255);
+		assert!(
+			aligned
+				.pixels()
+				.iter()
+				.all(|pixel| matches!(pixel.alpha(), 0 | 255))
+		);
 	}
 
 	struct BitmapTypesetter(Arc<AtomicUsize>);

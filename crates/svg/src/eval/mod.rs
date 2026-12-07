@@ -140,7 +140,7 @@ pub trait Host {
 	fn outline(
 		&self,
 		_node: Self::Node,
-		_input: Outline,
+		_input: Outline<'_>,
 		build: impl FnOnce() -> Option<Path>,
 	) -> Option<Path> {
 		build()
@@ -150,7 +150,7 @@ pub trait Host {
 /// The computed geometry and units a host should compare in addition to
 /// [`Outline::attributes`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Outline {
+pub struct Outline<'a> {
 	/// The kind of shape being outlined.
 	pub shape: Shape,
 	/// Computed width and height in local user units.
@@ -158,14 +158,50 @@ pub struct Outline {
 	/// Computed horizontal and vertical radii before the `auto` fallback.
 	pub radii: [Option<f32>; 2],
 	/// The scale, font, and viewport bases of raw geometry attributes.
-	pub units: UnitsContext,
+	pub units: UnitsContext<'a>,
 }
 
-impl Outline {
+impl Outline<'_> {
 	/// Names of the raw attributes that affect this outline.
 	pub const fn attributes(self) -> &'static [Attr] {
 		self.shape.attrs()
 	}
+}
+
+impl Outline<'_> {
+	/// The owned cache key for a host using fallback font metrics. Include each
+	/// raw geometry attribute in the host's key as well as this context.
+	pub fn fallback_cache_key(self, attrs: [Option<&str>; 4]) -> OutlineKey {
+		let units = self.units;
+		OutlineKey {
+			shape:       self.shape,
+			size:        self.size,
+			radii:       self.radii,
+			bases:       [
+				units.viewport.w,
+				units.viewport.h,
+				units.dpi,
+				units.font_size,
+				units.root_font_size,
+				units.x_height,
+			],
+			style_bases: if units.font_style.is_some() {
+				attrs.map(|attr| attr.and_then(|attr| units.fallback_style_basis(attr)))
+			} else {
+				[None; 4]
+			},
+		}
+	}
+}
+
+/// The owned coordinate bases for retaining an outline with fallback fonts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutlineKey {
+	shape:       Shape,
+	size:        [Option<f32>; 2],
+	radii:       [Option<f32>; 2],
+	bases:       [f32; 6],
+	style_bases: [Option<f32>; 4],
 }
 
 /// Placement of root SVG content into a host-provided rectangle.
