@@ -385,7 +385,9 @@ impl Web {
 	/// Lays the page out for where it shows with `look`, in a window drawn
 	/// at `scale` device px per point: at the look's page box (else its
 	/// rectangle over its zoom) over its page zoom, drawn at the window's
-	/// scale times both zooms.
+	/// scale times both zooms. While `look` moves ([`WebViewLook::moving`]),
+	/// a look that only changes the device scale keeps the page's current
+	/// layout ([`page_layout`]).
 	pub fn relayout(&self, look: &WebViewLook, scale: f64) {
 		let rect = self.present.borrow().page();
 		let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
@@ -399,8 +401,7 @@ impl Web {
 		} else {
 			rect.size() / zoom
 		} / page_zoom;
-		let layout =
-			(css.w.round().max(1.0) as u32, css.h.round().max(1.0) as u32, scale * zoom * page_zoom);
+		let layout = page_layout(look.moving, self.layout.get(), css, scale * zoom * page_zoom);
 		if self.layout.replace(layout) != layout {
 			self.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 		}
@@ -442,9 +443,53 @@ impl Web {
 	}
 }
 
+/// The layout [`Web::relayout`] settles the page on: `(CSS width, CSS
+/// height, device px per CSS px)`. While `moving`, a look whose page box
+/// (`css`) is unchanged from `current` keeps `current`'s device scale, so a
+/// motion that scales the page re-lays it out once, at its end; a page box
+/// change, a resting look, and a page not laid out yet (`(0, 0, 0.0)`) take
+/// all three.
+fn page_layout(moving: bool, current: (u32, u32, f64), css: DSize, scale: f64) -> (u32, u32, f64) {
+	let next = (css.w.round().max(1.0) as u32, css.h.round().max(1.0) as u32, scale);
+	let resized = (next.0, next.1) != (current.0, current.1);
+	if moving && current != (0, 0, 0.0) && !resized {
+		current
+	} else {
+		next
+	}
+}
+
 #[cfg(test)]
 mod tests {
-	use super::{origin, origin_host};
+	use stencil_math::DSize;
+
+	use super::{origin, origin_host, page_layout};
+
+	#[test]
+	fn a_moving_page_keeps_its_scale_until_its_box_changes() {
+		let current = (400, 300, 2.0);
+		let css = DSize::new(400.0, 300.0);
+		assert_eq!(
+			page_layout(true, current, css, 1.9),
+			current,
+			"a device-scale change alone holds while moving"
+		);
+		assert_eq!(
+			page_layout(true, current, DSize::new(500.0, 300.0), 1.9),
+			(500, 300, 1.9),
+			"a page box change lays out at once"
+		);
+		assert_eq!(
+			page_layout(false, current, css, 1.9),
+			(400, 300, 1.9),
+			"a resting page takes the new scale"
+		);
+		assert_eq!(
+			page_layout(true, (0, 0, 0.0), css, 1.9),
+			(400, 300, 1.9),
+			"before the first layout all three apply"
+		);
+	}
 
 	#[test]
 	fn an_origin_keeps_scheme_host_and_port_only() {

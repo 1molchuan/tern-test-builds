@@ -94,6 +94,11 @@ pub struct NativeLayer {
 	/// `transform`: the view keeps its layout at `size` and is drawn `zoom`
 	/// times as large at `rect`.
 	pub zoom:        f32,
+	/// A running animation or transition on the element or one of its
+	/// ancestors overrides a property that moves or scales it (`transform`,
+	/// `translate`, `rotate`, `scale` or `zoom`): where and how large it
+	/// shows is changing this frame.
+	pub moving:      bool,
 	/// `border-radius` per corner (top-left, top-right, bottom-right,
 	/// bottom-left), in the element's own box (before `transform`).
 	pub radius:      Corners,
@@ -418,6 +423,25 @@ mod tests {
 		});
 		doc.update(100.0);
 		assert!((derive(&mut doc).0[0].alpha - 0.2).abs() < 1e-3);
+	}
+
+	#[test]
+	fn a_view_under_a_running_scale_animation_reports_moving() {
+		let (mut doc, stage, _) = scene("width:100px;height:100px");
+		doc.update(0.0);
+		let scale = |s: &str| crate::anim::KeyframeSpec {
+			offset: None,
+			easing: None,
+			props:  vec![(crate::css::Property::Scale, String::from(s))],
+		};
+		doc.animate(stage, vec![scale("1"), scale("2")], crate::anim::Timing {
+			duration: 1000.0,
+			..crate::anim::Timing::default()
+		});
+		doc.update(500.0);
+		assert!(derive(&mut doc).0[0].moving, "the ancestor's running scale moves the view");
+		doc.update(2000.0);
+		assert!(!derive(&mut doc).0[0].moving, "once it ended the view rests");
 	}
 
 	#[test]

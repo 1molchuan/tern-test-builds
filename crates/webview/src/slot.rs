@@ -212,6 +212,10 @@ pub struct WebLayer {
 	/// drawn `zoom` times as large at `rect` (never reflowed, still
 	/// interactive).
 	pub zoom:        f32,
+	/// A running animation or transition on the element or one of its
+	/// ancestors moves or scales it ([`NativeLayer::moving`]): the page is
+	/// in motion this frame.
+	pub moving:      bool,
 	/// The page zoom ([`WebDocument::set_web_page_zoom`]; 1: none): the page
 	/// lays out at `size` over it and draws its content that many times
 	/// larger (reflowed, as a browser's ⌘+ does), then shows at `zoom` or
@@ -959,6 +963,7 @@ impl WebDocument for Document {
 					offstage:    false,
 					transform:   layer.transform,
 					zoom:        layer.zoom,
+					moving:      layer.moving,
 					page_zoom:   slot.page_zoom,
 					radius:      layer.radius,
 					clip:        layer.clip,
@@ -1013,6 +1018,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		size,
 		transform: None,
 		zoom: 1.0,
+		moving: false,
 		page_zoom: slot.page_zoom,
 		radius: Corners::ZERO,
 		clip: None,

@@ -107,6 +107,10 @@ pub struct WebLook {
 	pub transform:   Option<Mat4>,
 	/// Its uniform scale without a `transform`.
 	pub zoom:        f32,
+	/// A running animation or transition on the element or one of its
+	/// ancestors moves or scales it ([`NativeLayer::moving`]): the page is
+	/// in motion this frame.
+	pub moving:      bool,
 	/// Its page zoom.
 	pub page_zoom:   f32,
 	/// Corner radii (top-left, top-right, bottom-right, bottom-left).
@@ -136,6 +140,7 @@ impl WebLook {
 			&& self.size == layer.size
 			&& self.transform == layer.transform
 			&& self.zoom == layer.zoom
+			&& self.moving == layer.moving
 			&& self.page_zoom == layer.page_zoom
 			&& self.radius == layer.radius
 			&& self.clip == layer.clip
@@ -154,6 +159,7 @@ impl WebLook {
 		self.size = layer.size;
 		self.transform = layer.transform;
 		self.zoom = layer.zoom;
+		self.moving = layer.moving;
 		self.page_zoom = layer.page_zoom;
 		self.radius = layer.radius;
 		self.clip = layer.clip;
@@ -172,6 +178,7 @@ impl WebLook {
 		self.size != other.size
 			|| self.transform != other.transform
 			|| self.zoom != other.zoom
+			|| self.moving != other.moving
 			|| self.page_zoom != other.page_zoom
 			|| self.radius != other.radius
 			|| self.clip != other.clip
@@ -429,6 +436,7 @@ impl Views {
 						size: rect.size(),
 						transform: None,
 						zoom: 1.0,
+						moving: false,
 						page_zoom: 1.0,
 						radius: Corners::ZERO,
 						clip: None,
@@ -727,6 +735,7 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 		.transform
 		.map(|m| stencil_math::DMat4::from_cols_array(&m.to_cols_array().map(f)));
 	out.zoom = f(look.zoom);
+	out.moving = look.moving;
 	out.page_zoom = f(look.page_zoom);
 	out.clip = look.clip;
 	out.alpha = f(look.alpha);
@@ -794,6 +803,7 @@ mod tests {
 			size:        Size::new(200.0, 200.0),
 			transform:   None,
 			zoom:        1.0,
+			moving:      false,
 			page_zoom:   1.0,
 			radius:      Corners::ZERO,
 			clip:        None,

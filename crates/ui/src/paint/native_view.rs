@@ -150,6 +150,7 @@ fn fill(
 			size: gfx::Size::new(n.layout.width, n.layout.height),
 			transform,
 			zoom,
+			moving: moving(doc, node),
 			radius: radius(doc, node),
 			clip: cut,
 			alpha: alpha(doc, node),
@@ -249,6 +250,7 @@ const fn hidden(node: NodeId) -> NativeLayer {
 		size: gfx::Size::ZERO,
 		transform: None,
 		zoom: 1.0,
+		moving: false,
 		radius: Corners::ZERO,
 		clip: None,
 		alpha: 1.0,
@@ -381,4 +383,18 @@ fn alpha(doc: &Document, node: NodeId) -> f32 {
 		at = n.parent;
 	}
 	alpha
+}
+
+/// Whether a running animation or transition on `node` or one of its
+/// ancestors overrides a property that moves or scales it (`transform`,
+/// `translate`, `rotate`, `scale` or `zoom`). A paused or merely filling
+/// effect is not moving ([`NodeAnim::running_source`]).
+fn moving(doc: &Document, node: NodeId) -> bool {
+	const MOVES: [Property; 5] =
+		[Property::Transform, Property::Translate, Property::Rotate, Property::Scale, Property::Zoom];
+	doc.inclusive_ancestors(node).any(|id| {
+		MOVES
+			.iter()
+			.any(|&p| doc.node(id).anim.running_source(p).is_some())
+	})
 }

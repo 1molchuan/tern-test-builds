@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
 - SVG figures and images draw more of what browsers draw: text on a path, text stretched to a length, variable-font settings, color emoji, sized symbols and more filter effects
 - An AI usage card's account rows no longer spill a long limit name such as Retry-after out of the card
+- A browser picture in picture, such as one an agent opens, no longer stays half drawn after it appears: its page on one side, the "New page" card on the other
 
 #### omp & agent chats
 

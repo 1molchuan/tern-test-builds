@@ -492,6 +492,12 @@ pub struct WebViewLook {
 	/// the app gives (a scaled-down page keeps its layout, text sizes
 	/// included, and stays interactive).
 	pub zoom:        f64,
+	/// A running animation or transition on the page's element or one of
+	/// its ancestors moves or scales it: while `true`, a look that changes
+	/// only the device scale keeps the page's current layout scale, so a
+	/// motion that scales the page re-lays it out once, at its end
+	/// ([`Web::relayout`](crate::webengine::Web::relayout)).
+	pub moving:      bool,
 	/// The page zoom (1: none), as a browser's ⌘+ zooms: the page lays out
 	/// at `size` over it, its text and images that many times larger
 	/// (reflowed), then shows at `zoom` or through `transform`.
@@ -535,6 +541,7 @@ impl Default for WebViewLook {
 			size:        crate::Size::default(),
 			transform:   None,
 			zoom:        1.0,
+			moving:      false,
 			page_zoom:   1.0,
 			clip:        None,
 			alpha:       1.0,
