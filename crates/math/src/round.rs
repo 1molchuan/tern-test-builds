@@ -5,7 +5,7 @@
 //! Where the target has the instruction, [`StdFloat`] emits it: aarch64's
 //! `frint*`, SSE4.1's `roundps`, wasm's `f32x4.floor`. Where it has none,
 //! LLVM calls libm once per lane; those lanes compute in registers instead,
-//! as tiny-skia's `wide` vectors do (`crates/stencil-skia/src/wide`):
+//! as upstream tiny-skia does in its `wide` vector fallback:
 //!
 //! - x86 below SSE4.1 (the baseline Tern's Windows and Linux builds target)
 //!   rounds nothing. `(|x| + 2^p) - 2^p`, `p` the stored mantissa bits,
