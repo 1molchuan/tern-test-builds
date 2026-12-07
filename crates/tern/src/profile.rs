@@ -52,10 +52,21 @@ pub fn shell() -> &'static str {
 }
 
 /// The shell every pane runs by default, started with its [`login_args`]:
-/// Windows PowerShell, on every Windows machine (found on `PATH`).
+/// PowerShell 7 when `pwsh.exe` is on `PATH` (looked up once), else Windows
+/// PowerShell, which every Windows machine has.
 #[cfg(windows)]
-pub const fn shell() -> &'static str {
-	"powershell.exe"
+pub fn shell() -> &'static str {
+	use std::sync::LazyLock;
+
+	static SHELL: LazyLock<&str> = LazyLock::new(|| {
+		let path = std::env::var_os("PATH").unwrap_or_default();
+		if stencil_os::path::which("pwsh.exe", &path, None).is_some() {
+			"pwsh.exe"
+		} else {
+			"powershell.exe"
+		}
+	});
+	*SHELL
 }
 
 /// The shell every pane runs by default in the web client: an empty
@@ -86,14 +97,15 @@ pub fn shell_name(program: &str) -> String {
 
 /// The arguments that start shell `program` as an interactive login shell.
 ///
-/// By its [`shell_name`]: `-l` in the shells that take it, `-NoLogo` in
-/// PowerShell on Windows (no banner: it has no login mode there), nothing in
+/// By its [`shell_name`]: `-l` in the shells that take it, `-NoLogo
+/// -NoProfile` in PowerShell on Windows (no banner: it has no login mode
+/// there; no profile scripts, whose errors break its start), nothing in
 /// any other (cmd, wsl, elvish…), which may refuse a flag it doesn't know.
 /// Nothing for an empty program, which the daemon resolves and gives its own.
 pub fn login_args(program: &str) -> Vec<String> {
 	let args: &[&str] = match shell_name(program).as_str() {
 		"pwsh" if cfg!(unix) => &["-l"],
-		"pwsh" | "powershell" => &["-NoLogo"],
+		"pwsh" | "powershell" => &["-NoLogo", "-NoProfile"],
 		"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" | "fish" | "nu"
 		| "xonsh" | "csh" | "tcsh" => &["-l"],
 		_ => &[],
@@ -546,11 +558,12 @@ mod tests {
 			"PowerShell.EXE",
 			"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
 		] {
-			assert_eq!(login_args(shell), ["-NoLogo"], "{shell}");
+			assert_eq!(login_args(shell), ["-NoLogo", "-NoProfile"], "{shell}");
 		}
 		// PowerShell 7 is a login shell where it has one.
+		let pwsh: &[&str] = if cfg!(unix) { &["-l"] } else { &["-NoLogo", "-NoProfile"] };
 		for shell in ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "PWSH.EXE", "/usr/bin/pwsh"] {
-			assert_eq!(login_args(shell), [if cfg!(unix) { "-l" } else { "-NoLogo" }], "{shell}");
+			assert_eq!(login_args(shell), pwsh, "{shell}");
 		}
 		for shell in ["C:\\Windows\\system32\\cmd.exe", "CMD.EXE"] {
 			assert_eq!(command_flag(shell), "/c", "{shell}");

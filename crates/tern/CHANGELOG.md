@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Windows
+
+- New panes run PowerShell 7 when it's installed (else Windows PowerShell), and PowerShell starts without your `$PROFILE` scripts
+
 ### Fixed
 
 #### omp & agent chats
