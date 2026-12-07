@@ -1,4 +1,7 @@
 # JavaScript notebook cell as a run box: the source, then console.table as a native table, then a Done foot.
 ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
 surface-play "goldens/fixtures/omp-tool-eval-js-table.jsonl" until 4
 shot omp-tool-eval-js-table

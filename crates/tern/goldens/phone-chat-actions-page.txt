@@ -9,6 +9,9 @@ size 390 844 3
 phone
 home-indicator 34
 ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
 run "cd {fixtures}/.. && clear"
 surface-play "goldens/fixtures/omp-edit-expand.jsonl" until 39
 wait 300

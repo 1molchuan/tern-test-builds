@@ -1,6 +1,9 @@
 # A thought's rail: every paragraph or bold title a step on one line, the newest open and the older folded to one line once the thought ends (every step whole while it streams), a line said again in a row drawn once with a spinner and its count (turning only on a streaming thought's newest step). Anthropic's "Still …" runs (read without "Still"), OpenAI's bare titles, Gemini's titled paragraphs; a click opens a folded step; Spine and Console; then a thought streaming, its steps whole, whose repeat typing out stays hidden until it is said whole.
 size 1100 1500
 ready
+# Fold work off (it is on by default): each tool call and thought on its own.
+palette "Fold work"
+key Enter
 surface-play "goldens/fixtures/omp-thinking-rail.jsonl" until 1
 wait 300
 shot omp-thinking-rail

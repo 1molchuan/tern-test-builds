@@ -2,8 +2,6 @@
 size 1100 800
 ready
 plugins fixtures
-palette "Fold work"
-key Enter
 palette "New Echo"
 key Enter
 plugins expect "Send a prompt"

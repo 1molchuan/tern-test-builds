@@ -1674,9 +1674,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
-		// the default layout (tiles) and pick others with `layout`, and show
-		// each tool call on its own, turning Fold work on with the palette.
-		Settings { theme: ThemePref::System, surface_fold_work: false, ..Settings::default() }
+		// the default layout (tiles) and pick others with `layout`.
+		Settings { theme: ThemePref::System, ..Settings::default() }
 	} else {
 		Settings::load()
 	};
