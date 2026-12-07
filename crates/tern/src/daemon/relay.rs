@@ -34,7 +34,9 @@
 //! daemon pane) goes to the local window showing that pane as
 //! [`Reply::ControlCall`], and that window's one [`Request::ControlAnswer`]
 //! goes back verbatim as [`Reply::Control`]. With no such window, or when it
-//! leaves, the CLI hears a control-protocol error line.
+//! leaves, the CLI hears a control-protocol error line, as it does at once
+//! for `quit`: a pane never ends the window it runs in, which is what an
+//! agent stopping a `tern serve` it started without `--control` would do.
 //!
 //! [`Request::Browser`]: super::wire::Request::Browser
 //! [`Request::BrowserAnswer`]: super::wire::Request::BrowserAnswer
@@ -286,10 +288,17 @@ impl Relay {
 	}
 
 	/// CLI `cli`'s control line `id` (`line`): the frame to send, a
-	/// [`Reply::ControlCall`] to `window`, or with no window at once a
-	/// [`Reply::Control`] error to the CLI.
+	/// [`Reply::ControlCall`] to `window`, or with no window, or for `quit`,
+	/// at once a [`Reply::Control`] error to the CLI.
 	pub(super) fn control(&mut self, cli: u64, id: u64, line: String, window: Option<u64>) -> Frame {
 		let _span = tracing::trace_span!("control_relay", id, bytes = line.len()).entered();
+		if line.split_whitespace().next() == Some("quit") {
+			let reply = control_failed(
+				"`tern ctl quit` in a pane does not quit the Tern window showing it; to stop a `tern \
+				 serve` or a window started with --control EP, pass that --control EP",
+			);
+			return (cli, Reply::Control { id, reply });
+		}
 		let Some(window) = window else {
 			let reply = control_failed("no Tern window on this machine shows this pane");
 			return (cli, Reply::Control { id, reply });
@@ -570,6 +579,17 @@ mod tests {
 	fn a_control_line_without_a_window_fails_at_once() {
 		let mut relay = Relay::default();
 		assert_control_failed(relay.control(1, 4, String::from("tree"), None), 1, 4);
+	}
+
+	/// `quit` never reaches the window showing the pane: it would close the
+	/// Tern the CLI runs in.
+	#[test]
+	fn a_pane_never_quits_its_window() {
+		let mut relay = Relay::default();
+		let (cli, window) = (1, 2);
+		assert_control_failed(relay.control(cli, 8, String::from("quit"), Some(window)), cli, 8);
+		assert_control_failed(relay.control(cli, 9, String::from(" quit "), Some(window)), cli, 9);
+		assert!(relay.left(window).is_empty(), "nothing was relayed");
 	}
 
 	#[test]

@@ -613,7 +613,8 @@
 //! [`Request::ControlAnswer`](wire::Request::ControlAnswer) line goes back
 //! verbatim as [`Reply::Control`](wire::Reply::Control); with no such
 //! window, or when it leaves, the CLI hears an `{"ok":false,"error":…}`
-//! line.
+//! line, as it does at once for `quit`: a pane never ends the window it runs
+//! in.
 //!
 //! # Forks
 //!

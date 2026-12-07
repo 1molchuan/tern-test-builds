@@ -20,6 +20,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
+
 #### omp & agent chats
 
 - Fold work is on by default: an agent's tool calls and thoughts group under "Worked for …", one line per step; turn it off in Settings › Agents › Chat or the palette to see every call in full
