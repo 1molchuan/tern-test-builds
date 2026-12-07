@@ -519,9 +519,8 @@ struct Ed {
 	/// Where the caret is drawn: its offset from the text flow's padding
 	/// box (layout px, [`place_caret`]).
 	at:         Vec2,
-	/// The caret place ([`Ed::at`]) and scroller size (w, h) the caret was
-	/// last scrolled into view at ([`scroll_to`]).
-	revealed:   Option<(Vec2, [f32; 2])>,
+	/// Where the caret was last scrolled into view ([`scroll_to`]).
+	revealed:   Option<Revealed>,
 	/// The IME composition drawn at the caret ([`compose`]).
 	preedit:    Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
@@ -3242,7 +3241,8 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Applies program-owned scrolling, otherwise reveals the caret when enabled
-/// and it moved or the scroller resized since it last did ([`Ed::revealed`]).
+/// and it moved, or the scroller resized while the text was where the last
+/// reveal left it ([`Ed::revealed`]).
 fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
 	let top = Props(node.props()).count("topline").filter(|_| multi);
@@ -3283,25 +3283,47 @@ fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.set_scroll(scroll, 0.0, at[1]);
 		return;
 	}
-	// As in a text field, the caret comes into view when it moves or the
-	// field resizes, not on every fit: text scrolled away from it by wheel
-	// or scrollbar stays where it was put.
-	let revealed = (ed.at, [view.w, view.h]);
-	if ed.revealed == Some(revealed) {
-		return;
-	}
-	ed.revealed = Some(revealed);
+	// As in a text field, the caret comes into view when it moves, not on
+	// every fit: text scrolled away from it by finger, wheel or scrollbar
+	// stays where it was put. A resize (the keyboard's height, the pane's)
+	// keeps the caret in view only while the text is where the last reveal
+	// left it or still shows the caret; scrolled away, the text stays put,
+	// the reveal's offset kept so the next resize sees it scrolled away too.
+	let size = [view.w, view.h];
+	let resized = match &ed.revealed {
+		Some(r) if r.at == ed.at && r.size == size => return,
+		Some(r) if r.at == ed.at => Some(r.scroll),
+		_ => None,
+	};
 	let c = ui.rect_now(caret);
-	if multi {
+	let to = if multi {
 		let top = c.y - s.y + at[1];
-		let y = reveal(top, top + c.h, at[1], view.h, content.h);
-		ui.set_scroll(scroll, at[0], y);
+		Vec2::new(at[0], reveal(top, top + c.h, at[1], view.h, content.h))
 	} else {
 		let air = cx.env.cell.w;
 		let left = c.x - s.x + at[0];
-		let x = reveal(left - air, left + c.w + air, at[0], view.w, content.w);
-		ui.set_scroll(scroll, x, at[1]);
+		Vec2::new(reveal(left - air, left + c.w + air, at[0], view.w, content.w), at[1])
+	};
+	let moved = |a: Vec2, b: Vec2| (a.x - b.x).abs() > 0.5 || (a.y - b.y).abs() > 0.5;
+	if let Some(left) = resized
+		&& moved(at, left)
+		&& moved(at, to)
+	{
+		ed.revealed = Some(Revealed { at: ed.at, size, scroll: left });
+		return;
 	}
+	ui.set_scroll(scroll, to.x, to.y);
+	ed.revealed = Some(Revealed { at: ed.at, size, scroll: to });
+}
+
+/// Where editor [`Ed`]'s caret was last scrolled into view ([`scroll_to`]).
+struct Revealed {
+	/// The caret place ([`Ed::at`]).
+	at:     Vec2,
+	/// The scroller's client size (w, h).
+	size:   [f32; 2],
+	/// The scroll offset (x, y) it left the text at.
+	scroll: Vec2,
 }
 
 /// Aligns gutter entries with logical line starts, including wrapped lines.

@@ -13,6 +13,7 @@ mod carousel;
 mod chart_lines;
 mod citations;
 mod composer_phone;
+mod composer_scroll;
 mod doc;
 mod drag;
 mod effort_phone;
