@@ -116,11 +116,10 @@ async fn connect_daemon(socket: &Path) -> io::Result<AsyncClientStream> {
 	{
 		use crate::daemon::transport;
 		let socket = socket.to_path_buf();
-		tokio::task::spawn_blocking(move || {
+		stencil_io::unblock(stencil_thread::Qos::User, move || {
 			transport::connect(&socket).and_then(transport::into_async)
 		})
-		.await
-		.map_err(io::Error::other)?
+		.await?
 	}
 }
 
@@ -137,14 +136,13 @@ pub(super) async fn login_session(
 	let identity = authed.identity.to_env();
 	let from = peer.origin();
 	let pam = server.pam().map_err(io::Error::other)?;
-	tokio::task::spawn_blocking(move || {
+	stencil_io::unblock(stencil_thread::Qos::User, move || {
 		let (socket, child) = login_helper(&user, &from, &identity, pam)?;
 		let stream = login::connect_owned(&socket, uid)?;
 		stream.set_nonblocking(true)?;
 		Ok((stream, child))
 	})
-	.await
-	.map_err(io::Error::other)?
+	.await?
 	.and_then(|(stream, child)| {
 		Ok(Attached { daemon: UnixStream::from_std(stream)?, login: Some(child) })
 	})

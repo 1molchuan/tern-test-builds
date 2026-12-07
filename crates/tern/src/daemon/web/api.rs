@@ -93,15 +93,14 @@ pub(super) async fn serve(
 			continue;
 		}
 		let output = Arc::clone(writer);
-		let (next, response) = tokio::task::spawn_blocking(move || {
+		let (next, response) = stencil_io::unblock(stencil_thread::Qos::User, move || {
 			let result = script
 				.reload()
 				.map_err(Fail::Io)
 				.and_then(|()| run(&mut script, &call.method, call.params, &output));
 			(script, answer(&call.id, result))
 		})
-		.await
-		.map_err(io::Error::other)?;
+		.await?;
 		script = next;
 		writer.text(response).await?;
 	}
@@ -742,14 +741,14 @@ async fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	let socket = socket.to_owned();
 	let reply_to = Arc::clone(writer);
 	stencil_io::io(stencil_thread::Qos::User).spawn(async move {
-		let preparing = tokio::task::spawn_blocking(move || {
+		let preparing = stencil_io::unblock(stencil_thread::Qos::User, move || {
 			let script = Script::connect_to(&socket)?;
 			let block = script.resolve(&block)?;
 			let stream = transport::connect(&socket)?;
 			Ok::<_, io::Error>((block, stream))
 		});
 		let result = async {
-			let (block, stream) = preparing.await.map_err(io::Error::other)??;
+			let (block, stream) = preparing.await??;
 			wait_daemon(stream, block, until, timeout).await
 		};
 		let result = tokio::select! {

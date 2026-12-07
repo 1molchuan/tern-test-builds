@@ -252,7 +252,12 @@ fn follow(id: NodeId, conn: &Conn, memo: PathBuf) {
 			match (active.kind, active.addr) {
 				(PathKind::Direct, Some(addr)) => {
 					let memo = memo.clone();
-					tokio::task::spawn_blocking(move || addresses::remember(&memo, id, addr));
+					if let Err(error) =
+						stencil_thread::blocking::run(stencil_thread::Qos::Background, move || {
+							addresses::remember(&memo, id, addr);
+						}) {
+						tracing::debug!(host = %id, %error, "cannot remember the host's direct address");
+					}
 					let rtt = active.rtt.map(|rtt| rtt.as_millis());
 					tracing::info!(host = %id, %addr, rtt_ms = ?rtt, "remote connection now direct");
 				},

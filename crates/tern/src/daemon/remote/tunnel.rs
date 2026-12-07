@@ -109,16 +109,13 @@ async fn dial(host: &str, port: u16, forward: Forward) -> Result<TcpStream, Stri
 	if forward == Forward::Off {
 		return Err(String::from("this host's access policy forwards no connections"));
 	}
-	let resolved: Vec<_> = tokio::net::lookup_host((host, port))
-		.await
-		.map_err(|e| {
-			stencil_i18n::tr!(
-				"daemon.remote_tunnel.does_resolve_host",
-				host = stencil_i18n::Arg::display(&host),
-				e = stencil_i18n::Arg::display(&e),
-			)
-		})?
-		.collect();
+	let resolved = stencil_io::lookup(host, port).await.map_err(|e| {
+		stencil_i18n::tr!(
+			"daemon.remote_tunnel.does_resolve_host",
+			host = stencil_i18n::Arg::display(&host),
+			e = stencil_i18n::Arg::display(&e),
+		)
+	})?;
 	let allowed: Vec<_> = resolved
 		.iter()
 		.filter(|addr| forward.allows(addr.ip()))

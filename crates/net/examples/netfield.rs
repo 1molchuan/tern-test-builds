@@ -1349,9 +1349,10 @@ async fn resolve(way: &Way) -> Result<SocketAddr, Error> {
 		return Err(Error::Usage("--to must be a udp: way".into()));
 	};
 	let unresolved = |error| Error::Resolve(host.clone(), error);
-	tokio::net::lookup_host((host.as_str(), *port))
+	stencil_io::lookup(host, *port)
 		.await
 		.map_err(unresolved)?
+		.into_iter()
 		.next()
 		.ok_or_else(|| {
 			unresolved(io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned()))

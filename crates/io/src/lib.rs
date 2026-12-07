@@ -8,15 +8,20 @@
 //!   readers.
 //! - [`bounded`]: a helper program's output, waited for synchronously with a
 //!   deadline and a size cap (late or flooding programs are killed and reaped).
-//! - [`unblock`]: blocking work awaited from a task, failing rather than
-//!   panicking when the OS refuses its thread.
+//! - [`unblock`]: blocking work awaited from a task, on `stencil-thread`'s
+//!   recycled blocking threads; [`lookup`] looks a host name up there.
 //!
 //! Kept apart from `stencil-thread` so the UI toolkit's threads do not pull in
 //! tokio.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+	io,
+	net::{IpAddr, SocketAddr, ToSocketAddrs},
+	sync::Arc,
+	time::Duration,
+};
 
-use stencil_thread::{Builder, Qos, set};
+use stencil_thread::{Builder, Qos, blocking, set};
 
 pub mod bounded;
 pub mod process;
@@ -24,18 +29,17 @@ pub mod process;
 /// The shared async I/O runtime of `qos`, started on first use.
 ///
 /// One thread named `stencil-io-<class>` drives a tokio current-thread
-/// runtime, and `spawn_blocking` work runs on tokio's blocking threads in
-/// the same class.
+/// runtime.
 ///
 /// For I/O that would otherwise park a dedicated [`Builder`] thread per
 /// socket, pipe or child: `io(q).spawn(async { .. })` runs a task, and
 /// `tokio::process::Command::spawn`, `tokio::net` and `tokio::time` need the
 /// runtime's context (inside a task, or under `io(q).enter()`). Every task
 /// shares the driving thread, so a task never blocks it: blocking calls
-/// (files, sync libraries, locks held across I/O) go to
-/// `tokio::task::spawn_blocking` or a [`Builder`] thread, CPU work to
-/// [`stencil_thread::pool`]. Results reach their owner through a channel and a
-/// [`stencil_thread::Wake`].
+/// (files, sync libraries, locks held across I/O, name lookups) go to
+/// [`unblock`] (tokio's `spawn_blocking` panics when the OS refuses a thread),
+/// CPU work to [`stencil_thread::pool`]. Results reach their owner through a
+/// channel and a [`stencil_thread::Wake`].
 ///
 /// # Panics
 ///
@@ -74,32 +78,55 @@ pub fn block_on<F: Future>(operation: F) -> F::Output {
 	pollster::block_on(tokio::task::unconstrained(operation))
 }
 
-/// Runs blocking `work` on a new [`Builder`] thread named `name` in `qos`
-/// and awaits what it returns.
+/// Queues blocking `work` in `qos` on the blocking pool
+/// ([`stencil_thread::blocking`]) at once and returns a future of what it
+/// returns.
 ///
-/// For blocking work a task needs where a refused thread must fail only that
-/// work: `tokio::task::spawn_blocking` panics when the OS refuses a thread
-/// (out of memory or thread slots) and no blocking thread is idle. Each call
-/// starts a thread, so keep it to work that is rare next to its cost (a name
-/// lookup, loading keys). Dropping the future leaves the work running.
+/// The pool reuses its threads, so unlike `tokio::task::spawn_blocking`,
+/// which panics when the OS refuses a thread (out of memory or thread slots),
+/// work waits for a busy thread then. Dropping the future leaves the work
+/// running.
 ///
 /// # Errors
 ///
-/// The OS refused the thread, or `work` panicked.
-pub async fn unblock<T: Send + 'static>(
-	name: &str,
+/// The pool has no thread and the OS refused one, or `work` panicked.
+pub fn unblock<T: Send + 'static>(
 	qos: Qos,
 	work: impl FnOnce() -> T + Send + 'static,
-) -> io::Result<T> {
+) -> impl Future<Output = io::Result<T>> {
 	let (sender, receiver) = flume::bounded(1);
-	Builder::new(name, qos).spawn(move || {
+	let queued = blocking::run(qos, move || {
 		// The caller stopped waiting when the receiver is gone.
 		let _ = sender.send(work());
-	})?;
-	receiver
-		.recv_async()
-		.await
-		.map_err(|_| io::Error::other(format!("{name} ended without an answer")))
+	});
+	async move {
+		queued?;
+		receiver
+			.recv_async()
+			.await
+			.map_err(|_| io::Error::other("blocking work panicked"))
+	}
+}
+
+/// The addresses of `host` (a name or an IP address) at `port`, a name
+/// looked up on the blocking pool ([`unblock`]) rather than with
+/// `tokio::net::lookup_host`, whose blocking thread panics when the OS
+/// refuses it.
+///
+/// # Errors
+///
+/// The lookup's, or [`unblock`]'s.
+pub async fn lookup(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+	if let Ok(ip) = host.parse::<IpAddr>() {
+		return Ok(vec![SocketAddr::new(ip, port)]);
+	}
+	let host = host.to_owned();
+	unblock(Qos::User, move || {
+		(host.as_str(), port)
+			.to_socket_addrs()
+			.map(Iterator::collect)
+	})
+	.await?
 }
 
 /// Builds the runtime [`io`] returns for `qos` and starts the thread that

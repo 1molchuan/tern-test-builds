@@ -1258,7 +1258,7 @@ impl Dialer {
 		if let Some(client) = made {
 			return Ok(client);
 		}
-		let made = match tokio::task::spawn_blocking(relay::client).await {
+		let made = match stencil_io::unblock(stencil_thread::Qos::User, relay::client).await {
 			Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("relay: {e}")))?,
 			Err(e) => return Err(ConnectError::unreachable(e)),
 		};
@@ -1916,8 +1916,7 @@ impl Link {
 			Auth::KeyFile(path) => KeySource::File(path.clone()),
 		};
 		let (host, user) = (self.spec.host.clone(), self.spec.user.clone());
-		// Not tokio's blocking pool: it panics when the OS refuses a thread.
-		stencil_io::unblock("tern-remote-keys", stencil_thread::Qos::User, move || {
+		stencil_io::unblock(stencil_thread::Qos::User, move || {
 			let home = crate::session::home_dir();
 			let ssh = ssh_config::lookup(&home, &host, user.as_deref());
 			proof::ssh::credentials(
@@ -2134,7 +2133,12 @@ impl Link {
 	/// it writes the file).
 	fn forget(&self, id: NodeId) {
 		let memo = self.memo.clone();
-		tokio::task::spawn_blocking(move || addresses::forget(&memo, id));
+		if let Err(error) =
+			stencil_thread::blocking::run(stencil_thread::Qos::Background, move || {
+				addresses::forget(&memo, id);
+			}) {
+			tracing::debug!(host = %id, %error, "cannot forget the host's direct address");
+		}
 	}
 
 	/// A failed handshake as the user should see it, `seen` holding the key
@@ -2404,7 +2408,7 @@ async fn sign(
 	message: Vec<u8>,
 ) -> Result<String, ConnectError> {
 	let credential = credential.clone();
-	tokio::task::spawn_blocking(move || credential.sign(&domain, &message))
+	stencil_io::unblock(stencil_thread::Qos::User, move || credential.sign(&domain, &message))
 		.await
 		.map_err(|e| ConnectError::NoCredentials(e.to_string()))?
 		.map_err(|e| ConnectError::NoCredentials(e.to_string()))

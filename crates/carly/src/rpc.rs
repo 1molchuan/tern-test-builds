@@ -145,7 +145,7 @@ async fn run(
 	cwd: PathBuf,
 	lines: flume::Receiver<String>,
 ) -> Result<(), String> {
-	let command = tokio::task::spawn_blocking(move || launcher())
+	let command = stencil_io::unblock(Qos::User, move || launcher())
 		.await
 		.map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))??;
 	let mut command = tokio::process::Command::from(command);

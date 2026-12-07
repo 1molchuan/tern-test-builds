@@ -252,8 +252,9 @@ impl Dialer {
 /// The lookup's, or "no address" ([`io::ErrorKind::NotFound`]) when it
 /// found none.
 pub async fn resolve(host: &str, port: u16) -> io::Result<SocketAddr> {
-	tokio::net::lookup_host((host, port))
+	stencil_io::lookup(host, port)
 		.await?
+		.into_iter()
 		.next()
 		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned()))
 }

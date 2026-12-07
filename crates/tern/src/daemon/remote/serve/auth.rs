@@ -109,7 +109,7 @@ pub(super) async fn authenticate(
 	}
 	if let (Some(permit), Some(remote)) = (lookup, tailnet) {
 		let (served, rules, asked) = (Arc::clone(server), policy.clone(), user.clone());
-		let whois = tokio::task::spawn_blocking(move || {
+		let whois = stencil_io::unblock(stencil_thread::Qos::User, move || {
 			let who = {
 				let _permit = permit;
 				tailscale::whois(remote)
@@ -173,7 +173,7 @@ pub(super) async fn authenticate(
 	attempt.ignored = keys.len().saturating_sub(MAX_KEYS);
 	let served = Arc::clone(server);
 	let asked = user.clone();
-	let (checks, chosen, keys) = tokio::task::spawn_blocking(move || {
+	let (checks, chosen, keys) = stencil_io::unblock(stencil_thread::Qos::User, move || {
 		let (checks, chosen) = choose_key(served.accounts(), &policy, asked.as_deref(), &keys);
 		(checks, chosen, keys)
 	})
@@ -242,7 +242,7 @@ async fn pair_key(server: &Arc<Server>, secret: String, key: Option<String>) -> 
 	};
 	let now = jiff::Timestamp::now();
 	let today = now.strftime("%Y-%m-%d").to_string();
-	let admitted = tokio::task::spawn_blocking(move || {
+	let admitted = stencil_io::unblock(stencil_thread::Qos::User, move || {
 		pair::admit(&state, &secret, key.as_deref(), &authorized, now.as_second(), &today)
 	})
 	.await

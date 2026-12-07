@@ -163,9 +163,9 @@ impl Omp {
 	/// Queues a request without blocking the runtime on launch or pipe IO.
 	async fn post_async(&self, path: String, body: Value, timeout: Duration) -> Answer {
 		let omp = self.clone();
-		let (id, inbox, answer) = tokio::task::spawn_blocking(move || omp.enqueue(&path, &body))
+		let (id, inbox, answer) = stencil_io::unblock(Qos::User, move || omp.enqueue(&path, &body))
 			.await
-			.map_err(|error| OmpError::Start(std::io::Error::other(error)))??;
+			.map_err(OmpError::Start)??;
 		let result = tokio::time::timeout(timeout, answer.recv_async()).await;
 		if let Ok(Ok(answer)) = result {
 			answer

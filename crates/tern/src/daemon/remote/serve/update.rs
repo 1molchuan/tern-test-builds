@@ -259,7 +259,7 @@ async fn update_service(
 	});
 	let (tx, mut progress) = mpsc::unbounded_channel();
 	let installing = takes.install().clone();
-	let worker = tokio::task::spawn_blocking(move || {
+	let worker = stencil_io::unblock(stencil_thread::Qos::User, move || {
 		let mut report = |downloaded, size| {
 			let _ = tx.send((downloaded, size));
 		};

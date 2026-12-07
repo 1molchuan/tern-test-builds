@@ -296,9 +296,9 @@ pub enum NotTailnet {
 	/// tailscaled could not say who the peer is.
 	#[error("tailscale whois")]
 	Whois(#[source] tailscale::Error),
-	/// The lookup's blocking task panicked or was cancelled.
+	/// The lookup could not run on the blocking pool, or panicked.
 	#[error("the whois lookup did not finish")]
-	Lookup(#[source] tokio::task::JoinError),
+	Lookup(#[source] std::io::Error),
 }
 
 /// Joins over `conn` on the stream (`send`, `recv`) it opened, offering
@@ -452,9 +452,11 @@ async fn tailnet_of(conn: &Conn, server: &JoinServer) -> Result<String, NotTailn
 	};
 	let (on, interfaces, whois) =
 		(server.policy.tailscale(), server.interfaces.clone(), Arc::clone(&server.whois));
-	tokio::task::spawn_blocking(move || tailnet_identity(on, &interfaces, local, remote, &*whois))
-		.await
-		.map_err(NotTailnet::Lookup)?
+	stencil_io::unblock(stencil_thread::Qos::User, move || {
+		tailnet_identity(on, &interfaces, local, remote, &*whois)
+	})
+	.await
+	.map_err(NotTailnet::Lookup)?
 }
 
 /// The Tailscale login (or first tag) of the peer at `remote`, when one

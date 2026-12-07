@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 - Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
 - Tern no longer crashes when the system runs low on memory or threads while it signs in, checks for updates, uploads a report, sends a notification or a plugin fetches a page
 - Tern no longer crashes opening a process list or the system meters when the system runs out of threads
-- Tern no longer crashes connecting to a remote machine when the system runs low on memory or threads; that connection attempt fails instead
+- Tern no longer crashes connecting to a remote machine, or serving one, when the system runs low on memory or threads
 - `tern-remote` no longer crashes after a client's network address changed several times in a row on a flaky connection
 
 #### omp & agent chats

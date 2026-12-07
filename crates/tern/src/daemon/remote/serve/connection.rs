@@ -170,7 +170,7 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 		// Closing its input ends the login; reap it off the loop.
 		drop(child.stdin.take());
 		let pid = child.id();
-		match tokio::task::spawn_blocking(move || child.wait()).await {
+		match stencil_io::unblock(stencil_thread::Qos::User, move || child.wait()).await {
 			Ok(Ok(status)) => {
 				tracing::debug!(program = "tern", pid, status = %status, "login helper exited");
 			},

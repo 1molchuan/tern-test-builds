@@ -688,12 +688,11 @@ impl Response {
 			Some(Body::File(mut file)) => {
 				let mut chunk = vec![0; 64 << 10];
 				loop {
-					let (next, bytes, n) = tokio::task::spawn_blocking(move || {
+					let (next, bytes, n) = stencil_io::unblock(stencil_thread::Qos::User, move || {
 						let n = file.read(&mut chunk)?;
 						Ok::<_, io::Error>((file, chunk, n))
 					})
-					.await
-					.map_err(io::Error::other)??;
+					.await??;
 					file = next;
 					chunk = bytes;
 					if n == 0 {
@@ -727,8 +726,8 @@ async fn handle(server: Arc<Server>, stream: TcpStream, pending: Pending) -> io:
 		return upgrade(server, head, reader, out, peer, local, pending).await;
 	}
 	drop(pending);
-	let response =
-		tokio::task::spawn_blocking(move || match (head.method.as_str(), head.path.as_str()) {
+	let response = stencil_io::unblock(stencil_thread::Qos::User, move || {
+		match (head.method.as_str(), head.path.as_str()) {
 			("GET" | "HEAD", path) if path == "/fonts" || path.starts_with("/fonts/") => {
 				Ok(fonts::serve(&server, &head, peer, local))
 			},
@@ -743,9 +742,10 @@ async fn handle(server: Arc<Server>, stream: TcpStream, pending: Pending) -> io:
 				}
 			},
 			_ => Ok(respond("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n")),
-		})
-		.await
-		.map_err(io::Error::other)??;
+		}
+	})
+	.await
+	.map_err(io::Error::other)??;
 	response.write(&mut out).await
 }
 
@@ -984,12 +984,11 @@ async fn upgrade(
 			.await;
 	}
 	let served = Arc::clone(&server);
-	let (head, authorized) = tokio::task::spawn_blocking(move || {
+	let (head, authorized) = stencil_io::unblock(stencil_thread::Qos::User, move || {
 		let authorized = served.authorize(&head, peer, local);
 		(head, authorized)
 	})
-	.await
-	.map_err(io::Error::other)?;
+	.await?;
 	let identity = match authorized {
 		Ok(identity) => identity,
 		Err(why) => {
@@ -1007,15 +1006,14 @@ async fn upgrade(
 	let socket = server.socket.clone();
 	let is_wire = head.path == "/wire";
 	// The daemon is there before the browser hears the upgrade succeed.
-	let upstream = tokio::task::spawn_blocking(move || {
+	let upstream = stencil_io::unblock(stencil_thread::Qos::User, move || {
 		if is_wire {
 			daemon_stream(&socket).map(Upstream::Wire)
 		} else {
 			Script::connect_to(&socket).map(|script| Upstream::Api(Box::new(script)))
 		}
 	})
-	.await
-	.map_err(io::Error::other)?;
+	.await?;
 	let upstream = match upstream {
 		Ok(upstream) => upstream,
 		Err(error) => {
