@@ -15,51 +15,38 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- The selected tab's highlight no longer stops halfway across its title when you move to another pane right after switching tabs
-- Tern no longer crashes when a Markdown file changes while its / menu is open (a reload, an undo or an edit in another window); the menu follows its text or closes
-- Tern no longer crashes when you type or delete in a text field after its text changed while you were drag-selecting in it
-- Tern no longer crashes when a view is scrolled to an invalid (not-a-number) offset; the view keeps its scroll position instead
-- Tern no longer crashes drawing an extremely detailed view, such as a huge SVG, inside a rounded or clipped area
-- Tern no longer crashes when you point or click to the right of a wrapped row of a very long line
-- Tern no longer crashes when you pick from a Markdown file's / menu or insert an image right after another change landed in it
-- Tern and its background service no longer crash when the system runs low on memory or threads as they start their worker threads; they start fewer and wait for the system to free one
-- Tern no longer crashes when the system runs low on memory or threads while it signs in, checks for updates, uploads a report, sends a notification or a plugin fetches a page
-- Tern no longer crashes opening a process list or the system meters when the system runs out of threads
-- Tern no longer crashes connecting to a remote machine, or serving one, when the system runs low on memory or threads
-- `tern-remote` no longer crashes after a client's network address changed several times in a row on a flaky connection
+- The selected tab's highlight no longer stops halfway when you change panes right after switching tabs
+- Tern no longer crashes while you edit text fields or Markdown files (the / menu, inserting images, drag-selecting), click past the end of a long wrapped line, scroll, or view something very detailed such as a huge SVG
+- Tern, its background service and `tern-remote` no longer crash when the system runs low on memory or threads
+- `tern-remote` no longer crashes on a flaky connection whose address keeps changing
 
 #### omp & agent chats
 
 - omp's composer no longer hides below the quick terminal's card in its Summon style
-- Tern no longer crashes when a diff in a chat changes as its width or line wrapping changes
-- Tern no longer crashes when an agent rewrites a reply while it is still typing out, most often in Chinese or Japanese text
-- Tern no longer crashes, or shows stale rows in a chat's tables, after reconnecting to a remote machine or reattaching to the daemon
+- Tern no longer crashes when a diff in a chat rewraps or an agent rewrites a reply while typing it out
+- Chats no longer crash or show stale table rows after reconnecting to a remote machine or the background service
 
 #### iOS & Android
 
-- The first launch after installing no longer stalls iOS's launch while Tern prepares its graphics, which could get Tern closed on slower iPhones and iPads
-- Tern on iPhone and iPad no longer crashes now and then during long sessions, most often as you type, come back to the app or scroll a web page on the canvas, when the keyboard, the window or a web page moved as a frame was being shown
-- Tern on iPhone and iPad no longer crashes when you pick one of the keyboard's suggestions for a corrected word after sending a message in a composer
+- Slower iPhones and iPads no longer close Tern during its first launch
+- Tern on iPhone and iPad no longer crashes now and then in long sessions, or when you pick a keyboard suggestion after sending a message
 
 #### Linux
 
-- Tern no longer crashes at launch when the Vulkan driver or a Vulkan layer is missing a function; it draws with OpenGL instead
-- Tern no longer crashes at launch on Linux systems whose EGL doesn't provide OpenGL's core functions
-- Tern now opens on the Wayland compositor when `$DISPLAY` is set but the X server or libxcb is unavailable, instead of failing to start
-- On KDE Plasma, Tern no longer freezes when you open a browser or switch back to a tab or session with a browser open
-- With fractional scaling on KDE Plasma, the window no longer shakes by a pixel while an agent works or something animates
-- In light mode, an unfocused chat's folded composer no longer shows its session name, cost and context usage in white on a light background, nor do other glass bars and pills in a pane
+- Tern no longer crashes at launch with an incomplete Vulkan or EGL driver, and opens on Wayland when `$DISPLAY` is set but no X server answers
+- On KDE Plasma, Tern no longer freezes when you open a browser or return to a tab with one
+- With fractional scaling on KDE Plasma, the window no longer shakes by a pixel while something animates
+- In light mode, an unfocused chat's composer and other glass bars no longer show white text on a light background
 
 #### macOS
 
-- Tern no longer crashes at launch on macOS 12 and earlier
-- Tern no longer crashes when macOS gives it no open or save panel; the dialog closes as canceled
-- Notifications to your phone and commit avatars keep working when Tern.app is moved or deleted while Tern's background session runs, instead of crashing them
+- Tern no longer crashes at launch on macOS 12 and earlier, or when macOS has no open or save panel to give it
+- Phone notifications and commit avatars keep working after Tern.app is moved or deleted while its background service runs
 
 #### Windows
 
-- Tern and `tern-remote` no longer crash with "failed to wake I/O driver" when Windows runs short of system resources
-- Tern no longer crashes when the devtools' Device toolbar resizes the window it inspects
+- Tern and `tern-remote` no longer fail with "failed to wake I/O driver" when Windows runs short of resources
+- Tern no longer crashes when the devtools' Device toolbar resizes the window
 
 ## 0.9.43
 
