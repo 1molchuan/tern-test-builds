@@ -23,6 +23,7 @@ use std::{
 	cmp::Ordering,
 	ops::Range,
 	rc::Rc,
+	sync::Arc,
 };
 
 use smallvec::SmallVec;
@@ -448,6 +449,9 @@ struct Replay {
 	/// The bounds of the runs' line boxes from the paragraph's origin: while
 	/// they lie inside the clips' bounds no run is culled.
 	ink:   gfx::Rect,
+	/// Retained scene recorded for this replay at `(at, dy)`, spliced directly
+	/// into the emitter's scene while neither has changed.
+	scene: Option<Arc<gfx::Scene>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -529,6 +533,18 @@ impl ParagraphPaint {
 		self.strokes.clear();
 		self.glyphs.clear();
 		self.replay.at = None;
+		self.replay.scene = None;
+		let total_runs: usize = inline.paragraph.lines.iter().map(|l| l.runs.len()).sum();
+		let total_glyphs: usize = inline
+			.paragraph
+			.lines
+			.iter()
+			.flat_map(|l| &l.runs)
+			.map(|r| r.glyphs.len())
+			.sum();
+		self.line_runs.reserve(inline.paragraph.lines.len());
+		self.runs.reserve(total_runs);
+		self.glyphs.reserve(total_glyphs);
 		for line in &inline.paragraph.lines {
 			self.line_runs.push(self.runs.len() as u32);
 			self
@@ -567,6 +583,16 @@ impl ParagraphPaint {
 			return false;
 		}
 		let moved = dy != replay.dy;
+		if !moved && let Some(cached) = &replay.scene {
+			e.scene.append_cached(cached);
+			return true;
+		}
+		let mut sub = replay
+			.scene
+			.take()
+			.and_then(Arc::into_inner)
+			.unwrap_or_default();
+		sub.clear();
 		for emit in &mut replay.emits {
 			let info = &spans[emit.span as usize];
 			let Some(paint) = &info.paint else {
@@ -596,15 +622,42 @@ impl ParagraphPaint {
 				emit.top = top;
 			}
 			let base = emit.top + info.pad;
-			line_decorations(e, info, run, dx, base, true);
-			if emit.joined {
-				e.scene.extend_glyphs(out, paint);
-			} else {
-				e.scene.glyphs(out, paint);
+			if info.has_lines {
+				draw_line_decorations(
+					&mut sub,
+					e.fonts,
+					(scale, oy),
+					info,
+					run,
+					dx,
+					base,
+					Some(true),
+					None,
+				);
 			}
-			line_decorations(e, info, run, dx, base, false);
+			if emit.joined {
+				sub.extend_glyphs(out, paint);
+			} else {
+				sub.glyphs(out, paint);
+			}
+			if info.has_lines {
+				draw_line_decorations(
+					&mut sub,
+					e.fonts,
+					(scale, oy),
+					info,
+					run,
+					dx,
+					base,
+					Some(false),
+					None,
+				);
+			}
 		}
 		replay.dy = dy;
+		let cached = Arc::new(sub);
+		e.scene.append_cached(&cached);
+		replay.scene = Some(cached);
 		true
 	}
 }
@@ -802,6 +855,8 @@ struct SpanInfo {
 	hidden:     bool,
 	/// Lines painted by this span, carrying the originating element's styles.
 	lines:      [Option<LineDecoration>; 3],
+	/// Whether any entry in `lines` is `Some`.
+	has_lines:  bool,
 	/// `text-decoration-skip-ink: auto`: the underline skips descenders.
 	skip_ink:   bool,
 	/// Metrics of the span's primary font when decorated.
@@ -1069,7 +1124,9 @@ fn paragraph(
 		return;
 	}
 	baked.prepare(inline);
-	decorate_inline(e, info, bx, by, view);
+	if !info.decorations.is_empty() {
+		decorate_inline(e, info, bx, by, view);
+	}
 	let doc = e.doc;
 	let atoms = FieldAtoms::of(doc, root);
 	if e
@@ -1094,23 +1151,23 @@ fn paragraph(
 		);
 		return;
 	}
+	// Every run paints as baked whatever the paint: no line or run is left
+	// to cull, and no capture, field highlight or reaching extension (whose
+	// run effects come with `affects_subtree`) picks or reshapes runs.
+	let plain_base = !affected
+		&& atoms.is_none()
+		&& e.capture_root.is_none()
+		&& !info.has_shadows
+		&& info.effect_outsets == gfx::Insets::ZERO;
+	if plain_base && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
+		return;
+	}
 	let lines = info.lines(para, dy, view);
 	let all_lines = lines == (0..para.lines.len());
 	if !all_lines {
 		e.mark_culled();
 	}
-	// Every run paints as baked whatever the paint: no line or run is left
-	// to cull, and no capture, field highlight or reaching extension (whose
-	// run effects come with `affects_subtree`) picks or reshapes runs.
-	let plain = all_lines
-		&& !affected
-		&& atoms.is_none()
-		&& e.capture_root.is_none()
-		&& !info.has_shadows
-		&& info.effect_outsets == gfx::Insets::ZERO;
-	if plain && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
-		return;
-	}
+	let plain = plain_base && all_lines;
 	let snap = e.snap;
 	let pen = RunPen::new(e, dx);
 	if info.has_shadows {
@@ -1129,6 +1186,7 @@ fn paragraph(
 		..
 	} = baked;
 	replay.at = None;
+	replay.scene = None;
 	replay.emits.clear();
 	// Whether the walk emits the paragraph whole, for the next paint to
 	// emit again ([`Replay`]), and the bounds of what it emits.
@@ -1899,6 +1957,9 @@ fn line_decorations(
 	base: f32,
 	before: bool,
 ) -> bool {
+	if !info.has_lines {
+		return false;
+	}
 	draw_line_decorations(
 		e.scene,
 		e.fonts,
@@ -2395,7 +2456,8 @@ fn resolve(
 			(decoration.color.a() > 0.0).then_some(decoration)
 		})
 	});
-	let metrics = if lines.iter().any(Option::is_some) {
+	let has_lines = lines.iter().any(Option::is_some);
+	let metrics = if has_lines {
 		fonts.metrics(&style::text_style(own))
 	} else {
 		text::FontMetrics::default()
@@ -2410,6 +2472,7 @@ fn resolve(
 		text_snap: style::text_snap(own),
 		hidden: convert::hidden(own),
 		lines,
+		has_lines,
 		skip_ink: own.keyword(Property::TextDecorationSkipInk) != Some(Keyword::None),
 		metrics,
 		pad: pad.unwrap_or(0.0),
@@ -3093,5 +3156,61 @@ mod tests {
 			assert!(shown == expected, "scroll ({sx}, {sy}) differs from fresh paint");
 			before = shown;
 		}
+	}
+
+	/// A cached whole-paragraph replay scene splices identically on repeated
+	/// static paints, invalidates on vertical scroll, and invalidates on
+	/// span restyle.
+	#[test]
+	fn replay_scene_cache_invalidates_on_move_and_restyle() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(300.0, 120.0, 1.0);
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif;color:#111}
+			.port{width:300px;height:120px;overflow:auto}
+			.text{height:300px;margin:10px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let port = doc.create(Tag::Div);
+		doc.add_class(port, "port");
+		doc.append(doc.body(), port);
+		let para = doc.create(Tag::Div);
+		doc.add_class(para, "text");
+		let span = doc.create(Tag::Span);
+		doc.append_text(span, "cached replay scene");
+		doc.append(para, span);
+		doc.append(port, para);
+		doc.update(0.0);
+
+		let render = |doc: &mut Document, renderer: &mut gfx::Renderer| {
+			doc.scene(&gpu, renderer);
+			let (scene, glyphs) = doc.last_frame();
+			renderer
+				.render_to_image(&gpu, scene, glyphs, 300, 120, 1.0, Rgba::WHITE)
+				.pixels
+		};
+		// First paint builds `Replay`; second populates `Replay::scene`; third
+		// splices it.
+		let first = render(&mut doc, &mut renderer);
+		let second = render(&mut doc, &mut renderer);
+		let third = render(&mut doc, &mut renderer);
+		assert!(first == second && second == third, "static replay matches initial paint");
+
+		// Vertical scroll must rebuild `Replay::scene` at the new y.
+		doc.set_scroll(port, 0.0, 18.0);
+		doc.update(16.0);
+		let scrolled = render(&mut doc, &mut renderer);
+		assert!(scrolled != third, "vertical scroll invalidated cached replay scene");
+
+		// Restyling a span must drop `Replay::scene` and paint the new color.
+		doc.style(span).text(Property::Color, "#e00");
+		doc.update(32.0);
+		let restyled = render(&mut doc, &mut renderer);
+		assert!(restyled != scrolled, "span restyle invalidated cached replay scene");
 	}
 }
