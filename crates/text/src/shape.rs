@@ -16,7 +16,7 @@ use unicode_vo::{Orientation, char_orientation};
 
 use crate::{
 	backend::Advances,
-	fonts::{FontSystem, TextStyle, VectorFontStyle},
+	fonts::{FontSystem, Kerning, TextStyle},
 };
 
 /// Shaping flag: enable `tnum` (`font-variant-numeric: tabular-nums`).
@@ -30,10 +30,22 @@ pub const RIGHT_TO_LEFT: u8 = 4;
 /// Shaping flag: enable `smcp` (`font-variant-caps: small-caps`).
 pub const SMALL_CAPS: u8 = 8;
 /// Shaping flag: use the font's vertical advances, origins and substitutions.
-const TOP_TO_BOTTOM: u8 = 16;
+pub const TOP_TO_BOTTOM: u8 = 16;
 /// Read advances and positioning from font tables rather than a platform
 /// scaler.
 const FONT_UNITS: u8 = 32;
+/// Shaping flag: turn off optional pair kerning (`font-kerning: none`).
+const NO_KERNING: u8 = 64;
+/// Shaping flag: explicitly enable vertical pair kerning (`vkrn`).
+const VERTICAL_KERNING: u8 = 128;
+
+pub const fn kerning_flags(kerning: Kerning, upright: bool) -> u8 {
+	match (kerning, upright) {
+		(Kerning::None, _) => NO_KERNING,
+		(Kerning::Normal, true) => VERTICAL_KERNING,
+		_ => 0,
+	}
+}
 
 /// Entries kept across both cache generations; the current one rotates at half.
 const MAX_ENTRIES: usize = 16_384;
@@ -171,7 +183,7 @@ impl FontSystem {
 	pub fn shape_vector_line(
 		&mut self,
 		text: &str,
-		spans: &[(Range<usize>, TextStyle, VectorFontStyle<'_>)],
+		spans: &[(Range<usize>, TextStyle)],
 		rtl: bool,
 		vertical: bool,
 		mut glyph: impl FnMut(usize, u32, bool, ShapedGlyph),
@@ -183,24 +195,24 @@ impl FontSystem {
 			let first = spans.partition_point(|(range, ..)| range.end <= visual.start);
 			let end = first + spans[first..].partition_point(|(range, ..)| range.start < visual.end);
 			let mut shape_span = |group: Range<usize>| {
-				let (range, style, vector) = &spans[group.start];
+				let (range, style) = &spans[group.start];
 				let start = range.start.max(visual.start);
 				let end = spans[group.end - 1].0.end.min(visual.end);
 				if start >= end || style.size <= 0.0 || !style.size.is_finite() {
 					return;
 				}
-				self.resolve_vector_chain(style, vector.width, &mut chain);
+				self.resolve_chain(style, &mut chain);
 				units.clear();
 				let mut last = None;
 				for (offset, cluster) in xutf::grapheme_indices_str(&text[start..end]) {
 					let at = start + offset;
 					let end = at + cluster.len();
 					let upright = vertical && upright_cluster(cluster, &text[visual.start..at]);
-					let matched = self.face_for_vector_cluster(&chain, cluster, style);
+					let matched = self.face_for_cluster(&chain, cluster, style, true);
 					let font = match last {
 						Some((previous, font)) if previous == matched => font,
 						_ => {
-							let font = self.vector_instance(matched, style.size, *vector);
+							let font = self.instance(matched, style);
 							last = Some((matched, font));
 							font
 						},
@@ -228,7 +240,9 @@ impl FontSystem {
 						} else {
 							NO_LIGATURES
 						}
-						| (if style.small_caps { SMALL_CAPS } else { 0 });
+						| (if style.small_caps { SMALL_CAPS } else { 0 })
+						| (if style.tabular_nums { TABULAR_NUMS } else { 0 })
+						| kerning_flags(style.kerning, *upright);
 					shaped.clear();
 					let context = (&text[visual.start..range.start], &text[range.end..visual.end]);
 					if context.0.is_empty() && context.1.is_empty() {
@@ -265,7 +279,7 @@ impl FontSystem {
 			// A paint-only tspan boundary does not break kerning, ligatures, or
 			// grapheme fallback. Paint still comes from the cluster's first
 			// scalar.
-			let same_face = |a: usize, b: usize| spans[a].1 == spans[b].1 && spans[a].2 == spans[b].2;
+			let same_face = |a: usize, b: usize| spans[a].1 == spans[b].1;
 			if rtl {
 				let mut next = end;
 				while next > first {
@@ -298,6 +312,26 @@ impl FontSystem {
 					let rtl = levels[range.start].is_rtl();
 					shape_visual_run(range, rtl);
 				}
+			}
+		}
+	}
+
+	/// Shapes with OpenType vertical advances and origins. Keep glyphs of
+	/// each cluster together when its surrounding bidi run reads backward.
+	pub(crate) fn shape_upright(
+		&mut self,
+		font: u32,
+		size: f32,
+		flags: u8,
+		text: &str,
+		out: &mut Vec<ShapedGlyph>,
+	) {
+		let start = out.len();
+		self.shape(font, size, (flags & !RIGHT_TO_LEFT) | TOP_TO_BOTTOM | FONT_UNITS, text, out);
+		if flags & RIGHT_TO_LEFT != 0 {
+			out[start..].reverse();
+			for cluster in out[start..].chunk_by_mut(|a, b| a.cluster == b.cluster) {
+				cluster.reverse();
 			}
 		}
 	}
@@ -369,7 +403,7 @@ impl FontSystem {
 		buffer.set_direction(direction);
 		buffer.guess_segment_properties();
 		let script = Some(buffer.script()).filter(|&s| s != script::UNKNOWN);
-		let mut features: SmallVec<[Feature; 7]> = SmallVec::new();
+		let mut features: SmallVec<[Feature; 8]> = SmallVec::new();
 		if flags & TABULAR_NUMS != 0 {
 			features.push(Feature::new(Tag::new(b"tnum"), 1, ..));
 		}
@@ -380,6 +414,14 @@ impl FontSystem {
 			for tag in [b"liga", b"clig", b"dlig", b"hlig", b"calt"] {
 				features.push(Feature::new(Tag::new(tag), 0, ..));
 			}
+		}
+		if flags & NO_KERNING != 0 {
+			// Required script shaping (such as Arabic joining and mark placement)
+			// uses other features, not optional pair kerning.
+			let tag = if vertical { b"vkrn" } else { b"kern" };
+			features.push(Feature::new(Tag::new(tag), 0, ..));
+		} else if flags & VERTICAL_KERNING != 0 {
+			features.push(Feature::new(Tag::new(b"vkrn"), 1, ..));
 		}
 		let plan = self
 			.shaping
@@ -426,7 +468,7 @@ impl FontSystem {
 	}
 }
 
-fn upright_cluster(cluster: &str, before: &str) -> bool {
+pub fn upright_cluster(cluster: &str, before: &str) -> bool {
 	let base = |ch: &char| {
 		!matches!(*ch, '\u{200c}' | '\u{200d}')
 			&& (ch.is_ascii() || bidi_class(*ch) != BidiClass::NSM)

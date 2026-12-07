@@ -12,8 +12,8 @@
 //!
 //! Shaping is cached per row, with what placing it on the grid takes
 //! ([`Shaped`]), and dropped when the row's runs, the cell
-//! metrics or the face ([`Face`]: the computed family and weight, which
-//! `--tv-font` and `--tv-weight` set) change; the theme's colors are synced
+//! metrics or the face ([`Face`]: the computed font and shaping features)
+//! change; the theme's colors are synced
 //! from the element's custom properties on each paint ([`Inks::sync`],
 //! re-parsing only what changed) so theme switches need no redraw from the
 //! grid.
@@ -107,32 +107,27 @@ pub struct Frame {
 	pub composed:    Option<usize>,
 }
 
-/// The face a grid's cells are measured and shaped in besides the size: the
-/// computed `font-family` (`--tv-font`) and `font-weight` (`--tv-weight`).
-/// A cell measured or a row shaped in another face is stale.
-pub struct Face {
-	/// The computed `font-family`.
-	family: Value,
-	/// The computed `font-weight`.
-	weight: f32,
-}
+/// The computed inputs a grid's cell measurements and shaping can read.
+/// Store CSS values so steady paints and fits don't build a `TextStyle`.
+const FACE_INPUTS: [P; 12] = [
+	P::FontFamily, P::FontWeight, P::FontSize, P::FontStretch, P::FontStyle,
+	P::FontOpticalSizing, P::FontVariationSettings, P::FontVariantNumeric,
+	P::FontVariantCaps, P::FontVariantEmoji, P::TextTransform, P::WordSpacing,
+];
+
+/// The face and its shaping features when rows were last measured or shaped.
+pub struct Face([Value; FACE_INPUTS.len()]);
 
 impl Face {
-	/// The face `style` computes.
+	/// The shaping inputs `style` computes.
 	pub fn of(style: &ComputedStyle) -> Self {
-		Self { family: style.get(P::FontFamily).clone(), weight: font_weight(style) }
+		Self(FACE_INPUTS.map(|p| style.get(p).clone()))
 	}
 
-	/// Whether `style` computes this face, compared without allocating.
+	/// Whether `style` computes these inputs, compared without allocating.
 	pub fn is(&self, style: &ComputedStyle) -> bool {
-		self.weight.to_bits() == font_weight(style).to_bits()
-			&& self.family == *style.get(P::FontFamily)
+		FACE_INPUTS.into_iter().zip(&self.0).all(|(p, old)| old == style.get(p))
 	}
-}
-
-/// The computed `font-weight` of `style`, as [`text_style`] reads it.
-fn font_weight(style: &ComputedStyle) -> f32 {
-	style.number(P::FontWeight).unwrap_or(400.0)
 }
 
 /// The custom properties naming the families bold, italic and bold-italic
@@ -208,7 +203,7 @@ impl Faces {
 		if attrs.contains(Attrs::BOLD) {
 			style.weight = bold(style.weight);
 		}
-		style.italic = attrs.contains(Attrs::ITALIC);
+		style.italic |= attrs.contains(Attrs::ITALIC);
 		let Some(named) = self.named(attrs) else {
 			return style;
 		};
@@ -500,8 +495,8 @@ impl Frame {
 	/// Brings the faces up to date with `style`, the painted element's, and
 	/// with the fonts' `cascade` generation, dropping every row's shaping
 	/// when either changed: a mini terminal never fits, so its rows learn of
-	/// a new family or weight only here, and every grid learns here of a
-	/// face registered for characters it drew as boxes.
+	/// style changes only here, including when a newly registered face can
+	/// draw characters previously rendered as boxes.
 	fn sync_faces(&mut self, style: &ComputedStyle, cascade: u64) {
 		let recascaded = std::mem::replace(&mut self.cascade, cascade) != cascade;
 		if self.faces.sync(style) || recascaded {
@@ -1554,7 +1549,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_new_weight_or_family_drops_the_shaping() {
+	fn font_selection_and_features_drop_stale_row_shaping() {
 		use stencil_ui::{Tag, Ui};
 		<stencil_kit::Kit as stencil_ui::Plugin>::register();
 		let mut ui = Ui::<()>::new();
@@ -1590,6 +1585,23 @@ mod tests {
 		// So does a new family.
 		shape(&mut frame);
 		ui.style(body).var("--tv-font", "monospace");
+		ui.flush();
+		frame.sync_faces(&ui.node(rows).style().computed, 0);
+		assert_eq!(shaped(&frame), 0);
+		for css in [
+			"font-size:20px",
+			"font-size:20px;font-stretch:75%",
+			"font-size:20px;font-stretch:75%;font-style:oblique 5deg",
+			"font-size:20px;font-stretch:75%;font-style:oblique 5deg;font-optical-sizing:none",
+		] {
+			shape(&mut frame);
+			ui.set_style(rows, css);
+			ui.flush();
+			frame.sync_faces(&ui.node(rows).style().computed, 0);
+			assert_eq!(shaped(&frame), 0, "{css}");
+		}
+		shape(&mut frame);
+		ui.set_style(rows, "font-size:20px;font-stretch:75%;font-style:oblique 5deg;			font-optical-sizing:none;font-variation-settings:'wdth' 90, 'opsz' 12;			font-variant-numeric:tabular-nums");
 		ui.flush();
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);

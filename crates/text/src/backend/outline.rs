@@ -9,7 +9,7 @@ use tiny_skia::PathBuilder;
 use tiny_skia::{FillRule, Mask, Transform};
 
 #[cfg(not(coretext))]
-use super::{MAX_EDGE, PAD, SKEW};
+use super::{MAX_EDGE, PAD};
 #[cfg(not(coretext))]
 use crate::raster::GlyphBitmap;
 
@@ -43,10 +43,9 @@ impl OutlinePen for PathPen {
 /// x-subpixel `bin` quarter pixels; cropped to its ink, empty without any.
 /// `None` when the glyph is larger than [`MAX_EDGE`].
 #[cfg(not(coretext))]
-pub fn fill(outline: PathBuilder, synthetic_italic: bool, bin: u8) -> Option<GlyphBitmap> {
+pub fn fill(outline: PathBuilder, skew: f32, bin: u8) -> Option<GlyphBitmap> {
 	// Glyph space is y-up and device rows run down; synthetic italic shears x
 	// by the glyph-space y, and the bin shifts right in quarter pixels.
-	let skew = if synthetic_italic { SKEW } else { 0.0 };
 	let transform = Transform::from_row(1.0, 0.0, skew, -1.0, f32::from(bin) * 0.25, 0.0);
 	let Some(path) = outline.finish().and_then(|path| path.transform(transform)) else {
 		return Some(GlyphBitmap::default());

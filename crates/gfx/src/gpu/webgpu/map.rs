@@ -157,6 +157,8 @@ pub const fn factor(factor: Factor) -> &'static str {
 		Factor::OneMinusSrcAlpha => "one-minus-src-alpha",
 		Factor::Dst => "dst",
 		Factor::OneMinusDst => "one-minus-dst",
+		Factor::OneMinusSrc => "one-minus-src",
+		Factor::OneMinusDstAlpha => "one-minus-dst-alpha",
 	}
 }
 

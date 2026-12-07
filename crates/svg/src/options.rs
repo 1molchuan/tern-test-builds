@@ -6,7 +6,7 @@ use stencil_color::{Rgb8, Rgba8};
 use stencil_math::Size;
 
 use crate::{
-	Typesetter,
+	Typesetter, has_svg_header,
 	tree::{Codec, ImageKind, ImageRendering, RasterImage, ShapeRendering, TextRendering, Tree},
 };
 
@@ -77,6 +77,14 @@ pub struct Font {
 	pub families:               Vec<FontFamily>,
 	/// Requested face style.
 	pub style:                  FontStyle,
+	/// Authored oblique angle in degrees (bare `oblique` uses 14 degrees).
+	pub oblique_angle:          Option<f32>,
+	/// Use tabular rather than proportional figures.
+	pub tabular_nums:           bool,
+	/// Pair kerning for this run.
+	pub kerning:                FontKerning,
+	/// Default emoji glyph presentation.
+	pub emoji:                  FontEmoji,
 	/// Requested face width.
 	pub stretch:                FontStretch,
 	/// Requested face weight.
@@ -119,6 +127,32 @@ pub enum FontStyle {
 	Oblique,
 }
 
+/// The requested pair kerning mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontKerning {
+	/// Use the shaper's default kerning.
+	#[default]
+	Auto,
+	/// Enable kerning.
+	Normal,
+	/// Disable pair kerning.
+	None,
+}
+
+/// Preferred emoji glyph presentation in the absence of a selector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontEmoji {
+	/// The character's Unicode default.
+	#[default]
+	Normal,
+	/// Prefer a monochrome outline.
+	Text,
+	/// Prefer a color glyph.
+	Emoji,
+	/// Explicitly request the Unicode default.
+	Unicode,
+}
+
 /// The requested face width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontStretch {
@@ -157,7 +191,8 @@ impl Default for FontWeight {
 }
 
 /// Resolves an embedded image from the MIME type and decoded data of a data
-/// URL.
+/// URL. The type includes any parameters, defaulting to `text/plain` if
+/// omitted.
 pub type ImageHrefDataResolverFn<'a> =
 	Box<dyn Fn(&str, Arc<[u8]>, &Options<'_>) -> Option<ImageKind> + Send + Sync + 'a>;
 
@@ -203,17 +238,6 @@ impl Default for ImageHrefResolver<'_> {
 			resolve_string: Box::new(|_, _| None),
 		}
 	}
-}
-
-fn has_svg_header(bytes: &[u8]) -> bool {
-	bytes.starts_with(b"\x1f\x8b")
-		|| bytes
-			.strip_prefix(b"\xef\xbb\xbf")
-			.unwrap_or(bytes)
-			.iter()
-			.copied()
-			.find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-			== Some(b'<')
 }
 
 /// Controls the formatting and colors of serialized SVG.

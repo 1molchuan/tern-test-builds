@@ -57,7 +57,7 @@ use stencil_i18n::tr;
 use stencil_term::{Kind, Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, Key, NodeId, Tag, Ui,
+	EventKind, HasUi, Key, NodeId, SvgElement, Tag, Ui,
 	css::{Length, Property as P, Value as CssValue},
 };
 
@@ -98,8 +98,8 @@ fn ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, done: usize, total: usize) -
 	let svg = el(ui, parent, Tag::Svg, "sf-ring");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
 	ui.set_attr(svg, "aria-hidden", "true");
-	let track = el(ui, svg, Tag::Circle, "tr");
-	let fill = el(ui, svg, Tag::Circle, "fl");
+	let track = el(ui, svg, Tag::SvgElement(SvgElement::Circle), "tr");
+	let fill = el(ui, svg, Tag::SvgElement(SvgElement::Circle), "fl");
 	for c in [track, fill] {
 		ui.set_attr(c, "cx", "8");
 		ui.set_attr(c, "cy", "8");

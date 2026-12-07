@@ -74,13 +74,14 @@ pub use bidi::Direction;
 #[cfg(portable)]
 pub use fonts::MissingHook;
 pub use fonts::{
-	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontLengthMetrics, FontMetrics,
-	FontSystem, LineHeight, TextStyle, TextTransform, VectorFontStyle, family_key,
+	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontMetrics, FontSystem,
+	Kerning, LineHeight, TextStyle, TextTransform, family_key,
 };
 pub use layout::{
-	Align, BoxAlign, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun, InlineItem, Line,
-	OverEdge, OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph, RunGlyphs, Shaped,
-	TextBoxTrim, UnderEdge, WhiteSpace, Wrap, layout, layout_around, layout_shaped, shape,
+	Align, BoxAlign, DominantBaseline, EllipsisAt, Exclusions, Fit, FitLines, FitMode, GlyphRun,
+	InlineItem, Line, OverEdge, OverflowWrap, Paragraph, ParagraphStyle, PlacedBox, PlacedGlyph,
+	RunGlyphs, Shaped, SpanStyle, TextBoxTrim, TextOrientation, UnderEdge, WhiteSpace, Wrap,
+	WritingMode, layout, layout_around, layout_shaped, shape,
 };
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap, VectorColorBounds};
 pub use registrations::FontRegistrations;

@@ -13,7 +13,7 @@ use stencil_hash::HashSet;
 use super::{Pending, WINDOW, node_id};
 use crate::{
 	AccessibleText, EditContext, Event, EventKind, InlineStyle, InputEvent, Modifiers, NodeId,
-	PointerButton, ScrollPhase, Tag, Ui, css::Property, gfx,
+	PointerButton, ScrollPhase, SvgElement, Tag, Ui, css::Property, gfx,
 };
 
 struct App {
@@ -798,6 +798,46 @@ fn hidden_subtrees_are_pruned() {
 		.filter(|(_, n)| n.value() == Some("secret"))
 		.count();
 	assert_eq!(labels, 0);
+}
+
+#[test]
+fn svg_metadata_updates_the_image_and_yields_to_aria() {
+	let mut app = app();
+	let body = app.ui.body();
+	let svg = el(&mut app, body, Tag::Svg, &[]);
+	let title = el(&mut app, svg, Tag::SvgElement(SvgElement::Title), &[]);
+	let text = app.ui.append_text(title, " Platform  map ");
+	let desc = el(&mut app, svg, Tag::SvgElement(SvgElement::Desc), &[]);
+	app.ui.append_text(desc, "Links between projects");
+
+	let mut platform = Platform::new(&mut app);
+	let initial = tree(&mut app);
+	let image = node(&initial, svg);
+	assert_eq!(image.role(), Role::Image);
+	assert_eq!(image.label(), Some("Platform map"));
+	assert_eq!(image.description(), Some("Links between projects"));
+
+	app.ui.set_text(text, "Work map");
+	app.ui.detach(desc);
+	platform.sync(&mut app, "edit SVG title and detach description");
+	let updated = tree(&mut app);
+	assert_eq!(node(&updated, svg).label(), Some("Work map"));
+	assert_eq!(node(&updated, svg).description(), None);
+
+	app.ui.append(svg, desc);
+	app.ui.set_attr(svg, "aria-label", "Diagram");
+	app.ui
+		.set_attr(svg, "aria-description", "Application topology");
+	let named = el(&mut app, body, Tag::P, &[("id", "projects")]);
+	app.ui.append_text(named, "Projects");
+	app.ui.set_attr(svg, "aria-labelledby", "projects");
+	app.ui.set_attr(svg, "aria-describedby", "projects");
+	platform.sync(&mut app, "ARIA supersedes SVG metadata");
+	let overridden = tree(&mut app);
+	assert_eq!(node(&overridden, svg).label(), Some("Projects"));
+	assert_eq!(node(&overridden, svg).description(), Some("Projects"));
+	app.ui.remove_attr(svg, "aria-describedby");
+	assert_eq!(node(&tree(&mut app), svg).description(), Some("Application topology"));
 }
 
 #[test]

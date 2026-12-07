@@ -31,7 +31,9 @@ pub fn lines<'a>(para: &'a Paragraph, value: &'a str) -> impl Iterator<Item = Ra
 					.line_bounds(line + 1)
 					.map_or(value.len(), |(first, _)| first.1)
 			} else {
-				para.hit(f32::NEG_INFINITY, next.y + next.height * 0.5).1
+				para
+					.hit_logical(f32::NEG_INFINITY, next.y + next.height * 0.5)
+					.1
 			};
 			segment::snap(value, at).clamp(start, value.len())
 		});
@@ -62,6 +64,21 @@ impl LineGeom {
 		self.line = Some(line);
 		self.last = last;
 		self.clusters.clear();
+		if para.writing_mode.is_vertical() {
+			let mut end = None;
+			for (span, bytes, a, b) in para.stop_ranges(line) {
+				if span == 0 {
+					self.clusters.push((bytes.start, a));
+					if end.is_none_or(|(last, _)| bytes.end > last) {
+						end = Some((bytes.end, b));
+					}
+				}
+			}
+			self.clusters.sort_unstable_by_key(|&(at, _)| at);
+			self.start = self.clusters.first().map_or_default(|&(_, x)| x);
+			self.end = end.map_or(self.start, |(_, x)| x);
+			return;
+		}
 		let (mut start, mut end) = (f32::INFINITY, f32::NEG_INFINITY);
 		for run in para.lines[line].runs.iter().filter(|r| r.span == 0) {
 			start = start.min(run.x);

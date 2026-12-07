@@ -1,7 +1,5 @@
-//! Backgrounds and masks: `background-color`, gradient and SVG image layers
-//! with `background-size` / `-position` / `-repeat` / `-origin` / `-clip`, the
-//! gradient-rim mask idiom (painted as a ring), `background-clip: text` paint,
-//! and `mask-image` gradients as layer masks.
+//! Backgrounds and masks: gradient and URL images, shared sizing, positioning
+//! and tiling, and `background-clip: text` paint.
 
 use std::{cell::Cell, ptr};
 
@@ -197,43 +195,43 @@ pub fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<
 /// A gradient image (or a registered image function's paint) as a paint
 /// over a `w`×`h` box (geometry relative to its top-left).
 pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option<gfx::Paint> {
-	if let Image::Registered { id, args } = image {
-		return super::functions::image(style, *id, args, gfx::Size::new(w, h));
-	}
+	let interpolation = match image {
+		Image::Registered { id, args } => {
+			return super::functions::image(style, *id, args, gfx::Size::new(w, h));
+		},
+		Image::Linear(g) => g.interpolation,
+		Image::Radial(g) => g.interpolation,
+		Image::Conic(g) => g.interpolation,
+		_ => return None,
+	};
 	let (geo, list) = geometry(image, w, h, style)?;
-	let mut out = Vec::with_capacity(list.len());
-	Some(match geo {
+	let (shape, stop_base, repeating) = match geo {
 		Geometry::Linear { start, end, len, repeating } => {
-			stops(list, len, style, &mut out);
-			gfx::Paint::Linear(gfx::LinearGradient {
-				start: Vec2::from(start.to_array()),
-				end: Vec2::from(end.to_array()),
-				stops: out,
-				repeating,
-				tile: None,
-			})
+			(gfx::GradientGeometry::Linear { start, end }, len, repeating)
 		},
 		Geometry::Radial { center, radius, repeating } => {
-			stops(list, radius.w, style, &mut out);
-			gfx::Paint::Radial(gfx::RadialGradient {
-				center: Vec2::from(center.to_array()),
-				radius: radius.into(),
-				stops: out,
-				repeating,
-				tile: None,
-			})
+			(gfx::GradientGeometry::Elliptical { center, radius: radius.into() }, radius.w, repeating)
 		},
 		Geometry::Conic { center, angle, repeating } => {
-			stops(list, 1.0, style, &mut out);
-			gfx::Paint::Conic(gfx::ConicGradient {
-				center: Vec2::from(center.to_array()),
-				angle,
-				stops: out,
-				repeating,
-				tile: None,
-			})
+			(gfx::GradientGeometry::Conic { center, angle }, 1.0, repeating)
 		},
-	})
+	};
+	let mut out = Vec::with_capacity(list.len());
+	stops(list, stop_base, style, &mut out);
+	let spread = if repeating {
+		gfx::Spread::RepeatStops
+	} else {
+		gfx::Spread::Pad
+	};
+	let color_space = match interpolation {
+		css::GradientInterpolation::Srgb => gfx::GradientColorSpace::Srgb,
+		css::GradientInterpolation::LinearSrgb => gfx::GradientColorSpace::LinearSrgb,
+	};
+	Some(gfx::Paint::Gradient(
+		gfx::Gradient::new(shape, out)
+			.with_spread(spread)
+			.with_interpolation(gfx::AlphaInterpolation::Premultiplied, color_space),
+	))
 }
 
 /// A background layer's gradient paint as built last ([`layer_paint`]).
@@ -339,28 +337,20 @@ fn images(style: &ComputedStyle, p: Property) -> &[Image] {
 	}
 }
 
-/// Layer `i` of `background-size`.
-fn size_at(style: &ComputedStyle, i: usize) -> BgSize {
-	match style.get(Property::BackgroundSize) {
-		Value::Sizes(list) if !list.is_empty() => list[i % list.len()].clone(),
-		_ => BgSize::Explicit(None, None),
-	}
+#[derive(Clone, Copy)]
+enum Tiling {
+	Background,
+	Mask,
 }
 
-/// Layer `i` of `background-position`.
-fn position_at(style: &ComputedStyle, i: usize) -> Position {
-	match style.get(Property::BackgroundPosition) {
-		Value::Positions(list) if !list.is_empty() => list[i % list.len()].clone(),
-		Value::Position(p) => p.clone(),
-		_ => Position { x: Length::Percent(0.0), y: Length::Percent(0.0) },
-	}
-}
-
-/// Layer `i` of `background-repeat`.
-fn repeat_at(style: &ComputedStyle, i: usize) -> BgRepeat {
-	match style.get(Property::BackgroundRepeat) {
-		Value::Repeats(list) if !list.is_empty() => list[i % list.len()],
-		_ => BgRepeat { x: RepeatStyle::Repeat, y: RepeatStyle::Repeat },
+impl Tiling {
+	const fn properties(self) -> [Property; 3] {
+		match self {
+			Self::Background => {
+				[Property::BackgroundSize, Property::BackgroundPosition, Property::BackgroundRepeat]
+			},
+			Self::Mask => [Property::MaskSize, Property::MaskPosition, Property::MaskRepeat],
+		}
 	}
 }
 
@@ -431,23 +421,58 @@ fn tile_origin(
 /// once for both box fills and background-clipped glyphs.
 fn tile_layout(
 	style: &ComputedStyle,
+	tiling: Tiling,
 	i: usize,
 	area: &gfx::Rect,
 	intrinsic: Option<gfx::Size>,
 ) -> Option<gfx::Tile> {
-	let mut size = tile_size(&size_at(style, i), area, intrinsic, style);
+	let [size, position, repeat] = tiling.properties();
+	let specified = match style.get(size) {
+		Value::Sizes(list) if !list.is_empty() => &list[i % list.len()],
+		_ => &BgSize::Explicit(None, None),
+	};
+	let pos = match style.get(position) {
+		Value::Positions(list) if !list.is_empty() => &list[i % list.len()],
+		Value::Position(pos) => pos,
+		_ => &Position { x: Length::Percent(0.0), y: Length::Percent(0.0) },
+	};
+	let modes = match style.get(repeat) {
+		Value::Repeats(list) if !list.is_empty() => list[i % list.len()],
+		_ => BgRepeat { x: RepeatStyle::Repeat, y: RepeatStyle::Repeat },
+	};
+	let mut size = if matches!(tiling, Tiling::Mask)
+		&& intrinsic.is_none()
+		&& matches!(specified, BgSize::Explicit(None, None))
+	{
+		area.size()
+	} else {
+		tile_size(specified, area, intrinsic, style)
+	};
 	if !size.w.is_finite() || !size.h.is_finite() || size.w <= 0.0 || size.h <= 0.0 {
 		return None;
 	}
-	let modes = repeat_at(style, i);
 	let (mx, my) = (modes.x, modes.y);
+	let original = size;
 	if mx == RepeatStyle::Round && area.w > 0.0 {
 		size.w = area.w / (area.w / size.w).round().max(1.0);
 	}
 	if my == RepeatStyle::Round && area.h > 0.0 {
 		size.h = area.h / (area.h / size.h).round().max(1.0);
 	}
-	let mut origin = tile_origin(&position_at(style, i), area, size, style);
+	if intrinsic.is_some() {
+		if mx == RepeatStyle::Round
+			&& my != RepeatStyle::Round
+			&& matches!(specified, BgSize::Explicit(_, None))
+		{
+			size.h = original.h * size.w / original.w;
+		} else if my == RepeatStyle::Round
+			&& mx != RepeatStyle::Round
+			&& matches!(specified, BgSize::Explicit(None, _))
+		{
+			size.w = original.w * size.h / original.h;
+		}
+	}
+	let mut origin = tile_origin(pos, area, size, style);
 	let mut repeat = [mx != RepeatStyle::NoRepeat, my != RepeatStyle::NoRepeat];
 	let mut spacing = [0.0; 2];
 	if mx == RepeatStyle::Space {
@@ -468,7 +493,8 @@ fn tile_layout(
 			repeat[1] = false;
 		}
 	}
-	Some(gfx::Tile { origin, size, repeat, spacing: Vec2::from(spacing) })
+	(size.w.is_finite() && size.h.is_finite() && size.w > 0.0 && size.h > 0.0 && origin.is_finite())
+		.then_some(gfx::Tile { origin, size, repeat, spacing: Vec2::from(spacing) })
 }
 
 /// Paints `background-color` and every image layer not clipped to text of
@@ -514,19 +540,19 @@ fn paint_layer(
 	}
 	let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
 	if let Image::Url(url) = image {
-		let Some(image) = e.urls.get(url, node, e.fonts, e.gpu, e.renderer, e.frame) else {
+		let Some(image) = e
+			.urls
+			.get(url, Some(node), e.fonts, e.gpu, e.renderer, e.frame)
+		else {
 			return;
 		};
-		let Some(tile) = tile_layout(style, i, &area, Some(image.size())) else {
+		let Some(tile) = tile_layout(style, Tiling::Background, i, &area, Some(image.size())) else {
 			return;
 		};
-		if tile.size.w < 0.5 || tile.size.h < 0.5 {
-			return;
-		}
-		paint_image_tiles(e, &image, &clip, &clip_radii, tile, super::image_sampling(style));
+		paint_image_tiles(e, url, &image, &clip, &clip_radii, tile, super::image_sampling(style));
 		return;
 	}
-	let Some(mut tile) = tile_layout(style, i, &area, None) else {
+	let Some(tile) = tile_layout(style, Tiling::Background, i, &area, None) else {
 		return;
 	};
 	let at = tile.origin;
@@ -539,25 +565,28 @@ fn paint_layer(
 		}
 		return;
 	}
-	let Some(mut paint) = layer_paint(e.doc, node, style, i, image, tile.size) else {
+	let Some(paint) = layer_paint(e.doc, node, style, i, image, tile.size) else {
 		return;
 	};
-	if matches!(paint, gfx::Paint::Gradient(_)) {
-		// A transformed gradient a registered image function makes lies relative
-		// to what it fills: one tile, clipped. Registered paint kinds tile
-		// and move like gradients below.
-		e.scene.push_clip(clip, clip_radii);
-		e.scene.fill(tile_rect, gfx::Radii::ZERO, &paint);
-		e.scene.pop_clip();
-		return;
-	}
+	draw_tiled_paint(e.scene, clip, clip_radii, tile, paint);
+}
+
+fn draw_tiled_paint(
+	scene: &mut gfx::Scene,
+	clip: gfx::Rect,
+	clip_radii: gfx::Radii,
+	mut tile: gfx::Tile,
+	mut paint: gfx::Paint,
+) {
+	let at = tile.origin;
+	let tile_rect = gfx::Rect::from_origin_size(at, tile.size);
 	let covers = tile_rect.x <= clip.x + 0.01
 		&& tile_rect.y <= clip.y + 0.01
 		&& tile_rect.right() >= clip.right() - 0.01
 		&& tile_rect.bottom() >= clip.bottom() - 0.01;
 	if covers {
 		paint.translate(at.x - clip.x, at.y - clip.y);
-		e.scene.fill(clip, clip_radii, &paint);
+		scene.fill(clip, clip_radii, &paint);
 		return;
 	}
 	let mut rect = clip;
@@ -576,13 +605,13 @@ fn paint_layer(
 	tile.origin = at - rect.origin();
 	paint.set_tile(tile);
 	if rect == clip {
-		e.scene.fill(rect, clip_radii, &paint);
+		scene.fill(rect, clip_radii, &paint);
 	} else if clip_radii.is_zero() {
-		e.scene.fill(rect, gfx::Radii::ZERO, &paint);
+		scene.fill(rect, gfx::Radii::ZERO, &paint);
 	} else {
-		e.scene.push_clip(clip, clip_radii);
-		e.scene.fill(rect, gfx::Radii::ZERO, &paint);
-		e.scene.pop_clip();
+		scene.push_clip(clip, clip_radii);
+		scene.fill(rect, gfx::Radii::ZERO, &paint);
+		scene.pop_clip();
 	}
 }
 
@@ -639,95 +668,308 @@ fn paint_source(
 /// Tiles a retained vector drawing or uploaded image over `clip`.
 fn paint_image_tiles(
 	e: &mut Emitter<'_>,
+	url: &str,
 	image: &super::url_image::UrlImage,
 	clip: &gfx::Rect,
 	radii: &gfx::Radii,
 	tile: gfx::Tile,
 	sampling: gfx::Sampling,
 ) {
-	const MAX_TILES: usize = 4096;
-	let gfx::Tile { origin: at, size, repeat: rep, spacing } = tile;
-	let (tw, th) = (size.w, size.h);
-	let step = [tw + spacing[0], th + spacing[1]];
-	let first = |start: f32, lo: f32, step: f32, repeat: bool| {
-		if repeat {
-			start - ((start - lo) / step).ceil() * step
+	let gfx::Tile { origin, size, repeat, spacing } = tile;
+	let positions = |start: f32, len: f32, gap: f32, lo: f32, hi: f32, repeat: bool| {
+		let start = f64::from(start);
+		let step = f64::from(len) + f64::from(gap);
+		let lo = f64::from(lo);
+		let hi = f64::from(hi);
+		let (first, count) = if repeat {
+			// The first tile can straddle the clip edge. Exclude ones
+			// before the edge whose transparent `space` gap straddles it.
+			let first = ((lo - start - f64::from(len)) / step).floor() + 1.0;
+			let end = ((hi - start) / step).ceil();
+			(first, (end - first).max(0.0) as usize)
 		} else {
-			start
-		}
+			(0.0, usize::from(start < hi && start + f64::from(len) > lo))
+		};
+		// Indexed placement avoids cumulative drift and still progresses
+		// when the tile step is smaller than the precision at its origin.
+		(0..count).map(move |i| ((first + i as f64) * step + start) as f32)
 	};
-	let x0 = first(at.x, clip.x, step[0], rep[0]);
-	let y0 = first(at.y, clip.y, step[1], rep[1]);
-	let x_end = if rep[0] { clip.right() } else { x0 + tw };
-	let y_end = if rep[1] { clip.bottom() } else { y0 + th };
+	let xs = positions(origin.x, size.w, spacing.x, clip.x, clip.right(), repeat[0]);
+	let ys = positions(origin.y, size.h, spacing.y, clip.y, clip.bottom(), repeat[1]);
+	let count = xs.len().saturating_mul(ys.len());
+	if count == 0 {
+		return;
+	}
+	// Do not clip retained lists to the recording-time viewport: content
+	// can scroll into view without rerecording them. A large repeat is one
+	// drawable instead, and its visible area is chosen by the GPU planner.
+	// Keep small SVG grids vector so their outlines stay exact.
+	if count > 64 || repeat[0] && size.w * e.scale < 1.0 || repeat[1] && size.h * e.scale < 1.0 {
+		use super::url_image::UrlImage;
+		let lease = match image {
+			UrlImage::Raster { image, .. } => image.clone(),
+			UrlImage::Vector(_) => {
+				let Some(lease) = e
+					.urls
+					.vector_tile(url, size, e.scale, e.fonts, e.gpu, e.renderer)
+				else {
+					return;
+				};
+				lease
+			},
+		};
+		e.scene.retain_image(&lease);
+		e.scene
+			.tiled_image(*clip, *radii, lease.id(), tile, sampling);
+		return;
+	}
 	e.scene.push_clip(*clip, *radii);
-	let mut count = 0;
-	let mut y = y0;
-	while y < y_end && count < MAX_TILES {
-		let mut x = x0;
-		while x < x_end && count < MAX_TILES {
-			let r = gfx::Rect::new(x, y, tw, th);
-			if r.intersects(clip) {
-				image.draw(e.scene, r, sampling);
-				count += 1;
-			}
-			x += step[0];
+	for y in ys {
+		for x in xs.clone() {
+			image.draw(e.scene, gfx::Rect::new(x, y, size.w, size.h), sampling);
 		}
-		y += step[1];
 	}
 	e.scene.pop_clip();
 }
 
-/// Whether a gradient paints fully opaque black-or-any color everywhere
-/// (`linear-gradient(#000 0 0)`).
-fn solid(image: &Image) -> bool {
-	matches!(image, Image::Linear(g) if !g.stops.is_empty() && g.stops.iter().all(|s| s.color.a() >= 1.0))
-}
-
-/// The gradient-rim idiom: `mask: linear-gradient(#000 0 0) content-box
-/// exclude, linear-gradient(#000 0 0)` keeps only the padding ring.
-pub fn is_ring_mask(style: &ComputedStyle) -> bool {
-	let [a, b] = images(style, Property::MaskImage) else {
+/// The native decoration idiom: subtract a fully opaque content-box mask
+/// by exclusion from a fully opaque border-box mask, over one background.
+pub(super) fn gradient_ring(style: &ComputedStyle) -> bool {
+	let [Image::Linear(inner), Image::Linear(outer)] = images(style, Property::MaskImage) else {
 		return false;
 	};
-	solid(a)
-		&& solid(b)
-		&& matches!(
-			keyword_at(style, Property::MaskComposite, 0, Keyword::Add),
-			Keyword::Exclude | Keyword::Subtract
-		)
-		&& (keyword_at(style, Property::MaskClip, 0, Keyword::BorderBox) == Keyword::ContentBox
-			|| keyword_at(style, Property::MaskOrigin, 0, Keyword::BorderBox) == Keyword::ContentBox)
+	let opaque = |stops: &[ColorStop]| !stops.is_empty() && stops.iter().all(|s| s.color.a() == 1.0);
+	if !opaque(&inner.stops)
+		|| !opaque(&outer.stops)
+		|| keyword_at(style, Property::MaskComposite, 0, Keyword::Add) != Keyword::Exclude
+		|| keyword_at(style, Property::MaskClip, 0, Keyword::BorderBox) != Keyword::ContentBox
+		|| keyword_at(style, Property::MaskClip, 1, Keyword::BorderBox) != Keyword::BorderBox
+		|| keyword_at(style, Property::MaskOrigin, 1, Keyword::BorderBox) == Keyword::ContentBox
+		|| (0..2).any(|i| {
+			keyword_at(style, Property::MaskMode, i, Keyword::MatchSource) == Keyword::Luminance
+				|| !untiled(style, Tiling::Mask, i)
+		}) {
+		return false;
+	}
+	if !matches!(
+		keyword_at(style, Property::BackgroundClip, 0, Keyword::BorderBox),
+		Keyword::BorderBox | Keyword::PaddingBox
+	) {
+		return false;
+	}
+	match images(style, Property::BackgroundImage) {
+		[] | [Image::None] => true,
+		[Image::Linear(_) | Image::Radial(_) | Image::Conic(_)] => {
+			style.color(Property::BackgroundColor).a() == 0.0
+				&& keyword_at(style, Property::BackgroundOrigin, 0, Keyword::PaddingBox)
+					!= Keyword::ContentBox
+				&& untiled(style, Tiling::Background, 0)
+		},
+		_ => false,
+	}
 }
 
-/// Paints the ring of the gradient-rim idiom: the first background layer (or
-/// color) in the border-box rim as wide as border + padding.
-pub fn paint_ring(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
-	let width = g.widths.top + g.padding.top;
-	if width <= 0.0 {
-		return;
-	}
-	let paint = images(style, Property::BackgroundImage)
-		.iter()
-		.find_map(|image| gradient_paint(image, g.border.w, g.border.h, style))
-		.unwrap_or_else(|| gfx::Paint::Solid(style.color(Property::BackgroundColor)));
-	if let gfx::Paint::Solid(c) = &paint
-		&& c.a() <= 0.0
+/// An intrinsic-size-free image occupies its whole positioning area when
+/// sized `auto` and positioned with no absolute offset.
+fn untiled(style: &ComputedStyle, tiling: Tiling, index: usize) -> bool {
+	let [size, position, _] = tiling.properties();
+	if let Value::Sizes(sizes) = style.get(size)
+		&& !sizes.is_empty()
+		&& !matches!(sizes[index % sizes.len()], BgSize::Explicit(None, None))
 	{
-		return;
+		return false;
 	}
-	e.scene.ring(g.border, g.radii, width, &paint);
+	let pos = match style.get(position) {
+		Value::Positions(list) if !list.is_empty() => &list[index % list.len()],
+		Value::Position(pos) => pos,
+		_ => return true,
+	};
+	let lengths = style.length_context(0.0);
+	pos.x.resolve(&lengths) == 0.0 && pos.y.resolve(&lengths) == 0.0
 }
 
-/// The layer mask for the first gradient `mask-image` over a `w`×`h` border
-/// box.
-pub fn layer_mask(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Mask> {
-	if is_ring_mask(style) {
+/// A box without content or other decoration can draw the mask's surviving
+/// background as one analytic rim. Nonuniform insets use the full mask.
+pub(super) fn ring_width(doc: &Document, node: NodeId, look: super::look::Look) -> Option<f32> {
+	if !look.gradient_ring() || node == doc.root() || node == doc.body() {
 		return None;
 	}
+	let n = doc.node(node);
+	let layout = &n.layout;
+	let padding = layout.padding;
+	(layout.has_box
+		&& n.tag() != Some(crate::Tag::Svg)
+		&& n.children.is_empty()
+		&& n.painted.is_none()
+		&& layout.inline.is_none()
+		&& layout.anonymous.is_empty()
+		&& layout.symbol.is_none()
+		&& layout.border == gfx::Insets::ZERO
+		&& padding.top == padding.right
+		&& padding.top == padding.bottom
+		&& padding.top == padding.left
+		&& !crate::extension::affects_subtree(doc, node))
+	.then_some(padding.top)
+}
+
+pub(super) fn paint_gradient_ring(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	style: &ComputedStyle,
+	g: &BoxGeom,
+	width: f32,
+) {
+	if width <= 0.0 || g.border.is_empty() {
+		return;
+	}
+	let paint = if let [image] = images(style, Property::BackgroundImage)
+		&& *image != Image::None
+	{
+		layer_paint(e.doc, node, style, 0, image, g.border.size())
+	} else {
+		Some(gfx::Paint::Solid(style.color(Property::BackgroundColor)))
+	};
+	if let Some(paint) = paint {
+		e.scene.ring(g.border, g.radii, width, &paint);
+	}
+}
+
+/// Mask images that clip to the border box or an inset of it cannot expose
+/// overflow; `no-clip` and SVG mask sources instead use the source's ink.
+pub fn mask_clips_to_box(style: &ComputedStyle) -> bool {
 	images(style, Property::MaskImage)
 		.iter()
-		.find_map(|image| gradient_mask(image, w, h, style))
+		.enumerate()
+		.all(|(i, image)| {
+			*image == Image::None
+				|| (keyword_at(style, Property::MaskClip, i, Keyword::BorderBox) != Keyword::NoClip
+					&& !matches!(image, Image::Url(url) if stencil_svg::units::parse_href_id(url).is_some()))
+		})
+}
+
+/// A single SVG mask reference on an `<svg>` root uses SVG's content
+/// coordinate system, and is drawn as part of the SVG scene.
+pub(super) fn svg_content_mask(style: &ComputedStyle) -> bool {
+	matches!(images(style, Property::MaskImage), [Image::Url(url)]
+		if stencil_svg::units::parse_href_id(url).is_some())
+}
+
+/// A single full-box alpha gradient needs no intermediate mask surface.
+pub fn layer_mask(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Mask> {
+	let [image @ (Image::Linear(_) | Image::Radial(_) | Image::Conic(_))] =
+		images(style, Property::MaskImage)
+	else {
+		return None;
+	};
+	let border = &g.border;
+	if (!g.radii.is_zero() && !style.is(Property::ClipPath, Keyword::None))
+		|| keyword_at(style, Property::MaskMode, 0, Keyword::MatchSource) == Keyword::Luminance
+		|| keyword_at(style, Property::MaskClip, 0, Keyword::BorderBox) != Keyword::BorderBox
+		|| keyword_at(style, Property::MaskOrigin, 0, Keyword::BorderBox) != Keyword::BorderBox
+	{
+		return None;
+	}
+	let tile = tile_layout(style, Tiling::Mask, 0, border, None)?;
+	// Tile layout quantizes explicit geometry; an exact full-box tile has
+	// the same gradient geometry in the analytic composite.
+	(tile.origin == border.origin() && tile.size == border.size())
+		.then(|| gradient_mask(image, border.w, border.h, style))
+		.flatten()
+}
+
+/// Applies the mask stack to content already drawn into its own group.
+/// The bottom image starts the stack; each image above is the Porter–Duff
+/// source and the already combined images below it are the destination.
+pub(super) fn apply_mask(e: &mut Emitter<'_>, node: NodeId, g: &BoxGeom, bounds: gfx::Rect) {
+	use gfx::BlendMode;
+
+	use crate::tree::{FragmentReads, FragmentUse};
+
+	let reads = FragmentReads::default();
+	let style = &*e.doc.node(node).style.computed;
+	let layers = images(style, Property::MaskImage);
+	e.scene.push_mask(bounds, BlendMode::DestinationIn, false);
+	for (i, image) in layers.iter().enumerate().rev() {
+		let mode = keyword_at(style, Property::MaskMode, i, Keyword::MatchSource);
+		let blend = if i + 1 == layers.len() {
+			BlendMode::Normal
+		} else {
+			match keyword_at(style, Property::MaskComposite, i, Keyword::Add) {
+				Keyword::Subtract => BlendMode::SourceOut,
+				Keyword::Intersect => BlendMode::DestinationIn,
+				Keyword::Exclude => BlendMode::Xor,
+				_ => BlendMode::Normal,
+			}
+		};
+		let fragment = match image {
+			Image::Url(url) => stencil_svg::units::parse_href_id(url),
+			_ => None,
+		};
+		let luminance = fragment.is_none() && mode == Keyword::Luminance;
+		let group = blend != BlendMode::Normal || luminance;
+		if group {
+			e.scene.push_mask(bounds, blend, luminance);
+		}
+		if let Some(id) = fragment {
+			let luminance = match mode {
+				Keyword::Luminance => Some(true),
+				Keyword::Alpha => Some(false),
+				_ => None,
+			};
+			if let Some(mask) = super::svg::fragment_mask(e, node, id, g.border, luminance, &reads) {
+				e.scene.append_cached(&mask);
+			}
+		} else if *image != Image::None {
+			if let Image::Url(url) = image {
+				reads.url(e.doc, url);
+			}
+			paint_mask_image(e, node, g, bounds, style, i, image);
+		}
+		if group {
+			e.scene.pop_layer();
+		}
+	}
+	e.scene.pop_layer();
+	e.doc.record_fragment_reads(node, FragmentUse::Mask, reads);
+}
+
+fn paint_mask_image(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	g: &BoxGeom,
+	bounds: gfx::Rect,
+	style: &ComputedStyle,
+	i: usize,
+	image: &Image,
+) {
+	let clip = keyword_at(style, Property::MaskClip, i, Keyword::BorderBox);
+	let (clip, radii) = if clip == Keyword::NoClip {
+		(bounds, gfx::Radii::ZERO)
+	} else {
+		g.area(clip)
+	};
+	if clip.is_empty() {
+		return;
+	}
+	let (area, _) = g.area(keyword_at(style, Property::MaskOrigin, i, Keyword::BorderBox));
+	if let Image::Url(url) = image {
+		if let Some(image) = e.urls.get(url, None, e.fonts, e.gpu, e.renderer, e.frame)
+			&& let Some(tile) = tile_layout(style, Tiling::Mask, i, &area, Some(image.size()))
+		{
+			paint_image_tiles(e, url, &image, &clip, &radii, tile, super::image_sampling(style));
+		}
+	} else if let Some(tile) = tile_layout(style, Tiling::Mask, i, &area, None) {
+		if let Image::Paint { source, args } = image {
+			if let Some(paint) = super::functions::paint_source(*source) {
+				e.scene.push_clip(clip, radii);
+				let rect = gfx::Rect::from_origin_size(tile.origin, tile.size);
+				paint_source(e, node, style, g, rect, paint, args);
+				e.scene.pop_clip();
+			}
+		} else if let Some(paint) = gradient_paint(image, tile.size.w, tile.size.h, style) {
+			draw_tiled_paint(e.scene, clip, radii, tile, paint);
+		}
+	}
 }
 
 /// Whether any background layer of `style` clips to text (the only case
@@ -749,7 +991,7 @@ pub fn text_paint(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Paint> {
 			continue;
 		}
 		let (area, _) = g.area(keyword_at(style, Property::BackgroundOrigin, i, Keyword::PaddingBox));
-		let Some(tile) = tile_layout(style, i, &area, None) else {
+		let Some(tile) = tile_layout(style, Tiling::Background, i, &area, None) else {
 			continue;
 		};
 		let Some(mut paint) = gradient_paint(image, tile.size.w, tile.size.h, style) else {
@@ -768,7 +1010,8 @@ mod tests {
 	use super::*;
 
 	fn parse(src: &str) -> Image {
-		let (decls, errors) = css::parse_inline(&format!("background-image:{src}"));
+		let mut errors = Vec::new();
+		let decls = css::parse_inline(&format!("background-image:{src}"), Some(&mut errors));
 		assert!(errors.is_empty(), "{errors:?}");
 		match &decls[0].value {
 			css::DeclValue::Value(Value::Images(list)) => list[0].clone(),
@@ -780,13 +1023,16 @@ mod tests {
 	fn dot_grid_radial_stops_resolve_against_the_tile_ray() {
 		let style = ComputedStyle::initial();
 		let image = parse("radial-gradient(circle,#000 0 1px,transparent 1.4px)");
-		let Some(gfx::Paint::Radial(g)) = gradient_paint(&image, 16.0, 16.0, &style) else {
-			panic!("expected radial");
+		let Some(gfx::Paint::Gradient(g)) = gradient_paint(&image, 16.0, 16.0, &style) else {
+			panic!("expected gradient");
+		};
+		let gfx::GradientGeometry::Elliptical { center, radius } = g.geometry() else {
+			panic!("expected elliptical geometry");
 		};
 		let r = 8.0f32.hypot(8.0);
-		assert_eq!(g.center, Vec2::new(8.0, 8.0));
-		assert!((g.radius[0] - r).abs() < 1e-4);
-		let offsets: Vec<f32> = g.stops.iter().map(|s| s.offset).collect();
+		assert_eq!(center, Vec2::new(8.0, 8.0));
+		assert!((radius.x - r).abs() < 1e-4);
+		let offsets: Vec<f32> = g.stops().iter().map(|s| s.offset).collect();
 		assert!(
 			(offsets[1] - 1.0 / r).abs() < 1e-4 && (offsets[2] - 1.4 / r).abs() < 1e-4,
 			"{offsets:?}"
@@ -808,11 +1054,14 @@ mod tests {
 	fn linear_angle_line_spans_the_box_corners() {
 		let style = ComputedStyle::initial();
 		let image = parse("linear-gradient(90deg,red,blue 25%,lime)");
-		let Some(gfx::Paint::Linear(g)) = gradient_paint(&image, 200.0, 50.0, &style) else {
-			panic!("expected linear");
+		let Some(gfx::Paint::Gradient(g)) = gradient_paint(&image, 200.0, 50.0, &style) else {
+			panic!("expected gradient");
 		};
-		assert!((g.start[0]).abs() < 1e-3 && (g.end[0] - 200.0).abs() < 1e-3);
-		let offsets: Vec<f32> = g.stops.iter().map(|s| s.offset).collect();
+		let gfx::GradientGeometry::Linear { start, end } = g.geometry() else {
+			panic!("expected linear geometry");
+		};
+		assert!(start.x.abs() < 1e-3 && (end.x - 200.0).abs() < 1e-3);
+		let offsets: Vec<f32> = g.stops().iter().map(|s| s.offset).collect();
 		assert_eq!(offsets, vec![0.0, 0.25, 1.0]);
 	}
 }

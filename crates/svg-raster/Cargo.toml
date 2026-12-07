@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+parking_lot.workspace = true
+smallvec.workspace = true
 stencil-color.workspace = true
 stencil-i18n.workspace = true
 stencil-math.workspace = true
@@ -16,6 +18,9 @@ stencil-svg.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+stencil-xml.workspace = true
 
 [lints]
 workspace = true

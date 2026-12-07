@@ -61,34 +61,34 @@ pub(super) fn draw(
 	match paper {
 		Paper::Dots => {
 			let r = DOT + 0.5;
-			let paint = gfx::Paint::Radial(gfx::RadialGradient {
-				center:    Vec2::new(s * 0.5, s * 0.5),
-				radius:    Vec2::new(r, r),
-				stops:     vec![
-					gfx::Stop { offset: 0.0, color: ink },
-					gfx::Stop { offset: (DOT - 0.5) / r, color: ink },
-					gfx::Stop { offset: 1.0, color: clear },
-				],
-				repeating: false,
-				tile:      Some(tile(Vec2::new(px - s * 0.5, py - s * 0.5))),
-			});
+			let paint = gfx::Paint::Gradient(
+				gfx::Gradient::new(
+					gfx::GradientGeometry::Elliptical {
+						center: Vec2::splat(s * 0.5),
+						radius: Vec2::splat(r),
+					},
+					[
+						gfx::Stop { offset: 0.0, color: ink },
+						gfx::Stop { offset: (DOT - 0.5) / r, color: ink },
+						gfx::Stop { offset: 1.0, color: clear },
+					],
+				)
+				.with_tile(tile(Vec2::new(px - s * 0.5, py - s * 0.5))),
+			);
 			scene.fill(rect, gfx::Radii::ZERO, &paint);
 		},
 		Paper::Grid | Paper::Lines => {
 			let band = |start: Vec2, end: Vec2, origin: Vec2| {
 				let edge = LINE / s;
-				gfx::Paint::Linear(gfx::LinearGradient {
-					start:     Vec2::from(start.to_array()),
-					end:       Vec2::from(end.to_array()),
-					stops:     vec![
+				gfx::Paint::Gradient(
+					gfx::Gradient::new(gfx::GradientGeometry::Linear { start, end }, [
 						gfx::Stop { offset: 0.0, color: ink },
 						gfx::Stop { offset: edge, color: ink },
 						gfx::Stop { offset: edge, color: clear },
 						gfx::Stop { offset: 1.0, color: clear },
-					],
-					repeating: false,
-					tile:      Some(tile(origin)),
-				})
+					])
+					.with_tile(tile(origin)),
+				)
 			};
 			let half = LINE * 0.5;
 			let rows = band(Vec2::new(0.0, 0.0), Vec2::new(0.0, s), Vec2::new(px, py - half));

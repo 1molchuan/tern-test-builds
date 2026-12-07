@@ -1863,7 +1863,11 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 		let (left, right) = stops
 			.iter()
 			.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| (lo.min(x), hi.max(x)));
-		lines.push(FieldLine { rect: gfx::Rect::new(left, open.y, right - left, open.h), stops });
+		lines.push(FieldLine {
+			rect: gfx::Rect::new(left, open.y, right - left, open.h),
+			vertical: false,
+			stops,
+		});
 	}
 	// The box of each character laid out, by its text bytes, in text order:
 	// one pass over the layout, however long the text.

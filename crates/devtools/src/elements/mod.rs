@@ -813,12 +813,13 @@ fn attr_edit(cx: &mut Cx<'_>, node: NodeId, name: &str, value: Option<&str>) -> 
 			let old = doc.node(node).inline.as_deref().cloned();
 			let new = match value.map(str::trim).filter(|v| !v.is_empty()) {
 				Some(src) => {
-					let (_, errors) = css::parse_inline(src);
+					let mut errors = Vec::new();
+					let declarations = css::parse_inline(src, Some(&mut errors));
 					if let Some(e) = errors.first() {
 						cx.log(Level::Warn, "elements", format!("style=\"{src}\": {}", e.message));
 						return None;
 					}
-					Some(InlineStyle::from(src))
+					Some(InlineStyle::from(declarations))
 				},
 				None => None,
 			};

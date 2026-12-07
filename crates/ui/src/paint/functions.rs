@@ -187,7 +187,7 @@ impl FilterCx<'_> {
 		let Some(image) =
 			self
 				.urls
-				.get(url, self.node, self.fonts, self.gpu, self.renderer, self.frame)
+				.get(url, Some(self.node), self.fonts, self.gpu, self.renderer, self.frame)
 		else {
 			return false;
 		};

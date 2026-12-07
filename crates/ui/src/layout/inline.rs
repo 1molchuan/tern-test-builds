@@ -5,8 +5,8 @@
 use std::{ops::Range, rc::Rc};
 
 use stencil_layout::{
-	AvailableSpace, Baselines, Bfc, Cache, Clear, Float, FloatContext, Floats, Layout, LayoutInput,
-	LayoutOutput, LayoutTree, Point, Rect, RequestedAxis, RunMode, Size,
+	AbsoluteAxis, AvailableSpace, Baselines, Bfc, Cache, Clear, Float, FloatContext, Floats, Layout,
+	LayoutInput, LayoutOutput, LayoutTree, Point, Rect, RequestedAxis, RunMode, Size,
 };
 
 use super::{
@@ -35,11 +35,11 @@ pub(super) struct InlineElement {
 	pub start_spacer: bool,
 	/// Whether an end edge spacer was emitted.
 	pub end_spacer:   bool,
-	/// Left and right margins (`x`, `y`).
+	/// Inline-start and inline-end margins (`x`, `y`).
 	pub margin:       gfx::Vec2,
-	/// Border + padding above the content area.
+	/// Block-start border + padding.
 	pub top:          f32,
-	/// Border + padding below the content area.
+	/// Block-end border + padding.
 	pub bottom:       f32,
 }
 
@@ -89,13 +89,30 @@ struct Placed {
 }
 
 impl FloatBox {
-	/// Margin-box size.
-	fn outer(&self) -> Size<f32> {
+	/// Margin-box size in the paragraph's inline/block axes.
+	fn outer(&self, mode: text::WritingMode) -> Size<f32> {
 		let m = &self.margin;
-		Size {
+		axes(mode, Size {
 			width:  (self.size.w + m.left + m.right).max(0.0),
 			height: (self.size.h + m.top + m.bottom).max(0.0),
-		}
+		})
+	}
+}
+
+fn axes<T>(mode: text::WritingMode, size: Size<T>) -> Size<T> {
+	if mode.is_vertical() {
+		Size { width: size.height, height: size.width }
+	} else {
+		size
+	}
+}
+
+/// Physical insets, recast as block-start, inline-end, block-end, inline-start.
+const fn logical_edges(mode: text::WritingMode, e: gfx::Insets) -> gfx::Insets {
+	match mode {
+		text::WritingMode::HorizontalTb => e,
+		text::WritingMode::VerticalRl => gfx::Insets::new(e.right, e.bottom, e.left, e.top),
+		text::WritingMode::VerticalLr => gfx::Insets::new(e.left, e.bottom, e.right, e.top),
 	}
 }
 
@@ -198,7 +215,7 @@ impl AnonBox {
 	/// paragraphs laid out from it stand when the items and the paragraph
 	/// settings are what they were shaped from (but for the sizes of atomic
 	/// boxes, which every measure takes afresh); else they are dropped.
-	fn build(&mut self, nodes: &Nodes) {
+	fn build(&mut self, nodes: &Nodes, fonts: &mut text::FontSystem, direction: text::Direction) {
 		let shaped_from = (std::mem::take(&mut self.items), std::mem::take(&mut self.para));
 		self.spans.clear();
 		self.elements.clear();
@@ -225,10 +242,20 @@ impl AnonBox {
 		para.trim = style::text_box_trim(holder, self.first_lines, self.last_lines);
 		self.para = para;
 		let children = std::mem::take(&mut self.children);
+		let raise = style::text_baseline_shift(holder, fonts);
 		for &c in &children {
-			self.walk(nodes, c);
+			self.walk(nodes, fonts, c, raise);
 		}
 		self.children = children;
+		let mut content = String::new();
+		if direction == text::Direction::Auto {
+			for item in &self.items {
+				if let text::InlineItem::Text { text, .. } = item {
+					content.push_str(text);
+				}
+			}
+		}
+		style::set_direction(&mut self.para, holder, direction, &content);
 		self.built = true;
 		let (items, para) = shaped_from;
 		if self.shaped.is_some() && para == self.para && same_but_boxes(&items, &self.items) {
@@ -242,40 +269,48 @@ impl AnonBox {
 	}
 
 	/// Appends the items of inline-level node `c`.
-	fn walk(&mut self, nodes: &Nodes, c: NodeId) {
+	fn walk(&mut self, nodes: &Nodes, fonts: &mut text::FontSystem, c: NodeId, raise: f32) {
 		let node = &nodes[c];
 		let data = &node.layout.data;
 		let span = self.spans.len() as u32;
 		match data.kind {
 			Kind::Text => {
 				if let NodeKind::Text(t) = &node.kind {
-					let parent = node.parent.unwrap_or(self.holder);
+					let cs = &nodes[node.parent.unwrap_or(self.holder)].style.computed;
+					let mut axes = style::text_span_style(cs);
+					axes.raise = raise;
+					if axes != self.para.span_style {
+						self.para.span_styles.push((span, axes));
+					}
 					self.items.push(text::InlineItem::Text {
 						text: t.clone(),
-						style: style::text_style(&nodes[parent].style.computed),
+						style: style::text_style(cs),
 						span,
 					});
 					self.spans.push(c);
 				}
 			},
 			Kind::Contents => {
+				let raise = raise + style::text_baseline_shift(&node.style.computed, fonts);
 				for &child in &node.children {
-					self.walk(nodes, child);
+					self.walk(nodes, fonts, child, raise);
 				}
 			},
 			Kind::Inline => {
 				let cs = &node.style.computed;
-				let m = edges(cs, MARGIN, 0.0);
-				let b = edges(cs, BORDER, 0.0);
-				let p = edges(cs, PADDING, 0.0);
+				let mode = self.para.writing_mode;
+				let m = logical_edges(mode, edges(cs, MARGIN, 0.0));
+				let b = logical_edges(mode, edges(cs, BORDER, 0.0));
+				let p = logical_edges(mode, edges(cs, PADDING, 0.0));
 				let first = self.spans.len() as u32;
 				let start = m.left + b.left + p.left;
 				let start_spacer = start != 0.0;
 				if start_spacer {
 					self.push_spacer(start, true, c);
 				}
+				let raise = raise + style::text_baseline_shift(cs, fonts);
 				for &child in &node.children {
-					self.walk(nodes, child);
+					self.walk(nodes, fonts, child, raise);
 				}
 				let end = m.right + b.right + p.right;
 				let end_spacer = end != 0.0;
@@ -346,6 +381,7 @@ impl AnonBox {
 		let para = &self.para;
 		if !self.built
 			|| self.excluded
+			|| para.writing_mode.is_vertical()
 			|| self.spans != [self.holder, node]
 			|| old.paragraph.lines.len() != 1
 			|| para.white_space != text::WhiteSpace::NoWrap
@@ -573,6 +609,74 @@ impl Tree<'_> {
 		(gfx::Size::new(width, out.size.height), m)
 	}
 
+	/// Sizes an atomic box against the height of a vertical line.
+	fn vertical_inline_size(
+		&mut self,
+		node: NodeId,
+		limit: Option<f32>,
+		basis: Option<f32>,
+		block_basis: Option<f32>,
+	) -> (gfx::Size, gfx::Insets) {
+		let cs = computed(self.doc, node);
+		let m = edges(&cs, MARGIN, basis.unwrap_or_default());
+		let available = Size {
+			width:  AvailableSpace::MaxContent,
+			height: limit.map_or(AvailableSpace::MaxContent, |room| {
+				AvailableSpace::Definite((room - m.vertical()).max(0.0))
+			}),
+		};
+		let parent = Size { width: block_basis, height: basis };
+		let out = self.layout_child(
+			tid(node),
+			LayoutInput {
+				percentage_axis: AbsoluteAxis::Vertical,
+				..request(RunMode::ComputeSize, Size::NONE, parent, available)
+			},
+			Bfc::Own,
+		);
+		(gfx::Size::new(out.size.width, out.size.height), m)
+	}
+
+	fn vertical_atomic_box(
+		&mut self,
+		node: NodeId,
+		limit: Option<f32>,
+		basis: Option<f32>,
+		block_basis: Option<f32>,
+		mode: text::WritingMode,
+	) -> (gfx::Size, f32, gfx::Size, gfx::Insets) {
+		let (size, margin) = self.vertical_inline_size(node, limit, basis, block_basis);
+		let cs = computed(self.doc, node);
+		let m = logical_edges(mode, margin);
+		let align = cs.keyword(P::VerticalAlign);
+		let baseline = if !matches!(align, Some(K::Middle | K::Top | K::Bottom))
+			&& style::text_writing_mode(&cs) == mode
+		{
+			let size = Size { width: size.w, height: size.h };
+			let out = self.layout_child(
+				tid(node),
+				LayoutInput {
+					percentage_axis: AbsoluteAxis::Vertical,
+					..request(
+						RunMode::PerformLayout,
+						size.map(Some),
+						Size { width: block_basis, height: basis },
+						size.map(AvailableSpace::Definite),
+					)
+				},
+				Bfc::Own,
+			);
+			out.baselines.last
+		} else {
+			None
+		};
+		let raise = cs
+			.length(P::VerticalAlign)
+			.map_or_default(|length| length.resolve(&cs.length_context(self.line_height(node))));
+		let outer = gfx::Size::new(size.h + m.horizontal(), size.w + m.vertical());
+		(outer, m.top + baseline.unwrap_or(size.w * 0.5) + raise, size, margin)
+	}
+
 	/// Lays out box `node` of an IFC (an atomic inline box or a float) at
 	/// border-box `size` with margins `m`, its percentages resolving against
 	/// `basis` ([`Self::basis`]), its margin box's top-left corner at `at`
@@ -583,22 +687,22 @@ impl Tree<'_> {
 		size: gfx::Size,
 		m: gfx::Insets,
 		at: Point<f32>,
-		basis: Option<f32>,
+		parent: Size<Option<f32>>,
+		percentage_axis: AbsoluteAxis,
 	) {
 		let (w, h) = (size.w, size.h);
-		let out = self.layout_child(
-			tid(node),
-			request(
-				RunMode::PerformLayout,
-				Size { width: Some(w), height: Some(h) },
-				Size { width: basis, height: None },
-				Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
-			),
-			Bfc::Own,
-		);
+		let input = LayoutInput {
+			percentage_axis,
+			..request(RunMode::PerformLayout, Size { width: Some(w), height: Some(h) }, parent, Size {
+				width:  AvailableSpace::Definite(w),
+				height: AvailableSpace::Definite(h),
+			})
+		};
+		let out = self.layout_child(tid(node), input, Bfc::Own);
 		let cs = computed(self.doc, node);
-		let b = edges(&cs, BORDER, basis.unwrap_or(0.0));
-		let pd = edges(&cs, PADDING, basis.unwrap_or(0.0));
+		let basis = input.percentage_basis().unwrap_or_default();
+		let b = edges(&cs, BORDER, basis);
+		let pd = edges(&cs, PADDING, basis);
 		let data = &mut self.doc.nodes[node].layout.data;
 		data.placed = true;
 		data.unrounded = Layout {
@@ -640,6 +744,9 @@ impl Tree<'_> {
 		height: f32,
 		basis: f32,
 	) -> Option<f32> {
+		if style::text_writing_mode(cs).is_vertical() {
+			return None;
+		}
 		let data = &self.doc.nodes[node].layout.data;
 		match data.kind {
 			Kind::Flex | Kind::Grid | Kind::Table => first,
@@ -677,7 +784,11 @@ impl Tree<'_> {
 				},
 				Ref::Node(c) => {
 					let d = &self.doc.nodes[c].layout.data;
-					if d.absolute || d.kind == Kind::Hidden || is_float(d) {
+					if d.absolute
+						|| d.kind == Kind::Hidden
+						|| is_float(d)
+						|| style::text_writing_mode(&self.doc.nodes[c].style.computed).is_vertical()
+					{
 						continue;
 					}
 					let own = match d.kind {
@@ -701,8 +812,10 @@ impl Tree<'_> {
 struct Around<'f, 'a> {
 	/// The block formatting context's floats.
 	floats: &'f mut Floats<'a>,
-	/// The paragraph's width.
+	/// The paragraph's inline size.
 	width:  f32,
+	/// Writing axes for the float boxes.
+	mode:   text::WritingMode,
 	/// The floats among the content.
 	boxes:  &'f [FloatBox],
 	/// Each float placed: its index in `boxes` and margin box's top-left.
@@ -724,7 +837,7 @@ impl text::Exclusions for Around<'_, '_> {
 			return true;
 		};
 		let float = &self.boxes[index];
-		let size = float.outer();
+		let size = float.outer(self.mode);
 		if room.is_some_and(|room| size.width > room + 1.0 / 128.0) {
 			return false;
 		}
@@ -748,37 +861,61 @@ pub(super) fn measure(
 	inputs: LayoutInput,
 	bfc: Bfc<'_>,
 ) -> LayoutOutput {
+	let mode = style::text_writing_mode(
+		&tree.doc.nodes[tree.doc.layout.anon[k].holder]
+			.style
+			.computed,
+	);
+	let inline_axis = if mode.is_vertical() {
+		RequestedAxis::Vertical
+	} else {
+		RequestedAxis::Horizontal
+	};
 	let width_only = inputs.run_mode == RunMode::ComputeSize
-		&& inputs.axis == RequestedAxis::Horizontal
+		&& inputs.axis == inline_axis
 		&& matches!(bfc, Bfc::Own);
-	if width_only && let Some(width) = inputs.known_dimensions.width {
-		return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+	let known = axes(mode, inputs.known_dimensions);
+	let available = axes(mode, inputs.available_space);
+	if width_only && let Some(width) = known.width {
+		return LayoutOutput::from_outer_size(axes(mode, Size { width, height: 0.0 }));
 	}
 	{
 		let doc = &mut *tree.doc;
-		let a = &mut doc.layout.anon[k];
-		if !a.built {
-			a.build(&doc.nodes);
+		if !doc.layout.anon[k].built {
+			let direction = if mode.is_vertical() {
+				style::direction(doc, doc.layout.anon[k].holder)
+			} else {
+				text::Direction::Ltr
+			};
+			doc.layout.anon[k].build(&doc.nodes, &mut doc.fonts, direction);
 		}
 	}
-	let known = inputs.known_dimensions;
-	let limit = known.width.or(match inputs.available_space.width {
+	let limit = known.width.or(match available.width {
 		AvailableSpace::Definite(w) => Some(w),
 		AvailableSpace::MinContent => Some(0.0),
 		AvailableSpace::MaxContent => None,
 	});
 	// The containing block's width: min-content lines are zero wide, but
 	// that is no width the boxes on them can resolve percentages against.
-	let cb = if known.width.is_none() && inputs.available_space.width == AvailableSpace::MinContent {
+	let cb = if known.width.is_none() && available.width == AvailableSpace::MinContent {
 		None
 	} else {
 		limit
+	};
+	let cb = if mode.is_vertical() {
+		inputs.percentage_basis().or(cb)
+	} else {
+		cb
 	};
 	let mut changed = false;
 	for i in 0..tree.doc.layout.anon[k].atomics.len() {
 		let atomic = tree.doc.layout.anon[k].atomics[i];
 		let basis = tree.basis(atomic.node, limit, cb);
-		let (outer, baseline, size, margin) = tree.atomic_box(atomic.node, limit, basis);
+		let (outer, baseline, size, margin) = if mode.is_vertical() {
+			tree.vertical_atomic_box(atomic.node, limit, basis, inputs.parent_size.width, mode)
+		} else {
+			tree.atomic_box(atomic.node, limit, basis)
+		};
 		let a = &mut tree.doc.layout.anon[k];
 		if let text::InlineItem::Box { width, height, baseline: b, .. } = &mut a.items[atomic.item]
 			&& (*width != outer.w || *height != outer.h || *b != baseline)
@@ -794,11 +931,15 @@ pub(super) fn measure(
 	for i in 0..tree.doc.layout.anon[k].floats.len() {
 		let float = tree.doc.layout.anon[k].floats[i];
 		let basis = tree.basis(float.node, limit, cb);
-		let (size, margin) = tree.float_box(float.node, limit, basis);
+		let (size, margin) = if mode.is_vertical() {
+			tree.vertical_inline_size(float.node, limit, basis, inputs.parent_size.width)
+		} else {
+			tree.float_box(float.node, limit, basis)
+		};
 		let a = &mut tree.doc.layout.anon[k];
 		a.floats[i].size = size;
 		a.floats[i].margin = margin;
-		let outer = a.floats[i].outer().width;
+		let outer = a.floats[i].outer(mode).width;
 		if let text::InlineItem::Float { width, .. } = &mut a.items[float.item]
 			&& *width != outer
 		{
@@ -816,7 +957,7 @@ pub(super) fn measure(
 		}
 		a.results.clear();
 	}
-	let width_for = |(min, max): (f32, f32)| match inputs.available_space.width {
+	let width_for = |(min, max): (f32, f32)| match available.width {
 		AvailableSpace::Definite(w) => max.min(min.max(w)),
 		AvailableSpace::MinContent => min,
 		AvailableSpace::MaxContent => max,
@@ -827,7 +968,7 @@ pub(super) fn measure(
 			.shaped
 			.get_or_insert_with(|| text::shape(&mut doc.fonts, &a.items, &a.para));
 		let width = width_for(shaped.intrinsic_widths());
-		return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+		return LayoutOutput::from_outer_size(axes(mode, Size { width, height: 0.0 }));
 	}
 	let mut index = a.paragraph_at(&mut doc.fonts, limit);
 	let p = &a.results[index].1;
@@ -837,8 +978,7 @@ pub(super) fn measure(
 	// A shrink-to-fit box (e.g. an anonymous grid item under `justify-items:
 	// center`) lays its lines out in its own width, so `text-align` offsets
 	// are relative to the box rather than to the available space.
-	if known.width.is_none()
-		&& matches!(inputs.available_space.width, AvailableSpace::Definite(w) if w != width)
+	if known.width.is_none() && matches!(available.width, AvailableSpace::Definite(w) if w != width)
 	{
 		index = a.paragraph_at(&mut doc.fonts, Some(width));
 	}
@@ -846,11 +986,13 @@ pub(super) fn measure(
 	// laid out around them, for this context alone (no cached paragraph).
 	let own = matches!(bfc, Bfc::Own);
 	let beside = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
+	let rtl = a.results[index].1.is_rtl();
 	let around = if a.floats.is_empty() && !beside {
 		None
 	} else {
 		let mut context = FloatContext::new();
 		let mut floats = match bfc {
+			Bfc::Parent(floats) if rtl => floats.reverse_inline(width),
 			Bfc::Parent(floats) => floats,
 			Bfc::Own => context.view(),
 		};
@@ -858,7 +1000,7 @@ pub(super) fn measure(
 			.shaped
 			.get_or_insert_with(|| text::shape(&mut doc.fonts, &a.items, &a.para));
 		let mut exclusions =
-			Around { floats: &mut floats, width, boxes: &a.floats, placed: Vec::new() };
+			Around { floats: &mut floats, width, mode, boxes: &a.floats, placed: Vec::new() };
 		let paragraph =
 			text::layout_around(&mut doc.fonts, shaped, &a.items, width, &a.para, &mut exclusions);
 		let placed = exclusions.placed;
@@ -873,28 +1015,54 @@ pub(super) fn measure(
 	let floats_bottom = if let Some((_, placed, bottom)) = &around {
 		for &(i, at) in placed {
 			let f = &a.floats[i];
-			overflow.right = overflow.right.max(at.x + f.margin.left + f.size.w);
-			overflow.bottom = overflow.bottom.max(at.y + f.margin.top + f.size.h);
+			let m = logical_edges(mode, f.margin);
+			let size = axes(mode, Size { width: f.size.w, height: f.size.h });
+			overflow.right = overflow.right.max(at.x + m.left + size.width);
+			overflow.bottom = overflow.bottom.max(at.y + m.top + size.height);
 		}
 		bottom.unwrap_or(0.0)
 	} else {
 		0.0
 	};
 	let height = known.height.unwrap_or_else(|| p.height.max(floats_bottom));
+	let overflow =
+		mode.physical_rect(gfx::Rect::new(0.0, 0.0, overflow.right, overflow.bottom), height);
 	let output = LayoutOutput {
 		margins_can_collapse_through: p.lines.is_empty() && height == 0.0,
-		..LayoutOutput::from_sizes_and_baselines(Size { width, height }, overflow, Baselines {
-			first: p.lines.first().map(|l| l.baseline),
-			last:  p.lines.last().map(|l| l.baseline),
-		})
+		..LayoutOutput::from_sizes_and_baselines(
+			axes(mode, Size { width, height }),
+			Rect {
+				left:   overflow.x,
+				right:  overflow.right(),
+				top:    overflow.y,
+				bottom: overflow.bottom(),
+			},
+			Baselines {
+				first: p.lines.first().map(|l| l.baseline),
+				last:  p.lines.last().map(|l| l.baseline),
+			},
+		)
 	};
 	if inputs.run_mode == RunMode::PerformLayout {
 		a.excluded = around.is_some();
-		let (paragraph, floated) = match around {
+		let (mut paragraph, floated) = match around {
 			Some((paragraph, placed, _)) => (Rc::new(paragraph), placed),
 			None => (Rc::clone(&a.results[index].1), Vec::new()),
 		};
+		if mode == text::WritingMode::VerticalRl
+			&& (height != paragraph.height || paragraph.lines.is_empty())
+		{
+			Rc::make_mut(&mut paragraph).set_block_size(height);
+		}
 		let paragraph = a.paragraph.insert(paragraph);
+		let at_physical = |x, y, size: gfx::Size, margin: gfx::Insets| {
+			let outer = axes(mode, Size {
+				width:  size.w + margin.horizontal(),
+				height: size.h + margin.vertical(),
+			});
+			let rect = mode.physical_rect(gfx::Rect::new(x, y, outer.width, outer.height), height);
+			Point { x: rect.x, y: rect.y }
+		};
 		// The boxes on the lines, each where its line put it, and the floats
 		// where they went. They are laid out once the paragraph is let go of:
 		// their layout takes the tree.
@@ -914,7 +1082,7 @@ pub(super) fn measure(
 							node,
 							size: atomic.size,
 							margin: atomic.margin,
-							at: Point { x: placed.x, y: placed.y },
+							at: at_physical(placed.x, placed.y, atomic.size, atomic.margin),
 						});
 					}
 				}
@@ -922,11 +1090,17 @@ pub(super) fn measure(
 		}
 		for (i, at) in floated {
 			let float = &a.floats[i];
+			let at = at_physical(at.x, at.y, float.size, float.margin);
 			placements.push(Placed { node: float.node, size: float.size, margin: float.margin, at });
 		}
 		for p in placements {
 			let basis = tree.basis(p.node, limit, cb);
-			tree.place_in_ifc(p.node, p.size, p.margin, p.at, basis);
+			let (parent, axis) = if mode.is_vertical() {
+				(Size { width: inputs.parent_size.width, height: basis }, AbsoluteAxis::Vertical)
+			} else {
+				(Size { width: basis, height: None }, AbsoluteAxis::Horizontal)
+			};
+			tree.place_in_ifc(p.node, p.size, p.margin, p.at, parent, axis);
 		}
 	}
 	output
@@ -981,7 +1155,7 @@ pub(super) fn segments(paragraph: &text::Paragraph) -> (Vec<Segment>, Vec<u32>) 
 /// The geometry of each run of one span on `line`, ignoring its individual
 /// glyph and caret positions.
 fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item = Segment> + '_ {
-	let mut boxes = paragraph.stop_boxes(line).peekable();
+	let mut boxes = paragraph.logical_stop_boxes(line).peekable();
 	std::iter::from_fn(move || {
 		let (span, mut rect) = boxes.next()?;
 		while let Some((_, other)) = boxes.next_if(|&(next, _)| next == span) {
@@ -1095,7 +1269,7 @@ impl Iterator for Fragments<'_> {
 				continue;
 			};
 			let Some(e) = element else {
-				return Some(r + ifc.origin);
+				return Some(ifc.paragraph.physical_rect(r) + ifc.origin);
 			};
 			// The first and last lines hold the edges (`lines` spans exactly
 			// the lines with stops).
@@ -1106,9 +1280,8 @@ impl Iterator for Fragments<'_> {
 			if line + 1 == place.lines.end && e.end_spacer {
 				r.w -= e.margin.y;
 			}
-			let origin = ifc.origin + gfx::Vec2::new(r.x, r.y - e.top);
-			let size = gfx::Size::new(r.w.max(0.0), r.h + e.top + e.bottom);
-			return Some(gfx::Rect::from_origin_size(origin, size));
+			let rect = gfx::Rect::new(r.x, r.y - e.top, r.w.max(0.0), r.h + e.top + e.bottom);
+			return Some(ifc.paragraph.physical_rect(rect) + ifc.origin);
 		}
 		None
 	}

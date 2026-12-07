@@ -5,7 +5,7 @@ use std::{
 
 use stencil_color::PremulRgba8;
 
-use crate::{Rect, Turbulence, Vec2};
+use crate::{Rect, Sampling, Turbulence, Vec2};
 
 /// An immutable pixel source evaluated only for the region and density that are
 /// drawn.
@@ -17,10 +17,25 @@ pub trait DeferredRaster: fmt::Debug + Send + Sync {
 	/// Renders the clipped region in premultiplied RGBA at `scale` device pixels
 	/// per user unit.
 	fn rasterize(&self, scale: f32, clip: Rect) -> Option<DeferredPixels>;
+	/// Supplies original texels when the source is itself an image rather
+	/// than a raster effect. The pixels are immutable for this source ID.
+	fn image(&self) -> Option<DeferredImage<'_>> {
+		None
+	}
 	/// Supplies a noise shader in place of CPU rasterization, when applicable.
 	fn turbulence(&self) -> Option<&Turbulence> {
 		None
 	}
+}
+
+/// A deferred image's isolated original pixels, before any resizing.
+pub struct DeferredImage<'a> {
+	/// Original dimensions in texels.
+	pub size:     [u32; 2],
+	/// Rows of premultiplied RGBA pixels.
+	pub pixels:   &'a [PremulRgba8],
+	/// How the original pixels should be sampled.
+	pub sampling: Sampling,
 }
 
 /// One deferred raster tile, ready for upload and positioned in user units.

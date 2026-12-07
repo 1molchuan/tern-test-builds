@@ -156,10 +156,32 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 fn scan(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 	let mut scratch = HitScratch::new();
 	let mut probe = Probe::new(doc, plan, x, y, &mut scratch);
-	for item in plan.items.iter().rev() {
-		if let Item::Box { node, geo, .. } = *item
-			&& let Some(hits) = probe.test(node, geo)
-		{
+	// The paint order carries basic clips on each box, but an SVG reference
+	// clips the output of its whole layer. Walk the push/pop nesting without
+	// using spans or run extents to find the boxes inside accepted layers.
+	let mut boxes = Vec::new();
+	let mut depth = 0;
+	let mut rejected = None;
+	for (at, item) in plan.items.iter().enumerate() {
+		match *item {
+			Item::Push { node, .. } => {
+				depth += 1;
+				if rejected.is_none() && !probe.fragment_clip_passes(node, at + 1) {
+					rejected = Some(depth);
+				}
+			},
+			Item::Pop => {
+				if rejected == Some(depth) {
+					rejected = None;
+				}
+				depth -= 1;
+			},
+			Item::Box { node, geo, .. } if rejected.is_none() => boxes.push((node, geo)),
+			_ => {},
+		}
+	}
+	for (node, geo) in boxes.into_iter().rev() {
+		if let Some(hits) = probe.test(node, geo) {
 			return hits;
 		}
 	}
@@ -370,6 +392,7 @@ impl<'a> Probe<'a> {
 	}
 
 	fn clipped_in_slow(&mut self, clip: u32) -> bool {
+		let plan = self.plan;
 		let mut path: SmallVec<[u32; 16]> = SmallVec::new();
 		let mut at = clip;
 		let verdict = loop {
@@ -380,9 +403,9 @@ impl<'a> Probe<'a> {
 				break verdict;
 			}
 			path.push(at);
-			let c = self.plan.clips[at as usize];
+			let c = &plan.clips[at as usize];
 			match self.local(c.space) {
-				Some(p) if geometry::contains_rounded(&c.rect, &c.radii, p.x, p.y) => {},
+				Some(p) if c.shape.contains(p) => {},
 				_ => break false,
 			}
 			at = c.parent;
@@ -391,6 +414,37 @@ impl<'a> Probe<'a> {
 			self.scratch.clips[at as usize] = Some(verdict);
 		}
 		verdict
+	}
+
+	/// Tests a native layer's URL clip in its border-box coordinates. SVG
+	/// roots evaluate their own clip with the SVG content's object bounds.
+	fn fragment_clip_passes(&mut self, node: NodeId, first: usize) -> bool {
+		let n = self.doc.node(node);
+		if !n.layout.has_box || n.tag() == Some(crate::Tag::Svg) {
+			return true;
+		}
+		let crate::css::Value::Url(url) = n.style.computed.get(Property::ClipPath) else {
+			return true;
+		};
+		let Some(id) = stencil_svg::units::parse_href_id(url) else {
+			return true;
+		};
+		let Some(&Item::Box { node: owner, geo, .. }) = self.plan.items.get(first) else {
+			return true;
+		};
+		if owner != node {
+			return true;
+		}
+		let geo = self.plan.geos[geo as usize];
+		let Some(point) = self.local(geo.space) else {
+			return false;
+		};
+		let border = geometry::snap_rect(
+			gfx::Rect::new(geo.origin.x, geo.origin.y, n.layout.width, n.layout.height),
+			geo.snap,
+			self.doc.scale,
+		);
+		super::svg::fragment_clip_hit(self.doc, node, id, border, point) != Some(false)
 	}
 
 	/// Looks at the boxes topmost first, passing over every clipped layer and
@@ -422,6 +476,9 @@ impl<'a> Probe<'a> {
 					// outside its border box (SVG shapes or inline content).
 					let inner_start = at + 1;
 					let inner_end = end - 1;
+					if !self.fragment_clip_passes(push_node, inner_start) {
+						continue;
+					}
 					if inner_start < inner_end
 						&& let Item::Box { node, geo: box_geo, run: 0, .. } = plan.items[inner_start]
 						&& node == push_node
@@ -810,7 +867,7 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-	use super::{Plan, client_rect, hit_in, hit_test};
+	use super::{Hits, Plan, client_rect, hit_in, hit_test, hits};
 	use crate::{
 		Document, NodeId, Tag,
 		css::{Keyword as K, Property as P, TransformFn},
@@ -823,6 +880,85 @@ mod tests {
 		let hit = hit_test(doc, x, y);
 		assert_eq!(hit, hit_in(doc, &fresh, x, y).pointer, "hit at ({x}, {y}) went stale");
 		hit
+	}
+
+	#[test]
+	fn transformed_descendants_take_the_evenodd_clip_in_its_own_space() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"clip.css",
+			"body{margin:0}
+			.clip{width:100px;height:80px;transform:translate(40px, 30px) scale(2);
+				transform-origin:0 0;
+				clip-path:path(evenodd, 'M0 0H100V80H0Z M25 20H75V60H25Z')}
+			.child{width:100px;height:80px;transform:translateX(1px)}",
+		);
+		let parent = doc.create(Tag::Div);
+		let child = doc.create(Tag::Div);
+		doc.add_class(parent, "clip");
+		doc.add_class(child, "child");
+		doc.append(doc.body(), parent);
+		doc.append(parent, child);
+		doc.flush();
+		assert_eq!(hit(&doc, 70.0, 60.0), Some(child));
+		assert_ne!(hit(&doc, 140.0, 110.0), Some(child));
+		assert_ne!(hit(&doc, 250.0, 60.0), Some(child));
+		doc.style(parent)
+			.text(P::ClipPath, "path(nonzero, 'M0 0H100V80H0Z M25 20H75V60H25Z')");
+		doc.flush();
+		assert_eq!(hit(&doc, 140.0, 110.0), Some(child));
+	}
+
+	#[test]
+	fn an_html_box_uses_document_clip_geometry_but_not_mask_coverage_for_hits() {
+		use stencil_svg::eval::Element;
+
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"fragments.css",
+			"
+			body{margin:0}
+			svg{position:absolute;left:300px;width:0;height:0}
+			.target{width:120px;height:60px;transform:translateX(20px);
+				clip-path:url(#half);mask-image:url(#missing)}
+			.child{width:120px;height:60px}
+			.wrong{display:none}
+		",
+		);
+		let body = doc.body();
+		let svg = doc.create(Tag::Svg);
+		doc.append(body, svg);
+		let clip = doc.create(Tag::SvgElement(Element::ClipPath));
+		doc.append(svg, clip);
+		doc.set_attr(clip, "id", "half");
+		doc.set_attr(clip, "clipPathUnits", "objectBoundingBox");
+		let rect = doc.create(Tag::SvgElement(Element::Rect));
+		doc.append(clip, rect);
+		doc.set_attr(rect, "width", 0.5);
+		doc.set_attr(rect, "height", 1.0);
+
+		let target = doc.create(Tag::Div);
+		let child = doc.create(Tag::Div);
+		doc.add_class(target, "target");
+		doc.add_class(child, "child");
+		doc.append(body, target);
+		doc.append(target, child);
+		doc.flush();
+		assert_eq!(hit(&doc, 50.0, 30.0), Some(child));
+		assert_ne!(hit(&doc, 110.0, 30.0), Some(child));
+
+		let wrong = doc.create(Tag::Div);
+		doc.add_class(wrong, "wrong");
+		doc.set_attr(wrong, "id", "half");
+		doc.insert_before(body, wrong, Some(svg));
+		doc.flush();
+		assert_eq!(hit(&doc, 110.0, 30.0), Some(child));
+
+		doc.remove(wrong);
+		doc.set_attr(rect, "width", 0.9);
+		doc.flush();
+		assert_eq!(hit(&doc, 110.0, 30.0), Some(child));
+		assert_ne!(hit(&doc, 134.0, 30.0), Some(child));
 	}
 
 	#[test]
@@ -1161,6 +1297,35 @@ mod tests {
 		// A nearer `no-drag` on the label wins over the bar.
 		doc.style(label).set(P::AppRegion, K::NoDrag);
 		assert!(!doc.drag_region_at(25.0, 5.0));
+	}
+
+	#[test]
+	fn svg_pointer_modes_keep_html_boxes_targetable() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.under{width:120px;height:40px}
+			.over{position:absolute;top:0;width:40px;height:40px}
+			.stroke{left:0;pointer-events:Stroke}
+			.none{left:40px;pointer-events:none}
+			.wheel{left:80px;pointer-events:-stencil-wheel}",
+		);
+		let body = doc.body();
+		let under = doc.create(Tag::Div);
+		doc.add_class(under, "under");
+		doc.append(body, under);
+		let [stroke, _, wheel] = ["stroke", "none", "wheel"].map(|class| {
+			let node = doc.create(Tag::Div);
+			doc.add_class(node, "over");
+			doc.add_class(node, class);
+			doc.append(body, node);
+			node
+		});
+		doc.update(0.0);
+		assert_eq!(hits(&doc, 20.0, 20.0), Hits::both(Some(stroke)));
+		assert_eq!(hits(&doc, 60.0, 20.0), Hits::both(Some(under)));
+		assert_eq!(hits(&doc, 100.0, 20.0), Hits { pointer: Some(under), wheel: Some(wheel) });
 	}
 
 	/// Layered stacking contexts with overflow clipping, `clip-path`,

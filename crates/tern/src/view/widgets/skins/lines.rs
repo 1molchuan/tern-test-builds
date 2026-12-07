@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::{
@@ -189,8 +189,14 @@ fn rail(k: &Kept) -> Vec<El> {
 			.kid(
 				El::svg("wg-lines-ticks", RAIL_W, RAIL_H)
 					.attr("preserveAspectRatio", "none")
-					.kid(El::new(Tag::Path, "wg-lines-ok").attr("d", ticks(Went::Ok)))
-					.kid(El::new(Tag::Path, "wg-lines-bad").attr("d", ticks(Went::Failed))),
+					.kid(
+						El::new(Tag::SvgElement(SvgElement::Path), "wg-lines-ok")
+							.attr("d", ticks(Went::Ok)),
+					)
+					.kid(
+						El::new(Tag::SvgElement(SvgElement::Path), "wg-lines-bad")
+							.attr("d", ticks(Went::Failed)),
+					),
 			)
 			.kid(
 				El::span("wg-lines-win")

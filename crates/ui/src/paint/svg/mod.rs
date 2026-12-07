@@ -23,32 +23,54 @@ use stencil_svg::{
 	units::UnitsContext,
 };
 
+pub(super) use self::{
+	host::Paths,
+	scene::{
+		Scratch, fragment_clip, fragment_clip_hit, fragment_filter, fragment_filter_bounds,
+		fragment_mask,
+	},
+	shaper::Cache as TextCache,
+};
 use self::{
-	host::Dom,
+	host::{Dom, FrameImages},
 	shaper::{Cursor, LiveShaper},
 };
-pub(super) use self::{host::Paths, scene::Scratch, shaper::Cache as TextCache};
-use super::{convert, emit::Emitter, geometry};
-use crate::{Document, NodeId, Tag};
+use super::{convert, emit::Emitter, geometry, url_image::UrlCache};
+use crate::{Document, NodeId, Tag, font_metrics::FontSource, text::FontSystem};
 
 /// Paints SVG content within the box painter's existing opacity, transform and
 /// overflow.
 pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
+	use crate::tree::{FragmentReads, FragmentUse};
+
 	let doc = e.doc;
+	let reads = FragmentReads::default();
 	if doc.children(node).is_empty() {
+		doc.record_fragment_reads(node, FragmentUse::Content, reads);
 		return;
 	}
 	let cursor = Cursor::default();
-	let host = Dom { doc, root: node, paths: e.svg_paths, text: &cursor };
 	let (viewport, units) = viewport(doc, node, g, Affine2::IDENTITY);
-	let Ok(svg) = Evaluator::new(&host, node, units) else {
-		return;
-	};
 	let mut scratch = std::mem::take(e.svg_scratch);
 	e.texts.prepare(e.fonts);
-	let mut shaper =
-		LiveShaper { cache: e.texts, cursor: &cursor, fonts: Some(e.fonts), frame: e.frame };
-	if let Ok(content) = svg.evaluate(&mut scratch, viewport, Some(&mut shaper)) {
+	let content = {
+		let resources = FrameImages::new(e.fonts, e.urls, e.renderer, e.gpu, e.frame);
+		let load = |href: &str| resources.get(href);
+		let host = Dom::new(doc, node, e.svg_paths, &cursor, FontSource::Paint(&resources.fonts))
+			.with_image_loader(&load)
+			.with_fragment_reads(&reads);
+		Evaluator::new(&host, node, units).and_then(|svg| {
+			let mut shaper = LiveShaper {
+				cache:  e.texts,
+				cursor: &cursor,
+				fonts:  Some(&resources.fonts),
+				frame:  e.frame,
+			};
+			svg.evaluate(&mut scratch, viewport, Some(&mut shaper))
+		})
+	};
+	doc.record_fragment_reads(node, FragmentUse::Content, reads);
+	if let Ok(content) = content {
 		let visible = (convert::overflow_clip(&doc.node(node).style.computed) == [true; 2])
 			.then(|| g.content_box());
 		scratch.draw(e, content, visible);
@@ -59,7 +81,8 @@ pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
 
 /// Returns the extent of SVG ink in its root border-box coordinates.
 pub(super) fn ink(doc: &Document, node: NodeId) -> Option<Rect> {
-	ink_cached(doc, node, &doc.paint.caches.svg_paths, &doc.paint.caches.texts)
+	let caches = &doc.paint.caches;
+	ink_cached(doc, node, &caches.svg_paths, &caches.texts, &caches.urls, &doc.fonts)
 }
 
 /// Measures SVG ink while the frame owns the document's paint caches.
@@ -68,6 +91,8 @@ pub(super) fn ink_cached(
 	node: NodeId,
 	paths: &Paths,
 	texts: &TextCache,
+	urls: &UrlCache,
+	fonts: &FontSystem,
 ) -> Option<Rect> {
 	if doc.children(node).is_empty() {
 		return None;
@@ -75,7 +100,8 @@ pub(super) fn ink_cached(
 	let g = geometry::BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale);
 	let (viewport, units) = viewport(doc, node, &g, Affine2::IDENTITY);
 	let cursor = Cursor::default();
-	let host = Dom { doc, root: node, paths, text: &cursor };
+	let host =
+		Dom::new(doc, node, paths, &cursor, FontSource::Document(fonts)).with_cached_images(urls);
 	let svg = Evaluator::new(&host, node, units).ok()?;
 	let mut shaper = LiveShaper { cache: texts, cursor: &cursor, fonts: None, frame: 0 };
 	let mut sink = BoundsSink::default();
@@ -85,8 +111,8 @@ pub(super) fn ink_cached(
 		.ink
 }
 
-/// Returns the SVG element's object bounds in viewport pixels, excluding
-/// stroke.
+/// Projects the SVG element's local object bounding box into viewport pixels,
+/// as `getBoundingClientRect` does. Stroke does not affect that box.
 pub(super) fn client_rect(doc: &Document, node: NodeId) -> Rect {
 	let Some(root) = doc
 		.ancestors(node)
@@ -107,7 +133,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> Rect {
 		return Rect::ZERO;
 	};
 	let mut shaper = query_shaper(doc, &cursor);
-	let mut sink = BoundsSink::for_node(node);
+	let mut sink = BoundsSink::client_rect(node);
 	if svg
 		.evaluate(&mut sink, viewport, Some(&mut shaper))
 		.is_err()
@@ -138,8 +164,8 @@ pub(super) fn hit(doc: &Document, node: NodeId, g: &geometry::BoxGeom, p: Vec2) 
 		.node()
 }
 
-const fn queries<'a>(doc: &'a Document, root: NodeId, text: &'a Cursor) -> Dom<'a> {
-	Dom { doc, root, paths: &doc.paint.caches.svg_paths, text }
+fn queries<'a>(doc: &'a Document, root: NodeId, text: &'a Cursor) -> Dom<'a> {
+	Dom::new(doc, root, &doc.paint.caches.svg_paths, text, FontSource::Document(&doc.fonts))
 }
 
 const fn query_shaper<'a>(doc: &'a Document, cursor: &'a Cursor) -> LiveShaper<'a> {
@@ -161,7 +187,7 @@ fn viewport(
 		(l.height - l.border.top - l.border.bottom - l.padding.top - l.padding.bottom).max(0.0),
 	);
 	let zoom = n.style.computed.zoom();
-	let font_size = n.style.computed.font_size();
+	let font_size = n.style.computed.font_size() / zoom;
 	let rect = Rect::from_origin_size(g.content_box().origin(), size);
 	let units = units(Size::new(size.w / zoom, size.h / zoom), font_size);
 	(RootViewport { rect, zoom, world, transform_root: false, clip_root: false }, units)

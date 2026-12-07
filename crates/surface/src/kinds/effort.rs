@@ -25,7 +25,7 @@
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node, surface::part};
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
+	Event, EventKind, HasUi, NodeId, PointerButton, SvgElement, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value},
 };
@@ -408,15 +408,15 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
 	ui.add_class(svg, "sf-eff");
 	ui.set_attr(svg, "viewBox", "0 0 16 16");
 	ui.set_attr(svg, "aria-hidden", "true");
-	let defs = ui.create(Tag::Defs);
-	let grad = ui.create(Tag::LinearGradient);
+	let defs = ui.create(Tag::SvgElement(SvgElement::Defs));
+	let grad = ui.create(Tag::SvgElement(SvgElement::LinearGradient));
 	ui.set_attr(grad, "id", "fire");
 	ui.set_attr(grad, "gradientUnits", "userSpaceOnUse");
 	for (attr, v) in [("x1", 0.0), ("y1", 14.0), ("x2", 0.0), ("y2", -3.0)] {
 		ui.set_attr(grad, attr, v);
 	}
 	for (class, offset) in [("lo", 0.0), ("hi", 1.0)] {
-		let stop = ui.create(Tag::Stop);
+		let stop = ui.create(Tag::SvgElement(SvgElement::Stop));
 		ui.add_class(stop, class);
 		ui.set_attr(stop, "offset", offset);
 		ui.append(grad, stop);
@@ -442,7 +442,7 @@ fn build<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> NodeId {
 
 /// A ring circle of class `class`.
 fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
-	let c = ui.create(Tag::Circle);
+	let c = ui.create(Tag::SvgElement(SvgElement::Circle));
 	ui.add_class(c, class);
 	ui.set_attr(c, "cx", 8.0);
 	ui.set_attr(c, "cy", 8.0);
@@ -452,7 +452,7 @@ fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
 
 /// A path of class `class` drawing `d`, filled with the fire.
 fn path<A: 'static>(ui: &mut Ui<A>, class: &str, d: &'static str) -> NodeId {
-	let p = ui.create(Tag::Path);
+	let p = ui.create(Tag::SvgElement(SvgElement::Path));
 	ui.add_class(p, class);
 	ui.set_attr(p, "d", d);
 	ui.set_attr(p, "fill", "url(#fire)");

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use stencil_i18n::tr;
 use stencil_term::ProgressState;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef};
 use crate::{
@@ -177,12 +177,12 @@ fn mark(state: &State) -> El {
 		(None, None) => ("rest", ""),
 	};
 	El::svg(format!("wg-run-mark {class}"), 12.0, 12.0).kids([
-		El::new(Tag::Circle, "wg-run-disc")
+		El::new(Tag::SvgElement(SvgElement::Circle), "wg-run-disc")
 			.attr("cx", "6")
 			.attr("cy", "6")
 			.attr("r", "6"),
-		El::new(Tag::Path, "wg-run-glyph").attr("d", glyph),
-		El::new(Tag::Circle, "wg-run-dot")
+		El::new(Tag::SvgElement(SvgElement::Path), "wg-run-glyph").attr("d", glyph),
+		El::new(Tag::SvgElement(SvgElement::Circle), "wg-run-dot")
 			.attr("cx", "6")
 			.attr("cy", "6")
 			.attr("r", "2.75"),
@@ -250,7 +250,7 @@ fn history(state: &State) -> Vec<El> {
 		// Slot `i` from the left; the newest sits on the right.
 		let (class, h) = slots.get(SLOTS - 1 - i).copied().unwrap_or(("empty", 2.0));
 		let x = f64::from(u8::try_from(i).unwrap_or(u8::MAX)) * BAR_STEP;
-		El::new(Tag::Rect, format!("wg-run-bar {class}"))
+		El::new(Tag::SvgElement(SvgElement::Rect), format!("wg-run-bar {class}"))
 			.attr("x", format!("{x}"))
 			.attr("y", format!("{:.1}", STRIP_H - h))
 			.attr("width", format!("{BAR_W}"))

@@ -881,7 +881,7 @@ pub(super) fn write(ui: &mut Ui<Tern>, root: NodeId, p: &Placed) {
 	if !p.away
 		&& let Some(inset) = p.clip()
 	{
-		style = style.with(Property::ClipPath, Css::ClipInset(Box::new(inset)));
+		style = style.with(Property::ClipPath, Css::from(inset));
 	}
 	ui.set_style(root, style);
 	ui.style(root)

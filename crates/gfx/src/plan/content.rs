@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-	DeferredPixels, DeferredRaster, ImageData, ImageFormat, ImageId, deferred_grid, stretch,
+	DeferredPixels, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps, stretch,
 };
 
 impl Canvas {
@@ -27,7 +27,7 @@ impl Canvas {
 		let glyph_scale = surf.glyph_scale;
 		let scaled = scale != glyph_scale;
 		// Glyph runs have no rect: their paints lie in the scene's px.
-		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.offset, scale);
+		let (paint_idx, color) = self.push_paint(paint, surf.offset, scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -296,17 +296,85 @@ impl Canvas {
 		if visible.is_empty() {
 			return;
 		}
-		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
 		// Canvases drawing deferred rasters are planned with write access.
 		let Some((sh, gpu)) = sh.write() else {
 			debug_assert!(false, "a deferred raster planned without write access to the shared state");
 			return;
 		};
+		if let Some(original) = source.image()
+			&& original
+				.size
+				.into_iter()
+				.all(|side| side > 0 && side <= sh.max_dim)
+		{
+			let id = source.id();
+			let frame = sh.frame;
+			let cached = sh
+				.deferred_rasters
+				.get_mut(&id)
+				.and_then(|cache| cache.entries.iter_mut().find(|entry| entry.scale == 0.0));
+			let image = if let Some(entry) = cached {
+				entry.used = frame;
+				entry.image
+			} else {
+				let image = sh.upload_pixels(
+					gpu,
+					original.size,
+					ImageFormat::Rgba8Premul,
+					bytemuck::cast_slice(original.pixels),
+					if original.sampling == Sampling::HighQuality {
+						Mipmaps::Immutable
+					} else {
+						Mipmaps::None
+					},
+				);
+				sh.deferred_rasters
+					.entry(id)
+					.or_insert_with(|| DeferredRasterCache {
+						source:  Arc::downgrade(source),
+						entries: Vec::new(),
+					})
+					.entries
+					.push(DeferredRasterEntry {
+						rect: [0; 4],
+						scale: 0.0, // Intrinsic pixels are shared across all drawing scales.
+						bounds,
+						image,
+						used: frame,
+					});
+				image
+			};
+			let inverse = transform.inverse().matrix2;
+			let fringe = inverse.x_axis.length().max(inverse.y_axis.length()) / surf.scale;
+			let comp = Comp {
+				m,
+				quad: bounds.outset(fringe),
+				src: bounds,
+				shape: Rect::default(),
+				sr0: [0.0; 4],
+				sr1: [0.0; 4],
+				mask: [0.0; 4],
+				params: [1.0, 0.0, surf.clip_f(), -crate::image::shader_sampling(original.sampling)],
+				extra: [1.0, 1.0, 0.0, 0.0],
+			};
+			self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
+			return;
+		}
+		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
 		// Neighboring tiles sample a shared one-texel guard, but draw disjoint
 		// quads so transformed tile boundaries never double-composite.
 		// Leave two further texels for outward float-grid rounding in the
 		// source, so upload never silently crops at the GPU dimension limit.
 		let edge = i64::from(sh.max_dim.saturating_sub(4).max(1));
+		let noise = source.turbulence();
+		// Canonicalize modest noise tiles before consulting the cache. Clipped
+		// uses of one tile otherwise populate one texture per distinct clip;
+		// enormous regions still evaluate only the requested visible tiles.
+		let complete_noise = noise.and_then(|_| {
+			let full = texel_rect(&bounds, scale, Vec2::ZERO, f32::MAX);
+			let limit = edge.min(1024);
+			(full[2] <= limit && full[3] <= limit).then_some(full)
+		});
 		let id = source.id();
 		let mut top = need[1];
 		while top < need[1] + need[3] {
@@ -314,7 +382,7 @@ impl Canvas {
 			let mut left = need[0];
 			while left < need[0] + need[2] {
 				let width = edge.min(need[0] + need[2] - left);
-				let requested = [left - 1, top - 1, width + 2, height + 2];
+				let requested = complete_noise.unwrap_or([left - 1, top - 1, width + 2, height + 2]);
 				let cached = sh.deferred_rasters.get_mut(&id).and_then(|cache| {
 					cache
 						.entries
@@ -331,19 +399,20 @@ impl Canvas {
 						requested[2] as f32 / scale,
 						requested[3] as f32 / scale,
 					);
-					let raster = match source.turbulence() {
+					let raster = match noise {
 						Some(noise) => deferred_grid(bounds, scale, clip).map(|grid| {
 							let image = self.render_turbulence(sh, gpu, noise, scale, grid);
 							(ImageId(image), grid.placement)
 						}),
 						None => source.rasterize(scale, clip).map(
 							|DeferredPixels { width, height, rgba, placement }| {
-								let image = sh.upload_image(gpu, &ImageData {
-									width,
-									height,
-									format: ImageFormat::Rgba8Premul,
-									bytes: rgba,
-								});
+								let image = sh.upload_pixels(
+									gpu,
+									[width, height],
+									ImageFormat::Rgba8Premul,
+									&rgba,
+									Mipmaps::None,
+								);
 								(image, placement)
 							},
 						),
@@ -427,7 +496,7 @@ impl Canvas {
 		let Some(image) = self.render_node(shared, gpu, node, size, scale * fit) else {
 			return;
 		};
-		self.image(sh, scale, surf, rect, radii, image, 1.0, Sampling::Linear);
+		self.image(sh, scale, surf, rect, radii, image, 1.0, Sampling::Linear, None);
 	}
 
 	pub(super) fn image(
@@ -440,6 +509,7 @@ impl Canvas {
 		id: u64,
 		opacity: f32,
 		sampling: Sampling,
+		tile: Option<Tile>,
 	) {
 		let Some(a8) = sh.images.get(&id).map(|e| e.a8) else {
 			return;
@@ -455,8 +525,34 @@ impl Canvas {
 		p.rect = rect;
 		p.r0 = r0;
 		p.r1 = r1;
-		p.p0 = [opacity.min(1.0), flag(a8), flag(sampling == Sampling::Nearest), 0.0];
+		p.p0 = [
+			opacity.min(1.0),
+			flag(a8),
+			crate::image::shader_sampling(sampling),
+			flag(tile.is_some()),
+		];
 		p.p1 = [0.0, 0.0, 1.0, 1.0];
+		if let Some(tile) = tile {
+			let visible = quad.intersect(&surf.visible());
+			p.quad = visible;
+			// Rebase repeating phases near the actual viewport before sending
+			// them to the GPU: huge boxes can have very small repeat periods.
+			let axis = |relative: f32, edge: f32, at: f32, size: f32, gap: f32, repeat: bool| {
+				let start = f64::from(relative) + f64::from(edge);
+				let at = f64::from(at);
+				if repeat {
+					(at - (at - start).rem_euclid(f64::from(size) + f64::from(gap))) as f32
+				} else {
+					start as f32
+				}
+			};
+			let x =
+				axis(tile.origin.x, rect.x, visible.x, tile.size.w, tile.spacing.x, tile.repeat[0]);
+			let y =
+				axis(tile.origin.y, rect.y, visible.y, tile.size.h, tile.spacing.y, tile.repeat[1]);
+			p.p1 = [x, y, tile.size.w, tile.size.h];
+			p.color.0 = [flag(tile.repeat[0]), flag(tile.repeat[1]), tile.spacing.x, tile.spacing.y];
+		}
 		self.push_prim(surf, p, Tex::Image(id));
 	}
 
@@ -476,7 +572,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -514,7 +610,7 @@ impl Canvas {
 			return;
 		}
 		// Strokes have no rect: their paints lie in the scene's px.
-		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -637,6 +733,7 @@ impl Canvas {
 	) -> Option<Vec2> {
 		let plain = !layer.reads_backdrop()
 			&& layer.mask.is_none()
+			&& layer.output_clip.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& !self.damage.hashes.backdrop_below[at]
 			&& (scale - parent.scale).abs() <= parent.scale * 1e-3;

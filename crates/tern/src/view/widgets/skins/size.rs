@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use stencil_i18n::tr;
 use stencil_math::Size;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{
 	super::{draw::Tree, tree::El},
@@ -120,7 +120,7 @@ fn map(grid: &Grid) -> El {
 			(x, y, w, h)
 		};
 		El::new(
-			Tag::Rect,
+			Tag::SvgElement(SvgElement::Rect),
 			if *focus {
 				"wg-size-pane focus"
 			} else {

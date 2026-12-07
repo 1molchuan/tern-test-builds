@@ -90,6 +90,7 @@ impl Canvas {
 		self.damage.root_reads.clear();
 		self.surfaces.read_mid.clear();
 		self.surfaces.read_mid.push(false);
+		self.surfaces.blend_scratch = None;
 		if self.surfaces.items.is_empty() {
 			self.surfaces.items.push(Vec::new());
 		}
@@ -116,7 +117,7 @@ impl Canvas {
 		let mut cursor = 0;
 		let span = tracing::trace_span!("plan_cmds", commands = scene.command_count()).entered();
 		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
-		self.flush_backdrops(device, sh, &mut surf);
+		self.flush_backdrops(&cx, sh, &mut surf);
 		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
 		self.bufs.prims.truncate(self.bufs.prim_count);
 		self.bufs.runs.entries.truncate(self.bufs.runs.cursor);
@@ -505,10 +506,10 @@ impl Canvas {
 	/// What a backdrop filter in `parent` (the top of the chain) reads when
 	/// the parent is see-through: draws (in the parent's logical px)
 	/// composing the backdrop root's content so far (and any see-through
-	/// surface between), then the parent's own draws so far replayed (so the
-	/// parent's target is never read mid-render and its passes need not
-	/// split; see [`Self::emit`]). `None` when the parent is its own backdrop
-	/// root: its target is read directly.
+	/// surface between), then the parent's own content. Its draws can replay
+	/// without splitting the parent's passes unless they include a blend
+	/// that needs its destination. `None` when the parent's target alone
+	/// holds the backdrop.
 	pub(super) fn see_through_draws(&mut self, parent: &Surf) -> Option<Vec<Draw>> {
 		let n = self.surfaces.chain.len() - 1;
 		if !self.surfaces.chain[n].see_through {
@@ -517,7 +518,8 @@ impl Canvas {
 		let (root, maps) = self.chain_maps();
 		let mut draws = Vec::new();
 		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, Vec2::ZERO);
-		for (i, &m) in (root..n).zip(&maps) {
+		let end = n + usize::from(parent.blended);
+		for (i, &m) in (root..end).zip(&maps) {
 			let s = self.surfaces.chain[i];
 			// Surfaces between the backdrop root and the parent are read
 			// mid-render, so their passes must stay in order.
@@ -553,10 +555,12 @@ impl Canvas {
 			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
 			append_draw(&mut draws, Pipe::CompPathless, s.target, idx..idx + 1, bounds);
 		}
-		for seg in &parent.segs {
-			if let Seg::Draws(parent_draws) = seg {
-				for d in parent_draws {
-					append_draw(&mut draws, d.pipe, d.tex, d.range.clone(), d.bounds);
+		if !parent.blended {
+			for seg in &parent.segs {
+				if let Seg::Draws(parent_draws) = seg {
+					for d in parent_draws {
+						append_draw(&mut draws, d.pipe, d.tex, d.range.clone(), d.bounds);
+					}
 				}
 			}
 		}
@@ -599,6 +603,7 @@ impl Canvas {
 			anchor: Vec2::splat(0.0),
 			offset: Vec2::splat(0.0),
 			through: false,
+			blended: false,
 			batch: None,
 			missing: false,
 			alpha: 1.0,

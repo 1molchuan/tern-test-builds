@@ -3,6 +3,7 @@
 
 use std::{
 	cell::RefCell,
+	fmt::{self, Write},
 	hash::{Hash, Hasher},
 	rc::Rc,
 };
@@ -12,7 +13,11 @@ use stencil_hash::{HashMap, HashSet};
 
 use crate::{
 	Atom, AttrValue, Document, ElementState, Node, NodeId, Nodes, Tag,
-	css::{self, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, Selector},
+	css::{
+		self, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, RelativeSearch,
+		Selector, SelectorArgument, SelectorCompound, SelectorMatcher, SelectorPseudo, SelectorScope,
+		SelectorTree,
+	},
 };
 
 /// A selector with interned names, ready for matching.
@@ -133,7 +138,7 @@ enum CompiledPseudo {
 /// [`CompiledSelector`]: the last ([`Self::own`]) is tested on the element
 /// itself, the others (its context) on its ancestors and previous siblings.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Alternative(Box<[(Combinator, CompiledCompound)]>);
+pub(super) struct Alternative(Box<[(Combinator, CompiledCompound)]>);
 
 impl Alternative {
 	/// Compiles one argument selector (never empty: the parser rejects an
@@ -231,7 +236,7 @@ fn follows_any(parts: &[(Combinator, CompiledCompound)]) -> bool {
 /// anchor (the element testing the `:has()`): the last is tested on the
 /// elements below the anchor, or in the subtree of a later sibling of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Relative {
+pub(super) struct Relative {
 	/// Compounds left to right.
 	parts: Box<[(Combinator, CompiledCompound)]>,
 	/// The sibling steps (`+`, `~`) it starts with: the elements tested are
@@ -255,22 +260,8 @@ impl Relative {
 			.iter()
 			.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
 			.collect();
-		let span = parts
-			.iter()
-			.take_while(|(link, _)| link.is_sibling())
-			.count();
-		let far = parts[..span]
-			.iter()
-			.any(|(link, _)| *link == Combinator::SubsequentSibling);
-		let open = parts
-			.iter()
-			.any(|(link, c)| *link == Combinator::Descendant || c.nests_ancestor_contexts());
-		let depth = (!open).then(|| {
-			parts
-				.iter()
-				.filter(|(link, _)| *link == Combinator::Child)
-				.count()
-		});
+		let RelativeSearch { span, far, depth } =
+			RelativeSearch::new(&parts, CompiledCompound::nests_ancestor_contexts);
 		Self { parts, span, far, depth }
 	}
 
@@ -313,6 +304,22 @@ impl Relative {
 			.iter()
 			.all(CompiledCompound::named)
 			.then_some(relaxed)
+	}
+}
+
+impl SelectorArgument<CompiledCompound> for Alternative {
+	fn parts(&self) -> &[(Combinator, CompiledCompound)] {
+		&self.0
+	}
+}
+
+impl SelectorArgument<CompiledCompound> for Relative {
+	fn parts(&self) -> &[(Combinator, CompiledCompound)] {
+		&self.parts
+	}
+
+	fn relative_search(&self) -> RelativeSearch {
+		RelativeSearch { span: self.span, far: self.far, depth: self.depth }
 	}
 }
 
@@ -398,7 +405,7 @@ impl Prefix {
 	/// Whether element `node`, whose ancestors `bloom` holds, matches.
 	fn matches(&self, cx: &MatchCx<'_>, node: NodeId, bloom: &Bloom) -> bool {
 		self.filter.admits(bloom)
-			&& cx.matches_at(&self.parts, self.parts.len() - 1, node, Scope::Document)
+			&& SelectorMatcher(*cx).matches(&self.parts, node, SelectorScope::Document, false)
 	}
 }
 
@@ -622,7 +629,11 @@ impl RelaxedSet {
 
 	/// Whether `node` meets one of the stored compounds.
 	fn matches_node(&self, node: &Node) -> bool {
-		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
+		let has = |name: Atom| {
+			node
+				.attr(name)
+				.is_some_and(|value| *value != AttrValue::Bool(false))
+		};
 		self.any_matches(node.tag(), &node.classes, &has)
 	}
 
@@ -789,10 +800,10 @@ impl AdjacentArg {
 		let Some(id) = id else { return false };
 		let nodes = &cx.doc.nodes;
 		let n = &nodes[id];
-		cx.compound_matches(&self.own, id, n)
-			&& self.child.as_ref().is_none_or(|child| {
+		SelectorMatcher(*cx).compound_matches(&self.own, id)
+			&& self.child.as_deref().is_none_or(|child| {
 				n.children.iter().any(|&kid| {
-					is_element_sibling(&nodes[kid]) && cx.compound_matches(child, kid, &nodes[kid])
+					is_element_sibling(&nodes[kid]) && SelectorMatcher(*cx).compound_matches(child, kid)
 				})
 			})
 	}
@@ -846,14 +857,13 @@ impl HasAnchor {
 		out: &mut SmallVec<[(NodeId, HasReach); 4]>,
 	) {
 		let target = if let HasImpact::Next(compounds) = &self.impact {
-			let nodes = &cx.doc.nodes;
-			if !cx.compound_matches(&compounds[0], anchor, &nodes[anchor]) {
+			if !SelectorMatcher(*cx).compound_matches(&compounds[0], anchor) {
 				return;
 			}
 			let Some(next) = next_element_sibling(cx.doc, anchor) else {
 				return;
 			};
-			if !cx.compound_matches(&compounds[1], next, &nodes[next]) {
+			if !SelectorMatcher(*cx).compound_matches(&compounds[1], next) {
 				return;
 			}
 			next
@@ -915,16 +925,15 @@ impl HasAnchors {
 			(anchor.depth, anchor.span, anchor.positional, anchor.far);
 		let group = anchor.group;
 		let states = anchor.states;
-		match depth {
-			Some(depth) => self.depth = self.depth.max(depth),
-			None => {
-				self.open = true;
-				self.open_groups |= group;
-				if group == 0 {
-					self.open_any_leaf |= leaf_state == ElementState::default();
-					self.open_leaf_states.set(leaf_state, true);
-				}
-			},
+		if let Some(depth) = depth {
+			self.depth = self.depth.max(depth)
+		} else {
+			self.open = true;
+			self.open_groups |= group;
+			if group == 0 {
+				self.open_any_leaf |= leaf_state == ElementState::default();
+				self.open_leaf_states.set(leaf_state, true);
+			}
 		}
 		let list = if let Some(&class) = anchor.filter.classes.first() {
 			self.by_class.entry(class).or_default()
@@ -999,7 +1008,10 @@ impl HasAnchors {
 		states: Option<u32>,
 		mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool),
 	) {
-		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		let has = |name: Atom| {
+			n.attr(name)
+				.is_some_and(|value| *value != AttrValue::Bool(false))
+		};
 		let meets = |anchor: &HasAnchor| anchor.filter.matches(n.tag(), n.classes.as_slice(), &has);
 		let mut test = |list: &[HasAnchor]| {
 			for anchor in list {
@@ -1034,7 +1046,7 @@ impl HasAnchors {
 		}
 		if !self.by_attr.is_empty() && !n.attrs.is_empty() {
 			for (name, value) in &n.attrs {
-				if value.text().is_some()
+				if *value != AttrValue::Bool(false)
 					&& let Some(list) = self.by_attr.get(name)
 				{
 					test(list);
@@ -1086,7 +1098,11 @@ impl HasStates {
 
 	/// All the argument sources a flip of flag `i` on `node` can affect.
 	fn matching(&self, i: usize, node: &Node) -> u32 {
-		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
+		let has = |name: Atom| {
+			node
+				.attr(name)
+				.is_some_and(|value| *value != AttrValue::Bool(false))
+		};
 		let mut bits = 0;
 		for (source, bit) in &self.by_flag[i] {
 			if source.matches(node.tag(), &node.classes, &has) {
@@ -1162,7 +1178,7 @@ impl HasArgs {
 		let mut groups = 0;
 		let mut test = |list: &[(CompiledCompound, u32)]| {
 			for (compound, group) in list {
-				if (groups & *group) != *group && cx.compound_matches(compound, id, n) {
+				if (groups & *group) != *group && SelectorMatcher(*cx).compound_matches(compound, id) {
 					groups |= *group;
 				}
 			}
@@ -1305,7 +1321,7 @@ pub(super) struct AncestorDeps {
 
 impl AncestorDeps {
 	#[cfg(test)]
-	pub(super) fn unkeyed_has_anchors(&self) -> bool {
+	pub(super) const fn unkeyed_has_anchors(&self) -> bool {
 		!self.has_inside.rest.is_empty() || !self.has_beside.rest.is_empty()
 	}
 
@@ -1497,7 +1513,10 @@ impl AncestorDeps {
 	/// `node` alone: its descendants may always match differently.
 	pub(super) fn has_results(&self, doc: &Document, node: NodeId) -> u64 {
 		let n = &doc.nodes[node];
-		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		let has = |name: Atom| {
+			n.attr(name)
+				.is_some_and(|value| *value != AttrValue::Bool(false))
+		};
 		let cx = MatchCx { doc };
 		let mut hasher = stencil_hash::hasher();
 		for (index, entry) in self.descendant_has.iter().enumerate() {
@@ -1508,7 +1527,9 @@ impl AncestorDeps {
 				return 0;
 			};
 			index.hash(&mut hasher);
-			cx.compound_matches(test, node, n).hash(&mut hasher);
+			SelectorMatcher(cx)
+				.compound_matches(test, node)
+				.hash(&mut hasher);
 		}
 		hasher.finish() | 1
 	}
@@ -2055,27 +2076,14 @@ impl CompiledSelector {
 		})
 	}
 
-	/// Matches an indexed candidate, reusing its node and any subject proof.
-	pub(super) fn matches_candidate(
-		&self,
-		doc: &Document,
-		id: NodeId,
-		node: &Node,
-		proven: bool,
-	) -> bool {
-		let i = self.parts.len() - 1;
-		let cx = MatchCx { doc };
-		(proven || cx.compound_matches(&self.parts[i].1, id, node))
-			&& (i == 0 || cx.matches_before(&self.parts, i, id, Scope::Document, node.parent))
+	/// Matches an indexed candidate, reusing any subject proof.
+	pub(super) fn matches_candidate(&self, doc: &Document, id: NodeId, proven: bool) -> bool {
+		SelectorMatcher(MatchCx { doc }).matches(&self.parts, id, SelectorScope::Document, proven)
 	}
 
 	/// Whether element `node` matches.
 	pub(super) fn matches(&self, doc: &Document, node: NodeId) -> bool {
-		let cx = MatchCx { doc };
-		match self.parts.len() {
-			0 => false,
-			n => cx.matches_at(&self.parts, n - 1, node, Scope::Document),
-		}
+		self.matches_candidate(doc, node, false)
 	}
 }
 
@@ -2220,7 +2228,7 @@ impl CompiledCompound {
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list.iter().for_each(|c| {
-						c.record_has(&Relaxed::default(), None, &HasImpact::Siblings, deps)
+						c.record_has(&Relaxed::default(), None, &HasImpact::Siblings, deps);
 					});
 				},
 				_ => {},
@@ -2773,271 +2781,233 @@ impl CompiledPseudo {
 	}
 }
 
-/// Matching context.
-struct MatchCx<'a> {
-	/// The document.
+/// Borrows the native document, keeping interned names and state in place.
+#[derive(Clone, Copy)]
+pub(super) struct MatchCx<'a> {
 	doc: &'a Document,
 }
 
-/// What bounds a right-to-left match ([`MatchCx::matches_at`]) besides the
-/// document.
-#[derive(Clone, Copy)]
-enum Scope {
-	/// Nothing.
-	Document,
-	/// An active subject's root ([`matches_any`]): the first compound's `>`
-	/// link requires a child of it.
-	Subject(NodeId),
-	/// A `:has()` argument's ([`Relative`]): the first compound's link must
-	/// reach `anchor`, and no step reaches `stop`, the anchor or, for an
-	/// argument starting with `+` or `~`, its parent.
-	Has {
-		/// The element testing the `:has()`.
-		anchor: NodeId,
-		/// The element bounding the ones the argument tests.
-		stop:   NodeId,
-	},
+impl SelectorTree for MatchCx<'_> {
+	type Element = NodeId;
+
+	fn parent(&self, id: NodeId) -> Option<NodeId> {
+		self.doc.nodes[id].parent
+	}
+
+	fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+		self.doc.nodes[id]
+			.children
+			.iter()
+			.copied()
+			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+	}
+
+	fn preceding(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+		let (before, _) = sibling_ranges(self.doc, id);
+		before
+			.iter()
+			.rev()
+			.copied()
+			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+	}
+
+	fn following(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+		let (_, after) = sibling_ranges(self.doc, id);
+		after
+			.iter()
+			.copied()
+			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+	}
+
+	fn count_prior_siblings(
+		&self,
+		id: NodeId,
+		last: bool,
+		counts: impl Fn(NodeId) -> bool,
+	) -> usize {
+		fn before(
+			nodes: &Nodes,
+			id: NodeId,
+			siblings: impl Iterator<Item = NodeId>,
+			counts: impl Fn(NodeId) -> bool,
+		) -> usize {
+			let mut count = 0;
+			for sibling in siblings {
+				if sibling == id {
+					return count;
+				}
+				if is_element_sibling(&nodes[sibling]) && counts(sibling) {
+					count += 1;
+				}
+			}
+			0
+		}
+
+		let nodes = &self.doc.nodes;
+		let Some(parent) = nodes[id].parent else {
+			return 0;
+		};
+		let siblings = nodes[parent].children.iter().copied();
+		if last {
+			before(nodes, id, siblings.rev(), counts)
+		} else {
+			before(nodes, id, siblings, counts)
+		}
+	}
+
+	fn is_root(&self, id: NodeId) -> bool {
+		id == self.doc.root()
+	}
+
+	fn is_empty(&self, id: NodeId) -> bool {
+		super::is_empty(self.doc, id)
+	}
+
+	fn same_type(&self, first: NodeId, second: NodeId) -> bool {
+		self.doc.nodes[first].tag() == self.doc.nodes[second].tag()
+	}
+
+	fn is_first_child(&self, id: NodeId) -> bool {
+		self
+			.parent(id)
+			.is_none_or(|p| element_bounds(self.doc, p).0 == Some(id))
+	}
+
+	fn is_last_child(&self, id: NodeId) -> bool {
+		self
+			.parent(id)
+			.is_none_or(|p| element_bounds(self.doc, p).1 == Some(id))
+	}
 }
 
-impl MatchCx<'_> {
-	/// Whether `parts[..=i]` match with `parts[i]` on `node` within `scope`.
-	fn matches_at(
-		&self,
-		parts: &[(Combinator, CompiledCompound)],
-		i: usize,
-		node: NodeId,
-		scope: Scope,
-	) -> bool {
-		let n = &self.doc.nodes[node];
-		if !self.compound_matches(&parts[i].1, node, n) {
-			return false;
-		}
-		if i == 0 {
-			return match (scope, parts[0].0) {
-				(Scope::Subject(root), Combinator::Child) => n.parent == Some(root),
-				(Scope::Has { anchor, .. }, Combinator::Child) => n.parent == Some(anchor),
-				(Scope::Has { anchor, .. }, Combinator::NextSibling) => {
-					prev_element_sibling(self.doc, node) == Some(anchor)
-				},
-				(Scope::Has { anchor, .. }, Combinator::SubsequentSibling) => {
-					earlier_siblings(self.doc, node).any(|s| s == anchor)
-				},
-				_ => true,
-			};
-		}
-		self.matches_before(parts, i, node, scope, n.parent)
-	}
+impl<'doc> SelectorCompound<MatchCx<'doc>> for CompiledCompound {
+	type Alternative = Alternative;
+	type Relative = Relative;
 
-	/// Follows the combinator left of an already-matched compound (`i > 0`).
-	fn matches_before(
-		&self,
-		parts: &[(Combinator, CompiledCompound)],
-		i: usize,
-		node: NodeId,
-		scope: Scope,
-		mut at: Option<NodeId>,
-	) -> bool {
-		let stop = match scope {
-			Scope::Has { stop, .. } => Some(stop),
-			Scope::Document | Scope::Subject(_) => None,
-		};
-		match parts[i].0 {
-			Combinator::Child => {
-				at.is_some_and(|p| Some(p) != stop && self.matches_at(parts, i - 1, p, scope))
-			},
-			Combinator::NextSibling => prev_element_sibling(self.doc, node)
-				.is_some_and(|s| self.matches_at(parts, i - 1, s, scope)),
-			Combinator::SubsequentSibling => {
-				earlier_siblings(self.doc, node).any(|s| self.matches_at(parts, i - 1, s, scope))
-			},
-			Combinator::Descendant => {
-				// For an ordinary selector's leftmost compound there is
-				// nothing left to backtrack, nor an anchor to check.
-				if i == 1 && matches!(scope, Scope::Document) {
-					let compound = &parts[0].1;
-					while let Some(p) = at {
-						let ancestor = &self.doc.nodes[p];
-						if self.compound_matches(compound, p, ancestor) {
-							return true;
-						}
-						at = ancestor.parent;
-					}
-					return false;
-				}
-				while let Some(p) = at
-					&& Some(p) != stop
-				{
-					if self.matches_at(parts, i - 1, p, scope) {
-						return true;
-					}
-					at = self.doc.nodes[p].parent;
-				}
-				false
-			},
-		}
-	}
-
-	/// Whether an element related to `anchor` as `rel` says matches it: one
-	/// of those at `rel`'s depth below the anchor, or below the sibling `rel`
-	/// spans (every sibling from that one on when it is
-	/// [far](Relative::far)).
-	fn has(&self, rel: &Relative, anchor: NodeId) -> bool {
-		if rel.span == 0 {
-			return self.has_under(rel, anchor, anchor, anchor);
-		}
-		let nodes = &self.doc.nodes;
-		let Some(parent) = nodes[anchor].parent else {
-			return false;
-		};
-		let siblings = &nodes[parent].children;
-		let Some(at) = siblings.iter().rposition(|&c| c == anchor) else {
-			return false;
-		};
-		let reach = if rel.far { usize::MAX } else { 1 };
-		siblings[at + 1..]
-			.iter()
-			.filter(|&&c| is_element_sibling(&nodes[c]))
-			.skip(rel.span - 1)
-			.take(reach)
-			.any(|&top| self.has_under(rel, anchor, top, parent))
-	}
-
-	/// Whether `top` (for an argument without a span, an element below it)
-	/// or an element below it at `rel`'s depth matches `rel` anchored at
-	/// `anchor`, no step reaching `stop`.
-	fn has_under(&self, rel: &Relative, anchor: NodeId, top: NodeId, stop: NodeId) -> bool {
-		let nodes = &self.doc.nodes;
-		let scope = Scope::Has { anchor, stop };
-		let last = rel.parts.len() - 1;
-		let mut stack: SmallVec<[(NodeId, usize); 16]> = SmallVec::new();
-		stack.push((top, 0));
-		while let Some((id, depth)) = stack.pop() {
-			// Below the anchor, not the anchor itself.
-			let tested = (rel.span > 0 || depth > 0) && rel.depth.is_none_or(|d| d == depth);
-			if tested && self.matches_at(&rel.parts, last, id, scope) {
-				return true;
-			}
-			if rel.depth.is_none_or(|d| depth < d) {
-				stack.extend(
-					nodes[id]
-						.children
-						.iter()
-						.filter(|&&c| is_element_sibling(&nodes[c]))
-						.map(|&c| (c, depth + 1)),
-				);
-			}
-		}
-		false
-	}
-
-	/// 1-based position of element `id` among its element siblings accepted
-	/// by `counts` (from the end when `last`); a parentless element is 1.
-	fn index(&self, id: NodeId, last: bool, counts: impl Fn(NodeId) -> bool) -> i32 {
-		let Some(parent) = self.doc.nodes[id].parent else {
-			return 1;
-		};
-		let children = &self.doc.nodes[parent].children;
-		let accepted =
-			|c: &&NodeId| **c == id || (is_element_sibling(&self.doc.nodes[**c]) && counts(**c));
-		let before = |iter: &mut dyn Iterator<Item = &NodeId>| {
-			iter.filter(accepted).take_while(|&&c| c != id).count()
-		};
-		let n = if last {
-			before(&mut children.iter().rev())
-		} else {
-			before(&mut children.iter())
-		};
-		i32::try_from(n + 1).unwrap_or(i32::MAX)
-	}
-
-	/// Whether element `id` is the subject of `alt`.
-	fn alternative_matches(&self, alt: &Alternative, id: NodeId, node: &Node) -> bool {
-		match &*alt.0 {
-			[(_, own)] => self.compound_matches(own, id, node),
-			parts => self.matches_at(parts, parts.len() - 1, id, Scope::Document),
-		}
-	}
-
-	/// Whether one compound matches element `id`.
-	fn compound_matches(&self, compound: &CompiledCompound, id: NodeId, node: &Node) -> bool {
-		if compound.never {
+	fn matches_local(&self, tree: &MatchCx<'doc>, id: NodeId) -> bool {
+		let node = &tree.doc.nodes[id];
+		if self.never {
 			return false;
 		}
 		let Some(tag) = node.tag() else { return false };
-		if compound.tag.is_some_and(|t| t != tag) {
+		if self.tag.is_some_and(|t| t != tag) {
 			return false;
 		}
-		if !node.element_state.contains(compound.state) {
+		if !node.element_state.contains(self.state) {
 			return false;
 		}
-		if node.classes.len() < compound.classes.len() {
+		if node.classes.len() < self.classes.len() {
 			return false;
 		}
-		match compound.classes.as_slice() {
+		match self.classes.as_slice() {
 			[class] => {
 				if !node.has_class(*class) {
 					return false;
 				}
 			},
 			_ => {
-				if !compound.classes.iter().all(|&c| node.has_class(c)) {
+				if !self.classes.iter().all(|&c| node.has_class(c)) {
 					return false;
 				}
 			},
 		}
-		if (compound.id.is_some() || !compound.attrs.is_empty()) && node.attrs.is_empty() {
+		if (self.id.is_some() || !self.attrs.is_empty()) && node.attrs.is_empty() {
 			return false;
 		}
-		if let Some(want) = &compound.id {
-			let actual = node.attr(Atom::ID).and_then(AttrValue::text);
-			if actual.as_deref() != Some(&**want) {
-				return false;
-			}
+		if self.id.as_deref().is_some_and(|want| {
+			!with_attribute_text(node.attr(Atom::ID), |actual| actual == Some(want))
+		}) {
+			return false;
 		}
-		match compound.attrs.as_slice() {
+		match self.attrs.as_slice() {
 			[] => {},
 			[(name, sel)] => {
-				if !sel.matches(node.attr(*name).and_then(AttrValue::text).as_deref()) {
+				if !matches_attribute(node.attr(*name), sel) {
 					return false;
 				}
 			},
 			_ => {
-				if !compound.attrs.iter().all(|(name, sel)| {
-					sel.matches(node.attr(*name).and_then(AttrValue::text).as_deref())
-				}) {
+				if !self
+					.attrs
+					.iter()
+					.all(|(name, sel)| matches_attribute(node.attr(*name), sel))
+				{
 					return false;
 				}
 			},
 		}
-		compound.pseudo.iter().all(|pseudo| match pseudo {
-			CompiledPseudo::State(_) => true,
-			CompiledPseudo::FirstChild => is_first_child(self.doc, id),
-			CompiledPseudo::LastChild => is_last_child(self.doc, id),
-			CompiledPseudo::OnlyChild => is_first_child(self.doc, id) && is_last_child(self.doc, id),
+		true
+	}
+
+	fn pseudos<'a>(
+		&'a self,
+		_: &'a MatchCx<'doc>,
+		_: NodeId,
+	) -> impl Iterator<Item = SelectorPseudo<'a, Self, Alternative, Relative>> {
+		self.pseudo.iter().map(|pseudo| match pseudo {
+			CompiledPseudo::State(_) => SelectorPseudo::Local,
+			CompiledPseudo::FirstChild => SelectorPseudo::FirstChild,
+			CompiledPseudo::LastChild => SelectorPseudo::LastChild,
+			CompiledPseudo::OnlyChild => SelectorPseudo::OnlyChild,
 			CompiledPseudo::NthChild { nth, last, of } => {
-				let counts = |s: NodeId| {
-					of.as_ref().is_none_or(|list| {
-						let sibling = &self.doc.nodes[s];
-						list.iter().any(|c| self.compound_matches(c, s, sibling))
-					})
-				};
-				counts(id) && nth.matches(self.index(id, *last, counts))
+				SelectorPseudo::NthChild(*nth, *last, of.as_deref())
 			},
-			CompiledPseudo::NthOfType { nth, last } => {
-				let same = |s: NodeId| self.doc.nodes[s].tag() == Some(tag);
-				nth.matches(self.index(id, *last, same))
-			},
-			CompiledPseudo::Root => id == self.doc.root(),
-			CompiledPseudo::Empty => super::is_empty(self.doc, id),
-			CompiledPseudo::Not(list) => !list
-				.iter()
-				.any(|alt| self.alternative_matches(alt, id, node)),
-			CompiledPseudo::Is(list) => list
-				.iter()
-				.any(|alt| self.alternative_matches(alt, id, node)),
-			CompiledPseudo::Has(list) => list.iter().any(|rel| self.has(rel, id)),
+			CompiledPseudo::NthOfType { nth, last } => SelectorPseudo::NthOfType(*nth, *last),
+			CompiledPseudo::Root => SelectorPseudo::Root,
+			CompiledPseudo::Empty => SelectorPseudo::Empty,
+			CompiledPseudo::Not(list) => SelectorPseudo::Not(list),
+			CompiledPseudo::Is(list) => SelectorPseudo::Is(list),
+			CompiledPseudo::Has(list) => SelectorPseudo::Has(list),
 		})
 	}
+}
+
+fn matches_attribute(value: Option<&AttrValue>, selector: &AttrSelector) -> bool {
+	if selector.op == css::AttrOp::Exists {
+		return value.is_some_and(|value| *value != AttrValue::Bool(false));
+	}
+	with_attribute_text(value, |text| selector.matches(text))
+}
+
+/// Exposes native attribute text to selector and index lookups without an
+/// owned string, including the decimal `Display` spelling of numeric values.
+pub(super) fn with_attribute_text<R>(
+	value: Option<&AttrValue>,
+	read: impl FnOnce(Option<&str>) -> R,
+) -> R {
+	match value {
+		Some(AttrValue::Str(text)) => read(Some(text)),
+		Some(AttrValue::Bool(true)) => read(Some("")),
+		Some(AttrValue::Num(number)) => numeric_attribute_text(*number, read),
+		None | Some(AttrValue::Bool(false)) => read(None),
+	}
+}
+
+#[cold]
+fn numeric_attribute_text<R>(number: f64, read: impl FnOnce(Option<&str>) -> R) -> R {
+	struct Decimal {
+		// Sign, `0.`, and fewer than 325 fractional digits, or at most
+		// 309 integer digits. `f64`'s Display does not use exponents.
+		bytes: [u8; 328],
+		len:   usize,
+	}
+
+	impl Write for Decimal {
+		fn write_str(&mut self, text: &str) -> fmt::Result {
+			let end = self.len + text.len();
+			self
+				.bytes
+				.get_mut(self.len..end)
+				.ok_or(fmt::Error)?
+				.copy_from_slice(text.as_bytes());
+			self.len = end;
+			Ok(())
+		}
+	}
+
+	let mut decimal = Decimal { bytes: [0; 328], len: 0 };
+	write!(decimal, "{number}").expect("enough space for a decimal f64");
+	read(Some(std::str::from_utf8(&decimal.bytes[..decimal.len]).expect("f64 formats as ASCII")))
 }
 
 /// Whether `node` counts as an element sibling (generated and text nodes do
@@ -3046,44 +3016,21 @@ const fn is_element_sibling(node: &Node) -> bool {
 	node.pseudo.is_none() && !node.is_text()
 }
 
-/// The element siblings before `id`, nearest first, ignoring text and
-/// generated nodes (none for a parentless node).
-fn earlier_siblings(doc: &Document, id: NodeId) -> impl Iterator<Item = NodeId> {
-	let children = doc.nodes[id]
-		.parent
-		.map_or_default(|parent| doc.nodes[parent].children.as_slice());
-	let at = children.iter().rposition(|c| *c == id).unwrap_or(0);
-	children[..at]
-		.iter()
-		.rev()
-		.copied()
-		.filter(|&c| is_element_sibling(&doc.nodes[c]))
-}
-
-/// The element sibling immediately before `id`, ignoring text and generated
-/// nodes. `id` is looked for from the end of the child list, where children
-/// are added (a streamed row tests its `+` selectors without walking the
-/// rows before it).
-fn prev_element_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
-	let parent = doc.nodes[id].parent?;
+/// Raw sibling slices, split at `id`, which is looked up from the end
+/// where streamed children are added.
+fn sibling_ranges(doc: &Document, id: NodeId) -> (&[NodeId], &[NodeId]) {
+	let Some(parent) = doc.nodes[id].parent else {
+		return (&[], &[]);
+	};
 	let children = &doc.nodes[parent].children;
-	let at = children.iter().rposition(|c| *c == id)?;
-	children[..at]
-		.iter()
-		.rev()
-		.find(|c| is_element_sibling(&doc.nodes[**c]))
-		.copied()
+	let Some(at) = children.iter().rposition(|&c| c == id) else {
+		return (&[], &[]);
+	};
+	(&children[..at], &children[at + 1..])
 }
 
-/// The next element sibling of `id`, ignoring text and generated nodes.
 fn next_element_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
-	let parent = doc.nodes[id].parent?;
-	let children = &doc.nodes[parent].children;
-	let at = children.iter().rposition(|c| *c == id)?;
-	children[at + 1..]
-		.iter()
-		.copied()
-		.find(|&c| is_element_sibling(&doc.nodes[c]))
+	MatchCx { doc }.following(id).next()
 }
 
 /// The first and last element children of `parent` (ignoring generated
@@ -3107,10 +3054,10 @@ pub(super) fn push_subject(out: &mut Vec<(Subject, NodeId)>, subject: &Subject, 
 /// Whether element `node` matches one of `subjects` (the active ones of
 /// descendant invalidation sets).
 pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
-	let cx = MatchCx { doc };
+	let matcher = SelectorMatcher(MatchCx { doc });
 	subjects
 		.iter()
-		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Scope::Subject(*root)))
+		.any(|(parts, root)| matcher.matches(parts, node, SelectorScope::Subject(*root), false))
 }
 
 /// Whether one of `subjects` can match an element below `node`, itself at
@@ -3135,20 +3082,6 @@ pub(super) fn reach_below(doc: &Document, node: NodeId, subjects: &[(Subject, No
 		}
 		false
 	})
-}
-
-/// `:first-child` (a parentless element matches).
-fn is_first_child(doc: &Document, id: NodeId) -> bool {
-	doc.nodes[id]
-		.parent
-		.is_none_or(|p| element_bounds(doc, p).0 == Some(id))
-}
-
-/// `:last-child` (a parentless element matches).
-fn is_last_child(doc: &Document, id: NodeId) -> bool {
-	doc.nodes[id]
-		.parent
-		.is_none_or(|p| element_bounds(doc, p).1 == Some(id))
 }
 
 /// Hashes one bloom feature (`kind` separates tags, ids, classes and
@@ -3210,18 +3143,20 @@ fn element_features(node: &Node, values: &BloomValues, mut f: impl FnMut(u32)) {
 		if *value == AttrValue::Bool(false) {
 			continue;
 		}
-		if *name == Atom::ID
-			&& let Some(text) = value.text()
-		{
-			f(feature_hash(1, &*text));
-		}
 		let hash = feature_hash(3, *name);
 		f(hash);
-		if values.contains(hash)
-			&& let Some(text) = value.text()
-			&& text.len() <= BLOOM_VALUE_BYTES
-		{
-			f(feature_hash(4, (*name, &*text)));
+		let id = *name == Atom::ID;
+		let exact = values.contains(hash);
+		if id || exact {
+			with_attribute_text(Some(value), |text| {
+				let Some(text) = text else { return };
+				if id {
+					f(feature_hash(1, text));
+				}
+				if exact && text.len() <= BLOOM_VALUE_BYTES {
+					f(feature_hash(4, (*name, text)));
+				}
+			});
 		}
 	}
 	for &class in &node.classes {

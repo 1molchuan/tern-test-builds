@@ -2,22 +2,23 @@
 
 use std::{f32::consts::SQRT_2, slice, sync::Arc};
 
+use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_css::{
-	FilterFn, FilterFnId, FontFamily as CssFamily, GenericFamily, Image, Keyword as K, Length,
-	LengthContext, PaintFallback, Property as P, Value, transform_matrix,
+	FilterFn, FilterFnId, FontFamily as CssFamily, FontLengthMetrics, GenericFamily, Image,
+	Keyword as K, Length, LengthContext, PaintFallback, Property as P, Value, transform_matrix,
 };
-use stencil_math::{Affine2, Rect, Size, Vec2};
+use stencil_math::{Affine2, Mat4, Rect, Size, Vec2};
 
 use crate::{
 	FillRule, LineCap, LineJoin, StrokeStyle,
-	options::{Font, FontFamily, FontStretch, FontStyle, FontWeight},
+	options::{Font, FontEmoji, FontFamily, FontKerning, FontStretch, FontStyle, FontWeight},
 	text::{AlignmentBaseline, DominantBaseline, TextAnchor, TextDirection},
 	tree::{
 		BlendMode, Color, ColorInterpolation, ImageRendering, MaskType, PaintOrder, ShapeRendering,
 		TextRendering,
 	},
-	units::{FontLengthMetrics, around, parse_href_id},
+	units::{around, parse_href_id},
 };
 
 /// The computed CSS values and coordinate context of one element, including an
@@ -50,6 +51,19 @@ pub trait Style {
 		FontLengthMetrics::default()
 	}
 
+	/// Records a dependency on the document root's length bases, for hosts
+	/// whose root can change independently of this SVG.
+	fn note_root_length(&self) {}
+
+	/// The explicit line-height in SVG user units, or `None` for `normal`.
+	fn explicit_line_height(&self) -> Option<f32> {
+		match self.get(P::LineHeight) {
+			Value::Number(n) => Some(*n * self.font_size()),
+			Value::Length(l) => length_value(self, l, || self.font_size()),
+			_ => None,
+		}
+	}
+
 	/// Returns the element's computed color, retaining a drawing-context color
 	/// when required.
 	fn current_color(&self) -> StyleColor {
@@ -60,16 +74,76 @@ pub trait Style {
 		}
 	}
 
+	/// Extra CSS text paint in the glyphs' local user space. Live hosts carry
+	/// this through the evaluated style so `<use>` inherits its instance paint.
+	fn text_ink(&self) -> TextInk {
+		TextInk::default()
+	}
+
 	/// Supplies the font and viewport bases to resolve a used length against
 	/// `percent_base`.
 	fn length_context(&self, percent_base: f32) -> LengthContext {
 		let viewport = self.viewport();
+		let em = self.font_size();
 		LengthContext {
-			em: self.font_size(),
+			em,
+			rem: em,
 			percent_base,
 			viewport_width: viewport.w,
 			viewport_height: viewport.h,
+			..LengthContext::default()
 		}
+	}
+}
+
+/// One resolved CSS `text-shadow`, behind the glyph ink.
+#[derive(Clone, Copy, Debug)]
+pub struct TextShadow {
+	/// Translation in text user units.
+	pub offset: Vec2,
+	/// Standard deviation of the blur in text user units.
+	pub sigma:  f32,
+	/// Shadow color, including intrinsic alpha.
+	pub color:  Rgba,
+}
+
+/// Extra live CSS text paint, independent of SVG `fill` and `stroke`.
+#[derive(Clone, Debug, Default)]
+pub struct TextInk {
+	/// CSS shadow list, frontmost first.
+	pub shadows: SmallVec<[TextShadow; 2]>,
+	/// Prefixed CSS text stroke geometry and solid color.
+	pub stroke:  Option<(StrokeStyle, Rgba)>,
+}
+
+impl TextInk {
+	/// Conservative added reach of the CSS stroke.
+	pub fn stroke_pad(&self) -> f32 {
+		self
+			.stroke
+			.as_ref()
+			.map_or(0.0, |(stroke, _)| stroke.width * 0.5 * stroke.miter_limit)
+	}
+
+	/// Expands glyph ink that already encloses its strokes to include shadows.
+	pub fn shadow_bounds(&self, source: Rect) -> Rect {
+		self.shadow_bounds_in(source, Affine2::IDENTITY)
+	}
+
+	/// Expands glyph ink already measured in the transformed coordinate space.
+	pub fn shadow_bounds_in(&self, source: Rect, map: Affine2) -> Rect {
+		let axes = map.matrix2.x_axis.abs() + map.matrix2.y_axis.abs();
+		self.shadows.iter().fold(source, |bounds, shadow| {
+			let offset = map.transform_vector2(shadow.offset);
+			let pad = axes * (shadow.sigma * 3.0);
+			let shifted = source.translate(offset.x, offset.y);
+			bounds.union(&Rect::new(
+				shifted.x - pad.x,
+				shifted.y - pad.y,
+				shifted.w + 2.0 * pad.x,
+				shifted.h + 2.0 * pad.y,
+			))
+		})
 	}
 }
 
@@ -299,12 +373,12 @@ pub fn dimensions(style: &impl Style) -> [Option<f32>; 2] {
 		.map(|(property, basis)| length(style, property, basis).filter(|n| *n >= 0.0))
 }
 
-/// Returns the two explicit, nonnegative corner radii, or `None` for automatic
-/// values.
+/// Returns the two explicit radii, or `None` for automatic values. A math
+/// expression or animation can fall outside the nonnegative used-value range.
 pub fn radii(style: &impl Style) -> [Option<f32>; 2] {
 	let viewport = style.viewport();
 	[(P::Rx, viewport.w), (P::Ry, viewport.h)]
-		.map(|(property, basis)| length(style, property, basis).filter(|n| *n >= 0.0))
+		.map(|(property, basis)| length(style, property, basis).map(|n| n.max(0.0)))
 }
 
 /// Returns whether the element participates in drawing at all, regardless of
@@ -470,6 +544,19 @@ pub(super) fn stroke_pen(
 	}
 }
 
+/// Stroke geometry for reference boxes, independent of paint opacity, dash
+/// gaps and the transform whose reference box is being computed.
+pub(super) fn reference_stroke(style: &impl Style) -> Option<StrokeStyle> {
+	let width = stroke_width(style);
+	(width > 0.0 && !matches!(paint(style, P::Stroke), PaintSpec::None)).then(|| StrokeStyle {
+		width,
+		cap: line_cap(style),
+		join: line_join(style),
+		miter_limit: miter_limit(style),
+		dash: None,
+	})
+}
+
 /// Returns whether stroke geometry is measured in viewport space.
 pub fn non_scaling_stroke(style: &impl Style) -> bool {
 	keyword(style, P::VectorEffect) == Some(K::NonScalingStroke)
@@ -549,7 +636,7 @@ pub fn transform_origin(style: &impl Style) -> Vec2 {
 	transform_origin_in(style, Rect::from_origin_size(Vec2::ZERO, style.viewport()))
 }
 
-fn transform_origin_in(style: &impl Style, reference: Rect) -> Vec2 {
+pub(super) fn transform_origin_in(style: &impl Style, reference: Rect) -> Vec2 {
 	let Value::Position(position) = style.get(P::TransformOrigin) else {
 		return reference.origin();
 	};
@@ -560,32 +647,32 @@ fn transform_origin_in(style: &impl Style, reference: Rect) -> Vec2 {
 		)
 }
 
-/// Returns the element's affine transform, accepting a winning SVG attribute
-/// matrix and whether it uses the declared origin.
-pub fn transform(style: &impl Style, attribute: Option<(Affine2, bool)>) -> Option<Affine2> {
-	transform_in(style, attribute, Rect::from_origin_size(Vec2::ZERO, style.viewport()))
-}
-
-pub(super) fn transform_in(
+/// Resolves an SVG element's affine transform against its used reference box,
+/// accepting a winning SVG attribute matrix when the host stores it separately.
+pub fn transform(
 	style: &impl Style,
-	attribute: Option<(Affine2, bool)>,
+	attribute: Option<Affine2>,
 	reference: Rect,
 ) -> Option<Affine2> {
-	if let Some((matrix, uses_origin)) = attribute {
-		let matrix = if uses_origin {
-			around(matrix, transform_origin_in(style, reference))
-		} else {
-			matrix
-		};
-		return matrix.is_finite().then_some(matrix);
-	}
-	let Value::Transforms(transforms) = style.get(P::Transform) else {
-		return None;
-	};
-	if transforms.is_empty() {
+	if !has_transform(style, attribute) {
 		return None;
 	}
-	let m = transform_matrix(transforms, &style.length_context(0.0), reference.w, reference.h);
+	let cx = style.length_context(0.0);
+	let m = TRANSFORM_PROPERTIES
+		.iter()
+		.fold(Mat4::IDENTITY, |m, &property| {
+			if property == P::Transform
+				&& let Some(a) = attribute
+			{
+				return m * crate::units::affine_matrix(a);
+			}
+			match style.get(property) {
+				Value::Transforms(list) if !list.is_empty() => {
+					m * transform_matrix(list, &cx, reference.w, reference.h)
+				},
+				_ => m,
+			}
+		});
 	// The SVG scene supports affine maps of z=0, not a varying projective
 	// denominator.
 	let w = m.w_axis.w;
@@ -599,6 +686,31 @@ pub(super) fn transform_in(
 	);
 	let t = around(t, transform_origin_in(style, reference));
 	t.is_finite().then_some(t)
+}
+
+const TRANSFORM_PROPERTIES: [P; 4] = [P::Translate, P::Rotate, P::Scale, P::Transform];
+
+pub(super) fn has_transform(style: &impl Style, attribute: Option<Affine2>) -> bool {
+	attribute.is_some()
+		|| TRANSFORM_PROPERTIES
+			.iter()
+			.any(|&p| matches!(style.get(p), Value::Transforms(list) if !list.is_empty()))
+}
+
+/// Box used for an SVG element with no associated CSS layout box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TransformReference {
+	Viewport,
+	Fill,
+	Stroke,
+}
+
+pub(super) fn transform_reference(style: &impl Style) -> TransformReference {
+	match keyword(style, P::TransformBox) {
+		Some(K::ContentBox | K::FillBox) => TransformReference::Fill,
+		Some(K::BorderBox | K::StrokeBox) => TransformReference::Stroke,
+		_ => TransformReference::Viewport,
+	}
 }
 
 /// Returns all three painting phases, appending omitted phases in default
@@ -701,16 +813,16 @@ impl PointerEvents {
 
 /// Returns how SVG geometry participates in pointer hit testing.
 pub fn pointer_events(style: &impl Style) -> PointerEvents {
-	match style.get(P::PointerEvents) {
-		Value::Keyword(K::None | K::StencilWheel) => PointerEvents::None,
-		Value::Keyword(K::Visible) => PointerEvents::Visible,
-		Value::Keyword(K::All) => PointerEvents::All,
-		Value::Keyword(K::Fill) | Value::Ident("fill") => PointerEvents::Fill,
-		Value::Keyword(K::Stroke) | Value::Ident("stroke") => PointerEvents::Stroke,
-		Value::Ident("visiblefill") => PointerEvents::VisibleFill,
-		Value::Ident("visiblestroke") => PointerEvents::VisibleStroke,
-		Value::Ident("painted") => PointerEvents::Painted,
-		Value::Ident("bounding-box") => PointerEvents::BoundingBox,
+	match keyword(style, P::PointerEvents) {
+		Some(K::None | K::StencilWheel) => PointerEvents::None,
+		Some(K::Visible) => PointerEvents::Visible,
+		Some(K::All) => PointerEvents::All,
+		Some(K::Fill) => PointerEvents::Fill,
+		Some(K::Stroke) => PointerEvents::Stroke,
+		Some(K::VisibleFill) => PointerEvents::VisibleFill,
+		Some(K::VisibleStroke) => PointerEvents::VisibleStroke,
+		Some(K::Painted) => PointerEvents::Painted,
+		Some(K::BoundingBox) => PointerEvents::BoundingBox,
 		_ => PointerEvents::VisiblePainted,
 	}
 }
@@ -740,14 +852,7 @@ pub fn text_rendering(style: &impl Style) -> TextRendering {
 
 /// Returns the sampling preference for SVG images.
 pub fn image_rendering(style: &impl Style) -> ImageRendering {
-	match keyword(style, P::ImageRendering) {
-		Some(K::OptimizeSpeed) => ImageRendering::OptimizeSpeed,
-		Some(K::Smooth) => ImageRendering::Smooth,
-		Some(K::HighQuality) => ImageRendering::HighQuality,
-		Some(K::CrispEdges) => ImageRendering::CrispEdges,
-		Some(K::Pixelated) => ImageRendering::Pixelated,
-		_ => ImageRendering::OptimizeQuality,
-	}
+	ImageRendering::from_keyword(keyword(style, P::ImageRendering))
 }
 
 /// Returns the interpolation color space, using the appropriate SVG default for
@@ -780,9 +885,10 @@ pub fn font(style: &impl Style) -> Font {
 		Value::FontFamilies(list) => list.iter().map(font_family).collect(),
 		_ => Vec::new(),
 	};
+	let oblique_angle = style.get(P::FontStyle).oblique_angle();
 	let face = match keyword(style, P::FontStyle) {
 		Some(K::Italic) => FontStyle::Italic,
-		Some(K::Oblique) => FontStyle::Oblique,
+		_ if oblique_angle.is_some() => FontStyle::Oblique,
 		_ => FontStyle::Normal,
 	};
 	let weight = number(style, P::FontWeight)
@@ -804,6 +910,19 @@ pub fn font(style: &impl Style) -> Font {
 	Font {
 		families,
 		style: face,
+		oblique_angle,
+		tabular_nums: style.get(P::FontVariantNumeric).tabular_nums(),
+		kerning: match keyword(style, P::FontKerning) {
+			Some(K::Normal) => FontKerning::Normal,
+			Some(K::None) => FontKerning::None,
+			_ => FontKerning::Auto,
+		},
+		emoji: match keyword(style, P::FontVariantEmoji) {
+			Some(K::Text) => FontEmoji::Text,
+			Some(K::Emoji) => FontEmoji::Emoji,
+			Some(K::Unicode) => FontEmoji::Unicode,
+			_ => FontEmoji::Normal,
+		},
 		weight,
 		stretch,
 		stretch_percent,
@@ -863,16 +982,12 @@ pub fn spacing(style: &impl Style, property: P) -> f32 {
 
 /// Returns the explicit line height in user units, or `None` for `normal`.
 pub fn line_height(style: &(impl Style + ?Sized)) -> Option<f32> {
-	match style.get(P::LineHeight) {
-		Value::Number(n) => Some(*n * style.font_size()),
-		Value::Length(l) => length_value(style, l, || style.font_size()),
-		_ => None,
-	}
+	style.explicit_line_height()
 }
 
 /// Returns whether text should request the selected font's small-cap variant.
 pub fn small_caps(style: &impl Style) -> bool {
-	keyword(style, P::FontVariant) == Some(K::SmallCaps)
+	keyword(style, P::FontVariantCaps) == Some(K::SmallCaps)
 }
 
 /// Returns the set of text decoration lines declared on this span.

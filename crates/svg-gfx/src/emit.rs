@@ -1,17 +1,26 @@
 //! SVG paint, filter and compositing helpers for retained drawings and live
 //! painters.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+	borrow::Cow,
+	collections::HashMap,
+	sync::{Arc, LazyLock},
+};
 
-use stencil_color::{Rgb8, Rgba};
+use stencil_color::{Rgb8, Rgba, filter as matrix};
 use stencil_gfx::{
-	BlendMode, Edges, FillRule, Filter, Gradient, Layer, Paint, Path, PathBuilder, PreparedStroke,
+	AlphaInterpolation, BlendMode, Edges, FillRule, Filter, FilterChannel, FilterColorSpace,
+	FilterComposite, FilterEdge, FilterGraph as GfxGraph, FilterInput as Input, FilterKernel,
+	FilterLight, FilterMorphology, FilterNode, FilterOp, FilterTransfer, Fragment, FragmentId,
+	Gradient, GradientColorSpace, GradientGeometry, Layer, Paint, Path, PathBuilder, PreparedStroke,
 	Radii, Scene, Spread, Stop,
 };
-use stencil_math::{Affine2, Rect, Vec2};
+use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_svg::{
-	self as svg, Color, ColorMatrixKind, FilterKind, ShapeRendering, SpreadMethod, TransferFunction,
-	eval::{Blend, GradientKind, rect_transform},
+	self as svg, Color, ColorInterpolation, ColorMatrixKind, FilterKind, ImageRendering,
+	PreserveAspectRatio, ShapeRendering, SpreadMethod, TransferFunction,
+	eval::{Blend, FilterImage, FilterOperation, GradientKind, ResolvedFilter, rect_transform},
+	units::view_box_to_transform,
 };
 
 use super::rgba;
@@ -36,155 +45,575 @@ pub const fn spread(method: SpreadMethod) -> Spread {
 	}
 }
 
-/// Converts an SVG blend mode if the scene supports it.
-pub const fn blend_mode(mode: svg::BlendMode) -> Option<BlendMode> {
+/// Converts an SVG blend mode.
+pub const fn blend_mode(mode: svg::BlendMode) -> BlendMode {
 	match mode {
-		svg::BlendMode::Normal => Some(BlendMode::Normal),
-		svg::BlendMode::PlusLighter => Some(BlendMode::Plus),
-		svg::BlendMode::Multiply => Some(BlendMode::Multiply),
-		svg::BlendMode::Screen => Some(BlendMode::Screen),
-		_ => None,
+		svg::BlendMode::Normal => BlendMode::Normal,
+		svg::BlendMode::PlusLighter => BlendMode::Plus,
+		svg::BlendMode::Multiply => BlendMode::Multiply,
+		svg::BlendMode::Screen => BlendMode::Screen,
+		svg::BlendMode::Overlay => BlendMode::Overlay,
+		svg::BlendMode::Darken => BlendMode::Darken,
+		svg::BlendMode::Lighten => BlendMode::Lighten,
+		svg::BlendMode::ColorDodge => BlendMode::ColorDodge,
+		svg::BlendMode::ColorBurn => BlendMode::ColorBurn,
+		svg::BlendMode::HardLight => BlendMode::HardLight,
+		svg::BlendMode::SoftLight => BlendMode::SoftLight,
+		svg::BlendMode::Difference => BlendMode::Difference,
+		svg::BlendMode::Exclusion => BlendMode::Exclusion,
+		svg::BlendMode::Hue => BlendMode::Hue,
+		svg::BlendMode::Saturation => BlendMode::Saturation,
+		svg::BlendMode::Color => BlendMode::Color,
+		svg::BlendMode::Luminosity => BlendMode::Luminosity,
 	}
 }
 
-/// Converts an evaluator blend, falling back to normal for unsupported modes.
+/// Converts an evaluator blend.
 pub const fn eval_blend(blend: Blend) -> BlendMode {
 	match blend {
-		Blend::Standard(mode) => match blend_mode(mode) {
-			Some(mode) => mode,
-			None => BlendMode::Normal,
-		},
+		Blend::Standard(mode) => blend_mode(mode),
 		Blend::PlusLighter => BlendMode::Plus,
 	}
 }
 
-/// Builds a scene gradient from resolved geometry and stops.
-pub fn gradient_paint(
-	transform: Affine2,
-	kind: GradientKind,
-	spread: Spread,
-	stops: Arc<[Stop]>,
-) -> Paint {
-	let gradient = match kind {
-		GradientKind::Linear(start, end) => Gradient::linear(transform, start, end, spread, stops),
-		GradientKind::Radial { center, radius, focus, fr } => {
-			Gradient::radial(transform, center, radius, focus, fr, spread, stops)
-		},
+/// A compiled SVG graph and the image/content bindings its sink must draw.
+/// A binding can itself record layers with further filter graphs.
+#[derive(Debug)]
+pub struct Graph<T> {
+	graph:   Arc<GfxGraph>,
+	images:  Vec<(usize, FilterImageView, T)>,
+	current: Vec<usize>,
+}
+
+/// Fitting and clipping of a resolved `feImage` viewport.
+#[derive(Clone, Copy, Debug)]
+pub struct FilterImageView {
+	/// The authored viewport, before the enclosing filter's clip.
+	pub viewport:  Rect,
+	/// Viewport fit of an embedded image. Referenced elements are not fitted.
+	pub aspect:    PreserveAspectRatio,
+	/// Sampling hint for raster images.
+	pub rendering: ImageRendering,
+}
+
+/// Records an `feImage` viewport into a retained GPU fragment.
+pub fn filter_image(region: Rect, draw: impl FnOnce(&mut Scene, Affine2)) -> FilterOp {
+	let mut scene = Scene::new();
+	draw(&mut scene, Affine2::from_translation(-region.origin()));
+	FilterOp::Content {
+		fragment: Arc::new(Fragment {
+			id: FragmentId::next(),
+			version: 1,
+			size: region.size(),
+			origin: Vec2::ZERO,
+			scene,
+		}),
+		rect:     region,
+	}
+}
+
+impl FilterImageView {
+	/// Fits an embedded image, not a referenced element, into its viewport.
+	pub fn fit(self, intrinsic: Size) -> Affine2 {
+		let object = Rect::from_origin_size(Vec2::ZERO, intrinsic);
+		Affine2::from_translation(self.viewport.origin())
+			* view_box_to_transform(object, self.aspect, self.viewport.size())
+	}
+}
+
+impl<T> Graph<T> {
+	/// The filter's working region in the filtered target's local space.
+	pub fn region(&self) -> Rect {
+		self.graph.region()
+	}
+
+	/// The final primitive's clipped output region, or no ink for an empty
+	/// graph.
+	pub fn output(&self) -> Rect {
+		match self.graph.output() {
+			Input::Node(index) => self.graph.nodes()[index].region,
+			_ => Rect::ZERO,
+		}
+	}
+
+	/// Binds actual image/content draws and positions the graph in layer space.
+	pub fn bind(
+		&self,
+		map: Affine2,
+		current: Rgba,
+		mut image: impl FnMut(&T, FilterImageView, Rect) -> FilterOp,
+	) -> Filter {
+		if map == Affine2::IDENTITY
+			&& self.images.is_empty()
+			&& (self.current.is_empty() || current == Rgba::BLACK)
+		{
+			return Filter::Graph(self.graph.clone());
+		}
+		let mut nodes = self.graph.nodes().to_vec();
+		for &(index, view, ref data) in &self.images {
+			if !nodes[index].region.is_empty() {
+				nodes[index].op = image(data, view, nodes[index].region);
+			}
+		}
+		for &index in &self.current {
+			let color = match &mut nodes[index].op {
+				FilterOp::Flood { color }
+				| FilterOp::DropShadow { color, .. }
+				| FilterOp::DiffuseLighting { color, .. }
+				| FilterOp::SpecularLighting { color, .. } => color,
+				_ => unreachable!("only color-producing operations bind currentColor"),
+			};
+			*color = current.fade(color.a());
+		}
+		let mut region = self.graph.region();
+		if map != Affine2::IDENTITY {
+			region = region.transform(&map);
+			for node in &mut nodes {
+				node.region = node.region.transform(&map);
+				node.transform = map;
+			}
+		}
+		Filter::Graph(Arc::new(GfxGraph::new(region, nodes, self.graph.output())))
+	}
+}
+
+/// Recognizes source-independent noise, optionally followed by one color
+/// matrix. The GPU noise producer implements Skia's sample phase, stitch
+/// rounding and color quantization and retains its lattice independently of
+/// each placement.
+pub(super) fn noise(filter: &svg::Filter) -> Option<stencil_gfx::TurbulenceDesc> {
+	let (first, rest) = filter.primitives.split_first()?;
+	let FilterKind::Turbulence {
+		base_frequency_x,
+		base_frequency_y,
+		num_octaves,
+		seed,
+		stitch_tiles,
+		kind,
+	} = &first.kind
+	else {
+		return None;
 	};
-	Paint::Gradient(Arc::new(gradient))
-}
-
-/// Converts an SVG color matrix or a predefined channel transformation.
-pub fn color_matrix(kind: &ColorMatrixKind) -> Filter {
-	match kind {
-		ColorMatrixKind::Matrix(m) => {
-			let (rows, _) = m.as_chunks::<5>();
-			Filter::ColorMatrix(rows.try_into().unwrap())
-		},
-		ColorMatrixKind::Saturate(s) => Filter::Saturate(*s),
-		ColorMatrixKind::LuminanceToAlpha => Filter::LuminanceToAlpha,
-		ColorMatrixKind::HueRotate(degrees) => {
-			let (s, c) = degrees.to_radians().sin_cos();
-			Filter::ColorMatrix([
-				[
-					0.213 + 0.787 * c - 0.213 * s,
-					0.715 - 0.715 * c - 0.715 * s,
-					0.072 - 0.072 * c + 0.928 * s,
-					0.0,
-					0.0,
-				],
-				[
-					0.213 - 0.213 * c + 0.143 * s,
-					0.715 + 0.285 * c + 0.140 * s,
-					0.072 - 0.072 * c - 0.283 * s,
-					0.0,
-					0.0,
-				],
-				[
-					0.213 - 0.213 * c - 0.787 * s,
-					0.715 - 0.715 * c + 0.715 * s,
-					0.072 + 0.928 * c + 0.072 * s,
-					0.0,
-					0.0,
-				],
-				[0.0, 0.0, 0.0, 1.0, 0.0],
-			])
-		},
+	// The bounded noise pipeline resolves only the octaves that an 8-bit
+	// result can represent; keep unusually deep programs on the graph path.
+	if *num_octaves > 9 {
+		return None;
 	}
-}
-
-/// Builds a color matrix for a non-identity transfer with only linear or
-/// identity channels.
-pub fn linear_transfer_filter(
-	r: &TransferFunction,
-	g: &TransferFunction,
-	b: &TransferFunction,
-	a: &TransferFunction,
-) -> Option<Filter> {
-	let mut matrix = [[0.0; 5]; 4];
-	let mut changed = false;
-	for (i, function) in [r, g, b, a].into_iter().enumerate() {
-		let (slope, intercept) = match *function {
-			TransferFunction::Identity => (1.0, 0.0),
-			TransferFunction::Linear { slope, intercept } => (slope, intercept),
-			_ => return None,
-		};
-		matrix[i][i] = slope;
-		matrix[i][4] = intercept;
-		changed |= slope != 1.0 || intercept != 0.0;
-	}
-	changed.then_some(Filter::ColorMatrix(matrix))
-}
-
-/// Lowers a supported SVG operation and reports whether its shadow uses
-/// `currentColor`.
-///
-/// Callers handle input selection, color space and clipping. An identity
-/// component transfer needs no filter.
-pub fn filter_primitive(kind: &FilterKind) -> Option<(Filter, bool)> {
-	Some(match kind {
-		FilterKind::GaussianBlur { std_dev_x, std_dev_y, .. }
-			if *std_dev_x >= 0.0 && (std_dev_x - std_dev_y).abs() < 1e-3 =>
-		{
-			(Filter::Blur(*std_dev_x), false)
-		},
-		FilterKind::DropShadow { dx, dy, std_dev_x, std_dev_y, color, opacity, .. }
-			if (std_dev_x - std_dev_y).abs() < 1e-3 =>
-		{
-			(
-				Filter::DropShadow {
-					offset: Vec2::new(*dx, *dy),
-					sigma:  *std_dev_x,
-					color:  rgba(color.resolve(Rgb8::BLACK), *opacity),
-				},
-				matches!(color, Color::Current),
-			)
-		},
-		FilterKind::ColorMatrix { kind, .. } => (color_matrix(kind), false),
-		FilterKind::ComponentTransfer { func_r, func_g, func_b, func_a, .. } => {
-			(linear_transfer_filter(func_r, func_g, func_b, func_a)?, false)
+	let color_matrix = match rest {
+		[] => None,
+		[p] if p.rect == first.rect => {
+			let FilterKind::ColorMatrix { input, kind } = &p.kind else {
+				return None;
+			};
+			if !matches!(input, svg::FilterInput::Reference(name) if name.is_empty() || name == &first.result)
+			{
+				return None;
+			}
+			let rows = kind.rows();
+			Some(stencil_gfx::TurbulenceColorMatrix {
+				matrix: std::array::from_fn(|col| rows.map(|row| row[col])),
+				bias:   rows.map(|row| row[4]),
+				linear: p.color_interpolation == ColorInterpolation::LinearRGB,
+			})
 		},
 		_ => return None,
+	};
+	let region = first.rect;
+	let crop = region.intersect(&filter.rect);
+	if crop.is_empty() {
+		return None;
+	}
+	let tile = [region.w as u32, region.h as u32];
+	Some(stencil_gfx::TurbulenceDesc {
+		crop,
+		frequency: Vec2::new(*base_frequency_x, *base_frequency_y),
+		octaves: *num_octaves,
+		seed: *seed,
+		stitch_tile: (*stitch_tiles && tile[0] > 0 && tile[1] > 0).then_some(tile),
+		fractal: *kind == svg::TurbulenceKind::FractalNoise,
+		linear: first.color_interpolation == ColorInterpolation::LinearRGB,
+		color_matrix,
 	})
 }
 
-/// Lowers an evaluator CSS filter primitive, skipping inactive shorthand
-/// effects.
-pub fn css_filter(kind: &FilterKind) -> Option<Filter> {
-	let active = match kind {
-		FilterKind::GaussianBlur { std_dev_x, .. } => *std_dev_x > 0.0,
-		FilterKind::DropShadow { opacity, .. } => *opacity > 0.0,
-		FilterKind::ColorMatrix { kind: ColorMatrixKind::Saturate(amount), .. } => *amount != 1.0,
-		FilterKind::ColorMatrix { kind: ColorMatrixKind::HueRotate(degrees), .. } => {
-			let degrees = degrees % 360.0;
-			return (degrees != 0.0).then(|| color_matrix(&ColorMatrixKind::HueRotate(degrees)));
-		},
-		_ => true,
-	};
-	if !active {
-		return None;
+/// Compiles a parsed SVG filter, retaining its sink-specific image sources.
+pub fn static_graph<T>(
+	filter: &svg::Filter,
+	mut image: impl FnMut(&svg::FilterImageKind, FilterImageView) -> T,
+) -> Graph<T> {
+	let mut builder = GraphBuilder::new(filter.rect, filter.primitives.len());
+	for primitive in &filter.primitives {
+		let name = Cow::Borrowed(primitive.result.as_str());
+		let rect = primitive.rect;
+		let space = primitive.color_interpolation;
+		match &primitive.kind {
+			FilterKind::Image { aspect, rendering_mode, data } => {
+				let view =
+					FilterImageView { viewport: rect, aspect: *aspect, rendering: *rendering_mode };
+				builder.image(rect, name, view, image(data, view));
+			},
+			kind => builder.operation(rect, space, name, kind),
+		}
 	}
-	filter_primitive(kind).map(|(filter, _)| filter)
+	builder.finish()
+}
+
+/// Compiles an evaluator filter without converting its content into parsed SVG.
+pub fn resolved_graph<N, I, C, T>(
+	filter: ResolvedFilter<N, I, C>,
+	mut image: impl FnMut(FilterImage<I, C>) -> T,
+) -> Graph<T> {
+	let mut builder = GraphBuilder::new(filter.rect, filter.primitives.len());
+	for primitive in filter.primitives {
+		let name = Cow::Owned(primitive.result);
+		let rect = primitive.rect;
+		match primitive.operation {
+			FilterOperation::Svg(kind) => {
+				builder.operation(rect, primitive.color_interpolation, name, &kind);
+			},
+			FilterOperation::Image { aspect, rendering, data } => {
+				let view = FilterImageView { viewport: rect, aspect, rendering };
+				builder.image(rect, name, view, image(data));
+			},
+		}
+	}
+	builder.finish()
+}
+
+struct GraphBuilder<'a, T> {
+	region:  Rect,
+	nodes:   Vec<FilterNode>,
+	named:   HashMap<Cow<'a, str>, usize>,
+	images:  Vec<(usize, FilterImageView, T)>,
+	current: Vec<usize>,
+}
+
+impl<'a, T> GraphBuilder<'a, T> {
+	fn new(region: Rect, count: usize) -> Self {
+		Self {
+			region,
+			nodes: Vec::with_capacity(count),
+			named: HashMap::new(),
+			images: Vec::new(),
+			current: Vec::new(),
+		}
+	}
+
+	fn finish(mut self) -> Graph<T> {
+		let output = self
+			.nodes
+			.len()
+			.checked_sub(1)
+			.map_or(Input::Transparent, Input::Node);
+		let graph = Arc::new(GfxGraph::new(self.region, self.nodes, output));
+		self.images.retain(|(i, ..)| graph.reaches(*i));
+		self.current.retain(|&i| graph.reaches(i));
+		Graph { graph, images: self.images, current: self.current }
+	}
+
+	fn image(&mut self, rect: Rect, name: Cow<'a, str>, view: FilterImageView, data: T) {
+		self.images.push((self.nodes.len(), view, data));
+		self.push(rect, ColorInterpolation::SRGB, name, FilterOp::Copy { input: Input::Transparent });
+	}
+
+	fn push(&mut self, rect: Rect, space: ColorInterpolation, name: Cow<'a, str>, op: FilterOp) {
+		let index = self.nodes.len();
+		let region = if rect.is_empty() || self.region.is_empty() {
+			Rect::ZERO
+		} else {
+			rect.intersect(&self.region)
+		};
+		let space = match space {
+			ColorInterpolation::SRGB => FilterColorSpace::Srgb,
+			ColorInterpolation::LinearRGB => FilterColorSpace::LinearRgb,
+		};
+		self
+			.nodes
+			.push(FilterNode { op, region, transform: Affine2::IDENTITY, space });
+		if !name.is_empty() {
+			self.named.insert(name, index);
+		}
+	}
+
+	fn operation(
+		&mut self,
+		rect: Rect,
+		space: ColorInterpolation,
+		name: Cow<'a, str>,
+		kind: &FilterKind,
+	) {
+		use FilterKind::*;
+		let input = |input: &svg::FilterInput| match input {
+			svg::FilterInput::SourceGraphic => Input::SourceGraphic,
+			svg::FilterInput::SourceAlpha => Input::SourceAlpha,
+			svg::FilterInput::Reference(name) => self
+				.named
+				.get(name.as_str())
+				.copied()
+				.or_else(|| self.nodes.len().checked_sub(1))
+				.map_or(Input::SourceGraphic, Input::Node),
+		};
+		let mut current = false;
+		let mut color = |color: &Color, opacity| {
+			current = opacity != 0.0 && matches!(color, Color::Current);
+			rgba(color.resolve(Rgb8::BLACK), opacity)
+		};
+		let op = match kind {
+			Blend { mode, input1, input2 } => FilterOp::Blend {
+				input:  input(input1),
+				input2: input(input2),
+				mode:   blend_mode(*mode),
+			},
+			ColorMatrix { input: source, kind } => {
+				FilterOp::ColorMatrix { input: input(source), rows: kind.rows() }
+			},
+			ComponentTransfer { input: source, func_r, func_g, func_b, func_a } => {
+				FilterOp::ComponentTransfer {
+					input:    input(source),
+					channels: [func_r, func_g, func_b, func_a].map(transfer),
+				}
+			},
+			Composite { operator, input1, input2 } => FilterOp::Composite {
+				input:    input(input1),
+				input2:   input(input2),
+				operator: composite(*operator),
+			},
+			ConvolveMatrix {
+				input: source,
+				order_x,
+				order_y,
+				kernel,
+				divisor,
+				bias,
+				target_x,
+				target_y,
+				edge_mode,
+				preserve_alpha,
+				kernel_unit_length,
+			} => {
+				let edge = match edge_mode {
+					svg::EdgeMode::None => FilterEdge::None,
+					svg::EdgeMode::Duplicate => FilterEdge::Duplicate,
+					svg::EdgeMode::Wrap => FilterEdge::Wrap,
+					svg::EdgeMode::Mirror => FilterEdge::Mirror,
+				};
+				FilterOp::ConvolveMatrix {
+					input:  input(source),
+					kernel: FilterKernel {
+						order: [*order_x, *order_y],
+						values: kernel.clone(),
+						divisor: *divisor,
+						bias: *bias,
+						target: [*target_x, *target_y],
+						unit: kernel_unit_length.map(Vec2::from_array),
+						edge,
+						preserve_alpha: *preserve_alpha,
+					},
+				}
+			},
+			DiffuseLighting {
+				input: source,
+				surface_scale,
+				diffuse_constant,
+				lighting_color,
+				light_source,
+			} => FilterOp::DiffuseLighting {
+				input:         input(source),
+				surface_scale: *surface_scale,
+				constant:      *diffuse_constant,
+				color:         color(lighting_color, 1.0),
+				unit:          None,
+				light:         light(*light_source),
+			},
+			SpecularLighting {
+				input: source,
+				surface_scale,
+				specular_constant,
+				specular_exponent,
+				lighting_color,
+				light_source,
+			} => FilterOp::SpecularLighting {
+				input:         input(source),
+				surface_scale: *surface_scale,
+				constant:      *specular_constant,
+				exponent:      *specular_exponent,
+				color:         color(lighting_color, 1.0),
+				unit:          None,
+				light:         light(*light_source),
+			},
+			DisplacementMap { input1, input2, scale, x_channel, y_channel } => {
+				FilterOp::Displacement {
+					input:  input(input1),
+					input2: input(input2),
+					scale:  *scale,
+					x:      channel(*x_channel),
+					y:      channel(*y_channel),
+				}
+			},
+			DropShadow { input: source, dx, dy, std_dev_x, std_dev_y, color: tint, opacity } => {
+				FilterOp::DropShadow {
+					input:  input(source),
+					sigma:  Vec2::new(*std_dev_x, *std_dev_y),
+					offset: Vec2::new(*dx, *dy),
+					color:  color(tint, *opacity),
+				}
+			},
+			Flood { color: tint, opacity } => FilterOp::Flood { color: color(tint, *opacity) },
+			GaussianBlur { input: source, std_dev_x, std_dev_y } => FilterOp::GaussianBlur {
+				input: input(source),
+				sigma: Vec2::new(*std_dev_x, *std_dev_y),
+			},
+			Image { .. } => unreachable!("feImage binds a sink-specific drawing"),
+			Merge { inputs } => FilterOp::Merge { inputs: inputs.iter().map(input).collect() },
+			Morphology { input: source, radius_x, radius_y, .. }
+				if *radius_x < 0.0 || *radius_y < 0.0 =>
+			{
+				FilterOp::Copy { input: input(source) }
+			},
+			Morphology { input: source, operator, radius_x, radius_y } => FilterOp::Morphology {
+				input:    input(source),
+				radius:   Vec2::new(*radius_x, *radius_y),
+				operator: match operator {
+					svg::MorphologyOperator::Erode => FilterMorphology::Erode,
+					svg::MorphologyOperator::Dilate => FilterMorphology::Dilate,
+				},
+			},
+			Offset { input: source, dx, dy } => {
+				FilterOp::Offset { input: input(source), offset: Vec2::new(*dx, *dy) }
+			},
+			Tile { input: source } => FilterOp::Tile { input: input(source) },
+			Turbulence {
+				base_frequency_x,
+				base_frequency_y,
+				num_octaves,
+				seed,
+				stitch_tiles,
+				kind,
+			} => FilterOp::Turbulence {
+				frequency:   Vec2::new(*base_frequency_x, *base_frequency_y),
+				octaves:     *num_octaves,
+				seed:        *seed as f32,
+				stitch:      *stitch_tiles,
+				fractal:     matches!(kind, svg::TurbulenceKind::FractalNoise),
+				stitch_rect: rect,
+			},
+		};
+		if current {
+			self.current.push(self.nodes.len());
+		}
+		self.push(rect, space, name, op);
+	}
+}
+
+fn transfer(function: &TransferFunction) -> FilterTransfer {
+	match function {
+		TransferFunction::Identity => FilterTransfer::Identity,
+		TransferFunction::Table(values) => FilterTransfer::Table(values.clone()),
+		TransferFunction::Discrete(values) => FilterTransfer::Discrete(values.clone()),
+		TransferFunction::Linear { slope, intercept } => {
+			FilterTransfer::Linear { slope: *slope, intercept: *intercept }
+		},
+		TransferFunction::Gamma { amplitude, exponent, offset } => {
+			FilterTransfer::Gamma { amplitude: *amplitude, exponent: *exponent, offset: *offset }
+		},
+	}
+}
+
+const fn composite(operator: svg::CompositeOperator) -> FilterComposite {
+	use svg::CompositeOperator::*;
+	match operator {
+		Over => FilterComposite::Over,
+		In => FilterComposite::In,
+		Out => FilterComposite::Out,
+		Atop => FilterComposite::Atop,
+		Xor => FilterComposite::Xor,
+		Lighter => FilterComposite::Lighter,
+		Arithmetic { k1, k2, k3, k4 } => FilterComposite::Arithmetic([k1, k2, k3, k4]),
+	}
+}
+
+const fn channel(channel: svg::ColorChannel) -> FilterChannel {
+	match channel {
+		svg::ColorChannel::R => FilterChannel::R,
+		svg::ColorChannel::G => FilterChannel::G,
+		svg::ColorChannel::B => FilterChannel::B,
+		svg::ColorChannel::A => FilterChannel::A,
+	}
+}
+
+fn light(source: svg::LightSource) -> FilterLight {
+	match source {
+		svg::LightSource::Distant { azimuth, elevation } => {
+			FilterLight::Distant { azimuth: azimuth.to_radians(), elevation: elevation.to_radians() }
+		},
+		svg::LightSource::Point { x, y, z } => FilterLight::Point { position: [x, y, z] },
+		svg::LightSource::Spot {
+			x,
+			y,
+			z,
+			points_at_x,
+			points_at_y,
+			points_at_z,
+			specular_exponent,
+			limiting_cone_angle,
+		} => FilterLight::Spot {
+			position:   [x, y, z],
+			points_at:  [points_at_x, points_at_y, points_at_z],
+			exponent:   specular_exponent,
+			cone_angle: limiting_cone_angle.map(f32::to_radians),
+		},
+	}
+}
+
+/// Builds a scene gradient from resolved geometry and stops.
+pub fn gradient(
+	transform: Affine2,
+	kind: GradientKind,
+	spread: Spread,
+	color_interpolation: ColorInterpolation,
+	stops: Arc<[Stop]>,
+) -> Gradient {
+	let geometry = match kind {
+		GradientKind::Linear(start, end) => GradientGeometry::Linear { start, end },
+		GradientKind::Radial { center, radius, focus, fr } => {
+			GradientGeometry::Focal { center, radius, focus, focus_radius: fr }
+		},
+	};
+	let color_space = match color_interpolation {
+		ColorInterpolation::SRGB => GradientColorSpace::Srgb,
+		ColorInterpolation::LinearRGB => GradientColorSpace::LinearSrgb,
+	};
+	Gradient::new(geometry, stops)
+		.with_transform(transform)
+		.with_spread(spread)
+		.with_interpolation(AlphaInterpolation::Straight, color_space)
+		.with_later_hard_stops()
+}
+
+/// Lowers an evaluator CSS shorthand, skipping inactive effects.
+pub fn css_filter(kind: &FilterKind) -> Option<Filter> {
+	match kind {
+		FilterKind::GaussianBlur { std_dev_x, .. } if *std_dev_x > 0.0 => {
+			Some(Filter::Blur(*std_dev_x))
+		},
+		FilterKind::DropShadow { dx, dy, std_dev_x, color, opacity, .. } if *opacity > 0.0 => {
+			Some(Filter::DropShadow {
+				offset: Vec2::new(*dx, *dy),
+				sigma:  *std_dev_x,
+				color:  rgba(color.resolve(Rgb8::BLACK), *opacity),
+			})
+		},
+		FilterKind::ColorMatrix { kind, .. } => match kind {
+			ColorMatrixKind::Matrix(values) if values == matrix::IDENTITY.as_flattened() => None,
+			ColorMatrixKind::Saturate(amount) => (*amount != 1.0).then_some(Filter::Saturate(*amount)),
+			ColorMatrixKind::HueRotate(degrees) => {
+				let degrees = degrees % 360.0;
+				(degrees != 0.0).then(|| Filter::ColorMatrix(matrix::hue_rotate(degrees)))
+			},
+			_ => Some(Filter::ColorMatrix(kind.rows())),
+		},
+		_ => None,
+	}
 }
 
 /// Scales spatial filter radii and maps shadow offsets into layer coordinates.
@@ -215,24 +644,10 @@ pub fn draw_outlined(
 	}
 }
 
-/// Begins a destination-in mask over the full source bounds, optionally
-/// converting luminance to alpha.
-///
-/// Close it with [`Scene::pop_layer`] after drawing the mask and any nested
-/// parents.
-pub fn push_mask(scene: &mut Scene, bounds: Rect, luminance: bool) {
-	let mut layer = Layer::new(bounds);
-	layer.blend = BlendMode::DestinationIn;
-	if luminance {
-		layer.filters.push(Filter::LuminanceToAlpha);
-	}
-	scene.push_layer(layer);
-}
-
 /// Draws a mask or clip silhouette, including nested masks, over the full
 /// source bounds so transparent pixels also erase.
 pub fn with_mask(scene: &mut Scene, bounds: Rect, luminance: bool, draw: impl FnOnce(&mut Scene)) {
-	push_mask(scene, bounds, luminance);
+	scene.push_mask(bounds, BlendMode::DestinationIn, luminance);
 	draw(scene);
 	scene.pop_layer();
 }

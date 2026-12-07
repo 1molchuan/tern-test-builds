@@ -16,6 +16,7 @@ cssparser.workspace = true
 parking_lot.workspace = true
 stencil-color.workspace = true
 stencil-math.workspace = true
+stencil-path.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

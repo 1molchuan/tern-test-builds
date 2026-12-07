@@ -8,9 +8,11 @@ use stencil_hash::HashMap;
 use stencil_math::Affine2;
 use stencil_media::SvgFonts;
 use stencil_path::PathSink;
-use stencil_svg::{Font, Shaper, TextFlow, TypesetGlyph, TypesetMetrics, TypesetSpan};
+use stencil_svg::{
+	Font, ImageKind, Shaper, TextFlow, TypesetGlyph, TypesetMetrics, TypesetSpan, text::ColorGlyph,
+};
 
-use crate::{NodeId, text::FontSystem};
+use crate::{NodeId, font_metrics::PaintFonts, gfx, text::FontSystem};
 
 /// The text subtree currently being shaped by the evaluator.
 #[derive(Default)]
@@ -31,8 +33,10 @@ impl Cursor {
 /// frames.
 #[derive(Default)]
 pub struct Cache {
-	registry: Option<Arc<Registry>>,
-	nodes:    RefCell<HashMap<NodeId, NodeText>>,
+	registry:    Option<Arc<Registry>>,
+	nodes:       RefCell<HashMap<NodeId, NodeText>>,
+	colors:      RefCell<HashMap<ColorKey, CachedColor>>,
+	color_frame: Cell<u64>,
 }
 
 struct Registry;
@@ -54,9 +58,79 @@ impl Cache {
 			.is_none_or(|old| !Arc::ptr_eq(old, &registry))
 		{
 			self.nodes.get_mut().clear();
+			self.colors.get_mut().clear();
 			self.registry = Some(registry);
 		}
 	}
+
+	pub(super) fn color_glyph(
+		&self,
+		fonts: &mut FontSystem,
+		key: ColorKey,
+		frame: u64,
+	) -> Option<ColorGlyph> {
+		let mut colors = self.colors.borrow_mut();
+		if self.color_frame.replace(frame) != frame {
+			colors.retain(|_, entry| entry.used.saturating_add(1) >= frame);
+		}
+		let entry = colors.entry(key).or_insert_with(|| CachedColor {
+			glyph: SvgFonts::color_glyph(fonts, key.face, key.glyph, f32::from_bits(key.size)),
+			image: None,
+			used:  frame,
+		});
+		entry.used = frame;
+		entry.glyph.clone()
+	}
+
+	pub(super) fn color_image(
+		&self,
+		key: ColorKey,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+	) -> Option<gfx::ImageLease> {
+		let mut colors = self.colors.borrow_mut();
+		let entry = colors.get_mut(&key)?;
+		if let Some(image) = &entry.image {
+			return Some(image.clone());
+		}
+		let Some(ColorGlyph::Image { image: ImageKind::Raster(image), .. }) = &entry.glyph else {
+			return None;
+		};
+		let pixels = image.pixels()?;
+		let image = renderer.upload_image(gpu, &gfx::ImageData {
+			width:  pixels.width,
+			height: pixels.height,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  pixels
+				.data
+				.iter()
+				.map(|pixel| pixel.0)
+				.collect::<Vec<_>>()
+				.into_flattened(),
+		});
+		let lease = renderer.retire_image_on_drop(image);
+		entry.image = Some(lease.clone());
+		Some(lease)
+	}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct ColorKey {
+	face:  u32,
+	glyph: u16,
+	size:  u32,
+}
+
+impl ColorKey {
+	pub(super) const fn new(face: u32, glyph: u16, size: f32) -> Self {
+		Self { face, glyph, size: size.to_bits() }
+	}
+}
+
+struct CachedColor {
+	glyph: Option<ColorGlyph>,
+	image: Option<gfx::ImageLease>,
+	used:  u64,
 }
 
 #[derive(Default)]
@@ -132,7 +206,7 @@ pub(super) struct LiveShaper<'a> {
 	/// Per-node shaping and metrics.
 	pub(super) cache:  &'a Cache,
 	/// Font access during paint, absent for read-only queries.
-	pub(super) fonts:  Option<&'a mut FontSystem>,
+	pub(super) fonts:  Option<&'a dyn PaintFonts>,
 	/// Frame used to age cache entries written during paint.
 	pub(super) frame:  u64,
 }
@@ -145,7 +219,7 @@ impl Shaper for LiveShaper<'_> {
 		flow: TextFlow,
 		out: &mut Vec<TypesetGlyph>,
 	) {
-		if let Some(fonts) = self.fonts.as_deref_mut() {
+		if let Some(fonts) = self.fonts {
 			let mut nodes = self.cache.nodes.borrow_mut();
 			let slots = &mut nodes.entry(self.cursor.node()).or_default().shapes;
 			if let Some(chunk) = slots
@@ -157,7 +231,7 @@ impl Shaper for LiveShaper<'_> {
 				return;
 			}
 			let start = out.len();
-			SvgFonts::shape_text(fonts, text, spans, flow, out);
+			SvgFonts::shape_text(&mut fonts.borrow_fonts(), text, spans, flow, out);
 			let value = Chunk {
 				text: text.to_owned(),
 				spans: spans.iter().map(Span::from).collect(),
@@ -190,14 +264,14 @@ impl Shaper for LiveShaper<'_> {
 				&& entry.size == size
 				&& entry.font.as_ref().is_none_or(|old| old == font)
 		};
-		if let Some(fonts) = self.fonts.as_deref_mut() {
+		if let Some(fonts) = self.fonts {
 			let mut nodes = self.cache.nodes.borrow_mut();
 			let slots = &mut nodes.entry(self.cursor.node()).or_default().metrics;
 			if let Some(entry) = slots.iter_mut().find(|entry| matches(entry)) {
 				entry.used = self.frame;
 				return entry.metrics;
 			}
-			let metrics = SvgFonts::text_metrics(fonts, face, font, size);
+			let metrics = SvgFonts::text_metrics(&mut fonts.borrow_fonts(), face, font, size);
 			let value = Metric {
 				face,
 				font: face.is_none().then(|| font.clone()),
@@ -227,6 +301,20 @@ impl Shaper for LiveShaper<'_> {
 		}
 	}
 
+	fn has_color(&mut self, face: u32) -> bool {
+		self
+			.fonts
+			.is_some_and(|fonts| fonts.borrow_fonts().vector_face_has_color(face))
+	}
+
+	fn color_glyph(&mut self, face: u32, glyph: u16, size: f32) -> Option<ColorGlyph> {
+		self.cache.color_glyph(
+			&mut self.fonts?.borrow_fonts(),
+			ColorKey::new(face, glyph, size),
+			self.frame,
+		)
+	}
+
 	fn outline(
 		&mut self,
 		face: u32,
@@ -235,8 +323,10 @@ impl Shaper for LiveShaper<'_> {
 		placement: Affine2,
 		path: &mut dyn PathSink,
 	) {
-		if let Some(fonts) = self.fonts.as_deref_mut() {
-			fonts.outline_glyph(face, glyph, size, placement, path);
+		if let Some(fonts) = self.fonts {
+			fonts
+				.borrow_fonts()
+				.outline_glyph(face, glyph, size, placement, path);
 		}
 	}
 }

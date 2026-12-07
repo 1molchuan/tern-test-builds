@@ -199,6 +199,10 @@ pub struct PaintDesc {
 	/// top-left moved by the paint's offset, which untiled geometry is
 	/// relative to), then the rows of [`Self::encode`], else the paint's
 	/// data, four floats per row, from `data[pr.paint + 1u]`.
+	///
+	/// `paint_stops(base, count, t)` samples ordered stops from `data` at
+	/// `t`. Each stop takes two rows: offset in `.x`, then premultiplied sRGB.
+	/// It returns transparent for no stops or the earlier color at a hard stop.
 	pub wgsl:   Cow<'static, str>,
 	/// Writes the record's rows after its header; `None`: the paint's data
 	/// verbatim, and the paint ignores its tile.

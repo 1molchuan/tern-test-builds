@@ -27,14 +27,14 @@ const SNIPPET_CHARS: usize = 80;
 const MAX_VAR_DEPTH: u32 = 32;
 
 /// Error sink shared by the nested rule parsers.
-struct Ctx {
+struct Ctx<'a> {
 	/// Source name for messages.
-	file:   String,
-	/// Collected errors.
-	errors: Vec<ParseError>,
+	file:   &'a str,
+	/// Collected errors, if requested.
+	errors: Option<&'a mut Vec<ParseError>>,
 }
 
-impl Ctx {
+impl Ctx<'_> {
 	/// 1-based line.
 	const fn line(loc: SourceLocation) -> u32 {
 		loc.line + 1
@@ -42,6 +42,9 @@ impl Ctx {
 
 	/// Records an error at `loc` quoting `snippet`.
 	fn error(&mut self, loc: SourceLocation, error: &CssError<Cause<'_>>, snippet: &str) {
+		let Some(errors) = self.errors.as_deref_mut() else {
+			return;
+		};
 		let snippet = snippet.trim();
 		let excerpt: String = snippet.chars().take(SNIPPET_CHARS).collect();
 		let ellipsis = if excerpt.len() < snippet.len() {
@@ -49,8 +52,8 @@ impl Ctx {
 		} else {
 			""
 		};
-		self.errors.push(ParseError {
-			file:    self.file.clone(),
+		errors.push(ParseError {
+			file:    self.file.to_owned(),
 			line:    Self::line(loc),
 			column:  loc.column,
 			message: stencil_i18n::tr!(
@@ -91,7 +94,8 @@ pub fn parse_stylesheet_deferred(
 /// [`parse_stylesheet`] and [`parse_stylesheet_deferred`].
 fn parse_sheet<D: Run>(src: &str, source: &str) -> (Stylesheet<D>, Vec<ParseError>) {
 	let _span = tracing::trace_span!("parse_sheet", bytes = src.len()).entered();
-	let mut ctx = Ctx { file: source.to_owned(), errors: Vec::new() };
+	let mut errors = Vec::new();
+	let mut ctx = Ctx { file: source, errors: Some(&mut errors) };
 	let mut sheet = Stylesheet::default();
 	let mut input = Parser::new(src);
 	let failures: Vec<_> = {
@@ -102,17 +106,16 @@ fn parse_sheet<D: Run>(src: &str, source: &str) -> (Stylesheet<D>, Vec<ParseErro
 	for (error, snippet, loc) in failures {
 		ctx.error(loc, &error, snippet);
 	}
-	ctx.errors.sort_by_key(|e| (e.line, e.column));
-	(sheet, ctx.errors)
+	errors.sort_by_key(|e| (e.line, e.column));
+	(sheet, errors)
 }
 
-/// Parses a `style="..."` attribute body.
+/// Parses a `style="..."` attribute body, dropping invalid declarations and
+/// appending their diagnostics to `errors` when supplied.
 #[must_use]
-pub fn parse_inline(src: &str) -> (Vec<Declaration>, Vec<ParseError>) {
-	let mut ctx = Ctx { file: "<inline>".to_owned(), errors: Vec::new() };
-	let mut input = Parser::new(src);
-	let declarations = declaration_block(&mut input, &mut ctx);
-	(declarations, ctx.errors)
+pub fn parse_inline(src: &str, errors: Option<&mut Vec<ParseError>>) -> Vec<Declaration> {
+	let mut ctx = Ctx { file: "<inline>", errors };
+	declaration_block(&mut Parser::new(src), &mut ctx)
 }
 
 /// Converts an internal error for a standalone value.
@@ -191,12 +194,13 @@ impl Deferred {
 	/// span does not fall on character boundaries of it.
 	#[must_use]
 	pub fn parse(self, src: &str, file: &str) -> (Vec<Declaration>, Vec<ParseError>) {
-		let mut ctx = Ctx { file: file.to_owned(), errors: Vec::new() };
+		let mut errors = Vec::new();
+		let mut ctx = Ctx { file, errors: Some(&mut errors) };
 		let declarations = declaration_block(&mut Parser::new(&src[self.start..self.end]), &mut ctx);
-		for error in &mut ctx.errors {
+		for error in &mut errors {
 			error.line += self.line;
 		}
-		(declarations, ctx.errors)
+		(declarations, errors)
 	}
 }
 
@@ -287,9 +291,9 @@ fn has_block(raw: &str) -> bool {
 }
 
 /// Top-level (and `@media` body) rule parser.
-struct TopLevel<'a, D> {
+struct TopLevel<'a, 'e, D> {
 	/// Error sink.
-	ctx:   &'a mut Ctx,
+	ctx:   &'a mut Ctx<'e>,
 	/// Output.
 	sheet: &'a mut Stylesheet<D>,
 	/// Enclosing media query.
@@ -311,7 +315,7 @@ enum AtPrelude {
 	Keyframes(String),
 }
 
-impl<'i, D: Run> QualifiedRuleParser<'i> for TopLevel<'_, D> {
+impl<'i, D: Run> QualifiedRuleParser<'i> for TopLevel<'_, '_, D> {
 	type Error = Cause<'i>;
 	type Prelude = Vec<Selector>;
 	type QualifiedRule = ();
@@ -336,7 +340,7 @@ impl<'i, D: Run> QualifiedRuleParser<'i> for TopLevel<'_, D> {
 	}
 }
 
-impl<D: Run> TopLevel<'_, D> {
+impl<D: Run> TopLevel<'_, '_, D> {
 	/// Parses `input` as the rules of a nested block (`@media`, `@layer`)
 	/// under `media` and `layer`, reporting what is invalid.
 	fn nested(&mut self, media: Option<MediaQuery>, layer: Option<usize>, input: &mut Parser<'_>) {
@@ -351,7 +355,7 @@ impl<D: Run> TopLevel<'_, D> {
 	}
 }
 
-impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
+impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, '_, D> {
 	type AtRule = ();
 	type Error = Cause<'i>;
 	type Prelude = AtPrelude;
@@ -417,7 +421,7 @@ impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
 			AtPrelude::Keyframes(name) => {
 				let mut body = KeyframesBody { ctx: &mut *self.ctx };
 				let results: Vec<_> = {
-					let iter: RuleBodyParser<'_, '_, KeyframesBody<'_>, Keyframe, Cause<'i>> =
+					let iter: RuleBodyParser<'_, '_, KeyframesBody<'_, '_>, Keyframe, Cause<'i>> =
 						RuleBodyParser::new(input, &mut body);
 					iter.collect()
 				};
@@ -476,9 +480,9 @@ fn layer_names<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Vec<String>>> {
 /// Declarations after a nested rule form a rule of their own at their place
 /// (CSS Nesting's nested declarations rules), so they still beat that nested
 /// rule at equal specificity.
-struct StyleBody<'a, D> {
+struct StyleBody<'a, 'e, D> {
 	/// Error sink.
-	ctx:       &'a mut Ctx,
+	ctx:       &'a mut Ctx<'e>,
 	/// Output.
 	sheet:     &'a mut Stylesheet<D>,
 	/// The rule's selectors: what its declarations style and `&` stands for
@@ -498,7 +502,7 @@ struct StyleBody<'a, D> {
 /// Parses a block's contents as the body of a rule on `selectors`, reporting
 /// what is invalid.
 fn style_body<D: Run>(
-	ctx: &mut Ctx,
+	ctx: &mut Ctx<'_>,
 	sheet: &mut Stylesheet<D>,
 	selectors: Cow<'_, [Selector]>,
 	media: Option<MediaQuery>,
@@ -508,7 +512,7 @@ fn style_body<D: Run>(
 ) {
 	let mut body = StyleBody { ctx, sheet, selectors, media, layer, run: D::default(), at };
 	let failures: Vec<_> = {
-		let iter: RuleBodyParser<'_, '_, StyleBody<'_, D>, (), Cause<'_>> =
+		let iter: RuleBodyParser<'_, '_, StyleBody<'_, '_, D>, (), Cause<'_>> =
 			RuleBodyParser::new(input, &mut body);
 		iter.filter_map(Result::err).collect()
 	};
@@ -518,7 +522,7 @@ fn style_body<D: Run>(
 	body.finish();
 }
 
-impl<D: Run> StyleBody<'_, D> {
+impl<D: Run> StyleBody<'_, '_, D> {
 	/// Emits the pending declarations as a rule on a copy of the selectors
 	/// (a nested rule follows); the next run starts at its first declaration.
 	fn flush(&mut self) {
@@ -555,7 +559,7 @@ impl<D: Run> StyleBody<'_, D> {
 	}
 }
 
-impl<'i, D: Run> DeclarationParser<'i> for StyleBody<'_, D> {
+impl<'i, D: Run> DeclarationParser<'i> for StyleBody<'_, '_, D> {
 	type Declaration = ();
 	type Error = Cause<'i>;
 
@@ -574,7 +578,7 @@ impl<'i, D: Run> DeclarationParser<'i> for StyleBody<'_, D> {
 	}
 }
 
-impl<'i, D: Run> QualifiedRuleParser<'i> for StyleBody<'_, D> {
+impl<'i, D: Run> QualifiedRuleParser<'i> for StyleBody<'_, '_, D> {
 	type Error = Cause<'i>;
 	type Prelude = Vec<Selector>;
 	type QualifiedRule = ();
@@ -600,7 +604,7 @@ impl<'i, D: Run> QualifiedRuleParser<'i> for StyleBody<'_, D> {
 	}
 }
 
-impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, D> {
+impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, '_, D> {
 	type AtRule = ();
 	type Error = Cause<'i>;
 	type Prelude = MediaQuery;
@@ -632,7 +636,7 @@ impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, D> {
 	}
 }
 
-impl<'i, D: Run> RuleBodyItemParser<'i, (), Cause<'i>> for StyleBody<'_, D> {
+impl<'i, D: Run> RuleBodyItemParser<'i, (), Cause<'i>> for StyleBody<'_, '_, D> {
 	fn parse_declarations(&self) -> bool {
 		true
 	}
@@ -740,12 +744,12 @@ fn media_feature<'i>(input: &mut Parser<'i>, query: &mut MediaQuery) -> ResultAt
 }
 
 /// `@keyframes` body parser (keyframe rules only).
-struct KeyframesBody<'a> {
+struct KeyframesBody<'a, 'e> {
 	/// Error sink for keyframe declarations.
-	ctx: &'a mut Ctx,
+	ctx: &'a mut Ctx<'e>,
 }
 
-impl<'i> QualifiedRuleParser<'i> for KeyframesBody<'_> {
+impl<'i> QualifiedRuleParser<'i> for KeyframesBody<'_, '_> {
 	type Error = Cause<'i>;
 	type Prelude = Vec<f32>;
 	type QualifiedRule = Keyframe;
@@ -774,18 +778,18 @@ impl<'i> QualifiedRuleParser<'i> for KeyframesBody<'_> {
 	}
 }
 
-impl<'i> AtRuleParser<'i> for KeyframesBody<'_> {
+impl<'i> AtRuleParser<'i> for KeyframesBody<'_, '_> {
 	type AtRule = Keyframe;
 	type Error = Cause<'i>;
 	type Prelude = ();
 }
 
-impl<'i> DeclarationParser<'i> for KeyframesBody<'_> {
+impl<'i> DeclarationParser<'i> for KeyframesBody<'_, '_> {
 	type Declaration = Keyframe;
 	type Error = Cause<'i>;
 }
 
-impl<'i> RuleBodyItemParser<'i, Keyframe, Cause<'i>> for KeyframesBody<'_> {
+impl<'i> RuleBodyItemParser<'i, Keyframe, Cause<'i>> for KeyframesBody<'_, '_> {
 	fn parse_declarations(&self) -> bool {
 		false
 	}
@@ -933,7 +937,7 @@ impl<'i> RuleBodyItemParser<'i, Vec<Declaration>, Cause<'i>> for DeclParser {
 }
 
 /// Parses a `{ ... }` declaration list, reporting invalid declarations.
-fn declaration_block(input: &mut Parser<'_>, ctx: &mut Ctx) -> Vec<Declaration> {
+fn declaration_block(input: &mut Parser<'_>, ctx: &mut Ctx<'_>) -> Vec<Declaration> {
 	let mut parser = DeclParser;
 	let mut out = Vec::new();
 	let iter: RuleBodyParser<'_, '_, DeclParser, Vec<Declaration>, Cause<'_>> =

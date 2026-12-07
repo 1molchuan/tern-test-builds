@@ -37,15 +37,8 @@ fn post(c: vec4f) -> vec4f {
 		return c;
 	}
 	let m = mat4x4f(fp.v[8], fp.v[9], fp.v[10], fp.v[11]);
-	let r = clamp(m * unpremul(c) + fp.v[12], vec4f(0.0), vec4f(1.0));
+	let r = clamp(m * filter_unpremul(c) + fp.v[12], vec4f(0.0), vec4f(1.0));
 	return vec4f(r.rgb * r.a, r.a);
-}
-
-fn unpremul(c: vec4f) -> vec4f {
-	if c.a <= 0.0 {
-		return vec4f(0.0);
-	}
-	return vec4f(c.rgb / c.a, c.a);
 }
 
 // Offset in an extraction region of slot texel p along one axis: clamped
@@ -169,13 +162,14 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		}
 		// Luminance masks multiply luminance by opacity. Premultiplied RGB
 		// already carries that product, including antialiased edge pixels.
+		// v0.xyz holds the RGB luminance weights.
 		case 15u: {
 			let color = textureLoad(src, q, 0);
-			return vec4f(0.0, 0.0, 0.0, dot(color.rgb, vec3f(0.2126, 0.7152, 0.0722)));
+			return vec4f(0.0, 0.0, 0.0, dot(color.rgb, fp.v[0].xyz));
 		}
 		// MATRIX: v0..v3 = matrix columns, v4 = bias, on unpremultiplied RGBA.
 		case 3u: {
-			let u = unpremul(textureLoad(src, q, 0));
+			let u = filter_unpremul(textureLoad(src, q, 0));
 			let m = mat4x4f(fp.v[0], fp.v[1], fp.v[2], fp.v[3]);
 			let r = clamp(m * u + fp.v[4], vec4f(0.0), vec4f(1.0));
 			return vec4f(r.rgb * r.a, r.a);
@@ -302,7 +296,7 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let inv = mat2x2f(fp.v[0].xy, fp.v[0].zw);
 			let lp = inv * pp + fp.v[1].xy;
 			let muv = (lp - fp.v[3].xy) / fp.v[3].zw;
-			let mp = unpremul(textureSampleLevel(aux, lin, muv, 0.0));
+			let mp = filter_unpremul(textureSampleLevel(aux, lin, muv, 0.0));
 			let off = mp.xy - vec2f(0.5);
 			let fwd = mat2x2f(fp.v[2].xy, fp.v[2].zw);
 			let dims = vec2f(textureDimensions(src));
@@ -334,7 +328,7 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			}
 			let d = fp.v[1].xy + fp.v[0].xy * f32(q.x) + fp.v[0].zw * f32(q.y);
 			let t = clamp(vec2i(floor(d + fp.v[2].xy)), vec2i(fp.v[3].xy), vec2i(fp.v[3].zw));
-			let under = unpremul(textureLoad(aux, t, 0)).rgb;
+			let under = filter_unpremul(textureLoad(aux, t, 0)).rgb;
 			return vec4f(clamp(under + vec3f(fp.v[4].x), vec3f(0.0), vec3f(1.0)) * ink, ink);
 		}
 		default: {}

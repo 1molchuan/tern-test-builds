@@ -5,11 +5,10 @@ use std::ops::Range;
 
 use super::types::{GridTrack, OriginZeroLine};
 use crate::{
+	FlowStyle,
 	geometry::{AbstractAxis, Line, Point, Rect, Size},
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
-	style::{
-		AlignItems, AvailableSpace, BoxSizing, Calc, Dimension, Length, LengthAuto, Overflow, Style,
-	},
+	style::{AlignItems, AvailableSpace, BoxSizing, Calc, Dimension, Length, LengthAuto, Overflow},
 	tree::{LayoutTree, NodeId, SizingMode},
 };
 
@@ -106,7 +105,7 @@ impl GridItem {
 	/// resolved to the container's `align-items` and `justify-items`.
 	pub(super) fn new(
 		node: NodeId,
-		style: &Style,
+		style: FlowStyle<'_>,
 		parent_align_items: AlignItems,
 		parent_justify_items: AlignItems,
 	) -> Self {

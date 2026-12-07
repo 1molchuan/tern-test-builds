@@ -4,7 +4,7 @@
 use std::{array, cell::OnceCell};
 
 use smallvec::SmallVec;
-use stencil_css::{Property as P, Value};
+use stencil_css::{FontLengthMetrics, Property as P, Value};
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::Path;
 
@@ -12,11 +12,14 @@ use super::{
 	self as eval, Attr, ClipStep, Draw, Element, Evaluator, GradientStep, GradientStop, GroupKind,
 	Host, MaskStep, PaintSpec, PatternStep, ResolvedFill, Sink, Style,
 	geometry::{self, Gradient, Template, TemplateKind},
-	walk::{ContextPaint, Environment, Link, ReferenceScope, clips_overflow, style_units},
+	walk::{
+		ContextPaint, Environment, Link, ReferenceScope, clips_overflow, style_units,
+		viewport_reference,
+	},
 };
 use crate::{
 	FillRule,
-	units::{FontLengthMetrics, UnitsContext, around},
+	units::{UnitsContext, around},
 };
 
 // Paint templates need a definition style only when a raw length refers to it.
@@ -50,6 +53,14 @@ impl<C: Style, F: Fn() -> C> Style for LengthStyle<C, F> {
 
 	fn font_length_metrics(&self) -> FontLengthMetrics {
 		self.style().font_length_metrics()
+	}
+
+	fn note_root_length(&self) {
+		self.style().note_root_length();
+	}
+
+	fn explicit_line_height(&self) -> Option<f32> {
+		self.style().explicit_line_height()
 	}
 }
 
@@ -224,14 +235,56 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				|offset, (color, opacity)| GradientStop { offset, color, opacity },
 			)? {
 				Gradient::Solid((color, opacity)) => (draw.sink.solid(color), opacity * color.alpha()),
-				Gradient::Paint { transform, kind, spread, stops } => (
-					draw
-						.sink
-						.gradient(self.host, node, GradientStep { transform, kind, spread, stops }),
-					1.0,
-				),
+				Gradient::Paint { transform, kind, spread, stops } => {
+					let gradient_style = if source == node {
+						&style
+					} else {
+						length_style.style()
+					};
+					let color_interpolation =
+						eval::color_interpolation(gradient_style, P::ColorInterpolation);
+					(
+						draw.sink.gradient(self.host, node, GradientStep {
+							transform,
+							kind,
+							spread,
+							color_interpolation,
+							stops,
+						}),
+						1.0,
+					)
+				},
 			},
 		)
+	}
+
+	/// Resolves a clip reference for a native layout box, using its local
+	/// border box as the bounding box and the supplied box viewport as user
+	/// space.
+	pub fn clip_for_box<S: Sink<H>>(
+		&self,
+		sink: &mut S,
+		shaping: Option<&mut S::Shaping<'_>>,
+		id: &str,
+		bbox: Rect,
+	) -> Option<S::Clip> {
+		let mut draw = Draw { sink, shaping };
+		let clip = self.clip(&mut draw, id, bbox, self.box_environment())?;
+		(!self.exhausted.get()).then_some(clip)
+	}
+
+	/// Resolves the painted coverage, mask region and source mask type for a
+	/// native layout box, in the same coordinate system as its border box.
+	pub fn mask_for_box<S: Sink<H>>(
+		&self,
+		sink: &mut S,
+		shaping: Option<&mut S::Shaping<'_>>,
+		id: &str,
+		bbox: Rect,
+	) -> Option<S::Mask> {
+		let mut draw = Draw { sink, shaping };
+		let mask = self.mask(&mut draw, id, bbox, self.box_environment())?;
+		(!self.exhausted.get()).then_some(mask)
 	}
 
 	pub(super) fn clip<S: Sink<H>>(
@@ -259,23 +312,32 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				let element = self.element(node);
 				let object = geometry::object_units(&element, Attr::ClipPathUnits, false);
 				let space = geometry::clip_space(object, env.units.viewport, || Some(bbox))?;
-				let reference = if object {
-					bbox
-				} else {
-					Rect::new(0.0, 0.0, space.viewport.w, space.viewport.h)
-				};
-				let authored =
-					eval::transform_in(style, self.host.attribute_transform(node, style), reference)
-						.unwrap_or(Affine2::IDENTITY);
-				let transform = authored * space.transform;
 				let units = UnitsContext { viewport: space.viewport, ..env.units };
-				let clip_env = Environment {
-					units,
-					absolute: Affine2::IDENTITY,
-					world: env.world * transform,
-					clip_only: true,
-					..env
-				};
+				let clip_env =
+					Environment { units, absolute: Affine2::IDENTITY, clip_only: true, ..env };
+				let authored = self
+					.transform_input(node, style)
+					.map_or(Affine2::IDENTITY, |input| {
+						let reference = if input.reference == eval::TransformReference::Viewport {
+							if object {
+								bbox
+							} else {
+								viewport_reference(space.viewport)
+							}
+						} else {
+							let measure = Environment {
+								units: style_units(units, style),
+								instance: false,
+								..clip_env
+							};
+							self
+								.children_reference(draw, node, style, measure, input.reference)
+								.transform(&space.transform)
+						};
+						self.transform_in(node, style, input, reference)
+					});
+				let transform = authored * space.transform;
+				let clip_env = Environment { world: env.world * transform, ..clip_env };
 				let content = self.resource_children(draw, node, style, clip_env);
 				Some(
 					draw
@@ -434,6 +496,10 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			let outer = env.transformed(placement);
 			let marker_env = Environment {
 				units: UnitsContext { viewport: view.vp, ..style_units(env.units, style) },
+				view_box: self
+					.host
+					.view(node, || geometry::view(&self.element(node)))
+					.map(|(rect, _)| rect),
 				context: Some(context),
 				clip_only: false,
 				..outer.transformed(view.transform)

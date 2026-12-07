@@ -656,6 +656,8 @@ pub enum GridPlacement {
 pub struct Style {
 	/// The formatting context the box establishes.
 	pub display: Display,
+	/// How the inline and block axes run across the physical box.
+	pub flow: crate::FlowAxes,
 	/// Tables, replaced content and form controls size and align
 	/// differently.
 	pub kind: BoxKind,
@@ -735,6 +737,7 @@ impl Style {
 	/// The style of an anonymous block or of a box with initial values.
 	pub const DEFAULT: Self = Self {
 		display: Display::Block,
+		flow: crate::FlowAxes::DEFAULT,
 		kind: BoxKind::Plain,
 		box_sizing: BoxSizing::ContentBox,
 		overflow: Point { x: Overflow::Visible, y: Overflow::Visible },

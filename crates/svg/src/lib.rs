@@ -4,7 +4,7 @@
 //! byte stream, serialize it back to SVG, or use [`probe`] to read the
 //! intrinsic size without resolving the document body.
 
-use std::{io::Read, ops::ControlFlow, str};
+use std::{cell::Cell, io::Read, ops::ControlFlow};
 
 use flate2::bufread::GzDecoder;
 use stencil_math::Size;
@@ -25,8 +25,7 @@ pub mod tree;
 pub mod units;
 /// SVG XML serialization for resolved trees.
 pub mod write;
-/// XML parsing for SVG documents.
-pub mod xml;
+use stencil_xml as xml;
 
 pub use self::{
 	error::*,
@@ -39,6 +38,52 @@ pub use self::{
 };
 
 const MAX_SVGZ_BYTES: usize = 64 * 1024 * 1024;
+const MAX_EMBEDDED_SVG_DEPTH: usize = 8;
+
+thread_local! {
+	static SVG_PARSE_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Only entering a new SVG parse takes a level, not resolving an image.
+/// Resolver callbacks can call any `Tree` parse entry point; re-entry on
+/// this thread inherits the active depth regardless of which options it uses.
+struct ParseDepth;
+
+impl ParseDepth {
+	fn enter() -> Result<Self, Error> {
+		SVG_PARSE_DEPTH.with(|depth| {
+			let current = depth.get();
+			if current > MAX_EMBEDDED_SVG_DEPTH {
+				return Err(Error::EmbeddedImageDepthLimit);
+			}
+			depth.set(current + 1);
+			Ok(Self)
+		})
+	}
+}
+
+impl Drop for ParseDepth {
+	fn drop(&mut self) {
+		SVG_PARSE_DEPTH.with(|depth| depth.set(depth.get() - 1));
+	}
+}
+
+fn is_gzip(bytes: &[u8]) -> bool {
+	bytes.starts_with(b"\x1f\x8b")
+}
+
+fn markup_start(bytes: &[u8]) -> Option<u8> {
+	bytes
+		.strip_prefix(b"\xef\xbb\xbf")
+		.unwrap_or(bytes)
+		.iter()
+		.copied()
+		.find(|&byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+fn has_svg_header(bytes: &[u8]) -> bool {
+	is_gzip(bytes) || markup_start(bytes) == Some(b'<')
+}
 
 /// Decompresses a gzip-compressed SVG document, up to 64 MiB of output.
 ///
@@ -62,7 +107,7 @@ pub fn decompress_svgz(data: &[u8]) -> Result<Vec<u8>, Error> {
 /// Stylesheets in the body and host-specific options do not affect this probe.
 pub fn probe(bytes: &[u8]) -> Option<Size> {
 	const HEAD: usize = 512;
-	if bytes.starts_with(&[0x1f, 0x8b]) {
+	if is_gzip(bytes) {
 		let mut decoder = GzDecoder::new(bytes);
 		let mut head = Vec::with_capacity(HEAD);
 		let mut limit = HEAD;
@@ -72,9 +117,8 @@ pub fn probe(bytes: &[u8]) -> Option<Size> {
 				.by_ref()
 				.take(remaining as u64)
 				.read_to_end(&mut head);
-			match probe_prefix(&head) {
-				ControlFlow::Break(size) => return size,
-				ControlFlow::Continue(()) => {},
+			if let ControlFlow::Break(root) = xml::RootTag::parse_prefix(&head) {
+				return root.and_then(|root| eval::probe_root(&root));
 			}
 			if !read.is_ok_and(|read| read == remaining) || limit == MAX_SVGZ_BYTES {
 				return None;
@@ -82,43 +126,5 @@ pub fn probe(bytes: &[u8]) -> Option<Size> {
 			limit = (limit * 2).min(MAX_SVGZ_BYTES);
 		}
 	}
-	let mut len = bytes.len().min(HEAD);
-	loop {
-		match probe_prefix(&bytes[..len]) {
-			ControlFlow::Break(size) => return size,
-			ControlFlow::Continue(()) if len == bytes.len() => return None,
-			ControlFlow::Continue(()) => len = len.saturating_mul(2).min(bytes.len()),
-		}
-	}
-}
-
-fn probe_prefix(bytes: &[u8]) -> ControlFlow<Option<Size>> {
-	let (text, invalid) = match str::from_utf8(bytes) {
-		Ok(text) => (text, false),
-		Err(error) => (
-			str::from_utf8(&bytes[..error.valid_up_to()]).expect("the valid UTF-8 prefix"),
-			error.error_len().is_some(),
-		),
-	};
-	let start = text.strip_prefix('\u{feff}').unwrap_or(text);
-	if start
-		.bytes()
-		.find(|&b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-		.is_some_and(|b| b != b'<')
-	{
-		return ControlFlow::Break(None);
-	}
-	// Try only through a greater-than sign so a partly read tag name does not
-	// look like a malformed namespace prefix, or a partial DOCTYPE like a tag.
-	if let Some(end) = text.rfind('>') {
-		match eval::probe_head(&text[..=end]) {
-			Ok(size) => return ControlFlow::Break(size),
-			Err(xml::Error::UnexpectedEof(_)) => {},
-			Err(_) => return ControlFlow::Break(None),
-		}
-	}
-	if invalid {
-		return ControlFlow::Break(None);
-	}
-	ControlFlow::Continue(())
+	xml::RootTag::sniff(bytes).and_then(|root| eval::probe_root(&root))
 }

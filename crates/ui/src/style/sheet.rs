@@ -13,7 +13,9 @@ use super::{
 	Longhands, Styles,
 	cascade::WORDS,
 	has_longhand,
-	matching::{AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing},
+	matching::{
+		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, with_attribute_text,
+	},
 };
 use crate::{
 	Atom, AttrValue, Document, ElementState, NodeId, Tag,
@@ -438,8 +440,9 @@ pub(super) struct SheetRecord {
 	pub source:    Cow<'static, str>,
 	/// The rules it registered.
 	pub rules:     Vec<Rc<Rule>>,
-	/// `@keyframes` it introduced (absent before it was added).
-	pub keyframes: Vec<String>,
+	/// `@keyframes` defined here, including definitions shadowed by a later
+	/// sheet.
+	pub keyframes: Vec<Rc<css::Keyframes>>,
 }
 
 /// A registered stylesheet as [`Document::sheets`] lists it: what the
@@ -541,12 +544,12 @@ impl Buckets {
 	/// Calls `consider` with every bucket element `node` is in.
 	fn each(&self, doc: &Document, node: NodeId, mut consider: impl FnMut(&[Entry])) {
 		let n = &doc.nodes[node];
-		if !self.ids.is_empty()
-			&& !n.attrs.is_empty()
-			&& let Some(id) = n.attr(Atom::ID).and_then(AttrValue::text)
-			&& let Some(entries) = self.ids.get(&*id)
-		{
-			consider(entries);
+		if !self.ids.is_empty() && !n.attrs.is_empty() {
+			with_attribute_text(n.attr(Atom::ID), |id| {
+				if let Some(entries) = id.and_then(|id| self.ids.get(id)) {
+					consider(entries);
+				}
+			});
 		}
 		if !self.classes.is_empty() {
 			for class in &n.classes {
@@ -562,11 +565,12 @@ impl Buckets {
 		}
 		if !(self.values.is_empty() && self.attrs.is_empty()) {
 			for (name, value) in &n.attrs {
-				if let Some(values) = self.values.get(name)
-					&& let Some(text) = value.text()
-					&& let Some(entries) = values.get(&*text)
-				{
-					consider(entries);
+				if let Some(values) = self.values.get(name) {
+					with_attribute_text(Some(value), |text| {
+						if let Some(entries) = text.and_then(|text| values.get(text)) {
+							consider(entries);
+						}
+					});
 				}
 				if *value != AttrValue::Bool(false)
 					&& let Some(entries) = self.attrs.get(name)
@@ -645,9 +649,17 @@ pub(super) fn note(styles: &Styles, rule: &Rule) {
 			continue;
 		}
 		if matches!(declaration.value, DeclValue::Value(Value::Wide(css::CssWide::Inherit))) {
-			let i = declaration.property.index();
+			let property = declaration.property;
 			styles.explicit_inherit.update(|mut set| {
-				set[i / 64] |= 1 << (i % 64);
+				note_property(&mut set, property);
+				if property.is_logical() {
+					use css::Keyword as K;
+					for mode in [K::HorizontalTb, K::VerticalRl, K::VerticalLr] {
+						for direction in [K::Ltr, K::Rtl] {
+							note_property(&mut set, property.physical(mode, direction));
+						}
+					}
+				}
 				set
 			});
 		}
@@ -734,12 +746,21 @@ fn add_parsed<D>(
 				styles.declared.update(|declared| declared | owners);
 			}
 		}
-		if !styles.keyframes.contains_key(&keyframes.name) {
-			record.keyframes.push(keyframes.name.clone());
-		}
-		styles.keyframes.insert(keyframes.name.clone(), keyframes);
+		record.keyframes.push(Rc::new(keyframes));
 	}
 	let at = styles.sheets.partition_point(|s| s.slot < slot);
+	for keyframes in &record.keyframes {
+		if !styles.sheets[at..].iter().any(|sheet| {
+			sheet
+				.keyframes
+				.iter()
+				.any(|other| other.name == keyframes.name)
+		}) {
+			styles
+				.keyframes
+				.insert(keyframes.name.clone(), Rc::clone(keyframes));
+		}
+	}
 	styles.sheets.insert(at, record);
 	if layered {
 		order_layers(styles);
@@ -1111,6 +1132,51 @@ impl Document {
 		self.style_dirty();
 	}
 
+	/// Installs the attached SVG `<style>` sheets after registered author
+	/// sheets, in document order. Parse each separately so an unterminated
+	/// rule in one sheet cannot consume declarations in the next.
+	pub(crate) fn set_svg_sheets(&mut self, sources: impl IntoIterator<Item = (NodeId, String)>) {
+		const SVG_SHEET_BASE: u32 = 1 << 31;
+		let start = self
+			.styles
+			.sheets
+			.partition_point(|s| s.slot < SVG_SHEET_BASE);
+		let mut end = start;
+		let mut dirty = false;
+		for (id, source) in sources {
+			let name = format!("SVG <style> {id:?}");
+			let slot =
+				SVG_SHEET_BASE + u32::try_from(end - start).expect("fewer than 2^31 SVG sheets");
+			if let Some(record) = self.styles.sheets.get(end) {
+				if record.name.as_ref() == name.as_str() && record.source.as_ref() == source.as_str() {
+					end += 1;
+					continue;
+				}
+				self.styles.remove_sheet_at(end);
+			}
+			let (sheet, _) = css::parse_stylesheet(&source, &name);
+			add_parsed(
+				&mut self.styles,
+				&name,
+				source.into(),
+				sheet,
+				SheetOrigin::Author,
+				Some(slot),
+				None,
+				Body::Parsed,
+			);
+			end += 1;
+			dirty = true;
+		}
+		while self.styles.sheets.len() > end {
+			self.styles.remove_sheet_at(end);
+			dirty = true;
+		}
+		if dirty {
+			self.style_dirty();
+		}
+	}
+
 	/// Drops every author sheet named `name`, returning how many were there.
 	/// The user-agent sheet (`ua.css`) counts too.
 	pub fn remove_sheet(&mut self, name: &str) -> usize {
@@ -1212,7 +1278,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			if !selector.matches_candidate(doc, node, n, entry.proven) {
+			if !selector.matches_candidate(doc, node, entry.proven) {
 				continue;
 			}
 			note(&doc.styles, rule);
@@ -1266,6 +1332,37 @@ mod tests {
 	use std::rc::Rc;
 
 	use crate::{Document, ElementState, Tag, style::restyle};
+
+	#[test]
+	fn indexed_numeric_attributes_use_their_decimal_spelling() {
+		let mut doc = Document::new();
+		let tiny = -f64::from_bits(1);
+		let decimal = tiny.to_string();
+		let errors = doc.add_sheet(
+			"numeric.css",
+			&format!(
+				"[data-number='{decimal}']:has(> [data-end='42']) > [data-end='42'] {{ opacity: .5 }}"
+			),
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let parent = doc.create(Tag::Div);
+		let child = doc.create(Tag::Div);
+		doc.set_attr(parent, "data-number", tiny);
+		doc.set_attr(child, "data-end", 42);
+		doc.append(doc.body(), parent);
+		doc.append(parent, child);
+		restyle(&mut doc);
+
+		let rule = &doc.styles.sheets.last().unwrap().rules[0];
+		assert!(
+			doc.nodes[child]
+				.style
+				.cache
+				.matched
+				.iter()
+				.any(|m| Rc::ptr_eq(&m.rule, rule))
+		);
+	}
 
 	#[test]
 	fn indexed_subjects_match_the_full_selector() {

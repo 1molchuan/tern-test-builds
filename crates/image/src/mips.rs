@@ -12,7 +12,7 @@
 //! The common case, both sides even, averages four pixels with two packed
 //! 32-bit adds per pixel (two channels per add).
 
-use stencil_color::{PremulRgba8, Rgba8};
+use stencil_color::{PremulRgba8, Rgba8, sampling::taps};
 
 use crate::{Bitmap, PremulBitmap};
 
@@ -75,39 +75,6 @@ fn halve_even<P: Copy>(src: &[P], w: usize, load: impl Fn(P) -> PremulRgba8) -> 
 		}
 	}
 	out
-}
-
-/// One output pixel's footprint along an axis: the first source pixel and
-/// the weights (summing to 256) of it and the next two.
-#[derive(Clone, Copy)]
-struct Taps {
-	first:   usize,
-	weights: [u32; 3],
-}
-
-/// The footprints of `dst` output pixels over `src` source pixels
-/// (`src / dst` in `1..=2`): exact overlaps, rounded to 1/256 with the
-/// rounding error folded into the largest weight.
-fn taps(src: u32, dst: u32) -> Vec<Taps> {
-	let (src, dst) = (u64::from(src), u64::from(dst));
-	(0..dst)
-		.map(|i| {
-			// Output pixel `i` covers source `[i·src, (i+1)·src)` in units of
-			// 1/dst source pixels; source pixel `j` is `[j·dst, (j+1)·dst)`.
-			let (lo, hi) = (i * src, (i + 1) * src);
-			let first = lo / dst;
-			let mut weights = [0u32; 3];
-			for (k, weight) in weights.iter_mut().enumerate() {
-				let j = first + k as u64;
-				let overlap = hi.min((j + 1) * dst).saturating_sub(lo.max(j * dst));
-				*weight = u32::try_from((overlap * 256 + src / 2) / src).unwrap_or(256);
-			}
-			let sum: u32 = weights.iter().sum();
-			let largest = (0..3).max_by_key(|&k| weights[k]).unwrap_or(0);
-			weights[largest] = (weights[largest] + 256).saturating_sub(sum);
-			Taps { first: first as usize, weights }
-		})
-		.collect()
 }
 
 /// Any sides: each output pixel is the weighted sum over its `≤ 3 × 3`
@@ -225,6 +192,20 @@ mod tests {
 				assert!(level.pixels.iter().all(|&p| p == flat), "{w}×{h}");
 			}
 		}
+	}
+
+	#[test]
+	fn texture_mips_preserve_an_odd_premultiplied_edge() {
+		use stencil_color::sampling::next_mip;
+
+		let white = [255; 4];
+		let transparent = [0; 4];
+		let src = [transparent, transparent, white];
+		let (size, level) = next_mip(&src, [3, 1]).unwrap();
+		assert_eq!(size, [1, 1]);
+		let [r, g, b, a] = level[0];
+		assert!((84..=86).contains(&a));
+		assert_eq!([r, g, b], [a; 3]);
 	}
 
 	#[test]

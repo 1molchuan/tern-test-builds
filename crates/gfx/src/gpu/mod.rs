@@ -280,6 +280,11 @@ impl Device<Native> {
 	}
 }
 
+#[cfg(native)]
+const fn readback_len<B: Backend>(texture: &Texture<B>, rect: [u32; 4]) -> usize {
+	rect[2] as usize * rect[3] as usize * texture.format.texel_bytes() as usize
+}
+
 impl<B: Backend> Device<B> {
 	/// What the device can do.
 	#[must_use]
@@ -636,6 +641,13 @@ impl<B: Backend> Device<B> {
 	#[cfg(native)]
 	#[must_use]
 	pub fn read_texture(&self, texture: &Texture<B>, rect: [u32; 4]) -> Vec<u8> {
+		self
+			.try_read_texture(texture, rect)
+			.unwrap_or_else(|| vec![0; readback_len(texture, rect)])
+	}
+
+	#[cfg(native)]
+	pub(crate) fn try_read_texture(&self, texture: &Texture<B>, rect: [u32; 4]) -> Option<Vec<u8>> {
 		let sound = admit(
 			&self.0.faults,
 			texture.uses.contains(Uses::COPY_SRC)
@@ -647,14 +659,12 @@ impl<B: Backend> Device<B> {
 					.is_some_and(|end| end <= texture.size[1]),
 			format_args!("texture read: not made for it, or outside the texture"),
 		);
-		let len = rect[2] as usize * rect[3] as usize * texture.format.texel_bytes() as usize;
 		texture
 			.raw
 			.as_ref()
 			.filter(|_| sound)
 			.and_then(|raw| self.made(self.0.raw.read_texture(raw, rect)))
-			.filter(|texels| texels.len() == len)
-			.unwrap_or_else(|| vec![0; len])
+			.filter(|texels| texels.len() == readback_len(texture, rect))
 	}
 
 	/// A stopwatch of `laps` laps; `None` where passes cannot write

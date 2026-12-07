@@ -5,8 +5,8 @@
 
 use stencil_color::Rgba;
 use stencil_gfx::{
-	ConicGradient, FillRule, GlyphInstance, GlyphKey, Layer, LineStyle, LinearGradient, Mask, Paint,
-	RadialGradient, Radii, Rect, Scene, Shadow, Shape, ShapeSet, Size, Stop, Vec2,
+	FillRule, GlyphInstance, GlyphKey, Gradient, GradientGeometry, Layer, LineStyle, Mask, Paint,
+	Radii, Rect, Scene, Shadow, Shape, ShapeSet, Size, Spread, Stop, Vec2,
 };
 use stencil_math::Insets;
 use stencil_path::{Path, PathBuilder};
@@ -114,32 +114,22 @@ fn gradients() -> Scene {
 			for col in 0..6u32 {
 				let rect =
 					Rect::new(col as f32 * 212.0 + 4.0 + o, row as f32 * 198.0 + 4.0 + o, 204.0, 190.0);
-				let c = rect.origin() + Vec2::new(100.0, 90.0);
+				let center = rect.origin() + Vec2::new(100.0, 90.0);
 				let n = 3 + (row * 6 + col + pass * 5) % 14;
-				let repeating = col % 2 == 1;
-				let paint = match (row + col + pass) % 3 {
-					0 => Paint::Linear(LinearGradient {
-						start: rect.origin(),
-						end: rect.origin() + Vec2::new(150.0, 190.0),
-						stops: stops(n),
-						repeating,
-						tile: None,
-					}),
-					1 => Paint::Radial(RadialGradient {
-						center: c,
-						radius: Vec2::new(90.0, 60.0),
-						stops: stops(n),
-						repeating,
-						tile: None,
-					}),
-					_ => Paint::Conic(ConicGradient {
-						center: c,
-						angle: 0.3,
-						stops: stops(n),
-						repeating,
-						tile: None,
-					}),
+				let spread = if col % 2 == 1 {
+					Spread::RepeatStops
+				} else {
+					Spread::Pad
 				};
+				let geometry = match (row + col + pass) % 3 {
+					0 => GradientGeometry::Linear {
+						start: rect.origin(),
+						end:   rect.origin() + Vec2::new(150.0, 190.0),
+					},
+					1 => GradientGeometry::Elliptical { center, radius: Vec2::new(90.0, 60.0) },
+					_ => GradientGeometry::Conic { center, angle: 0.3 },
+				};
+				let paint = Paint::Gradient(Gradient::new(geometry, stops(n)).with_spread(spread));
 				scene.fill(rect, Radii::all(16.0), &paint);
 			}
 		}

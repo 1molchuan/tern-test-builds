@@ -21,7 +21,7 @@ stencil-color.workspace = true
 stencil-i18n.workspace = true
 stencil-math.workspace = true
 stencil-media.workspace = true
-stencil-svg.workspace = true
+stencil-xml.workspace = true
 # Font matching and fallback for characters the page fonts lack, as for the
 # UI's text.
 stencil-text.workspace = true
@@ -32,6 +32,7 @@ xutf.workspace = true
 [dev-dependencies]
 stencil-checkout.workspace = true
 stencil-image.workspace = true
+stencil-svg.workspace = true
 
 [lints]
 workspace = true

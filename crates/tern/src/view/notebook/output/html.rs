@@ -394,7 +394,7 @@ impl Builder<'_, '_> {
 			})
 			.collect::<Vec<_>>()
 			.join(";");
-		let (declarations, _) = css::parse_inline(&kept);
+		let declarations = css::parse_inline(&kept, None);
 		if !declarations.is_empty() {
 			self.ui.set_style(el, InlineStyle::from(declarations));
 		}

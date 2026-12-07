@@ -2,15 +2,21 @@
 
 use std::{borrow::Cow, iter, mem, ops::Range, ptr, sync::Arc};
 
+use kurbo::{
+	CubicBez, Line, ParamCurve, ParamCurveArclen, ParamCurveDeriv, Point, QuadBez, common::solve_itp,
+};
 use smallvec::SmallVec;
 use stencil_math::{Affine2, Rect, Vec2};
-use stencil_path::{LineCap, LineJoin, Path, PathBuilder, PathSink, Polylines};
+use stencil_path::{
+	DecorationGeometry, DecorationLine, DecorationStyle, LineCap, LineJoin, Path, PathBuilder,
+	PathSink, Seg,
+};
 use unicode_vo::{Orientation, char_orientation};
 
 use crate::{
 	Fill, Font, FontFamily, Group, ImageKind, ImageNode, Node, Options, Paint, PaintOrder, PathNode,
 	ShapeRendering, TextNode, TextRendering,
-	eval::{Placement, PointerEvents, ResolvedFill, ResolvedStroke, stroke_padding},
+	eval::{Placement, PointerEvents, ResolvedFill, ResolvedStroke, TextInk, stroke_padding},
 };
 
 /// One styled UTF-8 slice of the text supplied to a [`Typesetter`].
@@ -122,8 +128,8 @@ pub trait Typesetter: Send + Sync {
 	fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics;
 
 	/// Returns em ratios from the primary font at `size` for CSS length units.
-	fn length_metrics(&self, _font: &Font, _size: f32) -> crate::units::FontLengthMetrics {
-		crate::units::FontLengthMetrics::default()
+	fn length_metrics(&self, _font: &Font, _size: f32) -> stencil_css::FontLengthMetrics {
+		stencil_css::FontLengthMetrics::default()
 	}
 
 	/// Whether the selected face can return self-painted glyphs.
@@ -357,6 +363,8 @@ pub struct TextDecoration<P = Paint> {
 	pub overline:     bool,
 	/// Paint a line through the text.
 	pub line_through: bool,
+	/// Styles of the underline, overline, and strikeout respectively.
+	pub styles:       [DecorationStyle; 3],
 	/// Paint overrides on the underline, overline, and strikeout respectively.
 	pub paints:       [Option<DecorationPaint<P>>; 3],
 }
@@ -367,6 +375,7 @@ impl<P> Default for TextDecoration<P> {
 			underline:    false,
 			overline:     false,
 			line_through: false,
+			styles:       [DecorationStyle::Solid; 3],
 			paints:       [None, None, None],
 		}
 	}
@@ -381,21 +390,6 @@ pub struct DecorationPaint<P> {
 	pub stroke: Option<ResolvedStroke<P>>,
 }
 
-/// The decoration line whose geometry and paint are drawn together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DecorationLine {
-	/// A line below the baseline.
-	Underline,
-	/// A line above the capitals.
-	Overline,
-	/// A line through the glyphs.
-	LineThrough,
-}
-
-impl DecorationLine {
-	const ALL: [Self; 3] = [Self::Underline, Self::Overline, Self::LineThrough];
-}
-
 /// The initial position on a text path, resolved when that path is measured.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TextPathOffset {
@@ -406,10 +400,10 @@ pub enum TextPathOffset {
 }
 
 impl TextPathOffset {
-	fn resolve(self, length: f32) -> f32 {
+	fn resolve(self, length: f64) -> f64 {
 		match self {
-			Self::Length(distance) => distance,
-			Self::Percent(percent) => percent / 100.0 * length,
+			Self::Length(distance) => f64::from(distance),
+			Self::Percent(percent) => f64::from(percent) / 100.0 * length,
 		}
 	}
 }
@@ -469,6 +463,8 @@ pub struct TextSpanInput<P = Paint> {
 	pub fill:               Option<ResolvedFill<P>>,
 	/// Glyph stroke paint and geometry.
 	pub stroke:             Option<ResolvedStroke<P>>,
+	/// Extra CSS glyph ink from the evaluated host style.
+	pub ink:                TextInk,
 	/// Order in which fill and stroke are painted.
 	pub paint_order:        PaintOrder,
 	/// Opacity applied to the composited glyph outlines and decorations.
@@ -771,7 +767,7 @@ pub(crate) fn position_text<P>(
 					Some(TextPathEnd::Point(point)) => Some(point),
 					Some(TextPathEnd::Distance(distance)) => previous
 						.measured
-						.sample(previous.start_offset + distance)
+						.sample(previous.start_offset + f64::from(distance))
 						.map(|(point, _)| point),
 					None if vertical => Some(Vec2::ZERO),
 					None => previous
@@ -1234,14 +1230,81 @@ impl AlignmentBaseline {
 }
 
 struct PathSegment {
-	from:    Vec2,
-	tangent: Vec2,
-	start:   f32,
-	end:     f32,
+	curve:    CubicBez,
+	start:    f64,
+	length:   f64,
+	straight: bool,
+}
+
+impl PathSegment {
+	fn end(&self) -> f64 {
+		self.start + self.length
+	}
+
+	fn parameter_at(&self, distance: f64, accuracy: f64) -> f64 {
+		if distance <= self.start {
+			return 0.0;
+		}
+		if distance >= self.end() {
+			return 1.0;
+		}
+		let distance = distance - self.start;
+		// Use Kurbo's inverse-arclength strategy with the already measured total
+		// as the upper bracket. Integrate only the interval since the last probe.
+		// ITP computes a finite iteration budget in a u64. Do not request
+		// a parameter resolution finer than f64 can represent.
+		let epsilon = (accuracy / self.length).max(f64::EPSILON);
+		let intervals = 1.0 - epsilon.log2().ceil().min(0.0);
+		let accuracy = accuracy / intervals;
+		let mut previous_t = 0.0;
+		let mut previous_length = 0.0;
+		let residual = |t| {
+			let (range, sign) = if t >= previous_t {
+				(previous_t..t, 1.0)
+			} else {
+				(t..previous_t, -1.0)
+			};
+			previous_length += sign * self.curve.subsegment(range).arclen(accuracy);
+			previous_t = t;
+			previous_length - distance
+		};
+		solve_itp(residual, 0.0, 1.0, epsilon, 1, 0.2, -distance, self.length - distance)
+	}
+
+	fn sample(&self, distance: f64, accuracy: f64, reverse: bool) -> (Point, kurbo::Vec2) {
+		if self.straight {
+			// Inverting a linear cubic by distance is just the chord
+			// interpolation; the nonuniform parameterization need not be recovered
+			// for its frame.
+			let tangent = (self.curve.p3 - self.curve.p0) / self.length;
+			let point = if distance == self.end() {
+				self.curve.p3
+			} else {
+				self.curve.p0 + tangent * (distance - self.start)
+			};
+			return (point, tangent);
+		}
+		let t = self.parameter_at(distance, accuracy);
+		let derivative = self.curve.deriv();
+		let mut tangent = derivative.eval(t).to_vec2();
+		if tangent == kurbo::Vec2::ZERO {
+			// At a stationary point use the first nonzero term of the one-sided
+			// derivative. At an endpoint only the interior side exists.
+			let second = derivative.deriv();
+			tangent = second.eval(t).to_vec2();
+			if tangent == kurbo::Vec2::ZERO {
+				tangent = (second.p1 - second.p0) * 2.0;
+			} else if t == 1.0 || (t > 0.0 && reverse) {
+				tangent = -tangent;
+			}
+		}
+		(self.curve.eval(t), tangent / tangent.hypot())
+	}
 }
 
 struct MeasuredPath {
-	length:   f32,
+	length:   f64,
+	accuracy: f64,
 	segments: Vec<PathSegment>,
 	closed:   bool,
 	reverse:  bool,
@@ -1249,41 +1312,74 @@ struct MeasuredPath {
 
 impl MeasuredPath {
 	fn new(path: &Path, reverse: bool, transform: Affine2) -> Self {
-		let mut poly = Polylines::default();
-		let scale = transform
-			.matrix2
-			.x_axis
-			.length()
-			.max(transform.matrix2.y_axis.length());
-		// Limit tangent error on small paths as well as positional error
-		// on paths that are magnified by the text transform.
-		let bounds = path.bounds();
-		let tolerance = (bounds.w.max(bounds.h) / 8192.0).min(0.05 / scale.max(1.0));
-		path.flatten(tolerance, &mut poly);
+		let [sx, ky, kx, sy, ..] = transform.to_cols_array().map(f64::from);
+		// Keep usvg's geometric-mean scale but use half of an 8-bit coverage
+		// step for a pixel-wide edge as the arclength accuracy budget.
+		let accuracy = (0.5 / 256.0) / (sx.hypot(kx) * ky.hypot(sy)).sqrt().max(1.0);
+		let point = |p: Vec2| Point::new(f64::from(p.x), f64::from(p.y));
+		let linear = |start, end| {
+			let line = Line::new(start, end);
+			CubicBez::new(start, line.eval(0.33), line.eval(0.66), end)
+		};
 		let mut length = 0.0;
 		let mut segments = Vec::new();
-		for &range in &poly.ranges {
-			for edge in poly.points(range).windows(2) {
-				let delta = edge[1] - edge[0];
-				let distance = delta.length();
-				if distance > 0.0 && distance.is_finite() {
-					segments.push(PathSegment {
-						from:    edge[0],
-						tangent: delta / distance,
-						start:   length,
-						end:     length + distance,
-					});
-					length += distance;
-				}
+		let mut first = Point::ORIGIN;
+		let mut current = first;
+		let mut subpaths = 0;
+		let mut drawn = false;
+		let mut closed = false;
+		for &segment in path.segs() {
+			let (curve, straight) = match segment {
+				Seg::Move(p) => {
+					subpaths += usize::from(drawn);
+					drawn = false;
+					first = point(p);
+					current = first;
+					continue;
+				},
+				Seg::Line(p) => (linear(current, point(p)), true),
+				Seg::Quad(c, p) => (QuadBez::new(current, point(c), point(p)).raise(), false),
+				Seg::Cubic(a, b, p) => (CubicBez::new(current, point(a), point(b), point(p)), false),
+				Seg::Close => {
+					if !drawn {
+						continue;
+					}
+					subpaths += 1;
+					closed = true;
+					(linear(current, first), true)
+				},
+			};
+			drawn = segment != Seg::Close;
+			current = curve.p3;
+			let distance = if straight {
+				(curve.p3 - curve.p0).hypot()
+			} else {
+				curve.arclen(accuracy)
+			};
+			if distance > 0.0 {
+				segments.push(PathSegment { curve, start: length, length: distance, straight });
+				length += distance;
 			}
 		}
-		let closed = matches!(poly.ranges.as_slice(), [(_, _, true)]) && length > 0.0;
-		Self { length, segments, closed, reverse }
+		let closed = closed && subpaths + usize::from(drawn) == 1 && length > 0.0;
+		Self { length, accuracy, segments, closed, reverse }
+	}
+
+	const fn needs_warp(&self) -> bool {
+		match self.segments.as_slice() {
+			[] => false,
+			[segment] => !segment.straight,
+			_ => true,
+		}
 	}
 
 	// Extended by the endpoint tangents on open paths. The caller clips
 	// whole glyphs by their midpoint, not by their individual outline points.
-	fn sample(&self, distance: f32) -> Option<(Vec2, Vec2)> {
+	#[expect(clippy::cast_possible_truncation, reason = "glyph frames use f32 renderer coordinates")]
+	fn sample(&self, distance: f64) -> Option<(Vec2, Vec2)> {
+		if !distance.is_finite() {
+			return None;
+		}
 		let distance = if self.reverse {
 			self.length - distance
 		} else {
@@ -1294,24 +1390,23 @@ impl MeasuredPath {
 		} else {
 			distance
 		};
+		let clamped = distance.clamp(0.0, self.length);
 		let index = if self.reverse {
 			self
 				.segments
-				.partition_point(|segment| segment.end <= distance)
+				.partition_point(|segment| segment.end() <= clamped)
 		} else {
 			self
 				.segments
-				.partition_point(|segment| segment.end < distance)
+				.partition_point(|segment| segment.end() < clamped)
 		};
 		let segment = self.segments.get(index).or_else(|| self.segments.last())?;
-		let point = segment.from + segment.tangent * (distance - segment.start);
+		let (point, tangent) = segment.sample(clamped, self.accuracy, self.reverse);
+		let point = point + tangent * (distance - clamped);
+		let tangent = if self.reverse { -tangent } else { tangent };
 		Some((
-			point,
-			if self.reverse {
-				-segment.tangent
-			} else {
-				segment.tangent
-			},
+			Vec2::new(point.x as f32, point.y as f32),
+			Vec2::new(tangent.x as f32, tangent.y as f32),
 		))
 	}
 }
@@ -1319,14 +1414,16 @@ impl MeasuredPath {
 struct PathPlacement<'a> {
 	input:        &'a TextPathInput,
 	measured:     Arc<MeasuredPath>,
-	start_offset: f32,
+	start_offset: f64,
 }
 
 impl<'a> PathPlacement<'a> {
 	fn new(input: &'a TextPathInput, transform: Affine2) -> Self {
 		let measured = MeasuredPath::new(&input.path, input.reverse, transform);
 		let start_offset = match (input.start_offset, input.path_length) {
-			(TextPathOffset::Length(offset), Some(authored)) => offset * (measured.length / authored),
+			(TextPathOffset::Length(offset), Some(authored)) => {
+				f64::from(offset) * (measured.length / f64::from(authored))
+			},
 			(offset, _) => offset.resolve(measured.length),
 		};
 		Self {
@@ -1341,9 +1438,10 @@ impl<'a> PathPlacement<'a> {
 	}
 
 	fn mid_point(&self, at: f32, anchor: f32) -> Option<(Vec2, Vec2)> {
+		let at = f64::from(at);
 		let distance = self.start_offset + at;
 		let allowed = if self.measured.closed {
-			let min = anchor * self.measured.length;
+			let min = f64::from(anchor) * self.measured.length;
 			(min..=min + self.measured.length).contains(&at)
 		} else {
 			(0.0..=self.measured.length).contains(&distance)
@@ -1392,8 +1490,21 @@ impl GlyphFrame<'_> {
 }
 
 struct GlyphWarp {
-	path:  Arc<MeasuredPath>,
-	local: Affine2,
+	path:         Arc<MeasuredPath>,
+	start_offset: f64,
+	local:        Affine2,
+}
+
+impl GlyphWarp {
+	fn sink<'a>(&'a self, sink: &'a mut dyn PathSink) -> WarpSink<'a> {
+		WarpSink { warp: self, sink, from: Vec2::ZERO, first: Vec2::ZERO }
+	}
+
+	fn outline(&self, path: &Path) -> Option<Path> {
+		let mut warped = PathBuilder::default();
+		path.emit(&mut self.sink(&mut warped));
+		warped.finish()
+	}
 }
 
 struct WarpSink<'a> {
@@ -1405,11 +1516,14 @@ struct WarpSink<'a> {
 
 impl WarpSink<'_> {
 	fn point(&self, p: Vec2) -> Vec2 {
-		let (base, tangent) = self
+		let Some((base, tangent)) = self
 			.warp
 			.path
-			.sample(p.x)
-			.expect("a placed path has length");
+			.sample(self.warp.start_offset + f64::from(p.x))
+		else {
+			// An invalid outline coordinate cannot be mapped onto the path.
+			return p;
+		};
 		base + tangent.perp() * p.y
 	}
 
@@ -1487,15 +1601,21 @@ impl Placed {
 		warps: &[GlyphWarp],
 		sink: &mut dyn PathSink,
 	) {
-		let PlacedKind::Glyph { face, glyph, warp } = self.kind else {
-			return;
-		};
-		if let Some(warp) = warp {
-			let mut sink = WarpSink { warp: &warps[warp], sink, from: Vec2::ZERO, first: Vec2::ZERO };
-			shaping.outline(face, glyph, size, Affine2::IDENTITY, &mut sink);
-		} else {
-			shaping.outline(face, glyph, size, self.frame, sink);
+		if let Some(glyph) = self.contour(size, warps) {
+			glyph.outline(shaping, sink);
 		}
+	}
+
+	fn contour<'a>(&self, size: f32, warps: &'a [GlyphWarp]) -> Option<GlyphContour<'a>> {
+		let PlacedKind::Glyph { face, glyph, warp } = self.kind else {
+			return None;
+		};
+		Some(GlyphContour {
+			positioned: PositionedGlyph { glyph, placement: self.frame },
+			face,
+			size,
+			warp: warp.map(|i| &warps[i]),
+		})
 	}
 }
 
@@ -1617,16 +1737,14 @@ impl PositionedText {
 				};
 				let warp = placement
 					.path
-					.filter(|path| path.input.stretch && path.measured.segments.len() > 1)
+					.filter(|path| path.input.stretch && path.measured.needs_warp())
 					.map(|path| {
 						let index = self.warps.len();
-						let at = Vec2::new(
-							path.start_offset + placement.at.x + path_inline * cluster.scale,
-							placement.at.y,
-						);
+						let at = Vec2::new(placement.at.x + path_inline * cluster.scale, placement.at.y);
 						self.warps.push(GlyphWarp {
-							path:  Arc::clone(&path.measured),
-							local: Affine2::from_translation(at)
+							path:         Arc::clone(&path.measured),
+							start_offset: path.start_offset,
+							local:        Affine2::from_translation(at)
 								* placement.rotation.unwrap_or_default()
 								* local,
 						});
@@ -1646,6 +1764,36 @@ impl PositionedText {
 	/// Returns the local text bounds for resolving object-bounding-box paints.
 	pub(crate) fn bounding_box(&self) -> Rect {
 		self.bounds.unwrap_or(Rect::ZERO)
+	}
+
+	/// Changes the output transform after measuring all typographic cells.
+	pub(crate) fn set_absolute(&mut self, absolute: Affine2) {
+		self.abs_transform = absolute;
+		self.abs_bounds = None;
+		for placed in &self.placements {
+			if let PlacedKind::Cluster { bounds, .. } = placed.kind {
+				include_rect(&mut self.abs_bounds, bounds.transform(&(absolute * placed.frame)));
+			}
+		}
+	}
+
+	/// Typographic cells plus their continuous stroke, before the owning
+	/// element's transform is applied.
+	pub(crate) fn stroke_reference_bounds(&self, mut width: impl FnMut(usize) -> f32) -> Rect {
+		let mut bounds = self.bounds;
+		let (mut previous, mut pad) = (usize::MAX, 0.0);
+		for placed in &self.placements {
+			if let PlacedKind::Cluster { bounds: cell, .. } = placed.kind {
+				if placed.span != previous {
+					previous = placed.span;
+					pad = 0.5 * width(previous);
+				}
+				if pad > 0.0 {
+					include_rect(&mut bounds, cell.outset(pad).transform(&placed.frame));
+				}
+			}
+		}
+		bounds.unwrap_or(Rect::ZERO)
 	}
 
 	/// Outlines the positioned glyphs and merges consecutive ones with the same
@@ -1705,7 +1853,7 @@ impl PositionedText {
 					}
 				},
 				PlacedKind::Cluster { width, join, decoration_shift, .. }
-					if span.decoration.has_lines() =>
+					if !clip_only && span.decoration.has_lines() =>
 				{
 					let metrics = self.metrics[placed.span]
 						.expect("decorations have metrics")
@@ -1806,7 +1954,7 @@ impl<'a, N: Copy, P> TextStep<'a, N, P> {
 		let input = self.input;
 		let sources = self.sources;
 		layout.placements.iter().filter_map(move |placed| {
-			let PlacedKind::Cluster { width, bounds, decoration_shift, .. } = placed.kind else {
+			let PlacedKind::Cluster { width, bounds, join, decoration_shift } = placed.kind else {
 				return None;
 			};
 			let metrics = layout.metrics[placed.span]
@@ -1819,8 +1967,49 @@ impl<'a, N: Copy, P> TextStep<'a, N, P> {
 				width,
 				metrics,
 				bounds,
+				join,
 				decoration_shift,
 			})
+		})
+	}
+
+	/// Visits one kind of painted decoration. Collinear clusters in a span
+	/// share a rule so a dash or wave does not restart at every glyph.
+	pub fn decorations(
+		&self,
+		line: DecorationLine,
+	) -> impl Iterator<Item = (&'a TextSpanInput<P>, PositionedDecoration)> {
+		let mut clusters = self
+			.clusters()
+			.take_while(move |_| !self.clip_only)
+			.peekable();
+		iter::from_fn(move || {
+			loop {
+				let first = clusters.next()?;
+				if !first.span.visible || !first.span.decoration.contains(line) {
+					continue;
+				}
+				let frame = decoration_frame(first.placement, first.decoration_shift);
+				let mut width = first.width;
+				if first.join {
+					while let Some(next) = clusters.peek() {
+						let next_frame = decoration_frame(next.placement, next.decoration_shift);
+						if !next.join
+							|| !ptr::eq(first.span, next.span)
+							|| !decoration_adjoins(frame, width, next_frame, next.width)
+						{
+							break;
+						}
+						width += next.width;
+						clusters.next();
+					}
+				}
+				if let Some(decoration) =
+					positioned_decoration(&first.span.decoration, frame, width, first.metrics, line)
+				{
+					return Some((first.span, decoration));
+				}
+			}
 		})
 	}
 }
@@ -1849,15 +2038,15 @@ impl<N, P> GlyphRun<'_, N, P> {
 	/// Visits glyphs with their sized baseline frames, including a path tangent
 	/// or authored rotation.
 	pub fn glyphs(&self) -> impl Iterator<Item = PositionedGlyph> + '_ {
+		self.contours().map(|glyph| glyph.positioned)
+	}
+
+	/// Visits individual glyphs with access to warped text-path contours.
+	pub fn contours(&self) -> impl Iterator<Item = GlyphContour<'_>> + '_ {
 		self
 			.placements
 			.iter()
-			.filter_map(|placed| match placed.kind {
-				PlacedKind::Glyph { glyph, .. } => {
-					Some(PositionedGlyph { glyph, placement: placed.frame })
-				},
-				PlacedKind::Cluster { .. } => None,
-			})
+			.filter_map(|placed| placed.contour(self.span.font_size, self.warps))
 	}
 
 	/// Appends the run's glyph contours, for sinks that cannot use them
@@ -1879,6 +2068,43 @@ pub struct PositionedGlyph {
 	pub placement: Affine2,
 }
 
+/// One glyph's placement and access to its stretched text-path geometry.
+pub struct GlyphContour<'a> {
+	/// The affine baseline frame, also used to place color glyph images.
+	pub positioned: PositionedGlyph,
+	face:           u32,
+	size:           f32,
+	warp:           Option<&'a GlyphWarp>,
+}
+
+impl GlyphContour<'_> {
+	/// Appends this glyph's outline in the local SVG coordinate space.
+	pub fn outline(&self, shaping: &mut (impl Shaper + ?Sized), path: &mut dyn PathSink) {
+		let PositionedGlyph { glyph, placement } = self.positioned;
+		if let Some(warp) = self.warp {
+			shaping.outline(self.face, glyph, self.size, Affine2::IDENTITY, &mut warp.sink(path));
+		} else {
+			shaping.outline(self.face, glyph, self.size, placement, path);
+		}
+	}
+
+	/// Warps palette outlines for `textPath method="stretch"`, if needed,
+	/// returning the placement of the resulting paths.
+	pub fn place_color_layers(&self, layers: &mut Vec<ColorGlyphLayer>) -> Affine2 {
+		let Some(warp) = self.warp else {
+			return self.positioned.placement;
+		};
+		layers.retain_mut(|layer| {
+			let Some(path) = warp.outline(&layer.path) else {
+				return false;
+			};
+			layer.path = path;
+			true
+		});
+		Affine2::IDENTITY
+	}
+}
+
 /// A typographic cluster and any text decoration attached to it.
 pub struct TextCluster<'a, N, P> {
 	/// The computed span, including paints and decorations.
@@ -1891,6 +2117,7 @@ pub struct TextCluster<'a, N, P> {
 	pub width:        f32,
 	metrics:          TypesetMetrics,
 	bounds:           Rect,
+	join:             bool,
 	decoration_shift: f32,
 }
 
@@ -1900,50 +2127,34 @@ impl<N, P> TextCluster<'_, N, P> {
 		self.bounds
 	}
 
-	/// Returns this line's fill and stroke, which can differ from the glyph
-	/// paint.
-	pub fn decoration_paint(
-		&self,
-		line: DecorationLine,
-	) -> (Option<&ResolvedFill<P>>, Option<&ResolvedStroke<P>>) {
-		self.span.decoration_paint(line)
-	}
-
 	/// Visits underline and overline geometry below glyphs and strikeout
 	/// geometry above them.
-	pub fn decorations(&self) -> impl Iterator<Item = DecorationQuad> {
-		decoration_quads(
-			&self.span.decoration,
-			decoration_frame(self.placement, self.decoration_shift),
-			self.width,
-			self.metrics,
-		)
-		.into_iter()
-		.flatten()
+	pub fn decorations(&self) -> impl Iterator<Item = PositionedDecoration> {
+		let frame = decoration_frame(self.placement, self.decoration_shift);
+		DecorationLine::ALL.into_iter().filter_map(move |line| {
+			positioned_decoration(&self.span.decoration, frame, self.width, self.metrics, line)
+		})
 	}
 }
 
-/// A positioned text-decoration rectangle, which may be rotated.
+/// A decoration rule positioned in the text's local coordinate space.
 #[derive(Clone, Copy, Debug)]
-pub struct DecorationQuad {
-	/// Corners in local SVG coordinates, starting at the baseline-space top
-	/// left.
-	pub points:        [Vec2; 4],
-	/// Whether the decoration is drawn before the glyphs, rather than over them.
-	pub before_glyphs: bool,
-	/// The line whose paint is drawn with this rectangle.
-	pub line:          DecorationLine,
+pub struct PositionedDecoration {
+	/// The line whose paint is drawn with this geometry.
+	pub line: DecorationLine,
+	frame:    Affine2,
+	geometry: DecorationGeometry,
 }
 
-impl DecorationQuad {
-	/// Appends the rectangle as a closed path, leaving glyph outlines untouched.
+impl PositionedDecoration {
+	/// Appends the closed contours of the decoration.
 	pub fn append_to(self, path: &mut dyn PathSink) {
-		let [a, b, c, d] = self.points;
-		path.move_to(a);
-		path.line_to(b);
-		path.line_to(c);
-		path.line_to(d);
-		path.close();
+		self.geometry.append_to(self.frame, path);
+	}
+
+	/// Bounds of the decoration band after an extra outer transform.
+	pub fn bounds(self, outer: Affine2) -> Rect {
+		self.geometry.band().transform(&(outer * self.frame))
 	}
 }
 
@@ -1956,23 +2167,20 @@ fn adjoining(end: Vec2, start: Vec2) -> bool {
 	(end - start).length_squared() < 1e-8
 }
 
-fn decoration_quads<P>(
-	lines: &TextDecoration<P>,
-	frame: Affine2,
-	width: f32,
-	metrics: TypesetMetrics,
-) -> [Option<DecorationQuad>; 3] {
-	DecorationLine::ALL.map(|line| decoration_quad(lines, frame, width, metrics, line))
+fn decoration_adjoins(frame: Affine2, width: f32, next: Affine2, next_width: f32) -> bool {
+	width.signum() == next_width.signum()
+		&& frame.matrix2 == next.matrix2
+		&& adjoining(frame.transform_point2(Vec2::new(width, 0.0)), next.translation)
 }
 
-fn decoration_quad<P>(
+fn positioned_decoration<P>(
 	lines: &TextDecoration<P>,
 	frame: Affine2,
 	width: f32,
 	metrics: TypesetMetrics,
 	line: DecorationLine,
-) -> Option<DecorationQuad> {
-	if width == 0.0 || !lines.contains(line) {
+) -> Option<PositionedDecoration> {
+	if !lines.contains(line) {
 		return None;
 	}
 	let (offset, thickness) = match line {
@@ -1980,18 +2188,8 @@ fn decoration_quad<P>(
 		DecorationLine::Overline => (-metrics.ascent, metrics.underline_thickness),
 		DecorationLine::LineThrough => (-metrics.strikeout_position, metrics.strikeout_thickness),
 	};
-	let top = offset - thickness * 0.5;
-	let bottom = offset + thickness * 0.5;
-	let left = width.min(0.0);
-	let right = width.max(0.0);
-	let points = [
-		Vec2::new(left, top),
-		Vec2::new(right, top),
-		Vec2::new(right, bottom),
-		Vec2::new(left, bottom),
-	]
-	.map(|point| frame.transform_point2(point));
-	Some(DecorationQuad { points, before_glyphs: line != DecorationLine::LineThrough, line })
+	let geometry = DecorationGeometry::new(lines.styles[line as usize], width, offset, thickness)?;
+	Some(PositionedDecoration { line, frame, geometry })
 }
 
 fn include_rect(bounds: &mut Option<Rect>, rect: Rect) {
@@ -2027,7 +2225,8 @@ fn same_span_paint(a: &TextSpanInput, b: &TextSpanInput) -> bool {
 }
 
 impl<P> TextSpanInput<P> {
-	pub(crate) fn decoration_paint(
+	/// Returns the resolved fill and stroke of this decoration line.
+	pub fn decoration_paint(
 		&self,
 		line: DecorationLine,
 	) -> (Option<&ResolvedFill<P>>, Option<&ResolvedStroke<P>>) {
@@ -2118,11 +2317,11 @@ impl PaintBatch {
 				&& join
 				&& let Some(run) = &mut self.runs[line as usize]
 			{
-				let end = run.frame.transform_point2(Vec2::new(run.width, 0.0));
+				let previous = &input.spans[run.span];
 				if run.metrics == next.metrics
-					&& run.frame.matrix2 == next.frame.matrix2
-					&& adjoining(end, next.frame.translation)
-					&& same_decoration_paint(&input.spans[run.span], line, span, line)
+					&& decoration_adjoins(run.frame, run.width, next.frame, next.width)
+					&& previous.decoration.styles[line as usize] == span.decoration.styles[line as usize]
+					&& same_decoration_paint(previous, line, span, line)
 				{
 					run.width += next.width;
 					continue;
@@ -2138,7 +2337,8 @@ impl PaintBatch {
 			return;
 		};
 		let span = &input.spans[run.span];
-		let Some(quad) = decoration_quad(&span.decoration, run.frame, run.width, run.metrics, line)
+		let Some(decoration) =
+			positioned_decoration(&span.decoration, run.frame, run.width, run.metrics, line)
 		else {
 			return;
 		};
@@ -2153,7 +2353,7 @@ impl PaintBatch {
 			});
 		}
 		let batch = self.decorations.last_mut().unwrap();
-		quad.append_to(if quad.before_glyphs {
+		decoration.append_to(if line.before_glyphs() {
 			&mut batch.below
 		} else {
 			&mut batch.above
@@ -2198,20 +2398,16 @@ impl PaintBatch {
 				let mut group = Group { transform, abs_transform, ..Group::default() };
 				for layer in layers {
 					let data = if let Some(warp) = warp {
-						let mut path = PathBuilder::default();
-						layer.path.emit(&mut WarpSink {
-							warp,
-							sink: &mut path,
-							from: Vec2::ZERO,
-							first: Vec2::ZERO,
-						});
-						let Some(path) = path.finish() else { continue };
+						let Some(path) = warp.outline(&layer.path) else {
+							continue;
+						};
 						path
 					} else {
 						layer.path
 					};
 					let bounds = data.tight_bounds();
 					group.children.push(Node::Path(Box::new(PathNode {
+						axis_raster: None,
 						id: String::new(),
 						visible: true,
 						fill: Some(layer.fill),
@@ -2329,6 +2525,7 @@ fn path_node(
 		bounds.outset(stroke_padding(style.width, style.cap == LineCap::Square, miter))
 	});
 	Some(PathNode {
+		axis_raster: None,
 		id: String::new(),
 		visible: span.visible,
 		fill: fill.map(|fill| Fill {
@@ -2349,7 +2546,6 @@ fn path_node(
 #[cfg(test)]
 pub(crate) mod tests {
 	use stencil_color::Rgb8;
-	use stencil_path::Seg;
 
 	use super::*;
 	use crate::Color;
@@ -2503,14 +2699,7 @@ pub(crate) mod tests {
 					};
 					get(*b"wght", f32::from(style.font.weight.0)) / 100.0
 						+ get(*b"wdth", style.font.stretch_percent.unwrap_or(100.0)) / 10.0
-						- get(
-							*b"slnt",
-							if style.font.style == crate::FontStyle::Oblique {
-								-14.0
-							} else {
-								0.0
-							},
-						)
+						- get(*b"slnt", -style.font.oblique_angle.unwrap_or(0.0))
 				} else {
 					10.0
 				};
@@ -2650,6 +2839,7 @@ pub(crate) mod tests {
 			visible: true,
 			fill: Some(fill(Rgb8::BLACK)),
 			stroke: None,
+			ink: TextInk::default(),
 			paint_order: PaintOrder::default(),
 			opacity: 1.0,
 			text_anchor: TextAnchor::Start,
@@ -2669,7 +2859,7 @@ pub(crate) mod tests {
 
 	fn read_tree(svg: &str) -> crate::Tree {
 		let options = Options { typesetter: Some(Arc::new(TestTypesetter)), ..Options::default() };
-		let doc = crate::xml::Document::parse(svg).unwrap();
+		let doc = stencil_xml::Document::parse(svg).unwrap();
 		crate::Tree::from_xml(&doc, &options).unwrap()
 	}
 
@@ -3018,6 +3208,33 @@ pub(crate) mod tests {
 	}
 
 	#[test]
+	fn inherited_decoration_styles_follow_glyph_rotation_and_outer_transform() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+				<g transform="translate(4 8) scale(2 3)">
+					<text x="10" y="20" rotate="90" style="text-decoration: underline double red"><tspan
+						style="text-decoration: overline wavy blue">A</tspan></text>
+				</g>
+			</svg>"#,
+		);
+		let mut outlines = paths(text_in(tree.root()).unwrap());
+		let underline = outlines.next().unwrap();
+		let overline = outlines.next().unwrap();
+		assert_starts(starts(underline), &[(11.0, 20.0), (7.0, 20.0)]);
+		assert_starts(starts(underline).map(|p| underline.abs_transform.transform_point2(p)), &[
+			(26.0, 68.0),
+			(18.0, 68.0),
+		]);
+		assert!(
+			overline
+				.data
+				.segs()
+				.iter()
+				.any(|segment| matches!(segment, Seg::Quad(..)))
+		);
+	}
+
+	#[test]
 	fn vertical_text_uses_upright_origins_and_advances_between_sideways_glyphs() {
 		let text = draw(&TextInput {
 			full_text: "a字b".into(),
@@ -3110,7 +3327,7 @@ pub(crate) mod tests {
 			</text></g>
 		</svg>"#;
 		let options = Options { typesetter: Some(Arc::new(TestTypesetter)), ..Options::default() };
-		let doc = crate::xml::Document::parse(svg).unwrap();
+		let doc = stencil_xml::Document::parse(svg).unwrap();
 		let tree = crate::Tree::from_xml(&doc, &options).unwrap();
 		let text = text_in(tree.root()).unwrap();
 		let paths: Vec<_> = paths(text).collect();
@@ -3488,6 +3705,59 @@ pub(crate) mod tests {
 	}
 
 	#[test]
+	fn curved_text_path_samples_analytical_points_and_tangents() {
+		let mut builder = PathBuilder::default();
+		builder.parse("M0 0 C0 80 80 80 80 0");
+		let path = builder.finish().unwrap();
+		let transform = Affine2::from_scale(Vec2::splat(8192.0));
+		let measured = MeasuredPath::new(&path, false, transform);
+		// This symmetric cubic is at (40, 60), heading right, halfway along.
+		let (mid, mid_tangent) = measured.sample(measured.length * 0.5).unwrap();
+		assert_starts([mid, mid_tangent].into_iter(), &[(40.0, 60.0), (1.0, 0.0)]);
+		let (start, start_tangent) = measured.sample(-5.0).unwrap();
+		let (end, end_tangent) = measured.sample(measured.length + 5.0).unwrap();
+		assert_eq!((start, start_tangent), (Vec2::new(0.0, -5.0), Vec2::Y));
+		assert_eq!((end, end_tangent), (Vec2::new(80.0, -5.0), -Vec2::Y));
+	}
+
+	#[test]
+	fn text_path_stationary_endpoints_keep_one_sided_tangents_under_reversal() {
+		let mut builder = PathBuilder::default();
+		builder.parse("M0 0 C0 0 0 10 5 10 C10 10 10 10 10 10");
+		let path = builder.finish().unwrap();
+		let measured = MeasuredPath::new(&path, true, Affine2::IDENTITY);
+		let (start, start_tangent) = measured.sample(-2.0).unwrap();
+		let (end, end_tangent) = measured.sample(measured.length + 2.0).unwrap();
+		assert_eq!((start, start_tangent), (Vec2::new(12.0, 10.0), -Vec2::X));
+		assert_eq!((end, end_tangent), (Vec2::new(0.0, -2.0), -Vec2::Y));
+	}
+
+	#[test]
+	fn closed_subpath_does_not_wrap_or_join_across_a_following_move() {
+		let mut builder = PathBuilder::default();
+		builder.parse("M0 0 H10 Z M30 0 V10");
+		let path = builder.finish().unwrap();
+		let forward = MeasuredPath::new(&path, false, Affine2::IDENTITY);
+		let reverse = MeasuredPath::new(&path, true, Affine2::IDENTITY);
+		assert_eq!(forward.sample(20.0), Some((Vec2::ZERO, -Vec2::X)));
+		assert_eq!(reverse.sample(10.0), Some((Vec2::new(30.0, 0.0), -Vec2::Y)));
+		assert_eq!(forward.sample(35.0), Some((Vec2::new(30.0, 15.0), Vec2::Y)));
+	}
+
+	#[test]
+	fn stretch_warps_outlines_on_a_single_cubic() {
+		let tree = read_tree(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+			<text><textPath path="M20 20 C20 60 60 60 60 20" method="stretch">A</textPath></text>
+		</svg>"#,
+		);
+		// The glyph starts four units above its baseline. Its outline starts on
+		// the normal at the path origin, not on the tangent at the glyph
+		// midpoint.
+		assert_starts(paths(text_in(tree.root()).unwrap()).flat_map(starts), &[(24.0, 20.0)]);
+	}
+
+	#[test]
 	fn text_path_glyph_spacing_and_normal_offsets_scale_with_the_path() {
 		let layout = |curve, scale: f32| {
 			let mut path = PathBuilder::default();
@@ -3511,7 +3781,8 @@ pub(crate) mod tests {
 				..TextInput::default()
 			};
 			let mut shaping = SharedShaper::new(&TestTypesetter, "sans-serif");
-			position_text(&input, &mut shaping, Affine2::IDENTITY, false).unwrap()
+			let device_transform = Affine2::from_scale(Vec2::splat(scale.recip()));
+			position_text(&input, &mut shaping, device_transform, false).unwrap()
 		};
 		let large = layout("M20 73 C35 108 85 108 100 73 C115 38 165 38 180 73", 1.0);
 		let small = layout("M.2 .73 C.35 1.08 .85 1.08 1 .73 C1.15 .38 1.65 .38 1.8 .73", 0.01);
@@ -3769,7 +4040,7 @@ pub(crate) mod tests {
 	fn explicit_font_axes_override_matching_and_normal_inherits_no_axes() {
 		let tree = read_tree(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
-			<text font-family="Axis Test" font-weight="400" font-stretch="83%" font-style="oblique" y="20"
+			<text font-family="Axis Test" font-weight="400" font-stretch="83%" font-style="oblique 9deg" y="20"
 				font-variation-settings="'wght' 800, 'wght' 200, 'wdth' 50, 'slnt' -3">
 				A<tspan font-weight="bolder" font-variation-settings="normal">B</tspan>CD
 			</text>
@@ -3779,8 +4050,8 @@ pub(crate) mod tests {
 		assert_starts(paths(text).flat_map(starts), &[
 			(0.0, 16.0),
 			(10.0, 16.0),
-			(39.3, 16.0),
-			(49.3, 16.0),
+			(34.3, 16.0),
+			(44.3, 16.0),
 		]);
 	}
 

@@ -120,7 +120,7 @@ pub(super) fn align_and_position_item(
 	// Percentages of the item's styles resolve against its grid area.
 	let containing_block_size = grid_area_size;
 
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let item_overflow = style.overflow;
 	let is_replaced = style.is_replaced();
 	// Fall back to the container's justify-items/align-items if unset (`None`)

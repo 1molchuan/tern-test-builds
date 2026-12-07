@@ -7470,6 +7470,7 @@ dependencies = [
  "stencil-color",
  "stencil-i18n",
  "stencil-math",
+ "stencil-path",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7561,6 +7562,7 @@ dependencies = [
  "stencil-media",
  "stencil-svg",
  "stencil-text",
+ "stencil-xml",
  "thiserror 2.0.21",
  "tracing",
  "xutf",
@@ -7584,6 +7586,7 @@ dependencies = [
  "stencil-theme-geist",
  "stencil-thread",
  "stencil-ui",
+ "stencil-xml",
  "tracing",
 ]
 
@@ -8075,6 +8078,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "stencil-color",
+ "stencil-css",
  "stencil-gfx",
  "stencil-image",
  "stencil-math",
@@ -8234,6 +8238,7 @@ name = "stencil-path"
 version = "0.1.0"
 dependencies = [
  "stencil-math",
+ "tiny-skia-path",
 ]
 
 [[package]]
@@ -8570,6 +8575,7 @@ dependencies = [
  "stencil-ui",
  "stencil-ui-loaders",
  "stencil-webview",
+ "stencil-xml",
  "tiny-skia",
  "tracing",
  "xutf",
@@ -8581,6 +8587,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "flate2",
+ "kurbo",
  "smallvec",
  "stencil-color",
  "stencil-css",
@@ -8588,6 +8595,7 @@ dependencies = [
  "stencil-hash",
  "stencil-math",
  "stencil-path",
+ "stencil-xml",
  "thiserror 2.0.21",
  "tracing",
  "unicode-vo",
@@ -8613,11 +8621,14 @@ name = "stencil-svg-raster"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "parking_lot",
+ "smallvec",
  "stencil-color",
  "stencil-i18n",
  "stencil-math",
  "stencil-path",
  "stencil-svg",
+ "stencil-xml",
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",
@@ -8946,6 +8957,7 @@ dependencies = [
  "skrifa",
  "smallvec",
  "stencil-color",
+ "stencil-css",
  "stencil-gfx",
  "stencil-hash",
  "stencil-i18n",
@@ -8955,6 +8967,7 @@ dependencies = [
  "stencil-svg",
  "stencil-svg-raster",
  "stencil-thread",
+ "stencil-xml",
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",
@@ -9042,6 +9055,7 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
+ "bytemuck",
  "flume",
  "hashbrown 0.17.1",
  "parking_lot",
@@ -9068,6 +9082,7 @@ dependencies = [
  "stencil-textbuf",
  "stencil-thread",
  "stencil-ui",
+ "stencil-xml",
  "tiny-skia",
  "tracing",
  "web-time",
@@ -9166,6 +9181,14 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "stencil-xml"
+version = "0.1.0"
+dependencies = [
+ "stencil-hash",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

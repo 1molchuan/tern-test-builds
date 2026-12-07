@@ -60,7 +60,9 @@ use stencil_kit::{
 use stencil_math::{Rect, Size, Vec2};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
+use stencil_ui::{
+	Component, Event, InlineStyle, NodeId, SvgElement, Tag, Ui, css::Property as P, ui,
+};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
@@ -929,7 +931,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	}
 	ui.toggle_class(plot.frame, "on", true);
 	for layer in &scene.layers {
-		let g = ui.create(Tag::G);
+		let g = ui.create(Tag::SvgElement(SvgElement::G));
 		ui.append(plot.layers, g);
 		ui.style(g).var("--c", &layer.color);
 		for (d, class) in
@@ -938,7 +940,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			if d.is_empty() {
 				continue;
 			}
-			let path = ui.create(Tag::Path);
+			let path = ui.create(Tag::SvgElement(SvgElement::Path));
 			ui.add_class(path, class);
 			ui.set_attr(path, "d", d.clone());
 			ui.set_attr(path, "stroke", layer.color.clone());
@@ -958,9 +960,9 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	            rotate: Option<f32>,
 	            s: &str,
 	            class: &str| {
-		let g = ui.create(Tag::G);
+		let g = ui.create(Tag::SvgElement(SvgElement::G));
 		ui.append(parent, g);
-		let t = ui.create(Tag::Text);
+		let t = ui.create(Tag::SvgElement(SvgElement::Text));
 		ui.add_class(t, class);
 		ui.set_attr(t, "text-anchor", anchor.to_owned());
 		if let Some(deg) = rotate {

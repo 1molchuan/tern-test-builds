@@ -28,6 +28,31 @@ body{margin:0;font:400 14px/1.5 var(--sans);color:var(--t1);background:var(--pag
 "#;
 
 #[test]
+fn a_dense_svg_background_repeats_to_its_far_edge() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"dense-background.css",
+		r#"body{margin:0}
+		 .grid{width:144px;height:144px;background-size:2px 2px;
+		 background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect width='2' height='2' fill='red'/></svg>");}"#,
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(144.0, 144.0, 1.0);
+	let grid = doc.create(Tag::Div);
+	doc.add_class(grid, "grid");
+	doc.append(doc.body(), grid);
+	doc.flush();
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 144, 144, 1.0, Rgba::WHITE);
+	assert_eq!(image.pixel(20, 20), Rgba8([255, 0, 0, 255]));
+	assert_eq!(image.pixel(141, 141), Rgba8([255, 0, 0, 255]));
+}
+
+#[test]
 fn renders_page_components() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");
@@ -320,6 +345,46 @@ fn hidden_elements_paint_no_backdrop() {
 	assert_ne!(line_at(&mut doc, 0.0), Rgba8([0, 0, 0, 255]), "a shown glass blurs the line");
 	doc.add_class(wrap, "off");
 	assert_eq!(line_at(&mut doc, 16.0), Rgba8([0, 0, 0, 255]), "a hidden glass leaves it sharp");
+}
+
+#[test]
+fn ordinary_meter_fill_clip_agrees_with_hit_testing() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = Document::new();
+	let errors = doc.add_sheet(
+		"meter.css",
+		"body{margin:0}
+		 .track{width:80px;height:20px;background:#000}
+		 .fill{width:100%;height:100%;background:#fff;clip-path:inset(0 50% 0 0)}
+		 .path{clip-path:polygon(0 0,50% 0,50% 100%,0 100%)}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.set_viewport(80.0, 40.0, 1.0);
+	for is_path in [false, true] {
+		let track = doc.create(Tag::Div);
+		let fill = doc.create(Tag::Div);
+		doc.add_class(track, "track");
+		doc.add_class(fill, "fill");
+		if is_path {
+			doc.add_class(fill, "path");
+		}
+		doc.append(doc.body(), track);
+		doc.append(track, fill);
+		doc.flush();
+		let y = if is_path { 30.0 } else { 10.0 };
+		assert_eq!(doc.hit_test(20.0, y), Some(fill));
+		assert_eq!(doc.hit_test(60.0, y), Some(track));
+	}
+	let scene = doc.scene(&gpu, &mut renderer).clone();
+	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 80, 40, 1.0, Rgba::WHITE);
+	for y in [10, 30] {
+		assert_eq!(image.pixel(20, y), Rgba8([255; 4]));
+		assert_eq!(image.pixel(60, y), Rgba8([0, 0, 0, 255]));
+	}
 }
 
 /// A round glass at fractional positions over a translucent page leaves the

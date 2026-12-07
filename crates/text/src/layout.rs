@@ -23,7 +23,10 @@ use crate::{
 	breaks::{self, Break},
 	fonts::{FontMetrics, FontSystem, LineHeight, Resolved, TextStyle},
 	raster::{GlyphKey, GlyphMask, TextSnap},
-	shape::{NO_LIGATURES, RIGHT_TO_LEFT, SMALL_CAPS, ShapedGlyph, TABULAR_NUMS},
+	shape::{
+		NO_LIGATURES, RIGHT_TO_LEFT, SMALL_CAPS, ShapedGlyph, TABULAR_NUMS, kerning_flags,
+		upright_cluster,
+	},
 };
 
 /// Tolerance for "fits in the available width" comparisons, in CSS px.
@@ -122,6 +125,149 @@ pub enum BoxAlign {
 	Bottom,
 }
 
+/// Direction in which the lines of a paragraph stack.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WritingMode {
+	/// Horizontal lines, stacked downwards.
+	#[default]
+	HorizontalTb,
+	/// Vertical columns, stacked from right to left.
+	VerticalRl,
+	/// Vertical columns, stacked from left to right.
+	VerticalLr,
+}
+
+impl WritingMode {
+	/// Whether the inline axis is vertical.
+	pub const fn is_vertical(self) -> bool {
+		!matches!(self, Self::HorizontalTb)
+	}
+
+	/// Maps an inline/block rectangle to physical coordinates in a box
+	/// whose block size is `block_size`.
+	pub fn physical_rect(self, rect: Rect, block_size: f32) -> Rect {
+		match self {
+			Self::HorizontalTb => rect,
+			Self::VerticalRl => Rect::new(block_size - rect.bottom(), rect.x, rect.h, rect.w),
+			Self::VerticalLr => Rect::new(rect.y, rect.x, rect.h, rect.w),
+		}
+	}
+}
+
+/// Orientation of glyphs in a vertical line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextOrientation {
+	/// Unicode vertical orientation determines which graphemes stay upright.
+	#[default]
+	Mixed,
+	/// Shape all glyphs upright using vertical font metrics.
+	Upright,
+	/// Shape all glyphs horizontally and turn them clockwise.
+	Sideways,
+}
+
+impl TextOrientation {
+	fn upright(self, mode: WritingMode, grapheme: &str, before: &str) -> bool {
+		mode.is_vertical()
+			&& match self {
+				Self::Mixed => upright_cluster(grapheme, before),
+				Self::Upright => true,
+				Self::Sideways => false,
+			}
+	}
+}
+
+/// Baseline to align in a font's em box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DominantBaseline {
+	/// Alphabetic in horizontal lines, central in vertical lines.
+	#[default]
+	Auto,
+	/// The alphabetic baseline.
+	Alphabetic,
+	/// The ideographic baseline.
+	Ideographic,
+	/// Half the x-height above the alphabetic baseline.
+	Middle,
+	/// Halfway between the typographic ascent and descent.
+	Central,
+	/// The mathematical baseline.
+	Mathematical,
+	/// The hanging baseline.
+	Hanging,
+	/// The text over edge.
+	TextTop,
+	/// The text under edge.
+	TextBottom,
+}
+
+impl DominantBaseline {
+	fn offset(self, mode: WritingMode, metrics: &FontMetrics) -> f32 {
+		match self {
+			Self::Auto if mode.is_vertical() => Self::Central.offset(mode, metrics),
+			Self::Auto | Self::Alphabetic => 0.0,
+			Self::Ideographic | Self::TextBottom => metrics.descent,
+			Self::Middle => -metrics.x_height * 0.5,
+			Self::Central => (metrics.descent - metrics.ascent) * 0.5,
+			Self::Mathematical => -metrics.ascent * 0.5,
+			Self::Hanging => -metrics.ascent * 0.8,
+			Self::TextTop => -metrics.ascent,
+		}
+	}
+}
+
+/// Span-level line geometry, after resolving inherited CSS and baseline shifts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SpanStyle {
+	/// Used orientation in a vertical line.
+	pub orientation: TextOrientation,
+	/// The baseline the span contributes to its line.
+	pub baseline:    DominantBaseline,
+	/// Distance to raise the span toward block-start, in CSS px.
+	pub raise:       f32,
+}
+
+impl SpanStyle {
+	fn shift(self, mode: WritingMode, metrics: &FontMetrics) -> f32 {
+		self.baseline.offset(mode, metrics) + self.raise
+	}
+}
+
+/// Converts a `HarfRust` glyph offset to the paragraph's inline/block axes.
+fn glyph_offsets(glyph: &ShapedGlyph, mode: WritingMode, upright: bool) -> (f32, f32) {
+	match mode {
+		WritingMode::HorizontalTb | WritingMode::VerticalRl if !upright => {
+			(glyph.x_offset, glyph.y_offset)
+		},
+		WritingMode::VerticalRl => (glyph.y_offset, -glyph.x_offset),
+		WritingMode::VerticalLr if upright => (glyph.y_offset, glyph.x_offset),
+		WritingMode::VerticalLr => (glyph.x_offset, -glyph.y_offset),
+		WritingMode::HorizontalTb => unreachable!("horizontal glyphs are not vertically shaped"),
+	}
+}
+
+fn glyph_baseline(
+	style: SpanStyle,
+	mode: WritingMode,
+	upright: bool,
+	metrics: &FontMetrics,
+) -> f32 {
+	let shift = style.shift(mode, metrics);
+	// A vertical origin already sits on the central baseline. Sideways glyphs
+	// use the alphabetic origin of the clockwise-turned horizontal font.
+	if !mode.is_vertical() {
+		return -shift;
+	}
+	let center = DominantBaseline::Central.offset(mode, metrics);
+	if upright {
+		center - shift
+	} else if mode == WritingMode::VerticalLr {
+		2.0 * center - shift
+	} else {
+		-shift
+	}
+}
+
 /// Block-level properties of an inline formatting context.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParagraphStyle {
@@ -145,6 +291,12 @@ pub struct ParagraphStyle {
 	pub tab_size:      f32,
 	/// Base direction (CSS `direction`, HTML `dir`).
 	pub direction:     Direction,
+	/// Which physical axes hold lines and columns.
+	pub writing_mode:  WritingMode,
+	/// Default line geometry of a span.
+	pub span_style:    SpanStyle,
+	/// Span style overrides in ascending span order.
+	pub span_styles:   Vec<(u32, SpanStyle)>,
 	/// `text-fit`: scaling each line's text to fill its line box (`None`
 	/// is `none`).
 	pub fit:           Option<Fit>,
@@ -264,6 +416,9 @@ impl Default for ParagraphStyle {
 			align:         Align::Left,
 			tab_size:      8.0,
 			direction:     Direction::Ltr,
+			writing_mode:  WritingMode::HorizontalTb,
+			span_style:    SpanStyle::default(),
+			span_styles:   Vec::new(),
 			fit:           None,
 			trim:          TextBoxTrim::default(),
 		}
@@ -323,37 +478,42 @@ pub enum InlineItem {
 /// A laid-out inline formatting context.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Paragraph {
-	/// Line boxes, top to bottom.
-	pub lines:       Vec<Line>,
-	/// Widest line (excluding hanging spaces); laid out around floats
-	/// ([`layout_around`]), the furthest right a line's content reaches.
-	pub width:       f32,
-	/// Sum of line heights.
-	pub height:      f32,
+	/// Writing mode used for this paragraph.
+	pub writing_mode: WritingMode,
+	/// Line boxes in block progression order. Their coordinates, glyph
+	/// positions and the paragraph's metrics are in inline/block axes.
+	pub lines:        Vec<Line>,
+	/// Largest inline extent (excluding hanging spaces); laid out around
+	/// floats ([`layout_around`]), the furthest a line's content reaches.
+	pub width:        f32,
+	/// Block extent of the line stack.
+	pub height:       f32,
 	/// Widest unbreakable segment, ceiled to 1/64 px.
-	pub min_content: f32,
+	pub min_content:  f32,
 	/// Width without soft wrapping, ceiled to 1/64 px.
-	pub max_content: f32,
+	pub max_content:  f32,
 	/// Caret stops of every line (flattened).
-	stops:           Vec<Stop>,
+	stops:            Vec<Stop>,
 	/// Range of `stops` per line.
-	line_stops:      Vec<Range<u32>>,
+	line_stops:       Vec<Range<u32>>,
 	/// Caret geometry when there is no line: (x, height).
-	empty_caret:     (f32, f32),
+	empty_caret:      (f32, f32),
 	/// Bidi layout: stops in visual order with their own direction.
-	bidi:            bool,
+	bidi:             bool,
 	/// Right-to-left base direction.
-	rtl:             bool,
+	rtl:              bool,
+	/// The block edge at which a right-to-left stack of columns begins.
+	block_size:       f32,
 }
 
 /// One line box.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
-	/// Top edge from the paragraph top.
+	/// Block-start edge from the paragraph's block origin.
 	pub y:        f32,
-	/// Line box height.
+	/// Line box's block extent.
 	pub height:   f32,
-	/// Baseline from the paragraph top.
+	/// Baseline from the paragraph's block origin.
 	pub baseline: f32,
 	/// Content width (excluding hanging spaces).
 	pub width:    f32,
@@ -366,20 +526,24 @@ pub struct Line {
 /// Consecutive glyphs of one span in one font instance.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlyphRun {
+	/// Whether this run uses vertical glyph origins, not sideways glyphs.
+	pub upright:        bool,
+	/// Block offset of the run's glyph origin from the line baseline.
+	pub baseline_shift: f32,
 	/// Span id of the source item.
-	pub span:       u32,
+	pub span:           u32,
 	/// Font instance id (face, variations, synthetic italic; no size).
-	pub font:       u32,
+	pub font:           u32,
 	/// Font size in CSS px.
-	pub size:       f32,
+	pub size:           f32,
 	/// Glyphs with positions.
-	pub glyphs:     Vec<PlacedGlyph>,
-	/// Left edge from the paragraph's left edge (alignment applied).
-	pub x:          f32,
-	/// Advance width of the run.
-	pub width:      f32,
+	pub glyphs:         Vec<PlacedGlyph>,
+	/// Inline coordinate of the run's first edge, after alignment.
+	pub x:              f32,
+	/// Inline extent of the run.
+	pub width:          f32,
 	/// Byte range in the span's source text.
-	pub text_range: Range<usize>,
+	pub text_range:     Range<usize>,
 }
 
 impl GlyphRun {
@@ -434,9 +598,9 @@ impl GlyphRun {
 pub struct PlacedGlyph {
 	/// Glyph id in the run's font.
 	pub glyph:   u16,
-	/// Pen x from the paragraph's left edge (alignment applied), CSS px.
+	/// Inline coordinate from the paragraph's inline origin (alignment applied).
 	pub x:       f32,
-	/// Offset from the baseline, y down.
+	/// Block offset from the run's origin.
 	pub y:       f32,
 	/// Byte offset of the glyph's grapheme cluster in the span's source text.
 	pub cluster: u32,
@@ -617,13 +781,17 @@ struct Glyph {
 #[derive(Clone, Copy, Debug)]
 struct Run {
 	/// First cluster after the run in logical order.
-	end:   usize,
+	end:            usize,
 	/// Font instance id.
-	font:  u32,
+	font:           u32,
 	/// Line-box extent above the baseline (with half-leading).
-	above: f32,
+	above:          f32,
 	/// Line-box extent below the baseline (with half-leading).
-	below: f32,
+	below:          f32,
+	/// Whether the run uses vertical glyph origins.
+	upright:        bool,
+	/// Block offset of the glyph origin from the line baseline.
+	baseline_shift: f32,
 }
 
 /// Per-item data.
@@ -657,6 +825,8 @@ struct ItemInfo {
 	align:       BoxAlign,
 	/// The text's own `white-space` never soft-wraps ([`TextStyle::nowrap`]).
 	nowrap:      bool,
+	/// Typographic baseline and orientation for this span.
+	axes:        SpanStyle,
 }
 
 impl ItemInfo {
@@ -682,22 +852,24 @@ impl ItemInfo {
 /// Shaped, segmented paragraph content ready for line breaking.
 struct Prepared {
 	/// Clusters in logical order.
-	clusters:    Vec<Cluster>,
+	clusters:     Vec<Cluster>,
 	/// Glyphs referenced by clusters.
-	glyphs:      Vec<Glyph>,
+	glyphs:       Vec<Glyph>,
 	/// Shaping runs.
-	runs:        Vec<Run>,
+	runs:         Vec<Run>,
 	/// Per-item data.
-	items:       Vec<ItemInfo>,
+	items:        Vec<ItemInfo>,
 	/// White-space mode.
-	white_space: WhiteSpace,
+	white_space:  WhiteSpace,
 	/// First text item (paragraph strut and ellipsis style).
-	first_text:  Option<usize>,
+	first_text:   Option<usize>,
 	/// Paragraph embedding level when the text has bidi content.
-	level:       Option<u8>,
+	level:        Option<u8>,
+	/// Writing axes the text was shaped in.
+	writing_mode: WritingMode,
 	/// Device px per CSS px the text was shaped for
 	/// ([`FontSystem::device_scale`]).
-	device:      f32,
+	device:       f32,
 }
 
 /// A paragraph's content shaped and segmented ([`shape`]).
@@ -960,16 +1132,23 @@ impl Prepared {
 					}
 					let primary = fonts.primary_font(style);
 					let metrics = fonts.font_metrics(primary, style.size);
+					let axes = para
+						.span_styles
+						.binary_search_by_key(span, |(span, _)| *span)
+						.ok()
+						.map_or(para.span_style, |i| para.span_styles[i].1);
+					let shift = axes.shift(para.writing_mode, &metrics);
 					let (above, below) =
 						strut(&metrics, style.line_height, style.size, fonts.device_scale());
 					let mut info = ItemInfo {
 						span: *span,
-						above,
-						below,
-						ascent: metrics.ascent,
-						descent: metrics.descent,
-						cap_height: metrics.cap_height,
-						x_height: metrics.x_height,
+						above: above + shift,
+						below: below - shift,
+						ascent: metrics.ascent + shift,
+						descent: metrics.descent - shift,
+						cap_height: metrics.cap_height + shift,
+						x_height: metrics.x_height + shift,
+						axes,
 						text: true,
 						size: style.size,
 						line_height: style.line_height,
@@ -978,7 +1157,13 @@ impl Prepared {
 					};
 					if text[ranges[index].clone()].contains('\t') {
 						let mut shaped = Vec::new();
-						fonts.shape(primary, style.size, shape_flags(style), " ", &mut shaped);
+						let upright = axes.orientation.upright(para.writing_mode, " ", "");
+						let flags = shape_flags(style) | kerning_flags(style.kerning, upright);
+						if upright {
+							fonts.shape_upright(primary, style.size, flags, " ", &mut shaped);
+						} else {
+							fonts.shape(primary, style.size, flags, " ", &mut shaped);
+						}
 						info.space = shaped.iter().map(|g| g.advance).sum::<f32>()
 							+ style.letter_spacing
 							+ style.word_spacing;
@@ -1113,9 +1298,39 @@ impl Prepared {
 			});
 		}
 
-		let level = bidi::base_level(&text, para.direction);
+		let upright =
+			|info: &ItemInfo| info.text && info.axes.orientation == TextOrientation::Upright;
+		let vertical = para.writing_mode.is_vertical();
+		let direction = if vertical && para.span_style.orientation == TextOrientation::Upright {
+			Direction::Ltr
+		} else {
+			para.direction
+		};
+		let base = bidi::base_level(&text, direction);
+		let bidi_text = if base.is_some() && vertical && infos.iter().any(upright) {
+			// Upright text participates in bidi as strong LTR. Keep the
+			// original offsets and the actual content used by shaping.
+			let mut bidi_text = text.clone();
+			for (range, info) in ranges.iter().zip(&infos) {
+				if upright(info) {
+					for (at, ch) in text[range.clone()].char_indices() {
+						if !ch.is_whitespace() {
+							let at = range.start + at;
+							let len = ch.len_utf8();
+							bidi_text.replace_range(at..at + len, ["A", "À", "一", "𠀀"][len - 1]);
+						}
+					}
+				}
+			}
+			Some(bidi_text)
+		} else {
+			None
+		};
+		let level = bidi_text
+			.as_deref()
+			.map_or(base, |text| bidi::base_level(text, direction));
 		if let Some(base) = level {
-			assign_levels(&mut clusters, &text, base);
+			assign_levels(&mut clusters, bidi_text.as_deref().unwrap_or(&text), base);
 		}
 		let text_clusters = clusters.len() - non_text;
 		let mut prepared = Self {
@@ -1126,6 +1341,7 @@ impl Prepared {
 			white_space: para.white_space,
 			first_text,
 			level: level.map(|base| base.number()),
+			writing_mode: para.writing_mode,
 			device: fonts.device_scale(),
 		};
 		prepared.keep_nowrap_whole();
@@ -1176,6 +1392,7 @@ impl Prepared {
 	) {
 		let mut chain: Vec<Resolved> = Vec::new();
 		let mut cluster_fonts: Vec<u32> = Vec::new();
+		let mut upright_clusters: Vec<bool> = Vec::new();
 		let mut shaped: Vec<ShapedGlyph> = Vec::new();
 		for (index, item) in items.iter().enumerate() {
 			let InlineItem::Text { style, .. } = item else {
@@ -1187,13 +1404,32 @@ impl Prepared {
 			cluster_fonts.reserve(range.len());
 			// Runs of clusters share a face: intern its instance once per run.
 			let mut last: Option<(Resolved, u32)> = None;
+			let mode = self.writing_mode;
+			let info = self.items[index];
+			let vertical = mode.is_vertical();
+			if vertical {
+				upright_clusters.clear();
+				upright_clusters.reserve(range.len());
+			}
+			let before = self
+				.clusters
+				.get(range.start)
+				.map_or(0, |c| c.start as usize);
 			for cluster in &self.clusters[range.clone()] {
-				let grapheme = &text[cluster.start as usize..cluster.end as usize];
-				let found = fonts.face_for_cluster(&chain, grapheme, style.italic, style.emoji);
+				let start = cluster.start as usize;
+				let grapheme = &text[start..cluster.end as usize];
+				if vertical {
+					upright_clusters.push(info.axes.orientation.upright(
+						mode,
+						grapheme,
+						&text[before..start],
+					));
+				}
+				let found = fonts.face_for_cluster(&chain, grapheme, style, false);
 				let font = match last {
 					Some((face, font)) if face == found => font,
 					_ => {
-						let font = fonts.instance(found.face, found.weight, found.synthetic, style.size);
+						let font = fonts.instance(found, style);
 						last = Some((found, font));
 						font
 					},
@@ -1208,39 +1444,53 @@ impl Prepared {
 					continue;
 				}
 				let font = cluster_fonts[k - range.start];
+				let upright = vertical && upright_clusters[k - range.start];
 				let level = self.clusters[k].level;
 				let mut end = k + 1;
 				while end < range.end
 					&& !matches!(self.clusters[end].kind, Kind::Newline | Kind::Tab)
 					&& cluster_fonts[end - range.start] == font
+					&& (!vertical || upright_clusters[end - range.start] == upright)
 					&& self.clusters[end].level == level
 				{
 					end += 1;
 				}
-				let flags = if level % 2 == 1 {
-					flags | RIGHT_TO_LEFT
-				} else {
-					flags
-				};
+				let flags = flags
+					| kerning_flags(style.kerning, upright)
+					| if level % 2 == 1 { RIGHT_TO_LEFT } else { 0 };
+				let metrics = (style.line_height == LineHeight::Normal
+					|| mode.is_vertical()
+					|| info.axes.baseline != DominantBaseline::Auto)
+					.then(|| fonts.font_metrics(font, style.size));
 				let (above, below) = if style.line_height == LineHeight::Normal {
-					let metrics = fonts.font_metrics(font, style.size);
-					strut(&metrics, LineHeight::Normal, style.size, fonts.device_scale())
+					let metrics = metrics.as_ref().unwrap();
+					let (above, below) = strut(metrics, LineHeight::Normal, style.size, self.device);
+					let shift = info.axes.shift(mode, metrics);
+					(above + shift, below - shift)
 				} else {
-					let info = &self.items[index];
 					(info.above, info.below)
 				};
+				let baseline_shift = metrics.as_ref().map_or(-info.axes.raise, |metrics| {
+					glyph_baseline(info.axes, mode, upright, metrics)
+				});
 				let run = self.runs.len() as u32;
-				self.runs.push(Run { end, font, above, below });
+				self
+					.runs
+					.push(Run { end, font, above, below, upright, baseline_shift });
 				let base = self.clusters[k].start;
 				let run_end = self.clusters[end - 1].end;
 				shaped.clear();
-				fonts.shape(
-					font,
-					style.size,
-					flags,
-					&text[base as usize..run_end as usize],
-					&mut shaped,
-				);
+				let source = &text[base as usize..run_end as usize];
+				if upright {
+					fonts.shape_upright(font, style.size, flags, source, &mut shaped);
+				} else {
+					fonts.shape(font, style.size, flags, source, &mut shaped);
+				}
+				if mode.is_vertical() {
+					for glyph in &mut shaped {
+						(glyph.x_offset, glyph.y_offset) = glyph_offsets(glyph, mode, upright);
+					}
+				}
 				self.glyphs.reserve(shaped.len());
 				if flags & RIGHT_TO_LEFT == 0 {
 					self.distribute(&shaped, k..end, base, run_end);
@@ -2103,13 +2353,22 @@ impl Prepared {
 	}
 
 	/// Shapes U+2026 in `style`: (font instance, glyphs, width).
-	fn ellipsis(fonts: &mut FontSystem, style: &TextStyle) -> (u32, Vec<ShapedGlyph>, f32) {
+	fn ellipsis(
+		fonts: &mut FontSystem,
+		style: &TextStyle,
+		upright: bool,
+	) -> (u32, Vec<ShapedGlyph>, f32) {
 		let mut chain = Vec::new();
 		fonts.resolve_chain(style, &mut chain);
-		let found = fonts.face_for_cluster(&chain, "\u{2026}", style.italic, style.emoji);
-		let font = fonts.instance(found.face, found.weight, found.synthetic, style.size);
+		let found = fonts.face_for_cluster(&chain, "\u{2026}", style, false);
+		let font = fonts.instance(found, style);
 		let mut glyphs = Vec::new();
-		fonts.shape(font, style.size, shape_flags(style), ELLIPSIS, &mut glyphs);
+		let flags = shape_flags(style) | kerning_flags(style.kerning, upright);
+		if upright {
+			fonts.shape_upright(font, style.size, flags, ELLIPSIS, &mut glyphs);
+		} else {
+			fonts.shape(font, style.size, flags, ELLIPSIS, &mut glyphs);
+		}
 		let width = glyphs.iter().map(|g| g.advance).sum();
 		(font, glyphs, width)
 	}
@@ -2152,8 +2411,30 @@ impl Prepared {
 		let InlineItem::Text { style, span, .. } = &items[item] else {
 			return None;
 		};
-		let (font, glyphs, width) = Self::ellipsis(fonts, style);
-		Some(Mark { item, span: *span, font, size: style.size, glyphs, width })
+		let mode = self.writing_mode;
+		let axes = self.items[item].axes;
+		let upright = axes.orientation.upright(mode, ELLIPSIS, "");
+		let (font, mut glyphs, width) = Self::ellipsis(fonts, style, upright);
+		let baseline_shift = if mode.is_vertical() || axes.baseline != DominantBaseline::Auto {
+			glyph_baseline(axes, mode, upright, &fonts.font_metrics(font, style.size))
+		} else {
+			-axes.raise
+		};
+		if mode.is_vertical() {
+			for glyph in &mut glyphs {
+				(glyph.x_offset, glyph.y_offset) = glyph_offsets(glyph, mode, upright);
+			}
+		}
+		Some(Mark {
+			item,
+			span: *span,
+			font,
+			size: style.size,
+			glyphs,
+			width,
+			upright,
+			baseline_shift,
+		})
 	}
 
 	/// Cuts the middle out of a line of clusters `range` (drawn up to
@@ -2302,6 +2583,7 @@ impl Prepared {
 			max_content,
 			bidi: self.level.is_some(),
 			rtl: self.level.is_some_and(|level| level % 2 == 1),
+			writing_mode: self.writing_mode,
 			..Paragraph::default()
 		};
 		let mut y = 0.0f32;
@@ -2526,6 +2808,8 @@ impl Prepared {
 				let mut run = GlyphRun {
 					span: info.span,
 					font: shaped.font,
+					upright: shaped.upright,
+					baseline_shift: shaped.baseline_shift * scale,
 					glyphs: Vec::with_capacity(count),
 					size: info.size * scale,
 					x: x0,
@@ -2619,6 +2903,11 @@ impl Prepared {
 			.map_or_else(|| offset_for(container, 0.0), |&(left, room)| left + offset_for(room, 0.0));
 		paragraph.empty_caret = (caret_x, first_strut.map_or_default(|(_, (a, b))| a + b));
 		self.trim_box(&mut paragraph, para.trim, edge_scales);
+		paragraph.block_size = if paragraph.lines.is_empty() {
+			paragraph.empty_caret.1
+		} else {
+			paragraph.height
+		};
 		paragraph
 	}
 
@@ -2773,9 +3062,12 @@ impl Prepared {
 				continue;
 			}
 			let info = &self.items[cluster.item as usize];
+			let shaped = &self.runs[cluster.run as usize];
 			let mut run = GlyphRun {
 				span: info.span,
-				font: self.runs[cluster.run as usize].font,
+				font: shaped.font,
+				upright: shaped.upright,
+				baseline_shift: shaped.baseline_shift * scale,
 				glyphs: Vec::with_capacity(glyph_count),
 				size: info.size * scale,
 				x: lefts[index],
@@ -2850,17 +3142,19 @@ fn assign_levels(clusters: &mut [Cluster], text: &str, base: Level) {
 /// U+2026 shaped for a line's truncation, not placed yet.
 struct Mark {
 	/// Item whose style it uses.
-	item:   usize,
+	item:           usize,
 	/// That item's span.
-	span:   u32,
+	span:           u32,
 	/// Font instance.
-	font:   u32,
+	font:           u32,
 	/// Font size.
-	size:   f32,
+	size:           f32,
 	/// Shaped glyphs.
-	glyphs: Vec<ShapedGlyph>,
+	glyphs:         Vec<ShapedGlyph>,
 	/// Advance width.
-	width:  f32,
+	width:          f32,
+	upright:        bool,
+	baseline_shift: f32,
 }
 
 impl Mark {
@@ -2889,6 +3183,8 @@ impl Mark {
 			glyphs,
 			x,
 			width: self.width,
+			upright: self.upright,
+			baseline_shift: self.baseline_shift,
 			text_range: cluster as usize..cluster as usize,
 		};
 		run.drop_invisible();
@@ -2913,7 +3209,7 @@ const fn word_separator(c: char) -> bool {
 }
 
 /// Shaping feature flags for `style`.
-fn shape_flags(style: &TextStyle) -> u8 {
+pub fn shape_flags(style: &TextStyle) -> u8 {
 	let mut flags = 0;
 	if style.tabular_nums {
 		flags |= TABULAR_NUMS;
@@ -2943,6 +3239,41 @@ impl FontSystem {
 }
 
 impl Paragraph {
+	/// Sets the block size of the containing line box stack. In vertical-rl
+	/// the first column starts at its right edge, even if the stack is narrower.
+	pub const fn set_block_size(&mut self, size: f32) {
+		self.block_size = size;
+	}
+
+	/// Maps inline/block coordinates to a physical point relative to the box.
+	pub fn physical_point(&self, inline: f32, block: f32) -> Vec2 {
+		match self.writing_mode {
+			WritingMode::HorizontalTb => Vec2::new(inline, block),
+			WritingMode::VerticalRl => Vec2::new(self.block_size - block, inline),
+			WritingMode::VerticalLr => Vec2::new(block, inline),
+		}
+	}
+
+	/// Maps a physical point relative to the box to inline/block coordinates.
+	pub fn logical_point(&self, point: Vec2) -> Vec2 {
+		match self.writing_mode {
+			WritingMode::HorizontalTb => point,
+			WritingMode::VerticalRl => Vec2::new(point.y, self.block_size - point.x),
+			WritingMode::VerticalLr => Vec2::new(point.y, point.x),
+		}
+	}
+
+	/// Maps an inline/block rectangle to physical coordinates.
+	pub fn physical_rect(&self, rect: Rect) -> Rect {
+		self.writing_mode.physical_rect(rect, self.block_size)
+	}
+
+	/// The physical position of a glyph's origin. Glyphs in a vertical
+	/// paragraph turn clockwise only if their run is not upright.
+	pub fn glyph_position(&self, line: &Line, run: &GlyphRun, glyph: &PlacedGlyph) -> Vec2 {
+		self.physical_point(glyph.x, line.baseline + run.baseline_shift + glyph.y)
+	}
+
 	/// [`RunGlyphs`] for `run` with coverage `mask` and pens placed per `snap`
 	/// at `scale` device px per CSS px: interns the run's sized font and
 	/// resolves the effective mask once for the whole run. Color faces ignore
@@ -2997,7 +3328,7 @@ impl Paragraph {
 				bounds = Some(bounds.map_or((lo, hi), |(lo0, hi0)| (lo0.min(lo), hi0.max(hi))));
 			}
 			if let Some((lo, hi)) = bounds {
-				rects.push(Rect::from_origin_size(lo, (hi - lo).into()));
+				rects.push(self.physical_rect(Rect::from_origin_size(lo, (hi - lo).into())));
 			}
 		}
 		rects
@@ -3008,6 +3339,13 @@ impl Paragraph {
 	/// unites per span and line.
 	pub fn stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, Rect)> + '_ {
 		self
+			.logical_stop_boxes(line)
+			.map(|(span, rect)| (span, self.physical_rect(rect)))
+	}
+
+	/// Content boxes of caret stops in inline/block coordinates.
+	pub fn logical_stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, Rect)> + '_ {
+		self
 			.stops_of(line)
 			.iter()
 			.filter(|stop| !stop.newline)
@@ -3017,17 +3355,21 @@ impl Paragraph {
 	}
 
 	/// Line `line`'s caret stops in visual order as `(span, source byte
-	/// range, left edge, right edge)`, a forced break with no width where
-	/// the line ends: every character's place in one pass, where
+	/// range, inline-start and inline-end edges)`, a forced break with no width
+	/// where the line ends: every character's place in one pass, where
 	/// [`Self::selection_rects`] per character scans the paragraph each time.
 	pub fn stop_ranges(
 		&self,
 		line: usize,
 	) -> impl Iterator<Item = (u32, Range<usize>, f32, f32)> + '_ {
-		self
-			.stops_of(line)
-			.iter()
-			.map(|stop| (stop.span, stop.start as usize..stop.end as usize, stop.x0, stop.x1))
+		self.stops_of(line).iter().map(|stop| {
+			let (a, b) = if stop.rtl {
+				(stop.x1, stop.x0)
+			} else {
+				(stop.x0, stop.x1)
+			};
+			(stop.span, stop.start as usize..stop.end as usize, a, b)
+		})
 	}
 
 	/// Line `line`'s caret stops (none past the last line).
@@ -3038,6 +3380,12 @@ impl Paragraph {
 
 	/// Span and source byte offset of the caret position nearest to `(x, y)`.
 	pub fn hit(&self, x: f32, y: f32) -> (u32, usize) {
+		let point = self.logical_point(Vec2::new(x, y));
+		self.hit_logical(point.x, point.y)
+	}
+
+	/// Like [`Self::hit`], with a point in the paragraph's inline/block axes.
+	pub fn hit_logical(&self, x: f32, y: f32) -> (u32, usize) {
 		let Some(last) = self.lines.len().checked_sub(1) else {
 			return (0, 0);
 		};
@@ -3306,7 +3654,7 @@ impl Paragraph {
 		}
 	}
 
-	/// Caret `(x, y, height)` before byte `offset` of span `span`.
+	/// Caret `(inline, block, block extent)` before byte `offset` of `span`.
 	pub fn caret(&self, span: u32, offset: usize) -> (f32, f32, f32) {
 		if let Some((line, x)) = self.locate(span, offset) {
 			let line = &self.lines[line];
@@ -3321,9 +3669,27 @@ impl Paragraph {
 		}
 	}
 
-	/// Rectangles `(x, y, width, height)` highlighting the selection between
-	/// two caret positions (in either order).
+	/// Physical caret rectangle before byte `offset` of `span`, with the
+	/// given thickness along the inline axis.
+	pub fn caret_rect(&self, span: u32, offset: usize, thickness: f32) -> Rect {
+		let (inline, block, extent) = self.caret(span, offset);
+		self.physical_rect(Rect::new(inline, block, thickness, extent))
+	}
+
+	/// Physical rectangles highlighting the selection between two caret
+	/// positions.
 	pub fn selection_rects(&self, from: (u32, usize), to: (u32, usize)) -> Vec<Rect> {
+		let mut rects = self.logical_selection_rects(from, to);
+		if self.writing_mode.is_vertical() {
+			for rect in &mut rects {
+				*rect = self.physical_rect(*rect);
+			}
+		}
+		rects
+	}
+
+	/// Selection rectangles in inline/block axes, for line-relative decorations.
+	pub fn logical_selection_rects(&self, from: (u32, usize), to: (u32, usize)) -> Vec<Rect> {
 		if self.bidi {
 			return self.selection_rects_bidi(from, to);
 		}

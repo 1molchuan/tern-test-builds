@@ -6,7 +6,7 @@
 //! tile that came, went or moved does ([`Threads::sync`]).
 
 use stencil_math::Vec2;
-use stencil_ui::{NodeId, Tag, Ui};
+use stencil_ui::{NodeId, SvgElement, Tag, Ui};
 
 use crate::{layout::Sheet, view::Tern};
 
@@ -93,12 +93,12 @@ impl Threads {
 impl Link {
 	/// Mounts tile `tile`'s thread in `svg`, undrawn.
 	fn mount(ui: &mut Ui<Tern>, svg: NodeId, tile: u64) -> Self {
-		let root = ui.create(Tag::G);
+		let root = ui.create(Tag::SvgElement(SvgElement::G));
 		ui.add_class(root, "tn-wp-link");
-		let path = ui.create(Tag::Path);
+		let path = ui.create(Tag::SvgElement(SvgElement::Path));
 		ui.append(root, path);
 		let dot = |ui: &mut Ui<Tern>| {
-			let dot = ui.create(Tag::Circle);
+			let dot = ui.create(Tag::SvgElement(SvgElement::Circle));
 			ui.set_attr(dot, "r", "3");
 			ui.append(root, dot);
 			dot

@@ -635,7 +635,7 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 	let Slot::Landed(raster) = std::mem::replace(&mut entry.slot, Slot::Missing) else {
 		return;
 	};
-	let image = ui.add_image(ImageData {
+	let image = ui.add_mipmapped_image(ImageData {
 		width:  raster.width,
 		height: raster.height,
 		format: ImageFormat::Rgba8Premul,

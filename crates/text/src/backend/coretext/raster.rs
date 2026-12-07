@@ -35,7 +35,7 @@ use super::{Cf, derive};
 #[cfg(target_os = "macos")]
 use super::{FaceData, FaceHandle};
 use crate::{
-	backend::{MAX_EDGE, PAD, SKEW},
+	backend::{MAX_EDGE, PAD},
 	fonts::{Face, FontInstance, SizedFont},
 	raster::{
 		DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, luminance, mask_gamma_tables,
@@ -125,7 +125,7 @@ static DRAW_WARMUP: LazyLock<()> = LazyLock::new(|| {
 	{
 		let font = derive(base, 16.0, None, &[]);
 		if let Some(glyph) = probe_id(&font) {
-			let _ = raster_glyph(&font, glyph, 0, false, Mask::Antialiased);
+			let _ = raster_glyph(&font, glyph, 0, 0.0, Mask::Antialiased);
 		}
 	}
 });
@@ -236,12 +236,13 @@ pub fn prepare_raster(face: &mut Face, font: &FontInstance, sized: &mut SizedFon
 	// A requested startup warmup must finish before any glyph draw.
 	#[cfg(target_os = "macos")]
 	await_prefetch();
-	let skew = font.synthetic_italic;
+	let skew = font.skew;
 	if sized.platform.0.is_none() {
 		let base = face.platform.base(&face.data, face.index)?;
 		let matrix =
-			CGAffineTransform { a: 1.0, b: 0.0, c: f64::from(SKEW), d: 1.0, tx: 0.0, ty: 0.0 };
-		let ct = derive(base, f64::from(sized.px), skew.then_some(&matrix), &font.variations);
+			CGAffineTransform { a: 1.0, b: 0.0, c: f64::from(skew), d: 1.0, tx: 0.0, ty: 0.0 };
+		let ct =
+			derive(base, f64::from(sized.px), (skew != 0.0).then_some(&matrix), &font.variations);
 		sized.platform.0 = Some(Cf(ct));
 	}
 	Some(())
@@ -269,7 +270,7 @@ pub fn rasterize_prepared(
 			GlyphMask::Thickened(strength) => Mask::Thickened(strength),
 		}
 	};
-	raster_glyph(ct, glyph, bin, font.synthetic_italic, mask)
+	raster_glyph(ct, glyph, bin, font.skew, mask)
 }
 
 /// Output format of one glyph raster.
@@ -368,7 +369,7 @@ unsafe fn bitmap_context(
 }
 
 /// Draws one glyph into a CoreGraphics bitmap and crops it to its ink.
-fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: bool, mask: Mask) -> Option<GlyphBitmap> {
+fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: f32, mask: Mask) -> Option<GlyphBitmap> {
 	let color = matches!(mask, Mask::Color);
 	// SAFETY: `glyph` is a valid single-element buffer; a null rect array is
 	// allowed.
@@ -385,10 +386,11 @@ fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: bool, mask: Mask) -> O
 	}
 	let (mut x0, mut x1) = (bounds.origin.x, bounds.origin.x + bounds.size.width);
 	let (y0, y1) = (bounds.origin.y, bounds.origin.y + bounds.size.height);
-	if skew {
-		let skew = f64::from(SKEW);
-		x0 += (skew * y0).min(0.0);
-		x1 += (skew * y1).max(0.0);
+	if skew != 0.0 {
+		let skew = f64::from(skew);
+		let (a, b) = (skew * y0, skew * y1);
+		x0 += a.min(b).min(0.0);
+		x1 += a.max(b).max(0.0);
 	}
 	let left = (x0 - PAD).floor();
 	let right = (x1 + PAD + 1.0).ceil();

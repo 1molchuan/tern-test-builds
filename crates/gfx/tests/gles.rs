@@ -23,6 +23,11 @@ const SHAPES: &str = concat!(
 	"\n",
 );
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
+const COMPOSITE: &str = concat!(
+	include_str!("../src/shaders/blend.wgsl"),
+	"\n",
+	include_str!("../src/shaders/composite.wgsl"),
+);
 /// What ends a module built on common.wgsl, as the renderer picks it for a
 /// device: `path_row` reading the path store's binding too, or (where
 /// fragment shaders read only three storage buffers) the frame's data alone.
@@ -43,6 +48,29 @@ const FILTER: &str = concat!(
 	include_str!("../src/shaders/filter.wgsl"),
 );
 
+const SPATIAL: &str = concat!(
+	include_str!("../src/shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_spatial.wgsl"),
+);
+const GRAPH: &str = concat!(
+	include_str!("../src/shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/blend.wgsl"),
+	"\n",
+	include_str!("../src/shaders/turbulence_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_graph.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_graph_spatial.wgsl"),
+);
+const TURBULENCE: &str = concat!(
+	include_str!("../src/shaders/turbulence.wgsl"),
+	"\n",
+	include_str!("../src/shaders/turbulence_common.wgsl"),
+);
+const CUSTOM: &str = include_str!("../src/shaders/filter_custom.wgsl");
+
 /// The fragment stages `renderer.rs` specializes (its `pathless` pipelines)
 /// read both overrides they are given: Safari before WebKit 315653@main
 /// (iPadOS 26) fails a pipeline handed a constant its stage doesn't use
@@ -56,11 +84,7 @@ fn specialized_fragment_stages_read_both_overrides() {
 			format!("{caps}{SHAPES}{COMMON}\n{PRIM}"),
 			&["fs_prim", "fs_text", "fs_rect", "fs_fill", "fs_shadow"][..],
 		),
-		(
-			"composite",
-			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl")),
-			&["fs_comp_flat"][..],
-		),
+		("composite", format!("{caps}{SHAPES}{COMMON}\n{COMPOSITE}"), &["fs_comp_flat"][..]),
 	];
 	for (name, src, fragments) in &modules {
 		for (rows_name, rows) in PATH_ROWS {
@@ -132,13 +156,7 @@ fn only_modules_built_with_the_path_store_read_its_binding() {
 	for (stored, (rows_name, rows)) in [true, false].into_iter().zip(PATH_ROWS) {
 		let modules = [
 			("prim", format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}")),
-			(
-				"composite",
-				format!(
-					"{caps}{SHAPES}{COMMON}\n{}\n{rows}",
-					include_str!("../src/shaders/composite.wgsl")
-				),
-			),
+			("composite", format!("{caps}{SHAPES}{COMMON}\n{COMPOSITE}\n{rows}")),
 		];
 		for (name, src) in &modules {
 			let name = format!("{name}, {rows_name}");
@@ -169,25 +187,31 @@ fn every_entry_point_translates_to_glsl() {
 			.push((format!("prim, {rows_name}"), format!("{caps}{SHAPES}{COMMON}\n{PRIM}\n{rows}")));
 		modules.push((
 			format!("composite, {rows_name}"),
-			format!(
-				"{caps}{SHAPES}{COMMON}\n{}\n{rows}",
-				include_str!("../src/shaders/composite.wgsl")
-			),
+			format!("{caps}{SHAPES}{COMMON}\n{COMPOSITE}\n{rows}"),
 		));
 	}
 	modules.extend([
-		("filter".to_owned(), format!("{caps}{SHAPES}{FILTER}")),
+		("filter".to_owned(), format!("{caps}{FILTER}")),
+		("filter graph".to_owned(), format!("{caps}{GRAPH}")),
 		(
 			"custom filter".to_owned(),
 			format!(
-				"{}\n{}\n{}",
+				"{caps}{}\n{}\n{CUSTOM}",
 				include_str!("../src/shaders/filter_common.wgsl"),
 				"fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }",
-				include_str!("../src/shaders/filter_custom.wgsl"),
 			),
 		),
-		("turbulence".to_owned(), include_str!("../src/shaders/turbulence.wgsl").to_owned()),
+		("turbulence".to_owned(), TURBULENCE.to_owned()),
 	]);
+	for (name, body) in [
+		("lens filter", include_str!("../../effects/src/gpu/lens.wgsl")),
+		("ripple filter", include_str!("../../effects/src/gpu/ripple.wgsl")),
+		("blur filter", include_str!("../../effects/src/gpu/blur.wgsl")),
+		("warp filter", include_str!("../../effects/src/gpu/warp.wgsl")),
+		("dissolve filter", include_str!("../../effects/src/gpu/dissolve.wgsl")),
+	] {
+		modules.push((name.to_owned(), format!("{caps}{SHAPES}{SPATIAL}\n{body}\n{CUSTOM}")));
+	}
 	let mut failures = Vec::new();
 	for (name, src) in &modules {
 		// Both interpolations the renderer substitutes: single-sample and MSAA.

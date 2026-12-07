@@ -13,7 +13,7 @@ use stencil_layout::{
 	self as engine, AbsoluteAxis, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
 	CollapsibleMarginSet, Dimension, Display, Float, Layout, LayoutInput, LayoutOutput, LayoutTree,
 	LengthAuto, Line, MarkerLine, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode,
-	Size, SizingMode, Style, block, flex, grid, leaf,
+	Size, SizingMode, Style, leaf,
 };
 
 use super::{
@@ -295,6 +295,7 @@ pub(super) const fn request(
 		known_dimensions_are_definite: Size { width: true, height: true },
 		parent_size: parent,
 		available_space: available,
+		percentage_axis: AbsoluteAxis::Horizontal,
 		vertical_margins_are_collapsible: Line::FALSE,
 	}
 }
@@ -421,20 +422,36 @@ impl Tree<'_> {
 			return engine::hidden(self, id);
 		}
 		let asked = inputs;
-		// In horizontal writing modes the min-content and max-content block sizes
-		// coincide (CSS Sizing 3 §5.1): content laid out at a given width has one
-		// height. The engine asks for a min-content *height* for flex items'
-		// automatic minimum sizes and grid then zeroes `fr` rows; Chrome sizes
-		// the block axis from content instead.
 		let mut inputs = inputs;
-		if inputs.available_space.height == AvailableSpace::MinContent {
-			inputs.available_space.height = AvailableSpace::MaxContent;
+		if inputs.sizing_mode == SizingMode::InherentSize {
+			let style = self.style(id);
+			if inputs.known_dimensions.width.is_none()
+				&& let Some(space) = style.size.width.sizing_keyword()
+			{
+				inputs.available_space.width = space;
+			}
+			if inputs.known_dimensions.height.is_none()
+				&& let Some(space) = style.size.height.sizing_keyword()
+			{
+				inputs.available_space.height = space;
+			}
 		}
-		// The percentage basis' height is read by percentages in the box's own
-		// `height`, `min-height` and `max-height` alone. A box without any is
-		// asked the same whatever that height: when a container of definite
-		// height grows by one child, the others' layouts still answer.
-		if inputs.parent_size.height.is_some() && !self.reads_basis_height(id) {
+		// With the inline size fixed, min- and max-content give the same
+		// block size. Normalize that axis rather than always physical y.
+		let block_space = if self.flow_axes(id).is_vertical() {
+			&mut inputs.available_space.width
+		} else {
+			&mut inputs.available_space.height
+		};
+		if *block_space == AvailableSpace::MinContent {
+			*block_space = AvailableSpace::MaxContent;
+		}
+		// Ignore an unused basis; it must still be kept if the containing
+		// block uses it as the basis for percentage margins and padding.
+		if inputs.parent_size.height.is_some()
+			&& inputs.percentage_axis == AbsoluteAxis::Horizontal
+			&& !self.reads_basis_height(id)
+		{
 			inputs.parent_size.height = None;
 		}
 		// A box is never smaller than its padding and border (content boxes floor
@@ -444,7 +461,7 @@ impl Tree<'_> {
 			&& (inputs.known_dimensions.width.is_some() || inputs.known_dimensions.height.is_some())
 		{
 			let style = self.style(id);
-			let basis = inputs.parent_size.width;
+			let basis = inputs.percentage_basis();
 			let calc = |c, b| self.calc(c, b);
 			let pb = (style.padding.resolve_or_zero(basis, calc)
 				+ style.border.resolve_or_zero(basis, calc))
@@ -509,10 +526,12 @@ impl Tree<'_> {
 		let cs = &node.style.computed;
 		let block = cs.contains(K::Size);
 		let inline = block || cs.contains(K::InlineSize);
+		let axes = node.layout.data.style.flow;
+		let mut logical_known = axes.size(inputs.known_dimensions);
 		let inline = inline
-			&& inputs.known_dimensions.width.is_none()
-			&& !matches!(inputs.available_space.width, AvailableSpace::Definite(_));
-		let block = block && inputs.known_dimensions.height.is_none();
+			&& logical_known.width.is_none()
+			&& !matches!(axes.size(inputs.available_space).width, AvailableSpace::Definite(_));
+		let block = block && logical_known.height.is_none();
 		if !inline && !block {
 			return inputs;
 		}
@@ -529,12 +548,14 @@ impl Tree<'_> {
 				height: known.height.unwrap_or(natural.h),
 			},
 		);
+		let empty = axes.size(empty.size);
 		if inline {
-			inputs.known_dimensions.width = Some(empty.size.width);
+			logical_known.width = Some(empty.width);
 		}
 		if block {
-			inputs.known_dimensions.height = Some(empty.size.height);
+			logical_known.height = Some(empty.height);
 		}
+		inputs.known_dimensions = axes.size(logical_known);
 		inputs
 	}
 
@@ -643,15 +664,13 @@ impl Tree<'_> {
 		let id = tid(n);
 		let data = &self.doc.nodes[n].layout.data;
 		let has_children = !data.children.is_empty();
-		let flow_root = data.style.display == Display::FlowRoot;
 		match kind {
 			Kind::Hidden => engine::hidden(self, id),
 			// An empty list item still holds its marker's line.
 			Kind::Block | Kind::Group | Kind::Row if has_children || self.marker(n).is_some() => {
-				block::layout(self, id, inputs, if flow_root { Bfc::Own } else { bfc })
+				engine::layout_flow(self, id, inputs, bfc)
 			},
-			Kind::Flex if has_children => flex::layout(self, id, inputs),
-			Kind::Grid if has_children => grid::layout(self, id, inputs),
+			Kind::Flex | Kind::Grid if has_children => engine::layout_flow(self, id, inputs, Bfc::Own),
 			Kind::Table => table::compute(self, n, inputs),
 			kind => self.leaf(n, kind, inputs),
 		}
@@ -702,8 +721,10 @@ impl Tree<'_> {
 		let style = &self.doc.nodes[n].layout.data.style;
 		let padding = style
 			.padding
-			.resolve_or_zero(inputs.parent_size.width, calc);
-		let border = style.border.resolve_or_zero(inputs.parent_size.width, calc);
+			.resolve_or_zero(inputs.percentage_basis(), calc);
+		let border = style
+			.border
+			.resolve_or_zero(inputs.percentage_basis(), calc);
 		let pb = (padding + border).sum_axes();
 		let mut own_inputs = inputs;
 		let intrinsic = if vertical {
@@ -861,7 +882,19 @@ impl Tree<'_> {
 			|c, basis| convert::resolve_calc(calcs.get(c), basis, viewport),
 			|known, available| {
 				let natural = match kind {
-					Kind::Input => self.field_size(n, available.width, zoom),
+					Kind::Input => {
+						let vertical =
+							style::text_writing_mode(&self.doc.nodes[n].style.computed).is_vertical();
+						self.field_size(
+							n,
+							if vertical {
+								available.height
+							} else {
+								available.width
+							},
+							zoom,
+						)
+					},
 					Kind::Leaf => {
 						let node = &self.doc.nodes[n];
 						let fallback = if node.tag() == Some(Tag::Img) {
@@ -924,7 +957,7 @@ impl Tree<'_> {
 		}
 		let ratio = natural.w / natural.h;
 		let parent = inputs.parent_size;
-		let basis = parent.width.unwrap_or(0.0);
+		let basis = inputs.percentage_basis().unwrap_or(0.0);
 		let b = edges(cs, BORDER, basis);
 		let p = edges(cs, PADDING, basis);
 		let pb = gfx::Vec2::new(b.horizontal() + p.horizontal(), b.vertical() + p.vertical());
@@ -1002,13 +1035,21 @@ impl Tree<'_> {
 		let textarea = node.tag() == Some(Tag::Textarea);
 		let content = node.style.computed.is(P::FieldSizing, K::Content);
 		let fixed_width = node.intrinsic.map_or(DEFAULT_INPUT_WIDTH, |s| s.w) * zoom;
+		let vertical = style::text_writing_mode(&node.style.computed).is_vertical();
+		let physical = |inline, block| {
+			if vertical {
+				gfx::Size::new(block, inline)
+			} else {
+				gfx::Size::new(inline, block)
+			}
+		};
 		if !content {
 			let height = if textarea {
 				self.line_height(n) * TEXTAREA_ROWS
 			} else {
 				self.input_paragraph(n, None)
 			};
-			return gfx::Size::new(fixed_width, height);
+			return physical(fixed_width, height);
 		}
 		let wraps = textarea
 			&& matches!(
@@ -1028,7 +1069,7 @@ impl Tree<'_> {
 			.input
 			.as_ref()
 			.map_or(0.0, |field| field.natural);
-		gfx::Size::new(quantize(width + FIELD_CARET_ROOM * zoom, self.doc.scale), height)
+		physical(quantize(width + FIELD_CARET_ROOM * zoom, self.doc.scale), height)
 	}
 
 	/// Height of one line of `n`'s font (resolved `line-height`, at
@@ -1068,7 +1109,12 @@ impl Tree<'_> {
 			return None;
 		}
 		let nl = &node.layout;
-		Some((nl.width - nl.border.horizontal() - nl.padding.horizontal()).max(0.0))
+		let size = if style::text_writing_mode(&node.style.computed).is_vertical() {
+			nl.height - nl.border.vertical() - nl.padding.vertical()
+		} else {
+			nl.width - nl.border.horizontal() - nl.padding.horizontal()
+		};
+		Some(size.max(0.0))
 	}
 
 	/// Lays out text field `n`'s content ([`Self::input_paragraph`]) wrapping
@@ -1122,6 +1168,7 @@ impl Tree<'_> {
 		// `text-align: start` follows the direction.
 		let direction = style::direction(self.doc, n);
 		style::set_direction(&mut para, &node.style.computed, direction, &content);
+		para.span_style.raise = style::text_baseline_shift(&node.style.computed, &mut self.doc.fonts);
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
 		let shaped = text::shape(&mut self.doc.fonts, &items, &para);
@@ -1152,7 +1199,11 @@ impl Tree<'_> {
 	/// Lays out an absolutely positioned box against a containing block of
 	/// padding-box size `cb` (viewport for `position: fixed`); sets its
 	/// unrounded layout relative to the containing block's padding-box origin.
-	fn place_absolute(&mut self, c: NodeId, cb: gfx::Size) {
+	fn place_absolute(&mut self, c: NodeId, cb: gfx::Size, axes: engine::FlowAxes) {
+		if axes != engine::FlowAxes::DEFAULT || self.flow_axes(tid(c)).is_vertical() {
+			engine::absolute_in_flow(self, tid(c), Size { width: cb.w, height: cb.h }, axes);
+			return;
+		}
 		let cs = computed(self.doc, c);
 		let m = edges(&cs, MARGIN, cb.w);
 		let b = edges(&cs, BORDER, cb.w);
@@ -1264,6 +1315,7 @@ impl Tree<'_> {
 			|| gfx::Insets::new(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left),
 			|v| v.css_padding(),
 		);
+		let margin = gfx::Insets::new(l.margin.top, l.margin.right, l.margin.bottom, l.margin.left);
 		let client = [width - border.horizontal(), height - border.vertical()];
 		let overflow = l.scrollable_overflow;
 		let (scroll_width, mut scroll_height) =
@@ -1280,6 +1332,14 @@ impl Tree<'_> {
 		let nl = &self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
 		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
+		let from_right = nl
+			.inline
+			.as_ref()
+			.filter(|inline| inline.paragraph.writing_mode == text::WritingMode::VerticalRl)
+			.map_or(0.0, |_| {
+				(nl.scroll_width - (nl.width - nl.border.horizontal()) - self.doc.nodes[n].scroll.x)
+					.max(0.0)
+			});
 		let changed = !had_box
 			|| nl.x != x
 			|| nl.y != y
@@ -1287,7 +1347,8 @@ impl Tree<'_> {
 			|| nl.height != height
 			|| nl.parent != parent
 			|| nl.border != border
-			|| nl.padding != padding;
+			|| nl.padding != padding
+			|| nl.margin != margin;
 		let hover = if changed && had_box && self.doc.input.tracks_hover() {
 			crate::paint::hover_bounds(self.doc, n)
 		} else {
@@ -1300,6 +1361,7 @@ impl Tree<'_> {
 		nl.height = height;
 		nl.border = border;
 		nl.padding = padding;
+		nl.margin = margin;
 		nl.scroll_width = scroll_width;
 		nl.scroll_height = scroll_height;
 		nl.has_box = true;
@@ -1318,7 +1380,7 @@ impl Tree<'_> {
 		}
 
 		if kind == Kind::Input {
-			self.emit_input(n);
+			self.emit_input(n, from_right);
 		}
 		// Textareas replace the generic overflow with their paragraph extent.
 		// Compare the final value: scrollbar presence can change while the
@@ -1422,7 +1484,7 @@ impl Tree<'_> {
 				self.place_marker(n, c);
 			} else {
 				let (cb, size, origin) = self.containing_block(c, root);
-				self.place_absolute(c, size);
+				self.place_absolute(c, size, self.flow_axes(tid(cb)));
 				self.emit_box(c, Some(cb), origin);
 				self.escapes = true;
 			}
@@ -1637,7 +1699,7 @@ impl Tree<'_> {
 	/// in its content box, a textarea's text from the content-box top, wrapped
 	/// at its content width unless `white-space: pre` or `nowrap` keeps its
 	/// lines whole, which then scroll sideways (see [`Tree::emit_textarea`]).
-	fn emit_input(&mut self, n: NodeId) {
+	fn emit_input(&mut self, n: NodeId, from_right: f32) {
 		let textarea = self.doc.nodes[n].tag() == Some(Tag::Textarea);
 		if textarea {
 			let node = &self.doc.nodes[n];
@@ -1646,8 +1708,12 @@ impl Tree<'_> {
 				text::WhiteSpace::Normal | text::WhiteSpace::PreWrap
 			);
 			let nl = &node.layout;
-			let width = nl.width - nl.border.horizontal() - nl.padding.horizontal();
-			self.input_paragraph(n, wraps.then_some(width.max(0.0)));
+			let inline = if style::text_writing_mode(&node.style.computed).is_vertical() {
+				nl.height - nl.border.vertical() - nl.padding.vertical()
+			} else {
+				nl.width - nl.border.horizontal() - nl.padding.horizontal()
+			};
+			self.input_paragraph(n, wraps.then_some(inline.max(0.0)));
 		} else {
 			// An unfocused input under `text-overflow: ellipsis` shows its
 			// line cut at its width; a focused one scrolls it whole.
@@ -1667,16 +1733,22 @@ impl Tree<'_> {
 			return;
 		};
 		let paragraph = &field.paragraph;
+		let content_width = nl.width - nl.border.horizontal() - nl.padding.horizontal();
 		let content_height = nl.height - nl.border.vertical() - nl.padding.vertical();
-		let centering = if textarea {
-			0.0
-		} else {
-			((content_height - field.line) * 0.5).max(0.0)
-		};
-		let origin = gfx::Vec2::new(
-			nl.border.left + nl.padding.left,
-			nl.border.top + nl.padding.top + centering,
-		);
+		let mut origin =
+			gfx::Vec2::new(nl.border.left + nl.padding.left, nl.border.top + nl.padding.top);
+		match paragraph.writing_mode {
+			text::WritingMode::HorizontalTb if !textarea => {
+				origin.y += ((content_height - field.line) * 0.5).max(0.0);
+			},
+			text::WritingMode::VerticalRl if textarea => {
+				origin.x += (content_width - field.line).max(0.0);
+			},
+			mode if mode.is_vertical() && !textarea => {
+				origin.x += ((content_width - field.line) * 0.5).max(0.0);
+			},
+			_ => {},
+		}
 		let same = nl
 			.inline
 			.as_ref()
@@ -1688,24 +1760,36 @@ impl Tree<'_> {
 			self.doc.changed_layout(n);
 		}
 		if textarea {
-			self.emit_textarea(n);
+			self.emit_textarea(n, from_right);
 		}
 	}
 
 	/// Sets a textarea's scrollable extent to its text plus padding (content
 	/// overflowing the box scrolls, like `overflow: auto`); [`Self::emit_box`]
 	/// clamps its scroll offset into it.
-	fn emit_textarea(&mut self, n: NodeId) {
+	fn emit_textarea(&mut self, n: NodeId, from_right: f32) {
 		let nl = &mut self.doc.nodes[n].layout;
 		let Some(field) = &nl.data.input else {
 			return;
 		};
-		let text = [field.paragraph.width, field.paragraph.height];
+		let p = &field.paragraph;
+		let text = if p.writing_mode.is_vertical() {
+			[p.height, p.width]
+		} else {
+			[p.width, p.height]
+		};
 		let client = [nl.width - nl.border.horizontal(), nl.height - nl.border.vertical()];
 		nl.scroll_width =
 			quantize((nl.padding.left + text[0] + nl.padding.right).max(client[0]), self.doc.scale);
 		nl.scroll_height =
 			quantize((nl.padding.top + text[1] + nl.padding.bottom).max(client[1]), self.doc.scale);
+		if p.writing_mode == text::WritingMode::VerticalRl {
+			// A newly laid-out field shows its first column, at the right;
+			// reflow keeps the same distance from that block-start edge.
+			let x = (nl.scroll_width - client[0] - from_right).max(0.0);
+			let y = self.doc.nodes[n].scroll.y;
+			self.doc.set_scroll_offset(n, x, y);
+		}
 	}
 
 	/// Marks DOM children of `n` (through `display: contents`) that generate no
@@ -1780,6 +1864,7 @@ impl Tree<'_> {
 		para.white_space = text::WhiteSpace::Pre;
 		para.ellipsis = false;
 		para.align = text::Align::Left;
+		para.span_style.raise = style::text_baseline_shift(&cs, &mut self.doc.fonts);
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&cs), span: 0 }];
 		(text::layout(&mut self.doc.fonts, &items, None, &para), span)
@@ -1790,9 +1875,14 @@ impl Tree<'_> {
 	/// made room for either), given that line's baseline `own`.
 	fn marker_baseline(&self, item: NodeId, own: f32) -> f32 {
 		let il = &self.doc.nodes[item].layout;
-		il.data
-			.baseline
-			.unwrap_or(il.border.top + il.padding.top + own)
+		il.data.baseline.unwrap_or_else(|| {
+			let mode = style::text_writing_mode(&self.doc.nodes[item].style.computed);
+			own + match mode {
+				text::WritingMode::HorizontalTb => il.border.top + il.padding.top,
+				text::WritingMode::VerticalRl => il.border.right + il.padding.right,
+				text::WritingMode::VerticalLr => il.border.left + il.padding.left,
+			}
+		})
 	}
 
 	/// Positions an outside `::marker` to the left of the list item's content
@@ -1812,15 +1902,22 @@ impl Tree<'_> {
 			return;
 		}
 		let il = &self.doc.nodes[item].layout;
-		let content_left = il.border.left + il.padding.left;
+		let mode = paragraph.writing_mode;
 		let baseline = self.marker_baseline(item, own_baseline);
-		let (width, height) = (paragraph.width, paragraph.height);
-		let rect = [
-			quantize(content_left - width, self.doc.scale),
-			quantize(baseline - own_baseline, self.doc.scale),
-			quantize(width, self.doc.scale),
-			quantize(height, self.doc.scale),
-		];
+		let before = if mode.is_vertical() {
+			if paragraph.is_rtl() {
+				il.height - il.border.bottom - il.padding.bottom
+			} else {
+				il.border.top + il.padding.top - paragraph.width
+			}
+		} else {
+			il.border.left + il.padding.left - paragraph.width
+		};
+		let r = mode.physical_rect(
+			gfx::Rect::new(before, baseline - own_baseline, paragraph.width, paragraph.height),
+			il.width,
+		);
+		let rect = [r.x, r.y, r.w, r.h].map(|v| quantize(v, self.doc.scale));
 		let ml = &mut self.doc.nodes[marker].layout;
 		let changed = !ml.has_box
 			|| ml.parent != Some(item)
@@ -1871,17 +1968,32 @@ impl Tree<'_> {
 		let il = &self.doc.nodes[item].layout;
 		// Measured against Chrome: the marker hangs off the padding box, not the
 		// content box.
-		let padding_left = il.border.left;
+		let mode = style::text_writing_mode(cs);
+		let hanging = px(offset) + (MARKER_PADDING + 1) as f32;
+		let before = if mode.is_vertical() {
+			if cs.writing_axes().1 == K::Rtl {
+				il.height - il.border.bottom + hanging - width
+			} else {
+				il.border.top - hanging
+			}
+		} else {
+			il.border.left - hanging
+		};
 		let baseline = self.marker_baseline(item, own);
-		let rect = [
-			quantize(padding_left - px(offset) - (MARKER_PADDING + 1) as f32, scale),
-			quantize(baseline - metrics.ascent, scale),
-			width,
-			metrics.ascent + metrics.descent,
-		];
+		let height = metrics.ascent + metrics.descent;
+		let over = if mode.is_vertical() {
+			height * 0.5
+		} else {
+			metrics.ascent
+		};
+		let r = mode.physical_rect(gfx::Rect::new(before, baseline - over, width, height), il.width);
+		let rect = [quantize(r.x, scale), quantize(r.y, scale), r.w, r.h];
 		let symbol = MarkerSymbol {
 			shape,
-			rect: gfx::Rect::new(1.0, px(3 * (ascent - offset) / 2), px(bullet), px(bullet)),
+			rect: mode.physical_rect(
+				gfx::Rect::new(1.0, px(3 * (ascent - offset) / 2), px(bullet), px(bullet)),
+				height,
+			),
 		};
 		let ml = &mut self.doc.nodes[marker].layout;
 		let changed = !ml.has_box
@@ -1987,6 +2099,19 @@ impl LayoutTree for Tree<'_> {
 		}
 	}
 
+	fn flow_axes(&self, id: engine::NodeId) -> engine::FlowAxes {
+		let n = match decode(id) {
+			Ref::Node(n) => n,
+			Ref::Anon(k) => self.doc.layout.anon[k].holder,
+		};
+		self.doc.nodes[n].layout.data.style.flow
+	}
+
+	fn viewport_size(&self) -> Size<Option<f32>> {
+		let viewport = self.doc.viewport;
+		Size { width: Some(viewport.w), height: Some(viewport.h) }
+	}
+
 	fn calc(&self, calc: engine::Calc, basis: f32) -> f32 {
 		convert::resolve_calc(self.doc.layout.calcs.get(calc), basis, self.doc.viewport)
 	}
@@ -2003,6 +2128,19 @@ impl LayoutTree for Tree<'_> {
 	}
 
 	fn layout_child(
+		&mut self,
+		id: engine::NodeId,
+		input: LayoutInput,
+		bfc: Bfc<'_>,
+	) -> LayoutOutput {
+		if self.flow_axes(id) == engine::FlowAxes::DEFAULT {
+			self.dispatch(id, input, bfc)
+		} else {
+			engine::child_in_flow(self, id, input, bfc, engine::FlowAxes::DEFAULT)
+		}
+	}
+
+	fn layout_physical(
 		&mut self,
 		id: engine::NodeId,
 		input: LayoutInput,
@@ -2120,14 +2258,17 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		Some(AlignItems::Stretch) => true,
 		Some(_) => false,
 	};
-	let fixed_axis =
-		|size: Dimension, start: LengthAuto, end: LengthAuto, align: Option<AlignItems>| {
-			(!size.is_auto() && !size.is_sizing_keyword())
-				|| (!start.is_auto() && !end.is_auto() && stretches(align))
-		};
+	// Self-alignment follows the containing block's axes, which may change
+	// independently of this node's conversion. Treat an auto axis as fixed
+	// only when it would stretch in either orientation.
+	let stretch_both = stretches(style.justify_self) && stretches(style.align_self);
+	let fixed_axis = |size: Dimension, start: LengthAuto, end: LengthAuto| {
+		(!size.is_auto() && !size.is_sizing_keyword())
+			|| (stretch_both && !start.is_auto() && !end.is_auto())
+	};
 	let definite = absolute
-		&& fixed_axis(style.size.width, style.inset.left, style.inset.right, style.justify_self)
-		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom, style.align_self);
+		&& fixed_axis(style.size.width, style.inset.left, style.inset.right)
+		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom);
 	let was_skipped = doc.nodes[n].layout.skipped();
 	if was_skipped != (kind == Kind::Skipped) {
 		doc.changed_layout(n);
@@ -2517,7 +2658,7 @@ fn moved(
 		else {
 			return None;
 		};
-		let basis = last.parent_size.width;
+		let basis = last.percentage_basis();
 		let fits = |s: &Style, calcs: &[(engine::Calc, Calc)]| {
 			let calc = |c: engine::Calc, basis| {
 				let (_, calc) = calcs
@@ -2874,7 +3015,7 @@ impl Tree<'_> {
 				if !in_flow && self.doc.nodes[b].layout.data.styled == pass {
 					// Restyled in place ([`moved`]): the padding and borders its
 					// parent resolved into its layout.
-					let basis = request.parent_size.width;
+					let basis = request.percentage_basis();
 					let style = &self.doc.nodes[b].layout.data.style;
 					let calc = |c, basis| self.calc(c, basis);
 					let padding = style.padding.resolve_or_zero(basis, calc);
@@ -3039,7 +3180,9 @@ pub(super) fn run(doc: &mut Document) {
 #[cfg(test)]
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 mod tests {
-	use super::{RunMode, Size, Tree, flex, request, tid};
+	use stencil_layout::flex;
+
+	use super::{RunMode, Size, Tree, request, tid};
 	use crate::{Document, NodeId, Tag};
 
 	/// A chat pane: a column of a log (it takes the height the dock leaves
@@ -3094,6 +3237,117 @@ mod tests {
 		doc.add_class(node, class);
 		doc.append(parent, node);
 		node
+	}
+
+	fn rect(d: &Document, n: NodeId) -> [f32; 4] {
+		let l = &d.node(n).layout;
+		[l.x, l.y, l.width, l.height]
+	}
+
+	#[test]
+	fn horizontal_direction_change_shares_floats_at_the_same_physical_edge() {
+		let mut d = doc(
+			".outer{width:120px}.float{float:left;width:20px;height:30px}
+			 .rtl{direction:rtl}.inner{display:flow-root;width:70px;height:5px}",
+		);
+		let body = d.body();
+		let outer = el(&mut d, body, Tag::Div, "outer");
+		let float = el(&mut d, outer, Tag::Div, "float");
+		let rtl = el(&mut d, outer, Tag::Div, "rtl");
+		let inner = el(&mut d, rtl, Tag::Div, "inner");
+		d.flush();
+		assert_eq!(rect(&d, float), [0.0, 0.0, 20.0, 30.0]);
+		assert_eq!(rect(&d, inner), [50.0, 0.0, 70.0, 5.0]);
+	}
+
+	#[test]
+	fn vertical_blocks_place_boxes_along_block_progression() {
+		let mut d = doc(
+			".columns{writing-mode:vertical-rl;width:120px;height:160px;
+			 border-inline-start:4px solid;border-block-start:6px solid;
+			 padding-inline-start:8px;padding-block-start:10px}
+			 .item{inline-size:30px;block-size:20px}
+			 .lead{margin-block:3px 5px}
+			 .left{writing-mode:vertical-lr}",
+		);
+		let body = d.body();
+		let columns = el(&mut d, body, Tag::Div, "columns");
+		let a = el(&mut d, columns, Tag::Div, "item");
+		d.add_class(a, "lead");
+		let b = el(&mut d, columns, Tag::Div, "item");
+		d.flush();
+		assert_eq!(rect(&d, a), [81.0, 12.0, 20.0, 30.0]);
+		assert_eq!(rect(&d, b), [56.0, 12.0, 20.0, 30.0]);
+
+		d.add_class(columns, "left");
+		d.flush();
+		assert_eq!(rect(&d, a), [19.0, 12.0, 20.0, 30.0]);
+		assert_eq!(rect(&d, b), [44.0, 12.0, 20.0, 30.0]);
+	}
+
+	#[test]
+	fn vertical_rtl_flex_and_absolute_children_use_the_same_axes() {
+		let mut d = doc(
+			".flex{display:flex;position:relative;writing-mode:vertical-rl;direction:rtl;
+			 width:100px;height:140px;padding-block-start:5px;gap:7px;align-items:start}
+			 .item{inline-size:20px;block-size:10px}
+			 .second{inline-size:30px;block-size:15px}
+			 .abs{position:absolute;inset-inline-start:11px;inset-block-end:13px;
+			 inline-size:23px;block-size:17px}",
+		);
+		let body = d.body();
+		let flex = el(&mut d, body, Tag::Div, "flex");
+		let a = el(&mut d, flex, Tag::Div, "item");
+		let b = el(&mut d, flex, Tag::Div, "item");
+		d.add_class(b, "second");
+		let absolute = el(&mut d, flex, Tag::Div, "abs");
+		d.flush();
+		assert_eq!(rect(&d, a), [85.0, 120.0, 10.0, 20.0]);
+		assert_eq!(rect(&d, b), [80.0, 83.0, 15.0, 30.0]);
+		assert_eq!(rect(&d, absolute), [13.0, 106.0, 17.0, 23.0]);
+	}
+
+	#[test]
+	fn vertical_grid_tracks_and_gaps_follow_direction() {
+		let mut d = doc(
+			".grid{display:grid;writing-mode:vertical-lr;direction:rtl;width:90px;height:130px;
+			 grid-template-columns:30px 40px;grid-template-rows:20px 25px;gap:5px 7px}
+			 .target{grid-column:2;grid-row:2}.ltr{direction:ltr}",
+		);
+		let body = d.body();
+		let grid = el(&mut d, body, Tag::Div, "grid");
+		let item = el(&mut d, grid, Tag::Div, "target");
+		d.flush();
+		assert_eq!(rect(&d, item), [25.0, 53.0, 25.0, 40.0]);
+		d.add_class(grid, "ltr");
+		d.flush();
+		assert_eq!(rect(&d, item), [25.0, 37.0, 25.0, 40.0]);
+	}
+
+	#[test]
+	fn orthogonal_blocks_measure_intrinsic_axes_and_use_the_parent_inline_basis() {
+		let mut d = doc(
+			".outer{width:200px;height:160px}
+			 .vertical{writing-mode:vertical-lr;inline-size:100px}
+			 .horizontal{writing-mode:horizontal-tb;width:45px;height:24px;padding-top:10%}
+			 .intrinsic{inline-size:min-content}
+			 .after{height:20px}",
+		);
+		let body = d.body();
+		let outer = el(&mut d, body, Tag::Div, "outer");
+		let vertical = el(&mut d, outer, Tag::Div, "vertical");
+		let horizontal = el(&mut d, vertical, Tag::Div, "horizontal");
+		let after = el(&mut d, outer, Tag::Div, "after");
+		d.flush();
+		assert_eq!(rect(&d, vertical), [0.0, 0.0, 45.0, 100.0]);
+		assert_eq!(rect(&d, horizontal), [0.0, 0.0, 45.0, 24.0]);
+		assert_eq!(d.node(horizontal).layout.padding.top, 10.0);
+		assert_eq!(rect(&d, after), [0.0, 100.0, 200.0, 20.0]);
+
+		d.add_class(vertical, "intrinsic");
+		d.flush();
+		assert_eq!(rect(&d, vertical), [0.0, 0.0, 45.0, 24.0]);
+		assert_eq!(rect(&d, after), [0.0, 24.0, 200.0, 20.0]);
 	}
 
 	/// Builds the [`CHAT`] pane with `messages` messages of `blocks` blocks.

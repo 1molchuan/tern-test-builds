@@ -1,6 +1,8 @@
 //! Glyph atlases: texture-array pages (2048² by default) with shelf packing
 //! and page-granular LRU eviction. Each array starts small and grows toward
 //! its page count as glyphs fill it ([`Sheet::grow`]).
+//! Glyphs use exact level-zero fetches. Scalable image sprites own isolated,
+//! mipmapped textures rather than sharing these packed pages.
 
 use std::collections::hash_map::Entry;
 

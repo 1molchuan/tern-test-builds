@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use super::{NodePaint, background, convert, functions::LayerShapeId, geometry};
 use crate::{
-	ComputedStyle, Node,
+	ComputedStyle, Document, Node, NodeId,
 	css::{Image, Keyword, Property, Value},
 	gfx,
 };
@@ -43,13 +43,16 @@ pub struct Look {
 const _: () = assert!(std::mem::size_of::<Look>() == 32);
 
 impl Look {
-	const CLIP_INSET: u32 = 1 << 15;
+	const BASIC_CLIP: u32 = 1 << 15;
+	const BLENDS: u32 = 1 << 22;
 	const CLIP_X: u32 = 1 << 10;
 	const CLIP_Y: u32 = 1 << 11;
 	const DECORATED: u32 = 1 << 18;
 	const FADABLE: u32 = 1 << 5;
 	const FIXED: u32 = 1 << 8;
+	const GRADIENT_RING: u32 = 1 << 24;
 	const HIDDEN: u32 = 1 << 17;
+	const ISOLATES: u32 = 1 << 23;
 	const ITEMS_STACK: u32 = 1 << 3;
 	const LAYER: u32 = 1 << 4;
 	const NONE: u32 = 1 << 0;
@@ -80,7 +83,7 @@ impl Look {
 
 	/// Establishes a stacking context by its own style. A flex or grid item
 	/// with an integer `z-index` does too (see
-	/// [`super::order::is_stacking_context`]).
+	/// [`super::order::Plan::is_stacking_context`]).
 	#[inline]
 	pub const fn stacking(self) -> bool {
 		self.has(Self::STACKING)
@@ -104,6 +107,23 @@ impl Look {
 	#[inline]
 	pub const fn layer(self) -> bool {
 		self.has(Self::LAYER)
+	}
+
+	/// This box mixes its pixels with the backdrop of its containing group.
+	#[inline]
+	pub const fn blends(self) -> bool {
+		self.has(Self::BLENDS)
+	}
+
+	/// Its style can draw an opaque exclude mask as a decoration-only rim.
+	pub const fn gradient_ring(self) -> bool {
+		self.has(Self::GRADIENT_RING)
+	}
+
+	/// This box explicitly isolates descendant mix-blending.
+	#[inline]
+	pub const fn isolates(self) -> bool {
+		self.has(Self::ISOLATES)
 	}
 
 	/// Opacity < 1 is its only layer effect and it paints at most a
@@ -169,11 +189,10 @@ impl Look {
 		self.has(Self::NO_SCROLLBAR)
 	}
 
-	/// `clip-path` is an `inset()` shape, the one the paint order clips to
-	/// ([`geometry::clip_path`]).
+	/// `clip-path` is a basic shape or geometry box used by the clip chain.
 	#[inline]
-	pub const fn clip_inset(self) -> bool {
-		self.has(Self::CLIP_INSET)
+	pub const fn basic_clip(self) -> bool {
+		self.has(Self::BASIC_CLIP)
 	}
 
 	/// `visibility: hidden | collapse`.
@@ -233,6 +252,9 @@ impl Look {
 		let perspective = style.px_opt(Property::Perspective, 0.0).is_some();
 		let translucent = convert::opacity(style) < 1.0;
 		let mask = has_mask(style);
+		let blend = convert::blend(style) != gfx::BlendMode::Normal;
+		let isolate = style.is(Property::Isolation, Keyword::Isolate);
+		let url_clip = matches!(style.get(Property::ClipPath), Value::Url(_));
 		let shape_id = super::functions::shape_of(style);
 		let shape = shape_id.is_some();
 		// `will-change` of what composites in a layer, and of `filter`.
@@ -248,10 +270,8 @@ impl Look {
 			|| crate::sense::senses(style)
 			|| mask
 			|| shape
-			|| style
-				.keyword(Property::MixBlendMode)
-				.is_some_and(|k| k != Keyword::Normal)
-			|| style.is(Property::Isolation, Keyword::Isolate)
+			|| blend
+			|| isolate
 			|| style.contains(Keyword::Paint)
 			|| style.contains(Keyword::Layout)
 			|| composites
@@ -263,10 +283,8 @@ impl Look {
 		// filter ([`crate::sense`]).
 		let backdrop =
 			convert::has_filters(style, Property::BackdropFilter) || crate::sense::senses(style);
-		let blend = convert::blend(style) != gfx::BlendMode::Normal;
-		let ring_mask = background::is_ring_mask(style);
 		let layer =
-			shape || translucent || filters || backdrop || (mask && !ring_mask) || blend || composites;
+			shape || translucent || filters || backdrop || mask || url_clip || blend || composites;
 		let local_space = super::filters::local_space(style, shape);
 		let extensions = crate::extension::Extensions::painting(style);
 		let outline_info = super::emit::outline(style);
@@ -274,6 +292,12 @@ impl Look {
 		let rim = convert::rim_image(style).is_some();
 		let shadows = convert::shadows(style);
 		let has_border = bordered(style);
+		let ring = mask
+			&& !(shape || translucent || filters || backdrop || blend || composites || clip_path)
+			&& extensions == 0
+			&& !(outline || rim || has_border)
+			&& shadows.is_empty()
+			&& background::gradient_ring(style);
 		let fadable = translucent
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
 			&& !(local_space || extensions != 0 || outline || rim)
@@ -287,11 +311,8 @@ impl Look {
 			style.keyword(Property::Display),
 			Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 		);
-		let decorated = extensions != 0
-			|| !shadows.is_empty()
-			|| super::has_background(style)
-			|| ring_mask
-			|| has_border;
+		let decorated =
+			extensions != 0 || !shadows.is_empty() || super::has_background(style) || has_border;
 		let mut flags = 0_u32;
 		if convert::display_none(style) {
 			flags |= Self::NONE;
@@ -307,6 +328,12 @@ impl Look {
 		}
 		if layer {
 			flags |= Self::LAYER;
+		}
+		if blend {
+			flags |= Self::BLENDS;
+		}
+		if isolate {
+			flags |= Self::ISOLATES;
 		}
 		if fadable {
 			flags |= Self::FADABLE;
@@ -338,8 +365,8 @@ impl Look {
 		if style.is(Property::ScrollbarWidth, Keyword::None) {
 			flags |= Self::NO_SCROLLBAR;
 		}
-		if matches!(style.get(Property::ClipPath), Value::ClipInset(_)) {
-			flags |= Self::CLIP_INSET;
+		if matches!(style.get(Property::ClipPath), Value::ClipPath(_)) {
+			flags |= Self::BASIC_CLIP;
 		}
 		if perspective {
 			flags |= Self::PERSPECTIVE;
@@ -358,6 +385,9 @@ impl Look {
 		}
 		if rim {
 			flags |= Self::RIM;
+		}
+		if ring {
+			flags |= Self::GRADIENT_RING;
 		}
 		Self {
 			flags,
@@ -533,6 +563,44 @@ pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
 	let radii = convert::radii(&n.style.computed, w, h);
 	cached.set(Some((gfx::Size::new(w, h), radii)));
 	radii
+}
+
+/// Whether a child contributes a blend to its parent's paint group, stops
+/// the search, or passes the answer through from its descendants.
+pub(super) enum BlendReach {
+	Here,
+	None,
+	Children,
+}
+
+pub(super) fn blend_reach(doc: &Document, node: NodeId) -> BlendReach {
+	let n = doc.node(node);
+	if n.is_text() {
+		return BlendReach::None;
+	}
+	let look = Look::of_node(n);
+	if look.none() {
+		return BlendReach::None;
+	}
+	if !n.layout.has_box {
+		return BlendReach::Children;
+	}
+	if look.blends() {
+		return BlendReach::Here;
+	}
+	if super::order::box_children(doc, node).is_empty()
+		|| look.isolates()
+		|| look.local_space
+		|| doc.anim.value_slots.forces_layer(node)
+		|| (look.layer() && !super::order::folds(doc, node, n, &look))
+		|| (look.transform()
+			&& geometry::node_transform(doc, node)
+				.is_some_and(|m| geometry::as_translation(&m).is_none()))
+	{
+		BlendReach::None
+	} else {
+		BlendReach::Children
+	}
 }
 
 /// Whether any `mask-image` layer is set.

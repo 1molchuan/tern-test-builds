@@ -250,6 +250,7 @@ fn tracks(keyframes: Vec<KeyframeSpec>, style: &ComputedStyle) -> Vec<Track> {
 		let easing = keyframe.easing.unwrap_or(TimingFunction::Linear);
 		for (property, text) in keyframe.props {
 			for (longhand, value) in resolve(property, &text, style).unwrap_or_default() {
+				let longhand = style.physical_property(longhand);
 				if keyframe_property(longhand) {
 					push_frame(&mut tracks, longhand, Frame { offset, value: Some(value), easing });
 				}

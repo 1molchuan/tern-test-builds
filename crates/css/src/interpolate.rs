@@ -12,6 +12,41 @@ use crate::{
 	},
 };
 
+fn lerp_clip(a: &crate::ClipShape, b: &crate::ClipShape, t: f32) -> Option<crate::ClipShape> {
+	use crate::{ClipShape as S, ShapeRadius as R};
+
+	let radius = |a: &R, b: &R| match (a, b) {
+		(R::Length(a), R::Length(b)) => Some(R::Length(lerp_length(a, b, t))),
+		_ if a == b => Some(a.clone()),
+		_ => None,
+	};
+	Some(match (a, b) {
+		(S::Inset(x), S::Inset(y)) => S::Inset(InsetRect {
+			top:    lerp_length(&x.top, &y.top, t),
+			right:  lerp_length(&x.right, &y.right, t),
+			bottom: lerp_length(&x.bottom, &y.bottom, t),
+			left:   lerp_length(&x.left, &y.left, t),
+			radii:  std::array::from_fn(|i| {
+				let ((ah, av), (bh, bv)) = (&x.radii[i], &y.radii[i]);
+				(lerp_length(ah, bh, t), lerp_length(av, bv, t))
+			}),
+		}),
+		(S::Circle(x, ap), S::Circle(y, bp)) => S::Circle(radius(x, y)?, lerp_position(ap, bp, t)),
+		(S::Ellipse(ax, ay, ap), S::Ellipse(bx, by, bp)) => {
+			S::Ellipse(radius(ax, bx)?, radius(ay, by)?, lerp_position(ap, bp, t))
+		},
+		(S::Polygon(ar, a), S::Polygon(br, b)) if ar == br && a.len() == b.len() => S::Polygon(
+			*ar,
+			a.iter()
+				.zip(b)
+				.map(|((ax, ay), (bx, by))| (lerp_length(ax, bx, t), lerp_length(ay, by, t)))
+				.collect(),
+		),
+		(S::Path(ar, a), S::Path(br, b)) if ar == br => S::Path(*ar, a.interpolate(b, t)?),
+		_ => return None,
+	})
+}
+
 /// The identity matrix.
 pub const IDENTITY: Mat4 = Mat4::IDENTITY;
 
@@ -24,6 +59,7 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 	use Value as V;
 	Some(match (a, b) {
 		(V::Length(x), V::Length(y)) => V::Length(lerp_length(x, y, t)),
+		(V::SvgPath(x), V::SvgPath(y)) => V::SvgPath(x.interpolate(y, t)?),
 		(V::Number(x), V::Number(y)) => V::Number(lerp(*x, *y, t)),
 		(V::Integer(x), V::Integer(y)) => V::Integer(lerp_integer(*x, *y, t)),
 		(V::Percentage(x), V::Percentage(y)) => V::Percentage(lerp(*x, *y, t)),
@@ -47,16 +83,15 @@ pub fn interpolate(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		(V::Shadows(x), V::Shadows(y)) => V::Shadows(lerp_shadows(x, y, t)?),
 		(V::Transforms(x), V::Transforms(y)) => V::Transforms(lerp_transforms(x, y, t)),
 		(V::Filters(x), V::Filters(y)) => V::Filters(lerp_filters(x, y, t)?),
-		(V::ClipInset(x), V::ClipInset(y)) => V::ClipInset(Box::new(InsetRect {
-			top:    lerp_length(&x.top, &y.top, t),
-			right:  lerp_length(&x.right, &y.right, t),
-			bottom: lerp_length(&x.bottom, &y.bottom, t),
-			left:   lerp_length(&x.left, &y.left, t),
-			radii:  std::array::from_fn(|i| {
-				let ((ah, av), (bh, bv)) = (&x.radii[i], &y.radii[i]);
-				(lerp_length(ah, bh, t), lerp_length(av, bv, t))
-			}),
-		})),
+		(V::ClipPath(x), V::ClipPath(y)) if x.reference == y.reference => {
+			if x == y {
+				return Some(a.clone());
+			}
+			V::ClipPath(Box::new(crate::ClipPath {
+				reference: x.reference,
+				shape:     Some(lerp_clip(x.shape.as_ref()?, y.shape.as_ref()?, t)?),
+			}))
+		},
 		(V::GridTracks(x), V::GridTracks(y)) if x.len() == y.len() => V::GridTracks(
 			x.iter()
 				.zip(y)

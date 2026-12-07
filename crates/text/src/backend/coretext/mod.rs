@@ -38,7 +38,10 @@ use objc2_core_text::{
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
 use objc2_foundation::NSData;
-use skrifa::FontRef;
+use skrifa::{
+	FontRef,
+	raw::{FontData, FontRead, tables::fvar::Fvar},
+};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 
@@ -51,6 +54,7 @@ use super::shared::SharedFaces;
 use crate::fonts::{
 	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontInstance, FontSystem, Presentation,
 	SYSTEM_MONO, SYSTEM_UI, emoji_presentation, family_key, interpolate, match_face,
+	width_axis_range, width_percent,
 };
 
 /// Point size used for size-independent CoreText handles (matching, fallback).
@@ -127,7 +131,7 @@ pub fn derive(
 	unsafe { font.copy_with_attributes(px, matrix, descriptor.as_deref()) }
 }
 
-/// Immutable, toll-free bridge to `CFData` for both CGFont providers and
+/// Immutable, toll-free bridge to `CFData` for both `CGFont` providers and
 /// CoreText's collection descriptors. The native object owns a share of the
 /// backing allocation independently of the face or font system.
 fn shared_font_data(data: &FaceData) -> Retained<NSData> {
@@ -209,10 +213,15 @@ fn css_weight(ns: f64) -> f32 {
 /// `JetBrainsMono Nerd Font`; a listed family's face is picked by CSS font
 /// matching ([`matching_member`]), any other name (a PostScript name) by
 /// CoreText.
-pub fn family_font(name: &str, weight: f32, italic: bool) -> Option<CFRetained<CTFont>> {
+pub fn family_font(
+	name: &str,
+	weight: f32,
+	italic: bool,
+	width: f32,
+) -> Option<CFRetained<CTFont>> {
 	let key = family_key(name);
 	if let Some(installed) = installed_family(&key)
-		&& let Some(member) = matching_member(&key, &installed, weight, italic)
+		&& let Some(member) = matching_member(&key, &installed, weight, italic, width)
 	{
 		// SAFETY: a null matrix selects the identity transform.
 		return Some(unsafe { CTFont::with_font_descriptor(&member, BASE_SIZE, ptr::null()) });
@@ -258,6 +267,7 @@ fn matching_member(
 	family: &str,
 	weight: f32,
 	italic: bool,
+	width: f32,
 ) -> Option<CFRetained<CTFontDescriptor>> {
 	let generation = installed_generation();
 	MEMBERS.with_borrow_mut(|members| {
@@ -266,7 +276,8 @@ fn matching_member(
 			members.insert(key.to_owned(), (generation, list_members(key, family)));
 		}
 		let faces = &members.get(key)?.1;
-		match_face(faces, |face| face.style, weight, italic).map(|(face, _)| face.descriptor.clone())
+		match_face(faces, |face| face.style, weight, italic, width)
+			.map(|(face, _)| face.descriptor.clone())
 	})
 }
 
@@ -297,9 +308,9 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 			continue;
 		}
 		// SAFETY: plain table copies on a live font.
-		let (table, variable) = unsafe {
+		let (table, variation) = unsafe {
 			let options = CTFontTableOptions::NoOptions;
-			(font.table(os2, options), font.table(fvar, options).is_some())
+			(font.table(os2, options), font.table(fvar, options))
 		};
 		// SAFETY: the table data is immutable while borrowed here.
 		let classes = table
@@ -323,10 +334,21 @@ fn list_members(key: &str, family: &str) -> Vec<Member> {
 		};
 		let weight = match class(4) {
 			// Below 100: the old 1–9 scale, which the trait reads better.
-			Some(class) if !variable && class >= 100 => f32::from(class.min(1000)),
+			Some(class) if variation.is_none() && class >= 100 => f32::from(class.min(1000)),
 			_ => trait_weight(),
 		};
-		let width = class(6).map_or_default(|class| class.abs_diff(5));
+		let nominal = width_percent(class(6).unwrap_or(5));
+		let width = variation
+			.as_deref()
+			.and_then(|data| {
+				// SAFETY: immutable CoreText table data remains live during
+				// parsing.
+				let bytes = unsafe { data.as_bytes_unchecked() };
+				Fvar::read(FontData::new(bytes))
+					.ok()
+					.and_then(width_axis_range)
+			})
+			.unwrap_or((nominal, nominal));
 		let italic = is_italic(&font);
 		faces.push(Member { descriptor, style: FaceStyle { weight, width, italic } });
 	}
@@ -904,13 +926,14 @@ pub fn system(
 	name: &str,
 	weight: f32,
 	italic: bool,
+	width: f32,
 ) -> Option<(FaceId, bool)> {
 	let font = match name {
 		SYSTEM_UI => system_ui_font(),
 		SYSTEM_MONO => system_ui_font()
 			.and_then(|font| with_traits(&font, CTFontSymbolicTraits::TraitMonoSpace))
-			.or_else(|| family_font("Menlo", weight, false)),
-		_ => family_font(name, weight, italic),
+			.or_else(|| family_font("Menlo", weight, false, width)),
+		_ => family_font(name, weight, italic, width),
 	}?;
 	let (font, synthetic) = if italic && !is_italic(&font) {
 		match with_traits(&font, CTFontSymbolicTraits::TraitItalic) {
@@ -1107,7 +1130,7 @@ mod tests {
 	#[test]
 	fn font_systems_share_system_face_bytes_until_the_last_drops() {
 		let load = |fonts: &mut FontSystem, family: &str, weight: f32| {
-			let (id, _) = system(fonts, family, weight, false)?;
+			let (id, _) = system(fonts, family, weight, false, 100.0)?;
 			let face = &fonts.faces[id as usize];
 			let name = postscript_name(face.platform.ct.as_deref()?);
 			Some((face.data.shared(), name))
@@ -1136,7 +1159,7 @@ mod tests {
 	/// macOS) stay with CoreText, which draws its glyphs.
 	#[test]
 	fn fallback_faces_copy_what_shaping_reads_into_a_fitted_buffer() {
-		let Some(font) = family_font("PingFang SC", 400.0, false) else {
+		let Some(font) = family_font("PingFang SC", 400.0, false, 100.0) else {
 			return;
 		};
 		let data = sfnt_from_tables(&font, Tables::Shaping);

@@ -4,6 +4,7 @@
 use std::{
 	any::{Any, TypeId},
 	borrow::Cow,
+	cell::RefCell,
 	ops::{Deref, DerefMut, Index, IndexMut},
 	rc::Rc,
 };
@@ -11,6 +12,7 @@ use std::{
 use slotmap::SlotMap;
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
+use stencil_svg::eval::Element as SvgElement;
 
 use crate::{
 	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
@@ -64,12 +66,10 @@ slotmap::new_key_type! {
 	pub struct NodeId;
 }
 
-/// Element kinds. `ui!` maps a lowercase tag to its CamelCase variant (`h1` →
-/// `H1`, `linearGradient` → `LinearGradient`).
+/// HTML elements and native SVG content. `ui!` resolves tags by name.
 ///
-/// SVG content tags (`g` … `text`, see [`Tag::is_svg_content`]) only render
-/// inside an `svg` element, which paints them natively (see
-/// [`crate::paint`]'s SVG module docs).
+/// [`Tag::Svg`] starts a native SVG viewport; its descendants use
+/// [`Tag::SvgElement`] for SVG-specific elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(missing_docs, reason = "variants are the HTML tag names")]
 pub enum Tag {
@@ -120,26 +120,8 @@ pub enum Tag {
 	Textarea,
 	Img,
 	Svg,
-	G,
-	Defs,
-	LinearGradient,
-	RadialGradient,
-	Stop,
-	Path,
-	Circle,
-	Ellipse,
-	Line,
-	Polyline,
-	Polygon,
-	Rect,
-	ClipPath,
-	Mask,
-	Pattern,
-	Use,
-	Symbol,
-	Text,
-	Tspan,
-	Marker,
+	/// An SVG-specific element inside an `svg` viewport.
+	SvgElement(SvgElement),
 }
 
 impl Tag {
@@ -193,102 +175,68 @@ impl Tag {
 			Self::A => "a",
 			Self::Hr => "hr",
 			Self::Blockquote => "blockquote",
-			Self::G => "g",
-			Self::Defs => "defs",
-			Self::LinearGradient => "linearGradient",
-			Self::RadialGradient => "radialGradient",
-			Self::Stop => "stop",
-			Self::Path => "path",
-			Self::Circle => "circle",
-			Self::Ellipse => "ellipse",
-			Self::Line => "line",
-			Self::Polyline => "polyline",
-			Self::Polygon => "polygon",
-			Self::Rect => "rect",
-			Self::ClipPath => "clipPath",
-			Self::Mask => "mask",
-			Self::Pattern => "pattern",
-			Self::Use => "use",
-			Self::Symbol => "symbol",
-			Self::Text => "text",
-			Self::Tspan => "tspan",
-			Self::Marker => "marker",
+			Self::SvgElement(element) => element.name(),
 		}
 	}
 
 	/// The tag named `name` (the inverse of [`Tag::name`], also accepting
 	/// case-folded SVG names for CSS), `None` for names the document
 	/// has no element for. Type selectors and TSP `el` nodes resolve names here.
-	pub fn from_name(name: &str) -> Option<Self> {
-		Some(match name {
-			"html" => Self::Html,
-			"body" => Self::Body,
-			"div" => Self::Div,
-			"span" => Self::Span,
-			"a" => Self::A,
-			"hr" => Self::Hr,
-			"blockquote" => Self::Blockquote,
-			"section" => Self::Section,
-			"header" => Self::Header,
-			"footer" => Self::Footer,
-			"nav" => Self::Nav,
-			"aside" => Self::Aside,
-			"main" => Self::Main,
-			"article" => Self::Article,
-			"figure" => Self::Figure,
-			"label" => Self::Label,
-			"button" => Self::Button,
-			"i" => Self::I,
-			"b" => Self::B,
-			"strong" => Self::Strong,
-			"em" => Self::Em,
-			"del" => Self::Del,
-			"mark" => Self::Mark,
-			"p" => Self::P,
-			"ul" => Self::Ul,
-			"ol" => Self::Ol,
-			"li" => Self::Li,
-			"h1" => Self::H1,
-			"h2" => Self::H2,
-			"h3" => Self::H3,
-			"h4" => Self::H4,
-			"pre" => Self::Pre,
-			"code" => Self::Code,
-			"kbd" => Self::Kbd,
-			"table" => Self::Table,
-			"thead" => Self::Thead,
-			"tbody" => Self::Tbody,
-			"tr" => Self::Tr,
-			"th" => Self::Th,
-			"td" => Self::Td,
-			"dl" => Self::Dl,
-			"dt" => Self::Dt,
-			"dd" => Self::Dd,
-			"input" => Self::Input,
-			"textarea" => Self::Textarea,
-			"img" => Self::Img,
-			"svg" => Self::Svg,
-			"g" => Self::G,
-			"defs" => Self::Defs,
-			"linearGradient" | "lineargradient" => Self::LinearGradient,
-			"radialGradient" | "radialgradient" => Self::RadialGradient,
-			"stop" => Self::Stop,
-			"path" => Self::Path,
-			"circle" => Self::Circle,
-			"ellipse" => Self::Ellipse,
-			"line" => Self::Line,
-			"polyline" => Self::Polyline,
-			"polygon" => Self::Polygon,
-			"rect" => Self::Rect,
-			"clipPath" | "clippath" => Self::ClipPath,
-			"mask" => Self::Mask,
-			"pattern" => Self::Pattern,
-			"use" => Self::Use,
-			"symbol" => Self::Symbol,
-			"text" => Self::Text,
-			"tspan" => Self::Tspan,
-			"marker" => Self::Marker,
-			_ => return None,
+	pub const fn from_name(name: &str) -> Option<Self> {
+		Some(match name.as_bytes() {
+			b"html" => Self::Html,
+			b"body" => Self::Body,
+			b"div" => Self::Div,
+			b"span" => Self::Span,
+			b"a" => Self::A,
+			b"hr" => Self::Hr,
+			b"blockquote" => Self::Blockquote,
+			b"section" => Self::Section,
+			b"header" => Self::Header,
+			b"footer" => Self::Footer,
+			b"nav" => Self::Nav,
+			b"aside" => Self::Aside,
+			b"main" => Self::Main,
+			b"article" => Self::Article,
+			b"figure" => Self::Figure,
+			b"label" => Self::Label,
+			b"button" => Self::Button,
+			b"i" => Self::I,
+			b"b" => Self::B,
+			b"strong" => Self::Strong,
+			b"em" => Self::Em,
+			b"del" => Self::Del,
+			b"mark" => Self::Mark,
+			b"p" => Self::P,
+			b"ul" => Self::Ul,
+			b"ol" => Self::Ol,
+			b"li" => Self::Li,
+			b"h1" => Self::H1,
+			b"h2" => Self::H2,
+			b"h3" => Self::H3,
+			b"h4" => Self::H4,
+			b"pre" => Self::Pre,
+			b"code" => Self::Code,
+			b"kbd" => Self::Kbd,
+			b"table" => Self::Table,
+			b"thead" => Self::Thead,
+			b"tbody" => Self::Tbody,
+			b"tr" => Self::Tr,
+			b"th" => Self::Th,
+			b"td" => Self::Td,
+			b"dl" => Self::Dl,
+			b"dt" => Self::Dt,
+			b"dd" => Self::Dd,
+			b"input" => Self::Input,
+			b"textarea" => Self::Textarea,
+			b"img" => Self::Img,
+			b"svg" => Self::Svg,
+			_ => {
+				return match SvgElement::from_css_name(name) {
+					Some(element) => Self::from_svg_element(element),
+					None => None,
+				};
+			},
 		})
 	}
 
@@ -304,29 +252,28 @@ impl Tag {
 	/// style invalidation and paint use it to keep SVG subtrees off the CSS box
 	/// pipeline.
 	pub const fn is_svg_content(self) -> bool {
-		matches!(
-			self,
-			Self::G
-				| Self::Defs
-				| Self::LinearGradient
-				| Self::RadialGradient
-				| Self::Stop
-				| Self::Path
-				| Self::Circle
-				| Self::Ellipse
-				| Self::Line
-				| Self::Polyline
-				| Self::Polygon
-				| Self::Rect
-				| Self::ClipPath
-				| Self::Mask
-				| Self::Pattern
-				| Self::Use
-				| Self::Symbol
-				| Self::Text
-				| Self::Tspan
-				| Self::Marker
-		)
+		matches!(self, Self::SvgElement(_))
+	}
+
+	/// The DOM tag for a named SVG element. `svg` and `a` use the shared
+	/// viewport and link tags; generic evaluator node kinds have no DOM tag.
+	pub const fn from_svg_element(element: SvgElement) -> Option<Self> {
+		match element {
+			SvgElement::Svg => Some(Self::Svg),
+			SvgElement::A => Some(Self::A),
+			_ if element.name().is_empty() => None,
+			_ => Some(Self::SvgElement(element)),
+		}
+	}
+
+	/// The evaluator's element identity for this tag in an SVG subtree.
+	pub const fn svg_element(self) -> Option<SvgElement> {
+		match self {
+			Self::Svg => Some(SvgElement::Svg),
+			Self::A => Some(SvgElement::A),
+			Self::SvgElement(element) => Some(element),
+			_ => None,
+		}
 	}
 }
 
@@ -523,24 +470,25 @@ pub struct ImageKey(u64);
 #[derive(Debug)]
 pub struct ImageEntry {
 	/// Pixels awaiting upload (taken by [`Document::prepare_images`]).
-	pub pending:         Option<gfx::ImageData>,
+	pub pending:          Option<gfx::ImageData>,
 	/// Renderer handle once uploaded.
-	pub uploaded:        Option<gfx::ImageId>,
+	pub uploaded:         Option<gfx::ImageId>,
 	/// Pixel size.
-	pub size:            [u32; 2],
+	pub size:             [u32; 2],
 	/// Pixel layout.
-	pub format:          gfx::ImageFormat,
+	pub format:           gfx::ImageFormat,
+	pub(crate) mipmapped: bool,
 	/// Regions [`Document::update_image`] rewrote since the last
 	/// [`Document::prepare_images`].
-	pub(crate) patches:  Patches,
+	pub(crate) patches:   Patches,
 	/// An engine's buffer awaiting import (taken by
 	/// [`Document::prepare_images`]); dropping it hands the buffer back.
 	#[cfg(target_os = "macos")]
-	pub(crate) external: Option<gfx::ExternalImage>,
+	pub(crate) external:  Option<gfx::ExternalImage>,
 	/// Whether it is an engine's buffer ([`Document::add_external_image`]),
 	/// which nothing writes.
 	#[cfg(target_os = "macos")]
-	pub(crate) foreign:  bool,
+	pub(crate) foreign:   bool,
 }
 
 /// Rewritten regions of an uploaded image awaiting
@@ -664,6 +612,10 @@ pub struct Node {
 	pub element_state:     ElementState,
 	/// Pending pipeline work.
 	pub(crate) dirty:      Dirty,
+	/// SVG `<style>` elements in this subtree, including a detached subtree.
+	svg_styles:            u32,
+	/// This is an SVG `<style>` or a descendant whose text belongs to it.
+	in_svg_style:          bool,
 	/// Scroll offset in CSS px (scroll containers only).
 	pub scroll:            gfx::Vec2,
 	/// Natural size of replaced content (`svg`, `img`, painted content), used
@@ -692,6 +644,7 @@ pub struct Node {
 
 impl Node {
 	fn new(kind: NodeKind) -> Self {
+		let in_svg_style = matches!(kind, NodeKind::Element(Tag::SvgElement(SvgElement::Style)));
 		Self {
 			kind,
 			parent: None,
@@ -702,6 +655,8 @@ impl Node {
 			inline: None,
 			element_state: ElementState::default(),
 			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
+			svg_styles: u32::from(in_svg_style),
+			in_svg_style,
 			scroll: gfx::Vec2::ZERO,
 			intrinsic: None,
 			painted: None,
@@ -873,6 +828,10 @@ pub struct Document {
 	pub nodes: Nodes,
 	root: NodeId,
 	body: NodeId,
+	ids: HashMap<Cow<'static, str>, SmallVec<[NodeId; 1]>>,
+	id_order: RefCell<Option<HashMap<NodeId, usize>>>,
+	fragments: RefCell<FragmentUsers>,
+	resource_urls: RefCell<FragmentUsers>,
 	/// Viewport size in CSS px.
 	pub viewport: gfx::Size,
 	/// Device pixels per CSS px.
@@ -979,6 +938,102 @@ pub struct Document {
 	pub(crate) scroll_epoch: u64,
 }
 
+#[derive(Default)]
+struct FragmentUsers {
+	by_id:   HashMap<Rc<str>, HashSet<NodeId>>,
+	by_node: HashMap<NodeId, HashMap<Rc<str>, u8>>,
+}
+
+impl FragmentUsers {
+	fn remove(&mut self, node: NodeId) {
+		if let Some(keys) = self.by_node.remove(&node) {
+			for key in keys.keys() {
+				Self::unlink(&mut self.by_id, key, node);
+			}
+		}
+	}
+
+	fn unlink(index: &mut HashMap<Rc<str>, HashSet<NodeId>>, key: &str, node: NodeId) {
+		if let Some(users) = index.get_mut(key) {
+			users.remove(&node);
+			if users.is_empty() {
+				index.remove(key);
+			}
+		}
+	}
+
+	fn replace(&mut self, node: NodeId, scope: FragmentUse, reads: SmallVec<[Rc<str>; 4]>) {
+		if reads.is_empty() && !self.by_node.contains_key(&node) {
+			return;
+		}
+		let bit = 1 << (scope as u8);
+		let current = self.by_node.entry(node).or_default();
+		for flags in current.values_mut() {
+			*flags &= !bit;
+		}
+		for key in reads {
+			if let Some(flags) = current.get_mut(&key) {
+				*flags |= bit;
+			} else {
+				self.by_id.entry(Rc::clone(&key)).or_default().insert(node);
+				current.insert(key, bit);
+			}
+		}
+		current.retain(|key, flags| {
+			if *flags != 0 {
+				return true;
+			}
+			Self::unlink(&mut self.by_id, key, node);
+			false
+		});
+		if current.is_empty() {
+			self.by_node.remove(&node);
+		}
+	}
+}
+
+/// One independently recorded part of a native consumer. Retaining one
+/// part must not drop references belonging to any of the others.
+#[derive(Clone, Copy)]
+pub enum FragmentUse {
+	Content,
+	Clip,
+	Mask,
+	Filter,
+	Backdrop,
+}
+
+/// References reached by one evaluation, including missing targets. Query
+/// evaluations don't publish a dependency set in place of painted content.
+#[derive(Default)]
+pub struct FragmentReads {
+	ids:  RefCell<SmallVec<[Rc<str>; 4]>>,
+	urls: RefCell<SmallVec<[Rc<str>; 4]>>,
+}
+
+impl FragmentReads {
+	pub(crate) fn id(&self, doc: &Document, id: &str) {
+		Self::note(&self.ids, &doc.fragments, id);
+	}
+
+	pub(crate) fn url(&self, doc: &Document, url: &str) {
+		Self::note(&self.urls, &doc.resource_urls, url.trim());
+	}
+
+	fn note(reads: &RefCell<SmallVec<[Rc<str>; 4]>>, index: &RefCell<FragmentUsers>, key: &str) {
+		let mut reads = reads.borrow_mut();
+		if reads.iter().rev().take(4).any(|seen| seen.as_ref() == key) {
+			return;
+		}
+		let key = index
+			.borrow()
+			.by_id
+			.get_key_value(key)
+			.map_or_else(|| Rc::from(key), |(key, _)| Rc::clone(key));
+		reads.push(key);
+	}
+}
+
 impl Default for Document {
 	fn default() -> Self {
 		Self::new()
@@ -1000,6 +1055,10 @@ impl Document {
 			nodes,
 			root,
 			body,
+			ids: HashMap::default(),
+			id_order: RefCell::default(),
+			fragments: RefCell::default(),
+			resource_urls: RefCell::default(),
 			viewport: gfx::Size::new(800.0, 600.0),
 			scale: 1.0,
 			reduced_motion: false,
@@ -1138,6 +1197,7 @@ impl Document {
 		if self.nodes[child].is_text() {
 			return;
 		}
+		self.fragment_subtree_moved(parent, child, joined);
 		if joined {
 			self.paint.joined(child);
 		} else {
@@ -1206,6 +1266,279 @@ impl Document {
 		self.inclusive_ancestors(id).any(|n| n == self.root)
 	}
 
+	/// The first connected element with `id` in document tree order.
+	pub fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
+		let nodes = self.ids.get(id)?.as_slice();
+		if let [only] = nodes {
+			return self.is_attached(*only).then_some(*only);
+		}
+		nodes
+			.iter()
+			.copied()
+			.min_by_key(|&node| self.fragment_order(node))
+			.filter(|&node| self.fragment_order(node) != usize::MAX)
+	}
+
+	/// Preorder among connected IDs, also used to consistently cut SVG cycles.
+	pub(crate) fn fragment_order(&self, node: NodeId) -> usize {
+		let mut order = self.id_order.borrow_mut();
+		let order = order.get_or_insert_with(|| {
+			self
+				.subtree(self.root)
+				.filter(|&node| self.nodes[node].attr(Atom::ID).is_some())
+				.enumerate()
+				.map(|(at, node)| (node, at))
+				.collect()
+		});
+		order.get(&node).copied().unwrap_or(usize::MAX)
+	}
+
+	fn subtree(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+		let mut parents = SmallVec::<[_; 16]>::new();
+		parents.push(self.children(node).iter());
+		Some(node).into_iter().chain(std::iter::from_fn(move || {
+			while let Some(children) = parents.last_mut() {
+				if let Some(&node) = children.next() {
+					let children = self.children(node);
+					if !children.is_empty() {
+						parents.push(children.iter());
+					}
+					return Some(node);
+				}
+				parents.pop();
+			}
+			None
+		}))
+	}
+
+	/// Replaces the references of a newly evaluated recording, keeping the
+	/// other channels of that consumer and every untouched recording.
+	pub(crate) fn record_fragment_reads(
+		&self,
+		node: NodeId,
+		scope: FragmentUse,
+		reads: FragmentReads,
+	) {
+		self
+			.fragments
+			.borrow_mut()
+			.replace(node, scope, reads.ids.into_inner());
+		self
+			.resource_urls
+			.borrow_mut()
+			.replace(node, scope, reads.urls.into_inner());
+	}
+
+	pub(crate) fn restyle_fragments(
+		&mut self,
+		node: NodeId,
+		old: &crate::ComputedStyle,
+		new: &crate::ComputedStyle,
+	) {
+		let ids = self.fragments.get_mut();
+		let urls = self.resource_urls.get_mut();
+		if !ids.by_node.contains_key(&node) && !urls.by_node.contains_key(&node) {
+			return;
+		}
+		use css::Property as P;
+
+		for (property, scope) in [
+			(P::ClipPath, FragmentUse::Clip),
+			(P::MaskImage, FragmentUse::Mask),
+			(P::Filter, FragmentUse::Filter),
+			(P::BackdropFilter, FragmentUse::Backdrop),
+		] {
+			if old.get(property) != new.get(property) {
+				ids.replace(node, scope, SmallVec::new());
+				urls.replace(node, scope, SmallVec::new());
+			}
+		}
+		// A root SVG's local clip and mask are part of its content
+		// recording, not its native box's compositor.
+		if self.nodes[node].tag() == Some(Tag::Svg)
+			&& (old.get(P::ClipPath) != new.get(P::ClipPath)
+				|| old.get(P::MaskImage) != new.get(P::MaskImage))
+		{
+			ids.replace(node, FragmentUse::Content, SmallVec::new());
+			urls.replace(node, FragmentUse::Content, SmallVec::new());
+			self.mark_repaint(node);
+		}
+	}
+
+	fn fragment_subtree_moved(&mut self, parent: NodeId, node: NodeId, joined: bool) {
+		let ids = !self.ids.is_empty()
+			&& (self.id_order.get_mut().is_some() || !self.fragments.get_mut().by_id.is_empty());
+		let prune = !joined
+			&& (!self.fragments.get_mut().by_node.is_empty()
+				|| !self.resource_urls.get_mut().by_node.is_empty());
+		if (!ids && !prune) || !self.is_attached(parent) {
+			return;
+		}
+		let mut users = SmallVec::<[NodeId; 8]>::new();
+		let mut detached = SmallVec::<[NodeId; 8]>::new();
+		let mut moved_ids = false;
+		let refs = self.fragments.borrow();
+		let urls = self.resource_urls.borrow();
+		for child in self.subtree(node) {
+			if ids && let Some(id) = self.node_id_text(child) {
+				moved_ids = true;
+				if let Some(dependents) = refs.by_id.get(id.as_ref()) {
+					users.extend(dependents.iter().copied());
+				}
+			}
+			if prune && (refs.by_node.contains_key(&child) || urls.by_node.contains_key(&child)) {
+				detached.push(child);
+			}
+		}
+		drop(refs);
+		drop(urls);
+		for child in detached {
+			self.fragments.get_mut().remove(child);
+			self.resource_urls.get_mut().remove(child);
+			// A detached subtree can be reinserted with its recordings intact.
+			// Do not reuse pixels whose sources were unobserved while parked.
+			self.stale_recordings(child);
+			self.stale_fragment_composite(child);
+		}
+		if moved_ids {
+			*self.id_order.get_mut() = None;
+		}
+		self.repaint_fragment_users(users);
+	}
+
+	fn fragment_changed(&mut self, node: NodeId) {
+		if self.fragments.get_mut().by_id.is_empty() || !self.is_attached(node) {
+			return;
+		}
+		let mut users = SmallVec::<[NodeId; 8]>::new();
+		let refs = self.fragments.borrow();
+		for ancestor in self.inclusive_ancestors(node) {
+			if let Some(id) = self.node_id_text(ancestor)
+				&& let Some(dependents) = refs.by_id.get(id.as_ref())
+			{
+				users.extend(dependents.iter().copied());
+			}
+		}
+		drop(refs);
+		self.repaint_fragment_users(users);
+	}
+
+	fn fragment_id_changed(&mut self, node: NodeId) {
+		if self.fragments.get_mut().by_id.is_empty() || !self.is_attached(node) {
+			return;
+		}
+		let Some(id) = self.node_id_text(node) else {
+			return;
+		};
+		let users = self.fragment_users(&id);
+		self.repaint_fragment_users(users);
+	}
+
+	fn fragment_users(&self, id: &str) -> SmallVec<[NodeId; 8]> {
+		self
+			.fragments
+			.borrow()
+			.by_id
+			.get(id)
+			.into_iter()
+			.flatten()
+			.copied()
+			.collect()
+	}
+
+	/// A programmatic resource is visible only when the DOM does not claim
+	/// the ID. A consumer of either form takes the same invalidation path.
+	pub(crate) fn fragment_fallback_changed(&mut self, id: &str) {
+		if self.get_element_by_id(id).is_none() {
+			self.repaint_fragment_users(self.fragment_users(id));
+		}
+	}
+
+	fn repaint_fragment_users(&mut self, mut users: SmallVec<[NodeId; 8]>) {
+		if users.len() > 1 {
+			users.sort_unstable();
+			users.dedup();
+		}
+		for user in users {
+			if !self.is_attached(user) {
+				continue;
+			}
+			self.flag_paint(user, Dirty::PAINT | Dirty::CONTENT);
+			self.input.moved_inside(user);
+			self.stale_fragment_composite(user);
+		}
+	}
+
+	// A box's filter/clip/mask is drawn outside its own fragment.
+	fn stale_fragment_composite(&self, node: NodeId) {
+		if self.paint.is_fragment(node)
+			&& let Some(parent) = self.parent(node)
+		{
+			self.stale_recordings(parent);
+		}
+	}
+
+	pub(crate) fn has_resource_url_users(&self, url: &str) -> bool {
+		self.resource_urls.borrow().by_id.contains_key(url)
+	}
+
+	pub(crate) fn repaint_resource_url(&mut self, url: &str) {
+		let users = self
+			.resource_urls
+			.get_mut()
+			.by_id
+			.get(url)
+			.into_iter()
+			.flatten()
+			.copied()
+			.collect();
+		self.repaint_fragment_users(users);
+	}
+
+	fn node_id_text(&self, node: NodeId) -> Option<Cow<'_, str>> {
+		self.nodes[node].tag()?;
+		self.nodes[node]
+			.attr(Atom::ID)?
+			.text()
+			.filter(|text| !text.is_empty())
+	}
+
+	fn unindex_id(&mut self, node: NodeId) {
+		if self.ids.is_empty() {
+			return;
+		}
+		let Some(id) = self.nodes[node].attr(Atom::ID).and_then(AttrValue::text) else {
+			return;
+		};
+		if let Some(nodes) = self.ids.get_mut(id.as_ref()) {
+			nodes.retain(|other| *other != node);
+			if nodes.is_empty() {
+				self.ids.remove(id.as_ref());
+			}
+		}
+	}
+
+	fn index_id(&mut self, node: NodeId) {
+		if self.nodes[node].tag().is_none() {
+			return;
+		}
+		let Some(value) = self.nodes[node].attr(Atom::ID) else {
+			return;
+		};
+		let Some(id) = value.text().filter(|id| !id.is_empty()) else {
+			return;
+		};
+		if let Some(nodes) = self.ids.get_mut(id.as_ref()) {
+			nodes.push(node);
+		} else {
+			let key = match value {
+				AttrValue::Str(value) => value.clone(),
+				_ => Cow::Owned(id.into_owned()),
+			};
+			self.ids.insert(key, SmallVec::from_buf([node]));
+		}
+	}
+
 	/// Parent of `id`.
 	pub fn parent(&self, id: NodeId) -> Option<NodeId> {
 		self.nodes[id].parent
@@ -1244,10 +1577,12 @@ impl Document {
 	pub fn is_svg_content(&self, id: NodeId) -> bool {
 		let n = &self.nodes[id];
 		match n.tag() {
-			Some(Tag::Svg) => n
-				.parent
-				.and_then(|p| self.nodes[p].tag())
-				.is_some_and(|tag| tag == Tag::Svg || tag.is_svg_content()),
+			Some(Tag::Svg | Tag::A) => n.parent.is_some_and(|p| match self.nodes[p].tag() {
+				Some(Tag::Svg) => true,
+				Some(Tag::A) => self.is_svg_content(p),
+				Some(tag) => tag.is_svg_content(),
+				None => false,
+			}),
 			Some(tag) => tag.is_svg_content(),
 			None => n.parent.is_some_and(|p| self.is_svg_content(p)),
 		}
@@ -1258,11 +1593,104 @@ impl Document {
 	/// painted, not laid out).
 	fn children_dirty(&mut self, parent: NodeId) {
 		crate::visibility::restructured(self, parent);
-		if self.nodes[parent].tag() == Some(Tag::Svg) || self.is_svg_content(parent) {
+		let svg_content = self.is_svg_content(parent);
+		if svg_content {
+			self.svg_metadata_changed(parent);
+		}
+		if self.nodes[parent].tag() == Some(Tag::Svg) || svg_content {
 			self.mark_paint(parent);
 		} else {
 			self.mark_layout(parent);
 		}
+	}
+
+	/// SVG descriptive nodes don't enter the accessibility tree themselves.
+	/// Dirty their owner when the descriptive text changes.
+	fn svg_metadata_changed(&mut self, node: NodeId) {
+		let metadata = self
+			.inclusive_ancestors(node)
+			.take_while(|&id| self.nodes[id].tag() != Some(Tag::Svg))
+			.find(|&id| {
+				matches!(
+					self.nodes[id].tag(),
+					Some(Tag::SvgElement(SvgElement::Title | SvgElement::Desc))
+				)
+			});
+		if let Some(root) = metadata.and_then(|id| self.parent(id))
+			&& self.nodes[root].tag() == Some(Tag::Svg)
+		{
+			self.changed(root);
+		}
+	}
+
+	/// Updates subtree counts and inherited style-text membership after
+	/// linking or unlinking a child. Returns whether live sheets may change.
+	fn link_svg_styles(&mut self, parent: NodeId, child: NodeId, joining: bool) -> bool {
+		let count = self.nodes[child].svg_styles;
+		let inside = self.nodes[parent].in_svg_style;
+		if count == 0 && !inside {
+			return false;
+		}
+		if inside && self.nodes[child].in_svg_style != joining {
+			let mut stack = SmallVec::<[NodeId; 8]>::from_slice(&[child]);
+			while let Some(id) = stack.pop() {
+				let n = &mut self.nodes[id];
+				if n.pseudo.is_none() && n.tag() != Some(Tag::SvgElement(SvgElement::Style)) {
+					n.in_svg_style = joining;
+					stack.extend_from_slice(&n.children);
+				}
+			}
+		}
+		if count == 0 {
+			return self.is_attached(parent);
+		}
+		let mut at = parent;
+		loop {
+			let n = &mut self.nodes[at];
+			if joining {
+				n.svg_styles += count;
+			} else {
+				n.svg_styles -= count;
+			}
+			match n.parent {
+				Some(parent) => at = parent,
+				None => return at == self.root,
+			}
+		}
+	}
+
+	fn refresh_svg_styles(&mut self) {
+		let mut sources = SmallVec::<[_; 1]>::new();
+		let mut branches = SmallVec::<[_; 16]>::new();
+		branches.push(std::slice::from_ref(&self.root).iter());
+		while let Some(siblings) = branches.last_mut() {
+			let Some(&id) = siblings.next() else {
+				branches.pop();
+				continue;
+			};
+			let n = &self.nodes[id];
+			if n.svg_styles == 0 {
+				continue;
+			}
+			if n.tag() == Some(Tag::SvgElement(SvgElement::Style))
+				&& n
+					.attr(Atom::new("type"))
+					.and_then(AttrValue::text)
+					.is_none_or(|kind| {
+						let kind = kind.trim();
+						kind.is_empty() || kind.eq_ignore_ascii_case("text/css")
+					}) {
+				let source = self.text_content(id);
+				if !source.is_empty() {
+					sources.push((id, source));
+				}
+			}
+			if !n.children.is_empty() {
+				branches.push(n.children.iter());
+			}
+		}
+		drop(branches);
+		self.set_svg_sheets(sources);
 	}
 
 	/// Creates a detached text node.
@@ -1314,6 +1742,7 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		let svg_styles = self.link_svg_styles(parent, child, true);
 		anim::inserted(self, child);
 		if !self.nodes[child].is_text() {
 			self.unplaced.insert(child);
@@ -1326,6 +1755,9 @@ impl Document {
 			self.mark_style(parent);
 		}
 		self.children_dirty(parent);
+		if svg_styles {
+			self.refresh_svg_styles();
+		}
 	}
 
 	/// Appends a new text node to `parent` and returns it.
@@ -1378,6 +1810,9 @@ impl Document {
 		self.element_moved(parent, id, false);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
+		if self.link_svg_styles(parent, id, false) {
+			self.refresh_svg_styles();
+		}
 		// A child leaving a virtual container moves no item's box, yet the
 		// item after it loses the room it counted (a decoration's,
 		// [`crate::items`]): only a check measures that again.
@@ -1437,6 +1872,9 @@ impl Document {
 		let mut stack = SmallVec::<[NodeId; 32]>::new();
 		stack.push(id);
 		while let Some(node) = stack.pop() {
+			self.unindex_id(node);
+			self.fragments.get_mut().remove(node);
+			self.resource_urls.get_mut().remove(node);
 			let Some(n) = self.nodes.get_mut(node) else {
 				continue;
 			};
@@ -1506,12 +1944,14 @@ impl Document {
 		let children = std::mem::take(&mut self.nodes[id].children);
 		let mut removed = false;
 		let mut emptied = false;
+		let mut svg_styles = false;
 		for child in children {
 			if self.nodes[child].pseudo.is_some() {
 				self.nodes[id].children.push(child);
 			} else {
 				emptied |= style::has_content(self, child);
 				self.nodes[child].parent = None;
+				svg_styles |= self.link_svg_styles(id, child, false);
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
 				self.free_unlinked(child, None, |_, _| {});
@@ -1526,6 +1966,9 @@ impl Document {
 		// nothing.
 		if removed {
 			self.children_dirty(id);
+			if svg_styles {
+				self.refresh_svg_styles();
+			}
 		}
 	}
 
@@ -1586,7 +2029,11 @@ impl Document {
 					self.mark_style(parent);
 				}
 				self.changed_text(id);
+				if self.nodes[id].in_svg_style && self.is_attached(id) {
+					self.refresh_svg_styles();
+				}
 				if self.is_svg_content(id) {
+					self.svg_metadata_changed(id);
 					self.mark_paint(id);
 				} else {
 					self.relayout_text(id);
@@ -1665,34 +2112,67 @@ impl Document {
 
 	/// Sets an attribute (`Bool(false)` removes it).
 	pub fn set_attr(&mut self, id: NodeId, name: &str, value: impl Into<AttrValue>) {
+		if !self.contains(id) {
+			return;
+		}
 		let name = Atom::new(name);
 		// Literal values stay borrowed and owned values move in without a copy.
 		let value = value.into();
+		let at = self.nodes[id].attrs.iter().position(|(n, _)| *n == name);
+		if let Some(at) = at {
+			let current = &self.nodes[id].attrs[at].1;
+			let same = match (current, &value) {
+				(AttrValue::Str(a), AttrValue::Str(b)) => std::ptr::eq::<str>(&**a, &**b) || a == b,
+				(a, b) => a == b,
+			};
+			if same {
+				return;
+			}
+		}
+		if name == Atom::ID {
+			self.fragment_id_changed(id);
+			self.unindex_id(id);
+		}
 		let attrs = &mut self.nodes[id].attrs;
-		match attrs.iter_mut().find(|(n, _)| *n == name) {
-			Some((_, current)) => {
-				let same = match (&*current, &value) {
-					(AttrValue::Str(a), AttrValue::Str(b)) => std::ptr::eq::<str>(&**a, &**b) || a == b,
-					(a, b) => a == b,
-				};
-				if same {
-					return;
-				}
-				*current = value;
-			},
-			None => attrs.push((name, value)),
+		if let Some(at) = at {
+			attrs[at].1 = value;
+		} else {
+			attrs.push((name, value));
+		}
+		if name == Atom::ID {
+			self.index_id(id);
+			*self.id_order.get_mut() = None;
+			self.fragment_id_changed(id);
 		}
 		style::attr_changed(self, id, name);
+		self.fragment_changed(id);
+		if self.nodes[id].tag() == Some(Tag::SvgElement(SvgElement::Style))
+			&& name.is("type")
+			&& self.is_attached(id)
+		{
+			self.refresh_svg_styles();
+		}
 	}
 
 	/// Removes an attribute.
 	pub fn remove_attr(&mut self, id: NodeId, name: &str) {
 		let name = Atom::new(name);
-		let attrs = &mut self.nodes[id].attrs;
-		let before = attrs.len();
-		attrs.retain(|(n, _)| *n != name);
-		if attrs.len() != before {
-			style::attr_changed(self, id, name);
+		let Some(at) = self.nodes[id].attrs.iter().position(|(n, _)| *n == name) else {
+			return;
+		};
+		if name == Atom::ID {
+			self.fragment_id_changed(id);
+			self.unindex_id(id);
+			*self.id_order.get_mut() = None;
+		}
+		self.nodes[id].attrs.remove(at);
+		style::attr_changed(self, id, name);
+		self.fragment_changed(id);
+		if self.nodes[id].tag() == Some(Tag::SvgElement(SvgElement::Style))
+			&& name.is("type")
+			&& self.is_attached(id)
+		{
+			self.refresh_svg_styles();
 		}
 	}
 
@@ -1750,6 +2230,16 @@ impl Document {
 	/// Registers image pixels for painters; uploaded on the next
 	/// [`Document::prepare_images`].
 	pub fn add_image(&mut self, data: gfx::ImageData) -> ImageKey {
+		self.register_image(data, false)
+	}
+
+	/// Registers a static image for high-quality minification. Replace the
+	/// whole image rather than patching it with [`Self::update_image`].
+	pub fn add_mipmapped_image(&mut self, data: gfx::ImageData) -> ImageKey {
+		self.register_image(data, true)
+	}
+
+	fn register_image(&mut self, data: gfx::ImageData, mipmapped: bool) -> ImageKey {
 		let key = ImageKey(self.next_image);
 		self.next_image += 1;
 		let (size, format) = ([data.width, data.height], data.format);
@@ -1758,6 +2248,7 @@ impl Document {
 			uploaded: None,
 			size,
 			format,
+			mipmapped,
 			patches: Patches::default(),
 			#[cfg(target_os = "macos")]
 			external: None,
@@ -1774,13 +2265,14 @@ impl Document {
 		let key = ImageKey(self.next_image);
 		self.next_image += 1;
 		self.images.insert(key, ImageEntry {
-			pending:  None,
-			uploaded: None,
-			size:     image.size(),
-			format:   gfx::ImageFormat::Rgba8Premul,
-			patches:  Patches::default(),
-			external: Some(image),
-			foreign:  true,
+			pending:   None,
+			uploaded:  None,
+			size:      image.size(),
+			format:    gfx::ImageFormat::Rgba8Premul,
+			mipmapped: false,
+			patches:   Patches::default(),
+			external:  Some(image),
+			foreign:   true,
 		});
 		key
 	}
@@ -1796,8 +2288,8 @@ impl Document {
 	/// The region is clipped to the image and to the rows `pixels` holds in
 	/// full ([`gfx::ImageRegion::clip_to`]); what falls outside is dropped.
 	/// Nothing happens for a removed image, an engine's buffer
-	/// (`add_external_image`, macOS), a region left empty or a `stride`
-	/// shorter than a row.
+	/// (`add_external_image`, macOS), a mipmapped image, an empty region or a
+	/// `stride` shorter than a row.
 	pub fn update_image(
 		&mut self,
 		key: ImageKey,
@@ -1810,6 +2302,9 @@ impl Document {
 		};
 		#[cfg(target_os = "macos")]
 		if entry.foreign {
+			return;
+		}
+		if entry.mipmapped {
 			return;
 		}
 		let bpp = entry.format.bytes_per_pixel();
@@ -1980,6 +2475,7 @@ impl Document {
 	/// [`Document::generation`] alone.
 	pub fn mark_repaint(&mut self, id: NodeId) {
 		self.flag_paint(id, Dirty::PAINT | Dirty::CONTENT);
+		self.fragment_changed(id);
 	}
 
 	/// Re-composites unchanged content without invalidating its ink bounds
@@ -1987,6 +2483,7 @@ impl Document {
 	/// change).
 	pub(crate) fn recomposite(&mut self, id: NodeId) {
 		self.flag_paint(id, Dirty::PAINT);
+		self.fragment_changed(id);
 	}
 
 	/// Flags `id`'s ancestors as having a dirty descendant, after a style
@@ -2364,6 +2861,35 @@ mod tests {
 		doc.set_mounted_items(list, 1, &rows);
 		assert_eq!(doc.mounted_items(list), 1..3);
 		assert_ne!(doc.generation(), generation, "another window lays out again");
+	}
+
+	#[test]
+	fn fragment_ids_follow_connected_duplicate_order_and_attribute_changes() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let group = doc.create(Tag::Div);
+		let a = doc.create(Tag::Div);
+		let b = doc.create(Tag::Div);
+		for node in [a, b] {
+			doc.set_attr(node, "id", "shared");
+		}
+		doc.append(group, a);
+		doc.append(body, b);
+		assert_eq!(doc.get_element_by_id("shared"), Some(b));
+		doc.insert_before(body, group, Some(b));
+		assert_eq!(doc.get_element_by_id("shared"), Some(a));
+		doc.append(body, group);
+		assert_eq!(doc.get_element_by_id("shared"), Some(b));
+		doc.remove_attr(b, "id");
+		assert_eq!(doc.get_element_by_id("shared"), Some(a));
+		doc.set_attr(a, "id", "changed");
+		assert_eq!(doc.get_element_by_id("shared"), None);
+		doc.detach(group);
+		assert_eq!(doc.get_element_by_id("changed"), None);
+		doc.append(body, group);
+		assert_eq!(doc.get_element_by_id("changed"), Some(a));
+		doc.clear_children(group);
+		assert_eq!(doc.get_element_by_id("changed"), None);
 	}
 
 	/// Ids held past their node's removal (an event target an earlier handler

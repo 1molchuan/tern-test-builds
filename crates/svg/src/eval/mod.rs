@@ -28,32 +28,32 @@ mod walk;
 
 use std::{borrow::Cow, hash::Hash, sync::Arc};
 
-use stencil_css::Property;
-use stencil_math::{Affine2, Rect, Size};
-use stencil_path::{Path, StrokeStyle};
+use stencil_css::{Property, Value};
+use stencil_math::{Affine2, Rect, Size, Vec2};
+use stencil_path::{Path, PathData, StrokeStyle};
 
 // Geometry packet types; the formulas that produce them do not depend on either
 // host.
 pub use self::geometry::{GradientKind, Shape, positive_size, rect_transform};
 use self::style::stroke_pen;
 pub use self::{
-	filter::{FilterImage, FilterOperation, FilterPrimitive, ResolvedFilter},
+	filter::{FilterImage, FilterImageBinding, FilterOperation, FilterPrimitive, ResolvedFilter},
 	names::{Attr, Element},
 	query::{BoundsContent, BoundsSink, HitContent, HitTestSink},
 	style::*,
 	text_collect::xml_space,
-	walk::Evaluator,
+	walk::{Evaluator, MAX_DEPTH},
 };
 pub(crate) use self::{
 	geometry::stroke_padding,
-	static_tree::{build_tree, probe_head},
+	static_tree::{build_tree, probe_root},
 };
 pub use crate::text::{
-	DecorationQuad, GlyphRun, PositionedGlyph, Shaper, TextCluster, TextSource, TextStep,
+	GlyphRun, PositionedDecoration, PositionedGlyph, Shaper, TextCluster, TextSource, TextStep,
 };
 use crate::{
-	FillRule, ImageRendering, MaskType, Paint, PreserveAspectRatio, ShapeRendering, SpreadMethod,
-	Stroke, units::UnitsContext,
+	ColorInterpolation, FillRule, ImageRendering, MaskType, Paint, PreserveAspectRatio,
+	ShapeRendering, SpreadMethod, Stroke, units::UnitsContext,
 };
 
 /// The document, style, and retained paths read by an evaluation.
@@ -99,6 +99,11 @@ pub trait Host {
 	fn lookup(&self, id: &str) -> Option<Self::Node>;
 	/// Lists the user's language preferences for SVG conditional processing.
 	fn languages(&self) -> impl Iterator<Item = &str> + '_;
+	/// The document root's typography in user units for an embedded SVG.
+	/// Standalone SVG uses its own root.
+	fn document_root_style(&self) -> Option<&dyn Style> {
+		None
+	}
 	/// Produces the element's computed style, re-inheriting under `parent` in an
 	/// instance. `None` means the root's host defaults; `instance` is true
 	/// throughout an instantiated subtree. Include [`xml_space`] as a
@@ -113,13 +118,22 @@ pub trait Host {
 	/// Loads an image reference, which may retain encoded bytes or a host image
 	/// handle.
 	fn image(&self, node: Self::Node, href: &str) -> Option<(Self::Image, Size)>;
-	/// Gives the winning SVG transform attribute (if not superseded by CSS) and
-	/// its origin flag.
+	/// Gives a winning SVG transform attribute if stored separately from CSS.
 	fn attribute_transform(
 		&self,
-		node: Self::Node,
-		style: &Self::Computed<'_>,
-	) -> Option<(Affine2, bool)>;
+		_node: Self::Node,
+		_style: &Self::Computed<'_>,
+	) -> Option<Affine2> {
+		None
+	}
+	/// Whether the host extends this element's authored transform.
+	fn has_extension_transform(&self, _node: Self::Node) -> bool {
+		false
+	}
+	/// Gives the host transform in SVG user space relative to a used origin.
+	fn extension_transform(&self, _node: Self::Node, _origin: Vec2) -> Option<Affine2> {
+		None
+	}
 
 	/// Returns a retained viewBox and aspect ratio, invoking `parse` when they
 	/// are absent or stale.
@@ -157,11 +171,61 @@ pub struct Outline<'a> {
 	pub size:  [Option<f32>; 2],
 	/// Computed horizontal and vertical radii before the `auto` fallback.
 	pub radii: [Option<f32>; 2],
+	position:  Vec2,
+	radius:    f32,
+	data:      Option<&'a PathData>,
 	/// The scale, font, and viewport bases of raw geometry attributes.
 	pub units: UnitsContext<'a>,
 }
 
-impl Outline<'_> {
+impl<'a> Outline<'a> {
+	/// Resolves cascaded geometry in the shape's current viewport.
+	pub fn new(shape: Shape, style: &'a impl Style, units: UnitsContext<'a>) -> Self {
+		use Property as P;
+		let position = match shape {
+			Shape::Rect => geometry::position(style, [P::X, P::Y]),
+			Shape::Circle | Shape::Ellipse => geometry::position(style, [P::Cx, P::Cy]),
+			_ => Vec2::ZERO,
+		};
+		let radius = if shape == Shape::Circle {
+			let Size { w, h } = style.viewport();
+			length(style, P::R, w.hypot(h) / std::f32::consts::SQRT_2)
+				.unwrap_or_default()
+				.max(0.0)
+		} else {
+			0.0
+		};
+		let data = if shape == Shape::Path
+			&& let Value::SvgPath(path) = style.get(P::D)
+		{
+			Some(path)
+		} else {
+			None
+		};
+		Self {
+			shape,
+			size: if shape == Shape::Rect {
+				dimensions(style)
+			} else {
+				[None; 2]
+			},
+			radii: if matches!(shape, Shape::Rect | Shape::Ellipse) {
+				radii(style)
+			} else {
+				[None; 2]
+			},
+			position,
+			radius,
+			data,
+			units,
+		}
+	}
+
+	/// The retained computed path commands, if `d` is not `none`.
+	pub const fn path_data(self) -> Option<&'a PathData> {
+		self.data
+	}
+
 	/// Names of the raw attributes that affect this outline.
 	pub const fn attributes(self) -> &'static [Attr] {
 		self.shape.attrs()
@@ -169,14 +233,16 @@ impl Outline<'_> {
 }
 
 impl Outline<'_> {
-	/// The owned cache key for a host using fallback font metrics. Include each
-	/// raw geometry attribute in the host's key as well as this context.
-	pub fn fallback_cache_key(self, attrs: [Option<&str>; 4]) -> OutlineKey {
+	/// The owned key for the contextual inputs of an outline.
+	/// Also compare [`Self::path_data`] and each raw geometry attribute.
+	pub fn cache_key(self, attrs: [Option<&str>; 4]) -> OutlineKey {
 		let units = self.units;
 		OutlineKey {
 			shape:       self.shape,
 			size:        self.size,
 			radii:       self.radii,
+			position:    self.position,
+			radius:      self.radius,
 			bases:       [
 				units.viewport.w,
 				units.viewport.h,
@@ -185,8 +251,24 @@ impl Outline<'_> {
 				units.root_font_size,
 				units.x_height,
 			],
-			style_bases: if units.font_style.is_some() {
-				attrs.map(|attr| attr.and_then(|attr| units.fallback_style_basis(attr)))
+			style_bases: if matches!(self.shape, Shape::Rect | Shape::Line) {
+				std::array::from_fn(|i| {
+					let attr = attrs[i]?;
+					let contextual = attr.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+						["ch", "ex", "cap", "ic", "lh", "rlh", "rem", "vi", "vb"]
+							.iter()
+							.any(|unit| word.eq_ignore_ascii_case(unit))
+					});
+					if !contextual {
+						return None;
+					}
+					let axis = if i % 2 == 0 {
+						crate::units::Axis::X
+					} else {
+						crate::units::Axis::Y
+					};
+					crate::units::parse_length(attr, axis, &units)
+				})
 			} else {
 				[None; 4]
 			},
@@ -194,12 +276,14 @@ impl Outline<'_> {
 	}
 }
 
-/// The owned coordinate bases for retaining an outline with fallback fonts.
+/// The owned coordinate bases for retaining an outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutlineKey {
 	shape:       Shape,
 	size:        [Option<f32>; 2],
 	radii:       [Option<f32>; 2],
+	position:    Vec2,
+	radius:      f32,
 	bases:       [f32; 6],
 	style_bases: [Option<f32>; 4],
 }
@@ -411,6 +495,8 @@ pub struct ImageStep<I> {
 	pub placement:      Placement,
 	/// Size of the fitted image rectangle.
 	pub size:           Size,
+	/// The image element's object box in the fitted rectangle's local space.
+	pub object_box:     Rect,
 	/// Whether the image is visible.
 	pub visible:        bool,
 	/// Requested image sampling behavior.
@@ -433,13 +519,15 @@ pub struct GradientStop {
 /// Resolved gradient geometry and stops in the target's user space.
 pub struct GradientStep {
 	/// Maps gradient coordinates into the target's user space.
-	pub transform: Affine2,
+	pub transform:           Affine2,
 	/// Linear or radial gradient geometry.
-	pub kind:      GradientKind,
+	pub kind:                GradientKind,
 	/// Extension of the color outside the authored stops.
-	pub spread:    SpreadMethod,
+	pub spread:              SpreadMethod,
+	/// The color space of the gradient element, independent of its stop source.
+	pub color_interpolation: ColorInterpolation,
 	/// Stops, preserving hard edges at duplicate offsets.
-	pub stops:     Vec<GradientStop>,
+	pub stops:               Vec<GradientStop>,
 }
 
 /// Resolved repeating tile placement in its target's user space.
@@ -623,15 +711,43 @@ pub trait Sink<H: Host> {
 	/// supported.
 	fn cache_mask(&mut self, _key: ResourceKey<H::Node>, _mask: &Self::Mask) {}
 	/// Reads a cached independent filter definition, when supported by the sink.
-	fn cached_filter(&self, _key: ResourceKey<H::Node>) -> Option<(Self::Filter, Rect)> {
+	fn cached_filter(&self, _host: &H, _key: ResourceKey<H::Node>) -> Option<(Self::Filter, Rect)> {
 		None
 	}
 	/// Shares a filter across consumers with the same independent inputs, when
 	/// supported.
-	fn cache_filter(&mut self, _key: ResourceKey<H::Node>, _filter: &(Self::Filter, Rect)) {}
+	fn cache_filter(
+		&mut self,
+		_host: &H,
+		_key: ResourceKey<H::Node>,
+		_filter: &(Self::Filter, Rect),
+	) {
+	}
+	/// Keeps `feImage` inputs out of retained graph topology.
+	fn defer_filter_images(&self) -> bool {
+		false
+	}
+	/// Returns the retained filter's frame-local sources in binding order.
+	fn filter_image_bindings<'a>(
+		&self,
+		_filter: &'a Self::Filter,
+	) -> &'a [FilterImageBinding<H::Node>] {
+		&[]
+	}
+	/// Replaces deferred `feImage` slots with this reference's current content.
+	fn bind_filter_images(
+		&mut self,
+		_filter: &mut Self::Filter,
+		_images: Vec<Option<FilterImage<H::Image, Self::Content>>>,
+	) {
+	}
 	/// Returns whether queries require unpainted stroke geometry as well as
 	/// visible paints.
 	fn unpainted_strokes(&self) -> bool {
+		false
+	}
+	/// Requests stroke contours even in a geometry-only traversal.
+	fn reference_strokes(&self) -> bool {
 		false
 	}
 	/// Returns whether the layout should retain unpainted typographic clusters

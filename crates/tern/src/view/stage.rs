@@ -89,7 +89,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
 	anim::{AnimId, Fill},
-	css::{InsetRect, Length, Property, TimingFunction, Value},
+	css::{InsetRect, Length, Property, TimingFunction},
 	gfx,
 	retention::{Recording, Styling},
 	ui,
@@ -3315,9 +3315,7 @@ fn start_slide(app: &mut Tern) {
 		left:   Length::Px(-super::files::room(app)),
 		radii:  InsetRect::SQUARE,
 	};
-	app.ui
-		.style(app.stage.root)
-		.set(Property::ClipPath, Value::ClipInset(Box::new(clip)));
+	app.ui.style(app.stage.root).set(Property::ClipPath, clip);
 	let timer = app.ui.after(ms, |app: &mut Tern| {
 		end_motion(app);
 		super::files::land(app);
@@ -3347,7 +3345,8 @@ pub fn resize_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	// Where each pane shows in the old box: its place there, or where a
 	// resize under way has it (one turning around).
 	let mut paths: Paths = app.stage.laid.as_ref().map_or_default(|laid| {
-		laid.panes
+		laid
+			.panes
 			.iter()
 			.map(|&(id, to)| (id, Path::kept(to, to)))
 			.collect()
@@ -3362,10 +3361,8 @@ pub fn resize_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	let scale = Vec2::from(was.size()) / Vec2::from(now.size());
 	let off = (was.origin() - now.origin()) / Vec2::from(now.size());
 	for (_, p) in &mut paths {
-		let from = Rect::from_origin_size(
-			off + p.from.origin() * scale,
-			p.from.size() * Size::from(scale),
-		);
+		let from =
+			Rect::from_origin_size(off + p.from.origin() * scale, p.from.size() * Size::from(scale));
 		*p = Path::kept(from, p.to);
 	}
 	start_motion(app, &paths, &[], &[], pane_glide(ms), None);

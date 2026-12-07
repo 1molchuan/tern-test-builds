@@ -56,22 +56,39 @@ pub(super) enum Owner {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct End {
 	/// The caret's x.
-	x:   f32,
+	x:        f32,
 	/// Its line's top.
-	top: f32,
-	/// Its line's height.
-	h:   f32,
+	top:      f32,
+	/// Its line's height in line-relative axes.
+	h:        f32,
+	/// Whether those axes need transposing to get to the viewport.
+	vertical: bool,
 }
 
 impl End {
-	/// The caret spanning `r`'s height at its left edge.
+	/// A physical caret segment (zero along its inline axis).
 	const fn from_rect(r: gfx::Rect) -> Self {
-		Self { x: r.x, top: r.y, h: r.h }
+		let vertical = r.h == 0.0 && r.w > 0.0;
+		if vertical {
+			Self { x: r.y, top: r.x, h: r.w, vertical }
+		} else {
+			Self { x: r.x, top: r.y, h: r.h, vertical }
+		}
+	}
+
+	const fn physical(self, rect: gfx::Rect) -> gfx::Rect {
+		if self.vertical {
+			gfx::Rect::new(rect.y, rect.x, rect.h, rect.w)
+		} else {
+			rect
+		}
 	}
 
 	/// The middle of its line at the caret: where a dragged handle aims.
 	fn aim(self) -> gfx::Vec2 {
-		gfx::Vec2::new(self.x, self.top + self.h * 0.5)
+		self
+			.physical(gfx::Rect::new(self.x, self.top, 0.0, self.h))
+			.center()
 	}
 }
 
@@ -212,14 +229,15 @@ fn line_caret(lines: &[FieldLine], at: usize, end: bool) -> Option<End> {
 		.rev()
 		.find(|s| s.0 <= at)
 		.or_else(|| line.stops.first())?;
-	Some(End { x, top: line.rect.y, h: line.rect.h })
+	Some(End::from_rect(line.span(x, x)))
 }
 
 /// The box around byte range `start..end` laid out on `lines` (the caret
 /// for an empty range).
 fn range_rect(lines: &[FieldLine], start: usize, end: usize) -> Option<gfx::Rect> {
 	if start == end {
-		return line_caret(lines, start, false).map(|c| gfx::Rect::new(c.x, c.top, 0.0, c.h));
+		return line_caret(lines, start, false)
+			.map(|c| c.physical(gfx::Rect::new(c.x, c.top, 0.0, c.h)));
 	}
 	lines
 		.iter()
@@ -229,7 +247,7 @@ fn range_rect(lines: &[FieldLine], start: usize, end: usize) -> Option<gfx::Rect
 				.iter()
 				.filter(|s| (start..=end).contains(&s.0))
 				.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), s| (lo.min(s.1), hi.max(s.1)));
-			(lo < hi).then(|| gfx::Rect::new(lo, line.rect.y, hi - lo, line.rect.h))
+			(lo < hi).then(|| line.span(lo, hi))
 		})
 		.reduce(|a, b| a.union(&b))
 }
@@ -250,7 +268,7 @@ struct Shape {
 /// The handle of look `look` at selection end `end`.
 fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 	let bottom = end.top + end.h;
-	match look {
+	let mut shape = match look {
 		SelectionHandles::None => None,
 		SelectionHandles::Lollipop => {
 			// The dot above the start, below the end; the target covers the
@@ -288,7 +306,14 @@ fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 				target: gfx::Rect::new(cx - TARGET * 0.5, cy - TARGET * 0.5, TARGET, TARGET),
 			})
 		},
+	}?;
+	if end.vertical {
+		shape.bar = shape.bar.map(|bar| end.physical(bar));
+		shape.body = end.physical(shape.body);
+		shape.target = end.physical(shape.target);
+		std::mem::swap(&mut shape.radii.tr, &mut shape.radii.bl);
 	}
+	Some(shape)
 }
 
 /// The shown handle whose touch target holds viewport point `pos` (the

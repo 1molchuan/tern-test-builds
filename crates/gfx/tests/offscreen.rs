@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	AtlasGeometry, BlendMode, FillRule, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource,
-	Gpu, Image, ImageData, ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder,
-	Radii, Rect, RenderOptions, Renderer, Sampling, Scene, Shadow, StrokeStyle,
+	AtlasGeometry, BlendMode, FillRule, Filter, Fragment, FragmentId, GlyphImage, GlyphInstance,
+	GlyphKey, GlyphSource, Gpu, Gradient, GradientGeometry, Image, ImageData, ImageFormat, ImageId,
+	ImageRegion, Layer, LineCap, Paint, PathBuilder, Radii, Rect, RenderOptions, Renderer, Sampling,
+	Scene, Shadow, Stop, StrokeStyle,
 };
 use stencil_math::{Mat4, Vec2, Vec3};
 
@@ -215,6 +216,33 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 }
 
 #[test]
+fn layer_clips_blur_output_without_clipping_its_input() {
+	use stencil_gfx::LayerOutputClip;
+
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let extent = Rect::new(0.0, 0.0, 64.0, 48.0);
+	let right = Rect::new(32.0, 0.0, 32.0, 48.0);
+	for clip in [
+		LayerOutputClip::Rounded(right, Radii::ZERO),
+		LayerOutputClip::Path(PathBuilder::from_rect(right).unwrap(), FillRule::NonZero),
+	] {
+		let mut layer = Layer::new(extent);
+		layer.output_clip = Some(clip);
+		layer.filters.push(Filter::Blur(6.0));
+		let mut scene = Scene::new();
+		scene.push_layer(layer);
+		// The source lies entirely outside the clip. Its blur must cross in,
+		// but every output sample outside the clip must be cut away.
+		scene.fill(Rect::new(16.0, 8.0, 15.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.pop_layer();
+		let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 64, 48, 1.0, Rgba::WHITE);
+		assert_eq!(image.pixel(28, 24), Rgba8([255; 4]));
+		assert!(image.pixel(33, 24).0[0] < 235, "blur from outside the clip is missing");
+	}
+}
+
+#[test]
 fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 	let gpu = Gpu::new().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
@@ -396,16 +424,10 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 		0.0,
 		stencil_math::Vec2::new(80.0, 0.0),
 	);
-	let paint = Paint::Linear(stencil_gfx::LinearGradient {
-		start:     Vec2::new(10.0, 0.0),
-		end:       Vec2::new(30.0, 0.0),
-		stops:     vec![stencil_gfx::Stop { offset: 0.0, color: Rgba::BLACK }, stencil_gfx::Stop {
-			offset: 1.0,
-			color:  Rgba::WHITE,
-		}],
-		repeating: false,
-		tile:      None,
-	});
+	let paint = Paint::Gradient(Gradient::new(
+		GradientGeometry::Linear { start: Vec2::new(10.0, 0.0), end: Vec2::new(30.0, 0.0) },
+		[Stop { offset: 0.0, color: Rgba::BLACK }, Stop { offset: 1.0, color: Rgba::WHITE }],
+	));
 	let mut scene = Scene::new();
 	scene.fill_path(&path, FillRule::NonZero, transform, &paint);
 	let mut builder = PathBuilder::new();
@@ -1426,16 +1448,10 @@ fn layers_off_their_parents_texels_keep_their_rasters() {
 /// half-transparent nested layer filled with one relative to its rect.
 fn far_scene(far: f32) -> Scene {
 	let gradient = |start: Vec2, end: Vec2| {
-		Paint::Linear(stencil_gfx::LinearGradient {
-			start,
-			end,
-			stops: vec![stencil_gfx::Stop { offset: 0.0, color: RED }, stencil_gfx::Stop {
-				offset: 1.0,
-				color:  Rgba::new(0.0, 0.0, 1.0, 1.0),
-			}],
-			repeating: false,
-			tile: None,
-		})
+		Paint::Gradient(Gradient::new(GradientGeometry::Linear { start, end }, [
+			Stop { offset: 0.0, color: RED },
+			Stop { offset: 1.0, color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+		]))
 	};
 	let across = gradient(Vec2::new(0.0, far), Vec2::new(64.0, far + 64.0));
 	let mut scene = Scene::new();
@@ -1569,6 +1585,161 @@ fn msaa_with_anti_aliasing_matches_single_sample_edges() {
 	);
 	let worst = max_diff_in(&one, &four, Rect::new(0.0, 0.0, 60.0, 60.0));
 	assert!(worst <= 24, "per-sample ramps keep a one-pixel edge: max difference {worst}");
+}
+
+#[test]
+fn css_blend_modes_composite_against_all_backdrop_alphas() {
+	use BlendMode as B;
+	// Straight RGB values of B(Cb, Cs) for rgb(25%,50%,75%) behind
+	// rgb(75%,25%,0%). Plus-lighter adds the premultiplied terms directly.
+	let modes = [
+		(B::Normal, [0.75, 0.25, 0.0]),
+		(B::Multiply, [0.1875, 0.125, 0.0]),
+		(B::Screen, [0.8125, 0.625, 0.75]),
+		(B::Overlay, [0.375, 0.25, 0.5]),
+		(B::Darken, [0.25, 0.25, 0.0]),
+		(B::Lighten, [0.75, 0.5, 0.75]),
+		(B::ColorDodge, [1.0, 2.0 / 3.0, 0.75]),
+		(B::ColorBurn, [0.0, 0.0, 0.0]),
+		(B::HardLight, [0.625, 0.25, 0.0]),
+		(B::SoftLight, [0.375, 0.375, 0.5625]),
+		(B::Difference, [0.5, 0.25, 0.75]),
+		(B::Exclusion, [0.625, 0.5, 0.75]),
+		(B::Hue, [0.7041667, 0.3708333, 0.2041667]),
+		(B::Saturation, [0.14875, 0.52375, 0.89875]),
+		(B::Color, [0.83, 0.33, 0.08]),
+		(B::Luminosity, [0.17, 0.42, 0.67]),
+		(B::Plus, [0.0; 3]),
+	];
+	let rgb = [0.75_f32, 0.25, 0.0];
+	let bg = [0.25_f32, 0.5, 0.75];
+	let cases = [(1.0_f32, 1.0_f32), (0.6, 0.4), (0.6, 0.0), (0.0, 0.4)];
+	let size = [cases.len() as u32 * 12, modes.len() as u32 * 12];
+	let mut scene = Scene::new();
+	for (row, &(mode, _)) in modes.iter().enumerate() {
+		let area = Rect::new(0.0, row as f32 * 12.0, size[0] as f32, 12.0);
+		let cell = |i| Rect::new(i as f32 * 12.0, area.y, 12.0, 12.0);
+		for (i, &(_, ad)) in cases.iter().enumerate() {
+			scene.fill(cell(i), Radii::ZERO, &Paint::Solid(Rgba::new(bg[0], bg[1], bg[2], ad)));
+		}
+		let mut layer = Layer::new(area);
+		layer.blend = mode;
+		scene.push_layer(layer);
+		for (i, &(a, _)) in cases.iter().enumerate() {
+			scene.fill(cell(i), Radii::ZERO, &Paint::Solid(Rgba::new(rgb[0], rgb[1], rgb[2], a)));
+		}
+		scene.pop_layer();
+	}
+	let image = render(&scene, size[0], size[1], Rgba::TRANSPARENT);
+	for (row, &(mode, blend)) in modes.iter().enumerate() {
+		for (i, &(a, ad)) in cases.iter().enumerate() {
+			let alpha = if mode == B::Plus {
+				(a + ad).min(1.0)
+			} else {
+				a + ad * (1.0 - a)
+			};
+			let expected: [u8; 4] = std::array::from_fn(|c| {
+				let value = if c == 3 {
+					alpha
+				} else if mode == B::Plus {
+					(rgb[c] * a + bg[c] * ad).min(1.0) / alpha
+				} else {
+					(rgb[c] * a * (1.0 - ad) + bg[c] * ad * (1.0 - a) + blend[c] * a * ad) / alpha
+				};
+				(value * 255.0).round() as u8
+			});
+			let actual = image.pixel(i as u32 * 12 + 6, row as u32 * 12 + 6).0;
+			assert!(
+				actual
+					.into_iter()
+					.zip(expected)
+					.all(|(a, b)| a.abs_diff(b) <= 3),
+				"{mode:?} at (source, backdrop) alpha ({a}, {ad}): {actual:?} != {expected:?}",
+			);
+		}
+	}
+}
+
+#[test]
+fn a_nested_backdrop_filter_sees_the_blended_surface() {
+	let mut scene = Scene::new();
+	let bounds = Rect::new(0.0, 0.0, 40.0, 20.0);
+	let mut group = Layer::new(bounds);
+	group.transform = Mat4::from_translation(Vec3::new(8.0, 6.0, 0.0));
+	scene.push_layer(group);
+	scene.fill(
+		Rect::new(4.0, 0.0, 12.0, 20.0),
+		Radii::ZERO,
+		&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0)),
+	);
+	let bounds = Rect::new(5.0, 0.0, 30.0, 20.0);
+	let mut multiply = Layer::new(bounds);
+	multiply.blend = BlendMode::Multiply;
+	scene.push_layer(multiply);
+	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)));
+	scene.pop_layer();
+
+	let bounds = Rect::new(16.0, 4.0, 16.0, 14.0);
+	let mut glass = Layer::new(bounds);
+	glass.backdrop_shape = Some((bounds, Radii::ZERO));
+	glass.backdrop = vec![Filter::Brightness(0.5)];
+	scene.push_layer(glass);
+	scene.pop_layer();
+	scene.pop_layer();
+	let gpu = Gpu::new().expect("GPU device");
+	for samples in [1, 4] {
+		let image = renderer_with(&gpu, true, samples).render_to_image(
+			&gpu,
+			&scene,
+			&mut Blocks,
+			60,
+			32,
+			1.0,
+			RED,
+		);
+		assert_eq!(image.pixel(20, 16).0, [0, 0, 0, 255], "multiplies the group's green");
+		assert_eq!(image.pixel(30, 8).0, [0, 0, 255, 255], "does not multiply the page's red");
+		let [r, g, b, a] = image.pixel(30, 16).0;
+		assert!(r == 0 && g == 0 && b.abs_diff(128) <= 2 && a == 255, "filtered blue: {:?}", [
+			r, g, b, a
+		]);
+	}
+}
+
+#[test]
+fn a_retained_fragment_updates_the_backdrop_under_a_blend() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = renderer_with(&gpu, true, 4);
+	let paint = Rect::new(70.0, 8.0, 48.0, 32.0);
+	let id = FragmentId::next();
+	for (version, color, expected) in [(1, RED, [0, 0, 0, 255]), (2, Rgba::WHITE, [0, 0, 255, 255])]
+	{
+		let mut source = Scene::new();
+		source.fill(
+			Rect::from_origin_size(Vec2::ZERO, paint.size()),
+			Radii::ZERO,
+			&Paint::Solid(color),
+		);
+		let fragment =
+			Arc::new(Fragment { id, version, size: paint.size(), origin: Vec2::ZERO, scene: source });
+		let mut scene = Scene::new();
+		scene.fragment(paint, &fragment);
+		let mut layer = Layer::new(Rect::new(32.0, 0.0, 120.0, 48.0));
+		layer.blend = BlendMode::Multiply;
+		let bounds = layer.bounds;
+		scene.push_layer(layer);
+		scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)));
+		scene.pop_layer();
+
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut Blocks, 320, 96, 1.0, Rgba::TRANSPARENT);
+		if version != 1 {
+			assert!(!renderer.frame_timings().full_redraw, "the fragment change stays local");
+		}
+		assert_eq!(image.pixel(104, 24).0, expected);
+		assert_eq!(image.pixel(55, 24).0, [0, 0, 255, 255]);
+		assert_eq!(image.pixel(173, 24).0, [0; 4]);
+	}
 }
 
 #[test]
@@ -1852,6 +2023,56 @@ fn nearest_sampling_magnifies_texels_into_exact_blocks() {
 		Rgba::BLACK,
 	);
 	assert_eq!(again, img);
+}
+
+#[test]
+fn minified_images_keep_isolated_mips_and_flat_images_stay_editable() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut bytes = Vec::new();
+	for _ in 0..12 {
+		for x in 0..12 {
+			let v = if x % 4 == 0 { 255 } else { 0 };
+			bytes.extend_from_slice(&[v, v, v, 255]);
+		}
+	}
+	let data = ImageData { width: 12, height: 12, format: ImageFormat::Rgba8Premul, bytes };
+	let image = renderer.upload_mipmapped_image(&gpu, &data);
+	let editable = renderer.upload_image(&gpu, &data);
+	let green = renderer.upload_mipmapped_image(&gpu, &ImageData {
+		width:  12,
+		height: 12,
+		format: ImageFormat::Rgba8Premul,
+		bytes:  [0, 255, 0, 255].repeat(12 * 12),
+	});
+	let mut scene = Scene::new();
+	for (x, id, sampling) in [
+		(0.0, image, Sampling::HighQuality),
+		(3.0, green, Sampling::HighQuality),
+		(6.0, editable, Sampling::Nearest),
+	] {
+		scene.image(Rect::new(x, 0.0, 3.0, 3.0), Radii::ZERO, id, 1.0, sampling);
+	}
+	let draw = |renderer: &mut Renderer| {
+		renderer.render_to_image(&gpu, &scene, &mut Blocks, 9, 3, 1.0, Rgba::BLACK)
+	};
+	let before = draw(&mut renderer);
+	for x in 0..3 {
+		assert!((62..=66).contains(&before.pixel(x, 1).0[0]));
+		assert_eq!(before.pixel(x + 3, 1), Rgba8([0, 255, 0, 255]));
+		assert_eq!(before.pixel(x + 6, 1), Rgba8([0, 0, 0, 255]));
+	}
+	renderer.update_image(
+		&gpu,
+		editable,
+		ImageRegion { x: 0, y: 0, width: 4, height: 12 },
+		&[255; 4 * 4 * 12],
+		16,
+	);
+	let after = draw(&mut renderer);
+	assert_eq!(after.pixel(0, 1), before.pixel(0, 1));
+	assert_eq!(after.pixel(1, 1), before.pixel(1, 1));
+	assert_eq!(after.pixel(6, 1), Rgba8([255; 4]));
 }
 
 #[test]

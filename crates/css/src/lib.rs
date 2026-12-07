@@ -64,19 +64,22 @@ pub use crate::{
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
 	registry::{PropertyDesc, Syntax, register_property, registrations},
 	selectors::{
-		AttrOp, AttrSelector, Combinator, Compound, HighlightName, Nth, PseudoClass, PseudoElement,
-		Selector, pack_specificity, parse_selectors,
+		AttrOp, AttrSelector, Combinator, Compound, HighlightName, Nth, ParsedSelectorTree,
+		PseudoClass, PseudoElement, RelativeSearch, Selector, SelectorArgument, SelectorCompound,
+		SelectorMatcher, SelectorPseudo, SelectorScope, SelectorTree, pack_specificity,
+		parse_selectors,
 	},
 	serialize::CssColor,
 	timing::{StepPosition, TimingFunction},
 	uncomment::{uncomment, uncommented_len},
 	urls::rewrite_urls,
 	values::{
-		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ConicGradient, ContentItem, CssWide, FilterFn,
-		FitMode, FitTarget, FontFamily, GenericFamily, GridLine, Image, InsetRect, Length,
+		BasicClipGeometry, BgRepeat, BgSize, CH_EM, Calc, ClipBox, ClipPath, ClipShape, ColorStop,
+		ConicGradient, ContentItem, CssWide, FilterFn, FitMode, FitTarget, FontFamily,
+		FontLengthMetrics, GenericFamily, GradientInterpolation, GridLine, Image, InsetRect, Length,
 		LengthContext, LinearDirection, LinearGradient, PaintFallback, Position, RadialGradient,
-		RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow, TextFit, Timeline,
-		TrackSize, TransformFn, TransitionTarget, Unit, Value,
+		RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow, ShapeRadius, TextFit,
+		Timeline, TrackSize, TransformFn, TransitionTarget, Unit, Value,
 	},
 };
 

@@ -2,14 +2,17 @@
 
 use std::{
 	cell::OnceCell,
-	collections::{BTreeMap, VecDeque},
-	rc::Rc,
+	collections::BTreeMap,
+	simd::{
+		Select, Simd, StdFloat,
+		cmp::{SimdOrd, SimdPartialOrd},
+		num::{SimdFloat, SimdUint},
+	},
 	sync::{Arc, LazyLock},
 };
 
-use bytemuck::cast_slice;
 use stencil_color::Rgb8;
-use stencil_math::{Rect, Vec2, Vec3, Vec4};
+use stencil_math::{Rect, Vec2, Vec3};
 use stencil_svg::{
 	Align, ColorChannel,
 	ColorInterpolation::{self, LinearRGB, SRGB},
@@ -18,179 +21,514 @@ use stencil_svg::{
 	PreserveAspectRatio, TransferFunction, TurbulenceKind,
 };
 use tiny_skia::{
-	BlendMode, Color as SkiaColor, FilterQuality, Pixmap, PixmapMut, PixmapPaint, PixmapRef,
-	Transform,
+	BlendMode, Color as SkiaColor, Pixmap, PixmapMut, PixmapPaint, PixmapRef, Transform,
 };
 
-use super::draw::to_skia_blend;
+use super::draw::{sample_raster, to_skia_blend};
 
-const MAX_SIDE: i32 = 4096;
 type Pixel = [u8; 4];
-type GroupRenderer<'a> = dyn Fn(&Group, Transform, &mut PixmapMut<'_>) + 'a;
+type PixelLanes = Simd<u8, 4>;
+type GroupRenderer<'a> = dyn Fn(&Group, Transform, Rect, &mut PixmapMut<'_>) + 'a;
 
-/// Executes the filters in order, returning sRGB pixels and their offset in the
-/// source frame. The frame's axes are scaled group-local coordinates; the
-/// caller handles the group translation. If supplied, `visible` limits the
-/// pixels evaluated by a terminal blur or drop shadow.
-pub fn apply_filters(
-	filters: &[Arc<Filter>],
-	source: &Pixmap,
-	origin: [i32; 2],
-	scale: Vec2,
-	visible: Option<Rect>,
-	current_color: Rgb8,
-	render_group: &GroupRenderer<'_>,
-) -> Option<(Pixmap, [i32; 2])> {
-	let scale = scale.abs();
-	let canvas = Bounds::with_size(origin, source.width(), source.height());
-	let mut source_bounds = canvas;
-	let mut result: Option<Pixmap> = None;
-	for (i, filter) in filters.iter().enumerate() {
-		let bounds = Bounds::scaled(filter.rect, scale).limited(source_bounds);
-		let output = if i + 1 == filters.len()
-			&& filter.primitives.last().is_some_and(|primitive| {
-				matches!(
-					primitive.kind,
-					FilterKind::GaussianBlur { .. } | FilterKind::DropShadow { .. }
-				)
-			}) {
-			visible.map_or(bounds, |visible| bounds.intersect(Bounds::scaled(visible, Vec2::ONE)))
-		} else {
-			bounds
-		};
-		result = if output.is_empty() {
-			None
-		} else {
-			let previous = if i == 0 {
-				Some(source)
+/// The demanded part of a filter chain in scaled group-local coordinates.
+/// Regions retain the enclosing filter and primitive clips, even when only a
+/// small part of a raster is materialized.
+pub struct FilterPlan<'a> {
+	stages:       Vec<Stage<'a>>,
+	source:       Bounds,
+	source_frame: Bounds,
+	output:       Bounds,
+	scale:        Vec2,
+}
+
+impl<'a> FilterPlan<'a> {
+	pub(super) fn new(
+		filters: &'a [Arc<Filter>],
+		scale: Vec2,
+		visible: Option<Rect>,
+		source_frame: Bounds,
+	) -> Option<Self> {
+		let scale = scale.abs();
+		let region = Bounds::scaled(filters.last()?.rect, scale);
+		let output = visible.map_or(region, |rect| region.intersect(Bounds::scaled(rect, Vec2::ONE)));
+		if output.is_empty() {
+			return None;
+		}
+		let mut source = output;
+		let mut stages = Vec::new();
+		for filter in filters.iter().rev() {
+			if source.is_empty() {
+				break;
+			}
+			let stage = Stage::new(filter, source, scale, source_frame);
+			source = stage.source;
+			stages.push(stage);
+		}
+		Some(Self { stages, source, source_frame, output, scale })
+	}
+
+	pub(super) fn render(
+		&self,
+		source_extent: impl FnOnce() -> Option<Rect>,
+		render_source: impl FnOnce([i32; 2], &mut PixmapMut<'_>),
+		current_color: Rgb8,
+		render_group: &GroupRenderer<'_>,
+	) -> Option<(Pixmap, [i32; 2])> {
+		let mut source = View::default();
+		let pixels;
+		if !self.source.is_empty() {
+			// Geometry and shaders are rasterized in the original frame. Moving
+			// the raster origin or clip changes f32 sampling and path coverage,
+			// even though a filter only needs part of the resulting pixels.
+			let bounds = if self.source.intersect(self.source_frame) == self.source {
+				self.source_frame
 			} else {
-				result.as_ref()
+				let needed = source_extent().map_or_else(Bounds::default, |extent| {
+					self.source.intersect(Bounds::scaled(extent, Vec2::ONE))
+				});
+				if needed.intersect(self.source_frame).is_empty() {
+					needed
+				} else {
+					self.source_frame.union(needed)
+				}
 			};
-			let source_view = previous.map_or_else(
-				|| View { region: bounds, ..View::default() },
-				|pixmap| View::new(pixmap.as_ref(), source_bounds, bounds),
-			);
-			Some(apply_filter(
-				filter,
-				source_view,
-				canvas,
-				output,
-				scale,
+			if !bounds.is_empty() {
+				let mut image = bounds.pixmap()?;
+				render_source(bounds.origin(), &mut image.as_mut());
+				pixels = image;
+				source = View::new(pixels.as_ref(), bounds, bounds).restrict(self.source);
+			}
+		}
+		self.execute(source, current_color, render_group)
+	}
+
+	fn execute(
+		&self,
+		source: View<'_>,
+		current_color: Rgb8,
+		render_group: &GroupRenderer<'_>,
+	) -> Option<(Pixmap, [i32; 2])> {
+		let mut result: Option<Raster> = None;
+		for (i, stage) in self.stages.iter().rev().enumerate() {
+			let source = if i == 0 {
+				source
+			} else {
+				result
+					.as_ref()
+					.map_or_else(View::default, |image| image.view(SRGB))
+			};
+			result = stage.execute(
+				source.in_region(stage.region),
+				self.scale,
 				current_color,
 				render_group,
-			)?)
-		};
-		source_bounds = output;
-	}
-	result.map(|pixels| (pixels, [source_bounds.x0, source_bounds.y0]))
-}
-
-fn apply_filter(
-	filter: &Filter,
-	source: View<'_>,
-	canvas: Bounds,
-	output: Bounds,
-	scale: Vec2,
-	current_color: Rgb8,
-	render_group: &GroupRenderer<'_>,
-) -> Option<Pixmap> {
-	let mut engine = Engine {
-		scale,
-		source,
-		canvas,
-		linear_source: OnceCell::new(),
-		last: Cached::Unset,
-		named: BTreeMap::new(),
-		current_color,
-		render_group,
-	};
-	// Named rasters can be large. Keep only results a later input can still
-	// reach, in addition to the implicit previous result.
-	for primitive in &filter.primitives {
-		for_each_reference(&primitive.kind, |name| {
-			engine.named.entry(name).or_default().remaining += 1;
-		});
-	}
-	for (i, primitive) in filter.primitives.iter().enumerate() {
-		let clip = if i + 1 == filter.primitives.len() {
-			output
-		} else {
-			source.region
-		};
-		let bounds = Bounds::scaled(primitive.rect, scale).intersect(clip);
-		let image = if bounds.is_empty() {
-			Cached::Empty
-		} else {
-			let (pixmap, space) = engine.execute(primitive, bounds)?;
-			Cached::Ready(Rc::new(Raster { pixmap, bounds, space, converted: OnceCell::new() }))
-		};
-		for_each_reference(&primitive.kind, |name| {
-			if let Some(entry) = engine.named.get_mut(name) {
-				entry.remaining -= 1;
-				if entry.remaining == 0 {
-					engine.named.remove(name);
-				}
-			}
-		});
-		if let Some(entry) = engine.named.get_mut(primitive.result.as_str()) {
-			entry.current = image.clone();
+			)?;
 		}
-		engine.last = image;
-	}
-	engine.named.clear();
-	match engine.last {
-		Cached::Unset | Cached::Empty => output.pixmap(),
-		Cached::Ready(image) => {
-			let mut image = Rc::into_inner(image)?;
-			if image.space != SRGB {
-				if let Some(converted) = image.converted.into_inner() {
-					image.pixmap = converted;
-				} else {
-					convert(&mut image.pixmap, SRGB);
-				}
-			}
-			if image.bounds == output {
-				Some(image.pixmap)
-			} else {
-				copy_view(output, View::new(image.pixmap.as_ref(), image.bounds, image.bounds), [0; 2])
-			}
-		},
+		let pixels = match result {
+			None => self.output.pixmap()?,
+			Some(image) if image.bounds == self.output => image.pixmap,
+			Some(image) => copy_view(self.output, image.view(SRGB), [0; 2])?,
+		};
+		Some((pixels, self.output.origin()))
 	}
 }
 
-fn for_each_reference<'a>(kind: &'a FilterKind, mut visit: impl FnMut(&'a str)) {
+#[derive(Clone, Copy)]
+enum Producer {
+	SourceGraphic,
+	SourceAlpha,
+	Node(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+	producer: Producer,
+	demand:   Bounds,
+}
+
+struct NodePlan {
+	region:   Bounds,
+	demand:   Bounds,
+	inputs:   std::ops::Range<usize>,
+	last_use: Option<usize>,
+}
+
+struct Stage<'a> {
+	filter:    &'a Filter,
+	region:    Bounds,
+	recursive: Bounds,
+	source:    Bounds,
+	nodes:     Vec<NodePlan>,
+	edges:     Vec<Edge>,
+}
+
+impl<'a> Stage<'a> {
+	fn new(filter: &'a Filter, output: Bounds, scale: Vec2, recursive_frame: Bounds) -> Self {
+		let region = Bounds::scaled(filter.rect, scale);
+		let recursive = region.intersect(recursive_frame);
+		let mut source = Bounds::default();
+		let mut nodes = Vec::with_capacity(filter.primitives.len());
+		let mut edges = Vec::new();
+		let mut named = BTreeMap::new();
+		// Bind each edge to the result in scope at that point. A missing or
+		// empty name takes the implicit previous result, or SourceGraphic first.
+		for (i, primitive) in filter.primitives.iter().enumerate() {
+			let start = edges.len();
+			for_each_input(&primitive.kind, |input| {
+				let producer = match input {
+					FilterInput::SourceGraphic => Producer::SourceGraphic,
+					FilterInput::SourceAlpha => Producer::SourceAlpha,
+					FilterInput::Reference(name) => named
+						.get(name.as_str())
+						.copied()
+						.or_else(|| i.checked_sub(1))
+						.map_or(Producer::SourceGraphic, Producer::Node),
+				};
+				edges.push(Edge { producer, demand: Bounds::default() });
+			});
+			if !primitive.result.is_empty() {
+				named.insert(primitive.result.as_str(), i);
+			}
+			nodes.push(NodePlan {
+				region:   Bounds::scaled(primitive.rect, scale).intersect(region),
+				demand:   Bounds::default(),
+				inputs:   start..edges.len(),
+				last_use: None,
+			});
+		}
+		if let Some(last) = nodes.last_mut() {
+			last.demand = output.intersect(last.region);
+		}
+		for i in (0..nodes.len()).rev() {
+			let output = nodes[i].demand;
+			if output.is_empty() {
+				continue;
+			}
+			let kind = &filter.primitives[i].kind;
+			let footprint = InputFootprint::new(kind, output, scale, region, recursive);
+			for (index, edge) in edges[nodes[i].inputs.clone()].iter_mut().enumerate() {
+				match edge.producer {
+					Producer::SourceGraphic | Producer::SourceAlpha => {
+						edge.demand = footprint.demand(index, region);
+						source = source.union(edge.demand);
+					},
+					Producer::Node(producer) => {
+						let node = &mut nodes[producer];
+						edge.demand = footprint.demand(index, node.region);
+						if !edge.demand.is_empty() {
+							node.demand = node.demand.union(edge.demand);
+							node.last_use.get_or_insert(i);
+						}
+					},
+				}
+			}
+		}
+		Self { filter, region, recursive, source, nodes, edges }
+	}
+
+	fn execute(
+		&self,
+		source: View<'_>,
+		scale: Vec2,
+		current_color: Rgb8,
+		render_group: &GroupRenderer<'_>,
+	) -> Option<Option<Raster>> {
+		if self.nodes.last().is_none_or(|node| node.demand.is_empty()) {
+			return Some(None);
+		}
+		let linear_source = OnceCell::new();
+		let mut rasters = Vec::with_capacity(self.nodes.len());
+		for (i, (primitive, node)) in self.filter.primitives.iter().zip(&self.nodes).enumerate() {
+			if node.demand.is_empty() {
+				rasters.push(None);
+				continue;
+			}
+			let edges = &self.edges[node.inputs.clone()];
+			let engine = Engine {
+				scale,
+				source,
+				recursive: self.recursive,
+				linear_source: &linear_source,
+				nodes: &self.nodes,
+				edges,
+				rasters: &rasters,
+				current_color,
+				render_group,
+			};
+			let (pixmap, space) = engine.execute(primitive, node.demand, node.region)?;
+			for edge in edges {
+				if let Producer::Node(producer) = edge.producer
+					&& self.nodes[producer].last_use == Some(i)
+				{
+					rasters[producer] = None;
+				}
+			}
+			rasters.push(Some(Raster {
+				pixmap,
+				bounds: node.demand,
+				region: node.region,
+				space,
+				converted: OnceCell::new(),
+			}));
+		}
+		Some(rasters.pop().flatten().map(Raster::into_srgb))
+	}
+}
+
+fn for_each_input(kind: &FilterKind, mut visit: impl FnMut(&FilterInput)) {
 	use FilterKind::*;
-	let mut input = |input: &'a FilterInput| {
-		if let FilterInput::Reference(name) = input
-			&& !name.is_empty()
-		{
-			visit(name);
-		}
-	};
 	match kind {
 		Blend { input1, input2, .. }
 		| Composite { input1, input2, .. }
 		| DisplacementMap { input1, input2, .. } => {
-			input(input1);
-			input(input2);
+			visit(input1);
+			visit(input2);
 		},
-		ColorMatrix { input: source, .. }
-		| ComponentTransfer { input: source, .. }
-		| ConvolveMatrix { input: source, .. }
-		| DiffuseLighting { input: source, .. }
-		| SpecularLighting { input: source, .. }
-		| DropShadow { input: source, .. }
-		| GaussianBlur { input: source, .. }
-		| Morphology { input: source, .. }
-		| Offset { input: source, .. }
-		| Tile { input: source } => input(source),
-		Merge { inputs } => inputs.iter().for_each(input),
+		ColorMatrix { input, .. }
+		| ComponentTransfer { input, .. }
+		| ConvolveMatrix { input, .. }
+		| DiffuseLighting { input, .. }
+		| SpecularLighting { input, .. }
+		| DropShadow { input, .. }
+		| GaussianBlur { input, .. }
+		| Morphology { input, .. }
+		| Offset { input, .. }
+		| Tile { input } => visit(input),
+		Merge { inputs } => inputs.iter().for_each(visit),
 		Flood { .. } | Image { .. } | Turbulence { .. } => {},
 	}
 }
 
+enum InputFootprint {
+	Local(Bounds),
+	Displacement { source: Bounds, map: Bounds },
+	Convolution { taps: Option<[[i64; 2]; 2]>, alpha: Bounds, edge: EdgeMode },
+	Whole,
+}
+
+impl InputFootprint {
+	fn new(
+		kind: &FilterKind,
+		output: Bounds,
+		scale: Vec2,
+		region: Bounds,
+		recursive: Bounds,
+	) -> Self {
+		use FilterKind::*;
+		let mut demand = output;
+		match kind {
+			GaussianBlur { std_dev_x, std_dev_y, .. } => {
+				let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
+				let domain = if uses_box_blur(sigma) {
+					region
+				} else {
+					recursive
+				};
+				demand = blur_input_bounds(output, domain, sigma);
+			},
+			DropShadow { dx, dy, std_dev_x, std_dev_y, opacity, .. } => {
+				let [dx, dy] = scaled_pair(*dx, *dy, scale);
+				if byte(*opacity) != 0 && dx.is_finite() && dy.is_finite() {
+					let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
+					let domain = if uses_box_blur(sigma) {
+						region
+					} else {
+						recursive
+					};
+					let shadow = shifted_samples(output, [-dx, -dy], [-dx, -dy]);
+					demand = output.union(blur_input_bounds(shadow, domain, sigma));
+				}
+			},
+			Offset { dx, dy, .. } => {
+				let shift = scaled_pair(-*dx, -*dy, scale);
+				demand = shifted_samples(output, shift, shift);
+			},
+			Morphology { radius_x, radius_y, .. } => {
+				if *radius_x >= 0.0 && *radius_y >= 0.0 {
+					demand = output.outset(morphology_radii(scaled_pair(*radius_x, *radius_y, scale)));
+				}
+			},
+			ConvolveMatrix {
+				order_x,
+				order_y,
+				kernel,
+				kernel_unit_length,
+				target_x,
+				target_y,
+				edge_mode,
+				preserve_alpha,
+				..
+			} => {
+				let (cols, rows) = (*order_x as usize, *order_y as usize);
+				if cols == 0
+					|| rows == 0
+					|| cols.checked_mul(rows) != Some(kernel.len())
+					|| *target_x >= *order_x
+					|| *target_y >= *order_y
+				{
+					return Self::Local(Bounds::default());
+				}
+				let steps = kernel_unit_length.map_or([1.0; 2], |[x, y]| scaled_pair(x, y, scale));
+				let target = [f64::from(*target_x), f64::from(*target_y)];
+				let mut min = [usize::MAX; 2];
+				let mut max = [0; 2];
+				for (i, &weight) in kernel.iter().rev().enumerate() {
+					if weight != 0.0 {
+						for (axis, pos) in [i % cols, i / cols].into_iter().enumerate() {
+							min[axis] = min[axis].min(pos);
+							max[axis] = max[axis].max(pos);
+						}
+					}
+				}
+				let taps = (min[0] != usize::MAX).then(|| {
+					let ranges = [[output.x0, output.x1], [output.y0, output.y1]];
+					std::array::from_fn(|i| {
+						let a = (min[i] as f64 - target[i]) * steps[i];
+						let b = (max[i] as f64 - target[i]) * steps[i];
+						sample_span(ranges[i], a.min(b), a.max(b))
+					})
+				});
+				return Self::Convolution {
+					taps,
+					alpha: if *preserve_alpha {
+						output
+					} else {
+						Bounds::default()
+					},
+					edge: *edge_mode,
+				};
+			},
+			DisplacementMap { scale: amount, .. } => {
+				let radius = scaled_pair(*amount, *amount, scale).map(|amount| amount.abs() * 0.5);
+				let source = shifted_samples(output, radius.map(|r| -r), radius);
+				return Self::Displacement { source, map: output };
+			},
+			DiffuseLighting { .. } | SpecularLighting { .. } => demand = output.outset([1; 2]),
+			Tile { .. } => return Self::Whole,
+			_ => {},
+		}
+		Self::Local(demand)
+	}
+
+	fn demand(&self, index: usize, region: Bounds) -> Bounds {
+		if region.is_empty() {
+			return Bounds::default();
+		}
+		let demand = match *self {
+			Self::Local(bounds) => bounds,
+			Self::Displacement { source, map } => {
+				if index == 0 {
+					source
+				} else {
+					map
+				}
+			},
+			Self::Convolution { taps, alpha, edge } => {
+				let taps = taps.map_or_else(Bounds::default, |[x, y]| {
+					let [x0, x1] = map_edge_span(x, region.x0, region.x1, edge);
+					let [y0, y1] = map_edge_span(y, region.y0, region.y1, edge);
+					Bounds { x0, y0, x1, y1 }
+				});
+				taps.union(alpha.intersect(region))
+			},
+			Self::Whole => return region,
+		};
+		demand.intersect(region)
+	}
+}
+
+fn sample_span([start, end]: [i32; 2], min: f64, max: f64) -> [i64; 2] {
+	// Inclusive: a fractional tap reaches the two neighboring pixels, while
+	// an integer tap does not need its unused bilinear neighbor.
+	[(f64::from(start) + min).floor() as i64, (f64::from(end - 1) + max).ceil() as i64]
+}
+
+fn shifted_samples(output: Bounds, min: [f64; 2], max: [f64; 2]) -> Bounds {
+	if !min.into_iter().chain(max).all(f64::is_finite) {
+		return Bounds::default();
+	}
+	let [x0, x1] = sample_span([output.x0, output.x1], min[0], max[0]);
+	let [y0, y1] = sample_span([output.y0, output.y1], min[1], max[1]);
+	Bounds::from_inclusive([x0, x1], [y0, y1])
+}
+
+// Map the footprint into the semantic input region, not into the part of it
+// that happens to be cached. One raster stores the rectangular hull when the
+// wrapped footprint straddles both edges.
+fn map_edge_span([first, last]: [i64; 2], start: i32, end: i32, edge: EdgeMode) -> [i32; 2] {
+	let (lo, hi) = (i64::from(start), i64::from(end));
+	if lo <= first && last < hi {
+		return [first as i32, (last + 1) as i32];
+	}
+	let (first, last) = match edge {
+		EdgeMode::None => (first.max(lo), last.min(hi - 1)),
+		EdgeMode::Duplicate => (first.clamp(lo, hi - 1), last.clamp(lo, hi - 1)),
+		EdgeMode::Wrap => {
+			let width = hi - lo;
+			let phase = (first.rem_euclid(width) - lo).rem_euclid(width);
+			let reach = last.saturating_sub(first);
+			if reach >= width - phase {
+				return [start, end];
+			}
+			(lo + phase, lo + phase + reach)
+		},
+		EdgeMode::Mirror => {
+			let width = hi - lo;
+			let period = 2 * width;
+			let reach = last.saturating_sub(first);
+			if reach >= period {
+				return [start, end];
+			}
+			let phase = (first.rem_euclid(period) - lo).rem_euclid(period);
+			let tail = phase + reach;
+			let fold = |p: i64| {
+				let p = p % period;
+				p.min(period - 1 - p)
+			};
+			let (a, b) = (fold(phase), fold(tail));
+			let min = if tail >= period { 0 } else { a.min(b) };
+			let max = if phase <= width && tail >= width || tail >= period + width {
+				width - 1
+			} else {
+				a.max(b)
+			};
+			(lo + min, lo + max)
+		},
+	};
+	if first > last {
+		[start; 2]
+	} else {
+		[first as i32, (last + 1) as i32]
+	}
+}
+
+fn blur_input_bounds(output: Bounds, domain: Bounds, sigma: [f32; 2]) -> Bounds {
+	let sigma = blur_sigma(sigma);
+	if sigma == [0.0; 2] {
+		return output;
+	}
+	let mut output = output.intersect(domain);
+	if output.is_empty() {
+		return output;
+	}
+	if uses_box_blur(sigma) {
+		return output
+			.outset(blur_reach(sigma.map(box_radii)))
+			.intersect(domain);
+	}
+	// Recursive passes have unbounded support on active axes. The physical
+	// crop must not introduce a new edge for either pass.
+	if sigma[0] > 0.0 {
+		(output.x0, output.x1) = (domain.x0, domain.x1);
+	}
+	if sigma[1] > 0.0 {
+		(output.y0, output.y1) = (domain.y0, domain.y1);
+	}
+	output
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Bounds {
+pub struct Bounds {
 	x0: i32,
 	y0: i32,
 	x1: i32,
@@ -198,7 +536,7 @@ struct Bounds {
 }
 
 impl Bounds {
-	fn scaled(rect: Rect, scale: Vec2) -> Self {
+	pub(super) fn scaled(rect: Rect, scale: Vec2) -> Self {
 		if !(rect.w > 0.0
 			&& rect.h > 0.0
 			&& scale.x > 0.0
@@ -220,6 +558,7 @@ impl Bounds {
 		}
 	}
 
+	#[cfg(test)]
 	fn with_size([x0, y0]: [i32; 2], width: u32, height: u32) -> Self {
 		Self {
 			x0,
@@ -229,20 +568,50 @@ impl Bounds {
 		}
 	}
 
-	fn limited(self, source: Self) -> Self {
-		let crop = |a: i32, b: i32, s0: i32, s1: i32| {
-			let (a, b, max) = (i64::from(a), i64::from(b), i64::from(MAX_SIDE));
-			if b - a <= max {
-				return (a as i32, b as i32);
-			}
-			let center = i64::midpoint(i64::from(s0), i64::from(s1));
-			let start = (center - max / 2).clamp(a, b - max);
-			(start as i32, (start + max) as i32)
-		};
-		// Prefer the portion of a huge filter region around the source crop.
-		let (x0, x1) = crop(self.x0, self.x1, source.x0, source.x1);
-		let (y0, y1) = crop(self.y0, self.y1, source.y0, source.y1);
-		Self { x0, y0, x1, y1 }
+	const fn origin(self) -> [i32; 2] {
+		[self.x0, self.y0]
+	}
+
+	fn local_rect(self, [x, y]: [i32; 2]) -> Rect {
+		Rect::new(
+			(i64::from(self.x0) - i64::from(x)) as f32,
+			(i64::from(self.y0) - i64::from(y)) as f32,
+			(i64::from(self.x1) - i64::from(self.x0)) as f32,
+			(i64::from(self.y1) - i64::from(self.y0)) as f32,
+		)
+	}
+
+	fn union(self, rhs: Self) -> Self {
+		if self.is_empty() {
+			return rhs;
+		}
+		if rhs.is_empty() {
+			return self;
+		}
+		Self {
+			x0: self.x0.min(rhs.x0),
+			y0: self.y0.min(rhs.y0),
+			x1: self.x1.max(rhs.x1),
+			y1: self.y1.max(rhs.y1),
+		}
+	}
+
+	fn outset(self, [x, y]: [i64; 2]) -> Self {
+		Self {
+			x0: narrow(i64::from(self.x0) - x),
+			y0: narrow(i64::from(self.y0) - y),
+			x1: narrow(i64::from(self.x1) + x),
+			y1: narrow(i64::from(self.y1) + y),
+		}
+	}
+
+	fn from_inclusive([x0, x1]: [i64; 2], [y0, y1]: [i64; 2]) -> Self {
+		Self {
+			x0: narrow(x0),
+			y0: narrow(y0),
+			x1: narrow(x1.saturating_add(1)),
+			y1: narrow(y1.saturating_add(1)),
+		}
 	}
 
 	fn intersect(self, rhs: Self) -> Self {
@@ -255,11 +624,7 @@ impl Bounds {
 	}
 
 	fn translated(self, [dx, dy]: [i64; 2]) -> Self {
-		let shift = |v, d| {
-			i64::from(v)
-				.saturating_add(d)
-				.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-		};
+		let shift = |v, d| narrow(i64::from(v).saturating_add(d));
 		Self {
 			x0: shift(self.x0, dx),
 			y0: shift(self.y0, dy),
@@ -284,6 +649,10 @@ impl Bounds {
 	}
 }
 
+fn narrow(value: i64) -> i32 {
+	value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 #[derive(Clone, Copy, Default)]
 struct View<'a> {
 	pixels:     Option<PixmapRef<'a>>,
@@ -302,6 +671,16 @@ impl<'a> View<'a> {
 			available: bitmap.intersect(region),
 			alpha_only: false,
 		}
+	}
+
+	fn in_region(mut self, region: Bounds) -> Self {
+		self.region = region;
+		self.restrict(region)
+	}
+
+	fn restrict(mut self, bounds: Bounds) -> Self {
+		self.available = self.available.intersect(bounds);
+		self
 	}
 
 	fn get(self, x: i32, y: i32) -> Pixel {
@@ -359,6 +738,7 @@ impl<'a> View<'a> {
 struct Raster {
 	pixmap:    Pixmap,
 	bounds:    Bounds,
+	region:    Bounds,
 	space:     ColorInterpolation,
 	converted: OnceCell<Pixmap>,
 }
@@ -374,31 +754,30 @@ impl Raster {
 				pixels
 			})
 		};
-		View::new(pixels.as_ref(), self.bounds, self.bounds)
+		View::new(pixels.as_ref(), self.bounds, self.region)
 	}
-}
 
-#[derive(Clone, Default)]
-enum Cached {
-	#[default]
-	Unset,
-	Empty,
-	Ready(Rc<Raster>),
-}
-
-#[derive(Default)]
-struct NamedResult {
-	remaining: usize,
-	current:   Cached,
+	fn into_srgb(mut self) -> Self {
+		if self.space != SRGB {
+			if let Some(converted) = self.converted.take() {
+				self.pixmap = converted;
+			} else {
+				convert(&mut self.pixmap, SRGB);
+			}
+			self.space = SRGB;
+		}
+		self
+	}
 }
 
 struct Engine<'a> {
 	scale:         Vec2,
 	source:        View<'a>,
-	canvas:        Bounds,
-	linear_source: OnceCell<Option<Pixmap>>,
-	last:          Cached,
-	named:         BTreeMap<&'a str, NamedResult>,
+	recursive:     Bounds,
+	linear_source: &'a OnceCell<Option<Pixmap>>,
+	nodes:         &'a [NodePlan],
+	edges:         &'a [Edge],
+	rasters:       &'a [Option<Raster>],
 	current_color: Rgb8,
 	render_group:  &'a GroupRenderer<'a>,
 }
@@ -406,29 +785,30 @@ struct Engine<'a> {
 impl Engine<'_> {
 	fn input(
 		&self,
-		input: &FilterInput,
+		index: usize,
 		space: Option<ColorInterpolation>,
 	) -> (View<'_>, ColorInterpolation) {
-		if let FilterInput::Reference(name) = input {
-			let cached = match self.named.get(name.as_str()).map(|entry| &entry.current) {
-				None | Some(Cached::Unset) => &self.last,
-				Some(cached) => cached,
+		let Edge { producer, demand } = self.edges[index];
+		let empty = |region| View { region, ..View::default() };
+		if let Producer::Node(i) = producer {
+			let image = self.rasters[i].as_ref();
+			let space = space
+				.or_else(|| image.map(|raster| raster.space))
+				.unwrap_or(SRGB);
+			let view = if let Some(image) = image.filter(|_| !demand.is_empty()) {
+				image.view(space).restrict(demand)
+			} else {
+				empty(self.nodes[i].region)
 			};
-			match cached {
-				Cached::Unset => {},
-				Cached::Empty => return (View::default(), space.unwrap_or(SRGB)),
-				Cached::Ready(image) => {
-					let space = space.unwrap_or(image.space);
-					return (image.view(space), space);
-				},
-			}
+			return (view, space);
 		}
 		let space = space.unwrap_or(SRGB);
-		if matches!(input, FilterInput::SourceAlpha) {
-			return (self.source.alpha_only(), space);
+		let source = self.source.restrict(demand);
+		if matches!(producer, Producer::SourceAlpha) {
+			return (source.alpha_only(), space);
 		}
-		if space == SRGB {
-			return (self.source, space);
+		if space == SRGB || source.available.is_empty() {
+			return (source, space);
 		}
 		let linear = self.linear_source.get_or_init(|| {
 			let mut pixels = copy_view(self.source.available, self.source, [0; 2])?;
@@ -436,8 +816,10 @@ impl Engine<'_> {
 			Some(pixels)
 		});
 		let view = linear.as_ref().map_or_else(
-			|| View { region: self.source.region, ..View::default() },
-			|pixels| View::new(pixels.as_ref(), self.source.available, self.source.region),
+			|| empty(self.source.region),
+			|pixels| {
+				View::new(pixels.as_ref(), self.source.available, self.source.region).restrict(demand)
+			},
 		);
 		(view, space)
 	}
@@ -449,7 +831,7 @@ impl Engine<'_> {
 		} else {
 			// The recursive passes have infinite support. Keep the actual
 			// filter/canvas boundary rather than approximating their tails.
-			region.intersect(self.canvas)
+			self.recursive
 		}
 	}
 
@@ -457,33 +839,34 @@ impl Engine<'_> {
 		&self,
 		primitive: &FilterPrimitive,
 		bounds: Bounds,
+		region: Bounds,
 	) -> Option<(Pixmap, ColorInterpolation)> {
 		let space = primitive.color_interpolation;
-		let input = |source| self.input(source, Some(space)).0;
+		let input = |index| self.input(index, Some(space)).0;
 		let scale = self.scale;
 		let pixels = match &primitive.kind {
-			FilterKind::GaussianBlur { input: source, std_dev_x, std_dev_y } => {
+			FilterKind::GaussianBlur { std_dev_x, std_dev_y, .. } => {
 				if *std_dev_x == 0.0 && *std_dev_y == 0.0 {
-					let (source, space) = self.input(source, None);
+					let (source, space) = self.input(0, None);
 					return Some((copy_view(bounds, source, [0; 2])?, space));
 				}
 				let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
-				gaussian(bounds, self.blur_region(sigma), input(source), sigma)
+				gaussian(bounds, self.blur_region(sigma), input(0), sigma)
 			},
-			FilterKind::DropShadow { input: source, dx, dy, std_dev_x, std_dev_y, color, opacity } => {
+			FilterKind::DropShadow { dx, dy, std_dev_x, std_dev_y, color, opacity, .. } => {
 				let sigma = [std_dev_x * scale.x, std_dev_y * scale.y];
 				drop_shadow(
 					bounds,
 					self.blur_region(sigma),
-					input(source),
+					input(0),
 					scaled_pair(*dx, *dy, scale),
 					sigma,
 					in_space(color.resolve(self.current_color), space),
 					*opacity,
 				)
 			},
-			FilterKind::Offset { input: source, dx, dy } => {
-				let (source, space) = self.input(source, None);
+			FilterKind::Offset { dx, dy, .. } => {
+				let (source, space) = self.input(0, None);
 				return Some((offset(bounds, source, scaled_pair(*dx, *dy, scale))?, space));
 			},
 			FilterKind::Flood { color, opacity } => {
@@ -495,61 +878,59 @@ impl Engine<'_> {
 				}
 				return Some((pixels, SRGB));
 			},
-			FilterKind::ColorMatrix { input: source, kind } => {
-				color_matrix(bounds, input(source), kind)
+			FilterKind::ColorMatrix { kind, .. } => color_matrix(bounds, input(0), kind),
+			FilterKind::ComponentTransfer { func_r, func_g, func_b, func_a, .. } => {
+				transfer(bounds, input(0), [func_r, func_g, func_b, func_a])
 			},
-			FilterKind::ComponentTransfer { input: source, func_r, func_g, func_b, func_a } => {
-				transfer(bounds, input(source), [func_r, func_g, func_b, func_a])
-			},
-			FilterKind::Composite { operator, input1, input2 } => {
-				composite(bounds, input(input1), input(input2), *operator)
-			},
-			FilterKind::Blend { mode, input1, input2 } => {
-				let mut pixels = copy_view(bounds, input(input2), [0; 2])?;
-				paint(&mut pixels, bounds, input(input1), to_skia_blend(*mode))?;
+			FilterKind::Composite { operator, .. } => composite(bounds, input(0), input(1), *operator),
+			FilterKind::Blend { mode, .. } => {
+				let mut pixels = copy_view(bounds, input(1), [0; 2])?;
+				paint(&mut pixels, bounds, input(0), to_skia_blend(*mode))?;
 				Some(pixels)
 			},
 			FilterKind::Merge { inputs } => {
 				let mut pixels = bounds.pixmap()?;
-				for source in inputs {
-					paint(&mut pixels, bounds, input(source), BlendMode::SourceOver)?;
+				for index in 0..inputs.len() {
+					paint(&mut pixels, bounds, input(index), BlendMode::SourceOver)?;
 				}
 				Some(pixels)
 			},
-			FilterKind::Morphology { input: source, operator, radius_x, radius_y } => {
+			FilterKind::Morphology { operator, radius_x, radius_y, .. } => {
 				if (*radius_x == 0.0 && *radius_y == 0.0) || *radius_x < 0.0 || *radius_y < 0.0 {
-					let (source, space) = self.input(source, None);
+					let (source, space) = self.input(0, None);
 					return Some((copy_view(bounds, source, [0; 2])?, space));
 				}
-				morphology(bounds, input(source), *operator, scaled_pair(*radius_x, *radius_y, scale))
+				morphology(bounds, input(0), *operator, scaled_pair(*radius_x, *radius_y, scale))
 			},
 			FilterKind::ConvolveMatrix {
-				input: source,
 				order_x,
 				order_y,
 				kernel,
+				kernel_unit_length,
 				divisor,
 				bias,
 				target_x,
 				target_y,
 				edge_mode,
 				preserve_alpha,
+				..
 			} => convolve(
 				bounds,
-				input(source),
+				input(0),
 				kernel,
 				[*order_x, *order_y],
 				[*target_x, *target_y],
+				kernel_unit_length.map_or([1.0; 2], |[x, y]| scaled_pair(x, y, scale)),
 				*divisor,
 				*bias,
 				*edge_mode,
 				*preserve_alpha,
 			),
-			FilterKind::DisplacementMap { input1, input2, scale: amount, x_channel, y_channel } => {
+			FilterKind::DisplacementMap { scale: amount, x_channel, y_channel, .. } => {
 				// The working color space only applies to the map, not the
 				// displaced image.
-				let (source, source_space) = self.input(input1, None);
-				let map = input(input2);
+				let (source, source_space) = self.input(0, None);
+				let map = input(1);
 				let [sx, sy] = scaled_pair(*amount, *amount, scale);
 				let pixels = generate(bounds, |x, y| {
 					let pixel = map.get(x, y);
@@ -576,13 +957,14 @@ impl Engine<'_> {
 				*stitch_tiles,
 				*kind,
 			),
-			FilterKind::Tile { input: source } => {
-				let (source, space) = self.input(source, None);
+			FilterKind::Tile { .. } => {
+				let (source, space) = self.input(0, None);
 				return Some((tile(bounds, source)?, space));
 			},
 			FilterKind::Image { aspect, rendering_mode, data } => {
 				let pixels = render_image(
 					bounds,
+					region,
 					primitive.rect,
 					scale,
 					*aspect,
@@ -593,15 +975,15 @@ impl Engine<'_> {
 				return Some((pixels, SRGB));
 			},
 			FilterKind::DiffuseLighting {
-				input: source,
 				surface_scale,
 				diffuse_constant,
 				lighting_color,
 				light_source,
+				..
 			} => lighting(
 				bounds,
 				self.source.region,
-				self.input(source, None).0,
+				self.input(0, None).0,
 				scale,
 				*surface_scale,
 				*diffuse_constant,
@@ -610,16 +992,16 @@ impl Engine<'_> {
 				*light_source,
 			),
 			FilterKind::SpecularLighting {
-				input: source,
 				surface_scale,
 				specular_constant,
 				specular_exponent,
 				lighting_color,
 				light_source,
+				..
 			} => lighting(
 				bounds,
 				self.source.region,
-				self.input(source, None).0,
+				self.input(0, None).0,
 				scale,
 				*surface_scale,
 				*specular_constant,
@@ -868,66 +1250,10 @@ fn drop_shadow(
 }
 
 fn color_matrix(bounds: Bounds, source: View<'_>, kind: &ColorMatrixKind) -> Option<Pixmap> {
-	let m = match *kind {
-		ColorMatrixKind::Matrix(m) => m,
-		ColorMatrixKind::Saturate(s) => [
-			0.213 + 0.787 * s,
-			0.715 - 0.715 * s,
-			0.072 - 0.072 * s,
-			0.0,
-			0.0,
-			0.213 - 0.213 * s,
-			0.715 + 0.285 * s,
-			0.072 - 0.072 * s,
-			0.0,
-			0.0,
-			0.213 - 0.213 * s,
-			0.715 - 0.715 * s,
-			0.072 + 0.928 * s,
-			0.0,
-			0.0,
-			0.0,
-			0.0,
-			0.0,
-			1.0,
-			0.0,
-		],
-		ColorMatrixKind::HueRotate(degrees) => {
-			let (s, c) = degrees.to_radians().sin_cos();
-			[
-				0.213 + 0.787 * c - 0.213 * s,
-				0.715 - 0.715 * c - 0.715 * s,
-				0.072 - 0.072 * c + 0.928 * s,
-				0.0,
-				0.0,
-				0.213 - 0.213 * c + 0.143 * s,
-				0.715 + 0.285 * c + 0.140 * s,
-				0.072 - 0.072 * c - 0.283 * s,
-				0.0,
-				0.0,
-				0.213 - 0.213 * c - 0.787 * s,
-				0.715 - 0.715 * c + 0.715 * s,
-				0.072 + 0.928 * c + 0.072 * s,
-				0.0,
-				0.0,
-				0.0,
-				0.0,
-				0.0,
-				1.0,
-				0.0,
-			]
-		},
-		ColorMatrixKind::LuminanceToAlpha => [
-			0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2125, 0.7154,
-			0.0721, 0.0, 0.0,
-		],
-	};
+	let rows = kind.rows();
 	generate(bounds, |x, y| {
 		let [r, g, b, a] = straight(source.get(x, y));
-		from_straight(std::array::from_fn(|i| {
-			let j = 5 * i;
-			m[j] * r + m[j + 1] * g + m[j + 2] * b + m[j + 3] * a + m[j + 4]
-		}))
+		from_straight(rows.map(|[mr, mg, mb, ma, bias]| mr * r + mg * g + mb * b + ma * a + bias))
 	})
 }
 
@@ -978,6 +1304,9 @@ fn composite(
 	backdrop: View<'_>,
 	operator: CompositeOperator,
 ) -> Option<Pixmap> {
+	if let CompositeOperator::Arithmetic { k1, k2, k3, k4 } = operator {
+		return arithmetic_composite(bounds, foreground, backdrop, [k1, k2, k3, k4]);
+	}
 	generate(bounds, |x, y| {
 		let src = foreground.get(x, y).map(|p| f32::from(p) / 255.0);
 		let dst = backdrop.get(x, y).map(|p| f32::from(p) / 255.0);
@@ -989,13 +1318,34 @@ fn composite(
 			CompositeOperator::Atop => (da, 1.0 - sa),
 			CompositeOperator::Xor => (1.0 - da, 1.0 - sa),
 			CompositeOperator::Lighter => (1.0, 1.0),
-			CompositeOperator::Arithmetic { k1, k2, k3, k4 } => {
-				return premul(std::array::from_fn(|i| {
-					k1 * src[i] * dst[i] + k2 * src[i] + k3 * dst[i] + k4
-				}));
-			},
+			CompositeOperator::Arithmetic { .. } => unreachable!(),
 		};
 		premul(std::array::from_fn(|i| s * src[i] + d * dst[i]))
+	})
+}
+
+fn arithmetic_composite(
+	bounds: Bounds,
+	foreground: View<'_>,
+	backdrop: View<'_>,
+	coefficients: [f32; 4],
+) -> Option<Pixmap> {
+	let [k1, k2, k3, k4] = coefficients.map(Simd::splat);
+	let zero = Simd::splat(0.0);
+	let one = Simd::splat(1.0);
+	let scale = Simd::splat(255.0);
+	generate(bounds, |x, y| {
+		let src = PixelLanes::from_array(foreground.get(x, y)).cast::<f32>() / scale;
+		let dst = PixelLanes::from_array(backdrop.get(x, y)).cast::<f32>() / scale;
+		let channels = k1 * src * dst + k2 * src + k3 * dst + k4;
+		// NaNs convert to zero in `byte`; max with zero also maps them to zero.
+		let rounded = (channels.simd_max(zero).simd_min(one) * scale)
+			.round()
+			.cast::<u32>();
+		rounded
+			.simd_min(Simd::splat(rounded[3]))
+			.cast::<u8>()
+			.to_array()
 	})
 }
 
@@ -1043,15 +1393,11 @@ impl Axis {
 		}
 	}
 
-	fn read(self, source: View<'_>, along: i32, across: i32) -> Pixel {
-		let (x, y) = self.point(along, across);
-		source.get(x, y)
-	}
-
-	fn write(self, bounds: Bounds, output: &mut Pixmap, along: i32, across: i32, pixel: Pixel) {
-		let (x, y) = self.point(along, across);
-		let i = pixel_index(bounds, output.width(), x, y);
-		output.data_mut()[i..i + 4].copy_from_slice(&pixel);
+	const fn stride(self, width: u32) -> usize {
+		match self {
+			Self::X => 1,
+			Self::Y => width as usize,
+		}
 	}
 }
 
@@ -1096,23 +1442,24 @@ fn gaussian(bounds: Bounds, region: Bounds, source: View<'_>, sigma: [f32; 2]) -
 			let mut column_sums = if vertical == [0; 5] {
 				Vec::new()
 			} else {
-				vec![[0; 4]; stride]
+				vec![BoxSum::splat(0); stride]
 			};
 			for (rx, ry) in horizontal.into_iter().zip(vertical) {
 				if ry != 0 {
 					let input = pixels.data().as_chunks::<4>().0;
 					let output = scratch.data_mut().as_chunks_mut::<4>().0;
-					box_columns(input, output, &mut column_sums, ry);
+					box_columns(input, output, &mut column_sums, BoxKernel::new(ry));
 					std::mem::swap(&mut pixels, &mut scratch);
 				}
 				if rx != 0 {
+					let kernel = BoxKernel::new(rx);
 					let input = pixels.data().as_chunks::<4>().0;
 					let output = scratch.data_mut().as_chunks_mut::<4>().0;
 					for (input, output) in input
 						.chunks_exact(stride)
 						.zip(output.chunks_exact_mut(stride))
 					{
-						box_row(input, output, rx);
+						box_row(input, output, kernel);
 					}
 					std::mem::swap(&mut pixels, &mut scratch);
 				}
@@ -1134,18 +1481,16 @@ fn box_working_bounds(
 	available: Bounds,
 	radii: [[usize; 5]; 2],
 ) -> Bounds {
-	let [x, y] = radii.map(|r| i32::try_from(r.into_iter().sum::<usize>()).unwrap_or(i32::MAX));
-	let outset = |b: Bounds| Bounds {
-		x0: b.x0.saturating_sub(x),
-		y0: b.y0.saturating_sub(y),
-		x1: b.x1.saturating_add(x),
-		y1: b.y1.saturating_add(y),
-	};
+	let reach = blur_reach(radii);
 	// Keep the full transparent halo through which intermediate passes can
 	// propagate, but omit pixels unreachable from either input or output.
 	region
-		.intersect(outset(output))
-		.intersect(outset(available.intersect(region)))
+		.intersect(output.outset(reach))
+		.intersect(available.intersect(region).outset(reach))
+}
+
+fn blur_reach(radii: [[usize; 5]; 2]) -> [i64; 2] {
+	radii.map(|r| r.into_iter().sum::<usize>() as i64)
 }
 
 fn uses_box_blur([sx, sy]: [f32; 2]) -> bool {
@@ -1168,24 +1513,100 @@ fn box_radii(sigma: f32) -> [usize; 5] {
 	std::array::from_fn(|i| radius + usize::from(i >= lower_count))
 }
 
-#[inline]
-fn box_pixel(sum: [i32; 4], reciprocal: f32) -> Pixel {
-	// The bias has ULP 1 and zero low mantissa bits. Adding it rounds
-	// ties to even; the low byte then holds the rounded value (0..=255).
-	let sum = Vec4::from_array(sum.map(|v| v as f32));
-	(sum * reciprocal + Vec4::splat(12_582_912.0))
-		.to_array()
-		.map(|v| v.to_bits() as u8)
+type BoxSum = Simd<u32, 4>;
+
+#[derive(Clone, Copy)]
+struct BoxKernel {
+	radius:   usize,
+	rounding: BoxRounding,
+}
+
+#[derive(Clone, Copy)]
+enum BoxRounding {
+	Fixed(FixedBoxRounding),
+	Float(Simd<f32, 4>),
+}
+
+#[derive(Clone, Copy)]
+struct FixedBoxRounding {
+	width:      BoxSum,
+	half_width: BoxSum,
+	reciprocal: BoxSum,
+}
+
+impl BoxKernel {
+	fn new(radius: usize) -> Self {
+		let width = 2 * radius + 1;
+		// Up to this width, both width and every possible byte sum are exact
+		// f32s. Rounding the reciprocal and product perturbs sum/width by at
+		// most 255 * ((1 + 2^-24)^2 - 1) < 2^-15. An odd width puts the exact
+		// quotient at least 1/(2*width) > 2^-15 away from a half-integer.
+		let rounding = if width < 1 << 14 {
+			let width = width as u32;
+			BoxRounding::Fixed(FixedBoxRounding {
+				width:      BoxSum::splat(width),
+				half_width: BoxSum::splat(width / 2),
+				reciprocal: BoxSum::splat((1 << 24) / width),
+			})
+		} else {
+			BoxRounding::Float(Simd::splat(1.0 / width as f32))
+		};
+		Self { radius, rounding }
+	}
+}
+
+impl FixedBoxRounding {
+	#[inline]
+	fn pixel(self, sum: BoxSum) -> Pixel {
+		let n = sum + self.half_width;
+		// n/width < 255.5, so this product fits u32. With n < 2^24,
+		// rounding the fixed-point reciprocal down costs less than one
+		// unit in the quotient; recover it by testing the remainder.
+		let q = (n * self.reciprocal) >> 24;
+		let correction = (n - q * self.width).simd_ge(self.width);
+		(q + correction.select(BoxSum::splat(1), BoxSum::splat(0)))
+			.cast::<u8>()
+			.to_array()
+	}
 }
 
 #[inline]
-fn box_row(input: &[Pixel], output: &mut [Pixel], radius: usize) {
-	let reciprocal = 1.0 / (2 * radius + 1) as f32;
-	let mut sum = [0; 4];
-	for pixel in input.iter().take(radius) {
-		for (sum, byte) in sum.iter_mut().zip(pixel) {
-			*sum += i32::from(*byte);
-		}
+fn box_pixel_float(sum: BoxSum, reciprocal: Simd<f32, 4>) -> Pixel {
+	// The bias has ULP 1 and zero low mantissa bits. Adding it rounds
+	// ties to even; the low byte then holds the rounded value (0..=255).
+	(sum.cast::<f32>() * reciprocal + Simd::splat(12_582_912.0))
+		.to_bits()
+		.cast::<u8>()
+		.to_array()
+}
+
+#[inline]
+fn box_sum(pixel: Pixel) -> BoxSum {
+	PixelLanes::from_array(pixel).cast()
+}
+
+#[inline]
+fn box_row(input: &[Pixel], output: &mut [Pixel], kernel: BoxKernel) {
+	let BoxKernel { radius, rounding } = kernel;
+	match rounding {
+		BoxRounding::Fixed(rounding) => {
+			box_row_with(input, output, radius, |sum| rounding.pixel(sum));
+		},
+		BoxRounding::Float(reciprocal) => {
+			box_row_with(input, output, radius, |sum| box_pixel_float(sum, reciprocal));
+		},
+	}
+}
+
+fn box_row_with(
+	input: &[Pixel],
+	output: &mut [Pixel],
+	radius: usize,
+	pixel: impl Fn(BoxSum) -> Pixel,
+) {
+	let mut sum = BoxSum::splat(0);
+	for &p in input.iter().take(radius) {
+		sum += box_sum(p);
 	}
 	let transparent = [0; 4];
 	let incoming = input
@@ -1193,23 +1614,36 @@ fn box_row(input: &[Pixel], output: &mut [Pixel], radius: usize) {
 		.skip(radius)
 		.chain(std::iter::repeat(&transparent));
 	let outgoing = std::iter::repeat_n(&transparent, radius + 1).chain(input);
-	for ((dst, add), sub) in output.iter_mut().zip(incoming).zip(outgoing) {
-		for i in 0..4 {
-			sum[i] += i32::from(add[i]) - i32::from(sub[i]);
-		}
-		*dst = box_pixel(sum, reciprocal);
+	for ((dst, &add), &sub) in output.iter_mut().zip(incoming).zip(outgoing) {
+		sum = sum + box_sum(add) - box_sum(sub);
+		*dst = pixel(sum);
 	}
 }
 
-fn box_columns(input: &[Pixel], output: &mut [Pixel], sums: &mut [[i32; 4]], radius: usize) {
+fn box_columns(input: &[Pixel], output: &mut [Pixel], sums: &mut [BoxSum], kernel: BoxKernel) {
+	let BoxKernel { radius, rounding } = kernel;
+	match rounding {
+		BoxRounding::Fixed(rounding) => {
+			box_columns_with(input, output, sums, radius, |sum| rounding.pixel(sum));
+		},
+		BoxRounding::Float(reciprocal) => {
+			box_columns_with(input, output, sums, radius, |sum| box_pixel_float(sum, reciprocal));
+		},
+	}
+}
+
+fn box_columns_with(
+	input: &[Pixel],
+	output: &mut [Pixel],
+	sums: &mut [BoxSum],
+	radius: usize,
+	pixel: impl Fn(BoxSum) -> Pixel,
+) {
 	let stride = sums.len();
-	let reciprocal = 1.0 / (2 * radius + 1) as f32;
-	sums.fill([0; 4]);
+	sums.fill(BoxSum::splat(0));
 	for row in input.chunks_exact(stride).take(radius) {
-		for (sum, pixel) in sums.iter_mut().zip(row) {
-			for i in 0..4 {
-				sum[i] += i32::from(pixel[i]);
-			}
+		for (sum, &p) in sums.iter_mut().zip(row) {
+			*sum += box_sum(p);
 		}
 	}
 	let height = input.len() / stride;
@@ -1221,10 +1655,8 @@ fn box_columns(input: &[Pixel], output: &mut [Pixel], sums: &mut [[i32; 4]], rad
 		for (x, (dst, sum)) in output.iter_mut().zip(sums.iter_mut()).enumerate() {
 			let add = incoming.map_or([0; 4], |row| row[x]);
 			let sub = outgoing.map_or([0; 4], |row| row[x]);
-			for i in 0..4 {
-				sum[i] += i32::from(add[i]) - i32::from(sub[i]);
-			}
-			*dst = box_pixel(*sum, reciprocal);
+			*sum = *sum + box_sum(add) - box_sum(sub);
+			*dst = pixel(*sum);
 		}
 	}
 }
@@ -1288,13 +1720,17 @@ fn iir_blur(pixels: &mut Pixmap, [sx, sy]: [f32; 2], alpha_only: bool) {
 	}
 }
 
+fn morphology_radii(radius: [f64; 2]) -> [i64; 2] {
+	radius.map(|r| r.round().min(f64::from(u32::MAX)) as i64)
+}
+
 fn morphology(
 	bounds: Bounds,
 	source: View<'_>,
 	operator: MorphologyOperator,
 	radius: [f64; 2],
 ) -> Option<Pixmap> {
-	let [rx, ry] = radius.map(|r| r.round().min(f64::from(u32::MAX)) as i64);
+	let [rx, ry] = morphology_radii(radius);
 	match (rx, ry) {
 		(0, 0) => copy_view(bounds, source, [0; 2]),
 		(_, 0) => morphology_axis(bounds, source, Axis::X, rx, operator),
@@ -1314,46 +1750,150 @@ fn morphology_axis(
 	radius: i64,
 	operator: MorphologyOperator,
 ) -> Option<Pixmap> {
+	match operator {
+		MorphologyOperator::Erode => morphology_axis_with::<true>(bounds, source, axis, radius),
+		MorphologyOperator::Dilate => morphology_axis_with::<false>(bounds, source, axis, radius),
+	}
+}
+
+fn morphology_axis_with<const ERODE: bool>(
+	bounds: Bounds,
+	source: View<'_>,
+	axis: Axis,
+	radius: i64,
+) -> Option<Pixmap> {
 	let mut output = bounds.pixmap()?;
+	let Some(pixels) = source.pixels.filter(|_| !source.available.is_empty()) else {
+		return Some(output);
+	};
 	let input = axis.span(source.available);
-	let output_span = axis.span(bounds);
+	let target = axis.span(bounds);
 	let lines = axis.lines(bounds, source.available);
-	let (start, end) = (i64::from(input.start), i64::from(input.end));
-	let erode = operator == MorphologyOperator::Erode;
-	let mut queues: [VecDeque<(i64, u8)>; 4] = std::array::from_fn(|_| VecDeque::new());
+	// Erosion against any missing input is zero; dilation can use the
+	// nontransparent part of the window, but cannot go beyond its reach.
+	let inset = if ERODE { radius } else { -radius };
+	let start = i64::from(target.start).max(i64::from(input.start) + inset);
+	let end = i64::from(target.end).min(i64::from(input.end) - inset);
+	if start >= end || lines.is_empty() {
+		return Some(output);
+	}
+	let input_start = i64::from(input.start).max(start - radius);
+	let input_end = i64::from(input.end).min(end + radius);
+	let input_len = (input_end - input_start) as usize;
+	let target = start - input_start..end - input_start;
+	let mut prefix = if radius == 1 {
+		Vec::new()
+	} else {
+		vec![PixelLanes::splat(0); (2 * radius + 1).min(input_len as i64) as usize]
+	};
+	let mask = PixelLanes::from_array(if source.alpha_only {
+		[0, 0, 0, 255]
+	} else {
+		[255; 4]
+	});
+	let (input_width, output_width) = (pixels.width(), output.width());
+	let (input_stride, output_stride) = (axis.stride(input_width), axis.stride(output_width));
+	let pixels = pixels.data().as_chunks::<4>().0;
+	let out = output.data_mut().as_chunks_mut::<4>().0;
 	for line in lines {
-		queues.iter_mut().for_each(VecDeque::clear);
-		let mut next = start.max(i64::from(output_span.start) - radius);
-		for pos in output_span.clone() {
-			let lo = i64::from(pos) - radius;
-			let hi = i64::from(pos) + radius + 1;
-			if erode && (lo < start || hi > end) {
-				continue;
-			}
-			for queue in &mut queues {
-				while queue.front().is_some_and(|&(i, _)| i < lo) {
-					queue.pop_front();
-				}
-			}
-			next = next.max(lo);
-			while next < hi.min(end) {
-				let p = axis.read(source, next as i32, line);
-				for (queue, value) in queues.iter_mut().zip(p) {
-					while queue
-						.back()
-						.is_some_and(|&(_, v)| if erode { v >= value } else { v <= value })
-					{
-						queue.pop_back();
-					}
-					queue.push_back((next, value));
-				}
-				next += 1;
-			}
-			let pixel = std::array::from_fn(|i| queues[i].front().map_or(0, |&(_, value)| value));
-			axis.write(bounds, &mut output, pos, line, pixel);
+		let (x, y) = axis.point(input_start as i32, line);
+		let input = &pixels[pixel_index(source.bitmap, input_width, x, y) / 4..];
+		let (x, y) = axis.point(start as i32, line);
+		let out = &mut out[pixel_index(bounds, output_width, x, y) / 4..];
+		let read = |i| PixelLanes::from_array(input[i * input_stride]) & mask;
+		let write = |i, p: PixelLanes| out[i * output_stride] = p.to_array();
+		if radius == 1 {
+			morphology_three::<ERODE>(target.clone(), input_len, read, write);
+		} else {
+			morphology_blocks::<ERODE>(target.clone(), input_len, radius, &mut prefix, read, write);
 		}
 	}
 	Some(output)
+}
+
+#[inline]
+fn morphology_extremum<const ERODE: bool>(a: PixelLanes, b: PixelLanes) -> PixelLanes {
+	if ERODE { a.simd_min(b) } else { a.simd_max(b) }
+}
+
+fn morphology_three<const ERODE: bool>(
+	target: std::ops::Range<i64>,
+	input_len: usize,
+	read: impl Fn(usize) -> PixelLanes,
+	mut write: impl FnMut(usize, PixelLanes),
+) {
+	let sample = |i: i64| {
+		if ERODE || (0..input_len as i64).contains(&i) {
+			read(i as usize)
+		} else {
+			PixelLanes::splat(0)
+		}
+	};
+	let mut left = sample(target.start - 1);
+	let mut center = sample(target.start);
+	for (i, pos) in target.enumerate() {
+		let right = sample(pos + 1);
+		let first = morphology_extremum::<ERODE>(left, center);
+		write(i, morphology_extremum::<ERODE>(first, right));
+		(left, center) = (center, right);
+	}
+}
+
+fn morphology_blocks<const ERODE: bool>(
+	target: std::ops::Range<i64>,
+	input_len: usize,
+	radius: i64,
+	prefix: &mut [PixelLanes],
+	read: impl Fn(usize) -> PixelLanes,
+	mut write: impl FnMut(usize, PixelLanes),
+) {
+	// A window spans at most two blocks of its width. Sweep right-to-left
+	// so the forward extrema of the next block share a single scratch block
+	// and the backward extrema can be consumed as they are computed.
+	let block_width = prefix.len();
+	let identity = PixelLanes::splat(if ERODE { 255 } else { 0 });
+	// The input was already clipped to the first needed sample, so every
+	// nonnegative window start below this exclusive endpoint emits a pixel.
+	let lo_end = (target.end - radius).clamp(0, input_len as i64) as usize;
+	let mut end = input_len;
+	let mut start = (input_len - 1) / block_width * block_width;
+	loop {
+		let emit_end = end.min(lo_end);
+		if start < emit_end {
+			let mut suffix = identity;
+			for i in (emit_end..end).rev() {
+				suffix = morphology_extremum::<ERODE>(suffix, read(i));
+			}
+			for i in (start..emit_end).rev() {
+				suffix = morphology_extremum::<ERODE>(suffix, read(i));
+				let hi = (i as i64 + 2 * radius).min(input_len as i64 - 1) as usize;
+				let p = if hi >= end {
+					morphology_extremum::<ERODE>(suffix, prefix[hi - end])
+				} else {
+					suffix
+				};
+				write((i as i64 + radius - target.start) as usize, p);
+			}
+		}
+		if target.start - radius < start as i64 {
+			let mut p = identity;
+			for (i, dst) in (start..end).zip(prefix.iter_mut()) {
+				p = morphology_extremum::<ERODE>(p, read(i));
+				*dst = p;
+			}
+		}
+		if start == 0 {
+			break;
+		}
+		end = start;
+		start -= block_width;
+	}
+	// Windows clipped on the left end in the first block; its prefix alone
+	// is the answer, including when the window covers the entire input.
+	for (i, pos) in (target.start..target.end.min(radius)).enumerate() {
+		let hi = (pos + radius).min(input_len as i64 - 1) as usize;
+		write(i, prefix[hi]);
+	}
 }
 
 fn convolve(
@@ -1362,6 +1902,7 @@ fn convolve(
 	kernel: &[f32],
 	[cols, rows]: [u32; 2],
 	[target_x, target_y]: [u32; 2],
+	[step_x, step_y]: [f64; 2],
 	divisor: f32,
 	bias: f32,
 	edge_mode: EdgeMode,
@@ -1388,41 +1929,78 @@ fn convolve(
 	};
 	let edge = |v: i64, lo: i32, hi: i32| {
 		let (lo, hi) = (i64::from(lo), i64::from(hi));
+		if (lo..hi).contains(&v) {
+			return Some(v as i32);
+		}
 		if hi <= lo {
 			return None;
 		}
 		match edge_mode {
-			EdgeMode::None => (lo..hi).contains(&v).then_some(v as i32),
+			EdgeMode::None => None,
 			EdgeMode::Duplicate => Some(v.clamp(lo, hi - 1) as i32),
-			EdgeMode::Wrap => Some((lo + (v - lo).rem_euclid(hi - lo)) as i32),
+			EdgeMode::Wrap => Some((lo + (v.rem_euclid(hi - lo) - lo).rem_euclid(hi - lo)) as i32),
 			EdgeMode::Mirror => {
 				let width = hi - lo;
-				let pos = (v - lo).rem_euclid(2 * width);
+				let pos = (v.rem_euclid(2 * width) - lo).rem_euclid(2 * width);
 				Some((lo + pos.min(2 * width - 1 - pos)) as i32)
 			},
 		}
 	};
 	let region = source.region;
+	let fetch = |x, y| {
+		let Some(x) = edge(x, region.x0, region.x1) else {
+			return [0; 4];
+		};
+		let Some(y) = edge(y, region.y0, region.y1) else {
+			return [0; 4];
+		};
+		source.get(x, y)
+	};
+	let normalized = |v| f32::from(v) / 255.0;
+	let sample = |x: f64, y: f64| {
+		let (left, top) = (x.floor(), y.floor());
+		let (fx, fy) = ((x - left) as f32, (y - top) as f32);
+		let (left, top) = (left as i64, top as i64);
+		let a = fetch(left, top);
+		if fx == 0.0 && fy == 0.0 {
+			return if preserve_alpha {
+				straight(a)
+			} else {
+				a.map(normalized)
+			};
+		}
+		let right = left.saturating_add(1);
+		let bottom = top.saturating_add(1);
+		let b = if fx == 0.0 { a } else { fetch(right, top) };
+		let c = if fy == 0.0 { a } else { fetch(left, bottom) };
+		let d = if fy == 0.0 {
+			b
+		} else if fx == 0.0 {
+			c
+		} else {
+			fetch(right, bottom)
+		};
+		let [r, g, b, a] = std::array::from_fn(|i| {
+			let top = lerp(normalized(a[i]), normalized(b[i]), fx);
+			let bottom = lerp(normalized(c[i]), normalized(d[i]), fx);
+			lerp(top, bottom, fy)
+		});
+		if preserve_alpha && a > 0.0 {
+			[r / a, g / a, b / a, a]
+		} else {
+			[r, g, b, a]
+		}
+	};
 	generate(bounds, |x, y| {
-		let (x0, y0) = (i64::from(x) - i64::from(target_x), i64::from(y) - i64::from(target_y));
 		let mut sum = [0.0; 4];
 		for (j, row) in kernel.rchunks_exact(cols).enumerate() {
-			let Some(y) = edge(y0 + j as i64, region.y0, region.y1) else {
-				continue;
-			};
+			let sy = f64::from(y) + (j as f64 - f64::from(target_y)) * step_y;
 			for (i, &weight) in row.iter().rev().enumerate() {
 				if weight == 0.0 {
 					continue;
 				}
-				let Some(x) = edge(x0 + i as i64, region.x0, region.x1) else {
-					continue;
-				};
-				let p = source.get(x, y);
-				let p = if preserve_alpha {
-					straight(p)
-				} else {
-					p.map(|v| f32::from(v) / 255.0)
-				};
+				let sx = f64::from(x) + (i as f64 - f64::from(target_x)) * step_x;
+				let p = sample(sx, sy);
 				for (out, v) in sum.iter_mut().zip(p) {
 					*out += v * weight;
 				}
@@ -1444,6 +2022,7 @@ fn convolve(
 
 fn render_image(
 	bounds: Bounds,
+	region: Bounds,
 	viewport: Rect,
 	scale: Vec2,
 	aspect: PreserveAspectRatio,
@@ -1452,6 +2031,7 @@ fn render_image(
 	render_group: &GroupRenderer<'_>,
 ) -> Option<Pixmap> {
 	let mut pixels = bounds.pixmap()?;
+	let frame = region.local_rect(bounds.origin());
 	let (device_x, device_y) = (f64::from(scale.x), f64::from(scale.y));
 	let (x, y, w, h) =
 		(f64::from(viewport.x), f64::from(viewport.y), f64::from(viewport.w), f64::from(viewport.h));
@@ -1468,7 +2048,7 @@ fn render_image(
 				(x * device_x - f64::from(bounds.x0)) as f32,
 				(y * device_y - f64::from(bounds.y0)) as f32,
 			);
-			render_group(group, transform, &mut pixels.as_mut());
+			render_group(group, transform, frame, &mut pixels.as_mut());
 			return Some(pixels);
 		},
 	};
@@ -1518,23 +2098,13 @@ fn render_image(
 	}
 	match image {
 		ImageKind::Raster(raster) => {
-			if let Some(bitmap) = raster.pixels()
-				&& let Some(image) =
-					PixmapRef::from_bytes(cast_slice(&bitmap.data), bitmap.width, bitmap.height)
-			{
-				let quality = match rendering {
-					ImageRendering::OptimizeQuality | ImageRendering::Smooth => FilterQuality::Bilinear,
-					ImageRendering::HighQuality => FilterQuality::Bicubic,
-					ImageRendering::OptimizeSpeed
-					| ImageRendering::CrispEdges
-					| ImageRendering::Pixelated => FilterQuality::Nearest,
-				};
+			if let Some((image, transform, quality)) = sample_raster(raster, rendering, transform) {
 				let paint = PixmapPaint { quality, ..PixmapPaint::default() };
 				pixels.draw_pixmap(0, 0, image, &paint, transform, None);
 			}
 		},
 		ImageKind::Svg(tree) => {
-			render_group(tree.root(), transform, &mut pixels.as_mut());
+			render_group(tree.root(), transform, frame, &mut pixels.as_mut());
 		},
 	}
 	Some(pixels)
@@ -2261,6 +2831,20 @@ mod tests {
 		row
 	}
 
+	fn apply_filters(
+		filters: &[Arc<Filter>],
+		source: &Pixmap,
+		origin: [i32; 2],
+		scale: Vec2,
+		visible: Option<Rect>,
+		current_color: Rgb8,
+		render_group: &GroupRenderer<'_>,
+	) -> Option<(Pixmap, [i32; 2])> {
+		let canvas = Bounds::with_size(origin, source.width(), source.height());
+		let plan = FilterPlan::new(filters, scale, visible, canvas)?;
+		plan.execute(View::new(source.as_ref(), canvas, canvas), current_color, render_group)
+	}
+
 	fn execute(source: &Pixmap, kind: FilterKind) -> Pixmap {
 		let rect = Rect::new(0.0, 0.0, source.width() as f32, source.height() as f32);
 		apply_filters(
@@ -2270,7 +2854,7 @@ mod tests {
 			Vec2::ONE,
 			None,
 			Rgb8::BLACK,
-			&|_, _, _| {},
+			&|_, _, _, _| {},
 		)
 		.unwrap()
 		.0
@@ -2301,6 +2885,84 @@ mod tests {
 		assert_eq!(box_radii(2.0), [1; 5]);
 	}
 
+	fn scalar_box_round(sum: u32, width: usize) -> u8 {
+		(sum as f32 * (1.0 / width as f32)).round_ties_even() as u8
+	}
+
+	#[test]
+	fn box_rounding_matches_scalar_near_half_integers() {
+		let widths = (1..=511)
+			.step_by(2)
+			.chain([4095, 8191, 16_383, 16_385, 32_767, 65_535, 65_537]);
+		for width in widths {
+			let kernel = BoxKernel::new(width / 2);
+			for step in 0..=254 {
+				let below_half = (step * width + width / 2) as u32;
+				let sums = [below_half.saturating_sub(1), below_half, below_half + 1, below_half + 2]
+					.map(|sum| sum.min((255 * width) as u32));
+				let pixel = match kernel.rounding {
+					BoxRounding::Fixed(rounding) => rounding.pixel(BoxSum::from_array(sums)),
+					BoxRounding::Float(reciprocal) => {
+						box_pixel_float(BoxSum::from_array(sums), reciprocal)
+					},
+				};
+				assert_eq!(
+					pixel,
+					sums.map(|sum| scalar_box_round(sum, width)),
+					"width {width}, sums {sums:?}"
+				);
+			}
+		}
+	}
+
+	#[test]
+	fn box_passes_match_brute_transparent_windows() {
+		const WIDTH: usize = 7;
+		const HEIGHT: usize = 11;
+		let input: [Pixel; WIDTH * HEIGHT] = std::array::from_fn(|i| {
+			if i % 7 == 0 {
+				[0; 4]
+			} else {
+				[(i * 13) as u8, (i * 83) as u8, (i * 37) as u8, 255]
+			}
+		});
+		for radius in [0, 1, 2, 4, 7, 11, 16, 8_192] {
+			let kernel = BoxKernel::new(radius);
+			let mut horizontal = [[0; 4]; WIDTH * HEIGHT];
+			let mut vertical = horizontal;
+			for (input, output) in input
+				.as_chunks::<WIDTH>()
+				.0
+				.iter()
+				.zip(horizontal.chunks_exact_mut(WIDTH))
+			{
+				box_row(input, output, kernel);
+			}
+			box_columns(&input, &mut vertical, &mut [BoxSum::splat(0); WIDTH], kernel);
+			for y in 0..HEIGHT {
+				for x in 0..WIDTH {
+					let expected = |index: usize, len: usize, read: &dyn Fn(usize, usize) -> u8| {
+						std::array::from_fn(|c| {
+							let sum = (0..len)
+								.filter(|&j| j.abs_diff(index) <= radius)
+								.map(|j| u32::from(read(j, c)))
+								.sum();
+							scalar_box_round(sum, 2 * radius + 1)
+						})
+					};
+					assert_eq!(
+						horizontal[y * WIDTH + x],
+						expected(x, WIDTH, &|j, c| input[y * WIDTH + j][c])
+					);
+					assert_eq!(
+						vertical[y * WIDTH + x],
+						expected(y, HEIGHT, &|j, c| input[j * WIDTH + x][c])
+					);
+				}
+			}
+		}
+	}
+
 	#[test]
 	fn box_pass_spreads_an_impulse_evenly_across_its_width() {
 		let clear = [0; 4];
@@ -2309,8 +2971,9 @@ mod tests {
 		for (radius, value) in [(1, 85), (2, 51)] {
 			let mut horizontal = [clear; 7];
 			let mut vertical = [clear; 7];
-			box_row(&input, &mut horizontal, radius);
-			box_columns(&input, &mut vertical, &mut [[0; 4]], radius);
+			let kernel = BoxKernel::new(radius);
+			box_row(&input, &mut horizontal, kernel);
+			box_columns(&input, &mut vertical, &mut [BoxSum::splat(0)], kernel);
 			let mut expected = [clear; 7];
 			expected[3 - radius..=3 + radius].fill([value, 0, 0, value]);
 			assert_eq!(horizontal, expected);
@@ -2372,7 +3035,7 @@ mod tests {
 					Vec2::ONE,
 					Some(visible),
 					Rgb8::BLACK,
-					&|_, _, _| {},
+					&|_, _, _, _| {},
 				)
 				.unwrap();
 				assert_eq!(origin, [5, 5]);
@@ -2400,6 +3063,18 @@ mod tests {
 	}
 
 	#[test]
+	fn luminance_to_alpha_matches_chrome_weights_in_srgb() {
+		let source = row(&[[20, 245, 0, 255]]);
+		let result = execute(&source, FilterKind::ColorMatrix {
+			input: FilterInput::SourceGraphic,
+			kind:  ColorMatrixKind::LuminanceToAlpha,
+		});
+		// Filter Effects 1's .2126/.7152 weights would round this alpha down to
+		// 179.
+		assert_eq!(result.data(), &[0, 0, 0, 180]);
+	}
+
+	#[test]
 	fn flood_and_scaled_offsets_preserve_clipping_and_chained_origin() {
 		let rect = Rect::new(-2.0, 1.0, 6.0, 2.0);
 		let flood = primitive(Rect::new(-1.0, 1.0, 1.0, 1.0), FilterKind::Flood {
@@ -2418,13 +3093,199 @@ mod tests {
 			Vec2::new(2.0, 1.0),
 			None,
 			Rgb8::BLACK,
-			&|_, _, _| {},
+			&|_, _, _, _| {},
 		)
 		.unwrap();
 		assert_eq!(origin, [-4, 1]);
 		let mut expected = [[0; 4]; 24];
 		expected[3..5].fill([100, 50, 0, 128]);
 		assert_eq!(result.data(), expected.as_flattened());
+	}
+
+	fn compare_filter_crop(filters: &[Arc<Filter>], source: &Pixmap, crop: Rect) -> Pixmap {
+		let run = |visible| {
+			apply_filters(filters, source, [0; 2], Vec2::ONE, visible, Rgb8::BLACK, &|_, _, _, _| {})
+				.unwrap()
+		};
+		let (full, origin) = run(None);
+		let (cropped, cropped_origin) = run(Some(crop));
+		let region = Bounds::scaled(crop, Vec2::ONE);
+		assert_eq!(cropped_origin, region.origin());
+		let bitmap = Bounds::with_size(origin, full.width(), full.height());
+		let expected = copy_view(region, View::new(full.as_ref(), bitmap, bitmap), [0; 2]).unwrap();
+		assert_eq!(cropped.data(), expected.data());
+		cropped
+	}
+
+	#[test]
+	fn cropped_convolution_reads_the_semantic_input_edges() {
+		let colors = [
+			[20, 0, 0, 255],
+			[40, 0, 0, 255],
+			[60, 0, 0, 255],
+			[80, 0, 0, 255],
+			[100, 0, 0, 255],
+			[120, 0, 0, 255],
+			[140, 0, 0, 255],
+			[160, 0, 0, 255],
+		];
+		let source = row(&colors);
+		let region = Rect::new(0.0, 0.0, 8.0, 1.0);
+		let subregion = Rect::new(1.0, 0.0, 6.0, 1.0);
+		for (edge_mode, first) in [
+			(EdgeMode::None, [0; 4]),
+			(EdgeMode::Duplicate, colors[1]),
+			(EdgeMode::Wrap, [110, 0, 0, 255]),
+			(EdgeMode::Mirror, [70, 0, 0, 255]),
+		] {
+			let copy = primitive(subregion, FilterKind::Offset {
+				input: FilterInput::SourceGraphic,
+				dx:    0.0,
+				dy:    0.0,
+			});
+			let convolution = primitive(region, FilterKind::ConvolveMatrix {
+				input: FilterInput::Reference(String::new()),
+				order_x: 2,
+				order_y: 1,
+				kernel: vec![0.0, 1.0],
+				kernel_unit_length: Some([1.5, 1.0]),
+				divisor: 1.0,
+				bias: 0.0,
+				target_x: 1,
+				target_y: 0,
+				edge_mode,
+				preserve_alpha: false,
+			});
+			let filters = [filter(region, vec![copy, convolution])];
+			let left = compare_filter_crop(&filters, &source, Rect::new(0.0, 0.0, 2.0, 1.0));
+			assert_eq!(&left.data()[..4], &first);
+			compare_filter_crop(&filters, &source, Rect::new(5.0, 0.0, 2.0, 1.0));
+		}
+	}
+
+	#[test]
+	fn cropped_fanout_resolves_redefined_names_and_feeds_the_next_filter() {
+		let mut colors = [[0; 4]; 24];
+		colors[15] = [255, 0, 0, 255];
+		colors[5] = [0, 255, 0, 255];
+		let source = row(&colors);
+		let region = Rect::new(0.0, 0.0, 24.0, 1.0);
+		let reference = |name: &str| FilterInput::Reference(name.to_owned());
+		let shift = |result: &str, input, dx| FilterPrimitive {
+			result: result.to_owned(),
+			..primitive(region, FilterKind::Offset { input, dx, dy: 0.0 })
+		};
+		let filters = [
+			filter(region, vec![
+				shift("tap", FilterInput::SourceGraphic, 0.0),
+				shift("remote", reference("tap"), -7.5),
+				shift("tap", reference("tap"), 3.0),
+				shift("tail", reference("unknown"), 1.0),
+				primitive(region, FilterKind::Merge {
+					inputs: vec![reference("remote"), reference("tap"), reference("tail")],
+				}),
+			]),
+			filter(region, vec![shift("", FilterInput::SourceGraphic, -4.5)]),
+		];
+		let cropped = compare_filter_crop(&filters, &source, Rect::new(3.0, 0.0, 3.0, 1.0));
+		assert_eq!(&cropped.data()[..4], &[64, 128, 0, 192]);
+		assert_eq!(&cropped.data()[4..8], &[0, 255, 0, 255]);
+		assert_eq!(&cropped.data()[8..12], &[0, 128, 0, 128]);
+	}
+
+	#[test]
+	fn cropped_offset_reads_an_intermediate_blur_halo() {
+		let mut colors = [[0; 4]; 32];
+		colors[15] = [255; 4];
+		let source = row(&colors);
+		let region = Rect::new(0.0, 0.0, 32.0, 1.0);
+		for sigma in [1.0, 2.0] {
+			let blur = primitive(region, FilterKind::GaussianBlur {
+				input:     FilterInput::SourceGraphic,
+				std_dev_x: sigma,
+				std_dev_y: 0.0,
+			});
+			let offset = primitive(region, FilterKind::Offset {
+				input: FilterInput::Reference(String::new()),
+				dx:    -10.5,
+				dy:    0.0,
+			});
+			let cropped = compare_filter_crop(
+				&[filter(region, vec![blur, offset])],
+				&source,
+				Rect::new(4.0, 0.0, 2.0, 1.0),
+			);
+			assert!(cropped.data()[3] > 0);
+			assert!(cropped.data()[7] > 0);
+		}
+	}
+
+	#[test]
+	fn cropped_tile_preserves_the_original_subregion_period() {
+		let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+		let source = row(&[[0; 4], colors[0], colors[1], colors[2]]);
+		let region = Rect::new(0.0, 0.0, 12.0, 1.0);
+		let filters = [filter(region, vec![
+			primitive(Rect::new(1.0, 0.0, 3.0, 1.0), FilterKind::Offset {
+				input: FilterInput::SourceGraphic,
+				dx:    0.0,
+				dy:    0.0,
+			}),
+			primitive(region, FilterKind::Tile { input: FilterInput::Reference(String::new()) }),
+		])];
+		let cropped = compare_filter_crop(&filters, &source, Rect::new(9.0, 0.0, 2.0, 1.0));
+		assert_eq!(cropped.data(), [colors[2], colors[0]].as_flattened());
+	}
+
+	#[test]
+	fn independent_flood_does_not_render_unreachable_images_or_source() {
+		let region = Rect::new(0.0, 0.0, 8.0, 4.0);
+		let image = primitive(region, FilterKind::Image {
+			aspect:         PreserveAspectRatio::default(),
+			rendering_mode: ImageRendering::default(),
+			data:           FilterImageKind::Use(Box::default()),
+		});
+		let flood = primitive(region, FilterKind::Flood {
+			color:   Color::Rgb(Rgb8::new(12, 34, 56)),
+			opacity: 1.0,
+		});
+		let filters = [filter(region, vec![image]), filter(region, vec![flood])];
+		let plan =
+			FilterPlan::new(&filters, Vec2::ONE, Some(region), Bounds::scaled(region, Vec2::ONE))
+				.unwrap();
+		let (result, _) = plan
+			.render(
+				|| panic!("the terminal flood never requests SourceGraphic"),
+				|_, _| unreachable!(),
+				Rgb8::BLACK,
+				&|_, _, _, _| panic!("the terminal flood makes the earlier image unreachable"),
+			)
+			.unwrap();
+		assert_eq!(&result.data()[..4], &[12, 34, 56, 255]);
+	}
+
+	#[test]
+	fn viewport_crop_can_fetch_source_far_outside_the_canvas() {
+		let render = |width| {
+			svg_pixels(
+				&format!(
+					r#"<svg width="{width}" height="4">
+				<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="320" height="4">
+					<feOffset dx="-247.5"/>
+				</filter>
+				<rect x="250" y="1" width="3" height="2" fill="red" filter="url(#f)"/>
+			</svg>"#
+				),
+				&Options::default(),
+			)
+		};
+		let (full, cropped) = (render(320), render(32));
+		assert_eq!(pixel(&cropped, 3, 1), [255, 0, 0, 255]);
+		for y in 0..cropped.height {
+			for x in 0..cropped.width {
+				assert_eq!(pixel(&cropped, x, y), pixel(&full, x, y), "({x}, {y})");
+			}
+		}
 	}
 
 	#[test]
@@ -2450,7 +3311,7 @@ mod tests {
 			Vec2::ONE,
 			None,
 			Rgb8::BLACK,
-			&|_, _, _| {},
+			&|_, _, _, _| {},
 		)
 		.unwrap()
 		.0;
@@ -2493,7 +3354,7 @@ mod tests {
 				Vec2::ONE,
 				None,
 				Rgb8::BLACK,
-				&|_, _, _| {},
+				&|_, _, _, _| {},
 			)
 			.unwrap()
 			.0
@@ -2504,6 +3365,54 @@ mod tests {
 			run(CompositeOperator::Arithmetic { k1: 0.5, k2: 0.5, k3: 0.5, k4: 16.0 / 255.0 }).data(),
 			&[80, 16, 48, 128]
 		);
+	}
+
+	#[test]
+	fn arithmetic_composite_lanes_match_scalar_rounding() {
+		let pixels = |offset| {
+			let input: [Pixel; 19] = std::array::from_fn(|i| {
+				let i = (i + offset) as u8;
+				let alpha = i.wrapping_mul(47);
+				[alpha.min(i.wrapping_mul(13)), alpha.min(i.wrapping_mul(61)), i / 2, alpha.max(i / 2)]
+			});
+			row(&input)
+		};
+		let src = pixels(3);
+		let dst = pixels(11);
+		let src_bounds = Bounds::with_size([-4, 0], 19, 1);
+		let dst_bounds = Bounds::with_size([2, 0], 19, 1);
+		let src = View::new(src.as_ref(), src_bounds, src_bounds);
+		let dst = View::new(dst.as_ref(), dst_bounds, dst_bounds);
+		let target = Bounds::with_size([-7, 0], 30, 1);
+		let half = 0.5_f32 / 255.0;
+		for [k1, k2, k3, k4] in [
+			[0.63, -0.75, 1.18, 0.05],
+			[-1.42, 0.23, -0.31, 1.27],
+			[0.0, 0.0, 0.0, half],
+			[0.0, 0.0, 0.0, f32::from_bits(half.to_bits() - 1)],
+			[f32::MAX, f32::MAX, -f32::MAX, -f32::MAX],
+			[f32::INFINITY, 0.71, 0.25, 0.0],
+		] {
+			let result =
+				composite(target, src, dst, CompositeOperator::Arithmetic { k1, k2, k3, k4 }).unwrap();
+			for (x, pixel) in (target.x0..target.x1).zip(result.data().as_chunks::<4>().0) {
+				let s = src.get(x, 0);
+				let d = dst.get(x, 0);
+				let eval = |i: usize| {
+					let s = f32::from(s[i]) / 255.0;
+					let d = f32::from(d[i]) / 255.0;
+					let v = k1 * s * d + k2 * s + k3 * d + k4;
+					(v.clamp(0.0, 1.0) * 255.0).round() as u8
+				};
+				let alpha = eval(3);
+				assert_eq!(
+					*pixel,
+					[eval(0).min(alpha), eval(1).min(alpha), eval(2).min(alpha), alpha],
+					"x={x}, coefficients={:?}",
+					[k1, k2, k3, k4]
+				);
+			}
+		}
 	}
 
 	#[test]
@@ -2537,6 +3446,82 @@ mod tests {
 		}
 		assert_eq!(grown.data(), expected.as_flattened());
 		assert_eq!(run(&grown, MorphologyOperator::Erode).data(), source.data());
+	}
+
+	#[test]
+	fn morphology_matches_brute_rectangular_extrema_at_transparent_edges() {
+		let mut pixels = Pixmap::new(15, 11).unwrap();
+		for (i, p) in pixels
+			.data_mut()
+			.as_chunks_mut::<4>()
+			.0
+			.iter_mut()
+			.enumerate()
+		{
+			let alpha = if i % 19 == 0 { 0 } else { (i * 71) as u8 };
+			*p = [(i * 11) as u8, (i * 43) as u8, (i * 97) as u8, alpha].map(|v| v.min(alpha));
+		}
+		let bitmap = Bounds::with_size([-5, 2], 15, 11);
+		let region = Bounds::with_size([-3, 4], 11, 8);
+		let source = View::new(pixels.as_ref(), bitmap, region);
+		for target in [Bounds::with_size([-7, 0], 19, 15), Bounds::with_size([1, 5], 5, 4)] {
+			for source in [source, source.alpha_only()] {
+				for operator in [MorphologyOperator::Erode, MorphologyOperator::Dilate] {
+					let erode = operator == MorphologyOperator::Erode;
+					for [rx, ry] in [
+						[0, 0],
+						[1, 0],
+						[0, 1],
+						[1, 1],
+						[2, 0],
+						[0, 3],
+						[2, 3],
+						[5, 4],
+						[12, 3],
+						[3, 12],
+						[u32::MAX, 1],
+						[1, u32::MAX],
+					] {
+						let result =
+							morphology(target, source, operator, [f64::from(rx), f64::from(ry)]).unwrap();
+						let (rx, ry) = (i64::from(rx), i64::from(ry));
+						for y in target.y0..target.y1 {
+							for x in target.x0..target.x1 {
+								let (x0, x1) = (i64::from(x) - rx, i64::from(x) + rx + 1);
+								let (y0, y1) = (i64::from(y) - ry, i64::from(y) + ry + 1);
+								let (left, right) =
+									(x0.max(i64::from(region.x0)), x1.min(i64::from(region.x1)));
+								let (top, bottom) =
+									(y0.max(i64::from(region.y0)), y1.min(i64::from(region.y1)));
+								let mut expected = [0; 4];
+								if !erode || (left == x0 && top == y0 && right == x1 && bottom == y1) {
+									expected = [if erode { 255 } else { 0 }; 4];
+									for iy in top..bottom {
+										for ix in left..right {
+											for (dst, src) in
+												expected.iter_mut().zip(source.get(ix as i32, iy as i32))
+											{
+												*dst = if erode {
+													(*dst).min(src)
+												} else {
+													(*dst).max(src)
+												};
+											}
+										}
+									}
+								}
+								let i = pixel_index(target, result.width(), x, y);
+								assert_eq!(
+									result.data()[i..i + 4],
+									expected,
+									"({x}, {y}), radius ({rx}, {ry}), erode={erode}"
+								);
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 
 	#[test]
@@ -2613,18 +3598,37 @@ mod tests {
 	fn convolve_mirrors_pixels_beyond_the_edge_for_large_kernels() {
 		let colors = [[100, 0, 0, 255], [0, 150, 0, 255], [0, 0, 200, 255]];
 		let pixels = execute(&row(&colors), FilterKind::ConvolveMatrix {
-			input:          FilterInput::SourceGraphic,
-			order_x:        3,
-			order_y:        1,
-			kernel:         vec![1.0, 0.0, 0.0],
-			divisor:        1.0,
-			bias:           0.0,
-			target_x:       0,
-			target_y:       0,
-			edge_mode:      EdgeMode::Mirror,
-			preserve_alpha: false,
+			input:              FilterInput::SourceGraphic,
+			order_x:            3,
+			order_y:            1,
+			kernel:             vec![1.0, 0.0, 0.0],
+			kernel_unit_length: None,
+			divisor:            1.0,
+			bias:               0.0,
+			target_x:           0,
+			target_y:           0,
+			edge_mode:          EdgeMode::Mirror,
+			preserve_alpha:     false,
 		});
 		assert_eq!(pixels.data(), [colors[2], colors[2], colors[1]].as_flattened());
+	}
+
+	#[test]
+	fn convolve_kernel_unit_length_spaces_and_interpolates_taps_per_axis() {
+		let pixels = svg_pixels(
+			r#"<svg width="5" height="5">
+				<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="5" height="5">
+					<feConvolveMatrix order="2 3" kernelMatrix="1 0 0 0 0 0" targetX="0"
+						targetY="0" kernelUnitLength="2 1.25" edgeMode="none"/>
+				</filter>
+				<rect x="3" y="3" width="1" height="1" fill="red" filter="url(#f)"/>
+			</svg>"#,
+			&Options::default(),
+		);
+		assert_eq!(pixel(&pixels, 1, 0), [128, 0, 0, 128]);
+		assert_eq!(pixel(&pixels, 1, 1), [128, 0, 0, 128]);
+		assert_eq!(pixel(&pixels, 1, 2), [0; 4]);
+		assert_eq!(pixel(&pixels, 2, 1), [0; 4]);
 	}
 
 	#[test]
@@ -2636,6 +3640,7 @@ mod tests {
 				order_x: 2,
 				order_y: 1,
 				kernel: vec![0.0, 1.0],
+				kernel_unit_length: None,
 				divisor: 1.0,
 				bias: 0.0,
 				target_x: 1,

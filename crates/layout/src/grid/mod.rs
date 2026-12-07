@@ -91,11 +91,13 @@ impl Container {
 	/// (<https://www.w3.org/TR/css-grid-1/#available-grid-space>).
 	fn new(tree: &impl LayoutTree, node: NodeId, input: LayoutInput) -> Self {
 		let LayoutInput { known_dimensions, parent_size, available_space, .. } = input;
-		let style = tree.style(node);
+		let style = tree.flow_style(node);
 		let calc = |c, b| tree.calc(c, b);
 
-		let padding = style.padding.resolve_or_zero(parent_size.width, calc);
-		let border = style.border.resolve_or_zero(parent_size.width, calc);
+		let padding = style
+			.padding
+			.resolve_or_zero(input.percentage_basis(), calc);
+		let border = style.border.resolve_or_zero(input.percentage_basis(), calc);
 		let padding_border = padding + border;
 		let padding_border_size = padding_border.sum_axes();
 		let box_sizing_adjustment = if style.box_sizing == BoxSizing::ContentBox {
@@ -244,7 +246,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 
 	// 2. Resolve the explicit grid, clamped to MAX_GRID_TRACKS tracks in each
 	//    axis (https://www.w3.org/TR/css-grid-1/#overlarge-grids)
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let explicit_col_count = style
 		.grid_template_columns
 		.len()
@@ -261,7 +263,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	let mut items: Vec<GridItem> = Vec::with_capacity(child_count);
 	let mut placements = Vec::with_capacity(child_count);
 	for &child in tree.children(node) {
-		let child_style = tree.style(child);
+		let child_style = tree.flow_style(child);
 		if child_style.display == Display::None || child_style.position == Position::Absolute {
 			continue;
 		}
@@ -293,7 +295,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	// Initialize (explicit and implicit) grid tracks (and gutters)
 	// This resolves the min and max track sizing functions for all tracks and
 	// gutters
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let mut columns = initialize_grid_tracks(
 		final_col_counts,
 		&style.grid_template_columns,
@@ -614,7 +616,7 @@ pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> L
 	let mut candidates = Vec::new();
 	for index in 0..tree.children(node).len() {
 		let child = tree.children(node)[index];
-		let child_style = tree.style(child);
+		let child_style = tree.flow_style(child);
 
 		if child_style.display == Display::None {
 			tree.layout_child(child, LayoutInput::HIDDEN, Bfc::Own);

@@ -5530,8 +5530,9 @@ fn a_host_text_handle_drag_delivers_select() {
 	// "hello world" on one 20 px line, 10 px per character.
 	let text = "hello world";
 	let lines = vec![FieldLine {
-		rect:  gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
-		stops: (0..=11_u16)
+		rect:     gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
+		vertical: false,
+		stops:    (0..=11_u16)
 			.map(|i| (usize::from(i), f32::from(i) * 10.0))
 			.collect(),
 	}];

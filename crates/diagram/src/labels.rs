@@ -5,7 +5,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use merman::svg::{RenderResult, SvgPostprocessContext, SvgPostprocessor};
-use stencil_svg::xml::{self, Node};
+use stencil_xml::{self as xml, Node};
 
 use crate::{
 	Edit, apply_edits, config, has_class,

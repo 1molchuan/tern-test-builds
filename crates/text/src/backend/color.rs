@@ -22,23 +22,24 @@ use skrifa::{
 	raw::{TableProvider, types::BoundingBox},
 };
 use smallvec::SmallVec;
-use stencil_color::Rgb8;
+use stencil_color::{PremulRgba8, Rgb8};
 use stencil_image::Limits;
 use stencil_math::{Affine2, Vec2};
 use stencil_path::PathBuilder as VectorPathBuilder;
 use stencil_svg::{
 	BaseGradient, Codec, Color as SvgColor, Fill, LinearGradient as SvgLinearGradient, Options,
 	Paint as SvgPaint, Pixels, RadialGradient as SvgRadialGradient, SpreadMethod as SvgSpreadMethod,
-	Stop, Tree, decompress_svgz, text::ColorGlyphLayer, xml,
+	Stop, Tree, decompress_svgz, text::ColorGlyphLayer,
 };
 use stencil_svg_raster::{Canvas, Space, draw, draw_node};
+use stencil_xml as xml;
 use tiny_skia::{
 	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
 	PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode,
 	SweepGradient, Transform,
 };
 
-use super::{MAX_EDGE, PAD, SKEW, outline::PathPen};
+use super::{MAX_EDGE, PAD, outline::PathPen};
 use crate::{
 	fonts::{Face, FontInstance},
 	outline::Pen,
@@ -178,7 +179,7 @@ pub fn vector_layers(
 	let glyph = font.color_glyphs().get(GlyphId::from(glyph))?;
 	let location = LocationRef::new(&instance.coords);
 	let scale = size / face.upem;
-	let skew = if instance.synthetic_italic { SKEW } else { 0.0 };
+	let skew = instance.skew;
 	let basis = Affine2::from_cols_array(&[scale, 0.0, skew * scale, -scale, 0.0, 0.0]);
 	let outlines = font.outline_glyphs();
 	let palettes = font.color_palettes();
@@ -264,6 +265,7 @@ impl VectorPainter<'_> {
 		let base = |stops: &[ColorStop], extend| BaseGradient {
 			id: String::new(),
 			transform,
+			color_interpolation: stencil_svg::ColorInterpolation::SRGB,
 			spread_method: match extend {
 				Extend::Repeat => SvgSpreadMethod::Repeat,
 				Extend::Reflect => SvgSpreadMethod::Reflect,
@@ -419,6 +421,42 @@ pub fn rasterize(
 	color_raster::<Draw>(face, font, px, glyph, bin)
 }
 
+/// Selects an axis-aligned strike and retains the exact encoded payload.
+pub fn vector_strike(
+	face: &Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+) -> Option<([u32; 2], [f32; 2], [f32; 2], impl Fn() -> Option<Pixels> + Send + Sync + use<>)> {
+	// The SVG image placement is a rectangle; the ordinary color rasterizer
+	// applies synthetic italic to its image before handing it to that caller.
+	if font.skew != 0.0 {
+		return None;
+	}
+	let font = FontRef::from_index(&face.data, face.index).ok()?;
+	let id = GlyphId::from(glyph);
+	if font.color_glyphs().get(id).is_some() {
+		return None;
+	}
+	let strike = font.bitmap_strikes().glyph_for_size(Size::new(px), id)?;
+	let (size, ppem, bearing, encoded) = intrinsic_bitmap(&strike, face.upem)?;
+	// Skrifa borrows the bitmap bytes directly from the font. Keep a range
+	// into that shared allocation, not a copy or a second strike lookup.
+	let range = face.data.subslice_range(encoded.bytes)?;
+	let format = encoded.format;
+	let data = face.data.clone();
+	let decode = move || {
+		let encoded = EncodedStrike { format, bytes: &data[range] };
+		let image = encoded.decode(size)?;
+		Some(Pixels {
+			width:  image.width(),
+			height: image.height(),
+			data:   PremulRgba8::vec_from_bytes(image.take()),
+		})
+	};
+	Some((size, ppem, bearing, decode))
+}
+
 /// Measures the raster destination without decoding a strike or painting a
 /// glyph.
 pub fn vector_bounds(
@@ -512,7 +550,7 @@ fn color_raster<M: RasterMode>(
 ) -> Option<M::Glyph> {
 	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
 	let id = GlyphId::from(glyph);
-	let skew = if font.synthetic_italic { SKEW } else { 0.0 };
+	let skew = font.skew;
 	let shift = f32::from(bin) * 0.25;
 	if let Some(color) = font_ref.color_glyphs().get(id) {
 		let location = LocationRef::new(&font.coords);
@@ -639,21 +677,74 @@ fn colr<M: RasterMode>(
 }
 
 /// Draws an embedded bitmap glyph, scaled from its strike's ppem to `px`.
+#[derive(Clone, Copy)]
+enum StrikeFormat {
+	Png,
+	Bgra,
+}
+
+struct EncodedStrike<'a> {
+	format: StrikeFormat,
+	bytes:  &'a [u8],
+}
+
+impl<'a> EncodedStrike<'a> {
+	const fn new(data: &BitmapData<'a>) -> Option<Self> {
+		match data {
+			BitmapData::Png(bytes) => Some(Self { format: StrikeFormat::Png, bytes }),
+			BitmapData::Bgra(bytes) => Some(Self { format: StrikeFormat::Bgra, bytes }),
+			BitmapData::Mask(_) => None,
+		}
+	}
+
+	fn size(&self, glyph: &BitmapGlyph) -> Option<[u32; 2]> {
+		match self.format {
+			StrikeFormat::Png => {
+				// Use IHDR, not necessarily the bitmap table's metrics.
+				let [w, h] = self.bytes.get(16..24)?.as_chunks::<4>().0 else {
+					return None;
+				};
+				Some([u32::from_be_bytes(*w), u32::from_be_bytes(*h)])
+			},
+			StrikeFormat::Bgra => Some([glyph.width, glyph.height]),
+		}
+	}
+
+	fn decode(&self, [width, height]: [u32; 2]) -> Option<Pixmap> {
+		match self.format {
+			StrikeFormat::Png => Pixmap::decode_png(self.bytes).ok(),
+			StrikeFormat::Bgra => {
+				let size = IntSize::from_wh(width, height)?;
+				let rgba = self
+					.bytes
+					.as_chunks::<4>()
+					.0
+					.iter()
+					.flat_map(|&[b, g, r, a]| [r, g, b, a])
+					.collect();
+				Pixmap::from_vec(rgba, size)
+			},
+		}
+	}
+}
+
+fn intrinsic_bitmap<'a>(
+	glyph: &BitmapGlyph<'a>,
+	upem: f32,
+) -> Option<([u32; 2], [f32; 2], [f32; 2], EncodedStrike<'a>)> {
+	let encoded = EncodedStrike::new(&glyph.data)?;
+	let size = encoded.size(glyph)?;
+	let ppem = [glyph.ppem_x, glyph.ppem_y];
+	if size.contains(&0) || ppem.into_iter().any(|extent| extent <= 0.0) {
+		return None;
+	}
+	let bearing = bitmap_bearing(glyph, size[1], ppem.map(|extent| extent / upem), [1.0; 2]);
+	Some((size, ppem, bearing, encoded))
+}
+
 fn bitmap(glyph: &BitmapGlyph, units: f32, px: f32, skew: f32, shift: f32) -> Option<GlyphBitmap> {
-	let mut image = match glyph.data {
-		BitmapData::Png(data) => Pixmap::decode_png(data).ok()?,
-		BitmapData::Bgra(data) => {
-			let size = IntSize::from_wh(glyph.width, glyph.height)?;
-			let rgba = data
-				.as_chunks::<4>()
-				.0
-				.iter()
-				.flat_map(|&[b, g, r, a]| [r, g, b, a])
-				.collect();
-			Pixmap::from_vec(rgba, size)?
-		},
-		BitmapData::Mask(_) => return None,
-	};
+	let encoded = EncodedStrike::new(&glyph.data)?;
+	let mut image = encoded.decode([glyph.width, glyph.height])?;
 	let (to_device, bounds, factor) =
 		bitmap_frame(glyph, [image.width(), image.height()], units, px, skew, shift)?;
 	let frame = canvas(bounds)?;
@@ -675,20 +766,24 @@ fn bitmap_bounds(
 	skew: f32,
 	shift: f32,
 ) -> Option<VectorColorBounds> {
-	let size = match glyph.data {
-		BitmapData::Png(data) => {
-			// The decoded dimensions come from IHDR, not necessarily the
-			// bitmap table's metrics. sbix uses this same header.
-			let [w, h] = data.get(16..24)?.as_chunks::<4>().0 else {
-				return None;
-			};
-			[u32::from_be_bytes(*w), u32::from_be_bytes(*h)]
-		},
-		BitmapData::Bgra(_) => [glyph.width, glyph.height],
-		BitmapData::Mask(_) => return None,
-	};
+	let size = EncodedStrike::new(&glyph.data)?.size(glyph)?;
 	let (_, bounds, _) = bitmap_frame(glyph, size, units, px, skew, shift)?;
 	Some(canvas(bounds)?.bounds(PAD as u32))
+}
+
+/// Top-left bearing (y up), with each bearing expressed in the output units.
+fn bitmap_bearing(
+	glyph: &BitmapGlyph,
+	height: u32,
+	[ux, uy]: [f32; 2],
+	[sx, sy]: [f32; 2],
+) -> [f32; 2] {
+	let left = glyph.bearing_x * ux + glyph.inner_bearing_x * sx;
+	let mut top = glyph.bearing_y * uy + glyph.inner_bearing_y * sy;
+	if glyph.placement_origin == Origin::BottomLeft {
+		top += height as f32 * sy;
+	}
+	[left, top]
 }
 
 fn bitmap_frame(
@@ -700,14 +795,7 @@ fn bitmap_frame(
 	shift: f32,
 ) -> Option<(Transform, Rect, u32)> {
 	let (mut sx, mut sy) = (px / glyph.ppem_x, px / glyph.ppem_y);
-	// Left edge and top (y up) of the image around the pen, in device px.
-	let left = glyph.bearing_x * units + glyph.inner_bearing_x * sx;
-	let top = match glyph.placement_origin {
-		Origin::TopLeft => glyph.bearing_y * units + glyph.inner_bearing_y * sy,
-		Origin::BottomLeft => {
-			glyph.bearing_y * units + glyph.inner_bearing_y * sy + height as f32 * sy
-		},
-	};
+	let [left, top] = bitmap_bearing(glyph, height, [units; 2], [sx, sy]);
 	// Emoji strikes are 109–160 ppem: box-filter whole factors first so the
 	// filtered scale below never skips source pixels.
 	let factor = (1.0 / sx.max(sy)).floor();
@@ -1180,10 +1268,40 @@ mod tests {
 		assert_eq!(origin, [3, 2]);
 		assert_eq!(size, [4, 4]);
 
+		let (size, ppem, bearing, source) = intrinsic_bitmap(&strike, 128.0).unwrap();
+		assert_eq!(size, [4, 4]);
+		assert_eq!(ppem, [16.0; 2]);
+		assert_eq!(bearing, [1.25, 5.0]);
+		assert!(source.decode(size).is_none(), "metrics do not require a complete PNG");
+
 		let strike = BitmapGlyph { data: BitmapData::Png(&png), ..strike };
+		let (size, _, _, source) = intrinsic_bitmap(&strike, 128.0).unwrap();
+		assert_eq!(source.decode(size).unwrap().data(), image.data());
 		let bitmap = bitmap(&strike, 1.0, 16.0, 0.0, 0.0).unwrap();
 		assert_eq!([bitmap.left, -bitmap.top], [4, 3]);
 		assert_eq!([bitmap.width, bitmap.height], [1, 1]);
 		assert_eq!(bitmap.data, [255, 0, 0, 255]);
+	}
+
+	#[test]
+	fn top_left_color_strike_preserves_anisotropic_ppem_and_premultiplied_bytes() {
+		let strike = BitmapGlyph {
+			data:             BitmapData::Bgra(&[12, 34, 56, 128, 50, 20, 10, 64]),
+			bearing_x:        0.0,
+			bearing_y:        0.0,
+			inner_bearing_x:  -3.0,
+			inner_bearing_y:  1.0,
+			ppem_x:           16.0,
+			ppem_y:           12.0,
+			width:            2,
+			height:           1,
+			advance:          None,
+			placement_origin: Origin::TopLeft,
+		};
+		let (size, ppem, bearing, source) = intrinsic_bitmap(&strike, 128.0).unwrap();
+		assert_eq!(size, [2, 1]);
+		assert_eq!(ppem, [16.0, 12.0]);
+		assert_eq!(bearing, [-3.0, 1.0]);
+		assert_eq!(source.decode(size).unwrap().data(), [56, 34, 12, 128, 10, 20, 50, 64]);
 	}
 }

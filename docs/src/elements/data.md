@@ -1245,7 +1245,8 @@ The same in TSX (TypeScript SDK):
 
 An image from a blob you send, or one Tern ships. A raster blob (PNG, JPEG, GIF, WebP, at most 4096 px a side) is
 decoded off the main thread and painted with a 6px radius and a faint `--l1` ring. An SVG blob (`image/svg+xml`, at
-most 256 KiB) is mounted as real SVG elements, so your sheets can style and animate it.
+most 256 KiB) can mount as live SVG elements, which your sheets can style and animate. Other SVGs draw as a
+separate picture (see **SVG** below).
 
 **Sizing.** `w`/`h` give the natural size in px (and so the aspect ratio); one of them alone is completed from the
 decoded ratio; neither uses the decoded size. Raster and SVG previews shrink both axes together to fit the
@@ -1306,13 +1307,20 @@ terminal feature `annotate` before you set the action:
 a Tern without it sends `annotate` to you as an action of yours, and its click no longer zooms. A surface already
 closed only zooms the picture; an image whose blob Tern does not hold sends the action to you.
 
-**SVG.** Tern draws the `svg`, `g`, `defs`, `linearGradient`, `stop`, `path`, `circle`, `line`, `rect`, `mask` and
-`text` elements; any other element (`script`, `foreignObject`, `image`, `use`, `title`, …) is dropped with its subtree.
-Attributes pass through as written, since nothing in an SVG runs or loads: presentation attributes (`fill`,
-`font-family`, `letter-spacing`, …) style the drawing, and inline `style`, event handlers and external `url(…)`
-references do nothing. Every `id` and local `url(#id)` is prefixed per node so two copies never clash; `class` values
-are kept, so `.sf-image .my-class` selectors work; `tabindex` is dropped so a drawing never takes keyboard focus. The
-root's `width` and `height` give its natural size only, and it needs a `viewBox` (or both of them).
+**SVG.** For a blob you want to style or animate from a Tern sheet, use presentation attributes such as `fill` and
+`stroke` and target classes inside `.sf-img-svg`. In a live mount, Tern keeps class names and prefixes IDs and local
+paint references to keep copies separate. It drops `tabindex`. An SVG blob with a `<style>` element or a `style`
+attribute instead draws as a separate picture: the SVG's own CSS can style its contents, but Tern sheets cannot
+select individual shapes in it. Unlike a `<style>` in SVG authored directly in the native UI, a blob's `<style>`
+does not enter the surrounding document's cascade. SVG scripts and event handlers
+do not run, and the drawing cannot fetch files or network resources. Give the root a `viewBox` or both `width` and
+`height` so Tern can size it.
+
+**Accessible names.** Give an informative `image` node an `alt` whether its blob is raster or SVG; that also
+supplies the placeholder text and viewer title. For SVG authored directly in the native UI, a `<title>` child of
+the SVG root supplies its accessible name and a `<desc>` child supplies its description. `aria-labelledby` or
+`aria-label` can override the name, and `aria-describedby` can override the description. For a blob, use `alt`
+rather than relying on its SVG metadata to name the image.
 
 **Canvas.** `tern.canvas` rejects `image` nodes (`canvas kind "image" is not supported`): use images in block and lens
 views only.
@@ -1367,7 +1375,7 @@ take precedence for `click`.
 | Annotatable (`annotate` click) | `.sf-image.sf-annotate`; its hover pen `.sf-img-edit` (inner, may change) |
 | Not drawn (absent, loading, undecodable) | `.sf-image.missing` |
 | Raster frame | `.sf-img-frame` (inner, may change) |
-| Inline SVG | `.sf-img-svg` (inner) and your own classes inside it |
+| SVG frame | `.sf-img-svg` (inner); your own classes inside it are selectable only in a live mount |
 | The children's layer | `.sf-img-over` (inner, may change) |
 | Placeholder | `.sf-img-card`, `.sf-img-ic`, `.sf-img-alt` (inner, may change); `[aria-busy='true']` while loading |
 

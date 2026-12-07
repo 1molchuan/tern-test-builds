@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Slide an image up or down to close the image viewer: drag it, or swipe with two fingers on the trackpad
 - Accepted `tern remote doctor HOST --punch` as well as `--punch HOST`
+- Native stylesheets can use images as masks, position fitted images, and use logical sizes and spacing that follow the writing direction
 
 #### omp & agent chats
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-	DeferredPixels, DeferredRaster, GlyphSource, Gpu, Renderer, deferred_grid, deferred_id,
+	DeferredPixels, DeferredRaster, FilterColorSpace, FilterComposite, FilterGraph, FilterInput,
+	FilterNode, FilterOp, GlyphSource, Gpu, Renderer, deferred_grid, deferred_id,
 };
 
 struct NoGlyphs;
@@ -9,6 +10,213 @@ impl GlyphSource for NoGlyphs {
 	fn rasterize(&mut self, _: crate::GlyphKey) -> Option<crate::GlyphImage> {
 		None
 	}
+}
+
+fn graph_node(region: Rect, op: FilterOp) -> FilterNode {
+	FilterNode { region, transform: Affine2::IDENTITY, space: FilterColorSpace::Srgb, op }
+}
+
+#[test]
+fn graph_reuses_targets_after_their_last_reader_but_retains_its_output() {
+	let gpu = Gpu::new().unwrap();
+	let renderer = Renderer::new(&gpu);
+	let sh = &renderer.sh;
+	let scene = Scene::new();
+	let frags = FragViews::default();
+	let cx = Cx { device: &gpu.device, scene: &scene, scale: 1.0, frags: &frags, me: None };
+	let region = Rect::new(0.0, 0.0, 8.0, 8.0);
+	let graph = FilterGraph::new(
+		region,
+		vec![
+			graph_node(region, FilterOp::Flood { color: Rgba::WHITE }),
+			graph_node(region, FilterOp::Copy { input: FilterInput::SourceGraphic }),
+			graph_node(region, FilterOp::Copy { input: FilterInput::Node(1) }),
+			graph_node(region, FilterOp::Copy { input: FilterInput::Node(2) }),
+			graph_node(region, FilterOp::Composite {
+				input:    FilterInput::Node(0),
+				input2:   FilterInput::Node(3),
+				operator: FilterComposite::In,
+			}),
+		],
+		FilterInput::Node(4),
+	);
+	let space = DispSpace::identity(region, Vec2::ZERO);
+	for release in [true, false] {
+		let mut canvas = Canvas::new(&gpu.device);
+		let input = Tex::Pool(canvas.acquire(sh, &gpu.device, 8, 8));
+		let mut ops = Vec::new();
+		let output =
+			canvas.plan_filter_graph(&cx, sh, &graph, input, [8, 8], &space, 1.0, &mut ops, release);
+		let [
+			Op::Graph { target: held, .. },
+			Op::Graph { target: a, .. },
+			Op::Graph { target: b, .. },
+			Op::Graph { target: reused, .. },
+			Op::Graph { target: end, src, aux, .. },
+		] = ops.as_slice()
+		else {
+			panic!("expected the five live graph passes");
+		};
+		assert_ne!(held, a);
+		assert_ne!(held, b);
+		assert_ne!(a, b);
+		assert_eq!(reused, a, "the spent target is reusable even in a buffered stream");
+		assert_eq!((src, aux), (held, reused), "both branches survive until the binary pass");
+		assert_eq!(*end, output);
+		assert_ne!(end, src);
+		assert_ne!(end, aux);
+		let next = Tex::Pool(canvas.acquire(sh, &gpu.device, 8, 8));
+		assert_ne!(next, output);
+		assert_eq!([*held, *a, *b].contains(&next), release);
+	}
+}
+
+#[test]
+fn graph_morphology_uses_scaled_and_rotated_primitive_axes() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let region = Rect::new(0.0, 0.0, 22.0, 22.0);
+	let render = |renderer: &mut Renderer, transform, radius, operator, shape| {
+		let mut layer = Layer::new(region);
+		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+			region,
+			vec![FilterNode {
+				transform,
+				..graph_node(region, FilterOp::Morphology {
+					input: FilterInput::SourceGraphic,
+					radius,
+					operator,
+				})
+			}],
+			FilterInput::Node(0),
+		))));
+		let mut scene = Scene::new();
+		scene.push_layer(layer);
+		scene.fill(shape, Radii::ZERO, &Paint::Solid(Rgba::new(0.4, 0.4, 0.4, 1.0)));
+		scene.pop_layer();
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 22, 22, 1.0, Rgba::TRANSPARENT)
+	};
+	let dilate = crate::FilterMorphology::Dilate;
+	let erode = crate::FilterMorphology::Erode;
+	let scale = Affine2::from_scale(Vec2::new(1.5, 2.0));
+	let block = Rect::new(9.0, 9.0, 3.0, 3.0);
+	let scaled = render(&mut renderer, scale, Vec2::new(f32::MAX, 1.0), dilate, block);
+	assert_eq!(scaled.pixel(0, 7).0, [102, 102, 102, 255]);
+	assert_eq!(scaled.pixel(21, 13).0, [102, 102, 102, 255]);
+	assert_eq!(scaled.pixel(10, 6).0, [0; 4]);
+	assert_eq!(
+		render(&mut renderer, scale, Vec2::new(f32::MAX, 1.0), erode, region)
+			.pixel(10, 10)
+			.0,
+		[0; 4]
+	);
+
+	let rotation = Affine2::from_translation(Vec2::splat(10.5))
+		* Affine2::from_angle(std::f32::consts::FRAC_PI_4);
+	let rotated = render(&mut renderer, rotation, Vec2::new(6.0, 1.0), dilate, block);
+	let [r, g, b, a] = rotated.pixel(14, 14).0;
+	assert!((95..=109).contains(&r) && r == g && g == b && a > 225);
+	assert_eq!(rotated.pixel(14, 6).0, [0; 4]);
+}
+
+#[test]
+fn graph_backdrop_reads_source_alpha_outside_its_visible_shape() {
+	let gpu = Gpu::new().unwrap();
+	let region = Rect::new(0.0, 0.0, 16.0, 8.0);
+	let shape = Rect::new(8.0, 0.0, 8.0, 8.0);
+	let mut layer = Layer::new(shape);
+	layer.backdrop_shape = Some((shape, Radii::ZERO));
+	layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+		region,
+		Vec::new(),
+		FilterInput::Transparent,
+	))));
+	layer.backdrop.push(Filter::Graph(Arc::new(FilterGraph::new(
+		region,
+		vec![graph_node(shape, FilterOp::Offset {
+			input:  FilterInput::SourceAlpha,
+			offset: Vec2::new(8.0, 0.0),
+		})],
+		FilterInput::Node(0),
+	))));
+	let mut scene = Scene::new();
+	scene.fill(
+		Rect::new(0.0, 0.0, 4.0, 8.0),
+		Radii::ZERO,
+		&Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+	);
+	scene.push_layer(layer);
+	scene.pop_layer();
+
+	let image = Renderer::new(&gpu).render_to_image(
+		&gpu,
+		&scene,
+		&mut NoGlyphs,
+		16,
+		8,
+		1.0,
+		Rgba::TRANSPARENT,
+	);
+	let pixel = |x: usize| image.pixels[4 * 16 + x].0;
+	assert_eq!(pixel(2), [255, 0, 0, 255], "the backdrop source remains unchanged");
+	assert_eq!(pixel(10), [0, 0, 0, 255], "the graph reads and shifts only its alpha");
+	assert_eq!(pixel(14), [0, 0, 0, 0]);
+}
+
+#[test]
+fn nested_graph_content_tracks_in_place_image_updates() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let image = renderer.upload_image(&gpu, &crate::ImageData {
+		width:  1,
+		height: 1,
+		format: crate::ImageFormat::Rgba8Premul,
+		bytes:  vec![255, 0, 0, 255],
+	});
+	let region = Rect::new(0.0, 0.0, 8.0, 8.0);
+	let filter = |op| {
+		let mut layer = Layer::new(region);
+		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+			region,
+			vec![graph_node(region, op)],
+			FilterInput::Node(0),
+		))));
+		let mut scene = Scene::new();
+		scene.push_layer(layer);
+		scene.pop_layer();
+		scene
+	};
+	let content = |scene| FilterOp::Content {
+		fragment: Arc::new(Fragment {
+			id: FragmentId::next(),
+			version: 1,
+			size: region.size(),
+			origin: Vec2::ZERO,
+			scene,
+		}),
+		rect:     region,
+	};
+	let inner = filter(FilterOp::Image { image, rect: region });
+	let outer = filter(content(inner));
+	let scene = filter(content(outer));
+	assert!(scene.own_image_dependencies().next().is_none());
+	assert!(scene.image_dependencies().eq([image]));
+
+	let pixel = |renderer: &mut Renderer| {
+		renderer
+			.render_to_image(&gpu, &scene, &mut NoGlyphs, 8, 8, 1.0, Rgba::TRANSPARENT)
+			.pixels[4 * 8 + 4]
+			.0
+	};
+	assert_eq!(pixel(&mut renderer), [255, 0, 0, 255]);
+	renderer.update_image(
+		&gpu,
+		image,
+		crate::ImageRegion { x: 0, y: 0, width: 1, height: 1 },
+		&[0, 255, 0, 255],
+		4,
+	);
+	assert_eq!(pixel(&mut renderer), [0, 255, 0, 255]);
 }
 
 #[test]

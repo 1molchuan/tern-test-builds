@@ -849,7 +849,7 @@ fn next_measurement(doc: &mut Document) {
 /// A list or fence can itself have lazy rows: briefly reopen the path to
 /// each row so its real size also reaches its enclosing block and item.
 /// No probe survives into the next frame and removed nodes cost no layout.
-pub(crate) fn advance_measurements(doc: &mut Document) {
+pub fn advance_measurements(doc: &mut Document) {
 	// Estimate layout work by the size of the box when it joined the
 	// queue (a skipped ancestor may since have taken its box away).
 	// At most three short paragraphs, or a tall block on its own.

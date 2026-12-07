@@ -4,9 +4,17 @@
 //! external identifier, but does not load it, validate against a DTD, or apply
 //! DTD-provided attribute defaults. Internal general entities are opt-in.
 
-use std::{borrow::Cow, fmt, iter, ops::Range, ptr};
+mod write;
+
+use std::{
+	borrow::Cow,
+	fmt, iter,
+	ops::{ControlFlow, Range},
+	ptr, str,
+};
 
 use stencil_hash::{HashMap, HashSet};
+pub use write::{Escape, Escaped, Indent, Writer, escape, value};
 
 /// The SVG namespace URI.
 pub const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -24,14 +32,21 @@ const ROOT: NodeId = NodeId(0);
 #[derive(Clone, Copy, Debug)]
 pub struct ParsingOptions {
 	/// Allow internal DTD entity declarations and references.
-	pub allow_dtd:   bool,
+	pub allow_dtd:              bool,
+	/// Accept undeclared prefixes in legacy documents; such names have no
+	/// resolved namespace. Namespace declarations are still validated.
+	pub allow_unbound_prefixes: bool,
 	/// Maximum number of nodes, including the synthetic document root.
-	pub nodes_limit: u32,
+	pub nodes_limit:            u32,
 }
 
 impl Default for ParsingOptions {
 	fn default() -> Self {
-		Self { allow_dtd: false, nodes_limit: 1_000_000 }
+		Self {
+			allow_dtd:              false,
+			allow_unbound_prefixes: false,
+			nodes_limit:            1_000_000,
+		}
 	}
 }
 
@@ -76,7 +91,16 @@ pub enum Error {
 
 /// An index into the node arena of one document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct NodeId(pub(crate) u32);
+pub struct NodeId(u32);
+
+impl NodeId {
+	/// The node’s zero-based index in document order, including the document
+	/// node.
+	#[inline]
+	pub const fn index(self) -> usize {
+		self.0 as usize
+	}
+}
 
 /// A local XML name and its resolved namespace URI, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,11 +111,13 @@ pub struct ExpandedName<'a> {
 
 impl<'a> ExpandedName<'a> {
 	/// The name's resolved namespace URI.
+	#[inline]
 	pub const fn namespace(&self) -> Option<&'a str> {
 		self.ns
 	}
 
 	/// The name without its optional namespace prefix.
+	#[inline]
 	pub const fn name(&self) -> &'a str {
 		self.name
 	}
@@ -102,18 +128,21 @@ impl<'a> ExpandedName<'a> {
 pub struct AttrLookup<'a>(Option<&'a str>, &'a str);
 
 impl<'a> From<&'a str> for AttrLookup<'a> {
+	#[inline]
 	fn from(name: &'a str) -> Self {
 		Self(None, name)
 	}
 }
 
 impl<'a> From<(Option<&'a str>, &'a str)> for AttrLookup<'a> {
+	#[inline]
 	fn from((ns, name): (Option<&'a str>, &'a str)) -> Self {
 		Self(ns, name)
 	}
 }
 
 impl<'a> From<(&'a str, &'a str)> for AttrLookup<'a> {
+	#[inline]
 	fn from((ns, name): (&'a str, &'a str)) -> Self {
 		Self(Some(ns), name)
 	}
@@ -127,29 +156,34 @@ pub struct Attribute<'a, 'input> {
 }
 
 impl<'a> Attribute<'a, '_> {
-	/// The attribute's namespace URI; unprefixed attributes have none.
+	/// The attribute's resolved namespace URI, if any.
+	#[inline]
 	pub fn namespace(&self) -> Option<&'a str> {
 		self.doc.namespace_uri(self.data.namespace)
 	}
 
 	/// The attribute's local name, without any prefix.
+	#[inline]
 	pub fn name(&self) -> &'a str {
-		&self.data.name
+		as_str(&self.data.name)
 	}
 
 	/// The normalized attribute value with references resolved.
+	#[inline]
 	pub fn value(&self) -> &'a str {
-		&self.data.value
+		as_str(&self.data.value)
 	}
 
 	/// The span from the attribute name through the closing quote.
 	/// For markup from an entity, this is the source reference's span.
+	#[inline]
 	pub const fn range(&self) -> Range<usize> {
 		self.data.span.range()
 	}
 
 	/// The source span of the value between, but excluding, the quotes.
 	/// For markup from an entity, this is the source reference's span.
+	#[inline]
 	pub const fn range_value(&self) -> Range<usize> {
 		self.data.value_span.range()
 	}
@@ -179,37 +213,43 @@ impl<'input> Document<'input> {
 		Self::parse_with_options(text, ParsingOptions::default())
 	}
 
-	/// Parse XML with the given limits and DTD entity policy.
+	/// Parse XML with the given limits and compatibility options.
 	pub fn parse_with_options(text: &'input str, options: ParsingOptions) -> Result<Self, Error> {
 		Parser::parse(text, options)
 	}
 
 	/// The original, unchanged input, including a leading BOM if present.
+	#[inline]
 	pub const fn input_text(&self) -> &'input str {
 		self.input
 	}
 
 	/// The synthetic root containing the document element and outer misc nodes.
+	#[inline]
 	pub const fn root(&self) -> Node<'_, 'input> {
 		Node { doc: self, id: ROOT }
 	}
 
 	/// The document's single top-level element.
+	#[inline]
 	pub const fn root_element(&self) -> Node<'_, 'input> {
 		Node { doc: self, id: self.root_element }
 	}
 
 	/// The number of nodes, including the synthetic root.
-	pub(crate) const fn node_count(&self) -> usize {
+	#[inline]
+	pub const fn node_count(&self) -> usize {
 		self.nodes.len()
 	}
 
 	/// All nodes in document order, starting with the synthetic root.
+	#[inline]
 	pub fn descendants(&self) -> impl Iterator<Item = Node<'_, 'input>> {
 		self.root().descendants()
 	}
 
 	/// Get a node by its ID in this document.
+	#[inline]
 	pub fn get_node(&self, id: NodeId) -> Option<Node<'_, 'input>> {
 		self
 			.nodes
@@ -217,6 +257,7 @@ impl<'input> Document<'input> {
 			.map(|_| Node { doc: self, id })
 	}
 
+	#[inline]
 	fn attributes<'a>(
 		&'a self,
 		range: Range<usize>,
@@ -226,24 +267,26 @@ impl<'input> Document<'input> {
 			.map(move |data| Attribute { doc: self, data })
 	}
 
+	#[inline]
 	fn data(&self, id: NodeId) -> &NodeData<'input> {
 		&self.nodes[id.0 as usize]
 	}
 
+	#[inline]
 	fn namespace_uri(&self, namespace: Namespace) -> Option<&str> {
 		match namespace {
-			Namespace::None => None,
+			Namespace::None | Namespace::Unbound(_) => None,
 			Namespace::Xml => Some(XML_NS),
-			Namespace::Binding(index) => Some(&self.bindings[index].uri),
+			Namespace::Binding(index) => Some(as_str(&self.bindings[index as usize].uri)),
 		}
 	}
 
-	fn resolve_prefix(&self, mut scope: Option<usize>, prefix: &str) -> Option<Namespace> {
+	fn resolve_prefix(&self, mut scope: Option<u32>, prefix: &str) -> Option<Namespace> {
 		if prefix == "xml" {
 			return Some(Namespace::Xml);
 		}
 		while let Some(index) = scope {
-			let binding = &self.bindings[index];
+			let binding = &self.bindings[index as usize];
 			if binding.prefix.as_deref() == Some(prefix) {
 				return Some(Namespace::Binding(index));
 			}
@@ -261,6 +304,7 @@ pub struct Node<'a, 'input> {
 }
 
 impl PartialEq for Node<'_, '_> {
+	#[inline]
 	fn eq(&self, other: &Self) -> bool {
 		self.id == other.id && ptr::eq(self.doc, other.doc)
 	}
@@ -279,31 +323,37 @@ impl fmt::Debug for Node<'_, '_> {
 
 impl<'a, 'input> Node<'a, 'input> {
 	/// The node's ID within its document.
+	#[inline]
 	pub const fn id(&self) -> NodeId {
 		self.id
 	}
 
 	/// The document this node belongs to.
+	#[inline]
 	pub const fn document(&self) -> &'a Document<'input> {
 		self.doc
 	}
 
 	/// Whether this node is the synthetic document root.
+	#[inline]
 	pub fn is_root(&self) -> bool {
 		self.id == ROOT
 	}
 
 	/// Whether this node is an XML element.
+	#[inline]
 	pub fn is_element(&self) -> bool {
 		matches!(self.data().kind, Kind::Element(_))
 	}
 
 	/// Whether this node is character data, including CDATA sections.
+	#[inline]
 	pub fn is_text(&self) -> bool {
 		matches!(self.data().kind, Kind::Text(_))
 	}
 
 	/// The element's expanded name, or an empty name for other nodes.
+	#[inline]
 	pub fn tag_name(&self) -> ExpandedName<'a> {
 		if let Kind::Element(el) = &self.data().kind {
 			ExpandedName { ns: self.doc.namespace_uri(el.namespace), name: el.name.local() }
@@ -312,114 +362,177 @@ impl<'a, 'input> Node<'a, 'input> {
 		}
 	}
 
+	/// The element's original qualified name, including any prefix, or an empty
+	/// string for other nodes.
+	#[inline]
+	pub fn qualified_name(&self) -> &'a str {
+		match &self.data().kind {
+			Kind::Element(el) => as_str(&el.name.spelling),
+			_ => "",
+		}
+	}
+
 	/// Whether this is an element with the given case-sensitive local name.
+	#[inline]
 	pub fn has_tag_name(&self, name: &str) -> bool {
 		matches!(&self.data().kind, Kind::Element(el) if el.name.local() == name)
 	}
 
 	/// Find a normalized attribute value by its expanded name.
 	/// A plain string matches an unnamespaced attribute.
+	#[inline]
 	pub fn attribute<'name>(&self, name: impl Into<AttrLookup<'name>>) -> Option<&'a str> {
 		self.attribute_node(name).map(|a| a.value())
 	}
 
 	/// Find an attribute by its expanded name, retaining its source ranges.
+	#[inline]
 	pub fn attribute_node<'name>(
 		&self,
 		name: impl Into<AttrLookup<'name>>,
 	) -> Option<Attribute<'a, 'input>> {
 		let AttrLookup(ns, name) = name.into();
-		self
-			.attributes()
-			.find(|attr| attr.name() == name && attr.namespace() == ns)
+		if ns.is_none() {
+			// Bound attribute prefixes never have an empty URI, so only
+			// `Namespace::None` resolves to no namespace.
+			return self
+				.attributes()
+				.find(|attr| attr.data.namespace == Namespace::None && attr.name() == name);
+		}
+		self.attributes().find(|attr| {
+			attr.name() == name
+				&& !matches!(attr.data.namespace, Namespace::Unbound(_))
+				&& attr.namespace() == ns
+		})
 	}
 
 	/// The element's attributes in input order, excluding namespace
 	/// declarations.
+	#[inline]
 	pub fn attributes(
 		&self,
 	) -> impl ExactSizeIterator<Item = Attribute<'a, 'input>> + Clone + use<'a, 'input> {
 		let range = match &self.data().kind {
-			Kind::Element(el) => el.attributes.clone(),
+			Kind::Element(el) => el.attribute_range(),
 			_ => 0..0,
 		};
 		self.doc.attributes(range)
 	}
 
 	/// The value of a text or comment node, or an element's first child if text.
+	#[inline]
 	pub fn text(&self) -> Option<&'a str> {
 		match &self.data().kind {
-			Kind::Text(text) | Kind::Comment(text) => Some(text),
+			Kind::Text(text) | Kind::Comment(text) => Some(as_str(text)),
 			Kind::Element(_) => match &self.first_child()?.data().kind {
-				Kind::Text(text) => Some(text),
+				Kind::Text(text) => Some(as_str(text)),
 				_ => None,
 			},
 			_ => None,
 		}
 	}
 
+	/// Concatenates direct text children in order, ignoring comments and
+	/// nested elements. Borrows the value when there is only one text node.
+	pub fn child_text(&self) -> Cow<'a, str> {
+		let mut parts = self
+			.children()
+			.filter(Self::is_text)
+			.filter_map(|node| node.text());
+		let Some(first) = parts.next() else {
+			return Cow::Borrowed("");
+		};
+		let Some(second) = parts.next() else {
+			return Cow::Borrowed(first);
+		};
+		let mut out = String::with_capacity(first.len() + second.len());
+		out.push_str(first);
+		out.push_str(second);
+		for part in parts {
+			out.push_str(part);
+		}
+		Cow::Owned(out)
+	}
+
 	/// The full source span of this node, including markup and delimiters.
 	/// Markup produced by an entity uses the source reference's span.
+	#[inline]
 	pub fn range(&self) -> Range<usize> {
 		self.data().span.range()
 	}
 
 	/// The node's parent, including the synthetic root for outer nodes.
+	#[inline]
 	pub fn parent(&self) -> Option<Self> {
-		self.data().parent.map(|id| Self { id, ..*self })
+		(self.id != ROOT).then(|| Self { id: self.data().parent, ..*self })
 	}
 
 	/// The node's parent if it is an element.
+	#[inline]
 	pub fn parent_element(&self) -> Option<Self> {
 		self.parent().filter(Self::is_element)
 	}
 
 	/// The first immediate child, of any node kind.
+	#[inline]
 	pub fn first_child(&self) -> Option<Self> {
 		self
 			.data()
 			.last_child
+			.link()
 			.map(|_| Self { id: NodeId(self.id.0 + 1), ..*self })
 	}
 
 	/// The last immediate child, of any node kind.
+	#[inline]
 	pub fn last_child(&self) -> Option<Self> {
-		self.data().last_child.map(|id| Self { id, ..*self })
+		self.data().last_child.link().map(|id| Self { id, ..*self })
 	}
 
 	/// The immediately preceding sibling, if any.
+	#[inline]
 	pub fn prev_sibling(&self) -> Option<Self> {
-		self.data().prev_sibling.map(|id| Self { id, ..*self })
+		self
+			.data()
+			.prev_sibling
+			.link()
+			.map(|id| Self { id, ..*self })
 	}
 
 	/// The immediately following sibling, if any.
+	#[inline]
 	pub fn next_sibling(&self) -> Option<Self> {
 		let parent = self.parent()?;
 		let end = self.data().subtree_end;
-		(end <= parent.data().last_child?.0).then_some(Self { id: NodeId(end), ..*self })
+		(end <= parent.data().last_child.0).then_some(Self { id: NodeId(end), ..*self })
 	}
 
 	/// The closest preceding sibling that is an element.
+	#[inline]
 	pub fn prev_sibling_element(&self) -> Option<Self> {
 		iter::successors(self.prev_sibling(), Self::prev_sibling).find(Self::is_element)
 	}
 
 	/// The closest following sibling that is an element.
+	#[inline]
 	pub fn next_sibling_element(&self) -> Option<Self> {
 		iter::successors(self.next_sibling(), Self::next_sibling).find(Self::is_element)
 	}
 
 	/// Immediate children in document order.
+	#[inline]
 	pub fn children(&self) -> impl Iterator<Item = Self> + use<'a, 'input> {
 		iter::successors(self.first_child(), Self::next_sibling)
 	}
 
 	/// This node and its ancestors, from this node to the synthetic root.
+	#[inline]
 	pub fn ancestors(&self) -> impl Iterator<Item = Self> + use<'a, 'input> {
 		iter::successors(Some(*self), Self::parent)
 	}
 
 	/// This node and its descendants in document order.
+	#[inline]
 	pub fn descendants(&self) -> impl Iterator<Item = Self> + use<'a, 'input> {
 		let node = *self;
 		(node.id.0..node.data().subtree_end).map(move |id| Self { id: NodeId(id), ..node })
@@ -440,6 +553,7 @@ impl<'a, 'input> Node<'a, 'input> {
 		self.doc.namespace_uri(namespace)
 	}
 
+	#[inline]
 	fn data(&self) -> &'a NodeData<'input> {
 		self.doc.data(self.id)
 	}
@@ -451,7 +565,35 @@ struct Span {
 	end:   usize,
 }
 
+/// Counts `<` and `=` in `bytes`. Per 64-byte chunk the sums fit a `u8`, which
+/// LLVM vectorizes; summing into `usize` byte by byte runs six times slower.
+fn count_markup(bytes: &[u8]) -> (usize, usize) {
+	let count = |chunk: &[u8], byte: u8| {
+		chunk
+			.iter()
+			.fold(0u8, |sum, &b| sum.wrapping_add(u8::from(b == byte)))
+	};
+	let (chunks, rest) = bytes.as_chunks::<64>();
+	let (mut tags, mut equals) = (usize::from(count(rest, b'<')), usize::from(count(rest, b'=')));
+	for chunk in chunks {
+		tags += usize::from(count(chunk, b'<'));
+		equals += usize::from(count(chunk, b'='));
+	}
+	(tags, equals)
+}
+
+/// `Cow::deref` for the accessors: std's is not `#[inline]`, so across crates
+/// every name, value and namespace read through it stays a call.
+#[inline]
+fn as_str<'a>(text: &'a Cow<'_, str>) -> &'a str {
+	match text {
+		Cow::Borrowed(text) => text,
+		Cow::Owned(text) => text,
+	}
+}
+
 impl Span {
+	#[inline]
 	const fn range(self) -> Range<usize> {
 		self.start..self.end
 	}
@@ -460,10 +602,21 @@ impl Span {
 struct NodeData<'input> {
 	kind:         Kind<'input>,
 	span:         Span,
-	parent:       Option<NodeId>,
-	prev_sibling: Option<NodeId>,
-	last_child:   Option<NodeId>,
+	/// The parent; the root's is itself.
+	parent:       NodeId,
+	/// The previous sibling, or [`ROOT`] for none: the root is never a sibling
+	/// or a child, so it stands for "none" in both links ([`NodeId::link`]).
+	prev_sibling: NodeId,
+	last_child:   NodeId,
 	subtree_end:  u32,
+}
+
+impl NodeId {
+	/// A sibling or child link: `None` for the [`ROOT`] sentinel.
+	#[inline]
+	fn link(self) -> Option<Self> {
+		(self != ROOT).then_some(self)
+	}
 }
 
 enum Kind<'input> {
@@ -478,22 +631,31 @@ struct Element<'input> {
 	name:              QName<'input>,
 	namespace:         Namespace,
 	default_namespace: Namespace,
-	scope:             Option<usize>,
-	attributes:        Range<usize>,
+	scope:             Option<u32>,
+	attributes:        Range<u32>,
+}
+
+impl Element<'_> {
+	/// This element's slice of [`Document::attributes`].
+	#[inline]
+	const fn attribute_range(&self) -> Range<usize> {
+		self.attributes.start as usize..self.attributes.end as usize
+	}
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Namespace {
 	None,
 	Xml,
-	Binding(usize),
+	Binding(u32),
+	Unbound(u32),
 }
 
 struct Binding<'input> {
 	prefix:   Option<Cow<'input, str>>,
 	uri:      Cow<'input, str>,
-	prev:     Option<usize>,
-	shadowed: Option<usize>,
+	prev:     Option<u32>,
+	shadowed: Option<u32>,
 }
 
 struct AttrData<'input> {
@@ -513,20 +675,22 @@ struct RawAttribute<'input> {
 
 struct QName<'input> {
 	spelling: Cow<'input, str>,
-	colon:    Option<usize>,
+	colon:    Option<u32>,
 }
 
 impl<'input> QName<'input> {
+	#[inline]
 	fn prefix(&self) -> Option<&str> {
-		self.colon.map(|i| &self.spelling[..i])
+		self.colon.map(|i| &as_str(&self.spelling)[..i as usize])
 	}
 
+	#[inline]
 	fn local(&self) -> &str {
-		&self.spelling[self.colon.map_or(0, |i| i + 1)..]
+		&as_str(&self.spelling)[self.colon.map_or(0, |i| i as usize + 1)..]
 	}
 
 	fn into_local(self) -> Cow<'input, str> {
-		let Some(i) = self.colon else {
+		let Some(i) = self.colon.map(|i| i as usize) else {
 			return self.spelling;
 		};
 		match self.spelling {
@@ -548,14 +712,14 @@ impl<'input> QName<'input> {
 
 /// The document element's resolved name and attributes, without an XML node
 /// arena.
-pub(crate) struct RootTag<'input> {
+pub struct RootTag<'input> {
 	doc:     Document<'input>,
 	element: Element<'input>,
 }
 
 impl<'input> RootTag<'input> {
 	/// Parses and validates the prologue and the document element's opening tag.
-	pub(crate) fn parse(text: &'input str) -> Result<Self, Error> {
+	pub fn parse(text: &'input str) -> Result<Self, Error> {
 		let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
 		let mut parser = Parser::new(text, options, Vec::new(), 0);
 		let mut cursor = Cursor::original(text);
@@ -564,23 +728,80 @@ impl<'input> RootTag<'input> {
 		Ok(Self { doc: parser.doc, element })
 	}
 
+	/// [`Self::parse`] on the start of `bytes`, which may be cut anywhere
+	/// (a partial buffer): reads a 512-byte head, then twice as much, until
+	/// it holds the root's opening tag. `None` when `bytes` do not begin as
+	/// well-formed XML, or end before the root's opening tag does.
+	pub fn sniff(bytes: &'input [u8]) -> Option<Self> {
+		const HEAD: usize = 512;
+		let mut len = bytes.len().min(HEAD);
+		loop {
+			match Self::parse_prefix(&bytes[..len]) {
+				ControlFlow::Break(root) => return root,
+				ControlFlow::Continue(()) if len == bytes.len() => return None,
+				ControlFlow::Continue(()) => len = len.saturating_mul(2).min(bytes.len()),
+			}
+		}
+	}
+
+	/// The root's opening tag from `head`, the first bytes of a document:
+	/// `Continue` when it may lie past `head`'s end (read more and call again),
+	/// `Break(None)` when the document is not XML or is malformed before it.
+	/// Only `head`'s valid UTF-8 prefix is read; a character cut at its end
+	/// waits for more bytes.
+	pub fn parse_prefix(head: &'input [u8]) -> ControlFlow<Option<Self>> {
+		let (text, invalid) = match str::from_utf8(head) {
+			Ok(text) => (text, false),
+			Err(error) => (
+				str::from_utf8(&head[..error.valid_up_to()]).expect("the valid UTF-8 prefix"),
+				error.error_len().is_some(),
+			),
+		};
+		let markup = text
+			.strip_prefix('\u{feff}')
+			.unwrap_or(text)
+			.trim_start_matches([' ', '\t', '\n', '\r']);
+		if !markup.is_empty() && !markup.starts_with('<') {
+			return ControlFlow::Break(None);
+		}
+		// Try only through a greater-than sign so a partly read tag name does
+		// not look like a malformed namespace prefix, or a partial DOCTYPE
+		// like a tag.
+		if let Some(end) = text.rfind('>') {
+			match Self::parse(&text[..=end]) {
+				Ok(root) => return ControlFlow::Break(Some(root)),
+				Err(Error::UnexpectedEof(_)) => {},
+				Err(_) => return ControlFlow::Break(None),
+			}
+		}
+		if invalid {
+			return ControlFlow::Break(None);
+		}
+		ControlFlow::Continue(())
+	}
+
 	/// Returns the resolved name used to identify the document type.
-	pub(crate) fn tag_name(&self) -> ExpandedName<'_> {
+	pub fn tag_name(&self) -> ExpandedName<'_> {
 		ExpandedName {
 			ns:   self.doc.namespace_uri(self.element.namespace),
 			name: self.element.name.local(),
 		}
 	}
 
+	/// The root's original qualified name, including any prefix.
+	pub fn qualified_name(&self) -> &str {
+		&self.element.name.spelling
+	}
+
 	/// Iterates over the root element's attributes, excluding namespace
 	/// declarations.
-	pub(crate) fn attributes(&self) -> impl ExactSizeIterator<Item = Attribute<'_, 'input>> + '_ {
-		self.doc.attributes(self.element.attributes.clone())
+	pub fn attributes(&self) -> impl ExactSizeIterator<Item = Attribute<'_, 'input>> + '_ {
+		self.doc.attributes(self.element.attribute_range())
 	}
 
 	/// Finds the normalized value of an unnamespaced attribute on the root.
-	pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
-		self.doc.attributes[self.element.attributes.clone()]
+	pub fn attribute(&self, name: &str) -> Option<&str> {
+		self.doc.attributes[self.element.attribute_range()]
 			.iter()
 			.find(|attr| matches!(attr.namespace, Namespace::None) && attr.name == name)
 			.map(|attr| attr.value.as_ref())
@@ -588,13 +809,14 @@ impl<'input> RootTag<'input> {
 }
 
 struct Parser<'input> {
-	doc:             Document<'input>,
-	options:         ParsingOptions,
-	current:         NodeId,
-	pending:         Vec<RawAttribute<'input>>,
-	active_prefixes: HashMap<Cow<'input, str>, usize>,
-	entities:        HashMap<&'input str, Option<Span>>,
-	entity_bytes:    usize,
+	doc:              Document<'input>,
+	options:          ParsingOptions,
+	current:          NodeId,
+	pending:          Vec<RawAttribute<'input>>,
+	active_prefixes:  HashMap<Cow<'input, str>, u32>,
+	unbound_prefixes: HashMap<Cow<'input, str>, u32>,
+	entities:         HashMap<&'input str, Option<Span>>,
+	entity_bytes:     usize,
 }
 
 impl<'input> Parser<'input> {
@@ -616,6 +838,7 @@ impl<'input> Parser<'input> {
 			current: ROOT,
 			pending: Vec::with_capacity(attribute_capacity.min(8)),
 			active_prefixes: HashMap::default(),
+			unbound_prefixes: HashMap::default(),
 			entities: HashMap::default(),
 			entity_bytes: 0,
 		}
@@ -625,19 +848,19 @@ impl<'input> Parser<'input> {
 		if options.nodes_limit == 0 {
 			return Err(Error::NodesLimitExceeded(0));
 		}
-		// Avoid a separate counting pass on short inputs and bound the estimate
-		// for large text and embedded images, which may contain little markup.
-		let node_capacity = (text.len() / 24 + 2)
-			.min(options.nodes_limit as usize)
-			.min(1024);
-		let attribute_capacity = (text.len() / 16).min(1024);
+		// One vectorized pass sizes both arenas so neither reallocates: every
+		// node but the root starts at or right before a `<`, and every attribute
+		// has an `=`.
+		let (tags, equals) = count_markup(text.as_bytes());
+		let node_capacity = (2 * tags + 2).min(options.nodes_limit as usize);
+		let attribute_capacity = equals;
 		let mut nodes = Vec::with_capacity(node_capacity);
 		nodes.push(NodeData {
 			kind:         Kind::Root,
 			span:         Span { start: 0, end: text.len() },
-			parent:       None,
-			prev_sibling: None,
-			last_child:   None,
+			parent:       ROOT,
+			prev_sibling: ROOT,
+			last_child:   ROOT,
 			subtree_end:  1,
 		});
 		let mut parser = Self::new(text, options, nodes, attribute_capacity);
@@ -681,13 +904,13 @@ impl<'input> Parser<'input> {
 		}
 		let id = NodeId(index);
 		let parent = &mut self.doc.nodes[self.current.0 as usize];
-		let prev_sibling = parent.last_child.replace(id);
+		let prev_sibling = std::mem::replace(&mut parent.last_child, id);
 		self.doc.nodes.push(NodeData {
 			kind,
 			span,
-			parent: Some(self.current),
+			parent: self.current,
 			prev_sibling,
-			last_child: None,
+			last_child: ROOT,
 			subtree_end: index + 1,
 		});
 		Ok(id)
@@ -742,7 +965,7 @@ impl<'input> Parser<'input> {
 		&mut self,
 		cursor: &mut Cursor<'input, '_>,
 		depth: usize,
-		inherited: Option<usize>,
+		inherited: Option<u32>,
 		mut default_namespace: Namespace,
 	) -> Result<(Element<'input>, Span, bool), Error> {
 		let start = cursor.pos;
@@ -785,7 +1008,7 @@ impl<'input> Parser<'input> {
 		let mut scope = inherited;
 		let mut pending = std::mem::take(&mut self.pending);
 		if let Some(first) = first_declaration {
-			let first_binding = self.doc.bindings.len();
+			let first_binding = self.doc.bindings.len() as u32;
 			let mut declared_default = false;
 			for attr in &mut pending[first..] {
 				if !attr.name.is_namespace_declaration() {
@@ -798,7 +1021,7 @@ impl<'input> Parser<'input> {
 				let index = self.bind(first_binding, scope, attr)?;
 				scope = Some(index);
 				if default {
-					default_namespace = if self.doc.bindings[index].uri.is_empty() {
+					default_namespace = if self.doc.bindings[index as usize].uri.is_empty() {
 						Namespace::None
 					} else {
 						Namespace::Binding(index)
@@ -806,20 +1029,14 @@ impl<'input> Parser<'input> {
 				}
 			}
 		}
-		let namespace = match name.prefix() {
-			Some(prefix) => self.namespace(prefix, span.start)?,
-			None => default_namespace,
-		};
+		let namespace = self.namespace(&name, default_namespace, span.start)?;
 		let first_attr = self.doc.attributes.len();
 		#[expect(clippy::iter_with_drain, reason = "reuses the scratch Vec capacity")]
 		for attr in pending.drain(..) {
 			if first_declaration.is_some() && attr.name.is_namespace_declaration() {
 				continue;
 			}
-			let namespace = match attr.name.prefix() {
-				Some(prefix) => self.namespace(prefix, attr.span.start)?,
-				None => Namespace::None,
-			};
+			let namespace = self.namespace(&attr.name, Namespace::None, attr.span.start)?;
 			self.doc.attributes.push(AttrData {
 				name: attr.name.into_local(),
 				namespace,
@@ -829,29 +1046,53 @@ impl<'input> Parser<'input> {
 			});
 		}
 		self.pending = pending;
-		let attributes = first_attr..self.doc.attributes.len();
-		self.check_attributes(attributes.clone())?;
+		let attributes = first_attr as u32..self.doc.attributes.len() as u32;
+		self.check_attributes(first_attr..self.doc.attributes.len())?;
 		Ok((Element { name, namespace, default_namespace, scope, attributes }, span, empty))
 	}
 
-	fn namespace(&self, prefix: &str, pos: usize) -> Result<Namespace, Error> {
+	#[inline]
+	fn namespace(
+		&mut self,
+		name: &QName<'input>,
+		default: Namespace,
+		pos: usize,
+	) -> Result<Namespace, Error> {
+		match name.prefix() {
+			None => Ok(default),
+			Some(_) => self.prefixed_namespace(name, pos),
+		}
+	}
+
+	fn prefixed_namespace(&mut self, name: &QName<'input>, pos: usize) -> Result<Namespace, Error> {
+		let prefix = name.prefix().unwrap();
 		if prefix == "xml" {
 			return Ok(Namespace::Xml);
 		}
-		self
-			.active_prefixes
-			.get(prefix)
-			.copied()
-			.map(Namespace::Binding)
-			.ok_or(Error::InvalidNamespacePrefix(pos))
+		if let Some(&index) = self.active_prefixes.get(prefix) {
+			return Ok(Namespace::Binding(index));
+		}
+		if !self.options.allow_unbound_prefixes || prefix == "xmlns" {
+			return Err(Error::InvalidNamespacePrefix(pos));
+		}
+		if let Some(&index) = self.unbound_prefixes.get(prefix) {
+			return Ok(Namespace::Unbound(index));
+		}
+		let index = self.unbound_prefixes.len() as u32;
+		let key = match name.spelling {
+			Cow::Borrowed(spelling) => Cow::Borrowed(&spelling[..prefix.len()]),
+			Cow::Owned(_) => Cow::Owned(prefix.to_owned()),
+		};
+		self.unbound_prefixes.insert(key, index);
+		Ok(Namespace::Unbound(index))
 	}
 
 	fn bind(
 		&mut self,
-		first: usize,
-		head: Option<usize>,
+		first: u32,
+		head: Option<u32>,
 		attr: &mut RawAttribute<'input>,
-	) -> Result<usize, Error> {
+	) -> Result<u32, Error> {
 		let prefix = attr.name.prefix().map(|_| attr.name.local());
 		let uri = attr.value.as_ref();
 		if prefix == Some("xmlns")
@@ -861,9 +1102,11 @@ impl<'input> Parser<'input> {
 		{
 			return Err(Error::InvalidNamespacePrefix(attr.span.start));
 		}
-		let index = self.doc.bindings.len();
+		let index = self.doc.bindings.len() as u32;
 		let prefix = prefix.map(|prefix| match attr.name.spelling {
-			Cow::Borrowed(spelling) => Cow::Borrowed(&spelling[attr.name.colon.unwrap() + 1..]),
+			Cow::Borrowed(spelling) => {
+				Cow::Borrowed(&spelling[attr.name.colon.unwrap() as usize + 1..])
+			},
 			Cow::Owned(_) => Cow::Owned(prefix.to_owned()),
 		});
 		let mut shadowed = None;
@@ -886,9 +1129,9 @@ impl<'input> Parser<'input> {
 		Ok(index)
 	}
 
-	fn leave_scope(&mut self, mut scope: Option<usize>, inherited: Option<usize>) {
+	fn leave_scope(&mut self, mut scope: Option<u32>, inherited: Option<u32>) {
 		while scope != inherited {
-			let binding = &self.doc.bindings[scope.unwrap()];
+			let binding = &self.doc.bindings[scope.unwrap() as usize];
 			if let Some(prefix) = binding.prefix.as_deref() {
 				if let Some(shadowed) = binding.shadowed {
 					*self.active_prefixes.get_mut(prefix).unwrap() = shadowed;
@@ -919,7 +1162,11 @@ impl<'input> Parser<'input> {
 			let mut names = HashSet::default();
 			names.reserve(attrs.len());
 			for attr in attrs {
-				if !names.insert((self.doc.namespace_uri(attr.namespace), attr.name.as_ref())) {
+				let namespace = match attr.namespace {
+					Namespace::Unbound(index) => Err(index),
+					resolved => Ok(self.doc.namespace_uri(resolved)),
+				};
+				if !names.insert((namespace, attr.name.as_ref())) {
 					return Err(Error::DuplicateAttribute(attr.span.start));
 				}
 			}
@@ -1007,7 +1254,7 @@ impl<'input> Parser<'input> {
 		let scope = el.scope;
 		node.span.end = span.end;
 		node.subtree_end = end;
-		self.current = node.parent.unwrap();
+		self.current = node.parent;
 		let inherited = match &self.doc.data(self.current).kind {
 			Kind::Element(el) => el.scope,
 			_ => None,
@@ -1064,7 +1311,7 @@ impl<'input> Parser<'input> {
 	}
 
 	fn last_text(&mut self, span: Span) -> Option<&mut Cow<'input, str>> {
-		let last = self.doc.data(self.current).last_child?;
+		let last = self.doc.data(self.current).last_child.link()?;
 		let node = &mut self.doc.nodes[last.0 as usize];
 		let Kind::Text(value) = &mut node.kind else {
 			return None;
@@ -1345,6 +1592,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		&self.input()[span.range()]
 	}
 
+	#[inline]
 	fn value(&self, span: Span) -> Cow<'input, str> {
 		match self.source {
 			Source::Borrowed(s) => Cow::Borrowed(&s[span.range()]),
@@ -1476,7 +1724,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 		self.name_parts::<true>().map(|(span, _)| span)
 	}
 
-	fn name_parts<const QUALIFIED: bool>(&mut self) -> Result<(Span, Option<usize>), Error> {
+	fn name_parts<const QUALIFIED: bool>(&mut self) -> Result<(Span, Option<u32>), Error> {
 		let start = self.pos;
 		let raw = &self.input()[start..];
 		let first = ncname_len(raw);
@@ -1490,7 +1738,7 @@ impl<'input, 'replacement> Cursor<'input, 'replacement> {
 			if local == 0 || raw.as_bytes().get(end) == Some(&b':') {
 				return Err(Error::InvalidNamespacePrefix(self.at(start)));
 			}
-			(end, Some(first))
+			(end, Some(first as u32))
 		} else if first == 0 {
 			return Err(self.syntax());
 		} else {
@@ -1874,6 +2122,22 @@ mod tests {
 	}
 
 	#[test]
+	fn root_tags_sniff_from_partial_buffers() {
+		let name = |bytes: &[u8]| RootTag::sniff(bytes).map(|root| root.qualified_name().to_owned());
+		// Cut inside `é` (2 bytes) after the root tag.
+		let doc = "<?xml version=\"1.0\"?>\n<materialx version=\"1.38\"><!-- é --></materialx>";
+		let cut = doc.find('é').unwrap() + 1;
+		assert_eq!(name(&doc.as_bytes()[..cut]).as_deref(), Some("materialx"));
+		// Past the first head: a long comment before the root.
+		let long = format!("\u{feff}<!-- {} -->\n<root a='1'/>", "é".repeat(600));
+		assert_eq!(name(long.as_bytes()).as_deref(), Some("root"));
+		// Cut before the root tag ends, or not XML.
+		assert_eq!(name(&long.as_bytes()[..long.len() - 4]), None);
+		assert_eq!(name(b"#usda 1.0\n(\n)\ndef X {}\n<a>"), None);
+		assert_eq!(name(b"<a\xff b='1'/>"), None);
+	}
+
+	#[test]
 	fn namespaces_scope_and_resolve_expanded_names() {
 		let source = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink">
 			<g x:href="#a" href="#b" xml:space="preserve"><a xmlns="" xmlns:x="urn:x"><x:b xmlns:x="urn:b"/><x:c/></a></g>
@@ -2120,6 +2384,27 @@ mod tests {
 		] {
 			assert!(matches!(Document::parse(source), Err(Error::DuplicateAttribute(_))), "{source}");
 		}
+	}
+
+	#[test]
+	fn opt_in_unbound_prefixes_keep_attributes_distinct() {
+		let options = ParsingOptions { allow_unbound_prefixes: true, ..ParsingOptions::default() };
+		let xml = "<p:r p:x='1' q:x='2' x='3' a='4' b='5' c='6' d='7' e='8' f='9'/>";
+		let doc = Document::parse_with_options(xml, options).unwrap();
+		let root = doc.root_element();
+		assert_eq!(root.qualified_name(), "p:r");
+		assert_eq!(root.tag_name().namespace(), None);
+		assert_eq!(root.attribute("x"), Some("3"));
+
+		let duplicate = "<p:r p:x='1' p:x='2' a='3' b='4' c='5' d='6' e='7' f='8' g='9'/>";
+		assert!(matches!(
+			Document::parse_with_options(duplicate, options),
+			Err(Error::DuplicateAttribute(_))
+		));
+		assert!(matches!(
+			Document::parse_with_options("<p:r xmlns:p=''/>", options),
+			Err(Error::InvalidNamespacePrefix(_))
+		));
 	}
 
 	#[test]

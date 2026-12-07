@@ -3,8 +3,9 @@
 
 use stencil_color::{Rgb8, Rgba};
 use stencil_gfx::{
-	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer, LineStyle,
-	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Renderer, Scene, Shadow, Stop, Tile,
+	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, Gradient, GradientGeometry, ImageData,
+	ImageFormat, Layer, LineStyle, Mask, Paint, Radii, Rect, Renderer, Scene, Shadow, Spread, Stop,
+	Tile,
 };
 use stencil_math::{Insets, Mat4, Size, Vec2, Vec4};
 
@@ -25,8 +26,8 @@ const fn stop(offset: f32, color: Rgba) -> Stop {
 	Stop { offset, color }
 }
 
-const fn linear(start: Vec2, end: Vec2, stops: Vec<Stop>) -> Paint {
-	Paint::Linear(LinearGradient { start, end, stops, repeating: false, tile: None })
+fn linear(start: Vec2, end: Vec2, stops: Vec<Stop>) -> Paint {
+	Paint::Gradient(Gradient::new(GradientGeometry::Linear { start, end }, stops))
 }
 
 const fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: Rgba, inset: bool) -> Shadow {
@@ -89,34 +90,34 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.fill(
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
-		&Paint::Radial(RadialGradient {
-			center:    Vec2::new(600.0, 0.0),
-			radius:    Vec2::new(1000.0, 800.0),
-			stops:     vec![stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
-			repeating: false,
-			tile:      None,
-		}),
+		&Paint::Gradient(Gradient::new(
+			GradientGeometry::Elliptical {
+				center: Vec2::new(600.0, 0.0),
+				radius: Vec2::new(1000.0, 800.0),
+			},
+			[stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
+		)),
 	);
 	let far = 8.0 * std::f32::consts::SQRT_2;
 	scene.fill(
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
-		&Paint::Radial(RadialGradient {
-			center:    Vec2::new(8.0, 8.0),
-			radius:    Vec2::new(far, far),
-			stops:     vec![
-				stop(0.0, rgba(24, 26, 44, 0.16)),
-				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
-				stop(1.4 / far, Rgba::TRANSPARENT),
-			],
-			repeating: false,
-			tile:      Some(Tile {
+		&Paint::Gradient(
+			Gradient::new(
+				GradientGeometry::Elliptical { center: Vec2::splat(8.0), radius: Vec2::splat(far) },
+				[
+					stop(0.0, rgba(24, 26, 44, 0.16)),
+					stop(1.0 / far, rgba(24, 26, 44, 0.16)),
+					stop(1.4 / far, Rgba::TRANSPARENT),
+				],
+			)
+			.with_tile(Tile {
 				origin:  Vec2::ZERO,
 				size:    Size::new(16.0, 16.0),
 				repeat:  [true; 2],
-				spacing: Vec2::splat(0.0),
+				spacing: Vec2::ZERO,
 			}),
-		}),
+		),
 	);
 
 	// Cards with the sheet shadow stack.
@@ -251,18 +252,15 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 			bl:       Vec2::new(0.0, 0.0),
 			exponent: 2.0,
 		},
-		&Paint::Linear(LinearGradient {
-			start:     Vec2::new(0.0, 0.0),
-			end:       Vec2::new(14.0, 14.0),
-			stops:     vec![
+		&Paint::Gradient(
+			Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::splat(14.0) }, [
 				stop(0.0, rgba(59, 108, 255, 0.18)),
 				stop(0.5, rgba(59, 108, 255, 0.18)),
 				stop(0.5, Rgba::TRANSPARENT),
 				stop(1.0, Rgba::TRANSPARENT),
-			],
-			repeating: true,
-			tile:      None,
-		}),
+			])
+			.with_spread(Spread::RepeatStops),
+		),
 	);
 }
 

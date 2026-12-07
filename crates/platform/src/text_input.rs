@@ -66,15 +66,13 @@ pub struct TextField {
 /// One visual line of a [`TextField`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextLine {
-	/// The line's box, view points: its text's left and right edges, the
-	/// line's top and height.
-	pub rect:  Rect,
-	/// The line's character boundaries in order: the byte offset into
-	/// [`TextField::text`] where each character (grapheme cluster) starts,
-	/// with its left edge's x in view points, then the line's end offset with
-	/// its right edge. A line that ends in a line break ends before it; an
-	/// empty line has its one stop.
-	pub stops: Vec<(usize, f64)>,
+	/// The line's physical bounds in view points.
+	pub rect:     Rect,
+	/// Whether its character stops are on the vertical axis.
+	pub vertical: bool,
+	/// The byte offset and inline coordinate of each grapheme boundary.
+	/// A line that ends in a line break ends before it.
+	pub stops:    Vec<(usize, f64)>,
 }
 
 /// The system edit menu the app asks for over a text field or selected

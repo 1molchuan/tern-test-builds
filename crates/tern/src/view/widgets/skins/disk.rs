@@ -19,7 +19,7 @@ use std::f64::consts::TAU;
 
 use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{
 	super::{
@@ -112,13 +112,13 @@ fn platter(share: f64) -> Vec<El> {
 	let mid = f64::midpoint(outer, hole);
 	vec![
 		El::svg("wg-disk-platter", 2.0 * c, 2.0 * c).kids([
-			El::new(Tag::Circle, "wg-disk-plate")
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-disk-plate")
 				.attr("cx", num(c))
 				.attr("cy", num(c))
 				.attr("r", num(mid))
 				.attr("stroke-width", num(outer - hole)),
-			El::new(Tag::Path, "wg-disk-wedge").attr("d", wedge(share)),
-			El::new(Tag::Circle, "wg-disk-spindle")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-disk-wedge").attr("d", wedge(share)),
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-disk-spindle")
 				.attr("cx", num(c))
 				.attr("cy", num(c))
 				.attr("r", "1.1"),

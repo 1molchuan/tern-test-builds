@@ -206,12 +206,474 @@ impl Nth {
 	/// Whether 1-based `index` is selected.
 	#[must_use]
 	pub const fn matches(self, index: i32) -> bool {
-		let diff = index - self.b;
-		if self.a == 0 {
+		self.matches_index(index as i64)
+	}
+
+	const fn matches_index(self, index: i64) -> bool {
+		let a = self.a as i64;
+		let diff = index - self.b as i64;
+		if a == 0 {
 			diff == 0
 		} else {
-			diff % self.a == 0 && diff / self.a >= 0
+			diff % a == 0 && diff / a >= 0
 		}
+	}
+}
+
+/// The element-only tree seen by selector combinators. Parent and sibling
+/// navigation must skip synthetic, text and generated nodes.
+pub trait SelectorTree {
+	/// Handle for an element in the tree.
+	type Element: Copy + Eq;
+
+	/// Immediate element parent.
+	fn parent(&self, element: Self::Element) -> Option<Self::Element>;
+	/// Immediate element children in document order.
+	fn children(&self, element: Self::Element) -> impl Iterator<Item = Self::Element>;
+	/// Preceding element siblings, nearest first.
+	fn preceding(&self, element: Self::Element) -> impl Iterator<Item = Self::Element>;
+	/// Following element siblings, nearest first.
+	fn following(&self, element: Self::Element) -> impl Iterator<Item = Self::Element>;
+	/// Counts eligible siblings before `element`, reading from the last
+	/// sibling when `last` is set.
+	fn count_prior_siblings(
+		&self,
+		element: Self::Element,
+		last: bool,
+		counts: impl Fn(Self::Element) -> bool,
+	) -> usize {
+		if last {
+			self.following(element).filter(|&s| counts(s)).count()
+		} else {
+			self.preceding(element).filter(|&s| counts(s)).count()
+		}
+	}
+
+	/// Whether this element is the document root.
+	fn is_root(&self, element: Self::Element) -> bool;
+	/// Whether the element has no children that count for `:empty`.
+	fn is_empty(&self, element: Self::Element) -> bool;
+	/// Whether the elements have the same type, including namespace.
+	fn same_type(&self, first: Self::Element, second: Self::Element) -> bool;
+
+	/// Whether the element is the first child.
+	fn is_first_child(&self, element: Self::Element) -> bool {
+		self.preceding(element).next().is_none()
+	}
+
+	/// Whether the element is the last child.
+	fn is_last_child(&self, element: Self::Element) -> bool {
+		self.following(element).next().is_none()
+	}
+}
+
+/// Name and state lookup for consumers using parsed, rather than interned,
+/// compounds. The adapter supplies the host's namespace and casing rules.
+pub trait ParsedSelectorTree: SelectorTree {
+	/// Whether the subject is eligible for element selectors.
+	fn is_element(&self, element: Self::Element) -> bool;
+	/// Whether the host's type name matches.
+	fn has_tag(&self, element: Self::Element, tag: &str) -> bool;
+	/// Whether the element has this ID.
+	fn has_id(&self, element: Self::Element, id: &str) -> bool;
+	/// Whether the element has this class.
+	fn has_class(&self, element: Self::Element, class: &str) -> bool;
+	/// Whether the attribute selector matches under the host's lookup rules.
+	fn matches_attribute(&self, element: Self::Element, attr: &AttrSelector) -> bool;
+	/// Whether a host-specific state pseudo-class matches.
+	fn matches_state(&self, element: Self::Element, state: &PseudoClass) -> bool;
+}
+
+/// A compound's host-specific local tests and its shared pseudo predicates.
+pub trait SelectorCompound<T: SelectorTree>: Sized {
+	/// The arguments of `:is()`, `:not()` and `:where()`.
+	type Alternative: SelectorArgument<Self>;
+	/// The arguments of `:has()`.
+	type Relative: SelectorArgument<Self>;
+
+	/// Tests names, attributes and any state the host has precomputed.
+	fn matches_local(&self, tree: &T, element: T::Element) -> bool;
+	/// Predicates evaluated by the common matcher.
+	fn pseudos<'a>(
+		&'a self,
+		tree: &'a T,
+		element: T::Element,
+	) -> impl Iterator<Item = SelectorPseudo<'a, Self, Self::Alternative, Self::Relative>>;
+}
+
+/// A borrowed predicate, equally usable by the parsed and compiled forms.
+pub enum SelectorPseudo<'a, C, A, R> {
+	/// The local test already covered this pseudo-class.
+	Local,
+	/// An adapter-specific state test not already covered by the local test.
+	State(bool),
+	/// `:first-child`.
+	FirstChild,
+	/// `:last-child`.
+	LastChild,
+	/// `:only-child`.
+	OnlyChild,
+	/// Formula, reverse direction, and optional `of` filter.
+	NthChild(Nth, bool, Option<&'a [C]>),
+	/// Formula and reverse direction for `:nth-of-type`.
+	NthOfType(Nth, bool),
+	/// `:root`.
+	Root,
+	/// `:empty`.
+	Empty,
+	/// `:not()`.
+	Not(&'a [A]),
+	/// `:is()` or `:where()`.
+	Is(&'a [A]),
+	/// `:has()`.
+	Has(&'a [R]),
+}
+
+/// A selector argument of `:is()`, `:not()`, `:where()` or `:has()`.
+pub trait SelectorArgument<C> {
+	/// Compounds left to right with each preceding link.
+	fn parts(&self) -> &[(Combinator, C)];
+
+	/// The requested pseudo-element, if any.
+	fn pseudo_element(&self) -> Option<PseudoElement> {
+		None
+	}
+
+	/// Bounds for enumerating the possible subjects of this relative selector.
+	fn relative_search(&self) -> RelativeSearch {
+		RelativeSearch::new(self.parts(), |_| false)
+	}
+}
+
+/// Candidate bounds for a relative selector, optionally computed at compile
+/// time by the consumer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RelativeSearch {
+	/// Number of leading sibling steps.
+	pub span:  usize,
+	/// A leading step is `~`; search all eligible following siblings.
+	pub far:   bool,
+	/// Required depth from the anchor or the eligible sibling, if exact.
+	pub depth: Option<usize>,
+}
+
+impl RelativeSearch {
+	/// Derives search bounds; `open_context` can disable exact-depth pruning
+	/// for host predicates whose invalidation is tracked at arbitrary depth.
+	#[must_use]
+	pub fn new<C>(parts: &[(Combinator, C)], open_context: impl Fn(&C) -> bool) -> Self {
+		let span = parts
+			.iter()
+			.take_while(|(link, _)| link.is_sibling())
+			.count();
+		let far = parts[..span]
+			.iter()
+			.any(|(link, _)| *link == Combinator::SubsequentSibling);
+		let open = parts
+			.iter()
+			.any(|(link, c)| *link == Combinator::Descendant || open_context(c));
+		let depth = (!open).then(|| {
+			parts
+				.iter()
+				.filter(|(link, _)| *link == Combinator::Child)
+				.count()
+		});
+		Self { span, far, depth }
+	}
+}
+
+/// The meaning of the first combinator of a selector.
+#[derive(Clone, Copy)]
+pub enum SelectorScope<E> {
+	/// Unanchored document matching.
+	Document,
+	/// An invalidation subject, whose initial child link requires this root.
+	Subject(E),
+}
+
+#[derive(Clone, Copy)]
+enum MatchScope<E> {
+	Unanchored(SelectorScope<E>),
+	Relative { anchor: E, stop: E },
+}
+
+/// Matches selectors right-to-left without allocating or storing tree state.
+pub struct SelectorMatcher<T>(pub T);
+
+impl<T: SelectorTree> SelectorMatcher<T> {
+	/// Matches a selector with the requested pseudo-element target.
+	pub fn matches_selector<S, C>(
+		&self,
+		selector: &S,
+		element: T::Element,
+		pseudo_element: Option<PseudoElement>,
+	) -> bool
+	where
+		S: SelectorArgument<C>,
+		C: SelectorCompound<T>,
+	{
+		selector.pseudo_element() == pseudo_element
+			&& self.matches(selector.parts(), element, SelectorScope::Document, false)
+	}
+
+	/// Matches a selector's originating element. `subject_proven` bypasses
+	/// the last compound, when an index has already proved all its predicates.
+	pub fn matches<C: SelectorCompound<T>>(
+		&self,
+		parts: &[(Combinator, C)],
+		element: T::Element,
+		scope: SelectorScope<T::Element>,
+		subject_proven: bool,
+	) -> bool {
+		self.matches_parts(parts, element, MatchScope::Unanchored(scope), subject_proven)
+	}
+
+	/// Tests one compound without a surrounding combinator.
+	pub fn compound_matches<C: SelectorCompound<T>>(
+		&self,
+		compound: &C,
+		element: T::Element,
+	) -> bool {
+		let tree = &self.0;
+		compound.matches_local(tree, element)
+			&& compound.pseudos(tree, element).all(|pseudo| match pseudo {
+				SelectorPseudo::Local => true,
+				SelectorPseudo::State(matched) => matched,
+				SelectorPseudo::FirstChild => tree.is_first_child(element),
+				SelectorPseudo::LastChild => tree.is_last_child(element),
+				SelectorPseudo::OnlyChild => {
+					tree.is_first_child(element) && tree.is_last_child(element)
+				},
+				SelectorPseudo::NthChild(nth, last, of) => {
+					let counts =
+						|s| of.is_none_or(|list| list.iter().any(|c| self.compound_matches(c, s)));
+					counts(element) && nth.matches_index(self.index(element, last, counts))
+				},
+				SelectorPseudo::NthOfType(nth, last) => {
+					nth.matches_index(self.index(element, last, |s| tree.same_type(element, s)))
+				},
+				SelectorPseudo::Root => tree.is_root(element),
+				SelectorPseudo::Empty => tree.is_empty(element),
+				SelectorPseudo::Not(list) => !list
+					.iter()
+					.any(|s| self.matches_selector::<_, C>(s, element, None)),
+				SelectorPseudo::Is(list) => list
+					.iter()
+					.any(|s| self.matches_selector::<_, C>(s, element, None)),
+				SelectorPseudo::Has(list) => list.iter().any(|s| self.has::<C>(s, element)),
+			})
+	}
+
+	fn index(&self, element: T::Element, last: bool, counts: impl Fn(T::Element) -> bool) -> i64 {
+		let n = self.0.count_prior_siblings(element, last, counts);
+		i64::try_from(n).unwrap_or(i64::MAX - 1) + 1
+	}
+
+	fn matches_parts<C: SelectorCompound<T>>(
+		&self,
+		parts: &[(Combinator, C)],
+		element: T::Element,
+		scope: MatchScope<T::Element>,
+		proven: bool,
+	) -> bool {
+		let Some(((link, compound), before)) = parts.split_last() else {
+			return false;
+		};
+		if !proven && !self.compound_matches(compound, element) {
+			return false;
+		}
+		let tree = &self.0;
+		if before.is_empty() {
+			return match (scope, link) {
+				(
+					MatchScope::Unanchored(SelectorScope::Subject(root))
+					| MatchScope::Relative { anchor: root, .. },
+					Combinator::Child,
+				) => tree.parent(element) == Some(root),
+				(MatchScope::Relative { anchor, .. }, Combinator::NextSibling) => {
+					tree.preceding(element).next() == Some(anchor)
+				},
+				(MatchScope::Relative { anchor, .. }, Combinator::SubsequentSibling) => {
+					tree.preceding(element).any(|s| s == anchor)
+				},
+				_ => true,
+			};
+		}
+		let test = |e| self.matches_parts(before, e, scope, false);
+		let inside = |e| !matches!(scope, MatchScope::Relative { stop, .. } if e == stop);
+		match link {
+			Combinator::Child => tree.parent(element).is_some_and(|p| inside(p) && test(p)),
+			Combinator::NextSibling => tree.preceding(element).next().is_some_and(test),
+			Combinator::SubsequentSibling => tree.preceding(element).any(test),
+			Combinator::Descendant => {
+				let mut at = tree.parent(element);
+				while let Some(parent) = at.filter(|&p| inside(p)) {
+					if test(parent) {
+						return true;
+					}
+					at = tree.parent(parent);
+				}
+				false
+			},
+		}
+	}
+
+	fn has<C: SelectorCompound<T>>(
+		&self,
+		arg: &impl SelectorArgument<C>,
+		anchor: T::Element,
+	) -> bool {
+		let parts = arg.parts();
+		if parts.is_empty() || arg.pseudo_element().is_some() {
+			return false;
+		}
+		let RelativeSearch { span, far, depth } = arg.relative_search();
+		if span == 0 {
+			return self.has_under(
+				parts,
+				MatchScope::Relative { anchor, stop: anchor },
+				anchor,
+				false,
+				depth,
+			);
+		}
+		let Some(stop) = self.0.parent(anchor) else {
+			return false;
+		};
+		self
+			.0
+			.following(anchor)
+			.skip(span - 1)
+			.take(if far { usize::MAX } else { 1 })
+			.any(|top| self.has_under(parts, MatchScope::Relative { anchor, stop }, top, true, depth))
+	}
+
+	fn has_under<C: SelectorCompound<T>>(
+		&self,
+		parts: &[(Combinator, C)],
+		scope: MatchScope<T::Element>,
+		top: T::Element,
+		include_top: bool,
+		depth: Option<usize>,
+	) -> bool {
+		let test = |e| self.matches_parts(parts, e, scope, false);
+		self.search_subtree(top, include_top, depth, 16, &test)
+	}
+
+	fn search_subtree(
+		&self,
+		top: T::Element,
+		include_top: bool,
+		depth: Option<usize>,
+		frames: usize,
+		test: &impl Fn(T::Element) -> bool,
+	) -> bool {
+		if include_top && depth.is_none_or(|d| d == 0) && test(top) {
+			return true;
+		}
+		if depth == Some(0) {
+			return false;
+		}
+		if frames == 0 {
+			return self.search_deep(top, depth, test);
+		}
+		self
+			.0
+			.children(top)
+			.any(|child| self.search_subtree(child, true, depth.map(|d| d - 1), frames - 1, test))
+	}
+
+	/// Beyond the shallow limit, store child iterators on the heap rather
+	/// than overflowing the call stack or rediscovering each sibling's
+	/// position. Each visited child list is scanned once.
+	fn search_deep(
+		&self,
+		top: T::Element,
+		depth: Option<usize>,
+		test: &impl Fn(T::Element) -> bool,
+	) -> bool {
+		let tree = &self.0;
+		let mut stack = Vec::new();
+		let mut children = tree.children(top).peekable();
+		loop {
+			let level = stack.len() + 1;
+			if let Some(element) = children.next() {
+				if depth.is_none_or(|d| d == level) && test(element) {
+					return true;
+				}
+				if depth.is_none_or(|d| level < d) {
+					let mut nested = tree.children(element).peekable();
+					if nested.peek().is_some() {
+						stack.push(children);
+						children = nested;
+					}
+				}
+			} else if let Some(parent_children) = stack.pop() {
+				children = parent_children;
+			} else {
+				return false;
+			}
+		}
+	}
+}
+
+impl<T: ParsedSelectorTree> SelectorCompound<T> for Compound {
+	type Alternative = Selector;
+	type Relative = Selector;
+
+	fn matches_local(&self, tree: &T, element: T::Element) -> bool {
+		tree.is_element(element)
+			&& self
+				.tag
+				.as_deref()
+				.is_none_or(|tag| tree.has_tag(element, tag))
+			&& self.id.as_deref().is_none_or(|id| tree.has_id(element, id))
+			&& self
+				.classes
+				.iter()
+				.all(|class| tree.has_class(element, class))
+			&& self
+				.attrs
+				.iter()
+				.all(|attr| tree.matches_attribute(element, attr))
+	}
+
+	fn pseudos<'a>(
+		&'a self,
+		tree: &'a T,
+		element: T::Element,
+	) -> impl Iterator<Item = SelectorPseudo<'a, Self, Selector, Selector>> {
+		self.pseudo.iter().map(move |pseudo| match pseudo {
+			PseudoClass::FirstChild => SelectorPseudo::FirstChild,
+			PseudoClass::LastChild => SelectorPseudo::LastChild,
+			PseudoClass::OnlyChild => SelectorPseudo::OnlyChild,
+			PseudoClass::NthChild(nth, of) | PseudoClass::NthLastChild(nth, of) => {
+				SelectorPseudo::NthChild(
+					*nth,
+					matches!(pseudo, PseudoClass::NthLastChild(..)),
+					of.as_deref(),
+				)
+			},
+			PseudoClass::NthOfType(nth) | PseudoClass::NthLastOfType(nth) => {
+				SelectorPseudo::NthOfType(*nth, matches!(pseudo, PseudoClass::NthLastOfType(_)))
+			},
+			PseudoClass::Root => SelectorPseudo::Root,
+			PseudoClass::Empty => SelectorPseudo::Empty,
+			PseudoClass::Not(list) => SelectorPseudo::Not(list),
+			PseudoClass::Is(list) | PseudoClass::Where(list) => SelectorPseudo::Is(list),
+			PseudoClass::Has(list) => SelectorPseudo::Has(list),
+			_ => SelectorPseudo::State(tree.matches_state(element, pseudo)),
+		})
+	}
+}
+
+impl SelectorArgument<Compound> for Selector {
+	fn parts(&self) -> &[(Combinator, Compound)] {
+		&self.parts
+	}
+
+	fn pseudo_element(&self) -> Option<PseudoElement> {
+		self.pseudo_element
 	}
 }
 

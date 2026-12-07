@@ -2248,6 +2248,18 @@ vi = "số chia không hợp lệ trong phép tính {detail}"
 zh-Hans = "{detail} 计算中的除数无效"
 zh-Hant = "{detail} 計算中的除數無效"
 
+[error.invalid_clip_box]
+en = "expected a clip geometry box"
+
+[error.invalid_clip_fill_rule]
+en = "expected nonzero or evenodd"
+
+[error.invalid_clip_path_data]
+en = "invalid path data in clip-path"
+
+[error.unsupported_clip_shape]
+en = "unsupported clip shape {name}"
+
 [error.invalid_four_value_position]
 en = "invalid four-value position"
 ar = "موضع غير صالح بأربع قيم"

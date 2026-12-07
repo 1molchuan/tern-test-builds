@@ -3,32 +3,15 @@
 use std::{f32::consts::SQRT_2, fmt, ptr};
 
 use stencil_css::{
-	CH_EM, FilterFn, Keyword as K, Length, Position, Property as P, Value, svg::parse_presentation,
+	FontLengthMetrics, Length, LengthContext, Property, TransformFn, Unit, Value,
+	svg::{angle_degrees, length_dimension, length_token, number_token, scan_list, svg_space},
 };
-use stencil_math::{Affine2, Rect, Size, Vec2};
-use stencil_path::Scanner;
+use stencil_math::{Affine2, Mat4, Rect, Size, Vec2, Vec4};
 
 use crate::{
 	eval::{self, Style},
 	tree::{Align, PreserveAspectRatio},
 };
-
-/// Metrics of the first available font, expressed as fractions of one em.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FontLengthMetrics {
-	/// The height of the lowercase x.
-	pub x_height:          Option<f32>,
-	/// The advance of U+0030 DIGIT ZERO.
-	pub zero_advance:      Option<f32>,
-	/// The height of capital letters.
-	pub cap_height:        Option<f32>,
-	/// The advance of U+6C34, the water ideograph.
-	pub water_advance:     Option<f32>,
-	/// The sum of ascent, descent and line gap.
-	pub line_height:       Option<f32>,
-	/// Whether automatic optical sizing can vary the metrics with font size.
-	pub uses_optical_size: bool,
-}
 
 /// The viewport and typography used to resolve lengths in SVG user units.
 #[derive(Clone, Copy)]
@@ -45,7 +28,7 @@ pub struct UnitsContext<'a> {
 	pub x_height:       f32,
 	/// The element's style, consulted only when a length needs it.
 	pub font_style:     Option<&'a dyn Style>,
-	/// The root's style, consulted only when resolving `rlh`.
+	/// The root's style, used for `rlh` and the viewport's writing axes.
 	pub root_style:     Option<&'a dyn Style>,
 }
 
@@ -98,60 +81,103 @@ impl UnitsContext<'_> {
 		self
 	}
 
-	/// Returns the `ch` basis, using the first available font if available.
-	pub(crate) fn ch(&self) -> f32 {
-		self.font_metric(|metrics| metrics.zero_advance, CH_EM)
+	/// Resolves a length against a supplied percentage reference without
+	/// acquiring a font for ordinary units.
+	pub fn resolve_length(&self, length: &Length, percent_base: f32) -> f32 {
+		self.resolve_length_in(length, percent_base, None)
 	}
 
-	fn font_metric(
+	pub(crate) fn resolve_length_in(
 		&self,
-		metric: impl FnOnce(FontLengthMetrics) -> Option<f32>,
-		fallback: f32,
+		length: &Length,
+		percent_base: f32,
+		viewport_vertical: Option<bool>,
 	) -> f32 {
-		self.font_style.map_or(fallback * self.font_size, |style| {
-			metric(style.font_length_metrics()).unwrap_or(fallback) * style.font_size()
-		})
-	}
-
-	fn line_height(style: Option<&dyn Style>, size: f32) -> f32 {
-		const FALLBACK: f32 = 1.2;
-		style.map_or(size * FALLBACK, |style| {
-			eval::line_height(style).unwrap_or_else(|| {
-				style.font_size() * style.font_length_metrics().line_height.unwrap_or(FALLBACK)
-			})
-		})
-	}
-
-	fn logical_viewport(&self) -> [f32; 2] {
-		let vertical = self
-			.font_style
-			.is_some_and(|style| eval::writing_mode(style) != eval::WritingMode::HorizontalTb);
-		let Size { w, h } = self.viewport;
-		if vertical { [h, w] } else { [w, h] }
-	}
-
-	// Dependencies beyond the scalar bases for a host using fallback font
-	// metrics. Looking up a key must never acquire a font backend.
-	pub(crate) fn fallback_style_basis(&self, value: &str) -> Option<f32> {
-		let value = trim_number(value);
-		let suffix = value
-			.as_bytes()
-			.iter()
-			.rev()
-			.take_while(|b| b.is_ascii_alphabetic())
-			.count();
-		let unit = &value.as_bytes()[value.len() - suffix..];
-		if unit.eq_ignore_ascii_case(b"vi") {
-			Some(self.logical_viewport()[0])
-		} else if unit.eq_ignore_ascii_case(b"vb") {
-			Some(self.logical_viewport()[1])
-		} else if unit.eq_ignore_ascii_case(b"lh") {
-			self.font_style.and_then(eval::line_height)
-		} else if unit.eq_ignore_ascii_case(b"rlh") {
-			self.root_style.and_then(eval::line_height)
-		} else {
-			None
+		if let Some(px) = length.as_px() {
+			return px;
 		}
+		let cx = self.length_context(length, percent_base, viewport_vertical);
+		length.resolve_with(&cx, || self.font_metrics(), || self.root_metrics())
+	}
+
+	pub(crate) fn absolutize(&self, length: &mut Length) {
+		if matches!(length, Length::Px(_) | Length::Percent(_)) {
+			return;
+		}
+		let cx = self.length_context(length, 0.0, None);
+		length.absolutize_with(&cx, || self.font_metrics(), || self.root_metrics());
+	}
+
+	/// `lh` in `line-height` refers to the inherited line height; `rlh` on
+	/// the root has the same exception.
+	pub(crate) fn resolve_line_height(&self, length: &Length, inherited: &Self) -> f32 {
+		let mut cx = self.length_context(length, self.font_size, None);
+		if length.any_unit(|u| u == Unit::Lh) {
+			cx.line_height = Some(inherited.resolve_length(&Length::Lh(1.0), 0.0));
+		}
+		if length.any_unit(|u| u == Unit::Rlh)
+			&& self
+				.root_style
+				.zip(self.font_style)
+				.is_some_and(|(root, current)| ptr::eq(root, current))
+		{
+			cx.root_line_height = Some(inherited.resolve_length(&Length::Lh(1.0), 0.0));
+		}
+		length.resolve_with(&cx, || self.font_metrics(), || self.root_metrics())
+	}
+
+	fn length_context(
+		&self,
+		length: &Length,
+		percent_base: f32,
+		viewport_vertical: Option<bool>,
+	) -> LengthContext {
+		if length.any_unit(|u| matches!(u, Unit::Rem | Unit::Rlh | Unit::Vi | Unit::Vb))
+			&& let Some(style) = self.root_style.or(self.font_style)
+		{
+			style.note_root_length();
+		}
+		LengthContext {
+			em: self.font_size,
+			rem: self.root_font_size,
+			percent_base,
+			viewport_width: self.viewport.w,
+			viewport_height: self.viewport.h,
+			viewport_vertical: viewport_vertical.unwrap_or_else(|| {
+				length.any_unit(|u| matches!(u, Unit::Vi | Unit::Vb)) && self.viewport_is_vertical()
+			}),
+			line_height: length
+				.any_unit(|u| u == Unit::Lh)
+				.then(|| self.font_style.and_then(eval::line_height))
+				.flatten(),
+			root_line_height: length
+				.any_unit(|u| u == Unit::Rlh)
+				.then(|| self.root_style.and_then(eval::line_height))
+				.flatten(),
+		}
+	}
+
+	fn font_metrics(&self) -> FontLengthMetrics {
+		self.font_style.map_or_else(
+			|| FontLengthMetrics {
+				x_height: (self.font_size != 0.0).then_some(self.x_height / self.font_size),
+				..FontLengthMetrics::default()
+			},
+			Style::font_length_metrics,
+		)
+	}
+
+	fn root_metrics(&self) -> FontLengthMetrics {
+		self
+			.root_style
+			.map_or_else(FontLengthMetrics::default, Style::font_length_metrics)
+	}
+
+	fn viewport_is_vertical(&self) -> bool {
+		self
+			.root_style
+			.or(self.font_style)
+			.is_some_and(|style| eval::writing_mode(style) != eval::WritingMode::HorizontalTb)
 	}
 
 	/// The viewport diagonal normalized so a square's diagonal equals its width.
@@ -182,8 +208,7 @@ pub enum Axis {
 
 /// Resolves an SVG length into current user units.
 pub fn parse_length(s: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
-	let (n, unit) = dimension(s)?;
-	length(n, unit, axis, ctx)
+	parse_length_with_base(s, ctx, || ctx.percent_base(axis), false)
 }
 
 /// Resolves bare numbers and percentages against the supplied bounding-box
@@ -196,56 +221,57 @@ pub fn parse_length_or_pct_bbox(
 	ctx: &UnitsContext,
 	object_bbox: bool,
 ) -> Option<f32> {
-	let (n, unit) = dimension(s)?;
-	if object_bbox {
-		match unit {
-			"" => return finite(n * bbox_len),
-			"%" => return finite(n / 100.0 * bbox_len),
-			_ => {},
-		}
-	}
-	length(n, unit, axis, ctx)
+	parse_length_with_base(
+		s,
+		ctx,
+		|| {
+			if object_bbox {
+				bbox_len
+			} else {
+				ctx.percent_base(axis)
+			}
+		},
+		object_bbox,
+	)
 }
 
-fn length(n: f32, unit: &str, axis: Axis, ctx: &UnitsContext) -> Option<f32> {
-	// Units are ASCII identifiers. Lowercase on the stack, preserving the
-	// distinction between a number and a unitless percentage reference.
-	let mut lower = [0; 4];
-	let bytes = lower.get_mut(..unit.len())?;
-	bytes.copy_from_slice(unit.as_bytes());
-	bytes.make_ascii_lowercase();
-	finite(match bytes as &[u8] {
-		b"" | b"px" => n,
-		b"pt" => n / 72.0 * ctx.dpi,
-		b"pc" => n / 6.0 * ctx.dpi,
-		b"mm" => n / 25.4 * ctx.dpi,
-		b"q" => n / 101.6 * ctx.dpi,
-		b"cm" => n / 2.54 * ctx.dpi,
-		b"in" => n * ctx.dpi,
-		b"em" => n * ctx.font_size,
-		b"ex" => {
-			let height = if ctx.font_style.is_some() {
-				ctx.font_metric(|metrics| metrics.x_height, CH_EM)
+fn parse_length_with_base(
+	s: &str,
+	ctx: &UnitsContext,
+	base: impl FnOnce() -> f32,
+	object_bbox: bool,
+) -> Option<f32> {
+	let s = trim_number(s);
+	let length = if let Some((n, end)) = number_token(s) {
+		let unit = &s[end..];
+		if unit.is_empty() {
+			return if object_bbox {
+				finite(n * base())
 			} else {
-				ctx.x_height
+				Some(n)
 			};
-			n * height
-		},
-		b"ch" => n * ctx.ch(),
-		b"cap" => n * ctx.font_metric(|metrics| metrics.cap_height, 1.0),
-		b"ic" => n * ctx.font_metric(|metrics| metrics.water_advance, 1.0),
-		b"lh" => n * UnitsContext::line_height(ctx.font_style, ctx.font_size),
-		b"rem" => n * ctx.root_font_size,
-		b"rlh" => n * UnitsContext::line_height(ctx.root_style, ctx.root_font_size),
-		b"%" => n / 100.0 * ctx.percent_base(axis),
-		b"vw" => n / 100.0 * ctx.viewport.w,
-		b"vh" => n / 100.0 * ctx.viewport.h,
-		b"vi" => n / 100.0 * ctx.logical_viewport()[0],
-		b"vb" => n / 100.0 * ctx.logical_viewport()[1],
-		b"vmin" => n / 100.0 * ctx.viewport.w.min(ctx.viewport.h),
-		b"vmax" => n / 100.0 * ctx.viewport.w.max(ctx.viewport.h),
-		_ => return None,
-	})
+		}
+		length_dimension(n, unit, ctx.dpi)?
+	} else {
+		let (length, end) = length_token(s, ctx.dpi)?;
+		if end != s.len() {
+			return None;
+		}
+		length
+	};
+	resolve(&length, ctx, base)
+}
+
+fn resolve(length: &Length, ctx: &UnitsContext, base: impl FnOnce() -> f32) -> Option<f32> {
+	if let Length::Px(px) = *length {
+		return finite(px);
+	}
+	let base = if length.any_unit(|u| u == Unit::Percent) {
+		base()
+	} else {
+		0.0
+	};
+	finite(ctx.resolve_length(length, base))
 }
 
 /// Parses a single finite SVG number.
@@ -258,7 +284,7 @@ pub fn parse_number(s: &str) -> Option<f32> {
 /// list.
 pub fn parse_number_list(s: &str) -> Vec<f32> {
 	let mut out = Vec::new();
-	let _ = scan_list(s, false, |n, _| {
+	let _ = scan_list(s, number_token, |n| {
 		out.push(n);
 		Some(())
 	});
@@ -268,10 +294,14 @@ pub fn parse_number_list(s: &str) -> Vec<f32> {
 /// Parses and resolves the valid prefix of an SVG length list.
 pub fn parse_length_list(s: &str, axis: Axis, ctx: &UnitsContext) -> Vec<f32> {
 	let mut out = Vec::new();
-	let _ = scan_list(s, true, |n, unit| {
-		out.push(length(n, unit, axis, ctx)?);
-		Some(())
-	});
+	let _ = scan_list(
+		s,
+		|s| length_token(s, ctx.dpi),
+		|length| {
+			out.push(resolve(&length, ctx, || ctx.percent_base(axis))?);
+			Some(())
+		},
+	);
 	out
 }
 
@@ -291,95 +321,7 @@ pub fn parse_opacity(s: &str) -> Option<f32> {
 /// Parses an SVG angle, expressed in degrees when no unit is specified.
 pub fn parse_angle_deg(s: &str) -> Option<f32> {
 	let (n, unit) = dimension(s)?;
-	finite(if unit.is_empty() || unit.eq_ignore_ascii_case("deg") {
-		n
-	} else if unit.eq_ignore_ascii_case("rad") {
-		n.to_degrees()
-	} else if unit.eq_ignore_ascii_case("grad") {
-		n * 0.9
-	} else if unit.eq_ignore_ascii_case("turn") {
-		n * 360.0
-	} else {
-		return None;
-	})
-}
-
-/// Parses a presentation value using CSS first, then legacy SVG syntax that
-/// needs user units.
-pub(crate) fn parse_presentation_value(
-	property: P,
-	raw: &str,
-	units: &UnitsContext,
-) -> Option<Value> {
-	parse_presentation(property, raw).or_else(|| {
-		let raw = trim_number(raw);
-		let single_length =
-			|axis| parse_length(raw, axis, units).map(|p| Value::Length(Length::Px(p)));
-		match property {
-			P::Width | P::Rx => single_length(Axis::X),
-			P::Height | P::Ry => single_length(Axis::Y),
-			P::StrokeWidth | P::StrokeDashoffset | P::LetterSpacing | P::WordSpacing => {
-				single_length(Axis::Other)
-			},
-			P::FontSize | P::BaselineShift => {
-				if let Some(percent) = raw.strip_suffix('%').and_then(parse_number) {
-					Some(Value::Length(Length::Percent(percent)))
-				} else {
-					single_length(Axis::Other)
-				}
-			},
-			P::StrokeDasharray => {
-				let mut lengths = Vec::new();
-				scan_list(raw, true, |n, unit| {
-					lengths.push(Length::Px(length(n, unit, Axis::Other, units)?));
-					Some(())
-				})?;
-				Some(Value::Dashes(lengths))
-			},
-			P::Opacity | P::FillOpacity | P::StrokeOpacity | P::StopOpacity | P::FloodOpacity => {
-				parse_opacity(raw).map(Value::Number)
-			},
-			P::PointerEvents => [
-				"visiblepainted",
-				"visiblefill",
-				"visiblestroke",
-				"painted",
-				"fill",
-				"stroke",
-				"bounding-box",
-			]
-			.into_iter()
-			.find(|mode| raw.eq_ignore_ascii_case(mode))
-			.map(Value::Ident),
-			P::ClipPath | P::MaskImage | P::MarkerStart | P::MarkerMid | P::MarkerEnd => {
-				parse_url_id(raw).map(|id| Value::Url(format!("#{id}")))
-			},
-			P::Filter => {
-				parse_url_id(raw).map(|id| Value::Filters(vec![FilterFn::Url(format!("#{id}"))]))
-			},
-			P::ShapeRendering | P::ImageRendering if raw.eq_ignore_ascii_case("crispEdges") => {
-				Some(Value::Keyword(K::CrispEdges))
-			},
-			P::ImageRendering if raw.eq_ignore_ascii_case("optimizeSpeed") => {
-				Some(Value::Keyword(K::OptimizeSpeed))
-			},
-			P::ImageRendering if raw.eq_ignore_ascii_case("optimizeQuality") => {
-				Some(Value::Ident("optimizequality"))
-			},
-			P::TransformOrigin => {
-				let mut parts = raw.split_ascii_whitespace();
-				let x = parse_length(parts.next()?, Axis::X, units)?;
-				let y = parts
-					.next()
-					.map_or(Some(units.viewport.h * 0.5), |y| parse_length(y, Axis::Y, units))?;
-				parts
-					.next()
-					.is_none()
-					.then_some(Value::Position(Position { x: Length::Px(x), y: Length::Px(y) }))
-			},
-			_ => None,
-		}
-	})
+	angle_degrees(n, unit)
 }
 
 fn finite(n: f32) -> Option<f32> {
@@ -404,68 +346,10 @@ fn trim_number(s: &str) -> &str {
 	}
 }
 
-fn number_token(s: &str) -> Option<(f32, usize)> {
-	// The caller chooses which leading whitespace is accepted. A number
-	// list, for example, does not allow form feed between SVG tokens.
-	if !matches!(s.as_bytes().first(), Some(b'+' | b'-' | b'.' | b'0'..=b'9')) {
-		return None;
-	}
-	let mut scanner = Scanner { b: s.as_bytes(), i: 0 };
-	let value = scanner.number()?;
-	// The path scanner also consumes separators. Keep those in the suffix so
-	// the caller can check units and separators under its own grammar.
-	let consumed = s[..scanner.i].trim_ascii_end();
-	let token = consumed
-		.strip_suffix(',')
-		.map_or(consumed, str::trim_ascii_end);
-	Some((value, token.len()))
-}
-
-fn scan_list(
-	mut s: &str,
-	units: bool,
-	mut accept: impl FnMut(f32, &str) -> Option<()>,
-) -> Option<()> {
-	s = s.trim_start_matches(svg_space);
-	while !s.is_empty() {
-		let (n, end) = number_token(s)?;
-		s = &s[end..];
-		let unit_end = if units && s.starts_with('%') {
-			1
-		} else {
-			s.bytes().take_while(u8::is_ascii_alphabetic).count()
-		};
-		if !units && unit_end != 0 {
-			return None;
-		}
-		let unit = &s[..unit_end];
-		s = &s[unit_end..];
-		let trimmed = s.trim_start_matches(svg_space);
-		if trimmed.len() == s.len()
-			&& !matches!(s.as_bytes().first(), None | Some(b',' | b'+' | b'-' | b'.'))
-		{
-			return None;
-		}
-		accept(n, unit)?;
-		s = trimmed;
-		if let Some(rest) = s.strip_prefix(',') {
-			s = rest.trim_start_matches(svg_space);
-			if s.is_empty() {
-				return None;
-			}
-		}
-	}
-	Some(())
-}
-
-const fn svg_space(c: char) -> bool {
-	matches!(c, ' ' | '\t' | '\r' | '\n')
-}
-
 fn numbers<const N: usize>(s: &str) -> Option<([f32; N], usize)> {
 	let mut out = [0.0; N];
 	let mut len = 0;
-	scan_list(s, false, |n, _| {
+	scan_list(s, number_token, |n| {
 		*out.get_mut(len)? = n;
 		len += 1;
 		Some(())
@@ -475,8 +359,14 @@ fn numbers<const N: usize>(s: &str) -> Option<([f32; N], usize)> {
 
 /// Composes SVG attribute transforms in written order, stopping at the first
 /// error.
-pub fn parse_transform(mut s: &str) -> Affine2 {
+pub fn parse_transform(s: &str) -> Affine2 {
+	parse_transform_attribute(s).unwrap_or(Affine2::IDENTITY)
+}
+
+/// The valid prefix of an SVG transform list, if it starts with a transform.
+pub(crate) fn parse_transform_attribute(mut s: &str) -> Option<Affine2> {
 	let mut out = Affine2::IDENTITY;
+	let mut any = false;
 	s = s.trim_start_matches(svg_space);
 	while let Some(open) = s.find('(') {
 		let name = s[..open].trim_end_matches(svg_space);
@@ -490,13 +380,37 @@ pub fn parse_transform(mut s: &str) -> Affine2 {
 		if !combined.is_finite() {
 			break;
 		}
+		any = true;
 		out = combined;
 		s = rest.trim_start_matches(svg_space);
 		if let Some(rest) = s.strip_prefix(',') {
 			s = rest.trim_start_matches(svg_space);
 		}
 	}
-	out
+	any.then_some(out)
+}
+
+/// A live SVG `transform` attribute as a presentation hint, suitable for
+/// cascading with CSS without accepting CSS-only transform functions.
+pub fn transform_hint(s: &str) -> Option<Value> {
+	if let Some(transform) = parse_transform_attribute(s) {
+		return Some(Value::Transforms(vec![TransformFn::Matrix(affine_matrix(transform))]));
+	}
+	let value = stencil_css::svg::parse_presentation(Property::Transform, s);
+	match &value {
+		Some(Value::Wide(_)) => value,
+		Some(Value::Transforms(list)) if list.is_empty() => value,
+		_ => None,
+	}
+}
+
+pub(crate) const fn affine_matrix(transform: Affine2) -> Mat4 {
+	Mat4::from_cols(
+		transform.matrix2.x_axis.extend(0.0).extend(0.0),
+		transform.matrix2.y_axis.extend(0.0).extend(0.0),
+		Vec4::Z,
+		transform.translation.extend(0.0).extend(1.0),
+	)
 }
 
 fn transform(name: &str, args: &str) -> Option<Affine2> {
@@ -560,22 +474,55 @@ pub fn parse_preserve_aspect_ratio(s: &str) -> PreserveAspectRatio {
 	PreserveAspectRatio { defer, align, slice }
 }
 
+/// How an intrinsic size fits into a target area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+	/// Match both target axes independently.
+	Fill,
+	/// Preserve the aspect ratio without overflowing the target.
+	Contain,
+	/// Preserve the aspect ratio while covering the whole target.
+	Cover,
+	/// Keep the intrinsic size.
+	None,
+	/// Fit within the target without enlarging the intrinsic size.
+	ScaleDown,
+}
+
+/// The per-axis scale for fitting a positive intrinsic size into `target`.
+pub fn fit_scale(source: Size, target: Size, fit: Fit) -> Vec2 {
+	let ratio = || Vec2::new(target.w / source.w, target.h / source.h);
+	match fit {
+		Fit::Fill => ratio(),
+		Fit::Contain => Vec2::splat(ratio().min_element()),
+		Fit::Cover => Vec2::splat(ratio().max_element()),
+		Fit::ScaleDown => Vec2::splat(ratio().min_element().min(1.0)),
+		Fit::None => Vec2::ONE,
+	}
+}
+
+/// The space left by the fitted size, negative on any overflowing axis.
+pub fn fit_space(target: Size, fitted: Size) -> Vec2 {
+	Vec2::new(target.w - fitted.w, target.h - fitted.h)
+}
+
 /// Maps a source view box into a viewport at the origin. An empty source or
 /// destination has no drawable area and maps to the origin.
 pub fn view_box_to_transform(view_box: Rect, aspect: PreserveAspectRatio, target: Size) -> Affine2 {
 	if view_box.w <= 0.0 || view_box.h <= 0.0 || target.w <= 0.0 || target.h <= 0.0 {
 		return Affine2::ZERO;
 	}
-	let scale = Vec2::new(target.w / view_box.w, target.h / view_box.h);
-	let (scale, offset) = if aspect.align == Align::None {
-		(scale, Vec2::ZERO)
+	let fit = if aspect.align == Align::None {
+		Fit::Fill
+	} else if aspect.slice {
+		Fit::Cover
 	} else {
-		let uniform = if aspect.slice {
-			scale.max_element()
-		} else {
-			scale.min_element()
-		};
-		let scale = Vec2::splat(uniform);
+		Fit::Contain
+	};
+	let scale = fit_scale(view_box.size(), target, fit);
+	let offset = if aspect.align == Align::None {
+		Vec2::ZERO
+	} else {
 		let x = match aspect.align {
 			Align::XMidYMin | Align::XMidYMid | Align::XMidYMax => 0.5,
 			Align::XMaxYMin | Align::XMaxYMid | Align::XMaxYMax => 1.0,
@@ -586,9 +533,7 @@ pub fn view_box_to_transform(view_box: Rect, aspect: PreserveAspectRatio, target
 			Align::XMinYMax | Align::XMidYMax | Align::XMaxYMax => 1.0,
 			_ => 0.0,
 		};
-		let offset = (Vec2::new(target.w, target.h) - Vec2::new(view_box.w, view_box.h) * scale)
-			* Vec2::new(x, y);
-		(scale, offset)
+		fit_space(target, Size::new(view_box.w * scale.x, view_box.h * scale.y)) * Vec2::new(x, y)
 	};
 	let mut out = Affine2::from_scale(scale);
 	out.translation = offset - Vec2::new(view_box.x, view_box.y) * scale;
@@ -640,7 +585,7 @@ mod tests {
 			("2em", Axis::X, 32.0),
 			("2ex", Axis::X, 14.0),
 			("2ch", Axis::Y, 16.0),
-			("2cap", Axis::Y, 32.0),
+			("2cap", Axis::Y, 25.6),
 			("2ic", Axis::Y, 32.0),
 			("2lh", Axis::X, 38.4),
 			("2rem", Axis::X, 20.0),
@@ -661,7 +606,29 @@ mod tests {
 		assert_eq!(parse_number_list("1,-2e-2 +3.5 .4"), [1.0, -0.02, 3.5, 0.4]);
 		assert_eq!(parse_number("1e309"), None);
 		assert_eq!(parse_opacity("140%"), Some(1.0));
-		assert_eq!(parse_angle_deg(".25turn"), Some(90.0));
+	}
+
+	#[test]
+	fn math_lengths_keep_svg_dpi_and_percentage_references() {
+		assert_eq!(parse_length("calc(1in + min(1rem, 2ex))", Axis::X, &CTX), Some(130.0));
+		assert_eq!(
+			parse_length_or_pct_bbox("clamp(0px, calc(50% + 1in), 200px)", 80.0, Axis::Y, &CTX, true),
+			Some(160.0)
+		);
+		assert_eq!(parse_length_list("calc(1in + 1rem), min(20px, 10%)", Axis::Y, &CTX), [
+			130.0, 10.0
+		]);
+	}
+
+	#[test]
+	fn angles_accept_unitless_degrees_and_case_insensitive_units() {
+		for text in ["90", "90deg", ".25TURN", "100Grad", "1.57079632679RAD"] {
+			let angle = parse_angle_deg(text).unwrap();
+			assert!((angle - 90.0).abs() < 0.0001, "{text}: {angle}");
+		}
+		for text in ["90px", "90 deg", "1e37turn"] {
+			assert_eq!(parse_angle_deg(text), None, "{text}");
+		}
 	}
 
 	#[test]

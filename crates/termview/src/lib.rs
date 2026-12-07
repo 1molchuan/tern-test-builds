@@ -973,8 +973,10 @@ struct Sizing {
 	font:         u16,
 	/// The measured cell.
 	metrics:      Option<Metrics>,
-	/// The face (computed family and weight) the cell was measured in.
+	/// The computed font and features the cell was measured in.
 	face:         Option<Face>,
+	/// A new registered face can change the cell even with the same CSS.
+	font_cascade: u64,
 	/// The device scale the cell was measured at: rows are whole device
 	/// pixels, so another scale measures again.
 	scale:        f32,

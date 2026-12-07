@@ -23,7 +23,7 @@ use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{
 	super::{
@@ -98,7 +98,7 @@ fn mirror(history: &std::collections::VecDeque<Vitals>, now: &Vitals) -> Vec<El>
 	let (tx_line, tx_area, _) = half(|s| s.net_tx, 1.0);
 	let svg = El::svg("wg-network-mirror", w, h)
 		.kid(
-			El::new(Tag::Line, "wg-network-axis")
+			El::new(Tag::SvgElement(SvgElement::Line), "wg-network-axis")
 				.attr("x1", "0")
 				.attr("x2", format!("{w}"))
 				.attr("y1", format!("{mid}"))
@@ -109,7 +109,7 @@ fn mirror(history: &std::collections::VecDeque<Vitals>, now: &Vitals) -> Vec<El>
 		.kid(wave("wg-network-rx", rx_area, rx_line, 0.2))
 		.kid(wave("wg-network-tx", tx_area, tx_line, 0.16))
 		.kid(
-			El::new(Tag::Circle, "wg-network-tip")
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-network-tip")
 				.attr("cx", format!("{:.1}", tip.0))
 				.attr("cy", format!("{:.1}", tip.1))
 				.attr("r", "1.4")
@@ -121,16 +121,16 @@ fn mirror(history: &std::collections::VecDeque<Vitals>, now: &Vitals) -> Vec<El>
 /// One half of the mirrored graph: its area under its line, in a group
 /// of classes `class`.
 fn wave(class: &str, area: String, line: String, fill: f64) -> El {
-	El::new(Tag::G, class)
+	El::new(Tag::SvgElement(SvgElement::G), class)
 		.kid(
-			El::new(Tag::Path, "wg-network-area")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-network-area")
 				.attr("d", area)
 				.attr("fill", "currentColor")
 				.attr("fill-opacity", format!("{fill}"))
 				.attr("stroke", "none"),
 		)
 		.kid(
-			El::new(Tag::Path, "wg-network-line")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-network-line")
 				.attr("d", line)
 				.attr("fill", "none")
 				.attr("stroke", "currentColor")
@@ -155,7 +155,7 @@ fn speeds(now: &Vitals) -> Vec<El> {
 /// total speed.
 fn activity(now: &Vitals) -> Vec<El> {
 	let arrow = |class: &str, d: &str, rate: u64| {
-		El::new(Tag::Path, format!("wg-network-tri {class}"))
+		El::new(Tag::SvgElement(SvgElement::Path), format!("wg-network-tri {class}"))
 			.attr("d", d)
 			.attr("data-act", act(rate))
 			.attr("fill", "currentColor")
@@ -185,7 +185,7 @@ fn bars(history: &std::collections::VecDeque<Vitals>) -> Vec<El> {
 		// A stub keeps the rhythm where nothing moved.
 		let len = rate.map_or(0.0, |r| share(r, top).mul_add(mid - 1.5, 0.6));
 		let y = if up { mid - 0.5 - len } else { mid + 0.5 };
-		El::new(Tag::Rect, class)
+		El::new(Tag::SvgElement(SvgElement::Rect), class)
 			.attr("x", format!("{x}"))
 			.attr("y", format!("{y:.2}"))
 			.attr("width", "2")
@@ -195,13 +195,13 @@ fn bars(history: &std::collections::VecDeque<Vitals>) -> Vec<El> {
 	};
 	#[expect(clippy::cast_precision_loss, reason = "a column's place")]
 	let x = |i: usize| i as f64 * 3.0;
-	let rx = El::new(Tag::G, "wg-network-rx").kids(
+	let rx = El::new(Tag::SvgElement(SvgElement::G), "wg-network-rx").kids(
 		recent
 			.iter()
 			.enumerate()
 			.map(|(i, s)| column("wg-network-col", x(i), s.map(|s| s.net_rx), true)),
 	);
-	let tx = El::new(Tag::G, "wg-network-tx").kids(
+	let tx = El::new(Tag::SvgElement(SvgElement::G), "wg-network-tx").kids(
 		recent
 			.iter()
 			.enumerate()

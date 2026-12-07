@@ -4,7 +4,8 @@ use std::cell::{Cell, RefCell};
 
 use smallvec::SmallVec;
 use stencil_color::Rgba;
-use stencil_css::{Property as P, Value};
+use stencil_css::{BasicClipGeometry, ClipBox, ClipPath, Property as P, Value};
+use stencil_hash::HashMap;
 use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_path::{Path, PathBuilder, Polylines, Seg, StrokeStyle};
 
@@ -12,12 +13,15 @@ use super::{
 	self as eval, Attr, Blend, BoundsSink, ClipStep, Draw, Element, ElementRef, GroupKind,
 	GroupStep, Host, ImageStep, Outline, PaintPart, PaintSpec, Placement, PointerEvents,
 	ResolvedFill, ResolvedStroke, ResourceKey, RootViewport, Shape, ShapeStep, Shaper, Sink, Style,
-	StyleColor, geometry, query::BorrowedShaper,
+	StyleColor, TransformReference, geometry, query::BorrowedShaper,
 };
 use crate::{BlendMode, Error, FillRule, LineCap, LineJoin, units::UnitsContext};
 
 pub(super) const MAX_NODES: usize = 1_000_000;
-pub(super) const MAX_DEPTH: usize = 128;
+
+/// The maximum number of elements on an ordinary path from the SVG root,
+/// including the root itself. Referenced resources also consume walk depth.
+pub const MAX_DEPTH: usize = 128;
 
 /// One root's styles, coordinate spaces, and in-progress reference stack.
 pub struct Evaluator<'doc, H: Host> {
@@ -27,12 +31,17 @@ pub struct Evaluator<'doc, H: Host> {
 	units:                 UnitsContext<'static>,
 	pub(super) view:       geometry::View,
 	pub(super) references: References<H::Node>,
+	// A parent's reference-box walk also visits transformed descendants.
+	// Reuse those measurements when drawing them instead of recursing again.
+	transform_boxes:       RefCell<HashMap<TransformBoxKey<H::Node>, Rect>>,
 	remaining:             Cell<usize>,
 	pub(super) exhausted:  Cell<bool>,
 }
 
 pub(super) struct Environment<'a, P> {
 	pub(super) units:         UnitsContext<'a>,
+	/// The nearest viewport's viewBox in its user coordinates.
+	pub(super) view_box:      Option<Rect>,
 	pub(super) absolute:      Affine2,
 	pub(super) world:         Affine2,
 	pub(super) depth:         usize,
@@ -74,6 +83,29 @@ impl<P> Environment<'_, P> {
 
 type Step<S, H> = GroupStep<<S as Sink<H>>::Clip, <S as Sink<H>>::Mask, <S as Sink<H>>::Filter>;
 
+#[derive(PartialEq, Eq, Hash)]
+struct TransformBoxKey<N> {
+	node:       N,
+	viewport:   [u32; 2],
+	references: SmallVec<[(N, Option<N>); 4]>,
+	clip_only:  bool,
+	instance:   bool,
+	stroke:     bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TransformInput {
+	pub(super) reference: TransformReference,
+	attribute:            Option<Affine2>,
+	extension:            bool,
+}
+
+#[derive(Clone, Copy)]
+enum Measure<N> {
+	Children,
+	Instance { target: N, dimensions: [Option<f32>; 2] },
+}
+
 impl<'doc, H: Host> Evaluator<'doc, H> {
 	/// Starts a traversal over a rooted SVG, with the supplied fallback viewport
 	/// and font bases.
@@ -88,19 +120,44 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if let Some((rect, _)) = view {
 			units.viewport = rect.size();
 		}
-		let root_style = host.style(root, None, &units, false);
-		let mut units = style_units(units, &root_style).without_styles();
-		units.root_font_size = units.font_size;
-		Ok(Self {
+		let mut svg = Self::for_box(host, root, units);
+		svg.view = view;
+		Ok(svg)
+	}
+
+	/// Starts evaluation of resources referenced by a native layout box.
+	/// The caller supplies the box's viewport in its local user coordinates.
+	pub fn for_box(host: &'doc H, target: H::Node, units: UnitsContext) -> Self {
+		let root_style = host.style(target, None, &units, false);
+		let units = style_units(units, &root_style).without_styles();
+		Self {
 			host,
-			root,
+			root: target,
 			root_style,
 			units,
-			view,
+			view: None,
 			references: References::default(),
+			transform_boxes: RefCell::default(),
 			remaining: Cell::new(MAX_NODES - 1),
 			exhausted: Cell::new(false),
-		})
+		}
+	}
+
+	pub(super) fn box_environment<P>(&self) -> Environment<'_, P> {
+		self.remaining.set(MAX_NODES - 1);
+		self.exhausted.set(false);
+		self.transform_boxes.borrow_mut().clear();
+		Environment {
+			units:         self.root_units(),
+			view_box:      self.view.map(|(rect, _)| rect),
+			absolute:      Affine2::IDENTITY,
+			world:         Affine2::IDENTITY,
+			depth:         0,
+			clip_only:     false,
+			instance:      false,
+			geometry_only: false,
+			context:       None,
+		}
 	}
 
 	/// Returns the host supplying this traversal's data.
@@ -119,9 +176,11 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 	}
 
 	fn root_units(&self) -> UnitsContext<'_> {
+		let root: &dyn Style = self.host.document_root_style().unwrap_or(&self.root_style);
 		UnitsContext {
 			font_style: Some(&self.root_style),
-			root_style: Some(&self.root_style),
+			root_style: Some(root),
+			root_font_size: root.font_size(),
 			..self.units
 		}
 	}
@@ -141,6 +200,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let mut draw = Draw { sink, shaping };
 		self.remaining.set(MAX_NODES - 1);
 		self.exhausted.set(false);
+		self.transform_boxes.borrow_mut().clear();
 		let style = &self.root_style;
 		let view = geometry::viewport(
 			self.view,
@@ -149,8 +209,11 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			root.clip_root && clips_overflow(style),
 		);
 		let authored = if root.transform_root {
-			eval::transform_in(style, self.host.attribute_transform(self.root, style), root.rect)
-				.unwrap_or(Affine2::IDENTITY)
+			self
+				.transform_input(self.root, style)
+				.map_or(Affine2::IDENTITY, |input| {
+					self.transform_in(self.root, style, input, root.rect)
+				})
 		} else {
 			Affine2::IDENTITY
 		};
@@ -160,6 +223,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				viewport: view.map_or(Size::ZERO, |view| view.vp),
 				..self.root_units()
 			},
+			view_box:      self.view.map(|(rect, _)| rect),
 			absolute:      root.world * transform,
 			world:         root.world * transform,
 			depth:         0,
@@ -246,9 +310,158 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		true
 	}
 
-	pub(super) fn transform(&self, node: H::Node, style: &H::Computed<'doc>) -> Affine2 {
-		eval::transform(style, self.host.attribute_transform(node, style))
-			.unwrap_or(Affine2::IDENTITY)
+	pub(super) fn transform_input(
+		&self,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+	) -> Option<TransformInput> {
+		let attribute = self.host.attribute_transform(node, style);
+		let extension = self.host.has_extension_transform(node);
+		(eval::has_transform(style, attribute) || extension).then(|| TransformInput {
+			reference: eval::transform_reference(style),
+			attribute,
+			extension,
+		})
+	}
+
+	pub(super) fn transform_in(
+		&self,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+		input: TransformInput,
+		reference: Rect,
+	) -> Affine2 {
+		let authored =
+			eval::transform(style, input.attribute, reference).unwrap_or(Affine2::IDENTITY);
+		if input.extension {
+			let origin = eval::transform_origin_in(style, reference);
+			self
+				.host
+				.extension_transform(node, origin)
+				.unwrap_or(Affine2::IDENTITY)
+				* authored
+		} else {
+			authored
+		}
+	}
+
+	pub(super) fn shape_transform(
+		&self,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+		input: TransformInput,
+		viewport: Size,
+		path: &Path,
+		bounds: Rect,
+	) -> Affine2 {
+		let reference = match input.reference {
+			TransformReference::Viewport => viewport_reference(viewport),
+			TransformReference::Fill => bounds,
+			TransformReference::Stroke => eval::reference_stroke(style)
+				.and_then(|stroke| path.stroke_bounds(&stroke, Affine2::IDENTITY))
+				.map_or(bounds, |stroke| bounds.union(&stroke)),
+		};
+		self.transform_in(node, style, input, reference)
+	}
+
+	fn container_children<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		out: &mut S::Content,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+		env: Environment<'_, S::Paint>,
+	) {
+		if self.host.kind(node) == Element::Switch {
+			if let Some(child) = self.host.children(node).find(|&child| {
+				!matches!(
+					self.host.kind(child),
+					Element::Characters
+						| Element::NonElement
+						| Element::Foreign
+						| Element::Other
+						| Element::Style
+						| Element::UnknownFilterPrimitive
+				) && self.conditions(child)
+			}) {
+				self.convert(draw, out, child, style, env, None);
+			}
+		} else {
+			self.children(draw, out, node, style, env);
+		}
+	}
+
+	pub(super) fn children_reference<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+		env: Environment<'_, S::Paint>,
+		reference: TransformReference,
+	) -> Rect {
+		self.geometry_reference(draw, node, style, env, reference, Measure::Children)
+	}
+
+	fn geometry_reference<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		node: H::Node,
+		style: &H::Computed<'doc>,
+		env: Environment<'_, S::Paint>,
+		reference: TransformReference,
+		content: Measure<H::Node>,
+	) -> Rect {
+		let stroke = reference == TransformReference::Stroke;
+		let key = TransformBoxKey {
+			node,
+			viewport: [env.units.viewport.w.to_bits(), env.units.viewport.h.to_bits()],
+			references: self
+				.references
+				.active
+				.borrow()
+				.iter()
+				.map(|f| (f.node, f.instance))
+				.collect(),
+			clip_only: env.clip_only,
+			instance: env.instance,
+			stroke,
+		};
+		if let Some(bounds) = self.transform_boxes.borrow().get(&key).copied() {
+			return bounds;
+		}
+		let mut sink = BoundsSink::<H::Node>::reference(reference);
+		let mut shaping = draw.shaping.as_deref_mut().map(BorrowedShaper);
+		let mut measure = Draw {
+			sink:    &mut sink,
+			shaping: shaping.as_mut().map(|shaper| shaper as &mut dyn Shaper),
+		};
+		let env = Environment {
+			absolute:      Affine2::IDENTITY,
+			world:         Affine2::IDENTITY,
+			depth:         env.depth,
+			units:         env.units,
+			view_box:      env.view_box,
+			clip_only:     env.clip_only,
+			instance:      env.instance,
+			geometry_only: true,
+			context:       None,
+		};
+		let mut measured = Default::default();
+		match content {
+			Measure::Children => {
+				self.container_children(&mut measure, &mut measured, node, style, env);
+			},
+			Measure::Instance { target, dimensions } => {
+				self.convert(&mut measure, &mut measured, target, style, env, Some(dimensions));
+			},
+		}
+		let bounds = measured.output();
+		let rect = match (bounds.object, bounds.ink.filter(|_| stroke)) {
+			(Some(fill), Some(stroke)) => fill.union(&stroke),
+			(fill, stroke) => fill.or(stroke).unwrap_or(Rect::ZERO),
+		};
+		self.transform_boxes.borrow_mut().insert(key, rect);
+		rect
 	}
 
 	pub(super) fn style(
@@ -364,36 +577,29 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if !eval::display(&style) {
 			return;
 		}
-		let transform = if kind == E::Symbol {
-			Affine2::IDENTITY
+		let input = if kind == E::Symbol {
+			None
 		} else {
-			self.transform(node, &style)
+			self.transform_input(node, &style)
 		};
 		if kind == E::Text {
-			self.text(draw, out, node, style, env.transformed(transform), transform);
+			self.text(draw, out, node, style, env, input);
 			return;
 		}
 		let env = Environment { units: style_units(env.units, &style), ..env };
 		match kind {
 			E::G | E::A | E::Switch => {
+				let transform = input.map_or(Affine2::IDENTITY, |input| {
+					let reference = if input.reference == TransformReference::Viewport {
+						viewport_reference(env.units.viewport)
+					} else {
+						self.children_reference(draw, node, &style, env, input.reference)
+					};
+					self.transform_in(node, &style, input, reference)
+				});
 				let env = env.transformed(transform);
 				let mut body = S::Content::default();
-				if kind == E::Switch {
-					if let Some(child) = self.host.children(node).find(|&child| {
-						!matches!(
-							self.host.kind(child),
-							E::Characters
-								| E::NonElement
-								| E::Foreign
-								| E::Other
-								| E::UnknownFilterPrimitive
-						) && self.conditions(child)
-					}) {
-						self.convert(draw, &mut body, child, &style, env, None);
-					}
-				} else {
-					self.children(draw, &mut body, node, &style, env);
-				}
+				self.container_children(draw, &mut body, node, &style, env);
 				self.finish_group(
 					draw,
 					out,
@@ -412,19 +618,32 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				let bounds = geometry::nested_rect(
 					&element,
 					kind == E::Svg,
-					eval::dimensions(&style),
+					&style,
 					overrides.unwrap_or_default(),
 					&env.units,
 				);
 				let view = self.host.view(node, || geometry::view(&element));
+				let view_box = view.map(|(rect, _)| rect);
 				let Some(view) = geometry::viewport(view, bounds, 1.0, clips_overflow(&style)) else {
 					return;
 				};
-				let transform = transform * view.transform;
+				let parent_viewport = env.units.viewport;
 				let env = Environment {
 					units: UnitsContext { viewport: view.vp, ..env.units },
-					..env.transformed(transform)
+					view_box,
+					..env
 				};
+				let transform = input.map_or(Affine2::IDENTITY, |input| {
+					let reference = if input.reference == TransformReference::Viewport {
+						viewport_reference(parent_viewport)
+					} else {
+						self
+							.children_reference(draw, node, &style, env, input.reference)
+							.transform(&view.transform)
+					};
+					self.transform_in(node, &style, input, reference)
+				}) * view.transform;
+				let env = env.transformed(transform);
 				let mut body = S::Content::default();
 				self.children(draw, &mut body, node, &style, env);
 				self.finish_group(
@@ -440,11 +659,11 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 					view.clip_in_user_space(),
 				);
 			},
-			E::Use => self.instance(draw, out, node, &style, env, transform),
-			E::Image if !env.clip_only => self.image(draw, out, node, &style, env, transform),
+			E::Use => self.instance(draw, out, node, &style, env, input),
+			E::Image if !env.clip_only => self.image(draw, out, node, &style, env, input),
 			_ => {
 				if let Some(shape) = shape_kind(kind) {
-					self.shape(draw, out, node, shape, &style, env.transformed(transform), transform);
+					self.shape(draw, out, node, shape, &style, env, input);
 				}
 			},
 		}
@@ -457,7 +676,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		node: H::Node,
 		style: &H::Computed<'doc>,
 		env: Environment<'_, S::Paint>,
-		transform: Affine2,
+		input: Option<TransformInput>,
 	) {
 		let element = self.element(node);
 		let Some(target) = self.href(node) else {
@@ -468,18 +687,34 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		}
 		let Some(_scope) = self
 			.references
-			.enter(target, Link::Closing, self.host.order(target))
+			.enter_instance(node, target, self.host.order(target))
 		else {
 			return;
 		};
 		if self.recursive_instance(target, node) {
 			return;
 		}
-		let (translation, dims) =
-			geometry::use_placement(&element, eval::dimensions(style), &env.units);
-		let transform = transform * translation;
-		let env = env.transformed(transform);
+		let (translation, dims) = geometry::use_placement(&element, style, &env.units);
 		let instance = Environment { instance: true, ..env };
+		let transform = input.map_or(Affine2::IDENTITY, |input| {
+			let reference = if input.reference == TransformReference::Viewport {
+				viewport_reference(env.units.viewport)
+			} else {
+				self
+					.geometry_reference(
+						draw,
+						node,
+						style,
+						instance,
+						input.reference,
+						Measure::Instance { target, dimensions: dims },
+					)
+					.transform(&translation)
+			};
+			self.transform_in(node, style, input, reference)
+		}) * translation;
+		let env = env.transformed(transform);
+		let instance = instance.transformed(transform);
 		let mut body = S::Content::default();
 		if env.clip_only || env.geometry_only {
 			self.convert(draw, &mut body, target, style, instance, Some(dims));
@@ -489,7 +724,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			// A use has no outline of its own. Object-relative context paint
 			// uses the geometry of the entire instance in the use's user space.
 			let bbox = if matches!(fill, PaintSpec::Url(..)) || matches!(stroke, PaintSpec::Url(..)) {
-				self.instance_bounds(draw, target, style, env, dims)
+				self.instance_bounds(draw, target, style, instance, dims)
 			} else {
 				Rect::ZERO
 			};
@@ -551,6 +786,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				world:         Affine2::IDENTITY,
 				depth:         env.depth,
 				units:         env.units,
+				view_box:      env.view_box,
 				clip_only:     false,
 				instance:      true,
 				geometry_only: true,
@@ -609,38 +845,10 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		} else {
 			style_units(units, style)
 		};
-		let input = Outline {
-			shape,
-			size: if shape == Shape::Rect {
-				eval::dimensions(style)
-			} else {
-				[None; 2]
-			},
-			radii: if matches!(shape, Shape::Rect | Shape::Ellipse) {
-				eval::radii(style)
-			} else {
-				[None; 2]
-			},
-			units,
-		};
+		let input = Outline::new(shape, style, units);
 		self.host.outline(node, input, || {
-			use crate::units::Axis;
-			let element = self.element(node);
-			let size = (shape == Shape::Rect).then(|| {
-				let [width, height] = input.size;
-				let use_attr = |value: Option<f32>, name, axis| {
-					value
-						.or_else(|| geometry::length(&element, name, axis, &input.units))
-						.unwrap_or_default()
-				};
-				Size::new(
-					use_attr(width, Attr::Width, Axis::X),
-					use_attr(height, Attr::Height, Axis::Y),
-				)
-			});
-			let metrics = geometry::ShapeStyle { size, radii: input.radii };
 			let mut builder = PathBuilder::default();
-			geometry::outline(shape, &element, metrics, &input.units, &mut builder)
+			geometry::outline(&self.element(node), input, &mut builder)
 				.then(|| builder.finish())
 				.flatten()
 		})
@@ -658,7 +866,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		kind: Shape,
 		style: &H::Computed<'doc>,
 		env: Environment<'_, S::Paint>,
-		transform: Affine2,
+		input: Option<TransformInput>,
 	) {
 		let visible = eval::visible(style);
 		if env.clip_only && !visible {
@@ -668,6 +876,10 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			return;
 		};
 		let bounds = self.host.tight_bounds(node, &path);
+		let transform = input.map_or(Affine2::IDENTITY, |input| {
+			self.shape_transform(node, style, input, env.units.viewport, &path, bounds)
+		});
+		let env = env.transformed(transform);
 		let sequence = eval::paint_sequence(style);
 		let rule = eval::fill_rule(
 			style,
@@ -712,6 +924,9 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				})
 			})
 		});
+		if env.geometry_only && draw.sink.reference_strokes() {
+			pen = eval::reference_stroke(style);
+		}
 		let mut marker_body = S::Content::default();
 		if has_marker_references {
 			let context = ContextPaint {
@@ -820,7 +1035,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		node: H::Node,
 		style: &H::Computed<'doc>,
 		env: Environment<'_, S::Paint>,
-		transform: Affine2,
+		input: Option<TransformInput>,
 	) {
 		let element = self.element(node);
 		let dims = geometry::dimensions(&element, eval::dimensions(style), &env.units);
@@ -836,7 +1051,15 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			Some((Rect::from_origin_size(Vec2::ZERO, intrinsic), Default::default())),
 			intrinsic,
 		);
-		let bbox = Rect::from_origin_size(geometry::origin(&element, &env.units), size);
+		let bbox = Rect::from_origin_size(geometry::position(style, [P::X, P::Y]), size);
+		let transform = input.map_or(Affine2::IDENTITY, |input| {
+			let reference = if input.reference == TransformReference::Viewport {
+				viewport_reference(env.units.viewport)
+			} else {
+				bbox
+			};
+			self.transform_in(node, style, input, reference)
+		});
 		let Some((rect, clip)) =
 			geometry::image_viewport(intrinsic, bbox, geometry::aspect(&element))
 		else {
@@ -850,6 +1073,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			image,
 			placement: placed.placement(Affine2::IDENTITY),
 			size: rect.size(),
+			object_box: bbox - rect.origin(),
 			visible: eval::visible(style),
 			rendering: eval::image_rendering(style),
 			pointer_events: eval::pointer_events(style),
@@ -975,9 +1199,14 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		if env.geometry_only {
 			return;
 		}
-		let clip = style.get(P::ClipPath);
-		let clip_id = eval::reference(style, P::ClipPath);
-		let inset = matches!(clip, Value::ClipInset(_));
+		let clip = match style.get(P::ClipPath) {
+			Value::ClipPath(clip) => Some(clip.as_ref()),
+			_ => None,
+		};
+		let clip_id = clip
+			.is_none()
+			.then(|| eval::reference(style, P::ClipPath))
+			.flatten();
 		let mask = if env.clip_only {
 			None
 		} else {
@@ -1001,7 +1230,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			.flatten()
 			.peekable();
 		let resources = clip_id.is_some()
-			|| inset
+			|| clip.is_some()
 			|| mask.is_some()
 			|| filters.peek().is_some()
 			|| backdrop.peek().is_some();
@@ -1021,8 +1250,37 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		});
 		if let Some(id) = clip_id {
 			step.clip = self.clip(draw, id, bbox, env);
-		} else if inset {
-			step.clip = self.inset(draw, node, style, bbox, env);
+		} else if let Some(clip) = clip {
+			let reference = match clip.reference {
+				ClipBox::View => env
+					.view_box
+					.unwrap_or_else(|| viewport_reference(env.units.viewport)),
+				ClipBox::Border | ClipBox::Margin | ClipBox::Stroke => {
+					let kind = self.host.kind(node);
+					if shape_kind(kind).is_some() {
+						eval::reference_stroke(style)
+							.and_then(|stroke| {
+								self
+									.outline(node, style, env.units)?
+									.stroke_bounds(&stroke, Affine2::IDENTITY)
+							})
+							.map_or(bbox, |stroke| bbox.union(&stroke))
+					} else if matches!(
+						kind,
+						Element::G | Element::A | Element::Switch | Element::Svg | Element::Symbol
+					) {
+						self.children_reference(draw, node, style, env, TransformReference::Stroke)
+					} else {
+						draw
+							.sink
+							.bounds(body, step.placement)
+							.ink
+							.map_or(bbox, |ink| bbox.union(&ink))
+					}
+				},
+				ClipBox::Content | ClipBox::Padding | ClipBox::Fill => bbox,
+			};
+			step.clip = Some(self.basic_clip(draw, node, style, clip, reference, env));
 		}
 		if let Some(id) = mask {
 			step.mask = self.mask(draw, id, bbox, env);
@@ -1032,37 +1290,34 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			self.resolve_filters(draw, node, P::BackdropFilter, bbox, env, backdrop);
 	}
 
-	fn inset<S: Sink<H>>(
+	#[expect(clippy::too_many_arguments, reason = "clip shape, coordinate basis and draw state")]
+	fn basic_clip<S: Sink<H>>(
 		&self,
 		draw: &mut Draw<'_, '_, '_, H, S>,
 		node: H::Node,
 		style: &H::Computed<'doc>,
-		bbox: Rect,
+		clip: &ClipPath,
+		reference: Rect,
 		env: Environment<'_, S::Paint>,
-	) -> Option<S::Clip> {
-		let Value::ClipInset(inset) = style.get(P::ClipPath) else {
-			return None;
+	) -> S::Clip {
+		let geometry = clip.shape.as_ref().map_or_else(
+			|| BasicClipGeometry::Inset(reference, [Vec2::ZERO; 4]),
+			|shape| shape.resolve(reference, style.length_context(0.0)),
+		);
+		let path = match geometry {
+			BasicClipGeometry::Path(path, rule) => Some((path, rule)),
+			BasicClipGeometry::Inset(rect, radii) => {
+				inset_outline(rect, radii).map(|path| (path, FillRule::NonZero))
+			},
+			BasicClipGeometry::Empty => None,
 		};
-		let x = style.length_context(bbox.w);
-		let y = style.length_context(bbox.h);
-		let [t, r, b, l] = [
-			inset.top.resolve(&y),
-			inset.right.resolve(&x),
-			inset.bottom.resolve(&y),
-			inset.left.resolve(&x),
-		];
-		let rect =
-			Rect::new(bbox.x + l, bbox.y + t, (bbox.w - l - r).max(0.0), (bbox.h - t - b).max(0.0));
-		let radii = inset
-			.radii
-			.each_ref()
-			.map(|(rx, ry)| Vec2::new(rx.resolve(&x).max(0.0), ry.resolve(&y).max(0.0)));
 		let mut content = S::Content::default();
-		if let Some(path) = inset_outline(rect, radii) {
+		if let Some((path, rule)) = path {
+			let rect = path.bounds();
 			let fill = ResolvedFill {
-				paint:   draw.sink.solid(StyleColor::Concrete(Rgba::WHITE)),
+				paint: draw.sink.solid(StyleColor::Concrete(Rgba::WHITE)),
 				opacity: 1.0,
-				rule:    FillRule::NonZero,
+				rule,
 			};
 			draw.sink.shape(self.host, &mut content, node, ShapeStep {
 				path,
@@ -1077,7 +1332,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				stroke: None,
 				pen: None,
 				viewport_stroke: false,
-				rule: FillRule::NonZero,
+				rule,
 				order: Default::default(),
 				rendering: Default::default(),
 				visible: true,
@@ -1085,12 +1340,12 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				clip_only: true,
 			});
 		}
-		Some(draw.sink.clip(
+		draw.sink.clip(
 			self.host,
 			node,
 			ClipStep { transform: Affine2::IDENTITY, nested: None },
 			content,
-		))
+		)
 	}
 
 	pub(super) fn resource_key<P>(
@@ -1154,7 +1409,7 @@ fn has_effects<H: Host, S: Sink<H>>(sink: &S, style: &impl Style, clip_only: boo
 		})
 	};
 	eval::reference(style, P::ClipPath).is_some()
-		|| matches!(style.get(P::ClipPath), Value::ClipInset(_))
+		|| matches!(style.get(P::ClipPath), Value::ClipPath(_))
 		|| (!clip_only
 			&& (eval::reference(style, P::MaskImage).is_some()
 				|| eval::opacity(style, P::Opacity) < 1.0
@@ -1166,6 +1421,10 @@ fn has_effects<H: Host, S: Sink<H>>(sink: &S, style: &impl Style, clip_only: boo
 
 const fn clip_geometry(kind: Element) -> bool {
 	shape_kind(kind).is_some() || matches!(kind, Element::Text)
+}
+
+pub(super) const fn viewport_reference(size: Size) -> Rect {
+	Rect::from_origin_size(Vec2::ZERO, size)
 }
 
 pub(super) const fn shape_kind(kind: Element) -> Option<Shape> {
@@ -1248,10 +1507,13 @@ pub(super) enum Link {
 }
 
 struct Reference<N> {
-	node:  N,
-	link:  Link,
-	order: usize,
-	cut:   bool,
+	node:     N,
+	// The actual invoking `<use>` identifies the shadow tree and its inherited
+	// style. Document order only breaks cycles among referenced targets.
+	instance: Option<N>,
+	link:     Link,
+	order:    usize,
+	cut:      bool,
 }
 
 /// The definitions whose conversion is in progress, outermost first.
@@ -1278,6 +1540,12 @@ impl<N: Copy + Eq> References<N> {
 		let scope = ReferenceScope { references: self, base: self.active.borrow().len() };
 		scope.push(id, link, order).then_some(scope)
 	}
+
+	fn enter_instance(&self, node: N, target: N, order: usize) -> Option<ReferenceScope<'_, N>> {
+		let scope = self.enter(target, Link::Closing, order)?;
+		self.active.borrow_mut()[scope.base].instance = Some(node);
+		Some(scope)
+	}
 }
 
 /// Keeps definitions on the reference stack until their content and effects
@@ -1292,7 +1560,7 @@ impl<N: Copy + Eq> ReferenceScope<'_, N> {
 	pub(super) fn push(&self, id: N, link: Link, order: usize) -> bool {
 		let mut active = self.references.active.borrow_mut();
 		let Some(start) = active.iter().position(|frame| frame.node == id) else {
-			active.push(Reference { node: id, link, order, cut: false });
+			active.push(Reference { node: id, instance: None, link, order, cut: false });
 			return true;
 		};
 		if matches!(link, Link::Resource | Link::Paint) {

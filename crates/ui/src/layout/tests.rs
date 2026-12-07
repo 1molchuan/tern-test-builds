@@ -35,6 +35,85 @@ fn rect(doc: &Document, node: NodeId) -> gfx::Rect {
 }
 
 #[test]
+fn vertical_inline_fragments_follow_columns_and_span_orientations() {
+	let mut d = doc(
+		".v{width:100px;height:60px;writing-mode:vertical-rl;font-size:16px;line-height:20px;\
+		 white-space:pre}
+		 .upright{text-orientation:upright}",
+	);
+	let body = d.body();
+	let v = el(&mut d, body, Tag::Div, "v");
+	let first = d.append_text(v, "AB\n");
+	let span = el(&mut d, v, Tag::Span, "upright");
+	let second = d.append_text(span, "CD");
+	d.flush();
+
+	let inline = d.node(v).layout.inline.as_ref().unwrap();
+	let a = inline.span_rects(first).next().unwrap();
+	let b = inline.span_rects(second).next().unwrap();
+	assert!(a.x > b.x && b.x > 0.0, "vertical-rl starts at the right edge: {a:?}, {b:?}");
+	assert_eq!(a.y, b.y);
+	assert!(a.h > 0.0 && b.h > 0.0);
+	let paragraph = &inline.paragraph;
+	assert!(paragraph.lines[0].runs.iter().all(|run| !run.upright));
+	assert!(paragraph.lines[1].runs.iter().all(|run| run.upright));
+	let span = inline.spans.iter().position(|&id| id == second).unwrap() as u32;
+	let caret = paragraph.caret_rect(span, 1, 0.0).center();
+	assert_eq!(paragraph.hit(caret.x, caret.y), (span, 1));
+}
+
+#[test]
+fn vertical_glyph_ink_keeps_upright_glyphs_from_turning_twice() {
+	let mut d = doc(
+		".v{writing-mode:vertical-lr;font-size:32px}
+		 .upright{text-orientation:upright}",
+	);
+	let body = d.body();
+	let sideways = el(&mut d, body, Tag::Div, "v");
+	let upright = el(&mut d, body, Tag::Div, "v upright");
+	d.append_text(sideways, "I");
+	d.append_text(upright, "I");
+	let a = d.glyph_ink(sideways).unwrap();
+	let b = d.glyph_ink(upright).unwrap();
+	assert!(a.w > a.h && b.h > b.w, "{a:?} versus {b:?}");
+	assert!((a.w - b.h).abs() < 0.02 && (a.h - b.w).abs() < 0.02);
+}
+
+#[test]
+fn vertical_baseline_shift_raises_toward_block_start() {
+	let mut d = doc(
+		".v{writing-mode:vertical-rl;font-size:20px;line-height:24px}
+		 .raised{baseline-shift:25%}",
+	);
+	let body = d.body();
+	let v = el(&mut d, body, Tag::Div, "v");
+	let a = d.append_text(v, "A");
+	let raised = el(&mut d, v, Tag::Span, "raised");
+	let b = d.append_text(raised, "A");
+	let glyphs = d.glyph_info(v);
+	let at = |node| glyphs.iter().find(|g| g.node == node).unwrap().position;
+	assert!((at(b).x - at(a).x - 5.0).abs() < 0.02);
+	assert!(at(b).y > at(a).y);
+}
+
+#[test]
+fn vertical_textarea_uses_height_for_wrapping_and_reports_vertical_stops() {
+	let mut d = doc(
+		".v{display:block;writing-mode:vertical-rl;text-orientation:upright;width:100px;height:55px;\
+		 line-height:20px;font-size:16px;overflow-wrap:anywhere}",
+	);
+	let body = d.body();
+	let field = el(&mut d, body, Tag::Textarea, "v");
+	d.set_input_value(field, "ABCDEFGHI");
+	d.flush();
+	let lines = d.field_lines(field);
+	assert!(lines.len() > 1, "content wraps at the field's physical height");
+	assert!(lines.iter().all(|l| l.vertical && l.rect.h <= 55.0));
+	assert!(lines[0].rect.x > lines[1].rect.x);
+	assert!(lines[0].stops.windows(2).all(|s| s[0].1 < s[1].1));
+}
+
+#[test]
 fn block_margins_collapse() {
 	let mut d = doc(".a{height:10px;margin:0 0 20px}.b{height:10px;margin:30px 0 0}");
 	let body = d.body();
@@ -267,9 +346,7 @@ fn calc_lengths_follow_restyles_removals_and_new_boxes() {
 }
 
 #[test]
-fn ch_is_half_the_elements_font_size() {
-	// `ch` uses the CSS 0.5em fallback against the element's own font size,
-	// so an inherited `ch` width follows a child's larger font.
+fn ch_uses_the_elements_font_advance_before_layout_quantization() {
 	let mut d = doc(concat!(
 		".a{font-size:20px;width:10ch;height:1ch;padding-left:calc(2ch + 1px)}",
 		".b{font-size:40px;width:3ch;height:10px}",
@@ -278,8 +355,13 @@ fn ch_is_half_the_elements_font_size() {
 	let a = el(&mut d, body, Tag::Div, "a");
 	let b = el(&mut d, a, Tag::Div, "b");
 	d.flush();
-	assert_eq!(rect(&d, a), gfx::Rect::new(0.0, 0.0, 100.0, 10.0));
-	assert_eq!(rect(&d, b), gfx::Rect::new(21.0, 0.0, 60.0, 10.0), "40px font: 1ch is 20px");
+	let (ch_a, ch_b) = (d.font_metrics(a).unwrap().ch, d.font_metrics(b).unwrap().ch);
+	let quantize = |px: f32| (px * 64.0).round() / 64.0;
+	assert_eq!(rect(&d, a), gfx::Rect::new(0.0, 0.0, quantize(10.0 * ch_a), quantize(ch_a)));
+	assert_eq!(
+		rect(&d, b),
+		gfx::Rect::new(quantize(2.0 * ch_a + 1.0), 0.0, quantize(3.0 * ch_b), 10.0),
+	);
 }
 
 #[test]

@@ -443,30 +443,32 @@ impl Span {
 /// A backdrop filter result to recompute, waiting in its surface's batch.
 pub(super) struct BackdropJob {
 	/// Result key in `Canvas::backdrops`.
-	pub(super) key:        u64,
+	pub(super) key:          u64,
 	/// Region read, device px of the parent target: `[x, y, w, h]`.
-	pub(super) region:     [u32; 4],
+	pub(super) region:       [u32; 4],
 	/// Mirrored margin around the region, texels.
-	pub(super) margin:     u32,
+	pub(super) margin:       u32,
 	/// Filtered extent (region plus margins).
-	pub(super) ext:        [u32; 2],
+	pub(super) ext:          [u32; 2],
 	/// Parent device px of the result's texel 0.
-	pub(super) tex_origin: Vec2,
+	pub(super) tex_origin:   Vec2,
 	/// The punch and the composite sampling the result (`Canvas::comps`),
 	/// pointed at its atlas slot once packed.
-	pub(super) comps:      [usize; 2],
+	pub(super) comps:        [usize; 2],
 	/// In a see-through parent, the draws composing what lies under the
 	/// region (parent logical px); `None` reads the parent's target.
-	pub(super) draws:      Option<Vec<Draw>>,
+	pub(super) draws:        Option<Vec<Draw>>,
 	/// Lens placement (displacement filters).
-	pub(super) space:      DispSpace,
+	pub(super) space:        DispSpace,
 	/// The layer's backdrop sense request, reduced where the batch runs.
-	pub(super) sense:      Option<Ticket>,
+	pub(super) sense:        Option<Ticket>,
+	/// Unfiltered sense request in parent texels `[x0, y0, x1, y1]`.
+	pub(super) sense_region: [u32; 4],
 	/// Vibrant ink reading the result: the `fmode::VIBRANT` pass and the
 	/// index of its parameters in `bufs.fparams`, whose backdrop placement
 	/// (`v2`, `v3`) is filled in once the batch is packed; the pass runs
 	/// right after the batch's.
-	pub(super) vibrant:    Option<(usize, Op)>,
+	pub(super) vibrant:      Option<(usize, Op)>,
 }
 
 /// Backdrop jobs sharing one filter chain, filtered together in one atlas.
@@ -528,12 +530,18 @@ pub struct ChainSurf {
 /// Whether `layer` leaves its backdrop root to an ancestor (it only moves
 /// or clips content).
 pub(super) fn see_through(layer: &Layer) -> bool {
-	layer.opacity >= 1.0
-		&& layer.filters.is_empty()
-		&& layer.backdrop.is_empty()
-		&& layer.mask.is_none()
-		&& layer.blend == BlendMode::Normal
-		&& layer.vibrancy.is_none()
+	match layer.backdrop_scope {
+		crate::BackdropScope::Inherit => true,
+		crate::BackdropScope::Isolate => false,
+		crate::BackdropScope::Auto => {
+			layer.opacity >= 1.0
+				&& layer.filters.is_empty()
+				&& layer.backdrop.is_empty()
+				&& layer.mask.is_none()
+				&& layer.blend == BlendMode::Normal
+				&& layer.vibrancy.is_none()
+		},
+	}
 }
 
 /// One level of a surface's clip stack: the rounded rect covering the chain
@@ -652,6 +660,9 @@ pub(super) struct Surf {
 	pub(super) offset:        Vec2,
 	/// A see-through layer's surface (its backdrop work can run up front).
 	pub(super) through:       bool,
+	/// A destination-reading blend has written this surface. A backdrop
+	/// filter must read its pixels, not just replay its instanced draws.
+	pub(super) blended:       bool,
 	/// Backdrop recomputation waiting to be flushed.
 	pub(super) batch:         Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
@@ -891,7 +902,9 @@ pub(super) fn emit_segs(
 pub(super) fn overwrites(op: &Op, draws: &[Draw]) -> bool {
 	let written = match op {
 		Op::Pass { target, .. }
+		| Op::Blend { target, .. }
 		| Op::Filter { target, .. }
+		| Op::Graph { target, .. }
 		| Op::Compose { target, .. }
 		| Op::Extract { target, .. } => *target,
 		Op::Copy { dst, .. } => *dst,
@@ -904,7 +917,10 @@ pub(super) fn op_touches(op: &Op, t: Tex) -> bool {
 	let drawn = |draws: &[Draw]| draws.iter().any(|d| d.tex == t);
 	match op {
 		Op::Pass { target, draws, .. } => *target == t || drawn(draws),
-		Op::Filter { target, src, aux, .. } => [*target, *src, *aux].contains(&t),
+		Op::Blend { target, scratch, source, .. } => [*target, *scratch, *source].contains(&t),
+		Op::Filter { target, src, aux, .. } | Op::Graph { target, src, aux, .. } => {
+			[*target, *src, *aux].contains(&t)
+		},
 		Op::Copy { src, dst, .. } => *src == t || *dst == t,
 		Op::Compose { target, slots, .. } => *target == t || slots.iter().any(|s| drawn(&s.draws)),
 		Op::Extract { target, src, .. } => *target == t || *src == t,

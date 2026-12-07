@@ -5,16 +5,15 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 use parking_lot::Mutex;
 use stencil_color::PremulRgba8;
+use stencil_css::FontLengthMetrics;
 use stencil_math::{Affine2, Rect};
 use stencil_path::PathSink;
 use stencil_svg::{
 	Font, FontFamily, FontStretch, FontStyle, ImageKind, Pixels, RasterImage, TextFlow,
 	TypesetGlyph, TypesetMetrics, TypesetSpan, Typesetter, text::ColorGlyph,
-	units::FontLengthMetrics,
 };
 use stencil_text::{
 	Family, FontMetrics, FontRegistrations, FontSystem, GlyphBitmap, TextStyle, VectorColorBounds,
-	VectorFontStyle,
 };
 
 /// Shares the host's fonts and generic family mappings with SVG text workers.
@@ -113,11 +112,20 @@ impl SvgFonts {
 		size: f32,
 	) -> TypesetMetrics {
 		text_metrics(match face {
-			Some(face) => fonts.vector_metrics(face, size),
-			None => {
-				fonts.primary_vector_metrics(&text_style(font, size, &[], None), vector_style(font))
-			},
+			Some(face) => fonts.unrounded_metrics(face, size),
+			None => fonts.primary_unrounded_metrics(&text_style(font, size, &[], None)),
 		})
+	}
+
+	/// Resolves an intrinsic color glyph from a live font system without
+	/// creating a second font worker. Bitmaps retain their cropped extent.
+	pub fn color_glyph(
+		fonts: &mut FontSystem,
+		face: u32,
+		glyph: u16,
+		size: f32,
+	) -> Option<ColorGlyph> {
+		color_glyph(fonts, face, glyph, size, None)
 	}
 
 	/// Checks whether markup may need a typesetter, conservatively including
@@ -231,21 +239,26 @@ fn text_style(
 		.chain(std::iter::once_with(|| map("serif")))
 		.collect();
 	TextStyle {
-		families,
 		size,
 		weight: f32::from(font.weight.0),
-		italic: font.style != FontStyle::Normal,
-		..TextStyle::default()
-	}
-}
-
-fn vector_style(font: &Font) -> VectorFontStyle<'_> {
-	VectorFontStyle {
-		width:                  font.stretch_percent.unwrap_or_else(|| width(font.stretch)),
-		italic:                 font.style == FontStyle::Italic,
-		oblique:                (font.style == FontStyle::Oblique).then_some(14.0),
-		variations:             font.variations.as_deref().unwrap_or_default(),
+		italic: font.style == FontStyle::Italic,
+		width: font.stretch_percent.unwrap_or_else(|| width(font.stretch)),
+		oblique: (font.style == FontStyle::Oblique).then(|| font.oblique_angle.unwrap_or(14.0)),
+		variations: font.variations.clone(),
 		disable_optical_sizing: font.disable_optical_sizing,
+		tabular_nums: font.tabular_nums,
+		kerning: match font.kerning {
+			stencil_svg::FontKerning::Auto => stencil_text::Kerning::Auto,
+			stencil_svg::FontKerning::Normal => stencil_text::Kerning::Normal,
+			stencil_svg::FontKerning::None => stencil_text::Kerning::None,
+		},
+		emoji: match font.emoji {
+			stencil_svg::FontEmoji::Normal => stencil_text::EmojiVariant::Normal,
+			stencil_svg::FontEmoji::Text => stencil_text::EmojiVariant::Text,
+			stencil_svg::FontEmoji::Emoji => stencil_text::EmojiVariant::Emoji,
+			stencil_svg::FontEmoji::Unicode => stencil_text::EmojiVariant::Unicode,
+		},
+		..TextStyle::with_families(families)
 	}
 }
 
@@ -278,7 +291,7 @@ fn shape_text(
 			let mut style = text_style(span.font, span.size, generics, fallback);
 			style.letter_spacing = if span.letter_spacing == 0.0 { 0.0 } else { 1.0 };
 			style.small_caps = span.small_caps;
-			(span.range.clone(), style, vector_style(span.font))
+			(span.range.clone(), style)
 		})
 		.collect();
 	fonts.shape_vector_line(text, &styles, flow.rtl, flow.vertical, |span, face, upright, glyph| {
@@ -293,6 +306,71 @@ fn shape_text(
 			upright,
 		});
 	});
+}
+
+fn color_glyph(
+	fonts: &mut FontSystem,
+	face: u32,
+	glyph: u16,
+	size: f32,
+	worker: Option<&Arc<Worker>>,
+) -> Option<ColorGlyph> {
+	if let Some(layers) = fonts.vector_color_layers(face, glyph, size) {
+		return Some(ColorGlyph::Layers(layers));
+	}
+	// Keep live atlas/texture placement unchanged. For the SVG worker, fit
+	// the original strike directly so the output transform is the only
+	// resampling stage.
+	if worker.is_some()
+		&& let Some((pixels, [ppem_x, ppem_y], [left, top], decode)) =
+			fonts.vector_color_strike(face, glyph, size)
+	{
+		let (sx, sy) = (size / ppem_x, size / ppem_y);
+		let (w, h) = (pixels[0] as f32 * sx, pixels[1] as f32 * sy);
+		let bounds = Rect::new(left * sx, -top * sy, w, h);
+		let local = Rect::new(0.0, 0.0, w, h);
+		let image = RasterImage::from_glyph(pixels, move || Some((decode()?, local)), encode_glyph);
+		return Some(ColorGlyph::Image { image: ImageKind::Raster(Arc::new(image)), bounds });
+	}
+	// Retain enough detail to draw a small glyph scaled or rotated later.
+	let resolution = size.clamp(64.0, 512.0);
+	let scale = size / resolution;
+	let load = move |fonts: &mut FontSystem| fonts.vector_color_bitmap(face, glyph, resolution);
+	let (image, bounds) = if let Some(worker) = worker {
+		let VectorColorBounds { origin: [x, y], size: pixels } =
+			fonts.vector_color_bounds(face, glyph, resolution)?;
+		if pixels.contains(&0) {
+			return Some(ColorGlyph::Layers(Vec::new()));
+		}
+		let bounds = Rect::new(
+			x as f32 * scale,
+			y as f32 * scale,
+			pixels[0] as f32 * scale,
+			pixels[1] as f32 * scale,
+		);
+		let worker = Arc::clone(worker);
+		let image = RasterImage::from_glyph(
+			pixels,
+			move || {
+				let bitmap = load(&mut worker.fonts().lock())?;
+				if bitmap.width == 0 || bitmap.height == 0 {
+					return None;
+				}
+				let crop = glyph_bounds(&bitmap, scale).translate(-bounds.x, -bounds.y);
+				Some((glyph_pixels(bitmap), crop))
+			},
+			encode_glyph,
+		);
+		(image, bounds)
+	} else {
+		let bitmap = load(fonts)?;
+		if bitmap.width == 0 || bitmap.height == 0 {
+			return Some(ColorGlyph::Layers(Vec::new()));
+		}
+		let bounds = glyph_bounds(&bitmap, scale);
+		(RasterImage::from_pixels(glyph_pixels(bitmap)), bounds)
+	};
+	Some(ColorGlyph::Image { image: ImageKind::Raster(Arc::new(image)), bounds })
 }
 
 fn glyph_bounds(bitmap: &GlyphBitmap, scale: f32) -> Rect {
@@ -328,13 +406,15 @@ fn encode_glyph(pixels: &Pixels) -> Vec<u8> {
 	encoded
 }
 
-fn text_metrics(metrics: FontMetrics) -> TypesetMetrics {
+const fn text_metrics(metrics: FontMetrics) -> TypesetMetrics {
 	TypesetMetrics {
 		ascent:              metrics.ascent,
 		descent:             metrics.descent,
 		x_height:            metrics.x_height,
 		cap_height:          metrics.cap_height,
-		underline_position:  metrics.underline_position(),
+		// SVG text centers the stroke on the font's underline position, as
+		// WebKit and resvg do; CSS hangs the stroke below it.
+		underline_position:  metrics.underline_offset,
 		underline_thickness: metrics.underline_thickness,
 		strikeout_position:  metrics.strikeout_position,
 		strikeout_thickness: metrics.strikeout_thickness,
@@ -363,28 +443,16 @@ impl Typesetter for Bridge {
 	fn metrics(&self, face: Option<u32>, font: &Font, size: f32) -> TypesetMetrics {
 		let mut fonts = self.worker.fonts().lock();
 		text_metrics(if let Some(face) = face {
-			fonts.vector_metrics(face, size)
+			fonts.unrounded_metrics(face, size)
 		} else {
 			let style = text_style(font, size, &self.generics, self.fallback.as_ref());
-			fonts.primary_vector_metrics(&style, vector_style(font))
+			fonts.primary_unrounded_metrics(&style)
 		})
 	}
 
 	fn length_metrics(&self, font: &Font, size: f32) -> FontLengthMetrics {
 		let style = text_style(font, size, &self.generics, self.fallback.as_ref());
-		let metrics = self
-			.worker
-			.fonts()
-			.lock()
-			.length_metrics(&style, vector_style(font));
-		FontLengthMetrics {
-			x_height:          metrics.x_height,
-			zero_advance:      metrics.zero_advance,
-			cap_height:        metrics.cap_height,
-			water_advance:     metrics.water_advance,
-			line_height:       metrics.line_height,
-			uses_optical_size: metrics.uses_optical_size,
-		}
+		self.worker.fonts().lock().length_metrics(&style)
 	}
 
 	fn has_color(&self, face: u32) -> bool {
@@ -392,43 +460,7 @@ impl Typesetter for Bridge {
 	}
 
 	fn color_glyph(&self, face: u32, glyph: u16, size: f32) -> Option<ColorGlyph> {
-		let mut fonts = self.worker.fonts().lock();
-		if let Some(layers) = fonts.vector_color_layers(face, glyph, size) {
-			return Some(ColorGlyph::Layers(layers));
-		}
-		// Prefer a higher-resolution bitmap for small SVG glyphs, which can
-		// subsequently be drawn at any scale or in a rotated glyph frame.
-		let resolution = size.clamp(64.0, 512.0);
-		let VectorColorBounds { origin: [x, y], size: pixels } =
-			fonts.vector_color_bounds(face, glyph, resolution)?;
-		if pixels.contains(&0) {
-			return Some(ColorGlyph::Layers(Vec::new()));
-		}
-		let scale = size / resolution;
-		let bounds = Rect::new(
-			x as f32 * scale,
-			y as f32 * scale,
-			pixels[0] as f32 * scale,
-			pixels[1] as f32 * scale,
-		);
-		let worker = Arc::clone(&self.worker);
-		let origin = bounds.origin();
-		let image = RasterImage::from_glyph(
-			pixels,
-			move || {
-				let bitmap = worker
-					.fonts()
-					.lock()
-					.vector_color_bitmap(face, glyph, resolution)?;
-				if bitmap.width == 0 || bitmap.height == 0 {
-					return None;
-				}
-				let crop = glyph_bounds(&bitmap, scale).translate(-origin.x, -origin.y);
-				Some((glyph_pixels(bitmap), crop))
-			},
-			encode_glyph,
-		);
-		Some(ColorGlyph::Image { image: ImageKind::Raster(Arc::new(image)), bounds })
+		color_glyph(&mut self.worker.fonts().lock(), face, glyph, size, Some(&self.worker))
 	}
 
 	fn outline(
@@ -444,5 +476,72 @@ impl Typesetter for Bridge {
 			.fonts()
 			.lock()
 			.outline_glyph(face, glyph, size, placement, sink);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn geist_attacker_svg_glyph_ids() {
+		const FAMILY: &str = "Geist Attacker fixture";
+		const TEXT: &str = "Attacker";
+		const FONT: &[u8] = include_bytes!("../../text/tests/fixtures/GeistVariable.ttf");
+		const JOINED: &[(u16, u32)] = &[(490, 1)]; // t_t.liga
+		const SEPARATE: &[(u16, u32)] = &[(361, 1), (361, 2)]; // t, t
+
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face_data(FAMILY, FONT, (100.0, 900.0), false)
+			.unwrap();
+		let mut regular = None;
+		for weight in [400.0, 700.0] {
+			let font = Font {
+				families: vec![FontFamily::Named(FAMILY.into())],
+				variations: (weight != 400.0).then(|| [(*b"wght", weight)].into()),
+				..Font::default()
+			};
+			let mut shape = |case, spans: &[TypesetSpan<'_>], expected: &[(u16, u32)]| {
+				let mut glyphs = Vec::new();
+				SvgFonts::shape_text(&mut fonts, TEXT, spans, TextFlow::default(), &mut glyphs);
+				let actual: Vec<_> = glyphs
+					.iter()
+					.filter(|glyph| (1..=2).contains(&glyph.cluster))
+					.map(|glyph| (glyph.glyph, glyph.cluster))
+					.collect();
+				assert_eq!(actual, expected, "SVG {case}, wght={weight}");
+				glyphs.iter().map(|glyph| glyph.advance).sum::<f32>()
+			};
+			for letter_spacing in [0.0, -0.042] {
+				let span = |range| TypesetSpan {
+					range,
+					font: &font,
+					size: 16.0,
+					letter_spacing,
+					word_spacing: 0.0,
+					small_caps: false,
+				};
+				let expected = if letter_spacing == 0.0 {
+					JOINED
+				} else {
+					SEPARATE
+				};
+				let advance = shape("one run", &[span(0..TEXT.len())], expected);
+				shape("paint split at t|t", &[span(0..2), span(2..TEXT.len())], expected);
+				shape(
+					"size split at t|t",
+					&[span(0..2), TypesetSpan { size: 17.0, ..span(2..TEXT.len()) }],
+					SEPARATE,
+				);
+				if letter_spacing == 0.0 {
+					if let Some(regular) = regular {
+						assert_ne!(advance, regular, "explicit wght must reach SVG shaping");
+					} else {
+						regular = Some(advance);
+					}
+				}
+			}
+		}
 	}
 }

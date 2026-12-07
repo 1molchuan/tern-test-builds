@@ -19,7 +19,7 @@ use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::{
@@ -225,7 +225,7 @@ fn graph_els(history: &VecDeque<Vitals>, one: f64, cores: usize) -> Vec<El> {
 	let at = format!("{:.1}", ((1.0 - y(full)) * h).round() + 0.5);
 	vec![
 		El::svg("wg-load-graph", w, h).kids([
-			El::new(Tag::Line, "wg-load-full")
+			El::new(Tag::SvgElement(SvgElement::Line), "wg-load-full")
 				.class_if("off", full >= top)
 				.attr("stroke", "currentColor")
 				.attr("stroke-width", "1")
@@ -234,12 +234,12 @@ fn graph_els(history: &VecDeque<Vitals>, one: f64, cores: usize) -> Vec<El> {
 				.attr("x2", format!("{w}"))
 				.attr("y1", at.clone())
 				.attr("y2", at),
-			El::new(Tag::Path, "wg-load-area")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-load-area")
 				.attr("d", area)
 				.attr("fill", "currentColor")
 				.attr("fill-opacity", "0.16")
 				.attr("stroke", "none"),
-			El::new(Tag::Path, "wg-load-line")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-load-line")
 				.attr("d", line)
 				.attr("fill", "none")
 				.attr("stroke", "currentColor")

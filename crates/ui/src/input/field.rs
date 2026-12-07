@@ -485,7 +485,7 @@ fn line_start(para: &Paragraph, value: &str, line: usize) -> usize {
 		return segment::snap(value, start);
 	}
 	let l = &para.lines[line];
-	segment::snap(value, para.hit(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
+	segment::snap(value, para.hit_logical(f32::NEG_INFINITY, l.y + l.height * 0.5).1)
 }
 
 /// Last caret offset on line `line` of `para` (its logical end, kept on the
@@ -514,7 +514,7 @@ fn keep_on_line(para: &Paragraph, value: &str, line: usize, offset: usize) -> us
 /// The value offset nearest paragraph x `x` on line `line` of `para`.
 fn hit_line(para: &Paragraph, value: &str, line: usize, x: f32) -> usize {
 	let l = &para.lines[line];
-	let offset = segment::snap(value, para.hit(x, l.y + l.height * 0.5).1);
+	let offset = segment::snap(value, para.hit_logical(x, l.y + l.height * 0.5).1);
 	keep_on_line(para, value, line, offset)
 }
 
@@ -588,6 +588,27 @@ fn vertical(doc: &Document, node: NodeId, from: usize, down: bool) -> (usize, Op
 pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) -> bool {
 	use EditCommand::*;
 	let textarea = is_textarea(doc, node);
+	let mode = crate::style::text_writing_mode(&doc.node(node).style.computed);
+	// The editing model works in inline/block axes. Vertical fields still
+	// move the caret in the physical direction of the arrow key.
+	let command = if mode.is_vertical() {
+		let advance_left = mode == crate::text::WritingMode::VerticalRl;
+		match command {
+			MoveUp { extend } => MoveLeft { extend },
+			MoveDown { extend } => MoveRight { extend },
+			MoveLeft { extend } | MoveRight { extend } => {
+				let advance = matches!(command, MoveLeft { .. }) == advance_left;
+				if advance {
+					MoveDown { extend }
+				} else {
+					MoveUp { extend }
+				}
+			},
+			_ => command,
+		}
+	} else {
+		command
+	};
 	if textarea
 		&& matches!(
 			command,
@@ -794,10 +815,10 @@ pub(super) fn offset_at(doc: &Document, node: NodeId, pos: gfx::Vec2) -> Option<
 	let scroll = if textarea {
 		n.scroll
 	} else {
-		gfx::Vec2::new(n.input.scroll_x, 0.0)
+		input_scroll(n.input.scroll_x, para.writing_mode)
 	};
-	let local = at - inline.origin + scroll;
-	let offset = segment::snap(&input.value, para.hit(local.x, local.y).1);
+	let local = para.logical_point(at - inline.origin + scroll);
+	let offset = segment::snap(&input.value, para.hit_logical(local.x, local.y).1);
 	if textarea && !para.lines.is_empty() {
 		return Some(keep_on_line(para, &input.value, line_at(para, local.y), offset));
 	}
@@ -941,6 +962,15 @@ fn relayout_cut(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// The single-line field's scroll offset in physical axes.
+pub const fn input_scroll(scroll: f32, mode: crate::text::WritingMode) -> gfx::Vec2 {
+	if mode.is_vertical() {
+		gfx::Vec2::new(0.0, scroll)
+	} else {
+		gfx::Vec2::new(scroll, 0.0)
+	}
+}
+
 /// Keeps the caret of focused field `node` inside its content box and
 /// publishes its viewport rect as [`super::InputState::caret`]. An input
 /// always follows its caret (adjusting `scroll_x`); a textarea scrolls to it
@@ -958,11 +988,17 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	};
 	let input = n.input.field();
 	let l = &n.layout;
-	let width = (l.width - l.border.horizontal() - l.padding.horizontal()).max(0.0);
+	let para = &inline.paragraph;
+	let vertical = para.writing_mode.is_vertical();
+	let width = if vertical {
+		l.height - l.border.vertical() - l.padding.vertical()
+	} else {
+		l.width - l.border.horizontal() - l.padding.horizontal()
+	}
+	.max(0.0);
 	let placeholder = input.value.is_empty() && input.preedit.is_none();
-	let (x, y, h) = inline
-		.paragraph
-		.caret(0, if placeholder { 0 } else { display_caret(input) });
+	let caret = para.caret_rect(0, if placeholder { 0 } else { display_caret(input) }, CARET_WIDTH);
+	let x = if vertical { caret.y } else { caret.x };
 	let text_width = if placeholder {
 		0.0
 	} else {
@@ -979,8 +1015,8 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	let origin = inline.origin;
 	let old = n.input.scroll_x;
 	let rect = doc.rect_now(node);
-	let at = rect.origin() + origin + gfx::Vec2::new(x - scroll, y);
-	doc.input.caret = Some(gfx::Rect::from_origin_size(at, gfx::Size::new(CARET_WIDTH, h)));
+	let at = rect.origin() + origin - input_scroll(scroll, para.writing_mode);
+	doc.input.caret = Some(caret + at);
 	if scroll != old {
 		doc.node_mut(node).input.scroll_x = scroll;
 		doc.mark_paint(node);
@@ -1013,26 +1049,27 @@ fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
 	let input = n.input.field();
 	let l = &n.layout;
 	let placeholder = input.value.is_empty() && input.preedit.is_none();
-	let (x, y, h) = inline
-		.paragraph
-		.caret(0, if placeholder { 0 } else { display_caret(input) });
+	let caret = inline.paragraph.caret_rect(
+		0,
+		if placeholder { 0 } else { display_caret(input) },
+		CARET_WIDTH,
+	);
 	let origin = inline.origin;
 	let old = n.scroll;
 	let mut scroll = old;
 	if follow {
 		// The caret in padding-box coordinates, padded like the content.
-		let left = origin.x - l.border.left + x;
-		let top = origin.y - l.border.top + y;
+		let left = origin.x - l.border.left + caret.x;
+		let top = origin.y - l.border.top + caret.y;
 		let (pad, client, max) = (l.padding, doc.client_size(node), doc.max_scroll(node));
 		scroll = gfx::Vec2::new(
-			follow_axis(left - pad.left, left + CARET_WIDTH + pad.right, client.w, old[0]),
-			follow_axis(top - pad.top, top + h + pad.bottom, client.h, old[1]),
+			follow_axis(left - pad.left, left + caret.w + pad.right, client.w, old[0]),
+			follow_axis(top - pad.top, top + caret.h + pad.bottom, client.h, old[1]),
 		);
 		scroll = gfx::Vec2::new(scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1]));
 	}
 	let rect = doc.rect_now(node);
-	let at = rect.origin() + origin + gfx::Vec2::new(x, y) - scroll;
-	doc.input.caret = Some(gfx::Rect::from_origin_size(at, gfx::Size::new(CARET_WIDTH, h)));
+	doc.input.caret = Some(caret + rect.origin() + origin - scroll);
 	if scroll != old {
 		doc.set_scroll(node, scroll[0], scroll[1]);
 		queue(doc, EventKind::Scroll, node);

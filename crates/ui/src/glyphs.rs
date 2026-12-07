@@ -71,6 +71,8 @@ pub struct CapturedGlyph {
 	pub size:         f32,
 	/// Baseline origin in the anchor's local CSS px.
 	pub at:           gfx::Vec2,
+	/// Whether the glyph turns clockwise about its origin.
+	pub sideways:     bool,
 	/// Coverage mask its span painted with.
 	pub mask:         text::GlyphMask,
 	/// Pen snapping its span painted with.
@@ -132,12 +134,16 @@ impl Document {
 				continue;
 			};
 			let s = glyph.size;
-			let r = gfx::Rect::new(
-				glyph.at.x + glyph_ink.x * s,
-				glyph.at.y + glyph_ink.y * s,
-				glyph_ink.w * s,
-				glyph_ink.h * s,
-			);
+			let r = if glyph.sideways {
+				gfx::Rect::new(
+					-glyph_ink.bottom() * s,
+					glyph_ink.x * s,
+					glyph_ink.h * s,
+					glyph_ink.w * s,
+				)
+			} else {
+				gfx::Rect::new(glyph_ink.x * s, glyph_ink.y * s, glyph_ink.w * s, glyph_ink.h * s)
+			} + glyph.at;
 			ink = Some(ink.map_or(r, |i| i.union(&r)));
 		}
 		ink

@@ -8,7 +8,7 @@ use stencil_hash::HashMap;
 
 use super::{Names, roles};
 use crate::{
-	AttrValue, Document, Node, NodeId, NodeKind, Tag,
+	AttrValue, Document, Node, NodeId, NodeKind, SvgElement, Tag,
 	css::{Keyword, Property},
 };
 
@@ -233,6 +233,11 @@ pub(super) fn name(
 			}
 		},
 		Some(Tag::Input | Tag::Textarea) => return field_name(doc, names, refs, id),
+		Some(Tag::Svg) => {
+			if let Some(title) = svg_metadata(doc, id, SvgElement::Title) {
+				return Some(title);
+			}
+		},
 		_ => {},
 	}
 	if roles::from_content(role) {
@@ -272,6 +277,10 @@ fn referenced(
 			text.push(&label);
 		} else if t.tag().is_some_and(Tag::is_text_field) {
 			text.push(&t.input.field().value);
+		} else if t.tag() == Some(Tag::Svg) {
+			if let Some(title) = svg_metadata(doc, target, SvgElement::Title) {
+				text.push(&title);
+			}
 		} else {
 			content(doc, names, target, target, &mut text);
 		}
@@ -318,7 +327,7 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 			},
 			NodeKind::Element(tag) => *tag,
 		};
-		if tag.is_svg_content() || hidden(c, names) {
+		if doc.is_svg_content(child) || hidden(c, names) {
 			continue;
 		}
 		let block = !matches!(
@@ -336,7 +345,11 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 			}
 		} else if tag.is_text_field() {
 			out.push(&c.input.field().value);
-		} else if tag != Tag::Svg {
+		} else if tag == Tag::Svg {
+			if let Some(title) = svg_metadata(doc, child, SvgElement::Title) {
+				out.push(&title);
+			}
+		} else {
 			content(doc, names, child, skip, out);
 		}
 		if block {
@@ -345,8 +358,18 @@ fn content(doc: &Document, names: &Names, node: NodeId, skip: NodeId, out: &mut 
 	}
 }
 
-/// The accessible description of element `id`: `aria-describedby`, else a
-/// `title` that did not become the name.
+/// Text of the first matching direct descriptive child of an SVG element.
+pub(super) fn svg_metadata(doc: &Document, id: NodeId, element: SvgElement) -> Option<String> {
+	let child = doc
+		.children(id)
+		.iter()
+		.copied()
+		.find(|&child| doc.node(child).tag() == Some(Tag::SvgElement(element)))?;
+	let text = collapse(&doc.text_content(child));
+	(!text.is_empty()).then_some(text)
+}
+
+/// Accessible description: ARIA references and text before native metadata.
 pub(super) fn description(
 	doc: &Document,
 	names: &Names,
@@ -357,6 +380,19 @@ pub(super) fn description(
 	let n = doc.node(id);
 	if let Some(text) = referenced(doc, names, refs, n, names.aria_describedby) {
 		return Some(text);
+	}
+	if let Some(text) = attr_text(n, names.aria_description) {
+		return Some(collapse(&text));
+	}
+	if n.tag() == Some(Tag::Svg) {
+		if let Some(desc) = svg_metadata(doc, id, SvgElement::Desc) {
+			return Some(desc);
+		}
+		if let Some(title) =
+			svg_metadata(doc, id, SvgElement::Title).filter(|title| Some(title.as_str()) != name)
+		{
+			return Some(title);
+		}
 	}
 	attr_text(n, names.title)
 		.map(|title| collapse(&title))

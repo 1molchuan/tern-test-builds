@@ -134,7 +134,7 @@ impl Pictures {
 			let done = handle.drain(|d| out = Some(d));
 			*asset = match out {
 				Some(Ok(Decoded::Raster(bitmap, size))) => {
-					let key = ui.add_image(gfx::ImageData {
+					let key = ui.add_mipmapped_image(gfx::ImageData {
 						width:  bitmap.width,
 						height: bitmap.height,
 						format: gfx::ImageFormat::Rgba8Premul,

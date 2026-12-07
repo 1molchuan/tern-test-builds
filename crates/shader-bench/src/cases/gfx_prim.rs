@@ -4,9 +4,9 @@
 
 use stencil_color::Rgba;
 use stencil_gfx::{
-	Dash, FillRule, GlyphEffect, GlyphInstance, GlyphKey, ImageData, ImageFormat, LineStyle,
-	LinearGradient, Paint, RadialGradient, Radii, Rect, RenderOptions, Sampling, Scene, Shadow,
-	Size, Stop, Vec2,
+	Dash, FillRule, GlyphEffect, GlyphInstance, GlyphKey, Gradient, GradientGeometry, ImageData,
+	ImageFormat, LineStyle, Paint, Radii, Rect, RenderOptions, Sampling, Scene, Shadow, Size, Stop,
+	Vec2,
 };
 use stencil_math::Insets;
 use stencil_path::PathBuilder;
@@ -144,29 +144,24 @@ fn gradients() -> Scene {
 	let mut s = Scene::new();
 	grid(80.0, 60.0, 4, |r, i| {
 		let paint = if i % 2 == 0 {
-			Paint::Linear(LinearGradient {
-				start:     r.origin(),
-				end:       r.max(),
-				stops:     stops(i),
-				repeating: false,
-				tile:      None,
-			})
+			linear(r.origin(), r.max(), i)
 		} else {
-			Paint::Radial(RadialGradient { stops: stops(i), ..radial(r) })
+			radial(r.center(), r.size(), i)
 		};
 		s.fill(r, Radii::all(8.0), &paint);
 	});
 	s
 }
 
-fn radial(r: Rect) -> RadialGradient {
-	RadialGradient {
-		center:    r.center(),
-		radius:    Vec2::from(r.size()) * 0.6,
-		stops:     Vec::new(),
-		repeating: false,
-		tile:      None,
-	}
+fn radial(center: Vec2, size: Size, i: u32) -> Paint {
+	Paint::Gradient(Gradient::new(
+		GradientGeometry::Elliptical { center, radius: Vec2::from(size) * 0.6 },
+		stops(i),
+	))
+}
+
+fn linear(start: Vec2, end: Vec2, i: u32) -> Paint {
+	Paint::Gradient(Gradient::new(GradientGeometry::Linear { start, end }, stops(i)))
 }
 
 #[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
@@ -260,11 +255,7 @@ fn ui() -> Scene {
 		s.fill(r, Radii::all(10.0), &Paint::Solid(color(i)));
 		s.ring(r, Radii::all(10.0), 1.0, &Paint::Solid(color(i + 50)));
 		let inner = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, 20.0);
-		s.fill(
-			inner,
-			Radii::all(4.0),
-			&Paint::Radial(RadialGradient { stops: stops(i), ..radial(inner) }),
-		);
+		s.fill(inner, Radii::all(4.0), &radial(inner.center(), inner.size(), i));
 		let glyphs: Vec<GlyphInstance> = (0..60)
 			.map(|k| GlyphInstance {
 				key: GlyphKey(0),
@@ -297,13 +288,7 @@ fn clipped() -> Scene {
 		s.fill(
 			inner,
 			Radii::all(4.0),
-			&Paint::Linear(LinearGradient {
-				start:     inner.origin(),
-				end:       Vec2::new(inner.x + inner.w, inner.y),
-				stops:     stops(i),
-				repeating: false,
-				tile:      None,
-			}),
+			&linear(inner.origin(), Vec2::new(inner.x + inner.w, inner.y), i),
 		);
 		let glyphs: Vec<GlyphInstance> = (0..60)
 			.map(|k| GlyphInstance {
@@ -338,13 +323,7 @@ fn effects(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scen
 		s.mask(
 			Rect::from_origin_size(r.origin(), Size::new(60.0, 60.0)),
 			mask,
-			&Paint::Linear(LinearGradient {
-				start:     r.origin(),
-				end:       r.origin() + Vec2::splat(60.0),
-				stops:     stops(i),
-				repeating: false,
-				tile:      None,
-			}),
+			&linear(r.origin(), r.origin() + Vec2::splat(60.0), i),
 		);
 		let glyphs: Vec<GlyphInstance> = (0..40)
 			.map(|k| GlyphInstance {
@@ -365,7 +344,7 @@ fn effects(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scen
 		let line: Vec<GlyphInstance> = (0..70)
 			.map(|k| GlyphInstance { key: GlyphKey(0), x: r.x + k as f32 * 2.0, y: r.y + 80.0 })
 			.collect();
-		s.glyphs(&line, &Paint::Radial(RadialGradient { stops: stops(i + 5), ..radial(r) }));
+		s.glyphs(&line, &radial(r.center(), r.size(), i + 5));
 	});
 	s
 }

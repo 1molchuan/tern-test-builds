@@ -40,7 +40,7 @@ use windows_core::{HSTRING, Interface, PCWSTR};
 use super::{Com, dwrite};
 use crate::{
 	backend::{
-		MAX_EDGE, SKEW, color,
+		MAX_EDGE, color,
 		outline::{self, PathPen},
 	},
 	fonts::{Face, FontInstance, SizedFont},
@@ -67,7 +67,7 @@ impl Setup {
 	fn new(base: &IDWriteFontFace, data: &[u8], index: u32, font: &FontInstance, px: f32) -> Self {
 		let face = instance(base, &font.variations);
 		let font_ref = FontRef::from_index(data, index).ok();
-		let (size, rendering, measuring) = mode(font_ref.as_ref(), px, !font.synthetic_italic);
+		let (size, rendering, measuring) = mode(font_ref.as_ref(), px, font.skew == 0.0);
 		Self { face: Com(face), size, rendering, measuring }
 	}
 }
@@ -319,7 +319,7 @@ pub fn rasterize(
 		sized.platform.0 = Some(Setup::new(base, &face.data, face.index, font, sized.px));
 	}
 	let setup = sized.platform.0.as_ref()?;
-	match draw(setup, glyph, bin, font.synthetic_italic) {
+	match draw(setup, glyph, bin, font.skew) {
 		Drawn::Coverage(mut bitmap) => {
 			pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
 			Some(bitmap)
@@ -331,7 +331,7 @@ pub fn rasterize(
 
 /// `glyph` drawn by DirectWrite as `setup` says, `bin` quarter pixels right
 /// of the pen and sheared for synthetic italic (`skew`).
-fn draw(setup: &Setup, glyph: u16, bin: u8, skew: bool) -> Drawn {
+fn draw(setup: &Setup, glyph: u16, bin: u8, skew: f32) -> Drawn {
 	let Some(dwrite) = dwrite() else {
 		return Drawn::Nothing;
 	};
@@ -352,7 +352,7 @@ fn draw(setup: &Setup, glyph: u16, bin: u8, skew: bool) -> Drawn {
 	let matrix = DWRITE_MATRIX {
 		m11: 1.0,
 		m12: 0.0,
-		m21: if skew { -SKEW } else { 0.0 },
+		m21: -skew,
 		m22: 1.0,
 		dx:  f32::from(bin) * 0.25,
 		dy:  0.0,
@@ -426,7 +426,7 @@ fn filled(
 	let mut pen = PathPen(PathBuilder::new());
 	let settings = DrawSettings::unhinted(Size::new(px), LocationRef::new(&font.coords));
 	shape.draw(settings, &mut pen).ok()?;
-	let mut bitmap = outline::fill(pen.0, font.synthetic_italic, bin)?;
+	let mut bitmap = outline::fill(pen.0, font.skew, bin)?;
 	pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
 	Some(bitmap)
 }

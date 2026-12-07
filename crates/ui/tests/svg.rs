@@ -1,5 +1,5 @@
-//! Inline SVG built through the DOM API and compared with the native SVG CPU
-//! rasterizer or with direct pixel assertions.
+//! Inline SVG through the DOM API, pixel parity with static SVG, and native
+//! captures for the small browser oracle.
 
 #![allow(
 	clippy::literal_string_with_formatting_args,
@@ -9,12 +9,23 @@
 use std::{fmt::Write as _, path::Path};
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_media::{RasterOptions, Svg, SvgFonts, Target};
-use stencil_svg::xml;
-use stencil_ui::{Document, NodeId, Tag, css::Property, gfx, svg_mount};
+use stencil_media::{Look, RasterOptions, Svg, SvgFonts, Target};
+use stencil_ui::{Document, NodeId, SvgElement, Tag, css::Property, gfx, svg_mount};
+use stencil_xml as xml;
 
 /// Device px per CSS px.
 const SCALE: f32 = 2.0;
+
+const PARITY_SVG: &str = include_str!("../../../tools/oracle/native/fixtures/parity.svg");
+const TEXT_ORACLE_SVG: &str =
+	include_str!("../../../tools/oracle/native/fixtures/geometry-text.svg");
+const SVG_ORACLE_CASES: &[(&str, &str)] = &[
+	("parity", PARITY_SVG),
+	("paint", include_str!("../../../tools/oracle/native/fixtures/paint.svg")),
+	("filters", include_str!("../../../tools/oracle/native/fixtures/filters.svg")),
+	("geometry-text", TEXT_ORACLE_SVG),
+];
+const CSS_ORACLE: &str = include_str!("../../../tools/oracle/native/fixtures/css.html");
 
 fn fonts_dir() -> &'static Path {
 	Path::new("../text/tests/fixtures")
@@ -80,7 +91,17 @@ fn document(svg: &str) -> (Document, NodeId) {
 	(doc, root)
 }
 
-/// Size of the case's root `svg` in CSS px.
+fn oracle_svg_document(name: &str, source: &str) -> Document {
+	let (mut doc, _) = document(source);
+	if name == "geometry-text" {
+		doc.fonts
+			.add_face("Twemoji", &fonts_dir().join("web/Twemoji.ttf"), (400.0, 400.0), false)
+			.unwrap();
+	}
+	doc
+}
+
+/// Size declared on the oracle's root element, in CSS px.
 fn size(svg: &str) -> (u32, u32) {
 	let xml = xml::Document::parse(svg).unwrap();
 	let r = xml.root_element();
@@ -93,8 +114,9 @@ fn ours(gpu: &gfx::Gpu, doc: &mut Document, w: u32, h: u32, now: f64) -> gfx::Im
 	doc.set_viewport(w as f32, h as f32, SCALE);
 	doc.update(now);
 	let mut renderer = gfx::Renderer::new(gpu);
-	let scene = doc.scene(gpu, &mut renderer).clone();
-	renderer.render_to_image(gpu, &scene, &mut doc.fonts, w * 2, h * 2, SCALE, Rgba::WHITE)
+	doc.scene(gpu, &mut renderer);
+	let (scene, fonts) = doc.last_frame();
+	renderer.render_to_image(gpu, scene, fonts, w * 2, h * 2, SCALE, Rgba::WHITE)
 }
 
 /// Native CPU rendering of `svg` over white (opaque, so its premultiplied
@@ -179,6 +201,255 @@ fn gpu() -> Option<gfx::Gpu> {
 	gpu
 }
 
+/// The same SVG source, loaded as a static media drawing instead of mounted.
+fn static_svg(gpu: &gfx::Gpu, doc: &mut Document, svg: &Svg, w: u32, h: u32) -> gfx::Image {
+	let mut scene = gfx::Scene::new();
+	svg.drawing()
+		.draw(&mut scene, gfx::Rect::new(0.0, 0.0, w as f32, h as f32), &Look::default());
+	gfx::Renderer::new(gpu).render_to_image(
+		gpu,
+		&scene,
+		&mut doc.fonts,
+		w * 2,
+		h * 2,
+		SCALE,
+		Rgba::WHITE,
+	)
+}
+
+#[test]
+fn static_and_live_svg_pixels_match() {
+	let Some(gpu) = gpu() else { return };
+	let (w, h) = size(PARITY_SVG);
+	let (mut doc, _) = document(PARITY_SVG);
+	let svg = Svg::parse(PARITY_SVG.as_bytes(), None).unwrap();
+	let live = ours(&gpu, &mut doc, w, h, 0.0);
+	let still = static_svg(&gpu, &mut doc, &svg, w, h);
+	assert_eq!((live.width, live.height), (still.width, still.height));
+	if let Some(i) = live
+		.pixels
+		.iter()
+		.zip(&still.pixels)
+		.position(|(a, b)| a != b)
+	{
+		let x = i % live.width as usize;
+		let y = i / live.width as usize;
+		panic!(
+			"static/live differ at device pixel ({x}, {y}): {:?} vs {:?}",
+			still.pixels[i], live.pixels[i]
+		);
+	}
+}
+
+#[test]
+fn transformed_svg_text_path_keeps_color_glyphs() {
+	let Some(gpu) = gpu() else { return };
+	let (w, h) = size(TEXT_ORACLE_SVG);
+	let mut doc = oracle_svg_document("geometry-text", TEXT_ORACLE_SVG);
+	let fonts = SvgFonts::of(&mut doc.fonts);
+	let svg = Svg::parse(TEXT_ORACLE_SVG.as_bytes(), Some(&fonts)).unwrap();
+	let live = ours(&gpu, &mut doc, w, h, 0.0);
+	let still = static_svg(&gpu, &mut doc, &svg, w, h);
+	for (kind, image) in [("live", live), ("static", still)] {
+		// In the rainbow's crop, require both a warm and a cyan/blue hue.
+		// This rejects missing glyphs and monochrome fallback without pinning
+		// the sampling of transformed color contours.
+		let (mut warm, mut cool) = (false, false);
+		for y in 368..image.height {
+			for x in 280..image.width {
+				let [r, g, b] = image.pixel(x, y).rgb().0;
+				warm |= r >= g && r.saturating_sub(b) > 32;
+				cool |= g.saturating_sub(r) > 24 && b.saturating_sub(r) > 24;
+			}
+		}
+		assert!(warm && cool, "{kind} transformed rainbow must retain its palette");
+	}
+}
+
+#[test]
+fn svg_inherited_font_kerning_changes_glyph_placement_pixels() {
+	let Some(gpu) = gpu() else { return };
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="150" height="128"
+		font-family="Geist" font-size="56" style="font-kerning:none" text-rendering="geometricPrecision">
+		<text x="8" y="54" style="font-kerning:normal">AVA</text>
+		<text x="8" y="118">AVA</text>
+	</svg>"#;
+	let (w, h) = size(source);
+	let (mut doc, _) = document(source);
+	let fonts = SvgFonts::of(&mut doc.fonts);
+	let svg = Svg::parse(source.as_bytes(), Some(&fonts)).unwrap();
+	let live = ours(&gpu, &mut doc, w, h, 0.0);
+	let still = static_svg(&gpu, &mut doc, &svg, w, h);
+	for (kind, image) in [("live", live), ("static", still)] {
+		let rightmost_black = |rows: std::ops::Range<usize>| {
+			image
+				.pixels
+				.chunks_exact(image.width as usize)
+				.skip(rows.start)
+				.take(rows.len())
+				.filter_map(|row| {
+					row.iter()
+						.rposition(|&pixel| pixel == Rgba8([0, 0, 0, 255]))
+				})
+				.max()
+				.expect("visible AVA")
+		};
+		assert!(rightmost_black(128..256) > rightmost_black(0..128), "{kind}: none must widen AVA");
+	}
+}
+
+#[test]
+fn svg_text_decoration_obeys_span_paint_order_without_changing_layers() {
+	let Some(gpu) = gpu() else { return };
+	let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="126"
+		font-family="Geist" font-size="64" fill="red" stroke="blue" stroke-width="12"
+		text-rendering="geometricPrecision">
+		<text x="8" y="54" text-decoration="underline" paint-order="fill"><tspan
+			fill="lime" stroke="none" paint-order="stroke">Hg</tspan></text>
+		<text x="104" y="54" text-decoration="underline" paint-order="stroke"><tspan
+			fill="lime" stroke="none" paint-order="fill">Hg</tspan></text>
+		<text x="8" y="116" text-decoration="line-through" paint-order="stroke"><tspan
+			fill="lime" stroke="none">H</tspan></text>
+	</svg>"#;
+	let (w, h) = size(source);
+	let (mut doc, _) = document(source);
+	let fonts = SvgFonts::of(&mut doc.fonts);
+	let svg = Svg::parse(source.as_bytes(), Some(&fonts)).unwrap();
+	let live = ours(&gpu, &mut doc, w, h, 0.0);
+	let still = static_svg(&gpu, &mut doc, &svg, w, h);
+	let [red, blue, lime] =
+		[Rgba8([255, 0, 0, 255]), Rgba8([0, 0, 255, 255]), Rgba8([0, 255, 0, 255])];
+	for (kind, image) in [("live", live), ("static", still)] {
+		assert_eq!(sample(&image, 28, 60), red, "{kind}: stroke then fill of underline");
+		assert_eq!(sample(&image, 124, 60), blue, "{kind}: fill then stroke of underline");
+		assert_eq!(sample(&image, 73, 62), lime, "{kind}: descender in front of underline");
+		assert_eq!(sample(&image, 16, 95), red, "{kind}: strikeout in front of H");
+	}
+}
+
+/// The CSS oracle's small, XML-compatible HTML subset. Text isn't normalized
+/// except for the whitespace between blocks, which doesn't create a box.
+fn mount_css(doc: &mut Document, parent: NodeId, node: xml::Node<'_, '_>) {
+	if node.is_text() {
+		let text = node.text().unwrap();
+		if !text.trim().is_empty() {
+			let child = doc.create_text(text);
+			doc.append(parent, child);
+		}
+		return;
+	}
+	if !node.is_element() {
+		return;
+	}
+	let tag = match node.tag_name().name() {
+		"main" => Tag::Main,
+		"div" => Tag::Div,
+		"span" => Tag::Span,
+		"style" => {
+			let errors = doc.add_sheet("oracle.css", node.text().unwrap_or_default());
+			assert!(errors.is_empty(), "{errors:?}");
+			return;
+		},
+		tag => panic!("unexpected oracle HTML element {tag}"),
+	};
+	let el = doc.create(tag);
+	for attr in node.attributes() {
+		if attr.name() == "class" {
+			for class in attr.value().split_ascii_whitespace() {
+				doc.add_class(el, class);
+			}
+		} else {
+			doc.set_attr(el, attr.name(), attr.value().to_owned());
+		}
+	}
+	doc.append(parent, el);
+	for child in node.children() {
+		mount_css(doc, el, child);
+	}
+}
+
+fn write_oracle_image(out: &Path, name: &str, image: &gfx::Image) {
+	stencil_image::write_png(
+		&out.join(format!("{name}.png")),
+		image.width,
+		image.height,
+		&image.pixels,
+	)
+	.unwrap();
+}
+
+fn write_oracle_rects(out: &Path, name: &str, source: &str, doc: &mut Document) {
+	let xml = xml::Document::parse(source).unwrap();
+	let mut rects = String::new();
+	for el in xml
+		.descendants()
+		.filter(|n| n.attribute("data-measure").is_some())
+	{
+		let id = el.attribute("id").unwrap();
+		let nodes = doc.query_all(&format!("#{id}")).unwrap();
+		let &[node] = nodes.as_slice() else {
+			panic!("expected exactly one #{id}")
+		};
+		let gfx::Rect { x, y, w, h } = doc.rect(node);
+		writeln!(rects, "{id}\t{x}\t{y}\t{w}\t{h}").unwrap();
+	}
+	std::fs::write(out.join(format!("{name}.rects.tsv")), rects).unwrap();
+}
+
+#[test]
+#[ignore = "capture with bun tools/ref/capture.ts --oracle"]
+fn native_browser_oracle() {
+	let gpu = gfx::Gpu::new().expect("native oracle needs a GPU");
+	let root = std::env::var_os("STENCIL_ORACLE_OUT").expect("set STENCIL_ORACLE_OUT");
+	let root = Path::new(&root);
+	let live = root.join("live");
+	let still = root.join("static");
+	let cpu = root.join("raster");
+	for dir in [&live, &still, &cpu] {
+		std::fs::create_dir_all(dir).unwrap();
+	}
+
+	let mut css = Document::new();
+	css.fonts
+		.add_face("Geist", &fonts_dir().join("GeistVariable.ttf"), (100.0, 900.0), false)
+		.unwrap();
+	let body = css.body();
+	let html = xml::Document::parse(CSS_ORACLE).unwrap();
+	mount_css(&mut css, body, html.root_element());
+	let (w, h) = size(CSS_ORACLE);
+	write_oracle_image(&live, "css", &ours(&gpu, &mut css, w, h, 0.0));
+	write_oracle_rects(&live, "css", CSS_ORACLE, &mut css);
+
+	for &(name, source) in SVG_ORACLE_CASES {
+		let (w, h) = size(source);
+		let mut doc = oracle_svg_document(name, source);
+		write_oracle_image(&live, name, &ours(&gpu, &mut doc, w, h, 0.0));
+		write_oracle_rects(&live, name, source, &mut doc);
+		let fonts = SvgFonts::of(&mut doc.fonts);
+		let svg = Svg::parse(source.as_bytes(), Some(&fonts)).unwrap();
+		write_oracle_image(&still, name, &static_svg(&gpu, &mut doc, &svg, w, h));
+		let image = svg
+			.rasterize(&RasterOptions {
+				target: Target::Scale(SCALE),
+				background: Some(Rgba::WHITE.to_rgba8()),
+				..RasterOptions::default()
+			})
+			.unwrap();
+		let pixels: Vec<_> = image
+			.pixels
+			.into_iter()
+			.map(|pixel| pixel.unpremultiply())
+			.collect();
+		stencil_image::write_png(
+			&cpu.join(format!("{name}.png")),
+			image.width,
+			image.height,
+			&pixels,
+		)
+		.unwrap();
+	}
+}
+
 /// The page's thread link: a gradient-stroked cubic with a `pathLength`
 /// dash progress, its blurred glow, and the end dot.
 const THREAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140" viewBox="0 0 480 280">
@@ -207,6 +478,28 @@ fn thread_gradient_dash_and_glow() {
 			r#"<defs><filter id="blur" filterUnits="userSpaceOnUse" x="-100" y="-100" width="700" height="500"><feGaussianBlur stdDeviation="3"/></filter>"#,
 		);
 	check(&gpu, "thread", THREAD, &refsvg, 0.0, 0.3, 8.0);
+}
+
+#[test]
+fn live_filter_binds_the_same_image_slot_for_each_reference() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="38" height="16">
+<defs>
+	<filter id="effect" filterUnits="userSpaceOnUse" x="0" y="0" width="12" height="12">
+		<feImage href="#source"/>
+	</filter>
+</defs>
+<g transform="translate(2 2)">
+	<rect id="source" width="12" height="12" fill="#e02030" filter="url(#effect)"/>
+</g>
+<g transform="translate(22 2)">
+	<rect width="12" height="12" fill="#3040e0" filter="url(#effect)"/>
+</g>
+</svg>"##;
+	let (mut doc, _) = document(svg);
+	let image = ours(&gpu, &mut doc, 38, 16, 0.0);
+	assert_eq!(sample(&image, 8, 8), Rgba8::new(255, 255, 255, 255));
+	assert_eq!(sample(&image, 28, 8), Rgba8::new(224, 32, 48, 255));
 }
 
 #[test]
@@ -487,6 +780,85 @@ fn hit_testing_follows_geometry() {
 	assert_ne!(hit(30.0, 20.0), Some(off), "pointer-events: none");
 }
 
+#[test]
+fn inline_svg_styles_follow_text_and_document_order() {
+	let mut ui = stencil_ui::Ui::<()>::new();
+	let body = ui.body();
+	let target = ui.create(Tag::Div);
+	ui.append(body, target);
+	let mounted = stencil_ui::ui!(&mut ui, body => <svg>
+		<style ref=first>"div { opacity: 0.25 }"</style>
+		<style ref=second>"div { opacity: 0.5 }"</style>
+	</svg>);
+	let opacity = |ui: &mut stencil_ui::Ui<()>| {
+		ui.flush();
+		ui.node(target).style().computed.number(Property::Opacity)
+	};
+
+	assert_eq!(opacity(&mut ui), Some(0.5), "the SVG sheet styles HTML");
+	ui.set_text(mounted.second, "div { opacity: 0.75 }");
+	assert_eq!(opacity(&mut ui), Some(0.75));
+	ui.insert_before(mounted.root, mounted.second, Some(mounted.first));
+	assert_eq!(opacity(&mut ui), Some(0.25), "tree order, not creation order");
+	let wrapper = ui.create(Tag::SvgElement(SvgElement::G));
+	ui.append(mounted.root, wrapper);
+	ui.append(wrapper, mounted.first);
+	let css = ui.children(mounted.first)[0];
+	ui.detach(wrapper);
+	assert_eq!(opacity(&mut ui), Some(0.75), "detaching a style-bearing subtree drops its sheet");
+	ui.set_text(css, "div { opacity: 0.125 }");
+	assert_eq!(opacity(&mut ui), Some(0.75), "detached text does not reach the document");
+	ui.append(mounted.root, wrapper);
+	assert_eq!(opacity(&mut ui), Some(0.125), "reattach publishes the new source");
+	ui.append(target, css);
+	assert_eq!(opacity(&mut ui), Some(0.75), "moving text out of style removes the sheet");
+	ui.append(mounted.first, css);
+	assert_eq!(opacity(&mut ui), Some(0.125), "moving text back restores the sheet");
+	ui.detach(mounted.root);
+	assert_eq!(opacity(&mut ui), Some(1.0), "an ancestor disconnects both sheets");
+	ui.append(body, mounted.root);
+	assert_eq!(opacity(&mut ui), Some(0.125));
+	ui.clear_children(mounted.root);
+	assert_eq!(opacity(&mut ui), Some(1.0));
+}
+
+#[test]
+fn live_svg_switch_fits_a_cached_image_and_hits_its_ink() {
+	let Some(gpu) = gpu() else { return };
+	let svg = r#"<svg width="48" height="32">
+		<switch>
+			<rect requiredExtensions="not-supported" width="48" height="32" fill="blue"/>
+			<image x="8" y="2" width="32" height="24" href="data:image/svg+xml,%3Csvg%20width=%2220%22%20height=%2210%22%3E%3Crect%20width=%2220%22%20height=%2210%22%20fill=%22red%22/%3E%3C/svg%3E"/>
+		</switch>
+	</svg>"#;
+	let (mut doc, root) = document(svg);
+	let branch = doc.children(root)[0];
+	let image = doc.children(branch)[1];
+	let rendered = ours(&gpu, &mut doc, 48, 32, 0.0);
+	assert_eq!(sample(&rendered, 24, 14), Rgba8([255, 0, 0, 255]));
+	assert_eq!(sample(&rendered, 24, 3), Rgba8([255, 255, 255, 255]));
+	assert_eq!(doc.hit_test(24.0, 14.0), Some(image));
+	assert_eq!(doc.hit_test(24.0, 3.0), Some(root));
+}
+
+#[test]
+fn live_svg_embedded_png_draws_without_a_url_loader() {
+	let Some(gpu) = gpu() else { return };
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[Rgba8([0, 0, 255, 255])], &mut png).unwrap();
+	let mut svg = String::from(
+		r#"<svg width="20" height="10"><image x="2" width="8" height="8" href="data:image/png,"#,
+	);
+	for byte in png {
+		write!(svg, "%{byte:02X}").unwrap();
+	}
+	svg.push_str(r#""/></svg>"#);
+	let (mut doc, _) = document(&svg);
+	let rendered = ours(&gpu, &mut doc, 20, 10, 0.0);
+	assert_eq!(sample(&rendered, 5, 4), Rgba8([0, 0, 255, 255]));
+	assert_eq!(sample(&rendered, 15, 4), Rgba8([255, 255, 255, 255]));
+}
+
 /// `ui!` creates SVG elements by their SVG names.
 #[test]
 fn ui_macro_builds_svg_elements() {
@@ -511,9 +883,9 @@ fn ui_macro_builds_svg_elements() {
 		</svg>
 	);
 	assert_eq!(ui.node(r.svg).tag(), Some(Tag::Svg));
-	assert_eq!(ui.node(r.grad).tag(), Some(Tag::LinearGradient));
-	assert_eq!(ui.node(r.path).tag(), Some(Tag::Path));
-	assert_eq!(Tag::LinearGradient.name(), "linearGradient");
+	assert_eq!(ui.node(r.grad).tag(), Some(Tag::SvgElement(SvgElement::LinearGradient)));
+	assert_eq!(ui.node(r.path).tag(), Some(Tag::SvgElement(SvgElement::Path)));
+	assert_eq!(Tag::SvgElement(SvgElement::LinearGradient).name(), "linearGradient");
 }
 
 /// `filter: blur()` on a shape inside a translucent group scales with the
@@ -799,7 +1171,7 @@ fn svg_tspan_positions_baselines_and_glyph_strokes() {
 		.children(text)
 		.iter()
 		.copied()
-		.find(|&node| doc.node(node).tag() == Some(Tag::Tspan))
+		.find(|&node| doc.node(node).tag() == Some(Tag::SvgElement(SvgElement::Tspan)))
 		.unwrap();
 	let bounds = doc.rect(span);
 	assert!(!bounds.is_empty(), "the positioned span has its own bounds");

@@ -105,11 +105,13 @@ pub struct Changes {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Highlight {
 	/// Its box, view points.
-	pub rect:  DRect,
+	pub rect:     DRect,
+	/// The selection belongs to a vertical line.
+	pub vertical: bool,
 	/// It holds the range's start.
-	pub start: bool,
+	pub start:    bool,
 	/// It holds the range's end.
-	pub end:   bool,
+	pub end:      bool,
 }
 
 impl Document {
@@ -445,7 +447,12 @@ impl Document {
 		let byte = utf16_to_byte(&field.text, at);
 		let line = line_of(lines, byte);
 		let rect = line.rect.as_drect();
-		DRect { x: x_at(line, byte), y: rect.y, w: caret.w, h: rect.h }
+		let at = inline_at(line, byte);
+		if line.vertical {
+			DRect { x: rect.x, y: at, w: rect.w, h: caret.h.min(caret.w) }
+		} else {
+			DRect { x: at, y: rect.y, w: caret.w, h: rect.h }
+		}
 	}
 
 	/// The rect of UTF-16 `start..end` on the line where it starts.
@@ -464,19 +471,22 @@ impl Document {
 	/// The highlight of UTF-16 `start..end`: one rect per line it covers.
 	pub fn highlights(&self, start: usize, end: usize) -> Vec<Highlight> {
 		let Some((field, lines)) = self.geometry() else {
-			return vec![Highlight { rect: self.caret(), start: true, end: true }];
+			let rect = self.caret();
+			return vec![Highlight { rect, vertical: rect.w > rect.h, start: true, end: true }];
 		};
 		let (from, to) = (utf16_to_byte(&field.text, start), utf16_to_byte(&field.text, end));
 		if from >= to {
-			return vec![Highlight { rect: self.caret_rect(start), start: true, end: true }];
+			let vertical = line_of(lines, from).vertical;
+			return vec![Highlight { rect: self.caret_rect(start), vertical, start: true, end: true }];
 		}
 		let mut rects: Vec<Highlight> = lines
 			.iter()
 			.filter(|line| start_of(line) < to && end_of(line) > from)
 			.map(|line| Highlight {
-				rect:  span(line, from.max(start_of(line)), to.min(end_of(line))),
-				start: false,
-				end:   false,
+				rect:     span(line, from.max(start_of(line)), to.min(end_of(line))),
+				vertical: line.vertical,
+				start:    false,
+				end:      false,
 			})
 			.collect();
 		if let Some(first) = rects.first_mut() {
@@ -504,11 +514,12 @@ impl Document {
 		} else {
 			at
 		};
-		let line = nearest_line(lines, at.y);
+		let line = nearest_line(lines, at);
+		let at = if line.vertical { at.y } else { at.x };
 		let (byte, _) = line
 			.stops
 			.iter()
-			.min_by(|a, b| (a.1 - at.x).abs().total_cmp(&(b.1 - at.x).abs()))
+			.min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
 			.copied()
 			.unwrap_or_default();
 		to_utf16(&field.text, byte)
@@ -521,10 +532,19 @@ impl Document {
 		let Some((field, lines)) = self.geometry() else {
 			return self.selection();
 		};
-		let stops = &nearest_line(lines, at.y).stops;
+		let line = nearest_line(lines, at);
+		let at = if line.vertical { at.y } else { at.x };
+		let stops = &line.stops;
 		let index = stops
-			.iter()
-			.rposition(|&(_, x)| x <= at.x)
+			.windows(2)
+			.position(|pair| {
+				let (a, b) = (pair[0].1, pair[1].1);
+				a.min(b) <= at && at < a.max(b)
+			})
+			.or_else(|| {
+				(!stops.is_empty() && (at - stops[0].1).abs() > (at - stops[stops.len() - 1].1).abs())
+					.then(|| stops.len().saturating_sub(2))
+			})
 			.unwrap_or(0)
 			.min(stops.len().saturating_sub(2));
 		let start = stops.get(index).map_or_default(|stop| stop.0);
@@ -618,19 +638,16 @@ fn line_of(lines: &[TextLine], at: usize) -> &TextLine {
 		.unwrap_or(&lines[0])
 }
 
-/// The line whose box is nearest `y` (the one containing it, else the
-/// closest). `lines` is not empty.
-fn nearest_line(lines: &[TextLine], y: f64) -> &TextLine {
+/// The line nearest the point along its block axis. `lines` is not empty.
+fn nearest_line(lines: &[TextLine], at: DVec2) -> &TextLine {
 	let distance = |line: &TextLine| {
 		let rect = line.rect.as_drect();
-		let (top, bottom) = (rect.y, rect.y + rect.h);
-		if y < top {
-			top - y
-		} else if y > bottom {
-			y - bottom
+		let (p, min, max) = if line.vertical {
+			(at.x, rect.x, rect.right())
 		} else {
-			0.0
-		}
+			(at.y, rect.y, rect.bottom())
+		};
+		(min - p).max(p - max).max(0.0)
 	};
 	lines
 		.iter()
@@ -638,23 +655,35 @@ fn nearest_line(lines: &[TextLine], y: f64) -> &TextLine {
 		.unwrap_or(&lines[0])
 }
 
-/// The x of the character edge at byte `at` on `line` (the edge before the
-/// character containing it; the line's right edge past its end).
-fn x_at(line: &TextLine, at: usize) -> f64 {
+/// The inline coordinate before the character at byte `at` on `line`.
+fn inline_at(line: &TextLine, at: usize) -> f64 {
 	line
 		.stops
 		.iter()
 		.take_while(|stop| stop.0 <= at)
 		.last()
 		.or_else(|| line.stops.first())
-		.map_or_else(|| f64::from(line.rect.x), |stop| stop.1)
+		.map_or_else(
+			|| {
+				f64::from(if line.vertical {
+					line.rect.y
+				} else {
+					line.rect.x
+				})
+			},
+			|stop| stop.1,
+		)
 }
 
 /// The box of bytes `from..to` on `line`.
 fn span(line: &TextLine, from: usize, to: usize) -> DRect {
-	let (a, b) = (x_at(line, from), x_at(line, to));
+	let (a, b) = (inline_at(line, from), inline_at(line, to));
 	let rect = line.rect.as_drect();
-	DRect { x: a.min(b), y: rect.y, w: (b - a).abs(), h: rect.h }
+	if line.vertical {
+		DRect { x: rect.x, y: a.min(b), w: rect.w, h: (b - a).abs() }
+	} else {
+		DRect { x: a.min(b), y: rect.y, w: (b - a).abs(), h: rect.h }
+	}
 }
 
 /// `text`'s length in UTF-16 units.
@@ -693,7 +722,11 @@ mod tests {
 					.collect();
 				stops.push((end, x(end)));
 				let y = 50.0 + 20.0 * row as f64;
-				TextLine { rect: DRect { x: 100.0, y, w: x(end) - 100.0, h: 20.0 }.as_rect(), stops }
+				TextLine {
+					rect: DRect { x: 100.0, y, w: x(end) - 100.0, h: 20.0 }.as_rect(),
+					vertical: false,
+					stops,
+				}
 			})
 			.collect();
 		TextInput {
@@ -927,9 +960,10 @@ mod tests {
 		let rects = doc.highlights(4, 13);
 		assert_eq!(rects.len(), 3);
 		assert_eq!(rects[0], Highlight {
-			rect:  DRect { x: 140.0, y: 50.0, w: 20.0, h: 20.0 },
-			start: true,
-			end:   false,
+			rect:     DRect { x: 140.0, y: 50.0, w: 20.0, h: 20.0 },
+			vertical: false,
+			start:    true,
+			end:      false,
 		});
 		assert_eq!(rects[1].rect, DRect { x: 100.0, y: 70.0, w: 50.0, h: 20.0 });
 		assert_eq!((rects[2].rect.w, rects[2].end), (10.0, true));

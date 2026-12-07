@@ -6,7 +6,7 @@ use stencil_path::{LineCap, LineJoin, PathBuilder, Polylines, StrokeStyle};
 use super::{
 	Bounds, ClipStep, GradientStep, GroupKind, GroupStep, Host, ImageStep, MaskStep, PatternStep,
 	Placement, PointerEvents as Pointer, ResolvedFilter, Shape, ShapeStep, Shaper, Sink, StyleColor,
-	TextCluster, TextStep, stroke_padding, walk::stroke_pad,
+	TextCluster, TextStep, TransformReference, stroke_padding, walk::stroke_pad,
 };
 use crate::{
 	ColorGlyph, FillRule, Font, FontFamily, PathSink,
@@ -58,21 +58,44 @@ impl<S: Shaper + ?Sized> Shaper for BorrowedShaper<'_, S> {
 
 /// Measures the root or a particular node without building a scene tree.
 pub struct BoundsSink<N> {
-	target:   Option<N>,
-	measured: Bounds,
-	outline:  PathBuilder,
+	target:     Option<N>,
+	client_box: bool,
+	measured:   Bounds,
+	outline:    PathBuilder,
+	reference:  Option<TransformReference>,
 }
 
 impl<N> Default for BoundsSink<N> {
 	fn default() -> Self {
-		Self { target: None, measured: Bounds::default(), outline: PathBuilder::default() }
+		Self {
+			target:     None,
+			client_box: false,
+			measured:   Bounds::default(),
+			outline:    PathBuilder::default(),
+			reference:  None,
+		}
 	}
 }
 
 impl<N> BoundsSink<N> {
+	pub(super) fn reference(reference: TransformReference) -> Self {
+		Self { reference: Some(reference), ..Self::default() }
+	}
+
+	fn measures_stroke_box(&self) -> bool {
+		self.reference == Some(TransformReference::Stroke)
+	}
+
 	/// Measures the visible scene of the specified node, in output coordinates.
 	pub fn for_node(node: N) -> Self {
 		Self { target: Some(node), ..Self::default() }
+	}
+
+	/// Measures a DOM client rect: the element's local object bounding box
+	/// projected into output space, not the tight bounds of its projected
+	/// curves.
+	pub fn client_rect(node: N) -> Self {
+		Self { target: Some(node), client_box: true, ..Self::default() }
 	}
 
 	/// Returns the measured node's bounds after evaluation; absent components
@@ -133,13 +156,15 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 			content.local.ink = Some(rect);
 			content.world.ink = Some(rect.transform(world));
 		}
-		for clip in [step.clip, step.viewport_clip.map(Some), step.mask.map(Some)]
-			.into_iter()
-			.flatten()
-		{
-			content.local.ink = intersection(content.local.ink, clip);
-			content.world.ink =
-				intersection(content.world.ink, clip.map(|rect| rect.transform(world)));
+		if self.reference.is_none() {
+			for clip in [step.clip, step.viewport_clip.map(Some), step.mask.map(Some)]
+				.into_iter()
+				.flatten()
+			{
+				content.local.ink = intersection(content.local.ink, clip);
+				content.world.ink =
+					intersection(content.world.ink, clip.map(|rect| rect.transform(world)));
+			}
 		}
 		if matches!(step.kind, GroupKind::Resource | GroupKind::Instance) {
 			content.target = Bounds::default();
@@ -148,6 +173,9 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 			&& !matches!(step.kind, GroupKind::Anonymous | GroupKind::Resource)
 		{
 			content.target = content.world;
+			if self.client_box {
+				content.target.object = content.local.object.map(|rect| rect.transform(world));
+			}
 		}
 		if step.kind == GroupKind::Root {
 			self.measured = if self.target.is_none() {
@@ -174,7 +202,9 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 	) {
 		let local = shape_bounds(&step);
 		let map = step.placement.world;
-		let object = if map == Affine2::IDENTITY {
+		let object = if self.client_box {
+			None
+		} else if map == Affine2::IDENTITY {
 			Some(step.bounds)
 		} else if map.matrix2.x_axis.y == 0.0 && map.matrix2.y_axis.x == 0.0 {
 			Some(step.bounds.transform(&map))
@@ -184,7 +214,12 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 			self.outline.transform(&map);
 			self.outline.tight_bounds()
 		};
-		let ink = if !step.visible {
+		let ink = if self.measures_stroke_box() {
+			step
+				.pen
+				.as_ref()
+				.and_then(|pen| step.path.stroke_bounds(pen, map))
+		} else if !step.visible {
 			None
 		} else if let Some(stroke) = &step.stroke {
 			let pad = stroke_pad(step.kind, &stroke.style);
@@ -211,7 +246,14 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 		step: ImageStep<H::Image>,
 	) {
 		let rect = Rect::new(0.0, 0.0, step.size.w, step.size.h);
-		let bounds = Bounds { object: Some(rect), ink: step.visible.then_some(rect) };
+		let bounds = Bounds {
+			object: Some(if self.reference.is_some() {
+				step.object_box
+			} else {
+				rect
+			}),
+			ink:    (step.visible && self.reference.is_none()).then_some(rect),
+		};
 		merge(&mut content.local, transform(bounds, step.placement.local));
 		merge(&mut content.world, transform(bounds, step.placement.world));
 	}
@@ -263,6 +305,10 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 		true
 	}
 
+	fn reference_strokes(&self) -> bool {
+		self.measures_stroke_box()
+	}
+
 	fn text(
 		&mut self,
 		host: &H,
@@ -271,17 +317,41 @@ impl<H: Host> Sink<H> for BoundsSink<H::Node> {
 		step: &TextStep<'_, H::Node, ()>,
 		_shaping: &mut Self::Shaping<'_>,
 	) {
+		let mut span_box = Bounds::default();
 		for cluster in step.clusters() {
-			let local = text_cluster_bounds(&cluster, step.placement.local, false);
-			let world = text_cluster_bounds(&cluster, step.placement.world, true);
+			let local = text_cluster_bounds(&cluster, step.placement.local, false, true);
+			let world = if self.measures_stroke_box() {
+				let frame = step.placement.world * cluster.placement;
+				let bounds = cluster.bounds();
+				Bounds {
+					object: Some(bounds.transform(&frame)),
+					ink:    cluster
+						.span
+						.stroke
+						.as_ref()
+						.map(|stroke| bounds.outset(stroke.style.width * 0.5).transform(&frame)),
+				}
+			} else {
+				text_cluster_bounds(&cluster, step.placement.world, true, true)
+			};
 			merge(&mut content.local, local);
 			merge(&mut content.world, world);
 			if let Some(target) = self.target
 				&& target != node
 				&& contains_span(host, node, target, cluster.source.node)
 			{
-				merge(&mut content.target, world);
+				if self.client_box {
+					merge(&mut span_box, Bounds { ink: None, ..local });
+					merge(&mut content.target, Bounds { object: None, ..world });
+				} else {
+					merge(&mut content.target, world);
+				}
 			}
+		}
+		if self.client_box {
+			// A text descendant has no group of its own. Project its union
+			// of local cells once, just as for the outer <text> element.
+			merge(&mut content.target, transform(span_box, step.placement.world));
 		}
 	}
 }
@@ -503,7 +573,10 @@ impl<H: Host> Sink<H> for HitTestSink {
 		_shaping: &mut Self::Shaping<'_>,
 	) {
 		for cluster in step.clusters() {
-			merge(&mut content.bounds, text_cluster_bounds(&cluster, step.placement.local, false));
+			merge(
+				&mut content.bounds,
+				text_cluster_bounds(&cluster, step.placement.local, false, false),
+			);
 			let mode = cluster.source.pointer_events;
 			let visible = cluster.span.visible;
 			if step.clip_only && !visible
@@ -515,6 +588,7 @@ impl<H: Host> Sink<H> for HitTestSink {
 				&& matches!(mode, Pointer::VisiblePainted | Pointer::Painted)
 				&& cluster.span.fill.is_none()
 				&& cluster.span.stroke.is_none()
+				&& cluster.span.ink.stroke.is_none()
 			{
 				continue;
 			}
@@ -545,7 +619,12 @@ fn contains_span<H: Host>(host: &H, text: H::Node, target: H::Node, mut span: H:
 	false
 }
 
-fn text_cluster_bounds<N>(cluster: &TextCluster<'_, N, ()>, map: Affine2, world: bool) -> Bounds {
+fn text_cluster_bounds<N>(
+	cluster: &TextCluster<'_, N, ()>,
+	map: Affine2,
+	world: bool,
+	include_css_ink: bool,
+) -> Bounds {
 	let cell = cluster.bounds();
 	let transform = map * cluster.placement;
 	let object = cell.transform(&transform);
@@ -566,16 +645,18 @@ fn text_cluster_bounds<N>(cluster: &TextCluster<'_, N, ()>, map: Affine2, world:
 			};
 			ink = Some(ink.map_or(bounds, |previous| union(previous, bounds)));
 		}
-		for quad in cluster.decorations() {
-			let (decoration_fill, decoration_stroke) = span.decoration_paint(quad.line);
+		if include_css_ink
+			&& (span.ink.stroke.is_some() || !span.ink.shadows.is_empty() && ink.is_some())
+		{
+			let source = cell
+				.outset(span.font_size + span.ink.stroke_pad())
+				.transform(&transform);
+			ink = Some(ink.map_or(source, |previous| union(previous, source)));
+		}
+		for decoration in cluster.decorations() {
+			let (decoration_fill, decoration_stroke) = span.decoration_paint(decoration.line);
 			if decoration_fill.is_some() || decoration_stroke.is_some() {
-				let mut points = quad
-					.points
-					.map(|point| map.transform_point2(point))
-					.into_iter();
-				let first = points.next().expect("a decoration has four corners");
-				let (min, max) = points.fold((first, first), |(min, max), p| (min.min(p), max.max(p)));
-				let mut bounds = Rect::from_corners(min, max);
+				let mut bounds = decoration.bounds(map);
 				if let Some(stroke) = decoration_stroke {
 					let scale = if world && stroke.viewport_space {
 						1.0
@@ -588,6 +669,13 @@ fn text_cluster_bounds<N>(cluster: &TextCluster<'_, N, ()>, map: Affine2, world:
 			}
 		}
 	}
+	let ink = ink.map(|rect| {
+		if include_css_ink {
+			span.ink.shadow_bounds_in(rect, map)
+		} else {
+			rect
+		}
+	});
 	Bounds { object: Some(object), ink }
 }
 

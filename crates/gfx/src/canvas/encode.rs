@@ -109,9 +109,12 @@ impl Canvas {
 			return false;
 		}
 		self.bufs.turbulence_passes.is_empty()
-			&& self.bufs.ops.iter().all(|op| {
-				matches!(op, Op::Pass { target, clear, draws, .. }
-					if self.idle_pass(*target, clear.is_some(), draws))
+			&& self.bufs.ops.iter().all(|op| match op {
+				Op::Pass { target, clear, draws, .. } => {
+					self.idle_pass(*target, clear.is_some(), draws)
+				},
+				Op::Blend { target, rect, .. } => self.blend_rects(*target, *rect).next().is_none(),
+				_ => false,
 			})
 	}
 
@@ -137,6 +140,25 @@ impl Canvas {
 		!self.is_render_target(target)
 			|| self.partial(target).is_some_and(<[_]>::is_empty)
 			|| (!clear && draws.is_empty())
+	}
+
+	/// The part of the blend's read/write region being redrawn this frame.
+	pub(super) fn blend_rects(
+		&self,
+		target: Tex,
+		rect: [u32; 4],
+	) -> impl Iterator<Item = [u32; 4]> + '_ {
+		let partial = self.partial(target);
+		let [x, y, w, h] = rect;
+		partial
+			.into_iter()
+			.flatten()
+			.filter_map(move |&[rx, ry, rw, rh]| {
+				let lo = [rx.max(x), ry.max(y)];
+				let hi = [(rx + rw).min(x + w), (ry + rh).min(y + h)];
+				(hi[0] > lo[0] && hi[1] > lo[1]).then(|| [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]])
+			})
+			.chain(partial.is_none().then_some(rect))
 	}
 
 	/// Writes the plan's streams. A composite-only replay keeps capacities
@@ -314,6 +336,9 @@ impl Canvas {
 					// shadow).
 					continue;
 				},
+				Op::Blend { target, rect, .. } if self.blend_rects(*target, *rect).next().is_none() => {
+					continue;
+				},
 				Op::Copy { .. } => None,
 				_ => {
 					let Some(frame) = frame else {
@@ -392,14 +417,75 @@ impl Canvas {
 						);
 					}
 				},
-				(Op::Filter { target, extent, params, src, aux, kind }, Some(frame)) => {
+				(
+					Op::Blend { target, extent, globals, scratch, rect, source, mode, comp },
+					Some(frame),
+				) => {
+					let resolved = self.texture_of(env, *target);
+					for r in self.blend_rects(*target, *rect) {
+						commands.copy(&TextureCopy {
+							src:    resolved,
+							src_at: [r[0], r[1]],
+							dst:    self.texture_of(env, *scratch),
+							dst_at: [r[0] - rect[0], r[1] - rect[1]],
+							size:   [r[2], r[3]],
+							layers: 1,
+						});
+					}
+					let msaa = self.targets.msaa_ops.get(i).copied().flatten();
+					let (raster, color, resolve) = if let Some(m) = msaa {
+						let raster = env.sh.pipes.passes();
+						let shadow = &self.targets.shadows[m.shadow].texture;
+						if m.unresolve {
+							self.unresolve(env, commands, raster, shadow, *target, stamp);
+							passes += 1;
+						}
+						(raster, shadow, Some(resolved))
+					} else {
+						(base, resolved, None)
+					};
+					let mut pass = commands.pass(&PassDesc {
+						resolve,
+						area: Some(*rect),
+						stamp: stamp.take(),
+						..PassDesc::new("stencil blend", color, Load::Load)
+					});
+					passes += 1;
+					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
+					pass.pipeline(raster.pipeline(Pipe::Comp(*mode)));
+					pass.bind(0, &frame.main, &[*globals]);
+					pass.bind(1, self.bind_of(env, *source), &[]);
+					pass.bind(2, self.bind_of(env, *scratch), &[]);
+					for r in self.blend_rects(*target, *rect) {
+						pass.scissor(r);
+						pass.draw(0..4, *comp..*comp + 1);
+						draws_issued += 1;
+					}
+				},
+				(
+					Op::Filter { target, extent, params, src, aux, .. }
+					| Op::Graph { target, extent, params, src, aux, .. },
+					Some(frame),
+				) => {
 					if !self.is_render_target(*target) {
 						debug_assert!(false, "planned filter renders into unresolved target {target:?}");
 						continue;
 					}
+					debug_assert!(*target != *src && *target != *aux, "filter attachment feedback");
 					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
 					passes += 1;
-					pass.pipeline(env.sh.pipes.filter(*kind));
+					match op {
+						Op::Filter { kind, .. } => pass.pipeline(env.sh.pipes.filter(*kind)),
+						Op::Graph { scissor, .. } => {
+							if scissor[2] == 0 || scissor[3] == 0 {
+								// The graph result is still read as transparent.
+								continue;
+							}
+							pass.pipeline(env.sh.pipes.graph_filter(&self.device));
+							pass.scissor(*scissor);
+						},
+						_ => unreachable!(),
+					}
 					pass.bind(0, &frame.filter, &[*params]);
 					pass.bind(1, self.bind_of(env, *src), &[]);
 					pass.bind(2, self.bind_of(env, *aux), &[]);

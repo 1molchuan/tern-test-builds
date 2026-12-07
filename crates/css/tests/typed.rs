@@ -5,7 +5,8 @@ use stencil_css::{DeclValue, Length, Property, TransformFn, Value, parse_inline}
 
 /// The value `css` declares for `property`.
 fn parsed(property: Property, css: &str) -> Value {
-	let (declarations, errors) = parse_inline(&format!("{}:{css}", property.name()));
+	let mut errors = Vec::new();
+	let declarations = parse_inline(&format!("{}:{css}", property.name()), Some(&mut errors));
 	assert!(errors.is_empty(), "{css}: {errors:?}");
 	match declarations.as_slice() {
 		[d] if d.property == property => match &d.value {
@@ -72,7 +73,8 @@ fn filter_amounts_reject_negative_values_but_accept_extended_ranges() {
 	for function in ["brightness", "contrast", "grayscale", "invert", "opacity", "saturate", "sepia"]
 	{
 		for amount in ["-0.1", "-10%"] {
-			let (_, errors) = parse_inline(&format!("filter:{function}({amount})"));
+			let mut errors = Vec::new();
+			let _ = parse_inline(&format!("filter:{function}({amount})"), Some(&mut errors));
 			assert!(!errors.is_empty(), "{function}({amount}) must be invalid");
 		}
 		// Upper bounds are applied at use/interpolation time, not rejected.

@@ -19,6 +19,7 @@ use crate::{
 
 /// The element's `transition-*` lists (durations and delays in seconds).
 pub struct Settings<'a> {
+	style:     &'a ComputedStyle,
 	/// `transition-property`.
 	targets:   &'a [TransitionTarget],
 	/// `transition-duration`.
@@ -48,13 +49,14 @@ impl<'a> Settings<'a> {
 			}
 		};
 		Self {
-			targets:   match style.get(Property::TransitionProperty) {
+			style,
+			targets: match style.get(Property::TransitionProperty) {
 				Value::TransitionProperties(t) => &t[..],
 				_ => &[],
 			},
 			durations: times(Property::TransitionDuration),
-			delays:    times(Property::TransitionDelay),
-			easings:   match style.get(Property::TransitionTimingFunction) {
+			delays: times(Property::TransitionDelay),
+			easings: match style.get(Property::TransitionTimingFunction) {
 				Value::Timings(t) => &t[..],
 				_ => &[],
 			},
@@ -84,16 +86,22 @@ impl<'a> Settings<'a> {
 		self
 			.targets
 			.iter()
-			.rposition(|t| covers(t, property))
+			.rposition(|t| covers(t, property, self.style))
 			.map(|i| self.at(i))
 	}
 }
 
 /// Whether a `transition-property` item covers longhand `property`.
-fn covers(target: &TransitionTarget, property: Property) -> bool {
+fn covers(target: &TransitionTarget, property: Property, style: &ComputedStyle) -> bool {
 	match target {
 		TransitionTarget::All => property.animatable(),
-		TransitionTarget::Property(p) => *p == property || p.longhands().contains(&property),
+		TransitionTarget::Property(p) => {
+			style.physical_property(*p) == property
+				|| p
+					.longhands()
+					.iter()
+					.any(|&p| style.physical_property(p) == property)
+		},
 		TransitionTarget::None | TransitionTarget::Unknown(_) => false,
 	}
 }
@@ -213,8 +221,10 @@ pub fn update(
 		i += 1;
 	}
 
-	// Changed covered properties without a running transition.
+	// Changed covered properties without a running transition. Store effects
+	// on canonical longhands, including when a shorthand names logical ones.
 	let mut consider = |p: Property, anim: &mut NodeAnim| {
+		let p = new.physical_property(p);
 		if !p.animatable() || seen.insert(p) {
 			return;
 		}
@@ -246,7 +256,9 @@ pub fn update(
 		match target {
 			TransitionTarget::All => {
 				for &p in Property::all_longhands() {
-					consider(p, anim);
+					if !p.is_logical() {
+						consider(p, anim);
+					}
 				}
 			},
 			TransitionTarget::Property(q) if q.is_shorthand() => {

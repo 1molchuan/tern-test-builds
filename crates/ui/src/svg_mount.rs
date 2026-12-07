@@ -2,12 +2,14 @@
 
 use std::borrow::Cow;
 
+use smallvec::SmallVec;
 use stencil_encoding::hex;
 use stencil_math::Size;
 use stencil_svg::{
+	eval::{Element, MAX_DEPTH},
 	units::{parse_href_id, parse_url_id},
-	xml,
 };
+use stencil_xml as xml;
 
 use crate::{Document, NodeId, Tag, css};
 
@@ -32,14 +34,14 @@ pub enum Error {
 /// With `Some(scope)`, IDs and local references get a prefix derived from the
 /// scope name; distinct scopes isolate separate copies. With `None`, IDs and
 /// references are kept as written for an already isolated document.
-/// `tabindex` and namespaced attributes other than `XLink` `href` are not
-/// copied.
+/// `tabindex` and namespaced attributes other than `XLink` `href` and
+/// `xml:space` are not copied.
 ///
 /// # Errors
 ///
 /// Rejects oversized, invalid or unsupported documents before changing the DOM.
-/// Embedded CSS and unsupported SVG elements or attributes require a retained
-/// drawing.
+/// Embedded CSS, external image URLs, overly deep trees and unsupported SVG
+/// elements or attributes require a retained drawing.
 pub fn mount(
 	doc: &mut Document,
 	parent: NodeId,
@@ -55,12 +57,16 @@ pub fn mount(
 	if live_tag(root) != Some(Tag::Svg) {
 		return Err(Error::InvalidSvg);
 	}
-	if !root
-		.descendants()
-		.filter(xml::Node::is_element)
-		.all(representable)
-	{
-		return Err(Error::Unsupported);
+	let mut ancestors = SmallVec::<[xml::NodeId; 16]>::new();
+	for node in root.descendants().filter(xml::Node::is_element) {
+		let parent = node.parent_element().map(|parent| parent.id());
+		while ancestors.last().is_some() && ancestors.last().copied() != parent {
+			ancestors.pop();
+		}
+		if ancestors.len() >= MAX_DEPTH || !representable(node) {
+			return Err(Error::Unsupported);
+		}
+		ancestors.push(node.id());
 	}
 	let size = stencil_svg::probe(input.as_bytes()).ok_or(Error::InvalidSvg)?;
 	let scope = scope.map(scope_prefix);
@@ -76,21 +82,45 @@ fn live_tag(node: xml::Node<'_, '_>) -> Option<Tag> {
 	if !matches!(name.namespace(), None | Some(xml::SVG_NS)) {
 		return None;
 	}
-	Tag::from_name(name.name())
-		.filter(|tag| (tag.is_svg_content() || *tag == Tag::Svg) && tag.name() == name.name())
+	Tag::from_svg_element(Element::from_name(name.name()))
 }
 
-// In particular, elements missing from the DOM's SVG tags include `style`,
-// `filter`, `image`, `textPath` and `switch`.
+// External SVG sheets must not escape into the host document; the retained
+// SVG renderer applies them within the artwork instead.
 fn representable(node: xml::Node<'_, '_>) -> bool {
-	live_tag(node).is_some()
-		&& !node.attributes().any(|a| {
-			matches!(
-				(a.namespace(), a.name()),
-				(None, "style" | "filter" | "requiredExtensions" | "systemLanguage")
-					| (Some(xml::XML_NS), "space")
-			)
+	let Some(tag) = live_tag(node) else {
+		return false;
+	};
+	tag != Tag::SvgElement(Element::Style)
+		&& !node.attributes().any(|a| match (a.namespace(), a.name()) {
+			(None, "style") => true,
+			(None | Some(xml::XLINK_NS), "href")
+				if matches!(tag, Tag::SvgElement(Element::Image | Element::FeImage)) =>
+			{
+				!a.value().trim().is_empty() && !embedded_url(a.value())
+			},
+			// Unlike SVG paint servers (fill, stroke, marker, etc.), CSS
+			// mask images can reach the document's URL loader.
+			(None, "mask-image") if a.value().contains('(') => {
+				let mut external = false;
+				let _ = css::rewrite_urls(a.value(), &mut |url| {
+					external |= !embedded_url(url);
+					None
+				});
+				external
+			},
+			_ => false,
 		})
+}
+
+// Mounted assets must not borrow the host document's URL loader for external
+// resources. A fragment stays in the document and a data URL carries its bytes.
+fn embedded_url(url: &str) -> bool {
+	let url = url.trim();
+	parse_href_id(url).is_some()
+		|| url
+			.get(..5)
+			.is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
 fn build(doc: &mut Document, node: xml::Node<'_, '_>, tag: Tag, scope: Option<&str>) -> NodeId {
@@ -100,6 +130,7 @@ fn build(doc: &mut Document, node: xml::Node<'_, '_>, tag: Tag, scope: Option<&s
 			(None, "tabindex") => continue,
 			(None, name) => name,
 			(Some(xml::XLINK_NS), "href") => "xlink:href",
+			(Some(xml::XML_NS), "space") => "xml:space",
 			_ => continue,
 		};
 		let value = a.value();
@@ -110,6 +141,18 @@ fn build(doc: &mut Document, node: xml::Node<'_, '_>, tag: Tag, scope: Option<&s
 		} else {
 			let value = match (scope, name) {
 				(Some(scope), "id") => format!("{scope}-{value}"),
+				(Some(scope), "aria-labelledby" | "aria-describedby") => {
+					let mut scoped = String::new();
+					for id in value.split_ascii_whitespace() {
+						if !scoped.is_empty() {
+							scoped.push(' ');
+						}
+						scoped.push_str(scope);
+						scoped.push('-');
+						scoped.push_str(id);
+					}
+					scoped
+				},
 				(Some(scope), "href" | "xlink:href") => {
 					parse_href_id(value).map_or_else(|| value.to_owned(), |id| format!("#{scope}-{id}"))
 				},
@@ -129,7 +172,18 @@ fn build(doc: &mut Document, node: xml::Node<'_, '_>, tag: Tag, scope: Option<&s
 			let tag = live_tag(child).expect("validated SVG tag");
 			let child = build(doc, child, tag, scope);
 			doc.append(el, child);
-		} else if matches!(tag, Tag::Text | Tag::Tspan) && child.is_text() {
+		} else if child.is_text()
+			&& matches!(
+				tag,
+				Tag::A
+					| Tag::SvgElement(
+						Element::Text
+							| Element::Tspan
+							| Element::TextPath
+							| Element::Title
+							| Element::Desc
+					)
+			) {
 			doc.append_text(el, child.text().unwrap_or_default());
 		}
 	}
@@ -238,19 +292,68 @@ mod tests {
 		for unsupported in [
 			"<style>rect { fill: red; }</style>",
 			"<rect style='fill:red'/>",
-			"<rect filter='url(#f)'/>",
-			"<defs><filter id='f'/></defs>",
-			"<image/>",
-			"<text><textPath>caption</textPath></text>",
-			"<switch/>",
+			"<Style/>",
+			"<textpath/>",
 			"<foreign:g xmlns:foreign='urn:other'/>",
+			"<image href='file:///not-a-host-asset.png'/>",
+			"<image href='relative.png'/>",
+			"<filter><feImage xmlns:xlink='http://www.w3.org/1999/xlink' xlink:href='file:///not-a-host-asset.png'/></filter>",
+			"<rect mask-image='url(file:///not-a-host-asset.png)'/>",
+			"<rect mask-image='url(#)'/>",
+			r#"<rect mask-image="url('')"/>"#,
 		] {
 			let input = format!("<svg><g><path/>{unsupported}</g></svg>");
 			let source = xml::Document::parse(&input).unwrap();
-			assert_eq!(mount(&mut doc, body, None, &source, None), Err(Error::Unsupported));
-			assert!(doc.children(body).is_empty());
-			assert_eq!(doc.nodes.len(), before);
+			for scope in [None, Some("isolated")] {
+				assert_eq!(mount(&mut doc, body, None, &source, scope), Err(Error::Unsupported));
+				assert!(doc.children(body).is_empty());
+				assert_eq!(doc.nodes.len(), before);
+			}
 		}
+	}
+
+	#[test]
+	fn mounting_keeps_text_path_and_scopes_accessible_references() {
+		let source = xml::Document::parse(
+			r##"<svg aria-labelledby="name" aria-describedby="description">
+				<title id="name">Map</title><desc id="description">Overview</desc>
+				<defs><path id="arc" d="M0 10h100"/></defs>
+				<text><textPath href="#arc">A route</textPath></text>
+			</svg>"##,
+		)
+		.unwrap();
+		let mut doc = Document::new();
+		let body = doc.body();
+		let (root, _) = mount(&mut doc, body, None, &source, Some("map")).unwrap();
+		let path = doc.children(doc.children(root)[3])[0];
+		assert_eq!(doc.text_content(path), "A route");
+		assert_eq!(doc.query_all_in(root, "#map-arc").unwrap().len(), 1);
+		let attr = |node, name| {
+			doc.attr(node, name)
+				.and_then(crate::AttrValue::text)
+				.unwrap()
+		};
+		assert_eq!(attr(path, "href"), "#map-arc");
+		assert_eq!(attr(root, "aria-labelledby"), "map-name");
+		assert_eq!(attr(root, "aria-describedby"), "map-description");
+	}
+
+	#[test]
+	fn depth_limit_is_checked_before_creating_nodes() {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let source =
+			|groups| format!("<svg>{}<rect/>{}</svg>", "<g>".repeat(groups), "</g>".repeat(groups));
+		let within = source(MAX_DEPTH - 2);
+		let within = xml::Document::parse(&within).unwrap();
+		let (root, _) = mount(&mut doc, body, None, &within, None).unwrap();
+
+		let before = doc.nodes.len();
+		let beyond = source(MAX_DEPTH - 1);
+		let beyond = xml::Document::parse(&beyond).unwrap();
+		assert_eq!(mount(&mut doc, body, Some(root), &beyond, None), Err(Error::Unsupported));
+		assert_eq!(doc.children(body), [root]);
+		assert_eq!(doc.nodes.len(), before);
 	}
 
 	#[test]

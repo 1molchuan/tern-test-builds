@@ -76,6 +76,7 @@ mod damage;
 mod deferred;
 #[cfg(target_os = "macos")]
 mod external;
+mod filter_graph;
 pub mod gpu;
 mod gpu_types;
 mod gradient;
@@ -107,11 +108,17 @@ pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
-pub use deferred::{DeferredGrid, DeferredPixels, DeferredRaster, deferred_grid, deferred_id};
+pub use deferred::{
+	DeferredGrid, DeferredImage, DeferredPixels, DeferredRaster, deferred_grid, deferred_id,
+};
 #[cfg(target_os = "macos")]
 pub use external::ExternalImage;
+pub use filter_graph::{
+	FilterChannel, FilterColorSpace, FilterComposite, FilterEdge, FilterGraph, FilterInput,
+	FilterKernel, FilterLight, FilterMorphology, FilterNode, FilterOp, FilterTransfer,
+};
 pub use gpu::Error;
-pub use gradient::{Gradient, Spread};
+pub use gradient::{AlphaInterpolation, Gradient, GradientColorSpace, GradientGeometry, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
 #[cfg(feature = "custom-gpu")]
@@ -122,10 +129,10 @@ pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	BlendMode, ConicGradient, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
-	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient,
-	Mask, Mesh, MeshVertex, Paint, RadialGradient, Radii, RecordedCommand, Sampling, Scene, Shadow,
-	Shape, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
+	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
+	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LayerOutputClip, LineStyle,
+	Mask, Mesh, MeshVertex, Paint, Radii, RecordedCommand, Sampling, Scene, Shadow, Shape, ShapeSet,
+	Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
 };
 pub use scope::ErrorScope;
 pub use sense::{BackdropStats, Sense, SenseSink, Sensed};

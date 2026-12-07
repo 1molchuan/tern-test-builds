@@ -9,10 +9,11 @@ use std::{borrow::Cow, cell::RefCell, mem, sync::Arc};
 
 use smallvec::SmallVec;
 use stencil_color::Rgb8;
-use stencil_encoding::base64::decode_forgiving;
+use stencil_encoding::data_url::{DataUrl, strip_scheme};
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::PathBuilder;
+use stencil_xml::{Document, Node as XmlNode, NodeId, RootTag, SVG_NS, XLINK_NS, XML_NS};
 
 use self::style::{ComputedStyle, StyleIndex};
 use super::{
@@ -29,7 +30,6 @@ use crate::{
 	PathNode, Pattern, RadialGradient, SharedShaper, Stop, Tree,
 	options::{DEFAULT_DPI, DEFAULT_FONT_SIZE, DEFAULT_SIZE},
 	units::UnitsContext,
-	xml::{self, Document, Node as XmlNode, NodeId, RootTag, SVG_NS, XLINK_NS, XML_NS},
 };
 
 struct XmlHost<'doc, 'input, 'opt, 'hooks> {
@@ -47,7 +47,7 @@ struct XmlHost<'doc, 'input, 'opt, 'hooks> {
 struct Attributes<'doc> {
 	node:    Option<NodeId>,
 	indices: [u8; Attr::TEXTS.len()],
-	values:  SmallVec<[&'doc str; 8]>,
+	values:  SmallVec<[(Attr, &'doc str); 8]>,
 }
 
 impl<'doc> Attributes<'doc> {
@@ -57,8 +57,9 @@ impl<'doc> Attributes<'doc> {
 
 	fn load(&mut self, node: XmlNode<'doc, '_>) {
 		self.node = Some(node.id());
-		self.indices.fill(u8::MAX);
-		self.values.clear();
+		for (name, _) in self.values.drain(..) {
+			self.indices[name as usize] = u8::MAX;
+		}
 		for attr in node.attributes() {
 			let name = match (attr.namespace(), attr.name()) {
 				(None, name) => Attr::from_name(name),
@@ -68,7 +69,7 @@ impl<'doc> Attributes<'doc> {
 			};
 			if let Some(name) = name {
 				self.indices[name as usize] = self.values.len() as u8;
-				self.values.push(attr.value());
+				self.values.push((name, attr.value()));
 			}
 		}
 	}
@@ -122,7 +123,7 @@ impl<'doc, 'input> XmlHost<'doc, 'input, '_, '_> {
 		attributes
 			.values
 			.get(usize::from(attributes.indices[name as usize]))
-			.copied()
+			.map(|&(_, value)| value)
 	}
 
 	fn id(&self, node: NodeId) -> &str {
@@ -163,7 +164,7 @@ impl Host for XmlHost<'_, '_, '_, '_> {
 	}
 
 	fn order(&self, node: NodeId) -> usize {
-		node.0 as usize
+		node.index()
 	}
 
 	fn attr(&self, node: NodeId, name: Attr) -> Option<Cow<'_, str>> {
@@ -192,7 +193,7 @@ impl Host for XmlHost<'_, '_, '_, '_> {
 		ComputedStyle::resolve(&self.styles, self.node(node), parent.unwrap_or(&self.defaults), units)
 	}
 
-	fn attribute_transform(&self, _node: NodeId, style: &ComputedStyle) -> Option<(Affine2, bool)> {
+	fn attribute_transform(&self, _node: NodeId, style: &ComputedStyle) -> Option<Affine2> {
 		style.attribute_transform()
 	}
 
@@ -255,19 +256,19 @@ impl geometry::Attrs for RootTag<'_> {
 	}
 }
 
-/// Computes intrinsic dimensions from a complete root start tag and prologue.
-pub fn probe_head(text: &str) -> Result<Option<Size>, xml::Error> {
-	let root = RootTag::parse(text)?;
+/// Computes intrinsic dimensions from the document's root tag; `None` for a
+/// root other than `svg`.
+pub fn probe_root(root: &RootTag<'_>) -> Option<Size> {
 	let name = root.tag_name();
 	if name.name() != "svg" || !matches!(name.namespace(), None | Some(SVG_NS)) {
-		return Ok(None);
+		return None;
 	}
-	let view = geometry::view(&root);
+	let view = geometry::view(root);
 	let viewport = view.map_or(DEFAULT_SIZE, |(rect, _)| rect.size());
 	let units =
 		UnitsContext { dpi: DEFAULT_DPI, ..geometry::css_units(viewport, DEFAULT_FONT_SIZE) };
-	let (dimensions, units) = style::root_dimensions(&root, units);
-	Ok(intrinsic_size(&root, dimensions, &units, view))
+	let (dimensions, units) = style::root_dimensions(root, units);
+	intrinsic_size(root, dimensions, &units, view)
 }
 
 type Content = SmallVec<[Node; 1]>;
@@ -385,8 +386,10 @@ impl<'doc, 'input, 'opt, 'hooks> Sink<XmlHost<'doc, 'input, 'opt, 'hooks>> for T
 		let fill = step
 			.fill
 			.map(|f| Fill { paint: f.paint, opacity: f.opacity, rule: f.rule });
+		let axis_raster = crate::AxisRaster::classify(&step.path, fill.as_ref(), stroke.as_ref());
 		content.push(Node::Path(Box::new(PathNode {
 			id: String::new(),
+			axis_raster,
 			visible: step.visible,
 			fill,
 			stroke,
@@ -453,10 +456,11 @@ impl<'doc, 'input, 'opt, 'hooks> Sink<XmlHost<'doc, 'input, 'opt, 'hooks>> for T
 		step: GradientStep,
 	) -> Paint {
 		let base = BaseGradient {
-			id:            host.id(node).to_owned(),
-			transform:     step.transform,
-			spread_method: step.spread,
-			stops:         step
+			id:                  host.id(node).to_owned(),
+			transform:           step.transform,
+			spread_method:       step.spread,
+			color_interpolation: step.color_interpolation,
+			stops:               step
 				.stops
 				.into_iter()
 				.map(|stop| {
@@ -561,6 +565,9 @@ impl<'doc, 'input, 'opt, 'hooks> Sink<XmlHost<'doc, 'input, 'opt, 'hooks>> for T
 							rendering_mode: rendering,
 							data: match data {
 								FilterImage::Image(image) => FilterImageKind::Image(image),
+								FilterImage::Binding(_) => {
+									unreachable!("static images are eagerly resolved")
+								},
 								FilterImage::Content(content) => FilterImageKind::Use(Box::new(
 									resource_root(content, IDENTITY_PLACEMENT),
 								)),
@@ -596,11 +603,20 @@ impl<'doc, 'input, 'opt, 'hooks> Sink<XmlHost<'doc, 'input, 'opt, 'hooks>> for T
 		self.masks.insert(key, Arc::clone(mask));
 	}
 
-	fn cached_filter(&self, key: ResourceKey<NodeId>) -> Option<(Self::Filter, Rect)> {
+	fn cached_filter(
+		&self,
+		_host: &XmlHost<'doc, 'input, 'opt, 'hooks>,
+		key: ResourceKey<NodeId>,
+	) -> Option<(Self::Filter, Rect)> {
 		self.filters.get(&key).cloned()
 	}
 
-	fn cache_filter(&mut self, key: ResourceKey<NodeId>, filter: &(Self::Filter, Rect)) {
+	fn cache_filter(
+		&mut self,
+		_host: &XmlHost<'doc, 'input, 'opt, 'hooks>,
+		key: ResourceKey<NodeId>,
+		filter: &(Self::Filter, Rect),
+	) {
 		self.filters.insert(key, filter.clone());
 	}
 
@@ -667,6 +683,7 @@ fn rect_clip(bounds: Rect, clip_path: Option<Arc<ClipPath>>) -> Option<Arc<ClipP
 		paint_order:         Default::default(),
 		rendering_mode:      Default::default(),
 		data:                path.finish()?,
+		axis_raster:         None,
 		abs_transform:       Affine2::IDENTITY,
 		bounding_box:        bounds,
 		stroke_bounding_box: bounds,
@@ -677,44 +694,14 @@ fn rect_clip(bounds: Rect, clip_path: Option<Arc<ClipPath>>) -> Option<Arc<ClipP
 
 fn decode_image_href(href: &str, options: &Options<'_>) -> Option<ImageKind> {
 	let href = href.trim();
-	if !href
-		.get(..5)
-		.is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
-	{
+	if strip_scheme(href).is_none() {
 		return (options.image_href_resolver.resolve_string)(href, options);
 	}
-	let (metadata, payload) = href[5..].split_once(',')?;
-	let (mime, base64) = metadata
-		.rsplit_once(';')
-		.filter(|(_, suffix)| suffix.eq_ignore_ascii_case("base64"))
-		.map_or((metadata, false), |(mime, _)| (mime, true));
-	let mime = if mime.is_empty() { "text/plain" } else { mime };
-	let bytes = if base64 && !payload.contains('%') {
-		decode_forgiving(payload.as_bytes()).ok()?
-	} else {
-		let bytes = percent_decode(payload)?;
-		if base64 {
-			decode_forgiving(&bytes).ok()?
-		} else {
-			bytes
-		}
-	};
-	(options.image_href_resolver.resolve_data)(mime, bytes.into(), options)
-}
-
-fn percent_decode(text: &str) -> Option<Vec<u8>> {
-	if !text.contains('%') {
-		return Some(text.as_bytes().to_vec());
-	}
-	let mut bytes = text.bytes();
-	let mut decoded = Vec::with_capacity(text.len());
-	let hex = |b: u8| char::from(b).to_digit(16).map(|n| n as u8);
-	while let Some(byte) = bytes.next() {
-		decoded.push(if byte == b'%' {
-			(hex(bytes.next()?)? << 4) | hex(bytes.next()?)?
-		} else {
-			byte
-		});
-	}
-	Some(decoded)
+	let data = DataUrl::parse(href)?;
+	let bytes = data.decode().ok()?;
+	(options.image_href_resolver.resolve_data)(
+		&data.content_type(),
+		Arc::from(bytes.as_ref()),
+		options,
+	)
 }

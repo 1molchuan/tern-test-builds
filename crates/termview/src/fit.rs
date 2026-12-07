@@ -88,9 +88,8 @@ impl Grid {
 		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
 	}
 
-	/// Measures the cell when the font size, the display's scale or the face
-	/// ([`Face`]: the computed `font-family` and `font-weight`, `--tv-font`
-	/// and `--tv-weight`) changed and finds the columns and rows that fit the
+	/// Measures the cell when the requested size, display scale, computed
+	/// font and features, or font registry change, and finds the columns and rows that fit the
 	/// element: the [`Resize`] the host gives `term` (telling the program the
 	/// cell's pixel size) before drawing, and whether the grid must draw
 	/// again: the grid size changed, the element's or the dock's height while
@@ -126,10 +125,12 @@ impl Grid {
 		let refaced = !self.sizing.face.as_ref().is_some_and(|face| face.is(cells));
 		let resized =
 			self.sizing.metrics.is_none_or(|m| m.font != font) || self.sizing.scale != ui.scale;
-		if refaced || resized {
-			// The cell is the advance of `0` (CSS `ch`) in the cells' font.
+		let cascade = ui.fonts.cascade_generation();
+		let refit = refaced || resized || self.sizing.font_cascade != cascade;
+		if refit {
+			// Match the painter's horizontal `0`, including fallback and tnum.
 			let advance = if ui.node(self.drawn.rows_el).layout().has_box {
-				ui.font_metrics(self.drawn.rows_el).map_or(0.0, |f| f.ch)
+				ui.terminal_cell_advance(self.drawn.rows_el, f32::from(font)).unwrap_or_default()
 			} else {
 				0.0
 			};
@@ -142,6 +143,7 @@ impl Grid {
 			self.publish_row_height(ui, h);
 			self.sizing.face = Some(Face::of(&ui.node(self.drawn.rows_el).style().computed));
 			self.sizing.scale = scale;
+			self.sizing.font_cascade = cascade;
 			let m = Metrics { font, w, h, advance };
 			self.sizing.metrics = Some(m);
 			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
@@ -167,7 +169,8 @@ impl Grid {
 		// The content ends above the dock on the element's bottom edge, and
 		// the scrollbar's track spans the element: both follow every px.
 		let grown = (h - self.sizing.box_h).abs() >= 0.5;
-		let moved = ((grown || redocked) && !self.surfaces.blocks.is_empty())
+		let moved = refit
+			|| ((grown || redocked) && !self.surfaces.blocks.is_empty())
 			|| (grown && ui.has_class(self.track.bar, "has"));
 		self.sizing.box_h = h;
 		let screen = term.screen();

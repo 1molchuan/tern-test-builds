@@ -106,7 +106,9 @@ fn ifc_distance(
 	inline: &InlineLayout,
 	pos: gfx::Vec2,
 ) -> Option<f32> {
-	let p = paragraph_point(doc, holder, inline, pos)?;
+	let p = inline
+		.paragraph
+		.logical_point(paragraph_point(doc, holder, inline, pos)?);
 	Some((-p.y).max(p.y - inline.paragraph.height).max(0.0))
 }
 
@@ -304,8 +306,7 @@ fn caret_rect(doc: &Document, at: TextPos) -> Option<gfx::Rect> {
 	}
 	let (holder, inline, span) = span_of(doc, at.node)?;
 	let offset = segment::floor_char(text, at.offset.min(text.len()));
-	let (x, y, h) = inline.paragraph.caret(span, offset);
-	Some(paragraph_to_viewport(doc, holder, inline)(gfx::Rect::new(x, y, 0.0, h)))
+	Some(paragraph_to_viewport(doc, holder, inline)(inline.paragraph.caret_rect(span, offset, 0.0)))
 }
 
 /// One inline formatting context's share of a text range: its holder, the
@@ -388,7 +389,9 @@ fn char_rects(doc: &Document, a: TextPos, b: TextPos) -> Vec<(NodeId, Range<usiz
 				if (span, range.end) <= from || (span, range.start) >= to {
 					continue;
 				}
-				found.push((span, range, map(gfx::Rect::new(x0, line.y, x1 - x0, line.height))));
+				let rect =
+					para.physical_rect(gfx::Rect::new(x0.min(x1), line.y, (x1 - x0).abs(), line.height));
+				found.push((span, range, map(rect)));
 			}
 		}
 		// Bidi lines keep their stops in visual order.
@@ -413,6 +416,7 @@ pub(super) fn over_text(doc: &Document, element: NodeId, pos: gfx::Vec2) -> bool
 	let Some(p) = paragraph_point(doc, holder, inline, pos) else {
 		return false;
 	};
+	let p = inline.paragraph.logical_point(p);
 	inline.paragraph.lines.iter().any(|line| {
 		p.y >= line.y
 			&& p.y < line.y + line.height

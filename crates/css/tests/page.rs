@@ -304,36 +304,56 @@ fn every_initial_value_parses() {
 
 #[test]
 fn clip_path_inset_round_parses_and_interpolates() {
-	let Value::ClipInset(open) =
-		parse_value(Property::ClipPath, "inset(0px 12px round 29px)").unwrap()
-	else {
-		panic!("not an inset");
+	use stencil_css::{ClipShape, InsetRect};
+	let inset = |value: &Value| -> InsetRect {
+		let Value::ClipPath(clip) = value else {
+			panic!("not a clip")
+		};
+		let Some(ClipShape::Inset(rect)) = &clip.shape else {
+			panic!("not an inset")
+		};
+		rect.clone()
 	};
-	assert_eq!(open.left, Length::Px(12.0));
-	assert_eq!(open.bottom, Length::Px(0.0));
+	let open = parse_value(Property::ClipPath, "inset(0px 12px round 29px)").unwrap();
+	let rect = inset(&open);
+	assert_eq!(rect.left, Length::Px(12.0));
+	assert_eq!(rect.bottom, Length::Px(0.0));
 	assert!(
-		open
+		rect
 			.radii
 			.iter()
 			.all(|r| *r == (Length::Px(29.0), Length::Px(29.0)))
 	);
 
-	let Value::ClipInset(elliptical) =
-		parse_value(Property::ClipPath, "inset(10% round 4px 8px / 50%)").unwrap()
-	else {
-		panic!("not an inset");
-	};
+	let elliptical =
+		inset(&parse_value(Property::ClipPath, "inset(10% round 4px 8px / 50%)").unwrap());
 	assert_eq!(elliptical.radii[0], (Length::Px(4.0), Length::Percent(50.0)));
 	assert_eq!(elliptical.radii[3], (Length::Px(8.0), Length::Percent(50.0)));
 	assert!(parse_value(Property::ClipPath, "inset(0 round -1px)").is_err());
 
 	let closed = parse_value(Property::ClipPath, "inset(0px 40px)").unwrap();
-	let mid = interpolate(&Value::ClipInset(open), &closed, 0.5);
-	let Some(Value::ClipInset(mid)) = mid else {
-		panic!("not interpolable")
-	};
+	let mid = inset(&interpolate(&open, &closed, 0.5).expect("interpolable insets"));
 	assert_eq!(mid.right, Length::Px(26.0));
 	assert_eq!(mid.radii[2], (Length::Px(14.5), Length::Px(14.5)));
+}
+
+#[test]
+fn clip_shapes_preserve_boxes_fill_rules_and_positions() {
+	let parse = |s: &str| parse_value(Property::ClipPath, s);
+	for input in [
+		"padding-box circle(40% at right 10px bottom 20%)",
+		"ellipse(farthest-side closest-side at top left)",
+		"circle(closest-side at center bottom 4px)",
+		"polygon(evenodd, 0 0, 100% 0, 80% 100%) content-box",
+		"path(evenodd, 'M0 0 L40 0 L20 40z')",
+		"margin-box",
+	] {
+		let value = parse(input).unwrap();
+		assert_eq!(parse(&value.to_string()).unwrap(), value, "{input}");
+	}
+	for invalid in ["ellipse(10px)", "circle(-2px)", "polygon(evenodd 0 0)", "path('M0 0 L')"] {
+		assert!(parse(invalid).is_err(), "{invalid}");
+	}
 }
 
 #[test]

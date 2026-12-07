@@ -582,6 +582,8 @@ const fn factor(factor: Factor) -> MTLBlendFactor {
 		Factor::OneMinusSrcAlpha => MTLBlendFactor::OneMinusSourceAlpha,
 		Factor::Dst => MTLBlendFactor::DestinationColor,
 		Factor::OneMinusDst => MTLBlendFactor::OneMinusDestinationColor,
+		Factor::OneMinusSrc => MTLBlendFactor::OneMinusSourceColor,
+		Factor::OneMinusDstAlpha => MTLBlendFactor::OneMinusDestinationAlpha,
 	}
 }
 

@@ -47,18 +47,52 @@ pub enum CssWide {
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct LengthContext {
 	/// Computed `font-size` of the element, for `em`.
-	pub em:              f32,
+	pub em:                f32,
+	/// Computed `font-size` of the document root, for `rem`.
+	pub rem:               f32,
+	/// Explicit computed line height, in pixels. `None` uses font metrics.
+	pub line_height:       Option<f32>,
+	/// Explicit computed root line height, in pixels.
+	pub root_line_height:  Option<f32>,
 	/// The reference length `100%` resolves against.
-	pub percent_base:    f32,
+	pub percent_base:      f32,
 	/// Viewport width, for `vw`.
-	pub viewport_width:  f32,
+	pub viewport_width:    f32,
 	/// Viewport height, for `vh`.
-	pub viewport_height: f32,
+	pub viewport_height:   f32,
+	/// Whether the viewport's inline axis is vertical (`vi`/`vb`).
+	pub viewport_vertical: bool,
 }
 
-/// Ems per `ch`: the CSS fallback for the `0` advance (CSS Values 4 §6.1.1),
-/// used because computed values are resolved without shaping text.
+/// Ems per `ch` when the `0` advance is unavailable (CSS Values 4 §6.1.1).
 pub const CH_EM: f32 = 0.5;
+
+const NORMAL_LINE_HEIGHT_EM: f32 = 1.2;
+const FALLBACK_ASCENT_EM: f32 = 0.8;
+
+/// Metrics of the first available font, expressed as fractions of one em.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FontLengthMetrics {
+	/// The height of the lowercase x.
+	pub x_height:          Option<f32>,
+	/// The advance of U+0030 DIGIT ZERO.
+	pub zero_advance:      Option<f32>,
+	/// The height of capital letters.
+	pub cap_height:        Option<f32>,
+	/// The font's ascent, used when no cap height is available.
+	pub ascent:            Option<f32>,
+	/// The advance of U+6C34, the water ideograph.
+	pub water_advance:     Option<f32>,
+	/// The sum of ascent, descent and line gap.
+	pub line_height:       Option<f32>,
+	/// Whether automatic optical sizing can vary the metrics with font size.
+	pub uses_optical_size: bool,
+}
+
+fn lazy_metrics(mut get: impl FnMut() -> FontLengthMetrics) -> impl FnMut() -> FontLengthMetrics {
+	let mut cached = None;
+	move || *cached.get_or_insert_with(&mut get)
+}
 
 /// A `<length-percentage>`.
 #[derive(Clone, Debug, PartialEq)]
@@ -69,13 +103,32 @@ pub enum Length {
 	Percent(f32),
 	/// Multiples of the element's font size.
 	Em(f32),
-	/// Multiples of the `0` advance, approximated as half the element's font
-	/// size (the CSS fallback when the glyph is not measured).
+	/// Multiples of the root element's font size.
+	Rem(f32),
+	/// Multiples of the element's x-height.
+	Ex(f32),
+	/// Multiples of the `0` advance.
 	Ch(f32),
+	/// Multiples of the font's cap height.
+	Cap(f32),
+	/// Multiples of the `水` advance.
+	Ic(f32),
+	/// Multiples of the element's line height.
+	Lh(f32),
+	/// Multiples of the root element's line height.
+	Rlh(f32),
 	/// Percent of the viewport width.
 	Vw(f32),
 	/// Percent of the viewport height.
 	Vh(f32),
+	/// Percent of the smaller viewport dimension.
+	Vmin(f32),
+	/// Percent of the larger viewport dimension.
+	Vmax(f32),
+	/// Percent of the viewport's inline dimension.
+	Vi(f32),
+	/// Percent of the viewport's block dimension.
+	Vb(f32),
 	/// `calc()` / `min()` / `max()` / `clamp()` that did not fold to one unit.
 	Calc(Box<Calc>),
 }
@@ -84,29 +137,123 @@ impl Length {
 	/// `0px`.
 	pub const ZERO: Self = Self::Px(0.0);
 
-	/// Resolves to CSS pixels.
+	/// Resolves to CSS pixels using fallback font metrics.
 	#[must_use]
 	pub fn resolve(&self, cx: &LengthContext) -> f32 {
+		self.resolve_using(cx, &mut FontLengthMetrics::default, &mut FontLengthMetrics::default)
+	}
+
+	/// Resolves with font metrics fetched only when a unit needs them, at
+	/// most once per source even within nested math expressions.
+	#[must_use]
+	pub fn resolve_with(
+		&self,
+		cx: &LengthContext,
+		current: impl FnMut() -> FontLengthMetrics,
+		root: impl FnMut() -> FontLengthMetrics,
+	) -> f32 {
+		self.resolve_using(cx, &mut lazy_metrics(current), &mut lazy_metrics(root))
+	}
+
+	fn resolve_using(
+		&self,
+		cx: &LengthContext,
+		current: &mut impl FnMut() -> FontLengthMetrics,
+		root: &mut impl FnMut() -> FontLengthMetrics,
+	) -> f32 {
 		match self {
 			Self::Px(v) => *v,
 			Self::Percent(p) => p / 100.0 * cx.percent_base,
-			Self::Em(e) => e * cx.em,
-			Self::Ch(c) => c * CH_EM * cx.em,
+			Self::Em(v) => v * cx.em,
+			Self::Rem(v) => v * cx.rem,
+			Self::Ex(v) => v * current().x_height.unwrap_or(0.5) * cx.em,
+			Self::Ch(v) => v * current().zero_advance.unwrap_or(CH_EM) * cx.em,
+			Self::Cap(v) => {
+				let metrics = current();
+				v * metrics
+					.cap_height
+					.or(metrics.ascent)
+					.unwrap_or(FALLBACK_ASCENT_EM)
+					* cx.em
+			},
+			Self::Ic(v) => v * current().water_advance.unwrap_or(1.0) * cx.em,
+			Self::Lh(v) => {
+				v * cx
+					.line_height
+					.unwrap_or_else(|| current().line_height.unwrap_or(NORMAL_LINE_HEIGHT_EM) * cx.em)
+			},
+			Self::Rlh(v) => {
+				v * cx
+					.root_line_height
+					.unwrap_or_else(|| root().line_height.unwrap_or(NORMAL_LINE_HEIGHT_EM) * cx.rem)
+			},
 			Self::Vw(v) => v / 100.0 * cx.viewport_width,
 			Self::Vh(v) => v / 100.0 * cx.viewport_height,
-			Self::Calc(c) => c.resolve(cx),
+			Self::Vmin(v) => v / 100.0 * cx.viewport_width.min(cx.viewport_height),
+			Self::Vmax(v) => v / 100.0 * cx.viewport_width.max(cx.viewport_height),
+			Self::Vi(v) => {
+				v / 100.0
+					* if cx.viewport_vertical {
+						cx.viewport_height
+					} else {
+						cx.viewport_width
+					}
+			},
+			Self::Vb(v) => {
+				v / 100.0
+					* if cx.viewport_vertical {
+						cx.viewport_width
+					} else {
+						cx.viewport_height
+					}
+			},
+			Self::Calc(c) => c.resolve_using(cx, current, root),
 		}
+	}
+
+	/// Tests the units of literal leaves, including those in math functions.
+	#[must_use]
+	pub fn any_unit(&self, predicate: impl Fn(Unit) -> bool) -> bool {
+		fn any(length: &Length, predicate: &impl Fn(Unit) -> bool) -> bool {
+			match length {
+				Length::Calc(c) => c.any_length(&|l| any(l, predicate)),
+				l => l.split().is_some_and(|(unit, _)| predicate(unit)),
+			}
+		}
+
+		any(self, &predicate)
+	}
+
+	/// Resolves all contextual units to pixels, leaving percentages for their
+	/// eventual reference box.
+	pub fn absolutize_with(
+		&mut self,
+		cx: &LengthContext,
+		current: impl FnMut() -> FontLengthMetrics,
+		root: impl FnMut() -> FontLengthMetrics,
+	) {
+		fn absolutize(
+			length: &mut Length,
+			cx: &LengthContext,
+			current: &mut impl FnMut() -> FontLengthMetrics,
+			root: &mut impl FnMut() -> FontLengthMetrics,
+		) {
+			match length {
+				Length::Px(_) | Length::Percent(_) => {},
+				Length::Calc(c) => c.map_lengths(&mut |l| absolutize(l, cx, current, root)),
+				l => *l = Length::Px(l.resolve_using(cx, current, root)),
+			}
+		}
+
+		absolutize(self, cx, &mut lazy_metrics(current), &mut lazy_metrics(root));
 	}
 
 	/// Whether this is a literal zero of any unit.
 	#[must_use]
 	pub fn is_zero(&self) -> bool {
-		match self {
-			Self::Px(v) | Self::Percent(v) | Self::Em(v) | Self::Ch(v) | Self::Vw(v) | Self::Vh(v) => {
-				is_zero(*v)
-			},
-			Self::Calc(_) => false,
-		}
+		self
+			.split()
+			.is_some_and(|(_, magnitude)| is_zero(magnitude))
 	}
 
 	/// The absolute pixel value, if the length has no relative units.
@@ -125,9 +272,19 @@ impl Length {
 			Self::Px(v) => (Unit::Px, *v),
 			Self::Percent(v) => (Unit::Percent, *v),
 			Self::Em(v) => (Unit::Em, *v),
+			Self::Rem(v) => (Unit::Rem, *v),
+			Self::Ex(v) => (Unit::Ex, *v),
 			Self::Ch(v) => (Unit::Ch, *v),
+			Self::Cap(v) => (Unit::Cap, *v),
+			Self::Ic(v) => (Unit::Ic, *v),
+			Self::Lh(v) => (Unit::Lh, *v),
+			Self::Rlh(v) => (Unit::Rlh, *v),
 			Self::Vw(v) => (Unit::Vw, *v),
 			Self::Vh(v) => (Unit::Vh, *v),
+			Self::Vmin(v) => (Unit::Vmin, *v),
+			Self::Vmax(v) => (Unit::Vmax, *v),
+			Self::Vi(v) => (Unit::Vi, *v),
+			Self::Vb(v) => (Unit::Vb, *v),
 			Self::Calc(_) => return None,
 		})
 	}
@@ -159,24 +316,75 @@ pub enum Unit {
 	Percent,
 	/// `em`.
 	Em,
+	/// `rem`.
+	Rem,
+	/// `ex`.
+	Ex,
 	/// `ch`.
 	Ch,
+	/// `cap`.
+	Cap,
+	/// `ic`.
+	Ic,
+	/// `lh`.
+	Lh,
+	/// `rlh`.
+	Rlh,
 	/// `vw`.
 	Vw,
 	/// `vh`.
 	Vh,
+	/// `vmin`.
+	Vmin,
+	/// `vmax`.
+	Vmax,
+	/// `vi`.
+	Vi,
+	/// `vb`.
+	Vb,
 }
 
 impl Unit {
+	const fn suffix(self) -> &'static str {
+		match self {
+			Self::Px => "px",
+			Self::Percent => "%",
+			Self::Em => "em",
+			Self::Rem => "rem",
+			Self::Ex => "ex",
+			Self::Ch => "ch",
+			Self::Cap => "cap",
+			Self::Ic => "ic",
+			Self::Lh => "lh",
+			Self::Rlh => "rlh",
+			Self::Vw => "vw",
+			Self::Vh => "vh",
+			Self::Vmin => "vmin",
+			Self::Vmax => "vmax",
+			Self::Vi => "vi",
+			Self::Vb => "vb",
+		}
+	}
+
 	/// Rebuilds a length of this unit.
 	pub(crate) const fn make(self, v: f32) -> Length {
 		match self {
 			Self::Px => Length::Px(v),
 			Self::Percent => Length::Percent(v),
 			Self::Em => Length::Em(v),
+			Self::Rem => Length::Rem(v),
+			Self::Ex => Length::Ex(v),
 			Self::Ch => Length::Ch(v),
+			Self::Cap => Length::Cap(v),
+			Self::Ic => Length::Ic(v),
+			Self::Lh => Length::Lh(v),
+			Self::Rlh => Length::Rlh(v),
 			Self::Vw => Length::Vw(v),
 			Self::Vh => Length::Vh(v),
+			Self::Vmin => Length::Vmin(v),
+			Self::Vmax => Length::Vmax(v),
+			Self::Vi => Length::Vi(v),
+			Self::Vb => Length::Vb(v),
 		}
 	}
 }
@@ -206,21 +414,59 @@ impl Calc {
 	/// Evaluates to CSS pixels (numbers evaluate to themselves).
 	#[must_use]
 	pub fn resolve(&self, cx: &LengthContext) -> f32 {
+		self.resolve_using(cx, &mut FontLengthMetrics::default, &mut FontLengthMetrics::default)
+	}
+
+	fn resolve_using(
+		&self,
+		cx: &LengthContext,
+		current: &mut impl FnMut() -> FontLengthMetrics,
+		root: &mut impl FnMut() -> FontLengthMetrics,
+	) -> f32 {
 		match self {
-			Self::Leaf(l) => l.resolve(cx),
+			Self::Leaf(l) => l.resolve_using(cx, current, root),
 			Self::Number(n) => *n,
-			Self::Sum(a, b) => a.resolve(cx) + b.resolve(cx),
-			Self::Difference(a, b) => a.resolve(cx) - b.resolve(cx),
-			Self::Product(a, b) => a.resolve(cx) * b.resolve(cx),
-			Self::Quotient(a, b) => a.resolve(cx) / b.resolve(cx),
+			Self::Sum(a, b) => a.resolve_using(cx, current, root) + b.resolve_using(cx, current, root),
+			Self::Difference(a, b) => {
+				a.resolve_using(cx, current, root) - b.resolve_using(cx, current, root)
+			},
+			Self::Product(a, b) => {
+				a.resolve_using(cx, current, root) * b.resolve_using(cx, current, root)
+			},
+			Self::Quotient(a, b) => {
+				a.resolve_using(cx, current, root) / b.resolve_using(cx, current, root)
+			},
 			Self::Min(items) => items
 				.iter()
-				.map(|c| c.resolve(cx))
+				.map(|c| c.resolve_using(cx, current, root))
 				.fold(f32::INFINITY, f32::min),
 			Self::Max(items) => items
 				.iter()
-				.map(|c| c.resolve(cx))
+				.map(|c| c.resolve_using(cx, current, root))
 				.fold(f32::NEG_INFINITY, f32::max),
+		}
+	}
+
+	fn any_length(&self, predicate: &impl Fn(&Length) -> bool) -> bool {
+		match self {
+			Self::Leaf(length) => predicate(length),
+			Self::Number(_) => false,
+			Self::Sum(a, b) | Self::Difference(a, b) | Self::Product(a, b) | Self::Quotient(a, b) => {
+				a.any_length(predicate) || b.any_length(predicate)
+			},
+			Self::Min(items) | Self::Max(items) => items.iter().any(|c| c.any_length(predicate)),
+		}
+	}
+
+	fn map_lengths(&mut self, map: &mut impl FnMut(&mut Length)) {
+		match self {
+			Self::Leaf(length) => map(length),
+			Self::Number(_) => {},
+			Self::Sum(a, b) | Self::Difference(a, b) | Self::Product(a, b) | Self::Quotient(a, b) => {
+				a.map_lengths(map);
+				b.map_lengths(map);
+			},
+			Self::Min(items) | Self::Max(items) => items.iter_mut().for_each(|c| c.map_lengths(map)),
 		}
 	}
 
@@ -261,13 +507,11 @@ impl Calc {
 impl fmt::Display for Length {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Px(v) => write!(f, "{v}px"),
-			Self::Percent(v) => write!(f, "{v}%"),
-			Self::Em(v) => write!(f, "{v}em"),
-			Self::Ch(v) => write!(f, "{v}ch"),
-			Self::Vw(v) => write!(f, "{v}vw"),
-			Self::Vh(v) => write!(f, "{v}vh"),
 			Self::Calc(c) => write!(f, "calc({c})"),
+			l => {
+				let (unit, v) = l.split().expect("a plain length");
+				write!(f, "{v}{}", unit.suffix())
+			},
 		}
 	}
 }
@@ -432,15 +676,27 @@ pub enum LinearDirection {
 	},
 }
 
+/// Supported color spaces for gradient interpolation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GradientInterpolation {
+	/// Gamma-encoded sRGB (the default).
+	#[default]
+	Srgb,
+	/// Linear-light sRGB.
+	LinearSrgb,
+}
+
 /// `linear-gradient()` / `repeating-linear-gradient()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearGradient {
+	/// The interpolation color space.
+	pub interpolation: GradientInterpolation,
 	/// Gradient line direction.
-	pub direction: LinearDirection,
+	pub direction:     LinearDirection,
 	/// Rgba stops in order.
-	pub stops:     Vec<ColorStop>,
+	pub stops:         Vec<ColorStop>,
 	/// `repeating-` variant.
-	pub repeating: bool,
+	pub repeating:     bool,
 }
 
 /// Radial gradient ending shape.
@@ -472,30 +728,34 @@ pub enum RadialSize {
 /// `radial-gradient()` / `repeating-radial-gradient()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadialGradient {
+	/// The interpolation color space.
+	pub interpolation: GradientInterpolation,
 	/// Ending shape.
-	pub shape:     RadialShape,
+	pub shape:         RadialShape,
 	/// Ending shape size.
-	pub size:      RadialSize,
+	pub size:          RadialSize,
 	/// Center.
-	pub position:  Position,
+	pub position:      Position,
 	/// Rgba stops in order.
-	pub stops:     Vec<ColorStop>,
+	pub stops:         Vec<ColorStop>,
 	/// `repeating-` variant.
-	pub repeating: bool,
+	pub repeating:     bool,
 }
 
 /// `conic-gradient()` / `repeating-conic-gradient()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConicGradient {
+	/// The interpolation color space.
+	pub interpolation: GradientInterpolation,
 	/// Where offset 0 points, in degrees clockwise from up (`from <angle>`).
-	pub from:      f32,
+	pub from:          f32,
 	/// Center (`at <position>`).
-	pub position:  Position,
+	pub position:      Position,
 	/// Rgba stops in order, positioned in percentages of a turn (`90deg` is
 	/// `25%`).
-	pub stops:     Vec<ColorStop>,
+	pub stops:         Vec<ColorStop>,
 	/// `repeating-` variant.
-	pub repeating: bool,
+	pub repeating:     bool,
 }
 
 /// One `<image>` layer.
@@ -718,6 +978,170 @@ impl InsetRect {
 		(Length::ZERO, Length::ZERO),
 		(Length::ZERO, Length::ZERO),
 	];
+}
+
+/// Reference box for a basic clip shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipBox {
+	/// The default reference box for CSS boxes.
+	#[default]
+	Border,
+	/// Padding box.
+	Padding,
+	/// Content box.
+	Content,
+	/// Margin box.
+	Margin,
+	/// SVG object bounds (content box for CSS boxes).
+	Fill,
+	/// SVG stroke bounds (border box for CSS boxes).
+	Stroke,
+	/// SVG viewport (border box for CSS boxes).
+	View,
+}
+
+/// A circle or ellipse radius.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeRadius {
+	/// Distance to the nearest side.
+	ClosestSide,
+	/// Distance to the farthest side.
+	FarthestSide,
+	/// Explicit length or percentage.
+	Length(Length),
+}
+
+/// A CSS basic shape used as a clip.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClipShape {
+	/// An inset rounded rectangle.
+	Inset(InsetRect),
+	/// A circle with radius and center.
+	Circle(ShapeRadius, Position),
+	/// An ellipse with horizontal and vertical radii and center.
+	Ellipse(ShapeRadius, ShapeRadius, Position),
+	/// A closed outline given by a fill rule and coordinate pairs.
+	Polygon(stencil_path::FillRule, Vec<(Length, Length)>),
+	/// SVG path data with a fill rule.
+	Path(stencil_path::FillRule, stencil_path::PathData),
+}
+
+/// A basic shape resolved against a rectangle in the caller's coordinate space.
+#[derive(Clone, Debug)]
+pub enum BasicClipGeometry {
+	/// An analytic rectangle and its four elliptical corner radii.
+	Inset(stencil_math::Rect, [Vec2; 4]),
+	/// A filled retained vector path.
+	Path(stencil_path::Path, stencil_path::FillRule),
+	/// A shape without a filled area.
+	Empty,
+}
+
+impl ClipShape {
+	/// Resolves lengths in `reference`, rebasing percentages for each axis.
+	pub fn resolve(
+		&self,
+		reference: stencil_math::Rect,
+		context: LengthContext,
+	) -> BasicClipGeometry {
+		use stencil_math::{Affine2, Rect};
+		use stencil_path::{FillRule, PathBuilder};
+
+		let (w, h) = (reference.w, reference.h);
+		let resolve =
+			|l: &Length, percent_base| l.resolve(&LengthContext { percent_base, ..context });
+		let origin = reference.origin();
+		let center = |p: &Position| Vec2::new(resolve(&p.x, w), resolve(&p.y, h));
+		let distances = |p: f32, size: f32| (p.abs(), (size - p).abs());
+		let radius = |r: &ShapeRadius, (a, b): (f32, f32), reference| match r {
+			ShapeRadius::ClosestSide => a.min(b),
+			ShapeRadius::FarthestSide => a.max(b),
+			ShapeRadius::Length(l) => resolve(l, reference).max(0.0),
+		};
+		let filled = |path: Option<stencil_path::Path>, rule| {
+			path.map_or(BasicClipGeometry::Empty, |path| BasicClipGeometry::Path(path, rule))
+		};
+		let mut path = PathBuilder::new();
+		let rule = match self {
+			Self::Inset(inset) => {
+				let fit = |a: f32, b: f32, size| {
+					let sum = a + b;
+					if sum > size {
+						let ratio = size / sum;
+						(a * ratio, b * ratio)
+					} else {
+						(a, b)
+					}
+				};
+				let (t, b) = fit(resolve(&inset.top, h), resolve(&inset.bottom, h), h);
+				let (l, r) = fit(resolve(&inset.left, w), resolve(&inset.right, w), w);
+				let rect = Rect::new(
+					reference.x + l,
+					reference.y + t,
+					(w - l - r).max(0.0),
+					(h - t - b).max(0.0),
+				);
+				let radii = inset
+					.radii
+					.each_ref()
+					.map(|(x, y)| Vec2::new(resolve(x, w).max(0.0), resolve(y, h).max(0.0)));
+				return BasicClipGeometry::Inset(rect, radii);
+			},
+			Self::Circle(r, p) => {
+				let p = center(p);
+				let (x0, x1) = distances(p.x, w);
+				let (y0, y1) = distances(p.y, h);
+				let r = radius(
+					r,
+					(x0.min(x1).min(y0).min(y1), x0.max(x1).max(y0).max(y1)),
+					w.hypot(h) * std::f32::consts::FRAC_1_SQRT_2,
+				);
+				return filled(PathBuilder::from_circle(origin + p, r), FillRule::NonZero);
+			},
+			Self::Ellipse(x, y, p) => {
+				let p = center(p);
+				let rx = radius(x, distances(p.x, w), w);
+				let ry = radius(y, distances(p.y, h), h);
+				return filled(
+					PathBuilder::from_ellipse(origin + p, Vec2::new(rx, ry)),
+					FillRule::NonZero,
+				);
+			},
+			Self::Polygon(rule, points) => {
+				if points.len() < 3 {
+					return BasicClipGeometry::Empty;
+				}
+				path = PathBuilder::with_capacity(points.len() + 1);
+				for (i, (x, y)) in points.iter().enumerate() {
+					let p = origin + Vec2::new(resolve(x, w), resolve(y, h));
+					if i == 0 {
+						path.move_to(p);
+					} else {
+						path.line_to(p);
+					}
+				}
+				path.close();
+				*rule
+			},
+			Self::Path(rule, data) => {
+				data.append_to(&mut path);
+				if origin != Vec2::ZERO {
+					path.transform(&Affine2::from_translation(origin));
+				}
+				*rule
+			},
+		};
+		filled(path.finish(), rule)
+	}
+}
+
+/// A basic shape, a reference box or both.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipPath {
+	/// Coordinate reference box.
+	pub reference: ClipBox,
+	/// Absent when the box's own rounded outline supplies the clip.
+	pub shape:     Option<ClipShape>,
 }
 
 /// A grid track size.
@@ -961,6 +1385,8 @@ pub enum Value {
 	Url(String),
 	/// An SVG paint server URL with an explicit fallback.
 	PaintUrl(Box<(String, PaintFallback)>),
+	/// SVG `d: path("…")`, retained as commands rather than drawing segments.
+	SvgPath(stencil_path::PathData),
 	/// A position (`transform-origin`, `perspective-origin`).
 	Position(Position),
 	/// One corner radius: horizontal and vertical.
@@ -1005,12 +1431,14 @@ pub enum Value {
 	FontFamilies(Rc<[FontFamily]>),
 	/// OpenType `font-variation-settings` design coordinates, in cascade order.
 	FontVariations(Arc<[([u8; 4], f32)]>),
+	/// An authored `font-style: oblique` angle, in degrees.
+	FontOblique(f32),
 	/// `content` items.
 	Content(Vec<ContentItem>),
 	/// `stroke-dasharray` lengths.
 	Dashes(Vec<Length>),
-	/// `clip-path: inset(...)`.
-	ClipInset(Box<InsetRect>),
+	/// A `clip-path` basic shape and/or reference box.
+	ClipPath(Box<ClipPath>),
 	/// Identifier list (`will-change`).
 	Idents(Vec<String>),
 	/// Rgba list (`scrollbar-color`: thumb, track).
@@ -1028,6 +1456,40 @@ pub enum Value {
 }
 
 impl Value {
+	/// The requested oblique angle, including the default for bare `oblique`.
+	pub const fn oblique_angle(&self) -> Option<f32> {
+		match self {
+			Self::FontOblique(angle) => Some(*angle),
+			Self::Keyword(Keyword::Oblique) => Some(14.0),
+			_ => None,
+		}
+	}
+
+	/// The CSS font stretch percentage represented by a font-stretch value.
+	pub const fn font_stretch_percent(&self) -> f32 {
+		match self {
+			Self::Length(Length::Percent(p)) | Self::Percentage(p) => *p,
+			Self::Keyword(Keyword::UltraCondensed) => 50.0,
+			Self::Keyword(Keyword::ExtraCondensed) => 62.5,
+			Self::Keyword(Keyword::Condensed) => 75.0,
+			Self::Keyword(Keyword::SemiCondensed) => 87.5,
+			Self::Keyword(Keyword::SemiExpanded) => 112.5,
+			Self::Keyword(Keyword::Expanded) => 125.0,
+			Self::Keyword(Keyword::ExtraExpanded) => 150.0,
+			Self::Keyword(Keyword::UltraExpanded) => 200.0,
+			_ => 100.0,
+		}
+	}
+
+	/// Whether a numeric font variant requests tabular numbers.
+	pub fn tabular_nums(&self) -> bool {
+		match self {
+			Self::Keywords(list) => list.contains(&Keyword::TabularNums),
+			Self::Keyword(k) => *k == Keyword::TabularNums,
+			_ => false,
+		}
+	}
+
 	/// The payload of a [`Value::Native`] of type `T`.
 	#[must_use]
 	pub fn native<T: crate::Native>(&self) -> Option<&T> {
@@ -1057,6 +1519,15 @@ impl From<i32> for Value {
 		Self::Integer(v)
 	}
 }
+impl From<InsetRect> for Value {
+	fn from(inset: InsetRect) -> Self {
+		Self::ClipPath(Box::new(ClipPath {
+			reference: ClipBox::Border,
+			shape:     Some(ClipShape::Inset(inset)),
+		}))
+	}
+}
+
 impl From<Length> for Value {
 	fn from(v: Length) -> Self {
 		Self::Length(v)
@@ -1177,24 +1648,33 @@ pub fn integer<'i>(input: &mut Parser<'i>) -> ResultAt<'i, i32> {
 }
 
 /// Maps a dimension unit to a length.
-fn length_from_unit(value: f32, unit: &str) -> Option<Length> {
-	let &[a, b] = unit.as_bytes() else {
-		return match unit.as_bytes() {
-			[b'q' | b'Q'] => Some(Length::Px(value * (96.0 / 101.6))),
-			_ => None,
-		};
-	};
-	Some(match [a.to_ascii_lowercase(), b.to_ascii_lowercase()] {
-		[b'p', b'x'] => Length::Px(value),
-		[b'c', b'm'] => Length::Px(value * (96.0 / 2.54)),
-		[b'm', b'm'] => Length::Px(value * (96.0 / 25.4)),
-		[b'i', b'n'] => Length::Px(value * 96.0),
-		[b'p', b't'] => Length::Px(value * (96.0 / 72.0)),
-		[b'p', b'c'] => Length::Px(value * 16.0),
-		[b'e', b'm'] => Length::Em(value),
-		[b'c', b'h'] => Length::Ch(value),
-		[b'v', b'w'] => Length::Vw(value),
-		[b'v', b'h'] => Length::Vh(value),
+pub fn length_from_unit(value: f32, unit: &str, dpi: f32) -> Option<Length> {
+	let mut lower = [0; 4];
+	let bytes = lower.get_mut(..unit.len())?;
+	bytes.copy_from_slice(unit.as_bytes());
+	bytes.make_ascii_lowercase();
+	Some(match &*bytes {
+		b"px" => Length::Px(value),
+		b"cm" => Length::Px(value * (dpi / 2.54)),
+		b"mm" => Length::Px(value * (dpi / 25.4)),
+		b"q" => Length::Px(value * (dpi / 101.6)),
+		b"in" => Length::Px(value * dpi),
+		b"pt" => Length::Px(value * (dpi / 72.0)),
+		b"pc" => Length::Px(value * (dpi / 6.0)),
+		b"em" => Length::Em(value),
+		b"rem" => Length::Rem(value),
+		b"ex" => Length::Ex(value),
+		b"ch" => Length::Ch(value),
+		b"cap" => Length::Cap(value),
+		b"ic" => Length::Ic(value),
+		b"lh" => Length::Lh(value),
+		b"rlh" => Length::Rlh(value),
+		b"vw" => Length::Vw(value),
+		b"vh" => Length::Vh(value),
+		b"vmin" => Length::Vmin(value),
+		b"vmax" => Length::Vmax(value),
+		b"vi" => Length::Vi(value),
+		b"vb" => Length::Vb(value),
 		_ => return None,
 	})
 }
@@ -1208,17 +1688,26 @@ fn is_math_fn(name: &str) -> bool {
 
 /// Parses a `<length-percentage>`; `unitless` admits bare numbers as px (SVG).
 pub fn length<'i>(input: &mut Parser<'i>, unitless: bool) -> ResultAt<'i, Length> {
+	length_with_dpi(input, unitless, 96.0)
+}
+
+pub fn length_with_dpi<'i>(
+	input: &mut Parser<'i>,
+	unitless: bool,
+	dpi: f32,
+) -> ResultAt<'i, Length> {
 	let token = input.next()?.clone();
-	length_token(input, token, unitless)
+	length_token(input, token, unitless, dpi)
 }
 
 fn length_token<'i>(
 	input: &mut Parser<'i>,
 	token: Token<'i>,
 	unitless: bool,
+	dpi: f32,
 ) -> ResultAt<'i, Length> {
 	match token {
-		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
+		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit, dpi) {
 			Some(l) => Ok(l),
 			None => reject!("error.unsupported_length_unit", unit = unit),
 		},
@@ -1226,7 +1715,7 @@ fn length_token<'i>(
 		Token::Number { value, .. } if unitless || is_zero(value) => Ok(Length::Px(value)),
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
-			let calc = input.parse_nested_block(|i| math_fn(name, i))?;
+			let calc = input.parse_nested_block(|i| math_fn_with_dpi(name, i, dpi))?;
 			Ok(Length::from_calc(calc))
 		},
 		t => unexpected(t),
@@ -1235,10 +1724,14 @@ fn length_token<'i>(
 
 /// Parses the arguments of `calc()` / `min()` / `max()` / `clamp()`.
 pub fn math_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
+	math_fn_with_dpi(name, input, 96.0)
+}
+
+fn math_fn_with_dpi<'i>(name: String, input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
 	match name.as_str() {
-		"calc" => calc_sum(input),
+		"calc" => calc_sum(input, dpi),
 		"min" | "max" => {
-			let items = input.parse_comma_separated(calc_sum)?;
+			let items = input.parse_comma_separated(|i| calc_sum(i, dpi))?;
 			Ok(if name == "min" {
 				Calc::Min(items)
 			} else {
@@ -1246,7 +1739,7 @@ pub fn math_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
 			})
 		},
 		"clamp" => {
-			let mut items = input.parse_comma_separated(calc_sum)?;
+			let mut items = input.parse_comma_separated(|i| calc_sum(i, dpi))?;
 			if items.len() != 3 {
 				return reject!("error.clamp_takes_three_arguments");
 			}
@@ -1260,15 +1753,17 @@ pub fn math_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
 }
 
 /// `<calc-sum>`.
-fn calc_sum<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
-	let mut acc = calc_product(input)?;
+fn calc_sum<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
+	let mut acc = calc_product(input, dpi)?;
 	loop {
 		let state = input.state();
 		let token = input.next().ok().cloned();
 		match token {
-			Some(Token::Delim('+')) => acc = Calc::Sum(Box::new(acc), Box::new(calc_product(input)?)),
+			Some(Token::Delim('+')) => {
+				acc = Calc::Sum(Box::new(acc), Box::new(calc_product(input, dpi)?));
+			},
 			Some(Token::Delim('-')) => {
-				acc = Calc::Difference(Box::new(acc), Box::new(calc_product(input)?));
+				acc = Calc::Difference(Box::new(acc), Box::new(calc_product(input, dpi)?));
 			},
 			_ => {
 				input.reset(&state);
@@ -1279,17 +1774,17 @@ fn calc_sum<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
 }
 
 /// `<calc-product>`.
-fn calc_product<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
-	let mut acc = calc_value(input)?;
+fn calc_product<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
+	let mut acc = calc_value(input, dpi)?;
 	loop {
 		let state = input.state();
 		let token = input.next().ok().cloned();
 		match token {
 			Some(Token::Delim('*')) => {
-				acc = Calc::Product(Box::new(acc), Box::new(calc_value(input)?));
+				acc = Calc::Product(Box::new(acc), Box::new(calc_value(input, dpi)?));
 			},
 			Some(Token::Delim('/')) => {
-				acc = Calc::Quotient(Box::new(acc), Box::new(calc_value(input)?));
+				acc = Calc::Quotient(Box::new(acc), Box::new(calc_value(input, dpi)?));
 			},
 			_ => {
 				input.reset(&state);
@@ -1300,19 +1795,19 @@ fn calc_product<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
 }
 
 /// `<calc-value>`.
-fn calc_value<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Calc> {
+fn calc_value<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Calc> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Number { value, .. } => Ok(Calc::Number(value)),
-		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
+		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit, dpi) {
 			Some(l) => Ok(Calc::Leaf(l)),
 			None => reject!("error.unsupported_length_unit_in_calc", unit = unit),
 		},
 		Token::Percentage { unit_value, .. } => Ok(Calc::Leaf(Length::Percent(unit_value * 100.0))),
-		Token::ParenthesisBlock => input.parse_nested_block(calc_sum),
+		Token::ParenthesisBlock => input.parse_nested_block(|i| calc_sum(i, dpi)),
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
-			input.parse_nested_block(|i| math_fn(name, i))
+			input.parse_nested_block(|i| math_fn_with_dpi(name, i, dpi))
 		},
 		t => unexpected(t),
 	}
@@ -1330,18 +1825,25 @@ pub fn angle<'i>(input: &mut Parser<'i>) -> ResultAt<'i, f32> {
 	}
 }
 
-/// Degrees per unit of an `<angle>` dimension.
-fn angle_unit(unit: CowRcStr<'_>) -> ResultAt<'_, f32> {
-	if unit.eq_ignore_ascii_case("deg") {
-		Ok(1.0)
+/// Degrees per unit of an `<angle>` dimension, shared by CSS and SVG.
+pub fn angle_unit_degrees(unit: &str) -> Option<f32> {
+	Some(if unit.eq_ignore_ascii_case("deg") {
+		1.0
 	} else if unit.eq_ignore_ascii_case("rad") {
-		Ok(180.0 / std::f32::consts::PI)
+		180.0 / std::f32::consts::PI
 	} else if unit.eq_ignore_ascii_case("grad") {
-		Ok(0.9)
+		0.9
 	} else if unit.eq_ignore_ascii_case("turn") {
-		Ok(360.0)
+		360.0
 	} else {
-		reject!("error.unsupported_angle_unit", unit = unit)
+		return None;
+	})
+}
+
+fn angle_unit(unit: CowRcStr<'_>) -> ResultAt<'_, f32> {
+	match angle_unit_degrees(&unit) {
+		Some(factor) => Ok(factor),
+		None => reject!("error.unsupported_angle_unit", unit = unit),
 	}
 }
 
@@ -1950,7 +2452,7 @@ enum PosPart {
 }
 
 /// Parses one position component.
-fn pos_part<'i>(input: &mut Parser<'i>) -> ResultAt<'i, PosPart> {
+fn pos_part<'i>(input: &mut Parser<'i>, unitless: bool, dpi: f32) -> ResultAt<'i, PosPart> {
 	if let Ok(name) = input.try_parse(|i| i.expect_ident_cloned()) {
 		let edge = if name.eq_ignore_ascii_case("left") {
 			Edge::Left
@@ -1967,7 +2469,7 @@ fn pos_part<'i>(input: &mut Parser<'i>) -> ResultAt<'i, PosPart> {
 		};
 		return Ok(PosPart::Edge(edge));
 	}
-	length(input, false).map(PosPart::Len)
+	length_with_dpi(input, unitless, dpi).map(PosPart::Len)
 }
 
 /// Converts an edge keyword to a percentage.
@@ -1992,12 +2494,34 @@ fn offset_from(edge: Edge, offset: Length) -> Length {
 
 /// Parses a `<position>` (one, two or four components).
 pub fn position<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Position> {
-	let mut parts = Vec::with_capacity(4);
-	while parts.len() < 4 {
-		match input.try_parse(pos_part) {
-			Ok(p) => parts.push(p),
-			Err(_) => break,
-		}
+	position_with_units(input, false, 96.0)
+}
+
+/// Parses the basic-shape position grammar, including a single edge offset.
+pub fn shape_position<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Position> {
+	parse_position(input, false, dpi, true)
+}
+
+pub fn position_with_units<'i>(
+	input: &mut Parser<'i>,
+	unitless: bool,
+	dpi: f32,
+) -> ResultAt<'i, Position> {
+	parse_position(input, unitless, dpi, false)
+}
+
+fn parse_position<'i>(
+	input: &mut Parser<'i>,
+	unitless: bool,
+	dpi: f32,
+	three_values: bool,
+) -> ResultAt<'i, Position> {
+	let mut parts = [const { None }; 4];
+	for part in &mut parts {
+		let Ok(value) = input.try_parse(|i| pos_part(i, unitless, dpi)) else {
+			break;
+		};
+		*part = Some(value);
 	}
 	let is_vertical = |p: &PosPart| matches!(p, PosPart::Edge(Edge::Top | Edge::Bottom));
 	let is_horizontal = |p: &PosPart| matches!(p, PosPart::Edge(Edge::Left | Edge::Right));
@@ -2005,43 +2529,57 @@ pub fn position<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Position> {
 		PosPart::Edge(e) => edge_percent(e),
 		PosPart::Len(l) => l,
 	};
-	match parts.len() {
-		1 => {
-			let p = parts.remove(0);
+	match parts {
+		[Some(p), None, None, None] => {
 			if is_vertical(&p) {
 				Ok(Position { x: Length::Percent(50.0), y: to_len(p) })
 			} else {
 				Ok(Position { x: to_len(p), y: Length::Percent(50.0) })
 			}
 		},
-		2 => {
-			let b = parts.remove(1);
-			let a = parts.remove(0);
-			if is_vertical(&a) || is_horizontal(&b) {
+		[Some(a), Some(b), None, None] => {
+			if !is_vertical(&a) && !is_horizontal(&b) {
+				Ok(Position { x: to_len(a), y: to_len(b) })
+			} else if matches!((&a, &b), (PosPart::Edge(_), PosPart::Edge(_)))
+				&& !is_horizontal(&a)
+				&& !is_vertical(&b)
+			{
 				Ok(Position { x: to_len(b), y: to_len(a) })
 			} else {
-				Ok(Position { x: to_len(a), y: to_len(b) })
+				reject!("error.expected_a_position")
 			}
 		},
-		4 => {
-			let mut it = parts.into_iter();
-			let (
-				Some(PosPart::Edge(e1)),
-				Some(PosPart::Len(o1)),
-				Some(PosPart::Edge(e2)),
-				Some(PosPart::Len(o2)),
-			) = (it.next(), it.next(), it.next(), it.next())
-			else {
-				return reject!("error.invalid_four_value_position");
+		[Some(a), Some(b), Some(c), None] if three_values => {
+			let (offset_edge, offset, other) = match (a, b, c) {
+				(PosPart::Edge(a), PosPart::Len(b), PosPart::Edge(c)) => (a, b, c),
+				(PosPart::Edge(a), PosPart::Edge(b), PosPart::Len(c)) => (b, c, a),
+				_ => return reject!("error.expected_a_position"),
 			};
-			let (hx, ox, vy, oy) = if matches!(e1, Edge::Top | Edge::Bottom) {
-				(e2, o2, e1, o1)
-			} else {
-				(e1, o1, e2, o2)
+			match (offset_edge, other) {
+				(Edge::Left | Edge::Right, Edge::Top | Edge::Bottom | Edge::Center) => {
+					Ok(Position { x: offset_from(offset_edge, offset), y: edge_percent(other) })
+				},
+				(Edge::Top | Edge::Bottom, Edge::Left | Edge::Right | Edge::Center) => {
+					Ok(Position { x: edge_percent(other), y: offset_from(offset_edge, offset) })
+				},
+				_ => reject!("error.expected_a_position"),
+			}
+		},
+		[
+			Some(PosPart::Edge(e1)),
+			Some(PosPart::Len(o1)),
+			Some(PosPart::Edge(e2)),
+			Some(PosPart::Len(o2)),
+		] => {
+			let (hx, ox, vy, oy) = match (e1, e2) {
+				(Edge::Left | Edge::Right, Edge::Top | Edge::Bottom) => (e1, o1, e2, o2),
+				(Edge::Top | Edge::Bottom, Edge::Left | Edge::Right) => (e2, o2, e1, o1),
+				_ => return reject!("error.invalid_four_value_position"),
 			};
 			Ok(Position { x: offset_from(hx, ox), y: offset_from(vy, oy) })
 		},
-		0 => reject!("error.expected_a_position"),
+		[None, ..] => reject!("error.expected_a_position"),
+		[_, _, _, Some(_)] => reject!("error.invalid_four_value_position"),
 		_ => reject!("error.three_value_positions_are_not_supported"),
 	}
 }
@@ -2151,10 +2689,15 @@ fn linear_to<'i>(input: &mut Parser<'i>) -> ResultAt<'i, LinearDirection> {
 	let mut horizontal = None;
 	let mut vertical = None;
 	for _ in 0..2 {
+		let before = input.state();
 		let Ok(name) = input.try_parse(ident_lower) else {
 			break;
 		};
 		match name.as_str() {
+			"in" => {
+				input.reset(&before);
+				break;
+			},
 			"left" if horizontal.is_none() => horizontal = Some(false),
 			"right" if horizontal.is_none() => horizontal = Some(true),
 			"top" if vertical.is_none() => vertical = Some(false),
@@ -2174,22 +2717,49 @@ fn linear_to<'i>(input: &mut Parser<'i>) -> ResultAt<'i, LinearDirection> {
 	})
 }
 
-/// `linear-gradient()` arguments.
-fn linear_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, Image> {
-	let direction = if let Ok(a) = input.try_parse(angle) {
-		input.expect_comma()?;
-		LinearDirection::Angle(a)
-	} else if let Ok(d) = input.try_parse(linear_to) {
-		input.expect_comma()?;
-		d
+fn gradient_interpolation<'i>(input: &mut Parser<'i>) -> ResultAt<'i, GradientInterpolation> {
+	input.expect_ident_matching("in")?;
+	let space = input.expect_ident_cloned()?;
+	if space.eq_ignore_ascii_case("srgb") {
+		Ok(GradientInterpolation::Srgb)
+	} else if space.eq_ignore_ascii_case("srgb-linear") {
+		Ok(GradientInterpolation::LinearSrgb)
 	} else {
-		LinearDirection::Angle(180.0)
-	};
-	let stops = color_stops(input)?;
-	Ok(Image::Linear(LinearGradient { direction, stops, repeating }))
+		unexpected(Token::Ident(space))
+	}
 }
 
-/// Parses `[shape || size] [at position]` followed by a comma.
+// A color interpolation clause may precede or follow the geometry. Only a
+// present clause or geometry needs the separator before the first stop.
+fn gradient_prelude<'i, T>(
+	input: &mut Parser<'i>,
+	geometry: impl FnOnce(&mut Parser<'i>) -> ResultAt<'i, T>,
+) -> ResultAt<'i, (Option<T>, GradientInterpolation)> {
+	let before = input.try_parse(gradient_interpolation).ok();
+	let geometry = input.try_parse(geometry).ok();
+	let interpolation = before.or_else(|| {
+		geometry.as_ref()?;
+		input.try_parse(gradient_interpolation).ok()
+	});
+	if geometry.is_some() || interpolation.is_some() {
+		input.expect_comma()?;
+	}
+	Ok((geometry, interpolation.unwrap_or_default()))
+}
+
+/// `linear-gradient()` arguments.
+fn linear_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, Image> {
+	let (direction, interpolation) = gradient_prelude(input, |i| {
+		i.try_parse(angle)
+			.map(LinearDirection::Angle)
+			.or_else(|_| linear_to(i))
+	})?;
+	let direction = direction.unwrap_or(LinearDirection::Angle(180.0));
+	let stops = color_stops(input)?;
+	Ok(Image::Linear(LinearGradient { direction, stops, repeating, interpolation }))
+}
+
+/// Parses `[shape || size] [at position]`.
 fn radial_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (RadialShape, RadialSize, Position)> {
 	let mut shape = None;
 	let mut extent = None;
@@ -2197,7 +2767,12 @@ fn radial_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (RadialShape, Radi
 	let mut center = None;
 	let mut any = false;
 	loop {
+		let before = input.state();
 		if let Ok(name) = input.try_parse(ident_lower) {
+			if name == "in" {
+				input.reset(&before);
+				break;
+			}
 			any = true;
 			match name.as_str() {
 				"circle" => shape = Some(RadialShape::Circle),
@@ -2228,7 +2803,6 @@ fn radial_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (RadialShape, Radi
 	if !any {
 		return reject!("error.no_radial_gradient_prelude");
 	}
-	input.expect_comma()?;
 	let shape = shape.unwrap_or(if lengths.len() == 1 {
 		RadialShape::Circle
 	} else {
@@ -2249,16 +2823,14 @@ fn radial_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (RadialShape, Radi
 
 /// `radial-gradient()` arguments.
 fn radial_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, Image> {
-	let (shape, size, position) = input.try_parse(radial_prelude).unwrap_or((
-		RadialShape::Ellipse,
-		RadialSize::FarthestCorner,
-		Position::center(),
-	));
+	let (geometry, interpolation) = gradient_prelude(input, radial_prelude)?;
+	let (shape, size, position) = geometry
+		.unwrap_or_else(|| (RadialShape::Ellipse, RadialSize::FarthestCorner, Position::center()));
 	let stops = color_stops(input)?;
-	Ok(Image::Radial(RadialGradient { shape, size, position, stops, repeating }))
+	Ok(Image::Radial(RadialGradient { shape, size, position, stops, repeating, interpolation }))
 }
 
-/// Parses `[from <angle>] [at <position>]` followed by a comma.
+/// Parses `[from <angle>] [at <position>]`.
 fn conic_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (f32, Position)> {
 	let from = input
 		.try_parse(|i| {
@@ -2275,7 +2847,6 @@ fn conic_prelude<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (f32, Position)> {
 	if from.is_none() && center.is_none() {
 		return reject!("error.no_conic_gradient_prelude");
 	}
-	input.expect_comma()?;
 	Ok((from.unwrap_or(0.0), center.unwrap_or_else(Position::center)))
 }
 
@@ -2293,11 +2864,10 @@ fn turn_position<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 
 /// `conic-gradient()` arguments.
 fn conic_gradient<'i>(input: &mut Parser<'i>, repeating: bool) -> ResultAt<'i, Image> {
-	let (from, position) = input
-		.try_parse(conic_prelude)
-		.unwrap_or_else(|_| (0.0, Position::center()));
+	let (geometry, interpolation) = gradient_prelude(input, conic_prelude)?;
+	let (from, position) = geometry.unwrap_or_else(|| (0.0, Position::center()));
 	let stops = stop_list(input, turn_position)?;
-	Ok(Image::Conic(ConicGradient { from, position, stops, repeating }))
+	Ok(Image::Conic(ConicGradient { from, position, stops, repeating, interpolation }))
 }
 
 /// Parses one `background-size` layer.
@@ -2360,6 +2930,7 @@ fn shadow<'i>(
 	input: &mut Parser<'i>,
 	allow_inset_spread: bool,
 	unitless: bool,
+	dpi: f32,
 ) -> ResultAt<'i, Shadow> {
 	let mut inset = false;
 	let mut lengths: Vec<Length> = Vec::new();
@@ -2380,9 +2951,9 @@ fn shadow<'i>(
 				let third = lengths.len() == 2;
 				match input.try_parse(|i| {
 					if allow_inset_spread {
-						length(i, unitless)
+						length_with_dpi(i, unitless, dpi)
 					} else {
-						filter_length(i, unitless, third)
+						length_no_percentage_with_dpi(i, unitless, third, dpi)
 					}
 				}) {
 					Ok(l) => lengths.push(l),
@@ -2412,12 +2983,12 @@ fn shadow<'i>(
 	Ok(Shadow { inset, x, y, blur, spread, color: color.unwrap_or(None) })
 }
 
-/// Parses `box-shadow`.
-pub fn shadows<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Shadow>> {
+/// Parses a `box-shadow` or `text-shadow` list.
+pub fn shadows<'i>(input: &mut Parser<'i>, box_shadow: bool) -> ResultAt<'i, Vec<Shadow>> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Vec::new());
 	}
-	input.parse_comma_separated(|i| shadow(i, true, false))
+	input.parse_comma_separated(|i| shadow(i, box_shadow, false, 96.0))
 }
 
 /// Parses an easing function.
@@ -2661,13 +3232,14 @@ fn transform_fn<'i>(name: String, input: &mut Parser<'i>) -> ResultAt<'i, Transf
 
 /// Parses a filter list (`none` is empty).
 pub fn filters<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<FilterFn>> {
-	filters_with_units(input, false)
+	filters_with_units(input, false, 96.0)
 }
 
-/// Parses CSS filter functions with optional SVG unitless lengths.
+/// Parses CSS filter functions with optional SVG unitless lengths and DPI.
 pub fn filters_with_units<'i>(
 	input: &mut Parser<'i>,
 	unitless: bool,
+	dpi: f32,
 ) -> ResultAt<'i, Vec<FilterFn>> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Vec::new());
@@ -2679,7 +3251,7 @@ pub fn filters_with_units<'i>(
 			continue;
 		}
 		let name = input.expect_function()?.to_ascii_lowercase();
-		list.push(input.parse_nested_block(|i| filter_fn(name, i, unitless))?);
+		list.push(input.parse_nested_block(|i| filter_fn(name, i, unitless, dpi))?);
 	}
 	if list.is_empty() {
 		return reject!("error.expected_a_filter_function");
@@ -2687,10 +3259,19 @@ pub fn filters_with_units<'i>(
 	Ok(list)
 }
 
-fn filter_length<'i>(
+pub fn length_no_percentage<'i>(
 	input: &mut Parser<'i>,
 	unitless: bool,
 	nonnegative: bool,
+) -> ResultAt<'i, Length> {
+	length_no_percentage_with_dpi(input, unitless, nonnegative, 96.0)
+}
+
+fn length_no_percentage_with_dpi<'i>(
+	input: &mut Parser<'i>,
+	unitless: bool,
+	nonnegative: bool,
+	dpi: f32,
 ) -> ResultAt<'i, Length> {
 	fn calc_has_percentage(value: &Calc) -> bool {
 		match value {
@@ -2708,7 +3289,7 @@ fn filter_length<'i>(
 		Token::Percentage { .. } => return reject!("error.expected_a_length_not_a_percentage"),
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
-			let calc = input.parse_nested_block(|i| math_fn(name, i))?;
+			let calc = input.parse_nested_block(|i| math_fn_with_dpi(name, i, dpi))?;
 			if calc_has_percentage(&calc) {
 				return reject!("error.expected_a_length_not_a_percentage");
 			}
@@ -2734,16 +3315,21 @@ fn filter_length<'i>(
 				},
 			);
 		},
-		token => length_token(input, token, unitless)?,
+		token => length_token(input, token, unitless, dpi)?,
 	};
 	if nonnegative && value.split().is_some_and(|(_, magnitude)| magnitude < 0.0) {
-		return reject!("error.filter_amount_must_be_non_negative");
+		return reject!("error.length_cannot_be_negative");
 	}
 	Ok(value)
 }
 
 /// Parses the arguments of one filter function.
-fn filter_fn<'i>(name: String, input: &mut Parser<'i>, unitless: bool) -> ResultAt<'i, FilterFn> {
+fn filter_fn<'i>(
+	name: String,
+	input: &mut Parser<'i>,
+	unitless: bool,
+	dpi: f32,
+) -> ResultAt<'i, FilterFn> {
 	let amount = |i: &mut Parser<'i>| -> ResultAt<'i, f32> {
 		if i.is_exhausted() {
 			Ok(1.0)
@@ -2759,7 +3345,7 @@ fn filter_fn<'i>(name: String, input: &mut Parser<'i>, unitless: bool) -> Result
 		"blur" => FilterFn::Blur(if input.is_exhausted() {
 			Length::ZERO
 		} else {
-			filter_length(input, unitless, true)?
+			length_no_percentage_with_dpi(input, unitless, true, dpi)?
 		}),
 		"brightness" => FilterFn::Brightness(amount(input)?),
 		"contrast" => FilterFn::Contrast(amount(input)?),
@@ -2773,7 +3359,7 @@ fn filter_fn<'i>(name: String, input: &mut Parser<'i>, unitless: bool) -> Result
 		} else {
 			angle(input)?
 		}),
-		"drop-shadow" => FilterFn::DropShadow(shadow(input, false, unitless)?),
+		"drop-shadow" => FilterFn::DropShadow(shadow(input, false, unitless, dpi)?),
 		_ => match crate::functions::filter_fn(&name) {
 			Some((id, parse)) => FilterFn::Registered {
 				id,
@@ -2955,6 +3541,61 @@ mod filter_tests {
 	}
 
 	#[test]
+	fn nested_font_lengths_measure_only_the_sources_they_use() {
+		let mut cx = LengthContext {
+			em:                20.0,
+			rem:               10.0,
+			percent_base:      80.0,
+			viewport_width:    200.0,
+			viewport_height:   100.0,
+			viewport_vertical: true,
+			line_height:       Some(32.0),
+			root_line_height:  None,
+		};
+		let parse = |text| {
+			let crate::Value::Length(length) = crate::parse_value(Property::Width, text).unwrap()
+			else {
+				panic!("expected a length");
+			};
+			length
+		};
+		let unavailable = || panic!("ordinary units should not request font metrics");
+		assert_eq!(
+			parse("calc(1em + 1rem + 1lh + 10vi + 10vb + 10vmin + 10vmax + 10%)").resolve_with(
+				&cx,
+				unavailable,
+				unavailable
+			),
+			130.0
+		);
+		let mut current_reads = 0;
+		let mut root_reads = 0;
+		let length = parse("clamp(1px, calc(min(1ex, 2ch) + 1cap + 1ic + 2rlh), 100px)");
+		let result = length.resolve_with(
+			&cx,
+			|| {
+				current_reads += 1;
+				FontLengthMetrics {
+					x_height: Some(0.4),
+					zero_advance: Some(0.3),
+					ascent: Some(0.75),
+					water_advance: Some(0.85),
+					..FontLengthMetrics::default()
+				}
+			},
+			|| {
+				root_reads += 1;
+				FontLengthMetrics { line_height: Some(1.5), ..FontLengthMetrics::default() }
+			},
+		);
+		assert_eq!(result, 70.0);
+		assert_eq!((current_reads, root_reads), (1, 1));
+		cx.root_line_height = Some(25.0);
+		assert_eq!(parse("max(1rem, 2rlh)").resolve_with(&cx, unavailable, unavailable), 50.0);
+		assert_eq!(crate::lerp_length(&Length::Rem(2.0), &Length::Rem(4.0), 0.25), Length::Rem(2.5));
+	}
+
+	#[test]
 	fn absolute_units_convert_to_css_pixels_in_lengths_and_math() {
 		for unit in ["2.54cm", "25.4mm", "101.6Q", "1in", "72pt", "6pc"] {
 			for (text, expected) in [(unit.to_owned(), 96.0), (format!("calc({unit} + 4px)"), 100.0)] {
@@ -2964,6 +3605,26 @@ mod filter_tests {
 				};
 				assert!((px - expected).abs() < 0.0001, "{text}: {px}");
 			}
+		}
+	}
+
+	#[test]
+	fn css_filter_angles_require_units_except_for_literal_zero() {
+		for (text, expected) in [
+			("hue-rotate(0)", 0.0),
+			("hue-rotate(calc(100GRAD + .25turn))", 180.0),
+			("hue-rotate(1.57079632679RAD)", 90.0),
+		] {
+			let Value::Filters(filters) = crate::parse_value(Property::Filter, text).unwrap() else {
+				panic!("expected computed filter functions");
+			};
+			let [FilterFn::HueRotate(angle)] = filters.as_slice() else {
+				panic!("expected a hue rotation");
+			};
+			assert!((angle - expected).abs() < 0.0001, "{text}: {angle}");
+		}
+		for text in ["hue-rotate(90)", "hue-rotate(calc(0))", "hue-rotate(90px)"] {
+			assert!(crate::parse_value(Property::Filter, text).is_err(), "{text}");
 		}
 	}
 

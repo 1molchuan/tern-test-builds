@@ -268,11 +268,13 @@ const fn main_axis_is_requested_axis(dir: FlexDirection, axis: RequestedAxis) ->
 /// Lays out flex container `node` for `input`.
 pub fn layout(tree: &mut impl LayoutTree, node: NodeId, input: LayoutInput) -> LayoutOutput {
 	let LayoutInput { known_dimensions, parent_size, run_mode, .. } = input;
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 
-	let padding = style.padding.resolve_or_zero(parent_size.width, calc);
-	let border = style.border.resolve_or_zero(parent_size.width, calc);
+	let padding = style
+		.padding
+		.resolve_or_zero(input.percentage_basis(), calc);
+	let border = style.border.resolve_or_zero(input.percentage_basis(), calc);
 	let padding_border_sum = padding.sum_axes() + border.sum_axes();
 	let box_sizing_adjustment = if style.box_sizing == BoxSizing::ContentBox {
 		padding_border_sum
@@ -343,18 +345,11 @@ fn compute_preliminary(
 	node: NodeId,
 	input: LayoutInput,
 ) -> LayoutOutput {
-	let LayoutInput { known_dimensions, parent_size, available_space, run_mode, .. } = input;
+	let LayoutInput { known_dimensions, available_space, run_mode, .. } = input;
 
 	// Define some general constants we will need for the remainder of the
 	// algorithm.
-	let mut constants = compute_constants(
-		tree,
-		node,
-		known_dimensions,
-		input.known_dimensions_are_definite,
-		parent_size,
-		available_space,
-	);
+	let mut constants = compute_constants(tree, node, input);
 
 	let measure_main_only =
 		run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(constants.dir, input.axis);
@@ -596,15 +591,15 @@ const fn resolve_normal_alignment(alignment: AlignItems) -> AlignItems {
 }
 
 /// Computes the container's values the algorithm reuses.
-fn compute_constants(
-	tree: &impl LayoutTree,
-	node: NodeId,
-	known_dimensions: Size<Option<f32>>,
-	known_dimensions_are_definite: Size<bool>,
-	parent_size: Size<Option<f32>>,
-	available_space: Size<AvailableSpace>,
-) -> AlgoConstants {
-	let style = tree.style(node);
+fn compute_constants(tree: &impl LayoutTree, node: NodeId, input: LayoutInput) -> AlgoConstants {
+	let LayoutInput {
+		known_dimensions,
+		known_dimensions_are_definite,
+		parent_size,
+		available_space,
+		..
+	} = input;
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 	let dir = style.flex_direction;
 	let is_row = dir.is_row();
@@ -612,8 +607,10 @@ fn compute_constants(
 	let is_wrap = matches!(style.flex_wrap, FlexWrap::Wrap | FlexWrap::WrapReverse);
 	let is_wrap_reverse = style.flex_wrap == FlexWrap::WrapReverse;
 
-	let padding = style.padding.resolve_or_zero(parent_size.width, calc);
-	let border = style.border.resolve_or_zero(parent_size.width, calc);
+	let padding = style
+		.padding
+		.resolve_or_zero(input.percentage_basis(), calc);
+	let border = style.border.resolve_or_zero(input.percentage_basis(), calc);
 	let padding_border_sum = padding.sum_axes() + border.sum_axes();
 	let box_sizing_adjustment = if style.box_sizing == BoxSizing::ContentBox {
 		padding_border_sum
@@ -731,7 +728,7 @@ fn generate_anonymous_flex_items(
 	let children = tree.children(node);
 	let mut flex_items = Vec::new();
 	for &child in children {
-		let child_style = tree.style(child);
+		let child_style = tree.flow_style(child);
 		if child_style.position == Position::Absolute || child_style.display == Display::None {
 			continue;
 		}
@@ -1895,6 +1892,7 @@ fn determine_hypothetical_cross_size(
 								child_available_main
 							},
 						},
+						percentage_axis: AbsoluteAxis::Horizontal,
 						vertical_margins_are_collapsible: Line::FALSE,
 					},
 					Bfc::Own,
@@ -1968,6 +1966,7 @@ fn calculate_children_base_lines(
 					}
 					.maybe_sub(child.margin.sum_axes())
 					.maybe_max(Size::ZERO),
+					percentage_axis: AbsoluteAxis::Horizontal,
 					vertical_margins_are_collapsible: Line::FALSE,
 				},
 				Bfc::Own,
@@ -2478,6 +2477,7 @@ fn calculate_flex_item(
 			// The available space passed to the child excludes the child's margins
 			available_space: (container_size - item.margin.sum_axes())
 				.map(|s| AvailableSpace::Definite(s.max(0.0))),
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible: Line::FALSE,
 		},
 		Bfc::Own,
@@ -2676,7 +2676,7 @@ fn collect_absolute_candidates(
 
 	let mut candidates = Vec::new();
 	for &child in tree.children(node) {
-		let child_style = tree.style(child);
+		let child_style = tree.flow_style(child);
 		if child_style.display == Display::None || child_style.position != Position::Absolute {
 			continue;
 		}

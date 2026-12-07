@@ -65,6 +65,9 @@ keywords! {
 	Sticky => "sticky",
 	// boxes
 	BorderBox => "border-box",
+	FillBox => "fill-box",
+	StrokeBox => "stroke-box",
+	ViewBox => "view-box",
 	PaddingBox => "padding-box",
 	ContentBox => "content-box",
 	Text => "text",
@@ -265,6 +268,9 @@ keywords! {
 	HorizontalTb => "horizontal-tb",
 	VerticalRl => "vertical-rl",
 	VerticalLr => "vertical-lr",
+	Mixed => "mixed",
+	Upright => "upright",
+	Sideways => "sideways",
 	Lr => "lr",
 	LrTb => "lr-tb",
 	Rl => "rl",
@@ -359,7 +365,13 @@ keywords! {
 	IdeographicInk => "ideographic-ink",
 	// -stencil-table-shrink
 	Widest => "widest",
-	// pointer-events: only the wheel stops at the element
+	// pointer-events
+	VisiblePainted => "visiblepainted",
+	VisibleFill => "visiblefill",
+	VisibleStroke => "visiblestroke",
+	Painted => "painted",
+	BoundingBox => "bounding-box",
+	// Only the wheel stops at the element.
 	StencilWheel => "-stencil-wheel",
 	// object-fit
 	Fill => "fill",

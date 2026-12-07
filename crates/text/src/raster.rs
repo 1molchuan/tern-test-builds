@@ -3,6 +3,7 @@
 
 use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 use stencil_math::Rect;
+use stencil_svg::Pixels;
 
 use crate::{backend, fonts::FontSystem};
 
@@ -94,7 +95,8 @@ impl GlyphMask {
 }
 
 /// Atlas key of a rasterized glyph:
-/// `(sized font id << 32) | (glyph id << 16) | (mask << 2) | x-subpixel bin`.
+/// `(sized font id << 32) | (glyph id << 16) | (alpha_only << 15) | (mask << 2)
+/// | x-subpixel bin`.
 ///
 /// The sized font interns face, variation position, synthetic italic and
 /// device pixel size; the mask is the [`GlyphMask`] (11 bits) and the bin is
@@ -103,6 +105,19 @@ impl GlyphMask {
 pub struct GlyphKey(pub u64);
 
 impl GlyphKey {
+	const ALPHA_ONLY: u64 = 1 << 15;
+
+	/// Requests only the coverage of an intrinsic color glyph from the atlas.
+	/// Monochrome fonts already use the same coverage for shadows and fills.
+	pub const fn alpha_only(self) -> Self {
+		Self(self.0 | Self::ALPHA_ONLY)
+	}
+
+	#[cfg(feature = "gfx")]
+	pub(crate) const fn wants_alpha_only(self) -> bool {
+		self.0 & Self::ALPHA_ONLY != 0
+	}
+
 	/// Packs a sized font, glyph, x bin and coverage mask.
 	pub const fn new(sized: u32, glyph: u16, bin: u8, mask: GlyphMask) -> Self {
 		Self(((sized as u64) << 32) | ((glyph as u64) << 16) | (mask.bits() << 2) | (bin & 3) as u64)
@@ -186,6 +201,23 @@ impl FontSystem {
 		let instance = self.fonts.get(font as usize)?;
 		let face = &self.faces[instance.face as usize];
 		backend::color::vector_layers(face, instance, size, glyph)
+	}
+
+	/// Selects an embedded color bitmap without decoding or scaling it.
+	/// Returns the pixel dimensions, ppem on each axis, baseline-relative
+	/// top-left bearing in strike pixels (y up), and a decoder that owns a
+	/// share of the font data. COLR and synthetically slanted glyphs use the
+	/// normal color glyph path instead.
+	pub fn vector_color_strike(
+		&self,
+		font: u32,
+		glyph: u16,
+		px: f32,
+	) -> Option<([u32; 2], [f32; 2], [f32; 2], impl Fn() -> Option<Pixels> + Send + Sync + use<>)>
+	{
+		let instance = self.fonts.get(font as usize)?;
+		let face = &self.faces[instance.face as usize];
+		backend::color::vector_strike(face, instance, px, glyph)
 	}
 
 	/// Measures the color raster destination without generating any pixels.

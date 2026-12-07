@@ -8,6 +8,8 @@ use super::*;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Seen {
 	pub(super) cmd:     u32,
+	/// A graph source is reported at its enclosing layer command.
+	pub(super) graph:   Option<FragmentId>,
 	pub(super) scale:   f32,
 	pub(super) visible: Rect,
 }
@@ -160,6 +162,50 @@ pub(super) fn walk_refs(
 					walked.slots.push((id, slots.hash(id)));
 				}
 				let values = slots.values(layer);
+				let mut report = |(fragment, placement): (&Arc<Fragment>, Rect), scale: f32| {
+					let k = (placement.w / fragment.size.w).max(placement.h / fragment.size.h);
+					if !k.is_finite() || k <= 0.0 {
+						return;
+					}
+					// Nonlocal primitives may sample any of the image's texels.
+					let local = Rect::from_origin_size(Vec2::ZERO, fragment.size);
+					let scale = scale * k;
+					if fragment.scene.fragments().next().is_some() {
+						ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
+					}
+					if let Some(walked) = walked.as_deref_mut() {
+						walked.refs.push(Seen {
+							cmd: at,
+							graph: Some(fragment.id),
+							scale,
+							visible: local,
+						});
+					}
+					f(fragment, scale, local);
+				};
+				// Backdrop graphs run in the parent's texel plane even when
+				// the foreground uses another density or cannot show at all.
+				let mut sources = layer.backdrop.iter().flat_map(Filter::contents).peekable();
+				if values.0 > 0.0
+					&& sources.peek().is_some()
+					&& let Some((shape, _)) = layer.backdrop_coverage()
+					&& !shape.is_empty()
+				{
+					let coverage = if layer.vibrancy.is_some() {
+						shape
+					} else {
+						layer.clipped_backdrop_bounds(shape)
+					};
+					if !coverage.is_empty()
+						&& project_bounds(values.1, &coverage)
+							.is_none_or(|b| b.outset(1.0).intersects(visible))
+					{
+						let scale = level.scale * transform_scale(values.1, &shape);
+						for source in sources {
+							report(source, scale);
+						}
+					}
+				}
 				let Some(g) =
 					layer_geometry(layer, values.1, values, visible, level.scale, device, max)
 				else {
@@ -175,6 +221,9 @@ pub(super) fn walk_refs(
 				}
 				if let Some(shape) = &layer.shape {
 					clip = clip.intersect(&shape.bounds());
+				}
+				for source in layer.filters.iter().flat_map(Filter::contents) {
+					report(source, g.scale);
 				}
 				levels.push(Level { scale: g.scale, clips: clips.len() });
 				clips.push(clip);
@@ -221,7 +270,9 @@ pub(super) fn walk_refs(
 					let scale = level.scale * k;
 					let local = local_visible(rect, fragment.size, visible);
 					if let Some(walked) = walked.as_deref_mut() {
-						walked.refs.push(Seen { cmd: at, scale, visible: local });
+						walked
+							.refs
+							.push(Seen { cmd: at, graph: None, scale, visible: local });
 					}
 					f(fragment, scale, local);
 				}
@@ -248,7 +299,8 @@ pub(super) fn local_visible(rect: &Rect, size: crate::Size, visible: &Rect) -> R
 /// Points the last op at `to` when it is a filter pass writing `from` (so a
 /// result lands in its cache entry without a copy); false otherwise.
 pub(super) fn retarget_last(ops: &mut [Op], from: Tex, to: Tex) -> bool {
-	if let Some(Op::Filter { target, .. } | Op::Extract { target, .. }) = ops.last_mut()
+	if let Some(Op::Filter { target, .. } | Op::Graph { target, .. } | Op::Extract { target, .. }) =
+		ops.last_mut()
 		&& *target == from
 	{
 		*target = to;
@@ -461,27 +513,12 @@ pub fn filter_margin(filters: &[Filter]) -> f32 {
 				3.0 * pre_blur.max(0.0) + scale.iter().fold(0.0_f32, |m, s| m.max(s.abs())) * 0.5
 			},
 			Filter::Custom { kind, params, .. } => kind.margin(params).max(0.0),
-			Filter::ColorMatrix(_)
+			Filter::Graph(_)
+			| Filter::ColorMatrix(_)
 			| Filter::LuminanceToAlpha
 			| Filter::Saturate(_)
 			| Filter::Brightness(_)
 			| Filter::Opacity(_) => 0.0,
 		})
 		.sum()
-}
-
-/// CSS `saturate()` rows (Filter Effects 1 §feColorMatrix).
-pub(super) fn saturate_rows(s: f32) -> [[f32; 5]; 4] {
-	[
-		[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.0, 0.0],
-		[0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0.0, 0.0],
-		[0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0.0, 0.0],
-		[0.0, 0.0, 0.0, 1.0, 0.0],
-	]
-}
-
-pub(super) const fn diag(r: f32, g: f32, b: f32, a: f32) -> [[f32; 5]; 4] {
-	[[r, 0.0, 0.0, 0.0, 0.0], [0.0, g, 0.0, 0.0, 0.0], [0.0, 0.0, b, 0.0, 0.0], [
-		0.0, 0.0, 0.0, a, 0.0,
-	]]
 }

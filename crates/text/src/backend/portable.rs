@@ -119,7 +119,7 @@ pub fn rasterize(
 		let settings = DrawSettings::unhinted(Size::new(sized.px), LocationRef::new(&font.coords));
 		shape.draw(settings, &mut pen).ok()?;
 	}
-	let mut bitmap = outline::fill(pen.0, font.synthetic_italic, bin)?;
+	let mut bitmap = outline::fill(pen.0, font.skew, bin)?;
 	pre_blend(&PRE_BLEND, mask, &mut bitmap.data);
 	Some(bitmap)
 }

@@ -70,7 +70,7 @@ impl FloatContext {
 	/// The view of the context's root, whose border box its coordinates are
 	/// relative to.
 	pub const fn view(&mut self) -> Floats<'_> {
-		Floats { context: self, origin: Point::ZERO }
+		Floats { context: self, origin: Point::ZERO, reflected: false }
 	}
 }
 
@@ -90,17 +90,49 @@ pub struct FloatMark {
 #[derive(Debug)]
 pub struct Floats<'a> {
 	/// The context.
-	context: &'a mut FloatContext,
+	context:   &'a mut FloatContext,
 	/// The box's border-box origin in the context's coordinates.
-	origin:  Point<f32>,
+	origin:    Point<f32>,
+	/// This box's inline axis is opposite to the context root's.
+	reflected: bool,
 }
 
 impl Floats<'_> {
 	/// The view of a box whose border box is at `offset` in this one's.
 	pub const fn at(&mut self, offset: Point<f32>) -> Floats<'_> {
-		Floats {
-			context: self.context,
-			origin:  Point { x: self.origin.x + offset.x, y: self.origin.y + offset.y },
+		let origin = Point { x: self.inline_at(offset.x), y: self.origin.y + offset.y };
+		Floats { context: self.context, origin, reflected: self.reflected }
+	}
+
+	/// The same box seen from the other inline edge.
+	#[must_use]
+	pub const fn reverse_inline(mut self, width: f32) -> Self {
+		self.origin.x = self.inline_at(width);
+		self.reflected = !self.reflected;
+		self
+	}
+
+	const fn inline_at(&self, x: f32) -> f32 {
+		if self.reflected {
+			self.origin.x - x
+		} else {
+			self.origin.x + x
+		}
+	}
+
+	const fn inline_edges(&self, left: f32, right: f32) -> (f32, f32) {
+		if self.reflected {
+			(self.inline_at(right), self.inline_at(left))
+		} else {
+			(self.inline_at(left), self.inline_at(right))
+		}
+	}
+
+	const fn clear_side(&self, side: Clear) -> Clear {
+		match (self.reflected, side) {
+			(true, Clear::Left) => Clear::Right,
+			(true, Clear::Right) => Clear::Left,
+			(_, side) => side,
 		}
 	}
 
@@ -120,9 +152,13 @@ impl Floats<'_> {
 	/// `[top, top + height)`: where a line box or a box establishing a
 	/// formatting context fits.
 	pub fn band(&mut self, top: f32, height: f32, left: f32, right: f32) -> (f32, f32) {
-		let (left, right) =
-			self.band_at(top + self.origin.y, height, left + self.origin.x, right + self.origin.x);
-		(left - self.origin.x, right - self.origin.x)
+		let (left, right) = self.inline_edges(left, right);
+		let (left, right) = self.band_at(top + self.origin.y, height, left, right);
+		if self.reflected {
+			(self.origin.x - right, self.origin.x - left)
+		} else {
+			(left - self.origin.x, right - self.origin.x)
+		}
 	}
 
 	/// [`Self::band`] in the context's coordinates.
@@ -167,7 +203,9 @@ impl Floats<'_> {
 	/// a box clearing them may begin at the earliest. `None` without such a
 	/// float.
 	pub fn clearance(&mut self, clear: Clear) -> Option<f32> {
-		self.clearance_at(clear).map(|y| y - self.origin.y)
+		self
+			.clearance_at(self.clear_side(clear))
+			.map(|y| y - self.origin.y)
 	}
 
 	/// [`Self::clearance`] in the context's coordinates.
@@ -211,12 +249,12 @@ impl Floats<'_> {
 		clear: Clear,
 	) -> Point<f32> {
 		let origin = self.origin;
-		let (left, right) = (left + origin.x, right + origin.x);
+		let (left, right) = self.inline_edges(left, right);
 		let mut y = (top + origin.y).max(self.context.floor);
-		if let Some(clearance) = self.clearance_at(clear) {
+		if let Some(clearance) = self.clearance_at(self.clear_side(clear)) {
 			y = y.max(clearance);
 		}
-		let is_left = side != Float::Right;
+		let is_left = (side != Float::Right) != self.reflected;
 		let x = loop {
 			let (free_left, free_right) = self.band_at(y, size.height, left, right);
 			let fits = free_right - free_left + EPSILON >= size.width;
@@ -239,7 +277,12 @@ impl Floats<'_> {
 			y1:   y + size.height,
 		});
 		self.context.floor = y;
-		Point { x: x - origin.x, y: y - origin.y }
+		let x = if self.reflected {
+			origin.x - x - size.width
+		} else {
+			x - origin.x
+		};
+		Point { x, y: y - origin.y }
 	}
 
 	/// Starts watching what a layout does with the floats

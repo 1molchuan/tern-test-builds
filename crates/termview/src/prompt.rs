@@ -36,7 +36,7 @@ use stencil_ui::{
 
 use crate::{
 	Metrics, TermHost,
-	paint::{Frame, Row},
+	paint::{Face, Frame, Row},
 	shape::{self, Plates, Slab, Strip},
 };
 
@@ -1062,6 +1062,9 @@ pub struct PromptSample {
 	line_height: f32,
 	/// The cell, once measured.
 	metrics:     Option<Metrics>,
+	/// The computed font and registry used for the last measurement.
+	face:        Option<Face>,
+	font_cascade: u64,
 	/// The columns it was laid out at (0: not laid out since the bar
 	/// changed).
 	cols:        u16,
@@ -1107,6 +1110,8 @@ impl PromptSample {
 			font,
 			line_height: line,
 			metrics: None,
+			face: None,
+			font_cascade: 0,
 			cols: 0,
 		}
 	}
@@ -1147,20 +1152,26 @@ impl PromptSample {
 		Some(f32::from(self.natural_cols()) * m.w)
 	}
 
-	/// The cell (the advance of `0`, CSS `ch`, in the rows' font), measured
-	/// once the element is laid out.
+	/// The horizontal advance of a shaped `0` in the painted rows' font.
 	fn metrics<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Metrics> {
-		if self.metrics.is_none() {
-			if !ui.node(self.rows_el).layout().has_box {
-				return None;
-			}
-			let w = ui.font_metrics(self.rows_el).map_or(0.0, |f| f.ch);
-			if w <= 0.0 {
-				return None;
-			}
-			let h = line_height(self.font, self.line_height);
-			self.metrics = Some(Metrics { font: self.font, w, h, advance: w });
+		let cascade = ui.fonts.cascade_generation();
+		if self.metrics.is_some() && self.font_cascade == cascade
+			&& self.face.as_ref().is_some_and(|face| face.is(&ui.node(self.rows_el).style().computed))
+		{
+			return self.metrics;
 		}
+		if !ui.node(self.rows_el).layout().has_box {
+			return None;
+		}
+		let w = ui.terminal_cell_advance(self.rows_el, f32::from(self.font))?;
+		if w <= 0.0 {
+			return None;
+		}
+		self.face = Some(Face::of(&ui.node(self.rows_el).style().computed));
+		self.font_cascade = cascade;
+		let h = line_height(self.font, self.line_height);
+		self.metrics = Some(Metrics { font: self.font, w, h, advance: w });
+		self.cols = 0;
 		self.metrics
 	}
 

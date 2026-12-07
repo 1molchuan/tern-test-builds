@@ -50,7 +50,6 @@ use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
 use stencil_media::{Look, Svg as MediaSvg, SvgFonts};
-use stencil_svg::xml;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -59,6 +58,7 @@ use stencil_ui::{
 	gfx::{self, ImageData, ImageFormat},
 	svg_mount,
 };
+use stencil_xml as xml;
 
 use crate::{
 	kinds::{chips, md},
@@ -437,7 +437,7 @@ impl ImageCache {
 					for (pixels, delay) in frames {
 						bytes += pixels.len();
 						delays.push(delay);
-						keys.push(ui.add_image(ImageData {
+						keys.push(ui.add_mipmapped_image(ImageData {
 							width,
 							height,
 							format: ImageFormat::Rgba8Premul,
@@ -1138,6 +1138,8 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::SvgElement;
+
 	use super::*;
 
 	/// A 1×1 two-frame GIF: red for 100 ms, then blue for 200 ms, looping
@@ -1387,7 +1389,7 @@ mod tests {
 		let [grad, path, nested, text] = ui.children(root) else {
 			panic!("SVG children")
 		};
-		assert_eq!(ui.node(*grad).tag(), Some(Tag::LinearGradient));
+		assert_eq!(ui.node(*grad).tag(), Some(Tag::SvgElement(SvgElement::LinearGradient)));
 		assert_eq!(attr(*grad, "id"), "n1-g");
 		assert_eq!(attr(*path, "id"), "n1-p");
 		assert_eq!(attr(*path, "d"), "M0 0h1");
@@ -1401,17 +1403,34 @@ mod tests {
 		assert_eq!(ui.node(*nested).tag(), Some(Tag::Svg));
 		assert_eq!(attr(*nested, "width"), "8");
 		assert_eq!(attr(*nested, "height"), "4");
-		assert_eq!(ui.node(*use_el).tag(), Some(Tag::Use));
+		assert_eq!(ui.node(*use_el).tag(), Some(Tag::SvgElement(SvgElement::Use)));
 		assert_eq!(attr(*use_el, "xlink:href"), "#n1-p");
 		let [tspan] = ui.children(*text) else {
 			panic!("text span")
 		};
-		assert_eq!(ui.node(*tspan).tag(), Some(Tag::Tspan));
+		assert_eq!(ui.node(*tspan).tag(), Some(Tag::SvgElement(SvgElement::Tspan)));
 		assert_eq!(ui.text_content(*tspan), "caption");
 		assert!(mount_svg(&mut ui, body, None, b"<html/>", "n1").is_none());
 		assert!(
 			mount_svg(&mut ui, body, None, &vec![b' '; svg_mount::MAX_BYTES + 1], "n1").is_none()
 		);
+	}
+
+	#[test]
+	fn external_svg_image_uses_the_retained_renderer() {
+		let mut ui = Ui::<()>::new();
+		let body = ui.body();
+		let source = br#"<svg width="8" height="4"><rect width="8" height="4" fill="blue"/>
+			<image href="file:///not-a-host-asset.png" width="8" height="4"/></svg>"#;
+		assert_eq!(mount_svg(&mut ui, body, None, source, "n1"), Some((8, 4)));
+		let root = ui.children(body)[0];
+		let bitmap = ui
+			.painted::<SvgPicture>(root)
+			.expect("external image requires the retained renderer")
+			.0
+			.rasterize(&Default::default())
+			.unwrap();
+		assert_eq!(bitmap.pixel(4, 2).0, [0, 0, 255, 255]);
 	}
 
 	#[test]

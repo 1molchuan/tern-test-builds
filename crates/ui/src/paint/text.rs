@@ -28,7 +28,9 @@ use std::{
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_hash::{HashMap, HashSet};
-use stencil_math::Vec2;
+use stencil_math::{Affine2, Mat4, Vec2, Vec4};
+use stencil_path::{DecorationGeometry, DecorationLine, DecorationStyle, FillRule, PathBuilder};
+use stencil_svg::eval::{TextInk as SvgTextInk, TextShadow};
 
 use super::{
 	background, convert,
@@ -43,6 +45,254 @@ use crate::{
 	glyphs::{CapturedGlyph, GlyphCluster, GlyphSnapshot},
 	input, layout, style, text,
 };
+
+/// Shared CSS text ink for paragraphs and live SVG glyphs. Shadow entries are
+/// stored frontmost first, like the CSS list.
+#[derive(Clone, Debug, Default)]
+pub(in crate::paint) struct TextInk {
+	resolved:     SvgTextInk,
+	stroke_first: bool,
+}
+
+impl TextInk {
+	pub(in crate::paint) fn new(style: &ComputedStyle) -> Self {
+		Self::with_color(style, style.color(Property::Color))
+	}
+
+	fn with_color(style: &ComputedStyle, color: Rgba) -> Self {
+		let mut ink = Self::default();
+		if let Value::Shadows(list) = style.get(Property::TextShadow) {
+			let cx = style.length_context(0.0);
+			ink.resolved.shadows.extend(list.iter().filter_map(|s| {
+				let color = s.color.unwrap_or(color);
+				if color.a() <= 0.0 {
+					return None;
+				}
+				let offset = Vec2::new(s.x.resolve(&cx), s.y.resolve(&cx));
+				let sigma = s.blur.resolve(&cx).max(0.0) * 0.5;
+				(offset.is_finite() && sigma.is_finite()).then_some(TextShadow { offset, sigma, color })
+			}));
+		}
+		let width = style.px(Property::WebkitTextStrokeWidth, 0.0);
+		if width > 0.0 && width.is_finite() {
+			let color = if style.is(Property::WebkitTextStrokeColor, Keyword::CurrentColor) {
+				color
+			} else {
+				style.color(Property::WebkitTextStrokeColor)
+			};
+			if color.a() > 0.0 {
+				ink.resolved.stroke = Some((gfx::StrokeStyle { width, ..Default::default() }, color));
+				ink.stroke_first = matches!(style.get(Property::PaintOrder), Value::Keywords(list)
+					if list.iter().copied().find(|&k| matches!(k, Keyword::Fill | Keyword::Stroke))
+						== Some(Keyword::Stroke));
+			}
+		}
+		ink
+	}
+
+	pub(in crate::paint) fn into_svg(self) -> SvgTextInk {
+		self.resolved
+	}
+
+	pub(in crate::paint) const fn from_svg(resolved: SvgTextInk, stroke_first: bool) -> Self {
+		Self { resolved, stroke_first }
+	}
+
+	pub(in crate::paint) fn stroke(&self) -> Option<(&gfx::StrokeStyle, Rgba)> {
+		self
+			.resolved
+			.stroke
+			.as_ref()
+			.map(|(style, color)| (style, *color))
+	}
+
+	pub(in crate::paint) const fn stroke_first(&self) -> bool {
+		self.stroke_first
+	}
+
+	pub(in crate::paint) fn stroke_pad(&self) -> f32 {
+		self.resolved.stroke_pad()
+	}
+
+	pub(in crate::paint) fn has_shadows(&self) -> bool {
+		!self.resolved.shadows.is_empty()
+	}
+
+	fn outsets(&self) -> gfx::Insets {
+		let mut offsets = gfx::Insets::ZERO;
+		for shadow in &self.resolved.shadows {
+			let pad = shadow.sigma * 3.0;
+			let Vec2 { x, y } = shadow.offset;
+			offsets = offsets.max(gfx::Insets::new(pad - y, pad + x, pad + y, pad - x));
+		}
+		offsets + gfx::Insets::splat(self.stroke_pad())
+	}
+
+	/// Expands already-stroked source ink for the CSS shadow list.
+	pub(in crate::paint) fn shadow_bounds(&self, source: gfx::Rect) -> gfx::Rect {
+		self.resolved.shadow_bounds(source)
+	}
+
+	/// Draws a shadow of local outlines, with blur in local text units (the
+	/// transform is applied after filtering). The unblurred case needs no layer.
+	pub(in crate::paint) fn draw_shadows(
+		&self,
+		scene: &mut gfx::Scene,
+		source: gfx::Rect,
+		map: Affine2,
+		alpha: f32,
+		mut draw: impl FnMut(&mut gfx::Scene, Affine2, Rgba),
+	) {
+		for shadow in self.resolved.shadows.iter().rev() {
+			let color = shadow.color.fade(alpha);
+			let shift = Affine2::from_translation(shadow.offset);
+			if shadow.sigma == 0.0 {
+				draw(scene, map * shift, color);
+				continue;
+			}
+			let mut layer = shadow_layer(source, *shadow, 1.0, color.a());
+			layer.transform = layer_map(map);
+			scene.push_layer(layer);
+			draw(scene, shift, color.with_alpha(1.0));
+			scene.pop_layer();
+		}
+	}
+
+	/// Uses rendered source alpha for intrinsic color glyphs and composite SVG
+	/// fill/stroke geometry. Tinting and blur both happen on the GPU.
+	pub(in crate::paint) fn draw_mask_shadows(
+		&self,
+		e: &mut Emitter<'_>,
+		source: gfx::Rect,
+		map: Affine2,
+		alpha: f32,
+		mut draw: impl FnMut(&mut Emitter<'_>, Affine2),
+	) {
+		for shadow in self.resolved.shadows.iter().rev() {
+			let mut layer = shadow_layer(source, *shadow, 1.0, shadow.color.a() * alpha);
+			layer.transform = layer_map(map);
+			let [r, g, b, _] = shadow.color.0;
+			layer.filters.insert(
+				0,
+				gfx::Filter::ColorMatrix([
+					[0.0, 0.0, 0.0, 0.0, r],
+					[0.0, 0.0, 0.0, 0.0, g],
+					[0.0, 0.0, 0.0, 0.0, b],
+					[0.0, 0.0, 0.0, 1.0, 0.0],
+				]),
+			);
+			e.scene.push_layer(layer);
+			draw(e, Affine2::from_translation(shadow.offset));
+			e.scene.pop_layer();
+		}
+	}
+
+	/// Draws already-positioned atlas glyphs. Zero-radius shadows are just a
+	/// tinted shifted glyph draw; blurred shadows filter a shared run mask.
+	#[expect(
+		clippy::too_many_arguments,
+		reason = "atlas draw with a separately transformed CSS shadow"
+	)]
+	pub(in crate::paint) fn draw_glyph_shadows(
+		&self,
+		scene: &mut gfx::Scene,
+		glyphs: &[gfx::GlyphInstance],
+		scratch: &mut Vec<gfx::GlyphInstance>,
+		source: gfx::Rect,
+		scale: f32,
+		raster_offset: Vec2,
+		alpha: f32,
+		color_face: bool,
+	) {
+		self.atlas_shadows(
+			scene,
+			source,
+			scale,
+			raster_offset,
+			alpha,
+			false,
+			|scene, offset, paint| {
+				shifted_glyphs(scene, glyphs, scratch, offset, paint, color_face);
+			},
+		);
+	}
+
+	#[expect(
+		clippy::too_many_arguments,
+		reason = "shared run shadow coverage across paints and raster grids"
+	)]
+	fn atlas_shadows(
+		&self,
+		scene: &mut gfx::Scene,
+		source: gfx::Rect,
+		scale: f32,
+		raster_offset: Vec2,
+		alpha: f32,
+		stroked: bool,
+		mut draw: impl FnMut(&mut gfx::Scene, Vec2, &gfx::Paint),
+	) {
+		for shadow in self.resolved.shadows.iter().rev() {
+			let color = shadow.color.fade(alpha);
+			let offset = shadow.offset * scale;
+			let layer = shadow.sigma > 0.0 || stroked;
+			if layer {
+				let mut layer = shadow_layer(source, *shadow, scale, color.a());
+				layer.raster_offset = Some(raster_offset);
+				scene.push_layer(layer);
+			}
+			let paint = gfx::Paint::Solid(if layer { color.with_alpha(1.0) } else { color });
+			draw(scene, offset, &paint);
+			if layer {
+				scene.pop_layer();
+			}
+		}
+	}
+}
+
+const fn layer_map(map: Affine2) -> Mat4 {
+	Mat4::from_cols(
+		map.matrix2.x_axis.extend(0.0).extend(0.0),
+		map.matrix2.y_axis.extend(0.0).extend(0.0),
+		Vec4::Z,
+		map.translation.extend(0.0).extend(1.0),
+	)
+}
+
+fn shadow_layer(source: gfx::Rect, shadow: TextShadow, scale: f32, alpha: f32) -> gfx::Layer {
+	// This is the source extent. The renderer expands the filter's output.
+	let mut layer =
+		gfx::Layer::new(source.translate(shadow.offset.x * scale, shadow.offset.y * scale));
+	layer.opacity = alpha;
+	if shadow.sigma > 0.0 {
+		layer.filters.push(gfx::Filter::Blur(shadow.sigma * scale));
+	}
+	layer
+}
+
+fn shifted_glyphs(
+	scene: &mut gfx::Scene,
+	glyphs: &[gfx::GlyphInstance],
+	scratch: &mut Vec<gfx::GlyphInstance>,
+	offset: Vec2,
+	paint: &gfx::Paint,
+	color_face: bool,
+) {
+	if offset == Vec2::ZERO && !color_face {
+		scene.glyphs(glyphs, paint);
+		return;
+	}
+	scratch.clear();
+	scratch.extend(glyphs.iter().map(|g| gfx::GlyphInstance {
+		key: if color_face {
+			gfx::GlyphKey(text::GlyphKey(g.key.0).alpha_only().0)
+		} else {
+			g.key
+		},
+		x:   g.x + offset.x,
+		y:   g.y + offset.y,
+	}));
+	scene.glyphs(scratch, paint);
+}
 
 /// Paragraph geometry and inline ancestors retained while the IFC's content
 /// or the document's non-scroll structure is unchanged, with each
@@ -69,22 +319,24 @@ pub(super) struct InlineCache {
 /// Conservative vertical ink bounds and decoration order of one paragraph.
 #[derive(Clone, Debug, Default)]
 struct ParagraphInfo {
-	nodes:       Vec<NodeId>,
+	nodes:          Vec<NodeId>,
 	/// Decoration fragments in paragraph holder coordinates, flattened so
 	/// every content generation reuses the same allocation.
-	rects:       Vec<gfx::Rect>,
-	decorations: Vec<Decoration>,
+	rects:          Vec<gfx::Rect>,
+	decorations:    Vec<Decoration>,
 	/// Least top and most bottom over every line box: the bounds hold each
 	/// whole box, so they hold the selection highlights painted inside them
 	/// too.
-	top:         f32,
-	bottom:      f32,
-	grow:        f32,
+	top:            f32,
+	bottom:         f32,
+	grow:           f32,
 	/// Largest glyph reach and line height, excluding inline decorations.
-	glyph_reach: f32,
-	line_height: f32,
+	glyph_reach:    f32,
+	effect_outsets: gfx::Insets,
+	has_shadows:    bool,
+	line_height:    f32,
 	/// Line tops are finite and nondecreasing; heights finite and nonnegative.
-	ordered:     bool,
+	ordered:        bool,
 }
 
 /// An inline element's contiguous fragment range, in decoration paint order.
@@ -105,28 +357,32 @@ struct ParagraphPaint {
 	/// Whether the other fields describe the current layout; cleared when
 	/// the paragraph info is rebuilt, and the vectors reset (keeping their
 	/// capacity) at the next paint.
-	ready:      bool,
+	ready:       bool,
 	/// Per span, resolved on first paint.
-	spans:      Vec<SpanInfo>,
+	spans:       Vec<SpanInfo>,
 	/// Per span, what the reaching extensions memoized for it
 	/// ([`crate::ElementExtension::run_effects`]). Kept when the rest resets:
 	/// each memo checks the span it was taken for.
-	memos:      Vec<SpanMemo>,
+	memos:       Vec<SpanMemo>,
 	/// Resolved spans whose paint depends on where the paragraph lies
 	/// (`background-clip: text`): resolved again at every paint.
-	positional: Vec<u32>,
+	positional:  Vec<u32>,
 	/// Index in `runs` of each line's first glyph run.
-	line_runs:  Vec<u32>,
+	line_runs:   Vec<u32>,
 	/// Per glyph run of the paragraph, line by line.
-	runs:       Vec<RunPaint>,
+	runs:        Vec<RunPaint>,
+	/// Only runs with a nontransparent CSS stroke need a retained outline.
+	strokes:     HashMap<usize, Option<RunStroke>>,
 	/// Glyph instances of the baked runs, each run's contiguous.
-	glyphs:     Vec<gfx::GlyphInstance>,
+	glyphs:      Vec<gfx::GlyphInstance>,
 	/// Reused only by extensions' run effects; the static path never fills
 	/// it.
-	effects:    Vec<gfx::GlyphEffect>,
+	effects:     Vec<gfx::GlyphEffect>,
+	/// Runs contributing to CSS shadows, regrouped by span for each shadow.
+	shadow_runs: Vec<ShadowRun>,
 	/// The glyph runs as the last paint emitted them, when it emitted the
 	/// paragraph whole.
-	replay:     Replay,
+	replay:      Replay,
 }
 
 /// One glyph run as a paint emitted it ([`Replay::emits`]).
@@ -158,6 +414,18 @@ struct ReplayAt {
 	snap_y: u32,
 }
 
+impl ReplayAt {
+	const fn new(e: &Emitter<'_>, dx: f32) -> Self {
+		Self {
+			dx:     dx.to_bits(),
+			scale:  e.scale.to_bits(),
+			ox:     e.offset.x.to_bits(),
+			oy:     e.offset.y.to_bits(),
+			snap_y: e.snap.y.to_bits(),
+		}
+	}
+}
+
 /// The glyph commands of a paragraph the last paint emitted whole: every
 /// line, no run culled, none shaped by a capture, a field's highlights or a
 /// reaching extension, no span painted by where the paragraph lies.
@@ -182,6 +450,17 @@ struct Replay {
 	ink:   gfx::Rect,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ShadowRun {
+	run:        usize,
+	len:        usize,
+	span:       usize,
+	line:       u32,
+	bounds:     gfx::Rect,
+	base:       f32,
+	color_face: bool,
+}
+
 /// A glyph run's baked instances in [`ParagraphPaint::glyphs`] and what
 /// they were baked for.
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +479,31 @@ struct RunPaint {
 impl RunPaint {
 	/// No instances yet.
 	const UNBAKED: Self = Self { start: u32::MAX, x: None, y: None };
+}
+
+#[derive(Clone, Debug)]
+struct RunStroke {
+	path:   gfx::Path,
+	stroke: gfx::PreparedStroke,
+}
+
+impl RunStroke {
+	fn new(
+		fonts: &mut text::FontSystem,
+		run: &text::GlyphRun,
+		style: &gfx::StrokeStyle,
+	) -> Option<Self> {
+		Some(Self::from_path(fonts.glyph_run_path(run)?, style))
+	}
+
+	fn from_path(path: gfx::Path, style: &gfx::StrokeStyle) -> Self {
+		let stroke = gfx::prepare_stroke(&path, style);
+		Self { path, stroke }
+	}
+
+	fn draw(&self, scene: &mut gfx::Scene, origin: Vec2, paint: &gfx::Paint) {
+		scene.stroke_prepared(&self.path, &self.stroke, Affine2::from_translation(origin), paint);
+	}
 }
 
 impl ParagraphPaint {
@@ -222,6 +526,7 @@ impl ParagraphPaint {
 		self.positional.clear();
 		self.line_runs.clear();
 		self.runs.clear();
+		self.strokes.clear();
 		self.glyphs.clear();
 		self.replay.at = None;
 		for line in &inline.paragraph.lines {
@@ -246,14 +551,8 @@ impl ParagraphPaint {
 		let (dx, dy) = (delta.x, delta.y);
 		let Self { spans, positional, line_runs, runs, glyphs, replay, .. } = self;
 		let (scale, off, snap) = (e.scale, e.offset, e.snap);
-		let (ox, oy) = (off.x, off.y);
-		let at = ReplayAt {
-			dx:     dx.to_bits(),
-			scale:  scale.to_bits(),
-			ox:     ox.to_bits(),
-			oy:     oy.to_bits(),
-			snap_y: snap[1].to_bits(),
-		};
+		let oy = off.y;
+		let at = ReplayAt::new(e, dx);
 		if replay.at != Some(at) || !positional.is_empty() {
 			return false;
 		}
@@ -274,16 +573,21 @@ impl ParagraphPaint {
 				continue;
 			};
 			let at = emit.run as usize;
+			let run = layout_run(inline, line_runs, emit.line, at);
 			let bake = &mut runs[at];
 			let out = &mut glyphs[bake.start as usize..][..emit.len as usize];
 			if moved {
 				let line = emit.line as usize;
 				let layout = &inline.paragraph.lines[line];
-				let top = inline_top(dy + layout.baseline, info.pad, snap[1], e.doc.scale);
+				let top = inline_top(
+					dy + layout.baseline + run.baseline_shift,
+					info.pad,
+					snap[1],
+					e.doc.scale,
+				);
 				let key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
 				if bake.y != Some(key) {
 					let base = top + info.pad;
-					let run = &layout.runs[at - line_runs[line] as usize];
 					for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
 						out.y = e.snap_y(base + glyph.y);
 					}
@@ -291,13 +595,14 @@ impl ParagraphPaint {
 				}
 				emit.top = top;
 			}
+			let base = emit.top + info.pad;
+			line_decorations(e, info, run, dx, base, true);
 			if emit.joined {
 				e.scene.extend_glyphs(out, paint);
 			} else {
 				e.scene.glyphs(out, paint);
 			}
-			let run = layout_run(inline, line_runs, emit.line, at);
-			line_decorations(e, info, run, dx, emit.top + info.pad);
+			line_decorations(e, info, run, dx, base, false);
 		}
 		replay.dy = dy;
 		true
@@ -310,6 +615,8 @@ impl ParagraphInfo {
 		let (mut top, mut bottom, mut grow) = (f32::INFINITY, f32::NEG_INFINITY, 0.0_f32);
 		let (mut previous, mut height) = (f32::NEG_INFINITY, 0.0_f32);
 		self.ordered = true;
+		let vertical = inline.paragraph.writing_mode.is_vertical();
+		self.ordered &= !vertical;
 		for line in &inline.paragraph.lines {
 			self.ordered &= line.y.is_finite()
 				&& line.y >= previous
@@ -317,12 +624,31 @@ impl ParagraphInfo {
 				&& line.height >= 0.0;
 			previous = line.y;
 			height = height.max(line.height);
-			top = top.min(line.y.min(line.y + line.height));
-			bottom = bottom.max(line.y.max(line.y + line.height));
+			if vertical {
+				top = top.min(0.0);
+				bottom = bottom.max(line.width);
+			} else {
+				top = top.min(line.y.min(line.y + line.height));
+				bottom = bottom.max(line.y.max(line.y + line.height));
+			}
 			for run in &line.runs {
+				if vertical {
+					top = top.min(run.x);
+					bottom = bottom.max(run.x + run.width);
+				}
 				grow = grow.max(reach(run.size));
 			}
 		}
+		self.effect_outsets = gfx::Insets::ZERO;
+		self.has_shadows = false;
+		for &span in &inline.spans {
+			let style = span_style_id(doc, root, span);
+			let computed = &doc.node(style).style.computed;
+			let ink = TextInk::with_color(computed, span_color(doc, root, span, computed));
+			self.effect_outsets = self.effect_outsets.max(ink.outsets());
+			self.has_shadows |= ink.has_shadows();
+		}
+		grow += self.effect_outsets.top.max(self.effect_outsets.bottom);
 		self.glyph_reach = grow;
 		self.line_height = height;
 		self.rects.clear();
@@ -341,6 +667,12 @@ impl ParagraphInfo {
 			grow = grow.max(edges + spill + reach(style.font_size()));
 			let start = self.rects.len();
 			self.rects.extend(inline.span_rects(el));
+			if vertical {
+				for r in &self.rects[start..] {
+					top = top.min(r.y - inline.origin.y);
+					bottom = bottom.max(r.bottom() - inline.origin.y);
+				}
+			}
 			self.decorations.push(Decoration {
 				node: el,
 				rects: start..self.rects.len(),
@@ -462,21 +794,27 @@ struct SpanInfo {
 	paint:      Option<gfx::Paint>,
 	/// Glyph coverage mask (`-webkit-font-smoothing` and paint luminance).
 	mask:       text::GlyphMask,
+	ink:        TextInk,
+	alpha:      f32,
 	/// Where glyph pens land (`-stencil-text-snap`).
 	text_snap:  text::TextSnap,
 	/// `visibility: hidden`.
 	hidden:     bool,
-	/// Underline color, if underlined.
-	underline:  Option<Rgba>,
+	/// Lines painted by this span, carrying the originating element's styles.
+	lines:      [Option<LineDecoration>; 3],
 	/// `text-decoration-skip-ink: auto`: the underline skips descenders.
 	skip_ink:   bool,
-	/// Line-through color, if struck.
-	strike:     Option<Rgba>,
-	/// Metrics of the span's primary font when underlined or struck.
+	/// Metrics of the span's primary font when decorated.
 	metrics:    text::FontMetrics,
 	/// Padding-top + border-top of the innermost padded inline box around
 	/// the span, whose snapped top its glyphs follow ([`inline_top`]).
 	pad:        f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LineDecoration {
+	color: Rgba,
+	style: DecorationStyle,
 }
 
 /// Paints the inline content of IFC root `root` whose border box is at
@@ -494,14 +832,13 @@ pub fn paint_inline(
 	let is_field = n.tag().is_some_and(Tag::is_text_field);
 	// An input scrolls its line by `scroll_x`; a textarea is a scroll
 	// container.
-	let scroll = n.painted_scroll(doc.scale);
-	let scroll_x = if n.tag() == Some(Tag::Input) {
-		n.input.scroll_x
+	let scroll = if n.tag() == Some(Tag::Input) {
+		input::input_scroll(n.input.scroll_x, style::text_writing_mode(&n.style.computed))
 	} else {
-		scroll[0]
+		n.painted_scroll(doc.scale)
 	};
-	let bx = origin[0] - scroll_x;
-	let by = origin[1] - scroll[1];
+	let bx = origin[0] - scroll.x;
+	let by = origin[1] - scroll.y;
 	let cache = prepared(doc, root, true);
 	let mut paints = cache.paint.borrow_mut();
 	for ((inline, info), baked) in n
@@ -591,6 +928,57 @@ pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 		out = [out[0].min(top), out[1].max(bottom)];
 	}
 	out
+}
+
+/// Styled glyph ink outside the ordinary paragraph boxes, in scrolled holder
+/// coordinates. Used for damage and to size groups before they are painted.
+pub(super) fn effect_extent(doc: &Document, root: NodeId) -> Option<gfx::Rect> {
+	let n = doc.node(root);
+	if n.layout.inline.is_none() && n.layout.anonymous.is_empty() {
+		return None;
+	}
+	let scroll = if n.tag() == Some(Tag::Input) {
+		input::input_scroll(n.input.scroll_x, style::text_writing_mode(&n.style.computed))
+	} else {
+		n.painted_scroll(doc.scale)
+	};
+	let cache = prepared(doc, root, true);
+	n.layout
+		.inline
+		.iter()
+		.chain(&n.layout.anonymous)
+		.zip(&cache.paragraphs)
+		.filter(|(_, info)| info.effect_outsets != gfx::Insets::ZERO && info.top <= info.bottom)
+		.map(|(inline, info)| {
+			let para = &inline.paragraph;
+			let width = if para.writing_mode.is_vertical() {
+				para.height
+			} else {
+				para
+					.lines
+					.iter()
+					.map(|line| line.width)
+					.fold(para.width, f32::max)
+			};
+			let reach =
+				(info.glyph_reach - info.effect_outsets.top.max(info.effect_outsets.bottom)).max(0.0);
+			let left = if para.writing_mode.is_vertical() {
+				para
+					.physical_rect(gfx::Rect::new(0.0, 0.0, 0.0, para.height))
+					.x
+			} else {
+				0.0
+			};
+			gfx::Rect::new(
+				inline.origin.x - scroll.x + left,
+				inline.origin.y - scroll.y + info.top,
+				width,
+				info.bottom - info.top,
+			)
+			.outset(reach)
+			.outset_by(&info.effect_outsets)
+		})
+		.reduce(|a, b| a.union(&b))
 }
 
 /// The text node of IFC root `root` (border box at `(bx, by)`, scroll
@@ -693,6 +1081,19 @@ fn paragraph(
 		}
 		selections(e, root, inline, dx, dy);
 	}
+	if para.writing_mode.is_vertical() {
+		vertical_paragraph(
+			e,
+			root,
+			inline,
+			baked,
+			Vec2::new(bx, by),
+			g,
+			view,
+			(atoms.as_ref(), info.has_shadows),
+		);
+		return;
+	}
 	let lines = info.lines(para, dy, view);
 	let all_lines = lines == (0..para.lines.len());
 	if !all_lines {
@@ -701,15 +1102,31 @@ fn paragraph(
 	// Every run paints as baked whatever the paint: no line or run is left
 	// to cull, and no capture, field highlight or reaching extension (whose
 	// run effects come with `affects_subtree`) picks or reshapes runs.
-	let plain = all_lines && !affected && atoms.is_none() && e.capture_root.is_none();
+	let plain = all_lines
+		&& !affected
+		&& atoms.is_none()
+		&& e.capture_root.is_none()
+		&& !info.has_shadows
+		&& info.effect_outsets == gfx::Insets::ZERO;
 	if plain && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
 		return;
 	}
-	let (scale, off, snap) = (e.scale, e.offset, e.snap);
-	let (ox, oy) = (off.x, off.y);
-	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
+	let snap = e.snap;
+	let pen = RunPen::new(e, dx);
+	if info.has_shadows {
+		paragraph_shadows(e, root, inline, baked, &lines, g, Vec2::new(bx, by), dy, view, &pen);
+	}
 	let ParagraphPaint {
-		spans, memos, positional, line_runs, runs, glyphs, effects, replay, ..
+		spans,
+		memos,
+		positional,
+		line_runs,
+		runs,
+		strokes,
+		glyphs,
+		effects,
+		replay,
+		..
 	} = baked;
 	replay.at = None;
 	replay.emits.clear();
@@ -738,7 +1155,7 @@ fn paragraph(
 			}
 			if let Some(v) = view {
 				let ink = gfx::Rect::new(dx + run.x, dy + line.y, run.width, line.height);
-				if emit::outside(&ink.outset(reach(run.size)), &v) {
+				if emit::outside(&ink.outset(reach(run.size)).outset_by(&info.effect_outsets), &v) {
 					e.mark_culled();
 					whole = false;
 					continue;
@@ -754,46 +1171,51 @@ fn paragraph(
 			if info.hidden {
 				continue;
 			}
+			let top = inline_top(exact + run.baseline_shift, info.pad, snap[1], e.doc.scale);
+			let base = top + info.pad;
+			if line_decorations(e, info, run, dx, base, true) {
+				joined = false;
+			}
+			let at = first + ri;
+			let bake = &mut runs[at];
+			let stroke = info.ink.stroke().and_then(|(style, color)| {
+				let cached = strokes
+					.entry(at)
+					.or_insert_with(|| RunStroke::new(e.fonts, run, style));
+				cached
+					.as_ref()
+					.map(|stroke| (stroke, gfx::Paint::Solid(color.fade(info.alpha))))
+			});
+			let origin = Vec2::new(dx, e.snap_y(base));
+			if info.ink.stroke_first()
+				&& let Some((stroke, paint)) = &stroke
+			{
+				stroke.draw(e.scene, origin, paint);
+				joined = false;
+			}
 			let Some(paint) = &info.paint else {
+				if !info.ink.stroke_first()
+					&& let Some((stroke, paint)) = &stroke
+				{
+					stroke.draw(e.scene, origin, paint);
+					joined = false;
+				}
+				if line_decorations(e, info, run, dx, base, false) {
+					joined = false;
+				}
+				whole &= info.lines.iter().all(Option::is_none);
 				continue;
 			};
-			let top = inline_top(exact, info.pad, snap[1], e.doc.scale);
-			let base = top + info.pad;
-			let bake = &mut runs[first + ri];
-			if bake.start == RunPaint::UNBAKED.start {
-				bake.start = glyphs.len() as u32;
-				glyphs.extend(run.glyphs.iter().map(|_| gfx::GlyphInstance {
-					key: gfx::GlyphKey(0),
-					x:   0.0,
-					y:   0.0,
-				}));
-			}
-			let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
-			let keyed = (x_at, info.mask, info.text_snap);
-			if bake.x != Some(keyed) {
-				let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
-				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
-					let (key, pen) = run_glyphs.key(glyph, (dx + glyph.x) * scale + ox);
-					out.key = gfx::GlyphKey(key.0);
-					out.x = (pen - ox) / scale;
-				}
-				bake.x = Some(keyed);
-			}
-			let y_key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
-			if bake.y != Some(y_key) {
-				for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
-					out.y = e.snap_y(base + glyph.y);
-				}
-				bake.y = Some(y_key);
-			}
+			let out = pen.bake(e, para, run, bake, glyphs, info, top);
 			if extension::run_effects(
 				doc,
 				root,
 				inline.spans[si],
 				&mut memos[si],
 				run,
-				inline.origin,
-				line.baseline,
+				Affine2::from_translation(
+					inline.origin + Vec2::Y * (line.baseline + run.baseline_shift),
+				),
 				effects,
 			) {
 				e.scene.glyphs_effects(out, effects, paint);
@@ -832,21 +1254,610 @@ fn paragraph(
 				}
 				joined = true;
 			}
-			if line_decorations(e, info, run, dx, base) {
+			if !info.ink.stroke_first()
+				&& let Some((stroke, paint)) = &stroke
+			{
+				stroke.draw(e.scene, origin, paint);
+				joined = false;
+			}
+			if line_decorations(e, info, run, dx, base, false) {
 				joined = false;
 			}
 		}
 	}
 	if whole && positional.is_empty() {
-		replay.at = Some(ReplayAt {
-			dx:     dx.to_bits(),
-			scale:  scale.to_bits(),
-			ox:     ox.to_bits(),
-			oy:     oy.to_bits(),
-			snap_y: snap[1].to_bits(),
-		});
+		replay.at = Some(ReplayAt::new(e, dx));
 		replay.dy = dy;
 		replay.ink = ink.unwrap_or_default();
+	}
+}
+
+/// The glyph atlas remains in the font's coordinate system. A sideways
+/// run rotates once, when composited, while a vertical font run already
+/// has physical origins and is drawn directly.
+fn vertical_paragraph(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	baked: &mut ParagraphPaint,
+	holder: Vec2,
+	g: &BoxGeom,
+	view: Option<gfx::Rect>,
+	(atoms, has_shadows): (Option<&FieldAtoms<'_>>, bool),
+) {
+	let doc = e.doc;
+	let para = &inline.paragraph;
+	let origin = holder + inline.origin;
+	let ParagraphPaint {
+		spans, memos, positional, line_runs, runs, strokes, glyphs, effects, ..
+	} = baked;
+	let block = if para.writing_mode == text::WritingMode::VerticalRl {
+		-Vec2::X
+	} else {
+		Vec2::X
+	};
+	for shadows in [true, false] {
+		if shadows && !has_shadows {
+			continue;
+		}
+		for (li, line) in para.lines.iter().enumerate() {
+			let first = line_runs[li] as usize;
+			for (ri, run) in line.runs.iter().enumerate() {
+				let si = run.span as usize;
+				let Some(info) = spans.get_mut(si) else {
+					continue;
+				};
+				if run.glyphs.is_empty()
+					|| e.capture_root.is_some_and(|capture| {
+						!doc
+							.inclusive_ancestors(inline.spans[si])
+							.any(|id| id == capture)
+					}) {
+					continue;
+				}
+				if !info.ready {
+					*info = resolve(doc, e.fonts, root, inline, si, holder, g, e.snap);
+					if info.positional {
+						positional.push(si as u32);
+					}
+				}
+				if info.hidden || (shadows && !info.ink.has_shadows()) {
+					continue;
+				}
+				let bounds = para
+					.physical_rect(gfx::Rect::new(run.x, line.y, run.width, line.height))
+					.outset(reach(run.size) + info.ink.stroke_pad())
+					+ origin;
+				if view.is_some_and(|view| emit::outside(&bounds.outset_by(&info.ink.outsets()), &view))
+				{
+					e.mark_culled();
+					continue;
+				}
+				let base = line.baseline + run.baseline_shift;
+				let sideways = !run.upright;
+				let at = origin + para.physical_point(run.x, base);
+				let transform = sideways.then(|| {
+					Affine2::from_cols(Vec2::Y, -Vec2::X, Vec2::new(e.snap_x(at.x), e.snap_y(at.y)))
+				});
+				let local =
+					gfx::Rect::new(0.0, -run.size, run.width, run.size * 2.0).outset(reach(run.size));
+				let scale = e.scale;
+				let at = first + ri;
+				let bake = &mut runs[at];
+				let positioned = bake_vertical(e, para, line, run, bake, glyphs, info, origin);
+				let stroke = info.ink.stroke().and_then(|(style, color)| {
+					let cached = strokes.entry(at).or_insert_with(|| {
+						Some(RunStroke::from_path(vertical_outline(e.fonts, para, line, run)?, style))
+					});
+					cached
+						.as_ref()
+						.map(|stroke| (stroke, gfx::Paint::Solid(color.fade(info.alpha))))
+				});
+				if shadows {
+					let color = e.fonts.vector_face_has_color(run.font);
+					let decorations = info.lines.iter().any(Option::is_some);
+					let stroked = stroke.is_some();
+					info.ink.atlas_shadows(
+						e.scene,
+						bounds,
+						1.0,
+						e.offset,
+						info.alpha,
+						stroked || decorations,
+						|scene, offset, paint| {
+							if let Some(mut map) = transform {
+								map.translation += offset;
+								vertical_layer(scene, local, map, scale, |scene| {
+									shifted_glyphs(scene, positioned, e.glyphs, Vec2::ZERO, paint, color);
+								});
+							} else {
+								shifted_glyphs(scene, positioned, e.glyphs, offset, paint, color);
+							}
+							if let Some((stroke, _)) = &stroke {
+								stroke.draw(scene, origin + offset, paint);
+							}
+							if decorations {
+								vertical_decorations(
+									scene,
+									e.fonts,
+									scale,
+									para,
+									info,
+									line,
+									run,
+									origin + offset,
+									None,
+									Some(paint),
+								);
+							}
+						},
+					);
+					continue;
+				}
+				vertical_decorations(
+					e.scene,
+					e.fonts,
+					scale,
+					para,
+					info,
+					line,
+					run,
+					origin,
+					Some(true),
+					None,
+				);
+				let draw_stroke = |scene: &mut gfx::Scene| {
+					if let Some((stroke, paint)) = &stroke {
+						stroke.draw(scene, origin, paint);
+					}
+				};
+				if info.ink.stroke_first() {
+					draw_stroke(e.scene);
+				}
+				if let Some(paint) = &info.paint {
+					let map = Affine2::from_cols(
+						Vec2::Y,
+						block,
+						inline.origin + para.physical_point(0.0, base),
+					);
+					let has_effects = extension::run_effects(
+						doc,
+						root,
+						inline.spans[si],
+						&mut memos[si],
+						run,
+						map,
+						effects,
+					);
+					if has_effects && sideways {
+						for effect in effects.iter_mut() {
+							*effect = effect.clockwise_local();
+						}
+					}
+					let mut start = 0;
+					while start < positioned.len() {
+						let (end, paint) = if let Some(atoms) = atoms {
+							let atom = atoms.at(run.glyphs[start].cluster);
+							let end = (start + 1..positioned.len())
+								.find(|&i| atoms.at(run.glyphs[i].cluster) != atom)
+								.unwrap_or(positioned.len());
+							(
+								end,
+								atom
+									.and_then(|i| atoms.looks[i].0.as_ref())
+									.unwrap_or(paint),
+							)
+						} else {
+							(positioned.len(), paint)
+						};
+						let fx = if has_effects {
+							effects.get(start..).unwrap_or_default()
+						} else {
+							&[]
+						};
+						let fx = &fx[..fx.len().min(end - start)];
+						if let Some(map) = transform {
+							let ink = fx.iter().fold(local, |ink, effect| {
+								let growth = reach(run.size)
+									* (effect.scale.abs().max_element() - 1.0).max(0.0)
+									+ effect.blur.max(0.0) * 3.0;
+								let moved = local.outset(growth) + effect.offset;
+								ink.union(&moved)
+							});
+							vertical_layer(e.scene, ink, map, scale, |scene| {
+								if matches!(paint, gfx::Paint::Solid(_)) {
+									scene.glyphs_effects(&positioned[start..end], fx, paint);
+								} else {
+									let paint = paint.clockwise_local(-map.translation);
+									scene.glyphs_effects(&positioned[start..end], fx, &paint);
+								}
+							});
+						} else {
+							e.scene.glyphs_effects(&positioned[start..end], fx, paint);
+						}
+						start = end;
+					}
+				}
+				if !info.ink.stroke_first() {
+					draw_stroke(e.scene);
+				}
+				vertical_decorations(
+					e.scene,
+					e.fonts,
+					scale,
+					para,
+					info,
+					line,
+					run,
+					origin,
+					Some(false),
+					None,
+				);
+			}
+		}
+	}
+}
+
+fn bake_vertical<'a>(
+	e: &mut Emitter<'_>,
+	para: &text::Paragraph,
+	line: &text::Line,
+	run: &text::GlyphRun,
+	bake: &mut RunPaint,
+	glyphs: &'a mut Vec<gfx::GlyphInstance>,
+	info: &SpanInfo,
+	origin: Vec2,
+) -> &'a [gfx::GlyphInstance] {
+	if bake.start == RunPaint::UNBAKED.start {
+		bake.start = glyphs.len() as u32;
+		glyphs.resize(glyphs.len() + run.glyphs.len(), gfx::GlyphInstance {
+			key: gfx::GlyphKey(0),
+			x:   0.0,
+			y:   0.0,
+		});
+	}
+	let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
+	let (at, off) = if run.upright {
+		(origin, e.offset)
+	} else {
+		(Vec2::ZERO, Vec2::ZERO)
+	};
+	let scale = e.scale;
+	let x_key = ([at.x.to_bits(), scale.to_bits(), off.x.to_bits()], info.mask, info.text_snap);
+	let y_key = [at.y.to_bits(), scale.to_bits(), off.y.to_bits(), 0];
+	if bake.x != Some(x_key) {
+		let keys = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
+		for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+			let x = if run.upright {
+				at.x + para.glyph_position(line, run, glyph).x
+			} else {
+				glyph.x - run.x
+			};
+			let (key, x) = keys.key(glyph, x * scale + off.x);
+			out.key = gfx::GlyphKey(key.0);
+			out.x = (x - off.x) / scale;
+		}
+		bake.x = Some(x_key);
+	}
+	if bake.y != Some(y_key) {
+		let sign = if para.writing_mode == text::WritingMode::VerticalRl {
+			1.0
+		} else {
+			-1.0
+		};
+		for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+			let y = if run.upright {
+				at.y + glyph.x
+			} else {
+				sign * glyph.y
+			};
+			out.y = emit::snap_raster(y, scale, off.y);
+		}
+		bake.y = Some(y_key);
+	}
+	out
+}
+
+fn vertical_layer(
+	scene: &mut gfx::Scene,
+	bounds: gfx::Rect,
+	map: Affine2,
+	scale: f32,
+	draw: impl FnOnce(&mut gfx::Scene),
+) {
+	let mut layer = gfx::Layer::new(bounds);
+	layer.transform = layer_map(map);
+	layer.raster_scale = Some(scale);
+	layer.raster_offset = Some(Vec2::ZERO);
+	scene.push_layer(layer);
+	draw(scene);
+	scene.pop_layer();
+}
+
+fn vertical_outline(
+	fonts: &mut text::FontSystem,
+	para: &text::Paragraph,
+	line: &text::Line,
+	run: &text::GlyphRun,
+) -> Option<gfx::Path> {
+	let mut path = PathBuilder::new();
+	let basis = if run.upright {
+		Affine2::IDENTITY
+	} else {
+		Affine2::from_cols(Vec2::Y, -Vec2::X, Vec2::ZERO)
+	};
+	let unmap = basis.inverse();
+	fonts.append_glyph_outlines_with(
+		run,
+		basis,
+		|glyph| unmap.transform_point2(para.glyph_position(line, run, glyph)),
+		&mut path,
+	);
+	path.finish()
+}
+
+fn vertical_decorations(
+	scene: &mut gfx::Scene,
+	fonts: &mut text::FontSystem,
+	scale: f32,
+	para: &text::Paragraph,
+	info: &SpanInfo,
+	line: &text::Line,
+	run: &text::GlyphRun,
+	origin: Vec2,
+	before: Option<bool>,
+	tint: Option<&gfx::Paint>,
+) {
+	let metrics = &info.metrics;
+	let center = line.baseline
+		+ run.baseline_shift
+		+ if run.upright {
+			0.0
+		} else {
+			let offset = (metrics.descent - metrics.ascent) * 0.5;
+			if para.writing_mode == text::WritingMode::VerticalRl {
+				offset
+			} else {
+				-offset
+			}
+		};
+	let half = f32::midpoint(metrics.ascent, metrics.descent);
+	let thickness = emit::snap(metrics.underline_thickness.max(1.0 / scale), scale);
+	let sign = if para.writing_mode == text::WritingMode::VerticalRl {
+		-1.0
+	} else {
+		1.0
+	};
+	for kind in DecorationLine::ALL {
+		if before.is_some_and(|before| kind.before_glyphs() != before) {
+			continue;
+		}
+		let Some(decoration) = info.lines[kind as usize] else {
+			continue;
+		};
+		let side = match kind {
+			DecorationLine::Underline => half,
+			DecorationLine::Overline => -half,
+			DecorationLine::LineThrough => 0.0,
+		};
+		let block = center + side - thickness * 0.5;
+		let Some(geometry) =
+			DecorationGeometry::new(decoration.style, run.width, thickness * 0.5, thickness)
+		else {
+			continue;
+		};
+		let band = geometry.band();
+		let color = gfx::Paint::Solid(decoration.color);
+		let paint = tint.unwrap_or(&color);
+		let map =
+			Affine2::from_cols(Vec2::Y, Vec2::X * sign, para.physical_point(run.x, block) + origin);
+		let mut gaps: SmallVec<[(f32, f32); 8]> = SmallVec::new();
+		if kind == DecorationLine::Underline && info.skip_ink {
+			let low = block + band.y;
+			let high = block + band.bottom();
+			let base = line.baseline + run.baseline_shift;
+			if run.upright {
+				for glyph in &run.glyphs {
+					let Some(ink) = fonts.ink(run.font, glyph.glyph) else {
+						continue;
+					};
+					let a = base + glyph.y + sign * ink.x * run.size;
+					let b = base + glyph.y + sign * ink.right() * run.size;
+					if low < a.max(b) && a.min(b) < high {
+						gaps.push((
+							glyph.x - run.x + ink.y * run.size - thickness,
+							glyph.x - run.x + ink.bottom() * run.size + thickness,
+						));
+					}
+				}
+				gaps.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+			} else {
+				let local_y = -sign;
+				// For vertical-lr the sideways glyph's y grows toward block-start.
+				let (a, b) = ((low - base) * local_y, (high - base) * local_y);
+				gaps.extend(underline_gaps(fonts, run, -run.x, a.min(b), a.max(b), thickness, local_y));
+			}
+		}
+		draw_decoration(scene, &geometry, map, gaps, paint);
+	}
+}
+
+struct RunPen {
+	dx:    f32,
+	scale: f32,
+	off:   Vec2,
+	x_at:  [u32; 3],
+}
+
+impl RunPen {
+	const fn new(e: &Emitter<'_>, dx: f32) -> Self {
+		let (scale, off) = (e.scale, e.offset);
+		Self { dx, scale, off, x_at: [dx.to_bits(), scale.to_bits(), off.x.to_bits()] }
+	}
+
+	#[expect(
+		clippy::too_many_arguments,
+		reason = "persistent glyph atlas instances and snapping inputs"
+	)]
+	fn bake<'a>(
+		&self,
+		e: &mut Emitter<'_>,
+		para: &text::Paragraph,
+		run: &text::GlyphRun,
+		bake: &mut RunPaint,
+		glyphs: &'a mut Vec<gfx::GlyphInstance>,
+		info: &SpanInfo,
+		top: f32,
+	) -> &'a [gfx::GlyphInstance] {
+		if bake.start == RunPaint::UNBAKED.start {
+			bake.start = glyphs.len() as u32;
+			glyphs.resize(glyphs.len() + run.glyphs.len(), gfx::GlyphInstance {
+				key: gfx::GlyphKey(0),
+				x:   0.0,
+				y:   0.0,
+			});
+		}
+		let out = &mut glyphs[bake.start as usize..][..run.glyphs.len()];
+		let (scale, ox, oy) = (self.scale, self.off.x, self.off.y);
+		let keyed = (self.x_at, info.mask, info.text_snap);
+		if bake.x != Some(keyed) {
+			let run_glyphs = para.run_glyphs(e.fonts, run, info.mask, info.text_snap, scale);
+			for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+				let (key, pen) = run_glyphs.key(glyph, (self.dx + glyph.x) * scale + ox);
+				out.key = gfx::GlyphKey(key.0);
+				out.x = (pen - ox) / scale;
+			}
+			bake.x = Some(keyed);
+		}
+		let y_key = [top.to_bits(), info.pad.to_bits(), scale.to_bits(), oy.to_bits()];
+		if bake.y != Some(y_key) {
+			for (out, glyph) in out.iter_mut().zip(&run.glyphs) {
+				out.y = e.snap_y(top + info.pad + glyph.y);
+			}
+			bake.y = Some(y_key);
+		}
+		out
+	}
+}
+
+/// Shadow lists paint before foreground ink. The list belongs to a span, not
+/// to the fallback font runs that make it up; their masks share each blur.
+#[expect(
+	clippy::too_many_arguments,
+	reason = "same paragraph layout, clip and raster context as foreground emission"
+)]
+fn paragraph_shadows(
+	e: &mut Emitter<'_>,
+	root: NodeId,
+	inline: &layout::InlineLayout,
+	baked: &mut ParagraphPaint,
+	lines: &Range<usize>,
+	g: &BoxGeom,
+	holder: Vec2,
+	dy: f32,
+	view: Option<gfx::Rect>,
+	pen: &RunPen,
+) {
+	let doc = e.doc;
+	let para = &inline.paragraph;
+	let ParagraphPaint { spans, positional, line_runs, runs, strokes, glyphs, shadow_runs, .. } =
+		baked;
+	shadow_runs.clear();
+	for li in lines.clone() {
+		let line = &para.lines[li];
+		let first = line_runs[li] as usize;
+		for (ri, run) in line.runs.iter().enumerate() {
+			let si = run.span as usize;
+			let Some(info) = spans.get_mut(si) else {
+				continue;
+			};
+			if run.glyphs.is_empty()
+				|| e.capture_root.is_some_and(|capture| {
+					!doc
+						.inclusive_ancestors(inline.spans[si])
+						.any(|id| id == capture)
+				}) {
+				continue;
+			}
+			if !info.ready {
+				*info = resolve(doc, e.fonts, root, inline, si, holder, g, e.snap);
+				if info.positional {
+					positional.push(si as u32);
+				}
+			}
+			if !info.ink.has_shadows() || info.hidden || info.alpha <= 0.0 {
+				continue;
+			}
+			let bounds = gfx::Rect::new(pen.dx + run.x, dy + line.y, run.width, line.height)
+				.outset(reach(run.size) + info.ink.stroke_pad());
+			if view.is_some_and(|view| emit::outside(&info.ink.shadow_bounds(bounds), &view)) {
+				e.mark_culled();
+				continue;
+			}
+			let top =
+				inline_top(dy + line.baseline + run.baseline_shift, info.pad, e.snap[1], doc.scale);
+			let bake = &mut runs[first + ri];
+			pen.bake(e, para, run, bake, glyphs, info, top);
+			if let Some((stroke, _)) = info.ink.stroke() {
+				strokes
+					.entry(first + ri)
+					.or_insert_with(|| RunStroke::new(e.fonts, run, stroke));
+			}
+			shadow_runs.push(ShadowRun {
+				run: first + ri,
+				len: run.glyphs.len(),
+				span: si,
+				line: li as u32,
+				bounds,
+				base: top + info.pad,
+				color_face: e.fonts.vector_face_has_color(run.font),
+			});
+		}
+	}
+	for group in shadow_runs.chunk_by(|a, b| a.span == b.span) {
+		let info = &spans[group[0].span];
+		let bounds = group[1..]
+			.iter()
+			.fold(group[0].bounds, |b, run| b.union(&run.bounds));
+		let stroked = !strokes.is_empty()
+			&& group
+				.iter()
+				.any(|run| strokes.get(&run.run).is_some_and(Option::is_some));
+		let decorations = info.lines.iter().any(Option::is_some);
+		let raster = (e.scale, e.offset.y);
+		info.ink.atlas_shadows(
+			e.scene,
+			bounds,
+			1.0,
+			e.offset,
+			info.alpha,
+			stroked || decorations,
+			|scene, offset, paint| {
+				for run in group {
+					let bake = &runs[run.run];
+					let out = &glyphs[bake.start as usize..][..run.len];
+					shifted_glyphs(scene, out, e.glyphs, offset, paint, run.color_face);
+					if stroked && let Some(Some(stroke)) = strokes.get(&run.run) {
+						let baseline = emit::snap_raster(run.base, raster.0, raster.1);
+						stroke.draw(scene, Vec2::new(pen.dx, baseline) + offset, paint);
+					}
+					if decorations {
+						let layout = layout_run(inline, line_runs, run.line, run.run);
+						draw_line_decorations(
+							scene,
+							e.fonts,
+							raster,
+							info,
+							layout,
+							pen.dx,
+							run.base,
+							None,
+							Some((offset, paint)),
+						);
+					}
+				}
+			},
+		);
 	}
 }
 
@@ -879,59 +1890,135 @@ fn inline_top(exact: f32, pad: f32, origin: f32, scale: f32) -> f32 {
 	}
 }
 
-/// Paints the underline and line-through of glyph `run` of the span `info`
-/// describes, the paragraph's left edge at scene `dx` and the baseline at
-/// `base`; whether the span has either. Under `text-decoration-skip-ink:
-/// auto` the underline leaves gaps where glyph ink crosses it, a thickness
-/// of clearance either side ([`underline_gaps`]).
+/// Paints one layer of the run's decorations. Only the underline skips ink.
 fn line_decorations(
 	e: &mut Emitter<'_>,
 	info: &SpanInfo,
 	run: &text::GlyphRun,
 	dx: f32,
 	base: f32,
+	before: bool,
 ) -> bool {
-	if info.underline.is_none() && info.strike.is_none() {
-		return false;
-	}
-	let scale = e.scale;
+	draw_line_decorations(
+		e.scene,
+		e.fonts,
+		(e.scale, e.offset.y),
+		info,
+		run,
+		dx,
+		base,
+		Some(before),
+		None,
+	)
+}
+
+#[expect(
+	clippy::too_many_arguments,
+	reason = "shared line coverage for foreground and the shadow source"
+)]
+fn draw_line_decorations(
+	scene: &mut gfx::Scene,
+	fonts: &mut text::FontSystem,
+	raster: (f32, f32),
+	info: &SpanInfo,
+	run: &text::GlyphRun,
+	dx: f32,
+	base: f32,
+	before: Option<bool>,
+	tint: Option<(Vec2, &gfx::Paint)>,
+) -> bool {
+	let mut painted = false;
+	let x = dx + run.x;
+	let width = run.width;
 	let metrics = &info.metrics;
-	let thickness = emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
-	let (x, width) = (dx + run.x, run.width);
-	if let Some(color) = info.underline {
-		let y = e.snap_y(base + metrics.underline_offset);
-		let paint = gfx::Paint::Solid(color);
-		if info.skip_ink {
-			let (top, bottom) = (y - base, y - base + thickness);
-			let mut from = x;
-			for (gap_start, gap_end) in underline_gaps(e.fonts, run, dx, top, bottom, thickness) {
-				if gap_start > from {
-					e.scene.fill(
-						gfx::Rect::new(from, y, gap_start - from, thickness),
-						gfx::Radii::ZERO,
-						&paint,
-					);
-				}
-				from = from.max(gap_end);
-			}
-			if x + width > from {
-				e.scene.fill(
-					gfx::Rect::new(from, y, x + width - from, thickness),
-					gfx::Radii::ZERO,
-					&paint,
-				);
-			}
+	let scale = raster.0;
+	for line in DecorationLine::ALL {
+		if before.is_some_and(|before| line.before_glyphs() != before) {
+			continue;
+		}
+		let Some(decoration) = info.lines[line as usize] else {
+			continue;
+		};
+		let thickness =
+			emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
+		let offset = match line {
+			DecorationLine::Underline => metrics.underline_offset,
+			DecorationLine::Overline => -metrics.ascent - thickness * 0.5,
+			DecorationLine::LineThrough => -metrics.x_height * 0.5 - thickness * 0.5,
+		};
+		let top = emit::snap_raster(base + offset, scale, raster.1);
+		let Some(geometry) =
+			DecorationGeometry::new(decoration.style, width, thickness * 0.5, thickness)
+		else {
+			continue;
+		};
+		let band = geometry.band();
+		let gaps = if line == DecorationLine::Underline && info.skip_ink {
+			underline_gaps(
+				fonts,
+				run,
+				dx,
+				top - base + band.y,
+				top - base + band.bottom(),
+				thickness,
+				1.0,
+			)
 		} else {
-			e.scene
-				.fill(gfx::Rect::new(x, y, width, thickness), gfx::Radii::ZERO, &paint);
+			SmallVec::new()
+		};
+		let paint = gfx::Paint::Solid(decoration.color);
+		let (shift, paint) = tint.unwrap_or((Vec2::ZERO, &paint));
+		let origin = Vec2::new(x, top) + shift;
+		painted |= draw_decoration(
+			scene,
+			&geometry,
+			Affine2::from_translation(origin),
+			gaps.into_iter().map(|(a, b)| (a - x, b - x)),
+			paint,
+		);
+	}
+	painted
+}
+
+fn draw_decoration(
+	scene: &mut gfx::Scene,
+	geometry: &DecorationGeometry,
+	map: Affine2,
+	gaps: impl IntoIterator<Item = (f32, f32)>,
+	paint: &gfx::Paint,
+) -> bool {
+	let mut painted = false;
+	let band = geometry.band();
+	let mut path = PathBuilder::new();
+	let mut from = band.x;
+	for (a, b) in gaps
+		.into_iter()
+		.chain(std::iter::once((band.right(), band.right())))
+	{
+		let visible = from..a.min(band.right());
+		if visible.end > visible.start {
+			if let Some(rect) = geometry.solid_rect(visible.clone()) {
+				let rect = if map.matrix2 == Affine2::IDENTITY.matrix2 {
+					rect + map.translation
+				} else {
+					rect.transform(&map)
+				};
+				scene.fill(rect, gfx::Radii::ZERO, paint);
+				painted = true;
+			} else {
+				geometry.append_slice(visible, Affine2::IDENTITY, &mut path);
+			}
+		}
+		from = from.max(b);
+		if from >= band.right() {
+			break;
 		}
 	}
-	if let Some(color) = info.strike {
-		let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
-		let r = gfx::Rect::new(x, y, width, thickness);
-		e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+	if let Some(path) = path.finish() {
+		scene.fill_path(&path, FillRule::NonZero, map, paint);
+		painted = true;
 	}
-	true
+	painted
 }
 
 /// Where an underline from `top` to `bottom` (px below the baseline) skips
@@ -945,13 +2032,15 @@ fn underline_gaps(
 	top: f32,
 	bottom: f32,
 	clearance: f32,
+	glyph_y_scale: f32,
 ) -> SmallVec<[(f32, f32); 8]> {
 	let mut gaps: SmallVec<[(f32, f32); 8]> = SmallVec::new();
 	if run.size <= 0.0 {
 		return gaps;
 	}
 	for glyph in &run.glyphs {
-		let (band_top, band_bottom) = ((top - glyph.y) / run.size, (bottom - glyph.y) / run.size);
+		let y = glyph_y_scale * glyph.y;
+		let (band_top, band_bottom) = ((top - y) / run.size, (bottom - y) / run.size);
 		if let Some((left, right)) = fonts.ink_across(run.font, glyph.glyph, band_top, band_bottom) {
 			let pen = dx + glyph.x;
 			gaps.push((pen + left * run.size - clearance, pen + right * run.size + clearance));
@@ -1164,10 +2253,10 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 							glyph:        *glyph,
 							font:         run.font,
 							size:         run.size,
-							at:           stencil_math::Vec2::new(
-								relative.x + inline.origin[0] + glyph.x,
-								relative.y + inline.origin[1] + line.baseline + glyph.y,
-							),
+							at:           relative
+								+ inline.origin
+								+ inline.paragraph.glyph_position(line, run, glyph),
+							sideways:     inline.paragraph.writing_mode.is_vertical() && !run.upright,
 							mask:         info.mask,
 							text_snap:    info.text_snap,
 							paint:        Rc::clone(&paint),
@@ -1193,6 +2282,28 @@ fn showing_placeholder(doc: &Document, root: NodeId) -> bool {
 		&& doc.attr(root, "placeholder").is_some()
 }
 
+fn span_style_id(doc: &Document, root: NodeId, span: NodeId) -> NodeId {
+	let node = doc.node(span);
+	if node.is_text() {
+		node.parent.unwrap_or(root)
+	} else {
+		span
+	}
+}
+
+fn span_color(doc: &Document, root: NodeId, span: NodeId, style: &ComputedStyle) -> Rgba {
+	let color = style.color(Property::Color);
+	if span == root && showing_placeholder(doc, root) {
+		doc.node(root)
+			.style
+			.placeholder
+			.as_ref()
+			.map_or_else(|| color.fade(0.5), |p| p.color(Property::Color))
+	} else {
+		color
+	}
+}
+
 /// Resolves paint data of span `si` (style, decorations propagated from
 /// inline ancestors, inline opacity, `background-clip: text`) of paragraph
 /// `inline` whose holder border box is at `holder`, snapped from `snap`.
@@ -1207,25 +2318,11 @@ fn resolve(
 	snap: stencil_math::Vec2,
 ) -> SpanInfo {
 	let span = inline.spans[si];
-	let sn = doc.node(span);
-	let style_of = if sn.is_text() {
-		sn.parent.unwrap_or(root)
-	} else {
-		span
-	};
+	let style_of = span_style_id(doc, root, span);
 	let own = &*doc.node(style_of).style.computed;
-	let mut color = own.color(Property::Color);
-	if span == root && showing_placeholder(doc, root) {
-		color = doc
-			.node(root)
-			.style
-			.placeholder
-			.as_ref()
-			.map_or_else(|| color.fade(0.5), |p| p.color(Property::Color));
-	}
+	let color = span_color(doc, root, span, own);
 	let mut alpha = 1.0;
-	let mut underline = None;
-	let mut strike = None;
+	let mut decorations = [None; 3];
 	let mut clip_paint = None;
 	let mut positional = false;
 	let mut pad = None;
@@ -1241,13 +2338,21 @@ fn resolve(
 			}
 		}
 		if let Value::Keywords(lines) = es.get(Property::TextDecorationLine) {
+			let decoration = LineDecoration {
+				color: es.color(Property::TextDecorationColor),
+				style: es
+					.keyword(Property::TextDecorationStyle)
+					.and_then(|keyword| keyword.name().parse().ok())
+					.unwrap_or_default(),
+			};
 			for k in lines.iter() {
-				let c = es.color(Property::TextDecorationColor);
-				match k {
-					Keyword::Underline => underline = underline.or(Some(c)),
-					Keyword::LineThrough => strike = strike.or(Some(c)),
-					_ => {},
-				}
+				let line = match k {
+					Keyword::Underline => DecorationLine::Underline,
+					Keyword::Overline => DecorationLine::Overline,
+					Keyword::LineThrough => DecorationLine::LineThrough,
+					_ => continue,
+				};
+				decorations[line as usize].get_or_insert(decoration);
 			}
 		}
 		if clip_paint.is_none() && background::clips_to_text(es) {
@@ -1284,8 +2389,13 @@ fn resolve(
 		let c = color.fade(alpha);
 		(c.a() > 0.0).then_some(gfx::Paint::Solid(c))
 	});
-	let dim = |c: Rgba| c.fade(alpha);
-	let metrics = if underline.is_some() || strike.is_some() {
+	let lines = decorations.map(|decoration| {
+		decoration.and_then(|mut decoration| {
+			decoration.color = decoration.color.fade(alpha);
+			(decoration.color.a() > 0.0).then_some(decoration)
+		})
+	});
+	let metrics = if lines.iter().any(Option::is_some) {
 		fonts.metrics(&style::text_style(own))
 	} else {
 		text::FontMetrics::default()
@@ -1295,11 +2405,12 @@ fn resolve(
 		positional,
 		paint,
 		mask,
+		ink: TextInk::with_color(own, color),
+		alpha,
 		text_snap: style::text_snap(own),
 		hidden: convert::hidden(own),
-		underline: underline.map(dim),
+		lines,
 		skip_ink: own.keyword(Property::TextDecorationSkipInk) != Some(Keyword::None),
-		strike: strike.map(dim),
 		metrics,
 		pad: pad.unwrap_or(0.0),
 	}
@@ -1535,7 +2646,7 @@ fn spelling_marks(
 	let (caret, shift) = (field.caret, field.preedit.as_ref().map_or_default(|p| p.text.len()));
 	let display = |at: usize| if at > caret { at + shift } else { at };
 	for range in ranges {
-		for r in para.selection_rects((0, display(range.start)), (0, display(range.end))) {
+		for r in para.logical_selection_rects((0, display(range.start)), (0, display(range.end))) {
 			let mid = r.center().y;
 			let Some(line) = para
 				.lines
@@ -1551,14 +2662,16 @@ fn spelling_marks(
 				.floor()
 				.max(1.0);
 			let span = (count - 1.0).mul_add(SPELLING_PITCH, SPELLING_DOT);
-			let start = dx + r.x + (r.w - span) * 0.5;
+			let start = r.x + (r.w - span) * 0.5;
 			for i in 0..count as u32 {
-				let dot = gfx::Rect::new(
-					(i as f32).mul_add(SPELLING_PITCH, start),
-					dy + top,
-					SPELLING_DOT,
-					SPELLING_DOT,
-				);
+				let dot = para
+					.physical_rect(gfx::Rect::new(
+						(i as f32).mul_add(SPELLING_PITCH, start),
+						top,
+						SPELLING_DOT,
+						SPELLING_DOT,
+					))
+					.translate(dx, dy);
 				e.scene
 					.fill(dot, gfx::Radii::all(SPELLING_DOT * 0.5), &paint);
 			}
@@ -1590,9 +2703,15 @@ fn field_overlays(
 	let mut caret = field.caret;
 	if let Some(p) = &field.preedit {
 		let end = field.caret + p.text.len();
-		for r in para.selection_rects((0, field.caret), (0, end)) {
-			let r = r.translate(dx, dy);
-			let line = gfx::Rect::new(r.x, e.snap_y(r.bottom() - 2.0), r.w, 1.0);
+		for r in para.logical_selection_rects((0, field.caret), (0, end)) {
+			let mut line = para
+				.physical_rect(gfx::Rect::new(r.x, r.bottom() - 2.0, r.w, 1.0))
+				.translate(dx, dy);
+			if para.writing_mode.is_vertical() {
+				line.x = e.snap_x(line.x);
+			} else {
+				line.y = e.snap_y(line.y);
+			}
 			e.scene
 				.fill(line, gfx::Radii::ZERO, &gfx::Paint::Solid(text_color));
 		}
@@ -1605,8 +2724,12 @@ fn field_overlays(
 	let slot = doc.paint.caret_slot().filter(|_| blinks);
 	doc.paint.caret_painted(root, slot.is_some());
 	let color = input::caret_color(style);
-	let (x, y, h) = para.caret(0, caret);
-	let r = gfx::Rect::new(e.snap_x(dx + x), dy + y, 1.0, h);
+	let mut r = para.caret_rect(0, caret, 1.0).translate(dx, dy);
+	if para.writing_mode.is_vertical() {
+		r.y = e.snap_y(r.y);
+	} else {
+		r.x = e.snap_x(r.x);
+	}
 	let Some(slot) = slot else {
 		if opacity > 0.0 {
 			e.scene
@@ -1628,6 +2751,91 @@ fn field_overlays(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn shadow_list_paints_front_to_back_and_extends_a_retained_text_fragment() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(160.0, 60.0, 1.0);
+		let errors = doc.add_sheet(
+			"shadow.css",
+			"
+			body { margin: 0; background: white; }
+			.text { width: 32px; font: 28px/35px sans-serif; color: green;
+				text-shadow: 60px 0 red, 60px 0 blue, 100px 0 5px currentColor; }
+		",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let text = doc.create(Tag::Div);
+		doc.add_class(text, "text");
+		doc.append(doc.body(), text);
+		let span = doc.create(Tag::Span);
+		doc.append(text, span);
+		doc.append_text(span, "H");
+		doc.set_retention(text, crate::Retention::FRAGMENT);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let (scene, glyphs) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, glyphs, 160, 60, 1.0, Rgba::WHITE);
+		let region_has = |x: Range<usize>, predicate: fn([u8; 4]) -> bool| {
+			image
+				.pixels
+				.as_chunks::<160>()
+				.0
+				.iter()
+				.any(|line| line[x.clone()].iter().any(|pixel| predicate(pixel.0)))
+		};
+		assert!(region_has(60..90, |[r, g, b, _]| r > 200 && g < 80 && b < 80));
+		assert!(!region_has(60..90, |[r, g, b, _]| b > 200 && r < 80 && g < 80));
+		assert!(
+			region_has(100..140, |[r, g, b, _]| g > r.saturating_add(12) && g > b.saturating_add(12))
+		);
+	}
+
+	#[test]
+	fn text_stroke_defaults_to_over_the_fill_but_can_paint_under_it() {
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(160.0, 60.0, 1.0);
+		let errors = doc.add_sheet(
+			"stroke.css",
+			"
+			body { margin: 0; background: white; }
+			.text { position: absolute; top: 0; font: 40px/54px sans-serif;
+				color: blue; -webkit-text-stroke: 6px red; }
+			.first { left: 10px; }
+			.second { left: 90px; paint-order: markers stroke fill; }
+		",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		for class in ["first", "second"] {
+			let text = doc.create(Tag::Div);
+			doc.add_class(text, "text");
+			doc.add_class(text, class);
+			doc.append(doc.body(), text);
+			doc.append_text(text, "H");
+		}
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let (scene, glyphs) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, glyphs, 160, 60, 1.0, Rgba::WHITE);
+		let blues = |x: Range<usize>| {
+			image
+				.pixels
+				.as_chunks::<160>()
+				.0
+				.iter()
+				.flat_map(|line| line[x.clone()].iter())
+				.filter(|pixel| {
+					let [r, g, b, _] = pixel.0;
+					b > 200 && r < 100 && g < 100
+				})
+				.count()
+		};
+		assert!(blues(80..160) > blues(0..80));
+	}
 
 	/// A blinking caret's steps push its slot's opacity: no recording or
 	/// emit, and each frame renders like a full paint of the same moment.
@@ -1766,6 +2974,39 @@ mod tests {
 				.keyword(Property::TextDecorationSkipInk),
 			Some(Keyword::None)
 		);
+	}
+
+	#[test]
+	fn double_overline_paints_two_rules_over_transparent_text() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(180.0, 60.0, 2.0);
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:28px/56px sans-serif;color:transparent}
+			.rule{text-decoration:overline double red}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let para = doc.create(Tag::Div);
+		doc.add_class(para, "rule");
+		doc.append(doc.body(), para);
+		doc.append_text(para, "overline");
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let (scene, glyphs) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, glyphs, 360, 120, 2.0, Rgba::WHITE);
+		let mut previous = false;
+		let mut rules = 0;
+		for row in image.pixels.chunks_exact(image.width as usize) {
+			let [r, g, b, _] = row[24].0;
+			let red = r > 200 && g < 128 && b < 128;
+			rules += usize::from(red && !previous);
+			previous = red;
+		}
+		assert_eq!(rules, 2, "two distinct red rules across the text advance");
 	}
 
 	/// A hit test rebuilding a paragraph's bounds before the next paint

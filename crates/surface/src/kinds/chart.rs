@@ -57,7 +57,7 @@ use serde_json::{Value, json};
 use stencil_kit::components::meter::{arcs, at, domain, nice_ticks, paths, place, span, ticks};
 use stencil_math::{DVec2, Size};
 use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, SvgElement, Tag, Ui, css::Length};
 
 use crate::{
 	props::Props,
@@ -656,7 +656,7 @@ fn build_plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, shape: Shape) -> Plot {
 	ui.set_attr(svg, "preserveAspectRatio", "none");
 	// A line's single series lies over a soft area; areas fill every series.
 	let filled = shape.kind == "area" || !shape.multi;
-	let defs = filled.then(|| child(ui, svg, Tag::Defs, "df"));
+	let defs = filled.then(|| child(ui, svg, Tag::SvgElement(SvgElement::Defs), "df"));
 	let mut parts = Vec::with_capacity(shape.series);
 	for i in 0..shape.series {
 		let chip = lg.map(|lg| {
@@ -665,25 +665,25 @@ fn build_plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, shape: Shape) -> Plot {
 			[c, child(ui, c, Tag::Span, "t")]
 		});
 		let grad = defs.map(|defs| {
-			let g = child(ui, defs, Tag::LinearGradient, "ag");
+			let g = child(ui, defs, Tag::SvgElement(SvgElement::LinearGradient), "ag");
 			ui.set_attr(g, "id", format!("ga{i}"));
 			for (a, v) in [("x1", "0"), ("y1", "0"), ("x2", "0"), ("y2", "1")] {
 				ui.set_attr(g, a, v);
 			}
 			for (class, offset) in [("s0", "0"), ("s1", "1")] {
-				let s = child(ui, g, Tag::Stop, class);
+				let s = child(ui, g, Tag::SvgElement(SvgElement::Stop), class);
 				ui.set_attr(s, "offset", offset);
 			}
 			g
 		});
-		let group = child(ui, svg, Tag::G, "se");
+		let group = child(ui, svg, Tag::SvgElement(SvgElement::G), "se");
 		ui.style(group).var("--i", i);
 		let fill = grad.map(|_| {
-			let f = child(ui, group, Tag::Path, "fa");
+			let f = child(ui, group, Tag::SvgElement(SvgElement::Path), "fa");
 			ui.set_attr(f, "fill", format!("url(#ga{i})"));
 			f
 		});
-		let stroke = child(ui, group, Tag::Path, "st");
+		let stroke = child(ui, group, Tag::SvgElement(SvgElement::Path), "st");
 		ui.set_attr(stroke, "pathLength", "1");
 		parts.push(Part { chip, group, grad, fill, stroke, end: svg });
 	}
@@ -803,7 +803,7 @@ fn build_donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) -> Donut {
 	ui.set_attr(svg, "viewBox", "0 0 100 100");
 	ui.set_attr(svg, "aria-hidden", "true");
 	let circle = |ui: &mut Ui<A>, class: &str| {
-		let c = child(ui, svg, Tag::Circle, class);
+		let c = child(ui, svg, Tag::SvgElement(SvgElement::Circle), class);
 		for (a, v) in [("cx", 50.0), ("cy", 50.0), ("r", RING)] {
 			ui.set_attr(c, a, v);
 		}
@@ -1344,7 +1344,7 @@ fn build_scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Scatter {
 	let svg = child(ui, plot, Tag::Svg, "sv");
 	ui.set_attr(svg, "aria-hidden", "true");
 	ui.set_attr(svg, "preserveAspectRatio", "none");
-	let line = child(ui, svg, Tag::Path, "fl");
+	let line = child(ui, svg, Tag::SvgElement(SvgElement::Path), "fl");
 	ui.set_attr(line, "pathLength", "1");
 	let ov = child(ui, plot, Tag::Div, "ov");
 	let lb = child(ui, plot, Tag::Div, "lb");

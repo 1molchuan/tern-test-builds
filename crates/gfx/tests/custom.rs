@@ -4,7 +4,7 @@
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	Filter, FilterDesc, FilterKind, GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint,
-	Radii, Rect, Renderer, Scene, filter_margin,
+	PaintDesc, Radii, Rect, Renderer, Scene, Vec2, filter_margin,
 };
 
 struct NoGlyphs;
@@ -97,6 +97,38 @@ fn an_inverting_filter_matches_the_cpu_reference() {
 		}
 	}
 	assert!(covered > 0, "the scene drew nothing");
+}
+
+#[test]
+fn custom_paint_stops_keep_their_premultiplied_color() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	let kind = renderer.register_paint(&gpu, PaintDesc {
+		label:  "test premultiplied paint stops",
+		wgsl:   "
+fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
+	return paint_stops(pr.paint + 1u, 2u, 0.5);
+}
+"
+		.into(),
+		encode: None,
+	});
+	let mut scene = Scene::new();
+	let paint = Paint::Custom {
+		kind,
+		data: [
+			0.0, 0.0, 0.0, 0.0, // offset 0
+			0.5, 0.0, 0.0, 0.5, // half-opaque red, premultiplied
+			1.0, 0.0, 0.0, 0.0, // offset 1
+			0.0, 0.0, 1.0, 1.0, // opaque blue
+		]
+		.into(),
+		tile: None,
+		offset: Vec2::ZERO,
+	};
+	scene.fill(Rect::new(0.0, 0.0, 32.0, 32.0), Radii::ZERO, &paint);
+	let pixel = render(&mut renderer, &gpu, &scene).pixel(16, 16);
+	assert!(close(pixel, Rgba8([85, 0, 170, 191])), "{pixel:?}");
 }
 
 #[test]

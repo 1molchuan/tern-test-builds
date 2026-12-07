@@ -95,7 +95,7 @@ pub fn layout(
 	}
 	let mut absolute_overflow_rect = Rect::ZERO;
 
-	let container_overflow = tree.style(container).overflow;
+	let container_overflow = tree.flow_style(container).overflow;
 	let is_scroll_container =
 		container_overflow.x.is_scroll_container() || container_overflow.y.is_scroll_container();
 
@@ -367,7 +367,7 @@ fn place(
 	let area_width = area_size.width;
 	let area_height = area_size.height;
 
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 	let margin = style
 		.margin
@@ -549,6 +549,7 @@ fn place(
 		known_dimensions_are_definite: Size { width: true, height: true },
 		parent_size: area_size.map(Some),
 		available_space,
+		percentage_axis: AbsoluteAxis::Horizontal,
 		vertical_margins_are_collapsible: Line::FALSE,
 	};
 	let output = tree.layout_child(node, layout_input, Bfc::Own);

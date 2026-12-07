@@ -16,6 +16,7 @@ stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-media.workspace = true
 stencil-svg.workspace = true
+stencil-xml.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true

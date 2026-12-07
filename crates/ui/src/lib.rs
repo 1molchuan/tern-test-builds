@@ -164,6 +164,8 @@ pub use stencil_input::{Clipboard, ClipboardData, MARKDOWN_FLAVOR};
 /// (`stencil-input`'s registry, which hosts draw from).
 pub use stencil_input::{CursorId, CursorImage, register_cursor};
 pub use stencil_macros::Props;
+/// The SVG evaluator's element vocabulary, used by [`Tag::SvgElement`].
+pub use stencil_svg::eval::Element as SvgElement;
 pub use stencil_text as text;
 #[cfg(feature = "inspect")]
 pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};

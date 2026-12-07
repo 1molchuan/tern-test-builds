@@ -3,8 +3,8 @@
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
-	Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, GpuChoice, GpuOptions, Image,
-	Layer, LinearGradient, Paint, Radii, Rect, Renderer, Scene, Shadow, Stop,
+	Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, GpuChoice, GpuOptions, Gradient,
+	GradientGeometry, Image, Layer, Paint, Radii, Rect, Renderer, Scene, Shadow, Stop,
 };
 use stencil_math::Vec2;
 
@@ -32,16 +32,13 @@ fn scene() -> Scene {
 	scene.fill(
 		Rect::new(0.0, 0.0, 160.0, 120.0),
 		Radii::ZERO,
-		&Paint::Linear(LinearGradient {
-			start:     Vec2::new(0.0, 0.0),
-			end:       Vec2::new(160.0, 120.0),
-			stops:     vec![Stop { offset: 0.0, color: Rgba::new(0.1, 0.2, 0.8, 1.0) }, Stop {
+		&Paint::Gradient(Gradient::new(
+			GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(160.0, 120.0) },
+			[Stop { offset: 0.0, color: Rgba::new(0.1, 0.2, 0.8, 1.0) }, Stop {
 				offset: 1.0,
 				color:  Rgba::new(0.9, 0.5, 0.1, 1.0),
 			}],
-			repeating: false,
-			tile:      None,
-		}),
+		)),
 	);
 	let card = Rect::new(20.0, 20.0, 80.0, 50.0);
 	scene.shadow(card, Radii::all(10.0), &Shadow {

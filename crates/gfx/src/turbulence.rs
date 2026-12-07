@@ -87,18 +87,10 @@ impl Turbulence {
 		} else {
 			([[0.0; 4]; 4], [0.0; 4])
 		};
-		let mut freq = desc.frequency.to_array();
-		let mut stitch = [0.0; 2];
-		if let Some(tile) = desc.stitch_tile
-			&& tile[0] > 0
-			&& tile[1] > 0
-		{
+		let tile = desc.stitch_tile.map(|[w, h]| Vec2::new(w as f32, h as f32));
+		let (freq, stitch, stitched) = stitch_parameters(desc.frequency, tile);
+		if stitched {
 			flags |= STITCH;
-			for ((f, s), tile) in freq.iter_mut().zip(&mut stitch).zip(tile) {
-				let tile = tile as f32;
-				*f = stitch_frequency(*f, tile);
-				*s = (tile * *f + 0.5).floor();
-			}
 		}
 		let (selector, gradients) = lattice(desc.seed);
 		Self {
@@ -107,8 +99,8 @@ impl Turbulence {
 				offset: Vec2::ZERO,
 				scale: 1.0,
 				octaves: desc.octaves.min(MAX_OCTAVES),
-				freq: Vec2::from(freq),
-				stitch: Vec2::from(stitch),
+				freq,
+				stitch,
 				flags,
 				pad: [0; 3],
 				matrix,
@@ -152,6 +144,34 @@ impl Turbulence {
 		let y1 = ((c.bottom() * scale).ceil() - offset.y).min(size[1] as f32);
 		(x0 < x1 && y0 < y1).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 	}
+}
+
+fn stitch_parameters(frequency: Vec2, tile: Option<Vec2>) -> (Vec2, Vec2, bool) {
+	let Some(tile) = tile.filter(|tile| tile.x > 0.0 && tile.y > 0.0) else {
+		return (frequency, Vec2::ZERO, false);
+	};
+	let mut freq = frequency.to_array();
+	let mut period = [0.0; 2];
+	for ((f, p), tile) in freq.iter_mut().zip(&mut period).zip(tile.to_array()) {
+		*f = stitch_frequency(*f, tile);
+		*p = (tile * *f + 0.5).floor();
+	}
+	(Vec2::from(freq), Vec2::from(period), true)
+}
+
+/// The graph's storage buffer carries the same packed lattice as the deferred
+/// draw's uniform. It is read as raw bits by the graph noise accessors.
+pub fn graph_noise(
+	frequency: Vec2,
+	seed: i32,
+	stitch_tile: Option<Vec2>,
+) -> (Vec2, Vec2, [[f32; 4]; 272]) {
+	let (freq, period, _) = stitch_parameters(frequency, stitch_tile);
+	let (selector, gradients) = lattice(seed);
+	let mut data = [[0.0; 4]; 272];
+	data[..16].copy_from_slice(&bytemuck::cast::<_, [[f32; 4]; 16]>(selector));
+	data[16..].copy_from_slice(&bytemuck::cast::<_, [[f32; 4]; 256]>(gradients));
+	(freq, period, data)
 }
 
 /// Selects the nearer frequency (by ratio) fitting a whole number of lattice

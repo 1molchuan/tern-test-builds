@@ -27,15 +27,18 @@
 //!
 //! Layer policy: a stacking context gets a layer when it has opacity < 1, a
 //! non-translation transform (translations fold into coordinates), a
-//! filter, backdrop filter, gradient mask (not the rim idiom, which paints
-//! as a ring), a blend mode, or `will-change: transform/opacity`. Transformed
-//! layers are rasterized at their screen scale and translation once those
-//! settle (see `Emitter::raster`). Opacity alone over a single primitive
-//! needs no layer: a box whose only effect is opacity < 1 and that paints
-//! nothing but its background color, with nothing painting inside it, fades
-//! that color instead, which composites identically (see `order::folds`).
-//! Its opacity changes then repaint its parent's content rather than
-//! recompositing a layer; adding content or an effect gives it a layer again.
+//! filter, backdrop filter, mask, blend mode, or `will-change:
+//! transform/opacity`. A decoration-only opaque exclude mask can draw as a
+//! single analytic rim. `isolation: isolate` has a stacking context even
+//! without a layer; it needs a transparent layer only when its paint group
+//! contains a blend. Transformed layers are rasterized at their screen scale
+//! and translation once those settle (see `Emitter::raster`). Opacity alone
+//! over a single primitive needs no layer: a box whose only effect is opacity <
+//! 1 and that paints nothing but its background color, with nothing painting
+//! inside it, fades that color instead, which composites identically (see
+//! `order::folds`). Its opacity changes then repaint its parent's content
+//! rather than recompositing a layer; adding content or an effect gives it a
+//! layer again.
 //!
 //! Fragment roots ([`Recording::Fragment`]) paint their subtree into a
 //! retained [`gfx::Fragment`] recorded again only when something inside
@@ -320,9 +323,8 @@ impl PaintCx<'_> {
 		image_sampling(self.style)
 	}
 
-	/// Where this node's `object-fit` puts an image of `natural` size (CSS
-	/// px) in its content box: centered (`object-position` is not
-	/// supported). Like Blink's replaced content rect, the image fits the
+	/// Where `object-fit` and `object-position` put an image of `natural`
+	/// size (CSS px) in this node's content box. The image fits the
 	/// layout box and the result is pixel-snapped, so snapping never bends
 	/// its ratio: fitted to the snapped box, a wide image at a fractional
 	/// position would narrow by its ratio whenever its box snaps a px
@@ -336,7 +338,7 @@ impl PaintCx<'_> {
 			widths:  l.border,
 			padding: l.padding,
 		};
-		let fitted = object_fit(fit_keyword(self.style), layout.content_box(), natural);
+		let fitted = object_fit(self.style, layout.content_box(), natural);
 		geometry::snap_rect(fitted, self.snap, self.doc.scale)
 	}
 
@@ -437,45 +439,39 @@ impl PaintCx<'_> {
 	}
 }
 
-/// How `style`'s `image-rendering` samples scaled images: the nearest texel
-/// for `pixelated` and `crisp-edges` (hard pixel edges), else bilinear.
+/// Resolves `image-rendering` using the same sampling policy as SVG.
 pub fn image_sampling(style: &ComputedStyle) -> gfx::Sampling {
-	if style.is(Property::ImageRendering, crate::css::Keyword::Pixelated)
-		|| style.is(Property::ImageRendering, crate::css::Keyword::CrispEdges)
-	{
-		gfx::Sampling::Nearest
-	} else {
-		gfx::Sampling::Linear
-	}
+	stencil_svg::ImageRendering::from_keyword(style.keyword(Property::ImageRendering)).sampling()
 }
 
 /// `style`'s `object-fit` keyword.
-fn fit_keyword(style: &ComputedStyle) -> crate::css::Keyword {
-	use crate::css::Keyword as K;
-	[K::Contain, K::Cover, K::None, K::ScaleDown]
-		.into_iter()
-		.find(|&k| style.is(Property::ObjectFit, k))
-		.unwrap_or(K::Fill)
+fn fit_keyword(style: &ComputedStyle) -> stencil_svg::units::Fit {
+	use stencil_svg::units::Fit;
+
+	use crate::css::{Keyword as K, Value};
+	match style.get(Property::ObjectFit) {
+		Value::Keyword(K::Contain) => Fit::Contain,
+		Value::Keyword(K::Cover) => Fit::Cover,
+		Value::Keyword(K::None) => Fit::None,
+		Value::Keyword(K::ScaleDown) => Fit::ScaleDown,
+		_ => Fit::Fill,
+	}
 }
 
-/// Places an image of `natural` size in `bounds` by `object-fit` keyword
-/// `fit` (`fill`, `contain`, `cover`, `none`, `scale-down`), centered. An
-/// image without a natural size fills the box.
-pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: gfx::Size) -> gfx::Rect {
-	use crate::css::Keyword as K;
-	let (nw, nh) = (natural.w, natural.h);
-	if !(nw > 0.0 && nh > 0.0) || fit == K::Fill {
-		return bounds;
-	}
-	let contain = (bounds.w / nw).min(bounds.h / nh);
-	let scale = match fit {
-		K::Cover => (bounds.w / nw).max(bounds.h / nh),
-		K::None => 1.0,
-		K::ScaleDown => contain.min(1.0),
-		_ => contain,
+/// Sizes and aligns an image within its content box. Percentages resolve
+/// against the spare space after fitting, including negative space for crops.
+fn object_fit(style: &ComputedStyle, bounds: gfx::Rect, natural: gfx::Size) -> gfx::Rect {
+	use stencil_svg::units::{Fit, fit_scale, fit_space};
+	let fit = fit_keyword(style);
+	let size = if fit == Fit::Fill || !(natural.w > 0.0 && natural.h > 0.0) {
+		bounds.size()
+	} else {
+		let scale = fit_scale(natural, bounds.size(), fit);
+		gfx::Size::new(natural.w * scale.x, natural.h * scale.y)
 	};
-	let size = gfx::Size::new(nw, nh) * scale;
-	gfx::Rect::from_center_size(bounds.center(), size)
+	let space = fit_space(bounds.size(), size);
+	let offset = geometry::origin(style, Property::ObjectPosition, space.x, space.y);
+	gfx::Rect::from_origin_size(bounds.origin() + offset, size)
 }
 
 /// `(size, radii)` of a box's border-box radii at a border-box size.
@@ -849,6 +845,7 @@ const fn inside_only(property: Property) -> bool {
 		P::BackgroundColor
 			| P::BackgroundImage
 			| P::BackgroundPosition
+			| P::ObjectPosition
 			| P::BackgroundSize
 			| P::BackgroundRepeat
 			| P::BackgroundOrigin
@@ -1077,6 +1074,7 @@ impl Document {
 		};
 		if changed {
 			self.paint.dirty = true;
+			self.fragment_fallback_changed(&id.text());
 		}
 	}
 
@@ -1382,7 +1380,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 		},
 		(Some(built), Some(key))
 			if plan.same_tree()
-				&& (built.structure == key.structure || plan.holds(doc, changed.iter().copied()))
+				&& (built.structure == key.structure || plan.holds(doc, &changed))
 				&& plan.replay(doc, changed.iter().copied()) =>
 		{
 			span.record("arm", "replay");
@@ -2468,7 +2466,9 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	if corners.is_some() {
 		scene.pop_clip();
 	}
-	caches.urls.evict(frame);
+	caches
+		.urls
+		.evict(frame, |url| doc.has_resource_url_users(url));
 	caches.masks.evict(renderer, frame);
 	doc.fonts = fonts;
 	let ps = &mut doc.paint;
@@ -2493,7 +2493,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 
 #[cfg(test)]
 mod tests {
-	use crate::{Document, NodeId, Retention, Tag, css::Property, gfx};
+	use crate::{ComputedStyle, Document, NodeId, Retention, Tag, css::Property, gfx};
 
 	/// Renders the scene `doc` built last.
 	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
@@ -2508,7 +2508,11 @@ mod tests {
 	fn object_fit_places_images_centered_by_keyword() {
 		use crate::css::Keyword as K;
 		let bounds = gfx::Rect::new(10.0, 20.0, 300.0, 150.0);
-		let fit = |k, natural| super::object_fit(k, bounds, natural);
+		let fit = |k, natural| {
+			let mut style = ComputedStyle::initial();
+			style.set(Property::ObjectFit, crate::css::Value::Keyword(k));
+			super::object_fit(&style, bounds, natural)
+		};
 		assert_eq!(fit(K::Fill, gfx::Size::new(10.0, 10.0)), bounds);
 		assert_eq!(
 			fit(K::Contain, gfx::Size::new(100.0, 100.0)),
@@ -2538,6 +2542,20 @@ mod tests {
 		);
 		// No natural size: the box.
 		assert_eq!(fit(K::Contain, gfx::Size::new(0.0, 10.0)), bounds);
+	}
+
+	#[test]
+	fn object_position_resolves_animated_percentages_against_negative_spare_space() {
+		use crate::css::{self, Keyword as K, Value};
+		let mut style = ComputedStyle::initial();
+		style.set(Property::ObjectFit, Value::Keyword(K::Cover));
+		let p = Property::ObjectPosition;
+		let start = css::parse_value(p, "right 10px bottom 20px").unwrap();
+		let end = css::parse_value(p, "0% 50%").unwrap();
+		style.set(p, css::interpolate(&start, &end, 0.5).unwrap());
+		let bounds = gfx::Rect::new(10.0, 20.0, 300.0, 150.0);
+		let image = super::object_fit(&style, bounds, gfx::Size::new(100.0, 100.0));
+		assert_eq!(image, gfx::Rect::new(5.0, -102.5, 300.0, 300.0));
 	}
 
 	/// A pane holding a row of text and a box beside it; returns the pane,

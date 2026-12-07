@@ -8,7 +8,10 @@
 //!   decoder (keys in links and QR codes).
 //! - [`hex`]: SIMD encoders and strict decoders, appending and fixed-size
 //!   variants.
+//! - [`percent`] and [`data_url`]: URI escapes and inline resources.
 
 pub mod base32;
 pub mod base64;
+pub mod data_url;
 pub mod hex;
+pub mod percent;

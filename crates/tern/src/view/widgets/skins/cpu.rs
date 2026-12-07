@@ -20,7 +20,7 @@
 use std::fmt::Write as _;
 
 use stencil_math::{DSize, DVec2};
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{
 	super::{
@@ -159,14 +159,14 @@ fn graph(m: &Meter) -> Vec<El> {
 	let dot_y = recent.last().map_or(h - 2.0, |&v| (1.0 - y(v)) * h);
 	let spark = El::svg("wg-cpu-spark", w + DOT_ROOM, h)
 		.kid(
-			El::new(Tag::Path, "wg-cpu-area")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-cpu-area")
 				.attr("d", area)
 				.attr("fill", "currentColor")
 				.attr("fill-opacity", "0.16")
 				.attr("stroke", "none"),
 		)
 		.kid(
-			El::new(Tag::Path, "wg-cpu-line")
+			El::new(Tag::SvgElement(SvgElement::Path), "wg-cpu-line")
 				.attr("d", line)
 				.attr("fill", "none")
 				.attr("stroke", "currentColor")
@@ -175,7 +175,7 @@ fn graph(m: &Meter) -> Vec<El> {
 				.attr("stroke-linejoin", "round"),
 		)
 		.kid(
-			El::new(Tag::Circle, "wg-cpu-dot")
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-cpu-dot")
 				.attr("cx", format!("{w:.1}"))
 				.attr("cy", format!("{dot_y:.1}"))
 				.attr("r", "1.6")

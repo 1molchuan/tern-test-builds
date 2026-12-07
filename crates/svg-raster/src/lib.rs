@@ -1,5 +1,7 @@
 //! CPU rasterization of resolved SVG scenes into premultiplied RGBA pixels.
 
+#![feature(portable_simd)]
+
 mod draw;
 mod filter;
 mod i18n;

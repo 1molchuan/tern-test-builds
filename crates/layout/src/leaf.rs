@@ -28,9 +28,12 @@ pub fn layout(
 		known_dimensions, parent_size, available_space, sizing_mode, run_mode, ..
 	} = input;
 
-	// Vertical padding and borders resolve against the width too.
-	let padding = style.padding.resolve_or_zero(parent_size.width, &calc);
-	let border = style.border.resolve_or_zero(parent_size.width, &calc);
+	let padding = style
+		.padding
+		.resolve_or_zero(input.percentage_basis(), &calc);
+	let border = style
+		.border
+		.resolve_or_zero(input.percentage_basis(), &calc);
 	let padding_border = padding + border;
 	let box_sizing_adjustment = if style.box_sizing == BoxSizing::ContentBox {
 		padding_border.sum_axes()
@@ -58,15 +61,17 @@ pub fn layout(
 		},
 	};
 
+	let logical_padding = style.flow.edges(padding);
+	let logical_border = style.flow.edges(border);
 	let collapse_proof = !style.is_block()
 		|| style.is_scroll_container()
 		|| style.position == Position::Absolute
-		|| padding.top > 0.0
-		|| padding.bottom > 0.0
-		|| border.top > 0.0
-		|| border.bottom > 0.0
-		|| matches!(node_size.height, Some(h) if h > 0.0)
-		|| matches!(node_min_size.height, Some(h) if h > 0.0);
+		|| logical_padding.top > 0.0
+		|| logical_padding.bottom > 0.0
+		|| logical_border.top > 0.0
+		|| logical_border.bottom > 0.0
+		|| matches!(style.flow.size(node_size).height, Some(h) if h > 0.0)
+		|| matches!(style.flow.size(node_min_size).height, Some(h) if h > 0.0);
 
 	// Both dimensions known: no need to measure.
 	if run_mode == RunMode::ComputeSize
@@ -129,6 +134,8 @@ pub fn layout(
 		baselines: Baselines::NONE,
 		top_margin: CollapsibleMarginSet::ZERO,
 		bottom_margin: CollapsibleMarginSet::ZERO,
-		margins_can_collapse_through: !collapse_proof && size.height == 0.0 && measured.height == 0.0,
+		margins_can_collapse_through: !collapse_proof
+			&& style.flow.size(size).height == 0.0
+			&& style.flow.size(measured).height == 0.0,
 	}
 }

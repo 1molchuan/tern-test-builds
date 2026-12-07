@@ -1,7 +1,10 @@
 //! Leaf primitives: clips, paths, shapes, paints, borders and shadows.
 
 use super::*;
-use crate::{Edges, FillRule, Path, PreparedStroke};
+use crate::{
+	AlphaInterpolation, Edges, FillRule, Gradient, GradientColorSpace, GradientGeometry, Path,
+	PreparedStroke,
+};
 
 impl Canvas {
 	/// Plans top-level leaf command `at` of a fragment canvas's root surface
@@ -157,7 +160,7 @@ impl Canvas {
 					self.glyph_run(scene, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]);
 				});
 			},
-			Cmd::Image { rect, radii, image, opacity, sampling } => {
+			Cmd::Image { rect, radii, image, opacity, sampling, tile } => {
 				self.image(
 					sh,
 					scale,
@@ -167,6 +170,7 @@ impl Canvas {
 					image.0,
 					*opacity,
 					*sampling,
+					tile.map(|id| *scene.data.image_tile(id)),
 				);
 			},
 			Cmd::Mask { rect, mask, paint } => {
@@ -369,7 +373,7 @@ impl Canvas {
 		p.clip = clip_index(&surf.clips, kept);
 		let pipe = match p.kind & kind::BITS {
 			kind::RRECT if p.paint == NONE && p.p0 == [0.0; 4] => Some(Pipe::Solid),
-			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] == 0.0 => Some(Pipe::Image),
+			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] != 1.0 && p.p0[3] == 0.0 => Some(Pipe::Image),
 			_ => None,
 		};
 		let pipe = if let Some(pipe) = pipe
@@ -458,10 +462,22 @@ impl Canvas {
 			return None;
 		}
 		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
+		self.push_path_in(path, coverage, stroke, transform, support, surf.scale)
+	}
+
+	fn push_path_in(
+		&mut self,
+		path: &Path,
+		coverage: (FillRule, Edges),
+		stroke: Option<&PreparedStroke>,
+		transform: Affine2,
+		support: Rect,
+		scale: f32,
+	) -> Option<(Rect, u32)> {
 		self
 			.caches
 			.path_memo
-			.append(path, coverage, stroke, transform, support, surf.scale, &mut self.bufs.data)
+			.append(path, coverage, stroke, transform, support, scale, &mut self.bufs.data)
 			.or_else(|| {
 				self.caches.path_tiles.append(
 					path,
@@ -469,7 +485,7 @@ impl Canvas {
 					stroke,
 					transform,
 					support,
-					surf.scale,
+					scale,
 					&mut self.bufs.data,
 				)
 			})
@@ -485,7 +501,7 @@ impl Canvas {
 		paint: &Paint,
 	) {
 		// Path paints are evaluated in the path's own space.
-		let (paint, color) = self.push_paint(paint, Vec2::ZERO, Vec2::ZERO, surf.scale);
+		let (paint, color) = self.push_paint(paint, Vec2::ZERO, surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -501,6 +517,40 @@ impl Canvas {
 		p.p0 = inverse.matrix2.to_cols_array();
 		p.p1 = [inverse.translation.x, inverse.translation.y, 0.0, 0.0];
 		self.push_prim(surf, p, Tex::Dummy);
+	}
+
+	/// A clip sampled in composite-local space, not in the destination
+	/// surface's coordinates (which may be perspective transformed).
+	pub(super) fn composite_output_clip(
+		&mut self,
+		clip: &crate::LayerOutputClip,
+		base: Vec2,
+		support: Rect,
+		scale: f32,
+		parent: f32,
+	) -> f32 {
+		let empty = [Rect::ZERO.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, -1.0, 0.0]];
+		let rows = match clip {
+			crate::LayerOutputClip::Rounded(rect, radii) => {
+				let rect = *rect - base;
+				if rect.is_empty() {
+					empty
+				} else {
+					let radii = radii.clamped(&rect);
+					let (x, y) = radii4(&radii);
+					[rect.to_array(), x, y, [0.0, parent, 0.0, radii.drawn_exponent()]]
+				}
+			},
+			crate::LayerOutputClip::Path(path, rule) => {
+				let transform = Affine2::from_translation(-base);
+				self
+					.push_path_in(path, (*rule, Edges::Smooth), None, transform, support, scale)
+					.map_or(empty, |(rect, i)| {
+						[rect.to_array(), [0.0; 4], [0.0; 4], [2.0, parent, i as f32, 0.0]]
+					})
+			},
+		};
+		self.push_clip_data(&rows) as f32
 	}
 
 	pub(super) fn path_clip(
@@ -600,7 +650,7 @@ impl Canvas {
 		if !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
+		let (paint, color) = self.push_paint(paint, rect.origin(), surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -614,63 +664,16 @@ impl Canvas {
 	}
 
 	/// Data index and solid color for a paint drawn at `scale` device px per
-	/// logical px; gradient geometry is offset by `origin` (the primitive's
-	/// rect origin) unless tiled, a transformed gradient's (in the space the
-	/// primitive is evaluated in) by `shift`.
+	/// logical px, with geometry placed relative to the primitive's `origin`.
 	pub(super) fn push_paint(
 		&mut self,
 		paint: &Paint,
 		origin: Vec2,
-		shift: Vec2,
 		scale: f32,
 	) -> (u32, PremulRgba) {
 		match paint {
 			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
-			Paint::Linear(g) => {
-				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
-				let (start, end) = (g.start + o, g.end + o);
-				let geo = [start.x, start.y, end.x, end.y];
-				self.push_gradient(0.0, geo, &g.stops, g.repeating, g.tile, origin)
-			},
-			Paint::Radial(g) => {
-				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
-				let center = g.center + o;
-				let geo = [center.x, center.y, g.radius.x, g.radius.y];
-				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
-			},
-			Paint::Conic(g) => {
-				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
-				let center = g.center + o;
-				let geo = [center.x, center.y, g.angle, 0.0];
-				self.push_gradient(2.0, geo, &g.stops, g.repeating, g.tile, origin)
-			},
-			Paint::Gradient(g) => {
-				let inv = (Affine2::from_translation(shift) * g.transform).inverse();
-				if !inv.is_finite() {
-					return (NONE, PremulRgba::default());
-				}
-				let base = self.push_data(&[
-					[
-						if g.radial { 6.0 } else { 5.0 },
-						g.stops.len() as f32,
-						f32::from(g.spread as u8),
-						0.0,
-					],
-					g.geometry,
-					g.focus,
-					[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0],
-					[inv.matrix2.x_axis.y, inv.matrix2.y_axis.y, inv.translation.y, 0.0],
-				]);
-				// The shader binary-searches the offsets: keep them ordered.
-				let mut previous = f32::NEG_INFINITY;
-				for stop in g.stops.iter() {
-					previous = stop.offset.max(previous);
-					// This gradient interpolates straight colors before
-					// premultiplying.
-					self.push_data(&[[previous, 0.0, 0.0, 0.0], stop.color.clamp().0]);
-				}
-				(base, PremulRgba::default())
-			},
+			Paint::Gradient(gradient) => self.push_gradient(gradient, origin),
 			Paint::Mesh(mesh) => {
 				let base = self.push_data(&[
 					[3.0, 0.0, 0.0, flag(mesh.tile.is_some())],
@@ -716,42 +719,103 @@ impl Canvas {
 		}
 	}
 
-	pub(super) fn push_gradient(
-		&mut self,
-		kind: f32,
-		geo: [f32; 4],
-		stops: &[Stop],
-		repeating: bool,
-		tile: Option<Tile>,
-		origin: Vec2,
-	) -> (u32, PremulRgba) {
+	fn push_gradient(&mut self, g: &Gradient, origin: Vec2) -> (u32, PremulRgba) {
+		let mut transform = g.transform;
+		if g.tile.is_none() {
+			transform.translation += origin;
+		}
+		if !transform.is_finite() {
+			return (NONE, PremulRgba::default());
+		}
+		// Keep the CSS/native fast path: bake a pure translation into geometry
+		// and store no transform rows. Keep focal circles in their original
+		// coordinates so a large translation cannot erase their separation.
+		let bake_shift = transform.matrix2 == Mat2::IDENTITY
+			&& (transform.translation == Vec2::ZERO
+				|| !matches!(g.geometry, GradientGeometry::Focal { .. }));
+		let (shift, inverse) = if bake_shift {
+			(transform.translation, None)
+		} else {
+			let inverse = transform.inverse();
+			if !inverse.is_finite() {
+				return (NONE, PremulRgba::default());
+			}
+			(Vec2::ZERO, Some(inverse))
+		};
+		let stops = g.stops();
 		match stops {
 			[] => return (NONE, PremulRgba::default()),
-			[only] if tile_covers_plane(tile) => return (NONE, only.color.clamp().premultiply()),
+			[only]
+				if !matches!(g.geometry, GradientGeometry::Focal { .. })
+					&& tile_covers_plane(g.tile) =>
+			{
+				return (NONE, only.color.clamp().premultiply());
+			},
 			_ => {},
 		}
 		if stops.iter().all(|s| s.color.a() <= 0.0) {
 			return (NONE, PremulRgba::default());
 		}
-		let base = self.bufs.data.len() as u32;
-		let tile_row = paint_tile(tile, origin).to_array();
-		self
-			.bufs
-			.data
-			.push([kind, stops.len() as f32, flag(repeating), flag(tile.is_some())]);
-		self.bufs.data.push(geo);
-		self.bufs.data.push(tile_row);
-		self.bufs.data.push(paint_tile_meta(tile));
-		let mut prev = f32::NEG_INFINITY;
-		for s in stops {
-			let o = if s.offset.is_finite() {
-				s.offset.max(prev)
+		let (kind, geometry, focus) = match g.geometry {
+			GradientGeometry::Linear { start, end } => {
+				(0.0, [start.x + shift.x, start.y + shift.y, end.x + shift.x, end.y + shift.y], None)
+			},
+			GradientGeometry::Elliptical { center, radius } => {
+				(1.0, [center.x + shift.x, center.y + shift.y, radius.x, radius.y], None)
+			},
+			GradientGeometry::Conic { center, angle } => {
+				(2.0, [center.x + shift.x, center.y + shift.y, angle, 0.0], None)
+			},
+			GradientGeometry::Focal { center, radius, focus, focus_radius } => (
+				4.0,
+				[center.x + shift.x, center.y + shift.y, radius, 0.0],
+				Some([focus.x + shift.x, focus.y + shift.y, focus_radius, 0.0]),
+			),
+		};
+		let straight = g.alpha == AlphaInterpolation::Straight;
+		let linear = g.color_space == GradientColorSpace::LinearSrgb;
+		let flags = u8::from(g.tile.is_some())
+			| (u8::from(inverse.is_some()) << 1)
+			| (u8::from(straight) << 2)
+			| (u8::from(linear) << 3)
+			| (u8::from(g.later_hard_stops) << 4);
+		let base = self.push_data(&[
+			[kind, stops.len() as f32, f32::from(g.spread as u8), f32::from(flags)],
+			geometry,
+		]);
+		if let Some(tile) = g.tile {
+			self.push_data(&[paint_tile(Some(tile), origin).to_array(), paint_tile_meta(Some(tile))]);
+		}
+		if let Some(inv) = inverse {
+			self.push_data(&[[inv.matrix2.x_axis.x, inv.matrix2.y_axis.x, inv.translation.x, 0.0], [
+				inv.matrix2.x_axis.y,
+				inv.matrix2.y_axis.y,
+				inv.translation.y,
+				0.0,
+			]]);
+		}
+		if let Some(focus) = focus {
+			self.bufs.data.push(focus);
+		}
+		let mut previous = f32::NEG_INFINITY;
+		for stop in stops {
+			previous = if stop.offset.is_finite() {
+				stop.offset.max(previous)
 			} else {
-				prev.max(0.0)
+				previous.max(0.0)
 			};
-			prev = o;
-			self.bufs.data.push([o, 0.0, 0.0, 0.0]);
-			self.bufs.data.push(s.color.clamp().premultiply().0);
+			let mut color = stop.color.clamp();
+			if linear {
+				for channel in &mut color.0[..3] {
+					*channel = stencil_color::srgb_to_linear(*channel);
+				}
+			}
+			let color = if straight {
+				color.0
+			} else {
+				color.premultiply().0
+			};
+			self.push_data(&[[previous, 0.0, 0.0, 0.0], color]);
 		}
 		(base, PremulRgba::default())
 	}
@@ -882,7 +946,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}

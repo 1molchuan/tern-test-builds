@@ -1,5 +1,7 @@
 //! Backdrops and filter passes.
 
+use stencil_color::filter as matrix;
+
 use super::*;
 
 /// What a layer reads its backdrop for ([`Canvas::plan_backdrop`]).
@@ -54,6 +56,25 @@ impl Canvas {
 		if shape.is_empty() {
 			return None;
 		}
+		let (seed, mut ink) = match purpose {
+			Read::Composite => (false, None),
+			Read::Seed => (true, None),
+			Read::Vibrant(params, pass) => (false, Some((params, pass))),
+		};
+		let vibrant = ink.is_some();
+		// Sensing still uses the unfiltered shape. A clip that covers nothing
+		// must not schedule replace/punch passes, even with no foreground raster.
+		let sense = layer.sense.as_ref().filter(|_| cfg!(native));
+		let sense_only =
+			!vibrant && (layer.backdrop.is_empty() || layer.clipped_backdrop_bounds(shape).is_empty());
+		if sense_only && sense.is_none() {
+			return None;
+		}
+		let filters = if sense_only {
+			&[][..]
+		} else {
+			layer.backdrop.as_slice()
+		};
 		let m = *m;
 		let mut bb: Option<Rect> = None;
 		for c in shape.corners() {
@@ -68,23 +89,36 @@ impl Canvas {
 		if !bb.outset(1.0).intersects(&parent.visible()) {
 			return None;
 		}
-		let pb = bb.intersect(&parent.bounds);
-		let rx0 = ((pb.x - parent.origin[0]) * scale).floor().max(0.0);
-		let ry0 = ((pb.y - parent.origin[1]) * scale).floor().max(0.0);
-		let rx1 = ((pb.right() - parent.origin[0]) * scale)
-			.ceil()
-			.min(parent.extent[0] as f32);
-		let ry1 = ((pb.bottom() - parent.origin[1]) * scale)
-			.ceil()
-			.min(parent.extent[1] as f32);
+		let stretch = transform_scale(&m, &shape);
+		let graph = filters.iter().any(|f| matches!(f, Filter::Graph(_)));
+		let working = if graph {
+			let local = inverse_bounds(&m, &parent.visible()).map_or(shape, |v| v.intersect(&shape));
+			let read = filters_working_region(filters, local, (scale * stretch).recip());
+			project_bounds(&m, &read).map_or(bb, |r| bb.union(&r))
+		} else {
+			bb
+		};
+		let to_texels = |pb: Rect| {
+			[
+				((pb.x - parent.origin[0]) * scale).floor().max(0.0),
+				((pb.y - parent.origin[1]) * scale).floor().max(0.0),
+				((pb.right() - parent.origin[0]) * scale)
+					.ceil()
+					.min(parent.extent[0] as f32),
+				((pb.bottom() - parent.origin[1]) * scale)
+					.ceil()
+					.min(parent.extent[1] as f32),
+			]
+		};
+		let [rx0, ry0, rx1, ry1] = to_texels(working.intersect(&parent.bounds));
 		if rx1 <= rx0 || ry1 <= ry0 {
 			return None;
 		}
 		let (rw, rh) = ((rx1 - rx0) as u32, (ry1 - ry0) as u32);
-		let margin = (filter_margin(&layer.backdrop) * scale * transform_scale(&m, &shape))
+		let margin = (filter_margin(filters) * scale * stretch)
 			.ceil()
 			.clamp(0.0, 2048.0) as u32;
-		let (align, guard) = slot_spacing(&layer.backdrop, scale);
+		let (align, guard) = slot_spacing(filters, scale);
 		let fit = sh.max_dim.saturating_sub(2 * guard).max(1);
 		let tw = (rw + 2 * margin).min(fit);
 		let th = (rh + 2 * margin).min(fit);
@@ -96,26 +130,17 @@ impl Canvas {
 			rw as f32 / scale,
 			rh as f32 / scale,
 		);
-		let (seed, mut ink) = match purpose {
-			Read::Composite => (false, None),
-			Read::Seed => (true, None),
-			Read::Vibrant(params, pass) => (false, Some((params, pass))),
-		};
-		let vibrant = ink.is_some();
-		// A layer with no backdrop filter reads its backdrop only to sense it
-		// (no filter chain, no composite), unless it is vibrant ink, which
-		// reads it as it is. Senses are read back only off the web.
-		let sense = layer.sense.as_ref().filter(|_| cfg!(native));
-		let sense_only = layer.backdrop.is_empty() && !vibrant;
-		if sense_only && sense.is_none() {
-			return None;
-		}
 		// Everything the result depends on: the filter chain, the request,
 		// where it lands, and every item drawn so far under the region in each
 		// surface the backdrop sees (up to its backdrop root).
 		let (root, maps) = self.chain_maps();
 		let mut h = stencil_hash::hasher();
-		filters_hash(&layer.backdrop, &sh.images).feed(&mut h);
+		filters_hash(filters, &sh.images).feed(&mut h);
+		for (fragment, _) in filters.iter().flat_map(Filter::contents) {
+			if cx.me != Some(fragment.id) {
+				cx.frags.get(fragment.id).map(|p| p.generation).feed(&mut h);
+			}
+		}
 		if let Some(s) = sense {
 			s.id.feed(&mut h);
 			sh.sense_under.feed(&mut h);
@@ -163,12 +188,12 @@ impl Canvas {
 			let cell =
 				[(tw + 2 * guard).div_ceil(align) * align, (th + 2 * guard).div_ceil(align) * align];
 			let area = u64::from(cell[0]) * u64::from(cell[1]);
-			let shares = !layer
-				.backdrop
-				.iter()
-				.any(|f| matches!(f, Filter::Displacement { .. } | Filter::Custom { .. }))
-				&& cell[0].max(cell[1]) <= sh.max_dim / 2;
-			let sig = shares.then(|| mix(hash_of(&layer.backdrop[..]), u64::from(vibrant)));
+			let shares = !filters.iter().any(|f| {
+				matches!(f, Filter::Displacement { .. } | Filter::Custom { .. } | Filter::Graph(_))
+			}) && cell[0].max(cell[1]) <= sh.max_dim / 2;
+			let sig = shares.then(|| mix(hash_of(filters), u64::from(vibrant)));
+			let sense_region =
+				sense.map_or([0; 4], |_| to_texels(bb.intersect(&parent.bounds)).map(|p| p as u32));
 			// Something drawn since the batch began shows through this region:
 			// its passes must run later than the batch's.
 			if parent
@@ -176,7 +201,7 @@ impl Canvas {
 				.as_ref()
 				.is_some_and(|b| self.batch_conflicts(b, parent, &read))
 			{
-				self.flush_backdrops(cx.device, sh, parent);
+				self.flush_backdrops(cx, sh, parent);
 			}
 			let draws = self.see_through_draws(parent);
 			if parent.batch.is_none() {
@@ -204,7 +229,7 @@ impl Canvas {
 				self.caches.next_atlas += 1;
 				batch.groups.push(BackdropGroup {
 					sig,
-					filters: layer.backdrop.clone(),
+					filters: filters.to_vec(),
 					atlas,
 					keep: vibrant,
 					align,
@@ -233,6 +258,7 @@ impl Canvas {
 				draws,
 				space,
 				sense: sense.map(Ticket::new),
+				sense_region,
 				vibrant: ink.take(),
 			});
 			// Reading the persistent frame needs it redrawn there first.
@@ -278,11 +304,21 @@ impl Canvas {
 			};
 			coverage.w = -1.0;
 			sr0 = [index as f32, local_clip, 0.0, 0.0];
-		} else if !radii.is_zero() && radii.drawn_exponent() > 2.0 {
-			// `Comp` has no room for an exponent: superellipse corners take
-			// the one-shape `ShapeSet` path.
+		} else if layer.output_clip.is_some() || !radii.is_zero() && radii.drawn_exponent() > 2.0 {
+			// Output clips are sampled alongside the backdrop's shape via
+			// the shape record's local-clip slot.
 			coverage.w = -1.0;
 			sr0 = [self.push_rrect_shape(shape, radii) as f32, -1.0, 0.0, 0.0];
+		}
+		if let Some(clip) = &layer.output_clip {
+			let local_scale = scale * transform_scale(&m, &shape);
+			sr0[1] = self.composite_output_clip(
+				clip,
+				Vec2::ZERO,
+				shape.outset(1.5 / local_scale),
+				local_scale,
+				sr0[1],
+			);
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin());
@@ -348,7 +384,7 @@ impl Canvas {
 		let (sx, sy, tx, ty) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
 		let planned =
 			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
-		self.flush_backdrops(cx.device, sh, parent);
+		self.flush_backdrops(cx, sh, parent);
 		let entry = self.caches.backdrops.get(&planned.key)?;
 		let (src, texel) = self.backdrop_src(entry.atlas, entry.origin, planned.tex_origin);
 		let tex = Tex::Backdrop(entry.atlas);
@@ -431,9 +467,14 @@ impl Canvas {
 	pub(super) fn batch_conflicts(&self, batch: &BackdropBatch, parent: &Surf, read: &Rect) -> bool {
 		let read = read.outset(1.0 / parent.scale);
 		if parent.through {
-			// The source replays the parent's draws as of this backdrop; only
-			// textures produced after the batch's passes are missing.
-			return batch.late.iter().any(|b| b.intersects(&read));
+			// A replay only lacks textures produced after the batch's passes.
+			// A surface with a blend also needs the exact preceding pixels.
+			if batch.late.iter().any(|b| b.intersects(&read)) {
+				return true;
+			}
+			if !parent.blended {
+				return false;
+			}
 		}
 		self
 			.surfaces
@@ -448,7 +489,8 @@ impl Canvas {
 	/// surface), one extraction pass with mirrored margins, the filter chain
 	/// once over the atlas, the result kept as the group's backdrop atlas.
 	/// The passes land in the batch's placeholder segment.
-	pub(super) fn flush_backdrops(&mut self, device: &gpu::Device, sh: &Shared, surf: &mut Surf) {
+	pub(super) fn flush_backdrops(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf) {
+		let device = cx.device;
 		let Some(batch) = surf.batch.take() else {
 			return;
 		};
@@ -522,11 +564,16 @@ impl Canvas {
 				let Some(ticket) = j.sense.take() else {
 					continue;
 				};
-				let at = from(j, slot);
+				let [x0, y0, x1, y1] = j.sense_region;
+				if x1 <= x0 || y1 <= y0 {
+					continue;
+				}
+				let [ax, ay] = from(j, slot);
+				let at = [ax + x0.saturating_sub(j.region[0]), ay + y0.saturating_sub(j.region[1])];
 				let texel = 2 * self.bufs.senses.len() as u32;
 				self.bufs.senses.push(ticket);
 				let mut p = FParams::new(fmode::SENSE);
-				p.v[0] = [at[0] as f32, at[1] as f32, j.region[2] as f32, j.region[3] as f32];
+				p.v[0] = [at[0] as f32, at[1] as f32, (x1 - x0) as f32, (y1 - y0) as f32];
 				p.v[1] = [texel as f32, 0.0, 0.0, 0.0];
 				let [r, g, b] = sh.sense_under;
 				p.v[2] = [r, g, b, 1.0];
@@ -563,7 +610,7 @@ impl Canvas {
 			let space = &mut jobs[0].space;
 			space.tex_origin -= Vec2::new(slots[0][0] as f32, slots[0][1] as f32);
 			let out = self.apply_filters(
-				device,
+				cx,
 				sh,
 				scale,
 				tmp,
@@ -622,7 +669,7 @@ impl Canvas {
 	/// planning order, i.e. goes straight to the global list).
 	pub(super) fn apply_filters(
 		&mut self,
-		device: &gpu::Device,
+		cx: &Cx<'_>,
 		sh: &Shared,
 		scale: f32,
 		input: Tex,
@@ -633,39 +680,42 @@ impl Canvas {
 		ops: &mut Vec<Op>,
 		release: bool,
 	) -> Tex {
+		let device = cx.device;
 		let mut cur = input;
 		for f in filters {
 			// Identity steps cost a pass and change nothing.
 			if identity_filter(f, scale) {
 				continue;
 			}
-			let next = match *f {
-				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, rows, ops),
-				Filter::LuminanceToAlpha => self.filter_op(
-					sh,
-					device,
-					ext,
-					FParams::new(fmode::LUMINANCE_TO_ALPHA),
-					cur,
-					Tex::Dummy,
-					ops,
-				),
-				Filter::Blur(s) => self.blur(sh, device, cur, ext, s * scale, clamp, ops, release),
-				Filter::Saturate(s) => self.color_matrix(sh, device, cur, ext, saturate_rows(s), ops),
+			let next = match f {
+				Filter::Graph(graph) => {
+					self.plan_filter_graph(cx, sh, graph, cur, ext, space, scale, ops, release)
+				},
+				Filter::ColorMatrix(rows) => self.color_matrix(sh, device, cur, ext, *rows, ops),
+				Filter::LuminanceToAlpha => {
+					let mut p = FParams::new(fmode::LUMINANCE_TO_ALPHA);
+					let [r, g, b] = matrix::SRGB_LUMINANCE;
+					p.v[0] = [r, g, b, 0.0];
+					self.filter_op(sh, device, ext, p, cur, Tex::Dummy, ops)
+				},
+				Filter::Blur(s) => self.blur(sh, device, cur, ext, *s * scale, clamp, ops, release),
+				Filter::Saturate(s) => {
+					self.color_matrix(sh, device, cur, ext, matrix::saturate(*s), ops)
+				},
 				Filter::Brightness(b) => {
-					self.color_matrix(sh, device, cur, ext, diag(b, b, b, 1.0), ops)
+					self.color_matrix(sh, device, cur, ext, matrix::brightness(*b), ops)
 				},
 				Filter::Opacity(o) => {
-					self.color_matrix(sh, device, cur, ext, diag(1.0, 1.0, 1.0, o.clamp(0.0, 1.0)), ops)
+					self.color_matrix(sh, device, cur, ext, matrix::opacity(o.clamp(0.0, 1.0)), ops)
 				},
 				Filter::DropShadow { offset, sigma, color } => {
-					self.drop_shadow(sh, device, cur, ext, offset, sigma, color, scale, ops, release)
+					self.drop_shadow(sh, device, cur, ext, *offset, *sigma, *color, scale, ops, release)
 				},
 				Filter::Displacement { map, scale: s, pre_blur } => {
 					if !sh.images.contains_key(&map.0) {
 						continue;
 					}
-					let src = self.blur(sh, device, cur, ext, pre_blur * scale, clamp, ops, release);
+					let src = self.blur(sh, device, cur, ext, *pre_blur * scale, clamp, ops, release);
 					let out = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 					let mut p = FParams::new(fmode::DISPLACE);
 					p.v[0] = space.inv.to_cols_array();
@@ -689,7 +739,7 @@ impl Canvas {
 					}
 					out
 				},
-				Filter::Custom { kind, ref params, aux, ref shape } => {
+				Filter::Custom { kind, params, aux, shape } => {
 					let (aux, a8) = match aux {
 						Some(image) => match sh.images.get(&image.0) {
 							Some(entry) => (Tex::Image(image.0), entry.a8),
@@ -708,7 +758,7 @@ impl Canvas {
 						.as_ref()
 						.map_or(NONE, |s| self.push_shape(s, Vec2::splat(0.0)));
 					let pass = CustomPass {
-						kind,
+						kind: *kind,
 						params,
 						row,
 						flags: u32::from(clamp && kind.spatial().is_some_and(|s| s.clamp))

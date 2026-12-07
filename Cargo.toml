@@ -95,6 +95,7 @@ stencil-surface = { path = "crates/surface" }
 stencil-svg = { path = "crates/svg" }
 stencil-svg-gfx = { path = "crates/svg-gfx" }
 stencil-svg-raster = { path = "crates/svg-raster" }
+stencil-xml = { path = "crates/xml" }
 stencil-system = { path = "crates/system" }
 stencil-sys = { path = "crates/sys" }
 stencil-term = { path = "crates/term" }
@@ -621,6 +622,7 @@ tar = { version = "0.4.46", default-features = false }
 tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
+tiny-skia-path = "0.12.0"
 # stencil-kit's build script: bat's curated grammar set (220 grammars, syntect's
 # defaults among them) precompiled for syntect 5.3 on Oniguruma, the base kit's
 # vendored grammars link into.

@@ -15,10 +15,13 @@ pub enum Error {
 	/// The document exceeds the maximum number of allowed elements.
 	#[error("SVG element limit exceeded")]
 	ElementsLimitReached,
+	/// An image would require opening another SVG beyond the nesting limit.
+	#[error("embedded SVG image nesting limit exceeded")]
+	EmbeddedImageDepthLimit,
 	/// The XML root is not an SVG element in the SVG namespace.
 	#[error("document does not have an SVG root element")]
 	NotAnSvg,
 	/// The SVG source contains malformed XML.
 	#[error("invalid SVG XML: {0}")]
-	Xml(#[from] crate::xml::Error),
+	Xml(#[from] stencil_xml::Error),
 }

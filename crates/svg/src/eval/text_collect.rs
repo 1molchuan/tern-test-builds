@@ -4,14 +4,14 @@
 use std::{mem, ops::Range, sync::Arc};
 
 use stencil_color::Rgba;
-use stencil_css::{Keyword as K, Property as P};
+use stencil_css::{Keyword as K, Property as P, Value};
 use stencil_math::{Affine2, Rect};
-use stencil_path::{FillRule, PathBuilder, Seg};
+use stencil_path::{DecorationStyle, FillRule, PathBuilder, Seg};
 
 use super::{
 	self as eval, Attr, DecorationLines, Draw, Element, ElementRef, Evaluator, GroupKind, Host,
 	ResolvedFill, ResolvedStroke, Sink, Style, StyleColor, TextSource, TextStep,
-	walk::{Environment, style_units},
+	walk::{Environment, TransformInput, style_units, viewport_reference},
 };
 use crate::{
 	text::{
@@ -39,12 +39,18 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		node: H::Node,
 		style: H::Computed<'doc>,
 		env: Environment<'_, S::Paint>,
-		transform: Affine2,
+		input: Option<TransformInput>,
 	) {
 		let Some(shaping) = draw.shaping.as_deref_mut() else {
 			return;
 		};
 		self.host.begin_text(node);
+		let mut transform = input
+			.filter(|input| input.reference == eval::TransformReference::Viewport)
+			.map_or(Affine2::IDENTITY, |input| {
+				self.transform_in(node, &style, input, viewport_reference(env.units.viewport))
+			});
+		let mut env = env.transformed(transform);
 		let vertical = eval::writing_mode(&style) != eval::WritingMode::HorizontalTb;
 		let mut content = TextContent::new(vertical);
 		let mut decoration = Decoration::default();
@@ -68,6 +74,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		self.text_children(node, 0, env.depth, env.instance, &mut content, shaping);
 		let TextContent { text, mut runs, positions, styles, lengths, .. } = content;
 		let root = &styles[0].style;
+		let transform_input = input;
 		let mut input = TextInput::<S::Paint> {
 			rendering_mode: eval::text_rendering(root),
 			writing_mode: if vertical {
@@ -85,11 +92,45 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				.collect(),
 			id: String::new(),
 		};
-		let Some(layout) =
-			text::position_text(&input, shaping, env.absolute, draw.sink.text_clusters())
-		else {
+		let track_clusters = draw.sink.text_clusters();
+		let geometry_box =
+			transform_input.filter(|input| input.reference != eval::TransformReference::Viewport);
+		let Some(mut layout) = text::position_text(
+			&input,
+			shaping,
+			env.absolute,
+			track_clusters || geometry_box.is_some(),
+		) else {
 			return;
 		};
+		if let Some(input_box) = geometry_box {
+			let reference = if input_box.reference == eval::TransformReference::Stroke {
+				layout.stroke_reference_bounds(|index| {
+					eval::reference_stroke(&styles[runs[index].1].style).map_or(0.0, |pen| pen.width)
+				})
+			} else {
+				layout.bounding_box()
+			};
+			transform = self.transform_in(node, root, input_box, reference);
+			env = env.transformed(transform);
+			if transform != Affine2::IDENTITY {
+				if input
+					.spans
+					.iter()
+					.any(|span| matches!(span.text_path, TextPath::Path(_)))
+				{
+					// Curve measurement on textPath depends on the output scale.
+					let Some(placed) =
+						text::position_text(&input, shaping, env.absolute, track_clusters)
+					else {
+						return;
+					};
+					layout = placed;
+				} else {
+					layout.set_absolute(env.absolute);
+				}
+			}
+		}
 		let bbox = layout.bounding_box();
 		let sources: Vec<_> = input
 			.spans
@@ -100,6 +141,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				let view = Environment { units: data.units(), ..env };
 				self.text_paint(draw, span, &data.style, bbox, view);
 				if !env.clip_only {
+					span.ink = data.style.text_ink();
 					for (paint, source) in span
 						.decoration
 						.paints
@@ -315,7 +357,16 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			let target = self.href(node)?;
 			let style = self.definition_style_with(target, *units, style_units);
 			let path = self.outline(target, &style, *units)?;
-			let transform = self.transform(target, &style);
+			let transform = self
+				.transform_input(target, &style)
+				.map_or(Affine2::IDENTITY, |input| {
+					let bounds = if input.reference == eval::TransformReference::Viewport {
+						Rect::ZERO
+					} else {
+						self.host.tight_bounds(target, &path)
+					};
+					self.shape_transform(target, &style, input, units.viewport, &path, bounds)
+				});
 			let length = self
 				.element(target)
 				.attr(Attr::PathLength)
@@ -385,6 +436,14 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		bbox: Rect,
 		env: Environment<'_, S::Paint>,
 	) -> Option<ResolvedStroke<S::Paint>> {
+		if env.geometry_only && draw.sink.reference_strokes() {
+			return Some(ResolvedStroke {
+				paint:          draw.sink.solid(StyleColor::Concrete(Rgba::BLACK)),
+				opacity:        1.0,
+				viewport_space: false,
+				style:          eval::reference_stroke(style)?,
+			});
+		}
 		let width = eval::stroke_width(style);
 		if width <= 0.0 {
 			return None;
@@ -444,6 +503,7 @@ impl<N, C: Style> RunStyle<'_, N, C> {
 			word_spacing: eval::spacing(style, P::WordSpacing),
 			visible: eval::visible(style),
 			fill: None,
+			ink: Default::default(),
 			stroke: None,
 			paint_order: eval::paint_order(eval::paint_sequence(style)),
 			opacity: self.opacity,
@@ -455,6 +515,10 @@ impl<N, C: Style> RunStyle<'_, N, C> {
 				underline,
 				overline,
 				line_through,
+				styles: self
+					.decoration
+					.sources
+					.map(|source| source.map_or_default(|source| source.style)),
 				..TextDecoration::default()
 			},
 			text_path: self.path.clone(),
@@ -467,6 +531,7 @@ impl<N, C: Style> RunStyle<'_, N, C> {
 struct DecorationSource {
 	owner: usize,
 	color: Option<StyleColor>,
+	style: DecorationStyle,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -478,14 +543,23 @@ impl Decoration {
 	fn apply(&mut self, style: &impl Style, owner: usize) {
 		let DecorationLines { underline, overline, line_through } = eval::decoration_lines(style);
 		if underline || overline || line_through {
-			let color = eval::color(style, P::TextDecorationColor);
+			// An authored color paints the lines. `currentcolor`, the initial
+			// value, leaves them to the owner's fill and stroke.
+			let color = match style.get(P::TextDecorationColor) {
+				Value::Color(color) => Some(StyleColor::Concrete(*color)),
+				_ => None,
+			};
+			let line_style = eval::decoration_style(style)
+				.name()
+				.parse()
+				.unwrap_or_default();
 			for (source, enabled) in self
 				.sources
 				.iter_mut()
 				.zip([underline, overline, line_through])
 			{
 				if enabled {
-					*source = Some(DecorationSource { owner, color });
+					*source = Some(DecorationSource { owner, color, style: line_style });
 				}
 			}
 		}

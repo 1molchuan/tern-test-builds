@@ -29,6 +29,7 @@ stencil-math.workspace = true
 stencil-media.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-svg.workspace = true
+stencil-xml.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-tern-icons.workspace = true

@@ -1,7 +1,7 @@
 //! [`Cache`]: a box's recent layout results, keyed by the request.
 
 use crate::{
-	geometry::Size,
+	geometry::{AbsoluteAxis, Size},
 	style::AvailableSpace,
 	tree::{CollapsibleMarginSet, LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode},
 };
@@ -28,8 +28,6 @@ const SIGN_BIT_2: u64 = 1 << 31;
 const BOTH_SIGN_BITS_MASK: u64 = SIGN_BIT_1 | SIGN_BIT_2;
 /// Everything but the sign bits.
 const NON_SIGN_BITS_MASK: u64 = !BOTH_SIGN_BITS_MASK;
-/// The bits of the x-axis value.
-const X_AXIS_VALUE_MASK: u64 = (u32::MAX as u64) << 32;
 
 /// `Option<f32>` as bits.
 fn option_key(value: Option<f32>) -> u32 {
@@ -80,9 +78,9 @@ struct CacheKey {
 }
 
 impl CacheKey {
-	/// The percentage basis' width.
-	const fn x_axis_parent_size(&self) -> u64 {
-		self.parent_size & (X_AXIS_VALUE_MASK & NON_SIGN_BITS_MASK)
+	/// Both percentage bases, without the requested-axis bits.
+	const fn percentage_size(&self) -> u64 {
+		self.parent_size & NON_SIGN_BITS_MASK
 	}
 
 	/// The requested axis' bits.
@@ -134,12 +132,17 @@ impl CacheMode {
 	const INHERENT_SIZE_BIT: u8 = 0b001;
 	/// The mode of a cache never stored to (it has no entries).
 	const INITIAL: Self = Self(0);
+	/// The containing block's inline axis is vertical in the request.
+	const VERTICAL_BASIS_BIT: u8 = 0b1000;
 }
 
 impl From<&LayoutInput> for CacheMode {
 	fn from(input: &LayoutInput) -> Self {
 		let collapsible = input.vertical_margins_are_collapsible;
 		let mut bits = 0;
+		if input.percentage_axis == AbsoluteAxis::Vertical {
+			bits |= Self::VERTICAL_BASIS_BIT;
+		}
 		if input.sizing_mode == SizingMode::InherentSize {
 			bits |= Self::INHERENT_SIZE_BIT;
 		}
@@ -241,7 +244,7 @@ impl Cache {
 	}
 
 	/// The cached result for `input`, if any. A measurement answers a size
-	/// request with the same constraints, percentage-basis width and axis
+	/// request with the same constraints, percentage basis and axis
 	/// (or one measured for both axes); one carrying margin-collapse
 	/// metadata only the very request it was measured for.
 	#[inline]
@@ -261,7 +264,7 @@ impl Cache {
 					let Some(entry) = entry else { break };
 					if entry.key.kd_available_space == key.kd_available_space
 						&& entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
-						&& entry.key.x_axis_parent_size() == key.x_axis_parent_size()
+						&& entry.key.percentage_size() == key.percentage_size()
 						&& entry.key.size_is_valid_for(&key)
 					{
 						self.recently_used_entries |= 1 << index;
@@ -323,7 +326,7 @@ impl Cache {
 							|| (entry.key.kd_available_space == key.kd_available_space
 								&& entry.key.known_dimensions_are_definite
 									== key.known_dimensions_are_definite
-								&& entry.key.x_axis_parent_size() == key.x_axis_parent_size()
+								&& entry.key.percentage_size() == key.percentage_size()
 								&& key.size_is_valid_for(&entry.key))
 					})
 				}) {
@@ -403,6 +406,7 @@ mod tests {
 			known_dimensions_are_definite: Size { width: true, height: true },
 			parent_size: Size::NONE,
 			available_space: Size::MAX_CONTENT,
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible: Line::FALSE,
 		}
 	}
@@ -453,10 +457,8 @@ mod tests {
 			LayoutOutput { top_margin: CollapsibleMarginSet::from_margin(4.0), ..output(2.0) };
 		cache.store(&input(2.0), margin);
 		assert_eq!(cache.get(&input(2.0)), Some(margin));
-		// A plain measurement answers whatever the percentage basis' height;
-		// one with margins was measured against its own.
 		cache.store(&input(3.0), output(3.0));
-		assert_eq!(cache.get(&input_in(3.0, 9.0)), Some(output(3.0)));
+		assert_eq!(cache.get(&input_in(3.0, 9.0)), None);
 		assert_eq!(cache.get(&input_in(2.0, 9.0)), None);
 		assert_eq!(cache.measure_entries.iter().flatten().count(), 1, "they take no plain slot");
 		cache.clear();

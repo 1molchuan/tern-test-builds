@@ -244,6 +244,130 @@ impl Property {
 		}
 	}
 
+	/// Whether this longhand participates in flow-relative property mapping.
+	#[must_use]
+	pub const fn is_logical(self) -> bool {
+		self.0 >= Self::InlineSize.0 && self.0 <= Self::ContainIntrinsicBlockSize.0
+	}
+
+	/// The physical longhand governing this property for the supplied axes.
+	/// Use the computed writing mode and direction of the element.
+	#[must_use]
+	pub fn physical(self, writing_mode: K, direction: K) -> Self {
+		if !self.is_logical() {
+			return self;
+		}
+		// Physical indices are top, right, bottom, left. Logical order
+		// within each side family is inline start/end, block start/end.
+		let (vertical, mut sides) = match writing_mode {
+			K::VerticalRl | K::Tb | K::TbRl => (true, [0, 2, 1, 3]),
+			K::VerticalLr => (true, [0, 2, 3, 1]),
+			_ => (false, [3, 1, 0, 2]),
+		};
+		if direction == K::Rtl {
+			sides.swap(0, 1);
+		}
+		let axis = |inline| usize::from(vertical == inline);
+		let side = |first: Self, physical: [Self; 4]| physical[sides[self.index() - first.index()]];
+		match self {
+			Self::InlineSize | Self::BlockSize => {
+				[Self::Width, Self::Height][axis(self == Self::InlineSize)]
+			},
+			Self::MinInlineSize | Self::MinBlockSize => {
+				[Self::MinWidth, Self::MinHeight][axis(self == Self::MinInlineSize)]
+			},
+			Self::MaxInlineSize | Self::MaxBlockSize => {
+				[Self::MaxWidth, Self::MaxHeight][axis(self == Self::MaxInlineSize)]
+			},
+			Self::OverflowInline | Self::OverflowBlock => {
+				[Self::OverflowX, Self::OverflowY][axis(self == Self::OverflowInline)]
+			},
+			Self::OverscrollBehaviorInline | Self::OverscrollBehaviorBlock => {
+				[Self::OverscrollBehaviorX, Self::OverscrollBehaviorY]
+					[axis(self == Self::OverscrollBehaviorInline)]
+			},
+			Self::ContainIntrinsicInlineSize | Self::ContainIntrinsicBlockSize => {
+				[Self::ContainIntrinsicWidth, Self::ContainIntrinsicHeight]
+					[axis(self == Self::ContainIntrinsicInlineSize)]
+			},
+			Self::MarginInlineStart
+			| Self::MarginInlineEnd
+			| Self::MarginBlockStart
+			| Self::MarginBlockEnd => side(Self::MarginInlineStart, [
+				Self::MarginTop,
+				Self::MarginRight,
+				Self::MarginBottom,
+				Self::MarginLeft,
+			]),
+			Self::PaddingInlineStart
+			| Self::PaddingInlineEnd
+			| Self::PaddingBlockStart
+			| Self::PaddingBlockEnd => side(Self::PaddingInlineStart, [
+				Self::PaddingTop,
+				Self::PaddingRight,
+				Self::PaddingBottom,
+				Self::PaddingLeft,
+			]),
+			Self::InsetInlineStart
+			| Self::InsetInlineEnd
+			| Self::InsetBlockStart
+			| Self::InsetBlockEnd => {
+				side(Self::InsetInlineStart, [Self::Top, Self::Right, Self::Bottom, Self::Left])
+			},
+			Self::BorderInlineStartWidth
+			| Self::BorderInlineEndWidth
+			| Self::BorderBlockStartWidth
+			| Self::BorderBlockEndWidth => side(Self::BorderInlineStartWidth, [
+				Self::BorderTopWidth,
+				Self::BorderRightWidth,
+				Self::BorderBottomWidth,
+				Self::BorderLeftWidth,
+			]),
+			Self::BorderInlineStartStyle
+			| Self::BorderInlineEndStyle
+			| Self::BorderBlockStartStyle
+			| Self::BorderBlockEndStyle => side(Self::BorderInlineStartStyle, [
+				Self::BorderTopStyle,
+				Self::BorderRightStyle,
+				Self::BorderBottomStyle,
+				Self::BorderLeftStyle,
+			]),
+			Self::BorderInlineStartColor
+			| Self::BorderInlineEndColor
+			| Self::BorderBlockStartColor
+			| Self::BorderBlockEndColor => side(Self::BorderInlineStartColor, [
+				Self::BorderTopColor,
+				Self::BorderRightColor,
+				Self::BorderBottomColor,
+				Self::BorderLeftColor,
+			]),
+			Self::ScrollPaddingInlineStart
+			| Self::ScrollPaddingInlineEnd
+			| Self::ScrollPaddingBlockStart
+			| Self::ScrollPaddingBlockEnd => side(Self::ScrollPaddingInlineStart, [
+				Self::ScrollPaddingTop,
+				Self::ScrollPaddingRight,
+				Self::ScrollPaddingBottom,
+				Self::ScrollPaddingLeft,
+			]),
+			Self::BorderStartStartRadius
+			| Self::BorderStartEndRadius
+			| Self::BorderEndStartRadius
+			| Self::BorderEndEndRadius => {
+				let corner = self.index() - Self::BorderStartStartRadius.index();
+				let a = sides[corner % 2];
+				let b = sides[2 + corner / 2];
+				match a + b {
+					1 => Self::BorderTopRightRadius,
+					3 if a == 0 || b == 0 => Self::BorderTopLeftRadius,
+					3 => Self::BorderBottomRightRadius,
+					_ => Self::BorderBottomLeftRadius,
+				}
+			},
+			_ => unreachable!("not a flow-relative longhand"),
+		}
+	}
+
 	/// CSS text of the initial value (`None` for shorthands and custom
 	/// properties).
 	#[must_use]
@@ -400,6 +524,7 @@ properties! {
 		Opacity => "opacity", "1", false, true, Composite;
 		Transform => "transform", "none", false, true, Composite;
 		TransformOrigin => "transform-origin", "50% 50%", false, true, Composite;
+		TransformBox => "transform-box", "view-box", false, true, Composite;
 		Translate => "translate", "none", false, true, Composite;
 		Rotate => "rotate", "none", false, true, Composite;
 		Scale => "scale", "none", false, true, Composite;
@@ -421,6 +546,7 @@ properties! {
 		Contain => "contain", "none", false, false, Layout;
 		ClipPath => "clip-path", "none", false, true, Paint;
 		ObjectFit => "object-fit", "fill", false, false, Paint;
+		ObjectPosition => "object-position", "50% 50%", false, true, Paint;
 		ImageRendering => "image-rendering", "auto", true, false, Paint;
 		// Computes to the effective zoom (the product down the tree, see
 		// `stencil_ui::style`), so it inherits; never interpolated.
@@ -436,6 +562,9 @@ properties! {
 		TextDecorationLine => "text-decoration-line", "none", false, false, Paint;
 		TextDecorationStyle => "text-decoration-style", "solid", false, false, Paint;
 		TextDecorationColor => "text-decoration-color", "currentcolor", false, true, Paint;
+		TextShadow => "text-shadow", "none", true, true, Paint;
+		WebkitTextStrokeWidth => "-webkit-text-stroke-width", "0", true, true, Paint;
+		WebkitTextStrokeColor => "-webkit-text-stroke-color", "currentcolor", true, true, Paint;
 		// `auto | none`: whether underlines break around descender ink.
 		TextDecorationSkipInk => "text-decoration-skip-ink", "auto", true, false, Paint;
 		TextOverflow => "text-overflow", "clip", false, false, Layout;
@@ -540,9 +669,9 @@ properties! {
 		PaintOrder => "paint-order", "normal", true, false, Paint;
 		VectorEffect => "vector-effect", "none", false, false, Paint;
 		TextAnchor => "text-anchor", "start", true, false, Paint;
-		DominantBaseline => "dominant-baseline", "auto", true, false, Paint;
+		DominantBaseline => "dominant-baseline", "auto", true, false, Layout;
 		AlignmentBaseline => "alignment-baseline", "auto", false, false, Paint;
-		BaselineShift => "baseline-shift", "baseline", false, true, Paint;
+		BaselineShift => "baseline-shift", "baseline", false, true, Layout;
 		MarkerStart => "marker-start", "none", true, false, Paint;
 		MarkerMid => "marker-mid", "none", true, false, Paint;
 		MarkerEnd => "marker-end", "none", true, false, Paint;
@@ -554,13 +683,66 @@ properties! {
 		FloodColor => "flood-color", "black", false, true, Paint;
 		FloodOpacity => "flood-opacity", "1", false, true, Paint;
 		LightingColor => "lighting-color", "white", false, true, Paint;
-		FontStretch => "font-stretch", "normal", true, false, Paint;
-		FontVariant => "font-variant", "normal", true, false, Paint;
-		WritingMode => "writing-mode", "horizontal-tb", true, false, Paint;
-		Direction => "direction", "ltr", true, false, Paint;
+		FontStretch => "font-stretch", "normal", true, false, Layout;
+		FontVariantCaps => "font-variant-caps", "normal", true, false, Layout;
+		WritingMode => "writing-mode", "horizontal-tb", true, false, Layout;
+		TextOrientation => "text-orientation", "mixed", true, false, Layout;
+		Direction => "direction", "ltr", true, false, Layout;
 		UnicodeBidi => "unicode-bidi", "normal", false, false, Paint;
-		FontVariationSettings => "font-variation-settings", "normal", true, false, Paint;
-		FontOpticalSizing => "font-optical-sizing", "auto", true, false, Paint;
+		FontVariationSettings => "font-variation-settings", "normal", true, false, Layout;
+		FontOpticalSizing => "font-optical-sizing", "auto", true, false, Layout;
+		// Keep the logical longhands consecutive for `is_logical`.
+		InlineSize => "inline-size", "auto", false, true, Layout;
+		BlockSize => "block-size", "auto", false, true, Layout;
+		MinInlineSize => "min-inline-size", "auto", false, true, Layout;
+		MinBlockSize => "min-block-size", "auto", false, true, Layout;
+		MaxInlineSize => "max-inline-size", "none", false, true, Layout;
+		MaxBlockSize => "max-block-size", "none", false, true, Layout;
+		MarginInlineStart => "margin-inline-start", "0px", false, true, Layout;
+		MarginInlineEnd => "margin-inline-end", "0px", false, true, Layout;
+		MarginBlockStart => "margin-block-start", "0px", false, true, Layout;
+		MarginBlockEnd => "margin-block-end", "0px", false, true, Layout;
+		PaddingInlineStart => "padding-inline-start", "0px", false, true, Layout;
+		PaddingInlineEnd => "padding-inline-end", "0px", false, true, Layout;
+		PaddingBlockStart => "padding-block-start", "0px", false, true, Layout;
+		PaddingBlockEnd => "padding-block-end", "0px", false, true, Layout;
+		InsetInlineStart => "inset-inline-start", "auto", false, true, Layout;
+		InsetInlineEnd => "inset-inline-end", "auto", false, true, Layout;
+		InsetBlockStart => "inset-block-start", "auto", false, true, Layout;
+		InsetBlockEnd => "inset-block-end", "auto", false, true, Layout;
+		BorderInlineStartWidth => "border-inline-start-width", "medium", false, true, Layout;
+		BorderInlineEndWidth => "border-inline-end-width", "medium", false, true, Layout;
+		BorderBlockStartWidth => "border-block-start-width", "medium", false, true, Layout;
+		BorderBlockEndWidth => "border-block-end-width", "medium", false, true, Layout;
+		BorderInlineStartStyle => "border-inline-start-style", "none", false, false, Paint;
+		BorderInlineEndStyle => "border-inline-end-style", "none", false, false, Paint;
+		BorderBlockStartStyle => "border-block-start-style", "none", false, false, Paint;
+		BorderBlockEndStyle => "border-block-end-style", "none", false, false, Paint;
+		BorderInlineStartColor => "border-inline-start-color", "currentcolor", false, true, Paint;
+		BorderInlineEndColor => "border-inline-end-color", "currentcolor", false, true, Paint;
+		BorderBlockStartColor => "border-block-start-color", "currentcolor", false, true, Paint;
+		BorderBlockEndColor => "border-block-end-color", "currentcolor", false, true, Paint;
+		BorderStartStartRadius => "border-start-start-radius", "0px", false, true, Paint;
+		BorderStartEndRadius => "border-start-end-radius", "0px", false, true, Paint;
+		BorderEndStartRadius => "border-end-start-radius", "0px", false, true, Paint;
+		BorderEndEndRadius => "border-end-end-radius", "0px", false, true, Paint;
+		ScrollPaddingInlineStart => "scroll-padding-inline-start", "auto", false, false, None;
+		ScrollPaddingInlineEnd => "scroll-padding-inline-end", "auto", false, false, None;
+		ScrollPaddingBlockStart => "scroll-padding-block-start", "auto", false, false, None;
+		ScrollPaddingBlockEnd => "scroll-padding-block-end", "auto", false, false, None;
+		OverflowInline => "overflow-inline", "visible", false, false, Layout;
+		OverflowBlock => "overflow-block", "visible", false, false, Layout;
+		OverscrollBehaviorInline => "overscroll-behavior-inline", "auto", false, false, None;
+		OverscrollBehaviorBlock => "overscroll-behavior-block", "auto", false, false, None;
+		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", "none", false, false, Layout;
+		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", "none", false, false, Layout;
+		D => "d", "none", false, true, Paint;
+		Cx => "cx", "0", false, true, Paint;
+		Cy => "cy", "0", false, true, Paint;
+		R => "r", "0", false, true, Paint;
+		X => "x", "0", false, true, Paint;
+		Y => "y", "0", false, true, Paint;
+		FontKerning => "font-kerning", "auto", true, false, Layout;
 	}
 	shorthands {
 		Margin => "margin", [MarginTop, MarginRight, MarginBottom, MarginLeft];
@@ -585,7 +767,8 @@ properties! {
 			BackgroundClip,
 		];
 		Mask => "mask", [MaskImage, MaskPosition, MaskSize, MaskRepeat, MaskOrigin, MaskClip, MaskComposite, MaskMode];
-		Font => "font", [FontStyle, FontWeight, FontSize, LineHeight, FontFamily];
+		Font => "font", [FontStyle, FontVariantCaps, FontVariantNumeric, FontVariantEmoji, FontWeight, FontStretch, FontVariationSettings, FontOpticalSizing, FontKerning, FontSize, LineHeight, FontFamily];
+		FontVariant => "font-variant", [FontVariantCaps, FontVariantNumeric, FontVariantEmoji];
 		Flex => "flex", [FlexGrow, FlexShrink, FlexBasis];
 		FlexFlow => "flex-flow", [FlexDirection, FlexWrap];
 		Gap => "gap", [RowGap, ColumnGap];
@@ -593,41 +776,40 @@ properties! {
 		PlaceContent => "place-content", [AlignContent, JustifyContent];
 		Overflow => "overflow", [OverflowX, OverflowY];
 		OverscrollBehavior => "overscroll-behavior", [OverscrollBehaviorX, OverscrollBehaviorY];
-		// Logical: the engine lays out horizontal writing only, where inline
-		// is x and block is y.
-		OverscrollBehaviorInline => "overscroll-behavior-inline", [OverscrollBehaviorX];
-		OverscrollBehaviorBlock => "overscroll-behavior-block", [OverscrollBehaviorY];
 		ContainIntrinsicSize => "contain-intrinsic-size", [ContainIntrinsicWidth, ContainIntrinsicHeight];
-		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", [ContainIntrinsicWidth];
-		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", [ContainIntrinsicHeight];
-		// Logical box sides, mapped for `writing-mode: horizontal-tb` and
-		// `direction: ltr` (the layout engine does not use either property):
-		// inline start/end are left/right, block start/end are top/bottom.
-		// They expand at parse time, so the later declaration wins.
-		MarginInline => "margin-inline", [MarginLeft, MarginRight];
-		MarginBlock => "margin-block", [MarginTop, MarginBottom];
-		MarginInlineStart => "margin-inline-start", [MarginLeft];
-		MarginInlineEnd => "margin-inline-end", [MarginRight];
-		MarginBlockStart => "margin-block-start", [MarginTop];
-		MarginBlockEnd => "margin-block-end", [MarginBottom];
-		PaddingInline => "padding-inline", [PaddingLeft, PaddingRight];
-		PaddingBlock => "padding-block", [PaddingTop, PaddingBottom];
-		PaddingInlineStart => "padding-inline-start", [PaddingLeft];
-		PaddingInlineEnd => "padding-inline-end", [PaddingRight];
-		PaddingBlockStart => "padding-block-start", [PaddingTop];
-		PaddingBlockEnd => "padding-block-end", [PaddingBottom];
-		InsetInline => "inset-inline", [Left, Right];
-		InsetBlock => "inset-block", [Top, Bottom];
-		InsetInlineStart => "inset-inline-start", [Left];
-		InsetInlineEnd => "inset-inline-end", [Right];
-		InsetBlockStart => "inset-block-start", [Top];
-		InsetBlockEnd => "inset-block-end", [Bottom];
+		MarginInline => "margin-inline", [MarginInlineStart, MarginInlineEnd];
+		MarginBlock => "margin-block", [MarginBlockStart, MarginBlockEnd];
+		PaddingInline => "padding-inline", [PaddingInlineStart, PaddingInlineEnd];
+		PaddingBlock => "padding-block", [PaddingBlockStart, PaddingBlockEnd];
+		InsetInline => "inset-inline", [InsetInlineStart, InsetInlineEnd];
+		InsetBlock => "inset-block", [InsetBlockStart, InsetBlockEnd];
+		ScrollPaddingInline => "scroll-padding-inline", [ScrollPaddingInlineStart, ScrollPaddingInlineEnd];
+		ScrollPaddingBlock => "scroll-padding-block", [ScrollPaddingBlockStart, ScrollPaddingBlockEnd];
+		BorderInlineStart => "border-inline-start", [BorderInlineStartWidth, BorderInlineStartStyle, BorderInlineStartColor];
+		BorderInlineEnd => "border-inline-end", [BorderInlineEndWidth, BorderInlineEndStyle, BorderInlineEndColor];
+		BorderBlockStart => "border-block-start", [BorderBlockStartWidth, BorderBlockStartStyle, BorderBlockStartColor];
+		BorderBlockEnd => "border-block-end", [BorderBlockEndWidth, BorderBlockEndStyle, BorderBlockEndColor];
+		BorderInline => "border-inline", [
+			BorderInlineStartWidth, BorderInlineEndWidth, BorderInlineStartStyle,
+			BorderInlineEndStyle, BorderInlineStartColor, BorderInlineEndColor,
+		];
+		BorderBlock => "border-block", [
+			BorderBlockStartWidth, BorderBlockEndWidth, BorderBlockStartStyle,
+			BorderBlockEndStyle, BorderBlockStartColor, BorderBlockEndColor,
+		];
+		BorderInlineWidth => "border-inline-width", [BorderInlineStartWidth, BorderInlineEndWidth];
+		BorderBlockWidth => "border-block-width", [BorderBlockStartWidth, BorderBlockEndWidth];
+		BorderInlineStyle => "border-inline-style", [BorderInlineStartStyle, BorderInlineEndStyle];
+		BorderBlockStyle => "border-block-style", [BorderBlockStartStyle, BorderBlockEndStyle];
+		BorderInlineColor => "border-inline-color", [BorderInlineStartColor, BorderInlineEndColor];
+		BorderBlockColor => "border-block-color", [BorderBlockStartColor, BorderBlockEndColor];
 		Transition => "transition", [TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay];
 		Animation => "animation", [
 			AnimationName, AnimationDuration, AnimationTimingFunction, AnimationDelay, AnimationIterationCount,
 			AnimationDirection, AnimationFillMode, AnimationPlayState,
 		];
 		TextDecoration => "text-decoration", [TextDecorationLine, TextDecorationStyle, TextDecorationColor];
+		WebkitTextStroke => "-webkit-text-stroke", [WebkitTextStrokeWidth, WebkitTextStrokeColor];
 		ListStyle => "list-style", [ListStyleType, ListStylePosition, ListStyleImage];
 		GridTemplate => "grid-template", [GridTemplateRows, GridTemplateColumns];
 		Grid => "grid", [GridTemplateRows, GridTemplateColumns, GridAutoFlow, GridAutoRows, GridAutoColumns];
@@ -801,6 +983,22 @@ const BLEND: &[K] = &[
 	K::Luminosity,
 	K::PlusLighter,
 ];
+/// `pointer-events` keywords shared by CSS declarations and SVG presentation
+/// attributes.
+pub const POINTER_EVENTS: &[K] = &[
+	K::Auto,
+	K::None,
+	K::VisiblePainted,
+	K::VisibleFill,
+	K::VisibleStroke,
+	K::Visible,
+	K::Painted,
+	K::Fill,
+	K::Stroke,
+	K::All,
+	K::BoundingBox,
+	K::StencilWheel,
+];
 /// `cursor` keywords (every CSS UI 3 keyword; `url()` images are not
 /// supported).
 const CURSOR: &[K] = &[
@@ -970,6 +1168,18 @@ fn line_width<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
 	Ok(l)
 }
 
+/// The prefixed text stroke takes a nonnegative line width, never a percentage.
+fn text_stroke_width<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Length> {
+	if let Ok(width) = input.try_parse(|i| values::keyword(i, &[K::Thin, K::Medium, K::Thick])) {
+		return Ok(Length::Px(match width {
+			K::Thin => 1.0,
+			K::Thick => 5.0,
+			_ => 3.0,
+		}));
+	}
+	values::length_no_percentage(input, false, true)
+}
+
 /// Parses a color value (`currentColor` becomes a keyword).
 fn color_value<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	Ok(values::color_or_current(input)?.map_or(Value::Keyword(K::CurrentColor), Value::Color))
@@ -1005,22 +1215,33 @@ fn zoom<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	}
 }
 
+/// Parses `font-style`, including the optional oblique angle.
+fn font_style<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	let keyword = values::keyword(input, &[K::Normal, K::Italic, K::Oblique])?;
+	if keyword == K::Oblique
+		&& let Ok(angle) = input.try_parse(values::angle)
+	{
+		return Ok(Value::FontOblique(angle.clamp(-90.0, 90.0)));
+	}
+	Ok(Value::Keyword(keyword))
+}
+
+const FONT_WIDTHS: &[K] = &[
+	K::UltraCondensed,
+	K::ExtraCondensed,
+	K::Condensed,
+	K::SemiCondensed,
+	K::Normal,
+	K::SemiExpanded,
+	K::Expanded,
+	K::ExtraExpanded,
+	K::UltraExpanded,
+];
+
 /// Parses `font-stretch`: a named width or a non-negative percentage.
 fn font_stretch<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
-	if let Ok(k) = input.try_parse(|i| {
-		values::keyword(i, &[
-			K::UltraCondensed,
-			K::ExtraCondensed,
-			K::Condensed,
-			K::SemiCondensed,
-			K::Normal,
-			K::SemiExpanded,
-			K::Expanded,
-			K::ExtraExpanded,
-			K::UltraExpanded,
-		])
-	}) {
-		return Ok(Value::Keyword(k));
+	if let Ok(width) = input.try_parse(|i| kw(i, FONT_WIDTHS)) {
+		return Ok(width);
 	}
 	let pct = input.expect_percentage()?;
 	if pct < 0.0 {
@@ -1272,6 +1493,10 @@ fn paint<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 
 /// Parses `stroke-dasharray`.
 fn dasharray<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	dasharray_with_dpi(input, 96.0)
+}
+
+pub fn dasharray_with_dpi<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Value> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Value::Keyword(K::None));
 	}
@@ -1280,7 +1505,7 @@ fn dasharray<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		if !dashes.is_empty() {
 			let _ = input.try_parse(|i| i.expect_comma());
 		}
-		dashes.push(values::length(input, true)?);
+		dashes.push(values::length_with_dpi(input, true, dpi)?);
 	}
 	if dashes.is_empty() {
 		return reject!("error.expected_dash_lengths");
@@ -1296,20 +1521,148 @@ fn url_or_none<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	values::url(input).map(Value::Url)
 }
 
-/// Parses `clip-path` (`none`, `url()` or `inset()`).
+/// Parses `clip-path` including geometry boxes in either order.
 fn clip_path<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
+	clip_path_with_dpi(input, 96.0)
+}
+
+pub fn clip_path_with_dpi<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Value> {
+	use values::ClipPath;
+
 	if let Ok(value) = input.try_parse(url_or_none) {
 		return Ok(value);
 	}
-	input.expect_function_matching("inset")?;
-	input.parse_nested_block(|i| {
-		let [top, right, bottom, left] = sides(i, |i| values::length(i, false))?;
-		let radii = if i.try_parse(|i| i.expect_ident_matching("round")).is_ok() {
-			corner_radii(i)?
+	let (reference, shape) = if let Ok(reference) = input.try_parse(clip_box) {
+		let shape = if input.is_exhausted() {
+			None
 		} else {
-			InsetRect::SQUARE
+			Some(clip_shape(input, dpi)?)
 		};
-		Ok(Value::ClipInset(Box::new(InsetRect { top, right, bottom, left, radii })))
+		(reference, shape)
+	} else {
+		let shape = clip_shape(input, dpi)?;
+		let reference = if input.is_exhausted() {
+			Default::default()
+		} else {
+			clip_box(input)?
+		};
+		(reference, Some(shape))
+	};
+	Ok(Value::ClipPath(Box::new(ClipPath { reference, shape })))
+}
+
+fn clip_box<'i>(input: &mut Parser<'i>) -> ResultAt<'i, values::ClipBox> {
+	use values::ClipBox as B;
+
+	let name = input.expect_ident()?;
+	Ok(match name.to_ascii_lowercase().as_str() {
+		"border-box" => B::Border,
+		"padding-box" => B::Padding,
+		"content-box" => B::Content,
+		"margin-box" => B::Margin,
+		"fill-box" => B::Fill,
+		"stroke-box" => B::Stroke,
+		"view-box" => B::View,
+		_ => return reject!("error.invalid_clip_box"),
+	})
+}
+
+fn clip_shape<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, values::ClipShape> {
+	use stencil_path::FillRule;
+	use values::{ClipShape as S, ShapeRadius as R};
+
+	fn radius<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, R> {
+		if input
+			.try_parse(|i| i.expect_ident_matching("closest-side"))
+			.is_ok()
+		{
+			Ok(R::ClosestSide)
+		} else if input
+			.try_parse(|i| i.expect_ident_matching("farthest-side"))
+			.is_ok()
+		{
+			Ok(R::FarthestSide)
+		} else {
+			let length = values::length_with_dpi(input, false, dpi)?;
+			if length.split().is_some_and(|(_, value)| value < 0.0) {
+				return reject!("error.negative_radius");
+			}
+			Ok(R::Length(length))
+		}
+	}
+
+	fn center<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, Position> {
+		if input.try_parse(|i| i.expect_ident_matching("at")).is_ok() {
+			values::shape_position(input, dpi)
+		} else {
+			Ok(Position::center())
+		}
+	}
+
+	fn rule<'i>(input: &mut Parser<'i>) -> ResultAt<'i, FillRule> {
+		if let Ok(rule) = input.try_parse(|i| -> ResultAt<'i, FillRule> {
+			let name = i.expect_ident()?;
+			if name.eq_ignore_ascii_case("evenodd") {
+				Ok(FillRule::EvenOdd)
+			} else if name.eq_ignore_ascii_case("nonzero") {
+				Ok(FillRule::NonZero)
+			} else {
+				reject!("error.invalid_clip_fill_rule")
+			}
+		}) {
+			input.expect_comma()?;
+			Ok(rule)
+		} else {
+			Ok(FillRule::NonZero)
+		}
+	}
+
+	let name = input.expect_function()?.to_ascii_lowercase();
+	input.parse_nested_block(|i| {
+		Ok(match name.as_str() {
+			"inset" => {
+				let [top, right, bottom, left] = sides(i, |i| values::length_with_dpi(i, false, dpi))?;
+				let radii = if i.try_parse(|i| i.expect_ident_matching("round")).is_ok() {
+					corner_radii(i, dpi)?
+				} else {
+					InsetRect::SQUARE
+				};
+				S::Inset(InsetRect { top, right, bottom, left, radii })
+			},
+			"circle" => {
+				let r = i.try_parse(|i| radius(i, dpi)).unwrap_or(R::ClosestSide);
+				S::Circle(r, center(i, dpi)?)
+			},
+			"ellipse" => {
+				let (x, y) = if let Ok(x) = i.try_parse(|i| radius(i, dpi)) {
+					(x, radius(i, dpi)?)
+				} else {
+					(R::ClosestSide, R::ClosestSide)
+				};
+				S::Ellipse(x, y, center(i, dpi)?)
+			},
+			"polygon" => {
+				let rule = rule(i)?;
+				let points = i.parse_comma_separated(|i| {
+					Ok((
+						values::length_with_dpi(i, false, dpi)?,
+						values::length_with_dpi(i, false, dpi)?,
+					))
+				})?;
+				S::Polygon(rule, points)
+			},
+			"path" => {
+				let rule = rule(i)?;
+				let data = i.expect_string()?;
+				let Some(path) =
+					stencil_path::PathData::parse(data).filter(|_| !data.trim().is_empty())
+				else {
+					return reject!("error.invalid_clip_path_data");
+				};
+				S::Path(rule, path)
+			},
+			_ => return reject!("error.unsupported_clip_shape", name = name),
+		})
 	})
 }
 
@@ -1524,7 +1877,9 @@ fn vertical_align<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 /// exhaustion).
 pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 	use Property as P;
-	match property {
+	// Physical and logical counterparts have the same value grammar; this
+	// lookup does not change the property stored on the declaration.
+	match property.physical(K::HorizontalTb, K::Ltr) {
 		P::Display => kw(input, DISPLAY),
 		P::Position => kw(input, &[K::Static, K::Relative, K::Absolute, K::Fixed, K::Sticky]),
 		P::Float => kw(input, &[K::None, K::Left, K::Right]),
@@ -1546,9 +1901,17 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::ScrollPaddingTop
 		| P::ScrollPaddingRight
 		| P::ScrollPaddingBottom
-		| P::ScrollPaddingLeft
-		| P::Rx
-		| P::Ry => length_or(input, &[K::Auto], false),
+		| P::ScrollPaddingLeft => length_or(input, &[K::Auto], false),
+		P::Cx | P::Cy | P::X | P::Y => values::length(input, false).map(Value::Length),
+		P::R => values::non_negative_length(input).map(Value::Length),
+		P::Rx | P::Ry => {
+			if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+				Ok(Value::Keyword(K::Auto))
+			} else {
+				values::non_negative_length(input).map(Value::Length)
+			}
+		},
+		P::D => crate::svg::path_value(input),
 		P::BoxSizing => kw(input, &[K::ContentBox, K::BorderBox]),
 		P::FlexDirection => kw(input, &[K::Row, K::RowReverse, K::Column, K::ColumnReverse]),
 		P::FlexWrap => kw(input, &[K::Nowrap, K::Wrap, K::WrapReverse]),
@@ -1578,6 +1941,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		| P::BorderLeftColor
 		| P::OutlineColor
 		| P::TextDecorationColor
+		| P::WebkitTextStrokeColor
 		| P::StopColor
 		| P::FloodColor
 		| P::LightingColor => color_value(input),
@@ -1627,7 +1991,10 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 			Ok(k) => Ok(Value::Keyword(k)),
 			Err(_) => values::non_negative_length(input).map(Value::Length),
 		},
-		P::BoxShadow => values::shadows(input).map(Value::Shadows),
+		P::BoxShadow | P::TextShadow => {
+			values::shadows(input, property == P::BoxShadow).map(Value::Shadows)
+		},
+		P::WebkitTextStrokeWidth => text_stroke_width(input).map(Value::Length),
 		P::Opacity | P::StrokeOpacity | P::FillOpacity | P::StopOpacity | P::FloodOpacity => {
 			alpha(input)
 		},
@@ -1636,6 +2003,9 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::Rotate => values::rotate_property(input).map(Value::Transforms),
 		P::Scale => values::scale_property(input).map(Value::Transforms),
 		P::TransformOrigin | P::PerspectiveOrigin => origin(input),
+		P::TransformBox => {
+			kw(input, &[K::ContentBox, K::BorderBox, K::FillBox, K::StrokeBox, K::ViewBox])
+		},
 		P::Perspective => length_or(input, &[K::None], false),
 		P::Filter | P::BackdropFilter => values::filters(input).map(Value::Filters),
 		P::StencilCaretAnimation => crate::native::property(property, input),
@@ -1645,11 +2015,12 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::FontFamily => values::font_families(input).map(|list| Value::FontFamilies(list.into())),
 		P::FontSize => font_size(input),
 		P::FontWeight => font_weight(input),
-		P::FontStyle => kw(input, &[K::Normal, K::Italic, K::Oblique]),
+		P::FontStyle => font_style(input),
 		P::FontStretch => font_stretch(input),
-		P::FontVariant => kw(input, &[K::Normal, K::SmallCaps]),
+		P::FontVariantCaps => kw(input, &[K::Normal, K::SmallCaps]),
 		P::FontVariationSettings => font_variation_settings(input),
 		P::FontOpticalSizing => kw(input, &[K::Auto, K::None]),
+		P::FontKerning => kw(input, &[K::Auto, K::Normal, K::None]),
 		P::LineHeight => line_height(input),
 		P::LetterSpacing | P::WordSpacing => length_or(input, &[K::Normal], false),
 		P::TextAlign => {
@@ -1683,6 +2054,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
 		P::Contain => contain(input),
 		P::ObjectFit => kw(input, &[K::Fill, K::Contain, K::Cover, K::None, K::ScaleDown]),
+		P::ObjectPosition => values::position(input).map(Value::Position),
 		P::ImageRendering => {
 			kw(input, &[K::Auto, K::Smooth, K::HighQuality, K::Pixelated, K::CrispEdges])
 		},
@@ -1722,7 +2094,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 		P::ListStylePosition => kw(input, &[K::Inside, K::Outside]),
 		P::ListStyleImage | P::StencilRim => one_image(input),
 		P::Cursor => kw(input, CURSOR),
-		P::PointerEvents => kw(input, &[K::Auto, K::None, K::All, K::Visible, K::StencilWheel]),
+		P::PointerEvents => kw(input, POINTER_EVENTS),
 		P::UserSelect => kw(input, &[K::Auto, K::None, K::Text, K::All, K::Contain]),
 		P::Visibility => kw(input, &[K::Visible, K::Hidden, K::Collapse]),
 		P::TransitionProperty => transition_properties(input),
@@ -1824,6 +2196,7 @@ pub fn longhand<'i>(property: Property, input: &mut Parser<'i>) -> ResultAt<'i, 
 			K::Tb,
 			K::TbRl,
 		]),
+		P::TextOrientation => kw(input, &[K::Mixed, K::Upright, K::Sideways]),
 		P::Direction => kw(input, &[K::Ltr, K::Rtl]),
 		P::UnicodeBidi => kw(input, &[
 			K::Normal,
@@ -1848,7 +2221,7 @@ impl Property {
 	/// (times, keyword-only longhands, shorthands).
 	#[must_use]
 	pub fn number_value(self, n: f32) -> Option<Value> {
-		Some(match self {
+		Some(match self.physical(K::HorizontalTb, K::Ltr) {
 			Self::Top
 			| Self::Right
 			| Self::Bottom
@@ -1873,8 +2246,10 @@ impl Property {
 			| Self::ScrollPaddingRight
 			| Self::ScrollPaddingBottom
 			| Self::ScrollPaddingLeft
-			| Self::Rx
-			| Self::Ry
+			| Self::Cx
+			| Self::Cy
+			| Self::X
+			| Self::Y
 			| Self::RowGap
 			| Self::ColumnGap
 			| Self::BorderTopWidth
@@ -1891,6 +2266,7 @@ impl Property {
 			| Self::BaselineShift
 			| Self::VerticalAlign
 			| Self::StencilRimWidth => Value::Length(Length::Px(n)),
+			Self::R | Self::Rx | Self::Ry if n >= 0.0 => Value::Length(Length::Px(n)),
 			Self::BorderTopLeftRadius
 			| Self::BorderTopRightRadius
 			| Self::BorderBottomRightRadius
@@ -2023,9 +2399,9 @@ fn line<'i>(input: &mut Parser<'i>) -> ResultAt<'i, (Length, Value, Value)> {
 
 /// Parses `<border-radius>` syntax (`h{1,4} [/ v{1,4}]`) into `(h, v)` pairs in
 /// corner order (top-left, top-right, bottom-right, bottom-left).
-fn corner_radii<'i>(input: &mut Parser<'i>) -> ResultAt<'i, [(Length, Length); 4]> {
+fn corner_radii<'i>(input: &mut Parser<'i>, dpi: f32) -> ResultAt<'i, [(Length, Length); 4]> {
 	let non_negative = |i: &mut Parser<'i>| {
-		let l = values::length(i, false)?;
+		let l = values::length_with_dpi(i, false, dpi)?;
 		match l.split() {
 			Some((_, v)) if v < 0.0 => reject!("error.negative_radius"),
 			_ => Ok(l),
@@ -2044,7 +2420,7 @@ fn corner_radii<'i>(input: &mut Parser<'i>) -> ResultAt<'i, [(Length, Length); 4
 
 /// Expands `border-radius` (`h{1,4} [/ v{1,4}]`).
 fn border_radius<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
-	let radii = corner_radii(input)?;
+	let radii = corner_radii(input, 96.0)?;
 	let corners = [
 		Property::BorderTopLeftRadius,
 		Property::BorderTopRightRadius,
@@ -2236,11 +2612,54 @@ fn layers<'i>(input: &mut Parser<'i>, mask: bool) -> ResultAt<'i, Expanded> {
 	})
 }
 
-/// Expands `font` (`[style || weight] size[/line-height] family`).
+/// Expands the supported caps and numeric variants of `font-variant`.
+fn font_variant<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
+	let mut caps = K::Normal;
+	let mut numeric = Vec::new();
+	if input
+		.try_parse(|i| values::keyword(i, &[K::Normal]))
+		.is_err()
+	{
+		loop {
+			if caps == K::Normal
+				&& input
+					.try_parse(|i| values::keyword(i, &[K::SmallCaps]))
+					.is_ok()
+			{
+				caps = K::SmallCaps;
+			} else if let Ok(k) = input.try_parse(|i| values::keyword(i, NUMERIC)) {
+				if numeric.contains(&k) {
+					return reject!("error.duplicate", detail = k.name());
+				}
+				numeric.push(k);
+			} else {
+				break;
+			}
+		}
+		if caps == K::Normal && numeric.is_empty() {
+			return reject!("error.expected_a_keyword");
+		}
+	}
+	let numeric = if numeric.is_empty() {
+		Value::Keyword(K::Normal)
+	} else {
+		Value::Keywords(numeric.into())
+	};
+	Ok(vec![
+		(Property::FontVariantCaps, Value::Keyword(caps)),
+		(Property::FontVariantNumeric, numeric),
+		(Property::FontVariantEmoji, Value::Keyword(K::Normal)),
+	])
+}
+
+/// Expands `font` (`[style || variant || weight || stretch] size[/line-height]
+/// family`).
 fn font<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let mut style = None;
 	let mut weight = None;
-	for _ in 0..3 {
+	let mut caps = None;
+	let mut stretch = None;
+	for _ in 0..4 {
 		if input
 			.try_parse(|i| i.expect_ident_matching("normal"))
 			.is_ok()
@@ -2248,9 +2667,22 @@ fn font<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 			continue;
 		}
 		if style.is_none()
-			&& let Ok(s) = input.try_parse(|i| kw(i, &[K::Italic, K::Oblique]))
+			&& let Ok(s) = input.try_parse(font_style)
 		{
 			style = Some(s);
+			continue;
+		}
+		if caps.is_none()
+			&& let Ok(c) = input.try_parse(|i| kw(i, &[K::SmallCaps]))
+		{
+			caps = Some(c);
+			continue;
+		}
+		// Percentages here are font sizes, not legacy stretch keywords.
+		if stretch.is_none()
+			&& let Ok(width) = input.try_parse(|i| kw(i, FONT_WIDTHS))
+		{
+			stretch = Some(width);
 			continue;
 		}
 		if weight.is_none()
@@ -2270,6 +2702,13 @@ fn font<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let families = values::font_families(input).map(|list| Value::FontFamilies(list.into()))?;
 	Ok(vec![
 		(Property::FontStyle, style.unwrap_or(Value::Keyword(K::Normal))),
+		(Property::FontVariantCaps, caps.unwrap_or(Value::Keyword(K::Normal))),
+		(Property::FontVariantNumeric, Value::Keyword(K::Normal)),
+		(Property::FontVariantEmoji, Value::Keyword(K::Normal)),
+		(Property::FontStretch, stretch.unwrap_or(Value::Keyword(K::Normal))),
+		(Property::FontVariationSettings, Value::Keyword(K::Normal)),
+		(Property::FontOpticalSizing, Value::Keyword(K::Auto)),
+		(Property::FontKerning, Value::Keyword(K::Auto)),
 		(Property::FontWeight, weight.unwrap_or(Value::Number(400.0))),
 		(Property::FontSize, size),
 		(Property::LineHeight, line_height),
@@ -2342,11 +2781,7 @@ fn intrinsic<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Value> {
 		None
 	} else {
 		let l = values::length(input, false)?;
-		let negative = matches!(
-			l,
-			Length::Px(v) | Length::Em(v) | Length::Ch(v) | Length::Vw(v) | Length::Vh(v)
-				if v < 0.0
-		);
+		let negative = l.split().is_some_and(|(_, magnitude)| magnitude < 0.0);
 		if negative || matches!(l, Length::Percent(_)) {
 			return reject!("error.expected_a_non_negative_length_or_none");
 		}
@@ -2840,6 +3275,30 @@ fn grid<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	Ok(expanded(rows, columns, Value::Keyword(K::Row), auto(), auto()))
 }
 
+/// Expands the unordered width and color of `-webkit-text-stroke`.
+fn text_stroke<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
+	let (width, color) = if let Ok(width) = input.try_parse(text_stroke_width) {
+		let color = if input.is_exhausted() {
+			Value::Keyword(K::CurrentColor)
+		} else {
+			color_value(input)?
+		};
+		(width, color)
+	} else {
+		let color = color_value(input)?;
+		let width = if input.is_exhausted() {
+			Length::ZERO
+		} else {
+			text_stroke_width(input)?
+		};
+		(width, color)
+	};
+	Ok(vec![
+		(Property::WebkitTextStrokeWidth, Value::Length(width)),
+		(Property::WebkitTextStrokeColor, color),
+	])
+}
+
 /// Expands `outline`.
 fn outline<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Expanded> {
 	let (width, style, color) = line(input)?;
@@ -2886,13 +3345,22 @@ pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> Resul
 			| P::BorderWidth
 			| P::BorderStyle
 			| P::BorderColor => four_sides(shorthand, input),
-			P::BorderTop | P::BorderRight | P::BorderBottom | P::BorderLeft | P::Border => {
-				border(shorthand, input)
-			},
+			P::BorderTop
+			| P::BorderRight
+			| P::BorderBottom
+			| P::BorderLeft
+			| P::Border
+			| P::BorderInlineStart
+			| P::BorderInlineEnd
+			| P::BorderBlockStart
+			| P::BorderBlockEnd
+			| P::BorderInline
+			| P::BorderBlock => border(shorthand, input),
 			P::BorderRadius => border_radius(input),
 			P::Background => layers(input, false),
 			P::Mask => layers(input, true),
 			P::Font => font(input),
+			P::FontVariant => font_variant(input),
 			P::Flex => flex(input),
 			P::FlexFlow => flex_flow(input),
 			P::Gap
@@ -2905,36 +3373,20 @@ pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> Resul
 			| P::PaddingInline
 			| P::PaddingBlock
 			| P::InsetInline
-			| P::InsetBlock => pair(shorthand, input),
-			P::MarginInlineStart
-			| P::MarginInlineEnd
-			| P::MarginBlockStart
-			| P::MarginBlockEnd
-			| P::PaddingInlineStart
-			| P::PaddingInlineEnd
-			| P::PaddingBlockStart
-			| P::PaddingBlockEnd
-			| P::InsetInlineStart
-			| P::InsetInlineEnd
-			| P::InsetBlockStart
-			| P::InsetBlockEnd => {
-				let long = shorthand.longhands()[0];
-				Ok(vec![(long, longhand(long, input)?)])
-			},
+			| P::InsetBlock
+			| P::ScrollPaddingInline
+			| P::ScrollPaddingBlock
+			| P::BorderInlineWidth
+			| P::BorderBlockWidth
+			| P::BorderInlineStyle
+			| P::BorderBlockStyle
+			| P::BorderInlineColor
+			| P::BorderBlockColor => pair(shorthand, input),
 			P::ContainIntrinsicSize => intrinsic_pair(input),
-			P::ContainIntrinsicInlineSize => {
-				Ok(vec![(Property::ContainIntrinsicWidth, intrinsic(input)?)])
-			},
-			P::ContainIntrinsicBlockSize => {
-				Ok(vec![(Property::ContainIntrinsicHeight, intrinsic(input)?)])
-			},
-			P::OverscrollBehaviorInline | P::OverscrollBehaviorBlock => {
-				let long = shorthand.longhands()[0];
-				Ok(vec![(long, longhand(long, input)?)])
-			},
 			P::Transition => transition(input),
 			P::Animation => animation(input),
 			P::TextDecoration => text_decoration(input),
+			P::WebkitTextStroke => text_stroke(input),
 			P::ListStyle => list_style(input),
 			P::GridTemplate => grid_template(input),
 			P::Grid => grid(input),
@@ -2951,4 +3403,41 @@ pub fn shorthand_value<'i>(shorthand: Property, input: &mut Parser<'i>) -> Resul
 			other => reject!("error.is_not_a_shorthand", detail = other.name()),
 		}
 	})
+}
+
+#[cfg(test)]
+mod text_ink_tests {
+	use super::*;
+
+	#[test]
+	fn text_shadows_take_ordered_offsets_and_optional_colors() {
+		let Value::Shadows(shadows) =
+			crate::parse_value(Property::TextShadow, "red -2px 3px, 0 1em 4px currentColor, 2px -5px")
+				.unwrap()
+		else {
+			panic!("expected a shadow list")
+		};
+		assert_eq!(shadows[0].x, Length::Px(-2.0));
+		assert_eq!(shadows[0].blur, Length::ZERO);
+		assert_eq!(shadows[1].y, Length::Em(1.0));
+		assert_eq!(shadows[1].blur, Length::Px(4.0));
+		assert_eq!(shadows[1].color, None);
+		assert_eq!(shadows[2].color, None);
+		for invalid in ["inset 0 0", "0 0 0 2px", "0 0 -2px", "0 calc(5% + 1px)", "none, 0 0"] {
+			assert!(crate::parse_value(Property::TextShadow, invalid).is_err(), "{invalid}");
+		}
+	}
+
+	#[test]
+	fn text_stroke_expands_without_carrying_over_omitted_longhands() {
+		let parse = |text| crate::parse::parse_expanded(Property::WebkitTextStroke, text);
+		let both = parse("currentColor thick").unwrap();
+		assert_eq!(both[0], (Property::WebkitTextStrokeWidth, Value::Length(Length::Px(5.0))));
+		assert_eq!(both[1], (Property::WebkitTextStrokeColor, Value::Keyword(K::CurrentColor)));
+		assert_eq!(parse("red").unwrap()[0].1, Value::Length(Length::ZERO));
+		assert_eq!(parse("1px").unwrap()[1].1, Value::Keyword(K::CurrentColor));
+		for invalid in ["red blue", "1% red", "-1px red", "calc(1px + 1%)", "2px 3px"] {
+			assert!(parse(invalid).is_err(), "{invalid}");
+		}
+	}
 }

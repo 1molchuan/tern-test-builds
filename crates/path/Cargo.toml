@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 stencil-math.workspace = true
+tiny-skia-path.workspace = true
 
 [lints]
 workspace = true

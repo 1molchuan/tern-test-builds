@@ -5,6 +5,7 @@ use std::{
 
 use flate2::{Compression, write::GzEncoder};
 use stencil_color::PremulRgba8;
+use stencil_css::FontLengthMetrics;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_math::Vec2;
 use stencil_path::{PathSink, Seg};
@@ -16,7 +17,6 @@ use crate::{
 	eval::{BoundsSink, HitTestSink, walk::MAX_DEPTH},
 	probe,
 	text::tests::TestTypesetter,
-	units::FontLengthMetrics,
 };
 
 #[test]
@@ -112,6 +112,34 @@ fn gzip(source: &[u8]) -> Vec<u8> {
 	let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
 	encoder.write_all(source).unwrap();
 	encoder.finish().unwrap()
+}
+
+#[test]
+fn basic_clip_view_box_includes_its_user_space_origin() {
+	let options = Options::default();
+	let doc = Document::parse(
+		r#"<svg width="100" height="80" viewBox="10 20 100 80">
+			<rect id="under" x="10" y="20" width="100" height="80"/>
+			<rect id="top" x="10" y="20" width="100" height="80"
+				style="clip-path: ellipse(25% 25% at 75% 50%) view-box"/>
+		</svg>"#,
+	)
+	.unwrap();
+	let host = XmlHost::new(&doc, &options).unwrap();
+	let svg = Evaluator::new(
+		&host,
+		doc.root_element().id(),
+		geometry::css_units(Size::new(100.0, 80.0), 12.0),
+	)
+	.unwrap();
+	let root = RootViewport::new(Rect::new(0.0, 0.0, 100.0, 80.0));
+	let hit = |x, y| {
+		svg.evaluate(&mut HitTestSink::new(Vec2::new(x, y)), root, None)
+			.unwrap()
+			.node()
+	};
+	assert_eq!(hit(75.0, 50.0), host.lookup("top"));
+	assert_eq!(hit(32.0, 40.0), host.lookup("under"));
 }
 
 #[test]
@@ -279,6 +307,39 @@ fn positioned_sink_glyphs_match_nested_span_outlines_and_queries() {
 }
 
 #[test]
+fn svg_text_span_client_rect_projects_the_local_cell_union() {
+	let options = Options::default();
+	let doc = Document::parse(
+		r#"<svg width="120" height="100">
+			<text><tspan id="plain" x="10 42" y="18 38">AB</tspan></text>
+			<g transform="matrix(1 -.5 .5 1 12 30)">
+				<text><tspan id="transformed" x="10 42" y="18 38">AB</tspan></text>
+			</g>
+		</svg>"#,
+	)
+	.unwrap();
+	let host = XmlHost::new(&doc, &options).unwrap();
+	let size = Size::new(120.0, 100.0);
+	let svg =
+		Evaluator::new(&host, doc.root_element().id(), geometry::css_units(size, 12.0)).unwrap();
+	let root = RootViewport::new(Rect::from_origin_size(Vec2::ZERO, size));
+	let mut shaping = SharedShaper::new(&TestTypesetter, &options.font_family);
+	let mut measure = |mut sink: BoundsSink<_>| {
+		svg.evaluate(&mut sink, root, Some(&mut shaping)).unwrap();
+		sink.measured()
+	};
+	let plain = host.lookup("plain").unwrap();
+	let transformed = host.lookup("transformed").unwrap();
+	let local = measure(BoundsSink::for_node(plain)).object.unwrap();
+	let tight = measure(BoundsSink::for_node(transformed));
+	let client = measure(BoundsSink::client_rect(transformed));
+	let map = Affine2::from_cols_array(&[1.0, -0.5, 0.5, 1.0, 12.0, 30.0]);
+	assert_eq!(client.object, Some(local.transform(&map)));
+	assert!(client.object.unwrap().h > tight.object.unwrap().h);
+	assert_eq!(client.ink, tight.ink);
+}
+
+#[test]
 fn root_view_box_and_authored_transform_own_the_content_directly() {
 	let tree = parse(
 		r#"<svg id="root" width="16" height="16" viewBox="0 0 64 64" transform="translate(2 3)">
@@ -298,6 +359,28 @@ fn root_view_box_and_authored_transform_own_the_content_directly() {
 	assert_eq!(icon.id, "icon");
 	assert_eq!(icon.abs_transform, root.transform);
 	assert_eq!(icon.bounding_box.transform(&icon.abs_transform), Rect::new(2.0, 3.0, 16.0, 16.0));
+}
+
+#[test]
+fn css_reference_boxes_affect_geometry_and_percentage_translations() {
+	let tree = parse(
+		r#"<svg width="200" height="100" viewBox="10 20 100 50">
+			<style>rect { transform-origin:center; transform:scale(2) translateX(50%) }</style>
+			<rect id="fill" x="20" y="25" width="10" height="6" transform-box="content-box"/>
+			<rect id="stroke" x="20" y="25" width="10" height="6" stroke="red" stroke-width="4"
+				style="transform-box:border-box"/>
+			<rect id="viewport" x="20" y="25" width="10" height="6" style="transform-box:view-box;
+				transform:scale(2); transform-origin:0 0"/>
+			<g style="transform-box:fill-box; transform-origin:0 0; transform:scale(2)">
+				<rect id="contained" x="20" y="40" width="5" height="5" style="transform:translateX(10px)"/>
+			</g>
+		</svg>"#,
+	);
+	let bounds = |id| tree.node_by_id(id).unwrap().abs_bounding_box();
+	assert_eq!(bounds("fill"), Rect::new(30.0, 4.0, 40.0, 24.0));
+	assert_eq!(bounds("stroke"), Rect::new(38.0, 4.0, 40.0, 24.0));
+	assert_eq!(bounds("viewport"), Rect::new(60.0, 60.0, 40.0, 24.0));
+	assert_eq!(bounds("contained"), Rect::new(40.0, 40.0, 20.0, 20.0));
 }
 
 #[test]
@@ -439,7 +522,9 @@ fn rectangle_coordinates_and_css_dimensions_agree_on_length_units() {
 		("1eM", 20.0),
 		("1Ex", 10.0),
 		("1CH", 10.0),
-		("1CaP", 20.0),
+		// With no font backend, cap height falls back to the default 0.8em
+		// ascent.
+		("1CaP", 16.0),
 		("1iC", 20.0),
 		("1lH", 24.0),
 		("1ReM", 16.0),
@@ -590,10 +675,24 @@ fn optical_font_metrics_are_reused_only_at_the_same_size() {
 }
 
 #[test]
+fn svg_attribute_math_respects_dpi_while_css_uses_standard_pixels() {
+	let tree = Tree::from_str(
+		r#"<svg width="200" height="100" font-size="20" style="line-height:30px">
+			<rect id="attribute" x="calc(1rem + 1px)" width="calc(1in + 1rlh)" height="10"/>
+			<rect id="css" x="calc(1rem + 1px)" style="width:calc(1in + 1rlh)" height="10"/>
+		</svg>"#,
+		&Options { dpi: 120.0, ..Options::default() },
+	)
+	.unwrap();
+	assert_eq!(path(&tree, "attribute").bounding_box, Rect::new(21.0, 0.0, 150.0, 10.0));
+	assert_eq!(path(&tree, "css").bounding_box, Rect::new(21.0, 0.0, 126.0, 10.0));
+}
+
+#[test]
 fn logical_viewport_lengths_follow_the_writing_axes() {
 	let tree = parse(
 		r#"<svg width="200" height="100" writing-mode="vertical-rl">
-			<rect id="axes" x="5vi" y="5vb" width="30vi" height="30vb"/>
+			<rect id="axes" writing-mode="horizontal-tb" x="5vi" y="5vb" width="30vi" height="30vb"/>
 		</svg>"#,
 	);
 	assert_eq!(path(&tree, "axes").bounding_box, Rect::new(5.0, 10.0, 30.0, 60.0));
@@ -767,6 +866,32 @@ fn svg_stylesheets_handle_xml_comments_mime_and_geometry_declarations() {
 		assert_eq!(fill_color(element), Color::Rgb(color));
 		assert_eq!(element.bounding_box.size(), Size::splat(10.0));
 	}
+}
+
+#[test]
+fn svg_geometry_cascades_and_resolves_percentages_in_local_user_space() {
+	let tree = parse(
+		r#"
+		<svg width="200" height="100" viewBox="0 0 200 100">
+			<style>
+				.track { d: path("M20 5 H30 V15 H20 Z") }
+				.square { y: 50%; x: 25% }
+			</style>
+			<g style="cx: 50%">
+				<circle id="circle" cx="4" cy="25%" r="3" style="cx:inherit; r:10%; r:-9px"/>
+			</g>
+			<path id="track" class="track" d="M1 1 H3 V3 H1 Z"/>
+			<path id="removed" class="track" d="M1 1 H3 V3 H1 Z" style="d:initial"/>
+			<rect id="square" class="square" x="90" y="2" width="10" height="10" style="x:initial"/>
+		</svg>
+	"#,
+	);
+	let circle = path(&tree, "circle").bounding_box;
+	assert!(circle.center().abs_diff_eq(Vec2::new(100.0, 25.0), 0.001));
+	assert!((circle.w - 200.0_f32.hypot(100.0) / std::f32::consts::SQRT_2 * 0.2).abs() < 0.001);
+	assert_eq!(path(&tree, "track").bounding_box, Rect::new(20.0, 5.0, 10.0, 10.0));
+	assert!(tree.node_by_id("removed").is_none());
+	assert_eq!(path(&tree, "square").bounding_box, Rect::new(0.0, 50.0, 10.0, 10.0));
 }
 
 #[test]
@@ -1457,7 +1582,7 @@ fn recursive_dtd_entities_hit_the_xml_expansion_limit() {
 	for result in [Tree::from_str(source, &options), Tree::from_data(source.as_bytes(), &options)] {
 		assert!(matches!(
 			result,
-			Err(Error::Xml(crate::xml::Error::EntityExpansionLimitExceeded(_)))
+			Err(Error::Xml(stencil_xml::Error::EntityExpansionLimitExceeded(_)))
 		));
 	}
 }
@@ -1529,7 +1654,8 @@ fn writer_preserves_the_original_raster_format_and_bytes() {
 #[test]
 fn data_image_without_a_recognized_mime_uses_its_contents() {
 	let png = STANDARD.encode(CORRUPT_PNG);
-	let svg = b"<?xml version='1.0'?><svg viewBox='0 0 7 3'><rect width='7' height='3'/></svg>";
+	let svg =
+		b"\xef\xbb\xbf<?xml version='1.0'?><svg viewBox='0 0 7 3'><rect width='7' height='3'/></svg>";
 	let svgz = STANDARD.encode(gzip(svg));
 	let svg = STANDARD.encode(svg);
 	let source = format!(
@@ -1558,12 +1684,89 @@ fn data_image_without_a_recognized_mime_uses_its_contents() {
 }
 
 #[test]
+fn embedded_svg_depth_limit_is_per_branch() {
+	fn embedded<'a>(tree: &'a Tree, id: &str) -> &'a Tree {
+		let ImageKind::Svg(tree) = &image(tree, id).kind else {
+			panic!("{id} should resolve as an SVG");
+		};
+		tree
+	}
+
+	let leaf = "<svg width='7' height='3'/>";
+	let mut chain = leaf.to_owned();
+	for _ in 0..crate::MAX_EMBEDDED_SVG_DEPTH {
+		chain = format!(
+			r#"<svg width="7" height="3"><image id="next" href="data:image/svg+xml;base64,{}"/></svg>"#,
+			STANDARD.encode(chain)
+		);
+	}
+	let tree = parse(&format!(
+		r#"<svg width="14" height="3">
+			<image id="chain" href="data:image/svg+xml;base64,{}"/>
+			<image id="sibling" x="7" href="data:image/svg+xml;base64,{}"/>
+		</svg>"#,
+		STANDARD.encode(chain),
+		STANDARD.encode(leaf),
+	));
+	let mut deepest = embedded(&tree, "chain");
+	for _ in 1..crate::MAX_EMBEDDED_SVG_DEPTH {
+		deepest = embedded(deepest, "next");
+	}
+	assert!(deepest.node_by_id("next").is_none());
+	assert_eq!(embedded(&tree, "sibling").size(), Size::new(7.0, 3.0));
+}
+
+#[test]
+fn custom_resolvers_can_still_return_rasters_at_the_svg_depth_limit() {
+	const SOURCE: &str = r#"<svg width="4" height="4">
+		<image id="next" href="next.svg"/>
+		<image id="tile" href="DaTa:;charset=utf-8,x%2By%"/>
+	</svg>"#;
+
+	let rejected = AtomicUsize::new(0);
+	let mut options = Options::default();
+	options.image_href_resolver.resolve_string = Box::new(|href, options| {
+		assert_eq!(href, "next.svg");
+		match Tree::from_xml(&Document::parse(SOURCE).unwrap(), options) {
+			Ok(tree) => Some(ImageKind::Svg(Box::new(tree))),
+			Err(Error::EmbeddedImageDepthLimit) => {
+				rejected.fetch_add(1, Ordering::Relaxed);
+				None
+			},
+			Err(error) => panic!("unexpected embedded SVG error: {error}"),
+		}
+	});
+	let tile = Arc::new(RasterImage::from_pixels(Pixels {
+		width:  1,
+		height: 1,
+		data:   vec![PremulRgba8([0, 0, 0, 255])],
+	}));
+	options.image_href_resolver.resolve_data = Box::new(move |mime, bytes, _| {
+		assert_eq!(mime, "text/plain;charset=utf-8");
+		assert_eq!(bytes.as_ref(), b"x+y%");
+		Some(ImageKind::Raster(Arc::clone(&tile)))
+	});
+
+	let tree = Tree::from_str(SOURCE, &options).unwrap();
+	let mut current = &tree;
+	for _ in 0..crate::MAX_EMBEDDED_SVG_DEPTH {
+		let ImageKind::Svg(next) = &image(current, "next").kind else {
+			panic!("custom resolver should return an SVG before the depth limit");
+		};
+		current = next;
+	}
+	assert!(current.node_by_id("next").is_none());
+	assert_eq!(raster_image(current, "tile").size(), [1, 1]);
+	assert_eq!(rejected.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn svgz_and_both_svg_image_data_url_encodings_load() {
 	let source = r#"<svg width="20" height="10">
 		<image id="percent" width="10" height="10" href="data:IMAGE/SVG+XML;charset=utf-8,%3Csvg%20viewBox%3D%270%200%201%201%27%3E%3Crect%20width%3D%271%27%20height%3D%271%27%2F%3E%3C%2Fsvg%3E"/>
 		<image id="base64" x="10" width="10" height="10"
-			href="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PScwIDAgMSAxJz48cmVjdCB3aWR0aD0nMScgaGVp
-			Z2h0PScxJy8+PC9zdmc+"/>
+			href="DaTa:IMAGE/SVG+XML;charset=utf-8;BaSe64,PHN2ZyB2aWV3Qm94PScwIDAgMSAxJz48cmVjdCB3aWR0aD0nMScgaGVp
+			Z2h0PScxJy8%2BPC9zdmc%2b"/>
 	</svg>"#;
 	let tree = Tree::from_data(&gzip(source.as_bytes()), &Options::default()).unwrap();
 	assert_eq!(

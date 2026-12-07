@@ -76,10 +76,14 @@ impl Calcs {
 /// A length context for used values (`em` is already px in computed values).
 const fn context(basis: f32, viewport: gfx::Size) -> LengthContext {
 	LengthContext {
-		em:              16.0,
-		percent_base:    basis,
-		viewport_width:  viewport.w,
-		viewport_height: viewport.h,
+		em:                16.0,
+		percent_base:      basis,
+		viewport_width:    viewport.w,
+		viewport_height:   viewport.h,
+		rem:               16.0,
+		line_height:       None,
+		root_line_height:  None,
+		viewport_vertical: false,
 	}
 }
 
@@ -325,8 +329,17 @@ pub(super) fn style(
 	};
 	let (align_content, align_content_overflow) = content_alignment(cs.get(P::AlignContent));
 	let (justify_content, justify_content_overflow) = content_alignment(cs.get(P::JustifyContent));
+	let (mode, direction) = cs.writing_axes();
 	let style = Style {
 		display: flags.display,
+		flow: engine::FlowAxes {
+			writing_mode: match mode {
+				K::VerticalRl | K::Tb | K::TbRl => engine::WritingMode::VerticalRl,
+				K::VerticalLr => engine::WritingMode::VerticalLr,
+				_ => engine::WritingMode::HorizontalTb,
+			},
+			rtl:          direction == K::Rtl,
+		},
 		kind: flags.kind,
 		box_sizing: if cs.is(P::BoxSizing, K::BorderBox) {
 			BoxSizing::BorderBox

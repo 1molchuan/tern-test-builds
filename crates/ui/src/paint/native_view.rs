@@ -339,7 +339,12 @@ fn clip(plan: &Plan, at: usize) -> Option<gfx::Rect> {
 	while at != NO_CLIP {
 		let clip = &plan.clips[at as usize];
 		let to_viewport = &plan.spaces[clip.space as usize].to_viewport;
-		let rect = geometry::map_rect(to_viewport, &clip.rect);
+		// Native child surfaces currently accept rectangular clipping only.
+		// Do not leak their pixels through unsupported path coverage.
+		let Some((rect, _)) = clip.shape.rounded() else {
+			return Some(gfx::Rect::ZERO);
+		};
+		let rect = geometry::map_rect(to_viewport, &rect);
 		out = Some(out.map_or(rect, |o| o.intersect(&rect)));
 		at = clip.parent;
 	}

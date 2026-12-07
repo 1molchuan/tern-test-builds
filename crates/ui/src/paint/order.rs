@@ -41,11 +41,13 @@ use std::{
 };
 
 use slotmap::SecondaryMap;
+use smallvec::SmallVec;
+use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Mat4, Vec2};
 
 use super::{
 	geometry::{self, BoxGeom},
-	look::Look,
+	look::{self, BlendReach, Look},
 };
 use crate::{Document, Node, NodeId, gfx, layout};
 
@@ -63,17 +65,17 @@ const MAX_MOVES: usize = 4096;
 /// as many as are in use before it sheds them ([`Plan::repack`]).
 const GARBAGE_SLACK: usize = 1024;
 
-/// One clip in a chain (rounded rect in its space, then the parent's clip).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One clip in a chain (shape in its space, then the parent's clip).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
-	/// Clip rect in `space` coordinates.
-	pub rect:   gfx::Rect,
-	/// Corner radii.
-	pub radii:  gfx::Radii,
+	/// Clip shape in `space` coordinates.
+	pub shape:    geometry::ResolvedClip,
+	/// Applied by the owning layer instead of the scene clip stack.
+	pub on_layer: bool,
 	/// Enclosing clip ([`NO_CLIP`] at the top).
-	pub parent: u32,
+	pub parent:   u32,
 	/// Coordinate space of `rect`.
-	pub space:  u32,
+	pub space:    u32,
 }
 
 /// A coordinate space (the viewport, or a transformed layer's local space).
@@ -213,9 +215,9 @@ struct Transform {
 impl Transform {
 	/// Recomputes `local` and `persp` from the boxes' current sizes. `false`
 	/// when either is gone (an identity transform).
-	fn refresh(&mut self, doc: &Document) -> bool {
+	fn refresh(&mut self, doc: &Document, records: bool) -> bool {
 		let look = Look::of_node(doc.node(self.node));
-		self.force_space = local_effects(doc, self.node, &look);
+		self.force_space = local_effects(doc, self.node, &look, records);
 		let Some(local) = geometry::node_transform(doc, self.node)
 			.or_else(|| self.force_space.then_some(Mat4::IDENTITY))
 		else {
@@ -292,6 +294,10 @@ struct Sig {
 	/// Effects open a space without a transform. Transform steps check
 	/// the space requirement themselves when there is one.
 	effects:          bool,
+	/// This stacking context needs a surface for explicit blend isolation.
+	isolates:         bool,
+	/// Paints a known opaque exclude mask as a decoration-only rim.
+	ring:             bool,
 	/// Its opacity folds into its background color ([`folds`]).
 	fold:             bool,
 	/// A value slot animates it: it keeps its own layer ([`slotted`]).
@@ -300,7 +306,10 @@ struct Sig {
 
 impl Sig {
 	/// What the order reads of `node` (`n`, whose style looks like `look`).
-	fn new(doc: &Document, node: NodeId, n: &Node, look: Look) -> Self {
+	fn new(doc: &Document, node: NodeId, n: &Node, look: Look, blends: &mut Blends) -> Self {
+		let fragment = doc.paint.is_fragment(node);
+		let descendant_blends = (fragment || look.isolates()) && blends.descendants(doc, node);
+		let records = fragment && !descendant_blends;
 		let slotted = slotted(doc, node);
 		let transform_slot = doc.anim.value_slots.forces_space(node);
 		let mut order = look.order();
@@ -318,16 +327,18 @@ impl Sig {
 			// is a sticky scrollport. A change must patch and reindex the
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
-			effects: !order.transform() && local_effects(doc, node, &look),
+			effects: !order.transform() && local_effects(doc, node, &look, records),
+			isolates: look.isolates() && descendant_blends,
+			ring: super::background::ring_width(doc, node, look).is_some(),
 			fold: folds(doc, node, n, &look),
 			slotted,
 		}
 	}
 
 	/// What the order reads of `node` now.
-	fn of(doc: &Document, node: NodeId) -> Self {
+	fn of(doc: &Document, node: NodeId, blends: &mut Blends) -> Self {
 		let n = doc.node(node);
-		Self::new(doc, node, n, Look::of_node(n))
+		Self::new(doc, node, n, Look::of_node(n), blends)
 	}
 }
 
@@ -375,8 +386,8 @@ struct Slots {
 	/// Its geometry at the local origin of `space`.
 	local:     u32,
 	/// Its `clip-path` clip.
-	inset:     u32,
-	/// Its geometry inside `inset`.
+	basic:     u32,
+	/// Its geometry inside the basic clip.
 	inner:     u32,
 }
 
@@ -389,7 +400,7 @@ impl Slots {
 		folded:    NONE,
 		space:     NONE,
 		local:     NONE,
-		inset:     NONE,
+		basic:     NONE,
 		inner:     NONE,
 	};
 }
@@ -851,6 +862,51 @@ impl Dependencies {
 	}
 }
 
+/// The descendant contribution to a paint group, independently of any
+/// retention decision. Memoized along the searched paths, so an isolation
+/// or recording check revisits only paths invalidated by a mutation.
+#[derive(Default)]
+struct Blends {
+	memo: HashMap<NodeId, (u64, bool)>,
+	seen: HashSet<NodeId>,
+}
+
+impl Blends {
+	fn descendants(&mut self, doc: &Document, node: NodeId) -> bool {
+		if let Some(known) = self.cached(doc, node) {
+			return known;
+		}
+		let mut stack = SmallVec::<[_; 8]>::new();
+		stack.push((node, box_children(doc, node).iter()));
+		while let Some((node, children)) = stack.last_mut() {
+			let Some(&child) = children.next() else {
+				self.memo.insert(*node, (doc.layout_revision(*node), false));
+				stack.pop();
+				continue;
+			};
+			match look::blend_reach(doc, child) {
+				BlendReach::None => {},
+				BlendReach::Here => break,
+				BlendReach::Children => match self.cached(doc, child) {
+					Some(true) => break,
+					Some(false) => {},
+					None => stack.push((child, box_children(doc, child).iter())),
+				},
+			}
+		}
+		let blends = !stack.is_empty();
+		for (node, _) in stack {
+			self.memo.insert(node, (doc.layout_revision(node), true));
+		}
+		blends
+	}
+
+	fn cached(&self, doc: &Document, node: NodeId) -> Option<bool> {
+		let &(revision, blends) = self.memo.get(&node)?;
+		(revision == doc.layout_revision(node)).then_some(blends)
+	}
+}
+
 /// The flattened paint order with its geometry, clip and space arenas.
 /// Reused across builds.
 #[derive(Default)]
@@ -875,6 +931,7 @@ pub struct Plan {
 	transforms:          Vec<Transform>,
 	/// What the walks recorded of each node.
 	recs:                NodeMap<Rec>,
+	blends:              RefCell<Blends>,
 	/// What hit tests worked out of the boxes they met ([`Extent`]).
 	extents:             RefCell<NodeMap<Extent>>,
 	/// Every positioned box and stacking context the walk deferred, in walk
@@ -938,14 +995,7 @@ pub struct Plan {
 	indexed:             usize,
 }
 
-/// Whether `node`, whose style looks like `look`, establishes a stacking
-/// context: by its own style ([`Look::stacking`]), or as a flex or grid
-/// item with an integer `z-index`.
-pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
-	stacks(doc, node, look, local_effects(doc, node, look))
-}
-
-/// [`is_stacking_context`] given whether `node` needs its own space for
+/// [`Plan::is_stacking_context`] given whether `node` needs its own space for
 /// effects ([`local_effects`]).
 fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 	look.stacking()
@@ -960,8 +1010,8 @@ fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 /// CSS spatial effects operate in a node's border-box coordinate
 /// space, as does a fragment root's recording
 /// ([`crate::retention::Recording::Fragment`]).
-fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
-	look.local_space || doc.paint.is_fragment(node) || doc.anim.value_slots.forces_space(node)
+fn local_effects(doc: &Document, node: NodeId, look: &Look, records: bool) -> bool {
+	look.local_space || doc.anim.value_slots.forces_space(node) || records
 }
 
 /// Whether a value slot animates `node` ([`crate::anim`]): it stacks and keeps
@@ -989,7 +1039,7 @@ pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {
 		&& n.layout.symbol.is_none()
 		&& !scrollable(n, look)
 		&& !slotted(doc, node)
-		&& !local_effects(doc, node, look)
+		&& !local_effects(doc, node, look, doc.paint.is_fragment(node))
 }
 
 /// Children that may generate paint items: none for `svg`, whose content its
@@ -1082,6 +1132,7 @@ impl Plan {
 	/// Empties the arenas and forgets what the walks recorded, for a walk
 	/// that fills them anew.
 	fn reset(&mut self) {
+		self.blends.get_mut().memo.clear();
 		self.geos.clear();
 		self.clips.clear();
 		self.spaces.clear();
@@ -1104,6 +1155,7 @@ impl Plan {
 	/// (or no longer reaches: pending layout may name a node that left) is
 	/// placed from its walk parent, as [`Plan::build`] places it.
 	fn rewalk(&mut self, doc: &Document) {
+		self.blends.get_mut().memo.clear();
 		for rec in self.recs.values_mut() {
 			rec.by_node = NONE;
 		}
@@ -1158,6 +1210,20 @@ impl Plan {
 		self.recs.get(node).map(|rec| rec.len)
 	}
 
+	/// Whether `node` is a fragment root whose recording preserves the
+	/// backdrop of each blend inside it. Not part of [`Sig`]: a node with a
+	/// transform keeps its order when its recording changes. The blend search
+	/// is memoized ([`Blends`]), so a replay costs a lookup.
+	pub(super) fn records_subtree(&self, doc: &Document, node: NodeId) -> bool {
+		doc.paint.is_fragment(node) && !self.blends.borrow_mut().descendants(doc, node)
+	}
+
+	/// Whether `node` paints in its own stacking context, outside the
+	/// enclosing in-flow run.
+	pub(super) fn is_stacking_context(&self, doc: &Document, node: NodeId, look: &Look) -> bool {
+		stacks(doc, node, look, local_effects(doc, node, look, self.records_subtree(doc, node)))
+	}
+
 	/// Finds the start of `node`'s current layer from its context offsets,
 	/// without scanning paint items or rebasing every copied layer.
 	pub(super) fn push(&self, node: NodeId) -> Option<usize> {
@@ -1203,8 +1269,9 @@ impl Plan {
 		let mut t = self.transforms[rec.slots.transform as usize];
 		// Animation slots exclude extension transforms. Perspective, if
 		// present in the plan, shares the unchanged layout basis.
-		t.local = geometry::transform(&n.style.computed, n.layout.width, n.layout.height)
-			.unwrap_or(Mat4::IDENTITY);
+		let style = &n.style.computed;
+		t.local =
+			geometry::transform(style, || geometry::transform_box(n, style)).unwrap_or(Mat4::IDENTITY);
 		Some(self.matrix(&t, scale))
 	}
 
@@ -1331,9 +1398,9 @@ impl Plan {
 			}
 			match link(&mut iso.clips, a, b) {
 				(true, true) => {
-					let (ca, cb) = (x.clips[a as usize], y.clips[b as usize]);
-					ca.rect == cb.rect
-						&& ca.radii == cb.radii
+					let (ca, cb) = (&x.clips[a as usize], &y.clips[b as usize]);
+					ca.shape == cb.shape
+						&& ca.on_layer == cb.on_layer
 						&& space(iso, x, y, ca.space, cb.space)
 						&& clip(iso, x, y, ca.parent, cb.parent)
 				},
@@ -1391,13 +1458,50 @@ impl Plan {
 	/// walked still reads the same ([`Sig`]). Nodes it did not walk (inside
 	/// `display: none` or `svg` content) cannot change it while the walked
 	/// ancestor that cut them off reads the same.
-	pub fn holds(&self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) -> bool {
-		changed.into_iter().all(|node| {
+	pub fn holds(&self, doc: &Document, changed: &[NodeId]) -> bool {
+		let affected = self.invalidate_blends(doc, changed);
+		let mut blends = self.blends.borrow_mut();
+		changed.iter().copied().chain(affected).all(|node| {
 			self
 				.recs
 				.get(node)
-				.is_none_or(|rec| rec.sig == Sig::of(doc, node))
+				.is_none_or(|rec| !doc.contains(node) || rec.sig == Sig::of(doc, node, &mut blends))
 		})
+	}
+
+	/// Drops only cached paths to mutations. Ancestors making an isolation
+	/// or retention decision must be checked along with the changed boxes.
+	fn invalidate_blends(&self, doc: &Document, changed: &[NodeId]) -> SmallVec<[NodeId; 8]> {
+		let mut blends = self.blends.borrow_mut();
+		let mut affected = SmallVec::new();
+		if blends.memo.is_empty() {
+			return affected;
+		}
+		blends.seen.clear();
+		let moved = self.moves.iter().map(|m| match *m {
+			Moved::Joined(child) => child,
+			Moved::Left(parent) => parent,
+		});
+		for node in changed.iter().copied().chain(moved) {
+			if !doc.contains(node) {
+				blends.memo.remove(&node);
+				continue;
+			}
+			for at in doc.inclusive_ancestors(node) {
+				if !blends.seen.insert(at) {
+					break;
+				}
+				blends.memo.remove(&at);
+				if self
+					.recs
+					.get(at)
+					.is_some_and(|r| r.sig.look.isolates() || doc.paint.is_fragment(at))
+				{
+					affected.push(at);
+				}
+			}
+		}
+		affected
 	}
 
 	/// Brings geometry up to date by running only steps reading `changed`
@@ -1620,8 +1724,9 @@ impl Plan {
 				true
 			},
 			Step::Transform { transform, outcome } => {
+				let records = self.records_subtree(doc, self.transforms[transform as usize].node);
 				let t = &mut self.transforms[transform as usize];
-				if !t.refresh(doc) {
+				if !t.refresh(doc, records) {
 					return false;
 				}
 				let t = *t;
@@ -1629,12 +1734,13 @@ impl Plan {
 				self.apply(outcome, t.outer, m, t.force_space)
 			},
 			Step::Clip { node, clip, geo, axes } => {
-				let Some((rect, radii)) = clip_shape(doc, node, self.geos[geo as usize], axes) else {
+				let Some(shape) = clip_shape(doc, node, self.geos[geo as usize], axes) else {
 					return false;
 				};
 				let c = &mut self.clips[clip as usize];
-				c.rect = rect;
-				c.radii = radii;
+				if c.shape != shape {
+					c.shape = shape;
+				}
 				true
 			},
 			Step::Follow { geo, from } => {
@@ -1646,7 +1752,8 @@ impl Plan {
 			},
 			Step::Untransformed { node } => {
 				let look = Look::of_node(doc.node(node));
-				!local_effects(doc, node, &look) && geometry::node_transform(doc, node).is_none()
+				!local_effects(doc, node, &look, self.records_subtree(doc, node))
+					&& geometry::node_transform(doc, node).is_none()
 			},
 			Step::Scrollbar { node, shown } => {
 				let n = doc.node(node);
@@ -1723,10 +1830,10 @@ impl Plan {
 			return g.clip;
 		}
 		let empty = Clip {
-			rect:   gfx::Rect::default(),
-			radii:  gfx::Radii::ZERO,
-			parent: g.clip,
-			space:  g.space,
+			shape:    geometry::ResolvedClip::Rounded(gfx::Rect::default(), gfx::Radii::ZERO),
+			on_layer: false,
+			parent:   g.clip,
+			space:    g.space,
 		};
 		let clip = Self::fill(&mut self.clips, &mut self.live, &mut slots.clip, empty);
 		self.record(doc, Step::Clip { node, clip, geo, axes: Some(axes) });
@@ -1850,6 +1957,7 @@ impl Plan {
 			}
 			return;
 		}
+		let affected = self.invalidate_blends(doc, changed);
 		self.epoch = self.epoch.wrapping_add(1);
 		let moves = std::mem::take(&mut self.moves);
 		for &m in &moves {
@@ -1864,12 +1972,12 @@ impl Plan {
 		}
 		self.moves = moves;
 		self.mark_misfits(doc);
-		for &node in changed {
+		for node in changed.iter().copied().chain(affected) {
 			if doc.contains(node)
 				&& self
 					.recs
 					.get(node)
-					.is_some_and(|rec| rec.sig != Sig::of(doc, node))
+					.is_some_and(|rec| rec.sig != Sig::of(doc, node, &mut self.blends.borrow_mut()))
 			{
 				self.mark(doc, node, true);
 			}
@@ -2009,7 +2117,7 @@ impl Plan {
 		let root = doc.root();
 		let n = doc.node(root);
 		let look = Look::of_node(n);
-		let sig = Sig::new(doc, root, n, look);
+		let sig = Sig::new(doc, root, n, look, self.blends.get_mut());
 		let prev = self.recs.get(root).copied();
 		let reuse = reuse && prev.is_some() && self.mark_of(root) != Some(true);
 		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
@@ -2077,7 +2185,7 @@ impl Plan {
 		let look = Look::of_node(n);
 		let mut geo = outer;
 		let mut space = None;
-		let force_space = local_effects(doc, node, &look);
+		let force_space = local_effects(doc, node, &look, self.records_subtree(doc, node));
 		let local = if look.transform() || force_space {
 			let local =
 				geometry::node_transform(doc, node).or_else(|| force_space.then_some(Mat4::IDENTITY));
@@ -2116,7 +2224,9 @@ impl Plan {
 			self.apply(outcome, outer, m, force_space);
 		}
 		let fold = space.is_none() && folds(doc, node, n, &look);
-		let layered = space.is_some() || ((look.layer() || slotted(doc, node)) && !fold);
+		let layered = space.is_some()
+			|| rec.sig.isolates
+			|| ((look.layer() && !rec.sig.ring || slotted(doc, node)) && !fold);
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
 		}
@@ -2126,11 +2236,11 @@ impl Plan {
 			geo = self.geo_in(&mut rec.slots.local, at_origin);
 		}
 		let g = self.geos[geo as usize];
-		if look.clip_inset()
-			&& let Some((rect, radii)) = clip_shape(doc, node, g, None)
+		if look.basic_clip()
+			&& let Some(shape) = clip_shape(doc, node, g, None)
 		{
-			let shape = Clip { rect, radii, parent: g.clip, space: g.space };
-			let clip = Self::fill(&mut self.clips, &mut self.live, &mut rec.slots.inset, shape);
+			let shape = Clip { shape, on_layer: layered, parent: g.clip, space: g.space };
+			let clip = Self::fill(&mut self.clips, &mut self.live, &mut rec.slots.basic, shape);
 			self.steps.push(Step::Clip { node, clip, geo, axes: None });
 			let inner = self.geo_in(&mut rec.slots.inner, Geo { clip, ..g });
 			self.steps.push(Step::Follow { geo: inner, from: geo });
@@ -2292,11 +2402,13 @@ impl Plan {
 		// out of it goes ([`Extent`]).
 		self.extents.get_mut().remove(node);
 		let look = Look::of_node(n);
-		let sig = Sig::new(doc, node, n, look);
+		let sig = Sig::new(doc, node, n, look, self.blends.get_mut());
 		let prev = self.recs.get(node).copied();
 		// The last order's part of the node is where `base` says (the node
 		// kept its place in the tree and reads the same).
-		let reuse = base.old.is_some() && prev.is_some() && mark != Some(true);
+		let reuse = base.old.is_some()
+			&& prev.is_some_and(|rec| rec.sig.effects == sig.effects)
+			&& mark != Some(true);
 		let mut rec = prev.unwrap_or_else(|| Rec::new(sig));
 		rec.sig = sig;
 		rec.boxed = false;
@@ -2464,15 +2576,14 @@ fn clip_shape(
 	node: NodeId,
 	geo: Geo,
 	axes: Option<[bool; 2]>,
-) -> Option<(gfx::Rect, gfx::Radii)> {
+) -> Option<geometry::ResolvedClip> {
+	let b = BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale);
 	if let Some(axes) = axes {
-		Some(BoxGeom::of(doc, node, geo.origin, geo.snap, doc.scale).overflow_clip(axes))
+		let (rect, radii) = b.overflow_clip(axes);
+		Some(geometry::ResolvedClip::Rounded(rect, radii))
 	} else {
 		let n = doc.node(node);
-		let size = gfx::Size::new(n.layout.width, n.layout.height);
-		let border =
-			geometry::snap_rect(gfx::Rect::from_origin_size(geo.origin, size), geo.snap, doc.scale);
-		geometry::clip_path(&n.style.computed, border)
+		geometry::clip_path(&n.style.computed, &b, n.layout.margin)
 	}
 }
 
@@ -3483,6 +3594,64 @@ mod tests {
 		assert_eq!(cached(&doc).0, initial);
 		let plan = doc.paint.order.plan.borrow();
 		assert!(plan.dependencies.sweep.is_none() && plan.replayed <= 8, "ran {}", plan.replayed);
+	}
+
+	#[test]
+	fn a_decoration_only_exclude_ring_needs_no_mask_layer() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}.panel{position:relative;width:48px;height:48px}
+			.panel::after{content:'';position:absolute;inset:0;padding:2px;border-radius:8px;
+				background:linear-gradient(#fff,#ddd);
+				mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+			.panel.labeled::after{content:'Label'}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let panel = doc.create(Tag::Div);
+		doc.add_class(panel, "panel");
+		doc.append(doc.body(), panel);
+		doc.update(0.0);
+		let pseudo = doc.children(panel)[0];
+		let mut plan = Plan::default();
+		plan.build(&doc);
+		assert!(plan.push(pseudo).is_none(), "a decoration-only rim draws inline");
+		doc.add_class(panel, "labeled");
+		doc.update(1.0);
+		plan.refresh(&doc);
+		assert!(plan.push(pseudo).is_some(), "text must go through the full mask");
+	}
+
+	#[test]
+	fn descendant_blend_boundary_changes_patch_the_isolating_ancestor() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}.scope{isolation:isolate}.holder{transform:translateX(1px)}
+			.holder.layered{transform:rotate(5deg)}.blend{mix-blend-mode:multiply;height:32px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let scope = doc.create(Tag::Div);
+		let holder = doc.create(Tag::Div);
+		let blend = doc.create(Tag::Div);
+		doc.add_class(scope, "scope");
+		doc.add_class(holder, "holder");
+		doc.add_class(blend, "blend");
+		doc.append(doc.body(), scope);
+		doc.append(scope, holder);
+		doc.append(holder, blend);
+		doc.update(0.0);
+		let mut plan = Plan::default();
+		plan.build(&doc);
+		assert!(plan.push(scope).is_some(), "a folded translation does not isolate a blend");
+		doc.add_class(holder, "layered");
+		doc.update(1.0);
+		plan.patch(&doc, &[holder]);
+		assert!(plan.push(scope).is_none(), "the transformed layer now isolates the blend");
+		doc.remove_class(holder, "layered");
+		doc.update(2.0);
+		plan.patch(&doc, &[holder]);
+		assert!(plan.push(scope).is_some(), "the ancestor isolates the blend again");
 	}
 
 	#[test]

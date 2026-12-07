@@ -290,9 +290,9 @@ pub(super) fn on_texels(origin: Vec2, shift: Vec2, scale: f32, parent: &Surf) ->
 /// An identity step at the density of the surface being filtered. It still
 /// establishes a backdrop root even when it needs no filter pass.
 pub(super) fn identity_filter(filter: &Filter, scale: f32) -> bool {
-	match *filter {
-		Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => v == 1.0,
-		Filter::Blur(s) => s * scale < 0.2,
+	match filter {
+		Filter::Saturate(v) | Filter::Brightness(v) | Filter::Opacity(v) => *v == 1.0,
+		Filter::Blur(s) => *s * scale < 0.2,
 		_ => false,
 	}
 }
@@ -376,21 +376,24 @@ pub(super) struct BandRaster {
 /// Where a layer's raster lies when planned under a surface whose visible
 /// rect is `visible` at `parent` texels per logical px ([`layer_geom`]).
 pub(super) struct LayerGeom {
-	pub(super) opacity:        f32,
-	pub(super) destination_in: bool,
+	pub(super) opacity:            f32,
+	pub(super) clears_transparent: bool,
 	/// Filter margin, local px.
-	pub(super) margin:         f32,
+	pub(super) margin:             f32,
 	/// Union of the layer's filters' output targets (local px,
 	/// [`crate::Spatial::target`]).
-	pub(super) filter_target:  Option<Rect>,
+	pub(super) filter_target:      Option<Rect>,
+	/// Visible ink bounds in layer px after the final graph and any following
+	/// filters.
+	pub(super) graph_output:       Option<Rect>,
 	/// Texels per local px.
-	pub(super) scale:          f32,
+	pub(super) scale:              f32,
 	/// Producer-chosen raster translation, wrapped into one texel.
-	pub(super) offset:         Option<Vec2>,
+	pub(super) offset:             Option<Vec2>,
 	/// Texel rect of what the parent can see.
-	pub(super) need:           [i64; 4],
+	pub(super) need:               [i64; 4],
 	/// Texel rect of the layer's whole content.
-	pub(super) full:           [i64; 4],
+	pub(super) full:               [i64; 4],
 }
 
 impl LayerGeom {
@@ -435,11 +438,11 @@ pub(super) fn layer_geometry(
 	} else {
 		0.0
 	};
-	let destination_in = layer.blend == BlendMode::DestinationIn;
+	let clears_transparent = layer.blend.clears_transparent();
 	let mut full = layer.bounds;
 	// A mask's transparent area still erases its destination. Its own
 	// content clips must not shrink the area the composite acts upon.
-	if !destination_in {
+	if !clears_transparent {
 		if let Some((r, _)) = &layer.clip {
 			full = full.intersect(r);
 		}
@@ -449,28 +452,90 @@ pub(super) fn layer_geometry(
 	}
 	let margin = filter_margin(&layer.filters);
 	let mut content = full;
-	let filter_target = layer
+	let target = |filter: &Filter| match filter {
+		Filter::Custom { kind, params, .. } => kind.target(params),
+		Filter::Graph(graph) => Some(graph.region()),
+		_ => None,
+	};
+	let targets = |filters: &[Filter]| {
+		filters
+			.iter()
+			.filter_map(target)
+			.filter(|r| !r.is_empty())
+			.reduce(|a, b| a.union(&b))
+	};
+	let filter_target = targets(&layer.filters);
+	let full_area = filter_target
+		.map_or(full, |r| if full.is_empty() { r } else { full.union(&r) })
+		.outset(margin);
+	let local_visible = inverse_bounds(to_parent, visible);
+	let graph_output = layer
 		.filters
 		.iter()
-		.filter_map(|filter| match filter {
-			Filter::Custom { kind, params, .. } => kind.target(params),
+		.enumerate()
+		.rev()
+		.find_map(|(i, filter)| match filter {
+			Filter::Graph(graph) => {
+				let tail = &layer.filters[i + 1..];
+				let output = if tail
+					.iter()
+					.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
+				{
+					full_area
+				} else {
+					graph.output_region()
+				};
+				let output = targets(tail).map_or(output, |r| {
+					if output.is_empty() {
+						r
+					} else {
+						output.union(&r)
+					}
+				});
+				Some(if output.is_empty() {
+					output
+				} else {
+					output.outset(filter_margin(tail))
+				})
+			},
 			_ => None,
-		})
-		.reduce(|a, b| a.union(&b));
-	if filter_target.is_none()
-		&& let Some(v) = inverse_bounds(to_parent, visible)
-	{
-		content = content.intersect(&v.outset(margin));
-	}
-	if content.is_empty() || (opacity <= 0.0 && !destination_in) {
+		});
+	let area = if let Some(output) = graph_output {
+		let visible = local_visible.unwrap_or(full_area);
+		let output = if clears_transparent {
+			full_area
+		} else {
+			output
+		};
+		let wanted = output.intersect(&visible);
+		if wanted.is_empty() {
+			return None;
+		}
+		let one_texel = layer_scale(layer, transform, parent, device, &wanted, max).recip();
+		let wanted = output.intersect(&visible.outset(one_texel));
+		filters_working_region(&layer.filters, wanted, one_texel).intersect(&full_area)
+	} else {
+		if filter_target.is_none()
+			&& let Some(v) = local_visible
+		{
+			content = content.intersect(&v.outset(margin));
+		}
+		if content.is_empty() {
+			return None;
+		}
+		filter_target
+			.map_or(content, |r| {
+				if content.is_empty() {
+					r
+				} else {
+					content.union(&r)
+				}
+			})
+			.outset(margin)
+	};
+	if area.is_empty() || (opacity <= 0.0 && !clears_transparent) {
 		return None;
 	}
-	let area = filter_target
-		.map_or(content, |target| content.union(&target))
-		.outset(margin);
-	let full_area = filter_target
-		.map_or(full, |target| full.union(&target))
-		.outset(margin);
 	let scale = layer_scale(layer, transform, parent, device, &area, max);
 	let offset = layer
 		.raster_offset
@@ -479,14 +544,32 @@ pub(super) fn layer_geometry(
 	let phase = offset.unwrap_or(Vec2::ZERO);
 	Some(LayerGeom {
 		opacity,
-		destination_in,
+		clears_transparent,
 		margin,
 		filter_target,
+		graph_output,
 		scale,
 		offset,
 		need: texel_rect(&area, scale, phase, max),
 		full: texel_rect(&full_area, scale, phase, max),
 	})
+}
+
+/// The layer-local area in which a filter chain needs its input and
+/// intermediates.
+pub(super) fn filters_working_region(filters: &[Filter], mut needed: Rect, one_texel: f32) -> Rect {
+	for filter in filters.iter().rev() {
+		match filter {
+			Filter::Graph(graph) => {
+				let read = graph.working_region(needed, one_texel);
+				if !read.is_empty() {
+					needed = needed.union(&read);
+				}
+			},
+			_ => needed = needed.outset(filter_margin(std::slice::from_ref(filter))),
+		}
+	}
+	needed
 }
 
 /// Structural inputs to the window graph: reference visibility and whether
@@ -514,13 +597,21 @@ pub fn fragment_layout(scene: &Scene) -> u64 {
 				layer.transform.feed(&mut h);
 				layer.opacity.feed(&mut h);
 				layer.clip.as_ref().map(|(rect, _)| *rect).feed(&mut h);
+				layer.output_clip.is_some().feed(&mut h);
 				layer.shape.as_ref().map(ShapeSet::bounds).feed(&mut h);
 				layer.blend.feed(&mut h);
 				layer.raster_scale.feed(&mut h);
 				layer.raster_offset.feed(&mut h);
 				layer.raster_hold.feed(&mut h);
 				layer.filters.as_slice().feed(&mut h);
+				layer.backdrop_coverage().map(|(r, _)| r).feed(&mut h);
 				(!layer.reads_backdrop()).feed(&mut h);
+				for filter in &layer.backdrop {
+					if let Filter::Graph(graph) = filter {
+						graph.feed(&mut h);
+					}
+				}
+				layer.backdrop_scope.hash(&mut h);
 				layer.slot.hash(&mut h);
 			},
 			Cmd::PopLayer => h.write_u8(2),
@@ -573,8 +664,21 @@ pub fn fragment_refs(
 	let (known, found) = ANALYSED.with_borrow(|analysed| analysed.recall(at, &params, slots));
 	if let Some(refs) = found {
 		for seen in refs.iter() {
-			if let (scene, Cmd::Fragment { fragment, .. }) = scene.command(seen.cmd as usize) {
-				f(scene.data.fragment(*fragment), seen.scale, seen.visible);
+			match scene.command(seen.cmd as usize) {
+				(scene, Cmd::Fragment { fragment, .. }) => {
+					f(scene.data.fragment(*fragment), seen.scale, seen.visible);
+				},
+				(scene, Cmd::PushLayer(layer)) => {
+					if let Some((fragment, _)) = scene
+						.data
+						.layer(*layer)
+						.filter_contents()
+						.find(|(fragment, _)| Some(fragment.id) == seen.graph)
+					{
+						f(fragment, seen.scale, seen.visible);
+					}
+				},
+				_ => {},
 			}
 		}
 		return;

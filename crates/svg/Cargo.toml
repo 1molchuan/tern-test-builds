@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 bytemuck.workspace = true
 flate2.workspace = true
+kurbo = "0.13.1"
 smallvec.workspace = true
 stencil-color.workspace = true
 stencil-css.workspace = true
@@ -16,6 +17,7 @@ stencil-encoding.workspace = true
 stencil-hash.workspace = true
 stencil-math.workspace = true
 stencil-path.workspace = true
+stencil-xml.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 unicode-vo.workspace = true

@@ -16,6 +16,7 @@ gfx = ["dep:stencil-gfx"]
 
 [dependencies]
 bytemuck.workspace = true
+stencil-css.workspace = true
 stencil-i18n.workspace = true
 stencil-hash.workspace = true
 fontdb = { workspace = true, optional = true }
@@ -34,6 +35,7 @@ stencil-path.workspace = true
 stencil-svg.workspace = true
 stencil-svg-raster.workspace = true
 stencil-thread.workspace = true
+stencil-xml.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

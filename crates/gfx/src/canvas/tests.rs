@@ -15,6 +15,145 @@ fn fill(scene: &mut Scene, rect: Rect, color: Rgba) {
 	scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
 }
 
+#[test]
+fn graph_tiles_a_disjoint_input_and_keeps_source_alpha_available() {
+	use stencil_math::Affine2;
+
+	use crate::{
+		Filter, FilterColorSpace, FilterComposite, FilterGraph, FilterInput, FilterNode, FilterOp,
+	};
+
+	let region = Rect::new(-512.0, 0.0, 576.0, 8.0);
+	let tile = Rect::new(-512.0, 0.0, 4.0, 8.0);
+	let output = Rect::new(0.0, 0.0, 16.0, 8.0);
+	let node = |op, region| FilterNode {
+		op,
+		region,
+		space: FilterColorSpace::Srgb,
+		transform: Affine2::IDENTITY,
+	};
+	let nodes = vec![
+		node(FilterOp::Copy { input: FilterInput::SourceGraphic }, tile),
+		node(FilterOp::Tile { input: FilterInput::Node(0) }, output),
+		node(
+			FilterOp::Composite {
+				input:    FilterInput::Node(1),
+				input2:   FilterInput::SourceAlpha,
+				operator: FilterComposite::Out,
+			},
+			output,
+		),
+	];
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(region);
+	layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+		region,
+		nodes,
+		FilterInput::Node(2),
+	))));
+	scene.push_layer(layer);
+	fill(&mut scene, Rect::new(-512.0, 0.0, 2.0, 8.0), Rgba::new(1.0, 0.0, 0.0, 1.0));
+	fill(&mut scene, Rect::new(4.0, 0.0, 2.0, 8.0), Rgba::WHITE);
+	scene.pop_layer();
+
+	let gpu = Gpu::new().unwrap();
+	let image =
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 24, 8, 1.0, Rgba::BLACK);
+	let row = &image.pixels[3 * 24..4 * 24];
+	assert_eq!(row[0].0, [255, 0, 0, 255]);
+	assert_eq!(row[2].0, [0, 0, 0, 255]);
+	assert_eq!(row[4].0, [0, 0, 0, 255]);
+	assert_eq!(row[8].0, [255, 0, 0, 255]);
+	assert_eq!(row[16].0, [0, 0, 0, 255]);
+}
+
+#[test]
+fn rotated_backdrop_graph_flood_respects_its_local_subregion() {
+	use std::f32::consts::FRAC_PI_4;
+
+	use stencil_math::Affine2;
+
+	use crate::{Filter, FilterColorSpace, FilterGraph, FilterInput, FilterNode, FilterOp};
+
+	let shape = Rect::new(-24.0, -24.0, 48.0, 48.0);
+	let mut pane = Layer::new(shape);
+	pane.transform =
+		Mat4::from_translation(Vec3::new(48.0, 48.0, 0.0)) * Mat4::from_rotation_z(FRAC_PI_4);
+	pane.backdrop_shape = Some((shape, Radii::ZERO));
+	pane.backdrop.push(Filter::Graph(Arc::new(FilterGraph::new(
+		shape,
+		vec![FilterNode {
+			op:        FilterOp::Flood { color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+			region:    Rect::new(-8.0, -8.0, 16.0, 16.0),
+			transform: Affine2::IDENTITY,
+			space:     FilterColorSpace::Srgb,
+		}],
+		FilterInput::Node(0),
+	))));
+	let mut scene = Scene::new();
+	scene.push_layer(pane);
+	fill(&mut scene, shape, Rgba::TRANSPARENT);
+	scene.pop_layer();
+
+	let gpu = Gpu::new().unwrap();
+	let image = Renderer::new(&gpu).render_to_image(
+		&gpu,
+		&scene,
+		&mut NoGlyphs,
+		96,
+		96,
+		1.0,
+		Rgba::TRANSPARENT,
+	);
+	// Along the right tip of the diamond, and below it in an AABB corner
+	// still well inside the backdrop pane.
+	assert_eq!(image.pixels[48 * 96 + 57].0, [255, 0, 0, 255]);
+	assert_eq!(image.pixels[57 * 96 + 57].0, [0, 0, 0, 0]);
+}
+
+#[test]
+fn graph_reads_new_retained_fragment_pixels_in_the_same_recording() {
+	use stencil_math::Affine2;
+
+	use crate::{Filter, FilterColorSpace, FilterGraph, FilterInput, FilterNode, FilterOp};
+
+	let region = Rect::new(0.0, 0.0, 8.0, 8.0);
+	let id = FragmentId::next();
+	let fragment = |version, color| {
+		let mut scene = Scene::new();
+		fill(&mut scene, region, color);
+		Arc::new(Fragment { id, version, size: region.size(), origin: Vec2::ZERO, scene })
+	};
+	let old = fragment(1, Rgba::BLACK);
+	let replacement = fragment(2, Rgba::WHITE);
+	let mut layer = Layer::new(region);
+	layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+		region,
+		vec![FilterNode {
+			op: FilterOp::Content { fragment: old, rect: region },
+			region,
+			transform: Affine2::IDENTITY,
+			space: FilterColorSpace::Srgb,
+		}],
+		FilterInput::Node(0),
+	))));
+	let mut scene = Scene::new();
+	scene.push_layer(layer);
+	scene.pop_layer();
+
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let pixel = |renderer: &mut Renderer| {
+		renderer
+			.render_to_image(&gpu, &scene, &mut NoGlyphs, 8, 8, 1.0, Rgba::TRANSPARENT)
+			.pixels[4 * 8 + 4]
+			.0
+	};
+	assert_eq!(pixel(&mut renderer), [0, 0, 0, 255]);
+	renderer.publish_fragment(&replacement);
+	assert_eq!(pixel(&mut renderer), [255, 255, 255, 255]);
+}
+
 /// A fragment's content: a rounded card, a stripe running past its
 /// right edge (clipped) and a translucent overlap.
 fn content(scene: &mut Scene) {

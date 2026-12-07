@@ -198,7 +198,8 @@ fn serialization_round_trips() {
 fn variables_and_calc_preserve_reference_geometry() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	let raw = "shape-union(var(--blend), round-rect(calc(50% - 4px) 0 80px 40px / 8px))";
-	let (decls, errors) = parse_inline(&format!("-stencil-shape:{raw}"));
+	let mut errors = Vec::new();
+	let decls = parse_inline(&format!("-stencil-shape:{raw}"), Some(&mut errors));
 	assert!(errors.is_empty());
 	assert!(matches!(decls[0].value, DeclValue::Unresolved(_)));
 	let resolved = resolve_unresolved(

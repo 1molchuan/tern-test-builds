@@ -38,7 +38,7 @@ program as one `error` event per sheet: `sheet` holds the sheet name and `msg` e
 ``line:column: message in `snippet` ``, joined with `; `:
 
 ```text
-{"ev":"error","sheet":"main","msg":"2:6: unsupported length unit `rem` in `width: 2rem;`; 3:1: unsupported pseudo-class `:enabled` in `.t:enabled {`","sf":"s1"}
+{"ev":"error","sheet":"main","msg":"2:6: unsupported length unit `dvh` in `width: 2dvh;`; 3:1: unsupported pseudo-class `:enabled` in `.t:enabled {`","sf":"s1"}
 ```
 
 These properties are accepted and dropped with no error, for compatibility with web stylesheets:
@@ -113,18 +113,20 @@ Custom properties always inherit.
 | Unit | Meaning |
 | --- | --- |
 | `px` | CSS pixels |
-| `em` | The element's font size (for `font-size`, the parent's) |
-| `ch` | Half the element's font size (for `font-size`, the parent's). This is the CSS fallback for the width of `0`; Tern doesn't measure the glyph, so in most monospace fonts the real `0` is a little wider (about 0.6em) |
+| `in`, `cm`, `mm`, `q`, `pt`, `pc` | Absolute units, at 96 CSS px per inch |
+| `em`, `rem` | Element and document-root font size, respectively (`em` in `font-size` uses the parent's size) |
+| `ex`, `cap` | Font x-height and cap height |
+| `ch`, `ic` | Advance of `0` and `水` in the font, respectively; fall back to `0.5em` and `1em` when unavailable |
+| `lh`, `rlh` | Element and document-root line height, respectively |
 | `vw`, `vh` | 1% of the window's width or height |
+| `vmin`, `vmax` | 1% of the smaller or larger window dimension |
+| `vi`, `vb` | 1% of the window's inline or block dimension, using the root writing mode |
 | `%` | Percentage of the property's reference (containing block, etc.) |
 | `0` | A bare zero is a length |
 
-No other length unit parses: `rem`, `ex`, `lh`, `vmin`, `vmax`, `dvh`, `cm`, `pt` and the rest are rejected with
-`unsupported length unit`. Use `em` or `px`, or a `var()` from [CSS variables](variables.md).
-
-Bare numbers count as px only in SVG properties (`stroke-width`, `stroke-dashoffset`, `stroke-dasharray`).
-
-`em`, `ch`, `vw` and `vh` compute to px, so inherited lengths (`letter-spacing`, …) inherit the absolute value.
+Units not listed here, such as `dvh`, are rejected with `unsupported length unit`. SVG geometry and stroke
+lengths also accept bare numbers in SVG user units. Relative lengths compute to pixels before inheritance;
+percentages can still depend on the receiving property's reference.
 
 ### Math functions
 
@@ -174,8 +176,9 @@ untyped and do not animate.
 
 ### Positions
 
-A `<position>` (`background-position`, `mask-position`, `transform-origin`, a radial or conic gradient's `at`) takes one,
-two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`. Keywords are `left`, `right`,
+A `<position>` (`background-position`, `mask-position`, `object-position`, `transform-origin`, a radial or conic
+gradient's `at`) takes one, two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
+Keywords are `left`, `right`,
 `top`, `bottom` and `center`. Three-value positions (`left 10px top`) are rejected.
 
 ### Images
@@ -189,16 +192,18 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
   sizes, `at <position>` (default: ellipse, farthest-corner, at center).
 - Conic: `from <angle>` where the sweep starts, clockwise from up, and `at <position>` (default: from
   `0deg`, at center). Its stop positions are angles or percentages of the turn (`90deg` is `25%`).
+- Each gradient takes `in srgb` or `in srgb-linear` before or after its direction or geometry. CSS gradients
+  default to `srgb` and interpolate with premultiplied alpha.
 - Color stops take one or two positions; a gradient needs at least two stops. A stop color cannot be
   `currentColor`.
 - The `repeating-` forms repeat their stop range: stripes along the gradient line, concentric rings outward
   from the center, wedges around it.
 - Animating between two conic gradients turns `from`: `conic-gradient(from 0deg, …)` to
   `conic-gradient(from 360deg, …)` spins the colors once.
-- `url()` paints in `background-image` only: a `data:` image, or in a plugin's global sheets a file of the
-  plugin ([Chrome and Styling](../guides/chrome.md#images-url)). A view's own stylesheets drop `url()`, and
-  `mask-image` takes gradients. The document decodes text-free `data:` SVG itself; other images (files,
-  `data:` rasters, `data:` SVG with `<text>`) come from the URL loader the host installs
+- `background-image` and `mask-image` can load a `data:` image, or in a plugin's global sheets a file of the
+  plugin ([Chrome and Styling](../guides/chrome.md#images-url)). `mask-image` can also reference a local SVG
+  `<mask>` with `url(#id)`. Scoped sheets reject all `url()` values. The document decodes text-free `data:` SVG
+  itself; other images (files, `data:` rasters, `data:` SVG with `<text>`) come from the URL loader the host installs
   (`Document::set_url_loader`; apps list `stencil_ui_loaders::Files`), which reads and decodes them off the UI
   thread: such an image paints once it has loaded. An SVG image's `<text>` draws with the document's fonts
   (the installed fonts and the faces the app registers); without a loader, `data:` SVG text is not drawn.
@@ -398,6 +403,13 @@ comma-separated list.
 | `contain-intrinsic-width` | `none` \| `<length>` \| `auto <length>` \| `auto none` | `none` | no | no |
 | `contain-intrinsic-height` | same as `contain-intrinsic-width` | `none` | no | no |
 
+Logical sizing uses `[min- / max-]inline-size` and `[min- / max-]block-size`. Logical sides are available for
+`margin`, `padding`, `inset`, `border` and `scroll-padding` (`-inline-start`, `-inline-end`, `-block-start`,
+`-block-end`), and corners for `border-radius` (`border-start-start-radius`, etc.). `overflow`,
+`overscroll-behavior` and `contain-intrinsic-size` have inline/block forms too. Logical declarations map to the
+physical axes or sides using `writing-mode` and `direction`; where they overlap with physical declarations, the
+cascade decides which wins.
+
 ### Flex and grid
 
 | Property | Values | Initial | Inherited | Animates |
@@ -439,11 +451,12 @@ comma-separated list.
 | `background-origin` | (`border-box` `padding-box` `content-box`)# | `padding-box` | no | no |
 | `background-clip` | (`border-box` `padding-box` `content-box` `text`)# | `border-box` | no | no |
 | `object-fit` | `fill` `contain` `cover` `none` `scale-down` | `fill` | no | no |
+| `object-position` | `<position>` | `50% 50%` | no | yes |
 | `image-rendering` | `auto` `smooth` `high-quality` `pixelated` `crisp-edges` | `auto` | yes | no |
 
-`object-fit` places the pixels of an [`image` node](../elements/data.md#image) in its box, always centered
-(`object-position` is not supported); the node's frame inherits it, and Tern's sheet makes `contain` the image
-default. `image-rendering: pixelated` and `crisp-edges` scale images, `url()` backgrounds included, with the nearest
+`object-fit` sizes the pixels of an [`image` node](../elements/data.md#image) in its box; `object-position` aligns
+the fitted image within that box. Tern's sheet makes `contain` the image default.
+`image-rendering: pixelated` and `crisp-edges` scale images, `url()` backgrounds included, with the nearest
 pixel (hard pixel-art edges); the other values scale smoothly.
 
 ### Borders and outline
@@ -481,6 +494,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `box-shadow` | `none` \| (`inset`? x y [blur [spread]] `<color>`?)# | `none` | no | yes |
 | `transform` | `none` \| transform functions⁴ | `none` | no | yes |
 | `transform-origin` | `<position>` [z length, ignored] | `50% 50%` | no | yes |
+| `transform-box` | `content-box` `border-box` `fill-box` `stroke-box` `view-box` | `view-box` | no | no |
 | `translate` | `none` \| `<length-percentage>` [`<length-percentage>` [`<length>`]] | `none` | no | yes |
 | `rotate` | `none` \| `<angle>` \| `x`/`y`/`z`/`<number>{3}` `<angle>` | `none` | no | yes |
 | `scale` | `none` \| `<number>`/`<percentage>` {1,3} | `none` | no | yes |
@@ -490,7 +504,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `backdrop-filter` | same as `filter` | `none` | no | yes |
 | `mix-blend-mode` | `normal` `multiply` `screen` `overlay` `darken` `lighten` `color-dodge` `color-burn` `hard-light` `soft-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` `plus-lighter` | `normal` | no | no |
 | `isolation` | `auto` `isolate` | `auto` | no | no |
-| `clip-path` | `none` \| `inset(<length-percentage>{1,4} [round <radius>])` | `none` | no | yes |
+| `clip-path` | `none` \| `url(#id)` \| a basic shape and/or a reference box (see below) | `none` | no | yes |
 | `mask-image` | `<image>#`³ | `none` | no | no |
 | `mask-position` | `<position>#` | `0% 0%` | no | yes |
 | `mask-size` | same as `background-size` | `auto` | no | yes |
@@ -501,6 +515,23 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `mask-mode` | (`alpha` `luminance` `match-source`)# | `match-source` | no | no |
 | `will-change` | `auto` \| idents# | `auto` | no | no |
 
+`transform-box` selects the reference for `transform-origin` and percentage translations. On native boxes,
+`fill-box` maps to the content box, and `stroke-box` and `view-box` to the border box. On SVG elements without a
+layout box, `content-box` maps to the fill bounds, `border-box` to the stroke bounds, and `view-box` to the SVG
+viewport or its view box.
+
+On CSS layout boxes, `clip-path` takes `inset()` (with optional `round` radii), `circle()`, `ellipse()`,
+`polygon()` or `path()`.
+`polygon()` and `path()` take an optional `nonzero` or `evenodd` fill rule before the points or path string.
+The reference box can appear before or after a shape, or by itself: `margin-box`, `border-box`, `padding-box`,
+`content-box`, `fill-box`, `stroke-box` or `view-box`. With no box, native shapes use the border box.
+Basic shapes limit hit testing as well as paint. Embedded OS child surfaces support only rectangular clips and
+are hidden under nonrectangular clips. `url(#id)` refers to a local SVG `<clipPath>`.
+
+Masks affect paint, not hit testing. Image masks use alpha by default, and SVG masks use their `mask-type` unless
+`mask-mode` overrides it. Multiple mask layers combine using `mask-composite`. `mix-blend-mode` blends with the
+backdrop; `isolation: isolate` keeps descendant blends within the group.
+
 ### Text and fonts
 
 | Property | Values | Initial | Inherited | Animates |
@@ -508,14 +539,24 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `font-family` | family names (quoted or bare) and generics: `serif` `sans-serif` `monospace` `cursive` `fantasy` `system-ui` (`-apple-system`, `BlinkMacSystemFont`) `ui-monospace` `ui-sans-serif` `ui-serif` `ui-rounded` | `sans-serif` | yes | no |
 | `font-size` | `<length-percentage>` | `16px` | yes | yes |
 | `font-weight` | `normal` `bold` `bolder` `lighter` \| `<number>` 1–1000 | `normal` | yes | yes |
-| `font-style` | `normal` `italic` `oblique` | `normal` | yes | no |
+| `font-style` | `normal` `italic` `oblique` [`<angle>`] | `normal` | yes | no |
+| `font-stretch` | `ultra-condensed` through `ultra-expanded` \| nonnegative `<percentage>` | `normal` | yes | no |
+| `font-variation-settings` | `normal` \| (`"<axis>" <number>`)#; each axis tag is four printable ASCII characters | `normal` | yes | no |
+| `font-optical-sizing` | `auto` `none` | `auto` | yes | no |
+| `font-variant-caps` | `normal` `small-caps` | `normal` | yes | no |
 | `line-height` | `normal` \| `<number>` \| `<length-percentage>` | `normal` | yes | yes |
 | `letter-spacing` | `normal` \| `<length-percentage>` | `normal` | yes | yes |
+| `word-spacing` | `normal` \| `<length-percentage>` | `normal` | yes | yes |
+| `writing-mode` | `horizontal-tb` `vertical-rl` `vertical-lr`; also SVG's legacy `lr`, `lr-tb`, `rl`, `rl-tb`, `tb`, `tb-rl` | `horizontal-tb` | yes | no |
+| `direction` | `ltr` `rtl` | `ltr` | yes | no |
 | `text-align` | `left` `right` `center` `justify` `start` `end` `match-parent` | `start` | yes | no |
 | `text-decoration-line` | `none` \| any of `underline` `overline` `line-through` | `none` | no | no |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | `solid` | no | no |
 | `text-decoration-color` | `<color>` | `currentcolor` | no | yes |
 | `text-decoration-skip-ink` | `auto` `none` (`auto`: underlines break where glyph ink crosses them, descenders kept clear) | `auto` | yes | no |
+| `text-shadow` | `none` \| (x y [blur] `<color>`?)# (no spread or `inset`) | `none` | yes | yes |
+| `-webkit-text-stroke-width` | nonnegative `<length>` | `0` | yes | yes |
+| `-webkit-text-stroke-color` | `<color>` | `currentcolor` | yes | yes |
 | `text-overflow` | `clip` `ellipsis` | `clip` | no | no |
 | `-stencil-ellipsis-at` | `end` `middle` `path` (where `text-overflow: ellipsis` cuts a line: after its start, between both ends, or between `/` and `\` path segments keeping the last one whole when it fits; `line-clamp` always cuts at the end) | `end` | no | no |
 | `line-clamp` | `none` \| `<integer>` ≥ 1 | `none` | no | no |
@@ -540,12 +581,24 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `field-sizing` | `fixed` `content` (`content`: a text input is as wide as its text, a textarea as tall as its wrapped lines, between `min-*` and `max-*` sizes; the placeholder sizes an empty field) | `fixed` | no | no |
 | `accent-color` | `auto` \| `<color>` | `auto` | yes | yes |
 
+In vertical writing, the inline axis runs vertically and the block axis progresses from right to left (`vertical-rl`)
+or left to right (`vertical-lr`). `direction` controls inline start and end and sets the base text direction.
+
+Explicit variation settings override the corresponding automatic font axes (for example, `"wght"` overrides the
+axis value from `font-weight`); `font-optical-sizing: none` disables automatic `opsz`. These settings depend on
+what the selected face offers. `small-caps` uses the font's small-cap glyphs when available. `font-feature-settings`
+is accepted as an `@font-face` descriptor, not as a style property.
+
+Native and SVG text draw underlines, overlines and strike-throughs in the requested style and color. The
+`text-decoration` shorthand takes no thickness or offset. SVG text uses `fill` and `stroke` for its glyph paint;
+the native glyph outline property is `-webkit-text-stroke`.
+
 ### Interaction and scrolling
 
 | Property | Values | Initial | Inherited | Animates |
 | --- | --- | --- | --- | --- |
 | `cursor` | CSS UI keywords: `auto` `default` `none` `pointer` `text` `grab` `grabbing` `zoom-in` `zoom-out` `crosshair` `move` `not-allowed` `wait` `progress` `help` `context-menu` `cell` `vertical-text` `alias` `copy` `no-drop` `all-scroll` `col-resize` `row-resize` `n-resize` `e-resize` `s-resize` `w-resize` `ne-resize` `nw-resize` `se-resize` `sw-resize` `ew-resize` `ns-resize` `nesw-resize` `nwse-resize` (no `url()`) | `auto` | yes | no |
-| `pointer-events` | `auto` `none` `all` `visible` `-stencil-wheel` (only the wheel stops at the element: it scrolls, while presses, moves and hover pass through as with `none`; an element inside declaring `none` lets the wheel through too) | `auto` | yes | no |
+| `pointer-events` | `auto` `none` `all` `visible` `-stencil-wheel`; SVG also distinguishes `visiblePainted` `visibleFill` `visibleStroke` `painted` `fill` `stroke` `bounding-box` | `auto` | yes | no |
 | `user-select` | `auto` `none` `text` `all` `contain` | `auto` | no | no |
 | `touch-action` | `auto` `none` `manipulation` \| any of `pan-x` `pan-y` `pinch-zoom` | `auto` | no | no |
 | `scrollbar-width` | `auto` `thin` `none` | `auto` | no | no |
@@ -561,6 +614,11 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `scroll-snap-align` | (`none` `start` `end` `center`){1,2} | `none` | no | no |
 | `scroll-snap-stop` | `normal` `always` | `normal` | no | no |
 | `app-region` | `none` `drag` `no-drag` | `none` | no | no |
+
+On native boxes, `none` lets events through, and `-stencil-wheel` keeps scrolling while letting other pointer
+events through. A descendant can use `none` to let the wheel through too. SVG `auto` acts like `visiblePainted`.
+`visible*` modes require visibility; `painted` tests painted fill or stroke, while the `fill` and `stroke` modes
+test that geometry even without paint.
 
 ### Transitions and animations
 
@@ -608,13 +666,13 @@ itself rather than through an element's scroll offset (a terminal grid's scrollb
 .shell { timeline-scope: --pane; }
 ```
 
-### SVG painting
+### SVG painting and geometry
 
 | Property | Values | Initial | Inherited | Animates |
 | --- | --- | --- | --- | --- |
 | `fill` | same as `stroke` | `black` | yes | yes |
 | `fill-opacity` | alpha 0–1 | `1` | yes | yes |
-| `stroke` | `none` \| `url()` \| `<color>` | `none` | yes | yes |
+| `stroke` | `none` `context-fill` `context-stroke` \| `<color>` \| `url(#id)` with optional color or `none` fallback | `none` | yes | yes |
 | `stroke-width` | `<length-percentage>` or bare number | `1` | yes | yes |
 | `stroke-linecap` | `butt` `round` `square` | `butt` | yes | no |
 | `stroke-linejoin` | `miter` `round` `bevel` | `miter` | yes | no |
@@ -624,8 +682,22 @@ itself rather than through an element's scroll offset (a terminal grid's scrollb
 | `stroke-opacity` | alpha 0–1 | `1` | yes | yes |
 | `stop-color` | `<color>` | `black` | no | yes |
 | `stop-opacity` | alpha 0–1 | `1` | no | yes |
-| `rx` | `auto` \| `<length-percentage>` | `auto` | no | yes |
-| `ry` | `auto` \| `<length-percentage>` | `auto` | no | yes |
+| `color-interpolation` | `auto` `sRGB` `linearRGB` (SVG gradients) | `sRGB` | yes | no |
+| `color-interpolation-filters` | `auto` `sRGB` `linearRGB` (SVG filter primitives) | `linearRGB` | yes | no |
+| `x`, `cx` | `<length-percentage>` (viewport width) | `0` | no | yes |
+| `y`, `cy` | `<length-percentage>` (viewport height) | `0` | no | yes |
+| `r` | nonnegative `<length-percentage>` (normalized viewport diagonal) | `0` | no | yes |
+| `rx`, `ry` | `auto` \| nonnegative `<length-percentage>` (viewport width and height, respectively) | `auto` | no | yes |
+| `d` | `none` \| `path("<SVG path data>")` | `none` | no | yes |
+
+An SVG gradient takes `color-interpolation` from the gradient element (including inheritance), not from the
+element it paints. SVG gradients interpolate with straight alpha; `auto` uses `sRGB` for gradients and
+`linearRGB` for filter primitives.
+
+SVG geometry declarations can override presentation attributes. `cx`/`cy` locate circles and ellipses, `r` sizes
+circles, and `rx`/`ry` size ellipses or round rectangle corners. One `auto` radius copies the other, and rectangle
+radii clamp to half the rectangle's size. `d` interpolates when the path commands match; otherwise it switches
+discretely.
 
 ### Reset
 
@@ -648,7 +720,8 @@ Longhands you leave out reset to their initial value.
 | `outline` | `outline-width`, `-style`, `-color` | `width ‖ style ‖ color` |
 | `background` | color, image, position, size, repeat, origin, clip | layers#, `position [/ size]`; only the last layer may hold a color; `background-attachment` keywords are accepted and dropped |
 | `mask` | image, position, size, repeat, origin, clip, composite, mode | layers# |
-| `font` | style, weight, size, line-height, family | `[style ‖ weight] size[/line-height] family` (no `font-variant`, no system fonts) |
+| `font` | style, caps, weight, stretch, size, line-height, family; resets numeric and emoji variants, variation settings and optical sizing | `[style ‖ small-caps ‖ weight ‖ stretch-keyword] size[/line-height] family` (no system font keywords) |
+| `font-variant` | caps; resets numeric and emoji variants | `normal` \| `small-caps` |
 | `flex` | grow, shrink, basis | `none` (0 0 auto), `auto` (1 1 auto), `<grow> [<shrink>] ‖ <basis>` (omitted grow/shrink 1, basis 0%) |
 | `flex-flow` | direction, wrap | `direction ‖ wrap` |
 | `gap` | `row-gap`, `column-gap` | `row [column]` |
@@ -656,12 +729,14 @@ Longhands you leave out reset to their initial value.
 | `place-content` | `align-content`, `justify-content` | `align [justify]` |
 | `overflow` | `overflow-x`, `overflow-y` | `x [y]` |
 | `overscroll-behavior` | `overscroll-behavior-x`, `-y` | `x [y]` |
-| `overscroll-behavior-inline`, `-block` | `overscroll-behavior-x` / `-y` (horizontal writing) | one value |
 | `contain-intrinsic-size` | `contain-intrinsic-width`, `-height` | `both` \| `width height` |
-| `contain-intrinsic-inline-size`, `-block-size` | `contain-intrinsic-width` / `-height` | one value |
+| `margin-inline`, `padding-inline`, `inset-inline`, `scroll-padding-inline` (also `-block` forms) | logical start and end sides | `start [end]` |
+| `border-inline`, `border-block` (also `-start` and `-end` forms) | width, style and color on both logical sides or the named side | `width ‖ style ‖ color` |
+| `border-inline-width`, `-style`, `-color` (also `border-block-*`) | the named longhand on the logical start and end sides | `start [end]` |
 | `grid-template` | rows, columns | `none` \| `rows / columns` |
 | `grid` | rows, columns, `grid-auto-flow`, `grid-auto-rows`, `grid-auto-columns` (not the gaps) | `grid-template` form \| `rows / auto-flow ‖ dense [auto-columns]` \| `auto-flow ‖ dense [auto-rows] / columns` |
 | `text-decoration` | line, style, color | `line ‖ style ‖ color` |
+| `-webkit-text-stroke` | width, color | `width ‖ color` |
 | `list-style` | type, position, image | `type ‖ position ‖ image` (a lone `none` sets type and image) |
 | `transition` | property, duration, timing function, delay | items#: `property ‖ duration ‖ easing ‖ delay` (first time is the duration) |
 | `animation` | name, duration, timing function, delay, iteration count, direction, fill mode, play state | items# |
@@ -954,30 +1029,16 @@ scoped sheet:
   the surface and `:root` never matches.
 - Its own `@keyframes` are private: `animation-name` declarations in the sheet refer to its own copy; other names stay
   global.
-- Declarations that reach outside the surface are dropped with an error: any `url()` (images, masks, filters, SVG
-  paint) and `position: fixed`, also inside `@keyframes`.
+- Declarations that reach outside the surface are dropped with an error: any `url()` (including local SVG
+  fragments) and `position: fixed`, also inside `@keyframes`.
 
 ## Coming from the web
 
-- No `rem`, `ex`, `lh`, `vmin`, `vmax`, dynamic viewport or absolute units: use `px`, `em`, `ch`, `%`, `vw`, `vh`.
 - No `~` combinator and no `:has()`. Selector arguments are compound selectors only.
 - `:checked` and `:disabled` test attributes; there is no `:enabled`, `:link`, `:visited`, `:target` or form-state
   pseudo-class beyond those two.
 - `@media` knows only `max-width`, `max-height` (px) and four preference features. No `min-width`. Colors that switch
   with the scheme read better as `light-dark()` than as `prefers-color-scheme` blocks.
-- No `@import`, `@layer`, `@supports`, `@container`, `@property`, `@scope` or `@starting-style`. `@font-face` is ignored.
-- No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
-- Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-position`,
-  `border-spacing`, `grid-template-areas`, `grid-area`, `grid-column-start` and
-  the other line longhands, `place-self`, `background-attachment` (the `background` shorthand
-  drops its keywords), `font-variant` (except `font-variant-numeric`), `font-feature-settings`,
-  `text-underline-offset`, `resize`, `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior`,
-  `animation-composition`, and every logical property (`margin-inline`, `padding-block`, `inset-inline-start`, …)
-  except `contain-intrinsic-inline-size`/`-block-size` and `overscroll-behavior-inline`/`-block`.
-  Using them logs `unknown property`.
 - No `fit-content` sizing keyword, no `repeat(auto-fill | auto-fit, …)`, no named grid lines, no three-value
   positions, no `linear()` easing, no math beyond `calc()`, `min()`, `max()` and `clamp()`.
-- Colors: no `hwb()`, `lab()`, `lch()` or `color()` functions, no system colors. `color-mix()` and relative colors
-  work.
-- No `conic-gradient()`; `cursor` takes no `url()`; `clip-path` takes only `inset()`.
-- `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.
+- `cursor` takes no `url()`. `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.

@@ -1,24 +1,96 @@
 //! Draw traversal, compositing, and the private CPU geometry backend.
 
+use std::sync::Arc;
+
 use bytemuck::cast_slice;
-use stencil_color::Rgb8;
+use parking_lot::Mutex;
+use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 use stencil_math::{Affine2, Rect, Vec2};
-use stencil_path::{FillRule, LineCap, LineJoin, Path, Seg, StrokeStyle};
+use stencil_path::{FillRule, Path, Seg, StrokeStyle};
 use stencil_svg::{
-	BaseGradient, BlendMode, ClipPath, Fill, FilterKind, Group, ImageKind, ImageNode,
-	ImageRendering, Mask as SvgMask, MaskType, Node, Paint, PathNode, Pattern, ShapeRendering,
-	SpreadMethod, Stop, Stroke, Tree,
+	BaseGradient, BlendMode, ClipPath, ColorInterpolation, Fill, FilterKind, Group, ImageKind,
+	ImageNode, ImageRendering, Mask as SvgMask, MaskType, Node, Paint, PathNode, Pattern,
+	RasterImage, ShapeRendering, SpreadMethod, Stop, Stroke, Tree,
 };
 use tiny_skia::{
 	BlendMode as SkiaBlendMode, Color as SkiaColor, FillRule as SkiaFillRule, FilterQuality,
-	GradientStop, IntSize, LineCap as SkiaLineCap, LineJoin as SkiaLineJoin,
-	LinearGradient as SkiaLinearGradient, Mask, MaskType as SkiaMaskType, Paint as SkiaPaint,
-	Path as SkiaPath, PathBuilder as SkiaPathBuilder, Pattern as SkiaPattern, Pixmap, PixmapMut,
-	PixmapPaint, PixmapRef, Point, RadialGradient as SkiaRadialGradient, Rect as SkiaRect, Shader,
-	SpreadMode, Stroke as SkiaStroke, StrokeDash, Transform,
+	GradientStop, LinearGradient as SkiaLinearGradient, Mask, MaskType as SkiaMaskType,
+	Paint as SkiaPaint, Path as SkiaPath, PathBuilder as SkiaPathBuilder, PathStroker,
+	Pattern as SkiaPattern, Pixmap, PixmapMut, PixmapPaint, PixmapRef, Point,
+	RadialGradient as SkiaRadialGradient, Rect as SkiaRect, Shader, SpreadMode, Transform,
 };
 
-use super::filter::apply_filters;
+#[path = "axis.rs"]
+mod axis;
+
+use super::filter::{Bounds, FilterPlan};
+
+// The two most recent styled expansions for this retained outline. Zoom alone
+// must not grow the cache; a path cloned into another scene shares these slots.
+#[derive(Default)]
+struct ExpandedStrokes(Mutex<[Option<ExpandedStroke>; 2]>);
+
+struct ExpandedStroke {
+	style:      StrokeStyle,
+	scale_bits: u32,
+	outline:    Arc<SkiaPath>,
+}
+
+impl ExpandedStrokes {
+	fn get(&self, path: &SkiaPath, style: &StrokeStyle, scale: f32) -> Option<Arc<SkiaPath>> {
+		let mut entries = self.0.lock();
+		let scale_bits = scale.to_bits();
+		if let Some(index) = entries.iter().position(|entry| {
+			entry
+				.as_ref()
+				.is_some_and(|entry| entry.scale_bits == scale_bits && entry.style.eq_bits(style))
+		}) {
+			entries.swap(0, index);
+			return entries[0].as_ref().map(|entry| Arc::clone(&entry.outline));
+		}
+
+		let stroke = style.skia_stroke();
+		let dashed;
+		let path = if let Some(dash) = &stroke.dash {
+			let Some(outline) = path.dash(dash, scale) else {
+				tracing::warn!("path dashing failed");
+				return None;
+			};
+			dashed = outline;
+			&dashed
+		} else {
+			path
+		};
+		let Some(outline) = path.stroke(&stroke, scale) else {
+			tracing::warn!("path stroking failed");
+			return None;
+		};
+		let outline = Arc::new(outline);
+		entries.rotate_right(1);
+		entries[0] =
+			Some(ExpandedStroke { style: style.clone(), scale_bits, outline: Arc::clone(&outline) });
+		Some(outline)
+	}
+}
+
+fn can_cache_stroke(width: f32, anti_alias: bool, mut transform: Transform) -> bool {
+	if !width.is_finite() || width <= 0.0 {
+		return false;
+	}
+	if !anti_alias {
+		return true;
+	}
+
+	// A mapped width component exceeding one pixel proves that tiny-skia
+	// will expand the stroke. Let it classify all other widths itself.
+	transform.tx = 0.0;
+	transform.ty = 0.0;
+	let mut axes = [Point::from_xy(width, 0.0), Point::from_xy(0.0, width)];
+	transform.map_points(&mut axes);
+	axes
+		.iter()
+		.any(|axis| axis.x.abs() > 1.0 || axis.y.abs() > 1.0)
+}
 
 pub struct Renderer {
 	current_color: Rgb8,
@@ -30,7 +102,7 @@ impl Renderer {
 	}
 
 	fn with_path(path: &Path, draw: impl FnOnce(&SkiaPath)) {
-		if let Some(path) = path.slot(|| skia_path(path.segs())) {
+		if let Some(path) = path.slot(|| path.skia_outline()) {
 			draw(path);
 		}
 	}
@@ -182,62 +254,49 @@ impl Renderer {
 		};
 		let visible = effect_bounds(group, to_layer, visible, false)?;
 
-		// The physical layer can be smaller than its logical viewport. Filters
-		// inside it must still see the original crop when fetching source pixels.
-		let source = if filtered {
+		let (mut layer, origin, frame) = if filtered {
+			// Preserve the source's path and shader sampling grid, and the
+			// recursive blur boundary, independently of filter working memory.
 			let x = viewport.w.clamp(64.0, 2048.0);
 			let y = viewport.h.clamp(64.0, 2048.0);
-			region.intersect(&Rect::new(
+			let source_frame = covering_pixels(region.intersect(&Rect::new(
 				viewport.x - x,
 				viewport.y - y,
 				viewport.w + 2.0 * x,
 				viewport.h + 2.0 * y,
-			))
-		} else {
-			visible
-		};
-		let (mut layer, mut origin) = layer_pixmap(source)?;
-		let mut frame = if filtered {
-			surface_rect(layer.width(), layer.height())
-		} else {
-			local_rect(covering_pixels(region.intersect(&viewport)), origin)
-		};
-		if group
-			.filters
-			.first()
-			.is_none_or(|filter| !filter.primitives.is_empty())
-		{
-			self.render_children(group, at_origin(to_layer, origin), frame, &mut layer.as_mut());
-		}
-		if filtered {
-			(layer, origin) = apply_filters(
-				&group.filters,
-				&layer,
-				origin,
-				scale,
-				Some(if aligned {
-					visible
-				} else {
-					visible.outset(1.0)
-				}),
-				self.current_color,
-				&|group, transform, pixmap| {
-					let viewport = surface_rect(pixmap.width(), pixmap.height());
-					self.render_group(group, transform, viewport, pixmap);
-				},
-			)?;
-			let output = surface_rect(layer.width(), layer.height())
-				.translate(origin[0] as f32, origin[1] as f32);
-			// Keep the transparent neighbors of clipped edge pixels so that
-			// bilinear sampling never pads them with the wrong color.
+			)));
+			// A transformed composite still needs its neighboring pixels.
 			let crop = if aligned {
 				visible
 			} else {
 				visible.outset(1.0)
 			};
-			(layer, origin) = crop_layer(layer, origin, output.intersect(&crop))?;
-			frame = local_rect(output, origin);
-		}
+			let plan = FilterPlan::new(
+				&group.filters,
+				scale,
+				Some(crop),
+				Bounds::scaled(source_frame, Vec2::ONE),
+			)?;
+			let (layer, origin) = plan.render(
+				|| children_resource_bounds(group, to_layer, false),
+				|origin, pixels| {
+					let frame = local_rect(source_frame, origin)
+						.union(&surface_rect(pixels.width(), pixels.height()));
+					self.render_children(group, at_origin(to_layer, origin), frame, pixels);
+				},
+				self.current_color,
+				&|group, transform, viewport, pixels| {
+					self.render_group(group, transform, viewport, pixels);
+				},
+			)?;
+			let frame = surface_rect(layer.width(), layer.height());
+			(layer, origin, frame)
+		} else {
+			let (mut layer, origin) = layer_pixmap(visible)?;
+			let frame = local_rect(covering_pixels(region.intersect(&viewport)), origin);
+			self.render_children(group, at_origin(to_layer, origin), frame, &mut layer.as_mut());
+			(layer, origin, frame)
+		};
 		let local = at_origin(to_layer, origin);
 		if let Some(clip) = &group.clip_path
 			&& !apply_scissor(clip, local, &mut layer)
@@ -408,6 +467,15 @@ impl Renderer {
 		transform: Transform,
 		pixmap: &mut PixmapMut<'_>,
 	) {
+		if let Some(geometry) = path
+			.axis_raster
+			.and_then(|candidate| candidate.geometry(&path.data))
+			&& let Paint::Color(color) = fill.paint
+			&& let Some(color) = skia_color(color.resolve(self.current_color), fill.opacity)
+			&& axis::fill(pixmap, geometry, transform, aa, color).is_some()
+		{
+			return;
+		}
 		let _ = self.with_paint(&fill.paint, fill.opacity, aa, transform, |paint| {
 			Self::with_path(&path.data, |data| {
 				pixmap.fill_path(data, paint, skia_fill_rule(fill.rule), transform, None);
@@ -423,9 +491,30 @@ impl Renderer {
 		transform: Transform,
 		pixmap: &mut PixmapMut<'_>,
 	) {
+		if let Some(geometry) = path
+			.axis_raster
+			.and_then(|candidate| candidate.geometry(&path.data))
+			&& let Paint::Color(color) = stroke.paint
+			&& stencil_svg::AxisRaster::solid_stroke(stroke)
+			&& let Some(color) = skia_color(color.resolve(self.current_color), stroke.opacity)
+			&& axis::stroke(pixmap, &path.data, geometry, transform, aa, color, &stroke.style)
+				.is_some()
+		{
+			return;
+		}
 		let _ = self.with_paint(&stroke.paint, stroke.opacity, aa, transform, |paint| {
 			Self::with_path(&path.data, |data| {
-				pixmap.stroke_path(data, paint, &skia_stroke(&stroke.style), transform, None);
+				let style = &stroke.style;
+				if !can_cache_stroke(style.width, paint.anti_alias, transform) {
+					pixmap.stroke_path(data, paint, &style.skia_stroke(), transform, None);
+					return;
+				}
+
+				let scale = PathStroker::compute_resolution_scale(&transform);
+				let cache = path.data.slot(ExpandedStrokes::default);
+				if let Some(outline) = cache.get(data, style, scale) {
+					pixmap.fill_path(&outline, paint, SkiaFillRule::Winding, transform, None);
+				}
 			});
 		});
 	}
@@ -479,13 +568,7 @@ impl Renderer {
 			Paint::Pattern(pattern) => {
 				let (pixels, placement) = self.pattern_tile(pattern, transform)?;
 				tile = pixels;
-				// An axis-aligned tile is only resampled by its sub-pixel snap,
-				// where four taps are as good as sixteen and a third of the cost.
-				let quality = if transform.pre_concat(placement).has_skew() {
-					FilterQuality::Bicubic
-				} else {
-					FilterQuality::Bilinear
-				};
+				let quality = pattern_quality(transform.pre_concat(placement));
 				SkiaPattern::new(tile.as_ref(), SpreadMode::Repeat, quality, opacity, placement)
 			},
 		};
@@ -501,6 +584,21 @@ impl Renderer {
 	}
 
 	fn gradient_stops(&self, gradient: &BaseGradient, opacity: f32) -> Option<Vec<GradientStop>> {
+		if gradient.color_interpolation == ColorInterpolation::LinearRGB {
+			let mut stops = gradient.stops.iter().map(|stop| {
+				skia_color(stop.color.resolve(self.current_color), opacity * stop.opacity)
+					.map(|color| LinearStop::new(stop.offset, color))
+			});
+			let mut from = stops.next()??;
+			let mut out = Vec::with_capacity(gradient.stops.len());
+			out.push(GradientStop::new(from.offset, from.color));
+			for to in stops {
+				let to = to?;
+				from.append_segment(to, &mut out)?;
+				from = to;
+			}
+			return Some(out);
+		}
 		gradient
 			.stops
 			.iter()
@@ -518,7 +616,8 @@ impl Renderer {
 			return None;
 		}
 		let to_shape = affine_to_skia(pattern.transform);
-		let scale = pixel_scale(transform.pre_concat(to_shape));
+		let to_device = transform.pre_concat(to_shape);
+		let scale = pixel_scale(to_device);
 		if !scale.is_finite() || scale.x == 0.0 || scale.y == 0.0 {
 			return None;
 		}
@@ -530,9 +629,10 @@ impl Renderer {
 		// Keeping the device scale instead would snap the repeat period to
 		// whole pixels, shifting every subsequent fractional tile.
 		self.render_group(&pattern.root, to_tile, surface_rect(width, height), &mut tile.as_mut());
-		let placement = to_shape
-			.pre_translate(rect.x, rect.y)
-			.pre_scale(rect.w / width as f32, rect.h / height as f32);
+		let origin = to_shape.pre_translate(rect.x, rect.y);
+		let placement =
+			pixel_aligned_pattern_placement(rect, [width, height], origin, transform, to_device)
+				.unwrap_or_else(|| origin.pre_scale(rect.w / width as f32, rect.h / height as f32));
 		Some((tile, placement))
 	}
 
@@ -549,22 +649,18 @@ impl Renderer {
 		match &image.kind {
 			ImageKind::Raster(raster) => {
 				let (bitmap, crop) = raster.pixels_with_crop()?;
-				let (width, height) = (bitmap.width, bitmap.height);
-				let pixels = PixmapRef::from_bytes(cast_slice(&bitmap.data), width, height)?;
-				let quality = match image.rendering_mode {
-					ImageRendering::OptimizeSpeed
-					| ImageRendering::Pixelated
-					| ImageRendering::CrispEdges => FilterQuality::Nearest,
-					_ => FilterQuality::Bicubic,
-				};
 				let (transform, size) = crop.map_or((transform, image.size), |crop| {
 					(transform.pre_translate(crop.x, crop.y), crop.size())
 				});
-				let transform = transform.pre_scale(size.w / width as f32, size.h / height as f32);
+				let transform =
+					transform.pre_scale(size.w / bitmap.width as f32, size.h / bitmap.height as f32);
+				let (pixels, transform, quality) =
+					sample_raster(raster, image.rendering_mode, transform)?;
 				if transform.has_skew() && (transform.sx != 0.0 || transform.sy != 0.0) {
 					// draw_pixmap disables edge antialiasing. Draw the same
 					// pattern as a filled rectangle for a slanted outline.
-					let rect = SkiaRect::from_xywh(0.0, 0.0, width as f32, height as f32)?;
+					let rect =
+						SkiaRect::from_xywh(0.0, 0.0, pixels.width() as f32, pixels.height() as f32)?;
 					let shader =
 						SkiaPattern::new(pixels, SpreadMode::Pad, quality, 1.0, Transform::identity());
 					let paint = SkiaPaint { shader, ..SkiaPaint::default() };
@@ -599,6 +695,48 @@ impl Renderer {
 	}
 }
 
+#[derive(Clone, Copy)]
+struct LinearStop {
+	offset: f32,
+	color:  SkiaColor,
+	linear: [f32; 3],
+}
+
+impl LinearStop {
+	fn new(offset: f32, color: SkiaColor) -> Self {
+		Self { offset, color, linear: rgb(color).map(srgb_to_linear) }
+	}
+
+	// tiny-skia's paint color space also changes blending with the
+	// destination. Subdivide only the stop ramp instead, keeping coverage
+	// and compositing unchanged. Stop when the encoded chord differs by
+	// less than a quarter of an 8-bit channel value at the midpoint.
+	fn append_segment(self, to: Self, out: &mut Vec<GradientStop>) -> Option<()> {
+		let offset = f32::midpoint(self.offset, to.offset);
+		if self.offset < offset && offset < to.offset {
+			let linear = std::array::from_fn(|i| f32::midpoint(self.linear[i], to.linear[i]));
+			let encoded = linear.map(linear_to_srgb);
+			let a = rgb(self.color);
+			let b = rgb(to.color);
+			if (0..3).any(|i| (encoded[i] - f32::midpoint(a[i], b[i])).abs() > 0.25 / 255.0) {
+				let [r, g, b] = encoded;
+				let alpha = f32::midpoint(self.color.alpha(), to.color.alpha());
+				let color = SkiaColor::from_rgba(r, g, b, alpha)?;
+				let mid = Self { offset, color, linear };
+				self.append_segment(mid, out)?;
+				mid.append_segment(to, out)?;
+				return Some(());
+			}
+		}
+		out.push(GradientStop::new(to.offset, to.color));
+		Some(())
+	}
+}
+
+fn rgb(color: SkiaColor) -> [f32; 3] {
+	[color.red(), color.green(), color.blue()]
+}
+
 pub fn affine_to_skia(transform: Affine2) -> Transform {
 	let [sx, ky, kx, sy, tx, ty] = transform.to_cols_array();
 	Transform::from_row(sx, ky, kx, sy, tx, ty)
@@ -613,42 +751,6 @@ const fn skia_to_affine(transform: Transform) -> Affine2 {
 		transform.tx,
 		transform.ty,
 	])
-}
-
-fn skia_path(segments: &[Seg]) -> Option<SkiaPath> {
-	let mut builder = SkiaPathBuilder::with_capacity(segments.len(), segments.len());
-	for &segment in segments {
-		match segment {
-			Seg::Move(p) => builder.move_to(p.x, p.y),
-			Seg::Line(p) => builder.line_to(p.x, p.y),
-			Seg::Quad(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
-			Seg::Cubic(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
-			Seg::Close => builder.close(),
-		}
-	}
-	builder.finish()
-}
-
-fn skia_stroke(style: &StrokeStyle) -> SkiaStroke {
-	SkiaStroke {
-		width:       style.width,
-		miter_limit: style.miter_limit,
-		line_cap:    match style.cap {
-			LineCap::Butt => SkiaLineCap::Butt,
-			LineCap::Round => SkiaLineCap::Round,
-			LineCap::Square => SkiaLineCap::Square,
-		},
-		line_join:   match style.join {
-			LineJoin::Miter => SkiaLineJoin::Miter,
-			LineJoin::MiterClip => SkiaLineJoin::MiterClip,
-			LineJoin::Round => SkiaLineJoin::Round,
-			LineJoin::Bevel => SkiaLineJoin::Bevel,
-		},
-		dash:        style
-			.dash
-			.as_ref()
-			.and_then(|(lengths, offset)| StrokeDash::new(lengths.to_vec(), *offset)),
-	}
 }
 
 fn effect_bounds(
@@ -709,6 +811,15 @@ fn resource_bounds(group: &Group, parent: Transform, clip_only: bool) -> Option<
 		};
 		return mapped_rect(bounds, to_device).map(covering_pixels);
 	}
+	effect_bounds(
+		group,
+		transform,
+		children_resource_bounds(group, transform, clip_only)?,
+		clip_only,
+	)
+}
+
+fn children_resource_bounds(group: &Group, transform: Transform, clip_only: bool) -> Option<Rect> {
 	let mut bounds: Option<Rect> = None;
 	for child in &group.children {
 		let child = match child {
@@ -752,7 +863,7 @@ fn resource_bounds(group: &Group, parent: Transform, clip_only: bool) -> Option<
 			bounds = Some(bounds.map_or(child, |bounds| bounds.union(&child)));
 		}
 	}
-	effect_bounds(group, transform, bounds?, clip_only)
+	bounds
 }
 
 fn filter_frame(transform: Transform) -> Option<(Transform, Transform, Vec2)> {
@@ -847,39 +958,6 @@ fn pixel_aligned_translation(transform: Transform) -> bool {
 		&& transform.sy == 1.0
 		&& transform.tx.fract() == 0.0
 		&& transform.ty.fract() == 0.0
-}
-
-fn crop_layer(layer: Pixmap, origin: [i32; 2], crop: Rect) -> Option<(Pixmap, [i32; 2])> {
-	// Outside the exact f32 integer range, do not convert the float crop back
-	// to an offset into the filter's integer grid.
-	const EXACT: i64 = 1 << f32::MANTISSA_DIGITS;
-	if origin
-		.into_iter()
-		.zip([layer.width(), layer.height()])
-		.any(|(start, size)| i64::from(start) < -EXACT || i64::from(start) + i64::from(size) > EXACT)
-	{
-		return Some((layer, origin));
-	}
-	let size = IntSize::from_wh(crop.w as u32, crop.h as u32)?;
-	if (size.width(), size.height()) == (layer.width(), layer.height()) {
-		return Some((layer, origin));
-	}
-	let [x, y] = [crop.x as i32, crop.y as i32];
-	let stride = layer.width() as usize * 4;
-	let row = size.width() as usize * 4;
-	let height = size.height() as usize;
-	let start = (y - origin[1]) as usize * stride + (x - origin[0]) as usize * 4;
-	let mut bytes = layer.take();
-	if row == stride {
-		bytes.copy_within(start..start + row * height, 0);
-	} else {
-		for y in 0..height {
-			let source = start + y * stride;
-			bytes.copy_within(source..source + row, y * row);
-		}
-	}
-	bytes.truncate(row * height);
-	Some((Pixmap::from_vec(bytes, size)?, [x, y]))
 }
 
 /// Whether `group` is isolated only by a rectangle clip that contains every
@@ -984,26 +1062,10 @@ fn apply_scissor(clip: &ClipPath, transform: Transform, layer: &mut Pixmap) -> b
 		return false;
 	};
 	let (w, h) = (layer.width(), layer.height());
-	// Larger pixmaps use tiny-skia's tiler. Keep that rasterizer for those
-	// rectangles and for bounds that tiny-skia considers degenerate.
-	let tiny = 1.0 / 4096.0;
-	if w > 8191
-		|| h > 8191
-		|| ![a.x, a.y, c.x, c.y].into_iter().all(f32::is_finite)
-		|| (c.x - a.x).abs() <= tiny
-		|| (c.y - a.y).abs() <= tiny
-	{
+	let Some(samples @ axis::Samples { x0, y0, x1, y1, scale }) = axis::Samples::new(a, c, w, h, aa)
+	else {
 		return false;
-	}
-
-	// Axis-aligned rectangles are solid inside their pixel bounds. Only
-	// fractional edge pixels need coverage, using tiny-skia's 4×4 AA grid
-	// (or its one center sample with antialiasing disabled).
-	let scale = if aa { 4 } else { 1 };
-	let snap =
-		|v: f32, limit: u32| ((v.clamp(0.0, limit as f32) * (64 * scale) as f32) as usize + 32) >> 6;
-	let (x0, x1) = (snap(a.x.min(c.x), w), snap(a.x.max(c.x), w));
-	let (y0, y1) = (snap(a.y.min(c.y), h), snap(a.y.max(c.y), h));
+	};
 	if x0 == 0 && x1 == w as usize * scale && y0 == 0 && y1 == h as usize * scale {
 		return true;
 	}
@@ -1031,16 +1093,10 @@ fn apply_scissor(clip: &ClipPath, transform: Transform, layer: &mut Pixmap) -> b
 		after.fill(0);
 		if aa {
 			let shade = |x: usize, pixel: &mut [u8]| {
-				let dx = x1.min((x + 1) * 4) - x0.max(x * 4);
-				let alpha = if dx == 4 {
-					// The last sample adds 63, not 64, for a full-width run.
-					64 * dy - usize::from(end == bottom)
-				} else {
-					16 * dx * dy
-				};
+				let alpha = samples.alpha(x, y);
 				if alpha != 255 {
 					for channel in pixel {
-						*channel = multiply_coverage(*channel, alpha as u8);
+						*channel = multiply_coverage(*channel, alpha);
 					}
 				}
 			};
@@ -1057,6 +1113,40 @@ fn apply_scissor(clip: &ClipPath, transform: Transform, layer: &mut Pixmap) -> b
 		}
 	}
 	true
+}
+
+/// Pixel view and placement shared by ordinary images and filter inputs.
+pub fn sample_raster(
+	raster: &RasterImage,
+	rendering: ImageRendering,
+	transform: Transform,
+) -> Option<(PixmapRef<'_>, Transform, FilterQuality)> {
+	use stencil_color::sampling::Sampling;
+
+	let sampling = rendering.sampling();
+	let original = raster.pixels()?;
+	let footprint = if sampling == Sampling::HighQuality {
+		transform
+			.invert()
+			.map_or(1.0, |inv| inv.sx.hypot(inv.ky).max(inv.kx.hypot(inv.sy)))
+	} else {
+		1.0
+	};
+	let level = raster.sampled_pixels(sampling, footprint)?;
+	let pixels = PixmapRef::from_bytes(cast_slice(&level.data), level.width, level.height)?;
+	let transform = if std::ptr::eq(original, level) {
+		transform
+	} else {
+		transform.pre_scale(
+			original.width as f32 / level.width as f32,
+			original.height as f32 / level.height as f32,
+		)
+	};
+	let quality = match sampling {
+		Sampling::Nearest => FilterQuality::Nearest,
+		Sampling::Linear | Sampling::HighQuality => FilterQuality::Bilinear,
+	};
+	Some((pixels, transform, quality))
 }
 
 fn layer_pixmap(rect: Rect) -> Option<(Pixmap, [i32; 2])> {
@@ -1087,6 +1177,55 @@ fn finite_bounds(rect: Rect) -> Option<Rect> {
 
 fn at_origin(transform: Transform, [x, y]: [i32; 2]) -> Transform {
 	transform.post_translate(-(x as f32), -(y as f32))
+}
+
+fn pixel_aligned_pattern_placement(
+	rect: Rect,
+	[width, height]: [u32; 2],
+	origin: Transform,
+	transform: Transform,
+	device: Transform,
+) -> Option<Transform> {
+	// Keep the original operation order for placements that need resampling.
+	// Only divide the transformed edges last when their device extents are
+	// exactly the raster dimensions, not merely rounded to them in f32.
+	let sx = f64::from(device.sx);
+	let sy = f64::from(device.sy);
+	if origin.has_skew()
+		|| transform.has_skew()
+		|| f64::from(transform.sx) * f64::from(origin.sx) != sx
+		|| f64::from(transform.sy) * f64::from(origin.sy) != sy
+		|| sx * f64::from(rect.w) != f64::from(width)
+		|| sy * f64::from(rect.h) != f64::from(height)
+	{
+		return None;
+	}
+	let placement = Transform::from_row(
+		(f64::from(origin.sx) * f64::from(rect.w) / f64::from(width)) as f32,
+		0.0,
+		0.0,
+		(f64::from(origin.sy) * f64::from(rect.h) / f64::from(height)) as f32,
+		origin.tx,
+		origin.ty,
+	);
+	matches!(pattern_quality(transform.pre_concat(placement)), FilterQuality::Nearest)
+		.then_some(placement)
+}
+
+fn pattern_quality(device: Transform) -> FilterQuality {
+	if device.has_skew() {
+		FilterQuality::Bicubic
+	} else if device.sx == 1.0
+		&& device.sy == 1.0
+		&& device.tx.is_finite()
+		&& device.ty.is_finite()
+		&& device.tx == device.tx.trunc()
+		&& device.ty == device.ty.trunc()
+	{
+		FilterQuality::Nearest
+	} else {
+		FilterQuality::Bilinear
+	}
 }
 
 fn pixel_scale(transform: Transform) -> Vec2 {
@@ -1171,8 +1310,9 @@ mod tests {
 	use stencil_svg::{
 		Color, ColorGlyph, Filter, FilterKind, FilterPrimitive, Font, LinearGradient, Options,
 		PaintOrder, Pixels, RadialGradient, RasterImage, TextFlow, TypesetGlyph, TypesetMetrics,
-		TypesetSpan, Typesetter, WriteOptions, xml,
+		TypesetSpan, Typesetter, WriteOptions,
 	};
+	use stencil_xml as xml;
 	use tiny_skia::PathSegment;
 
 	use super::*;
@@ -1182,7 +1322,8 @@ mod tests {
 	fn backend_path_conversion_preserves_contours_and_curves() {
 		let mut path = PathBuilder::default();
 		path.parse("M1 2L3 4Q5 6 7 8C9 10 11 12 13 14ZM15 16L17 18");
-		let skia = skia_path(&path.segs).unwrap();
+		let path = path.finish().unwrap();
+		let skia = path.skia_outline().unwrap();
 		let point = |p: Point| Vec2::new(p.x, p.y);
 		let recovered = skia.segments().map(|segment| match segment {
 			PathSegment::MoveTo(p) => Seg::Move(point(p)),
@@ -1191,8 +1332,54 @@ mod tests {
 			PathSegment::CubicTo(c1, c2, p) => Seg::Cubic(point(c1), point(c2), point(p)),
 			PathSegment::Close => Seg::Close,
 		});
-		assert!(recovered.eq(path.segs));
-		assert!(skia_path(&[]).is_none());
+		assert!(recovered.eq(path.segs().iter().copied()));
+	}
+
+	#[test]
+	fn shared_geometry_strokes_match_uncached_strokes_across_styles_and_scales() {
+		let black = Paint::Color(Color::Rgb(Rgb8::BLACK));
+		let Node::Path(mut path) = shape(rect(0.0, 0.0, 24.0, 26.0), black.clone()) else {
+			unreachable!();
+		};
+		let mut contour = PathBuilder::default();
+		contour.parse("M2 25Q8 2 17 20L19 4L23 24");
+		path.data = contour.finish().unwrap();
+
+		let miter = StrokeStyle { width: 3.0, miter_limit: 10.0, ..Default::default() };
+		let short_miter = StrokeStyle { miter_limit: 1.0, ..miter.clone() };
+		let dash = StrokeStyle { dash: Some((Arc::from([5.0, 3.0]), 1.25)), ..miter };
+		let shifted_dash = StrokeStyle { dash: Some((Arc::from([5.0, 3.0]), 2.5)), ..miter };
+		let identity = Transform::identity();
+		let large = Transform::from_scale(1.5, 1.5);
+		let small = Transform::from_scale(0.125, 0.125);
+		let renderer = Renderer::new(Rgb8::BLACK);
+		let outline = path.data.skia_outline().unwrap();
+		let mut actual = Pixmap::new(48, 48).unwrap();
+		let mut expected = Pixmap::new(48, 48).unwrap();
+		for (style, transform) in [
+			(&miter, identity),
+			(&short_miter, identity),
+			(&miter, identity),
+			(&dash, identity),
+			(&shifted_dash, identity),
+			(&dash, large),
+			(&dash, small),
+			(&dash, large),
+			(&dash, identity),
+		] {
+			actual.data_mut().fill(0);
+			expected.data_mut().fill(0);
+			let stroke = Stroke { paint: black.clone(), opacity: 1.0, style: style.clone() };
+			renderer.stroke_path(&path, &stroke, true, transform, &mut actual.as_mut());
+			expected.stroke_path(
+				&outline,
+				&SkiaPaint::default(),
+				&style.skia_stroke(),
+				transform,
+				None,
+			);
+			assert_eq!(actual.data(), expected.data(), "{style:?} at {transform:?}");
+		}
 	}
 
 	fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -1202,16 +1389,20 @@ mod tests {
 	fn shape(bounds: Rect, paint: Paint) -> Node {
 		let mut data = PathBuilder::default();
 		data.rect(bounds.x, bounds.y, bounds.w, bounds.h, 0.0, 0.0);
+		let data = data.finish().unwrap();
+		let fill = Fill { paint, opacity: 1.0, rule: FillRule::NonZero };
+		let axis_raster = stencil_svg::AxisRaster::classify(&data, Some(&fill), None);
 		Node::Path(Box::new(PathNode {
-			id:                  String::new(),
-			visible:             true,
-			fill:                Some(Fill { paint, opacity: 1.0, rule: FillRule::NonZero }),
-			stroke:              None,
-			paint_order:         Default::default(),
-			rendering_mode:      ShapeRendering::CrispEdges,
-			data:                data.finish().unwrap(),
-			abs_transform:       Affine2::IDENTITY,
-			bounding_box:        bounds,
+			axis_raster,
+			id: String::new(),
+			visible: true,
+			fill: Some(fill),
+			stroke: None,
+			paint_order: Default::default(),
+			rendering_mode: ShapeRendering::CrispEdges,
+			data,
+			abs_transform: Affine2::IDENTITY,
+			bounding_box: bounds,
 			stroke_bounding_box: bounds,
 		}))
 	}
@@ -1236,6 +1427,40 @@ mod tests {
 
 	fn pixel(pixels: &Pixels, x: u32, y: u32) -> [u8; 4] {
 		pixels.data[(y * pixels.width + x) as usize].0
+	}
+
+	#[test]
+	fn minification_integrates_svg_image_pixels_without_changing_nearest() {
+		let raster = Arc::new(RasterImage::from_pixels(Pixels {
+			width:  8,
+			height: 8,
+			data:   (0..64)
+				.map(|i| {
+					let v = if i % 4 == 0 { 255 } else { 0 };
+					PremulRgba8([v, v, v, 255])
+				})
+				.collect(),
+		}));
+		let draw = |rendering_mode| {
+			let image = ImageNode {
+				id: String::new(),
+				visible: true,
+				size: Size::new(2.0, 2.0),
+				rendering_mode,
+				kind: ImageKind::Raster(Arc::clone(&raster)),
+				abs_transform: Affine2::IDENTITY,
+				bounding_box: rect(0.0, 0.0, 2.0, 2.0),
+			};
+			pixels(group(vec![Node::Image(Box::new(image))]), 2, 2)
+		};
+		let smooth = draw(ImageRendering::HighQuality);
+		let nearest = draw(ImageRendering::Pixelated);
+		for y in 0..2 {
+			for x in 0..2 {
+				assert_eq!(pixel(&smooth, x, y), [64, 64, 64, 255]);
+				assert_eq!(pixel(&nearest, x, y), [0, 0, 0, 255]);
+			}
+		}
 	}
 
 	#[test]
@@ -1450,10 +1675,11 @@ mod tests {
 
 	fn gradient() -> BaseGradient {
 		BaseGradient {
-			id:            String::new(),
-			transform:     Affine2::IDENTITY,
-			spread_method: SpreadMethod::Pad,
-			stops:         vec![
+			id:                  String::new(),
+			transform:           Affine2::IDENTITY,
+			spread_method:       SpreadMethod::Pad,
+			color_interpolation: ColorInterpolation::SRGB,
+			stops:               vec![
 				Stop { offset: 0.0, color: Color::Rgb(Rgb8([255, 0, 0])), opacity: 1.0 },
 				Stop { offset: 1.0, color: Color::Rgb(Rgb8([0, 0, 255])), opacity: 1.0 },
 			],
@@ -1483,6 +1709,36 @@ mod tests {
 		assert_eq!(pixel(&pm, 2, 0), [0, 0, 255, 255]);
 		assert_eq!(pixel(&pm, 3, 1), [255, 0, 0, 255]);
 		assert_eq!(pixel(&pm, 5, 1), [0, 0, 255, 255]);
+	}
+
+	#[test]
+	fn inherited_gradient_space_changes_color_but_not_straight_alpha() {
+		let tree = Tree::from_str(
+			r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="2">
+				<defs>
+					<linearGradient id="gamma">
+						<stop stop-color="red" stop-opacity="0"/>
+						<stop offset="1" stop-color="blue"/>
+					</linearGradient>
+					<g style="color-interpolation:linearRGB">
+						<linearGradient id="linear" href="#gamma"/>
+					</g>
+				</defs>
+				<rect width="9" height="1" fill="url(#gamma)"/>
+				<rect y="1" width="9" height="1" fill="url(#linear)"/>
+			</svg>"##,
+			&Options::default(),
+		)
+		.unwrap();
+		let image = rasterize(&tree, &RasterOptions::default()).unwrap();
+		for (y, channel) in [(0, 64u8), (1, 94u8)] {
+			for (actual, expected) in pixel(&image, 4, y)
+				.into_iter()
+				.zip([channel, 0, channel, 128])
+			{
+				assert!(actual.abs_diff(expected) <= 1, "{y}: {actual} vs {expected}");
+			}
+		}
 	}
 
 	fn clip(bounds: Rect, transform: Affine2, clip_path: Option<Arc<ClipPath>>) -> Arc<ClipPath> {
@@ -1627,6 +1883,41 @@ mod tests {
 			.sum();
 		let quarter = 10 * 5 * 255 / 4;
 		assert!(coverage.abs_diff(quarter) < quarter / 10, "{coverage} vs {quarter}");
+	}
+
+	#[test]
+	fn matching_pattern_resolution_keeps_identity_placement() {
+		let mut pattern = Pattern {
+			id:        String::new(),
+			transform: Affine2::from_scale(Vec2::new(41.0, 1.0)),
+			rect:      rect(0.0, 0.0, 1.0, 1.0),
+			root:      group([solid(rect(0.0, 0.0, 0.5, 1.0), [0, 255, 0])]),
+		};
+		let (_, placement) = Renderer::new(Rgb8::BLACK)
+			.pattern_tile(&pattern, Transform::identity())
+			.unwrap();
+		assert_eq!(placement, Transform::identity());
+		assert!(matches!(pattern_quality(placement), FilterQuality::Nearest));
+
+		// The same integral period needs the original placement once its
+		// phase shifts off the device grid.
+		pattern.rect.x = 0.125;
+		let (_, placement) = Renderer::new(Rgb8::BLACK)
+			.pattern_tile(&pattern, Transform::identity())
+			.unwrap();
+		assert_eq!(placement.tx, 5.125);
+		assert_eq!(placement.sx, 41.0 * (1.0 / 41.0));
+	}
+
+	#[test]
+	fn pattern_sampling_uses_device_offsets_and_axes() {
+		let placement = Transform::from_row(0.5, 0.0, 0.0, 1.0, 0.25, 0.0);
+		let device = Transform::from_scale(2.0, 1.0).pre_concat(placement);
+		assert!(matches!(pattern_quality(device), FilterQuality::Bilinear));
+		let device = Transform::from_row(2.0, 0.0, 0.0, 1.0, 0.5, 0.0).pre_concat(placement);
+		assert!(matches!(pattern_quality(device), FilterQuality::Nearest));
+		let device = Transform::from_row(2.0, 0.0, 0.25, 1.0, 0.5, 0.0).pre_concat(placement);
+		assert!(matches!(pattern_quality(device), FilterQuality::Bicubic));
 	}
 
 	#[test]

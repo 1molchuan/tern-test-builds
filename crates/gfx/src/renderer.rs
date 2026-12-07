@@ -188,6 +188,18 @@ pub enum Op {
 		clear:   Option<PremulRgba>,
 		draws:   Vec<Draw>,
 	},
+	/// A destination-reading composite. Copies just the affected texels
+	/// to `scratch` before drawing back into `target`.
+	Blend {
+		target:  Tex,
+		extent:  [u32; 2],
+		globals: u32,
+		scratch: Tex,
+		rect:    [u32; 4],
+		source:  Tex,
+		mode:    BlendMode,
+		comp:    u32,
+	},
 	/// Full-target filter pass: the built-in filter shader, or a registered
 	/// filter's (`kind`).
 	Filter {
@@ -197,6 +209,15 @@ pub enum Op {
 		src:    Tex,
 		aux:    Tex,
 		kind:   Option<FilterKind>,
+	},
+	/// One graph primitive over a cleared pooled image.
+	Graph {
+		target:  Tex,
+		extent:  [u32; 2],
+		scissor: [u32; 4],
+		params:  u32,
+		src:     Tex,
+		aux:     Tex,
 	},
 	/// Texel copy of `src`'s top-left `extent` into `dst`.
 	Copy { src: Tex, dst: Tex, extent: [u32; 2] },
@@ -336,6 +357,7 @@ pub struct ImageEntry {
 	/// Texel size.
 	pub size:    [u32; 2],
 	pub format:  Format,
+	mips:        u32,
 	/// Bumped by [`Renderer::update_image`] each time it rewrites texels:
 	/// content hashes name an image by id and version
 	/// ([`crate::damage::image_hash`]).
@@ -345,7 +367,15 @@ pub struct ImageEntry {
 impl ImageEntry {
 	/// Texel bytes.
 	fn bytes(&self) -> u64 {
-		u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(self.format.texel_bytes())
+		let [mut w, mut h] = self.size;
+		let bpp = u64::from(self.format.texel_bytes());
+		let mut bytes = u64::from(w) * u64::from(h) * bpp;
+		for _ in 1..self.mips {
+			w = (w / 2).max(1);
+			h = (h / 2).max(1);
+			bytes += u64::from(w) * u64::from(h) * bpp;
+		}
+		bytes
 	}
 }
 
@@ -377,11 +407,11 @@ impl FreeImages {
 	}
 
 	/// Takes the most recently freed image of `size` and `format`.
-	fn take(&mut self, size: [u32; 2], format: Format) -> Option<ImageEntry> {
+	fn take(&mut self, size: [u32; 2], format: Format, mips: u32) -> Option<ImageEntry> {
 		let i = self
 			.entries
 			.iter()
-			.rposition(|e| e.size == size && e.format == format)?;
+			.rposition(|e| e.size == size && e.format == format && e.mips == mips)?;
 		let entry = self.entries.remove(i)?;
 		self.bytes -= entry.bytes();
 		Some(entry)
@@ -405,8 +435,11 @@ pub struct Raster {
 	image:              gpu::Pipeline,
 	shadow:             gpu::Pipeline,
 	comp_normal:        gpu::Pipeline,
-	comp_multiply:      gpu::Pipeline,
+	comp_blend:         gpu::Pipeline,
+	comp_source_out:    gpu::Pipeline,
 	comp_screen:        gpu::Pipeline,
+	comp_exclusion:     gpu::Pipeline,
+	comp_xor:           gpu::Pipeline,
 	comp_knockout:      gpu::Pipeline,
 	comp_mask:          gpu::Pipeline,
 	comp_plus:          gpu::Pipeline,
@@ -426,6 +459,8 @@ pub struct Pipelines {
 	/// [`main_entries`]), then the texture a draw samples
 	/// ([`TEXTURE_GROUP`]).
 	pub(crate) main_layout:   gpu::Layout,
+	/// The main layout plus a bounded destination texture for shader blends.
+	blend_layout:             gpu::Layout,
 	/// The bindings of the filter pipelines: the pass's parameters, the
 	/// sampler and the data rows ([`FILTER_GROUP`]), then its source and
 	/// auxiliary textures (a [`TEXTURE_GROUP`] each).
@@ -463,6 +498,7 @@ type Built<V> = Arc<OnceLock<V>>;
 /// [`Pipelines::prepare_drawable`]).
 #[derive(Debug, Default)]
 struct Warm {
+	graph:   OnceLock<gpu::Pipeline>,
 	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
 	/// count and whether they blend over.
 	copies:  Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
@@ -951,6 +987,10 @@ impl Pipelines {
 			label:  "stencil main",
 			groups: &[&MAIN_GROUP[..main_entries(device)], &TEXTURE_GROUP],
 		});
+		let blend_layout = device.layout(&LayoutDesc {
+			label:  "stencil blend",
+			groups: &[&MAIN_GROUP[..main_entries(device)], &TEXTURE_GROUP, &TEXTURE_GROUP],
+		});
 		let filter_layout = device.layout(&LayoutDesc {
 			label:  "stencil filter",
 			groups: &[&FILTER_GROUP, &TEXTURE_GROUP, &TEXTURE_GROUP],
@@ -965,15 +1005,24 @@ impl Pipelines {
 			),
 		);
 		let sampler = device.sampler(&SamplerDesc {
-			label: "stencil linear",
+			label: "stencil trilinear",
 			filter: gpu::Filter::Linear,
+			mips: gpu::Filter::Linear,
 			..Default::default()
 		});
-		let base =
-			Raster::new(device, &main_layout, &filter_layout, &filter_module, TARGET_FORMAT, 1);
+		let base = Raster::new(
+			device,
+			&main_layout,
+			&blend_layout,
+			&filter_layout,
+			&filter_module,
+			TARGET_FORMAT,
+			1,
+		);
 		#[cfg_attr(not(target_os = "ios"), expect(unused_mut, reason = "iOS adds its drawables"))]
 		let mut pipes = Self {
 			main_layout,
+			blend_layout,
 			filter_layout,
 			filter_module,
 			base,
@@ -1047,6 +1096,42 @@ impl Pipelines {
 			.unwrap_or(&self.base.filter)
 	}
 
+	pub(crate) fn graph_filter(&self, device: &gpu::Device) -> &gpu::Pipeline {
+		self.warm.graph.get_or_init(|| {
+			let label = "stencil filter graph";
+			let module = shader(
+				device,
+				label,
+				concat!(
+					include_str!("shaders/filter_common.wgsl"),
+					"\n",
+					include_str!("shaders/blend.wgsl"),
+					"\n",
+					include_str!("shaders/turbulence_common.wgsl"),
+					"\n",
+					include_str!("shaders/filter_graph.wgsl"),
+					"\n",
+					include_str!("shaders/filter_graph_spatial.wgsl"),
+				),
+			);
+			device.pipeline(
+				&Spec {
+					label,
+					layout: &self.filter_layout,
+					module: &module,
+					vs: "vs_full",
+					fs: "fs_graph",
+					format: TARGET_FORMAT,
+					blend: None,
+					topology: Topology::Triangles,
+					samples: 1,
+					pathless: false,
+				}
+				.desc(),
+			)
+		})
+	}
+
 	/// The pipelines of [`Op::Pass`]es: the multisampled ones while MSAA is
 	/// on.
 	pub(crate) fn passes(&self) -> &Raster {
@@ -1066,9 +1151,18 @@ impl Pipelines {
 	/// at `samples` samples ([`Self::drawable`]), unless they are.
 	fn prepare_drawable(&mut self, device: &gpu::Device, format: Format, samples: u32) {
 		if self.raster(format, samples).is_none() {
-			let p = (&self.main_layout, &self.filter_layout, &self.filter_module);
 			let mut raster = slot(&self.warm.rasters, (format, samples))
-				.get_or_init(|| Raster::new(device, p.0, p.1, p.2, format, samples))
+				.get_or_init(|| {
+					Raster::new(
+						device,
+						&self.main_layout,
+						&self.blend_layout,
+						&self.filter_layout,
+						&self.filter_module,
+						format,
+						samples,
+					)
+				})
 				.clone();
 			// Paint kinds registered since the warm-up built it.
 			raster.sync_paints(device, &self.main_layout);
@@ -1114,7 +1208,8 @@ impl Pipelines {
 				return;
 			}
 			let device = device.clone();
-			let (main, filter) = (self.main_layout.clone(), self.filter_layout.clone());
+			let (main, blend, filter) =
+				(self.main_layout.clone(), self.blend_layout.clone(), self.filter_layout.clone());
 			let module = self.filter_module.clone();
 			stencil_thread::pool(stencil_thread::Qos::Utility).spawn(move || {
 				let _span = tracing::debug_span!(
@@ -1127,7 +1222,8 @@ impl Pipelines {
 					slot.get_or_init(|| copy_pipeline(&device, &filter, &module, format, over, 1));
 				}
 				for (slot, format) in drawables {
-					slot.get_or_init(|| Raster::new(&device, &main, &filter, &module, format, 1));
+					slot
+						.get_or_init(|| Raster::new(&device, &main, &blend, &filter, &module, format, 1));
 				}
 			});
 		}
@@ -1178,6 +1274,7 @@ impl Raster {
 	fn new(
 		device: &gpu::Device,
 		main_layout: &gpu::Layout,
+		blend_layout: &gpu::Layout,
 		filter_layout: &gpu::Layout,
 		filter_module: &gpu::Shader,
 		format: Format,
@@ -1199,6 +1296,8 @@ impl Raster {
 				include_str!("shaders/shape_data.wgsl"),
 				"\n",
 				include_str!("shaders/common.wgsl"),
+				"\n",
+				include_str!("shaders/blend.wgsl"),
 				"\n",
 				include_str!("shaders/composite.wgsl")
 			),
@@ -1233,11 +1332,23 @@ impl Raster {
 			// `fs_comp_blit` reads neither override, so it takes no values.
 			pathless: false,
 		};
-		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
-		let comp_multiply =
-			comp("stencil comp multiply", [Factor::Dst, Factor::OneMinusSrcAlpha], false);
+		let comp_blend = Spec {
+			label: "stencil comp css blend",
+			layout: blend_layout,
+			fs: "fs_comp_blend",
+			..comp_normal
+		};
+		let comp_source_out = Spec {
+			label: "stencil comp source-out",
+			fs: "fs_comp_source_out",
+			blend: None,
+			..comp_blend
+		};
 		// Screen: Cs + Cd - Cs*Cd, exact on premultiplied values.
 		let comp_screen = comp("stencil comp screen", [Factor::OneMinusDst, Factor::One], false);
+		// Exclusion: Cs + Cd - 2*Cs*Cd, also exact on premultiplied values.
+		let comp_exclusion =
+			comp("stencil comp exclusion", [Factor::OneMinusDst, Factor::OneMinusSrc], false);
 		// Destination-out and plus act on alpha like on color.
 		let comp_both = |label, both: [Factor; 2]| Spec {
 			label,
@@ -1258,6 +1369,8 @@ impl Raster {
 		let comp_mask = comp_both("stencil comp destination-in", [Factor::Zero, Factor::SrcAlpha]);
 		// Plus: Cs + Cd (the unorm target clamps).
 		let comp_plus = comp_both("stencil comp plus", [Factor::One, Factor::One]);
+		let comp_xor =
+			comp_both("stencil comp xor", [Factor::OneMinusDstAlpha, Factor::OneMinusSrcAlpha]);
 		let prim = |pathless| Spec {
 			label: if pathless {
 				"stencil prim pathless"
@@ -1322,8 +1435,11 @@ impl Raster {
 			image,
 			shadow,
 			comp_normal,
-			comp_multiply,
+			comp_blend,
+			comp_source_out,
 			comp_screen,
+			comp_exclusion,
+			comp_xor,
 			comp_knockout,
 			comp_mask,
 			comp_plus,
@@ -1341,8 +1457,11 @@ impl Raster {
 			image,
 			shadow,
 			comp_normal,
-			comp_multiply,
+			comp_blend,
+			comp_source_out,
 			comp_screen,
+			comp_exclusion,
+			comp_xor,
 			comp_knockout,
 			comp_mask,
 			comp_plus,
@@ -1362,8 +1481,11 @@ impl Raster {
 			image,
 			shadow,
 			comp_normal,
-			comp_multiply,
+			comp_blend,
+			comp_source_out,
 			comp_screen,
+			comp_exclusion,
+			comp_xor,
 			comp_knockout,
 			comp_mask,
 			comp_plus,
@@ -1409,11 +1531,14 @@ impl Raster {
 			Pipe::Image => &self.image,
 			Pipe::Shadow => &self.shadow,
 			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
-			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
+			Pipe::Comp(BlendMode::SourceOut) => &self.comp_source_out,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
+			Pipe::Comp(BlendMode::Exclusion) => &self.comp_exclusion,
+			Pipe::Comp(BlendMode::Xor) => &self.comp_xor,
 			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,
 			Pipe::Comp(BlendMode::DestinationIn) => &self.comp_mask,
 			Pipe::Comp(BlendMode::Plus) => &self.comp_plus,
+			Pipe::Comp(_) => &self.comp_blend,
 			Pipe::Paint(kind) => self.paints.get(kind.slot()).unwrap_or(&self.prim),
 		}
 	}
@@ -1585,52 +1710,77 @@ impl Shared {
 	}
 
 	/// [`Renderer::upload_image`].
-	pub(crate) fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
+	pub(crate) fn upload_image(
+		&mut self,
+		gpu: &Gpu,
+		image: &ImageData,
+		mipmaps: crate::image::Mipmaps,
+	) -> ImageId {
+		self.upload_pixels(gpu, [image.width, image.height], image.format, &image.bytes, mipmaps)
+	}
+
+	pub(crate) fn upload_pixels(
+		&mut self,
+		gpu: &Gpu,
+		[width, height]: [u32; 2],
+		image_format: ImageFormat,
+		pixels: &[u8],
+		mipmaps: crate::image::Mipmaps,
+	) -> ImageId {
 		self.drain_retired_images();
-		let _span =
-			tracing::trace_span!("upload_image", width = image.width, height = image.height).entered();
-		let bpp = image.format.bytes_per_pixel();
-		let format = match image.format {
+		let _span = tracing::trace_span!("upload_image", width, height).entered();
+		let bpp = image_format.bytes_per_pixel();
+		let format = match image_format {
 			ImageFormat::Rgba8Premul => Format::Rgba8,
 			ImageFormat::A8 => Format::R8,
 		};
-		let w = image.width.clamp(1, self.max_dim);
-		let h = image.height.clamp(1, self.max_dim);
-		let mut entry = self.free_images.take([w, h], format).unwrap_or_else(|| {
-			let texture = gpu.device.texture(&TextureDesc::new(
-				"stencil image",
-				format,
-				[w, h],
-				Uses::SAMPLED | Uses::COPY_DST,
-			));
-			let bind = self.pipes.texture_bind(&gpu.device, &texture);
-			ImageEntry { texture, bind, a8: false, size: [w, h], format, version: 0 }
-		});
-		entry.a8 = image.format == ImageFormat::A8;
+		let w = width.clamp(1, self.max_dim);
+		let h = height.clamp(1, self.max_dim);
+		let size = [w, h];
+		let mips = if mipmaps == crate::image::Mipmaps::None {
+			1
+		} else {
+			stencil_color::sampling::mip_count(size)
+		};
+		let mut entry = self
+			.free_images
+			.take(size, format, mips)
+			.unwrap_or_else(|| {
+				let texture = gpu.device.texture(&TextureDesc {
+					mips,
+					..TextureDesc::new("stencil image", format, size, Uses::SAMPLED | Uses::COPY_DST)
+				});
+				let bind = self.pipes.texture_bind(&gpu.device, &texture);
+				ImageEntry { texture, bind, a8: false, size, format, mips, version: 0 }
+			});
+		entry.a8 = image_format == ImageFormat::A8;
 		let row = w as usize * bpp;
 		let len = row * h as usize;
 		// Texels as given when they fit; else cropped to the size limit and
 		// zero-padded where short.
-		let bytes = if image.width == w && image.bytes.len() >= len {
-			Cow::Borrowed(&image.bytes[..len])
+		let bytes = if width == w && pixels.len() >= len {
+			Cow::Borrowed(&pixels[..len])
 		} else {
-			let src_row = image.width as usize * bpp;
+			let src_row = width as usize * bpp;
 			let mut bytes = vec![0u8; len];
 			for y in 0..h as usize {
 				let from = y * src_row;
-				let n = row.min(image.bytes.len().saturating_sub(from));
+				let n = row.min(pixels.len().saturating_sub(from));
 				if n == 0 {
 					break;
 				}
-				bytes[y * row..y * row + n].copy_from_slice(&image.bytes[from..from + n]);
+				bytes[y * row..y * row + n].copy_from_slice(&pixels[from..from + n]);
 			}
 			Cow::Owned(bytes)
 		};
 		gpu.device.write_texture(
 			&entry.texture,
-			&TextureWrite { at: [0, 0], size: [w, h], layer: 0, mip: 0, stride: row as u32 },
+			&TextureWrite { at: [0, 0], size, layer: 0, mip: 0, stride: row as u32 },
 			&bytes,
 		);
+		if mips > 1 {
+			crate::image::upload_mips(&gpu.device, &entry.texture, size, image_format, &bytes);
+		}
 		let id = self.next_image;
 		self.next_image += 1;
 		self.images.insert(id, entry);
@@ -1654,6 +1804,9 @@ impl Shared {
 		let Some(entry) = self.images.get_mut(&id.0) else {
 			return;
 		};
+		if entry.mips > 1 {
+			return;
+		}
 		let bpp = entry.format.texel_bytes() as usize;
 		let r = region.clip_to(entry.size, bpp, pixels.len(), stride);
 		let Ok(bytes_per_row) = u32::try_from(stride) else {
@@ -1697,6 +1850,7 @@ impl Shared {
 			a8: false,
 			size,
 			format: TARGET_FORMAT,
+			mips: 1,
 			version: 0,
 		});
 		id
@@ -1802,6 +1956,7 @@ impl Shared {
 			a8: false,
 			size,
 			format: Format::Bgra8,
+			mips: 1,
 			version: 0,
 		});
 		self.externals.import(id, surface, release);
@@ -1948,6 +2103,7 @@ impl Renderer {
 				Raster::new(
 					&gpu.device,
 					&p.main_layout,
+					&p.blend_layout,
 					&p.filter_layout,
 					&p.filter_module,
 					TARGET_FORMAT,
@@ -2010,14 +2166,22 @@ impl Renderer {
 	}
 
 	/// Uploads an image for [`Scene::image`] / [`Scene::mask`] and
-	/// [`Filter::Displacement`](crate::Filter::Displacement) maps. An image
-	/// freed by [`Self::remove_image`] with the same size and format lends
-	/// its texture, so replacing a raster only writes texels.
+	/// [`Filter::Displacement`](crate::Filter::Displacement) maps. This
+	/// uploads only level zero so later region updates write just that region.
+	/// A freed image of the same layout can lend its texture.
 	pub fn upload_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
 		// Writes and side renders follow the drawn frame's passes, as they would
 		// once submitted.
 		self.settle(gpu);
-		shared_mut(&mut self.sh).upload_image(gpu, image)
+		shared_mut(&mut self.sh).upload_image(gpu, image, crate::image::Mipmaps::None)
+	}
+
+	/// Uploads static pixels and a complete mip chain for
+	/// [`crate::Sampling::HighQuality`]. Replace the image rather than using
+	/// [`Self::update_image`] to change its pixels.
+	pub fn upload_mipmapped_image(&mut self, gpu: &Gpu, image: &ImageData) -> ImageId {
+		self.settle(gpu);
+		shared_mut(&mut self.sh).upload_image(gpu, image, crate::image::Mipmaps::Immutable)
 	}
 
 	/// Rewrites `region` of uploaded image `id` in place from `pixels`: rows
@@ -2031,8 +2195,8 @@ impl Renderer {
 	/// The region is clipped to the image's texture (an upload beyond the
 	/// GPU's size limit was cropped) and to the rows `pixels` holds in full
 	/// ([`ImageRegion::clip_to`]). Nothing happens when `id` was removed or
-	/// imported (`import_image`, macOS: its texels are not ours to write),
-	/// nothing of the region is left, or `stride` is shorter than a row.
+	/// imported (`import_image`, macOS), has mip levels, nothing of the region
+	/// is left, or `stride` is shorter than a row.
 	pub fn update_image(
 		&mut self,
 		gpu: &Gpu,
@@ -3189,25 +3353,63 @@ impl Renderer {
 	) -> crate::Image {
 		let w = width_px.clamp(1, self.sh.max_dim);
 		let h = height_px.clamp(1, self.sh.max_dim);
-		let _span = tracing::trace_span!("render_to_image", width = w, height = h).entered();
-		let mut out =
-			crate::Image { width: w, height: h, pixels: vec![Rgba8::TRANSPARENT; (w * h) as usize] };
-		let Some((commands, i, rendered)) =
-			self.side_render(gpu, scene, glyphs, [w, h], scale, clear)
-		else {
-			return out;
+		let pixels = match self.read_scene_rgba(gpu, scene, glyphs, [w, h], scale, clear) {
+			Some(texels) => {
+				let mut pixels = Rgba8::vec_from_bytes(texels);
+				for pixel in &mut pixels {
+					*pixel = PremulRgba8(pixel.0).unpremultiply();
+				}
+				pixels
+			},
+			None => vec![Rgba8::TRANSPARENT; (w * h) as usize],
 		};
-		self.submit_side_render(gpu, commands, i, rendered);
-		let Some(frame) = self.scratch[i].canvas.frame_texture() else {
-			return out;
-		};
-		let _span = tracing::trace_span!("readback").entered();
-		let texels = gpu.device.read_texture(frame, [0, 0, w, h]);
-		let texels: &[PremulRgba8] = bytemuck::cast_slice(&texels);
-		for (pixel, texel) in out.pixels.iter_mut().zip(texels) {
-			*pixel = texel.unpremultiply();
+		crate::Image { width: w, height: h, pixels }
+	}
+
+	/// Reads a side render's exact premultiplied RGBA pixels, in row order.
+	/// Returns `None` if the size is unsupported or the GPU could not render
+	/// or read the frame. Unlike [`Self::render_to_image`], never clamps the
+	/// dimensions or substitutes transparent pixels for a failed frame.
+	#[cfg(native)]
+	pub fn render_to_premul_rgba(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		size: [u32; 2],
+		scale: f32,
+		clear: Rgba,
+	) -> Option<Vec<PremulRgba8>> {
+		if !size
+			.into_iter()
+			.all(|side| (1..=self.sh.max_dim).contains(&side))
+			|| gpu.lost()
+		{
+			return None;
 		}
-		out
+		let mark = gpu.device.faults().mark();
+		let failures = gpu.failures();
+		let texels = self.read_scene_rgba(gpu, scene, glyphs, size, scale, clear)?;
+		(gpu.device.faults().mark() == mark && gpu.failures() == failures && !gpu.lost())
+			.then(|| PremulRgba8::vec_from_bytes(texels))
+	}
+
+	#[cfg(native)]
+	fn read_scene_rgba(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		[w, h]: [u32; 2],
+		scale: f32,
+		clear: Rgba,
+	) -> Option<Vec<u8>> {
+		let _span = tracing::trace_span!("render_to_image", width = w, height = h).entered();
+		let (commands, i, rendered) = self.side_render(gpu, scene, glyphs, [w, h], scale, clear)?;
+		self.submit_side_render(gpu, commands, i, rendered);
+		let frame = self.scratch[i].canvas.frame_texture()?;
+		let _span = tracing::trace_span!("readback").entered();
+		gpu.device.try_read_texture(frame, [0, 0, w, h])
 	}
 }
 

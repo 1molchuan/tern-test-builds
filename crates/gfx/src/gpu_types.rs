@@ -97,7 +97,7 @@ pub struct Globals {
 	/// Edge coverage ramp slope per device px (`edge_cov` in
 	/// `common.wgsl`; [`crate::Renderer::set_options`]).
 	pub edge:     f32,
-	/// Device-pixel offset of the content viewport within the drawable.
+	/// Device-pixel offset of the content viewport (or blend snapshot).
 	pub viewport: Vec2,
 }
 
@@ -117,7 +117,8 @@ pub struct Prim {
 	pub p0:    [f32; 4],
 	/// Kind-specific parameters.
 	pub p1:    [f32; 4],
-	/// Solid color.
+	/// Solid color, or raw `(repeat_x, repeat_y, gap_x, gap_y)` lanes for a
+	/// tiled image.
 	pub color: PremulRgba,
 	/// One of [`kind`], with the corner exponent in the high bits for the
 	/// rounded-rect kinds ([`kind::corners`]).
@@ -152,7 +153,7 @@ pub struct Comp {
 	/// Mask geometry (local): linear `x0 y0 x1 y1` or radial `cx cy rx ry`.
 	pub mask:   [f32; 4],
 	/// Opacity, mode, clip data index (-1 none), mask kind (0 none, 1 linear, 2
-	/// radial, 3 conic).
+	/// radial, 3 conic) or the negative of a standalone image's sampling mode.
 	pub params: [f32; 4],
 	/// Used-extent / texture-size ratio (xy), mask stop data index, mask stop
 	/// count.

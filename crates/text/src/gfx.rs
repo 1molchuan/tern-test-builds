@@ -10,7 +10,8 @@ use crate::{FontSystem, GlyphBitmap, GlyphKey};
 /// dynamic call per atlas miss.
 impl stencil_gfx::GlyphSource for FontSystem {
 	fn rasterize(&mut self, key: AtlasKey) -> Option<GlyphImage> {
-		Self::rasterize(self, GlyphKey(key.0)).map(glyph_image)
+		let key = GlyphKey(key.0);
+		Self::rasterize(self, key).map(|bitmap| glyph_image(key, bitmap))
 	}
 
 	#[cfg(coretext)]
@@ -25,7 +26,15 @@ impl stencil_gfx::GlyphSource for FontSystem {
 }
 
 /// Maps an internal [`GlyphBitmap`] to the renderer-facing [`GlyphImage`].
-fn glyph_image(bitmap: GlyphBitmap) -> GlyphImage {
+fn glyph_image(key: GlyphKey, mut bitmap: GlyphBitmap) -> GlyphImage {
+	if bitmap.color && key.wants_alpha_only() {
+		let len = bitmap.data.len() / 4;
+		for i in 0..len {
+			bitmap.data[i] = bitmap.data[4 * i + 3];
+		}
+		bitmap.data.truncate(len);
+		bitmap.color = false;
+	}
 	GlyphImage {
 		width:  bitmap.width,
 		height: bitmap.height,
@@ -71,7 +80,7 @@ impl FontSystem {
 				key.bin(),
 				key.mask(),
 			)
-			.map(glyph_image)
+			.map(|bitmap| glyph_image(key, bitmap))
 		};
 
 		let pool = pool(Qos::Interactive);

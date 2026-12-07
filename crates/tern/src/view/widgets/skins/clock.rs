@@ -18,7 +18,7 @@
 
 use jiff::{Zoned, tz::TimeZone};
 use stencil_i18n::tr;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{Cx, Face, StyleDef, reading};
 use crate::view::widgets::{draw::Tree, tree::El};
@@ -115,7 +115,7 @@ fn dial(h: i8, m: i8) -> El {
 	let ticks = [0.0, 90.0, 180.0, 270.0].map(|deg| {
 		let (x1, y1) = point(deg, 5.0);
 		let (x2, y2) = point(deg, 5.9);
-		El::new(Tag::Line, "wg-clock-tick")
+		El::new(Tag::SvgElement(SvgElement::Line), "wg-clock-tick")
 			.attr("x1", x1)
 			.attr("y1", y1)
 			.attr("x2", x2)
@@ -124,7 +124,7 @@ fn dial(h: i8, m: i8) -> El {
 	El::svg("wg-clock-dial", 16.0, 16.0)
 		.class_if("night", night)
 		.kid(
-			El::new(Tag::Circle, "wg-clock-rim")
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-clock-rim")
 				.attr("cx", "8")
 				.attr("cy", "8")
 				.attr("r", "7.1"),
@@ -133,7 +133,7 @@ fn dial(h: i8, m: i8) -> El {
 		.kid(hand("wg-clock-hh", f64::from(h % 12) * 30.0 + minutes * 0.5, 3.7))
 		.kid(hand("wg-clock-mh", minutes * 6.0, 5.4))
 		.kid(
-			El::new(Tag::Circle, "wg-clock-pin")
+			El::new(Tag::SvgElement(SvgElement::Circle), "wg-clock-pin")
 				.attr("cx", "8")
 				.attr("cy", "8")
 				.attr("r", "1.1"),
@@ -144,7 +144,7 @@ fn dial(h: i8, m: i8) -> El {
 /// turned `deg` degrees clockwise from twelve.
 fn hand(class: &str, deg: f64, len: f64) -> El {
 	let (x, y) = point(deg, len);
-	El::new(Tag::Line, class)
+	El::new(Tag::SvgElement(SvgElement::Line), class)
 		.attr("x1", "8")
 		.attr("y1", "8")
 		.attr("x2", x)

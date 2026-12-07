@@ -185,7 +185,7 @@ pub fn fallback(
 /// The regular face of installed family `family` when it maps `ch` with
 /// color glyphs or without, as `color` asks.
 fn family_face(fonts: &mut FontSystem, family: &str, ch: char, color: bool) -> Option<FaceId> {
-	let (face, _) = super::system(fonts, family, 400.0, false)?;
+	let (face, _) = super::system(fonts, family, 400.0, false, 100.0)?;
 	let face_ref = &mut fonts.faces[face as usize];
 	(face_ref.color == color && face_ref.glyph(ch) != 0).then_some(face)
 }

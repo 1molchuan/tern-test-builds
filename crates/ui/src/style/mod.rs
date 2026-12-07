@@ -58,7 +58,7 @@ mod vars;
 
 use std::{
 	borrow::Cow,
-	cell::{Cell, RefCell},
+	cell::{Cell, OnceCell, RefCell},
 	hash::{Hash, Hasher},
 	rc::{Rc, Weak},
 };
@@ -72,7 +72,7 @@ pub use self::trace::{
 	Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule,
 };
 use self::{
-	cascade::{CascadeInput, WORDS, cascade},
+	cascade::{CascadeInput, LengthReads, Lengths, WORDS, cascade},
 	groups::Values,
 	matching::{
 		AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES, Subject,
@@ -90,11 +90,13 @@ pub use self::{
 	vars::Vars,
 };
 use crate::{
-	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
+	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, SvgElement, Tag,
+	anim,
 	css::{
 		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
 		Length, LengthContext, Property, PseudoElement, Scheme, Value,
 	},
+	font_metrics::{FontSource, LengthMemos, LengthSource},
 	gfx,
 	retention::Styling,
 	text,
@@ -161,6 +163,9 @@ impl Default for NodeStyle {
 /// Cached inputs of an element's style walk.
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
+	/// Parsing SVG `d` is independent of the cascade and of the viewport.
+	/// A `use` instance reuses this hint when it re-cascades its source.
+	svg_path_hint:       OnceCell<Rc<Option<Value>>>,
 	/// Classes in this subtree, this element included. Removals may leave
 	/// bits set; only the absence of a bit rules out descendant selectors.
 	subtree_classes:     u64,
@@ -392,8 +397,7 @@ pub struct ComputedStyle {
 	values:             Values,
 	/// Custom properties in scope.
 	pub vars:           Rc<Vars>,
-	/// Some value read the viewport (`vw`/`vh`, resolved to px like every
-	/// computed length): a resize re-cascades the element
+	/// Some value read viewport units: a resize re-cascades the element
 	/// ([`viewport_changed`]).
 	pub reads_viewport: bool,
 	/// Some declared value picked a `light-dark()` branch (directly or
@@ -401,6 +405,8 @@ pub struct ComputedStyle {
 	/// scheme. An element without one takes an inherited `color-scheme`
 	/// change as a copy instead of a cascade ([`spares`]).
 	pub reads_scheme:   bool,
+	/// Relative lengths that depend on the document root or font selection.
+	length_reads:       LengthReads,
 }
 
 impl Default for ComputedStyle {
@@ -422,6 +428,7 @@ fn initial_now() -> Rc<ComputedStyle> {
 		vars:           Rc::default(),
 		reads_viewport: false,
 		reads_scheme:   false,
+		length_reads:   LengthReads::default(),
 	})
 }
 
@@ -447,10 +454,11 @@ impl ComputedStyle {
 	/// or the parent's change for a map that is the parent's), so a restyle
 	/// does not compare them name by name again.
 	fn differs(&self, other: &Self, vars: VarMask) -> bool {
-		let Self { values, vars: map, reads_viewport, reads_scheme } = self;
+		let Self { values, vars: map, reads_viewport, reads_scheme, length_reads } = self;
 		*values != other.values
 			|| *reads_viewport != other.reads_viewport
 			|| *reads_scheme != other.reads_scheme
+			|| *length_reads != other.length_reads
 			|| (!Rc::ptr_eq(map, &other.vars) && !vars.is_empty())
 	}
 
@@ -460,13 +468,43 @@ impl ComputedStyle {
 		self.values.for_each_difference(&other.values, f);
 	}
 
+	/// The computed writing mode and used inline direction for property mapping.
+	pub(crate) fn writing_axes(&self) -> (Keyword, Keyword) {
+		let mode = self
+			.keyword(Property::WritingMode)
+			.unwrap_or(Keyword::HorizontalTb);
+		let direction = self.keyword(Property::Direction).unwrap_or(Keyword::Ltr);
+		let direction = if direction == Keyword::Rtl
+			&& vertical_writing_mode(mode)
+			&& self.is(Property::TextOrientation, Keyword::Upright)
+		{
+			Keyword::Ltr
+		} else {
+			direction
+		};
+		(mode, direction)
+	}
+
+	/// The canonical longhand in this style's axes.
+	#[inline]
+	pub(crate) fn physical_property(&self, p: Property) -> Property {
+		if p.is_logical() {
+			let (mode, direction) = self.writing_axes();
+			p.physical(mode, direction)
+		} else {
+			p
+		}
+	}
+
 	/// The computed value of longhand `p`. Panics on shorthands and `Custom`.
+	#[inline]
 	pub fn get(&self, p: Property) -> &Value {
-		self.values.get(p)
+		self.values.get(self.physical_property(p))
 	}
 
 	/// Replaces the computed value of longhand `p`.
 	pub fn set(&mut self, p: Property, value: Value) {
+		let p = self.physical_property(p);
 		self.values.set(p, value);
 	}
 
@@ -591,8 +629,8 @@ impl ComputedStyle {
 	}
 
 	/// Length context for used-value resolution with `percent_base` for
-	/// percentages. It carries no viewport: computed values hold no `vw`/`vh`
-	/// (the cascade and the animation overlay resolve them).
+	/// percentages. The cascade and animation overlay resolve contextual units
+	/// before layout, so this needs only the local font and percent bases.
 	pub fn length_context(&self, percent_base: f32) -> LengthContext {
 		LengthContext { em: self.em(), percent_base, ..LengthContext::default() }
 	}
@@ -682,7 +720,7 @@ pub struct Styles {
 	/// Rules by subject feature.
 	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
-	keyframes: HashMap<String, css::Keyframes>,
+	keyframes: HashMap<String, Rc<css::Keyframes>>,
 	/// Longhands declared by any keyframe, conservatively retained after
 	/// removal.
 	keyframe_properties: Longhands,
@@ -739,11 +777,21 @@ pub struct Styles {
 	selection_cache: HashMap<SelectionKey, (Weak<Vars>, Rc<ComputedStyle>)>,
 	/// `selection_cache` size at which the next insert drops dead entries.
 	selection_prune: usize,
-	/// Elements whose styles read the viewport ([`note_viewport`]), so a
+	/// Elements whose styles read the viewport ([`note_lengths`]), so a
 	/// resize visits them instead of the document ([`viewport_changed`]).
 	/// Freed nodes leave it; one whose styles stopped reading goes at the
 	/// next resize.
 	viewport_readers: HashSet<NodeId>,
+	/// Relative lengths are the only declarations that measure a font while
+	/// styling.
+	pub(crate) length_memos: LengthMemos,
+	length_font_generation: u64,
+	font_length_readers: HashSet<NodeId>,
+	root_length_readers: HashSet<NodeId>,
+	/// SVG raw lengths bypass the CSS cascade, but read the same font registry
+	/// and the same document root. Registered lazily during SVG evaluation.
+	pub(crate) svg_font_readers: RefCell<HashSet<NodeId>>,
+	pub(crate) svg_root_readers: RefCell<HashSet<NodeId>>,
 }
 
 impl Default for Styles {
@@ -775,6 +823,12 @@ impl Default for Styles {
 			selection_cache: HashMap::default(),
 			selection_prune: SELECTION_PRUNE_MIN,
 			viewport_readers: HashSet::default(),
+			length_memos: LengthMemos::default(),
+			length_font_generation: 0,
+			font_length_readers: HashSet::default(),
+			root_length_readers: HashSet::default(),
+			svg_font_readers: RefCell::default(),
+			svg_root_readers: RefCell::default(),
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -784,7 +838,7 @@ impl Default for Styles {
 impl Styles {
 	/// The `@keyframes` block named `name` (the last registered one wins).
 	pub fn keyframes(&self, name: &str) -> Option<&css::Keyframes> {
-		self.keyframes.get(name)
+		self.keyframes.get(name).map(Rc::as_ref)
 	}
 
 	/// How many `@keyframes` names are registered (devtools' Memory panel).
@@ -878,8 +932,22 @@ impl Styles {
 			.iter()
 			.flat_map(|s| s.rules.iter().cloned())
 			.collect();
-		for keyframes in removed.iter().flat_map(|s| &s.keyframes) {
-			self.keyframes.remove(keyframes);
+		for old in removed.iter().flat_map(|s| &s.keyframes) {
+			if let Some(active) = self.keyframes.get_mut(&old.name)
+				&& Rc::ptr_eq(active, old)
+			{
+				if let Some(previous) = self
+					.sheets
+					.iter()
+					.rev()
+					.flat_map(|sheet| sheet.keyframes.iter().rev())
+					.find(|keyframes| keyframes.name == old.name)
+				{
+					*active = Rc::clone(previous);
+				} else {
+					self.keyframes.remove(&old.name);
+				}
+			}
 		}
 		self.index.remove_rules(&rules);
 		if removed.iter().any(|s| !s.layers.is_empty()) {
@@ -1321,6 +1389,7 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 }
 
 fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
+	sync_length_fonts(doc);
 	flush_has_changes(doc);
 	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
 	doc.styles.dirty = false;
@@ -1394,6 +1463,7 @@ impl Document {
 	/// Normally a flush already resolved these values; this is only needed
 	/// for explicit reads below a deferred boundary ([`Styling::Deferred`]).
 	pub fn resolve_styles(&mut self, node: NodeId) {
+		sync_length_fonts(self);
 		if self.styles.dirty {
 			restyle(self);
 		}
@@ -1421,6 +1491,7 @@ impl Document {
 	/// laying out or draining unrelated dirty branches. Use
 	/// [`Self::resolve_styles`] when the read includes its whole subtree.
 	pub fn resolve_pending_styles(&mut self, node: NodeId) {
+		sync_length_fonts(self);
 		flush_has_changes(self);
 		if !self.styles_pending(node) {
 			return;
@@ -1512,7 +1583,9 @@ impl Document {
 	/// the computed styles are already current.
 	#[must_use]
 	pub fn styles_pending(&self, node: NodeId) -> bool {
-		self.styles.dirty && (!self.styles.has_pending.is_empty() || may_restyle(self, node))
+		(self.styles.dirty && (!self.styles.has_pending.is_empty() || may_restyle(self, node)))
+			|| (!self.styles.font_length_readers.is_empty()
+				&& self.styles.length_font_generation != self.fonts.cascade_generation())
 	}
 }
 
@@ -1627,19 +1700,98 @@ pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
 	if !styles.viewport_readers.is_empty() {
 		styles.viewport_readers.remove(&node);
 	}
+	styles.font_length_readers.remove(&node);
+	styles.root_length_readers.remove(&node);
+	styles.svg_font_readers.get_mut().remove(&node);
+	styles.svg_root_readers.get_mut().remove(&node);
 }
 
-/// Files `node` under [`Styles::viewport_readers`] when one of its styles
-/// reads the viewport.
-fn note_viewport(doc: &mut Document, node: NodeId) {
+/// Registers the nonlocal length bases used by an element's styles.
+fn note_lengths(doc: &mut Document, node: NodeId) {
 	let n = &doc.nodes[node];
+	if n.is_text() || n.pseudo.is_some() {
+		return;
+	}
 	let s = &n.style;
-	if !n.is_text()
-		&& n.pseudo.is_none()
-		&& (s.base.reads_viewport || s.computed.reads_viewport || pseudo_reads_viewport(s))
-	{
+	if s.base.reads_viewport || s.computed.reads_viewport || pseudo_reads_viewport(s) {
 		doc.styles.viewport_readers.insert(node);
 	}
+	if reads_length(s, |r| r.font) {
+		doc.styles.font_length_readers.insert(node);
+	} else if !doc.styles.font_length_readers.is_empty() {
+		doc.styles.font_length_readers.remove(&node);
+	}
+	if reads_length(s, |r| r.root) {
+		doc.styles.root_length_readers.insert(node);
+	} else if !doc.styles.root_length_readers.is_empty() {
+		doc.styles.root_length_readers.remove(&node);
+	}
+}
+
+fn reads_length(style: &NodeStyle, read: impl Fn(LengthReads) -> bool) -> bool {
+	read(style.base.length_reads)
+		|| read(style.computed.length_reads)
+		|| pseudo_styles(style).any(|s| read(s.length_reads))
+}
+
+fn invalidate_length_readers(doc: &mut Document, readers: &HashSet<NodeId>, skip: Option<NodeId>) {
+	for &node in readers {
+		if Some(node) != skip {
+			let animated = !doc.nodes[node].anim.overlay().is_empty();
+			doc.mark_cascade(node);
+			if animated {
+				doc.mark_animated(node);
+			}
+		}
+	}
+}
+
+fn repaint_svg_length_readers(doc: &mut Document, readers: &HashSet<NodeId>) {
+	for &node in readers {
+		doc.mark_repaint(node);
+	}
+}
+
+/// Font registration changes can alter `ch` et al. without a DOM mutation.
+pub(crate) fn sync_length_fonts(doc: &mut Document) {
+	let generation = doc.fonts.cascade_generation();
+	if doc.styles.length_font_generation == generation {
+		return;
+	}
+	doc.styles.length_font_generation = generation;
+	doc.styles.walk.forget_shared();
+	doc.styles
+		.selection_cache
+		.retain(|_, (_, style)| !style.length_reads.font);
+	let readers = std::mem::take(&mut doc.styles.font_length_readers);
+	invalidate_length_readers(doc, &readers, None);
+	doc.styles.font_length_readers = readers;
+	let svg = std::mem::take(doc.styles.svg_font_readers.get_mut());
+	repaint_svg_length_readers(doc, &svg);
+	*doc.styles.svg_font_readers.get_mut() = svg;
+}
+
+fn root_length_basis_changed(doc: &mut Document, walk: &mut Walk, old: &ComputedStyle) {
+	let root = doc.root();
+	let new = &doc.nodes[root].style.computed;
+	let mut changed = false;
+	old.for_each_difference(new, |p| {
+		changed |= cascade::font_property(p)
+			|| matches!(p, Property::FontSize | Property::LineHeight | Property::Zoom);
+	});
+	if !changed {
+		return;
+	}
+	walk.forget_shared();
+	doc.styles
+		.selection_cache
+		.retain(|_, (_, style)| !style.length_reads.root);
+	let readers = std::mem::take(&mut doc.styles.root_length_readers);
+	invalidate_length_readers(doc, &readers, Some(root));
+	doc.styles.root_length_readers = readers;
+	let svg = std::mem::take(doc.styles.svg_root_readers.get_mut());
+	repaint_svg_length_readers(doc, &svg);
+	*doc.styles.svg_root_readers.get_mut() = svg;
 }
 
 /// Notes that an input of [`hides`] changed for `node` (its skipped state):
@@ -1915,13 +2067,19 @@ fn clear_style_flags(doc: &mut Document, node: NodeId) {
 
 /// The longhand a live SVG hint sets; dimensions on other tags remain geometry.
 fn presentation_property(tag: Tag, name: Atom) -> Option<Property> {
-	match css::svg::presentation_property(&name.text())? {
-		Property::Width | Property::Height if !matches!(tag, Tag::Svg | Tag::Use | Tag::Symbol) => {
+	let property = css::svg::presentation_property(&name.text())?;
+	if !css::svg::geometry_presentation_applies(property, tag.name()) {
+		return None;
+	}
+	match property {
+		Property::Width | Property::Height
+			if !matches!(
+				tag,
+				Tag::Svg | Tag::SvgElement(SvgElement::Use | SvgElement::Symbol | SvgElement::Image)
+			) =>
+		{
 			None
 		},
-		// Attribute transforms have a different grammar and origin from CSS
-		// transforms.
-		Property::Transform => None,
 		// The SVG painter resolves mask attributes in SVG user space, not as CSS
 		// images.
 		Property::MaskImage if name.is("mask") => None,
@@ -1975,22 +2133,82 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 		let Some(property) = presentation_property(tag, *name) else {
 			continue;
 		};
+		if property == Property::D {
+			let parsed = n.style.cache.svg_path_hint.get_or_init(|| {
+				Rc::new(
+					value
+						.text()
+						.and_then(|text| css::svg::parse_presentation(property, &text)),
+				)
+			});
+			if let Some(value) = parsed.as_ref() {
+				out.push(css::Declaration {
+					property,
+					value: DeclValue::Value(value.clone()),
+					important: false,
+				});
+			}
+			continue;
+		}
+		if let AttrValue::Num(number) = value
+			&& matches!(
+				property,
+				Property::Cx
+					| Property::Cy
+					| Property::R
+					| Property::Rx
+					| Property::Ry
+					| Property::X
+					| Property::Y
+			) {
+			#[expect(clippy::cast_possible_truncation, reason = "SVG geometry uses f32 coordinates")]
+			let number = *number as f32;
+			if number.is_finite()
+				&& let Some(value) = property.number_value(number)
+			{
+				out.push(css::Declaration {
+					property,
+					value: DeclValue::Value(value),
+					important: false,
+				});
+			}
+			continue;
+		}
 		let Some(text) = value.text() else {
 			continue;
 		};
-		if let Some(value) = css::svg::parse_presentation(property, &text) {
+		let value = if property == Property::Transform {
+			stencil_svg::units::transform_hint(&text)
+		} else {
+			css::svg::parse_presentation(property, &text)
+		};
+		if let Some(value) = value {
 			out.push(css::Declaration { property, value: DeclValue::Value(value), important: false });
 		}
 	}
 	out
 }
 
-/// Computes an SVG instance's style with its shadow-tree parent. Rules still
-/// match the original DOM node, not its position in the instance.
-pub(crate) fn svg_instance_style(
-	doc: &Document,
+fn lengths(doc: &Document, on_root: bool) -> Lengths<'_> {
+	Lengths {
+		source:   LengthSource {
+			memos: &doc.styles.length_memos,
+			fonts: FontSource::Document(&doc.fonts),
+		},
+		viewport: doc.viewport,
+		root:     (!on_root).then(|| &*doc.nodes[doc.root()].style.computed),
+	}
+}
+
+/// Computes an SVG node's style in its actual viewport, under the parent
+/// used by the evaluator. Selectors match the original DOM even for a use
+/// instance.
+pub(crate) fn svg_instance_style<'a>(
+	doc: &'a Document,
 	node: NodeId,
-	parent: &ComputedStyle,
+	parent: &'a ComputedStyle,
+	viewport: gfx::Size,
+	source: LengthSource<'a>,
 ) -> ComputedStyle {
 	let n = doc.node(node);
 	let hints = presentational_hints(n);
@@ -2001,27 +2219,36 @@ pub(crate) fn svg_instance_style(
 		hints:       &hints,
 		parent:      Some(parent),
 		initial:     &doc.styles.initial,
-		viewport:    doc.viewport,
+		lengths:     Lengths { viewport, source, ..lengths(doc, false) },
 		blockify:    false,
 		svg_content: true,
 		old_vars:    Some(&n.style.base.vars),
 		old_values:  Some(&n.style.base.values),
 		reads_reset: Cell::new(false),
 	});
-	cascade::apply_overlay(&mut style, n.anim.overlay(), doc.viewport);
+	cascade::apply_overlay(
+		&mut style,
+		n.anim.overlay(),
+		Lengths { viewport, source, ..lengths(doc, false) },
+		&doc.styles.initial,
+		Some(parent),
+	);
 	style
 }
 
 /// Invalidation for a changed attribute `name` of `node`
 /// ([`Document::set_attr`] / [`Document::remove_attr`]). Attributes of SVG
 /// elements that no selector tests skip the re-match: presentation
-/// attributes re-run the cascade with the cached matches, geometry
-/// attributes (`d`, `cx`, `x1`, `offset`, …) only repaint.
+/// attributes re-run the cascade with the cached matches, while geometry
+/// that is not a CSS property (such as `x1` or `offset`) only repaints.
 pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	let Some(tag) = doc.nodes[node].tag() else {
 		return;
 	};
 	let svg = tag == Tag::Svg || tag.is_svg_content();
+	if matches!(tag, Tag::SvgElement(SvgElement::Path)) && name.is("d") {
+		doc.nodes[node].style.cache.svg_path_hint.take();
+	}
 	if tag.is_text_field() && (name.is("placeholder") || name.is("type")) {
 		// The placeholder is laid out as the field's text, and a password's
 		// value as masks.
@@ -2735,7 +2962,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				hints: &hints,
 				parent: parent_style.as_deref(),
 				initial: &doc.styles.initial,
-				viewport: doc.viewport,
+				lengths: lengths(doc, node == root),
 				blockify,
 				svg_content: doc.is_svg_content(node),
 				old_vars: styled.then_some(&n.style.base.vars),
@@ -2806,7 +3033,13 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		anim::retime(doc, node);
 	}
 	let animated = animated || retimed;
+	let old_root = (node == doc.root()).then(|| Rc::clone(&doc.nodes[node].style.computed));
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
+	if change.changed
+		&& let Some(old) = old_root
+	{
+		root_length_basis_changed(doc, walk, &old);
+	}
 	doc.nodes[node].style.cache.styled = true;
 	let none = doc.nodes[node]
 		.style
@@ -2841,12 +3074,16 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		|| pass.full
 		|| rules_changed
 		|| (change.inherit && (!vars_only || pseudo_needs_vars(doc)))
-		|| (need_cascade && pseudo_reads_viewport(&doc.nodes[node].style));
+		|| (need_cascade
+			&& pseudo_styles(&doc.nodes[node].style).any(|s| {
+				let r = s.length_reads;
+				r.viewport || r.root || r.font
+			}));
 	let had = generated(&doc.nodes[node].style);
 	if pseudo {
 		update_pseudo_styles(doc, node);
 	}
-	note_viewport(doc, node);
+	note_lengths(doc, node);
 	if (pseudo || style_dirty) && (had || generated(&doc.nodes[node].style)) {
 		sync_generated(doc, node);
 	}
@@ -3451,7 +3688,7 @@ pub(crate) fn repaint_overlay(doc: &mut Document, node: NodeId) -> bool {
 	}
 	if finalize(doc, node, false, true, false, VarMask::default()).changed {
 		sync_overlay_text(doc, node, &old);
-		note_viewport(doc, node);
+		note_lengths(doc, node);
 	}
 	true
 }
@@ -3511,7 +3748,8 @@ pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) {
 		});
 		effective.reads_viewport = base.reads_viewport;
 		effective.reads_scheme = base.reads_scheme;
-		cascade::apply_overlay(effective, n.anim.overlay(), doc.viewport);
+		effective.length_reads = base.length_reads;
+		overlay_lengths(doc, node, effective);
 	}
 	for c in texts {
 		let t = &mut doc.nodes[c];
@@ -3519,7 +3757,18 @@ pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) {
 		t.style.computed = Rc::clone(&computed);
 	}
 	doc.nodes[node].style.computed = computed;
-	note_viewport(doc, node);
+	note_lengths(doc, node);
+}
+
+fn overlay_lengths(doc: &Document, node: NodeId, effective: &mut ComputedStyle) {
+	let n = &doc.nodes[node];
+	cascade::apply_overlay(
+		effective,
+		n.anim.overlay(),
+		lengths(doc, node == doc.root()),
+		&doc.styles.initial,
+		n.parent.map(|p| &*doc.nodes[p].style.computed),
+	);
 }
 
 /// Points a text node's style at its parent's computed style.
@@ -3569,7 +3818,7 @@ fn finalize(
 		.any(|(property, value)| base.get(*property) != value);
 	let computed = if overlaid {
 		let mut effective = (*base).clone();
-		cascade::apply_overlay(&mut effective, n.anim.overlay(), doc.viewport);
+		overlay_lengths(doc, node, &mut effective);
 		Rc::new(effective)
 	} else {
 		base
@@ -3657,6 +3906,7 @@ fn finalize(
 	if old.get(Property::Perspective) != computed.get(Property::Perspective) {
 		doc.paint.invalidate_slot_environment();
 	}
+	doc.restyle_fragments(node, &old, &computed);
 	doc.anim.value_slots.invalidate_transform(node);
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
@@ -3810,8 +4060,26 @@ fn diff(
 /// A changed reset longhand the element does not declare does not reach it.
 fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands> {
 	let n = &doc.nodes[node];
+	if reads_length(&n.style, |r| r.font) {
+		let mut font_changed = false;
+		for_each_longhand(changed, |p| {
+			font_changed |= cascade::font_property(p) || p == Property::LineHeight;
+		});
+		if font_changed {
+			return None;
+		}
+	}
 	let hints = presentational_hints(n);
 	let vars = &n.style.base.vars;
+	let axes_changed = has_longhand(changed, Property::WritingMode)
+		|| has_longhand(changed, Property::Direction)
+		|| has_longhand(changed, Property::TextOrientation);
+	let parent = n.parent.map(|p| &*doc.nodes[p].style.computed);
+	let logical_reads_change = |p: Property| {
+		p.is_logical()
+			&& (axes_changed
+				|| parent.is_some_and(|parent| has_longhand(changed, parent.physical_property(p))))
+	};
 	let mut declared: Longhands = [0; WORDS];
 	// Records the declared value of changed longhand `p` (`None`: invalid at
 	// computed-value time, so `unset`); false when it reads the parent's.
@@ -3833,8 +4101,10 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 	};
 	let inline = n.inline.as_deref();
 	if let Some(inline) = inline {
-		for p in inline.slotted().filter(|&p| has_longhand(changed, p)) {
-			if !record(p, inline.value(p).as_ref()) {
+		for p in inline.slotted() {
+			if logical_reads_change(p)
+				|| (has_longhand(changed, p) && !record(p, inline.value(p).as_ref()))
+			{
 				return None;
 			}
 		}
@@ -3850,6 +4120,9 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 		.chain(&hints);
 	for d in declarations {
 		let p = d.property;
+		if logical_reads_change(p) || p.longhands().iter().copied().any(logical_reads_change) {
+			return None;
+		}
 		match &d.value {
 			DeclValue::Custom { .. } => {},
 			_ if p == Property::All => return None,
@@ -3954,7 +4227,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 			hints:       &hints,
 			parent:      n.parent.map(|p| &*doc.nodes[p].style.computed),
 			initial:     &doc.styles.initial,
-			viewport:    doc.viewport,
+			lengths:     lengths(doc, node == doc.root()),
 			blockify:    false,
 			svg_content: doc.is_svg_content(node),
 			old_vars:    Some(&base.vars),
@@ -3994,6 +4267,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		vars,
 		reads_viewport: base.reads_viewport,
 		reads_scheme: base.reads_scheme,
+		length_reads: base.length_reads,
 	};
 	Revar::Swapped(Box::new(style), changed)
 }
@@ -4033,7 +4307,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 				hints: &[],
 				parent: Some(parent),
 				initial: &styles.initial,
-				viewport: doc.viewport,
+				lengths: lengths(doc, false),
 				blockify,
 				svg_content: false,
 				old_vars: None,
@@ -4213,11 +4487,14 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 /// (`vw` / `vh`): a resize re-cascades the element for it
 /// ([`viewport_changed`]).
 fn pseudo_reads_viewport(s: &NodeStyle) -> bool {
+	pseudo_styles(s).any(|style| style.reads_viewport)
+}
+
+fn pseudo_styles(s: &NodeStyle) -> impl Iterator<Item = &ComputedStyle> {
 	[&s.before, &s.after, &s.marker, &s.placeholder, &s.selection, &s.spelling_error]
 		.into_iter()
-		.flatten()
-		.any(|p| p.reads_viewport)
-		|| s.highlights.iter().any(|(_, p)| p.reads_viewport)
+		.filter_map(|style| style.as_deref())
+		.chain(s.highlights.iter().map(|(_, style)| &**style))
 }
 
 /// Creates, updates or removes the generated child nodes of `host` to match
@@ -4361,39 +4638,56 @@ fn renumber_marker(doc: &mut Document, item: NodeId, ordinal: usize) {
 	}
 }
 
-/// The text style for runs styled by `style` (font family list, size, weight,
-/// italic, letter-spacing, tabular nums, line-height, text-transform).
-pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
-	let mut families = match style.get(Property::FontFamily) {
+/// The face selection and coordinates shared by length resolution and shaping.
+pub(super) fn font_selection<'a>(get: impl Fn(Property) -> &'a Value) -> text::TextStyle {
+	let mut families = match get(Property::FontFamily) {
 		Value::FontFamilies(list) => text_families(list),
 		_ => Vec::new(),
 	};
 	if families.is_empty() {
 		families.push(text::Family::SystemUi);
 	}
+	text::TextStyle {
+		size: match get(Property::FontSize) {
+			Value::Length(Length::Px(px)) => *px,
+			_ => 16.0,
+		},
+		weight: match get(Property::FontWeight) {
+			Value::Number(weight) => *weight,
+			_ => 400.0,
+		},
+		italic: matches!(get(Property::FontStyle), Value::Keyword(Keyword::Italic)),
+		width: get(Property::FontStretch).font_stretch_percent(),
+		oblique: get(Property::FontStyle).oblique_angle(),
+		variations: match get(Property::FontVariationSettings) {
+			Value::FontVariations(list) => Some(list.clone()),
+			_ => None,
+		},
+		disable_optical_sizing: matches!(
+			get(Property::FontOpticalSizing),
+			Value::Keyword(Keyword::None)
+		),
+		..text::TextStyle::with_families(families)
+	}
+}
+
+/// The text style for runs styled by `style`.
+pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 	let line_height = match style.get(Property::LineHeight) {
 		Value::Number(n) => text::LineHeight::Number(*n),
 		Value::Length(l) => text::LineHeight::Px(l.resolve(&style.length_context(style.font_size()))),
 		_ => text::LineHeight::Normal,
 	};
-	let tabular_nums = match style.get(Property::FontVariantNumeric) {
-		Value::Keywords(list) => list.contains(&Keyword::TabularNums),
-		Value::Keyword(k) => *k == Keyword::TabularNums,
-		_ => false,
-	};
 	text::TextStyle {
-		families,
-		size: style.font_size(),
-		weight: style.number(Property::FontWeight).unwrap_or(400.0),
-		italic: matches!(
-			style.keyword(Property::FontStyle),
-			Some(Keyword::Italic | Keyword::Oblique)
-		),
-		unsynthesized: 0,
 		letter_spacing: style.px_opt(Property::LetterSpacing, 0.0).unwrap_or(0.0),
 		word_spacing: style.px_opt(Property::WordSpacing, 0.0).unwrap_or(0.0),
-		tabular_nums,
-		small_caps: false,
+		tabular_nums: style.get(Property::FontVariantNumeric).tabular_nums(),
+		kerning: match style.keyword(Property::FontKerning) {
+			Some(Keyword::Normal) => text::Kerning::Normal,
+			Some(Keyword::None) => text::Kerning::None,
+			_ => text::Kerning::Auto,
+		},
+		small_caps: style.keyword(Property::FontVariantCaps) == Some(Keyword::SmallCaps),
 		line_height,
 		transform: match style.keyword(Property::TextTransform) {
 			Some(Keyword::Uppercase) => text::TextTransform::Uppercase,
@@ -4408,6 +4702,7 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 			Some(Keyword::Unicode) => text::EmojiVariant::Unicode,
 			_ => text::EmojiVariant::Normal,
 		},
+		..font_selection(|property| style.get(property))
 	}
 }
 
@@ -4532,6 +4827,69 @@ pub fn overflow_wrap(style: &ComputedStyle) -> text::OverflowWrap {
 	}
 }
 
+/// Whether the CSS writing mode has a vertical inline axis (including SVG
+/// aliases).
+const fn vertical_writing_mode(mode: Keyword) -> bool {
+	matches!(mode, Keyword::VerticalRl | Keyword::VerticalLr | Keyword::Tb | Keyword::TbRl)
+}
+
+/// ASCII zero stays upright only in vertical text with `text-orientation:
+/// upright`.
+pub(crate) fn upright_zero<'a>(get: impl Fn(Property) -> &'a Value) -> bool {
+	matches!(get(Property::WritingMode), Value::Keyword(mode) if vertical_writing_mode(*mode))
+		&& matches!(get(Property::TextOrientation), Value::Keyword(Keyword::Upright))
+}
+
+/// The used paragraph writing mode, including the SVG 1.1 aliases.
+pub fn text_writing_mode(style: &ComputedStyle) -> text::WritingMode {
+	match style.keyword(Property::WritingMode) {
+		Some(Keyword::VerticalRl | Keyword::Tb | Keyword::TbRl) => text::WritingMode::VerticalRl,
+		Some(Keyword::VerticalLr) => text::WritingMode::VerticalLr,
+		_ => text::WritingMode::HorizontalTb,
+	}
+}
+
+/// The span's text orientation and dominant baseline.
+pub fn text_span_style(style: &ComputedStyle) -> text::SpanStyle {
+	use text::{DominantBaseline as B, TextOrientation as O};
+	text::SpanStyle {
+		orientation: match style.keyword(Property::TextOrientation) {
+			Some(Keyword::Upright) => O::Upright,
+			Some(Keyword::Sideways) => O::Sideways,
+			_ => O::Mixed,
+		},
+		baseline:    match style.keyword(Property::DominantBaseline) {
+			Some(Keyword::Alphabetic) => B::Alphabetic,
+			Some(Keyword::Ideographic) => B::Ideographic,
+			Some(Keyword::Middle) => B::Middle,
+			Some(Keyword::Central) => B::Central,
+			Some(Keyword::Mathematical) => B::Mathematical,
+			Some(Keyword::Hanging) => B::Hanging,
+			Some(Keyword::TextTop | Keyword::TextBeforeEdge) => B::TextTop,
+			Some(Keyword::TextBottom | Keyword::TextAfterEdge) => B::TextBottom,
+			_ => B::Auto,
+		},
+		raise:       0.0,
+	}
+}
+
+/// Used baseline shift. Like vector text, sub/super move by half the
+/// declaring font's typographic height and percentages use its font size.
+pub fn text_baseline_shift(style: &ComputedStyle, fonts: &mut text::FontSystem) -> f32 {
+	let sign = match style.keyword(Property::BaselineShift) {
+		Some(Keyword::Sub) => -1.0,
+		Some(Keyword::Super) => 1.0,
+		Some(Keyword::Baseline) => return 0.0,
+		_ => {
+			return style
+				.px_opt(Property::BaselineShift, style.font_size())
+				.unwrap_or_default();
+		},
+	};
+	let metrics = fonts.metrics(&text_style(style));
+	sign * f32::midpoint(metrics.ascent, metrics.descent)
+}
+
 /// Reads the computed properties [`text::ParagraphStyle`] needs.
 ///
 /// Covers `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
@@ -4542,7 +4900,10 @@ pub fn overflow_wrap(style: &ComputedStyle) -> text::OverflowWrap {
 /// not inherited) says where it cuts: after the start, between both ends,
 /// or between `/` / `\` path segments keeping the leaf ([`text::EllipsisAt`]).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
-	let align = text_align(style, false);
+	let writing_mode = text_writing_mode(style);
+	let span_style = text_span_style(style);
+	let rtl = style.writing_axes().1 == Keyword::Rtl;
+	let align = text_align(style, rtl);
 	let tab_size = match style.get(Property::TabSize) {
 		Value::Number(n) => *n,
 		// A length tab size in multiples of an approximate space advance.
@@ -4572,7 +4933,14 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		},
 		align,
 		tab_size,
-		direction: text::Direction::Ltr,
+		direction: if rtl {
+			text::Direction::Rtl
+		} else {
+			text::Direction::Ltr
+		},
+		writing_mode,
+		span_style,
+		span_styles: Vec::new(),
 		fit: text_fit(style),
 		trim: text::TextBoxTrim::default(),
 	}
@@ -4684,11 +5052,13 @@ pub fn set_direction(
 	direction: text::Direction,
 	text: &str,
 ) {
-	if direction == text::Direction::Ltr {
-		return;
+	if direction != text::Direction::Ltr
+		&& !(para.writing_mode.is_vertical()
+			&& para.span_style.orientation == text::TextOrientation::Upright)
+	{
+		para.direction = direction;
+		para.align = text_align(style, direction.resolves_rtl(text));
 	}
-	para.direction = direction;
-	para.align = text_align(style, direction.resolves_rtl(text));
 }
 
 /// An accessibility preference changed: re-evaluate `@media`.
@@ -4838,6 +5208,72 @@ mod incremental {
 	/// A length of the node's computed style in px, after a restyle.
 	fn px(doc: &mut Document, node: NodeId, p: Property) -> f32 {
 		computed(doc, node).px(p, 0.0)
+	}
+
+	#[test]
+	fn root_line_height_rlh_uses_the_initial_line_box() {
+		let mut doc = Document::new();
+		let root = doc.root();
+		let initial = ComputedStyle::initial();
+		let face = super::font_selection(|p| initial.get(p));
+		let metrics = doc.fonts.length_metrics(&face);
+		let basis = face.size * metrics.line_height.unwrap_or(1.2);
+		doc.set_style(root, "font-size:32px;line-height:calc(1rlh + 1rem)");
+		let height = px(&mut doc, root, Property::LineHeight);
+		assert!((height - (basis + 32.0)).abs() < 0.001);
+	}
+
+	#[test]
+	fn upright_vertical_ch_uses_one_em_without_vertical_metrics() {
+		let mut doc = Document::new();
+		doc.fonts
+			.add_face(
+				"Cell Text",
+				std::path::Path::new("../text/tests/fixtures/IoskeleyMonoTerm-Regular.ttf"),
+				(400.0, 400.0),
+				false,
+			)
+			.expect("the fixture face");
+		let body = doc.body();
+		let child = el(&mut doc, body, Tag::Div, "");
+		doc.set_style(
+			body,
+			"writing-mode:vertical-rl;font:20px 'Cell Text';text-orientation:upright",
+		);
+		doc.set_style(child, "width:2ch");
+		assert_eq!(px(&mut doc, child, Property::Width), 40.0);
+		let upright_cell = doc.terminal_cell_advance(child, 20.0).unwrap();
+		doc.set_style(body, "writing-mode:vertical-rl;font:20px 'Cell Text';text-orientation:mixed");
+		let horizontal_ch = doc.font_metrics(child).unwrap().ch;
+		assert!(horizontal_ch < 20.0);
+		assert_eq!(px(&mut doc, child, Property::Width), 2.0 * horizontal_ch);
+		assert_eq!(doc.terminal_cell_advance(child, 20.0), Some(upright_cell));
+	}
+
+	#[test]
+	fn relative_lengths_use_the_root_viewport_and_the_parent_during_font_cycles() {
+		let mut doc = Document::new();
+		let root = doc.root();
+		let body = doc.body();
+		let child = el(&mut doc, body, Tag::Div, "");
+		doc.set_viewport(640.0, 320.0, 1.0);
+		doc.set_style(root, "font-size:1.25rem;line-height:2rem;writing-mode:vertical-rl");
+		doc.set_style(body, "font-size:1lh;line-height:1.5;writing-mode:horizontal-tb");
+		doc.set_style(
+			child,
+			"font-size:.5lh;line-height:calc(.5lh + .5em);width:calc(1rem + 1rlh + 5vi + \
+			 10vmin);height:calc(1lh + 5vb + 10vmax)",
+		);
+		assert_eq!(px(&mut doc, child, Property::FontSize), 30.0);
+		assert_eq!(px(&mut doc, child, Property::LineHeight), 45.0);
+		assert_eq!(px(&mut doc, child, Property::Width), 108.0);
+		assert_eq!(px(&mut doc, child, Property::Height), 141.0);
+
+		doc.set_style(root, "font-size:30px;line-height:1rem;writing-mode:vertical-rl");
+		doc.set_viewport(900.0, 100.0, 1.0);
+		assert_eq!(px(&mut doc, child, Property::FontSize), 22.5);
+		assert_eq!(px(&mut doc, child, Property::Width), 75.0);
+		assert_eq!(px(&mut doc, child, Property::Height), 168.75);
 	}
 
 	/// The red channel of a color of the node's computed style, after a

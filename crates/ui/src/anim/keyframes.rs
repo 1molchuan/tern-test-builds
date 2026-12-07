@@ -197,7 +197,8 @@ pub fn update<'k>(
 		);
 		if let Some(j) = matched {
 			let mut effect = previous.swap_remove(j);
-			let Kind::Css { position: at, easing: old_easing, vars, .. } = &mut effect.kind else {
+			let Kind::Css { position: at, easing: old_easing, vars, axes, .. } = &mut effect.kind
+			else {
 				unreachable!("matched a CSS animation");
 			};
 			*at = position;
@@ -207,12 +208,14 @@ pub fn update<'k>(
 			// Reduced tracks hold the keyframe the timing rests on: rebuilt when
 			// either changes.
 			let reform = effect.reduced != reduce || (reduce && effect.timing != timing);
-			if (*old_easing != easing || stale_vars || reform)
+			let stale_axes = axes.is_some_and(|a| a != new.writing_axes());
+			if (*old_easing != easing || stale_vars || stale_axes || reform)
 				&& let Some(kf) = keyframes(name)
 			{
-				let (tracks, uses_vars) = tracks(kf, new, easing);
+				let (tracks, uses_vars, logical) = tracks(kf, new, easing);
 				*old_easing = easing;
 				*vars = uses_vars.then(|| Rc::clone(&new.vars));
+				*axes = logical.then(|| new.writing_axes());
 				effect.tracks = tracks;
 				effect.reduced = false;
 			}
@@ -253,13 +256,14 @@ pub fn update<'k>(
 			relink(&mut effect, link, now);
 			anim.effects.push(effect);
 		} else if let Some(kf) = keyframes(name) {
-			let (tracks, uses_vars) = tracks(kf, new, easing);
+			let (tracks, uses_vars, logical) = tracks(kf, new, easing);
 			let kind = Kind::Css {
 				name: name.clone(),
 				occurrence,
 				position,
 				easing,
 				vars: uses_vars.then(|| Rc::clone(&new.vars)),
+				axes: logical.then(|| new.writing_axes()),
 			};
 			let start = on_beat(now, &timing, policy);
 			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
@@ -306,19 +310,22 @@ fn on_beat(start: f64, timing: &Timing, policy: FramePolicy) -> f64 {
 /// Builds per-property tracks from a `@keyframes` rule, resolving `var()` and
 /// `light-dark()` against the element's `style`; `default` is the animation's
 /// timing function. Returns the tracks and whether any declaration needed
-/// that resolution.
+/// value resolution or flow-relative property mapping.
 pub fn tracks(
 	keyframes: &Keyframes,
 	style: &ComputedStyle,
 	default: TimingFunction,
-) -> (Vec<Track>, bool) {
+) -> (Vec<Track>, bool, bool) {
 	let mut tracks: Vec<Track> = Vec::new();
 	let mut uses_vars = false;
+	let mut logical = false;
 	let mut decls: Vec<(Property, Value)> = Vec::new();
 	for frame in &keyframes.frames {
 		decls.clear();
 		let mut easing = default;
 		let mut accept = |property: Property, value: Value| {
+			logical |= property.is_logical();
+			let property = style.physical_property(property);
 			if property == Property::AnimationTimingFunction {
 				if let Value::Timings(list) = &value
 					&& let Some(&first) = list.first()
@@ -362,5 +369,5 @@ pub fn tracks(
 		close_track(track, default);
 	}
 	tracks.sort_by_key(|t| t.property);
-	(tracks, uses_vars)
+	(tracks, uses_vars, logical)
 }

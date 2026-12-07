@@ -17,7 +17,7 @@ use super::{
 	ComputedStyle, SELECTION_PRUNE_MIN, font_smoothing, paragraph_style, restyle, text_style,
 };
 use crate::{
-	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, Tag,
+	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, SvgElement, Tag,
 	css::{Keyword, Length, Property, PseudoElement, Scheme, Value},
 	retention::{Recording, Styling},
 	text,
@@ -508,6 +508,114 @@ fn logical_sides_cascade_with_physical() {
 	assert_eq!(px(&s, Property::PaddingLeft), 5.0);
 	assert_eq!(px(&s, Property::PaddingRight), 6.0, "later logical wins");
 	assert_eq!(px(&s, Property::MarginTop), 7.0);
+}
+
+#[test]
+fn inline_typed_insets_compete_with_logical_aliases_in_source_order() {
+	use Property as P;
+	let mut doc = doc_with(".vertical{writing-mode:vertical-rl;direction:rtl}");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "host");
+	let item = el(&mut doc, host, Tag::Div, "item");
+
+	doc.set_style(item, "position:absolute;left:10px;inset-inline-start:20px");
+	assert_eq!(px(&style(&mut doc, item), P::Left), 20.0);
+	doc.set_style(item, "position:absolute;inset-inline-start:20px;left:10px");
+	assert_eq!(px(&style(&mut doc, item), P::Left), 10.0);
+	doc.add_class(host, "vertical");
+	let vertical = style(&mut doc, item);
+	assert_eq!(px(&vertical, P::Left), 10.0);
+	assert_eq!(px(&vertical, P::Bottom), 20.0);
+
+	doc.remove_class(host, "vertical");
+	doc.set_style(item, "position:absolute;left:10px;inset-inline-start:20px");
+	doc.style(item).set(P::Left, 10.0);
+	assert_eq!(px(&style(&mut doc, item), P::Left), 10.0, "an equal setter can win by order");
+
+	doc.set_style(item, "position:absolute;left:10px!important;inset-inline-start:20px");
+	assert_eq!(px(&style(&mut doc, item), P::Left), 10.0);
+	doc.set_style(item, "position:absolute;inset-inline-start:20px!important;left:10px!important");
+	assert_eq!(px(&style(&mut doc, item), P::Left), 10.0);
+
+	doc.set_style(item, "position:absolute;left:10px;--pair:20px 30px;inset-inline:var(--pair)");
+	let deferred = style(&mut doc, item);
+	assert_eq!(px(&deferred, P::Left), 20.0);
+	assert_eq!(px(&deferred, P::Right), 30.0);
+
+	doc.add_class(host, "vertical");
+	doc.set_style(
+		item,
+		"left:10px;all:initial;position:absolute;writing-mode:inherit;inset-inline-start:20px",
+	);
+	let reset = style(&mut doc, item);
+	assert!(reset.is(P::Left, Keyword::Auto));
+	assert_eq!(px(&reset, P::Bottom), 20.0);
+}
+
+#[test]
+fn logical_aliases_remap_again_when_inherited_axes_change() {
+	let mut doc = doc_with(
+		".vertical{writing-mode:vertical-rl;direction:rtl}.upright{text-orientation:upright}
+		 .item{--m:11px;--pad:2px 6px;
+		   margin-bottom:7px;margin-inline-start:var(--m);margin-left:3px;
+		   padding-inline:var(--pad);padding-top:8px;
+		   border-block:4px solid red;border-right-width:9px;
+		   border-inline-start:3px dashed blue;border-start-start-radius:5px;
+		   inline-size:23px;width:37px}",
+	);
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "host");
+	let item = el(&mut doc, host, Tag::Div, "item");
+	let horizontal = style(&mut doc, item);
+	assert_eq!(px(&horizontal, Property::MarginInlineStart), 3.0);
+	assert_eq!(px(&horizontal, Property::MarginBottom), 7.0);
+	assert_eq!(px(&horizontal, Property::PaddingLeft), 2.0);
+	assert_eq!(px(&horizontal, Property::PaddingTop), 8.0);
+	assert_eq!(px(&horizontal, Property::BorderLeftWidth), 3.0);
+	assert_eq!(px(&horizontal, Property::BorderTopWidth), 4.0);
+	assert_eq!(px(&horizontal, Property::InlineSize), 37.0);
+
+	doc.add_class(host, "vertical");
+	let vertical = style(&mut doc, item);
+	assert_eq!(px(&vertical, Property::MarginInlineStart), 11.0);
+	assert_eq!(px(&vertical, Property::MarginBottom), 11.0);
+	assert_eq!(px(&vertical, Property::MarginLeft), 3.0);
+	assert_eq!(px(&vertical, Property::PaddingBottom), 2.0);
+	assert_eq!(px(&vertical, Property::PaddingTop), 8.0);
+	assert_eq!(px(&vertical, Property::BorderBlockStartWidth), 9.0);
+	assert_eq!(px(&vertical, Property::BorderRightWidth), 9.0);
+	assert_eq!(px(&vertical, Property::BorderLeftWidth), 4.0);
+	assert!(vertical.is(Property::BorderBottomStyle, Keyword::Dashed));
+	assert_eq!(rgba(vertical.color(Property::BorderBottomColor))[2], 255);
+	assert_ne!(
+		vertical.get(Property::BorderBottomRightRadius),
+		vertical.get(Property::BorderTopLeftRadius),
+	);
+	assert_eq!(px(&vertical, Property::Height), 23.0);
+	assert_eq!(px(&vertical, Property::Width), 37.0);
+
+	doc.add_class(host, "upright");
+	let upright = style(&mut doc, item);
+	assert!(upright.is(Property::Direction, Keyword::Rtl));
+	assert_eq!(px(&upright, Property::MarginTop), 11.0);
+	assert_eq!(px(&upright, Property::MarginBottom), 7.0);
+
+	doc.remove_class(host, "vertical");
+	assert_eq!(px(&style(&mut doc, item), Property::MarginBottom), 7.0);
+}
+
+#[test]
+fn logical_inherit_uses_the_parents_axes_and_tracks_its_changes() {
+	let mut doc = doc_with(
+		".parent{direction:rtl;margin-right:12px}.parent.more{margin-right:17px}
+		 .child{direction:ltr;margin-inline-start:inherit}",
+	);
+	let body = doc.body();
+	let parent = el(&mut doc, body, Tag::Div, "parent");
+	let child = el(&mut doc, parent, Tag::Div, "child");
+	assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), 12.0);
+	doc.add_class(parent, "more");
+	assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), 17.0);
 }
 
 #[test]
@@ -1523,7 +1631,7 @@ fn has_anchors_in_tern_sheets_are_keyed() {
 					dirs.push(path);
 					continue;
 				}
-				if !path.extension().is_some_and(|ext| ext == "css") {
+				if path.extension().is_none_or(|ext| ext != "css") {
 					continue;
 				}
 				let css = std::fs::read_to_string(&path).unwrap();
@@ -3346,12 +3454,55 @@ fn font_variant_emoji_inherits_into_the_text_style() {
 }
 
 #[test]
+fn font_kerning_inherits_and_font_shorthand_resets_it() {
+	use crate::text::Kerning;
+
+	let mut doc =
+		doc_with(".none{font-kerning:none} .normal{font-kerning:normal} .reset{font:16px serif}");
+	let body = doc.body();
+	let parent = el(&mut doc, body, Tag::Div, "none");
+	let inherited = el(&mut doc, parent, Tag::Span, "");
+	let normal = el(&mut doc, parent, Tag::Span, "normal");
+	let reset = el(&mut doc, parent, Tag::Span, "reset");
+	for (node, expected) in [
+		(body, Kerning::Auto),
+		(inherited, Kerning::None),
+		(normal, Kerning::Normal),
+		(reset, Kerning::Auto),
+	] {
+		assert_eq!(super::text_style(&style(&mut doc, node)).kerning, expected);
+	}
+}
+
+#[test]
+fn font_instance_properties_inherit_and_longhands_can_reset_them() {
+	let mut doc = doc_with(
+		".styled{font-style:oblique -.025turn;font-stretch:85%;font-optical-sizing:none;		 \
+		 font-variation-settings:'wght' 650;font-variant:small-caps tabular-nums}		 \
+		 .reset{font-style:normal;font-variant-caps:normal;font-variation-settings:normal}",
+	);
+	let body = doc.body();
+	let parent = el(&mut doc, body, Tag::Div, "styled");
+	let child = el(&mut doc, parent, Tag::Span, "");
+	let reset = el(&mut doc, parent, Tag::Span, "reset");
+	let inherited = super::text_style(&style(&mut doc, child));
+	assert!((inherited.oblique.unwrap() + 9.0).abs() < 1e-5);
+	assert_eq!(inherited.width, 85.0);
+	assert!(inherited.disable_optical_sizing && inherited.small_caps && inherited.tabular_nums);
+	assert_eq!(inherited.variations.as_deref(), Some([(*b"wght", 650.0)].as_slice()));
+	let reset = super::text_style(&style(&mut doc, reset));
+	assert_eq!(reset.oblique, None);
+	assert_eq!(reset.variations, None);
+	assert!(!reset.small_caps && reset.tabular_nums);
+}
+
+#[test]
 fn svg_content_keeps_user_units_under_zoom() {
 	let mut doc = doc_with(".z{zoom:2} svg{stroke-width:3px} .p{stroke-dashoffset:2px}");
 	let body = doc.body();
 	let z = el(&mut doc, body, Tag::Div, "z");
 	let svg = el(&mut doc, z, Tag::Svg, "");
-	let path = el(&mut doc, svg, Tag::Path, "p");
+	let path = el(&mut doc, svg, Tag::SvgElement(SvgElement::Path), "p");
 	assert_eq!(px(&style(&mut doc, svg), Property::StrokeWidth), 6.0);
 	let s = style(&mut doc, path);
 	assert_eq!(s.zoom(), 1.0);
@@ -3552,26 +3703,26 @@ fn tag_names_round_trip() {
 		Tag::Textarea,
 		Tag::Img,
 		Tag::Svg,
-		Tag::G,
-		Tag::Defs,
-		Tag::LinearGradient,
-		Tag::RadialGradient,
-		Tag::Stop,
-		Tag::Path,
-		Tag::Circle,
-		Tag::Ellipse,
-		Tag::Line,
-		Tag::Polyline,
-		Tag::Polygon,
-		Tag::Rect,
-		Tag::ClipPath,
-		Tag::Mask,
-		Tag::Pattern,
-		Tag::Use,
-		Tag::Symbol,
-		Tag::Text,
-		Tag::Tspan,
-		Tag::Marker,
+		Tag::SvgElement(SvgElement::G),
+		Tag::SvgElement(SvgElement::Defs),
+		Tag::SvgElement(SvgElement::LinearGradient),
+		Tag::SvgElement(SvgElement::RadialGradient),
+		Tag::SvgElement(SvgElement::Stop),
+		Tag::SvgElement(SvgElement::Path),
+		Tag::SvgElement(SvgElement::Circle),
+		Tag::SvgElement(SvgElement::Ellipse),
+		Tag::SvgElement(SvgElement::Line),
+		Tag::SvgElement(SvgElement::Polyline),
+		Tag::SvgElement(SvgElement::Polygon),
+		Tag::SvgElement(SvgElement::Rect),
+		Tag::SvgElement(SvgElement::ClipPath),
+		Tag::SvgElement(SvgElement::Mask),
+		Tag::SvgElement(SvgElement::Pattern),
+		Tag::SvgElement(SvgElement::Use),
+		Tag::SvgElement(SvgElement::Symbol),
+		Tag::SvgElement(SvgElement::Text),
+		Tag::SvgElement(SvgElement::Tspan),
+		Tag::SvgElement(SvgElement::Marker),
 	] {
 		assert_eq!(Tag::from_name(tag.name()), Some(tag));
 	}

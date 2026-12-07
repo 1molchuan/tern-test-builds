@@ -35,11 +35,11 @@ use stencil_color::Rgba;
 use crate::{
 	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ConicGradient,
 	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
-	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
-	MediaQuery, Nth, PaintFallback, Position, Property, PseudoClass, PseudoElement, RadialGradient,
-	RadialShape, RadialSize, RepeatStyle, Scheme, ScrollAxis, Scroller, Selector, Shadow,
-	StepPosition, Syntax, TextFit, Timeline, TimingFunction, TrackSize, TransformFn,
-	TransitionTarget, Value,
+	GenericFamily, GradientInterpolation, GridLine, Image, InsetRect, Keyword, Length,
+	LinearDirection, LinearGradient, MediaQuery, Nth, PaintFallback, Position, Property,
+	PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle, Scheme,
+	ScrollAxis, Scroller, Selector, Shadow, StepPosition, Syntax, TextFit, Timeline, TimingFunction,
+	TrackSize, TransformFn, TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -330,6 +330,23 @@ impl Display for Shadow {
 // ---------------------------------------------------------------------------
 // Images
 // ---------------------------------------------------------------------------
+fn gradient_interpolation(
+	f: &mut Formatter<'_>,
+	has_geometry: bool,
+	interpolation: GradientInterpolation,
+) -> fmt::Result {
+	let linear = interpolation == GradientInterpolation::LinearSrgb;
+	if linear {
+		if has_geometry {
+			f.write_str(" ")?;
+		}
+		f.write_str("in srgb-linear")?;
+	}
+	if has_geometry || linear {
+		f.write_str(", ")?;
+	}
+	Ok(())
+}
 
 /// `[repeating-]linear-gradient(…)`; the default `to bottom` is omitted and
 /// axis-aligned angles print as `to <side>`.
@@ -341,17 +358,22 @@ impl Display for LinearGradient {
 		f.write_str("linear-gradient(")?;
 		match self.direction {
 			LinearDirection::Angle(180.0) => {},
-			LinearDirection::Angle(0.0) => f.write_str("to top, ")?,
-			LinearDirection::Angle(90.0) => f.write_str("to right, ")?,
-			LinearDirection::Angle(270.0) => f.write_str("to left, ")?,
-			LinearDirection::Angle(a) => write!(f, "{}, ", Deg(a))?,
+			LinearDirection::Angle(0.0) => f.write_str("to top")?,
+			LinearDirection::Angle(90.0) => f.write_str("to right")?,
+			LinearDirection::Angle(270.0) => f.write_str("to left")?,
+			LinearDirection::Angle(a) => write!(f, "{}", Deg(a))?,
 			LinearDirection::Corner { right, bottom } => write!(
 				f,
-				"to {} {}, ",
+				"to {} {}",
 				if right { "right" } else { "left" },
 				if bottom { "bottom" } else { "top" }
 			)?,
 		}
+		gradient_interpolation(
+			f,
+			self.direction != LinearDirection::Angle(180.0),
+			self.interpolation,
+		)?;
 		write!(f, "{})", Sep(&self.stops, ", "))
 	}
 }
@@ -394,7 +416,8 @@ impl Display for RadialGradient {
 		if self.position != Position::center() {
 			write!(f, " at {}", self.position)?;
 		}
-		write!(f, ", {})", Sep(&self.stops, ", "))
+		gradient_interpolation(f, true, self.interpolation)?;
+		write!(f, "{})", Sep(&self.stops, ", "))
 	}
 }
 
@@ -414,9 +437,7 @@ impl Display for ConicGradient {
 		if at {
 			write!(f, "{}at {}", if from { " " } else { "" }, self.position)?;
 		}
-		if from || at {
-			f.write_str(", ")?;
-		}
+		gradient_interpolation(f, from || at, self.interpolation)?;
 		write!(f, "{})", Sep(&self.stops, ", "))
 	}
 }
@@ -589,6 +610,65 @@ impl Display for InsetRect {
 	}
 }
 
+impl Display for crate::ShapeRadius {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::ClosestSide => f.write_str("closest-side"),
+			Self::FarthestSide => f.write_str("farthest-side"),
+			Self::Length(l) => write!(f, "{l}"),
+		}
+	}
+}
+
+impl Display for crate::ClipPath {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		use stencil_path::FillRule;
+
+		use crate::{ClipBox as B, ClipShape as S};
+
+		if let Some(shape) = &self.shape {
+			match shape {
+				S::Inset(rect) => write!(f, "{rect}")?,
+				S::Circle(r, p) => write!(f, "circle({r} at {p})")?,
+				S::Ellipse(x, y, p) => write!(f, "ellipse({x} {y} at {p})")?,
+				S::Polygon(rule, points) => {
+					f.write_str("polygon(")?;
+					if *rule == FillRule::EvenOdd {
+						f.write_str("evenodd, ")?;
+					}
+					for (i, (x, y)) in points.iter().enumerate() {
+						if i != 0 {
+							f.write_str(", ")?;
+						}
+						write!(f, "{x} {y}")?;
+					}
+					f.write_str(")")?;
+				},
+				S::Path(rule, data) => {
+					f.write_str("path(")?;
+					if *rule == FillRule::EvenOdd {
+						f.write_str("evenodd, ")?;
+					}
+					write!(f, "\"{data}\")")?;
+				},
+			}
+			if self.reference == B::Border {
+				return Ok(());
+			}
+			f.write_str(" ")?;
+		}
+		f.write_str(match self.reference {
+			B::Border => "border-box",
+			B::Padding => "padding-box",
+			B::Content => "content-box",
+			B::Margin => "margin-box",
+			B::Fill => "fill-box",
+			B::Stroke => "stroke-box",
+			B::View => "view-box",
+		})
+	}
+}
+
 /// A length, `<n>fr`, a sizing keyword or `minmax(min, max)`.
 impl Display for TrackSize {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -757,9 +837,10 @@ impl Property {
 	/// `contain-intrinsic-size`) writes one value when both are equal
 	/// (Chrome's `overscroll-behavior: none none` reads back `none`); `grid`
 	/// writes the one of its forms the values fit ([`write_grid`]),
-	/// `text-box` its shortest form ([`write_text_box`]), and `marker` writes
-	/// a single shared value or nothing if the longhands differ. The others
-	/// write every longhand's value, space-separated.
+	/// `text-box` its shortest form ([`write_text_box`]), `font-variant` omits
+	/// reset values ([`write_font_variant`]), and `marker` writes a single
+	/// shared value or nothing if the longhands differ. The others write
+	/// every longhand's value, space-separated.
 	#[must_use]
 	pub fn shorthand_css<'v>(self, values: &'v [&'v Value]) -> impl Display + 'v {
 		fmt::from_fn(move |f| {
@@ -769,9 +850,27 @@ impl Property {
 			if let (Self::TextBox, &[trim, edge]) = (self, values) {
 				return write_text_box(trim, edge, f);
 			}
+			if let (Self::FontVariant, &[caps, numeric, emoji]) = (self, values) {
+				return write_font_variant(caps, numeric, emoji, f);
+			}
 			if let (Self::Marker, &[start, mid, end]) = (self, values) {
 				return if start == mid && mid == end {
 					write!(f, "{}", start.css(Self::MarkerStart))
+				} else {
+					Ok(())
+				};
+			}
+			if matches!(self, Self::BorderInline | Self::BorderBlock)
+				&& let &[w1, w2, s1, s2, c1, c2] = values
+			{
+				return if w1 == w2 && s1 == s2 && c1 == c2 {
+					write!(
+						f,
+						"{} {} {}",
+						w1.css(self.longhands()[0]),
+						s1.css(self.longhands()[2]),
+						c1.css(self.longhands()[4])
+					)
 				} else {
 					Ok(())
 				};
@@ -790,6 +889,14 @@ impl Property {
 					| Self::PaddingBlock
 					| Self::InsetInline
 					| Self::InsetBlock
+					| Self::ScrollPaddingInline
+					| Self::ScrollPaddingBlock
+					| Self::BorderInlineWidth
+					| Self::BorderBlockWidth
+					| Self::BorderInlineStyle
+					| Self::BorderBlockStyle
+					| Self::BorderInlineColor
+					| Self::BorderBlockColor
 			);
 			let count = match values {
 				[a, b] if pair && a == b => 1,
@@ -803,6 +910,35 @@ impl Property {
 			}
 			Ok(())
 		})
+	}
+}
+
+/// `font-variant` omits initial operands and can only reset
+/// `font-variant-emoji`.
+fn write_font_variant(
+	caps: &Value,
+	numeric: &Value,
+	emoji: &Value,
+	f: &mut Formatter<'_>,
+) -> fmt::Result {
+	let normal = &Value::Keyword(Keyword::Normal);
+	if let Value::Wide(wide) = caps {
+		return if caps == numeric && caps == emoji {
+			write!(f, "{wide}")
+		} else {
+			Ok(())
+		};
+	}
+	if emoji != normal || matches!(numeric, Value::Wide(_)) {
+		return Ok(());
+	}
+	let caps_css = caps.css(Property::FontVariantCaps);
+	let numeric_css = numeric.css(Property::FontVariantNumeric);
+	match (caps == normal, numeric == normal) {
+		(true, true) => f.write_str("normal"),
+		(true, false) => write!(f, "{numeric_css}"),
+		(false, true) => write!(f, "{caps_css}"),
+		(false, false) => write!(f, "{caps_css} {numeric_css}"),
 	}
 }
 
@@ -901,6 +1037,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::LengthPair([a, b]) => write!(f, "{a} {b}"),
 		Value::NumberPair(pair) => write!(f, "{} {}", pair.x, pair.y),
 		Value::TextFit(fit) => write!(f, "{fit}"),
+		Value::SvgPath(path) => write!(f, "path(\"{path}\")"),
 		Value::Native(v) => write!(f, "{v}"),
 		Value::Wide(w) => write!(f, "{w}"),
 		Value::Keyword(k) => write!(f, "{k}"),
@@ -998,6 +1135,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::GridPlacement(start, GridLine::Auto) => write!(f, "{start}"),
 		Value::GridPlacement(start, end) => write!(f, "{start} / {end}"),
 		Value::FontFamilies(list) => write!(f, "{}", Sep(list, ", ")),
+		Value::FontOblique(angle) => write!(f, "oblique {}", Deg(*angle)),
 		Value::FontVariations(list) => {
 			for (i, (tag, value)) in list.iter().enumerate() {
 				if i != 0 {
@@ -1010,7 +1148,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		},
 		Value::Content(list) => write!(f, "{}", Sep(list, " ")),
 		Value::Dashes(list) => write_list(list, ", ", f),
-		Value::ClipInset(rect) => write!(f, "{rect}"),
+		Value::ClipPath(clip) => write!(f, "{clip}"),
 		Value::Idents(list) => {
 			for (i, name) in list.iter().enumerate() {
 				if i > 0 {
@@ -1430,6 +1568,17 @@ mod tests {
 			"calc(100% - 20px)",
 			"calc((1em + 2px) * 3)",
 			"calc(80ch - 1em)",
+			"2rem",
+			"3ex",
+			"4cap",
+			"5ic",
+			"6lh",
+			"7rlh",
+			"8vi",
+			"9vb",
+			"10vmin",
+			"11vmax",
+			"clamp(1rem, calc(max(2ex, min(5ch, 4cap)) + 1rlh), 25vmin)",
 			"calc(100% - (10px + 2em))",
 			"calc(100% - (10px - 2em))",
 			"calc(2em * (3 / 4px))",
@@ -1527,7 +1676,8 @@ mod tests {
 		// Every f32 channel parses back bit-identically.
 		for c in [0.1_f32, 0.333_333_34, 0.999_999_9, 1e-7, 0.5, 0.123_456_79] {
 			let text = format!("color: {}", CssColor(Rgba::new(c, 1.0 - c, c / 3.0, 1.0)));
-			let (decls, errors) = parse_inline(&text);
+			let mut errors = Vec::new();
+			let decls = parse_inline(&text, Some(&mut errors));
 			assert!(errors.is_empty(), "{text}: {errors:?}");
 			assert_eq!(
 				decls[0].value,
@@ -1541,6 +1691,17 @@ mod tests {
 	fn positions_and_radii() {
 		all(Property::TransformOrigin, &["left top", "center", "10px 20px", "right 30%", "bottom"]);
 		all(Property::PerspectiveOrigin, &["25% 75%"]);
+		all(Property::TransformBox, &[
+			"content-box",
+			"border-box",
+			"fill-box",
+			"stroke-box",
+			"view-box",
+		]);
+		all(Property::ObjectPosition, &["top", "10% -30px", "bottom 10% right 20px"]);
+		for bad in ["left right", "bottom 10%", "bottom 10% top 20%", "right top 5px"] {
+			assert!(parse_value(Property::ObjectPosition, bad).is_err(), "{bad}");
+		}
 		all(Property::BackgroundPosition, &[
 			"left top, right 10px bottom 20px, center, 10px 30%",
 			"calc(100% - 4px) 0",
@@ -1579,6 +1740,11 @@ mod tests {
 			"linear-gradient(red, blue)",
 			"linear-gradient(45deg, red 10%, blue 20% 40%, #0f0)",
 			"linear-gradient(to right bottom, red, blue)",
+			"linear-gradient(to right in srgb-linear, red, blue)",
+			"linear-gradient(in srgb-linear, black, white)",
+			"repeating-radial-gradient(in srgb-linear circle, red 20%, blue 60%)",
+			"radial-gradient(circle at center in srgb-linear, red, blue)",
+			"conic-gradient(from 25deg at 20% 30% in srgb-linear, red, blue)",
 			"linear-gradient(to left top, red, blue)",
 			"linear-gradient(to left, red, blue)",
 			"linear-gradient(to top, red, blue)",
@@ -1605,6 +1771,10 @@ mod tests {
 			"conic-gradient(from 90deg, black, transparent)",
 		]);
 		let image = |text| parse_value(Property::BackgroundImage, text);
+		assert_ne!(
+			image("linear-gradient(in srgb-linear, red, blue)").expect("parses"),
+			image("linear-gradient(in srgb, red, blue)").expect("parses"),
+		);
 		assert_eq!(
 			image("conic-gradient(red 90deg, blue 0.5turn)").expect("parses"),
 			image("conic-gradient(red 25%, blue 50%)").expect("parses"),
@@ -1687,6 +1857,34 @@ mod tests {
 		all(Property::FontVariantNumeric, &["tabular-nums slashed-zero", "normal"]);
 		all(Property::ScrollSnapType, &["x mandatory", "both", "none"]);
 		all(Property::ScrollSnapAlign, &["start center", "end"]);
+	}
+
+	#[test]
+	fn font_variant_shorthand_omits_reset_operands() {
+		let property = Property::FontVariant;
+		for (source, expected) in [
+			("normal", "normal"),
+			("small-caps", "small-caps"),
+			("tabular-nums slashed-zero", "tabular-nums slashed-zero"),
+			("tabular-nums small-caps slashed-zero", "small-caps tabular-nums slashed-zero"),
+			("inherit", "inherit"),
+		] {
+			let expanded = crate::parse_expanded(property, source).unwrap();
+			let [(_, caps), (_, numeric), (_, emoji)] = expanded.as_slice() else {
+				panic!("expected the three font-variant longhands");
+			};
+			let css = property.shorthand_css(&[caps, numeric, emoji]).to_string();
+			assert_eq!(css, expected, "{source}");
+			assert_eq!(crate::parse_expanded(property, &css).unwrap(), expanded);
+		}
+		let normal = Value::Keyword(Keyword::Normal);
+		let emoji = parse_value(Property::FontVariantEmoji, "emoji").unwrap();
+		assert_eq!(
+			property
+				.shorthand_css(&[&normal, &normal, &emoji])
+				.to_string(),
+			""
+		);
 	}
 
 	#[test]
@@ -1795,32 +1993,23 @@ mod tests {
 		for bad in ["contain none auto", "hidden", "contain, none"] {
 			assert_eq!(expanded(Property::OverscrollBehavior, bad), None, "{bad}");
 		}
-		// The logical longhands map inline to x and block to y: the engine lays
-		// out horizontal writing only.
-		assert_eq!(expanded(Property::OverscrollBehaviorInline, "none"), Some(vec![(x, kw(none))]));
-		assert_eq!(
-			expanded(Property::OverscrollBehaviorBlock, "contain"),
-			Some(vec![(y, kw(contain))])
-		);
-		assert_eq!(expanded(Property::OverscrollBehaviorBlock, "contain none"), None);
-		// Logical box sides: horizontal-tb, ltr.
+		// Logical declarations keep their own IDs until cascade knows the axes.
+		let oi = Property::OverscrollBehaviorInline;
+		let ob = Property::OverscrollBehaviorBlock;
+		assert_eq!(expanded(oi, "none"), Some(vec![(oi, kw(none))]));
+		assert_eq!(expanded(ob, "contain"), Some(vec![(ob, kw(contain))]));
+		assert_eq!(expanded(ob, "contain none"), None);
 		let px = |v| Value::Length(Length::Px(v));
-		let (l, r) = (Property::PaddingLeft, Property::PaddingRight);
 		assert_eq!(
 			expanded(Property::PaddingInline, "18px"),
-			Some(vec![(l, px(18.0)), (r, px(18.0))])
+			Some(vec![
+				(Property::PaddingInlineStart, px(18.0)),
+				(Property::PaddingInlineEnd, px(18.0))
+			])
 		);
 		assert_eq!(
 			expanded(Property::InsetBlock, "1px 2px"),
-			Some(vec![(Property::Top, px(1.0)), (Property::Bottom, px(2.0))])
-		);
-		assert_eq!(
-			expanded(Property::MarginInlineEnd, "auto"),
-			Some(vec![(Property::MarginRight, kw(auto))])
-		);
-		assert_eq!(
-			expanded(Property::PaddingBlockStart, "4px"),
-			Some(vec![(Property::PaddingTop, px(4.0))])
+			Some(vec![(Property::InsetBlockStart, px(1.0)), (Property::InsetBlockEnd, px(2.0))])
 		);
 		assert_eq!(expanded(Property::PaddingInline, "1px 2px 3px"), None);
 		assert_eq!(expanded(Property::PaddingInline, "-1px"), None);
@@ -1850,10 +2039,6 @@ mod tests {
 		assert_eq!(text(none, none), "none");
 		assert_eq!(text(contain, auto), "contain auto");
 		assert_eq!(text(auto, contain), "auto contain");
-		let inline = Property::OverscrollBehaviorInline
-			.shorthand_css(&[&kw(contain)])
-			.to_string();
-		assert_eq!(inline, "contain");
 	}
 
 	#[test]
@@ -2260,10 +2445,11 @@ mod tests {
 		            padding: var(--p) 2px; background: var(--bg) !important; width: 10px; \
 		            transition: opacity 0.2s ease-out 1s; translate: 1px 2px; text-decoration: \
 		            underline overline wavy red; --y: x !important; border-radius: 1px 2px / 3px";
-		let (d1, errors) = parse_inline(text);
+		let mut errors = Vec::new();
+		let d1 = parse_inline(text, Some(&mut errors));
 		assert!(errors.is_empty(), "{errors:?}");
 		let out = Sep(&d1, "; ").to_string();
-		let (d2, errors) = parse_inline(&out);
+		let d2 = parse_inline(&out, Some(&mut errors));
 		assert!(errors.is_empty(), "{out}: {errors:?}");
 		assert_eq!(d1, d2, "{out}");
 		assert!(out.contains("margin-top: 1px !important"), "{out}");

@@ -134,22 +134,26 @@ fn blur_area(
 	if linear_axis(image) != Some(1) {
 		return None;
 	}
-	let gfx::Paint::Linear(g) = cx.image_paint(image, gfx::Size::new(w, h))? else {
+	let gfx::Paint::Gradient(g) = cx.image_paint(image, gfx::Size::new(w, h))? else {
 		return None;
 	};
-	let dy = g.end[1] - g.start[1];
-	if g.repeating || g.tile.is_some() || dy == 0.0 {
+	let gfx::GradientGeometry::Linear { start, end } = g.geometry() else {
+		return None;
+	};
+	let dy = end.y - start.y;
+	if g.spread() != gfx::Spread::Pad || dy == 0.0 {
 		return None;
 	}
+	let stops = g.stops();
 	let lit = |s: &gfx::Stop| s.color.0[3] > 0.0;
-	let Some(first) = g.stops.iter().position(lit) else {
+	let Some(first) = stops.iter().position(lit) else {
 		return Some(gfx::Rect::from_origin_size(bounds.origin(), gfx::Size::new(bounds.w, 0.0)));
 	};
-	let last = g.stops.iter().rposition(lit).unwrap_or(first);
+	let last = stops.iter().rposition(lit).unwrap_or(first);
 	// Gradient offsets as y; unbounded past the stops that end the dark.
-	let y = |t: Option<f32>, past: f32| t.map_or(past, |t| t.mul_add(dy, g.start[1]));
-	let before = first.checked_sub(1).map(|i| g.stops[i].offset);
-	let after = g.stops.get(last + 1).map(|s| s.offset);
+	let y = |t: Option<f32>, past: f32| t.map_or(past, |t| t.mul_add(dy, start.y));
+	let before = first.checked_sub(1).map(|i| stops[i].offset);
+	let after = stops.get(last + 1).map(|s| s.offset);
 	let (from, to) = if dy > 0.0 {
 		(y(before, f32::NEG_INFINITY), y(after, f32::INFINITY))
 	} else {
@@ -233,10 +237,10 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 	let key = MaskKey { image: image.clone(), context, bounds: held, scale, time, luminance };
 	if let Some(axis) = strip {
 		return cx.pixels(key, |cx| {
-			let gfx::Paint::Linear(gradient) = cx.image_paint(image, gfx::Size::new(w, h))? else {
+			let gfx::Paint::Gradient(gradient) = cx.image_paint(image, gfx::Size::new(w, h))? else {
 				return None;
 			};
-			Some(ramp(&gradient, axis, Size::new(w, h), bounds, scale))
+			ramp(&gradient, axis, Size::new(w, h), bounds, scale)
 		});
 	}
 	cx.texture(key, |cx| {
@@ -287,20 +291,23 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 /// each texel the gradient's alpha at its middle, less what of the texel
 /// lies outside the box, as filling the box into such a strip renders it.
 fn ramp(
-	gradient: &gfx::LinearGradient,
+	gradient: &gfx::Gradient,
 	axis: usize,
 	size: Size,
 	bounds: gfx::Rect,
 	scale: f32,
-) -> gfx::ImageData {
+) -> Option<gfx::ImageData> {
+	let gfx::GradientGeometry::Linear { start, end } = gradient.geometry() else {
+		return None;
+	};
 	let (from, extent) = if axis == 0 {
 		(bounds.x, bounds.w)
 	} else {
 		(bounds.y, bounds.h)
 	};
 	let texels = (extent * scale).ceil().max(1.0) as u32;
-	let start = gradient.start[axis];
-	let span = gradient.end[axis] - start;
+	let start = start[axis];
+	let span = end[axis] - start;
 	let bytes = (0..texels)
 		.map(|i| {
 			let lo = from + i as f32 / scale;
@@ -312,11 +319,11 @@ fn ramp(
 			} else {
 				(f32::midpoint(lo, hi) - start) / span
 			};
-			(alpha_at(&gradient.stops, offset) * inside * 255.0).round() as u8
+			(alpha_at(gradient.stops(), offset) * inside * 255.0).round() as u8
 		})
 		.collect();
 	let (width, height) = if axis == 0 { (texels, 1) } else { (1, texels) };
-	gfx::ImageData { width, height, format: gfx::ImageFormat::A8, bytes }
+	Some(gfx::ImageData { width, height, format: gfx::ImageFormat::A8, bytes })
 }
 
 /// The alpha of a gradient's `stops` (in ascending offset order) at
@@ -343,15 +350,14 @@ mod tests {
 
 	/// A gradient down a box 100 px tall: clear to a quarter, opaque from
 	/// three quarters.
-	fn fade() -> gfx::LinearGradient {
+	fn fade(up: bool) -> gfx::Gradient {
 		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
-		gfx::LinearGradient {
-			start:     Vec2::new(50.0, 0.0),
-			end:       Vec2::new(50.0, 100.0),
-			stops:     vec![stop(0.25, 0.0), stop(0.75, 1.0)],
-			repeating: false,
-			tile:      None,
-		}
+		let (start, end) = (Vec2::new(50.0, 0.0), Vec2::new(50.0, 100.0));
+		let (start, end) = if up { (end, start) } else { (start, end) };
+		gfx::Gradient::new(gfx::GradientGeometry::Linear { start, end }, [
+			stop(0.25, 0.0),
+			stop(0.75, 1.0),
+		])
 	}
 
 	/// The strip holds the gradient's alpha at each texel's middle along the
@@ -360,7 +366,7 @@ mod tests {
 	#[test]
 	fn ramp_samples_the_gradient_over_the_box_alone() {
 		let bounds = gfx::Rect::new(-30.0, -10.0, 260.0, 120.0);
-		let strip = ramp(&fade(), 1, Size::new(200.0, 100.0), bounds, 1.0);
+		let strip = ramp(&fade(false), 1, Size::new(200.0, 100.0), bounds, 1.0).unwrap();
 		assert_eq!((strip.width, strip.height, strip.format), (1, 120, gfx::ImageFormat::A8));
 		// Rows 0..10 lie above the box, 110.. below it.
 		assert!(strip.bytes[..10].iter().all(|&coverage| coverage == 0));
@@ -377,10 +383,9 @@ mod tests {
 	/// and stops sharing an offset switch there at once.
 	#[test]
 	fn ramp_follows_the_gradient_line_and_hard_stops() {
-		let mut up = fade();
-		(up.start, up.end) = (up.end, up.start);
 		let strip =
-			ramp(&up, 1, Size::new(200.0, 100.0), gfx::Rect::new(0.0, 0.0, 200.0, 100.0), 1.0);
+			ramp(&fade(true), 1, Size::new(200.0, 100.0), gfx::Rect::new(0.0, 0.0, 200.0, 100.0), 1.0)
+				.unwrap();
 		assert_eq!((strip.bytes[10], strip.bytes[90]), (255, 0));
 		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
 		let hard = [stop(0.0, 0.0), stop(0.5, 0.0), stop(0.5, 1.0), stop(1.0, 1.0)];

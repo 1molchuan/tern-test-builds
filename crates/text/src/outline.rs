@@ -8,9 +8,9 @@ use skrifa::{
 	outline::{DrawSettings, OutlinePen},
 };
 use stencil_math::{Affine2, Vec2};
-use stencil_path::PathSink;
+use stencil_path::{Path, PathBuilder, PathSink};
 
-use crate::{FontSystem, GlyphRun, backend::SKEW};
+use crate::{FontSystem, GlyphRun, PlacedGlyph};
 
 impl FontSystem {
 	/// Streams a glyph outline at `size` into `sink`, with y down and origin on
@@ -35,11 +35,31 @@ impl FontSystem {
 		placement: Affine2,
 		sink: &mut dyn PathSink,
 	) {
-		let glyphs = run
-			.glyphs
-			.iter()
-			.map(|glyph| (glyph.glyph, glyph.x, glyph.y));
+		self.append_glyph_outlines_with(run, placement, |glyph| Vec2::new(glyph.x, glyph.y), sink);
+	}
+
+	/// Streams a run's outlines with custom pens in the glyphs' local axes.
+	pub fn append_glyph_outlines_with(
+		&mut self,
+		run: &GlyphRun,
+		placement: Affine2,
+		pen: impl Fn(&PlacedGlyph) -> Vec2,
+		sink: &mut dyn PathSink,
+	) {
+		let glyphs = run.glyphs.iter().map(|glyph| {
+			let p = pen(glyph);
+			(glyph.glyph, p.x, p.y)
+		});
 		self.append_outlines(run.font, run.size, glyphs, placement, sink);
+	}
+
+	/// Retains the shared glyph outlines in run coordinates, before baseline
+	/// placement. A single outline can serve strokes and shadow silhouettes at
+	/// any scroll offset or raster scale.
+	pub fn glyph_run_path(&mut self, run: &GlyphRun) -> Option<Path> {
+		let mut path = PathBuilder::default();
+		self.append_glyph_outlines(run, Affine2::IDENTITY, &mut path);
+		path.finish()
 	}
 
 	/// Opens the face once for a run or a single glyph and streams any outlines
@@ -55,7 +75,7 @@ impl FontSystem {
 		let Some(instance) = self.fonts.get(font as usize) else {
 			return;
 		};
-		let skew = if instance.synthetic_italic { SKEW } else { 0.0 };
+		let skew = instance.skew;
 		let to_path = |reference| {
 			let scale = size / reference;
 			let basis =

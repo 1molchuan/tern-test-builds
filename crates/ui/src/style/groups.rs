@@ -51,7 +51,7 @@ const GROUPS: &[&[Property]] = {
 			P::BoxSizing,
 			P::Order,
 		],
-		&[P::Width, P::Height, P::MinWidth, P::MinHeight, P::MaxWidth, P::MaxHeight],
+		&[P::Width, P::Height, P::MinWidth, P::MinHeight, P::MaxWidth, P::MaxHeight, P::X, P::Y],
 		&[P::MarginTop, P::MarginRight, P::MarginBottom, P::MarginLeft],
 		&[P::PaddingTop, P::PaddingRight, P::PaddingBottom, P::PaddingLeft],
 		&[
@@ -89,6 +89,7 @@ const GROUPS: &[&[Property]] = {
 			P::Isolation,
 			P::Contain,
 			P::ObjectFit,
+			P::ObjectPosition,
 		],
 		&[
 			P::BackgroundImage,
@@ -122,6 +123,7 @@ const GROUPS: &[&[Property]] = {
 		&[
 			P::Transform,
 			P::TransformOrigin,
+			P::TransformBox,
 			P::Translate,
 			P::Rotate,
 			P::Scale,
@@ -146,6 +148,9 @@ const GROUPS: &[&[Property]] = {
 			P::StencilEllipsisAt,
 			P::LineClamp,
 			P::TextBoxTrim,
+			P::AlignmentBaseline,
+			P::BaselineShift,
+			P::UnicodeBidi,
 		],
 		&[
 			P::TransitionProperty,
@@ -196,16 +201,17 @@ const GROUPS: &[&[Property]] = {
 		&[
 			P::StopColor,
 			P::StopOpacity,
+			P::Cx,
+			P::Cy,
+			P::R,
 			P::Rx,
 			P::Ry,
+			P::D,
 			P::VectorEffect,
-			P::AlignmentBaseline,
-			P::BaselineShift,
 			P::MaskType,
 			P::FloodColor,
 			P::FloodOpacity,
 			P::LightingColor,
-			P::UnicodeBidi,
 		],
 		// Inherited.
 		&[
@@ -214,11 +220,18 @@ const GROUPS: &[&[Property]] = {
 			P::FontSize,
 			P::FontWeight,
 			P::FontStyle,
+			P::FontStretch,
+			P::FontVariationSettings,
+			P::FontOpticalSizing,
 			P::LineHeight,
 			P::LetterSpacing,
 			P::WordSpacing,
+		],
+		&[
+			P::FontVariantCaps,
 			P::FontVariantNumeric,
 			P::FontVariantEmoji,
+			P::FontKerning,
 			P::WebkitFontSmoothing,
 			P::StencilTextSnap,
 			P::StencilFontThicken,
@@ -231,6 +244,9 @@ const GROUPS: &[&[Property]] = {
 			P::ScrollbarColor,
 			P::StencilCaretAnimation,
 			P::StencilVibrancy,
+			P::TextShadow,
+			P::WebkitTextStrokeWidth,
+			P::WebkitTextStrokeColor,
 		],
 		&[P::Cursor, P::PointerEvents, P::Visibility, P::ImageRendering],
 		&[
@@ -271,16 +287,7 @@ const GROUPS: &[&[Property]] = {
 			P::ColorInterpolationFilters,
 			P::TextRendering,
 		],
-		&[
-			P::TextAnchor,
-			P::DominantBaseline,
-			P::FontStretch,
-			P::FontVariant,
-			P::FontVariationSettings,
-			P::FontOpticalSizing,
-			P::WritingMode,
-			P::Direction,
-		],
+		&[P::TextAnchor, P::DominantBaseline, P::WritingMode, P::TextOrientation, P::Direction],
 	]
 };
 
@@ -288,8 +295,9 @@ const GROUPS: &[&[Property]] = {
 const GROUP_COUNT: usize = GROUPS.len();
 
 /// Each built-in longhand's group and index in it (by [`Property::index`]),
-/// checked at compile time: every built-in longhand is in exactly one group,
-/// and no group mixes inherited and reset longhands.
+/// checked at compile time: each canonical longhand is in exactly one
+/// group, and no group mixes inherited and reset longhands. Flow-relative
+/// longhands share the slot of their physical counterpart.
 #[expect(clippy::cast_possible_truncation, reason = "32 groups of at most 13 longhands fit `u8`")]
 const PLACE: [(u8, u8); LONGHANDS] = {
 	assert!(GROUP_COUNT <= u32::BITS as usize, "draft group sets are `u32` bitsets");
@@ -314,7 +322,10 @@ const PLACE: [(u8, u8); LONGHANDS] = {
 	}
 	let mut p = 0;
 	while p < LONGHANDS {
-		assert!(place[p].0 != u8::MAX, "a longhand is in no group");
+		assert!(
+			place[p].0 != u8::MAX || Property::from_index(p).is_logical(),
+			"a longhand is in no group"
+		);
 		p += 1;
 	}
 	place
@@ -394,6 +405,8 @@ pub(super) fn initial_value(p: Property) -> Value {
 /// bits `0..GROUP_COUNT`, the registered reset and inherited groups the next
 /// two ([`Values::departs`]).
 pub fn group_mask(p: Property) -> u64 {
+	// All possible physical counterparts of an alias are in the same group.
+	let p = p.physical(Keyword::HorizontalTb, Keyword::Ltr);
 	if let Some(&(g, _)) = PLACE.get(p.index()) {
 		return 1 << g;
 	}

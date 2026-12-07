@@ -12,7 +12,8 @@ use std::{
 };
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
-use skrifa::{FontRef, MetadataProvider};
+use parking_lot::Mutex;
+use skrifa::{FontRef, MetadataProvider, raw::TableProvider};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
@@ -23,7 +24,7 @@ use crate::{
 	fonts::{
 		Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, Presentation, SYSTEM_MONO,
 		SYSTEM_UI, cjk_shared, emoji_presentation, family_key, has_color_tables, match_face,
-		symbolic,
+		symbolic, width_axis_range, width_percent,
 	},
 };
 
@@ -56,6 +57,8 @@ struct Index {
 	/// regular weight first) with its cmap blocks, computed on the first scan
 	/// that reaches the face.
 	scan:     Vec<(ID, OnceLock<Blocks>)>,
+	/// Width ranges read on first use, shared across family/name aliases.
+	widths:   Mutex<HashMap<ID, (f32, f32)>>,
 	/// Every family once, as [`Index::families`] lists it on first use.
 	families: OnceLock<Vec<FamilyInfo>>,
 }
@@ -98,7 +101,7 @@ impl Index {
 			.map(|face| (face.id, OnceLock::new()))
 			.collect();
 		tracing::info!(count = order.len(), elapsed = ?start.elapsed(), "font database loaded");
-		Self { db, names, scan, families: OnceLock::new() }
+		Self { db, names, scan, widths: Mutex::default(), families: OnceLock::new() }
 	}
 
 	/// Every family once (by [`family_key`] of its first name): fixed-pitch
@@ -139,19 +142,34 @@ impl Index {
 
 	/// The face CSS font matching picks from family `key` at `weight`/style,
 	/// plus whether italic must be synthesized.
-	fn family(&self, key: &str, weight: f32, italic: bool) -> Option<(Pick, bool)> {
-		let faces: SmallVec<[&FaceInfo; 8]> = self
-			.names
-			.get(key)?
-			.iter()
-			.filter_map(|&id| self.db.face(id))
-			.collect();
-		let style = |face: &&FaceInfo| FaceStyle {
-			weight: f32::from(face.weight.0),
-			width:  width_distance(face),
-			italic: face.style != Style::Normal,
+	fn family(&self, key: &str, weight: f32, italic: bool, width: f32) -> Option<(Pick, bool)> {
+		let ids = self.names.get(key)?;
+		let faces: SmallVec<[(&FaceInfo, FaceStyle); 8]> = {
+			let mut widths = self.widths.lock();
+			ids.iter()
+				.filter_map(|&id| {
+					let face = self.db.face(id)?;
+					let width = *widths.entry(id).or_insert_with(|| {
+						let nominal = width_percent(face.stretch.to_number());
+						self
+							.db
+							.with_face_data(id, |data, index| {
+								let font = FontRef::from_index(data, index).ok()?;
+								width_axis_range(font.fvar().ok()?)
+							})
+							.flatten()
+							.unwrap_or((nominal, nominal))
+					});
+					let style = FaceStyle {
+						weight: f32::from(face.weight.0),
+						width,
+						italic: face.style != Style::Normal,
+					};
+					Some((face, style))
+				})
+				.collect()
 		};
-		let (face, synthetic) = match_face(&faces, style, weight, italic)?;
+		let ((face, _), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic, width)?;
 		Some((Pick::new(face), synthetic))
 	}
 
@@ -296,11 +314,11 @@ impl Installed {
 	}
 
 	/// CSS matching in the first index that has family `name`.
-	fn family(&self, name: &str, weight: f32, italic: bool) -> Option<(Pick, bool)> {
+	fn family(&self, name: &str, weight: f32, italic: bool, width: f32) -> Option<(Pick, bool)> {
 		let key = family_key(name);
 		self
 			.indexes()
-			.find_map(|index| index.family(&key, weight, italic))
+			.find_map(|index| index.family(&key, weight, italic, width))
 	}
 }
 
@@ -369,11 +387,12 @@ pub fn system(
 	name: &str,
 	weight: f32,
 	italic: bool,
+	width: f32,
 ) -> Option<(FaceId, bool)> {
 	if name == SYSTEM_UI || name == SYSTEM_MONO {
 		return None;
 	}
-	let (pick, synthetic) = fonts.installed.family(name, weight, italic)?;
+	let (pick, synthetic) = fonts.installed.family(name, weight, italic, width)?;
 	load(fonts, pick).map(|face| (face, synthetic))
 }
 
@@ -437,7 +456,7 @@ fn search(fonts: &mut FontSystem, ch: char, presentation: Presentation) -> Optio
 		} else {
 			let face = fonts
 				.installed
-				.family(family, 400.0, false)
+				.family(family, 400.0, false, 100.0)
 				.and_then(|(pick, _)| load(fonts, pick));
 			fonts.installed.preferred.insert(family, face);
 			face

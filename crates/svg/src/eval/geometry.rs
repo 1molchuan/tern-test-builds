@@ -9,11 +9,12 @@ use std::{
 	hash::Hash,
 };
 
+use stencil_css::Property as P;
 use stencil_hash::HashSet;
 use stencil_math::{Affine2, Rect, Size, Vec2};
 use stencil_path::{MarkerPosition, MarkerVertex, PathBuilder, Scanner, Seg};
 
-use super::Attr;
+use super::{Attr, Outline, Style, dimensions as computed_dimensions, length as computed_length};
 use crate::{
 	tree::{PreserveAspectRatio, SpreadMethod},
 	units::{
@@ -63,7 +64,7 @@ pub fn local_href<T>(attrs: &impl Attrs, target: impl FnOnce(&str) -> Option<T>)
 /// A shape whose geometry can be generated without either host's node type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
-	/// A path data attribute.
+	/// A path's cascaded `d` value.
 	Path,
 	/// A possibly rounded rectangle.
 	Rect,
@@ -83,62 +84,45 @@ impl Shape {
 	/// Lists the attributes read by an outline so hosts can retain paths across
 	/// unrelated changes.
 	pub const fn attrs(self) -> &'static [Attr] {
-		use Attr::{Cx, Cy, D, Height, Points, R, Width, X, X1, X2, Y, Y1, Y2};
+		use Attr::{Height, Points, Width, X1, X2, Y1, Y2};
 		match self {
-			Self::Circle => &[R, Cx, Cy],
-			Self::Ellipse => &[Cx, Cy],
+			Self::Circle | Self::Ellipse | Self::Path => &[],
 			Self::Polyline | Self::Polygon => &[Points],
-			Self::Rect => &[Width, Height, X, Y],
+			Self::Rect => &[Width, Height],
 			Self::Line => &[X1, Y1, X2, Y2],
-			Self::Path => &[D],
 		}
 	}
 }
 
-/// Geometry values from the host cascade, separate from the element's
-/// attributes.
-#[derive(Clone, Copy, Default)]
-pub struct ShapeStyle {
-	/// Computed `rect` dimensions, or `None` to use the element's attributes.
-	pub size:  Option<Size>,
-	/// Used horizontal and vertical radii before the `auto` fallback.
-	pub radii: [Option<f32>; 2],
-}
-
 /// Rebuilds the outline in reusable scratch, returning false for empty or
 /// degenerate geometry.
-pub fn outline(
-	shape: Shape,
-	attrs: &impl Attrs,
-	style: ShapeStyle,
-	units: &UnitsContext,
-	path: &mut PathBuilder,
-) -> bool {
-	let l = |name, axis| length(attrs, name, axis, units).unwrap_or_default();
+pub fn outline(attrs: &impl Attrs, input: Outline<'_>, path: &mut PathBuilder) -> bool {
+	let l = |name, axis| length(attrs, name, axis, &input.units).unwrap_or_default();
 	let x = |name| l(name, Axis::X);
 	let y = |name| l(name, Axis::Y);
 	let radii = || {
-		let [rx, ry] = style.radii;
+		let [rx, ry] = input.radii;
 		(rx.or(ry).unwrap_or_default(), ry.or(rx).unwrap_or_default())
 	};
 	path.clear();
-	match shape {
+	let Vec2 { x: px, y: py } = input.position;
+	match input.shape {
 		Shape::Path => {
-			if let Some(d) = attrs.attr(Attr::D) {
-				path.parse(&d);
+			if let Some(data) = input.path_data() {
+				data.append_to(path);
 			}
 		},
 		Shape::Rect => {
 			let (rx, ry) = radii();
-			let size = style
-				.size
-				.unwrap_or_else(|| Size::new(x(Attr::Width), y(Attr::Height)));
-			path.push_rect(x(Attr::X), y(Attr::Y), size.w, size.h, rx, ry);
+			let [w, h] = input.size;
+			let width = w.unwrap_or_else(|| x(Attr::Width));
+			let height = h.unwrap_or_else(|| y(Attr::Height));
+			path.push_rect(px, py, width, height, rx, ry);
 		},
-		Shape::Circle => path.push_circle(x(Attr::Cx), y(Attr::Cy), l(Attr::R, Axis::Other)),
+		Shape::Circle => path.push_circle(px, py, input.radius),
 		Shape::Ellipse => {
 			let (rx, ry) = radii();
-			path.push_ellipse(x(Attr::Cx), y(Attr::Cy), rx, ry);
+			path.push_ellipse(px, py, rx, ry);
 		},
 		Shape::Line => path.push_line(x(Attr::X1), y(Attr::Y1), x(Attr::X2), y(Attr::Y2)),
 		Shape::Polyline | Shape::Polygon => {
@@ -153,7 +137,7 @@ pub fn outline(
 			while let Some(next) = scanner.point() {
 				path.segs.push(Seg::Line(next));
 			}
-			if shape == Shape::Polygon {
+			if input.shape == Shape::Polygon {
 				path.segs.push(Seg::Close);
 			}
 		},
@@ -176,11 +160,13 @@ pub fn view(attrs: &impl Attrs) -> View {
 	Some((parse_view_box(&attrs.attr(Attr::ViewBox)?)?, aspect(attrs)))
 }
 
-/// The origin of an SVG viewport or instance, in its parent's user space.
-pub fn origin(attrs: &impl Attrs, units: &UnitsContext) -> Vec2 {
+/// Resolves an SVG position in its parent's user space, using the viewport's
+/// axes.
+pub fn position(style: &impl Style, [x, y]: [P; 2]) -> Vec2 {
+	let Size { w, h } = style.viewport();
 	Vec2::new(
-		length(attrs, Attr::X, Axis::X, units).unwrap_or_default(),
-		length(attrs, Attr::Y, Axis::Y, units).unwrap_or_default(),
+		computed_length(style, x, w).unwrap_or_default(),
+		computed_length(style, y, h).unwrap_or_default(),
 	)
 }
 
@@ -201,10 +187,13 @@ pub fn dimensions(
 /// target.
 pub fn use_placement(
 	attrs: &impl Attrs,
-	computed: [Option<f32>; 2],
+	style: &impl Style,
 	units: &UnitsContext,
 ) -> (Affine2, [Option<f32>; 2]) {
-	(Affine2::from_translation(origin(attrs, units)), dimensions(attrs, computed, units))
+	(
+		Affine2::from_translation(position(style, [P::X, P::Y])),
+		dimensions(attrs, computed_dimensions(style), units),
+	)
 }
 
 /// Resolves a nested SVG or symbol viewport, with `use` overrides taking
@@ -212,15 +201,16 @@ pub fn use_placement(
 pub fn nested_rect(
 	attrs: &impl Attrs,
 	positioned: bool,
-	computed: [Option<f32>; 2],
+	style: &impl Style,
 	overrides: [Option<f32>; 2],
 	units: &UnitsContext,
 ) -> Rect {
+	let computed = computed_dimensions(style);
 	let computed = std::array::from_fn(|i| overrides[i].or(computed[i]));
 	let [w, h] = dimensions(attrs, computed, units);
 	let size = Size::new(w.unwrap_or(units.viewport.w), h.unwrap_or(units.viewport.h));
 	let origin = if positioned {
-		origin(attrs, units)
+		position(style, [P::X, P::Y])
 	} else {
 		Vec2::ZERO
 	};
@@ -402,6 +392,26 @@ pub const fn rect_transform(rect: Rect) -> Affine2 {
 	Affine2::from_cols_array(&[rect.w, 0.0, 0.0, rect.h, rect.x, rect.y])
 }
 
+/// Changes the basis of an object-box transform without introducing a
+/// reciprocal into its diagonal coefficients.
+fn rect_conjugate(rect: Rect, transform: Affine2) -> Affine2 {
+	let [sx, ky, kx, sy, tx, ty] = transform.to_cols_array();
+	let [x, y, w, h] = rect.to_array().map(f64::from);
+	let ky = f64::from(ky) * h / w;
+	let kx = f64::from(kx) * w / h;
+	let tx = (1.0 - f64::from(sx)) * x - kx * y + w * f64::from(tx);
+	let ty = (1.0 - f64::from(sy)) * y - ky * x + h * f64::from(ty);
+	Affine2::from_cols_array(&[sx, ky as f32, kx as f32, sy, tx as f32, ty as f32])
+}
+
+#[cfg(test)]
+#[test]
+fn rect_conjugation_preserves_scale_and_changes_the_shear_basis() {
+	let rect = Rect::from_origin_size(Vec2::new(4.0, -6.0), Size::new(8.0, 2.0));
+	let transform = Affine2::from_cols_array(&[1.5, 2.0, -0.5, 0.5, 0.25, 1.0]);
+	assert_eq!(rect_conjugate(rect, transform).to_cols_array(), [1.5, 0.5, -2.0, 0.5, -12.0, -3.0],);
+}
+
 fn nonempty_bbox(bbox: Option<Rect>) -> Option<Rect> {
 	bbox.filter(|b| positive_size(b.size()))
 }
@@ -569,8 +579,7 @@ pub fn pattern_tile<'u, K: Copy, A: Attrs, F: Fn(K) -> A>(
 		if transform == Affine2::IDENTITY {
 			transform
 		} else {
-			let to_user = rect_transform(bbox);
-			to_user * transform * to_user.inverse()
+			rect_conjugate(bbox, transform)
 		}
 	} else {
 		template.transform(Attr::PatternTransform, units, resolve_transform)

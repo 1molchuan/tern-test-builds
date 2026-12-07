@@ -24,6 +24,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use skrifa::raw::{FontData, FontRead, tables::fvar::Fvar};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
@@ -32,10 +33,9 @@ use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, DWRITE_FONT_FACE_TYPE_TRUETYPE,
 	DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, DWRITE_FONT_PROPERTY,
 	DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME,
-	DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH, DWRITE_FONT_STRETCH_NORMAL,
-	DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWriteCreateFactory,
-	IDWriteFactory2, IDWriteFactory3, IDWriteFactory6, IDWriteFont, IDWriteFont1,
-	IDWriteFontCollection, IDWriteFontFace, IDWriteFontFace3, IDWriteFontFallback,
+	DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL,
+	DWRITE_FONT_WEIGHT, DWriteCreateFactory, IDWriteFactory2, IDWriteFactory3, IDWriteFactory6,
+	IDWriteFont1, IDWriteFontCollection, IDWriteFontFace, IDWriteFontFace3, IDWriteFontFallback,
 	IDWriteFontFamily, IDWriteFontFile, IDWriteFontFileLoader, IDWriteLocalFontFileLoader,
 	IDWriteLocalizedStrings,
 };
@@ -48,7 +48,7 @@ pub use self::{
 use super::color;
 use crate::fonts::{
 	Face, FaceData, FaceId, FaceStyle, FamilyInfo, FontSystem, SYSTEM_MONO, SYSTEM_UI, family_key,
-	match_face,
+	match_face, width_axis_range, width_percent,
 };
 
 /// A DirectWrite object kept across threads.
@@ -371,16 +371,52 @@ fn localized(strings: &IDWriteLocalizedStrings) -> impl Iterator<Item = String> 
 	})
 }
 
+/// The design-space width range of a DirectWrite face, if variable.
+fn variable_width(face: &IDWriteFontFace) -> Option<(f32, f32)> {
+	let mut data = std::ptr::null_mut();
+	let mut len = 0;
+	let mut context = std::ptr::null_mut();
+	let mut exists = BOOL(0);
+	// SAFETY: out pointers name live variables; the face owns the table
+	// until we release its context, after parsing and copying the range.
+	unsafe {
+		face
+			.TryGetFontTable(
+				u32::from_le_bytes(*b"fvar"),
+				&raw mut data,
+				&raw mut len,
+				&raw mut context,
+				&raw mut exists,
+			)
+			.ok()?;
+		if !exists.as_bool() {
+			return None;
+		}
+		let width = if data.is_null() {
+			None
+		} else {
+			let bytes = std::slice::from_raw_parts(data.cast::<u8>(), len as usize);
+			Fvar::read(FontData::new(bytes))
+				.ok()
+				.and_then(width_axis_range)
+		};
+		face.ReleaseFontTable(context);
+		width
+	}
+}
+
 /// How CSS font matching sees a face of DirectWrite's `weight`, `stretch`
 /// and `style`.
 fn face_style(
+	face: &IDWriteFontFace,
 	weight: DWRITE_FONT_WEIGHT,
 	stretch: DWRITE_FONT_STRETCH,
 	style: DWRITE_FONT_STYLE,
 ) -> FaceStyle {
+	let width = width_percent(stretch.0 as u16);
 	FaceStyle {
 		weight: weight.0 as f32,
-		width:  stretch.0.abs_diff(DWRITE_FONT_STRETCH_NORMAL.0) as u16,
+		width:  variable_width(face).unwrap_or((width, width)),
 		italic: style != DWRITE_FONT_STYLE_NORMAL,
 	}
 }
@@ -389,24 +425,30 @@ fn face_style(
 /// its localized names, compared by [`family_key`]) at `weight` and style,
 /// plus whether italic must be synthesized. DirectWrite's simulated faces
 /// are left out: this crate synthesizes italic itself and bold never.
-fn family_font(name: &str, weight: f32, italic: bool) -> Option<(IDWriteFont, bool)> {
+fn family_font(
+	name: &str,
+	weight: f32,
+	italic: bool,
+	width: f32,
+) -> Option<(IDWriteFontFace, bool, bool)> {
 	let key = family_key(name);
 	let family = with_collection(|collection| collection.family(&key))??;
 	// SAFETY: plain getter on a live family.
 	let count = unsafe { family.GetFontCount() };
-	let faces: SmallVec<[(IDWriteFont, FaceStyle); 8]> = (0..count)
+	let faces: SmallVec<[(IDWriteFontFace, FaceStyle); 8]> = (0..count)
 		// SAFETY: `index` is below the font count.
 		.filter_map(|index| unsafe { family.GetFont(index) }.ok())
 		// SAFETY: plain getters on live fonts.
 		.filter(|font| unsafe { font.GetSimulations() } == DWRITE_FONT_SIMULATIONS_NONE)
-		.map(|font| {
-			// SAFETY: as above.
-			let style = unsafe { face_style(font.GetWeight(), font.GetStretch(), font.GetStyle()) };
-			(font, style)
+		// SAFETY: plain getters on a live font.
+		.filter_map(|font| unsafe {
+			let face = font.CreateFontFace().ok()?;
+			let style = face_style(&face, font.GetWeight(), font.GetStretch(), font.GetStyle());
+			Some((face, style))
 		})
 		.collect();
-	let ((font, _), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic)?;
-	Some((font.clone(), synthetic))
+	let ((face, style), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic, width)?;
+	Some((face.clone(), style.italic, synthetic))
 }
 
 /// The face CSS font matching picks at `weight` and style among the
@@ -415,7 +457,12 @@ fn family_font(name: &str, weight: f32, italic: bool) -> Option<(IDWriteFont, bo
 /// Light faces) or else PostScript name is `name`, found through the system
 /// font set (Windows 10); with whether it is italic and whether italic must
 /// be synthesized. The family models list neither name.
-fn named_face(name: &str, weight: f32, italic: bool) -> Option<(IDWriteFontFace, bool, bool)> {
+fn named_face(
+	name: &str,
+	weight: f32,
+	italic: bool,
+	width: f32,
+) -> Option<(IDWriteFontFace, bool, bool)> {
 	let factory: IDWriteFactory3 = dwrite()?.factory.cast().ok()?;
 	// SAFETY: plain getter on a live factory.
 	let fonts = unsafe { factory.GetSystemFontSet() }.ok()?;
@@ -437,12 +484,14 @@ fn named_face(name: &str, weight: f32, italic: bool) -> Option<(IDWriteFontFace,
 					.filter(|reference| reference.GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE)
 					.filter_map(|reference| reference.CreateFontFace().ok())
 					.map(|face| {
-						let style = face_style(face.GetWeight(), face.GetStretch(), face.GetStyle());
+						let style =
+							face_style(&face, face.GetWeight(), face.GetStretch(), face.GetStyle());
 						(face, style)
 					})
 					.collect()
 			};
-			let ((face, style), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic)?;
+			let ((face, style), synthetic) =
+				match_face(&faces, |(_, style)| *style, weight, italic, width)?;
 			Some((face.clone().into(), style.italic, synthetic))
 		})
 }
@@ -457,17 +506,13 @@ pub fn system(
 	name: &str,
 	weight: f32,
 	italic: bool,
+	width: f32,
 ) -> Option<(FaceId, bool)> {
 	if name == SYSTEM_UI || name == SYSTEM_MONO {
 		return None;
 	}
-	if let Some((font, synthetic)) = family_font(name, weight, italic) {
-		// SAFETY: plain getters on a live font.
-		let (face, italic_face) =
-			unsafe { (font.CreateFontFace().ok()?, font.GetStyle() != DWRITE_FONT_STYLE_NORMAL) };
-		return load(fonts, &face, italic_face).map(|face| (face, synthetic));
-	}
-	let (face, italic_face, synthetic) = named_face(name, weight, italic)?;
+	let (face, italic_face, synthetic) = family_font(name, weight, italic, width)
+		.or_else(|| named_face(name, weight, italic, width))?;
 	load(fonts, &face, italic_face).map(|face| (face, synthetic))
 }
 

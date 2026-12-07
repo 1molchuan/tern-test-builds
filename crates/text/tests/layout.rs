@@ -7,7 +7,7 @@ use stencil_math::{Affine2, Vec2};
 use stencil_path::{PathBuilder, Seg};
 use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
-	GlyphMask, InlineItem, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
+	GlyphMask, InlineItem, Kerning, LineHeight, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
 	TextBoxTrim, TextSnap, TextStyle, TextTransform, UnderEdge, WhiteSpace, Wrap, layout,
 	layout_shaped, shape,
 };
@@ -1037,7 +1037,11 @@ fn a_character_the_first_families_lack_walks_the_family_list_to_menlo() {
 		weight: 500.0,
 		..mono(11.0)
 	};
-	let menlo = TextStyle { families: vec![Family::Named("Menlo".into())], ..kbd };
+	let menlo = TextStyle {
+		families: vec![Family::Named("Menlo".into())],
+		variations: kbd.variations.clone(),
+		..kbd
+	};
 	let para = ParagraphStyle::default();
 	let picked = layout(&mut fonts, &text("\u{270e}", &kbd), None, &para);
 	let expected = layout(&mut fonts, &text("\u{270e}", &menlo), None, &para);
@@ -1050,6 +1054,20 @@ fn a_character_the_first_families_lack_walks_the_family_list_to_menlo() {
 	let generic = TextStyle { families: vec![Family::Named("monospace".into())], ..kbd };
 	let generic = layout(&mut fonts, &text("\u{270e}", &generic), None, &para);
 	assert_eq!(generic.lines[0].runs[0].font, want.font);
+}
+
+#[test]
+fn font_kerning_changes_latin_pair_advances_in_a_warm_shape_cache() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let mut width = |kerning| {
+		let style = TextStyle { kerning, ..sans(48.0) };
+		layout(&mut fonts, &text("AVA", &style), None, &para).lines[0].width
+	};
+	// Geist has negative pair adjustments for AV and VA.
+	let auto = width(Kerning::Auto);
+	assert!(width(Kerning::None) > auto);
+	assert_eq!(width(Kerning::Normal), auto);
 }
 
 #[test]
@@ -1530,6 +1548,71 @@ fn plain_text_stays_off_the_bidi_path() {
 	assert!(!plain.is_bidi() && !plain.is_rtl());
 	let auto = layout(&mut fonts, &text("Canvas", &sans(14.0)), None, &pre(Direction::Auto));
 	assert!(!auto.is_bidi());
+}
+
+#[test]
+fn vertical_columns_wrap_and_hit_in_physical_space() {
+	use stencil_text::{TextOrientation, WritingMode};
+
+	let mut fonts = fonts();
+	let items = text("ABC\nDEF", &sans(20.0));
+	let mut para = pre(Direction::Ltr);
+	para.writing_mode = WritingMode::VerticalRl;
+	para.span_style.orientation = TextOrientation::Upright;
+	let right = layout(&mut fonts, &items, None, &para);
+	para.writing_mode = WritingMode::VerticalLr;
+	let left = layout(&mut fonts, &items, None, &para);
+
+	let boxes = |p: &Paragraph| p.selection_rects((7, 0), (7, 7));
+	let r = boxes(&right);
+	let l = boxes(&left);
+	assert_eq!(r.len(), 2);
+	assert_eq!(l.len(), 2);
+	assert!(r[0].x > r[1].x && l[0].x < l[1].x);
+	assert!(r[0].h > r[0].w && l[0].h > l[0].w);
+	for p in [&right, &left] {
+		for at in [0, 1, 2, 4, 5, 6, 7] {
+			let caret = p.caret_rect(7, at, 0.0);
+			assert_eq!(caret.h, 0.0);
+			assert!(caret.w > 0.0);
+			let center = caret.center();
+			assert_eq!(p.hit(center.x, center.y), (7, at));
+		}
+	}
+
+	para.white_space = WhiteSpace::Normal;
+	para.overflow_wrap = OverflowWrap::Anywhere;
+	let items = text("ABCDEF", &sans(20.0));
+	let wrapped = layout(&mut fonts, &items, Some(l[0].h + 0.01), &para);
+	assert_eq!(wrapped.lines.len(), 2);
+	assert!(wrapped.max_content > wrapped.width && wrapped.min_content < wrapped.width);
+}
+
+#[test]
+fn mixed_vertical_orientation_keeps_latin_advances_and_shapes_upright_text() {
+	use stencil_text::{SpanStyle, TextOrientation, WritingMode};
+
+	let mut fonts = fonts();
+	let items = text("AB漢", &sans(22.0));
+	let mut para = pre(Direction::Ltr);
+	let horizontal = layout(&mut fonts, &items, None, &para);
+	para.writing_mode = WritingMode::VerticalRl;
+	let mixed = layout(&mut fonts, &items, None, &para);
+	assert!(mixed.lines[0].runs.last().is_some_and(|run| run.upright));
+	let latin = mixed.lines[0]
+		.runs
+		.iter()
+		.take_while(|r| !r.upright)
+		.map(|r| r.width)
+		.sum::<f32>();
+	let horizontal_latin = horizontal.caret(7, 2).0;
+	assert!((latin - horizontal_latin).abs() < 0.02);
+	para
+		.span_styles
+		.push((7, SpanStyle { orientation: TextOrientation::Upright, ..SpanStyle::default() }));
+	let upright = layout(&mut fonts, &items, None, &para);
+	assert!(upright.lines[0].runs.iter().all(|r| r.upright));
+	assert!((upright.caret(7, 2).0 - latin).abs() > 0.25);
 }
 
 #[test]

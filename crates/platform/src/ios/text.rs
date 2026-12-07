@@ -183,7 +183,7 @@ define_class!(
 
 		#[unsafe(method(isVertical))]
 		fn is_vertical(&self) -> bool {
-			false
+			self.ivars().vertical
 		}
 	}
 );

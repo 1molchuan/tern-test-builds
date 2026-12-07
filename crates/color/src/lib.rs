@@ -25,9 +25,11 @@
 //! ```
 
 pub mod css;
+pub mod filter;
 pub mod kitty;
 mod pixel;
 mod rgba;
+pub mod sampling;
 mod space;
 mod transfer;
 pub mod xcolor;

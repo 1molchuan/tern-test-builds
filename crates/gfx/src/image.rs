@@ -1,7 +1,58 @@
 //! CPU-side pixel buffers: uploads ([`ImageData`]), in-place updates of
 //! their regions ([`ImageRegion`]) and readbacks ([`Image`]).
 
-use stencil_color::Rgba8;
+use stencil_color::{Rgba8, sampling::next_mip};
+
+use crate::gpu::{Device, Texture, TextureWrite};
+
+/// Encodes the sampling mode used by the primitive/composite shaders.
+pub const fn shader_sampling(sampling: crate::Sampling) -> f32 {
+	match sampling {
+		crate::Sampling::Linear => 0.0,
+		crate::Sampling::Nearest => 1.0,
+		crate::Sampling::HighQuality => 2.0,
+	}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mipmaps {
+	None,
+	Immutable,
+}
+
+/// Upload one sprite's complete mip chain. Each sprite owns a texture so
+/// neither the box filter nor hardware sampling can reach adjacent sprites.
+pub fn upload_mips(
+	device: &Device,
+	texture: &Texture,
+	size: [u32; 2],
+	format: ImageFormat,
+	bytes: &[u8],
+) {
+	fn write<const N: usize>(
+		device: &Device,
+		texture: &Texture,
+		mut size: [u32; 2],
+		base: &[[u8; N]],
+	) {
+		let mut level = next_mip(base, size);
+		let mut mip = 1;
+		while let Some((extent, pixels)) = level {
+			size = extent;
+			device.write_texture(
+				texture,
+				&TextureWrite { at: [0; 2], size, layer: 0, mip, stride: size[0] * N as u32 },
+				pixels.as_flattened(),
+			);
+			level = next_mip(&pixels, size);
+			mip += 1;
+		}
+	}
+	match format {
+		ImageFormat::Rgba8Premul => write(device, texture, size, bytes.as_chunks::<4>().0),
+		ImageFormat::A8 => write(device, texture, size, bytes.as_chunks::<1>().0),
+	}
+}
 
 /// Pixel layout of an [`ImageData`] upload.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

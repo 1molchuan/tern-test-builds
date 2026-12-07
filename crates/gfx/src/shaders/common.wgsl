@@ -1,5 +1,6 @@
 // Shared declarations for the primitive and composite pipelines.
-// Everything is sRGB-encoded and premultiplied; nothing is linearized.
+// Shaded colors are sRGB-encoded and premultiplied; gradient records can
+// interpolate in linear light and/or with straight alpha before shading.
 //
 // `SAMPLING` is replaced when the module is built: `center` for
 // single-sample targets, `sample` under MSAA, where the edge-coverage
@@ -42,7 +43,7 @@ struct Comp {
 	sr0: vec4f,
 	sr1: vec4f,
 	mask: vec4f,
-	params: vec4f, // opacity, mode, clip index (-1 none), mask kind
+	params: vec4f, // opacity, mode, clip index (-1 none), mask kind or negative image sampling mode
 	extra: vec4f,  // used-extent ratio xy, mask stop index, mask stop count
 };
 
@@ -56,6 +57,23 @@ const NONE: u32 = 0xffffffffu;
 @group(0) @binding(5) var color_atlas: texture_2d_array<f32>;
 @group(0) @binding(6) var lin: sampler;
 @group(1) @binding(0) var tex: texture_2d<f32>;
+
+// Explicit level selection works even inside non-uniform primitive/clip
+// branches, and keeps the GL backend on a single texture/sampler pairing.
+fn sample_image(uv: vec2f, mode: f32, duvdx: vec2f, duvdy: vec2f) -> vec4f {
+	if mode == 1.0 {
+		let dims = vec2f(textureDimensions(tex));
+		let texel = clamp(floor(uv * dims), vec2f(0.0), dims - vec2f(1.0));
+		return textureLoad(tex, vec2i(texel), 0);
+	}
+	var lod = 0.0;
+	if mode == 2.0 {
+		let dims = vec2f(textureDimensions(tex));
+		let footprint = max(length(duvdx * dims), length(duvdy * dims));
+		lod = log2(max(footprint, 1.0));
+	}
+	return textureSampleLevel(tex, lin, uv, lod);
+}
 
 // Surface logical px -> clip space.
 fn to_ndc(p: vec2f) -> vec2f {
@@ -427,16 +445,13 @@ fn stop_search(base: u32, stride: u32, count: u32, t: f32, after: bool) -> u32 {
 	return lo;
 }
 
-// Shared ordered stops: offset row followed by a premultiplied color row.
-// Equal offsets are a hard stop: t at it takes the earlier color.
-fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
-	if count == 0u {
-		return vec4f(0.0);
-	}
-	if t <= data[base].x {
+// Ordered stops: offset row followed by the color in interpolation space.
+fn gradient_stops(base: u32, count: u32, t: f32, later: bool) -> vec4f {
+	let first = data[base].x;
+	if t < first || (!later && t == first) {
 		return data[base + 1u];
 	}
-	let i = stop_search(base, 2u, count, t, false);
+	let i = stop_search(base, 2u, count, t, later);
 	if i >= count {
 		return data[base + 2u * (count - 1u) + 1u];
 	}
@@ -566,100 +581,59 @@ fn mesh_paint(base: u32, p: vec2f) -> vec4f {
 	return color / max(coverage_sum, 1.0);
 }
 
-// A hard stop chooses the last of the stops at an equal offset.
-fn straight_stops(base: u32, count: u32, t: f32) -> vec4f {
-	if count == 0u { return vec4f(0.0); }
-	if t < data[base].x { return data[base + 1u]; }
-	let i = stop_search(base, 2u, count, t, true);
-	if i >= count {
-		return data[base + 2u * (count - 1u) + 1u];
+// The offset and state of a two-circle radial gradient: invalid (0), an
+// ordinary offset (1), or the first/last stop of a collapsed ring (2/3).
+fn focal_offset(p: vec2f, geo: vec4f, focus: vec4f, pad: bool) -> vec2f {
+	// Normalize lengths before forming squared coefficients, so a change of
+	// gradient units compensated by its transform doesn't alter the result.
+	let delta = geo.xy - focus.xy;
+	let unit = max(max(abs(delta.x), abs(delta.y)), max(geo.z, focus.z));
+	if unit == 0.0 {
+		return vec2f(0.0);
 	}
-	let at = base + 2u * i;
-	let previous = data[at - 2u].x;
-	let f = clamp((t - previous) / max(data[at].x - previous, 1e-20), 0.0, 1.0);
-	return mix(data[at - 1u], data[at + 1u], f);
-}
-
-// Transformed gradients use two radial circles and straight-alpha stop interpolation.
-fn transformed_gradient(base: u32, p_in: vec2f) -> vec4f {
-	let h = data[base];
-	let geo = data[base + 1u];
-	let focus = data[base + 2u];
-	let px = data[base + 3u];
-	let py = data[base + 4u];
-	let p = vec2f(dot(px.xy, p_in) + px.z, dot(py.xy, p_in) + py.z);
-	var t = 0.0;
-	if h.x < 5.5 {
-		let d = geo.zw - geo.xy;
-		let len2 = dot(d, d);
-		t = select(1.0, dot(p - geo.xy, d) / max(len2, 1e-20), len2 > 0.0);
+	let q = (p - focus.xy) / unit;
+	let d = delta / unit;
+	let r0 = focus.z / unit;
+	let dr = (geo.z - focus.z) / unit;
+	if all(d == vec2f(0.0)) {
+		if dr == 0.0 {
+			if !pad || r0 == 0.0 {
+				return vec2f(0.0);
+			}
+			return vec2f(0.0, select(2.0, 3.0, length(q) >= r0));
+		}
+		return vec2f((length(q) - r0) / dr, 1.0);
+	}
+	let dd = dot(d, d);
+	let a = dd - dr * dr;
+	let b = -(dot(q, d) + r0 * dr);
+	let c = dot(q, q) - r0 * r0;
+	var t: f32;
+	if abs(a) <= 1e-7 * (dd + dr * dr) {
+		if b == 0.0 {
+			return vec2f(0.0);
+		}
+		t = -c / (2.0 * b);
 	} else {
-		// Normalize geometric lengths before forming squared coefficients.
-		// A fixed epsilon in gradient user units makes an otherwise identical
-		// gradient disappear when gradientTransform compensates a tiny radius.
-		let delta = geo.xy - focus.xy;
-		let unit = max(max(abs(delta.x), abs(delta.y)), max(geo.z, focus.z));
-		if unit == 0.0 {
-			return vec4f(0.0);
+		let disc = b * b - a * c;
+		if disc < 0.0 {
+			return vec2f(0.0);
 		}
-		let q = (p - focus.xy) / unit;
-		let d = delta / unit;
-		let r0 = focus.z / unit;
-		let dr = (geo.z - focus.z) / unit;
-		if all(d == vec2f(0.0)) {
-			if dr == 0.0 {
-				// Equal concentric circles collapse to a hard ring in pad
-				// mode. Repeat/reflect have no defined interpolation region.
-				if h.z > 0.5 || r0 == 0.0 {
-					return vec4f(0.0);
-				}
-				let first = data[base + 6u];
-				let last = data[base + 6u + 2u * (u32(h.y) - 1u)];
-				let color = select(first, last, length(q) >= r0);
-				return vec4f(color.rgb * color.a, color.a);
-			}
-			t = (length(q) - r0) / dr;
-		} else {
-			let dd = dot(d, d);
-			let a = dd - dr * dr;
-			let b = -(dot(q, d) + r0 * dr);
-			let c = dot(q, q) - r0 * r0;
-			if abs(a) <= 1e-7 * (dd + dr * dr) {
-				if b == 0.0 {
-					return vec4f(0.0);
-				}
-				t = -c / (2.0 * b);
-			} else {
-				let disc = b * b - a * c;
-				if disc < 0.0 {
-					return vec4f(0.0);
-				}
-				// Avoid subtracting almost equal values for the smaller root.
-				let root = sqrt(disc);
-				let numerator = -b - select(-root, root, b >= 0.0);
-				var t0 = -b / a;
-				var t1 = t0;
-				if numerator != 0.0 {
-					t0 = numerator / a;
-					t1 = c / numerator;
-				}
-				t = max(t0, t1);
-				if r0 + t * dr < 0.0 {
-					t = min(t0, t1);
-				}
-			}
-			if r0 + t * dr < 0.0 {
-				return vec4f(0.0);
-			}
+		// Avoid subtracting almost equal values for the smaller root.
+		let root = sqrt(disc);
+		let numerator = -b - select(-root, root, b >= 0.0);
+		var t0 = -b / a;
+		var t1 = t0;
+		if numerator != 0.0 {
+			t0 = numerator / a;
+			t1 = c / numerator;
+		}
+		t = max(t0, t1);
+		if r0 + t * dr < 0.0 {
+			t = min(t0, t1);
 		}
 	}
-	if h.z > 1.5 {
-		t = 1.0 - abs(2.0 * fract(t * 0.5) - 1.0);
-	} else if h.z > 0.5 {
-		t = fract(t);
-	}
-	let color = straight_stops(base + 5u, u32(h.y), t);
-	return vec4f(color.rgb * color.a, color.a);
+	return vec2f(t, select(1.0, 0.0, r0 + t * dr < 0.0));
 }
 
 // Offset of `p` around a conic gradient: the turns swept clockwise (y down)
@@ -669,50 +643,95 @@ fn conic_offset(p: vec2f, center: vec2f, angle: f32) -> f32 {
 	return fract((atan2(d.x, -d.y) - angle) / 6.283185307179586);
 }
 
-// Gradient record at `base`:
-//   [0] kind (0 linear, 1 radial, 2 conic), stop count, repeating, tiled
-//   [1] linear x0 y0 x1 y1 | radial cx cy rx ry | conic cx cy angle - (surface px, or
-//       tile px when tiled)
-//   [2] tile origin xy, tile size zw
-//   [3] tile repeat.xy, spacing.zw
-//   [4 + 2i] stop offset, [5 + 2i] premultiplied stop color
-fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
-	let h = data[base];
-	let n = u32(h.y);
-	if n == 0u {
+fn gradient_color(color: vec4f, flags: u32) -> vec4f {
+	let straight = (flags & 4u) != 0u;
+	if (flags & 8u) != 0u {
+		if color.a <= 0.0 {
+			return vec4f(0.0);
+		}
+		let linear = select(color.rgb / color.a, color.rgb, straight);
+		let rgb = select(
+			1.055 * pow(linear, vec3f(1.0 / 2.4)) - 0.055,
+			12.92 * linear, linear <= vec3f(0.0031308)
+		);
+		return vec4f(rgb * color.a, color.a);
+	}
+	if straight {
+		return vec4f(color.rgb * color.a, color.a);
+	}
+	return color;
+}
+
+const GRADIENT_PREMULTIPLIED_SRGB: u32 = 0u;
+
+fn sample_gradient_stops(base: u32, count: u32, t: f32, flags: u32) -> vec4f {
+	if count == 0u {
 		return vec4f(0.0);
 	}
-	if h.x > 4.5 {
-		return paint_dither(transformed_gradient(base, p_in), fp);
-	}
-	if h.x > 2.5 {
-		return paint_dither(mesh_paint(base, p_in), fp);
-	}
+	return gradient_color(gradient_stops(base, count, t, (flags & 16u) != 0u), flags);
+}
+
+// Registered paint shader helper. The rows already contain premultiplied
+// sRGB colors and a hard stop uses the earlier color at its exact offset.
+fn paint_stops(base: u32, count: u32, t: f32) -> vec4f {
+	return sample_gradient_stops(base, count, t, GRADIENT_PREMULTIPLIED_SRGB);
+}
+
+// Gradient: kind (0 linear, 1 ellipse, 2 conic, 4 focal), stop count,
+// spread (0 pad, 1 unit repeat, 2 unit reflect, 3 stop repeat), flags.
+// Geometry follows, then optional tile rows (bit 0), inverse transform
+// rows (bit 1) and the focal circle (kind 4). Each stop is two rows.
+fn gradient(base: u32, h: vec4f, p_in: vec2f, fp: vec2f) -> vec4f {
+	let n = u32(h.y);
 	let geo = data[base + 1u];
+	let flags = u32(h.w);
+	var stop_base = base + 2u;
 	var p = p_in;
-	if h.w > 0.5 {
-		let tile = paint_tile_local(p, data[base + 2u], data[base + 3u], true);
+	if (flags & 1u) != 0u {
+		let tile = paint_tile_local(p, data[stop_base], data[stop_base + 1u], true);
 		if tile.z <= 0.0 {
 			return vec4f(0.0);
 		}
 		p = tile.xy;
+		stop_base += 2u;
+	}
+	if (flags & 2u) != 0u {
+		let px = data[stop_base];
+		let py = data[stop_base + 1u];
+		p = vec2f(dot(px.xy, p) + px.z, dot(py.xy, p) + py.z);
+		stop_base += 2u;
 	}
 	var t: f32;
-	if h.x < 0.5 {
+	if h.x == 0.0 {
 		let d = geo.zw - geo.xy;
 		let l2 = dot(d, d);
 		t = select(0.0, dot(p - geo.xy, d) / l2, l2 > 0.0);
-	} else if h.x < 1.5 {
+	} else if h.x == 1.0 {
 		t = length((p - geo.xy) / max(geo.zw, vec2f(1e-6)));
-	} else {
+	} else if h.x == 2.0 {
 		t = conic_offset(p, geo.xy, geo.z);
+	} else {
+		let radial = focal_offset(p, geo, data[stop_base], h.z == 0.0);
+		stop_base += 1u;
+		if radial.y == 0.0 {
+			return vec4f(0.0);
+		}
+		if radial.y > 1.0 {
+			let i = select(0u, n - 1u, radial.y == 3.0);
+			return paint_dither(gradient_color(data[stop_base + 2u * i + 1u], flags), fp);
+		}
+		t = radial.x;
 	}
-	let s0 = base + 4u;
-	let first = data[s0].x;
-	let last = data[s0 + 2u * (n - 1u)].x;
-	if h.z > 0.5 && last > first {
-		let span = last - first;
-		t = first + fract((t - first) / span) * span;
+	if h.z == 1.0 {
+		t = fract(t);
+	} else if h.z == 2.0 {
+		t = 1.0 - abs(2.0 * fract(t * 0.5) - 1.0);
+	} else if h.z == 3.0 {
+		let first = data[stop_base].x;
+		let span = data[stop_base + 2u * (n - 1u)].x - first;
+		if span > 0.0 {
+			t = first + fract((t - first) / span) * span;
+		}
 	}
-	return paint_dither(paint_stops(s0, n, t), fp);
+	return paint_dither(sample_gradient_stops(stop_base, n, t, flags), fp);
 }

@@ -112,13 +112,10 @@ fn hundreds_of_stops_with_hard_edges_keep_every_band() {
 	scene.fill(
 		Rect::new(0.0, 0.0, 96.0, 32.0),
 		Radii::ZERO,
-		&Paint::Linear(LinearGradient {
-			start: Vec2::new(8.0, 0.0),
-			end: Vec2::new(88.0, 0.0),
+		&Paint::Gradient(Gradient::new(
+			GradientGeometry::Linear { start: Vec2::new(8.0, 0.0), end: Vec2::new(88.0, 0.0) },
 			stops,
-			repeating: false,
-			tile: None,
-		}),
+		)),
 	);
 	let mut layer = Layer::new(bounds);
 	layer.mask = Some(Mask::Linear {
@@ -333,20 +330,19 @@ fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
 fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let tile = Some(Tile {
+	let tile = Tile {
 		origin:  Vec2::new(4.0, 4.0),
 		size:    Size::new(8.0, 8.0),
 		repeat:  [true, false],
 		spacing: Vec2::new(4.0, 0.0),
-	});
+	};
 	{
-		let paint = Paint::Linear(LinearGradient {
-			start: Vec2::splat(0.0),
-			end: Vec2::new(8.0, 0.0),
-			stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
-			repeating: false,
-			tile,
-		});
+		let paint = Paint::Gradient(
+			Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(8.0, 0.0) }, [
+				Stop { offset: 0.0, color: Rgba::WHITE },
+			])
+			.with_tile(tile),
+		);
 		let mut scene = Scene::new();
 		scene.fill(Rect::new(0.0, 0.0, 64.0, 48.0), Radii::ZERO, &paint);
 		let image = draw(&gpu, &mut renderer, &scene);
@@ -355,6 +351,81 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 		assert_eq!(image.pixel(18, 6).0[3], 255, "next repeated tile");
 		assert_eq!(image.pixel(6, 2).0[3], 0, "before nonrepeated y tile");
 		assert_eq!(image.pixel(6, 14).0[3], 0, "after nonrepeated y tile");
+	}
+}
+
+#[test]
+fn transformed_tiles_interpolate_in_the_authored_color_and_alpha_space() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let gradient =
+		Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(9.0, 0.0) }, [
+			Stop { offset: 0.0, color: Rgba::new(1.0, 0.0, 0.0, 0.0) },
+			Stop { offset: 1.0, color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+		])
+		.with_transform(stencil_math::Affine2::from_scale_angle_translation(
+			Vec2::new(2.0, 1.0),
+			0.0,
+			Vec2::new(0.5, 0.0),
+		))
+		.with_tile(Tile {
+			origin:  Vec2::splat(2.0),
+			size:    Size::new(20.0, 12.0),
+			repeat:  [true, false],
+			spacing: Vec2::new(4.0, 0.0),
+		});
+	let cases = [
+		(AlphaInterpolation::Straight, GradientColorSpace::Srgb, [128, 0, 128, 128]),
+		(AlphaInterpolation::Straight, GradientColorSpace::LinearSrgb, [188, 0, 188, 128]),
+		(AlphaInterpolation::Premultiplied, GradientColorSpace::LinearSrgb, [0, 0, 255, 128]),
+	];
+	let mut scene = Scene::new();
+	for (i, (alpha, space, _)) in cases.into_iter().enumerate() {
+		let paint = Paint::Gradient(gradient.clone().with_interpolation(alpha, space));
+		scene.fill(Rect::new(8.0, (i * 20) as f32, 54.0, 18.0), Radii::ZERO, &paint);
+	}
+	let image = draw(&gpu, &mut renderer, &scene);
+	for (i, (_, _, expected)) in cases.into_iter().enumerate() {
+		let y = 7 + i as u32 * 20;
+		for x in [19, 43] {
+			for (actual, expected) in image.pixel(x, y).0.into_iter().zip(expected) {
+				near(actual, expected);
+			}
+		}
+		assert_eq!(image.pixel(31, y).0[3], 0);
+	}
+}
+
+#[test]
+fn gradient_spread_resolves_unit_and_stop_intervals_separately() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let gradient =
+		Gradient::new(GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(10.0, 0.0) }, [
+			Stop { offset: 0.2, color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+			Stop { offset: 0.6, color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+		]);
+	let cases = [
+		(Spread::Pad, [0, 0, 255, 255]),
+		(Spread::Repeat, [32, 0, 223, 255]),
+		(Spread::Reflect, [96, 0, 159, 255]),
+		(Spread::RepeatStops, [159, 0, 96, 255]),
+	];
+	let mut scene = Scene::new();
+	for (i, (spread, _)) in cases.into_iter().enumerate() {
+		let paint = Paint::Gradient(gradient.clone().with_spread(spread));
+		scene.fill(Rect::new(0.0, (i * 12) as f32, 24.0, 12.0), Radii::ZERO, &paint);
+	}
+	let image = draw(&gpu, &mut renderer, &scene);
+	for (i, (_, expected)) in cases.into_iter().enumerate() {
+		for (actual, expected) in image
+			.pixel(15, 6 + i as u32 * 12)
+			.0
+			.into_iter()
+			.zip(expected)
+		{
+			near(actual, expected);
+		}
 	}
 }
 

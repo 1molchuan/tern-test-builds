@@ -89,28 +89,25 @@ fn framing(app: &Tern) -> Framing {
 		app.tint
 			.map_or([FALLBACK; 2], |v| v.chrome.wash.map(Rgb8::to_oklch)),
 	);
-	let linear = gfx::Paint::Linear(gfx::LinearGradient {
-		start:     Vec2::ZERO,
-		end:       Vec2::from(size),
-		stops:     vec![gfx::Stop { offset: 0.0, color: shade(hues[0], looks.ends[0]) }, gfx::Stop {
+	let linear = gfx::Paint::Gradient(gfx::Gradient::new(
+		gfx::GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::from(size) },
+		[gfx::Stop { offset: 0.0, color: shade(hues[0], looks.ends[0]) }, gfx::Stop {
 			offset: 1.0,
 			color:  shade(hues[1], looks.ends[1]),
 		}],
-		repeating: false,
-		tile:      None,
-	});
+	));
 	let glow = |i: usize, center: Vec2| {
 		let color = shade(hues[i], looks.glows[i]);
-		gfx::Paint::Radial(gfx::RadialGradient {
-			center,
-			radius: Vec2::new(size.w * 0.8, size.h * 0.9),
-			stops: vec![gfx::Stop { offset: 0.0, color }, gfx::Stop {
+		gfx::Paint::Gradient(gfx::Gradient::new(
+			gfx::GradientGeometry::Elliptical {
+				center,
+				radius: Vec2::new(size.w * 0.8, size.h * 0.9),
+			},
+			[gfx::Stop { offset: 0.0, color }, gfx::Stop {
 				offset: 1.0,
 				color:  color.with_alpha(0.0),
 			}],
-			repeating: false,
-			tile: None,
-		})
+		))
 	};
 	let shadow = |offset_y: f32, blur: f32, spread: f32, alpha: f32| gfx::Shadow {
 		offset: Vec2::new(0.0, offset_y),

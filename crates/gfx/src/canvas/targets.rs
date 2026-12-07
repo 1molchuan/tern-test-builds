@@ -229,7 +229,15 @@ impl Canvas {
 					continue;
 				},
 				Op::Pass { target, clear, .. } => (*target, Some(clear.is_some())),
+				Op::Blend { target, rect, .. } => {
+					if self.blend_rects(*target, *rect).next().is_none() {
+						self.targets.msaa_ops.push(None);
+						continue;
+					}
+					(*target, Some(false))
+				},
 				Op::Filter { target, .. }
+				| Op::Graph { target, .. }
 				| Op::Compose { target, .. }
 				| Op::Extract { target, .. }
 				| Op::Copy { dst: target, .. } => (*target, None),

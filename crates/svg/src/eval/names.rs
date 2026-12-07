@@ -114,6 +114,7 @@ attrs! {
 	K3 = "k3",
 	K4 = "k4",
 	KernelMatrix = "kernelMatrix",
+	KernelUnitLength = "kernelUnitLength",
 	LimitingConeAngle = "limitingConeAngle",
 	Mode = "mode",
 	NumOctaves = "numOctaves",
@@ -156,7 +157,7 @@ attrs! {
 macro_rules! elements {
 	($($variant:ident = $text:literal),* $(,)?) => {
 		/// The kind of a node visible to an SVG host, independent of how the host stores tags.
-		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 		pub enum Element {
 			$(#[doc = concat!("`", $text, "`.")] $variant,)*
 			/// Unrecognized SVG element that participates in selecting a filter template's body.
@@ -172,6 +173,22 @@ macro_rules! elements {
 		}
 
 		impl Element {
+			/// The canonical SVG local name, or an empty string for a generic node kind.
+			pub const fn name(self) -> &'static str {
+				match self {
+					$(Self::$variant => $text,)*
+					_ => "",
+				}
+			}
+
+			/// Looks up a named SVG element, folding ASCII case for CSS type selectors.
+			pub const fn from_css_name(name: &str) -> Option<Self> {
+				$(if name.eq_ignore_ascii_case($text) {
+					return Some(Self::$variant);
+				})*
+				None
+			}
+
 			/// Identifies a case-sensitive local name in the SVG namespace.
 			pub fn from_name(name: &str) -> Self {
 				match name {
@@ -214,6 +231,7 @@ elements! {
 	Filter = "filter",
 	Title = "title",
 	Desc = "desc",
+	Style = "style",
 	Metadata = "metadata",
 	FeBlend = "feBlend",
 	FeColorMatrix = "feColorMatrix",

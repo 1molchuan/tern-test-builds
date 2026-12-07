@@ -6,7 +6,7 @@ use std::{borrow::Cow, ops::Range};
 use stencil_color::Rgba8;
 use stencil_math::Size;
 use stencil_media::probe;
-use stencil_svg::xml::{self, Document, ParsingOptions, XLINK_NS};
+use stencil_xml::{self as xml, Document, ParsingOptions, XLINK_NS};
 
 /// Theme tokens a figure colors through (`var(--fg)` …), in [`Palette`]
 /// order: text, quiet text, a raised surface, hairlines, the accent, the

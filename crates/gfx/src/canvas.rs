@@ -670,19 +670,22 @@ pub struct DamageState {
 #[derive(Debug)]
 pub struct SurfaceChain {
 	/// Drawn items per surface of `chain`: `(logical bounds, hash)`.
-	pub(crate) items:    Vec<Vec<(Rect, u64)>>,
+	pub(crate) items:         Vec<Vec<(Rect, u64)>>,
 	/// Per surface of `chain`: cache entries its nested layers composite.
-	pub(crate) nested:   Vec<Vec<u64>>,
+	pub(crate) nested:        Vec<Vec<u64>>,
 	/// Surfaces being planned, root first (backdrop see-through chain).
-	pub(crate) chain:    Vec<crate::plan::ChainSurf>,
+	pub(crate) chain:         Vec<crate::plan::ChainSurf>,
 	/// Per surface of `chain`: whether a backdrop composite reads its target
 	/// before it is finished (its passes must then stay in drawing order).
-	pub(crate) read_mid: Vec<bool>,
+	pub(crate) read_mid:      Vec<bool>,
+	/// Scratch for successive destination-reading blends, whose copy and
+	/// draw are one operation. Keeps its pool slot exclusively for this plan.
+	pub(crate) blend_scratch: Option<Tex>,
 	/// While > 0, `release` keeps targets busy: planned ops are being placed
 	/// out of planning order (inside a surface that backdrop filters see
 	/// through), so an early release could hand a target to an op that runs
 	/// before its last reader.
-	pub(crate) hold:     u32,
+	pub(crate) hold:          u32,
 }
 
 /// The plan's instance, composite, uniform and op streams, with the previous
@@ -1036,11 +1039,12 @@ impl Canvas {
 				hashes:         crate::damage::SceneHashes::default(),
 			},
 			surfaces: SurfaceChain {
-				items:    Vec::new(),
-				nested:   Vec::new(),
-				chain:    Vec::new(),
-				read_mid: Vec::new(),
-				hold:     0,
+				items:         Vec::new(),
+				nested:        Vec::new(),
+				chain:         Vec::new(),
+				read_mid:      Vec::new(),
+				blend_scratch: None,
+				hold:          0,
 			},
 			bufs: PlanBuffers {
 				prims: Vec::new(),

@@ -619,7 +619,8 @@ fn edit_inline(
 		.map(|(t, _)| t.as_str())
 		.collect::<Vec<_>>()
 		.join("; ");
-	let (declarations, errors) = css::parse_inline(&text);
+	let mut errors = Vec::new();
+	let declarations = css::parse_inline(&text, Some(&mut errors));
 	cx.doc().set_style(node, declarations);
 	for e in errors {
 		cx.log(Level::Warn, "element.style", e.message);
@@ -968,7 +969,7 @@ fn authored_decls(
 			});
 			continue;
 		}
-		let (parsed, _) = css::parse_inline(&a.text());
+		let parsed = css::parse_inline(&a.text(), None);
 		let parts = traced.get(k..k + parsed.len())?;
 		if parts.iter().zip(&parsed).any(|(t, p)| {
 			t.declaration.property != p.property || t.declaration.important != p.important

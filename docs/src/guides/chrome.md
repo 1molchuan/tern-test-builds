@@ -443,14 +443,16 @@ Tern resolves it when it installs the sheet, in manifest `styles` and
 rows use it, off the UI thread: the rows paint it once it has loaded.
 
 - `background-image` paints SVG, PNG, JPEG, GIF, WebP, BMP, ICO and TIFF
-  files (an animation's first frame), up to 4096 px a side. An SVG is
-  rasterized at the display's scale; a raster's CSS size is its pixel size.
-  `background-size`, `-position` and `-repeat` apply as usual. An SVG's
-  `<text>` draws with the document's fonts: the installed fonts and the
-  faces the app registers (Tern's bundled fonts).
+  files (an animation's first frame), up to 4096 px a side. A raster's
+  natural CSS size is its pixel size.
+  `background-size`, `-position` and `-repeat` apply as usual. An SVG
+  loaded this way is a separate image: the sheet styles the element that
+  uses it, not the shapes inside it. Put those styles in the SVG itself.
+  Its `<text>` draws with the document's fonts: the installed fonts and
+  the faces the app registers (Tern's bundled fonts).
 - `data:` URLs (`data:image/svg+xml,…`, base64 or percent-encoded) work
-  anywhere, also in a remote host's sheets; `url(#id)` filter references
-  stay as written.
+  in image properties, also in a remote host's sheets. Local fragment
+  references such as `url(#id)` for a filter or mask stay as written.
 - Refused, and logged once per URL as `plugin style sheet url() …` with the
   plugin id: absolute paths, other schemes (`https:`, `file:`), `..`, links
   that lead out of the plugin's directory, missing files, and any file
@@ -461,8 +463,11 @@ rows use it, off the UI thread: the rows paint it once it has loaded.
 - `url()` also works inside custom properties (`--icon: url(a.svg)` then
   `background-image: var(--icon)`): it resolves where the property is
   declared.
-- `mask-image` takes gradients only: a `url()` there parses but masks
-  nothing, so tint monochrome icons by shipping them in their color.
+- `mask-image` can paint a gradient, an image from `url()`, or a local SVG
+  `<mask>` referenced by `url(#id)`. To tint a monochrome icon, use its
+  transparent silhouette as the mask and set `background-color` to the
+  color you want. File and `data:` image masks follow the same URL rules
+  as backgrounds.
 
 ### File icons
 

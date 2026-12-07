@@ -16,7 +16,7 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use super::{WalkStamp, convert, emit, look::Look};
-use crate::{Document, NodeId, css::Property, gfx, layout, retention::Recording, visibility};
+use crate::{Document, NodeId, css::Property, layout, retention::Recording, visibility};
 
 /// Largest border-box area (CSS px²) promoted.
 const MAX_PROMOTED_AREA: f32 = 65_536.0;
@@ -250,6 +250,7 @@ const fn class(property: Property, spill: bool) -> Class {
 		P::Color
 		| P::Transform
 		| P::TransformOrigin
+		| P::TransformBox
 		| P::Translate
 		| P::Rotate
 		| P::Scale
@@ -645,7 +646,7 @@ fn qualifies(doc: &Document, t: NodeId, moves: bool) -> bool {
 		return false;
 	}
 	let look = Look::of_node(n);
-	if look.layer() || look.transform() || look.extensions != 0 || look.clip_inset() {
+	if look.layer() || look.transform() || look.extensions != 0 || look.basic_clip() {
 		return false;
 	}
 	let clips = look.clips_both();
@@ -666,9 +667,9 @@ fn qualifies(doc: &Document, t: NodeId, moves: bool) -> bool {
 	quiet_subtree(doc, t) && !overlaps_sibling(doc, t)
 }
 
-/// Whether nothing under `t` escapes its stacking order or blends with what
-/// is behind it: no z-ordered positioned box, blend mode, backdrop filter or
-/// backdrop sense (at most [`SUBTREE_LIMIT`] elements are looked at).
+/// A fragment starts with a transparent backdrop, not the content already
+/// painted in the enclosing stacking context. Don't promote subtrees that
+/// depend on those pixels or escape their stacking order.
 fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
 	let mut stack: SmallVec<[NodeId; 16]> = doc.children(t).iter().copied().collect();
 	let mut seen = 0;
@@ -687,7 +688,7 @@ fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
 		}
 		let look = Look::of_node(cn);
 		if (look.positioned() && look.z_set())
-			|| convert::blend(style) != gfx::BlendMode::Normal
+			|| look.blends()
 			|| convert::has_filters(style, Property::BackdropFilter)
 			|| crate::sense::senses(style)
 		{
@@ -901,6 +902,37 @@ mod tests {
 			assert_eq!(paint(&mut doc, &gpu, &mut renderer, t), (1, 1), "at {t} ms");
 			let now = doc.fragment(pane).expect("still recorded");
 			assert!(Arc::ptr_eq(&kept, &now), "the pane's recording is kept at {t} ms");
+		}
+	}
+
+	#[test]
+	fn an_unisolated_blending_child_keeps_its_glint_in_the_paint_group() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		for blend in ["normal", "soft-light"] {
+			let mut doc = Document::new();
+			let [pane, holder] = page(
+				&mut doc,
+				&format!(
+					".group{{isolation:isolate}}.ink{{width:8px;height:8px;background:#48a;\
+					 mix-blend-mode:{blend}}}",
+				),
+			);
+			doc.set_retention(pane, Retention::FRAGMENT);
+			let group = doc.create(Tag::Div);
+			doc.add_class(group, "group");
+			doc.append(pane, group);
+			doc.append(group, holder);
+			doc.add_class(holder, "glint");
+			doc.add_class(holder, "on");
+			let ink = doc.create(Tag::Div);
+			doc.add_class(ink, "ink");
+			doc.append(holder, ink);
+
+			paint(&mut doc, &gpu, &mut renderer, 0.0);
+			assert_eq!(roots(&doc).contains(&holder), blend == "normal");
 		}
 	}
 

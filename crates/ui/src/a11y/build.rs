@@ -2052,7 +2052,14 @@ impl<'a> Walk<'a> {
 			// Focusable elements ignore `presentation` (ARIA conflict
 			// resolution).
 			Some(Explicit::Presentation) if !focusable => return None,
-			_ => roles::native(n, tag, names, ctx.sectioned, names::author_named(n, names))?,
+			_ => {
+				let named = names::author_named(n, names)
+					|| tag == Tag::Svg
+						&& [crate::SvgElement::Title, crate::SvgElement::Desc]
+							.into_iter()
+							.any(|element| names::svg_metadata(self.doc, id, element).is_some());
+				roles::native(n, tag, names, ctx.sectioned, named)?
+			},
 		};
 		if role != Role::GenericContainer {
 			Some(role)
@@ -2078,7 +2085,7 @@ impl<'a> Walk<'a> {
 		let held = old.map(|e| (e.walked, e.moved, e.frame));
 		self.cache.scratch.roots.remove(&id);
 		let style = &n.style.computed;
-		if tag.is_svg_content()
+		if doc.is_svg_content(id)
 			|| style.is(Property::Display, Keyword::None)
 			|| n.attr(names.inert).is_some()
 			|| is_true(n.attr(names.aria_hidden))

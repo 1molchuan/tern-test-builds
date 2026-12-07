@@ -523,6 +523,8 @@ struct Names {
 	aria_current:         Atom,
 	/// `aria-describedby`.
 	aria_describedby:     Atom,
+	/// `aria-description`.
+	aria_description:     Atom,
 	/// `aria-disabled`.
 	aria_disabled:        Atom,
 	/// `aria-expanded`.
@@ -616,6 +618,7 @@ impl Names {
 			aria_checked:         Atom::new("aria-checked"),
 			aria_current:         Atom::new("aria-current"),
 			aria_describedby:     Atom::new("aria-describedby"),
+			aria_description:     Atom::new("aria-description"),
 			aria_disabled:        Atom::new("aria-disabled"),
 			aria_expanded:        Atom::new("aria-expanded"),
 			aria_haspopup:        Atom::new("aria-haspopup"),

@@ -1,5 +1,6 @@
+use stencil_xml::{Document, Node};
+
 use super::*;
-use crate::xml::{Document, Node};
 
 impl Attrs for Node<'_, '_> {
 	fn attr(&self, name: Attr) -> Option<Cow<'_, str>> {
@@ -25,11 +26,18 @@ fn live_lengths_keep_svg_pixel_and_font_bases() {
 
 #[test]
 fn rounded_rect_copies_auto_radius_then_clamps_both_axes() {
-	let doc = Document::parse(r#"<rect x="1" y="2" width="50%" height="6"/>"#).unwrap();
+	let doc = Document::parse(r#"<rect width="50%" height="6"/>"#).unwrap();
 	let mut path = PathBuilder::default();
-	let style = ShapeStyle { size: None, radii: [None, Some(99.0)] };
-	let units = css_units(Size::new(20.0, 100.0), 16.0);
-	assert!(outline(Shape::Rect, &doc.root_element(), style, &units, &mut path));
+	let input = Outline {
+		shape:    Shape::Rect,
+		size:     [None; 2],
+		radii:    [None, Some(99.0)],
+		position: Vec2::new(1.0, 2.0),
+		radius:   0.0,
+		data:     None,
+		units:    css_units(Size::new(20.0, 100.0), 16.0),
+	};
+	assert!(outline(&doc.root_element(), input, &mut path));
 	assert_eq!(path.segs[0], Seg::Move(Vec2::new(6.0, 2.0)));
 	assert!(matches!(path.segs[2], Seg::Cubic(_, _, end) if end == Vec2::new(11.0, 5.0)));
 	assert_eq!(path.tight_bounds(), Some(Rect::new(1.0, 2.0, 10.0, 6.0)));

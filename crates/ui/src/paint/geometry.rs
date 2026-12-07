@@ -6,7 +6,7 @@
 use stencil_math::{Mat2, Mat4, Vec2, Vec3, Vec4};
 
 use crate::{
-	ComputedStyle, Document, NodeId,
+	ComputedStyle, Document, Node, NodeId,
 	css::{self, Property, Value},
 	gfx, layout,
 };
@@ -16,8 +16,8 @@ pub const fn translate(x: f32, y: f32) -> Mat4 {
 	Mat4::from_translation(Vec3::new(x, y, 0.0))
 }
 
-/// A `transform-origin` / `perspective-origin` style position in px of a
-/// `w`×`h` box (defaults to the center).
+/// Resolves a CSS position against the supplied axes, defaulting to their
+/// center. Object positioning can pass negative spare space for a crop.
 pub fn origin(style: &ComputedStyle, p: Property, w: f32, h: f32) -> Vec2 {
 	match style.get(p) {
 		Value::Position(pos) => {
@@ -46,24 +46,46 @@ pub fn has_authored_transform(style: &ComputedStyle) -> bool {
 		.any(|&p| matches!(style.get(p), Value::Transforms(t) if !t.is_empty()))
 }
 
+/// The transform reference box of an element with a layout box, in local
+/// border-box coordinates. SVG-only keywords map to their CSS box counterparts.
+pub fn transform_box(node: &Node, style: &ComputedStyle) -> gfx::Rect {
+	use css::Keyword as K;
+	let l = &node.layout;
+	let border = gfx::Rect::new(0.0, 0.0, l.width, l.height);
+	if matches!(style.get(Property::TransformBox), Value::Keyword(K::ContentBox | K::FillBox)) {
+		BoxGeom::inset(BoxGeom::inset(border, l.border), l.padding)
+	} else {
+		border
+	}
+}
+
+/// An element's transform origin in its local border-box coordinates.
+pub fn box_transform_origin(node: &Node, style: &ComputedStyle) -> Vec2 {
+	let reference = transform_box(node, style);
+	reference.origin() + origin(style, Property::TransformOrigin, reference.w, reference.h)
+}
+
 /// The element's transform about its `transform-origin`, in its border-box
 /// space: `T(origin) · translate · rotate · scale · transform · T(-origin)`
 /// (CSS Transforms 2 §6); `None` when all four properties are `none`.
-pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
+pub fn transform(style: &ComputedStyle, reference: impl FnOnce() -> gfx::Rect) -> Option<Mat4> {
 	if !has_authored_transform(style) {
 		return None;
 	}
+	let reference = reference();
 	let cx = style.length_context(0.0);
 	let m = TRANSFORM_PROPERTIES
 		.iter()
 		.fold(Mat4::IDENTITY, |m, &p| match style.get(p) {
-			Value::Transforms(list) if !list.is_empty() => m * css::transform_matrix(list, &cx, w, h),
+			Value::Transforms(list) if !list.is_empty() => {
+				m * css::transform_matrix(list, &cx, reference.w, reference.h)
+			},
 			_ => m,
 		});
 	if m == Mat4::IDENTITY {
 		return None;
 	}
-	let o = origin(style, Property::TransformOrigin, w, h);
+	let o = reference.origin() + origin(style, Property::TransformOrigin, reference.w, reference.h);
 	Some(translate(o.x, o.y) * m * translate(-o.x, -o.y))
 }
 
@@ -77,12 +99,12 @@ pub fn node_transform(doc: &Document, node: NodeId) -> Option<Mat4> {
 	}
 	let n = doc.node(node);
 	let style = &n.style.computed;
-	let authored = transform(style, n.layout.width, n.layout.height);
+	let authored = transform(style, || transform_box(n, style));
 	let set = super::look::Look::of_node(n).transforms;
 	if set == 0 {
 		return authored;
 	}
-	let origin = origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
+	let origin = box_transform_origin(n, style);
 	Some(
 		crate::extension::transform(doc, node, origin, set).unwrap_or(Mat4::IDENTITY)
 			* authored.unwrap_or(Mat4::IDENTITY),
@@ -466,45 +488,102 @@ impl BoxGeom {
 	}
 }
 
-/// `clip-path: inset(... [round ...])` of the `reference` box: the inset rect
-/// and its corner radii. Like Blink's `BasicShapeInset`, radius percentages
-/// resolve against the reference box and the radii are then constrained to
-/// the inset rect.
-///
-/// A box passes its pixel-snapped border box ([`snap_rect`]), the box it
-/// paints: an inset clip then shares that box's corners, which the clipped
-/// backdrop filter's rounded shape needs (`gfx`'s `intersect_rounded` keeps a
-/// corner rounded only where both shapes meet at it).
-pub fn clip_path(style: &ComputedStyle, reference: gfx::Rect) -> Option<(gfx::Rect, gfx::Radii)> {
-	let Value::ClipInset(inset) = style.get(Property::ClipPath) else {
+/// A resolved basic clip in local paint coordinates.
+#[derive(Clone, Debug)]
+pub enum ResolvedClip {
+	/// Analytic box clip.
+	Rounded(gfx::Rect, gfx::Radii),
+	/// Retained vector clip and its winding rule.
+	Path(gfx::Path, gfx::FillRule),
+}
+
+impl PartialEq for ResolvedClip {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Rounded(a, ar), Self::Rounded(b, br)) => a == b && ar == br,
+			(Self::Path(a, ar), Self::Path(b, br)) => ar == br && (a == b || a.segs() == b.segs()),
+			_ => false,
+		}
+	}
+}
+
+impl ResolvedClip {
+	pub fn bounds(&self) -> gfx::Rect {
+		match self {
+			Self::Rounded(rect, _) => *rect,
+			Self::Path(path, _) => path.bounds(),
+		}
+	}
+
+	pub fn contains(&self, p: Vec2) -> bool {
+		match self {
+			Self::Rounded(rect, radii) => {
+				rect.w > 0.0 && rect.h > 0.0 && contains_rounded(rect, radii, p.x, p.y)
+			},
+			Self::Path(path, rule) => {
+				let bounds = path.bounds();
+				if p.x < bounds.x || p.y < bounds.y || p.x > bounds.right() || p.y > bounds.bottom() {
+					return false;
+				}
+				let lines = path.slot(|| {
+					let mut lines = stencil_path::Polylines::default();
+					path.flatten(0.05, &mut lines);
+					lines
+				});
+				lines.contains(p, *rule == gfx::FillRule::EvenOdd)
+			},
+		}
+	}
+
+	pub const fn rounded(&self) -> Option<(gfx::Rect, gfx::Radii)> {
+		match self {
+			Self::Rounded(rect, radii) => Some((*rect, *radii)),
+			Self::Path(..) => None,
+		}
+	}
+}
+
+pub fn clip_path(
+	style: &ComputedStyle,
+	box_geom: &BoxGeom,
+	margin: gfx::Insets,
+) -> Option<ResolvedClip> {
+	use css::{BasicClipGeometry as G, ClipBox as B};
+
+	let Value::ClipPath(clip) = style.get(Property::ClipPath) else {
 		return None;
 	};
-	let (w, h) = (reference.w, reference.h);
-	let cw = style.length_context(w);
-	let ch = style.length_context(h);
-	let t = inset.top.resolve(&ch);
-	let r = inset.right.resolve(&cw);
-	let b = inset.bottom.resolve(&ch);
-	let l = inset.left.resolve(&cw);
-	let rect =
-		gfx::Rect::new(reference.x + l, reference.y + t, (w - l - r).max(0.0), (h - t - b).max(0.0));
-	let corner = |i: usize| {
-		let (rx, ry) = &inset.radii[i];
-		gfx::Vec2::new(rx.resolve(&cw), ry.resolve(&ch))
+	let (rect, radii) = match clip.reference {
+		B::Border | B::Stroke | B::View => (box_geom.border, box_geom.radii),
+		B::Padding => box_geom.area(css::Keyword::PaddingBox),
+		B::Content | B::Fill => box_geom.area(css::Keyword::ContentBox),
+		B::Margin => {
+			let b = box_geom.border;
+			let rect = gfx::Rect::new(
+				b.x - margin.left,
+				b.y - margin.top,
+				(b.w + margin.horizontal()).max(0.0),
+				(b.h + margin.vertical()).max(0.0),
+			);
+			(rect, box_geom.radii.spread_edges(margin).clamped(&rect))
+		},
 	};
-	let radii = gfx::Radii {
-		tl:       corner(0),
-		tr:       corner(1),
-		br:       corner(2),
-		bl:       corner(3),
-		exponent: 2.0,
+	let Some(shape) = &clip.shape else {
+		return Some(ResolvedClip::Rounded(rect, radii));
 	};
-	let radii = if radii.is_zero() {
-		gfx::Radii::ZERO
-	} else {
-		super::convert::corner_shape(style, radii.clamped(&rect), rect.size())
-	};
-	Some((rect, radii))
+	Some(match shape.resolve(rect, style.length_context(0.0)) {
+		G::Path(path, rule) => ResolvedClip::Path(path, rule),
+		G::Empty => ResolvedClip::Rounded(gfx::Rect::ZERO, gfx::Radii::ZERO),
+		G::Inset(rect, [tl, tr, br, bl]) => {
+			let radii = gfx::Radii { tl, tr, br, bl, exponent: 2.0 };
+			let radii = if radii.is_zero() {
+				gfx::Radii::ZERO
+			} else {
+				super::convert::corner_shape(style, radii.clamped(&rect), rect.size())
+			};
+			ResolvedClip::Rounded(rect, radii)
+		},
+	})
 }
 
 #[cfg(test)]
@@ -524,14 +603,15 @@ mod tests {
 	#[test]
 	fn individual_transforms_compose_before_transform_about_the_origin() {
 		let mut style = ComputedStyle::initial();
-		assert!(transform(&style, 100.0, 50.0).is_none() && !has_transform(&style));
+		let reference = || gfx::Rect::new(0.0, 0.0, 100.0, 50.0);
+		assert!(transform(&style, reference).is_none() && !has_transform(&style));
 		let set = |style: &mut ComputedStyle, p: Property, v: &str| {
 			style.set(p, css::parse_value(p, v).unwrap());
 		};
 		set(&mut style, Property::Scale, "2");
 		assert!(has_transform(&style));
 		// Scale about the default 50% 50% origin: the center stays put.
-		let m = transform(&style, 100.0, 50.0).unwrap();
+		let m = transform(&style, reference).unwrap();
 		assert_eq!(project(&m, 50.0, 25.0), Some(Vec2::new(50.0, 25.0)));
 		assert_eq!(project(&m, 0.0, 0.0), Some(Vec2::new(-50.0, -25.0)));
 
@@ -540,10 +620,10 @@ mod tests {
 		set(&mut style, Property::Translate, "10px");
 		set(&mut style, Property::Transform, "translateX(5px)");
 		set(&mut style, Property::TransformOrigin, "0 0");
-		let m = transform(&style, 100.0, 50.0).unwrap();
+		let m = transform(&style, reference).unwrap();
 		assert_eq!(project(&m, 0.0, 0.0), Some(Vec2::new(20.0, 0.0)));
 		set(&mut style, Property::Rotate, "90deg");
-		let m = transform(&style, 100.0, 50.0).unwrap();
+		let m = transform(&style, reference).unwrap();
 		let p = project(&m, 1.0, 0.0).unwrap();
 		assert!((p - Vec2::new(10.0, 12.0)).length() < 1e-4, "{p:?}");
 	}
@@ -552,25 +632,56 @@ mod tests {
 	fn clip_path_inset_round_resolves_and_constrains_radii() {
 		let mut style = ComputedStyle::initial();
 		let clip = |s: &str| css::parse_value(Property::ClipPath, s).unwrap();
+		let resolved = |style: &ComputedStyle, border| {
+			let b = BoxGeom {
+				border,
+				radii: gfx::Radii::ZERO,
+				widths: gfx::Insets::ZERO,
+				padding: gfx::Insets::ZERO,
+			};
+			clip_path(style, &b, gfx::Insets::ZERO)
+				.unwrap()
+				.rounded()
+				.unwrap()
+		};
 		style.set(Property::ClipPath, clip("inset(0px 12px round 29px)"));
-		let (rect, radii) = clip_path(&style, gfx::Rect::new(10.0, 20.0, 300.0, 58.0)).unwrap();
+		let (rect, radii) = resolved(&style, gfx::Rect::new(10.0, 20.0, 300.0, 58.0));
 		assert_eq!(rect, gfx::Rect::new(22.0, 20.0, 276.0, 58.0));
 		assert_eq!(radii, gfx::Radii::all(29.0));
 
 		// Radius percentages use the reference box; overlapping radii scale down
 		// to fit the inset rect.
 		style.set(Property::ClipPath, clip("inset(0 0 50% 0 round 50%)"));
-		let (rect, radii) = clip_path(&style, gfx::Rect::new(0.0, 0.0, 100.0, 40.0)).unwrap();
+		let (rect, radii) = resolved(&style, gfx::Rect::new(0.0, 0.0, 100.0, 40.0));
 		assert_eq!(rect, gfx::Rect::new(0.0, 0.0, 100.0, 20.0));
 		assert_eq!(radii.tl, Vec2::new(50.0 * 0.5, 20.0 * 0.5));
 
 		style.set(Property::ClipPath, clip("inset(4px)"));
-		assert_eq!(
-			clip_path(&style, gfx::Rect::new(0.0, 0.0, 50.0, 50.0))
-				.unwrap()
-				.1,
-			gfx::Radii::ZERO
+		assert_eq!(resolved(&style, gfx::Rect::new(0.0, 0.0, 50.0, 50.0)).1, gfx::Radii::ZERO);
+	}
+
+	#[test]
+	fn ellipse_percentages_use_the_selected_box_and_edge_offsets() {
+		let mut style = ComputedStyle::initial();
+		style.set(
+			Property::ClipPath,
+			css::parse_value(
+				Property::ClipPath,
+				"ellipse(25% 25% at right 10px bottom 5px) content-box",
+			)
+			.unwrap(),
 		);
+		let bbox = BoxGeom {
+			border:  gfx::Rect::new(0.0, 0.0, 140.0, 80.0),
+			radii:   gfx::Radii::ZERO,
+			widths:  gfx::Insets::splat(5.0),
+			padding: gfx::Insets::splat(15.0),
+		};
+		let clip = clip_path(&style, &bbox, gfx::Insets::ZERO).unwrap();
+		// 100×40 content box, center (110,55), radii (25,10).
+		assert!(clip.contains(Vec2::new(87.0, 55.0)));
+		assert!(!clip.contains(Vec2::new(82.0, 55.0)));
+		assert!(!clip.contains(Vec2::new(110.0, 44.0)));
 	}
 
 	#[test]
@@ -598,6 +709,31 @@ mod tests {
 		assert!(contains_rounded(&r, &radii, 50.0, 50.0));
 		assert!(!contains_rounded(&r, &radii, 3.0, 3.0));
 		assert!(contains_rounded(&r, &gfx::Radii::ZERO, 3.0, 3.0));
+	}
+
+	#[test]
+	fn content_box_transforms_apply_to_layout_box_geometry_and_hits() {
+		let mut doc = Document::new();
+		doc.set_viewport(320.0, 200.0, 1.0);
+		let body = doc.body();
+		doc.set_style(body, "margin:0");
+		let _ = doc.add_sheet("box.css", "@keyframes box { to { transform-box: border-box } }");
+		let node = doc.create(crate::Tag::Div);
+		doc.append(body, node);
+		doc.set_style(
+			node,
+			"position:absolute; left:40px; top:40px; width:80px; height:40px; border:5px solid; \
+			 padding:5px 15px; transform-origin:0 0; transform-box:content-box; \
+			 transform:translateX(50%) scale(2); animation:box 1s linear both",
+		);
+		doc.update(0.0);
+		assert_eq!(doc.rect(node), gfx::Rect::new(60.0, 30.0, 240.0, 120.0));
+		assert_eq!(doc.hit_test(61.0, 31.0), Some(node));
+		assert_ne!(doc.hit_test(59.0, 31.0), Some(node));
+		doc.update(750.0);
+		assert_eq!(doc.rect(node), gfx::Rect::new(100.0, 40.0, 240.0, 120.0));
+		assert_ne!(doc.hit_test(61.0, 41.0), Some(node));
+		assert_eq!(doc.hit_test(101.0, 41.0), Some(node));
 	}
 
 	#[test]

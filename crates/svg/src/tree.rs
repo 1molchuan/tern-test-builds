@@ -9,10 +9,15 @@ use std::{
 };
 
 use bytemuck::allocation::cast_vec;
-use stencil_color::{PremulRgba8, Rgb8, Rgba8};
+use stencil_color::{
+	PremulRgba8, Rgb8, Rgba8, filter,
+	sampling::{Sampling, next_mip},
+};
 use stencil_math::{Affine2, Rect, Size};
+use stencil_path::AxisPath;
+use stencil_xml as xml;
 
-use crate::{Error, FillRule, Options, Path, StrokeStyle, WriteOptions, xml};
+use crate::{Error, FillRule, Options, ParseDepth, Path, StrokeStyle, WriteOptions, is_gzip};
 
 /// The resolved, viewport-sized SVG scene.
 #[derive(Clone, Debug)]
@@ -29,15 +34,20 @@ impl Tree {
 	/// # Errors
 	///
 	/// Returns an error for malformed XML, invalid SVG, or an exceeded parsing
-	/// limit.
+	/// limit. Embedded SVG images that exceed the nesting limit are skipped.
 	pub fn from_str(text: &str, opt: &Options<'_>) -> Result<Self, Error> {
+		let _depth = ParseDepth::enter()?;
+		Self::parse_str(text, opt)
+	}
+
+	fn parse_str(text: &str, opt: &Options<'_>) -> Result<Self, Error> {
 		let xml_options = xml::ParsingOptions { allow_dtd: true, ..xml::ParsingOptions::default() };
 		let doc =
 			xml::Document::parse_with_options(text, xml_options).map_err(|error| match error {
 				xml::Error::NodesLimitExceeded(_) => Error::ElementsLimitReached,
 				_ => Error::Xml(error),
 			})?;
-		Self::from_xml(&doc, opt)
+		crate::eval::build_tree(&doc, opt)
 	}
 
 	/// Parses an SVG document from UTF-8 or gzip-compressed SVGZ bytes.
@@ -46,15 +56,16 @@ impl Tree {
 	///
 	/// Returns an error for invalid encoding, compression, or document content.
 	pub fn from_data(data: &[u8], opt: &Options<'_>) -> Result<Self, Error> {
+		let _depth = ParseDepth::enter()?;
 		let decompressed;
-		let data = if data.starts_with(&[0x1f, 0x8b]) {
+		let data = if is_gzip(data) {
 			decompressed = crate::decompress_svgz(data)?;
 			&decompressed
 		} else {
 			data
 		};
 		let text = std::str::from_utf8(data).map_err(|_| Error::NotAnUtf8Str)?;
-		Self::from_str(text, opt)
+		Self::parse_str(text, opt)
 	}
 
 	/// Resolves an already-parsed SVG XML document.
@@ -64,6 +75,7 @@ impl Tree {
 	/// Returns an error if the root is not an SVG, its size is invalid, or the
 	/// conversion limit is exceeded.
 	pub fn from_xml(doc: &xml::Document<'_>, opt: &Options<'_>) -> Result<Self, Error> {
+		let _depth = ParseDepth::enter()?;
 		crate::eval::build_tree(doc, opt)
 	}
 
@@ -369,12 +381,53 @@ pub struct PathNode {
 	pub rendering_mode:      ShapeRendering,
 	/// Path geometry in local coordinates.
 	pub data:                Path,
+	/// Optional preclassification for the unmasked solid CPU raster pass.
+	pub axis_raster:         Option<AxisRaster>,
 	/// Maps path coordinates into document coordinates.
 	pub abs_transform:       Affine2,
 	/// Geometric bounds in path coordinates, excluding stroke.
 	pub bounding_box:        Rect,
 	/// Bounds including stroke in path coordinates.
 	pub stroke_bounding_box: Rect,
+}
+
+/// Tree-time classification for the direct axis-aligned CPU raster pass.
+#[derive(Clone, Copy, Debug)]
+pub struct AxisRaster {
+	path_id:  u64,
+	geometry: AxisPath,
+}
+
+impl AxisRaster {
+	/// Preclassifies a resolved path and its paints for the solid axis-aligned
+	/// CPU raster pass.
+	pub fn classify(path: &Path, fill: Option<&Fill>, stroke: Option<&Stroke>) -> Option<Self> {
+		let fill = fill.is_some_and(|f| matches!(f.paint, Paint::Color(_)));
+		let stroke = stroke.is_some_and(Self::solid_stroke);
+		if !fill && !stroke {
+			return None;
+		}
+		let geometry = path.axis_path()?;
+		if !stroke && !matches!(geometry, AxisPath::Rect(..)) {
+			return None;
+		}
+		Some(Self { path_id: path.id(), geometry })
+	}
+
+	/// Returns the classification only while the original geometry is installed.
+	pub fn geometry(self, path: &Path) -> Option<AxisPath> {
+		(self.path_id == path.id()).then_some(self.geometry)
+	}
+
+	/// Whether the stroke's paint and style can use the unmasked fast pass.
+	pub fn solid_stroke(stroke: &Stroke) -> bool {
+		matches!(stroke.paint, Paint::Color(_))
+			&& stroke.style.dash.is_none()
+			&& stroke.style.width.is_finite()
+			&& stroke.style.width >= 0.0
+			&& stroke.style.miter_limit.is_finite()
+			&& stroke.style.miter_limit >= 1.0
+	}
 }
 
 /// An SVG fill paint and its coverage rule.
@@ -395,7 +448,8 @@ pub struct Stroke {
 	pub paint:   Paint,
 	/// Stroke opacity, between zero and one inclusive.
 	pub opacity: f32,
-	/// Geometry of the stroke in local user units.
+	/// Used stroke geometry in path-local units, including the resolved effect
+	/// of `vector-effect: non-scaling-stroke`.
 	pub style:   StrokeStyle,
 }
 
@@ -460,13 +514,15 @@ pub enum SpreadMethod {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BaseGradient {
 	/// SVG ID, or an empty string if absent.
-	pub id:            String,
+	pub id:                  String,
 	/// Maps gradient coordinates into the painted node's local coordinates.
-	pub transform:     Affine2,
+	pub transform:           Affine2,
 	/// Sampling outside the gradient's endpoints.
-	pub spread_method: SpreadMethod,
+	pub spread_method:       SpreadMethod,
+	/// The color space in which stop colors are interpolated.
+	pub color_interpolation: ColorInterpolation,
 	/// Stops in ascending offset order.
-	pub stops:         Vec<Stop>,
+	pub stops:               Vec<Stop>,
 }
 
 /// A gradient along the line from `(x1, y1)` to `(x2, y2)`.
@@ -649,6 +705,7 @@ pub struct RasterImage {
 	source: RasterSource,
 	encode: Option<Box<PixelEncoding>>,
 	pixels: OnceLock<Option<RasterPixels>>,
+	mips:   OnceLock<Vec<Pixels>>,
 }
 
 impl RasterImage {
@@ -660,6 +717,7 @@ impl RasterImage {
 			source: RasterSource::Encoded(bytes, Arc::clone(codec)),
 			encode: None,
 			pixels: OnceLock::new(),
+			mips: OnceLock::new(),
 		})
 	}
 
@@ -671,6 +729,7 @@ impl RasterImage {
 			source: RasterSource::Pixels,
 			encode: None,
 			pixels: OnceLock::from(Some(RasterPixels { pixels, crop: None })),
+			mips:   OnceLock::new(),
 		}
 	}
 
@@ -686,6 +745,7 @@ impl RasterImage {
 			source: RasterSource::Glyph(Box::new(load)),
 			encode: Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() })),
 			pixels: OnceLock::new(),
+			mips: OnceLock::new(),
 		}
 	}
 
@@ -718,6 +778,37 @@ impl RasterImage {
 	pub fn pixels_with_crop(&self) -> Option<(&Pixels, Option<Rect>)> {
 		let image = self.load()?;
 		Some((&image.pixels, image.crop))
+	}
+
+	/// Selects a prefiltered level for CPU drawing, lazily caching the
+	/// pyramid on the shared source. `footprint` is source texels per
+	/// device pixel along the larger axis of the sampling footprint.
+	pub fn sampled_pixels(&self, sampling: Sampling, footprint: f32) -> Option<&Pixels> {
+		let original = self.pixels()?;
+		let footprint = footprint.max(1.0);
+		if sampling != Sampling::HighQuality || footprint < std::f32::consts::SQRT_2 {
+			return Some(original);
+		}
+		let levels = self.mips.get_or_init(|| {
+			let mut levels: Vec<Pixels> = Vec::new();
+			loop {
+				let src = levels.last().unwrap_or(original);
+				let Some(([width, height], pixels)) =
+					next_mip(bytemuck::cast_slice::<_, [u8; 4]>(&src.data), [src.width, src.height])
+				else {
+					break;
+				};
+				levels.push(Pixels { width, height, data: cast_vec(pixels) });
+			}
+			levels
+		});
+		let level = footprint.log2().round().max(1.0) as usize;
+		Some(
+			levels
+				.get(level - 1)
+				.or_else(|| levels.last())
+				.unwrap_or(original),
+		)
 	}
 
 	/// Returns the drawable extent of a cropped glyph, decoding it if needed.
@@ -880,6 +971,30 @@ pub enum ImageRendering {
 	Pixelated,
 }
 
+impl ImageRendering {
+	/// The common CSS and SVG keyword mapping; an unspecified value is `auto`.
+	pub const fn from_keyword(keyword: Option<stencil_css::Keyword>) -> Self {
+		use stencil_css::Keyword as K;
+		match keyword {
+			Some(K::OptimizeSpeed) => Self::OptimizeSpeed,
+			Some(K::Smooth) => Self::Smooth,
+			Some(K::HighQuality) => Self::HighQuality,
+			Some(K::CrispEdges) => Self::CrispEdges,
+			Some(K::Pixelated) => Self::Pixelated,
+			_ => Self::OptimizeQuality,
+		}
+	}
+
+	/// Sampling policy used by both CPU and GPU image drawing.
+	pub const fn sampling(self) -> Sampling {
+		match self {
+			Self::OptimizeSpeed | Self::CrispEdges | Self::Pixelated => Sampling::Nearest,
+			Self::Smooth => Sampling::Linear,
+			Self::OptimizeQuality | Self::HighQuality => Sampling::HighQuality,
+		}
+	}
+}
+
 /// How a source rectangle is fitted into a viewport of a different aspect
 /// ratio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -919,7 +1034,7 @@ pub enum Align {
 	XMaxYMax,
 }
 
-/// The color space in which a filter primitive operates.
+/// The color space in which a gradient or filter primitive operates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColorInterpolation {
 	/// Encoded sRGB channels.
@@ -1008,25 +1123,28 @@ pub enum FilterKind {
 	/// Convolve pixels with a kernel (`feConvolveMatrix`).
 	ConvolveMatrix {
 		/// Pixel source.
-		input:          FilterInput,
+		input:              FilterInput,
 		/// Number of columns in the kernel.
-		order_x:        u32,
+		order_x:            u32,
 		/// Number of rows in the kernel.
-		order_y:        u32,
+		order_y:            u32,
 		/// Kernel coefficients in row-major order.
-		kernel:         Vec<f32>,
+		kernel:             Vec<f32>,
+		/// Tap spacing in local user units, or one raster texel per axis when
+		/// omitted.
+		kernel_unit_length: Option<[f32; 2]>,
 		/// Divisor applied to the convolution sum.
-		divisor:        f32,
+		divisor:            f32,
 		/// Value added after division.
-		bias:           f32,
+		bias:               f32,
 		/// Horizontal location of the kernel origin.
-		target_x:       u32,
+		target_x:           u32,
 		/// Vertical location of the kernel origin.
-		target_y:       u32,
+		target_y:           u32,
 		/// Sampling mode beyond the input edges.
-		edge_mode:      EdgeMode,
+		edge_mode:          EdgeMode,
 		/// Whether the input alpha channel is copied unchanged.
-		preserve_alpha: bool,
+		preserve_alpha:     bool,
 	},
 	/// Compute diffuse lighting on a height field (`feDiffuseLighting`).
 	DiffuseLighting {
@@ -1170,6 +1288,18 @@ pub enum ColorMatrixKind {
 	HueRotate(f32),
 	/// Convert input luminance to an alpha channel.
 	LuminanceToAlpha,
+}
+
+impl ColorMatrixKind {
+	/// The operation's straight RGBA matrix, in output row order with bias last.
+	pub fn rows(&self) -> filter::Matrix {
+		match *self {
+			Self::Matrix(values) => values.as_chunks::<5>().0.try_into().unwrap(),
+			Self::Saturate(amount) => filter::saturate(amount),
+			Self::HueRotate(degrees) => filter::hue_rotate(degrees),
+			Self::LuminanceToAlpha => filter::LUMINANCE_TO_ALPHA,
+		}
+	}
 }
 
 /// A single-channel transfer function for `feComponentTransfer`.

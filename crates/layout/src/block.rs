@@ -68,6 +68,8 @@ struct BlockItem {
 	is_compressible_replaced: bool,
 	/// Whether the child takes part in this block formatting context.
 	is_in_same_bfc:           bool,
+	/// Its own inline axis is perpendicular to this block's.
+	orthogonal:               bool,
 	/// `float` (`none` for an absolutely positioned child).
 	float:                    Float,
 	/// `clear`.
@@ -117,7 +119,7 @@ pub fn layout(
 	bfc: Bfc<'_>,
 ) -> LayoutOutput {
 	let LayoutInput { known_dimensions, parent_size, run_mode, .. } = input;
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 
 	// A non-`normal` `align-content` makes a block container establish an
@@ -125,8 +127,10 @@ pub fn layout(
 	// being a scroll container.
 	let establishes_new_bfc =
 		style.is_scroll_container() || style.align_content != AlignContent::Normal;
-	let padding = style.padding.resolve_or_zero(parent_size.width, calc);
-	let border = style.border.resolve_or_zero(parent_size.width, calc);
+	let padding = style
+		.padding
+		.resolve_or_zero(input.percentage_basis(), calc);
+	let border = style.border.resolve_or_zero(input.percentage_basis(), calc);
 	let padding_border_size = (padding + border).sum_axes();
 	let box_sizing_adjustment = if style.box_sizing == BoxSizing::ContentBox {
 		padding_border_size
@@ -220,13 +224,13 @@ fn inner(
 		None => own_floats.view(),
 	};
 
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 	let raw_padding = style.padding;
 	let raw_border = style.border;
 	let raw_margin = style.margin;
-	let padding = raw_padding.resolve_or_zero(parent_size.width, calc);
-	let border = raw_border.resolve_or_zero(parent_size.width, calc);
+	let padding = raw_padding.resolve_or_zero(input.percentage_basis(), calc);
+	let border = raw_border.resolve_or_zero(input.percentage_basis(), calc);
 	let padding_border = padding + border;
 	let padding_border_size = padding_border.sum_axes();
 	let content_box_inset = padding_border;
@@ -344,7 +348,7 @@ fn inner(
 	// width (`parent_size`), not the box's own width. These only differ when
 	// the box has a non-stretch width. Fall back to the box's own width when
 	// the parent size is unknown (e.g. at the root of the layout tree).
-	let percentage_resolution_width = parent_size.width.unwrap_or(container_outer_width);
+	let percentage_resolution_width = input.percentage_basis().unwrap_or(container_outer_width);
 	let calc = |c, basis| tree.calc(c, basis);
 	let resolved_padding = raw_padding.resolve_or_zero(Some(percentage_resolution_width), calc);
 	let resolved_border = raw_border.resolve_or_zero(Some(percentage_resolution_width), calc);
@@ -470,13 +474,17 @@ fn inner(
 		top_margin: if own_margins_collapse_with_children.start {
 			first_child_top_margin_set
 		} else {
-			let margin_top = raw_margin.top.resolve_or_zero(parent_size.width, calc);
+			let margin_top = raw_margin
+				.top
+				.resolve_or_zero(input.percentage_basis(), calc);
 			CollapsibleMarginSet::from_margin(margin_top)
 		},
 		bottom_margin: if own_bottom_margin_collapses_with_children {
 			last_child_bottom_margin_set
 		} else {
-			let margin_bottom = raw_margin.bottom.resolve_or_zero(parent_size.width, calc);
+			let margin_bottom = raw_margin
+				.bottom
+				.resolve_or_zero(input.percentage_basis(), calc);
 			CollapsibleMarginSet::from_margin(margin_bottom)
 		},
 		margins_can_collapse_through: can_be_collapsed_through,
@@ -579,7 +587,7 @@ fn generate_item_list(
 	tree
 		.children(node)
 		.iter()
-		.map(|&child| (child, tree.style(child)))
+		.map(|&child| (child, tree.flow_style(child)))
 		.filter(|(_, style)| style.display != Display::None)
 		.map(|(child, child_style)| {
 			let padding = child_style
@@ -605,7 +613,10 @@ fn generate_item_list(
 				child_style.float
 			};
 			// A float establishes its own formatting context.
-			let is_in_same_bfc = child_style.is_block()
+			let child_axes = tree.flow_axes(child);
+			let parent_axes = tree.algorithm_axes();
+			let is_in_same_bfc = child_axes.writing_mode == parent_axes.writing_mode
+				&& child_style.is_block()
 				&& !is_table
 				&& position != Position::Absolute
 				&& float == Float::None
@@ -617,6 +628,7 @@ fn generate_item_list(
 				is_table,
 				is_compressible_replaced: child_style.is_compressible_replaced(),
 				is_in_same_bfc,
+				orthogonal: child_axes.is_vertical() != parent_axes.is_vertical(),
 				float,
 				clear: child_style.clear,
 				size_style: child_style.size,
@@ -1122,12 +1134,14 @@ fn in_flow_input(
 		// neither `normal` nor `stretch` is `fit-content` rather than
 		// `stretch`: measured in the stretch width. `min-content`/
 		// `max-content` widths measure under that constraint.
-		let item_available_width =
-			if non_stretch_justify_self.is_some() && item.size_style.width.is_auto() {
-				Some(AvailableSpace::Definite(stretch_width))
-			} else {
-				item.size_style.width.sizing_keyword()
-			};
+		let item_available_width = if (non_stretch_justify_self.is_some()
+			|| (item.orthogonal && !is_stretch))
+			&& item.size_style.width.is_auto()
+		{
+			Some(AvailableSpace::Definite(stretch_width))
+		} else {
+			item.size_style.width.sizing_keyword()
+		};
 		let keyword_width = item_available_width.map(|item_available_width| {
 			tree.measure_child_size(
 				item.node_id,
@@ -1172,6 +1186,7 @@ fn in_flow_input(
 			width:  AvailableSpace::Definite(stretch_width),
 			height: AvailableSpace::MaxContent,
 		},
+		percentage_axis: AbsoluteAxis::Horizontal,
 		vertical_margins_are_collapsible,
 	};
 	(input, non_stretch_justify_self)
@@ -1230,6 +1245,7 @@ fn place_float(
 				width:  AvailableSpace::Definite(width),
 				height: AvailableSpace::MaxContent,
 			},
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible: Line::FALSE,
 		},
 		Bfc::Own,

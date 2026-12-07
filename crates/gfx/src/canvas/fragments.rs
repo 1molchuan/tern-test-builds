@@ -1126,8 +1126,9 @@ impl Hoisting<'_> {
 		let mut rest = scene.commands(first..scene.command_count());
 		while let Some((owner, cmd)) = rest.next() {
 			match cmd {
-				// A layer faded out altogether paints over no reference: it
-				// stays in the scene's own canvas, which draws under them.
+				// A layer faded out altogether paints over no reference. A
+				// visible layer, including one referencing a filter image,
+				// cannot move those fragment pixels to the present pass.
 				Cmd::PushLayer(layer) if unseen(owner.data.layer(*layer)) => {
 					let mut depth = 1_usize;
 					for (_, inner) in rest.by_ref() {
@@ -1194,10 +1195,13 @@ impl Hoisting<'_> {
 }
 
 /// Whether `layer` shows nothing whatever it holds: its own opacity is zero
-/// for good (no value slot fades it in while compositing), and it filters no
-/// backdrop.
+/// for good (no value slot fades it in while compositing), it filters no
+/// backdrop, and transparent pixels do not change the destination.
 pub(super) fn unseen(layer: &crate::Layer) -> bool {
-	layer.opacity <= 0.0 && layer.slot.is_none() && layer.backdrop.is_empty()
+	layer.opacity <= 0.0
+		&& layer.slot.is_none()
+		&& layer.backdrop.is_empty()
+		&& !layer.blend.clears_transparent()
 }
 
 impl FragCanvas {

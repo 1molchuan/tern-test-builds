@@ -64,26 +64,34 @@ pub fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 		(Image::Paint { source: x, args: a }, Image::Paint { source: y, args: b }) if x == y => {
 			Image::Paint { source: *x, args: crate::interpolate::lerp_args(a, b, t)? }
 		},
-		(Image::Linear(a), Image::Linear(b)) if a.repeating == b.repeating => {
+		(Image::Linear(a), Image::Linear(b))
+			if a.repeating == b.repeating && a.interpolation == b.interpolation =>
+		{
 			Image::Linear(crate::LinearGradient {
-				direction: match (a.direction, b.direction) {
+				interpolation: a.interpolation,
+				direction:     match (a.direction, b.direction) {
 					(crate::LinearDirection::Angle(a), crate::LinearDirection::Angle(b)) => {
 						crate::LinearDirection::Angle(lerp(a, b, t))
 					},
 					(a, b) if a == b => a,
 					_ => return None,
 				},
-				stops:     stops(&a.stops, &b.stops, t)?,
-				repeating: a.repeating,
+				stops:         stops(&a.stops, &b.stops, t)?,
+				repeating:     a.repeating,
 			})
 		},
-		(Image::Radial(a), Image::Radial(b)) if a.repeating == b.repeating && a.shape == b.shape => {
+		(Image::Radial(a), Image::Radial(b))
+			if a.repeating == b.repeating
+				&& a.shape == b.shape
+				&& a.interpolation == b.interpolation =>
+		{
 			Image::Radial(crate::RadialGradient {
-				shape:     a.shape,
-				repeating: a.repeating,
-				stops:     stops(&a.stops, &b.stops, t)?,
-				position:  lerp_position(&a.position, &b.position, t),
-				size:      match (&a.size, &b.size) {
+				interpolation: a.interpolation,
+				shape:         a.shape,
+				repeating:     a.repeating,
+				stops:         stops(&a.stops, &b.stops, t)?,
+				position:      lerp_position(&a.position, &b.position, t),
+				size:          match (&a.size, &b.size) {
 					(crate::RadialSize::Circle(a), crate::RadialSize::Circle(b)) => {
 						crate::RadialSize::Circle(lerp_length(a, b, t))
 					},
@@ -95,12 +103,15 @@ pub fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 				},
 			})
 		},
-		(Image::Conic(a), Image::Conic(b)) if a.repeating == b.repeating => {
+		(Image::Conic(a), Image::Conic(b))
+			if a.repeating == b.repeating && a.interpolation == b.interpolation =>
+		{
 			Image::Conic(crate::ConicGradient {
-				from:      lerp(a.from, b.from, t),
-				position:  lerp_position(&a.position, &b.position, t),
-				stops:     stops(&a.stops, &b.stops, t)?,
-				repeating: a.repeating,
+				interpolation: a.interpolation,
+				from:          lerp(a.from, b.from, t),
+				position:      lerp_position(&a.position, &b.position, t),
+				stops:         stops(&a.stops, &b.stops, t)?,
+				repeating:     a.repeating,
 			})
 		},
 		_ => return (a == b).then(|| a.clone()),

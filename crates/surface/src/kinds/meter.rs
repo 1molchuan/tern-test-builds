@@ -32,7 +32,7 @@ use stencil_kit::components::meter::{
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
+	HasUi, NodeId, PaintCx, Painted, Retention, SvgElement, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value as CssValue},
 	gfx,
@@ -527,7 +527,7 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 		let (a, b) = ring_mark(mark.at, 8.0, 8.0, RING_R - 2.2, RING_R + 1.6);
 		let (x1, y1) = (a.x, a.y);
 		let (x2, y2) = (b.x, b.y);
-		let line = ui.create(Tag::Line);
+		let line = ui.create(Tag::SvgElement(SvgElement::Line));
 		ui.add_class(line, "mark");
 		ui.set_attr(line, "x1", x1);
 		ui.set_attr(line, "y1", y1);
@@ -565,7 +565,7 @@ pub(crate) fn inline_ring<A: 'static>(ui: &mut Ui<A>, parent: NodeId, value: f64
 
 /// A ring circle of class `class`.
 fn circle<A: 'static>(ui: &mut Ui<A>, class: &str) -> NodeId {
-	let c = ui.create(Tag::Circle);
+	let c = ui.create(Tag::SvgElement(SvgElement::Circle));
 	ui.add_class(c, class);
 	ui.set_attr(c, "cx", 8.0);
 	ui.set_attr(c, "cy", 8.0);

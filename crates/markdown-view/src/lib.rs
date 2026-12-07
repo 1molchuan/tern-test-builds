@@ -129,7 +129,7 @@ use stencil_media::{Look, Svg};
 use stencil_tex::{Paint, Style};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx,
-	Painted, Plugin, SelectionSerializer, Sheet, Tag, TextPos, Ui,
+	Painted, Plugin, SelectionSerializer, Sheet, SvgElement, Tag, TextPos, Ui,
 	css::{Length, Property as P, Value},
 	gfx, sheet,
 };
@@ -2694,7 +2694,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			.ui
 			.set_copy_text(svg, Some(format!("{fence}{tex}{fence}").into()));
 		for shape in &math.shapes {
-			let path = self.el(svg, Tag::Path, &[]);
+			let path = self.el(svg, Tag::SvgElement(SvgElement::Path), &[]);
 			self.ui.set_attr(path, "d", shape.d.clone());
 			let color = shape
 				.color

@@ -253,8 +253,14 @@ impl Radii {
 	/// growing keeps sharp corners sharp, shrinking subtracts. Superellipse
 	/// corners move by `s` times [`Self::apex_scale`].
 	pub fn spread(&self, s: f32) -> Self {
-		let s = s * self.apex_scale();
-		let adj = |r: f32| {
+		self.spread_edges(Insets::splat(s))
+	}
+
+	/// Spreads each edge independently, preserving sharp outer corners.
+	pub fn spread_edges(&self, edges: Insets) -> Self {
+		let k = self.apex_scale();
+		let adj = |r: f32, delta: f32| {
+			let s = delta * k;
 			if s >= 0.0 {
 				if r >= s || s == 0.0 {
 					r + s
@@ -266,12 +272,12 @@ impl Radii {
 				(r + s).max(0.0)
 			}
 		};
-		let c = |v: Vec2| v.map(adj);
+		let c = |v: Vec2, x, y| Vec2::new(adj(v.x, x), adj(v.y, y));
 		Self {
-			tl:       c(self.tl),
-			tr:       c(self.tr),
-			br:       c(self.br),
-			bl:       c(self.bl),
+			tl:       c(self.tl, edges.left, edges.top),
+			tr:       c(self.tr, edges.right, edges.top),
+			br:       c(self.br, edges.right, edges.bottom),
+			bl:       c(self.bl, edges.left, edges.bottom),
 			exponent: self.exponent,
 		}
 	}
@@ -298,53 +304,6 @@ pub struct Tile {
 	pub repeat:  [bool; 2],
 	/// Transparent gap after each repeated tile, in logical px.
 	pub spacing: Vec2,
-}
-
-/// `linear-gradient()` / `repeating-linear-gradient()`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LinearGradient {
-	/// Gradient line start (offset 0).
-	pub start:     Vec2,
-	/// Gradient line end (offset 1).
-	pub end:       Vec2,
-	/// Color stops in ascending offset order.
-	pub stops:     Vec<Stop>,
-	/// Repeat the stop range along the line.
-	pub repeating: bool,
-	/// Optional tiling; geometry is then relative to each tile's top-left.
-	pub tile:      Option<Tile>,
-}
-
-/// `radial-gradient()` / `repeating-radial-gradient()` with an explicit
-/// ellipse.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RadialGradient {
-	/// Ellipse center.
-	pub center:    Vec2,
-	/// Ellipse radii `[rx, ry]` (offset 1 lies on this ellipse).
-	pub radius:    Vec2,
-	/// Color stops in ascending offset order.
-	pub stops:     Vec<Stop>,
-	/// Repeat the stop range outward as concentric rings.
-	pub repeating: bool,
-	/// Optional tiling; geometry is then relative to each tile's top-left.
-	pub tile:      Option<Tile>,
-}
-
-/// `conic-gradient()` / `repeating-conic-gradient()`: stops swept clockwise
-/// around a center, offset 1 a full turn.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConicGradient {
-	/// Sweep center.
-	pub center:    Vec2,
-	/// Direction of offset 0, in radians clockwise from up.
-	pub angle:     f32,
-	/// Color stops in ascending offset order.
-	pub stops:     Vec<Stop>,
-	/// Repeat the stop range around the turn.
-	pub repeating: bool,
-	/// Optional tiling; geometry is then relative to each tile's top-left.
-	pub tile:      Option<Tile>,
 }
 
 /// An analytic rounded rectangle with gradient-normalized implicit distance.
@@ -515,14 +474,8 @@ pub struct Mesh {
 pub enum Paint {
 	/// One color.
 	Solid(Rgba),
-	/// Linear gradient.
-	Linear(LinearGradient),
-	/// Radial gradient.
-	Radial(RadialGradient),
-	/// Conic gradient.
-	Conic(ConicGradient),
-	/// A gradient with its own coordinate transform, focal circle and spread.
-	Gradient(Arc<Gradient>),
+	/// A linear, radial or conic gradient.
+	Gradient(Gradient),
 	/// Vertex-colored triangles.
 	Mesh(Mesh),
 	/// A registered paint kind ([`crate::register_paint`]): its encoder
@@ -554,13 +507,7 @@ impl Paint {
 		let d = Vec2::new(dx, dy);
 		match self {
 			Self::Solid(_) => {},
-			Self::Linear(g) => {
-				g.start += d;
-				g.end += d;
-			},
-			Self::Radial(g) => g.center += d,
-			Self::Conic(g) => g.center += d,
-			Self::Gradient(g) => Arc::make_mut(g).translate(dx, dy),
+			Self::Gradient(g) => g.translate(dx, dy),
 			Self::Mesh(g) => {
 				for v in Arc::make_mut(&mut g.vertices) {
 					v.position += d;
@@ -572,13 +519,49 @@ impl Paint {
 		}
 	}
 
+	/// Expresses CSS text paint in the local coordinates of a glyph rotated
+	/// clockwise. `shift` locates the original paint relative to its pen.
+	pub fn clockwise_local(&self, shift: Vec2) -> Self {
+		let mut paint = self.clone();
+		let mut map = Affine2::from_cols(-Vec2::Y, Vec2::X, Vec2::new(shift.y, -shift.x));
+		let mut tile_axes = |tile: &mut Tile| {
+			tile.origin = map.transform_point2(tile.origin + Vec2::X * tile.size.w);
+			map.translation = Vec2::Y * tile.size.w;
+			tile.size = Size::new(tile.size.h, tile.size.w);
+			tile.repeat.swap(0, 1);
+			tile.spacing = Vec2::new(tile.spacing.y, tile.spacing.x);
+		};
+		match &mut paint {
+			Self::Solid(_) => {},
+			Self::Gradient(gradient) => {
+				if let Some(tile) = &mut gradient.tile {
+					tile_axes(tile);
+				}
+				gradient.pre_transform(map);
+			},
+			Self::Mesh(mesh) => {
+				if let Some(tile) = &mut mesh.tile {
+					tile_axes(tile);
+				}
+				for vertex in Arc::make_mut(&mut mesh.vertices) {
+					vertex.position = map.transform_point2(vertex.position);
+				}
+			},
+			Self::Custom { tile, offset, .. } => {
+				if let Some(tile) = tile {
+					tile_axes(tile);
+				}
+				*offset = map.transform_point2(*offset);
+			},
+		}
+		paint
+	}
+
 	/// Tiles the paint's geometry with `tile` when the paint supports tiling.
 	pub const fn set_tile(&mut self, tile: Tile) {
 		match self {
-			Self::Solid(_) | Self::Gradient(_) => {},
-			Self::Linear(g) => g.tile = Some(tile),
-			Self::Radial(g) => g.tile = Some(tile),
-			Self::Conic(g) => g.tile = Some(tile),
+			Self::Solid(_) => {},
+			Self::Gradient(g) => g.tile = Some(tile),
 			Self::Mesh(g) => g.tile = Some(tile),
 			Self::Custom { tile: t, .. } => *t = Some(tile),
 		}
@@ -673,6 +656,17 @@ pub struct GlyphEffect {
 	pub blur:    f32,
 }
 
+impl GlyphEffect {
+	/// Expresses this physical effect in a glyph's clockwise-turned axes.
+	pub fn clockwise_local(self) -> Self {
+		Self {
+			offset: Vec2::new(self.offset.y, -self.offset.x),
+			scale: Vec2::new(self.scale.y, self.scale.x),
+			..self
+		}
+	}
+}
+
 impl Default for GlyphEffect {
 	fn default() -> Self {
 		Self { offset: Vec2::ZERO, scale: Vec2::ONE, opacity: 1.0, blur: 0.0 }
@@ -710,16 +704,7 @@ impl Drop for ImageRetirement {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ImageId(pub(crate) u64);
 
-/// How [`Scene::image`] reads texels between texel centers.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Sampling {
-	/// Bilinear filtering: smooth scaling (photos, UI images).
-	#[default]
-	Linear,
-	/// The nearest texel: hard pixel edges when magnified (pixel-accurate
-	/// zoom, pixel art).
-	Nearest,
-}
+pub use stencil_color::sampling::Sampling;
 
 /// Dash pattern for [`Scene::stroke`], with alternating lengths and a starting
 /// offset.
@@ -735,6 +720,8 @@ pub struct Dash {
 /// `filter` / `backdrop-filter`), applied in order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
+	/// An ordered filter graph with independently addressable primitive results.
+	Graph(Arc<crate::FilterGraph>),
 	/// Four rows on straight sRGB RGBA; fifth column is bias.
 	ColorMatrix([[f32; 5]; 4]),
 	/// Converts premultiplied sRGB luminance to alpha for luminance masks.
@@ -787,13 +774,28 @@ pub enum Filter {
 }
 
 impl Filter {
-	/// The image the filter samples besides its input.
-	pub(crate) const fn image(&self) -> Option<ImageId> {
-		match self {
+	/// Uploaded images the filter samples besides its input.
+	pub(crate) fn images(&self) -> impl Iterator<Item = ImageId> + '_ {
+		let direct = match self {
 			Self::Displacement { map, .. } => Some(*map),
 			Self::Custom { aux, .. } => *aux,
 			_ => None,
-		}
+		};
+		let graph = match self {
+			Self::Graph(graph) => Some(&**graph),
+			_ => None,
+		};
+		direct
+			.into_iter()
+			.chain(graph.into_iter().flat_map(crate::FilterGraph::images))
+	}
+
+	pub(crate) fn contents(&self) -> impl Iterator<Item = (&Arc<Fragment>, Rect)> + '_ {
+		let graph = match self {
+			Self::Graph(graph) => Some(&**graph),
+			_ => None,
+		};
+		graph.into_iter().flat_map(crate::FilterGraph::contents)
 	}
 }
 
@@ -810,26 +812,78 @@ pub enum LineStyle {
 	Dotted,
 }
 
-/// `mix-blend-mode` used to composite a layer into its parent.
+/// `mix-blend-mode` and Porter–Duff operators for compositing layers.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
 pub enum BlendMode {
+	// CSS modes, in the order used by shaders/blend.wgsl.
 	/// Source-over.
 	#[default]
-	Normal,
-	/// Multiply (exact over an opaque backdrop).
-	Multiply,
-	/// Screen.
-	Screen,
-	/// Canvas `destination-out`: erases the parent where the layer has
-	/// alpha (`Cd·(1−αs)`), leaving its color out.
-	DestinationOut,
-	/// Multiplies the parent's premultiplied color and alpha by this
-	/// layer's alpha over its entire bounds, including transparent pixels.
-	DestinationIn,
+	Normal     = 0,
+	/// Multiply source and backdrop channels.
+	Multiply   = 1,
+	/// Multiply the complements and invert.
+	Screen     = 2,
+	/// Multiply or screen according to the backdrop.
+	Overlay    = 3,
+	/// Use the darker channel.
+	Darken     = 4,
+	/// Use the lighter channel.
+	Lighten    = 5,
+	/// Brighten the backdrop using the source.
+	ColorDodge = 6,
+	/// Darken the backdrop using the source.
+	ColorBurn  = 7,
+	/// Multiply or screen according to the source.
+	HardLight  = 8,
+	/// Lighten or darken the backdrop with a softer curve.
+	SoftLight  = 9,
+	/// Use the absolute difference.
+	Difference = 10,
+	/// A softer difference.
+	Exclusion  = 11,
+	/// Use source hue with backdrop saturation and luminosity.
+	Hue        = 12,
+	/// Use source saturation with backdrop hue and luminosity.
+	Saturation = 13,
+	/// Use source hue and saturation with backdrop luminosity.
+	Color      = 14,
+	/// Use source luminosity with backdrop hue and saturation.
+	Luminosity = 15,
 	/// `plus-lighter`: adds the layer to the parent (`Cs + Cd`, clamped).
 	/// Over a [`Self::DestinationOut`] knockout of the same coverage it
 	/// replaces the parent's pixels instead of blending over them.
-	Plus,
+	Plus       = 16,
+	/// Canvas `destination-out`: removes the parent where the layer has alpha.
+	DestinationOut,
+	/// Multiplies the parent by this layer's alpha over its entire bounds.
+	DestinationIn,
+	/// Keeps only the layer's portion outside the parent over its entire bounds.
+	SourceOut  = 19,
+	/// Keeps the non-overlapping portions of the parent and layer.
+	Xor        = 20,
+}
+
+impl BlendMode {
+	/// A transparent source still clears its destination over the layer's
+	/// bounds.
+	pub(crate) const fn clears_transparent(self) -> bool {
+		matches!(self, Self::DestinationIn | Self::SourceOut)
+	}
+
+	/// This operation needs the backdrop as shader input.
+	pub(crate) const fn needs_destination(self) -> bool {
+		!matches!(
+			self,
+			Self::Normal
+				| Self::Screen
+				| Self::Exclusion
+				| Self::Plus
+				| Self::DestinationIn
+				| Self::DestinationOut
+				| Self::Xor
+		)
+	}
 }
 
 /// Backdrop-aware ink, Apple's `vibrantColorMatrix`.
@@ -919,6 +973,27 @@ pub enum Mask {
 	},
 }
 
+/// Where backdrop effects inside a compositing group can read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BackdropScope {
+	/// Derive the backdrop root from the group's compositing effects.
+	#[default]
+	Auto,
+	/// Begin at the group's own transparent surface.
+	Isolate,
+	/// Let effects read through the group to its parent's backdrop.
+	Inherit,
+}
+
+/// Coverage applied after a layer's filters, in layer-local coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayerOutputClip {
+	/// Analytic rounded rectangle.
+	Rounded(Rect, Radii),
+	/// A filled retained vector path.
+	Path(Path, FillRule),
+}
+
 /// An offscreen compositing group (CSS stacking context with effects).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -930,6 +1005,8 @@ pub struct Layer {
 	pub opacity:        f32,
 	/// Rounded clip on the content (local px), applied before filters.
 	pub clip:           Option<(Rect, Radii)>,
+	/// Coverage applied to the composited foreground and backdrop.
+	pub output_clip:    Option<LayerOutputClip>,
 	/// Shared analytic clip for content and filtered backdrop, in local px.
 	pub shape:          Option<ShapeSet>,
 	/// Filters applied to the rendered content, in order.
@@ -940,6 +1017,8 @@ pub struct Layer {
 	pub backdrop_shape: Option<(Rect, Radii)>,
 	/// Gradient alpha mask.
 	pub mask:           Option<Mask>,
+	/// Where effects inside this group can read their backdrops.
+	pub backdrop_scope: BackdropScope,
 	/// Blend mode into the parent.
 	pub blend:          BlendMode,
 	/// Texels per local px of the layer's raster (device scale times the
@@ -987,11 +1066,13 @@ impl Layer {
 			transform: stencil_math::Mat4::IDENTITY,
 			opacity: 1.0,
 			clip: None,
+			output_clip: None,
 			shape: None,
 			filters: Vec::new(),
 			backdrop: Vec::new(),
 			backdrop_shape: None,
 			mask: None,
+			backdrop_scope: BackdropScope::Auto,
 			blend: BlendMode::Normal,
 			raster_scale: None,
 			raster_offset: None,
@@ -999,6 +1080,46 @@ impl Layer {
 			slot: None,
 			sense: None,
 			vibrancy: None,
+		}
+	}
+
+	pub(crate) fn filter_contents(&self) -> impl Iterator<Item = (&Arc<Fragment>, Rect)> + '_ {
+		self
+			.filters
+			.iter()
+			.chain(&self.backdrop)
+			.flat_map(Filter::contents)
+	}
+
+	/// Local bounds and corner radii of the backdrop this layer reads.
+	pub(crate) fn backdrop_coverage(&self) -> Option<(Rect, Radii)> {
+		if !self.reads_backdrop() {
+			return None;
+		}
+		self
+			.shape
+			.as_ref()
+			.map(|s| (s.bounds(), Radii::ZERO))
+			.or(self.backdrop_shape)
+			.or_else(|| {
+				self
+					.backdrop
+					.is_empty()
+					.then_some((self.bounds, Radii::ZERO))
+			})
+	}
+
+	/// Conservative local bounds for the clipped backdrop composite, without
+	/// shrinking the unfiltered source region sampled by its effects.
+	pub(crate) fn clipped_backdrop_bounds(&self, shape: Rect) -> Rect {
+		let bounds = self
+			.clip
+			.as_ref()
+			.map_or(shape, |(rect, _)| shape.intersect(rect));
+		match &self.output_clip {
+			Some(LayerOutputClip::Rounded(rect, _)) => bounds.intersect(rect),
+			Some(LayerOutputClip::Path(path, _)) => bounds.intersect(&path.bounds()),
+			None => bounds,
 		}
 	}
 
@@ -1044,6 +1165,13 @@ pub struct Fragment {
 	pub origin:  Vec2,
 	/// The recording, in fragment-local logical px (origin = top-left).
 	pub scene:   Scene,
+}
+
+// Equal versions of a fragment id promise identical content.
+impl PartialEq for Fragment {
+	fn eq(&self, other: &Self) -> bool {
+		self.id == other.id && self.version == other.version
+	}
 }
 
 /// Inline when solid, otherwise a shared immutable paint in the recording.
@@ -1176,6 +1304,7 @@ pub enum Cmd {
 		image:    ImageId,
 		opacity:  f32,
 		sampling: Sampling,
+		tile:     Option<u32>,
 	},
 	Mask {
 		rect:  Rect,
@@ -1366,6 +1495,7 @@ arenas! {
 	border: (Insets, [Rgba; 4], [LineStyle; 4]),
 	shadow: Shadow,
 	deferred: Arc<dyn DeferredRaster>,
+	image_tile: Tile,
 	fragment: Arc<Fragment>,
 	dash: Arc<Dash>,
 	#[cfg(feature = "custom-gpu")]
@@ -1384,7 +1514,8 @@ fn store<T>(arena: &mut Vec<T>, value: T) -> u32 {
 	id
 }
 
-/// A [`Cmd::Fragment`] of a scene, placed among the scene's own image uses.
+/// A fragment draw or a layer with graph fragment inputs, among the scene's own
+/// image uses.
 #[derive(Copy, Clone, Debug)]
 struct Ref {
 	/// Index of the command.
@@ -1490,7 +1621,7 @@ pub struct Scene {
 	pub(crate) points:        Vec<Vec2>,
 	pub(crate) glyph_effects: Vec<GlyphEffect>,
 	pub(crate) leases:        Vec<ImageLease>,
-	/// The [`Cmd::Fragment`] commands, in recording order.
+	/// Commands with fragment references, in recording order.
 	refs:                     Vec<Ref>,
 	/// Indices of the commands that open or close a layer or a clip or
 	/// reference a fragment, in recording order
@@ -1576,7 +1707,7 @@ impl Cmd {
 				| Self::PopClip
 				| Self::Fill { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
 				| Self::Ring { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
-				| Self::Image { radii: Corners::All(..), .. }
+				| Self::Image { radii: Corners::All(..), tile: None, .. }
 				| Self::Mask { paint: PaintRef::Solid(_), .. }
 		)
 	}
@@ -1633,7 +1764,12 @@ impl Cmd {
 			Self::Border { style, .. } => id!(style, border),
 			Self::Shadow { shadow, .. } => id!(shadow, shadow),
 			Self::Deferred { source, .. } => id!(source, deferred),
-			Self::Image { radii, .. } => corners(remap, radii),
+			Self::Image { radii, tile, .. } => {
+				corners(remap, radii);
+				if let Some(tile) = tile {
+					id!(tile, image_tile);
+				}
+			},
 			Self::Mask { paint: p, .. } => paint(remap, p),
 			#[cfg(feature = "custom-gpu")]
 			Self::Node { node, .. } => id!(node, node),
@@ -2150,7 +2286,11 @@ impl Scene {
 			.flat_map(move |&r| {
 				let own = &self.images[from..r.images as usize];
 				from = r.images as usize;
-				own.iter().chain(self.reached(r))
+				own.iter().chain(
+					self
+						.referenced(r)
+						.flat_map(|f| f.scene.reach().images.iter()),
+				)
 			})
 			.chain(&self.images[tail..])
 			.copied()
@@ -2180,18 +2320,18 @@ impl Scene {
 	}
 
 	/// The fragment reference `r` draws.
-	fn referenced(&self, r: Ref) -> Option<&Arc<Fragment>> {
-		match self.command(r.cmd as usize) {
-			(owner, Cmd::Fragment { fragment, .. }) => Some(owner.data.fragment(*fragment)),
-			_ => None,
-		}
-	}
-
-	/// The images the fragment of reference `r` reaches.
-	fn reached(&self, r: Ref) -> &[ImageId] {
-		self
-			.referenced(r)
-			.map_or_default(|fragment| &fragment.scene.reach().images[..])
+	fn referenced(&self, r: Ref) -> impl Iterator<Item = &Arc<Fragment>> {
+		let (draw, layer) = match self.command(r.cmd as usize) {
+			(owner, Cmd::Fragment { fragment, .. }) => (Some(owner.data.fragment(*fragment)), None),
+			(owner, Cmd::PushLayer(layer)) => (None, Some(owner.data.layer(*layer).as_ref())),
+			_ => (None, None),
+		};
+		draw.into_iter().chain(
+			layer
+				.into_iter()
+				.flat_map(Layer::filter_contents)
+				.map(|(f, _)| f),
+		)
 	}
 
 	/// Every layer in recording order with its nesting depth (0 = top level),
@@ -2248,13 +2388,21 @@ impl Scene {
 	/// Starts an offscreen group; commands until [`Self::pop_layer`] are in its
 	/// local px.
 	#[inline]
-	pub fn push_layer(&mut self, layer: Layer) {
+	pub fn push_layer(&mut self, mut layer: Layer) {
+		// Record only whole valid graphs. Neither passes nor dependencies from a
+		// malformed graph (even an unused primitive) can affect this layer.
+		let valid = |filter: &Filter| !matches!(filter, Filter::Graph(graph) if !graph.valid());
+		layer.filters.retain(valid);
+		layer.backdrop.retain(valid);
 		for filter in layer.filters.iter().chain(&layer.backdrop) {
-			if let Some(image) = filter.image() {
+			for image in filter.images() {
 				self.sample(image);
 			}
 		}
 		self.slots.extend(layer.slot);
+		if layer.filter_contents().next().is_some() {
+			self.record_ref();
+		}
 		let layer = if let Some(mut slot) = self.spare_layers.0.pop() {
 			*Arc::get_mut(&mut slot).expect("spare layers are unshared") = layer;
 			slot
@@ -2263,6 +2411,19 @@ impl Scene {
 		};
 		let layer = store(&mut self.data.write().layer, layer);
 		self.push(Cmd::PushLayer(layer));
+	}
+
+	/// Starts a mask source covering `bounds`, combined with the already
+	/// painted content using `blend`. Use [`BlendMode::DestinationIn`] to
+	/// retain only the destination covered by the mask. Optionally convert
+	/// the rendered source's luminance to alpha before compositing.
+	pub fn push_mask(&mut self, bounds: Rect, blend: BlendMode, luminance: bool) {
+		let mut layer = Layer::new(bounds);
+		layer.blend = blend;
+		if luminance {
+			layer.filters.push(Filter::LuminanceToAlpha);
+		}
+		self.push_layer(layer);
 	}
 
 	/// Ends the innermost group.
@@ -2287,14 +2448,18 @@ impl Scene {
 	/// space: transforms, clips and layers around it apply as for any draw).
 	#[inline]
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
+		self.record_ref();
+		let fragment = store(&mut self.data.write().fragment, Arc::clone(fragment));
+		self.push(Cmd::Fragment { rect, fragment });
+	}
+
+	fn record_ref(&mut self) {
 		self.refs.push(Ref {
 			cmd:    self.command_count() as u32,
 			images: self.images.len() as u32,
 			slots:  self.slots.len() as u32,
 		});
 		self.reach = OnceLock::new();
-		let fragment = store(&mut self.data.write().fragment, Arc::clone(fragment));
-		self.push(Cmd::Fragment { rect, fragment });
 	}
 
 	/// Command indices of the fragment references, in recording order.
@@ -2303,9 +2468,9 @@ impl Scene {
 	}
 
 	/// The fragments this scene references (not those nested in them), in
-	/// recording order: one per [`Cmd::Fragment`], without walking the rest.
+	/// recording order, without walking commands that don't reference them.
 	pub(crate) fn fragments(&self) -> impl Iterator<Item = &Arc<Fragment>> {
-		self.refs.iter().filter_map(|&r| self.referenced(r))
+		self.refs.iter().flat_map(|&r| self.referenced(r))
 	}
 
 	/// All structural commands, including the suffix after the last
@@ -2317,7 +2482,7 @@ impl Scene {
 	/// Indices of the commands that open or close a layer or a clip
 	/// (`PushLayer`, `PopLayer`, `PushClip`, `PushPathClip`, `PopClip`) or
 	/// reference a fragment, in recording order up to and including the last
-	/// [`Cmd::Fragment`]: all a walk for fragment references reads, whatever
+	/// fragment reference: all a walk for fragment references reads, whatever
 	/// else the scene draws (empty without a reference).
 	pub(crate) fn structure_to_last_fragment(&self) -> &[u32] {
 		match self.refs.last() {
@@ -2345,9 +2510,7 @@ impl Scene {
 			while let Some(&at) = nodes.next_if(|&&at| at < r.cmd) {
 				own(at, out);
 			}
-			if let Some(fragment) = self.referenced(r)
-				&& fragment.scene.reach().nodes
-			{
+			for fragment in self.referenced(r).filter(|f| f.scene.reach().nodes) {
 				fragment.scene.collect_nodes(out);
 			}
 		}
@@ -2608,7 +2771,38 @@ impl Scene {
 	) {
 		self.sample(image);
 		let radii = self.corners(radii);
-		self.push(Cmd::Image { rect, radii, image, opacity, sampling });
+		self.push(Cmd::Image { rect, radii, image, opacity, sampling, tile: None });
+	}
+
+	/// Fills `rect` with an uploaded image at `tile`'s grid origin in scene
+	/// coordinates, leaving nonrepeating exteriors and spacing transparent.
+	pub fn tiled_image(
+		&mut self,
+		rect: Rect,
+		radii: Radii,
+		image: ImageId,
+		mut tile: Tile,
+		sampling: Sampling,
+	) {
+		if rect.is_empty() || tile.size.is_empty() {
+			return;
+		}
+		self.sample(image);
+		let radii = self.corners(radii);
+		let phase = |origin: f32, edge: f32, len: f32, gap: f32, repeat: bool| {
+			let d = f64::from(origin) - f64::from(edge);
+			if repeat {
+				d.rem_euclid(f64::from(len) + f64::from(gap)) as f32
+			} else {
+				d as f32
+			}
+		};
+		tile.origin = Vec2::new(
+			phase(tile.origin.x, rect.x, tile.size.w, tile.spacing.x, tile.repeat[0]),
+			phase(tile.origin.y, rect.y, tile.size.h, tile.spacing.y, tile.repeat[1]),
+		);
+		let tile = store(&mut self.data.write().image_tile, tile);
+		self.push(Cmd::Image { rect, radii, image, opacity: 1.0, sampling, tile: Some(tile) });
 	}
 
 	/// `node`'s render over `rect`, clipped to `radii`, composited like an
@@ -2709,11 +2903,10 @@ mod index_tests {
 				Cmd::PushLayer(layer) => {
 					let layer = scene.data.layer(*layer);
 					for filter in layer.filters.iter().chain(&layer.backdrop) {
-						match filter {
-							Filter::Displacement { map, .. } => out.push(*map),
-							Filter::Custom { aux: Some(image), .. } => out.push(*image),
-							_ => {},
-						}
+						out.extend(filter.images());
+					}
+					for (fragment, _) in layer.filter_contents() {
+						walked(&fragment.scene, out);
 					}
 				},
 				Cmd::Fragment { fragment, .. } => walked(&scene.data.fragment(*fragment).scene, out),

@@ -1,12 +1,13 @@
 //! CSS `url()` images cached by source: SVG drawing operations stay vector,
 //! while raster formats upload once. The document decodes text-free `data:`
-//! SVG itself and hands other images to its [`UrlLoader`] with the document's
-//! fonts so the loader can typeset SVG text off the UI thread.
+//! SVG itself; its [`UrlLoader`] receives other images with the document's
+//! fonts so decoding and typesetting can run off the UI thread. Without a
+//! loader, the document also decodes bounded `data:` rasters.
 
 use std::rc::Rc;
 
-use smallvec::{SmallVec, smallvec};
-use stencil_encoding::base64::decode_forgiving;
+use smallvec::SmallVec;
+use stencil_encoding::data_url::DataUrl;
 use stencil_hash::HashMap;
 use stencil_media::{Look, Svg, SvgFonts};
 
@@ -109,8 +110,9 @@ enum State {
 
 /// A cached URL.
 struct Entry {
-	state: State,
-	used:  u64,
+	state:        State,
+	used:         u64,
+	vector_tiles: Vec<([u32; 2], gfx::ImageLease)>,
 }
 
 /// Source cache independent of device scale or destination dimensions.
@@ -124,13 +126,22 @@ pub struct UrlCache {
 }
 
 impl UrlCache {
-	/// The image at `url` that `node` paints: loaded on first use (vectors
-	/// parsed, their text drawn with `fonts`; rasters uploaded), `None` while
-	/// it is pending or when it does not load.
+	/// Reads a loaded image for geometry and hit testing without initiating
+	/// decoding or a raster upload.
+	pub(super) fn cached(&self, url: &str) -> Option<UrlImage> {
+		match &self.entries.get(url.trim())?.state {
+			State::Loaded(image) => image.clone(),
+			State::Pending(_) => None,
+		}
+	}
+
+	/// The image at `url`: loaded on first use, then `None` while pending
+	/// or on failure. Pass a `waiter` only for consumers that don't already
+	/// subscribe through the document's resource index.
 	pub fn get(
 		&mut self,
 		url: &str,
-		node: NodeId,
+		waiter: Option<NodeId>,
 		fonts: &mut txt::FontSystem,
 		gpu: &gfx::Gpu,
 		renderer: &mut gfx::Renderer,
@@ -142,7 +153,9 @@ impl UrlCache {
 			return match &mut entry.state {
 				State::Loaded(image) => image.clone(),
 				State::Pending(waiting) => {
-					if !waiting.contains(&node) {
+					if let Some(node) = waiter
+						&& !waiting.contains(&node)
+					{
 						waiting.push(node);
 					}
 					None
@@ -153,7 +166,7 @@ impl UrlCache {
 			UrlResource::Svg(svg) => State::Loaded(Some(UrlImage::Vector(svg))),
 			UrlResource::Bitmap(data) => {
 				let size = gfx::Size::new(data.width as f32, data.height as f32);
-				let image = renderer.upload_image(gpu, &data);
+				let image = renderer.upload_mipmapped_image(gpu, &data);
 				State::Loaded(Some(UrlImage::Raster {
 					image: renderer.retire_image_on_drop(image),
 					size,
@@ -161,7 +174,7 @@ impl UrlCache {
 			},
 			UrlResource::Pending => {
 				self.pending += 1;
-				State::Pending(smallvec![node])
+				State::Pending(waiter.into_iter().collect())
 			},
 			UrlResource::Failed => {
 				if url != INVALID_URL {
@@ -176,43 +189,121 @@ impl UrlCache {
 		};
 		self
 			.entries
-			.insert(url.to_owned(), Entry { state, used: frame });
+			.insert(url.to_owned(), Entry { state, used: frame, vector_tiles: Vec::new() });
 		image
 	}
 
-	/// `data:` SVG that does not need fonts decodes here; other URLs use the
-	/// loader and document fonts. Without a loader, `data:` SVG decodes here
-	/// with fallback length metrics and no text.
+	/// A GPU-only render of one vector tile. Adjacent repeated backgrounds
+	/// of the same size share it, and recorded scenes retain it after eviction.
+	pub(super) fn vector_tile(
+		&mut self,
+		url: &str,
+		size: gfx::Size,
+		scale: f32,
+		fonts: &mut txt::FontSystem,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+	) -> Option<gfx::ImageLease> {
+		let entry = self.entries.get_mut(url.trim())?;
+		let State::Loaded(Some(UrlImage::Vector(svg))) = &entry.state else {
+			return None;
+		};
+		// Even if one tile axis is offscreen and enormous, keep this small
+		// auxiliary raster bounded. The tile is stretched back to its CSS size.
+		let limit = gpu.device.caps().max_texture_size.min(2048);
+		let dims = [size.w, size.h].map(|d| ((d * scale).ceil() as u32).clamp(1, limit));
+		if let Some(i) = entry
+			.vector_tiles
+			.iter()
+			.position(|(size, _)| *size == dims)
+		{
+			let tile = entry.vector_tiles.remove(i);
+			let image = tile.1.clone();
+			entry.vector_tiles.push(tile);
+			return Some(image);
+		}
+		let mut scene = gfx::Scene::new();
+		let [w, h] = dims;
+		let rect = gfx::Rect::new(0.0, 0.0, w as f32, h as f32);
+		svg.drawing().draw(&mut scene, rect, &Look::default());
+		let id = renderer.render_to_texture(
+			gpu,
+			&scene,
+			fonts,
+			w,
+			h,
+			1.0,
+			stencil_color::Rgba::TRANSPARENT,
+		);
+		renderer.image_version(id)?;
+		let image = renderer.retire_image_on_drop(id);
+		if entry.vector_tiles.len() == 4 {
+			entry.vector_tiles.remove(0);
+		}
+		entry.vector_tiles.push((dims, image.clone()));
+		Some(image)
+	}
+
+	/// Text-free `data:` SVG decodes here; other URLs use the loader and
+	/// document fonts when available. Without a loader, decode only embedded
+	/// images, with the same raster limits as embedded images in static SVG.
 	fn load(&self, url: &str, fonts: &mut txt::FontSystem) -> UrlResource {
 		if url == INVALID_URL {
 			return UrlResource::Failed;
 		}
-		if is_data_svg(url) {
-			let Some(markup) = decode_image_url(url) else {
-				return UrlResource::Failed;
-			};
-			if self.loader.is_none() || !SvgFonts::needs_fonts(&markup) {
-				return parse_svg(&markup);
+		if let Some(data) = DataUrl::parse(url) {
+			let media_type = data.media_type();
+			if media_type.eq_ignore_ascii_case("image/svg+xml") {
+				let Ok(markup) = data.decode() else {
+					return UrlResource::Failed;
+				};
+				if self.loader.is_none() || !SvgFonts::needs_fonts(&markup) {
+					return parse_svg(&markup);
+				}
+			} else if self.loader.is_none()
+				&& media_type
+					.get(..6)
+					.is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
+			{
+				let Some(pixels) = data
+					.decode()
+					.ok()
+					.and_then(|bytes| stencil_media::codec().decode(&bytes))
+				else {
+					return UrlResource::Failed;
+				};
+				return UrlResource::Bitmap(gfx::ImageData {
+					width:  pixels.width,
+					height: pixels.height,
+					format: gfx::ImageFormat::Rgba8Premul,
+					bytes:  bytemuck::cast_vec(pixels.data),
+				});
 			}
 		}
-		self.loader.as_ref().map_or_else(
-			|| {
-				tracing::debug!("no URL loader installed: only data: SVG url() images load");
-				UrlResource::Failed
-			},
-			|loader| loader.load(url, LIMITS, &SvgFonts::of(fonts)),
-		)
+		if let Some(loader) = &self.loader {
+			loader.load(url, LIMITS, &SvgFonts::of(fonts))
+		} else {
+			tracing::debug!("no URL loader installed: only embedded data: images load");
+			UrlResource::Failed
+		}
 	}
 
 	/// Releases unused sources; scenes retain uploads they still sample.
-	pub fn evict(&mut self, frame: u64) {
+	pub fn evict(&mut self, frame: u64, subscribed: impl Fn(&str) -> bool) {
 		let pending = &mut self.pending;
-		self.entries.retain(|_, entry| {
-			let keep = entry.used + MAX_AGE >= frame;
-			if !keep && matches!(entry.state, State::Pending(_)) {
+		self.entries.retain(|url, entry| {
+			if entry.used + MAX_AGE >= frame {
+				return true;
+			}
+			if matches!(entry.state, State::Pending(_)) {
+				// Keep polling for a pending URL used by a retained scene,
+				// even when that scene hasn't asked for it in many builds.
+				if subscribed(url) {
+					return true;
+				}
 				*pending -= 1;
 			}
-			keep
+			false
 		});
 	}
 
@@ -249,37 +340,34 @@ pub(super) fn poll(doc: &mut Document) {
 }
 
 impl Document {
-	/// Installs the loader of every `url()` image but text-free `data:` SVG
-	/// (which the document decodes itself); without one, those draw nothing
-	/// and `data:` SVG text is not drawn. Install it before the first paint,
-	/// one loader per document: URLs already cached keep what they loaded as.
+	/// Installs the loader of CSS and SVG images except text-free `data:` SVG
+	/// (which the document decodes itself). Without a loader, the document
+	/// decodes embedded `data:` images only. Install it before the first
+	/// paint: URLs already cached keep what they loaded as.
 	pub fn set_url_loader(&mut self, loader: Rc<dyn UrlLoader>) {
 		self.paint.caches.urls.loader = Some(loader);
 	}
 
 	/// The resource at `url` is ready (a [`UrlResource::Pending`] load
-	/// finished) or changed: drops its cache entry and repaints the nodes
-	/// that waited on it, which ask the loader again. Called by
+	/// finished) or changed: drops its cache entry and repaints subscribers
+	/// and pending consumers so they ask the loader again. Called by
 	/// [`UrlLoader::poll`]'s callback, or by hosts that learn of it otherwise.
 	pub fn url_loaded(&mut self, url: &str) {
 		// An already loaded URL may have no waiting nodes or even an image
 		// handle (for vector content), so a chunk cannot track it by version.
 		self.paint.lists.get_mut().clear();
-		for node in self.paint.caches.urls.forget(url.trim()) {
+		let url = url.trim();
+		let waiting = self.paint.caches.urls.forget(url);
+		// Masks and live SVG images subscribe independently of the cache so
+		// updates still invalidate retained commands after cache eviction.
+		self.repaint_resource_url(url);
+		for node in waiting {
 			if self.nodes.contains_key(node) {
 				self.mark_repaint(node);
 			}
 		}
 		self.paint.dirty = true;
 	}
-}
-
-/// Whether `url` is a `data:image/svg+xml` URL.
-fn is_data_svg(url: &str) -> bool {
-	url.get(..5)
-		.filter(|scheme| scheme.eq_ignore_ascii_case("data:"))
-		.and_then(|_| url[5..].split([',', ';']).next())
-		.is_some_and(|mime| mime.trim().eq_ignore_ascii_case("image/svg+xml"))
 }
 
 /// SVG markup as a drawing without fonts (`Failed` when it does not parse).
@@ -298,52 +386,22 @@ fn parse_svg(markup: &[u8]) -> UrlResource {
 /// another URL or undecodable base64. For [`UrlLoader`]s that decode
 /// `data:` rasters and SVG as the document decodes text-free `data:` SVG.
 pub fn decode_image_url(url: &str) -> Option<Vec<u8>> {
-	let rest = url.trim().strip_prefix("data:")?;
-	let (meta, data) = rest.split_once(',')?;
-	if !meta.to_ascii_lowercase().starts_with("image/") {
+	let data = DataUrl::parse(url)?;
+	if !data
+		.media_type()
+		.get(..6)
+		.is_some_and(|prefix| prefix.eq_ignore_ascii_case("image/"))
+	{
 		return None;
 	}
-	let decoded = percent_decode(data);
-	if meta.ends_with(";base64") {
-		decode_forgiving(&decoded).ok()
-	} else {
-		Some(decoded)
-	}
-}
-
-/// `%XX` decoding.
-fn percent_decode(s: &str) -> Vec<u8> {
-	let bytes = s.as_bytes();
-	let mut out = Vec::with_capacity(bytes.len());
-	let mut i = 0;
-	while i < bytes.len() {
-		if bytes[i] == b'%'
-			&& i + 2 < bytes.len()
-			&& let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
-		{
-			out.push(h << 4 | l);
-			i += 3;
-			continue;
-		}
-		out.push(bytes[i]);
-		i += 1;
-	}
-	out
-}
-
-/// Value of a hex digit.
-const fn hex(b: u8) -> Option<u8> {
-	match b {
-		b'0'..=b'9' => Some(b - b'0'),
-		b'a'..=b'f' => Some(b - b'a' + 10),
-		b'A'..=b'F' => Some(b - b'A' + 10),
-		_ => None,
-	}
+	Some(data.decode().ok()?.into_owned())
 }
 
 #[cfg(test)]
 mod tests {
 	use std::cell::{Cell, RefCell};
+
+	use smallvec::smallvec;
 
 	use super::*;
 
@@ -385,9 +443,9 @@ mod tests {
 	}
 
 	#[test]
-	fn data_svg_decodes_without_a_loader_and_other_urls_need_one() {
-		let svg =
-			"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='8'/%3E";
+	fn embedded_svg_decodes_without_a_loader_but_file_urls_need_one() {
+		let svg = "DaTa:IMAGE/SVG+XML;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' \
+		           width='16' height='8'/%3E";
 		let mut fonts = txt::FontSystem::new();
 		let cache = UrlCache::default();
 		let UrlResource::Svg(drawing) = cache.load(svg, &mut fonts) else {
@@ -395,8 +453,7 @@ mod tests {
 		};
 		assert_eq!(drawing.size(), gfx::Size::new(16.0, 8.0));
 		assert!(matches!(cache.load("data:image/svg+xml,<nope", &mut fonts), UrlResource::Failed));
-		assert!(!is_data_svg("data:image/png;base64,AAAA"), "rasters go to the loader");
-		assert!(!is_data_svg("/tmp/a.svg"));
+		assert!(matches!(cache.load("data:image/png;base64,AAAA", &mut fonts), UrlResource::Failed));
 		assert!(matches!(cache.load("/tmp/a.svg", &mut fonts), UrlResource::Failed));
 		assert!(matches!(cache.load(INVALID_URL, &mut fonts), UrlResource::Failed));
 	}
@@ -430,9 +487,11 @@ mod tests {
 		let loader = Rc::new(Later::default());
 		doc.set_url_loader(Rc::clone(&loader) as Rc<dyn UrlLoader>);
 		let urls = &mut doc.paint.caches.urls;
-		urls
-			.entries
-			.insert("/a.png".into(), Entry { state: State::Pending(smallvec![node]), used: 0 });
+		urls.entries.insert("/a.png".into(), Entry {
+			state:        State::Pending(smallvec![node]),
+			used:         0,
+			vector_tiles: Vec::new(),
+		});
 		urls.pending = 1;
 		poll(&mut doc);
 		assert!(doc.paint.caches.urls.waiting(), "nothing reported yet");

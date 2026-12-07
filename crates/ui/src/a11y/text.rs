@@ -306,7 +306,7 @@ pub(super) fn push_runs(
 	let scroll = if n.tag() == Some(Tag::Textarea) {
 		n.scroll
 	} else {
-		gfx::Vec2::new(n.input.scroll_x, 0.0)
+		crate::input::input_scroll(n.input.scroll_x, para.map_or_default(|p| p.writing_mode))
 	};
 	let l = &n.layout;
 	let insets = l.border + l.padding;
@@ -349,9 +349,12 @@ pub(super) fn push_runs(
 				} else {
 					geom.end
 				};
-				xs.push(x);
+				let vertical = para.is_some_and(|p| p.writing_mode.is_vertical());
+				xs.push(if vertical { x.min(end) } else { x });
 				widths.push(if value[at..].starts_with('\n') {
 					0.0
+				} else if vertical {
+					(end - x).abs()
 				} else {
 					(end - x).max(0.0)
 				});
@@ -365,24 +368,31 @@ pub(super) fn push_runs(
 		};
 		let local = match (para, run.line) {
 			(Some(para), Some(line)) => {
-				let x0 = xs
+				let mut x0 = xs
 					.first()
 					.copied()
 					.unwrap_or_else(|| geom.x(value, run.start));
-				let x1 = xs.last().zip(widths.last()).map_or(x0, |(x, w)| x + w);
+				let mut x1 = xs.last().zip(widths.last()).map_or(x0, |(x, w)| x + w);
+				if para.writing_mode.is_vertical() {
+					for (&x, &width) in xs.iter().zip(&widths) {
+						x0 = x0.min(x);
+						x1 = x1.max(x + width);
+					}
+				}
 				for x in &mut xs {
 					*x -= x0;
 				}
 				// These positions are offsets from the left edge, even when
 				// the field's base direction is right to left.
-				node.set_text_direction(accesskit::TextDirection::LeftToRight);
+				node.set_text_direction(if para.writing_mode.is_vertical() {
+					accesskit::TextDirection::TopToBottom
+				} else {
+					accesskit::TextDirection::LeftToRight
+				});
 				node.set_character_positions(std::mem::take(&mut xs));
 				node.set_character_widths(widths);
 				let l = &para.lines[line];
-				gfx::Rect::from_origin_size(
-					origin + gfx::Vec2::new(x0, l.y) - scroll,
-					gfx::Size::new(x1 - x0, l.height),
-				)
+				para.physical_rect(gfx::Rect::new(x0, l.y, x1 - x0, l.height)) + origin - scroll
 			},
 			_ => content,
 		};

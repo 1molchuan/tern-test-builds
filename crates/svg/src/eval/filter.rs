@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use stencil_color::filter as matrix;
 use stencil_css::Property as P;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Affine2, Rect, Size, Vec2};
@@ -31,6 +32,9 @@ pub enum FilterImage<I, C> {
 	Image(I),
 	/// A referenced SVG element already evaluated into this sink's content.
 	Content(C),
+	/// Slot for a retained sink to bind with its current frame's image or
+	/// content.
+	Binding(usize),
 }
 
 /// An SVG filter primitive, with image payloads supplied by the host and sink.
@@ -46,6 +50,15 @@ pub enum FilterOperation<I, C> {
 		/// The image or referenced drawing.
 		data:      FilterImage<I, C>,
 	},
+}
+
+/// The evaluator inputs needed to rebind an `feImage` in a retained filter.
+#[derive(Clone, Copy, Debug)]
+pub struct FilterImageBinding<N> {
+	node:        N,
+	body:        N,
+	viewport:    Rect,
+	object_bbox: bool,
 }
 
 /// One primitive of a resolved SVG or CSS filter.
@@ -65,14 +78,42 @@ pub struct FilterPrimitive<I, C> {
 /// A filter's named definition and operations in the target's local user space.
 pub struct ResolvedFilter<N, I, C> {
 	/// Definition, or `None` for a CSS filter function.
-	pub node:       Option<N>,
+	pub node:           Option<N>,
 	/// Output region of the complete filter.
-	pub rect:       Rect,
+	pub rect:           Rect,
 	/// Primitives in execution order.
-	pub primitives: Vec<FilterPrimitive<I, C>>,
+	pub primitives:     Vec<FilterPrimitive<I, C>>,
+	/// Definition containing the primitive elements, when different from `node`.
+	pub body:           Option<N>,
+	/// Frame-local image sources to resolve after lowering a retained graph.
+	pub image_bindings: Vec<FilterImageBinding<N>>,
 }
 
 impl<'doc, H: Host> Evaluator<'doc, H> {
+	/// Resolves a filter list on a host box, in that box's local coordinates.
+	pub fn filters_for_box<S: Sink<H>>(
+		&self,
+		sink: &mut S,
+		shaping: Option<&mut S::Shaping<'_>>,
+		property: P,
+		bbox: Rect,
+	) -> Vec<S::Filter> {
+		let mut draw = Draw { sink, shaping };
+		let filters = self.resolve_filters(
+			&mut draw,
+			self.root,
+			property,
+			bbox,
+			self.box_environment(),
+			eval::filters(&self.root_style, property),
+		);
+		if self.exhausted.get() {
+			Vec::new()
+		} else {
+			filters
+		}
+	}
+
 	pub(super) fn resolve_filters<'a, S: Sink<H>>(
 		&self,
 		draw: &mut Draw<'_, '_, '_, H, S>,
@@ -88,11 +129,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 			match spec {
 				FilterSpec::Url(None) => return Vec::new(),
 				FilterSpec::Url(Some(id)) => {
-					let Some(node) = self
-						.host
-						.lookup(id)
-						.filter(|&node| self.host.kind(node) == Element::Filter)
-					else {
+					let Some(node) = self.host.lookup(id) else {
 						let Some(filter) = draw.sink.url_filter(self.host, id) else {
 							// A broken filter reference invalidates the whole list.
 							return Vec::new();
@@ -100,28 +137,50 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 						filters.push(filter);
 						continue;
 					};
-					let key = (property == P::Filter)
-						.then(|| self.resource_key(node, bbox, env))
-						.flatten();
-					if let Some((filter, rect)) = key.and_then(|key| draw.sink.cached_filter(key)) {
-						region = rect;
-						filters.push(filter);
-						continue;
-					}
-					let Some(scope) = self
-						.references
-						.enter(node, Link::Closing, self.host.order(node))
-					else {
+					if self.host.kind(node) != Element::Filter {
 						return Vec::new();
-					};
-					let filter = self.filter_element(draw, target, node, &scope, bbox, env);
-					let Some(filter) = filter else { continue };
-					region = filter.rect;
-					let resolved = (draw.sink.filter(self.host, filter), region);
-					if let Some(key) = key {
-						draw.sink.cache_filter(key, &resolved);
 					}
-					filters.push(resolved.0);
+					let retained = draw.sink.defer_filter_images();
+					let key = (property == P::Filter || retained)
+						.then(|| {
+							// A retained graph's topology is independent of context
+							// paint. Its feImage content is always evaluated in the
+							// real context.
+							let context = if retained { None } else { env.context };
+							self.resource_key(node, bbox, Environment { context, ..env })
+						})
+						.flatten();
+					let cached = key.and_then(|key| draw.sink.cached_filter(self.host, key));
+					let (mut filter, rect) = if let Some(cached) = cached {
+						cached
+					} else {
+						let Some(scope) =
+							self
+								.references
+								.enter(node, Link::Closing, self.host.order(node))
+						else {
+							return Vec::new();
+						};
+						let Some(filter) = self.filter_element(draw, target, node, &scope, bbox, env)
+						else {
+							return Vec::new();
+						};
+						let rect = filter.rect;
+						let resolved = (draw.sink.filter(self.host, filter), rect);
+						if let Some(key) = key {
+							draw.sink.cache_filter(self.host, key, &resolved);
+						}
+						resolved
+					};
+					if retained
+						&& self
+							.bind_filter_images(draw, &mut filter, target, node, bbox, env)
+							.is_none()
+					{
+						return Vec::new();
+					}
+					region = rect;
+					filters.push(filter);
 				},
 				FilterSpec::Registered { .. } => filters.extend(
 					draw
@@ -151,12 +210,15 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		let (attrs, body) = self.filter_template(node);
 		let [filter_units, primitive_units, x, y, width, height] = attrs;
 		let body = body.unwrap_or(node);
+		let inherited_body = (body != node).then_some(body);
 		let filter_bbox = filter_units.as_deref() != Some("userSpaceOnUse");
 		let empty_filter = || {
 			Some(ResolvedFilter {
-				node:       Some(node),
-				rect:       Rect::ZERO,
-				primitives: Vec::new(),
+				node:           Some(node),
+				rect:           Rect::ZERO,
+				primitives:     Vec::new(),
+				body:           inherited_body,
+				image_bindings: Vec::new(),
 			})
 		};
 		if filter_bbox && bbox.is_empty() {
@@ -192,7 +254,9 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 		};
 		let body_units = style_units(env.units, &body_style);
 		let object_bbox = primitive_units.as_deref() == Some("objectBoundingBox");
+		let retained = draw.sink.defer_filter_images();
 		let mut primitives = Vec::new();
+		let mut image_bindings = Vec::new();
 		let mut named_regions = HashMap::default();
 		let mut last_region = rect;
 		for child in self
@@ -207,7 +271,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				Element::FeConvolveMatrix => {
 					let input = input(child, Attr::In);
 					let default = input_region(&input, rect, last_region, &named_regions);
-					let kind = convolve_matrix(child, input).unwrap_or_else(transparent);
+					let kind = convolve_matrix(child, input, coords).unwrap_or_else(transparent);
 					(Some(kind), default)
 				},
 				_ => {
@@ -232,7 +296,17 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 					};
 				(FilterOperation::Svg(operation), primitive_rect)
 			} else if !region.is_empty()
-				&& let Some(image) = child.href().and_then(|href| {
+				&& let Some(href) = child.href()
+				&& let Some(image) = if retained {
+					let index = image_bindings.len();
+					image_bindings.push(FilterImageBinding {
+						node: child.node,
+						body,
+						viewport,
+						object_bbox,
+					});
+					Some(FilterImage::Binding(index))
+				} else {
 					self.filter_image(
 						draw,
 						target,
@@ -243,7 +317,7 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 						coords,
 						viewport,
 					)
-				}) {
+				} {
 				(
 					FilterOperation::Image {
 						aspect:    attr(child, Attr::PreserveAspectRatio)
@@ -270,9 +344,67 @@ impl<'doc, H: Host> Evaluator<'doc, H> {
 				operation,
 			});
 		}
-		Some(ResolvedFilter { node: Some(node), rect, primitives })
+		Some(ResolvedFilter {
+			node: Some(node),
+			rect,
+			primitives,
+			body: inherited_body,
+			image_bindings,
+		})
 	}
 
+	#[expect(clippy::too_many_arguments, reason = "filter reference and image placement")]
+	fn bind_filter_images<S: Sink<H>>(
+		&self,
+		draw: &mut Draw<'_, '_, '_, H, S>,
+		filter: &mut S::Filter,
+		target: H::Node,
+		node: H::Node,
+		bbox: Rect,
+		env: Environment<'_, S::Paint>,
+	) -> Option<()> {
+		let sources = draw.sink.filter_image_bindings(filter);
+		let Some(first) = sources.first() else {
+			return Some(());
+		};
+		let scope = self
+			.references
+			.enter(node, Link::Closing, self.host.order(node))?;
+		let body = first.body;
+		if body != node && !scope.push(body, Link::Closing, self.host.order(body)) {
+			return None;
+		}
+		let body_style = self.definition_style_with(body, env.units, style_units);
+		let body_units = style_units(env.units, &body_style);
+		let images = sources
+			.iter()
+			.map(|&binding| {
+				let source = self.element(binding.node);
+				let href = source.href()?;
+				let style = self.style(binding.node, &body_style, &body_units, false);
+				let coords = Coordinates {
+					bbox,
+					object_bbox: binding.object_bbox,
+					units: style_units(body_units, &style),
+				};
+				self.filter_image(
+					draw,
+					target,
+					binding.node,
+					href.trim(),
+					&style,
+					env,
+					coords,
+					binding.viewport,
+				)
+			})
+			.collect();
+		draw.sink.bind_filter_images(filter, images);
+		Some(())
+	}
+
+	/// Attributes and primitive body of `node` after its `href` chain; a
+	/// reference cycle ends the chain where it closes, as browsers do.
 	fn filter_template(&self, node: H::Node) -> ([Option<Cow<'doc, str>>; 6], Option<H::Node>) {
 		const ATTRS: [Attr; 6] =
 			[Attr::FilterUnits, Attr::PrimitiveUnits, Attr::X, Attr::Y, Attr::Width, Attr::Height];
@@ -740,11 +872,6 @@ fn number_attr<H: Host>(node: ElementRef<'_, H>, name: Attr, default: f32) -> f3
 		.unwrap_or(default)
 }
 
-const IDENTITY_MATRIX: [f32; 20] = [
-	1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-	0.0,
-];
-
 fn color_matrix<H: Host>(node: ElementRef<'_, H>) -> ColorMatrixKind {
 	match attr(node, Attr::Type).as_deref() {
 		Some("saturate") => ColorMatrixKind::Saturate(number_attr(node, Attr::Values, 1.0)),
@@ -753,7 +880,7 @@ fn color_matrix<H: Host>(node: ElementRef<'_, H>) -> ColorMatrixKind {
 		_ => ColorMatrixKind::Matrix(
 			match attr(node, Attr::Values).as_deref().and_then(fixed_numbers) {
 				Some((matrix, 20)) => matrix,
-				_ => IDENTITY_MATRIX,
+				_ => matrix::IDENTITY.as_flattened().try_into().unwrap(),
 			},
 		),
 	}
@@ -812,7 +939,11 @@ fn color_channel(name: Option<&str>) -> ColorChannel {
 	}
 }
 
-fn convolve_matrix<H: Host>(node: ElementRef<'_, H>, input: FilterInput) -> Option<FilterKind> {
+fn convolve_matrix<H: Host>(
+	node: ElementRef<'_, H>,
+	input: FilterInput,
+	coords: Coordinates,
+) -> Option<FilterKind> {
 	let order = attr(node, Attr::Order)
 		.as_deref()
 		.map_or(Some([3.0; 2]), number_pair)?
@@ -848,11 +979,22 @@ fn convolve_matrix<H: Host>(node: ElementRef<'_, H>, input: FilterInput) -> Opti
 				1.0
 			}
 		});
+	let kernel_unit_length = if let Some(value) = attr(node, Attr::KernelUnitLength) {
+		let [x, y] = number_pair(&value)?;
+		let unit = [coords.number(x, Axis::X), coords.number(y, Axis::Y)];
+		if !unit.iter().all(|n| n.is_finite() && *n > 0.0) {
+			return None;
+		}
+		Some(unit)
+	} else {
+		None
+	};
 	Some(FilterKind::ConvolveMatrix {
 		input,
 		order_x,
 		order_y,
 		kernel,
+		kernel_unit_length,
 		divisor,
 		bias: number_attr(node, Attr::Bias, 0.0),
 		target_x: target(Attr::TargetX, order_x)?,
@@ -913,6 +1055,9 @@ fn light_source<H: Host>(node: ElementRef<'_, H>, coords: Coordinates) -> Option
 fn shorthand<N, I, C>(spec: FilterSpec<'_>, mut rect: Rect) -> Option<ResolvedFilter<N, I, C>> {
 	let input = FilterInput::SourceGraphic;
 	let color_matrix = |kind| FilterKind::ColorMatrix { input: FilterInput::SourceGraphic, kind };
+	let rows = |m: matrix::Matrix| {
+		color_matrix(ColorMatrixKind::Matrix(m.as_flattened().try_into().unwrap()))
+	};
 	let kind = match spec {
 		FilterSpec::Url(_) | FilterSpec::Registered { .. } => return None,
 		FilterSpec::Blur(std_dev) => {
@@ -932,25 +1077,14 @@ fn shorthand<N, I, C>(spec: FilterSpec<'_>, mut rect: Rect) -> Option<ResolvedFi
 				opacity,
 			}
 		},
-		FilterSpec::Brightness(value) => rgb_transfer(value, 0.0),
-		FilterSpec::Contrast(value) => rgb_transfer(value, 0.5 * (1.0 - value)),
-		FilterSpec::Grayscale(value) => {
-			color_matrix(mix_matrix(value, [[0.2126, 0.7152, 0.0722]; 3]))
-		},
+		FilterSpec::Brightness(value) => rows(matrix::brightness(value)),
+		FilterSpec::Contrast(value) => rows(matrix::contrast(value)),
+		FilterSpec::Grayscale(value) => rows(matrix::grayscale(value)),
 		FilterSpec::HueRotate(value) => color_matrix(ColorMatrixKind::HueRotate(value)),
-		FilterSpec::Invert(value) => rgb_transfer(1.0 - 2.0 * value, value),
-		FilterSpec::Opacity(value) => {
-			component_transfer(TransferFunction::Identity, TransferFunction::Linear {
-				slope:     value,
-				intercept: 0.0,
-			})
-		},
+		FilterSpec::Invert(value) => rows(matrix::invert(value)),
+		FilterSpec::Opacity(value) => rows(matrix::opacity(value)),
 		FilterSpec::Saturate(value) => color_matrix(ColorMatrixKind::Saturate(value)),
-		FilterSpec::Sepia(value) => {
-			color_matrix(mix_matrix(value, [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [
-				0.272, 0.534, 0.131,
-			]]))
-		},
+		FilterSpec::Sepia(value) => rows(matrix::sepia(value)),
 	};
 	if !finite_rect(rect) || rect.is_empty() {
 		return None;
@@ -961,32 +1095,13 @@ fn shorthand<N, I, C>(spec: FilterSpec<'_>, mut rect: Rect) -> Option<ResolvedFi
 		result: String::new(),
 		operation: FilterOperation::Svg(kind),
 	};
-	Some(ResolvedFilter { node: None, rect, primitives: vec![primitive] })
-}
-
-fn component_transfer(rgb: TransferFunction, alpha: TransferFunction) -> FilterKind {
-	FilterKind::ComponentTransfer {
-		input:  FilterInput::SourceGraphic,
-		func_r: rgb.clone(),
-		func_g: rgb.clone(),
-		func_b: rgb,
-		func_a: alpha,
-	}
-}
-
-fn rgb_transfer(slope: f32, intercept: f32) -> FilterKind {
-	component_transfer(TransferFunction::Linear { slope, intercept }, TransferFunction::Identity)
-}
-
-fn mix_matrix(amount: f32, rgb: [[f32; 3]; 3]) -> ColorMatrixKind {
-	let mut matrix = IDENTITY_MATRIX;
-	for (i, row) in rgb.into_iter().enumerate() {
-		for (j, value) in row.into_iter().enumerate() {
-			let k = 5 * i + j;
-			matrix[k] = (value - matrix[k]).mul_add(amount, matrix[k]);
-		}
-	}
-	ColorMatrixKind::Matrix(matrix)
+	Some(ResolvedFilter {
+		node: None,
+		rect,
+		primitives: vec![primitive],
+		body: None,
+		image_bindings: Vec::new(),
+	})
 }
 
 #[cfg(test)]

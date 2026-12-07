@@ -39,7 +39,7 @@ use crate::{
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
-		Sampling, Scene, Shadow, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy,
+		Sampling, Scene, Shadow, ShapeSet, StrokeAlign, Tile, Vibrancy,
 	},
 	sense::Ticket,
 	slots::{SlotId, Slots},
@@ -50,6 +50,8 @@ mod effects;
 mod fragments;
 mod frame;
 mod geom;
+mod graph;
+mod graph_spatial;
 mod layers;
 mod prims;
 #[cfg(test)]

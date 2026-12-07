@@ -49,8 +49,14 @@ impl TurbulencePipe {
 	fn new(device: &gpu::Device) -> Self {
 		let _span = tracing::debug_span!("turbulence_pipeline").entered();
 		let layout = device.layout(&LayoutDesc { label: "stencil turbulence", groups: &[&PARAMS] });
-		let shader = device
-			.shader("stencil turbulence", &crate::patch_wgsl(include_str!("shaders/turbulence.wgsl")));
+		let shader = device.shader(
+			"stencil turbulence",
+			&crate::patch_wgsl(concat!(
+				include_str!("shaders/turbulence.wgsl"),
+				"\n",
+				include_str!("shaders/turbulence_common.wgsl"),
+			)),
+		);
 		let pipeline = device.pipeline(&PipelineDesc {
 			label:             "stencil turbulence",
 			layout:            &layout,

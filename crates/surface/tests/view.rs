@@ -13,7 +13,7 @@ use stencil_surface::{
 };
 use stencil_ui::{
 	EditCommand, HostText, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
-	ScrollPhase, Tag, TextPos, Ui,
+	ScrollPhase, SvgElement, Tag, TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	gfx,
 };
@@ -1128,7 +1128,7 @@ fn svg_image_text_draws_in_the_figure_font() {
 		stack.extend(ui.node(node).children.iter().copied());
 		Some(node)
 	})
-	.find(|&node| ui.node(node).tag() == Some(Tag::Text))
+	.find(|&node| ui.node(node).tag() == Some(Tag::SvgElement(SvgElement::Text)))
 	.expect("mounted text");
 	let css::Value::FontFamilies(families) =
 		ui.node(text).style().computed.get(Property::FontFamily)

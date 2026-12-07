@@ -17,7 +17,7 @@
 use std::fmt::Write as _;
 
 use stencil_i18n::tr;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{BYTES_MAX, Cx, Face, StyleDef, reading};
 use crate::{
@@ -142,15 +142,17 @@ fn chip(share: f32) -> El {
 		]
 	});
 	El::svg("wg-gpu-chip", side, side)
-		.kid(El::new(Tag::G, "wg-gpu-pins").kids(pins.map(|(x1, y1, x2, y2)| {
-			El::new(Tag::Line, "")
-				.attr("x1", n(x1))
-				.attr("y1", n(y1))
-				.attr("x2", n(x2))
-				.attr("y2", n(y2))
-		})))
+		.kid(El::new(Tag::SvgElement(SvgElement::G), "wg-gpu-pins").kids(pins.map(
+			|(x1, y1, x2, y2)| {
+				El::new(Tag::SvgElement(SvgElement::Line), "")
+					.attr("x1", n(x1))
+					.attr("y1", n(y1))
+					.attr("x2", n(x2))
+					.attr("y2", n(y2))
+			},
+		)))
 		.kid(
-			El::new(Tag::Rect, "wg-gpu-die")
+			El::new(Tag::SvgElement(SvgElement::Rect), "wg-gpu-die")
 				.attr("x", "2.5")
 				.attr("y", "2.5")
 				.attr("width", n(side - 5.0))
@@ -158,7 +160,7 @@ fn chip(share: f32) -> El {
 				.attr("rx", "2"),
 		)
 		.kid(
-			El::new(Tag::Rect, "wg-gpu-well")
+			El::new(Tag::SvgElement(SvgElement::Rect), "wg-gpu-well")
 				.attr("x", n(at))
 				.attr("y", n(at))
 				.attr("width", n(core))
@@ -166,7 +168,7 @@ fn chip(share: f32) -> El {
 				.attr("rx", "0.8"),
 		)
 		.kid(
-			El::new(Tag::Rect, "wg-gpu-core")
+			El::new(Tag::SvgElement(SvgElement::Rect), "wg-gpu-core")
 				.attr("x", n(at))
 				.attr("y", n(at + core - filled))
 				.attr("width", n(core))

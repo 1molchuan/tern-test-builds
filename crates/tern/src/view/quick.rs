@@ -740,27 +740,24 @@ fn sync_clip(app: &mut Tern, host: &mut Host) {
 /// radius; `None` without one.
 #[cfg(target_os = "macos")]
 fn shape(app: &mut Tern) -> Option<(Rect, f64)> {
-	use stencil_ui::css::{Property as P, Value};
+	use stencil_ui::css::{BasicClipGeometry, Property as P, Value};
 
 	app.ui.flush();
 	let body = app.ui.body();
-	let viewport = app.ui.viewport;
+	let viewport = Rect::from_origin_size(stencil_math::Vec2::ZERO, app.ui.viewport);
 	let style = &app.ui.node(body).style().computed;
-	let Value::ClipInset(inset) = style.get(P::ClipPath) else {
+	let Value::ClipPath(clip) = style.get(P::ClipPath) else {
 		return None;
 	};
-	let cw = style.length_context(viewport.w);
-	let ch = style.length_context(viewport.h);
-	let left = inset.left.resolve(&cw);
-	let top = inset.top.resolve(&ch);
-	let width = (viewport.w - left - inset.right.resolve(&cw)).max(0.0);
-	let height = (viewport.h - top - inset.bottom.resolve(&ch)).max(0.0);
-	let radius = inset.radii[0]
-		.0
-		.resolve(&cw)
-		.min(width * 0.5)
-		.min(height * 0.5);
-	Some((Rect::new(left, top, width, height), f64::from(radius)))
+	let BasicClipGeometry::Inset(rect, radii) = clip
+		.shape
+		.as_ref()?
+		.resolve(viewport, style.length_context(0.0))
+	else {
+		return None;
+	};
+	let radius = radii[0].x.min(rect.w * 0.5).min(rect.h * 0.5);
+	Some((rect, f64::from(radius)))
 }
 
 /// The quick terminal's state in window `app`, which is the quick terminal.

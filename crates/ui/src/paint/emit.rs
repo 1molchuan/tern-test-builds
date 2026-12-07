@@ -253,6 +253,22 @@ enum Holds<'a> {
 	Recording(&'a OnceCell<gfx::Rect>),
 }
 
+/// Post-filter clip and mask coverage, drawn in the element's local space.
+struct Coverage {
+	node:   NodeId,
+	box_:   BoxGeom,
+	source: gfx::Rect,
+	bounds: gfx::Rect,
+	clip:   Option<Arc<gfx::Scene>>,
+	mask:   bool,
+}
+
+/// An element's compositing layer and any coverage drawn into its surface.
+struct Compositing {
+	layer:    gfx::Layer,
+	coverage: Option<Coverage>,
+}
+
 /// What of a box [`Emitter::paint_box`] paints.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -280,17 +296,18 @@ pub struct Clips {
 /// ([`Emitter::suspend`], [`Emitter::resume`]).
 struct Enclosing {
 	/// Clip chain at its boundary ([`Emitter::base`]).
-	base:   u32,
+	base:     u32,
 	/// Where its clips start in [`Clips::active`].
-	start:  usize,
+	start:    usize,
 	/// Its raster scale and translation.
-	scale:  f32,
-	offset: Vec2,
+	scale:    f32,
+	offset:   Vec2,
 	/// The clip chain its pushed clips are synced to and their bounds
 	/// ([`Emitter::synced`], [`Emitter::view`]): they stay pushed, under the
 	/// layer inside, until it goes on.
-	synced: Option<u32>,
-	view:   Option<(gfx::Rect, u32)>,
+	synced:   Option<u32>,
+	coverage: Option<(Coverage, bool)>,
+	view:     Option<(gfx::Rect, u32)>,
 }
 
 impl<'a> Emitter<'a> {
@@ -534,7 +551,8 @@ impl<'a> Emitter<'a> {
 					} else {
 						geo.snap
 					};
-					let layer = self.layer(node, geo.origin, transform, Holds::Subtree);
+					let shape = own_clip(plan, node, index, geo.clip);
+					let layer = self.layer(node, geo.origin, transform, Holds::Subtree, shape);
 					let to_screen = self.screen(plan, node, space);
 					self.open(node, layer, to_screen, geo.clip);
 				},
@@ -550,7 +568,7 @@ impl<'a> Emitter<'a> {
 						&& root.is_none()
 						&& !reaches(self.doc.node(node), geo.origin[1], &v)
 						&& !crate::extension::affects_subtree(self.doc, node)
-						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
+						&& flow_extent(self.doc, plan, node).is_some_and(|[top, bottom]| {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
 						}) {
 						// Neither the box nor its run paints inside the clips.
@@ -765,13 +783,61 @@ impl<'a> Emitter<'a> {
 	/// Pushes `layer` of stacking context `node` (raster settled through
 	/// `to_screen`, its local → viewport transform, see [`Self::raster`]),
 	/// whose outer clip is `clip`.
-	fn open(&mut self, node: NodeId, mut layer: gfx::Layer, to_screen: Option<Mat4>, clip: u32) {
+	fn open(&mut self, node: NodeId, effect: Compositing, to_screen: Option<Mat4>, clip: u32) {
+		let Compositing { mut layer, coverage } = effect;
 		let to_screen = to_screen.map(|m| self.local.map_or(m, |local| local * m));
 		let (scale, offset) = self.raster(node, &layer, to_screen);
-		layer.raster_scale = Some(scale);
-		layer.raster_offset = Some(Vec2::from(offset.to_array()));
-		self.scene.push_layer(layer);
+		let raster = |layer: &mut gfx::Layer| {
+			layer.raster_scale = Some(scale);
+			layer.raster_offset = Some(Vec2::from(offset.to_array()));
+		};
+		raster(&mut layer);
 		self.suspend();
+		if let Some(coverage) = coverage {
+			let backdrop = !layer.backdrop.is_empty();
+			let foreground = backdrop || !layer.filters.is_empty();
+			let input = foreground.then(|| {
+				let mut input = gfx::Layer::new(coverage.source);
+				input.filters = std::mem::take(&mut layer.filters);
+				input.clip = layer.clip;
+				input.shape = layer.shape.clone();
+				input.backdrop_scope = gfx::BackdropScope::Isolate;
+				raster(&mut input);
+				input
+			});
+			let backdrop = backdrop.then(|| {
+				let mut behind = gfx::Layer::new(coverage.bounds);
+				behind.backdrop = std::mem::take(&mut layer.backdrop);
+				behind.backdrop_shape = layer.backdrop_shape;
+				behind.clip = layer.clip;
+				behind.shape = layer.shape.clone();
+				raster(&mut behind);
+				behind
+			});
+			// Its own backdrop filter reads outside this group; descendant
+			// filters read inside the separately isolated foreground.
+			layer.backdrop_scope = if backdrop.is_some() {
+				gfx::BackdropScope::Inherit
+			} else {
+				gfx::BackdropScope::Isolate
+			};
+			self.scene.push_layer(layer);
+			if let Some(behind) = backdrop {
+				self.scene.push_layer(behind);
+				self.scene.pop_layer();
+			}
+			if let Some(input) = input {
+				self.scene.push_layer(input);
+			}
+			self
+				.clips
+				.layers
+				.last_mut()
+				.expect("suspended layer")
+				.coverage = Some((coverage, foreground));
+		} else {
+			self.scene.push_layer(layer);
+		}
 		self.start = self.clips.active.len();
 		self.scale = scale;
 		self.offset = offset;
@@ -785,6 +851,26 @@ impl<'a> Emitter<'a> {
 	fn close(&mut self, plan: &Plan) {
 		// Pops the layer's own clips: `active` ends at `start`.
 		self.sync(plan, self.base);
+		if let Some((coverage, foreground)) = self
+			.clips
+			.layers
+			.last_mut()
+			.and_then(|enclosing| enclosing.coverage.take())
+		{
+			if foreground {
+				self.scene.pop_layer();
+			}
+			if let Some(clip) = coverage.clip {
+				self
+					.scene
+					.push_mask(coverage.bounds, gfx::BlendMode::DestinationIn, false);
+				self.scene.append_cached(&clip);
+				self.scene.pop_layer();
+			}
+			if coverage.mask {
+				background::apply_mask(self, coverage.node, &coverage.box_, coverage.bounds);
+			}
+		}
 		self.scene.pop_layer();
 		self.resume();
 	}
@@ -792,12 +878,13 @@ impl<'a> Emitter<'a> {
 	/// Sets the current layer aside while one opens inside it.
 	fn suspend(&mut self) {
 		let enclosing = Enclosing {
-			base:   self.base,
-			start:  self.start,
-			scale:  self.scale,
-			offset: self.offset,
-			synced: self.synced,
-			view:   self.view,
+			base:     self.base,
+			start:    self.start,
+			scale:    self.scale,
+			offset:   self.offset,
+			synced:   self.synced,
+			view:     self.view,
+			coverage: None,
 		};
 		self.clips.layers.push(enclosing);
 	}
@@ -828,7 +915,7 @@ impl<'a> Emitter<'a> {
 		let Item::Push { node, space: Some(_), .. } = plan.items[push] else {
 			return None;
 		};
-		if !self.doc.paint.is_fragment(node) {
+		if !plan.records_subtree(self.doc, node) {
 			return None;
 		}
 		let l = &self.doc.node(node).layout;
@@ -866,14 +953,17 @@ impl<'a> Emitter<'a> {
 		let inner = plan.geos[inner as usize];
 		self.sync(plan, outer.clip);
 		let overflow = OnceCell::new();
-		let layer = self.root_layer(plan, push, &overflow);
-		let plain = inner.clip == outer.clip
+		let effect = self.root_layer(plan, push, &overflow);
+		let layer = &effect.layer;
+		let plain = effect.coverage.is_none()
+			&& inner.clip == outer.clip
 			&& layer.slot.is_none()
 			&& layer.opacity >= 1.0
 			&& layer.filters.is_empty()
 			&& layer.backdrop.is_empty()
 			&& layer.shape.is_none()
 			&& layer.clip.is_none()
+			&& layer.output_clip.is_none()
 			&& layer.mask.is_none()
 			&& layer.blend == gfx::BlendMode::Normal;
 		let translation = plain
@@ -881,7 +971,7 @@ impl<'a> Emitter<'a> {
 			.flatten();
 		let mut barrier = self
 			.placement(plan, push, &overflow)
-			.filter(|_| layer.slot.is_none());
+			.filter(|_| layer.slot.is_none() && effect.coverage.is_none());
 		let (origin, space) = if let Some(t) = translation {
 			// Nothing to composite: the fragment lands at the translation,
 			// its box snapping from there as from a layer's local origin.
@@ -894,7 +984,7 @@ impl<'a> Emitter<'a> {
 			}
 			let to_screen = self.screen(plan, node, space);
 			let settling = std::mem::replace(&mut self.settling, false);
-			self.open(node, layer, to_screen, outer.clip);
+			self.open(node, effect, to_screen, outer.clip);
 			if self.settling {
 				barrier = None;
 			}
@@ -950,7 +1040,7 @@ impl<'a> Emitter<'a> {
 		plan: &Plan,
 		push: usize,
 		overflow: &OnceCell<gfx::Rect>,
-	) -> gfx::Layer {
+	) -> Compositing {
 		let Item::Push { node, geo, space } = plan.items[push] else {
 			unreachable!("a fragment root's context starts with its layer");
 		};
@@ -961,7 +1051,8 @@ impl<'a> Emitter<'a> {
 		} else {
 			Holds::Recording(overflow)
 		};
-		self.layer(node, plan.geos[geo as usize].origin, transform, holds)
+		let geo = plan.geos[geo as usize];
+		self.layer(node, geo.origin, transform, holds, own_clip(plan, node, push, geo.clip))
 	}
 
 	/// Where fragment root context `plan.items[push..]` is drawn when it
@@ -990,6 +1081,11 @@ impl<'a> Emitter<'a> {
 			.then(|| geometry::as_translation(&plan.spaces[space as usize].transform))
 			.flatten()?;
 		let n = self.doc.node(node);
+		// A referenced clip can appear or change without this style
+		// changing. Such coverage lives outside the recording.
+		if matches!(n.style.computed.get(Property::ClipPath), crate::css::Value::Url(_)) {
+			return None;
+		}
 		Some(super::Placement {
 			at,
 			size: gfx::Size::new(n.layout.width, n.layout.height),
@@ -1074,7 +1170,12 @@ impl<'a> Emitter<'a> {
 				now.windowed = windowed;
 				now.window = window;
 				if layered {
-					now.layer = Some(self.root_layer(plan, at, &overflow));
+					let effect = self.root_layer(plan, at, &overflow);
+					if effect.coverage.is_some() {
+						invalidate(node);
+						continue;
+					}
+					now.layer = Some(effect.layer);
 				}
 			}
 			let kept = fragments
@@ -1476,12 +1577,27 @@ impl<'a> Emitter<'a> {
 		let kept = self.start + common;
 		self.listing.blocked |= at != self.base || kept < self.listing.clip_min;
 		if emit {
-			for _ in kept..active.len() {
-				self.scene.pop_clip();
+			// A basic shape without an owning layer clips inline. When a
+			// layer exists, apply the shape there, not to its filter input.
+			for &c in &active[kept..] {
+				if !plan.clips[c as usize].on_layer {
+					self.scene.pop_clip();
+				}
 			}
 			for &c in &chain[common..] {
 				let clip = &plan.clips[c as usize];
-				self.scene.push_clip(clip.rect, clip.radii);
+				if !clip.on_layer {
+					match &clip.shape {
+						geometry::ResolvedClip::Rounded(rect, radii) => {
+							self.scene.push_clip(*rect, *radii);
+						},
+						geometry::ResolvedClip::Path(path, rule) => {
+							self
+								.scene
+								.push_path_clip(path, *rule, stencil_math::Affine2::IDENTITY);
+						},
+					}
+				}
 			}
 		}
 		active.truncate(kept);
@@ -1517,7 +1633,8 @@ impl<'a> Emitter<'a> {
 		origin: Vec2,
 		transform: Option<Mat4>,
 		holds: Holds<'_>,
-	) -> gfx::Layer {
+		clip: Option<&geometry::ResolvedClip>,
+	) -> Compositing {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let style = &*n.style.computed;
@@ -1543,15 +1660,32 @@ impl<'a> Emitter<'a> {
 			if let Some(transform) = transform {
 				layer.transform = transform;
 			}
-			return layer;
+			return Compositing { layer, coverage: None };
 		}
 		let border = geometry::snap_rect(
 			gfx::Rect::from_origin_size(local, gfx::Size::new(w, h)),
 			self.snap,
 			self.doc.scale,
 		);
-		let mask = background::layer_mask(style, w, h);
-		let bounds = if mask.is_some() {
+		let svg = n.tag() == Some(crate::Tag::Svg);
+		let masked = super::look::has_mask(style)
+			&& !(svg && background::svg_content_mask(style))
+			&& background::ring_width(doc, node, Look::of_node(n)).is_none();
+		let clip_id = match style.get(Property::ClipPath) {
+			crate::css::Value::Url(url) if !svg => stencil_svg::units::parse_href_id(url),
+			_ => None,
+		};
+		let box_ =
+			(masked || clip_id.is_some()).then(|| BoxGeom::of(doc, node, local, self.snap, doc.scale));
+		let filter = convert::has_filters(style, Property::Filter);
+		let mask = box_
+			.as_ref()
+			.filter(|_| masked && !filter)
+			.and_then(|g| background::layer_mask(style, g));
+		let general = masked && mask.is_none();
+		let svg_clip = clip_id.and_then(|id| super::svg::fragment_clip(self, node, id, border));
+		let bounded = masked && background::mask_clips_to_box(style);
+		let source = if bounded && !filter {
 			border
 		} else {
 			let ink = match holds {
@@ -1560,6 +1694,21 @@ impl<'a> Emitter<'a> {
 			};
 			ink.translate(local[0], local[1])
 		};
+		let bounds = if bounded {
+			border
+		} else if (general || svg_clip.is_some()) && filter {
+			super::filters::filter_bounds(style, w, h, source)
+		} else {
+			source
+		};
+		let mut coverage = (general || svg_clip.is_some()).then(|| Coverage {
+			node,
+			box_: box_.expect("coverage has box geometry"),
+			source,
+			bounds,
+			clip: svg_clip,
+			mask: general,
+		});
 		let mut layer = gfx::Layer::new(bounds);
 		if let Some(m) = transform {
 			layer.transform = m;
@@ -1579,27 +1728,32 @@ impl<'a> Emitter<'a> {
 				}) {
 			self.listing.blocked = true;
 		}
-		super::filters::filters(
+		let (allocation, output) = super::svg::fragment_filter(
 			self,
 			node,
-			style,
 			Property::Filter,
-			w,
-			h,
-			layer.bounds,
+			border,
+			source,
 			&mut layer.filters,
 		);
+		if let Some(coverage) = &mut coverage {
+			coverage.source = allocation;
+			if !bounded && let Some(output) = output {
+				coverage.bounds = coverage.bounds.union(&output);
+				layer.bounds = coverage.bounds;
+			}
+		} else {
+			layer.bounds = allocation;
+		}
 		// A `visibility: hidden` element paints no backdrop (its visible
 		// descendants still take its filters, opacity and mask).
 		if !convert::hidden(style) {
 			let backdrop_bounds = layer.shape.as_ref().map_or(border, gfx::ShapeSet::bounds);
-			super::filters::filters(
+			super::svg::fragment_filter(
 				self,
 				node,
-				style,
 				Property::BackdropFilter,
-				w,
-				h,
+				border,
 				backdrop_bounds,
 				&mut layer.backdrop,
 			);
@@ -1612,10 +1766,31 @@ impl<'a> Emitter<'a> {
 		}
 		// `clip-path` clips the whole element: content (also clipped through the
 		// clip chain, which hit testing uses) and the filtered backdrop.
-		layer.clip = geometry::clip_path(style, border);
+		if clip.is_some() {
+			layer.backdrop_scope = gfx::BackdropScope::Isolate;
+		}
+		match clip {
+			Some(geometry::ResolvedClip::Rounded(rect, radii)) => {
+				if filter {
+					layer.output_clip = Some(gfx::LayerOutputClip::Rounded(*rect, *radii));
+				} else {
+					layer.clip = Some((*rect, *radii));
+				}
+			},
+			Some(geometry::ResolvedClip::Path(path, rule)) => {
+				layer.output_clip = Some(gfx::LayerOutputClip::Path(path.clone(), *rule));
+			},
+			None => {},
+		}
+		if mask.is_some()
+			&& let Some(g) = box_.filter(|g| !g.radii.is_zero())
+		{
+			// A rounded default mask clip does not need its own surface.
+			layer.clip = Some((g.border, g.radii));
+		}
 		layer.mask = mask;
 		layer.blend = convert::blend(style);
-		layer
+		Compositing { layer, coverage }
 	}
 
 	/// Raster scale and translation for `layer` (rooted at `node`) inside the
@@ -1698,12 +1873,12 @@ impl<'a> Emitter<'a> {
 	/// Snaps a horizontal CSS px coordinate of the current layer to its
 	/// raster's texel grid (device pixels when composited 1:1).
 	pub fn snap_x(&self, v: f32) -> f32 {
-		((v * self.scale + self.offset[0]).round() - self.offset[0]) / self.scale
+		snap_raster(v, self.scale, self.offset.x)
 	}
 
 	/// Vertical counterpart of [`Self::snap_x`].
 	pub fn snap_y(&self, v: f32) -> f32 {
-		((v * self.scale + self.offset[1]).round() - self.offset[1]) / self.scale
+		snap_raster(v, self.scale, self.offset.y)
 	}
 
 	/// Paints one box: outer shadows, backgrounds (or the gradient rim),
@@ -1933,7 +2108,18 @@ impl<'a> Emitter<'a> {
 				.fold(p.width, f32::max);
 			r = r.union(&gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height)));
 		}
-		if svg && let Some(ink) = super::svg::ink_cached(self.doc, node, self.svg_paths, self.texts) {
+		if let Some(ink) = text::effect_extent(self.doc, node) {
+			r = r.union(&ink);
+		}
+		if svg
+			&& let Some(ink) = super::svg::ink_cached(
+				self.doc,
+				node,
+				self.svg_paths,
+				self.texts,
+				self.urls,
+				self.fonts,
+			) {
 			r = r.union(&ink);
 		}
 		r.outset(self.slack()).translate(origin[0], origin[1])
@@ -2077,7 +2263,7 @@ fn cullable(doc: &Document, node: NodeId, n: &Node) -> bool {
 /// it lies (painted content without ink bounds draws anywhere, the root
 /// paints the canvas). Cached per content generation, which every change in
 /// the subtree bumps (scrolling included).
-pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
+pub(super) fn flow_extent(doc: &Document, plan: &Plan, node: NodeId) -> Option<[f32; 2]> {
 	let n = doc.node(node);
 	let generation = n.paint.generation;
 	if let Some((cached, extent)) = n.paint.flow.get()
@@ -2085,7 +2271,7 @@ pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 	{
 		return extent;
 	}
-	let extent = measure_flow(doc, node, n);
+	let extent = measure_flow(doc, plan, node, n);
 	n.paint.flow.set(Some((generation, extent)));
 	extent
 }
@@ -2100,7 +2286,7 @@ fn reaches(n: &Node, y: f32, view: &gfx::Rect) -> bool {
 }
 
 /// Computes [`flow_extent`].
-fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
+fn measure_flow(doc: &Document, plan: &Plan, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	let look = Look::of_node(n);
 	if node == doc.root() || look.extensions != 0 {
 		return None;
@@ -2141,7 +2327,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 		// known here: only its clip bounds it.
 		content = [f32::NEG_INFINITY, f32::INFINITY];
 	}
-	if !svg && !members(doc, node, doc.children(node), scroll, &mut content) {
+	if !svg && !members(doc, plan, node, doc.children(node), scroll, &mut content) {
 		return None;
 	}
 	let field = n.tag().is_some_and(crate::Tag::is_text_field);
@@ -2173,6 +2359,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 /// it lies, or is placed against another box than `node`.
 fn members(
 	doc: &Document,
+	plan: &Plan,
 	node: NodeId,
 	children: &[NodeId],
 	scroll: f32,
@@ -2188,19 +2375,19 @@ fn members(
 			continue;
 		}
 		if !cn.layout.has_box {
-			if !members(doc, node, doc.children(c), scroll, content) {
+			if !members(doc, plan, node, doc.children(c), scroll, content) {
 				return false;
 			}
 			continue;
 		}
 		// Positioned boxes and stacking contexts paint outside the run.
-		if look.positioned() || super::order::is_stacking_context(doc, c, &look) {
+		if look.positioned() || plan.is_stacking_context(doc, c, &look) {
 			continue;
 		}
 		if crate::layout::layout_parent(doc, c) != Some(node) {
 			return false;
 		}
-		let Some([top, bottom]) = flow_extent(doc, c) else {
+		let Some([top, bottom]) = flow_extent(doc, plan, c) else {
 			return false;
 		};
 		let y = cn.layout.y - scroll;
@@ -2214,22 +2401,40 @@ const fn unite(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 	[a[0].min(b[0]), a[1].max(b[1])]
 }
 
-/// The bounding rect of `plan`'s clips `chain` in the innermost one's
-/// space, grown by `slack`, with that space: nothing painted in that space
-/// under the clips shows outside it. `None` without clips. Clips in another
-/// space and degenerate ones (non-finite, negative size) are left out.
+/// The basic clip at the head of the new layer's local chain, if any.
+fn own_clip(plan: &Plan, node: NodeId, push: usize, outer: u32) -> Option<&geometry::ResolvedClip> {
+	let Item::Box { node: root, geo, .. } = *plan.items.get(push + 1)? else {
+		return None;
+	};
+	let inner = plan.geos[geo as usize].clip;
+	if root != node || inner == outer {
+		return None;
+	}
+	let clip = plan.clips.get(inner as usize)?;
+	(clip.on_layer && clip.parent == outer).then_some(&clip.shape)
+}
+
+/// The bounding rect of painted clips in the innermost space, with slack.
 fn clip_bounds(plan: &Plan, chain: &[u32], slack: f32) -> Option<(gfx::Rect, u32)> {
 	let space = plan.clips[*chain.last()? as usize].space;
 	let mut bounds: Option<gfx::Rect> = None;
 	for &c in chain {
 		let clip = &plan.clips[c as usize];
-		let r = clip.rect;
+		if clip.on_layer {
+			continue;
+		}
+		let r = clip.shape.bounds();
 		let sound = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 0.0 && r.h >= 0.0;
 		if clip.space == space && sound {
 			bounds = Some(bounds.map_or(r, |b| b.intersect(&r)));
 		}
 	}
 	Some((bounds?.outset(slack), space))
+}
+
+/// Snaps a coordinate to the specified raster grid.
+pub(super) fn snap_raster(v: f32, scale: f32, offset: f32) -> f32 {
+	((v * scale + offset).round() - offset) / scale
 }
 
 /// Whether `ink` lies wholly outside `view` (never for NaN edges).
@@ -2282,7 +2487,7 @@ fn on_grid(r: gfx::Rect, scale: f32) -> gfx::Rect {
 }
 
 /// Paints box decorations of `node` (styled `style`) over `g`: outer
-/// shadows, background (or the gradient rim), inset shadows and borders.
+/// shadows, background (or the analytic mask rim), inset shadows and borders.
 /// `background` is false for the body when its background was propagated to
 /// the canvas.
 pub fn paint_decorations(
@@ -2320,19 +2525,20 @@ fn paint_inner_decorations(
 ) {
 	let shadows = convert::shadows(style);
 	if background {
-		if background::is_ring_mask(style) {
-			background::paint_ring(e, style, g);
-		} else {
-			let l = &e.doc.node(node).layout;
-			let bled = super::filters::layer_shape(e.doc, node, style, l.width, l.height)
-				.filter(|shape| shape.outset() > 0.0)
-				.map(|shape| BoxGeom {
-					border: g.border.union(&(shape.bounds() + g.border.origin())),
-					radii: gfx::Radii::ZERO,
-					..*g
-				});
-			background::paint_background(e, node, style, bled.as_ref().unwrap_or(g));
+		let n = e.doc.node(node);
+		if let Some(width) = background::ring_width(e.doc, node, Look::of_node(n)) {
+			background::paint_gradient_ring(e, node, style, g, width);
+			return;
 		}
+		let l = &n.layout;
+		let bled = super::filters::layer_shape(e.doc, node, style, l.width, l.height)
+			.filter(|shape| shape.outset() > 0.0)
+			.map(|shape| BoxGeom {
+				border: g.border.union(&(shape.bounds() + g.border.origin())),
+				radii: gfx::Radii::ZERO,
+				..*g
+			});
+		background::paint_background(e, node, style, bled.as_ref().unwrap_or(g));
 	}
 	if shadows.iter().any(|s| s.inset) {
 		let pb = g.padding_box();
@@ -2464,7 +2670,9 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 pub fn ink(doc: &Document, node: NodeId) -> gfx::Rect {
 	let n = doc.node(node);
 	let bounds = source_ink(doc, node);
-	super::filters::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds)
+	super::svg::fragment_filter_bounds(doc, node, bounds).unwrap_or_else(|| {
+		super::filters::filter_bounds(&n.style.computed, n.layout.width, n.layout.height, bounds)
+	})
 }
 
 /// Source raster extent before this node's filters, in border-box space.
@@ -2552,6 +2760,19 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 		r = r.union(&text);
 	}
 	let axes = look.clip();
+	if let Some(mut ink) = text::effect_extent(doc, node) {
+		let field = n.tag().is_some_and(crate::Tag::is_text_field);
+		if axes[0] || axes[1] || field {
+			let g = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO, doc.scale);
+			let clip = if axes[0] || axes[1] {
+				g.overflow_clip(axes).0
+			} else {
+				g.padding_box()
+			};
+			ink = ink.intersect(&clip);
+		}
+		r = r.union(&ink);
+	}
 	if axes[0] && axes[1] {
 		return crate::extension::ink_reach(doc, node, r);
 	}
@@ -2606,7 +2827,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 /// transform. Ticks of the slot then stay inside what the parent measured.
 fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &Mat4) -> gfx::Rect {
 	let n = doc.node(c);
-	let o = geometry::origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
+	let o = geometry::box_transform_origin(n, style);
 	let centre = to_parent.transform_point3(o.extend(0.0)).truncate();
 	let extent = ink(doc, c);
 	let radius = extent
@@ -3766,6 +3987,188 @@ mod tests {
 			let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
 			same(&ours, &theirs, &format!("scrolled to {top}"));
 		}
+	}
+
+	#[test]
+	fn mask_sources_composite_in_css_layer_order() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}.row{height:16px;background:#000;
+				mask-image:linear-gradient(90deg,#000 50%,transparent 50%),
+					linear-gradient(90deg,transparent 25%,#000 25% 75%,transparent 75%)}
+			.subtract{mask-composite:subtract}.intersect{mask-composite:intersect}
+			.exclude{mask-composite:exclude}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		for op in ["add", "subtract", "intersect", "exclude"] {
+			let row = div(&mut doc, body, "row");
+			doc.add_class(row, op);
+		}
+		doc.set_viewport(64.0, 64.0, 1.0);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		let output = render(&mut doc, &gpu, &mut renderer);
+		let black = Rgba8([0, 0, 0, 255]);
+		let white = Rgba8([255, 255, 255, 255]);
+		for (y, expected) in [
+			(8, [black, black, black, white]),
+			(24, [black, white, white, white]),
+			(40, [white, black, white, white]),
+			(56, [black, white, black, white]),
+		] {
+			assert_eq!([8, 24, 40, 56].map(|x| output.pixel(x, y)), expected, "row {y}");
+		}
+	}
+
+	#[test]
+	fn svg_image_mask_modes_respect_tile_position_and_repeat() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			r#"body{margin:0;background:#fff}.row{height:16px;background:#000;
+				mask-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><path fill='black' d='M0 0h4v8H0z'/><path fill='white' d='M4 0h4v8H4z'/></svg>");
+				mask-position:4px 0;mask-size:8px 8px;mask-repeat:repeat-x}
+				.luma{mask-mode:luminance}"#,
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let luma = div(&mut doc, body, "row");
+		doc.add_class(luma, "luma");
+		div(&mut doc, body, "row");
+		doc.set_viewport(32.0, 32.0, 1.0);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		let output = render(&mut doc, &gpu, &mut renderer);
+		let black = Rgba8([0, 0, 0, 255]);
+		let white = Rgba8([255, 255, 255, 255]);
+		assert_eq!([6, 10, 14, 18].map(|x| output.pixel(x, 4)), [white, black, white, black]);
+		assert_eq!([6, 10].map(|x| output.pixel(x, 20)), [black, black]);
+		assert_eq!(output.pixel(10, 12), white, "repeat-x leaves the rest of the row transparent");
+	}
+
+	#[test]
+	fn raster_mask_updates_after_load_and_source_change_in_a_fragment() {
+		use std::{cell::Cell, rc::Rc};
+
+		use crate::paint::url_image::{ImageLimits, UrlLoader, UrlResource};
+
+		const URL: &str = "/coverage.png";
+		#[derive(Default)]
+		struct Loader {
+			// 0: pending, 1: opaque, 2: transparent.
+			state:   Cell<u8>,
+			pending: Cell<bool>,
+		}
+		impl UrlLoader for Loader {
+			fn load(
+				&self,
+				_url: &str,
+				_limits: ImageLimits,
+				_fonts: &stencil_media::SvgFonts,
+			) -> UrlResource {
+				match self.state.get() {
+					0 => UrlResource::Pending,
+					state => UrlResource::Bitmap(gfx::ImageData {
+						width:  1,
+						height: 1,
+						format: gfx::ImageFormat::Rgba8Premul,
+						bytes:  vec![if state == 1 { 255 } else { 0 }; 4],
+					}),
+				}
+			}
+
+			fn poll(&self, loaded: &mut dyn FnMut(&str)) {
+				if self.pending.replace(false) {
+					loaded(URL);
+				}
+			}
+		}
+
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let loader = Rc::new(Loader::default());
+		doc.set_url_loader(loader.clone());
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}.row{height:24px;background:#000;
+				mask-image:url('/coverage.png');mask-size:100% 100%;mask-repeat:no-repeat}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let root = div(&mut doc, body, "root");
+		let row = div(&mut doc, root, "row");
+		doc.set_retention(root, Retention::FRAGMENT);
+		doc.set_viewport(32.0, 32.0, 1.0);
+		let black = Rgba8([0, 0, 0, 255]);
+		let white = Rgba8([255, 255, 255, 255]);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), white);
+		loader.state.set(1);
+		loader.pending.set(true);
+		build(&mut doc, 16.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), black);
+		loader.state.set(2);
+		doc.paint.caches.urls.evict(100_000, |_| true);
+		doc.url_loaded(URL);
+		build(&mut doc, 32.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), white);
+
+		doc.detach(root);
+		assert!(!doc.has_resource_url_users(URL));
+		loader.state.set(1);
+		doc.url_loaded(URL);
+		doc.append(body, root);
+		build(&mut doc, 48.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), black);
+
+		doc.style(row).text(P::MaskImage, "none");
+		doc.flush();
+		assert!(!doc.has_resource_url_users(URL));
+	}
+
+	#[test]
+	fn isolation_reacts_to_blends_inside_a_retained_subtree() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#00f}.red{width:24px;height:24px;background:#f00}
+			.isolated{isolation:isolate}.blending{mix-blend-mode:multiply}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let scope = div(&mut doc, body, "isolated");
+		let holder = div(&mut doc, scope, "holder");
+		let red = div(&mut doc, holder, "red");
+		doc.set_retention(holder, Retention::FRAGMENT);
+		doc.set_viewport(32.0, 32.0, 1.0);
+		let red_pixel = Rgba8([255, 0, 0, 255]);
+		let black = Rgba8([0, 0, 0, 255]);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), red_pixel);
+		doc.add_class(red, "blending");
+		build(&mut doc, 16.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), red_pixel);
+		doc.remove_class(scope, "isolated");
+		build(&mut doc, 32.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), black);
+		doc.remove_class(red, "blending");
+		build(&mut doc, 48.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), red_pixel);
 	}
 
 	/// A fragment root with a mask and a blur of its own (`.veil`, holding a

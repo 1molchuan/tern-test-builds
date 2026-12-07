@@ -124,6 +124,7 @@ pub use caret::{CARET_BLINK_TIMEOUT_MS, CaretAnimation};
 pub(crate) use caret::{caret_due, caret_fading, caret_opacity, caret_paint};
 pub use drag::{DragImage, DragOut};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
+pub(crate) use field::input_scroll;
 pub use field::{FieldBehavior, FieldHighlight, FieldMetrics};
 pub(crate) use handles::paint as paint_handles;
 pub use host_text::{FieldLine, HostText};

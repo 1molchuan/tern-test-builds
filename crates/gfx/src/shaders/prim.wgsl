@@ -84,7 +84,7 @@ fn fs_solid(in: SolidOut) -> @location(0) vec4f {
 struct ImageOut {
 	@builtin(position) pos: vec4f,
 	@location(0) uv: vec2f,
-	@location(1) @interpolate(flat) opacity: f32,
+	@location(1) @interpolate(flat) opacity_sampling: vec2f,
 };
 
 @vertex
@@ -92,12 +92,13 @@ fn vs_image(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> I
 	let pr = prims[i];
 	let corner = quad_corner(v);
 	let p = pr.quad.xy + corner * pr.quad.zw;
-	return ImageOut(vec4f(to_ndc(p), 0.0, 1.0), corner, pr.p0.x);
+	return ImageOut(vec4f(to_ndc(p), 0.0, 1.0), corner, pr.p0.xz);
 }
 
 @fragment
 fn fs_image(in: ImageOut) -> @location(0) vec4f {
-	return textureSampleLevel(tex, lin, in.uv, 0.0) * in.opacity;
+	return sample_image(in.uv, in.opacity_sampling.y, dpdx(in.uv), dpdy(in.uv))
+		* in.opacity_sampling.x;
 }
 
 // `paint_main` follows this file: the built-in paints (prim_paint.wgsl), or
@@ -489,6 +490,30 @@ fn pixel_center(p: vec2f) -> vec2f {
 	return g.origin + (floor((p - g.origin) * g.scale) + 0.5) / g.scale;
 }
 
+// Signed length of the tile material between a repeat's origin and `p`.
+fn image_tile_length(p: f32, size: f32, period: f32) -> f32 {
+	let n = floor(p / period);
+	return n * size + clamp(p - n * period, 0.0, size);
+}
+
+// (UV, pixel coverage), including `space` gaps smaller than a device pixel.
+fn image_tile_axis(p: f32, size: f32, gap: f32, repeat: f32) -> vec2f {
+	let half_pixel = 0.5 / g.scale;
+	if repeat > 0.5 {
+		let period = size + gap;
+		let local = p - floor(p / period) * period;
+		if gap <= 0.0 {
+			return vec2f(local / size, 1.0);
+		}
+		let coverage = image_tile_length(local + half_pixel, size, period)
+			- image_tile_length(local - half_pixel, size, period);
+		let nearest = select(local, local - period, local - size > period - local);
+		return vec2f(clamp(nearest / size, 0.0, 1.0), clamp(coverage * g.scale, 0.0, 1.0));
+	}
+	let coverage = min(p + half_pixel, size) - max(p - half_pixel, 0.0);
+	return vec2f(clamp(p / size, 0.0, 1.0), clamp(coverage * g.scale, 0.0, 1.0));
+}
+
 // Exact texel sampling shared by ordinary text and the general pipeline.
 fn glyph_texel(pr: Prim, pc: vec2f) -> vec4f {
 	let uv = pr.p1;
@@ -599,21 +624,29 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			}
 		}
 		case 4u: {
-			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
-			// p0.z: nearest sampling (pixel-accurate zoom), as a texel fetch:
-			// GLSL binds a texture to one sampler, so `tex` takes only `lin`.
-			var c: vec4f;
-			if pr.p0.z > 0.5 {
-				let dims = vec2f(textureDimensions(tex));
-				let texel = clamp(floor(uv * dims), vec2f(0.0), dims - vec2f(1.0));
-				c = textureLoad(tex, vec2i(texel), 0);
+			let center = pixel_center(p);
+			var uv: vec2f;
+			var step: vec2f;
+			var tile_cov = 1.0;
+			if pr.p0.w > 0.5 {
+				let local = center - pr.p1.xy;
+				let x = image_tile_axis(local.x, pr.p1.z, pr.color.z, pr.color.x);
+				let y = image_tile_axis(local.y, pr.p1.w, pr.color.w, pr.color.y);
+				tile_cov = x.y * y.y;
+				if tile_cov <= 0.0 {
+					break;
+				}
+				uv = vec2f(x.x, y.x);
+				step = vec2f(1.0) / (pr.p1.zw * g.scale);
 			} else {
-				c = textureSampleLevel(tex, lin, uv, 0.0);
+				uv = pr.p1.xy + (center - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
+				step = pr.p1.zw / (pr.rect.zw * g.scale);
 			}
+			var c = sample_image(uv, pr.p0.z, vec2f(step.x, 0.0), vec2f(0.0, step.y));
 			if pr.p0.y > 0.5 {
 				c = vec4f(c.r);
 			}
-			s = shaded_color(c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr))));
+			s = shaded_color(c * (tile_cov * pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr))));
 		}
 		case 5u: {
 			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;

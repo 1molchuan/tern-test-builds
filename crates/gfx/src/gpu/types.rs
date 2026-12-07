@@ -379,10 +379,14 @@ pub enum Factor {
 	SrcAlpha,
 	/// One minus the source alpha.
 	OneMinusSrcAlpha,
+	/// One minus the source, channel by channel.
+	OneMinusSrc,
 	/// The destination, channel by channel.
 	Dst,
 	/// One minus the destination, channel by channel.
 	OneMinusDst,
+	/// One minus the destination alpha.
+	OneMinusDstAlpha,
 }
 
 /// How a fragment meets the target: `src * factors[0] + dst * factors[1]`,

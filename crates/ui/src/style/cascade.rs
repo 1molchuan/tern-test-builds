@@ -3,7 +3,7 @@
 
 use std::{
 	borrow::Cow,
-	cell::{Cell, RefCell},
+	cell::{Cell, OnceCell, RefCell},
 	rc::{Rc, Weak},
 };
 
@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
 use super::{
-	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand,
+	ComputedStyle, InlineStyle, Longhands, Vars, font_selection, for_each_longhand,
 	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
 	resolve::{Expanded, resolve_picking},
@@ -19,10 +19,11 @@ use super::{
 };
 use crate::{
 	css::{
-		self, BgSize, Calc, CssWide, DeclValue, Declaration, FilterFn, Image, Keyword, Length,
-		LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow, TrackSize, TransformFn,
-		Value,
+		self, BgSize, Calc, ClipShape, CssWide, DeclValue, Declaration, FilterFn, FontLengthMetrics,
+		Image, Keyword, Length, LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow,
+		ShapeRadius, TrackSize, TransformFn, Value,
 	},
+	font_metrics::{self, LengthSource},
 	gfx,
 };
 
@@ -46,8 +47,8 @@ pub(super) struct CascadeInput<'a> {
 	pub parent:      Option<&'a ComputedStyle>,
 	/// Every longhand at its initial value.
 	pub initial:     &'a ComputedStyle,
-	/// Viewport size in CSS px.
-	pub viewport:    gfx::Size,
+	/// Viewport, root style and lazy font metrics for relative lengths.
+	pub lengths:     Lengths<'a>,
 	/// The box is blockified (root, flex/grid item).
 	pub blockify:    bool,
 	/// SVG content (inside an outer `svg`): its lengths are user units the
@@ -92,16 +93,21 @@ enum Item<'a> {
 /// Declared values of one element.
 struct Declared<'a> {
 	/// Per built-in longhand slot.
-	slots:      [Slot<'a>; LONGHANDS],
+	slots:       [Slot<'a>; LONGHANDS],
 	/// The declared registered longhands' slots.
-	registered: SmallVec<[(Property, Slot<'a>); 2]>,
+	registered:  SmallVec<[(Property, Slot<'a>); 2]>,
 	/// The longhands whose slot is not [`Slot::None`].
-	mask:       Longhands,
+	mask:        Longhands,
 	/// Custom property declarations in cascade order.
-	customs:    SmallVec<[(&'a str, &'a str); 4]>,
+	customs:     SmallVec<[(&'a str, &'a str); 4]>,
 	/// `var()`-containing declarations: property (maybe a shorthand) and raw
 	/// text.
-	unresolved: SmallVec<[(Property, &'a str); 4]>,
+	unresolved:  SmallVec<[(Property, &'a str); 4]>,
+	/// Axes of the second pass (only needed with flow-relative declarations).
+	axes:        Option<(Keyword, Keyword)>,
+	/// Original longhands where the winning declaration was flow-relative.
+	sources:     SmallVec<[(Property, Property); 4]>,
+	has_logical: bool,
 }
 
 impl<'a> Declared<'a> {
@@ -130,7 +136,9 @@ impl<'a> Declared<'a> {
 			},
 			DeclValue::Value(Value::Wide(wide)) if property == Property::All => {
 				for &p in Property::all_longhands() {
-					if p != Property::All {
+					if !p.is_logical()
+						&& !matches!(p, Property::All | Property::Direction | Property::UnicodeBidi)
+					{
 						self.put(p, Slot::Wide(*wide));
 					}
 				}
@@ -142,7 +150,26 @@ impl<'a> Declared<'a> {
 	}
 
 	/// Declares longhand `p` as `slot`.
-	fn put(&mut self, p: Property, slot: Slot<'a>) {
+	fn put(&mut self, source: Property, slot: Slot<'a>) {
+		let mut p = source;
+		if source.is_logical() {
+			self.has_logical = true;
+			let Some((mode, direction)) = self.axes else {
+				return;
+			};
+			p = source.physical(mode, direction);
+		}
+		if self.axes.is_some() {
+			if let Some(i) = self.sources.iter().position(|&(target, _)| target == p) {
+				if source == p {
+					self.sources.swap_remove(i);
+				} else {
+					self.sources[i].1 = source;
+				}
+			} else if source != p {
+				self.sources.push((p, source));
+			}
+		}
 		let i = p.index();
 		if let Some(own) = self.slots.get_mut(i) {
 			*own = slot;
@@ -170,16 +197,66 @@ impl<'a> Declared<'a> {
 /// Runs the cascade for an element or pseudo-element.
 pub(super) fn cascade(input: &CascadeInput<'_>) -> ComputedStyle {
 	let mut declared = Declared {
-		slots:      [Slot::None; LONGHANDS],
-		registered: SmallVec::new(),
-		mask:       [0; WORDS],
-		customs:    SmallVec::new(),
-		unresolved: SmallVec::new(),
+		slots:       [Slot::None; LONGHANDS],
+		registered:  SmallVec::new(),
+		mask:        [0; WORDS],
+		customs:     SmallVec::new(),
+		unresolved:  SmallVec::new(),
+		axes:        None,
+		sources:     SmallVec::new(),
+		has_logical: false,
 	};
 	each_declaration::<false>(input, |d| declared.apply(d));
-	let parent = &input.parent.unwrap_or(input.initial).vars;
-	let vars = custom_properties(&declared.customs, parent, input.old_vars);
-	compute(input, &declared, vars)
+	let parent = input.parent.unwrap_or(input.initial);
+	let vars = custom_properties(&declared.customs, &parent.vars, input.old_vars);
+	let mut reads_scheme = false;
+	if declared.has_logical {
+		let mut axis = |p: Property, default: Keyword| {
+			let inherited = || parent.keyword(p).unwrap_or(default);
+			let keyword = |value: &Value| match value {
+				Value::Keyword(k) => *k,
+				Value::Wide(CssWide::Initial) => default,
+				_ => inherited(),
+			};
+			match declared.slots[p.index()] {
+				Slot::Value(v) => keyword(v),
+				Slot::Wide(CssWide::Initial) => default,
+				Slot::Inline => input
+					.inline
+					.and_then(|inline| inline.value(p))
+					.as_ref()
+					.map_or_else(inherited, keyword),
+				Slot::Unresolved(k) => {
+					let (property, raw) = declared.unresolved[usize::from(k)];
+					let (list, picked) = resolve_kept(property, raw, &vars, parent.scheme());
+					reads_scheme |= picked;
+					list
+						.as_deref()
+						.and_then(|list| list.iter().find(|(q, _)| *q == p))
+						.map_or_else(inherited, |(_, value)| keyword(value))
+				},
+				Slot::None | Slot::Wide(_) => inherited(),
+			}
+		};
+		let mode = axis(Property::WritingMode, Keyword::HorizontalTb);
+		let mut direction = axis(Property::Direction, Keyword::Ltr);
+		if direction == Keyword::Rtl
+			&& super::vertical_writing_mode(mode)
+			&& axis(Property::TextOrientation, Keyword::Mixed) == Keyword::Upright
+		{
+			direction = Keyword::Ltr;
+		}
+		// Replay in cascade order now that aliases have their final targets.
+		// This makes physical and logical declarations compete in one slot.
+		declared.axes = Some((mode, direction));
+		declared.slots.fill(Slot::None);
+		declared.mask.fill(0);
+		declared.registered.clear();
+		declared.unresolved.clear();
+		declared.customs.clear();
+		each_declaration::<false>(input, |d| declared.apply(d));
+	}
+	compute(input, &declared, vars, reads_scheme)
 }
 
 /// The custom properties [`cascade`] would compute, without computing the
@@ -201,7 +278,8 @@ pub(super) fn custom_vars(input: &CascadeInput<'_>) -> Rc<Vars> {
 /// Calls `f` with every declaration that applies, in ascending cascade
 /// priority. Normal declarations walk the rules in rank order
 /// ([`SheetOrigin`]) with presentational hints before the first author rule,
-/// then the inline ones (the typed slots after the text declarations).
+/// then the inline ones (the independent typed slots after the ordered
+/// declarations, which include all possible logical/physical conflicts).
 /// `!important` ones walk the ranks in reverse, inline `!important` between
 /// the override's and the user's. `CUSTOM_ONLY` skips rules that declare no
 /// custom properties, without changing where hints or inline text enter.
@@ -333,15 +411,18 @@ type Own<'a> = (&'a str, Option<Cow<'a, str>>);
 	clippy::iter_with_drain,
 	reason = "the declared values' Vec goes back to `DECLARED_VALUES` with its capacity"
 )]
-fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) -> ComputedStyle {
+fn compute(
+	input: &CascadeInput<'_>,
+	declared: &Declared<'_>,
+	vars: Rc<Vars>,
+	mut reads_scheme: bool,
+) -> ComputedStyle {
 	let initial = input.initial;
 	let parent = input.parent.unwrap_or(initial);
 	// Per pending `var()` declaration: `None` until resolved, then its
 	// longhands (`None`: invalid at computed-value time).
 	let mut resolved: SmallVec<[Option<Option<Expanded>>; 4]> =
 		SmallVec::from_elem(None, declared.unresolved.len());
-	// Whether a declared value picked a `light-dark()` branch.
-	let mut reads_scheme = false;
 	// `light-dark()` anywhere on the element picks by its own `color-scheme`,
 	// so that computes first (inherited unless declared; `initial` is light).
 	let scheme = match declared.slots[Property::ColorScheme.index()] {
@@ -383,6 +464,11 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			let bit = rest.isolate_lowest_one();
 			rest &= rest - 1;
 			let p = Property::from_index(i);
+			let source = declared
+				.sources
+				.iter()
+				.find(|&&(target, _)| target == p)
+				.map_or(p, |&(_, source)| source);
 			// The declared value, or the CSS-wide keyword it amounts to.
 			let cascaded = match declared.slot(i) {
 				Slot::None => Err(CssWide::Unset),
@@ -395,7 +481,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					continue;
 				},
 				Slot::Value(v) => Ok(v.clone()),
-				Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
+				Slot::Inline => match input.inline.and_then(|inline| inline.value(source)) {
 					Some(Value::Wide(w)) => Err(w),
 					Some(v) => Ok(v),
 					None => Err(CssWide::Unset),
@@ -410,7 +496,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					});
 					match list
 						.as_deref()
-						.and_then(|list| list.iter().find(|(q, _)| *q == p))
+						.and_then(|list| list.iter().find(|(q, _)| *q == source))
 					{
 						Some((_, Value::Wide(w))) => Err(*w),
 						// No unit conversion touches it: it goes in as it is,
@@ -442,7 +528,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 						input.reads_reset.set(true);
 					}
 					inherited[word] |= bit;
-					values.copy(p, parent.get(p));
+					values.copy(p, parent.get(source));
 				},
 				Err(_) => values.copy(p, initial.get(p)),
 			}
@@ -469,30 +555,80 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			}
 		});
 	}
-	let parent_size = parent.font_size() * rezoom;
-	let mut units = Units::new(parent_size, input.viewport, zoom);
-	// Stored once absolute: a size equal to the parent's keeps the font group
-	// shared.
-	if let Some(mut size) = declared_size {
-		if let Value::Length(l) = &mut size {
-			// Percentages of the parent's size are left for `resolve`.
-			units.cx.percent_base = parent_size;
-			length(l, &mut units);
-			*l = Length::Px(l.resolve(&units.cx));
-			units.cx.percent_base = 0.0;
-		} else if let Value::Keyword(keyword) = size
-			&& let Some(px) = font_size_keyword(keyword, parent_size, zoom)
-		{
-			size = Value::Length(Length::Px(px));
+	// Install the font-selection properties before measuring any current-font
+	// unit. The common plain declarations were copied above without cloning.
+	let mut line = None;
+	for (p, value) in
+		declared_values.extract_if(.., |(p, _)| font_property(*p) || *p == Property::LineHeight)
+	{
+		if p == Property::LineHeight {
+			line = Some(value);
+		} else {
+			values.set(p, value);
 		}
+	}
+	if let Value::Keyword(k @ (Keyword::Bolder | Keyword::Lighter)) =
+		*values.get(Property::FontWeight)
+	{
+		let base = parent.number(Property::FontWeight).unwrap_or(400.0);
+		values.set(Property::FontWeight, Value::Number(relative_weight(base, k == Keyword::Bolder)));
+	}
+
+	let lengths = input.lengths;
+	let reads = Cell::new(LengthReads::default());
+	let parent_size = parent.font_size() * rezoom;
+	let parent_metrics = OnceCell::new();
+	let parent_font = || *parent_metrics.get_or_init(|| lengths.metrics(parent));
+	let root = lengths.root.unwrap_or(initial);
+	let root_metrics = OnceCell::new();
+	let root_font = || *root_metrics.get_or_init(|| lengths.metrics(root));
+	let root_bases = OnceCell::new();
+	let vertical = lengths.root.is_none() && vertical(values.get(Property::WritingMode));
+	let root_basis = || *root_bases.get_or_init(|| lengths.root_basis(zoom, vertical));
+	let mut cx = lengths.context();
+	cx.em = parent_size;
+	cx.line_height = font_metrics::line_height(parent).map(|height| height * rezoom);
+
+	// Font-size reads the parent's font/line, and the initial root bases on
+	// the document root itself. Percentages use the parent's font size.
+	if let Some(mut size) = declared_size {
+		let basis = |_| root_basis();
+		let mut units = Units::new(cx, zoom, &reads, &parent_font, &root_font, &basis);
+		compute_font_size(&mut size, &mut units);
 		values.set(Property::FontSize, size);
 	}
-	units.cx.em = match values.get(Property::FontSize) {
+	cx.em = match values.get(Property::FontSize) {
 		Value::Length(Length::Px(px)) => *px,
 		_ => 16.0,
 	};
-	for (p, mut value) in declared_values.drain(..) {
-		absolutize(&mut value, &mut units);
+	let metrics = OnceCell::new();
+	if let Some(value) = &mut line {
+		let font = || *metrics.get_or_init(|| lengths.font_from(|p| values.get(p)));
+		// In its own calculation, `lh` reads the parent; `rlh` on the
+		// root reads the initial font's normal line-height.
+		let basis =
+			|rlh: bool| root_basis().with_current(lengths.root.is_none() && !rlh, cx.em, None);
+		let units = Units::new(cx, zoom, &reads, &font, &root_font, &basis);
+		compute_line_height(value, parent_size, &parent_font, &units);
+	}
+	if let Some(value) = line {
+		values.set(Property::LineHeight, value);
+	}
+	cx.line_height = font_metrics::explicit_line_height(values.get(Property::LineHeight), cx.em);
+	{
+		let font = || *metrics.get_or_init(|| lengths.font_from(|p| values.get(p)));
+		let root_font = if lengths.root.is_some() {
+			&root_font as &dyn Fn() -> _
+		} else {
+			&font
+		};
+		let basis = |_| root_basis().with_current(lengths.root.is_none(), cx.em, cx.line_height);
+		let mut units = Units::new(cx, zoom, &reads, &font, root_font, &basis);
+		for (_, value) in &mut declared_values {
+			absolutize(value, &mut units);
+		}
+	}
+	for (p, value) in declared_values.drain(..) {
 		values.set(p, value);
 	}
 	DECLARED_VALUES.set(declared_values);
@@ -500,17 +636,6 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		&& *values.get(Property::Color) == Value::Keyword(Keyword::CurrentColor)
 	{
 		values.copy(Property::Color, parent.get(Property::Color));
-	}
-	if is_fresh(Property::LineHeight)
-		&& let Value::Length(Length::Percent(pc)) = *values.get(Property::LineHeight)
-	{
-		values.set(Property::LineHeight, Value::Length(Length::Px(pc / 100.0 * units.cx.em)));
-	}
-	if let Value::Keyword(k @ (Keyword::Bolder | Keyword::Lighter)) =
-		*values.get(Property::FontWeight)
-	{
-		let base = parent.number(Property::FontWeight).unwrap_or(400.0);
-		values.set(Property::FontWeight, Value::Number(relative_weight(base, k == Keyword::Bolder)));
 	}
 	for (style, width) in STYLED_WIDTHS {
 		if matches!(values.get(style), Value::Keyword(Keyword::None | Keyword::Hidden)) {
@@ -534,7 +659,8 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		values.set(Property::Display, Value::Keyword(blockified(k)));
 	}
 	let values = values.finish(input.old_values);
-	ComputedStyle { values, vars, reads_viewport: units.read_viewport, reads_scheme }
+	let length_reads = reads.get();
+	ComputedStyle { values, vars, reads_viewport: length_reads.viewport, reads_scheme, length_reads }
 }
 
 /// Computes CSS absolute sizes against the default 16px medium size, and
@@ -735,40 +861,190 @@ pub fn undeclared_style() -> Rc<ComputedStyle> {
 	undeclared().0
 }
 
-/// Sets animated values over `style` with their `em` (against `style`'s font
-/// size, as used-value resolution reads it), `vw` and `vh` in px, as the
-/// cascade leaves every computed length; keyframes carry declared values,
-/// their px already zoomed by the sampler ([`zoom_lengths`]).
+/// Applies sampled values in the same font and viewport context as the
+/// cascade. Their px have already been zoomed by [`zoom_lengths`].
 pub(super) fn apply_overlay(
 	style: &mut ComputedStyle,
 	overlay: &[(Property, Value)],
-	viewport: gfx::Size,
+	lengths: Lengths<'_>,
+	initial: &ComputedStyle,
+	parent: Option<&ComputedStyle>,
 ) {
-	for (property, value) in overlay {
-		style.values.copy(*property, value);
+	if overlay.is_empty() {
+		return;
 	}
-	let mut units = Units::new(style.em(), viewport, 1.0);
-	for (property, _) in overlay {
-		if !unitless(style.values.get(*property)) {
-			absolutize(style.values.get_mut(*property), &mut units);
+	for (p, value) in overlay {
+		if font_property(*p) || *p == Property::Zoom {
+			style.values.copy(*p, value);
 		}
 	}
-	style.reads_viewport |= units.read_viewport;
+	let reads = Cell::new(style.length_reads);
+	let parent = parent.unwrap_or(initial);
+	let root = lengths.root.unwrap_or(initial);
+	let parent_metrics = OnceCell::new();
+	let root_metrics = OnceCell::new();
+	let parent_font = || *parent_metrics.get_or_init(|| lengths.metrics(parent));
+	let root_font = || *root_metrics.get_or_init(|| lengths.metrics(root));
+	let zoom = style.zoom();
+	let root_bases = OnceCell::new();
+	let vertical = lengths.root.is_none() && vertical(style.get(Property::WritingMode));
+	let root_basis = || *root_bases.get_or_init(|| lengths.root_basis(zoom, vertical));
+	let mut cx = lengths.context();
+	let rezoom = zoom / parent.zoom();
+	let parent_size = parent.font_size() * rezoom;
+	cx.em = parent_size;
+	cx.line_height = font_metrics::line_height(parent).map(|height| height * rezoom);
+	if let Some((_, size)) = overlay.iter().find(|(p, _)| *p == Property::FontSize) {
+		let mut size = size.clone();
+		let basis = |_| root_basis();
+		let mut units = Units::new(cx, 1.0, &reads, &parent_font, &root_font, &basis);
+		compute_font_size(&mut size, &mut units);
+		style.values.set(Property::FontSize, size);
+	}
+	cx.em = style.em();
+	let metrics = OnceCell::new();
+	if let Some((_, value)) = overlay.iter().find(|(p, _)| *p == Property::LineHeight) {
+		let mut value = value.clone();
+		let font = || *metrics.get_or_init(|| lengths.metrics(style));
+		let basis =
+			|rlh: bool| root_basis().with_current(lengths.root.is_none() && !rlh, cx.em, None);
+		let units = Units::new(cx, 1.0, &reads, &font, &root_font, &basis);
+		compute_line_height(&mut value, parent_size, &parent_font, &units);
+		style.values.set(Property::LineHeight, value);
+	}
+	cx.line_height = font_metrics::line_height(style);
+	let basis = |_| root_basis().with_current(lengths.root.is_none(), cx.em, cx.line_height);
+	for (p, value) in overlay {
+		if font_property(*p)
+			|| matches!(*p, Property::Zoom | Property::FontSize | Property::LineHeight)
+		{
+			continue;
+		}
+		if unitless(value) {
+			style.values.copy(*p, value);
+		} else {
+			let mut value = value.clone();
+			let font = || *metrics.get_or_init(|| lengths.metrics(style));
+			let root_font = if lengths.root.is_some() {
+				&root_font as &dyn Fn() -> _
+			} else {
+				&font
+			};
+			absolutize(&mut value, &mut Units::new(cx, 1.0, &reads, &font, root_font, &basis));
+			style.values.set(*p, value);
+		}
+	}
+	style.length_reads = reads.get();
+	style.reads_viewport |= style.length_reads.viewport;
 }
 
-/// What [`absolutize`] converts lengths with, and whether it read the viewport.
-struct Units {
-	/// `em` and the viewport (`percent_base` unused: percentages stay).
-	cx:            LengthContext,
-	/// Factor px lengths are multiplied by (the element's effective zoom).
-	zoom:          f32,
-	/// `em`, `vw` and `vh` convert to px; otherwise only px are zoomed.
-	relative:      bool,
-	/// Some `vw` / `vh` was converted.
-	read_viewport: bool,
+/// Inputs shared by a cascade's computed lengths.
+#[derive(Clone, Copy)]
+pub(super) struct Lengths<'a> {
+	pub(super) source:   LengthSource<'a>,
+	pub(super) viewport: gfx::Size,
+	/// `None` while cascading the document root itself.
+	pub(super) root:     Option<&'a ComputedStyle>,
 }
 
-impl css::Absolutize for Units {
+impl Lengths<'_> {
+	fn font_from<'a>(self, get: impl Fn(Property) -> &'a Value) -> FontLengthMetrics {
+		self
+			.source
+			.resolve(super::upright_zero(&get), || font_selection(get))
+	}
+
+	fn metrics(self, style: &ComputedStyle) -> FontLengthMetrics {
+		self.font_from(|p| style.get(p))
+	}
+
+	fn root_basis(self, zoom: f32, vertical_writing: bool) -> RootBasis {
+		self.root.map_or(
+			RootBasis { em: 16.0 * zoom, line_height: None, vertical: vertical_writing },
+			|root| {
+				let rezoom = zoom / root.zoom();
+				RootBasis {
+					em:          root.font_size() * rezoom,
+					line_height: font_metrics::line_height(root).map(|height| height * rezoom),
+					vertical:    vertical(root.get(Property::WritingMode)),
+				}
+			},
+		)
+	}
+
+	fn context(self) -> LengthContext {
+		LengthContext {
+			viewport_width: self.viewport.w,
+			viewport_height: self.viewport.h,
+			..LengthContext::default()
+		}
+	}
+}
+
+#[derive(Clone, Copy)]
+struct RootBasis {
+	em:          f32,
+	line_height: Option<f32>,
+	vertical:    bool,
+}
+
+impl RootBasis {
+	const fn with_current(self, on_root: bool, em: f32, line_height: Option<f32>) -> Self {
+		if on_root {
+			Self { em, line_height, ..self }
+		} else {
+			self
+		}
+	}
+}
+
+const fn vertical(value: &Value) -> bool {
+	matches!(
+		value,
+		Value::Keyword(Keyword::VerticalRl | Keyword::VerticalLr | Keyword::Tb | Keyword::TbRl)
+	)
+}
+
+pub(super) const fn font_property(p: Property) -> bool {
+	matches!(
+		p,
+		Property::FontFamily
+			| Property::FontWeight
+			| Property::FontStyle
+			| Property::FontStretch
+			| Property::FontOpticalSizing
+			| Property::FontVariationSettings
+			| Property::WritingMode
+			| Property::TextOrientation
+	)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LengthReads {
+	pub(super) viewport: bool,
+	pub(super) root:     bool,
+	pub(super) font:     bool,
+}
+
+/// What [`absolutize`] converts lengths with.
+struct Units<'a> {
+	cx:          LengthContext,
+	zoom:        f32,
+	relative:    Option<RelativeUnits<'a>>,
+	parent_line: Option<&'a dyn Fn() -> f32>,
+}
+
+#[derive(Clone, Copy)]
+struct RelativeUnits<'a> {
+	reads:   &'a Cell<LengthReads>,
+	current: &'a dyn Fn() -> FontLengthMetrics,
+	root:    &'a dyn Fn() -> FontLengthMetrics,
+	/// The caller may use the initial basis for a cyclic `rlh` while still
+	/// using the current root's size for `rem` in the same expression.
+	basis:   &'a dyn Fn(bool) -> RootBasis,
+}
+
+impl css::Absolutize for Units<'_> {
 	fn length(&mut self, l: &mut Length) {
 		length(l, self);
 	}
@@ -782,34 +1058,71 @@ impl css::Absolutize for Units {
 	}
 }
 
-impl Units {
-	const fn new(em: f32, viewport: gfx::Size, zoom: f32) -> Self {
+impl<'a> Units<'a> {
+	const fn new(
+		cx: LengthContext,
+		zoom: f32,
+		reads: &'a Cell<LengthReads>,
+		current: &'a dyn Fn() -> FontLengthMetrics,
+		root: &'a dyn Fn() -> FontLengthMetrics,
+		basis: &'a dyn Fn(bool) -> RootBasis,
+	) -> Self {
 		Self {
-			cx: LengthContext {
-				em,
-				percent_base: 0.0,
-				viewport_width: viewport.w,
-				viewport_height: viewport.h,
-			},
+			cx,
 			zoom,
-			relative: true,
-			read_viewport: false,
+			relative: Some(RelativeUnits { reads, current, root, basis }),
+			parent_line: None,
 		}
 	}
 
 	/// Multiplies px by `zoom`, leaving relative units as they are.
-	const fn rescale(zoom: f32) -> Self {
-		Self {
-			cx: LengthContext {
-				em:              0.0,
-				percent_base:    0.0,
-				viewport_width:  0.0,
-				viewport_height: 0.0,
-			},
-			zoom,
-			relative: false,
-			read_viewport: false,
-		}
+	fn rescale(zoom: f32) -> Self {
+		Self { cx: LengthContext::default(), zoom, relative: None, parent_line: None }
+	}
+}
+
+fn compute_font_size(size: &mut Value, units: &mut Units<'_>) {
+	match size {
+		Value::Length(l) => {
+			units.cx.percent_base = units.cx.em;
+			length(l, units);
+			*l = Length::Px(l.resolve(&units.cx));
+		},
+		Value::Keyword(k) => {
+			if let Some(px) = font_size_keyword(*k, units.cx.em, units.zoom) {
+				*size = Value::Length(Length::Px(px));
+			}
+		},
+		_ => {},
+	}
+}
+
+fn compute_line_height(
+	value: &mut Value,
+	parent_size: f32,
+	parent_font: &dyn Fn() -> FontLengthMetrics,
+	units: &Units<'_>,
+) {
+	if let Value::Length(l) = value {
+		// Substitute only the cyclic `lh` basis. The other relative units,
+		// including `em`, still read this element's font.
+		let normal = || {
+			units.cx.line_height.unwrap_or_else(|| {
+				Length::Lh(1.0).resolve_with(
+					&LengthContext { em: parent_size, ..LengthContext::default() },
+					parent_font,
+					FontLengthMetrics::default,
+				)
+			})
+		};
+		let mut units = Units {
+			cx:          LengthContext { percent_base: units.cx.em, ..units.cx },
+			zoom:        units.zoom,
+			relative:    units.relative,
+			parent_line: Some(&normal),
+		};
+		length(l, &mut units);
+		*l = Length::Px(l.resolve(&units.cx));
 	}
 }
 
@@ -856,7 +1169,7 @@ fn relative_weight(parent: f32, bolder: bool) -> f32 {
 	}
 }
 
-/// Converts `em`, `vw` and `vh` (also inside `calc()`) to px throughout a
+/// Converts contextual lengths (also inside `calc()`) to px throughout a
 /// value; percentages stay.
 fn absolutize(value: &mut Value, cx: &mut Units) {
 	match value {
@@ -898,13 +1211,40 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 		},
 		Value::GridTracks(list) => list.iter_mut().for_each(|t| track(t, cx)),
 		Value::Dashes(list) => list.iter_mut().for_each(|l| length(l, cx)),
-		Value::ClipInset(rect) => {
-			for l in [&mut rect.top, &mut rect.right, &mut rect.bottom, &mut rect.left] {
-				length(l, cx);
-			}
-			for (h, v) in &mut rect.radii {
-				length(h, cx);
-				length(v, cx);
+		Value::ClipPath(clip) => {
+			let shape_radius = |radius: &mut ShapeRadius, cx: &mut Units<'_>| {
+				if let ShapeRadius::Length(l) = radius {
+					length(l, cx);
+				}
+			};
+			match clip.shape.as_mut() {
+				Some(ClipShape::Inset(rect)) => {
+					for l in [&mut rect.top, &mut rect.right, &mut rect.bottom, &mut rect.left] {
+						length(l, cx);
+					}
+					for (h, v) in &mut rect.radii {
+						length(h, cx);
+						length(v, cx);
+					}
+				},
+				Some(ClipShape::Circle(radius, position)) => {
+					shape_radius(radius, cx);
+					length(&mut position.x, cx);
+					length(&mut position.y, cx);
+				},
+				Some(ClipShape::Ellipse(rx, ry, position)) => {
+					shape_radius(rx, cx);
+					shape_radius(ry, cx);
+					length(&mut position.x, cx);
+					length(&mut position.y, cx);
+				},
+				Some(ClipShape::Polygon(_, points)) => {
+					for (x, y) in points {
+						length(x, cx);
+						length(y, cx);
+					}
+				},
+				Some(ClipShape::Path(..)) | None => {},
 			}
 		},
 		Value::Images(list) => Rc::make_mut(list)
@@ -920,33 +1260,65 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 }
 
 /// Absolutizes one length.
-fn length(l: &mut Length, cx: &mut Units) {
+fn length(l: &mut Length, units: &mut Units<'_>) {
 	match l {
-		Length::Px(v) => *v *= cx.zoom,
-		Length::Em(_) | Length::Ch(_) | Length::Vw(_) | Length::Vh(_) if !cx.relative => {},
-		Length::Em(e) => *l = Length::Px(*e * cx.cx.em),
-		Length::Ch(c) => *l = Length::Px(*c * css::CH_EM * cx.cx.em),
-		Length::Vw(v) => {
-			cx.read_viewport = true;
-			*l = Length::Px(*v / 100.0 * cx.cx.viewport_width);
-		},
-		Length::Vh(v) => {
-			cx.read_viewport = true;
-			*l = Length::Px(*v / 100.0 * cx.cx.viewport_height);
-		},
+		Length::Px(v) => *v *= units.zoom,
+		Length::Percent(_) => {},
 		Length::Calc(_) => {
 			let Length::Calc(boxed) = std::mem::replace(l, Length::ZERO) else {
 				return;
 			};
 			let mut tree = *boxed;
-			calc(&mut tree, cx);
+			calc(&mut tree, units);
 			*l = match tree.simplify() {
 				Calc::Leaf(leaf) => leaf,
 				Calc::Number(n) => Length::Px(n),
 				other => Length::Calc(Box::new(other)),
 			};
 		},
-		Length::Percent(_) => {},
+		_ => {
+			let Some(relative) = units.relative else {
+				return;
+			};
+			let mut reads = relative.reads.get();
+			reads.viewport |= matches!(
+				l,
+				Length::Vw(_)
+					| Length::Vh(_)
+					| Length::Vmin(_)
+					| Length::Vmax(_)
+					| Length::Vi(_)
+					| Length::Vb(_)
+			);
+			let reads_root =
+				matches!(l, Length::Rem(_) | Length::Rlh(_) | Length::Vi(_) | Length::Vb(_));
+			reads.root |= reads_root;
+			reads.font |= matches!(
+				l,
+				Length::Ch(_) | Length::Ex(_) | Length::Cap(_) | Length::Ic(_) | Length::Lh(_)
+			);
+			relative.reads.set(reads);
+			let mut cx = units.cx;
+			if reads_root {
+				let root = (relative.basis)(matches!(l, Length::Rlh(_)));
+				cx.rem = root.em;
+				cx.root_line_height = root.line_height;
+				cx.viewport_vertical = root.vertical;
+			}
+			if matches!(l, Length::Lh(_))
+				&& let Some(parent_line) = units.parent_line
+			{
+				cx.line_height = Some(parent_line());
+			}
+			let root = || {
+				relative.reads.update(|mut reads| {
+					reads.font = true;
+					reads
+				});
+				(relative.root)()
+			};
+			*l = Length::Px(l.resolve_with(&cx, relative.current, root));
+		},
 	}
 }
 

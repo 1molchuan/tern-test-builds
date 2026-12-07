@@ -90,8 +90,9 @@ fn host_field(node: NodeId, host: &stencil_ui::HostText) -> platform::TextField 
 /// A field line as the host's text system measures it.
 fn text_line(line: &stencil_ui::FieldLine) -> platform::TextLine {
 	platform::TextLine {
-		rect:  line.rect,
-		stops: line
+		rect:     line.rect,
+		vertical: line.vertical,
+		stops:    line
 			.stops
 			.iter()
 			.map(|&(at, x)| (at, f64::from(x)))

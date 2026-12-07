@@ -147,7 +147,8 @@ fn style_of(css_text: &str) -> String {
 	if css_text.is_empty() {
 		return String::new();
 	}
-	let (decls, errors) = css::parse_inline(css_text);
+	let mut errors = Vec::new();
+	let decls = css::parse_inline(css_text, Some(&mut errors));
 	assert!(errors.is_empty(), "bad inline style {css_text:?}");
 	format!("{:?}", InlineStyle::from(decls))
 }

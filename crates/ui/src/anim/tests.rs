@@ -117,6 +117,24 @@ fn transition_samples_linearly_and_ends() {
 }
 
 #[test]
+fn logical_transition_targets_cover_the_mapped_physical_side() {
+	let mut h = Harness::new("");
+	let style = |bottom| {
+		style(&[
+			(P::WritingMode, "vertical-rl"),
+			(P::Direction, "rtl"),
+			(P::Transition, "margin-inline 1s linear"),
+			(P::MarginBottom, bottom),
+		])
+	};
+	h.restyle(style("0px"));
+	h.restyle(style("40px"));
+	h.at(500.0);
+	assert_eq!(h.value(P::MarginBottom), Some(Value::Length(Length::Px(20.0))));
+	assert_eq!(h.value(P::MarginLeft), None);
+}
+
+#[test]
 fn transition_delay_fills_backwards_and_zero_duration_skips() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[(P::Transition, "opacity .2s linear .1s"), (P::Opacity, "0")]));
@@ -251,6 +269,26 @@ fn keyframes_with_per_keyframe_easing() {
 	assert_close(h.opacity(), 0.5);
 	assert!(!h.at(1000.0));
 	assert_eq!(h.opacity(), None, "fill none drops the value at the end");
+}
+
+#[test]
+fn running_logical_keyframes_remap_without_restarting() {
+	let mut h = Harness::new(
+		"@keyframes k {
+			from { margin-left:12px; margin-inline-start:0px }
+			to { margin-left:12px; margin-inline-start:40px }
+		}",
+	);
+	let style = |direction| style(&[(P::Animation, "k 1s linear"), (P::Direction, direction)]);
+	h.restyle(style("ltr"));
+	h.at(250.0);
+	assert_eq!(h.value(P::MarginLeft), Some(Value::Length(Length::Px(10.0))));
+	assert_eq!(h.value(P::MarginRight), None);
+
+	h.restyle(style("rtl"));
+	h.at(500.0);
+	assert_eq!(h.value(P::MarginLeft), Some(Value::Length(Length::Px(12.0))));
+	assert_eq!(h.value(P::MarginRight), Some(Value::Length(Length::Px(20.0))));
 }
 
 #[test]

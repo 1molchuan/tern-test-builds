@@ -1,4 +1,4 @@
-use std::{convert::Infallible, num::NonZeroU32, ops::Range, sync::Arc};
+use std::{cell::RefCell, num::NonZeroU32, ops::Range, sync::Arc};
 
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
@@ -7,18 +7,245 @@ use stencil_path::{Path, StrokeStyle};
 use stencil_svg::{
 	MaskType, PaintOrder,
 	eval::{
-		self, Bounds, ClipStep, GradientKind, GradientStep, GroupKind, GroupStep, ImageStep,
-		MaskStep, PatternStep, Placement, PositionedGlyph, ResolvedFill, ResolvedFilter,
-		ResolvedStroke, ResourceKey, ShapeStep, Sink, StyleColor, TextStep,
+		self, Bounds, ClipStep, GradientStep, GroupKind, GroupStep, ImageStep, MaskStep, PatternStep,
+		Placement, PositionedGlyph, ResolvedFill, ResolvedFilter, ResolvedStroke, ResourceKey,
+		ShapeStep, Sink, StyleColor, TextStep,
 	},
 };
 use stencil_svg_gfx::emit::{self, Pattern};
 
-use super::{Emitter, host::Dom, mat4, shaper::LiveShaper};
-use crate::{NodeId, css::Property, gfx};
+use super::{
+	super::url_image::UrlImage,
+	Emitter,
+	host::{Dom, FrameImages},
+	mat4,
+	shaper::{Cursor, LiveShaper},
+};
+use crate::{
+	Document, NodeId,
+	css::{FilterFn, Property},
+	font_metrics::FontSource,
+	gfx,
+	tree::{FragmentReads, FragmentUse},
+};
 
-mod filters;
+pub(super) mod filters;
 mod glyphs;
+
+fn box_units(
+	doc: &Document,
+	node: NodeId,
+	border: Rect,
+) -> stencil_svg::units::UnitsContext<'static> {
+	let font_size = doc.node(node).style.computed.font_size();
+	stencil_svg::units::UnitsContext {
+		viewport: border.size(),
+		dpi: 96.0,
+		font_size,
+		root_font_size: doc.node(doc.root()).style.computed.font_size(),
+		x_height: font_size * 0.5,
+		font_style: None,
+		root_style: None,
+	}
+}
+
+fn evaluate_box<R>(
+	e: &mut Emitter<'_>,
+	scratch: &mut Scratch,
+	node: NodeId,
+	border: Rect,
+	reads: &FragmentReads,
+	evaluate: impl FnOnce(&eval::Evaluator<'_, Dom<'_>>, &mut Scratch, &mut LiveShaper<'_>, Rect) -> R,
+) -> R {
+	let cursor = Cursor::default();
+	e.texts.prepare(e.fonts);
+	let images = FrameImages::new(e.fonts, e.urls, e.renderer, e.gpu, e.frame);
+	let load = |href: &str| images.get(href);
+	let mut host = Dom::new(e.doc, node, e.svg_paths, &cursor, FontSource::Paint(&images.fonts))
+		.with_image_loader(&load)
+		.with_fragment_reads(reads);
+	host.box_resources = true;
+	let svg = eval::Evaluator::for_box(&host, node, box_units(e.doc, node, border));
+	let mut shaper =
+		LiveShaper { cache: e.texts, cursor: &cursor, fonts: Some(&images.fonts), frame: e.frame };
+	evaluate(&svg, scratch, &mut shaper, Rect::from_origin_size(Vec2::ZERO, border.size()))
+}
+
+fn with_scratch<R>(e: &mut Emitter<'_>, f: impl FnOnce(&mut Emitter<'_>, &mut Scratch) -> R) -> R {
+	let mut scratch = std::mem::take(e.svg_scratch);
+	let result = f(e, &mut scratch);
+	scratch.clear();
+	*e.svg_scratch = scratch;
+	result
+}
+
+fn coverage_scene(
+	e: &mut Emitter<'_>,
+	bounds: Rect,
+	luminance: bool,
+	draw: impl FnOnce(&mut Emitter<'_>),
+) -> Arc<gfx::Scene> {
+	let mut scene = gfx::Scene::new();
+	if bounds.is_empty() {
+		return Arc::new(scene);
+	}
+	std::mem::swap(e.scene, &mut scene);
+	e.scene.push_mask(bounds, gfx::BlendMode::Normal, luminance);
+	draw(e);
+	e.scene.pop_layer();
+	std::mem::swap(e.scene, &mut scene);
+	Arc::new(scene)
+}
+
+/// Evaluates the union of the clip's shapes and intersects its nested
+/// clips on the GPU. An empty but valid resource is transparent coverage.
+pub(in crate::paint) fn fragment_clip(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	id: &str,
+	border: Rect,
+) -> Option<Arc<gfx::Scene>> {
+	let reads = FragmentReads::default();
+	let result = with_scratch(e, |e, scratch| {
+		let i = evaluate_box(e, scratch, node, border, &reads, |svg, sink, shaper, bbox| {
+			svg.clip_for_box(sink, Some(shaper), id, bbox)
+		})?;
+		let clip = &scratch.clips[i];
+		let placement = Affine2::from_translation(border.origin());
+		let transform = placement * clip.step.transform;
+		let bounds = clip
+			.content
+			.bounds
+			.ink
+			.map_or(Rect::ZERO, |ink| ink.transform(&transform).outset(1.0));
+		let frame = Frame { world: Affine2::IDENTITY, visible: None };
+		Some(coverage_scene(e, bounds, false, |e| {
+			scratch.replay(e, clip.content, transform, frame);
+			if let Some(i) = clip.step.nested {
+				scratch.draw_clip(e, &scratch.clips[i], bounds, placement, frame);
+			}
+		}))
+	});
+	e.doc.record_fragment_reads(node, FragmentUse::Clip, reads);
+	result
+}
+
+/// Tests the same SVG clip (ignoring masks), in the native layer's space.
+pub(in crate::paint) fn fragment_clip_hit(
+	doc: &Document,
+	node: NodeId,
+	id: &str,
+	border: Rect,
+	point: Vec2,
+) -> Option<bool> {
+	let cursor = Cursor::default();
+	let mut host =
+		Dom::new(doc, node, &doc.paint.caches.svg_paths, &cursor, FontSource::Document(&doc.fonts));
+	host.box_resources = true;
+	let svg = eval::Evaluator::for_box(&host, node, box_units(doc, node, border));
+	let mut shaper =
+		LiveShaper { cache: &doc.paint.caches.texts, cursor: &cursor, fonts: None, frame: 0 };
+	let mut sink = eval::HitTestSink::new(point - border.origin());
+	let bbox = Rect::from_origin_size(Vec2::ZERO, border.size());
+	svg.clip_for_box(&mut sink, Some(&mut shaper), id, bbox)
+}
+
+/// Renders a mask source into alpha coverage. CSS `match-source` follows
+/// the definition's mask type; an explicit mode overrides only this source.
+pub(in crate::paint) fn fragment_mask(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	id: &str,
+	border: Rect,
+	luminance: Option<bool>,
+	reads: &FragmentReads,
+) -> Option<Arc<gfx::Scene>> {
+	with_scratch(e, |e, scratch| {
+		let i = evaluate_box(e, scratch, node, border, reads, |svg, sink, shaper, bbox| {
+			svg.mask_for_box(sink, Some(shaper), id, bbox)
+		})?;
+		let mask = &scratch.masks[i];
+		let placement = Affine2::from_translation(border.origin());
+		let bounds = mask.step.rect.transform(&placement);
+		let frame = Frame { world: Affine2::IDENTITY, visible: None };
+		let luminance = luminance.unwrap_or(mask.step.kind == MaskType::Luminance);
+		Some(coverage_scene(e, bounds, luminance, |e| {
+			scratch.draw_mask_content(e, mask, bounds, placement, frame);
+		}))
+	})
+}
+
+/// Converts a native CSS filter list. A list containing a URL uses the
+/// shared evaluator and produces no effect if any reference is invalid.
+/// Returns the required input allocation and the resolved output extent.
+pub(in crate::paint) fn fragment_filter(
+	e: &mut Emitter<'_>,
+	node: NodeId,
+	property: Property,
+	border: Rect,
+	bounds: Rect,
+	out: &mut Vec<gfx::Filter>,
+) -> (Rect, Option<Rect>) {
+	let style = &*e.doc.node(node).style.computed;
+	let list = super::super::convert::filter_list(style, property);
+	if !list.iter().any(|f| matches!(f, FilterFn::Url(_))) {
+		super::super::filters::filters(e, node, style, property, border.w, border.h, bounds, out);
+		return (bounds, None);
+	}
+	let reads = FragmentReads::default();
+	let resolved = with_scratch(e, |e, scratch| {
+		let filters = evaluate_box(e, scratch, node, border, &reads, |svg, sink, shaper, bbox| {
+			svg.filters_for_box(sink, Some(shaper), property, bbox)
+		});
+		let placement = Affine2::from_translation(border.origin());
+		let frame = Frame { world: Affine2::IDENTITY, visible: None };
+		let mut source = bounds.translate(-border.x, -border.y);
+		let mut allocation = source;
+		for filter in filters.iter().filter(|f| f.active(style)) {
+			allocation = allocation.union(&filter.input_bounds(source));
+			filter.emit(scratch, e, node, border.size(), source, placement, frame, out);
+			source = filter.output(style, border.size(), source);
+		}
+		(allocation.translate(border.x, border.y), Some(source.translate(border.x, border.y)))
+	});
+	let scope = if property == Property::Filter {
+		FragmentUse::Filter
+	} else {
+		FragmentUse::Backdrop
+	};
+	e.doc.record_fragment_reads(node, scope, reads);
+	resolved
+}
+
+/// Measures graph spill for ancestor raster and recording bounds.
+pub(in crate::paint) fn fragment_filter_bounds(
+	doc: &Document,
+	node: NodeId,
+	bounds: Rect,
+) -> Option<Rect> {
+	let n = doc.node(node);
+	let style = &*n.style.computed;
+	let property = Property::Filter;
+	let list = super::super::convert::filter_list(style, property);
+	if !list.iter().any(|f| matches!(f, FilterFn::Url(_))) {
+		return None;
+	}
+	let border = Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+	let cursor = Cursor::default();
+	let mut host =
+		Dom::new(doc, node, &doc.paint.caches.svg_paths, &cursor, FontSource::Document(&doc.fonts));
+	host.box_resources = true;
+	let svg = eval::Evaluator::for_box(&host, node, box_units(doc, node, border));
+	let mut sink = Scratch::default();
+	let filters = svg.filters_for_box(&mut sink, None, property, border);
+	let mut ink = bounds;
+	let mut has_graph = false;
+	for filter in filters.iter().filter(|f| f.active(style)) {
+		has_graph |= filter.has_graph();
+		ink = filter.output(style, border.size(), ink);
+	}
+	has_graph.then_some(ink)
+}
 
 /// Reusable arena for the live SVG sink's draws and resolved resources.
 ///
@@ -26,17 +253,21 @@ mod glyphs;
 /// drawing. Command lists concatenate in constant time without copying draws.
 #[derive(Default)]
 pub struct Scratch {
-	entries:   Vec<Entry>,
-	groups:    Vec<Group>,
-	shapes:    Vec<ShapeDraw>,
-	clips:     Vec<Clip>,
-	masks:     Vec<Mask>,
-	patterns:  Vec<Tile>,
-	glyphs:    Vec<PositionedGlyph>,
-	runs:      Vec<TextDraw>,
-	paints:    HashMap<ResourceKey<NodeId>, (Brush, f32)>,
-	clip_keys: HashMap<ResourceKey<NodeId>, usize>,
-	mask_keys: HashMap<ResourceKey<NodeId>, usize>,
+	entries:            Vec<Entry>,
+	groups:             Vec<Group>,
+	shapes:             Vec<ShapeDraw>,
+	images:             Vec<ImageStep<UrlImage>>,
+	clips:              Vec<Clip>,
+	masks:              Vec<Mask>,
+	patterns:           Vec<Tile>,
+	glyphs:             Vec<PositionedGlyph>,
+	shadow_glyphs:      RefCell<Vec<gfx::GlyphInstance>>,
+	decoration_shadows: Vec<glyphs::DecorationShadow>,
+	runs:               Vec<TextDraw>,
+	text_parts:         Vec<TextPart>,
+	paints:             HashMap<ResourceKey<NodeId>, (Brush, f32)>,
+	clip_keys:          HashMap<ResourceKey<NodeId>, usize>,
+	mask_keys:          HashMap<ResourceKey<NodeId>, usize>,
 }
 
 impl Scratch {
@@ -45,11 +276,14 @@ impl Scratch {
 		self.entries.clear();
 		self.groups.clear();
 		self.shapes.clear();
+		self.images.clear();
 		self.clips.clear();
 		self.masks.clear();
 		self.patterns.clear();
 		self.glyphs.clear();
 		self.runs.clear();
+		self.text_parts.clear();
+		self.decoration_shadows.clear();
 		self.paints.clear();
 		self.clip_keys.clear();
 		self.mask_keys.clear();
@@ -94,8 +328,11 @@ struct Entry {
 
 enum Op {
 	Shape(usize),
+	Image(usize),
 	Group(usize),
 	Text(usize),
+	TextShadow(usize),
+	DecorationShadow(usize),
 }
 
 /// A command list and its accumulated bounds.
@@ -112,7 +349,7 @@ pub(super) enum Brush {
 	/// A uniform color.
 	Solid(Rgba),
 	/// A gradient with its transform into the painted element's space.
-	Gradient { map: Affine2, kind: GradientKind, spread: gfx::Spread, stops: Arc<[gfx::Stop]> },
+	Gradient(gfx::Gradient),
 	/// A repeating tile indexed in the scratch arena.
 	Pattern { tile: usize, map: Affine2 },
 }
@@ -123,17 +360,10 @@ impl Brush {
 	fn native(&self, map: Affine2, opacity: f32) -> Option<gfx::Paint> {
 		Some(match self {
 			Self::Solid(color) => gfx::Paint::Solid(color.with_alpha(opacity)),
-			Self::Gradient { map: transform, kind, spread, stops } => {
-				let transform = map * *transform;
-				let stops = if opacity == 1.0 {
-					stops.clone()
-				} else {
-					stops
-						.iter()
-						.map(|stop| gfx::Stop { color: stop.color.fade(opacity), ..*stop })
-						.collect()
-				};
-				emit::gradient_paint(transform, *kind, *spread, stops)
+			Self::Gradient(gradient) => {
+				let mut gradient = gradient.faded(opacity);
+				gradient.pre_transform(map);
+				gfx::Paint::Gradient(gradient)
 			},
 			Self::Pattern { .. } => return None,
 		})
@@ -154,7 +384,7 @@ struct Tile {
 struct Clip {
 	step:    ClipStep<usize>,
 	content: Content,
-	inset:   bool,
+	basic:   bool,
 }
 struct Mask {
 	step:    MaskStep<usize>,
@@ -181,10 +411,17 @@ struct ShapeDraw {
 enum TextGeometry {
 	Glyphs(Range<usize>),
 	Outline(Path),
+	Parts(Range<usize>),
+}
+
+enum TextPart {
+	Outline(Path),
+	Color(glyphs::ColorDraw),
 }
 
 struct TextDraw {
 	geometry: TextGeometry,
+	ink:      crate::paint::text::TextInk,
 	face:     u32,
 	size:     f32,
 	fill:     Option<ResolvedFill<Brush>>,
@@ -233,20 +470,21 @@ impl Sink<Dom<'_>> for Scratch {
 		if step.opacity <= 0.0 {
 			bounds.ink = None;
 		}
-		if !step.filters.is_empty()
-			&& let Some(ink) = bounds.ink.as_mut()
-		{
+		let generates = step.filters.iter().any(filters::Filter::has_graph);
+		if step.opacity > 0.0 && !step.filters.is_empty() && (bounds.ink.is_some() || generates) {
 			let style = &host.doc.node(node).style.computed;
+			let mut ink = bounds.ink.unwrap_or(Rect::ZERO);
 			for filter in step.filters.iter().filter(|filter| filter.active(style)) {
-				*ink = filter.output(style, step.viewport, *ink);
+				ink = filter.output(style, step.viewport, ink);
 			}
+			bounds.ink = Some(ink);
 		}
 		let output_ink = bounds.ink;
 		if let Some(clip) = step.viewport_clip {
 			bounds.ink = bounds.ink.map(|ink| ink.intersect(&clip));
 		}
 		merge(&mut parent.bounds, map(bounds, step.placement.local));
-		if content.first.is_none() || step.opacity <= 0.0 {
+		if content.first.is_none() && !generates || step.opacity <= 0.0 {
 			return;
 		}
 		let layer_shape = !matches!(step.kind, GroupKind::Root | GroupKind::Anonymous)
@@ -286,8 +524,20 @@ impl Sink<Dom<'_>> for Scratch {
 		self.push(content, Op::Shape(index));
 	}
 
-	fn image(&mut self, _: &Dom<'_>, _: &mut Content, _: NodeId, step: ImageStep<Infallible>) {
-		match step.image {}
+	fn image(&mut self, _: &Dom<'_>, content: &mut Content, _: NodeId, step: ImageStep<UrlImage>) {
+		let rect = Rect::from_origin_size(Vec2::ZERO, step.size);
+		merge(
+			&mut content.bounds,
+			map(
+				Bounds { object: Some(rect), ink: step.visible.then_some(rect) },
+				step.placement.local,
+			),
+		);
+		if step.visible {
+			let index = self.images.len();
+			self.images.push(step);
+			self.push(content, Op::Image(index));
+		}
 	}
 
 	fn solid(&mut self, paint: StyleColor) -> Brush {
@@ -297,7 +547,8 @@ impl Sink<Dom<'_>> for Scratch {
 	fn place_paint(&mut self, mut paint: Brush, placement: Affine2) -> Option<Brush> {
 		match &mut paint {
 			Brush::Solid(_) => {},
-			Brush::Gradient { map, .. } | Brush::Pattern { map, .. } => *map = placement * *map,
+			Brush::Gradient(gradient) => gradient.pre_transform(placement),
+			Brush::Pattern { map, .. } => *map = placement * *map,
 		}
 		Some(paint)
 	}
@@ -312,7 +563,13 @@ impl Sink<Dom<'_>> for Scratch {
 				color:  color(stop.color).fade(stop.opacity),
 			})
 			.collect();
-		Brush::Gradient { map: step.transform, kind: step.kind, spread, stops }
+		Brush::Gradient(emit::gradient(
+			step.transform,
+			step.kind,
+			spread,
+			step.color_interpolation,
+			stops,
+		))
 	}
 
 	fn pattern(&mut self, _: &Dom<'_>, _: NodeId, step: PatternStep, content: Content) -> Brush {
@@ -333,7 +590,7 @@ impl Sink<Dom<'_>> for Scratch {
 		self.clips.push(Clip {
 			step,
 			content,
-			inset: host.doc.node(node).tag() != Some(crate::Tag::ClipPath),
+			basic: host.doc.node(node).tag() != Some(crate::Tag::SvgElement(eval::Element::ClipPath)),
 		});
 		index
 	}
@@ -347,9 +604,41 @@ impl Sink<Dom<'_>> for Scratch {
 	fn filter(
 		&mut self,
 		_: &Dom<'_>,
-		filter: ResolvedFilter<NodeId, Infallible, Content>,
+		filter: ResolvedFilter<NodeId, <Dom<'_> as eval::Host>::Image, Content>,
 	) -> Self::Filter {
 		filters::lower(filter)
+	}
+
+	fn cached_filter(
+		&self,
+		host: &Dom<'_>,
+		key: ResourceKey<NodeId>,
+	) -> Option<(Self::Filter, Rect)> {
+		host.cached_filter(key)
+	}
+
+	fn cache_filter(
+		&mut self,
+		host: &Dom<'_>,
+		key: ResourceKey<NodeId>,
+		resolved: &(Self::Filter, Rect),
+	) {
+		host.cache_filter(key, resolved);
+	}
+
+	fn defer_filter_images(&self) -> bool {
+		true
+	}
+
+	fn filter_image_bindings<'a>(
+		&self,
+		filter: &'a Self::Filter,
+	) -> &'a [eval::FilterImageBinding<NodeId>] {
+		filter.image_bindings()
+	}
+
+	fn bind_filter_images(&mut self, filter: &mut Self::Filter, images: filters::ImageBindings) {
+		filter.bind_images(images);
 	}
 
 	fn url_filter(&mut self, host: &Dom<'_>, id: &str) -> Option<Self::Filter> {
@@ -412,6 +701,31 @@ impl Sink<Dom<'_>> for Scratch {
 	}
 }
 
+fn draw_image(e: &mut Emitter<'_>, step: &ImageStep<UrlImage>, parents: Affine2, frame: Frame) {
+	let transform = parents * step.placement.local;
+	let rect = Rect::from_origin_size(Vec2::ZERO, step.size);
+	if frame
+		.visible
+		.is_some_and(|clip| !clip.intersects(&rect.transform(&(frame.world * transform))))
+	{
+		return;
+	}
+	let sampling = step.rendering.sampling();
+	let x = transform.matrix2.x_axis;
+	let y = transform.matrix2.y_axis;
+	if x.y == 0.0 && y.x == 0.0 && x.x > 0.0 && y.y > 0.0 {
+		step
+			.image
+			.draw(e.scene, rect.transform(&transform), sampling);
+	} else if transform.inverse().is_finite() {
+		let mut layer = gfx::Layer::new(rect);
+		layer.transform = mat4(&transform);
+		e.scene.push_layer(layer);
+		step.image.draw(e.scene, rect, sampling);
+		e.scene.pop_layer();
+	}
+}
+
 fn merge(to: &mut Bounds, from: Bounds) {
 	if let Some(r) = from.object {
 		to.object = Some(to.object.map_or(r, |old| old.union(&r)));
@@ -470,7 +784,12 @@ impl Scratch {
 						1.0,
 					);
 				},
-				Op::Text(i) => self.draw_text(e, &self.runs[i], m, frame),
+				Op::Text(i) => self.draw_text(e, &self.runs[i], m, frame, false),
+				Op::TextShadow(i) => self.draw_text(e, &self.runs[i], m, frame, true),
+				Op::DecorationShadow(i) => {
+					self.draw_decoration_shadow(e, &self.decoration_shadows[i], m, frame);
+				},
+				Op::Image(i) => draw_image(e, &self.images[i], m, frame),
 			}
 		}
 	}
@@ -482,8 +801,8 @@ impl Scratch {
 			return;
 		}
 		let clip = step.clip.map(|i| &self.clips[i]);
-		let inset = clip.filter(|c| c.inset).and_then(|c| self.single_clip(c));
-		let mask_clip = clip.filter(|_| inset.is_none());
+		let basic = clip.filter(|c| c.basic).and_then(|c| self.single_clip(c));
+		let mask_clip = clip.filter(|_| basic.is_none());
 		let blend = emit::eval_blend(step.blend);
 		let doc = e.doc;
 		let style = &*doc.node(*node).style.computed;
@@ -494,12 +813,14 @@ impl Scratch {
 		let has_filters = has_backdrop || filters().next().is_some();
 		let look = super::super::look::Look::of_node(e.doc.node(*node));
 		let inside = !matches!(step.kind, GroupKind::Root | GroupKind::Anonymous) && !step.clip_only;
-		let local = inside && (look.local_space || has_backdrop);
+		let graph = filters().any(filters::Filter::has_graph);
+		let local =
+			graph || basic.is_some() && has_filters || inside && (look.local_space || has_backdrop);
 		let effects = mask_clip.is_some() || step.mask.is_some();
 		let opacity = step.opacity;
 		let bounds = content.bounds.ink;
 		let folded = opacity < 1.0 && !has_filters && !effects && !local && blend == gfx::BlendMode::Normal
-			&& !step.isolate && step.viewport_clip.is_none() && inset.is_none()
+			&& !step.isolate && step.viewport_clip.is_none() && basic.is_none()
 			&& content.first == content.last && content.first.is_some_and(|id| {
 				matches!(self.entries[idx(id)].op, Op::Shape(i) if self.shapes[i].stroke.is_none() || self.shapes[i].fill.is_none())
 			});
@@ -527,15 +848,19 @@ impl Scratch {
 			|| opacity < 1.0
 			|| blend != gfx::BlendMode::Normal
 			|| step.isolate;
-		let Some(source) = bounds else { return };
+		let Some(source) = bounds.or_else(|| graph.then_some(Rect::ZERO)) else {
+			return;
+		};
 		let padded = |r: Rect, m| r.transform(&m).outset(1.0);
 		let inner = if local { Affine2::IDENTITY } else { m };
-		let frame = if local {
-			Frame { world: frame.world * m, ..frame }
-		} else {
-			frame
+		let frame = Frame {
+			world:   if local { frame.world * m } else { frame.world },
+			// A spatial graph may move or repeat ink outside the output view.
+			visible: if graph { None } else { frame.visible },
 		};
-		let source_bounds = padded(source, inner);
+		let allocation =
+			filters().fold(source, |bounds, filter| bounds.union(&filter.input_bounds(source)));
+		let source_bounds = padded(allocation, inner);
 		let mut outer_bounds = source_bounds;
 		if need_layer {
 			outer_bounds = padded(output_ink.unwrap_or(source), inner);
@@ -550,9 +875,24 @@ impl Scratch {
 			if local {
 				layer.transform = mat4(&m);
 			}
+			if let Some((path, rule, transform)) = basic {
+				let clip_transform = inner * transform;
+				let path = if clip_transform == Affine2::IDENTITY {
+					Some(path.clone())
+				} else {
+					path.transformed(&clip_transform)
+				};
+				layer.output_clip = path.map(|path| gfx::LayerOutputClip::Path(path, rule));
+				if !separate_filter {
+					layer.backdrop_scope = gfx::BackdropScope::Isolate;
+				}
+			}
 			if separate_filter {
 				e.scene.push_layer(layer);
 				layer = gfx::Layer::new(source_bounds);
+				if basic.is_some() {
+					layer.backdrop_scope = gfx::BackdropScope::Isolate;
+				}
 			}
 			if inside && look.shape.is_some() {
 				layer.shape = super::super::filters::layer_shape(
@@ -564,12 +904,21 @@ impl Scratch {
 				);
 			}
 			for filter in filters() {
-				filter.emit(e, *node, step.viewport, source, inner, &mut layer.filters);
+				filter.emit(self, e, *node, step.viewport, source, inner, frame, &mut layer.filters);
 			}
 			if has_backdrop {
 				let border = Rect::from_origin_size(Vec2::ZERO, step.viewport);
 				for filter in backdrop() {
-					filter.emit(e, *node, step.viewport, border, inner, &mut layer.backdrop);
+					filter.emit(
+						self,
+						e,
+						*node,
+						step.viewport,
+						border,
+						inner,
+						frame,
+						&mut layer.backdrop,
+					);
 				}
 				if !layer.backdrop.is_empty() {
 					layer.backdrop_shape =
@@ -578,7 +927,8 @@ impl Scratch {
 			}
 			e.scene.push_layer(layer);
 		}
-		if let Some((path, rule, transform)) = inset {
+		let direct_clip = !need_layer && basic.is_some();
+		if direct_clip && let Some((path, rule, transform)) = basic {
 			e.scene.push_path_clip(path, rule, inner * transform);
 		}
 		let body_frame = if let Some(rect) = step.viewport_clip {
@@ -591,7 +941,7 @@ impl Scratch {
 		if step.viewport_clip.is_some() {
 			e.scene.pop_clip();
 		}
-		if inset.is_some() {
+		if direct_clip {
 			e.scene.pop_clip();
 		}
 		if effects && has_filters {
@@ -620,7 +970,8 @@ impl Scratch {
 	}
 
 	fn draw_clip(&self, e: &mut Emitter<'_>, clip: &Clip, bounds: Rect, m: Affine2, frame: Frame) {
-		emit::push_mask(e.scene, bounds, false);
+		e.scene
+			.push_mask(bounds, gfx::BlendMode::DestinationIn, false);
 		self.replay(e, clip.content, m * clip.step.transform, frame);
 		if let Some(i) = clip.step.nested {
 			self.draw_clip(e, &self.clips[i], bounds, m, frame);
@@ -629,7 +980,23 @@ impl Scratch {
 	}
 
 	fn draw_mask(&self, e: &mut Emitter<'_>, mask: &Mask, bounds: Rect, m: Affine2, frame: Frame) {
-		emit::push_mask(e.scene, bounds, mask.step.kind == MaskType::Luminance);
+		e.scene.push_mask(
+			bounds,
+			gfx::BlendMode::DestinationIn,
+			mask.step.kind == MaskType::Luminance,
+		);
+		self.draw_mask_content(e, mask, bounds, m, frame);
+		e.scene.pop_layer();
+	}
+
+	fn draw_mask_content(
+		&self,
+		e: &mut Emitter<'_>,
+		mask: &Mask,
+		bounds: Rect,
+		m: Affine2,
+		frame: Frame,
+	) {
 		let region = mask.step.rect;
 		if region.transform(&m).intersects(&bounds) {
 			emit::push_rect_clip(e.scene, region, m);
@@ -639,7 +1006,6 @@ impl Scratch {
 			}
 			e.scene.pop_clip();
 		}
-		e.scene.pop_layer();
 	}
 
 	#[expect(

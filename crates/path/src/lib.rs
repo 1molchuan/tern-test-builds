@@ -17,9 +17,13 @@ use std::{
 
 use stencil_math::{Affine2, Rect, Vec2};
 
+mod data;
+mod decoration;
 mod storage;
 mod trim;
 
+pub use data::PathData;
+pub use decoration::{DecorationGeometry, DecorationLine, DecorationStyle};
 use storage::Retained;
 
 /// One absolute path segment.
@@ -89,6 +93,58 @@ pub struct StrokeStyle {
 	/// Dash intervals (on, off, …) and the offset into them. An invalid
 	/// pattern (odd count, negative interval, zero sum) strokes solid.
 	pub dash:        Option<(Arc<[f32]>, f32)>,
+}
+
+impl StrokeStyle {
+	/// Whether all stroke inputs have exactly the same representation.
+	pub fn eq_bits(&self, other: &Self) -> bool {
+		self.width.to_bits() == other.width.to_bits()
+			&& self.cap == other.cap
+			&& self.join == other.join
+			&& self.miter_limit.to_bits() == other.miter_limit.to_bits()
+			&& match (&self.dash, &other.dash) {
+				(None, None) => true,
+				(Some((a, offset_a)), Some((b, offset_b))) => {
+					offset_a.to_bits() == offset_b.to_bits()
+						&& (Arc::ptr_eq(a, b)
+							|| a.len() == b.len()
+								&& a
+									.iter()
+									.zip(b.iter())
+									.all(|(a, b)| a.to_bits() == b.to_bits()))
+				},
+				_ => false,
+			}
+	}
+
+	/// The stroke as used by the shared path stroker.
+	pub fn skia_stroke(&self) -> tiny_skia_path::Stroke {
+		let mut stroke = self.solid_skia_stroke();
+		stroke.dash = self.dash.as_ref().and_then(|(intervals, offset)| {
+			tiny_skia_path::StrokeDash::new(intervals.to_vec(), *offset)
+		});
+		stroke
+	}
+
+	const fn solid_skia_stroke(&self) -> tiny_skia_path::Stroke {
+		use tiny_skia_path::{LineCap as Cap, LineJoin as Join, Stroke};
+		Stroke {
+			width:       self.width,
+			miter_limit: self.miter_limit,
+			line_cap:    match self.cap {
+				LineCap::Butt => Cap::Butt,
+				LineCap::Round => Cap::Round,
+				LineCap::Square => Cap::Square,
+			},
+			line_join:   match self.join {
+				LineJoin::Miter => Join::Miter,
+				LineJoin::MiterClip => Join::MiterClip,
+				LineJoin::Round => Join::Round,
+				LineJoin::Bevel => Join::Bevel,
+			},
+			dash:        None,
+		}
+	}
 }
 
 impl Default for StrokeStyle {
@@ -183,15 +239,20 @@ impl PathBuilder {
 	/// Returns a closed circle, or `None` if its radius is not positive
 	/// or a point would not be finite.
 	pub fn from_circle(center: Vec2, radius: f32) -> Option<Path> {
-		if radius <= 0.0 || !(2.0 * radius).is_finite() {
+		Self::from_ellipse(center, Vec2::splat(radius))
+	}
+
+	/// Returns a closed ellipse, or `None` for zero area or non-finite bounds.
+	pub fn from_ellipse(center: Vec2, radii: Vec2) -> Option<Path> {
+		if !(radii.x > 0.0 && radii.y > 0.0 && (radii * 2.0).is_finite()) {
 			return None;
 		}
-		let lo = center - Vec2::splat(radius);
-		let hi = center + Vec2::splat(radius);
+		let lo = center - radii;
+		let hi = center + radii;
 		if !(lo.x < hi.x && lo.y < hi.y) {
 			return None;
 		}
-		let segs = ellipse_contour(center, radius, radius);
+		let segs = ellipse_contour(center, radii.x, radii.y);
 		Retained::collect(segs.len(), segs.into_iter()).map(Path)
 	}
 
@@ -228,114 +289,7 @@ impl PathBuilder {
 	/// Appends the segments of path data `d`. Parsing stops at the first error,
 	/// keeping what came before (SVG error handling).
 	pub fn parse(&mut self, d: &str) {
-		let mut s = Scanner { b: d.as_bytes(), i: 0 };
-		let mut cmd = 0u8;
-		let mut cur = Vec2::ZERO;
-		let mut start = Vec2::ZERO;
-		// Reflection sources for S/T.
-		let mut last_cubic: Option<Vec2> = None;
-		let mut last_quad: Option<Vec2> = None;
-		loop {
-			s.skip_ws();
-			let Some(&c) = s.b.get(s.i) else {
-				break;
-			};
-			if c.is_ascii_alphabetic() {
-				cmd = c;
-				s.i += 1;
-			} else if cmd == 0
-				|| matches!(cmd, b'Z' | b'z')
-				|| !(c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.'))
-			{
-				break;
-			} else if cmd == b'M' {
-				cmd = b'L';
-			} else if cmd == b'm' {
-				cmd = b'l';
-			}
-			let rel = cmd.is_ascii_lowercase();
-			let base = if rel { cur } else { Vec2::ZERO };
-			let mut cubic_ctrl = None;
-			let mut quad_ctrl = None;
-			let ok = match cmd.to_ascii_uppercase() {
-				b'Z' => {
-					self.segs.push(Seg::Close);
-					cur = start;
-					true
-				},
-				b'M' => s.point().is_some_and(|p| {
-					cur = base + p;
-					start = cur;
-					self.segs.push(Seg::Move(cur));
-					true
-				}),
-				b'L' => s.point().is_some_and(|p| {
-					cur = base + p;
-					self.segs.push(Seg::Line(cur));
-					true
-				}),
-				b'H' => s.number().is_some_and(|x| {
-					cur.x = if rel { cur.x + x } else { x };
-					self.segs.push(Seg::Line(cur));
-					true
-				}),
-				b'V' => s.number().is_some_and(|y| {
-					cur.y = if rel { cur.y + y } else { y };
-					self.segs.push(Seg::Line(cur));
-					true
-				}),
-				b'C' if let (Some(a), Some(b), Some(p)) = (s.point(), s.point(), s.point()) => {
-					let (a, b, p) = (base + a, base + b, base + p);
-					self.segs.push(Seg::Cubic(a, b, p));
-					cubic_ctrl = Some(b);
-					cur = p;
-					true
-				},
-				b'S' if let (Some(b), Some(p)) = (s.point(), s.point()) => {
-					let a = last_cubic.map_or(cur, |c| cur * 2.0 - c);
-					let (b, p) = (base + b, base + p);
-					self.segs.push(Seg::Cubic(a, b, p));
-					cubic_ctrl = Some(b);
-					cur = p;
-					true
-				},
-				b'Q' if let (Some(a), Some(p)) = (s.point(), s.point()) => {
-					let (a, p) = (base + a, base + p);
-					self.segs.push(Seg::Quad(a, p));
-					quad_ctrl = Some(a);
-					cur = p;
-					true
-				},
-				b'T' => s.point().is_some_and(|p| {
-					let a = last_quad.map_or(cur, |c| cur * 2.0 - c);
-					let p = base + p;
-					self.segs.push(Seg::Quad(a, p));
-					quad_ctrl = Some(a);
-					cur = p;
-					true
-				}),
-				b'A'
-					if let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(p)) =
-						(s.number(), s.number(), s.number(), s.flag(), s.flag(), s.point()) =>
-				{
-					let p = base + p;
-					self.arc(cur, p, rx, ry, rot, large, sweep);
-					cur = p;
-					true
-				},
-				_ => false,
-			};
-			if !ok {
-				break;
-			}
-			if !matches!(self.segs.first(), Some(Seg::Move(_))) {
-				// Path data must begin with a moveto.
-				self.segs.clear();
-				break;
-			}
-			last_cubic = cubic_ctrl;
-			last_quad = quad_ctrl;
-		}
+		data::parse_into(d, self);
 	}
 
 	/// Appends an elliptical arc from `from` to `to` as cubics (SVG 1.1 F.6
@@ -604,6 +558,17 @@ impl From<&Path> for PathBuilder {
 	}
 }
 
+/// Simple orthogonal contours that a renderer can scan without tessellation.
+#[derive(Clone, Copy, Debug)]
+pub enum AxisPath {
+	/// Closed rectangle, from its minimum to its maximum coordinate.
+	Rect(Vec2, Vec2),
+	/// Open horizontal or vertical line, in path order.
+	Line(Vec2, Vec2),
+	/// A single contour of horizontal and vertical lines.
+	Orthogonal,
+}
+
 /// An immutable outline shared by reference count across renderers.
 #[derive(Clone)]
 pub struct Path(Arc<Retained>);
@@ -624,6 +589,43 @@ impl fmt::Debug for Path {
 }
 
 impl Path {
+	/// Detects a single rectangle, axis-aligned line, or orthogonal contour.
+	pub fn axis_path(&self) -> Option<AxisPath> {
+		let orthogonal = |a: Vec2, b: Vec2| a != b && (a.x == b.x || a.y == b.y);
+		match self.segs() {
+			[Seg::Move(a), Seg::Line(b)] if orthogonal(*a, *b) => return Some(AxisPath::Line(*a, *b)),
+			[Seg::Move(a), Seg::Line(b), Seg::Line(c), Seg::Line(d), Seg::Close]
+			| [Seg::Move(a), Seg::Line(b), Seg::Line(c), Seg::Line(d), Seg::Line(_), Seg::Close]
+				if self.segs().len() == 5 || matches!(self.segs()[4], Seg::Line(p) if p == *a) =>
+			{
+				let horizontal_first = a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x;
+				let vertical_first = a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y;
+				if (horizontal_first || vertical_first) && a.x != c.x && a.y != c.y {
+					return Some(AxisPath::Rect(a.min(*c), a.max(*c)));
+				}
+			},
+			_ => {},
+		}
+		match self.segs() {
+			[Seg::Move(first), rest @ ..] if !rest.is_empty() => {
+				let mut last = *first;
+				for (i, segment) in rest.iter().enumerate() {
+					let to = match *segment {
+						Seg::Line(to) => to,
+						Seg::Close if i + 1 == rest.len() => *first,
+						_ => return None,
+					};
+					if last.x != to.x && last.y != to.y {
+						return None;
+					}
+					last = to;
+				}
+				Some(AxisPath::Orthogonal)
+			},
+			_ => None,
+		}
+	}
+
 	/// Borrows the absolute segments in drawing order.
 	pub fn segs(&self) -> &[Seg] {
 		&self.0.segs
@@ -642,6 +644,46 @@ impl Path {
 	/// Returns the bounds of the curves, excluding off-curve control points.
 	pub fn tight_bounds(&self) -> Rect {
 		hull_rect(tight_hull(self.segs()).expect("retained paths contain finite points"))
+	}
+
+	/// Converts this path to the common stroker and renderer's geometry.
+	pub fn skia_outline(&self) -> Option<tiny_skia_path::Path> {
+		let segs = self.segs();
+		let points = segs
+			.iter()
+			.map(|s| match s {
+				Seg::Move(_) | Seg::Line(_) => 1,
+				Seg::Quad(..) => 2,
+				Seg::Cubic(..) => 3,
+				Seg::Close => 0,
+			})
+			.sum();
+		let mut out = tiny_skia_path::PathBuilder::with_capacity(segs.len(), points);
+		for &seg in segs {
+			match seg {
+				Seg::Move(p) => out.move_to(p.x, p.y),
+				Seg::Line(p) => out.line_to(p.x, p.y),
+				Seg::Quad(c, p) => out.quad_to(c.x, c.y, p.x, p.y),
+				Seg::Cubic(a, b, p) => out.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y),
+				Seg::Close => out.close(),
+			}
+		}
+		out.finish()
+	}
+
+	/// Tight bounds of the continuous stroke outline mapped through `m`.
+	/// Dash gaps do not affect a geometric stroke bounding box.
+	pub fn stroke_bounds(&self, style: &StrokeStyle, m: Affine2) -> Option<Rect> {
+		let mut outline = self
+			.skia_outline()?
+			.stroke(&style.solid_skia_stroke(), 1.0)?;
+		if m != Affine2::IDENTITY {
+			let [sx, ky, kx, sy, tx, ty] = m.to_cols_array();
+			outline =
+				outline.transform(tiny_skia_path::Transform::from_row(sx, ky, kx, sy, tx, ty))?;
+		}
+		let bounds = outline.compute_tight_bounds()?;
+		Some(Rect::new(bounds.x(), bounds.y(), bounds.width(), bounds.height()))
 	}
 
 	/// Maps the outline through `m`, returning `None` if a point is no longer
@@ -1153,15 +1195,61 @@ const F32_MANTISSA_LIMIT: u32 = 1 << f32::MANTISSA_DIGITS;
 // Each power is exact: even at 10^10 its odd factor (5^10) fits in 24 bits.
 const F32_POW10: [f32; 11] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
 
-fn decimal_digits(bytes: &[u8], i: &mut usize, value: &mut u32) -> usize {
-	let start = *i;
-	while let Some(&digit @ b'0'..=b'9') = bytes.get(*i) {
-		if *value < F32_MANTISSA_LIMIT {
-			*value = *value * 10 + u32::from(digit - b'0');
-		}
-		*i += 1;
+#[derive(Clone, Copy)]
+struct ScanCursor<'a> {
+	bytes: &'a [u8],
+	i:     usize,
+	byte:  u8,
+}
+
+impl<'a> ScanCursor<'a> {
+	fn new(bytes: &'a [u8], i: usize) -> Self {
+		// NUL, like end of input, never belongs to a number or separator.
+		Self { bytes, i, byte: bytes.get(i).copied().unwrap_or_default() }
 	}
-	*i - start
+
+	fn advance(&mut self) {
+		*self = Self::new(self.bytes, self.i + 1);
+	}
+
+	fn skip_ws(&mut self) {
+		while self.byte.is_ascii_whitespace() {
+			self.advance();
+		}
+	}
+
+	fn skip_sep(&mut self) {
+		self.skip_ws();
+		if self.byte == b',' {
+			self.advance();
+			self.skip_ws();
+		}
+	}
+
+	fn sign(&mut self) -> bool {
+		let negative = self.byte == b'-';
+		if negative || self.byte == b'+' {
+			self.advance();
+		}
+		negative
+	}
+
+	#[inline]
+	fn digits(&mut self, mut value: u32) -> u32 {
+		while value < F32_MANTISSA_LIMIT {
+			let digit = u32::from(self.byte).wrapping_sub(u32::from(b'0'));
+			if digit > 9 {
+				return value;
+			}
+			value = value * 10 + digit;
+			self.advance();
+		}
+		// Once too large for the exact conversion, just find the token end.
+		while self.byte.is_ascii_digit() {
+			self.advance();
+		}
+		value
+	}
 }
 
 fn small_decimal(mantissa: u32, exponent: u32, exp_negative: bool, fraction: usize) -> Option<f32> {
@@ -1198,62 +1286,65 @@ pub struct Scanner<'a> {
 impl Scanner<'_> {
 	/// Skips white space.
 	pub fn skip_ws(&mut self) {
-		while self.b.get(self.i).is_some_and(u8::is_ascii_whitespace) {
-			self.i += 1;
-		}
+		let mut cursor = ScanCursor::new(self.b, self.i);
+		cursor.skip_ws();
+		self.i = cursor.i;
 	}
 
 	/// Skips white space and at most one comma.
 	pub fn skip_sep(&mut self) {
-		self.skip_ws();
-		if self.b.get(self.i) == Some(&b',') {
-			self.i += 1;
-			self.skip_ws();
-		}
+		let mut cursor = ScanCursor::new(self.b, self.i);
+		cursor.skip_sep();
+		self.i = cursor.i;
 	}
 
 	/// One number (`-1.5e3`, `.5`, `+2`), then a separator.
 	pub fn number(&mut self) -> Option<f32> {
-		self.skip_ws();
-		let start = self.i;
-		let b = self.b;
-		let mut i = start;
-		let negative = b.get(i) == Some(&b'-');
-		if negative || b.get(i) == Some(&b'+') {
-			i += 1;
-		}
-		let mut mantissa = 0;
-		let int = decimal_digits(b, &mut i, &mut mantissa);
-		let fraction = if b.get(i) == Some(&b'.') {
-			i += 1;
-			decimal_digits(b, &mut i, &mut mantissa)
+		let mut cursor = ScanCursor::new(self.b, self.i);
+		cursor.skip_ws();
+		let start = cursor.i;
+		let negative = cursor.sign();
+		let int_start = cursor.i;
+		let mut mantissa = cursor.digits(0);
+		let has_int = cursor.i != int_start;
+		let fraction = if cursor.byte == b'.' {
+			cursor.advance();
+			let frac_start = cursor.i;
+			mantissa = cursor.digits(mantissa);
+			cursor.i - frac_start
 		} else {
 			0
 		};
-		if int == 0 && fraction == 0 {
+		if !has_int && fraction == 0 {
+			self.i = start;
 			return None;
 		}
 		let mut exponent = 0;
 		let mut exp_negative = false;
-		if matches!(b.get(i), Some(b'e' | b'E')) {
-			let mut j = i + 1;
-			exp_negative = b.get(j) == Some(&b'-');
-			if exp_negative || b.get(j) == Some(&b'+') {
-				j += 1;
-			}
-			if decimal_digits(b, &mut j, &mut exponent) != 0 {
-				i = j;
+		if matches!(cursor.byte, b'e' | b'E') {
+			let mut exp = cursor;
+			exp.advance();
+			exp_negative = exp.sign();
+			let exp_start = exp.i;
+			exponent = exp.digits(0);
+			if exp.i != exp_start {
+				cursor = exp;
 			}
 		}
 		let v = if let Some(v) = small_decimal(mantissa, exponent, exp_negative, fraction) {
 			if negative { -v } else { v }
 		} else {
+			// If conversion fails, only the leading whitespace was consumed.
+			self.i = start;
 			// Scanner accepts arbitrary bytes, but the token just scanned is
 			// ASCII.
-			from_utf8(&b[start..i]).ok()?.parse::<f32>().ok()?
+			from_utf8(&cursor.bytes[start..cursor.i])
+				.ok()?
+				.parse::<f32>()
+				.ok()?
 		};
-		self.i = i;
-		self.skip_sep();
+		cursor.skip_sep();
+		self.i = cursor.i;
 		v.is_finite().then_some(v)
 	}
 
@@ -1327,6 +1418,9 @@ mod tests {
 			"16777215",
 			"16777216",
 			"16777217",
+			"1677721.5",
+			"1677721.6",
+			"1677721609.125",
 			"16777215e10",
 			"16777215e-10",
 			"16777215e11",
@@ -1354,13 +1448,30 @@ mod tests {
 			("  +1.25e2 \t, -5", "+1.25e2", 13),
 			(" .e1", ".", 1),
 			(" +", "+", 1),
+			(" \t-.\x0c,1", "-.", 2),
+			("1,\t,.25", "1", 3),
+			("1 \x0b,2", "1", 2),
+			("1\tsuffix", "1", 2),
+			("1\0,2", "1", 1),
+			(" 1e500 , \t,", "1e500", 10),
 		] {
 			assert_number_bits(input, token, consumed);
 		}
 	}
 
 	#[test]
+	fn number_fallback_stops_before_malformed_exponent_in_byte_input() {
+		let mut s = Scanner { b: b"\xff\t-16777216e+\xff", i: 1 };
+		assert_eq!(s.number().map(f32::to_bits), Some((-16_777_216.0_f32).to_bits()));
+		assert_eq!(s.i, 11);
+		assert_eq!(s.number(), None);
+		assert_eq!(s.i, 11);
+	}
+
+	#[test]
 	fn number_bits_match_standard_parser_for_varied_decimals() {
+		use std::fmt::Write as _;
+
 		let mut state = 0xd192_ed03_u32;
 		let mut next = || {
 			state ^= state << 13;
@@ -1368,25 +1479,51 @@ mod tests {
 			state ^= state << 5;
 			state
 		};
+		let heads = ["", " ", "\t\r\n\x0c"];
+		let tails = [
+			("", ""),
+			("", "-7"),
+			("", "e+."),
+			(" ", "e-"),
+			(" \t,\n", ",2"),
+			("\x0c", "\x0b,"),
+			(",", "\0"),
+			("", "é2"),
+		];
 		for i in 0..4096 {
-			let width = if i % 2 == 0 {
-				next() % 6
-			} else {
-				next() % 32 + 1
-			};
-			let exp = if i % 2 == 0 {
-				(next() % 25) as i32 - 12
-			} else {
-				(next() % 121) as i32 - 60
+			let (int_width, fraction_width) = match i % 4 {
+				0 => (next() % 5 + 1, Some(next() % 6)),
+				1 => (next() % 32 + 1, None),
+				2 => (0, Some(next() % 32 + 1)),
+				_ => (next() % 32 + 1, Some(next() % 32)),
 			};
 			let sign = ["", "-", "+"][(next() % 3) as usize];
-			let int = next() % 100;
-			let mut fraction = String::new();
-			for _ in 0..width {
-				fraction.push(char::from(b'0' + (next() % 10) as u8));
+			let mut token = String::from(sign);
+			for _ in 0..int_width {
+				token.push(char::from(b'0' + (next() % 10) as u8));
 			}
-			let token = format!("{sign}{int}.{fraction}e{exp:+}");
-			assert_number_bits(&token, &token, token.len());
+			if let Some(width) = fraction_width {
+				token.push('.');
+				for _ in 0..width {
+					token.push(char::from(b'0' + (next() % 10) as u8));
+				}
+			}
+			if next() % 3 != 0 {
+				let exp = if i % 4 == 0 {
+					(next() % 25) as i32 - 12
+				} else {
+					(next() % 121) as i32 - 60
+				};
+				if next() % 2 == 0 {
+					write!(token, "e{exp}").unwrap();
+				} else {
+					write!(token, "E{exp:+}").unwrap();
+				}
+			}
+			let head = heads[next() as usize % heads.len()];
+			let (separator, tail) = tails[next() as usize % tails.len()];
+			let input = format!("{head}{token}{separator}{tail}");
+			assert_number_bits(&input, &token, head.len() + token.len() + separator.len());
 		}
 	}
 

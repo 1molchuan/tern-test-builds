@@ -56,7 +56,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_math::{Mat4, Vec2};
+use stencil_math::{Affine2, Mat4, Vec2};
 
 use crate::{ComputedStyle, Document, InlinePaintCx, NodeId, PaintCx, css::Property, gfx, text};
 
@@ -214,8 +214,9 @@ pub trait ElementExtension: Any {
 
 	/// While it reaches: fills `out` (cleared first) with an effect per
 	/// glyph of `run`, a shaped run of text span `span` in a paragraph of
-	/// IFC root `holder` at `inline` (holder border-box px) on the line whose
-	/// baseline is `baseline` below it; `false` paints the run as shaped.
+	/// IFC root `holder`. `pens` maps glyph origins `(glyph.x, glyph.y)`
+	/// from the paragraph's inline/block axes to holder border-box px;
+	/// `false` paints the run as shaped.
 	/// `memo` is the span's, kept with its retained paint across builds.
 	fn run_effects(
 		&self,
@@ -224,8 +225,7 @@ pub trait ElementExtension: Any {
 		_span: NodeId,
 		_memo: &mut SpanMemo,
 		_run: &text::GlyphRun,
-		_inline: Vec2,
-		_baseline: f32,
+		_pens: Affine2,
 		_out: &mut Vec<gfx::GlyphEffect>,
 	) -> bool {
 		false
@@ -697,15 +697,13 @@ pub(crate) fn run_effects(
 	span: NodeId,
 	memo: &mut SpanMemo,
 	run: &text::GlyphRun,
-	inline: Vec2,
-	baseline: f32,
+	pens: Affine2,
 	out: &mut Vec<gfx::GlyphEffect>,
 ) -> bool {
 	let reach = doc.extensions.reach;
 	reach != 0
-		&& bits(reach).any(|i| {
-			doc.extensions.slots[i].run_effects(doc, holder, span, memo, run, inline, baseline, out)
-		})
+		&& bits(reach)
+			.any(|i| doc.extensions.slots[i].run_effects(doc, holder, span, memo, run, pens, out))
 }
 
 /// [`ElementExtension::paint_inline`] of the reaching extensions.

@@ -4,6 +4,7 @@
 
 use crate::{
 	float::Floats,
+	flow::{FlowAxes, FlowStyle},
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	style::{AvailableSpace, Calc, Style},
 };
@@ -59,6 +60,29 @@ pub trait LayoutTree {
 	/// The style `node` lays out by.
 	fn style(&self, node: NodeId) -> &Style;
 
+	/// The style as seen by an algorithm in its current coordinate space.
+	/// Normal horizontal flow uses the untransformed physical geometry.
+	#[inline]
+	fn flow_style(&self, node: NodeId) -> FlowStyle<'_> {
+		FlowStyle::new(self.style(node), FlowAxes::DEFAULT)
+	}
+
+	/// Writing mode and direction of the box (including anonymous boxes).
+	fn flow_axes(&self, node: NodeId) -> FlowAxes {
+		self.style(node).flow
+	}
+
+	/// Writing mode and direction of the algorithm reading this tree.
+	fn algorithm_axes(&self) -> FlowAxes {
+		FlowAxes::DEFAULT
+	}
+
+	/// Initial containing-block size used to constrain orthogonal items
+	/// when their containing block has no definite size in that axis.
+	fn viewport_size(&self) -> Size<Option<f32>> {
+		Size::NONE
+	}
+
 	/// Resolves `calc()` expression `calc` against percentage basis `basis`.
 	fn calc(&self, calc: Calc, basis: f32) -> f32;
 
@@ -75,6 +99,12 @@ pub trait LayoutTree {
 	/// it is not stored, and a request whose floats reach the box
 	/// ([`crate::Floats::reaches_below`]) is not answered from the cache.
 	fn layout_child(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput;
+
+	/// A layout request in physical coordinates, with baseline and
+	/// margin-collapse metadata in the child's own block direction.
+	fn layout_physical(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput {
+		self.layout_child(node, input, bfc)
+	}
 
 	/// Empties `node`'s layout cache ([`crate::hidden`] lays a subtree out as
 	/// nothing).
@@ -105,6 +135,7 @@ pub trait LayoutTree {
 			known_dimensions_are_definite: Size { width: true, height: true },
 			parent_size,
 			available_space,
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible,
 		};
 		self.layout_child(node, input, Bfc::Own).size.get_abs(axis)
@@ -128,6 +159,7 @@ pub trait LayoutTree {
 			known_dimensions_are_definite: Size { width: true, height: true },
 			parent_size,
 			available_space,
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible,
 		};
 		self.layout_child(node, input, Bfc::Own).size
@@ -151,6 +183,7 @@ pub trait LayoutTree {
 			known_dimensions_are_definite: Size { width: true, height: true },
 			parent_size,
 			available_space,
+			percentage_axis: AbsoluteAxis::Horizontal,
 			vertical_margins_are_collapsible,
 		};
 		self.layout_child(node, input, Bfc::Own)
@@ -219,11 +252,15 @@ pub struct LayoutInput {
 	pub known_dimensions_are_definite: Size<bool>,
 	/// The percentage basis: the containing block's size.
 	pub parent_size: Size<Option<f32>>,
+	/// The containing block's inline axis in these coordinates: percentage
+	/// margins and padding resolve against this dimension even across an
+	/// orthogonal writing-mode boundary.
+	pub percentage_axis: AbsoluteAxis,
 	/// The space available to the border box (margins already taken off):
 	/// a soft limit for wrapping.
 	pub available_space: Size<AvailableSpace>,
-	/// Whether the box's top and bottom margins can collapse with its
-	/// parent's (block layout).
+	/// Whether the box's block-start and block-end margins can collapse
+	/// with its parent's (block layout).
 	pub vertical_margins_are_collapsible: Line<bool>,
 }
 
@@ -236,9 +273,19 @@ impl LayoutInput {
 		known_dimensions: Size::NONE,
 		known_dimensions_are_definite: Size { width: true, height: true },
 		parent_size: Size::NONE,
+		percentage_axis: AbsoluteAxis::Horizontal,
 		available_space: Size::MAX_CONTENT,
 		vertical_margins_are_collapsible: Line::FALSE,
 	};
+
+	/// Basis for percentage margins, padding and borders.
+	#[must_use]
+	pub const fn percentage_basis(self) -> Option<f32> {
+		match self.percentage_axis {
+			AbsoluteAxis::Horizontal => self.parent_size.width,
+			AbsoluteAxis::Vertical => self.parent_size.height,
+		}
+	}
 }
 
 /// The line of a list item's outside marker, as the host lays it out.
@@ -255,7 +302,7 @@ pub struct MarkerLine {
 	pub baseline: f32,
 }
 
-/// A box's first and last baselines, from the top of its border box.
+/// A box's first and last baselines, from the block start of its border box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Baselines {
 	/// The first line's baseline.
@@ -335,9 +382,9 @@ pub struct LayoutOutput {
 	pub scrollable_overflow: Rect<f32>,
 	/// First and last baselines.
 	pub baselines: Baselines,
-	/// The margins collapsing through the box's top edge (block layout).
+	/// The margins collapsing through the box's block start (block layout).
 	pub top_margin: CollapsibleMarginSet,
-	/// The margins collapsing through its bottom edge.
+	/// The margins collapsing through its block end.
 	pub bottom_margin: CollapsibleMarginSet,
 	/// Whether its top and bottom margins collapse through it (an empty
 	/// block).

@@ -17,7 +17,7 @@ use std::{
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, DRect, DVec2, Mat2, Size, Vec2};
-use stencil_path::{FillRule, LineCap, LineJoin, Path, Seg, StrokeStyle};
+use stencil_path::{FillRule, Path, StrokeStyle};
 use tiny_skia::{PathSegment, Stroke};
 
 use crate::{
@@ -26,28 +26,6 @@ use crate::{
 	gpu::{self, BufferDesc, BufferUses},
 	limits::{MAX_BIN_EDGES, MAX_BIN_SPLITS},
 };
-
-fn skia_stroke(style: &StrokeStyle) -> Stroke {
-	Stroke {
-		width:       style.width,
-		miter_limit: style.miter_limit,
-		line_cap:    match style.cap {
-			LineCap::Butt => tiny_skia::LineCap::Butt,
-			LineCap::Round => tiny_skia::LineCap::Round,
-			LineCap::Square => tiny_skia::LineCap::Square,
-		},
-		line_join:   match style.join {
-			LineJoin::Miter => tiny_skia::LineJoin::Miter,
-			LineJoin::MiterClip => tiny_skia::LineJoin::MiterClip,
-			LineJoin::Round => tiny_skia::LineJoin::Round,
-			LineJoin::Bevel => tiny_skia::LineJoin::Bevel,
-		},
-		dash:        style
-			.dash
-			.as_ref()
-			.and_then(|(intervals, offset)| tiny_skia::StrokeDash::new(intervals.to_vec(), *offset)),
-	}
-}
 
 /// How to sample the boundary of one path draw or clip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,27 +104,7 @@ fn render_path(path: &Path) -> &RenderPath {
 
 impl Source {
 	fn new(path: &Path) -> Self {
-		let segs = path.segs();
-		let points = segs
-			.iter()
-			.map(|s| match s {
-				Seg::Move(_) | Seg::Line(_) => 1,
-				Seg::Quad(..) => 2,
-				Seg::Cubic(..) => 3,
-				Seg::Close => 0,
-			})
-			.sum();
-		let mut out = tiny_skia::PathBuilder::with_capacity(segs.len(), points);
-		for &seg in segs {
-			match seg {
-				Seg::Move(p) => out.move_to(p.x, p.y),
-				Seg::Line(p) => out.line_to(p.x, p.y),
-				Seg::Quad(c, p) => out.quad_to(c.x, c.y, p.x, p.y),
-				Seg::Cubic(a, b, p) => out.cubic_to(a.x, a.y, b.x, b.y, p.x, p.y),
-				Seg::Close => out.close(),
-			}
-		}
-		let outline = out.finish();
+		let outline = path.skia_outline();
 		let mut hash = stencil_hash::hasher();
 		for segment in outline.iter().flat_map(tiny_skia::Path::segments) {
 			match segment {
@@ -214,7 +172,7 @@ pub fn prepare_stroke(path: &Path, stroke: &StrokeStyle) -> PreparedStroke {
 	}
 	let prepared = PreparedStroke {
 		key:    NEXT.fetch_add(1, Ordering::Relaxed),
-		stroke: Arc::new(skia_stroke(stroke)),
+		stroke: Arc::new(stroke.skia_stroke()),
 	};
 	if styles.len() == 16 {
 		styles.remove(0);
@@ -1722,7 +1680,7 @@ impl PathMemo {
 
 #[cfg(test)]
 mod tests {
-	use stencil_path::PathBuilder;
+	use stencil_path::{LineCap, PathBuilder, Seg};
 
 	use super::*;
 

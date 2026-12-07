@@ -35,12 +35,33 @@ impl Canvas {
 		}
 		let max = sh.max_dim as f32;
 		let visible = parent.visible();
+		let backdrop = layer.backdrop_coverage();
 		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
 			*cursor = self.damage.hashes.end[at];
+			// A foreground graph can produce no visible ink while the
+			// separate backdrop still paints (or senses) its own shape.
+			let opacity = opacity_of(layer);
+			if opacity > 0.0
+				&& layer.vibrancy.is_none()
+				&& let Some((shape, radii)) = backdrop
+			{
+				self.plan_backdrop(
+					cx,
+					sh,
+					parent,
+					layer,
+					&to_parent,
+					shape,
+					radii,
+					opacity,
+					Read::Composite,
+				);
+			}
 			return;
 		};
-		let LayerGeom { opacity, destination_in, margin, filter_target, scale, offset, need, .. } =
-			geom;
+		let LayerGeom {
+			opacity, clears_transparent, margin, filter_target, scale, offset, need, ..
+		} = geom;
 		let glyph_scale = layer
 			.raster_scale
 			.filter(|s| s.is_finite() && *s > 0.0)
@@ -79,23 +100,6 @@ impl Canvas {
 			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
 			return;
 		}
-		// A layer that only senses its backdrop reads it over its bounds when
-		// it names no shape.
-		let backdrop = if layer.reads_backdrop() {
-			layer
-				.shape
-				.as_ref()
-				.map(|s| (s.bounds(), Radii::ZERO))
-				.or(layer.backdrop_shape)
-				.or_else(|| {
-					layer
-						.backdrop
-						.is_empty()
-						.then_some((layer.bounds, Radii::ZERO))
-				})
-		} else {
-			None
-		};
 		// Minified far below 1 texel per pixel: box-filter down so bilinear
 		// compositing does not alias.
 		let factor = minify_factor(scale / (parent.scale * transform_scale(&m, &need_src)));
@@ -132,10 +136,13 @@ impl Canvas {
 		// What the fragments referenced inside show is part of the content:
 		// a recording kept around a fragment that recorded anew still holds
 		// the old one, while its references draw the newest.
-		let content = self
-			.damage
-			.hashes
-			.layer_showing(cx.scene, at, |id| cx.frags.get(id).map_or(0, |p| p.generation));
+		let content = self.damage.hashes.layer_showing(cx.scene, at, |id| {
+			if cx.me == Some(id) {
+				0
+			} else {
+				cx.frags.get(id).map_or(0, |p| p.generation)
+			}
+		});
 		let key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
 		let hit = !inline
 			&& self.caches.cache.get(&key).is_some_and(|e| {
@@ -235,6 +242,17 @@ impl Canvas {
 			surf.through = through;
 			surf.anchor = anchor - base;
 			surf.offset = -base;
+			// A graph's raster may extend past the layer's source bounds.
+			// That extra area holds intermediate/output texels, not foreground
+			// ink.
+			if geom.graph_output.is_some()
+				&& layer
+					.clip
+					.as_ref()
+					.is_none_or(|(r, _)| !layer.bounds.contains_rect(r))
+			{
+				self.push_clip(&mut surf, layer.bounds - base, Radii::ZERO);
+			}
 			if let Some((r, radii)) = &layer.clip {
 				self.push_clip(&mut surf, *r - base, *radii);
 			}
@@ -251,11 +269,11 @@ impl Canvas {
 				self.finish_item(sh, &mut surf, mix(seed.key, SEED_ITEM));
 			}
 			self.plan_cmds(cx, sh, cursor, &mut surf, false);
-			self.flush_backdrops(cx.device, sh, &mut surf);
+			self.flush_backdrops(cx, sh, &mut surf);
 			// A culled or backdrop-only foreground would just clear its
-			// raster to transparent. Only filters or destination-in can
-			// make that transparent foreground affect the parent.
-			let empty = unfiltered && !destination_in && surf.segs.is_empty();
+			// raster to transparent. Some filters and compositing operators
+			// can still use that transparent foreground to affect the parent.
+			let empty = unfiltered && !clears_transparent && surf.segs.is_empty();
 			if !empty {
 				self.emit(surf);
 			}
@@ -290,7 +308,7 @@ impl Canvas {
 			} else {
 				let space = DispSpace::identity(layer.bounds, origin);
 				self.apply_filters(
-					cx.device,
+					cx,
 					sh,
 					scale,
 					target,
@@ -299,10 +317,10 @@ impl Canvas {
 					false,
 					&space,
 					&mut ops,
-					true,
+					!inline,
 				)
 			};
-			if filtered != target {
+			if !inline && filtered != target {
 				self.release(target);
 			}
 			let (small, ext) = self.minify(sh, cx.device, filtered, [w, h], factor, &mut ops, !inline);
@@ -384,21 +402,53 @@ impl Canvas {
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin() - base);
 		let dims = self.dims_of(shown);
 		let comp_at = self.bufs.comps.len();
+		let quad = if clears_transparent {
+			near
+		} else {
+			geom
+				.graph_output
+				.map_or(near, |region| (region - base).intersect(&near))
+		};
+		let mut shape = if clears_transparent { near } else { Rect::ZERO };
+		let mut sr0 = [0.0; 4];
+		if let Some(clip) = &layer.output_clip {
+			let clip = self.composite_output_clip(clip, base, quad.outset(1.5 / scale), scale, -1.0);
+			let analytic = if clears_transparent {
+				self.push_rrect_shape(near, Radii::ZERO) as f32
+			} else {
+				-1.0
+			};
+			shape.w = -1.0;
+			sr0 = [analytic, clip, 0.0, 0.0];
+		}
 		let comp = Comp {
-			m:      m * Mat4::from_translation(base.extend(0.0)),
-			quad:   near.outset(1.5 / scale),
-			src:    near_used,
+			m: m * Mat4::from_translation(base.extend(0.0)),
+			quad: quad.outset(1.5 / scale),
+			src: near_used,
 			// Mask the entire texel footprint, not the geometric bounds:
 			// fractional source edges already carry coverage in the parent.
 			// Applying that edge coverage again leaves an unmasked fringe.
-			shape:  if destination_in { near } else { Rect::ZERO },
-			sr0:    [0.0; 4],
-			sr1:    [0.0; 4],
-			mask:   mask_geo,
-			params: [opacity, if destination_in { 2.0 } else { 0.0 }, parent.clip_f(), mask_kind],
-			extra:  [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, mask_base, mask_n],
+			shape,
+			sr0,
+			sr1: [0.0; 4],
+			mask: mask_geo,
+			params: [
+				opacity,
+				if layer.blend == BlendMode::DestinationIn {
+					2.0
+				} else {
+					0.0
+				},
+				parent.clip_f(),
+				mask_kind,
+			],
+			extra: [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, mask_base, mask_n],
 		};
-		self.push_comp(parent, comp, Pipe::Comp(layer.blend), shown);
+		if layer.blend.needs_destination() {
+			self.plan_blend(cx, sh, parent, comp, layer.blend, shown);
+		} else {
+			self.push_comp(parent, comp, Pipe::Comp(layer.blend), shown);
+		}
 		// The ink's pixels change with its backdrop.
 		if let Some(read) = ink {
 			let bounds = parent.pending;
@@ -430,17 +480,29 @@ impl Canvas {
 		// A slotted layer composited at the top level: a replay patches its
 		// opacity ([`Replay`]).
 		let site = top && parent.depth == 0 && !inline && layer.slot.is_some();
+		let graph_output = geom.graph_output;
 		let first = self.surfaces.items[parent.depth].len();
 		let inside = self.replay.hashes.len();
-		// Alpha-biased filters and destination-in affect transparent pixels
-		// too. Track the full output even when there are no child draw items.
-		let keyed = destination_in
-			|| layer
+		// These effects can change transparent pixels. Track the full output
+		// even when there are no child draw items.
+		let affected = if clears_transparent {
+			Some(src)
+		} else if let Some(graph) = graph_output {
+			(!graph.is_empty()).then(|| {
+				graph
+					.outset(factor / scale)
+					.intersect(&src.outset(1.5 / scale))
+			})
+		} else {
+			layer
 				.filters
 				.iter()
-				.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0));
-		if keyed {
-			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
+				.any(|f| matches!(f, Filter::ColorMatrix(rows) if rows[3][4] > 0.0))
+				.then_some(src)
+		}
+		.filter(|r| !r.is_empty());
+		if let Some(affected) = affected {
+			let bounds = project_bounds(&m, &affected).unwrap_or(parent.bounds);
 			self.surfaces.items[parent.depth].push((bounds, mix(key, mix(how, clip))));
 		}
 		// Planned items are relative to `base`; cached ones relative to the
@@ -460,7 +522,7 @@ impl Canvas {
 				None => return,
 			},
 		};
-		for (b, h) in child_items {
+		for (b, h) in child_items.iter().filter(|_| graph_output.is_none()) {
 			let local = (*b + delta).outset(spread);
 			let local = filter_target
 				.map_or(local, |target| local.union(&target))
@@ -484,7 +546,7 @@ impl Canvas {
 				opacity,
 				placed,
 				clip,
-				key: keyed.then_some(key),
+				key: affected.map(|_| key),
 				items: first..end,
 				hashes: inside..self.replay.hashes.len(),
 			});
@@ -737,6 +799,7 @@ impl Canvas {
 			&& layer.backdrop.is_empty()
 			&& layer.shape.is_none()
 			&& layer.clip.is_none()
+			&& layer.output_clip.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& layer.opacity.is_finite()
 			&& layer.filters.iter().all(
@@ -932,18 +995,8 @@ impl Canvas {
 		// see `plan_fragment_layer`), so no copy of them is made first.
 		space.src_at = Vec2::new((x0 - ax) as f32, (y0 - ay) as f32);
 		let canvas = Tex::Fragment(id);
-		let mut filtered = self.apply_filters(
-			device,
-			sh,
-			rs,
-			canvas,
-			ext,
-			&layer.filters,
-			false,
-			&space,
-			&mut ops,
-			true,
-		);
+		let mut filtered =
+			self.apply_filters(cx, sh, rs, canvas, ext, &layer.filters, false, &space, &mut ops, true);
 		if filtered == canvas {
 			// No filter ran (masks not uploaded): the band is the canvas's
 			// texels, copied out.
@@ -1039,6 +1092,81 @@ impl Canvas {
 		let params = self.push_fparams(p);
 		let pass = Op::Filter { target, extent: ext, params, src, aux: Tex::Dummy, kind: None };
 		(index, target, pass)
+	}
+
+	/// A shader blend reads only the portion of the parent it can write.
+	/// Its destination is a snapshot of the resolved target, while the
+	/// source-over compositing still uses the parent's samples when MSAA is on.
+	fn plan_blend(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		parent: &mut Surf,
+		mut comp: Comp,
+		mode: BlendMode,
+		src: Tex,
+	) {
+		let mut globals = self.bufs.globals[parent.globals as usize / SLOT as usize];
+		// The parent's clip can extend past its bounds by its coverage ramp.
+		let pad = if globals.edge > 0.0 {
+			0.5 / globals.edge + 1.0
+		} else {
+			1.0
+		};
+		let bounds = project_bounds(&comp.m, &comp.quad)
+			.unwrap_or(parent.bounds)
+			.intersect(&parent.visible().outset(pad / parent.scale));
+		let lo = ((bounds.origin() - parent.origin) * parent.scale).floor();
+		let hi = ((bounds.max() - parent.origin) * parent.scale).ceil();
+		let [w, h] = parent.extent;
+		let x = lo.x.clamp(0.0, w as f32) as u32;
+		let y = lo.y.clamp(0.0, h as f32) as u32;
+		let w = (hi.x.clamp(0.0, w as f32) as u32).saturating_sub(x);
+		let h = (hi.y.clamp(0.0, h as f32) as u32).saturating_sub(y);
+		if bounds.is_empty() || w == 0 || h == 0 {
+			return;
+		}
+		self.flush_backdrops(cx, sh, parent);
+		// These operations don't overlap in time, so one bounded snapshot
+		// buffer can serve any surface whose region fits.
+		let scratch = self
+			.surfaces
+			.blend_scratch
+			.filter(|&t| {
+				let [tw, th] = self.dims_of(t);
+				tw >= w && th >= h
+			})
+			.unwrap_or_else(|| {
+				let t = Tex::Pool(self.acquire(sh, cx.device, w, h));
+				self.surfaces.blend_scratch = Some(t);
+				t
+			});
+		comp.params[0] *= parent.alpha;
+		comp.params[1] = f32::from(mode as u8) + 4.0;
+		let at = self.bufs.comps.len() as u32;
+		self.bufs.comps.push(comp);
+		globals.viewport = Vec2::new(x as f32, y as f32);
+		let globals = self.push_globals(globals);
+		let op = Op::Blend {
+			target: parent.target,
+			extent: parent.extent,
+			globals,
+			scratch,
+			rect: [x, y, w, h],
+			source: src,
+			mode,
+			comp: at,
+		};
+		parent.segs.push(Seg::Ops(vec![op]));
+		parent.touch(bounds);
+		parent.blended = true;
+		// This surface must also keep the blend in paint order when it is
+		// see-through for backdrop filters.
+		if parent.through
+			&& let Some(read_mid) = self.surfaces.read_mid.get_mut(parent.depth)
+		{
+			*read_mid = true;
+		}
 	}
 
 	/// The backdrop root's chain index and, per surface from it up to the top

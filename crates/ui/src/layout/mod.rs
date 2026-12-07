@@ -117,6 +117,8 @@ pub struct NodeLayout {
 	pub border:        Insets,
 	/// Padding (top, right, bottom, left).
 	pub padding:       Insets,
+	/// Used margins (top, right, bottom, left).
+	pub margin:        Insets,
 	/// Scrollable overflow width (content plus padding) of the padding box.
 	pub scroll_width:  f32,
 	/// Scrollable overflow height of the padding box.
@@ -266,7 +268,9 @@ impl InlineLayout {
 
 /// Compares line boxes, not glyphs or caret stops within a fragment.
 fn same_line_geometry(a: &text::Paragraph, b: &text::Paragraph) -> bool {
-	a.width == b.width
+	a.writing_mode == b.writing_mode
+		&& a.physical_point(0.0, 0.0) == b.physical_point(0.0, 0.0)
+		&& a.width == b.width
 		&& a.height == b.height
 		&& a.lines.len() == b.lines.len()
 		&& a.lines.iter().zip(&b.lines).all(|(a, b)| {
@@ -323,6 +327,7 @@ impl LayoutState {
 /// repaints too (and measuring content lays out again): it may shape text
 /// of its own.
 pub(crate) fn sync_fonts(doc: &mut Document) {
+	crate::style::sync_length_fonts(doc);
 	let cascade = doc.fonts.cascade_generation();
 	if doc.layout.cascade == cascade {
 		return;

@@ -27,12 +27,7 @@
 //! 	if let Some(output) = self.cache(node).get(&input) {
 //! 		return output;
 //! 	}
-//! 	let output = match self.style(node).display {
-//! 		Display::Flex => stencil_layout::flex::layout(self, node, input),
-//! 		Display::Grid => stencil_layout::grid::layout(self, node, input),
-//! 		Display::FlowRoot => stencil_layout::block::layout(self, node, input, Bfc::Own),
-//! 		_ => stencil_layout::block::layout(self, node, input, bfc),
-//! 	};
+//! 	let output = stencil_layout::layout_flow(self, node, input, bfc);
 //! 	self.cache(node).store(&input, output);
 //! 	output
 //! }
@@ -52,6 +47,7 @@ pub mod block;
 mod cache;
 pub mod flex;
 mod float;
+mod flow;
 pub mod geometry;
 pub mod grid;
 pub mod leaf;
@@ -63,6 +59,7 @@ mod tree;
 pub use self::{
 	cache::Cache,
 	float::{FloatContext, FloatMark, Floats},
+	flow::{FlowAxes, FlowStyle, WritingMode, absolute_in_flow, child_in_flow, layout_flow},
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
@@ -82,8 +79,17 @@ pub use self::{
 /// margin box at the origin (offset by its insets when they are set), an
 /// absolutely positioned one is placed against the viewport.
 pub fn root(tree: &mut impl LayoutTree, node: NodeId, viewport: Size<AvailableSpace>) {
+	let axes = tree.flow_axes(node);
+	if axes == FlowAxes::DEFAULT {
+		root_in_axes(tree, node, viewport);
+	} else {
+		flow::root(tree, node, viewport, axes);
+	}
+}
+
+fn root_in_axes(tree: &mut impl LayoutTree, node: NodeId, viewport: Size<AvailableSpace>) {
 	let icb = viewport.into_options();
-	let position = tree.style(node).position;
+	let position = tree.flow_style(node).position;
 	if position == Position::Absolute
 		&& let (Some(width), Some(height)) = (icb.width, icb.height)
 	{
@@ -91,7 +97,7 @@ pub fn root(tree: &mut impl LayoutTree, node: NodeId, viewport: Size<AvailableSp
 		return;
 	}
 
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 	let margin = style.margin.resolve_or_zero(icb.width, calc);
 	let available_space = viewport.maybe_sub(margin.sum_axes()).maybe_max(Size::ZERO);
@@ -125,7 +131,14 @@ pub fn root(tree: &mut impl LayoutTree, node: NodeId, viewport: Size<AvailableSp
 			(Some(min), Some(max)) if max <= min => Some(min),
 			_ => None,
 		});
-		let stretched = Size { width: available_space.width.into_option(), height: None };
+		let stretched = Size {
+			width:  if style.size.width.sizing_keyword().is_none() {
+				available_space.width.into_option()
+			} else {
+				None
+			},
+			height: None,
+		};
 		fixed.or(clamped).or(stretched).maybe_max(padding_border)
 	} else {
 		Size::NONE
@@ -139,11 +152,12 @@ pub fn root(tree: &mut impl LayoutTree, node: NodeId, viewport: Size<AvailableSp
 		known_dimensions_are_definite: Size { width: true, height: true },
 		parent_size: icb,
 		available_space,
+		percentage_axis: AbsoluteAxis::Horizontal,
 		vertical_margins_are_collapsible: Line::FALSE,
 	};
 	let output = tree.layout_child(node, input, Bfc::Own);
 
-	let style = tree.style(node);
+	let style = tree.flow_style(node);
 	let calc = |c, basis| tree.calc(c, basis);
 	let padding = style.padding.resolve_or_zero(icb.width, calc);
 	let border = style.border.resolve_or_zero(icb.width, calc);

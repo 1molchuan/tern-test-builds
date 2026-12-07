@@ -49,8 +49,8 @@ use stencil_math::{DRect, DVec2, Rect, Size};
 use stencil_media::{
 	Error as SvgError, Options, RasterOptions, Svg, SvgFonts, Target, WriteOptions,
 };
-use stencil_svg::xml::{self, Node};
 use stencil_text::{Family, FontRegistrations, FontSystem, TextStyle};
+use stencil_xml::{self as xml, Node};
 
 /// SVG id merman scopes the diagram's stylesheet under.
 const DIAGRAM_ID: &str = "mmd";

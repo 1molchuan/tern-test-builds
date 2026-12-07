@@ -36,14 +36,25 @@ mod tests;
 /// ([`Document::field_lines`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldLine {
-	/// The line's box: its text's left and right edges, the line's top and
-	/// height.
-	pub rect:  gfx::Rect,
-	/// The line's character boundaries in order: the value byte offset
-	/// where each character (grapheme cluster) starts with its left edge's
-	/// x, then the line's end with its right edge. A line that ends in a
-	/// line break ends before it; an empty line has its one stop.
-	pub stops: Vec<(usize, f32)>,
+	/// Physical bounds in viewport pixels.
+	pub rect:     gfx::Rect,
+	/// Whether the line's inline axis is physical y instead of x.
+	pub vertical: bool,
+	/// Value byte offset and inline coordinate of each grapheme boundary.
+	/// A line that ends in a line break ends before it.
+	pub stops:    Vec<(usize, f32)>,
+}
+
+impl FieldLine {
+	/// The physical box of the line segment between two inline coordinates.
+	pub(super) fn span(&self, a: f32, b: f32) -> gfx::Rect {
+		let (start, width) = (a.min(b), (b - a).abs());
+		if self.vertical {
+			gfx::Rect::new(self.rect.x, start, self.rect.w, width)
+		} else {
+			gfx::Rect::new(start, self.rect.y, width, self.rect.h)
+		}
+	}
 }
 
 /// The text an app keeps for a focused input in place of its value, which
@@ -184,10 +195,12 @@ impl Document {
 		let scroll = if n.tag() == Some(Tag::Textarea) {
 			n.scroll
 		} else {
-			gfx::Vec2::new(n.input.scroll_x, 0.0)
+			field::input_scroll(n.input.scroll_x, para.writing_mode)
 		};
 		let border = self.rect_now(node);
 		let d = border.origin() + origin - scroll;
+		let vertical = para.writing_mode.is_vertical();
+		let offset = if vertical { d.y } else { d.x };
 		let mut geom = LineGeom::default();
 		glyphs::lines(para, value)
 			.enumerate()
@@ -201,17 +214,19 @@ impl Document {
 				let mut stops = Vec::new();
 				let mut at = range.start;
 				while at < end {
-					stops.push((at, d.x + geom.x(value, at)));
+					stops.push((at, offset + geom.x(value, at)));
 					at = segment::next_grapheme(value, at).min(end);
 				}
-				stops.push((end, d.x + geom.x(value, end)));
+				stops.push((end, offset + geom.x(value, end)));
 				let (left, right) = stops
 					.iter()
 					.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| {
 						(lo.min(x), hi.max(x))
 					});
 				let l = &para.lines[line];
-				FieldLine { rect: gfx::Rect::new(left, d.y + l.y, right - left, l.height), stops }
+				let rect =
+					para.physical_rect(gfx::Rect::new(left - offset, l.y, right - left, l.height)) + d;
+				FieldLine { rect, vertical, stops }
 			})
 			.collect()
 	}
@@ -243,15 +258,19 @@ pub(super) fn select<A: HasUi>(app: &mut A, anchor: usize, focus_at: usize) -> b
 /// stop nearest it horizontally. `None` without lines.
 pub(super) fn offset_at(lines: &[FieldLine], pos: gfx::Vec2) -> Option<usize> {
 	let gap = |line: &FieldLine| {
-		(line.rect.y - pos.y)
-			.max(pos.y - line.rect.bottom())
-			.max(0.0)
+		let (at, low, high) = if line.vertical {
+			(pos.x, line.rect.x, line.rect.right())
+		} else {
+			(pos.y, line.rect.y, line.rect.bottom())
+		};
+		(low - at).max(at - high).max(0.0)
 	};
 	let line = lines.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
+	let at = if line.vertical { pos.y } else { pos.x };
 	line
 		.stops
 		.iter()
-		.min_by(|a, b| (a.1 - pos.x).abs().total_cmp(&(b.1 - pos.x).abs()))
+		.min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
 		.map(|stop| stop.0)
 }
 

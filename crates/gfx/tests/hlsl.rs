@@ -55,6 +55,22 @@ const SPATIAL: &str = concat!(
 	"\n",
 	include_str!("../src/shaders/filter_spatial.wgsl"),
 );
+const GRAPH: &str = concat!(
+	include_str!("../src/shaders/filter_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/blend.wgsl"),
+	"\n",
+	include_str!("../src/shaders/turbulence_common.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_graph.wgsl"),
+	"\n",
+	include_str!("../src/shaders/filter_graph_spatial.wgsl"),
+);
+const TURBULENCE: &str = concat!(
+	include_str!("../src/shaders/turbulence.wgsl"),
+	"\n",
+	include_str!("../src/shaders/turbulence_common.wgsl"),
+);
 const CUSTOM: &str = include_str!("../src/shaders/filter_custom.wgsl");
 /// What ends a module built on common.wgsl, as the renderer picks it for a
 /// device: `path_row` reading the path store's binding too, or (where
@@ -80,8 +96,9 @@ fn modules() -> Vec<(String, String)> {
 		(
 			"composite",
 			format!(
-				"{caps}{SHAPES}{}\n{}",
+				"{caps}{SHAPES}{}\n{}\n{}",
 				include_str!("../src/shaders/common.wgsl"),
+				include_str!("../src/shaders/blend.wgsl"),
 				include_str!("../src/shaders/composite.wgsl")
 			),
 		),
@@ -100,7 +117,8 @@ fn modules() -> Vec<(String, String)> {
 	}
 	for (name, source) in [
 		("filter", format!("{caps}{FILTER}\n{}", include_str!("../src/shaders/filter.wgsl"))),
-		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
+		("filter graph", format!("{caps}{GRAPH}")),
+		("turbulence", TURBULENCE.to_owned()),
 		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
 		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
 		("power-off filter", filter(FILTER, include_str!("../../tern/src/view/power_off.wgsl"))),

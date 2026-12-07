@@ -722,7 +722,11 @@ impl Document {
 				return false;
 			}
 			if let Some(data) = entry.pending.take() {
-				entry.uploaded = Some(renderer.upload_image(gpu, &data));
+				entry.uploaded = Some(if entry.mipmapped {
+					renderer.upload_mipmapped_image(gpu, &data)
+				} else {
+					renderer.upload_image(gpu, &data)
+				});
 			}
 			#[cfg(target_os = "macos")]
 			if let Some(image) = entry.external.take() {

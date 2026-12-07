@@ -13,7 +13,7 @@ use stencil_kit::motion::{
 };
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
-	NodeId, Tag, Ui,
+	NodeId, SvgElement, Tag, Ui,
 	anim::Fill,
 	css::{Keyword, Length, Property, TimingFunction, Value},
 };
@@ -104,7 +104,7 @@ impl Draw {
 	pub fn mount(ui: &mut Ui<Tern>, world: NodeId) -> Self {
 		let svg = el(ui, world, Tag::Svg, "wp-ring-draw");
 		ui.set_attr(svg, "aria-hidden", "true");
-		let rails = el(ui, svg, Tag::G, "wp-rails");
+		let rails = el(ui, svg, Tag::SvgElement(SvgElement::G), "wp-rails");
 		Self { svg, rails, lines: Vec::new(), drawn: None, beads: Vec::new(), links: Vec::new() }
 	}
 
@@ -130,7 +130,7 @@ impl Draw {
 		self.drawn = Some((at, size));
 		if self.lines.is_empty() {
 			for _ in 0..RAIL_N * 2 {
-				let l = el(ui, self.rails, Tag::Line, "");
+				let l = el(ui, self.rails, Tag::SvgElement(SvgElement::Line), "");
 				self.lines.push(l);
 			}
 		}
@@ -174,7 +174,7 @@ impl Draw {
 		} else {
 			let rails = self.rails;
 			let b = [(); 2].map(|()| {
-				let n = el(ui, rails, Tag::Circle, "bead");
+				let n = el(ui, rails, Tag::SvgElement(SvgElement::Circle), "bead");
 				ui.set_attr(n, "r", "2.4");
 				n
 			});
@@ -245,24 +245,24 @@ impl Link {
 	/// linearGradient` (stops `.tg0`, `.tg1`), `path.glow`, `path.core`
 	/// stroked with the gradient, `path.pulse`, `circle.halo`, `circle.end`.
 	fn mount(ui: &mut Ui<Tern>, svg: NodeId, pane: u64, agent: &str, nth: usize) -> Self {
-		let g = el(ui, svg, Tag::G, "wp-link");
-		let defs = el(ui, g, Tag::Defs, "");
-		let grad = el(ui, defs, Tag::LinearGradient, "");
+		let g = el(ui, svg, Tag::SvgElement(SvgElement::G), "wp-link");
+		let defs = el(ui, g, Tag::SvgElement(SvgElement::Defs), "");
+		let grad = el(ui, defs, Tag::SvgElement(SvgElement::LinearGradient), "");
 		let id = format!("wp-tg-{pane}-{nth}");
 		ui.set_attr(grad, "id", id.clone());
 		ui.set_attr(grad, "gradientUnits", "userSpaceOnUse");
 		for (offset, class) in [("0", "tg0"), ("1", "tg1")] {
-			let stop = el(ui, grad, Tag::Stop, class);
+			let stop = el(ui, grad, Tag::SvgElement(SvgElement::Stop), class);
 			ui.set_attr(stop, "offset", offset);
 		}
 		let paths = ["glow", "core", "pulse"].map(|class| {
-			let p = el(ui, g, Tag::Path, class);
+			let p = el(ui, g, Tag::SvgElement(SvgElement::Path), class);
 			ui.set_attr(p, "pathLength", "1");
 			p
 		});
 		ui.set_attr(paths[1], "stroke", format!("url(#{id})"));
 		let ends = [("halo", "7"), ("end", "2.6")].map(|(class, r)| {
-			let c = el(ui, g, Tag::Circle, class);
+			let c = el(ui, g, Tag::SvgElement(SvgElement::Circle), class);
 			ui.set_attr(c, "r", r);
 			ui.style(c).set(Property::Opacity, 0.0);
 			c

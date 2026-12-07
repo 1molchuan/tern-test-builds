@@ -191,18 +191,24 @@ impl ParsedIcon {
 					if !positive_size(bounds.size()) {
 						return gfx::Paint::Solid(Rgba::TRANSPARENT);
 					}
-					gfx::Paint::Gradient(Arc::new(gfx::Gradient::linear(
-						rect_transform(bounds),
-						gfx::Vec2::ZERO,
-						gfx::Vec2::ONE,
-						gfx::Spread::Pad,
-						Arc::clone(&AG_STOPS),
-					)))
+					accent_gradient(rect_transform(bounds))
 				})
 				.collect()
 		});
 		Tint { paints: TintPaints::PerShape(paints), strokes_only: true }
 	}
+}
+
+fn accent_gradient(transform: stencil_math::Affine2) -> gfx::Paint {
+	gfx::Paint::Gradient(
+		gfx::Gradient::new(
+			gfx::GradientGeometry::Linear { start: gfx::Vec2::ZERO, end: gfx::Vec2::ONE },
+			Arc::clone(&AG_STOPS),
+		)
+		.with_transform(transform)
+		.with_interpolation(gfx::AlphaInterpolation::Straight, gfx::GradientColorSpace::Srgb)
+		.with_later_hard_stops(),
+	)
 }
 
 /// One entry per icon across all sets and threads; `None` caches a parse
@@ -382,15 +388,7 @@ mod tests {
 			(Icon::FillSolid, Some([10.5, 0.0, 0.0, 10.5, 2.75, 2.75]), true),
 			(Icon::Minus, None, false),
 		] {
-			let expected = transform.map(|m| {
-				gfx::Paint::Gradient(Arc::new(gfx::Gradient::linear(
-					Affine2::from_cols_array(&m),
-					gfx::Vec2::ZERO,
-					gfx::Vec2::ONE,
-					gfx::Spread::Pad,
-					Arc::clone(&AG_STOPS),
-				)))
-			});
+			let expected = transform.map(|m| accent_gradient(Affine2::from_cols_array(&m)));
 			let painted = IconPainted::new(icon.any());
 			let mut scene = gfx::Scene::new();
 			painted.draw(&mut scene, rect, &painted.look(&style));

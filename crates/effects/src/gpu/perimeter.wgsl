@@ -133,7 +133,7 @@ fn perimeter_paint(base: u32, p: vec2f) -> vec4f {
 		if at.x > 2.0 { along += lengths.z; }
 		t = fract(along / total + header.z);
 	}
-	return paint_stops(base + 6u, u32(header.y), t);
+	return sample_gradient_stops(base + 6u, u32(header.y), t, GRADIENT_PREMULTIPLIED_SRGB);
 }
 
 // The perimeter's rows follow the registered record's header row.

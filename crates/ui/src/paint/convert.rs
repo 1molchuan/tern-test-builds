@@ -45,7 +45,7 @@
 //! }
 //! ```
 
-use stencil_color::{Rgb8, Rgba};
+use stencil_color::{Rgb8, Rgba, filter as matrix};
 use stencil_math::Vec2;
 
 use crate::{
@@ -61,15 +61,6 @@ use crate::{
 pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask {
 	let color = match paint {
 		gfx::Paint::Solid(c) => *c,
-		gfx::Paint::Linear(gfx::LinearGradient { stops, .. })
-		| gfx::Paint::Radial(gfx::RadialGradient { stops, .. })
-		| gfx::Paint::Conic(gfx::ConicGradient { stops, .. }) => {
-			let n = stops.len().max(1) as f32;
-			let [r, g, b] = stops.iter().fold([0.0; 3], |sum, s| {
-				[sum[0] + s.color.r() / n, sum[1] + s.color.g() / n, sum[2] + s.color.b() / n]
-			});
-			Rgba::new(r, g, b, 1.0)
-		},
 		gfx::Paint::Mesh(g) => average_colors(g.vertices.iter().map(|v| v.color)),
 		gfx::Paint::Gradient(g) => average_colors(g.stops().iter().map(|s| s.color)),
 		// A registered paint's colors are its shader's: dark text's mask.
@@ -197,91 +188,24 @@ pub fn filter_list(style: &ComputedStyle, p: Property) -> &[css::FilterFn] {
 /// multiplying adjacent matrices would lose CSS's intermediate clipping.
 pub(super) fn color_filter(f: &css::FilterFn) -> Option<gfx::Filter> {
 	use css::FilterFn as F;
-	let mut m = [[1.0, 0.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0], [
-		0.0, 0.0, 0.0, 1.0, 0.0,
-	]];
-	match f {
-		F::Brightness(v) | F::Contrast(v) => {
-			let v = v.max(0.0);
-			if v == 1.0 {
-				return None;
-			}
-			for (i, row) in m[..3].iter_mut().enumerate() {
-				row[i] = v;
-				if matches!(f, F::Contrast(_)) {
-					row[4] = (1.0 - v) * 0.5;
-				}
-			}
-		},
-		F::Opacity(v) => {
-			let v = v.clamp(0.0, 1.0);
-			if v == 1.0 {
-				return None;
-			}
-			m[3][3] = v;
-		},
-		F::Invert(v) => {
-			let v = v.clamp(0.0, 1.0);
-			if v == 0.0 {
-				return None;
-			}
-			for (i, row) in m[..3].iter_mut().enumerate() {
-				row[i] = 1.0 - 2.0 * v;
-				row[4] = v;
-			}
-		},
-		F::Sepia(v) => {
-			let v = v.clamp(0.0, 1.0);
-			if v == 0.0 {
-				return None;
-			}
-			let sepia = [[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]];
-			for i in 0..3 {
-				for j in 0..3 {
-					m[i][j] += v * (sepia[i][j] - m[i][j]);
-				}
-			}
-		},
-		F::Saturate(v) | F::Grayscale(v) => {
-			let v = if matches!(f, F::Grayscale(_)) {
-				1.0 - v.clamp(0.0, 1.0)
-			} else {
-				v.max(0.0)
-			};
-			if v == 1.0 {
-				return None;
-			}
-			for row in &mut m[..3] {
-				for (j, luminance) in [0.213, 0.715, 0.072].into_iter().enumerate() {
-					row[j] = luminance * (1.0 - v) + row[j] * v;
-				}
-			}
-		},
-		F::HueRotate(degrees) => {
-			let degrees = degrees % 360.0;
+	let rows = match *f {
+		F::Brightness(v) => matrix::brightness(v.max(0.0)),
+		F::Contrast(v) => matrix::contrast(v.max(0.0)),
+		F::Opacity(v) => matrix::opacity(v.clamp(0.0, 1.0)),
+		F::Invert(v) => matrix::invert(v.clamp(0.0, 1.0)),
+		F::Sepia(v) => matrix::sepia(v.clamp(0.0, 1.0)),
+		F::Saturate(v) => matrix::saturate(v.max(0.0)),
+		F::Grayscale(v) => matrix::grayscale(v.clamp(0.0, 1.0)),
+		F::HueRotate(v) => {
+			let degrees = v % 360.0;
 			if degrees == 0.0 {
 				return None;
 			}
-			let (s, c) = degrees.to_radians().sin_cos();
-			m[0][..3].copy_from_slice(&[
-				0.213 + 0.787 * c - 0.213 * s,
-				0.715 - 0.715 * c - 0.715 * s,
-				0.072 - 0.072 * c + 0.928 * s,
-			]);
-			m[1][..3].copy_from_slice(&[
-				0.213 - 0.213 * c + 0.143 * s,
-				0.715 + 0.285 * c + 0.140 * s,
-				0.072 - 0.072 * c - 0.283 * s,
-			]);
-			m[2][..3].copy_from_slice(&[
-				0.213 - 0.213 * c - 0.787 * s,
-				0.715 - 0.715 * c + 0.715 * s,
-				0.072 + 0.928 * c + 0.072 * s,
-			]);
+			matrix::hue_rotate(degrees)
 		},
 		F::Blur(_) | F::DropShadow(_) | F::Registered { .. } | F::Url(_) => return None,
-	}
-	Some(gfx::Filter::ColorMatrix(m))
+	};
+	(rows != matrix::IDENTITY).then_some(gfx::Filter::ColorMatrix(rows))
 }
 
 /// Converts one built-in CSS filter, `url(#id)` through `doc`'s filter
@@ -336,6 +260,19 @@ pub fn blend(style: &ComputedStyle) -> gfx::BlendMode {
 	match style.keyword(Property::MixBlendMode) {
 		Some(Keyword::Multiply) => gfx::BlendMode::Multiply,
 		Some(Keyword::Screen) => gfx::BlendMode::Screen,
+		Some(Keyword::Overlay) => gfx::BlendMode::Overlay,
+		Some(Keyword::Darken) => gfx::BlendMode::Darken,
+		Some(Keyword::Lighten) => gfx::BlendMode::Lighten,
+		Some(Keyword::ColorDodge) => gfx::BlendMode::ColorDodge,
+		Some(Keyword::ColorBurn) => gfx::BlendMode::ColorBurn,
+		Some(Keyword::HardLight) => gfx::BlendMode::HardLight,
+		Some(Keyword::SoftLight) => gfx::BlendMode::SoftLight,
+		Some(Keyword::Difference) => gfx::BlendMode::Difference,
+		Some(Keyword::Exclusion) => gfx::BlendMode::Exclusion,
+		Some(Keyword::Hue) => gfx::BlendMode::Hue,
+		Some(Keyword::Saturation) => gfx::BlendMode::Saturation,
+		Some(Keyword::Color) => gfx::BlendMode::Color,
+		Some(Keyword::Luminosity) => gfx::BlendMode::Luminosity,
 		Some(Keyword::PlusLighter) => gfx::BlendMode::Plus,
 		_ => gfx::BlendMode::Normal,
 	}
@@ -419,7 +356,8 @@ mod filter_tests {
 	use super::*;
 
 	fn parsed(text: &str) -> Value {
-		let (decls, errors) = css::parse_inline(&format!("filter:{text}"));
+		let mut errors = Vec::new();
+		let decls = css::parse_inline(&format!("filter:{text}"), Some(&mut errors));
 		assert!(errors.is_empty(), "{errors:?}");
 		let css::DeclValue::Value(value) = &decls[0].value else {
 			panic!("expected filter value");
@@ -464,8 +402,15 @@ mod filter_tests {
 		);
 		near(
 			apply(&parsed("grayscale(200%) opacity(40%)"), sample),
-			Rgba::new(0.3862, 0.3862, 0.3862, 0.1),
+			Rgba::new(0.38636, 0.38636, 0.38636, 0.1),
 		);
+	}
+
+	#[test]
+	fn grayscale_and_desaturation_use_their_own_luminance_weights() {
+		let red = Rgba::new(1.0, 0.0, 0.0, 0.5);
+		near(apply(&parsed("grayscale(1)"), red), Rgba::new(0.2126, 0.2126, 0.2126, 0.5));
+		near(apply(&parsed("saturate(0)"), red), Rgba::new(0.213, 0.213, 0.213, 0.5));
 	}
 
 	#[test]

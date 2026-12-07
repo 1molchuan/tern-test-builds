@@ -63,7 +63,7 @@ use std::{
 
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
-use stencil_math::{Size, Vec2};
+use stencil_math::{Affine2, Mat4, Size, Vec2, Vec4};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, InlinePaintCx, Interest,
 	NodeId, SpanMemo,
@@ -848,8 +848,7 @@ impl ElementExtension for Glyphs {
 		span: NodeId,
 		memo: &mut SpanMemo,
 		run: &text::GlyphRun,
-		inline: Vec2,
-		baseline: f32,
+		pens: Affine2,
 		out: &mut Vec<gfx::GlyphEffect>,
 	) -> bool {
 		let Some(entry) = self
@@ -879,8 +878,7 @@ impl ElementExtension for Glyphs {
 					.position(|saved| saved.font == run.font && saved.glyph.glyph == glyph.glyph)
 					.unwrap_or(0);
 			}
-			let at =
-				Vec2::new(relative.x + inline.x + glyph.x, relative.y + inline.y + baseline + glyph.y);
+			let at = relative + pens.transform_point2(Vec2::new(glyph.x, glyph.y));
 			out.push(entry.sample(ci, first + within, doc.now, at));
 			within += 1;
 		}
@@ -956,6 +954,34 @@ impl ElementExtension for Glyphs {
 							keys
 						},
 					};
+					let effect = exit_effect(captured.effect, *offset, *scale, *blur, t);
+					if captured.sideways {
+						if let Some(previous) = paint.take() {
+							emit_ghosts(cx.scene, glyphs, effects, previous, paint_at, paints);
+							glyphs.clear();
+							effects.clear();
+						}
+						let (key, x) = keys.key(&captured.glyph, 0.0);
+						let p = at + captured.at;
+						let reach =
+							captured.size * effect.scale.x.abs().max(effect.scale.y.abs()).max(1.0) * 2.0
+								+ effect.blur * 3.0
+								+ effect.offset.length();
+						let mut layer =
+							gfx::Layer::new(gfx::Rect::new(-reach, -reach, 2.0 * reach, 2.0 * reach));
+						layer.transform =
+							Mat4::from_cols(Vec4::Y, -Vec4::X, Vec4::Z, p.extend(0.0).extend(1.0));
+						layer.raster_scale = Some(cx.scale);
+						layer.raster_offset = Some(Vec2::ZERO);
+						cx.scene.push_layer(layer);
+						let glyph =
+							gfx::GlyphInstance { key: gfx::GlyphKey(key.0), x: x / cx.scale, y: 0.0 };
+						let paint = captured.paint.clockwise_local(next_at - p);
+						cx.scene
+							.glyphs_effects(&[glyph], &[effect.clockwise_local()], &paint);
+						cx.scene.pop_layer();
+						continue;
+					}
 					let (key, x) =
 						keys.key(&captured.glyph, (at.x + captured.at.x) * cx.scale + cx.offset[0]);
 					glyphs.push(gfx::GlyphInstance {
@@ -963,7 +989,7 @@ impl ElementExtension for Glyphs {
 						x:   (x - cx.offset[0]) / cx.scale,
 						y:   cx.snap_y(at.y + captured.at.y),
 					});
-					effects.push(exit_effect(captured.effect, *offset, *scale, *blur, t));
+					effects.push(effect);
 				}
 			}
 			if let Some(paint) = paint {

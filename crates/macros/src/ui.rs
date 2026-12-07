@@ -447,9 +447,23 @@ impl Lowering {
 		let krate = self.krate.clone();
 		let ui = self.ui.clone();
 		let node = format_ident!("__n{}", index, span = Span::mixed_site());
-		let tag = camel(&element.name.text, element.name.span)?;
+		let mut name = element.name.text.split('-');
+		let mut spelling = name.next().unwrap_or_default().to_owned();
+		for part in name {
+			let mut chars = part.chars();
+			if let Some(first) = chars.next() {
+				spelling.extend(first.to_uppercase());
+				spelling.push_str(chars.as_str());
+			}
+		}
+		let tag = LitStr::new(&spelling, element.name.span);
 		out.extend(quote! {
-			let #node = #ui.create(#krate::Tag::#tag);
+			let #node = #ui.create(const {
+				match #krate::Tag::from_name(#tag) {
+					::core::option::Option::Some(tag) => tag,
+					::core::option::Option::None => panic!(concat!("unknown UI tag: ", #tag)),
+				}
+			});
 			#ui.append(#parent, #node);
 		});
 		let mut reference = None;

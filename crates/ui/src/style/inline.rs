@@ -45,13 +45,13 @@ impl SlotValue {
 		})
 	}
 
-	fn to_value(&self) -> Value {
+	fn into_value(self) -> Value {
 		match self {
-			Self::Length(l) => Value::Length(l.clone()),
-			Self::Number(n) => Value::Number(*n),
-			Self::Integer(i) => Value::Integer(*i),
-			Self::Keyword(k) => Value::Keyword(*k),
-			Self::Wide(w) => Value::Wide(*w),
+			Self::Length(l) => Value::Length(l),
+			Self::Number(n) => Value::Number(n),
+			Self::Integer(i) => Value::Integer(i),
+			Self::Keyword(k) => Value::Keyword(k),
+			Self::Wide(w) => Value::Wide(w),
 		}
 	}
 }
@@ -66,6 +66,8 @@ macro_rules! slots {
 		}
 
 		impl Slots {
+			const PROPERTIES: &'static [Property] = &[$(Property::$property,)*];
+
 			/// The slot of `property`, if it has one.
 			const fn slot_mut(&mut self, property: Property) -> Option<&mut Option<SlotValue>> {
 				match property {
@@ -126,10 +128,9 @@ slots! {
 /// longhands apps drive per frame, every other declaration in `rest`.
 ///
 /// A longhand lives in one place: its slot (or `transform`) while it has a
-/// typed normal-priority value, else `rest`. Shorthand text in `rest` applies
-/// before the slots, so a later typed [`Style::set`] of a longhand wins, and a
-/// later shorthand clears the slots it covers: the later declaration wins
-/// either way, as in the DOM.
+/// typed normal-priority value, else `rest`. A physical value that could
+/// compete with a flow-relative declaration also stays in `rest`, so the
+/// cascade sees both in source order before it knows their final axes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InlineStyle {
 	slots:     Slots,
@@ -184,7 +185,7 @@ impl InlineStyle {
 				.as_ref()
 				.map(|t| Value::Transforms(t.to_vec()));
 		}
-		self.slots.get(property).map(SlotValue::to_value)
+		self.slots.get(property).cloned().map(SlotValue::into_value)
 	}
 
 	/// The longhands held typed: slots, then `transform`.
@@ -227,6 +228,18 @@ impl InlineStyle {
 		if let Some(name) = custom_name(&d).map(str::to_owned) {
 			return self.replace_rest(d, |e| custom_name(e) == Some(&name));
 		}
+		let ordered = property == Property::All || declares_logical(property);
+		if ordered {
+			self.order_competing_slots(property);
+		}
+		if ordered
+			|| self
+				.rest
+				.iter()
+				.any(|e| competes_with_ordered(e.property, property))
+		{
+			return self.append_ordered(d);
+		}
 		if d.important || matches!(d.value, DeclValue::Unresolved(_)) {
 			return self.assign_text(d);
 		}
@@ -255,24 +268,68 @@ impl InlineStyle {
 		};
 		let cleared = self.clear_typed(&[property]);
 		let d = Declaration { property, value: DeclValue::Value(value), important: false };
-		self.replace_rest(d, |e| e.property == property) || cleared
+		self.replace_rest(d, |e| e.property == property && !e.important) || cleared
 	}
 
-	/// Adds `!important` or `var()` text: it replaces every declaration of the
-	/// longhands it covers.
+	/// Move the earlier physical slots an alias can address before it in
+	/// declaration order. The other typed slots stay fast.
+	fn order_competing_slots(&mut self, ordered: Property) {
+		let mut rest = None;
+		let mut move_to_rest = |property, value| {
+			rest
+				.get_or_insert_with(|| mem::take(&mut self.rest).into_vec())
+				.push(Declaration { property, value: DeclValue::Value(value), important: false });
+		};
+		for &physical in Slots::PROPERTIES {
+			if competes_with_ordered(ordered, physical)
+				&& let Some(value) = self.slots.slot_mut(physical).and_then(Option::take)
+			{
+				move_to_rest(physical, value.into_value());
+			}
+		}
+		if ordered == Property::All
+			&& let Some(transform) = self.transform.take()
+		{
+			move_to_rest(Property::Transform, Value::Transforms(transform.into_vec()));
+		}
+		if let Some(rest) = rest {
+			self.rest = rest.into_boxed_slice();
+		}
+	}
+
+	/// Inserts a declaration at its actual position relative to competing
+	/// aliases, without changing its priority or dropping shorthand parts.
+	fn append_ordered(&mut self, d: Declaration) -> bool {
+		let old = self
+			.rest
+			.iter()
+			.position(|old| old.property == d.property && old.important == d.important);
+		if let Some(old) = old {
+			let rest = &mut self.rest[old..];
+			if rest.len() == 1 && rest[0] == d {
+				return false;
+			}
+			rest[0] = d;
+			rest.rotate_left(1);
+		} else {
+			self.push_rest(d);
+		}
+		true
+	}
+
+	/// Adds `!important` or `var()` text: it replaces declarations of the
+	/// longhands it covers at the same priority.
 	fn assign_text(&mut self, d: Declaration) -> bool {
 		let property = d.property;
 		let covered = covered(&property);
-		let cleared = self.clear_typed(covered);
-		if self.rest.contains(&d)
-			&& !self
-				.rest
-				.iter()
-				.any(|e| e != &d && (e.property == property || covered.contains(&e.property)))
-		{
+		let cleared = !d.important && self.clear_typed(covered);
+		let replaced = |e: &Declaration| {
+			e.important == d.important && (e.property == property || covered.contains(&e.property))
+		};
+		if self.rest.contains(&d) && !self.rest.iter().any(|e| e != &d && replaced(e)) {
 			return cleared;
 		}
-		self.remove_rest(|e| e.property == property || covered.contains(&e.property));
+		self.remove_rest(replaced);
 		self.push_rest(d);
 		true
 	}
@@ -306,7 +363,9 @@ impl InlineStyle {
 		if css.trim().is_empty() {
 			return self.clear(property);
 		}
-		let (declarations, errors) = css::parse_inline(&format!("{}:{css}", property.name()));
+		let mut errors = Vec::new();
+		let declarations =
+			css::parse_inline(&format!("{}:{css}", property.name()), Some(&mut errors));
 		debug_assert!(errors.is_empty(), "invalid {}: {css:?}: {errors:?}", property.name());
 		declarations
 			.into_iter()
@@ -398,6 +457,32 @@ const fn covered(property: &Property) -> &[Property] {
 	}
 }
 
+/// Whether `property` sets any flow-relative longhand.
+fn declares_logical(property: Property) -> bool {
+	covered(&property).iter().any(|p| p.is_logical())
+}
+
+/// Whether an alias can set any of `other`'s longhands under the same axes.
+/// `all` also competes with physical declarations and the writing mode.
+fn competes_with_ordered(ordered: Property, other: Property) -> bool {
+	use Keyword as K;
+	if ordered == Property::All {
+		return !matches!(other, Property::Direction | Property::UnicodeBidi);
+	}
+	covered(&ordered).iter().copied().any(|p| {
+		p.is_logical()
+			&& covered(&other).iter().copied().any(|q| {
+				[K::HorizontalTb, K::VerticalRl, K::VerticalLr]
+					.into_iter()
+					.any(|mode| {
+						[K::Ltr, K::Rtl]
+							.into_iter()
+							.any(|direction| p.physical(mode, direction) == q.physical(mode, direction))
+					})
+			})
+	})
+}
+
 /// The name of a custom property declaration.
 fn custom_name(d: &Declaration) -> Option<&str> {
 	match &d.value {
@@ -426,7 +511,8 @@ impl fmt::Write for TextMatch<'_> {
 
 impl From<&str> for InlineStyle {
 	fn from(src: &str) -> Self {
-		let (declarations, errors) = css::parse_inline(src);
+		let mut errors = Vec::new();
+		let declarations = css::parse_inline(src, Some(&mut errors));
 		debug_assert!(errors.is_empty(), "invalid inline style {src:?}: {errors:?}");
 		Self::from(declarations)
 	}

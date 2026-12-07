@@ -15,7 +15,7 @@ use stencil_hash::{ContentHasher, HashMap, hasher};
 use stencil_math::{Insets, Mat4, Size, Vec2, Vec3, Vec4};
 
 use crate::{
-	Rect,
+	GradientGeometry, Rect,
 	renderer::ImageEntry,
 	scene::{
 		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, Layer, Mask, Paint, Radii,
@@ -197,38 +197,39 @@ impl Feed for Paint {
 				h.write_u8(0);
 				c.feed(h);
 			},
-			Self::Linear(g) => {
-				h.write_u8(1);
-				g.start.feed(h);
-				g.end.feed(h);
-				g.stops.feed(h);
-				g.repeating.feed(h);
-				g.tile.feed(h);
-			},
-			Self::Radial(g) => {
-				h.write_u8(2);
-				g.center.feed(h);
-				g.radius.feed(h);
-				g.stops.feed(h);
-				g.repeating.feed(h);
-				g.tile.feed(h);
-			},
-			Self::Conic(g) => {
-				h.write_u8(3);
-				g.center.feed(h);
-				g.angle.feed(h);
-				g.stops.feed(h);
-				g.repeating.feed(h);
-				g.tile.feed(h);
-			},
 			Self::Gradient(g) => {
 				h.write_u8(6);
 				g.transform.to_cols_array().feed(h);
-				g.geometry.feed(h);
-				g.focus.feed(h);
-				g.radial.feed(h);
+				match g.geometry {
+					GradientGeometry::Linear { start, end } => {
+						h.write_u8(0);
+						start.feed(h);
+						end.feed(h);
+					},
+					GradientGeometry::Elliptical { center, radius } => {
+						h.write_u8(1);
+						center.feed(h);
+						radius.feed(h);
+					},
+					GradientGeometry::Conic { center, angle } => {
+						h.write_u8(2);
+						center.feed(h);
+						angle.feed(h);
+					},
+					GradientGeometry::Focal { center, radius, focus, focus_radius } => {
+						h.write_u8(3);
+						center.feed(h);
+						radius.feed(h);
+						focus.feed(h);
+						focus_radius.feed(h);
+					},
+				}
 				h.write_u8(g.spread as u8);
-				g.stops.as_ref().feed(h);
+				h.write_u8(g.alpha as u8);
+				h.write_u8(g.color_space as u8);
+				g.later_hard_stops.feed(h);
+				g.tile.feed(h);
+				g.stops().feed(h);
 			},
 			Self::Mesh(mesh) => {
 				h.write_u8(4);
@@ -276,6 +277,10 @@ impl Feed for Dash {
 impl Feed for Filter {
 	fn feed(&self, h: &mut ContentHasher) {
 		match self {
+			Self::Graph(graph) => {
+				h.write_u8(16);
+				graph.feed(h);
+			},
 			Self::ColorMatrix(rows) => {
 				h.write_u8(7);
 				rows.feed(h);
@@ -378,14 +383,15 @@ pub fn image_hash(images: &HashMap<u64, ImageEntry>, id: ImageId) -> u64 {
 	hash_of(&(id.0, images.get(&id.0).map(|e| e.version)))
 }
 
-/// Hash of a filter chain, the content of the displacement maps it samples
-/// ([`image_hash`]) included.
+/// Hash of a filter chain including revisions of the uploaded images it
+/// samples. Retained filter sources are keyed by their published generations
+/// just like fragment draws.
 pub fn filters_hash(filters: &[Filter], images: &HashMap<u64, ImageEntry>) -> u64 {
 	let mut h = hasher();
 	filters.feed(&mut h);
 	for f in filters {
-		if let Some(map) = f.image() {
-			h.write_u64(image_hash(images, map));
+		for image in f.images() {
+			h.write_u64(image_hash(images, image));
 		}
 	}
 	h.finish()
@@ -497,12 +503,18 @@ const fn rel(r: &Rect, o: Origin) -> Rect {
 fn raster_params(layer: &Layer, images: &HashMap<u64, ImageEntry>, h: &mut ContentHasher) {
 	let o = Origin::of(layer);
 	[o.snapped(layer.bounds.w), o.snapped(layer.bounds.h)].feed(h);
+	if layer.filters.iter().any(|f| matches!(f, Filter::Graph(_))) {
+		// Graph regions and primitive transforms are recorded in layer px,
+		// while cached rasters address their texels relative to this anchor.
+		o.at.feed(h);
+	}
 	layer.clip.map(|(r, radii)| (rel(&r, o), radii)).feed(h);
 	layer.shape.feed(h);
 	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
 	layer.raster_offset.map(|at| at.map(phase)).feed(h);
 	h.write_u8(u8::from(layer.raster_hold));
+	h.write_u8(layer.backdrop_scope as u8);
 }
 
 /// Hash of everything about `layer` that affects its composite into the
@@ -517,6 +529,18 @@ fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, Ima
 	layer.blend.feed(&mut h);
 	layer.mask.feed(&mut h);
 	layer.shape.feed(&mut h);
+	match &layer.output_clip {
+		None => h.write_u8(0),
+		Some(crate::LayerOutputClip::Rounded(rect, radii)) => {
+			h.write_u8(1);
+			(rel(rect, Origin::of(layer)), *radii).feed(&mut h);
+		},
+		Some(crate::LayerOutputClip::Path(path, rule)) => {
+			h.write_u8(2);
+			h.write_u64(crate::path::path_hash(path));
+			h.write_u8(*rule as u8);
+		},
+	}
 	h.write_u64(filters_hash(&layer.backdrop, images));
 	layer.sense.as_ref().map(|s| s.id).feed(&mut h);
 	layer.vibrancy.map(crate::Vibrancy::bias).feed(&mut h);
@@ -846,7 +870,7 @@ impl SceneHashes {
 	/// those in nested layers included.
 	pub(crate) fn refs_in(&self, at: usize) -> &[u32] {
 		let end = self.end.get(at).copied().unwrap_or(at);
-		let from = self.refs.partition_point(|&i| (i as usize) <= at);
+		let from = self.refs.partition_point(|&i| (i as usize) < at);
 		let to = self.refs.partition_point(|&i| (i as usize) < end);
 		&self.refs[from..to.max(from)]
 	}
@@ -874,6 +898,11 @@ impl SceneHashes {
 				(owner, Cmd::Fragment { fragment, .. }) => {
 					mix(h, shown(owner.data.fragment(*fragment).id))
 				},
+				(owner, Cmd::PushLayer(layer)) => owner
+					.data
+					.layer(*layer)
+					.filter_contents()
+					.fold(h, |h, (fragment, _)| mix(h, shown(fragment.id))),
 				_ => h,
 			})
 	}
@@ -1084,7 +1113,7 @@ fn live_hash(
 	o: Origin,
 ) -> Option<u64> {
 	match cmd {
-		Cmd::Image { rect, radii, image, opacity, sampling } => {
+		Cmd::Image { rect, radii, image, opacity, sampling, tile } => {
 			let mut h = hasher();
 			h.write_u8(8);
 			rel(rect, o).feed(&mut h);
@@ -1092,6 +1121,9 @@ fn live_hash(
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
+			if let Some(tile) = tile {
+				scene.data.image_tile(*tile).feed(&mut h);
+			}
 			Some(h.finish())
 		},
 		#[cfg(feature = "custom-gpu")]
@@ -1929,13 +1961,10 @@ mod tests {
 		let draw = |direct: &mut Scene, other: &mut Scene, k: f32| {
 			let rect = Rect::new(k, k, 12.0, 8.0);
 			let radii = Radii { tl: Vec2::new(k, 2.0), ..Radii::ZERO };
-			let paint = Paint::Linear(crate::LinearGradient {
-				start:     Vec2::ZERO,
-				end:       Vec2::splat(k),
-				tile:      None,
-				repeating: false,
-				stops:     vec![Stop { offset: k, color: Rgba::WHITE }],
-			});
+			let paint = Paint::Gradient(crate::Gradient::new(
+				GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::splat(k) },
+				[Stop { offset: k, color: Rgba::WHITE }],
+			));
 			// Stroke keys are interned per path. Both recordings use the same
 			// input.
 			let path = crate::PathBuilder::from_rect(rect).unwrap();

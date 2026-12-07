@@ -6,6 +6,7 @@ use stencil_color::Rgba8;
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Affine2, Rect, Size};
 use stencil_path::{FillRule, LineCap, LineJoin};
+use stencil_xml::{Escape, SVG_NS, Writer as XmlWriter, XLINK_NS};
 
 use crate::{
 	options::{Indent, WriteOptions},
@@ -17,7 +18,6 @@ use crate::{
 		PreserveAspectRatio, RadialGradient, ShapeRendering, SpreadMethod, TextNode,
 		TransferFunction, Tree, TurbulenceKind,
 	},
-	xml::{SVG_NS, XLINK_NS},
 };
 
 /// Writes the resolved scene as a standalone SVG document.
@@ -38,7 +38,8 @@ fn write_document(
 	let mut defs = Definitions::default();
 	defs.group(&tree.root);
 	defs.assign_ids();
-	let mut w = Writer { out: String::new(), opt, indent, depth: 0, defs: &defs };
+	let xml = XmlWriter::new(xml_indent(indent), xml_indent(opt.attributes_indent));
+	let mut w = Writer { xml, opt, defs: &defs };
 	w.start("svg");
 	w.attr("xmlns", SVG_NS);
 	if defs.has_xlink {
@@ -65,7 +66,7 @@ fn write_document(
 	}
 	w.root(&tree.root);
 	w.end("svg");
-	w.out
+	w.xml.finish()
 }
 
 #[derive(Clone, Copy)]
@@ -279,65 +280,40 @@ impl<'a> Definitions<'a> {
 }
 
 struct Writer<'a, 'scene> {
-	out:    String,
-	opt:    &'a WriteOptions,
-	indent: Indent,
-	depth:  usize,
-	defs:   &'a Definitions<'scene>,
+	xml:  XmlWriter,
+	opt:  &'a WriteOptions,
+	defs: &'a Definitions<'scene>,
 }
 
 impl Writer<'_, '_> {
 	fn start(&mut self, tag: &str) {
-		if self.indent != Indent::None && !self.out.is_empty() {
-			self.out.push('\n');
-			indent(&mut self.out, self.indent, self.depth);
-		}
-		self.out.push('<');
-		self.out.push_str(tag);
+		self.xml.start(tag);
 	}
 
 	fn enter(&mut self) {
-		self.out.push('>');
-		self.depth += 1;
+		self.xml.enter();
 	}
 
 	fn end(&mut self, tag: &str) {
-		self.depth -= 1;
-		if self.indent != Indent::None {
-			self.out.push('\n');
-			indent(&mut self.out, self.indent, self.depth);
-		}
-		self.out.push_str("</");
-		self.out.push_str(tag);
-		self.out.push('>');
+		self.xml.end(tag);
 	}
 
 	fn empty(&mut self) {
-		self.out.push_str("/>");
+		self.xml.empty();
 	}
 
 	fn attribute(&mut self, name: &str) {
-		if self.indent == Indent::None || self.opt.attributes_indent == Indent::None {
-			self.out.push(' ');
-		} else {
-			self.out.push('\n');
-			indent(&mut self.out, self.indent, self.depth);
-			indent(&mut self.out, self.opt.attributes_indent, 1);
-		}
-		self.out.push_str(name);
-		self.out.push_str("=\"");
+		self.xml.attribute(name);
 	}
 
 	fn attr(&mut self, name: &str, value: &str) {
-		self.attribute(name);
-		escape(value, &mut self.out);
-		self.out.push('"');
+		self.xml.attr(name, value);
 	}
 
 	fn numbers(&mut self, name: &str, values: &[f32]) {
 		self.attribute(name);
-		write_numbers(&mut self.out, values, self.opt.coordinates_precision);
-		self.out.push('"');
+		write_numbers(self.xml.raw_mut(), values, self.opt.coordinates_precision);
+		self.xml.raw_mut().push('"');
 	}
 
 	fn num(&mut self, name: &str, value: f32) {
@@ -353,7 +329,7 @@ impl Writer<'_, '_> {
 	fn display(&mut self, name: &str, value: impl std::fmt::Display) {
 		// Used only with numbers and Rgb8, whose Display output is XML-safe.
 		self.attribute(name);
-		write!(self.out, "{value}\"").expect("writing to a String cannot fail");
+		write!(self.xml.raw_mut(), "{value}\"").expect("writing to a String cannot fail");
 	}
 
 	fn rect(&mut self, rect: Rect) {
@@ -367,29 +343,29 @@ impl Writer<'_, '_> {
 
 	fn prefixed_id(&mut self, id: &str) {
 		if let Some(prefix) = &self.opt.id_prefix {
-			escape(prefix, &mut self.out);
+			stencil_xml::escape(self.xml.raw_mut(), prefix, Escape::Attribute);
 		}
-		escape(id, &mut self.out);
+		stencil_xml::escape(self.xml.raw_mut(), id, Escape::Attribute);
 	}
 
 	fn id(&mut self, id: &str) {
 		if !id.is_empty() {
 			self.attribute("id");
 			self.prefixed_id(id);
-			self.out.push('"');
+			self.xml.raw_mut().push('"');
 		}
 	}
 
 	fn url_value(&mut self, def: Definition<'_>) {
-		self.out.push_str("url(#");
+		self.xml.raw_mut().push_str("url(#");
 		self.prefixed_id(self.defs.id(def));
-		self.out.push(')');
+		self.xml.raw_mut().push(')');
 	}
 
 	fn url(&mut self, name: &str, def: Definition<'_>) {
 		self.attribute(name);
 		self.url_value(def);
-		self.out.push('"');
+		self.xml.raw_mut().push('"');
 	}
 
 	fn transform(&mut self, name: &str, transform: Affine2) {
@@ -404,9 +380,9 @@ impl Writer<'_, '_> {
 			_ => ("matrix(", values.as_slice()),
 		};
 		self.attribute(name);
-		self.out.push_str(function);
-		write_numbers(&mut self.out, args, self.opt.transforms_precision);
-		self.out.push_str(")\"");
+		self.xml.raw_mut().push_str(function);
+		write_numbers(self.xml.raw_mut(), args, self.opt.transforms_precision);
+		self.xml.raw_mut().push_str(")\"");
 	}
 
 	fn root(&mut self, group: &Group) {
@@ -443,16 +419,16 @@ impl Writer<'_, '_> {
 		if blend || group.isolate {
 			self.attribute("style");
 			if blend {
-				self.out.push_str("mix-blend-mode:");
-				self.out.push_str(blend_mode(group.blend_mode));
+				self.xml.raw_mut().push_str("mix-blend-mode:");
+				self.xml.raw_mut().push_str(blend_mode(group.blend_mode));
 			}
 			if group.isolate {
 				if blend {
-					self.out.push(';');
+					self.xml.raw_mut().push(';');
 				}
-				self.out.push_str("isolation:isolate");
+				self.xml.raw_mut().push_str("isolation:isolate");
 			}
-			self.out.push('"');
+			self.xml.raw_mut().push('"');
 		}
 		if let Some(clip) = &group.clip_path {
 			self.url("clip-path", Definition::Clip(clip));
@@ -464,10 +440,10 @@ impl Writer<'_, '_> {
 			self.attribute("filter");
 			self.url_value(Definition::Filter(first));
 			for filter in rest {
-				self.out.push(' ');
+				self.xml.raw_mut().push(' ');
 				self.url_value(Definition::Filter(filter));
 			}
-			self.out.push('"');
+			self.xml.raw_mut().push('"');
 		}
 		if group.children.is_empty() {
 			self.empty();
@@ -627,8 +603,8 @@ impl Writer<'_, '_> {
 		self.attribute("d");
 		path
 			.data
-			.write_d(self.opt.coordinates_precision, &mut self.out);
-		self.out.push('"');
+			.write_d(self.opt.coordinates_precision, self.xml.raw_mut());
+		self.xml.raw_mut().push('"');
 	}
 
 	fn image(&mut self, image: &ImageNode) {
@@ -683,11 +659,11 @@ impl Writer<'_, '_> {
 
 	fn data_href(&mut self, mime: &str, data: &[u8]) {
 		self.attribute("xlink:href");
-		self.out.push_str("data:");
-		self.out.push_str(mime);
-		self.out.push_str(";base64,");
-		write_base64(&mut self.out, data);
-		self.out.push('"');
+		self.xml.raw_mut().push_str("data:");
+		self.xml.raw_mut().push_str(mime);
+		self.xml.raw_mut().push_str(";base64,");
+		write_base64(self.xml.raw_mut(), data);
+		self.xml.raw_mut().push('"');
 	}
 
 	fn definition(&mut self, def: Definition<'_>, id: &str) {
@@ -783,6 +759,9 @@ impl Writer<'_, '_> {
 
 	fn gradient(&mut self, gradient: &BaseGradient) {
 		self.transform("gradientTransform", gradient.transform);
+		if gradient.color_interpolation == ColorInterpolation::LinearRGB {
+			self.attr("color-interpolation", "linearRGB");
+		}
 		self.attr("spreadMethod", match gradient.spread_method {
 			SpreadMethod::Pad => "pad",
 			SpreadMethod::Reflect => "reflect",
@@ -879,6 +858,7 @@ impl Writer<'_, '_> {
 				order_x,
 				order_y,
 				kernel,
+				kernel_unit_length,
 				divisor,
 				bias,
 				target_x,
@@ -888,8 +868,12 @@ impl Writer<'_, '_> {
 			} => {
 				self.input("in", input);
 				self.attribute("order");
-				write!(self.out, "{order_x} {order_y}\"").expect("writing to a String cannot fail");
+				write!(self.xml.raw_mut(), "{order_x} {order_y}\"")
+					.expect("writing to a String cannot fail");
 				self.numbers("kernelMatrix", kernel);
+				if let Some(unit) = kernel_unit_length {
+					self.numbers("kernelUnitLength", unit);
+				}
 				self.nums(&[("divisor", *divisor), ("bias", *bias)]);
 				self.display("targetX", target_x);
 				self.display("targetY", target_y);
@@ -962,9 +946,9 @@ impl Writer<'_, '_> {
 					FilterImageKind::Image(image) => self.image_href(image),
 					FilterImageKind::Use(group) => {
 						self.attribute("xlink:href");
-						self.out.push('#');
+						self.xml.raw_mut().push('#');
 						self.prefixed_id(self.defs.id(Definition::FilterImage(group)));
-						self.out.push('"');
+						self.xml.raw_mut().push('"');
 					},
 				}
 			},
@@ -1079,9 +1063,9 @@ impl Writer<'_, '_> {
 	fn aspect(&mut self, aspect: PreserveAspectRatio) {
 		self.attribute("preserveAspectRatio");
 		if aspect.defer {
-			self.out.push_str("defer ");
+			self.xml.raw_mut().push_str("defer ");
 		}
-		self.out.push_str(match aspect.align {
+		self.xml.raw_mut().push_str(match aspect.align {
 			Align::None => "none",
 			Align::XMinYMin => "xMinYMin",
 			Align::XMidYMin => "xMidYMin",
@@ -1094,9 +1078,9 @@ impl Writer<'_, '_> {
 			Align::XMaxYMax => "xMaxYMax",
 		});
 		if aspect.align != Align::None && aspect.slice {
-			self.out.push_str(" slice");
+			self.xml.raw_mut().push_str(" slice");
 		}
-		self.out.push('"');
+		self.xml.raw_mut().push('"');
 	}
 }
 
@@ -1192,33 +1176,12 @@ const fn image_rendering(rendering: ImageRendering) -> &'static str {
 	}
 }
 
-fn indent(out: &mut String, indent: Indent, depth: usize) {
+const fn xml_indent(indent: Indent) -> stencil_xml::Indent {
 	match indent {
-		Indent::None => {},
-		Indent::Spaces(width) => out.extend(std::iter::repeat_n(' ', usize::from(width) * depth)),
-		Indent::Tabs => out.extend(std::iter::repeat_n('\t', depth)),
+		Indent::None => stencil_xml::Indent::None,
+		Indent::Spaces(width) => stencil_xml::Indent::Spaces(width),
+		Indent::Tabs => stencil_xml::Indent::Tabs,
 	}
-}
-
-fn escape(value: &str, out: &mut String) {
-	let mut start = 0;
-	for (i, byte) in value.bytes().enumerate() {
-		let entity = match byte {
-			b'&' => "&amp;",
-			b'<' => "&lt;",
-			b'>' => "&gt;",
-			b'\"' => "&quot;",
-			b'\'' => "&apos;",
-			b'\t' => "&#x9;",
-			b'\n' => "&#xA;",
-			b'\r' => "&#xD;",
-			_ => continue,
-		};
-		out.push_str(&value[start..i]);
-		out.push_str(entity);
-		start = i + 1;
-	}
-	out.push_str(&value[start..]);
 }
 
 fn write_numbers(out: &mut String, values: &[f32], precision: u8) {
@@ -1275,27 +1238,29 @@ fn write_base64(out: &mut String, data: &[u8]) {
 mod tests {
 	use stencil_color::Rgb8;
 	use stencil_path::PathBuilder;
+	use stencil_xml::Document;
 
 	use super::*;
-	use crate::{
-		tree::{Fill, PaintOrder, Stop},
-		xml::Document,
-	};
+	use crate::tree::{Fill, PaintOrder, Stop};
 
 	fn shape(id: &str, paint: Paint) -> Node {
 		let mut data = PathBuilder::default();
 		data.parse("M1.234 -0.004L8 9L5 10Z");
 		let bounds = data.tight_bounds().unwrap();
+		let data = data.finish().unwrap();
+		let fill = Fill { paint, opacity: 1.0, rule: FillRule::NonZero };
+		let axis_raster = crate::AxisRaster::classify(&data, Some(&fill), None);
 		Node::Path(Box::new(PathNode {
-			id:                  id.into(),
-			visible:             true,
-			fill:                Some(Fill { paint, opacity: 1.0, rule: FillRule::NonZero }),
-			stroke:              None,
-			paint_order:         PaintOrder::FillAndStroke,
-			rendering_mode:      ShapeRendering::GeometricPrecision,
-			data:                data.finish().unwrap(),
-			abs_transform:       Affine2::IDENTITY,
-			bounding_box:        bounds,
+			axis_raster,
+			id: id.into(),
+			visible: true,
+			fill: Some(fill),
+			stroke: None,
+			paint_order: PaintOrder::FillAndStroke,
+			rendering_mode: ShapeRendering::GeometricPrecision,
+			data,
+			abs_transform: Affine2::IDENTITY,
+			bounding_box: bounds,
 			stroke_bounding_box: bounds,
 		}))
 	}
@@ -1307,10 +1272,11 @@ mod tests {
 	fn gradient(id: &str) -> Paint {
 		Paint::LinearGradient(Arc::new(LinearGradient {
 			base: BaseGradient {
-				id:            id.into(),
-				transform:     Affine2::IDENTITY,
-				spread_method: SpreadMethod::Pad,
-				stops:         vec![
+				id:                  id.into(),
+				transform:           Affine2::IDENTITY,
+				spread_method:       SpreadMethod::Pad,
+				color_interpolation: ColorInterpolation::SRGB,
+				stops:               vec![
 					Stop { offset: 0.0, color: Color::Rgb(Rgb8::new(255, 0, 0)), opacity: 1.0 },
 					Stop { offset: 1.0, color: Color::Rgb(Rgb8::new(0, 0, 255)), opacity: 1.0 },
 				],

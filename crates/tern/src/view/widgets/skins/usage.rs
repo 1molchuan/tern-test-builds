@@ -18,7 +18,7 @@
 //! the level are the generic face's; the card tells the rest.
 
 use stencil_i18n::tr;
-use stencil_ui::Tag;
+use stencil_ui::{SvgElement, Tag};
 
 use super::{
 	super::{
@@ -125,7 +125,7 @@ fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 		El::svg("wg-usage-rings", 16.0, 16.0).kids(shown.iter().zip(RADII).flat_map(|(&i, r)| {
 			let used = p.windows[i].used;
 			let circle = |class: &str| {
-				El::new(Tag::Circle, class)
+				El::new(Tag::SvgElement(SvgElement::Circle), class)
 					.attr("cx", "8")
 					.attr("cy", "8")
 					.attr("r", format!("{r}"))

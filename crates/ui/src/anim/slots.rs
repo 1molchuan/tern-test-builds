@@ -305,12 +305,7 @@ impl Envelope {
 		let ink = paint::emit::ink(doc, node);
 		let bounds = match self {
 			Self::Disc => {
-				let o = paint::geometry::origin(
-					&n.style.computed,
-					Property::TransformOrigin,
-					n.layout.width,
-					n.layout.height,
-				);
+				let o = paint::geometry::box_transform_origin(n, &n.style.computed);
 				let x = (ink.x - o.x).abs().max((ink.right() - o.x).abs());
 				let y = (ink.y - o.y).abs().max((ink.bottom() - o.y).abs());
 				let r = x.hypot(y);
@@ -605,7 +600,8 @@ fn slot_tick(doc: &mut Document, node: NodeId, drives: Drives) {
 		let transforms = crate::extension::Extensions::transforming(&n.style.computed);
 		let pass = doc.layout.pass();
 		let value = (transforms == 0).then(|| {
-			(pass, paint::geometry::transform(&n.style.computed, n.layout.width, n.layout.height))
+			let style = &n.style.computed;
+			(pass, paint::geometry::transform(style, || paint::geometry::transform_box(n, style)))
 		});
 		let slot = doc
 			.anim

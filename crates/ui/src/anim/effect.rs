@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
 	ComputedStyle,
-	css::{self, Invalidation, Property, TimingFunction, Value},
+	css::{self, Invalidation, Keyword, Property, TimingFunction, Value},
 	style::{self, Vars},
 };
 
@@ -61,6 +61,8 @@ pub enum Kind {
 		/// The custom properties the keyframes were resolved against, when they
 		/// contain `var()`.
 		vars:       Option<Rc<Vars>>,
+		/// The axes used to map flow-relative declarations onto physical tracks.
+		axes:       Option<(Keyword, Keyword)>,
 	},
 	/// A WAAPI `animate()` animation.
 	Waapi,
