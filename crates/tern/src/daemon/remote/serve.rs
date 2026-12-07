@@ -44,6 +44,7 @@ use stencil_net::{
 	gate::{self, Gate, GateOpts, PeerAddr},
 	infra::Infra,
 	policy::{Origin, Policy},
+	punch::{self, PunchConfig},
 	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 	tls,
 };
@@ -715,12 +716,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			proxy: args.relay.proxy.clone(),
 		});
 		// The link lives as long as the endpoint: until the service stops.
-		let relay::Bound { endpoint, link, direct } = match gate::bind_dual_stack(
+		let punch::Bound { endpoint, link, direct, punch } = match gate::bind_dual_stack(
 			config,
 			args.listen,
 			DEFAULT_PORT,
 			relaying,
 			Candidates::Interfaces,
+			PunchConfig::for_server(),
 		) {
 			Ok(bound) => bound,
 			Err(error) => {
@@ -842,6 +844,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		)
 		.await;
 		// After the closes, relayed clients' among them, went out.
+		punch.stop();
 		if let Some(link) = &link {
 			link.stop();
 		}

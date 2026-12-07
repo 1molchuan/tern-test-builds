@@ -24,6 +24,7 @@ use super::{
 };
 use crate::{
 	BiStream, Conn, ConnectionError, Interfaces, KeyFiles, Network, NodeId, PeerInfo, VarInt, Way,
+	punch::{Method, PunchError},
 	race::{self, Resolved},
 	relay::RelayError,
 	tls::{self, TlsOpts},
@@ -558,16 +559,31 @@ impl Inner {
 		alpn: &'static [u8],
 		rtt: Option<Duration>,
 	) -> Result<Result<Shaken, NetError>, WayError> {
-		let relay = self
-			.relay
-			.as_ref()
-			.ok_or(WayError::Relay(RelayError::NoRelay))?;
+		if self.relay.is_none() {
+			return Err(WayError::Relay(RelayError::NoRelay));
+		}
 		let peer = expect.ok_or(WayError::Relay(RelayError::NoId))?;
-		let reaching = relay.reaching(peer, REACH).await.map_err(WayError::Relay)?;
-		let addr = reaching.addr();
-		tokio::select! {
-			shaken = self.direct(addr, None, expect, alpn, rtt) => shaken,
-			refused = reaching.refusal() => Err(WayError::Relay(refused)),
+		let presented = Arc::new(Mutex::new(None));
+		let opts = self.opts(vec![alpn]);
+		let config = tls::node_client_config(&self.key, expect, Arc::clone(&presented), &opts, rtt)
+			.map_err(|error| WayError::Tls(Arc::new(error)))?;
+		match self.punch.connect(peer, config, SERVER_NAME, REACH).await {
+			Ok(punched) => {
+				let conn = Conn::from(punched.conn);
+				let conn = if punched.method == Method::Relay {
+					self.direct.dialed(&conn)
+				} else {
+					conn
+				};
+				Ok(Ok(Shaken { conn, network: None }))
+			},
+			Err(PunchError::Relay(error)) => Err(WayError::Relay(error)),
+			Err(PunchError::Connect(error)) => Err(WayError::Connect(error)),
+			Err(PunchError::Connection(error)) => failed(error, alpn, expect, &presented),
+			Err(PunchError::Timeout(after)) => Err(WayError::Timeout(after)),
+			Err(PunchError::Exhausted(_) | PunchError::Seal(_)) => {
+				Err(WayError::Relay(RelayError::Timeout(REACH)))
+			},
 		}
 	}
 
@@ -592,18 +608,7 @@ impl Inner {
 				let conn = self.direct.dialed(&Conn::from(conn));
 				Ok(Ok(Shaken { conn, network }))
 			},
-			Err(error) => {
-				if let Some(answer) = answer(&error, alpn) {
-					return Ok(Err(answer));
-				}
-				let presented = *presented.lock();
-				match (expect, presented) {
-					(Some(expected), Some(seen)) if seen != expected => {
-						Err(WayError::WrongKey { expected, seen: seen.fingerprint() })
-					},
-					_ => Err(WayError::Connection(error)),
-				}
-			},
+			Err(error) => failed(error, alpn, expect, &presented),
 		}
 	}
 
@@ -665,6 +670,27 @@ async fn readied(conn: &Conn) -> Result<(), ConnectionError> {
 	}
 	conn.close(0, b"no ready signal");
 	Err(ConnectionError::LocallyClosed)
+}
+
+/// How a dial on `alpn` expecting `expect` failed with `error`: the peer's
+/// answer, a peer presenting another key than expected, or the connection
+/// failing.
+fn failed(
+	error: ConnectionError,
+	alpn: &'static [u8],
+	expect: Option<NodeId>,
+	presented: &Mutex<Option<NodeId>>,
+) -> Result<Result<Shaken, NetError>, WayError> {
+	if let Some(answer) = answer(&error, alpn) {
+		return Ok(Err(answer));
+	}
+	let seen = *presented.lock();
+	match (expect, seen) {
+		(Some(expected), Some(seen)) if seen != expected => {
+			Err(WayError::WrongKey { expected, seen: seen.fingerprint() })
+		},
+		_ => Err(WayError::Connection(error)),
+	}
 }
 
 /// The peer's own answer in how `error` closed a dial on `alpn` (refused,

@@ -27,7 +27,8 @@ use stencil_net::{
 	Conn, NodeId, PathKind,
 	direct::{Candidates, Direct},
 	infra::{Infra, ProxyMode},
-	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
+	punch::{self, Method, PunchConfig, PunchError, Puncher},
+	relay::{RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 	tls,
 };
 
@@ -38,16 +39,16 @@ use super::addresses;
 #[derive(Clone, Debug)]
 pub(super) struct Client {
 	/// Runs the endpoint's and the link's tasks (and each dial).
-	pub runtime:  tokio::runtime::Handle,
-	/// The endpoint relayed dials go from.
-	pub endpoint: noq::Endpoint,
+	pub runtime: tokio::runtime::Handle,
 	/// Its link to the relay.
-	pub link:     RelayLink,
+	pub link:    RelayLink,
 	/// Its direct paths: what a relayed connection moves to.
-	pub direct:   Direct,
+	pub direct:  Direct,
+	/// Punches direct paths to hosts before (or beside) the relay.
+	pub punch:   Puncher,
 	/// The relay and the proxy it is reached through.
 	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop doctor reads it"))]
-	pub infra:    Infra,
+	pub infra:   Infra,
 }
 
 #[cfg(desktop)]
@@ -157,11 +158,11 @@ pub(super) fn client() -> Result<Client, String> {
 			};
 			runtime.block_on(async move {
 				let relaying = Relaying { identity, target, proxy: infra.proxy.clone() };
-				let made = bind(relaying).map(|(endpoint, link, direct)| Client {
+				let made = bind(relaying).map(|(link, direct, punch)| Client {
 					runtime: tokio::runtime::Handle::current(),
-					endpoint,
 					link,
 					direct,
+					punch,
 					infra,
 				});
 				match &made {
@@ -186,15 +187,21 @@ pub(super) fn client() -> Result<Client, String> {
 /// An endpoint on a fresh port of every address (IPv6 dual-stack, IPv4
 /// when that fails), linked to the relay `relaying` names, its direct paths
 /// advertising this host's addresses.
-fn bind(relaying: Relaying) -> Result<(noq::Endpoint, RelayLink, Direct), String> {
+fn bind(relaying: Relaying) -> Result<(RelayLink, Direct, Puncher), String> {
 	let socket = std::net::UdpSocket::bind(SocketAddr::from(([0u16; 8], 0)))
 		.or_else(|_| std::net::UdpSocket::bind(SocketAddr::from(([0u8; 4], 0))))
 		.map_err(|e| e.to_string())?;
-	let relay::Bound { endpoint, link, direct } =
-		relay::bind(socket, tls::endpoint_config(), None, Some(relaying), Candidates::Interfaces)
-			.map_err(|e| e.to_string())?;
+	let punch::Bound { link, direct, punch, .. } = punch::bind(
+		socket,
+		tls::endpoint_config(),
+		None,
+		Some(relaying),
+		Candidates::Interfaces,
+		PunchConfig::for_client(),
+	)
+	.map_err(|e| e.to_string())?;
 	let link = link.ok_or_else(|| String::from("no relay link"))?;
-	Ok((endpoint, link, direct))
+	Ok((link, direct, punch))
 }
 
 /// Connects `client` to the host whose endpoint id is `id` with `config`
@@ -215,27 +222,36 @@ pub(super) async fn connect(
 	timeout: Duration,
 	memo: PathBuf,
 ) -> Result<(Conn, Option<std::time::Instant>), DialError> {
-	let (endpoint, link, direct) =
-		(client.endpoint.clone(), client.link.clone(), client.direct.clone());
+	let (punch, direct) = (client.punch.clone(), client.direct.clone());
 	client
 		.runtime
 		.spawn(async move {
-			let warm = link.is_up();
-			// A relay that routes as it is asked lets the handshake's first
-			// flight leave before its answer; one that answers first is
-			// waited for.
-			let reaching = link.reaching(id, timeout).await.map_err(DialError::Relay)?;
-			let up = (!warm).then(std::time::Instant::now);
-			let connecting = endpoint
-				.connect_with(config, reaching.addr(), "tern")
-				.map_err(DialError::Connect)?;
-			let quic = tokio::select! {
-				quic = connecting => quic.map_err(DialError::Connection)?,
-				refused = reaching.refusal() => return Err(DialError::Relay(refused)),
+			let punched = punch.connect(id, config, "tern", timeout).await.map_err(|error| match error {
+				PunchError::Relay(e) => DialError::Relay(e),
+				PunchError::Connect(e) => DialError::Connect(e),
+				PunchError::Connection(e) => DialError::Connection(e),
+				PunchError::Timeout(d) => DialError::Relay(RelayError::Timeout(d)),
+				PunchError::Seal(_) | PunchError::Exhausted(_) => DialError::Relay(RelayError::Timeout(timeout)),
+			})?;
+			let conn = if punched.method == Method::Relay {
+				let conn = direct.dialed(&Conn::from(punched.conn));
+				follow(id, &conn, memo);
+				conn
+			} else {
+				let conn = Conn::from(punched.conn);
+				let addr = conn.active().addr;
+				tracing::info!(host = %id, method = %punched.method, addr = ?addr, "remote connection punched directly");
+				if let Some(addr) = addr
+					&& let Err(error) =
+						stencil_thread::blocking::run(stencil_thread::Qos::Background, move || {
+							addresses::remember(&memo, id, addr);
+						})
+				{
+					tracing::debug!(host = %id, %error, "cannot remember the host's direct address");
+				}
+				conn
 			};
-			let conn = direct.dialed(&Conn::from(quic));
-			follow(id, &conn, memo);
-			Ok((conn, up))
+			Ok((conn, punched.relay_up))
 		})
 		.await
 		.unwrap_or(Err(DialError::Stopped))

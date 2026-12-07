@@ -8294,8 +8294,10 @@ dependencies = [
 name = "stencil-net"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.11.1",
  "bytes",
  "criterion",
+ "curve25519-dalek",
  "ed25519-dalek",
  "flume",
  "futures-core",

@@ -108,8 +108,8 @@ pub(crate) const MAX_PATHS: u32 = 8;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Candidates {
 	/// This host's interface addresses (private networks' first, then
-	/// every other address that is up, no loopback or link-local) and the
-	/// public address its relay sees, each with the endpoint's port.
+	/// every other address that is up, no loopback or link-local) plus
+	/// discovered external addresses or an estimate from the relay.
 	#[default]
 	Interfaces,
 	/// These (a test's, or a node behind a known port forward).
@@ -137,20 +137,23 @@ impl Candidates {
 		if *self == Self::Interfaces
 			&& let Some(observed) = observed
 		{
-			let ip = observed.ip().to_canonical();
-			let fits = bound.is_ipv6() || ip.is_ipv4();
-			let public = !ip.is_unspecified()
-				&& !ip.is_loopback()
-				&& !tailscale::is_tailnet(ip)
-				&& rank(ip) == 2;
-			let at = SocketAddr::new(ip, bound.port());
-			if fits && public && !out.contains(&at) {
-				out.push(at);
-			}
+			append_observed(&mut out, bound, observed);
 		}
 		out.dedup();
 		out.truncate(MAX_CANDIDATES);
 		out
+	}
+}
+
+const fn fits_candidate(bound: SocketAddr, ip: IpAddr) -> bool {
+	(bound.is_ipv6() || ip.is_ipv4()) && !ip.is_unspecified() && !ip.is_loopback()
+}
+
+fn append_observed(out: &mut Vec<SocketAddr>, bound: SocketAddr, observed: SocketAddr) {
+	let ip = observed.ip().to_canonical();
+	let at = SocketAddr::new(ip, bound.port());
+	if fits_candidate(bound, ip) && rank(ip) == 2 && !out.contains(&at) {
+		out.push(at);
 	}
 }
 
@@ -182,7 +185,7 @@ const VIRTUAL: [&str; 27] = [
 const VIRTUAL_WINDOWS: [&str; 4] = ["vEthernet", "VMware", "VirtualBox", "Hyper-V"];
 
 /// Whether the interface named `name` is a virtual one ([`VIRTUAL`]).
-fn is_virtual(name: &str) -> bool {
+pub(crate) fn is_virtual(name: &str) -> bool {
 	let starts = |prefix: &str| {
 		name
 			.get(..prefix.len())
@@ -423,7 +426,7 @@ impl fmt::Debug for Permits {
 /// its address is a candidate) and, when it accepts connections, where it
 /// may send ([`Permits`]).
 ///
-/// Made by [`relay::bind`]; cheap to clone.
+/// Made by [`crate::punch::bind`]; cheap to clone.
 #[derive(Clone)]
 pub struct Direct(Arc<Shared>);
 
@@ -437,6 +440,8 @@ struct Shared {
 	link:       Option<RelayLink>,
 	/// Where it may send, when it accepts connections.
 	permits:    Option<Arc<Permits>>,
+	/// External addresses discovered for this socket.
+	extra:      Option<Arc<RwLock<Vec<SocketAddr>>>>,
 }
 
 impl fmt::Debug for Direct {
@@ -461,14 +466,16 @@ enum Side {
 impl Direct {
 	/// The direct paths of an endpoint bound at `bound`, advertising
 	/// `candidates`, with `link` to its relay and, when it accepts
-	/// connections, `permits` its socket checks.
+	/// connections, `permits` its socket checks. The live `extra` list
+	/// supplies discovered external addresses for interface candidates.
 	pub(crate) fn new(
 		candidates: Candidates,
 		bound: SocketAddr,
 		link: Option<RelayLink>,
 		permits: Option<Arc<Permits>>,
+		extra: Option<Arc<RwLock<Vec<SocketAddr>>>>,
 	) -> Self {
-		Self(Arc::new(Shared { candidates, bound, link, permits }))
+		Self(Arc::new(Shared { candidates, bound, link, permits, extra }))
 	}
 
 	/// `conn`, which this endpoint dialed, looking for direct paths: its
@@ -504,8 +511,32 @@ impl Direct {
 
 	/// The endpoint's candidates now.
 	fn candidates(&self) -> Vec<SocketAddr> {
-		let observed = self.0.link.as_ref().and_then(RelayLink::observed);
-		self.0.candidates.addresses(self.0.bound, observed)
+		self.candidates_with_observed(self.0.link.as_ref().and_then(RelayLink::observed))
+	}
+
+	fn candidates_with_observed(&self, observed: Option<SocketAddr>) -> Vec<SocketAddr> {
+		let Shared { candidates, bound, extra, .. } = &*self.0;
+		let (Candidates::Interfaces, Some(extra)) = (candidates, extra) else {
+			return candidates.addresses(*bound, observed);
+		};
+
+		let mut out = candidates.addresses(*bound, None);
+		let mut has_public_v4 = false;
+		for &addr in extra.read().iter() {
+			let addr = canonical(addr);
+			let ip = addr.ip();
+			if fits_candidate(*bound, ip) {
+				has_public_v4 |= ip.is_ipv4() && rank(ip) == 2;
+				if !out.contains(&addr) {
+					out.push(addr);
+				}
+			}
+		}
+		if !has_public_v4 && let Some(observed) = observed {
+			append_observed(&mut out, *bound, observed);
+		}
+		out.truncate(MAX_CANDIDATES);
+		out
 	}
 
 	/// `conn` with live path state, and the task that keeps it; `conn`
@@ -1194,6 +1225,40 @@ mod tests {
 		let all = Candidates::Interfaces.addresses(v4_only, None);
 		assert!(all.iter().all(|addr| addr.is_ipv4() && addr.port() == 8376), "{all:?}");
 		assert!(all.iter().all(|addr| !addr.ip().is_loopback()), "{all:?}");
+	}
+
+	#[test]
+	fn interface_candidates_prefer_discovered_ports_to_relay_guess() {
+		let bound = SocketAddr::from(([192, 168, 1, 7], 8376));
+		let observed = SocketAddr::from(([203, 0, 113, 9], 443));
+		let guess = SocketAddr::new(observed.ip(), bound.port());
+		let reflexive = SocketAddr::new(observed.ip(), 50876);
+		let mapped = SocketAddr::from(([203, 0, 113, 10], 61786));
+		let extra = Arc::new(RwLock::new(Vec::new()));
+		let direct = |candidates| Direct::new(candidates, bound, None, None, Some(extra.clone()));
+		let interfaces = direct(Candidates::Interfaces);
+		assert_eq!(interfaces.candidates_with_observed(Some(observed)), [bound, guess]);
+
+		*extra.write() = vec![
+			"[::ffff:203.0.113.9]:50876"
+				.parse()
+				.expect("a mapped address"),
+			mapped,
+			reflexive,
+			SocketAddr::from(([0, 0, 0, 0], 50876)),
+			SocketAddr::from(([127, 0, 0, 1], 50876)),
+			"[2001:db8::1]:50876".parse().expect("an IPv6 address"),
+		];
+		assert_eq!(interfaces.candidates_with_observed(Some(observed)), [bound, reflexive, mapped]);
+		assert!(
+			direct(Candidates::None)
+				.candidates_with_observed(Some(observed))
+				.is_empty()
+		);
+		assert_eq!(
+			direct(Candidates::Fixed(vec![bound])).candidates_with_observed(Some(observed)),
+			[bound]
+		);
 	}
 
 	/// The candidates datagram reads back as written; anything else, a

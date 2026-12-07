@@ -36,6 +36,7 @@ use stencil_net::{
 	infra::Infra,
 	pins::KnownHosts,
 	proof::{self, agent, ssh::KeySource, ssh_config},
+	punch::{Method, MethodOutcome, Nat},
 	relay::{RelayError, diag},
 	tls,
 };
@@ -189,7 +190,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_doctor").entered();
 	match args {
 		[flag, rest @ ..] if flag == "--host" => host::main(rest),
-		[target] if !target.starts_with('-') => client_main(target),
+		[target] if !target.starts_with('-') => client_main(target, false),
+		[flag, target] if flag == "--punch" && !target.starts_with('-') => client_main(target, true),
 		_ => {
 			stencil_trace::errln!("{}", usage());
 			ExitCode::from(2)
@@ -197,8 +199,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 }
 
-/// `tern remote doctor [user@]HOST`.
-fn client_main(target: &str) -> ExitCode {
+/// `tern remote doctor [--punch] [user@]HOST`: with `punch`, also probes
+/// each way of punching a direct path to the host.
+fn client_main(target: &str, punch: bool) -> ExitCode {
 	let mut report = Report::printing();
 	let Some((spec, addr, network)) = resolve(target, &mut report) else {
 		return report.exit();
@@ -257,7 +260,7 @@ fn client_main(target: &str) -> ExitCode {
 		Some(_) => Some(spec.host.clone()),
 		None => known_id(&known, &spec, seen.as_deref()),
 	};
-	relay_checks(&runtime, id.as_deref(), by_id.is_some(), &mut report);
+	relay_checks(&runtime, id.as_deref(), by_id.is_some(), punch, &mut report);
 	let trusted = report.add(host_key_check(&spec, &known, seen.as_deref())) == Status::Ok;
 	if trusted {
 		let (auth, direct) = auth_check(&spec, by_id.is_some());
@@ -573,11 +576,13 @@ fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<S
 
 /// The relay, and whether the host with endpoint id `id` (when known) is
 /// linked to it. Either failing fails the run when the host is reached by
-/// endpoint id (`needed`), through the relay; else they warn.
+/// endpoint id (`needed`), through the relay; else they warn. With
+/// `punch`, also probes every way of punching a direct path to the host.
 fn relay_checks(
 	runtime: &tokio::runtime::Runtime,
 	id: Option<&str>,
 	needed: bool,
+	punch: bool,
 	report: &mut Report,
 ) {
 	let infra = super::relay::infra();
@@ -614,6 +619,75 @@ fn relay_checks(
 		Ok(reached) => linked_check(id, &url, &reached, needed),
 		Err(error) => Check::warn("linked", format!("{url}: {error}")),
 	});
+	if client.link.is_v3() {
+		let info = client.punch.host_info();
+		if info.nat != Nat::Unknown {
+			let public = info
+				.public_v4
+				.map_or_else(|| String::from("no public IPv4"), |ip| ip.to_string());
+			report.add(Check::ok("nat", format!("{} ({public})", info.nat)));
+		}
+	}
+	if punch {
+		report.add(punch_check(runtime, &client, peer));
+	}
+}
+
+/// How long `--punch` gives each method.
+const PUNCH_PER_METHOD: Duration = Duration::from_secs(4);
+
+/// Probes every way of punching a direct path from `client` to `peer`,
+/// prints the table, and sums it up in one line.
+fn punch_check(
+	runtime: &tokio::runtime::Runtime,
+	client: &super::relay::Client,
+	peer: NodeId,
+) -> Check {
+	let seen = Arc::new(Mutex::new(None));
+	let config = match tls::client_config(
+		vec![peer.fingerprint()],
+		seen,
+		&profile::tls(PUNCH_PER_METHOD, true),
+	) {
+		Ok(config) => config,
+		Err(error) => return Check::warn("punch", error.to_string()),
+	};
+	let puncher = client.punch.clone();
+	let probe = client
+		.runtime
+		.spawn(async move { puncher.probe(peer, config, "tern", PUNCH_PER_METHOD).await });
+	match runtime.block_on(probe) {
+		Ok(Ok(report)) => {
+			stencil_trace::outln!("{report}");
+			let tried = report
+				.results
+				.iter()
+				.filter(|(method, outcome)| {
+					*method != Method::Relay && !matches!(outcome, MethodOutcome::Skipped { .. })
+				})
+				.count();
+			let reached = report
+				.results
+				.iter()
+				.filter(|(method, outcome)| {
+					*method != Method::Relay && matches!(outcome, MethodOutcome::Ok { .. })
+				})
+				.count();
+			let detail = format!(
+				"{reached}/{tried} direct methods reached the host (local NAT {}, host NAT {})",
+				report.local_nat, report.peer_nat
+			);
+			if reached > 0 {
+				Check::ok("punch", detail)
+			} else {
+				Check::warn("punch", detail)
+			}
+		},
+		Ok(Err(error)) => {
+			Check::warn("punch", format!("{error} (local NAT {})", client.punch.host_info().nat))
+		},
+		Err(error) => Check::warn("punch", error.to_string()),
+	}
 }
 
 /// A check that failed when it is `needed`, else a warning.

@@ -9,6 +9,10 @@
 //! TLS (mutual, by node key) runs end to end over it. What the two say:
 //! `proto`.
 //!
+//! Endpoint binding ([`crate::punch::bind`]), the RFC 7983 socket mux and
+//! NAT traversal live in [`crate::punch`]; the link carries its v3 punch
+//! signaling and, as a last resort, relayed datagrams.
+//!
 //! The node's QUIC endpoint sends relayed datagrams like any other: a
 //! relayed peer has a synthetic socket address ([`is_relayed`]) that the
 //! endpoint's socket hands to the link instead of the network.
@@ -18,7 +22,6 @@
 
 pub mod diag;
 mod link;
-mod mux;
 pub(crate) mod proto;
 pub(crate) mod ws;
 
@@ -29,8 +32,8 @@ use std::{
 	time::Duration,
 };
 
-pub use link::{Reaching, RelayLink, Stages};
-pub(crate) use mux::Mux;
+pub(crate) use link::Relayed;
+pub use link::{IncomingSignal, Reaching, RelayLink, SignalReject, SignalRejectKind, Stages};
 pub use proto::ProtoError;
 use rustls::pki_types::CertificateDer;
 use stencil_i18n::tr;
@@ -38,7 +41,6 @@ use url::Url;
 
 use crate::{
 	NodeId, NodeKey,
-	direct::{Candidates, Direct, Permits},
 	infra::{ProxyError, ProxyMode},
 };
 
@@ -87,6 +89,12 @@ impl RelayIdentity {
 		self.id
 	}
 
+	/// The Ed25519 key that proves it (what `punch::seal` turns into its
+	/// X25519 key).
+	pub(crate) const fn signing_key(&self) -> &ed25519_dalek::SigningKey {
+		&self.signing
+	}
+
 	/// The Ed25519 signature of `message` (`proto`'s proofs).
 	pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
 		use ed25519_dalek::Signer as _;
@@ -103,7 +111,8 @@ impl fmt::Debug for RelayIdentity {
 }
 
 /// What an endpoint needs to be reachable through a relay: who it is, the
-/// relay, and the proxy to reach it through ([`bind`]).
+/// relay, and the proxy to reach it through
+/// ([`crate::punch::bind`]).
 #[derive(Clone, Debug)]
 pub struct Relaying {
 	/// Who the endpoint's node is to the relay.
@@ -112,65 +121,6 @@ pub struct Relaying {
 	pub target:   RelayTarget,
 	/// The proxy the relay is reached through.
 	pub proxy:    ProxyMode,
-}
-
-/// An endpoint [`bind`] made: the noq endpoint, its link to the relay, and
-/// its direct paths.
-#[derive(Debug)]
-pub struct Bound {
-	/// The endpoint.
-	pub endpoint: noq::Endpoint,
-	/// Its link to the relay, when it has one.
-	pub link:     Option<RelayLink>,
-	/// What every connection it hands out goes through to look for direct
-	/// paths ([`Direct::dialed`], [`Direct::accepted`]).
-	pub direct:   Direct,
-}
-
-/// A noq endpoint on `socket`, its link to the relay with `relaying`, and
-/// its direct paths advertising `candidates`.
-///
-/// The socket is bound, not yet registered with tokio; the endpoint takes
-/// `config` and serves `server` when given. Its socket sends relayed
-/// peers' datagrams through the link, whose [`RelayLink::reach`] routes
-/// dials. An endpoint that serves sends other datagrams only where its
-/// [`Direct`] permits (an address it heard from, dials, or an authorised
-/// peer named).
-///
-/// What the node runtime binds, and what an application with its own
-/// process model binds (Tern's host and client). Relayed peers'
-/// synthetic addresses take the socket's address family.
-///
-/// # Errors
-/// When noq cannot set the socket's options, tokio cannot register it, or
-/// the relay's URL or certificate is unusable.
-///
-/// # Panics
-/// Outside a tokio runtime.
-pub fn bind(
-	socket: std::net::UdpSocket,
-	config: noq::EndpointConfig,
-	server: Option<noq::ServerConfig>,
-	relaying: Option<Relaying>,
-	candidates: Candidates,
-) -> io::Result<Bound> {
-	let local = socket.local_addr()?;
-	let link = relaying
-		.map(|Relaying { identity, target, proxy }| {
-			RelayLink::start(identity, target, proxy, local.is_ipv6())
-		})
-		.transpose()
-		.map_err(io::Error::other)?;
-	let permits = server.is_some().then(|| Arc::new(Permits::new()));
-	let mux = Mux::new(socket, link.clone(), permits.clone())?;
-	let endpoint = noq::Endpoint::new_with_abstract_socket(
-		config,
-		server,
-		Box::new(mux),
-		Arc::new(noq::TokioRuntime),
-	)?;
-	let direct = Direct::new(candidates, local, link.clone(), permits);
-	Ok(Bound { endpoint, link, direct })
 }
 
 /// The first three groups of the IPv6 ULA prefix relayed peers' synthetic

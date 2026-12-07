@@ -67,6 +67,7 @@ pub mod pins;
 pub mod policy;
 pub mod probe;
 pub mod proof;
+pub mod punch;
 pub mod race;
 pub mod relay;
 pub mod tailscale;

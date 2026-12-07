@@ -7,7 +7,9 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+aes-gcm.workspace = true
 bytes.workspace = true
+curve25519-dalek.workspace = true
 ed25519-dalek.workspace = true
 flume.workspace = true
 futures-core.workspace = true
@@ -79,6 +81,10 @@ required-features = ["testing"]
 
 [[test]]
 name = "defunct"
+required-features = ["testing"]
+
+[[test]]
+name = "punch"
 required-features = ["testing"]
 
 [[bench]]

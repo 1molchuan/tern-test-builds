@@ -1,10 +1,12 @@
 //! What a node and the relay say over their link.
 //!
 //! The link is a
-//! WebSocket at [`PATH`], over TLS in production. A node offers both
-//! subprotocols ([`OFFER`]); the relay's `101` names the one the link speaks,
-//! [`PROTOCOL_V2`] when it knows it, else [`PROTOCOL`] (a relay deployed
-//! before v2). v2 is v1 plus [`Frame::SendTo`].
+//! WebSocket at [`PATH`], over TLS in production. A node offers every
+//! subprotocol ([`OFFER`]); the relay's `101` names the one the link speaks,
+//! the highest it knows: [`PROTOCOL_V3`], else [`PROTOCOL_V2`], else
+//! [`PROTOCOL`] (a relay deployed before v2). v2 is v1 plus
+//! [`Frame::SendTo`]; v3 is v2 plus signaling ([`Frame::Signal`],
+//! [`Frame::SignalFrom`], [`Frame::NoSignal`]).
 //!
 //! On either, the relay opens with [`Frame::Challenge`] and the node answers
 //! with [`Frame::Auth`]. The node need not wait for [`Frame::Welcome`]: the
@@ -21,6 +23,14 @@
 //! ([`Frame::NoPeer`] answered the connect). A dial's QUIC `Initial` then
 //! leaves with its connect, a relay round trip sooner than over v1, where
 //! the node holds a peer's first datagrams until the route's answer.
+//!
+//! On a v3 link a node may send a peer an opaque payload of at most
+//! [`MAX_SIGNAL`] bytes ([`Frame::Signal`]) without a route: the relay
+//! hands it to the peer with the sender's id and the address it sees the
+//! sender at ([`Frame::SignalFrom`]) when the peer's link speaks v3, and
+//! answers [`Frame::NoPeer`] when the peer has no link, [`Frame::NoSignal`]
+//! when its link speaks an older version. What two nodes trade this way to
+//! find a direct path is theirs.
 //!
 //! Each binary message carries one or more frames back to back: a type byte,
 //! the body's length as a little-endian `u16`, the body. A reader skips frame
@@ -50,8 +60,10 @@ use crate::NodeId;
 pub const PROTOCOL: &str = "stencil-relay.v1";
 /// The WebSocket subprotocol of v2: v1 and [`Frame::SendTo`].
 pub const PROTOCOL_V2: &str = "stencil-relay.v2";
+/// The WebSocket subprotocol of v3: v2 and signaling ([`Frame::Signal`]).
+pub const PROTOCOL_V3: &str = "stencil-relay.v3";
 /// What a node offers in its upgrade, the protocol it prefers first.
-pub const OFFER: &str = "stencil-relay.v2, stencil-relay.v1";
+pub const OFFER: &str = "stencil-relay.v3, stencil-relay.v2, stencil-relay.v1";
 /// The path a node upgrades at.
 pub const PATH: &str = "/node";
 /// The largest datagram a link carries: noq's largest UDP payload.
@@ -59,6 +71,8 @@ pub const MAX_DATAGRAM: usize = 65_527;
 /// The largest datagram a [`Frame::SendTo`] carries: its body holds the
 /// peer too, within a frame's `u16` length.
 pub const MAX_SEND_TO: usize = 65_535 - 32;
+/// The largest payload a [`Frame::Signal`] carries.
+pub const MAX_SIGNAL: usize = 4096;
 /// The largest WebSocket message either side accepts.
 pub const MAX_MESSAGE: usize = 1 << 20;
 
@@ -81,6 +95,8 @@ mod kind {
 	pub const RELEASE: u8 = 0x05;
 	/// Node → relay, v2 links only: [`super::Frame::SendTo`].
 	pub const SEND_TO: u8 = 0x06;
+	/// Node → relay, v3 links only: [`super::Frame::Signal`].
+	pub const SIGNAL: u8 = 0x07;
 	/// Relay → node: [`super::Frame::Challenge`].
 	pub const CHALLENGE: u8 = 0x81;
 	/// Relay → node: [`super::Frame::Welcome`].
@@ -97,6 +113,10 @@ mod kind {
 	pub const GONE: u8 = 0x87;
 	/// Relay → node: [`super::Frame::Closing`].
 	pub const CLOSING: u8 = 0x88;
+	/// Relay → node, v3 links only: [`super::Frame::SignalFrom`].
+	pub const SIGNAL_FROM: u8 = 0x89;
+	/// Relay → node: [`super::Frame::NoSignal`].
+	pub const NO_SIGNAL: u8 = 0x8a;
 }
 
 /// Why the relay ends a link ([`Frame::Closing`]).
@@ -184,6 +204,15 @@ pub enum Frame<'a> {
 		/// The QUIC datagram (at most [`MAX_SEND_TO`] bytes).
 		datagram: &'a [u8],
 	},
+	/// Node → relay, on a v3 link: an opaque payload for `peer`, routed or
+	/// not ([`Frame::SignalFrom`] delivers it; [`Frame::NoPeer`] or
+	/// [`Frame::NoSignal`] answers when it cannot).
+	Signal {
+		/// The node it is for.
+		peer:    NodeId,
+		/// What it says (at most [`MAX_SIGNAL`] bytes).
+		payload: &'a [u8],
+	},
 	/// Relay → node: prove your id over this nonce ([`Frame::Auth`]).
 	Challenge {
 		/// Fresh for this link.
@@ -230,6 +259,21 @@ pub enum Frame<'a> {
 		/// How long the node should wait before it registers again.
 		retry_after: Duration,
 	},
+	/// Relay → node, on a v3 link: `peer`'s [`Frame::Signal`] to the node.
+	SignalFrom {
+		/// The node that sent it.
+		peer:     NodeId,
+		/// `peer`'s address as the relay sees it.
+		observed: SocketAddr,
+		/// What it says.
+		payload:  &'a [u8],
+	},
+	/// Relay → node: `peer` has a link, but one that does not speak v3, so
+	/// the node's [`Frame::Signal`] to it went nowhere.
+	NoSignal {
+		/// The node signaled.
+		peer: NodeId,
+	},
 }
 
 impl Frame<'_> {
@@ -242,6 +286,7 @@ impl Frame<'_> {
 			Self::Ping(_) => kind::PING,
 			Self::Release { .. } => kind::RELEASE,
 			Self::SendTo { .. } => kind::SEND_TO,
+			Self::Signal { .. } => kind::SIGNAL,
 			Self::Challenge { .. } => kind::CHALLENGE,
 			Self::Welcome { .. } => kind::WELCOME,
 			Self::Route { .. } => kind::ROUTE,
@@ -250,6 +295,8 @@ impl Frame<'_> {
 			Self::Pong(_) => kind::PONG,
 			Self::Gone { .. } => kind::GONE,
 			Self::Closing { .. } => kind::CLOSING,
+			Self::SignalFrom { .. } => kind::SIGNAL_FROM,
+			Self::NoSignal { .. } => kind::NO_SIGNAL,
 		}
 	}
 
@@ -258,9 +305,14 @@ impl Frame<'_> {
 		HEADER
 			+ match self {
 				Self::Auth { .. } => 32 + 64,
-				Self::Connect { .. } | Self::NoPeer { .. } | Self::Challenge { .. } => 32,
+				Self::Connect { .. }
+				| Self::NoPeer { .. }
+				| Self::NoSignal { .. }
+				| Self::Challenge { .. } => 32,
 				Self::Send { datagram, .. } | Self::Recv { datagram, .. } => 4 + datagram.len(),
 				Self::SendTo { datagram, .. } => 32 + datagram.len(),
+				Self::Signal { payload, .. } => 32 + payload.len(),
+				Self::SignalFrom { observed, payload, .. } => 32 + addr_len(*observed) + payload.len(),
 				Self::Ping(_) | Self::Pong(_) => 8,
 				Self::Release { .. } | Self::Gone { .. } => 4,
 				Self::Welcome { observed } => addr_len(*observed),
@@ -272,8 +324,9 @@ impl Frame<'_> {
 	/// Appends the frame to `out`.
 	///
 	/// # Panics
-	/// When a datagram is longer than [`MAX_DATAGRAM`] ([`MAX_SEND_TO`] for
-	/// [`Frame::SendTo`]; callers keep those from getting here).
+	/// When a frame's body exceeds a `u16`: a datagram longer than
+	/// [`MAX_DATAGRAM`] ([`MAX_SEND_TO`] for [`Frame::SendTo`]; callers keep
+	/// those, and signals past [`MAX_SIGNAL`], from getting here).
 	pub fn encode(&self, out: &mut BytesMut) {
 		let body = self.encoded_len() - HEADER;
 		let body = u16::try_from(body).expect("a frame body within MAX_DATAGRAM fits a u16");
@@ -285,14 +338,21 @@ impl Frame<'_> {
 				out.put_slice(&node.0);
 				out.put_slice(&sig);
 			},
-			Self::Connect { peer } | Self::NoPeer { peer } => out.put_slice(&peer.0),
+			Self::Connect { peer } | Self::NoPeer { peer } | Self::NoSignal { peer } => {
+				out.put_slice(&peer.0);
+			},
 			Self::Send { route, datagram } | Self::Recv { route, datagram } => {
 				out.put_u32_le(route);
 				out.put_slice(datagram);
 			},
-			Self::SendTo { peer, datagram } => {
+			Self::SendTo { peer, datagram: payload } | Self::Signal { peer, payload } => {
 				out.put_slice(&peer.0);
-				out.put_slice(datagram);
+				out.put_slice(payload);
+			},
+			Self::SignalFrom { peer, observed, payload } => {
+				out.put_slice(&peer.0);
+				put_addr(out, observed);
+				out.put_slice(payload);
 			},
 			Self::Ping(n) | Self::Pong(n) => out.put_u64_le(n),
 			Self::Release { route } | Self::Gone { route } => out.put_u32_le(route),
@@ -403,6 +463,14 @@ fn decode(kind: u8, body: &[u8]) -> Result<Option<Frame<'_>>, ProtoError> {
 			}
 		},
 		kind::SEND_TO => Frame::SendTo { peer: node(body)?, datagram: &body[32..] },
+		kind::SIGNAL => Frame::Signal { peer: node(body)?, payload: &body[32..] },
+		kind::SIGNAL_FROM => {
+			let peer = node(body)?;
+			let observed = get_addr(&body[32..]).ok_or(bad)?;
+			let payload = &body[32 + addr_len(observed)..];
+			Frame::SignalFrom { peer, observed, payload }
+		},
+		kind::NO_SIGNAL => Frame::NoSignal { peer: node(body)? },
 		kind::PING => Frame::Ping(long(body)?),
 		kind::PONG => Frame::Pong(long(body)?),
 		kind::RELEASE => Frame::Release { route: word(body)? },
@@ -505,6 +573,8 @@ mod tests {
 			Frame::Ping(u64::MAX),
 			Frame::Release { route: 4 },
 			Frame::SendTo { peer: id, datagram: &datagram[..MAX_SEND_TO] },
+			Frame::Signal { peer: id, payload: &datagram[..MAX_SIGNAL] },
+			Frame::Signal { peer: id, payload: &[] },
 			Frame::Challenge { nonce: [1; 32] },
 			Frame::Welcome { observed: v4 },
 			Frame::Route { peer: id, route: u32::MAX, observed: v6 },
@@ -514,6 +584,9 @@ mod tests {
 			Frame::Gone { route: 6 },
 			Frame::Closing { reason: Reason::Replaced, retry_after: Duration::from_secs(30) },
 			Frame::Closing { reason: Reason::Unknown(200), retry_after: Duration::ZERO },
+			Frame::SignalFrom { peer: id, observed: v4, payload: &datagram[..MAX_SIGNAL] },
+			Frame::SignalFrom { peer: id, observed: v6, payload: &[] },
+			Frame::NoSignal { peer: id },
 		]
 	}
 
@@ -623,6 +696,15 @@ mod tests {
 			Frame::Closing { reason, retry_after } => {
 				format!("closing reason={} retry_ms={}", reason.code(), retry_after.as_millis())
 			},
+			Frame::Signal { peer, payload } => {
+				format!("signal peer={} payload={}", hex(&peer.0), hex(payload))
+			},
+			Frame::SignalFrom { peer, observed, payload } => format!(
+				"signal-from peer={} observed={observed} payload={}",
+				hex(&peer.0),
+				hex(payload)
+			),
+			Frame::NoSignal { peer } => format!("no-signal peer={}", hex(&peer.0)),
 		}
 	}
 
@@ -665,6 +747,11 @@ mod tests {
 			} else {
 				Vec::new()
 			};
+			let payload = if fields.contains_key("payload") {
+				bytes("payload")
+			} else {
+				Vec::new()
+			};
 			let frame = match kind {
 				"auth" => Frame::Auth {
 					node: NodeId(array("node")),
@@ -675,6 +762,13 @@ mod tests {
 				"ping" => Frame::Ping(number("n")),
 				"release" => Frame::Release { route: word("route") },
 				"send-to" => Frame::SendTo { peer: NodeId(array("peer")), datagram: &datagram },
+				"signal" => Frame::Signal { peer: NodeId(array("peer")), payload: &payload },
+				"signal-from" => Frame::SignalFrom {
+					peer:     NodeId(array("peer")),
+					observed: addr("observed"),
+					payload:  &payload,
+				},
+				"no-signal" => Frame::NoSignal { peer: NodeId(array("peer")) },
 				"challenge" => Frame::Challenge { nonce: array("nonce") },
 				"welcome" => Frame::Welcome { observed: addr("observed") },
 				"route" => Frame::Route {
@@ -746,6 +840,6 @@ mod tests {
 			}
 			checked += 1;
 		}
-		assert!(checked >= 28, "the vectors were read: {checked}");
+		assert!(checked >= 40, "the vectors were read: {checked}");
 	}
 }

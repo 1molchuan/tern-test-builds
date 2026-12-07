@@ -18,7 +18,7 @@ use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 
 use tokio::time::Instant;
 
-use crate::relay::Mux;
+use crate::punch::mux::Mux;
 
 /// The least silence after which a connection counts as stalled.
 ///
@@ -91,7 +91,7 @@ pub fn rebind(endpoint: &noq::Endpoint) {
 /// A dialing endpoint's socket on `addr`: UDP that a fresh socket replaces
 /// when the system takes it away ([`Mux`], without a relay).
 fn socket(addr: SocketAddr) -> io::Result<Box<dyn noq::AsyncUdpSocket>> {
-	Ok(Box::new(Mux::new(bind_udp(addr)?, None, None)?))
+	Ok(Box::new(Mux::new(bind_udp(addr)?, None, None)?.0))
 }
 
 /// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system

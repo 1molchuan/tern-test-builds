@@ -561,7 +561,11 @@ mod tests {
 			assert_eq!(login_args(shell), ["-NoLogo", "-NoProfile"], "{shell}");
 		}
 		// PowerShell 7 is a login shell where it has one.
-		let pwsh: &[&str] = if cfg!(unix) { &["-l"] } else { &["-NoLogo", "-NoProfile"] };
+		let pwsh: &[&str] = if cfg!(unix) {
+			&["-l"]
+		} else {
+			&["-NoLogo", "-NoProfile"]
+		};
 		for shell in ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "PWSH.EXE", "/usr/bin/pwsh"] {
 			assert_eq!(login_args(shell), pwsh, "{shell}");
 		}

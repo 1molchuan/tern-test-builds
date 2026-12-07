@@ -23,7 +23,8 @@ use stencil_net::{
 	Net, NetError, NodeKey, PathKind, PeerBook, ProtocolOpts, Way, WayError,
 	direct::Candidates,
 	infra::{Infra, ProxyMode},
-	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying, Stages},
+	punch::{self, PunchConfig},
+	relay::{RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying, Stages},
 	testing::{
 		AllowAll, StaticBook,
 		relay::{Behaviour, LoopbackRelay, Slow, Stalls},
@@ -40,6 +41,9 @@ fn node(relay: &LoopbackRelay, book: impl PeerBook) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
 	let mut config = support::config(key, vec![BENCH], Arc::new(book), Arc::new(AllowAll), LOOPBACK);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
+	config.candidates = Candidates::None;
+	config.punch =
+		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_server() };
 	Net::bind(config).expect("the node binds")
 }
 
@@ -54,15 +58,24 @@ async fn linked(relay: &LoopbackRelay, count: usize) {
 
 /// A dialer endpoint (node `key`) linked to `relay` as a raw node, not a
 /// runtime: what Tern's client binds.
-fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey) -> relay::Bound {
+fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey) -> punch::Bound {
 	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
 	let relaying = Relaying {
 		identity: RelayIdentity::of(key),
 		target:   relay.target(),
 		proxy:    ProxyMode::Off,
 	};
-	relay::bind(socket, noq::EndpointConfig::default(), None, Some(relaying), Candidates::None)
-		.expect("an endpoint")
+	let punch =
+		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_client() };
+	punch::bind(
+		socket,
+		noq::EndpointConfig::default(),
+		None,
+		Some(relaying),
+		Candidates::None,
+		punch,
+	)
+	.expect("an endpoint")
 }
 
 /// Waits until `link` is up.
@@ -93,14 +106,13 @@ fn opts() -> TlsOpts {
 /// How late a slow relay's frames reach the dialer.
 const SLOW: Duration = Duration::from_millis(200);
 
-/// A raw dialer's handshake with a serving node through a relay (v1 alone
-/// when `v1_only`) whose frames reach the dialer [`SLOW`] late, once its
-/// link is up: how long the handshake took from the dial, and the dial's
-/// stages.
-async fn slow_dial(v1_only: bool) -> (Duration, Stages) {
+/// A raw dialer's handshake with a serving node through a relay whose
+/// frames reach the dialer [`SLOW`] late, once its link is up: how long
+/// the handshake took from the dial, and the dial's stages.
+async fn slow_dial(behaviour: Behaviour) -> (Duration, Stages) {
 	let key = NodeKey::generate_ephemeral().expect("a key");
 	let slow = Some(Slow { node: key.id(), by: SLOW });
-	let relay = LoopbackRelay::with(Behaviour { v1_only, slow, ..Behaviour::default() })
+	let relay = LoopbackRelay::with(Behaviour { slow, ..behaviour })
 		.await
 		.expect("the relay starts");
 	let b = node(&relay, StaticBook::default());
@@ -127,13 +139,12 @@ async fn slow_dial(v1_only: bool) -> (Duration, Stages) {
 	(took, stages)
 }
 
-/// On a v2 relay a dial's QUIC `Initial` goes with its request for a route:
-/// with the relay's answers [`SLOW`] late, the handshake is done one slow
-/// leg after the dial, not two (the route's, then the handshake's).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_dial_on_a_v2_relay_sends_its_initial_before_the_route() {
-	let (took, stages) = slow_dial(false).await;
-	measure("relay.slow_v2_handshake_ms", ms(took));
+/// On v2 and v3 the QUIC `Initial` goes with its request for a route:
+/// with the relay's answers [`SLOW`] late, the handshake needs one slow
+/// leg, not two (the route's, then the handshake's).
+async fn initial_before_route(behaviour: Behaviour, metric: &str) {
+	let (took, stages) = slow_dial(behaviour).await;
+	measure(metric, ms(took));
 	let (Some(sent), Some(routed)) = (stages.sent, stages.routed) else {
 		panic!("the dial sent and was routed: {stages:?}");
 	};
@@ -141,11 +152,25 @@ async fn a_dial_on_a_v2_relay_sends_its_initial_before_the_route() {
 	assert!(took < SLOW + SLOW / 2, "one slow leg, not two: {took:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_on_a_v2_relay_sends_its_initial_before_the_route() {
+	initial_before_route(
+		Behaviour { v2_only: true, ..Behaviour::default() },
+		"relay.slow_v2_handshake_ms",
+	)
+	.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dial_on_a_v3_relay_sends_its_initial_before_the_route() {
+	initial_before_route(Behaviour::default(), "relay.slow_v3_handshake_ms").await;
+}
+
 /// On a v1 relay a dial waits for its route, as before v2: its `Initial`
 /// leaves once the route arrives, and the handshake takes two slow legs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dial_on_a_v1_relay_waits_for_the_route() {
-	let (took, stages) = slow_dial(true).await;
+	let (took, stages) = slow_dial(Behaviour { v1_only: true, ..Behaviour::default() }).await;
 	measure("relay.slow_v1_handshake_ms", ms(took));
 	let (Some(sent), Some(routed)) = (stages.sent, stages.routed) else {
 		panic!("the dial sent and was routed: {stages:?}");

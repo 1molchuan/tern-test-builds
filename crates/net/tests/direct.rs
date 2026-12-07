@@ -27,10 +27,11 @@ use stencil_net::{
 	direct::Candidates,
 	infra::{Infra, ProxyMode},
 	live,
-	relay::{self, RelayIdentity, RelayTarget, Relaying},
+	punch::{self, PunchConfig},
+	relay::{RelayIdentity, RelayTarget, Relaying},
 	testing::{
 		AllowAll, StaticBook,
-		relay::LoopbackRelay,
+		relay::{Behaviour, LoopbackRelay},
 		shim::{Fault, Shim},
 	},
 	tls::{self, ClientAuth, TlsOpts},
@@ -65,6 +66,8 @@ fn node(relay: &LoopbackRelay, at: SocketAddr, candidates: Candidates) -> Net {
 	let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), at);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 	config.candidates = candidates;
+	config.punch =
+		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_server() };
 	Net::bind(config).expect("the node binds")
 }
 
@@ -106,7 +109,9 @@ struct Pair {
 
 /// [`Pair`] with the shim set to `fault`, both linked.
 async fn pair(fault: Fault) -> Pair {
-	let relay = LoopbackRelay::start().await.expect("the relay starts");
+	let relay = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
 	let at = free_port();
 	let shim = Shim::start(at).await.expect("the shim");
 	shim.set(fault);
@@ -217,14 +222,16 @@ async fn a_node_without_a_direct_path_stays_relayed() {
 
 /// A dialer endpoint linked to `relay` as a raw node (`key`), not a
 /// runtime: what an application with its own process model binds.
-fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey, candidates: Candidates) -> relay::Bound {
+fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey, candidates: Candidates) -> punch::Bound {
 	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
 	let relaying = Relaying {
 		identity: RelayIdentity::of(key),
 		target:   RelayTarget::new(relay.url()),
 		proxy:    ProxyMode::Off,
 	};
-	relay::bind(socket, noq::EndpointConfig::default(), None, Some(relaying), candidates)
+	let punch =
+		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_client() };
+	punch::bind(socket, noq::EndpointConfig::default(), None, Some(relaying), candidates, punch)
 		.expect("an endpoint")
 }
 
@@ -244,7 +251,7 @@ fn opts() -> TlsOpts {
 
 /// Dials `server` through `bound`'s relay link with `config`.
 async fn dial_relayed(
-	bound: &relay::Bound,
+	bound: &punch::Bound,
 	server: NodeId,
 	config: noq::ClientConfig,
 ) -> noq::Connection {
@@ -308,7 +315,9 @@ async fn a_peer_without_multipath_keeps_its_one_relayed_path() {
 /// traffic, rather than each end closing the path it chose as silent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_ends_carry_a_connection_on_one_direct_path() {
-	let relay = LoopbackRelay::start().await.expect("the relay starts");
+	let relay = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
 	let at = free_port();
 	let (one, two) =
 		(Shim::start(at).await.expect("a shim"), Shim::start(at).await.expect("a shim"));

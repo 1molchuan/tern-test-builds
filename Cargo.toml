@@ -140,7 +140,8 @@ arrow-ord = "60.1.0"
 arrow-schema = "60.1.0"
 arrow-select = "60.1.0"
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
-# keychain (Secret Service on Linux) holds.
+# keychain (Secret Service on Linux) holds; stencil-net: `punch::seal`'s
+# sealed offers.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 # stencil-gfx (Linux, Android, Windows): the Vulkan backend (`gpu::vulkan`),
 # with the loader opened at run time (`loaded`) so a system without a Vulkan
@@ -167,6 +168,9 @@ console_error_panic_hook = "0.1.7"
 crc32fast = "1.5.3"
 criterion = { version = "0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 cssparser = "0.38.0"
+# stencil-net: `punch::seal`'s Ed25519→X25519 offer sealing (already in the
+# tree at this version through ed25519-dalek).
+curve25519-dalek = { version = "5.0.0", default-features = false }
 # stencil-tern's build script: the web bundle's subresource integrity
 # (base64).
 data-encoding = "2.11.1"

@@ -31,7 +31,8 @@ use crate::{
 	gate::{self, Arriving, Gate, GateOpts, PeerAddr, PreAuthError},
 	infra::Infra,
 	limit::Source,
-	relay::{self, RelayIdentity, RelayLink, Relaying},
+	punch::{self, PunchConfig, Puncher},
+	relay::{RelayIdentity, RelayLink, Relaying},
 	tls::{self, ClientAuth, Congestion, TlsOpts},
 };
 
@@ -66,7 +67,8 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
 /// datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]
 /// ([`tls::endpoint_config`]); with its link to the relay `relaying` names
-/// ([`relay::bind`]), advertising `candidates` for direct paths.
+/// ([`punch::bind`]), advertising `candidates` for direct paths and
+/// punching through NAT as `punch` says.
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), the relay's URL
@@ -76,13 +78,14 @@ fn bind_endpoint(
 	direct: Option<SocketAddr>,
 	relaying: Option<Relaying>,
 	candidates: Candidates,
-) -> io::Result<relay::Bound> {
+	punch: PunchConfig,
+) -> io::Result<punch::Bound> {
 	let socket = match direct {
 		Some(addr) => udp_socket(addr)?,
 		None => udp_socket(SocketAddr::from(([0u16; 8], DEFAULT_MESH_PORT)))
 			.or_else(|_| udp_socket(SocketAddr::from(([0u8; 4], DEFAULT_MESH_PORT))))?,
 	};
-	relay::bind(socket, tls::endpoint_config(), Some(server), relaying, candidates)
+	punch::bind(socket, tls::endpoint_config(), Some(server), relaying, candidates, punch)
 }
 
 /// A UDP socket bound to `addr` (an IPv6 one dual-stack), with
@@ -126,6 +129,9 @@ pub struct NetConfig {
 	/// a direct path ([`Candidates::Interfaces`] by default; tests fix
 	/// them).
 	pub candidates:      Candidates,
+	/// How the node punches through NAT to peers it reaches through the
+	/// relay ([`PunchConfig::for_server`] by default).
+	pub punch:           PunchConfig,
 	/// The protocols (ALPNs) TLS offers, fixed at bind
 	/// (beyond [`Net::declare`]): every protocol a role of the node may
 	/// ever serve. Declared is not served: a protocol no listener claims is
@@ -167,6 +173,7 @@ impl NetConfig {
 			infra: Infra::stencil(),
 			direct: None,
 			candidates: Candidates::Interfaces,
+			punch: PunchConfig::for_server(),
 			alpns,
 			early_data: false,
 			listen_backlog: 128,
@@ -215,6 +222,8 @@ pub(super) struct Inner {
 	pub(super) relay:     Option<RelayLink>,
 	/// The endpoint's direct paths.
 	pub(super) direct:    Direct,
+	/// The endpoint's NAT traversal.
+	pub(super) punch:     Puncher,
 	/// The gate in front of the endpoint.
 	gate:                 Arc<Gate>,
 	/// The declared protocols and their claims.
@@ -275,8 +284,8 @@ impl Net {
 		let Infra { relay: target, proxy } = cfg.infra;
 		let relaying =
 			target.map(|target| Relaying { identity: RelayIdentity::of(&key), target, proxy });
-		let relay::Bound { endpoint, link: relay, direct } =
-			bind_endpoint(server, cfg.direct, relaying, cfg.candidates)?;
+		let punch::Bound { endpoint, link: relay, direct, punch } =
+			bind_endpoint(server, cfg.direct, relaying, cfg.candidates, cfg.punch)?;
 		let inner = Arc::new(Inner {
 			id: key.id(),
 			key,
@@ -287,6 +296,7 @@ impl Net {
 			endpoint,
 			relay,
 			direct,
+			punch,
 			gate: Gate::new(cfg.gate),
 			claims: Arc::new(Mutex::new(Claims::new(cfg.alpns))),
 			pool: Mutex::default(),
@@ -383,6 +393,12 @@ impl Net {
 		self.0.relay.as_ref()
 	}
 
+	/// The node's NAT traversal: how it punches direct paths to peers it
+	/// reaches through the relay, and what it learned of its own NAT.
+	pub fn punch(&self) -> &Puncher {
+		&self.0.punch
+	}
+
 	/// `node` is at `addr`: the next dial to it tries `addr` first.
 	pub fn add_hint(&self, node: NodeId, addr: SocketAddr) {
 		self.0.pool.lock().hint(node, Way::from(addr));
@@ -417,6 +433,7 @@ impl Net {
 		for task in tasks {
 			task.abort();
 		}
+		inner.punch.stop();
 		if let Some(relay) = &inner.relay {
 			relay.stop();
 		}

@@ -4,11 +4,13 @@
 //! `GET /node`), on a plain WebSocket at `http://127.0.0.1:<port>`, or
 //! behind TLS at `https://127.0.0.1:<port>` ([`Behaviour::tls`]).
 //!
-//! It negotiates `stencil-relay.v2` (or v1 alone, [`Behaviour::v1_only`]),
-//! registers nodes by challenge, handles what a node sends behind its
-//! answer once the answer checks out, routes datagrams (and v2's
-//! peer-addressed ones) and answers `NoPeer`, as the service does for
-//! nodes that keep to the protocol. It has none of the service's limits,
+//! It negotiates `stencil-relay.v3` (or v2 at most,
+//! [`Behaviour::v2_only`]; or v1 alone, [`Behaviour::v1_only`]), registers
+//! nodes by challenge, handles what a node sends behind its answer once the
+//! answer checks out, routes datagrams (and v2's peer-addressed ones) and
+//! v3's signals, and answers `NoPeer` (and `NoSignal` for a signal to a
+//! node whose link is older than v3), as the service does for nodes that
+//! keep to the protocol. It has none of the service's limits,
 //! idle routes or queue bounds: those are the service's own tests' business
 //! (`apps/relay/node_test.go`). What it can do that the service does not,
 //! for tests: refuse every proof, be slow toward one node, stall TLS
@@ -51,7 +53,7 @@ use crate::{
 	NodeId,
 	relay::{
 		RelayTarget,
-		proto::{self, Frame, MAX_MESSAGE, PROTOCOL, PROTOCOL_V2, Reason},
+		proto::{self, Frame, MAX_MESSAGE, MAX_SIGNAL, PROTOCOL, PROTOCOL_V2, PROTOCOL_V3, Reason},
 		ws,
 	},
 };
@@ -68,12 +70,15 @@ const BATCH: usize = 64 << 10;
 const HEAD_LIMIT: usize = 8 << 10;
 
 /// How a [`LoopbackRelay`] behaves besides routing
-/// ([`LoopbackRelay::with`]). The default: a v2 relay on a plain
+/// ([`LoopbackRelay::with`]). The default: a v3 relay on a plain
 /// WebSocket.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Behaviour {
 	/// Speak `stencil-relay.v1` alone, as relays deployed before v2 do.
 	pub v1_only:       bool,
+	/// Speak `stencil-relay.v2` at most (v1 to a node that offers only
+	/// it), as relays deployed before v3 do.
+	pub v2_only:       bool,
 	/// Refuse every node's answer to the challenge (`Closing`, reason
 	/// `protocol`), as the service refuses a wrong one.
 	pub refuse_proofs: bool,
@@ -160,6 +165,8 @@ struct Entry {
 	node:     NodeId,
 	/// Where it came from.
 	observed: SocketAddr,
+	/// The protocol version it speaks: 1, 2 or 3.
+	version:  u8,
 	/// What its task sends the node.
 	out:      flume::Sender<Queued>,
 	/// Each route's far link and the route's id there.
@@ -179,7 +186,7 @@ enum Out {
 }
 
 impl LoopbackRelay {
-	/// A v2 relay on a plain WebSocket on a fresh loopback port.
+	/// A v3 relay on a plain WebSocket on a fresh loopback port.
 	///
 	/// # Errors
 	/// When the port cannot be bound.
@@ -309,18 +316,26 @@ impl Hub {
 }
 
 impl State {
-	/// Registers `node`'s new link; its number, and the sender of the link
-	/// it replaces.
+	/// Registers `node`'s new link, speaking protocol `version`; its number,
+	/// and the sender of the link it replaces.
 	fn register(
 		&mut self,
 		node: NodeId,
 		observed: SocketAddr,
+		version: u8,
 		out: flume::Sender<Queued>,
 	) -> (u64, Option<flume::Sender<Queued>>) {
 		self.last += 1;
 		let link = self.last;
-		let entry =
-			Entry { node, observed, out, routes: HashMap::new(), by_far: HashMap::new(), last: 0 };
+		let entry = Entry {
+			node,
+			observed,
+			version,
+			out,
+			routes: HashMap::new(),
+			by_far: HashMap::new(),
+			last: 0,
+		};
 		self.links.insert(link, entry);
 		let old = self.nodes.insert(node, link);
 		(
@@ -395,6 +410,29 @@ impl State {
 		});
 		if let Some(&route) = route {
 			self.forward(link, route, datagram);
+		}
+	}
+
+	/// Hands `payload`, which `near`'s node signaled to `peer` (v3), to
+	/// `peer`'s link with the sender and where it came from; answers
+	/// `NoPeer` when `peer` has no link (or is the sender), `NoSignal` when
+	/// its link is older than v3. Ignored from a link older than v3, or past
+	/// [`MAX_SIGNAL`].
+	fn signal(&self, near: u64, peer: NodeId, payload: &[u8]) {
+		let Some(sender) = self.links.get(&near) else {
+			return;
+		};
+		if sender.version < 3 || payload.len() > MAX_SIGNAL {
+			return;
+		}
+		match self.nodes.get(&peer).copied().filter(|&far| far != near) {
+			None => self.push(near, Frame::NoPeer { peer }),
+			Some(far) if self.links[&far].version < 3 => self.push(near, Frame::NoSignal { peer }),
+			Some(far) => self.push(far, Frame::SignalFrom {
+				peer: sender.node,
+				observed: sender.observed,
+				payload,
+			}),
 		}
 	}
 
@@ -493,7 +531,7 @@ async fn link<S>(hub: Arc<Hub>, behaviour: Behaviour, mut stream: S, from: Socke
 where
 	S: AsyncRead + AsyncWrite + Unpin,
 {
-	let Some((head, protocol)) = upgrade_head(&mut stream, behaviour.v1_only).await else {
+	let Some((head, protocol, version)) = upgrade_head(&mut stream, behaviour).await else {
 		return;
 	};
 	// The head goes back in front of the stream for the upgrade to read.
@@ -514,7 +552,7 @@ where
 		return;
 	};
 	let (out, queue) = flume::unbounded();
-	let (id, replaced) = hub.state.lock().register(node, from, out);
+	let (id, replaced) = hub.state.lock().register(node, from, version, out);
 	hub.registrations.fetch_add(1, Ordering::Relaxed);
 	if let Some(replaced) = replaced {
 		let _ = replaced.send((Instant::now(), Out::Close(Reason::Replaced, REPLACED_RETRY)));
@@ -527,15 +565,19 @@ where
 		.await
 		.is_ok()
 	{
-		carry(&hub, id, protocol == PROTOCOL_V2, &mut ws, &queue).await;
+		carry(&hub, id, version, &mut ws, &queue).await;
 	}
 	hub.state.lock().remove(id);
 }
 
 /// The upgrade request's head, read from `stream` through its blank line,
-/// and the subprotocol to answer it with: v2 when offered (unless
-/// `v1_only`), else v1 when offered; `None` for neither.
-async fn upgrade_head<S>(stream: &mut S, v1_only: bool) -> Option<(Vec<u8>, &'static str)>
+/// and the subprotocol to answer it with and its version: the highest
+/// offered that `behaviour` allows (v3, unless `v2_only` or `v1_only`; v2,
+/// unless `v1_only`; v1); `None` for none.
+async fn upgrade_head<S>(
+	stream: &mut S,
+	behaviour: Behaviour,
+) -> Option<(Vec<u8>, &'static str, u8)>
 where
 	S: AsyncRead + Unpin,
 {
@@ -558,14 +600,17 @@ where
 		.flat_map(|(_, value)| value.split(','))
 		.map(str::trim)
 		.collect();
-	let protocol = if !v1_only && offered.contains(&PROTOCOL_V2) {
-		PROTOCOL_V2
-	} else if offered.contains(&PROTOCOL) {
-		PROTOCOL
-	} else {
-		return None;
-	};
-	Some((head, protocol))
+	let (protocol, version) =
+		if !behaviour.v1_only && !behaviour.v2_only && offered.contains(&PROTOCOL_V3) {
+			(PROTOCOL_V3, 3)
+		} else if !behaviour.v1_only && offered.contains(&PROTOCOL_V2) {
+			(PROTOCOL_V2, 2)
+		} else if offered.contains(&PROTOCOL) {
+			(PROTOCOL, 1)
+		} else {
+			return None;
+		};
+	Some((head, protocol, version))
 }
 
 /// `queue`, each item handed on `by` after it was queued: a slow way to
@@ -616,12 +661,12 @@ where
 	}
 }
 
-/// Carries link `id` (speaking v2 when `v2`) until it ends: the node's
-/// frames in, its queue out.
+/// Carries link `id` (speaking protocol `version`) until it ends: the
+/// node's frames in, its queue out.
 async fn carry<S>(
 	hub: &Hub,
 	id: u64,
-	v2: bool,
+	version: u8,
 	ws: &mut WebSocketStream<S>,
 	queue: &flume::Receiver<Queued>,
 ) where
@@ -656,9 +701,14 @@ async fn carry<S>(
 						},
 						// A frame v1 does not know, on a v1 link.
 						Ok(Frame::SendTo { peer, datagram }) => {
-							if v2 {
+							if version >= 2 {
 								state.send_to(id, peer, datagram);
 							}
+							false
+						},
+						// Ignored on a link older than v3.
+						Ok(Frame::Signal { peer, payload }) => {
+							state.signal(id, peer, payload);
 							false
 						},
 						Ok(Frame::Ping(n)) => {
@@ -838,13 +888,25 @@ mod tests {
 		assert_eq!((relay.registrations(), relay.links()), (0, 0));
 	}
 
-	/// The relay picks v2 when a node offers it, v1 for a v1 node, and v1
-	/// alone when it plays a relay deployed before v2.
+	/// The relay picks the highest version a node offers: v3 for a v3 node,
+	/// v2 for a v2 node, v1 for a v1 node; v2 at most when it plays a relay
+	/// deployed before v3, and v1 alone when it plays one deployed before
+	/// v2.
 	#[tokio::test]
-	async fn the_relay_picks_v2_when_offered() {
+	async fn the_relay_picks_the_highest_version_offered() {
 		let relay = LoopbackRelay::start().await.expect("relay");
-		assert_eq!(upgrade_offering(&relay, OFFER).await.1, PROTOCOL_V2);
+		assert_eq!(upgrade_offering(&relay, OFFER).await.1, PROTOCOL_V3);
+		assert_eq!(
+			upgrade_offering(&relay, "stencil-relay.v2, stencil-relay.v1")
+				.await
+				.1,
+			PROTOCOL_V2
+		);
 		assert_eq!(upgrade_offering(&relay, PROTOCOL).await.1, PROTOCOL);
+		let v2 = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
+			.await
+			.expect("relay");
+		assert_eq!(upgrade_offering(&v2, OFFER).await.1, PROTOCOL_V2);
 		let old = LoopbackRelay::with(Behaviour { v1_only: true, ..Behaviour::default() })
 			.await
 			.expect("relay");

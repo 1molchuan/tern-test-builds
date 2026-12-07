@@ -22,7 +22,8 @@ use parking_lot::Mutex;
 use stencil_net::{
 	NodeKey,
 	direct::Candidates,
-	race, relay,
+	punch::{self, PunchConfig},
+	race,
 	tls::{self, ClientAuth, DEFAULT_UDP_PAYLOAD, TlsOpts},
 };
 use tokio::time::timeout;
@@ -88,12 +89,18 @@ fn serve(key: &NodeKey) -> noq::Endpoint {
 	noq::Endpoint::server(config, LOOPBACK).expect("bind")
 }
 
-/// An endpoint on `socket` as a node binds it ([`relay::bind`], here
+/// An endpoint on `socket` as a node binds it ([`punch::bind`], here
 /// without a link to a relay: its UDP socket is the same), serving with
 /// `key` when given.
 fn node(socket: UdpSocket, key: Option<&NodeKey>) -> noq::Endpoint {
 	let server = key.map(|key| tls::server_config(key, &opts()).expect("server config"));
-	relay::bind(socket, noq::EndpointConfig::default(), server, None, Candidates::None)
+	let defaults = if server.is_some() {
+		PunchConfig::for_server()
+	} else {
+		PunchConfig::for_client()
+	};
+	let punch = PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..defaults };
+	punch::bind(socket, noq::EndpointConfig::default(), server, None, Candidates::None, punch)
 		.expect("a node endpoint")
 		.endpoint
 }
@@ -105,7 +112,7 @@ fn at(endpoint: &noq::Endpoint) -> SocketAddr {
 }
 
 /// Endpoints whose sockets the system took dial again: a direct way's
-/// ([`race::Dialer`]) and a node's ([`relay::bind`]); a node that serves
+/// ([`race::Dialer`]) and a node's ([`punch::bind`]); a node that serves
 /// takes its port again, so clients reach it where they did before.
 #[tokio::test(flavor = "multi_thread")]
 async fn endpoints_carry_on_after_the_system_takes_their_sockets() {

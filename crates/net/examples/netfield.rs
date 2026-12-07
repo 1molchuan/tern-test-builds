@@ -63,11 +63,14 @@ use stencil_i18n::tr;
 use stencil_net::{
 	BiStream, ConnectionError, KeyFiles, Link, LinkState, ListenError, Listener, Net, NetConfig,
 	NetError, Network, NodeId, NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, ProtocolOpts,
-	Way, WayError, frame,
+	Way, WayError,
+	direct::Candidates,
+	frame,
 	infra::Infra,
-	relay::{RelayError, RelayTarget, Stages, diag},
+	punch::{self, MethodOutcome, PunchConfig, PunchError},
+	relay::{RelayError, RelayIdentity, RelayTarget, Relaying, Stages, diag},
 	testing::{AllowAll, AllowSet, StaticBook},
-	tls::KEEP_ALIVE,
+	tls::{self, KEEP_ALIVE, TlsOpts},
 };
 use tokio::{
 	io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -95,10 +98,14 @@ const USAGE: &str = "  netfield id --key-dir DIR
   netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
   netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
+  netfield probe-punch --id HEX [--relay URL [--relay-ca FILE]] [--per-method SECS]
   netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
       --switch-cmd CMD --duration SECS [--name ROW]
   netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics FILE
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]";
+
+/// The TLS server name used for node certificates.
+const SERVER_NAME: &str = KeyFiles::NODE.cert_name;
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
 const PATHS: [&str; 2] = ["direct", "relayed"];
@@ -174,6 +181,8 @@ enum Command {
 	Proxy(ProxyArgs),
 	/// Probe the relay.
 	ProbeRelay(ProbeRelay),
+	/// Probe the available paths to a node.
+	ProbePunch(ProbePunch),
 	/// Echo on a link while the network switches.
 	Roam(Roam),
 	/// Run a soak node.
@@ -275,6 +284,16 @@ struct ProbeRelay {
 	timeout: Duration,
 }
 
+/// `probe-punch`'s flags.
+struct ProbePunch {
+	/// The node to probe.
+	id:         NodeId,
+	/// A relay in place of Stencil's.
+	relay:      Option<RelayFlags>,
+	/// How long to give each method.
+	per_method: Duration,
+}
+
 /// `roam`'s flags.
 struct Roam {
 	/// The server's ways, most preferred first.
@@ -335,6 +354,9 @@ enum Error {
 	/// The server cannot be reached.
 	#[error("{}", tr!("cli.connect"))]
 	Connect(#[source] NetError),
+	/// The path probe could not run.
+	#[error("{}", tr!("cli.connect"))]
+	ProbePunch(#[source] PunchError),
 	/// A stream cannot be opened.
 	#[error("{}", tr!("cli.stream"))]
 	Stream(#[source] ConnectionError),
@@ -656,6 +678,13 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			flags.row("relay")?;
 			Command::ProbeRelay(probe)
 		},
+		"probe-punch" => Command::ProbePunch(ProbePunch {
+			id:         flags.need("--id", "probe-punch")?,
+			relay:      flags.relay()?,
+			per_method: flags
+				.secs("--per-method")?
+				.unwrap_or(Duration::from_secs(4)),
+		}),
 		"roam" => {
 			let to = flags
 				.need::<String>("--to", "roam")?
@@ -759,6 +788,7 @@ fn main() -> ExitCode {
 			Command::Outage(outage) => measure_outage(outage).await,
 			Command::Proxy(proxy) => run_proxy(proxy).await,
 			Command::ProbeRelay(probe) => probe_relay(probe).await,
+			Command::ProbePunch(probe) => probe_punch(probe).await,
 			Command::Roam(roam) => measure_roam(roam).await,
 			Command::Soak(soak) => run_soak(soak).await,
 		}
@@ -956,7 +986,9 @@ async fn serve_bench(args: Serve) -> Result<ExitCode, Error> {
 		config.idle = idle;
 	}
 	if args.no_direct {
-		config.candidates = stencil_net::direct::Candidates::None;
+		config.candidates = Candidates::None;
+		config.punch.stun_servers = Some(Vec::new());
+		config.punch.portmap = false;
 	}
 	let net = Net::bind(config).map_err(Error::Bind)?;
 	let listener = net
@@ -1811,6 +1843,67 @@ async fn probe_relay(args: ProbeRelay) -> Result<ExitCode, Error> {
 			Ok(ExitCode::FAILURE)
 		},
 	}
+}
+
+/// Probes each path to the bench server and prints the results.
+async fn probe_punch(args: ProbePunch) -> Result<ExitCode, Error> {
+	let Infra { relay, proxy } = infra(args.relay.as_ref(), true)?;
+	let key = NodeKey::generate_ephemeral().map_err(Error::Key)?;
+	let relaying = Relaying {
+		identity: RelayIdentity::of(&key),
+		target: relay.expect("probe-punch always selects a relay"),
+		proxy,
+	};
+	let opts = TlsOpts {
+		alpns:           vec![BENCH],
+		idle:            Duration::from_secs(30),
+		bidi:            0,
+		uni:             0,
+		early_data:      false,
+		client_auth:     tls::ClientAuth::Optional,
+		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
+		congestion:      tls::Congestion::Cubic,
+	};
+	let config = tls::node_client_config(&key, Some(args.id), Arc::default(), &opts, None)
+		.map_err(Error::Bind)?;
+
+	let socket = (|| {
+		use socket2::{Domain, Protocol, Socket, Type};
+		let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+		socket.set_only_v6(false)?;
+		socket.bind(&SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0)).into())?;
+		Ok(socket.into())
+	})()
+	.or_else(|_: io::Error| std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)))
+	.map_err(Error::Bind)?;
+	let bound = punch::bind(
+		socket,
+		tls::endpoint_config(),
+		None,
+		Some(relaying),
+		Candidates::Interfaces,
+		PunchConfig::for_client(),
+	)
+	.map_err(Error::Bind)?;
+	let report = bound
+		.punch
+		.probe(args.id, config, SERVER_NAME, args.per_method)
+		.await;
+	bound.punch.stop();
+	if let Some(link) = bound.link {
+		link.stop();
+	}
+	let report = report.map_err(Error::ProbePunch)?;
+	writeln!(io::stdout().lock(), "{report}").map_err(Error::Stdout)?;
+	let reached = report
+		.results
+		.iter()
+		.any(|(_, outcome)| matches!(outcome, MethodOutcome::Ok { .. }));
+	Ok(if reached {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	})
 }
 
 /// What a roam's echoes saw.

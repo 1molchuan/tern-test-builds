@@ -459,7 +459,7 @@ impl Drop for Tracked {
 /// On `listen`, else on `default_port` of every address (IPv6 dual-stack,
 /// IPv4 when that fails); the relay link reaches the server for clients no
 /// direct way reaches, and their connections then move to a direct path
-/// where one answers ([`relay::bind`]).
+/// where one answers ([`crate::punch::bind`]).
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), or the relay's
@@ -470,13 +470,21 @@ pub fn bind_dual_stack(
 	default_port: u16,
 	relaying: Option<relay::Relaying>,
 	candidates: crate::direct::Candidates,
-) -> io::Result<relay::Bound> {
+	punch: crate::punch::PunchConfig,
+) -> io::Result<crate::punch::Bound> {
 	let socket = match listen {
 		Some(addr) => live::bind_udp(addr)?,
 		None => live::bind_udp(SocketAddr::from(([0u16; 8], default_port)))
 			.or_else(|_| live::bind_udp(SocketAddr::from(([0u8; 4], default_port))))?,
 	};
-	relay::bind(socket, crate::tls::endpoint_config(), Some(config), relaying, candidates)
+	crate::punch::bind(
+		socket,
+		crate::tls::endpoint_config(),
+		Some(config),
+		relaying,
+		candidates,
+		punch,
+	)
 }
 
 #[cfg(test)]
