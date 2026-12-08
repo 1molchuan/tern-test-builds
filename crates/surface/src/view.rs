@@ -772,7 +772,7 @@ pub enum Output {
 	/// are it and the images beside it (an attachment row), in order, the
 	/// host stepping through them from `at`.
 	Zoom {
-		/// The images; each blob is in the screen's store.
+		/// The images.
 		images: Vec<Zoomed>,
 		/// The one clicked.
 		at:     usize,
@@ -919,8 +919,9 @@ pub struct ReadId(u64);
 /// One image of an [`Output::Zoom`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Zoomed {
-	/// Its blob id ([`stencil_term::Surfaces::blob`]).
-	pub blob: String,
+	/// What shows large: its blob's bytes, or an SVG drawn in its host's
+	/// colors as the image shows it ([`crate::kinds::media::zoomed`]).
+	pub bytes: Arc<[u8]>,
 	/// What it is called (`alt`, else `title`; may be empty).
 	pub name: String,
 	/// Its file or page (`href`, else `path`), which the host may offer to open.

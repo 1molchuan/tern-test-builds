@@ -1141,6 +1141,47 @@ fn svg_image_text_draws_in_the_figure_font() {
 	]);
 }
 
+// Regression: zooming an SVG image drawn in its host's colors showed it black:
+// the viewer knows no `var(--surface)` or `currentColor`.
+#[test]
+fn zoomed_svg_images_keep_the_colors_they_show_in() {
+	let themed = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="var(--surface)"/><rect width="2" height="2" fill="currentColor"/></svg>"#;
+	let plain = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="#123456"/></svg>"##;
+	let mut pane = Pane::new();
+	let (themed_blob, wire) = image_blob(themed, "image/svg+xml");
+	pane.screen.feed(&wire);
+	let (plain_blob, wire) = image_blob(plain, "image/svg+xml");
+	pane.screen.feed(&wire);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "row", "c": [
+		{"id": "themed", "k": "image", "p": {"blob": themed_blob}},
+		{"id": "plain", "k": "image", "p": {"blob": plain_blob}}
+	]}]]));
+	pane.sync();
+	image_callbacks_until(&mut pane, |pane| {
+		image_is_ready(pane, "themed") && image_is_ready(pane, "plain")
+	});
+	let el = pane.el("themed").expect("themed image");
+	for (var, color) in [("--fig-surface", "#102030"), ("--fig-fg", "#405060"), ("--page", "#708090")] {
+		pane.app.ui.style(el).var(var, color);
+	}
+	pane.app.ui.flush();
+	pane.click(el);
+	pane.sync();
+	let out = pane.view.take();
+	let Some(Output::Zoom { images, at: 0 }) =
+		out.into_iter().find(|o| matches!(o, Output::Zoom { .. }))
+	else {
+		panic!("the click zooms the themed image");
+	};
+	let svg = std::str::from_utf8(&images[0].bytes).expect("SVG text");
+	let doc = stencil_xml::Document::parse(svg).expect("SVG parses");
+	let fills: Vec<&str> = doc.descendants().filter_map(|n| n.attribute("fill")).collect();
+	for color in ["#708090", "#102030", "#405060"] {
+		assert!(fills.contains(&color), "page, surface and text colors: {fills:?}");
+	}
+	assert_eq!(&*images[1].bytes, plain, "an SVG in its own colors zooms as sent");
+}
+
 #[test]
 fn image_children_draw_over_the_picture_and_survive_its_changes() {
 	let mut pane = Pane::new();

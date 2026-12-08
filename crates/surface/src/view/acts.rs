@@ -128,9 +128,14 @@ fn zoom<A: HasUi>(
 	let zoomed = |n: &Node| {
 		let p = Props(n.props());
 		let blob = p.str("blob").filter(|_| n.kind() == Kind::Image)?;
-		cx.env.surfaces.blob(blob)?;
+		let blob = cx.env.surfaces.blob(blob)?;
+		let bytes = cx
+			.st
+			.nodes
+			.get(n.id())
+			.map_or_else(|| blob.shared(), |m| kinds::media::zoomed(cx.ui, m.el, blob));
 		Some((n.id().to_owned(), Zoomed {
-			blob: blob.to_owned(),
+			bytes,
 			name: p
 				.str("alt")
 				.or_else(|| p.str("title"))

@@ -107,7 +107,7 @@ use stencil_ui::{
 pub(crate) use self::typing::Typing;
 use crate::{
 	fleet::{self, Status},
-	kinds::run,
+	kinds::{media, run},
 	props::Props,
 	text::{self, Span},
 	view::{self, CopiedTable, Cx, FitWhen, MarkdownAt, Mounted, Output, Pass, State},
@@ -304,8 +304,9 @@ pub(crate) fn mount_view<A: HasUi>(
 			let st = st.clone();
 			move |app: &mut A, fig| {
 				let ui = app.ui();
-				if let Some(svg) = standalone_figure(ui, fig)
-					&& let Some(source) = figure::source_at(ui, fig)
+				if let Some(source) = figure::source_at(ui, fig)
+					&& let Some(palette) = figure::palette_at(ui, fig)
+					&& let Some(svg) = media::standalone_svg(ui, fig, &source, &palette)
 				{
 					push(&st, Output::Figure { svg, source });
 				}
@@ -381,23 +382,6 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.st.nodes.insert(id.clone(), m);
 	}
 	!waiting.is_empty()
-}
-
-/// SVG figure element `fig` as [`Output::Figure`] shows it: its source in its
-/// palette over the page color, made opaque (a glass window's page is
-/// translucent); `None` when it is no drawn figure.
-fn standalone_figure<A: 'static>(ui: &Ui<A>, fig: NodeId) -> Option<String> {
-	let source = figure::source_at(ui, fig)?;
-	let palette = figure::palette_at(ui, fig)?;
-	let page = ui
-		.node(fig)
-		.style()
-		.computed
-		.var_color("--page")?
-		.to_rgba8()
-		.rgb()
-		.opaque();
-	figure::to_svg(&source, &palette, page)
 }
 
 /// Queues `out` on the view state, when it is still there.

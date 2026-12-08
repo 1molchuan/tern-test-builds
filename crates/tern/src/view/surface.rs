@@ -1119,13 +1119,9 @@ impl Views {
 						}
 					},
 					Output::Zoom { images, at } => {
-						let surfaces = term.screen().surfaces();
 						let shots = images
 							.into_iter()
-							.filter_map(|z| {
-								let bytes = surfaces.blob(&z.blob)?.shared();
-								Some(lightbox::Shot { bytes, name: z.name, href: z.href, source: None })
-							})
+							.map(|z| lightbox::Shot { bytes: z.bytes, name: z.name, href: z.href, source: None })
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
 					},

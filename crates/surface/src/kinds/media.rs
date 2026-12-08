@@ -46,14 +46,14 @@ use std::{
 };
 
 use stencil_cache::Lru;
-use stencil_diagram_view::figure::{Palette, PaletteVars};
+use stencil_diagram_view::figure::{self, Palette, PaletteVars};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
 use stencil_media::{Look, Options as SvgOptions, Svg as MediaSvg, SvgFonts};
-use stencil_term::{Kind, Node, Surfaces};
+use stencil_term::{Blob, Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	AvailableSpace, Document, EventKind, HasUi, InlineStyle, NodeId, PaintCx, Painted, Tag, Ui,
@@ -656,7 +656,7 @@ fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let svg = builtin(&shown.builtin).or_else(|| {
 			blob
 				.filter(|blob| blob.mime() == SVG_MIME)
-				.map(stencil_term::Blob::bytes)
+				.map(Blob::bytes)
 		});
 		let missing = match (svg, blob) {
 			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
@@ -1001,6 +1001,53 @@ fn painted<A: 'static>(
 
 /// The MIME type of blobs mounted as inline SVG.
 const SVG_MIME: &str = "image/svg+xml";
+
+/// What zooming image blob `blob`, drawn in element `el`, shows
+/// ([`crate::Output::Zoom`]): an SVG drawn in its host's colors as `el`
+/// shows it ([`standalone_svg`] in the palette `el` holds), any other blob as
+/// it is. Its figure tokens and `currentColor` mean nothing away from `el`:
+/// the viewer would draw them black.
+pub(crate) fn zoomed<A: 'static>(ui: &Ui<A>, el: NodeId, blob: &Blob) -> Arc<[u8]> {
+	let themed = || {
+		let source = std::str::from_utf8(blob.bytes())
+			.ok()
+			.filter(|source| blob.mime() == SVG_MIME && host_colored(source))?;
+		let palette = PaletteVars::default().read(&ui.node(el).style().computed);
+		standalone_svg(ui, el, source, &palette)
+	};
+	themed().map_or_else(|| blob.shared(), |svg| Arc::from(svg.into_bytes()))
+}
+
+/// Whether SVG `source` draws in its host's colors: figure tokens
+/// (`var(--fg)` …) or `currentColor`.
+fn host_colored(source: &str) -> bool {
+	source.contains("var(")
+		|| source
+			.as_bytes()
+			.array_windows::<12>()
+			.any(|w| w.eq_ignore_ascii_case(b"currentcolor"))
+}
+
+/// SVG `source` drawn standalone in `palette` over the page color under
+/// element `el`, made opaque (a glass window's page is translucent): what a
+/// zoomed SVG figure ([`crate::Output::Figure`]) or host-colored SVG image
+/// ([`zoomed`]) shows. `None` without a page color or when it does not parse.
+pub(crate) fn standalone_svg<A: 'static>(
+	ui: &Ui<A>,
+	el: NodeId,
+	source: &str,
+	palette: &Palette,
+) -> Option<String> {
+	let page = ui
+		.node(el)
+		.style()
+		.computed
+		.var_color("--page")?
+		.to_rgba8()
+		.rgb()
+		.opaque();
+	figure::to_svg(source, palette, page)
+}
 
 /// Mounts SVG `bytes` into `el` (before `over`) as `.sf-img-svg[role=img]`.
 /// Live DOM responds to CSS and keyframes, its figure tokens (`var(--fg)` …)

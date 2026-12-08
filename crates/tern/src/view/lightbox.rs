@@ -62,7 +62,7 @@ pub const MODEL: u64 = u64::MAX - 3;
 /// One image the lightbox steps through.
 #[derive(Clone)]
 pub struct Shot {
-	/// Its bytes (the surface blob).
+	/// Its bytes.
 	pub bytes:  Arc<[u8]>,
 	/// What the program calls it (may be empty).
 	pub name:   String,
