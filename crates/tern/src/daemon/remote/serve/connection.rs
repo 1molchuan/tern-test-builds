@@ -57,7 +57,9 @@ pub(super) async fn accept_iroh(server: Arc<Server>, endpoint: stencil_net::lega
 	server
 		.connections
 		.gate
-		.accept_iroh(&endpoint, |arriving| session(&server, None, arriving))
+		.accept_iroh(&endpoint, stencil_net::LEGACY_UNTIL, |arriving| {
+			session(&server, None, arriving);
+		})
 		.await;
 }
 

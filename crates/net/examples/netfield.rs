@@ -1863,6 +1863,7 @@ async fn probe_punch(args: ProbePunch) -> Result<ExitCode, Error> {
 		client_auth:     tls::ClientAuth::Optional,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 		congestion:      tls::Congestion::Cubic,
+		legacy_until:    stencil_net::LEGACY_UNTIL,
 	};
 	let config = tls::node_client_config(&key, Some(args.id), Arc::default(), &opts, None)
 		.map_err(Error::Bind)?;

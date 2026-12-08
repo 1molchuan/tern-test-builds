@@ -13,13 +13,13 @@ use std::{
 };
 
 use noq::{ConnectionError, PathId, PathStats, RecvStream, SendStream, VarInt};
-use rustls::{pki_types::CertificateDer, server::ParsedCertificate};
+use rustls::pki_types::CertificateDer;
 use tokio::{
 	io::{AsyncRead, AsyncWrite, ReadBuf},
 	sync::watch,
 };
 
-use crate::{NodeId, relay, tls::ed25519_key};
+use crate::{NodeId, relay, tls};
 
 /// How a connection has fared ([`Conn::link_stats`]); its `Display` is one
 /// log field's worth: `rtt=38ms cwnd=81920 bw=9.6Mbit/s sent=1204224
@@ -420,10 +420,29 @@ impl Conn {
 		self.active().kind
 	}
 
-	/// The peer node the handshake proved: the Ed25519 key of the
-	/// certificate the peer presented (`None` without one, or for another
-	/// kind of key), or an iroh peer's endpoint id.
+	/// The peer node the handshake proved: the hybrid or Ed25519 key of
+	/// the certificate the peer presented (`None` without one, or for
+	/// another kind of key), or an iroh peer's endpoint id (Ed25519).
 	pub fn peer_node(&self) -> Option<NodeId> {
+		match &self.quic {
+			Quic::Noq(_) => tls::cert_node(&self.peer_cert()?),
+			#[cfg(feature = "iroh")]
+			Quic::Iroh(conn) => Some(NodeId::Ed25519(*conn.remote_id().as_bytes())),
+		}
+	}
+
+	/// The legacy Ed25519 node that vouches for the peer's hybrid key in its
+	/// certificate (a valid alias), while legacy keys are accepted under
+	/// `legacy_until` ([`crate::tls::TlsOpts::legacy_until`]): a peer known by
+	/// that id is this one, now known by [`Conn::peer_node`].
+	pub fn peer_alias(&self, legacy_until: u64) -> Option<NodeId> {
+		let cert = self.peer_cert()?;
+		tls::cert_alias(&cert, tls::cert_node(&cert)?, crate::legacy_accepted(legacy_until))
+	}
+
+	/// The certificate the peer presented in the handshake (none from an
+	/// iroh peer).
+	fn peer_cert(&self) -> Option<CertificateDer<'static>> {
 		#[cfg_attr(
 			not(feature = "iroh"),
 			expect(
@@ -434,14 +453,13 @@ impl Conn {
 		let quic = match &self.quic {
 			Quic::Noq(quic) => quic,
 			#[cfg(feature = "iroh")]
-			Quic::Iroh(conn) => return Some(NodeId(*conn.remote_id().as_bytes())),
+			Quic::Iroh(_) => return None,
 		};
 		let certs = quic
 			.peer_identity()?
 			.downcast::<Vec<CertificateDer<'static>>>()
 			.ok()?;
-		let cert = ParsedCertificate::try_from(certs.first()?).ok()?;
-		ed25519_key(cert.subject_public_key_info().as_ref())
+		(*certs).into_iter().next()
 	}
 }
 

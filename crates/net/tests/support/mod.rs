@@ -12,8 +12,8 @@ use std::{
 };
 
 use stencil_net::{
-	Admission, Conn, Listener, Net, NetConfig, NodeKey, PeerBook, PeerConn, RecvStream, SendStream,
-	infra::Infra,
+	Admission, Conn, Listener, Net, NetConfig, NodeId, NodeKey, PeerBook, PeerConn, RecvStream,
+	SendStream, infra::Infra,
 };
 use tokio::task::JoinHandle;
 
@@ -37,7 +37,9 @@ pub const LOOPBACK: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST)
 const CHUNK: usize = 1 << 20;
 
 /// A node configuration bound at `direct`, without a relay: what
-/// every test node and the bench binary run.
+/// every test node and the bench binary run. Legacy keys are accepted
+/// whatever the date ([`NetConfig::legacy_until`]), so a test of a node
+/// from before the hybrid keys holds after the cutoff too.
 pub fn config(
 	key: NodeKey,
 	alpns: Vec<&'static [u8]>,
@@ -48,7 +50,16 @@ pub fn config(
 	let mut config = NetConfig::new(key, alpns, book, admission);
 	config.direct = Some(direct);
 	config.infra = Infra::none();
+	config.legacy_until = u64::MAX;
 	config
+}
+
+/// A fresh key of a node upgraded from an Ed25519 key: its hybrid key and,
+/// beside it, its legacy one, whose id is the second value.
+pub fn upgraded_key() -> (NodeKey, NodeId) {
+	let key = NodeKey::generate_ephemeral_with_legacy().expect("a node key");
+	let legacy = key.legacy_id().expect("a legacy id");
+	(key, legacy)
 }
 
 /// A node on loopback with a fresh key.

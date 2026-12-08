@@ -580,7 +580,7 @@ mod tests {
 
 	#[test]
 	fn probe_report_formats_an_aligned_table() {
-		let peer = NodeId([0x42; 32]);
+		let peer = NodeId::Hybrid([0x42; 32]);
 		let report = ProbeReport {
 			peer,
 			local_nat: Nat::Easy,

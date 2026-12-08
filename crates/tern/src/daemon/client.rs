@@ -2280,6 +2280,15 @@ impl Client {
 		std::mem::take(&mut self.shared.session.lock().updates)
 	}
 
+	/// The remote host as its new key names it, when connecting moved the
+	/// host there: its old key vouched for the new one, and every store of
+	/// this device now names the new one (`remote::rekey`). `None`
+	/// otherwise, and for a daemon on this machine.
+	#[cfg(native)]
+	pub fn moved_to(&self) -> Option<crate::daemon::remote::HostSpec> {
+		self.shared.session.lock().moved.clone()
+	}
+
 	/// What the remote host's Tern service said it is when the link last
 	/// logged in (a service too old to say reads as
 	/// [`Service::default`](crate::daemon::remote::Service)); `None` for a

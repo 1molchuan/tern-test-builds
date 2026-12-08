@@ -15,8 +15,16 @@
 # NEW_TERN is this branch's: cango build -p stencil-tern --release --bin tern
 #
 # The cases run over UDP on loopback with the server's relay off
-# (`--relay none`); an old Tern also gets `--pkarr none`, a flag only old
-# releases take. There are no relay cases: Tern releases before the Stencil
+# (`--relay none`); an old Tern also gets `--pkarr none` when it knows the
+# flag (only releases before the Stencil relay do). A new server starts on
+# a host key the old release made, as an upgraded host does: it keeps that
+# Ed25519 key for old clients until the legacy cutoff and vouches with it for
+# its post-quantum key. An old client pins the legacy key; a new client pins
+# the new key, or, in `new-client-legacy-pin-new-serve-udp`, the legacy key
+# its host had before the upgrade, which the vouching key must satisfy
+# (doctor only checks; moving the pin is `serve/tests.rs`'s
+# `a_device_pinned_to_a_hosts_legacy_key_moves_to_its_new_one`). There are
+# no relay cases: Tern releases before the Stencil
 # relay speak iroh's relay, so a new client reaches an old host directly
 # only. An old client reaches a new host by endpoint id over iroh (the new
 # host's iroh endpoint, `stencil_net::legacy`), which needs iroh.stencil.so
@@ -36,16 +44,19 @@ failed=0
 port=18476
 
 case_run() {
-	server=$1 client=$2 name=$3
+	server=$1 client=$2 name=$3 pin=${4:-fingerprint}
 	dir=$work/$name
 	mkdir -p "$dir/server" "$dir/home/.ssh" "$dir/client"
 	cp "$work/id_ed25519" "$work/id_ed25519.pub" "$dir/home/.ssh/"
 	cp "$work/id_ed25519.pub" "$dir/authorized_keys"
 	port=$((port + 1))
 	if [ "$server" = "$new" ]; then
-		set -- --relay none
-	else
-		set -- --relay none --pkarr none
+		"$old" remote host-key --state-dir "$dir/server" >/dev/null
+	fi
+	set -- --relay none
+	if [ "$server" = "$old" ] && ! timeout 2 "$server" remote serve --pkarr none --relay none \
+		--state-dir "$work/pkarr-probe" --listen 127.0.0.1:0 2>&1 | grep -q 'unknown argument --pkarr'; then
+		set -- "$@" --pkarr none
 	fi
 	"$server" remote serve --user --state-dir "$dir/server" \
 		--listen "127.0.0.1:$port" "$@" \
@@ -53,7 +64,11 @@ case_run() {
 	serving=$!
 	sleep 2
 	key=$("$server" remote host-key --state-dir "$dir/server")
-	fingerprint=$(printf '%s' "$key" | sed -n 's/.*"fingerprint": *"\([^"]*\)".*/\1/p')
+	if [ "$client" = "$old" ]; then
+		pin=legacy_fingerprint
+	fi
+	fingerprint=$(printf '%s' "$key" | sed -n "s/.*\"$pin\": *\"\([^\"]*\)\".*/\1/p")
+	[ -n "$fingerprint" ] || fingerprint=$(printf '%s' "$key" | sed -n 's/.*"fingerprint": *"\([^"]*\)".*/\1/p')
 	target=$(id -un)@127.0.0.1:$port
 	host=${target#*@}
 	env -u SSH_AUTH_SOCK HOME="$dir/home" TERN_CONFIG_DIR="$dir/client" \
@@ -80,6 +95,7 @@ case_run() {
 
 expected=
 case_run "$new" "$new" new-client-new-serve-udp
+case_run "$new" "$new" new-client-legacy-pin-new-serve-udp legacy_fingerprint
 case_run "$new" "$old" old-client-new-serve-udp
 case_run "$old" "$new" new-client-old-serve-udp
 exit $failed

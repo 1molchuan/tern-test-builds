@@ -92,7 +92,9 @@ pub(super) const TUNNELS: u32 = 256;
 /// hello; nothing acts on it before the exporter-bound proof), and one
 /// control stream per client toward the host plus one spare and
 /// [`TUNNELS`] tunnel streams (the host opens the rest); the congestion
-/// controller [`CONGESTION_ENV`] picks ([`congestion`]).
+/// controller [`CONGESTION_ENV`] picks ([`congestion`]); legacy Ed25519
+/// keys accepted until [`stencil_net::LEGACY_UNTIL`] (tests that exercise
+/// them set their own).
 pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 	TlsOpts {
 		alpns: if bound {
@@ -107,6 +109,7 @@ pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 		client_auth: ClientAuth::Off,
 		max_udp_payload: DEFAULT_UDP_PAYLOAD,
 		congestion: congestion(std::env::var_os(CONGESTION_ENV).as_deref()),
+		legacy_until: stencil_net::LEGACY_UNTIL,
 	}
 }
 

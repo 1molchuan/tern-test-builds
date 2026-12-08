@@ -84,7 +84,7 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
-use stencil_net::{Interfaces, NodeId, pins::KnownHosts};
+use stencil_net::{Interfaces, pins::KnownHosts};
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -2129,7 +2129,7 @@ impl<'a> Ssh<'a> {
 			.filter(|spec| {
 				spec
 					.endpoint_id()
-					.is_some_and(|id| NodeId(id).fingerprint() == key.fingerprint)
+					.is_some_and(|id| id.fingerprint() == key.fingerprint)
 			})
 			.ok_or_else(|| {
 				Halt::failed(

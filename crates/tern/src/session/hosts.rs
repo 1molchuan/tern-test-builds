@@ -1598,6 +1598,43 @@ impl Session {
 		}
 	}
 
+	/// Remote host `id` moved to its new key, which `spec` names: connecting
+	/// proved it, and [`remote::rekey`] moved this device's stores. The
+	/// window goes by the new spec too (its address, its name unless the
+	/// user gave one, its quieted and private marks), so the next connection
+	/// dials the new key.
+	fn host_moved(&mut self, id: HostId, spec: HostSpec) {
+		let Some(host) = self.host(id) else {
+			return;
+		};
+		let Some((old, new)) = host
+			.spec
+			.as_ref()
+			.and_then(HostSpec::endpoint_id)
+			.zip(spec.endpoint_id())
+		else {
+			return;
+		};
+		let address = spec.to_string();
+		tracing::info!(host = id, %address, "remote host goes by its new key");
+		#[cfg(not(hosts))]
+		if self.attached.last_shown == host.address() {
+			self.attached.last_shown.clone_from(&address);
+		}
+		let Some(host) = self.host_mut(id) else {
+			return;
+		};
+		if !host.named {
+			host.name = spec.name();
+		}
+		host.kind = HostKind::Remote(address);
+		host.spec = Some(spec);
+		if remote::rekey_settings(&mut self.settings, old, new) {
+			self.save_settings();
+		}
+		self.touch();
+	}
+
 	/// Gives remote host `id` the display name `name` (blank: back to its
 	/// host name) and remembers it in the hosts file. Cosmetic: the
 	/// connection and the pinned key stay as they are.
@@ -2376,6 +2413,9 @@ impl Session {
 			}
 			match result {
 				Ok((client, welcome)) => {
+					if let Some(moved) = client.moved_to() {
+						self.host_moved(host, moved);
+					}
 					let first = self.host(host).is_some_and(|h| h.show == Some(Show::Saved));
 					// A name it came with (a shared host's) is saved with it.
 					let named = self

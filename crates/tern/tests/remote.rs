@@ -38,9 +38,8 @@ use std::{
 };
 
 use stencil_color::Rgba8;
-use stencil_encoding::hex;
 use stencil_net::{pins::KnownHosts, testing::relay::LoopbackRelay};
-use stencil_sshkey::{Key, PrivateKey};
+use stencil_sshkey::PrivateKey;
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_tern::{
 	browse::{Listing, Source},
@@ -254,13 +253,14 @@ fn pinned(dir: &Path, server: &Server, user: Option<&str>) -> HostSpec {
 /// shorter one can run out while a loaded machine logs in.
 fn options(dir: &Path, key: &Path) -> Options {
 	Options {
-		auth:        Auth::KeyFile(key.to_path_buf()),
-		known_hosts: dir.join("known_hosts"),
-		timeout:     Duration::from_secs(10),
-		window:      String::new(),
-		every:       false,
-		pair:        None,
-		bound:       true,
+		auth:         Auth::KeyFile(key.to_path_buf()),
+		known_hosts:  dir.join("known_hosts"),
+		timeout:      Duration::from_secs(10),
+		window:       String::new(),
+		every:        false,
+		pair:         None,
+		bound:        true,
+		legacy_until: stencil_net::LEGACY_UNTIL,
 	}
 }
 
@@ -718,11 +718,7 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 
 	// An endpoint id no host is linked to the relay as: the error names the
 	// relay and says so.
-	let nobody = PrivateKey::ed25519("").expect("key");
-	let Key::Ed25519(point) = nobody.public().key() else {
-		panic!("an Ed25519 key");
-	};
-	let nobody = hex::encode(point);
+	let nobody = stencil_net::NodeId::from_seed(&[0x99; 32]).to_string();
 	let spec: HostSpec = nobody.parse().expect("an endpoint id");
 	opts.timeout = Duration::from_secs(5);
 	let error = connect_with(&spec, &opts)

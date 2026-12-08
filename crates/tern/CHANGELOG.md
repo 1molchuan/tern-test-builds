@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- **Post-quantum host keys**: remote hosts now use Ed448 and ML-DSA-44 keys because screw you.
+
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it

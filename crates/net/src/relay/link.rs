@@ -45,6 +45,7 @@ use bytes::{Bytes, BytesMut};
 use http::{HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
 use parking_lot::Mutex;
 use rustls::pki_types::ServerName;
+use stencil_cache::Lru;
 use stencil_i18n::tr;
 use tokio::{
 	io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
@@ -58,13 +59,13 @@ use url::{Host, Url};
 use super::{
 	RelayError, RelayIdentity, RelayTarget,
 	proto::{
-		self, Frame, MAX_DATAGRAM, MAX_MESSAGE, MAX_SEND_TO, MAX_SIGNAL, OFFER, PATH, PROTOCOL,
-		PROTOCOL_V2, PROTOCOL_V3,
+		self, Frame, MAX_DATAGRAM, MAX_MESSAGE, MAX_SIGNAL, OFFER, PATH, PROTOCOL, PROTOCOL_V2,
+		PROTOCOL_V3, PROTOCOL_V4, max_send_to,
 	},
 	synthetic, ws,
 };
 use crate::{
-	NodeId,
+	NodeId, NodeIdKind, hybrid,
 	infra::{ProxyMode, shown},
 	live,
 };
@@ -125,6 +126,8 @@ const WAITING: usize = 4;
 const ASK_AGAIN: Duration = Duration::from_millis(250);
 /// Peers used this recently are asked for again when the link comes back.
 const RECENT: Duration = Duration::from_secs(60);
+/// How many peers' hybrid keys a link keeps ([`RelayLink::peer_key`]).
+const KEYS: usize = 256;
 /// The longest head a proxy's answer to `CONNECT` may have.
 const PROXY_HEAD: usize = 8 << 10;
 
@@ -240,6 +243,15 @@ struct Shared {
 	check:      Notify,
 	/// What its handles report of it ([`LinkStatus`]).
 	status:     Mutex<LinkStatus>,
+	/// The hybrid keys of peers the relay told ([`RelayLink::peer_key`]),
+	/// each checked to be its id's, the [`KEYS`] used last. Not the link's
+	/// state: an id names one key forever, whichever link told it.
+	keys:       Mutex<Lru<NodeId, Arc<hybrid::PublicKey>>>,
+	/// The peers whose keys lookups wait for, and how many wait for each:
+	/// the only keys taken from the relay.
+	lookups:    Mutex<HashMap<NodeId, usize>>,
+	/// Each peer whose key just arrived in [`Shared::keys`].
+	keyed:      broadcast::Sender<NodeId>,
 }
 
 /// A link's status as its handles report it, under one lock since a link
@@ -264,7 +276,7 @@ struct LinkState {
 	up:      bool,
 	/// How many links came up so far: the current one's number.
 	links:   u64,
-	/// The protocol version the current (or last) link speaks: 1, 2 or 3.
+	/// The protocol version the current (or last) link speaks: 1 to 4.
 	version: u8,
 	/// Why the last link that ended did (kept while the next one is up,
 	/// for a watcher that saw neither change).
@@ -281,8 +293,8 @@ struct Out {
 	/// Whether the link is up (frames for a link that is not are dropped:
 	/// their route ids would mean nothing to the next link).
 	live:    bool,
-	/// The protocol version the link speaks: 1, 2 ([`Frame::SendTo`]) or 3
-	/// (v2 and [`Frame::Signal`]).
+	/// The protocol version the link speaks: 1, 2 ([`Frame::SendTo`]), 3
+	/// (v2 and [`Frame::Signal`]) or 4 (v3 with hybrid ids).
 	version: u8,
 }
 
@@ -501,7 +513,7 @@ impl Slot {
 	fn carry(&mut self, peer: NodeId, datagram: &[u8], out: &mut Out, now: Instant) -> bool {
 		let queued = if let Some(route) = self.route {
 			datagram.len() <= MAX_DATAGRAM && out.push(Frame::Send { route, datagram }, now)
-		} else if out.version >= 2 && self.open && datagram.len() <= MAX_SEND_TO {
+		} else if out.version >= 2 && self.open && datagram.len() <= max_send_to(out.version) {
 			out.push(Frame::SendTo { peer, datagram }, now)
 		} else {
 			if self.waiting.len() < WAITING && datagram.len() <= MAX_DATAGRAM {
@@ -517,15 +529,16 @@ impl Slot {
 }
 
 impl Out {
-	/// Appends `frame`, queued at `now`, unless the link is down or that
-	/// would exceed [`OUT_CAP`] once the datagrams past [`SOJOURN`] are
+	/// Appends `frame`, queued at `now`, unless the link is down, cannot
+	/// carry it (a hybrid id on a link older than v4: [`Frame::fits`]) or
+	/// that would exceed [`OUT_CAP`] once the datagrams past [`SOJOURN`] are
 	/// dropped; whether it did. Only datagrams are ever shed: a signal is a
 	/// control frame, sent however long it waited.
 	fn push(&mut self, frame: Frame<'_>, now: Instant) -> bool {
-		if !self.live {
+		if !self.live || !frame.fits(self.version) {
 			return false;
 		}
-		let len = frame.encoded_len();
+		let len = frame.encoded_len(self.version);
 		if self.buf.len() + len > OUT_CAP {
 			self.shed(now);
 			if self.buf.len() + len > OUT_CAP {
@@ -533,7 +546,7 @@ impl Out {
 			}
 		}
 		let datagram = matches!(frame, Frame::Send { .. } | Frame::SendTo { .. });
-		frame.encode(&mut self.buf);
+		frame.encode(self.version, &mut self.buf);
 		self
 			.frames
 			.push(Queued { end: self.buf.len(), at: now, datagram });
@@ -620,6 +633,9 @@ impl RelayLink {
 			rejects: broadcast::channel(SIGNAL_REJECTS).0,
 			check: Notify::new(),
 			status: Mutex::default(),
+			keys: Mutex::new(Lru::new(KEYS)),
+			lookups: Mutex::default(),
+			keyed: broadcast::channel(64).0,
 		});
 		let task = tokio::spawn(run(Arc::clone(&shared)));
 		Ok(Self { shared, task: Arc::new(Task(task)) })
@@ -636,8 +652,8 @@ impl RelayLink {
 		self.shared.up.borrow().up
 	}
 
-	/// Whether the link is up now and speaks v3: whether signals go
-	/// ([`RelayLink::send_signal`]).
+	/// Whether the link is up now and speaks v3 or later: whether signals
+	/// go ([`RelayLink::send_signal`]).
 	pub fn is_v3(&self) -> bool {
 		let state = self.shared.up.borrow();
 		state.up && state.version >= 3
@@ -667,8 +683,9 @@ impl RelayLink {
 	}
 
 	/// Sends `payload` to `peer` as a signal; whether it was queued: not
-	/// when the link is down, does not speak v3 or its queue is full, or
-	/// `payload` is longer than 4096 bytes (`MAX_SIGNAL`). The relay
+	/// when the link is down, does not speak v3 (or, for a hybrid `peer`,
+	/// v4) or its queue is full, or `payload` is longer than 4096 bytes
+	/// (`MAX_SIGNAL`). The relay
 	/// delivers it ([`RelayLink::incoming_signals`] on the peer's side) or
 	/// says why not ([`RelayLink::signal_rejects`]).
 	pub fn send_signal(&self, peer: NodeId, payload: &[u8]) -> bool {
@@ -732,34 +749,25 @@ impl RelayLink {
 	/// handshake to [`Reaching::addr`] against [`Reaching::refusal`].
 	///
 	/// # Errors
-	/// As [`RelayLink::reach`]'s; on a v2 link only the link's.
+	/// As [`RelayLink::reach`]'s; on a v2 link only the link's. A hybrid
+	/// `peer` is [`RelayError::NoPeer`] on a link older than v4, which can
+	/// name only Ed25519 nodes.
 	pub async fn reaching(&self, peer: NodeId, within: Duration) -> Result<Reaching, RelayError> {
 		let shared = &self.shared;
 		let deadline = tokio::time::Instant::now() + within;
-		let mut up = shared.up.subscribe();
-		let link = tokio::time::timeout_at(deadline, up.wait_for(|state| state.up))
-			.await
-			.ok()
-			.and_then(|state| state.ok().map(|state| state.links));
-		let Some(link) = link else {
-			return Err(
-				shared
-					.status
-					.lock()
-					.last_error
-					.clone()
-					.unwrap_or(RelayError::Timeout(within)),
-			);
-		};
+		let (link, up) = self.up_by(deadline, within).await?;
 		let routed = shared.routed.subscribe();
 		let now = Instant::now();
 		let (addr, early) = {
 			let mut table = shared.table.lock();
+			let mut out = shared.out.lock();
+			if !(Frame::Connect { peer }).fits(out.version) {
+				return Err(RelayError::NoPeer(peer));
+			}
 			let slot = table.slot(peer, shared.v6, now);
 			if slot.route.is_some() {
 				return Ok(Reaching { addr: slot.addr, peer, within, deadline, pending: None });
 			}
-			let mut out = shared.out.lock();
 			slot.ask(peer, &mut out, now);
 			(slot.addr, out.version >= 2)
 		};
@@ -770,6 +778,87 @@ impl RelayLink {
 			reaching.answer().await?;
 		}
 		Ok(reaching)
+	}
+
+	/// Waits until `deadline` (`within` from the call) for the link to be
+	/// up: its number, and a receiver of its changes.
+	async fn up_by(
+		&self,
+		deadline: tokio::time::Instant,
+		within: Duration,
+	) -> Result<(u64, watch::Receiver<LinkState>), RelayError> {
+		let shared = &self.shared;
+		let mut up = shared.up.subscribe();
+		let link = tokio::time::timeout_at(deadline, up.wait_for(|state| state.up))
+			.await
+			.ok()
+			.and_then(|state| state.ok().map(|state| state.links));
+		match link {
+			Some(link) => Ok((link, up)),
+			None => Err(
+				shared
+					.status
+					.lock()
+					.last_error
+					.clone()
+					.unwrap_or(RelayError::Timeout(within)),
+			),
+		}
+	}
+
+	/// The hybrid key `peer` proved to the relay: what this link was told
+	/// before, else the relay's answer to a lookup ([`Frame::Key`]), within
+	/// `within`. The key is checked to be `peer`'s (its
+	/// `SubjectPublicKeyInfo` hashes to the id) and kept among the last
+	/// [`KEYS`] used: an id names one key forever.
+	///
+	/// # Errors
+	/// [`RelayError::NoPeer`] when the relay has no link for `peer`, `peer`
+	/// is no hybrid id, or the link speaks no v4 (it cannot look keys up);
+	/// the link's error when it is not up within `within` or ends first;
+	/// [`RelayError::Timeout`] when no (valid) key arrives in time.
+	pub(crate) async fn peer_key(
+		&self,
+		peer: NodeId,
+		within: Duration,
+	) -> Result<Arc<hybrid::PublicKey>, RelayError> {
+		let shared = &self.shared;
+		if let Some(key) = shared.keys.lock().get(&peer) {
+			return Ok(Arc::clone(key));
+		}
+		let _waiting = Lookup::start(shared, peer);
+		if peer.kind() != NodeIdKind::Hybrid {
+			return Err(RelayError::NoPeer(peer));
+		}
+		let deadline = tokio::time::Instant::now() + within;
+		let (link, mut up) = self.up_by(deadline, within).await?;
+		let mut keyed = shared.keyed.subscribe();
+		let mut rejects = shared.rejects.subscribe();
+		if !shared.out.lock().push(Frame::Key { peer }, Instant::now()) {
+			return Err(RelayError::NoPeer(peer));
+		}
+		shared.wake.notify_one();
+		let known = || shared.keys.lock().peek(&peer).cloned();
+		loop {
+			tokio::select! {
+				() = tokio::time::sleep_until(deadline) => return Err(RelayError::Timeout(within)),
+				arrived = keyed.recv() => match arrived {
+					Ok(arrived) if arrived != peer => {},
+					Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => if let Some(key) = known() {
+						return Ok(key);
+					},
+					Err(broadcast::error::RecvError::Closed) => return Err(RelayError::Ended),
+				},
+				rejected = rejects.recv() => match rejected {
+					Ok(SignalReject { peer: rejected, kind: SignalRejectKind::NoPeer }) if rejected == peer => {
+						return Err(RelayError::NoPeer(peer));
+					},
+					Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
+					Err(broadcast::error::RecvError::Closed) => return Err(RelayError::Ended),
+				},
+				why = ended(&mut up, link) => return Err(why),
+			}
+		}
 	}
 
 	/// When the link and a dial to `peer` through it passed their stages
@@ -956,12 +1045,30 @@ impl Shared {
 		}
 	}
 
-	/// Handles one message from the relay; the number of the pong it
-	/// carried, if any.
-	fn on_message(&self, message: &Bytes) -> Result<Option<u64>, RelayError> {
+	/// The relay's answer to a key lookup: `spki` for `peer`, kept when a
+	/// lookup waits for it and it is `peer`'s hybrid key, else dropped (a
+	/// lookup then times out).
+	fn peer_key(&self, peer: NodeId, spki: &[u8]) {
+		if !self.lookups.lock().contains_key(&peer) {
+			tracing::debug!(peer = %peer, "the relay sent a key no lookup waits for");
+			return;
+		}
+		let key = hybrid::PublicKey::parse(spki).filter(|_| hybrid::id(spki) == peer);
+		let Some(key) = key else {
+			tracing::debug!(peer = %peer, "the relay sent a key that is not the peer's");
+			return;
+		};
+		self.keys.lock().insert(peer, Arc::new(key), 1);
+		let _ = self.keyed.send(peer);
+	}
+
+	/// Handles one message from the relay on a link speaking `version`; the
+	/// number of the pong it carried, if any.
+	fn on_message(&self, message: &Bytes, version: u8) -> Result<Option<u64>, RelayError> {
 		let mut pong = None;
-		for frame in proto::frames(message) {
+		for frame in proto::frames(message, version) {
 			match frame? {
+				Frame::PeerKey { peer, spki } => self.peer_key(peer, spki),
 				Frame::Recv { route, datagram } => {
 					let from = self.table.lock().routes.get(&route).map(|&(_, addr)| addr);
 					if let Some(from) = from {
@@ -1003,6 +1110,35 @@ impl Shared {
 			}
 		}
 		Ok(pong)
+	}
+}
+
+/// A key lookup waiting for its answer ([`RelayLink::peer_key`]): while it
+/// lives, the relay's key for its peer is taken.
+struct Lookup<'a> {
+	/// The link.
+	shared: &'a Shared,
+	/// The peer.
+	peer:   NodeId,
+}
+
+impl<'a> Lookup<'a> {
+	/// A lookup of `peer` on `shared` from now on.
+	fn start(shared: &'a Shared, peer: NodeId) -> Self {
+		*shared.lookups.lock().entry(peer).or_default() += 1;
+		Self { shared, peer }
+	}
+}
+
+impl Drop for Lookup<'_> {
+	fn drop(&mut self) {
+		let mut lookups = self.shared.lookups.lock();
+		if let Some(waiting) = lookups.get_mut(&self.peer) {
+			*waiting -= 1;
+			if *waiting == 0 {
+				lookups.remove(&self.peer);
+			}
+		}
 	}
 }
 
@@ -1156,9 +1292,11 @@ fn refused(error: &RelayError) -> bool {
 }
 
 /// The WebSocket upgrade on `stream` to the relay at `authority`, offering
-/// v3, v2 and v1 ([`OFFER`]), and the node's answer to the relay's
-/// challenge: the link, up, and the protocol version the relay chose. The
-/// relay's welcome, and its refusal of the answer, come to [`carry`].
+/// v4 to v1 ([`OFFER`]), and the node's answer to the relay's challenge
+/// (v4: the hybrid proof with the alias while it has one; older: the
+/// Ed25519 proof, [`RelayError::HybridOnly`] without that key): the link,
+/// up, and the protocol version the relay chose. The relay's welcome, and
+/// its refusal of the answer, come to [`carry`].
 async fn link_up(
 	shared: &Shared,
 	stream: Stream,
@@ -1181,6 +1319,7 @@ async fn link_up(
 		.get(SEC_WEBSOCKET_PROTOCOL)
 		.map(HeaderValue::as_bytes);
 	let version = match chosen {
+		Some(chosen) if chosen == PROTOCOL_V4.as_bytes() => 4,
 		Some(chosen) if chosen == PROTOCOL_V3.as_bytes() => 3,
 		Some(chosen) if chosen == PROTOCOL_V2.as_bytes() => 2,
 		Some(chosen) if chosen == PROTOCOL.as_bytes() => 1,
@@ -1201,11 +1340,23 @@ async fn link_up(
 			continue;
 		}
 		let payload = message.into_payload();
-		match proto::frames(&payload).next() {
+		match proto::frames(&payload, version).next() {
 			Some(Ok(Frame::Challenge { nonce })) => {
-				let sig = proto::challenge_proof(&shared.identity, &nonce);
+				let identity = &shared.identity;
 				let mut answer = BytesMut::new();
-				Frame::Auth { node: shared.identity.id(), sig }.encode(&mut answer);
+				if version >= 4 {
+					let (sig, alias) = proto::challenge_proof_v4(identity, &nonce);
+					let spki = &identity.hybrid().spki()[..];
+					Frame::AuthV4 { spki, sig: &sig, alias: alias.as_ref() }
+						.encode(version, &mut answer);
+				} else {
+					let (Some(node), Some(sig)) =
+						(identity.legacy_id(), proto::challenge_proof(identity, &nonce))
+					else {
+						return Err(RelayError::HybridOnly);
+					};
+					Frame::Auth { node, sig }.encode(version, &mut answer);
+				}
 				ws::send(&mut link, Message::binary(answer.freeze()))
 					.await
 					.map_err(|error| RelayError::Broken(Arc::new(error)))?;
@@ -1244,7 +1395,7 @@ where
 				}
 				if message.is_binary() {
 					let message = Bytes::from(message.into_payload());
-					match shared.on_message(&message) {
+					match shared.on_message(&message, version) {
 						Ok(Some(pong)) if pong_due.is_some_and(|(n, _)| n == pong) => pong_due = None,
 						Ok(_) => {},
 						Err(error) => return error,
@@ -1439,9 +1590,9 @@ mod tests {
 		Out { live: true, version: 3, ..Out::default() }
 	}
 
-	/// The frames of a message the writer took.
+	/// The frames of a message the writer took from a v3 link's queue.
 	fn frames(message: &[u8]) -> Vec<Frame<'_>> {
-		proto::frames(message)
+		proto::frames(message, 3)
 			.collect::<Result<_, _>>()
 			.expect("frames")
 	}
@@ -1452,7 +1603,7 @@ mod tests {
 	#[test]
 	fn the_writer_drops_datagrams_that_waited_too_long_and_keeps_the_rest_in_order() {
 		let t0 = Instant::now();
-		let peer = NodeId([7; 32]);
+		let peer = NodeId::Ed25519([7; 32]);
 		let mut out = live();
 		assert!(out.push(Frame::Send { route: 1, datagram: b"stale" }, t0));
 		assert!(out.push(Frame::Connect { peer }, t0));
@@ -1503,6 +1654,48 @@ mod tests {
 			route:    2,
 			datagram: &datagram,
 		},]);
+	}
+
+	/// Over v4 a node learns a hybrid peer's key (checked against its id,
+	/// then kept) and reaches it by either of its ids; an unknown hybrid id
+	/// has no key. Over v3 a hybrid peer cannot be named at all.
+	#[tokio::test]
+	async fn a_v4_link_looks_up_a_hybrid_peers_key_and_reaches_it_by_either_id() {
+		use crate::testing::relay::{Behaviour, LoopbackRelay};
+
+		const WITHIN: Duration = Duration::from_secs(5);
+		for v3_only in [false, true] {
+			let behaviour = Behaviour { legacy_until: u64::MAX, v3_only, ..Behaviour::default() };
+			let relay = LoopbackRelay::with(behaviour).await.expect("relay");
+			let identity = || RelayIdentity::ephemeral_until(u64::MAX).expect("key");
+			let (a_id, b_id) = (identity(), identity());
+			let a = RelayLink::start(a_id.clone(), relay.target(), ProxyMode::Off, false).expect("a");
+			let b = RelayLink::start(b_id, relay.target(), ProxyMode::Off, false).expect("b");
+			a.wait_up(WITHIN).await.expect("a up");
+			b.wait_up(WITHIN).await.expect("b up");
+			while relay.registrations() < 2 {
+				tokio::time::sleep(Duration::from_millis(5)).await;
+			}
+			let legacy = a_id.legacy_id().expect("alias");
+			b.reach(legacy, WITHIN).await.expect("by the Ed25519 id");
+			if v3_only {
+				assert!(matches!(b.peer_key(a_id.id(), WITHIN).await, Err(RelayError::NoPeer(_))));
+				assert!(matches!(b.reach(a_id.id(), WITHIN).await, Err(RelayError::NoPeer(_))));
+				continue;
+			}
+			b.shared.peer_key(a_id.id(), &a_id.hybrid().spki()[..]);
+			assert!(
+				!b.shared.keys.lock().contains_key(&a_id.id()),
+				"a key no lookup waits for is not taken"
+			);
+			let key = b.peer_key(a_id.id(), WITHIN).await.expect("a's key");
+			assert_eq!(key.x448(), a_id.hybrid().x448_public());
+			assert!(b.shared.keys.lock().contains_key(&a_id.id()), "kept");
+			assert!(b.shared.lookups.lock().is_empty(), "no lookup waits any more");
+			b.reach(a_id.id(), WITHIN).await.expect("by the hybrid id");
+			let stranger = NodeId::Hybrid([9; 32]);
+			assert!(matches!(b.peer_key(stranger, WITHIN).await, Err(RelayError::NoPeer(_))));
+		}
 	}
 
 	/// A link that is down queues nothing, and one that comes up starts

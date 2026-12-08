@@ -1,6 +1,7 @@
 //! The mesh transport: QUIC between nodes that know each other by key.
 //!
-//! A node is its Ed25519 key ([`NodeId`]). A node reaches another over any
+//! A node is its key ([`NodeId`]: a hybrid Ed448 + ML-DSA-44 key's, or until
+//! [`LEGACY_UNTIL`] a legacy Ed25519 one). A node reaches another over any
 //! of its [`Way`]s: UDP to a LAN or public address, to its address on
 //! Tailscale or Cloudflare Mesh ([`Network`], [`Interfaces`]), or, when no
 //! way answers, through the Stencil relay by id ([`relay`]). Whichever way
@@ -51,6 +52,7 @@ pub mod direct;
 pub mod frame;
 #[cfg(feature = "server")]
 pub mod gate;
+mod hybrid;
 #[doc(hidden)]
 pub mod i18n;
 mod id;
@@ -76,7 +78,7 @@ pub mod testing;
 pub mod tls;
 
 pub use conn::{ActivePath, BiStream, Conn, LinkStats, PathKind};
-pub use id::{KeyFiles, NodeId, NodeKey, ParseNodeIdError};
+pub use id::{KeyFiles, NodeId, NodeIdKind, NodeKey, ParseNodeIdError};
 pub use network::{Interfaces, Network};
 pub use node::{DEFAULT_MESH_PORT, ListenError, NetError, ProtocolOpts, WayError, close};
 #[cfg(feature = "server")]
@@ -87,3 +89,26 @@ pub use peer::{
 };
 pub use proof::ProofDomain;
 pub use race::{ParseWayError, Way};
+
+/// When legacy identities stop being accepted: 2027-01-07T00:00:00Z, in
+/// seconds since the Unix epoch.
+///
+/// Until then Ed25519 node keys, the aliases by which they vouch for
+/// hybrid keys and the relay's v1–v3 registrations still work; from then
+/// on they are refused. Every such decision compares the clock to a
+/// threshold that defaults to this ([`tls::TlsOpts::legacy_until`]); tests
+/// set `0` (already past) or `u64::MAX` (never).
+pub const LEGACY_UNTIL: u64 = 1_799_280_000;
+
+/// Whether legacy identities are still accepted under the threshold
+/// `until` (seconds since the Unix epoch, [`LEGACY_UNTIL`]).
+pub(crate) fn legacy_accepted(until: u64) -> bool {
+	unix_now() < until
+}
+
+/// Seconds since the Unix epoch, now: the clock cutoff decisions read.
+pub(crate) fn unix_now() -> u64 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |since| since.as_secs())
+}

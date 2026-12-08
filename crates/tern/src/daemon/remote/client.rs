@@ -26,7 +26,7 @@ use parking_lot::Mutex;
 #[cfg(desktop)]
 use stencil_net::PathKind;
 use stencil_net::{
-	Conn, Interfaces, Network, NodeId,
+	Conn, Interfaces, Network, NodeId, NodeIdKind,
 	frame::{read_frame, read_stream_header, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
@@ -35,7 +35,8 @@ use stencil_net::{
 		ssh::{Credential, KeySource},
 		ssh_config,
 	},
-	race, tls,
+	race,
+	tls::{self, Presented, TlsOpts},
 };
 use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
@@ -80,40 +81,45 @@ pub enum Auth {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
 	/// How to authenticate.
-	pub auth:        Auth,
+	pub auth:         Auth,
 	/// Where pinned host keys live.
-	pub known_hosts: PathBuf,
+	pub known_hosts:  PathBuf,
 	/// How long logging in may take (the welcome then takes as long as
 	/// the host keeps sending it, within limits), and how long a silent
 	/// connection is given before it counts as lost.
-	pub timeout:     Duration,
+	pub timeout:      Duration,
 	/// The window key the window attaches as (empty: the first window):
 	/// the host keeps a structure per window key.
-	pub window:      String,
+	pub window:       String,
 	/// Show every window's sessions of the host at once
 	/// ([`Request::Hello`]'s `every`) rather than the window `window`'s:
 	/// on by default on a phone, whose one window stands for the host.
-	pub every:       bool,
+	pub every:        bool,
 	/// A "Connect from mobile" code's one-time secret (base64url), sent in
 	/// the hello until the host first accepts the client: the host then
 	/// authorizes the client's first key ([`super::pair`]).
-	pub pair:        Option<String>,
+	pub pair:         Option<String>,
 	/// Offer the bound login ([`profile::ALPN_BOUND`]: the proof goes in
 	/// the hello, a round trip sooner) before the challenged one. On by
 	/// default; off, the client logs in as builds before it did.
-	pub bound:       bool,
+	pub bound:        bool,
+	/// Until when (Unix seconds) legacy Ed25519 host keys are accepted, and
+	/// the old keys by which upgraded hosts vouch for their new ones
+	/// ([`stencil_net::LEGACY_UNTIL`]; tests set their own).
+	pub legacy_until: u64,
 }
 
 impl Default for Options {
 	fn default() -> Self {
 		Self {
-			auth:        Auth::Auto,
-			known_hosts: super::known_hosts_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
-			timeout:     Duration::from_secs(10),
-			window:      String::new(),
-			every:       cfg!(not(hosts)),
-			pair:        None,
-			bound:       true,
+			auth:         Auth::Auto,
+			known_hosts:  super::known_hosts_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
+			timeout:      Duration::from_secs(10),
+			window:       String::new(),
+			every:        cfg!(not(hosts)),
+			pair:         None,
+			bound:        true,
+			legacy_until: stencil_net::LEGACY_UNTIL,
 		}
 	}
 }
@@ -147,6 +153,14 @@ pub enum ConnectError {
 	Unreachable(Unreachable),
 	/// The host answered with something unexpected.
 	Protocol(String),
+	/// The host's pinned key is a legacy Ed25519 one, accepted no longer
+	/// ([`Options::legacy_until`]): the host runs a Tern from before hybrid
+	/// host keys, or this device never connected while its old key still
+	/// vouched for its new one. Never retried.
+	LegacyHost {
+		/// The authority (`host:port`, or the endpoint id) dialed.
+		authority: String,
+	},
 }
 
 /// A refusal, with everything the client knows of it.
@@ -251,6 +265,15 @@ impl fmt::Display for ConnectError {
 			Self::NoCredentials(why) => write!(f, "Nothing to log in with: {why}"),
 			Self::Unreachable(unreachable) => write!(f, "The host did not answer: {unreachable}"),
 			Self::Protocol(why) => write!(f, "The host answered unexpectedly: {why}"),
+			Self::LegacyHost { authority } => write!(
+				f,
+				"{authority} is pinned to a legacy Ed25519 host key, which this Tern no longer \
+				 accepts: the host runs a Tern from before post-quantum host keys, or this device did \
+				 not connect to it before January 7, 2027 to learn its new key. Update Tern on the \
+				 host (`tern remote update` there), then connect by the endpoint id `tern remote \
+				 host-key` prints there, or check the fingerprint it prints and pin it by running \
+				 this on this device: tern remote trust {authority} <fingerprint>"
+			),
 		}
 	}
 }
@@ -438,6 +461,7 @@ impl ConnectError {
 				| Self::HostKeyMismatch { .. }
 				| Self::Denied(_)
 				| Self::NoCredentials(_)
+				| Self::LegacyHost { .. }
 		)
 	}
 }
@@ -498,7 +522,7 @@ pub fn connect(spec: &HostSpec) -> Result<(Client, Welcome), ConnectError> {
 pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welcome), ConnectError> {
 	let known = KnownHosts::at(&options.known_hosts);
 	let link = Link::new(spec, options, &known);
-	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
+	let (pinned, seen, trusted) = (link.pinned.clone(), Arc::clone(&link.seen), link.trusted());
 	let (tx, rx) = mpsc::unbounded_channel();
 	let (retry, retries) = mpsc::unbounded_channel();
 	let mut shared = Shared::new(Remote {
@@ -529,7 +553,19 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 		.map_err(ConnectError::unreachable)?;
 	match first_rx.recv() {
 		Ok(Ok(welcome)) => {
-			remember(spec, &known, pinned.as_deref(), seen.lock().clone());
+			let presented = seen.lock().clone();
+			match rekey_moved(spec, options, &trusted, presented.as_ref()) {
+				Some(moved) => {
+					let pinned = known.pinned(&moved.authority());
+					remember(&moved, &known, pinned.as_deref(), presented.map(|p| p.fingerprint));
+					if moved != *spec {
+						shared.moved(moved);
+					}
+				},
+				None => {
+					remember(spec, &known, pinned.as_deref(), presented.map(|p| p.fingerprint));
+				},
+			}
 			Ok((Client::from_shared(shared), welcome))
 		},
 		Ok(Err(error)) => Err(error),
@@ -660,6 +696,8 @@ fn update_login<T>(
 		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
 		let mut login = settle(outcome, &tried.lock(), options.timeout).map_err(|e| e.to_string())?;
+		let presented = link.seen.lock().clone();
+		rekey_moved(spec, options, &link.trusted(), presented.as_ref());
 		let result = then(&mut login).await;
 		login.conn.close(0, b"bye");
 		let _ = tokio::time::timeout(options.timeout, dialer.endpoints.wait_idle()).await;
@@ -736,21 +774,48 @@ pub(super) fn update_service(
 	})
 }
 
+/// After a login to `spec` trusting keys `trusted`, in which the host
+/// presented `presented`: when what it proved is a new key its old,
+/// trusted one vouched for (an alias), moves the host to the new key
+/// everywhere this device keeps it ([`super::rekey`]) and returns the spec
+/// as the new key names it (`spec` itself when not by endpoint id); `None`
+/// when the host did not move.
+fn rekey_moved(
+	spec: &HostSpec,
+	options: &Options,
+	trusted: &[String],
+	presented: Option<&Presented>,
+) -> Option<HostSpec> {
+	let presented = presented?;
+	let (old, new) = (presented.alias?, presented.node?);
+	if trusted.contains(&presented.fingerprint) || !trusted.contains(&old.fingerprint()) {
+		return None;
+	}
+	super::rekey(old, new, &options.known_hosts);
+	Some(spec.rekeyed(old, new).unwrap_or_else(|| spec.clone()))
+}
+
 /// Pins what a first connection to `spec` proved, unless `pinned` already
 /// says so: an endpoint id's key (the id is the key, so the host is trusted
 /// when later reached by name too), or the key a host reached by name
 /// presented (`seen`), which an endpoint id vouched for.
 fn remember(spec: &HostSpec, known: &KnownHosts, pinned: Option<&str>, seen: Option<String>) {
-	let proven = spec
-		.endpoint_id()
-		.map(|id| NodeId(id).fingerprint())
-		.or(seen);
+	let proven = spec.endpoint_id().map(|id| id.fingerprint()).or(seen);
 	if let Some(fingerprint) = proven
 		&& pinned != Some(fingerprint.as_str())
 		&& let Err(error) = known.trust(&spec.authority(), &fingerprint)
 	{
 		tracing::warn!(error = %error, "cannot pin remote host key");
 	}
+}
+
+/// Whether legacy Ed25519 keys are still accepted under `until` (Unix
+/// seconds, [`Options::legacy_until`]).
+fn legacy_accepted(until: u64) -> bool {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |since| since.as_secs())
+		< until
 }
 
 /// What the client asks of the link.
@@ -980,12 +1045,15 @@ struct Link {
 	/// Keys trusted without asking when nothing is pinned: those of the
 	/// endpoint ids in `known_hosts`.
 	vouched: Vec<String>,
+	/// Whether the host's key is a legacy Ed25519 one: an Ed25519 endpoint
+	/// id is a way to it.
+	legacy:  bool,
 	/// Every way to the host, the spec first: the other authorities
 	/// `known_hosts` pins to its key, each with the spec's user.
 	ways:    Vec<HostSpec>,
-	/// The key the host presented on the connection last logged in over
+	/// What the host presented on the connection last logged in over
 	/// (`None`: a resumed session).
-	seen:    Arc<Mutex<Option<String>>>,
+	seen:    Arc<Mutex<Option<Presented>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
 	/// Where the direct addresses relayed connections moved to are kept
@@ -1035,8 +1103,8 @@ struct Lane {
 	spec:       HostSpec,
 	/// How it is dialed.
 	leg:        Leg,
-	/// The key the host presented in this way's last handshake.
-	seen:       Arc<Mutex<Option<String>>>,
+	/// What the host presented in this way's last handshake.
+	seen:       Arc<Mutex<Option<Presented>>>,
 	/// The host's endpoint id when this lane is the direct address a
 	/// relayed connection to it moved to before ([`addresses::remembered`]),
 	/// forgotten when it fails or the relay beats it.
@@ -1303,14 +1371,14 @@ impl Link {
 				.entries()
 				.iter()
 				.filter_map(|(authority, _)| spec::endpoint_id(authority))
-				.map(|id| NodeId(id).fingerprint())
+				.map(|id| id.fingerprint())
 				.collect()
 		} else {
 			Vec::new()
 		};
 		let key = spec
 			.endpoint_id()
-			.map(|id| NodeId(id).fingerprint())
+			.map(|id| id.fingerprint())
 			.or_else(|| pinned.clone());
 		// A host is its key: whatever else is pinned to it reaches it too.
 		let mut ways = vec![spec.clone()];
@@ -1323,12 +1391,17 @@ impl Link {
 				ways.push(way);
 			}
 		}
+		let legacy = ways.iter().any(|way| {
+			way.endpoint_id()
+				.is_some_and(|id| id.kind() == NodeIdKind::Ed25519)
+		});
 		Self {
 			spec: spec.clone(),
 			options: options.clone(),
 			pinned,
 			key,
 			vouched,
+			legacy,
 			ways,
 			seen: Arc::new(Mutex::new(None)),
 			rtt: Arc::new(AtomicU64::new(0)),
@@ -1411,33 +1484,49 @@ impl Link {
 		}
 	}
 
+	/// The keys its connections trust: the host's, else (nothing pinned)
+	/// those vouched for.
+	fn trusted(&self) -> Vec<String> {
+		self.key.iter().chain(&self.vouched).cloned().collect()
+	}
+
+	/// Tern's TLS settings for its connections, legacy keys accepted until
+	/// the options say.
+	fn tls(&self) -> TlsOpts {
+		TlsOpts {
+			legacy_until: self.options.legacy_until,
+			..profile::tls(self.options.timeout, self.options.bound)
+		}
+	}
+
 	/// How to reach the host: a lane per way, an endpoint id's through the
 	/// process's relay client, any other straight to its address, trusting
 	/// the host's key (or, nothing pinned, those vouched for). An endpoint
 	/// id that is no key fails the spec's way, and leaves out another.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_dialer")]
 	fn dialer(&self) -> Result<Dialer, ConnectError> {
-		let trusted: Vec<String> = self.key.iter().chain(&self.vouched).cloned().collect();
+		// Past the cutoff a legacy key proves nothing, nor vouches for a new
+		// one: no way to the host can be trusted.
+		if self.legacy && !legacy_accepted(self.options.legacy_until) {
+			return Err(ConnectError::LegacyHost { authority: self.spec.authority() });
+		}
+		let trusted = self.trusted();
 		let mut lanes = Vec::with_capacity(self.ways.len());
 		for (at, spec) in self.ways.iter().enumerate() {
 			let seen = Arc::new(Mutex::new(None));
 			let config = |trusted: Vec<String>| {
-				let opts = profile::tls(self.options.timeout, self.options.bound);
-				tls::client_config(trusted, Arc::clone(&seen), &opts)
+				tls::client_config(trusted, Arc::clone(&seen), &self.tls())
 					.map_err(|e| ConnectError::Protocol(e.to_string()))
 			};
-			let leg = match spec.endpoint_id().map(NodeId) {
-				Some(id) if id.is_key() => {
+			let leg = match spec.endpoint_id() {
+				Some(id) if id.is_valid() => {
 					// The direct address a relayed connection to this host
 					// moved to before: tried first, pinned to the same key.
 					if let Some(addr) = addresses::remembered(&self.memo, id) {
 						let seen = Arc::new(Mutex::new(None));
-						let config = tls::client_config(
-							vec![id.fingerprint()],
-							Arc::clone(&seen),
-							&profile::tls(self.options.timeout, self.options.bound),
-						)
-						.map_err(|e| ConnectError::Protocol(e.to_string()))?;
+						let config =
+							tls::client_config(vec![id.fingerprint()], Arc::clone(&seen), &self.tls())
+								.map_err(|e| ConnectError::Protocol(e.to_string()))?;
 						let host = addr.ip().to_canonical().to_string();
 						let direct = HostSpec { host, port: addr.port(), user: spec.user.clone() };
 						lanes.push(Lane {
@@ -1450,7 +1539,7 @@ impl Link {
 					Leg::Relay(id, config(vec![id.fingerprint()])?)
 				},
 				Some(_) if at == 0 => {
-					return Err(ConnectError::Protocol(format!("{}: no Ed25519 public key", spec.host)));
+					return Err(ConnectError::Protocol(format!("{}: no host key", spec.host)));
 				},
 				Some(_) => continue,
 				None => Leg::Direct(config(trusted.clone())?),
@@ -2031,10 +2120,7 @@ impl Link {
 					.map_err(ConnectError::unreachable)?;
 				let mut config = config.clone();
 				if rtt.is_some() {
-					config.transport_config(tls::client_transport(
-						&profile::tls(self.options.timeout, self.options.bound),
-						rtt,
-					));
+					config.transport_config(tls::client_transport(&self.tls(), rtt));
 				}
 				let mut connecting = endpoint
 					.connect_with(config, addr, "tern")
@@ -2145,8 +2231,8 @@ impl Link {
 	/// the host presented in it: a host whose key is not pinned is
 	/// [`ConnectError::UnknownHost`], one whose key changed
 	/// [`ConnectError::HostKeyMismatch`].
-	fn host_error(&self, seen: &Mutex<Option<String>>, error: ConnectError) -> ConnectError {
-		let Some(got) = seen.lock().take() else {
+	fn host_error(&self, seen: &Mutex<Option<Presented>>, error: ConnectError) -> ConnectError {
+		let Some(Presented { fingerprint: got, .. }) = seen.lock().take() else {
 			return error;
 		};
 		match &self.key {

@@ -317,11 +317,7 @@ mod runtime {
 			remove(&machine)?;
 		}
 		let host = NodeKey::load_or_create_seeded(&dir, KeyFiles::TERN, &seed.0)?;
-		json_file(
-			&dir.join("host-key.json"),
-			&serde_json::json!({"endpoint_id": host.id().to_string(), "fingerprint": host.fingerprint()}),
-			false,
-		)
+		json_file(&dir.join("host-key.json"), &serve::host_key_json(&host), false)
 	}
 	fn expand(home: &Path, dir: &str) -> PathBuf {
 		if dir == "~" {

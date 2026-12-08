@@ -160,7 +160,7 @@ impl PeerAddr {
 		match self {
 			Self::Udp { remote, .. } => Source::Ip(remote.ip()),
 			#[cfg(feature = "iroh")]
-			Self::Iroh(id) => Source::Node(id.0),
+			Self::Iroh(id) => Source::Node(*id),
 		}
 	}
 
@@ -285,14 +285,26 @@ impl Gate {
 	/// Hands each connection the iroh `endpoint` accepts to `on`, as
 	/// [`Gate::accept`] does: one through iroh's relay is refused while its
 	/// endpoint id is blocked, one straight from an address while that
-	/// address is (its endpoint id counts from its handshake on).
+	/// address is (its endpoint id counts from its handshake on). An iroh
+	/// peer is an Ed25519 key: every connection is refused once legacy keys
+	/// are no longer accepted under `legacy_until`
+	/// ([`crate::tls::TlsOpts::legacy_until`]).
 	#[cfg(feature = "iroh")]
-	pub async fn accept_iroh(&self, endpoint: &iroh::Endpoint, on: impl Fn(Arriving)) {
+	pub async fn accept_iroh(
+		&self,
+		endpoint: &iroh::Endpoint,
+		legacy_until: u64,
+		on: impl Fn(Arriving),
+	) {
 		use iroh::endpoint::IncomingAddr;
 		while let Some(incoming) = endpoint.accept().await {
+			if !crate::legacy_accepted(legacy_until) {
+				incoming.refuse();
+				continue;
+			}
 			let peer = match incoming.remote_addr() {
 				IncomingAddr::Relay { endpoint_id, .. } => {
-					PeerAddr::Iroh(NodeId(*endpoint_id.as_bytes()))
+					PeerAddr::Iroh(NodeId::Ed25519(*endpoint_id.as_bytes()))
 				},
 				IncomingAddr::Ip(remote) => PeerAddr::Udp { remote, local: None },
 				// A custom transport: none is configured.
@@ -369,7 +381,7 @@ impl Gate {
 			Incoming::Iroh(incoming) => incoming
 				.await
 				.map(|conn| {
-					let proven = PeerAddr::Iroh(NodeId(*conn.remote_id().as_bytes()));
+					let proven = PeerAddr::Iroh(NodeId::Ed25519(*conn.remote_id().as_bytes()));
 					(Conn::from(conn), proven)
 				})
 				.map_err(|e| e.to_string()),
@@ -511,6 +523,7 @@ mod tests {
 			client_auth:     tls::ClientAuth::Off,
 			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 			congestion:      tls::Congestion::Cubic,
+			legacy_until:    u64::MAX,
 		}
 	}
 

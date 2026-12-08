@@ -1,4 +1,8 @@
 //! Punch signaling over loopback, with no public STUN servers or routers.
+//!
+//! Nodes punch by their hybrid ids (offers sealed with X448 to the key the
+//! relay looks up) and, when upgraded from Ed25519 keys, by their legacy
+//! ids (offers sealed with X25519).
 
 mod support;
 
@@ -68,7 +72,11 @@ fn serve(node: &Net) {
 
 /// A serving host that advertises only the shim in front of it.
 async fn shimmed_host(relay: &LoopbackRelay, fault: Fault) -> (Net, Shim) {
-	let key = key();
+	shimmed(relay, key(), fault).await
+}
+
+/// A serving host with `key` that advertises only the shim in front of it.
+async fn shimmed(relay: &LoopbackRelay, key: NodeKey, fault: Fault) -> (Net, Shim) {
 	let socket = std::net::UdpSocket::bind(LOOPBACK).expect("a host port");
 	let at = socket.local_addr().expect("the host address");
 	let shim = Shim::start(at).await.expect("a UDP shim");
@@ -89,6 +97,7 @@ fn client_config(key: &NodeKey, peer: NodeId) -> noq::ClientConfig {
 		client_auth:     ClientAuth::Optional,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 		congestion:      tls::Congestion::Cubic,
+		legacy_until:    u64::MAX,
 	};
 	tls::node_client_config(key, Some(peer), Arc::default(), &opts, None).expect("client TLS config")
 }
@@ -156,18 +165,49 @@ async fn hard_to_hard_nat_skips_punch_and_relays_immediately() {
 	assert_eq!(conn.path(), PathKind::Relayed);
 }
 
+/// A relay that takes legacy registrations whatever the date, speaking v2
+/// at most when `v2_only`.
+async fn relay(v2_only: bool) -> LoopbackRelay {
+	LoopbackRelay::with(Behaviour { v2_only, legacy_until: u64::MAX, ..Behaviour::default() })
+		.await
+		.expect("a relay")
+}
+
+/// Upgraded nodes (a legacy key beside the hybrid one) on a v4 relay
+/// punch by their legacy ids too: the knock is sealed with X25519 (v1) to
+/// the Ed25519 id dialed, from the dialer's own Ed25519 id, as the relay
+/// names it to the host, and the handshake proves the hybrid key through
+/// its alias.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_punch_by_legacy_id_seals_with_the_legacy_keys() {
+	let relay = relay(false).await;
+	let (host_key, host_legacy) = support::upgraded_key();
+	let (b, shim) = shimmed(&relay, host_key, Fault::Pass).await;
+	let punch = PunchConfig { allow_relay_fallback: false, ..PunchConfig::for_client() };
+	let (a_key, _) = support::upgraded_key();
+	let a = node(&relay, a_key, LOOPBACK, Candidates::None, punch);
+	linked(&[&a, &b]).await;
+
+	let conn = timeout(WAIT, a.connect(host_legacy, BENCH))
+		.await
+		.expect("dial ends")
+		.expect("punch");
+	assert_eq!(conn.path(), PathKind::Direct);
+	assert_eq!(conn.remote_addr(), Some(shim.addr()));
+	assert_eq!((conn.peer().node, conn.peer().alias), (b.id(), Some(host_legacy)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn v3_client_to_v2_host_falls_back_immediately_on_no_signal() {
-	let relay = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
-		.await
-		.expect("a v2 relay");
+	let relay = relay(true).await;
 	let punch = PunchConfig { tier3_delay: LATE_RELAY, ..PunchConfig::for_client() };
-	let a = node(&relay, key(), LOOPBACK, Candidates::None, punch);
-	let b = node(&relay, key(), LOOPBACK, Candidates::None, PunchConfig::for_server());
+	let a = node(&relay, support::upgraded_key().0, LOOPBACK, Candidates::None, punch);
+	let (b_key, b_legacy) = support::upgraded_key();
+	let b = node(&relay, b_key, LOOPBACK, Candidates::None, PunchConfig::for_server());
 	serve(&b);
 	linked(&[&a, &b]).await;
 
-	let conn = timeout(Duration::from_secs(2), a.connect(b.id(), BENCH))
+	let conn = timeout(Duration::from_secs(2), a.connect(b_legacy, BENCH))
 		.await
 		.expect("a link without signaling skips the relay delay")
 		.expect("relay");

@@ -426,7 +426,7 @@ mod tests {
 	fn node() -> NodeId {
 		let mut bytes = [0x66; 32];
 		bytes[0] = 0x58;
-		NodeId(bytes)
+		NodeId::Ed25519(bytes)
 	}
 
 	#[test]
@@ -558,6 +558,7 @@ mod handover {
 			client_auth:     tls::ClientAuth::Off,
 			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 			congestion:      tls::Congestion::Cubic,
+			legacy_until:    u64::MAX,
 		}
 	}
 

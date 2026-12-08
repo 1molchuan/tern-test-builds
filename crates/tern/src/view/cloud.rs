@@ -1424,7 +1424,7 @@ mod tests {
 	}
 	#[test]
 	fn machines_are_matched_to_hosts_by_endpoint() {
-		let endpoint = format!("58{}", "66".repeat(31));
+		let endpoint = stencil_net::NodeId::from_seed(&[0x66; 32]).to_string();
 		let machine = Machine {
 			provider:  ProviderId::Stencil,
 			sandbox:   String::from("mch_1"),

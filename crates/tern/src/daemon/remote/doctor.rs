@@ -38,7 +38,7 @@ use stencil_net::{
 	proof::{self, agent, ssh::KeySource, ssh_config},
 	punch::{Method, MethodOutcome, Nat},
 	relay::{RelayError, diag},
-	tls,
+	tls::{self, Presented},
 };
 
 use super::{ConnectError, DenialStage, HostSpec, Options, client, profile, spec};
@@ -233,7 +233,7 @@ fn client_main(target: &str, punch: bool) -> ExitCode {
 				"udp",
 				stencil_i18n::tr!("daemon.remote_doctor.reached_endpoint_id_through_relay_udp",),
 			));
-			Some(NodeId(id).fingerprint())
+			Some(id.fingerprint())
 		},
 		(None, Some(addr)) => {
 			let trusted = known
@@ -244,7 +244,7 @@ fn client_main(target: &str, punch: bool) -> ExitCode {
 						.entries()
 						.iter()
 						.filter_map(|(authority, _)| spec::endpoint_id(authority))
-						.map(|id| NodeId(id).fingerprint()),
+						.map(|id| id.fingerprint()),
 				)
 				.collect();
 			let answer = runtime.block_on(udp(addr, trusted));
@@ -471,8 +471,9 @@ async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
 	};
 	let endpoint = noq::Endpoint::client(local).map_err(|e| e.to_string())?;
 	let seen = Arc::new(Mutex::new(None));
-	let config = tls::client_config(trusted, Arc::clone(&seen), &profile::tls(UDP_TIMEOUT, true))
-		.map_err(|e| e.to_string())?;
+	let config =
+		tls::client_config(trusted.clone(), Arc::clone(&seen), &profile::tls(UDP_TIMEOUT, true))
+			.map_err(|e| e.to_string())?;
 	let connecting = endpoint
 		.connect_with(config, addr, "tern")
 		.map_err(|e| e.to_string())?;
@@ -483,7 +484,12 @@ async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
 	let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
 	let presented = seen.lock().take();
 	match (presented, outcome) {
-		(Some(fingerprint), _) => Ok(fingerprint),
+		// A new key its pinned old one vouched for answers as the pinned
+		// one: the next connection moves the pin to it.
+		(Some(Presented { alias: Some(alias), .. }), _) if trusted.contains(&alias.fingerprint()) => {
+			Ok(alias.fingerprint())
+		},
+		(Some(presented), _) => Ok(presented.fingerprint),
 		(None, Err(_)) => Err(String::from("timeout")),
 		(None, Ok(Err(error))) => Err(error.to_string()),
 		(None, Ok(Ok(_))) => {
@@ -571,7 +577,7 @@ fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<S
 		.or_else(|| seen.map(str::to_owned))?;
 	known.entries().into_iter().find_map(|(authority, _)| {
 		let id = spec::endpoint_id(&authority)?;
-		(NodeId(id).fingerprint() == key).then_some(authority)
+		(id.fingerprint() == key).then_some(authority)
 	})
 }
 
@@ -589,7 +595,7 @@ fn relay_checks(
 	let infra = super::relay::infra();
 	let probed = runtime.block_on(diag::probe_relay(&infra, RELAY_TIMEOUT));
 	report.add(relay_check(&infra, &probed, needed));
-	let Some((id, peer)) = id.and_then(|id| Some((id, NodeId(spec::endpoint_id(id)?)))) else {
+	let Some((id, peer)) = id.and_then(|id| Some((id, spec::endpoint_id(id)?))) else {
 		report.add(Check::skip(
 			"linked",
 			"no endpoint id known for this host (connect once by endpoint id to pin it)",
@@ -950,7 +956,7 @@ mod host {
 	};
 
 	use stencil_net::{
-		KeyFiles, NodeKey,
+		KeyFiles, NodeId, NodeKey,
 		policy::{self, Method, Policy, Privilege},
 		proof,
 	};
@@ -1445,12 +1451,28 @@ mod host {
 		}
 	}
 
-	/// The host key in `dir`, without making one, and its endpoint id.
+	/// The host key in `dir`, without making one, and its endpoint id: the
+	/// hybrid key's, or, on a host whose service has not started since it
+	/// had only a legacy key, that key's (the service makes the hybrid key
+	/// when it next starts).
 	fn host_key_check(dir: &Path) -> Check {
-		let key = dir.join("host_key");
-		let cert = dir.join("host_cert.der");
+		let files = KeyFiles::TERN;
+		let key = dir.join(files.key);
+		let cert = dir.join(files.cert);
+		let hybrid = match std::fs::File::open(dir.join(files.key_v2)) {
+			Ok(_) => true,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+			Err(error) => {
+				return Check::fail(
+					"host key",
+					format!("{}: {error}", dir.join(files.key_v2).display()),
+				)
+				.fix(UNREADABLE_FIX);
+			},
+		};
 		match (std::fs::File::open(&key), cert.exists()) {
 			(Ok(_), true) => {},
+			(Err(error), _) if hybrid && error.kind() == std::io::ErrorKind::NotFound => {},
 			(Ok(_), false) => {
 				return Check::fail(
 					"host key",
@@ -1478,7 +1500,25 @@ mod host {
 					.fix(UNREADABLE_FIX);
 			},
 		}
-		match NodeKey::load_or_create(dir, KeyFiles::TERN) {
+		if !hybrid {
+			return match std::fs::read(&key).map(|der| legacy_id(&der)) {
+				Ok(Some(id)) => Check::warn(
+					"host key",
+					stencil_i18n::tr!(
+						"daemon.remote_doctor.legacy_key_only",
+						fingerprint = stencil_i18n::Arg::display(&id.fingerprint()),
+						id = stencil_i18n::Arg::display(&id),
+						dir = stencil_i18n::Arg::display(&dir.display()),
+					),
+				)
+				.fix(stencil_i18n::tr!("daemon.remote_doctor.restart_service_makes_hybrid_key")),
+				Ok(None) => Check::fail("host key", format!("{}: no Ed25519 key", key.display())),
+				Err(error) => {
+					Check::fail("host key", format!("{}: {error}", key.display())).fix(UNREADABLE_FIX)
+				},
+			};
+		}
+		match NodeKey::load_or_create(dir, files) {
 			Ok(host) => Check::ok(
 				"host key",
 				stencil_i18n::tr!(
@@ -1490,6 +1530,16 @@ mod host {
 			),
 			Err(error) => Check::fail("host key", format!("{}: {error}", dir.display())),
 		}
+	}
+
+	/// The node id of the legacy Ed25519 key whose PKCS#8 DER is `der` (v1
+	/// or v2: the seed follows the algorithm and the private key's octet
+	/// strings in both).
+	fn legacy_id(der: &[u8]) -> Option<NodeId> {
+		const SEED: [u8; 11] = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+		let at = der.windows(SEED.len()).position(|w| w == SEED)? + SEED.len();
+		let seed: [u8; 32] = der.get(at..at + 32)?.try_into().ok()?;
+		Some(NodeId::legacy_from_seed(&seed))
 	}
 
 	/// The installed service's unit (systemd) or property list (launchd).
@@ -2126,7 +2176,7 @@ mod tests {
 			assert_eq!(linked.status, Status::Ok, "{linked}");
 			assert!(linked.detail.contains(&id), "{linked}");
 		}
-		let absent = Err(RelayError::NoPeer(NodeId([0xaa; 32])));
+		let absent = Err(RelayError::NoPeer(NodeId::from_seed(&[0xaa; 32])));
 		let check = linked_check(&id, url, &absent, true);
 		assert_eq!(check.status, Status::Fail, "{check}");
 		assert!(check.detail.contains("tern remote serve"), "{check}");

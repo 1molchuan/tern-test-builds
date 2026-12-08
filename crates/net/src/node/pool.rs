@@ -23,11 +23,12 @@ use super::{
 	net::{Inner, Net},
 };
 use crate::{
-	BiStream, Conn, ConnectionError, Interfaces, KeyFiles, Network, NodeId, PeerInfo, VarInt, Way,
+	BiStream, Conn, ConnectionError, Interfaces, KeyFiles, Network, NodeId, NodeIdKind, PeerInfo,
+	VarInt, Way,
 	punch::{Method, PunchError},
 	race::{self, Resolved},
 	relay::RelayError,
-	tls::{self, TlsOpts},
+	tls::{self, Presented, TlsOpts},
 };
 
 /// The byte a node's listener sends, on the first stream it opens toward
@@ -163,15 +164,27 @@ struct Flight {
 }
 
 impl Pool {
-	/// The live connection pooled for `key`, marked used.
-	fn warm(&mut self, key: &Key) -> Option<PeerConn> {
-		match self.slots.get_mut(key) {
-			Some(Slot::Live(pooled)) if pooled.conn.close_reason().is_none() => {
-				pooled.used = Instant::now();
-				Some(pooled.conn.clone())
-			},
-			_ => None,
+	/// The live connection pooled for `key`, marked used. Past the legacy
+	/// cutoff (`!legacy`) one that a legacy key authenticated (dialed by an
+	/// Ed25519 id, through an alias or to an Ed25519 key) is no longer
+	/// handed out, and leaves the pool.
+	fn warm(&mut self, key: &Key, legacy: bool) -> Option<PeerConn> {
+		let Some(Slot::Live(pooled)) = self.slots.get_mut(key) else {
+			return None;
+		};
+		if pooled.conn.close_reason().is_some() {
+			return None;
 		}
+		let peer = pooled.conn.peer();
+		let by_legacy = [key.0, peer.node]
+			.iter()
+			.any(|id| id.kind() == NodeIdKind::Ed25519);
+		if by_legacy && !legacy {
+			self.slots.remove(key);
+			return None;
+		}
+		pooled.used = Instant::now();
+		Some(pooled.conn.clone())
 	}
 
 	/// A caller of dial `flight` for `key` gave up: the last one stops it.
@@ -189,10 +202,12 @@ impl Pool {
 		}
 	}
 
-	/// Pools `conn` for `key` unless the pool has a live connection or a
-	/// dial for it.
-	fn offer(&mut self, key: Key, conn: &PeerConn) {
-		if self.warm(&key).is_none() && !matches!(self.slots.get(&key), Some(Slot::Dialing(_))) {
+	/// Pools `conn` for `key` unless the pool has a live connection (one it
+	/// would hand out while `legacy`) or a dial for it.
+	fn offer(&mut self, key: Key, conn: &PeerConn, legacy: bool) {
+		if self.warm(&key, legacy).is_none()
+			&& !matches!(self.slots.get(&key), Some(Slot::Dialing(_)))
+		{
 			self
 				.slots
 				.insert(key, Slot::Live(Pooled::new(conn.clone())));
@@ -339,7 +354,7 @@ impl Net {
 		let key = (node, alpn);
 		let (flight, mut done) = {
 			let mut pool = self.0.pool.lock();
-			if let Some(conn) = pool.warm(&key) {
+			if let Some(conn) = pool.warm(&key, crate::legacy_accepted(self.0.tls.legacy_until)) {
 				return Ok(conn);
 			}
 			if *self.0.stopped.borrow() {
@@ -391,7 +406,8 @@ impl Net {
 			.race_ways(std::slice::from_ref(way), expect, alpn, None)
 			.await?;
 		if let Some(node) = expect {
-			self.0.pool.lock().offer((node, alpn), &conn);
+			let legacy = crate::legacy_accepted(self.0.tls.legacy_until);
+			self.0.pool.lock().offer((node, alpn), &conn, legacy);
 		}
 		Ok(conn)
 	}
@@ -632,8 +648,16 @@ impl Inner {
 		if let Err(error) = readied(&conn).await {
 			return Err(answer(&error, alpn).unwrap_or_else(|| unreachable(error)));
 		}
-		let peer =
-			PeerInfo { node, way: way.clone(), path: conn.path(), addr: conn.remote_addr(), network };
+		// Dialed by its legacy id, an upgraded peer proves its hybrid one
+		// with the alias that names it: the same peer, reported as both.
+		let peer = PeerInfo {
+			node,
+			alias: conn.peer_alias(self.tls.legacy_until),
+			way: way.clone(),
+			path: conn.path(),
+			addr: conn.remote_addr(),
+			network,
+		};
 		let conn = PeerConn { conn, peer: Arc::new(peer), alpn };
 		self.hub.watch(&conn);
 		Ok(conn)
@@ -651,6 +675,7 @@ impl Inner {
 			client_auth: self.tls.client_auth,
 			max_udp_payload: self.tls.max_udp_payload,
 			congestion: self.tls.congestion,
+			legacy_until: self.tls.legacy_until,
 		}
 	}
 }
@@ -673,21 +698,23 @@ async fn readied(conn: &Conn) -> Result<(), ConnectionError> {
 }
 
 /// How a dial on `alpn` expecting `expect` failed with `error`: the peer's
-/// answer, a peer presenting another key than expected, or the connection
-/// failing.
+/// answer, a peer presenting another key than expected (neither as its
+/// key nor as its alias), or the connection failing.
 fn failed(
 	error: ConnectionError,
 	alpn: &'static [u8],
 	expect: Option<NodeId>,
-	presented: &Mutex<Option<NodeId>>,
+	presented: &Mutex<Option<Presented>>,
 ) -> Result<Result<Shaken, NetError>, WayError> {
 	if let Some(answer) = answer(&error, alpn) {
 		return Ok(Err(answer));
 	}
-	let seen = *presented.lock();
+	let seen = presented.lock().take();
 	match (expect, seen) {
-		(Some(expected), Some(seen)) if seen != expected => {
-			Err(WayError::WrongKey { expected, seen: seen.fingerprint() })
+		(Some(expected), Some(seen))
+			if seen.node != Some(expected) && seen.alias != Some(expected) =>
+		{
+			Err(WayError::WrongKey { expected, seen: seen.fingerprint })
 		},
 		_ => Err(WayError::Connection(error)),
 	}
@@ -728,4 +755,44 @@ fn network_toward(interfaces: &LazyLock<Interfaces>, addr: SocketAddr) -> Option
 		return None;
 	}
 	interfaces.toward(addr)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{ProtocolOpts, testing::mesh};
+
+	/// The protocol the test nodes declare.
+	const A: &[u8] = b"test/a";
+
+	/// Past the cutoff the pool hands out no connection a legacy key
+	/// authenticated (dialed by an Ed25519 id, or to an Ed25519 key) and
+	/// forgets it; a hybrid one it still hands out.
+	#[tokio::test]
+	async fn past_the_cutoff_a_legacy_pooled_connection_is_not_handed_out() {
+		let nets = mesh(2, &[A]);
+		let (a, b) = (&nets[0], &nets[1]);
+		let mut listener = b.listen(A, ProtocolOpts::default()).expect("claim");
+		let (dialed, _taken) = tokio::join!(a.connect(b.id(), A), listener.accept());
+		let conn = dialed.expect("connected");
+		let legacy = NodeId::Ed25519([7; 32]);
+		let as_peer = |node, alias| PeerConn {
+			conn: conn.conn.clone(),
+			peer: Arc::new(PeerInfo { node, alias, ..PeerInfo::clone(&conn.peer) }),
+			alpn: A,
+		};
+		let cases = [
+			((legacy, A), as_peer(b.id(), Some(legacy)), "dialed by its legacy id"),
+			((b.id(), A), as_peer(legacy, None), "an Ed25519 key"),
+			((b.id(), A), as_peer(b.id(), None), "a hybrid key"),
+		];
+		for (key, pooled, what) in cases {
+			let hybrid = key.0 == b.id() && pooled.peer.node == b.id();
+			let mut pool = Pool::default();
+			pool.slots.insert(key, Slot::Live(Pooled::new(pooled)));
+			assert!(pool.warm(&key, true).is_some(), "{what}: before the cutoff");
+			assert_eq!(pool.warm(&key, false).is_some(), hybrid, "{what}: after it");
+			assert_eq!(pool.slots.contains_key(&key), hybrid, "{what}: kept only if handed out");
+		}
+	}
 }

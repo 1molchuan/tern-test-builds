@@ -33,7 +33,7 @@ use super::{
 	mux::{Mux, UdpHandle},
 	portmap::{self, Mapping, Protocol},
 	probe::{self, ProbeInbox, PunchDemux, attempt_tag},
-	seal::{self, EphemeralKey, SealError},
+	seal::{self, EphemeralKey, KnockKey, SealError},
 	types::{
 		HostInfo, Method, MethodOutcome, Nat, Offer, ProbeReport, PunchConfig, PunchError,
 		RouterMapping, WireSignal,
@@ -709,6 +709,12 @@ impl Shared {
 	/// Sends `signal` to `peer` sealed as attempt `attempt` (again after
 	/// [`KNOCK_RETRY`] when unanswered) and waits until `until` for what
 	/// comes back.
+	///
+	/// Sealed from this node's id of `peer`'s kind, as the relay names it
+	/// to `peer`: to an Ed25519 peer with its legacy key (v1), to a hybrid
+	/// one with the X448 key of the hybrid key the relay says it proved
+	/// (v2). Without an id of that kind the relay could not name this node
+	/// to `peer`: as though `peer` had no link.
 	async fn request(
 		&self,
 		link: &RelayLink,
@@ -718,7 +724,24 @@ impl Shared {
 		until: Instant,
 	) -> Result<Heard, PunchError> {
 		let plaintext = signal.encode().map_err(|_| SealError::TooLong)?;
-		let (sealed, key) = seal::seal_knock(&peer, &link.identity().id(), &plaintext)?;
+		let Some(ours) = link.identity().id_of(peer.kind()) else {
+			return Ok(Heard::NoPeer);
+		};
+		let host_x448 = match peer {
+			NodeId::Ed25519(_) => None,
+			NodeId::Hybrid(_) => {
+				match link
+					.peer_key(peer, until.saturating_duration_since(Instant::now()))
+					.await
+				{
+					Ok(key) => Some(*key.x448()),
+					Err(RelayError::NoPeer(_)) => return Ok(Heard::NoPeer),
+					Err(RelayError::Timeout(_)) => return Ok(Heard::Silent),
+					Err(error) => return Err(error.into()),
+				}
+			},
+		};
+		let (sealed, key) = seal::seal_knock(&peer, host_x448.as_ref(), &ours, &plaintext)?;
 		let envelope = envelope(TO_HOST, attempt, &sealed).ok_or(SealError::TooLong)?;
 		let (replies_tx, replies) = flume::bounded(1);
 		let pending = Arc::new(Pending { peer, key, replies: replies_tx });
@@ -782,7 +805,9 @@ impl Shared {
 		if pending.peer != signal.from {
 			return;
 		}
-		let our_id = link.identity().id();
+		let Some(our_id) = link.identity().id_of(signal.from.kind()) else {
+			return;
+		};
 		let Ok(plaintext) = seal::open_answer(&pending.key, &signal.from, &our_id, sealed) else {
 			return;
 		};
@@ -1405,7 +1430,7 @@ fn parse_envelope(payload: &[u8]) -> Option<(u8, Attempt, &[u8])> {
 fn answer(
 	link: &RelayLink,
 	client: NodeId,
-	key: &[u8; 32],
+	key: &KnockKey,
 	attempt: &Attempt,
 	signal: &WireSignal,
 ) -> Option<Vec<u8>> {

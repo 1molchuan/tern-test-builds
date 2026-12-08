@@ -17,9 +17,15 @@ use crate::{Network, NodeId, PathKind, Way};
 /// it and the path shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerInfo {
-	/// The peer, proven by the handshake: the Ed25519 key of the
-	/// certificate it presented.
+	/// The peer, proven by the handshake: the key of the certificate it
+	/// presented (hybrid, or a legacy Ed25519 one).
 	pub node:    NodeId,
+	/// The legacy Ed25519 node that vouched for the peer's hybrid key in
+	/// its certificate (a valid alias, before the cutoff): the same peer,
+	/// as those that knew it before the hybrid keys know it. A dial of
+	/// that id reached this peer; records of that id are this peer's, to
+	/// re-key to [`PeerInfo::node`].
+	pub alias:   Option<NodeId>,
 	/// The way the connection took. Dialed: the way that won the race.
 	/// Accepted: [`Way::Direct`] to the peer's address, or [`Way::Relay`]
 	/// when it came through the relay.

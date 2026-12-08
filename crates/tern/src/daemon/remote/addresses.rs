@@ -79,6 +79,21 @@ pub(super) fn forget(file: &Path, id: NodeId) {
 	});
 }
 
+/// Moves in `file` the direct address of host `old` to `new` (the host's
+/// new key, which the old one vouched for), in its place; one `new` had
+/// already goes. Blocks (it writes the file when it held `old`'s).
+pub(super) fn rekey(file: &Path, old: NodeId, new: NodeId) {
+	with(file, |entries| {
+		let Some(at) = entries.iter().position(|(id, _)| *id == old) else {
+			return ((), false);
+		};
+		entries[at].0 = new;
+		let mut kept = false;
+		entries.retain(|(id, _)| *id != new || !std::mem::replace(&mut kept, true));
+		((), true)
+	});
+}
+
 /// Runs `change` on `file`'s entries (read on first use), writing them back
 /// when it says they changed. The lock is held throughout, so writes to a
 /// file land in the order they were made.
@@ -142,11 +157,9 @@ fn write(file: &Path, entries: &[(NodeId, SocketAddr)]) -> io::Result<()> {
 mod tests {
 	use super::*;
 
-	/// A fresh host's endpoint id (an Ed25519 key, as ids are).
-	fn host() -> NodeId {
-		stencil_net::relay::RelayIdentity::ephemeral()
-			.expect("key")
-			.id()
+	/// Host `n`'s endpoint id.
+	fn host(n: usize) -> NodeId {
+		NodeId::from_seed(&[u8::try_from(n % 256).expect("small"); 32])
 	}
 
 	/// An address on the LAN.
@@ -161,7 +174,7 @@ mod tests {
 	fn addresses_outlive_the_process_and_stay_bounded() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let file = beside(&dir.path().join("known_hosts"));
-		let ids: Vec<NodeId> = (0..=MOST).map(|_| host()).collect();
+		let ids: Vec<NodeId> = (0..=MOST).map(host).collect();
 		remember(&file, ids[1], addr(1));
 		remember(&file, ids[2], addr(2));
 		remember(&file, ids[1], addr(3));
@@ -175,5 +188,19 @@ mod tests {
 		assert_eq!(later.len(), MOST);
 		assert!(!later.iter().any(|(at, _)| *at == ids[0]), "the oldest went");
 		assert_eq!(remembered(&file, ids[1]), Some(addr(1)));
+	}
+
+	/// A host that moved to its new key keeps its direct address under the
+	/// new id, in its place, and an address the new id had goes.
+	#[test]
+	fn a_rekeyed_host_keeps_its_address_under_the_new_id() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let file = beside(&dir.path().join("known_hosts"));
+		let (old, new) = (NodeId::legacy_from_seed(&[1; 32]), NodeId::from_seed(&[1; 32]));
+		remember(&file, new, addr(1));
+		remember(&file, old, addr(2));
+		remember(&file, host(3), addr(3));
+		rekey(&file, old, new);
+		assert_eq!(read(&file), vec![(host(3), addr(3)), (new, addr(2))]);
 	}
 }

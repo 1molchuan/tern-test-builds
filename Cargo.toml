@@ -190,6 +190,9 @@ flume = { version = "0.12.0", default-features = false, features = ["select", "a
 # Tern remoting: `ssh-ed25519` keys (the device key; key files sign, hosts
 # verify); stencil-net: node ids' key check and the relay's proofs.
 ed25519-dalek = "3.0.0"
+# stencil-net: the Ed448 half of hybrid node keys (handshake signatures, the
+# certificate's own signature).
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"] }
 # stencil-db: the value lists SQLite hands a virtual table for `IN` (rusqlite's
 # version).
 fallible-iterator = "0.3.0"
@@ -319,6 +322,8 @@ merman = { version = "0.9.2", default-features = false, features = ["svg", "all-
 # native target; Rust allocations only, system code keeps the system malloc.
 # Not on wasm32 (its C doesn't build there).
 mimalloc = "0.1.52"
+# stencil-net: the ML-DSA-44 half of hybrid node keys.
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 # stencil-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
 # adds the native code generator in release builds of desktop Tern (iOS
 # forbids JIT; no VM on wasm32); dev builds interpret.
@@ -587,6 +592,9 @@ serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_ord
 # `tern web serve`: the WebSocket handshake's accept key.
 sha1 = "0.11.0"
 sha2 = "0.11.1"
+# stencil-net: SHAKE256, which derives a hybrid node key's parts from its
+# master seed (ml-dsa's version).
+shake = { version = "0.1.0", default-features = false }
 # stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
 # Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
 # faster (TS+TSX warm: 29 vs 149 MB RSS; a 16.8k-line .d.ts highlights in 226
@@ -896,12 +904,17 @@ x11rb = { version = "0.14.0", features = [
 	"xkb",
 	"xtest",
 ] }
+# stencil-net: the X448 key of a hybrid node key (`punch::seal` v2).
+x448 = { version = "=0.14.0-pre.12", default-features = false }
 # stencil-platform (Linux): keymaps, key symbols and compose sequences from the
 # system libxkbcommon, loaded at run time (and libxkbcommon-x11 for X keymaps).
 xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 # stencil-term: XXH3 hashes (strong block hash and file checksum) for the
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+# stencil-net: hybrid node certificates (built) and their alias extension
+# (parsed, client builds too); rcgen's version.
+yasna = "0.6.0"
 # stencil-screen (Linux): the desktop portal's ScreenCast, RemoteDesktop and
 # Clipboard sessions over the D-Bus session bus (pure Rust); stencil-platform
 # (Linux): the Secret Service (GNOME Keyring, KWallet). zbus 6 has no blocking

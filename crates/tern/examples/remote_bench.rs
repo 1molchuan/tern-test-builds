@@ -687,13 +687,14 @@ mod bench {
 
 	fn options(dir: &Path) -> Options {
 		Options {
-			auth:        Auth::KeyFile(dir.join("id_bench")),
-			known_hosts: dir.join("known_hosts"),
-			timeout:     Duration::from_secs(10),
-			window:      String::from(WINDOW),
-			every:       false,
-			pair:        None,
-			bound:       true,
+			auth:         Auth::KeyFile(dir.join("id_bench")),
+			known_hosts:  dir.join("known_hosts"),
+			timeout:      Duration::from_secs(10),
+			window:       String::from(WINDOW),
+			every:        false,
+			pair:         None,
+			bound:        true,
+			legacy_until: stencil_net::LEGACY_UNTIL,
 		}
 	}
 

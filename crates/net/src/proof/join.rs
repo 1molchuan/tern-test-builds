@@ -582,6 +582,7 @@ mod tests {
 			client_auth:     tls::ClientAuth::Off,
 			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 			congestion:      tls::Congestion::Cubic,
+			legacy_until:    u64::MAX,
 		}
 	}
 

@@ -233,7 +233,12 @@ impl Hub {
 				if (active.kind, active.addr) != (watched.path.kind, watched.path.addr) {
 					watched.path = active;
 					if let Some(addr) = active.addr {
-						self.upgraded.lock().insert(watched.peer.node, addr);
+						// Under the legacy id too, which an upgraded peer may
+						// be dialed by.
+						let mut upgraded = self.upgraded.lock();
+						for node in std::iter::once(watched.peer.node).chain(watched.peer.alias) {
+							upgraded.insert(node, addr);
+						}
 					}
 					let moved = PeerEventKind::PathChanged { path: active.kind, addr: active.addr };
 					told.push((watched.peer.node, watched.alpn, moved));

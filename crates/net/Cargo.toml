@@ -1,6 +1,6 @@
 [package]
 name = "stencil-net"
-description = "The mesh transport: Ed25519 node identities, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, the Stencil relay), the relay's link and protocol, an iroh endpoint for clients released before it, the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
+description = "The mesh transport: hybrid (Ed448 + ML-DSA-44) node identities with legacy Ed25519 ones until a cutoff, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, the Stencil relay), the relay's link and protocol, an iroh endpoint for clients released before it, the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,12 +12,14 @@ aes-gcm.workspace = true
 bytes.workspace = true
 curve25519-dalek.workspace = true
 ed25519-dalek.workspace = true
+ed448-goldilocks.workspace = true
 flume.workspace = true
 futures-core.workspace = true
 futures-sink.workspace = true
 getrandom.workspace = true
 http.workspace = true
 iroh = { workspace = true, optional = true }
+ml-dsa.workspace = true
 noq.workspace = true
 parking_lot.workspace = true
 postcard = { workspace = true, optional = true }
@@ -27,7 +29,9 @@ rustls-platform-verifier.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+shake.workspace = true
 socket2.workspace = true
+stencil-cache.workspace = true
 stencil-encoding.workspace = true
 stencil-i18n.workspace = true
 stencil-os.workspace = true
@@ -43,6 +47,8 @@ tokio-websockets.workspace = true
 toml = { workspace = true, optional = true }
 tracing.workspace = true
 url.workspace = true
+x448.workspace = true
+yasna.workspace = true
 
 # `policy::Privilege::of(uid)`; the relay link's `TCP_NOTSENT_LOWAT`.
 [build-dependencies]

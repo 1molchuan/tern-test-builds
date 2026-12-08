@@ -5,6 +5,12 @@
 //! path; with two direct paths both ends settle on the dialer's pick; and
 //! a host probes no address for a client it has not authorised.
 //!
+//! The relay is a v2 one (no punch signaling, so a connection starts
+//! relayed), which names only Ed25519 ids: the nodes are upgraded ones,
+//! with a legacy key beside their hybrid key, and dial each other by their
+//! legacy ids, as nodes from before the hybrid keys reach them until the
+//! cutoff.
+//!
 //! The direct path runs through a shim (`testing::shim`) the test opens
 //! and black-holes at will; each node advertises the shim (or a port that
 //! answers nothing) as its candidate, since nodes on loopback advertise
@@ -58,10 +64,18 @@ fn free_port() -> SocketAddr {
 	nowhere().1
 }
 
-/// A node at `at` on loopback, linked to `relay`, advertising `candidates`
-/// and dialing by an empty book: the relay is its only way to anyone.
+/// A v2 relay that takes legacy registrations whatever the date.
+async fn v2_relay() -> LoopbackRelay {
+	LoopbackRelay::with(Behaviour { v2_only: true, legacy_until: u64::MAX, ..Behaviour::default() })
+		.await
+		.expect("the relay starts")
+}
+
+/// An upgraded node at `at` on loopback, linked to `relay`, advertising
+/// `candidates` and dialing by an empty book: the relay is its only way to
+/// anyone.
 fn node(relay: &LoopbackRelay, at: SocketAddr, candidates: Candidates) -> Net {
-	let key = NodeKey::generate_ephemeral().expect("a node key");
+	let (key, _) = support::upgraded_key();
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::default());
 	let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), at);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
@@ -69,6 +83,11 @@ fn node(relay: &LoopbackRelay, at: SocketAddr, candidates: Candidates) -> Net {
 	config.punch =
 		PunchConfig { stun_servers: Some(Vec::new()), portmap: false, ..PunchConfig::for_server() };
 	Net::bind(config).expect("the node binds")
+}
+
+/// `node`'s legacy id, which the v2 relay knows it by.
+fn legacy(node: &Net) -> NodeId {
+	node.legacy_id().expect("an upgraded node")
 }
 
 /// Waits until `count` nodes hold links to `relay`.
@@ -109,9 +128,7 @@ struct Pair {
 
 /// [`Pair`] with the shim set to `fault`, both linked.
 async fn pair(fault: Fault) -> Pair {
-	let relay = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
-		.await
-		.expect("the relay starts");
+	let relay = v2_relay().await;
 	let at = free_port();
 	let shim = Shim::start(at).await.expect("the shim");
 	shim.set(fault);
@@ -143,7 +160,7 @@ async fn probed(shim: &Shim, count: u64) {
 async fn a_node_known_only_by_id_moves_to_a_direct_path() {
 	let Pair { relay, a, b, shim, _nowhere } = pair(Fault::Pass).await;
 	let mut events = a.events();
-	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
+	let conn = timeout(WAIT, a.connect(legacy(&b), BENCH))
 		.await
 		.expect("the connect ends")
 		.expect("connect");
@@ -187,7 +204,7 @@ async fn a_node_known_only_by_id_moves_to_a_direct_path() {
 	drop(conn);
 	let again = timeout(WAIT, async {
 		loop {
-			let conn = a.connect(b.id(), BENCH).await.expect("connect again");
+			let conn = a.connect(legacy(&b), BENCH).await.expect("connect again");
 			if conn.close_reason().is_none() {
 				break conn;
 			}
@@ -207,7 +224,7 @@ async fn a_node_known_only_by_id_moves_to_a_direct_path() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_without_a_direct_path_stays_relayed() {
 	let Pair { relay: _relay, a, b, shim, _nowhere } = pair(Fault::Blackhole).await;
-	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
+	let conn = timeout(WAIT, a.connect(legacy(&b), BENCH))
 		.await
 		.expect("the connect ends")
 		.expect("connect");
@@ -225,7 +242,7 @@ async fn a_node_without_a_direct_path_stays_relayed() {
 fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey, candidates: Candidates) -> punch::Bound {
 	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
 	let relaying = Relaying {
-		identity: RelayIdentity::of(key),
+		identity: RelayIdentity::of(key).with_legacy_until(u64::MAX),
 		target:   RelayTarget::new(relay.url()),
 		proxy:    ProxyMode::Off,
 	};
@@ -246,6 +263,7 @@ fn opts() -> TlsOpts {
 		client_auth:     ClientAuth::Optional,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 		congestion:      tls::Congestion::Cubic,
+		legacy_until:    u64::MAX,
 	}
 }
 
@@ -276,16 +294,16 @@ async fn dial_relayed(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_without_multipath_keeps_its_one_relayed_path() {
 	let Pair { relay, a: _a, b, shim: _shim, _nowhere } = pair(Fault::Pass).await;
-	let key = NodeKey::generate_ephemeral().expect("a key");
+	let (key, _) = support::upgraded_key();
 	let bound = raw_dialer(&relay, &key, Candidates::Interfaces);
 	linked(&relay, 3).await;
 	let seen = Arc::new(Mutex::new(None));
 	let mut config =
-		tls::node_client_config(&key, Some(b.id()), seen, &opts(), None).expect("a config");
+		tls::node_client_config(&key, Some(legacy(&b)), seen, &opts(), None).expect("a config");
 	let mut older = noq::TransportConfig::default();
 	older.keep_alive_interval(Some(tls::KEEP_ALIVE));
 	config.transport_config(Arc::new(older));
-	let quic = dial_relayed(&bound, b.id(), config).await;
+	let quic = dial_relayed(&bound, legacy(&b), config).await;
 	let conn = bound.direct.dialed(&Conn::from(quic));
 	assert!(
 		conn
@@ -315,9 +333,7 @@ async fn a_peer_without_multipath_keeps_its_one_relayed_path() {
 /// traffic, rather than each end closing the path it chose as silent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_ends_carry_a_connection_on_one_direct_path() {
-	let relay = LoopbackRelay::with(Behaviour { v2_only: true, ..Behaviour::default() })
-		.await
-		.expect("the relay starts");
+	let relay = v2_relay().await;
 	let at = free_port();
 	let (one, two) =
 		(Shim::start(at).await.expect("a shim"), Shim::start(at).await.expect("a shim"));
@@ -335,7 +351,7 @@ async fn the_ends_carry_a_connection_on_one_direct_path() {
 	let a = node(&relay, support::LOOPBACK, Candidates::Fixed(vec![sink]));
 	linked(&relay, 2).await;
 	let mut moves = b.events();
-	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
+	let conn = timeout(WAIT, a.connect(legacy(&b), BENCH))
 		.await
 		.expect("the connect ends")
 		.expect("connect");

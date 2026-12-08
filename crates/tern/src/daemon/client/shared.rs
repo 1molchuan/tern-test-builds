@@ -276,6 +276,10 @@ pub(super) struct SessionState {
 	pub(super) canvases:  Option<crate::canvas::client::LinkSink>,
 	/// The recordings that ended for the window ([`Client::take_recorded`]).
 	pub(super) recorded:  Vec<Recorded>,
+	/// The remote host as its new key names it, when connecting moved it
+	/// there ([`Client::moved_to`]).
+	#[cfg(native)]
+	pub(super) moved:     Option<crate::daemon::remote::HostSpec>,
 }
 
 /// State shared by the client, its reader and every link.
@@ -350,6 +354,13 @@ impl Shared {
 	/// The daemon's protocol level as its last welcome said.
 	pub(super) fn level(&self) -> u32 {
 		self.meta.level.load(Ordering::Relaxed)
+	}
+
+	/// Notes that connecting moved the remote host to its new key, which
+	/// `spec` names ([`Client::moved_to`]).
+	#[cfg(native)]
+	pub(in crate::daemon) fn moved(&self, spec: crate::daemon::remote::HostSpec) {
+		self.session.lock().moved = Some(spec);
 	}
 
 	/// Notes what the remote host's service said it is at a login (each

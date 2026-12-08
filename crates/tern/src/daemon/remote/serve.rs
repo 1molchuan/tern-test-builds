@@ -529,14 +529,24 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 			));
 		},
 	};
-	outln!(
-		"{}",
-		serde_json::json!({
-			"endpoint_id": key.id().to_string(),
-			"fingerprint": key.fingerprint(),
-		})
-	);
+	outln!("{}", serde_json::Value::Object(host_key_json(&key)));
 	ExitCode::SUCCESS
+}
+
+/// Host key `key` as `tern remote host-key` prints it (and a cloud
+/// machine's `host-key.json` holds it): its endpoint id and fingerprint,
+/// and while the host still has its legacy Ed25519 key (which vouches for
+/// the hybrid one to clients that pinned it) that key's as
+/// `legacy_endpoint_id` and `legacy_fingerprint`.
+pub(super) fn host_key_json(key: &NodeKey) -> serde_json::Map<String, serde_json::Value> {
+	let mut json = serde_json::Map::new();
+	json.insert(String::from("endpoint_id"), key.id().to_string().into());
+	json.insert(String::from("fingerprint"), key.fingerprint().into());
+	if let (Some(id), Some(fingerprint)) = (key.legacy_id(), key.legacy_fingerprint()) {
+		json.insert(String::from("legacy_endpoint_id"), id.to_string().into());
+		json.insert(String::from("legacy_fingerprint"), fingerprint.into());
+	}
+	json
 }
 
 /// Whose host key `tern remote host-key` shows without `--user` or
@@ -743,22 +753,18 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let local = bound.map_or_default(|a| a.to_string());
 		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
 		let id = host.id();
-		outln!(
-			"{}",
-			serde_json::json!({
-				"listening": local,
-				"fingerprint": host.fingerprint(),
-				"endpoint_id": id.to_string(),
-				"relay": relay_url.as_ref().map(ToString::to_string),
-			})
-		);
+		let mut started = host_key_json(&host);
+		started.insert(String::from("listening"), local.clone().into());
+		started.insert(String::from("relay"), relay_url.as_ref().map(ToString::to_string).into());
+		outln!("{}", serde_json::Value::Object(started));
 		// Clients released before the Stencil relay reach a host by
 		// endpoint id over iroh instead: unless the host takes no relay,
-		// an iroh endpoint serves them too.
+		// an iroh endpoint serves them too, while the host has its legacy
+		// key and legacy keys are accepted.
 		let iroh = if relay_url.is_some() {
 			match stencil_net::legacy::bind(&host, &profile::tls(IDLE, false), &args.relay.proxy).await
 			{
-				Ok(endpoint) => Some(endpoint),
+				Ok(endpoint) => endpoint,
 				Err(error) => {
 					tracing::warn!(error = %error, "no iroh endpoint for older clients");
 					errln!(

@@ -2,9 +2,13 @@
 //! (`testing::relay`, a stand-in for the relay service): a relayed
 //! connection names its peer like any other, a node the relay does not know
 //! is answered at once, relayed connections outlive their links' redials and
-//! the relay's restart, and a direct way that answers is preferred. How
-//! fast a link and a dial get there: a dial's QUIC `Initial` goes with its
-//! request for a route on a v2 relay (and waits for the route on v1), a
+//! the relay's restart, and a direct way that answers is preferred. An
+//! upgraded node dialed by its legacy id is reached through its alias and
+//! reported by both ids; a node with only a hybrid key cannot address a
+//! legacy id. How fast a link and a dial get there: a dial's QUIC
+//! `Initial` goes with its request for a route on a v2 relay (and waits for
+//! the route on v1; a hybrid handshake takes a leg more than an Ed25519
+//! one did), a
 //! link to a TLS relay comes up past connections whose handshake stalls,
 //! and a relay that refuses the node's proof says so to a dial.
 //!
@@ -36,9 +40,10 @@ use tokio::time::{Instant, timeout};
 
 use crate::support::{BENCH, LOOPBACK, WAIT, measure, ms};
 
-/// A node on loopback linked to `relay` (no proxy), dialing by `book`.
+/// An upgraded node (a hybrid key, and a legacy one beside it) on
+/// loopback linked to `relay` (no proxy), dialing by `book`.
 fn node(relay: &LoopbackRelay, book: impl PeerBook) -> Net {
-	let key = NodeKey::generate_ephemeral().expect("a node key");
+	let (key, _) = support::upgraded_key();
 	let mut config = support::config(key, vec![BENCH], Arc::new(book), Arc::new(AllowAll), LOOPBACK);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 	config.candidates = Candidates::None;
@@ -61,7 +66,7 @@ async fn linked(relay: &LoopbackRelay, count: usize) {
 fn raw_dialer(relay: &LoopbackRelay, key: &NodeKey) -> punch::Bound {
 	let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket");
 	let relaying = Relaying {
-		identity: RelayIdentity::of(key),
+		identity: RelayIdentity::of(key).with_legacy_until(u64::MAX),
 		target:   relay.target(),
 		proxy:    ProxyMode::Off,
 	};
@@ -100,6 +105,7 @@ fn opts() -> TlsOpts {
 		client_auth:     ClientAuth::Optional,
 		max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 		congestion:      tls::Congestion::Cubic,
+		legacy_until:    u64::MAX,
 	}
 }
 
@@ -108,23 +114,31 @@ const SLOW: Duration = Duration::from_millis(200);
 
 /// A raw dialer's handshake with a serving node through a relay whose
 /// frames reach the dialer [`SLOW`] late, once its link is up: how long
-/// the handshake took from the dial, and the dial's stages.
+/// the handshake took from the dial, and the dial's stages. Both are
+/// upgraded nodes: on a relay older than v4 they talk by their legacy ids
+/// (an Ed25519 handshake), on v4 by their hybrid ids.
 async fn slow_dial(behaviour: Behaviour) -> (Duration, Stages) {
-	let key = NodeKey::generate_ephemeral().expect("a key");
-	let slow = Some(Slow { node: key.id(), by: SLOW });
-	let relay = LoopbackRelay::with(Behaviour { slow, ..behaviour })
+	let legacy = behaviour.v1_only || behaviour.v2_only || behaviour.v3_only;
+	let (key, key_legacy) = support::upgraded_key();
+	let slow = Some(Slow { node: if legacy { key_legacy } else { key.id() }, by: SLOW });
+	let relay = LoopbackRelay::with(Behaviour { slow, legacy_until: u64::MAX, ..behaviour })
 		.await
 		.expect("the relay starts");
 	let b = node(&relay, StaticBook::default());
+	let target = if legacy {
+		b.legacy_id().expect("an upgraded node")
+	} else {
+		b.id()
+	};
 	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
 	let bound = raw_dialer(&relay, &key);
 	let link = bound.link.clone().expect("a relay link");
 	linked(&relay, 2).await;
 	up(&link).await;
 	let config =
-		tls::node_client_config(&key, Some(b.id()), Arc::default(), &opts(), None).expect("a config");
+		tls::node_client_config(&key, Some(target), Arc::default(), &opts(), None).expect("a config");
 	let start = Instant::now();
-	let reaching = link.reaching(b.id(), WAIT).await.expect("a way to b");
+	let reaching = link.reaching(target, WAIT).await.expect("a way to b");
 	let connecting = bound
 		.endpoint
 		.connect_with(config, reaching.addr(), "stencil-node")
@@ -134,14 +148,18 @@ async fn slow_dial(behaviour: Behaviour) -> (Duration, Stages) {
 		refused = reaching.refusal() => panic!("the relay refused the dial: {refused}"),
 	};
 	let took = start.elapsed();
-	let stages = link.stages(b.id());
+	let stages = link.stages(target);
 	quic.close(0u32.into(), b"done");
 	(took, stages)
 }
 
-/// On v2 and v3 the QUIC `Initial` goes with its request for a route:
-/// with the relay's answers [`SLOW`] late, the handshake needs one slow
-/// leg, not two (the route's, then the handshake's).
+/// On v2 and later the QUIC `Initial` goes with its request for a route:
+/// with the relay's answers [`SLOW`] late, the handshake needs two slow
+/// legs, not three (the route's, then the handshake's two). Two, not one:
+/// nodes of this release offer the hybrid scheme, so even dialed by its
+/// legacy id an upgraded server presents its hybrid certificate, a flight
+/// over QUIC's anti-amplification budget that waits for a round trip of
+/// the client's.
 async fn initial_before_route(behaviour: Behaviour, metric: &str) {
 	let (took, stages) = slow_dial(behaviour).await;
 	measure(metric, ms(took));
@@ -149,7 +167,7 @@ async fn initial_before_route(behaviour: Behaviour, metric: &str) {
 		panic!("the dial sent and was routed: {stages:?}");
 	};
 	assert!(sent < routed, "the Initial left before the route arrived: {stages:?}");
-	assert!(took < SLOW + SLOW / 2, "one slow leg, not two: {took:?}");
+	assert!(took < SLOW * 2 + SLOW / 2, "two slow legs, not three: {took:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -163,11 +181,21 @@ async fn a_dial_on_a_v2_relay_sends_its_initial_before_the_route() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dial_on_a_v3_relay_sends_its_initial_before_the_route() {
-	initial_before_route(Behaviour::default(), "relay.slow_v3_handshake_ms").await;
+	initial_before_route(
+		Behaviour { v3_only: true, ..Behaviour::default() },
+		"relay.slow_v3_handshake_ms",
+	)
+	.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hybrid_dial_on_a_v4_relay_sends_its_initial_before_the_route() {
+	initial_before_route(Behaviour::default(), "relay.slow_v4_handshake_ms").await;
 }
 
 /// On a v1 relay a dial waits for its route, as before v2: its `Initial`
-/// leaves once the route arrives, and the handshake takes two slow legs.
+/// leaves once the route arrives, and the handshake takes the route's slow
+/// leg and its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dial_on_a_v1_relay_waits_for_the_route() {
 	let (took, stages) = slow_dial(Behaviour { v1_only: true, ..Behaviour::default() }).await;
@@ -187,7 +215,7 @@ async fn a_refused_proof_is_redialed_with_backoff() {
 	let relay = LoopbackRelay::with(Behaviour { refuse_proofs: true, ..Behaviour::default() })
 		.await
 		.expect("the relay starts");
-	let key = NodeKey::generate_ephemeral().expect("a key");
+	let (key, _) = support::upgraded_key();
 	let bound = raw_dialer(&relay, &key);
 	let watch = Duration::from_millis(450);
 	tokio::time::sleep(watch).await;
@@ -355,4 +383,60 @@ async fn a_direct_way_that_answers_beats_the_relay() {
 	assert!(matches!(conn.peer().way, Way::Direct { .. }));
 	a.shutdown().await;
 	b.shutdown().await;
+}
+
+/// A node dialing an upgraded node by its legacy id (as a pin from before
+/// the hybrid keys names it) reaches its hybrid key through the alias in
+/// its certificate: the connection names the peer by its hybrid id and the
+/// legacy one, on both ends. A node with only a hybrid key has no id the
+/// relay could name it by to an Ed25519 one: the relay answers `NoPeer`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upgraded_node_dialed_by_its_legacy_id_is_reported_by_both_ids() {
+	let relay = LoopbackRelay::with(Behaviour { legacy_until: u64::MAX, ..Behaviour::default() })
+		.await
+		.expect("the relay starts");
+	let b = node(&relay, StaticBook::default());
+	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
+	let b_legacy = b.legacy_id().expect("an upgraded node");
+	let a = node(&relay, StaticBook::new([(b_legacy, vec![Way::Relay])]));
+	linked(&relay, 2).await;
+	let conn = timeout(WAIT, a.connect(b_legacy, BENCH))
+		.await
+		.expect("the connect ends")
+		.expect("connect");
+	assert_eq!((conn.peer().node, conn.peer().alias), (b.id(), Some(b_legacy)));
+	support::echo(&conn).await;
+	let on_b = b
+		.connections()
+		.into_iter()
+		.find(|info| info.peer.node == a.id())
+		.expect("b holds the connection from a");
+	assert_eq!(on_b.peer.alias, a.legacy_id(), "a came by its alias");
+
+	let key = NodeKey::generate_ephemeral().expect("a key");
+	let mut config = support::config(
+		key,
+		vec![BENCH],
+		Arc::new(StaticBook::new([(b_legacy, vec![Way::Relay])])),
+		Arc::new(AllowAll),
+		LOOPBACK,
+	);
+	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
+	config.candidates = Candidates::None;
+	let hybrid_only = Net::bind(config).expect("the node binds");
+	linked(&relay, 3).await;
+	let failed = timeout(WAIT, hybrid_only.connect(b_legacy, BENCH))
+		.await
+		.expect("the connect ends")
+		.expect_err("no id to be named by");
+	let NetError::Unreachable { tried } = failed else {
+		panic!("unreachable, not {failed:?}");
+	};
+	assert!(
+		matches!(
+			tried.as_slice(),
+			[(Way::Relay, WayError::Relay(RelayError::NoPeer(peer)))] if *peer == b_legacy
+		),
+		"{tried:?}"
+	);
 }

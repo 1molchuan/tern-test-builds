@@ -126,13 +126,17 @@ pub struct NetConfig {
 	/// How long a pooled connection no link keeps up may go unused before
 	/// it is closed. Default 60 s.
 	pub pool_idle_close: Duration,
+	/// Until when legacy Ed25519 keys and aliases are accepted
+	/// ([`TlsOpts::legacy_until`]). Default [`crate::LEGACY_UNTIL`].
+	pub legacy_until:    u64,
 }
 
 impl NetConfig {
 	/// The defaults for everything but the key, the protocols and the seams:
 	/// Stencil's relay, every address on
 	/// [`DEFAULT_MESH_PORT`], no 0-RTT, a backlog of 128, the
-	/// default gate, a 30 s idle timeout and a 60 s pool idle close.
+	/// default gate, a 30 s idle timeout, a 60 s pool idle close and the
+	/// legacy cutoff at [`crate::LEGACY_UNTIL`].
 	pub fn new(
 		key: NodeKey,
 		alpns: Vec<&'static [u8]>,
@@ -153,6 +157,7 @@ impl NetConfig {
 			gate: GateOpts::default(),
 			idle: Duration::from_secs(30),
 			pool_idle_close: Duration::from_secs(60),
+			legacy_until: crate::LEGACY_UNTIL,
 		}
 	}
 }
@@ -249,12 +254,16 @@ impl Net {
 			client_auth:     ClientAuth::Optional,
 			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 			congestion:      Congestion::Cubic,
+			legacy_until:    cfg.legacy_until,
 		};
 		let server = server_config(&cfg.key, &tls)?;
 		let key = cfg.key;
 		let Infra { relay: target, proxy } = cfg.infra;
-		let relaying =
-			target.map(|target| Relaying { identity: RelayIdentity::of(&key), target, proxy });
+		let relaying = target.map(|target| Relaying {
+			identity: RelayIdentity::of(&key).with_legacy_until(cfg.legacy_until),
+			target,
+			proxy,
+		});
 		let punch::Bound { endpoint, link: relay, direct, punch } =
 			bind_endpoint(server, cfg.direct, relaying, cfg.candidates, cfg.punch)?;
 		let inner = Arc::new(Inner {
@@ -279,9 +288,20 @@ impl Net {
 		Ok(Self(inner))
 	}
 
-	/// The node's id.
+	/// The node's id: its hybrid key's.
 	pub fn id(&self) -> NodeId {
 		self.0.id
+	}
+
+	/// The node's legacy Ed25519 id, while it has that key and legacy ids
+	/// are accepted ([`NetConfig::legacy_until`]): what peers from before
+	/// the hybrid keys know it by.
+	pub fn legacy_id(&self) -> Option<NodeId> {
+		self
+			.0
+			.key
+			.legacy_id()
+			.filter(|_| crate::legacy_accepted(self.0.tls.legacy_until))
 	}
 
 	/// The direct endpoint's bound address (a test's or a mesh's way to the
@@ -439,13 +459,13 @@ impl Inner {
 			self.gate.failed(from);
 			return Err(Turned::NoCertificate);
 		};
-		let source = Source::Node(node.0);
+		let source = Source::Node(node);
 		if self.gate.blocked_source(source) {
 			conn.close(close::DENIED, b"denied");
 			return Err(Turned::Blocked);
 		}
 		let negotiated = conn.alpn().unwrap_or_default();
-		let peer = accepted(node, &conn, from);
+		let peer = accepted(node, conn.peer_alias(self.tls.legacy_until), &conn, from);
 		if self.admission.admit(&peer, &negotiated) == Admit::Refuse {
 			conn.close(close::DENIED, b"denied");
 			self.gate.fail_source(source);
@@ -513,8 +533,9 @@ async fn arrive(inner: Arc<Inner>, arriving: Arriving) {
 
 /// Who `conn`, accepted from `from`, is: `node`, reached back over the
 /// address it came from (direct, with the private network this host's
-/// address it reached is on), or through the relay it came through.
-fn accepted(node: NodeId, conn: &Conn, from: &PeerAddr) -> PeerInfo {
+/// address it reached is on), or through the relay it came through; its
+/// legacy `alias`, when its certificate carries a valid one.
+fn accepted(node: NodeId, alias: Option<NodeId>, conn: &Conn, from: &PeerAddr) -> PeerInfo {
 	let (way, network) = match *from {
 		PeerAddr::Udp { remote, local } if !from.relayed() => {
 			let network = local
@@ -525,5 +546,5 @@ fn accepted(node: NodeId, conn: &Conn, from: &PeerAddr) -> PeerInfo {
 		// The runtime's own endpoint takes no connection over iroh.
 		_ => (Way::Relay, None),
 	};
-	PeerInfo { node, way, path: conn.path(), addr: conn.remote_addr(), network }
+	PeerInfo { node, alias, way, path: conn.path(), addr: conn.remote_addr(), network }
 }

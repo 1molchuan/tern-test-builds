@@ -101,6 +101,29 @@ Windows, phones and other computers can't connect yet. From a shell:
 - `tern remote hosts`, `tern remote discover` and `tern remote forget
   ADDRESS` list saved hosts, find hosts nearby and forget one.
 
+### Host keys and endpoint ids
+
+A host proves itself with a post-quantum host key: Ed448 and ML-DSA-44
+signatures together. Its **endpoint id** names that key, so a device that
+connects by endpoint id (`user@<endpoint id>`, through the relay) needs no
+trust prompt. `tern remote host-key` prints it as 66 hex digits starting
+with `01`; the same id also reads as 53 lowercase letters and digits, the
+form pairing codes carry:
+
+```json
+{"endpoint_id":"01…","fingerprint":"SHA256:…"}
+```
+
+A host set up with a Tern from before post-quantum keys makes its new key
+the next time its service starts, and keeps its old Ed25519 key beside it.
+Until January 7, 2027 the old key vouches for the new one: a device that
+pinned the old key connects as before, then moves the host to the new key
+on its own (its pin, its saved hosts, its endpoint id) without asking. While
+the host still has its old key, `tern remote host-key` also prints it as
+`legacy_endpoint_id` and `legacy_fingerprint`. From January 7, 2027 old
+keys are refused: a device that has not connected since must connect by the
+new endpoint id, or pin the new fingerprint with `tern remote trust`.
+
 ## Phones and tablets
 
 Tern for iPhone, iPad and Android drives your computer's sessions. On the

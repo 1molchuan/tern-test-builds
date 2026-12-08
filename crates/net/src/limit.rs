@@ -35,7 +35,7 @@ pub enum Source {
 	/// A direct connection's address.
 	Ip(IpAddr),
 	/// A node's id, proven by its handshake.
-	Node([u8; 32]),
+	Node(crate::NodeId),
 }
 
 impl From<IpAddr> for Source {
@@ -194,7 +194,10 @@ mod tests {
 		}
 		let stranger = ip("203.0.113.1");
 		assert!(limiter.blocked(stranger, t0), "the budget is spent for everyone");
-		assert!(limiter.blocked(Source::Node([7; 32]), t0), "nodes counted by id too");
+		assert!(
+			limiter.blocked(Source::Node(crate::NodeId::Hybrid([7; 32])), t0),
+			"nodes counted by id too"
+		);
 		assert!(!limiter.blocked(stranger, t0 + WINDOW), "until the window passes");
 	}
 }

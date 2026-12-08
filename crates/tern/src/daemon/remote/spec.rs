@@ -2,12 +2,14 @@
 //! host reached through the relay) and the hosts a user added (`hosts` in
 //! Tern's config directory, one per line).
 //!
-//! An endpoint id is the host key's Ed25519 public key in either text form
-//! of a node id (`stencil_net::NodeId`): 64 hex digits (what `tern remote
-//! serve` prints) or 52 base32 characters. Either parses to the hex form,
-//! so one host has one spec. It cannot be a host name: 64 characters are
-//! more than a DNS label holds, and a base32 form counts only when it
-//! decodes to 32 bytes.
+//! An endpoint id is the host key's node id ([`EndpointId`],
+//! `stencil_net::NodeId`) in either of its text forms: a hybrid
+//! (Ed448 + ML-DSA-44) key's id is 66 hex digits (`01` and the key's
+//! SHA-256, what `tern remote serve` prints) or 53 base32 characters; a
+//! legacy Ed25519 key's, the key itself, is 64 hex digits or 52 base32
+//! characters. Every form parses to the hex one, so one host has one spec.
+//! It cannot be a host name: 64 characters are more than a DNS label holds,
+//! and a base32 form counts only when it decodes to 32 or 33 bytes.
 
 use std::{
 	fmt, io,
@@ -28,7 +30,7 @@ pub const DEFAULT_PORT: u16 = 8376;
 /// let spec: HostSpec = "root@server:9000".parse()?;
 /// assert_eq!((spec.user.as_deref(), spec.host.as_str(), spec.port), (Some("root"), "server", 9000));
 /// assert_eq!("server".parse::<HostSpec>()?.to_string(), "server");
-/// assert!("me@6c3f…(64 hex digits)".parse::<HostSpec>()?.endpoint_id().is_some());
+/// assert!("me@016c3f…(66 hex digits)".parse::<HostSpec>()?.endpoint_id().is_some());
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostSpec {
@@ -54,40 +56,103 @@ impl HostSpec {
 		}
 	}
 
-	/// The host's endpoint id (its host key) when it is reached through the
+	/// The host's endpoint id (its host key's) when it is reached through the
 	/// relay rather than by name or address.
-	pub fn endpoint_id(&self) -> Option<[u8; 32]> {
+	pub fn endpoint_id(&self) -> Option<EndpointId> {
 		endpoint_id(&self.host)
 	}
 
+	/// This spec moved from endpoint id `old` to `new` (the host's new key
+	/// vouched for by its old one), the user kept, when it names `old`.
+	#[cfg(native)]
+	pub fn rekeyed(&self, old: EndpointId, new: EndpointId) -> Option<Self> {
+		(self.endpoint_id() == Some(old)).then(|| Self {
+			host: new.to_string(),
+			port: DEFAULT_PORT,
+			user: self.user.clone(),
+		})
+	}
+
 	/// What to call the host before it says its own name: the host name,
-	/// or an endpoint id's first ten digits.
+	/// or an endpoint id's first ten digits ([`EndpointId::short`]).
 	pub fn name(&self) -> String {
-		if self.endpoint_id().is_some() {
-			format!("{}…", &self.host[..10])
-		} else {
-			self.host.clone()
+		match self.endpoint_id() {
+			Some(id) => format!("{}…", id.short()),
+			None => self.host.clone(),
 		}
 	}
 }
 
-/// The 32 bytes `text` names as an endpoint id: 64 hex digits (either
-/// case).
-pub(super) fn endpoint_id(text: &str) -> Option<[u8; 32]> {
-	hex::decode_array(text.as_bytes())
-}
-
-/// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
-/// endpoint id must be.
+/// A host's endpoint id: the node id of its host key.
 #[cfg(native)]
-fn valid_key(bytes: &[u8; 32]) -> bool {
-	stencil_net::NodeId(*bytes).is_key()
+pub use stencil_net::NodeId as EndpointId;
+
+/// A host's endpoint id: the node id of its host key, in either kind
+/// (`stencil_net::NodeId`'s, which a browser tab does without: it takes
+/// any Ed25519 id as a key, having nothing to check one with).
+#[cfg(wasm)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EndpointId {
+	/// A legacy host key: its Ed25519 public key.
+	Ed25519([u8; 32]),
+	/// A hybrid (Ed448 + ML-DSA-44) host key: the SHA-256 of its
+	/// `SubjectPublicKeyInfo`.
+	Hybrid([u8; 32]),
 }
 
-/// Any key: a browser tab has no stencil-net to check one with.
 #[cfg(wasm)]
-const fn valid_key(_bytes: &[u8; 32]) -> bool {
-	true
+impl EndpointId {
+	/// The id's first ten hex digits, after the kind's tag.
+	pub fn short(&self) -> String {
+		let (Self::Ed25519(bytes) | Self::Hybrid(bytes)) = self;
+		hex::encode(&bytes[..5])
+	}
+
+	/// Any id: there is nothing to check a key with here.
+	const fn is_valid(&self) -> bool {
+		true
+	}
+}
+
+#[cfg(wasm)]
+impl fmt::Display for EndpointId {
+	/// 64 hex digits for an Ed25519 id, 66 (`01` first) for a hybrid one.
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Ed25519(key) => f.write_str(&hex::encode(key)),
+			Self::Hybrid(digest) => write!(f, "{HYBRID_TAG:02x}{}", hex::encode(digest)),
+		}
+	}
+}
+
+/// The tag byte before a hybrid id's digest in its 33-byte forms.
+const HYBRID_TAG: u8 = 0x01;
+
+/// The endpoint id `text` names (any form, any case); `None` for text of
+/// no id's form (a host name).
+pub(super) fn endpoint_id(text: &str) -> Option<EndpointId> {
+	parse_id(text)?.ok()
+}
+
+/// What `text` is as an endpoint id: `None` when it has no id's form (64
+/// or 66 hex digits, 52 or 53 base32 characters), an error when it has
+/// one but names no host key (an Ed25519 id that is no curve point, a
+/// 33-byte form whose tag is not a hybrid id's).
+fn parse_id(text: &str) -> Option<Result<EndpointId, ParseError>> {
+	let bytes = text.as_bytes();
+	if let Some(key) = hex::decode_array(bytes).or_else(|| base32::decode_array(bytes)) {
+		let id = EndpointId::Ed25519(key);
+		return Some(if id.is_valid() {
+			Ok(id)
+		} else {
+			Err(ParseError::BadEndpointId)
+		});
+	}
+	let wire: [u8; 33] = hex::decode_array(bytes).or_else(|| base32::decode_array(bytes))?;
+	Some(match wire {
+		[HYBRID_TAG, digest @ ..] => Ok(EndpointId::Hybrid(digest)),
+		_ => Err(ParseError::BadEndpointId),
+	})
 }
 
 /// Why a host spec does not parse.
@@ -101,7 +166,9 @@ pub enum ParseError {
 	BadPort(String),
 	/// Whitespace or control characters.
 	BadChar,
-	/// 64 hex digits that are no Ed25519 public key.
+	/// An endpoint id's form that names no host key: 64 hex digits (52
+	/// base32 characters) that are no Ed25519 public key, or 66 (53)
+	/// whose tag is not a hybrid key's.
 	BadEndpointId,
 	/// A port after an endpoint id (the relay reaches the host).
 	EndpointIdPort,
@@ -114,7 +181,7 @@ impl fmt::Display for ParseError {
 			Self::EmptyUser => f.write_str("no user name before @"),
 			Self::BadPort(port) => write!(f, "{port:?} is not a port"),
 			Self::BadChar => f.write_str("host names have no spaces or control characters"),
-			Self::BadEndpointId => f.write_str("not an endpoint id (no Ed25519 public key)"),
+			Self::BadEndpointId => f.write_str("not an endpoint id (it names no host key)"),
 			Self::EndpointIdPort => f.write_str("an endpoint id takes no port"),
 		}
 	}
@@ -142,14 +209,12 @@ impl FromStr for HostSpec {
 			Some((id, port)) if !id.contains(':') => (id, Some(port)),
 			_ => (rest, None),
 		};
-		if let Some(bytes) = endpoint_id(id).or_else(|| base32::decode_array(id.as_bytes())) {
-			if !valid_key(&bytes) {
-				return Err(ParseError::BadEndpointId);
-			}
+		if let Some(parsed) = parse_id(id) {
+			let id = parsed?;
 			if port.is_some() {
 				return Err(ParseError::EndpointIdPort);
 			}
-			return Ok(Self { host: hex::encode(&bytes), port: DEFAULT_PORT, user });
+			return Ok(Self { host: id.to_string(), port: DEFAULT_PORT, user });
 		}
 		let port = |p: &str| {
 			p.parse::<u16>()
@@ -498,13 +563,101 @@ fn read_hosts(path: &Path) -> Vec<SavedHost> {
 		let Ok(spec) = spec.parse::<HostSpec>() else {
 			continue;
 		};
-		let name = clean_name(name);
-		match hosts.iter_mut().find(|h| h.spec == spec) {
-			Some(first) => first.name = first.name.take().or(name),
-			None => hosts.push(SavedHost { spec, name }),
-		}
+		keep_once(&mut hosts, SavedHost { spec, name: clean_name(name) });
 	}
 	hosts
+}
+
+/// Adds `host` to `hosts` unless its spec is there already: then the first
+/// keeps its place, and takes `host`'s name when it has none.
+fn keep_once(hosts: &mut Vec<SavedHost>, host: SavedHost) {
+	match hosts.iter_mut().find(|h| h.spec == host.spec) {
+		Some(first) => first.name = first.name.take().or(host.name),
+		None => hosts.push(host),
+	}
+}
+
+/// Moves the host of endpoint id `old` to `new` (its new key, which the
+/// old one vouched for) in the files of Tern's config directory that name
+/// it by spec: the hosts file (names kept), the windows picked on it and
+/// the host the window showed last. Each file is replaced atomically, and
+/// only when it named `old`.
+///
+/// # Errors
+/// The first file that could not be written (the others are still moved).
+#[cfg(native)]
+pub(super) fn rekey_saved(old: EndpointId, new: EndpointId) -> io::Result<()> {
+	let Some(dir) = crate::settings::config_dir() else {
+		return Ok(());
+	};
+	let hosts = rekey_hosts_in(&dir.join("hosts"), old, new);
+	let picked = rekey_picked_in(&dir.join("host-windows"), old, new);
+	let last = rekey_last_in(&dir.join("last-host"), old, new);
+	hosts.and(picked).and(last)
+}
+
+/// Spec text `address` moved from endpoint id `old` to `new`, when it
+/// names `old`.
+#[cfg(native)]
+pub(super) fn rekeyed_address(address: &str, old: EndpointId, new: EndpointId) -> Option<String> {
+	let spec = address.parse::<HostSpec>().ok()?.rekeyed(old, new)?;
+	Some(spec.to_string())
+}
+
+/// [`rekey_saved`] on the hosts file at `path`: a host saved under both
+/// ids reads once, in the first one's place.
+#[cfg(native)]
+fn rekey_hosts_in(path: &Path, old: EndpointId, new: EndpointId) -> io::Result<()> {
+	let saved = read_hosts(path);
+	if !saved.iter().any(|h| h.spec.endpoint_id() == Some(old)) {
+		return Ok(());
+	}
+	let mut hosts = Vec::with_capacity(saved.len());
+	for SavedHost { spec, name } in saved {
+		let spec = spec.rekeyed(old, new).unwrap_or(spec);
+		keep_once(&mut hosts, SavedHost { spec, name });
+	}
+	write_hosts(path, &hosts)
+}
+
+/// [`rekey_saved`] on the picked windows at `path`.
+#[cfg(native)]
+fn rekey_picked_in(path: &Path, old: EndpointId, new: EndpointId) -> io::Result<()> {
+	let mut all = read_picked(path);
+	let mut moved = false;
+	for picked in &mut all {
+		if let Some(spec) = rekeyed_address(&picked.spec, old, new) {
+			picked.spec = spec;
+			moved = true;
+		}
+	}
+	if !moved {
+		return Ok(());
+	}
+	let mut kept: Vec<PickedWindow> = Vec::with_capacity(all.len());
+	for picked in all {
+		if !kept
+			.iter()
+			.any(|k| k.spec == picked.spec && k.window == picked.window)
+		{
+			kept.push(picked);
+		}
+	}
+	write_picked(path, &kept)
+}
+
+/// [`rekey_saved`] on the last shown host at `path`.
+#[cfg(native)]
+fn rekey_last_in(path: &Path, old: EndpointId, new: EndpointId) -> io::Result<()> {
+	let Ok(text) = std::fs::read_to_string(path) else {
+		return Ok(());
+	};
+	let Some(address) = rekeyed_address(text.trim(), old, new) else {
+		return Ok(());
+	};
+	let tmp = path.with_extension("tmp");
+	std::fs::write(&tmp, format!("{address}\n"))?;
+	std::fs::rename(&tmp, path)
 }
 
 /// Writes `hosts` to the hosts file at `path`, one per line, atomically.
@@ -567,10 +720,11 @@ mod tests {
 	}
 
 	#[test]
-	fn endpoint_ids_parse_in_either_form_to_one_spec_without_a_port() {
-		// The Ed25519 base point: a valid public key.
-		let hex = format!("58{}", "66".repeat(31));
-		let base32 = "lbtgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmzta";
+	fn hybrid_endpoint_ids_parse_in_either_form_to_one_spec_without_a_port() {
+		let id = EndpointId::from_seed(&[3; 32]);
+		let hex = id.to_string();
+		let base32 = id.to_base32();
+		assert_eq!((hex.len(), base32.len()), (66, 53));
 		let want = spec(Some("me"), &hex, DEFAULT_PORT);
 		for text in
 			[format!("me@{hex}"), format!("me@{}", hex.to_uppercase()), format!("me@{base32}")]
@@ -580,16 +734,82 @@ mod tests {
 		assert_eq!(base32.to_uppercase().parse::<HostSpec>().map(|s| s.host), Ok(hex.clone()));
 		assert_eq!(want.to_string(), format!("me@{hex}"), "displays as it parses");
 		assert_eq!(want.authority(), hex, "pinned by the id alone");
-		assert_eq!(want.name(), "5866666666…");
-		assert!(want.endpoint_id().is_some());
+		assert_eq!(want.name(), format!("{}…", &hex[2..12]), "named by the digest, not the tag");
+		assert_eq!(want.endpoint_id(), Some(id));
 		assert_eq!(format!("{hex}:9000").parse::<HostSpec>(), Err(ParseError::EndpointIdPort));
+		// 33 bytes whose tag is not a hybrid id's, in either form.
+		let wrong = [[0x02; 33], [0x00; 33]];
+		for bytes in wrong {
+			for text in [hex::encode(&bytes), base32::encode(&bytes)] {
+				assert_eq!(text.parse::<HostSpec>(), Err(ParseError::BadEndpointId), "{text}");
+			}
+		}
+	}
+
+	#[test]
+	fn legacy_endpoint_ids_parse_in_either_form_to_one_spec() {
+		// The Ed25519 base point: a valid public key.
+		let hex = format!("58{}", "66".repeat(31));
+		let base32 = "lbtgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmztgmzta";
+		let want = spec(Some("me"), &hex, DEFAULT_PORT);
+		for text in [format!("me@{hex}"), format!("me@{base32}")] {
+			assert_eq!(text.parse::<HostSpec>(), Ok(want.clone()), "{text}");
+		}
+		assert_eq!(want.name(), "5866666666…");
+		assert_eq!(want.endpoint_id().map(|id| id.kind()), Some(stencil_net::NodeIdKind::Ed25519));
 		assert_eq!(
 			format!("02{}", "00".repeat(31)).parse::<HostSpec>(),
-			Err(ParseError::BadEndpointId)
+			Err(ParseError::BadEndpointId),
+			"no curve point"
 		);
 		// 52 characters that are no base32 id stay a host name.
 		let name = "a".repeat(51) + "b";
 		assert_eq!(name.parse::<HostSpec>().map(|s| s.endpoint_id()), Ok(None));
+	}
+
+	/// A host moved to its new key goes by the new id in the hosts file
+	/// (its name kept, a line it already had merged), the windows picked on
+	/// it and the last shown host; other hosts stay.
+	#[test]
+	fn rekeying_moves_the_host_in_every_saved_file() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (old, new) = (EndpointId::legacy_from_seed(&[1; 32]), EndpointId::from_seed(&[1; 32]));
+		std::fs::write(
+			dir.path().join("hosts"),
+			format!("a\nme@{old}\tWork\n{}\nme@{new}\n", old.to_base32()),
+		)
+		.expect("write");
+		std::fs::write(dir.path().join("host-windows"), format!("me@{old}\t\t2\na\t\t3\n"))
+			.expect("write");
+		std::fs::write(dir.path().join("last-host"), format!("me@{old}\n")).expect("write");
+		rekey_hosts_in(&dir.path().join("hosts"), old, new).expect("hosts");
+		rekey_picked_in(&dir.path().join("host-windows"), old, new).expect("picked");
+		rekey_last_in(&dir.path().join("last-host"), old, new).expect("last");
+		let saved = |spec: &str, name: Option<&str>| SavedHost {
+			spec: spec.parse().expect("spec"),
+			name: name.map(str::to_owned),
+		};
+		assert_eq!(read_hosts(&dir.path().join("hosts")), vec![
+			saved("a", None),
+			saved(&format!("me@{new}"), Some("Work")),
+			saved(&new.to_string(), None),
+		]);
+		assert_eq!(read_picked(&dir.path().join("host-windows")), vec![
+			PickedWindow {
+				spec:   format!("me@{new}"),
+				window: String::new(),
+				picked: String::from("2"),
+			},
+			PickedWindow {
+				spec:   String::from("a"),
+				window: String::new(),
+				picked: String::from("3"),
+			},
+		]);
+		assert_eq!(
+			std::fs::read_to_string(dir.path().join("last-host")).expect("read"),
+			format!("me@{new}\n")
+		);
 	}
 
 	#[test]

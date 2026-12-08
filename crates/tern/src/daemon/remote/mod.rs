@@ -174,7 +174,12 @@
 //!   error. By endpoint id the address *is* the key: the client's TLS accepts
 //!   only the key the id names, so nothing is asked; the id's fingerprint is
 //!   pinned (under the id), and a host later reached by name that presents a
-//!   key some pinned id names is trusted and pinned under its name too.
+//!   key some pinned id names is trusted and pinned under its name too. The key
+//!   is a hybrid (Ed448 + ML-DSA-44) one; a host from before those keeps its
+//!   legacy Ed25519 key beside it, which vouches for the new one until
+//!   [`stencil_net::LEGACY_UNTIL`]: a client that pinned the old key logs in
+//!   and moves the host to the new one in every store ([`rekey`]). Past that, a
+//!   legacy pin is [`ConnectError::LegacyHost`].
 //! - **The client** proves who it is one of two ways
 //!   ([`proof::ssh`](stencil_net::proof::ssh)):
 //!   - an SSH key, from `ssh-agent` or a key file (honoring the host's
@@ -326,8 +331,8 @@ mod spec;
 
 pub use service::{Service, Upgrade};
 pub use spec::{
-	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, forget_host, hosts, last_shown,
-	move_host, picked_window, remove_host, rename_host, saved_name, set_last_shown,
+	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, forget_host, hosts,
+	last_shown, move_host, picked_window, remove_host, rename_host, saved_name, set_last_shown,
 	set_picked_window,
 };
 
@@ -374,6 +379,9 @@ mod pam;
 mod profile;
 #[cfg(native)]
 mod proto;
+// Moving a host to its new key, once its old one vouched for it.
+#[cfg(native)]
+mod rekey;
 // The client's way through the relay, to a host by its endpoint id.
 #[cfg(native)]
 mod relay;
@@ -412,6 +420,8 @@ pub use discover::{Peer, PeerSource, discover};
 pub use origin::FileAsk;
 #[cfg(native)]
 pub use pages::PageProxy;
+#[cfg(native)]
+pub use rekey::{rekey, rekey_settings};
 #[cfg(native)]
 #[doc(hidden)]
 pub use relay::use_relay;

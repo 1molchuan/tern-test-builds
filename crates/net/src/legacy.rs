@@ -13,6 +13,10 @@
 //!
 //! The relay is reached through the HTTP(S) proxy a [`ProxyMode`] picks,
 //! its certificate checked against the OS trust store ([`ca_tls`]).
+//!
+//! An endpoint id is an Ed25519 key: only a node that still has its legacy
+//! key binds one, and only until the legacy cutoff
+//! ([`crate::LEGACY_UNTIL`]).
 
 use std::time::Duration;
 
@@ -43,16 +47,29 @@ const PATH_IDLE: Duration = Duration::from_millis(3_500);
 /// was connected) before that is worth a warning.
 const RELAY_GRACE: Duration = Duration::from_secs(15);
 
-/// A serving node's iroh endpoint, identified by `key`.
+/// A serving node's iroh endpoint, identified by `key`'s legacy Ed25519
+/// key.
 ///
 /// On [`RELAY`] (through the proxy `proxy` picks for it), speaking
 /// `opts`'s ALPNs with its idle timeout and stream credit. It serves
 /// whether or not the relay answers; the relay's trouble is logged, once
-/// per outage.
+/// per outage. `None` when `key` has no legacy key or legacy keys are no
+/// longer accepted under [`TlsOpts::legacy_until`]: nobody dials a
+/// hybrid key over iroh.
 ///
 /// # Errors
 /// When its sockets cannot be bound.
-pub async fn bind(key: &NodeKey, opts: &TlsOpts, proxy: &ProxyMode) -> Result<Endpoint, BindError> {
+pub async fn bind(
+	key: &NodeKey,
+	opts: &TlsOpts,
+	proxy: &ProxyMode,
+) -> Result<Option<Endpoint>, BindError> {
+	let Some(secret) = key
+		.legacy_seed()
+		.filter(|_| crate::legacy_accepted(opts.legacy_until))
+	else {
+		return Ok(None);
+	};
 	let relay: RelayUrl = RELAY.parse().expect("RELAY is a URL");
 	let proxy = proxy
 		.for_target(&relay)
@@ -68,7 +85,7 @@ pub async fn bind(key: &NodeKey, opts: &TlsOpts, proxy: &ProxyMode) -> Result<En
 		.relay_mode(relays)
 		.ca_tls_config(ca_tls())
 		.alpns(opts.alpns.iter().map(|alpn| alpn.to_vec()).collect())
-		.secret_key(iroh::SecretKey::from_bytes(key.seed()))
+		.secret_key(iroh::SecretKey::from_bytes(secret))
 		.transport_config(transport(opts.idle, opts.bidi, opts.uni));
 	let endpoint = match proxy {
 		Some(proxy) => builder.proxy_url(proxy),
@@ -80,7 +97,7 @@ pub async fn bind(key: &NodeKey, opts: &TlsOpts, proxy: &ProxyMode) -> Result<En
 		watch_relay(endpoint.home_relay_status(), relay),
 		tracing::debug_span!("iroh_relay_watch"),
 	));
-	Ok(endpoint)
+	Ok(Some(endpoint))
 }
 
 /// iroh's transport settings, overridden with ours: keep-alives as for

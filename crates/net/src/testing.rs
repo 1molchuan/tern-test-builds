@@ -119,7 +119,8 @@ impl Admission for AllowAll {
 }
 
 /// An [`Admission`] that accepts the nodes in its set, on every protocol,
-/// and refuses every other node.
+/// and refuses every other node; a peer whose alias is in the set is that
+/// node, upgraded ([`PeerInfo::alias`]).
 #[derive(Debug, Default)]
 pub struct AllowSet {
 	/// The nodes accepted.
@@ -146,7 +147,8 @@ impl AllowSet {
 
 impl Admission for AllowSet {
 	fn admit(&self, peer: &PeerInfo, _alpn: &[u8]) -> Admit {
-		if self.nodes.read().contains(&peer.node) {
+		let nodes = self.nodes.read();
+		if nodes.contains(&peer.node) || peer.alias.is_some_and(|alias| nodes.contains(&alias)) {
 			Admit::Accept
 		} else {
 			Admit::Refuse
@@ -166,6 +168,7 @@ mod tests {
 	fn peer(node: NodeId) -> PeerInfo {
 		PeerInfo {
 			node,
+			alias: None,
 			way: way("udp:10.0.0.1:1"),
 			path: PathKind::Direct,
 			addr: None,
@@ -175,7 +178,7 @@ mod tests {
 
 	#[test]
 	fn the_way_that_reached_a_node_moves_first_and_the_rest_keep_their_order() {
-		let (a, b) = (NodeId([1; 32]), NodeId([2; 32]));
+		let (a, b) = (NodeId::Hybrid([1; 32]), NodeId::Hybrid([2; 32]));
 		let [w1, w2, w3, w4] = ["udp:a:1", "udp:b:1", "udp:c:1", "udp:d:1"].map(way);
 		let book = StaticBook::new([(a, vec![w1.clone(), w2.clone(), w3.clone()])]);
 		book.reached(&a, &w3);
@@ -193,7 +196,7 @@ mod tests {
 
 	#[test]
 	fn an_allow_set_refuses_nodes_outside_it_on_every_protocol() {
-		let (a, b) = (NodeId([1; 32]), NodeId([2; 32]));
+		let (a, b) = (NodeId::Hybrid([1; 32]), NodeId::Hybrid([2; 32]));
 		let allow = AllowSet::new([a]);
 		let alpns: [&[u8]; 3] = [b"omp-state/1", b"omp-mesh/1", b""];
 		for alpn in alpns {

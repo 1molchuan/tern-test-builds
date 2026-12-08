@@ -78,6 +78,14 @@ fn arguments_parse_and_authorized_keys_are_user_mode_only() {
 	// `--relay-ca` pins a certificate, DER or PEM, for the relay.
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 	let dir = tempfile::tempdir().expect("tempdir");
+	// A host key from before hybrid keys (PKCS#8 of an Ed25519 seed): its
+	// certificate is a file, which serves as any certificate here.
+	let mut legacy = vec![
+		0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
+		0x20,
+	];
+	legacy.extend([7; 32]);
+	std::fs::write(dir.path().join(KeyFiles::TERN.key), legacy).expect("legacy key");
 	NodeKey::load_or_create(dir.path(), KeyFiles::TERN).expect("a key and its certificate");
 	let der_path = dir.path().join(KeyFiles::TERN.cert);
 	let der = std::fs::read(&der_path).expect("the certificate");
@@ -691,6 +699,7 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		every: false,
 		pair: None,
 		bound: true,
+		legacy_until: stencil_net::LEGACY_UNTIL,
 	};
 
 	// The acceptance says what the service is.
@@ -1348,6 +1357,7 @@ fn a_fresh_device_pairs_once_with_a_code_and_reconnects_without_it() {
 		every: false,
 		pair,
 		bound: true,
+		legacy_until: stencil_net::LEGACY_UNTIL,
 	};
 	let listed = || {
 		std::fs::read_to_string(&authorized).is_ok_and(|text| {
@@ -1372,4 +1382,99 @@ fn a_fresh_device_pairs_once_with_a_code_and_reconnects_without_it() {
 		client::service_of(&spec, &options(Some(offer.secret))).is_err(),
 		"a spent code is refused, whatever the key"
 	);
+}
+
+/// A device that pinned a host's legacy Ed25519 key logs in to the host
+/// that upgraded since (its old key vouching for its new one) and moves the
+/// pin to the new key without asking; past the cutoff the old key vouches
+/// for nothing, so the same device is refused until it has moved, and a pin
+/// by legacy endpoint id is refused before anything is dialed.
+#[cfg(unix)]
+#[test]
+fn a_device_pinned_to_a_hosts_legacy_key_moves_to_its_new_one() {
+	use stencil_net::pins::KnownHosts;
+
+	use super::super::{
+		ConnectError, HostSpec,
+		client::{self, Auth, Options},
+	};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	// SAFETY: nextest runs each test in a process of its own; nothing else
+	// reads the environment here. Moving the host writes Tern's config.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path().join("config")) };
+	let host = NodeKey::from_seeds(&[5; 32], Some(&[6; 32])).expect("host key");
+	let old = host.legacy_id().expect("a legacy key");
+	let key = stencil_sshkey::PrivateKey::ed25519("").expect("key");
+	let key_file = dir.path().join("id_ed25519");
+	std::fs::write(&key_file, key.to_openssh()).expect("key file");
+	let authorized = dir.path().join("authorized_keys");
+	std::fs::write(&authorized, key.public().to_openssh() + "\n").expect("authorized_keys");
+	let me = Account::current().expect("an account");
+	let server = Arc::new(Server {
+		mode:        Mode::User {
+			account: me.clone(),
+			policy: Policy::own_keys(&me.name),
+			authorized,
+			state: dir.path().join("state"),
+			forward: Forward::Any,
+		},
+		host:        String::from("test"),
+		connections: Connections {
+			gate:  Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
+			whois: Arc::new(Semaphore::new(1)),
+		},
+		updates:     Updates { takes: None, restart: Restart::default() },
+	});
+	let (bound, addr) = flume::bounded(1);
+	let opts = tls::TlsOpts { legacy_until: u64::MAX, ..profile::tls(IDLE, true) };
+	let config = tls::server_config(&host, &opts).expect("config");
+	stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
+		.spawn(move || {
+			let runtime = tokio::runtime::Builder::new_current_thread()
+				.enable_all()
+				.build()
+				.expect("runtime");
+			runtime.block_on(async move {
+				let endpoint =
+					Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
+				let _ = bound.send(endpoint.local_addr().expect("addr"));
+				accept_loop(server, endpoint, None).await;
+			});
+		})
+		.expect("spawn");
+	let addr = addr.recv().expect("the service listens");
+	let spec: HostSpec = format!("{}@127.0.0.1:{}", me.name, addr.port())
+		.parse()
+		.expect("spec");
+	let known_hosts = dir.path().join("known_hosts");
+	let known = KnownHosts::at(&known_hosts);
+	known
+		.trust(&spec.authority(), &old.fingerprint())
+		.expect("pin the legacy key");
+	let options = |legacy_until| Options {
+		auth: Auth::KeyFile(key_file.clone()),
+		known_hosts: known_hosts.clone(),
+		timeout: Duration::from_secs(10),
+		legacy_until,
+		..Options::default()
+	};
+
+	let refused = client::service_of(&spec, &options(0)).expect_err("past the cutoff");
+	assert!(refused.contains("changed"), "{refused}");
+	assert_eq!(known.pinned(&spec.authority()), Some(old.fingerprint()), "nothing moved");
+
+	client::service_of(&spec, &options(u64::MAX)).expect("the old key vouches");
+	assert_eq!(known.pinned(&spec.authority()), Some(host.id().fingerprint()), "moved");
+	client::service_of(&spec, &options(0)).expect("the new key needs no vouching");
+
+	// By legacy endpoint id, past the cutoff: nothing to dial, and why.
+	let by_id = HostSpec { host: old.to_string(), port: DEFAULT_PORT, user: None };
+	let other = dir.path().join("other_known_hosts");
+	KnownHosts::at(&other)
+		.trust(&by_id.authority(), &old.fingerprint())
+		.expect("pin");
+	let error = client::probe(&by_id, &Options { known_hosts: other, ..options(0) })
+		.expect_err("a legacy pin past the cutoff");
+	assert_eq!(error, ConnectError::LegacyHost { authority: old.to_string() });
 }

@@ -4,8 +4,10 @@
 //! `14aba97f3`), so a change here breaks old clients or hosts.
 //!
 //! The expected bytes were derived from the pre-move sources and checked
-//! independently (SHA-256, Ed25519 and base64 outside Rust). The key-file
-//! test needs feature `server` (`--all-features`).
+//! independently (SHA-256, Ed25519 and base64 outside Rust). The hybrid
+//! keys' are the relay's (`apps/relay/testdata/node-proofs.txt`, derived
+//! with circl from the same seeds): two implementations agree on them. The
+//! key-file tests need feature `server` (`--all-features`).
 
 #[cfg(feature = "server")]
 use stencil_net::{KeyFiles, NodeKey};
@@ -50,7 +52,23 @@ fn fingerprints_hash_the_subject_public_key_info() {
 	// The Ed25519 base point: `endpoint_fingerprint` before the move.
 	let mut base = [0x66; 32];
 	base[0] = 0x58;
-	assert_eq!(NodeId(base).fingerprint(), "SHA256:SuJVzkKh0nUW4/ZG5nXvT/6nOheWfuH1SVwBworu1GA");
+	assert_eq!(
+		NodeId::Ed25519(base).fingerprint(),
+		"SHA256:SuJVzkKh0nUW4/ZG5nXvT/6nOheWfuH1SVwBworu1GA"
+	);
+}
+
+/// The hybrid id of master seed `0x11…`, as the relay's vectors have it.
+const HYBRID_11: &str = "0164ad9e31eb5519b743a81cb2cc30ad31bba18bf20306ca9af1cfad7d4713ff66";
+
+#[test]
+fn a_master_seed_derives_the_hybrid_id_the_relay_derives() {
+	let id = NodeId::from_seed(&[0x11; 32]);
+	assert_eq!(id.to_string(), HYBRID_11);
+	assert_eq!(
+		NodeId::legacy_from_seed(&[0x2a; 32]).to_string(),
+		"197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61"
+	);
 }
 
 #[test]
@@ -59,16 +77,36 @@ fn a_tern_host_key_file_loads_to_the_same_key_and_certificate_name() {
 	let dir = tempfile::tempdir().expect("tmp");
 	std::fs::write(dir.path().join("host_key"), pkcs8([7; 32])).expect("host_key");
 	let key = NodeKey::load_or_create(dir.path(), KeyFiles::TERN).expect("loads");
+	let legacy = key.legacy_id().expect("the Ed25519 key is kept");
 	assert_eq!(
-		hex(&key.id().0),
+		hex(legacy.as_bytes()),
 		"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
 		"the Ed25519 public key of seed [7; 32]"
 	);
-	assert_eq!(key.fingerprint(), "SHA256:Mkvi3qi8REYbAjPlH6SJAu1rHMZx53Oa8lUeC/5o9U4");
-	assert_eq!(key.fingerprint(), key.id().fingerprint());
+	assert_eq!(key.legacy_fingerprint(), Some("SHA256:Mkvi3qi8REYbAjPlH6SJAu1rHMZx53Oa8lUeC/5o9U4"));
+	assert_eq!(key.legacy_fingerprint(), Some(legacy.fingerprint().as_str()));
+	assert_eq!(key.fingerprint(), key.id().fingerprint(), "the hybrid key beside it");
 	// The certificate made for it names `tern`: a dNSName ([2] IA5String).
 	let cert = std::fs::read(dir.path().join("host_cert.der")).expect("host_cert.der");
 	assert!(cert.array_windows().any(|w: &[u8; 6]| w == b"\x82\x04tern"), "SAN dNSName `tern`");
+}
+
+/// A hybrid key file (`host_key_v2`): the PKCS#8 document of the master
+/// seed `0x11…` loads to the relay's id for that seed.
+#[test]
+#[cfg(feature = "server")]
+fn a_hybrid_key_file_loads_to_the_relays_id() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut der = stencil_encoding::hex::decode(
+		b"303e020100301506136997d0ef96e1cbda8fcba188a3f68e82deeb2904220420",
+	)
+	.expect("hex");
+	der.extend_from_slice(&[0x11; 32]);
+	std::fs::write(dir.path().join("host_key_v2"), der).expect("host_key_v2");
+	let key = NodeKey::load_or_create(dir.path(), KeyFiles::TERN).expect("loads");
+	assert_eq!(key.id().to_string(), HYBRID_11);
+	assert_eq!(key.legacy_id(), None, "no Ed25519 key is made");
+	assert!(!dir.path().join("host_key").exists());
 }
 
 #[test]

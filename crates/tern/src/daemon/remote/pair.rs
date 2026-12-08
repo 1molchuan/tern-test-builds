@@ -28,10 +28,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_encoding::{
-	base32,
-	base64::{Engine as _, URL_SAFE_NO_PAD},
-};
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_net::NodeId;
 #[cfg(desktop)]
 use stencil_net::{Interfaces, KeyFiles, Network, NodeKey};
@@ -77,8 +74,8 @@ const MAX_OFFERS_FILE: u64 = 16 << 10;
 /// (query values form-encoded; the id in base32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-	/// The host's endpoint id (its host key).
-	pub id:          [u8; 32],
+	/// The host's endpoint id (its host key's).
+	pub id:          NodeId,
 	/// The host key's `SHA256:` fingerprint (the id's, checked).
 	pub fingerprint: String,
 	/// What the host calls itself (its saved name on the phone).
@@ -200,7 +197,7 @@ impl Link {
 			.and_then(|spec| spec.endpoint_id())
 			.ok_or(LinkError::BadId)?;
 		let fingerprint = fp.ok_or(LinkError::Missing("fingerprint"))?;
-		if fingerprint != NodeId(id).fingerprint() {
+		if fingerprint != id.fingerprint() {
 			return Err(LinkError::Fingerprint);
 		}
 		let name = name.ok_or(LinkError::Missing("host name"))?;
@@ -239,7 +236,7 @@ impl Link {
 		let mut query = url::form_urlencoded::Serializer::new(String::new());
 		query
 			.append_pair("v", VERSION)
-			.append_pair("id", &base32::encode(&self.id))
+			.append_pair("id", &self.id.to_base32())
 			.append_pair("fp", &self.fingerprint)
 			.append_pair("name", &self.name)
 			.append_pair("user", &self.user)
@@ -260,7 +257,7 @@ impl Link {
 	/// The host as reached by its endpoint id, acting as [`Self::user`].
 	pub fn spec(&self) -> HostSpec {
 		HostSpec {
-			host: stencil_encoding::hex::encode(&self.id),
+			host: self.id.to_string(),
 			port: spec::DEFAULT_PORT,
 			user: Some(self.user.clone()),
 		}
@@ -629,16 +626,16 @@ pub fn service_dir() -> Option<PathBuf> {
 /// # Errors
 /// When the key cannot be read or made.
 #[cfg(desktop)]
-pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
+pub fn host_key(dir: &Path) -> io::Result<(NodeId, String)> {
 	let key = NodeKey::load_or_create(dir, KeyFiles::TERN)?;
-	Ok((key.id().0, key.fingerprint().to_owned()))
+	Ok((key.id(), key.fingerprint().to_owned()))
 }
 
 /// The link fields a fixed seed gives: an endpoint id and its
 /// fingerprint for screenshots, which must not depend on the machine.
-pub fn sample_host() -> ([u8; 32], String) {
+pub fn sample_host() -> (NodeId, String) {
 	let id = NodeId::from_seed(&[7; 32]);
-	(id.0, id.fingerprint())
+	(id, id.fingerprint())
 }
 
 /// This host's address on each private network it is on (Tailscale, then
@@ -721,6 +718,10 @@ mod tests {
 		assert_eq!(Link::parse(&url), Ok(link.clone()));
 		assert_eq!(link.spec().endpoint_id(), Some(link.id));
 		assert_eq!(link.spec().user.as_deref(), Some("can"));
+		// A host from before hybrid keys, by its legacy id.
+		let legacy = NodeId::legacy_from_seed(&[7; 32]);
+		let old = Link { id: legacy, fingerprint: legacy.fingerprint(), ..link.clone() };
+		assert_eq!(Link::parse(&old.to_url()), Ok(old));
 		let specs: Vec<String> = link.addr_specs().map(|s| s.to_string()).collect();
 		assert_eq!(specs, ["can@100.64.1.2", "can@100.96.3.4"]);
 		// Terns that read one `addr` (and fail on two) still read the link.
@@ -732,10 +733,9 @@ mod tests {
 		assert_eq!(Link::parse(&bare.to_url()), Ok(bare.clone()));
 		assert_eq!(bare.addr_specs().next(), None);
 		// Unknown fields are skipped; hex ids are read too.
-		let hex = bare.to_url().replace(
-			&format!("id={}", base32::encode(&bare.id)),
-			&format!("id={}&later=1", stencil_encoding::hex::encode(&bare.id)),
-		);
+		let hex = bare
+			.to_url()
+			.replace(&format!("id={}", bare.id.to_base32()), &format!("id={}&later=1", bare.id));
 		assert_eq!(Link::parse(&hex), Ok(bare));
 	}
 
@@ -768,7 +768,7 @@ mod tests {
 		assert_eq!(Link::parse(&swap("v=1", "v=2")), Err(LinkError::Version));
 		assert_eq!(Link::parse(&format!("{good}&v=1")), Err(LinkError::Twice(String::from("v"))));
 		assert_eq!(Link::parse(&swap("&user=can", "")), Err(LinkError::Missing("user")));
-		let id = base32::encode(&link().id);
+		let id = link().id.to_base32();
 		assert_eq!(Link::parse(&swap(&id, &id[..51])), Err(LinkError::BadId));
 		assert_eq!(Link::parse(&swap(&id, &format!("me@{id}"))), Err(LinkError::BadId));
 		// A fingerprint that is not the id's: someone else's key.

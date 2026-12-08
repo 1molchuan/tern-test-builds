@@ -1371,7 +1371,7 @@ fn provision(
 			let endpoint = spec.endpoint_id().ok_or_else(|| {
 				stencil_i18n::tr!("daemon.cloud_job.sandbox_s_host_key_has_no",).into_owned()
 			})?;
-			if stencil_net::NodeId(endpoint).fingerprint() != key.fingerprint {
+			if endpoint.fingerprint() != key.fingerprint {
 				return Err(Halt::Failed(
 					stencil_i18n::tr!("daemon.cloud_job.sandbox_s_host_key_fingerprint_differs",)
 						.into_owned(),
@@ -1887,16 +1887,12 @@ mod tests {
 			},
 		})
 		.unwrap();
-		// Valid Ed25519 base point, without any network identity discovery.
-		let endpoint = format!("58{}", "66".repeat(31));
-		let endpoint_bytes = {
-			let mut bytes = [0x66; 32];
-			bytes[0] = 0x58;
-			bytes
-		};
+		// A fixed host key, without any network identity discovery.
+		let node = stencil_net::NodeId::from_seed(&[0x66; 32]);
+		let endpoint = node.to_string();
 		let host_key = serde_json::to_vec(&serde_json::json!({
 			"endpoint_id": endpoint,
-			"fingerprint": stencil_net::NodeId(endpoint_bytes).fingerprint(),
+			"fingerprint": node.fingerprint(),
 		}))
 		.unwrap();
 		let server = stencil_thread::Builder::new("job-fixture", stencil_thread::Qos::User)

@@ -205,17 +205,62 @@ impl KnownHosts {
 	/// # Errors
 	/// When the fingerprint is not `SHA256:…` or the file cannot be written.
 	pub fn trust(&self, authority: &str, fingerprint: &str) -> io::Result<()> {
-		if !fingerprint.starts_with("SHA256:") || fingerprint.contains(char::is_whitespace) {
-			return Err(io::Error::new(
-				io::ErrorKind::InvalidInput,
-				tr!(
-					"pins.bad_fingerprint",
-					fingerprint = format!("{fingerprint:?}"),
-					prefix = "SHA256:"
-				),
-			));
-		}
+		check_fingerprint(fingerprint)?;
 		self.rewrite(authority, Some(fingerprint)).map(|_| ())
+	}
+
+	/// Moves every pin of fingerprint `old` to `new` in one atomic rewrite
+	/// (the host changed its key and proved it, as an upgraded node proves
+	/// its hybrid key with its legacy one): each authority pinned to `old`
+	/// is pinned to `new`. With `rename` `(from, to)`, authority `from`
+	/// (such as the host's old endpoint id) becomes `to`, pinned to `new`
+	/// when it was pinned to `old`, and an earlier line for `to` is dropped
+	/// (only when `from` was there to take its place). Other lines are kept
+	/// as they are, in order. Returns how many lines changed (dropped ones
+	/// included).
+	///
+	/// # Errors
+	/// As [`KnownHosts::trust`]: when `new` is not `SHA256:…` or the file
+	/// cannot be written.
+	pub fn rekey(&self, old: &str, new: &str, rename: Option<(&str, &str)>) -> io::Result<usize> {
+		check_fingerprint(new)?;
+		self.update(|text| {
+			/// A pin line's authority and fingerprint.
+			fn parsed(line: &str) -> Option<(&str, &str)> {
+				let (host, fingerprint) = line.trim().split_once(char::is_whitespace)?;
+				Some((host, fingerprint.trim()))
+			}
+			let renaming = rename.filter(|(from, _)| {
+				text
+					.lines()
+					.any(|line| parsed(line).is_some_and(|(host, _)| host == *from))
+			});
+			let mut out = String::with_capacity(text.len());
+			let mut changed = 0;
+			for line in text.lines() {
+				let Some((host, fingerprint)) = parsed(line) else {
+					out.push_str(line);
+					out.push('\n');
+					continue;
+				};
+				if renaming.is_some_and(|(_, to)| host == to) {
+					changed += 1;
+					continue;
+				}
+				let host = renaming
+					.filter(|(from, _)| host == *from)
+					.map_or(host, |(_, to)| to);
+				let fingerprint = if fingerprint == old { new } else { fingerprint };
+				if parsed(line) == Some((host, fingerprint)) {
+					out.push_str(line);
+				} else {
+					changed += 1;
+					let _ = write!(out, "{host} {fingerprint}");
+				}
+				out.push('\n');
+			}
+			(out, changed)
+		})
 	}
 
 	/// Un-pins `authority`: its next connection asks to verify its key
@@ -229,15 +274,36 @@ impl KnownHosts {
 
 	/// Rewrites the file atomically without `authority`'s line, then with
 	/// `authority fingerprint` appended when given; returns whether a line
-	/// for `authority` was there. Holds the lock throughout, so concurrent
-	/// changes (other windows, other processes) each see the last one's
-	/// result.
+	/// for `authority` was there ([`KnownHosts::update`]).
+	///
+	/// # Errors
+	/// As [`KnownHosts::update`].
+	fn rewrite(&self, authority: &str, fingerprint: Option<&str>) -> io::Result<bool> {
+		self.update(|old| {
+			let is_it = |line: &str| line.split_whitespace().next() == Some(authority);
+			let had = old.lines().any(is_it);
+			let mut text: String = old
+				.lines()
+				.filter(|line| !is_it(line))
+				.flat_map(|line| [line, "\n"])
+				.collect();
+			if let Some(fingerprint) = fingerprint {
+				let _ = writeln!(text, "{authority} {fingerprint}");
+			}
+			(text, had)
+		})
+	}
+
+	/// Rewrites the file atomically to what `edit` makes of its trusted
+	/// text, returning what `edit` says. Holds the lock throughout, so
+	/// concurrent changes (other windows, other processes) each see the
+	/// last one's result.
 	///
 	/// # Errors
 	/// When the directory is unsafe ([`check_dir`]), or the file cannot be
 	/// written. An existing file that cannot be trusted is replaced (its
 	/// pins were never honored).
-	fn rewrite(&self, authority: &str, fingerprint: Option<&str>) -> io::Result<bool> {
+	fn update<R>(&self, edit: impl FnOnce(&str) -> (String, R)) -> io::Result<R> {
 		let _span = tracing::debug_span!("known_hosts_save", path = %self.path.display()).entered();
 		let dir = self
 			.path
@@ -260,17 +326,7 @@ impl KnownHosts {
 				.truncate(false),
 		)?;
 		lock.lock()?;
-		let old = self.trusted_text();
-		let is_it = |line: &str| line.split_whitespace().next() == Some(authority);
-		let had = old.lines().any(is_it);
-		let mut text: String = old
-			.lines()
-			.filter(|line| !is_it(line))
-			.flat_map(|line| [line, "\n"])
-			.collect();
-		if let Some(fingerprint) = fingerprint {
-			let _ = writeln!(text, "{authority} {fingerprint}");
-		}
+		let (text, result) = edit(&self.trusted_text());
 		let mut nonce = [0; 8];
 		getrandom::fill(&mut nonce).map_err(io::Error::other)?;
 		let tmp = dir.join(format!(".{name}.{:016x}.tmp", u64::from_ne_bytes(nonce)));
@@ -284,8 +340,23 @@ impl KnownHosts {
 			let _ = std::fs::remove_file(&tmp);
 		}
 		drop(lock);
-		written.map(|()| had)
+		written.map(|()| result)
 	}
+}
+
+/// Checks that `fingerprint` is one a pin may hold: `SHA256:…`, no
+/// whitespace.
+///
+/// # Errors
+/// [`io::ErrorKind::InvalidInput`] when it is not.
+fn check_fingerprint(fingerprint: &str) -> io::Result<()> {
+	if !fingerprint.starts_with("SHA256:") || fingerprint.contains(char::is_whitespace) {
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			tr!("pins.bad_fingerprint", fingerprint = format!("{fingerprint:?}"), prefix = "SHA256:"),
+		));
+	}
+	Ok(())
 }
 
 #[cfg(test)]
@@ -312,6 +383,41 @@ mod tests {
 		assert_eq!(text.lines().count(), 2);
 		assert!(known.trust("c:1", "MD5:x").is_err());
 		assert!(known.trust("c:1", "SHA256:x y").is_err());
+	}
+
+	/// A re-key moves every pin of the old key to the new one, renames the
+	/// old endpoint id's authority (replacing an earlier line for the new
+	/// name), and leaves the rest in place; a bad fingerprint changes
+	/// nothing.
+	#[test]
+	fn a_rekey_moves_every_pin_of_the_old_key_at_once() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("known_hosts"));
+		known.trust("a:1", "SHA256:old").expect("pin");
+		known.trust("other:1", "SHA256:y").expect("pin");
+		known.trust("new-id", "SHA256:stale").expect("pin");
+		known.trust("old-id", "SHA256:old").expect("pin");
+		known.trust("b:2", "SHA256:old").expect("pin");
+		assert!(known.rekey("SHA256:old", "bad", None).is_err());
+		assert_eq!(known.ways("SHA256:old"), ["a:1", "old-id", "b:2"], "nothing changed");
+
+		let changed = known
+			.rekey("SHA256:old", "SHA256:new", Some(("old-id", "new-id")))
+			.expect("rekey");
+		assert_eq!(changed, 4, "three re-pinned (one renamed too), one dropped");
+		assert_eq!(known.entries(), [
+			(String::from("a:1"), String::from("SHA256:new")),
+			(String::from("other:1"), String::from("SHA256:y")),
+			(String::from("new-id"), String::from("SHA256:new")),
+			(String::from("b:2"), String::from("SHA256:new")),
+		]);
+		assert_eq!(
+			known
+				.rekey("SHA256:old", "SHA256:new", Some(("gone", "a:1")))
+				.expect("again"),
+			0
+		);
+		assert_eq!(known.check("a:1", "SHA256:new"), Check::Trusted, "no rename without its source");
 	}
 
 	#[test]

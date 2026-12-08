@@ -185,6 +185,28 @@ impl Store {
 		Ok(())
 	}
 
+	/// Gives every record whose host `rename` maps (a host moved to a new
+	/// key) the host it maps to, saving once; whether any moved.
+	///
+	/// # Errors
+	/// The atomic save failed; the in-memory store remains unchanged.
+	pub fn rename_hosts(&mut self, rename: impl Fn(&str) -> Option<String>) -> io::Result<bool> {
+		let mut records = self.records.clone();
+		let mut renamed = false;
+		for machine in &mut records {
+			if let Some(host) = rename(&machine.host) {
+				machine.host = host;
+				renamed = true;
+			}
+		}
+		if !renamed {
+			return Ok(false);
+		}
+		self.save(&records)?;
+		self.records = records;
+		Ok(true)
+	}
+
 	fn save(&self, records: &[Machine]) -> io::Result<()> {
 		static NEXT: AtomicU64 = AtomicU64::new(0);
 		let parent = self

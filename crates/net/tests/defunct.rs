@@ -51,6 +51,7 @@ fn opts() -> TlsOpts {
 		client_auth:     ClientAuth::Off,
 		max_udp_payload: DEFAULT_UDP_PAYLOAD,
 		congestion:      tls::Congestion::Cubic,
+		legacy_until:    stencil_net::LEGACY_UNTIL,
 	}
 }
 

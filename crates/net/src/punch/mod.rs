@@ -5,7 +5,9 @@
 //! paths and [`Puncher`]. The puncher discovers the host's public address
 //! ([`discover`], [`stun`]), keeps a router mapping when serving
 //! ([`portmap`]), and dials peers by trading sealed offers over the relay
-//! ([`seal`], [`types::WireSignal`]): direct dials and UDP punching first
+//! ([`seal`]: X448 to a hybrid peer's key, which the relay looks up, or
+//! X25519 to a legacy Ed25519 one; [`types::WireSignal`]): direct dials and
+//! UDP punching first
 //! ([`probe`]), port guessing between a hard and an easy NAT next, the
 //! relay last.
 
