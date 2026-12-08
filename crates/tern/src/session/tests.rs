@@ -676,6 +676,32 @@ fn moving_a_tabs_only_pane_into_another_tab_closes_the_empty_tab() {
 }
 
 #[test]
+fn panes_moved_into_a_tab_fill_it_in_rows_like_new_blocks() {
+	let mut s = session();
+	s.stage_size = stencil_math::Size::new(2560.0, 1440.0);
+	let first = s.focus_id().expect("a pane");
+	let moved: Vec<u64> = (0..3)
+		.map(|_| {
+			s.new_tab();
+			s.focus_id().expect("a pane")
+		})
+		.collect();
+	// Each dropped onto the first tab, which it then focuses, as a drag does.
+	for &pane in &moved {
+		assert!(s.move_pane_to_tab(pane, 0));
+		s.focus(pane);
+	}
+	let rect = |x, y| layout::Rect { x, y, w: 0.5, h: 0.5 };
+	assert_eq!(s.tabs.len(), 1);
+	assert_eq!(s.tabs[0].root.layout(layout::FULL).0, [
+		(first, rect(0.0, 0.0)),
+		(moved[0], rect(0.5, 0.0)),
+		(moved[1], rect(0.0, 0.5)),
+		(moved[2], rect(0.5, 0.5)),
+	]);
+}
+
+#[test]
 fn panes_move_into_other_sessions_on_their_host_only() {
 	let mut s = session();
 	let home = s.space;

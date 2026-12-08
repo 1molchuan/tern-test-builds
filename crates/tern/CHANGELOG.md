@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 - A git control that is running stays at full brightness instead of looking dimmed like an idle disabled one
 - The Files pane no longer stays floating over your panes after you widen a narrow window, or pushes them aside after you narrow it
 - Dragging a tab (or a session in the vertical tab list) onto a shorter one beside it now moves it there instead of snapping back
+- Blocks dropped onto a tab, or moved there with Move pane to tab…, fill it in even rows like new blocks instead of each halving the last one
 - Symbols such as ✗ in Mermaid diagrams and SVG figures no longer draw as boxes, and a label holding one such as ✓ keeps the interface font instead of switching font
 - SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
 - SVG images colored with theme colors such as `var(--fg)` or `var(--accent)`, like the pictures in omp's questions, draw in the theme's colors instead of black, also when opened large

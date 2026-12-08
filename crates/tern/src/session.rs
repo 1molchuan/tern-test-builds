@@ -2224,13 +2224,14 @@ impl Session {
 		self.open_split(focus, pane, None);
 	}
 
-	/// Where automatic placement puts a new pane in the active tab, focused
-	/// on leaf `focus`: joining `focus`'s row or column when
+	/// Where automatic placement puts a new pane in leaf `focus`'s tab,
+	/// focused on `focus`: joining `focus`'s row or column when
 	/// [`Settings::new_splits`] picks a side, else [`Node::placement`] with
 	/// [`ROOM`] at the interface's zoom (right of `focus` until the view
 	/// first measures the stage).
 	fn placement(&self, focus: u64) -> Placement {
-		match (self.settings.new_splits, self.tab()) {
+		let tab = self.tab_of(focus).map(|at| &self.tabs[at]);
+		match (self.settings.new_splits, tab) {
 			(SplitDir::Right, _) => Placement::Join(focus, Axis::Row),
 			(SplitDir::Below, _) => Placement::Join(focus, Axis::Column),
 			(SplitDir::Auto, Some(tab)) if self.stage_size.w > 1.0 => {
@@ -3480,8 +3481,9 @@ impl Session {
 	}
 
 	/// Moves pane `pane` (a block or a parked pane) into tab `index` (of any
-	/// session), beside that tab's focused pane on its right. False when it
-	/// is already there, or the tab is on another host (which toasts why).
+	/// session), where automatic placement puts a block opened beside that
+	/// tab's focused pane ([`Self::placement`]). False when it is already
+	/// there, or the tab is on another host (which toasts why).
 	pub fn move_pane_to_tab(&mut self, pane: u64, index: usize) -> bool {
 		let Some((target, space)) = self
 			.tabs
@@ -3491,9 +3493,23 @@ impl Session {
 		else {
 			return false;
 		};
-		(self.tab_of(pane).is_some() || self.parked(pane))
-			&& !self.off_host(pane, space)
-			&& self.move_pane(pane, target, Place::Edge(Dir::Right))
+		if (self.tab_of(pane).is_none() && !self.parked(pane))
+			|| self.off_host(pane, space)
+			|| !self.move_pane(pane, target, Place::Edge(Dir::Right))
+		{
+			return false;
+		}
+		// Split off `target` (not laid on a plane): placed again by the rules.
+		if let Some(at) = self
+			.tab_of(pane)
+			.filter(|&at| self.tabs[at].root.contains(pane))
+		{
+			self.tabs[at].root.remove(pane);
+			let place = self.placement(target);
+			let split = self.id_on(hosts::host_of(pane));
+			self.tabs[at].root.place(place, pane, split);
+		}
+		true
 	}
 
 	/// Moves pane `pane` out into a tab of its own in its session (with its
