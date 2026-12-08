@@ -15,92 +15,78 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Slide an image up or down to close the image viewer: drag it, or swipe with two fingers on the trackpad
-- Accepted `tern remote doctor HOST --punch` as well as `--punch HOST`
-- Native stylesheets can use images as masks, position fitted images, and use logical sizes and spacing that follow the writing direction
+- Close the image viewer by sliding the image up or down, with a drag or a two-finger swipe
+- Plugin stylesheets can use mask images, `object-position`, and logical sizes and spacing
+- `tern remote doctor` takes `--punch` before or after the host
 
 #### omp & agent chats
 
-- The Work Tape breaks a shell command that ran several programs into them: under its step, each program's command, a bar showing when in the step it ran, how long it took and whether it failed, the one at the time cursor marked; click one to move the cursor there. Its block on the lane shows a tick where each ran (needs the latest omp)
+- The Work Tape splits a shell step into the programs it ran, each with its timing and whether it failed; click one to move the time cursor there (needs the latest omp)
 
 ### Changed
 
-- A running Write it spins on the control that started it — Commit when it generates an empty form's message, else Write it
-- The Files pane's views no longer drop when the pointer rests on the pane; they wait for a click on the folder's name
-- Tab numbers show only once ⌥ (Alt on PCs) has been held alone for half a second, so chords such as ⌃⌥⇧ no longer flash them
-- `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
-- Clicking a file in the Files pane's Changes view shows its diff instead of the whole file: in the tab's git block, else on its own over your panes
-- The Files pane sits on the window's glass instead of in a card of its own in Tiles and with Islands, with slightly bolder names, and the panes make room for it as it slides in instead of jumping aside
-- Pane cards in Tiles and with Islands have rounder corners
-- Scrolled into a folder, the Files pane names the folders you're in on one line at its top instead of pinning a row for each; click one to fold it
-- The Files pane's footer no longer shows the branch; the Branch widget does
-- With the widget bar on, the Files pane runs down to the window's edge beside it and the bar starts where your panes do, gliding along when the pane opens or closes
-- The Files pane's Files, Changes and Branches & tags views drop down when you click the folder's name at its top, instead of taking a row of tabs
-- The Files pane's header shows fewer buttons: New file (⌘N) and Collapse all (⌘←) are in its ⋯ menu
-- Markdown tables with paragraphs in several columns show those columns under each row, labeled by their headings, instead of squeezing them side by side; click a row's first cell to fold them
-- Markdown tables too wide to read scroll sideways with their first column kept in place, fading at the edge while columns are hidden, instead of squeezing every column to a few words a line
-- The quick terminal is one card with one edge: with Islands, its pane no longer draws a second border inside the window, and Keep as a tab and Clear sit inside the card
+- Generating a commit message spins only the button you pressed, Commit or Write it, at full brightness instead of dimmed
+- Tab numbers appear only after ⌥ (Alt on PCs) is held alone for half a second, so chords no longer flash them
+- Wide Markdown tables scroll sideways with the first column pinned, and columns of paragraphs fold under each row (click its first cell to toggle)
+- Rounder pane cards in Tiles and with Islands
+- With Islands, the quick terminal is a single card with Keep as a tab and Clear inside it
+- `tern ctl quit` run in a pane no longer quits that Tern window; pass `--control` to pick the one to quit
+
+#### Files pane
+
+- **Redesigned Files pane**: it sits on the window's glass, your panes make room as it slides in, and Files, Changes and Branches & tags drop down from the folder name at its top
+- Scrolled into a folder, one path line names the folders you're in; click one to fold it
+- Clicking a file in Changes opens its diff instead of the whole file
+- New file (⌘N) and Collapse all (⌘←) moved to the ⋯ menu, and the branch to the Branch widget
 
 #### omp & agent chats
 
-- Fold work is on by default: an agent's tool calls and thoughts group under "Worked for …", one line per step; turn it off in Settings › Agents › Chat or the palette to see every call in full
-- **Compact omp in the quick terminal**: Summon grows from the composer to your latest exchange; click the earlier-turns pill for history
-- In Summon and small terminal panes, the model menu, completions and context breakdown show two or three rows at a time; scroll to see the rest
+- **Compact omp in the quick terminal**: Summon grows from the composer to your latest exchange; the earlier-turns pill opens the history
+- Fold work is on by default: tool calls and thoughts group under "Worked for …"; turn it off in Settings › Agents › Chat
+- In Summon and small panes, the model menu, completions and context breakdown show a few rows and scroll
 
 #### iOS & Android
 
-- **Richer Live Activities**: Lock Screen and Dynamic Island cards now show model provider badges, per-agent progress, subagents and token counts, summarized questions with direct option buttons, and finished-turn receipts (diff stats, duration, tokens and cost)
-- The drawer on iPhone fits more of each tab's title: a running tab shows how long it has run in place of the running chip, and the header drops its host and running counts
+- **Richer Live Activities**: the Lock Screen and Dynamic Island show each agent's progress, subagents and tokens, answer questions with a tap, and sum up finished turns
+- The iPhone drawer fits more of each tab's title, with a running tab's elapsed time in place of its chip
 
 #### Windows
 
-- New panes run PowerShell 7 when it's installed (else Windows PowerShell), and PowerShell starts without your `$PROFILE` scripts
+- New panes run PowerShell 7 when it's installed, and PowerShell skips your `$PROFILE` scripts
 
 ### Fixed
 
-- A git control that is running stays at full brightness instead of looking dimmed like an idle disabled one
-- The Files pane no longer stays floating over your panes after you widen a narrow window, or pushes them aside after you narrow it
-- Dragging a tab (or a session in the vertical tab list) onto a shorter one beside it now moves it there instead of snapping back
-- Blocks dropped onto a tab, or moved there with Move pane to tab…, fill it in even rows like new blocks instead of each halving the last one
-- Symbols such as ✗ in Mermaid diagrams and SVG figures no longer draw as boxes, and a label holding one such as ✓ keeps the interface font instead of switching font
-- SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
-- SVG images colored with theme colors such as `var(--fg)` or `var(--accent)`, like the pictures in omp's questions, draw in the theme's colors instead of black, also when opened large
-- SVG figures and images draw more of what browsers draw: text on a path, text stretched to a length, variable-font settings, color emoji, sized symbols and more filter effects
-- An AI usage card's account rows no longer spill a long limit name such as Retry-after out of the card
-- A browser picture in picture, such as one an agent opens, no longer stays half drawn after it appears: its page on one side, the "New page" card on the other
+- Resizing the window no longer leaves the Files pane floating over your panes or pushing them aside
+- Dragging a tab onto a shorter one beside it moves it there instead of snapping back
+- Panes dropped or moved into a tab fill it in even rows instead of each halving the last
+- SVG images and Mermaid diagrams draw closer to a browser: symbols such as ✓ no longer show as boxes, plugin styles and filters apply, and theme colors no longer turn black
+- Long limit names no longer spill out of AI usage cards
+- A browser's picture in picture no longer shows up half drawn
+- Parked pane previews on large windows show the chat full size and centered
 
 #### omp & agent chats
 
-- Questions starting with an emoji no longer crash the session daemon
-- Resumed agent chats and shell commands restored after a restart are tracked again, so stopping one updates the prompt and brings it back on the next restore
-- Long chats hitch less when switching conversations or scrolling into replies with formatted text and folded work
-- The tray's done count includes every agent folded into its "N done" card instead of counting that card as one (needs the latest omp)
-- The `@` list and other pickers by the composer shrink to the rows left as you type or switch scope instead of keeping empty space below them
-- A picture opened from the ones under "Working" steps through all of them with ← and →, not only those from the same read
+- Questions starting with an emoji no longer crash Tern's background service
+- Chats and commands resumed after a restart are tracked again: stopping one updates the prompt, and one still running comes back after the next restart
+- Long chats hitch less when switching conversations or scrolling
+- The tray's "N done" card counts every agent in it (needs the latest omp)
+- The `@` list and other composer pickers shrink as you type instead of leaving empty space
+- ← and → step through every picture under "Working", not only those from the same read
 
 #### iOS & Android
 
-- Notification banners on iPhone show whole under the status bar instead of half hidden behind the clock and Dynamic Island
-- Notification banners on iPhone keep following your finger after a long press opens their menu, go away with a quick flick up, and no longer time out while you hold them
-- Holding the space bar and sliding moves the cursor in a chat's composer and other text fields on iPhone and iPad
-- A long draft scrolled back in a chat's composer no longer jumps down to the cursor when the keyboard changes height
-- The `@`, `^` and `#` suggestions in a chat on iPhone sit above the composer instead of over it, a tap inserts one, and they look as on the Mac: the chosen row highlighted, categories as icon buttons
-- The ⋯ sheet on iPhone names a tab once and its header no longer runs into Done or the rows under it
-- Turning an iPhone to landscape and back no longer leaves a gap under a chat's composer until you tap it
-- Holding a chat's composer on iPhone raises its agents in one motion, as wide as the composer, instead of showing them, folding and rising again
-- The + in a chat's composer on iPhone is bigger and opens its menu on the first tap, even at its edges
-- Git on iPhone shows every commit's subject in repositories with many branches, instead of the graph's lanes pushing them off the screen
-- Git's commit and branch pages on iPhone fit their action buttons instead of piling them on each other, and a long message fades into Show more
-- Git's Changes page on iPhone no longer lays the commit bar over the files under it, and a file's diff waits for its changes instead of showing the file without them
+- iPhone notification banners show fully below the status bar, follow your finger after a long press, flick away, and no longer time out while held
+- Holding the space bar and sliding moves the cursor in text fields on iPhone and iPad
+- In an iPhone chat, the `@`, `^` and `#` suggestions sit above the composer, insert on tap and look as on the Mac
+- The + in an iPhone chat's composer is bigger and opens on the first tap, and holding the composer raises its agents in one motion
+- An iPhone chat's composer no longer leaves a gap after rotating, or jumps a long draft when the keyboard resizes
+- The ⋯ sheet on iPhone names a tab once, and its header no longer overlaps Done
+- Git on iPhone: commit subjects stay on screen, buttons no longer pile up, the commit bar no longer covers the changes, and diffs no longer open without them
 
 #### macOS
 
-- Force-quitting Tern no longer closes shells and agent chats that were restored while an older daemon was still waiting for programs from an earlier restart
-- Programs that keep running through an update or restart no longer lose Local Network, Full Disk Access and Tern's other permissions
-
-#### Parked panes
-
-- The preview of a parked pane on a large window shows its chat at full size and centered, instead of shrunk into a corner with empty space beside and below it
+- Force-quitting Tern no longer closes shells and agent chats restored after an earlier restart
+- Programs running through an update or restart keep Tern's permissions, such as Full Disk Access and Local Network
 
 ## 0.9.44
 
