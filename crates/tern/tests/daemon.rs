@@ -408,6 +408,28 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	}
 }
 
+/// Queries the peer process id serving `socket` via `LOCAL_PEERPID`.
+#[cfg(target_os = "macos")]
+fn socket_peer_pid(socket: &Path) -> Option<u32> {
+	use std::os::{fd::AsRawFd as _, unix::net::UnixStream};
+
+	let stream = UnixStream::connect(socket).ok()?;
+	let mut pid: libc::pid_t = 0;
+	let mut len = libc::socklen_t::try_from(size_of::<libc::pid_t>()).ok()?;
+	// SAFETY: `stream` is a live connected Unix socket and `pid` has `len`
+	// writable bytes for `LOCAL_PEERPID`.
+	let ok = unsafe {
+		libc::getsockopt(
+			stream.as_raw_fd(),
+			libc::SOL_LOCAL,
+			libc::LOCAL_PEERPID,
+			(&raw mut pid).cast(),
+			&raw mut len,
+		)
+	};
+	(ok == 0 && pid > 0).then(|| u32::try_from(pid).ok()).flatten()
+}
+
 /// When a handed-on successor crashes while the old macOS reaper is still
 /// holding its handed-on programs, sending `SIGUSR1` to the reaper spawns a
 /// replacement daemon that serves the socket and restores saved panes while the
@@ -419,18 +441,16 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	let _stops = StopsServing(&d.socket);
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
-	let mut term = client.spawn(pane(id, "/bin/sh", &["-c", "sleep 60"]), Config::default());
-	let program = eventually("the program's pid", || {
-		let pid = client
-			.inspect()
-			.ok()?
-			.panes
-			.iter()
-			.find(|p| p.pane == id)?
-			.pid?;
-		let kids = stencil_tern::daemon::process::descendants(pid);
-		kids.into_iter().last().or(Some(pid))
-	});
+	let mut term = client.spawn(
+		pane(id, "/bin/sh", &["-c", "echo \"pid $$\"; exec sleep 60"]),
+		Config::default(),
+	);
+	let text = wait_for(&mut term, "the program's pid", |t| t.contains("pid "));
+	let program: u32 = text
+		.lines()
+		.find_map(|l| l.trim().strip_prefix("pid "))
+		.and_then(|pid| pid.trim().parse().ok())
+		.expect("the program's pid");
 	client
 		.upgrade(&checkout::tern(), Handover::Successor)
 		.expect("the daemon hands itself on");
@@ -439,7 +459,9 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	eventually("reaper drops descriptors and writes spawn mark", || {
 		(descriptors_above_stdio(old).is_empty() && spawn_mark.is_file()).then_some(())
 	});
-	let successor = eventually("successor daemon pid", || client.daemon_pid());
+	let successor = eventually("successor daemon pid", || {
+		socket_peer_pid(&d.socket).filter(|&p| p != old)
+	});
 	drop(term);
 	drop(client);
 
@@ -451,7 +473,9 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	// SAFETY: `old` is our live reaper process with a `SIGUSR1` handler.
 	assert_eq!(unsafe { libc::kill(libc::pid_t::try_from(old).expect("pid"), libc::SIGUSR1) }, 0);
 	let (replacement, _) = connect(&d.socket);
-	let new_pid = eventually("replacement daemon pid", || replacement.daemon_pid());
+	let new_pid = eventually("replacement daemon pid", || {
+		socket_peer_pid(&d.socket).filter(|&p| p != old && p != successor)
+	});
 	assert_ne!(new_pid, old);
 	assert_ne!(new_pid, successor);
 	drop(replacement);
