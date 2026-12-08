@@ -1762,6 +1762,29 @@ fn a_flow_surface_never_owns_the_pane_and_outlives_the_prompt() {
 }
 
 #[test]
+fn behind_a_conpty_a_flow_surface_takes_the_blank_row_left_for_it() {
+	// The `ConPTY` keeps a screen of its own that never sees a row this
+	// screen adds and writes at that screen's rows: the program leaves a
+	// blank row (`tern ask` under Windows), which the anchor takes, moving
+	// nothing, so PowerShell's prompt after `?` lands under the surface.
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(b"\x1b[?9001htop\r\n$ ? why\r\n\r\n");
+	s.feed(&msg("o", &json!({"id": "s1", "mode": "flow"})));
+	let key = key_of(&s);
+	assert_eq!(s.cursor_cell(), Some((3, 0)), "the cursor stays");
+	assert_eq!(s.anchors(), vec![(2, key)]);
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	// It repaints a row above and puts the prompt on its cursor's row.
+	s.feed(b"\x1b[1;1Htop\x1b[4;1H\x1b]133;A\x07PS> ");
+	assert_eq!(rows_of(&s)[..4], ["top", "$ ? why", "", "PS>"]);
+	assert_eq!(s.anchors(), vec![(2, key)]);
+	// With no blank row left for it the cursor moves below the anchor.
+	s.feed(b"\r\n$ x\r\n");
+	s.feed(&msg("o", &json!({"id": "s2", "mode": "flow"})));
+	assert_eq!(s.cursor_cell(), Some((6, 0)));
+}
+
+#[test]
 fn flow_surfaces_replace_only_each_other_and_need_the_main_screen() {
 	let mut s = screen(20, 12, 100, crate::SURFACE_BUDGET);
 	s.feed(&msg("o", &json!({"id": "s1"})));

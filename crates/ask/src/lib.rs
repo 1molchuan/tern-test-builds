@@ -218,6 +218,11 @@ fn tsp(
 	} else {
 		format!("? {question}")
 	};
+	// The row Tern anchors the surface on. Under Windows a `ConPTY` keeps a
+	// screen of its own that would never see a row Tern added for it and
+	// would put the shell's next prompt on it, under the surface.
+	#[cfg(windows)]
+	session.write_raw(b"\r\n")?;
 	let sf = session.open(
 		SurfaceOptions::flow()
 			.role("ask")

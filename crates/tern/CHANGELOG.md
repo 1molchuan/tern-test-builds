@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- After a `?` answer in PowerShell, the next prompt shows below the answer card instead of hidden under it
+
 ## 0.9.45
 
 ### Added

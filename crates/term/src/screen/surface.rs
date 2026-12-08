@@ -697,12 +697,20 @@ impl Screen {
 		if mode != SurfaceMode::Block {
 			self.crash_close(buffer, mode);
 		}
-		if restored.is_none() && matches!(mode, SurfaceMode::Inline | SurfaceMode::Flow) {
-			let anchored = self.anchor_inline(key);
-			// Only a program's session gives the shell its cursor back: a
-			// flow surface is output that stays.
-			if mode == SurfaceMode::Inline {
-				self.tsp.inline_undo = Some((key, anchored));
+		if restored.is_none() {
+			match mode {
+				// Only a program's session gives the shell its cursor back: a
+				// flow surface is output that stays.
+				SurfaceMode::Inline => {
+					let anchored = self.anchor_inline(key);
+					self.tsp.inline_undo = Some((key, anchored));
+				},
+				SurfaceMode::Flow => {
+					if !(self.behind_conpty() && self.anchor_above_cursor(key)) {
+						self.anchor_inline(key);
+					}
+				},
+				SurfaceMode::Screen | SurfaceMode::Block => {},
 			}
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
@@ -1022,13 +1030,7 @@ impl Screen {
 	pub(super) fn anchor_inline(&mut self, key: SurfaceId) -> Anchored {
 		let cursor = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
 		let start = self.scroll.pushed;
-		let row = self.cursor.row;
-		let occupied = self.cursor.col > 0
-			|| self.cursor.wrap_pending
-			|| self.grid[row].surface.is_some()
-			|| self.grid[row].bar.is_some()
-			|| self.grid[row].cells().iter().any(|c| !c.is_blank());
-		if occupied {
+		if !self.cursor_at_blank_row() {
 			self.control(b'\r');
 			self.index();
 		}
@@ -1053,6 +1055,39 @@ impl Screen {
 			pushed: self.scroll.pushed,
 			size: (self.cols, self.rows),
 		}
+	}
+
+	/// Anchors flow surface `key` behind a `ConPTY` on the blank row above
+	/// the cursor, moving nothing. A `ConPTY` keeps a screen of its own that
+	/// never sees a row this screen adds and writes at that screen's rows
+	/// (PowerShell's prompt after `?`, `Write-Progress` restoring what it
+	/// covered), so its program leaves a blank row for the anchor (`tern ask`
+	/// under Windows ends one before it opens its surface) and both screens
+	/// keep the same rows. False, anchoring nothing, unless the cursor starts
+	/// a blank row under another.
+	fn anchor_above_cursor(&mut self, key: SurfaceId) -> bool {
+		let Some(above) = self.cursor.row.checked_sub(1) else {
+			return false;
+		};
+		if !self.cursor_at_blank_row() || !holds_nothing(&self.grid[above]) {
+			return false;
+		}
+		self.clear_selection_on_line(above);
+		let mut line = self.default_line();
+		line.surface = Some(key);
+		self.grid[above] = line;
+		if let Some(row) = above.checked_sub(1) {
+			self.grid[row].wrapped = false;
+		}
+		true
+	}
+
+	/// Whether the cursor starts a row that [`holds_nothing`], with no wrap
+	/// pending onto it.
+	fn cursor_at_blank_row(&self) -> bool {
+		self.cursor.col == 0
+			&& !self.cursor.wrap_pending
+			&& holds_nothing(&self.grid[self.cursor.row])
 	}
 
 	/// Whether the grid still holds `anchored` as [`Screen::anchor_inline`]
@@ -1533,6 +1568,11 @@ impl Screen {
 		}
 		self.lens_restored(resume);
 	}
+}
+
+/// Whether `line` holds nothing: no text, anchor or prompt bar.
+fn holds_nothing(line: &Line) -> bool {
+	line.surface.is_none() && line.bar.is_none() && line.cells().iter().all(|c| c.is_blank())
 }
 
 /// What [`Screen::anchor_inline`] replaced, so a lens block that aborts or
