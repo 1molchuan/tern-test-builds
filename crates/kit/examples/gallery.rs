@@ -288,10 +288,10 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
 
-	let doc_src = include_str!("../../../assets/seeds/auth-architecture.md");
+	let doc_src = include_str!("seeds/auth-architecture.md");
 	let tiles = [
-		include_str!("../../../assets/seeds/request-flow.mmd"),
-		include_str!("../../../assets/seeds/session-lifecycle.mmd"),
+		include_str!("seeds/request-flow.mmd"),
+		include_str!("seeds/session-lifecycle.mmd"),
 	];
 
 	let body = ui.body();
