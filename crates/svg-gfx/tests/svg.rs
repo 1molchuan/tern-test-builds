@@ -580,16 +580,17 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 /// surface normals per device pixel. No case sets `kernelUnitLength`, which
 /// Chrome ignores.
 const SPATIAL_FILTERS: &[FilterCase] = &[
-	// Measured max/mean: 1× 1/0.05, 2× 1/0.05.
-	filter_case!("spatial-dilate", 3, 0.11),
+	// Measured max/mean: 1× 1/0.05, 2× 1/0.05; lavapipe 1× 1/0.14, 2× 1/0.14,
+	// from blends landing exactly between two 8-bit values.
+	filter_case!("spatial-dilate", 3, 0.17),
 	// Measured max/mean: 1× 1/0.03, 2× 1/0.03.
 	filter_case!("spatial-erode", 3, 0.08),
 	// Measured max/mean: 1× 10/1.75, 2× 10/1.70.
 	filter_case!("spatial-convolve-none", 12, 2.07),
 	// Measured max/mean: 1× 2/0.69, 2× 2/0.71.
 	filter_case!("spatial-convolve-duplicate", 4, 0.87),
-	// Measured max/mean: 1× 1/0.05, 2× 1/0.05.
-	filter_case!("spatial-convolve-wrap", 3, 0.11),
+	// Measured max/mean: 1× 1/0.05, 2× 1/0.05; lavapipe 1× 1/0.12, 2× 1/0.12.
+	filter_case!("spatial-convolve-wrap", 3, 0.16),
 	// Measured max/mean: 1× 1/0.09, 2× 1/0.07.
 	filter_case!("spatial-convolve-mirror", 3, 0.16),
 	// Measured max/mean: 1× 1/0.04, 2× 55/0.87.
