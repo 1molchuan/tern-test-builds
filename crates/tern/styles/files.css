@@ -162,15 +162,14 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 	}
 }
 
-/* ---------- header: root · host · tools (shown on hover, so keyboard use keeps the whole name) */
-/* the tools overlay the header's right end (.ft-tools): at rest the name keeps all but the Hide button's room (and a
-   pressed pin's, .pinned); on hover the rest fade in beside it with opacity alone. The title gives them their room
-   and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t stays whole;
-   view/files/mod.rs name_tail): --ft-tl is how far before the title's end the tools start (their lead-in, then
-   the first button). The sums are of the tools' own sizes: a button and the gap after it (--ft-hs), the overlay's
-   inset from the header's end and its lead-in; --ft-kept counts the buttons shown at rest (Hide, and a pressed
-   pin), --ft-rv those that fade in beside them (pin, new, collapse and More; More alone in a narrow pane) and
-   --ft-pb the plugins' (.ft-plugins) */
+/* ---------- header: title (glyph · root · host) · tools (shown on hover, so keyboard use keeps the whole name) */
+/* the tools overlay the header's right end (.ft-tools): at rest the title keeps all but the Hide button's room (and a
+   pressed pin's, .pinned); on hover the rest fade in beside it with opacity alone. The header's padding gives them
+   their room and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t
+   stays whole; view/files/mod.rs name_tail). The sums are of the tools' own sizes: a button and the gap after it
+   (--ft-hs) and the overlay's inset from the header's end (--ft-he, which the title keeps at its start too);
+   --ft-kept counts the buttons shown at rest (Hide, and a pressed pin), --ft-rv those that fade in beside them (pin
+   and More; More alone in a narrow pane) and --ft-pb the plugins' (.ft-plugins) */
 .ft-head {
 	--ft-hb: 26px;
 	--ft-hg: 7px;
@@ -178,20 +177,26 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 	--ft-he: 6px;
 	--ft-hl: 18px;
 	--ft-kept: 1;
-	--ft-rv: 4;
-	--ft-tl: calc(var(--ft-hl) - var(--ft-hg) + (var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs));
+	--ft-rv: 2;
 	position: relative;
 	height: 40px;
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: var(--ft-hg);
-	padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 12px;
+	padding: 0 calc(var(--ft-he) + var(--ft-kept) * var(--ft-hs)) 0 var(--ft-he);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	min-width: 0;
+	/* the title ends a gap before the first tool: the room comes at once and goes only when the tools have faded
+	   (.15s), so the two never overlap */
+	transition: padding-right 0s 0.15s;
+	.ft:hover &,
+	&:focus-within {
+		padding-right: calc(var(--ft-he) + (var(--ft-kept) + var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs));
+		transition: padding-right 0s;
+	}
 	&.pinned {
 		--ft-kept: 2;
-		--ft-rv: 3;
+		--ft-rv: 1;
 	}
 	.ft.narrow & {
 		--ft-rv: 1;
@@ -264,19 +269,38 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 }
+/* the title, as wide as what it holds: in a git checkout the views' door (view/files/switch.rs), a chevron after
+   the name and a plate on hover; outside one a label ([disabled], no aria-haspopup) */
 .ft-title {
-	flex: 1;
+	flex: 0 1 auto;
 	min-width: 0;
+	height: var(--ft-hb);
 	display: flex;
 	align-items: center;
 	gap: 7px;
-	/* the tools' room, less their lead-in: the name ends 8px before the first button. It gives the room at once
-	   and takes it back only when the tools have faded (.15s), so the two never overlap */
-	transition: padding-right 0s 0.15s;
-	.ft:hover &,
-	.ft-head:focus-within & {
-		padding-right: calc(var(--ft-tl) - var(--ft-hl) + 8px);
-		transition: padding-right 0s;
+	/* the chevron's drawing brings the 3px more the end needs to match the start */
+	padding: 0 3px 0 6px;
+	border-radius: 6px;
+	transition: background 0.15s var(--ease);
+	&[aria-haspopup] {
+		&:hover {
+			background: var(--l1);
+			transition: background 0s;
+		}
+		.ft-tc {
+			display: flex;
+		}
+	}
+}
+/* the chevron sits as close to the name as the glyph does: its drawing leaves 3px of air either side */
+.ft-tc {
+	display: none;
+	flex: none;
+	margin-left: -3px;
+	color: var(--t3);
+	.ico {
+		width: 12px;
+		height: 12px;
 	}
 }
 .ft-tools {
@@ -378,14 +402,13 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 }
 
 /* ---------- views: Files · Changes · Branches & tags (view/files/switch.rs), offered only in a git checkout (.on). They
-   drop out of the header's Hide button as one body with it (.open on both): the button takes the body's face and squares
-   its foot, and the column hangs from it, right-aligned, its corner under the button square and a concave shoulder
-   joining the two (-stencil-bridge). The column unrolls downward as its rows arrive one after another; it folds back
-   faster, the rows together. A git tab's body (.ft-tab, styled by git-inspector.css and the Refs tab's sheet) lies over
-   the tree, which stays laid out but hidden (rows and scroll survive the switch); the tree's header tools and filter are
-   the Files tab's */
-.ft .ft-hide.open {
-	color: var(--t1);
+   drop out of the header's title as one body with it (.open on both): the title takes the body's face and squares its
+   foot, and the column hangs from it, left-aligned, its corner under the title square and a concave shoulder joining
+   the two where either is wider (-stencil-bridge). The column unrolls downward as its rows arrive one after another; it
+   folds back faster, the rows together. A git tab's body (.ft-tab, styled by git-inspector.css and the Refs tab's
+   sheet) lies over the tree, which stays laid out but hidden (rows and scroll survive the switch); the tree's header
+   tools and filter are the Files tab's */
+.ft .ft-title.open {
 	background: var(--pop-face);
 	border-radius: 6px 6px 0 0;
 	-stencil-bridge: bridge(--ft-views bottom 6px 2px);
@@ -394,13 +417,13 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 	position: absolute;
 	z-index: 20;
 	top: calc(50% + var(--ft-hb) / 2);
-	right: var(--ft-he);
+	left: var(--ft-he);
 	display: none;
 	flex-direction: column;
 	gap: 1px;
 	min-width: 176px;
 	padding: 4px;
-	border-radius: 7px 0 7px 7px;
+	border-radius: 0 7px 7px 7px;
 	background: var(--pop-face);
 	box-shadow:
 		0 12px 28px -12px rgb(0 0 0/45%),

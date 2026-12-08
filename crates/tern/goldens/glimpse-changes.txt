@@ -3,7 +3,7 @@
 ready
 files fixture git
 ready
-click .ft-hide right
+click .ft-title
 wait 400
 click ".ft-views .ft-view:nth-child(2)"
 git wait

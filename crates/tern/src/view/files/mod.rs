@@ -11,7 +11,7 @@
 //! Tabs: **Files** (the tree), **Changes** (the working tree's staging
 //! lists and commit composer, [`crate::view::git::changes`]) and **Refs**
 //! (the ref digest, [`crate::view::git::refs`]). They drop down from the
-//! header's Hide button ([`switch`]) only while the pane follows a git
+//! header's title ([`switch`]) only while the pane follows a git
 //! checkout ([`crate::view::git::focused_root`]);
 //! the chosen tab is kept ([`filetree::FilesTab`]). A git tab's body lies
 //! over the tree, which stays laid out (hidden, not removed), so coming
@@ -22,8 +22,10 @@
 //!
 //! ```text
 //! nav.ft[aria-label=Files]   (.t-changes / .t-refs: that tab shows)
-//!   header.ft-head  glyph · root name · host chip · pin · new file · collapse · more · hide
-//!     div.ft-views[role=tablist]  Files · Changes · Branches & tags, dropped from hide ([`switch`])
+//!   header.ft-head
+//!     button.ft-title  glyph · root name · host chip · chevron (the views' door, [`switch`])
+//!     div.ft-tools     pin · plugins · more (new file, collapse all, …) · hide
+//!     div.ft-views[role=tablist]  Files · Changes · Branches & tags, dropped from the title
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
 //!   div.ft-main                 a retained fragment ([`sync_retention`])
 //!     div.ft-body[role=tree]   the scroller: div.rows virtual container (rows.rs)
@@ -90,9 +92,9 @@ use crate::{
 /// Below this stage width (px) the pane overlays the stage instead of
 /// pushing it.
 const NARROW: f32 = 480.0;
-/// Below this pane width (px) the header's tools that the More menu also
-/// holds (pin, new file, collapse all) hide, so the name keeps room.
-const NARROW_HEAD: u16 = 248;
+/// Below this pane width (px) the header's pin, which the More menu also
+/// holds, hides, so the name keeps room beside More and Hide.
+const NARROW_HEAD: u16 = 182;
 /// How long the pane's slide takes (ms): the stage's panes give way or grow
 /// back over it too.
 const SLIDE_MS: f64 = 280.0;
@@ -159,14 +161,12 @@ pub struct TreeView {
 	pub root:     NodeId,
 	/// The header's folder glyph.
 	glyph:        NodeId,
-	/// The views' column under the Hide button (`role=tablist`).
+	/// The views' column under the title (`role=tablist`).
 	tabs:         NodeId,
 	/// Its Files, Changes and Refs rows.
 	tab_buttons:  [NodeId; 3],
-	/// The Hide button, the views' door.
-	hide:         NodeId,
-	/// The view switcher.
-	switch:       switch::Switch,
+	/// The header's title (glyph, name, host chip), the views' door.
+	title:        NodeId,
 	/// The Changes tab's body.
 	changes:      NodeId,
 	/// The Refs tab's body.
@@ -371,14 +371,9 @@ fn sync_tabs(app: &mut Tern) {
 	let had_focus = has_focus(app);
 	app.tree.tab_shown = Some(shown);
 	let t = &app.tree;
-	let (root, tabs, buttons, hide) = (t.root, t.tabs, t.tab_buttons, t.hide);
+	let (root, tabs, buttons) = (t.root, t.tabs, t.tab_buttons);
+	switch::offer(app, repo);
 	let ui = &mut app.ui;
-	ui.toggle_class(tabs, "on", repo);
-	if repo {
-		ui.set_attr(hide, "aria-haspopup", "true");
-	} else {
-		ui.remove_attr(hide, "aria-haspopup");
-	}
 	for (button, of) in buttons.into_iter().zip(TABS) {
 		let on = of == shown.0;
 		ui.toggle_class(button, "on", on);
@@ -387,9 +382,6 @@ fn sync_tabs(app: &mut Tern) {
 	stencil_kit::focus::rove(ui, tabs);
 	ui.toggle_class(root, "t-changes", shown.0 == FilesTab::Changes);
 	ui.toggle_class(root, "t-refs", shown.0 == FilesTab::Refs);
-	if !repo {
-		switch::fold(app);
-	}
 	// Focus stays in the pane, on the tab now shown (on the views while
 	// their arrows move through them).
 	let on_views = app
@@ -421,22 +413,20 @@ fn mount(app: &mut Tern) {
 	let r = ui!(ui, stage =>
 		<nav class="ft" aria-label={stencil_i18n::tr!("files_carly.files_mod.files")}>
 			<header ref=head class="ft-head">
-				<span ref=glyph class="ft-gl" aria-hidden="true"><i:folder/></span>
-				<span class="ft-title">
+				<button ref=title class="ft-title" type="button" disabled="true"
+					on:click={|app: &mut Tern, _| switch::toggle(app)}>
+					<span ref=glyph class="ft-gl" aria-hidden="true"><i:folder/></span>
 					<span ref=name class="ft-name"/>
 					<span ref=host class="ft-host"/>
-				</span>
+					<span class="ft-tc" aria-hidden="true"><i:chev/></span>
+				</button>
 				<div class="ft-tools">
 					<button ref=pin class="icon-btn ft-hb ft-rv ft-opt" aria-pressed="false" title={stencil_i18n::tr!("files_carly.files_mod.pin_this_folder")} aria-label={stencil_i18n::tr!("files_carly.files_mod.pin_folder")}
 						on:click={|app: &mut Tern, _| toggle_pin(app)}><i:pin/></button>
-					<button class="icon-btn ft-hb ft-rv ft-opt" title={stencil_i18n::tr!("files_carly.files_mod.new_file_n")} aria-label={stencil_i18n::tr!("files_carly.files_mod.new_file")}
-						on:click={|app: &mut Tern, _| ops::new_entry(app, false)}><i:file-plus/></button>
-					<button class="icon-btn ft-hb ft-rv ft-opt" title={stencil_i18n::tr!("files_carly.files_mod.collapse_all")} aria-label={stencil_i18n::tr!("files_carly.files_mod.collapse_all_2")}
-						on:click={|app: &mut Tern, _| collapse_all(app)}><i:folder-minus/></button>
 					<span ref=plugins class="ft-plugins"/>
 					<button class="icon-btn ft-hb ft-rv" title={stencil_i18n::tr!("files_carly.files_mod.more")} aria-label={stencil_i18n::tr!("files_carly.files_mod.more")}
 						on:click={|app: &mut Tern, ev| menu::more(app, ev.current)}><i:more/></button>
-					<button ref=hide class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
+					<button class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label={stencil_i18n::tr!("files_carly.files_mod.hide_files")}
 						on:click={|app: &mut Tern, _| toggle(app)}><i:sidebar/></button>
 				</div>
 				<div ref=tabs class="ft-views" role="tablist" aria-label={stencil_i18n::tr!("files_carly.files_mod.files_pane")}>
@@ -481,7 +471,7 @@ fn mount(app: &mut Tern) {
 	t.glyph = r.glyph;
 	t.tabs = r.tabs;
 	t.tab_buttons = [r.t_files, r.t_changes, r.t_refs];
-	t.hide = r.hide;
+	t.title = r.title;
 	t.changes = r.changes;
 	t.refs = r.refs;
 	t.name = r.name;
@@ -1182,10 +1172,11 @@ fn sync_head(app: &mut Tern) {
 		return;
 	}
 	let t = &app.tree;
-	let (name, host, foot, meta, pin, root) = (t.name, t.host, t.foot, t.meta, t.pin, t.root);
+	let (title, name, host) = (t.title, t.name, t.host);
+	let (foot, meta, pin, root) = (t.foot, t.meta, t.pin, t.root);
 	let ui = &mut app.ui;
 	// A long name gives way in its middle (`.mid`): the head ends in the
-	// ellipsis, the tail stays whole; `title` holds all of it.
+	// ellipsis, the tail stays whole; the title's `title` holds all of it.
 	let tail = name_tail(&key.name);
 	ui.toggle_class(name, "mid", tail.is_some());
 	ui.remove_class(name, "none");
@@ -1200,7 +1191,7 @@ fn sync_head(app: &mut Tern) {
 	} else {
 		ui.set_text(name, &key.name);
 	}
-	ui.set_attr(name, "title", key.name.clone());
+	ui.set_attr(title, "title", key.name.clone());
 	// "Files · stencil": the tree says whose files it holds.
 	ui.set_attr(
 		t.body,

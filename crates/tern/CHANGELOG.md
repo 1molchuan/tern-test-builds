@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- The Files pane's views no longer drop when the pointer rests on the pane; they wait for a click on the folder's name
 - Tab numbers show only once ⌥ (Alt on PCs) has been held alone for half a second, so chords such as ⌃⌥⇧ no longer flash them
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it
 - Clicking a file in the Files pane's Changes view shows its diff instead of the whole file: in the tab's git block, else on its own over your panes
@@ -33,7 +34,8 @@ versions (`src/changelog.rs`).
 - Scrolled into a folder, the Files pane names the folders you're in on one line at its top instead of pinning a row for each; click one to fold it
 - The Files pane's footer no longer shows the branch; the Branch widget does
 - With the widget bar on, the Files pane runs down to the window's edge beside it and the bar starts where your panes do, gliding along when the pane opens or closes
-- The Files pane's Files, Changes and Branches & tags views drop down from its Hide button when you rest the pointer on it or right-click it, instead of taking a row of tabs
+- The Files pane's Files, Changes and Branches & tags views drop down when you click the folder's name at its top, instead of taking a row of tabs
+- The Files pane's header shows fewer buttons: New file (⌘N) and Collapse all (⌘←) are in its ⋯ menu
 - Markdown tables with paragraphs in several columns show those columns under each row, labeled by their headings, instead of squeezing them side by side; click a row's first cell to fold them
 - Markdown tables too wide to read scroll sideways with their first column kept in place, fading at the edge while columns are hidden, instead of squeezing every column to a few words a line
 
