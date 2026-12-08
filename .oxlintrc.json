@@ -49,7 +49,6 @@
     "**/.vinxi/**",
     "**/target/**",
     "**/.wt/**",
-    "**/.worktrees/**",
-    "research/**"
+    "**/.worktrees/**"
   ]
 }

@@ -1,8 +1,8 @@
 [workspace]
 members = ["crates/*", "sdk/rust"]
 # Patched third-party sources (see `[patch.crates-io]`) and the repo's standalone
-# crates (the poster wasm crate, research experiments) are not members.
-exclude = ["vendor/*", "packages/ui/crate", "research"]
+# crate (the poster wasm crate) are not members.
+exclude = ["vendor/*", "packages/ui/crate"]
 resolver = "3"
 
 # Members inherit every key here (`version.workspace = true`, …) and opt into

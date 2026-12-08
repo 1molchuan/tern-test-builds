@@ -34,9 +34,6 @@ __pycache__/
 /target/
 **/*.rs.bk
 
-# Session scratch — local-only
-/.plan/
-
 # Logs
 *.log
 npm-debug.log*
@@ -61,22 +58,12 @@ Thumbs.db
 # Vercel
 .vercel
 
-# Local research builds
-research/reel/target/
-
 .repowise/
 
 apps/pws/pws
 
 apps/auth/auth
 
-company/brand/ad/
-
 apps/live/live
-
-research/verb-bench/harness/measurements.duckdb
-
-research/sketch2svg/jev/.cache/
-research/sketch2svg/jev/results/
 
 crates/tern/target/

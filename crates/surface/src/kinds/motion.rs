@@ -11,8 +11,8 @@
 //!   indicator by `style`: `dots` (three pulsing dots), `braille` and
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
 //!   dot circling a ring). The starburst of a chat's working row (chat part
-//!   `working`) is the Stencil mark's Spindle loop instead
-//!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
+//!   `working`) is the Stencil mark's Spindle loop instead:
+//!   `span.sf-spindle`, painted from frames
 //!   rasterized once each and replayed every loop, also while it moves. It
 //!   repaints at 30 Hz on a grid every spinner shares, so it paints into a
 //!   fragment of its own (`Document::set_retention`, its ink within its box): a
