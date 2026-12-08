@@ -1,7 +1,8 @@
 //! powerlevel10k's icons (its `nerdfont-v3` table) and color names. Taken from
 //! powerlevel10k (internal/icons.zsh and the color table of internal/p10k.zsh,
 //! commit 8ed1f58e082e1cce85e1d69235d1a906cf3c643e; MIT license, © Ben Hilburn,
-//! Roman Perepelitsa and contributors).
+//! Roman Perepelitsa and contributors; the copyright and permission notice
+//! are reproduced in full in `shell/zsh/native-prompt-icons`).
 
 use std::borrow::Cow;
 

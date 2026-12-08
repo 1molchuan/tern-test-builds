@@ -1,5 +1,5 @@
 %YAML 1.2
-# Vendored from sublimehq/Packages@7f74b549 Rust/; replaces syntect's bundled Rust grammar, which parsed `=> <tag attr="…">` in macro args as generics and flipped string state. License: "Permission to copy, use, modify, sell and distribute this software is granted." (Packages LICENSE).
+# Vendored from sublimehq/Packages@7f74b549 Rust/; replaces syntect's bundled Rust grammar, which parsed `=> <tag attr="…">` in macro args as generics and flipped string state. MIT (Packages' Rust/LICENSE.txt; see NOTICE.md).
 ---
 # http://www.sublimetext.com/docs/3/syntax.html
 name: Rust

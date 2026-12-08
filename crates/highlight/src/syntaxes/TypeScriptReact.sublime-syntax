@@ -1,4 +1,8 @@
 %YAML 1.2
+# Vendored from sharkdp/bat@af7e2817 assets/syntaxes/02_Extra/TypsecriptReact.sublime-syntax,
+# bat's conversion of Microsoft's TypeScriptReact grammar (microsoft/TypeScript-TmLanguage, MIT, as
+# microsoft/TypeScript-Sublime-Plugin@ba45efd0 ships it, Apache-2.0); see NOTICE.md. Changed:
+# decorator names scope as `variable.annotation`.
 ---
 # http://www.sublimetext.com/docs/3/syntax.html
 name: TypeScriptReact
