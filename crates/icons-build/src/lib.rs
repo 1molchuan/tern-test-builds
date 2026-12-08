@@ -13,7 +13,7 @@
 //! ```ignore
 //! // build.rs
 //! use std::path::Path;
-//! stencil_icons_build::extend(Path::new("../icons/svg"), &[Path::new("svg")], "Icon");
+//! stencil_icons_build::extend(&[Path::new("svg")], "Icon");
 //! // lib.rs
 //! include!(concat!(env!("OUT_DIR"), "/Icon.rs"));
 //! ```
@@ -71,19 +71,24 @@ pub fn generate(svg_dirs: &[&Path], enum_name: &str, default: &str) {
 
 /// Writes `$OUT_DIR/<enum_name>.rs` for the crate to `include!`.
 ///
-/// The generated `pub enum <enum_name>` has one variant per icon in
-/// `framework_svg` (the directory stencil-icons builds from; its icons are
-/// drawn from stencil-icons' statics, not embedded again) and per `*.svg` in
-/// `svg_dirs` (embedded). Relative directories start at the calling crate.
+/// The generated `pub enum <enum_name>` has one variant per icon of
+/// stencil-icons (the `svg/` its build script names in
+/// `DEP_STENCIL_ICONS_SVG`; its icons are drawn from stencil-icons' statics,
+/// not embedded again) and per `*.svg` in `svg_dirs` (embedded). Relative
+/// directories start at the calling crate.
 ///
 /// It converts `From<stencil_icons::Icon>` and its `Default`
 /// is `stencil_icons::Icon::default()`. An app's set: one `Icon` for markup.
 ///
 /// # Panics
 ///
-/// As [`generate`]; also when one of the app's names is stencil-icons'.
-pub fn extend(framework_svg: &Path, svg_dirs: &[&Path], enum_name: &str) {
-	let base = entries(&[framework_svg]);
+/// As [`generate`]; also when one of the app's names is stencil-icons', or
+/// when the calling crate does not depend on stencil-icons (cargo then sets
+/// no `DEP_STENCIL_ICONS_SVG`).
+pub fn extend(svg_dirs: &[&Path], enum_name: &str) {
+	let framework = env::var_os("DEP_STENCIL_ICONS_SVG")
+		.expect("DEP_STENCIL_ICONS_SVG: the calling crate must depend on stencil-icons");
+	let base = entries(&[Path::new(&framework)]);
 	let own = entries(svg_dirs);
 	for e in &own {
 		assert!(
