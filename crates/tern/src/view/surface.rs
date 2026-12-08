@@ -497,7 +497,8 @@ pub enum Ask {
 	OpenRow {
 		/// The pane.
 		pane:   u64,
-		/// The row's `file://` URL.
+		/// The row's file link: a `file://` URL or a path as written
+		/// (`~/notes`).
 		target: String,
 	},
 	/// Review the pane's checkout's changes over the tab
@@ -646,17 +647,18 @@ fn media_ask(pane: u64, key: SurfaceId, out: Output) -> Option<Ask> {
 	}
 }
 
-/// The `file://` link of the row a lens's `activate` `event` names (a list's
+/// The file link of the row a lens's `activate` `event` names (a list's
 /// item node, or a table's row): the last in the row's `label` (a rename's
 /// new path), else the first anywhere in the row. `None` for any other
 /// event and a row that names no file.
 fn activated_file(doc: &stencil_term::Document, event: &Value) -> Option<String> {
-	/// The `file://` hrefs of the spans in `v`, in order.
+	/// The file hrefs of the spans in `v` in order: `file://` URLs and paths
+	/// as written (`~/notes`, [`crate::pathlink::linked`]).
 	fn files(v: &Value, out: &mut Vec<String>) {
 		match v {
 			Value::Object(o) => {
 				if let Some(href) = o.get("href").and_then(Value::as_str)
-					&& href.starts_with("file://")
+					&& (href.starts_with("file://") || crate::pathlink::linked(href).is_some())
 				{
 					out.push(href.to_owned());
 				}

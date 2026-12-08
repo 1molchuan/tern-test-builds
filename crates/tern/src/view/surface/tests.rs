@@ -127,6 +127,9 @@ fn an_activated_lens_row_names_its_file() {
 			// A rename names its new path last.
 			item("moved", json!([path("old.rs"), {"t": " → ", "s": "muted"}, path("new.rs")])),
 			item("text", json!([{"t": "no file"}])),
+			// A home path stays as written, for the pane's host to expand.
+			item("home", json!([{"t": "n.md", "s": "path", "href": "~/n.md"}])),
+			item("web", json!([{"t": "site", "href": "https://example.com/a"}])),
 		]},
 		{"id": "t", "k": "table", "p": {"rows": [
 			{"id": "r0", "cells": {"name": {"spans": [path("t.rs")]}}},
@@ -149,6 +152,8 @@ fn an_activated_lens_row_names_its_file() {
 	assert_eq!(file(ev("activate", "l", "moved")).as_deref(), Some("file:///r/new.rs"));
 	assert_eq!(file(ev("activate", "t", "r0")).as_deref(), Some("file:///r/t.rs"));
 	assert_eq!(file(ev("activate", "l", "text")), None);
+	assert_eq!(file(ev("activate", "l", "home")).as_deref(), Some("~/n.md"));
+	assert_eq!(file(ev("activate", "l", "web")), None);
 	assert_eq!(file(ev("select", "l", "plain")), None);
 	assert_eq!(file(ev("activate", "l", "gone")), None);
 }

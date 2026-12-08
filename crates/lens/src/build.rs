@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{Map, Value, json};
+use stencil_os::path::PathStyle;
 
 /// A TSP wire node.
 pub type Node = Value;
@@ -57,20 +58,45 @@ pub fn link(t: impl Into<String>, href: impl Into<String>, s: &str) -> Span {
 	out
 }
 
-/// Path `p` as a `path` span linking to its absolute `file://` URL
-/// (relative paths resolved against `cwd`; unlinked when that is unknown).
+/// Path `p` as a `path` span linking to it ([`href`]; unlinked without one).
 pub fn path(p: impl Into<String>, cwd: Option<&Path>) -> Span {
 	let p = p.into();
-	match absolute(&p, cwd).and_then(|abs| file_url(&abs, None, None)) {
+	match href(&p, cwd, None, None) {
 		Some(href) => link(p, href, "path"),
 		None => span(p, "path"),
 	}
 }
 
-/// `p` made absolute against `cwd`, `.` components dropped; `None` for
-/// `~` paths and relative paths without a `cwd`.
+/// The link of path `p`, with a `#L12C4` fragment when `line` is given: its
+/// absolute `file://` URL (a relative path resolved against `cwd`), or for a
+/// home path (`~`, `~/notes`) the path as written, percent-encoded, for the
+/// pane's host to expand (a window runs the lenses of other machines' panes
+/// too, whose home it doesn't know). `None` for `~user` paths and relative
+/// paths without a `cwd`.
+fn href(p: &str, cwd: Option<&Path>, line: Option<u32>, col: Option<u32>) -> Option<String> {
+	let mut url = match p.strip_prefix('~') {
+		Some("") => "~".to_owned(),
+		Some(rest) if rest.starts_with('/') => {
+			let mut url = stencil_os::path::file_url_of(rest.as_bytes(), PathStyle::Unix)?;
+			url.replace_range(.."file://".len(), "~");
+			url
+		},
+		Some(_) => return None,
+		None => stencil_os::path::file_url(&absolute(p, cwd)?)?,
+	};
+	if let Some(line) = line {
+		let _ = write!(url, "#L{line}");
+		if let Some(col) = col {
+			let _ = write!(url, "C{col}");
+		}
+	}
+	Some(url)
+}
+
+/// `p` made absolute against `cwd`, `.` components dropped; `None` for an
+/// empty path and relative paths without a `cwd`.
 fn absolute(p: &str, cwd: Option<&Path>) -> Option<PathBuf> {
-	if p.is_empty() || p.starts_with('~') {
+	if p.is_empty() {
 		return None;
 	}
 	let path = Path::new(p);
@@ -85,20 +111,6 @@ fn absolute(p: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 			.filter(|c| *c != Component::CurDir)
 			.collect(),
 	)
-}
-
-/// Absolute `path` as a percent-encoded `file://` URL
-/// (`stencil_os::path::file_url`), with a `#L12C4` fragment when `line`
-/// is given; `None` for a relative path.
-fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> Option<String> {
-	let mut url = stencil_os::path::file_url(path)?;
-	if let Some(line) = line {
-		let _ = write!(url, "#L{line}");
-		if let Some(col) = col {
-			let _ = write!(url, "C{col}");
-		}
-	}
-	Some(url)
 }
 
 /// A `text` node of `spans`.
@@ -774,7 +786,7 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 			(Some(l), None) => format!(":{l}"),
 			_ => String::new(),
 		};
-		let url = absolute(p, cwd).and_then(|abs| file_url(&abs, d.line, d.col));
+		let url = href(p, cwd, d.line, d.col);
 		// Under its file's section the location joins the head, its own
 		// quiet span after the message (`--t3`), never a line of its own.
 		let spans = match (grouped, url) {
@@ -962,7 +974,10 @@ mod tests {
 		assert_eq!(path("./src/a.rs", Some(cwd))["href"], "file:///work/my%20repo/src/a.rs");
 		assert_eq!(path("/etc/hosts", None)["href"], "file:///etc/hosts");
 		assert!(path("src/a.rs", None).get("href").is_none());
-		assert!(path("~/notes", Some(cwd)).get("href").is_none());
+		// Home paths stay as written for the pane's host to expand.
+		assert_eq!(path("~/my notes", Some(cwd))["href"], "~/my%20notes");
+		assert_eq!(path("~", None)["href"], "~");
+		assert!(path("~bob/notes", Some(cwd)).get("href").is_none());
 		assert_eq!(path("x", None)["s"], "path");
 	}
 
