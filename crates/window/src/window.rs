@@ -607,13 +607,16 @@ enum FrameSource {
 }
 
 /// A frame drawn while the surface held every drawable, waiting for one
-/// ([`DocWindow::present_held`]); the next refresh's frame replaces it.
+/// ([`DocWindow::present_held`]); past the refresh it was drawn for, the
+/// next frame replaces it.
 struct Held {
 	/// Its timing so far; presenting completes it.
 	sample:  perf::Sample,
 	/// Host time (s) of the refresh it was drawn in: its place among the
 	/// frame gaps.
 	at:      f64,
+	/// Host time (s) of the vsync it was drawn for ([`FrameTime::target`]).
+	target:  f64,
 	/// Whether animations asked for the frame after it.
 	more:    bool,
 	/// Whether the frame after it is wanted at the next refresh (the
@@ -1583,7 +1586,7 @@ impl<D: Doc> DocWindow<D> {
 	/// would bring the paced animations' next frame.
 	fn present_held(&mut self, host: &mut Host, held: Held) {
 		let _frame = tracing::trace_span!("present_held").entered();
-		let Held { mut sample, at, more, next, ticking, web, now } = held;
+		let Held { mut sample, at, more, next, ticking, web, now, .. } = held;
 		let scope = self.setup_scope();
 		self.present(host, web, now, FrameSource::Drawn);
 		if !self.setup_ok(host, scope) {
@@ -2101,14 +2104,16 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if !visible {
 			self.held = None;
 		}
-		// A frame still waiting when the next refresh comes is replaced by
-		// that refresh's frame, unless the document has nothing new to show
-		// (it waits on) or the frame carries native view geometry, which goes
-		// out with it. Skipping the refresh would leave the display without a
-		// new frame for it whenever the drawable comes back just after it, as
-		// it does while frames run a refresh deep.
+		// A frame waiting for a drawable presents as one comes back before
+		// the refresh it was drawn for. Past that refresh, or with none free
+		// yet, this refresh's frame replaces it, unless the document has
+		// nothing new to show. Presented right after a vsync, where a drawable
+		// comes back while frames run a refresh deep, the display would show
+		// it a refresh late and repeat the frame before it; skipping the
+		// refresh instead would leave the display nothing new for it. A frame
+		// carrying native view geometry goes out itself, with it.
 		let waiting = match self.held.take() {
-			Some(held) if !full => {
+			Some(held) if !full && (held.web || time.now < held.target) => {
 				self.present_held(host, held);
 				return;
 			},
@@ -2281,6 +2286,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					let ready = self
 						.renderer
 						.draw(&self.gpu, surface, scene, glyphs, scale, clear);
+					// A drawable that came back while it drew takes it now:
+					// it does around the vsync, as the frame starts.
+					#[cfg(any(target_os = "macos", target_os = "ios"))]
+					let full = full && !host.can_present();
 					(full && ready, FrameSource::Drawn)
 				};
 				staged = Some((web, hold, source));
@@ -2295,10 +2304,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			if drawn {
 				// Drawing this frame dropped it unshown.
 				self.perf.deferred();
-			} else {
+			} else if full {
 				self.held = Some(held);
 				#[cfg(any(target_os = "macos", target_os = "ios"))]
 				host.request_frame_when_presentable();
+			} else {
+				// Nothing newer to show: it goes out now.
+				self.present_held(host, held);
 			}
 		}
 		// Exports (`Ui::picture`) answer whether or not this frame painted:
@@ -2458,7 +2470,16 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.perf.deferred();
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			host.request_frame_when_presentable();
-			self.held = Some(Held { sample, at: time.now, more, next, ticking, web, now });
+			self.held = Some(Held {
+				sample,
+				at: time.now,
+				target: time.target,
+				more,
+				next,
+				ticking,
+				web,
+				now,
+			});
 		} else if drawn {
 			self.record(sample, time.now, more);
 			// The launch is interactive at the run loop's next turn.

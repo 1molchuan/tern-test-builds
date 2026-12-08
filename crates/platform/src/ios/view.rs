@@ -149,6 +149,10 @@ pub struct ViewIvars {
 	/// A frame skipped for want of a drawable draws when one comes back
 	/// ([`StencilView::request_frame_when_presentable`]).
 	awaiting_drawable: Cell<bool>,
+	/// When the frame of the last display-link tick shows (its target): a
+	/// drawable that comes back after it leaves the frame to the next tick
+	/// ([`StencilView::draw_skipped`]).
+	tick_target: Cell<f64>,
 	/// Pending `request_frame_after` timer.
 	timer: RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
@@ -1307,6 +1311,7 @@ impl StencilView {
 			screen_hz: Cell::new(60.0),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
+			tick_target: Cell::new(0.0),
 			timer: RefCell::new(None),
 			timer_deadline: Cell::new(0.0),
 			reported: Cell::new(None),
@@ -2704,6 +2709,7 @@ impl StencilView {
 			link.setPaused(true);
 			return;
 		}
+		iv.tick_target.set(link.targetTimestamp());
 		self.draw_requested(link, iv.awaiting_drawable.get());
 		link.setPaused(!iv.frame_requested.get());
 	}
@@ -2747,10 +2753,16 @@ impl StencilView {
 	}
 
 	/// A drawable came back for [`Self::request_frame_when_presentable`]:
-	/// runs the requested frame in the current refresh.
+	/// runs the requested frame in the current refresh. Past the refresh the
+	/// last tick drew for, the tick due right after the vsync runs it
+	/// instead, drawing anew (`App::frame` replaces a frame that waited that
+	/// long).
 	fn draw_skipped(&self) {
 		let iv = self.ivars();
 		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {
+			return;
+		}
+		if CACurrentMediaTime() >= iv.tick_target.get() {
 			return;
 		}
 		let link = iv.link.borrow().clone();

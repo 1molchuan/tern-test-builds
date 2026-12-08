@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
+- Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames (macOS)
 
 #### Windows
 
