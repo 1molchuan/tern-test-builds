@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
+
 #### Windows
 
 - After a `?` answer in PowerShell, the next prompt shows below the answer card instead of hidden under it

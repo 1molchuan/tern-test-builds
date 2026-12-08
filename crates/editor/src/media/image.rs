@@ -933,7 +933,9 @@ impl ImageView {
 						super::camera::level(cam.pose().k * dpr, 8)
 					};
 					changed = p.update(ui, now, level, &self.wake, next);
-					if let Some(due) = p.due() {
+					// A frame overdue waits for its decode, whose wake brings
+					// the tick that shows it: no frames until then.
+					if let Some(due) = p.due().filter(|&due| due > now) {
 						ui.wake_at(due);
 					}
 					backdrop = p.backdrop();

@@ -279,7 +279,9 @@ impl Document {
 	/// Asks the driver for a frame at document time `at_ms` (each request
 	/// stays until its time; [`crate::Ui::next_timer_due`] reports the
 	/// earliest): a periodic
-	/// change, like a cursor blink, without a frame on every refresh.
+	/// change, like a cursor blink, without a frame on every refresh. A
+	/// request at or before [`Self::now`] is due at once, also from the app's
+	/// tick: how a step of motion it drives (a glide) asks for the next frame.
 	pub fn wake_at(&mut self, at_ms: f64) {
 		if !self.app_wakes.contains(&at_ms) {
 			self.app_wakes.push(at_ms);
@@ -287,8 +289,9 @@ impl Document {
 		self.wake_for_motion(at_ms);
 	}
 
-	/// The earliest pending [`Self::wake_at`] request.
-	pub(crate) fn app_wake(&self) -> Option<f64> {
+	/// The earliest pending [`Self::wake_at`] request; drivers read it after
+	/// the app's tick for the requests it made at the frame's own time.
+	pub fn app_wake(&self) -> Option<f64> {
 		self.app_wakes.iter().copied().reduce(f64::min)
 	}
 

@@ -350,7 +350,9 @@ pub trait Doc: HasUi + 'static {
 	/// draws it at the next refresh the frame cap allows for [`INPUT_HOLD_MS`]
 	/// after the user's input, and on the document's motion grid otherwise,
 	/// as it does when wakes and timers come due. A change due later asks for
-	/// one then instead ([`stencil_ui::Document::wake_at`]). Ambient motion of
+	/// one then instead ([`stencil_ui::Document::wake_at`]); one asked at the
+	/// frame's own time or before is due at once, scheduled as any wake is.
+	/// Ambient motion of
 	/// its own (looping, not answering input) wakes on the document's pace
 	/// instead ([`stencil_ui::anim::FramePolicy::next_tick`]).
 	fn tick(&mut self, _now_ms: f64) -> bool {
@@ -651,7 +653,10 @@ impl FrameState {
 		// read yet (output polled after a view was ticked): the next frame's
 		// tick does.
 		let changed = app && doc.ui().generation() != before;
-		FrameTick { app, ticking, changed, check }
+		// A wake the tick asked for at or before the frame's time (the next
+		// step of a glide it drives) is due at once.
+		let due = doc.ui().app_wake().filter(|&at| app && at <= doc_now);
+		FrameTick { app, ticking, changed, check, due }
 	}
 
 	/// Advances UI time, then runs only the document stages this frame needs.
@@ -676,6 +681,11 @@ impl FrameState {
 		let generation = ui.generation();
 		ui.begin_layout_batch();
 		let scrolling = ui.advance_frame(now);
+		// The clock just took the tick's due wake as reached: it stays asked
+		// for, so the driver schedules the next frame as for any wake.
+		if let Some(at) = tick.due {
+			ui.wake_at(at);
+		}
 		if !tick.app {
 			ui.check_frame_fonts();
 		}
@@ -747,6 +757,8 @@ pub struct FrameTick {
 	/// The app's tick changed the document.
 	changed:     bool,
 	check:       bool,
+	/// A wake the tick asked for at or before the frame's time.
+	due:         Option<f64>,
 }
 
 /// Work done and follow-up needed after a document's frame update.
@@ -1027,6 +1039,8 @@ mod frame_tests {
 		calls:  u32,
 		write:  bool,
 		hover:  u32,
+		/// The tick asks for a wake this long (ms) after its frame's time.
+		wake:   Option<f64>,
 	}
 
 	impl HasUi for Probe {
@@ -1038,6 +1052,10 @@ mod frame_tests {
 	impl Doc for Probe {
 		fn tick(&mut self, _now_ms: f64) -> bool {
 			self.ticks += 1;
+			if let Some(after) = self.wake {
+				let at = self.ui.now + after;
+				self.ui.wake_at(at);
+			}
 			if self.write {
 				let root = self.ui.root();
 				self.ui.set_attr(root, "data-changed", "true");
@@ -1063,6 +1081,19 @@ mod frame_tests {
 	fn assert_motion_frame(work: &FrameWork) {
 		assert!(!work.updated && !work.sync, "only motion advanced");
 		assert!(!work.accessibility(false, false), "accessibility waited");
+	}
+
+	#[test]
+	fn a_wake_the_tick_asks_for_at_its_time_runs_the_next_frame() {
+		let mut doc = Probe { wake: Some(0.0), ..Probe::default() };
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		step(&mut state, &mut doc, 0.0);
+		assert_eq!(doc.ui.next_app_timer_due(), Some(0.0), "the glide's next step is due");
+		step(&mut state, &mut doc, 8.0);
+		assert_eq!(doc.ticks, 2, "the next frame ran the app");
+		doc.wake = Some(100.0);
+		step(&mut state, &mut doc, 16.0);
+		assert_eq!(doc.ui.next_app_timer_due(), Some(116.0), "a later wake waits for its time");
 	}
 
 	fn step(state: &mut FrameState, doc: &mut Probe, now: f64) -> FrameWork {
