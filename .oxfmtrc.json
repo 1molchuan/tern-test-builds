@@ -26,18 +26,12 @@
   "ignorePatterns": [
     "*",
     "!*/",
-    "!apps/**/*.ts",
-    "!apps/**/*.tsx",
-    "!packages/**/*.ts",
-    "!packages/**/*.tsx",
     "!sdk/**/*.ts",
     "!sdk/**/*.tsx",
     "!crates/**/styles/*.css",
     "!crates/ui/src/style/ua.css",
     "**/gen/**",
     "**/dist/**",
-    "**/.output/**",
-    "**/.vinxi/**",
     "**/target/**",
     "**/.wt/**",
     "**/.worktrees/**"

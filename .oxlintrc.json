@@ -20,33 +20,16 @@
     "typescript/no-explicit-any": "error",
     "unicorn/no-new-array": "off"
   },
-  "overrides": [
-    {
-      "files": [
-        "apps/web/**",
-        "packages/ui/**"
-      ],
-      "rules": {
-        "no-unassigned-vars": "off"
-      }
-    }
-  ],
   "env": {
     "builtin": true
   },
   "ignorePatterns": [
     "*",
     "!*/",
-    "!apps/**/*.ts",
-    "!apps/**/*.tsx",
-    "!packages/**/*.ts",
-    "!packages/**/*.tsx",
     "!sdk/**/*.ts",
     "!sdk/**/*.tsx",
     "**/gen/**",
     "**/dist/**",
-    "**/.output/**",
-    "**/.vinxi/**",
     "**/target/**",
     "**/.wt/**",
     "**/.worktrees/**"

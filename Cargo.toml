@@ -1,8 +1,7 @@
 [workspace]
 members = ["crates/*", "sdk/rust"]
-# Patched third-party sources (see `[patch.crates-io]`) and the repo's standalone
-# crate (the poster wasm crate) are not members.
-exclude = ["vendor/*", "packages/ui/crate"]
+# Patched third-party sources (see `[patch.crates-io]`) are not members.
+exclude = ["vendor/*"]
 resolver = "3"
 
 # Members inherit every key here (`version.workspace = true`, …) and opt into
@@ -28,7 +27,6 @@ authors = ["Stencil Labs, Inc."]
 # Workspace crates.
 stencil-acp = { path = "crates/acp" }
 stencil-acpchat = { path = "crates/acpchat" }
-stencil-app = { path = "crates/app" }
 stencil-ask = { path = "crates/ask" }
 stencil-board = { path = "crates/board" }
 stencil-cache = { path = "crates/cache" }
@@ -52,7 +50,6 @@ stencil-e2b = { path = "crates/e2b" }
 stencil-editor = { path = "crates/editor" }
 stencil-effects = { path = "crates/effects" }
 stencil-encoding = { path = "crates/encoding" }
-stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
 stencil-fonts-symbols = { path = "crates/fonts-symbols" }
 stencil-gfx = { path = "crates/gfx" }
@@ -318,7 +315,7 @@ memchr = "2.8.3"
 # stencil-diagram: merman gates each diagram type behind a feature (since
 # 0.8.0); the page renders any of them, as before the gating.
 merman = { version = "0.9.2", default-features = false, features = ["svg", "all-diagrams"] }
-# The global allocator of the app binaries (tern, reel, stencil-app) on every
+# The global allocator of the app binaries (stencil-tern) on every
 # native target; Rust allocations only, system code keeps the system malloc.
 # Not on wasm32 (its C doesn't build there).
 mimalloc = "0.1.52"
@@ -691,7 +688,7 @@ yaml-rust = "0.4.5"
 # is): ruzstd's encoder makes whole frames only, no streaming flush per
 # message, and compresses less.
 zstd = { version = "0.14.3", default-features = false }
-# Blocking HTTP/1.1 client: Reel's local AI endpoint and stencil-git's
+# Blocking HTTP/1.1 client: agent and sandbox APIs, plugins and stencil-git's
 # avatars. TLS through rustls on ring (no OpenSSL, so Linux builds link no
 # libssl/libcrypto) with the system trust store (agents select
 # `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
@@ -1168,7 +1165,7 @@ debug = "line-tables-only"
 split-debuginfo = "unpacked"
 strip = "none"
 
-# The live clip player's WebAssembly (`just live-player`), which every clip
+# The clip player's WebAssembly (`just tern-player`), which every clip
 # page downloads: one fat-LTO unit optimized for size, with panic locations
 # and shipping-only trims as in `ci`.
 [profile.wasm-player]

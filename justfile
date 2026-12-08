@@ -28,7 +28,8 @@ fmt-check:
 clippy:
     cargo clippy --workspace --all-targets --locked
 
-# Run every formatter-check and linter this repo defines.
+# Check Rust formatting and run clippy (CI's gate). `bun run lint` covers the
+# SDK's TypeScript and the stylesheets.
 [group('format & lint')]
 lint: fmt-check clippy
 
@@ -109,8 +110,7 @@ fuzz-hpatch-rust target="apply" seconds="60":
     mkdir -p crates/hpatch/fuzz/corpus/{{ target }}
     ASAN_OPTIONS="${ASAN_OPTIONS:-}:allocator_may_return_null=1" cango fuzz run {{ target }} --fuzz-dir crates/hpatch/fuzz crates/hpatch/fuzz/corpus/{{ target }} crates/hpatch/fuzz/seeds/{{ target }} -- -max_total_time={{ seconds }} -timeout=10 -rss_limit_mb=2048 -max_len=1048576
 
-# Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}), each of which
-# also runs the shared corpus in sdk/conformance.
+# Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}).
 [group('test')]
 sdk-test: (test-pkg "tern-sdk")
     cd sdk/python && uv run pytest -q
@@ -279,8 +279,8 @@ tern-sdk-figures *files:
     [ ${#files[@]} -gt 0 ] || files=(docs/figures/*.html docs/figures/*.tsp)
     cargo run -p stencil-surface --example surface-render --locked -- --out docs/src/figures "${files[@]}"
 
-# Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by can.ac's
-# `publish.py docs`) into `out`: the docs mdBook with each page's Markdown beside its HTML
+# Build the published Tern plugin SDK site (docs.stencil.so/tern/, deployed by the platform
+# repo's `deploy/publish.py docs`) into `out`: the docs mdBook with each page's Markdown beside its HTML
 # (`<page>.md`, for agents). The example plugins and `tern.d.luau` it points to ship in
 # github.com/stencil-hq/tern-sdk (.github/workflows/tern-sdk.yml).
 [group('tern')]
