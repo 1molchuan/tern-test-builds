@@ -114,19 +114,22 @@ impl Detached {
 		file_actions.open_dev_null(2, libc::O_WRONLY)?;
 
 		let mut attr = SpawnAttr::new()?;
+		// SAFETY: `sigset_t` is plain integers and zero-initializable before
+		// `sig*set`.
 		let mut sig_all: libc::sigset_t = unsafe { std::mem::zeroed() };
+		// SAFETY: as above.
 		let mut sig_none: libc::sigset_t = unsafe { std::mem::zeroed() };
 		// SAFETY: both `sigset_t`s are aligned, writable stack values.
 		unsafe {
 			libc::sigfillset(&raw mut sig_all);
 			libc::sigemptyset(&raw mut sig_none);
 		}
-		// SAFETY: `attr` was initialized by `SpawnAttr::new`; setters only read
-		// the masks and flags.
 		let flags = (libc::POSIX_SPAWN_SETPGROUP
 			| libc::POSIX_SPAWN_SETSIGDEF
 			| libc::POSIX_SPAWN_SETSIGMASK) as libc::c_short;
-		for err in unsafe {
+		// SAFETY: `attr` was initialized by `SpawnAttr::new`; setters only read
+		// the masks and flags.
+		let results = unsafe {
 			[
 				libc::posix_spawnattr_setpgroup(&mut attr.0, 0),
 				libc::posix_spawnattr_setsigdefault(&mut attr.0, &raw const sig_all),
@@ -134,7 +137,8 @@ impl Detached {
 				libc::posix_spawnattr_setflags(&mut attr.0, flags),
 				responsibility_spawnattrs_setdisclaim(&mut attr.0, 1),
 			]
-		} {
+		};
+		for err in results {
 			if err != 0 {
 				return Err(io::Error::from_raw_os_error(err));
 			}
@@ -171,6 +175,11 @@ impl Detached {
 
 struct SpawnAttr(libc::posix_spawnattr_t);
 
+// SAFETY: opaque OS handle initialized before sharing and only read in `spawn`.
+unsafe impl Send for SpawnAttr {}
+// SAFETY: as for `Send`: shared references only read the handle.
+unsafe impl Sync for SpawnAttr {}
+
 impl SpawnAttr {
 	fn new() -> io::Result<Self> {
 		let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
@@ -191,6 +200,11 @@ impl Drop for SpawnAttr {
 }
 
 struct FileActions(libc::posix_spawn_file_actions_t);
+
+// SAFETY: opaque OS handle initialized before sharing and only read in `spawn`.
+unsafe impl Send for FileActions {}
+// SAFETY: as for `Send`: shared references only read the handle.
+unsafe impl Sync for FileActions {}
 
 impl FileActions {
 	fn new() -> io::Result<Self> {
