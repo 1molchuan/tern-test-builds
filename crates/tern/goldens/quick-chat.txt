@@ -2,9 +2,9 @@
 # would be (the document clips itself to it): an empty chat is its composer alone, omp's mark
 # leading the editor row, the version ending it, the context line along the card's top edge and
 # omp's two notices in a chip in the bar, which opens them under the composer. The first prompt
-# grows the card to the exchange, Keep as a tab and Clear in its foot. Three prompts in, the card
+# grows the card to the exchange. Three prompts in, the card
 # shows the latest exchange under the "2 earlier" pill; a click on it shows the whole chat, the
-# lockup a rail at its head. A picker over the chat takes the whole card.
+# lockup a rail at its head. A picker over the chat asks for the height of its controls.
 size 760 820
 ready
 style islands

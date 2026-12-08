@@ -3,6 +3,40 @@
 
 use super::*;
 
+/// Limit list viewports, not their data. Measure the pane before Summon's clip:
+/// opening a menu must not itself switch the menu to a different row budget.
+pub(super) fn fit_popup_rows<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let layer = cx.st.regions[2];
+	let rows = if cx.env.phone || cx.st.look.skin.is_none() || cx.ui.children(layer).is_empty() {
+		None
+	} else {
+		let pane = if cx.env.compact {
+			cx.ui.closest(layer, ".tv").unwrap_or(layer)
+		} else {
+			layer
+		};
+		let size = cx.ui.box_size(pane) / cx.st.zoom;
+		if size.h <= 420.0 || size.w <= 480.0 {
+			Some(2)
+		} else if cx.env.compact || size.w <= 800.0 || size.h <= 540.0 {
+			Some(3)
+		} else {
+			None
+		}
+	};
+	if rows == cx.st.popup_rows {
+		return false;
+	}
+	cx.st.popup_rows = rows;
+	cx.ui.toggle_class(layer, "sf-short-list", rows.is_some());
+	if let Some(rows) = rows {
+		cx.ui.style(layer).var("--sf-popup-rows", f32::from(rows));
+	} else {
+		cx.ui.style(layer).clear_var("--sf-popup-rows");
+	}
+	true
+}
+
 /// Redraws the nodes whose focus changed (editors show their caret).
 pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let focus = cx.doc().focus().map(str::to_owned);

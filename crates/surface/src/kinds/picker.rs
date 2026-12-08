@@ -38,8 +38,9 @@
 //! text it stands for, which the editor then leaves, with its caret, out of
 //! its drawing ([`view::elide`], `.sq-held`), and the pill draws the caret.
 //! With `flow: "up"` (`.flow-up`) the list reads up from the bar and the
-//! sheet always rises: the first entry is the bottom row, by the bar
-//! ([`upward`]), and rows coming into sight as typing refines them fade up.
+//! sheet rises unless a compact host seats the composer at the top. The
+//! first entry is the bottom row ([`upward`]), and rows coming into sight
+//! as typing refines them fade up.
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -891,6 +892,8 @@ struct PickerState {
 	drawn:        HashMap<&'static str, Value>,
 	items:        HashMap<String, Item>,
 	entries:      Vec<Entry>,
+	/// An actual header to measure when budgeting one sticky group in a short list.
+	first_group:  Option<usize>,
 	/// `entries` is the whole list of which the program sent a `window`:
 	/// the entries it lacks are [`Entry::Pending`].
 	windowed:     bool,
@@ -975,6 +978,8 @@ struct PickerState {
 	/// and rows when anchored to the composer, [`hold_h`](Self::hold_h)
 	/// otherwise; 0 until the first fit.
 	fit_h:        f32,
+	/// The result viewport limit used for this fit, if this is a short anchored sheet.
+	popup_rows:   Option<u8>,
 	/// The tallest height an md sheet's chrome and rows asked for while a
 	/// query or another scope or tab narrowed them (what they ask for now
 	/// otherwise): a centered sheet keeps it, an anchored one is placed for
@@ -1007,6 +1012,8 @@ struct PickerState {
 	/// Modeless inline palette (`modal: false`): no dim backdrop, keeps
 	/// composer focus on pointer interaction.
 	modeless:     bool,
+	/// The composer or caret the fit actually placed this sheet beside.
+	anchor:       Option<fit::Anchor>,
 	/// Where the fit last put a sheet anchored to the composer.
 	placed:       Option<Rise>,
 	/// What the tiles show to fit (`layout: "tiles"`).
@@ -2233,4 +2240,5 @@ mod tests;
 
 use fit::Rise;
 pub use fit::fit;
+pub(crate) use fit::float;
 pub use render::{render, unmount};

@@ -969,15 +969,9 @@ impl Stage {
 		moved
 	}
 
-	/// What pane `id`'s program shows over it: an omp picker or panel, or a
-	/// card anchored in it such as the composer's autocomplete
-	/// ([`super::surface::Views::floats`]).
-	pub fn floats(
-		&self,
-		ui: &stencil_ui::Ui<Tern>,
-		id: u64,
-	) -> Option<stencil_surface::Float> {
-		self.pane(id).and_then(|v| v.surfaces.floats(ui))
+	/// Room that pane `id`'s open program controls need.
+	pub fn float_height(&self, ui: &stencil_ui::Ui<Tern>, id: u64) -> Option<f32> {
+		self.pane(id).and_then(|v| v.surfaces.float_height(ui))
 	}
 
 	/// Pane `id`'s caret (viewport px): its program's focused surface

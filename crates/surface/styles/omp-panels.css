@@ -3128,6 +3128,17 @@
 .sf-overlay.sz-lg[data-role='omp.overlay.report'] .sf-ov-card {
 	width: min(720px, 100%);
 }
+/* Summon's report hugs short content. A long report scrolls on its own
+   reading measure, leaving the title and the Close row outside it. */
+.sf-compact .sf-overlay:not(.sz-full, .at-side, .ph)[data-role='omp.overlay.report']
+	[data-role='omp.report.body'] {
+	max-height: 360px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	> * {
+		flex-shrink: 0;
+	}
+}
 .sf-overlay[data-role='omp.overlay.report'] {
 	.sf-col[data-role='omp.report.body'] {
 		min-width: 0;
@@ -3203,6 +3214,25 @@
 	}
 	.sf-col[data-role='omp.context.cats'] {
 		gap: 0;
+	}
+	.sf-layer.sf-short-list & .sf-col[data-role='omp.context.cats'] {
+		flex: none;
+		max-height: calc(var(--sf-popup-rows) * 28px);
+		overflow-y: auto;
+		overflow-x: hidden;
+		scrollbar-width: thin;
+		> .sf-row {
+			flex: none;
+			margin: 0;
+		}
+		/* Keep the free-space divider inside its row, not in an extra
+		   gap that would cut off the last visible category. */
+		> .sf-row[data-role='omp.context.cat'] + .sf-row[data-role^='omp.context.cat.'] {
+			margin-top: 0;
+			&::before {
+				top: 0;
+			}
+		}
 	}
 	.sf-row:is(
 		[data-role='omp.context.cat'],

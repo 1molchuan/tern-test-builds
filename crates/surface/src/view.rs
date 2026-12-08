@@ -659,9 +659,9 @@ impl ChatWidth {
 	}
 }
 
-/// What floats over the pane in `layer` ([`View::floats`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Float {
+/// Geometry a control in `layer` requests independently of the size it was given.
+#[derive(Clone, Copy)]
+pub(crate) enum Float {
 	/// A card anchored to a node or an editor's caret (the composer's
 	/// autocomplete), which [`kinds::overlay`] places on the side of its
 	/// anchor with more room: the anchor's top and bottom edges (px under
@@ -674,23 +674,22 @@ pub enum Float {
 		/// The card's natural height, its gap and its margin.
 		room:   f32,
 	},
-	/// A sheet, a panel, a picker or a page, which takes the pane.
+	/// A standalone panel: enough room for its content and outer insets.
+	Panel { height: f32 },
+	/// A full-pane page or sheet.
 	Sheet,
 }
 
 impl Float {
-	/// Whichever of it and `other` asks more of the pane: a sheet, else the
-	/// card wanting more room.
-	#[must_use]
-	pub fn over(self, other: Option<Self>) -> Self {
-		match (self, other) {
-			(Self::Sheet, _) | (_, Some(Self::Sheet)) => Self::Sheet,
-			(Self::Anchored { room, .. }, Some(o @ Self::Anchored { room: most, .. }))
-				if most >= room =>
-			{
-				o
-			},
-			_ => self,
+	/// A docked composer needs room above its anchor; an opening composer
+	/// stays at the top and needs room below. Use the layer from the same
+	/// layout as the anchor, not the next window frame in the resize ease.
+	fn height(self, layer: f32, composer_at_top: bool) -> f32 {
+		match self {
+			Self::Anchored { bottom, room, .. } if composer_at_top => bottom + room,
+			Self::Anchored { top, room, .. } => (layer - top).max(0.0) + room,
+			Self::Panel { height } => height,
+			Self::Sheet => f32::INFINITY,
 		}
 	}
 }
@@ -1469,6 +1468,8 @@ pub struct State {
 	pub sf:                String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:           [NodeId; 3],
+	/// Visible result rows in a small desktop chat's popup; the list still owns all entries.
+	pub(crate) popup_rows: Option<u8>,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
 	/// stylesheets are confined below.
 	pub(crate) scope:      String,

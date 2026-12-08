@@ -919,6 +919,11 @@
 .sf-overlay.at-node .sf-ov-body {
 	padding: 4px;
 }
+/* In a growing host the body scrolls its children rather than shrinking
+   them to the *current* viewport: their boxes measure the next viewport. */
+.sf-compact .sf-overlay:not(.sz-full, .at-side, .ph) .sf-ov-body > * {
+	flex-shrink: 0;
+}
 /* ---------- docked overlays (`side`, kinds/overlay.rs): full-height sheets on the right or left,
    a drawer along the bottom with a grabber; `inset` floats them 8px off the edges as rounded
    glass. `--ov-size` is the sheet's width or the drawer's height: the size class's, or the

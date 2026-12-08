@@ -1935,15 +1935,9 @@ impl Cx {
 }
 
 impl Views {
-	/// What floats over the pane in the views' layers: a sheet when one
-	/// does, else the anchored card wanting the most room
-	/// ([`stencil_surface::View::floats`]).
-	pub(super) fn floats(&self, ui: &Ui<Tern>) -> Option<stencil_surface::Float> {
-		self
-			.mounted
-			.iter()
-			.filter_map(|m| m.view.floats(ui))
-			.fold(None, |most, f| Some(f.over(most)))
+	/// Height needed by the controls open over this pane.
+	pub(super) fn float_height(&self, ui: &Ui<Tern>) -> Option<f32> {
+		self.mounted.iter().filter_map(|m| m.view.float_height(ui)).reduce(f32::max)
 	}
 
 	/// Reuses a settled fit only while both its frame inputs and local view

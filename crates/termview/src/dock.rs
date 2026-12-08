@@ -241,6 +241,7 @@ impl Grid {
 	/// band above their end; none without an underlap or a dock.
 	pub(super) fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
 		let docking = self.dock.docking;
+		let cut = self.cut(ui);
 		if self.slotted(ui).is_some() {
 			// Seated over a slot (Grid::set_slot): the blocks end at the
 			// pane's bottom, nothing running on under the dock.
@@ -251,10 +252,9 @@ impl Grid {
 				floor: dock,
 				bare: dock,
 				docking,
-				cut: 0.0,
+				cut,
 			};
 		}
-		let cut = self.cut(ui);
 		let Some(fade) = self.dock.underlap.filter(|_| dock > 0.0) else {
 			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking, cut };
 		};

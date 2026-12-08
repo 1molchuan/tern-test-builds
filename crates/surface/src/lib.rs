@@ -129,10 +129,12 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Float, Hosts,
-		Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
+		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
+		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
+
+pub(crate) use view::Float;
 
 /// The stylesheets in cascade order, which hosts add once
 /// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.

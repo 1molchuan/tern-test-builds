@@ -83,6 +83,23 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 fn fit_list<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
+	// A smaller room can hide an unchanged selection. Reveal it once when
+	// the budget tightens; ordinary wheel scrolling must not snap back.
+	let rows = cx.st.popup_rows;
+	if rows != ls.popup_rows {
+		if rows.is_some_and(|n| ls.popup_rows.is_none_or(|old| n < old))
+			&& ls.own
+			&& ls.selected.is_some()
+			&& ls.dom.is_some_and(|d| {
+				cx.ui
+					.closest(d.scroller, ".sf-layer.sf-short-list [data-role='omp.autocomplete']")
+					.is_some()
+			})
+		{
+			ls.reveal.clone_from(&ls.selected);
+		}
+		ls.popup_rows = rows;
+	}
 	if let Some(item) = ls.reveal.take() {
 		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
 	}
@@ -536,6 +553,8 @@ struct ListState {
 	drawn:      Vec<DrawnRow>,
 	/// Virtual: the first mounted item.
 	first:      usize,
+	/// Quick-popup budget at the last fit.
+	popup_rows: Option<u8>,
 	/// An item to bring into view in the next fit.
 	reveal:     Option<String>,
 }

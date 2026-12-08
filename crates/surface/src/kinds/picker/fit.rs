@@ -30,6 +30,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.flush();
 	}
 	let ps = m.state::<PickerState>();
+	let md = ui.has_class(root, "sz-md");
+	let limit = cx.st.popup_rows.filter(|_| md && ps.at_composer && ps.layout != Layout::Tiles);
+	if limit != ps.popup_rows {
+		ps.popup_rows = limit;
+		// A height held for an unrestricted pane (or a different row budget)
+		// must not pick the side of this sheet.
+		ps.hold_h = 0.0;
+	}
 	let layer_w = ui.box_size(cx.st.regions[2]).w / zoom;
 	if ps.layout == Layout::Tiles {
 		fit_tiles(ui, root, dom, ps, layer_w, zoom);
@@ -38,26 +46,32 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		let caret = caret.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		ui.toggle_class(root, "at-composer", composer.is_some());
-		let want = if ps.hold_h > 0.0 {
-			ps.hold_h.min(RISE_MAX_H)
+		// Choose a side for the held height, so filtering cannot flip it.
+		let held = if ps.hold_h == 0.0 && limit.is_some() {
+			fitted_height(ui, root, dom, ps, zoom)
 		} else {
-			RISE_MAX_H
+			ps.hold_h
 		};
-		// The scope bar stands between the sheet and its anchor.
-		let want = if ps.barred {
-			want + bar::lift(ps.tap)
-		} else {
-			want
-		};
+		let want = rise_height(held) + ps.lift();
 		// Tiles are as wide as they need (CSS); a list takes the width the
 		// rise gives it.
 		let tiles_w = (ps.layout == Layout::Tiles).then(|| ui.box_size(dom.sheet).w / zoom);
-		let reach = match (ps.barred, ps.up) {
+		// A compact host grows *below* its seated, fresh composer: even a
+		// list that reads up must be allowed to drop there.
+		let seated = cx.env.compact && ui.has_class(cx.st.regions[2], "sf-fresh");
+		let reach = match (ps.barred, ps.up && !seated) {
 			(false, _) => Reach::Anywhere,
 			(true, false) => Reach::Beside,
 			(true, true) => Reach::Above,
 		};
-		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w, reach));
+		let placed = composer.map(|c| {
+			let anchor = match (reach, caret) {
+				(Reach::Anywhere, Some(k)) => Anchor::Caret(k),
+				_ => Anchor::Composer(c),
+			};
+			ps.anchor = Some(anchor);
+			Rise::of(ui, cx.st, c, anchor, want, tiles_w, reach)
+		});
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
@@ -143,31 +157,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// typing or switching does not make it jump. A sheet anchored to the
 	// composer hugs its rows (its edge by the composer stays, the height
 	// eases) and is placed for the height held.
-	if ui.has_class(root, "sz-md") {
+	if md {
 		if ui.frame_layout_pending() {
 			ui.flush();
 		}
-		// The scroller's own extent is never under its height: measure the
-		// rows' box and the scroller's padding around it instead.
-		let chrome = ui.box_size(dom.sheet).h - ui.client_size(dom.scroll).h;
-		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
-			+ ui.box_size(dom.rows).h
-			+ ui.node(dom.scroll).layout().padding.bottom;
-		// A rail shows every scope: the list is at least as tall as the rail
-		// reaches below the list's top.
-		let rows = if ui.has_class(root, "sc-rail") && !ui.has_class(dom.scopes, "sf-hidden") {
-			let above = ui.rect(dom.scroll).y - ui.rect(dom.scopes).y;
-			rows.max(ui.scroll_size(dom.scopes).h - above)
-		} else {
-			rows
-		};
-		let fit = ((chrome + rows) / zoom).ceil();
+		let fit = fitted_height(ui, root, dom, ps, zoom);
 		ps.hold_h = if ps.filtering || ps.rescoped {
 			fit.max(ps.hold_h)
 		} else {
 			fit
 		};
-		let fit = if ps.placed.is_some() { fit } else { ps.hold_h };
+		let fit = if ps.placed.is_some() || limit.is_some() { fit } else { ps.hold_h };
 		if (fit - ps.fit_h).abs() > 0.5 {
 			ps.fit_h = fit;
 			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));
@@ -293,6 +293,151 @@ fn fit_tiles<A: 'static>(
 	}
 }
 
+/// The sheet's chrome plus its rows, before the layer caps either. Read the
+/// virtual rows' laid-out extent, not the scroller's (which is at least
+/// its viewport). A tiny sheet may already clip
+/// its fixed head and footer, so include its own overflow in the chrome.
+fn fitted_height<A: 'static>(ui: &Ui<A>, root: NodeId, dom: Dom, ps: &PickerState, zoom: f32) -> f32 {
+	let overflow = ui.scroll_size(dom.sheet).h - ui.client_size(dom.sheet).h;
+	let sheet = ui.box_size(dom.sheet).h + overflow;
+	if let Some(limit) = ps.popup_rows
+		&& !ui.has_class(dom.state, "sf-hidden")
+	{
+		// The message (or loading skeleton) replaces the entire list. Its
+		// allocated flex height belongs to the old fit, not the new content.
+		let pad = ui.node(dom.state).layout().padding;
+		let content: f32 = ui.children(dom.state).iter().take(usize::from(limit))
+			.map(|&child| ui.box_size(child).h)
+			.sum();
+		return ((sheet - ui.box_size(dom.state).h + pad.top + content + pad.bottom) / zoom).ceil();
+	}
+	let chrome = sheet - ui.client_size(dom.scroll).h;
+	let mut extent = ui.box_size(dom.rows).h;
+	if let Some(limit) = ps.popup_rows {
+		// Budget the entries nearest the opening end, with room for exactly
+		// one real/sticky group header. Engine offsets include the rows' zoom
+		// and live measured card heights, including unmounted entries.
+		let height = |i| ui.item_top(dom.rows, i + 1) - ui.item_top(dom.rows, i);
+		let results: f32 = (0..ps.entries.len())
+			.map(|n| if ps.up { ps.entries.len() - 1 - n } else { n })
+			.filter(|&i| !matches!(ps.entries[i], Entry::Group { .. }))
+			.take(usize::from(limit))
+			.map(height)
+			.sum();
+		extent = extent.min(results + ps.first_group.map_or(0.0, height));
+	}
+	let rows = ui.offset_in(dom.rows, dom.scroll)[1] + extent + ui.node(dom.scroll).layout().padding.bottom;
+	// Unrestricted sheets make room for the entire rail. In a short sheet
+	// the rail and list are separate scrollports sharing the same height.
+	let rows = if ps.popup_rows.is_none() && ui.has_class(root, "sc-rail") && !ui.has_class(dom.scopes, "sf-hidden") {
+		let above = ui.rect_now(dom.scroll).y - ui.rect_now(dom.scopes).y;
+		rows.max(ui.scroll_size(dom.scopes).h - above)
+	} else {
+		rows
+	};
+	((chrome + rows) / zoom).ceil()
+}
+
+impl PickerState {
+	/// A preview must not make a short host taller than its result list.
+	fn aside_min_h(&self) -> f32 {
+		if self.popup_rows.is_some() { 0.0 } else { ASIDE_MIN_H }
+	}
+
+	/// The search bar and its gap stand between the sheet and its anchor.
+	fn lift(&self) -> f32 {
+		if self.barred { bar::lift(self.tap) } else { 0.0 }
+	}
+}
+
+/// The anchored sheet's own CSS cap and its default before the first fit.
+fn rise_height(fit: f32) -> f32 {
+	if fit > 0.0 { fit.min(RISE_MAX_H) } else { RISE_MAX_H }
+}
+
+/// The room this picker asks the host to make, before the current layer
+/// clips it. Only a screen picker asks for the whole pane.
+pub(crate) fn float<A: 'static>(
+	st: &State,
+	ui: &Ui<A>,
+	m: &Mounted,
+	layer: NodeId,
+) -> Option<crate::Float> {
+	let ps = m.get::<PickerState>()?;
+	let dom = ps.dom?;
+	if ui.has_class(m.el, "sz-screen") {
+		return Some(crate::Float::Sheet);
+	}
+	let md = ui.has_class(m.el, "sz-md");
+	if md
+		&& ps.placed.is_some()
+		&& let Some(anchor) = ps.anchor
+		&& ui.contains(anchor.node())
+		&& ui.is_attached(anchor.node())
+	{
+		let rect = anchor.rect(ui);
+		let top = rect.y - ui.rect_now(layer).y;
+		let mut height = rise_height(ps.fit_h);
+		if ps.aside_at.is_some() {
+			height = height.max(ps.aside_min_h());
+		}
+		return Some(crate::Float::Anchored {
+			top,
+			bottom: top + rect.h,
+			room: (height + ps.lift() + anchor.gap() + RISE_GAP) * st.zoom,
+		});
+	}
+	// The centered .pk-sheet's own cap and its two insets, independent
+	// of the percentage of the (possibly still tiny) layer that CSS allows.
+	let (cap, insets) = if md { (540.0, 96.0) } else { (760.0, 56.0) };
+	let fit = if md && ps.fit_h > 0.0 {
+		ps.fit_h
+	} else {
+		fitted_height(ui, m.el, dom, ps, st.zoom)
+	};
+	Some(crate::Float::Panel { height: (fit.min(cap) + insets) * st.zoom })
+}
+
+/// The drawn target used both to place the sheet and to request room.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Anchor {
+	Composer(NodeId),
+	Caret(NodeId),
+}
+
+impl Anchor {
+	fn node(self) -> NodeId {
+		match self {
+			Self::Composer(node) | Self::Caret(node) => node,
+		}
+	}
+
+	fn gap(self) -> f32 {
+		match self {
+			Self::Composer(_) => RISE_GAP,
+			Self::Caret(_) => CARET_GAP,
+		}
+	}
+
+	fn rect<A: 'static>(self, ui: &Ui<A>) -> gfx::Rect {
+		let composer = match self {
+			Self::Caret(k) => return ui.rect_now(k),
+			Self::Composer(c) => c,
+		};
+		let cr = ui.rect_now(composer);
+		// A child riding over the composer's top (the context meter)
+		// counts. Keep its bottom: a child easing inside the box as its
+		// rows fold must not push a dropped sheet off the composer.
+		let top = ui
+			.children(composer)
+			.iter()
+			.map(|&c| ui.rect_now(c))
+			.filter(|r| !r.is_empty())
+			.fold(cr.y, |top, r| top.min(r.y));
+		gfx::Rect::new(cr.x, top, cr.w, cr.bottom() - top)
+	}
+}
+
 /// Where a sheet anchored to the composer or its caret sits, in the layer's
 /// CSS px ([`PickerState::placed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -356,46 +501,40 @@ impl Rise {
 		ui: &Ui<A>,
 		st: &State,
 		composer: NodeId,
-		caret: Option<NodeId>,
+		anchor: Anchor,
 		want: f32,
 		width: Option<f32>,
 		reach: Reach,
 	) -> Self {
 		let layer = st.regions[2];
-		let (lr, mut cr) = (ui.rect_now(layer), ui.rect_now(composer));
-		// The composer's top as drawn: a child riding over its edge (the
-		// context meter) counts, so a sheet rising above clears it. Only the
-		// top: a child easing inside the box (its rows fold) would push a
-		// dropped sheet off the composer.
-		let top = ui
-			.children(composer)
-			.iter()
-			.map(|&c| ui.rect_now(c))
-			.filter(|r| !r.is_empty())
-			.fold(cr.y, |top, r| top.min(r.y));
-		cr = gfx::Rect::new(cr.x, top, cr.w, cr.bottom() - top);
+		let lr = ui.rect_now(layer);
 		let zoom = st.zoom;
 		let size = lr.size() / zoom;
-		let local = |r: gfx::Rect| {
-			gfx::Rect::from_origin_size((r.origin() - lr.origin()) / zoom, r.size() / zoom)
-		};
-		let composer = local(cr);
+		let rect = anchor.rect(ui);
+		let target =
+			gfx::Rect::from_origin_size((rect.origin() - lr.origin()) / zoom, rect.size() / zoom);
 		let width = width
 			.unwrap_or_else(|| {
+				let composer_w = match anchor {
+					Anchor::Composer(_) => target.w,
+					Anchor::Caret(_) => ui.rect_now(composer).w / zoom,
+				};
 				if reach == Reach::Anywhere {
-					Self::width(size, composer.w)
+					Self::width(size, composer_w)
 				} else {
-					Self::bar_width(size, composer.w)
+					Self::bar_width(size, composer_w)
 				}
 			})
 			.min(size.w - 2.0 * RISE_GAP);
-		match (reach, caret) {
-			(Reach::Anywhere, Some(k)) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
-			(Reach::Anywhere, None) => Self::beside(size, composer, want, width),
-			(Reach::Beside, _) => Self::clear_of(size, composer, want, width),
-			(Reach::Above, _) => {
-				let above = (composer.y - 2.0 * RISE_GAP).max(0.0);
-				Self::toward(size, composer, width, Toward::Above, above)
+		match reach {
+			Reach::Anywhere if matches!(anchor, Anchor::Caret(_)) => {
+				Self::by_caret(size, target, want, width)
+			},
+			Reach::Anywhere => Self::beside(size, target, want, width),
+			Reach::Beside => Self::clear_of(size, target, want, width),
+			Reach::Above => {
+				let above = (target.y - 2.0 * RISE_GAP).max(0.0);
+				Self::toward(size, target, width, Toward::Above, above)
 			},
 		}
 	}
@@ -502,7 +641,7 @@ impl Aside {
 	/// to [`ASIDE_MAX_W`], as tall as the sheet but at least [`ASIDE_MIN_H`],
 	/// within the room the sheet has. `None` when that side is narrower than
 	/// [`ASIDE_MIN_W`].
-	pub(super) fn beside(rise: Rise, layer_w: f32, fit_h: f32, lift: f32) -> Option<Self> {
+	pub(super) fn beside(rise: Rise, layer_w: f32, fit_h: f32, lift: f32, min_h: f32) -> Option<Self> {
 		let right_x = rise.left + rise.width + ASIDE_GAP;
 		let right = layer_w - RISE_GAP - right_x;
 		let left = rise.left - ASIDE_GAP - RISE_GAP;
@@ -513,8 +652,7 @@ impl Aside {
 		}
 		let width = room.min(ASIDE_MAX_W);
 		let room_h = (rise.room - lift).max(0.0);
-		let want = if fit_h > 0.0 { fit_h } else { RISE_MAX_H };
-		let sheet_h = want.min(RISE_MAX_H).min(room_h);
+		let sheet_h = rise_height(fit_h).min(room_h);
 		Some(Self {
 			left: if on_left {
 				rise.left - ASIDE_GAP - width
@@ -523,7 +661,7 @@ impl Aside {
 			},
 			width,
 			edge: rise.edge + lift,
-			height: sheet_h.max(ASIDE_MIN_H).min(room_h),
+			height: sheet_h.max(min_h).min(room_h),
 			on_left,
 		})
 	}
@@ -541,11 +679,11 @@ fn fit_aside<A: 'static>(
 	layer_w: f32,
 	kids: bool,
 ) {
-	let lift = if ps.barred { bar::lift(ps.tap) } else { 0.0 };
+	let lift = ps.lift();
 	let at = ps
 		.placed
 		.filter(|_| kids)
-		.and_then(|r| Aside::beside(r, layer_w, ps.fit_h, lift));
+		.and_then(|r| Aside::beside(r, layer_w, ps.fit_h, lift, ps.aside_min_h()));
 	if at == ps.aside_at && ui.has_class(root, "aside-off") == at.is_none() {
 		return;
 	}

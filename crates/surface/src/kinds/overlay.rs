@@ -523,12 +523,57 @@ fn sheet_icon(role: &str) -> Option<Icon> {
 	icons::named(name)
 }
 
-/// Where node- or caret-anchored overlay `m` stands in `layer` and the room
-/// its card takes beside its anchor, whole ([`crate::Float::Anchored`]):
-/// the anchor's top and bottom edges (px under the layer's top) and the
-/// card's natural height with the gap and the margin, as [`fit`] places it.
-/// `None` for another overlay, or one whose anchor is not drawn.
-pub(crate) fn anchored<A: 'static>(
+/// Target box in window px relative to the layer, shared by placement and
+/// the host's room claim. The target usually belongs to a different region:
+/// `offset_in(target, layer)` would walk all the way to the document root.
+fn target_box<A: 'static>(
+	st: &State,
+	ui: &Ui<A>,
+	anchor: &Anchor,
+	layer: NodeId,
+) -> Option<(gfx::Rect, Side)> {
+	let (target, side) = match anchor {
+		Anchor::Node { id, side } => (st.nodes.get(id)?.el, *side),
+		Anchor::Caret(id) => (st.nodes.get(id)?.caret?, Side::Below),
+		_ => return None,
+	};
+	// `rect_now` also handles inline anchors (and returns an empty rect
+	// for a detached or unlaid-out target). A thin caret can have no width.
+	let rect = ui.rect_now(target);
+	if rect.w == 0.0 && rect.h == 0.0 {
+		return None;
+	}
+	let mut origin = rect.origin() - ui.rect_now(layer).origin();
+	if matches!(anchor, Anchor::Caret(_)) {
+		origin.x -= CARET_INSET * st.zoom;
+	}
+	Some((gfx::Rect::from_origin_size(origin, rect.size()), side))
+}
+
+/// The card with its body at the height its children occupy. A scroll
+/// extent is at least the viewport, so using it here could keep a host
+/// expanded after the contents shrink. A list's own scroll cap stays in
+/// force: we want its visible rows, not its entire backing list.
+fn card_height<A: 'static>(ui: &Ui<A>, card: NodeId, body: NodeId, foot: Option<NodeId>) -> f32 {
+	let b = ui.node(body).layout();
+	let end = ui
+		.children(body)
+		.iter()
+		.map(|&kid| ui.node(kid).layout())
+		.filter(|k| k.has_box)
+		.map(|k| k.y + k.height + k.margin.bottom)
+		.fold(b.border.top + b.padding.top, f32::max);
+	let below = foot
+		.map(|id| ui.node(id).layout())
+		.filter(|f| f.has_box)
+		.map_or(b.margin.bottom, |f| f.y + f.height + f.margin.bottom - (b.y + b.height));
+	let c = ui.node(card).layout();
+	b.y + end + b.padding.bottom + b.border.bottom + below + c.padding.bottom + c.border.bottom
+}
+
+/// Room for the actual control, not the layer-covering overlay element.
+/// A missing caret supplies no claim; it is not a full-pane sheet.
+pub(crate) fn float<A: 'static>(
 	st: &State,
 	ui: &Ui<A>,
 	m: &Mounted,
@@ -536,17 +581,22 @@ pub(crate) fn anchored<A: 'static>(
 ) -> Option<crate::Float> {
 	let o = m.get::<Ov>()?;
 	let (card, body) = (o.card?, o.body?);
-	let target = match &o.anchor {
-		Some(Anchor::Node { id, .. }) => st.nodes.get(id).map(|n| n.el),
-		Some(Anchor::Caret(id)) => st.nodes.get(id).and_then(|n| n.caret),
-		_ => None,
+	let anchor = o.anchor.as_ref()?;
+	if matches!(anchor, Anchor::Caret(_) | Anchor::Node { .. }) {
+		let (rect, _) = target_box(st, ui, anchor, layer)?;
+		let room = (GAP + MARGIN).mul_add(st.zoom, card_height(ui, card, body, o.foot));
+		Some(crate::Float::Anchored { top: rect.y, bottom: rect.bottom(), room })
+	} else if matches!(anchor, Anchor::Edge(_))
+		|| ui.has_class(m.el, "sz-full")
+		|| ui.has_class(m.el, "ph")
+	{
+		Some(crate::Float::Sheet)
+	} else {
+		// The panel needs the overlay's insets too (top and bottom differ
+		// for cards aligned to an edge). Unlike the layer these don't grow.
+		let height = card_height(ui, card, body, o.foot) + ui.node(m.el).layout().padding.vertical();
+		Some(crate::Float::Panel { height })
 	}
-	.filter(|&t| ui.contains(t) && ui.node(t).layout().has_box)?;
-	let top = ui.offset_in(target, layer)[1];
-	let bottom = top + ui.box_size(target).h;
-	let natural = ui.box_size(card).h - ui.client_size(body).h + ui.scroll_size(body).h;
-	let room = (GAP + MARGIN).mul_add(st.zoom, natural);
-	Some(crate::Float::Anchored { top, bottom, room })
 }
 
 /// Places a node- or caret-anchored card beside its anchor (layout is up
@@ -556,10 +606,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let (Some(card), Some(body)) = (o.card, o.body) else {
 		return;
 	};
-	let (target, side) = match &o.anchor {
-		Some(Anchor::Node { id, side }) => (cx.st.nodes.get(id).map(|n| n.el), *side),
-		Some(Anchor::Caret(id)) => (cx.st.nodes.get(id).and_then(|n| n.caret), Side::Below),
-		_ => return,
+	let Some(anchor @ (Anchor::Node { .. } | Anchor::Caret(_))) = o.anchor.as_ref() else {
+		return;
 	};
 	let ui = &mut *cx.ui;
 	let layer = cx.st.regions[2];
@@ -582,23 +630,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		}
 		return;
 	}
-	let target = target.filter(|&t| ui.contains(t) && ui.is_attached(t));
-	let lost = target.is_none();
-	ui.toggle_class(card, "lost", lost);
-	let Some(target) = target else { return };
-	// Placed in the layer's CSS px (window px over its zoom), where the card's
-	// `left`/`top` and the constants are.
+	let target = target_box(cx.st, ui, anchor, layer);
+	ui.toggle_class(card, "lost", target.is_none());
+	let Some((ar, side)) = target else { return };
+	// The host measures window px; left/top are CSS lengths on the card.
 	let zoom = cx.st.zoom;
 	let css = |v: f32| v / zoom;
-	let (lr, ar) = (ui.rect_now(layer), ui.rect_now(target));
-	let mut ar = gfx::Rect::from_origin_size((ar.origin() - lr.origin()) / zoom, ar.size() / zoom);
-	if matches!(o.anchor, Some(Anchor::Caret(_))) {
-		ar.x -= CARET_INSET;
-	}
-	// The card's natural height, even while capped: the body scrolls what
-	// the cap hides.
-	let gfx::Size { w, h } = ui.box_size(card);
-	let natural = css(h - ui.client_size(body).h + ui.scroll_size(body).h);
+	let ar = gfx::Rect::from_origin_size(ar.origin() / zoom, ar.size() / zoom);
+	let w = ui.box_size(card).w;
+	let natural = css(card_height(ui, card, body, o.foot));
 	let layer = ui.box_size(layer);
 	let at = place(
 		ar,

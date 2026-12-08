@@ -2119,6 +2119,14 @@
 	flex-direction: column;
 	padding: 8px;
 }
+/* The short sheet fits the state's message or a few loading rows, not
+   the previous list's viewport. Keep their intrinsic heights measurable. */
+.sf-layer.sf-short-list .sf-picker.sz-md.at-composer:not(.lay-tiles) .pk-state {
+	overflow-y: auto;
+	> * {
+		flex: none;
+	}
+}
 .pk-state.empty,
 .pk-state.error {
 	align-items: center;

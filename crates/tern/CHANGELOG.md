@@ -44,7 +44,8 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Fold work is on by default: an agent's tool calls and thoughts group under "Worked for …", one line per step; turn it off in Settings › Agents › Chat or the palette to see every call in full
-- **Compact omp in the quick terminal**: in its Summon style, a new chat is just its composer, with omp's mark, the welcome animation and the context line along the top, and its notices in a chip; a conversation shows your latest prompt and its reply, growing as it streams, with a pill at the top that brings back the earlier ones
+- **Compact omp in the quick terminal**: Summon grows from the composer to your latest exchange; click the earlier-turns pill for history
+- In Summon and small terminal panes, the model menu, completions and context breakdown show two or three rows at a time; scroll to see the rest
 
 #### iOS & Android
 

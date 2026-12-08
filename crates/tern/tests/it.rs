@@ -19,6 +19,7 @@ mod monochrome;
 mod park_dodge;
 mod plan_doc;
 mod plugins;
+mod quick_chat;
 mod read_dwell;
 mod remote;
 mod structures;

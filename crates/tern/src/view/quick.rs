@@ -50,7 +50,6 @@
 use stencil_i18n::tr;
 use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2, WindowOptions};
 use stencil_term::Prompt;
-use stencil_surface::Float;
 use stencil_termview::{ContentFit, Grid};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, ui};
@@ -593,7 +592,7 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 	let chat = chat(app);
 	let earlier = fold(app, chat);
 	let (target, footed) = summon_content(app, chat);
-	let talking = chat.is_some_and(|c| !c.fit.seated);
+	let talking = chat.is_some_and(|c| !c.fit.seated && c.float.is_none());
 	let layout = app.ui.layout_revision(app.stage.root());
 	let q = quick_mut(app);
 	q.target = target;
@@ -636,10 +635,8 @@ struct Chat {
 	id:      u64,
 	/// What it asks of the card, as its grid last laid it out.
 	fit:     ContentFit,
-	/// What floats over it: a picker or a panel, which takes the whole
-	/// card, or a card anchored in it (the composer's autocomplete), which
-	/// the card makes room for.
-	float:   Option<Float>,
+	/// Height requested by the program controls floating over the conversation.
+	float:   Option<f32>,
 }
 
 /// The lone pane's chat ([`lone`]): a live surface owning it (omp's); `None`
@@ -651,7 +648,7 @@ fn chat(app: &Tern) -> Option<Chat> {
 		return None;
 	}
 	let fit = app.stage.grid(id)?.content_fit(&app.ui)?;
-	Some(Chat { id, fit, float: app.stage.floats(&app.ui, id) })
+	Some(Chat { id, fit, float: app.stage.float_height(&app.ui, id) })
 }
 
 /// The pane Summon's card shows alone: its tab's only pane, or its zoomed
@@ -770,17 +767,8 @@ fn summon_content(app: &mut Tern, chat: Option<Chat>) -> (f32, bool) {
 		return (max, chat.is_none());
 	}
 	if let Some(Chat { fit, float, .. }) = chat {
-		let q = quick(app);
-		let content = chat_height(fit, q.unfolded);
-		let height = match float {
-			None => content,
-			Some(Float::Sheet) => max,
-			// Empty, the card opens under the composer's caret; talking, over
-			// the transcript above it, which the card shows more of.
-			Some(Float::Anchored { bottom, room, .. }) if fit.seated => content.max(bottom + room),
-			Some(Float::Anchored { top, room, .. }) => content.max(q.height + room - top),
-		};
-		return (height.clamp(MIN.h, max), false);
+		let content = chat_height(fit, quick(app).unfolded);
+		return (content.max(float.unwrap_or_default()).clamp(MIN.h, max), false);
 	}
 	let Some(tab) = app.session.tab() else {
 		return (max, true);

@@ -1737,6 +1737,18 @@
 .sf-overlay[data-role='omp.autocomplete'] .sf-ov-body {
 	padding: 6px;
 }
+/* Cap the list's own viewport, where selection reveals and wheel scrolling
+   happen. The list's protocol `max` is an inline max-height. */
+.sf-layer.sf-short-list .sf-overlay[data-role='omp.autocomplete'] .sf-list {
+	--sf-row: 32px;
+	> .sf-list-scroll.max {
+		max-height: calc(var(--sf-popup-rows) * var(--sf-row)) !important;
+	}
+	.sf-item {
+		height: var(--sf-row);
+		min-height: var(--sf-row);
+	}
+}
 .sf-overlay[data-role='omp.autocomplete'] .sf-item {
 	height: 32px;
 	min-height: 32px;

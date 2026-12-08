@@ -24,6 +24,7 @@ impl View {
 		let st = Rc::new(RefCell::new(State {
 			sf: String::new(),
 			regions: [main, dock, layer],
+			popup_rows: None,
 			scope,
 			nodes: HashMap::default(),
 			out: Vec::new(),
@@ -634,6 +635,7 @@ impl View {
 		// mounted transcript blocks would force natural-width trials instead.
 		// The facts still run in fit_pass, after the bar has given them room.
 		let mut changed = synced || eased;
+		changed |= fit_popup_rows(&mut cx);
 		changed |= crate::bar::fit(&mut cx);
 		glide_bar(&mut cx);
 		// The window the last layout wants: what scrolled into reach mounts,
