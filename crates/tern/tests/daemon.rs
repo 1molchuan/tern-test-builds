@@ -427,7 +427,9 @@ fn socket_peer_pid(socket: &Path) -> Option<u32> {
 			&raw mut len,
 		)
 	};
-	(ok == 0 && pid > 0).then(|| u32::try_from(pid).ok()).flatten()
+	(ok == 0 && pid > 0)
+		.then(|| u32::try_from(pid).ok())
+		.flatten()
 }
 
 /// When a handed-on successor crashes while the old macOS reaper is still
@@ -441,10 +443,8 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	let _stops = StopsServing(&d.socket);
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
-	let mut term = client.spawn(
-		pane(id, "/bin/sh", &["-c", "echo \"pid $$\"; exec sleep 60"]),
-		Config::default(),
-	);
+	let mut term = client
+		.spawn(pane(id, "/bin/sh", &["-c", "echo \"pid $$\"; exec sleep 60"]), Config::default());
 	let text = wait_for(&mut term, "the program's pid", |t| t.contains("pid "));
 	let program: u32 = text
 		.lines()
@@ -459,9 +459,8 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	eventually("reaper drops descriptors and writes spawn mark", || {
 		(descriptors_above_stdio(old).is_empty() && spawn_mark.is_file()).then_some(())
 	});
-	let successor = eventually("successor daemon pid", || {
-		socket_peer_pid(&d.socket).filter(|&p| p != old)
-	});
+	let successor =
+		eventually("successor daemon pid", || socket_peer_pid(&d.socket).filter(|&p| p != old));
 	drop(term);
 	drop(client);
 
