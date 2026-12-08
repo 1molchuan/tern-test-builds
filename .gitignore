@@ -1,12 +1,5 @@
 # Dependencies
 node_modules/
-.pnp
-.pnp.*
-
-# Next.js
-**/.next/
-**/.next.test/
-**/out/
 
 # Production / bundler output
 **/dist/
@@ -14,13 +7,8 @@ node_modules/
 # compiled in with include_str!.
 !/crates/tern/dist/
 
-# SolidStart / Vinxi (apps/web dev cache + production build)
-**/.vinxi/
-**/.output/
-
 # TypeScript
 *.tsbuildinfo
-next-env.d.ts
 
 # Testing
 coverage/
@@ -55,15 +43,97 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Vercel
-.vercel
-
 .repowise/
 
-apps/pws/pws
-
-apps/auth/auth
-
-apps/live/live
-
 crates/tern/target/
+
+# Binary files: assets live on cdn.stencil.so (tools/assets/manifest.tsv,
+# `just assets` fetches them), never in Git.
+# Images and design files
+*.ai
+*.avif
+*.bmp
+*.fig
+*.gif
+*.heic
+*.ico
+*.jpeg
+*.jpg
+*.png
+*.psb
+*.psd
+*.sketch
+*.tif
+*.tiff
+*.webp
+*.xd
+# Audio and video
+*.aac
+*.avi
+*.flac
+*.m4a
+*.m4v
+*.mkv
+*.mov
+*.mp3
+*.mp4
+*.oga
+*.ogg
+*.ogv
+*.wav
+*.webm
+# Fonts
+*.eot
+*.otf
+*.ttc
+*.ttf
+*.woff
+*.woff2
+# Archives and installers
+*.7z
+*.bz2
+*.dmg
+*.gz
+*.iso
+*.pkg
+*.rar
+*.tar
+*.tgz
+*.xz
+*.zip
+# Documents
+*.doc
+*.docx
+*.key
+*.numbers
+*.pages
+*.pdf
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+# Models, databases and other binary data
+*.bin
+*.blend
+*.ckpt
+*.db
+*.fbx
+*.glb
+*.gltf
+*.h5
+*.hdf5
+*.npy
+*.npz
+*.obj
+*.onnx
+*.parquet
+*.pth
+*.pt
+*.safetensors
+*.sqlite
+*.sqlite3
+*.stl
+*.usdz
+# Fonts Tern's crates build in, kept in Git.
+!/crates/fonts-symbols/fonts/*.ttf
+!/crates/theme-geist/fonts/**/*.ttf

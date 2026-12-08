@@ -96,7 +96,7 @@ impl Harness {
 		] {
 			ui.fonts
 				.add_face(family, &fonts.join(file), weight, false)
-				.expect("fonts parse (git lfs pull)");
+				.expect("fonts parse (`just assets` fetches them)");
 		}
 		let errors = ui.add_sheet(
 			"canvas.css",

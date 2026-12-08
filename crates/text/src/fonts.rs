@@ -822,8 +822,7 @@ enum Symbols {
 	Unloaded(FaceData, u32),
 	/// Loaded as this face.
 	Face(FaceId),
-	/// Its bytes do not parse (a Git LFS pointer when the checkout never ran
-	/// `git lfs pull`).
+	/// Its bytes do not parse.
 	Broken,
 }
 
