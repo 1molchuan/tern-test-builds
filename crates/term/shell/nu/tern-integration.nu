@@ -397,7 +397,17 @@ do --env {
 					if ($args | is-not-empty) {
 						let prog = ($args | first)
 						let rest = ($args | skip 1)
+						let line = ($args | each { to text } | str join " ")
+						if $marks {
+							do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
+						}
+						do $set_title $line
+						if $cursor { do $emit "\e[2 q" }
 						try { ^($prog) ...($rest) }
+						let code = ($env.LAST_EXIT_CODE? | default 0)
+						if $marks {
+							do $emit $"\e]133;D;($code)\a"
+						}
 					}
 				}
 			}

@@ -37,6 +37,7 @@
 def _ksi_setup(rc_file, ctx):
 	import os
 	import re
+	import shlex
 	import shutil
 	import socket
 	import subprocess
@@ -262,10 +263,17 @@ def _ksi_setup(rc_file, ctx):
 			if argv:
 				resolved = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0])
 				if resolved:
+					line = " ".join(shlex.quote(arg) for arg in argv)
+					if marks:
+						emit("\x1b]133;C;cmdline_url=" + urllib.parse.quote(line, safe="") + "\x07")
+					if cursor:
+						emit("\x1b[2 q")
 					try:
-						subprocess.call(argv, executable=resolved)
+						code = subprocess.call(argv, executable=resolved)
 					except OSError:
-						pass
+						code = 1
+					if marks:
+						emit(f"\x1b]133;D;{code}\x07")
 		if cwd:
 			report_cwd()
 		if cursor:

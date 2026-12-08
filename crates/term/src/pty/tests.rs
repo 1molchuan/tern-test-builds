@@ -2578,3 +2578,93 @@ fn shell_integration_executes_resume_file_verbatim_and_removes_it() {
 	assert!(!resume_file.exists(), "one-time resume file must be removed after reading");
 	let _ = std::fs::remove_dir_all(&fixture);
 }
+
+#[test]
+fn shell_integration_resume_file_emits_command_lifecycle_in_bash_and_zsh() {
+	for (name, program, has_theme_hook) in [("bash", "/bin/bash", false), ("zsh", "/bin/zsh", true)]
+	{
+		if !Path::new(program).exists() {
+			continue;
+		}
+		let fixture =
+			std::env::temp_dir().join(format!("tern-resume-lifecycle-{name}-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&fixture);
+		std::fs::create_dir_all(&fixture).expect("fixture");
+		let hook_seen = fixture.join("hook_status.txt");
+		if has_theme_hook {
+			let rc = format!(
+				"_theme_precmd() {{ local s=$?; printf '%s\\n' \"$s\" >> '{}'; \
+				 }}\nprecmd_functions+=(_theme_precmd)\n",
+				hook_seen.display()
+			);
+			std::fs::write(fixture.join(".zshrc"), rc).expect("write .zshrc");
+		}
+		let resume_file = fixture.join("resume.args");
+		let argv = vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 143".to_owned()];
+		let encoded = crate::resume::encode_resume_file(&argv).expect("encode");
+		std::fs::write(&resume_file, encoded).expect("write resume file");
+
+		let base = [
+			("HOME".to_owned(), fixture.to_string_lossy().into_owned()),
+			("PATH".to_owned(), "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin".to_owned()),
+			("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()),
+		];
+		let env =
+			[(crate::resume::RESUME_FILE_ENV.to_owned(), resume_file.to_string_lossy().into_owned())];
+		let mut term = Terminal::spawn_with(
+			SpawnOptions {
+				program,
+				args: &[],
+				launcher: &[],
+				cwd: &fixture,
+				cols: 100,
+				rows: 10,
+				config: Config::default(),
+				shell_integration: ShellIntegration::Enabled,
+				base_env: Some(&base),
+				env: &env,
+				resume: false,
+			},
+			stencil_thread::Wake::Noop,
+		)
+		.unwrap_or_else(|e| panic!("spawn {program}: {e}"));
+
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let mut started = Vec::new();
+		let mut finished = Vec::new();
+		while finished.is_empty() && Instant::now() < deadline {
+			term.pump();
+			for event in term.events() {
+				match event {
+					crate::Event::CommandStarted { cmdline } => started.push(cmdline),
+					crate::Event::CommandFinished { exit_status } => finished.push(exit_status),
+					_ => {},
+				}
+			}
+			if finished.is_empty() {
+				thread::sleep(Duration::from_millis(20));
+			}
+		}
+		assert!(
+			started
+				.iter()
+				.any(|c| c.contains("/bin/sh") && c.contains("143")),
+			"{name}: expected CommandStarted for resumed command, got {started:?}"
+		);
+		assert_eq!(finished, vec![143], "{name}: expected CommandFinished(143) for resumed command");
+		if has_theme_hook {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			let mut contents = String::new();
+			while !contents.lines().any(|l| l == "143") && Instant::now() < deadline {
+				term.pump();
+				thread::sleep(Duration::from_millis(20));
+				contents = std::fs::read_to_string(&hook_seen).unwrap_or_default();
+			}
+			assert!(
+				contents.lines().any(|l| l == "143"),
+				"{name}: expected trailing precmd hook to see exit status 143, got {contents:?}"
+			);
+		}
+		let _ = std::fs::remove_dir_all(&fixture);
+	}
+}

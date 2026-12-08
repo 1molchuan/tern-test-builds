@@ -1611,6 +1611,9 @@ _npp_precmd() {
 	# This runs with the user's options: `"${a[@]}"` and `${a[@]:0:1}` mean
 	# the same with ksh_arrays.
 	local -a st=($? "${pipestatus[@]}")
+	if [[ -n ${_ksi_resume_file-} ]] && ! 'builtin' 'zle' && (( $+builtins[sched] )); then
+		return 0
+	fi
 	_npp_precmd_impl "${st[@]}"
 	case $? in
 		0)

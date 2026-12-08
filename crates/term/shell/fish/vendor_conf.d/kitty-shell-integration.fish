@@ -333,10 +333,23 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 				if test (count $args) -gt 1
 					set rest $args[2..-1]
 				end
+				set --local resolved ''
 				if string match -q '/*' -- "$prog"; and test -x "$prog"
-					command $prog $rest
+					set resolved "$prog"
 				else if command -q -- "$prog"
-					command $prog $rest
+					set resolved (command -s -- "$prog")
+				end
+				if test -n "$resolved"
+					set --local cmdline (string join ' ' -- (string escape -- $args))
+					test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$cmdline")
+					__ksi_hint "$cmdline"
+					__ksi_title "$cmdline"
+					test "$__ksi_cursor_on" = 1; and __ksi_printf '\e[2 q'
+					command $resolved $rest
+					set --local code $status
+					__ksi_unhint
+					test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;D;%s\a' $code
+					test "$__ksi_cursor_on" = 1; and __ksi_printf '\e[5 q'
 				end
 			end
 		end

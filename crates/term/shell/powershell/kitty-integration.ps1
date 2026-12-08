@@ -467,7 +467,27 @@ if ($global:__ksi.resumeFile) {
 			$resumeCmd = Get-Command -Name $resumeProg -CommandType Application -ErrorAction SilentlyContinue |
 				Select-Object -First 1
 			if ($resumeCmd) {
+				$line = ($resumeArgs -join ' ')
+				$esc = [char]27
+				$head = ''
+				if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
+				$head += __ksi_title $line
+				if ($global:__ksi.cursor) { $head += "$esc[2 q" }
+				if ($head) { [Console]::Write($head) }
 				& $resumeCmd.Source @resumeRest
+				$code = if ($?) {
+					0
+				} elseif ($null -ne $global:LASTEXITCODE) {
+					[int]$global:LASTEXITCODE
+				} else {
+					1
+				}
+				$tail = ''
+				if ($global:__ksi.marks) { $tail += __ksi_osc "133;D;$code" }
+				$tail += __ksi_title $executionContext.SessionState.Path.CurrentLocation.Path
+				if ($global:__ksi.cursor) { $tail += "$esc[5 q" }
+				if ($tail) { [Console]::Write($tail) }
+				$global:__ksi.status = $code
 			}
 		}
 	}

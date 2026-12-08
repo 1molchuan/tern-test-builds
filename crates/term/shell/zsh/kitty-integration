@@ -294,28 +294,62 @@ _ksi_path_first() {
 	done
 }
 
+_ksi_set_status() { 'builtin' 'return' $1 }
+
 # Runs the OSC 7577 resume command stored one-argument-per-line in
 # `_ksi_resume_file`, removing the file before executing. Resolves bare names
 # strictly on `$PATH` (bypassing aliases, functions, and builtins) and passes
-# every argument verbatim without shell parsing.
+# every argument verbatim without shell parsing, bracketing it in OSC 133;C/D.
+# When `$1` is given (scheduled via `sched +0`), re-runs `precmd` hooks after
+# it exits so the prompt sees its exit status and current state.
 _ksi_resume() {
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
-	'builtin' 'local' f=${_ksi_resume_file-} line resolved
+	'builtin' 'local' f=${_ksi_resume_file-} line resolved cmdline fn
+	'builtin' 'local' -i orig=${1:-0} rcode=0
 	'builtin' 'unset' '_ksi_resume_file'
-	[[ -n $f && -r $f ]] || 'builtin' 'return' 0
 	'builtin' 'local' -a args
-	while IFS= 'builtin' 'read' -r line; do
-		args+=("$line")
-	done < "$f"
-	'builtin' 'command' rm -f -- "$f" 2>/dev/null
-	(( ${#args} > 0 )) || 'builtin' 'return' 0
-	if [[ ${args[1]} == /* ]]; then
-		resolved=${args[1]}
-	else
-		resolved=$('builtin' 'whence' -p -- "${args[1]}" 2>/dev/null)
+	if [[ -n $f && -r $f ]]; then
+		while IFS= 'builtin' 'read' -r line; do
+			args+=("$line")
+		done < "$f"
+		'builtin' 'command' rm -f -- "$f" 2>/dev/null
+		if (( ${#args} )); then
+			if [[ ${args[1]} == /* ]]; then
+				resolved=${args[1]}
+			else
+				resolved=$('builtin' 'whence' -p -- "${args[1]}" 2>/dev/null)
+			fi
+		fi
 	fi
-	[[ -n $resolved ]] || 'builtin' 'return' 0
-	( 'builtin' 'exec' -a "${args[1]}" -- "$resolved" "${args[@]:1}" )
+	if [[ -n $resolved ]]; then
+		cmdline=${(j: :)${(@q)args}}
+		(( _ksi_marks )) && _ksi_command_start "$cmdline"
+		_ksi_hint "$cmdline"
+		_ksi_set_title "$cmdline"
+		_ksi_set_cursor $'\e[2 q'
+		( 'builtin' 'exec' -a "${args[1]}" -- "$resolved" "${args[@]:1}" )
+		rcode=$?
+		_ksi_unhint
+		(( _ksi_marks )) && _ksi_osc "133;D;$rcode"
+	else
+		rcode=$orig
+	fi
+	if (( ${+1} )); then
+		for fn in "${precmd_functions[@]}"; do
+			_ksi_set_status $rcode
+			"$fn"
+		done
+		if (( $+functions[precmd] )); then
+			_ksi_set_status $rcode
+			precmd
+		fi
+		_ksi_set_status $rcode
+	else
+		_ksi_report_cwd
+		_ksi_set_title "$PWD"
+		_ksi_set_cursor $'\e[5 q'
+	fi
+	'builtin' 'return' $rcode
 }
 
 # Completes `tern`'s command line through the Tern that started this shell:
@@ -385,6 +419,15 @@ _ksi_precmd() {
 	_ksi_set_title "$PWD"
 	_ksi_set_cursor $'\e[5 q'
 	_ksi_mark_prompt $percent
+	if [[ -n ${_ksi_resume_file-} ]] && ! 'builtin' 'zle'; then
+		if (( $+builtins[sched] )); then
+			# Run once every startup/theme hook has run, then re-run precmd
+			# hooks with the resumed command's exit status before printing PS1.
+			'builtin' 'sched' +0 "'_ksi_resume' '$code'"
+			'builtin' 'return' $code
+		fi
+		_ksi_resume
+	fi
 	# A hook after this one (a theme's, added by .zshrc) may set PS1 again:
 	# zsh runs what `sched` holds for now once every hook has run, right
 	# before it prints the prompt.
@@ -394,13 +437,6 @@ _ksi_precmd() {
 		# empty line keeps. zsh parses it then, with the user's aliases and
 		# options: one command, every word quoted.
 		'builtin' 'sched' +0 "'_ksi_sched_mark' '$code'"
-	fi
-	if [[ -n ${_ksi_resume_file-} ]] && ! 'builtin' 'zle'; then
-		if (( ${precmd_functions[(I)_ksi_precmd]} < $#precmd_functions && $+builtins[sched] )); then
-			'builtin' 'sched' +0 "'_ksi_resume'"
-		else
-			_ksi_resume
-		fi
 	fi
 }
 

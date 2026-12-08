@@ -67,6 +67,8 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Questions starting with an emoji no longer crash the session daemon
+- Resumed agent chats and shell commands restored after a restart are tracked again, so stopping one updates the prompt and brings it back on the next restore
 - Long chats hitch less when switching conversations or scrolling into replies with formatted text and folded work
 - The tray's done count includes every agent folded into its "N done" card instead of counting that card as one (needs the latest omp)
 - The `@` list and other pickers by the composer shrink to the rows left as you type or switch scope instead of keeping empty space below them
@@ -89,6 +91,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
+- Force-quitting Tern no longer closes shells and agent chats that were restored while an older daemon was still waiting for programs from an earlier restart
 - Programs that keep running through an update or restart no longer lose Local Network, Full Disk Access and Tern's other permissions
 
 #### Parked panes

@@ -619,7 +619,7 @@ _ksi_armed='\_ksi_arm 2>/dev/null'
 # strictly on `$PATH` (bypassing aliases, functions, and builtins) and passes
 # every argument verbatim without shell parsing.
 _ksi_resume() {
-	builtin local f=${_ksi_resume_file-} line resolved
+	builtin local f=${_ksi_resume_file-} line resolved cmdline code
 	builtin local -a args
 	args=()
 	builtin unset _ksi_resume_file
@@ -635,7 +635,20 @@ _ksi_resume() {
 		resolved=$(builtin type -P -- "${args[0]}" 2>/dev/null)
 	fi
 	[[ -n $resolved ]] || builtin return 0
+	builtin printf -v cmdline '%q ' "${args[@]}"
+	cmdline=${cmdline% }
+	(( ! _ksi_marks )) || _ksi_command_start "$cmdline"
+	_ksi_hint "$cmdline"
+	_ksi_set_title "$cmdline"
+	(( ! _ksi_cursor )) || _ksi_emit "$_ksi_block"
 	( builtin exec -a "${args[0]}" -- "$resolved" "${args[@]:1}" )
+	code=$?
+	_ksi_unhint
+	(( ! _ksi_marks )) || _ksi_osc "133;D;$code"
+	[[ $PWD == "$_ksi_pwd" ]] || _ksi_report_cwd
+	_ksi_set_title "$PWD"
+	(( ! _ksi_cursor )) || _ksi_emit "$_ksi_bar"
+	_ksi_status=$code
 }
 
 _ksi_arm() {
