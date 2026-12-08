@@ -4,6 +4,9 @@
 # package (compiled in, or beside the program); test fixtures and the docs'
 # assets stay out.
 
+# The Rust standard library, compiled into every program.
+tools/licenses/rust-std-NOTICE.md
+
 # Fonts compiled in (stencil-theme-geist, stencil-fonts-symbols, stencil-tex).
 crates/theme-geist/fonts/Geist-OFL.txt
 crates/theme-geist/fonts/IoskeleyMono-OFL.txt

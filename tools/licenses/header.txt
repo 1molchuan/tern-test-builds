@@ -26,13 +26,18 @@ WHAT IT COVERS
   merman-render, mio, noq-proto, tracing-core, x11rb) are crates.io releases
   with Stencil's patches (vendor/*.patch) and are listed with the others, under
   their own licenses.
+- The Rust standard library, which the toolchain compiles into every program.
 - Fonts, icons, grammars and themes compiled into the program.
 - Third-party code ported into Stencil's crates, with the notice of each.
 - What a package carries beside the program: the ConPTY build in the Windows
   packages and the Java libraries and C++ runtime in the Android APK.
 
-The iOS app's own Swift code is Stencil's; it links only Apple's system
-frameworks.
+The iOS app's own Swift code is Stencil's; besides Apple's system frameworks
+it links only the Swift and Clang runtime support their toolchain adds, under
+runtime library exceptions that ask for no notice. On Windows the programs
+link the MSVC C and C++ runtime statically, under Microsoft's terms for
+redistributing it. On Linux and macOS the C and C++ runtimes are the system's,
+loaded at run time, not shipped.
 
 RUST DEPENDENCY POLICY
 ----------------------
