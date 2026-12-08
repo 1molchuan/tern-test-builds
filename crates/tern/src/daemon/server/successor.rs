@@ -53,6 +53,12 @@
 //! either side failing leaves the old daemon serving as it was, and the
 //! successor finds the socket taken and exits.
 
+#[cfg(target_os = "macos")]
+use std::ffi::{CString, OsStr};
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStrExt as _;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	io::{self, Read as _, Write as _},
 	os::{
@@ -151,7 +157,7 @@ impl Daemon {
 				// The successor starts its own build's.
 				self.tray.stop();
 				#[cfg(target_os = "macos")]
-				let reaper = Reaper::new(&self.socket, &packed.handoff);
+				let reaper = Reaper::new(&self.socket, exe, &packed.handoff);
 				stencil_trace::flush();
 				match (&stream).write_all(&[GO]) {
 					// Nothing runs any more here: no destructor hangs up on a
@@ -164,13 +170,7 @@ impl Daemon {
 						}
 						std::process::exit(0)
 					},
-					Err(error) => {
-						#[cfg(target_os = "macos")]
-						if reaper.is_some() {
-							let _ = std::fs::remove_file(mark(&self.socket, std::process::id()));
-						}
-						format!("the next daemon left: {error}")
-					},
+					Err(error) => format!("the next daemon left: {error}"),
 				}
 			},
 			Err(error) => error,
@@ -186,9 +186,30 @@ impl Daemon {
 #[cfg(target_os = "macos")]
 struct Reaper {
 	/// The programs it started that still run.
-	programs: Vec<libc::pid_t>,
+	programs:        Vec<libc::pid_t>,
 	/// Its mark beside the socket ([`mark`]), removed as it exits.
-	mark:     std::ffi::CString,
+	mark_path:       PathBuf,
+	/// Null-terminated [`Self::mark_path`] for async-signal-safe `unlink`.
+	mark:            CString,
+	/// Optional sibling mark advertising `SIGUSR1` daemon spawn support.
+	spawn_mark_path: Option<PathBuf>,
+	/// Null-terminated [`Self::spawn_mark_path`] for async-signal-safe `unlink`.
+	spawn_mark:      Option<CString>,
+	/// Pre-allocated `posix_spawn` specification for a replacement daemon.
+	spawner:         Option<stencil_os::responsibility::Detached>,
+	/// Previous `SIGUSR1` action, restored if `hand_on` fails before `run`.
+	prev_sigusr1:    Option<libc::sigaction>,
+}
+
+/// Set by [`handle_spawn_signal`] when a window or successor asks the active
+/// [`Reaper`] to spawn a replacement daemon via `SIGUSR1`.
+#[cfg(target_os = "macos")]
+static SPAWN_DAEMON: AtomicBool = AtomicBool::new(false);
+
+/// Async-signal-safe `SIGUSR1` handler waking [`Reaper::run`] from `waitpid`.
+#[cfg(target_os = "macos")]
+extern "C" fn handle_spawn_signal(_: libc::c_int) {
+	SPAWN_DAEMON.store(true, Ordering::Release);
 }
 
 #[cfg(target_os = "macos")]
@@ -196,7 +217,7 @@ impl Reaper {
 	/// The reaper for `handoff`'s panes and plugin children this process
 	/// started that still run, marked beside `socket`; `None` (nothing to
 	/// stay for) when it started none, or cannot mark itself.
-	fn new(socket: &Path, handoff: &Handoff) -> Option<Self> {
+	fn new(socket: &Path, exe: &Path, handoff: &Handoff) -> Option<Self> {
 		let me = std::process::id();
 		let programs: Vec<libc::pid_t> = handoff
 			.panes
@@ -210,23 +231,87 @@ impl Reaper {
 			return None;
 		}
 		let started = crate::daemon::process::started(me)?;
-		let path = mark(socket, me);
-		let marked = std::fs::write(&path, started.to_string())
+		let mark_path = mark(socket, me);
+		let marked = std::fs::write(&mark_path, started.to_string())
 			.map_err(|error| error.to_string())
 			.and_then(|()| {
-				std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+				CString::new(mark_path.as_os_str().as_encoded_bytes())
 					.map_err(|error| error.to_string())
 			});
-		match marked {
-			Ok(mark) => {
-				tracing::info!(programs = programs.len(), "daemon reaps the programs it handed on");
-				Some(Self { programs, mark })
-			},
+		let mark = match marked {
+			Ok(mark) => mark,
 			Err(error) => {
-				let _ = std::fs::remove_file(&path);
+				let _ = std::fs::remove_file(&mark_path);
 				tracing::warn!(%error, "cannot mark the daemon reaping its programs; it exits");
-				None
+				return None;
 			},
+		};
+		let mut reaper = Self {
+			programs,
+			mark_path,
+			mark,
+			spawn_mark_path: None,
+			spawn_mark: None,
+			spawner: None,
+			prev_sigusr1: None,
+		};
+		reaper.arm_spawn(socket, me, exe);
+		tracing::info!(programs = reaper.programs.len(), "daemon reaps the programs it handed on");
+		Some(reaper)
+	}
+
+	/// Pre-builds a disclaimed `posix_spawn` specification and installs
+	/// `SIGUSR1` so clients can ask this reaper to spawn a replacement daemon
+	/// inside its launchd coalition rather than from a window process. Failures
+	/// degrade to reaping without spawn support.
+	fn arm_spawn(&mut self, socket: &Path, me: u32, exe: &Path) {
+		let target = crate::daemon::client::daemon_program(exe);
+		let Ok(spawner) = stencil_os::responsibility::Detached::new(&target, &[
+			OsStr::new("daemon"),
+			OsStr::new("--socket"),
+			socket.as_os_str(),
+		]) else {
+			return;
+		};
+		let sm_path = spawn_mark(socket, me);
+		let Ok(sm_cstr) = CString::new(sm_path.as_os_str().as_encoded_bytes()) else {
+			return;
+		};
+		SPAWN_DAEMON.store(false, Ordering::Release);
+		// SAFETY: installing a `SIGUSR1` handler without `SA_RESTART` so
+		// `waitpid` wakes with `EINTR`; the previous action is saved in `prev`
+		// and restored on `Drop` if `hand_on` rolls back.
+		let prev = unsafe {
+			let mut sa: libc::sigaction = std::mem::zeroed();
+			sa.sa_sigaction = handle_spawn_signal as *const () as libc::sighandler_t;
+			libc::sigemptyset(&raw mut sa.sa_mask);
+			sa.sa_flags = 0;
+			let mut prev: libc::sigaction = std::mem::zeroed();
+			if libc::sigaction(libc::SIGUSR1, &raw const sa, &raw mut prev) != 0 {
+				return;
+			}
+			prev
+		};
+		if std::fs::write(&sm_path, target.as_os_str().as_bytes()).is_err() {
+			// SAFETY: restoring the action replaced immediately above.
+			unsafe {
+				libc::sigaction(libc::SIGUSR1, &raw const prev, std::ptr::null_mut());
+			}
+			return;
+		}
+		self.spawner = Some(spawner);
+		self.prev_sigusr1 = Some(prev);
+		self.spawn_mark_path = Some(sm_path);
+		self.spawn_mark = Some(sm_cstr);
+	}
+
+	/// Spawns the pre-built replacement daemon when [`SPAWN_DAEMON`] was
+	/// flagged.
+	fn maybe_spawn(&self) {
+		if SPAWN_DAEMON.swap(false, Ordering::AcqRel)
+			&& let Some(spawner) = &self.spawner
+		{
+			let _ = spawner.spawn();
 		}
 	}
 
@@ -247,8 +332,8 @@ impl Reaper {
 		// SAFETY: the calls below act on this process alone: its threads
 		// (all but this one stop, never to run again, so none touches a
 		// descriptor closed under it or reopens a number), its signal
-		// dispositions, its descriptors (listed into `fds`, allocated
-		// above) and its children.
+		// dispositions (`SIGUSR1` keeps our handler), its descriptors (listed
+		// into `fds`, allocated above) and its children.
 		unsafe {
 			stop_other_threads();
 			for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT, libc::SIGCHLD] {
@@ -278,7 +363,11 @@ impl Reaper {
 					close_unguarded(fd);
 				}
 			}
+			// Restore the user's open-file soft limit before any spawned daemon
+			// reads it (async-signal-safe: atomic load + getrlimit/setrlimit).
+			let _ = stencil_os::open_files::restore();
 			while !self.programs.is_empty() {
+				self.maybe_spawn();
 				let pid = libc::waitpid(-1, std::ptr::null_mut(), 0);
 				if pid > 0 {
 					self.programs.retain(|&p| p != pid);
@@ -286,9 +375,30 @@ impl Reaper {
 					break;
 				}
 			}
+			if let Some(spawn_mark) = &self.spawn_mark {
+				libc::unlink(spawn_mark.as_ptr());
+			}
 			libc::unlink(self.mark.as_ptr());
+			self.maybe_spawn();
 			libc::_exit(0)
 		}
+	}
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Reaper {
+	fn drop(&mut self) {
+		if let Some(prev) = self.prev_sigusr1 {
+			// SAFETY: restoring the `SIGUSR1` action replaced by `arm_spawn`
+			// when `hand_on` failed before entering `run`.
+			unsafe {
+				libc::sigaction(libc::SIGUSR1, &raw const prev, std::ptr::null_mut());
+			}
+		}
+		if let Some(path) = &self.spawn_mark_path {
+			let _ = std::fs::remove_file(path);
+		}
+		let _ = std::fs::remove_file(&self.mark_path);
 	}
 }
 
@@ -391,6 +501,13 @@ fn mark(socket: &Path, pid: u32) -> PathBuf {
 	socket.with_added_extension(format!("reaper.{pid}"))
 }
 
+/// The sibling mark a [`Reaper`] armed for `SIGUSR1` daemon spawning leaves:
+/// `<socket>.reaper-spawn.<pid>`, holding its prepared daemon executable path.
+#[cfg(target_os = "macos")]
+fn spawn_mark(socket: &Path, pid: u32) -> PathBuf {
+	socket.with_added_extension(format!("reaper-spawn.{pid}"))
+}
+
 /// Whether process `pid` is an old daemon of `socket` reaping its programs
 /// ([`Reaper`]): its mark is there, and it is the process that left it.
 #[cfg(target_os = "macos")]
@@ -399,6 +516,43 @@ pub(in crate::daemon) fn reaping(socket: &Path, pid: u32) -> bool {
 		.ok()
 		.and_then(|stamp| stamp.trim().parse().ok())
 		.is_some_and(|stamp| crate::daemon::process::same_alive(pid, Some(stamp)))
+}
+
+/// Whether active reaper `pid` on `socket` advertised `SIGUSR1` spawn support
+/// for executable `exe`.
+#[cfg(target_os = "macos")]
+pub(in crate::daemon) fn reaper_can_spawn(socket: &Path, pid: u32, exe: &Path) -> bool {
+	if !reaping(socket, pid) {
+		return false;
+	}
+	let Ok(bytes) = std::fs::read(spawn_mark(socket, pid)) else {
+		return false;
+	};
+	let stored = Path::new(OsStr::from_bytes(&bytes));
+	stored == exe
+		|| matches!(
+			(std::fs::canonicalize(stored), std::fs::canonicalize(exe)),
+			(Ok(a), Ok(b)) if a == b
+		)
+}
+
+/// Asks active reaper `pid` on `socket` to spawn a new daemon running `exe`
+/// inside the reaper's launchd coalition via `SIGUSR1`. Returns `false` if
+/// `pid` is not an armed reaper for `exe` or no longer alive.
+#[cfg(target_os = "macos")]
+pub(in crate::daemon) fn ask_reaper_to_spawn(socket: &Path, pid: u32, exe: &Path) -> bool {
+	if !reaper_can_spawn(socket, pid, exe) {
+		return false;
+	}
+	let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
+		return false;
+	};
+	if raw_pid <= 0 {
+		return false;
+	}
+	// SAFETY: `reaper_can_spawn` verified `pid` is alive with its recorded start
+	// stamp and armed with a `SIGUSR1` handler.
+	unsafe { libc::kill(raw_pid, libc::SIGUSR1) == 0 }
 }
 
 /// Ends the old daemons of `socket` still reaping their programs (a stop
@@ -412,13 +566,20 @@ pub(in crate::daemon) fn end_reapers(socket: &Path) {
 	};
 	let mut prefix = name.to_owned();
 	prefix.push(".reaper.");
+	let mut spawn_prefix = name.to_owned();
+	spawn_prefix.push(".reaper-spawn.");
 	let Ok(entries) = std::fs::read_dir(dir) else {
 		return;
 	};
+	let mut spawn_marks = Vec::new();
 	for entry in entries.flatten() {
-		let Some(pid) = entry
-			.file_name()
-			.as_encoded_bytes()
+		let file_name = entry.file_name();
+		let bytes = file_name.as_encoded_bytes();
+		if bytes.starts_with(spawn_prefix.as_encoded_bytes()) {
+			spawn_marks.push(entry.path());
+			continue;
+		}
+		let Some(pid) = bytes
 			.strip_prefix(prefix.as_encoded_bytes())
 			.and_then(|pid| std::str::from_utf8(pid).ok()?.parse::<u32>().ok())
 		else {
@@ -433,6 +594,9 @@ pub(in crate::daemon) fn end_reapers(socket: &Path) {
 			}
 		}
 		let _ = std::fs::remove_file(entry.path());
+	}
+	for path in spawn_marks {
+		let _ = std::fs::remove_file(path);
 	}
 }
 
@@ -459,15 +623,25 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 /// group, responsible for itself).
 fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
-	if crate::daemon::client::agent_serves(exe, socket)
-		&& stencil_platform::agent_process(&crate::daemon::AGENT)
-			.is_ok_and(|running| running.is_none())
-	{
-		match stencil_platform::start_agent(&crate::daemon::AGENT) {
-			Ok(()) => return Ok(()),
-			Err(error) => {
-				tracing::warn!(error = %error, "daemon launch agent did not start; spawning the next daemon");
+	if crate::daemon::client::agent_serves(exe, socket) {
+		match stencil_platform::agent_process(&crate::daemon::AGENT) {
+			Ok(None) => match stencil_platform::start_agent(&crate::daemon::AGENT) {
+				Ok(()) => return Ok(()),
+				Err(error) => {
+					tracing::warn!(error = %error, "daemon launch agent did not start; spawning the next daemon");
+				},
 			},
+			Ok(Some(pid)) if pid != std::process::id() && reaping(socket, pid) => {
+				let target = crate::daemon::client::daemon_program(exe);
+				if ask_reaper_to_spawn(socket, pid, &target) {
+					return Ok(());
+				}
+				if !reaping(socket, pid) && stencil_platform::start_agent(&crate::daemon::AGENT).is_ok()
+				{
+					return Ok(());
+				}
+			},
+			_ => {},
 		}
 	}
 	spawn_daemon(exe, socket)
@@ -825,5 +999,39 @@ mod tests {
 			.expect("spawn");
 		assert!(take(&new).is_err(), "the connection closed before go");
 		old.join().expect("the old side");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn ask_reaper_to_spawn_checks_mark_and_executable_and_end_reapers_cleans_spawn_marks() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let socket = dir.path().join("daemon.sock");
+		let pid = std::process::id();
+		let started = crate::daemon::process::started(pid).expect("started");
+		let exe = std::env::current_exe().expect("current_exe");
+
+		// Missing marks are rejected.
+		assert!(!reaper_can_spawn(&socket, pid, &exe));
+		assert!(!ask_reaper_to_spawn(&socket, pid, &exe));
+
+		std::fs::write(mark(&socket, pid), started.to_string()).expect("write mark");
+		assert!(!reaper_can_spawn(&socket, pid, &exe), "missing spawn mark");
+
+		std::fs::write(spawn_mark(&socket, pid), "/nonexistent/tern").expect("write wrong exe");
+		assert!(!reaper_can_spawn(&socket, pid, &exe), "mismatched exe");
+
+		std::fs::write(spawn_mark(&socket, pid), exe.as_os_str().as_bytes()).expect("write exe");
+		assert!(reaper_can_spawn(&socket, pid, &exe), "matching mark and exe");
+
+		// Clean up both marks via a fake stale pid so end_reapers does not signal
+		// us.
+		let stale = u32::MAX;
+		std::fs::write(mark(&socket, stale), "1").expect("stale mark");
+		std::fs::write(spawn_mark(&socket, stale), "x").expect("stale spawn mark");
+		let _ = std::fs::remove_file(mark(&socket, pid));
+		let _ = std::fs::remove_file(spawn_mark(&socket, pid));
+		end_reapers(&socket);
+		assert!(!mark(&socket, stale).exists());
+		assert!(!spawn_mark(&socket, stale).exists());
 	}
 }

@@ -15,9 +15,10 @@
 //! permissions however its starter fares, and so do the programs it starts.
 
 use std::{
-	ffi::{CString, c_char, c_int},
+	ffi::{CString, OsStr, c_char, c_int},
 	io,
 	os::unix::{ffi::OsStrExt as _, process::CommandExt as _},
+	path::Path,
 	process::Command,
 	ptr,
 };
@@ -58,6 +59,191 @@ pub fn disclaim(command: &mut Command) -> io::Result<()> {
 	Ok(())
 }
 
+/// A pre-allocated `posix_spawn` specification that starts a detached child
+/// responsible for itself ([module docs](self)), with its own process group,
+/// default unmasked signals and `/dev/null` on standard streams.
+///
+/// Built while normal allocation is allowed, then [`Detached::spawn`] runs
+/// using only async-signal-safe system calls (no heap allocation, locks, or
+/// environment reads).
+pub struct Detached {
+	/// `POSIX_SPAWN_SETPGROUP`, `POSIX_SPAWN_SETSIGDEF`,
+	/// `POSIX_SPAWN_SETSIGMASK`, responsibility disclaimed.
+	attr:         SpawnAttr,
+	/// `/dev/null` opened onto descriptors 0, 1 and 2.
+	file_actions: FileActions,
+	/// The program's path.
+	program:      CString,
+	/// The arguments and environment entries `argv` and `envp` point into.
+	_strings:     Vec<CString>,
+	/// The arguments, the program first; null-terminated.
+	argv:         Vec<*mut c_char>,
+	/// The captured environment; null-terminated.
+	envp:         Vec<*mut c_char>,
+}
+
+// SAFETY: every pointer and OS handle is owned by `Detached`, built in `new`,
+// and only read during `spawn`.
+unsafe impl Send for Detached {}
+// SAFETY: shared references only read immutable buffers and handles.
+unsafe impl Sync for Detached {}
+
+impl Detached {
+	/// Prepares to spawn `program` with `args` (after `argv[0] = program`) and
+	/// this process's current environment.
+	///
+	/// # Errors
+	/// When `program`, an argument or an environment variable contains a NUL
+	/// byte, or the spawn attributes or file actions cannot be initialized.
+	pub fn new(program: &Path, args: &[&OsStr]) -> io::Result<Self> {
+		let program = c_string(program.as_os_str().as_bytes())?;
+		let mut strings = vec![program.clone()];
+		for arg in args {
+			strings.push(c_string(arg.as_bytes())?);
+		}
+		let arg_count = strings.len();
+		for (key, value) in std::env::vars_os() {
+			push_env(&mut strings, key.as_bytes(), value.as_bytes())?;
+		}
+		let argv = pointers(&strings[..arg_count]);
+		let envp = pointers(&strings[arg_count..]);
+
+		let mut file_actions = FileActions::new()?;
+		file_actions.open_dev_null(0, libc::O_RDONLY)?;
+		file_actions.open_dev_null(1, libc::O_WRONLY)?;
+		file_actions.open_dev_null(2, libc::O_WRONLY)?;
+
+		let mut attr = SpawnAttr::new()?;
+		let mut sig_all: libc::sigset_t = unsafe { std::mem::zeroed() };
+		let mut sig_none: libc::sigset_t = unsafe { std::mem::zeroed() };
+		// SAFETY: both `sigset_t`s are aligned, writable stack values.
+		unsafe {
+			libc::sigfillset(&raw mut sig_all);
+			libc::sigemptyset(&raw mut sig_none);
+		}
+		// SAFETY: `attr` was initialized by `SpawnAttr::new`; setters only read
+		// the masks and flags.
+		let flags = (libc::POSIX_SPAWN_SETPGROUP
+			| libc::POSIX_SPAWN_SETSIGDEF
+			| libc::POSIX_SPAWN_SETSIGMASK) as libc::c_short;
+		for err in unsafe {
+			[
+				libc::posix_spawnattr_setpgroup(&mut attr.0, 0),
+				libc::posix_spawnattr_setsigdefault(&mut attr.0, &raw const sig_all),
+				libc::posix_spawnattr_setsigmask(&mut attr.0, &raw const sig_none),
+				libc::posix_spawnattr_setflags(&mut attr.0, flags),
+				responsibility_spawnattrs_setdisclaim(&mut attr.0, 1),
+			]
+		} {
+			if err != 0 {
+				return Err(io::Error::from_raw_os_error(err));
+			}
+		}
+
+		Ok(Self { attr, file_actions, program, _strings: strings, argv, envp })
+	}
+
+	/// Spawns the prepared child process and returns its pid. Async-signal-safe:
+	/// allocates nothing and takes no locks.
+	///
+	/// # Errors
+	/// When `posix_spawn` fails.
+	pub fn spawn(&self) -> io::Result<u32> {
+		let mut pid: libc::pid_t = 0;
+		// SAFETY: `program`, `argv`, `envp`, `file_actions` and `attr` were
+		// initialized in `new` and remain alive for `&self`.
+		let error = unsafe {
+			libc::posix_spawn(
+				&raw mut pid,
+				self.program.as_ptr(),
+				&raw const self.file_actions.0,
+				&raw const self.attr.0,
+				self.argv.as_ptr(),
+				self.envp.as_ptr(),
+			)
+		};
+		if error != 0 {
+			return Err(io::Error::from_raw_os_error(error));
+		}
+		u32::try_from(pid).map_err(|_| io::Error::other("invalid spawned pid"))
+	}
+}
+
+struct SpawnAttr(libc::posix_spawnattr_t);
+
+impl SpawnAttr {
+	fn new() -> io::Result<Self> {
+		let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
+		// SAFETY: `attr` is valid for initialization.
+		let error = unsafe { libc::posix_spawnattr_init(&mut attr) };
+		if error != 0 {
+			return Err(io::Error::from_raw_os_error(error));
+		}
+		Ok(Self(attr))
+	}
+}
+
+impl Drop for SpawnAttr {
+	fn drop(&mut self) {
+		// SAFETY: initialized in `SpawnAttr::new` and destroyed once.
+		unsafe { libc::posix_spawnattr_destroy(&mut self.0) };
+	}
+}
+
+struct FileActions(libc::posix_spawn_file_actions_t);
+
+impl FileActions {
+	fn new() -> io::Result<Self> {
+		let mut fa: libc::posix_spawn_file_actions_t = ptr::null_mut();
+		// SAFETY: `fa` is valid for initialization.
+		let error = unsafe { libc::posix_spawn_file_actions_init(&mut fa) };
+		if error != 0 {
+			return Err(io::Error::from_raw_os_error(error));
+		}
+		Ok(Self(fa))
+	}
+
+	fn open_dev_null(&mut self, fd: c_int, oflag: c_int) -> io::Result<()> {
+		// SAFETY: `self.0` is initialized and `c"/dev/null"` is static
+		// NUL-terminated.
+		let error = unsafe {
+			libc::posix_spawn_file_actions_addopen(&mut self.0, fd, c"/dev/null".as_ptr(), oflag, 0)
+		};
+		if error != 0 {
+			return Err(io::Error::from_raw_os_error(error));
+		}
+		Ok(())
+	}
+}
+
+impl Drop for FileActions {
+	fn drop(&mut self) {
+		// SAFETY: initialized in `FileActions::new` and destroyed once.
+		unsafe { libc::posix_spawn_file_actions_destroy(&mut self.0) };
+	}
+}
+
+fn c_string(bytes: &[u8]) -> io::Result<CString> {
+	CString::new(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+}
+
+fn push_env(strings: &mut Vec<CString>, key: &[u8], value: &[u8]) -> io::Result<()> {
+	let mut entry = Vec::with_capacity(key.len() + 1 + value.len());
+	entry.extend_from_slice(key);
+	entry.push(b'=');
+	entry.extend_from_slice(value);
+	strings.push(c_string(&entry)?);
+	Ok(())
+}
+
+fn pointers(strings: &[CString]) -> Vec<*mut c_char> {
+	strings
+		.iter()
+		.map(|s| s.as_ptr().cast_mut())
+		.chain([ptr::null_mut()])
+		.collect()
+}
+
 /// What the forked child runs in place of `exec` ([`disclaim`]), all of it
 /// allocated in the parent.
 struct Exec {
@@ -85,9 +271,6 @@ impl Exec {
 	/// The program, arguments, environment and spawn attributes for
 	/// `command`.
 	fn new(command: &Command) -> io::Result<Self> {
-		let c_string = |bytes: &[u8]| {
-			CString::new(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
-		};
 		let program = c_string(command.get_program().as_bytes())?;
 		let mut strings = vec![program.clone()];
 		for arg in command.get_args() {
@@ -102,19 +285,9 @@ impl Exec {
 				.iter()
 				.filter_map(|(key, value)| Some((key.to_os_string(), (*value)?.to_os_string())));
 			for (key, value) in kept.chain(set) {
-				let mut entry = key.as_bytes().to_vec();
-				entry.push(b'=');
-				entry.extend_from_slice(value.as_bytes());
-				strings.push(c_string(entry.as_slice())?);
+				push_env(&mut strings, key.as_bytes(), value.as_bytes())?;
 			}
 		}
-		let pointers = |strings: &[CString]| {
-			strings
-				.iter()
-				.map(|s| s.as_ptr().cast_mut())
-				.chain([ptr::null_mut()])
-				.collect::<Vec<_>>()
-		};
 		let argv = pointers(&strings[..args]);
 		let envp = (!changed.is_empty()).then(|| pointers(&strings[args..]));
 		let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
@@ -248,5 +421,24 @@ mod tests {
 		disclaim(&mut command).expect("disclaim");
 		let error = command.spawn().expect_err("no such program");
 		assert_eq!(error.kind(), io::ErrorKind::NotFound);
+	}
+
+	/// [`Detached`] spawns a disclaimed child in its own process group.
+	#[test]
+	fn detached_spawn_is_disclaimed_in_its_own_group() {
+		let spawn =
+			Detached::new(Path::new("/bin/sleep"), &[OsStr::new("30")]).expect("build detached spawn");
+		let pid = spawn.spawn().expect("spawn /bin/sleep");
+		let pid_i32 = libc::pid_t::try_from(pid).expect("pid fits");
+		// SAFETY: inspecting and signaling the child we just spawned.
+		let pgid = unsafe { libc::getpgid(pid_i32) };
+		let resp = responsible(pid);
+		// SAFETY: killing and reaping the child we just spawned.
+		unsafe {
+			libc::kill(pid_i32, libc::SIGKILL);
+			libc::waitpid(pid_i32, ptr::null_mut(), 0);
+		}
+		assert_eq!(pgid, pid_i32);
+		assert_eq!(resp, pid_i32);
 	}
 }

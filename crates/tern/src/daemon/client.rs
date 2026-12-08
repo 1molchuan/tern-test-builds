@@ -925,11 +925,16 @@ impl Client {
 			return false;
 		};
 		// An old daemon reaping its programs as the agent's process keeps
-		// launchd from starting another: a restart spawns the daemon again.
+		// launchd from starting another, unless that reaper supports spawning
+		// the replacement daemon on SIGUSR1.
+		let target = daemon_program(&exe);
 		agent_serves(&exe, &socket)
 			&& stencil_platform::agent_process(&super::AGENT).is_ok_and(|running| {
 				running != Some(pid)
-					&& !running.is_some_and(|agent| super::server::reaping(&socket, agent))
+					&& running.is_none_or(|agent| {
+						!super::server::reaping(&socket, agent)
+							|| super::server::reaper_can_spawn(&socket, agent, &target)
+					})
 			})
 	}
 

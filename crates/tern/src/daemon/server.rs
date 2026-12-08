@@ -157,7 +157,7 @@ mod stencil;
 #[cfg(unix)]
 mod successor;
 #[cfg(target_os = "macos")]
-pub(super) use successor::reaping;
+pub(super) use successor::{ask_reaper_to_spawn, reaper_can_spawn, reaping};
 mod tray;
 mod watch;
 mod windows;

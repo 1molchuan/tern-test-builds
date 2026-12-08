@@ -108,17 +108,29 @@ pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// When the process cannot start.
 pub(in crate::daemon) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
-	if agent_serves(exe, socket)
-		&& !stencil_platform::agent_process(&crate::daemon::AGENT).is_ok_and(|running| {
-			running.is_some_and(|pid| crate::daemon::server::reaping(socket, pid))
-		}) {
-		match stencil_platform::start_agent(&crate::daemon::AGENT) {
-			Ok(()) => return Ok(()),
-			Err(error @ AgentError::Unavailable) => {
-				tracing::debug!(error = %error, "no daemon launch agent; spawning the daemon");
+	if agent_serves(exe, socket) {
+		match stencil_platform::agent_process(&crate::daemon::AGENT) {
+			Ok(Some(pid)) if crate::daemon::server::reaping(socket, pid) => {
+				let target = daemon_program(exe);
+				if crate::daemon::server::ask_reaper_to_spawn(socket, pid, &target) {
+					return Ok(());
+				}
+				// The reaper may have exited just as we checked; if so, launchd can
+				// start the agent itself now.
+				if !crate::daemon::server::reaping(socket, pid)
+					&& stencil_platform::start_agent(&crate::daemon::AGENT).is_ok()
+				{
+					return Ok(());
+				}
 			},
-			Err(error) => {
-				tracing::warn!(error = %error, "daemon launch agent did not start; spawning the daemon");
+			_ => match stencil_platform::start_agent(&crate::daemon::AGENT) {
+				Ok(()) => return Ok(()),
+				Err(error @ AgentError::Unavailable) => {
+					tracing::debug!(error = %error, "no daemon launch agent; spawning the daemon");
+				},
+				Err(error) => {
+					tracing::warn!(error = %error, "daemon launch agent did not start; spawning the daemon");
+				},
 			},
 		}
 	}

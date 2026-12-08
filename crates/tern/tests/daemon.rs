@@ -408,6 +408,66 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	}
 }
 
+/// When a handed-on successor crashes while the old macOS reaper is still
+/// holding its handed-on programs, sending `SIGUSR1` to the reaper spawns a
+/// replacement daemon that serves the socket and restores saved panes while the
+/// reaper continues reaping until its programs end.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
+	let mut d = daemon("reaper-spawns");
+	let _stops = StopsServing(&d.socket);
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	let mut term = client.spawn(pane(id, "/bin/sh", &["-c", "sleep 60"]), Config::default());
+	let program = eventually("the program's pid", || {
+		let pid = client
+			.inspect()
+			.ok()?
+			.panes
+			.iter()
+			.find(|p| p.pane == id)?
+			.pid?;
+		let kids = stencil_tern::daemon::process::descendants(pid);
+		kids.into_iter().last().or(Some(pid))
+	});
+	client
+		.upgrade(&checkout::tern(), Handover::Successor)
+		.expect("the daemon hands itself on");
+	let old = d.child.id();
+	let spawn_mark = d.socket.with_added_extension(format!("reaper-spawn.{old}"));
+	eventually("reaper drops descriptors and writes spawn mark", || {
+		(descriptors_above_stdio(old).is_empty() && spawn_mark.is_file()).then_some(())
+	});
+	let successor = eventually("successor daemon pid", || client.daemon_pid());
+	drop(term);
+	drop(client);
+
+	// Simulate the successor crashing while the old reaper is still reaping.
+	signal(successor, Signal::Kill).expect("kill successor");
+	eventually("successor gone", || (!stencil_sys::process::alive(successor)).then_some(()));
+	assert!(d.child.try_wait().expect("reaper").is_none(), "reaper stays alive");
+
+	// SAFETY: `old` is our live reaper process with a `SIGUSR1` handler.
+	assert_eq!(unsafe { libc::kill(libc::pid_t::try_from(old).expect("pid"), libc::SIGUSR1) }, 0);
+	let (replacement, _) = connect(&d.socket);
+	let new_pid = eventually("replacement daemon pid", || replacement.daemon_pid());
+	assert_ne!(new_pid, old);
+	assert_ne!(new_pid, successor);
+	drop(replacement);
+
+	// Ending the reaped program lets the reaper exit and clean up both marks.
+	signal(program, Signal::Kill).expect("end program");
+	let status = eventually("reaper exits", || d.child.try_wait().expect("reaper"));
+	assert!(status.success(), "reaper exited cleanly: {status:?}");
+	assert!(!spawn_mark.exists(), "spawn mark cleaned up on reaper exit");
+	assert!(
+		!d.socket
+			.with_added_extension(format!("reaper.{old}"))
+			.exists()
+	);
+}
+
 /// A daemon handing itself on with no program running exits at once.
 #[test]
 fn a_daemon_handing_itself_on_with_no_programs_exits_at_once() {
