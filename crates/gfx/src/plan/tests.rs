@@ -370,7 +370,9 @@ fn oversize_image_tiles_draw_like_one_texture() {
 		),
 		(
 			"minified",
-			Affine2::from_translation(Vec2::splat(3.3)) * Affine2::from_scale(Vec2::splat(0.4)),
+			// Device pixel centers land on texels `2.5 i - 6.75`: a quarter
+			// texel from the nearest edge, where no GPU's rounding reaches.
+			Affine2::from_translation(Vec2::splat(3.2)) * Affine2::from_scale(Vec2::splat(0.4)),
 		),
 	];
 	for sampling in [Sampling::HighQuality, Sampling::Linear, Sampling::Nearest] {
@@ -386,8 +388,10 @@ fn oversize_image_tiles_draw_like_one_texture() {
 			assert!(tiled.sh.images.len() > 1, "{sampling:?} {view}: drawn from several tiles");
 			// Texel coordinates measured from a tile's origin round differently
 			// from the whole image's, which can flip a nearest texel or move a
-			// bilinear weight at a sample exactly between texels. A seam would
-			// differ along a whole row or column of the view.
+			// bilinear weight at a sample exactly between texels. How many
+			// flip depends on the GPU, so the views keep nearest samples off
+			// texel edges. A seam would differ along a whole row or column of
+			// the view.
 			let differing = expected
 				.iter()
 				.zip(&actual)
