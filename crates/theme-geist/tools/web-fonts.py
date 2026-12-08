@@ -10,11 +10,13 @@ A browser gives wasm none of its installed fonts, so whatever the page fonts
 (⌘ ⌥ ⏎), check marks, spinner stars, arrows, Greek, emoji. Native builds find
 those in the system's fonts.
 
-- Inter (packages/ui/fonts, made static at weight 400): first, as the closest
+- Inter (the 4.1 release, made static at weight 400): first, as the closest
   to the page's Geist.
-- DejaVu Sans (the 2.37 release, downloaded and checked): the rest of the
-  symbol blocks.
-- Twemoji Mozilla (packages/ui/fonts): every emoji, as COLR color glyphs.
+- DejaVu Sans (the 2.37 release): the rest of the symbol blocks.
+- Twemoji Mozilla (the 0.7.0 release): every emoji, as COLR color glyphs.
+
+Each release is downloaded once into `target/web-fonts` and checked against
+its pinned SHA-256.
 
 The cascade never walks the page fonts: a page family draws only text that
 names it, so these faces must cover what any one of them lacks (a Greek letter
@@ -39,7 +41,6 @@ from fontTools.varLib import instancer
 
 ROOT = Path(__file__).resolve().parents[3]
 PAGE_FONTS = ROOT / 'crates/theme-geist/fonts'
-SOURCES = ROOT / 'packages/ui/fonts'
 OUT = PAGE_FONTS / 'web'
 CACHE = ROOT / 'target/web-fonts'
 
@@ -47,12 +48,21 @@ CACHE = ROOT / 'target/web-fonts'
 # family's faces map the same characters).
 PAGE = ['GeistVariable.ttf', 'IoskeleyMonoTerm-Regular.ttf', 'Excalifont-Regular.ttf']
 
+INTER_URL = 'https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip'
+INTER_SHA256 = '9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e'
+INTER_MEMBER = 'web/InterVariable.woff2'
+
 DEJAVU_URL = (
     'https://github.com/dejavu-fonts/dejavu-fonts/releases/download/'
     'version_2_37/dejavu-fonts-ttf-2.37.zip'
 )
 DEJAVU_SHA256 = '7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a'
 DEJAVU_MEMBER = 'dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf'
+
+TWEMOJI_URL = (
+    'https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf'
+)
+TWEMOJI_SHA256 = '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e'
 
 # Latin supplements and extensions, IPA, combining marks, Greek, Cyrillic,
 # Vietnamese, then every punctuation, symbol, arrow, math, technical, shape
@@ -71,17 +81,21 @@ def mapped(font: TTFont) -> set[int]:
     return set(font.getBestCmap())
 
 
-def dejavu() -> BytesIO:
-    archive = CACHE / DEJAVU_URL.rsplit('/', 1)[1]
-    if not archive.is_file():
+def download(url: str, sha256: str) -> Path:
+    path = CACHE / url.rsplit('/', 1)[1]
+    if not path.is_file():
         CACHE.mkdir(parents=True, exist_ok=True)
-        print(f'downloading {DEJAVU_URL}')
-        urllib.request.urlretrieve(DEJAVU_URL, archive)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if digest != DEJAVU_SHA256:
-        raise SystemExit(f'{archive}: sha256 {digest}, expected {DEJAVU_SHA256}')
-    with zipfile.ZipFile(archive) as files:
-        return BytesIO(files.read(DEJAVU_MEMBER))
+        print(f'downloading {url}')
+        urllib.request.urlretrieve(url, path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f'{path}: sha256 {digest}, expected {sha256}')
+    return path
+
+
+def unzipped(url: str, sha256: str, member: str) -> BytesIO:
+    with zipfile.ZipFile(download(url, sha256)) as files:
+        return BytesIO(files.read(member))
 
 
 def subsetted(font: TTFont, unicodes: set[int]) -> TTFont:
@@ -112,14 +126,16 @@ def main() -> None:
 
     # Instance after subsetting: limiting axes first leaves gvar without
     # entries for delta-less glyphs, which the subsetter chokes on.
-    inter = subsetted(TTFont(SOURCES / 'InterVariable.woff2', recalcTimestamp=False), wanted)
+    inter = TTFont(unzipped(INTER_URL, INTER_SHA256, INTER_MEMBER), recalcTimestamp=False)
+    inter = subsetted(inter, wanted)
     inter = instancer.instantiateVariableFont(inter, {'wght': 400, 'opsz': 14})
     save(inter, 'Inter-Fallback.ttf')
     wanted -= mapped(inter)
 
-    save(subsetted(TTFont(dejavu(), recalcTimestamp=False), wanted), 'DejaVuSans-Fallback.ttf')
+    dejavu = TTFont(unzipped(DEJAVU_URL, DEJAVU_SHA256, DEJAVU_MEMBER), recalcTimestamp=False)
+    save(subsetted(dejavu, wanted), 'DejaVuSans-Fallback.ttf')
 
-    save(TTFont(SOURCES / 'TwemojiMozilla.woff2', recalcTimestamp=False), 'Twemoji.ttf')
+    save(TTFont(download(TWEMOJI_URL, TWEMOJI_SHA256), recalcTimestamp=False), 'Twemoji.ttf')
 
 
 if __name__ == '__main__':

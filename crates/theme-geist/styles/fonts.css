@@ -1,30 +1,30 @@
 @font-face {
 	font-family: 'Geist';
-	src: url('../../../packages/ui/fonts/GeistVariable.woff2') format('woff2');
+	src: url('../fonts/GeistVariable.ttf') format('truetype');
 	font-weight: 100 900;
 	font-display: swap;
 }
 @font-face {
 	font-family: 'Geist';
-	src: url('../../../packages/ui/fonts/GeistItalicVariable.woff2') format('woff2');
+	src: url('../fonts/GeistItalicVariable.ttf') format('truetype');
 	font-weight: 100 900;
 	font-style: italic;
 	font-display: swap;
 }
 @font-face {
 	font-family: 'Ioskeley Mono Term';
-	src: url('../../../../packages/ui/fonts/IoskeleyMonoTerm-Regular.woff2') format('woff2');
+	src: url('../fonts/IoskeleyMonoTerm-Regular.ttf') format('truetype');
 	font-weight: 400;
 	font-display: swap;
 }
 @font-face {
 	font-family: 'Ioskeley Mono Term';
-	src: url('../../../../packages/ui/fonts/IoskeleyMonoTerm-Medium.woff2') format('woff2');
+	src: url('../fonts/IoskeleyMonoTerm-Medium.ttf') format('truetype');
 	font-weight: 500 600;
 	font-display: swap;
 }
 @font-face {
 	font-family: 'Excalifont';
-	src: url('../../../../packages/ui/fonts/Excalifont-Regular.woff2') format('woff2');
+	src: url('../fonts/Excalifont-Regular.ttf') format('truetype');
 	font-display: swap;
 }
