@@ -26,6 +26,16 @@ impl Palette {
 	pub const fn fg(&self) -> Rgba8 {
 		self.0[0]
 	}
+
+	/// The custom properties a drawing's `var(--token)` reads (`--fg` …),
+	/// for an SVG parse to inherit (`Options::properties`).
+	pub fn properties(&self) -> Vec<(String, String)> {
+		TOKENS
+			.iter()
+			.zip(self.0)
+			.map(|(token, color)| (format!("--{token}"), color.to_string()))
+			.collect()
+	}
 }
 
 /// The intrinsic size in CSS px of a valid figure `svg`.

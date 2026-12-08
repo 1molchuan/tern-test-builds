@@ -60,6 +60,7 @@ versions (`src/changelog.rs`).
 - Dragging a tab (or a session in the vertical tab list) onto a shorter one beside it now moves it there instead of snapping back
 - Symbols such as ✗ in Mermaid diagrams and SVG figures no longer draw as boxes, and a label holding one such as ✓ keeps the interface font instead of switching font
 - SVG images from plugins no longer lose the shapes, fills and effects they set with inline styles, stylesheets or filters
+- SVG images colored with theme colors such as `var(--fg)` or `var(--accent)`, like the pictures in omp's questions, draw in the theme's colors instead of black
 - SVG figures and images draw more of what browsers draw: text on a path, text stretched to a length, variable-font settings, color emoji, sized symbols and more filter effects
 - An AI usage card's account rows no longer spill a long limit name such as Retry-after out of the card
 - A browser picture in picture, such as one an agent opens, no longer stays half drawn after it appears: its page on one side, the "New page" card on the other

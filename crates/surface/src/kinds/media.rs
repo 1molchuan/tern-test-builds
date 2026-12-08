@@ -14,25 +14,27 @@
 //!   are placed in the frame by its `object-fit` (`contain` unless a sheet says
 //!   otherwise) and sampled by `image-rendering`. Animated GIF, APNG and WebP
 //!   blobs upload every frame (see `anim`) and play on the document clock. SVG
-//!   frames use the same intrinsic sizing as rasters. `alt` names it. Children
-//!   are drawn over the picture in `div.sf-img-over` (the slot). A blob that is
-//!   missing (not sent, or evicted) or does not decode shows a calm placeholder
-//!   card instead: `div.sf-image.missing > div.sf-img-card > (image icon +
-//!   alt)`. DOM when shown: `div.sf-image > img.sf-img-frame +
-//!   div.sf-img-over`, `.portrait` when its natural size is taller than wide (a
-//!   sheet that covers a box with pictures shows those whole instead). The
-//!   upload is shared by blob id within the view; [`unmount`] returns it to a
-//!   bounded idle cache so scrolling an image away and back does not decode it
-//!   again. Raster misses decode on a bounded native worker pool, showing a
-//!   loading card until a weak-view callback installs the pixels. wasm defers
-//!   decoding to a `ui.after(0)` callback. A blob arriving after its image drew
-//!   (a program may send the frame first) shows on the next sync ([`arrived`]).
-//!   `builtin` names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of
-//!   any blob. A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor)
-//!   zooms it (the `zoom` action: [`crate::Output::Zoom`]) unless the node has
-//!   a click action of its own; an `annotate` one ([`crate::Output::Annotate`])
-//!   marks it `.sf-annotate` and lays a pen over the picture
-//!   (`div.sf-img-edit`, after the slot) that shows on hover.
+//!   frames use the same intrinsic sizing as rasters; their figure tokens
+//!   (`var(--fg)` …) draw in the palette the image holds (`--fig-*`,
+//!   `content.css`), as figures do. `alt` names it. Children are drawn over the
+//!   picture in `div.sf-img-over` (the slot). A blob that is missing (not sent,
+//!   or evicted) or does not decode shows a calm placeholder card instead:
+//!   `div.sf-image.missing > div.sf-img-card > (image icon + alt)`. DOM when
+//!   shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`, `.portrait`
+//!   when its natural size is taller than wide (a sheet that covers a box with
+//!   pictures shows those whole instead). The upload is shared by blob id
+//!   within the view; [`unmount`] returns it to a bounded idle cache so
+//!   scrolling an image away and back does not decode it again. Raster misses
+//!   decode on a bounded native worker pool, showing a loading card until a
+//!   weak-view callback installs the pixels. wasm defers decoding to a
+//!   `ui.after(0)` callback. A blob arriving after its image drew (a program
+//!   may send the frame first) shows on the next sync ([`arrived`]). `builtin`
+//!   names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob.
+//!   A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor) zooms it (the
+//!   `zoom` action: [`crate::Output::Zoom`]) unless the node has a click action
+//!   of its own; an `annotate` one ([`crate::Output::Annotate`]) marks it
+//!   `.sf-annotate` and lays a pen over the picture (`div.sf-img-edit`, after
+//!   the slot) that shows on hover.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -44,12 +46,13 @@ use std::{
 };
 
 use stencil_cache::Lru;
+use stencil_diagram_view::figure::{Palette, PaletteVars};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
-use stencil_media::{Look, Svg as MediaSvg, SvgFonts};
+use stencil_media::{Look, Options as SvgOptions, Svg as MediaSvg, SvgFonts};
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -1000,7 +1003,8 @@ fn painted<A: 'static>(
 const SVG_MIME: &str = "image/svg+xml";
 
 /// Mounts SVG `bytes` into `el` (before `over`) as `.sf-img-svg[role=img]`.
-/// Live DOM responds to CSS and keyframes; complex SVGs paint into a div.
+/// Live DOM responds to CSS and keyframes; complex SVGs, and those using
+/// `var()`, paint into a div ([`SvgPicture`]).
 /// Returns the natural size, or `None` if the bytes cannot be parsed.
 fn mount_svg<A: 'static>(
 	ui: &mut Ui<A>,
@@ -1012,7 +1016,8 @@ fn mount_svg<A: 'static>(
 	if bytes.len() > svg_mount::MAX_BYTES {
 		return None;
 	}
-	let source = xml::Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
+	let text = std::str::from_utf8(bytes).ok()?;
+	let source = xml::Document::parse(text).ok()?;
 	let (root, size) = match svg_mount::mount(ui, el, over, &source, Some(scope)) {
 		Ok((root, size)) => {
 			// Surface sizes the live root itself; nested SVGs keep their
@@ -1024,10 +1029,10 @@ fn mount_svg<A: 'static>(
 		Err(svg_mount::Error::Unsupported) => {
 			drop(source);
 			let fonts = SvgFonts::of(&mut ui.fonts);
-			let svg = MediaSvg::parse(bytes, Some(&fonts)).ok()?;
-			let size = svg.size();
+			let picture = SvgPicture::new(bytes, fonts, text.contains("var("))?;
+			let size = picture.size;
 			let root = ui.create(Tag::Div);
-			ui.set_painted(root, SvgPicture(svg));
+			ui.set_painted(root, picture);
 			ui.insert_before(el, root, over);
 			(root, size)
 		},
@@ -1043,16 +1048,77 @@ fn mount_svg<A: 'static>(
 	Some((size.w.max(1.0).round() as u32, size.h.max(1.0).round() as u32))
 }
 
-/// A standalone SVG drawn by the full renderer.
-struct SvgPicture(MediaSvg);
+/// A standalone SVG drawn by the full renderer. One using `var()` draws the
+/// figure tokens (`var(--fg)` …) in the palette its element holds
+/// (`--fig-<token>`, [`PaletteVars`]): parsed at its first paint, and again
+/// when that palette changes.
+struct SvgPicture {
+	/// The drawing; `None` until a themed one first paints, or while it does
+	/// not parse.
+	svg:    Option<MediaSvg>,
+	/// The natural size in CSS px.
+	size:   Size,
+	/// A themed one's source.
+	themed: Option<Themed>,
+}
+
+/// The source of an SVG using `var()` and the palette it was last parsed in.
+struct Themed {
+	source: Box<[u8]>,
+	fonts:  SvgFonts,
+	vars:   PaletteVars,
+}
+
+impl SvgPicture {
+	/// Draws `bytes`, `themed` when they use `var()`; `None` when they are not
+	/// an SVG (a themed one: when it has no size).
+	fn new(bytes: &[u8], fonts: SvgFonts, themed: bool) -> Option<Self> {
+		if themed {
+			let size = stencil_media::probe(bytes)?;
+			let themed = Themed { source: bytes.into(), fonts, vars: PaletteVars::default() };
+			return Some(Self { svg: None, size, themed: Some(themed) });
+		}
+		let svg = MediaSvg::parse(bytes, Some(&fonts)).ok()?;
+		Some(Self { size: svg.size(), svg: Some(svg), themed: None })
+	}
+}
+
+impl Themed {
+	/// The source with its figure tokens in `palette`; `None` when it does
+	/// not parse.
+	fn parse(&self, palette: Palette) -> Option<MediaSvg> {
+		// Text without a family takes the host's sans face, close to the UI font
+		// it would inherit in a live mount, not the renderer's serif default.
+		let options = SvgOptions {
+			font_family: "sans-serif".to_owned(),
+			properties: palette.properties(),
+			typesetter: Some(self.fonts.typesetter()),
+			..SvgOptions::default()
+		};
+		MediaSvg::parse_with(&self.source, options)
+			.inspect_err(|e| tracing::debug!(error = %e, "a themed SVG image does not parse"))
+			.ok()
+	}
+}
 
 impl Painted for SvgPicture {
+	/// Parses a themed SVG again when its element's palette changed, then
+	/// draws it centered in the content box at its aspect ratio.
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let size = self.0.size();
-		let scale = (cx.content.w / size.w).min(cx.content.h / size.h);
-		let dest = gfx::Rect::from_center_size(cx.content.center(), size * scale);
+		if let Some(themed) = &mut self.themed {
+			let parsed = themed.vars.last();
+			let palette = themed.vars.read(cx.style);
+			if parsed != Some(palette) {
+				self.svg = themed.parse(palette);
+			}
+		}
+		let Some(svg) = &self.svg else {
+			return;
+		};
+		let scale = (cx.content.w / self.size.w).min(cx.content.h / self.size.h);
+		let dest = gfx::Rect::from_center_size(cx.content.center(), self.size * scale);
 		let look = Look { current: cx.style.color(P::Color), ..Look::default() };
-		self.0.drawing().draw(cx.scene, dest, &look);
+		svg.drawing().draw(cx.scene, dest, &look);
 	}
 
 	fn measure(
@@ -1062,7 +1128,7 @@ impl Painted for SvgPicture {
 		_known: [Option<f32>; 2],
 		available: [AvailableSpace; 2],
 	) -> Option<Size> {
-		let size = doc.node(node).intrinsic.unwrap_or_else(|| self.0.size());
+		let size = doc.node(node).intrinsic.unwrap_or(self.size);
 		let width = available[0].unwrap_or(size.w).max(0.0);
 		Some(Size::new(width, width * (size.h / size.w)))
 	}
@@ -1429,6 +1495,11 @@ mod tests {
 		);
 	}
 
+	/// The drawing of the SVG picture painted at `node`, if any.
+	fn drawing(ui: &Ui<()>, node: NodeId) -> Option<MediaSvg> {
+		ui.painted::<SvgPicture>(node)?.svg.clone()
+	}
+
 	#[test]
 	fn external_svg_image_uses_the_retained_renderer() {
 		let mut ui = Ui::<()>::new();
@@ -1437,11 +1508,8 @@ mod tests {
 			<image href="file:///not-a-host-asset.png" width="8" height="4"/></svg>"#;
 		assert_eq!(mount_svg(&mut ui, body, None, source, "n1"), Some((8, 4)));
 		let root = ui.children(body)[0];
-		let bitmap = render(
-			&ui.painted::<SvgPicture>(root)
-				.expect("external image requires the retained renderer")
-				.0,
-		);
+		let bitmap =
+			render(&drawing(&ui, root).expect("external image requires the retained renderer"));
 		assert_eq!(bitmap.pixel(4, 2).0, [0, 0, 255, 255]);
 	}
 
@@ -1456,11 +1524,8 @@ mod tests {
 		let pixels = mount_svg(&mut ui, el, None, src, "n1").expect("SVG mounted");
 		let child = ui.children(el)[0];
 		assert_eq!(ui.node(child).tag(), Some(Tag::Div));
-		let bitmap = render(
-			&ui.painted::<SvgPicture>(child)
-				.expect("inline SVG styles require the full renderer")
-				.0,
-		);
+		let bitmap =
+			render(&drawing(&ui, child).expect("inline SVG styles require the full renderer"));
 		assert_eq!(bitmap.pixel(32, 16).0, [255, 0, 0, 255]);
 		let state = ImageState { vector: true, pixels, ..ImageState::default() };
 		let shown = Shown {
@@ -1472,6 +1537,29 @@ mod tests {
 		};
 		size_image(&mut ui, el, &state, &shown);
 		assert_eq!(ui.rect(child).size(), Size::new(20.0, 10.0));
+	}
+
+	#[test]
+	fn figure_tokens_draw_in_the_palette_their_element_holds() {
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="var(--surface)"/></svg>"#;
+		let gpu = gfx::Gpu::new().expect("GPU");
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut ui = Ui::<()>::new();
+		ui.set_viewport(16.0, 16.0, 1.0);
+		let el = ui.create(Tag::Div);
+		let root = ui.root();
+		ui.append(root, el);
+		assert_eq!(mount_svg(&mut ui, el, None, src, "n1"), Some((8, 4)));
+		let child = ui.children(el)[0];
+		let mut center = |ui: &mut Ui<()>, surface: &str| {
+			ui.style(el).var("--fig-surface", surface);
+			ui.update(0.0);
+			ui.scene(&gpu, &mut renderer);
+			let svg = drawing(ui, child).expect("drawn in its element's palette");
+			render(&svg).pixel(4, 2).0
+		};
+		assert_eq!(center(&mut ui, "#00ff00"), [0, 255, 0, 255]);
+		assert_eq!(center(&mut ui, "#0000ff"), [0, 0, 255, 255], "a new palette draws it again");
 	}
 
 	#[test]

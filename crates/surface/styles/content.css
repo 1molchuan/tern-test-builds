@@ -494,11 +494,12 @@
 	background: none;
 	scrollbar-width: thin;
 }
-/* drawings (SVG figures, mermaid diagrams) color through the host theme's omp tokens (--omp-*),
-   Tern's own tokens where it has none, on the paper of the figure card they sit in. Set on the
-   markdown, not the figure: a diagram reads its colors from its nearest styled ancestor while its
-   figure is still being built (diagram.rs) */
-.sf-md {
+/* drawings (SVG figures, mermaid diagrams, SVG images' var(--fg) …) color through the host theme's
+   omp tokens (--omp-*), Tern's own tokens where it has none, on the paper of the figure card they
+   sit in. Set on the markdown, not the figure: a diagram reads its colors from its nearest styled
+   ancestor while its figure is still being built (diagram.rs) */
+.sf-md,
+.sf-image {
 	--fig-paper: var(--code-bg);
 	--fig-fg: var(--omp-text, var(--tv-fg, var(--t1)));
 	--fig-muted: var(--omp-muted, var(--sf-c-muted));

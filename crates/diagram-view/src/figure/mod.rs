@@ -78,12 +78,47 @@ static FONTS: LazyLock<Fonts> = LazyLock::new(crate::page_fonts);
 /// The default image resolver only reads images embedded in `data:` URLs.
 fn parse(svg: &str, palette: &Palette) -> Result<Svg, SvgError> {
 	let mut options = FONTS.options();
-	options.properties = TOKENS
-		.iter()
-		.zip(palette.0)
-		.map(|(token, color)| (format!("--{token}"), color.to_string()))
-		.collect();
+	options.properties = palette.properties();
 	Svg::parse_with(source::normalize(svg).as_bytes(), options)
+}
+
+/// The palette an element's style holds in `--fig-<token>` ([`TOKENS`]):
+/// what figures and surface SVG images draw their tokens in.
+#[derive(Default)]
+pub struct PaletteVars {
+	/// `--fig-<token>` as last read.
+	colors:  [VarColor; TOKENS.len()],
+	/// The palette they make; `None` until first read.
+	palette: Option<Palette>,
+}
+
+impl PaletteVars {
+	/// The palette `style` holds, read again only when a token changed;
+	/// tokens it does not set take its text color, else black.
+	pub fn read(&mut self, style: &ComputedStyle) -> Palette {
+		let mut changed = false;
+		for (color, token) in self.colors.iter_mut().zip(TOKENS) {
+			changed |= color.sync(style, &format!("--fig-{token}"));
+		}
+		match self.palette {
+			Some(palette) if !changed => palette,
+			_ => {
+				let fg = self.colors[0]
+					.color()
+					.map_or(Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
+				let palette = Palette(std::array::from_fn(|at| {
+					self.colors[at].color().map_or(fg, |c| c.to_rgba8())
+				}));
+				self.palette = Some(palette);
+				palette
+			},
+		}
+	}
+
+	/// The palette last [`read`](Self::read); `None` before the first read.
+	pub const fn last(&self) -> Option<Palette> {
+		self.palette
+	}
 }
 
 /// One figure's state, shared by its painter and kept across rebuilds.
@@ -97,10 +132,8 @@ pub struct State {
 	partial: bool,
 	/// The `figure` element drawing it.
 	fig:     Option<NodeId>,
-	/// `--fig-<token>` as last read.
-	colors:  [VarColor; TOKENS.len()],
-	/// The palette they make; `None` until first read.
-	palette: Option<Palette>,
+	/// The palette its element holds.
+	vars:    PaletteVars,
 	/// The drawing shown and its key.
 	shown:   Option<(u64, Arc<Drawing>)>,
 	/// How far the shown drawing is drawn on, once a build was partial;
@@ -133,28 +166,6 @@ impl State {
 			pen.arrive(drawing.shapes(), self.built.max(self.paints[1]).min(now));
 		}
 		self.shown = Some((key, drawing));
-	}
-
-	/// The palette `style` holds, read again only when a token changed;
-	/// tokens it does not set take its text color, else black.
-	fn palette(&mut self, style: &ComputedStyle) -> Palette {
-		let mut changed = false;
-		for (color, token) in self.colors.iter_mut().zip(TOKENS) {
-			changed |= color.sync(style, &format!("--fig-{token}"));
-		}
-		match self.palette {
-			Some(palette) if !changed => palette,
-			_ => {
-				let fg = self.colors[0]
-					.color()
-					.map_or(Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
-				let palette = Palette(std::array::from_fn(|at| {
-					self.colors[at].color().map_or(fg, |c| c.to_rgba8())
-				}));
-				self.palette = Some(palette);
-				palette
-			},
-		}
 	}
 }
 
@@ -447,8 +458,7 @@ fn fresh() -> State {
 		source:  None,
 		partial: false,
 		fig:     None,
-		colors:  Default::default(),
-		palette: None,
+		vars:    PaletteVars::default(),
 		shown:   None,
 		pen:     None,
 		built:   f64::NEG_INFINITY,
@@ -479,7 +489,7 @@ impl Painted for FigurePaint {
 		if cx.now > st.paints[0] {
 			st.paints = [cx.now, st.paints[0]];
 		}
-		let palette = st.palette(cx.style);
+		let palette = st.vars.read(cx.style);
 		let due = FIGURES.with_borrow_mut(|f| {
 			f.receive(false);
 			request(&mut st, f, palette, cx.now)
@@ -582,7 +592,7 @@ pub fn palette_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Palette> {
 			f.states
 				.values()
 				.find(|s| s.borrow().fig == Some(n))
-				.and_then(|s| s.borrow().palette)
+				.and_then(|s| s.borrow().vars.last())
 		})
 	})
 }
@@ -899,7 +909,7 @@ mod tests {
 
 	#[test]
 	fn a_palette_read_before_its_tokens_are_set_is_not_transparent() {
-		let palette = fresh().palette(&ComputedStyle::default());
+		let palette = PaletteVars::default().read(&ComputedStyle::default());
 		assert!(palette.0.iter().all(|c| c.0[3] == u8::MAX), "{palette:?}");
 	}
 

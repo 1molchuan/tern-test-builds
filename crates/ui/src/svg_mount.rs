@@ -40,8 +40,8 @@ pub enum Error {
 /// # Errors
 ///
 /// Rejects oversized, invalid or unsupported documents before changing the DOM.
-/// Embedded CSS, external image URLs, overly deep trees and unsupported SVG
-/// elements or attributes require a retained drawing.
+/// Embedded CSS, `var()` in attributes, external image URLs, overly deep trees
+/// and unsupported SVG elements or attributes require a retained drawing.
 pub fn mount(
 	doc: &mut Document,
 	parent: NodeId,
@@ -86,7 +86,9 @@ fn live_tag(node: xml::Node<'_, '_>) -> Option<Tag> {
 }
 
 // External SVG sheets must not escape into the host document; the retained
-// SVG renderer applies them within the artwork instead.
+// SVG renderer applies them within the artwork instead. Presentational hints
+// take no `var()`, which the retained renderer substitutes from the
+// properties its host passes.
 fn representable(node: xml::Node<'_, '_>) -> bool {
 	let Some(tag) = live_tag(node) else {
 		return false;
@@ -94,6 +96,7 @@ fn representable(node: xml::Node<'_, '_>) -> bool {
 	tag != Tag::SvgElement(Element::Style)
 		&& !node.attributes().any(|a| match (a.namespace(), a.name()) {
 			(None, "style") => true,
+			_ if a.value().contains("var(") => true,
 			(None | Some(xml::XLINK_NS), "href")
 				if matches!(tag, Tag::SvgElement(Element::Image | Element::FeImage)) =>
 			{
@@ -292,6 +295,7 @@ mod tests {
 		for unsupported in [
 			"<style>rect { fill: red; }</style>",
 			"<rect style='fill:red'/>",
+			"<rect fill='var(--fg)'/>",
 			"<Style/>",
 			"<textpath/>",
 			"<foreign:g xmlns:foreign='urn:other'/>",
