@@ -1,0 +1,97 @@
+# Tern
+
+Tern is a multiplexing terminal built on Stencil's own native UI stack: a retained DOM and CSS engine, text shaping and a GPU renderer, all in Rust, with no web view or bundled Chromium behind the interface.
+
+- **Sessions that survive.** Panes run in a session daemon, not in the window. Close the window, quit Tern or reboot, and every pane comes back in its directory over its old scrollback. `tern remote serve` does the same for a server, over QUIC.
+- **One session, many screens.** The desktop app, the phone apps and a browser tab attach to the same session; type in one and the others follow.
+- **Blocks beside your shell.** A git client, a file editor and Markdown editor, a browser, Jupyter notebooks, a SQLite and data-file browser, a kanban board over your `TODO.md`, an infinite canvas, a task manager, screen sharing and agent chats (omp and ACP agents). Each block splits, tabs and floats like any pane.
+- **Native graphics in the terminal.** Mermaid diagrams, TeX math, diffs and images drawn natively. Programs describe their UI over the Tern Surface Protocol and Tern lays it out and draws it; outside Tern the same program prints plain text.
+- **Command lenses.** With shell integration (OSC 133), output of commands Tern recognizes (git, cargo, docker, kubectl, …) gets a native view; everything else stays in the terminal grid.
+- **Scriptable.** `tern split`, `tern run` and `tern capture` drive the session daemon, and Luau plugins add blocks, lenses, commands, key binds and styles.
+
+## Platforms
+
+- macOS (Apple silicon and Intel)
+- Windows (x86-64 and ARM64)
+- Linux (x86-64 and ARM64; Wayland and X11)
+- iPhone, iPad and Android, as apps that drive your computer's sessions
+- A browser client (WebAssembly and WebGPU), served by `tern web serve`
+
+## Download
+
+Builds for every platform are on [build.stencil.so/tern](https://build.stencil.so/tern). [Getting Started](https://docs.stencil.so/tern/guide/getting-started.html) covers installing and the first launch.
+
+## Building from source
+
+You need [rustup](https://rustup.rs), [just](https://github.com/casey/just) and Python 3.11 or later. The pinned nightly toolchain in `rust-toolchain.toml` installs itself on the first build.
+
+```sh
+just assets   # fetch the binary assets (fonts, icons, sounds, fixtures, figures) from cdn.stencil.so
+just tern     # build and run Tern (release) with one tab in the current directory
+```
+
+Run `just assets` again whenever a pull adds assets; builds, tests and the docs need them. `just` alone lists every recipe. Some you will want:
+
+```sh
+just tern ~/src            # open Tern with one tab in ~/src
+just tern-install          # macOS: build, sign and install /Applications/Tern.app
+just check                 # typecheck the workspace
+just test                  # every Rust test (cargo-nextest) and doctest
+just lint                  # rustfmt check and clippy
+just tern-shots            # render Tern's headless scenarios to target/shots/tern/
+```
+
+Mobile builds: `just tern-ios`, `just tern-android`; the browser client: `just tern-web`. Linux builds need the Vulkan, Wayland and xkbcommon libraries; `tools/linux/Dockerfile` lists a full environment and `just linux-verify` builds and checks Tern in it.
+
+## Repository layout
+
+```
+crates/    the Cargo workspace: Tern and the native stack it runs on
+sdk/       the Tern SDK: Surface Protocol libraries and example plugins
+docs/      Tern's user guide and plugin SDK book (mdBook)
+tools/     build, packaging, release, benchmark and test-oracle scripts
+vendor/    patched third-party crates
+```
+
+Main crates:
+
+| Crate | Path | What it is |
+| --- | --- | --- |
+| `stencil-tern` | `crates/tern` | Tern: windows, the session daemon, blocks, settings, the `tern` CLI |
+| `stencil-term` | `crates/term` | The terminal core: PTY, VT parsing into a kitty-compatible screen model |
+| `stencil-termview` | `crates/termview` | Terminal grids drawn as retained UI |
+| `stencil-surface` | `crates/surface` | The Tern Surface Protocol, rendered natively |
+| `stencil-plugins` | `crates/plugins` | Luau plugins: packages, VMs and the `tern` API |
+| `stencil-ui` | `crates/ui` | Retained UI toolkit: document tree, CSS cascade, layout, paint, events, animation |
+| `stencil-layout`, `stencil-css`, `stencil-text` | `crates/layout`, `crates/css`, `crates/text` | Box layout (block, flex, grid); CSS; font matching, shaping and line breaking |
+| `stencil-gfx` | `crates/gfx` | GPU renderer and compositor on Metal, Direct3D 11, Vulkan, OpenGL and WebGPU |
+| `stencil-window`, `stencil-platform` | `crates/window`, `crates/platform` | App runtime and window hosts for every platform |
+| `stencil-harness` | `crates/harness` | Headless sessions, scenario scripts and the control protocol behind `tern shot` / `serve` / `ctl` |
+| `stencil-kit`, `stencil-theme-geist` | `crates/kit`, `crates/theme-geist` | Widgets and motion; the Geist Glass theme |
+| `stencil-git`, `stencil-vcs` | `crates/git`, `crates/vcs` | The git client behind git blocks; in-process gitoxide reads |
+| `stencil-textbuf`, `stencil-code`, `stencil-editor` | `crates/textbuf`, `crates/code`, `crates/editor` | Rope text buffer; the code view; file views |
+
+## Plugin SDK
+
+[`sdk/`](sdk) holds Tern's SDK: libraries that let a program in a pane draw native UI over the Tern Surface Protocol, for Rust (`tern-sdk` on crates.io), Python (`tern-sdk` on PyPI), Go (`github.com/stencil-hq/tern-sdk/go/tern`) and TypeScript, plus example Luau plugins in [`sdk/plugins/examples`](sdk/plugins/examples). It is mirrored, with the plugin API's types (`crates/plugins/types/tern.d.luau`), to [github.com/stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk), from which plugins install:
+
+```sh
+tern plugin install github.com/stencil-hq/tern-sdk/plugins/examples/jsonx
+```
+
+## Documentation
+
+The user guide and the plugin SDK book are published at [docs.stencil.so/tern](https://docs.stencil.so/tern/) and built into Tern itself. The source is [`docs/src`](docs/src). To read it locally with live reload (needs [mdBook](https://rust-lang.github.io/mdBook/)):
+
+```sh
+just tern-sdk-docs
+```
+
+`just tern-sdk-site` builds the published site into `target/tern-sdk-site`.
+
+## Contributing
+
+- Read [AGENTS.md](AGENTS.md): conventions (hard tabs, `thiserror`, `parking_lot`, `flume`, `jiff`, threads through `stencil-thread`, logging through `tracing`), the test and scenario workflow, and how to inspect the running app.
+- Before sending a change, run `just ci` (formatting, clippy for macOS and Windows, tests); for UI changes, render the affected scenarios with `just tern-shots`.
+- User-visible changes get an entry under `## Unreleased` in [`crates/tern/CHANGELOG.md`](crates/tern/CHANGELOG.md), written for people using Tern.
+- Report bugs and send pull requests at [github.com/stencil-hq/tern](https://github.com/stencil-hq/tern).
