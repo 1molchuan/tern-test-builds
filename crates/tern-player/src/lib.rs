@@ -1,7 +1,7 @@
 //! Tern's pane renderer as a small WebAssembly module: it plays `.ompcast`
 //! version 2 recordings (a Tern pane's exact output, VT and TSP) on a
 //! `<canvas>` with the browser's WebGPU. The live clip viewer serves it at
-//! `/player/` (`just live-player` builds it into `apps/live/player`).
+//! `/player/` (`just tern-player` builds it into target/tern-player/pkg).
 //!
 //! It draws what a Tern pane draws, without Tern: a mirror
 //! `stencil_term::Terminal` with TSP surfaces modeled, the

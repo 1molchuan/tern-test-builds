@@ -10,8 +10,8 @@
 # Usage: crates/net/tests/interop.sh OLD_TERN NEW_TERN
 #
 # OLD_TERN is the last released Tern (`tern-v*` tag) built from its tag:
-#   git -C /work/stencil worktree add /work/.tree/tern-release tern-v0.9.7
-#   (cd /work/.tree/tern-release && cango build -p stencil-tern --release --bin tern)
+#   git worktree add ../tern-release tern-v0.9.7
+#   (cd ../tern-release && cango build -p stencil-tern --release --bin tern)
 # NEW_TERN is this branch's: cango build -p stencil-tern --release --bin tern
 #
 # The cases run over UDP on loopback with the server's relay off

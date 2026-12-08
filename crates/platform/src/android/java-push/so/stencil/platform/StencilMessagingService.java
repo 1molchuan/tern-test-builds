@@ -14,7 +14,7 @@ import org.json.JSONObject;
 /**
  * Firebase Cloud Messaging's side of pushed notifications: the registration token
  * for native code's Host::register_push (push.rs), and the messages a host sends
- * through the push gateway (apps/push/README.md), shown as notifications.
+ * through the push gateway (the platform repo's apps/push/README.md), shown as notifications.
  *
  * A message carries its grant, the notification's id and kind, and the text sealed
  * with the grant's key. The system delivers it whether or not the app runs: often

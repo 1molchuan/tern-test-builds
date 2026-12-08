@@ -37,7 +37,8 @@ use super::{PROGRESS_EVERY, is_sha256};
 const MAGIC: &[u8; 8] = b"TREEPAT1";
 
 /// The largest manifest read (a package lists a few hundred entries); the
-/// build service makes none larger (`treeManifestMaxLen`, apps/build).
+/// build service makes none larger (`treeManifestMaxLen`, the platform repo's
+/// apps/build).
 const MANIFEST_MAX: u32 = 16 << 20;
 
 /// The manifest.

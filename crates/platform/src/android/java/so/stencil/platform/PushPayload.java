@@ -8,7 +8,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Opens the sealed text of a pushed notification (apps/push/README.md, "Sealed
+ * Opens the sealed text of a pushed notification (the platform repo's apps/push/README.md, "Sealed
  * payloads"): the host seals it with the key the phone gave it for one grant, so
  * the gateway and Google carry only ciphertext.
  *

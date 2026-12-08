@@ -20,8 +20,8 @@
 //! relayed peer has a synthetic socket address ([`is_relayed`]) that the
 //! endpoint's socket hands to the link instead of the network.
 //!
-//! The relay itself is a Go service (`apps/relay`, route `/node`);
-//! `testing::relay` is a routing-only stand-in for tests.
+//! The relay itself is a Go service (the platform repo's `apps/relay`, route
+//! `/node`); `testing::relay` is a routing-only stand-in for tests.
 
 pub mod diag;
 mod link;

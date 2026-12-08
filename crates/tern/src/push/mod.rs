@@ -2,7 +2,8 @@
 //! able to notify this device while Tern is closed.
 //!
 //! A host cannot reach a suspended app, so it posts to the push gateway
-//! (`apps/push`), which forwards through APNs or FCM. For that the phone
+//! (the platform repo's `apps/push`), which forwards through APNs or FCM. For
+//! that the phone
 //!
 //! 1. registers its push token with the gateway (`POST /v1/devices`), and tells
 //!    it a new one when the system replaces it (`PUT`);

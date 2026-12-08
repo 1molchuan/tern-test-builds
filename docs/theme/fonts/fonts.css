@@ -1,6 +1,7 @@
 /* Replaces mdBook's Open Sans and Source Code Pro with the faces Tern draws with: the served
-   subsets the web apps use, linked from `packages/ui/src/fonts` (see its `fonts.css` for
-   provenance and licenses). mdBook fingerprints the files; `resource` names the result. */
+   subsets the web apps use, copies of the platform repo's `packages/ui/src/fonts` (see its
+   `fonts.css` for provenance and licenses). mdBook fingerprints the files; `resource` names
+   the result. */
 
 @font-face {
 	font-family: 'Geist';

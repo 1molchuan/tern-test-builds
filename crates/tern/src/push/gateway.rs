@@ -1,5 +1,6 @@
-//! The push gateway's wire, as a phone speaks it (`apps/push`, contract v1):
-//! JSON over HTTPS, the device's secret as a bearer token.
+//! The push gateway's wire, as a phone speaks it (the platform repo's
+//! `apps/push`, contract v1): JSON over HTTPS, the device's secret as a bearer
+//! token.
 //!
 //! The calls take a [`Transport`] so the paths, bodies and status handling
 //! are the same against the real gateway ([`Http`]) and a test's stand-in.

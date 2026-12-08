@@ -419,8 +419,9 @@
 //! # Push
 //!
 //! A phone whose app is suspended follows nothing, so a desktop host's
-//! daemon tells it through a push gateway (`apps/push`, which forwards
-//! through APNs and FCM) when a pane needs its user and nobody looks.
+//! daemon tells it through a push gateway (the platform repo's `apps/push`,
+//! which forwards through APNs and FCM) when a pane needs its user and nobody
+//! looks.
 //!
 //! The phone mints a grant at the gateway and a 32-byte key, and hands the
 //! host both over its authenticated remote connection:

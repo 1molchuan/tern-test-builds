@@ -205,7 +205,7 @@ public final class PushPayloadTest {
         return match.group(1).replace("\\\"", "\"");
     }
 
-    /** Seals {@code plaintext} as a host does (apps/push/README.md, "Sealed payloads"). */
+    /** Seals {@code plaintext} as a host does (the platform repo's apps/push/README.md, "Sealed payloads"). */
     static String seal(byte[] key, byte[] nonce, String grant, String id, String kind,
             String plaintext) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

@@ -22,8 +22,8 @@
 //! - [`tls`]: node keys' certificates, QUIC/TLS configurations, pinning and the
 //!   exporter a proof binds to; [`Conn`], one QUIC connection.
 //! - [`infra`]: where the relay is and the HTTP(S) proxy it is reached through.
-//! - [`relay`]: the node's link to the Stencil relay (a Go service,
-//!   `apps/relay`) and its diagnostics.
+//! - [`relay`]: the node's link to the Stencil relay (a Go service, the
+//!   platform repo's `apps/relay`) and its diagnostics.
 //! - [`direct`]: moving a connection made through the relay to a direct path
 //!   once one answers, in place.
 //! - `legacy` (feature `iroh`): the iroh endpoint clients released before the

@@ -78,7 +78,7 @@
 # them.
 # The line tables the ci profile builds (Cargo.toml) go to the -symbols
 # archive, which CI keeps on build.stencil.so for admins
-# (apps/build/README.md): on macOS rustc runs dsymutil (LLVM's) before it
+# (the platform repo's apps/build/README.md): on macOS rustc runs dsymutil (LLVM's) before it
 # strips, on Linux objcopy moves them to tern.debug, which the stripped
 # binary names in its .gnu_debuglink, on Windows lld-link writes the .pdb the
 # executable names. Unpacked over the package's tern/ folder (Linux,

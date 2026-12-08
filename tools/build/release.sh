@@ -151,4 +151,4 @@ if ! git push --quiet --atomic origin HEAD:refs/heads/main "refs/tags/$tag"; the
 	echo "$0: push failed; deleted the local $tag. Land the notes commit on main, then rerun" >&2
 	exit 1
 fi
-echo "Pushed $tag: https://github.com/stencil-hq/monorepo/actions/workflows/$product.yml"
+echo "Pushed $tag: https://github.com/stencil-hq/tern/actions/workflows/$product.yml"

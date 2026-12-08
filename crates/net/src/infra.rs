@@ -10,7 +10,7 @@ use url::Url;
 use crate::relay::RelayTarget;
 
 /// Stencil's relay ([`Infra::stencil`]): the node route (`/node`) of the
-/// omp relay service (`apps/relay`).
+/// omp relay service (the platform repo's `apps/relay`).
 ///
 /// Until that route is deployed, a node on the default configuration
 /// keeps redialing it quietly in the background.
