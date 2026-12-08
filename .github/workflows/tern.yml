@@ -16,7 +16,12 @@ name: Tern
 # every binary embeds its JS glue and the wasm's SRI hash (TERN_WEB_PKG,
 # package-tern.sh), and the wasm is published beside the packages as the
 # build's `web` file, which build.stencil.so serves to `tern web serve`'s
-# pages. Nothing is published, to build.stencil.so or TestFlight, unless the
+# pages. The `web` job also builds Tern's pane player (crates/tern-player),
+# published as the build's `web` files tern_player.js and
+# tern_player_bg.wasm, which the live clip viewer embeds (the platform
+# repo's `just live-player` downloads them). Binary assets come from
+# cdn.stencil.so (tools/assets/assets.py fetch), not Git.
+# Nothing is published, to build.stencil.so or TestFlight, unless the
 # commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
 # tests), which main's run or the `ci` job runs beside the builds. Every
 # build job but `testflight` runs on Linux: macOS, Windows and Android
@@ -135,8 +140,9 @@ jobs:
       uses: ./.github/workflows/ci.yml
 
 
-   # The web client in release mode, as `just tern-web` builds it; only the
-   # wasm-bindgen glue and the wasm leave the job.
+   # The web client in release mode, as `just tern-web` builds it, and the
+   # pane player, as `just tern-player` builds it; only their wasm-bindgen
+   # glue and wasm leave the job.
    web:
       name: Build the web client
       needs: version
@@ -146,8 +152,10 @@ jobs:
            with:
               clean: false
 
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+         # The crates' binary assets (icons, fonts, codec tables); docs/'s
+         # and tools/'s stay on the CDN.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates
 
          # The pinned nightly with its wasm32-unknown-unknown target
          # (rust-toolchain.toml).
@@ -201,6 +209,9 @@ jobs:
          - name: Build
            run: wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
 
+         - name: Build the pane player
+           run: wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
+
          - name: Record the cache's source tree
            if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
@@ -222,6 +233,15 @@ jobs:
               path: |
                  target/tern-web/pkg/stencil_tern_web.js
                  target/tern-web/pkg/stencil_tern_web_bg.wasm
+              if-no-files-found: error
+
+         # Its own artifact: the build legs embed only the web client.
+         - uses: actions/upload-artifact@v4
+           with:
+              name: tern-player
+              path: |
+                 target/tern-player/pkg/tern_player.js
+                 target/tern-player/pkg/tern_player_bg.wasm
               if-no-files-found: error
 
    build:
@@ -257,16 +277,10 @@ jobs:
            with:
               clean: false
 
-         # Blacksmith's Ubuntu 22.04 ARM image ships without git-lfs.
-         - name: Install git-lfs
-           run: |
-              git lfs version >/dev/null 2>&1 ||
-                 { sudo apt-get update && sudo apt-get install -y git-lfs; }
-
-         # Only the build's LFS files: fonts (assets/) and the crates' icons.
-         # `lfs: true` would also fetch research/'s ~10k objects.
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+         # Only the crates' binary assets (icons, fonts, codec tables) the
+         # build embeds; docs/'s and tools/'s stay on the CDN.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates
 
          # stencil-ci carries the cross toolchains: LLVM (clang, lld,
          # ld64.lld, lld-link, llvm-rc, llvm-objcopy), the macOS disk image's
@@ -359,8 +373,8 @@ jobs:
               printf '%s' "$ANDROID_KEYSTORE" | base64 --decode >"$RUNNER_TEMP/android.p12"
               echo "TERN_ANDROID_KEYSTORE=$RUNNER_TEMP/android.p12" >>"$GITHUB_ENV"
 
-         # The Firebase project's google-services.json (apps/push/FIREBASE.md):
-         # with it the APK takes pushed notifications
+         # The Firebase project's google-services.json (the platform repo's
+         # apps/push/FIREBASE.md): with it the APK takes pushed notifications
          # (tools/android/build.sh), without it the app is told the build has
          # no push service.
          - name: Write the Firebase configuration
@@ -481,8 +495,8 @@ jobs:
               clean: false
          # stencil-ci supplies Bun; tools/build/codesign.ts and
          # codesign-chain.pem are vendored from oh-my-pi's scripts/.
-         - name: Prepare the installer icon
-           run: git lfs pull --include "crates/tern/assets/icon/tern.ico"
+         - name: Fetch the installer icon
+           run: python3 tools/assets/assets.py fetch crates/tern/assets/icon/tern.ico
          - uses: actions/download-artifact@v4
            with:
               name: unsigned-windows-${{ matrix.arch }}
@@ -531,8 +545,8 @@ jobs:
       steps:
          - uses: actions/checkout@v4
 
-         # The packages and the web client's files; only Tern-<version>-*
-         # are packages.
+         # The packages, the web client's and the pane player's files; only
+         # Tern-<version>-* are packages.
          - uses: actions/download-artifact@v4
            with:
               pattern: tern-*
@@ -568,7 +582,11 @@ jobs:
                  target=${target%-symbols}
                  specs+=("$file:${target%-*}:${target##*-}:$kind")
               done
-              specs+=(dist/stencil_tern_web_bg.wasm:web:wasm32:web)
+              specs+=(
+                 dist/stencil_tern_web_bg.wasm:web:wasm32:web
+                 dist/tern_player.js:web:wasm32:web
+                 dist/tern_player_bg.wasm:web:wasm32:web
+              )
               tools/build/upload.sh tern "$version" "${specs[@]}"
 
    # Tern for iPhone and iPad (tools/ios/testflight.sh), on macOS: the asset
@@ -584,8 +602,9 @@ jobs:
       steps:
          - uses: useblacksmith/checkout@v1
 
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+         # As the build job's.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates
 
          # testflight.sh uploads with Xcode 27's altool; the runner defaults
          # to Xcode 26. Betas and release candidates don't count: App Store
@@ -673,6 +692,8 @@ jobs:
                  -P "$IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign
               # Lets codesign use the key without a dialog.
               security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+              # Split on purpose: one argument per listed keychain.
+              # shellcheck disable=SC2046
               security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
               identity=$(security find-identity -v -p codesigning "$keychain" |
                  awk '/"Apple Distribution: / { print $2; exit }')
