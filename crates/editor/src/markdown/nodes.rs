@@ -400,7 +400,9 @@ impl KitViews {
 	pub fn views<'a, A: HasUi>(&'a mut self, hooks: &Hooks<A>) -> KitNodeViews<'a, A> {
 		let images = Rc::clone(&self.assets);
 		let hooks = Hooks {
-			on_image: Some(Rc::new(move |_: &mut Ui<A>, src: &str| images.borrow_mut().picture(src))),
+			on_image: Some(Rc::new(move |_: &mut Ui<A>, src: &str| {
+				images.borrow_mut().picture(src).into()
+			})),
 			on_prose: None,
 			on_code_span: None,
 			on_task: None,

@@ -51,11 +51,13 @@
 //!   following the picture's ratio, both a box the picture fits inside keeping
 //!   it, still never wider than the column. [`Images::refresh`] fills in what
 //!   arrived later, in place. Raster images use the host's uploads; SVGs retain
-//!   vector commands at every scale. A source ending in GitHub's
-//!   `#gh-dark-mode-only` / `#gh-light-mode-only` shows in that appearance only
-//!   (`.md-gh-dark` / `.md-gh-light`). With [`Hooks::on_image_zoom`], a click
-//!   on a drawn image outside a link (`.md-img-zoom.framed`) reports it, for
-//!   the host to show it large.
+//!   vector commands at every scale. The view keeps the [`Hold`] a host answers
+//!   with while the image's element shows or waits for it, so the host can free
+//!   what no element holds. A source ending in GitHub's `#gh-dark-mode-only` /
+//!   `#gh-light-mode-only` shows in that appearance only (`.md-gh-dark` /
+//!   `.md-gh-light`). With [`Hooks::on_image_zoom`], a click on a drawn image
+//!   outside a link (`.md-img-zoom.framed`) reports it, for the host to show it
+//!   large.
 //! - README HTML draws as GitHub draws it ([`stencil_markdown::markup`]): an
 //!   HTML block it reads is a `div.md-markup` of Markdown's elements, boxes
 //!   (`div.md-div`) aligned by `.md-center` / `.md-right` / `.md-left`, and
@@ -109,7 +111,7 @@
 
 mod i18n;
 
-use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc, sync::Arc};
+use std::{any::Any, borrow::Cow, cell::RefCell, fmt, ops::Range, rc::Rc, sync::Arc};
 
 mod embed;
 mod estimate;
@@ -254,7 +256,7 @@ pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 /// decodes off the UI thread,
 /// answering [`Picture::Loading`] until raster pixels are uploaded or an
 /// SVG's retained commands are ready.
-pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Picture>;
+pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Answer>;
 
 /// Image zoom callback: a drawn image was clicked, for the host to show it
 /// large.
@@ -332,6 +334,40 @@ pub enum Picture {
 	},
 	/// Not available (missing file, undecodable, remote): the chip shows.
 	Missing,
+}
+
+/// A host's answer for an image source ([`OnImage`]).
+#[derive(Clone, Debug)]
+pub struct Answer {
+	/// What it shows.
+	pub picture: Picture,
+	/// The host's claim on it, kept while the image's element shows or waits
+	/// for it: a host that frees images no element shows answers with one.
+	pub hold:    Option<Hold>,
+}
+
+impl From<Picture> for Answer {
+	fn from(picture: Picture) -> Self {
+		Self { picture, hold: None }
+	}
+}
+
+/// A host's claim on an image ([`Answer::hold`]): what it keeps alive lives
+/// while any clone of the claim does.
+#[derive(Clone)]
+pub struct Hold(#[expect(dead_code, reason = "held for its reference count")] Rc<dyn Any>);
+
+impl Hold {
+	/// A claim keeping `owner` alive, counted in its strong count.
+	pub fn new<T: Any>(owner: Rc<T>) -> Self {
+		Self(owner)
+	}
+}
+
+impl fmt::Debug for Hold {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Hold")
+	}
 }
 
 impl PartialEq for Picture {
@@ -683,6 +719,8 @@ struct Slot {
 	size:  ImageSize,
 	/// The painted frame, once one is mounted.
 	frame: Option<NodeId>,
+	/// The host's claim on the image while it loads.
+	hold:  Option<Hold>,
 }
 
 /// The images of a build still waiting for their host.
@@ -711,22 +749,26 @@ impl Images {
 			if !ui.contains(slot.el) {
 				return false;
 			}
-			let picture = on_image(ui, &slot.src);
-			let loading = matches!(picture, Picture::Loading { .. });
-			show(ui, slot, picture);
+			let answer = on_image(ui, &slot.src);
+			let loading = matches!(answer.picture, Picture::Loading { .. });
+			show(ui, slot, answer);
 			loading
 		});
 	}
 }
 
-/// Shows `picture` in an image slot.
-fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
+/// Shows `answer`'s picture in an image slot, keeping its hold: in the slot
+/// while it loads, in the frame's paint once drawn.
+fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, answer: Answer) {
+	let Answer { picture, hold } = answer;
 	let size = match &picture {
 		Picture::Ready { size, .. } | Picture::Loading { size: Some(size) } => Some(*size),
 		Picture::Vector { svg } => Some(svg.size()),
 		Picture::Loading { size: None } | Picture::Missing => None,
 	};
 	let loading = matches!(picture, Picture::Loading { .. });
+	let (waiting, drawn) = if loading { (hold, None) } else { (None, hold) };
+	slot.hold = waiting;
 	ui.toggle_class(slot.el, "loading", loading);
 	ui.toggle_class(slot.el, "missing", picture == Picture::Missing);
 	let Some(size) = size else {
@@ -768,9 +810,11 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 	let fit = (!slot.size.is_natural()).then_some(size);
 	match picture {
 		Picture::Ready { key, .. } => {
-			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit });
+			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit, hold: drawn });
 		},
-		Picture::Vector { svg } => ui.set_painted(frame, FramePaint { art: Art::Vector(svg), fit }),
+		Picture::Vector { svg } => {
+			ui.set_painted(frame, FramePaint { art: Art::Vector(svg), fit, hold: drawn });
+		},
 		Picture::Loading { .. } | Picture::Missing => ui.clear_painted(frame),
 	}
 }
@@ -813,10 +857,13 @@ const fn css_length(len: stencil_markdown::Length, height: bool) -> Length {
 /// corners (inside the border box, so the default ink holds).
 struct FramePaint {
 	/// What it draws.
-	art: Art,
+	art:  Art,
 	/// The picture's natural size when it is fitted inside the frame
 	/// (`object-fit: contain`) instead of filling it.
-	fit: Option<gfx::Size>,
+	fit:  Option<gfx::Size>,
+	/// The host's claim on what it draws.
+	#[expect(dead_code, reason = "held for its reference count")]
+	hold: Option<Hold>,
 }
 
 /// What an image slot frame draws.
@@ -950,7 +997,7 @@ impl<A: 'static> MarkdownView<A> {
 	/// Resolves images through `f` (see [`OnImage`]); the handle's
 	/// [`MarkdownHandle::refresh_images`] shows those that arrive later.
 	#[must_use]
-	pub fn on_image(mut self, f: impl Fn(&mut Ui<A>, &str) -> Picture + 'static) -> Self {
+	pub fn on_image(mut self, f: impl Fn(&mut Ui<A>, &str) -> Answer + 'static) -> Self {
 		self.hooks.on_image = Some(Rc::new(f));
 		self
 	}
@@ -2761,13 +2808,14 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			alt: Rc::from(if alt.is_empty() { src } else { alt }),
 			size,
 			frame: None,
+			hold: None,
 		};
-		let picture = match &self.hooks.on_image {
+		let answer = match &self.hooks.on_image {
 			Some(f) => f(self.ui, src),
-			None => Picture::Missing,
+			None => Picture::Missing.into(),
 		};
-		let loading = matches!(picture, Picture::Loading { .. });
-		show(self.ui, &mut slot, picture);
+		let loading = matches!(answer.picture, Picture::Loading { .. });
+		show(self.ui, &mut slot, answer);
 		if loading {
 			self.out.images.0.push(slot);
 		}

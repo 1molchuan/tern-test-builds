@@ -262,7 +262,7 @@ impl Builder<'_, '_> {
 					self
 						.cx
 						.images
-						.lookup(self.ui, self.cx.block, self.cx.dir, None, src, false);
+						.lookup(self.ui, self.cx.block, self.cx.dir, None, src);
 				let slot = ImageSlot { el, key, want, hold };
 				slot.show(self.ui, picture);
 				self.built.images.push(slot);

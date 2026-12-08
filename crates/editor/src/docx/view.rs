@@ -151,7 +151,7 @@ impl DocxView {
 		let pictures = Rc::clone(&self.pictures);
 		Hooks {
 			on_image: Some(Rc::new(move |_: &mut Ui<A>, src: &str| {
-				pictures.borrow_mut().picture(src)
+				pictures.borrow_mut().picture(src).into()
 			})),
 			..Hooks::default()
 		}

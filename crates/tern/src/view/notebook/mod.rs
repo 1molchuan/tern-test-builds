@@ -679,6 +679,7 @@ pub fn sync(app: &mut Tern) {
 		complete::sync(app, id);
 		inspect::sync(app, id);
 	}
+	app.notebooks.images.sweep(&mut app.ui);
 	schedule_autosaves(app);
 }
 

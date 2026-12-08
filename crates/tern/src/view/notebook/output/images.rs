@@ -12,10 +12,12 @@
 //! Entries are keyed by content: a base64 payload's hash and length, a
 //! file's path and modification time, an address. Each keeps the bytes it
 //! decoded from, which the lightbox shows when a drawn markdown image is
-//! clicked ([`Images::wire`], [`Images::shot`]). Output images hold their
-//! entry while shown; markdown entries stay pinned for their mounted
-//! painters. Past [`SPARE`] unheld entries the least recently used are
-//! released, dropping retained SVGs or releasing raster uploads.
+//! clicked ([`Images::wire`], [`Images::shot`]). Every element showing or
+//! waiting for an image holds its entry: an output keeps the [`Hold`]
+//! [`Images::picture`] returns, a markdown view the one its [`Answer`]
+//! carries. Past [`SPARE`] unheld entries or [`SPARE_BYTES`] of them, the
+//! least recently used are released ([`Images::sweep`]), dropping retained
+//! SVGs or releasing raster uploads.
 
 #[cfg(native)]
 use std::time::Duration;
@@ -36,7 +38,7 @@ use stencil_encoding::{
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
-use stencil_markdown_view::{MarkdownView, OnImage, Picture};
+use stencil_markdown_view::{Answer, Hold, MarkdownView, OnImage, Picture};
 use stencil_media::{Svg, SvgFonts};
 use stencil_notebook::MimeBundle;
 #[cfg(native)]
@@ -54,8 +56,11 @@ use crate::{
 	},
 };
 
-/// Unheld output entries kept for a quick re-show.
+/// Unheld entries kept for a quick re-show, at most this many…
 const SPARE: usize = 48;
+
+/// …taking at most this many bytes (sources and pixels).
+const SPARE_BYTES: u64 = 128 * 1024 * 1024;
 
 /// The largest image side uploaded; bigger rasters are halved until they
 /// fit (they still show at their natural CSS size).
@@ -159,8 +164,9 @@ enum Slot {
 	Loading(Option<gfx::Size>),
 	/// Landed raster, not uploaded yet.
 	Landed(Raster),
-	/// Uploaded raster.
-	Ready(ImageKey, gfx::Size),
+	/// Uploaded raster: its natural size and the bytes of its mipmapped
+	/// texture.
+	Ready(ImageKey, gfx::Size, u64),
 	/// Retained SVG document.
 	Vector(Svg),
 	/// Unreadable.
@@ -173,17 +179,24 @@ struct Entry {
 	slot:    Slot,
 	/// The bytes it decoded from, once it did (the lightbox's).
 	encoded: Option<Arc<[u8]>>,
-	/// Held by every output showing it.
+	/// Counted by every [`Hold`] on it.
 	anchor:  Rc<()>,
-	/// A markdown view was given it (never released).
-	pinned:  bool,
 	/// When it was last asked for (a counter).
 	used:    u64,
 }
 
-/// A shown output's claim on its image: the entry stays while one lives.
-#[derive(Clone, Debug)]
-pub struct Hold(#[expect(dead_code, reason = "held for its reference count")] Rc<()>);
+impl Entry {
+	/// The bytes it keeps: what it decoded from, and its pixels, landed or
+	/// uploaded.
+	fn bytes(&self) -> u64 {
+		let pixels = match &self.slot {
+			Slot::Landed(raster) => raster.bytes.len() as u64,
+			Slot::Ready(_, _, bytes) => *bytes,
+			Slot::Loading(_) | Slot::Vector(_) | Slot::Missing => 0,
+		};
+		self.encoded.as_ref().map_or(0, |bytes| bytes.len() as u64) + pixels
+	}
+}
 
 /// The channel decodes report on.
 #[cfg(native)]
@@ -331,9 +344,16 @@ impl Images {
 		let Some(key) = Self::key(src) else {
 			return (None, Picture::Missing, None);
 		};
-		self.start(ui, &key, src, hint, false);
+		self.start(ui, &key, src, hint);
 		let (picture, hold) = self.show(ui, &key);
 		(Some(key), picture, hold)
+	}
+
+	/// Releases the least recently used entries no element holds past
+	/// [`SPARE`] or [`SPARE_BYTES`]. The window calls it as it syncs, so the
+	/// images of a notebook or chat that closed go then.
+	pub fn sweep(&self, ui: &mut Ui<Tern>) {
+		self.0.borrow_mut().sweep(ui);
 	}
 
 	/// What the image under `key` shows now (after [`Self::picture`]
@@ -348,39 +368,29 @@ impl Images {
 		entry.used = tick;
 		upload(ui, entry);
 		let picture = match &entry.slot {
-			Slot::Ready(image, size) => Picture::Ready { key: *image, size: *size },
+			Slot::Ready(image, size, _) => Picture::Ready { key: *image, size: *size },
 			Slot::Vector(svg) => Picture::Vector { svg: svg.clone() },
 			Slot::Loading(size) => Picture::Loading { size: *size },
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
-		let hold = Hold(Rc::clone(&entry.anchor));
+		let hold = Hold::new(Rc::clone(&entry.anchor));
 		state.sweep(ui);
 		(picture, Some(hold))
 	}
 
-	/// Starts the work for `key` unless it is cached; `pinned`: a markdown
-	/// view asks (the entry is never released).
-	fn start(
-		&self,
-		ui: &mut Ui<Tern>,
-		key: &Key,
-		src: Src<'_>,
-		hint: Option<gfx::Size>,
-		pinned: bool,
-	) {
+	/// Starts the work for `key` unless it is cached.
+	fn start(&self, ui: &mut Ui<Tern>, key: &Key, src: Src<'_>, hint: Option<gfx::Size>) {
 		let mut state = self.0.borrow_mut();
-		if let Some(entry) = state.entries.get_mut(key) {
-			entry.pinned |= pinned;
+		if state.entries.contains_key(key) {
 			return;
 		}
 		let fonts = SvgFonts::of(&mut ui.fonts);
 		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
-			slot: Slot::Loading(hint),
+			slot:    Slot::Loading(hint),
 			encoded: None,
-			anchor: Rc::new(()),
-			pinned,
-			used: 0,
+			anchor:  Rc::new(()),
+			used:    0,
 		});
 		let source = match src {
 			Src::Base64(data) => Source::Base64(Arc::from(data)),
@@ -414,9 +424,8 @@ impl Images {
 	) -> OnImage<Tern> {
 		let images = self.clone();
 		Rc::new(move |ui: &mut Ui<Tern>, src: &str| {
-			images
-				.lookup(ui, block, &dir, attachments.as_ref(), src, true)
-				.1
+			let (_, picture, hold) = images.lookup(ui, block, &dir, attachments.as_ref(), src);
+			Answer { picture, hold }
 		})
 	}
 
@@ -433,7 +442,8 @@ impl Images {
 		let place = Rc::new((dir, attachments));
 		let (images, at) = (self.clone(), Rc::clone(&place));
 		let resolve = move |ui: &mut Ui<Tern>, src: &str| {
-			images.lookup(ui, block, &at.0, at.1.as_ref(), src, true).1
+			let (_, picture, hold) = images.lookup(ui, block, &at.0, at.1.as_ref(), src);
+			Answer { picture, hold }
 		};
 		let images = self.clone();
 		view
@@ -451,9 +461,8 @@ impl Images {
 	}
 
 	/// What image source `src` (as an `img` or markdown image in block
-	/// `block` names it) shows, its key and the hold an output keeps while
-	/// showing it; `pinned`: a markdown view asks (its entry is never
-	/// released).
+	/// `block` names it) shows, its key and the hold its element keeps while
+	/// showing or waiting for it.
 	pub fn lookup(
 		&self,
 		ui: &mut Ui<Tern>,
@@ -461,11 +470,10 @@ impl Images {
 		dir: &Path,
 		attachments: Option<&std::collections::BTreeMap<String, MimeBundle>>,
 		src: &str,
-		pinned: bool,
 	) -> (Option<Key>, Picture, Option<Hold>) {
 		read_from(block, dir, attachments, src, |from| {
 			let key = Self::key(from)?;
-			self.start(ui, &key, from, header_size(from), pinned);
+			self.start(ui, &key, from, header_size(from));
 			let (picture, hold) = self.show(ui, &key);
 			Some((Some(key), picture, hold))
 		})
@@ -595,6 +603,8 @@ impl State {
 	/// The bytes for `key` came (decoded next), or why they didn't.
 	fn landed(&mut self, key: Key, bytes: Result<Arc<[u8]>, String>) {
 		match bytes {
+			// Released while the bytes came: nothing waits for it.
+			Ok(_) if !self.entries.contains_key(&key) => {},
 			Ok(bytes) => {
 				let fonts = self.fonts.clone();
 				self.send(Job { key, source: Source::Bytes(bytes), fonts });
@@ -609,14 +619,16 @@ impl State {
 		}
 	}
 
-	/// Releases the least recently used unheld output entries past
-	/// [`SPARE`].
+	/// Releases the least recently used entries no [`Hold`] is on past
+	/// [`SPARE`] of them or [`SPARE_BYTES`].
 	fn sweep(&mut self, ui: &mut Ui<Tern>) {
-		let unheld = |e: &Entry| {
-			!e.pinned && !matches!(e.slot, Slot::Loading(_)) && Rc::strong_count(&e.anchor) == 1
-		};
-		let spare = self.entries.values().filter(|e| unheld(e)).count();
-		if spare <= SPARE {
+		let unheld = |e: &Entry| Rc::strong_count(&e.anchor) == 1;
+		let (mut count, mut bytes) = (0, 0);
+		for entry in self.entries.values().filter(|e| unheld(e)) {
+			count += 1;
+			bytes += entry.bytes();
+		}
+		if count <= SPARE && bytes <= SPARE_BYTES {
 			return;
 		}
 		let mut old: Vec<(u64, Key)> = self
@@ -626,10 +638,16 @@ impl State {
 			.map(|(k, e)| (e.used, k.clone()))
 			.collect();
 		old.sort_unstable_by_key(|(used, _)| *used);
-		for (_, key) in old.into_iter().take(spare - SPARE) {
-			if let Some(entry) = self.entries.remove(&key)
-				&& let Slot::Ready(image, _) = entry.slot
-			{
+		for (_, key) in old {
+			if count <= SPARE && bytes <= SPARE_BYTES {
+				break;
+			}
+			let Some(entry) = self.entries.remove(&key) else {
+				continue;
+			};
+			count -= 1;
+			bytes -= entry.bytes();
+			if let Slot::Ready(image, ..) = entry.slot {
 				ui.remove_image(image);
 			}
 		}
@@ -644,13 +662,15 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 	let Slot::Landed(raster) = std::mem::replace(&mut entry.slot, Slot::Missing) else {
 		return;
 	};
+	// A full mip chain adds a third to the base level.
+	let bytes = raster.bytes.len() as u64 * 4 / 3;
 	let image = ui.add_mipmapped_image(ImageData {
 		width:  raster.width,
 		height: raster.height,
 		format: ImageFormat::Rgba8Premul,
 		bytes:  raster.bytes,
 	});
-	entry.slot = Slot::Ready(image, raster.size);
+	entry.slot = Slot::Ready(image, raster.size, bytes);
 }
 
 /// Reads and decodes one raster or retains one SVG (on a worker), its

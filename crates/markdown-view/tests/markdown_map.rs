@@ -5,11 +5,16 @@
 //! follow their host's answers in place; task boxes are toggles only for an
 //! editable view.
 
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+use std::{
+	cell::{Cell, RefCell},
+	fs,
+	path::PathBuf,
+	rc::Rc,
+};
 
 use serde_json::Value;
 use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
-use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
+use stencil_markdown_view::{Answer, Builder, Hold, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_math::Size;
 use stencil_media::Svg;
 use stencil_ui::{
@@ -142,7 +147,7 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 	let hooks = Hooks::<App> {
 		on_image: Some(Rc::new(move |_: &mut Ui<App>, src: &str| {
 			assert_eq!(src, "pics/a.png");
-			asked.borrow().clone()
+			asked.borrow().clone().into()
 		})),
 		..Hooks::default()
 	};
@@ -177,6 +182,44 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 }
 
 #[test]
+fn images_keep_the_hosts_hold_until_their_element_goes() {
+	let (mut app, root) = app();
+	let key = upload(&mut app.ui);
+	let anchor = Rc::new(());
+	let ready = Rc::new(Cell::new(false));
+	let hooks = Hooks::<App> {
+		on_image: Some(Rc::new({
+			let (anchor, ready) = (Rc::clone(&anchor), Rc::clone(&ready));
+			move |_: &mut Ui<App>, _: &str| Answer {
+				picture: if ready.get() {
+					Picture::Ready { key, size: gfx::Size::new(8.0, 8.0) }
+				} else {
+					Picture::Loading { size: None }
+				},
+				hold:    Some(Hold::new(Rc::clone(&anchor))),
+			}
+		})),
+		..Hooks::default()
+	};
+	// The test's anchor and the hook's.
+	let unheld = 2;
+	let doc = stencil_markdown::parse("![](a.png)\n", &Options::default());
+	let mut highlights = Vec::new();
+	let mut images = Builder::new(&mut app.ui, &hooks, &mut highlights)
+		.build(root, &doc)
+		.images;
+	assert_eq!(Rc::strong_count(&anchor), unheld + 1, "a loading image holds it");
+
+	ready.set(true);
+	images.refresh(&mut app.ui, &hooks);
+	assert!(images.is_empty());
+	assert_eq!(Rc::strong_count(&anchor), unheld + 1, "a drawn image holds it, once");
+
+	app.ui.clear_children(root);
+	assert_eq!(Rc::strong_count(&anchor), unheld, "the hold goes with the element");
+}
+
+#[test]
 fn vector_images_fill_in_place_and_compare_by_shared_identity() {
 	let svg = Svg::parse(
 		br#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path d="M0 0H240V120Z"/></svg>"#,
@@ -193,7 +236,7 @@ fn vector_images_fill_in_place_and_compare_by_shared_identity() {
 		Rc::new(RefCell::new(Picture::Loading { size: Some(gfx::Size::new(240.0, 120.0)) }));
 	let asked = Rc::clone(&answer);
 	let hooks = Hooks::<App> {
-		on_image: Some(Rc::new(move |_, _| asked.borrow().clone())),
+		on_image: Some(Rc::new(move |_, _| asked.borrow().clone().into())),
 		..Hooks::default()
 	};
 	let doc = stencil_markdown::parse("![Chart](chart.svg)\n", &Options::default());
@@ -221,9 +264,9 @@ fn images_without_a_host_or_pixels_show_their_alt_text() {
 	let hooks = Hooks::<App> {
 		on_image: Some(Rc::new(|_: &mut Ui<App>, src: &str| {
 			if src == "x.png" {
-				Picture::Missing
+				Picture::Missing.into()
 			} else {
-				Picture::Loading { size: None }
+				Picture::Loading { size: None }.into()
 			}
 		})),
 		..Hooks::default()
@@ -252,7 +295,9 @@ fn images_without_a_host_or_pixels_show_their_alt_text() {
 fn img_tags_size_their_frames_as_css_lengths() {
 	let (mut app, root) = app();
 	let hooks = Hooks::<App> {
-		on_image: Some(Rc::new(|_, _| Picture::Loading { size: Some(gfx::Size::new(400.0, 200.0)) })),
+		on_image: Some(Rc::new(|_, _| {
+			Picture::Loading { size: Some(gfx::Size::new(400.0, 200.0)) }.into()
+		})),
 		..Hooks::default()
 	};
 	let src = "<img src=\"a.png\" width=\"50%\">\n\n<img src=b.png height=40px> <img src=c.png \

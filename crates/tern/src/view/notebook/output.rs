@@ -43,7 +43,7 @@ use serde_json::{Map, Value};
 use stencil_encoding::base64::decode_forgiving;
 use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
+use stencil_markdown_view::{Hold, MarkdownHandle, MarkdownView, Picture};
 use stencil_media::{Look, Svg, SvgFonts};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
@@ -55,7 +55,7 @@ use stencil_ui::{
 
 pub use self::images::Images;
 use self::{
-	images::{Hold, Key, Src},
+	images::{Key, Src},
 	mime::{Choice, Kind},
 	stream::StreamView,
 	web::Content,
