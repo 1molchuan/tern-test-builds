@@ -34,9 +34,10 @@
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
-//! folder (the executable, `LICENSE` and `THIRD-PARTY-NOTICES.txt`, on
-//! Windows also `tern.com`, `conpty.dll` and `OpenConsole.exe`) in the
-//! executable's folder. Each old entry is renamed aside to
+//! folder (the executable, on Windows also `tern.com`, `conpty.dll` and
+//! `OpenConsole.exe`) in the executable's folder, and the package's
+//! `LICENSE` and `THIRD-PARTY-NOTICES.txt` only where Tern's notices
+//! already are ([`Install::keeps_notices`]). Each old entry is renamed aside to
 //! `.<name>.old-<stamp>` first (running programs, the session daemon and its
 //! `OpenConsole.exe`s among them, keep their open files), the new one
 //! renamed into place (copied across volumes), and a failure renames
@@ -567,9 +568,29 @@ const SIDECARS: &[&str] = if cfg!(windows) {
 	&[]
 };
 
-/// The license and notices every package's `tern/` folder holds beside the
-/// executable (`tools/build/package-tern.sh`), replaced like the rest.
-const NOTICES: &[&str] = &["LICENSE", "THIRD-PARTY-NOTICES.txt"];
+/// Tern's license, in every package's `tern/` folder
+/// (`tools/build/package-tern.sh`).
+const LICENSE: &str = "LICENSE";
+
+/// Tern's third-party notices, beside [`LICENSE`].
+const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
+
+/// The license and notices: an update installs them only where Tern's
+/// notices already are ([`Install::keeps_notices`]), so an executable copied
+/// alone into a shared folder gets none and another program's `LICENSE`
+/// there stays.
+const NOTICES: [&str; 2] = [LICENSE, THIRD_PARTY_NOTICES];
+
+/// The first line of [`THIRD_PARTY_NOTICES`]
+/// (`tools/licenses/header.txt`).
+const NOTICES_HEADER: &[u8] = b"TERN THIRD-PARTY NOTICES";
+
+/// Whether `path`, an archive path, is one of the package's [`NOTICES`].
+fn is_notice(path: &str) -> bool {
+	path
+		.strip_prefix("tern/")
+		.is_some_and(|name| NOTICES.contains(&name))
+}
 
 impl Install {
 	/// Where the running executable is installed; the reason when it
@@ -637,8 +658,35 @@ impl Install {
 		Ok(())
 	}
 
+	/// Whether the installation's folder holds Tern's notices (its
+	/// [`THIRD_PARTY_NOTICES`] starts with [`NOTICES_HEADER`]), which updates
+	/// then refresh along with [`LICENSE`].
+	fn keeps_notices(&self) -> bool {
+		let Ok(file) = File::open(self.dir.join(THIRD_PARTY_NOTICES)) else {
+			return false;
+		};
+		let mut head = Vec::with_capacity(NOTICES_HEADER.len() + 2);
+		if file
+			.take(NOTICES_HEADER.len() as u64 + 2)
+			.read_to_end(&mut head)
+			.is_err()
+		{
+			return false;
+		}
+		head
+			.strip_prefix(NOTICES_HEADER)
+			.is_some_and(|end| end.starts_with(b"\n") || end.starts_with(b"\r\n"))
+	}
+
+	/// The archive paths a tree patch for this install builds: all but the
+	/// [`NOTICES`] where it doesn't keep them.
+	fn patch_keeps(&self) -> impl Fn(&str) -> bool + use<> {
+		let notices = self.keeps_notices();
+		move |path| notices || !is_notice(path)
+	}
+
 	/// What an update unpacked in `root` puts where: (staged, installed)
-	/// pairs.
+	/// pairs; [`NOTICES`] only where [`Install::keeps_notices`].
 	///
 	/// # Errors
 	/// The package lacks the bundle or the executable.
@@ -657,9 +705,13 @@ impl Install {
 			.exe
 			.file_name()
 			.ok_or_else(|| stencil_i18n::tr!("core.update.the_executable_has_no_name").into_owned())?;
+		let notices = self.keeps_notices();
 		let mut pairs = Vec::new();
 		for entry in fs::read_dir(&folder).map_err(|e| e.to_string())? {
 			let name = entry.map_err(|e| e.to_string())?.file_name();
+			if !notices && NOTICES.iter().any(|n| name == *n) {
+				continue;
+			}
 			let installed = if name == PACKAGED_EXE {
 				exe_name.to_owned()
 			} else {
@@ -766,7 +818,7 @@ impl Install {
 			.file_name()
 			.map_or_default(|n| n.to_string_lossy().into_owned());
 		std::iter::once(exe)
-			.chain(SIDECARS.iter().chain(NOTICES).map(|&n| n.to_owned()))
+			.chain(SIDECARS.iter().chain(&NOTICES).map(|&n| n.to_owned()))
 			.collect()
 	}
 
@@ -1685,7 +1737,9 @@ fn stage(
 
 /// Downloads `patch` into `dir` and builds the package in `root` (which
 /// doesn't exist yet) from it and the files of `install`, checked as an
-/// unpacked archive is, reporting each [`Step`].
+/// unpacked archive is, reporting each [`Step`]. The [`NOTICES`] are left
+/// out where the install won't take them, so their absence there never
+/// fails the patch.
 fn stage_patch(
 	patch: &Patch,
 	install: &Install,
@@ -1698,10 +1752,11 @@ fn stage_patch(
 		download(&patch.url, patch.size, &patch.sha256, &file, &mut |received, total| {
 			progress(Step::Download { received, total });
 		});
+	let keep = install.patch_keeps();
 	let staged = downloaded
 		.and_then(|()| fs::create_dir(root).map_err(|e| format!("{}: {e}", root.display())))
 		.and_then(|()| {
-			tree::reconstruct(&file, &|path| install.source(path), root, &mut |done, total| {
+			tree::reconstruct(&file, &|path| install.source(path), &keep, root, &mut |done, total| {
 				progress(Step::Prepare { done, total });
 			})
 		})
@@ -2371,6 +2426,86 @@ pub(crate) mod tests {
 		assert_eq!(left, [".ternx.old-1", "notes.txt", "tern"]);
 	}
 
+	/// A folder install in `<tmp>/bin` of an executable "old" and an
+	/// unpacked package in `<tmp>/root` whose executable and notices hold
+	/// "new".
+	fn notices_case(tmp: &Path) -> (Install, PathBuf) {
+		let (root, dir) = (tmp.join("root"), tmp.join("bin"));
+		fs::create_dir_all(root.join("tern")).expect("mkdir");
+		fs::create_dir_all(&dir).expect("mkdir");
+		for name in [PACKAGED_EXE, LICENSE, THIRD_PARTY_NOTICES] {
+			fs::write(root.join("tern").join(name), "new").expect("write");
+		}
+		fs::write(dir.join("tern"), "old").expect("write");
+		(Install { exe: dir.join("tern"), dir, bundle: None }, root)
+	}
+
+	#[test]
+	fn an_install_without_tern_notices_gets_none_and_keeps_its_license() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (install, root) = notices_case(tmp.path());
+		let read = |name: &str| fs::read_to_string(install.dir.join(name)).expect("read");
+		fs::write(install.dir.join(LICENSE), "another program's").expect("write");
+		fs::write(install.dir.join(THIRD_PARTY_NOTICES), "OTHER NOTICES\n").expect("write");
+		let pairs = install.entries(&root).expect("entries");
+		assert_eq!(pairs, [(root.join("tern").join(PACKAGED_EXE), install.exe.clone())]);
+		swap(&pairs, 3).expect("swap");
+		assert_eq!(read("tern"), "new");
+		assert_eq!(read(LICENSE), "another program's");
+		assert_eq!(read(THIRD_PARTY_NOTICES), "OTHER NOTICES\n");
+		fs::write(install.dir.join(THIRD_PARTY_NOTICES), "TERN THIRD-PARTY NOTICESX\n")
+			.expect("write");
+		assert!(!install.keeps_notices(), "the header line, not a prefix of it");
+	}
+
+	#[test]
+	fn an_install_with_tern_notices_gets_them_replaced() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (install, root) = notices_case(tmp.path());
+		let read = |name: &str| fs::read_to_string(install.dir.join(name)).expect("read");
+		fs::write(install.dir.join(LICENSE), "old").expect("write");
+		let notices = "TERN THIRD-PARTY NOTICES\r\n========================\r\n";
+		fs::write(install.dir.join(THIRD_PARTY_NOTICES), notices).expect("write");
+		let pairs = install.entries(&root).expect("entries");
+		assert_eq!(pairs.len(), 3);
+		swap(&pairs, 4).expect("swap");
+		for name in ["tern", LICENSE, THIRD_PARTY_NOTICES] {
+			assert_eq!(read(name), "new", "{name}");
+		}
+	}
+
+	#[test]
+	fn a_tree_patch_leaves_out_the_notices_an_install_lacks() {
+		use serde_json::json;
+		use tree::tests::{container, file};
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (install, _) = notices_case(tmp.path());
+		let exe = format!("tern/{PACKAGED_EXE}");
+		let entries = json!([
+			{ "path": "tern", "type": "dir", "mode": 0o755 },
+			file(&exe, b"old", Some((&exe, b"old")), None),
+			file("tern/LICENSE", b"license", Some(("tern/LICENSE", b"license")), None),
+			file(
+				"tern/THIRD-PARTY-NOTICES.txt",
+				b"notices",
+				Some(("tern/THIRD-PARTY-NOTICES.txt", b"notices")),
+				None,
+			),
+		]);
+		let patch = tmp.path().join("patch");
+		fs::write(&patch, container(&entries, &[])).expect("write");
+		let apply = |root: &Path, keep: &dyn Fn(&str) -> bool| {
+			fs::create_dir(root).expect("mkdir");
+			tree::reconstruct(&patch, &|p| install.source(p), keep, root, &mut |_, _| {})
+		};
+		assert!(apply(&tmp.path().join("all"), &|_| true).is_err(), "the install lacks them");
+		let root = tmp.path().join("kept");
+		apply(&root, &install.patch_keeps()).expect("reconstruct");
+		let pairs = install.entries(&root).expect("entries");
+		assert_eq!(pairs, [(root.join(&exe), install.exe.clone())]);
+		assert!(!root.join("tern/LICENSE").exists());
+	}
+
 	/// A package of `exe_text` for this platform: the archive's name and
 	/// bytes, and the installation it updates in `dir` (holding "old").
 	#[cfg(unix)]
@@ -2725,7 +2860,7 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&entries, &[A_B])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| install.source(p), &root, &mut |_, _| {})
+		tree::reconstruct(&patch, &|p| install.source(p), &|_| true, &root, &mut |_, _| {})
 			.expect("reconstruct");
 		let pairs = install.entries(&root).expect("entries");
 		assert_eq!(pairs, [(root.join("Tern.app"), bundle.clone())]);
@@ -3050,7 +3185,7 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&Value::Array(entries), &[])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| Some(old.join(p)), &root, &mut |_, _| {})
+		tree::reconstruct(&patch, &|p| Some(old.join(p)), &|_| true, &root, &mut |_, _| {})
 			.expect("reconstruct");
 		let verified = codesign(&["--verify", "--strict"], &root.join("Tern.app"));
 		assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));

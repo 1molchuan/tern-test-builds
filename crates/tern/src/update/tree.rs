@@ -16,7 +16,8 @@
 //!
 //! [`reconstruct`] builds the package in a folder, checking every file it
 //! writes against the manifest's size and SHA-256, and reports the bytes it
-//! has written of the package's.
+//! has written of the package's. A file the caller leaves out is neither
+//! written nor looked for among the installed files.
 
 use std::{
 	collections::HashSet,
@@ -92,7 +93,9 @@ struct Blob {
 
 /// Builds the package the tree patch in file `patch` describes in `root`,
 /// an empty folder: `source` names where the old package's file at an
-/// archive path is installed (`None`: nowhere).
+/// archive path is installed (`None`: nowhere), and only the files whose
+/// archive path `keep` takes are written, resolved and counted (folders and
+/// symlinks always are).
 ///
 /// The whole manifest is checked before anything is written: paths that
 /// are relative, `/`-separated and stay inside `root`, every folder listed
@@ -109,6 +112,7 @@ struct Blob {
 pub fn reconstruct(
 	patch: &Path,
 	source: &dyn Fn(&str) -> Option<PathBuf>,
+	keep: &dyn Fn(&str) -> bool,
 	root: &Path,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
@@ -120,7 +124,7 @@ pub fn reconstruct(
 	let total = entries
 		.iter()
 		.filter_map(|entry| match entry {
-			Entry::File { size, .. } => Some(*size),
+			Entry::File { path, size, .. } => keep(path).then_some(*size),
 			Entry::Dir { .. } | Entry::Symlink { .. } => None,
 		})
 		.fold(0u64, u64::saturating_add);
@@ -145,6 +149,7 @@ pub fn reconstruct(
 				stencil_sys::fs::symlink(target, &dest, to)
 					.map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
+			Entry::File { path, .. } if !keep(path) => {},
 			Entry::File { path, mode, size, sha256, from, patch: blob } => {
 				let dest = root.join(path);
 				let blob = blob
@@ -602,7 +607,7 @@ pub mod tests {
 			let patch = self.old.with_file_name("patch");
 			fs::write(&patch, container(entries, blobs)).expect("write");
 			let old = self.old.clone();
-			reconstruct(&patch, &|p| Some(old.join(p)), &self.new, &mut |_, _| {})
+			reconstruct(&patch, &|p| Some(old.join(p)), &|_| true, &self.new, &mut |_, _| {})
 		}
 	}
 
@@ -651,7 +656,7 @@ pub mod tests {
 		let patch = case.old.with_file_name("patch");
 		fs::write(&patch, container(&entries(), &[A_B, TO_C])).expect("write");
 		let mut seen = Vec::new();
-		reconstruct(&patch, &|p| Some(case.old.join(p)), &case.new, &mut |done, total| {
+		reconstruct(&patch, &|p| Some(case.old.join(p)), &|_| true, &case.new, &mut |done, total| {
 			seen.push((done, total));
 		})
 		.expect("apply");
@@ -659,6 +664,30 @@ pub mod tests {
 		assert_eq!(seen.first(), Some(&(0, total)));
 		assert_eq!(seen.last(), Some(&(total, total)));
 		assert!(seen.array_windows().all(|[a, b]| a.0 <= b.0 && a.1 == b.1));
+	}
+
+	#[test]
+	fn files_left_out_are_neither_resolved_written_nor_counted() {
+		let case = Case::new();
+		let mut entries = entries();
+		let missing = file("pkg/LICENSE", b"new", Some(("pkg/LICENSE", b"old")), None);
+		entries.as_array_mut().expect("array").push(missing);
+		assert!(case.apply(&entries, &[A_B, TO_C]).is_err(), "the installed file is missing");
+
+		let case = Case::new();
+		let patch = case.old.with_file_name("patch");
+		fs::write(&patch, container(&entries, &[A_B, TO_C])).expect("write");
+		let mut seen = Vec::new();
+		let keep = |path: &str| path != "pkg/LICENSE";
+		reconstruct(&patch, &|p| Some(case.old.join(p)), &keep, &case.new, &mut |done, total| {
+			seen.push((done, total));
+		})
+		.expect("apply");
+		assert!(!case.new.join("pkg/LICENSE").exists());
+		assert_eq!(fs::read(case.new.join("pkg/tern")).expect("tern"), B);
+		assert_eq!(fs::read(case.new.join("pkg/sub/new.bin")).expect("new"), C);
+		let total = (B.len() + b"kept".len() + C.len()) as u64;
+		assert_eq!(seen.last(), Some(&(total, total)));
 	}
 
 	#[test]
@@ -716,7 +745,7 @@ pub mod tests {
 		// Not a tree patch at all.
 		let patch = case.old.with_file_name("patch");
 		fs::write(&patch, b"TREEPAT2\0\0\0\0").expect("write");
-		assert!(reconstruct(&patch, &|_| None, &case.new, &mut |_, _| {}).is_err());
+		assert!(reconstruct(&patch, &|_| None, &|_| true, &case.new, &mut |_, _| {}).is_err());
 	}
 
 	#[test]
@@ -748,6 +777,6 @@ pub mod tests {
 			return;
 		};
 		fs::create_dir(&out).expect("TREEPAT_OUT must be a new folder");
-		reconstruct(&patch, &|p| Some(from.join(p)), &out, &mut |_, _| {}).expect("apply");
+		reconstruct(&patch, &|p| Some(from.join(p)), &|_| true, &out, &mut |_, _| {}).expect("apply");
 	}
 }
