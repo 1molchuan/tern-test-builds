@@ -443,8 +443,10 @@ fn a_reaper_spawns_a_replacement_daemon_on_sigusr1() {
 	let _stops = StopsServing(&d.socket);
 	let (client, welcome) = connect(&d.socket);
 	let id = welcome.ids + 1;
-	let mut term = client
-		.spawn(pane(id, "/bin/sh", &["-c", "echo \"pid $$\"; exec sleep 60"]), Config::default());
+	let mut term = client.spawn(
+		pane(id, "/bin/sh", &["-c", "trap '' HUP; echo \"pid $$\"; exec sleep 60"]),
+		Config::default(),
+	);
 	let text = wait_for(&mut term, "the program's pid", |t| t.contains("pid "));
 	let program: u32 = text
 		.lines()
