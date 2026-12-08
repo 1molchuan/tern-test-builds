@@ -1871,6 +1871,10 @@
 				border-color: rgb(from var(--live) r g b/20%);
 				border-top-color: var(--live);
 			}
+			/* running, it is the one indicator of the work: not dimmed like an idle disabled chip */
+			&.busy {
+				opacity: 1;
+			}
 			&.busy .ki-spin {
 				display: inline-block;
 			}
