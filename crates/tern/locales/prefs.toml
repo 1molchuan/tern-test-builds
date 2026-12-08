@@ -53640,3 +53640,8 @@ vi = "Số dòng một bước suy nghĩ đã thu gọn hiển thị trước kh
 zh-Hans = "折叠的思考步骤在被截断前显示的行数。"
 zh-Hant = "摺疊後的思考步驟在被截斷前顯示的行數。"
 
+[prefs.appearance.resizable_side_tabs]
+en = "Resizable side tabs"
+
+[prefs.appearance.drag_the_side_tab_bar_s_edge_to_resize_it]
+en = "Drag the side tab bar's right edge to resize it, double-click to reset, or drag past its minimum to hide it."

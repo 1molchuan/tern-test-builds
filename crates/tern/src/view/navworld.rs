@@ -40,6 +40,15 @@ pub enum Nav {
 	/// Hides the vertical tab column at the window's edge, or shows it.
 	#[op("tabs autohide {on}")]
 	TabsAutohide(OnOff),
+	/// Lets the side tab column be resized by dragging its edge, or locks it.
+	#[op("tabs resizable {on}")]
+	TabsResizable(OnOff),
+	/// Resets the side tab column to its default width.
+	#[op("tabs width default")]
+	TabsWidthDefault,
+	/// Sets the side tab column's width (px).
+	#[op("tabs width {px}")]
+	TabsWidth(u16),
 	/// Numbers the side tabs through every session, or the current one's
 	/// only.
 	#[op("tabs global-numbers {on}")]
@@ -176,6 +185,12 @@ impl Nav {
 				app.session.settings.tabs_autohide = on.on();
 				app.session.save_settings();
 			},
+			Self::TabsResizable(on) => {
+				app.session.settings.tabs_resizable = on.on();
+				app.session.save_settings();
+			},
+			Self::TabsWidthDefault => super::sidebar::set_width(app, None),
+			Self::TabsWidth(px) => super::sidebar::set_width(app, Some(*px)),
 			Self::TabsGlobalNumbers(on) => {
 				app.session.settings.global_tab_numbers = on.on();
 				app.session.save_settings();

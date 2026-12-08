@@ -869,6 +869,7 @@ pub fn mount(app: &mut Tern) {
 	// not the bar: float's strip filters its backdrop, which a root draws in
 	// the scene around it. The dock layout takes it off again ([`retain`]).
 	ui.set_retention(r.inner, Retention::FRAGMENT);
+	super::sidebar::mount_rail_grip(ui, r.root);
 	let add = super::addstrip::mount(ui, r.add, r.add_icon, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
 	super::files::drag::attach_new_tab(ui, r.add);

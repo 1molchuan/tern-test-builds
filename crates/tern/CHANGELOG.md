@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Tabs
+
+- Resizable side tabs (Settings › Appearance › Resizable side tabs): turn on to drag the side tab bar's right edge to resize it, double-click to reset, or drag past its minimum to hide it
+
 ### Changed
 
 - **Post-quantum host keys**: remote hosts now use Ed448 and ML-DSA-44 keys because screw you.

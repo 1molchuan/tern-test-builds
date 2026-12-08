@@ -1488,6 +1488,7 @@ impl Doc for Tern {
 		// the keyboard and the inbox even when no render took place.
 		palette::tick(self);
 		super::phone::follow(self);
+		super::sidebar::sync_width(self);
 		super::softkeys::sync(self);
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);

@@ -414,6 +414,14 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 	switch(
 		app,
 		sec,
+		&stencil_i18n::tr!("prefs.appearance.resizable_side_tabs"),
+		&stencil_i18n::tr!("prefs.appearance.drag_the_side_tab_bar_s_edge_to_resize_it"),
+		|s| s.tabs_resizable,
+		|s, v| s.tabs_resizable = v,
+	);
+	switch(
+		app,
+		sec,
 		&stencil_i18n::tr!("prefs.appearance.scroll_over_side_tabs_to_switch_tabs"),
 		&stencil_i18n::tr!("prefs.appearance.a_mouse_wheel_or_trackpad_scroll_over"),
 		|s| s.wheel_tabs,

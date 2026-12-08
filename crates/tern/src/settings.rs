@@ -543,6 +543,14 @@ pub struct Settings {
 	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
 	/// numbers or one of its menus needs it): `view::sidebar`.
 	pub tabs_autohide:           bool,
+	/// The side tab column can be resized by dragging its right edge
+	/// (Settings › Appearance › Resizable side tabs): `view::sidebar`.
+	pub tabs_resizable:          bool,
+	/// Custom width of the side tab column (vertical tabs or the Rail
+	/// layout's left column, CSS px at the frame's zoom,
+	/// [`MIN_TABS_WIDTH`]–[`MAX_TABS_WIDTH`]). `None` uses the layout's
+	/// default (`236` for vertical tabs, `212` for Rail).
+	pub tabs_width:              Option<u16>,
 	/// A wheel or trackpad scroll over the side tabs selects the next or
 	/// previous tab instead of scrolling them (Settings › Appearance ›
 	/// Scroll over side tabs to switch tabs): `view::vtabs`.
@@ -956,6 +964,19 @@ pub struct Settings {
 	pub clawdi:                  bool,
 }
 
+/// The vertical tab column's default width (CSS px at the frame's zoom;
+/// `--vt-w` in `tabs.css`).
+pub const DEFAULT_TABS_WIDTH: u16 = 236;
+
+/// The narrowest side tab column (CSS px at the frame's zoom): fits
+/// Studio's and Rail's column headers with an account avatar and Rail's
+/// default two-line tab column without clipping.
+pub const MIN_TABS_WIDTH: u16 = 212;
+
+/// The widest side tab column (CSS px at the frame's zoom; the view also
+/// keeps it within 45% of the window).
+pub const MAX_TABS_WIDTH: u16 = 560;
+
 /// The Files pane's default width (px).
 pub const DEFAULT_TREE_WIDTH: u16 = 256;
 
@@ -1116,6 +1137,8 @@ impl Default for Settings {
 			omp_dir:                 String::new(),
 			tabs:                    TabOrientation::default(),
 			tabs_autohide:           false,
+			tabs_resizable:          false,
+			tabs_width:              None,
 			wheel_tabs:              false,
 			global_tab_numbers:      false,
 			focus_edge:              FocusEdge::default(),
@@ -1525,6 +1548,9 @@ impl Settings {
 			.file_tree
 			.width
 			.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH);
+		settings.tabs_width = settings
+			.tabs_width
+			.map(|px| px.clamp(MIN_TABS_WIDTH, MAX_TABS_WIDTH));
 		settings.frames_queued = settings.frames_queued.clamp(1, MAX_FRAMES_QUEUED);
 		settings.scroll_speed = settings
 			.scroll_speed

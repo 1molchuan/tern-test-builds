@@ -211,6 +211,7 @@ html.tabs-v {
 		left: 0;
 		bottom: 0;
 		width: var(--vt-w);
+		overflow: visible;
 		padding: 52px 6px max(10px, calc(var(--tn-home-clear) / var(--tn-zoom, 1) - 4px)) 10px;
 	}
 	#panel {
@@ -227,7 +228,47 @@ html.tabs-v.tn-widgets #widgetbar {
 	left: var(--vt-room);
 }
 html.lay-rail.tabs-h.tn-widgets #widgetbar {
-	left: 212px;
+	left: var(--rail-w);
+}
+
+/* the resize edge (sidebar.rs): 7px hit strip straddling the column's right edge, 1px accent line on hover/drag */
+.tn-vt-grip {
+	display: none;
+	position: absolute;
+	z-index: 6;
+	top: 0;
+	bottom: 0;
+	right: -3px;
+	width: 7px;
+	cursor: col-resize;
+	-webkit-app-region: no-drag;
+	transition: background 0.15s var(--ease);
+	&:hover,
+	&.dragging {
+		transition: background 0s;
+		background: linear-gradient(
+			90deg,
+			transparent 3px,
+			rgb(from var(--accent) r g b/45%) 3px 4px,
+			transparent 4px
+		);
+	}
+}
+html.tabs-resize.tabs-v .tn-vt-grip {
+	display: block;
+}
+html.tabs-v.tabs-auto:not(.tn-vt-out) .tn-vt-grip {
+	display: none;
+}
+html.tn-vt-collapsing {
+	#sidebar > :not(.tn-vt-grip) {
+		opacity: 0.4;
+		transition: opacity 0.12s var(--ease);
+	}
+	&:is(.lay-rail, .lay-float, .lay-studio) #tabbar {
+		opacity: 0.4;
+		transition: opacity 0.12s var(--ease);
+	}
 }
 
 /* rail and float: the head is one row under the traffic lights, where
@@ -285,13 +326,13 @@ html:is(.lay-rail, .lay-float).tabs-v {
 	.tn-session-tab {
 		flex: 1 1 auto;
 		width: auto;
-		min-width: auto;
+		min-width: 0;
 		height: 28px;
 		margin: 0;
 		padding: 0 6px;
 		.nm {
 			flex: 1 1 auto;
-			min-width: 50px;
+			min-width: 0;
 		}
 	}
 	#tabbar .tb-row {
