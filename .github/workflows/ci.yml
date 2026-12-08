@@ -105,9 +105,10 @@ jobs:
            with:
               clean: false
 
-         # Fonts (assets/) and the crates' icons, which tests render.
+         # Fonts (assets/) and the crates' icons, which tests render, and the
+         # Chrome captures svg-gfx's tests compare against (tools/oracle/native).
          - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
 
          - name: Install Rust
            run: rustup toolchain install
@@ -193,7 +194,7 @@ jobs:
               clean: false
 
          - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
 
          - name: Install Rust
            run: rustup toolchain install
@@ -250,7 +251,7 @@ jobs:
          - uses: useblacksmith/checkout@v1
 
          - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
 
          # jq for `just test`'s doctest step.
          - name: Install jq
@@ -332,7 +333,7 @@ jobs:
               clean: false
 
          - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**"
+           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
 
          # As tern.yml's Windows legs: the MSVC STL Luau (mlua-sys) compiles
          # against rejects the Clang 18 Ubuntu 24.04 ships as `clang`.
