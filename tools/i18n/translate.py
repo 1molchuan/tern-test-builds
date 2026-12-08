@@ -21,10 +21,10 @@ sends new strings, strings whose English or translation changed since, and ones 
 identical pairs across files share one cached decision. Safe to rerun after new text lands or
 after an interrupted run.
 
-    uv run tools/i18n/translate.py --dry-run              # what a run would send, per language
-    uv run tools/i18n/translate.py                        # every language
-    uv run tools/i18n/translate.py --langs de,fr --files crates/tern/
-    uv run tools/i18n/translate.py --seed --langs ar      # mark current text as reviewed, no calls
+    just translate --dry-run              # what a run would send, per language
+    just translate                        # every language
+    just translate --langs de,fr --files crates/tern/
+    just translate --seed --langs ar      # mark current text as reviewed, no calls
 
 Talks to an Anthropic Messages API (`--endpoint`, default the local proxy on :4000);
 `ANTHROPIC_API_KEY` is sent when set.

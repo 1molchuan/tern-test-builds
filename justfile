@@ -623,6 +623,13 @@ check-tern-android:
 # Housekeeping
 # ---------------------------------------------------------------------------
 
+# Translate new UI strings and repair broken ones in crates/**/locales/*.toml through the model proxy on :4000. Options: --dry-run, --langs de,fr, --files crates/tern/, --seed (see tools/i18n/translate.py).
+[group('housekeeping')]
+translate *args:
+    uv run tools/i18n/translate.py {{ args }}
+
+alias i18n := translate
+
 [group('housekeeping')]
 clean:
     cargo clean
