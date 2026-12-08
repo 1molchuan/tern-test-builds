@@ -9,8 +9,8 @@
 //! ```
 //!
 //! Without times it renders the start, just after the TSP surface's last
-//! frame settled and after the last resize. Options: `--clip FILE` (default the
-//! live viewer's mock `tern.ompcast`), `--out DIR` (default
+//! frame settled and after the last resize. Options: `--clip FILE` (default
+//! `fixtures/tern.ompcast`), `--out DIR` (default
 //! `target/tern-player/render`), `--light`, `--width PX` (the canvas's CSS
 //! width; its height follows the pane's aspect, 2× device pixels).
 
@@ -27,7 +27,7 @@ use stencil_ui::{HasUi, gfx, headless};
 use stencil_window::Doc;
 
 /// The fixture `examples/fixture.rs` writes.
-const CLIP: &str = "../../apps/live/ui/mock/fixtures/tern.ompcast";
+const CLIP: &str = "fixtures/tern.ompcast";
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
 /// Frames run before each shot (16 ms apart): the views fill in, motion

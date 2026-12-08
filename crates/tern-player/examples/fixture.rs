@@ -1,5 +1,5 @@
-//! Writes the live clip viewer's mock Tern recording
-//! (`apps/live/ui/mock/fixtures/tern.ompcast`, or the path given): an
+//! Writes the player's fixture recording (`fixtures/tern.ompcast`, or the
+//! path given; the live clip viewer's mock serves a copy of it): an
 //! uncompressed `.ompcast` v2 clip of a 100×30 pane, about 20 s long. A
 //! keyframe of a shell at its prompt, then timed output: `ls --color`, a
 //! build whose progress bar redraws with `\r`, a program showing a TSP flow
@@ -20,8 +20,8 @@ use stencil_term::{Config, Screen};
 const COLS: u16 = 100;
 /// The recording's grid.
 const ROWS: u16 = 30;
-/// Where the live viewer's mock server finds it.
-const OUT: &str = "../../apps/live/ui/mock/fixtures/tern.ompcast";
+/// Where the player's examples find it.
+const OUT: &str = "fixtures/tern.ompcast";
 /// The shell's prompt, marked as a shell integration marks it (OSC 133:
 /// prompt start, input start).
 const PROMPT: &str =
