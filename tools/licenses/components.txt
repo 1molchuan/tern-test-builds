@@ -1,0 +1,49 @@
+# The notice files tools/licenses/third-party-notices.sh copies into
+# THIRD-PARTY-NOTICES.txt, in this order: one path per line, a directory
+# standing for every file under it in path order. List what ships in a Tern
+# package (compiled in, or beside the program); test fixtures and the docs'
+# assets stay out.
+
+# Fonts compiled in (stencil-theme-geist, stencil-fonts-symbols, stencil-tex).
+crates/theme-geist/fonts/Geist-OFL.txt
+crates/theme-geist/fonts/IoskeleyMono-OFL.txt
+crates/theme-geist/fonts/Excalifont-OFL.txt
+crates/theme-geist/fonts/web/NOTICE.md
+crates/theme-geist/fonts/web/Inter-OFL.txt
+crates/theme-geist/fonts/web/DejaVuSans-LICENSE.txt
+crates/theme-geist/fonts/web/Twemoji-LICENSE.md
+crates/fonts-symbols/NOTICE.md
+crates/fonts-symbols/licenses
+crates/tex/fonts/NOTICE.md
+crates/tex/fonts/GUST-FONT-LICENSE.txt
+
+# Icons, grammars and themes compiled in.
+crates/icons/NOTICE.md
+crates/tern-icons/NOTICE.md
+crates/highlight/NOTICE.md
+crates/highlight/licenses
+crates/highlight/src/syntaxes/NOTICE.md
+crates/highlight/src/syntaxes/licenses
+crates/tern/themes/NOTICE.md
+
+# Ported code.
+crates/canvas/src/ink/NOTICE.md
+crates/css/NOTICE.md
+crates/git/NOTICE.md
+crates/hpatch/LICENSE.HDiffPatch
+crates/kit/NOTICE.md
+crates/layout/LICENSE-TAFFY
+crates/markdown/src/edit/NOTICE.md
+crates/prompt/NOTICE.md
+
+# What a vendored crate translates or embeds (its own license is in the Rust
+# section).
+vendor/merman-render/THIRD_PARTY_NOTICES.md
+vendor/merman-render/THIRD_PARTY_LICENSES
+
+# Beside the program: Windows packages, the Android APK.
+tools/build/conpty/NOTICE.md
+tools/build/conpty/LICENSE
+tools/build/conpty/terminal-NOTICE.md
+tools/android/NOTICE.md
+tools/android/licenses
