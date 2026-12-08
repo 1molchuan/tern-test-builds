@@ -183,7 +183,8 @@ fn graph_eval(p: vec2f, q: vec2i) -> vec4f {
 		case 12u: { return graph_sample_src(p - fp.v[3].xy); }
 		case 13u: {
 			var sum = vec4f(0.0);
-			for (var i = -fp.n; i <= fp.n; i++) {
+			let n = min(fp.n, i32(MAX_TAPS));
+			for (var i = -n; i <= n; i++) {
 				let tap = u32(abs(i));
 				let weights = data[fp.row + tap / 4u];
 				sum += graph_sample_src(p + fp.v[3].xy * f32(i)) * weights[tap % 4u];
@@ -209,6 +210,20 @@ fn graph_eval(p: vec2f, q: vec2i) -> vec4f {
 			}
 			let a = graph_sample_shadow(p - fp.v[3].xy) * tint.a;
 			return fg + vec4f(rgb * a, a) * (1.0 - fg.a);
+		}
+		// Box-filters src down by two along each axis where v3 is 2 (1 keeps
+		// the axis: its texel is read twice).
+		case 17u: {
+			let n = vec2i(fp.v[3].xy);
+			let c = q * n;
+			let a = graph_load_src(c) + graph_load_src(c + vec2i(n.x - 1, 0));
+			let b = graph_load_src(c + vec2i(0, n.y - 1)) + graph_load_src(c + n - vec2i(1));
+			return (a + b) * 0.25;
+		}
+		// Samples src, v3.xy times coarser per axis and v3.zw texels in size,
+		// bilinearly; past the plane's outer texel centers, that texel.
+		case 18u: {
+			return graph_sample_src(clamp(p / fp.v[3].xy, vec2f(0.5), fp.v[3].zw - 0.5));
 		}
 		default: { return vec4f(0.0); }
 	}

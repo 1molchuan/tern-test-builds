@@ -896,7 +896,7 @@ fn split_policy(vendor: u32, forced: Option<bool>) -> bool {
 }
 
 /// A 2D shader module: the loop caps it reads ([`limits::wgsl`]), then `src`.
-fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
+pub fn shader(device: &gpu::Device, label: &str, src: &str) -> gpu::Shader {
 	let src = limits::wgsl() + src;
 	let src = if let Cow::Owned(patched) = crate::patch_wgsl(&src) {
 		patched

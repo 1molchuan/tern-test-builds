@@ -63,7 +63,7 @@ fn noise(p: vec2f, period: vec2f, octaves: u32, stitched: bool, fractal: bool) -
 	var stitch = period;
 	var sum = vec4<f32>(0.0);
 	var ratio = 1.0;
-	for (var octave = 0u; octave < octaves; octave++) {
+	for (var octave = 0u; octave < min(octaves, MAX_OCTAVES); octave++) {
 		let lo = floor(v);
 		let f = v - lo;
 		var l = vec2<i32>(lo) & vec2<i32>(255);

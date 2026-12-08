@@ -14,7 +14,7 @@ const RAND_Q: i32 = 127_773;
 const RAND_R: i32 = 2836;
 const BLOCK: usize = 256;
 /// The most octaves 8-bit output can show, plus one.
-const MAX_OCTAVES: u32 = 9;
+const SHOWN_OCTAVES: u32 = 9;
 
 /// The color transform folded into a noise draw after the noise is quantized.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,7 +98,7 @@ impl Turbulence {
 			params: TurbulenceParams {
 				offset: Vec2::ZERO,
 				scale: 1.0,
-				octaves: desc.octaves.min(MAX_OCTAVES),
+				octaves: desc.octaves.min(SHOWN_OCTAVES),
 				freq,
 				stitch,
 				flags,

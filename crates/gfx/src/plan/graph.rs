@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
 	FilterColorSpace, FilterComposite, FilterGraph, FilterInput, FilterMorphology, FilterNode,
-	FilterOp, FilterTransfer, filter_graph::map_rect,
+	FilterOp, FilterTransfer, filter_graph::map_rect, limits::MAX_OCTAVES,
 };
 
 // Mode numbers and uniform slots are shared with filter_graph.wgsl.
@@ -24,6 +24,8 @@ const BLUR: u32 = 13;
 const TILE: u32 = 14;
 const TURBULENCE: u32 = 15;
 const DROP_SHADOW: u32 = 16;
+const DOWNSAMPLE: u32 = 17;
+const UPSAMPLE: u32 = 18;
 const CLIP_OUTPUT: u32 = 1 << 7;
 
 #[derive(Copy, Clone)]
@@ -263,6 +265,10 @@ impl GraphPasses<'_> {
 		cur
 	}
 
+	/// Gaussian blur along the primitive axes of `mapping` (`sigma` in
+	/// primitive units). Where a pass would take more than [`MAX_TAPS`] taps
+	/// per side, it runs on `src` box-filtered down by powers of two and is
+	/// sampled back up bilinearly.
 	fn blur(
 		&mut self,
 		canvas: &mut Canvas,
@@ -274,19 +280,65 @@ impl GraphPasses<'_> {
 		work: Rect,
 	) -> Pixels {
 		let steps = [mapping.matrix2.x_axis * sigma.x, mapping.matrix2.y_axis * sigma.y];
-		let [sx, sy] = steps.map(Vec2::length);
-		let [bx, by] = [sx, sy].map(|s| s >= 0.2);
+		let active = steps.map(|step| step.length() >= 0.2);
 		if region.is_empty() || src.tex == Tex::Dummy {
 			return Pixels::EMPTY;
 		}
+		if active == [false; 2] {
+			return self.emit(canvas, params, src, Pixels::EMPTY, region);
+		}
+		let factor = blur_factor(steps, active, self.extent);
+		if factor == Vec2::ONE {
+			return self.blur_passes(canvas, params, src, steps, active, region, work, self.extent);
+		}
+		let extent = coarse_extent(self.extent, factor);
+		let plane = Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32);
+		let steps = steps.map(|step| step / factor);
+		// Upsampling interpolates between the coarse texels either side.
+		let out = coarsen(region, factor).outset(1.0).intersect(&plane);
+		let reach = steps
+			.into_iter()
+			.zip(active)
+			.filter(|&(_, on)| on)
+			.fold(Vec2::ZERO, |sum, (step, _)| sum + step.abs() * 3.0 + Vec2::splat(2.0));
+		let need =
+			Rect::new(out.x - reach.x, out.y - reach.y, out.w + 2.0 * reach.x, out.h + 2.0 * reach.y);
+		let flags = params.flags & !CLIP_OUTPUT;
+		let input = self.downsample(canvas, flags, src, factor, need);
+		let bound = coarsen(work, factor).outset(1.0).intersect(&plane);
+		let coarse = FParams { flags, ..params };
+		let blurred = self.blur_passes(canvas, coarse, input, steps, active, out, bound, extent);
+		self.recycle_at(input, extent);
+		let mut up = params;
+		up.mode = UPSAMPLE;
+		up.v[3] = [factor.x, factor.y, plane.w, plane.h];
+		let result = self.emit(canvas, up, blurred, Pixels::EMPTY, region);
+		self.recycle_at(blurred, extent);
+		result
+	}
+
+	/// One Gaussian pass per `active` axis over `src` in a plane of `extent`
+	/// texels; `steps` are the axes' vectors in that plane, one standard
+	/// deviation long. The first of two passes also covers what the second
+	/// reads, within `work`.
+	fn blur_passes(
+		&mut self,
+		canvas: &mut Canvas,
+		params: FParams,
+		src: Pixels,
+		steps: [Vec2; 2],
+		active: [bool; 2],
+		region: Rect,
+		work: Rect,
+		extent: [u32; 2],
+	) -> Pixels {
 		let mut cur = src;
-		for (i, active) in [bx, by].into_iter().enumerate() {
-			if !active {
+		for (i, on) in active.into_iter().enumerate() {
+			if !on {
 				continue;
 			}
-			let s = [sx, sy][i];
-			let step = steps[i] / s;
-			let intermediate = i == 0 && by;
+			let s = steps[i].length();
+			let intermediate = i == 0 && active[1];
 			let swept = if intermediate {
 				let delta = steps[1].abs() * 3.0 + Vec2::ONE;
 				pixel_region(Rect::new(
@@ -299,22 +351,55 @@ impl GraphPasses<'_> {
 			} else {
 				region
 			};
-			let mut p = blur_params(&mut canvas.bufs.data, params, step, s, self.extent);
+			let mut p = blur_params(&mut canvas.bufs.data, params, steps[i] / s, s, extent);
 			if intermediate {
 				// The second axis still needs samples outside the output clip.
 				p.flags &= !CLIP_OUTPUT;
 			}
-			let next = self.emit(canvas, p, cur, Pixels::EMPTY, swept);
-			if i == 1 && bx {
-				self.recycle(cur);
+			let next = self.emit_at(canvas, p, cur, Pixels::EMPTY, swept, extent);
+			if i == 1 && active[0] {
+				self.recycle_at(cur, extent);
 			}
 			cur = next;
 		}
-		if !bx && !by {
-			self.emit(canvas, params, src, Pixels::EMPTY, region)
-		} else {
-			cur
+		cur
+	}
+
+	/// `src` box-filtered down by `factor` (powers of two per axis), one
+	/// halving per pass, over the coarse texels in `need`.
+	fn downsample(
+		&mut self,
+		canvas: &mut Canvas,
+		flags: u32,
+		src: Pixels,
+		factor: Vec2,
+		need: Rect,
+	) -> Pixels {
+		let wanted =
+			Rect::new(need.x * factor.x, need.y * factor.y, need.w * factor.x, need.h * factor.y)
+				.intersect(&src.region);
+		let mut cur = src;
+		let mut done = Vec2::ONE;
+		let mut temporary = false;
+		while done != factor {
+			let step = Vec2::new(
+				if done.x < factor.x { 2.0 } else { 1.0 },
+				if done.y < factor.y { 2.0 } else { 1.0 },
+			);
+			let from = coarse_extent(self.extent, done);
+			done *= step;
+			let mut p = FParams::new(DOWNSAMPLE);
+			p.flags = flags;
+			p.v[3] = [step.x, step.y, 0.0, 0.0];
+			let extent = coarse_extent(self.extent, done);
+			let next = self.emit_at(canvas, p, cur, Pixels::EMPTY, coarsen(wanted, done), extent);
+			if temporary {
+				self.recycle_at(cur, from);
+			}
+			cur = next;
+			temporary = true;
 		}
+		cur
 	}
 
 	fn node(
@@ -440,7 +525,7 @@ impl GraphPasses<'_> {
 			Tile { .. } => p.mode = TILE,
 			Turbulence { frequency, octaves, seed, stitch, fractal, stitch_rect } => {
 				p.mode = TURBULENCE;
-				p.n = (*octaves).min(54) as i32;
+				p.n = (*octaves).min(MAX_OCTAVES) as i32;
 				let tile = (*stitch && !stitch_rect.is_empty())
 					.then_some(Vec2::new(stitch_rect.w, stitch_rect.h));
 				let (frequency, period, rows) =
@@ -613,6 +698,51 @@ fn pixel_region(rect: Rect) -> Rect {
 	Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y)
 }
 
+/// Power-of-two downsampling per plane axis that brings every pass of a blur
+/// within [`MAX_TAPS`] taps per side, or until one coarse texel spans the
+/// plane, past which further taps miss it. `steps` are the passes' vectors,
+/// one standard deviation long: a pass along a plane axis scales that axis
+/// alone, an oblique one both.
+fn blur_factor(steps: [Vec2; 2], active: [bool; 2], extent: [u32; 2]) -> Vec2 {
+	let fit = |sigma: f32, span: u32| {
+		let mut f = 1;
+		while f < span && (3.0 * sigma / f as f32).ceil() > MAX_TAPS as f32 {
+			f *= 2;
+		}
+		f as f32
+	};
+	let [w, h] = extent;
+	let mut factor = Vec2::ONE;
+	for (step, on) in steps.into_iter().zip(active) {
+		if !on {
+			continue;
+		}
+		let sigma = step.length();
+		if step.y == 0.0 {
+			factor.x = factor.x.max(fit(sigma, w));
+		} else if step.x == 0.0 {
+			factor.y = factor.y.max(fit(sigma, h));
+		} else {
+			factor = factor.max(Vec2::splat(fit(sigma, w.max(h))));
+		}
+	}
+	factor
+}
+
+/// `extent` texels in a plane `factor` times coarser per axis.
+const fn coarse_extent(extent: [u32; 2], factor: Vec2) -> [u32; 2] {
+	[extent[0].div_ceil(factor.x as u32), extent[1].div_ceil(factor.y as u32)]
+}
+
+/// `rect` in a plane `factor` times coarser per axis, rounded out to whole
+/// texels.
+fn coarsen(rect: Rect, factor: Vec2) -> Rect {
+	if rect.is_empty() {
+		return Rect::ZERO;
+	}
+	Rect::from_corners((rect.origin() / factor).floor(), (rect.max() / factor).ceil())
+}
+
 fn image_params(
 	p: &mut FParams,
 	mapping: Affine2,
@@ -666,19 +796,22 @@ fn blur_params(
 ) -> FParams {
 	let full = (3.0 * sigma).ceil();
 	let distance = (extent[0] as f32).hypot(extent[1] as f32).ceil();
-	let radius = full.min(distance) as usize;
+	let reach = full.min(distance) as usize;
 	let span = 2.0 * sigma * sigma;
 	let weight = |i: usize| {
 		let x = i as f32;
 		(-x * x / span).exp()
 	};
 	let norm = if full <= distance {
-		1.0 + 2.0 * (1..=radius).map(weight).sum::<f32>()
+		1.0 + 2.0 * (1..=reach).map(weight).sum::<f32>()
 	} else {
 		// Truncated normal normalization over [-3σ, 3σ]. Samples whose
 		// offsets exceed the entire image are transparent, not renormalized.
 		2.500_16 * sigma
 	};
+	// Only a blur wider than its whole plane passes MAX_TAPS (`blur_factor`):
+	// the taps past it miss the plane.
+	let radius = reach.min(MAX_TAPS as usize);
 	p.mode = BLUR;
 	p.n = radius as i32;
 	p.row = data.len() as u32;

@@ -120,6 +120,104 @@ fn graph_morphology_uses_scaled_and_rotated_primitive_axes() {
 }
 
 #[test]
+fn graph_blur_wider_than_its_taps_matches_the_gaussian() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	// Large enough that the oblique blur's intermediate stays in the plane,
+	// and not a multiple of the downsampling.
+	let size = 250;
+	let region = Rect::new(0.0, 0.0, size as f32, size as f32);
+	let square = 109..141;
+	let mut render = |transform: Affine2, sigma: Vec2| {
+		let blur = FilterOp::GaussianBlur { input: FilterInput::SourceGraphic, sigma };
+		let mut layer = Layer::new(region);
+		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
+			region,
+			vec![FilterNode { transform, ..graph_node(region, blur) }],
+			FilterInput::Node(0),
+		))));
+		let mut scene = Scene::new();
+		scene.push_layer(layer);
+		scene.fill(Rect::new(109.0, 109.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		scene.pop_layer();
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, size, size, 1.0, Rgba::TRANSPARENT)
+	};
+	// The square's discrete Gaussian profile along one axis at pixel `x`.
+	let profile = |sigma: f32, x: i32| {
+		if sigma == 0.0 {
+			return f32::from(u8::from(square.contains(&x)));
+		}
+		let r = (3.0 * sigma).ceil() as i32;
+		let weight = |i: i32| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp();
+		let inside: f32 = (-r..=r)
+			.filter(|i| square.contains(&(x + i)))
+			.map(weight)
+			.sum();
+		inside / (-r..=r).map(weight).sum::<f32>()
+	};
+	let diagonal = Affine2::from_angle(std::f32::consts::FRAC_PI_4);
+	// One pass per axis; half resolution; a quarter across but full down;
+	// half resolution both ways for oblique axes, which leave an isotropic
+	// Gaussian as it is.
+	for (transform, sigma) in [
+		(Affine2::IDENTITY, Vec2::splat(10.0)),
+		(Affine2::IDENTITY, Vec2::splat(24.0)),
+		(Affine2::IDENTITY, Vec2::new(60.0, 0.0)),
+		(diagonal, Vec2::splat(30.0)),
+	] {
+		let image = render(transform, sigma);
+		let worst = (0..size)
+			.flat_map(|y| (0..size).map(move |x| (x, y)))
+			.map(|(x, y)| {
+				let want = profile(sigma.x, x as i32) * profile(sigma.y, y as i32) * 255.0;
+				(f32::from(image.pixel(x, y).0[3]) - want).abs()
+			})
+			.fold(0.0, f32::max);
+		assert!(worst <= 2.0, "σ {sigma:?}: alpha off by {worst} of 255");
+	}
+}
+
+#[test]
+fn graph_blur_passes_stay_within_their_taps() {
+	let gpu = Gpu::new().unwrap();
+	let renderer = Renderer::new(&gpu);
+	let sh = &renderer.sh;
+	let scene = Scene::new();
+	let frags = FragViews::default();
+	let cx = Cx { device: &gpu.device, scene: &scene, scale: 1.0, frags: &frags, me: None };
+	let region = Rect::new(0.0, 0.0, 512.0, 512.0);
+	let space = DispSpace::identity(region, Vec2::ZERO);
+	let diagonal = Affine2::from_angle(std::f32::consts::FRAC_PI_4);
+	for (transform, sigma) in [
+		(Affine2::IDENTITY, Vec2::splat(1e6)),
+		(Affine2::IDENTITY, Vec2::new(3000.0, 0.0)),
+		(diagonal, Vec2::new(500.0, 1.0)),
+	] {
+		let blur = FilterOp::GaussianBlur { input: FilterInput::SourceGraphic, sigma };
+		let graph = FilterGraph::new(
+			region,
+			vec![FilterNode { transform, ..graph_node(region, blur) }],
+			FilterInput::Node(0),
+		);
+		let mut canvas = Canvas::new(&gpu.device);
+		let input = Tex::Pool(canvas.acquire(sh, &gpu.device, 512, 512));
+		let mut ops = Vec::new();
+		canvas.plan_filter_graph(&cx, sh, &graph, input, [512, 512], &space, 1.0, &mut ops, true);
+		let taps: Vec<i32> = ops
+			.iter()
+			.filter_map(|op| match op {
+				Op::Graph { params, .. } => {
+					Some(canvas.bufs.fparams[(u64::from(*params) / SLOT) as usize].n)
+				},
+				_ => None,
+			})
+			.collect();
+		assert!(taps.iter().any(|&n| n > 0), "σ {sigma:?}: no blur pass");
+		assert!(taps.iter().all(|&n| n <= MAX_TAPS as i32), "σ {sigma:?}: {taps:?} taps per side");
+	}
+}
+
+#[test]
 fn graph_backdrop_reads_source_alpha_outside_its_visible_shape() {
 	let gpu = Gpu::new().unwrap();
 	let region = Rect::new(0.0, 0.0, 16.0, 8.0);

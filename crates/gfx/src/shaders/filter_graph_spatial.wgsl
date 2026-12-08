@@ -100,8 +100,11 @@ fn graph_convolve(p: vec2f) -> vec4f {
 	var sum = vec4f(0.0);
 	if all(hi > lo) {
 		let count = order.x * order.y;
-		for (var y = 0u; y < order.y; y++) {
-			for (var x = 0u; x < order.x; x++) {
+		// At most MAX_KERNEL taps, whatever the parameters hold.
+		let cols = min(order.x, MAX_KERNEL);
+		let rows = min(order.y, MAX_KERNEL / max(cols, 1u));
+		for (var y = 0u; y < rows; y++) {
+			for (var x = 0u; x < cols; x++) {
 				// SVG convolution rotates the coefficient matrix by 180 degrees.
 				let i = count - 1u - y * order.x - x;
 				let weight = data[fp.row + i / 4u][i % 4u];

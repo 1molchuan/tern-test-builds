@@ -118,7 +118,7 @@ fn modules() -> Vec<(String, String)> {
 	for (name, source) in [
 		("filter", format!("{caps}{FILTER}\n{}", include_str!("../src/shaders/filter.wgsl"))),
 		("filter graph", format!("{caps}{GRAPH}")),
-		("turbulence", TURBULENCE.to_owned()),
+		("turbulence", format!("{caps}{TURBULENCE}")),
 		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
 		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
 		("power-off filter", filter(FILTER, include_str!("../../tern/src/view/power_off.wgsl"))),

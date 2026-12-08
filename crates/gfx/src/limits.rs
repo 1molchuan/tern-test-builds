@@ -27,8 +27,19 @@ pub const MAX_CLIP_DEPTH: u32 = 64;
 pub const MAX_DILATE: u32 = 256;
 
 /// Gaussian blur radius in taps per side: the most weights `FParams` holds
-/// after its first row (`v[1..15]`, 56 floats). Wider blurs downsample first.
+/// after its first row (`v[1..15]`, 56 floats), and the filter graph's cap
+/// too (`fs_graph`). Wider blurs downsample first.
 pub const MAX_TAPS: u32 = 55;
+
+/// Coefficients of one convolution kernel (`graph_convolve`), each up to four
+/// texel reads per fragment: Skia's limit. A filter graph with a larger
+/// kernel is invalid, so its layer draws unfiltered.
+pub const MAX_KERNEL: u32 = 256;
+
+/// Noise octaves one fragment sums (`noise`). Octave k weighs 2^-k, so all
+/// past this together weigh under 2^-24 of the first: below the precision of
+/// the f32 sum.
+pub const MAX_OCTAVES: u32 = 25;
 
 /// Edges in one path bin (`path_cov`), which every fragment of the bin
 /// tests 17 times in one pass (its center and a 4x4 supersample). The tiler
@@ -71,10 +82,12 @@ pub const MAX_MESH_TRIANGLES: u32 = 64;
 pub const MAX_PAINT_BIN_DEPTH: u32 = 12;
 
 /// Every cap above by its WGSL name.
-const CAPS: [(&str, u32); 9] = [
+const CAPS: [(&str, u32); 11] = [
 	("MAX_CLIP_DEPTH", MAX_CLIP_DEPTH),
 	("MAX_DILATE", MAX_DILATE),
 	("MAX_TAPS", MAX_TAPS),
+	("MAX_KERNEL", MAX_KERNEL),
+	("MAX_OCTAVES", MAX_OCTAVES),
 	("MAX_BIN_EDGES", MAX_BIN_EDGES),
 	("MAX_BIN_SPLITS", MAX_BIN_SPLITS),
 	("MAX_TILE_SEGMENTS", MAX_TILE_SEGMENTS),

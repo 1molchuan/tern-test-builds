@@ -201,7 +201,7 @@ fn every_entry_point_translates_to_glsl() {
 				"fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }",
 			),
 		),
-		("turbulence".to_owned(), TURBULENCE.to_owned()),
+		("turbulence".to_owned(), format!("{caps}{TURBULENCE}")),
 	]);
 	for (name, body) in [
 		("lens filter", include_str!("../../effects/src/gpu/lens.wgsl")),

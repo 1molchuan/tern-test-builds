@@ -10,7 +10,7 @@ use stencil_color::Rgba;
 use stencil_hash::ContentHasher;
 use stencil_math::{Affine2, Vec2};
 
-use crate::{BlendMode, Fragment, ImageId, Rect, damage::Feed};
+use crate::{BlendMode, Fragment, ImageId, Rect, damage::Feed, limits::MAX_KERNEL};
 
 /// The color space of a primitive's color math. Geometry and alpha are
 /// unchanged.
@@ -449,7 +449,7 @@ impl FilterOp {
 			ConvolveMatrix { kernel: k, .. } => {
 				k.order[0]
 					.checked_mul(k.order[1])
-					.is_some_and(|n| n as usize == k.values.len())
+					.is_some_and(|n| n as usize == k.values.len() && n <= MAX_KERNEL)
 					&& k.target[0] < k.order[0]
 					&& k.target[1] < k.order[1]
 					&& k.divisor != 0.0
