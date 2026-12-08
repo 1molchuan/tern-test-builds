@@ -2052,7 +2052,14 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			#[cfg(not(target_os = "android"))]
 			{
 				let px = |v: f64| (v * scale).round() as u32;
-				let (width, height) = (px(f64::from(size.w)), px(f64::from(size.h)));
+				// The surface runs on under the right safe-area inset; the
+				// viewport stops before it, so only what overflows the
+				// window's right edge shows there.
+				#[cfg(target_os = "ios")]
+				let wide = f64::from(size.w) + host.overscan();
+				#[cfg(not(target_os = "ios"))]
+				let wide = f64::from(size.w);
+				let (width, height) = (px(wide), px(f64::from(size.h)));
 				// On Linux the same size would only make the swapchain anew:
 				// the window's state changed, or its launch configured it
 				// ([`checked_surface`]).

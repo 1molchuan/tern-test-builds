@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Pasted text opens as its text in the draft editor (⌃G, Ctrl+G) instead of a token, as omp's own editor shows it
 
+#### iOS & Android
+
+- On iPhone Duo, the pane and bar backgrounds now extend under the vertical side bar while buttons and content stay clear of it
+
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
@@ -28,6 +32,11 @@ versions (`src/changelog.rs`).
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
 - Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
+
+#### iOS & Android
+
+- On an unfolded iPhone Duo, the keyboard no longer covers the composer and the rest of the screen's foot
+- The status bar's clock and icons no longer stay white over a light theme after a slow launch
 
 #### Windows
 

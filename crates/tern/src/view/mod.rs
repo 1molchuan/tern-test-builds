@@ -504,6 +504,10 @@ pub struct Tern {
 	/// How far the status bar reaches down into the window (points), as
 	/// `--tn-top` on `<html>` ([`window::set_status_bar`]).
 	pub status_bar:     f64,
+	/// How far the surface runs on past the window's right edge (points), as
+	/// `--tn-over` on `<html>` ([`window::set_overscan`]).
+	#[cfg(target_os = "ios")]
+	pub overscan:       f64,
 	/// The panes.
 	pub stage:          stage::Stage,
 	/// The ⌘K palette.
@@ -986,6 +990,8 @@ impl Tern {
 			backdrop: None,
 			home_indicator: 0.0,
 			status_bar: 0.0,
+			#[cfg(target_os = "ios")]
+			overscan: 0.0,
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),

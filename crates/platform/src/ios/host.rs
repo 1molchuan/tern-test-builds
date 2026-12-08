@@ -114,6 +114,16 @@ impl Host {
 		self.view.size().as_size()
 	}
 
+	/// How far the view's surface runs on past [`Self::size`] on the right,
+	/// in points: the strip under the right safe-area inset (a landscape
+	/// notch or Dynamic Island, iPhone Duo's vertical side bar). The window
+	/// lays out beside it and draws into it: what overflows its right edge
+	/// shows there under the system's chrome, and around that the page's
+	/// color.
+	pub fn overscan(&self) -> f64 {
+		self.view.overscan()
+	}
+
 	/// Device pixels per point (the display's scale).
 	pub fn scale(&self) -> f64 {
 		self.view.scale()

@@ -232,6 +232,27 @@ pub fn set_status_bar(app: &mut Tern, points: f64) {
 		.var("--tn-top", format!("{points}px").as_str());
 }
 
+/// Tells the page how far the surface runs on past the window's right edge.
+///
+/// In points (0 with none), as `--tn-over` on `<html>`, which is `.tn-over`
+/// with some: the strip under the right safe-area inset (iPhone Duo's side
+/// bar), where the window is not laid out and only what overflows its right
+/// edge shows. The phone shell's card, its bar and the surfaces that cover
+/// the screen run on into it (`phone.css`). The iOS app reports its host's
+/// `overscan` each frame.
+#[cfg(target_os = "ios")]
+pub fn set_overscan(app: &mut Tern, points: f64) {
+	if app.overscan == points {
+		return;
+	}
+	app.overscan = points;
+	let html = app.ui.root();
+	app.ui.toggle_class(html, "tn-over", points > 0.0);
+	app.ui
+		.style(html)
+		.var("--tn-over", format!("{points}px").as_str());
+}
+
 /// Whether this platform attaches a desktop menu bar to `app`:
 ///
 /// - **macOS**: full native menu bar always shown.
@@ -1755,6 +1776,8 @@ impl Tern {
 				set_home_indicator(self, host.home_indicator());
 				host.set_under_status_bar(super::phone::on(self));
 				set_status_bar(self, host.status_bar());
+				#[cfg(target_os = "ios")]
+				set_overscan(self, host.overscan());
 			}
 			let lights =
 				tabbar::titlebar_height(super::shell::chrome(self), super::zoom::factor(self));

@@ -157,8 +157,11 @@ pub struct ViewIvars {
 	timer: RefCell<Option<Retained<NSTimer>>>,
 	/// `CACurrentMediaTime` at which `timer` fires.
 	timer_deadline: Cell<f64>,
-	/// The size and scale last reported through `resized`.
-	reported: Cell<Option<(DSize, f64)>>,
+	/// The size, scale and overscan last reported through `resized`.
+	reported: Cell<Option<(DSize, f64, f64)>>,
+	/// How much of the view's right side is overscan
+	/// ([`StencilView::set_overscan`]).
+	overscan: Cell<CGFloat>,
 	/// The frame of a size change is running ([`StencilView::notify_resize`]).
 	resizing: Cell<bool>,
 	/// What the input system reads and edits: the focused field and the
@@ -1315,6 +1318,7 @@ impl StencilView {
 			timer: RefCell::new(None),
 			timer_deadline: Cell::new(0.0),
 			reported: Cell::new(None),
+			overscan: Cell::new(0.0),
 			resizing: Cell::new(false),
 			document: RefCell::new(Document::default()),
 			editing: Cell::new(false),
@@ -1641,10 +1645,27 @@ impl StencilView {
 		self.ivars().differentiate_without_color.get()
 	}
 
-	/// The view's size in points.
+	/// The size of the app's window in points: the view's without its
+	/// overscan.
 	pub(crate) fn size(&self) -> DSize {
 		let size = uikit::bounds(self).size;
-		DSize { w: size.width, h: size.height }
+		DSize { w: (size.width - self.overscan()).max(0.0), h: size.height }
+	}
+
+	/// How much of the view's right side is overscan, in points.
+	pub(crate) fn overscan(&self) -> f64 {
+		self.ivars().overscan.get()
+	}
+
+	/// Makes the view's rightmost `points` its overscan: the strip under the
+	/// right safe-area inset, which [`Self::size`] leaves out. The app lays
+	/// its window out beside it and draws into a surface that covers it
+	/// ([`Host::overscan`]).
+	pub(crate) fn set_overscan(&self, points: CGFloat) {
+		if self.ivars().overscan.replace(points) != points {
+			// SAFETY: `setNeedsLayout` takes nothing.
+			let _: () = unsafe { msg_send![self, setNeedsLayout] };
+		}
 	}
 
 	/// Device pixels per point.
@@ -1667,12 +1688,7 @@ impl StencilView {
 	/// system may choose a different refresh than the link requests.
 	fn apply_frame_limit(&self, link: &CADisplayLink) {
 		let iv = self.ivars();
-		// SAFETY: UIView.window and UIWindow.screen take no arguments and
-		// return UIKit objects on the main thread.
-		let screen = unsafe {
-			let window: Option<Retained<uikit::UIWindow>> = msg_send![self, window];
-			window.map_or_else(uikit::main_screen, |window| msg_send![&*window, screen])
-		};
+		let screen = uikit::screen(self);
 		// SAFETY: UIScreen.maximumFramesPerSecond returns NSInteger.
 		let maximum: isize = unsafe { msg_send![&*screen, maximumFramesPerSecond] };
 		let hz = if maximum > 0 { maximum as f64 } else { 60.0 };
@@ -2807,15 +2823,15 @@ impl StencilView {
 		}
 	}
 
-	/// Size or scale changed: `resized` then a synchronous `frame`.
+	/// Size, scale or overscan changed: `resized` then a synchronous `frame`.
 	fn notify_resize(&self) {
 		let iv = self.ivars();
 		if !iv.attached.get() {
 			return;
 		}
-		let (size, scale) = (self.size(), self.scale());
+		let (size, scale, overscan) = (self.size(), self.scale(), self.overscan());
 		let previous = iv.reported.get();
-		if previous == Some((size, scale)) || size.w <= 0.0 || size.h <= 0.0 {
+		if previous == Some((size, scale, overscan)) || size.w <= 0.0 || size.h <= 0.0 {
 			return;
 		}
 		let requested = iv.frame_requested.replace(false);
@@ -2823,7 +2839,7 @@ impl StencilView {
 		// Reported before the app runs: a size its callback sets
 		// ([`Self::frame_set`]) is reported after it against this one, and
 		// stays the last reported.
-		iv.reported.set(Some((size, scale)));
+		iv.reported.set(Some((size, scale, overscan)));
 		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
 			app.resized(host, size.as_size(), scale);
@@ -2839,7 +2855,7 @@ impl StencilView {
 		}
 		match previous {
 			None => tracing::info!(width = size.w, height = size.h, scale = scale, "window created"),
-			Some((_, old)) if old.to_bits() != scale.to_bits() => {
+			Some((_, old, _)) if old.to_bits() != scale.to_bits() => {
 				tracing::debug!(old, scale, "scale changed");
 			},
 			Some(_) => {},

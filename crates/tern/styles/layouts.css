@@ -32,6 +32,10 @@ html {
 	/* how far the iOS status bar reaches down into the window (window px, window.rs
 	   set_status_bar): non-zero only while the phone shell runs under it */
 	--tn-top: 0px;
+	/* how far the surface runs on past the window's right edge, under the right
+	   safe-area inset (window px, window.rs set_overscan; iPhone Duo's side bar):
+	   html is .tn-over with some */
+	--tn-over: 0px;
 	--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
 	/* the pane cards of tiles and of islands (style.css, studio.css): the
 	   room each side of a card (two cards are twice it apart), in window px

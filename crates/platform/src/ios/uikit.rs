@@ -116,6 +116,8 @@ pub const TEXT_GRANULARITY_WORD: isize = 1;
 pub const STORAGE_DIRECTION_FORWARD: isize = 0;
 /// `UITextStorageDirectionBackward` (a `UITextDirection`).
 pub const STORAGE_DIRECTION_BACKWARD: isize = 1;
+/// `UIStatusBarStyleDefault`: dark or light glyphs, by the system appearance.
+pub const STATUS_BAR_DEFAULT: isize = 0;
 /// `UIStatusBarStyleDarkContent`: dark glyphs on a light page.
 pub const STATUS_BAR_DARK_CONTENT: isize = 3;
 /// `UIStatusBarStyleLightContent`: light glyphs on a dark page.
@@ -422,6 +424,22 @@ pub fn application() -> Retained<UIApplication> {
 pub fn main_screen() -> Retained<UIScreen> {
 	// SAFETY: a class method without arguments returning the main screen.
 	unsafe { objc2::msg_send![UIScreen::class(), mainScreen] }
+}
+
+/// The screen `view`'s window is on, the main screen while it is in none. A
+/// window need not be on the main screen: an unfolded iPhone Duo shows it on
+/// its inner display, which is another `UIScreen`.
+pub fn screen(view: &UIView) -> Retained<UIScreen> {
+	// SAFETY: `window`, `windowScene` and `screen` take nothing and return
+	// UIKit objects on the main thread; the first two are nil for a view
+	// outside a window.
+	let screen: Option<Retained<UIScreen>> = unsafe {
+		let window: Option<Retained<UIWindow>> = objc2::msg_send![view, window];
+		let scene: Option<Retained<UIWindowScene>> =
+			window.and_then(|window| objc2::msg_send![&*window, windowScene]);
+		scene.map(|scene| objc2::msg_send![&*scene, screen])
+	};
+	screen.unwrap_or_else(main_screen)
 }
 
 /// `view.bounds`.

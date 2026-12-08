@@ -40,14 +40,12 @@ pub fn accent_color(view: &StencilView) -> Option<stencil_color::Rgba> {
 /// The screen the window is on: its bounds, the root view's safe area as
 /// the work area, and its scale.
 pub fn displays(controller: &StencilViewController) -> Vec<Display> {
-	let screen = uikit::main_screen();
+	let root = controller.root();
+	let screen = uikit::screen(&root);
 	// SAFETY: `bounds` returns a `CGRect`, `scale` a `CGFloat`,
 	// `safeAreaInsets` the root view's `UIEdgeInsets`.
 	let (bounds, scale, insets): (CGRect, CGFloat, uikit::UIEdgeInsets) = unsafe {
-		(msg_send![&*screen, bounds], msg_send![&*screen, scale], msg_send![
-			&*controller.root(),
-			safeAreaInsets
-		])
+		(msg_send![&*screen, bounds], msg_send![&*screen, scale], msg_send![&*root, safeAreaInsets])
 	};
 	let frame = DRect { x: 0.0, y: 0.0, w: bounds.size.width, h: bounds.size.height };
 	let work_area = DRect {

@@ -50,8 +50,8 @@ use super::{
 	inbox,
 	uikit::{
 		self, UIApplicationDelegate, UIApplicationMain, UIKeyboardFrameEndUserInfoKey,
-		UIKeyboardWillChangeFrameNotification, UIResponder, UIScene, UISceneDelegate, UIView,
-		UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
+		UIKeyboardWillChangeFrameNotification, UIResponder, UIScene, UISceneDelegate, UIScreen,
+		UIView, UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 	},
 	view::StencilView,
 };
@@ -470,7 +470,13 @@ define_class!(
 
 		#[unsafe(method(preferredStatusBarStyle))]
 		fn preferred_status_bar_style(&self) -> isize {
-			let [r, g, b, _] = self.ivars().background.get().0;
+			let [r, g, b, a] = self.ivars().background.get().0;
+			// No color yet (the window's, before its first frame): the glyphs
+			// of the system appearance, not the light ones a transparent
+			// black would ask for.
+			if a <= 0.0 {
+				return uikit::STATUS_BAR_DEFAULT;
+			}
 			let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
 			if luminance < 0.5 {
 				uikit::STATUS_BAR_LIGHT_CONTENT
@@ -602,7 +608,11 @@ impl StencilViewController {
 
 	/// Puts the app's view inside the safe area (up to the screen's top edge
 	/// when it runs under the status bar, down to its foot when it runs under
-	/// the home indicator) and above the keyboard.
+	/// the home indicator) and above the keyboard. On the right it runs on
+	/// under the safe-area inset (a landscape notch or Dynamic Island, iPhone
+	/// Duo's side bar): that strip is the view's overscan
+	/// ([`StencilView::set_overscan`]), which the app draws into without
+	/// laying its window out there.
 	fn lay_out(&self) {
 		let root = self.root();
 		let bounds = uikit::bounds(&root);
@@ -631,9 +641,14 @@ impl StencilViewController {
 		let frame = uikit::rect(
 			insets.left,
 			top,
-			(bounds.size.width - insets.left - insets.right).max(0.0),
+			(bounds.size.width - insets.left).max(0.0),
 			(bounds.size.height - top - bottom).max(0.0),
 		);
+		// Before the frame: the layout it brings reports the size without it.
+		self
+			.ivars()
+			.stencil
+			.set_overscan(insets.right.min(frame.size.width));
 		uikit::set_frame(&self.ivars().stencil, frame);
 		self.ivars().stencil.frame_set();
 	}
@@ -643,9 +658,11 @@ impl StencilViewController {
 	fn keyboard_overlap(&self, notification: &NSNotification) -> CGFloat {
 		let root = self.root();
 		// SAFETY: the notification's user info holds an `NSValue` of the
-		// keyboard's end frame in screen coordinates under the UIKit key;
-		// `convertRect:fromCoordinateSpace:` converts it into the root view
-		// from the screen's coordinate space.
+		// keyboard's end frame under the UIKit key, in the coordinate space
+		// of the screen the keyboard is on: the notification's object (iOS
+		// 16.1; before, the window's screen), which need not be the main
+		// screen. `convertRect:fromCoordinateSpace:` converts it into the
+		// root view from that space.
 		let frame: Option<CGRect> = unsafe {
 			let info: Option<Retained<NSDictionary<NSString, AnyObject>>> =
 				msg_send![notification, userInfo];
@@ -653,7 +670,10 @@ impl StencilViewController {
 				.and_then(|info| info.objectForKey(UIKeyboardFrameEndUserInfoKey))
 				.map(|value| {
 					let screen_rect: CGRect = msg_send![&*value, CGRectValue];
-					let screen = uikit::main_screen();
+					let object: Option<Retained<AnyObject>> = msg_send![notification, object];
+					let screen = object
+						.and_then(|object| object.downcast::<UIScreen>().ok())
+						.unwrap_or_else(|| uikit::screen(&root));
 					let space: Retained<AnyObject> = msg_send![&*screen, coordinateSpace];
 					msg_send![&*root, convertRect: screen_rect, fromCoordinateSpace: &*space]
 				})

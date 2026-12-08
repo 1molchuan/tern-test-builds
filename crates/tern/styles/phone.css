@@ -1708,6 +1708,37 @@ html.tn-phone {
 		}
 	}
 }
+/* ---------- the right safe-area inset (iPhone Duo's side bar): the surface
+   runs on under it, past the window's right edge (--tn-over, window.rs
+   set_overscan), and shows only what overflows that edge. The window card
+   and its bar run on into it, the pane stays beside it; the surfaces and
+   bars that span the screen show their own fill there (under a clear
+   border, which their content stays inside) */
+html.tn-phone.tn-over {
+	&,
+	body {
+		overflow-x: visible;
+	}
+	#tn-ph-win {
+		right: calc(-1 * var(--tn-over));
+	}
+	/* the welcome and the file browser lay the page over the card */
+	#tn-ph-win.ph-hello,
+	&.fb-on #tn-ph-win {
+		background: var(--page);
+	}
+	#tn-ph-top {
+		padding-right: calc(4px + var(--tn-over));
+	}
+	#panel {
+		margin-right: var(--tn-over);
+	}
+	:is(#tn-ph-hosts, #tn-ph-keys, .tn-find, .ps-scrim, .mdl-layer, .tn-lb, .tn-an, .tn-sc-back),
+	body > .pf.sheet {
+		right: calc(-1 * var(--tn-over));
+		border-right: var(--tn-over) solid transparent;
+	}
+}
 /* the keyboard is up: the terminal keeps the rows */
 @media (max-height: 520px) {
 	html.tn-phone {
