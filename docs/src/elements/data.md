@@ -1314,10 +1314,10 @@ attribute instead draws as a separate picture: the SVG's own CSS can style its c
 select individual shapes in it. Unlike a `<style>` in SVG authored directly in the native UI, a blob's `<style>`
 does not enter the surrounding document's cascade. Colors written as `var(--fg)`, `var(--muted)`, `var(--surface)`,
 `var(--border)`, `var(--accent)`, `var(--success)`, `var(--warning)`, `var(--error)` or `var(--c1)` … `var(--c6)`, in
-attributes or the SVG's own CSS, take the pane's theme colors as SVG figures in `md` do, and follow a theme change;
-an SVG that uses `var()` in an attribute also draws as a separate picture. SVG scripts and event handlers do not
-run, and the drawing cannot fetch files or network resources. Give the root a `viewBox` or both `width` and `height`
-so Tern can size it.
+attributes or the SVG's own CSS, take the pane's theme colors as SVG figures in `md` do, and follow a theme change.
+In a live mount they are custom properties on `.sf-img-svg`, which your sheet can set too. SVG scripts and event
+handlers do not run, and the drawing cannot fetch files or network resources. Give the root a `viewBox` or both
+`width` and `height` so Tern can size it.
 
 **Accessible names.** Give an informative `image` node an `alt` whether its blob is raster or SVG; that also
 supplies the placeholder text and viewer title. For SVG authored directly in the native UI, a `<title>` child of

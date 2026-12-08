@@ -1720,6 +1720,24 @@
 	box-shadow: 0 0 0 1px var(--l1);
 	object-fit: inherit;
 }
+/* an SVG's figure tokens (var(--fg) …) are the image's figure palette (--fig-*), as a figure's
+   are; a retained drawing reads --fig-* itself (media.rs, SvgPicture) */
+.sf-img-svg {
+	--fg: var(--fig-fg);
+	--muted: var(--fig-muted);
+	--surface: var(--fig-surface);
+	--border: var(--fig-border);
+	--accent: var(--fig-accent);
+	--success: var(--fig-success);
+	--warning: var(--fig-warning);
+	--error: var(--fig-error);
+	--c1: var(--fig-c1);
+	--c2: var(--fig-c2);
+	--c3: var(--fig-c3);
+	--c4: var(--fig-c4);
+	--c5: var(--fig-c5);
+	--c6: var(--fig-c6);
+}
 /* the node's children, drawn over the picture; only they take the pointer */
 .sf-img-over {
 	position: absolute;

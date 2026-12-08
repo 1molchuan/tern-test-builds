@@ -736,6 +736,26 @@ fn attribute_writes_invalidate_minimally() {
 	);
 }
 
+/// A presentation attribute's `var()` takes the custom properties in scope
+/// (its fallback when unset) and follows them when an ancestor's change.
+#[test]
+fn presentation_attributes_substitute_custom_properties() {
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+<g><rect width="10" height="10" fill="var(--ink)" stroke="var(--edge, #0000ff)"/></g>
+</svg>"#;
+	let (mut doc, root) = document(svg);
+	let rect = doc.children(doc.children(root)[0])[0];
+	let color = |doc: &Document, p| doc.node(rect).style().computed.color(p).to_rgba8();
+	doc.set_style(root, "--ink: #00ff00");
+	doc.update(0.0);
+	assert_eq!(color(&doc, Property::Fill), Rgba8([0, 255, 0, 255]));
+	assert_eq!(color(&doc, Property::Stroke), Rgba8([0, 0, 255, 255]), "the fallback");
+	doc.set_style(root, "--ink: #ff0000; --edge: #000000");
+	doc.update(16.0);
+	assert_eq!(color(&doc, Property::Fill), Rgba8([255, 0, 0, 255]));
+	assert_eq!(color(&doc, Property::Stroke), Rgba8([0, 0, 0, 255]));
+}
+
 /// Hit testing finds filled and stroked shapes and honors `pointer-events`.
 #[test]
 fn hit_testing_follows_geometry() {

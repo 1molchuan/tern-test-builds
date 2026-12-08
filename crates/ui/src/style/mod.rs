@@ -2117,21 +2117,24 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 		});
 	}
 	// A shorthand is the default for any longhand not individually set.
-	for (attr, first, others) in [
-		("marker", Property::MarkerStart, &[Property::MarkerMid, Property::MarkerEnd][..]),
-		("overflow", Property::OverflowX, &[Property::OverflowY][..]),
-	] {
-		if let Some(atom) = Atom::lookup(attr)
-			&& let Some(value) = n.attr(atom).and_then(crate::AttrValue::text)
-			&& let Some(value) = css::svg::parse_presentation(first, &value)
-		{
-			for property in std::iter::once(first).chain(others.iter().copied()) {
+	for shorthand in [Property::Marker, Property::Overflow] {
+		let Some(text) = Atom::lookup(shorthand.name())
+			.and_then(|atom| n.attr(atom))
+			.and_then(crate::AttrValue::text)
+		else {
+			continue;
+		};
+		let longhands = shorthand.longhands();
+		if let Some(value) = css::svg::parse_presentation(longhands[0], &text) {
+			for &property in longhands {
 				out.push(css::Declaration {
 					property,
 					value: DeclValue::Value(value.clone()),
 					important: false,
 				});
 			}
+		} else {
+			out.extend(var_hint(shorthand, &text));
 		}
 	}
 	for (name, value) in &n.attrs {
@@ -2146,12 +2149,14 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 						.and_then(|text| css::svg::parse_presentation(property, &text)),
 				)
 			});
-			if let Some(value) = parsed.as_ref() {
+			if let Some(parsed) = parsed.as_ref() {
 				out.push(css::Declaration {
 					property,
-					value: DeclValue::Value(value.clone()),
+					value: DeclValue::Value(parsed.clone()),
 					important: false,
 				});
+			} else if let Some(text) = value.text() {
+				out.extend(var_hint(property, &text));
 			}
 			continue;
 		}
@@ -2189,9 +2194,34 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 		};
 		if let Some(value) = value {
 			out.push(css::Declaration { property, value: DeclValue::Value(value), important: false });
+		} else {
+			out.extend(var_hint(property, &text));
 		}
 	}
 	out
+}
+
+/// The hint of presentation attribute text `text` for `property` that does
+/// not parse as a value but uses `var()`: kept for substitution at
+/// computed-value time and then parsed as a CSS value, as Firefox and WebKit
+/// do (w3c/svgwg#1031). `None` for text without `var()`.
+fn var_hint(property: Property, text: &str) -> Option<css::Declaration> {
+	(text.contains('(') && css::contains_var(text)).then(|| css::Declaration {
+		property,
+		value: DeclValue::Unresolved(text.to_owned()),
+		important: false,
+	})
+}
+
+/// Whether an attribute of SVG element `n` (its [`presentational_hints`])
+/// reads a variable in `changed`.
+fn hints_read(n: &Node, changed: VarMask) -> bool {
+	n.tag()
+		.is_some_and(|tag| tag == Tag::Svg || tag.is_svg_content())
+		&& n
+			.attrs
+			.iter()
+			.any(|(_, value)| value.text().is_some_and(|text| changed.read_by(&text)))
 }
 
 fn lengths(doc: &Document, on_root: bool) -> Lengths<'_> {
@@ -4266,7 +4296,8 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 				.rest()
 				.iter()
 				.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)))
-		});
+		})
+		|| hints_read(n, changed);
 	if reads {
 		return Revar::Cascade;
 	}

@@ -1003,8 +1003,9 @@ fn painted<A: 'static>(
 const SVG_MIME: &str = "image/svg+xml";
 
 /// Mounts SVG `bytes` into `el` (before `over`) as `.sf-img-svg[role=img]`.
-/// Live DOM responds to CSS and keyframes; complex SVGs, and those using
-/// `var()`, paint into a div ([`SvgPicture`]).
+/// Live DOM responds to CSS and keyframes, its figure tokens (`var(--fg)` …)
+/// set on `.sf-img-svg` (`content.css`); complex SVGs paint into a div
+/// ([`SvgPicture`]).
 /// Returns the natural size, or `None` if the bytes cannot be parsed.
 fn mount_svg<A: 'static>(
 	ui: &mut Ui<A>,
@@ -1540,8 +1541,8 @@ mod tests {
 	}
 
 	#[test]
-	fn figure_tokens_draw_in_the_palette_their_element_holds() {
-		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><rect width="8" height="4" fill="var(--surface)"/></svg>"#;
+	fn painted_figure_tokens_draw_in_the_palette_their_element_holds() {
+		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 4"><style>rect{fill:var(--surface)}</style><rect width="8" height="4"/></svg>"#;
 		let gpu = gfx::Gpu::new().expect("GPU");
 		let mut renderer = gfx::Renderer::new(&gpu);
 		let mut ui = Ui::<()>::new();
