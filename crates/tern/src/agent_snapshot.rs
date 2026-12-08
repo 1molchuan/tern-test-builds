@@ -400,11 +400,21 @@ fn split_sentences(s: &str) -> Vec<&str> {
 fn strip_question_leadin(s: &str) -> &str {
 	let mut cur = s.trim();
 	for prefix in ["question:", "please confirm:", "confirm:", "note:", "so, ", "so ", "now, "] {
-		if cur.len() > prefix.len() && cur[..prefix.len()].eq_ignore_ascii_case(prefix) {
-			cur = cur[prefix.len()..].trim_start();
+		if let Some(rest) = strip_prefix_ignore_ascii_case(cur, prefix)
+			&& !rest.is_empty()
+		{
+			cur = rest.trim_start();
 		}
 	}
 	cur
+}
+
+/// `s` after its leading `prefix` (ASCII) matched ignoring ASCII case;
+/// `None` when `s` does not start with it, including when `prefix.len()`
+/// falls inside one of `s`'s characters.
+fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+	let (head, rest) = s.split_at_checked(prefix.len())?;
+	head.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// Truncates `text` to at most `max_chars` characters at a word boundary,
@@ -505,8 +515,10 @@ pub fn short_question(kind: &str, text: &str) -> String {
 		"select ",
 		"pick ",
 	] {
-		if rest.len() > lead.len() && rest[..lead.len()].eq_ignore_ascii_case(lead) {
-			rest = rest[lead.len()..].trim_start();
+		if let Some(after) = strip_prefix_ignore_ascii_case(rest, lead)
+			&& !after.is_empty()
+		{
+			rest = after.trim_start();
 			break;
 		}
 	}
@@ -1128,6 +1140,9 @@ mod tests {
 		assert_eq!(short_question("permission", "Allow edit to src/main.rs?"), "Edit file?");
 		assert_eq!(short_question("permission", "Run bash command cargo test"), "Run cmd?");
 		assert_eq!(short_question("plan", "Approve plan"), "Plan?");
+		// A lead-in cut that would fall inside a multibyte character.
+		assert_eq!(summarize_question("💾 Push now?", 80), "💾 Push now?");
+		assert_eq!(short_question("question", "Can💾p release builds today?"), "Can💾p?");
 	}
 
 	#[test]
