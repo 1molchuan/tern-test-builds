@@ -27,6 +27,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Faster drawing**: Tern draws each frame up to 60% faster, so scrolling, typing and busy agent chats stay smoother and use less power
 - Generating a commit message spins only the button you pressed, Commit or Write it, at full brightness instead of dimmed
 - Tab numbers appear only after ⌥ (Alt on PCs) is held alone for half a second, so chords no longer flash them
 - Wide Markdown tables scroll sideways with the first column pinned, and columns of paragraphs fold under each row (click its first cell to toggle)
