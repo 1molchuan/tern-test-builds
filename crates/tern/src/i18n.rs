@@ -61,7 +61,7 @@ mod tests {
 	fn shipped_languages_translate_and_unshipped_falls_back_to_english() {
 		let locales = super::CATALOG.locales();
 		let shell: serde_json::Map<String, serde_json::Value> =
-			serde_json::from_str(include_str!("../../web/bootstrap.json")).unwrap();
+			serde_json::from_str(include_str!("../../tern-web/bootstrap.json")).unwrap();
 		assert_eq!(locales.len(), shell.len());
 		for locale in &locales {
 			let tag = locale.tag();

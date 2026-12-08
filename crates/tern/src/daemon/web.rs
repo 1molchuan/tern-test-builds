@@ -131,7 +131,7 @@ const WASM_LINK: &str = r#"href="pkg/stencil_tern_web_bg.wasm""#;
 /// The manifest template; the bootstrap selects a localized description.
 const MANIFEST: &str = include_str!("../../../tern-web/manifest.webmanifest");
 /// Browser shell copy shared by the two Wasm hosts.
-const BOOTSTRAP_COPY: &str = include_str!("../../../web/bootstrap.json");
+const BOOTSTRAP_COPY: &str = include_str!("../../../tern-web/bootstrap.json");
 /// The built-in shell's files beside its page (`/` and `/index.html`), by
 /// path.
 #[cfg(tern_web_cdn)]
@@ -139,7 +139,7 @@ const SHELL: [(&str, &[u8]); 10] = [
 	("/pkg/stencil_tern_web.js", include_bytes!(concat!(env!("OUT_DIR"), "/stencil_tern_web.js"))),
 	("/manifest.webmanifest", MANIFEST.as_bytes()),
 	("/bootstrap.json", BOOTSTRAP_COPY.as_bytes()),
-	("/bootstrap.js", include_bytes!("../../../web/bootstrap.js")),
+	("/bootstrap.js", include_bytes!("../../../tern-web/bootstrap.js")),
 	("/apple-touch-icon.png", include_bytes!("../../assets/icon/web/apple-touch-icon.png")),
 	("/favicon-32.png", include_bytes!("../../assets/icon/web/favicon-32.png")),
 	("/favicon.svg", include_bytes!("../../assets/icon/web/favicon.svg")),
