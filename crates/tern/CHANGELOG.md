@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.45
+
 ### Added
 
 - Close the image viewer by sliding the image up or down, with a drag or a two-finger swipe
