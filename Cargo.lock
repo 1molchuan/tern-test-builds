@@ -7312,41 +7312,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-app"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "mimalloc",
- "serde",
- "serde_json",
- "stencil-cfg",
- "stencil-chrome",
- "stencil-devtools",
- "stencil-diagram-view",
- "stencil-effects",
- "stencil-engine",
- "stencil-fonts-symbols",
- "stencil-harness",
- "stencil-hash",
- "stencil-highlight",
- "stencil-i18n",
- "stencil-icons",
- "stencil-icons-build",
- "stencil-kit",
- "stencil-markdown-view",
- "stencil-math",
- "stencil-model",
- "stencil-shell",
- "stencil-spelling",
- "stencil-system",
- "stencil-theme-geist",
- "stencil-time",
- "stencil-ui",
- "stencil-ui-loaders",
- "stencil-window",
-]
-
-[[package]]
 name = "stencil-ask"
 version = "0.1.0"
 dependencies = [
@@ -7757,17 +7722,6 @@ dependencies = [
  "base64 0.23.1",
  "base64-simd",
  "faster-hex",
-]
-
-[[package]]
-name = "stencil-engine"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "stencil-hash",
- "stencil-i18n",
- "tracing",
 ]
 
 [[package]]
@@ -8480,44 +8434,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-reel"
-version = "0.1.0"
-dependencies = [
- "flume",
- "mimalloc",
- "parking_lot",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "stencil-chrome",
- "stencil-code",
- "stencil-devtools",
- "stencil-diff",
- "stencil-encoding",
- "stencil-fonts-symbols",
- "stencil-harness",
- "stencil-highlight",
- "stencil-i18n",
- "stencil-icons",
- "stencil-icons-build",
- "stencil-kit",
- "stencil-markdown-view",
- "stencil-platform",
- "stencil-shell",
- "stencil-spelling",
- "stencil-sys",
- "stencil-textbuf",
- "stencil-theme-geist",
- "stencil-thread",
- "stencil-ui",
- "stencil-window",
- "thiserror 2.0.21",
- "tracing",
- "ureq",
-]
-
-[[package]]
 name = "stencil-screen"
 version = "0.1.0"
 dependencies = [
@@ -9184,14 +9100,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "stencil-web"
-version = "0.1.0"
-dependencies = [
- "stencil-app",
- "stencil-cfg",
 ]
 
 [[package]]
