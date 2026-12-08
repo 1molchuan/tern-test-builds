@@ -12,7 +12,12 @@ fn run(session: &mut Session<Tern>, line: &str) {
 }
 
 /// A fresh window `name`, `width` px wide (device scale 1), with the Files
-/// pane open on a small tree.
+/// pane open on a small tree of its own.
+///
+/// The pane is pinned to the tree (`files root`) rather than following the
+/// block's shell into it (`files fixture`), which waits for the shell to
+/// report its directory: a login shell without Tern's integration (macOS's
+/// bash 3.2, CI's runners' login shell) never does.
 fn files(name: &str, width: f32) -> Session<Tern> {
 	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
@@ -20,7 +25,14 @@ fn files(name: &str, width: f32) -> Session<Tern> {
 	session
 		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
 		.expect("tern boots");
-	for line in ["ready", "files fixture small", "ready", "files wait"] {
+	// The session's own scratch directory: no other session sees it.
+	let tree = stencil_tern::session::scratch_dir().join(name);
+	for rel in ["src/main.rs", "docs/guide.md", "Cargo.toml", "README.md"] {
+		let path = tree.join(rel);
+		std::fs::create_dir_all(path.parent().expect("a folder")).expect("the tree's folders");
+		std::fs::write(path, "").expect("the tree's files");
+	}
+	for line in ["ready", &format!("files root {}", tree.display()), "files wait"] {
 		run(&mut session, line);
 	}
 	session
