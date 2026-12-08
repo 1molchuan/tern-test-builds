@@ -105,10 +105,11 @@ jobs:
            with:
               clean: false
 
-         # Fonts (assets/) and the crates' icons, which tests render, and the
-         # Chrome captures svg-gfx's tests compare against (tools/oracle/native).
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
+         # The fonts, icons and sounds the crates build in, their tests'
+         # fixtures and the Chrome captures svg-gfx's tests compare against
+         # (tools/oracle/native), from cdn.stencil.so (tools/assets).
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
          - name: Install Rust
            run: rustup toolchain install
@@ -193,8 +194,9 @@ jobs:
            with:
               clean: false
 
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
+         # What the crates build in, as the linux job.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
          - name: Install Rust
            run: rustup toolchain install
@@ -250,8 +252,9 @@ jobs:
       steps:
          - uses: useblacksmith/checkout@v1
 
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
+         # What the crates build in and their tests read, as the linux job.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
          # jq for `just test`'s doctest step.
          - name: Install jq
@@ -332,8 +335,9 @@ jobs:
            with:
               clean: false
 
-         - name: Fetch LFS assets
-           run: git lfs pull --include "assets/**,crates/**,tools/oracle/native/**"
+         # What the crates build in, as the linux job.
+         - name: Fetch assets
+           run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
          # As tern.yml's Windows legs: the MSVC STL Luau (mlua-sys) compiles
          # against rejects the Clang 18 Ubuntu 24.04 ships as `clang`.

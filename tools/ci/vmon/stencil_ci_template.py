@@ -27,7 +27,8 @@ in what .github/workflows/tern.yml's jobs would otherwise fetch every run:
   (/home/user/actions-runner/_work/monorepo/monorepo, `origin` = the GitHub
   URL; the workflows check out with `clean: false`, so the job fetches into it
   and rewrites only the files its commit changed), with
-  - the build's LFS files (assets/**, crates/**) in place,
+  - the build's assets (crates/**, tools/oracle/native/**) fetched in place
+    from cdn.stencil.so (tools/assets),
   - the rust-toolchain.toml toolchain plus every vmon-built Tern target,
   - target/cross holding package-tern.sh's pinned tools (cargo-xwin,
     rcodesign) and the Android SDK, NDK included, as it installs them,
@@ -37,15 +38,15 @@ in what .github/workflows/tern.yml's jobs would otherwise fetch every run:
     the tern-sdk tests.
 
 The repository is private, so nothing is cloned in the build: the script packs
-the pinned commit's objects from the local clone (`git pack-objects`, plus its
-LFS objects for the build) and uploads them; the sandbox rebuilds the very
-commit as a shallow clone, so a job's fetch only transfers what is newer.
+the pinned commit's objects from the local clone (`git pack-objects`) and
+uploads them; the sandbox rebuilds the very commit as a shallow clone, so a
+job's fetch only transfers what is newer.
 
 Rebuild after bumping rust-toolchain.toml, Cargo.lock or a pin in tern.yml,
 package-tern.sh or package-tern-setup.sh, or when the pre-built `target/` has
 drifted far from main (it only goes stale: jobs rebuild the difference, slower
-but correct). Build from a commit that is on GitHub (main), from a clone that
-has its LFS objects:
+but correct). Build from a commit that is on GitHub (main) and whose assets
+are on cdn.stencil.so:
 
     E2B_API_URL=<vmon API URL> E2B_API_KEY=<`github-ci` team API key> \\
         uv run tools/ci/vmon/stencil_ci_template.py [--ref main|<sha>] [--skip-cache]
@@ -78,8 +79,8 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKSPACE = "/home/user/actions-runner/_work/monorepo/monorepo"
 MACOS_SDK_DIR = "/opt/macos-sdk"
 JAVA_HOME = "/usr/lib/jvm/java-17-openjdk-amd64"
-# The LFS files tern.yml's build jobs pull.
-LFS_INCLUDE = "assets/**,crates/**"
+# The assets ci.yml's and tern.yml's build jobs fetch.
+ASSET_PREFIXES = "crates tools/oracle/native"
 
 # Every Tern target the vmon jobs build (tern.yml's matrix minus linux-arm64,
 # and the glibc linux-x86_64, which installs its toolchain in its container).
@@ -246,7 +247,7 @@ du -sh "$HOME/.cache/cargo-xwin"
 
 
 def unpack(sha: str) -> str:
-    """User: the pinned commit as a shallow clone, its build's LFS files in
+    """User: the pinned commit as a shallow clone, its build's assets in
     place and the index refreshed, so actions/checkout leaves unchanged files
     (and their mtimes) alone. `.git/shallow` names the commit itself, as
     `clone --depth=1` does: naming its parents instead makes git look for
@@ -261,13 +262,11 @@ git remote add origin {REPO_URL}
 git index-pack --stdin < /tmp/stencil-src/src.pack
 echo {sha} > .git/shallow
 git update-ref refs/remotes/origin/main {sha}
-# As actions/checkout without `lfs: true`; the build's LFS files come from
-# the uploaded objects below (`ci` has git-lfs's filters configured).
-GIT_LFS_SKIP_SMUDGE=1 git checkout -q --detach {sha}
+git checkout -q --detach {sha}
 test "$(git rev-parse HEAD)" = {sha}
-mkdir -p .git/lfs/objects
-tar -xf /tmp/stencil-src/lfs.tar -C .git/lfs/objects
-git lfs checkout assets crates
+# Ignored files, which the jobs' `clean: false` checkouts keep and their
+# fetch step finds in place.
+python3 tools/assets/assets.py fetch {ASSET_PREFIXES}
 # Racily clean entries (index written the second the files were) and the
 # fork's new inodes and ctimes would make actions/checkout's
 # `checkout --force` rewrite files, bumping the mtimes the pre-built
@@ -365,22 +364,13 @@ printf '%s\\n' TERN_MACOS_SDK={MACOS_SDK_DIR}/MacOSX{p.macos_sdk}.sdk JAVA_HOME=
 
 
 def pack(sha: str, ctx: Path) -> None:
-    """The commit's objects (one pack) and the build's LFS objects (a tar of
-    .git/lfs/objects' layout) in the build's file context."""
+    """The commit's objects (one pack) in the build's file context."""
     objects = git("rev-list", "--objects", "--no-walk", sha, binary=True)
     with open(ctx / "src.pack", "wb") as out:
         subprocess.run(
             ["git", "-C", str(ROOT), "pack-objects", "-q", "--stdout"], input=objects, stdout=out, check=True
         )
-    media = Path(git("lfs", "env").split("LocalMediaDir=")[1].splitlines()[0])
-    oids = sorted({line.split()[0] for line in git("lfs", "ls-files", "-l", "-I", LFS_INCLUDE, sha).splitlines()})
-    paths = [f"{o[:2]}/{o[2:4]}/{o}" for o in oids]
-    missing = [p for p in paths if not (media / p).is_file()]
-    if missing:
-        sys.exit(f"stencil_ci_template.py: {len(missing)} LFS objects missing locally; run `git lfs fetch -I '{LFS_INCLUDE}'`")
-    subprocess.run(["tar", "-cf", str(ctx / "lfs.tar"), "-C", str(media), *paths], check=True)
-    for name in ("src.pack", "lfs.tar"):
-        print(f"{name}: {(ctx / name).stat().st_size / 2**20:.0f} MiB", flush=True)
+    print(f"src.pack: {(ctx / 'src.pack').stat().st_size / 2**20:.0f} MiB", flush=True)
 
 
 def make_template(sha: str, ctx: Path):
@@ -394,7 +384,7 @@ def make_template(sha: str, ctx: Path):
         .run_cmd(install_tools(p), user="root")
         .run_cmd(pull_images(p), user="root")
         .run_cmd(xwin_download(p), user="user")
-        .copy(["src.pack", "lfs.tar"], "/tmp/stencil-src/", user="user")
+        .copy(["src.pack"], "/tmp/stencil-src/", user="user")
         .run_cmd(unpack(sha), user="user")
         .run_cmd(install_rust(), user="user")
         .run_cmd(cross_tools(p), user="user")
