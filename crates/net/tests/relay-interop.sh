@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# The Go relay (apps/relay, GET /node) against stencil-net's client: the gate
-# that both implementations of the relay protocol agree on the wire, beyond
-# the vectors (apps/relay/testdata/node-frames.txt) both test suites read.
+# The Go relay (the platform repo's apps/relay, GET /node) against
+# stencil-net's client: the gate that both implementations of the relay
+# protocol agree on the wire, beyond the vectors (node-frames.txt, one copy in
+# each repo) both test suites read.
 #
 # Usage: crates/net/tests/relay-interop.sh [NETFIELD]
 #
 # NETFIELD is stencil-net's field tool, built with
 #   cango build --release -p stencil-net --features testing --example netfield
-# (default: target/release/examples/netfield). Go builds the relay here.
+# (default: target/release/examples/netfield). Go builds the relay here from
+# RELAY_SRC (default: apps/relay of a platform checkout beside this one).
 #
 # On loopback, over a plain WebSocket (`http://` relay URL), it runs:
 # 1. the relay, and a server node (`netfield serve`) linked to it;
@@ -29,6 +31,7 @@ set -m
 export PATH="/opt/homebrew/bin:$PATH"
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 netfield=${1:-$root/target/release/examples/netfield}
+relay_src=${RELAY_SRC:-$root/../platform/apps/relay}
 relay_port=${RELAY_INTEROP_PORT:-18460}
 server_port=$((relay_port + 1))
 relay_url=http://127.0.0.1:$relay_port
@@ -110,8 +113,8 @@ command -v go >/dev/null || {
 	say "no go: the relay is built here"
 	exit 1
 }
-(cd "$root/apps/relay" && timeout -s KILL 300 go build -o "$work/relay" .) || {
-	say "the relay does not build"
+(cd "$relay_src" && timeout -s KILL 300 go build -o "$work/relay" .) || {
+	say "the relay does not build ($relay_src; set RELAY_SRC)"
 	exit 1
 }
 say "relay built; serving on $relay_url"

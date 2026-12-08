@@ -5,8 +5,9 @@
 //!
 //! The expected bytes were derived from the pre-move sources and checked
 //! independently (SHA-256, Ed25519 and base64 outside Rust). The hybrid
-//! keys' are the relay's (`apps/relay/testdata/node-proofs.txt`, derived
-//! with circl from the same seeds): two implementations agree on them. The
+//! keys' are the relay's (`tests/fixtures/node-proofs.txt`, the relay's
+//! `testdata/node-proofs.txt` derived with circl from the same seeds): two
+//! implementations agree on them. The
 //! key-file tests need feature `server` (`--all-features`).
 
 #[cfg(feature = "server")]

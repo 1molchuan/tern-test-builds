@@ -55,9 +55,10 @@
 //! asking node has no id of that kind. A v1–v3 link only ever names
 //! Ed25519 ids.
 //!
-//! The relay is the Go service in `apps/relay` (`GET /node`). Both sides
-//! check themselves against the same vectors,
-//! `apps/relay/testdata/node-frames.txt` and `node-proofs.txt`.
+//! The relay is the Go service in the platform repo's `apps/relay`
+//! (`GET /node`). Both sides check themselves against the same vectors,
+//! `tests/fixtures/node-frames.txt` and `node-proofs.txt` here, byte-identical
+//! copies of the relay's `testdata/`: a format change updates both.
 
 use std::{
 	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -945,10 +946,10 @@ mod tests {
 		assert_eq!(alias, None, "no alias past the cutoff");
 	}
 
-	/// The wire vectors the relay (`apps/relay`, Go) checks too.
-	const VECTORS: &str = include_str!("../../../../apps/relay/testdata/node-frames.txt");
+	/// The wire vectors the relay (`apps/relay`, Go) checks too, from its copy.
+	const VECTORS: &str = include_str!("../../tests/fixtures/node-frames.txt");
 	/// The v4 registration proofs the relay checks too.
-	const PROOFS: &str = include_str!("../../../../apps/relay/testdata/node-proofs.txt");
+	const PROOFS: &str = include_str!("../../tests/fixtures/node-proofs.txt");
 
 	/// `bytes` as the vectors write them: hex, `-` for none.
 	fn hex(bytes: &[u8]) -> String {
