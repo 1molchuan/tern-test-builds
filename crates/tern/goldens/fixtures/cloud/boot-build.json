@@ -1,0 +1,14 @@
+{
+  "seed": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "builds": {
+    "linux-x86_64": {"url": "https://build.stencil.so/tern/tern-linux-x86_64.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    "linux-arm64": {"url": "https://build.stencil.so/tern/tern-linux-arm64.tar.gz", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  },
+  "mode": {"build": {
+    "source": {"file": {"path": "/home/user/.cache/tern/build/source.bundle", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}},
+    "project": "github.com/stencil-hq/pi", "version": 3,
+    "remote": "https://github.com/stencil-hq/pi.git", "branch": "main",
+    "definition": {"dir": "~/pi", "size": "default", "setup": "printf 'environment ready\\n' > ready", "maintenance": "", "start": "", "env": {"NODE_ENV": "development"}, "notes": "Use Bun for this project."},
+    "timeout_s": 1800
+  }}
+}

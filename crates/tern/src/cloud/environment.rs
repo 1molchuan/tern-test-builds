@@ -289,7 +289,7 @@ mod tests {
 	#[test]
 	fn definitions_match_shared_fixtures() {
 		let fixtures: Vec<DefinitionFixture> =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/definitions.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/definitions.json"))
 				.unwrap();
 		assert!(fixtures.len() >= 6);
 		for case in fixtures {
@@ -378,7 +378,7 @@ mod tests {
 			key:    Option<String>,
 		}
 		let fixtures: Vec<Fixture> =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/project-keys.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/project-keys.json"))
 				.unwrap();
 		assert!(fixtures.len() >= 12);
 		for case in fixtures {

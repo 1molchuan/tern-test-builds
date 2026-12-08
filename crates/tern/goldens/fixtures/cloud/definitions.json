@@ -1,0 +1,90 @@
+[
+  {
+    "name": "minimal",
+    "definition": {
+      "dir": "~/pi",
+      "size": "default",
+      "setup": "true"
+    },
+    "canonical": "{\"dir\":\"~/pi\",\"env\":{},\"maintenance\":\"\",\"notes\":\"\",\"setup\":\"true\",\"size\":\"default\",\"start\":\"\"}",
+    "hash": "87746008cbc158d51d9f7fc4147d118f58924ecb803ffff9d5f2804de4b42758"
+  },
+  {
+    "name": "full",
+    "definition": {
+      "dir": "/home/user/app",
+      "env": {
+        "NODE_ENV": "development"
+      },
+      "maintenance": "bun install",
+      "notes": "Run tests before pushing.",
+      "setup": "bun install",
+      "size": "large",
+      "start": "bun run dev"
+    },
+    "canonical": "{\"dir\":\"/home/user/app\",\"env\":{\"NODE_ENV\":\"development\"},\"maintenance\":\"bun install\",\"notes\":\"Run tests before pushing.\",\"setup\":\"bun install\",\"size\":\"large\",\"start\":\"bun run dev\"}",
+    "hash": "cdb0b42bee34a6375d3174d889c9db89cb5c6eaa94a8c26ecf50ab7e63fd5dff"
+  },
+  {
+    "name": "sorted-env",
+    "definition": {
+      "dir": "~/workspace",
+      "env": {
+        "ZEBRA": "last",
+        "MIDDLE": "middle",
+        "ALPHA": "first"
+      },
+      "maintenance": "",
+      "notes": "",
+      "setup": "env",
+      "size": "small",
+      "start": ""
+    },
+    "canonical": "{\"dir\":\"~/workspace\",\"env\":{\"ALPHA\":\"first\",\"MIDDLE\":\"middle\",\"ZEBRA\":\"last\"},\"maintenance\":\"\",\"notes\":\"\",\"setup\":\"env\",\"size\":\"small\",\"start\":\"\"}",
+    "hash": "ec8b7d57bd5afcf6203bc5f350c457c4da053bbafbac527cfc94758fbe788b33"
+  },
+  {
+    "name": "unicode-html",
+    "definition": {
+      "dir": "~/研究",
+      "env": {
+        "LANG": "日本語"
+      },
+      "maintenance": "",
+      "notes": "café /<>& line end",
+      "setup": "echo λ",
+      "size": "default",
+      "start": ""
+    },
+    "canonical": "{\"dir\":\"~/研究\",\"env\":{\"LANG\":\"日本語\"},\"maintenance\":\"\",\"notes\":\"café /<>& line end\",\"setup\":\"echo λ\",\"size\":\"default\",\"start\":\"\"}",
+    "hash": "db87252c444549be7725d166428530463c589462640e06e80369f5bbdf04e6a4"
+  },
+  {
+    "name": "script-escapes",
+    "definition": {
+      "dir": "~/scripts",
+      "env": {},
+      "maintenance": "printf \"ok\\n\"\n",
+      "notes": "tab\treturn\rbackspace\bformfeed\fcontrol\u0001",
+      "setup": "printf \"a\\b\"\n\techo done",
+      "size": "default",
+      "start": "echo \"ready\""
+    },
+    "canonical": "{\"dir\":\"~/scripts\",\"env\":{},\"maintenance\":\"printf \\\"ok\\\\n\\\"\\n\",\"notes\":\"tab\\treturn\\rbackspace\\bformfeed\\fcontrol\\u0001\",\"setup\":\"printf \\\"a\\\\b\\\"\\n\\techo done\",\"size\":\"default\",\"start\":\"echo \\\"ready\\\"\"}",
+    "hash": "b4aac2afcfad5a76d8d66019a397ae91338f650347f4563a4c86cc072a5ddfc9"
+  },
+  {
+    "name": "empty-env",
+    "definition": {
+      "dir": "/opt/project",
+      "env": {},
+      "maintenance": "git status",
+      "notes": "No variables.",
+      "setup": "make setup",
+      "size": "small",
+      "start": "make serve"
+    },
+    "canonical": "{\"dir\":\"/opt/project\",\"env\":{},\"maintenance\":\"git status\",\"notes\":\"No variables.\",\"setup\":\"make setup\",\"size\":\"small\",\"start\":\"make serve\"}",
+    "hash": "d98b9dae9d15020d778e70e40b50af41a9fa855e54b68910ae74a3c471a94c4b"
+  }
+]

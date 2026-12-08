@@ -571,9 +571,9 @@ mod runtime {
 
 		fn fixture(build_mode: bool) -> &'static str {
 			if build_mode {
-				include_str!("../../../../../tools/cloud/fixtures/boot-build.json")
+				include_str!("../../../goldens/fixtures/cloud/boot-build.json")
 			} else {
-				include_str!("../../../../../tools/cloud/fixtures/boot-send.json")
+				include_str!("../../../goldens/fixtures/cloud/boot-send.json")
 			}
 		}
 
@@ -789,8 +789,8 @@ mod protocol_tests {
 	#[test]
 	fn fixtures_round_trip_on_every_desktop_target() {
 		for text in [
-			include_str!("../../../../../tools/cloud/fixtures/boot-send.json"),
-			include_str!("../../../../../tools/cloud/fixtures/boot-build.json"),
+			include_str!("../../../goldens/fixtures/cloud/boot-send.json"),
+			include_str!("../../../goldens/fixtures/cloud/boot-build.json"),
 		] {
 			let boot: Boot = serde_json::from_str(text).unwrap();
 			assert_eq!(

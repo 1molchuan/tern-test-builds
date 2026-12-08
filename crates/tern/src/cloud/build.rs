@@ -775,7 +775,7 @@ mod tests {
 
 	pub fn record() -> Record {
 		let boot: Boot =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 				.unwrap();
 		let Mode::Build(job) = boot.mode else {
 			panic!("not a build")
@@ -890,7 +890,7 @@ mod tests {
 			.unwrap();
 		let root = repo();
 		let fixture_boot: Boot =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 				.unwrap();
 		let outcome = attempt(
 			&store,
@@ -920,7 +920,7 @@ mod tests {
 		assert!(requests[1].target.contains("source.bundle"));
 		let boot: Value = serde_json::from_slice(&requests[2].body).unwrap();
 		let fixture_json: Value =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 				.unwrap();
 		assert_eq!(shape(&boot), shape(&fixture_json));
 		assert_eq!(boot["mode"]["build"]["remote"], "https://github.com/stencil-hq/pi.git");
@@ -957,7 +957,7 @@ mod tests {
 				.unwrap();
 			let root = repo();
 			let boot: Boot =
-				serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+				serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 					.unwrap();
 			let outcome = attempt(
 				&store,
@@ -1025,7 +1025,7 @@ mod tests {
 		store.put(&mut store.state.lock(), &key, record).unwrap();
 		let root = repo();
 		let boot: Boot =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 				.unwrap();
 		let poll = Poll { interval: Duration::ZERO, limit: Duration::from_secs(5) };
 		launch(
@@ -1107,7 +1107,7 @@ mod tests {
 				.unwrap();
 			let root = repo();
 			let boot: Boot =
-				serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+				serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 					.unwrap();
 			let outcome = attempt(
 				&store,
@@ -1148,7 +1148,7 @@ mod tests {
 			.unwrap();
 		let root = repo();
 		let boot: Boot =
-			serde_json::from_str(include_str!("../../../../tools/cloud/fixtures/boot-build.json"))
+			serde_json::from_str(include_str!("../../goldens/fixtures/cloud/boot-build.json"))
 				.unwrap();
 		let outcome = attempt(
 			&store,
