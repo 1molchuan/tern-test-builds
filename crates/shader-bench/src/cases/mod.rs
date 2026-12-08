@@ -18,13 +18,9 @@ mod gfx_shape;
 mod gfx_turbulence;
 mod model_background;
 mod model_model;
-mod research_canvas;
-mod research_reel;
-mod research_slate;
 mod smoke;
 mod tern_monochrome;
 mod tern_power_off;
-mod ui_shader;
 
 use crate::harness::Case;
 
@@ -49,13 +45,9 @@ pub fn all() -> Vec<Case> {
 		gfx_turbulence::cases(),
 		model_background::cases(),
 		model_model::cases(),
-		research_canvas::cases(),
-		research_reel::cases(),
-		research_slate::cases(),
 		smoke::cases(),
 		tern_monochrome::cases(),
 		tern_power_off::cases(),
-		ui_shader::cases(),
 	]
 	.into_iter()
 	.flatten()
