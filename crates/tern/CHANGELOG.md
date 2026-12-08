@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- A running Write it spins on the control that started it — Commit when it generates an empty form's message, else Write it
 - The Files pane's views no longer drop when the pointer rests on the pane; they wait for a click on the folder's name
 - Tab numbers show only once ⌥ (Alt on PCs) has been held alone for half a second, so chords such as ⌃⌥⇧ no longer flash them
 - `tern ctl quit` in a pane no longer quits the Tern window it runs in; pass `--control` to quit a `tern serve` or a window started with it

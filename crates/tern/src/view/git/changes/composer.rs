@@ -5,7 +5,9 @@
 //! ⇧⌘⏎ commits and pushes). Both fields grow with their text (the summary
 //! wraps to three lines, the description to ten) and scroll past that.
 //! When the form keeps Commit off, the note under the fields says why:
-//! nothing staged in a changed tree, or no summary.
+//! nothing staged in a changed tree, or no summary. A running Write it
+//! spins on the control that started it, never on both: Commit when it
+//! generates an empty form's message, else Write it.
 //!
 //! The fields are the user's: a render writes them when the repository's
 //! composer stamp moved (prefill, AI, clearing after a commit), and a field
@@ -47,33 +49,36 @@ const LIMIT: usize = 72;
 #[derive(Debug)]
 pub struct Refs {
 	/// `.ki-composer`.
-	root:    NodeId,
+	root:      NodeId,
 	/// The amend switch row.
-	amend:   NodeId,
+	amend:     NodeId,
 	/// Summary field (one line, wrapped).
-	summary: TextAreaHandle,
+	summary:   TextAreaHandle,
 	/// Character counter.
-	count:   NodeId,
+	count:     NodeId,
 	/// Description field.
-	body:    TextAreaHandle,
+	body:      TextAreaHandle,
 	/// Compose with AI.
-	ai:      NodeId,
+	ai:        NodeId,
 	/// Commit button.
-	commit:  NodeId,
+	commit:    NodeId,
 	/// Its label.
-	label:   NodeId,
+	label:     NodeId,
 	/// The options chevron.
-	chev:    NodeId,
+	chev:      NodeId,
 	/// Over-limit / AI error line.
-	note:    NodeId,
+	note:      NodeId,
 	/// The composer stamp the fields show.
-	stamp:   u64,
+	stamp:     u64,
 	/// What the chrome last showed.
-	shown:   Option<State>,
+	shown:     Option<State>,
 	/// Write it's label (Rewrite on the phone once there is a message).
-	ai_text: NodeId,
+	ai_text:   NodeId,
+	/// Commit started the running Write it (an empty form's Generate
+	/// message); cleared once it ends.
+	by_commit: bool,
 	/// The phone's parts, when it mounted on the phone.
-	phone:   Option<Pill>,
+	phone:     Option<Pill>,
 }
 
 /// The phone's folded composer: the meter line and the pill.
@@ -102,28 +107,30 @@ impl Refs {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct State {
 	/// Amend is on.
-	amend:    bool,
+	amend:     bool,
 	/// Summary length in characters.
-	len:      usize,
+	len:       usize,
 	/// Commit is possible.
-	can:      bool,
+	can:       bool,
 	/// Staged paths.
-	staged:   usize,
+	staged:    usize,
 	/// The working tree has changes, staged or not.
-	dirty:    bool,
+	dirty:     bool,
 	/// A commit is running.
-	busy:     bool,
+	busy:      bool,
 	/// Compose with AI is running.
-	ai:       bool,
+	ai:        bool,
+	/// Commit started it, so Commit shows the work instead of Write it.
+	by_commit: bool,
 	/// Compose with AI failed with this message.
-	error:    Option<String>,
+	error:     Option<String>,
 	/// The form is empty with changes to commit: Commit generates the
 	/// message (staging everything when nothing is staged).
-	generate: bool,
+	generate:  bool,
 	/// The phone's meter and pill: the staged lines' counts, `HEAD`'s short
 	/// SHA and whether it is on the upstream (what Amend rewrites), and the
 	/// draft's summary.
-	phone:    Option<Meter>,
+	phone:     Option<Meter>,
 }
 
 /// What the phone's meter and pill show.
@@ -161,25 +168,26 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 	let (summary, body, stamp) = (c.summary.clone(), c.body.clone(), c.stamp);
 	let ai = repo.ai.as_ref().filter(|a| a.task == AiAsk::Compose);
 	let phone = crate::view::phone::on(app);
-	let state = State {
-		amend:    c.amend,
-		len:      c.summary.trim_end().chars().count(),
-		can:      repo.can_commit(),
-		staged:   repo.snap.working.staged().count(),
-		dirty:    repo.snap.working.is_dirty(),
-		busy:     repo.running.iter().any(|p| {
+	let mut state = State {
+		amend:     c.amend,
+		len:       c.summary.trim_end().chars().count(),
+		can:       repo.can_commit(),
+		staged:    repo.snap.working.staged().count(),
+		dirty:     repo.snap.working.is_dirty(),
+		busy:      repo.running.iter().any(|p| {
 			matches!(
 				repo.pending_kind(p.ticket),
 				Some(PendingKind::Commit | PendingKind::CommitAndPush)
 			)
 		}),
-		ai:       ai.is_some_and(|a| a.state == AiState::Loading),
-		error:    ai.and_then(|a| match &a.state {
+		ai:        ai.is_some_and(|a| a.state == AiState::Loading),
+		by_commit: false,
+		error:     ai.and_then(|a| match &a.state {
 			AiState::Failed(e) => Some(e.clone()),
 			_ => None,
 		}),
-		generate: empty_form(repo) && repo.snap.working.is_dirty(),
-		phone:    phone.then(|| meter(repo)),
+		generate:  empty_form(repo) && repo.snap.working.is_dirty(),
+		phone:     phone.then(|| meter(repo)),
 	};
 	// Mounted the other shell's way (the window crossed the phone's width):
 	// mount afresh.
@@ -215,6 +223,8 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 		return;
 	};
 	r.stamp = stamp;
+	r.by_commit &= state.ai;
+	state.by_commit = r.by_commit;
 	if r.shown.as_ref() == Some(&state) {
 		return;
 	}
@@ -349,7 +359,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	ui.set_text(r.count, s.len.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.toggle_class(r.count, "warn", s.len > LIMIT);
 	ui.toggle_class(r.count, "zero", s.len == 0);
-	ui.toggle_class(r.ai, "busy", s.ai);
+	ui.toggle_class(r.ai, "busy", s.ai && !s.by_commit);
 	ui.set_attr(r.ai, "disabled", s.ai || (!s.generate && s.staged == 0 && !s.amend));
 	if let (Some(p), Some(m)) = (r.phone, &s.phone) {
 		pill(ui, p, s, m);
@@ -364,7 +374,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	}
 	let label = if s.busy {
 		tr!("git.changes_composer.committing").into_owned()
-	} else if s.ai {
+	} else if s.by_commit {
 		tr!("git.changes_composer.writing_message").into_owned()
 	} else if s.generate {
 		tr!("git.changes_composer.generate_message").into_owned()
@@ -382,7 +392,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 		tr!("git.changes_composer.commit_count", count = s.staged)
 	};
 	ui.set_text(r.label, &label);
-	ui.toggle_class(r.commit, "busy", s.busy || s.ai);
+	ui.toggle_class(r.commit, "busy", s.busy || s.by_commit);
 	let off = !(s.can || s.generate) || s.busy || s.ai;
 	ui.set_attr(r.commit, "disabled", off);
 	ui.set_attr(r.chev, "disabled", off);
@@ -553,6 +563,7 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	Refs {
 		phone,
 		ai_text: r.ai_text,
+		by_commit: false,
 		root: r.root,
 		amend: r.amend,
 		summary,
@@ -687,6 +698,9 @@ fn commit(app: &mut Tern, sheet: Sheet, push: bool) {
 	};
 	if app.session.repos.get(&origin.root).is_some_and(empty_form) {
 		app.session.repos.ask_ai_compose(&origin.root);
+		if let Some(r) = sheet.panel_mut(app).and_then(|p| p.composer.as_mut()) {
+			r.by_commit = true;
+		}
 	} else {
 		app.session
 			.repos
