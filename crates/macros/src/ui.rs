@@ -637,6 +637,18 @@ mod tests {
 		assert_eq!(actual.to_string(), expected.to_string());
 	}
 
+	/// The tag lookup an element named `name` lowers to.
+	fn tag(name: &str) -> TokenStream2 {
+		quote! {
+			const {
+				match ::stencil_ui::Tag::from_name(#name) {
+					::core::option::Option::Some(tag) => tag,
+					::core::option::Option::None => panic!(concat!("unknown UI tag: ", #name)),
+				}
+			}
+		}
+	}
+
 	#[track_caller]
 	fn expand_error(input: TokenStream2) -> String {
 		expand(input)
@@ -646,6 +658,7 @@ mod tests {
 
 	#[test]
 	fn lowers_element_classes_style_events_and_attrs() {
+		let div = tag("div");
 		assert_expands(
 			quote! {
 				ui, parent =>
@@ -657,7 +670,7 @@ mod tests {
 				let __ui = &mut *(ui);
 				#[allow(dead_code, reason = "callers read only the refs they need")]
 				struct __Refs { pub root: ::stencil_ui::NodeId }
-				let __n0 = __ui.create(::stencil_ui::Tag::Div);
+				let __n0 = __ui.create(#div);
 				__ui.append(__parent, __n0);
 				__ui.add_class(__n0, "a");
 				__ui.add_class(__n0, "b");
@@ -676,12 +689,13 @@ mod tests {
 
 	#[test]
 	fn evaluates_context_expressions_once_parent_first() {
+		let h1 = tag("h1");
 		assert_expands(quote!(&mut app.ui, app.stage => <h1>"Title"{sub}</h1>), quote! {{
 			let __parent: ::stencil_ui::NodeId = app.stage;
 			let __ui = &mut *(&mut app.ui);
 			#[allow(dead_code, reason = "callers read only the refs they need")]
 			struct __Refs { pub root: ::stencil_ui::NodeId }
-			let __n0 = __ui.create(::stencil_ui::Tag::H1);
+			let __n0 = __ui.create(#h1);
 			__ui.append(__parent, __n0);
 			__ui.append_text(__n0, "Title");
 			::stencil_ui::IntoChild::mount_child(sub, &mut *__ui, __n0);
@@ -691,6 +705,7 @@ mod tests {
 
 	#[test]
 	fn lowers_component_setters_root_attrs_and_slot_children() {
+		let span = tag("span");
 		assert_expands(
 			quote! {
 				ui, parent =>
@@ -717,7 +732,7 @@ mod tests {
 				__ui.add_class(__n0, "row");
 				__ui.on(__n0, ::stencil_ui::EventKind::Click, go);
 				let __s0 = ::stencil_ui::Handle::slot(&__h0);
-				let __n1 = __ui.create(::stencil_ui::Tag::Span);
+				let __n1 = __ui.create(#span);
 				__ui.append(__s0, __n1);
 				__ui.append_text(__n1, "x");
 				__Refs { root: ::stencil_ui::Handle::root(&__h0) }
@@ -727,6 +742,7 @@ mod tests {
 
 	#[test]
 	fn lowers_icons_as_in_scope_icon_components() {
+		let (div, i) = (tag("div"), tag("i"));
 		assert_expands(
 			quote!(ui, parent => <div><i:chevron-right size=12/><i class="dot"/></div>),
 			quote! {{
@@ -734,14 +750,14 @@ mod tests {
 				let __ui = &mut *(ui);
 				#[allow(dead_code, reason = "callers read only the refs they need")]
 				struct __Refs { pub root: ::stencil_ui::NodeId }
-				let __n0 = __ui.create(::stencil_ui::Tag::Div);
+				let __n0 = __ui.create(#div);
 				__ui.append(__parent, __n0);
 				let _ = ::stencil_ui::Component::mount(
 					Icon::ChevronRight.size("12"),
 					&mut *__ui,
 					__n0
 				);
-				let __n2 = __ui.create(::stencil_ui::Tag::I);
+				let __n2 = __ui.create(#i);
 				__ui.append(__n0, __n2);
 				__ui.add_class(__n2, "dot");
 				__Refs { root: __n0 }
@@ -755,6 +771,7 @@ mod tests {
 
 	#[test]
 	fn refs_are_values_vecs_under_for_and_options_under_if() {
+		let (ul, li) = (tag("ul"), tag("li"));
 		assert_expands(
 			quote! {
 				ui, parent =>
@@ -775,10 +792,10 @@ mod tests {
 				}
 				let mut __ref_rows = ::std::vec::Vec::new();
 				let mut __ref_badge = ::core::option::Option::None;
-				let __n0 = __ui.create(::stencil_ui::Tag::Ul);
+				let __n0 = __ui.create(#ul);
 				__ui.append(__parent, __n0);
 				for item in items {
-					let __n1 = __ui.create(::stencil_ui::Tag::Li);
+					let __n1 = __ui.create(#li);
 					__ui.append(__n0, __n1);
 					::stencil_ui::IntoChild::mount_child(item, &mut *__ui, __n1);
 					__ref_rows.push(__n1);
@@ -809,11 +826,12 @@ mod tests {
 
 	#[test]
 	fn deferred_form_builds_a_fragment() {
+		let span = tag("span");
 		assert_expands(quote!(<span class="badge">"4"</span>), quote! {
 			::stencil_ui::Fragment::new(move |__ui, __parent| {
 				#[allow(dead_code, reason = "callers read only the refs they need")]
 				struct __Refs { pub root: ::stencil_ui::NodeId }
-				let __n0 = __ui.create(::stencil_ui::Tag::Span);
+				let __n0 = __ui.create(#span);
 				__ui.append(__parent, __n0);
 				__ui.add_class(__n0, "badge");
 				__ui.append_text(__n0, "4");
