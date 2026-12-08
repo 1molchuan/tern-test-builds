@@ -69,11 +69,6 @@ check-macos:
     SDKROOT=$sdk CC_aarch64_apple_darwin=clang CXX_aarch64_apple_darwin=clang++ AR_aarch64_apple_darwin=llvm-ar \
         cargo clippy --workspace --all-targets --locked --target aarch64-apple-darwin
 
-# Build the Windows app (cargo-xwin fetches the MSVC CRT and SDK) into target/xwin.
-[group('build & check')]
-build-windows *args:
-    CARGO_TARGET_DIR=target/xwin cargo xwin build -p stencil-app --release --locked --target x86_64-pc-windows-msvc {{ args }}
-
 # Typecheck Tern's Linux (Wayland and X11) client from any host (C deps need a Linux C toolchain: see tools/linux).
 [group('build & check')]
 check-linux:
@@ -84,7 +79,7 @@ check-linux:
 linux-verify *args:
     tools/linux/verify.sh {{ args }}
 
-# Typecheck a single crate, e.g. `just check-pkg stencil-app`.
+# Typecheck a single crate, e.g. `just check-pkg stencil-tern`.
 [group('build & check')]
 check-pkg pkg:
     cargo check -p {{ pkg }} --all-targets --locked
@@ -93,11 +88,6 @@ check-pkg pkg:
 [group('build & check')]
 boundary *args:
     uv run tools/framework-boundary.py {{ args }}
-
-# Build and launch the app, forwarding any arguments.
-[group('build & check')]
-run *args:
-    cargo run -p stencil-app --locked -- {{ args }}
 
 # ---------------------------------------------------------------------------
 # Test
@@ -108,7 +98,7 @@ run *args:
 test: && (doctest "--workspace")
     cargo nextest run --workspace --locked --no-tests=pass
 
-# Run tests for a single crate, e.g. `just test-pkg stencil-app`.
+# Run tests for a single crate, e.g. `just test-pkg stencil-term`.
 [group('test')]
 test-pkg pkg: && (doctest "-p" pkg)
     cargo nextest run -p {{ pkg }} --locked --no-tests=pass
@@ -118,11 +108,6 @@ test-pkg pkg: && (doctest "-p" pkg)
 fuzz-hpatch-rust target="apply" seconds="60":
     mkdir -p crates/hpatch/fuzz/corpus/{{ target }}
     ASAN_OPTIONS="${ASAN_OPTIONS:-}:allocator_may_return_null=1" cango fuzz run {{ target }} --fuzz-dir crates/hpatch/fuzz crates/hpatch/fuzz/corpus/{{ target }} crates/hpatch/fuzz/seeds/{{ target }} -- -max_total_time={{ seconds }} -timeout=10 -rss_limit_mb=2048 -max_len=1048576
-
-# Fuzz Go patch decoding or generation (FuzzApply, FuzzRoundTrip).
-[group('test')]
-fuzz-hpatch-go target="FuzzApply" seconds="60":
-    go -C lib/stencilkit test ./hpatch -run='^$' -fuzz='^{{ target }}$' -fuzztime={{ seconds }}s -fuzzminimizetime=1s -parallel=2
 
 # Run the Tern Surface Protocol SDKs' suites (sdk/{rust,python,go,typescript}), each of which
 # also runs the shared corpus in sdk/conformance.
@@ -141,88 +126,6 @@ doctest flag pkg="":
     n=$(cargo metadata --no-deps --format-version 1 --locked | jq --arg pkg '{{ pkg }}' \
         '[.packages[] | select($pkg == "" or .name == $pkg) | .targets[] | select(.doctest)] | length')
     if (( n > 0 )); then cargo test --doc {{ flag }} {{ pkg }} --locked; fi
-
-# ---------------------------------------------------------------------------
-# Fidelity
-# ---------------------------------------------------------------------------
-
-# Capture web-prototype reference shots + DOM geometry into target/ref/, e.g.
-# `just ref goldens/01-empty.txt` (no args: every goldens/*.txt).
-[group('fidelity')]
-ref *args:
-    [ -d tools/ref/node_modules ] || bun install --cwd tools/ref
-    bun tools/ref/capture.ts {{ args }}
-
-# Writes a PNG + layout JSON per `shot` (no args: every goldens/*.txt). Every app has the same
-# `shot`/`serve`/`ctl`/`--control` command line (stencil-window's runtime; `<app> help`).
-# Render scenarios offscreen into target/shots/stencil-app/, e.g. `just shot goldens/01-empty.txt [--size 1440x900@2]`.
-[group('fidelity')]
-shot *args:
-    cargo run -p stencil-app --locked -- shot {{ args }}
-
-# Keep a warm headless session on a Unix socket (default /tmp/stencil-app.sock) for `just ctl`.
-[group('fidelity')]
-serve *args:
-    cargo run -p stencil-app --locked -- serve {{ args }}
-
-# Examples: `just ctl 'click .backlink.sm'`, `just ctl 'pick 200 30'`, `just ctl 'tree #pal'`, `just ctl stats`.
-# Send one command line to `just serve` and print the JSON reply.
-[group('fidelity')]
-[positional-arguments]
-ctl *args:
-    cargo run -p stencil-app --locked -- ctl "$@"
-
-# The live window with its control socket (/tmp/stencil-app-live.sock), release build.
-# `STENCIL_PERF=1 just live` also prints frame timings (p50/p95/max per phase) every 120 frames.
-# Scenario commands inject input through the app's own event path (never the OS cursor/keyboard);
-# extra: `dump [sel]`, `tree [sel]`, `pick x y`, `state`, `stats`, `layers`, `perf [reset]`, `resize W H`, `thaw`, `quit`.
-# `css reload` swaps in every stylesheet edited on disk since the build; `css NAME PATH` swaps one from any file in place, a new NAME goes last (`css NAME` drops it, `css` lists); iterate styles without a rebuild.
-[group('fidelity')]
-live *args:
-    cargo run -p stencil-app --release --locked -- --control /tmp/stencil-app-live.sock {{ args }}
-
-# Examples: `just live-ctl 'click .backlink.sm'`, `just live-ctl 'wheel 0 -40 ctrl'`, `just live-ctl perf`.
-# Send one command line to `just live` and print the JSON reply.
-[group('fidelity')]
-[positional-arguments]
-live-ctl *args:
-    cargo run -p stencil-app --release --locked -- ctl --control /tmp/stencil-app-live.sock "$@"
-
-# Shots go to target/shots/stencil-app/live/. Works against `just serve` too (`--control /tmp/stencil-app.sock`).
-# Replay a scenario file against `just live` in real time, e.g. `just live-run goldens/06-*.txt`.
-[group('fidelity')]
-live-run scenario:
-    cargo run -p stencil-app --release --locked -- ctl --control /tmp/stencil-app-live.sock --file {{ scenario }}
-
-# Report: target/golden/<scenario>/index.html (side-by-side, onion skin, heat map, rect deltas).
-# Capture the Chrome reference and our render of one scenario and diff them, e.g. `just golden 01-empty`.
-[group('fidelity')]
-golden scenario:
-    just ref goldens/{{ scenario }}.txt
-    just shot goldens/{{ scenario }}.txt
-    uv run --with pillow --with numpy python3 tools/compare/compare.py {{ scenario }}
-
-# ---------------------------------------------------------------------------
-# Reel
-# ---------------------------------------------------------------------------
-
-# Review a repo's unstaged changes in Reel's floating card + diff popup (default: the cwd).
-# `REEL_AI=0` disables the AI briefing (default endpoint http://localhost:4000).
-[group('reel')]
-reel dir=invocation_directory():
-    cargo run -p stencil-reel --release --locked -- {{ dir }}
-
-# Render Reel's offscreen captures (crates/reel/goldens/reel.txt: reel-{mapping,decision,card,diff,chores}.png,
-# light and -dark) into `out`, e.g. `REEL_AI=0 just reel-shots /tmp/reel-empty`.
-[group('reel')]
-reel-shots dir=invocation_directory() out="target/shots/reel":
-    cargo run -p stencil-reel --locked -- shot reel --flat --repo {{ dir }} --out {{ absolute_path(out) }}
-
-# Regenerate Reel's analysis/clustering/AI parity fixtures from the Electron prototype
-# (`REEL_SRC`, default /work/llm-git/demos/reel).
-[group('reel')]
-reel-oracle:
-    bun tools/reel/oracle.ts
 
 # ---------------------------------------------------------------------------
 # Clawdi
@@ -437,32 +340,8 @@ tern-icons:
     cargo run -p stencil-window --example mask --locked -- crates/tern-icons/svg/tern.svg 36 crates/tern/assets/tray.png
 
 # ---------------------------------------------------------------------------
-# Cloud
-# ---------------------------------------------------------------------------
-
-# Run Send to cloud's local stack in the foreground until Ctrl-C (tools/cloud/dev.sh): MySQL 8.4
-# in docker (`stencil-cloud-dev-mysql` on 127.0.0.1:13307, left running), `vmon serve` on
-# 127.0.0.1:3000 built from `VMON_DIR` (default /work/.tree/vibevmm/stencil) with its `stencil`
-# team, and apps/cloud on 127.0.0.1:8724 taking the debug bearer token `dev` (`CLOUD_DEV_USER`);
-# keys, logs and vmon's state live in `CLOUD_DEV_DIR` (default ~/.cache/stencil-cloud-dev).
-[group('cloud')]
-cloud-dev:
-    tools/cloud/dev.sh
-
-# ---------------------------------------------------------------------------
 # Web
 # ---------------------------------------------------------------------------
-
-# Build the app as a WebAssembly module + JS bindings into target/web/pkg (`stencil-web`).
-[group('web')]
-web:
-    wasm-pack build crates/web --release --target web --no-pack --out-dir ../../target/web/pkg
-    cp crates/web/index.html crates/web/bootstrap.js crates/web/bootstrap.json target/web/
-
-# Serve target/web (the demo page embedding the app) on localhost; needs a WebGPU browser.
-[group('web')]
-web-serve port="8080": web
-    python3 -m http.server {{ port }} --bind 127.0.0.1 --directory target/web
 
 # Build Tern's web client (`stencil-tern-web`), its page, web manifest and icons
 # (crates/tern/assets/icon/web) into target/tern-web, which
@@ -473,13 +352,10 @@ tern-web:
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern-web/bootstrap.js crates/tern-web/bootstrap.json crates/tern/assets/icon/web/* target/tern-web/
 
 # Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
-# on a WebGPU canvas) into target/tern-player/pkg and copy its module and
-# glue into apps/live/player, which the live clip viewer serves at /player/.
+# on a WebGPU canvas; the live clip viewer serves it) into target/tern-player/pkg.
 [group('web')]
-live-player:
+tern-player:
     wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
-    mkdir -p apps/live/player
-    cp target/tern-player/pkg/tern_player.js target/tern-player/pkg/tern_player_bg.wasm apps/live/player/
 
 # Rebuild the fallback faces web builds register for what the page fonts lack
 # (crates/theme-geist/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
@@ -637,3 +513,7 @@ clean:
 # Reproduce CI locally before pushing.
 [group('housekeeping')]
 ci: fmt-check clippy check-macos check-windows test
+
+# stencil-app and Reel (the tern-wip repo's recipes) and the services (the platform repo's).
+import 'wip.just'
+import 'platform.just'
