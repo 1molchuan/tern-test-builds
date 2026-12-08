@@ -97,4 +97,4 @@ just tern-sdk-docs
 
 ## License
 
-Tern is released under the [MIT License](LICENSE). Third-party fonts, icons and syntax grammars keep their own licenses, noted beside them.
+Tern is released under the [MIT License](LICENSE). The software, fonts, icons, grammars and ported code of others that Tern includes keep their own licenses, noted beside them. [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) gathers all their notices and license texts, with the Rust crates Tern builds from and what the Windows and Android packages carry; every package ships it beside `LICENSE`. After changing dependencies or notices, regenerate it with `just third-party-notices` (CI fails when it is out of date).

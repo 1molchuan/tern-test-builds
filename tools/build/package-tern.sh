@@ -41,14 +41,21 @@
 # headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
 # musl legs llvm-objcopy.
+# Every package carries LICENSE and THIRD-PARTY-NOTICES.txt (the notices of
+# what it contains, tools/licenses/third-party-notices.sh); the script fails
+# before building when either is missing. They sit in Tern.app's
+# Contents/Resources (so the signature seals them), beside the executable in
+# the tern/ folder of the Linux and Windows packages, and in the APK's
+# assets/ (tools/android/build.sh).
 # It writes into OUT_DIR, printing each file's path on a line of its own:
 #   macOS    Tern-VERSION-TARGET.zip: Tern.app, signed (below), zipped, what
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
 #            image people install from (Tern.app beside an Applications link
 #            to drag it onto); Tern-VERSION-TARGET-symbols.zip: tern.dSYM
 #            and tern-tray.dSYM
-#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred. Browser blocks
-#            need a web engine the binary loads at run time when installed
+#   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern and the notices,
+#            tarred. Browser blocks need a web engine the binary loads at
+#            run time when installed
 #            (optional; it starts without): WPE WebKit 2.0, 2.54 or later
 #            on its own (Arch wpewebkit), older with WPEBackend-fdo
 #            (Debian/Ubuntu libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1,
@@ -57,11 +64,11 @@
 #            Tern-VERSION-TARGET-symbols.tar.gz: tern/tern.debug
 #   Windows  Tern-VERSION-TARGET.zip: tern/tern.exe (GUI subsystem: no
 #            console window), tern/tern.com (stencil-tern-console, the
-#            console launcher a typed `tern` runs), and tern/conpty.dll and
-#            tern/OpenConsole.exe (the pinned NuGet ConPTY, below), zipped
-#            (its installer is package-tern-setup.sh's). For release signing,
-#            TERN_WINDOWS_PAYLOAD_DIR names a new directory in which to leave
-#            the four files instead of writing the ZIP;
+#            console launcher a typed `tern` runs), tern/conpty.dll and
+#            tern/OpenConsole.exe (the pinned NuGet ConPTY, below) and the
+#            notices, zipped (its installer is package-tern-setup.sh's). For
+#            release signing, TERN_WINDOWS_PAYLOAD_DIR names a new directory
+#            in which to leave those files instead of writing the ZIP;
 #            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
 #            tern/tern_console.pdb (tern.com's)
 #   Android  Tern-VERSION-TARGET.apk: what people install (Android Tern never
@@ -165,6 +172,13 @@ windows-arm64) triple=aarch64-pc-windows-msvc ;;
 	;;
 esac
 name=Tern-$version-$target
+notices=(LICENSE THIRD-PARTY-NOTICES.txt)
+for file in "${notices[@]}"; do
+	if [[ ! -f $root/$file ]]; then
+		echo "$0: $root/$file is missing: every package carries it" >&2
+		exit 1
+	fi
+done
 export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 export TERN_VERSION=$version
 # No incremental state: CI restores its target directory from a cache rather
@@ -531,6 +545,8 @@ macos-*)
 	"$bundler_dir/debug/tern" bundle --exe "$bin" --helper "$tray" \
 		--icns crates/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
+	# Before signing: the bundle's seal covers them.
+	cp "${notices[@]}" "$app/Contents/Resources/"
 	archive=$out/$name.zip
 	image=$out/$name.dmg
 	symbols=$out/$name-symbols.zip
@@ -573,6 +589,7 @@ macos-*)
 	;;
 linux-*)
 	mkdir -p "$stage/tern" "$stage/symbols/tern"
+	cp "${notices[@]}" "$stage/tern/"
 	"$objcopy" --only-keep-debug "$bin" "$stage/symbols/tern/tern.debug"
 	"$objcopy" --strip-all --add-gnu-debuglink="$stage/symbols/tern/tern.debug" "$bin" "$stage/tern/tern"
 	artifact=$out/$name.tar.gz
@@ -598,7 +615,7 @@ windows-*)
 	mkdir -p "$stage/symbols/tern"
 	cp "$bin.exe" "$payload/tern.exe"
 	cp "$(dirname "$bin")/tern-console.exe" "$payload/tern.com"
-	cp "$stage/conpty/$dll" "$stage/conpty/$console" "$payload/"
+	cp "$stage/conpty/$dll" "$stage/conpty/$console" "${notices[@]}" "$payload/"
 	cp "$(dirname "$bin")"/{tern,tern_console}.pdb "$stage/symbols/tern/"
 	if [[ -n ${TERN_WINDOWS_PAYLOAD_DIR:-} ]]; then
 		artifact=$payload

@@ -123,6 +123,7 @@ Test fixtures, reference images and the docs' figures are not stored in Git: `ju
 │   ├── oracle/             # Fixture generators checking Rust against Chrome and references
 │   ├── css/ icons/ i18n/   # Stylesheet, icon and translation maintenance
 │   ├── ci/                 # CI runner helpers
+│   ├── licenses/           # THIRD-PARTY-NOTICES.txt's generator, header, notice list and crate template
 │   └── framework-boundary.py
 ├── .github/workflows/      # tern.yml (release builds), tern-sdk.yml (SDK mirror), ci.yml
 └── .omp/                   # Assistant skills (native-app-design) and GUI control tools
@@ -174,7 +175,8 @@ just test                                        # Every workspace test (nextest
 just test-pkg <pkg>                              # One crate, e.g. just test-pkg stencil-term
 just sdk-test                                    # SDK tests: Rust, Python, Go, TypeScript
 just linux-verify                                # Linux build, Wayland and X11 checks in a container
-just ci                                          # The CI gate locally (fmt, clippy, check-macos, check-windows, test)
+just ci                                          # The CI gate locally (fmt, notices, clippy, check-macos, check-windows, test)
+just third-party-notices [--check]               # Regenerate (or check) THIRD-PARTY-NOTICES.txt
 just tern-omp-bench / remote-bench [args]        # Frame and remote benchmarks over recordings in TERN_BENCH
 ```
 
@@ -248,6 +250,13 @@ pub enum SessionError {
 - No `eprintln!` or ad-hoc loggers. Crates log through the `tracing` facade (`trace_span!`, `debug_span!`, `info!`, `warn!`, `error!`).
 - The subscriber (`stencil-trace`) writes rolling log files in the platform log directory (`~/Library/Logs/<App>` on macOS, `%LOCALAPPDATA%\<App>\Logs` on Windows), warnings and errors to stderr, and Chrome traces (`.json`, for ui.perfetto.dev) with `STENCIL_TRACE=1` or between the control commands `trace start` and `trace stop`.
 
+### Third-Party Code, Assets and Notices
+
+- `THIRD-PARTY-NOTICES.txt` gathers the notices and license texts of everything Tern's packages contain from others. Every package carries it beside `LICENSE` (Tern.app's `Contents/Resources`, the Linux and Windows `tern/` folder and installer, the APK's `assets/`, the iOS app), and packaging fails without either.
+- `just third-party-notices` writes it (`tools/licenses/third-party-notices.sh`): `tools/licenses/header.txt`, then the notice files `tools/licenses/components.txt` lists, then the Rust crates cargo-about 0.8.2 lists from `Cargo.lock` (`about.toml`, `tools/licenses/rust.hbs`). CI's `notices` job fails when the committed file is stale.
+- Regenerate and commit it with any change to `Cargo.lock` (a dependency added, removed or bumped), `about.toml`, or a listed notice. A crate under a license `about.toml` doesn't accept fails generation: add the license there only after checking it allows shipping in Tern, never to silence the failure.
+- A new font, icon, grammar or other data compiled into Tern, code ported or translated from another project, and anything a package carries beside the program gets a `NOTICE.md` beside it: what it is, the upstream version or commit, and the upstream license text copied from the upstream repository. List shipped ones in `components.txt`; test fixtures and docs-only assets get their notice but stay out.
+
 ---
 
 ## Important Files
@@ -262,6 +271,7 @@ pub enum SessionError {
 | `crates/ui/src/tree.rs`, `crates/ui/src/frame.rs` | The `Document` and its frame pipeline (`Document::update`). |
 | `crates/term/src/screen.rs` | Terminal grid state machine, escape sequence decoding, damage tracking. |
 | `crates/textbuf/src/rope.rs` | Persistent B-tree rope text buffer. |
+| `THIRD-PARTY-NOTICES.txt` | Third-party notices every package carries; see [Third-Party Code, Assets and Notices](#third-party-code-assets-and-notices). |
 | `Cargo.toml` | Workspace manifest: members (`crates/*`, `sdk/rust`), profiles, `[patch.crates-io]` into `vendor/`. |
 | `.cargo/config.toml` | Per-target rustflags, MSVC linker flags, workspace feature unification. |
 | `rust-toolchain.toml` | Pinned nightly toolchain and extra targets. |

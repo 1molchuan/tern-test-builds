@@ -2,7 +2,8 @@
 ; User Setup (no administrator rights). Built by tools/build/package-tern-setup.sh
 ; from a portable package's tern\ folder (tern.exe, the GUI-subsystem app;
 ; tern.com, the console launcher a typed `tern` runs; conpty.dll and
-; OpenConsole.exe, the ConPTY Tern's panes run on):
+; OpenConsole.exe, the ConPTY Tern's panes run on; LICENSE and
+; THIRD-PARTY-NOTICES.txt, which [Files] installs beside them like the rest):
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64|arm64 /DSource=<dir with tern.exe>
 ;        /DOutputDir=<dir> /DOutputName=<file name without .exe> tern-setup.iss

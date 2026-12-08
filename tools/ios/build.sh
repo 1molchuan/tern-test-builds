@@ -50,9 +50,10 @@
 # MAJOR.MINOR.PATCH: App Store Connect takes no pre-release. Its build number
 # is $TERN_IOS_BUILD_NUMBER, else that MAJOR.MINOR.PATCH. Info.plist records
 # the SDK and Xcode as Xcode's builds do (App Store Connect refuses a build
-# without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy. The
-# extensions have the app's version and build number, the notification
-# extension its own privacy manifest.
+# without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy, LICENSE
+# and THIRD-PARTY-NOTICES.txt (tools/licenses/third-party-notices.sh; the
+# build fails without them). The extensions have the app's version and build
+# number, the notification extension its own privacy manifest.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/ios/env.sh
@@ -231,6 +232,13 @@ info_plist() { # <template> <bundle>
 }
 info_plist tools/ios/Info.plist "$app"
 cp tools/ios/PrivacyInfo.xcprivacy "$app/"
+for file in LICENSE THIRD-PARTY-NOTICES.txt; do
+	if [[ ! -f $file ]]; then
+		echo "build.sh: $file is missing: the app carries it" >&2
+		exit 1
+	fi
+	cp "$file" "$app/"
+done
 
 # The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
 # catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,

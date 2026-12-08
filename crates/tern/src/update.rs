@@ -34,11 +34,12 @@
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
-//! folder (the executable, on Windows also `tern.com`, `conpty.dll` and
-//! `OpenConsole.exe`) in the executable's folder. Each old entry is renamed
-//! aside to `.<name>.old-<stamp>` first (running programs, the session
-//! daemon and its `OpenConsole.exe`s among them, keep their open files), the
-//! new one renamed into place (copied across volumes), and a failure renames
+//! folder (the executable, `LICENSE` and `THIRD-PARTY-NOTICES.txt`, on
+//! Windows also `tern.com`, `conpty.dll` and `OpenConsole.exe`) in the
+//! executable's folder. Each old entry is renamed aside to
+//! `.<name>.old-<stamp>` first (running programs, the session daemon and its
+//! `OpenConsole.exe`s among them, keep their open files), the new one
+//! renamed into place (copied across volumes), and a failure renames
 //! everything back. The next updater start deletes what was set aside.
 //!
 //! On macOS the bundle instead trades places with the staged one in one
@@ -566,6 +567,10 @@ const SIDECARS: &[&str] = if cfg!(windows) {
 	&[]
 };
 
+/// The license and notices every package's `tern/` folder holds beside the
+/// executable (`tools/build/package-tern.sh`), replaced like the rest.
+const NOTICES: &[&str] = &["LICENSE", "THIRD-PARTY-NOTICES.txt"];
+
 impl Install {
 	/// Where the running executable is installed; the reason when it
 	/// cannot update itself (on macOS not in an app bundle, or its folder is
@@ -761,7 +766,7 @@ impl Install {
 			.file_name()
 			.map_or_default(|n| n.to_string_lossy().into_owned());
 		std::iter::once(exe)
-			.chain(SIDECARS.iter().map(|&n| n.to_owned()))
+			.chain(SIDECARS.iter().chain(NOTICES).map(|&n| n.to_owned()))
 			.collect()
 	}
 
@@ -2351,7 +2356,9 @@ pub(crate) mod tests {
 	fn sweep_deletes_only_what_installs_set_aside() {
 		let tmp = tempfile::tempdir().expect("tmp");
 		let dir = tmp.path();
-		for name in ["tern", ".tern.old-1", ".tern.new-2", ".ternx.old-1", "notes.txt"] {
+		for name in
+			["tern", ".tern.old-1", ".tern.new-2", ".ternx.old-1", ".LICENSE.old-1", "notes.txt"]
+		{
 			fs::write(dir.join(name), "").expect("write");
 		}
 		let install = Install { dir: dir.to_path_buf(), exe: dir.join("tern"), bundle: None };

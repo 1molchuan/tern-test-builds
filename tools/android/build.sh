@@ -20,6 +20,8 @@
 # rustls-platform-verifier's Android trust manager and its Kotlin runtime into
 # classes.dex. Android maps the uncompressed libraries directly from the signed
 # APK: both their ELF load segments and their ZIP offsets support 16 KiB pages.
+# LICENSE and THIRD-PARTY-NOTICES.txt (tools/licenses/third-party-notices.sh)
+# go in as assets/; the build fails without them.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
@@ -112,6 +114,14 @@ if [[ -n ${TERN_ANDROID_GOOGLE_SERVICES:-} ]]; then
 		exit 1
 	fi
 fi
+
+notices=(LICENSE THIRD-PARTY-NOTICES.txt)
+for file in "${notices[@]}"; do
+	if [[ ! -f $file ]]; then
+		echo "build.sh: $file is missing: the APK carries it" >&2
+		exit 1
+	fi
+done
 
 target=aarch64-linux-android
 rustup target add "$target" >/dev/null
@@ -286,6 +296,9 @@ fi
 sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" "${push_blocks[@]}" \
 	tools/android/AndroidManifest.xml >"$work/AndroidManifest.xml"
 
+mkdir "$work/assets"
+cp "${notices[@]}" "$work/assets/"
+
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
 # Platform Java reads the app resources in either variant. With push,
 # aapt2 also writes R.java for each AAR package that reads resources there.
@@ -299,7 +312,7 @@ if [[ -n $push_strings ]]; then
 	classpath=(-classpath "$(IFS=:; echo "${push_jars[*]}")")
 fi
 "$tools/aapt2" link -o "$work/unsigned.apk" -I "$platform/android.jar" \
-	--manifest "$work/AndroidManifest.xml" ${debuggable[@]+"${debuggable[@]}"} \
+	--manifest "$work/AndroidManifest.xml" -A "$work/assets" ${debuggable[@]+"${debuggable[@]}"} \
 	${link[@]+"${link[@]}"} \
 	"$work/res.zip" ${push_res[@]+"${push_res[@]}"}
 
