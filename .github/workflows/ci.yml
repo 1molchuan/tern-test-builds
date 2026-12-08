@@ -105,9 +105,9 @@ jobs:
            with:
               clean: false
 
-         # The fonts, icons and sounds the crates build in, their tests'
-         # fixtures and the Chrome captures svg-gfx's tests compare against
-         # (tools/oracle/native), from cdn.stencil.so (tools/assets).
+         # The crates' test fixtures and the Chrome captures svg-gfx's tests
+         # compare against (tools/oracle/native), from cdn.stencil.so
+         # (tools/assets): clippy's and the tests' test targets embed them.
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
@@ -194,7 +194,7 @@ jobs:
            with:
               clean: false
 
-         # What the crates build in, as the linux job.
+         # The test fixtures clippy's test targets embed, as the linux job.
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
@@ -252,7 +252,7 @@ jobs:
       steps:
          - uses: useblacksmith/checkout@v1
 
-         # What the crates build in and their tests read, as the linux job.
+         # The test fixtures the tests read, as the linux job.
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 
@@ -335,7 +335,7 @@ jobs:
            with:
               clean: false
 
-         # What the crates build in, as the linux job.
+         # The test fixtures clippy's test targets embed, as the linux job.
          - name: Fetch assets
            run: python3 tools/assets/assets.py fetch crates tools/oracle/native
 

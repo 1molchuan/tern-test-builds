@@ -11,7 +11,7 @@ This repository is **Tern**, a GPU-accelerated multiplexing terminal, and the na
 
 Stencil's services, web apps and other private apps live in other repositories.
 
-Binary assets (fonts, images, fixtures, sounds) are not stored in Git: `just assets` fetches them. Builds, tests, shots and the docs need them; run it after cloning and whenever a pull adds assets.
+Test fixtures, reference images and the docs' figures are not stored in Git: `just assets` fetches them from cdn.stencil.so (`tools/assets/manifest.tsv`). Builds need none of them; tests, clippy over test targets, scenario shots and the docs do, and their recipes run it first. Binaries a build embeds (app icons, the tray mark, Clawdi's sounds, fonts) stay in Git.
 
 ---
 
@@ -137,7 +137,7 @@ Binary assets (fonts, images, fixtures, sounds) are not stored in Git: `just ass
 ### Setup
 
 ```bash
-just assets                                      # Fetch the binary assets Git doesn't store (run first)
+just assets                                      # Fetch the test fixtures and docs figures Git doesn't store
 ```
 
 ### Building & Running

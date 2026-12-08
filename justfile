@@ -11,12 +11,14 @@ default:
 # Assets
 # ---------------------------------------------------------------------------
 
-# What the crates build in and their tests read (tools/oracle/native: svg-gfx's Chrome references).
-build_assets := "crates tools/oracle/native"
+# What the crates' tests and Tern's scenarios read (tools/oracle/native: svg-gfx's Chrome
+# references).
+test_assets := "crates tools/oracle/native"
 
-# Binary assets (fonts, icons, sounds, test fixtures, the docs' figures) live on cdn.stencil.so by
-# SHA-256, not in Git: tools/assets/manifest.tsv names them, .gitignore keeps them out. Recipes that
-# build or read them depend on this; with every file in place it only hashes them.
+# Test fixtures, reference images and the docs' figures live on cdn.stencil.so by SHA-256, not in
+# Git: tools/assets/manifest.tsv names them, .gitignore keeps them out. Builds need none of them
+# (what they embed stays in Git); recipes that compile tests, play scenarios or build the docs
+# depend on this, which only hashes the files when every one is in place.
 # Fetch the assets missing or changed under the given paths (default: all), e.g. `just assets docs`.
 [group('assets')]
 assets *prefixes:
@@ -47,7 +49,7 @@ fmt-check:
 # a separate target dir would only re-check every dependency.
 # Lint with clippy.
 [group('format & lint')]
-clippy: (assets build_assets)
+clippy: (assets test_assets)
     cargo clippy --workspace --all-targets --locked
 
 # Check Rust formatting and run clippy (CI's gate). `bun run lint` covers the
@@ -61,17 +63,17 @@ lint: fmt-check clippy
 
 # Typecheck the whole workspace.
 [group('build & check')]
-check: (assets build_assets)
+check: (assets test_assets)
     cargo check --workspace --all-targets --locked
 
 # Lint the workspace for Windows (x86_64-pc-windows-msvc) without a Windows toolchain.
 [group('build & check')]
-check-windows: (assets build_assets)
+check-windows: (assets test_assets)
     cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc
 
 # Lint the workspace for macOS (aarch64-apple-darwin) from any host (off a Mac: the macOS SDK at $SDKROOT or $TERN_MACOS_SDK, clang and llvm-ar).
 [group('build & check')]
-check-macos: (assets build_assets)
+check-macos: (assets test_assets)
     #!/usr/bin/env bash
     set -euo pipefail
     # On the target itself this is `just clippy`: a --target build would keep
@@ -94,17 +96,17 @@ check-macos: (assets build_assets)
 
 # Typecheck Tern's Linux (Wayland and X11) client from any host (C deps need a Linux C toolchain: see tools/linux).
 [group('build & check')]
-check-linux: (assets build_assets)
+check-linux: (assets test_assets)
     cargo check -p stencil-platform -p stencil-gfx -p stencil-window -p stencil-tern --all-targets --target x86_64-unknown-linux-gnu
 
 # Build Tern in a Linux container, shoot goldens headless and a two-tab window on a headless Weston, then check the X11 client on Xvfb + Openbox (PASS/FAIL in x11-checks.txt), into target/linux-verify. Options: --wayland-only, --x11-only, OUT_DIR.
 [group('build & check')]
-linux-verify *args: (assets build_assets)
+linux-verify *args: (assets test_assets)
     tools/linux/verify.sh {{ args }}
 
 # Typecheck a single crate, e.g. `just check-pkg stencil-tern`.
 [group('build & check')]
-check-pkg pkg: (assets build_assets)
+check-pkg pkg: (assets test_assets)
     cargo check -p {{ pkg }} --all-targets --locked
 
 # Report framework/app boundary violations (crate dependency rules, app names in framework sources). Options: --strict, --json.
@@ -118,12 +120,12 @@ boundary *args:
 
 # Run every workspace test (nextest + doctests).
 [group('test')]
-test: (assets build_assets) && (doctest "--workspace")
+test: (assets test_assets) && (doctest "--workspace")
     cargo nextest run --workspace --locked --no-tests=pass
 
 # Run tests for a single crate, e.g. `just test-pkg stencil-term`.
 [group('test')]
-test-pkg pkg: (assets build_assets) && (doctest "-p" pkg)
+test-pkg pkg: (assets test_assets) && (doctest "-p" pkg)
     cargo nextest run -p {{ pkg }} --locked --no-tests=pass
 
 # Fuzz Rust patch decoding or generation with ASan (apply, roundtrip).
@@ -156,7 +158,7 @@ doctest flag pkg="":
 # Render Clawdi's goldens (crates/clawdi/goldens/<name>.txt; all without scenarios) into
 # `CLAWDI_SHOT_OUT` (default target/shots/clawdi), e.g. `just clawdi-shots pet-agents`.
 [group('clawdi')]
-clawdi-shots *scenarios: (assets build_assets)
+clawdi-shots *scenarios:
     cargo run -p stencil-clawdi --locked --example goldens -- shot {{ scenarios }} --out {{ absolute_path(env("CLAWDI_SHOT_OUT", "target/shots/clawdi")) }}
 
 # Preview a reaction on the running desktop pet from a Tern pane. No arguments plays the reel.
@@ -176,7 +178,7 @@ tern_release := "--release --locked --features luau-jit"
 # Extra flags pass through, e.g. `just tern . --control 0` for the automation endpoint.
 # Open Tern, the multiplexing terminal, with one tab in `dir` (default: the cwd).
 [group('tern')]
-tern dir=invocation_directory() *flags: (assets build_assets)
+tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
 # Build Tern (release, the menu bar icon's `tern-tray` as its helper app) as a dev bundle and install
@@ -202,7 +204,7 @@ tern-install-defer: _tern-bundle-install
 # Build, sign and install /Applications/Tern.app; shared by `tern-install` and `tern-install-defer`.
 [private]
 [macos]
-_tern-bundle-install: (assets build_assets)
+_tern-bundle-install:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build -p stencil-tern -p stencil-tern-tray {{ tern_release }}
@@ -220,13 +222,13 @@ _tern-bundle-install: (assets build_assets)
 # (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.
 # `just tern-shots split find --theme dark`.
 [group('tern')]
-tern-shots *scenarios: (assets build_assets)
+tern-shots *scenarios: (assets test_assets)
     cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
 # Render the DevTools goldens (crates/devtools/goldens/<name>.txt; all without scenarios) with Tern into
 # `DEVTOOLS_SHOT_OUT` (default target/shots/devtools), e.g. `just devtools-shots devtools-elements`.
 [group('tern')]
-devtools-shots *scenarios: (assets build_assets)
+devtools-shots *scenarios:
     cargo run -p stencil-tern --locked -- shot {{ if scenarios == "" { "crates/devtools/goldens" } else { replace_regex(scenarios, '(\S+)', 'crates/devtools/goldens/${1}.txt') } }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("DEVTOOLS_SHOT_OUT", "target/shots/devtools")) }}
 
 # Touch audit of Tern's goldens on an iPhone (390×844 at 3×, the phone shell): every shot gets
@@ -234,7 +236,7 @@ devtools-shots *scenarios: (assets build_assets)
 # `target/audit/tern-phone/touch.txt` ranks them. No scenarios: every golden, e.g.
 # `just tern-audit git-diff files-git --jobs 4`.
 [group('tern')]
-tern-audit *scenarios: (assets build_assets)
+tern-audit *scenarios: (assets test_assets)
     cargo run -p stencil-tern {{ tern_release }} -- audit --size 390x844@3 --theme dark --prelude crates/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
 
 # Benchmark Tern's VT core (stencil-term's `examples/bench.rs`) against Ghostty's `ghostty-bench` over
@@ -250,14 +252,14 @@ tern-vt-bench *args:
 # and the Tern Surface Protocol in Tern, with the bytes omp sent and read (`omp`). See
 # tools/tern/window-bench.ts, e.g. `just tern-window-bench stream --corpus ascii,gitlog`.
 [group('tern')]
-tern-window-bench scenario *args: (assets build_assets)
+tern-window-bench scenario *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/window-bench.ts {{ scenario }} {{ args }}
 
 # Film Tern and Ghostty side by side running `time cat` on the same `mixed` corpus at once, on the
 # second display (tools/tern/race-video.ts), e.g. `just tern-race-video --size 64`.
 [group('tern')]
-tern-race-video *args: (assets build_assets)
+tern-race-video *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/race-video.ts {{ args }}
 
@@ -266,7 +268,7 @@ tern-race-video *args: (assets build_assets)
 # `just tern-timelapse-video record ~/.omp/agent/sessions/…/a.jsonl …/b.jsonl`, then
 # `just tern-timelapse-video film --seconds 16`.
 [group('tern')]
-tern-timelapse-video *args: (assets build_assets)
+tern-timelapse-video *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/timelapse-video.ts {{ args }}
 
@@ -275,7 +277,7 @@ tern-timelapse-video *args: (assets build_assets)
 # replayable scenario under target/md-fuzz (tools/tern/md-fuzz.ts), e.g.
 # `just tern-md-fuzz --sessions 200 --seed 1` or `just tern-md-fuzz --replay target/md-fuzz/<file>.txt`.
 [group('tern')]
-tern-md-fuzz *args: (assets build_assets)
+tern-md-fuzz *args:
     cargo build -p stencil-tern --locked
     bun tools/tern/md-fuzz.ts {{ args }}
 
@@ -287,13 +289,13 @@ tern-sdk-docs: (assets "docs")
 # Render TSP views written as HTML + CSS, or `.tsp` transcripts, exactly as Tern draws them, to
 # light and dark PNGs (`just tern-render --help` for the input language).
 [group('tern')]
-tern-render *args: (assets build_assets)
+tern-render *args:
     cargo run -p stencil-surface --example surface-render --locked -- {{ args }}
 
 # Re-render the SDK book's figures, docs/figures/*.{html,tsp} → docs/src/figures/*.png
 # (all of them, or the given sources).
 [group('tern')]
-tern-sdk-figures *files: (assets build_assets)
+tern-sdk-figures *files:
     #!/usr/bin/env bash
     set -euo pipefail
     shopt -s nullglob
@@ -335,7 +337,7 @@ file-icons *args:
 # scripted local model. omp-chat resumes the session file in `OMP_CHAT_SESSION`, e.g.
 # `OMP_CHAT_SESSION=~/.omp/agent/sessions/…/x.jsonl just tern-omp-fixtures omp-chat`.
 [group('tern')]
-tern-omp-fixtures *names: (assets build_assets)
+tern-omp-fixtures *names:
     cargo build -p stencil-tern --locked
     bun tools/tern/record-omp.ts {{ names }}
 
@@ -345,7 +347,7 @@ tern-omp-fixtures *names: (assets build_assets)
 # instead. The recordings are private: TERN_BENCH defaults to ../tern-wip/bench/tern.
 # tools/tern/omp-bench.ts records and regenerates them. Headless by default; `--live` in a window.
 [group('tern')]
-tern-omp-bench *args: (assets build_assets)
+tern-omp-bench *args:
     cargo build -p stencil-tern {{ tern_release }}
     bun tools/tern/omp-bench.ts run {{ args }}
 
@@ -356,7 +358,7 @@ tern-omp-bench *args: (assets build_assets)
 # its omp surfaces from $TERN_BENCH/omp, default ../tern-wip/bench/tern),
 # e.g. `just remote-bench all` or `just remote-bench --down 10 --delay 20`.
 [group('tern')]
-remote-bench *args: (assets build_assets)
+remote-bench *args:
     cargo build -p stencil-tern --locked --bin tern --example remote_bench
     target/debug/examples/remote_bench {{ args }}
 
@@ -376,14 +378,14 @@ tern-icons:
 # (crates/tern/assets/icon/web) into target/tern-web, which
 # `tern web serve` serves (open the address it prints; needs a WebGPU browser).
 [group('web')]
-tern-web: (assets build_assets)
+tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern-web/bootstrap.js crates/tern-web/bootstrap.json crates/tern/assets/icon/web/* target/tern-web/
 
 # Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
 # on a WebGPU canvas; the live clip viewer serves it) into target/tern-player/pkg.
 [group('web')]
-tern-player: (assets build_assets)
+tern-player:
     wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
 
 # Rebuild the fallback faces web builds register for what the page fonts lack
@@ -394,7 +396,7 @@ web-fonts:
 
 # Typecheck Tern's web client for wasm32 (the tern library and its web entry).
 [group('web')]
-check-tern-web: (assets build_assets)
+check-tern-web:
     cargo check -p stencil-tern-web -p stencil-tern --lib --locked --target wasm32-unknown-unknown
 
 # ---------------------------------------------------------------------------
@@ -403,7 +405,7 @@ check-tern-web: (assets build_assets)
 
 # Build Tern.app for an iOS device into target/ios/device (signed with TERN_IOS_IDENTITY + TERN_IOS_PROFILE).
 [group('ios')]
-tern-ios *args: (assets build_assets)
+tern-ios *args:
     tools/ios/build.sh device {{ args }}
 
 # TERN_IOS_IDENTITY defaults to Can's development certificate. Each TERN_IOS_PROFILE* defaults to
@@ -417,7 +419,7 @@ tern-ios *args: (assets build_assets)
 # can't ask for it and fails with errSecInternalComponent) is unlocked first, asking for its password.
 # Build a signed Tern.app for an iOS device and verify its signature (`signed-ok`), e.g. `just tern-ios-signed --release`.
 [group('ios')]
-tern-ios-signed *args: (assets build_assets)
+tern-ios-signed *args:
     #!/usr/bin/env bash
     set -euo pipefail
     export TERN_IOS_IDENTITY="${TERN_IOS_IDENTITY:-86C0142AEA0EEC36A960B468125EBA61C1C3CCDF}"
@@ -499,7 +501,7 @@ tern-ipad-run: (tern-ios-run "ipad")
 
 # Build Tern.app for the simulator, install, launch it (args after `--` go to Tern) and screenshot.
 [group('ios')]
-tern-ios-sim *args: (assets build_assets)
+tern-ios-sim *args:
     tools/ios/run-sim.sh {{ args }}
 
 # ---------------------------------------------------------------------------
@@ -508,17 +510,17 @@ tern-ios-sim *args: (assets build_assets)
 
 # Build target/android/Tern.apk (arm64; debug-signed unless TERN_ANDROID_KEYSTORE is set), e.g. `just tern-android --release`.
 [group('android')]
-tern-android *args: (assets build_assets)
+tern-android *args:
     tools/android/build.sh {{ args }}
 
 # Build Tern.apk, boot an emulator (the first AVD), install, launch and screenshot to target/android/shot.png.
 [group('android')]
-tern-android-emu *args: (assets build_assets)
+tern-android-emu *args:
     tools/android/run-emu.sh {{ args }}
 
 # Typecheck Tern for Android.
 [group('android')]
-check-tern-android: (assets build_assets)
+check-tern-android:
     #!/usr/bin/env bash
     set -euo pipefail
     source tools/android/env.sh

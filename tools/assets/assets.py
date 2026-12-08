@@ -1,10 +1,11 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Tern's binary assets: fonts, icons, sounds, test fixtures and reference
-images, documentation figures.
+"""Tern's binary test fixtures, reference images and documentation figures.
 
-The repository stores none of them. Each lives on cdn.stencil.so under its
+The repository stores none of them (the few binaries builds embed, such as
+the app icons, the tray mark, Clawdi's sounds and the fonts, are regular Git
+files, not assets). Each lives on cdn.stencil.so under its
 SHA-256 (`https://cdn.stencil.so/tern/assets/<sha256>`), so a name always
 means the same bytes and objects are never replaced or deleted: every commit
 fetches what its own manifest names. .gitignore keeps the fetched files out of

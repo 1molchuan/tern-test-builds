@@ -23,14 +23,13 @@ Builds for every platform are on [build.stencil.so/tern](https://build.stencil.s
 
 ## Building from source
 
-You need [rustup](https://rustup.rs), [just](https://github.com/casey/just) and Python 3.11 or later. The pinned nightly toolchain in `rust-toolchain.toml` installs itself on the first build.
+You need [rustup](https://rustup.rs) and [just](https://github.com/casey/just). The pinned nightly toolchain in `rust-toolchain.toml` installs itself on the first build.
 
 ```sh
-just assets   # fetch the binary assets (fonts, icons, sounds, fixtures, figures) from cdn.stencil.so
 just tern     # build and run Tern (release) with one tab in the current directory
 ```
 
-Run `just assets` again whenever a pull adds assets; builds, tests and the docs need them. `just` alone lists every recipe. Some you will want:
+Test fixtures, reference images and the docs' figures aren't stored in Git: `just assets` (Python 3.11 or later) fetches them from cdn.stencil.so, and the recipes that need them (tests, clippy, scenario shots, the docs) run it first. `just` alone lists every recipe. Some you will want:
 
 ```sh
 just tern ~/src            # open Tern with one tab in ~/src

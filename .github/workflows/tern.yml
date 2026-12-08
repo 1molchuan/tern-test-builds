@@ -19,8 +19,8 @@ name: Tern
 # pages. The `web` job also builds Tern's pane player (crates/tern-player),
 # published as the build's `web` files tern_player.js and
 # tern_player_bg.wasm, which the live clip viewer embeds (the platform
-# repo's `just live-player` downloads them). Binary assets come from
-# cdn.stencil.so (tools/assets/assets.py fetch), not Git.
+# repo's `just live-player` downloads them). The builds embed only files in
+# Git; test fixtures and the docs' figures (cdn.stencil.so) aren't needed.
 # Nothing is published, to build.stencil.so or TestFlight, unless the
 # commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
 # tests), which main's run or the `ci` job runs beside the builds. Every
@@ -152,11 +152,6 @@ jobs:
            with:
               clean: false
 
-         # The crates' binary assets (icons, fonts, codec tables); docs/'s
-         # and tools/'s stay on the CDN.
-         - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates
-
          # The pinned nightly with its wasm32-unknown-unknown target
          # (rust-toolchain.toml).
          - name: Install Rust
@@ -276,11 +271,6 @@ jobs:
            if: ${{ !startsWith(matrix.os, 'blacksmith-') }}
            with:
               clean: false
-
-         # Only the crates' binary assets (icons, fonts, codec tables) the
-         # build embeds; docs/'s and tools/'s stay on the CDN.
-         - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates
 
          # stencil-ci carries the cross toolchains: LLVM (clang, lld,
          # ld64.lld, lld-link, llvm-rc, llvm-objcopy), the macOS disk image's
@@ -495,8 +485,6 @@ jobs:
               clean: false
          # stencil-ci supplies Bun; tools/build/codesign.ts and
          # codesign-chain.pem are vendored from oh-my-pi's scripts/.
-         - name: Fetch the installer icon
-           run: python3 tools/assets/assets.py fetch crates/tern/assets/icon/tern.ico
          - uses: actions/download-artifact@v4
            with:
               name: unsigned-windows-${{ matrix.arch }}
@@ -601,10 +589,6 @@ jobs:
       runs-on: blacksmith-12vcpu-macos-26
       steps:
          - uses: useblacksmith/checkout@v1
-
-         # As the build job's.
-         - name: Fetch assets
-           run: python3 tools/assets/assets.py fetch crates
 
          # testflight.sh uploads with Xcode 27's altool; the runner defaults
          # to Xcode 26. Betas and release candidates don't count: App Store

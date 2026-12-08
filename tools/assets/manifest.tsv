@@ -1,9 +1,6 @@
 # Tern's binary assets, fetched from cdn.stencil.so/tern/assets/<sha256> by
 # `python3 tools/assets/assets.py fetch` (`just assets`).
 # sha256<TAB>size<TAB>path, sorted by path; `assets.py record PATH...` writes it.
-007ac6ff7b1cfab85d5214299ddf754442f76faa8f7e3fc71e410f123ecf0cf4	42998	crates/clawdi/assets/sounds/meow-alert.wav
-4e1ba0340288bd0df56f09f70a6cfceeff323450b27c6b7d5e652fcd3790b681	55258	crates/clawdi/assets/sounds/meow.wav
-665e8718c474c31e9346b58214bf0d06c26d90e8533a56331338e829f050d55a	262130	crates/clawdi/assets/sounds/purring.wav
 e778ea801e6b8e6fd8835dca9bc34eb06ff017b7e6df62d92dd3029eb2d1ed9c	32154	crates/hpatch/tests/fixtures/new.bin
 26c0939f8abf67a1ec8be61df9eae7f5780b5fcbe6f412e4c011ae0e872414dd	32000	crates/hpatch/tests/fixtures/old.bin
 5bae5f7550b6cf7a23050b1d3296fd5e3a1f6577a407ab3601612c01d57bcfde	549	crates/image/src/avif/alpha_420.avif
@@ -96,22 +93,6 @@ b5b3c42a044a0630738cd82d1ddad212180631bdc01aa5206aaddbed8b07205f	7176	crates/svg
 1ae9d597d719542a4b7ccdc8572ac2a24f02358a43aedbb92b63a5a39c120eaa	3345	crates/svg-gfx/tests/fixtures/turbulence/stitched@1x.png
 f9fda28bc2fb9c25465ce71832b1b24ffb3cac1d5d0e20a0c132b2c8a0da8a58	5712	crates/term/tests/fixtures/history-tsh3.bin
 96eb70ea9ebbfb54a9ef72194ae218fb7821878f07c8f9f6bb9e023c95e80055	10638	crates/term/tests/fixtures/screen-tss5.bin
-e9a2d81354ac81889ceb39344e9872c1f582aa883e2b9e195ca098e710197cdc	68709	crates/tern/assets/icon/ios/AppIcon-1024.png
-7abbccc2fa6d709e85590b914e25325172a51bbc6d3d6271990f1f096fdb9f35	94769	crates/tern/assets/icon/png/tern-1024.png
-9446be7592f0bf19d6fa9e128475cae8f3bd5494e5eb51cf79b600d14de14b22	5282	crates/tern/assets/icon/png/tern-128.png
-eb19aca7620a2f83e759ff2ea789887ace3b96ca452864c0b66b266275973699	540	crates/tern/assets/icon/png/tern-16.png
-ddf17c8bf2a91803b90398131d9f529c32b9ef51ca3778750d58ea4e142e2eca	13338	crates/tern/assets/icon/png/tern-256.png
-890eeedeff0c11e2f7bdc3a1d3727c17a06ae9735559325963edbd086b191cf4	1086	crates/tern/assets/icon/png/tern-32.png
-087c6461d0825e7d506932bd3862305630689755e866fb0147490bc1c62bd67b	1720	crates/tern/assets/icon/png/tern-48.png
-bd35c5df50b2300f5baf6c8d00b6a89ebc530a52566415d774f6705edfb70a9f	35594	crates/tern/assets/icon/png/tern-512.png
-8c1352ed6ab7d3c0f5c6254cddb012f3596b16a2ad54c14484bd70e30e6d1224	2248	crates/tern/assets/icon/png/tern-64.png
-9a0dc84e332181895488dc4ec8dfe1bd3d50d9ba05b8ac89203e9aba0d1aa13d	19841	crates/tern/assets/icon/tern.ico
-d3faea58e03e4417c06c557d4291fa7fd43537e289ec1fcea221375c4197552a	6524	crates/tern/assets/icon/web/apple-touch-icon.png
-da86a6d5b36c2d99057617eca0665a050930d196ab21b2543a74ab660563f1b7	1290	crates/tern/assets/icon/web/favicon-32.png
-0e724bf9031cfdc12ba7e61b943b4bec907b18cf991469d59fb77ad637f5712b	9205	crates/tern/assets/icon/web/icon-192.png
-bd35c5df50b2300f5baf6c8d00b6a89ebc530a52566415d774f6705edfb70a9f	35594	crates/tern/assets/icon/web/icon-512.png
-d0d70059a57eb8821b683047280d00b3302bf5c15cb351212b0935783bc12d9a	28736	crates/tern/assets/icon/web/icon-maskable-512.png
-5886ac157bb7deee513827c79a72cfb49b23e52f873d4350f5bdc1957ccb5880	412	crates/tern/assets/tray.png
 8b82e9498fb62cf74b4a16ef3341da8c9d5e79f79e6b40d4b8df79e67dbab937	3695	crates/tern/goldens/fixtures/account-picture.png
 2efe19cbf8329ccca1668d616db23a73d84cd3581191376a0ff42025ed029282	5304	crates/tern/goldens/fixtures/files/anim.gif
 1a5a9df2c6430cdbb4e706cda7ec61dfe3b24a4ba28eb93ccd5586a9c5f65e8f	4092	crates/tern/goldens/fixtures/files/blob.bin
@@ -125,7 +106,6 @@ d4ee6f10025116cbe67198a1f7dad30158d1c6e0c2f568d5e5558d74300243ef	166793	crates/t
 7ec39d4f9f44536859690debf02ee4707a0656ec093446bc389ec6e20cff7f40	5050	crates/tern/tests/fixtures/update/a.bin
 30c121bde520282f684bd1df5d0d0b7f479ddcf5903646229991b4f7a75ee872	5064	crates/tern/tests/fixtures/update/b.bin
 6e87a9e232dbac9e642a131298294fad9147bb1e60a495da0f58d70cf4679f35	600	crates/tern/tests/fixtures/update/c.bin
-6075562b771f8b82f0c179e363389684f2dd09de30038269e2628e504bd7be0f	733736	crates/tex/fonts/latinmodern-math.otf
 e70216d9d38152069c81df7a6be4a4dae53950e6e2511b9a6f8a16656f8e14b9	61732	crates/text/tests/fixtures/Excalifont-Regular.ttf
 519acde6c92a7aa8d1124bc8a210adac6eba9de1210005bcc42d835aaad1d372	169056	crates/text/tests/fixtures/GeistVariable.ttf
 57018f8a65e066a73b8e7970298e0bb035c7c50753f1148c86f6a83359fc5447	1499864	crates/text/tests/fixtures/IoskeleyMonoTerm-Medium.ttf

@@ -134,6 +134,10 @@ crates/tern/target/
 *.sqlite3
 *.stl
 *.usdz
-# Fonts Tern's crates build in, kept in Git.
+# What Tern's builds embed, kept in Git: fonts, the app icons, the tray mark,
+# Clawdi's sounds.
 !/crates/fonts-symbols/fonts/*.ttf
 !/crates/theme-geist/fonts/**/*.ttf
+!/crates/tex/fonts/*.otf
+!/crates/tern/assets/**
+!/crates/clawdi/assets/**
