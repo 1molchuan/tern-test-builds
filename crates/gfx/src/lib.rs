@@ -1123,6 +1123,14 @@ impl Gpu {
 	pub fn wait_idle(&self) {
 		self.device.wait();
 	}
+
+	/// Hands the GPU the writes made since the last submission (image
+	/// uploads and rewrites) without waiting. Drawing submits them; a driver
+	/// that paints scenes without drawing them (a headless session) calls
+	/// this, or their staging memory stays held until something draws.
+	pub fn flush(&self) {
+		self.device.submit([], None);
+	}
 }
 
 /// How devices look for adapters: debug builds turn on the graphics API's

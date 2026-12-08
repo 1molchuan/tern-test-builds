@@ -750,7 +750,7 @@ impl<A: Harness> Session<A> {
 		};
 		let doc = pane.doc();
 		if doc.capture_pending() || (!drawn && doc.fragment_record_pending()) {
-			doc.scene(gpu, &mut slot.renderer);
+			paint(doc, gpu, &mut slot.renderer);
 		}
 		let changed = slot.extensions.updated(pane.doc());
 		if changed {
@@ -906,6 +906,15 @@ impl<A: Harness> Session<A> {
 			.doc()
 			.set_viewport(viewport.width, viewport.height, viewport.scale);
 	}
+}
+
+/// Paints `doc` as the window's next paint would, without drawing it, and
+/// hands the GPU the uploads the paint made ([`Gpu::flush`]): headless
+/// frames draw only for shots, and staged uploads hold their memory until
+/// a submission takes them.
+fn paint(doc: &mut Document, gpu: &Gpu, renderer: &mut Renderer) {
+	doc.scene(gpu, renderer);
+	gpu.flush();
 }
 
 /// Has `doc` sample its animations at `pace`, every frame while

@@ -408,7 +408,7 @@ impl<A: Harness> Session<A> {
 				// to date as the window's next paint would.
 				let (pane, slot, gpu) = self.parts(self.target);
 				if pane.doc().needs_paint() {
-					pane.doc().scene(gpu, &mut slot.renderer);
+					super::paint(pane.doc(), gpu, &mut slot.renderer);
 				}
 				Ok(Some(control::layers_json(pane.doc())))
 			},
