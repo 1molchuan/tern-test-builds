@@ -17,22 +17,25 @@
 //! caption. A card whose label is gone from the text is dimmed (`.gone`):
 //! the attachment is dropped once the draft goes back. A click puts the
 //! label back at the caret, or selects it (scrolled to) while it is there.
-//! Pasted text the program sends whole (`expansion`) offers Expand, which
-//! puts that text in place of every occurrence of its label as one
-//! undoable edit: it is text then, no attachment, and its card goes.
+//!
+//! **Pasted text.** Pasted text the program sends whole (`expansion`) is
+//! no pill: the editor takes it in place of its label ([`Attach::unfold`]),
+//! in the draft it opens with and in a paste the program takes, as omp's own
+//! ⌃G hands the draft to `$EDITOR`. It is text then, no attachment, and its
+//! card hides.
 //!
 //! **Paste and drop.** A picture pasted into the editor, or files or
 //! pictures dropped on it, go to the program as a paste into its pane
 //! does ([`super::super::window`]): omp attaches them and inserts their
 //! labels in its composer. The composer's text at that moment is kept; once
 //! the program's frames change it, what was inserted there lands at the
-//! editor's caret. Nothing within [`WATCH_MS`]: a toast says the program
-//! didn't take it.
+//! editor's caret, pasted text unfolded. Nothing within [`WATCH_MS`]: a
+//! toast says the program didn't take it.
 //!
 //! Pictures decode off the window's thread (once per blob while the editor
 //! is open; [`poll`] takes them in).
 
-use std::sync::Arc;
+use std::{cmp::Reverse, sync::Arc};
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
 use stencil_editor::Position;
@@ -74,8 +77,8 @@ pub(super) struct Attach {
 	strip:    NodeId,
 	/// Its cards, in the list's order.
 	cards:    Vec<Card>,
-	/// Labels Expand replaced with their text: their cards hide while the
-	/// label is gone.
+	/// Labels [`Attach::unfold`] replaced with their pasted text: their
+	/// cards hide while the label is gone.
 	expanded: HashSet<String>,
 	/// Decoded pictures by blob id.
 	thumbs:   HashMap<String, Thumb>,
@@ -189,6 +192,34 @@ impl Attach {
 			watch: None,
 		}
 	}
+
+	/// The edit putting the pasted text the program sent whole in place of
+	/// each of its labels in `text` (the draft the editor opens with, a
+	/// paste the program took); their cards hide while the labels are gone.
+	pub(super) fn unfold(&mut self, text: &str) -> ChangeSet {
+		let mut hits: Vec<(usize, &str, &str)> = self
+			.list
+			.iter()
+			.filter(|a| a.kind == AttachmentKind::Text)
+			.filter_map(|a| Some((a.label.as_str(), a.expansion.as_deref()?)))
+			.flat_map(|(label, whole)| {
+				text.match_indices(label).map(move |(at, _)| (at, label, whole))
+			})
+			.collect();
+		// A label that begins a longer one (`📄 #1`, `📄 #12`) yields to it.
+		hits.sort_unstable_by_key(|&(at, label, _)| (at, Reverse(label.len())));
+		let mut changes = ChangeSet::builder(text.len());
+		let mut end = 0;
+		for (at, label, whole) in hits {
+			if at < end {
+				continue;
+			}
+			end = at + label.len();
+			changes.replace(at..end, whole);
+			self.expanded.insert(label.to_owned());
+		}
+		changes.finish()
+	}
 }
 
 /// What the control protocol's `state` says of the attachments: each card's
@@ -209,7 +240,6 @@ pub(super) fn state(ui: &stencil_ui::Ui<Tern>, att: &Attach) -> serde_json::Valu
 				},
 				"gone": card.gone,
 				"shown": !ui.has_class(card.root, "off"),
-				"expands": a.expansion.is_some(),
 			})
 		})
 		.collect();
@@ -298,8 +328,9 @@ pub(super) fn sync(app: &mut Tern) {
 		.map(|list| {
 			open.att.list = list;
 		});
-	if let Some(text) = landed.filter(|t| !t.is_empty()) {
+	if let Some(mut text) = landed.filter(|t| !t.is_empty()) {
 		tracing::debug!(bytes = text.len(), "draft editor: the program took a paste");
+		open.att.unfold(&text).apply_to_string(&mut text);
 		insert(app, &text, EditKind::Paste);
 	}
 	if relisted.is_some() {
@@ -382,13 +413,6 @@ fn relist(app: &mut Tern) {
 			Some(caption) => ui.set_text(r.cap, caption),
 			None => ui.remove(r.cap),
 		}
-		if a.expansion.is_some() {
-			let label = a.label.clone();
-			ui!(ui, r.root =>
-				<button class="tn-draft-att-expand" title={tr!("blocks.draft.put_the_pasted_text_in_place_of_its_label")}
-					on:click={move |app: &mut Tern, _: &mut Event| expand(app, &label)}>{tr!("blocks.draft.expand")}</button>
-			);
-		}
 		open.att.cards.push(Card {
 			label: a.label.clone(),
 			root:  r.root,
@@ -413,7 +437,7 @@ pub(super) fn edited(app: &mut Tern) {
 }
 
 /// Marks each card gone or not as its label is in the text, hides those
-/// Expand replaced, and shows the strip while a card shows.
+/// [`Attach::unfold`] replaced, and shows the strip while a card shows.
 fn marks(app: &mut Tern) {
 	let Tern { ui, draft, .. } = app;
 	let Some(open) = draft.open.as_mut() else {
@@ -516,45 +540,6 @@ fn insert(app: &mut Tern, text: &str, kind: EditKind) {
 		(ChangeSet::replace(all.len(), from..to, put), Selection::caret(end))
 	};
 	apply(app, edit.0, edit.1, kind);
-}
-
-/// Expand: every occurrence of pasted text `label` becomes its full text,
-/// as one undo step; its card goes.
-fn expand(app: &mut Tern, label: &str) {
-	let edit = {
-		let Tern { ui, draft, .. } = app;
-		let Some(open) = draft.open.as_mut() else {
-			return;
-		};
-		let Some(whole) = open
-			.att
-			.list
-			.iter()
-			.find(|a| a.label == label)
-			.and_then(|a| a.expansion.clone())
-		else {
-			return;
-		};
-		let all = open.doc.text.to_string();
-		let mut b = ChangeSet::builder(all.len());
-		for (at, _) in all.match_indices(label) {
-			b.replace(at..at + label.len(), whole.as_str());
-		}
-		let changes = b.finish();
-		if changes.is_empty() {
-			return;
-		}
-		let sel = open
-			.view
-			.position(ui, &open.doc)
-			.map_or_else(|| Selection::caret(0), |p| p.selection);
-		let after = Selections::single(sel).mapped(&changes).primary();
-		open.att.expanded.insert(label.to_owned());
-		(changes, after)
-	};
-	tracing::debug!("draft editor: pasted text expanded");
-	apply(app, edit.0, edit.1, EditKind::Replace);
-	app.render();
 }
 
 /// Applies `changes` to the draft as one undo step, the selection `after`,

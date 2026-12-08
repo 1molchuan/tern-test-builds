@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Post-quantum host keys**: remote hosts now use Ed448 and ML-DSA-44 keys because screw you.
 
+#### omp & agent chats
+
+- Pasted text opens as its text in the draft editor (⌃G, Ctrl+G) instead of a token, as omp's own editor shows it
+
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it

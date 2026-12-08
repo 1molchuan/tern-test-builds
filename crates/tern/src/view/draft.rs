@@ -14,10 +14,12 @@
 //! ⌃G again or a press outside it put the text back in the composer in one
 //! `edit` event (the whole draft, the caret where it was left here,
 //! [`stencil_surface::View::redraft`]) and give the composer's pane the
-//! keys. Attachments stay the program's, a chip living on while its label
-//! (`📷 #1`) does: here the labels are pills, a peek shows one under the
-//! pointer, the foot holds a strip of the composer's chips, and pictures or
-//! files pasted or dropped here are attached by the program ([`attach`]).
+//! keys. Pasted text the program sends whole opens as that text, as omp's
+//! own ⌃G hands it to `$EDITOR`; it goes back as text. Other attachments
+//! stay the program's, a chip living on while its label (`📷 #1`) does:
+//! here the labels are pills, a peek shows one under the pointer, the foot
+//! holds a strip of the composer's chips, and pictures or files pasted or
+//! dropped here are attached by the program ([`attach`]).
 //!
 //! Its view is the [`BLOCK`] of the window's editor host
 //! (`view/file/editor_host.rs`, `code_host.rs`).
@@ -33,7 +35,7 @@ use stencil_editor::{
 use stencil_i18n::tr;
 use stencil_kit::{AttachedPopover, Kbd, MenuItem};
 use stencil_tern_icons::Icon;
-use stencil_textbuf::{Rope, Selection};
+use stencil_textbuf::{Bias, Rope, Selection};
 use stencil_ui::{
 	Event, InlineStyle, NodeId,
 	css::{Length, Property},
@@ -68,8 +70,8 @@ struct Open {
 	pane:  u64,
 	/// The composer editor's node id ([`stencil_surface::Draft::node`]).
 	node:  String,
-	/// The text and caret it opened with: a close changing neither tells
-	/// the program nothing.
+	/// The text and caret it opened with (pasted text unfolded): a close
+	/// changing neither tells the program nothing.
 	was:   (String, usize),
 	/// Its `.tn-pane.tn-draft`.
 	root:  NodeId,
@@ -189,7 +191,12 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 			.with(Property::Width, Length::Percent(w * 100.0))
 			.with(Property::Height, Length::Percent(h * 100.0)),
 	);
-	let size = draft.text.len() as u64;
+	let mut att = attach::Attach::new(r.foot, r.strip, draft.attachments);
+	let unfold = att.unfold(&draft.text);
+	let mut text = draft.text;
+	unfold.apply_to_string(&mut text);
+	let caret = unfold.map(draft.cursor, Bias::Before);
+	let size = text.len() as u64;
 	let meta = FileMeta::new(
 		format!("{NAME}.md"),
 		Kind::Markdown,
@@ -197,7 +204,7 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 		stencil_textbuf::encoding::Meta::default(),
 		false,
 	);
-	let doc = Document::new(Rope::from(draft.text.as_str()), meta, &waker);
+	let doc = Document::new(Rope::from(text.as_str()), meta, &waker);
 	let mut view = FileView::mount(ui, r.body, BLOCK, Kind::Markdown, Mode::Source, false, waker);
 	let status = Status {
 		path: String::from(NAME),
@@ -208,7 +215,7 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 	};
 	view.status(ui, &status, now);
 	view.set_prefs(ui, Some(&doc), prefs);
-	let at = Position { selection: Selection::caret(draft.cursor), top: draft.cursor, y };
+	let at = Position { selection: Selection::caret(caret), top: caret, y };
 	view.restore(ui, Some(&doc), at);
 	view.focus(ui);
 	let layer = super::card::dismissible(
@@ -227,12 +234,12 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 	app.draft.open = Some(Open {
 		pane,
 		node: draft.node,
-		was: (draft.text, draft.cursor),
+		was: (text, caret),
 		root: r.root,
 		view,
 		doc,
 		layer: Some(layer),
-		att: attach::Attach::new(r.foot, r.strip, draft.attachments),
+		att,
 	});
 	attach::start(app, r.root);
 	facts(app);

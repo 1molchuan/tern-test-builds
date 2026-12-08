@@ -98,10 +98,8 @@ const IMG: &str = "\u{f03e}";
 /// The pasted text's label glyph.
 const TXT: &str = "\u{f15c}";
 
-/// The attachments fixture's draft.
-fn attached_draft() -> String {
-	format!("{IMG} #1 compare these against the ANSI render {TXT} #2")
-}
+/// The attachments fixture's draft before its paste's label.
+const BEFORE_PASTE: &str = "\u{f03e} #1 compare these against the ANSI render ";
 
 /// Boots Tern headless as `name`, plays the attachments fixture's first
 /// frame and opens its draft with ⌃G.
@@ -120,6 +118,14 @@ fn open_attached(name: &str) -> Session<Tern> {
 	session
 }
 
+/// The open draft editor's text.
+fn text(session: &mut Session<Tern>) -> String {
+	state(session)["draft"]["text"]
+		.as_str()
+		.unwrap_or_default()
+		.to_owned()
+}
+
 /// The open draft editor's attachment cards (`state`'s `draft.attachments`).
 fn cards(session: &mut Session<Tern>) -> Vec<Value> {
 	state(session)["draft"]["attachments"]["cards"]
@@ -131,8 +137,7 @@ fn cards(session: &mut Session<Tern>) -> Vec<Value> {
 #[test]
 fn the_draft_strip_marks_a_removed_label_gone_and_a_click_restores_it() {
 	let mut session = open_attached("draft-strip");
-	let draft = state(&mut session)["draft"].clone();
-	assert_eq!(draft["text"], attached_draft().as_str(), "{draft}");
+	let opened = text(&mut session);
 	let cards_now = cards(&mut session);
 	let labels: Vec<&str> = cards_now
 		.iter()
@@ -141,54 +146,61 @@ fn the_draft_strip_marks_a_removed_label_gone_and_a_click_restores_it() {
 	assert_eq!(labels, [format!("{IMG} #1"), format!("{TXT} #2")], "a card per chip: {cards_now:?}");
 	assert_eq!(cards_now[0]["kind"], "image");
 	assert_eq!(cards_now[1]["kind"], "text");
-	assert_eq!(cards_now[1]["expands"], true, "the paste is sent whole");
-	assert!(cards_now.iter().all(|c| c["gone"] == false), "both labels in the text: {cards_now:?}");
+	assert_eq!(cards_now[0]["gone"], false, "the picture's label in the text: {cards_now:?}");
 
-	// ⌫ at the end takes the paste's pill whole.
-	for line in ["key Backspace", "wait 100"] {
+	// A click on the picture's card selects its pill; ⌫ takes it whole.
+	for line in ["click .tn-draft-att-main", "wait 100", "key Backspace", "wait 100"] {
 		run(&mut session, line);
 	}
-	let text = state(&mut session)["draft"]["text"].clone();
-	assert_eq!(text, format!("{IMG} #1 compare these against the ANSI render ").as_str());
+	assert_eq!(text(&mut session), opened[format!("{IMG} #1").len()..]);
 	let cards_now = cards(&mut session);
-	assert_eq!(cards_now[1]["gone"], true, "its card says it is dropped: {cards_now:?}");
-	assert_eq!(cards_now[1]["shown"], true, "and stays to bring it back: {cards_now:?}");
+	assert_eq!(cards_now[0]["gone"], true, "its card says it is dropped: {cards_now:?}");
+	assert_eq!(cards_now[0]["shown"], true, "and stays to bring it back: {cards_now:?}");
 
 	for line in ["click .tn-draft-att.gone .tn-draft-att-main", "wait 100"] {
 		run(&mut session, line);
 	}
 	let draft = state(&mut session)["draft"].clone();
-	assert_eq!(draft["text"], attached_draft().as_str(), "the label back at the caret: {draft}");
-	assert_eq!(draft["caret"], attached_draft().len(), "after it: {draft}");
-	assert!(cards(&mut session).iter().all(|c| c["gone"] == false));
+	assert_eq!(draft["text"], opened.as_str(), "the label back at the caret: {draft}");
+	assert_eq!(draft["caret"], format!("{IMG} #1").len(), "after it: {draft}");
+	assert_eq!(cards(&mut session)[0]["gone"], false);
 }
 
 #[test]
-fn expand_puts_the_draft_paste_in_place_of_its_label() {
-	let mut session = open_attached("draft-expand");
-	for line in ["click .tn-draft-att-expand", "wait 100"] {
-		run(&mut session, line);
-	}
-	let text = state(&mut session)["draft"]["text"]
-		.as_str()
-		.unwrap_or_default()
-		.to_owned();
+fn the_draft_opens_its_paste_in_place_of_its_label() {
+	let mut session = open_attached("draft-paste-text");
+	let draft = state(&mut session)["draft"].clone();
+	let text = draft["text"].as_str().unwrap_or_default();
 	assert!(
-		text.starts_with(&format!(
-			"{IMG} #1 compare these against the ANSI render import {{ Agent }}"
-		)),
+		text.starts_with(&format!("{BEFORE_PASTE}import {{ Agent }}")),
 		"the label's place holds the pasted text: {text:?}"
 	);
 	assert!(text.ends_with("// line 124"), "all of it: {text:?}");
 	assert!(!text.contains(TXT), "no label left: {text:?}");
+	assert_eq!(draft["caret"], text.len(), "the composer's caret after the paste: {draft}");
 	let cards_now = cards(&mut session);
-	assert_eq!(cards_now[1]["shown"], false, "it is text now, no attachment: {cards_now:?}");
+	assert_eq!(cards_now[1]["shown"], false, "it is text, no attachment: {cards_now:?}");
 	assert_eq!(cards_now[0]["shown"], true);
+
+	// Closed unedited, the composer keeps its chips.
+	for line in ["key Escape", "wait 300"] {
+		run(&mut session, line);
+	}
+	let state = state(&mut session);
+	assert_eq!(state["draft"], Value::Null, "Esc closed it");
+	let edits = state["focused"]["surface_events"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|e| e["ev"] == "edit")
+		.count();
+	assert_eq!(edits, 0, "nothing told the program: {state}");
 }
 
 #[test]
 fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_it() {
 	let mut session = open_attached("draft-paste");
+	let opened = text(&mut session);
 	let dir = tempfile::tempdir().expect("a temporary directory");
 	let mut png = Vec::new();
 	stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(9, 8, 7, 255)], &mut png)
@@ -199,11 +211,7 @@ fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_
 	for line in [clipboard.as_str(), "key Meta+v", "wait 100"] {
 		run(&mut session, line);
 	}
-	assert_eq!(
-		state(&mut session)["draft"]["text"],
-		attached_draft().as_str(),
-		"nothing lands before the program takes it"
-	);
+	assert_eq!(text(&mut session), opened, "nothing lands before the program takes it");
 	assert_eq!(
 		state(&mut session)["draft"]["attachments"]["waiting"],
 		true,
@@ -217,7 +225,7 @@ fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_
 		run(&mut session, line);
 	}
 	let draft = state(&mut session)["draft"].clone();
-	let want = format!("{} {IMG} #3 ", attached_draft());
+	let want = format!("{opened} {IMG} #3 ");
 	assert_eq!(draft["text"], want.as_str(), "the label at the caret: {draft}");
 	assert_eq!(draft["caret"], want.len(), "the caret after it: {draft}");
 	let cards_now = cards(&mut session);
