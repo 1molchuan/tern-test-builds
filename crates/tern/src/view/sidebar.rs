@@ -125,10 +125,7 @@ fn needed(app: &Tern) -> bool {
 /// [`needed`], or the host popover, a menu or the New tab button's block
 /// strip (opened from it) is open.
 fn held(app: &Tern) -> bool {
-	needed(app)
-		|| hosts::popover_open(app)
-		|| menus::is_open(app)
-		|| super::addstrip::is_open(app)
+	needed(app) || hosts::popover_open(app) || menus::is_open(app) || super::addstrip::is_open(app)
 }
 
 /// Follows the pointer at viewport `x` (`None`: it left the window): resting

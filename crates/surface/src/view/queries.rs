@@ -419,18 +419,22 @@ impl View {
 		let st = self.st.borrow();
 		let layer = st.regions[2];
 		let root = st.nodes.get("layer")?;
-		root.kids.iter().filter_map(|id| {
-			let m = st.nodes.get(id)?;
-			if !ui.node(m.el).layout().has_box {
-				return None;
-			}
-			let shape = match m.kind {
-				Kind::Picker => kinds::picker::float(&st, ui, m, layer),
-				Kind::Overlay => kinds::overlay::float(&st, ui, m, layer),
-				_ => (ui.box_size(m.el).h > 0.0).then_some(Float::Sheet),
-			}?;
-			Some(shape.height(ui.box_size(layer).h, st.composer.fresh))
-		}).reduce(f32::max)
+		root
+			.kids
+			.iter()
+			.filter_map(|id| {
+				let m = st.nodes.get(id)?;
+				if !ui.node(m.el).layout().has_box {
+					return None;
+				}
+				let shape = match m.kind {
+					Kind::Picker => kinds::picker::float(&st, ui, m, layer),
+					Kind::Overlay => kinds::overlay::float(&st, ui, m, layer),
+					_ => (ui.box_size(m.el).h > 0.0).then_some(Float::Sheet),
+				}?;
+				Some(shape.height(ui.box_size(layer).h, st.composer.fresh))
+			})
+			.reduce(f32::max)
 	}
 
 	/// Closes the open popovers (Escape), as their own button does; whether

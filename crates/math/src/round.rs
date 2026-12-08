@@ -8,11 +8,11 @@
 //! as upstream tiny-skia does in its `wide` vector fallback:
 //!
 //! - x86 below SSE4.1 (the baseline Tern's Windows and Linux builds target)
-//!   rounds nothing. `(|x| + 2^p) - 2^p`, `p` the stored mantissa bits,
-//!   rounds `|x|` to the nearest integer (ties to even) in the add, exactly
-//!   for every `|x| < 2^p`; larger magnitudes, infinities and NaN are their
-//!   own rounding and pass through. Each rounding then steps that integer by
-//!   one where it went the wrong way.
+//!   rounds nothing. `(|x| + 2^p) - 2^p`, `p` the stored mantissa bits, rounds
+//!   `|x|` to the nearest integer (ties to even) in the add, exactly for every
+//!   `|x| < 2^p`; larger magnitudes, infinities and NaN are their own rounding
+//!   and pass through. Each rounding then steps that integer by one where it
+//!   went the wrong way.
 //! - wasm32 rounds ties only to even (`f32x4.nearest`): `round` steps a tie
 //!   that went down up by one.
 
@@ -41,17 +41,29 @@ macro_rules! rounding {
 		impl<const N: usize> Rounding for Simd<$T, N> {
 			#[inline(always)]
 			fn floor(self) -> Self {
-				if COMPUTED { $lanes::floor(self) } else { StdFloat::floor(self) }
+				if COMPUTED {
+					$lanes::floor(self)
+				} else {
+					StdFloat::floor(self)
+				}
 			}
 
 			#[inline(always)]
 			fn ceil(self) -> Self {
-				if COMPUTED { $lanes::ceil(self) } else { StdFloat::ceil(self) }
+				if COMPUTED {
+					$lanes::ceil(self)
+				} else {
+					StdFloat::ceil(self)
+				}
 			}
 
 			#[inline(always)]
 			fn trunc(self) -> Self {
-				if COMPUTED { $lanes::trunc(self) } else { StdFloat::trunc(self) }
+				if COMPUTED {
+					$lanes::trunc(self)
+				} else {
+					StdFloat::trunc(self)
+				}
 			}
 
 			#[inline(always)]
@@ -173,8 +185,24 @@ mod tests {
 	macro_rules! values {
 		($T:ident, $Bits:ident, $limit:expr, $step:expr) => {{
 			let edges = [
-				0.0, 0.3, 0.5, 0.7, 1.0, 1.5, 2.5, 1e-30, $T::MIN_POSITIVE, $T::EPSILON, $limit - 0.5,
-				$limit, $limit + 1.0, $limit * 2.0, 3e9, $T::MAX, $T::INFINITY, $T::NAN,
+				0.0,
+				0.3,
+				0.5,
+				0.7,
+				1.0,
+				1.5,
+				2.5,
+				1e-30,
+				$T::MIN_POSITIVE,
+				$T::EPSILON,
+				$limit - 0.5,
+				$limit,
+				$limit + 1.0,
+				$limit * 2.0,
+				3e9,
+				$T::MAX,
+				$T::INFINITY,
+				$T::NAN,
 			];
 			let ladder = (-64..=64).map(|i| i as $T * 0.125);
 			edges

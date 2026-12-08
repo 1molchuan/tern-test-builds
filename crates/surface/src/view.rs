@@ -659,7 +659,8 @@ impl ChatWidth {
 	}
 }
 
-/// Geometry a control in `layer` requests independently of the size it was given.
+/// Geometry a control in `layer` requests independently of the size it was
+/// given.
 #[derive(Clone, Copy)]
 pub(crate) enum Float {
 	/// A card anchored to a node or an editor's caret (the composer's
@@ -963,9 +964,9 @@ pub struct Zoomed {
 	/// colors as the image shows it ([`crate::kinds::media::zoomed`]).
 	pub bytes: Arc<[u8]>,
 	/// What it is called (`alt`, else `title`; may be empty).
-	pub name: String,
+	pub name:  String,
 	/// Its file or page (`href`, else `path`), which the host may offer to open.
-	pub href: Option<String>,
+	pub href:  Option<String>,
 }
 
 /// One context-menu entry (also the `menu` kind's rows): an `actions.menu`
@@ -1468,7 +1469,8 @@ pub struct State {
 	pub sf:                String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
 	pub regions:           [NodeId; 3],
-	/// Visible result rows in a small desktop chat's popup; the list still owns all entries.
+	/// Visible result rows in a small desktop chat's popup; the list still owns
+	/// all entries.
 	pub(crate) popup_rows: Option<u8>,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
 	/// stylesheets are confined below.

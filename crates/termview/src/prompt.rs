@@ -1049,25 +1049,25 @@ fn line_height(font: u16, line: f32) -> f32 {
 /// over that row's blank columns, the cursor.
 pub struct PromptSample {
 	/// The painted rows (its [`Frame`]).
-	rows_el:     NodeId,
+	rows_el:      NodeId,
 	/// The cursor after the input line.
-	cursor:      NodeId,
+	cursor:       NodeId,
 	/// A native bar's chips.
-	bars:        Bars,
+	bars:         Bars,
 	/// The bar drawn.
-	bar:         Arc<PromptBar>,
+	bar:          Arc<PromptBar>,
 	/// Font size (px).
-	font:        u16,
+	font:         u16,
 	/// Row height as a multiple of the font size.
-	line_height: f32,
+	line_height:  f32,
 	/// The cell, once measured.
-	metrics:     Option<Metrics>,
+	metrics:      Option<Metrics>,
 	/// The computed font and registry used for the last measurement.
-	face:        Option<Face>,
+	face:         Option<Face>,
 	font_cascade: u64,
 	/// The columns it was laid out at (0: not laid out since the bar
 	/// changed).
-	cols:        u16,
+	cols:         u16,
 }
 
 impl PromptSample {
@@ -1155,8 +1155,12 @@ impl PromptSample {
 	/// The horizontal advance of a shaped `0` in the painted rows' font.
 	fn metrics<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Metrics> {
 		let cascade = ui.fonts.cascade_generation();
-		if self.metrics.is_some() && self.font_cascade == cascade
-			&& self.face.as_ref().is_some_and(|face| face.is(&ui.node(self.rows_el).style().computed))
+		if self.metrics.is_some()
+			&& self.font_cascade == cascade
+			&& self
+				.face
+				.as_ref()
+				.is_some_and(|face| face.is(&ui.node(self.rows_el).style().computed))
 		{
 			return self.metrics;
 		}

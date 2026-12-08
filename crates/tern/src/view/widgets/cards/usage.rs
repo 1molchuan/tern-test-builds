@@ -805,9 +805,15 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 										<span ref=reset class="wgc-usage-cr"/>
 									</div>
 								);
-								Some(CellParts { root: k.root, pct: k.pct, fill: k.fill, reset: k.reset })
+								Some(CellParts {
+									root:  k.root,
+									pct:   k.pct,
+									fill:  k.fill,
+									reset: k.reset,
+								})
 							} else {
-								// The column's label line, unseen, sizes it as the column's cells.
+								// The column's label line, unseen, sizes it as the
+								// column's cells.
 								ui!(ui, r.root =>
 									<div class="wgc-usage-cell none" aria-hidden="true">
 										<div class="wgc-usage-cl">

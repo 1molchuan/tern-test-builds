@@ -493,7 +493,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.first_group = if ps.windowed {
 			None
 		} else {
-			ps.entries.iter().position(|e| matches!(e, Entry::Group { .. }))
+			ps.entries
+				.iter()
+				.position(|e| matches!(e, Entry::Group { .. }))
 		};
 		// A window moving over the same list is no new row set.
 		let new_set =

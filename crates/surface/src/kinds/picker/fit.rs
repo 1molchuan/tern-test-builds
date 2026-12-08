@@ -31,7 +31,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	let ps = m.state::<PickerState>();
 	let md = ui.has_class(root, "sz-md");
-	let limit = cx.st.popup_rows.filter(|_| md && ps.at_composer && ps.layout != Layout::Tiles);
+	let limit = cx
+		.st
+		.popup_rows
+		.filter(|_| md && ps.at_composer && ps.layout != Layout::Tiles);
 	if limit != ps.popup_rows {
 		ps.popup_rows = limit;
 		// A height held for an unrestricted pane (or a different row budget)
@@ -167,7 +170,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		} else {
 			fit
 		};
-		let fit = if ps.placed.is_some() || limit.is_some() { fit } else { ps.hold_h };
+		let fit = if ps.placed.is_some() || limit.is_some() {
+			fit
+		} else {
+			ps.hold_h
+		};
 		if (fit - ps.fit_h).abs() > 0.5 {
 			ps.fit_h = fit;
 			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));
@@ -297,7 +304,13 @@ fn fit_tiles<A: 'static>(
 /// virtual rows' laid-out extent, not the scroller's (which is at least
 /// its viewport). A tiny sheet may already clip
 /// its fixed head and footer, so include its own overflow in the chrome.
-fn fitted_height<A: 'static>(ui: &Ui<A>, root: NodeId, dom: Dom, ps: &PickerState, zoom: f32) -> f32 {
+fn fitted_height<A: 'static>(
+	ui: &Ui<A>,
+	root: NodeId,
+	dom: Dom,
+	ps: &PickerState,
+	zoom: f32,
+) -> f32 {
 	let overflow = ui.scroll_size(dom.sheet).h - ui.client_size(dom.sheet).h;
 	let sheet = ui.box_size(dom.sheet).h + overflow;
 	if let Some(limit) = ps.popup_rows
@@ -306,7 +319,10 @@ fn fitted_height<A: 'static>(ui: &Ui<A>, root: NodeId, dom: Dom, ps: &PickerStat
 		// The message (or loading skeleton) replaces the entire list. Its
 		// allocated flex height belongs to the old fit, not the new content.
 		let pad = ui.node(dom.state).layout().padding;
-		let content: f32 = ui.children(dom.state).iter().take(usize::from(limit))
+		let content: f32 = ui
+			.children(dom.state)
+			.iter()
+			.take(usize::from(limit))
 			.map(|&child| ui.box_size(child).h)
 			.sum();
 		return ((sheet - ui.box_size(dom.state).h + pad.top + content + pad.bottom) / zoom).ceil();
@@ -326,10 +342,14 @@ fn fitted_height<A: 'static>(ui: &Ui<A>, root: NodeId, dom: Dom, ps: &PickerStat
 			.sum();
 		extent = extent.min(results + ps.first_group.map_or(0.0, height));
 	}
-	let rows = ui.offset_in(dom.rows, dom.scroll)[1] + extent + ui.node(dom.scroll).layout().padding.bottom;
+	let rows =
+		ui.offset_in(dom.rows, dom.scroll)[1] + extent + ui.node(dom.scroll).layout().padding.bottom;
 	// Unrestricted sheets make room for the entire rail. In a short sheet
 	// the rail and list are separate scrollports sharing the same height.
-	let rows = if ps.popup_rows.is_none() && ui.has_class(root, "sc-rail") && !ui.has_class(dom.scopes, "sf-hidden") {
+	let rows = if ps.popup_rows.is_none()
+		&& ui.has_class(root, "sc-rail")
+		&& !ui.has_class(dom.scopes, "sf-hidden")
+	{
 		let above = ui.rect_now(dom.scroll).y - ui.rect_now(dom.scopes).y;
 		rows.max(ui.scroll_size(dom.scopes).h - above)
 	} else {
@@ -341,18 +361,30 @@ fn fitted_height<A: 'static>(ui: &Ui<A>, root: NodeId, dom: Dom, ps: &PickerStat
 impl PickerState {
 	/// A preview must not make a short host taller than its result list.
 	fn aside_min_h(&self) -> f32 {
-		if self.popup_rows.is_some() { 0.0 } else { ASIDE_MIN_H }
+		if self.popup_rows.is_some() {
+			0.0
+		} else {
+			ASIDE_MIN_H
+		}
 	}
 
 	/// The search bar and its gap stand between the sheet and its anchor.
 	fn lift(&self) -> f32 {
-		if self.barred { bar::lift(self.tap) } else { 0.0 }
+		if self.barred {
+			bar::lift(self.tap)
+		} else {
+			0.0
+		}
 	}
 }
 
 /// The anchored sheet's own CSS cap and its default before the first fit.
 fn rise_height(fit: f32) -> f32 {
-	if fit > 0.0 { fit.min(RISE_MAX_H) } else { RISE_MAX_H }
+	if fit > 0.0 {
+		fit.min(RISE_MAX_H)
+	} else {
+		RISE_MAX_H
+	}
 }
 
 /// The room this picker asks the host to make, before the current layer
@@ -641,7 +673,13 @@ impl Aside {
 	/// to [`ASIDE_MAX_W`], as tall as the sheet but at least [`ASIDE_MIN_H`],
 	/// within the room the sheet has. `None` when that side is narrower than
 	/// [`ASIDE_MIN_W`].
-	pub(super) fn beside(rise: Rise, layer_w: f32, fit_h: f32, lift: f32, min_h: f32) -> Option<Self> {
+	pub(super) fn beside(
+		rise: Rise,
+		layer_w: f32,
+		fit_h: f32,
+		lift: f32,
+		min_h: f32,
+	) -> Option<Self> {
 		let right_x = rise.left + rise.width + ASIDE_GAP;
 		let right = layer_w - RISE_GAP - right_x;
 		let left = rise.left - ASIDE_GAP - RISE_GAP;

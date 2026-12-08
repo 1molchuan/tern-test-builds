@@ -116,12 +116,7 @@ impl Grid {
 			}
 		}
 		let latest = last.map_or(total, |y| total - y.clamp(0.0, total));
-		Some(ContentFit {
-			whole: px(total) + pad,
-			latest: px(latest) + pad,
-			marks,
-			seated,
-		})
+		Some(ContentFit { whole: px(total) + pad, latest: px(latest) + pad, marks, seated })
 	}
 
 	/// Whether the dock sits where the slot as laid out wants it
@@ -176,7 +171,10 @@ impl Grid {
 			(pane / 2.0 - mid).min(pane - py - end).max(0.0).round()
 		};
 		let top = mid + lift - dock / 2.0;
-		let bottom = (pane - top - dock).min(pane - py - dock).max(py + cut).round();
+		let bottom = (pane - top - dock)
+			.min(pane - py - dock)
+			.max(py + cut)
+			.round();
 		let cramped = ui.box_size(block.el).h - lifted > pane - cut - 2.0 * py + 0.5;
 		Some(Seat { block: block.el, lift, dock, bottom, cramped })
 	}
@@ -245,15 +243,7 @@ impl Grid {
 		if self.slotted(ui).is_some() {
 			// Seated over a slot (Grid::set_slot): the blocks end at the
 			// pane's bottom, nothing running on under the dock.
-			return Docked {
-				h: dock,
-				under: dock,
-				fade: 0.0,
-				floor: dock,
-				bare: dock,
-				docking,
-				cut,
-			};
+			return Docked { h: dock, under: dock, fade: 0.0, floor: dock, bare: dock, docking, cut };
 		}
 		let Some(fade) = self.dock.underlap.filter(|_| dock > 0.0) else {
 			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking, cut };
@@ -299,9 +289,11 @@ impl Grid {
 			String::new()
 		};
 		ui.style(self.track.bar).text(P::Bottom, &bar);
-		ui.style(self.pill.el).var("--tv-dock-h", Length::Px(dock + cut));
+		ui.style(self.pill.el)
+			.var("--tv-dock-h", Length::Px(dock + cut));
 		if let Some(inline) = &self.fingers.inline {
-			ui.style(inline.step).var("--tv-dock-h", Length::Px(dock + cut));
+			ui.style(inline.step)
+				.var("--tv-dock-h", Length::Px(dock + cut));
 		}
 	}
 

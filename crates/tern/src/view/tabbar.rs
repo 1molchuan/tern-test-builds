@@ -486,15 +486,17 @@ pub const fn numbers_held(app: &Tern) -> bool {
 pub fn hold_numbers(app: &mut Tern, held: bool) {
 	match (held, app.tabbar.nums) {
 		(true, Numbers::Hidden) => {
-			let timer = app.ui.after(NUMBERS_MS, |app: &mut Tern| show_numbers(app, true));
+			let timer = app
+				.ui
+				.after(NUMBERS_MS, |app: &mut Tern| show_numbers(app, true));
 			app.tabbar.nums = Numbers::Held(timer);
-		}
+		},
 		(false, Numbers::Held(timer)) => {
 			app.ui.cancel_timer(timer);
 			app.tabbar.nums = Numbers::Hidden;
-		}
+		},
 		(false, Numbers::Shown) => show_numbers(app, false),
-		_ => {}
+		_ => {},
 	}
 }
 

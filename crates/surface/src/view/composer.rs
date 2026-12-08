@@ -1111,7 +1111,9 @@ pub(super) fn sync_notes<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let after = kids.iter().position(|&k| k == extras);
 	let placed = after.is_some_and(|i| kids.get(i + 1) == Some(&el));
 	if !placed {
-		let before = after.and_then(|i| kids.get(i + 1).copied()).filter(|&k| k != el);
+		let before = after
+			.and_then(|i| kids.get(i + 1).copied())
+			.filter(|&k| k != el);
 		cx.ui.insert_before(host, el, before);
 		changed = true;
 	}
@@ -1197,7 +1199,11 @@ fn notices(doc: &Document) -> Vec<(Option<String>, Option<String>, String)> {
 		return Vec::new();
 	};
 	doc.children(main)
-		.filter(|n| Props(n.props()).str("role").is_some_and(|r| r.starts_with("omp.notice.")))
+		.filter(|n| {
+			Props(n.props())
+				.str("role")
+				.is_some_and(|r| r.starts_with("omp.notice."))
+		})
 		.map(|row| {
 			let icon = doc.children(row).find(|k| k.kind() == Kind::Icon);
 			let p = icon.map(|i| Props(i.props()));
@@ -1226,7 +1232,10 @@ fn draw_notes<A: 'static>(
 	let Some((icon, tone, _)) = notes.first() else {
 		return;
 	};
-	let icon = icon.as_deref().and_then(crate::icons::named).unwrap_or(Icon::Info);
+	let icon = icon
+		.as_deref()
+		.and_then(crate::icons::named)
+		.unwrap_or(Icon::Info);
 	chips::append_icon(ui, el, icon);
 	match tone {
 		Some(tone) => ui.set_attr(el, "data-tone", tone.clone()),

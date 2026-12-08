@@ -1297,14 +1297,14 @@ pub struct Mark {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContentFit {
 	/// All of it (px).
-	pub whole:   f32,
+	pub whole:  f32,
 	/// From its last mark on (px): a chat's latest prompt and what came of
 	/// it; `whole` without a mark.
-	pub latest:  f32,
+	pub latest: f32,
 	/// Its marks ([`Grid::set_marks`]): a chat's prompts.
-	pub marks:   usize,
+	pub marks:  usize,
 	/// The dock sits over a slot in it ([`Grid::set_slot`]: an empty chat).
-	pub seated:  bool,
+	pub seated: bool,
 }
 
 /// What one tick on the track shows.

@@ -179,7 +179,11 @@ fn top_shown(size: Size, end: f32, shown: f32) -> f32 {
 /// one), centered on it; as far as the pane's edges allow.
 fn left_shown(size: Size, left: f32, shown: f32) -> f32 {
 	let measure = size.w - 2.0 * left;
-	let spare = if measure > 0.0 { (shown - measure).max(0.0) } else { 0.0 };
+	let spare = if measure > 0.0 {
+		(shown - measure).max(0.0)
+	} else {
+		0.0
+	};
 	(left - spare / 2.0).clamp(0.0, (size.w - shown).max(0.0))
 }
 

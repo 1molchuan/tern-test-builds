@@ -152,12 +152,14 @@ fn the_aside_card_takes_the_roomier_side_of_the_sheet() {
 		|left: f32, room: f32| Rise { left, width: 520.0, edge: 60.0, room, at: Toward::Above };
 	// Right of a sheet near the layer's left: as wide as allowed, the sheet's
 	// edge shared, at least ASIDE_MIN_H tall.
-	let a = Aside::beside(rise(100.0, 400.0), 1400.0, 200.0, 0.0, ASIDE_MIN_H).expect("room on the right");
+	let a = Aside::beside(rise(100.0, 400.0), 1400.0, 200.0, 0.0, ASIDE_MIN_H)
+		.expect("room on the right");
 	assert!(!a.on_left);
 	assert_eq!((a.left, a.width, a.edge, a.height), (630.0, ASIDE_MAX_W, 60.0, ASIDE_MIN_H));
 	// A sheet near the right edge: the card goes left, ending ASIDE_GAP before
 	// it.
-	let a = Aside::beside(rise(800.0, 400.0), 1400.0, 200.0, 0.0, ASIDE_MIN_H).expect("room on the left");
+	let a =
+		Aside::beside(rise(800.0, 400.0), 1400.0, 200.0, 0.0, ASIDE_MIN_H).expect("room on the left");
 	assert!(a.on_left);
 	assert_eq!(a.left + a.width + ASIDE_GAP, 800.0);
 	// Equal room both ways: the right.
@@ -175,7 +177,10 @@ fn the_aside_card_stays_within_the_sheets_room() {
 	let a = Aside::beside(rise, 1400.0, 0.0, 0.0, ASIDE_MIN_H).expect("room");
 	assert_eq!(a.height, 200.0);
 	let tall = Rise { room: 600.0, ..rise };
-	assert_eq!(Aside::beside(tall, 1400.0, 0.0, 0.0, ASIDE_MIN_H).map(|a| a.height), Some(RISE_MAX_H));
+	assert_eq!(
+		Aside::beside(tall, 1400.0, 0.0, 0.0, ASIDE_MIN_H).map(|a| a.height),
+		Some(RISE_MAX_H)
+	);
 	// A scope bar between the sheet and its anchor lifts the shared edge.
 	let a = Aside::beside(tall, 1400.0, 300.0, 40.0, ASIDE_MIN_H).expect("room");
 	assert_eq!((a.edge, a.height), (100.0, 300.0));

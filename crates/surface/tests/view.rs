@@ -1161,7 +1161,9 @@ fn zoomed_svg_images_keep_the_colors_they_show_in() {
 		image_is_ready(pane, "themed") && image_is_ready(pane, "plain")
 	});
 	let el = pane.el("themed").expect("themed image");
-	for (var, color) in [("--fig-surface", "#102030"), ("--fig-fg", "#405060"), ("--page", "#708090")] {
+	for (var, color) in
+		[("--fig-surface", "#102030"), ("--fig-fg", "#405060"), ("--page", "#708090")]
+	{
 		pane.app.ui.style(el).var(var, color);
 	}
 	pane.app.ui.flush();
@@ -1175,7 +1177,10 @@ fn zoomed_svg_images_keep_the_colors_they_show_in() {
 	};
 	let svg = std::str::from_utf8(&images[0].bytes).expect("SVG text");
 	let doc = stencil_xml::Document::parse(svg).expect("SVG parses");
-	let fills: Vec<&str> = doc.descendants().filter_map(|n| n.attribute("fill")).collect();
+	let fills: Vec<&str> = doc
+		.descendants()
+		.filter_map(|n| n.attribute("fill"))
+		.collect();
 	for color in ["#708090", "#102030", "#405060"] {
 		assert!(fills.contains(&color), "page, surface and text colors: {fills:?}");
 	}

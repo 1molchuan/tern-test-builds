@@ -1134,7 +1134,11 @@ fn path(
 		}
 	}
 	if kept < segs.len() || kept < rows.len() {
-		let down = if (scroll - was).abs() >= 0.5 { scroll > was } else { rows.len() > segs.len() };
+		let down = if (scroll - was).abs() >= 0.5 {
+			scroll > was
+		} else {
+			rows.len() > segs.len()
+		};
 		let at = ui.rect(line);
 		for s in segs.drain(kept..) {
 			let r = ui.rect(s.node);

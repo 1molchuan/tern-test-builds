@@ -892,7 +892,8 @@ struct PickerState {
 	drawn:        HashMap<&'static str, Value>,
 	items:        HashMap<String, Item>,
 	entries:      Vec<Entry>,
-	/// An actual header to measure when budgeting one sticky group in a short list.
+	/// An actual header to measure when budgeting one sticky group in a short
+	/// list.
 	first_group:  Option<usize>,
 	/// `entries` is the whole list of which the program sent a `window`:
 	/// the entries it lacks are [`Entry::Pending`].
@@ -978,7 +979,8 @@ struct PickerState {
 	/// and rows when anchored to the composer, [`hold_h`](Self::hold_h)
 	/// otherwise; 0 until the first fit.
 	fit_h:        f32,
-	/// The result viewport limit used for this fit, if this is a short anchored sheet.
+	/// The result viewport limit used for this fit, if this is a short anchored
+	/// sheet.
 	popup_rows:   Option<u8>,
 	/// The tallest height an md sheet's chrome and rows asked for while a
 	/// query or another scope or tab narrowed them (what they ask for now

@@ -94,8 +94,7 @@ fn fit_list<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 				cx.ui
 					.closest(d.scroller, ".sf-layer.sf-short-list [data-role='omp.autocomplete']")
 					.is_some()
-			})
-		{
+			}) {
 			ls.reveal.clone_from(&ls.selected);
 		}
 		ls.popup_rows = rows;

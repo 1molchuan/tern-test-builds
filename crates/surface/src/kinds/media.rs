@@ -653,11 +653,8 @@ fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		s.vector = false;
 		clear_picture(ui, el, s);
 		let blob = cx.env.surfaces.blob(&shown.blob);
-		let svg = builtin(&shown.builtin).or_else(|| {
-			blob
-				.filter(|blob| blob.mime() == SVG_MIME)
-				.map(Blob::bytes)
-		});
+		let svg = builtin(&shown.builtin)
+			.or_else(|| blob.filter(|blob| blob.mime() == SVG_MIME).map(Blob::bytes));
 		let missing = match (svg, blob) {
 			(Some(svg), _) => match mount_svg(ui, el, s.over, svg, &format!("sf{}", node.id())) {
 				None => Some(Missing::Undecodable),

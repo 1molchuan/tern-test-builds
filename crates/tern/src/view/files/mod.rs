@@ -863,7 +863,11 @@ fn sync_width(app: &mut Tern, open: bool) {
 	let hides = !open && was_open && !away;
 	// Where the pane leaves from: where it shows, else its place before the
 	// stage takes its room back (or before it stops floating).
-	let from = if hides { Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root))) } else { None };
+	let from = if hides {
+		Some(shown.unwrap_or_else(|| app.ui.rect(app.tree.root)))
+	} else {
+		None
+	};
 	let shows = open && !was_open && !first;
 	// The widget bar's edge glides with the slide (`.ft-glide`, files.css):
 	// armed before the room changes, as the next rect read restyles it, and
@@ -946,14 +950,8 @@ fn slide_out(app: &mut Tern, was: Rect, from: Rect) {
 fn ride(app: &mut Tern, from: Rect, to: Rect, out: bool) {
 	let node = app.tree.root;
 	let bar = super::widgets::bar(app);
-	let travel = flip_spring(
-		&mut app.ui,
-		node,
-		from,
-		to,
-		super::stage::glide_spring(SLIDE_MS),
-		Fill::None,
-	);
+	let travel =
+		flip_spring(&mut app.ui, node, from, to, super::stage::glide_spring(SLIDE_MS), Fill::None);
 	let ms = travel.map_or(0.0, |(_, ms)| ms);
 	let ms = if out { ms } else { ms.max(ENTER_MS) };
 	let end = app.ui.after(ms, move |app: &mut Tern| {

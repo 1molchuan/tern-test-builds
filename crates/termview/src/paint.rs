@@ -110,9 +110,18 @@ pub struct Frame {
 /// The computed inputs a grid's cell measurements and shaping can read.
 /// Store CSS values so steady paints and fits don't build a `TextStyle`.
 const FACE_INPUTS: [P; 12] = [
-	P::FontFamily, P::FontWeight, P::FontSize, P::FontStretch, P::FontStyle,
-	P::FontOpticalSizing, P::FontVariationSettings, P::FontVariantNumeric,
-	P::FontVariantCaps, P::FontVariantEmoji, P::TextTransform, P::WordSpacing,
+	P::FontFamily,
+	P::FontWeight,
+	P::FontSize,
+	P::FontStretch,
+	P::FontStyle,
+	P::FontOpticalSizing,
+	P::FontVariationSettings,
+	P::FontVariantNumeric,
+	P::FontVariantCaps,
+	P::FontVariantEmoji,
+	P::TextTransform,
+	P::WordSpacing,
 ];
 
 /// The face and its shaping features when rows were last measured or shaped.
@@ -126,7 +135,10 @@ impl Face {
 
 	/// Whether `style` computes these inputs, compared without allocating.
 	pub fn is(&self, style: &ComputedStyle) -> bool {
-		FACE_INPUTS.into_iter().zip(&self.0).all(|(p, old)| old == style.get(p))
+		FACE_INPUTS
+			.into_iter()
+			.zip(&self.0)
+			.all(|(p, old)| old == style.get(p))
 	}
 }
 
@@ -1601,7 +1613,12 @@ mod tests {
 			assert_eq!(shaped(&frame), 0, "{css}");
 		}
 		shape(&mut frame);
-		ui.set_style(rows, "font-size:20px;font-stretch:75%;font-style:oblique 5deg;			font-optical-sizing:none;font-variation-settings:'wdth' 90, 'opsz' 12;			font-variant-numeric:tabular-nums");
+		ui.set_style(
+			rows,
+			"font-size:20px;font-stretch:75%;font-style:oblique 5deg;			\
+			 font-optical-sizing:none;font-variation-settings:'wdth' 90, 'opsz' 12;			\
+			 font-variant-numeric:tabular-nums",
+		);
 		ui.flush();
 		frame.sync_faces(&ui.node(rows).style().computed, 0);
 		assert_eq!(shaped(&frame), 0);

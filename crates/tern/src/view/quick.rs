@@ -95,60 +95,60 @@ const LEAD: f32 = 4.0;
 #[derive(Default)]
 pub struct Quick {
 	/// On screen, or on its way (the reveal runs).
-	shown:  bool,
+	shown:    bool,
 	/// The dismissal runs: the window orders out once it settles.
-	hiding: bool,
+	hiding:   bool,
 	/// Its show or hide asked for since the last sync: `Some(true)` shows
 	/// it, `Some(false)` hides it.
-	want:   Option<bool>,
+	want:     Option<bool>,
 	/// The work area of the display it showed on last (screen points).
-	area:   Option<Rect>,
+	area:     Option<Rect>,
 	/// Summon: its terminals' height (points), its tallest card's there.
-	panel:  f32,
+	panel:    f32,
 	/// Drop's size as its user left it, once known (the structure's, then
 	/// what the window measured as it hid).
-	size:   Option<Size>,
+	size:     Option<Size>,
 	/// The structure's size was read
 	/// ([`crate::session::Session::take_open_place`]).
-	placed: bool,
+	placed:   bool,
 	/// The frame it set last.
-	frame:  Option<Rect>,
+	frame:    Option<Rect>,
 	/// Summon: the card's height (points), easing toward its content's.
-	height: f32,
+	height:   f32,
 	/// Summon: the height its content wants, measured as the last frame laid
 	/// it out.
-	target: f32,
+	target:   f32,
 	/// Summon: its foot shows.
-	footed: bool,
+	footed:   bool,
 	/// Summon: its chat shows its whole transcript rather than its latest
 	/// exchange (the earlier pill pressed, or the chat scrolled back), until
 	/// its next prompt.
 	unfolded: bool,
 	/// Summon: the prompts its chat had at the last tick; one more folds it
 	/// again.
-	prompts: usize,
+	prompts:  usize,
 	/// Summon: its chat's earlier prompts the pill names (0: no pill).
-	earlier: usize,
+	earlier:  usize,
 	/// Summon: its lone pane is a chat in conversation, whose Keep as a tab
 	/// and Clear float at the card's corner instead of its foot.
-	talking: bool,
+	talking:  bool,
 	/// Summon: the pane whose grid shows only the card's height of it
 	/// ([`show_top`]).
-	topped: Option<u64>,
+	topped:   Option<u64>,
 	/// Staged for scenarios ([`stage`]): no window follows the card, so the
 	/// document clips itself to it (`html.tn-quick-staged`).
-	staged: bool,
+	staged:   bool,
 	/// Document time of the last ease step (ms).
-	eased:  Option<f64>,
+	eased:    Option<f64>,
 	/// Stage geometry used by the last Summon measurement.
-	layout: u64,
+	layout:   u64,
 	/// The vibrancy clip set last (the reveal, macOS).
 	#[cfg(target_os = "macos")]
-	clip:   Option<(Rect, f64)>,
+	clip:     Option<(Rect, f64)>,
 	/// Summon's foot.
-	foot:   Option<Foot>,
+	foot:     Option<Foot>,
 	/// Summon's earlier pill.
-	pill:   Option<Pill>,
+	pill:     Option<Pill>,
 }
 
 /// Summon's earlier pill: over a chat's latest exchange, it names the
@@ -632,11 +632,11 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 #[derive(Clone, Copy)]
 struct Chat {
 	/// Its pane.
-	id:      u64,
+	id:    u64,
 	/// What it asks of the card, as its grid last laid it out.
-	fit:     ContentFit,
+	fit:   ContentFit,
 	/// Height requested by the program controls floating over the conversation.
-	float:   Option<f32>,
+	float: Option<f32>,
 }
 
 /// The lone pane's chat ([`lone`]): a live surface owning it (omp's); `None`

@@ -146,7 +146,11 @@ fn zoom<A: HasUi>(
 	};
 	let doc = cx.doc();
 	let row: Vec<(String, Zoomed)> = match gallery {
-		Some(ids) => ids.iter().filter_map(|g| doc.get(g)).filter_map(zoomed).collect(),
+		Some(ids) => ids
+			.iter()
+			.filter_map(|g| doc.get(g))
+			.filter_map(zoomed)
+			.collect(),
 		None => node
 			.parent()
 			.and_then(|p| doc.get(p))
@@ -523,7 +527,9 @@ pub fn run_zoom<A: 'static>(
 	mods: Modifiers,
 ) {
 	commit_composition(st, ui);
-	st.pointer.acts.push(Act { id: id.to_owned(), item: None, what: Do::Zoom(gallery), mods });
+	st.pointer
+		.acts
+		.push(Act { id: id.to_owned(), item: None, what: Do::Zoom(gallery), mods });
 	st.dirty = true;
 }
 

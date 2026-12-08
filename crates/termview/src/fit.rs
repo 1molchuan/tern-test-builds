@@ -89,12 +89,12 @@ impl Grid {
 	}
 
 	/// Measures the cell when the requested size, display scale, computed
-	/// font and features, or font registry change, and finds the columns and rows that fit the
-	/// element: the [`Resize`] the host gives `term` (telling the program the
-	/// cell's pixel size) before drawing, and whether the grid must draw
-	/// again: the grid size changed, the element's or the dock's height while
-	/// surface blocks show (the content ends above the dock on its bottom
-	/// edge, so it follows a dock growing or shrinking frame by frame, a
+	/// font and features, or font registry change, and finds the columns and
+	/// rows that fit the element: the [`Resize`] the host gives `term` (telling
+	/// the program the cell's pixel size) before drawing, and whether the grid
+	/// must draw again: the grid size changed, the element's or the dock's
+	/// height while surface blocks show (the content ends above the dock on its
+	/// bottom edge, so it follows a dock growing or shrinking frame by frame, a
 	/// composer folding), or the element's height under a shown scrollbar
 	/// (its track). The resize is the host's so it can resize several grids'
 	/// terminals at once: each rewraps its whole scrollback.
@@ -130,7 +130,8 @@ impl Grid {
 		if refit {
 			// Match the painter's horizontal `0`, including fallback and tnum.
 			let advance = if ui.node(self.drawn.rows_el).layout().has_box {
-				ui.terminal_cell_advance(self.drawn.rows_el, f32::from(font)).unwrap_or_default()
+				ui.terminal_cell_advance(self.drawn.rows_el, f32::from(font))
+					.unwrap_or_default()
 			} else {
 				0.0
 			};

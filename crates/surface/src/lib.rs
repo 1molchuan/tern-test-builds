@@ -120,6 +120,7 @@ pub mod tray;
 pub mod view;
 
 use stencil_ui::{Sheet, sheet};
+pub(crate) use view::Float;
 
 pub use self::{
 	haptic::Haptic,
@@ -133,8 +134,6 @@ pub use self::{
 		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
-
-pub(crate) use view::Float;
 
 /// The stylesheets in cascade order, which hosts add once
 /// ([`stencil_kit::add_sheets`]) after kit's and termview's, before their own.
