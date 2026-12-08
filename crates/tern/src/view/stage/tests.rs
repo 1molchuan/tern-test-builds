@@ -28,8 +28,14 @@ fn first_show(rest: bool) -> (bool, usize) {
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1440.0, 900.0, 1.0);
 	app.session.new_tab();
-	let resume = "bench/omp/01-resume.jsonl";
-	let bytes = super::super::surface::recorded(&std::fs::read_to_string(resume).unwrap());
+	// A long omp transcript, left open: the recording ends closing its surface.
+	let recording = std::fs::read_to_string("goldens/fixtures/omp-scrollback.jsonl").unwrap();
+	let open = recording
+		.lines()
+		.filter(|line| !line.contains(r#""verb":"x""#))
+		.collect::<Vec<_>>()
+		.join("\n");
+	let bytes = super::super::surface::recorded(&open);
 	let pane = app.session.focus_id().expect("a pane");
 	app.session
 		.pane_mut(pane)

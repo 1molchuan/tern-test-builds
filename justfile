@@ -339,11 +339,11 @@ tern-omp-fixtures *names: (assets build_assets)
     cargo build -p stencil-tern --locked
     bun tools/tern/record-omp.ts {{ names }}
 
-# Benchmark Tern's frames over a recorded session (crates/tern/bench/session: `tern record` of 19
-# panes in 6 tabs, omp chats streaming, tab switches and scrolls, replayed headless with its
-# input); `--scenario crates/tern/bench/omp/bench.txt` plays a dozen recorded omp sessions on a
-# seeded walk instead. tools/tern/omp-bench.ts records and regenerates them. Headless by default;
-# `--live` in a window.
+# Benchmark Tern's frames over a recorded session ($TERN_BENCH/session: `tern record` of 19 panes
+# in 6 tabs, omp chats streaming, tab switches and scrolls, replayed headless with its input);
+# `--scenario $TERN_BENCH/omp/bench.txt` plays a dozen recorded omp sessions on a seeded walk
+# instead. The recordings are private: TERN_BENCH defaults to ../tern-wip/bench/tern.
+# tools/tern/omp-bench.ts records and regenerates them. Headless by default; `--live` in a window.
 [group('tern')]
 tern-omp-bench *args: (assets build_assets)
     cargo build -p stencil-tern {{ tern_release }}
@@ -352,7 +352,8 @@ tern-omp-bench *args: (assets build_assets)
 # Benchmark a remote session over a phone-like link: a real `tern remote serve --user` with its own
 # daemon, a dozen panes (omp surfaces, MB of scrollback, shells, a cat pane typed into), reached
 # through a shaped UDP proxy (`default`: 5/2 Mbit/s, 40 ms, 1 s buffer; `bad`: 1.5/0.5 Mbit/s,
-# 80 ms, 2 s; `all`): load and reconnect times, bytes, echo (crates/tern/examples/remote_bench.rs),
+# 80 ms, 2 s; `all`): load and reconnect times, bytes, echo (crates/tern/examples/remote_bench.rs;
+# its omp surfaces from $TERN_BENCH/omp, default ../tern-wip/bench/tern),
 # e.g. `just remote-bench all` or `just remote-bench --down 10 --delay 20`.
 [group('tern')]
 remote-bench *args: (assets build_assets)

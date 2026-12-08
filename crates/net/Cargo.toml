@@ -103,7 +103,7 @@ required-features = ["testing"]
 name = "netbench"
 required-features = ["testing"]
 
-# The field matrix and the soak (`TESTING.md`, `field/run.sh`).
+# The field matrix and the soak (the runbook in tern-wip's net/TESTING.md).
 [[example]]
 name = "netfield"
 required-features = ["testing"]

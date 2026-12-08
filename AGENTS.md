@@ -175,7 +175,10 @@ just test-pkg <pkg>                              # One crate, e.g. just test-pkg
 just sdk-test                                    # SDK tests: Rust, Python, Go, TypeScript
 just linux-verify                                # Linux build, Wayland and X11 checks in a container
 just ci                                          # The CI gate locally (fmt, clippy, check-macos, check-windows, test)
+just tern-omp-bench / remote-bench [args]        # Frame and remote benchmarks over recordings in TERN_BENCH
 ```
+
+The benchmark recordings are real sessions and stay private: `TERN_BENCH` names their directory (`omp/`, `session/`), by default `../tern-wip/bench/tern`. The stencil-net field runbook lives in tern-wip's `net/TESTING.md`.
 
 ### Scenarios & Shots
 

@@ -28,13 +28,17 @@
 // as recorded, a call whose result held images as a Python eval printing those images (from
 // omp's blob store), shell commands as `git log`, any other call as a read of the file it names. The
 // recordings hold everything they show, images included, so the benchmark needs neither omp nor
-// the sessions. record takes omp session files (pane NN in order) into crates/tern/bench/omp/,
+// the sessions. record takes omp session files (pane NN in order) into $TERN_BENCH/omp/,
 // replacing what is there; it holds the sessions' content too: review before committing.
 //
+// The recordings stay private: TERN_BENCH is the directory holding omp/ and session/, by
+// default bench/tern of a tern-wip checkout beside this one (../tern-wip/bench/tern).
+// A scenario names its recordings from its own directory, where Tern runs it.
+//
 // scenario writes the scenario playing --from DIR's capture (to DIR/bench.txt), else
-// crates/tern/bench/omp/'s recordings in a 1440×900 window, --panes-per-tab per tab (2 to 8,
+// $TERN_BENCH/omp/'s recordings in a 1440×900 window, --panes-per-tab per tab (2 to 8,
 // default 3; each new pane halves the largest one, as Tern picks a split's target), to
-// crates/tern/bench/omp/bench.txt; --out FILE writes it elsewhere. It opens every tab's panes
+// $TERN_BENCH/omp/bench.txt; --out FILE writes it elsewhere. It opens every tab's panes
 // and plays each first recording into its pane, then, timed from `perf on`, walks at least
 // --steps steps (default 80) seeded by --seed (default 1): switching tabs and flipping through
 // several, moving focus, trackpad flicks with momentum over a pane, reading up a transcript
@@ -42,7 +46,7 @@
 // each started at a step over the first three quarters, streams in at its recorded pace
 // (`surface-play … paced`). The walk goes on until the last turn has streamed.
 // --mission-control also opens Mission Control a few times (`peek mission`) and closes it again.
-// crates/tern/bench/omp/grid.txt is `--panes-per-tab 6`, mission.txt `--mission-control`.
+// $TERN_BENCH/omp/grid.txt is `--panes-per-tab 6`, mission.txt `--mission-control`.
 //
 // replay turns a `tern record` recording DIR into a scenario (DIR/replay.txt, --out FILE:
 // elsewhere) and, beside it, its window's settings (replay.settings.json): at the recorded
@@ -50,12 +54,12 @@
 // daemons' replies on the document clock (crates/tern/src/view/replay.rs), and, timed from
 // `perf on`, the input the window took plays at its times: pointer moves, presses, wheel
 // scrolls with their phases, keys and typed text, focus, appearance and resizes.
-// crates/tern/bench/session/ is a recording made so (session.tar.xz: 19 panes in 6 tabs, omp
-// chats streaming, tab switches and scrolls; run unpacks it into target/bench/session/ first)
-// and its replay.txt, `replay target/bench/session --out crates/tern/bench/session/replay.txt`.
+// $TERN_BENCH/session/ is a recording made so (session.tar.xz: 19 panes in 6 tabs, omp chats
+// streaming, tab switches and scrolls; run unpacks it beside itself, into session/, first) and
+// its replay.txt, `replay $TERN_BENCH/session/session --out $TERN_BENCH/session/replay.txt`.
 //
-// run plays crates/tern/bench/session/replay.txt (--scenario FILE: another, such as
-// crates/tern/bench/omp/bench.txt) in a Tern (--bin, default target/release/tern) on a private
+// run plays $TERN_BENCH/session/replay.txt (--scenario FILE: another, such as
+// $TERN_BENCH/omp/bench.txt) in a Tern (--bin, default target/release/tern) on a private
 // daemon with the settings beside the scenario (its .settings.json; --settings FILE: those;
 // else the defaults), unpacking the recording a replay plays when it is missing and its
 // archive sits beside the scenario, and prints the frame timing
@@ -69,14 +73,22 @@
 // functions of Tern's own code found running most often.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Subprocess } from 'bun';
-import { type Call, copyBlobs, cutAt, field, quote, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, TERN_DIR, type Tools, trim } from './omp-rig';
+import { type Call, copyBlobs, cutAt, field, quote, type Recipe, type Reply, record, recorded, ROOT, SCRATCH, type Tools, trim } from './omp-rig';
 
-const BENCH = join(TERN_DIR, 'bench', 'omp');
-const SCENARIO = join(BENCH, 'bench.txt');
-/** The scenario `run` plays by default: the recorded session's replay. */
-const SESSION = join(TERN_DIR, 'bench', 'session', 'replay.txt');
+/** The benchmark's private recordings (omp/, session/): TERN_BENCH, else tern-wip's beside this checkout. */
+const RECORDINGS = resolve(process.env.TERN_BENCH || join(ROOT, '..', 'tern-wip', 'bench', 'tern'));
+/** `parts` under the recordings, which must be there. */
+function recordings(...parts: string[]) {
+   if (!existsSync(RECORDINGS)) throw new Error(`no recordings at ${RECORDINGS}: set TERN_BENCH to their directory (omp/, session/; bench/tern of a tern-wip checkout)`);
+   return join(RECORDINGS, ...parts);
+}
+/** `file` as commands in scenario headers spell it: under `$TERN_BENCH`, else from the repository. */
+function shown(file: string) {
+   const under = relative(RECORDINGS, file);
+   return under.startsWith('..') || isAbsolute(under) ? relative(ROOT, file) : `$TERN_BENCH/${under}`;
+}
 const CAPTURE = join(ROOT, 'target', 'bench', 'capture');
 /** What a turn cut mid-way types to go on. */
 const PROMPT = 'Continue from where you left off.';
@@ -355,11 +367,12 @@ async function recordSessions() {
    const valued = ['--bin', '--omp', '--replies'];
    const sessions = args.filter((arg, i) => !arg.startsWith('--') && !valued.includes(args[i - 1] ?? ''));
    if (sessions.length === 0) throw new Error('record takes omp session files');
-   rmSync(BENCH, { recursive: true, force: true });
-   mkdirSync(BENCH, { recursive: true });
+   const bench = recordings('omp');
+   rmSync(bench, { recursive: true, force: true });
+   mkdirSync(bench, { recursive: true });
    for (const [i, session] of sessions.entries()) {
       const nn = String(i + 1).padStart(2, '0');
-      const held = await recordPane(nn, readFileSync(session, 'utf8'), BENCH, { cwd: ROOT, size: [720, 880], replies, tools });
+      const held = await recordPane(nn, readFileSync(session, 'utf8'), bench, { cwd: ROOT, size: [720, 880], replies, tools });
       console.log(`${nn} ${basename(session)}: ${held}`);
    }
    if (!tools.keep) rmSync(SCRATCH, { recursive: true, force: true });
@@ -458,7 +471,7 @@ async function capture() {
    const layout = { size, active: Math.max(0, active), tabs: tabs.map(({ root, focus }) => ({ splits: root, focus })), panes: captured };
    writeFileSync(join(dir, 'layout.json'), `${JSON.stringify(layout, null, 2)}\n`);
    const walk = { seed: 1, steps: 80, missions: false };
-   writeScenario(captureLayout(dir), join(dir, 'bench.txt'), walk, `--from ${relative(ROOT, dir)} --seed ${walk.seed} --steps ${walk.steps}`);
+   writeScenario(captureLayout(dir, dir), join(dir, 'bench.txt'), walk, `--from ${shown(dir)} --seed ${walk.seed} --steps ${walk.steps}`);
 }
 
 /** A seeded PRNG (mulberry32): floats in [0, 1). */
@@ -553,7 +566,7 @@ function tiling(panes: number[], area: Rect): Tree {
    return root;
 }
 
-/** A pane as a scenario plays it; paths from the crate, as `surface-play` reads them. */
+/** A pane as a scenario plays it; paths from the scenario's directory, where Tern runs it. */
 interface Pane {
    /** What plays into it at once before the walk; none: it stays a fresh shell. */
    play?: string;
@@ -586,21 +599,22 @@ function span(file: string) {
    return (times.at(-1) ?? 0) - (times[0] ?? 0);
 }
 
-/** Pane playing `dir`/`play`, then streaming `dir`/`turn`, each if given. */
-function paneOf(dir: string, play?: string, turn?: string): Pane {
+/** Pane playing `dir`/`play`, then streaming `dir`/`turn`, each if given, for a scenario in `base`. */
+function paneOf(base: string, dir: string, play?: string, turn?: string): Pane {
    const pane: Pane = {};
-   if (play) pane.play = relative(TERN_DIR, join(dir, play));
-   if (turn) pane.turn = { file: relative(TERN_DIR, join(dir, turn)), ms: span(join(dir, turn)) };
+   if (play) pane.play = relative(base, join(dir, play));
+   if (turn) pane.turn = { file: relative(base, join(dir, turn)), ms: span(join(dir, turn)) };
    return pane;
 }
 
-/** crates/tern/bench/omp/'s recordings in a WINDOW, `perTab` panes per tab (`tiling`). */
-function benchLayout(perTab: number): Layout {
-   const panes = readdirSync(BENCH)
+/** $TERN_BENCH/omp/'s recordings in a WINDOW, `perTab` panes per tab (`tiling`), for a scenario in `base`. */
+function benchLayout(perTab: number, base: string): Layout {
+   const bench = recordings('omp');
+   const panes = readdirSync(bench)
       .filter(file => /^\d+-resume\.jsonl$/.test(file))
       .sort()
-      .map(file => paneOf(BENCH, file, file.replace('-resume', '-turn')));
-   if (panes.length === 0) throw new Error(`no recordings in ${BENCH}: run record first`);
+      .map(file => paneOf(base, bench, file, file.replace('-resume', '-turn')));
+   if (panes.length === 0) throw new Error(`no recordings in ${bench}: run record first`);
    const area = { x: 0, y: TAB_BAR, w: WINDOW[0], h: WINDOW[1] - TAB_BAR };
    const tabs: Tab[] = [];
    for (let first = 0; first < panes.length; first += perTab) {
@@ -610,8 +624,8 @@ function benchLayout(perTab: number): Layout {
    return { size: WINDOW, active: 0, tabs, panes };
 }
 
-/** The layout `capture` wrote to `dir`/layout.json. */
-function captureLayout(dir: string): Layout {
+/** The layout `capture` wrote to `dir`/layout.json, for a scenario in `base`. */
+function captureLayout(dir: string, base: string): Layout {
    const file = join(dir, 'layout.json');
    if (!existsSync(file)) throw new Error(`no ${file}: run capture first`);
    const layout: unknown = JSON.parse(readFileSync(file, 'utf8'));
@@ -620,7 +634,7 @@ function captureLayout(dir: string): Layout {
       size: [Number(w), Number(h)],
       active: Number(field(layout, 'active')),
       tabs: list(field(layout, 'tabs')).map(tab => ({ root: treeOf(field(tab, 'splits'), n => n), focus: Number(field(tab, 'focus')) })),
-      panes: list(field(layout, 'panes')).map(p => paneOf(dir, text(field(p, 'play')), text(field(p, 'turn')))),
+      panes: list(field(layout, 'panes')).map(p => paneOf(base, dir, text(field(p, 'play')), text(field(p, 'turn')))),
    };
 }
 
@@ -708,12 +722,10 @@ function writeScenario(layout: Layout, file: string, { seed, steps, missions }: 
    const area = { x: 0, y: TAB_BAR, w: width, h: height - TAB_BAR };
    const turns = layout.panes.flatMap((pane, i) => (pane.turn ? [i] : []));
    if (steps * 0.75 < turns.length) throw new Error(`--steps: at least ${Math.ceil(turns.length / 0.75)} for ${turns.length} turns`);
-   const shown = relative(ROOT, file);
-   const run = file === SCENARIO ? '' : ` --scenario ${shown}`;
    const out = [
       `# Generated by \`bun tools/tern/omp-bench.ts scenario ${flags}\`: ${layout.panes.length} panes`,
       `# (${turns.length} omp sessions) in ${layout.tabs.length} tabs at ${width}×${height}; frames are timed from \`perf on\`.`,
-      `# Run it with \`bun tools/tern/omp-bench.ts run${run}\`.`,
+      `# Run it with \`bun tools/tern/omp-bench.ts run --scenario ${shown(file)}\`.`,
       'ready',
       `size ${width} ${height}`,
    ];
@@ -838,13 +850,15 @@ function scenario() {
    const perTab = Number(option('--panes-per-tab', '3'));
    if (!Number.isInteger(perTab) || perTab < 2 || perTab > 8) throw new Error('--panes-per-tab takes 2 to 8');
    const walk = { seed: whole('--seed', 1, 0), steps: whole('--steps', 80), missions: args.includes('--mission-control') };
-   const file = resolve(option('--out', from ? join(from, 'bench.txt') : SCENARIO));
+   const fallback = from ? join(from, 'bench.txt') : recordings('omp', 'bench.txt');
+   const file = resolve(option('--out', fallback));
    const flags = [`--seed ${walk.seed}`, `--steps ${walk.steps}`];
-   if (from) flags.unshift(`--from ${relative(ROOT, from)}`);
+   if (from) flags.unshift(`--from ${shown(from)}`);
    else if (perTab !== 3) flags.push(`--panes-per-tab ${perTab}`);
    if (walk.missions) flags.push('--mission-control');
-   if (file !== (from ? join(from, 'bench.txt') : SCENARIO)) flags.push(`--out ${relative(ROOT, file)}`);
-   writeScenario(from ? captureLayout(from) : benchLayout(perTab), file, walk, flags.join(' '));
+   if (file !== fallback) flags.push(`--out ${shown(file)}`);
+   const base = dirname(file);
+   writeScenario(from ? captureLayout(from, base) : benchLayout(perTab, base), file, walk, flags.join(' '));
 }
 
 /** Held modifiers as a recording's `input.jsonl` spells them. */
@@ -982,18 +996,19 @@ function inputLines(e: Input, held: Set<string>): string[] | undefined {
 
 /**
  * Unpacks the recording replay scenario `scenario` plays (`session-replay "DIR"`, DIR from the
- * crate) when DIR holds none, from DIR's archive beside the scenario (`<name of DIR>.tar.xz`).
+ * scenario's directory) when DIR holds none, from DIR's archive beside the scenario
+ * (`<name of DIR>.tar.xz`).
  */
 function unpack(scenario: string) {
    const given = /^session-replay "(.+)"$/m.exec(readFileSync(scenario, 'utf8'))?.[1];
    if (!given) return;
-   const dir = resolve(TERN_DIR, given);
+   const dir = resolve(dirname(scenario), given);
    const archive = join(dirname(scenario), `${basename(dir)}.tar.xz`);
    if (existsSync(join(dir, 'meta.json')) || !existsSync(archive)) return;
    mkdirSync(dirname(dir), { recursive: true });
    const untar = Bun.spawnSync(['tar', '-xJf', archive, '-C', dirname(dir)], { stderr: 'pipe' });
    if (untar.exitCode !== 0) throw new Error(`tar -xJf ${archive}: ${untar.stderr.toString().trim()}`);
-   console.log(`unpacked ${relative(ROOT, archive)} into ${relative(ROOT, dir)}`);
+   console.log(`unpacked ${shown(archive)} into ${shown(dir)}`);
 }
 
 /** When the last daemon reply of recording `dir`'s `frames.bin` came (ms since the start). */
@@ -1022,16 +1037,16 @@ function writeReplay() {
       .split('\n')
       .filter(line => line.trim() !== '')
       .map(line => JSON.parse(line));
-   const shown = relative(ROOT, file);
-   const flags = file === join(dir, 'replay.txt') ? '' : ` --out ${shown}`;
+   const run = shown(file);
+   const flags = file === join(dir, 'replay.txt') ? '' : ` --out ${run}`;
    const out = [
-      `# Generated by \`bun tools/tern/omp-bench.ts replay ${relative(ROOT, dir)}${flags}\`: the recording's`,
+      `# Generated by \`bun tools/tern/omp-bench.ts replay ${shown(dir)}${flags}\`: the recording's`,
       `# hosts and their replies, then its ${events.length} input events at their times. Run it with`,
-      `# \`bun tools/tern/omp-bench.ts run --scenario ${shown}\` (its settings: ${basename(settings)}).`,
+      `# \`bun tools/tern/omp-bench.ts run --scenario ${run}\` (its settings: ${basename(settings)}).`,
       'ready',
       `size ${w} ${h} ${scale}`,
-      // From the crate, where Tern runs.
-      `session-replay ${quote(relative(TERN_DIR, dir))}`,
+      // From the scenario's directory, where Tern runs.
+      `session-replay ${quote(relative(dirname(file), dir) || '.')}`,
       'perf on',
    ];
    let clock = 0;
@@ -1053,7 +1068,7 @@ function writeReplay() {
    writeFileSync(file, `${out.join('\n')}\n`);
    const left = [...skipped].map(([kind, n]) => `${n} ${kind}`).join(', ');
    console.log(`${file}: ${out.length} lines over ${Math.round(clock / 1000)} s${left ? `; no scenario line for ${left}` : ''}`);
-   console.log(`run it: bun tools/tern/omp-bench.ts run --scenario ${shown}`);
+   console.log(`run it: bun tools/tern/omp-bench.ts run --scenario ${run}`);
 }
 
 /** The p50/p95/max of perf summary stat `stat`, as a table row's cells. */
@@ -1069,10 +1084,10 @@ function cells(stat: unknown) {
 async function runScenario() {
    const live = args.includes('--live');
    const profile = args.includes('--profile');
-   // Absolute: Tern runs in the crate's directory.
+   // Absolute: Tern runs in the scenario's directory.
    const bin = resolve(option('--bin', join(ROOT, 'target', 'release', 'tern')));
    if (!existsSync(bin)) throw new Error(`no ${bin}: build it first (cargo build --release -p stencil-tern) or pass --bin`);
-   const scenario = resolve(option('--scenario', SESSION));
+   const scenario = resolve(args.includes('--scenario') ? option('--scenario', '') : recordings('session', 'replay.txt'));
    if (!existsSync(scenario)) throw new Error(`no ${scenario}: run scenario or replay first`);
    unpack(scenario);
    const dir = mkdtempSync(join(tmpdir(), 'tern-omp-bench-'));
@@ -1091,7 +1106,7 @@ async function runScenario() {
    const launch = live ? [bin, '--control', control] : [bin, 'serve', '--control', control, '--out', join(dir, 'shots')];
    // Its stderr echoes every command; kept for a failure's report.
    const log = join(dir, 'tern.log');
-   const tern = Bun.spawn(launch, { cwd: TERN_DIR, env, stdout: 'ignore', stderr: Bun.file(log) });
+   const tern = Bun.spawn(launch, { cwd: dirname(scenario), env, stdout: 'ignore', stderr: Bun.file(log) });
    const ctl = (...command: string[]) => Bun.spawnSync([bin, 'ctl', '--control', control, ...command], { env, stderr: 'inherit' });
    try {
       for (let i = 0; i < 300 && !existsSync(control); i++) await Bun.sleep(100);

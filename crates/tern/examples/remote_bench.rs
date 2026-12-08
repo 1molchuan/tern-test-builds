@@ -5,7 +5,8 @@
 //! config, socket, keys and `HOME` in a temporary directory: never the
 //! user's daemon or state). A setup window logs in over plain loopback and
 //! starts a dozen panes in one window key: omp-like panes whose screens carry
-//! large TSP surfaces (omp sessions recorded in `crates/tern/bench/omp`),
+//! large TSP surfaces (omp sessions recorded in `$TERN_BENCH/omp`, see
+//! [`recordings`]),
 //! shells holding a few MB of scrollback, plain shells, and a `cat` pane, the
 //! focused one, for echo timing. It then leaves, and the measured window logs
 //! in through a shaped UDP proxy in this process (rate each way, one-way
@@ -649,15 +650,33 @@ mod bench {
 		out
 	}
 
+	/// The benchmark's private recordings (`omp/`, `session/`): `TERN_BENCH`,
+	/// else `bench/tern` of a tern-wip checkout beside this one.
+	fn recordings() -> Result<PathBuf, String> {
+		let dir = std::env::var_os("TERN_BENCH")
+			.filter(|dir| !dir.is_empty())
+			.map_or_else(
+				|| stencil_checkout::crate_dir!().join("../../../tern-wip/bench/tern"),
+				PathBuf::from,
+			);
+		if dir.is_dir() {
+			Ok(dir)
+		} else {
+			Err(format!(
+				"no recordings at {}: set TERN_BENCH to their directory (omp/, session/; bench/tern \
+				 of a tern-wip checkout)",
+				dir.display()
+			))
+		}
+	}
+
 	/// What pane `kind` (its `n`th of that kind) runs, with its data in `dir`.
 	fn program(kind: Kind, n: usize, dir: &Path) -> Result<(String, Vec<String>), String> {
 		let sh = |script: String| (String::from("/bin/sh"), vec![String::from("-c"), script]);
 		Ok(match kind {
 			Kind::Omp => {
 				let name = OMP[n % OMP.len()];
-				let corpus = stencil_checkout::crate_dir!()
-					.join("bench/omp")
-					.join(format!("{name}.jsonl"));
+				let corpus = recordings()?.join("omp").join(format!("{name}.jsonl"));
 				let recording = std::fs::read_to_string(&corpus)
 					.map_err(|e| format!("{}: {e}", corpus.display()))?;
 				let file = dir.join(format!("omp-{n}.tsp"));

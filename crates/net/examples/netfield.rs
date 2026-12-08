@@ -1,8 +1,8 @@
 //! The node runtime in the field: the matrix of networks a mesh node meets
 //! (LAN, Tailscale only, the relay, UDP blocked but for an HTTPS proxy, a
-//! TLS-inspecting proxy, roaming) and the 24 h soak. `field/run.sh` runs
-//! every row from this Mac over ssh; `TESTING.md` has the matrix, how each
-//! row is induced and its results.
+//! TLS-inspecting proxy, roaming) and the 24 h soak. The field runbook in
+//! tern-wip's `net/` runs every row from a Mac over ssh (`field/run.sh`);
+//! its `TESTING.md` has the matrix, how each row is induced and its results.
 //!
 //! Subcommands:
 //! - `id`: the node id of a key directory (made on first use), so a runbook

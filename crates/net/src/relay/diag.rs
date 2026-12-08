@@ -98,9 +98,10 @@ mod tests {
 		(infra, serving)
 	}
 
-	/// The field matrix's TLS-inspecting-proxy row: through a proxy that
-	/// presents its own certificate for the relay, the relay reads as
-	/// untrusted, and the hint says to install the proxy's root.
+	/// The field matrix's TLS-inspecting-proxy row (tern-wip's
+	/// net/TESTING.md): through a proxy that presents its own certificate
+	/// for the relay, the relay reads as untrusted, and the hint says to
+	/// install the proxy's root.
 	#[tokio::test]
 	async fn a_relay_behind_an_inspecting_proxy_reads_as_untrusted() {
 		let (infra, proxying) = behind_proxy(|mut socket| async move {

@@ -3,7 +3,7 @@
 //! its deltas over kit's widget skins, the skins of the Geist shell (logo,
 //! sidebar), documents and the command palette, and its media-query token
 //! overrides, with the font files they name compiled in from the crate's
-//! `fonts/` (regular Git blobs, not LFS). Kit's default glyphs and swatches.
+//! `fonts/` (regular Git files). Kit's default glyphs and swatches.
 //!
 //! # Example
 //! ```ignore
