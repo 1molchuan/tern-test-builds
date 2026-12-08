@@ -15083,6 +15083,9 @@ fn a_sheet_by_the_composer_hugs_the_rows_a_query_leaves() {
 		pane.app.ui.update(pane.now);
 	}
 	let mut pane = Pane::new();
+	// Room for all twelve rows: a smaller pane caps the list at a few
+	// (`sf-short-list`).
+	pane.app.ui.set_viewport(1200.0, 700.0, 1.0);
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
