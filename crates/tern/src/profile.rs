@@ -1,4 +1,5 @@
-//! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
+//! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's
+//! defaults.
 //!
 //! | Profile | Tern |
 //! |---|---|

@@ -11,13 +11,13 @@
 //!   indicator by `style`: `dots` (three pulsing dots), `braille` and
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
 //!   dot circling a ring). The starburst of a chat's working row (chat part
-//!   `working`) is the Stencil mark's Spindle loop instead:
-//!   `span.sf-spindle`, painted from frames
-//!   rasterized once each and replayed every loop, also while it moves. It
-//!   repaints at 30 Hz on a grid every spinner shares, so it paints into a
-//!   fragment of its own (`Document::set_retention`, its ink within its box): a
-//!   frame records it alone, not the pane around it. A thought's starburst
-//!   under *Fold tool calls* is `span.sf-brain > svg`, a breathing brain.
+//!   `working`) is the Stencil mark's Spindle loop instead: `span.sf-spindle`,
+//!   painted from frames rasterized once each and replayed every loop, also
+//!   while it moves. It repaints at 30 Hz on a grid every spinner shares, so it
+//!   paints into a fragment of its own (`Document::set_retention`, its ink
+//!   within its box): a frame records it alone, not the pane around it. A
+//!   thought's starburst under *Fold tool calls* is `span.sf-brain > svg`, a
+//!   breathing brain.
 //! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
 //!   token-styled spans inside one sweep ([`text::effect`]), so a single band
 //!   crosses the whole label whatever its length. Where its CSS sets

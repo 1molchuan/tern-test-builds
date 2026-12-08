@@ -502,13 +502,7 @@ mod tests {
 	#[test]
 	fn the_login_environment_layers_basics_kept_pam_and_identity() {
 		let identity = Identity {
-			hops: vec![Hop::new(
-				"alice@github",
-				Method::Tailscale,
-				"100.64.0.2",
-				"server",
-				"alice",
-			)],
+			hops: vec![Hop::new("alice@github", Method::Tailscale, "100.64.0.2", "server", "alice")],
 		};
 		let pam = [
 			(String::from("XDG_RUNTIME_DIR"), String::from("/run/user/501")),

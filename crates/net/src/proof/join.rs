@@ -812,10 +812,7 @@ mod tests {
 		let counted = Arc::clone(&asked);
 		let whois = move |_peer: SocketAddr| -> Result<Whois, tailscale::Error> {
 			counted.fetch_add(1, Ordering::Relaxed);
-			Ok(Whois {
-				principal: String::from("alice@github"),
-				node:      String::from("laptop"),
-			})
+			Ok(Whois { principal: String::from("alice@github"), node: String::from("laptop") })
 		};
 		let tailnet_local = Some("100.101.102.103".parse().expect("ip"));
 		let lan_local = Some("192.168.1.20".parse().expect("ip"));

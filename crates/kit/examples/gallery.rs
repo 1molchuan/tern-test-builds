@@ -289,10 +289,8 @@ fn content(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, out: &Path) {
 	ui.set_viewport(WIDTH as f32, HEIGHT as f32, SCALE);
 
 	let doc_src = include_str!("seeds/auth-architecture.md");
-	let tiles = [
-		include_str!("seeds/request-flow.mmd"),
-		include_str!("seeds/session-lifecycle.mmd"),
-	];
+	let tiles =
+		[include_str!("seeds/request-flow.mmd"), include_str!("seeds/session-lifecycle.mmd")];
 
 	let body = ui.body();
 	ui.set_style(body, "margin:0");

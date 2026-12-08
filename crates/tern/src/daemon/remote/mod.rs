@@ -191,9 +191,9 @@
 //!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
 //!     whose connection arrived directly on this host's Tailscale interface
 //!     ([`stencil_net::Interfaces`]) is identified by Tailscale's `LocalAPI`
-//!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never
-//!     through the relay, and never over Cloudflare Mesh, which says nothing of
-//!     who connects.
+//!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never through
+//!     the relay, and never over Cloudflare Mesh, which says nothing of who
+//!     connects.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,

@@ -203,7 +203,9 @@ impl Attach {
 			.filter(|a| a.kind == AttachmentKind::Text)
 			.filter_map(|a| Some((a.label.as_str(), a.expansion.as_deref()?)))
 			.flat_map(|(label, whole)| {
-				text.match_indices(label).map(move |(at, _)| (at, label, whole))
+				text
+					.match_indices(label)
+					.map(move |(at, _)| (at, label, whole))
 			})
 			.collect();
 		// A label that begins a longer one (`📄 #1`, `📄 #12`) yields to it.

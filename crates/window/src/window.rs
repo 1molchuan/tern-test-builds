@@ -2470,16 +2470,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.perf.deferred();
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			host.request_frame_when_presentable();
-			self.held = Some(Held {
-				sample,
-				at: time.now,
-				target: time.target,
-				more,
-				next,
-				ticking,
-				web,
-				now,
-			});
+			self.held =
+				Some(Held { sample, at: time.now, target: time.target, more, next, ticking, web, now });
 		} else if drawn {
 			self.record(sample, time.now, more);
 			// The launch is interactive at the run loop's next turn.

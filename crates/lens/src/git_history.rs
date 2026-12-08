@@ -1947,10 +1947,7 @@ mod tests {
 		let commits: Vec<&Commit> = log.commits().collect();
 		assert_eq!(commits.len(), 3);
 		assert_eq!(commits[0].merge, ["49eaf1ae", "64d6c0af"]);
-		assert_eq!(
-			commits[0].subject(),
-			"feat(canvas): merged wgpu canvas prototype with history"
-		);
+		assert_eq!(commits[0].subject(), "feat(canvas): merged wgpu canvas prototype with history");
 		assert!(
 			commits[0]
 				.body()
@@ -2069,8 +2066,8 @@ mod tests {
 		let node = view("git log --stat -n 3", LOG_STAT);
 		let cards = testing::find(&node, "card");
 		assert_eq!(cards.len(), 3);
-		// ARCHITECTURE.md: 8 changes, 4 each way (the graph's `++++----`, not repeated as
-		// text).
+		// ARCHITECTURE.md: 8 changes, 4 each way (the graph's `++++----`, not
+		// repeated as text).
 		let plan = rows(cards[0]);
 		assert_eq!(cell(&plan[0], "count"), "+4 −4");
 		assert_eq!(bar_parts(&plan[0]), [0.5, 0.5]);

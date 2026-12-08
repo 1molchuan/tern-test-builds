@@ -503,7 +503,8 @@ pub struct Settings {
 	/// Added to the grid's row height (Settings › Appearance › Line height):
 	/// whole px (`2`, `-1`) or a percentage (`"20%"`) of the face's own line
 	/// height ([`crate::profile::GRID`]). Text stays centered in the row.
-	/// File blocks' code views take the same row ([`crate::profile::row_height`]).
+	/// File blocks' code views take the same row
+	/// ([`crate::profile::row_height`]).
 	#[serde(deserialize_with = "cell_adjust_lenient")]
 	pub adjust_cell_height:      CellAdjust,
 	/// macOS: the grid's text thickens by
