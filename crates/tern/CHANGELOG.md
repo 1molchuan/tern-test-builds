@@ -91,6 +91,10 @@ versions (`src/changelog.rs`).
 - Force-quitting Tern no longer closes shells and agent chats restored after an earlier restart
 - Programs running through an update or restart keep Tern's permissions, such as Full Disk Access and Local Network
 
+#### Windows
+
+- Windows PowerShell panes no longer open with a red `Get-PSReadLineKeyHandler` error
+
 ## 0.9.44
 
 ### Fixed

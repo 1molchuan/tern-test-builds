@@ -323,7 +323,9 @@ function global:__ksi_ask([string] $line) {
 }
 
 if ($env:TERN_EXE -and (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue)) {
-	$global:__ksi.accept = (Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Ignore | Select-Object -First 1).Function
+	# Not `-Chord Enter`: PSReadLine 2.0, the one Windows PowerShell ships,
+	# lacks it and prints the binding error over every new pane.
+	$global:__ksi.accept = (Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Enter' | Select-Object -First 1).Function
 	if ($global:__ksi.accept -in 'AcceptLine', 'ValidateAndAcceptLine') {
 		Set-PSReadLineKeyHandler -Chord Enter -BriefDescription TernAsk `
 			-Description 'Asks omp a line that starts with ?, accepts any other' -ScriptBlock {
