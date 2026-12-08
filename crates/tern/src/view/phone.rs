@@ -429,7 +429,7 @@ enum Start {
 	Said(jiff::Timestamp),
 	/// Its shell's command started (OSC 133;C, on
 	/// [`stencil_time::clock::instant`]).
-	Ran(std::time::Instant),
+	Ran(web_time::Instant),
 }
 
 impl Start {

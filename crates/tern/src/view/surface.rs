@@ -320,7 +320,10 @@ impl Cx {
 			native_output: app.session.settings.command_lenses,
 			window_focused: app.session.window_focused,
 			phone: super::phone::on(app),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			compact: super::quick::compact(app),
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			compact: false,
 			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
 			routes: routes(&app.session),
@@ -1127,7 +1130,12 @@ impl Views {
 					Output::Zoom { images, at } => {
 						let shots = images
 							.into_iter()
-							.map(|z| lightbox::Shot { bytes: z.bytes, name: z.name, href: z.href, source: None })
+							.map(|z| lightbox::Shot {
+								bytes:  z.bytes,
+								name:   z.name,
+								href:   z.href,
+								source: None,
+							})
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
 					},
@@ -1937,7 +1945,11 @@ impl Cx {
 impl Views {
 	/// Height needed by the controls open over this pane.
 	pub(super) fn float_height(&self, ui: &Ui<Tern>) -> Option<f32> {
-		self.mounted.iter().filter_map(|m| m.view.float_height(ui)).reduce(f32::max)
+		self
+			.mounted
+			.iter()
+			.filter_map(|m| m.view.float_height(ui))
+			.reduce(f32::max)
 	}
 
 	/// Reuses a settled fit only while both its frame inputs and local view
