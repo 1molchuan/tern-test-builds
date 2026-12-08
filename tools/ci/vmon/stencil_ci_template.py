@@ -5,11 +5,12 @@
 """Build the `stencil-ci` vmon template: the sandbox Tern's Linux CI jobs boot.
 
 Workflows select it with `runs-on: vmon-large/from=stencil-ci` (see the CI
-section of apps/build/README.md). It derives from vmon's public `ci` runner
-template (Ubuntu 24.04, systemd, Docker, `user` with passwordless sudo,
-GitHub actions/runner at /home/user/actions-runner, rustup with stable, uv,
-bun, node, go, clang/lld, cmake; `VMON_CI=1` in the runner's `.env`) and bakes
-in what .github/workflows/tern.yml's jobs would otherwise fetch every run:
+section of the platform repository's apps/build/README.md). It derives from
+vmon's public `ci` runner template (Ubuntu 24.04, systemd, Docker, `user` with
+passwordless sudo, GitHub actions/runner at /home/user/actions-runner, rustup
+with stable, uv, bun, node, go, clang/lld, cmake; `VMON_CI=1` in the runner's
+`.env`) and bakes in what .github/workflows/tern.yml's jobs would otherwise
+fetch every run:
 
 - apt: the cross toolchains' packages (clang/lld/llvm and the 20 series for
   the Windows legs, cmake, zlib/bzip2 headers, hfsprogs, zip/unzip) and
@@ -24,7 +25,7 @@ in what .github/workflows/tern.yml's jobs would otherwise fetch every run:
 - the Docker images the scripts run: almalinux:8 (glibc legs), alpine:3.22
   (musl sysroots), amake/innosetup (package-tern-setup.sh's pin);
 - a git checkout of the pinned commit at actions/checkout's path
-  (/home/user/actions-runner/_work/monorepo/monorepo, `origin` = the GitHub
+  (/home/user/actions-runner/_work/tern/tern, `origin` = the GitHub
   URL; the workflows check out with `clean: false`, so the job fetches into it
   and rewrites only the files its commit changed), with
   - the build's assets (crates/**, tools/oracle/native/**) fetched in place
@@ -68,7 +69,7 @@ import tempfile
 import time
 from pathlib import Path
 
-REPO_URL = "https://github.com/stencil-hq/monorepo"
+REPO_URL = "https://github.com/stencil-hq/tern"
 NAME = "stencil-ci"
 CPU_COUNT = 8
 MEMORY_MB = 16384
@@ -76,7 +77,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 # actions/checkout's workspace for this repository; Cargo fingerprints are
 # path-sensitive, so the pre-built target/ only helps here.
-WORKSPACE = "/home/user/actions-runner/_work/monorepo/monorepo"
+WORKSPACE = "/home/user/actions-runner/_work/tern/tern"
 MACOS_SDK_DIR = "/opt/macos-sdk"
 JAVA_HOME = "/usr/lib/jvm/java-17-openjdk-amd64"
 # The assets ci.yml's and tern.yml's build jobs fetch.
