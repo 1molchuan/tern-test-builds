@@ -412,6 +412,33 @@ impl View {
 		kinds::work::popover_open(&self.st.borrow(), ui)
 	}
 
+	/// What floats over the pane in `layer`, if anything: the sheet when one
+	/// does, else the anchored card wanting the most room ([`Float`]); never
+	/// an empty part (a toast's anchor). A host whose pane shows only its top
+	/// (Tern's Summon card) makes room for it.
+	pub fn floats<A: 'static>(&self, ui: &Ui<A>) -> Option<Float> {
+		let st = self.st.borrow();
+		let layer = st.regions[2];
+		let mut float = None;
+		for &kid in ui.children(layer) {
+			let b = ui.box_size(kid);
+			if b.w <= 0.0 || b.h <= 0.0 {
+				continue;
+			}
+			let anchored = ui.has_class(kid, "sf-overlay")
+				&& (ui.has_class(kid, "at-caret") || ui.has_class(kid, "at-node"));
+			let Some(card) = anchored
+				.then(|| st.nodes.values().find(|m| m.el == kid))
+				.flatten()
+				.and_then(|m| kinds::overlay::anchored(&st, ui, m, layer))
+			else {
+				return Some(Float::Sheet);
+			};
+			float = Some(card.over(float));
+		}
+		float
+	}
+
 	/// Closes the open popovers (Escape), as their own button does; whether
 	/// any closed.
 	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {

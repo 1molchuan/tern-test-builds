@@ -64,6 +64,66 @@ impl Grid {
 		self.dock.slot = slot;
 	}
 
+	/// Shows only the pane's top `h` px, or all of it with `None`: a card
+	/// shorter than its pane, growing with its content (the quick
+	/// terminal's Summon), so that the terminal keeps its rows as the card
+	/// grows. The dock and the viewport end that high, and a seated slot
+	/// stays where its block puts it instead of lifting to the pane's
+	/// middle. True when that moved what shows by half a px or more: the
+	/// grid lays out again on its next [`Grid::draw`].
+	pub fn set_shown(&mut self, h: Option<f32>) -> bool {
+		let moved = match (self.dock.shown, h) {
+			(Some(was), Some(now)) => (was - now).abs() >= 0.5,
+			(was, now) => was.is_some() != now.is_some(),
+		};
+		self.dock.shown = h;
+		moved
+	}
+
+	/// The pane's px below what shows of it ([`Grid::set_shown`]).
+	pub(super) fn cut<A: 'static>(&self, ui: &Ui<A>) -> f32 {
+		self
+			.dock
+			.shown
+			.map_or(0.0, |h| (ui.box_size(self.root).h - h).max(0.0))
+	}
+
+	/// How tall the pane must be to show the live surface's content as last
+	/// laid out ([`ContentFit`]): from its start, or from its last mark (a
+	/// chat's latest prompt), to its end, with the dock when it sits on
+	/// the pane's bottom and the paddings. `None` without a surface block.
+	pub fn content_fit<A: 'static>(&self, ui: &Ui<A>) -> Option<ContentFit> {
+		if self.surfaces.blocks.is_empty() {
+			return None;
+		}
+		let seated = self.dock.seat.is_some();
+		let dock = if seated {
+			0.0
+		} else {
+			ui.box_size(self.dock.el).h
+		};
+		let pad = 2.0f32.mul_add(self.options.padding.y, dock);
+		let total = self.view.layout.total();
+		let (mut marks, mut last) = (0usize, None::<f64>);
+		for block in &self.surfaces.blocks {
+			let Some(y) = self.block_y(block.key) else {
+				continue;
+			};
+			for mark in &block.marks {
+				let top = y + f64::from(mark.top);
+				marks += 1;
+				last = Some(last.map_or(top, |l| l.max(top)));
+			}
+		}
+		let latest = last.map_or(total, |y| total - y.clamp(0.0, total));
+		Some(ContentFit {
+			whole: px(total) + pad,
+			latest: px(latest) + pad,
+			marks,
+			seated,
+		})
+	}
+
 	/// Whether the dock sits where the slot as laid out wants it
 	/// ([`Grid::seat_for`]).
 	pub(super) fn seat_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
@@ -104,13 +164,20 @@ impl Grid {
 			.map_or(0.0, |s| s.lift);
 		let py = self.options.padding.y;
 		let pane = ui.box_size(self.root).h;
+		let cut = self.cut(ui);
 		// Both as they would lie without the lift, in the pane's px.
 		let mid = ui.offset_in(slot, self.root)[1] + ui.box_size(slot).h / 2.0 - lifted;
 		let end = ui.offset_in(block.el, self.root)[1] + ui.box_size(block.el).h - lifted;
-		let lift = (pane / 2.0 - mid).min(pane - py - end).max(0.0).round();
+		// What shows of the pane follows the content ([`Grid::set_shown`]):
+		// there is no middle to lift the slot to.
+		let lift = if self.dock.shown.is_some() {
+			0.0
+		} else {
+			(pane / 2.0 - mid).min(pane - py - end).max(0.0).round()
+		};
 		let top = mid + lift - dock / 2.0;
-		let bottom = (pane - top - dock).min(pane - py - dock).max(py).round();
-		let cramped = ui.box_size(block.el).h - lifted > pane - 2.0 * py + 0.5;
+		let bottom = (pane - top - dock).min(pane - py - dock).max(py + cut).round();
+		let cramped = ui.box_size(block.el).h - lifted > pane - cut - 2.0 * py + 0.5;
 		Some(Seat { block: block.el, lift, dock, bottom, cramped })
 	}
 
@@ -120,14 +187,18 @@ impl Grid {
 	/// go, they lose them, and the sheet's transitions glide them back.
 	pub(super) fn place_seat<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let want = self.seat_for(ui, ui.box_size(self.dock.el).h);
+		let cut = self.cut(ui).round();
 		let same = match (want, self.dock.seat) {
 			(None, None) => true,
 			(Some(want), Some(seat)) => !seat.moved(want),
 			_ => false,
 		};
-		if same {
+		if same && cut == self.dock.cut {
 			return;
 		}
+		// Unseated, the dock stands on what shows of the pane, over its
+		// hidden foot ([`Grid::set_shown`]), glued to it (`.raised`).
+		let raised = if want.is_some() { 0.0 } else { cut };
 		if let Some(old) = self.dock.seat
 			&& want.is_none_or(|w| w.block != old.block)
 			&& ui.contains(old.block)
@@ -145,11 +216,23 @@ impl Grid {
 			ui.toggle_class(seat.block, "lifted", true);
 			ui.toggle_class(seat.block, "cramped", seat.cramped);
 			ui.style(self.dock.el).set(P::Bottom, seat.bottom);
+		} else if raised > 0.0 {
+			ui.style(self.dock.el)
+				.set(P::Bottom, self.options.padding.y + raised);
 		} else {
 			ui.style(self.dock.el).clear(P::Bottom);
 		}
 		ui.toggle_class(self.dock.el, "seated", want.is_some());
+		ui.toggle_class(self.dock.el, "raised", raised > 0.0);
+		// Overlays place themselves in what shows of the pane: a card at the
+		// caret flips toward the room the card has, a sheet centers in it.
+		if cut > 0.0 {
+			ui.style(self.surfaces.layer).set(P::Bottom, cut);
+		} else {
+			ui.style(self.surfaces.layer).clear(P::Bottom);
+		}
 		self.dock.seat = want;
+		self.dock.cut = cut;
 	}
 
 	/// How the blocks lie under a dock `dock` px tall: under all of a
@@ -161,10 +244,19 @@ impl Grid {
 		if self.slotted(ui).is_some() {
 			// Seated over a slot (Grid::set_slot): the blocks end at the
 			// pane's bottom, nothing running on under the dock.
-			return Docked { h: dock, under: dock, fade: 0.0, floor: dock, bare: dock, docking };
+			return Docked {
+				h: dock,
+				under: dock,
+				fade: 0.0,
+				floor: dock,
+				bare: dock,
+				docking,
+				cut: 0.0,
+			};
 		}
+		let cut = self.cut(ui);
 		let Some(fade) = self.dock.underlap.filter(|_| dock > 0.0) else {
-			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking };
+			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking, cut };
 		};
 		let drawn = |&e: &NodeId| ui.contains(e) && ui.node(e).layout().has_box;
 		let top = |e: NodeId| ui.offset_in(e, self.dock.el)[1];
@@ -183,7 +275,7 @@ impl Grid {
 			.bare
 			.filter(drawn)
 			.map_or(floor, |b| top(b).clamp(0.0, floor));
-		Docked { h: dock, under, fade: fade.min(under), floor, bare, docking }
+		Docked { h: dock, under, fade: fade.min(under), floor, bare, docking, cut }
 	}
 
 	/// Ends the blocks `docked.under` px under the dock's top edge, draws
@@ -191,8 +283,8 @@ impl Grid {
 	/// for a first dock), and places the scrollbar's track and the back pill
 	/// for dock `docked`.
 	pub(super) fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
-		let Docked { h: dock, under, docking, .. } = docked;
-		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
+		let Docked { h: dock, under, docking, cut, .. } = docked;
+		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under + cut);
 		ui.style(self.surfaces.blocks_el).text(P::Bottom, &bottom);
 		let at_once = self.dock.docked.is_none();
 		self.dock.rise.toward(docked.rows(), ui.now, at_once);
@@ -200,14 +292,16 @@ impl Grid {
 		// The scrollbar's track ends above a flush dock; the empty value
 		// falls back to the sheet's.
 		let bar = if dock > 0.0 && docking == Docking::Flush {
-			format!("calc({dock}px + var(--tv-py, 0px) + {BAR_INSET}px)")
+			format!("calc({}px + var(--tv-py, 0px) + {BAR_INSET}px)", dock + cut)
+		} else if cut > 0.0 {
+			format!("calc({cut}px + var(--tv-py, 0px) + {BAR_INSET}px)")
 		} else {
 			String::new()
 		};
 		ui.style(self.track.bar).text(P::Bottom, &bar);
-		ui.style(self.pill.el).var("--tv-dock-h", Length::Px(dock));
+		ui.style(self.pill.el).var("--tv-dock-h", Length::Px(dock + cut));
 		if let Some(inline) = &self.fingers.inline {
-			ui.style(inline.step).var("--tv-dock-h", Length::Px(dock));
+			ui.style(inline.step).var("--tv-dock-h", Length::Px(dock + cut));
 		}
 	}
 
@@ -275,6 +369,7 @@ impl Docked {
 		(self.h - other.h).abs() >= 0.5
 			|| (self.under - other.under).abs() >= 0.5
 			|| (self.floor - other.floor).abs() >= 0.5
+			|| (self.cut - other.cut).abs() >= 0.5
 	}
 
 	/// How tall the rows floating over the floor are, past the fade the

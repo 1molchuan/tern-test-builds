@@ -435,6 +435,11 @@ pub struct Env<'a, A: 'static> {
 	/// The host is a phone shell (Tern's `html.tn-phone`): touch-sized rows,
 	/// sheets, and taps that apply at once.
 	pub phone:             bool,
+	/// The host's pane is a card that grows with what the chat shows (Tern's
+	/// quick terminal, Summon): `.sf-compact` on the regions. An empty
+	/// chat is its composer alone, omp's notices folded into a chip in its
+	/// bar ([`sync_notes`]); a conversation takes tighter spacing.
+	pub compact:           bool,
 	/// What the host calls the program (omp's session name, else its
 	/// command): the folded composer's caption ([`sync_caption`],
 	/// `.sf-caption`), except on a phone, whose top bar names it. Empty:
@@ -650,6 +655,42 @@ impl ChatWidth {
 			Self::Standard => None,
 			Self::Wide => Some("sf-width-wide"),
 			Self::Full => Some("sf-width-full"),
+		}
+	}
+}
+
+/// What floats over the pane in `layer` ([`View::floats`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Float {
+	/// A card anchored to a node or an editor's caret (the composer's
+	/// autocomplete), which [`kinds::overlay`] places on the side of its
+	/// anchor with more room: the anchor's top and bottom edges (px under
+	/// the pane's top) and the room the card takes beside it, whole (px).
+	Anchored {
+		/// The anchor's top edge.
+		top:    f32,
+		/// The anchor's bottom edge.
+		bottom: f32,
+		/// The card's natural height, its gap and its margin.
+		room:   f32,
+	},
+	/// A sheet, a panel, a picker or a page, which takes the pane.
+	Sheet,
+}
+
+impl Float {
+	/// Whichever of it and `other` asks more of the pane: a sheet, else the
+	/// card wanting more room.
+	#[must_use]
+	pub fn over(self, other: Option<Self>) -> Self {
+		match (self, other) {
+			(Self::Sheet, _) | (_, Some(Self::Sheet)) => Self::Sheet,
+			(Self::Anchored { room, .. }, Some(o @ Self::Anchored { room: most, .. }))
+				if most >= room =>
+			{
+				o
+			},
+			_ => self,
 		}
 	}
 }
@@ -1545,6 +1586,8 @@ pub(crate) struct Look {
 	intro:            Intro,
 	/// [`Env::settings_window`] the DOM was drawn with.
 	settings_window:  bool,
+	/// [`Env::compact`] the DOM was drawn with.
+	compact:          bool,
 	/// [`Env::run_code`] the DOM was drawn with.
 	run_code:         bool,
 	/// [`Env::native_output`] the DOM was drawn with.
@@ -1632,6 +1675,12 @@ pub(crate) struct Composer {
 	/// The tag chips in the composer bar ([`sync_tags`]), while drawn, and
 	/// the tags they show.
 	tags:           Option<(NodeId, Tagged)>,
+	/// The chip omp's notices fold into in a compact host's empty chat
+	/// ([`sync_notes`]), while drawn, and the hash of the notices it shows.
+	notes:          Option<(NodeId, u64)>,
+	/// The vendor's logo in the model chip of a compact host
+	/// ([`sync_provider`]), while drawn, and the logo it shows.
+	provider:       Option<(NodeId, Icon)>,
 	/// The transcript shows only its opening ([`opening`]) in a chat style
 	/// whose composer floats, the live inline surface's (`.sf-fresh` on the
 	/// regions): the composer waits in the pane's middle ([`View::slot`]).

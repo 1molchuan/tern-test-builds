@@ -1055,6 +1055,193 @@ pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	changed
 }
 
+/// Folds omp's notices (`main`'s `omp.notice.*` rows: a startup warning, an
+/// update) into a `div.sf-deco.sf-notes` chip in the composer bar while a
+/// compact host's chat is empty ([`Env::compact`], [`Composer::fresh`]),
+/// right after omp's facts: the first notice's icon and, past one, their
+/// count, their text its tooltip. A click shows them under the composer
+/// (`.sf-notes-open` on `main`, `.on` on the chip) or folds them again.
+/// Nowhere otherwise. True when the DOM changed.
+pub(super) fn sync_notes<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let main = cx.st.regions[0];
+	let notes = if cx.env.compact && cx.st.composer.fresh {
+		notices(cx.doc())
+	} else {
+		Vec::new()
+	};
+	let host = (!notes.is_empty())
+		.then(|| composer_node(cx.st, cx.doc()))
+		.flatten()
+		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
+		.and_then(|extras| Some((cx.ui.parent(extras)?, extras)));
+	let old = cx
+		.st
+		.composer
+		.notes
+		.take()
+		.filter(|(el, _)| cx.ui.contains(*el));
+	let Some((host, extras)) = host else {
+		cx.ui.toggle_class(main, "sf-notes-open", false);
+		let Some((el, _)) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let mut changed = false;
+	let (el, drawn) = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-notes");
+		cx.ui.set_attr(el, "role", "button");
+		cx.ui.set_attr(el, "aria-expanded", "false");
+		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+			ev.stop();
+			let main = st.regions[0];
+			let open = !ui.has_class(main, "sf-notes-open");
+			ui.toggle_class(main, "sf-notes-open", open);
+			ui.toggle_class(el, "on", open);
+			ui.set_attr(el, "aria-expanded", if open { "true" } else { "false" });
+		});
+		(el, 0)
+	});
+	let kids = cx.ui.children(host);
+	let after = kids.iter().position(|&k| k == extras);
+	let placed = after.is_some_and(|i| kids.get(i + 1) == Some(&el));
+	if !placed {
+		let before = after.and_then(|i| kids.get(i + 1).copied()).filter(|&k| k != el);
+		cx.ui.insert_before(host, el, before);
+		changed = true;
+	}
+	let mut h = stencil_hash::hasher();
+	notes.hash(&mut h);
+	let hash = h.finish();
+	if hash != drawn {
+		draw_notes(cx.ui, el, &notes);
+		changed = true;
+	}
+	cx.st.composer.notes = Some((el, hash));
+	changed
+}
+
+/// Puts the logo of the vendor that makes the composer's model
+/// ([`Icon::of_model`] of the model chip's name) in the chip, before its
+/// name, as a `span.sf-deco.sf-provider` named by the model, in a compact
+/// host ([`Env::compact`]), whose sheet shows it in place of omp's model
+/// icon. Nowhere otherwise, or for a vendor without a logo. True when the
+/// DOM changed.
+pub(super) fn sync_provider<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
+	let found = cx
+		.env
+		.compact
+		.then(|| composer_node(cx.st, doc))
+		.flatten()
+		.and_then(|col| find(doc, col, |n| part::composer(n) == Some("model")))
+		.and_then(|chip| {
+			let name = find(doc, chip, |n| n.kind() == Kind::Text)?;
+			let model = text::plain(&Props(name.props()).spans_or_text());
+			let logo = Icon::of_model(&model)?;
+			let el = cx.st.nodes.get(chip.id())?.el;
+			let before = cx.st.nodes.get(name.id())?.el;
+			Some((el, before, logo, model))
+		});
+	let old = cx
+		.st
+		.composer
+		.provider
+		.take()
+		.filter(|(el, _)| cx.ui.contains(*el));
+	let Some((chip, before, logo, model)) = found.filter(|f| cx.ui.parent(f.1) == Some(f.0)) else {
+		let Some((el, _)) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let mut changed = false;
+	let (el, drawn) = old.map_or_else(
+		|| {
+			let el = cx.ui.create(Tag::Span);
+			cx.ui.add_class(el, "sf-deco");
+			cx.ui.add_class(el, "sf-provider");
+			(el, None)
+		},
+		|(el, logo)| (el, Some(logo)),
+	);
+	let kids = cx.ui.children(chip);
+	let placed = kids
+		.iter()
+		.position(|&k| k == el)
+		.is_some_and(|i| kids.get(i + 1) == Some(&before));
+	if !placed {
+		cx.ui.insert_before(chip, el, Some(before));
+		changed = true;
+	}
+	if drawn != Some(logo) {
+		cx.ui.clear_children(el);
+		chips::append_icon(cx.ui, el, logo);
+		changed = true;
+	}
+	cx.ui.set_attr(el, "title", model);
+	cx.st.composer.provider = Some((el, logo));
+	changed
+}
+
+/// omp's notices in `doc`'s `main`, in order: each row's icon name and
+/// tone (its first icon's) and its text.
+fn notices(doc: &Document) -> Vec<(Option<String>, Option<String>, String)> {
+	let Some(main) = doc.get("main") else {
+		return Vec::new();
+	};
+	doc.children(main)
+		.filter(|n| Props(n.props()).str("role").is_some_and(|r| r.starts_with("omp.notice.")))
+		.map(|row| {
+			let icon = doc.children(row).find(|k| k.kind() == Kind::Icon);
+			let p = icon.map(|i| Props(i.props()));
+			let text = doc
+				.children(row)
+				.filter(|k| k.kind() == Kind::Text)
+				.map(|k| text::plain(&Props(k.props()).spans_or_text()))
+				.collect::<Vec<_>>()
+				.join(" ");
+			(
+				p.and_then(|p| p.str("name")).map(str::to_owned),
+				p.and_then(Props::tone).map(str::to_owned),
+				text,
+			)
+		})
+		.collect()
+}
+
+/// Fills notices chip `el` with `notes` ([`sync_notes`]).
+fn draw_notes<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	notes: &[(Option<String>, Option<String>, String)],
+) {
+	ui.clear_children(el);
+	let Some((icon, tone, _)) = notes.first() else {
+		return;
+	};
+	let icon = icon.as_deref().and_then(crate::icons::named).unwrap_or(Icon::Info);
+	chips::append_icon(ui, el, icon);
+	match tone {
+		Some(tone) => ui.set_attr(el, "data-tone", tone.clone()),
+		None => ui.remove_attr(el, "data-tone"),
+	}
+	if notes.len() > 1 {
+		let n = ui.create(Tag::Span);
+		ui.append_text(n, notes.len().format_into(&mut std::fmt::NumBuffer::new()));
+		ui.append(el, n);
+	}
+	let text: Vec<&str> = notes.iter().map(|(_, _, t)| t.as_str()).collect();
+	ui.set_attr(el, "title", text.join("\n"));
+	ui.set_attr(el, "aria-label", tr!("view_composer.notices", count = notes.len()));
+}
+
 /// Fills tags chip `el` with `tags` ([`sync_tags`]).
 fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 	ui.clear_children(el);

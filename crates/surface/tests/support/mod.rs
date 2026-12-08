@@ -285,6 +285,7 @@ impl Pane {
 			fold_unfocused:    self.fold,
 			window_focused:    self.window,
 			phone:             self.phone,
+			compact:           false,
 			caption:           &self.caption,
 			place:             Place {
 				label: &self.place.0,

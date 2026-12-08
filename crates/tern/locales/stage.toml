@@ -36315,6 +36315,9 @@ vi = "Không thể giữ nó dưới dạng thẻ"
 zh-Hans = "无法保留为标签页"
 zh-Hant = "無法保留為分頁"
 
+[stage.quick.earlier]
+en = "{count} earlier"
+
 [stage.quick.its_program_ended_follows_tmux_or_the]
 en = "Its program ended, follows tmux, or the session daemon needs a restart"
 ar = "انتهى برنامج الطرفية، أو أنها تابعة لـ tmux، أو تحتاج خدمة الجلسات إلى إعادة التشغيل"
@@ -36539,6 +36542,9 @@ ur = "فوری ٹرمینل"
 vi = "Terminal nhanh"
 zh-Hans = "快捷终端"
 zh-Hant = "快捷終端機"
+
+[stage.quick.show_the_whole_chat]
+en = "Show the whole chat"
 
 [stage.quicklook.a_peek_is_read_only_open_it]
 en = "A peek is read-only: open it to edit  ⏎"

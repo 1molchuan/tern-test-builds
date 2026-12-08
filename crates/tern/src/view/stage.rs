@@ -953,6 +953,33 @@ impl Stage {
 		}
 	}
 
+	/// Shows only the top `h` px of pane `id`, or all of it with `None`
+	/// ([`Grid::set_shown`]: the quick terminal's Summon card, shorter than
+	/// the pane its chat runs in). A move fits the pane again this frame.
+	/// True when it moved.
+	pub fn show_top(&mut self, id: u64, h: Option<f32>) -> bool {
+		let Some(&at) = self.pane_index.get(&id) else {
+			return false;
+		};
+		let view = &mut self.panes[at];
+		let moved = view.body.grid_mut().is_some_and(|g| g.set_shown(h));
+		if moved {
+			view.surfaces.clear_fit();
+		}
+		moved
+	}
+
+	/// What pane `id`'s program shows over it: an omp picker or panel, or a
+	/// card anchored in it such as the composer's autocomplete
+	/// ([`super::surface::Views::floats`]).
+	pub fn floats(
+		&self,
+		ui: &stencil_ui::Ui<Tern>,
+		id: u64,
+	) -> Option<stencil_surface::Float> {
+		self.pane(id).and_then(|v| v.surfaces.floats(ui))
+	}
+
 	/// Pane `id`'s caret (viewport px): its program's focused surface
 	/// editor's (omp's composer, drawn natively while the program hides the
 	/// terminal cursor), else the terminal cursor's cell; `None` while

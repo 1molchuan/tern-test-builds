@@ -21,7 +21,10 @@ impl Grid {
 				.iter()
 				.filter_map(|&(_, key)| self.surfaces.blocks.iter().find(|b| b.key == key))
 				.all(|b| held(b.el, b.height))
-			&& self.dock.docked.is_none_or(|d| held(self.dock.el, d.h))
+			&& self
+				.dock
+				.docked
+				.is_none_or(|d| held(self.dock.el, d.h) && (d.cut - self.cut(ui)).abs() < 0.5)
 			&& self.anchor_held(ui)
 			&& self.seat_held(ui)
 	}
@@ -148,7 +151,7 @@ impl Grid {
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
 		let floor = if dock > 0.0 {
-			f64::from(ui.box_size(self.root).h - 2.0 * self.options.padding.y)
+			f64::from(ui.box_size(self.root).h - self.cut(ui) - 2.0 * self.options.padding.y)
 		} else {
 			segments::rows(rows) * row_h
 		};

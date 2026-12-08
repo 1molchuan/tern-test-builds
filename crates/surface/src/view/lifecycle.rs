@@ -298,10 +298,12 @@ impl View {
 		if st.look.chat != env.chat
 			|| st.look.chat_width != env.chat_width
 			|| st.look.settings_window != env.settings_window
+			|| st.look.compact != env.compact
 		{
 			st.look.chat = env.chat;
 			st.look.chat_width = env.chat_width;
 			st.look.settings_window = env.settings_window;
+			st.look.compact = env.compact;
 			st.look.force = true;
 			changed = true;
 		}
@@ -345,6 +347,7 @@ impl View {
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
 			ui.toggle_class(el, "sf-wrap-code", env.wrap_code);
 			ui.toggle_class(el, "sf-fresh", st.composer.fresh);
+			ui.toggle_class(el, "sf-compact", env.compact);
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
@@ -447,6 +450,8 @@ impl View {
 		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
 		decos |= sync_tags(&mut cx);
+		decos |= sync_notes(&mut cx);
+		decos |= sync_provider(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.

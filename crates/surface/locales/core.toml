@@ -9315,6 +9315,9 @@ vi = "Mô hình và mức độ suy nghĩ; thay đổi chúng sau khi câu hỏi
 zh-Hans = "模型和推理强度；请在问题得到回答后再调整"
 zh-Hant = "模型和推理強度；請在問題得到回答後再調整"
 
+[view_composer.notices]
+en = "{count, plural, one {{count} notice from omp} other {{count} notices from omp}}"
+
 [view_composer.open_in_editor]
 en = "Open in editor"
 ar = "فتح في المحرّر"

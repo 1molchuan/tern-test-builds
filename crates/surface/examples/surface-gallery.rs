@@ -129,6 +129,7 @@ fn main() {
 				fold_unfocused: true,
 				window_focused: true,
 				phone: false,
+				compact: false,
 				caption: "",
 				place: Place::default(),
 				tags: Tags::default(),

@@ -266,6 +266,9 @@ pub struct Cx {
 	pub window_focused:    bool,
 	/// The phone shell ([`stencil_surface::Env::phone`]).
 	pub phone:             bool,
+	/// The quick terminal's Summon card, which grows with its chat
+	/// ([`stencil_surface::Env::compact`], [`super::quick::compact`]).
+	pub compact:           bool,
 	/// The window is the touch-first phone client at any width (a phone,
 	/// a tablet, [`super::phone::client`]): its chats' composers offer +
 	/// ([`PaneCx::attach`]), its keyboard having no paste of a photo or a
@@ -317,6 +320,7 @@ impl Cx {
 			native_output: app.session.settings.command_lenses,
 			window_focused: app.session.window_focused,
 			phone: super::phone::on(app),
+			compact: super::quick::compact(app),
 			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
 			routes: routes(&app.session),
@@ -728,9 +732,11 @@ fn env<'a>(
 		intro: cx.intro.unwrap_or_else(|| random_intro(pane.id)),
 		settings_window: cx.settings_window,
 		focused: pane.focused,
-		fold_unfocused: cx.fold_unfocused,
+		// Summon's card is its chat: it never folds it into a pill.
+		fold_unfocused: cx.fold_unfocused && !cx.compact,
 		window_focused: cx.window_focused,
 		phone: cx.phone,
+		compact: cx.compact,
 		caption: pane.caption,
 		place: pane.place.map_or_default(|p| stencil_surface::Place {
 			label: &p.label,
@@ -1908,6 +1914,7 @@ impl Cx {
 			self.native_output,
 			self.window_focused,
 			self.phone,
+			self.compact,
 			self.touch_client,
 		]
 		.hash(&mut hash);
@@ -1928,6 +1935,17 @@ impl Cx {
 }
 
 impl Views {
+	/// What floats over the pane in the views' layers: a sheet when one
+	/// does, else the anchored card wanting the most room
+	/// ([`stencil_surface::View::floats`]).
+	pub(super) fn floats(&self, ui: &Ui<Tern>) -> Option<stencil_surface::Float> {
+		self
+			.mounted
+			.iter()
+			.filter_map(|m| m.view.floats(ui))
+			.fold(None, |most, f| Some(f.over(most)))
+	}
+
 	/// Reuses a settled fit only while both its frame inputs and local view
 	/// work are unchanged. The latter may be queued without a DOM write.
 	pub(super) fn reuse_fit(

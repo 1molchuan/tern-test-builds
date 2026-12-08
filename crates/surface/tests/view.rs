@@ -7144,6 +7144,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		fold_unfocused:    true,
 		window_focused:    true,
 		phone:             false,
+		compact:           false,
 		caption:           "",
 		place:             Place::default(),
 		tags:              Tags::default(),

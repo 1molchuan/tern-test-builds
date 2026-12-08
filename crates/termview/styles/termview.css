@@ -182,9 +182,11 @@
 	max-height: calc(100% - 2 * var(--tv-py, 0px));
 	cursor: auto;
 	/* let go of a slot (Grid::set_slot), it glides from there back down to the bottom;
-	   seated, it follows the slot at once */
+	   seated, it follows the slot at once, and standing over a hidden foot (Grid::set_shown,
+	   .raised) it rides the edge of what shows as that moves */
 	transition: bottom 0.6s spring(600ms, 0.12);
-	&.seated {
+	&.seated,
+	&.raised {
 		transition: none;
 	}
 }

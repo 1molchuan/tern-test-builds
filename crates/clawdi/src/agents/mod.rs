@@ -134,36 +134,11 @@ impl AgentProvider {
 		}
 	}
 
-	/// Best-effort model vendor, preferring the model name over its host.
+	/// Best-effort model vendor, preferring the model name over its host
+	/// ([`Icon::of_model`]).
 	pub fn from_model(model: &str) -> Option<Self> {
-		let id = model.to_ascii_lowercase();
-		fn identify(id: &str) -> Option<AgentProvider> {
-			let has = |tokens: &[&str]| tokens.iter().any(|token| id.contains(token));
-			if has(&["anthropic", "claude", "sonnet", "opus", "haiku"]) {
-				Some(AgentProvider::Anthropic)
-			} else if has(&["deepseek"]) {
-				Some(AgentProvider::DeepSeek)
-			} else if has(&["qwen", "alibaba", "dashscope"]) {
-				Some(AgentProvider::Qwen)
-			} else if has(&["gemini", "gemma", "google"]) {
-				Some(AgentProvider::Google)
-			} else if has(&["z.ai", "z-ai", "zai", "zhipu", "glm"]) {
-				Some(AgentProvider::Zai)
-			} else if has(&["kimi", "moonshot"]) {
-				Some(AgentProvider::Kimi)
-			} else if has(&["grok", "xai", "x-ai"]) {
-				Some(AgentProvider::Xai)
-			} else if has(&["mistral", "codestral", "devstral", "ministral", "pixtral", "magistral"]) {
-				Some(AgentProvider::Mistral)
-			} else if has(&["minimax"]) {
-				Some(AgentProvider::MiniMax)
-			} else if has(&["openai", "gpt", "codex"]) {
-				Some(AgentProvider::OpenAi)
-			} else {
-				None
-			}
-		}
-		identify(id.rsplit('/').next().unwrap_or(&id)).or_else(|| identify(&id))
+		let logo = Icon::of_model(model)?;
+		Self::ALL.into_iter().find(|p| p.icon() == logo)
 	}
 }
 

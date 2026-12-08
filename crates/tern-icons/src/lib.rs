@@ -10,6 +10,8 @@
 
 include!(concat!(env!("OUT_DIR"), "/Icon.rs"));
 
+mod model;
+
 #[cfg(test)]
 mod tests {
 	use std::sync::Arc;

@@ -4,6 +4,12 @@
 use super::*;
 
 impl Grid {
+	/// Whether the view keeps to the content's end (tail-locked): false
+	/// once scrolled back from it, until it comes back.
+	pub const fn follows(&self) -> bool {
+		self.view.pos.follow
+	}
+
 	/// Scrolls the view to content y `s` (clamped) as the user asked,
 	/// ending any glide: tail-locked when it reaches the end.
 	pub(super) fn scroll_to<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, s: f64) {

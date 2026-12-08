@@ -39,10 +39,12 @@ versions (`src/changelog.rs`).
 - The Files pane's header shows fewer buttons: New file (⌘N) and Collapse all (⌘←) are in its ⋯ menu
 - Markdown tables with paragraphs in several columns show those columns under each row, labeled by their headings, instead of squeezing them side by side; click a row's first cell to fold them
 - Markdown tables too wide to read scroll sideways with their first column kept in place, fading at the edge while columns are hidden, instead of squeezing every column to a few words a line
+- The quick terminal is one card with one edge: with Islands, its pane no longer draws a second border inside the window, and Keep as a tab and Clear sit inside the card
 
 #### omp & agent chats
 
 - Fold work is on by default: an agent's tool calls and thoughts group under "Worked for …", one line per step; turn it off in Settings › Agents › Chat or the palette to see every call in full
+- **Compact omp in the quick terminal**: in its Summon style, a new chat is just its composer, with omp's mark, the welcome animation and the context line along the top, and its notices in a chip; a conversation shows your latest prompt and its reply, growing as it streams, with a pill at the top that brings back the earlier ones
 
 #### iOS & Android
 

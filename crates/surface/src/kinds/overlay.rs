@@ -54,7 +54,7 @@ use stencil_math::Size;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag,
+	HasUi, InlineStyle, NodeId, Tag, Ui,
 	css::Property as P,
 	gfx,
 	placement::{Side, place},
@@ -65,7 +65,7 @@ use crate::{
 	kinds::{chips, mention_phone, panels_phone, phone_sheet},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Output, Pass},
+	view::{Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// Roles of omp's read-only panel sheets, which a press outside their card
@@ -521,6 +521,32 @@ fn sheet_icon(role: &str) -> Option<Icon> {
 		_ => return None,
 	};
 	icons::named(name)
+}
+
+/// Where node- or caret-anchored overlay `m` stands in `layer` and the room
+/// its card takes beside its anchor, whole ([`crate::Float::Anchored`]):
+/// the anchor's top and bottom edges (px under the layer's top) and the
+/// card's natural height with the gap and the margin, as [`fit`] places it.
+/// `None` for another overlay, or one whose anchor is not drawn.
+pub(crate) fn anchored<A: 'static>(
+	st: &State,
+	ui: &Ui<A>,
+	m: &Mounted,
+	layer: NodeId,
+) -> Option<crate::Float> {
+	let o = m.get::<Ov>()?;
+	let (card, body) = (o.card?, o.body?);
+	let target = match &o.anchor {
+		Some(Anchor::Node { id, .. }) => st.nodes.get(id).map(|n| n.el),
+		Some(Anchor::Caret(id)) => st.nodes.get(id).and_then(|n| n.caret),
+		_ => None,
+	}
+	.filter(|&t| ui.contains(t) && ui.node(t).layout().has_box)?;
+	let top = ui.offset_in(target, layer)[1];
+	let bottom = top + ui.box_size(target).h;
+	let natural = ui.box_size(card).h - ui.client_size(body).h + ui.scroll_size(body).h;
+	let room = (GAP + MARGIN).mul_add(st.zoom, natural);
+	Some(crate::Float::Anchored { top, bottom, room })
 }
 
 /// Places a node- or caret-anchored card beside its anchor (layout is up

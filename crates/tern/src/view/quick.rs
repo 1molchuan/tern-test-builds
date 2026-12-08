@@ -31,6 +31,15 @@
 //!   more than its prompt, its foot names Keep as a tab ([`keep`]) and Clear,
 //!   which takes it back to one line.
 //!
+//!   A chat alone in it (omp's) draws compact ([`compact`]) and sizes the
+//!   card the same way ([`chat_height`]): empty, the card is its composer;
+//!   talking, it shows the latest exchange, earlier prompts folded behind a
+//!   pill at its top that shows them all ([`unfold`], as scrolling back does)
+//!   until the next prompt. The grid shows only the card's height of its
+//!   pane, its composer riding the card's foot ([`Grid::set_shown`]).
+//!
+//! The window is the card: a lone pane wears no card of its own in it.
+//!
 //! On macOS it unrolls from its top edge and rolls back up (`quick.css`),
 //! the window's vibrancy clipped to the same shape (Reel's popup does the
 //! same); elsewhere it shows and hides at once.
@@ -41,10 +50,13 @@
 use stencil_i18n::tr;
 use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2, WindowOptions};
 use stencil_term::Prompt;
+use stencil_surface::Float;
+use stencil_termview::{ContentFit, Grid};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, ui};
 
 use super::{Tern, commands::Command, keymap};
-use crate::settings::QuickStyle;
+use crate::{layout::Node, settings::QuickStyle};
 
 /// The control protocol's `target` name of the quick terminal's window.
 pub const TARGET: &str = "quick";
@@ -74,6 +86,11 @@ pub const MIN_KEPT: (u32, u32) = (320, 120);
 /// How fast Summon's height follows its content: the time constant of its
 /// exponential ease (ms).
 const EASE_MS: f64 = 45.0;
+/// Over a chat's latest exchange, the room Summon's card keeps for the
+/// earlier pill (`quick.css`'s `#tn-quick-earlier`, points).
+const EARLIER_ROOM: f32 = 28.0;
+/// Over a chat's first exchange, the room Summon's card keeps (points).
+const LEAD: f32 = 4.0;
 
 /// The quick terminal's side of its window's document ([`Tern::quick`]).
 #[derive(Default)]
@@ -104,6 +121,24 @@ pub struct Quick {
 	target: f32,
 	/// Summon: its foot shows.
 	footed: bool,
+	/// Summon: its chat shows its whole transcript rather than its latest
+	/// exchange (the earlier pill pressed, or the chat scrolled back), until
+	/// its next prompt.
+	unfolded: bool,
+	/// Summon: the prompts its chat had at the last tick; one more folds it
+	/// again.
+	prompts: usize,
+	/// Summon: its chat's earlier prompts the pill names (0: no pill).
+	earlier: usize,
+	/// Summon: its lone pane is a chat in conversation, whose Keep as a tab
+	/// and Clear float at the card's corner instead of its foot.
+	talking: bool,
+	/// Summon: the pane whose grid shows only the card's height of it
+	/// ([`show_top`]).
+	topped: Option<u64>,
+	/// Staged for scenarios ([`stage`]): no window follows the card, so the
+	/// document clips itself to it (`html.tn-quick-staged`).
+	staged: bool,
 	/// Document time of the last ease step (ms).
 	eased:  Option<f64>,
 	/// Stage geometry used by the last Summon measurement.
@@ -113,6 +148,17 @@ pub struct Quick {
 	clip:   Option<(Rect, f64)>,
 	/// Summon's foot.
 	foot:   Option<Foot>,
+	/// Summon's earlier pill.
+	pill:   Option<Pill>,
+}
+
+/// Summon's earlier pill: over a chat's latest exchange, it names the
+/// prompts before it and shows them all ([`unfold`]).
+struct Pill {
+	/// Its label.
+	label: NodeId,
+	/// The count it reads.
+	read:  usize,
 }
 
 /// Summon's foot: what its keys are.
@@ -156,8 +202,8 @@ pub fn options() -> WindowOptions {
 	}
 }
 
-/// Makes window `app` the quick terminal: its state, Summon's foot and a
-/// Files pane of its own, hidden.
+/// Makes window `app` the quick terminal: its state, Summon's foot and
+/// earlier pill, and a Files pane of its own, hidden.
 pub fn mount(app: &mut Tern) {
 	app.tree.own = Some(false);
 	let keep_keys = keymap::command_label(Command::KeepQuick, "cmd+enter");
@@ -168,16 +214,25 @@ pub fn mount(app: &mut Tern) {
 		<div id="tn-quick-foot" role="toolbar" aria-label={tr!("stage.quick.quick_terminal_2")}>
 			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.keep_this_terminal_as_a_tab_of")}
 				on:click={|app: &mut Tern, _: &mut Event| Command::KeepQuick.run(app)}>
-				{tr!("stage.quick.keep_tab")}<span ref=keep class="kbd">{keep_keys.as_str()}</span>
+				<i:tabs-h/><span class="tn-qf-lbl">{tr!("stage.quick.keep_tab")}</span>
+				<span ref=keep class="kbd">{keep_keys.as_str()}</span>
 			</button>
 			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.clear_the_screen_and_scrollback")}
 				on:click={|app: &mut Tern, _: &mut Event| Command::Clear.run(app)}>
-				{tr!("stage.quick.clear")}<span ref=clear class="kbd">{clear_keys.as_str()}</span>
+				<i:eraser/><span class="tn-qf-lbl">{tr!("stage.quick.clear")}</span>
+				<span ref=clear class="kbd">{clear_keys.as_str()}</span>
 			</button>
 		</div>
 	);
+	let pill = ui!(ui, body =>
+		<button id="tn-quick-earlier" title={tr!("stage.quick.show_the_whole_chat")}
+			on:click={|app: &mut Tern, ev: &mut Event| { ev.stop(); unfold(app); }}>
+			<i:arrow-up/><span ref=label></span>
+		</button>
+	);
 	app.desktop.quick = Some(Quick {
 		foot: Some(Foot { keep: foot.keep, clear: foot.clear, read: (keep_keys, clear_keys) }),
+		pill: Some(Pill { label: pill.label, read: 0 }),
 		..Quick::default()
 	});
 	sync_classes(app);
@@ -187,8 +242,9 @@ pub fn mount(app: &mut Tern) {
 /// windows).
 ///
 /// The classes follow its style (`tn-quick`, `tn-quick-drop` or
-/// `tn-quick-summon`, `tn-quick-foot` while Summon's foot shows), the
-/// foot's keycaps the keymap.
+/// `tn-quick-summon`, `tn-quick-foot` while Summon's foot shows,
+/// `tn-quick-earlier` while its earlier pill does, `tn-quick-staged` in
+/// scenarios), the foot's keycaps the keymap, the pill's label the count.
 pub fn sync_classes(app: &mut Tern) {
 	let Some(quick) = app.desktop.quick.as_mut() else {
 		return;
@@ -200,8 +256,22 @@ pub fn sync_classes(app: &mut Tern) {
 		.toggle_class(html, "tn-quick-drop", style == QuickStyle::Drop);
 	app.ui
 		.toggle_class(html, "tn-quick-summon", style == QuickStyle::Summon);
+	let summon = style == QuickStyle::Summon;
 	app.ui
-		.toggle_class(html, "tn-quick-foot", style == QuickStyle::Summon && quick.footed);
+		.toggle_class(html, "tn-quick-foot", summon && quick.footed);
+	app.ui
+		.toggle_class(html, "tn-quick-earlier", summon && quick.earlier > 0);
+	app.ui
+		.toggle_class(html, "tn-quick-chat", summon && quick.talking);
+	app.ui.toggle_class(html, "tn-quick-staged", quick.staged);
+	if let Some(pill) = &mut quick.pill
+		&& quick.earlier > 0
+		&& pill.read != quick.earlier
+	{
+		app.ui
+			.set_text(pill.label, &tr!("stage.quick.earlier", count = quick.earlier));
+		pill.read = quick.earlier;
+	}
 	if let Some(foot) = &mut quick.foot {
 		let read = (
 			keymap::command_label(Command::KeepQuick, "cmd+enter"),
@@ -368,7 +438,8 @@ fn show(app: &mut Tern, host: &Host, style: QuickStyle) {
 		let frame = match style {
 			QuickStyle::Drop => drop_frame(area, quick(app).size),
 			QuickStyle::Summon => {
-				let content = summon_content(app);
+				let chat = chat(app);
+				let content = summon_content(app, chat);
 				let q = quick_mut(app);
 				q.height = content.0;
 				q.target = content.0;
@@ -482,7 +553,9 @@ pub fn stage(app: &mut Tern, style: QuickStyle) {
 	let q = quick_mut(app);
 	q.shown = true;
 	q.hiding = false;
+	q.staged = true;
 	q.area = Some(Rect::from_origin_size(Vec2::ZERO, viewport));
+	sync_classes(app);
 	app.render();
 }
 
@@ -498,54 +571,216 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"shown": q.shown && !q.hiding,
 		"height": q.target,
 		"foot": q.footed,
+		"earlier": q.earlier,
+		"unfolded": q.unfolded,
 	})
 }
 
 /// Eases Summon's card toward the height its content wants, measured as
 /// the last frame laid it out; returns whether it needs another frame.
 pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
-	let Some(q) = app.desktop.quick.as_ref() else {
-		return false;
-	};
-	if !q.shown || q.hiding || app.session.settings.quick_style != QuickStyle::Summon {
+	if app.desktop.quick.is_none() {
 		return false;
 	}
-	let (target, footed) = summon_content(app);
+	if app.session.settings.quick_style != QuickStyle::Summon {
+		// Drop shows its panes whole.
+		return show_top(app, None);
+	}
+	let q = quick(app);
+	if !q.shown || q.hiding {
+		return false;
+	}
+	let chat = chat(app);
+	let earlier = fold(app, chat);
+	let (target, footed) = summon_content(app, chat);
+	let talking = chat.is_some_and(|c| !c.fit.seated);
 	let layout = app.ui.layout_revision(app.stage.root());
 	let q = quick_mut(app);
 	q.target = target;
 	q.layout = layout;
-	if q.footed != footed {
+	if q.footed != footed || q.earlier != earlier || q.talking != talking {
 		q.footed = footed;
+		q.earlier = earlier;
+		q.talking = talking;
 		sync_classes(app);
 	}
 	let q = quick_mut(app);
 	let dt = q.eased.map_or(16.0, |then| (now_ms - then).max(0.0));
 	q.eased = Some(now_ms);
 	let gap = q.target - q.height;
-	if gap.abs() < 0.5 {
+	let easing = gap.abs() >= 0.5;
+	if easing {
+		#[expect(clippy::cast_possible_truncation, reason = "a share of a pixel gap")]
+		let step = (1.0 - (-dt / EASE_MS).exp()) as f32;
+		q.height += gap * step;
+	} else {
 		q.height = q.target;
 		q.eased = None;
-		return false;
 	}
-	#[expect(clippy::cast_possible_truncation, reason = "a share of a pixel gap")]
-	let step = (1.0 - (-dt / EASE_MS).exp()) as f32;
-	q.height += gap * step;
-	true
+	let (height, staged) = (q.height, q.staged);
+	if staged {
+		let window = height + if footed { FOOT } else { 0.0 };
+		let html = app.ui.root();
+		app.ui
+			.style(html)
+			.var("--tn-quick-window", stencil_ui::css::Length::Px(window));
+	}
+	let topped = show_top(app, chat.map(|c| (c.id, height)));
+	easing || topped
+}
+
+/// A chat alone in Summon's card ([`chat`]).
+#[derive(Clone, Copy)]
+struct Chat {
+	/// Its pane.
+	id:      u64,
+	/// What it asks of the card, as its grid last laid it out.
+	fit:     ContentFit,
+	/// What floats over it: a picker or a panel, which takes the whole
+	/// card, or a card anchored in it (the composer's autocomplete), which
+	/// the card makes room for.
+	float:   Option<Float>,
+}
+
+/// The lone pane's chat ([`lone`]): a live surface owning it (omp's); `None`
+/// for a terminal or a full-screen program.
+fn chat(app: &Tern) -> Option<Chat> {
+	let id = lone(app)?;
+	let screen = app.session.pane(id)?.term.as_ref()?.screen();
+	if screen.alt_screen() || screen.owning_anchor().is_none() {
+		return None;
+	}
+	let fit = app.stage.grid(id)?.content_fit(&app.ui)?;
+	Some(Chat { id, fit, float: app.stage.floats(&app.ui, id) })
+}
+
+/// The pane Summon's card shows alone: its tab's only pane, or its zoomed
+/// one.
+fn lone(app: &Tern) -> Option<u64> {
+	let tab = app.session.tab()?;
+	if tab.zoomed {
+		return Some(tab.focus);
+	}
+	match tab.root {
+		Node::Leaf(id) => Some(id),
+		Node::Split(_) => None,
+	}
+}
+
+/// Whether window `app` is Summon's card around a lone pane, whose chat
+/// grows the card ([`chat_height`]) and draws compact
+/// ([`stencil_surface::Env::compact`]).
+pub fn compact(app: &Tern) -> bool {
+	app.desktop.quick.is_some()
+		&& app.session.settings.quick_style == QuickStyle::Summon
+		&& lone(app).is_some()
+}
+
+/// How tall Summon's card must be (points) for a chat that asks `fit`: an
+/// empty chat is its composer alone; a conversation shows its latest
+/// exchange, under the earlier pill once prompts came before it, or the
+/// whole transcript `unfolded`.
+fn chat_height(fit: ContentFit, unfolded: bool) -> f32 {
+	if fit.seated || unfolded || fit.marks == 0 {
+		return fit.whole;
+	}
+	let room = if fit.marks > 1 { EARLIER_ROOM } else { LEAD };
+	(fit.latest + room).min(fit.whole)
+}
+
+/// Folds Summon's chat back to its latest exchange at each new prompt,
+/// scrolled to its end, and unfolds it once its user scrolls back
+/// ([`Grid::follows`]); returns how many earlier prompts the pill names (0:
+/// none hidden).
+fn fold(app: &mut Tern, chat: Option<Chat>) -> usize {
+	let Some(Chat { id, fit, float }) = chat.filter(|c| !c.fit.seated) else {
+		let q = quick_mut(app);
+		q.prompts = 0;
+		q.unfolded = false;
+		return 0;
+	};
+	let follows = app.stage.grid(id).is_none_or(Grid::follows);
+	let q = quick_mut(app);
+	let asked = fit.marks > q.prompts;
+	q.prompts = fit.marks;
+	if asked && q.unfolded {
+		q.unfolded = false;
+		let Tern { ui, session, stage, .. } = app;
+		if let Some(grid) = stage.grid_mut(id)
+			&& let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut())
+		{
+			grid.scroll_to_end(ui, term);
+		}
+	} else if !q.unfolded && !follows {
+		q.unfolded = true;
+	}
+	let q = quick_mut(app);
+	let shown = chat_height(fit, q.unfolded);
+	if float.is_some() || q.unfolded || fit.marks < 2 || shown >= fit.whole - 0.5 {
+		0
+	} else {
+		fit.marks - 1
+	}
+}
+
+/// Shows the whole chat in Summon's card: its earlier prompts, as far as
+/// the card goes (the earlier pill).
+fn unfold(app: &mut Tern) {
+	if let Some(q) = app.desktop.quick.as_mut() {
+		q.unfolded = true;
+		q.earlier = 0;
+	}
+	sync_classes(app);
+	app.render();
+}
+
+/// Has the grid of the pane in `chat` show only the card's height of it, as
+/// `(pane, height)`, and every other pane whole ([`Stage::show_top`]).
+/// True when what a pane shows moved.
+///
+/// [`Stage::show_top`]: super::stage::Stage::show_top
+fn show_top(app: &mut Tern, chat: Option<(u64, f32)>) -> bool {
+	let Some(q) = app.desktop.quick.as_mut() else {
+		return false;
+	};
+	let was = std::mem::replace(&mut q.topped, chat.map(|(id, _)| id));
+	let mut moved = false;
+	if let Some(was) = was.filter(|&w| chat.is_none_or(|(id, _)| id != w)) {
+		moved |= app.stage.show_top(was, None);
+	}
+	if let Some((id, h)) = chat {
+		moved |= app.stage.show_top(id, Some(h));
+	}
+	moved
 }
 
 /// How tall Summon's card must be (points, its foot aside) to show what its
-/// tab's blocks show, and whether its foot shows: down
-/// to each terminal's cursor row, as far below as above its first row; the
-/// whole card for a full-screen program, a program showing its surface
-/// (omp's chat, its composer docked at the pane's foot), a block that is no
-/// terminal (or whose cells are not measured yet), a terminal scrolled back,
-/// and an overlay that needs the room. The foot shows once anything sits above
-/// a terminal's prompt (its shell's prompt mark, else the cursor's row).
-fn summon_content(app: &mut Tern) -> (f32, bool) {
+/// tab's blocks show, and whether its foot shows: a lone pane's `chat` as
+/// [`chat_height`] has it; down to each terminal's cursor row, as far below
+/// as above its first row; the whole card for a full-screen program, a
+/// program showing its surface beside other panes (or something over it), a
+/// block that is no terminal (or whose cells are not measured yet), a
+/// terminal scrolled back, and an overlay that needs the room. The foot shows
+/// once anything sits above a terminal's prompt (its shell's prompt mark,
+/// else the cursor's row); never for a chat, whose Keep as a tab and Clear
+/// float at the card's corner (`quick.css`).
+fn summon_content(app: &mut Tern, chat: Option<Chat>) -> (f32, bool) {
 	let max = quick(app).panel;
 	if crowded(app) {
-		return (max, true);
+		return (max, chat.is_none());
+	}
+	if let Some(Chat { fit, float, .. }) = chat {
+		let q = quick(app);
+		let content = chat_height(fit, q.unfolded);
+		let height = match float {
+			None => content,
+			Some(Float::Sheet) => max,
+			// Empty, the card opens under the composer's caret; talking, over
+			// the transcript above it, which the card shows more of.
+			Some(Float::Anchored { bottom, room, .. }) if fit.seated => content.max(bottom + room),
+			Some(Float::Anchored { top, room, .. }) => content.max(q.height + room - top),
+		};
+		return (height.clamp(MIN.h, max), false);
 	}
 	let Some(tab) = app.session.tab() else {
 		return (max, true);

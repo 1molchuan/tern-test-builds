@@ -129,8 +129,8 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
-		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
+		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Float, Hosts,
+		Intro, MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
 
@@ -200,4 +200,5 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("omp-phone-forms.css", "../styles/omp-phone-forms.css"),
 	sheet!("omp-chat-rewind.css", "../styles/omp-chat-rewind.css"),
 	sheet!("omp-chat-touch.css", "../styles/omp-chat-touch.css"),
+	sheet!("omp-compact.css", "../styles/omp-compact.css"),
 ];

@@ -1121,6 +1121,12 @@ struct Dock {
 	edge:     (String, String),
 	/// Content runs on under the dock: the edge shows ([`Grid::sync_edge`]).
 	edged:    bool,
+	/// How much of the pane shows, from its top (px, [`Grid::set_shown`]);
+	/// `None`: all of it.
+	shown:    Option<f32>,
+	/// The pane's hidden foot as last styled (px, [`Grid::place_seat`]): the
+	/// dock, unseated, stands on it and the overlay layer ends at it.
+	cut:      f32,
 }
 
 /// The overlay scrollbar: its fade, the marks' ticks and the turn rail.
@@ -1286,6 +1292,21 @@ pub struct Mark {
 	pub label: Rc<str>,
 }
 
+/// How tall the pane must be to show its live surface's content
+/// ([`Grid::content_fit`]), the dock and the paddings included.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContentFit {
+	/// All of it (px).
+	pub whole:   f32,
+	/// From its last mark on (px): a chat's latest prompt and what came of
+	/// it; `whole` without a mark.
+	pub latest:  f32,
+	/// Its marks ([`Grid::set_marks`]): a chat's prompts.
+	pub marks:   usize,
+	/// The dock sits over a slot in it ([`Grid::set_slot`]: an empty chat).
+	pub seated:  bool,
+}
+
 /// What one tick on the track shows.
 #[derive(Clone, Debug, PartialEq)]
 struct Tick {
@@ -1406,6 +1427,9 @@ struct Docked {
 	bare:    f32,
 	/// How it sits in the pane.
 	docking: Docking,
+	/// The pane's px hidden below what shows of it ([`Grid::set_shown`]):
+	/// the dock, the blocks' end and the track stand that much higher.
+	cut:     f32,
 }
 
 /// The dock seated over a slot in a surface block ([`Grid::set_slot`]), as

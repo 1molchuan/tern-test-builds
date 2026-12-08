@@ -703,6 +703,42 @@
 .sf-place-leaf {
 	flex: none;
 }
+/* notes: omp's notices folded into the bar of a compact host's empty chat (the view's deco after
+   the facts, composer.rs `sync_notes`): the first one's icon in its tone and, past one, their
+   count; a click opens them under the composer (`.on`) */
+.sf-notes {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 22px;
+	padding: 0 6px;
+	border-radius: 11px;
+	font: 500 11px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+	cursor: pointer;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+	> .ico {
+		width: 13px;
+		height: 13px;
+		color: var(--tc, var(--t3));
+	}
+	&:hover {
+		color: var(--t1);
+		background: var(--l1);
+		transition-duration: 0s;
+	}
+	&:active {
+		background: var(--l2);
+	}
+	&.on {
+		color: var(--t1);
+		background: rgb(from var(--tc, var(--t1)) r g b/12%);
+	}
+}
 /* tags: the host's facts about the session (the view's deco after the folder): the omp profile
    (omp's mark and its name, as omp's own status line tags its brand), the checkout (branch, counts,
    upstream distance) and the branch's pull request, a link. They go whole, after the folder
