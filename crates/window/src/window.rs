@@ -607,7 +607,7 @@ enum FrameSource {
 }
 
 /// A frame drawn while the surface held every drawable, waiting for one
-/// ([`DocWindow::present_held`]).
+/// ([`DocWindow::present_held`]); the next refresh's frame replaces it.
 struct Held {
 	/// Its timing so far; presenting completes it.
 	sample:  perf::Sample,
@@ -2101,17 +2101,26 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if !visible {
 			self.held = None;
 		}
-		if let Some(held) = self.held.take() {
-			if full {
+		// A frame still waiting when the next refresh comes is replaced by
+		// that refresh's frame, unless the document has nothing new to show
+		// (it waits on) or the frame carries native view geometry, which goes
+		// out with it. Skipping the refresh would leave the display without a
+		// new frame for it whenever the drawable comes back just after it, as
+		// it does while frames run a refresh deep.
+		let waiting = match self.held.take() {
+			Some(held) if !full => {
+				self.present_held(host, held);
+				return;
+			},
+			Some(held) if held.web => {
 				self.held = Some(held);
 				self.perf.deferred();
 				#[cfg(any(target_os = "macos", target_os = "ios"))]
 				host.request_frame_when_presentable();
-			} else {
-				self.present_held(host, held);
-			}
-			return;
-		}
+				return;
+			},
+			held => held,
+		};
 		let _frame = tracing::trace_span!("frame").entered();
 		self.flush_move(host);
 		self.scrolls.frame(time.now, time.target);
@@ -2280,6 +2289,16 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// even when nothing draws.
 			if let Some(due) = self.renderer.trim_fragments() {
 				host.request_frame_after(due.as_secs_f64());
+			}
+		}
+		if let Some(held) = waiting {
+			if drawn {
+				// Drawing this frame dropped it unshown.
+				self.perf.deferred();
+			} else {
+				self.held = Some(held);
+				#[cfg(any(target_os = "macos", target_os = "ios"))]
+				host.request_frame_when_presentable();
 			}
 		}
 		// Exports (`Ui::picture`) answer whether or not this frame painted:

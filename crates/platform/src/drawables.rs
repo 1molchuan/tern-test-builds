@@ -35,7 +35,7 @@ use objc2::{
 	sel,
 };
 use objc2_foundation::NSObject;
-use objc2_quartz_core::{CALayer, CAMetalLayer};
+use objc2_quartz_core::{CACurrentMediaTime, CALayer, CAMetalLayer};
 use parking_lot::Mutex;
 
 /// How long the count may stand still at the limit before it is no longer
@@ -110,17 +110,22 @@ impl Drawables {
 		}
 		let handler = self.presented.get_or_init(|| {
 			let count = Arc::clone(&self.held);
-			RcBlock::new(move |_: NonNull<AnyObject>| {
-				let waiter = {
+			let layer = Arc::as_ptr(&self.held).addr();
+			RcBlock::new(move |drawable: NonNull<AnyObject>| {
+				let (waiter, queued) = {
 					let mut held = count.lock();
 					held.queued = held.queued.saturating_sub(1);
 					held.progress = Instant::now();
 					let queued = held.queued;
-					held
+					let waiter = held
 						.waiter
 						.take_if(|(limit, _)| queued + 1 < *limit)
-						.map(|(_, waiter)| waiter)
+						.map(|(_, waiter)| waiter);
+					(waiter, queued)
 				};
+				if tracing::enabled!(tracing::Level::TRACE) {
+					shown(drawable, layer, queued);
+				}
 				if let Some(waiter) = waiter {
 					waiter();
 				}
@@ -132,6 +137,25 @@ impl Drawables {
 		// it and can call it from any thread: the only capture is mutex state.
 		let () = unsafe { msg_send![drawable, addPresentedHandler: &**handler] };
 	}
+}
+
+/// Traces when Core Animation showed `drawable` (its `presentedTime`):
+/// `ago_ms` before this event, or `dropped` when it never showed. Frame
+/// callbacks only see when frames were presented; this is what the display
+/// did with them. `layer` tells a window's layers apart, `queued` counts
+/// the drawables still presented and not shown.
+fn shown(drawable: NonNull<AnyObject>, layer: usize, queued: usize) {
+	// SAFETY: Metal calls the presented handler with the `id<MTLDrawable>`
+	// it was added to, alive for the call; `presentedTime` takes nothing and
+	// returns a `CFTimeInterval`.
+	let at: f64 = unsafe { msg_send![drawable.as_ref(), presentedTime] };
+	let dropped = at == 0.0;
+	let ago_ms = if dropped {
+		0.0
+	} else {
+		(CACurrentMediaTime() - at) * 1000.0
+	};
+	tracing::trace!(layer, queued, dropped, ago_ms, "drawable shown");
 }
 
 define_class!(
