@@ -9,7 +9,7 @@ description: >-
   density, light/dark, liquid glass, Apple-grade polish and micro-interactions (springs, press/hover feel,
   toggles and sliders, submit choreography, working states), keyboard-first flows, empty/loading states,
   the `#[stencil_window::app]` entrypoint and runtime (shot/serve/ctl, goldens, world commands), and screenshot
-  verification. Not for the Solid web apps (use stencil-design) or the archived canvas editor.
+  verification. Not for the Solid web apps (use stencil-design).
 ---
 
 # Native app design — Geist Glass, native
