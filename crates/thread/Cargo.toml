@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+license.workspace = true
 
 [features]
 # `stencil_thread::ureq`: ureq agents whose name lookups start their threads here.

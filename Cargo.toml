@@ -11,6 +11,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 authors = ["Stencil Labs, Inc."]
+license = "MIT"
 
 # All dependency versions and feature unions live here; member crates use
 # `dep.workspace = true` and never select dependency features locally. The

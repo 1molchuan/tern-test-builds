@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+license.workspace = true
 
 # Host services an app opts into; each turns on the same `stencil-platform`
 # feature and the window items built on it.

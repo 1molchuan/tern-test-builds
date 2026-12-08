@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
+license.workspace = true
 
 [features]
 # Pure-Rust font backend (installed fonts from the font directories, skrifa +

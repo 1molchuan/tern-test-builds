@@ -94,3 +94,7 @@ just tern-sdk-docs
 - Before sending a change, run `just ci` (formatting, clippy for macOS and Windows, tests); for UI changes, render the affected scenarios with `just tern-shots`.
 - User-visible changes get an entry under `## Unreleased` in [`crates/tern/CHANGELOG.md`](crates/tern/CHANGELOG.md), written for people using Tern.
 - Report bugs and send pull requests at [github.com/stencil-hq/tern](https://github.com/stencil-hq/tern).
+
+## License
+
+Tern is released under the [MIT License](LICENSE). Third-party fonts, icons and syntax grammars keep their own licenses, noted beside them.
