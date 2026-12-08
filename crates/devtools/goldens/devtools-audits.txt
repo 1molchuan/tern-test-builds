@@ -1,8 +1,8 @@
-# devtools-audits: DevTools Audits panel after Run on the workspace app: category scores and issues with element and stylesheet links.
+# devtools-audits: DevTools Audits panel after Run on Tern split in two panes: category scores and issues with element and stylesheet links.
 size 1440 900
-reset
-run "audit the auth module and add rate limiting"
-ff 20000
+ready
+split right
+ready
 wait 300
 devtools
 target devtools

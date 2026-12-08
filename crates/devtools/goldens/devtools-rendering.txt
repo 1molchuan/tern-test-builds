@@ -1,8 +1,9 @@
 # devtools-rendering: the drawer's Rendering tab with paint flashing, layer borders and the frame
-# stats HUD on and prefers-color-scheme emulated dark; then the app opening the ⌘K palette: green
-# flashes over what changed, orange layer outlines, the HUD top-right.
+# stats HUD on and prefers-color-scheme emulated dark; then Tern opening the ⌘K palette: green
+# flashes over what changed, the HUD top-right (no layer outlines: Tern paints its window into a
+# retained fragment, which the layer borders do not enter).
 size 1440 900
-reset
+ready
 wait 600
 estimate-frame-costs
 devtools

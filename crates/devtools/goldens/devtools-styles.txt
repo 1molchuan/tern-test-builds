@@ -1,6 +1,6 @@
 # devtools-styles: DevTools Elements › Styles for a nested element (element.style, matched rules highest priority first with overridden declarations struck, user agent rules, Inherited from sections, color swatches) with the :hov panel open; then a value in its in-place editor; then the Computed pane (box model, set properties, one property's trace open).
 size 1440 900
-reset
+ready
 wait 300
 devtools
 target devtools

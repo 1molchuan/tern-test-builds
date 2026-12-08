@@ -1,6 +1,6 @@
 # devtools-elements: DevTools Elements tree (html, body open; keys expand two levels, ↓ selects a nested element with its == $0 band and breadcrumbs, the pointer rests on another row); then the Layout and Properties panes for the selection.
 size 1440 900
-reset
+ready
 wait 300
 devtools
 target devtools

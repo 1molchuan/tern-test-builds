@@ -1,8 +1,8 @@
-# devtools-application: DevTools Application panel on the workspace app: its state as a JSON tree (expanded one level), then the System section and the Web views section.
+# devtools-application: DevTools Application panel on Tern split in two panes: its state as a JSON tree (expanded one level), then the System section and the Web views section.
 size 1440 900
-reset
-run "audit the auth module and add rate limiting"
-ff 20000
+ready
+split right
+ready
 wait 300
 devtools
 target devtools

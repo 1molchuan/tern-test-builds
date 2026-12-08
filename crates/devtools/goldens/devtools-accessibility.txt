@@ -1,6 +1,6 @@
 # devtools-accessibility: DevTools Accessibility panel (the full tree; ↓ moves the selection), then the Elements sidebar's Accessibility pane for the selected element.
 size 1440 900
-reset
+ready
 wait 300
 devtools
 target devtools

@@ -201,6 +201,12 @@ _tern-bundle-install:
 tern-shots *scenarios:
     cargo run -p stencil-tern --locked -- shot {{ scenarios }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("TERN_SHOT_OUT", "target/shots/tern")) }}
 
+# Render the DevTools goldens (crates/devtools/goldens/<name>.txt; all without scenarios) with Tern into
+# `DEVTOOLS_SHOT_OUT` (default target/shots/devtools), e.g. `just devtools-shots devtools-elements`.
+[group('tern')]
+devtools-shots *scenarios:
+    cargo run -p stencil-tern --locked -- shot {{ if scenarios == "" { "crates/devtools/goldens" } else { replace_regex(scenarios, '(\S+)', 'crates/devtools/goldens/${1}.txt') } }} --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path(env("DEVTOOLS_SHOT_OUT", "target/shots/devtools")) }}
+
 # Touch audit of Tern's goldens on an iPhone (390×844 at 3×, the phone shell): every shot gets
 # `<shot>.touch.png` outlining covered, cut-off, tiny and invisible controls, colliding and tiny text;
 # `target/audit/tern-phone/touch.txt` ranks them. No scenarios: every golden, e.g.

@@ -1,9 +1,9 @@
-# devtools-recorder: the Recorder panel after recording interactions with the app (⌘K palette, typing,
-# Escape, a sidebar row clicked by selector, a click and a scroll on the canvas by point); the steps
+# devtools-recorder: the Recorder panel after recording interactions with Tern (⌘K palette, typing,
+# Escape, a new tab and the first tab clicked by selector, a click and a scroll on the pane by point); the steps
 # replayed with a step added by hand that fails inline; then the device toolbar: its dimensions menu
 # and the iPhone 15 preset applied to the app.
 size 1440 900
-reset
+ready
 wait 600
 devtools
 target devtools
@@ -16,9 +16,9 @@ type "audit"
 wait 400
 key Escape
 wait 900
-click "#sidebar .nav-group > div > .nav-row:nth-child(2)"
+click "#tabbar .tb-add"
 wait 600
-click "#sidebar .nav-group > div > .nav-row:nth-child(1)"
+click "#tabbar .tb-tabs > .tt:nth-child(1)"
 wait 500
 click 900 450
 wait 500

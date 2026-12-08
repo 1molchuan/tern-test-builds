@@ -1,6 +1,6 @@
 # devtools-console: DevTools Console panel: an expression, an element result (expanded), a print repeated three times (grouped), a table, a runtime error with its trace; then Tab completion of `document:` and the console in the Esc drawer under Elements.
 size 1440 900
-reset
+ready
 wait 300
 # Keep the REPL examples and issues, not process startup PIDs and elapsed times.
 devtools open quiet

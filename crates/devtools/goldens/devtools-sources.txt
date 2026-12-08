@@ -1,6 +1,6 @@
 # devtools-sources: DevTools Sources panel with kit's theme.css open from the navigator, the light --accent edited live (find, replace the value), then the Changes drawer with its diff.
 size 1440 900
-reset
+ready
 wait 300
 devtools
 target devtools
