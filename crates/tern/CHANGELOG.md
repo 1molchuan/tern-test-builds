@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.50
+
 ### Added
 
 - Right-click a folder in a git file tree to stage, discard, stash or ignore it, save it as a patch, or open a terminal there
