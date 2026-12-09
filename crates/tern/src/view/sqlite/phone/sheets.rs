@@ -677,8 +677,7 @@ fn goto(app: &mut Tern, id: u64, row: usize) {
 		}
 		let p =
 			stencil_kit::grid::Pos::new(row.min(rows - 1), ctx.grid.current().map_or(1, |p| p.col));
-		ctx.grid
-			.select(ctx.ui, p, stencil_kit::grid::SelectMode::Replace);
+		ctx.grid.select(ctx.ui, p, stencil_kit::SelectMode::Replace);
 		ctx.grid.scroll_to(ctx.ui, ctx.model, p, true);
 	});
 	touch::haptic(app, Haptic::Selection);

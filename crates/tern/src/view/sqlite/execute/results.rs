@@ -17,8 +17,8 @@ use std::{borrow::Cow, ops::Range};
 use stencil_db::sqlite::{Value, conn::Rows, ops::Engine};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Grid, GridEvent, MenuItem,
-	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
+	Grid, GridEvent, MenuItem, SelectMode,
+	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};

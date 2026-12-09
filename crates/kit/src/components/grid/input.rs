@@ -6,11 +6,11 @@ use stencil_math::Vec2;
 use stencil_ui::{DropOp, Event, EventKind, Key, NodeId, PointerButton, Ui};
 
 use super::{
-	EditStart, Grid, GridCtx, GridEvent, GridHost, GridModel, HEADER_HEIGHT, MenuTarget, Pos,
-	SelectMode, Step,
+	EditStart, Grid, GridCtx, GridEvent, GridHost, GridModel, HEADER_HEIGHT, MenuTarget, Pos, Step,
 	geom::{HitX, MIN_WIDTH},
 	nav_for, step,
 };
+use crate::components::SelectMode;
 
 /// Auto-scroll tick while a drag selection is past an edge, in ms.
 const TICK_MS: f64 = 30.0;

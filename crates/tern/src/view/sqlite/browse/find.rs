@@ -315,8 +315,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			view.browse.find.failed = None;
 			let p = stencil_kit::grid::Pos::new(row, col);
 			with_current(app, id, &mut |ctx| {
-				ctx.grid
-					.select(ctx.ui, p, stencil_kit::grid::SelectMode::Replace);
+				ctx.grid.select(ctx.ui, p, stencil_kit::SelectMode::Replace);
 				ctx.grid.scroll_to(ctx.ui, ctx.model, p, true);
 			});
 			super::selection_changed(app, id);

@@ -17,8 +17,14 @@
 //! elsewhere), S / U stage / unstage a working-tree row, ⌦/⌫ asks to
 //! discard an unstaged one. The row buttons are pointer shortcuts for
 //! these, out of the Tab order.
+//!
+//! Rows pick together as other lists' do ([`SelectMode`]): ⇧-click picks
+//! the range from the last row clicked (the open file's at first),
+//! ⌘-click (Ctrl-click) adds or removes a row, ⇧↑/⇧↓ extend, ⌘A picks
+//! every row and Esc drops the picks. A picked row's actions (its buttons
+//! and check, S / U / ⌦ / Space / V, its menu) act on every picked file.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{borrow::Cow, collections::BTreeMap, rc::Rc};
 
 use stencil_diff::patch::Diffstat;
 use stencil_git::{
@@ -27,9 +33,11 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession},
 	repos::Place,
 };
+use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_kit::{
-	Segmented, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+	Segmented, SelectMode, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
+	TreeSelectMode,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -142,23 +150,43 @@ pub struct Lists {
 	all:        Vec<List>,
 	/// Collapsed folder keys (list prefix + folder path).
 	closed:     Keys,
-	/// The cursors of the lists before the sheet last rebuilt (a list of
-	/// the same kind takes its cursor over).
-	cursors:    Vec<(ListKind, usize)>,
+	/// What the lists held before the sheet last rebuilt.
+	kept:       Vec<Kept>,
 	/// The phone's filter: only paths containing it show (any case).
 	pub filter: String,
 }
 
 impl Lists {
 	/// Forgets the mounted lists (the sheet is rebuilding), keeping their
-	/// cursors for the lists that replace them.
+	/// cursors and picks for the lists that replace them.
 	pub fn clear(&mut self) {
-		self.cursors = self
+		self.kept = self
 			.all
 			.drain(..)
-			.filter_map(|l| l.cursor.map(|c| (l.kind, c)))
+			.map(|l| Kept { kind: l.kind, cursor: l.cursor, picked: l.picked })
 			.collect();
 	}
+
+	/// The list showing `kind`.
+	fn of(&self, kind: &ListKind) -> Option<&List> {
+		self.all.iter().find(|l| l.kind == *kind)
+	}
+
+	/// The list showing `kind`, mutably.
+	fn of_mut(&mut self, kind: &ListKind) -> Option<&mut List> {
+		self.all.iter_mut().find(|l| l.kind == *kind)
+	}
+}
+
+/// What a list hands over to the list of its kind that replaces it when
+/// its sheet rebuilds.
+struct Kept {
+	/// What it showed.
+	kind:   ListKind,
+	/// Its keyboard cursor's row.
+	cursor: Option<usize>,
+	/// Its picked rows.
+	picked: Selection<String>,
 }
 
 /// What a list shows (decides clicks, menus, row actions).
@@ -329,6 +357,26 @@ pub enum Item {
 	},
 }
 
+impl Item {
+	/// The row's key among its list's picks: a file's path, a folder's
+	/// with a trailing `/` (no file's ends so).
+	fn key<'a>(&'a self, entries: &'a [Entry]) -> Cow<'a, str> {
+		match self {
+			Self::File { entry, .. } => Cow::Borrowed(&entries[*entry].path),
+			Self::Folder { path, .. } => Cow::Owned(format!("{path}/")),
+		}
+	}
+
+	/// The paths of the files the row stands for: a file's own, a folder's
+	/// files under it.
+	fn paths(&self, entries: &[Entry]) -> Vec<String> {
+		match self {
+			Self::File { entry, .. } => vec![entries[*entry].path.clone()],
+			Self::Folder { path, .. } => under(entries, path),
+		}
+	}
+}
+
 /// A directory while building the tree.
 #[derive(Default)]
 struct Dir<'a> {
@@ -459,6 +507,8 @@ struct Marks {
 	read:    Vec<String>,
 	/// Comments per path (a review's list).
 	notes:   Vec<(String, usize)>,
+	/// The picked rows while several are ([`List::picks`]).
+	picks:   Vec<usize>,
 }
 
 /// A mounted list.
@@ -475,6 +525,65 @@ pub struct List {
 	marks:    Option<Marks>,
 	/// The keyboard cursor's row.
 	cursor:   Option<usize>,
+	/// The picked rows by key ([`Item::key`]), so the picks survive folders
+	/// closing and the sheet rebuilding.
+	picked:   Selection<String>,
+	/// The picked rows' indices, ascending, while several are (their
+	/// actions then act on them all); empty otherwise.
+	picks:    Vec<usize>,
+}
+
+impl List {
+	/// Every row's key, in order.
+	fn keys(&self) -> Vec<String> {
+		self
+			.items
+			.iter()
+			.map(|item| item.key(&self.entries).into_owned())
+			.collect()
+	}
+
+	/// Re-finds the picked rows after the rows or the picks changed,
+	/// dropping the picks no row shows any more (in a folder closed since,
+	/// or gone).
+	fn repick(&mut self) {
+		self.picks.clear();
+		if self.picked.len() < 2 {
+			return;
+		}
+		let (items, entries) = (&self.items, &self.entries);
+		self
+			.picks
+			.extend((0..items.len()).filter(|&at| self.picked.contains(&*items[at].key(entries))));
+		if self.picks.len() < self.picked.len() {
+			let shown: HashSet<Cow<'_, str>> = self
+				.picks
+				.iter()
+				.map(|&at| items[at].key(entries))
+				.collect();
+			self.picked.retain(|key| shown.contains(key.as_str()));
+		}
+		if self.picks.len() < 2 {
+			self.picks.clear();
+		}
+	}
+
+	/// Whether row `at` is among several picked.
+	fn in_picks(&self, at: usize) -> bool {
+		self.picks.binary_search(&at).is_ok()
+	}
+
+	/// The files of the picked rows (a folder's: those under it), sorted.
+	fn picked_paths(&self) -> Vec<String> {
+		let mut paths: Vec<String> = self
+			.picks
+			.iter()
+			.flat_map(|&at| self.items[at].paths(&self.entries))
+			.collect();
+		paths.sort_unstable();
+		paths.dedup();
+		paths
+	}
 }
 
 /// Mounts a list of `entries` under `parent` and registers it with
@@ -494,7 +603,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 		},
 	};
 	let host = ui!(&mut app.ui, parent =>
-		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label}
+		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label} aria-multiselectable="true"
 			on:keydown={move |app: &mut Tern, ev| list_key(app, sheet, ev)}
 			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
 	)
@@ -509,20 +618,24 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 		unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
 	});
 	if let Some(lists) = sheet.lists_mut(app) {
-		let cursor = lists
-			.cursors
-			.iter()
-			.find(|(k, _)| *k == kind)
-			.map(|&(_, c)| c.min(items.len().saturating_sub(1)))
+		let kept = lists.kept.iter().find(|k| k.kind == kind);
+		let cursor = kept
+			.and_then(|k| k.cursor)
+			.map(|c| c.min(items.len().saturating_sub(1)))
 			.filter(|_| !items.is_empty());
-		lists.all.push(List {
+		let picked = kept.map_or_default(|k| k.picked.clone());
+		let mut list = List {
 			kind,
 			host,
 			entries: Rc::new(entries),
 			items: Rc::new(items),
 			marks: None,
 			cursor,
-		});
+			picked,
+			picks: Vec::new(),
+		};
+		list.repick();
+		lists.all.push(list);
 		if let Some(at) = cursor {
 			app.ui.pin_item(host, Some(at));
 			app.ui
@@ -548,8 +661,9 @@ fn list_focused(app: &mut Tern, sheet: Sheet, host: NodeId) {
 	if list.cursor.is_some() || list.items.is_empty() {
 		return;
 	}
-	let active = marks(app, sheet, &list.kind).active;
-	let at = active
+	let at = sheet
+		.repo(app)
+		.and_then(|repo| active(repo, &list.kind))
 		.and_then(|path| {
 			list.items.iter().position(
 				|item| matches!(item, Item::File { entry, .. } if list.entries[*entry].path == path),
@@ -590,16 +704,117 @@ fn open_item(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
 /// the press still clicks the row it started on (a click whose pressed row
 /// left the document never fires).
 fn press_row(app: &mut Tern, sheet: Sheet, kind: &ListKind, at: usize) {
-	if let Some(list) = sheet.lists_mut(app).and_then(|l| {
-		l.all
-			.iter_mut()
-			.find(|l| l.kind == *kind && l.cursor.is_none())
-	}) {
+	if let Some(list) = sheet
+		.lists_mut(app)
+		.and_then(|l| l.of_mut(kind))
+		.filter(|l| l.cursor.is_none())
+	{
 		list.cursor = Some(at);
 		let host = list.host;
 		app.ui.pin_item(host, Some(at));
 		app.ui
 			.set_attr(host, "aria-activedescendant", format!("tree-{host:?}-{at}"));
+	}
+}
+
+/// How a click on a row combines with its list's picks; `None` for a
+/// ⌃-click, whose press asked for the menu ([`asks_menu`]).
+fn click_mode(ev: &Event) -> Option<SelectMode> {
+	(!ev.mods.secondary).then(|| SelectMode::of(ev.mods))
+}
+
+/// A click on row `at` of `sheet`'s `kind` list as `mode` asks: picks the
+/// row alone, adds or removes it, or picks the range to it from the
+/// anchor. While no row anchors the picks, ⇧ and ⌘ start them from the
+/// open file's row, else the cursor's. The cursor moves there.
+fn pick(app: &mut Tern, sheet: Sheet, kind: &ListKind, at: usize, mode: SelectMode) {
+	let active = sheet.repo(app).and_then(|repo| active(repo, kind));
+	let Some(list) = sheet.lists_mut(app).and_then(|l| l.of_mut(kind)) else {
+		return;
+	};
+	if at >= list.items.len() {
+		return;
+	}
+	let order = list.keys();
+	if mode != SelectMode::Replace
+		&& list
+			.picked
+			.anchor()
+			.is_none_or(|anchor| !order.contains(anchor))
+		&& let Some(from) = active
+			.and_then(|path| order.iter().position(|k| *k == path))
+			.or(list.cursor)
+			.filter(|&from| from < order.len() && from != at)
+	{
+		list.picked.select_only(order[from].clone());
+	}
+	list.picked.click(order[at].clone(), &order, mode);
+	list.cursor = Some(at);
+	list.repick();
+	let host = list.host;
+	app.ui.pin_item(host, Some(at));
+	app.ui
+		.set_attr(host, "aria-activedescendant", format!("tree-{host:?}-{at}"));
+	refill(app, sheet);
+}
+
+/// ⌘A: picks every row of list `i`.
+fn pick_all(app: &mut Tern, sheet: Sheet, i: usize) {
+	let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) else {
+		return;
+	};
+	let order = list.keys();
+	list.picked.select_all(&order);
+	list.repick();
+	refill(app, sheet);
+}
+
+/// The files an action on row `at` of `sheet`'s `kind` list acts on: every
+/// picked row's when the row is among several picked, else `own` (the
+/// row's, [`Item::paths`]).
+fn targets(app: &Tern, sheet: Sheet, kind: &ListKind, at: usize, own: Vec<String>) -> Vec<String> {
+	sheet
+		.lists(app)
+		.and_then(|l| l.of(kind))
+		.filter(|list| list.in_picks(at))
+		.map_or(own, List::picked_paths)
+}
+
+/// Checks unstaged files `paths` for Stage selected, or unchecks them when
+/// every one already is.
+fn toggle_checks(app: &mut Tern, sheet: Sheet, paths: &[String]) {
+	if let Some(root) = sheet.root(app) {
+		app.session
+			.repos
+			.with(&root, |repo, _| repo.toggle_checked(paths));
+	}
+	app.render();
+}
+
+/// Opens row `at`'s menu at press `ev`: the picked files' when the row is
+/// among several picked, else (picking the row alone) `single`, the row's
+/// own.
+fn row_menu(
+	app: &mut Tern,
+	sheet: Sheet,
+	kind: &ListKind,
+	at: usize,
+	ev: &Event,
+	single: impl FnOnce(&mut Tern, &Origin),
+) {
+	let Some(origin) = sheet.origin(app) else {
+		return;
+	};
+	let picked = sheet
+		.lists(app)
+		.and_then(|l| l.of(kind))
+		.filter(|list| list.in_picks(at))
+		.map(List::picked_paths);
+	if let Some(paths) = picked {
+		menus::files(app, &origin, paths, kind.menu(), ev.x, ev.y);
+	} else {
+		pick(app, sheet, kind, at, SelectMode::Replace);
+		single(app, &origin);
 	}
 }
 
@@ -619,12 +834,20 @@ fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
 
 /// The focused list's keys (see the module docs).
 fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
-	if ev.target != ev.current || ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+	if ev.target != ev.current || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
 	let Some(i) = list_at(app, sheet, ev.current) else {
 		return;
 	};
+	if ev.mods.primary {
+		if !ev.mods.shift && matches!(ev.key, Some(Key::Char('a' | 'A'))) {
+			pick_all(app, sheet, i);
+			ev.prevent();
+			ev.stop();
+		}
+		return;
+	}
 	let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 		return;
 	};
@@ -637,27 +860,10 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 	let item = list.items[at].clone();
 	let items = list.items.clone();
 	let entries = list.entries.clone();
-	let path = match &item {
-		Item::File { entry, .. } => Some(list.entries[*entry].path.clone()),
-		Item::Folder { .. } => None,
-	};
-	let under = |app: &Tern| -> Vec<String> {
-		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
-			return Vec::new();
-		};
-		match &item {
-			Item::File { entry, .. } => vec![list.entries[*entry].path.clone()],
-			Item::Folder { path, .. } => {
-				let prefix = format!("{path}/");
-				list
-					.entries
-					.iter()
-					.filter(|e| e.path.starts_with(&prefix))
-					.map(|e| e.path.clone())
-					.collect()
-			},
-		}
-	};
+	let picking = !list.picks.is_empty();
+	let keys = list.keys();
+	// What S, U, ⌦, Space and V act on.
+	let paths = |app: &Tern| targets(app, sheet, &kind, at, item.paths(&entries));
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
 	let stride = app.ui.zoom_of(ev.current).window(stride(app));
 	// A review's V marks the file reviewed (no type-ahead).
@@ -683,23 +889,6 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 			},
 		})
 		.collect();
-	let keys: Vec<_> = items
-		.iter()
-		.map(|item| match item {
-			Item::Folder { key, .. } => format!("folder:{key}"),
-			Item::File { entry, .. } => format!("file:{}", entries[*entry].path),
-		})
-		.collect();
-	let driver = TreeDriver {
-		root: ev.current,
-		scroller: scroll,
-		stride,
-		nodes: TreeNodes::Virtual(ev.current),
-		keys: &keys,
-		rows: &rows,
-		mode: TreeSelectMode::Replace,
-	};
-	let page = driver.page(&app.ui);
 	let key = match ev.key {
 		Some(Key::Char('j')) => Some(Key::Down),
 		Some(Key::Char('k')) => Some(Key::Up),
@@ -718,6 +907,23 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		},
 		_ => None,
 	};
+	// ⇧ with a move picks the range from the anchor (the cursor's row
+	// while no picked row shows).
+	let extend = ev.mods.shift && key.is_some_and(|key| !matches!(key, Key::Char(_)));
+	let driver = TreeDriver {
+		root: ev.current,
+		scroller: scroll,
+		stride,
+		nodes: TreeNodes::Virtual(ev.current),
+		keys: &keys,
+		rows: &rows,
+		mode: if extend {
+			TreeSelectMode::Extend
+		} else {
+			TreeSelectMode::Replace
+		},
+	};
+	let page = driver.page(&app.ui);
 	let action = key
 		.and_then(|key| {
 			app.ui
@@ -725,16 +931,31 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 				.map(|nav| nav.key(key, &rows, Some(at), page, ev.time))
 		})
 		.unwrap_or(TreeNavAction::Ignored);
-	let mut selection = Selection::new();
-	selection.set_cursor(keys[at].clone());
-	let action = driver.apply(&mut app.ui, &mut selection, action);
+	let mut picked = sheet
+		.lists_mut(app)
+		.and_then(|l| l.all.get_mut(i))
+		.map_or_default(|l| std::mem::take(&mut l.picked));
+	picked.set_cursor(keys[at].clone());
+	if extend
+		&& matches!(action, TreeNavAction::Move(_))
+		&& picked.anchor().is_none_or(|anchor| !keys.contains(anchor))
+	{
+		picked.select_only(keys[at].clone());
+	}
+	let action = driver.apply(&mut app.ui, &mut picked, action);
+	if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
+		list.picked = picked;
+	}
 	if let TreeNavAction::Move(to) = action {
 		if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
 			list.cursor = Some(to);
+			list.repick();
 		}
 		refill(app, sheet);
-		// A diff glimpsed from the Changes tab follows its cursor.
-		let glimpsing = sheet == Sheet::Changes
+		// A diff glimpsed from the Changes tab follows its cursor (not while
+		// ⇧ picks a range).
+		let glimpsing = !extend
+			&& sheet == Sheet::Changes
 			&& sheet
 				.root(app)
 				.is_some_and(|root| glimpsed(app, &root).is_some());
@@ -747,38 +968,40 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		}
 	} else if action != TreeNavAction::Handled {
 		match (&ev.key, &item) {
+			(Some(Key::Escape), _) if picking => {
+				if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
+					list.picked.select_only(keys[at].clone());
+					list.repick();
+				}
+				refill(app, sheet);
+			},
 			(Some(Key::Enter), Item::Folder { key, .. })
 			| (Some(Key::Space), Item::Folder { key, .. }) => toggle_folder(app, sheet, key),
 			(Some(Key::Space), Item::File { .. }) if kind == ListKind::Unstaged => {
-				if let (Some(root), Some(p)) = (sheet.root(app), path) {
-					app.session
-						.repos
-						.with(&root, |repo, _| repo.toggle_checked(&p));
-				}
-				app.render();
+				let paths = paths(app);
+				toggle_checks(app, sheet, &paths);
 			},
 			(Some(Key::Enter | Key::Space), Item::File { .. }) => open_item(app, sheet, i, at),
-			(Some(Key::Char('v')), Item::File { .. }) if review.is_some() => {
-				if let (Some(id), Some(p)) = (review, path) {
-					git::review::toggle_read(app, id, &p);
-				}
+			(Some(Key::Char('v')), Item::File { .. }) if let Some(id) = review => {
+				let paths = paths(app);
+				git::review::toggle_read(app, id, &paths);
 			},
 			(Some(Key::Char('s')), _) if kind == ListKind::Unstaged => {
-				let paths = under(app);
+				let paths = paths(app);
 				if let Some(origin) = sheet.origin(app) {
 					git::run(app, &origin, Op::Stage(paths));
 				}
 				app.render();
 			},
 			(Some(Key::Char('u')), _) if kind == ListKind::Staged => {
-				let paths = under(app);
+				let paths = paths(app);
 				if let Some(origin) = sheet.origin(app) {
 					git::run(app, &origin, Op::Unstage(paths));
 				}
 				app.render();
 			},
 			(Some(Key::Delete | Key::Backspace), _) if kind == ListKind::Unstaged => {
-				let paths = under(app);
+				let paths = paths(app);
 				if let Some(origin) = sheet.origin(app) {
 					super::confirm_discard(app, &origin, &paths);
 				}
@@ -810,6 +1033,7 @@ pub(super) fn relayout(app: &mut Tern, sheet: Sheet) {
 		ui.toggle_class(list.host, "tree", tree);
 		list.items = Rc::new(items);
 		list.marks = None;
+		list.repick();
 	}
 	refill(app, sheet);
 }
@@ -833,25 +1057,30 @@ pub fn set_tree(app: &mut Tern, tree: bool) {
 	app.render();
 }
 
-/// The marks `kind`'s rows in `sheet` show now.
+/// The path of the file `repo` has open from its `kind` list, when one is.
+fn active(repo: &RepoSession, kind: &ListKind) -> Option<String> {
+	let o = repo.open.as_ref()?;
+	let same = match (&o.request.scope, kind) {
+		(Scope::Commit(a), ListKind::Commit(b)) => a == b,
+		(Scope::Range { oldest, newest }, ListKind::Range { oldest: o2, newest: n2 }) => {
+			oldest == o2 && newest == n2
+		},
+		(Scope::Compare { base, tip }, ListKind::Compare { base: b2, tip: t2 }) => {
+			base == b2 && tip == t2
+		},
+		(Scope::Staged, ListKind::Staged) | (Scope::Unstaged, ListKind::Unstaged) => true,
+		_ => false,
+	};
+	same.then(|| o.request.path.clone())
+}
+
+/// The marks `kind`'s rows in `sheet` show now, but for the list's own
+/// (its cursor and picks).
 fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 	let Some(repo) = sheet.repo(app) else {
 		return Marks::default();
 	};
-	let active = repo.open.as_ref().and_then(|o| {
-		let same = match (&o.request.scope, kind) {
-			(Scope::Commit(a), ListKind::Commit(b)) => a == b,
-			(Scope::Range { oldest, newest }, ListKind::Range { oldest: o2, newest: n2 }) => {
-				oldest == o2 && newest == n2
-			},
-			(Scope::Compare { base, tip }, ListKind::Compare { base: b2, tip: t2 }) => {
-				base == b2 && tip == t2
-			},
-			(Scope::Staged, ListKind::Staged) | (Scope::Unstaged, ListKind::Unstaged) => true,
-			_ => false,
-		};
-		same.then(|| o.request.path.clone())
-	});
+	let active = active(repo, kind);
 	let checked = if *kind == ListKind::Unstaged {
 		repo.checked.iter().cloned().collect()
 	} else {
@@ -863,7 +1092,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 		},
 		_ => (Vec::new(), Vec::new()),
 	};
-	Marks { active, checked, cursor: None, read, notes }
+	Marks { active, checked, cursor: None, read, notes, picks: Vec::new() }
 }
 
 /// Re-fills the mounted rows of each list of `sheet` whose marks or items
@@ -885,7 +1114,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};
-		let marks = Marks { cursor: list.cursor, ..marks(app, sheet, &kind) };
+		let marks =
+			Marks { cursor: list.cursor, picks: list.picks.clone(), ..marks(app, sheet, &kind) };
 		if list.marks.as_ref() == Some(&marks) {
 			continue;
 		}
@@ -921,7 +1151,7 @@ fn mount_slot(app: &mut Tern, sheet: Sheet, host: NodeId, at: usize) -> NodeId {
 		(list.kind.clone(), Rc::clone(&list.entries), Rc::clone(&list.items));
 	let marks = match &list.marks {
 		Some(m) => m.clone(),
-		None => Marks { cursor: list.cursor, ..marks(app, sheet, &kind) },
+		None => Marks { cursor: list.cursor, picks: list.picks.clone(), ..marks(app, sheet, &kind) },
 	};
 	if let Some(item) = items.get(at) {
 		let tree = app.session.settings.git.path_tree;
@@ -950,10 +1180,19 @@ fn mount_row(
 	// selected, they mark files reviewed instead.
 	let review = matches!(sheet, Sheet::Block(id) if git::review::is(app, id));
 	let checks = *kind == ListKind::Unstaged && !review;
+	// A run of picked rows wears one plate: each joins the picked rows
+	// beside it.
+	let picked = |at: usize| marks.picks.binary_search(&at).is_ok();
+	let sel = picked(at);
+	let (up, down) = (sel && at > 0 && picked(at - 1), sel && picked(at + 1));
+	let selected = sel || (marks.picks.is_empty() && marks.cursor == Some(at));
+	app.ui
+		.set_attr(host, "aria-selected", if selected { "true" } else { "false" });
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
-				<div class="ki-row ki-folder" class:closed={*closed} class:focus={marks.cursor == Some(at)} title={path.clone()}>
+				<div class="ki-row ki-folder" class:closed={*closed} class:focus={marks.cursor == Some(at)}
+					class:sel={sel} class:sel-up={up} class:sel-down={down} title={path.clone()}>
 					<i:chev class="fchev"/>
 					<i:folder class="fic"/>
 					<span class="ki-name">{label.clone()}</span>
@@ -962,25 +1201,32 @@ fn mount_row(
 				</div>
 			);
 			indent(app, r.root, *depth, tree);
-			let k = key.clone();
+			let (k, list) = (key.clone(), kind.clone());
 			app.ui
-				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-					toggle_folder(app, sheet, &k);
+				.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+					let Some(mode) = click_mode(ev) else {
+						return;
+					};
+					pick(app, sheet, &list, at, mode);
+					if mode == SelectMode::Replace {
+						toggle_folder(app, sheet, &k);
+					}
 				});
-			let (p, all, scope) = (path.clone(), Rc::clone(entries), kind.scope());
+			let (p, all, list) = (path.clone(), Rc::clone(entries), kind.clone());
 			app.ui
 				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 					if !asks_menu(ev) {
 						return;
 					}
-					if let Some(origin) = sheet.origin(app) {
-						menus::folder(app, &origin, &p, under(&all, &p), scope.clone(), ev.x, ev.y);
-					}
+					let (x, y) = (ev.x, ev.y);
+					row_menu(app, sheet, &list, at, ev, |app, origin| {
+						menus::folder(app, origin, &p, under(&all, &p), list.scope(), x, y);
+					});
 					ev.prevent();
 					ev.stop();
 				});
 			if kind.wip() {
-				row_actions(app, sheet, r.acts, kind, &under(entries, path), false);
+				row_actions(app, sheet, r.acts, kind, at, under(entries, path), false);
 			}
 		},
 		Item::File { entry, depth } => {
@@ -1002,7 +1248,8 @@ fn mount_row(
 				.map_or_else(|| e.path.clone(), |old| format!("{old} → {}", e.path));
 			let r = ui!(&mut app.ui, host =>
 				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
-					class:conflict={change == Some(Change::Conflicted)} class:read={read} title={title}>
+					class:conflict={change == Some(Change::Conflicted)} class:read={read}
+					class:sel={sel} class:sel-up={up} class:sel-down={down} title={title}>
 					if checks {
 						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label={tr!("git.changes_files.select_file")} title={tr!("git.changes_files.select_file_space")}><i:check/></button>
 					}
@@ -1052,24 +1299,21 @@ fn mount_row(
 				}
 			}
 			if let (Some(rv), Sheet::Block(id)) = (r.rv, sheet) {
-				let p = e.path.clone();
+				let (p, list) = (e.path.clone(), kind.clone());
 				app.ui
 					.on(rv, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 						ev.stop();
-						git::review::toggle_read(app, id, &p);
+						let paths = targets(app, sheet, &list, at, vec![p.clone()]);
+						git::review::toggle_read(app, id, &paths);
 					});
 			}
 			if let Some(cb) = r.cb {
-				let p = e.path.clone();
+				let (p, list) = (e.path.clone(), kind.clone());
 				app.ui
 					.on(cb, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 						ev.stop();
-						if let Some(root) = sheet.root(app) {
-							app.session
-								.repos
-								.with(&root, |repo, _| repo.toggle_checked(&p));
-						}
-						app.render();
+						let paths = targets(app, sheet, &list, at, vec![p.clone()]);
+						toggle_checks(app, sheet, &paths);
 					});
 			}
 			if kind.wip() {
@@ -1078,7 +1322,8 @@ fn mount_row(
 					sheet,
 					r.acts,
 					kind,
-					std::slice::from_ref(&e.path),
+					at,
+					vec![e.path.clone()],
 					change == Some(Change::Conflicted),
 				);
 			}
@@ -1088,27 +1333,35 @@ fn mount_row(
 				scope:      kind.scope(),
 				whitespace: Default::default(),
 			};
-			let mode = if change.is_none() {
+			let how = if change.is_none() {
 				OpenMode::File
 			} else {
 				OpenMode::Diff
 			};
-			let row = r.root;
+			let (row, list) = (r.root, kind.clone());
 			app.ui
-				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+				.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+					let Some(mode) = click_mode(ev) else {
+						return;
+					};
+					pick(app, sheet, &list, at, mode);
+					if mode != SelectMode::Replace {
+						return;
+					}
 					// Its hover card, when one shows, grows into the glimpse.
 					if let Some(file) = hover_file(app, row) {
 						crate::view::files::flyout::promote(app, &file);
 					}
-					open(app, sheet, request.clone(), mode);
+					open(app, sheet, request.clone(), how);
 				});
-			let (p, scope, list) = (e.path.clone(), kind.menu(), kind.clone());
+			let (p, list) = (e.path.clone(), kind.clone());
 			app.ui
 				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 					if asks_menu(ev) {
-						if let Some(origin) = sheet.origin(app) {
-							menus::file(app, &origin, &p, scope.clone(), ev.x, ev.y);
-						}
+						let (x, y) = (ev.x, ev.y);
+						row_menu(app, sheet, &list, at, ev, |app, origin| {
+							menus::file(app, origin, &p, list.menu(), x, y);
+						});
 						ev.prevent();
 						ev.stop();
 					} else if ev.button == PointerButton::Primary {
@@ -1390,37 +1643,41 @@ fn indent(app: &mut Tern, row: NodeId, depth: u16, tree: bool) {
 	}
 }
 
-/// The hover actions of a working-tree row (or folder) for `paths`:
-/// Stage + discard (unstaged; "Mark resolved" for conflicts) or Unstage.
+/// The hover actions of working-tree row `at` (a file or folder) for its
+/// `paths`, or every picked file's while it is among several picked
+/// ([`targets`]): Stage + discard (unstaged; "Mark resolved" for
+/// conflicts) or Unstage.
 fn row_actions(
 	app: &mut Tern,
 	sheet: Sheet,
 	acts: NodeId,
 	kind: &ListKind,
-	paths: &[String],
+	at: usize,
+	paths: Vec<String>,
 	conflict: bool,
 ) {
 	let ui = &mut app.ui;
-	let paths = paths.to_vec();
 	if *kind == ListKind::Staged {
-		let p = paths;
+		let list = kind.clone();
 		ui!(ui, acts =>
 			<button class="ki-act" tabindex="-1" title={tr!("git.changes_files.unstage_u")} on:click={move |app: &mut Tern, ev| {
 				ev.stop();
+				let paths = targets(app, sheet, &list, at, paths.clone());
 				if let Some(origin) = sheet.origin(app) {
-					git::run(app, &origin, Op::Unstage(p.clone()));
+					git::run(app, &origin, Op::Unstage(paths));
 				}
 				app.render();
 			}}><i:minus/>{tr!("git.changes_files.unstage")}</button>
 		);
 		return;
 	}
-	let discard = paths.clone();
+	let (discard, list) = (paths.clone(), kind.clone());
 	ui!(ui, acts =>
 		<button class="ki-act icon" tabindex="-1" title={tr!("git.changes_files.discard_changes")} aria-label={tr!("git.changes_files.discard_changes_2")} on:click={move |app: &mut Tern, ev| {
 			ev.stop();
+			let paths = targets(app, sheet, &list, at, discard.clone());
 			if let Some(origin) = sheet.origin(app) {
-				super::confirm_discard(app, &origin, &discard);
+				super::confirm_discard(app, &origin, &paths);
 			}
 		}}><i:revert/></button>
 	);
@@ -1434,11 +1691,13 @@ fn row_actions(
 	} else {
 		tr!("git.changes_files.stage_s")
 	};
+	let list = kind.clone();
 	ui!(ui, acts =>
 		<button class="ki-act" tabindex="-1" title={title} on:click={move |app: &mut Tern, ev| {
 			ev.stop();
+			let paths = targets(app, sheet, &list, at, paths.clone());
 			if let Some(origin) = sheet.origin(app) {
-				git::run(app, &origin, Op::Stage(paths.clone()));
+				git::run(app, &origin, Op::Stage(paths));
 			}
 			app.render();
 		}}><i:plus/>{label}</button>

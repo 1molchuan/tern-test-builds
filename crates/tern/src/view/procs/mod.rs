@@ -57,7 +57,9 @@ use std::{
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
-use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, rows as vrows};
+use stencil_kit::{
+	Kbds, MenuItem, Segmented, SegmentedHandle, SelectMode, ToastLevel, rows as vrows,
+};
 use stencil_math::DVec2;
 use stencil_procs::{Proc, Snapshot};
 use stencil_sys::process::Signal;
@@ -1574,12 +1576,10 @@ fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some((view, snap)) = view_of(app, id) else {
 		return;
 	};
-	if ev.mods.primary || (ev.mods.secondary && !cfg!(target_os = "macos")) {
-		view.toggle(pid);
-	} else if ev.mods.shift {
-		view.extend(&snap, pid);
-	} else {
-		view.select_only(pid);
+	match SelectMode::of(ev.mods) {
+		SelectMode::Toggle => view.toggle(pid),
+		SelectMode::Extend => view.extend(&snap, pid),
+		SelectMode::Replace => view.select_only(pid),
 	}
 	resync(app, id);
 }

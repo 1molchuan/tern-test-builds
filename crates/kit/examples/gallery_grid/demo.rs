@@ -11,8 +11,8 @@
 use std::{borrow::Cow, ops::Range, path::Path};
 
 use stencil_kit::{
-	Grid, GridEvent, GridHost, GridModel, Theme,
-	grid::{Cell, CellKind, CellStyle, GridCtx, GridPolicy, Header, Pos, SelectMode, Sort},
+	Grid, GridEvent, GridHost, GridModel, SelectMode, Theme,
+	grid::{Cell, CellKind, CellStyle, GridCtx, GridPolicy, Header, Pos, Sort},
 };
 use stencil_ui::{HasUi, Tag, Ui, color::Rgba, gfx};
 

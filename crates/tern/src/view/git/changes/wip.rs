@@ -198,16 +198,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	let unstaged = narrow(unstaged, only);
 	if let Some(all) = r.all {
 		let everything = files::paths(&unstaged);
-		let all_on = f.all;
 		let root = origin.root.clone();
 		app.ui.on(all, EventKind::Click, move |app: &mut Tern, _| {
-			app.session.repos.with(&root, |repo, _| {
-				for p in &everything {
-					if repo.checked.contains(p) == all_on {
-						repo.toggle_checked(p);
-					}
-				}
-			});
+			app.session
+				.repos
+				.with(&root, |repo, _| repo.toggle_checked(&everything));
 			app.render();
 		});
 		if n == 0 {

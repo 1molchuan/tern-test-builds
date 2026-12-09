@@ -1,11 +1,48 @@
-//! Keyed list selection ([`Selection`]) and type-to-select
+//! Keyed list selection ([`Selection`]), how a click combines with a
+//! selection ([`SelectMode`]: a list's or a grid's) and type-to-select
 //! ([`TypeAhead`]), for lists whose rows an engine virtual container mounts
 //! (`stencil_ui::Document::set_uniform_items`).
+//!
+//! A list's row press picks through both, so every list answers ⇧ and ⌘
+//! (Ctrl) the same way:
+//!
+//! ```ignore
+//! selection.click(key, &order, SelectMode::of(ev.mods));
+//! ```
 
 use std::{borrow::Borrow, collections::HashSet, hash::Hash};
 
+use stencil_ui::Modifiers;
+
 /// Type-ahead reset after the last key, in ms.
 pub const TYPE_AHEAD_MS: f64 = 800.0;
+
+/// How a click combines with a selection: a list's ([`Selection::click`])
+/// or a grid's cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectMode {
+	/// Replace it (plain click).
+	#[default]
+	Replace,
+	/// Extend the range from the anchor (⇧).
+	Extend,
+	/// Add or remove (⌘, Ctrl on PCs).
+	Toggle,
+}
+
+impl SelectMode {
+	/// The mode a pointer press with `mods` asks for (⇧ extends, the
+	/// primary or secondary key toggles; ⇧ wins).
+	pub const fn of(mods: Modifiers) -> Self {
+		if mods.shift {
+			Self::Extend
+		} else if mods.primary || mods.secondary {
+			Self::Toggle
+		} else {
+			Self::Replace
+		}
+	}
+}
 
 /// Selection by stable key, independent of row insertion and reordering.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +116,17 @@ impl<K: Eq + Hash + Clone> Selection<K> {
 			.picked
 			.extend(order[from.min(to)..=from.max(to)].iter().cloned());
 		self.cursor = Some(key);
+	}
+
+	/// Applies a click on `key` as `mode` asks: selects it alone, extends
+	/// the range from the anchor to it in `order` ([`Self::extend_to`]), or
+	/// toggles it. The cursor moves to `key`.
+	pub fn click(&mut self, key: K, order: &[K], mode: SelectMode) {
+		match mode {
+			SelectMode::Replace => self.select_only(key),
+			SelectMode::Extend => self.extend_to(key, order),
+			SelectMode::Toggle => self.toggle(key),
+		}
 	}
 
 	/// Selects every key in the supplied order.

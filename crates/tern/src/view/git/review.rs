@@ -73,6 +73,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, adjacent},
 	repos::Place,
 };
+use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use stencil_kit::{Empty, MenuItem, Segmented, ToastLevel};
 use stencil_tern_icons::Icon;
@@ -601,32 +602,35 @@ pub(in crate::view::git) fn comment_counts(app: &Tern, id: u64) -> Vec<(String, 
 	counts
 }
 
-/// A list row's check: marks file `path` reviewed in what review `id`
-/// reads, or no longer.
-pub fn toggle_read(app: &mut Tern, id: u64, path: &str) {
+/// A list row's check (or V): marks files `paths` reviewed in what review
+/// `id` reads, or no longer when every one already is.
+pub fn toggle_read(app: &mut Tern, id: u64, paths: &[String]) {
 	let (Some(scope), Some(root)) = (scope_of(app, id), git::root(app, id)) else {
 		return;
 	};
 	let source = source_of(app, id);
-	let Some(stamp) = git::repo(app, id)
-		.and_then(|repo| {
-			stamps(repo, source.as_ref(), &scope)
-				.into_iter()
-				.find(|(p, _)| p == path)
-		})
-		.map(|(_, stamp)| stamp)
-	else {
+	let Some(repo) = git::repo(app, id) else {
 		return;
 	};
+	let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
+	let stamped: Vec<(String, u64)> = stamps(repo, source.as_ref(), &scope)
+		.into_iter()
+		.filter(|(p, _)| wanted.contains(p.as_str()))
+		.collect();
+	if stamped.is_empty() {
+		return;
+	}
 	let part = Part::of(source.as_ref(), &scope);
 	let read = app
 		.session
 		.reviews
 		.get(&root)
-		.is_some_and(|n| n.is_read(path, &part, stamp));
-	app.session
-		.reviews
-		.change(&root, |n| n.set_read(path, &part, stamp, !read));
+		.is_some_and(|n| stamped.iter().all(|(p, stamp)| n.is_read(p, &part, *stamp)));
+	app.session.reviews.change(&root, |n| {
+		stamped
+			.iter()
+			.fold(false, |changed, (p, stamp)| n.set_read(p, &part, *stamp, !read) | changed)
+	});
 	app.render();
 }
 
@@ -638,7 +642,7 @@ pub fn toggle_open_read(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
-	toggle_read(app, id, &path);
+	toggle_read(app, id, &[path]);
 }
 
 /// What ending review `view` puts back ([`end`]); `None` for a block that
@@ -1392,7 +1396,7 @@ mod tests {
 		app.render();
 		assert_eq!(app.ui.node(scroll).scroll[1], 600.0, "the sheet scrolls");
 
-		toggle_read(&mut app, id, "f40.txt");
+		toggle_read(&mut app, id, &["f40.txt".to_owned()]);
 		app.render();
 		assert_eq!(reviewed(&app, id, &Scope::Unstaged), ["f40.txt"]);
 		assert_eq!(app.ui.node(scroll).scroll[1], 600.0);

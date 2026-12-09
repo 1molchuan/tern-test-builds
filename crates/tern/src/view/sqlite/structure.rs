@@ -45,8 +45,8 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	MenuItem, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
-	TreeSelectMode,
+	MenuItem, SelectMode, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow,
+	TreeNodes, TreeSelectMode,
 };
 use stencil_math::Vec2;
 use stencil_system::{MessageBox, MessageKind};
@@ -1346,6 +1346,7 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 	}
 	let chev = app.ui.closest(ev.target, ".sq-st-chev").is_some();
 	let sql = app.ui.closest(ev.target, ".sql").is_some();
+	let mode = SelectMode::of(ev.mods);
 	let Some(listing) = listing_mut(app, id, sheet) else {
 		return;
 	};
@@ -1355,9 +1356,9 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 		} else {
 			listing.select(key);
 		}
-	} else if ev.mods.primary || (ev.mods.secondary && !cfg!(target_os = "macos")) {
+	} else if mode == SelectMode::Toggle {
 		listing.toggle(key);
-	} else if ev.mods.shift {
+	} else if mode == SelectMode::Extend {
 		listing.extend(key);
 	} else {
 		let within = listing.selection.contains(key) && listing.selection.len() > 1;

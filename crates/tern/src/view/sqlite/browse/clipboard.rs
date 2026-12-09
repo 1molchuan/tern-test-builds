@@ -485,7 +485,10 @@ mod tests {
 	use std::borrow::Cow;
 
 	use stencil_db::sqlite::{ObjectId, Value};
-	use stencil_kit::grid::{GridSelection, Pos, SelectMode};
+	use stencil_kit::{
+		SelectMode,
+		grid::{GridSelection, Pos},
+	};
 
 	use super::{Copy, Source, copy, number_text, parse, pick, plan, stats};
 

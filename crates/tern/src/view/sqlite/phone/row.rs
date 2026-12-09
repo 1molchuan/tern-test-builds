@@ -13,10 +13,7 @@ use stencil_db::sqlite::{
 	schema::Affinity,
 };
 use stencil_i18n::tr;
-use stencil_kit::{
-	MenuItem,
-	grid::{Pos, SelectMode},
-};
+use stencil_kit::{MenuItem, SelectMode, grid::Pos};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, PointerButton, Ui, ui};
 

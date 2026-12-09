@@ -1400,10 +1400,19 @@ impl RepoSession {
 		self.touch();
 	}
 
-	/// Checks or unchecks a working-tree path for "Stage selected".
-	pub fn toggle_checked(&mut self, path: &str) {
-		if !self.checked.remove(path) {
-			self.checked.insert(path.to_owned());
+	/// Checks working-tree `paths` for "Stage selected", or unchecks them
+	/// when every one already is.
+	pub fn toggle_checked(&mut self, paths: &[String]) {
+		if paths.iter().all(|p| self.checked.contains(p)) {
+			for p in paths {
+				self.checked.remove(p);
+			}
+		} else {
+			for p in paths {
+				if !self.checked.contains(p) {
+					self.checked.insert(p.clone());
+				}
+			}
 		}
 		self.touch();
 	}

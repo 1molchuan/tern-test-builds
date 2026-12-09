@@ -11,7 +11,7 @@ use stencil_files::{
 	model::{Load, NodeIx},
 	proto::Prio,
 };
-use stencil_kit::TYPE_AHEAD_MS;
+use stencil_kit::{SelectMode, TYPE_AHEAD_MS};
 use stencil_ui::{Event, EventKind, Key, Modifiers, NodeId, PointerButton};
 
 use super::{FileRef, Tern, activate, file::Where, focus_rows, has_focus, scroll_to};
@@ -187,22 +187,13 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		focus_rows(app);
 		return;
 	}
-	if m.primary {
-		if let Some(root) = app.session.files.root_mut() {
-			let (_, flat, sel) = root.shown_mut();
-			if let Some(row) = flat.get(i) {
-				sel.toggle(row.tail);
-			}
-		}
-		after_move(app, i);
-		return;
-	}
-	if m.shift {
+	let mode = SelectMode::of(m);
+	if mode != SelectMode::Replace {
 		if let Some(root) = app.session.files.root_mut() {
 			let (_, flat, sel) = root.shown_mut();
 			if let Some(row) = flat.get(i) {
 				let keys: Vec<_> = flat.rows().iter().map(|r| r.tail).collect();
-				sel.extend_to(row.tail, &keys);
+				sel.click(row.tail, &keys, mode);
 			}
 		}
 		after_move(app, i);

@@ -361,8 +361,8 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 	// Select columns 1 and 2 whole, then drag column 1's right edge.
 	let App { ui, grid, .. } = &mut app;
 	let g = grid.as_mut().expect("mounted");
-	g.select_columns(ui, 1, super::SelectMode::Replace);
-	g.select_columns(ui, 2, super::SelectMode::Extend);
+	g.select_columns(ui, 1, crate::components::SelectMode::Replace);
+	g.select_columns(ui, 2, crate::components::SelectMode::Extend);
 	let edge = app.grid().columns().x[2];
 	let (x, y) = (edge - 1.0, 15.0);
 	let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, NONE);

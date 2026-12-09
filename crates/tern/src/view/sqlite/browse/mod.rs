@@ -51,11 +51,11 @@ use stencil_db::sqlite::{
 use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
-	Empty, MenuItem, PageAction, Pager, Select, SelectHandle, SelectOption, Tabs, TextField,
-	ToastLevel, Toolbar,
+	Empty, MenuItem, PageAction, Pager, Select, SelectHandle, SelectMode, SelectOption, Tabs,
+	TextField, ToastLevel, Toolbar,
 	grid::{
 		Cell, CellKind, CellStyle, EditMode, Grid, GridCtx, GridEvent, GridModel, GridSelection,
-		Header, MenuTarget, Pos, SelectMode,
+		Header, MenuTarget, Pos,
 		table::{ColumnDef, CopyMode, QueryableTable, TableSource},
 	},
 };

@@ -15,9 +15,9 @@ use stencil_ui::{
 use super::{
 	Align, COLUMN_REACH, CellKind, CellStyle, Columns, DEFAULT_WIDTH, EXTRA_HEIGHT, EditMode,
 	EditStart, FIT_CELLS, FIT_ROWS, Grid, GridCtx, GridHost, GridModel, GridPolicy, HEADER_HEIGHT,
-	Pos, ROW_HEIGHT, Rows, SelectMode, Sort, geom::float,
+	Pos, ROW_HEIGHT, Rows, Sort, geom::float,
 };
-use crate::components::decorative_glyph;
+use crate::components::{SelectMode, decorative_glyph};
 
 /// A slot showing nothing.
 pub(super) const NONE: usize = usize::MAX;

@@ -1283,6 +1283,26 @@
 				color: var(--accent-ink);
 			}
 		}
+		/* rows picked together (⇧/⌘-click: changes/files.rs): the open file's plate without its bar,
+		   one plate over a run of them (sel-up / sel-down join a picked neighbour) */
+		&.sel {
+			&::before {
+				content: '';
+				position: absolute;
+				inset: 0;
+				z-index: -1;
+				border-radius: inherit;
+				background-color: var(--row-cur);
+			}
+			&.sel-up::before {
+				border-top-left-radius: 0;
+				border-top-right-radius: 0;
+			}
+			&.sel-down::before {
+				border-bottom-left-radius: 0;
+				border-bottom-right-radius: 0;
+			}
+		}
 		&.dim {
 			color: var(--t3);
 			.ki-name {

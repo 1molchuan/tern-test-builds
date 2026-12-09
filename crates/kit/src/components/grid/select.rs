@@ -6,6 +6,8 @@ use std::ops::Range;
 
 use stencil_ui::{Key, Modifiers};
 
+use crate::components::SelectMode;
+
 /// A cell: row index and **model** column index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Pos {
@@ -59,32 +61,6 @@ impl CellRange {
 	/// The number of cells.
 	pub const fn cells(&self) -> usize {
 		self.rows.end.saturating_sub(self.rows.start) * self.cols.end.saturating_sub(self.cols.start)
-	}
-}
-
-/// How a click combines with the selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SelectMode {
-	/// Replace it (plain click).
-	#[default]
-	Replace,
-	/// Extend the active range from the anchor (⇧).
-	Extend,
-	/// Add or remove (⌘).
-	Toggle,
-}
-
-impl SelectMode {
-	/// The mode a pointer press with `mods` asks for (⇧ extends, ⌘/⌃
-	/// toggles; ⇧ wins).
-	pub const fn of(mods: Modifiers) -> Self {
-		if mods.shift {
-			Self::Extend
-		} else if mods.primary || mods.secondary {
-			Self::Toggle
-		} else {
-			Self::Replace
-		}
 	}
 }
 

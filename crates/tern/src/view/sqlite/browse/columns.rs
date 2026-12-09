@@ -33,8 +33,8 @@ use stencil_harness::{CommandError, Settle};
 use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
-	SearchField, TextField, form,
-	grid::{Pos, SelectMode, Sort},
+	SearchField, SelectMode, TextField, form,
+	grid::{Pos, Sort},
 };
 #[cfg(native)]
 use stencil_math::Vec2;

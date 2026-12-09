@@ -89,7 +89,7 @@ use stencil_ui::{DragData, HasUi, ImageKey, Modifiers, NodeId, Ui, color::Rgba};
 use self::view::{Editor, HeadSlot, RowSlot};
 pub use self::{
 	geom::{Columns, MIN_WIDTH, Rows},
-	select::{CellRange, GridSelection, Nav, Pos, SelectMode, Step, nav_for, step},
+	select::{CellRange, GridSelection, Nav, Pos, Step, nav_for, step},
 };
 
 /// The app's sizing conventions for a grid ([`Grid::set_policy`]).

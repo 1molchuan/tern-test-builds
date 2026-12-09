@@ -658,6 +658,54 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	open_at(app, x, y, items);
 }
 
+/// The menu for files `paths` picked together in a list of `scope`'s
+/// changes: the working tree's stage and discard (or unstage) for them
+/// all, and their paths to copy.
+pub fn files(
+	app: &mut Tern,
+	origin: &Origin,
+	paths: Vec<String>,
+	scope: FileScope,
+	x: f32,
+	y: f32,
+) {
+	let count = paths.len();
+	let mut items = Vec::new();
+	match scope {
+		FileScope::Unstaged => {
+			items.push(item(&tr!("git.menus.stage_count_files", count = count), Icon::Plus, {
+				let (o, p) = (origin.clone(), paths.clone());
+				move |app| run(app, &o, Op::Stage(p.clone()))
+			}));
+			items.push(item(&tr!("git.menus.discard_changes"), Icon::Revert, {
+				let (o, p) = (origin.clone(), paths.clone());
+				move |app| super::changes::confirm_discard(app, &o, &p)
+			}));
+			items.push(MenuItem::separator());
+		},
+		FileScope::Staged => {
+			items.push(item(&tr!("git.menus.unstage_count_files", count = count), Icon::Minus, {
+				let (o, p) = (origin.clone(), paths.clone());
+				move |app| run(app, &o, Op::Unstage(p.clone()))
+			}));
+			items.push(MenuItem::separator());
+		},
+		FileScope::Committed => {},
+	}
+	// The paths on their host, a line each.
+	let abs = paths
+		.iter()
+		.map(|p| {
+			stencil_files::proto::join(&origin.root.root, p.as_bytes())
+				.display()
+				.to_string()
+		})
+		.collect::<Vec<_>>()
+		.join("\n");
+	items.push(item(&tr!("git.menus.copy_file_paths"), Icon::Copy, move |app| copy(app, &abs)));
+	open_at(app, x, y, items);
+}
+
 /// The folder menu for `path` in a list of `scope`'s changes, `files` the
 /// list's files under it: the working tree's stage, discard, stash and
 /// ignore for them all, a patch of the changes there, and the folder's
