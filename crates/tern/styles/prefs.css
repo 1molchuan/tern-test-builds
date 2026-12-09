@@ -454,14 +454,17 @@ html .tn-stage > .pf.sheet {
 	}
 }
 /* the form, on the compact tier: one control height, centered on the label block and counted as one title
-   line, hairlines inset to the labels' edge */
+   line (a stacked row keeps its label at the left edge, the control under it), hairlines inset to the labels'
+   edge */
 .tn-stage > .pf.sheet {
 	.pf-row {
-		align-items: center;
 		min-height: 38px;
 	}
-	.pf-row > .pf-ctl {
-		margin-block: calc((19.5px - var(--ctl-h, 28px)) / 2);
+	.pf-row:not(.stack) {
+		align-items: center;
+		> .pf-ctl {
+			margin-block: calc((19.5px - var(--ctl-h, 28px)) / 2);
+		}
 	}
 	.pf-in,
 	.pp-field,

@@ -305,6 +305,15 @@
 	flex-wrap: wrap;
 	gap: 8px;
 }
+/* the page's buttons and popup choices (`.btn.sm`, `.pf-pick`) match its segmented controls: 28px, 6px corners,
+   13px labels; the phone's stacked sheet sizes them for touch */
+.pf:not(.stack) .btn.sm {
+	height: var(--ctl-h);
+	padding: 0 10px;
+	gap: 6px;
+	border-radius: var(--ctl-r);
+	font-size: var(--fs-chrome);
+}
 .pf-row {
 	&.stack {
 		flex-direction: column;

@@ -33,6 +33,8 @@ versions (`src/changelog.rs`).
 - With Files open in the Tiles layout, tabs move over to start above the terminals instead of over the file tree, sliding along as Files opens and closes
 - Flatter controls everywhere: buttons, segmented controls, filter chips, text fields and keycaps lose their rounded capsules and glossy rims, selected rows stay neutral instead of tinted, and small toggles show icons instead of words
 - The find bar is simpler: match case, whole word and regex toggles sit inside the find field, replace buttons inside the replace field
+- The commit box is one row: Write it and Amend are icons, and the button always reads Commit (with nothing written yet, it writes the message first)
+- Settings buttons and pop-up menus are the size of its segmented controls
 - Light themes use stronger accent colors, so tinted buttons read as color instead of gray
 - Stashes in the Refs tab list as rows with their age
 - Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
@@ -57,6 +59,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Tooltips stay readable when moving the pointer over a translucent window
+- Tooltips naming two shortcuts (such as Commit and Commit and push) show them on two tidy lines instead of breaking words apart, and Ctrl+Shift shortcuts show as keys
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
 - Scrolling and animations on fast displays (such as 165 Hz) stay smooth even while the system is busy instead of stuttering every few frames, and no longer spend GPU time on frames the display cannot show (macOS)
 - A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)

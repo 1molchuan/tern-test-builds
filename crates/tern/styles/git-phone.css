@@ -530,10 +530,13 @@ html.tn-phone {
 				padding: 8px 6px 0 8px;
 			}
 			.ki-cm-t {
+				width: 40px;
 				height: 40px;
-				padding: 0 14px;
 				border-radius: var(--ctl-r-touch);
-				font: 500 15px/1 var(--sans);
+				.ico {
+					width: 20px;
+					height: 20px;
+				}
 			}
 			.ki-split {
 				margin-left: auto;

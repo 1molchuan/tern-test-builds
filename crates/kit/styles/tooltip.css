@@ -53,9 +53,10 @@
 	&.warm:not(.closing) {
 		animation: none;
 	}
+	/* a label wraps between words and never shrinks below its longest one (a word breaks only when it
+	   alone overflows the tooltip) */
 	.tt-lbl {
-		min-width: 0;
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
 	}
 	&.rows {
 		flex-direction: column;
@@ -73,6 +74,11 @@
 			font-weight: 500;
 			color: var(--t1);
 			-stencil-vibrancy: primary;
+		}
+		/* a row's shortcut ends it, the rows' keys aligned */
+		.kbds {
+			margin-left: auto;
+			padding-left: 12px;
 		}
 	}
 	.kbds {

@@ -56,7 +56,8 @@ const CURSOR: f32 = 18.0;
 const TALL: f32 = 48.0;
 /// Anchors wider than this center the tooltip on the pointer instead.
 const WIDE: f32 = 160.0;
-/// Longest key token after the two-space separator (longer = plain text).
+/// Longest key of a shortcut after the two-space separator (longer = plain
+/// text); a `+`-joined chord (`Ctrl+Shift+Enter`) counts each key.
 const KEYS_MAX: usize = 12;
 
 /// One run of a tooltip's text.
@@ -93,8 +94,8 @@ pub fn shortcut_keys(keys: &str) -> Vec<&str> {
 ///
 /// Each ` · `-separated clause may end in two spaces and a shortcut
 /// (`"Commit  ⌘⏎ · Commit and push  ⇧⌘⏎"`). Clauses without one stay text
-/// (joined with their separator); a "shortcut" with spaces or longer than 12
-/// characters is text too.
+/// (joined with their separator); a "shortcut" with spaces, or with a key
+/// longer than 12 characters, is text too.
 pub fn tooltip_parts(text: &str) -> Vec<TooltipPart<'_>> {
 	let mut parts = Vec::new();
 	// Byte range of the text run being gathered.
@@ -107,8 +108,8 @@ pub fn tooltip_parts(text: &str) -> Vec<TooltipPart<'_>> {
 		let keys = clause.rfind("  ").and_then(|at| {
 			let keys = clause[at..].trim();
 			let valid = !keys.is_empty()
-				&& keys.chars().count() <= KEYS_MAX
-				&& !keys.contains(char::is_whitespace);
+				&& !keys.contains(char::is_whitespace)
+				&& keys.split('+').all(|key| key.chars().count() <= KEYS_MAX);
 			valid.then(|| (start + clause[..at].trim_end().len(), keys))
 		});
 		match keys {
@@ -351,31 +352,62 @@ impl TooltipLayer {
 	}
 }
 
-/// Fills the overlay with `text`'s labels and keycaps, one `.tt-row` per
-/// non-blank line when there are several.
+/// Fills the overlay with `text`'s labels and keycaps. Several non-blank
+/// lines, or clauses that each carry a shortcut ([`rows`]), stack as
+/// `.tt-row`s.
 fn fill(doc: &mut Document, node: NodeId, text: &str) {
-	let lines: Vec<&str> = text
+	let rows: Vec<_> = text
 		.lines()
 		.map(str::trim)
 		.filter(|l| !l.is_empty())
+		.flat_map(rows)
 		.collect();
-	let rows = lines.len() > 1;
-	doc.toggle_class(node, "rows", rows);
-	if !rows {
-		fill_line(doc, node, text);
-		return;
-	}
-	for line in lines {
-		let row = doc.create(Tag::Div);
-		doc.add_class(row, "tt-row");
-		fill_line(doc, row, line);
-		doc.append(node, row);
+	let stacked = rows.len() > 1;
+	doc.toggle_class(node, "rows", stacked);
+	for parts in rows {
+		let into = if stacked {
+			let row = doc.create(Tag::Div);
+			doc.add_class(row, "tt-row");
+			doc.append(node, row);
+			row
+		} else {
+			node
+		};
+		fill_parts(doc, into, parts);
 	}
 }
 
-/// Appends one line's labels and keycaps to `node`.
-fn fill_line(doc: &mut Document, node: NodeId, text: &str) {
-	for part in tooltip_parts(text) {
+/// `line`'s parts as rows: one row, or one per clause when two or more
+/// clauses carry their own shortcut (`Commit  ⌘⏎ · Commit and push  ⇧⌘⏎`),
+/// each clause's text losing its `·`.
+fn rows(line: &str) -> Vec<Vec<TooltipPart<'_>>> {
+	let parts = tooltip_parts(line);
+	let shortcuts = parts.iter().filter(|p| matches!(p, TooltipPart::Keys(_)));
+	if shortcuts.count() < 2 {
+		return vec![parts];
+	}
+	let mut rows = Vec::new();
+	let mut row = Vec::new();
+	for part in parts {
+		match part {
+			TooltipPart::Text(text) => {
+				row.push(TooltipPart::Text(text.trim_start_matches('·').trim_start()));
+			},
+			keys @ TooltipPart::Keys(_) => {
+				row.push(keys);
+				rows.push(std::mem::take(&mut row));
+			},
+		}
+	}
+	if !row.is_empty() {
+		rows.push(row);
+	}
+	rows
+}
+
+/// Appends one row's labels and keycaps to `node`.
+fn fill_parts(doc: &mut Document, node: NodeId, parts: Vec<TooltipPart<'_>>) {
+	for part in parts {
 		let span = doc.create(Tag::Span);
 		match part {
 			TooltipPart::Text(text) => {
@@ -413,6 +445,11 @@ mod tests {
 		assert_eq!(parts("Preferences  ⌘,"), [Text("Preferences"), Keys(vec!["⌘", ","])]);
 		assert_eq!(parts("Toggle sidebar  ["), [Text("Toggle sidebar"), Keys(vec!["["])]);
 		assert_eq!(parts("Open  Ctrl+Shift+O"), [Text("Open"), Keys(vec!["Ctrl", "Shift", "O"])]);
+		assert_eq!(parts("Commit and push  Ctrl+Shift+Enter"), [
+			Text("Commit and push"),
+			Keys(vec!["Ctrl", "Shift", "Enter"])
+		]);
+		assert_eq!(parts("Open  Ctrl+Thisisnotakey1"), [Text("Open  Ctrl+Thisisnotakey1")]);
 		assert_eq!(parts("Zoom in  ⌘+"), [Text("Zoom in"), Keys(vec!["⌘", "+"])]);
 		assert_eq!(parts("Plain title"), [Text("Plain title")]);
 		assert_eq!(parts("Two  spaced words"), [Text("Two  spaced words")], "not a key token");
@@ -429,6 +466,17 @@ mod tests {
 		]);
 		assert_eq!(parts("Branches · 12  1"), [Text("Branches · 12"), Keys(vec!["1"])]);
 		assert_eq!(parts("Remotes · none"), [Text("Remotes · none")]);
+	}
+
+	#[test]
+	fn clauses_with_their_own_shortcuts_stack_as_rows() {
+		use TooltipPart::{Keys, Text};
+		assert_eq!(rows("Commit  Ctrl+Enter · Commit and push  Ctrl+Shift+Enter"), [
+			vec![Text("Commit"), Keys(vec!["Ctrl", "Enter"])],
+			vec![Text("Commit and push"), Keys(vec!["Ctrl", "Shift", "Enter"])],
+		]);
+		assert_eq!(rows("Branches · 12  1"), [vec![Text("Branches · 12"), Keys(vec!["1"])]]);
+		assert_eq!(rows("Remotes · none"), [vec![Text("Remotes · none")]]);
 	}
 
 	fn tip(rect: gfx::Rect, pointer: Vec2) -> Tooltip {

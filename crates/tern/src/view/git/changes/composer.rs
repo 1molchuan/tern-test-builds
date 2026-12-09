@@ -1,9 +1,10 @@
 //! The commit composer docked under the working-tree lists: a borderless
 //! summary (with its 72-character count) and description, then one action
-//! row — "Write it" (compose with AI), the Amend toggle, and the Commit
-//! button with its "Commit and push" menu (⌘⏎ commits from either field,
-//! ⇧⌘⏎ commits and pushes); an empty form's Generate message stands alone,
-//! there being nothing to commit yet. Both fields grow with their text (the
+//! row — the ✦ Write it glyph (compose with AI), the Amend glyph toggle, and
+//! the Commit button with its "Commit and push" menu (⌘⏎ commits from either
+//! field, ⇧⌘⏎ commits and pushes; the keys live in its tooltip). An empty
+//! form's Commit writes the message first and stands without its menu, there
+//! being nothing to commit yet. Both fields grow with their text (the
 //! summary wraps to three lines, the description to ten) and scroll past that.
 //! When the form keeps Commit off, the note under the fields says why:
 //! nothing staged in a changed tree, or no summary. A running Write it
@@ -21,10 +22,10 @@
 //! summary (or "Commit summary…"), ✦ and the white Commit N, under a meter
 //! line naming what is staged and what Amend would rewrite. A tap spreads it
 //! over the keyboard into the card (summary with its count, description,
-//! the ✦ Write it chip that reads Rewrite once there is a message, Amend,
-//! and the split Commit N | ⌄ with Commit and push); ⌄ or a tap on the list
-//! folds it back, the draft kept. A commit folds it, and its toast offers
-//! Push.
+//! the ✦ Write it glyph, named Rewrite once there is a message, the Amend
+//! glyph toggle, and the split Commit N | ⌄ with Commit and push); ⌄ or a
+//! tap on the list folds it back, the draft kept. A commit folds it, and its
+//! toast offers Push.
 
 use stencil_git::{
 	ops::Op,
@@ -73,10 +74,8 @@ pub struct Refs {
 	stamp:     u64,
 	/// What the chrome last showed.
 	shown:     Option<State>,
-	/// Write it's label (Rewrite on the phone once there is a message).
-	ai_text:   NodeId,
-	/// Commit started the running Write it (an empty form's Generate
-	/// message); cleared once it ends.
+	/// Commit started the running Write it (an empty form's Commit);
+	/// cleared once it ends.
 	by_commit: bool,
 	/// The phone's parts, when it mounted on the phone.
 	phone:     Option<Pill>,
@@ -364,9 +363,10 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	ui.set_attr(r.ai, "disabled", s.ai || (!s.generate && s.staged == 0 && !s.amend));
 	if let (Some(p), Some(m)) = (r.phone, &s.phone) {
 		pill(ui, p, s, m);
-		ui.set_text(
-			r.ai_text,
-			&if m.summary.is_empty() {
+		ui.set_attr(
+			r.ai,
+			"aria-label",
+			if m.summary.is_empty() {
 				tr!("git.changes_composer.write_it")
 			} else {
 				tr!("git.changes_composer.rewrite")
@@ -378,7 +378,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	} else if s.by_commit {
 		tr!("git.changes_composer.writing_message").into_owned()
 	} else if s.generate {
-		tr!("git.changes_composer.generate_message").into_owned()
+		tr!("git.changes_composer.commit").into_owned()
 	} else if s.amend {
 		String::from(if s.phone.is_some() {
 			tr!("git.changes_composer.amend")
@@ -393,11 +393,8 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 		tr!("git.changes_composer.commit_count", count = s.staged)
 	};
 	ui.set_text(r.label, &label);
-	// The solid primary is for committing; asking for a message is a flat chip.
-	let commits = !s.generate && !s.by_commit;
-	ui.toggle_class(r.commit, "accent", commits);
-	ui.toggle_class(r.chev, "accent", commits);
-	// Its menu commits; generating a message has no options.
+	// Its menu commits; an empty form's Commit writes the message first, with no
+	// options.
 	ui.set_attr(r.chev, "hidden", s.generate);
 	ui.toggle_class(r.commit, "busy", s.busy || s.by_commit);
 	let off = !(s.can || s.generate) || s.busy || s.ai;
@@ -481,7 +478,7 @@ fn pill(ui: &mut stencil_ui::Ui<Tern>, p: Pill, s: &State, m: &Meter) {
 	} else if s.amend {
 		tr!("git.changes_composer.amend").into_owned()
 	} else if s.generate {
-		tr!("git.changes_composer.generate").into_owned()
+		tr!("git.changes_composer.commit").into_owned()
 	} else {
 		tr!("git.changes_composer.commit_value", value = s.staged)
 	};
@@ -505,29 +502,28 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 			<div ref=body_host/>
 			<div ref=note class="ki-cm-note"/>
 			<div class="ki-cm-act">
-				<button ref=ai class="ki-cm-t ai" title={tr!("git.changes_composer.write_the_message_from_the_staged")}
+				<button ref=ai class="ki-cm-t ai" title={tr!("git.changes_composer.write_the_message_from_the_staged")} aria-label={tr!("git.changes_composer.write_it")}
 					on:click={move |app: &mut Tern, _| {
 						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.ask_ai_compose(&origin.root);
 						}
 						app.render();
 					}}>
-					<i:sparkle/><span class="ki-spin"/><span ref=ai_text>{tr!("git.changes_composer.write_it")}</span>
+					<i:sparkle/><span class="ki-spin"/>
 				</button>
-				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title={tr!("git.changes_composer.amend_the_last_commit_its_message")}
+				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title={tr!("git.changes_composer.amend_the_last_commit_its_message")} aria-label={tr!("git.changes_composer.amend")}
 					on:click={move |app: &mut Tern, _| {
 						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.with(&origin.root, |repo, _| repo.toggle_amend());
 						}
 						app.render();
 					}}>
-					<i:check/>{tr!("git.changes_composer.amend")}
+					<i:amend/>
 				</button>
-				<span class="grow"/>
 				<div class="ki-split">
 					<button ref=commit class="btn sm accent ki-commit" title={commit_title()}
 						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
-						<span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span><span class="kbd">{keymap::chord_label("cmd+enter")}</span>
+						<span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span>
 					</button>
 					<button ref=chev class="btn sm accent ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
 						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
@@ -569,7 +565,6 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	let phone = phone.then(|| mount_pill(app, sheet, r.root));
 	Refs {
 		phone,
-		ai_text: r.ai_text,
 		by_commit: false,
 		root: r.root,
 		amend: r.amend,

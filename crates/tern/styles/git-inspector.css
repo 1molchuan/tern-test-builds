@@ -1785,44 +1785,42 @@
 			flex: none;
 		}
 	}
-	/* the sheet is narrow: Write it and Amend on one line, the commit button across the next */
+	/* one row: the Write it and Amend glyphs, then Commit across the rest */
 	.ki-cm-act {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px 4px;
+		gap: 4px;
 		padding-top: 8px;
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
+	/* Write it and Amend: bare square glyph buttons; Amend, a toggle, wears the find bar's accent
+	   plate when on */
 	.ki-cm-t {
-		height: 22px;
-		padding: 0 8px;
-		border-radius: var(--ctl-r-sm);
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		font-size: 12px;
-		color: var(--t1);
-		background: var(--ctl-bg);
-		white-space: nowrap;
+		width: 26px;
+		height: 26px;
+		flex: none;
+		border-radius: var(--ctl-r);
+		display: grid;
+		place-items: center;
+		color: var(--t2);
 		transition:
 			background-color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: var(--ctl-bg-hover);
+			color: var(--t1);
+			background: var(--l1);
 			transition:
 				background-color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
-			background: var(--ctl-bg-press);
+			background: var(--l2);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
 		.ico {
-			width: 12px;
-			height: 12px;
-			flex: none;
+			width: 15px;
+			height: 15px;
 		}
 		&[disabled] {
 			opacity: 0.45;
@@ -1848,35 +1846,26 @@
 				display: none;
 			}
 		}
-		&.amend {
-			.ico {
-				display: none;
-				stroke-width: 2.2;
-			}
-			&.on {
-				color: var(--accent-ink);
-				background: rgb(from var(--accent) r g b/14%);
-				font-weight: 500;
-			}
-			&.on:hover {
-				background: rgb(from var(--accent) r g b/18%);
-			}
-			&.on .ico {
-				display: block;
+		&.amend.on {
+			color: var(--accent-ink);
+			background: rgb(from var(--accent) r g b/16%);
+			&:hover {
+				background: rgb(from var(--accent) r g b/22%);
 			}
 		}
 	}
 	.ki-split {
 		display: flex;
-		flex: 1 1 100%;
+		flex: 1;
 		min-width: 0;
+		margin-left: 4px;
 		.ki-commit {
 			flex: 1;
 			min-width: 0;
 			justify-content: center;
 		}
 	}
-	.ki-commit > span:not(.kbd):not(.ki-spin) {
+	.ki-commit > span:not(.ki-spin) {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -1898,13 +1887,8 @@
 		.ki-spin {
 			display: none;
 		}
-		&.busy {
-			.ki-spin {
-				display: inline-block;
-			}
-			.kbd {
-				display: none;
-			}
+		&.busy .ki-spin {
+			display: inline-block;
 		}
 	}
 	.ki-split .ki-chev {
@@ -1921,7 +1905,7 @@
 	.ki-split .ki-chev[hidden] {
 		display: none;
 	}
-	/* generating a message, the button stands alone (composer.rs apply) */
+	/* an empty form's Commit writes the message first and stands without its menu (composer.rs apply) */
 	.ki-split:has(> .ki-chev[hidden]) .ki-commit {
 		padding: 0 10px;
 		border-radius: var(--ctl-r);
@@ -1931,9 +1915,6 @@
 		background: var(--ctl-bg);
 		box-shadow: none;
 		pointer-events: none;
-		.kbd {
-			opacity: 0.6;
-		}
 	}
 }
 
