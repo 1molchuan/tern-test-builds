@@ -1965,7 +1965,11 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.stop();
 	// The user's scrolling takes over from a jump's glide.
 	view.scroll.glide.clear();
-	let fast = if ev.mods.alt { ui.host_config().tuning.fast_wheel } else { 1.0 };
+	let fast = if ev.mods.alt {
+		ui.host_config().tuning.fast_wheel
+	} else {
+		1.0
+	};
 	let (mut dx, mut dy) = (f64::from(ev.delta[0] * fast), f64::from(ev.delta[1] * fast));
 	if ev.mods.shift && dx == 0.0 {
 		(dx, dy) = (dy, 0.0);

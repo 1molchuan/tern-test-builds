@@ -491,7 +491,11 @@ const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
 /// Returns whether a box moved or accepted pending wheel travel, and the
 /// delta no box took (see [`apply`]), in the wheel's own units.
 fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, gfx::Vec2) {
-	let fast = if wheel.mods.alt { doc.host.tuning.fast_wheel } else { 1.0 };
+	let fast = if wheel.mods.alt {
+		doc.host.tuning.fast_wheel
+	} else {
+		1.0
+	};
 	let delta = wheel.delta * fast;
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || wheel.phase == ScrollPhase::Began {

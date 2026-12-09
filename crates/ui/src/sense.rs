@@ -38,11 +38,11 @@
 //! ([`crate::Ui::set_work_wake`]) and apply at its next update, before style.
 //! During interaction changed backdrops are sampled together at 25 Hz.
 //! The first idle frame catches up to the final backdrop; a stable one
-//! needs no more samples. Headless captures sample eagerly and await the readback
-//! like other background work (a [`Phase::Render`] and [`Phase::Frame`]
-//! settler), so a script shoots the same pixels every run. In the browser
-//! (WebGPU) nothing is read back: the pseudo-classes never match and
-//! `--backdrop-color` stays unset.
+//! needs no more samples. Headless captures sample eagerly and await the
+//! readback like other background work (a [`Phase::Render`] and
+//! [`Phase::Frame`] settler), so a script shoots the same pixels every run. In
+//! the browser (WebGPU) nothing is read back: the pseudo-classes never match
+//! and `--backdrop-color` stays unset.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},

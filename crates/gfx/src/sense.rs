@@ -28,10 +28,10 @@
 //!   per request (`fmode::SENSE`) reduces the source region, point-sampled at
 //!   the centers of a grid of at most 32 × 32 cells, to two texels of the
 //!   canvas's sense row (`Tex::Sense`, one target per plan that senses).
-//! - **Reading back.** A window frame keeps its rows until presentation,
-//!   even if it submitted its drawing passes ahead. Replacing it cancels
-//!   its rows; a paced producer can request the final backdrop again.
-//!   After presentation (or an offscreen render) the reader thread reads the row
+//! - **Reading back.** A window frame keeps its rows until presentation, even
+//!   if it submitted its drawing passes ahead. Replacing it cancels its rows; a
+//!   paced producer can request the final backdrop again. After presentation
+//!   (or an offscreen render) the reader thread reads the row
 //!   ([`gpu::Device::read_texture`], which waits for that work) and delivers
 //!   each request's [`BackdropStats`] to its [`SenseSink`], a frame or two
 //!   after the frame that sensed.
