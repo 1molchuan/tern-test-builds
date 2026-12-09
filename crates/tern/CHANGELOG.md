@@ -37,6 +37,10 @@ versions (`src/changelog.rs`).
 
 - On iPhone Duo, the pane and bar backgrounds now extend under the vertical side bar while buttons and content stay clear of it
 
+#### Windows
+
+- PowerShell runs your `$PROFILE` scripts again, so what they set up (zoxide's `z` and `zi`, oh-my-posh, conda) works in new panes
+
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
@@ -59,6 +63,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - After a `?` answer in PowerShell, the next prompt shows below the answer card instead of hidden under it
+- PowerShell profiles that turn on `Set-StrictMode` no longer leave a red error at every prompt and a pane Tern can't track
 
 ## 0.9.45
 

@@ -5,7 +5,11 @@
 # KITTY_POWERSHELL_SCRIPT. The command runs once the user's profiles have been
 # read, so the prompt they set up is the one wrapped. It reads this file as text
 # and runs it as a script block rather than as a script, so the execution policy
-# does not stand in the way.
+# does not stand in the way, in a scope of its own: what the profiles set there
+# (Set-StrictMode, $ErrorActionPreference) must not stop it halfway, and its
+# own variables stay out of the session. Everything PowerShell calls later (the
+# prompt, hooks, key handlers, functions) runs under the session's strict mode,
+# so each turns it off for itself first.
 #
 # What is written to the terminal:
 #
@@ -43,6 +47,9 @@
 # TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
 # first on PATH: the profiles, which ran before this, may have put others
 # first. It never reaches the programs the session starts.
+
+Set-StrictMode -Off
+$ErrorActionPreference = 'Continue'
 
 $global:__ksi = @{
 	marks   = $true
@@ -149,15 +156,18 @@ if ($ExecutionContext.InvokeCommand.PSObject.Properties['LocationChangedAction']
 	$ExecutionContext.InvokeCommand.LocationChangedAction = {
 		param($source, $change)
 		if ($global:__ksi.location) { $global:__ksi.location.Invoke($source, $change) }
+		Set-StrictMode -Off
 		[Console]::Write((__ksi_cwd))
 	}
 }
 
 function global:prompt {
 	$ok = $?
+	# Before reading $LASTEXITCODE, which strict mode refuses until a program
+	# has run.
+	Set-StrictMode -Off
 	$code = $global:LASTEXITCODE
 	$failure = $global:Error[0]
-	Set-StrictMode -Off
 	$esc = [char]27
 	$done = ''
 	$out = ''
@@ -330,6 +340,7 @@ if ($env:TERN_EXE -and (Get-Command Set-PSReadLineKeyHandler -ErrorAction Silent
 		Set-PSReadLineKeyHandler -Chord Enter -BriefDescription TernAsk `
 			-Description 'Asks omp a line that starts with ?, accepts any other' -ScriptBlock {
 			param($key, $arg)
+			Set-StrictMode -Off
 			$line = $null
 			$cursor = $null
 			[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref] $line, [ref] $cursor)
@@ -357,6 +368,7 @@ if ($global:__ksi.native -and $global:__ksi.marks -and $global:__ksi.script -and
 # one hosts know when TERM's entry is the terminal's own.
 if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -ErrorAction SilentlyContinue)) {
 	function global:ssh {
+		Set-StrictMode -Off
 		$script = $global:__ksi.sshScript
 		if ([System.IO.Path]::DirectorySeparatorChar -eq '/' -and $script -and [System.IO.File]::Exists($script)) {
 			& sh $script @args
@@ -406,6 +418,7 @@ if (`$env:TERN_ACP -and (Get-Command `$env:TERN_ACP -CommandType Application -Er
 if ($env:TERN_EXE) {
 	Register-ArgumentCompleter -Native -CommandName 'tern', 'tern.exe', 'tern.com' -ScriptBlock {
 		param($wordToComplete, $commandAst, $cursorPosition)
+		Set-StrictMode -Off
 		$elements = @($commandAst.CommandElements)
 		$words = @(foreach ($element in $elements | Select-Object -Skip 1) {
 			if ($element.Extent.EndOffset -ge $cursorPosition) { break }

@@ -53,9 +53,11 @@ const POWERSHELL_SCRIPT: &str = "KITTY_POWERSHELL_SCRIPT";
 /// The command PowerShell runs after its profiles: the integration, read as
 /// text and run as a script block, which the execution policy (`Restricted` by
 /// default for Windows PowerShell) does not apply to as it would to a script
-/// file. The path travels in [`POWERSHELL_SCRIPT`], so no quoting is needed.
+/// file. It runs in a scope of its own, where the strict mode and error
+/// preference the profiles set don't stop it halfway. The path travels in
+/// [`POWERSHELL_SCRIPT`], so no quoting is needed.
 const POWERSHELL_COMMAND: &str =
-	". ([scriptblock]::Create([IO.File]::ReadAllText($env:KITTY_POWERSHELL_SCRIPT)))";
+	"& ([scriptblock]::Create([IO.File]::ReadAllText($env:KITTY_POWERSHELL_SCRIPT)))";
 
 /// The PowerShell options a spawn may carry and still be integrated, lowercase:
 /// the ones that leave an interactive session behind (`-NoLogo`, `-Login`,
@@ -2482,6 +2484,43 @@ mod tests {
 		// An empty line ran nothing, so nothing ended.
 		assert_eq!(output.matches("\x1b]133;D;").count(), 1, "{output:?}");
 		assert!(!output.contains("\x1b]133;D;0"), "the first prompt ended no command");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn powershell_keeps_a_strict_profile_and_its_own_marks() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let integration = scratch("pwsh-strict");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-strict-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		// `z` stands for what profiles set up (zoxide's `z`, a prompt theme).
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			concat!(
+				"Set-StrictMode -Version Latest\n",
+				"$ErrorActionPreference = 'Stop'\n",
+				"function z { 'FROM_' + 'PROFILE' }\n",
+			),
+		)
+		.expect("write");
+		let cwd = scratch("pwsh-strict-cwd");
+		let sub = cwd.join("sub");
+		fs::create_dir_all(&sub).expect("create cwd");
+		let lines = ["z; cd sub", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &cwd, &integration, &lines);
+		assert!(output.contains("FROM_PROFILE"), "the profile's function is gone:\n{output:?}");
+		assert!(output.contains(&osc7(&sub)), "the cd was not reported:\n{output:?}");
+		assert!(output.contains("\x1b]133;D;0\x07"), "the command did not end:\n{output:?}");
+		for error in ["InvalidOperation", "PropertyNotFound", "cannot be retrieved"] {
+			assert!(!output.contains(error), "strict mode broke the integration:\n{output:?}");
+		}
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&cwd);
 		let _ = fs::remove_dir_all(&integration);
