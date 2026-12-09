@@ -838,6 +838,12 @@ object. Send the value as it is instead of building a `tree` out of it.
 - **Larger containers fold** to a one-line preview, `{name: "highlight_batch", ts: 62213.5, args: {…}}`, arrays with
   their length, `(30) [{…}, {…}, …]`, and expand on click.
 - **Multi-line strings** expand into their lines.
+- **Long arrays take few rows.** Past ten items, numbers, short strings and nulls pack ten to a row (five when wider
+  than six characters), each row led by its first item's index: `10  70  77  84`. Booleans pack fifty to a row as `■`
+  (true) and `□` (false) in groups of ten, and a folded boolean array previews its counts and where its rarer value
+  is: `(69) 34 true, 35 false · true at 0‥12 14‥27 29 …`. A level of more than fifty rows shows at most ten index
+  ranges of a power of ten instead (`0‥99`, `100‥199`, …), each with a preview; a range opens on click and splits
+  the same way. Ranges start folded whatever `open` says.
 - **Folding is local.** `open` sets how many levels of containers start expanded: `0` lists the top-level entries
   with every container among them folded, `1` also expands those containers, and so on. The user's clicks fold and
   unfold from there; they send no events.
