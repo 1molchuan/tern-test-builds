@@ -542,7 +542,11 @@ fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, Ima
 		},
 	}
 	h.write_u64(filters_hash(&layer.backdrop, images));
-	layer.sense.as_ref().map(|s| s.id).feed(&mut h);
+	layer
+		.sense
+		.as_ref()
+		.map(|s| (s.id, s.revision))
+		.feed(&mut h);
 	layer.vibrancy.map(crate::Vibrancy::bias).feed(&mut h);
 	let o = Origin::of(layer);
 	layer

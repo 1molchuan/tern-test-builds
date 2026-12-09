@@ -637,6 +637,8 @@ pub struct Shared {
 	/// layer, a fragment canvas) left the backdrop transparent
 	/// ([`crate::sense`]).
 	pub(crate) sense_under:      [f32; 3],
+	/// Window samples can yield to interaction; offscreen ones must settle.
+	pub(crate) window_senses:    bool,
 }
 
 /// A side render's canvas, reused by later side renders of its size.
@@ -706,6 +708,10 @@ struct Screen {
 struct Drawn {
 	/// Earlier passes until submitted ([`Renderer::submit_drawn`]).
 	work:           Option<Work>,
+	/// Rows written by this frame. Keep them here even when its passes
+	/// submit ahead: only its final presentation should release them to the
+	/// reader.
+	senses:         Vec<crate::sense::SenseBatch>,
 	/// [`Renderer::frame_version`] once drawn.
 	version:        u64,
 	placement:      Placement,
@@ -1625,6 +1631,8 @@ struct Frame<'a, 'g> {
 	clear:    Rgba,
 	/// The frame's start timestamp, for the first fragment canvas.
 	stamp:    Option<&'a Stamp>,
+	/// This is a frame for a live surface rather than an offscreen render.
+	window:   bool,
 	/// Who composites the fragments the scene references at its top level.
 	compose:  Compose,
 	/// Where the serial render work is encoded.
@@ -1648,12 +1656,13 @@ fn plan_into(
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
 ) -> (Rendered, FragViews) {
-	let Frame { scene, glyphs, px, scale, clear, stamp, compose, encoding } = frame;
+	let Frame { scene, glyphs, px, scale, clear, stamp, window, compose, encoding } = frame;
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
 	let [r, g, b, _] = scene.ground().unwrap_or(clear).clamp().premultiply().0;
 	shared.sense_under = [r, g, b];
+	shared.window_senses = window;
 	// Kinds another renderer registered since this one's last frame.
 	shared.pipes.sync_custom(&gpu.device);
 	let scale = sane_scale(scale);
@@ -2004,6 +2013,7 @@ impl Renderer {
 		let sh = Shared {
 			recycler: Recycler::default(),
 			sense_under: [0.0; 3],
+			window_senses: false,
 			pipes,
 			atlas,
 			dummy,
@@ -2527,6 +2537,9 @@ impl Renderer {
 			t.acquire_ms = 0.0;
 			t.present_ms = 0.0;
 			t.unchanged = true;
+			// Nothing the user sees changed. Don't ask offscreen fragments
+			// to keep repainting just to retry their unshown statistics.
+			drawn.senses.clear();
 			self.submit_and_end(gpu, &mut drawn);
 			return Presented::Shown;
 		}
@@ -2604,6 +2617,7 @@ impl Renderer {
 	/// drawable. A frame whose canvases recorded nothing submits nothing: a
 	/// recorder holding no command reaches no GPU.
 	fn submit_work(gpu: &Gpu, drawn: &mut Drawn) {
+		crate::sense::discard(&mut drawn.senses);
 		if let Some(Work { rendered, commands }) = drawn.work.take() {
 			rendered.submit(&gpu.device, commands, None);
 		}
@@ -2877,6 +2891,7 @@ impl Renderer {
 			px: [w, h],
 			scale,
 			clear,
+			window: false,
 			stamp,
 			compose: Compose::Present,
 			encoding: Encoding::Here,
@@ -2923,6 +2938,7 @@ impl Renderer {
 			scale,
 			clear,
 			stamp: stamp.as_ref(),
+			window: placement.opaque.is_some(),
 			compose,
 			encoding,
 		});
@@ -3005,6 +3021,7 @@ impl Renderer {
 		let mut commands = rendered.take_commands(&gpu.device);
 		if rendered.upload_failed || (!shown && !self.root.upload(&self.sh)) {
 			self.present_damage_base = None;
+			crate::sense::discard(&mut rendered.senses);
 			self.root.abandon_plan(self.sh.frame);
 			rendered.submit(&gpu.device, commands, None);
 			self.end_window_frame();
@@ -3061,6 +3078,7 @@ impl Renderer {
 		let draws = rendered.draws + own.draws;
 		let unstamped = writes.is_some();
 		self.drawn = Some(Drawn {
+			senses: std::mem::take(&mut rendered.senses),
 			work: Some(Work { rendered, commands }),
 			version: self.frame_version,
 			placement,
@@ -3165,10 +3183,11 @@ impl Renderer {
 		drawn: Drawn,
 		encoding: Encoding,
 	) -> (gpu::Commands, Rendered) {
-		let (mut commands, rendered) = match drawn.work {
+		let (mut commands, mut rendered) = match drawn.work {
 			Some(Work { rendered, commands }) => (commands, rendered),
 			None => (encoding.commands(&gpu.device), Rendered::default()),
 		};
+		rendered.senses = drawn.senses;
 		let Placement { size: [w, h], origin, format, .. } = drawn.placement;
 		let samples = match drawn.root {
 			Root::Direct(_) => self.samples(),
@@ -3353,6 +3372,7 @@ impl Renderer {
 				px,
 				scale,
 				clear,
+				window: false,
 				stamp: None,
 				compose: Compose::Canvas,
 				encoding: Encoding::Here,

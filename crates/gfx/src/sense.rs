@@ -28,8 +28,10 @@
 //!   per request (`fmode::SENSE`) reduces the source region, point-sampled at
 //!   the centers of a grid of at most 32 × 32 cells, to two texels of the
 //!   canvas's sense row (`Tex::Sense`, one target per plan that senses).
-//! - **Reading back.** The row travels with the frame's submission
-//!   (`canvas::Rendered`); once that is submitted, the reader thread reads it
+//! - **Reading back.** A window frame keeps its rows until presentation,
+//!   even if it submitted its drawing passes ahead. Replacing it cancels
+//!   its rows; a paced producer can request the final backdrop again.
+//!   After presentation (or an offscreen render) the reader thread reads the row
 //!   ([`gpu::Device::read_texture`], which waits for that work) and delivers
 //!   each request's [`BackdropStats`] to its [`SenseSink`], a frame or two
 //!   after the frame that sensed.
@@ -51,7 +53,7 @@
 
 use std::sync::{
 	Arc,
-	atomic::{AtomicUsize, Ordering},
+	atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[cfg(native)]
@@ -106,14 +108,52 @@ pub struct Sensed {
 pub struct SenseSink(Arc<Sink>);
 
 struct Sink {
-	deliver: Box<dyn Fn(Sensed) + Send + Sync>,
-	pending: AtomicUsize,
+	deliver:  Box<dyn Fn(Sensed) + Send + Sync>,
+	pending:  AtomicUsize,
+	deferred: AtomicBool,
+	retry:    Option<Box<dyn Fn(u64) + Send + Sync>>,
 }
 
 impl SenseSink {
 	/// A sink calling `deliver` once per request planned for it.
 	pub fn new(deliver: impl Fn(Sensed) + Send + Sync + 'static) -> Self {
-		Self(Arc::new(Sink { deliver: Box::new(deliver), pending: AtomicUsize::new(0) }))
+		Self(Arc::new(Sink {
+			deliver:  Box::new(deliver),
+			pending:  AtomicUsize::new(0),
+			deferred: AtomicBool::new(false),
+			retry:    None,
+		}))
+	}
+
+	/// A sink whose owner can defer live samples. `retry` is told which layer
+	/// to request again when sampling resumes or an unshown frame is replaced.
+	pub fn paced(
+		deliver: impl Fn(Sensed) + Send + Sync + 'static,
+		retry: impl Fn(u64) + Send + Sync + 'static,
+	) -> Self {
+		Self(Arc::new(Sink {
+			deliver:  Box::new(deliver),
+			pending:  AtomicUsize::new(0),
+			deferred: AtomicBool::new(false),
+			retry:    Some(Box::new(retry)),
+		}))
+	}
+
+	/// Defers changed backdrop reads in window frames of a [`Self::paced`]
+	/// sink. Offscreen reads are never deferred.
+	pub fn defer(&self, defer: bool) {
+		self.0.deferred.store(defer, Ordering::Relaxed);
+	}
+
+	pub(crate) fn samples(&self, id: u64) -> bool {
+		if self.0.deferred.load(Ordering::Relaxed)
+			&& let Some(retry) = &self.0.retry
+		{
+			retry(id);
+			false
+		} else {
+			true
+		}
 	}
 
 	/// Requests planned and not delivered yet. A delivery runs before its
@@ -138,14 +178,19 @@ impl std::fmt::Debug for SenseSink {
 #[derive(Clone, Debug)]
 pub struct Sense {
 	/// The producer's name for the request, handed back in [`Sensed::id`].
-	pub id:   u64,
+	pub id:       u64,
+	/// Changed by a producer reissuing a deferred request, even if the
+	/// backdrop itself has held still in the meantime.
+	pub revision: u64,
 	/// Where the statistics go.
-	pub sink: SenseSink,
+	pub sink:     SenseSink,
 }
 
 impl PartialEq for Sense {
 	fn eq(&self, other: &Self) -> bool {
-		self.id == other.id && Arc::ptr_eq(&self.sink.0, &other.sink.0)
+		self.id == other.id
+			&& self.revision == other.revision
+			&& Arc::ptr_eq(&self.sink.0, &other.sink.0)
 	}
 }
 
@@ -192,6 +237,19 @@ pub type SenseTarget = std::rc::Rc<Target>;
 pub struct SenseBatch {
 	pub(crate) target:  SenseTarget,
 	pub(crate) tickets: Vec<Ticket>,
+}
+
+/// A window frame was replaced or refused a drawable. Never read its rows;
+/// allow a paced producer to sample the final backdrop instead. Dropping
+/// the tickets still delivers each exactly once.
+pub fn discard(batches: &mut Vec<SenseBatch>) {
+	for batch in batches.drain(..) {
+		for ticket in &batch.tickets {
+			if let Some(retry) = &ticket.sink.0.retry {
+				retry(ticket.id);
+			}
+		}
+	}
 }
 
 /// Reads `batches` back once the work submitted so far has run, on the
@@ -256,7 +314,7 @@ mod tests {
 			let got = Arc::clone(&got);
 			SenseSink::new(move |s| got.lock().push(s.id))
 		};
-		let sense = Sense { id: 7, sink: sink.clone() };
+		let sense = Sense { id: 7, revision: 0, sink: sink.clone() };
 		let a = Ticket::new(&sense);
 		let b = Ticket::new(&Sense { id: 8, ..sense });
 		assert_eq!(sink.pending(), 2);

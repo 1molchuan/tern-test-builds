@@ -36,15 +36,16 @@
 //! backdrop it reads to a few bytes, read back off the frame's thread. They
 //! arrive a frame or two after the frame that sensed, wake the document
 //! ([`crate::Ui::set_work_wake`]) and apply at its next update, before style.
-//! An element is sensed again only when its backdrop or its box changed, so
-//! sensing never keeps frames coming. Headless captures await the readback
+//! During interaction changed backdrops are sampled together at 25 Hz.
+//! The first idle frame catches up to the final backdrop; a stable one
+//! needs no more samples. Headless captures sample eagerly and await the readback
 //! like other background work (a [`Phase::Render`] and [`Phase::Frame`]
 //! settler), so a script shoots the same pixels every run. In the browser
 //! (WebGPU) nothing is read back: the pseudo-classes never match and
 //! `--backdrop-color` stays unset.
 
 use std::{
-	cell::{OnceCell, RefCell},
+	cell::{Cell, OnceCell, RefCell},
 	fmt::Write as _,
 	rc::{Rc, Weak},
 	sync::{Arc, Once},
@@ -54,7 +55,7 @@ use std::{
 use parking_lot::Mutex;
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::Wake;
 use web_time::Instant;
 
@@ -126,25 +127,33 @@ impl std::fmt::Debug for Senses {
 }
 
 impl Senses {
-	/// The sink this document's layers sense into.
-	fn sink(&self, doc: &Document) -> &gfx::SenseSink {
-		&self
+	fn request(&self, doc: &Document, node: NodeId) -> gfx::Sense {
+		let hub = self
 			.hub
-			.get_or_init(|| Hub::new(Wake::Later(doc.work_wake.clone())))
-			.sink
+			.get_or_init(|| Hub::new(Wake::Later(doc.work_wake.clone())));
+		let id = id_of(node);
+		gfx::Sense {
+			id,
+			sink: hub.sink.clone(),
+			revision: hub.revisions.borrow().get(&id).copied().unwrap_or_default(),
+		}
 	}
 }
 
 /// The statistics of one document's sensing layers as they arrive, and
 /// what they read as.
 struct Hub {
-	sink:     gfx::SenseSink,
-	receiver: flume::Receiver<gfx::Sensed>,
+	sink:        gfx::SenseSink,
+	receiver:    flume::Receiver<gfx::Sensed>,
+	/// Missing samples, coalesced by node across changing and held frames.
+	retry:       Arc<Mutex<HashSet<u64>>>,
+	revisions:   RefCell<HashMap<u64, u64>>,
+	next_sample: Cell<f64>,
 	/// Per request id ([`id_of`]): the reading and its color as CSS.
-	readings: RefCell<HashMap<u64, (Reading, String)>>,
+	readings:    RefCell<HashMap<u64, (Reading, String)>>,
 	/// Per request id, the statistics last delivered: an unchanged backdrop
 	/// wakes no frame.
-	last:     Arc<Mutex<HashMap<u64, gfx::BackdropStats>>>,
+	last:        Arc<Mutex<HashMap<u64, gfx::BackdropStats>>>,
 }
 
 thread_local! {
@@ -162,21 +171,78 @@ impl Hub {
 		let (sender, receiver) = flume::unbounded();
 		let last = Arc::new(Mutex::new(HashMap::<u64, gfx::BackdropStats>::default()));
 		let seen = Arc::clone(&last);
-		let sink = gfx::SenseSink::new(move |sensed: gfx::Sensed| {
-			let fresh = sensed
-				.stats
-				.is_some_and(|stats| seen.lock().insert(sensed.id, stats) != Some(stats));
-			// Every delivery is sent: the settler counts on one per request.
-			if sender.send(sensed).is_ok() && fresh {
-				wake.wake();
-			}
+		let retry = Arc::new(Mutex::new(HashSet::default()));
+		let enqueue = Arc::clone(&retry);
+		let notify = wake.clone();
+		let sink = gfx::SenseSink::paced(
+			move |sensed: gfx::Sensed| {
+				let fresh = sensed
+					.stats
+					.is_some_and(|stats| seen.lock().insert(sensed.id, stats) != Some(stats));
+				// Every delivery is sent: the settler counts on one per request.
+				if sender.send(sensed).is_ok() && fresh {
+					wake.wake();
+				}
+			},
+			move |id| {
+				let mut queue = enqueue.lock();
+				let wake = queue.is_empty();
+				queue.insert(id);
+				drop(queue);
+				if wake {
+					notify.wake();
+				}
+			},
+		);
+		let hub = Rc::new(Self {
+			sink,
+			receiver,
+			retry,
+			revisions: RefCell::default(),
+			next_sample: Cell::new(0.0),
+			readings: RefCell::default(),
+			last,
 		});
-		let hub = Rc::new(Self { sink, receiver, readings: RefCell::default(), last });
 		HUBS.with_borrow_mut(|hubs| {
 			hubs.retain(|hub| hub.strong_count() > 0);
 			hubs.push(Rc::downgrade(&hub));
 		});
 		hub
+	}
+
+	/// During input, sample changed backdrops together at 25 Hz. The first
+	/// suppressed request wakes the driver: even if scrolling stops at that
+	/// exact frame we revisit its *final* pixels, not the last sampled ones.
+	fn pace(&self, doc: &mut Document, scrolling: bool) {
+		let now = doc.now;
+		let interacting = doc.frame_policy().interacting;
+		let next = self.next_sample.get();
+		let mut retry = self.retry.lock();
+		// Once the last moving frame has painted, don't wait for the rest
+		// of the sampling interval (or the driver's post-input hold).
+		let defer = interacting && now < next && (retry.is_empty() || scrolling || doc.needs_paint());
+		self.sink.defer(defer);
+		if defer {
+			if !retry.is_empty() {
+				doc.wake_for_motion(next);
+			}
+			return;
+		}
+		self
+			.next_sample
+			.set(if interacting { now + 40.0 } else { now });
+		if retry.is_empty() {
+			return;
+		}
+		let mut revisions = self.revisions.borrow_mut();
+		revisions.retain(|&id, _| doc.contains(NodeId::from(KeyData::from_ffi(id))));
+		for id in retry.drain() {
+			let node = NodeId::from(KeyData::from_ffi(id));
+			if doc.contains(node) && senses(&doc.node(node).style.computed) {
+				*revisions.entry(id).or_default() += 1;
+				doc.mark_paint(node);
+			}
+		}
 	}
 
 	/// Files one delivery; whether it changed a reading.
@@ -251,7 +317,7 @@ fn id_of(node: NodeId) -> u64 {
 
 /// The sense request of an element styled `style`, for its layer.
 pub(crate) fn request(doc: &Document, node: NodeId, style: &ComputedStyle) -> Option<gfx::Sense> {
-	senses(style).then(|| gfx::Sense { id: id_of(node), sink: doc.senses.sink(doc).clone() })
+	senses(style).then(|| doc.senses.request(doc, node))
 }
 
 /// Whether `style` senses its backdrop.
@@ -293,6 +359,14 @@ pub(crate) fn update(doc: &mut Document) {
 		for id in gone {
 			last.remove(&id);
 		}
+	}
+}
+
+/// Decide what this frame can sample after animation and scroll have
+/// advanced, so an otherwise idle frame samples the final backdrop now.
+pub(crate) fn pace(doc: &mut Document, scrolling: bool) {
+	if let Some(hub) = doc.senses.hub.get().cloned() {
+		hub.pace(doc, scrolling);
 	}
 }
 

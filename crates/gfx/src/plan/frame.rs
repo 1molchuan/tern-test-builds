@@ -510,16 +510,20 @@ impl Canvas {
 	/// without splitting the parent's passes unless they include a blend
 	/// that needs its destination. `None` when the parent's target alone
 	/// holds the backdrop.
-	pub(super) fn see_through_draws(&mut self, parent: &Surf) -> Option<Vec<Draw>> {
+	pub(super) fn see_through_draws(
+		&mut self,
+		parent: &Surf,
+		root: usize,
+		maps: &[Mat4],
+	) -> Option<Vec<Draw>> {
 		let n = self.surfaces.chain.len() - 1;
 		if !self.surfaces.chain[n].see_through {
 			return None;
 		}
-		let (root, maps) = self.chain_maps();
 		let mut draws = Vec::new();
 		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, Vec2::ZERO);
 		let end = n + usize::from(parent.blended);
-		for (i, &m) in (root..end).zip(&maps) {
+		for (i, &m) in (root..end).zip(maps) {
 			let s = self.surfaces.chain[i];
 			// Surfaces between the backdrop root and the parent are read
 			// mid-render, so their passes must stay in order.

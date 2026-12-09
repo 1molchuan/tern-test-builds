@@ -442,7 +442,9 @@ impl Document {
 		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::extension::tick(self);
-		input::tick(self)
+		let scrolling = input::tick(self);
+		crate::sense::pace(self, scrolling);
+		scrolling
 	}
 
 	/// Frames the document has advanced ([`Self::advance_frame`]), one per

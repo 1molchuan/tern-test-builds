@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - The Google AI Ultra usage widget and card show each model's allowance (Neon, Carbon, …) instead of one Allowance that reads full once any model is spent
 - Review changes drops the key list under its files, giving the list the room
 - Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
+- Scrolling uses less GPU: glass bars and other chrome that adapts to what is behind it sample their backdrop less often while you scroll, and catch up as soon as you stop
 
 #### omp & agent chats
 

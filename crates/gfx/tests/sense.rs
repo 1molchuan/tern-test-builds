@@ -31,7 +31,7 @@ fn sense(
 	backdrop(&mut scene);
 	let at = Rect::new(8.0, 8.0, 48.0, 48.0);
 	let mut layer = Layer::new(at);
-	layer.sense = Some(Sense { id: 7, sink: sink.clone() });
+	layer.sense = Some(Sense { id: 7, revision: 0, sink: sink.clone() });
 	if blur {
 		layer.backdrop = vec![Filter::Blur(6.0)];
 		layer.backdrop_shape = Some((at, Radii::all(8.0)));
@@ -60,6 +60,82 @@ fn stats(heard: &[Sensed]) -> BackdropStats {
 	assert_eq!(heard.len(), 1, "one request, one delivery: {heard:?}");
 	assert_eq!(heard[0].id, 7);
 	heard[0].stats.expect("an opaque backdrop tells")
+}
+
+/// A held frame must not report a background that the user never saw;
+/// stopping motion must still produce a reading if the last pixels held.
+#[cfg(target_os = "macos")]
+#[test]
+fn only_presented_backdrops_are_sampled_and_a_deferred_final_sample_can_be_reissued() {
+	use std::{ptr::NonNull, time::Duration};
+
+	use objc2_quartz_core::CAMetalLayer;
+	use stencil_gfx::{Presented, Surface};
+
+	let gpu = Gpu::new().unwrap();
+	if gpu.info.backend != "Metal" {
+		return;
+	}
+	let metal = CAMetalLayer::new();
+	// SAFETY: the live CAMetalLayer outlives the surface.
+	let mut surface =
+		unsafe { Surface::from_metal_layer(&gpu, NonNull::from(&*metal).cast()) }.unwrap();
+	surface.configure(&gpu, 64, 64);
+	let (deliver, heard) = flume::unbounded();
+	let (retry, missed) = flume::unbounded();
+	let sink =
+		SenseSink::paced(move |s| deliver.send(s).unwrap(), move |id| retry.send(id).unwrap());
+	let scene = |color, revision| {
+		let mut scene = Scene::new();
+		let at = Rect::new(0.0, 0.0, 64.0, 64.0);
+		scene.fill(at, Radii::ZERO, &Paint::Solid(color));
+		let mut layer = Layer::new(at);
+		layer.sense = Some(Sense { id: 7, revision, sink: sink.clone() });
+		scene.push_layer(layer);
+		scene.pop_layer();
+		scene
+	};
+	let mut renderer = Renderer::new(&gpu);
+	renderer.draw(&gpu, &surface, &scene(Rgba::BLACK, 0), &mut NoGlyphs, 1.0, Rgba::BLACK);
+	renderer.submit_drawn(&gpu);
+	sink.defer(true);
+	let white = scene(Rgba::WHITE, 0);
+	assert_eq!(
+		renderer.render_surface(&gpu, &mut surface, &white, &mut NoGlyphs, 1.0, Rgba::BLACK),
+		Presented::Shown
+	);
+	assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap().stats, None);
+	assert_eq!(missed.try_recv(), Ok(7));
+	assert_eq!(sink.pending(), 0);
+
+	sink.defer(false);
+	let final_frame = scene(Rgba::WHITE, 1);
+	renderer.draw(&gpu, &surface, &final_frame, &mut NoGlyphs, 1.0, Rgba::BLACK);
+	renderer.submit_drawn(&gpu);
+	assert_eq!(renderer.present(&gpu, &mut surface), Presented::Shown);
+	assert_eq!(
+		heard
+			.recv_timeout(Duration::from_secs(5))
+			.unwrap()
+			.stats
+			.unwrap()
+			.color,
+		[255; 3]
+	);
+
+	// A headless shot's virtual clock can be frozen during interaction.
+	sink.defer(true);
+	let black = scene(Rgba::BLACK, 2);
+	let _ = renderer.render_to_image(&gpu, &black, &mut NoGlyphs, 64, 64, 1.0, Rgba::WHITE);
+	assert_eq!(
+		heard
+			.recv_timeout(Duration::from_secs(5))
+			.unwrap()
+			.stats
+			.unwrap()
+			.color,
+		[0; 3]
+	);
 }
 
 #[test]
@@ -115,7 +191,7 @@ fn sense_in(gpu: &Gpu, clear: Rgba, build: &Build<'_>) -> Vec<Sensed> {
 	let at = Rect::new(8.0, 8.0, 48.0, 20.0);
 	let chip = |scene: &mut Scene| {
 		let mut layer = Layer::new(at);
-		layer.sense = Some(Sense { id: 7, sink: sink.clone() });
+		layer.sense = Some(Sense { id: 7, revision: 0, sink: sink.clone() });
 		scene.push_layer(layer);
 		scene.fill(at, Radii::all(10.0), &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.1)));
 		scene.pop_layer();

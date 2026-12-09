@@ -142,7 +142,7 @@ impl Canvas {
 			}
 		}
 		if let Some(s) = sense {
-			s.id.feed(&mut h);
+			(s.id, s.revision).feed(&mut h);
 			sh.sense_under.feed(&mut h);
 		}
 		// A kept read and a sensed one are different results.
@@ -185,6 +185,12 @@ impl Canvas {
 			}
 			(atlas, Some(origin))
 		} else {
+			// A kept result needs no new reading in the first place. On a
+			// miss, postpone only the statistics, never the visible filters.
+			let sense = sense.filter(|s| !sh.window_senses || s.sink.samples(s.id));
+			if sense_only && sense.is_none() {
+				return None;
+			}
 			let cell =
 				[(tw + 2 * guard).div_ceil(align) * align, (th + 2 * guard).div_ceil(align) * align];
 			let area = u64::from(cell[0]) * u64::from(cell[1]);
@@ -203,7 +209,7 @@ impl Canvas {
 			{
 				self.flush_backdrops(cx, sh, parent);
 			}
-			let draws = self.see_through_draws(parent);
+			let draws = self.see_through_draws(parent, root, &maps);
 			if parent.batch.is_none() {
 				parent.segs.push(Seg::Ops(Vec::new()));
 				parent.batch = Some(BackdropBatch {
