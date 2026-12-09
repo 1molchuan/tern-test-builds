@@ -430,8 +430,13 @@ const fn is_tern(action: &Action) -> bool {
 /// pane's git tabs, browser keys in browser blocks, the chords that act on
 /// a terminal's content outside browser pages, file views and git, text
 /// editing where text is focused, find steps while the find bar is open,
-/// and what programs read (`text:`, Home/End) in a terminal.
+/// and what programs read (`text:`, Home/End) in a terminal. Under a layer
+/// over the stage, what acts on the stage behind it ([`moves_stage`])
+/// applies nowhere.
 fn applies(app: &Tern, action: &Action) -> bool {
+	if moves_stage(action) && over_stage(app) {
+		return false;
+	}
 	let browser = super::browser::focused(app);
 	let file = super::file::focused(app).and_then(|id| app.session.pane(id)?.file().map(|b| b.mode));
 	// Task-manager and profile blocks have no terminal content.
@@ -621,6 +626,38 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	}
 }
 
+/// Whether `action` acts on the stage: shows another tab, moves focus to
+/// another pane, or rearranges or closes the active tab's panes. A layer
+/// over the stage ([`KeyCapture::OverStage`]) holds these keys.
+const fn moves_stage(action: &Action) -> bool {
+	matches!(
+		action,
+		Action::Tab(_)
+			| Action::LastTab
+			| Action::Focus(_)
+			| Action::Resize(_)
+			| Action::Run(
+				Command::NextTab
+					| Command::PrevTab
+					| Command::NextTabAcross
+					| Command::PrevTabAcross
+					| Command::ShowPreviousTab
+					| Command::MoveTabLeft
+					| Command::MoveTabRight
+					| Command::CloseTab
+					| Command::NextPane
+					| Command::PrevPane
+					| Command::SplitRight
+					| Command::SplitDown
+					| Command::Equalize
+					| Command::Zoom
+					| Command::MovePane(_)
+					| Command::NextLayout
+					| Command::Layout(_)
+			)
+	)
+}
+
 /// Whether `command`'s chord runs it where focus is, for menus that show the
 /// chord beside it (a notebook keeps ⌃⇧↓ for its cells).
 pub fn runs(app: &Tern, command: Command) -> bool {
@@ -788,6 +825,11 @@ enum KeyCapture {
 	/// Does not block the window keymap, but participates in one-layer-per-Esc
 	/// dismissal ([`dismiss_chrome`]) and Android back dismissal.
 	EscapeOnly,
+	/// Stands over the stage (a glimpse, a summoned pane) as
+	/// [`Self::EscapeOnly`] does, and holds the keys that act on the stage
+	/// behind it ([`moves_stage`]): tabs, pane focus and layout stay put
+	/// until it leaves.
+	OverStage,
 }
 
 /// Declarative entry in [`OVERLAYS`], ordered from topmost layer down.
@@ -806,7 +848,7 @@ struct OverlaySpec {
 /// Every overlay layer in precedence order, highest first.
 ///
 /// Governs [`local_keys`], [`top_key_owner`], [`blocks_back`],
-/// [`dismiss_chrome`], and modal key gating in [`keydown`].
+/// [`dismiss_chrome`], [`over_stage`], and modal key gating in [`keydown`].
 const OVERLAYS: &[OverlaySpec] = &[
 	OverlaySpec {
 		name:    "account",
@@ -931,13 +973,13 @@ const OVERLAYS: &[OverlaySpec] = &[
 	OverlaySpec {
 		name:    "summon",
 		is_open: super::summon::shown,
-		capture: KeyCapture::EscapeOnly,
+		capture: KeyCapture::OverStage,
 		dismiss: Some(super::summon::escape),
 	},
 	OverlaySpec {
 		name:    "glimpse",
 		is_open: has_glimpse,
-		capture: KeyCapture::EscapeOnly,
+		capture: KeyCapture::OverStage,
 		dismiss: Some(super::glimpse::escape),
 	},
 	OverlaySpec {
@@ -1047,6 +1089,13 @@ fn top_key_owner(app: &Tern) -> Option<&'static OverlaySpec> {
 		.find(|spec| spec.capture == KeyCapture::AllKeys && (spec.is_open)(app))
 }
 
+/// Whether a layer stands over the stage ([`KeyCapture::OverStage`]).
+fn over_stage(app: &Tern) -> bool {
+	OVERLAYS
+		.iter()
+		.any(|spec| spec.capture == KeyCapture::OverStage && (spec.is_open)(app))
+}
+
 /// Whether any overlay owns its keys, including Escape, before the keymap.
 fn local_keys(app: &Tern) -> bool {
 	top_key_owner(app).is_some()
@@ -1080,7 +1129,7 @@ fn dismiss_chrome(app: &mut Tern) -> bool {
 		return true;
 	}
 	for spec in OVERLAYS {
-		if spec.capture == KeyCapture::EscapeOnly
+		if matches!(spec.capture, KeyCapture::EscapeOnly | KeyCapture::OverStage)
 			&& let Some(dismiss) = spec.dismiss
 			&& dismiss(app)
 		{
@@ -2028,7 +2077,7 @@ mod tests {
 			let tier = match spec.capture {
 				KeyCapture::AllKeys => 0,
 				KeyCapture::BlockBack => 1,
-				KeyCapture::EscapeOnly => 2,
+				KeyCapture::EscapeOnly | KeyCapture::OverStage => 2,
 			};
 			assert!(
 				tier >= max_tier,
@@ -2037,10 +2086,10 @@ mod tests {
 				spec.capture
 			);
 			max_tier = tier;
-			if spec.capture == KeyCapture::EscapeOnly {
+			if matches!(spec.capture, KeyCapture::EscapeOnly | KeyCapture::OverStage) {
 				assert!(
 					spec.dismiss.is_some(),
-					"EscapeOnly overlay `{}` must provide a dismiss fn",
+					"Esc-dismissed overlay `{}` must provide a dismiss fn",
 					spec.name
 				);
 			}
@@ -2092,5 +2141,50 @@ mod tests {
 		assert!(!prefs::is_open(&app) && find::is_open(&app));
 		assert!(dismiss_chrome(&mut app), "second Esc dismisses find");
 		assert!(!find::is_open(&app));
+	}
+
+	/// Regression: tab and pane keys switched tabs and moved focus behind a
+	/// glimpse (a review over the stage); they stand down until it closes,
+	/// while the window's own keys still run.
+	#[test]
+	fn a_glimpse_holds_the_stage_keys_until_it_closes() {
+		use crate::{
+			layout::{Axis, Dir},
+			session::{
+				file::{FileRef, Open, Where},
+				hosts,
+			},
+		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.session.split(Axis::Row);
+		let stage = [
+			Action::Run(Command::NextTab),
+			Action::Tab(0),
+			Action::Focus(Dir::Left),
+			Action::Resize(Dir::Left),
+			Action::Run(Command::SplitRight),
+			Action::Run(Command::CloseTab),
+		];
+		assert!(stage.iter().all(|a| applies(&app, a)));
+
+		let file = FileRef { host: hosts::LOCAL, path: dir.path().join("one.rs") };
+		app.session
+			.open_file(&Open::new(file, Where::Glimpse))
+			.expect("opens");
+		assert!(over_stage(&app));
+		for action in &stage {
+			assert!(!applies(&app, action), "{action:?} reached the stage behind the glimpse");
+		}
+		assert!(applies(&app, &Action::Run(Command::NewTab)));
+		assert!(applies(&app, &Action::Palette));
+
+		assert!(dismiss_chrome(&mut app), "Esc closes the glimpse");
+		assert!(!over_stage(&app));
+		assert!(stage.iter().all(|a| applies(&app, a)));
 	}
 }

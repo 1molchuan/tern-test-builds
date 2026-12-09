@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background
 - Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
+- Tab and pane shortcuts no longer switch tabs, move focus or rearrange panes behind a block shown over the tab (such as Review changes) or a pane brought to the middle
 
 #### iOS & Android
 
