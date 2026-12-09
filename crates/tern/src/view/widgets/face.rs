@@ -425,8 +425,8 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
 		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name),);
 	for w in &p.windows {
 		let name = match &w.meter {
-			Some(_) => format!("{} ({})", w.label, p.window_name(w, false)),
-			None => w.label.clone(),
+			Some(_) if w.model.is_none() => format!("{} ({})", w.label, p.window_name(w, false)),
+			_ => p.window_name(w, false),
 		};
 		let _ = write!(out, "\n{name}: {} used", percent(w.used));
 		if w.accounts > 1 {
@@ -483,6 +483,7 @@ mod tests {
 			label: label.to_owned(),
 			duration: Some(Duration::from_hours(5)),
 			meter: None,
+			model: None,
 			used,
 			resets,
 			accounts: 1,

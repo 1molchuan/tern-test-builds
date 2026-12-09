@@ -78,10 +78,14 @@ impl Provider {
 		self.headline().iter().map(|w| w.used).fold(0.0, f32::max)
 	}
 
-	/// What a widget or card calls window `w`: its meter's name (`Fable`;
+	/// What a widget or card calls window `w`: its model's name (`Flash
+	/// Lite`; `short`: [`family`], `Lite`); else its meter's name (`Fable`;
 	/// `short`: its first three letters, `Fab`) when the provider has
-	/// windows without one too, else its label (`5h`).
+	/// windows without one too; else its label (`5h`).
 	pub fn window_name(&self, w: &Window, short: bool) -> String {
+		if let Some(model) = &w.model {
+			return if short { family(model) } else { model.clone() };
+		}
 		match &w.meter {
 			Some(meter) if self.windows.iter().any(|o| o.meter.is_none()) => {
 				let name = capitalized(meter);
@@ -103,9 +107,12 @@ pub struct Window {
 	pub label:    String,
 	/// How long it runs, when it is timed.
 	pub duration: Option<Duration>,
-	/// The model- or product-specific meter it counts (`fable`, `chat`), if
-	/// any.
+	/// The model- or product-specific meter it counts (`fable`, `chat`,
+	/// `gemini-4-neon`), if any.
 	pub meter:    Option<String>,
+	/// What omp calls the model (`Hydrogen`) when `meter` is a model's id:
+	/// the window is that model's own allowance.
+	pub model:    Option<String>,
 	/// The share spent, 0–1, pooled over the accounts.
 	pub used:     f32,
 	/// The soonest future reset among the window's limits.
@@ -309,6 +316,7 @@ fn display_name(id: &str) -> String {
 		"openai-codex" => "Codex",
 		"github-copilot" => "Copilot",
 		"google-antigravity" => "Antigravity",
+		"google-ai-ultra" => "Google AI Ultra",
 		"xai-oauth" => "Grok",
 		"zai" => "Z.ai",
 		"cursor" => "Cursor",
@@ -334,6 +342,21 @@ fn capitalized(word: &str) -> String {
 		.map_or_default(|first| first.to_uppercase().chain(chars).collect())
 }
 
+/// A model's short name: the last word of its name `model`, split at
+/// spaces and hyphens, cut to three letters past four (`Neon`: `Neon`,
+/// `Flash Lite`: `Lite`, `Hydrogen`: `Hyd`).
+fn family(model: &str) -> String {
+	let last = model
+		.rsplit_once([' ', '-'])
+		.map_or(model, |(_, last)| last);
+	let word = capitalized(last);
+	if word.chars().count() > 4 {
+		word.chars().take(3).collect()
+	} else {
+		word
+	}
+}
+
 /// A plan as omp names it, in sentence case (`individual_pro`:
 /// `Individual pro`).
 fn plan(name: &str) -> String {
@@ -347,6 +370,10 @@ struct Limit<'a> {
 	account:  usize,
 	/// `scope.tier`: the meter it counts, if any.
 	tier:     Option<&'a str>,
+	/// `scope.modelId`: the model it is scoped to, if any.
+	model:    Option<&'a str>,
+	/// `label`: what omp calls it (`Neon`).
+	name:     Option<&'a str>,
 	/// `window.id`, else `scope.windowId`.
 	id:       Option<&'a str>,
 	/// `window.label`.
@@ -373,6 +400,12 @@ impl Limit<'_> {
 				.flatten()
 				.any(|name| name.eq_ignore_ascii_case(word)),
 		}
+	}
+
+	/// Whether the limit counts capacity meter `meter` (`None`: the plain
+	/// window): its tier names it, else the model it is scoped to does.
+	fn meters(&self, meter: Option<&str>) -> bool {
+		self.tier == meter || (meter.is_some() && self.model == meter)
 	}
 }
 
@@ -420,6 +453,8 @@ fn limit<'a>(
 		provider: provider.or_else(|| field(scope, "provider"))?,
 		account,
 		tier: field(scope, "tier").filter(|t| !t.is_empty()),
+		model: field(scope, "modelId").filter(|m| !m.is_empty()),
+		name: field(Some(limit), "label"),
 		id: field(window, "id").or_else(|| field(scope, "windowId")),
 		label: field(window, "label"),
 		duration: window.and_then(|w| w.get("durationMs")).and_then(millis),
@@ -548,16 +583,27 @@ fn pooled(
 			let counted: Vec<usize> = (0..own.len())
 				.filter(|&i| own[i].counts(duration, word))
 				.collect();
-			let metered = counted.iter().any(|&i| own[i].tier == meter);
+			let metered = counted.iter().any(|&i| own[i].meters(meter));
 			let members: Vec<usize> = counted
 				.into_iter()
-				.filter(|&i| !metered || own[i].tier == meter)
+				.filter(|&i| !metered || own[i].meters(meter))
 				.collect();
+			// A model's id as the meter: the window is that model's allowance.
+			let model = meter
+				.and_then(|m| {
+					members
+						.iter()
+						.map(|&i| own[i])
+						.find(|l| l.tier.is_none() && l.model == Some(m))
+				})
+				.and_then(|l| l.name.or(l.model))
+				.map(str::to_owned);
 			let resets = soonest(members.iter().map(|&i| own[i]), now);
 			let window = Window {
 				label: compact(duration, word),
 				duration: duration.map(Duration::from_millis),
 				meter: meter.map(str::to_owned),
+				model,
 				used: share(spent / accounts as f64),
 				resets,
 				accounts: u32::try_from(accounts).unwrap_or(u32::MAX),
@@ -612,6 +658,7 @@ fn derived(own: &[&Limit<'_>], now: Option<Timestamp>) -> Vec<(Window, Vec<usize
 				label:    compact(duration, name),
 				duration: duration.map(Duration::from_millis),
 				meter:    None,
+				model:    None,
 				used:     share(total / members.len() as f64),
 				resets:   soonest(members.iter().map(|&i| own[i]), now),
 				accounts: u32::try_from(members.len()).unwrap_or(u32::MAX),
@@ -681,7 +728,8 @@ fn timestamp(value: &Value) -> Option<Timestamp> {
 /// and the 7-day Fable meter (two of them spent on Fable, one on its week),
 /// a seventh with only extra usage and one signed out; three Codex accounts
 /// on its chat meter and one without usage; Copilot's and Grok's single
-/// accounts.
+/// accounts; two Google AI Ultra accounts metered per model (Neon spent on
+/// both, Carbon on one).
 pub fn fixture(now: Timestamp) -> Report {
 	const HOUR: i64 = 3_600_000;
 	const DAY: i64 = 24 * HOUR;
@@ -743,15 +791,29 @@ pub fn fixture(now: Timestamp) -> Report {
 		let week = limit("openai-codex", "7d", 7 * DAY, None, used, Some(resets));
 		report("openai-codex", Some(email), plan, vec![week])
 	};
-	// A Google AI Ultra account held back until `resets` minutes from now: an
-	// untimed window named wider than an account cell.
-	let ultra = |email: &str, resets: i64| {
-		report("google-ai-ultra", Some(email), "ultra", vec![json!({
-			"scope": {"provider": "google-ai-ultra", "windowId": "retry-after"},
-			"window": {"id": "retry-after", "label": "Retry-after", "resetsAt": at(resets)},
-			"amount": {"usedFraction": 1.0, "unit": "percent"},
-			"status": "exhausted",
-		})])
+	// A Google AI Ultra account: its share of each model's untimed allowance
+	// (Flash-Lite, Carbon, Hydrogen, Neon), all reset in `resets` minutes.
+	let ultra = |email: &str, used: [f64; 4], resets: i64| {
+		let models = [
+			("gemini-3.5-flash-lite", "Flash Lite"),
+			("gemini-4-carbon", "Carbon"),
+			("gemini-4-hydrogen", "Hydrogen"),
+			("gemini-4-neon", "Neon"),
+		];
+		let limits = models
+			.into_iter()
+			.zip(used)
+			.map(|((id, name), used)| {
+				json!({
+					"label": name,
+					"scope": {"provider": "google-ai-ultra", "modelId": id, "windowId": "allowance"},
+					"window": {"id": "allowance", "label": "Allowance", "resetsAt": at(resets)},
+					"amount": {"usedFraction": used, "unit": "percent"},
+					"status": if used >= 1.0 { "exhausted" } else { "ok" },
+				})
+			})
+			.collect();
+		report("google-ai-ultra", Some(email), "ultra", limits)
 	};
 	let doc = json!({
 		"generatedAt": at(-2),
@@ -767,7 +829,12 @@ pub fn fixture(now: Timestamp) -> Report {
 			],
 			"github-copilot": [{"window": "Monthly", "accounts": 1, "usedAccounts": 0.2747}],
 			"xai-oauth": [{"window": "7d", "durationMs": 7 * DAY, "accounts": 1, "usedAccounts": 0.03}],
-			"google-ai-ultra": [{"window": "Retry-after", "accounts": 2, "usedAccounts": 2.0}],
+			"google-ai-ultra": [
+				{"window": "Allowance", "meter": "gemini-3.5-flash-lite", "accounts": 2, "usedAccounts": 0.0},
+				{"window": "Allowance", "meter": "gemini-4-carbon", "accounts": 2, "usedAccounts": 1.0},
+				{"window": "Allowance", "meter": "gemini-4-hydrogen", "accounts": 2, "usedAccounts": 0.25},
+				{"window": "Allowance", "meter": "gemini-4-neon", "accounts": 2, "usedAccounts": 2.0},
+			],
 		},
 		"reports": [
 			claude("ada@example.com", "max", Some((0.13, Some(231))), (0.78, 2 * 1440 + 381), (0.51, 2 * 1440 + 381)),
@@ -793,8 +860,8 @@ pub fn fixture(now: Timestamp) -> Report {
 			report("xai-oauth", Some("ada@example.com"), "supergrok", vec![
 				limit("xai-oauth", "1w", 7 * DAY, None, 0.03, Some(3 * 1440 + 240)),
 			]),
-			ultra("ada@example.com", 14 * 60 + 59),
-			ultra("grace@hopper.dev", 6 * 60 + 5),
+			ultra("ada@example.com", [0.0, 1.0, 0.25, 1.0], 14 * 60 + 59),
+			ultra("grace@hopper.dev", [0.0, 0.0, 0.0, 1.0], 6 * 60 + 5),
 		],
 		"accountsWithoutUsage": [
 			{"provider": "openai-codex", "type": "oauth", "email": "ken@example.com"},
@@ -1222,7 +1289,7 @@ mod tests {
 		let now = Timestamp::from_millisecond(NOW).expect("a valid time");
 		let report = fixture(now);
 		let names: Vec<&str> = report.providers.iter().map(|p| p.name.as_str()).collect();
-		assert_eq!(names, ["Claude", "Codex", "Copilot", "Google Ai Ultra", "Grok"]);
+		assert_eq!(names, ["Claude", "Codex", "Copilot", "Google AI Ultra", "Grok"]);
 		let claude = report.provider("anthropic").expect("claude");
 		assert_eq!((claude.windows.len(), claude.accounts.len(), claude.quiet.len()), (4, 7, 1));
 		let spent = claude
@@ -1236,6 +1303,51 @@ mod tests {
 				.as_ref()
 				.is_some_and(|c| c.amount.is_some())
 		);
+	}
+
+	#[test]
+	fn model_meters_split_one_window_by_model() {
+		// Google AI Ultra: one untimed allowance per model, omp metering each
+		// by the model's id.
+		let limit = |model: &str, name: &str, used: f64| {
+			json!({
+				"label": name,
+				"scope": {"provider": "google-ai-ultra", "modelId": model, "windowId": "allowance"},
+				"window": {"id": "allowance", "label": "Allowance"},
+				"amount": {"usedFraction": used, "unit": "percent"},
+			})
+		};
+		let account = |lite: f64, hydrogen: f64| {
+			json!({"provider": "google-ai-ultra", "limits": [
+				limit("gemini-3.5-flash-lite", "Flash Lite", lite),
+				limit("gemini-4-hydrogen", "Hydrogen", hydrogen),
+			]})
+		};
+		let doc = json!({
+			"capacity": {"google-ai-ultra": [
+				{"window": "Allowance", "meter": "gemini-3.5-flash-lite", "accounts": 2, "usedAccounts": 0.0},
+				{"window": "Allowance", "meter": "gemini-4-hydrogen", "accounts": 2, "usedAccounts": 1.0},
+			]},
+			"reports": [account(0.0, 1.0), account(0.0, 0.0)],
+		});
+		let report = parse(doc.to_string().as_bytes()).expect("it reads");
+		let ultra = report.provider("google-ai-ultra").expect("ultra");
+		let names: Vec<(String, String)> = ultra
+			.windows
+			.iter()
+			.map(|w| (ultra.window_name(w, false), ultra.window_name(w, true)))
+			.collect();
+		assert_eq!(names, [
+			(String::from("Flash Lite"), String::from("Lite")),
+			(String::from("Hydrogen"), String::from("Hyd")),
+		]);
+		// Each account's cell is its share of that model, not of its fullest one.
+		let cells: Vec<Vec<Option<f32>>> = ultra
+			.accounts
+			.iter()
+			.map(|a| a.cells.iter().map(|c| c.as_ref().map(|c| c.used)).collect())
+			.collect();
+		assert_eq!(cells, [[Some(0.0), Some(1.0)], [Some(0.0), Some(0.0)]]);
 	}
 
 	#[test]

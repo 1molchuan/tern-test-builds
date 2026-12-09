@@ -381,12 +381,23 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				.and_then(|a| a.cells.get(i)?.as_ref()?.amount.as_ref())
 				.map_or_default(amount);
 			let spent = cells.iter().filter(|c| c.exhausted).count();
-			let mut title = tr!(
-				"widgets.cards_usage.used",
-				name = stencil_i18n::Arg::display(&name),
-				value1 = stencil_i18n::Arg::display(&w.label),
-				value2 = stencil_i18n::Arg::display(&(pct(w.used, w.used >= 1.0))),
-			);
+			let share = pct(w.used, w.used >= 1.0);
+			// The window's label only where the name doesn't already say the
+			// window.
+			let mut title = if name == w.label || w.model.is_some() {
+				tr!(
+					"widgets.cards_usage.used_2",
+					name = stencil_i18n::Arg::display(&name),
+					value = stencil_i18n::Arg::display(&share),
+				)
+			} else {
+				tr!(
+					"widgets.cards_usage.used",
+					name = stencil_i18n::Arg::display(&name),
+					value1 = stencil_i18n::Arg::display(&w.label),
+					value2 = stencil_i18n::Arg::display(&share),
+				)
+			};
 			if w.accounts > 1 {
 				let _ = write!(title, " across {} accounts", w.accounts);
 				if spent > 0 {
@@ -400,7 +411,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				name,
 				reset,
 				amount,
-				pct: pct(w.used, w.used >= 1.0),
+				pct: share,
 				used: w.used,
 				level: level(w.used, false),
 				mark,

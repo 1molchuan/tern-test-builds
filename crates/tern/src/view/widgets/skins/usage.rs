@@ -53,7 +53,7 @@ pub fn face(cx: &Cx<'_>, provider: &str, style: &str) -> Face {
 		return generic;
 	};
 	let (title, level) = (meter.title.clone(), meter.level);
-	let shown: Vec<usize> = p.columns().into_iter().take(MOST).collect();
+	let shown = shown(p);
 	if style == "text" || shown.is_empty() {
 		return generic;
 	}
@@ -163,6 +163,21 @@ const fn widest_reset(w: &Window) -> &'static str {
 	}
 }
 
+/// The windows a style draws (indices into `p.windows`): the headline
+/// ones, the fullest [`MOST`] of them in their order when there are more
+/// (four models' allowances), so a spent one always shows.
+fn shown(p: &Provider) -> Vec<usize> {
+	let mut shown = p.columns();
+	if shown.len() > MOST {
+		let mut fullest = shown.clone();
+		// Stable: of equals, the earlier stays.
+		fullest.sort_by(|&a, &b| p.windows[b].used.total_cmp(&p.windows[a].used));
+		fullest.truncate(MOST);
+		shown.retain(|i| fullest.contains(i));
+	}
+	shown
+}
+
 /// The fullest of windows `shown` (indices into `p.windows`; the first of
 /// equals, the first one when there are none).
 fn fullest(p: &Provider, shown: &[usize]) -> usize {
@@ -213,6 +228,7 @@ mod tests {
 			label: String::from("7d"),
 			duration: None,
 			meter: None,
+			model: None,
 			used,
 			resets: None,
 			accounts: 1,
@@ -228,5 +244,8 @@ mod tests {
 		assert_eq!(fullest(&p, &[]), 0);
 		assert_eq!(pct(0.996), "99%");
 		assert_eq!(pct(1.0), "100%");
+		// Past three, the emptiest go, ties to the later; the rest keep order.
+		let p = Provider { windows: vec![w(0.0), w(0.5), w(0.0), w(1.0)], ..p };
+		assert_eq!(shown(&p), [0, 1, 3]);
 	}
 }
