@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
 - Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames (macOS)
+- A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
 - Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background
 - Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes

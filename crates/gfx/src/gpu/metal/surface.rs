@@ -12,6 +12,7 @@ use std::{
 
 use objc2::{ClassType, Message, rc::autoreleasepool, runtime::ProtocolObject};
 use objc2_core_foundation::CGSize;
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::NSObjectProtocol;
 use objc2_metal::{MTLCommandBuffer, MTLDrawable, MTLPixelFormat};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
@@ -176,8 +177,14 @@ impl backend::Surface<Metal> for Surface {
 		// Drawables are only rendered into: the fastest kind.
 		layer.setFramebufferOnly(true);
 		layer.setOpaque(config.opaque);
-		// The layer's default: its contents are sRGB-encoded.
-		layer.setColorspace(None);
+		// sRGB, what the renderer writes: the window server color-matches
+		// every drawable the same way on any display. Untagged (nil), the
+		// drawables allocated before and after a move to a display with
+		// another color profile were matched differently, and the window
+		// strobed between the two until a resize reallocated them.
+		// SAFETY: immutable CoreGraphics color-space name constant.
+		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+		layer.setColorspace(srgb.as_deref());
 		layer.setMaximumDrawableCount((config.latency + 1).clamp(2, 3) as usize);
 		layer.setDrawableSize(CGSize::new(f64::from(width), f64::from(height)));
 		// A drawable within a second, or none: never a frozen thread.

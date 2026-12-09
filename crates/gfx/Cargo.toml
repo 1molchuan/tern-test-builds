@@ -57,6 +57,10 @@ workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-foundation]
 workspace = true
 
+# The sRGB color space drawables are tagged with.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-graphics]
+workspace = true
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
 workspace = true
 
