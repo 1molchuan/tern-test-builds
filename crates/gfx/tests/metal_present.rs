@@ -83,8 +83,11 @@ fn frames_fuse_glyph_uploads_into_their_drawing_submission() {
 					renderer.render_surface(&gpu, &mut surface, &scene, &mut Blocks, 1.0, Rgba::BLACK)
 				};
 				assert_eq!(shown, Presented::Shown);
+				// A window draws only when its pool has a free surface; frames
+				// back to back would hold all of them before Metal schedules
+				// the first.
+				surface.settle();
 			}
-			surface.settle();
 			assert_eq!(
 				committed_command_buffers() - before,
 				FRAMES * (1 + u64::from(held)),
