@@ -49,16 +49,18 @@ html.tn-phone {
 	--ph-bar-filter: var(--glass-tone);
 	--ph-bar-shadow: var(--pop-shadow);
 	/* one bottom sheet everywhere, shaped by how far it rises: short of the
-	   top it floats, 8px in from the screen's sides and foot with 20px corners,
-	   on glass; at the top it is solid and edge to edge with 12px top corners.
-	   phone_sheet.rs morphs between the two as a sheet is dragged (its
-	   FLOAT_INSET, FLOAT_R and TOP_R mirror these). A centered title, the
-	   smooth spring; a 36x5 grabber tops it */
+	   top it floats, 8px in from the screen's sides and foot with 20px corners;
+	   at the top it runs edge to edge with 12px top corners. phone_sheet.rs
+	   morphs between the two as a sheet is dragged (its FLOAT_INSET, FLOAT_R
+	   and TOP_R mirror these). Floating or full height, its material is one:
+	   the modal glass at its top, turning solid on the way down (--ph-sheet-fill).
+	   A centered title, the smooth spring; a 36x5 grabber tops it */
 	--ph-sheet-inset: 8px;
 	--ph-sheet-r: 20px;
 	--ph-sheet-top-r: 12px 12px 0 0;
 	--ph-sheet-solid: rgb(from var(--modal-bg) r g b / 100%);
 	--ph-sheet-bg: var(--modal-bg);
+	--ph-sheet-fill: linear-gradient(180deg, var(--ph-sheet-bg) 0%, var(--ph-sheet-solid) 75%);
 	--ph-sheet-filter: var(--modal-filter);
 	--ph-sheet-shadow: var(--modal-shadow);
 	--ph-spring: spring(500ms, 0);
@@ -1597,7 +1599,7 @@ html.tn-phone {
 		transform: none;
 		margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
 		border-radius: var(--ph-sheet-r);
-		background: var(--ph-sheet-bg);
+		background: var(--ph-sheet-fill);
 		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: var(--ph-sheet-shadow);
 		-stencil-rim: var(--rim);

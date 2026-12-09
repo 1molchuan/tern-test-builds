@@ -18,7 +18,7 @@ use stencil_ui::{NodeId, ui};
 use super::{
 	Tern,
 	commands::Command,
-	phone_sheet::{self, Row, Spec, Tile},
+	phone_sheet::{self, Detent, Row, Spec, Tile},
 	touch::{self, Haptic},
 };
 use crate::{
@@ -65,7 +65,9 @@ fn show(app: &mut Tern, in_tab: bool) {
 	let name = app.session.current_space().name.clone();
 	phone_sheet::open(
 		app,
-		Spec::new(tr!("phone.new.new_in", name = &name)).class("pn-new"),
+		Spec::new(tr!("phone.new.new_in", name = &name))
+			.class("pn-new")
+			.at(Detent::Medium),
 		|app, parts| {
 			app.phone_ui.bar.new.page = parts.page;
 			fill(app);

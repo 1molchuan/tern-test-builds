@@ -47,7 +47,7 @@ use super::{
 	deck::{self, Card, Deck},
 	inbox::{Row, look},
 	menus, phone,
-	phone_sheet::{self, Spec},
+	phone_sheet::{self, Detent, Spec},
 	stage,
 	touch::{self, Haptic},
 };
@@ -254,6 +254,7 @@ pub fn open(app: &mut Tern, ask: bool) {
 			app,
 			Spec::new(tr!("phone.attention.needs_you"))
 				.class("at-sheet")
+				.at(Detent::Medium)
 				.on_close(closed),
 			build,
 		);

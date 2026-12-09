@@ -56,7 +56,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On iPhone Duo, the pane and bar backgrounds now extend under the vertical side bar while buttons and content stay clear of it
-- Sheets float with rounded corners until you pull them to the top, where they become solid and run edge to edge; their sections are grouped like Settings, with plain-text Cancel and Done
+- Sheets float with rounded corners until you pull them to the top, where they run edge to edge; floating or full height they are glass at the top turning solid further down, with plain-text Cancel and Done
+- Menus such as pane actions, New tab, repository actions and the tab switcher open as floating sheets, and short ones are only as tall as what they hold
 
 #### Windows
 

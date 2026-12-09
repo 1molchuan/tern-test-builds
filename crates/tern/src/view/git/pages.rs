@@ -2705,7 +2705,8 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 		app,
 		Spec::new(tr!("git.pages.repository_actions"))
 			.sub(sub)
-			.class("gp-asheet"),
+			.class("gp-asheet")
+			.at(Detent::Medium),
 		move |app, parts| {
 			let page = parts.page;
 			let tiles = phone_sheet::tiles(&mut app.ui, page);

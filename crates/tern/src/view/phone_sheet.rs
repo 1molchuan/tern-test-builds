@@ -1,14 +1,18 @@
 //! The phone sheet: the one bottom sheet every phone surface opens
 //! (`.ps-sheet`, `styles/phone-sheet.css`).
 //!
-//! It floats on the modal glass over a dimming scrim, a grabber at its top
-//! and a header under it: an optional lead (an icon), the title with a line
-//! under it, and Done (or Cancel, leading). It rests at one of two
-//! [`Detent`]s: **Large**, just under the top bar, or **Medium**, a little
-//! over half the window, where the body doesn't scroll and a drag up grows
-//! it instead. A finger on the grabber or the header (or the body at
-//! Medium, or down from the body's top at Large) moves it 1:1, rubber
-//! banding past Large; let go, it lands on the detent its throw would reach
+//! It rises over a dimming scrim on the sheet material (the modal glass at
+//! its top turning solid on the way down), a grabber at its top and a header
+//! under it: an optional lead (an icon), the title with a line under it, and
+//! Done (or Cancel, leading). It rests at one of two [`Detent`]s: **Large**,
+//! just under the top bar, edge to edge, or **Medium**, a little over half
+//! the window, floating inset, where the body doesn't scroll and a drag up
+//! grows it instead. A sheet
+//! offering Medium whose page is shorter than that fits it: it floats at its
+//! page's height, its one detent, as a menu does. A finger on the grabber or
+//! the header (or the body at Medium, or down from the body's top at Large)
+//! moves it 1:1, rubber banding past its top detent; let go, it lands on the
+//! detent its throw would reach
 //! on a smooth spring from the release velocity, or closes when it went
 //! [`DISMISS`] of its height below its lowest detent or was flicked down
 //! from there. Crossing a detent while dragging taps an impact haptic.
@@ -313,30 +317,64 @@ struct Drag {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Geom {
 	/// The window's width.
-	vw:     f32,
+	vw:      f32,
 	/// The window's height.
-	vh:     f32,
+	vh:      f32,
 	/// The sheet's height at Large.
-	h:      f32,
+	h:       f32,
+	/// The height its shown page asks for: header, page and foot.
+	content: f32,
 	/// Medium's offset, where it has room.
-	medium: Option<f32>,
+	medium:  Option<f32>,
+	/// The page fits under Medium: the sheet floats at its height, Medium
+	/// its one detent (Large lands there too).
+	fit:     bool,
 }
 
 impl Geom {
-	/// The detents of a sheet `h` px tall in a window `vw` × `vh` px;
-	/// `medium`: whether it offers Medium.
-	fn of(vw: f32, vh: f32, h: f32, medium: bool) -> Self {
-		let shown = (vh * MEDIUM).max(MEDIUM_MIN);
+	/// The detents of a sheet `h` px tall whose page asks for `content` px,
+	/// in a window `vw` × `vh` px; `medium`: whether it offers Medium.
+	fn of(vw: f32, vh: f32, h: f32, content: f32, medium: bool) -> Self {
+		let room = (vh * MEDIUM).max(MEDIUM_MIN);
+		let fits = content <= room;
+		let shown = if fits { content } else { room };
 		let medium = (medium && h - shown >= DISTINCT).then_some(h - shown);
-		Self { vw, vh, h, medium }
+		Self { vw, vh, h, content, medium, fit: fits && medium.is_some() }
 	}
 
-	/// Detent `d`'s offset (Large's where Medium has no room).
+	/// How tall the sheet shows at Medium (all of it where it has none).
+	fn shown(self) -> f32 {
+		self.h - self.low()
+	}
+
+	/// Whether `other` puts the detents where these are, to half a pixel.
+	fn same_detents(self, other: Self) -> bool {
+		let medium = match (self.medium, other.medium) {
+			(Some(a), Some(b)) => (a - b).abs() < 0.5,
+			(a, b) => a.is_none() && b.is_none(),
+		};
+		medium && self.fit == other.fit && (self.h - other.h).abs() < 0.5
+	}
+
+	/// Detent `d`'s offset (Large's where Medium has no room, Medium's for
+	/// a sheet that fits it).
 	fn offset(self, d: Detent) -> f32 {
 		match d {
-			Detent::Large => 0.0,
+			Detent::Large => self.top(),
 			Detent::Medium => self.medium.unwrap_or(0.0),
 		}
+	}
+
+	/// The highest detent's offset: Large's, or Medium's for a sheet that
+	/// fits it.
+	fn top(self) -> f32 {
+		if self.fit { self.low() } else { 0.0 }
+	}
+
+	/// Whether the sheet at detent `d` floats short of the top (inset with
+	/// round corners: `.ps-mid`).
+	fn floats(self, d: Detent) -> bool {
+		self.medium.is_some() && (self.fit || d == Detent::Medium)
 	}
 
 	/// The lowest detent's offset.
@@ -351,7 +389,7 @@ impl Geom {
 
 	/// The detents' offsets.
 	fn detents(self) -> impl Iterator<Item = f32> {
-		std::iter::once(0.0).chain(self.medium)
+		(!self.fit).then_some(0.0).into_iter().chain(self.medium)
 	}
 
 	/// The scrim's opacity with the sheet at `at`: full down to the lowest
@@ -368,10 +406,11 @@ impl Geom {
 	}
 
 	/// How far the sheet at `at` has risen from its lowest detent (0: it
-	/// floats there, inset, on glass) to Large (1: solid, edge to edge). A
-	/// sheet with Large only stands at 1.
+	/// floats there, inset with round corners) to Large (1: edge to edge). A
+	/// sheet with Large only stands at 1, one that fits Medium at 0.
 	fn rise(self, at: f32) -> f32 {
 		match self.medium {
+			Some(_) if self.fit => 0.0,
 			Some(m) if m > 0.0 => 1.0 - (at / m).clamp(0.0, 1.0),
 			_ => 1.0,
 		}
@@ -424,6 +463,7 @@ impl Geom {
 		}
 		let to = project(f64::from(at), f64::from(v)) as f32;
 		Some(match self.medium {
+			Some(_) if self.fit => Detent::Medium,
 			Some(m) if (to - m).abs() < to.abs() => Detent::Medium,
 			_ => Detent::Large,
 		})
@@ -485,6 +525,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	if let Some(class) = class {
 		ui.add_class(r.root, class);
 	}
+	ui.observe_size(r.page, |app: &mut Tern, _, _| refit(app));
 	ui.set_attr(r.done, "hidden", dismiss == Dismiss::Cancel);
 	stencil_kit::focus::contain(ui, r.root);
 	let parts = Parts {
@@ -593,8 +634,31 @@ pub fn push(app: &mut Tern, title: impl Into<String>, build: impl FnOnce(&mut Te
 	});
 	show_head(ui, o);
 	slide(ui, page, PUSH);
+	ui.observe_size(page, |app: &mut Tern, _, _| refit(app));
 	build(app, page);
+	measure(app);
 	set_detent(app, Detent::Large);
+}
+
+/// The shown page changed size (a list that loaded, a page pushed or
+/// popped): re-measures the detents, and moves the sheet on a spring when
+/// they moved (a sheet that fits Medium follows its page's height).
+fn refit(app: &mut Tern) {
+	let Some(o) = app.phone_ui.sheet.open.as_ref() else {
+		return;
+	};
+	if o.drag.is_some() {
+		return;
+	}
+	let was = o.geom;
+	measure(app);
+	let Some(o) = app.phone_ui.sheet.open.as_ref() else {
+		return;
+	};
+	if !o.geom.same_detents(was) {
+		let detent = o.detent;
+		settle(app, Some(detent), 0.0);
+	}
 }
 
 /// Runs `f` when the shown page pops or the sheet closes (a page's draft
@@ -655,6 +719,8 @@ pub fn pop(app: &mut Tern) -> bool {
 	if let Some(f) = gone.leave.take() {
 		f(app);
 	}
+	// The page shown again kept its size while hidden: no observer tells it.
+	refit(app);
 	true
 }
 
@@ -688,8 +754,8 @@ pub fn sync(app: &mut Tern) {
 	}
 	stop(&mut app.ui, o);
 	o.at = o.geom.offset(o.detent);
-	let mid = o.detent == Detent::Medium && o.geom.medium.is_some();
-	app.ui.toggle_class(o.root, "ps-mid", mid);
+	app.ui
+		.toggle_class(o.root, "ps-mid", o.geom.floats(o.detent));
 	place(&mut app.ui, (o.root, o.foot, o.scrim), o.geom, o.at);
 }
 
@@ -752,12 +818,24 @@ fn measure(app: &mut Tern) {
 		return;
 	};
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let h = app.ui.rect(o.root).h;
-	o.geom = Geom::of(vw, vh, h, o.medium);
-	let html = app.ui.root();
-	app.ui
-		.style(html)
-		.var("--ps-mid", format!("{}px", (vh * MEDIUM).max(MEDIUM_MIN)).as_str());
+	let ui = &mut app.ui;
+	// Laid out, untransformed: the sheet's height at Large, and what it asks
+	// for: the sheet less the body's room plus the page, or its header over
+	// a foot that holds more (Carly's conversation docks in the foot).
+	ui.rect(o.root);
+	let h = ui.box_size(o.root).h;
+	let page = o.pages.last().map_or(o.body, |p| p.node);
+	let paged = h - ui.content_size(o.body).h + ui.box_size(page).h;
+	let footed = h - ui.client_size(o.body).h + ui.box_size(o.foot).h;
+	let content = paged.max(footed);
+	let was = o.geom.shown();
+	o.geom = Geom::of(vw, vh, h, content, o.medium);
+	let shown = o.geom.shown();
+	if (shown - was).abs() >= 0.5 {
+		let html = ui.root();
+		ui.style(html)
+			.var("--ps-mid", format!("{shown}px").as_str());
+	}
 }
 
 /// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`.
@@ -794,8 +872,7 @@ fn settle(app: &mut Tern, to: Option<Detent>, v: f32) {
 	let from = o.at;
 	o.detent = detent;
 	o.at = geom.offset(detent);
-	let mid = detent == Detent::Medium && geom.medium.is_some();
-	app.ui.toggle_class(o.root, "ps-mid", mid);
+	app.ui.toggle_class(o.root, "ps-mid", geom.floats(detent));
 	let nodes = (o.root, o.foot, o.scrim);
 	o.runs = spring(&mut app.ui, nodes, geom, from, v, o.at, SpringAnimation::smooth(), None);
 }
@@ -955,7 +1032,7 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 		.sheet
 		.open
 		.as_ref()
-		.is_some_and(|o| o.detent == Detent::Medium && o.geom.medium.is_some())
+		.is_some_and(|o| o.detent == Detent::Medium && o.geom.medium.is_some() && !o.geom.fit)
 		&& ev.delta[1] > 0.0
 	{
 		set_detent(app, Detent::Large);
@@ -979,7 +1056,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 	let grab = ui.closest(ev.target, ".ps-grab, .ps-head").is_some();
 	let body = !grab && ui.closest(ev.target, ".ps-body").is_some();
 	let top = ui.node(o.body).scroll[1] <= 0.5;
-	if !grab && !(body && (o.detent == Detent::Medium || top)) {
+	if !grab && !(body && (o.geom.floats(o.detent) || top)) {
 		return;
 	}
 	o.press = Some(Press { x: ev.x, y: ev.y, body });
@@ -1008,7 +1085,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	o.press = None;
-	if p.body && d.y < 0.0 && o.detent != Detent::Medium {
+	if p.body && d.y < 0.0 && !o.geom.floats(o.detent) {
 		return;
 	}
 	app.ui.set_pointer_capture(ev.current);
@@ -1020,7 +1097,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Moves the sheet with the pointer at `y` (document time `t`), rubber
-/// banding above Large; crossing a detent taps an impact.
+/// banding above its top detent; crossing a detent taps an impact.
 fn follow(app: &mut Tern, y: f32, t: f64) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
@@ -1030,8 +1107,9 @@ fn follow(app: &mut Tern, y: f32, t: f64) {
 	};
 	d.tracker.add(t, 0.0, f64::from(y));
 	let raw = d.from + (y - d.y0);
-	let at = if raw < 0.0 {
-		rubber_band(f64::from(raw), f64::from(o.geom.h)) as f32
+	let top = o.geom.top();
+	let at = if raw < top {
+		top + rubber_band(f64::from(raw - top), f64::from(o.geom.h)) as f32
 	} else {
 		raw
 	};
@@ -1481,9 +1559,10 @@ fn clear_of(app: &mut Tern) -> Option<f32> {
 mod tests {
 	use super::{Detent, Geom};
 
-	/// An iPhone's window: 390 × 844 px, the sheet 778 px at Large.
+	/// An iPhone's window: 390 × 844 px, the sheet 778 px at Large, its page
+	/// filling it.
 	fn phone() -> Geom {
-		Geom::of(390.0, 844.0, 778.0, true)
+		Geom::of(390.0, 844.0, 778.0, 778.0, true)
 	}
 
 	#[test]
@@ -1497,10 +1576,36 @@ mod tests {
 	#[test]
 	fn a_short_window_keeps_large_only() {
 		// The keyboard up: no room for a Medium of its own.
-		let g = Geom::of(390.0, 420.0, 340.0, true);
+		let g = Geom::of(390.0, 420.0, 340.0, 340.0, true);
 		assert_eq!(g.medium, None);
 		assert_eq!(g.land(30.0, 0.0), Some(Detent::Large));
 		assert_eq!(g.land(140.0, 0.0), None, "past 30% of it below Large closes");
+	}
+
+	#[test]
+	fn a_page_shorter_than_medium_floats_at_its_height() {
+		let g = Geom::of(390.0, 844.0, 778.0, 260.0, true);
+		assert!(g.fit);
+		assert_eq!(g.shown(), 260.0);
+		let at = g.offset(Detent::Medium);
+		assert_eq!(g.offset(Detent::Large), at, "Large lands where it fits");
+		assert_eq!(g.detents().collect::<Vec<_>>(), [at]);
+		assert!(g.floats(Detent::Large), "inset at either detent");
+		assert_eq!(g.rise(at - 30.0), 0.0, "pulled up, it stays a floating sheet");
+		assert_eq!(g.land(at - 40.0, -1600.0), Some(Detent::Medium), "a throw up comes back");
+		assert_eq!(g.land(at + 30.0, 0.0), Some(Detent::Medium));
+		assert_eq!(g.land(at + 260.0 * 0.35, 0.0), None, "far below it closes");
+		// Without Medium on offer it stays a Large sheet.
+		assert!(!Geom::of(390.0, 844.0, 778.0, 260.0, false).fit);
+	}
+
+	#[test]
+	fn a_page_taller_than_medium_keeps_both_detents() {
+		let g = Geom::of(390.0, 844.0, 778.0, 600.0, true);
+		assert!(!g.fit);
+		assert!((g.shown() - 844.0 * 0.55).abs() < 0.5);
+		assert_eq!(g.offset(Detent::Large), 0.0);
+		assert!(!g.floats(Detent::Large) && g.floats(Detent::Medium));
 	}
 
 	#[test]

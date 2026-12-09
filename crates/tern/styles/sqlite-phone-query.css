@@ -266,7 +266,7 @@ html.tn-phone {
 		height: 58%;
 		z-index: 4;
 		border-radius: var(--ph-sheet-r);
-		background: var(--ph-sheet-bg);
+		background: var(--ph-sheet-fill);
 		-webkit-backdrop-filter: var(--ph-sheet-filter);
 		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: var(--ph-sheet-shadow);

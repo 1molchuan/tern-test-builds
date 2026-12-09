@@ -352,7 +352,9 @@ fn papers() -> [(&'static str, Paper, std::borrow::Cow<'static, str>); 4] {
 /// copy as a picture. A tool, export or copy closes it; Look, Paper and
 /// the switch apply in place.
 fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
-	let spec = Spec::new(tr!("blocks.canvas.canvas")).class("cb-more");
+	let spec = Spec::new(tr!("blocks.canvas.canvas"))
+		.class("cb-more")
+		.at(Detent::Medium);
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		if !facts.tools.is_empty() || facts.image {

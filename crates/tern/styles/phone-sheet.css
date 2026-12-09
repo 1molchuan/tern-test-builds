@@ -1,21 +1,22 @@
 /* The phone sheet (view/phone_sheet.rs): the one bottom sheet phone surfaces
-   open, over a dimming scrim. At Medium it floats on glass, inset from the
-   screen's sides and foot with round corners; as it rises it grows into a
-   solid sheet, edge to edge with 12px top corners (phone.css --ph-sheet-*).
+   open, over a dimming scrim, on the sheet material (glass at its top turning
+   solid on the way down, phone.css --ph-sheet-fill). At Medium it floats,
+   inset from the screen's sides and foot with round corners; as it rises it
+   grows edge to edge with 12px top corners (phone.css --ph-sheet-*).
    Rust morphs it (scale and clip by how far it has risen) and moves it
    between its detents (a translateY below Large, its laid-out place under the
    top bar) and keeps its foot at the window's foot down to Medium.
 
-   Building blocks: .ps-section headings over .ps-group cards of .ps-row rows
+   Building blocks: .ps-section headings over .ps-group flat sections of .ps-row rows
    (44px, .lg 56px: icon, label, value, chevron or switch; .bad destructive),
    .ps-tiles quick tiles (icon over label, no tile), .ps-step bare steppers,
    .ps-foot with one solid accent .ps-primary. Then the pane & tab sheet's own parts (phone_actions.rs)
    and the Undo toast over the key row or composer. */
 
 html.tn-phone {
-	/* one inset for everything inside it: the header's sides, the cards,
-	   the search field and tiles share two edges (phone Settings' 16px) */
-	--ps-card-in: 16px;
+	/* one inset for everything inside it: the header's sides, section
+	   headings, rows' content, the search field and tiles share two edges */
+	--ps-card-in: 12px;
 	/* the foot's inset: its pill lands on the floating bar's island (38pt off
 	   the screen's sides and foot, clear of the home indicator), concentric
 	   with the screen like every foot bar */
@@ -45,16 +46,17 @@ html.tn-phone {
 		flex-direction: column;
 		overflow: hidden;
 		zoom: 1;
-		/* Large: solid, edge to edge; phone_sheet.rs scales it about its top
-		   center as it sinks and rises */
+		/* Large: edge to edge; phone_sheet.rs scales it about its top center
+		   as it sinks and rises */
 		transform-origin: 50% 0;
 		border-radius: var(--ph-sheet-top-r);
-		background: var(--ph-sheet-solid);
+		background: var(--ph-sheet-fill);
+		-webkit-backdrop-filter: var(--ph-sheet-filter);
+		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: var(--ph-sheet-shadow);
 		-stencil-rim: var(--rim);
 		outline: none;
 		touch-action: none;
-		transition: background-color 0.3s var(--ease);
 		&.ps-out {
 			pointer-events: none;
 		}
@@ -64,9 +66,6 @@ html.tn-phone {
 	   (phone_sheet.rs `Geom::clip`); at Medium its hairline moves inside, as the clip takes the
 	   outer one */
 	.ps-sheet.ps-mid {
-		background: var(--ph-sheet-bg);
-		-webkit-backdrop-filter: var(--ph-sheet-filter);
-		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: inset 0 0 0 0.5px var(--pop-edge);
 	}
 
@@ -245,37 +244,27 @@ html.tn-phone {
 		display: none;
 	}
 
-	/* ---------- sections and groups: phone Settings' template (prefs.css
-	   .listing .pf-items), a quiet label over a card of rows */
-	/* in line with the card's corner, 4px in */
+	/* ---------- sections and groups */
+	/* in line with the rows' icons */
 	.ps-section {
-		margin: 18px calc(var(--ps-card-in) + 4px) 8px;
+		margin: 22px calc(var(--ps-card-in) + 16px) 8px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font: 500 13px/16px var(--sans);
 		color: var(--t3);
 	}
-	/* a card 16px in from the sheet's sides, its rows parted by full-width
-	   hairlines; two groups in a row stand 16px apart, never abut */
+	/* a section is flat: rows run the sheet's width between hairlines, no card;
+	   two sections in a row part by a full-width hairline */
 	.ps-group {
-		margin: 0 var(--ps-card-in);
 		overflow: hidden;
-		border-radius: 12px;
-		background: var(--card);
-		box-shadow: 0 0 0 1px var(--l2);
-		.ps-row {
-			padding: 0 14px 0 16px;
-		}
 		& + .ps-group {
-			margin-top: var(--ps-card-in);
+			margin-top: 8px;
+			box-shadow: inset 0 1px 0 var(--l1);
 		}
-	}
-	.ps-page > .ps-group:first-child {
-		margin-top: 8px;
 	}
 	.ps-note {
-		margin: 8px calc(var(--ps-card-in) + 4px) 0;
+		margin: 8px calc(var(--ps-card-in) + 16px) 0;
 		font: 13px/18px var(--sans);
 		color: var(--t3);
 		text-wrap: pretty;
@@ -308,12 +297,12 @@ html.tn-phone {
 			height: 20px;
 			color: var(--t2);
 		}
-		/* the hairline between rows, across the card */
+		/* the hairline between rows starts at the label */
 		& + .ps-row::before {
 			content: '';
 			position: absolute;
 			top: 0;
-			left: 0;
+			left: calc(var(--ps-card-in) + 50px);
 			right: 0;
 			height: 1px;
 			background: var(--l1);
@@ -499,7 +488,7 @@ html.tn-phone {
 	}
 
 	/* ---------- the pane & tab sheet (phone_actions.rs) */
-	/* its cards stack 12px apart from the header down, the agent's groups
+	/* its sections stack 12px apart from the header down, the agent's groups
 	   (phone_agent.rs, an omp chat's) included when they lead or follow
 	   one another without a heading */
 	.ps-actions .ps-page > .ps-group:first-child,

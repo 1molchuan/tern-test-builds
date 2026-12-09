@@ -573,7 +573,8 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 		.collect();
 	let spec = Spec::new(tr!("sqlite.phone_sheets.columns"))
 		.sub(table.name.clone())
-		.dismiss(Dismiss::Done);
+		.dismiss(Dismiss::Done)
+		.at(Detent::Medium);
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		if let Some(p) = pin {

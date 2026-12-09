@@ -33,7 +33,10 @@ pub fn open(app: &mut Tern) {
 	} else {
 		tr!("phone.switch.switch_tab").into_owned()
 	};
-	phone_sheet::open(app, Spec::new(title).class("pw-switch"), |app, parts| {
+	let spec = Spec::new(title)
+		.class("pw-switch")
+		.at(phone_sheet::Detent::Medium);
+	phone_sheet::open(app, spec, |app, parts| {
 		fill(app, parts.page);
 	});
 }

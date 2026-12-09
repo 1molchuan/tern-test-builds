@@ -28,7 +28,7 @@ html.tn-phone {
 			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
-			background: var(--ph-sheet-bg);
+			background: var(--ph-sheet-fill);
 			-webkit-backdrop-filter: var(--ph-sheet-filter);
 			backdrop-filter: var(--ph-sheet-filter);
 			box-shadow: var(--ph-sheet-shadow);
@@ -43,7 +43,7 @@ html.tn-phone {
 		&.ph-held > .sf-ov-card {
 			transition: none;
 		}
-		/* large: the whole pane under the top bar, solid, the foot clear of the home indicator */
+		/* large: the whole pane under the top bar, edge to edge, the foot clear of the home indicator */
 		&:is(.ph-lg, .ph-up) {
 			padding: 6px 0 0;
 			> .sf-ov-card {
@@ -51,9 +51,6 @@ html.tn-phone {
 				max-height: none;
 				padding-bottom: var(--tn-home);
 				border-radius: var(--ph-sheet-top-r);
-				background: var(--ph-sheet-solid);
-				-webkit-backdrop-filter: none;
-				backdrop-filter: none;
 			}
 		}
 		.sf-ov-grab {

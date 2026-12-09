@@ -44,7 +44,7 @@ pub fn open(app: &mut Tern) {
 	let s = &app.session;
 	let Some(tab) = s.tab() else {
 		let name = s.current_space().name.clone();
-		phone_sheet::open(app, Spec::new(name).large_only(), |app, parts| {
+		phone_sheet::open(app, Spec::new(name).at(Detent::Medium), |app, parts| {
 			let group =
 				phone_sheet::group(&mut app.ui, parts.page, &tr!("phone.actions.this_session"));
 			command_row(Command::NewTab).mount(&mut app.ui, group);
@@ -68,7 +68,7 @@ pub fn open(app: &mut Tern) {
 	let file = pane.and_then(|p| super::file::sheets::phone_more_title(app, p.id));
 	let tab_named = file.is_none();
 	let (title, sub) = file.unwrap_or((title, sub));
-	let mut spec = Spec::new(title).class("ps-actions").at(Detent::Large);
+	let mut spec = Spec::new(title).class("ps-actions").at(Detent::Medium);
 	if !sub.is_empty() {
 		spec = spec.sub(sub);
 	}
