@@ -1158,9 +1158,9 @@ debug = "line-tables-only"
 split-debuginfo = "unpacked"
 strip = "none"
 
-# The clip player's WebAssembly (`just tern-player`), which every clip
-# page downloads: one fat-LTO unit optimized for size, with panic locations
-# and shipping-only trims as in `ci`.
+# Tern's browser WebAssembly (`just tern-web` and `just tern-player`):
+# one fat-LTO unit optimized for download size, with panic location
+# and shipping trims as in `ci`.
 [profile.wasm-player]
 inherits = "release"
 opt-level = "s"

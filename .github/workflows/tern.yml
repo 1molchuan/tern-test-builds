@@ -202,7 +202,7 @@ jobs:
            run: tools/build/cache-mtimes.py apply
 
          - name: Build
-           run: wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
+           run: wasm-pack build crates/tern-web --profile wasm-player --target web --no-pack --out-dir ../../target/tern-web/pkg
 
          - name: Build the pane player
            run: wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg

@@ -17,8 +17,9 @@ stencil-cfg.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 stencil-tern.workspace = true
 
-[package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue", "--enable-simd"]
+# The shared wasm-player Cargo profile selects wasm-pack's custom profile.
+[package.metadata.wasm-pack.profile.custom]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue", "--enable-simd"]
 
 [lints]
 workspace = true

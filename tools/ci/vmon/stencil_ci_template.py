@@ -175,7 +175,7 @@ class Pins:
         self.wasm_pack, self.wasm_pack_sha = found[1], found[2]
         found = pin(r"version=(version_\d+)\n.*?echo \"([0-9a-f]{64})  \$RUNNER_TEMP/binaryen", workflow, "the binaryen pin")
         self.binaryen, self.binaryen_sha = found[1], found[2]
-        self.wasm_pack_cmd = pin(r"run: (wasm-pack build [^\n]+)", workflow, "the web build command")[1]
+        self.wasm_pack_cmd = pin(r"run: (wasm-pack build crates/tern-web [^\n]+)", workflow, "the web build command")[1]
 
 
 def install_tools(p: Pins) -> str:

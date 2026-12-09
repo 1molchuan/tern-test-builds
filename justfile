@@ -386,7 +386,7 @@ tern-icons:
 # `tern web serve` serves (open the address it prints; needs a WebGPU browser).
 [group('web')]
 tern-web:
-    wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
+    wasm-pack build crates/tern-web --profile wasm-player --target web --no-pack --out-dir ../../target/tern-web/pkg
     cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern-web/bootstrap.js crates/tern-web/bootstrap.json crates/tern/assets/icon/web/* target/tern-web/
 
 # Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
