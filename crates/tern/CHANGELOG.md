@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Tooltips stay readable when moving the pointer over a translucent window
+- Emoji on glass bars and tooltips, such as in an unfocused chat's composer, show in the bar's ink with their own shading instead of as black shapes
 - Tooltips naming two shortcuts (such as Commit and Commit and push) show them on two tidy lines instead of breaking words apart, and Ctrl+Shift shortcuts show as keys
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
 - Scrolling and animations on fast displays (such as 165 Hz) stay smooth even while the system is busy instead of stuttering every few frames, and no longer spend GPU time on frames the display cannot show (macOS)

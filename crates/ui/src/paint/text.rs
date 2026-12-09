@@ -408,28 +408,34 @@ struct Emit {
 /// Raster and vertical snapping parameters a [`Replay`] is valid for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ReplayAt {
-	dx:     u32,
-	scale:  u32,
-	ox:     u32,
-	oy:     u32,
-	snap_y: u32,
+	dx:      u32,
+	scale:   u32,
+	ox:      u32,
+	oy:      u32,
+	snap_y:  u32,
+	/// Whether vibrant ink was open: a paragraph emitted whole outside it
+	/// may hold color glyph runs, which emitted again inside it would miss
+	/// their duotone ([`Emitter::open_duotone`]).
+	vibrant: bool,
 }
 
 impl ReplayAt {
 	const fn new(e: &Emitter<'_>, dx: f32) -> Self {
 		Self {
-			dx:     dx.to_bits(),
-			scale:  e.scale.to_bits(),
-			ox:     e.offset.x.to_bits(),
-			oy:     e.offset.y.to_bits(),
-			snap_y: e.snap.y.to_bits(),
+			dx:      dx.to_bits(),
+			scale:   e.scale.to_bits(),
+			ox:      e.offset.x.to_bits(),
+			oy:      e.offset.y.to_bits(),
+			snap_y:  e.snap.y.to_bits(),
+			vibrant: e.duotone.is_some(),
 		}
 	}
 }
 
 /// The glyph commands of a paragraph the last paint emitted whole: every
 /// line, no run culled, none shaped by a capture, a field's highlights or a
-/// reaching extension, no span painted by where the paragraph lies.
+/// reaching extension or painted in duotone, no span painted by where the
+/// paragraph lies.
 ///
 /// [`ParagraphPaint::emit_whole`] emits them again without walking the
 /// paragraph's lines, where a walk would emit the same. They hold while the
@@ -1270,6 +1276,13 @@ fn paragraph(
 				continue;
 			};
 			let out = pen.bake(e, para, run, bake, glyphs, info, top);
+			// Color glyphs in vibrant ink paint in duotone, a layer of their
+			// own: no command joins across it, and no replay holds it.
+			let duotone = e.open_duotone(run.font);
+			if duotone {
+				joined = false;
+				whole = false;
+			}
 			if extension::run_effects(
 				doc,
 				root,
@@ -1316,6 +1329,10 @@ fn paragraph(
 					e.scene.glyphs(out, paint);
 				}
 				joined = true;
+			}
+			if duotone {
+				e.scene.pop_layer();
+				joined = false;
 			}
 			if !info.ink.stroke_first()
 				&& let Some((stroke, paint)) = &stroke
@@ -1497,6 +1514,7 @@ fn vertical_paragraph(
 							*effect = effect.clockwise_local();
 						}
 					}
+					let duotone = e.open_duotone(run.font);
 					let mut start = 0;
 					while start < positioned.len() {
 						let (end, paint) = if let Some(atoms) = atoms {
@@ -1539,6 +1557,9 @@ fn vertical_paragraph(
 							e.scene.glyphs_effects(&positioned[start..end], fx, paint);
 						}
 						start = end;
+					}
+					if duotone {
+						e.scene.pop_layer();
 					}
 				}
 				if !info.ink.stroke_first() {

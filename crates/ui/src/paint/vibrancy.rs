@@ -38,6 +38,9 @@
 //! sets `-stencil-vibrancy: none`. The element holding the inline content (the
 //! block, not a span inside it) decides for all of that content. Inline
 //! elements follow it, so a colored span sits in a block that is not vibrant.
+//! Color glyphs (emoji) paint in duotone ([`duotone`]): their luminance
+//! becomes ink coverage, so an emoji keeps its tones in the glass's ink
+//! instead of turning into a silhouette.
 //!
 //! # Fallback
 //!
@@ -105,6 +108,37 @@ pub fn of(doc: &Document, node: NodeId, style: &ComputedStyle) -> Option<gfx::Vi
 	Some(gfx::Vibrancy { level, dark })
 }
 
+/// Ink coverage of the lightest parts of a color glyph in the light
+/// appearance (the darkest in the dark one), so a white emoji keeps its shape.
+const DUOTONE_FLOOR: f32 = 0.2;
+
+/// The layer a run of color glyphs (emoji) paints through inside vibrant ink
+/// `ink`, on its texel grid: it turns their colors into ink coverage by
+/// luminance, darker parts drawing more ink in the light appearance and
+/// lighter parts in the dark one, so the ink shows the emoji's own tones.
+pub(super) fn duotone(ink: &gfx::Layer) -> gfx::Layer {
+	// Straight RGB to the coverage each tone draws; luminance-to-alpha then
+	// weighs it by the glyph's alpha.
+	let (gain, bias) = if ink.vibrancy.is_some_and(|v| v.dark) {
+		(1.0 - DUOTONE_FLOOR, DUOTONE_FLOOR)
+	} else {
+		(DUOTONE_FLOOR - 1.0, 1.0)
+	};
+	let row = |channel: usize| {
+		let mut row = [0.0, 0.0, 0.0, 0.0, bias];
+		row[channel] = gain;
+		row
+	};
+	let mut layer = gfx::Layer::new(ink.bounds);
+	layer.raster_scale = ink.raster_scale;
+	layer.raster_offset = ink.raster_offset;
+	layer.filters = vec![
+		gfx::Filter::ColorMatrix([row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0, 0.0]]),
+		gfx::Filter::LuminanceToAlpha,
+	];
+	layer
+}
+
 /// Whether `style` makes its element glass: a visible backdrop filter.
 fn is_glass(style: &ComputedStyle) -> bool {
 	!super::convert::filter_list(style, Property::BackdropFilter).is_empty()
@@ -167,10 +201,12 @@ mod tests {
 		.dark{color-scheme:dark;color:#000}";
 
 	/// The glass's pixels (inside its box, off its edges), the glass dark
-	/// or light.
-	fn glass(gpu: &gfx::Gpu, dark: bool) -> Vec<[u8; 3]> {
+	/// or light, showing `text` (emoji in Twemoji).
+	fn glass(gpu: &gfx::Gpu, dark: bool, text: &str) -> Vec<[u8; 3]> {
 		let mut renderer = gfx::Renderer::new(gpu);
 		let mut doc = Document::new();
+		let twemoji = std::fs::read("../text/tests/fixtures/web/Twemoji.ttf").unwrap();
+		doc.fonts.set_emoji_face("Twemoji", twemoji).unwrap();
 		let errors = doc.add_sheet("t.css", PAGE);
 		assert!(errors.is_empty(), "{errors:?}");
 		doc.set_viewport(240.0, 80.0, 1.0);
@@ -181,7 +217,7 @@ mod tests {
 		}
 		let body = doc.body();
 		doc.append(body, glass);
-		doc.append_text(glass, "MMMM");
+		doc.append_text(glass, text);
 		doc.update(0.0);
 		doc.scene(gpu, &mut renderer);
 		let (scene, glyphs) = doc.last_frame();
@@ -262,14 +298,42 @@ mod tests {
 			eprintln!("no GPU; skipping");
 			return;
 		};
-		let light = glass(&gpu, false);
+		let light = glass(&gpu, false, "MMMM");
 		let face = face(&light);
 		assert!(face[0] > 200 && face[1] < 120, "a red face: {face:?}");
 		let ink = light.iter().copied().min_by_key(|&p| luminance(p)).unwrap();
 		assert!(luminance(ink) * 4 < luminance(face), "ink {ink:?} darker than the face {face:?}");
 		assert!(ink[0] >= ink[1] + 12 && ink[0] >= ink[2] + 12, "ink {ink:?} keeps a red cast");
-		let dark = glass(&gpu, true);
+		let dark = glass(&gpu, true, "MMMM");
 		let ink = dark.iter().copied().max_by_key(|&p| luminance(p)).unwrap();
 		assert!(ink.iter().all(|&c| c >= 240), "ink {ink:?} near white over the red glass");
+	}
+
+	/// An emoji in vibrant text paints in duotone: in the glass's ink, not
+	/// its own colors, and in its tones, not as a silhouette. Over the light
+	/// glass, Twemoji's yellow grin shows no yellow, and its face (light)
+	/// draws less ink than its eyes and mouth (dark).
+	#[test]
+	fn color_glyphs_paint_in_duotone() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let pixels = glass(&gpu, false, "😀");
+		let face = face(&pixels);
+		assert!(
+			pixels
+				.iter()
+				.all(|&[_, g, b]| g <= face[1] + 8 && b <= face[2] + 8),
+			"no pixel off the glass's hue (face {face:?})"
+		);
+		// Luminance in percent of the face's: the eyes and mouth land near
+		// a third, the face near two thirds; a silhouette all near a sixth.
+		let (dark, mid) = pixels.iter().fold((0, 0), |(dark, mid), &p| {
+			let l = luminance(p) * 100 / luminance(face);
+			(dark + u32::from(l < 45), mid + u32::from((55..85).contains(&l)))
+		});
+		assert!(dark > 0, "the eyes and mouth draw dark ink");
+		assert!(mid > 2 * dark, "the face draws a lighter tone: {mid} mid, {dark} dark");
 	}
 }

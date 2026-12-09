@@ -235,6 +235,10 @@ pub struct Emitter<'a> {
 	/// Viewport to the local space of the fragment being recorded: layers
 	/// inside settle their rasters on its texel grid, wherever it shows.
 	local:                  Option<Mat4>,
+	/// While the element being painted draws its text and icons in vibrant
+	/// ink ([`super::vibrancy`]), the layer its color glyphs paint through
+	/// ([`super::vibrancy::duotone`]).
+	pub(super) duotone:     Option<gfx::Layer>,
 	/// Side conditions of the current list (if any).
 	listing:                Listing,
 	list_scratch:           &'a mut ListScratch,
@@ -376,6 +380,7 @@ impl<'a> Emitter<'a> {
 			view: None,
 			bound: None,
 			local: None,
+			duotone: None,
 			listing: Listing::default(),
 			list_scratch,
 			counts: super::PaintCounts::default(),
@@ -2079,6 +2084,7 @@ impl<'a> Emitter<'a> {
 			// they would without it.
 			layer.raster_scale = Some(self.scale);
 			layer.raster_offset = Some(self.offset);
+			self.duotone = Some(super::vibrancy::duotone(&layer));
 			self.scene.push_layer(layer);
 		}
 		if svg {
@@ -2089,6 +2095,7 @@ impl<'a> Emitter<'a> {
 		}
 		if vibrant.is_some() {
 			self.scene.pop_layer();
+			self.duotone = None;
 		}
 		if clipped {
 			self.scene.pop_clip();
@@ -2129,6 +2136,22 @@ impl<'a> Emitter<'a> {
 			r = r.union(&ink);
 		}
 		r.outset(self.slack()).translate(origin[0], origin[1])
+	}
+
+	/// Opens the duotone layer ([`super::vibrancy::duotone`]) for a glyph
+	/// run in `font` when vibrant ink is open and the face paints its glyphs
+	/// in color (emoji): plain, the ink would keep only their alpha, a
+	/// silhouette. Returns whether it opened it; the caller pops it after
+	/// the run.
+	pub(super) fn open_duotone(&mut self, font: u32) -> bool {
+		let Some(layer) = &self.duotone else {
+			return false;
+		};
+		let color = self.fonts.vector_face_has_color(font);
+		if color {
+			self.scene.push_layer(layer.clone());
+		}
+		color
 	}
 
 	/// Paints box `node` whose opacity folds into its paint
