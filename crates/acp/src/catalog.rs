@@ -135,7 +135,7 @@ pub const BUILTINS: &[Builtin] = &[
 		name:     "Codex",
 		launch:   BuiltinLaunch::Npm {
 			package: "@agentclientprotocol/codex-acp",
-			pin:     "2.1.1",
+			pin:     "2.13.0",
 			cli_env: "CODEX_PATH",
 		},
 		registry: "codex-acp",
