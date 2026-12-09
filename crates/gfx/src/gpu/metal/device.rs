@@ -161,13 +161,11 @@ impl Flight {
 	}
 
 	/// The serial of the last command buffer committed (0: none yet).
-	#[cfg(target_os = "macos")]
 	pub(super) fn committed(&self) -> u64 {
 		self.books.lock().committed
 	}
 
 	/// The highest serial up to which every command buffer completed.
-	#[cfg(target_os = "macos")]
 	pub(super) fn completed(&self) -> u64 {
 		let books = self.books.lock();
 		books
@@ -239,14 +237,12 @@ impl Device {
 
 	/// The serial of the last command buffer committed: the order they were
 	/// committed in, from 1 (0: none yet).
-	#[cfg(target_os = "macos")]
 	pub(in crate::gpu) fn committed(&self) -> u64 {
 		self.shared.flight.committed()
 	}
 
 	/// The highest serial ([`Self::committed`]) up to which every command
 	/// buffer completed.
-	#[cfg(target_os = "macos")]
 	pub(in crate::gpu) fn completed(&self) -> u64 {
 		self.shared.flight.completed()
 	}

@@ -17,14 +17,13 @@
 //!   an LRU budget.
 //! - `anim`: animations. A worker decodes frames ahead into a ring of at most
 //!   [`limits::IMAGE_RING`] frames; the view shows each at its delay.
-//! - `vector`: SVG. Parsed once on a worker and retained as drawing operations
-//!   at every zoom. The source tree is shared with explicit bitmap export and
-//!   the one-pixel readout worker.
+//! - `vector`: SVG. Parsed once on a worker; the stage, bitmap exports and
+//!   on-demand pixel readout share the vector source.
 //! - `backdrop`: what shows under an image's transparent pixels — black or
 //!   white, whichever its content stands out on, else the checkerboard —
 //!   measured on the worker that decodes it.
-//! - `paint`: the stage's painter — the backdrop, tiles with snapped seams,
-//!   retained SVG at the camera transform, sampling, the pixel grid.
+//! - `paint`: the stage's painter — the backdrop, tiles with snapped seams, the
+//!   SVG overview and zoom tiles, sampling, the pixel grid.
 //! - `link`: [`Link`], views whose cameras move as one (compare mode: the view
 //!   being zoomed or panned leads, the others follow in the same frame).
 //! - `meta`: the `ⓘ` metadata popover.

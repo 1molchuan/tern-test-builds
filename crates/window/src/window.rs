@@ -2105,6 +2105,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let full = self.surface.is_some() && !host.can_present();
 		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 		let full = false;
+		// The GPU still runs a frame older than the last one drawn. Every
+		// frame drawn now queues behind it, and one held for a drawable is
+		// dropped unshown by the next after its GPU work went out: frames
+		// heavier on the GPU than a refresh grow a backlog that holds every
+		// drawable, so most frames are dropped and the few shown come
+		// later and later. No frame draws then; one held goes out as soon
+		// as a drawable is free.
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		let behind = self.renderer.gpu_behind(&self.gpu);
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		let behind = false;
 		let visible = on_screen(host);
 		// Out of sight a held frame would not show (and on iOS its copy would
 		// fail): it is dropped, and the first frame back in view draws afresh.
@@ -2118,13 +2129,14 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// comes back while frames run a refresh deep, the display would show
 		// it a refresh late and repeat the frame before it; skipping the
 		// refresh instead would leave the display nothing new for it. A frame
-		// carrying native view geometry goes out itself, with it.
+		// carrying native view geometry goes out itself, with it, and so does
+		// one drawn while the GPU is behind: no newer frame would show sooner.
 		let waiting = match self.held.take() {
-			Some(held) if !full && (held.web || time.now < held.target) => {
+			Some(held) if !full && (held.web || behind || time.now < held.target) => {
 				self.present_held(host, held);
 				return;
 			},
-			Some(held) if held.web => {
+			Some(held) if held.web || behind => {
 				self.held = Some(held);
 				self.perf.deferred();
 				#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -2236,6 +2248,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let scope = self.setup_scope();
 		if !visible {
 			self.stale = true;
+		} else if behind && (self.stale || self.doc.ui().needs_paint()) {
+			// What changed draws once the GPU caught up.
+			self.perf.deferred();
+			host.request_frame();
 		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
 			// Command buffers that failed since (iOS refuses a backgrounded
 			// app's, a frame's last ones included) left glyphs missing from

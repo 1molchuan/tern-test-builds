@@ -4,9 +4,9 @@
 //! A figure's source is turned into retained vector geometry in a job of the
 //! user pool (parsing lays text out as outlines, too slow for a frame: in the
 //! page fonts, characters they lack such as Chinese in the faces the text
-//! stack falls back to); the element's painter draws the last geometry that
-//! arrived, stretched over its content box, so it stays sharp at every size
-//! and zoom with nothing to redo when the box changes.
+//! stack falls back to). The element's painter draws that geometry over its
+//! content box while streaming and samples a cached raster once the finished
+//! figure is fully revealed.
 //!
 //! - Colors: the figure's `var(--token)` and `currentColor` take the theme
 //!   palette the element's style holds in `--fig-<token>` ([`TOKENS`]); the
@@ -51,7 +51,9 @@ use stencil_math::Size;
 use stencil_media::{Drawing, Error as SvgError, Look, Svg, WriteOptions};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, picture::Picture};
+use stencil_ui::{
+	ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, paint::ZoomRaster, picture::Picture,
+};
 
 use self::pen::Pen;
 pub use self::source::{Palette, TOKENS, label, repair, root_size, size};
@@ -472,20 +474,25 @@ fn fresh() -> State {
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
 pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: Size) {
 	ui.set_intrinsic(svg, Some(size));
-	ui.set_painted(svg, FigurePaint(state));
+	ui.set_painted(svg, FigurePaint { state, raster: ZoomRaster::default() });
 }
 
 /// A figure element's content: its [`State`], shared with the figure map
 /// that keeps it across rebuilds. Drawn over the content box, so the
 /// default ink holds.
-struct FigurePaint(Rc<RefCell<State>>);
+struct FigurePaint {
+	/// The drawing and its reveal, retained across markdown rebuilds.
+	state:  Rc<RefCell<State>>,
+	/// Only the mounted painter keeps the finished figure's raster.
+	raster: ZoomRaster,
+}
 
 impl Painted for FigurePaint {
 	/// Requests the drawing of the current source and palette ([`request`])
 	/// and draws the last one prepared over the content box, as far as its
 	/// pen has drawn it.
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let mut st = self.0.borrow_mut();
+		let mut st = self.state.borrow_mut();
 		if cx.now > st.paints[0] {
 			st.paints = [cx.now, st.paints[0]];
 		}
@@ -497,17 +504,18 @@ impl Painted for FigurePaint {
 		if let Some(due) = due {
 			cx.request_frame_at(due);
 		}
-		let State { shown, pen, flying, .. } = &mut *st;
+		let State { shown, pen, flying, partial, .. } = &mut *st;
 		let reveal = pen.as_mut().and_then(|pen| pen.at(cx.now));
 		if flying.is_some() || reveal.is_some() {
 			cx.request_frame();
 		}
 		if let Some((_, drawing)) = shown {
 			let look = Look { current: palette.fg().into(), ..Look::default() };
-			if let Some(reveal) = reveal {
-				drawing.draw_revealed(cx.scene, cx.content, &look, reveal);
-			} else {
-				drawing.draw(cx.scene, cx.content, &look);
+			let rect = cx.content;
+			match reveal {
+				Some(reveal) => drawing.draw_revealed(cx.scene, rect, &look, reveal),
+				None if *partial || flying.is_some() => drawing.draw(cx.scene, rect, &look),
+				None => self.raster.draw(cx, drawing, look.current, rect, rect),
 			}
 		}
 	}

@@ -72,6 +72,7 @@ pub(crate) mod svg;
 pub(crate) mod text;
 mod url_image;
 pub(crate) mod vibrancy;
+mod zoom_raster;
 
 use std::{
 	cell::{Cell, OnceCell, Ref, RefCell},
@@ -90,6 +91,7 @@ pub use self::{
 	hit::{Hits, hits},
 	masks::MaskCache,
 	url_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
+	zoom_raster::ZoomRaster,
 };
 pub(crate) use self::{
 	convert::accent,

@@ -646,7 +646,10 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			if pr.p0.y > 0.5 {
 				c = vec4f(c.r);
 			}
-			s = shaded_color(c * (tile_cov * pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr))));
+			// A patch is an interior piece of one image: the rasterizer partitions
+			// its samples. An analytic fringe here would open translucent seams.
+			let edge = select(rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)), 1.0, pr.p0.w < 0.0);
+			s = shaded_color(c * (tile_cov * pr.p0.x * edge));
 		}
 		case 5u: {
 			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;

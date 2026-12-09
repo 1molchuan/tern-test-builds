@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::{
-	DeferredImage, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps, stretch,
+	DeferredImage, DeferredRaster, ImageFormat, ImageId, deferred_grid, image::Mipmaps,
+	scene::ImageMapping, stretch,
 };
 
 impl Canvas {
@@ -529,7 +530,7 @@ impl Canvas {
 		id: u64,
 		opacity: f32,
 		sampling: Sampling,
-		tile: Option<Tile>,
+		mapping: Option<ImageMapping>,
 	) {
 		let Some(a8) = sh.images.get(&id).map(|e| e.a8) else {
 			return;
@@ -545,14 +546,14 @@ impl Canvas {
 		p.rect = rect;
 		p.r0 = r0;
 		p.r1 = r1;
-		p.p0 = [
-			opacity.min(1.0),
-			flag(a8),
-			crate::image::shader_sampling(sampling),
-			flag(tile.is_some()),
-		];
+		p.p0 = [opacity.min(1.0), flag(a8), crate::image::shader_sampling(sampling), 0.0];
 		p.p1 = [0.0, 0.0, 1.0, 1.0];
-		if let Some(tile) = tile {
+		if let Some(ImageMapping::Patch(uv)) = mapping {
+			p.quad = rect;
+			p.p0[3] = -1.0;
+			p.p1 = [uv.x, uv.y, uv.w, uv.h];
+		} else if let Some(ImageMapping::Tile(tile)) = mapping {
+			p.p0[3] = 1.0;
 			let visible = quad.intersect(&surf.visible());
 			p.quad = visible;
 			// Rebase repeating phases near the actual viewport before sending

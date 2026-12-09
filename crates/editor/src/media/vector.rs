@@ -1,8 +1,7 @@
 //! SVG: parsed once on a worker and retained as vector drawing operations.
 //!
-//! The painter draws the retained SVG at the camera's current transform;
-//! panning and zooming need no background raster work. Pictures of the
-//! parsed source drawn on the GPU ([`Ui::picture`], as the screen draws it)
+//! The stage samples an overview and visible detail tiles drawn from this
+//! source on the GPU. Separate readbacks ([`Ui::picture`])
 //! measure its backdrop before it shows ([`Measure`]) and answer the pixel
 //! readout: a [`BLOCK`]-px block of the grid around the pointer read back
 //! once the view settles, the pixels near it looked up in that copy.

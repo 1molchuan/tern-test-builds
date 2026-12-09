@@ -37,6 +37,7 @@ versions (`src/changelog.rs`).
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
 - Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames (macOS)
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
+- Zooming and panning large SVGs in the image viewer and lightbox no longer freezes the window. Finished SVG figures in chat also resize more smoothly
 - Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
 

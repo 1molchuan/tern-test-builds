@@ -532,7 +532,9 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		assert!(scene.draws.is_empty());
 		scene.svg.as_ref().expect("retained SVG").clone()
 	};
-	// Pixel readout and explicit bitmap export still use the parsed source.
+	// Hovering draws no picture to read the SVG's pixel while the host shows
+	// no readout; Copy color reads it, and bitmap export draws, from the
+	// parsed source.
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
 	app.send(InputEvent::PointerMove {
@@ -541,13 +543,20 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 		pointer: Pointer::default(),
 		mods:    NONE,
 	});
-	let now = app.until(now, "the SVG pixel", |a| a.image().facts().pointer.is_some());
+	app.frame(now);
+	assert!(!app.ui.capture_pending());
+	assert_eq!(app.image().facts().pointer, None);
+	copy_color(&mut app, 1);
+	let now = app.until(now, "the copied SVG color", |a| a.ui.copied().is_some());
+	assert_eq!(app.ui.copied(), Some("#FF0000FF"));
 	assert_eq!(app.image().facts().pointer, Some((37, 21, Rgba8::new(255, 0, 0, 255))));
 	copy_image(&mut app, 1);
 	let now = app.until(now, "the copied SVG", |a| a.copied.is_some());
 	assert_eq!(app.copied, Some((200, 100)));
 	// A zoom changes only the painter's pose: the drawing is ready while
 	// the camera moves, with no settle timer or raster upload to wait for.
+	// A host showing the readout reads the pixel again once it settles.
+	app.image().set_readout(true);
 	app.focus();
 	app.key(Key::Char('='), META);
 	app.frame(now + 1.0);

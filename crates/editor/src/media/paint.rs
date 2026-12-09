@@ -1,7 +1,7 @@
 //! The stage's painter: what shows under transparent images (the
 //! checkerboard or a solid backdrop, [`Backdrop`]), the
 //! image's textures (tiles, mip levels, frames) with their seams snapped
-//! to device pixels, retained SVG drawings at the current camera transform,
+//! to device pixels, cached SVG rasters at the current camera transform,
 //! nearest or linear sampling, and the pixel grid at high zoom. It reads a
 //! [`Scene`] the view rewrites on change and draws in paint only: panning
 //! and zooming never restyle or lay out.
@@ -14,6 +14,7 @@ use stencil_media::{Look, Svg};
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
+	paint::ZoomRaster,
 };
 
 use super::{backdrop::Backdrop, camera::Pose};
@@ -65,6 +66,8 @@ pub type Shared = Rc<RefCell<Scene>>;
 pub struct StagePainted {
 	/// The view's scene.
 	scene:  Shared,
+	/// The current SVG's raster, released when the stage stops showing SVG.
+	raster: Option<ZoomRaster>,
 	/// The checkerboard's two tokens, the solid backdrop's (whichever is
 	/// shown) and the pixel grid's.
 	tokens: [VarColor; 4],
@@ -73,7 +76,7 @@ pub struct StagePainted {
 impl StagePainted {
 	/// Painted content drawing `scene`.
 	pub fn new(scene: &Shared) -> Self {
-		Self { scene: Rc::clone(scene), tokens: Default::default() }
+		Self { scene: Rc::clone(scene), raster: None, tokens: Default::default() }
 	}
 }
 
@@ -92,7 +95,10 @@ impl Painted for StagePainted {
 			Backdrop::Light => Under::Solid(color(solid, "--ed-backdrop-light")),
 		};
 		let grid = color(grid, "--ed-grid");
-		paint(&scene, under, grid, cx);
+		if scene.svg.is_none() {
+			self.raster = None;
+		}
+		paint(&scene, under, grid, &mut self.raster, cx);
 	}
 }
 
@@ -118,7 +124,13 @@ fn snap(v: f32, scale: f32) -> f32 {
 }
 
 /// Paints `scene` into the stage over `under`, its pixel grid in `lines`.
-fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
+fn paint(
+	scene: &Scene,
+	under: Under,
+	lines: Rgba,
+	raster: &mut Option<ZoomRaster>,
+	cx: &mut PaintCx<'_>,
+) {
 	let Some(pose) = scene.pose else {
 		return;
 	};
@@ -145,7 +157,13 @@ fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
 		Under::Solid(color) => cx.scene.fill(shown, Radii::ZERO, &gfx::Paint::Solid(color)),
 	}
 	if let Some(svg) = &scene.svg {
-		svg.drawing().draw(cx.scene, image, &Look::default());
+		raster.get_or_insert_default().draw(
+			cx,
+			svg.drawing(),
+			Look::default().current,
+			image,
+			content,
+		);
 	} else {
 		let sampling = if scene.nearest {
 			Sampling::Nearest

@@ -267,14 +267,12 @@ impl Device<Native> {
 
 	/// The serial of the last command buffer committed, counting from 1 in
 	/// the order they were (0: none yet).
-	#[cfg(target_os = "macos")]
 	pub(crate) fn committed(&self) -> u64 {
 		self.0.raw.committed()
 	}
 
 	/// The highest serial ([`Self::committed`]) up to which every command
 	/// buffer completed: the GPU runs nothing committed by then any more.
-	#[cfg(target_os = "macos")]
 	pub(crate) fn completed(&self) -> u64 {
 		self.0.raw.completed()
 	}

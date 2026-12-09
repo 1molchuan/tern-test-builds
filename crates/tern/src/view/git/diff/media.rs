@@ -282,7 +282,7 @@ fn side(
 		_ => None,
 	};
 	if let Some((kind, size, source)) = shown {
-		let mut view = MediaView::new(r.frame, r.tools, at.view);
+		let mut view = MediaView::new(r.frame, r.tools, at.view).with_readout();
 		view.link(Some(link));
 		// A PDF, video or audio file plays from a path on this machine: the
 		// worktree file itself, else a copy of the bytes.

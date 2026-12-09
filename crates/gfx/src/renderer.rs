@@ -799,6 +799,11 @@ pub struct Renderer {
 	pub(crate) ending:        bool,
 	/// Time (ms) this thread waited for such frames since the last present.
 	waited_ms:                f64,
+	/// The last command buffer committed as the latest window frame began
+	/// drawing: every earlier window frame's work is at or below it
+	/// ([`Self::gpu_behind`]).
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	frames_before:            u64,
 }
 
 /// Lands the frame with the courier before the shared state drops: its
@@ -2043,6 +2048,8 @@ impl Renderer {
 			timings: crate::FrameTimings::default(),
 			ending: false,
 			waited_ms: 0.0,
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			frames_before: 0,
 		}
 	}
 
@@ -2286,6 +2293,16 @@ impl Renderer {
 		self.sh.images.get(&image.0).map(|entry| entry.version)
 	}
 
+	/// Whether `lease` still names a live texture in this renderer. A painter
+	/// may be replayed by another renderer whose numeric image IDs overlap.
+	pub fn owns_image(&self, lease: &ImageLease) -> bool {
+		self
+			.sh
+			.image_leases
+			.get(&lease.id().0)
+			.is_some_and(|weak| weak.as_ptr() == Arc::as_ptr(&lease.0))
+	}
+
 	/// Arranges retirement when the last lease (including scene references)
 	/// drops. Repeated registration of a live image shares the same lifetime.
 	pub fn retire_image_on_drop(&mut self, image: ImageId) -> ImageLease {
@@ -2396,7 +2413,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> bool {
-		self.drop_drawn(gpu);
+		self.begin_window_frame(gpu);
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
@@ -2423,7 +2440,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> Presented {
-		self.drop_drawn(gpu);
+		self.begin_window_frame(gpu);
 		let Some(placement) = Placement::of(surface) else {
 			return Presented::Hidden;
 		};
@@ -2608,6 +2625,17 @@ impl Renderer {
 		}
 	}
 
+	/// Whether the GPU still runs a window frame older than the last one
+	/// drawn ([`Self::draw`], [`Self::render_surface`]). Another frame drawn
+	/// now would queue behind both: with frames heavier on the GPU than a
+	/// refresh, a window drawing every refresh grows a backlog that delays
+	/// every present and readback more and more, so it draws none while
+	/// this holds and the frame rate settles at what the GPU sustains.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	pub fn gpu_behind(&self, gpu: &Gpu) -> bool {
+		gpu.device.completed() < self.frames_before
+	}
+
 	/// Whether the next window frame is shown ahead ([`SHOW_AHEAD`]): not a
 	/// window's first frames, which are submitted and presented on the
 	/// caller's thread, inside its setup's error scopes
@@ -2672,6 +2700,16 @@ impl Renderer {
 			&& let Some(Work { rendered, commands }) = drawn.work.take()
 		{
 			rendered.submit(&gpu.device, commands, None);
+		}
+	}
+
+	/// Ends the window frame drawn before, if any ([`Self::drop_drawn`]),
+	/// and notes the work committed up to here for [`Self::gpu_behind`].
+	fn begin_window_frame(&mut self, gpu: &Gpu) {
+		self.drop_drawn(gpu);
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		{
+			self.frames_before = gpu.device.committed();
 		}
 	}
 

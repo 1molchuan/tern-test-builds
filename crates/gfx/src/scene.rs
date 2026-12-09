@@ -306,6 +306,14 @@ pub struct Tile {
 	pub spacing: Vec2,
 }
 
+/// Non-default texture coordinates for an image command.
+#[derive(Clone, Copy, Debug)]
+pub enum ImageMapping {
+	Tile(Tile),
+	/// Normalized UVs over a hard-edged patch of a larger image.
+	Patch(Rect),
+}
+
 /// An analytic rounded rectangle with gradient-normalized implicit distance.
 ///
 /// Exponent 2 uses elliptical corners; larger exponents produce squircle
@@ -1334,7 +1342,7 @@ pub enum Cmd {
 		image:    ImageId,
 		opacity:  f32,
 		sampling: Sampling,
-		tile:     Option<u32>,
+		mapping:  Option<u32>,
 	},
 	Mask {
 		rect:  Rect,
@@ -1525,7 +1533,7 @@ arenas! {
 	border: (Insets, [Rgba; 4], [LineStyle; 4]),
 	shadow: Shadow,
 	deferred: Arc<dyn DeferredRaster>,
-	image_tile: Tile,
+	image_mapping: ImageMapping,
 	fragment: Arc<Fragment>,
 	dash: Arc<Dash>,
 	#[cfg(feature = "custom-gpu")]
@@ -1737,7 +1745,7 @@ impl Cmd {
 				| Self::PopClip
 				| Self::Fill { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
 				| Self::Ring { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
-				| Self::Image { radii: Corners::All(..), tile: None, .. }
+				| Self::Image { radii: Corners::All(..), mapping: None, .. }
 				| Self::Mask { paint: PaintRef::Solid(_), .. }
 		)
 	}
@@ -1794,10 +1802,10 @@ impl Cmd {
 			Self::Border { style, .. } => id!(style, border),
 			Self::Shadow { shadow, .. } => id!(shadow, shadow),
 			Self::Deferred { source, .. } => id!(source, deferred),
-			Self::Image { radii, tile, .. } => {
+			Self::Image { radii, mapping, .. } => {
 				corners(remap, radii);
-				if let Some(tile) = tile {
-					id!(tile, image_tile);
+				if let Some(mapping) = mapping {
+					id!(mapping, image_mapping);
 				}
 			},
 			Self::Mask { paint: p, .. } => paint(remap, p),
@@ -2801,7 +2809,7 @@ impl Scene {
 	) {
 		self.sample(image);
 		let radii = self.corners(radii);
-		self.push(Cmd::Image { rect, radii, image, opacity, sampling, tile: None });
+		self.push(Cmd::Image { rect, radii, image, opacity, sampling, mapping: None });
 	}
 
 	/// Fills `rect` with an uploaded image at `tile`'s grid origin in scene
@@ -2831,8 +2839,24 @@ impl Scene {
 			phase(tile.origin.x, rect.x, tile.size.w, tile.spacing.x, tile.repeat[0]),
 			phase(tile.origin.y, rect.y, tile.size.h, tile.spacing.y, tile.repeat[1]),
 		);
-		let tile = store(&mut self.data.write().image_tile, tile);
-		self.push(Cmd::Image { rect, radii, image, opacity: 1.0, sampling, tile: Some(tile) });
+		let mapping = store(&mut self.data.write().image_mapping, ImageMapping::Tile(tile));
+		self.push(Cmd::Image { rect, radii, image, opacity: 1.0, sampling, mapping: Some(mapping) });
+	}
+
+	/// Draws a rectangular piece of a continuous image, mapping normalized
+	/// texture coordinates `uv` over `rect`. Adjacent patches meet without
+	/// independently antialiasing their shared edges.
+	pub fn image_patch(&mut self, rect: Rect, image: ImageId, uv: Rect, sampling: Sampling) {
+		self.sample(image);
+		let mapping = store(&mut self.data.write().image_mapping, ImageMapping::Patch(uv));
+		self.push(Cmd::Image {
+			rect,
+			radii: Corners::All(0.0, 2.0),
+			image,
+			opacity: 1.0,
+			sampling,
+			mapping: Some(mapping),
+		});
 	}
 
 	/// `node`'s render over `rect`, clipped to `radii`, composited like an

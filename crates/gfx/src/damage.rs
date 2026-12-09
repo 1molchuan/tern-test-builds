@@ -18,8 +18,8 @@ use crate::{
 	GradientGeometry, Rect,
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, Layer, Mask, Paint, Radii,
-		Scene, Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, ImageId, ImageMapping, Layer, Mask,
+		Paint, Radii, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -1113,7 +1113,7 @@ fn live_hash(
 	o: Origin,
 ) -> Option<u64> {
 	match cmd {
-		Cmd::Image { rect, radii, image, opacity, sampling, tile } => {
+		Cmd::Image { rect, radii, image, opacity, sampling, mapping } => {
 			let mut h = hasher();
 			h.write_u8(8);
 			rel(rect, o).feed(&mut h);
@@ -1121,8 +1121,14 @@ fn live_hash(
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
-			if let Some(tile) = tile {
-				scene.data.image_tile(*tile).feed(&mut h);
+			if let Some(mapping) = mapping {
+				match scene.data.image_mapping(*mapping) {
+					ImageMapping::Tile(tile) => tile.feed(&mut h),
+					ImageMapping::Patch(uv) => {
+						h.write_u8(1);
+						uv.feed(&mut h);
+					},
+				}
 			}
 			Some(h.finish())
 		},

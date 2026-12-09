@@ -228,118 +228,123 @@ pub struct Timings {
 /// The image view (see the module docs).
 pub struct ImageView {
 	/// `.ed-img`.
-	root:        NodeId,
+	root:          NodeId,
 	/// `.ed-img-stage`.
-	stage:       NodeId,
+	stage:         NodeId,
 	/// `.ed-img-ph`.
-	ph:          NodeId,
+	ph:            NodeId,
 	/// `.ed-img-err`.
-	err:         NodeId,
+	err:           NodeId,
 	/// `.ed-anim`.
-	strip:       NodeId,
+	strip:         NodeId,
 	/// The strip's counter.
-	count:       NodeId,
+	count:         NodeId,
 	/// The strip's loop toggle.
-	loop_btn:    NodeId,
+	loop_btn:      NodeId,
 	/// `.ed-img-tools`.
-	tools:       NodeId,
+	tools:         NodeId,
 	/// The zoom menu's label.
-	zoom_t:      NodeId,
+	zoom_t:        NodeId,
 	/// The `ⓘ` button.
-	info_btn:    NodeId,
+	info_btn:      NodeId,
 	/// The open popover.
-	popover:     Option<NodeId>,
+	popover:       Option<NodeId>,
 	/// What the painter draws.
-	scene:       Shared,
+	scene:         Shared,
 	/// The camera, once the size is known.
-	camera:      Option<Camera>,
+	camera:        Option<Camera>,
 	/// What is shown.
-	content:     Content,
+	content:       Content,
 	/// The still decoder.
-	decode:      Option<Handle<Decoded>>,
+	decode:        Option<Handle<Decoded>>,
 	/// The SVG parser and retained drawing builder.
-	parse:       Option<Handle<Result<Svg, String>>>,
+	parse:         Option<Handle<Result<Svg, String>>>,
 	/// A parsed SVG whose backdrop is being measured, shown once it is.
-	measure:     Option<Measure>,
+	measure:       Option<Measure>,
 	/// The headers (rasters).
-	info:        Option<Box<Info>>,
+	info:          Option<Box<Info>>,
 	/// The file's name.
-	name:        String,
+	name:          String,
 	/// The file.
-	bytes:       Arc<[u8]>,
+	bytes:         Arc<[u8]>,
 	/// Image px per point.
-	density:     f32,
+	density:       f32,
 	/// Why it cannot be shown.
-	failure:     Option<Failure>,
+	failure:       Option<Failure>,
 	/// A live SVG source waiting for the typing to pause, and when it may
 	/// render.
-	pending:     Option<(Arc<[u8]>, f64)>,
+	pending:       Option<(Arc<[u8]>, f64)>,
 	/// The window's waker (from the last load).
-	wake:        Wake,
+	wake:          Wake,
 	/// When the load started (ms), until something shows.
-	opened:      Option<f64>,
+	opened:        Option<f64>,
 	/// When the load started (ms).
-	loaded:      Option<f64>,
+	loaded:        Option<f64>,
 	/// The shown still is the previous load's: the next pixels replace it.
-	stale:       bool,
+	stale:         bool,
 	/// Load timings.
-	timings:     Timings,
+	timings:       Timings,
 	/// The pointer over the stage (stage px).
-	pointer:     Option<Vec2>,
+	pointer:       Option<Vec2>,
 	/// The pixel under it.
-	readout:     Option<(u32, u32, Rgba8)>,
+	readout:       Option<(u32, u32, Rgba8)>,
 	/// A copy waiting for the still's exact pixels to be decoded again: a
 	/// [`Deferred`] for the host's type, run once they land.
-	copy:        Option<Box<dyn Any>>,
+	copy:          Option<Box<dyn Any>>,
 	/// Facts changed since the host last looked.
-	facts_dirty: bool,
+	facts_dirty:   bool,
 	/// Drag velocity.
-	velocity:    VelocityTracker,
+	velocity:      VelocityTracker,
 	/// Space is held (pan mode).
-	space:       bool,
+	space:         bool,
 	/// The image panned while Space was held.
-	space_moved: bool,
+	space_moved:   bool,
 	/// Shown zoom label (percent ×10).
-	shown_zoom:  i32,
+	shown_zoom:    i32,
 	/// Shown frame counter.
-	shown_frame: Option<(u32, u32)>,
+	shown_frame:   Option<(u32, u32)>,
 	/// Hovered (the strip shows).
-	hover:       bool,
+	hover:         bool,
 	/// A tap raised the strip until then (ms).
-	strip_until: Option<f64>,
+	strip_until:   Option<f64>,
 	/// The view's size last tick.
-	view:        Size,
+	view:          Size,
 	/// A mouse wheel zooms about the pointer instead of panning.
-	wheel_zoom:  bool,
+	wheel_zoom:    bool,
+	/// The host shows the color under the pointer ([`ImageView::set_readout`]).
+	readout_shown: bool,
+	/// Copy color asked for a color not read yet: it copies once read
+	/// ([`copy_color`]).
+	color_copy:    bool,
 	/// In a picture-in-picture glance: fitted, no input.
-	glance:      bool,
+	glance:        bool,
 	/// Parked: hidden, only the cover resident.
-	parked:      bool,
+	parked:        bool,
 	/// The link whose views this one moves with (compare mode).
-	link:        Option<Member>,
+	link:          Option<Member>,
 	/// A finger drives the view (a phone): see [`ImageView::set_touch`].
-	touch:       bool,
+	touch:         bool,
 	/// The phone's parts, mounted the first time a finger drives it.
-	touch_parts: Option<TouchParts>,
+	touch_parts:   Option<TouchParts>,
 	/// A touch zoom in flight, ticking when it lands.
-	landing:     Option<Landing>,
+	landing:       Option<Landing>,
 	/// A touch zoom crossed or landed on Fit or 100% since the host last
 	/// looked: it plays a light tick ([`ImageView::take_detent`]).
-	detent:      bool,
+	detent:        bool,
 	/// The HUD shows until then (ms).
-	hud_until:   Option<f64>,
+	hud_until:     Option<f64>,
 	/// The chip's shown label: Fit, or the zoom (percent ×10).
-	shown_chip:  Option<(bool, i32)>,
+	shown_chip:    Option<(bool, i32)>,
 	/// Whether the stage's `pan` class is on, as [`Self::sync_chrome`]
 	/// last wrote it (nothing else writes it); `None` before the first.
-	shown_pan:   Option<bool>,
+	shown_pan:     Option<bool>,
 	/// The root's `strip` and `paused` classes as [`Self::sync_chrome`]
 	/// last wrote them for an animation (nothing else writes them).
-	shown_strip: Option<(bool, bool)>,
+	shown_strip:   Option<(bool, bool)>,
 	/// The draw list being built (swapped with the scene's on change).
-	scratch:     Vec<paint::Draw>,
+	scratch:       Vec<paint::Draw>,
 	/// Keeps the view's share of the GPU budget.
-	_live:       Live,
+	_live:         Live,
 }
 
 /// Image view `id`, through the host.
@@ -477,6 +482,8 @@ impl ImageView {
 			strip_until: None,
 			view: Size::new(0.0, 0.0),
 			wheel_zoom: false,
+			readout_shown: false,
+			color_copy: false,
 			glance: false,
 			parked: false,
 			link: None,
@@ -566,6 +573,15 @@ impl ImageView {
 		self.wheel_zoom = on;
 	}
 
+	/// Keeps the color under the pointer current ([`ImageFacts::pointer`])
+	/// for a host that shows it. An SVG's is drawn off screen and read back
+	/// from the GPU each time a zoom or pan settles, waiting for the frames
+	/// before it, so without this an SVG reads its color only for Copy
+	/// color. Off at first.
+	pub const fn set_readout(&mut self, on: bool) {
+		self.readout_shown = on;
+	}
+
 	/// Moves this view's zoom and pan with every other view on `link` (or
 	/// on its own again with `None`): whichever view the user zooms or pans
 	/// leads, the others follow in the same frame (see [`super::link`]).
@@ -594,6 +610,7 @@ impl ImageView {
 		self.stale = true;
 		self.timings = Timings::default();
 		self.readout = None;
+		self.color_copy = false;
 		self.copy = None;
 		self.bytes = Arc::clone(&bytes);
 		self.measure = None;
@@ -808,7 +825,9 @@ impl ImageView {
 	}
 
 	/// The pixel under stage point `at`, with its color when known now: a
-	/// still's from its exact pixels, decoded again when released.
+	/// still's from its exact pixels, decoded again when released; an SVG's
+	/// from a block read back from the GPU, only where the host shows the
+	/// readout or Copy color waits for it.
 	fn read<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -819,8 +838,9 @@ impl ImageView {
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
 		let pixel = |b: &Bitmap| (x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)));
+		let probe = self.readout_shown || self.color_copy;
 		match &mut self.content {
-			Content::Vector(v) => {
+			Content::Vector(v) if probe => {
 				let settled = !cam.moving() && !cam.dragging();
 				let (p, k) = (cam.to_image(at), cam.pose().k);
 				v.probe(ui, p, k * dpr, settled, &self.wake)
@@ -828,8 +848,22 @@ impl ImageView {
 			},
 			Content::Raster(p) => pixel(&*p.exact(&self.wake)?),
 			Content::Anim(p) => pixel(&**p.bitmap()?),
-			Content::None => None,
+			Content::Vector(_) | Content::None => None,
 		}
+	}
+
+	/// The hovered color for Copy color; one not read yet (an SVG's, a
+	/// still's released pixels) is asked for and copied once it lands
+	/// ([`Self::tick`]).
+	fn color_to_copy<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<String> {
+		if self.readout.is_none() && self.pointer.is_some() {
+			self.color_copy = true;
+			self.readout = self.read(ui, self.pointer, ui.scale);
+			self.facts_dirty |= self.readout.is_some();
+		}
+		let hex = self.hovered_hex();
+		self.color_copy &= hex.is_none();
+		hex
 	}
 
 	/// Advances the view to `now` (ms): lands worker results, moves the
@@ -978,6 +1012,12 @@ impl ImageView {
 				self.readout = readout;
 				self.facts_dirty = true;
 			}
+		}
+		if self.color_copy
+			&& let Some(hex) = self.hovered_hex()
+		{
+			self.color_copy = false;
+			copied_color(ui, &hex);
 		}
 		if let Content::Raster(p) = &self.content
 			&& p.held()
@@ -1449,14 +1489,19 @@ pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	}
 }
 
-/// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
+/// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color):
+/// at once when it is known, else once it is read.
 pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
-	let Some(Some(hex)) = with(app, id, |_, v| v.hovered_hex()) else {
+	let Some(Some(hex)) = with(app, id, |ui, v| v.color_to_copy(ui)) else {
 		return;
 	};
-	let ui = app.ui();
-	ui.copy(hex.clone());
-	toast(ui, &stencil_i18n::tr!("media_image.copied_color"), &hex);
+	copied_color(app.ui(), &hex);
+}
+
+/// Puts color `hex` on the clipboard and says so.
+fn copied_color<A: HasUi>(ui: &mut Ui<A>, hex: &str) {
+	ui.copy(hex.to_owned());
+	toast(ui, &stencil_i18n::tr!("media_image.copied_color"), hex);
 }
 
 /// The image's keys (see the module docs).
@@ -1664,13 +1709,14 @@ fn lost<A: EditorHost>(app: &mut A, id: u64) {
 fn hover<A: EditorHost>(app: &mut A, id: u64, inside: bool) {
 	let changed = with(app, id, |_, v| {
 		v.hover = inside;
-		if inside || v.readout.is_none() {
+		if inside {
 			return false;
 		}
 		v.pointer = None;
-		v.readout = None;
-		v.facts_dirty = true;
-		true
+		v.color_copy = false;
+		let left = v.readout.take().is_some();
+		v.facts_dirty |= left;
+		left
 	});
 	if changed == Some(true) {
 		app.selection_changed(id);

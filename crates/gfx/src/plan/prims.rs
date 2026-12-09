@@ -160,7 +160,7 @@ impl Canvas {
 					self.glyph_run(scene, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]);
 				});
 			},
-			Cmd::Image { rect, radii, image, opacity, sampling, tile } => {
+			Cmd::Image { rect, radii, image, opacity, sampling, mapping } => {
 				self.image(
 					sh,
 					scale,
@@ -170,7 +170,7 @@ impl Canvas {
 					image.0,
 					*opacity,
 					*sampling,
-					tile.map(|id| *scene.data.image_tile(id)),
+					mapping.map(|id| *scene.data.image_mapping(id)),
 				);
 			},
 			Cmd::Mask { rect, mask, paint } => {

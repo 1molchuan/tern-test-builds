@@ -193,6 +193,8 @@ pub struct MediaView {
 	facts_changed: bool,
 	/// A finger drives the views ([`MediaView::set_touch`]).
 	touch:         bool,
+	/// The image view keeps its pointer readout ([`MediaView::with_readout`]).
+	readout:       bool,
 }
 
 impl MediaView {
@@ -218,7 +220,16 @@ impl MediaView {
 			model_facts: None,
 			facts_changed: false,
 			touch: false,
+			readout: false,
 		}
+	}
+
+	/// The image view keeps the color under the pointer current, for a host
+	/// that shows it ([`ImageView::set_readout`]).
+	#[must_use]
+	pub const fn with_readout(mut self) -> Self {
+		self.readout = true;
+		self
 	}
 
 	/// Whether a finger drives the views (a phone): the image's and the
@@ -407,12 +418,13 @@ impl MediaView {
 
 	/// Mounts the image view (on the viewer's link) unless it is there.
 	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
-		let (parent, tools, id) = (self.parent, self.tools, self.id);
+		let (parent, tools, id, readout) = (self.parent, self.tools, self.id, self.readout);
 		let fresh = self.image.is_none();
 		let link = self.link.as_ref();
 		let image = self.image.get_or_insert_with(|| {
 			let mut view = ImageView::mount(ui, parent, tools, id);
 			view.link(link);
+			view.set_readout(readout);
 			view
 		});
 		if fresh {

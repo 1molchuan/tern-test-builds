@@ -343,7 +343,7 @@ struct Window {
 	/// Frames the driver did not draw (nothing changed).
 	idle:     u64,
 	/// Refreshes that wanted a frame but waited for the display to take the
-	/// ones already presented ([`Perf::deferred`]).
+	/// ones already presented, or for the GPU ([`Perf::deferred`]).
 	deferred: u64,
 	/// When collection started.
 	since:    Option<Instant>,
@@ -406,8 +406,9 @@ impl Window {
 			"frames": self.frames.len(),
 			"idleFrames": self.idle,
 			// Refreshes that waited on the display instead of blocking on a
-			// drawable: steadily above zero, the display takes fewer frames
-			// than the display link asks for.
+			// drawable, or on a GPU still running older frames: steadily
+			// above zero, the display or the GPU takes fewer frames than the
+			// display link asks for.
 			"deferred": self.deferred,
 			// Share of refreshes that drew a frame (the rest cost nothing).
 			"drawnShare": if drawn + idle > 0.0 { (drawn / (drawn + idle) * 1000.0).round() / 1000.0 } else { 0.0 },
@@ -679,12 +680,19 @@ impl Perf {
 	}
 
 	/// Counts a refresh that skipped its frame because the display still
-	/// held every drawable, or none came in time.
-	pub const fn deferred(&mut self) {
+	/// held every drawable, none came in time or the GPU was behind.
+	pub fn deferred(&mut self) {
 		self.all.deferred += 1;
 		self.print.deferred += 1;
 		if let Some(mark) = &mut self.mark {
 			mark.window.deferred += 1;
+		}
+		#[cfg(native)]
+		if let Some(profile) = stencil_trace::profile::number()
+			&& let Some((number, window)) = &mut *PROFILED.lock()
+			&& *number == profile
+		{
+			window.deferred += 1;
 		}
 	}
 
