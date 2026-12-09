@@ -601,6 +601,9 @@ pub struct AiStaging {
 	reading:         Option<(u64, Ai)>,
 	/// The judgments, once the units arrived (until decided).
 	judge:           Option<ai_stage::Judge>,
+	/// While the accepted units are staged: the op's ticket and the outcome
+	/// it reports once it succeeds.
+	applying:        Option<(u64, ai_stage::Outcome)>,
 }
 
 /// A file's diff read beside the open one ([`RepoSession::peek_file`]): the
@@ -620,7 +623,7 @@ pub struct Peek {
 impl AiStaging {
 	/// Whether the run is still going.
 	pub const fn running(&self) -> bool {
-		self.reading.is_some() || self.judge.is_some()
+		self.reading.is_some() || self.judge.is_some() || self.applying.is_some()
 	}
 
 	/// A banner state without a run behind it (screenshots): `done: None`
@@ -630,7 +633,7 @@ impl AiStaging {
 		progress: String,
 		done: Option<Result<ai_stage::Outcome, String>>,
 	) -> Self {
-		Self { instruction, progress, done, reading: None, judge: None }
+		Self { instruction, progress, done, reading: None, judge: None, applying: None }
 	}
 }
 
@@ -1004,6 +1007,11 @@ impl RepoSession {
 	) {
 		self.running.retain(|p| p.ticket != ticket);
 		self.pending_kinds.retain(|(id, _)| *id != ticket);
+		if let Some(staging) = &mut self.staging
+			&& let Some((_, outcome)) = staging.applying.take_if(|(id, _)| *id == ticket)
+		{
+			staging.done = Some(result.as_ref().map(|_| outcome).map_err(Clone::clone));
+		}
 		if let Some(at) = self.observers.iter().position(|(id, _)| *id == ticket) {
 			let (_, sender) = self.observers.swap_remove(at);
 			let answer = result
@@ -2111,6 +2119,10 @@ impl RepoSession {
 		if instruction.is_empty() || self.staging.as_ref().is_some_and(AiStaging::running) {
 			return;
 		}
+		if !self.ready {
+			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
+			return;
+		}
 		let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
 		for file in self.snap.working.unstaged() {
 			match file.unstaged {
@@ -2132,6 +2144,7 @@ impl RepoSession {
 			done:        None,
 			reading:     Some((ticket, ai)),
 			judge:       None,
+			applying:    None,
 		});
 		self.touch();
 	}
@@ -2154,7 +2167,7 @@ impl RepoSession {
 	/// Steps AI staging's judgments with `answers` (it takes its own) from
 	/// the repository host's `gateway` (`Err`: why that host has none),
 	/// numbering new posts from `tickets`; a decided run stages what it
-	/// accepted. Returns whether anything changed.
+	/// accepted and finishes with that op. Returns whether anything changed.
 	pub fn step_ai_stage(
 		&mut self,
 		gateway: Result<&dyn Gateway, &str>,
@@ -2188,13 +2201,16 @@ impl RepoSession {
 						whole_files = plan.outcome.whole_files,
 						"ai staging planned"
 					);
-					if plan.op.is_none() {
-						notes.push(Level::Info, plan.outcome.message(&staging.instruction), "");
-					} else {
-						staging.progress = tr!("ai-stage.staging").into_owned();
+					match plan.op {
+						None => {
+							notes.push(Level::Info, plan.outcome.message(&staging.instruction), "");
+							staging.done = Some(Ok(plan.outcome));
+						},
+						Some(op) => {
+							staging.progress = tr!("ai-stage.staging").into_owned();
+							stage = Some((op, plan.outcome));
+						},
 					}
-					staging.done = Some(Ok(plan.outcome));
-					stage = plan.op;
 				},
 				Err(error) => {
 					tracing::warn!(error = %error, "ai staging failed");
@@ -2203,8 +2219,12 @@ impl RepoSession {
 				},
 			}
 		}
-		if let Some(op) = stage {
-			self.run(op, notes);
+		// `ai_stage` refuses to start unready, and `ready` never resets.
+		if let Some((op, outcome)) = stage {
+			let ticket = self.submit(op);
+			if let Some(staging) = &mut self.staging {
+				staging.applying = Some((ticket, outcome));
+			}
 		}
 		if changed {
 			self.touch();

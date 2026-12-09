@@ -8,10 +8,14 @@
 //! "part of it" probability reaches [`STAGE_THRESHOLD`] is accepted. The
 //! strongest accepted units then face one verification pick with an
 //! explicit "none of these" answer: when "none" reaches [`NONE_THRESHOLD`]
-//! nothing is staged (per-unit scores have no null hypothesis). Accepted
-//! hunks are staged by their lines (a partial patch applied to the index,
-//! `git apply --cached` semantics); accepted untracked and binary files
-//! are staged whole — together one [`Op::StageSelection`].
+//! nothing is staged (per-unit scores have no null hypothesis). Last, since
+//! a unit judged alone shows no dependency, each rejected unit sharing names
+//! with accepted ones is judged against those ([`needs`]): one they need
+//! (the import of a name they use, a caller of a function whose signature
+//! they change) is accepted when "needed" reaches [`NEEDED_THRESHOLD`].
+//! Accepted hunks are staged by their lines (a partial patch applied to the
+//! index, `git apply --cached` semantics); accepted untracked and binary
+//! files are staged whole — together one [`Op::StageSelection`].
 //!
 //! The units are read where the repository is ([`Job::StageUnits`]); the
 //! judge is omp asked through a [`Gateway`] for level probabilities as JSON
@@ -20,11 +24,12 @@
 //!
 //! [`Job::StageUnits`]: crate::worker::Job::StageUnits
 
-use std::{collections::HashMap, fmt::Write as _};
+use std::fmt::Write as _;
 #[cfg(desktop)]
 use std::{io::Read as _, path::Path};
 
 use serde_json::{Value, json};
+use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 
 #[cfg(desktop)]
@@ -49,6 +54,10 @@ const VERIFY_CANDIDATES: usize = 8;
 const VERIFY_CHARS: usize = 600;
 /// "None of these" probability at or above which nothing is staged.
 pub const NONE_THRESHOLD: f64 = 0.5;
+/// "Needed" probability at or above which a rejected unit joins the accepted
+/// ones: imports and callers they need score ≥ 0.95, unrelated work sharing
+/// names with them ≤ 0.05.
+pub const NEEDED_THRESHOLD: f64 = 0.6;
 
 /// What one unit is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -269,6 +278,42 @@ const LEVELS: [(&str, &str); 3] = [
 	),
 ];
 
+/// The level descriptions of a "needed" judgment.
+const NEEDED_LEVELS: [(&str, &str); 2] = [
+	(
+		"separate",
+		"Separate: other work that happens to be in the same tree; the staged changes are complete \
+		 without it.",
+	),
+	(
+		"needed",
+		"Needed: the staged changes depend on it or it completes them (it imports, declares, \
+		 renames or adjusts something they use or change, such as a caller of a function whose \
+		 signature they change, or it finishes the same edit), so committing them without it leaves \
+		 the code broken or half-done.",
+	),
+];
+
+/// `question`, its `levels`, `state`, and the reply format: each level's
+/// probability.
+fn level_prompt(question: &str, levels: &[(&str, &str)], state: &Value) -> String {
+	let mut text = format!("{question}\n\nLevels:\n");
+	for (key, meaning) in levels {
+		let _ = writeln!(text, "- `{key}`: {meaning}");
+	}
+	let keys: Vec<String> = levels
+		.iter()
+		.map(|(key, _)| format!("\"{key}\": 0.0"))
+		.collect();
+	let _ = write!(
+		text,
+		"\nState:\n```json\n{state:#}\n```\n\nReply with the probability of each level, summing to \
+		 1: {{{}}}.",
+		keys.join(", ")
+	);
+	text
+}
+
 /// The user message judging `unit` against `instruction`.
 pub fn unit_prompt(instruction: &str, all_paths: &[String], unit: &Unit) -> String {
 	let mut state = json!({
@@ -280,24 +325,45 @@ pub fn unit_prompt(instruction: &str, all_paths: &[String], unit: &Unit) -> Stri
 	if let Some(change) = &unit.change {
 		state["change"] = Value::from(change.as_str());
 	}
-	let mut text = String::from(
+	level_prompt(
 		"The user is staging a git commit out of a working tree with many unrelated changes and \
 		 described which changes they want. `all_changed_files` lists every changed path for \
 		 contrast; the state then shows one unit of change: its `path`, its `kind` (`hunk`: the \
 		 added + and removed − lines of one hunk of a modified file; `deleted file`: the head of \
 		 the removed − lines of a file being deleted; `new file`: the head of an untracked file; \
 		 `binary`: path only), and `change`. How much does this unit belong to what the user \
-		 described?\n\nLevels:\n",
-	);
-	for (key, text_of) in LEVELS {
-		let _ = writeln!(text, "- `{key}`: {text_of}");
+		 described?",
+		&LEVELS,
+		&state,
+	)
+}
+
+/// The user message asking whether `unit` must be staged with the `staged`
+/// units.
+pub fn needed_prompt(instruction: &str, staged: &[&Unit], unit: &Unit) -> String {
+	let staged: Vec<Value> = staged
+		.iter()
+		.map(|staged| {
+			let change = staged.change.as_deref().unwrap_or_default();
+			json!({ "path": staged.path, "change": bound(change, VERIFY_CHARS) })
+		})
+		.collect();
+	let mut state = json!({
+		"instruction": instruction,
+		"staged": staged,
+		"path": unit.path,
+		"kind": unit.kind.label(),
+	});
+	if let Some(change) = &unit.change {
+		state["change"] = Value::from(change.as_str());
 	}
-	let _ = write!(
-		text,
-		"\nState:\n```json\n{state:#}\n```\n\nReply with the probability of each level, summing to \
-		 1: {{\"unrelated\": 0.0, \"tangential\": 0.0, \"part_of_it\": 0.0}}."
-	);
-	text
+	level_prompt(
+		"The user is staging a git commit and described which changes they want. The `staged` \
+		 changes were judged to be that change; the unit at `path` (its `kind` and `change`) was \
+		 not. Does it have to be staged together with them?",
+		&NEEDED_LEVELS,
+		&state,
+	)
 }
 
 /// The user message of the verification pick over `candidates` (keys
@@ -388,10 +454,69 @@ pub fn candidates(scores: &[f64]) -> Vec<usize> {
 	ranked
 }
 
-/// The plan for `units` scored `scores`, given the verification's "none"
-/// probability (`None` when there was nothing to verify).
-pub fn decide(units: &[Unit], total_files: usize, scores: &[f64], none: Option<f64>) -> Plan {
-	let rejected = none.is_some_and(|p| p >= NONE_THRESHOLD);
+/// Which units `scores` accept: those at or above [`STAGE_THRESHOLD`], or
+/// none once the verification's `none` probability reaches
+/// [`NONE_THRESHOLD`].
+pub fn accepted(scores: &[f64], none: f64) -> Vec<bool> {
+	let rejected = none >= NONE_THRESHOLD;
+	scores
+		.iter()
+		.map(|&score| !rejected && score >= STAGE_THRESHOLD)
+		.collect()
+}
+
+/// The names (identifier-like words) in `text`.
+fn names(text: &str) -> HashSet<&str> {
+	text
+		.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+		.filter(|word| word.len() > 1 && !word.starts_with(|c: char| c.is_ascii_digit()))
+		.collect()
+}
+
+/// The "needed" wave's questions, in order.
+///
+/// Each rejected unit with text that shares a name with an accepted one,
+/// with up to [`VERIFY_CANDIDATES`] accepted units sharing the most with it
+/// (in unit order). A name counts by its rarity across the units, so one
+/// every unit holds counts nothing.
+pub fn needs(units: &[Unit], accepted: &[bool]) -> Vec<(usize, Vec<usize>)> {
+	let names: Vec<HashSet<&str>> = units
+		.iter()
+		.map(|unit| unit.change.as_deref().map_or_default(names))
+		.collect();
+	let mut holders: HashMap<&str, usize> = HashMap::default();
+	for name in names.iter().flatten() {
+		*holders.entry(name).or_default() += 1;
+	}
+	let rarity = |name: &&str| (units.len() as f64 / holders[name] as f64).ln();
+	let (staged, rejected): (Vec<usize>, Vec<usize>) = (0..units.len())
+		.filter(|&at| !names[at].is_empty())
+		.partition(|&at| accepted[at]);
+	rejected
+		.into_iter()
+		.filter_map(|at| {
+			let mut near: Vec<(f64, usize)> = staged
+				.iter()
+				.map(|&other| (names[at].intersection(&names[other]).map(rarity).sum(), other))
+				.filter(|&(shared, _)| shared > 0.0)
+				.collect();
+			if near.is_empty() {
+				return None;
+			}
+			near.sort_by(|a, b| b.0.total_cmp(&a.0));
+			let mut context: Vec<usize> = near
+				.into_iter()
+				.take(VERIFY_CANDIDATES)
+				.map(|(_, other)| other)
+				.collect();
+			context.sort_unstable();
+			Some((at, context))
+		})
+		.collect()
+}
+
+/// The plan staging the `accepted` units.
+pub fn decide(units: &[Unit], total_files: usize, accepted: &[bool]) -> Plan {
 	let mut outcome = Outcome {
 		total_files,
 		total_hunks: units.iter().filter(|u| u.lines.is_some()).count(),
@@ -400,8 +525,8 @@ pub fn decide(units: &[Unit], total_files: usize, scores: &[f64], none: Option<f
 	let mut lines: Vec<(String, Vec<LineSel>)> = Vec::new();
 	let mut files = Vec::new();
 	let mut matched: Vec<&str> = Vec::new();
-	for (unit, &score) in units.iter().zip(scores) {
-		if rejected || score < STAGE_THRESHOLD {
+	for (unit, &accepted) in units.iter().zip(accepted) {
+		if !accepted {
 			continue;
 		}
 		if !matched.contains(&unit.path.as_str()) {
@@ -426,17 +551,19 @@ pub fn decide(units: &[Unit], total_files: usize, scores: &[f64], none: Option<f
 /// What a judgment ticket in flight waits for.
 #[derive(Clone, Copy, Debug)]
 enum Slot {
-	/// The judgment of the unit at this index.
-	Unit(usize),
+	/// The current wave's judgment at this position.
+	Wave(usize),
 	/// The verification pick.
 	Verify,
 }
 
 /// One AI staging run's judgments, decided into a [`Plan`].
 ///
-/// Posts up to [`CONCURRENCY`] unit judgments at once through a [`Gateway`],
-/// then the verification pick. It starts no thread: the window steps it with
-/// the answers that arrived.
+/// Posts up to [`CONCURRENCY`] judgments at once through a [`Gateway`] in
+/// two waves around the verification pick: whether each unit is part of the
+/// described change, then whether the accepted units need each rejected one
+/// that shares names with them ([`needs`]). It starts no thread: the window
+/// steps it with the answers that arrived.
 #[derive(Debug)]
 pub struct Judge {
 	/// What the user asked to stage.
@@ -447,37 +574,63 @@ pub struct Judge {
 	units:       Vec<Unit>,
 	/// Every changed path (contrast for the judge).
 	paths:       Vec<String>,
-	/// The next unit to post.
+	/// The units the current wave judges.
+	wave:        Vec<usize>,
+	/// The next position of `wave` to post.
 	next:        usize,
 	/// Tickets in flight.
 	in_flight:   HashMap<u64, Slot>,
-	/// Each unit's settled judgment.
+	/// Each wave judgment's settled probability.
 	results:     Vec<Option<Result<f64, String>>>,
-	/// Units judged so far.
+	/// Wave judgments settled so far.
 	settled:     usize,
-	/// The units' scores once every one settled (the verification waits).
+	/// The units' scores while the verification pick is out.
 	scores:      Option<Vec<f64>>,
+	/// The "needed" wave's state while it judges.
+	needed:      Option<Needed>,
 	/// The latest progress line.
 	progress:    String,
+}
+
+/// What the "needed" wave judges against.
+#[derive(Debug)]
+struct Needed {
+	/// The units accepted so far.
+	accepted: Vec<bool>,
+	/// Per wave position, the accepted units shown as what may need it.
+	context:  Vec<Vec<usize>>,
 }
 
 impl Judge {
 	/// Judges `units` against `instruction`, asking `ai`'s model.
 	pub fn new(instruction: String, ai: Ai, units: Units) -> Self {
 		let Units { units, paths } = units;
-		let total = units.len();
-		Self {
+		let wave = (0..units.len()).collect();
+		let mut judge = Self {
 			instruction,
 			ai,
-			results: vec![None; total],
 			units,
 			paths,
+			wave: Vec::new(),
 			next: 0,
-			in_flight: HashMap::new(),
+			in_flight: HashMap::default(),
+			results: Vec::new(),
 			settled: 0,
 			scores: None,
-			progress: tr!("ai-stage.judging", settled = 0, total = total),
-		}
+			needed: None,
+			progress: String::new(),
+		};
+		judge.start(wave);
+		judge
+	}
+
+	/// Starts the wave judging the units at `wave`.
+	fn start(&mut self, wave: Vec<usize>) {
+		self.results = vec![None; wave.len()];
+		self.wave = wave;
+		self.next = 0;
+		self.settled = 0;
+		self.progress = tr!("ai-stage.judging", settled = 0, total = self.wave.len());
 	}
 
 	/// Takes its answers out of `answers`, then posts up to [`CONCURRENCY`]
@@ -494,31 +647,39 @@ impl Judge {
 			.collect();
 		for (ticket, answer) in mine {
 			match self.in_flight.remove(&ticket) {
-				Some(Slot::Unit(at)) => {
+				Some(Slot::Wave(at)) => {
+					let key = if self.needed.is_some() {
+						"needed"
+					} else {
+						"part_of_it"
+					};
 					let score = ai::content(answer).and_then(|reply| {
-						parse_level(&reply, "part_of_it")
-							.ok_or_else(|| tr!("ai-stage.unreadable").into_owned())
+						parse_level(&reply, key).ok_or_else(|| tr!("ai-stage.unreadable").into_owned())
 					});
 					self.results[at] = Some(score);
 					self.settled += 1;
 				},
-				Some(Slot::Verify) => return Some(self.verified(answer)),
+				Some(Slot::Verify) => {
+					if let Some(decided) = self.verified(answer) {
+						return Some(decided);
+					}
+				},
 				None => {},
 			}
 		}
 		if self.scores.is_some() {
 			return None;
 		}
-		let total = self.units.len();
+		let total = self.wave.len();
 		while self.next < total && self.in_flight.len() < CONCURRENCY {
 			let at = self.next;
 			self.next += 1;
-			let prompt = unit_prompt(&self.instruction, &self.paths, &self.units[at]);
+			let prompt = self.prompt(at);
 			let ticket = take_ticket(tickets);
 			self
 				.ai
 				.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
-			self.in_flight.insert(ticket, Slot::Unit(at));
+			self.in_flight.insert(ticket, Slot::Wave(at));
 		}
 		self.progress = tr!("ai-stage.judging", settled = self.settled, total = total);
 		if self.settled < total {
@@ -536,9 +697,16 @@ impl Judge {
 			Ok(scores) => scores,
 			Err(error) => return Some(Err(error)),
 		};
+		if let Some(Needed { mut accepted, .. }) = self.needed.take() {
+			for (&at, score) in self.wave.iter().zip(scores) {
+				accepted[at] |= score >= NEEDED_THRESHOLD;
+			}
+			return Some(Ok(decide(&self.units, self.paths.len(), &accepted)));
+		}
 		let ranked = candidates(&scores);
 		if ranked.is_empty() {
-			return Some(Ok(decide(&self.units, self.paths.len(), &scores, None)));
+			let accepted = vec![false; scores.len()];
+			return Some(Ok(decide(&self.units, self.paths.len(), &accepted)));
 		}
 		let picked: Vec<&Unit> = ranked.iter().map(|&at| &self.units[at]).collect();
 		let prompt = verify_prompt(&self.instruction, &picked);
@@ -552,13 +720,37 @@ impl Judge {
 		None
 	}
 
-	/// The plan once the verification answered: an unreadable pick keeps
-	/// the per-unit decisions, a failed one fails the run.
-	fn verified(&self, answer: Result<Value, String>) -> Result<Plan, String> {
-		let reply = ai::content(answer)?;
+	/// The current wave's question at position `at`.
+	fn prompt(&self, at: usize) -> String {
+		let unit = &self.units[self.wave[at]];
+		match &self.needed {
+			Some(needed) => {
+				let staged: Vec<&Unit> = needed.context[at].iter().map(|&i| &self.units[i]).collect();
+				needed_prompt(&self.instruction, &staged, unit)
+			},
+			None => unit_prompt(&self.instruction, &self.paths, unit),
+		}
+	}
+
+	/// Takes the verification's answer: the plan when it rejected every unit
+	/// or no rejected unit shares a name with an accepted one, else `None` as
+	/// the "needed" wave starts. An unreadable pick keeps the per-unit
+	/// decisions; a failed one fails the run.
+	fn verified(&mut self, answer: Result<Value, String>) -> Option<Result<Plan, String>> {
+		let reply = match ai::content(answer) {
+			Ok(reply) => reply,
+			Err(error) => return Some(Err(error)),
+		};
 		let none = parse_level(&reply, "none").unwrap_or(0.0);
-		let scores = self.scores.as_deref().unwrap_or_default();
-		Ok(decide(&self.units, self.paths.len(), scores, Some(none)))
+		let accepted = accepted(&self.scores.take().unwrap_or_default(), none);
+		let (wave, context): (Vec<usize>, Vec<Vec<usize>>) =
+			needs(&self.units, &accepted).into_iter().unzip();
+		if wave.is_empty() {
+			return Some(Ok(decide(&self.units, self.paths.len(), &accepted)));
+		}
+		self.needed = Some(Needed { accepted, context });
+		self.start(wave);
+		None
 	}
 
 	/// The latest progress line.
@@ -594,7 +786,7 @@ mod tests {
 				path:    String::from("src/login.rs"),
 				binary:  false,
 				deleted: false,
-				hunks:   vec![hunk("+redirect", 3), hunk("+log", 40)],
+				hunks:   vec![hunk("+redirect(next_url)", 3), hunk("+let next_url = home();", 40)],
 			},
 			FileHunks {
 				path:    String::from("logo.png"),
@@ -661,7 +853,7 @@ mod tests {
 	fn threshold_and_verification_decide_what_stages() {
 		let (units, paths) = tree();
 		let scores = [0.9, 0.59, 0.61, 0.2, 0.8, 0.0];
-		let plan = decide(&units, paths.len(), &scores, Some(0.1));
+		let plan = decide(&units, paths.len(), &accepted(&scores, 0.1));
 		assert_eq!(plan.outcome, Outcome {
 			matched_files: 3,
 			total_files:   5,
@@ -681,11 +873,16 @@ mod tests {
 			"Staged 1 of 3 hunks + 2 whole files (3/5 files matched)"
 		);
 		// Verification answering "none" stages nothing.
-		let rejected = decide(&units, paths.len(), &scores, Some(0.5));
+		let rejected = decide(&units, paths.len(), &accepted(&scores, 0.5));
 		assert_eq!(rejected.op, None);
 		assert_eq!(rejected.outcome.message(" login "), "No changes matched \u{201c}login\u{201d}");
 		// Candidates are the accepted units, best first.
 		assert_eq!(candidates(&scores), [0, 4, 2]);
+		// The "needed" wave asks about rejected units sharing a name with
+		// accepted ones: `src/login.rs`'s second hunk (`next_url`) against the
+		// first, not the deletion of `old.rs`.
+		assert_eq!(needs(&units, &accepted(&scores, 0.1)), [(1, vec![0])]);
+		assert!(needs(&units, &accepted(&scores, 0.5)).is_empty());
 	}
 
 	#[test]
@@ -697,9 +894,10 @@ mod tests {
 		assert_eq!(verdicts(Vec::new()), Ok(Vec::new()));
 	}
 
-	/// A gateway answering every post from a script by the prompt's path:
-	/// units of `src/login.rs` and `notes.md` are part of it, the rest not,
-	/// and the verification says "c0".
+	/// A gateway answering every post from a script by the prompt: the
+	/// `+redirect(next_url)` hunk and `notes.md` are part of it, the rest
+	/// not; the verification says "c0"; what the staged redirect is shown
+	/// with is needed.
 	#[derive(Default)]
 	struct Scripted {
 		/// Answers not drained yet.
@@ -714,7 +912,9 @@ mod tests {
 			let user = body["messages"][1]["content"].as_str().unwrap_or_default();
 			let reply = if user.contains("`candidates`") {
 				"{\"c0\": 0.9, \"none\": 0.1}"
-			} else if user.contains("\"path\": \"src/login.rs\"")
+			} else if user.contains("`staged`") && user.contains("+redirect(next_url)") {
+				"{\"separate\": 0.1, \"needed\": 0.9}"
+			} else if user.contains("\"change\": \"+redirect(next_url)\"")
 				|| user.contains("\"path\": \"notes.md\"")
 			{
 				"{\"unrelated\": 0.1, \"tangential\": 0.1, \"part_of_it\": 0.8}"
@@ -749,11 +949,22 @@ mod tests {
 			answers = gateway.drain();
 		}
 		let plan = plan.expect("decided").expect("planned");
-		// Six units judged, then one verification.
-		assert_eq!(gateway.posted.get(), 7);
-		assert_eq!(tickets, 8);
+		// Six units judged, one verification, then the `next_url` declaration
+		// the accepted redirect uses judged needed; `old.rs` shares no name.
+		assert_eq!(gateway.posted.get(), 8);
+		assert_eq!(tickets, 9);
 		assert_eq!(plan.outcome.staged_hunks, 2);
 		assert_eq!(plan.outcome.whole_files, 1);
+		assert_eq!(
+			plan.op,
+			Some(Op::StageSelection {
+				lines: vec![(String::from("src/login.rs"), vec![
+					LineSel { old: None, new: Some(3) },
+					LineSel { old: None, new: Some(40) },
+				])],
+				files: vec![String::from("notes.md")],
+			})
+		);
 		assert_eq!(judge.tickets().count(), 0);
 	}
 

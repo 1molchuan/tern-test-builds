@@ -5,7 +5,9 @@
 use std::{
 	collections::BTreeMap,
 	fs,
+	io::BufWriter,
 	path::{Component, Path, PathBuf},
+	time::Duration,
 };
 
 use gix::{
@@ -21,6 +23,11 @@ use crate::{
 	error::{Error, Result},
 	types::ApplyOptions,
 };
+
+/// How long a cached apply waits for another git process (a `git status`
+/// refreshing stat data, an agent's `git add`) to release the index lock
+/// before it fails.
+const INDEX_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FileEntry {
@@ -112,9 +119,12 @@ impl GitRepo {
 		let patches = parse_patch(patch_text).map_err(ApplyFailure::into_error)?;
 		let repo = self.gix()?;
 		if options.cached {
+			// Locked before the read: a concurrent writer's entries are
+			// neither lost to nor overwritten by this one.
+			let lock = lock_index(&repo, options.index_path.as_deref())?;
 			let mut state = index_map_at(&repo, options.index_path.as_deref())?;
 			apply_patches_to_map(&repo, &mut state, &patches, options)?;
-			return write_index_map_at(&repo, &state, options.index_path.as_deref());
+			return write_index_map_at(&repo, &state, options.index_path.as_deref(), lock);
 		}
 		let mut filter = apply_filter(&repo, &patches, options.reverse)?;
 		let mut state = patch_worktree_map(self, &repo, &mut filter, &patches, options.reverse)?;
@@ -947,10 +957,24 @@ fn worktree_file_mode(_metadata: &fs::Metadata, index_mode: Mode) -> Mode {
 	index_mode
 }
 
+/// The lock of the index at `index_path` (the repository's when `None`),
+/// waiting up to [`INDEX_LOCK_WAIT`] while another process holds it.
+fn lock_index(repo: &gix::Repository, index_path: Option<&Path>) -> Result<gix::lock::File> {
+	gix::lock::File::acquire_to_update_resource(
+		index_path.map_or_else(|| repo.index_path(), Path::to_owned),
+		gix::lock::acquire::Fail::AfterDurationWithBackoff(INDEX_LOCK_WAIT),
+		None,
+		0,
+	)
+	.map_err(|err| Error::backend("git lock index", err))
+}
+
+/// Writes `map` as the index at `index_path` through its held `lock`.
 fn write_index_map_at(
 	repo: &gix::Repository,
 	map: &BTreeMap<String, FileEntry>,
 	index_path: Option<&Path>,
+	lock: gix::lock::File,
 ) -> Result<()> {
 	// Entries the map leaves as they were keep their stat data and flags:
 	// zeroed stats make every later status re-hash each tracked file, and
@@ -989,14 +1013,17 @@ fn write_index_map_at(
 		state.dangerously_push_entry(stat, entry.id, flags, entry.mode, rela_path);
 	}
 	state.sort_entries();
-	let mut index = gix::index::File::from_state(
-		state,
-		index_path.map_or_else(|| repo.index_path(), Path::to_owned),
-	);
+	let mut index = gix::index::File::from_state(state, lock.resource_path());
 	index.remove_tree();
+	let mut out = BufWriter::with_capacity(64 * 1024, lock);
 	index
-		.write(gix::index::write::Options::default())
-		.map_err(|err| Error::backend("git write index", err))
+		.write_to(&mut out, gix::index::write::Options::default())
+		.map_err(|err| Error::backend("git write index", err))?;
+	out.into_inner()
+		.map_err(|err| Error::backend("git write index", err))?
+		.commit()
+		.map_err(|err| Error::backend("git write index", err))?;
+	Ok(())
 }
 
 fn write_tree_map(
@@ -1262,6 +1289,25 @@ mod tests {
 		stage_edit(temp.path());
 		assert_eq!(index_stat(temp.path(), "untouched.txt"), before);
 		assert_eq!(git(temp.path(), &["ls-files", "-v", "sparse.txt"]), "S sparse.txt\n");
+		assert_eq!(git(temp.path(), &["status", "--porcelain"]), "M  edited.txt\n");
+	}
+
+	/// Another git process (an agent's `git status`) holding `index.lock` for
+	/// a moment delays a cached apply instead of failing it.
+	#[test]
+	fn cached_apply_waits_for_a_held_index_lock() {
+		let temp = init(&[("edited.txt", b"one\n")]);
+		fs::write(temp.path().join("edited.txt"), b"two\n").expect("edit");
+		let held = temp.path().join(".git/index.lock");
+		fs::write(&held, b"").expect("hold the lock");
+		let release = stencil_thread::Builder::new("index-lock-holder", stencil_thread::Qos::User)
+			.spawn(move || {
+				std::thread::sleep(Duration::from_millis(300));
+				fs::remove_file(held).expect("release the lock");
+			})
+			.expect("spawn the lock holder");
+		stage_edit(temp.path());
+		release.join().expect("released");
 		assert_eq!(git(temp.path(), &["status", "--porcelain"]), "M  edited.txt\n");
 	}
 

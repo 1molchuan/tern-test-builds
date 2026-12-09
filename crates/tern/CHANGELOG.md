@@ -56,6 +56,7 @@ versions (`src/changelog.rs`).
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
 - Tab and pane shortcuts no longer switch tabs, move focus or rearrange panes behind a block shown over the tab (such as Review changes) or a pane brought to the middle
 - AI usage widgets in the Rings and Accounts styles keep the percentage next to the gauge instead of a gap away, and their rings no longer blur into one disc
+- Stage with AI no longer stages only part of its picks (leaving new files out) while another program runs git in the repository, brings along the imports its picks need, and says so when staging fails
 
 #### omp & agent chats
 

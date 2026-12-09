@@ -1,6 +1,7 @@
-//! Line staging: stage, unstage or discard picked lines of one file.
+//! Line staging: stage, unstage or discard picked lines of a file (staging
+//! takes several files at once).
 //!
-//! Each call builds a partial patch from the file's current diff and hands
+//! Each call builds a partial patch from the files' current diff and hands
 //! it to the in-process applier ([`stencil_vcs`]; `git apply` for patches
 //! that are not UTF-8). Staging keeps the diff's old side (the index) intact:
 //! unpicked removals become context, unpicked additions are dropped, and the
@@ -43,11 +44,18 @@ struct Out<'a> {
 	no_eol: bool,
 }
 
-/// Stages the picked lines of `path`'s unstaged changes (an untracked file
-/// is staged as a new file holding just the picked lines).
-pub fn stage(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError> {
-	let source = diff::unstaged_patch(repo, path, &["--no-renames"], &[path])?;
-	let patch = partial(&source, path, lines, Anchor::Old)?;
+/// Stages the picked lines of each path's unstaged changes as one patch, so
+/// the index takes every file's lines or none (an untracked file is staged
+/// as a new file holding just the picked lines).
+pub fn stage<'a>(
+	repo: &Repo,
+	picks: impl IntoIterator<Item = (&'a str, &'a [LineSel])>,
+) -> Result<(), GitError> {
+	let mut patch = Vec::new();
+	for (path, lines) in picks {
+		let source = diff::unstaged_patch(repo, path, &["--no-renames"], &[path])?;
+		patch.extend(partial(&source, path, lines, Anchor::Old)?);
+	}
 	apply(repo, &patch, true, false)
 }
 
@@ -419,6 +427,11 @@ mod tests {
 		temp.git(&["status", "--porcelain"])
 	}
 
+	/// Stages the picked `lines` of one `path`.
+	fn stage_file(repo: &Repo, path: &str, lines: &[LineSel]) -> Result<(), GitError> {
+		stage(repo, [(path, lines)])
+	}
+
 	const SOURCE: &str = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,4 @@ \
 	                      ctx\n-a\n-b\n+A\n+B\n+C\n c\n@@ -20,1 +21,1 @@\n-x\n+y\n";
 
@@ -471,7 +484,7 @@ mod tests {
 		temp.write("f", "a\nb\nc\n");
 		temp.commit("base");
 		temp.write("f", "a\nX\nb\nY\nc\nZ\n");
-		stage(&temp.repo(), "f", &[new(4)]).unwrap();
+		stage_file(&temp.repo(), "f", &[new(4)]).unwrap();
 		assert_eq!(temp.index("f"), "a\nb\nY\nc\n");
 		assert_eq!(temp.read("f"), "a\nX\nb\nY\nc\nZ\n");
 	}
@@ -482,7 +495,7 @@ mod tests {
 		temp.write("f", "one\ntwo\nthree\n");
 		temp.commit("base");
 		temp.write("f", "one\nTWO\nthree\nfour\n");
-		stage(&temp.repo(), "f", &[old(2)]).unwrap();
+		stage_file(&temp.repo(), "f", &[old(2)]).unwrap();
 		assert_eq!(temp.index("f"), "one\nTWO\nthree\n");
 	}
 
@@ -543,8 +556,25 @@ mod tests {
 		assert!(gone.deleted);
 		assert_eq!(gone.hunks[0].change, "-bye");
 		// Staging the second hunk's picks stages exactly that hunk.
-		stage(&temp.repo(), "a", &a.hunks[1].lines).unwrap();
+		stage_file(&temp.repo(), "a", &a.hunks[1].lines).unwrap();
 		assert_eq!(temp.index("a"), numbered(&[(18, "eighteen")]));
+	}
+
+	#[test]
+	fn staging_several_files_takes_every_files_lines_or_none() {
+		let temp = TempRepo::new();
+		temp.write("a", "a\n");
+		temp.write("b", "b\n");
+		temp.commit("base");
+		temp.write("a", "a\nA\n");
+		temp.write("b", "b\nB\n");
+		let repo = temp.repo();
+		// `b` picks nothing it changed: `a`'s lines stay unstaged too.
+		let refused = stage(&repo, [("a", &[new(2)][..]), ("b", &[new(9)][..])]);
+		assert!(matches!(refused, Err(GitError::Invalid(_))), "{refused:?}");
+		assert_eq!(status(&temp), " M a\n M b\n");
+		stage(&repo, [("a", &[new(2)][..]), ("b", &[new(2)][..])]).unwrap();
+		assert_eq!(status(&temp), "M  a\nM  b\n");
 	}
 
 	#[test]
@@ -553,7 +583,7 @@ mod tests {
 		temp.write("base", "x\n");
 		temp.commit("base");
 		temp.write("dir/new.txt", "l1\nl2\nl3\n");
-		stage(&temp.repo(), "dir/new.txt", &[new(1), new(3)]).unwrap();
+		stage_file(&temp.repo(), "dir/new.txt", &[new(1), new(3)]).unwrap();
 		assert_eq!(temp.index("dir/new.txt"), "l1\nl3\n");
 		assert_eq!(status(&temp), "AM dir/new.txt\n");
 	}
@@ -563,7 +593,7 @@ mod tests {
 		let temp = TempRepo::new();
 		temp.write("n", "a\nb\n");
 		let repo = temp.repo();
-		stage(&repo, "n", &[new(2)]).unwrap();
+		stage_file(&repo, "n", &[new(2)]).unwrap();
 		assert_eq!(temp.index("n"), "b\n");
 		let req = crate::model::DiffRequest {
 			path:       String::from("n"),
@@ -593,9 +623,9 @@ mod tests {
 		temp.write("f", "a\nb\nc\n");
 		temp.commit("base");
 		std::fs::remove_file(temp.dir.join("f")).unwrap();
-		stage(&temp.repo(), "f", &[old(2)]).unwrap();
+		stage_file(&temp.repo(), "f", &[old(2)]).unwrap();
 		assert_eq!(temp.index("f"), "a\nc\n");
-		stage(&temp.repo(), "f", &[old(1), old(2)]).unwrap();
+		stage_file(&temp.repo(), "f", &[old(1), old(2)]).unwrap();
 		assert_eq!(status(&temp), "D  f\n");
 	}
 
@@ -618,7 +648,7 @@ mod tests {
 		temp.write("f", "x\ny");
 		temp.commit("base");
 		temp.write("f", "x\ny\nz\n");
-		stage(&temp.repo(), "f", &[new(3)]).unwrap();
+		stage_file(&temp.repo(), "f", &[new(3)]).unwrap();
 		assert_eq!(temp.index("f"), "x\ny\nz\n");
 	}
 }

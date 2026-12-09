@@ -28,7 +28,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::StageAll => simple(repo, &["add", "-A"], tr!("outcome.staged-all")),
 		Op::UnstageAll => simple(repo, &["reset", "-q"], tr!("outcome.unstaged-all")),
 		Op::StageLines { path, lines } => {
-			crate::lines::stage(repo, path, lines)?;
+			crate::lines::stage(repo, [(path.as_str(), lines.as_slice())])?;
 			Ok(toast(tr!("outcome.staged-lines", count = lines.len(), path = path)))
 		},
 		Op::StageHunk { path, hunk } => {
@@ -371,17 +371,26 @@ fn stage(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	Ok(toast(tr!("outcome.staged-files", count = paths.len())))
 }
 
-/// Stages each file's picked lines, then the whole `files`.
+/// Stages the whole `files`, then every file's picked lines as one patch.
+///
+/// `git add` goes first because it fails at once while another git process
+/// holds the index lock, and so leaves nothing staged; the lines then wait
+/// for the lock and land together or not at all.
 fn stage_selection(
 	repo: &Repo,
 	lines: &[(String, Vec<LineSel>)],
 	files: &[String],
 ) -> Result<Outcome, GitError> {
-	for (path, picks) in lines {
-		crate::lines::stage(repo, path, picks)?;
-	}
 	if !files.is_empty() {
 		git(repo, &with_paths(&["add", "-A"], files))?;
+	}
+	if !lines.is_empty() {
+		crate::lines::stage(
+			repo,
+			lines
+				.iter()
+				.map(|(path, picks)| (path.as_str(), picks.as_slice())),
+		)?;
 	}
 	let touched = lines.len() + files.len();
 	Ok(toast(tr!("outcome.staged-selection", count = touched)))
