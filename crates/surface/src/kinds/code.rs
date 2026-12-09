@@ -249,13 +249,6 @@ pub struct Hl {
 impl Hl {
 	/// Starts highlighting `streams` with `grammar`: each stream is a list
 	/// of runs, parsed from scratch at every run boundary (diff hunks).
-	#[cfg_attr(
-		wasm,
-		expect(
-			clippy::default_constructed_unit_structs,
-			reason = "only the browser's plain checkpoints are a unit struct"
-		)
-	)]
 	pub fn start(grammar: Grammar, streams: [Vec<Vec<String>>; 2]) -> Self {
 		let job = Job::start(grammar, Wake::Noop);
 		let mut total = [0; 2];
@@ -283,13 +276,6 @@ impl Hl {
 	/// Starts highlighting shared source rows, the first `lead` of them; the
 	/// rest waits until the rows drawn come within half of `lead` of them
 	/// ([`Self::reach`]).
-	#[cfg_attr(
-		wasm,
-		expect(
-			clippy::default_constructed_unit_structs,
-			reason = "only the browser's plain checkpoints are a unit struct"
-		)
-	)]
 	pub fn source(
 		grammar: Grammar,
 		source: Arc<str>,

@@ -1,6 +1,5 @@
 //! What highlighting yields: [`Token`] categories over byte ranges
-//! ([`Spans`]), on every target (wasm32 has no engine to produce them, but
-//! views that store or style spans compile unchanged).
+//! ([`Spans`]), on every target.
 
 use std::ops::Range;
 

@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Tern in the browser now syntax-highlights code blocks, Markdown fences, and diffs
 - Right-click a folder in a git file tree to stage, unstage, discard, stash or ignore it, save its changes as a patch, or open a terminal or a new file in it
 - Select several files in a git file list (Changes, a commit's files, Review changes) with ⇧-click, ⌘-click (Ctrl-click) or ⇧↑/⇧↓, then stage, unstage, discard, check or mark them reviewed together from a row's buttons, keys or right-click menu
 

@@ -1,7 +1,6 @@
 //! Comment delimiters per language, for comment toggling: a table keyed by
-//! language token and file extension, so it works on every target (wasm32
-//! has no grammar engine; syntect keeps these in `.tmPreferences` metadata
-//! its bundled dump omits anyway).
+//! language token and file extension. Syntect's grammar dumps omit the
+//! `.tmPreferences` metadata that carries these delimiters.
 
 use super::{Grammar, isa::Isa};
 

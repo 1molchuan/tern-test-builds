@@ -1,17 +1,20 @@
 //! The syntect engine: grammars, scope-to-[`Token`] folding and the
 //! stateful [`HighlightStream`].
 
+use std::{cell::RefCell, ops::Range, sync::LazyLock};
+#[cfg(native)]
 use std::{
-	cell::RefCell,
-	ops::Range,
 	path::{Path, PathBuf},
-	sync::{LazyLock, OnceLock},
+	sync::OnceLock,
 };
 
 use stencil_hash::HashMap;
+#[cfg(native)]
 use stencil_thread::Qos;
+#[cfg(native)]
+use syntect::parsing::SyntaxDefinition;
 use syntect::{
-	parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet},
+	parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 	util::LinesWithEndings,
 };
 
@@ -51,6 +54,7 @@ impl PartialEq for Lang {
 impl Eq for Lang {}
 
 /// The folder of the user's own grammars ([`user_syntaxes`]).
+#[cfg(native)]
 static USER_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Adds the `*.sublime-syntax` grammars in `dir` to the grammar set.
@@ -65,6 +69,7 @@ static USER_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// skipped with a warning, the rest still load. Grammars use syntect's
 /// [Sublime syntax](https://www.sublimetext.com/docs/syntax.html) format;
 /// their scopes fold into [`Token`]s as the built-in ones' do.
+#[cfg(native)]
 pub fn user_syntaxes(dir: PathBuf) {
 	if LazyLock::get(&SYNTAX_SET).is_some() {
 		tracing::warn!(dir = %dir.display(), "grammars already loaded: user grammars ignored");
@@ -76,6 +81,7 @@ pub fn user_syntaxes(dir: PathBuf) {
 /// The grammars: bat's set (`two-face`) plus the vendored `syntaxes/`,
 /// precompiled by `build.rs` (each grammar's contexts decompress on its
 /// first use), plus the user's ([`user_syntaxes`]).
+#[cfg(native)]
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 	let _span = tracing::debug_span!("load_syntaxes").entered();
 	let started = std::time::Instant::now();
@@ -98,6 +104,7 @@ static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
 
 /// `set` with the grammars of `dir` linked in after its own, so they win
 /// every lookup they share with one; `set` itself when `dir` has none.
+#[cfg(native)]
 fn with_user_grammars(set: SyntaxSet, dir: &Path) -> SyntaxSet {
 	let defs = read_user_grammars(dir);
 	if defs.is_empty() {
@@ -113,6 +120,7 @@ fn with_user_grammars(set: SyntaxSet, dir: &Path) -> SyntaxSet {
 /// The grammars in `dir`'s `*.sublime-syntax` files, in file name order. A
 /// file that does not read or parse (a regex that does not compile
 /// included) is skipped with a warning.
+#[cfg(native)]
 fn read_user_grammars(dir: &Path) -> Vec<SyntaxDefinition> {
 	let Ok(entries) = std::fs::read_dir(dir) else {
 		return Vec::new();
@@ -140,6 +148,12 @@ fn read_user_grammars(dir: &Path) -> Vec<SyntaxDefinition> {
 		})
 		.collect()
 }
+
+// Regexes in the dump are compiled lazily. Use the pack prevalidated by
+// two-face for fancy-regex: deserializing the Oniguruma dump would succeed
+// but unsupported patterns would panic when a line first reached them.
+#[cfg(wasm)]
+static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
 /// The grammars.
 pub fn syntax_set() -> &'static SyntaxSet {
@@ -452,12 +466,25 @@ pub struct HighlightStream {
 impl HighlightStream {
 	/// A stream of `lang` source (plain without one).
 	pub fn new(lang: Option<Lang>) -> Self {
-		Self { state: lang.map(|lang| (ParseState::new(lang.0), ScopeStack::new())) }
+		Self { state: lang.map(Lang::fresh) }
 	}
 
 	/// Whether a grammar highlights this stream.
 	pub const fn supported(&self) -> bool {
 		self.state.is_some()
+	}
+
+	/// Advances one line; a tracker can skip producing spans offscreen.
+	#[cfg(wasm)]
+	pub(super) fn scan(
+		&mut self,
+		line: &str,
+		emit: Option<&mut dyn FnMut(Token, Range<usize>)>,
+	) -> bool {
+		self
+			.state
+			.as_mut()
+			.is_some_and(|(parse, stack)| scan_line(line, syntax_set(), parse, stack, emit))
 	}
 
 	/// Highlights the next chunk: the spans of each of its lines (ranges
@@ -563,6 +590,7 @@ pub fn push_merged<P: Copy + PartialEq>(
 }
 
 /// Shared TypeScript warm source; a macro so `concat!` can extend it for TSX.
+#[cfg(native)]
 macro_rules! warm_typescript {
 	() => {
 		r#"import { readFile } from "node:fs/promises";
@@ -599,6 +627,7 @@ function f(this: void, x?: number, cb: (e: Error) => void = () => {}): asserts x
 /// Representative sources [`warm`] parses: entering the common contexts of
 /// the big grammars compiles their regexes, which then live in the shared
 /// syntax set for every later parse on any thread.
+#[cfg(native)]
 const WARM_SNIPPETS: &[(&str, &str)] = &[
 	("ts", warm_typescript!()),
 	(
@@ -684,6 +713,7 @@ const x = 1;
 ///
 /// Jobs run in the user pool (one per warm snippet); this returns at once.
 /// The first highlight waits on the grammars this builds.
+#[cfg(native)]
 pub fn warm() {
 	let pool = stencil_thread::pool(Qos::User);
 	pool.spawn(move || {
@@ -709,7 +739,7 @@ pub fn warm() {
 	});
 }
 
-#[cfg(test)]
+#[cfg(all(test, native))]
 mod tests {
 	use super::*;
 

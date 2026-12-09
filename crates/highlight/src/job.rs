@@ -9,10 +9,11 @@
 //! as one shared slice of per-line spans and wakes the window, then puts
 //! the job back at the end of the run queue, so a huge file never starves a
 //! small one. The view pulls what arrived with [`Job::sync`] and re-renders
-//! only the rows that gained spans. Lines can keep arriving while it runs
-//! (a streaming diff), and dropping the handle cancels it after the batch in
-//! progress. Every job started on a thread is registered there, so
-//! [`wait_all`] can block until they are caught up (offscreen captures).
+//! only the rows that gained spans. In the browser the same queue and parser
+//! run a line at a time in the shared animation-frame work budget.
+//! Lines can keep arriving while it runs (a streaming diff), and dropping
+//! the handle cancels it after the batch in progress. On native each job
+//! is registered so offscreen captures can wait for it with [`super::settle`].
 //!
 //! A text that keeps changing while shown (a streamed file) highlights on
 //! [`Job::resumable`] jobs: they save the parser state before every
@@ -21,20 +22,31 @@
 //! version starts at the last checkpoint above its first changed line
 //! instead of the first line.
 
+#[cfg(native)]
+use std::{cell::RefCell, sync::LazyLock};
 use std::{
-	cell::RefCell,
 	collections::VecDeque,
 	ops::Range,
-	sync::{Arc, LazyLock, Weak},
+	sync::{Arc, Weak},
 };
 
-use parking_lot::{Condvar, Mutex};
-use stencil_thread::{Qos, Wake};
+#[cfg(native)]
+use parking_lot::Condvar;
+use parking_lot::Mutex;
+#[cfg(native)]
+use stencil_thread::Qos;
+use stencil_thread::Wake;
 
 use super::{Grammar, HighlightStream, Lang, Spans};
 
 /// Lines highlighted per batch.
+#[cfg(native)]
 const BATCH: usize = 400;
+
+/// Yield to other browser work after each line, including an expensive
+/// first line that compiles a grammar's regexes.
+#[cfg(wasm)]
+const BATCH: usize = 1;
 
 /// Streams per job: old and new side (a file uses the first).
 const STREAMS: usize = 2;
@@ -96,6 +108,9 @@ impl Stream {
 				Piece::Reset => {
 					parts.push(Part::Reset);
 					self.queue.pop_front();
+					if cfg!(wasm) {
+						break;
+					}
 				},
 				Piece::Source(text, rows) => {
 					let end = rows.len().min(self.taken + BATCH - lines);
@@ -127,6 +142,7 @@ impl Stream {
 }
 
 /// Most drainers, whatever the parallelism.
+#[cfg(native)]
 const DRAINERS: usize = 4;
 
 /// The state shared with the drainers.
@@ -158,11 +174,10 @@ impl State {
 		self.streams.iter().any(|s| !s.queue.is_empty())
 	}
 
-	/// Stops the job for good; waiters see it idle.
-	fn exit(&mut self, idle: &Condvar) {
+	/// Stops the job for good.
+	const fn exit(&mut self) {
 		self.exited = true;
 		self.queued = false;
-		idle.notify_all();
 	}
 }
 
@@ -212,8 +227,10 @@ struct Saved(HighlightStream);
 // block the value owns exclusively (cloning copies it), with no thread
 // affinity and no interior mutability. A `Saved` is only read through `&`
 // (cloned into a new job's parser), so moving and sharing it is sound.
+#[cfg(native)]
 unsafe impl Send for Saved {}
 // SAFETY: see above; nothing mutates a `Saved` through a shared reference.
+#[cfg(native)]
 unsafe impl Sync for Saved {}
 
 /// The [`Checkpoint`]s of stream 0 that a changing text keeps across its
@@ -274,6 +291,8 @@ struct Lexer<'a> {
 impl Lexer<'_> {
 	/// Buffers the next row, saving a checkpoint before it on the grid.
 	fn row(&mut self, row: &str) {
+		#[cfg(wasm)]
+		let row = super::web::line_prefix(row);
 		if self.save && self.at > 0 && self.at.is_multiple_of(CHECKPOINT) {
 			self.flush();
 			self.marks.push(Checkpoint::of(self.at, self.parser));
@@ -305,6 +324,7 @@ impl Lexer<'_> {
 // affinity and no interior mutability (the tracker's checkpoints rely on the
 // same). An engine sits behind its job's mutex, so the one drainer running
 // the job moves it.
+#[cfg(native)]
 unsafe impl Send for Engine {}
 
 /// A job as the UI thread and the drainers share it.
@@ -312,6 +332,7 @@ struct Shared {
 	/// Queues and results.
 	state:  Mutex<State>,
 	/// Signaled when the job stops being [`State::pending`].
+	#[cfg(native)]
 	idle:   Condvar,
 	/// Parser state; held by the one drainer running the job, never by the
 	/// UI thread.
@@ -322,6 +343,7 @@ struct Shared {
 
 impl Shared {
 	/// Blocks until no queued input waits for spans.
+	#[cfg(native)]
 	fn wait_idle(&self) {
 		let mut state = self.state.lock();
 		while state.pending() {
@@ -332,6 +354,12 @@ impl Shared {
 	/// Highlights and publishes the job's next batch; whether it has more
 	/// input (it stays queued and goes back to the run queue).
 	fn step(&self) -> bool {
+		let exit = |state: &mut State| {
+			state.exit();
+			#[cfg(native)]
+			self.idle.notify_all();
+			false
+		};
 		let mut engine = self.engine.lock();
 		let Engine { grammar, parsers, seed, saving, turn } = &mut *engine;
 		let (lang, parsers) = if let Some((lang, parsers)) = parsers {
@@ -339,8 +367,7 @@ impl Shared {
 		} else {
 			let Some(lang) = grammar.resolve() else {
 				tracing::debug!(?grammar, "no grammar, the job leaves its lines plain");
-				self.state.lock().exit(&self.idle);
-				return false;
+				return exit(&mut self.state.lock());
 			};
 			let mut seed = seed.take();
 			let (_, parsers) = parsers.insert((
@@ -354,11 +381,10 @@ impl Shared {
 			));
 			(lang, parsers)
 		};
-		let (stream, start, parts) = {
+		let (stream, start, parts, save_end) = {
 			let mut state = self.state.lock();
 			if state.canceled {
-				state.exit(&self.idle);
-				return false;
+				return exit(&mut state);
 			}
 			// Alternate between the streams that have input.
 			let ready = (0..STREAMS)
@@ -366,12 +392,13 @@ impl Shared {
 				.find(|&i| !state.streams[i].queue.is_empty());
 			let Some(stream) = ready else {
 				state.queued = false;
+				#[cfg(native)]
 				self.idle.notify_all();
 				return false;
 			};
 			let (start, parts) = state.streams[stream].take();
 			state.busy = true;
-			(stream, start, parts)
+			(stream, start, parts, cfg!(native) || state.streams[stream].queue.is_empty())
 		};
 		*turn = (stream + 1) % STREAMS;
 		let span = tracing::trace_span!(
@@ -416,7 +443,7 @@ impl Shared {
 		}
 		let Lexer { at, spans, mut marks, .. } = lex;
 		// Where the input ends for now: text appended there resumes here.
-		if save && at > start {
+		if save && save_end && at > start {
 			marks.push(Checkpoint::of(at, &parsers[stream]));
 		}
 		drop(span);
@@ -426,8 +453,7 @@ impl Shared {
 		let mut state = self.state.lock();
 		state.busy = false;
 		if state.canceled {
-			state.exit(&self.idle);
-			return false;
+			return exit(&mut state);
 		}
 		let published = batch.is_some();
 		if let Some(batch) = batch {
@@ -437,6 +463,7 @@ impl Shared {
 		state.streams[stream].marks.extend(marks);
 		let more = state.has_input();
 		state.queued = more;
+		#[cfg(native)]
 		if !more {
 			self.idle.notify_all();
 		}
@@ -449,6 +476,7 @@ impl Shared {
 }
 
 /// The run queue every job shares.
+#[cfg(native)]
 struct Queue {
 	/// Jobs with input to highlight, each at most once, in turn order; a
 	/// dropped job's entry is skipped.
@@ -458,11 +486,13 @@ struct Queue {
 }
 
 /// The run queue, empty until the first job has input.
+#[cfg(native)]
 static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), drainers: 0 });
 
 /// Most drainers at once: half the cores, at least one and at most
 /// [`DRAINERS`], so highlighting a huge file leaves the rest of the user
 /// pool to other work.
+#[cfg(native)]
 static LIMIT: LazyLock<usize> = LazyLock::new(|| {
 	std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, DRAINERS))
 });
@@ -470,6 +500,7 @@ static LIMIT: LazyLock<usize> = LazyLock::new(|| {
 /// Puts a job that just got input at the end of the run queue, starting a
 /// drainer in the user pool (the user is reading the lines) while there are
 /// fewer than [`LIMIT`].
+#[cfg(native)]
 fn schedule(job: Weak<Shared>) {
 	let mut queue = QUEUE.lock();
 	queue.jobs.push_back(job);
@@ -481,8 +512,15 @@ fn schedule(job: Weak<Shared>) {
 	stencil_thread::pool(Qos::User).spawn(drain);
 }
 
+/// Shares the browser's frame budget with every other highlighter.
+#[cfg(wasm)]
+fn schedule(job: Weak<Shared>) {
+	super::web::schedule(move || job.upgrade().is_some_and(|job| job.step()));
+}
+
 /// A drainer: runs the queued jobs one batch at a time, round-robin, until
 /// the queue is empty.
+#[cfg(native)]
 fn drain() {
 	let _drainer = Drainer;
 	// The job just run, while it has more input: back to the end of the
@@ -511,8 +549,10 @@ fn drain() {
 
 /// Hands an unwinding drainer's place to a new one while jobs wait, so
 /// the queue keeps draining.
+#[cfg(native)]
 struct Drainer;
 
+#[cfg(native)]
 impl Drop for Drainer {
 	fn drop(&mut self) {
 		if !std::thread::panicking() {
@@ -529,18 +569,22 @@ impl Drop for Drainer {
 }
 
 /// Stops a job whose batch panicked, so nothing waits for it forever.
+#[cfg(native)]
 struct Running<'a>(&'a Shared);
 
+#[cfg(native)]
 impl Drop for Running<'_> {
 	fn drop(&mut self) {
 		if std::thread::panicking() {
 			let mut state = self.0.state.lock();
 			state.busy = false;
-			state.exit(&self.0.idle);
+			state.exit();
+			self.0.idle.notify_all();
 		}
 	}
 }
 
+#[cfg(native)]
 thread_local! {
 	/// The jobs started on this thread, for [`wait_all`].
 	static JOBS: RefCell<Vec<Weak<Shared>>> = const { RefCell::new(Vec::new()) };
@@ -549,6 +593,7 @@ thread_local! {
 /// Blocks until every live job started on this thread has highlighted all
 /// its queued input; whether any still has its [`Job`] handle (its owner has
 /// spans to pull).
+#[cfg(native)]
 pub fn wait_all() -> bool {
 	let jobs: Vec<Arc<Shared>> = JOBS.with_borrow_mut(|jobs| {
 		jobs.retain(|job| job.strong_count() > 0);
@@ -602,6 +647,7 @@ impl Job {
 				queued: false,
 				exited: false,
 			}),
+			#[cfg(native)]
 			idle: Condvar::new(),
 			engine: Mutex::new(Engine {
 				grammar,
@@ -612,6 +658,7 @@ impl Job {
 			}),
 			wake,
 		});
+		#[cfg(native)]
 		JOBS.with_borrow_mut(|jobs| jobs.push(Arc::downgrade(&shared)));
 		Self { shared, seen: Default::default() }
 	}
@@ -686,7 +733,84 @@ impl Drop for Job {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, wasm))]
+mod web_tests {
+	use wasm_bindgen_test::wasm_bindgen_test;
+
+	use super::*;
+	use crate::{Token, web};
+
+	fn token_at(spans: &Spans, row: &str, part: &str) -> Option<Token> {
+		let byte = row.find(part).expect("token text");
+		assert!(
+			spans
+				.iter()
+				.all(|(_, r)| row.is_char_boundary(r.start) && row.is_char_boundary(r.end))
+		);
+		spans
+			.iter()
+			.find(|(_, r)| r.contains(&byte))
+			.map(|(token, _)| *token)
+	}
+
+	#[wasm_bindgen_test]
+	fn typescript_streams_preserve_context_until_a_reset() {
+		let mut job = Job::start(Grammar::Path(String::from("src/one.ts")), Wake::Noop);
+		let comment = "é🦀 still inside";
+		let code = "const café = \"🍵\";";
+		job.push(0, Arc::from([String::from("/* Open"), String::from(comment)]));
+		job.reset(0);
+		job.push(0, Arc::from([String::from(code)]));
+		// The second diff side starts in code regardless of the first side's
+		// comment.
+		let source = Arc::from(format!("header\n{code}\nunrelated"));
+		job.push_source(1, source, Arc::from([7..7 + code.len()]));
+
+		web::drain();
+		assert!(job.sync());
+		assert_eq!(token_at(job.spans(0, 1).unwrap(), comment, "🦀"), Some(Token::Comment));
+		for (stream, row) in [(0, 2), (1, 0)] {
+			let spans = job.spans(stream, row).unwrap();
+			assert_eq!(token_at(spans, code, "const"), Some(Token::Keyword));
+			assert_eq!(token_at(spans, code, "🍵"), Some(Token::String));
+		}
+	}
+
+	#[wasm_bindgen_test]
+	fn rust_checkpoint_resumes_the_comment_state() {
+		let grammar = Grammar::Name(String::from("rust"));
+		let mut initial = Job::resumable(grammar.clone(), Wake::Noop, None);
+		initial.push(0, Arc::from([String::from("let n = 2;"), String::from("/* Open")]));
+		web::drain();
+		assert!(initial.sync());
+		let mut marks = Checkpoints::default();
+		marks.pull(&initial);
+		let mark = marks.rewind(2).unwrap();
+		assert_eq!(mark.line(), 2);
+
+		let in_comment = "é🦀 still inside";
+		let after = "*/ let n = 7;";
+		let mut resumed = Job::resumable(grammar, Wake::Noop, Some(mark));
+		resumed.push(0, Arc::from([String::from(in_comment), String::from(after)]));
+		web::drain();
+		assert!(resumed.sync());
+		assert_eq!(token_at(resumed.spans(0, 2).unwrap(), in_comment, "🦀"), Some(Token::Comment));
+		assert_eq!(token_at(resumed.spans(0, 3).unwrap(), after, "let"), Some(Token::Keyword));
+		assert_eq!(token_at(resumed.spans(0, 3).unwrap(), after, "7"), Some(Token::Number));
+	}
+
+	#[wasm_bindgen_test]
+	fn an_unknown_grammar_leaves_the_job_plain() {
+		let mut job = Job::start(Grammar::Name(String::from("not-a-language")), Wake::Noop);
+		job.push(0, Arc::from([String::from("const n = 7;")]));
+		web::drain();
+		assert!(!job.pending());
+		assert!(!job.sync());
+		assert!(job.spans(0, 0).is_none());
+	}
+}
+
+#[cfg(all(test, native))]
 mod tests {
 	use std::{
 		sync::atomic::{AtomicUsize, Ordering},

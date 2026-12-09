@@ -593,18 +593,10 @@ sha2 = "0.11.1"
 # stencil-net: SHAKE256, which derives a hybrid node key's parts from its
 # master seed (ml-dsa's version).
 shake = { version = "0.1.0", default-features = false }
-# stencil-kit's syntax highlighting (pi's highlighter): syntect's grammars on
-# Oniguruma, not fancy-regex — compiled grammar regexes are ~5x smaller and
-# faster (TS+TSX warm: 29 vs 149 MB RSS; a 16.8k-line .d.ts highlights in 226
-# vs 1166 ms). `dump-create` and `yaml-load` are for its build script, which
-# links the vendored grammars into bat's set (`two-face`); enabled here for
-# both sides so the script and the runtime share one syntect build.
-syntect = { version = "5.3", default-features = false, features = [
-	"default-themes",
-	"dump-create",
-	"regex-onig",
-	"yaml-load",
-] }
+# stencil-highlight selects Oniguruma on native (faster and much smaller
+# compiled regexes) and fancy-regex on wasm. Native and the grammar compiler
+# share features so they use the same syntect build.
+syntect = { version = "5.3", default-features = false, features = ["parsing"] }
 # Match harfrust's read-fonts version so read-fonts compiles once.
 skrifa = "0.44.0"
 # stencil-procs: processes, CPU and memory totals and per-process disk I/O; no
@@ -628,10 +620,9 @@ tempfile = "3"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
 tiny-skia-path = "0.12.0"
-# stencil-kit's build script: bat's curated grammar set (220 grammars, syntect's
-# defaults among them) precompiled for syntect 5.3 on Oniguruma, the base kit's
-# vendored grammars link into.
-two-face = { version = "0.5.2", default-features = false, features = ["syntect-onig"] }
+# stencil-highlight: bat's curated grammar set, with dumps validated for each
+# of syntect's regex backends.
+two-face = { version = "0.5.2", default-features = false }
 # Diagnostics: every crate logs and marks profiling spans through this facade
 # (conventions in `stencil-trace`'s crate docs); no compile-time level caps,
 # so a release build can still record a profile. A disabled callsite costs one
@@ -702,6 +693,7 @@ url = "2.5.8"
 # the locked version.
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3.79"
 # stencil-platform (Linux): the Wayland client on the system libwayland,
 # loaded at run time (`dlopen`: no pkg-config or link-time library), so
 # Vulkan and EGL present through its `wl_display`; the cursor theme loader;

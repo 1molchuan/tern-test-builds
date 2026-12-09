@@ -2,30 +2,25 @@
 //! visible spans across edits and remounts; [`fill`] is the one-shot form.
 //! [`settle`] lets offscreen captures wait for pending spans to land.
 
-#[cfg(native)]
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-#[cfg(native)]
-use stencil_ui::Tag;
-use stencil_ui::{HasUi, NodeId, Ui};
+use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
-use super::Grammar;
 #[cfg(native)]
-use super::{Job, Spans, job};
+use super::job;
+use super::{Grammar, Job, Spans};
 
 /// Retained highlighting for a code block whose text or mounted rows change.
 /// Unchanged text keeps its colors while new spans are computed off-thread.
 #[derive(Default)]
 pub struct Fill {
-	#[cfg(native)]
 	state: Rc<RefCell<State>>,
 }
 
 impl Fill {
 	/// Highlights `lines` as one text, restoring cached colors immediately.
 	/// Each target already shows its plain text; removed targets are skipped.
-	/// Changing the grammar discards the cache. On wasm32 lines stay plain.
-	#[cfg(native)]
+	/// Changing the grammar discards the cache.
 	pub fn set<A: HasUi>(&mut self, ui: &mut Ui<A>, grammar: Grammar, lines: Vec<(NodeId, String)>) {
 		let mut s = self.state.borrow_mut();
 		let same_grammar = s.grammar.as_ref() == Some(&grammar);
@@ -82,21 +77,11 @@ impl Fill {
 			schedule(ui, Rc::clone(&self.state), s.epoch);
 		}
 	}
-
-	/// Leaves mounted lines plain on wasm32, which has no highlighter.
-	#[cfg(wasm)]
-	pub fn set<A: HasUi>(
-		&mut self,
-		_ui: &mut Ui<A>,
-		_grammar: Grammar,
-		_lines: Vec<(NodeId, String)>,
-	) {
-	}
 }
 
 /// Highlights mounted plain `lines` in the background (one-shot [`Fill`]).
 /// Lines share parser state, so multiline constructs color correctly.
-/// Removed elements are skipped; on wasm32 the lines stay plain.
+/// Removed elements are skipped.
 ///
 /// # Example
 /// ```ignore
@@ -114,7 +99,7 @@ pub fn settle() -> bool {
 	job::wait_all()
 }
 
-/// Nothing to wait for: wasm32 has no highlighter.
+/// Browser work is driven by animation frames, not blocking captures.
 #[cfg(wasm)]
 pub const fn settle() -> bool {
 	false
@@ -131,14 +116,13 @@ pub fn settle_trackers() -> bool {
 	super::tracker::settle()
 }
 
-/// Nothing to wait for: wasm32 has no highlighter.
+/// Browser work is driven by animation frames, not blocking captures.
 #[cfg(wasm)]
 pub const fn settle_trackers() -> bool {
 	false
 }
 
 /// Current source, its cached colors and the job replacing them.
-#[cfg(native)]
 #[derive(Default)]
 struct State {
 	grammar:  Option<Grammar>,
@@ -152,7 +136,6 @@ struct State {
 }
 
 /// Polls only the generation this callback was scheduled for.
-#[cfg(native)]
 fn schedule<A: HasUi>(ui: &mut Ui<A>, state: Rc<RefCell<State>>, epoch: u64) {
 	ui.after(0.0, move |app: &mut A| {
 		if step(app.ui(), &mut state.borrow_mut(), epoch) {
@@ -163,7 +146,6 @@ fn schedule<A: HasUi>(ui: &mut Ui<A>, state: Rc<RefCell<State>>, epoch: u64) {
 
 /// Applies new colors without repainting unchanged spans; drops finished
 /// jobs and jobs whose targets disappeared.
-#[cfg(native)]
 fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
 	if s.epoch != epoch {
 		return false;
@@ -192,7 +174,6 @@ fn step<A: HasUi>(ui: &mut Ui<A>, s: &mut State, epoch: u64) -> bool {
 
 /// Replaces a line with plain and token runs, including a return to plain
 /// text when a grammar or an earlier line changed its syntax context.
-#[cfg(native)]
 fn apply<A: HasUi>(ui: &mut Ui<A>, node: NodeId, line: &str, spans: &Spans) {
 	if !ui.contains(node) {
 		return;

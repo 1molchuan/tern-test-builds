@@ -5,7 +5,7 @@
 //! syntect's own defaults dump (each grammar's contexts decompress on its
 //! first use) instead of parsing YAML and relinking every grammar on the
 //! first highlight. A vendored grammar that fails to load fails the build.
-//! wasm32 has no grammar engine and skips this.
+//! wasm32 instead loads two-face's pack validated for fancy-regex.
 //!
 //! bat's grammars keep their places: they are already linked to each other
 //! by index, so their embeds stay bat's. The vendored ones come after them
