@@ -155,11 +155,11 @@ pub struct Views {
 	fit_key:       Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
 	told:          Option<(u16, (u32, u32), bool)>,
-	/// What the program was last told of its checkout: the live surface's
-	/// handle and whether the window reads and shows it (the `checkout`
-	/// event). The handle, not the wire id: a program restarted in the pane
-	/// opens a surface under the same id (omp's first is always `s:1`) and
-	/// must hear it again.
+	/// What the program was last told of its checkout, when this window
+	/// tells it itself: the live surface's handle and whether the window
+	/// reads and shows it (the `checkout` event). The handle, not the wire
+	/// id: a program restarted in the pane opens a surface under the same id
+	/// (omp's first is always `s:1`) and must hear it again.
 	checkout_told: Option<(SurfaceId, bool)>,
 	/// Continuous motion or pending fits from the last [`Views::tick`].
 	/// Frames drawn meanwhile run the app ([`Views::frame_pending`]).
@@ -1210,12 +1210,18 @@ impl Views {
 		}
 		// The program hears whether the window reads and shows its checkout:
 		// while it does, the program's own git and pull-request reads stand
-		// down, and they come back when it stops.
-		if let Some(live) = screen.surfaces().live()
-			&& self.checkout_told != Some((live.key(), checkout))
-		{
-			self.checkout_told = Some((live.key(), checkout));
-			events.push(json!({"ev": "checkout", "sf": live.id(), "shown": checkout}));
+		// down, and they come back when it stops. A daemon showing the pane
+		// in several windows tells it what the window its sizes come from
+		// says, else this window tells it.
+		if let Some(live) = screen.surfaces().live() {
+			let told = Some((live.key(), checkout));
+			let sf = (self.checkout_told != told).then(|| live.id().to_owned());
+			self.checkout_told = told;
+			if !term.tell_checkout(checkout)
+				&& let Some(sf) = sf
+			{
+				events.push(json!({"ev": "checkout", "sf": sf, "shown": checkout}));
+			}
 		}
 		if !typed.is_empty() {
 			term.write(typed.as_bytes());

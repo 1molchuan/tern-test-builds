@@ -79,7 +79,7 @@ use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
 	CellSize, Inbox, MouseEvent, PromptStyle, RelayedBlob, RelayedImage, ShellIntegration,
-	ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, Tee, Terminal,
+	ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, SurfaceId, Tee, Terminal,
 };
 
 use super::{
@@ -1015,6 +1015,7 @@ impl Daemon {
 				focused:    None,
 				sizing:     HashMap::new(),
 				unseen:     stencil_hash::HashSet::default(),
+				checkouts:  stencil_hash::HashMap::default(),
 				every:      0,
 				order:      Vec::new(),
 			},
@@ -1747,6 +1748,17 @@ impl Daemon {
 		if relist {
 			self.sync_panes();
 		}
+		// A surface opened or closed since its program last heard of its
+		// checkout (omp started again): the program hears it again.
+		if !shadow
+			&& let Some(&(told, _)) = self.windows.checkouts.get(&id)
+			&& self
+				.panes
+				.get(&id)
+				.is_some_and(|p| p.term.screen().surfaces().live().map(|s| s.key()) != told)
+		{
+			self.tell_checkout(id);
+		}
 		// A prompt printed right after the echo went off. It is the last
 		// thing the program prints before it waits, so while more output is
 		// on its way (whose batch asks again) the terminal isn't asked: a
@@ -2310,7 +2322,8 @@ impl Daemon {
 				let holder = match self.windows.sizing.get(&window).copied() {
 					Some(holder) => holder,
 					None if !script => {
-						self.windows.sizing.insert(window, from);
+						self.windows.sizing.insert(window.clone(), from);
+						self.tell_checkouts(&window);
 						from
 					},
 					None => from,
@@ -2458,6 +2471,15 @@ impl Daemon {
 					client.view.said = true;
 				}
 				self.tell_sight();
+			},
+			Request::Checkout { pane, shown } => {
+				if !self.panes.contains_key(&pane) {
+					return;
+				}
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.view.say_checkout(pane, shown);
+				}
+				self.tell_checkout(pane);
 			},
 			Request::Attention { on } => self.follow_attention(from, on, Instant::now()),
 			#[cfg(hosts)]
@@ -3638,6 +3660,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Sync { .. } => "sync",
 		Request::HistoryPage { .. } => "history_page",
 		Request::Shown { .. } => "shown",
+		Request::Checkout { .. } => "checkout",
 		Request::Attention { .. } => "attention",
 		Request::Shutdown { .. } => "shutdown",
 		Request::Show { .. } => "show",

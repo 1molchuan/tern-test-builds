@@ -1725,6 +1725,34 @@ fn scrollback_pages_come_as_the_window_needs_them() {
 }
 
 #[test]
+fn a_reconnected_daemon_hears_each_checkout_word_again_and_an_old_one_none() {
+	let checkouts = |sent: &Mutex<Vec<Request>>| -> Vec<Request> {
+		drain(sent)
+			.into_iter()
+			.filter(|request| matches!(request, Request::Checkout { .. }))
+			.collect()
+	};
+	let said = |shown| Request::Checkout { pane: 7, shown };
+	let (client, sent) = recording(wire::CHECKOUT_LEVEL, None);
+	let mut link = PaneLink { pane: 7, shared: Arc::clone(&client.shared) };
+	assert!(link.tell_checkout(true));
+	assert!(link.tell_checkout(true));
+	assert_eq!(checkouts(&sent), [said(true)], "once per change");
+	assert!(link.tell_checkout(false));
+	client.shared.welcomed(2, wire::CHECKOUT_LEVEL, None);
+	assert_eq!(checkouts(&sent), [said(false), said(false)], "again after a reconnect");
+
+	// An old daemon hears none: the window tells the program itself, until
+	// the link reaches an upgraded daemon.
+	let (old, sent) = recording(wire::CHECKOUT_LEVEL - 1, None);
+	let mut link = PaneLink { pane: 7, shared: Arc::clone(&old.shared) };
+	assert!(!link.tell_checkout(true));
+	assert_eq!(checkouts(&sent), none());
+	old.shared.welcomed(2, wire::CHECKOUT_LEVEL, None);
+	assert_eq!(checkouts(&sent), [said(true)]);
+}
+
+#[test]
 fn a_daemon_before_pushes_is_asked_nothing_and_a_reconnected_link_says_again_it_is_away() {
 	let grant = PushGrant {
 		gateway:  String::from("https://push.stencil.so"),

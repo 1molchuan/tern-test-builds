@@ -561,6 +561,14 @@ message Request {
   message Shown {
     repeated uint64 panes = 1;
   }
+  // Whether this window reads pane `pane`'s checkout and shows it itself
+  // (level 74): the daemon tells the pane's live surface (TSP `checkout`)
+  // what the window whose sizes apply said last, and windows send no
+  // `checkout` of their own.
+  message Checkout {
+    uint64 pane = 1;
+    bool shown = 2;
+  }
   // Replace the daemon with the build at `exe`, handing it every running
   // program with its screen and scrollback (`Handoff`): nothing ends. In
   // place (Unix `exec`), or with `successor` set through a daemon process
@@ -940,6 +948,8 @@ message Request {
     Record record = 76;
     // Level 69.
     PluginLocale plugin_locale = 77;
+    // Level 74.
+    Checkout checkout = 78;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;

@@ -560,6 +560,15 @@ pub enum Request {
 		/// The panes.
 		panes: Vec<u64>,
 	},
+	/// Whether this window reads pane `pane`'s checkout and shows it itself
+	/// ([`CHECKOUT_LEVEL`]): the pane's live surface hears (TSP `checkout`)
+	/// what the window whose sizes apply said last.
+	Checkout {
+		/// The pane.
+		pane:  u64,
+		/// It reads and shows the checkout.
+		shown: bool,
+	},
 	/// Whether this client follows what the daemon's panes ask of their
 	/// user ([`ATTENTION_LEVEL`]): a [`Reply::Attention`] at once, then one
 	/// after each change, the changes of a quarter second in one.

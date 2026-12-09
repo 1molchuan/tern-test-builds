@@ -203,6 +203,7 @@ impl From<&Request> for pb::Request {
 				Kind::HistoryPage(request::HistoryPage { pane, before, max, generation })
 			},
 			Request::Shown { panes } => Kind::Shown(request::Shown { panes: panes.clone() }),
+			&Request::Checkout { pane, shown } => Kind::Checkout(request::Checkout { pane, shown }),
 			&Request::Attention { on } => Kind::Attention(request::Attention { on }),
 			&Request::Shutdown { id, confirmed } => {
 				Kind::Shutdown(request::Shutdown { id, confirmed })
@@ -410,6 +411,7 @@ impl TryFrom<pb::Request> for Request {
 				generation: m.generation,
 			},
 			Kind::Shown(m) => Self::Shown { panes: m.panes },
+			Kind::Checkout(m) => Self::Checkout { pane: m.pane, shown: m.shown },
 			Kind::Attention(m) => Self::Attention { on: m.on },
 			Kind::Shutdown(m) => Self::Shutdown { id: m.id, confirmed: m.confirmed },
 			Kind::Show(m) => Self::Show { id: m.id, what: show_of(m.what)? },

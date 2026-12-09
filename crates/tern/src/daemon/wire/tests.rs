@@ -322,6 +322,8 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Blobs { pane: 7, ids: Vec::new() },
 		Request::TmuxWindow { pane: 7, window: 3 },
 		Request::TmuxPane { pane: 9 },
+		Request::Checkout { pane: 7, shown: true },
+		Request::Checkout { pane: u64::MAX, shown: false },
 		Request::Attention { on: true },
 		Request::Attention { on: false },
 		Request::Shutdown { id: 6, confirmed: false },

@@ -150,13 +150,17 @@ use super::*;
 /// listed codecs.
 /// 73: windows draw omp's job lines (the surface feature `jobs`), which
 /// daemons leave out while a window below [`JOB_LINES_LEVEL`] is attached.
+/// 74: the daemon tells a pane's live surface whether the window whose
+/// sizes apply reads its checkout and shows it itself (TSP `checkout`),
+/// from what windows say ([`Request::Checkout`]), so windows send none
+/// ([`CHECKOUT_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 73;
+pub const VERSION: u32 = 74;
 
 /// The first level whose windows draw omp's job lines (the surface feature
 /// `jobs`, a `col` with role `omp.hud.jobs` in a surface's dock).
@@ -479,6 +483,17 @@ pub const LATE_SNAPSHOTS: u32 = 37;
 /// window below it never says it hides anything, so while one is attached every
 /// pane counts as shown.
 pub const SURFACE_SIGHT_LEVEL: u32 = 68;
+
+/// The first level whose daemons tell a pane's live surface whether the
+/// window whose sizes apply reads its checkout and shows it itself (TSP
+/// `checkout`).
+///
+/// They tell it from the windows' [`Request::Checkout`], following the
+/// sizes, so the program draws its bar for the window it is laid out for:
+/// a phone (which shows no checkout) and a computer's window showing the
+/// same omp chat no longer overrule each other, the last to draw it
+/// winning. A holder below it tells its programs itself.
+pub const CHECKOUT_LEVEL: u32 = 74;
 
 /// The first level whose daemons resize a pane's live surface.
 ///

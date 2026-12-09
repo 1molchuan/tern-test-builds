@@ -62,6 +62,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Pictures on swipe deck cards show whole instead of cropped: the card takes the picture's shape
+- omp's composer bar no longer shows the branch twice on your computer after the chat was open on your phone
 
 #### iOS & Android
 

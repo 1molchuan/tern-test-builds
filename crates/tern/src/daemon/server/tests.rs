@@ -3450,16 +3450,24 @@ impl stencil_term::Link for Typed {
 	fn clear(&mut self) {}
 }
 
-/// The feature lists of the `features` events written to a program
-/// since the last call.
-fn features_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<Vec<String>> {
+/// The TSP events named `ev` written to a program since the last call
+/// (the others written meanwhile are dropped).
+fn events_told(typed: &flume::Receiver<Vec<u8>>, ev: &str) -> Vec<serde_json::Value> {
 	let written: Vec<u8> = typed.try_iter().flatten().collect();
 	String::from_utf8_lossy(&written)
 		.split("\x1b_tsp;e;")
 		.skip(1)
 		.filter_map(|event| event.split("\x1b\\").next())
 		.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-		.filter(|event| event["ev"] == "features")
+		.filter(|event| event["ev"] == ev)
+		.collect()
+}
+
+/// The feature lists of the `features` events written to a program
+/// since the last call.
+fn features_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<Vec<String>> {
+	events_told(typed, "features")
+		.into_iter()
 		.map(|event| {
 			event["features"]
 				.as_array()
@@ -3617,15 +3625,78 @@ fn a_window_too_old_for_job_lines_takes_them_from_programs_while_attached() {
 /// The `visible` of each `visible` event written to a program since the
 /// last call.
 fn sight_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<bool> {
-	let written: Vec<u8> = typed.try_iter().flatten().collect();
-	String::from_utf8_lossy(&written)
-		.split("\x1b_tsp;e;")
-		.skip(1)
-		.filter_map(|event| event.split("\x1b\\").next())
-		.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-		.filter(|event| event["ev"] == "visible")
+	events_told(typed, "visible")
+		.iter()
 		.filter_map(|event| event["visible"].as_bool())
 		.collect()
+}
+
+/// The `shown` of each `checkout` event written to a program since the
+/// last call.
+fn checkout_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<bool> {
+	events_told(typed, "checkout")
+		.iter()
+		.filter_map(|event| event["shown"].as_bool())
+		.collect()
+}
+
+#[test]
+fn a_program_hears_the_checkout_word_of_the_window_its_sizes_come_from() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	let screen = stencil_term::Screen::with_config(80, 24, config);
+	p.term = Terminal::remote(screen, Typed(tx), &inbox);
+	let _desk = welcomed(&mut daemon, 1);
+	let _phone = welcomed(&mut daemon, 2);
+	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+	let size = |daemon: &mut Daemon, id: u64| {
+		daemon.note(Note::Request(id, Request::Resize {
+			pane:   7,
+			cols:   80,
+			rows:   24,
+			width:  800,
+			height: 480,
+		}));
+	};
+	let say = |daemon: &mut Daemon, id: u64, shown: bool| {
+		daemon.note(Note::Request(id, Request::Checkout { pane: 7, shown }));
+	};
+	// The desk sized the pane first: its word goes, not the phone's.
+	size(&mut daemon, 1);
+	size(&mut daemon, 2);
+	say(&mut daemon, 1, true);
+	say(&mut daemon, 2, false);
+	assert_eq!(checkout_told(&typed), [true]);
+	say(&mut daemon, 1, true);
+	assert!(checkout_told(&typed).is_empty(), "told once");
+	// The user works on the phone: its sizes and its word apply.
+	daemon.note(Note::Request(2, Request::Focus));
+	assert_eq!(checkout_told(&typed), [false], "the phone took the sizes");
+	// The phone leaves: the desk takes the sizes back, and the program hears
+	// its word without the desk saying it again.
+	daemon.note(Note::Gone(2));
+	assert_eq!(checkout_told(&typed), [true], "the phone left");
+	// omp starts again: its new surface hears it.
+	written(
+		&mut daemon,
+		7,
+		b"\x1b_tsp;x;{\"id\":\"s1\"}\x1b\\\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\",
+	);
+	assert_eq!(checkout_told(&typed), [true], "a new surface");
+	written(&mut daemon, 7, b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\");
+	assert!(checkout_told(&typed).is_empty(), "a frame changes nothing");
+	// A window below the checkout level tells its programs itself: holding
+	// the sizes, it has no say here.
+	let _old = hello_at(&mut daemon, 3, wire::CHECKOUT_LEVEL - 1);
+	size(&mut daemon, 3);
+	say(&mut daemon, 3, false);
+	daemon.note(Note::Request(3, Request::Focus));
+	assert!(checkout_told(&typed).is_empty(), "an old window holds the sizes");
 }
 
 #[test]

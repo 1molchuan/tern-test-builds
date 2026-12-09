@@ -338,7 +338,10 @@
 //! another window of its key takes over). The daemon tells a pane's live
 //! surface each width it applies (TSP `resize`), and windows send none of
 //! their own ([`wire::SURFACE_SIZE_LEVEL`]), so a program shown in several
-//! windows hears one width.
+//! windows hears one width. It hears the same window's word on its checkout
+//! (TSP `checkout`: whether the window shows the branch itself), which each
+//! window says per pane ([`Request::Checkout`](wire::Request::Checkout),
+//! [`wire::CHECKOUT_LEVEL`]).
 //!
 //! Windows also list directories on the daemon's machine
 //! ([`Request::ListDir`](wire::Request::ListDir), answered in

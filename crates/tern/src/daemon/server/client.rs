@@ -172,19 +172,23 @@ struct Viewed {
 	/// The size it last asked for the pane (cols, rows, pixel width and
 	/// height), applied or not: the pane takes it when its sizes come to
 	/// apply ([`Daemon::take_sizes`]).
-	size:   Option<(u16, u16, u16, u16)>,
+	size:     Option<(u16, u16, u16, u16)>,
 	/// It brought the pane's mirror into sync ([`Request::Sync`]), if it
 	/// pulls its screens ([`Client::pulls`]): only synced panes reach it.
-	synced: bool,
+	synced:   bool,
 	/// Flow control for a [`wire::CREDIT_LEVEL`] window: unacknowledged
 	/// bytes and whether delivery waits for credit or outbox headroom.
-	flow:   Option<PaneFlow>,
+	flow:     Option<PaneFlow>,
+	/// Whether it reads the pane's checkout and shows it itself, as it last
+	/// said ([`Request::Checkout`]); `None`: it never said.
+	checkout: Option<bool>,
 }
 
 impl Viewed {
-	/// Holds nothing: no size, not in sync, no flow.
+	/// Holds nothing: no size, not in sync, no flow, nothing said of its
+	/// checkout.
 	const fn is_empty(&self) -> bool {
-		self.size.is_none() && !self.synced && self.flow.is_none()
+		self.size.is_none() && !self.synced && self.flow.is_none() && self.checkout.is_none()
 	}
 }
 
@@ -200,6 +204,18 @@ impl View {
 			.panes
 			.iter()
 			.filter_map(|(&pane, viewed)| Some((pane, viewed.size?)))
+	}
+
+	/// Records whether this window reads `pane`'s checkout and shows it
+	/// itself ([`Request::Checkout`]).
+	pub(super) fn say_checkout(&mut self, pane: u64, shown: bool) {
+		self.panes.entry(pane).or_default().checkout = Some(shown);
+	}
+
+	/// Whether it reads `pane`'s checkout and shows it itself, as it last
+	/// said; `None`: it never said.
+	pub(super) fn checkout(&self, pane: u64) -> Option<bool> {
+		self.panes.get(&pane)?.checkout
 	}
 
 	/// Whether it asked a size for any pane.

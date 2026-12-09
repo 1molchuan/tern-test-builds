@@ -29,6 +29,10 @@ pub(super) struct Windows {
 	/// The panes no window shows, their programs told so (TSP `visible`,
 	/// [`Daemon::tell_sight`]).
 	pub(super) unseen:     stencil_hash::HashSet<u64>,
+	/// What each pane's live surface last heard of its checkout (TSP
+	/// `checkout`, [`Daemon::tell_checkout`]): the surface (`None`: none
+	/// was live) and whether the window whose sizes apply shows it.
+	pub(super) checkouts:  stencil_hash::HashMap<u64, (Option<SurfaceId>, bool)>,
 	/// The revision of every window key's structures together, as windows
 	/// showing every window hold them ([`Daemon::every_layout`]): the last
 	/// one a window key's structure got, or a later one when one went or
@@ -721,6 +725,60 @@ impl Daemon {
 		for (pane, size) in sizes {
 			self.resize_pane(pane, size);
 		}
+		self.tell_checkouts(window);
+	}
+
+	/// [`Daemon::tell_checkout`] for each pane of window key `window`: a
+	/// window took its sizes.
+	pub(super) fn tell_checkouts(&mut self, window: &str) {
+		let panes: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| p.window == window)
+			.map(|(&id, _)| id)
+			.collect();
+		for pane in panes {
+			self.tell_checkout(pane);
+		}
+	}
+
+	/// Tells pane `pane`'s live surface whether the window whose sizes apply
+	/// to it reads its checkout and shows it itself (TSP `checkout`), as
+	/// that window last said ([`Request::Checkout`]), where that or the
+	/// surface changed since its program last heard. A holder that said
+	/// nothing yet, or that tells its programs itself (below
+	/// [`wire::CHECKOUT_LEVEL`]), has no say: the program keeps what it
+	/// heard.
+	pub(super) fn tell_checkout(&mut self, pane: u64) {
+		let Some(shown) = self.checkout_of(pane) else {
+			return;
+		};
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		let live = p.term.screen().surfaces().live();
+		let told = (live.map(|s| s.key()), shown);
+		if self.windows.checkouts.get(&pane) == Some(&told) {
+			return;
+		}
+		let sf = live.map(|s| s.id().to_owned());
+		self.windows.checkouts.insert(pane, told);
+		if let Some(sf) = sf {
+			let event = serde_json::json!({"ev": "checkout", "sf": sf, "shown": shown});
+			p.term.respond(|s| s.surface_event(&event));
+		}
+	}
+
+	/// What the window whose sizes apply to pane `pane` last said of its
+	/// checkout; `None` while no window holds them, or the holder has no say
+	/// ([`Daemon::tell_checkout`]).
+	fn checkout_of(&self, pane: u64) -> Option<bool> {
+		let holder = self.windows.sizing.get(&self.panes.get(&pane)?.window)?;
+		let client = self
+			.clients
+			.get(holder)
+			.filter(|c| c.conn.version >= wire::CHECKOUT_LEVEL)?;
+		client.view.checkout(pane)
 	}
 
 	/// Client `id` left: another window of each key whose sizes it held

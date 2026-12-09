@@ -183,6 +183,9 @@ pub(super) struct PaneState {
 	pub(super) exit:     Option<i32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
 	pub(super) size:     Option<(u16, u16, u16, u16)>,
+	/// Whether this window reads its checkout and shows it itself, as it
+	/// last said ([`PaneLink::tell_checkout`]).
+	pub(super) checkout: Option<bool>,
 	/// What the daemon's prompt engine sent for it since the session last
 	/// took it ([`Client::take_prompt`]) or its screen came.
 	pub(super) prompt:   Option<PromptNews>,
@@ -373,13 +376,34 @@ impl Shared {
 
 	/// Notes the connection id, the daemon's protocol level and its
 	/// machine's room a welcome gave (a reconnected link gets a new id, and
-	/// may reach another build).
+	/// may reach another build), and says again what the window said of its
+	/// panes' checkouts.
 	pub(in crate::daemon) fn welcomed(&self, conn: u64, version: u32, room: Option<Room>) {
 		self.meta.conn.store(conn, Ordering::Relaxed);
 		self.meta.level.store(version, Ordering::Relaxed);
 		self.session.lock().room = room;
 		self.schedule(|pull, out| pull.welcomed(version, out));
+		self.tell_checkouts();
 		self.mark(Source::All);
+	}
+
+	/// Says again what this window said of its panes' checkouts
+	/// ([`PaneLink::tell_checkout`]) to a daemon that tells their programs
+	/// ([`wire::CHECKOUT_LEVEL`]): a reconnected link's knows none of it.
+	fn tell_checkouts(&self) {
+		if self.level() < wire::CHECKOUT_LEVEL {
+			return;
+		}
+		let said: Vec<(u64, bool)> = self
+			.panes
+			.lock()
+			.map
+			.iter()
+			.filter_map(|(&pane, state)| Some((pane, state.checkout?)))
+			.collect();
+		for (pane, shown) in said {
+			self.send(&Request::Checkout { pane, shown });
+		}
 	}
 
 	/// Sends a request.
@@ -1353,6 +1377,31 @@ impl Link for PaneLink {
 	/// the size it gives the program, whichever window's that is.
 	fn sizes_surfaces(&self) -> bool {
 		self.shared.level() >= wire::SURFACE_SIZE_LEVEL
+	}
+
+	/// A daemon at [`wire::CHECKOUT_LEVEL`] tells the program what the
+	/// window whose sizes apply says of its checkout: this one's word goes
+	/// to it when it changed, and again after a reconnect
+	/// ([`Shared::welcomed`]).
+	fn tell_checkout(&mut self, shown: bool) -> bool {
+		let said = self
+			.shared
+			.panes
+			.lock()
+			.map
+			.entry(self.pane)
+			.or_default()
+			.checkout
+			.replace(shown);
+		if self.shared.level() < wire::CHECKOUT_LEVEL {
+			return false;
+		}
+		if said != Some(shown) {
+			self
+				.shared
+				.send(&Request::Checkout { pane: self.pane, shown });
+		}
+		true
 	}
 
 	/// A daemon at [`wire::SURFACE_SIGHT_LEVEL`] tells the program whether

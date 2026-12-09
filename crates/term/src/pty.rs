@@ -286,6 +286,14 @@ pub trait Link: Send {
 	fn sight(&self) -> Sight {
 		Sight::Window
 	}
+	/// Says whether this window reads the program's checkout and shows it
+	/// itself (TSP `checkout`) to a far end that tells the program what the
+	/// window its sizes come from says: a session daemon showing the pane
+	/// in several windows ([`Terminal::tell_checkout`]). False when it
+	/// leaves that to the window, which tells the program itself.
+	fn tell_checkout(&mut self, _shown: bool) -> bool {
+		false
+	}
 }
 
 /// Who tells a program's live surface whether anyone sees its pane (TSP
@@ -1013,6 +1021,19 @@ impl Terminal {
 			Backend::Remote { link, .. } => link.sight(),
 			#[cfg(native)]
 			Backend::Pty(_) => Sight::Window,
+		}
+	}
+
+	/// Says whether this window reads the program's checkout and shows it
+	/// itself (TSP `checkout`) to the far end, when it decides what the
+	/// program hears of it ([`Link::tell_checkout`]). False for a local
+	/// program or a link that leaves it to the window, which then tells the
+	/// program's live surface itself.
+	pub fn tell_checkout(&mut self, shown: bool) -> bool {
+		match &mut self.backend {
+			Backend::Remote { link, .. } => link.tell_checkout(shown),
+			#[cfg(native)]
+			Backend::Pty(_) => false,
 		}
 	}
 
