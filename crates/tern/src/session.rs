@@ -742,6 +742,40 @@ impl Session {
 		session
 	}
 
+	/// An ephemeral session whose single program is driven by its embedder.
+	#[cfg(wasm)]
+	pub fn embedded(
+		mut settings: Settings,
+		screen: stencil_term::Screen,
+		link: impl stencil_term::Link + 'static,
+		inbox: &stencil_term::Inbox,
+	) -> Self {
+		settings.native_surfaces = true;
+		settings.new_blocks = Default::default();
+		let mut session = Self::new(settings, home_dir(), true);
+		session.fresh = None;
+		session.replace_embedded_screen(screen, link, inbox);
+		session
+	}
+
+	/// Replaces the embedded program and its screen without changing the layout.
+	#[cfg(wasm)]
+	pub fn replace_embedded_screen(
+		&mut self,
+		mut screen: stencil_term::Screen,
+		link: impl stencil_term::Link + 'static,
+		inbox: &stencil_term::Inbox,
+	) {
+		screen.set_theme(self.looks.theme);
+		screen.set_surface_env(self.looks.surfaces);
+		let id = self.focus_id().expect("the embedded program's pane");
+		let cwd = self.home.clone();
+		let pane = self.pane_mut(id).expect("the embedded program's pane");
+		*pane =
+			Pane { term: Some(Terminal::remote(screen, link, inbox)), ..Pane::new(id, cwd, None) };
+		self.touch();
+	}
+
 	/// Shows what the launch asked for: a tab in `cwd` running `command`
 	/// (`None`: what [`Settings::new_blocks`] says) — a path argument, the
 	/// folder a file manager started Tern in, `-e COMMAND`, a folder the

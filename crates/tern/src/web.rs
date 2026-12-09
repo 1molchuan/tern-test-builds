@@ -15,6 +15,7 @@
 //! and every window's sessions of the machine at once rather than the first
 //! window's.
 
+pub mod embed;
 pub mod fonts;
 
 use crate::{
@@ -29,6 +30,7 @@ use crate::{
 /// Connects to the daemon at the page's one argument, its address
 /// (`ws[s]://…/wire?token=…`), and boots Tern over the sessions it keeps
 /// (their screens arrive before this resolves).
+/// With `--surface` or `tsp`, boots a page-driven surface instead.
 ///
 /// # Errors
 /// When the page passed no single address, or the daemon cannot be
@@ -36,6 +38,9 @@ use crate::{
 #[expect(clippy::future_not_send, reason = "the socket is a JS object of the page's thread")]
 #[tracing::instrument(level = "debug", skip_all, name = "web_boot")]
 pub async fn boot(args: Vec<String>) -> Result<Tern, String> {
+	if matches!(args.first().map(String::as_str), Some("--surface" | "tsp")) {
+		return Ok(embed::boot(&args[1..]));
+	}
 	let [url] = args.as_slice() else {
 		return Err(String::from("expected the daemon's address (ws[s]://…/wire?token=…)"));
 	};

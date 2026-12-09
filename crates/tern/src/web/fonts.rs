@@ -1,17 +1,12 @@
-//! The host's installed fonts for the characters the tab's own lack.
+//! On-demand fallback fonts for the characters the tab's built-in faces lack.
 //!
-//! A browser gives wasm none of the fonts installed where it runs, so the
-//! tab has only the faces built into it, and Chinese, Japanese, Korean and
-//! every other script those lack would draw as boxes. The text stack tells
-//! [`Fonts`] of each such character ([`FontSystem::on_missing`]); the
-//! characters one frame needs go to `tern web serve` together as one lookup
-//! (`GET /fonts?chars=…`), which names the installed faces a native window
-//! draws them with. Each face comes from the browser's Cache API when an
-//! earlier visit kept it, else from the server (`GET /fonts/ID`), and is
-//! then kept there under its address without the token: its id is a digest
-//! of its bytes, so a kept face never goes stale. Faces arrive in the
-//! background and wake the window; [`land`] registers them, and the
-//! document and the terminal grids shape their text again
+//! The text stack reports missing characters ([`FontSystem::on_missing`]).
+//! When attached to `tern web serve`, the tab batches them into lookups
+//! (`GET /fonts?chars=…`) for the host's installed fonts, caching faces by
+//! their digest without the token. A standalone canvas instead selects a
+//! pinned public font locally by script; it never sends the characters.
+//! Faces arrive in the background and wake the document; [`land`] registers
+//! them so the document and terminal grids shape their text again
 //! ([`FontSystem::cascade_generation`]).
 //!
 //! [`FontSystem::on_missing`]: stencil_ui::text::FontSystem::on_missing
@@ -27,11 +22,14 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use stencil_hash::HashSet;
 use stencil_thread::Wake;
+use stencil_ui::text::FaceData;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Cache, Response};
 
 use crate::{profile, view::Tern};
+
+mod public;
 
 /// The Cache API cache keeping the faces between visits.
 const CACHE: &str = "tern-fonts";
@@ -39,14 +37,14 @@ const CACHE: &str = "tern-fonts";
 const BATCH: usize = 256;
 
 /// The tab's font loader, shared with the text stack's missing-character
-/// hook; inert until [`attach`].
+/// hook once a font source is attached.
 #[derive(Clone, Default)]
 pub struct Fonts(Arc<Mutex<State>>);
 
 /// What the loader holds.
 #[derive(Default)]
 struct State {
-	/// The server asked (`None` before [`attach`]).
+	/// The server asked, or `None` for the standalone font catalog.
 	server:    Option<Server>,
 	/// Characters told since the last lookup went out.
 	wanted:    Vec<char>,
@@ -71,7 +69,7 @@ struct Landed {
 	/// The face in the file.
 	index: u32,
 	/// The file.
-	bytes: Vec<u8>,
+	bytes: FaceData,
 }
 
 /// `tern web serve` as the tab reaches it.
@@ -107,10 +105,27 @@ pub fn attach(app: &mut Tern, wire: &str) {
 		tracing::warn!("no server to ask for fonts behind the wire's address");
 		return;
 	};
-	app.web_fonts.0.lock().server = Some(server);
-	follow_settings(app);
+	install(app, Some(server));
+}
+
+/// Uses an explicitly configured daemon or the standalone font catalog.
+pub(super) fn attach_embed(app: &mut Tern, font_url: Option<&str>) {
+	let server = font_url.and_then(Server::behind);
+	if font_url.is_some() && server.is_none() {
+		tracing::warn!("invalid daemon font URL; using standalone fallback fonts");
+	}
+	install(app, server);
+}
+
+fn install(app: &mut Tern, server: Option<Server>) {
 	let fonts = app.web_fonts.clone();
-	app.ui.fonts.on_missing(move |ch| fonts.want(ch));
+	if let Some(server) = server {
+		fonts.0.lock().server = Some(server);
+		follow_settings(app);
+		app.ui.fonts.on_missing(move |ch| fonts.want(ch));
+	} else {
+		app.ui.fonts.on_missing(move |ch| public::want(&fonts, ch));
+	}
 }
 
 /// Takes the font settings' families for the lookups to come (on attach,
@@ -122,7 +137,14 @@ pub fn follow_settings(app: &Tern) {
 
 /// Hands the window's wake to the loader: a face landing wakes it.
 pub fn set_wake(app: &Tern, wake: Wake) {
-	app.web_fonts.0.lock().wake = wake;
+	let ready = {
+		let mut state = app.web_fonts.0.lock();
+		state.wake = wake.clone();
+		!state.landed.is_empty()
+	};
+	if ready {
+		wake.wake();
+	}
 }
 
 /// Registers the faces loaded since the last call; the document and the
@@ -136,7 +158,7 @@ pub fn land(app: &mut Tern) {
 			.fonts
 			.add_fallback_data(&face.id, face.bytes, face.index)
 		{
-			tracing::warn!(id = face.id, %error, "a font of the host does not parse");
+			tracing::warn!(id = face.id, %error, "a fallback font does not parse");
 		}
 	}
 }
@@ -195,11 +217,13 @@ impl Fonts {
 				return;
 			},
 		};
+		self.queue(Landed { id: face.id, index: face.index, bytes: bytes.into() });
+	}
+
+	fn queue(&self, face: Landed) {
 		let wake = {
 			let mut state = self.0.lock();
-			state
-				.landed
-				.push(Landed { id: face.id, index: face.index, bytes });
+			state.landed.push(face);
 			state.wake.clone()
 		};
 		wake.wake();
@@ -207,13 +231,13 @@ impl Fonts {
 }
 
 impl Server {
-	/// The server behind the wire's address `wire`: same host, `http` for
-	/// `ws` and `https` for `wss`, and its token.
-	fn behind(wire: &str) -> Option<Self> {
-		let url = web_sys::Url::new(wire).ok()?;
+	/// The server behind a wire or HTTP address: same host and token,
+	/// switching WebSocket schemes to HTTP.
+	fn behind(address: &str) -> Option<Self> {
+		let url = web_sys::Url::new(address).ok()?;
 		let scheme = match url.protocol().as_str() {
-			"wss:" => "https",
-			"ws:" => "http",
+			"wss:" | "https:" => "https",
+			"ws:" | "http:" => "http",
 			_ => return None,
 		};
 		Some(Self {
@@ -288,9 +312,15 @@ async fn open_cache() -> Option<Cache> {
 
 /// The response the browser's `fetch` gets for `url`, when it is a success.
 async fn fetch(url: &str) -> Result<Response, String> {
-	let window =
-		web_sys::window().ok_or_else(|| stencil_i18n::tr!("cli.web_fonts.no_window").into_owned())?;
-	let response: Response = JsFuture::from(window.fetch_with_str(url))
+	response(browser()?.fetch_with_str(url)).await
+}
+
+fn browser() -> Result<web_sys::Window, String> {
+	web_sys::window().ok_or_else(|| stencil_i18n::tr!("cli.web_fonts.no_window").into_owned())
+}
+
+async fn response(fetch: js_sys::Promise) -> Result<Response, String> {
+	let response: Response = JsFuture::from(fetch)
 		.await
 		.map_err(why)?
 		.dyn_into()

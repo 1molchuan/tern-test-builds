@@ -706,6 +706,9 @@ pub struct Tern {
 	/// characters its own lack ([`crate::web::fonts`]).
 	#[cfg(wasm)]
 	pub web_fonts:      crate::web::fonts::Fonts,
+	/// The browser page driving this document, rather than a daemon.
+	#[cfg(wasm)]
+	pub embed:          Option<crate::web::embed::State>,
 	/// The session's private home ([`Session::private_home`]). The last field:
 	/// it goes after everything above ended its programs.
 	#[cfg(unix)]
@@ -854,6 +857,8 @@ struct Producer {
 const PRODUCERS: &[Producer] = &[
 	#[cfg(wasm)]
 	Producer { wakes: &[Source::WebFonts], poll: crate::web::fonts::land },
+	#[cfg(wasm)]
+	Producer { wakes: &[Source::WebEmbed], poll: crate::web::embed::poll },
 	Producer { wakes: &[Source::Git], poll: poll_git_state },
 	Producer { wakes: &[Source::Picker, Source::Browse], poll: picker::poll },
 	Producer { wakes: &[Source::Browse], poll: crumbs::poll },
@@ -936,6 +941,18 @@ fn poll_uploads(app: &mut Tern) {
 }
 
 impl Tern {
+	/// Whether this window is a chrome-free embedded terminal.
+	pub const fn is_embed(&self) -> bool {
+		#[cfg(wasm)]
+		{
+			self.embed.is_some()
+		}
+		#[cfg(not(wasm))]
+		{
+			false
+		}
+	}
+
 	/// Whether this window is the quick terminal ([`quick`]; never off the
 	/// desktop).
 	pub const fn is_quick(&self) -> bool {
@@ -1094,6 +1111,8 @@ impl Tern {
 			plugin_sheets: plugins::Sheets::default(),
 			#[cfg(wasm)]
 			web_fonts: crate::web::fonts::Fonts::default(),
+			#[cfg(wasm)]
+			embed: None,
 			#[cfg(unix)]
 			_home: home,
 		};
@@ -1202,7 +1221,7 @@ impl Tern {
 		let host = stencil_ui::HostConfig {
 			prefs: stencil_ui::HostPrefs {
 				rubber_band:   settings.overscroll,
-				finger_swipes: settings.three_finger_swipes,
+				finger_swipes: !self.is_embed() && settings.three_finger_swipes,
 				smooth_scroll: settings.smooth_scroll,
 				wheel_scale:   settings.wheel_scale(),
 				middle_paste:  settings.middle_paste.pref(),
@@ -1659,7 +1678,7 @@ impl Tern {
 	/// window (chrome and content alike) cross-fading from that capture
 	/// ([`stencil_effects::screen::play_then`]). No element transitions its
 	/// colors: a flip restyles once.
-	fn apply_theme(&mut self, fade: bool) -> bool {
+	pub(crate) fn apply_theme(&mut self, fade: bool) -> bool {
 		if fade && self.tint.is_some() && self.theme_differs() {
 			// One capture covers every change asked for before it lands:
 			// the change applies whatever the shown theme is by then.
@@ -1811,7 +1830,7 @@ impl TermHost for Tern {
 	fn open_url(&mut self, id: u64, url: &str, mods: stencil_ui::Modifiers) {
 		// A link in a tmux pane mirror's overlay opens from its host pane.
 		let id = self.session.mirror_host(id).unwrap_or(id);
-		if !routed_link(self, id, url, mods) {
+		if self.is_embed() || !routed_link(self, id, url, mods) {
 			follow_link(self, id, url, mods, true);
 		}
 	}
@@ -1819,6 +1838,9 @@ impl TermHost for Tern {
 	/// Readies the server of a web link the pointer rests on, when a click
 	/// would open it in a browser block ([`browser::warm_link`]).
 	fn link_rested(&mut self, id: u64, url: &str) {
+		if self.is_embed() {
+			return;
+		}
 		let id = self.session.mirror_host(id).unwrap_or(id);
 		browser::warm_link(self, id, url);
 	}
@@ -1956,6 +1978,11 @@ pub(crate) fn follow_link(
 		if !reveal_heading(app, id, url) {
 			tracing::debug!(fragment = url, "no heading the link names in the pane");
 		}
+		return;
+	}
+	#[cfg(wasm)]
+	if app.is_embed() {
+		crate::web::embed::open_url(app, url);
 		return;
 	}
 	let host = crate::session::hosts::host_of(id);

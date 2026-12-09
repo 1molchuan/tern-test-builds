@@ -27,6 +27,24 @@ html.glass {
 	overflow: clip;
 }
 
+/* Embedded TSP panes use the entire canvas. */
+html.tn-embed {
+	#tabbar,
+	#widgetbar,
+	#sidebar,
+	#tn-band,
+	#ambient,
+	#tn-ph-top,
+	#statusline,
+	.tn-head {
+		display: none;
+	}
+	#panel,
+	.tn-stage {
+		inset: 0;
+	}
+}
+
 /* ---------- the vertical tab column */
 #sidebar {
 	gap: 10px;

@@ -16,6 +16,10 @@ stencil-cfg.workspace = true
 # Empty on native targets; on wasm32 Tern's own `mount` (`#[app]`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 stencil-tern.workspace = true
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
 
 # The shared wasm-player Cargo profile selects wasm-pack's custom profile.
 [package.metadata.wasm-pack.profile.custom]

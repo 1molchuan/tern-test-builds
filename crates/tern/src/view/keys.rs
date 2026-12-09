@@ -434,6 +434,33 @@ const fn is_tern(action: &Action) -> bool {
 /// over the stage, what acts on the stage behind it ([`moves_stage`])
 /// applies nowhere.
 fn applies(app: &Tern, action: &Action) -> bool {
+	if app.is_embed()
+		&& !matches!(
+			action,
+			Action::Run(
+				Command::Copy
+					| Command::Paste
+					| Command::SelectAll
+					| Command::Find
+					| Command::FontUp
+					| Command::FontDown
+					| Command::FontReset
+					| Command::LineUp
+					| Command::LineDown
+					| Command::PageUp
+					| Command::PageDown
+					| Command::ScrollTop
+					| Command::ScrollBottom
+					| Command::PromptUp
+					| Command::PromptDown
+					| Command::ReplyStart
+			) | Action::FindStep(_)
+				| Action::Edge(_)
+				| Action::Edit(_)
+				| Action::Send(_)
+		) {
+		return false;
+	}
 	if moves_stage(action) && over_stage(app) {
 		return false;
 	}

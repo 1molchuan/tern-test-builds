@@ -1178,7 +1178,9 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			.find(|s| s.id == session.space)
 			.map_or("Tern", |s| s.name.as_str())
 	});
-	app.system.set_title(title);
+	if !app.is_embed() {
+		app.system.set_title(title);
+	}
 	if let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) {
 		REGISTRY.with_borrow_mut(|r| {
 			if r.titles.get(&id).is_none_or(|known| known != title) {

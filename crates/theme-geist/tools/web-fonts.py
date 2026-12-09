@@ -23,9 +23,10 @@ names it, so these faces must cover what any one of them lacks (a Greek letter
 in Geist text, say, even though Ioskeley Mono maps it). The subsets drop only
 the characters every page font maps, and each drops what the fallback faces
 before it map, as the cascade tries them in order. CJK, Hangul and Indic
-scripts stay out: no subset can cover them. Tern's web client asks `tern web
-serve` for the host's installed faces of whatever these lack
-(`crates/tern/src/web/fonts.rs`). Output is byte-reproducible; run with
+scripts stay out of these built-in faces. Tern's web client asks `tern web
+serve` for the host's installed fonts; standalone canvases load pinned Noto
+fonts on demand (`crates/tern/src/web/fonts/public.rs`), with previously
+cached fonts available offline. Output is byte-reproducible; run with
 `just web-fonts`.
 """
 

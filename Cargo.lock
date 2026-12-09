@@ -8941,8 +8941,12 @@ dependencies = [
 name = "stencil-tern-web"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "stencil-cfg",
  "stencil-tern",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

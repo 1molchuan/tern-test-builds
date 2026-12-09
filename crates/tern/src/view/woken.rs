@@ -76,6 +76,9 @@ pub enum Source {
 	/// Browser-host font reads.
 	#[cfg(wasm)]
 	WebFonts,
+	/// Commands and callbacks for a page-driven surface.
+	#[cfg(wasm)]
+	WebEmbed,
 	/// Terminal output, prompts and session structure changes.
 	Session,
 	/// Directory picker listings.

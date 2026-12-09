@@ -752,7 +752,7 @@ pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 /// [`COMPACT`] px wide.
 fn wanted(app: &Tern) -> bool {
 	let width = app.ui.viewport.w;
-	(CLIENT || app.phone_ui.bar.client) && width > 0.0 && width <= COMPACT
+	!app.is_embed() && (CLIENT || app.phone_ui.bar.client) && width > 0.0 && width <= COMPACT
 }
 
 /// Turns the shell on or off as the window's width and the client call for it.
@@ -811,7 +811,8 @@ pub fn apply(app: &mut Tern) {
 /// one a relaunch reconnects to, or one just added) it says so, its sessions
 /// showing once it attaches, instead of how to connect a computer.
 fn sync_hello(app: &mut Tern) {
-	let greets = (HOSTLESS || app.phone_ui.bar.hostless)
+	let greets = !app.is_embed()
+		&& (HOSTLESS || app.phone_ui.bar.hostless)
 		&& app.session.current_host() == crate::session::hosts::LOCAL;
 	if greets != app.phone_ui.bar.greets {
 		app.phone_ui.bar.greets = greets;

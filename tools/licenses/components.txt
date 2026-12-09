@@ -20,6 +20,9 @@ crates/fonts-symbols/licenses
 crates/tex/fonts/NOTICE.md
 crates/tex/fonts/GUST-FONT-LICENSE.txt
 
+# Fonts loaded on demand by standalone Tern web canvases.
+tools/licenses/noto-web-OFL.txt
+
 # Icons, grammars and themes compiled in.
 crates/icons/NOTICE.md
 crates/tern-icons/NOTICE.md

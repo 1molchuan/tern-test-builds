@@ -204,7 +204,13 @@ windows-sys.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = [
+	"ReferrerPolicy",
+	"Request",
+	"RequestCredentials",
+	"RequestInit",
+	"RequestRedirect",
+] }
 
 # The Windows executable's icon resource. A host-side dependency: Cargo
 # matches build dependencies' `cfg` against the host, so it can't be limited

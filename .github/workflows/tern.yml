@@ -571,6 +571,7 @@ jobs:
                  specs+=("$file:${target%-*}:${target##*-}:$kind")
               done
               specs+=(
+                 dist/stencil_tern_web.js:web:wasm32:web
                  dist/stencil_tern_web_bg.wasm:web:wasm32:web
                  dist/tern_player.js:web:wasm32:web
                  dist/tern_player_bg.wasm:web:wasm32:web

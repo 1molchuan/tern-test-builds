@@ -1278,6 +1278,12 @@ impl Doc for Tern {
 		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
 		#[cfg(wasm)]
 		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
+		#[cfg(wasm)]
+		crate::web::embed::set_wake(
+			self,
+			woken.tagged(Source::WebEmbed),
+			woken.tagged(Source::Session),
+		);
 		self.launch = Launch {
 			wake: woken.tagged(Source::Session),
 			frames: 0,

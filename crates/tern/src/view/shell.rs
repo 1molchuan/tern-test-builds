@@ -47,7 +47,7 @@ pub fn mount(app: &mut Tern) {
 /// The layout framing the terminals ([`chrome`]), none while the phone
 /// shell stands in for it ([`super::phone`]).
 pub fn layout(app: &Tern) -> Option<Layout> {
-	(!super::phone::on(app)).then_some(chrome(app))
+	(!app.is_embed() && !super::phone::on(app)).then_some(chrome(app))
 }
 
 /// The layout window `app`'s chrome follows: the setting's, but the quick
@@ -72,8 +72,10 @@ pub fn sync(app: &mut Tern) {
 	let layout = layout(app);
 	let heads = app.session.settings.pane_headers;
 	let touch = super::phone::client(app);
+	let embed = app.is_embed();
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-touch", touch);
+	app.ui.toggle_class(html, "tn-embed", embed);
 	app.ui
 		.toggle_class(html, "tn-no-context", !app.session.settings.context_bar);
 	for each in Layout::ALL {
