@@ -124,7 +124,7 @@ pub const BUILTINS: &[Builtin] = &[
 		name:     "Claude Code",
 		launch:   BuiltinLaunch::Npm {
 			package: "@agentclientprotocol/claude-agent-acp",
-			pin:     "0.88.0",
+			pin:     "0.116.0",
 			cli_env: "CLAUDE_CODE_EXECUTABLE",
 		},
 		registry: "claude-acp",
