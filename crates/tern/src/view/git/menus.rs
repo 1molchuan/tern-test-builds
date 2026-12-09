@@ -658,16 +658,110 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	open_at(app, x, y, items);
 }
 
-/// The file menu's items for apps on this machine: the external editor,
-/// the default app and the file manager.
-fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem<Tern>>) {
+/// The folder menu for `path` in a list of `scope`'s changes, `files` the
+/// list's files under it: the working tree's stage, discard, stash and
+/// ignore for them all, a patch of the changes there, and the folder's
+/// terminal, editor, file manager and new file.
+pub fn folder(
+	app: &mut Tern,
+	origin: &Origin,
+	path: &str,
+	files: Vec<String>,
+	scope: Scope,
+	x: f32,
+	y: f32,
+) {
+	let p = path.to_owned();
+	let wip = matches!(scope, Scope::Unstaged | Scope::Staged);
+	let mut items = Vec::new();
+	match scope {
+		Scope::Unstaged => {
+			items.push(item(&tr!("git.menus.stage_folder"), Icon::Plus, {
+				let (o, files) = (origin.clone(), files.clone());
+				move |app| run(app, &o, Op::Stage(files.clone()))
+			}));
+			items.push(item(&tr!("git.menus.discard_changes"), Icon::Revert, {
+				let o = origin.clone();
+				move |app| super::changes::confirm_discard(app, &o, &files)
+			}));
+		},
+		Scope::Staged => {
+			items.push(item(&tr!("git.menus.unstage_folder"), Icon::Minus, {
+				let o = origin.clone();
+				move |app| run(app, &o, Op::Unstage(files.clone()))
+			}));
+		},
+		Scope::Commit(_) | Scope::Range { .. } | Scope::Compare { .. } => {},
+	}
+	if wip {
+		items.push(item(&tr!("git.menus.stash_folder"), Icon::Stash, {
+			let (o, p) = (origin.clone(), p.clone());
+			move |app| run(app, &o, Op::StashFile(p.clone()))
+		}));
+		let name = super::fmt::split_path(&p).1;
+		items.push(item(&tr!("git.menus.ignore_folder", name = name), Icon::Eye, {
+			// Anchored: `/a/` ignores the root's `a`, not every `a` below it.
+			let (o, pattern) = (origin.clone(), format!("/{p}/"));
+			move |app| run(app, &o, Op::Ignore(pattern.clone()))
+		}));
+	}
+	items.push(item(&tr!("git.menus.save_as_patch"), Icon::Download, {
+		let (o, p) = (origin.clone(), p.clone());
+		move |app| {
+			let form = Form::SaveChanges { scope: scope.clone(), path: p.clone() };
+			super::dialog::open(app, &o, form);
+		}
+	}));
+	items.push(MenuItem::separator());
+	if wip {
+		items.push(item(&tr!("git.menus.open_terminal_here"), Icon::Terminal, {
+			let (o, p) = (origin.clone(), p.clone());
+			move |app| external_terminal(app, &o, Some(&p))
+		}));
+		if here(origin) {
+			items.extend(editor_item(app, origin, &p));
+			items.push(item(
+				&stencil_platform::in_file_manager_label(&tr!("git.menus.open")),
+				Icon::Folder,
+				{
+					let (o, p) = (origin.clone(), p.clone());
+					move |app| open_default(app, &o, &p)
+				},
+			));
+			items.push(item(&tr!("git.menus.new_file_in_folder"), Icon::FilePlus, {
+				let (o, p) = (origin.clone(), p.clone());
+				move |app| new_file_in(app, &o, &p)
+			}));
+		}
+	}
+	items.push(item(&tr!("git.menus.copy_folder_path"), Icon::Copy, {
+		let abs = stencil_files::proto::join(&origin.root.root, p.as_bytes())
+			.display()
+			.to_string();
+		move |app| copy(app, &abs)
+	}));
+	open_at(app, x, y, items);
+}
+
+/// Opens the palette on folder `dir` of `origin`'s repository, on this
+/// machine ([`here`]), for the name of a new file there: the file it opens
+/// is written on its first save.
+fn new_file_in(app: &mut Tern, origin: &Origin, dir: &str) {
+	let query = format!("{}/", absolute(origin, Some(dir)).display());
+	crate::view::palette::open(app);
+	crate::view::palette::set_query(app, &query);
+}
+
+/// "Open in" the external editor for `p` of `origin`'s repository, when
+/// one is set (desktop).
+fn editor_item(app: &Tern, origin: &Origin, p: &str) -> Option<MenuItem<Tern>> {
 	#[cfg(desktop)]
 	{
 		let editor = app.session.settings.git.external_editor.trim();
 		if !editor.is_empty() {
 			let label = editor.split_whitespace().next().unwrap_or("editor");
 			let (o, p) = (origin.clone(), p.to_owned());
-			items.push(
+			return Some(
 				MenuItem::new(tr!("git.menus.open_in_label", label = label))
 					.lead(Icon::Code)
 					.on_click(move |app: &mut Tern| external_editor(app, &o, Some(&p))),
@@ -675,7 +769,14 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 		}
 	}
 	#[cfg(not(desktop))]
-	let _ = app;
+	let _ = (app, origin, p);
+	None
+}
+
+/// The file menu's items for apps on this machine: the external editor,
+/// the default app and the file manager.
+fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<MenuItem<Tern>>) {
+	items.extend(editor_item(app, origin, p));
 	items.push(item(&tr!("git.menus.open_with_default_app"), Icon::Open, {
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| open_default(app, &o, &p)
@@ -913,10 +1014,10 @@ pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
 	spawn_line(app, &line, &target, &tr!("git.menus.editor"));
 }
 
-/// Opens a shell block in `origin`'s repository beside the focused pane
-/// (Open terminal here).
-pub fn external_terminal(app: &mut Tern, origin: &Origin) {
-	app.session.split_in(Axis::Row, origin.root.root.clone());
+/// Opens a shell block in `path` (or the root) of `origin`'s repository
+/// beside the focused pane (Open terminal here).
+pub fn external_terminal(app: &mut Tern, origin: &Origin, path: Option<&str>) {
+	app.session.split_in(Axis::Row, absolute(origin, path));
 	app.render();
 }
 

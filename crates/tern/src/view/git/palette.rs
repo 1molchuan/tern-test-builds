@@ -1520,7 +1520,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::SelectWip => show_wip(app, origin),
 		Action::Undo => toolbar::undo(app, origin),
 		Action::Redo => toolbar::redo(app, origin),
-		Action::OpenTerminal => menus::external_terminal(app, origin),
+		Action::OpenTerminal => menus::external_terminal(app, origin, None),
 		#[cfg(desktop)]
 		Action::ExternalEditor => menus::external_editor(app, origin, None),
 		Action::SearchCommits => in_block(app, origin, |app, id| {

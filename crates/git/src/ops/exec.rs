@@ -9,7 +9,9 @@ use stencil_i18n::tr;
 use super::{CommitOutcome, Gitflow, Op, Outcome};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
-	model::{LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Upstream, short},
+	model::{
+		LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Scope, Upstream, short,
+	},
 	run, undo,
 };
 
@@ -106,6 +108,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 			simple(repo, &["remote", "remove", name], tr!("outcome.removed-remote", name = name))
 		},
 		Op::SavePatch { id, dest } => save_patch(repo, id, dest),
+		Op::SaveChanges { scope, path, dest } => save_changes(repo, scope, path, dest),
 		Op::Continue => resume(repo, true),
 		Op::Abort => resume(repo, false),
 		Op::Lfs(op) => lfs(repo, *op),
@@ -173,6 +176,7 @@ pub const fn kind(op: &Op) -> &'static str {
 		Op::AddRemote { .. } => "add_remote",
 		Op::RemoveRemote(_) => "remove_remote",
 		Op::SavePatch { .. } => "save_patch",
+		Op::SaveChanges { .. } => "save_changes",
 		Op::Continue => "continue",
 		Op::Abort => "abort",
 		Op::Lfs(_) => "lfs",
@@ -954,6 +958,14 @@ fn save_patch(repo: &Repo, id: &str, dest: &Path) -> Result<Outcome, GitError> {
 	Ok(toast(tr!("outcome.saved-patch", path = stencil_i18n::Arg::display(&dest.display()))))
 }
 
+/// Writes the changes of `scope` under `path` to `dest`
+/// ([`crate::diff::patch_under`]).
+fn save_changes(repo: &Repo, scope: &Scope, path: &str, dest: &Path) -> Result<Outcome, GitError> {
+	let path = required(path, "error.empty-path")?;
+	std::fs::write(dest, crate::diff::patch_under(repo, scope, path)?)?;
+	Ok(toast(tr!("outcome.saved-patch", path = stencil_i18n::Arg::display(&dest.display()))))
+}
+
 /// The operation git is in the middle of, from the marker files in the git
 /// directory.
 fn in_progress(repo: &Repo) -> Result<Option<OperationKind>, GitError> {
@@ -1705,6 +1717,45 @@ pub mod tests {
 		let patch = std::fs::read_to_string(dest).unwrap();
 		assert!(patch.starts_with("From "));
 		assert!(patch.contains("Subject: [PATCH] first"));
+	}
+
+	#[test]
+	fn save_changes_writes_the_folder_with_its_untracked_files() {
+		let t = TempRepo::new();
+		t.write("dir/kept.txt", "one\n");
+		t.write("other/b.txt", "one\n");
+		t.commit("first");
+		t.write("dir/kept.txt", "two\n");
+		t.write("dir/sub/new.txt", "new\n");
+		t.write("other/b.txt", "two\n");
+		t.write("other/new.txt", "new\n");
+		let dest = t.dir.join("dir.patch");
+		let save = |scope: Scope| {
+			t.exec(Op::SaveChanges { scope, path: String::from("dir"), dest: dest.clone() });
+			std::fs::read_to_string(&dest).unwrap()
+		};
+
+		let unstaged = save(Scope::Unstaged);
+		assert!(unstaged.contains("+++ b/dir/kept.txt"));
+		assert!(unstaged.contains("+++ b/dir/sub/new.txt"));
+		assert!(!unstaged.contains("other/"));
+		// The patch recreates the changes on a clean tree.
+		t.git(&["stash", "push", "-q", "--include-untracked"]);
+		t.git(&["apply", &dest.to_string_lossy()]);
+		assert_eq!(t.read("dir/kept.txt").as_deref(), Some("two\n"));
+		assert_eq!(t.read("dir/sub/new.txt").as_deref(), Some("new\n"));
+		assert_eq!(t.read("other/b.txt").as_deref(), Some("one\n"));
+
+		t.git(&["add", "dir/kept.txt"]);
+		let staged = save(Scope::Staged);
+		assert!(staged.contains("+++ b/dir/kept.txt"));
+		assert!(!staged.contains("new.txt"));
+
+		let id = t.commit("second");
+		let committed = save(Scope::Commit(id));
+		assert!(committed.contains("+++ b/dir/kept.txt"));
+		assert!(committed.contains("+++ b/dir/sub/new.txt"));
+		assert!(!committed.contains("other/"));
 	}
 
 	#[test]

@@ -48,7 +48,12 @@ pub fn unstaged_patch(
 	if !out.is_empty() || !untracked(repo, path)? {
 		return Ok(out);
 	}
-	let args = [
+	new_file_patch(repo, path, &[])
+}
+
+/// Untracked `path`'s diff against `/dev/null`, plus `extra` (`--binary`).
+fn new_file_patch(repo: &Repo, path: &str, extra: &[&str]) -> Result<Vec<u8>, GitError> {
+	let mut args = vec![
 		"diff",
 		"--no-index",
 		"--no-color",
@@ -57,11 +62,47 @@ pub fn unstaged_patch(
 		"--src-prefix=a/",
 		"--dst-prefix=b/",
 		"-U3",
-		"--",
-		"/dev/null",
-		path,
 	];
+	args.extend_from_slice(extra);
+	args.extend(["--", "/dev/null", path]);
 	no_index(repo.command(&args)?, &repo.config.program, &args)
+}
+
+/// The patch of `scope`'s changes under `path` (a folder or a file), as
+/// `git apply` takes it: renames detected, binary changes in full, and an
+/// unstaged scope's untracked files there (not ignored) as new files.
+///
+/// # Errors
+/// A failed `git diff` or `git ls-files`.
+pub fn patch_under(repo: &Repo, scope: &Scope, path: &str) -> Result<Vec<u8>, GitError> {
+	let paths = [path];
+	let parent = |id: &str| -> Result<String, GitError> {
+		Ok(first_parent(repo, id)?.unwrap_or_else(|| EMPTY_TREE.to_owned()))
+	};
+	let mut out = match scope {
+		Scope::Commit(id) => git_diff(repo, &["-M", "--binary", &parent(id)?, id], &paths)?,
+		Scope::Range { oldest, newest } => {
+			git_diff(repo, &["-M", "--binary", &parent(oldest)?, newest], &paths)?
+		},
+		Scope::Compare { base, tip } => git_diff(repo, &["-M", "--binary", base, tip], &paths)?,
+		Scope::Staged => git_diff(repo, &["--cached", "-M", "--binary"], &paths)?,
+		Scope::Unstaged => git_diff(repo, &["-M", "--binary"], &paths)?,
+	};
+	if *scope == Scope::Unstaged {
+		let others = repo.git(&[
+			"--literal-pathspecs",
+			"ls-files",
+			"-z",
+			"--others",
+			"--exclude-standard",
+			"--",
+			path,
+		])?;
+		for file in others.split('\0').filter(|f| !f.is_empty()) {
+			out.extend(new_file_patch(repo, file, &["--binary"])?);
+		}
+	}
+	Ok(out)
 }
 
 /// Runs a `git diff --no-index`, which exits 1 when the files differ.

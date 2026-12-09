@@ -29520,6 +29520,30 @@ vi = "Bỏ qua tất cả tệp .{ext}"
 zh-Hans = "忽略所有 .{ext} 文件"
 zh-Hant = "忽略所有 .{ext} 檔案"
 
+[git.menus.stage_folder]
+en = "Stage folder"
+
+[git.menus.unstage_folder]
+en = "Unstage folder"
+
+[git.menus.stash_folder]
+en = "Stash folder"
+
+[git.menus.ignore_folder]
+en = "Ignore all files in {name}/"
+
+[git.menus.open_terminal_here]
+en = "Open terminal here"
+
+[git.menus.open]
+en = "Open"
+
+[git.menus.new_file_in_folder]
+en = "New file in folder…"
+
+[git.menus.copy_folder_path]
+en = "Copy folder path"
+
 [git.menus.delete_value]
 en = "Delete {value}?"
 ar = "هل تريد حذف {value}؟"

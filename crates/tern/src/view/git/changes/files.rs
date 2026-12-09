@@ -967,6 +967,18 @@ fn mount_row(
 				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 					toggle_folder(app, sheet, &k);
 				});
+			let (p, all, scope) = (path.clone(), Rc::clone(entries), kind.scope());
+			app.ui
+				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+					if !asks_menu(ev) {
+						return;
+					}
+					if let Some(origin) = sheet.origin(app) {
+						menus::folder(app, &origin, &p, under(&all, &p), scope.clone(), ev.x, ev.y);
+					}
+					ev.prevent();
+					ev.stop();
+				});
 			if kind.wip() {
 				row_actions(app, sheet, r.acts, kind, &under(entries, path), false);
 			}
@@ -1093,9 +1105,7 @@ fn mount_row(
 			let (p, scope, list) = (e.path.clone(), kind.menu(), kind.clone());
 			app.ui
 				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-					if ev.button == PointerButton::Secondary
-						|| (ev.button == PointerButton::Primary && ev.mods.secondary)
-					{
+					if asks_menu(ev) {
 						if let Some(origin) = sheet.origin(app) {
 							menus::file(app, &origin, &p, scope.clone(), ev.x, ev.y);
 						}
@@ -1107,6 +1117,13 @@ fn mount_row(
 				});
 		},
 	}
+}
+
+/// Whether press `ev` asks for a row's context menu: the secondary button,
+/// or ⌃-click.
+fn asks_menu(ev: &Event) -> bool {
+	ev.button == PointerButton::Secondary
+		|| (ev.button == PointerButton::Primary && ev.mods.secondary)
 }
 
 /// The paths of `entries` under folder `path`.

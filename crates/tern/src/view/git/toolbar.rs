@@ -334,7 +334,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	items.push(
 		MenuItem::new(tr!("git.toolbar.open_terminal_here"))
 			.lead(Icon::Terminal)
-			.on_click(move |app: &mut Tern| menus::external_terminal(app, &o)),
+			.on_click(move |app: &mut Tern| menus::external_terminal(app, &o, None)),
 	);
 	#[cfg(desktop)]
 	if menus::here(&origin) {

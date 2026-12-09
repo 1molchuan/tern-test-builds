@@ -2519,7 +2519,7 @@ pub fn op_label(op: &Op) -> String {
 		Op::Push { .. } => tr!("op.push").into_owned(),
 		Op::AddRemote { name, .. } => tr!("op.add-remote", name = name),
 		Op::RemoveRemote(name) => tr!("op.remove-remote", name = name),
-		Op::SavePatch { .. } => tr!("op.save-patch").into_owned(),
+		Op::SavePatch { .. } | Op::SaveChanges { .. } => tr!("op.save-patch").into_owned(),
 		Op::Continue => tr!("op.continue").into_owned(),
 		Op::Abort => tr!("op.abort").into_owned(),
 		Op::Lfs(op) => tr!("op.lfs", command = op.as_str()),

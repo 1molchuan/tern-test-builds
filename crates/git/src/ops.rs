@@ -8,7 +8,7 @@ pub use exec::{clone, execute, init};
 #[cfg(desktop)]
 pub(crate) use exec::{current_branch, delete_branches, git, git_input, kind, rev, switch_to};
 
-use crate::model::{LfsOp, LineSel, Oid, PullMode, Record, ResetMode};
+use crate::model::{LfsOp, LineSel, Oid, PullMode, Record, ResetMode, Scope};
 
 #[cfg(desktop)]
 mod exec;
@@ -205,6 +205,17 @@ pub enum Op {
 		id:   Oid,
 		/// Destination file.
 		dest: PathBuf,
+	},
+	/// Write the changes of `scope` under `path` (a folder or a file) to a
+	/// patch file `git apply` takes, an unstaged scope's untracked files
+	/// included as new files.
+	SaveChanges {
+		/// Which changes.
+		scope: Scope,
+		/// The folder or file they are under.
+		path:  String,
+		/// Destination file.
+		dest:  PathBuf,
 	},
 	/// Continue the in-progress merge, rebase, cherry-pick or revert.
 	Continue,

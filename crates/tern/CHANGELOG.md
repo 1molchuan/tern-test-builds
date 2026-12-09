@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Right-click a folder in a git file tree to stage, unstage, discard, stash or ignore it, save its changes as a patch, or open a terminal or a new file in it
+
 #### Tabs
 
 - Resizable side tabs (Settings › Appearance › Resizable side tabs): turn on to drag the side tab bar's right edge to resize it, double-click to reset, or drag past its minimum to hide it

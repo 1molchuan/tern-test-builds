@@ -22,7 +22,7 @@ use std::{
 };
 
 use stencil_git::{
-	model::{Head, Oid, short},
+	model::{Head, Oid, Scope, short},
 	ops::Op,
 	repo::{RepoSession, RowAction},
 	repos::Place,
@@ -79,6 +79,13 @@ pub enum Form {
 	SavePatch {
 		/// The commit.
 		id: Oid,
+	},
+	/// Save a list's changes under a folder as a patch file.
+	SaveChanges {
+		/// Which changes.
+		scope: Scope,
+		/// The folder.
+		path:  String,
 	},
 	/// Stash with a message.
 	Stash,
@@ -534,6 +541,15 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				&tr!("git.dialog.save"),
 			)
 		},
+		Form::SaveChanges { path, .. } => Spec {
+			wide: true,
+			..base(
+				Icon::File,
+				&tr!("git.dialog.save_patch"),
+				format!("{path}/"),
+				&tr!("git.dialog.save"),
+			)
+		},
 		Form::Stash => {
 			let n = repo(app).map_or_default(|r| r.snap.working.files.len());
 			Spec {
@@ -768,6 +784,11 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 		},
 		Form::SavePatch { id } => {
 			let file = format!("~/{}", patch_file(short(id), &subject_of(app, id)));
+			picker(app, parent, F::Path, &tr!("git.dialog.save_to"), &file, Kind::File, Source::Local);
+			false
+		},
+		Form::SaveChanges { path, .. } => {
+			let file = format!("~/{}.patch", super::fmt::split_path(path).1);
 			picker(app, parent, F::Path, &tr!("git.dialog.save_to"), &file, Kind::File, Source::Local);
 			false
 		},
@@ -1266,7 +1287,6 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		})
 	};
 	let home = Some(crate::session::home_dir());
-	let path = |f: F| pathpick::expand(&value(app, f), home.as_deref());
 	let here = on_this_machine(host(app));
 	let host_path = |f: F| pathpick::expand(&value(app, f), Some(&host_home(app)));
 	match form {
@@ -1377,19 +1397,13 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			Ok(Submit::Clone(url, Place::new(host(app), dest)))
 		},
 		Form::SavePatch { id } => {
-			let text = value(app, F::Path);
-			if text.is_empty() || text.ends_with('/') {
-				return Err(blank(tr!("git.dialog.name_the_patch_file")));
-			}
-			let dest = path(F::Path);
-			if dest.is_dir() {
-				return Err(bad(tr!("git.dialog.that_is_a_folder_name_a")));
-			}
-			if !dest.parent().is_some_and(Path::is_dir) {
-				return Err(bad(tr!("git.dialog.the_folder_does_not_exist")));
-			}
-			Ok(Submit::Op(Op::SavePatch { id: id.clone(), dest }))
+			Ok(Submit::Op(Op::SavePatch { id: id.clone(), dest: patch_dest(app)? }))
 		},
+		Form::SaveChanges { scope, path } => Ok(Submit::Op(Op::SaveChanges {
+			scope: scope.clone(),
+			path:  path.clone(),
+			dest:  patch_dest(app)?,
+		})),
 		Form::Stash => {
 			let message = value(app, F::Message);
 			Ok(Submit::Op(Op::Stash((!message.is_empty()).then_some(message))))
@@ -1522,6 +1536,22 @@ pub fn patch_slug(subject: &str) -> String {
 		}
 	}
 	slug.trim_end_matches('-').to_owned()
+}
+
+/// The patch file the Save patch forms' path field names, on this machine.
+fn patch_dest(app: &Tern) -> Result<PathBuf, Problem> {
+	let text = value(app, F::Path);
+	if text.is_empty() || text.ends_with('/') {
+		return Err(blank(tr!("git.dialog.name_the_patch_file")));
+	}
+	let dest = pathpick::expand(&text, Some(&crate::session::home_dir()));
+	if dest.is_dir() {
+		return Err(bad(tr!("git.dialog.that_is_a_folder_name_a")));
+	}
+	if !dest.parent().is_some_and(Path::is_dir) {
+		return Err(bad(tr!("git.dialog.the_folder_does_not_exist")));
+	}
+	Ok(dest)
 }
 
 /// The default patch file name for commit `short` with `subject`.
