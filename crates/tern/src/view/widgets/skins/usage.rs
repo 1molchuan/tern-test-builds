@@ -119,8 +119,9 @@ fn accounts(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 /// Concentric rings, one per window of `shown` (the first outside), then
 /// the fullest share, its label and reset.
 fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
-	/// Each ring's radius in the 16-unit box, outside in.
-	const RADII: [f64; MOST] = [7.0, 4.6, 2.2];
+	/// Each ring's radius in the 16-unit box, outside in: past the sheet's
+	/// 1.4 stroke a unit apart, so the rings don't blur into one disc.
+	const RADII: [f64; MOST] = [7.3, 4.8, 2.3];
 	let svg =
 		El::svg("wg-usage-rings", 16.0, 16.0).kids(shown.iter().zip(RADII).flat_map(|(&i, r)| {
 			let used = p.windows[i].used;
@@ -144,14 +145,30 @@ fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 }
 
 /// Window `w`'s share (tinted by its level), label and time to reset, on
-/// one baseline: their fonts differ, so centring each apart lifts the label.
+/// one baseline (their fonts differ: centring each apart lifts the label),
+/// over an unseen room of the widest share and reset: the figure holds its
+/// width as they change, its slack after the reset instead of a hole
+/// between the gauge and the share.
 fn figure(p: &Provider, w: &Window, cx: &Cx<'_>) -> El {
 	let reset = w.resets.map_or_default(|at| left(at, cx.now));
 	let none = reset.is_empty();
+	let name = p.window_name(w, true);
+	let row = |class: &str, share: String, reset: String| {
+		El::span(class)
+			.kid(
+				El::span("wg-usage-v")
+					.text(share)
+					.attr("data-level", level(w.used)),
+			)
+			.kid(El::span("wg-usage-k").text(name.clone()))
+			.kid(El::span("wg-usage-r").text(reset).class_if("none", none))
+	};
 	El::span("wg-usage-fig")
-		.kid(reading("wg-usage-v", pct(w.used), "100%").attr("data-level", level(w.used)))
-		.kid(El::span("wg-usage-k").text(p.window_name(w, true)))
-		.kid(reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none))
+		.kid(
+			row("wg-usage-room", String::from("100%"), widest_reset(w).into())
+				.attr("aria-hidden", "true"),
+		)
+		.kid(row("wg-usage-row", pct(w.used), reset))
 }
 
 /// The widest time to reset window `w` reads (`left`): `0h00m` within 10

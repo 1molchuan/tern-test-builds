@@ -4,15 +4,16 @@
    stack  .wg-usage-stack > .wg-usage-win (label · share · reset, a
           hairline meter .wg-usage-m > .wg-usage-f under them)
    bar    .wg-usage-pool (.wg-usage-pf fill + a .wg-usage-tick per account),
-          then .wg-usage-fig > .wg-usage-v · .wg-usage-k · .wg-usage-r
+          then .wg-usage-fig > .wg-usage-row > .wg-usage-v · .wg-usage-k ·
+          .wg-usage-r, over an unseen .wg-usage-room of the same
    ring   svg.wg-usage-rings (.wg-usage-rt tracks, .wg-usage-ra arcs), then
           the same .wg-usage-fig
    `data-level` (ok, warn, bad) on a window, tick or share sets `--u` (its
    gauge) and `--uv` (its figure). The share (.wg-usage-v) and the reset
-   (.wg-usage-r) are readings, in the room of `100%` and of the window's
-   longest reset (`0h00m`, `00h00m`); after the label (bar, ring) the reset
-   sits at the start of its room, so the slack trails the widget instead of
-   opening a hole after the label. */
+   (.wg-usage-r) hold the room of `100%` and of the window's longest reset
+   (`0h00m`, `00h00m`): in the stack as readings, in bar and ring as the
+   room row the figure's row sits over, so the slack trails the widget
+   instead of opening a hole after the gauge or the label. */
 
 .wg[data-widget^='usage:'] {
 	--u: var(--t3);
@@ -49,16 +50,25 @@
 		}
 	}
 	/* bar, ring: share, label and reset on one baseline (their sizes
-	   differ: centred apart, the label rides high) */
+	   differ: centred apart, the label rides high), left-aligned over the
+	   room row of the widest ones, drawn unseen in a line of no height */
 	.wg-usage-fig {
 		display: inline-flex;
 		flex: none;
+		flex-direction: column;
+		align-items: flex-start;
+	}
+	.wg-usage-row,
+	.wg-usage-room {
+		display: inline-flex;
 		align-items: baseline;
 		gap: 6px;
 		white-space: nowrap;
-		.wg-usage-r .wg-fig-v {
-			text-align: left;
-		}
+	}
+	.wg-usage-room {
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
 	}
 
 	/* ---------- stack: every window over its own hairline meter */
@@ -161,7 +171,7 @@
 		width: 15px;
 		height: 15px;
 		fill: none;
-		stroke-width: 1.7;
+		stroke-width: 1.4;
 	}
 	.wg-usage-rt {
 		stroke: var(--l2);
