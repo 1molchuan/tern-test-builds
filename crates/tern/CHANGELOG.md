@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 - **Post-quantum host keys**: remote hosts now use Ed448 and ML-DSA-44 keys because screw you.
 - Long arrays in JSON views take a few rows: numbers and short strings pack ten to a row, booleans show as a strip of ■ and □ with their counts, and more than fifty rows fold into index ranges (0‥99, 100‥199) that open on click
 - The Google AI Ultra usage widget and card show each model's allowance (Neon, Carbon, …) instead of one Allowance that reads full once any model is spent
+- Review changes drops the key list under its files, giving the list the room
 
 #### omp & agent chats
 

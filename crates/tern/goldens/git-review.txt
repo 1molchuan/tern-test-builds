@@ -1,7 +1,7 @@
 # Review changes: a click on the Branch widget reviews the checkout over the tab as a glimpse, the
 # blocks under it dimmed. The first unstaged file's diff (src/graph.rs) beside the sheet: the
-# Unstaged | Staged switch with its counts at the top, the side's files (no checkboxes, no composer)
-# and the keys at the foot; the line cursor on the first change. ↓ ↓ ↓ move the cursor a line each;
+# Unstaged | Staged switch with its counts at the top and the side's files (no checkboxes, no
+# composer); the line cursor on the first change. ↓ ↓ ↓ move the cursor a line each;
 # ⌃↓ jumps to the next change; ] steps to the next file (src/palette.rs, untracked); the switch's
 # Staged shows src/lib.rs. Another click on the widget closes the review.
 size 1280 800

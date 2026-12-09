@@ -15,8 +15,8 @@
 //! with the source switcher at its top (the working tree; the checked-out
 //! branch against its base, and its pull request when `gh` knows one,
 //! [`crate::pulls`]; a recent commit), the side switch (Unstaged | Staged,
-//! with their file counts) while it reads the working tree, the files
-//! (the inspector's lists, [`super::changes::files`]) and the keys. No
+//! with their file counts) while it reads the working tree, and the files
+//! (the inspector's lists, [`super::changes::files`]). No
 //! graph, toolbar, commit composer or bulk staging: a review reads,
 //! staging the working tree as it goes.
 //!
@@ -62,7 +62,6 @@
 //!   div.gr-srcs    the source switcher (button.gr-src)
 //!   div.ki-head    the side switch (.ki-seg.gr-side) or the file count · path / tree
 //!   div.ki-scroll  counts · reviewed · the files
-//!   div.gr-keys    the keys
 //! ```
 //!
 //! and `div.gr-empty` over the center, its card while there is no file.
@@ -75,7 +74,7 @@ use stencil_git::{
 	repos::Place,
 };
 use stencil_i18n::tr;
-use stencil_kit::{Empty, Kbd, MenuItem, Segmented, ToastLevel};
+use stencil_kit::{Empty, MenuItem, Segmented, ToastLevel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -96,9 +95,7 @@ use crate::{
 	view::{
 		Tern,
 		file::send::{self, shown},
-		git, guard,
-		keymap::{self, Action, GitKey},
-		stage,
+		git, guard, stage,
 	},
 };
 
@@ -196,8 +193,6 @@ struct Nodes {
 	srcs:  NodeId,
 	/// `.gr-empty`, over the center: the card while there is no file.
 	empty: NodeId,
-	/// `.gr-keys`.
-	keys:  NodeId,
 }
 
 /// What the sheet shows.
@@ -276,14 +271,13 @@ pub fn mount(app: &mut Tern, id: u64) {
 			<div ref=srcs class="gr-srcs"/>
 			<div ref=head class="ki-head"/>
 			<div ref=scroll class="ki-scroll"/>
-			<div ref=keys class="gr-keys"/>
 		</div>
 	);
 	let empty = ui!(ui, regions.center => <div class="gr-empty"/>).root;
 	if let Some(view) = git::view_mut(app, id) {
 		view.inspector.panel.head = r.head;
 		view.inspector.panel.lists.scroll = r.scroll;
-		view.review.n = Nodes { sheet: r.root, srcs: r.srcs, empty, keys: r.keys };
+		view.review.n = Nodes { sheet: r.root, srcs: r.srcs, empty };
 	}
 }
 
@@ -1162,11 +1156,6 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 		files::mount(app, Sheet::Block(id), scroll, list, entries);
 	}
 	offset.restore(&mut app.ui);
-	let stage = match f.reading {
-		Reading::Side(side) => Some(side),
-		Reading::Source(_) => None,
-	};
-	hints(app, n.keys, stage);
 	empty(app, n.empty, f, &label);
 	git::refocus(&mut app.ui, n.sheet, kept);
 }
@@ -1216,55 +1205,6 @@ fn entries(repo: &RepoSession, side: Side) -> Vec<Entry> {
 			Side::Staged => w.staged.map(|c| Entry::working(w, c, w.staged_stat)),
 		})
 		.collect()
-}
-
-/// Fills `keys` with the review's keys as the keymap binds them, each
-/// beside its reverse: the line, change and file keys (two of each), the
-/// stage key of the working tree's `side` (none for a source), the
-/// comment and the reviewed keys.
-fn hints(app: &mut Tern, keys: NodeId, side: Option<Side>) {
-	let map = keymap::current();
-	let chords = |key: GitKey, most: usize| -> Vec<String> {
-		let action = Action::Git(key);
-		map.keys(&action)
-			.take(most)
-			.map(|keys| keymap::label(&keymap::caps(keys)))
-			.collect()
-	};
-	let mut rows = vec![
-		(tr!("git.review.line"), chords(GitKey::NextLine, 2), chords(GitKey::PrevLine, 2)),
-		(tr!("git.review.change"), chords(GitKey::NextHunk, 2), chords(GitKey::PrevHunk, 2)),
-		(tr!("git.review.file"), chords(GitKey::NextFile, 2), chords(GitKey::PrevFile, 2)),
-	];
-	match side {
-		Some(Side::Unstaged) => {
-			rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new()));
-		},
-		Some(Side::Staged) => {
-			rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new()));
-		},
-		None => {},
-	}
-	rows.push((tr!("git.review.comment"), chords(GitKey::Comment, 1), Vec::new()));
-	rows.push((tr!("git.review.reviewed"), chords(GitKey::MarkReviewed, 1), Vec::new()));
-	let ui = &mut app.ui;
-	ui.clear_children(keys);
-	for (what, ahead, back) in rows {
-		if ahead.is_empty() {
-			continue;
-		}
-		let caps = ui!(ui, keys => <span class="gr-caps"/>).root;
-		ui!(ui, keys => <span class="gr-what">{what}</span>);
-		for (i, ahead) in ahead.into_iter().enumerate() {
-			if i > 0 {
-				ui!(ui, caps => <span class="gr-or">"/"</span>);
-			}
-			ui!(ui, caps => <Kbd key={ahead}/>);
-			if let Some(back) = back.get(i) {
-				ui!(ui, caps => <Kbd key={back.clone()}/>);
-			}
-		}
-	}
 }
 
 /// Fills `host` (`.gr-empty`) with the card of `f` while it has no file
