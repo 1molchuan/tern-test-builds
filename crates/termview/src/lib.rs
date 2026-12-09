@@ -268,8 +268,6 @@ const BLINK_MS: f64 = 530.0;
 pub const FONT_RANGE: (u16, u16) = (8, 32);
 /// Most arrow presses or wheel reports one wheel event sends to a program.
 const WHEEL_MAX: i32 = 24;
-/// How much faster the wheel scrolls the scrollback with ⌥ held.
-const FAST_WHEEL: f32 = 5.0;
 /// How long the pointer rests on a URL before the host hears of it
 /// ([`TermHost::link_rested`], ms): passing over a link is no rest.
 const LINK_REST_MS: f64 = 80.0;

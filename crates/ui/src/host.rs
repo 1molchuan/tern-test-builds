@@ -162,6 +162,10 @@ pub struct InputTuning {
 	/// the element the first hit (Chrome's wheel latching; Firefox waits
 	/// 1.5 s). 500 by default.
 	pub wheel_ticks_ms:         f64,
+	/// How many times farther a wheel or trackpad scrolls while ⌥ (Alt)
+	/// is held, in scroll containers and the views that scroll themselves
+	/// (VS Code's fast scroll). 5 by default; 1 turns it off.
+	pub fast_wheel:             f32,
 	/// Undo steps a text field keeps. 100 by default.
 	pub undo_limit:             usize,
 	/// Navigation and finger swipes ([`SwipeTuning`]).
@@ -182,6 +186,7 @@ impl Default for InputTuning {
 			tooltip_warm_ms:        400.0,
 			hover_hold_ms:          100.0,
 			wheel_ticks_ms:         500.0,
+			fast_wheel:             5.0,
 			undo_limit:             100,
 			swipe:                  SwipeTuning::default(),
 		}

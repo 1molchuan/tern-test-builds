@@ -179,7 +179,7 @@ pub fn scroll_by<A: TermHost>(
 
 /// The scrollback's share of [`scroll_by`]: pixel scrolling with eased wheel
 /// steps when enabled, otherwise whole rows; ⌥ multiplies wheel travel by
-/// [`FAST_WHEEL`]. Pushing
+/// [`stencil_ui::InputTuning::fast_wheel`]. Pushing
 /// past either end under a trackpad or finger rubber-bands the cells.
 /// Returns false for programs that take the wheel themselves (mouse
 /// tracking, the alternate screen).
@@ -205,7 +205,7 @@ fn wheel_scrollback<A: TermHost>(
 	let max = grid.tail();
 	// A finger's pan (a pointer move) always follows the finger.
 	let travel = if ev.kind == EventKind::Wheel && ev.mods.alt {
-		dy * FAST_WHEEL
+		dy * ui.host_config().tuning.fast_wheel
 	} else {
 		dy
 	};

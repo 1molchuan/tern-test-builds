@@ -1930,7 +1930,8 @@ fn modifiers<A: CodeHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
 
 /// Wheel and trackpad: pixel-precise travel scrolls by the pixel (⇧ or a
 /// horizontal gesture sideways) and rubber-bands past the ends; notches
-/// scroll three rows.
+/// scroll three rows. ⌥ multiplies the travel by
+/// [`stencil_ui::InputTuning::fast_wheel`].
 fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
@@ -1964,7 +1965,8 @@ fn wheel<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	ev.stop();
 	// The user's scrolling takes over from a jump's glide.
 	view.scroll.glide.clear();
-	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
+	let fast = if ev.mods.alt { ui.host_config().tuning.fast_wheel } else { 1.0 };
+	let (mut dx, mut dy) = (f64::from(ev.delta[0] * fast), f64::from(ev.delta[1] * fast));
 	if ev.mods.shift && dx == 0.0 {
 		(dx, dy) = (dy, 0.0);
 	}

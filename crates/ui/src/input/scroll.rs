@@ -487,9 +487,12 @@ const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
 /// also that of the box it will latch to); scroll-snap containers settle once
 /// the scroll ends (see [`snap::tick`]), except that a mouse-wheel tick
 /// animates straight to the next snap position (see [`snap_wheel_tick`]).
+/// ⌥ multiplies the travel by [`crate::InputTuning::fast_wheel`].
 /// Returns whether a box moved or accepted pending wheel travel, and the
-/// delta no box took (see [`apply`]).
+/// delta no box took (see [`apply`]), in the wheel's own units.
 fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, gfx::Vec2) {
+	let fast = if wheel.mods.alt { doc.host.tuning.fast_wheel } else { 1.0 };
+	let delta = wheel.delta * fast;
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || wheel.phase == ScrollPhase::Began {
 		doc.input.latch = None;
@@ -505,9 +508,9 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, g
 		wheel_smooth::tick(doc);
 	}
 	if !wheel.precise {
-		wheel_smooth::reverse(doc, &path, wheel.delta);
+		wheel_smooth::reverse(doc, &path, delta);
 	}
-	if mouse && !wheel.precise && snap_wheel_tick(doc, &path, wheel.delta) {
+	if mouse && !wheel.precise && snap_wheel_tick(doc, &path, delta) {
 		return (true, gfx::Vec2::ZERO);
 	}
 	if wheel.phase == ScrollPhase::Began {
@@ -519,9 +522,9 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, g
 		}
 	}
 	let (first, rest) = if !wheel.precise && doc.host.prefs.smooth_scroll && !doc.reduced_motion {
-		wheel_smooth::push(doc, &path, wheel.delta)
+		wheel_smooth::push(doc, &path, delta)
 	} else {
-		apply(doc, &path, wheel.delta)
+		apply(doc, &path, delta)
 	};
 	if !mouse && latched.is_none() {
 		doc.input.latch = first;
@@ -532,7 +535,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, g
 	};
 	let fling = wheel.momentum != ScrollPhase::None;
 	snap::set_wait(doc, &tracked, snap_wait(wheel.phase, wheel.momentum), fling);
-	(first.is_some(), rest)
+	(first.is_some(), rest / fast)
 }
 
 /// Scrolls `node` alone by `delta` for a touch pan (`phase`) or the engine
