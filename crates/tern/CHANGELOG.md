@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- omp's running background jobs show as lines branching off the working row (what each is for, its latest output line, its clock; click one to open it), and the agents tray holds agents only
 - Pasted text opens as its text in the draft editor (⌃G, Ctrl+G) instead of a token, as omp's own editor shows it
 
 #### iOS & Android

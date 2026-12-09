@@ -726,6 +726,9 @@ struct SurfaceState {
 	/// Whether surfaces are modeled whatever [`crate::SurfaceEnv::enabled`] says
 	/// ([`Screen::set_block_surfaces`]).
 	block_surfaces:     bool,
+	/// Leave `jobs` out of the features programs are told
+	/// ([`Screen::set_surface_jobs`]).
+	no_jobs:            bool,
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:      Vec<crate::surface::RelayedBlob>,
@@ -863,6 +866,7 @@ impl Screen {
 				inline_undo: None,
 				surfaces_restoring: false,
 				block_surfaces: false,
+				no_jobs: false,
 				relayed_blobs: Vec::new(),
 				missing_blobs: Vec::new(),
 			},

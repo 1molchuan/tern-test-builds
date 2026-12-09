@@ -2156,7 +2156,8 @@ impl Daemon {
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
 				}
-				// A window too old for the agents tray may have been the last.
+				// A window too old for the agents tray or the job lines may have
+				// been the last.
 				self.apply_screen_env();
 				// What it showed may be shown nowhere now.
 				self.tell_sight();
@@ -2278,7 +2279,8 @@ impl Daemon {
 				};
 				let asked = KeyState { window, every, ..KeyState::default() };
 				self.hello(from, version, identity, kind, asked, fresh);
-				// A window too old for the agents tray takes it away.
+				// A window too old for the agents tray or the job lines takes them
+				// away.
 				self.apply_screen_env();
 				// One too old to say what it shows shows every pane.
 				self.tell_sight();
@@ -2808,18 +2810,40 @@ impl Daemon {
 		})
 	}
 
-	/// Gives every pane's screen [`Self::screen_env`], and tells the
-	/// programs listening on one whose `tray` came or went (a `features`
-	/// event, as a window tells an older daemon's, [`wire::FEATURES_LEVEL`]).
+	/// Whether a window below [`wire::JOB_LINES_LEVEL`] is attached: it
+	/// would draw omp's job lines as unstyled rows at the dock's edge.
+	fn jobs_blind(&self) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.conn.ready && c.conn.kind.is_window() && c.conn.version < wire::JOB_LINES_LEVEL)
+	}
+
+	/// Tells `screen` what programs hear in the surface `hello`:
+	/// [`Self::screen_env`], and `jobs` unless a window too old to draw
+	/// job lines is attached ([`Self::jobs_blind`]).
+	fn dress(&self, screen: &mut stencil_term::Screen) {
+		screen.set_surface_env(self.screen_env());
+		screen.set_surface_jobs(!self.jobs_blind());
+	}
+
+	/// Gives every pane's screen [`Self::screen_env`] and its `jobs`
+	/// ([`Self::jobs_blind`]), and tells the programs listening on one
+	/// whose `tray` or `jobs` came or went (a `features` event, as a window
+	/// tells an older daemon's, [`wire::FEATURES_LEVEL`]).
 	fn apply_screen_env(&mut self) {
 		let env = self.screen_env();
+		let jobs = !self.jobs_blind();
 		for p in self.panes.values_mut() {
 			let was = p.term.screen().surface_env();
-			if was == env {
+			let had_jobs = p.term.screen().surface_jobs();
+			if was == env && had_jobs == jobs {
 				continue;
 			}
-			p.term.screen_mut().set_surface_env(env);
-			if was.no_tray != env.no_tray {
+			let screen = p.term.screen_mut();
+			screen.set_surface_env(env);
+			screen.set_surface_jobs(jobs);
+			if was.no_tray != env.no_tray || had_jobs != jobs {
 				p.term.respond(|s| {
 					let features = s.surface_features();
 					s.surface_event(&serde_json::json!({"ev": "features", "features": features}));
@@ -3506,7 +3530,7 @@ impl Daemon {
 			pid = term.child_pid(),
 			"pane process spawned"
 		);
-		term.screen_mut().set_surface_env(self.screen_env());
+		self.dress(term.screen_mut());
 		self.panes.insert(spawn.pane, Pane {
 			term,
 			open: true,

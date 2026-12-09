@@ -3559,6 +3559,61 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 	assert!(!told[0].iter().any(|f| f == "tray"), "{told:?}");
 }
 
+#[test]
+fn a_window_too_old_for_job_lines_takes_them_from_programs_while_attached() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	let screen = stencil_term::Screen::with_config(80, 24, config);
+	p.term = Terminal::remote(screen, Typed(tx), &inbox);
+	let window = hello_at(&mut daemon, 1, wire::VERSION);
+	daemon.note(Note::Request(1, Request::Surfaces {
+		enabled:    true,
+		dark:       false,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
+	}));
+	heard(&window);
+	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+	let features = |daemon: &Daemon| daemon.panes[&7].term.screen().surface_features();
+	assert!(features(&daemon).contains(&"jobs"));
+	assert!(features_told(&typed).is_empty());
+	// A phone whose Tern draws the tray but predates the job lines
+	// attaches: omp sends none while it does, and keeps its tray.
+	let phone = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, Request::Hello {
+		version:  wire::JOB_LINES_LEVEL - 1,
+		identity: Some(Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::Tailscale, "phone", "desk", "me"),
+		)),
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&phone);
+	assert!(!features(&daemon).contains(&"jobs"), "an old window is attached");
+	assert!(features(&daemon).contains(&"tray"), "it draws the tray");
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(!told[0].iter().any(|f| f == "jobs"), "{told:?}");
+	assert!(told[0].iter().any(|f| f == "tray"), "only the job lines go: {told:?}");
+	// It leaves: the job lines come back.
+	daemon.note(Note::Gone(2));
+	assert!(features(&daemon).contains(&"jobs"));
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(told[0].iter().any(|f| f == "jobs"), "{told:?}");
+}
+
 /// The `visible` of each `visible` event written to a program since the
 /// last call.
 fn sight_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<bool> {

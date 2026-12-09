@@ -148,13 +148,23 @@ use super::*;
 /// (`stencil_screen::proto::Event::Host`'s `codecs`, `Open::quality`,
 /// `Request::Quality`); a viewer changes quality only on a host that
 /// listed codecs.
+/// 73: windows draw omp's job lines (the surface feature `jobs`), which
+/// daemons leave out while a window below [`JOB_LINES_LEVEL`] is attached.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 72;
+pub const VERSION: u32 = 73;
+
+/// The first level whose windows draw omp's job lines (the surface feature
+/// `jobs`, a `col` with role `omp.hud.jobs` in a surface's dock).
+///
+/// An older one draws them as unstyled rows at the dock's edge, so while
+/// one is attached (a phone not yet updated, say) the daemon's screens
+/// leave `jobs` out of what they tell programs, which then send none.
+pub const JOB_LINES_LEVEL: u32 = 73;
 
 /// The first level whose clients on another machine run the browser ops
 /// of the host's scripts.

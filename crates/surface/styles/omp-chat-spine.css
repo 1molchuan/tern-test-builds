@@ -1038,6 +1038,17 @@
 .sf-chat-spine [data-role='omp.working.sep'] {
 	line-height: 28px;
 }
+/* job lines: in the rail's column, their trunk under the working row's node */
+.sf-chat-spine .sf-col[data-role='omp.hud.jobs'] {
+	--job-trunk: 14px;
+	margin: 0 var(--sp-side) 10px;
+}
+.sf-chat-spine .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
+	margin-bottom: 0;
+}
+.sf-chat-spine [data-role='omp.hud.job.hook'] {
+	width: 18px;
+}
 .sf-chat-spine [data-role='omp.hud.activity'] .sf-ck-pill {
 	height: 26px;
 	padding: 0 8px;

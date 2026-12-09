@@ -1,0 +1,25 @@
+# Job lines under the working row: while omp's turn waits on its background jobs, they hang under the working row as its tree, a trunk from the spinner and a branch to each (the dot breathing while the job runs, a ring while it is queued; what the job is for, its latest output line, its clock), in each chat style, two at most and the rest counted (+1 more, the tree's last branch); a hovered line's words lit; then the turn over: the working row gone, the lines standing alone without a tree; the tray under them holds agents only.
+size 1280 800
+ready
+surface-play "goldens/fixtures/fleet-jobs.jsonl" until 1
+wait 700
+shot fleet-jobs
+hover "[data-role='omp.hud.job']"
+wait 300
+shot fleet-jobs-hover
+move 640 300
+surface-play "goldens/fixtures/fleet-jobs.jsonl" from 1 until 2
+wait 700
+shot fleet-jobs-idle
+palette "Chat style: Spine"
+key Enter
+surface-play "goldens/fixtures/fleet-jobs.jsonl" until 1
+wait 700
+shot fleet-jobs-spine
+palette "Chat style: Console"
+key Enter
+surface-play "goldens/fixtures/fleet-jobs.jsonl" until 1
+wait 700
+shot fleet-jobs-console
+palette "Chat style: Reader"
+key Enter

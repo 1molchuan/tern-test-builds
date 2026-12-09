@@ -273,7 +273,7 @@ impl Daemon {
 				plugins.lenses_for(spawn.pane, self.defaults.lenses.clone()),
 			);
 			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
-			screen.set_surface_env(self.screen_env());
+			self.dress(&mut screen);
 			screen.set_block_surfaces(true);
 			let inbox = Inbox::new();
 			let term = Terminal::remote(screen, link, &inbox);

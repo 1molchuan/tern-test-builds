@@ -774,7 +774,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 		reply["features"],
 		json!([
 			"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace",
-			"tray", "annotate", "window"
+			"tray", "annotate", "window", "jobs"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");
@@ -789,6 +789,15 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	let features = replies[0].1["features"].as_array().expect("the features");
 	assert!(!features.contains(&json!("tray")), "{features:?}");
 	assert!(features.contains(&json!("pace")), "only the tray goes");
+	// While a view that cannot draw job lines shows the screen, programs
+	// are told to send none.
+	s.set_surface_env(env);
+	s.set_surface_jobs(false);
+	s.feed(&hello);
+	let replies = messages(&s.take_replies());
+	let features = replies[0].1["features"].as_array().expect("the features");
+	assert!(!features.contains(&json!("jobs")), "{features:?}");
+	assert!(features.contains(&json!("tray")), "only the job lines go");
 }
 
 #[test]

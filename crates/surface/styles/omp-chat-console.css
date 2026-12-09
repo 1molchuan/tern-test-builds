@@ -1234,6 +1234,30 @@
 	font: inherit;
 	color: var(--t3);
 }
+/* job lines: line text on the grid under the activity line, the trunk down
+   the middle of the spinner's two cells, the dot in a cell of its own */
+.sf-chat-console .sf-col[data-role='omp.hud.jobs'] {
+	--job-trunk: var(--sf-cw);
+	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
+}
+.sf-chat-console .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
+	margin-bottom: 0;
+}
+.sf-chat-console .sf-row:is([data-role='omp.hud.job'], [data-role='omp.hud.job.more']) {
+	height: var(--sf-lh);
+	gap: var(--sf-cw);
+	font: inherit;
+	letter-spacing: 0;
+}
+.sf-chat-console [data-role='omp.hud.job.hook'] {
+	width: var(--sf-cw);
+}
+.sf-chat-console [data-role='omp.hud.job.hook']::after {
+	border-bottom-left-radius: 3px;
+}
+.sf-chat-console [data-role='omp.hud.job.time'] {
+	font: inherit;
+}
 /* the todo: line text, one cell of air, the hover a flat square fill */
 .sf-chat-console [data-role='omp.hud.activity'] .sf-ck-pill {
 	height: var(--sf-lh);

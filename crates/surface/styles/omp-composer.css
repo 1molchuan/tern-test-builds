@@ -1551,6 +1551,123 @@
 	}
 }
 
+/* ---------- job lines: under the activity line, one line per background
+   job of the turn still running (`omp.hud.job`: its state dot · what the
+   job is for · its latest output line · its clock), two at most, then
+   `+N more`. Under a working row they are its tree: a trunk drops from the
+   spinner (--job-trunk: its center from the line's left edge) and branches
+   to each line (`omp.hud.job.hook`, an empty box omp sends then), the last
+   branch an elbow; the activity line gives up its bottom margin to them.
+   A click opens the job */
+.sf-col[data-role='omp.hud.jobs'] {
+	--job-trunk: 22px;
+	--job-line: rgb(from var(--t4) r g b/55%);
+	margin: 0 12px 6px;
+}
+.sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
+	margin-bottom: 0;
+}
+.sf-row:is([data-role='omp.hud.job'], [data-role='omp.hud.job.more']) {
+	height: 22px;
+	box-sizing: border-box;
+	max-width: 100%;
+	padding: 0 8px 0 0;
+	gap: 8px;
+	font: 400 12px/22px var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t3);
+	cursor: pointer;
+}
+/* without a tree the dots stand in the spinner's column */
+.sf-row:is([data-role='omp.hud.job'], [data-role='omp.hud.job.more']):not(
+		:has([data-role='omp.hud.job.hook'])
+	) {
+	padding-left: calc(var(--job-trunk) - 3px);
+}
+/* under the pointer the line's words light up; no fill, which would cover the tree */
+.sf-row:is([data-role='omp.hud.job'], [data-role='omp.hud.job.more']):hover {
+	color: var(--t1);
+	:is([data-role='omp.hud.job.name'], [data-role='omp.hud.job.more'] > .sf-text) {
+		color: var(--t1);
+	}
+	[data-role='omp.hud.job.tail'] {
+		color: var(--t2);
+	}
+}
+/* the branch: the trunk through the line's whole height (::before; the first
+   line's reaches up to the working row, the last line has none), and an
+   elbow from the line's top to its middle, then across (::after) */
+[data-role='omp.hud.job.hook'] {
+	position: relative;
+	flex: none;
+	align-self: stretch;
+	width: 12px;
+	margin-left: var(--job-trunk);
+}
+[data-role='omp.hud.job.hook']::before,
+[data-role='omp.hud.job.hook']::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	top: 0;
+	box-sizing: border-box;
+	border: 0 solid var(--job-line);
+}
+[data-role='omp.hud.job.hook']::before {
+	bottom: 0;
+	border-left-width: 1px;
+}
+.sf-row:first-child > [data-role='omp.hud.job.hook']::before {
+	top: -6px;
+}
+.sf-row:last-child > [data-role='omp.hud.job.hook']::before {
+	display: none;
+}
+.sf-row:first-child:last-child > [data-role='omp.hud.job.hook']::before {
+	display: block;
+	bottom: 50%;
+}
+[data-role='omp.hud.job.hook']::after {
+	width: 100%;
+	height: 50%;
+	border-width: 0 0 1px 1px;
+	border-bottom-left-radius: 6px;
+}
+/* the state dot: accent and breathing while the job runs, a ring while it is queued */
+[data-role^='omp.hud.job.dot'] {
+	flex: none;
+	box-sizing: border-box;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+}
+[data-role='omp.hud.job.dot'] {
+	background: var(--accent);
+	animation: sf-pulse 1.6s var(--ease) infinite;
+}
+[data-role='omp.hud.job.dot.queued'] {
+	border: 1px solid var(--t4);
+}
+[data-role='omp.hud.job.name'] {
+	flex: 0 1 auto;
+	min-width: 0;
+	color: var(--t2);
+}
+[data-role='omp.hud.job.tail'] {
+	flex: 0 4 auto;
+	min-width: 0;
+	color: var(--t4);
+}
+[data-role='omp.hud.job.time'] {
+	flex: none;
+	font: 11px/22px var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t4);
+}
+.sf-row[data-role='omp.hud.job.more'] {
+	color: var(--t4);
+}
+
 /* ---------- steering / queued: stacked 26px pills */
 .sf-col[data-role='omp.queue'] {
 	margin: 0 12px 6px;

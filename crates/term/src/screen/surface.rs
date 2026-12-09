@@ -49,10 +49,11 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
-/// `tray` out while [`SurfaceEnv::no_tray`]).
-const FEATURES: [&str; 13] = [
+/// `tray` out while [`SurfaceEnv::no_tray`], and `jobs` while
+/// [`Screen::set_surface_jobs`] is off).
+const FEATURES: [&str; 14] = [
 	"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace", "tray",
-	"annotate", "window",
+	"annotate", "window", "jobs",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
@@ -222,17 +223,33 @@ impl Screen {
 		self.tsp.surfaces.env = env;
 	}
 
-	/// The features the `hello` reply lists under the current
-	/// [`SurfaceEnv`]: every one this terminal has, but `tray` while
-	/// [`SurfaceEnv::no_tray`]. A host sends them in a `features` event
-	/// when that changes.
+	/// The features the `hello` reply lists now: every one this terminal
+	/// has, but `tray` while [`SurfaceEnv::no_tray`] and `jobs` while
+	/// [`Self::set_surface_jobs`] is off. A host sends them in a
+	/// `features` event when that changes.
 	#[must_use]
 	pub fn surface_features(&self) -> Vec<&'static str> {
 		let no_tray = self.tsp.surfaces.env.no_tray;
+		let no_jobs = self.tsp.no_jobs;
 		FEATURES
 			.into_iter()
-			.filter(|&feature| !(no_tray && feature == "tray"))
+			.filter(|&feature| !(no_tray && feature == "tray") && !(no_jobs && feature == "jobs"))
 			.collect()
+	}
+
+	/// Whether the `hello` reply lists `jobs` ([`Self::set_surface_jobs`]).
+	#[must_use]
+	pub const fn surface_jobs(&self) -> bool {
+		!self.tsp.no_jobs
+	}
+
+	/// Lists the `jobs` feature (a program's running background jobs as
+	/// lines under its working row, role `omp.hud.jobs`) or leaves it out:
+	/// a host turns it off while a view that cannot draw the lines shows
+	/// this screen, and the program then sends none. On until told. Sends
+	/// nothing: the host reports the change in a `features` event.
+	pub const fn set_surface_jobs(&mut self, on: bool) {
+		self.tsp.no_jobs = !on;
 	}
 
 	/// Models surfaces even when [`SurfaceEnv::enabled`] is false: for a

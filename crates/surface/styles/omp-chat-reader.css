@@ -804,6 +804,7 @@
 .sf-chat-reader
 	:is(
 		.sf-row[data-role='omp.hud.activity'],
+		.sf-col[data-role='omp.hud.jobs'],
 		.sf-col[data-role='omp.queue'],
 		.sf-row[data-role='omp.hud'],
 		.sf-col[data-role='omp.tray'],
@@ -826,6 +827,14 @@
 .sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	min-height: 26px;
 	margin-bottom: 4px;
+}
+/* job lines: in the activity line's column, their trunk under its spinner */
+.sf-chat-reader .sf-col[data-role='omp.hud.jobs'] {
+	--job-trunk: 8px;
+	margin-bottom: 4px;
+}
+.sf-chat-reader .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
+	margin-bottom: 0;
 }
 .sf-chat-reader [data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] {
 	margin-right: 42px;
