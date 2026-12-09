@@ -13375,6 +13375,23 @@ fn a_cancelled_run_folds_its_last_step_at_once() {
 }
 
 #[test]
+fn archived_work_at_end_of_transcript_never_reads_as_working() {
+	for status in ["done", "error"] {
+		let mut pane = Pane::new();
+		pane.work = true;
+		pane.screen.feed(&apc(
+			"o",
+			&json!({"id": "s1", "mode": "inline", "role": "omp.session.archive", "chat": true}),
+		));
+		pane.main(&[bash("t0", "Verify it", status)]);
+		let head = with_class(&pane, "sf-work-head")[0];
+		assert_eq!(pane.child_text(head, "sf-work-label"), "Worked");
+		assert!(!pane.app.ui.has_class(head, "working"));
+		assert_eq!(work_lines(&pane), ["Verify it"]);
+	}
+}
+
+#[test]
 fn a_run_folds_once_its_answer_finishes_or_its_turn_is_cut_or_ends() {
 	let mut pane = Pane::new();
 	pane.work = true;

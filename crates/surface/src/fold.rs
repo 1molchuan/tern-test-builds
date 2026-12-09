@@ -592,9 +592,9 @@ impl Run {
 struct Header {
 	/// How long it took (the module docs say how), none when nothing says.
 	took: Option<f64>,
-	/// Nothing follows it but an answer still being written, no step holds a
-	/// finished turn's footer ([`footer`]) and its last call is not one the
-	/// turn cut (`cancelled`).
+	/// Not an archive, nothing follows it but an answer still being written,
+	/// no step holds a finished turn's footer ([`footer`]) and its last call
+	/// is not one the turn cut (`cancelled`).
 	live: bool,
 	/// The agent went on after the run.
 	done: bool,
@@ -1398,7 +1398,8 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		(0, Resume::default())
 	};
 	let (mut runs, waiting) = if fold {
-		runs(cx.doc(), main, kept, resume)
+		let archived = cx.surface.role() == Some("omp.session.archive");
+		runs(cx.doc(), main, kept, resume, archived)
 	} else {
 		(Vec::new(), 0)
 	};
@@ -2588,7 +2589,13 @@ fn ease_top<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: f32, ms: f64) {
 
 /// Scans `main`'s suffix and returns its runs and the first run waiting at
 /// EOF, indexed with the `kept` runs before `state.next`.
-fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run>, usize) {
+fn runs(
+	doc: &Document,
+	main: &Node,
+	kept: usize,
+	mut state: Resume,
+	archived: bool,
+) -> (Vec<Run>, usize) {
 	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
 	// The block before is a reply holding only thoughts: the next one
@@ -2681,7 +2688,7 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 							cur.push(Step::opening(t, id));
 						}
 					}
-					close(doc, &mut out, &mut cur, finished, Some(node));
+					close(doc, &mut out, &mut cur, finished, Some(node), archived);
 				},
 				// An answer opening with thoughts, no work before it in the
 				// turn: they are its run's one step, folding once it ends.
@@ -2689,9 +2696,9 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 					if let Some(t) = Thoughts::opening(doc, node) {
 						cur.push(Step::opening(t, id));
 					}
-					close(doc, &mut out, &mut cur, finished, Some(node));
+					close(doc, &mut out, &mut cur, finished, Some(node), archived);
 				},
-				(_, node) => close(doc, &mut out, &mut cur, false, node),
+				(_, node) => close(doc, &mut out, &mut cur, false, node, archived),
 			},
 		}
 		// The thoughts closing an answer open the next run.
@@ -2719,7 +2726,7 @@ fn runs(doc: &Document, main: &Node, kept: usize, mut state: Resume) -> (Vec<Run
 			});
 		}
 	}
-	close(doc, &mut out, &mut cur, false, None);
+	close(doc, &mut out, &mut cur, false, None, archived);
 	(out, state.waiting)
 }
 
@@ -2971,7 +2978,14 @@ fn empty_reply(doc: &Document, block: &Node) -> bool {
 
 /// Ends the run in `cur`, keeping it unless it holds only events: `done`
 /// when the agent went on after it, `next` the block ending it.
-fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, next: Option<&Node>) {
+fn close(
+	doc: &Document,
+	out: &mut Vec<Run>,
+	cur: &mut Vec<Step>,
+	done: bool,
+	next: Option<&Node>,
+	archived: bool,
+) {
 	if cur.iter().all(Step::is_event) {
 		cur.clear();
 		return;
@@ -3000,7 +3014,8 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 		.iter()
 		.rfind(|s| !s.is_event())
 		.is_some_and(|s| matches!(&s.act, Act::Call(c) if c.status == "cancelled"));
-	let live = !cut
+	let live = !archived
+		&& !cut
 		&& next.is_none_or(|n| streams(doc, n))
 		&& !steps
 			.iter()
