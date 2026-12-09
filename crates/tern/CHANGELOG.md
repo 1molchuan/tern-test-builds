@@ -15,90 +15,82 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Tern in the browser now syntax-highlights code blocks, Markdown fences, and diffs
-- Right-click a folder in a git file tree to stage, unstage, discard, stash or ignore it, save its changes as a patch, or open a terminal or a new file in it
-- Select several files in a git file list (Changes, a commit's files, Review changes) with ⇧-click, ⌘-click (Ctrl-click) or ⇧↑/⇧↓, then stage, unstage, discard, check or mark them reviewed together from a row's buttons, keys or right-click menu
-- Browser blocks of another computer's panes can open this computer's `localhost` instead of that computer's (Settings › Hosts › Browser blocks › Remote panes reach localhost on)
+- Right-click a folder in a git file tree to stage, discard, stash or ignore it, save it as a patch, or open a terminal there
+- Select several files in git file lists with ⇧-click, ⌘-click (Ctrl-click) or ⇧↑/⇧↓ to stage, discard or review them together
+- Browser blocks in remote panes can open your own computer's `localhost` (Settings › Hosts › Browser blocks › Remote panes reach localhost)
+- Tern in the browser highlights syntax in code, Markdown and diffs
 
 #### omp & agent chats
 
-- **Antigravity in Tern's chat**: with Open agent commands as ACP chats on, typing `agy` opens Google's Antigravity CLI in Tern's chat, as `claude`, `codex` and `copilot` do
+- **Antigravity in Tern's chat**: `agy` opens Google's Antigravity CLI as a chat, like `claude`, `codex` and `copilot`
 
 #### Tabs
 
-- Resizable side tabs (Settings › Appearance › Resizable side tabs): turn on to drag the side tab bar's right edge to resize it, double-click to reset, or drag past its minimum to hide it
+- Drag the side tab bar's edge to resize or hide it, double-click it to reset (Settings › Appearance › Resizable side tabs)
 
 ### Changed
 
-- **Post-quantum host keys**: remote hosts now use Ed448 and ML-DSA-44 keys because screw you.
-- Long arrays in JSON views take a few rows: numbers and short strings pack ten to a row, booleans show as a strip of ■ and □ with their counts, and more than fifty rows fold into index ranges (0‥99, 100‥199) that open on click
-- Holding ⌥ (Alt) while scrolling scrolls five times faster everywhere (diffs, file views, lists, Settings), not only in terminals
-- The Google AI Ultra usage widget and card show each model's allowance (Neon, Carbon, …) instead of one Allowance that reads full once any model is spent
-- Review changes drops the key list under its files, giving the list the room
-- The Files and side tab resize edges no longer show a tooltip
-- With Files open in the Tiles layout, tabs move over to start above the terminals instead of over the file tree, sliding along as Files opens and closes
-- Flatter controls everywhere: buttons, segmented controls, filter chips, text fields and keycaps lose their rounded capsules and glossy rims, selected rows stay neutral instead of tinted, and small toggles show icons instead of words
-- The find bar is simpler: match case, whole word and regex toggles sit inside the find field, replace buttons inside the replace field
-- The commit box is one row: Write it and Amend are icons, and the button always reads Commit (with nothing written yet, it writes the message first)
-- Settings buttons and pop-up menus are the size of its segmented controls
-- Light themes use stronger accent colors, so tinted buttons read as color instead of gray
+- **Post-quantum host keys**: remote hosts now use Ed448 paired with ML-DSA-44 keys (Yes, Ed448!)
+- **Flatter controls**: buttons, fields, chips and keycaps drop their capsules and glossy rims, selected rows stay neutral, and small toggles show icons
+- Light themes use stronger accent colors
+- Settings buttons and menus match the size of its segmented controls
+- The find bar's toggles and replace buttons sit inside their fields
+- The commit box is one row with icons for Write it and Amend; Commit writes a message first when there is none
 - Stashes in the Refs tab list as rows with their age
-- Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
-- Scrolling uses less GPU: glass bars and other chrome that adapts to what is behind it sample their backdrop less often while you scroll, and catch up as soon as you stop
-- Emoji use Twemoji across platforms, including in terminal output, Markdown, code and SVG text
+- Review changes drops the key list under its files
+- With Files open in the Tiles layout, tabs start above the terminals instead of the file tree
+- Resize edges of Files and side tabs no longer show tooltips
+- Long arrays in JSON views are compact: short values pack ten to a row, booleans show as ■ □ strips, and long arrays fold into index ranges
+- Holding ⌥ (Alt) scrolls five times faster everywhere, not only in terminals
+- Emoji look the same on every platform (Twemoji), in terminals, Markdown, code and SVG
+- Scrolling under glass bars uses less GPU
 
 #### omp & agent chats
 
-- omp's running background jobs show as lines branching off the working row (what each is for, its latest output line, its clock; click one to open it), and the agents tray holds agents only
-- Pasted text opens as its text in the draft editor (⌃G, Ctrl+G) instead of a token, as omp's own editor shows it
-- Plan review: the Approve variants sit under one Approve and execute ⌄ button, Copy and Edit in $EDITOR are icons, and the obvious key hints are gone
+- omp's background jobs branch off the working row with their purpose, latest output and clock (click one to open it); the agents tray holds agents only
+- Pasted text opens as text in the draft editor (⌃G, Ctrl+G) instead of a token, as in omp's own editor
+- Plan review groups its Approve variants under one Approve and execute ⌄ button, with icons for Copy and Edit in $EDITOR
 
 #### iOS & Android
 
-- On iPhone Duo, the pane and bar backgrounds now extend under the vertical side bar while buttons and content stay clear of it
-- Sheets float with rounded corners until you pull them to the top, where they run edge to edge; floating or full height they are glass at the top turning solid further down, with plain-text Cancel and Done
-- Menus such as pane actions, New tab, repository actions and the tab switcher open as floating sheets, and short ones are only as tall as what they hold
+- Sheets and menus, such as pane actions and New tab, float with rounded corners, fit short content, and run edge to edge when pulled to the top
+- On iPhone Duo, backgrounds extend under the side bar while content stays clear of it
 
 #### Windows
 
-- PowerShell runs your `$PROFILE` scripts again, so what they set up (zoxide's `z` and `zi`, oh-my-posh, conda) works in new panes
+- PowerShell runs your `$PROFILE` scripts again, so tools like zoxide, oh-my-posh and conda work in new panes
 
 ### Fixed
 
-- Tooltips stay readable when moving the pointer over a translucent window
-- Emoji on glass bars and tooltips, such as in an unfocused chat's composer, show in the bar's ink with their own shading instead of as black shapes
-- Tooltips naming two shortcuts (such as Commit and Commit and push) show them on two tidy lines instead of breaking words apart, and Ctrl+Shift shortcuts show as keys
-- Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
-- Scrolling and animations on fast displays (such as 165 Hz) stay smooth even while the system is busy instead of stuttering every few frames, and no longer spend GPU time on frames the display cannot show (macOS)
-- A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)
-- SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
-- Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background
-- Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes
-- Multi-line text fields, such as Stage with AI's, show one focus outline instead of two
-- The git commit button no longer shows a ⌄ that does nothing while it reads Generate message
-- Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
-- Tab and pane shortcuts no longer switch tabs, move focus or rearrange panes behind a block shown over the tab (such as Review changes) or a pane brought to the middle
-- AI usage widgets in the Rings and Accounts styles keep the percentage next to the gauge instead of a gap away, and their rings no longer blur into one disc
-- Stage with AI no longer stages only part of its picks (leaving new files out) while another program runs git in the repository, brings along the imports its picks need, and says so when staging fails
+- Scrolling and animations on fast displays (such as 165 Hz) no longer stutter while the system is busy (macOS)
+- A window moved to another display no longer strobes until resized (macOS)
+- Scrolling a file with a mouse wheel, or jumping to a line in it, no longer stutters
+- SVG images with wide blurs or shadows no longer freeze the screen for seconds
+- Large SVGs stay responsive while zooming and panning
+- Closing a notebook or agent chat frees the memory its images held
+- Tab and pane shortcuts no longer act behind a block shown over the tab (such as Review changes) or a pane brought to the middle
+- Stage with AI no longer leaves some of its picks unstaged while another program runs git, brings along the imports they need, and reports failures
+- Files listed by a command in a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click)
+- Tooltips stay readable over translucent windows
+- Tooltips with two shortcuts show them on two lines instead of breaking words, and Ctrl+Shift shortcuts show as keys
+- Emoji on glass bars and tooltips no longer show as black shapes
+- Multi-line text fields show one focus outline instead of two
+- AI usage widgets in the Rings and Accounts styles keep the percentage beside the gauge, and their rings no longer blur together
 
 #### omp & agent chats
 
-- Pictures on swipe deck cards show whole instead of cropped: the card takes the picture's shape
-- omp's composer bar no longer shows the branch twice on your computer after the chat was open on your phone
+- Pictures on swipe deck cards show whole instead of cropped
+- omp's composer bar no longer shows the branch twice after the chat was open on your phone
 
 #### iOS & Android
 
-- On an unfolded iPhone Duo, the keyboard no longer covers the composer and the rest of the screen's foot
-- The status bar's clock and icons no longer stay white over a light theme after a slow launch
+- On an unfolded iPhone Duo, the keyboard no longer covers the composer
+- The status bar no longer stays white over a light theme after a slow launch
 
 #### Windows
 
-- After a `?` answer in PowerShell, the next prompt shows below the answer card instead of hidden under it
-- PowerShell profiles that turn on `Set-StrictMode` no longer leave a red error at every prompt and a pane Tern can't track
-
-### Removed
-
-- VSync and Frames queued are gone from Settings › Advanced › Rendering on macOS, where the system now paces Tern's frames itself
+- After a `?` answer in PowerShell, the next prompt no longer hides under the answer card
+- PowerShell profiles using `Set-StrictMode` no longer show a red error at every prompt or keep Tern from tracking the pane
 
 ## 0.9.45
 
