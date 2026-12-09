@@ -96,6 +96,12 @@ html.lay-studio {
    either way, a touch pan; tabbar.rs sideways), the edges tabs hide past
    fading out (.more-start / .more-end, tabbar.rs follow); rail's column
    scrolls them down instead */
+/* the host, peer and session buttons before the tabs (tabbar.rs): parts of
+   the strip, no box of their own, except where tiles' tabs keep clear of
+   the Files pane (files.css) */
+.tb-lead {
+	display: contents;
+}
 .tb-tabs {
 	display: flex;
 	align-items: center;
@@ -686,8 +692,8 @@ html.lay-tiles {
    tab's icon; the session button's name (its hairline midway to the first
    tab) and + keep that distance from the first and the last tab */
 html.tabs-h:is(.lay-float, .lay-tiles) #tabbar {
+	--st-off: 13px;
 	.tn-session-tab {
-		--st-off: 13px;
 		margin-right: var(--st-off);
 		&::after {
 			right: calc((var(--st-off) + var(--tb-gap) + 1px) / -2);

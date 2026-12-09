@@ -27,19 +27,15 @@ pub fn mount(app: &mut Tern) {
 	let open = |app: &mut Tern, _: &mut stencil_ui::Event| {
 		palette::open_scope(app, palette::Scope::Sessions);
 	};
-	let tabs = tabbar::tabs_host(app);
+	let lead = tabbar::lead(app);
 	let ui = &mut app.ui;
-	let bar = ui!(ui, tabs =>
+	let bar = ui!(ui, lead =>
 		<button class="tn-session-tab" title={title} aria-label={stencil_i18n::tr!("core.sessions.switch_session")} aria-haspopup="dialog"
 			on:click={open}>
 			<i:stack/>
 			<span ref=label class="nm"/>
 		</button>
 	);
-	// Before the first tab.
-	if let Some(parent) = ui.parent(tabs) {
-		ui.insert_before(parent, bar.root, Some(tabs));
-	}
 	panedrag::attach_space(ui, bar.root, None);
 	app.sessions = Sessions { bar: bar.root, label: bar.label, shown: None };
 }

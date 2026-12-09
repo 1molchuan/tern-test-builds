@@ -73,7 +73,7 @@ use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, Retention,
 	TimerId, Zoom,
 	anim::{AnimId, Fill, KeyframeSpec},
-	css::{Keyword, Property, TimingFunction},
+	css::{Keyword, Length, Property, TimingFunction},
 	gfx::Rect,
 	ui,
 };
@@ -237,6 +237,8 @@ pub struct Tabbar {
 	bar:            NodeId,
 	/// `.tb-in`, the strip (the float layout's pill).
 	inner:          NodeId,
+	/// `.tb-lead`, the host, peer and session buttons before the tabs.
+	lead:           NodeId,
 	/// `.tb-tabs`.
 	tabs:           NodeId,
 	/// The tools' Find button.
@@ -377,9 +379,16 @@ pub fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 		.collect()
 }
 
-/// The tab buttons' container (the session button mounts before it).
+/// The tab buttons' container.
 pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
+}
+
+/// `.tb-lead`, the host, peer and session buttons' box before the tabs
+/// ([`super::sessions`], [`super::hosts`]). Under tiles it moves the tabs
+/// clear of the Files pane ([`super::files`] gives it the pane's room).
+pub const fn lead(app: &Tern) -> NodeId {
+	app.tabbar.lead
 }
 
 /// `.tb-cmd`, the dock layout's command field ([`super::dock`]).
@@ -822,6 +831,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<nav id="tabbar" aria-label={stencil_i18n::tr!("core.tabbar.tabs")}>
 			<div ref=inner class="tb-in">
+				<div ref=lead class="tb-lead"/>
 				<div ref=tabs class="tb-tabs"/>
 				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
 					on:click={super::addstrip::click}>
@@ -869,6 +879,11 @@ pub fn mount(app: &mut Tern) {
 	// not the bar: float's strip filters its backdrop, which a root draws in
 	// the scene around it. The dock layout takes it off again ([`retain`]).
 	ui.set_retention(r.inner, Retention::FRAGMENT);
+	// Tiles move the tabs clear of the Files pane by the room the lead's
+	// width leaves (`--tb-lead-w`, files.css).
+	ui.observe_size(r.lead, |app: &mut Tern, lead, size| {
+		app.ui.style(lead).var("--tb-lead-w", Length::Px(size.w));
+	});
 	super::sidebar::mount_rail_grip(ui, r.root);
 	let add = super::addstrip::mount(ui, r.add, r.add_icon, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
@@ -896,6 +911,7 @@ pub fn mount(app: &mut Tern) {
 	app.tabbar = Tabbar {
 		bar: r.root,
 		inner: r.inner,
+		lead: r.lead,
 		tabs: r.tabs,
 		find: r.find,
 		prefs: r.prefs,

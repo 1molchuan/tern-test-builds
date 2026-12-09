@@ -156,6 +156,52 @@ html.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetb
 		transition: margin-left 0.5s spring(0.32884s, 0);
 	}
 }
+/* tiles' tabs over the pane (above): the session button's hairline stands no further left than the cards' edge, the
+   pane's room (--ft-room, window px, view/files/mod.rs make_room) plus the cards' inset off the window's edge
+   (--tn-wg-gutter: the panel's, the stage's and the pane's, the same at their side as at their feet), and the tabs
+   follow it at the strip's rhythm (--st-to-tab: the hairline midway between the session's name and the first tab,
+   from --st-off, layouts.css). The lead (the host, peer and session buttons, tabbar.rs) keeps its place at the bar's
+   start (its padding: layouts.css) and leaves the room its own width (--tb-lead-w, window px) doesn't take before
+   them (--ft-free), the session button's hairline at that room's end, so both glide from where they stand to where
+   they land with the pane, as the widget bar does (.ft-glide). The lead takes no room of its own: the strip's gap
+   after it moves inside it while it holds a button, its margin taking the gap back */
+html.lay-tiles.tabs-h #tabbar .tb-lead {
+	--st-to-tab: calc((var(--st-off) + var(--tb-gap) + 1px) / 2);
+	--ft-free: max(
+		0px,
+		calc(
+			(var(--ft-room, 0px) + var(--tn-wg-gutter) - var(--tb-lead-w, 0px)) / var(--tn-zoom, 1) +
+				var(--st-to-tab) - max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)))
+		)
+	);
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: var(--tb-gap);
+	margin-right: calc(var(--ft-free) - var(--tb-gap));
+	&:has(> :not([hidden])) {
+		padding-right: var(--tb-gap);
+	}
+	.tn-session-tab::after {
+		display: none;
+	}
+	&:has(> .tn-session-tab:not([hidden]))::after {
+		content: '';
+		position: absolute;
+		right: calc(var(--st-to-tab) - 1px - var(--ft-free));
+		top: 6px;
+		bottom: 6px;
+		width: 1px;
+		background: var(--l2);
+	}
+	&.ft-glide {
+		transition: margin-right 0.5s spring(0.32884s, 0);
+		&::after {
+			transition: right 0.5s spring(0.32884s, 0);
+		}
+	}
+}
 @keyframes ft-arrive {
 	from {
 		opacity: 0;
