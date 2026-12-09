@@ -174,10 +174,6 @@ body.tn-perf-on #banners.tn-bn-stack {
 .tn-fb {
 	.fld-area-input {
 		font: 13px/20px var(--sans);
-		/* the field's frame shows the focus */
-		&:focus-visible {
-			box-shadow: none;
-		}
 	}
 	.fld-area-leading {
 		padding-bottom: 4px;

@@ -553,6 +553,10 @@ html.tn-phone {
 					border-radius: 0 20px 20px 0;
 					box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.18);
 				}
+				&:has(> .ki-chev[hidden]) .ki-commit {
+					padding: 0 16px;
+					border-radius: var(--ctl-r-touch);
+				}
 				.btn[disabled] {
 					background-color: var(--kp-face);
 					color: var(--t3);

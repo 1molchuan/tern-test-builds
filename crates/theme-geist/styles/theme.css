@@ -392,6 +392,8 @@ svg {
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
-input:focus-visible {
+/* text fields show focus by their frame's hairline or their caret: the ring would box the text inside its frame */
+input:focus-visible,
+textarea:focus-visible {
 	box-shadow: none;
 }

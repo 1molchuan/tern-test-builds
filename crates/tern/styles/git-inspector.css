@@ -1709,9 +1709,6 @@
 		outline: none;
 		padding: 0;
 		background: transparent;
-		&:focus-visible {
-			box-shadow: none;
-		}
 	}
 	.fld.fld-area.ki-sum-frame,
 	.fld.fld-area.ki-desc-frame {
@@ -1937,6 +1934,14 @@
 			width: 11px;
 			height: 11px;
 		}
+	}
+	.ki-split .ki-chev[hidden] {
+		display: none;
+	}
+	/* generating a message, the button stands alone (composer.rs apply) */
+	.ki-split:has(> .ki-chev[hidden]) .ki-commit {
+		padding: 0 10px;
+		border-radius: var(--ctl-r);
 	}
 	.ki-split .btn[disabled] {
 		color: var(--t4);

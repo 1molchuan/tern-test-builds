@@ -864,10 +864,6 @@
 			'Ioskeley Mono Term';
 		color: var(--t1);
 
-		&:focus-visible {
-			box-shadow: none;
-		}
-
 		&::placeholder {
 			color: var(--t3);
 		}

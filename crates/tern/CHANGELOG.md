@@ -49,6 +49,8 @@ versions (`src/changelog.rs`).
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
 - Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background
 - Images in notebook Markdown cells and agent chats no longer stay in memory after their notebook or chat closes
+- Multi-line text fields, such as Stage with AI's, show one focus outline instead of two
+- The git commit button no longer shows a ⌄ that does nothing while it reads Generate message
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
 - Tab and pane shortcuts no longer switch tabs, move focus or rearrange panes behind a block shown over the tab (such as Review changes) or a pane brought to the middle
 - AI usage widgets in the Rings and Accounts styles keep the percentage next to the gauge instead of a gap away, and their rings no longer blur into one disc

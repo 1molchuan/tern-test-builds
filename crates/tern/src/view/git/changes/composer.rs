@@ -2,8 +2,9 @@
 //! summary (with its 72-character count) and description, then one action
 //! row — "Write it" (compose with AI), the Amend toggle, and the Commit
 //! button with its "Commit and push" menu (⌘⏎ commits from either field,
-//! ⇧⌘⏎ commits and pushes). Both fields grow with their text (the summary
-//! wraps to three lines, the description to ten) and scroll past that.
+//! ⇧⌘⏎ commits and pushes); an empty form's Generate message stands alone,
+//! there being nothing to commit yet. Both fields grow with their text (the
+//! summary wraps to three lines, the description to ten) and scroll past that.
 //! When the form keeps Commit off, the note under the fields says why:
 //! nothing staged in a changed tree, or no summary. A running Write it
 //! spins on the control that started it, never on both: Commit when it
@@ -392,6 +393,8 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 		tr!("git.changes_composer.commit_count", count = s.staged)
 	};
 	ui.set_text(r.label, &label);
+	// Its menu commits; generating a message has no options.
+	ui.set_attr(r.chev, "hidden", s.generate);
 	ui.toggle_class(r.commit, "busy", s.busy || s.by_commit);
 	let off = !(s.can || s.generate) || s.busy || s.ai;
 	ui.set_attr(r.commit, "disabled", off);
