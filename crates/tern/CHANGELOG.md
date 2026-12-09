@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - Holding ⌥ (Alt) while scrolling scrolls five times faster everywhere (diffs, file views, lists, Settings), not only in terminals
 - The Google AI Ultra usage widget and card show each model's allowance (Neon, Carbon, …) instead of one Allowance that reads full once any model is spent
 - Review changes drops the key list under its files, giving the list the room
+- The Files and side tab resize edges no longer show a tooltip
 - Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
 - Scrolling uses less GPU: glass bars and other chrome that adapts to what is behind it sample their backdrop less often while you scroll, and catch up as soon as you stop
 
@@ -47,6 +48,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tooltips stay readable when moving the pointer over a translucent window
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
 - Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames, and no longer spend GPU time on frames the display cannot show (macOS)
 - A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)

@@ -1496,12 +1496,7 @@ body > .tooltip {
 body > .toast {
 	z-index: 94;
 }
-/* both float on the menus' rim and shadow step, the toast on their material, the tooltip on small
-   glass (the kit's, tooltip.css: the theme's `--glass-veil` and `--glass-tone`, flipping both
-   ways with its backdrop); an error says so through its icon and title (the kit's), a toast
-   that takes a click lifts its face under the pointer */
-.toast,
-.tooltip {
+.toast {
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
@@ -1512,16 +1507,16 @@ body > .toast {
 	&:-stencil-backdrop-busy {
 		box-shadow: var(--pop-shadow-busy);
 	}
-}
-.toast {
 	&.click:hover {
 		background: color-mix(in srgb, var(--pop-glass, var(--pop-bg)), var(--ink) 3%);
 	}
 }
-.tooltip {
-	background: var(--glass-veil);
-	-webkit-backdrop-filter: var(--glass-tone);
-	backdrop-filter: var(--glass-tone);
+/* The desktop showing through the window isn't in the sampled backdrop. Use the menu's
+   material and keep the tooltip's ink in its own scheme instead of guessing at the desktop. */
+html.glass .tooltip {
+	-stencil-backdrop-sense: none;
+	--glass-veil: var(--pop-glass);
+	--glass-tone: var(--pop-filter);
 }
 
 /* ---------- dialogs (the kit's .mdl): the modal step of the shadow ladder, as the palette's card */

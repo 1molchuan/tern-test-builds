@@ -107,9 +107,12 @@ pub fn mount_rail_grip(ui: &mut stencil_ui::Ui<Tern>, bar: NodeId) {
 
 /// Mounts one resize grip into `parent`.
 fn mount_grip(ui: &mut stencil_ui::Ui<Tern>, parent: NodeId, class: &'static str, vertical: bool) {
-	let title =
+	let description =
 		stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width");
-	let grip = ui!(ui, parent => <div class={class} title={title}/>).root;
+	let grip = ui!(ui, parent =>
+		<div class={class} role="separator" aria-orientation="vertical" aria-description={description}/>
+	)
+	.root;
 	ui.on(grip, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		grip_down(app, ev, vertical);
 	});

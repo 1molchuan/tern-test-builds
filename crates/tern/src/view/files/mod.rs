@@ -454,7 +454,8 @@ fn mount(app: &mut Tern) {
 			<footer ref=foot class="ft-foot">
 				<span ref=meta class="ft-meta"/>
 			</footer>
-			<div class="ft-grip" title={stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width")}
+			<div class="ft-grip" role="separator" aria-orientation="vertical"
+				aria-description={stencil_i18n::tr!("files_carly.files_mod.drag_to_resize_double_click_for_the_default_width")}
 				on:pointerdown={grip_down} on:pointermove={grip_move} on:pointerup={grip_up}
 				on:dblclick={|app: &mut Tern, _| set_width(app, DEFAULT_TREE_WIDTH)}/>
 		</nav>
