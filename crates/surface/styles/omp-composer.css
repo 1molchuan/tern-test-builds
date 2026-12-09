@@ -1563,6 +1563,7 @@
    A click opens the job */
 .sf-col[data-role='omp.hud.jobs'] {
 	--job-trunk: 22px;
+	--job-bend: 6px;
 	--job-line: rgb(from var(--t4) r g b/55%);
 	margin: 0 12px 6px;
 }
@@ -1596,15 +1597,16 @@
 		color: var(--t2);
 	}
 }
-/* the branch: the trunk through the line's whole height (::before; the first
-   line's reaches up to the working row, the last line has none), and an
-   elbow from the line's top to its middle, then across (::after) */
+/* the branch, each stroke drawn once (the line is translucent): the trunk
+   through the line's whole height (::before; the first line's reaches up to
+   the working row) and a stub across its middle (::after); the last line has
+   no trunk of its own but an elbow from its top to its middle, then across */
 [data-role='omp.hud.job.hook'] {
 	position: relative;
 	flex: none;
 	align-self: stretch;
 	width: 12px;
-	margin-left: var(--job-trunk);
+	margin-left: calc(var(--job-trunk) - 0.5px);
 }
 [data-role='omp.hud.job.hook']::before,
 [data-role='omp.hud.job.hook']::after {
@@ -1627,13 +1629,18 @@
 }
 .sf-row:first-child:last-child > [data-role='omp.hud.job.hook']::before {
 	display: block;
-	bottom: 50%;
+	bottom: 100%;
 }
 [data-role='omp.hud.job.hook']::after {
-	width: 100%;
+	left: 1px;
+	right: 0;
 	height: 50%;
-	border-width: 0 0 1px 1px;
-	border-bottom-left-radius: 6px;
+	border-bottom-width: 1px;
+}
+.sf-row:last-child > [data-role='omp.hud.job.hook']::after {
+	left: 0;
+	border-left-width: 1px;
+	border-bottom-left-radius: var(--job-bend);
 }
 /* the state dot: accent and breathing while the job runs, a ring while it is queued */
 [data-role^='omp.hud.job.dot'] {

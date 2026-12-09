@@ -1238,6 +1238,7 @@
    the middle of the spinner's two cells, the dot in a cell of its own */
 .sf-chat-console .sf-col[data-role='omp.hud.jobs'] {
 	--job-trunk: var(--sf-cw);
+	--job-bend: 3px;
 	margin: 0 0 6px max(0px, (100% - 1040px) / 2);
 }
 .sf-chat-console .sf-row[data-role='omp.hud.activity']:has(+ .sf-col[data-role='omp.hud.jobs']) {
@@ -1251,9 +1252,6 @@
 }
 .sf-chat-console [data-role='omp.hud.job.hook'] {
 	width: var(--sf-cw);
-}
-.sf-chat-console [data-role='omp.hud.job.hook']::after {
-	border-bottom-left-radius: 3px;
 }
 .sf-chat-console [data-role='omp.hud.job.time'] {
 	font: inherit;
