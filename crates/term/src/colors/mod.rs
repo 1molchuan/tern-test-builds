@@ -28,6 +28,7 @@ const TRANSPARENT_SLOTS: usize = 8;
 /// The OSC 21 key prefix for the transparent background colors.
 const TRANSPARENT_PREFIX: &str = "transparent_background_color";
 
+/// Maximum number of entries in the color stack.
 const MAX_STACK_DEPTH: usize = 10;
 
 /// A background color that is drawn with reduced opacity (kitty's
@@ -332,6 +333,7 @@ impl Which {
 	}
 }
 
+/// A program's override of one dynamic color.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Dyn {
 	/// Not overridden: the configured color applies.
@@ -389,9 +391,12 @@ pub struct Palette {
 	/// Opacity used by transparent colors that ask for the `background_opacity`
 	/// setting.
 	background_opacity: f32,
+	/// Saved states, oldest first.
 	stack:              Vec<State>,
+	/// How many slots of `stack` are in use.
 	depth:              usize,
 	/// Whether an escape code changed a color since the last
+	/// [`Palette::take_dirty`].
 	dirty:              bool,
 }
 
@@ -416,7 +421,7 @@ impl Palette {
 	}
 
 	/// Whether an escape code has changed a color since the last call, and
-	/// when this is true.
+	/// clears the flag. The embedder repaints when this is true.
 	pub const fn take_dirty(&mut self) -> bool {
 		let dirty = self.dirty;
 		self.dirty = false;
@@ -429,8 +434,9 @@ impl Palette {
 		&self.theme
 	}
 
-	/// Replace the configured colors, dropping every program override. This is
-	/// overridden colors and re-reads the color table; the color stack is left
+	/// Replace the configured colors, dropping every program override. A
+	/// configuration reload resets the overridden colors and re-reads the
+	/// color table; the color stack is left in place.
 	pub const fn set_theme(&mut self, theme: Theme) {
 		self.state = State::from_theme(&theme);
 		self.theme = theme;
@@ -438,6 +444,7 @@ impl Palette {
 	}
 
 	/// Reset the palette to the configured colors and empty the color stack
+	/// (used for a full terminal reset).
 	pub fn reset(&mut self) {
 		self.state = State::from_theme(&self.theme);
 		self.stack.clear();
@@ -1305,7 +1312,8 @@ mod tests {
 
 	#[test]
 	fn palette_generate_semantic_matches_kitty() {
-		// (index 213 = 16 + 5*36 + 2*6 + 5).
+		// With the default colors, `palette_generate semantic` makes entry 213
+		// #d87dd7 (index 213 = 16 + 5*36 + 2*6 + 5).
 		let mut theme = Theme::default();
 		theme.generate_palette(PaletteGenerate::Semantic);
 		assert_eq!(theme.palette[213], rgb(0xd87dd7));

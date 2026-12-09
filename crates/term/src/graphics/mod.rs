@@ -991,6 +991,7 @@ impl Graphics {
 					Ok(data) => {
 						self.loading.buf = data;
 						// Read whole: nothing is loading any more, as after a
+						// direct upload's last chunk.
 						self.loading.completed = true;
 						self.loading.loading_for = None;
 						true
@@ -1628,6 +1629,7 @@ impl Graphics {
 		let transient = cmd.usage_hints & 1 != 0;
 		let image_size = storage_for(image_width, image_height, is_opaque);
 		if is_new_frame && self.used_storage + image_size > self.storage_limit * 5 {
+			// Trim everything but the image the frame belongs to.
 			self.remove_images(image_id, |img| {
 				!img.root_frame_data_loaded || img.placements.is_empty()
 			});
@@ -1765,6 +1767,7 @@ impl Graphics {
 			alpha_blend && !is_opaque,
 		);
 		// An edited frame keeps the opacity of the pixels it was composed onto,
+		// so `is_opaque` is left alone.
 		frame.transient = frame.transient || transient;
 		image.atime = atime;
 		if image.current_frame_index == index {
@@ -2007,6 +2010,7 @@ impl Graphics {
 	/// again, or `None` when nothing is animating.
 	///
 	/// Frames with a zero gap are skipped, the animation loops or stops at the
+	/// last frame according to its state and loop count.
 	pub fn animate(&mut self, now: f64) -> Option<f64> {
 		let _span = tracing::trace_span!("kitty_animation", count = self.images.len()).entered();
 		let mut next_deadline: Option<f64> = None;
@@ -2252,7 +2256,7 @@ impl Graphics {
 	// Screen behavior {{{
 
 	/// Move the placements along with the text. Cell images move with the
-	/// moves every non-virtual placement.
+	/// placeholder text they belong to, and every non-virtual placement moves.
 	pub fn scroll(&mut self, scroll: &Scroll, cell: CellSize) {
 		if self.images.is_empty() {
 			return;
@@ -2681,7 +2685,7 @@ fn scroll_with_margins(
 	placement.last_row() < top || placement.start_row > bottom
 }
 
-/// The file name a medium's payload holds: the bytes up to the first NUL, as
+/// The file name a medium's payload holds: the bytes up to the first NUL.
 fn medium_name(payload: &[u8]) -> String {
 	let end = payload
 		.iter()
@@ -2720,7 +2724,8 @@ fn fill_bgcolor(canvas: &mut [u8], bgcolor: u32) {
 }
 
 /// Blend one source pixel onto a destination pixel in place, with float
-/// transparent source leaves the destination alone.
+/// arithmetic and truncation: a transparent source leaves the destination
+/// alone.
 fn alpha_blend(dest: &mut Rgba8, src: Rgba8) {
 	if src.a() == 0 {
 		return;

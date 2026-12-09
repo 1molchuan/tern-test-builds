@@ -121,7 +121,7 @@ impl Screen {
 	/// Sets the cell size in pixels (the renderer's font metrics).
 	///
 	/// The graphics placements are laid out in cells, so a change relayouts
-	/// [`Screen::layers`].
+	/// them; a renderer reads them again with [`Screen::layers`].
 	pub fn set_cell_size(&mut self, size: CellSize) {
 		self.cell_px = size;
 		self.graphics_rescale(size);
@@ -142,6 +142,7 @@ impl Screen {
 	}
 
 	/// Records a visibility change (`Terminal::set_visible`); the report goes
+	/// out only while ?2033 is on. Hidden, the
 	/// screen's surface frames are acknowledged as they apply, as no host
 	/// draws them; hiding acknowledges those applied but not drawn yet.
 	pub(crate) fn set_visibility(&mut self, visible: bool) {
@@ -159,6 +160,7 @@ impl Screen {
 	}
 
 	/// The in-band resize report for the current size, or nothing while
+	/// ?2048 is off: `CSI 48 ; rows ; cols ;
 	/// height ; width t`, the last two the text area in pixels.
 	#[must_use]
 	pub fn inband_resize_report(&self) -> Vec<u8> {
@@ -176,6 +178,7 @@ impl Screen {
 		self.replies.extend_from_slice(&report);
 	}
 
+	/// DECSET / DECRST for one private mode.
 	pub(super) fn set_private_mode(&mut self, mode: u32, on: bool) {
 		match mode {
 			1 => self.modes.app_cursor = on,
@@ -293,15 +296,20 @@ impl Screen {
 		}
 	}
 
+	/// XTSAVE (`CSI ? Ps s`): saves one side-effect-free mode; modes kitty
+	/// does not list are left alone.
 	pub(super) const fn save_mode(&mut self, mode: u32) {
 		self.copy_mode(mode, false);
 	}
 
+	/// XTRESTORE (`CSI ? Ps r`): restores one saved mode.
 	pub(super) const fn restore_mode(&mut self, mode: u32) {
 		self.copy_mode(mode, true);
 	}
 
-	/// therefore not saved.
+	/// The mode-by-mode half of XTSAVE/XTRESTORE. Only the private modes of
+	/// kitty's list are known: `?1016` (SGR-pixel mouse) is missing from the
+	/// list and is therefore not saved.
 	const fn copy_mode(&mut self, mode: u32, to_modes: bool) {
 		macro_rules! copy {
 			($field:ident) => {
@@ -330,11 +338,13 @@ impl Screen {
 		}
 	}
 
+	/// The no-parameter XTSAVE (`CSI ? s`): every side-effect-free mode.
 	pub(super) const fn save_modes(&mut self) {
 		self.vt.saved_modes = self.modes.saved();
 	}
 
 	/// The no-parameter XTRESTORE (`CSI ? r`): every mode the no-parameter
+	/// XTSAVE saved.
 	pub(super) const fn restore_modes(&mut self) {
 		let saved = self.vt.saved_modes;
 		self.modes.apply_saved(&saved);

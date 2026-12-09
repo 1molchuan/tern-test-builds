@@ -237,6 +237,7 @@ impl Default for PointerShape {
 }
 
 /// The shapes a query reports for the `__default__` and `__grabbed__` pseudo
+/// names, which come from the embedder's configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PointerDefaults {
 	/// The shape used when no shape is set (kitty's default: `beam`).
@@ -274,8 +275,9 @@ pub(crate) struct PointerStack {
 }
 
 impl PointerStack {
-	/// oldest shape as soon as a push would take it to 16 entries, so only 15
-	/// are ever held; we keep that exactly, odd as it is.
+	/// The number of shapes the stack holds: the oldest shape is evicted as
+	/// soon as a push would take it to 16 entries, so only 15 are ever held,
+	/// odd as it is.
 	pub(crate) const MAX_DEPTH: usize = 15;
 
 	/// An empty stack.

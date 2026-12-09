@@ -123,7 +123,7 @@ Test fixtures, reference images and the docs' figures are not stored in Git: `ju
 │   ├── oracle/             # Fixture generators checking Rust against Chrome and references
 │   ├── css/ icons/ i18n/   # Stylesheet, icon and translation maintenance
 │   ├── ci/                 # CI runner helpers
-│   ├── licenses/           # THIRD-PARTY-NOTICES.txt's generator, header, notice list and crate template
+│   ├── licenses/           # THIRD-PARTY-NOTICES.txt's generator, header, notice list and crate renderer
 │   └── framework-boundary.py
 ├── .github/workflows/      # tern.yml (release builds), tern-sdk.yml (SDK mirror), ci.yml
 └── .omp/                   # Assistant skills (native-app-design) and GUI control tools
@@ -253,7 +253,7 @@ pub enum SessionError {
 ### Third-Party Code, Assets and Notices
 
 - `THIRD-PARTY-NOTICES.txt` gathers the notices and license texts of everything Tern's packages contain from others. Every package carries it beside `LICENSE` (Tern.app's `Contents/Resources`, the Linux and Windows `tern/` folder and installer, the APK's `assets/`, the iOS app), and packaging fails without either.
-- `just third-party-notices` writes it (`tools/licenses/third-party-notices.sh`): `tools/licenses/header.txt`, then the notice files `tools/licenses/components.txt` lists, then the Rust crates cargo-about 0.8.2 lists from `Cargo.lock` (`about.toml`, `tools/licenses/rust.hbs`). CI's `notices` job fails when the committed file is stale.
+- `just third-party-notices` writes it (`tools/licenses/third-party-notices.sh`): `tools/licenses/header.txt`, then the notice files `tools/licenses/components.txt` lists, then the Rust crates cargo-about 0.8.2 lists from `Cargo.lock` (`about.toml`), each with every license and notice file it publishes (`tools/licenses/crates.py`). CI's `notices` job fails when the committed file is stale.
 - Regenerate and commit it with any change to `Cargo.lock` (a dependency added, removed or bumped), `about.toml`, or a listed notice. A crate under a license `about.toml` doesn't accept fails generation: add the license there only after checking it allows shipping in Tern, never to silence the failure.
 - A new font, icon, grammar or other data compiled into Tern, code ported or translated from another project, and anything a package carries beside the program gets a `NOTICE.md` beside it: what it is, the upstream version or commit, and the upstream license text copied from the upstream repository. List shipped ones in `components.txt`; test fixtures and docs-only assets get their notice but stay out.
 

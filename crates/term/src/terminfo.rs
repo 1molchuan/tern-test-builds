@@ -958,6 +958,7 @@ mod tests {
 	#[test]
 	fn compile_produces_the_entry_tic_produces() {
 		let blob = compile();
+		// What tic compiles of the entry source with `Pst` added.
 		assert_eq!(blob.len(), 3744, "the compiled entry has a fixed size");
 		assert_eq!(fnv1a(&blob), 0xdf79_ccfd_9ce4_82a3, "compiled bytes changed");
 	}

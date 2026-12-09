@@ -1,6 +1,8 @@
 //! URLs under a cell: OSC 8 hyperlinks and plain-text URLs spanning wrapped
 //! rows.
 //!
+//! A URL is one of the configured schemes followed by `://` and URL
+//! characters. The
 //! scan may continue onto the following rows — wrapped rows always, hard line
 //! breaks unless `url_excluded_characters` contains a newline, which is how
 //! mail clients' hard-wrapped URLs stay clickable — and the line breaks are
@@ -18,9 +20,11 @@ use super::{
 };
 use crate::cell::{Cell, Width};
 
-/// shortest row that can hold one.
+/// The shortest run of characters a URL needs, and the shortest row that can
+/// hold one.
 const MIN_URL_LEN: usize = 5;
 
+/// How many rows a URL may be continued onto.
 const MAX_WRAPPED_ROWS: usize = 20;
 
 /// The scheme a URL written without one opens with.
@@ -135,7 +139,8 @@ struct UrlSpan {
 
 impl Screen {
 	/// The URL under the visible cell (row, column): the URL of the OSC 8
-	/// hyperlink the cell carries, else the plain-text URL detected around it
+	/// hyperlink the cell carries, else the plain-text URL detected around it.
+	/// `None` when the cell holds no URL.
 	///
 	/// URLs are detected whether or not `detect_urls` is set — kitty keeps
 	/// them clickable — so an embedder that only wants to highlight them when
@@ -253,6 +258,7 @@ impl Screen {
 		self.config.url_excluded_characters.contains(ch)
 	}
 
+	/// Whether `ch` is legal in a URL, whatwg's URL code points.
 	fn url_legal(ch: char) -> bool {
 		if (ch as u32) < 0xa0 {
 			return matches!(
@@ -293,13 +299,16 @@ impl Screen {
 		Self::url_legal(ch) && !self.url_excluded(ch)
 	}
 
+	/// Whether `ch` may appear in the hostname part of a URL (IPv6 literals
+	/// keep their brackets).
 	fn hostname_char(&self, ch: char) -> bool {
 		ch == '[' || ch == ']' || self.url_char(ch)
 	}
 
-	/// approximated by the ASCII punctuation class plus the punctuation
-	/// blocks; the characters that are meaningful at the end of a URL are
-	/// kept.
+	/// Whether trailing `ch` is punctuation to trim from a detected URL.
+	/// Unicode punctuation is approximated by the ASCII punctuation class
+	/// plus the punctuation blocks; the characters that are meaningful at the
+	/// end of a URL are kept.
 	const fn can_strip_from_url_end(ch: char) -> bool {
 		is_punctuation(ch) && !matches!(ch, '/' | '&' | '-' | ')' | ']' | '}' | '*')
 	}
@@ -397,6 +406,7 @@ impl Screen {
 	}
 
 	/// The column a URL containing `x` starts at, or `cols` when `x` is not in
+	/// one.
 	fn url_start_at(&self, row: &Row<'_>, x: usize) -> usize {
 		if x >= row.cols || row.cols <= MIN_URL_LEN + 3 {
 			return row.cols;
@@ -428,7 +438,7 @@ impl Screen {
 	}
 
 	/// The column of the `:` of the `://` at or before `x`, or 0 when there is
-	/// none; every character walked over must be a hostname character
+	/// none; every character walked over must be a hostname character.
 	fn find_colon_slash(&self, row: &Row<'_>, x: usize, limit: usize) -> usize {
 		#[derive(Clone, Copy, PartialEq, Eq)]
 		enum State {
@@ -468,6 +478,7 @@ impl Screen {
 		}
 	}
 
+	/// Whether enough URL follows the `:` at `pos` for the `://` to be one.
 	fn has_url_beyond_colon_slash(&self, row: &Row<'_>, pos: usize) -> bool {
 		let mut pos = pos;
 		let mut slashes = 0;
@@ -492,6 +503,7 @@ impl Screen {
 		}
 	}
 
+	/// The column a configured URL scheme starts at, ending just before `at`.
 	fn url_prefix_at(&self, row: &Row<'_>, at: usize) -> Option<usize> {
 		for prefix in &self.config.url_prefixes {
 			let chars: Vec<char> = prefix.chars().collect();
@@ -515,6 +527,7 @@ impl Screen {
 	}
 
 	/// The column just before the third `/` at or after `url_start` — the end
+	/// of the hostname — or `cols` when the row holds no more.
 	fn last_hostname_char_pos(row: &Row<'_>, url_start: usize) -> usize {
 		let mut slashes = 0;
 		let mut at = url_start;
@@ -533,6 +546,7 @@ impl Screen {
 	}
 
 	/// The character just before the URL that opens a pair the URL must stop
+	/// at, or `'\0'`.
 	fn url_sentinel(row: &Row<'_>, url_start: usize) -> char {
 		let before = if url_start > 0 && url_start < row.cols {
 			row.ch(row.prev_nth(url_start, 1))
@@ -559,6 +573,7 @@ impl Screen {
 		}
 	}
 
+	/// Whether the character at `col` belongs to the URL.
 	fn url_pos_ok(
 		&self,
 		row: &Row<'_>,
@@ -577,6 +592,7 @@ impl Screen {
 		}
 	}
 
+	/// The column the URL containing `x` ends at, or 0 when `x` is not in one.
 	fn url_end_at(
 		&self,
 		row: &Row<'_>,
@@ -617,8 +633,10 @@ impl Screen {
 		end
 	}
 
-	/// trailing punctuation; this uses the row the URL is actually continuing
-	/// on, which only differs for a URL stopped by a blank row.
+	/// Follows the URL onto the rows below, returning where it ends. kitty
+	/// looks two rows ahead when deciding whether to trim trailing punctuation;
+	/// this uses the row the URL is actually continuing on, which only differs
+	/// for a URL stopped by a blank row.
 	fn extend_url(
 		&self,
 		y: usize,
@@ -773,6 +791,7 @@ mod tests {
 	use crate::config::Config;
 
 	/// A 30×3 screen holding `display` drawn at column `col`, and the URL found
+	/// at column `at` of row 0.
 	fn detect(display: &str, col: u16, at: u16) -> Option<String> {
 		let mut screen = Screen::new(30, 3);
 		screen.feed(format!("\x1b[1;{}H{display}", col + 1).as_bytes());

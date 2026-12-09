@@ -1153,6 +1153,7 @@ pub fn cell_fit(
 /// The size a cell's `ink` px is rasterized at to fit `pitch` px: 1 while the
 /// ink fits, else the shrink that fits it. Ink within `tolerance` px of the
 /// cell keeps its size: a glyph a device pixel past its advance reads better
+/// as it is than a hair smaller.
 fn factor(ink: f32, pitch: f32, tolerance: f32) -> f32 {
 	if ink > pitch + tolerance {
 		pitch / ink

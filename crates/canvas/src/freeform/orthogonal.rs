@@ -1,3 +1,4 @@
+//! Freeform's orthogonal connector routing.
 //!
 //! `-[CRLConnectionLineOrthogonalLayout
 //! createConnectedPathFrom:to:withControlPoints:clipPath:]` routes a connector
@@ -8,7 +9,7 @@
 //! the head, has to pass the knob, and ends at the tail, preferring in order:
 //! no point visited twice, no point inside a shape, fewest bends, fewest points
 //! in a shape's margin, least backtracking, shortest length, then (before the
-//! knob) fewest straight horizontal steps and (at the knob) turns. The
+//! knob) fewest straight horizontal steps and (at the knob) turns.
 //!
 //! What this port does not see is approximated: an attached shape's rect is
 //! its frame's bounds (Freeform casts rays from its center to its outline,

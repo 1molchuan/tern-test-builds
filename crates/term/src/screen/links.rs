@@ -14,18 +14,21 @@ use crate::cell::Line;
 /// Longest identifier kept from `id=` in the OSC 8 parameters, in bytes.
 const MAX_ID_LEN: usize = 256;
 
-/// 2048 including the terminating NUL, so the key itself is at most 2046
-/// bytes.
+/// Longest pool key (`<id>:<url>`) kept, in bytes: 2048 including the
+/// terminating NUL, so the key itself is at most 2046 bytes.
 const MAX_KEY_LEN: usize = 2046;
 
+/// The pool never holds more ids than fit in a `u16`.
 const MAX_HYPERLINKS: usize = u16::MAX as usize;
 
 /// How many ids may be added before a compaction is forced.
 const ADDS_BEFORE_GC: u32 = 8192;
 
-/// truncated) and the URL cells report.
+/// One pooled hyperlink: the deduplication key (`<id>:<url>`, truncated) and
+/// the URL cells report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
+	/// `<id>:<url>`, both truncated to the limits above; the lookup key.
 	key: Vec<u8>,
 	/// The URL part of `key`, decoded as UTF-8 (lossily, as the key is
 	/// truncated by bytes).
@@ -124,6 +127,7 @@ impl HyperlinkPool {
 	}
 }
 
+/// The pool key: the identifier truncated to [`MAX_ID_LEN`] bytes, a
 /// colon, the URL, the whole thing truncated to [`MAX_KEY_LEN`] bytes.
 fn pool_key(id: &[u8], url: &[u8]) -> Vec<u8> {
 	let id = &id[..id.len().min(MAX_ID_LEN)];
@@ -180,7 +184,7 @@ impl Screen {
 		};
 	}
 
-	/// Compacts the hyperlink pool, keeping the hyperlinks of the scrollback
+	/// Compacts the hyperlink pool, keeping the hyperlinks of the scrollback.
 	///
 	/// Ids are renumbered: read them from the cells again after calling this.
 	pub fn garbage_collect_hyperlinks(&mut self) {

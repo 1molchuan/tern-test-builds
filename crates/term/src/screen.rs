@@ -223,6 +223,7 @@ impl Default for Modes {
 }
 
 impl Modes {
+	/// The side-effect-free modes.
 	const fn saved(&self) -> SavedModes {
 		SavedModes {
 			newline:         self.newline,
@@ -265,6 +266,7 @@ impl Modes {
 }
 
 /// The side-effect-free modes saved by XTSAVE (`CSI ? s`) and restored by
+/// XTRESTORE (`CSI ? r`).
 #[derive(Clone, Copy, Debug)]
 struct SavedModes {
 	/// LNM.
@@ -312,7 +314,7 @@ impl From<&Modes> for SavedModes {
 }
 
 /// What the embedder last told us about the window's visibility, for ?2033
-/// 2 hidden).
+/// and DSR `? 998 n` (0 unknown, 1 visible, 2 hidden).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Visibility {
 	/// Nothing reported yet.
@@ -326,6 +328,7 @@ enum Visibility {
 
 /// One of the two colors of the extra cursors of the multiple-cursors
 /// protocol (`CSI > 30 … q` for text under a cursor, `CSI > 40 … q` for the
+/// cursor itself).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ExtraCursorColor {
 	/// Same as the main cursor's colors.
@@ -340,6 +343,7 @@ enum ExtraCursorColor {
 }
 
 /// A G0/G1 character set, designated by SCS (`ESC ( x`, `ESC ) x`) and
+/// selected with SO/SI: the designation byte
 /// `B` (plain ASCII) or any unknown byte, `0` (DEC special graphics), `A`
 /// (United Kingdom, `#` is a pound sign), `U` (IBM code page 437) and `V`
 /// (the VAX 42 map, code page 437 with Cyrillic letters).
@@ -386,6 +390,7 @@ struct Cursor {
 
 /// State saved by DECSC / mode 1048 / mode 1049: the cursor (position, pen,
 /// pending wrap, shape and blink), origin and auto-wrap modes, the reverse
+/// video mode and the designated charsets.
 #[derive(Clone, Copy, Debug)]
 struct Saved {
 	/// Cursor position, pen and pending wrap.
@@ -398,6 +403,7 @@ struct Saved {
 	reverse_video: bool,
 	/// Cursor shape (DECSCUSR).
 	shape:         CursorShape,
+	/// Whether the shape was set explicitly.
 	shape_set:     bool,
 	/// Whether the cursor blinks (?12 / DECSCUSR).
 	blink:         bool,
@@ -566,6 +572,8 @@ struct VtState {
 struct CursorLook {
 	/// Cursor shape (DECSCUSR); blinking is `modes.cursor_blink`.
 	cursor_shape:       CursorShape,
+	/// Whether DECSCUSR set an explicit cursor shape: `false` here renders
+	/// as the default block shape but DECRQSS reports it as `1`.
 	cursor_shape_set:   bool,
 	/// Extra cursors of the multiple-cursors protocol (`CSI > … q`): the
 	/// shape (0 none, 1 block, 2 beam, 3 underline, 4 follows the main
@@ -675,7 +683,9 @@ struct HostState {
 /// Kitty graphics: both buffers' images and placements and their layout
 /// bookkeeping.
 struct GraphicsState {
+	/// Images and their placements for the main screen buffer.
 	main:        Graphics,
+	/// Images and their placements for the alternate screen buffer.
 	alt:         Graphics,
 	/// Whether the row at this index held image placeholders at the last
 	/// graphics frame, so that a row which lost them still has its cell images
@@ -685,6 +695,7 @@ struct GraphicsState {
 	/// change relayouts them before the next frame.
 	cell_px:     CellSize,
 	/// Whether the alternate screen was active at the last buffer switch, so
+	/// that entering it clears its images.
 	alt_active:  bool,
 	/// Direct kitty graphics uploads relayed to mirrors, or from a host (see
 	/// `screen/graphics.rs`).
@@ -1287,6 +1298,8 @@ impl Screen {
 	}
 }
 
+/// Fits `lines` to `cols`×`rows` **without** rewrapping: every row is
+/// truncated or padded,
 /// rows past the new height are dropped from the bottom, blank rows pad the
 /// bottom, and the caller clamps the cursors. Only the alternate screen is
 /// resized this way; the main screen is rewrapped with [`reflow::Reflow`].
@@ -1300,6 +1313,7 @@ fn fit_grid(lines: &mut VecDeque<Line>, cols: usize, rows: usize) -> Fitted {
 	Fitted { content_before, content_after: content_before.min(rows) }
 }
 
+/// What one buffer looked like around a resize.
 #[derive(Clone, Copy, Debug, Default)]
 struct Fitted {
 	/// Rows holding content before the resize.
@@ -1410,6 +1424,7 @@ fn default_tabs(cols: usize) -> Vec<bool> {
 }
 
 /// The tab stops for a `cols`-wide screen: the old stops that still fit, with
+/// the new columns taking the default every-8 ones.
 fn resized_tabs(tabs: &[bool], cols: usize) -> Vec<bool> {
 	let mut new = default_tabs(cols);
 	new.iter_mut()

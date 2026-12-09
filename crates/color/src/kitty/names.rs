@@ -1,5 +1,6 @@
 //! X11/CSS color names accepted by [`super::parse`].
 //!
+//! Data only: the 753 accepted names (a superset of the X11 `rgb.txt`
 //! names, including the variants with the spaces removed and the numbered
 //! `1`–`4` shades), all lowercase and sorted so that a lookup is a binary
 //! search. Kept in its own file because the table is large.

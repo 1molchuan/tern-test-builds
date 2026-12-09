@@ -1,25 +1,39 @@
+//! Color notation and color math for the kitty protocol.
 //!
+//! [`parse`] takes every spec the protocol defines (X11 names, `#rgb` …
 //! `#rrrrggggbbbb`, `rgb:`, `rgbi:`, `oklch()`, `lab()`, the wide-gamut forms
-//! approximation that palette generation interpolates in.
+//! gamut-mapped as CSS Color 4 does); [`serialize_16`] and [`serialize_8`] the
+//! `rgb:` replies; [`is_dark`] the dark/light test; [`Lab`] the D65 LAB
+//! approximation palette generation interpolates in.
 //!
-//! differs from the CSS definitions elsewhere in this crate, except the
+//! The behavior matches the protocol byte for byte, including where it differs
+//! from the CSS definitions elsewhere in this crate, except the wide-gamut
+//! forms: they clip per channel and encode gray lightness as linear light,
+//! where [`parse`] maps them as CSS Color 4 does.
 
 use crate::{ColorSpace, LinearSrgb, Oklab, Oklch, Rgb8, Srgb, linear_to_srgb, srgb_to_linear};
 
 mod names;
 
+/// Whether `color` is dark: BT.601 [`Rgb8::luma`] below one half, which
+/// terminals report for `CSI ? 996 n` and mode 2031.
 #[must_use]
 pub fn is_dark(color: Rgb8) -> bool {
 	color.luma() < 0.5
 }
 
+/// A CIE LAB color in the protocol's approximation.
 ///
+/// f32, D65 white, the rounded `0.008856`/`7.787` constants and sRGB byte
+/// round-tripping. Kept for byte-for-byte parity with the protocol's palette
+/// generation; [`crate::Lab`] is the exact CIE Lab (D50) of CSS.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lab(pub [f32; 3]);
 
 impl Lab {
 	/// The sRGB color of this LAB value, clamped into gamut and rounded to
+	/// bytes.
 	#[must_use]
 	pub fn to_rgb8(self) -> Rgb8 {
 		let [l, a, b] = self.0;
@@ -57,6 +71,7 @@ impl Lab {
 }
 
 impl From<Rgb8> for Lab {
+	/// An sRGB color as LAB.
 	fn from(color: Rgb8) -> Self {
 		let [r, g, b] = color
 			.0
@@ -90,6 +105,7 @@ pub fn serialize_8(Rgb8([r, g, b]): Rgb8) -> String {
 	format!("rgb:{r:02x}/{g:02x}/{b:02x}")
 }
 
+/// Parse a color specification.
 ///
 /// Accepted, case-insensitively and after stripping an inline `#` comment:
 /// X11/CSS color names (also with the spaces removed), `#rgb`, `#rrggbb`,
@@ -98,6 +114,7 @@ pub fn serialize_8(Rgb8([r, g, b]): Rgb8) -> String {
 /// `lab(…)` forms, which are converted to sRGB with CSS Color 4 gamut mapping.
 ///
 /// Channel values with more digits than the target width keep their most
+/// significant bits (so `rgb:ff00/0/0` is fully red). An
 /// `@alpha` suffix is *not* part of this syntax; the callers that accept one
 /// (OSC 21, the transparent background colors) split it off first.
 #[must_use]
@@ -176,7 +193,9 @@ fn parse_rgb_triple(spec: &str) -> Option<Rgb8> {
 /// The documented `rgbi:red/green/blue`: three channels as floats in `0..=1`,
 /// which are clamped.
 ///
-/// documented form is implemented here.
+/// The protocol documents this form, but released terminals reject the
+/// spelling (they test for an `i` that a `rgbi:` specification does not have).
+/// The documented form is implemented here.
 fn parse_rgbi(spec: &str) -> Option<Rgb8> {
 	let mut channels = spec.split('/').filter(|channel| !channel.is_empty());
 	Some(Rgb8::new(
@@ -331,7 +350,11 @@ fn oklab_distance(Oklab(left): Oklab, Oklab(right): Oklab) -> f64 {
 		.sqrt()
 }
 
+/// A `lab(…)` value (CIE LAB relative to the D65 white) to `OKLCH`.
 ///
+/// The XYZ → linear sRGB matrix is Lindbloom's, not [`crate::XyzD65`]'s: it
+/// maps D65 exactly onto sRGB white, so grays stay achromatic and take the
+/// gray path in [`gamut_map`].
 fn lab_to_oklch([lightness, a, b]: [f64; 3]) -> Oklch {
 	let y = (lightness + 16.0) / 116.0;
 	let x = 0.95047 * lab_inverse(a / 500.0 + y);

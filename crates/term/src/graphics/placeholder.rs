@@ -13,6 +13,7 @@ pub const PLACEHOLDER_CHAR: char = '\u{10EEEE}';
 
 /// The row and column numbers of placeholder diacritics: each entry is the
 /// first codepoint of a run of consecutive diacritics and the number it stands
+/// for (297 characters in all).
 #[rustfmt::skip]
 const DIACRITIC_RANGES: &[(u32, u32, u32)] = &[
 	(0x0305, 0x0306, 1), (0x030d, 0x030f, 2), (0x0310, 0x0311, 4),

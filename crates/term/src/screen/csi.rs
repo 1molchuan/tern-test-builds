@@ -1,4 +1,5 @@
-//! dispatch and the screen operations it calls.
+//! C0 controls, ESC sequences and CSI sequences: dispatch and the
+//! screen operations it calls.
 
 use super::{
 	Screen,
@@ -28,6 +29,7 @@ impl Screen {
 		}
 	}
 
+	/// An ESC sequence.
 	pub(super) fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
 		match (intermediates, byte) {
 			([], b'7') => self.save_cursor(),
@@ -57,17 +59,21 @@ impl Screen {
 		}
 	}
 
+	/// The only parameter of a CSI sequence, or `None` when it had more
+	/// (which makes the sequence be ignored).
 	fn one(csi: &Csi<'_>) -> Option<u32> {
 		(csi.params.len() <= 1).then(|| csi.params.get(0))
 	}
 
+	/// The count of a handler that treats a zero as one; `None` when the
 	/// sequence had too many parameters.
 	fn count(csi: &Csi<'_>) -> Option<usize> {
 		Self::one(csi).map(|n| if n == 0 { 1 } else { n as usize })
 	}
 
 	/// The count of a handler whose *default* is one but which passes an
-	/// many parameters.
+	/// explicit zero through (SU, SD, `CSI + T`, DECSCUSR and `CSI < u`);
+	/// `None` when the sequence had too many parameters.
 	fn count_or_default(csi: &Csi<'_>) -> Option<usize> {
 		if csi.params.is_empty() {
 			return Some(1);
@@ -100,6 +106,7 @@ impl Screen {
 		true
 	}
 
+	/// A CSI sequence. SGR and
 	/// CUP dominate ordinary TUI redraws and need no extended dispatch.
 	#[inline]
 	pub(super) fn csi_dispatch(&mut self, csi: &Csi<'_>) {
@@ -358,6 +365,9 @@ impl Screen {
 		}
 	}
 
+	/// DECSCUSR: the default parameter is 1. `0` and `7` and above clear the
+	/// explicit shape, which renders as the default block but is reported as
+	/// `1` by DECRQSS.
 	const fn set_cursor_shape(&mut self, mode: u32) {
 		if mode == 0 {
 			self.look.cursor_shape_set = false;
@@ -377,6 +387,7 @@ impl Screen {
 		};
 	}
 
+	/// `CSI Ps t`: report the size or manipulate the title stack.
 	fn window_manipulation(&mut self, csi: &Csi<'_>) {
 		let params = csi.params;
 		if params.is_empty() {
@@ -398,6 +409,7 @@ impl Screen {
 		}
 	}
 
+	/// ED: erase in display.
 	pub(super) fn erase_display(&mut self, how: u32, private: bool) {
 		let how = if how == 22 {
 			self.move_into_scrollback();
@@ -441,8 +453,8 @@ impl Screen {
 		}
 	}
 
-	/// ED 22: copies the screen into the scrollback first
-	/// it.
+	/// ED 22: copies the screen into the scrollback first; only a full-screen
+	/// main buffer does it.
 	fn move_into_scrollback(&mut self) {
 		if self.alt_screen() || self.vt.top != 0 || self.vt.bottom + 1 != self.rows {
 			return;
@@ -460,6 +472,7 @@ impl Screen {
 		}
 	}
 
+	/// EL: erase in line.
 	fn erase_line(&mut self, how: u32, private: bool) {
 		let x = self.cursor_x();
 		let (start, len) = match how {
@@ -474,6 +487,7 @@ impl Screen {
 		}
 	}
 
+	/// IL (insert lines): inserts blank rows at the cursor inside
 	/// the scroll region and returns the carriage.
 	fn insert_lines(&mut self, count: usize) {
 		let row = self.cursor.row;
@@ -492,6 +506,7 @@ impl Screen {
 		self.cursor.wrap_pending = false;
 	}
 
+	/// DL (delete lines): deletes `count` rows at the cursor inside
 	/// the scroll region and returns the carriage.
 	fn delete_lines(&mut self, count: usize) {
 		let row = self.cursor.row;
@@ -510,6 +525,8 @@ impl Screen {
 		self.cursor.wrap_pending = false;
 	}
 
+	/// DECSTBM (set margins): sets the scroll region (only regions of at
+	/// least two rows pass) and homes the cursor.
 	fn set_region(&mut self, top: u32, bottom: u32) {
 		let top = if top == 0 { 1 } else { top as usize }.min(self.rows);
 		let bottom = if bottom == 0 {
@@ -525,6 +542,7 @@ impl Screen {
 		}
 	}
 
+	/// DECALN (align): fills the screen with `E`, drops the margins
 	/// and homes the cursor.
 	fn alignment_test(&mut self) {
 		self.vt.top = 0;
@@ -539,8 +557,9 @@ impl Screen {
 		}
 	}
 
-	/// region): applies SGR parameters to a rectangle of cells when DECSACE
-	/// says so, and to the stream between the corners otherwise. Missing
+	/// DECCARA (`CSI Pt;Pl;Pb;Pr;…$r`, SGR with a region): applies SGR
+	/// parameters to a rectangle of cells when DECSACE says so, and to the
+	/// stream between the corners otherwise. Missing
 	/// corners default to the whole screen and, in origin mode, the rows are
 	/// offset by the top margin.
 	fn deccara(&mut self, params: &Params) {
@@ -606,6 +625,7 @@ mod tests {
 		screen
 	}
 
+	/// Visible row `row` as text, trimmed: cells
 	/// nothing was printed into read as spaces and trailing ones are dropped,
 	/// whatever their colors.
 	fn text(screen: &Screen, row: u16) -> String {

@@ -26,11 +26,15 @@ pub(super) struct Point {
 	pub(super) col:  usize,
 }
 
+/// What a drag extends a selection by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SelectionMode {
+	/// Cell by cell.
 	#[default]
 	Char,
+	/// Word by word, crossing wrapped rows.
 	Word,
+	/// Whole logical lines, wrapped rows included.
 	Line,
 }
 
@@ -153,6 +157,7 @@ pub(super) fn covers(span: (usize, usize), cells: &[Cell], col: usize) -> bool {
 		}
 }
 
+/// Whether the cell holds no text at all: an erased
 /// cell or a printed space. The second cell of a wide character holds the
 /// character's other column and so counts as text.
 fn cell_is_blank(cell: &Cell) -> bool {
@@ -160,15 +165,17 @@ fn cell_is_blank(cell: &Cell) -> bool {
 }
 
 /// Whether the cell's text is only whitespace, which trailing-whitespace
-/// blank cell and the four ASCII whitespace characters).
+/// stripping removes: a blank cell and the four ASCII whitespace characters.
 const fn is_strippable(cell: &Cell) -> bool {
 	matches!(cell.ch(), '\0' | ' ' | '\t' | '\n' | '\r')
 }
 
+/// Whether a line has no text at all.
 fn line_is_empty(line: &crate::cell::Line) -> bool {
 	line.cells().iter().all(|cell| cell.is_blank())
 }
 
+/// How many cells of `line` hold a character: the
 /// cells after the last one with text are padding and never part of a
 /// selection. The second column of a wide character belongs to it even though
 /// it holds no character of its own.
@@ -187,6 +194,7 @@ fn xlimit(line: &crate::cell::Line) -> usize {
 
 /// The columns `from..=to` widened to whole characters: a wide character
 /// whose second column is in the range brings its first one along, and one
+/// whose first column is in the range keeps its second.
 fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 	let mut from = from;
 	let mut to = to;
@@ -209,6 +217,7 @@ fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 	(from, to)
 }
 
+/// The line's cells up to the last one that holds text.
 fn limit_without_trailing_whitespace(line: &crate::cell::Line, mut limit: usize) -> usize {
 	limit = limit.min(line.cells().len());
 	while limit > 0 && is_strippable(&line.cells()[limit - 1]) {
@@ -252,6 +261,7 @@ impl Screen {
 
 	/// Selects a rectangle of cells between `a` and `b` (either order): the
 	/// columns of the two points are literal on every line between their
+	/// rows, a rectangle selection.
 	pub fn select_rectangle(&mut self, a: (u16, u16), b: (u16, u16)) {
 		let (anchor, to) = (self.point(a), self.point(b));
 		self.set_selection(Some(Selection::new(anchor, to, SelectionMode::Char, true)));
@@ -268,6 +278,7 @@ impl Screen {
 	/// keeping the anchor set by the last
 	/// [`begin_selection`](Self::begin_selection), [`select`](Self::select),
 	/// [`select_word`](Self::select_word), [`select_line`](Self::select_line)
+	/// or [`select_rectangle`](Self::select_rectangle).
 	pub fn extend_selection(&mut self, to: (u16, u16), mode: SelectionMode) {
 		let to = self.point(to);
 		let (anchor, rectangle) = match self.selection {
@@ -409,9 +420,10 @@ impl Screen {
 		Some(rows.concat())
 	}
 
+	/// The selected text as one string per line:
 	/// `insert_newlines` ends every line but the last with a newline, and
 	/// `strip_trailing_whitespace` removes trailing whitespace from lines that
-	/// are not continued on the next one (wrapped spaces belong to the text,
+	/// are not continued on the next one (wrapped spaces belong to the text).
 	#[must_use]
 	pub fn text_for_selection(
 		&self,
@@ -423,10 +435,11 @@ impl Screen {
 		})
 	}
 
-	/// are dropped, a line ends in a newline unless the next row continues it
-	/// (so wrapped rows join), and lines no longer kept contribute nothing.
-	/// A surface anchor row the selection touches contributes the surface's
-	/// whole text.
+	/// The text of the cells `selection` covers, one string per line. The rows
+	/// below the last one holding selected text are dropped, a line ends in a
+	/// newline unless the next row continues it (so wrapped rows join), and
+	/// lines no longer kept contribute nothing. A surface anchor row the
+	/// selection touches contributes the surface's whole text.
 	pub(super) fn text_for_range(
 		&self,
 		selection: Selection,
@@ -434,7 +447,8 @@ impl Screen {
 		strip: bool,
 	) -> Vec<String> {
 		let (first, last) = selection.extent();
-		// blank rows below the content, which contribute no text.
+		// A selection may reach into blank rows below the content, which
+		// contribute no text.
 		let mut y_limit = last;
 		while y_limit > first && !self.row_has_selected_text(selection, y_limit) {
 			y_limit -= 1;
@@ -459,7 +473,8 @@ impl Screen {
 				out.push(text);
 				continue;
 			}
-			// and widened to whole characters.
+			// The range is clamped to the cells that hold text and widened to
+			// whole characters.
 			let width = xlimit(line);
 			let (from, to) = whole_characters(line.cells(), from, to);
 			let x_start = from.min(width);
@@ -516,7 +531,8 @@ impl Screen {
 		(from..=to).any(|col| line.cells().get(col).is_some_and(|cell| !cell.is_blank()))
 	}
 
-	/// erased.
+	/// Clears the selection when the live grid row `row` is inside it; called
+	/// before a line is written or erased.
 	pub(super) fn clear_selection_on_line(&mut self, row: usize) {
 		if row >= self.rows {
 			return;
@@ -555,6 +571,7 @@ impl Screen {
 	}
 
 	/// The first and last cell of the logical line containing absolute line
+	/// `line`, blanks trimmed from the first and last row.
 	fn line_extent(&self, line: u64, other: u64) -> (Point, Point) {
 		let mut first = line;
 		while first > 0 && self.line_at_abs(first - 1).is_some_and(|l| l.wrapped) {
@@ -575,6 +592,7 @@ impl Screen {
 	}
 
 	/// The first and last cell of absolute line `line` that hold text, as
+	/// columns.
 	fn trimmed_range(&self, line: u64) -> (usize, usize) {
 		let Some(line) = self.line_at_abs(line) else {
 			return (0, 0);
@@ -592,6 +610,7 @@ impl Screen {
 
 	/// The word `a` and `b` are in, together with everything between them:
 	/// word selection dragged from one word to another covers both whole words
+	/// and the space between them.
 	fn word_extent(&self, a: Point, b: Point) -> (Point, Point) {
 		let (first, last) = if a <= b { (a, b) } else { (b, a) };
 		let start = self
@@ -642,6 +661,7 @@ impl Screen {
 		line > 0 && self.line_at_abs(line - 1).is_some_and(|l| l.wrapped)
 	}
 
+	/// Whether the cell at (`line`, `col`) may be part of a word. `forward` uses
 	/// `select_by_word_characters_forward` when configured, as kitty does.
 	fn extends_word(&self, line: u64, col: usize, forward: bool) -> bool {
 		let Some(line) = self.line_at_abs(line) else {
@@ -665,6 +685,7 @@ impl Screen {
 
 	/// Whether `ch` is one of `select_by_word_characters`, or of
 	/// `select_by_word_characters_forward` when extending forwards (a
+	/// non-empty forward set replaces the normal one).
 	fn opt_word_char(&self, ch: char, forward: bool) -> bool {
 		if forward && !self.config.word_characters_forward.is_empty() {
 			return self.config.word_characters_forward.contains(ch);
@@ -874,6 +895,7 @@ mod tests {
 
 	#[test]
 	fn selection_text_joins_wrapped_rows_and_strips_trailing_whitespace() {
+		// A space at a wrap boundary belongs to the text.
 		let mut s = screen(5, 5, "1234 5");
 		s.select((0, 0), (4, 4));
 		assert_eq!(s.text_for_selection(true, true), ["1234 ", "5"]);

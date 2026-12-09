@@ -3,9 +3,12 @@
 //!
 //! Rows are addressed two ways here. *Absolute* lines (`pushed + row -
 //! offset`) never change while a line is kept, so a selection stays on its
+//! text while output scrolls it into history. *Range rows* — grid rows
 //! `0..rows` and history rows `-1` (the newest history line) down to
+//! `-history_len` — are how the navigation commands look at the screen.
 //!
 //! Lines dropped from the scrollback are appended to the *pager history* as
+//! ANSI text, which the scrollback pager
 //! (`kitty +kitten show_scrollback`) reads: `scrollback_pager_history_size`
 //! bytes of formatted lines, kept even though interactive scrolling cannot
 //! reach them.
@@ -18,6 +21,7 @@ use super::{
 };
 use crate::cell::{Attrs, Color, Line, Pen, Prompt, Style, Underline, Width};
 
+/// Which command output a navigation command or the embedder wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommandOutput {
 	/// The output of the last command that ran, searched upwards from the
@@ -32,7 +36,7 @@ pub enum CommandOutput {
 	LastNonEmpty,
 }
 
-/// it covers.
+/// A command's output: the range rows it covers.
 #[derive(Clone, Copy, Debug)]
 struct OutputOffset {
 	/// First range row of the output.
@@ -41,6 +45,7 @@ struct OutputOffset {
 	num_lines: usize,
 }
 
+/// The prompt the user last visited: where the
 /// viewport was and which of its rows was under the pointer. The target of
 /// [`Screen::scroll_to_prompt`] with `0`, and the anchor of
 /// [`CommandOutput::LastVisited`].
@@ -174,6 +179,7 @@ impl Screen {
 		}
 	}
 
+	/// The line at range row `row`: grid rows count from the top of
 	/// the grid, `-1` is the newest history line.
 	pub(super) fn line_at_range(&self, row: i64) -> Option<&Line> {
 		if row < 0 {
@@ -328,7 +334,8 @@ impl Screen {
 
 	/// Moves the newest scrollback line into the top of the grid, padded back
 	/// to the grid's width (the scrollback trims trailing blanks), shifting
-	/// empty.
+	/// the rest down and dropping the last row. Returns false when the
+	/// scrollback is empty.
 	pub(super) fn pull_down_from_history(&mut self) -> bool {
 		// `pop_history` keeps every remaining line's absolute number and the
 		// viewport on its text.
@@ -345,9 +352,10 @@ impl Screen {
 		true
 	}
 
-	/// The lines dropped from the scrollback, as ANSI text for the pager
-	/// when it continues on the next one; the first character may be missing
-	/// when the byte budget cut a character in half.
+	/// The lines dropped from the scrollback, as ANSI text for the pager.
+	/// Each line ends in `\r\n`, or only `\r` when it continues on the next
+	/// one; the first character may be missing when the byte budget cut a
+	/// character in half.
 	#[must_use]
 	pub fn pager_history(&self) -> String {
 		let start = utf8_start(&self.scroll.pager);
@@ -355,7 +363,7 @@ impl Screen {
 	}
 
 	/// Appends bytes to the pager history, keeping its last
-	/// over its ring buffer).
+	/// `scrollback_pager_history_size` bytes.
 	fn pager_write(&mut self, bytes: &[u8]) {
 		let max = self.config.scrollback_pager_history_size;
 		if max == 0 || bytes.len() > max {
@@ -368,6 +376,7 @@ impl Screen {
 		}
 	}
 
+	/// Appends one line to the pager history.
 	fn pager_push(&mut self, line: &Line) {
 		if self.config.scrollback_pager_history_size == 0 {
 			return;
@@ -384,7 +393,9 @@ impl Screen {
 		self.pager_write(&body);
 	}
 
-	/// carriage return, so the pager shows the text at the window's width.
+	/// Rewraps the pager history to `cols` columns: a line that no longer fits
+	/// is broken with a carriage return, so the pager shows the text at the
+	/// window's width.
 	pub(super) fn rewrap_pager(&mut self, cols: usize) {
 		if self.config.scrollback_pager_history_size == 0
 			|| self.scroll.pager.is_empty()
@@ -430,7 +441,11 @@ impl Screen {
 		self.scroll.pager_cols = cols;
 	}
 
-	/// cell; this resets and re-emits the whole pen, which renders the same.
+	/// The line's text with SGR and OSC 8 escape codes: the prompt mark, then
+	/// for every cell the hyperlink and pen changes. kitty emits the attributes
+	/// that changed since the previous cell; this resets and re-emits the whole
+	/// pen, which renders the same. An erased cell reads as a space (kitty
+	/// writes a NUL byte).
 	fn line_as_ansi(&self, line: &Line, out: &mut String) {
 		match line.prompt {
 			Prompt::Start => out.push_str("\x1b]133;A\x1b\\"),
@@ -477,6 +492,8 @@ impl Screen {
 	/// The active screen's plain text, oldest line first: the scrollback and
 	/// the grid (only the grid on the alternate screen, which has none).
 	/// Wrapped rows join into their logical line, each line ends in a
+	/// newline and trailing whitespace is stripped (the scrollback pager's text
+	/// without formatting). A lens block reads as its
 	/// output's text.
 	#[must_use]
 	pub fn scrollback_text(&self) -> String {
@@ -497,7 +514,8 @@ impl Screen {
 	}
 
 	/// Jumps the viewport `delta` prompts: backwards for a negative `delta`,
-	/// forwards for a positive one, and to the last visited prompt for 0
+	/// forwards for a positive one, and to the last visited prompt for 0.
+	/// Returns whether the view moved.
 	pub fn scroll_to_prompt(&mut self, delta: i32) -> bool {
 		if self.alt_screen() {
 			return false;
@@ -511,6 +529,7 @@ impl Screen {
 		} else {
 			let step: i64 = if delta < 0 { -1 } else { 1 };
 			let mut remaining = u64::from(delta.unsigned_abs());
+			// Starts at the top row of the view.
 			let mut y = -(self.scroll.offset as i64);
 			loop {
 				y += step;
@@ -537,7 +556,7 @@ impl Screen {
 
 	/// Remembers the visible `row` as the prompt last visited by the user (the
 	/// target of [`scroll_to_prompt`] with `0`, and the anchor of
-	/// Returns whether the row is on screen.
+	/// [`CommandOutput::LastVisited`]). Returns whether the row is on screen.
 	pub fn set_last_visited_prompt(&mut self, row: u16) -> bool {
 		if usize::from(row) >= self.rows {
 			return false;
@@ -547,7 +566,7 @@ impl Screen {
 		true
 	}
 
-	/// returns it.
+	/// The text of a command's output, joined.
 	#[must_use]
 	pub fn command_output(&self, which: CommandOutput) -> Option<String> {
 		if self.alt_screen() {
@@ -568,11 +587,14 @@ impl Screen {
 		self.output_text(&offset)
 	}
 
+	/// The text of the last command's output.
 	#[must_use]
 	pub fn last_command_output(&self) -> Option<String> {
 		self.command_output(CommandOutput::LastRun)
 	}
 
+	/// The text of the command output at visible `row`, used when clicking on
+	/// output.
 	#[must_use]
 	pub fn command_output_at(&self, row: u16) -> Option<String> {
 		if self.alt_screen() || usize::from(row) >= self.rows {
@@ -582,7 +604,8 @@ impl Screen {
 		self.output_text(&offset)
 	}
 
-	/// Returns whether an output was found.
+	/// Selects the whole command output at visible `row`, what a triple click on
+	/// output does. Returns whether an output was found.
 	pub fn select_command_output(&mut self, row: u16) -> bool {
 		if self.alt_screen() || usize::from(row) >= self.rows {
 			return false;
@@ -605,7 +628,9 @@ impl Screen {
 		true
 	}
 
-	/// screen has a scrollback to jump through.
+	/// Jumps the viewport to the nearest marked line `backwards`, `group` 0
+	/// accepting any group. Only the main screen has a scrollback to jump
+	/// through.
 	pub fn scroll_to_mark(&mut self, group: u8, backwards: bool) -> bool {
 		if self.alt_screen() || !self.has_marker() {
 			return false;
@@ -645,7 +670,9 @@ impl Screen {
 		false
 	}
 
-	/// when it is positive, and around it when it is 0.
+	/// The range rows holding the command output nearest `init_y` (a range
+	/// row): upwards when `direction < 0`, downwards when it is positive, and
+	/// around it when it is 0.
 	fn find_command_output(
 		&self,
 		init_y: i64,
@@ -762,7 +789,7 @@ impl Screen {
 		Some(OutputOffset { start, num_lines })
 	}
 
-	/// text.
+	/// The last output above the cursor that has any text.
 	fn find_last_non_empty_output(&self) -> Option<OutputOffset> {
 		let mut y = self.cursor.row as i64;
 		loop {
@@ -797,6 +824,7 @@ impl Screen {
 		}
 	}
 
+	/// The text of an output range.
 	fn output_text(&self, offset: &OutputOffset) -> Option<String> {
 		if offset.num_lines == 0 {
 			return None;
@@ -817,6 +845,7 @@ impl Screen {
 		Some(rows.concat())
 	}
 
+	/// Whether the row at range `row` continues on the next one.
 	fn range_row_continued(&self, row: i64) -> bool {
 		if row >= 0 {
 			if row == 0 {
@@ -830,6 +859,7 @@ impl Screen {
 }
 
 /// The first byte of the pager history that starts a valid UTF-8 sequence: the
+/// byte budget may have cut the first character in half.
 fn utf8_start(bytes: &[u8]) -> usize {
 	for start in 0..bytes.len().min(4) {
 		match std::str::from_utf8(&bytes[start..]) {

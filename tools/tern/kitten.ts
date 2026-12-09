@@ -1,4 +1,5 @@
 // The byte streams of `kitten __benchmark__`, kitty's terminal throughput benchmark
+// for tools/tern/corpora.ts: `bun tools/tern/kitten.ts NAME`
 // writes benchmark NAME to stdout without end, as the kitten sends it with its defaults: the
 // alternate screen, rendering paused with synchronized output (mode 2026), and between payload
 // repetitions the screen cleared and the benchmark's line written. The kitten's random bytes are

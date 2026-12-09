@@ -1,5 +1,6 @@
 //! Rewrapping lines to a new width on resize.
 //!
+//! The rewrap engine: when the main screen is resized, its logical lines —
 //! the rows joined by the wrap flag, from the scrollback *and* the grid — are
 //! joined back together and split again at the new width, so a paragraph stays
 //! readable instead of being truncated or padded. Wide characters are never
@@ -8,9 +9,10 @@
 //! new position.
 //!
 //! The alternate screen is *not* rewrapped: the integrator keeps
-//! behavior there is cosmetic — new rows at the bottom take the most common
-//! background color of the old content, and widening extends the last cell's
-//! background to the edge.
+//! `screen::fit_grid` for it (truncate/pad, cursor clamped, no history). The
+//! only extra behavior there is cosmetic — new rows at the bottom take the
+//! most common background color of the old content, and widening extends the
+//! last cell's background to the edge.
 //!
 //! # What the screen integrator must do around [`Reflow`]
 //!
@@ -27,19 +29,26 @@
 //!   1`.
 //! * A cursor that was below the content goes to the first row *after* the
 //!   reflowed content; if that is the row past the bottom of the grid, put the
-//!   pushing the top row into the scrollback.
+//!   cursor on the last row and scroll one line up, pushing the top row into
+//!   the scrollback.
 //! * With OSC 133 shell integration and prompt redrawing enabled (no
 //!   `redraw=0`), save the lines from the prompt mark nearest above the cursor
 //!   down to the bottom of the grid, blank them, reflow, then paste the saved
-//!   redraw the prompt, and keeping it in place avoids a flicker. Scanning
+//!   lines back *unreflowed* starting at `cursor.row -
+//!   rows_saved_above_cursor`: the shell is about to redraw the prompt, and
+//!   keeping it in place avoids a flicker. Scanning upward stops at the first
+//!   `Prompt::Start`/`Prompt::Secondary` (found) or `Prompt::Output` (no
+//!   prompt, nothing to do). Prompts that never redraw (`OSC 133;A;…;redraw=0`)
+//!   skip this entirely.
 //! * A TSP surface anchor row (`Line::surface`) stays one row of its own,
 //!   without text: it never joins the row above or below and is never dropped
 //!   as blank.
 //! * A prompt bar (`Line::bar`, drawn above its row) goes with the first row of
 //!   its logical line, and a row carrying one is never dropped as blank.
-//!   a tracked point at column 0 of a blank row that does not continue the row
-//!   above keeps that row (see the marker rule below), so a cursor waiting on a
-//!   fresh line keeps its place.
+//! * [`content_end`] preserves the start line of blank output: a tracked point
+//!   at column 0 of a blank row that does not continue the row above keeps that
+//!   row (see the marker rule below), so a cursor waiting on a fresh line keeps
+//!   its place.
 
 use crate::{
 	cell::{Cell, Line, Prompt, Width},
@@ -78,6 +87,7 @@ pub(crate) trait Output {
 /// * if there is no content at all, a point keeps its row and only the column
 ///   is clamped.
 ///
+/// Rules: logical lines are joined across the wrap flag, the
 /// blank rows below the content are dropped, the blank cells trailing every
 /// physical row are dropped (a cell with no character is padding whatever its
 /// background — a printed space is text), wide characters (and their spacers)
@@ -226,7 +236,8 @@ impl<'a, O: Output> Reflow<'a, O> {
 /// How many leading source rows a [`Reflow`] copies: the first `content`
 /// (through the last row holding content, see [`content_rows`]), and through
 /// any blank row a tracked point waits at column 0 of when that row does not
-/// cursor waiting on a line the shell is about to draw on is not swallowed by
+/// continue the row above, so a cursor waiting on a line the shell is about to
+/// draw on is not swallowed by the reflow. `row` looks source rows up by index.
 #[must_use]
 pub(crate) fn content_end<'l>(
 	content: usize,
@@ -247,7 +258,8 @@ pub(crate) fn content_end<'l>(
 }
 
 /// Whether `line` holds content: a cell with a character, a surface anchor
-/// background).
+/// or a prompt bar. A row of colored blanks is empty (only characters count,
+/// whatever the background).
 #[must_use]
 pub(crate) fn has_content(line: &Line) -> bool {
 	line.surface.is_some() || line.bar.is_some() || line.cells().iter().any(|cell| !cell.is_blank())
@@ -288,9 +300,11 @@ fn limit(line: &Line) -> usize {
 /// cell, one for anything else, and zero for a cell that is not copied on its
 /// own.
 ///
-/// one-row block (a plain wide character included) moves as a unit, cells that
-/// are not its top-left one (its other columns, and every cell of a multi-row
-/// block) return zero so the loop clears them, and a multi-row block is
+/// A block is copied whole: a one-row block (a plain wide character included)
+/// moves as a unit, cells that are not its top-left one (its other columns, and
+/// every cell of a multi-row block) return zero so the loop clears them, and a
+/// multi-row block is dropped — this crate does not reproduce kitty's
+/// scratch-buffer machinery
 /// for blocks spanning rows, so keeping a fragment of one would leave the grid
 /// inconsistent.
 fn unit_width(cells: &[Cell], at: usize) -> usize {

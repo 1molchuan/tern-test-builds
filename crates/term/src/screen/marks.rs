@@ -1,3 +1,4 @@
+//! User marks: coloring the cells a pattern matches, so an
 //! embedder can highlight search hits in the grid.
 //!
 //! A mark is a group number 1…3 carried by a cell (kitty stores it in two bits
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::cell::{Line, Width};
 
+/// The highest mark group a cell can carry.
 pub const MAX_MARK_GROUP: u8 = 3;
 
 /// Reusable scratch buffers for matching lines without per-line heap churn.
@@ -32,6 +34,7 @@ pub(crate) struct LineScratch {
 	columns: Vec<(usize, usize, usize, usize)>,
 }
 
+/// A pattern to mark cells with.
 ///
 /// Every line is matched as one string: erased cells read as spaces, a wide
 /// character once (matching it marks both of its columns), and a tab is not
@@ -44,6 +47,7 @@ pub struct Marker {
 }
 
 impl Marker {
+	/// Literal case-sensitive text in `group` (`1..=3`).
 	///
 	/// # Errors
 	/// Never fails in practice; returns [`regex::Error`] for uniformity with
@@ -52,7 +56,7 @@ impl Marker {
 		Ok(Self { patterns: vec![(group, Regex::new(&regex::escape(text))?)] })
 	}
 
-	/// marker).
+	/// Literal case-insensitive text in `group` (`1..=3`).
 	///
 	/// # Errors
 	/// Never fails in practice; returns [`regex::Error`] for uniformity with
@@ -61,6 +65,7 @@ impl Marker {
 		Ok(Self { patterns: vec![(group, Regex::new(&format!("(?i){}", regex::escape(text)))?)] })
 	}
 
+	/// Regular expression in `group` (`1..=3`).
 	///
 	/// # Errors
 	/// When `pattern` is not a valid regular expression.
@@ -68,6 +73,7 @@ impl Marker {
 		Ok(Self { patterns: vec![(group, Regex::new(pattern)?)] })
 	}
 
+	/// Case-insensitive regular expression in `group` (`1..=3`).
 	///
 	/// # Errors
 	/// When `pattern` is not a valid regular expression.
@@ -76,6 +82,7 @@ impl Marker {
 	}
 
 	/// Combines alternatives so earlier ones take precedence over later ones
+	/// on overlapping cells.
 	#[must_use]
 	pub fn combine(markers: impl IntoIterator<Item = Self>) -> Self {
 		let patterns = markers
@@ -208,6 +215,7 @@ impl SearchSnapshot {
 
 impl Screen {
 	/// Marks the cells matching `marker`, replacing all existing marks; `None`
+	/// clears them.
 	///
 	/// Marks are evaluated virtually on draw and query rather than mutating
 	/// and re-packing cold scrollback pages, so setting or clearing a marker
@@ -218,6 +226,7 @@ impl Screen {
 		self.scroll.marker = marker.map(Marker::clamped);
 	}
 
+	/// Whether a marker is set.
 	#[must_use]
 	pub const fn has_marker(&self) -> bool {
 		self.scroll.marker.is_some()
@@ -400,6 +409,7 @@ pub(crate) fn mark_columns_into(
 /// Populates `text` and `columns` with the row's text and, for every character
 /// of it, `(byte_start, byte_end, col, width)`.
 ///
+/// Erased cells read as one space each, the second
 /// column of a wide character carries no character of its own, and the erased
 /// cells trailing the row's text are dropped, as kitty does when it hands a
 /// line to a marker.

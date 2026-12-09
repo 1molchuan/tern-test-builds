@@ -8,6 +8,8 @@
 //! is what makes `ctrl+c` work on a Cyrillic layout. Nothing here touches the
 //! grid; the embedder feeds events and writes the bytes returned.
 //!
+//! The wire format is the kitty keyboard protocol; the encoder is written from
+//! the protocol's description.
 
 use crate::mods::Mods;
 
@@ -1095,6 +1097,7 @@ fn strip_paste_end(out: &mut Vec<u8>, text: &[u8]) {
 mod tests {
 	use super::*;
 
+	/// Rebuilds the escape expected for a key: the `CSI` form with
 	/// `number`, `mods`, event type `action` (1, 2 or 3), alternate keys and
 	/// text, written from the protocol's description rather than by calling
 	/// the encoder.
@@ -1170,14 +1173,17 @@ mod tests {
 	const SHIFT_ALT: Mods = Mods::from_bits(Mods::SHIFT.bits() | Mods::ALT.bits());
 	const CTRL_ALT: Mods = Mods::from_bits(Mods::CTRL.bits() | Mods::ALT.bits());
 
-	/// The modifier combinations of the ported ASCII expectations, in their
+	/// The modifier combinations of the ASCII expectations, in their
 	/// order: plain, shift, alt, ctrl, shift+alt, ctrl+alt.
 	const ASCII_COMBOS: [Mods; 6] = [Mods::EMPTY, SHIFT, ALT, CTRL, SHIFT_ALT, CTRL_ALT];
+	/// The combinations of the functional-key tests, in their order.
 	const MODS_COMBOS: [Mods; 6] = [SHIFT, CTRL, ALT, CTRL_ALT, SHIFT_CTRL, SHIFT_ALT];
+	/// The combinations of the control-key tests, in their order.
 	const CONTROL_COMBOS: [Mods; 7] =
 		[Mods::EMPTY, SHIFT, CTRL, ALT, SHIFT_CTRL, SHIFT_ALT, CTRL_ALT];
 
 	/// `(key, shifted key, [plain, shift, alt, ctrl, shift+alt, ctrl+alt])`
+	/// legacy encodings.
 	const LEGACY_ASCII: &[(u8, u8, [&[u8]; 6])] = &[
 		(b'`', b'~', [b"`", b"~", b"\x1b`", b"`", b"\x1b~", b"\x1b`"]),
 		(b'1', b'!', [b"1", b"!", b"\x1b1", b"1", b"\x1b!", b"\x1b1"]),

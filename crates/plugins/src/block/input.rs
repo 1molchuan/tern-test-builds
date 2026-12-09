@@ -55,6 +55,7 @@ impl Key {
 		Self { name: lower, text: Some(c.to_string()), shift, ..Self::default() }
 	}
 
+	/// With the modifiers of a key's `mods` parameter.
 	const fn with_mods(mut self, bits: u32) -> Self {
 		self.shift |= bits & 1 != 0;
 		self.alt |= bits & 2 != 0;

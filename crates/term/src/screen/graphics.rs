@@ -1,8 +1,11 @@
 //! The kitty graphics protocol on the screen: APC routing and the graphics
 //! managers of the main and alternate screens.
 //!
-//! scroll, disappear on the erase and reset commands, are relaid out when the
-//! grid or the cell size changes, and the visible rows are rescanned for
+//! The screen owns one [`Graphics`] manager per buffer and feeds the active
+//! one from `apc_dispatch`. Everything else tracks the placements: they move
+//! with a line scroll, disappear on the erase and reset commands, are relaid
+//! out when the grid or the cell size changes, and the visible rows are
+//! rescanned for
 //! Unicode placeholders before a frame is drawn.
 //!
 //! A screen a host mirrors elsewhere relays the uploads it decoded, direct
@@ -236,12 +239,14 @@ impl Screen {
 		}
 	}
 
+	/// Clears the active screen's placements; `all` drops the placements in
 	/// scrollback as well and frees their images.
 	pub(super) fn graphics_clear(&mut self, all: bool) {
 		self.graphics_mut().clear(all);
 	}
 
 	/// Move the graphics placements with a line scroll of the region
+	/// `top..=bottom` by `amount` rows.
 	///
 	/// Positive amounts scroll the text down (reverse index), negative amounts
 	/// scroll it up. A placement that leaves the retained scrollback is dropped.
@@ -255,8 +260,8 @@ impl Screen {
 		if !has_images {
 			return;
 		}
-		// how much of it is in use, so a placement is dropped exactly when the
-		// line it sits on is evicted.
+		// The *capacity* of the scrollback, not how much of it is in use, so a
+		// placement is dropped exactly when the line it sits on is evicted.
 		let limit = if alt {
 			0
 		} else {
@@ -274,6 +279,7 @@ impl Screen {
 	}
 
 	/// The cell size in pixels changed: drop every cell image and relay out the
+	/// placements.
 	pub(super) fn graphics_rescale(&mut self, size: CellSize) {
 		self.gfx.cell_px = size;
 		self.gfx.main.remove_all_cell_images();
@@ -284,6 +290,7 @@ impl Screen {
 	}
 
 	/// The grid was resized: `content_lines_cut` rows left the top of the grid
+	/// for the scrollback, so the placements move up with them.
 	pub(super) fn graphics_on_resize(
 		&mut self,
 		old_columns: usize,
@@ -305,7 +312,8 @@ impl Screen {
 	}
 
 	/// The active screen buffer changed. Entering the alternate screen empties
-	/// the alternate grid on the way in, so its images have to go with it.
+	/// its images — our model always blanks the alternate grid on the way in,
+	/// so its images have to go with it.
 	/// Either way the row flags are forgotten, so the first frame after the
 	/// switch rescans every visible row.
 	pub(super) fn graphics_switch_buffer(&mut self) {

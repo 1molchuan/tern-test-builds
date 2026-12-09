@@ -3,6 +3,7 @@
 use super::*;
 
 impl Screen {
+	/// Resizes the screen to `cols`×`rows`.
 	///
 	/// The main screen's logical lines — its scrollback and its grid together
 	/// — are rewrapped with [`crate::reflow`], the cursor and both savepoints
@@ -115,6 +116,7 @@ impl Screen {
 		self.touch();
 		// A held synchronized update goes on holding: its frozen frame is
 		// fitted to the new size, so renderers keep drawing the frame the
+		// update began on. Ending the update here
 		// would leak the half-drawn frame the program has in flight; it ends
 		// with the update instead (ESU or the embedder's timeout).
 		self.fit_held(cols, rows);
@@ -130,6 +132,7 @@ impl Screen {
 			self.vt.saved[1].map(|saved| (saved.cursor.row.min(self.rows - 1), saved.cursor.col));
 
 		// The shell is about to redraw the prompt the cursor is on: take those
+		// rows out of the reflow so they stay put.
 		let (prompt_lines, prompt_above_cursor) = if main_active {
 			self.take_current_prompt()
 		} else {
@@ -245,6 +248,8 @@ impl Screen {
 			};
 			let main_fitted = Fitted {
 				content_before,
+				// The rows written into the destination grid are counted, capped
+				// at its height.
 				content_after: main_len.saturating_sub(grid_start).min(rows),
 			};
 			let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
@@ -344,7 +349,8 @@ impl Screen {
 		self.selection = SelectionState::None;
 		self.rewrap_pager(cols);
 
-		// content by scrolling the top row into the scrollback.
+		// Make room for a cursor that ended up past the content by scrolling
+		// the top row into the scrollback.
 		if index_after {
 			self.index_up(0, rows - 1, 1, true);
 		}
@@ -385,6 +391,8 @@ impl Screen {
 	}
 
 	/// Takes the rows of the prompt the cursor is on out of the grid, blanking
+	/// them, and reports how many of them were above the cursor; nothing
+	/// without a
 	/// [`Screen::current_prompt`].
 	pub(super) fn take_current_prompt(&mut self) -> (Vec<Line>, usize) {
 		let Some(first) = self.current_prompt() else {
@@ -396,7 +404,8 @@ impl Screen {
 			saved.push(self.grid[row].clone());
 			self.grid[row] = self.default_line();
 			if row <= self.cursor.row {
-				// A cell holding a space keeps this row through the reflow
+				// A cell holding a space keeps this row through the reflow:
+				// the cursor is on it.
 				if let Some(cell) = self.grid[row].cells_mut().first_mut() {
 					cell.set_ch(' ');
 				}
@@ -446,6 +455,8 @@ impl Screen {
 	}
 
 	/// Whether the shell waits at its prompt for input: the cursor shows on
+	/// the main screen inside a prompt shell integration marked (what
+	/// `paste_actions quote-urls-at-prompt` asks).
 	#[must_use]
 	pub fn at_prompt(&self) -> bool {
 		self.modes.show_cursor && !self.alt_screen() && self.prompt_row().is_some()

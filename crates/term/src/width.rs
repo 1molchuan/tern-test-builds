@@ -38,7 +38,8 @@
 
 use std::cmp::Ordering;
 
-/// combining characters can be appended to a cell.
+/// The most code points one cell stores, a denial-of-service limit on how
+/// many combining characters can be appended to a cell.
 pub(crate) const MAX_CLUSTER_CHARS: usize = 24;
 
 /// The cells a lone code point occupies: 0, 1 or 2.
@@ -224,6 +225,8 @@ impl Segmenter {
 			Ri::Pending => (true, Ri::Plain),
 			// That pair was this one: a new pair starts after it.
 			Ri::Plain => (false, Ri::Pending),
+			// The first character of the cell waits for a pair (an
+			// indicator at the start is made pending).
 			Ri::Other if self.prev.is_none() => (true, Ri::Pending),
 			// A prepend character joins the indicator without pairing it.
 			Ri::Other if base => (true, Ri::Plain),
@@ -317,6 +320,7 @@ fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
 /// `Cf` format characters, the line and paragraph separators, and the tag and
 /// other default-ignorable ranges — without U+200C and U+200D (which extend a
 /// cluster) and the prepend characters. Only kitty's regional-indicator rule
+/// needs them.
 const CONTROL_CLASS: [(u32, u32); 17] = [
 	(0x0, 0x1f),
 	(0x7f, 0x9f),
@@ -649,6 +653,7 @@ mod tests {
 
 	#[test]
 	fn cluster_char_limit() {
+		// The per-cell code-point cap.
 		assert_eq!(MAX_CLUSTER_CHARS, 24);
 		// A whole cell's worth of combining marks is one cluster; a character
 		// beyond the cap continues it as well, since the cap belongs to

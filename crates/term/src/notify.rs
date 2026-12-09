@@ -230,7 +230,8 @@ pub(crate) enum NotifyAction {
 	},
 }
 
-/// truncates to 512 characters.
+/// Strips every character outside `a-zA-Z0-9-_+.` and truncates to 512
+/// characters.
 pub(crate) fn sanitize_id(value: &str) -> String {
 	value
 		.chars()
@@ -239,6 +240,7 @@ pub(crate) fn sanitize_id(value: &str) -> String {
 		.collect()
 }
 
+/// The longest title or body the terminal keeps, in characters.
 const TEXT_LIMIT: usize = 1024;
 /// The longest button label, in characters.
 const BUTTON_LIMIT: usize = 256;
@@ -689,6 +691,7 @@ fn truncate_chars(text: &mut String, limit: usize) {
 }
 
 /// Removes the control codes that must not reach a desktop notification: C0
+/// except `\n`, and C1.
 fn sanitize_text(text: &mut String) {
 	text.retain(|c| !matches!(c, '\u{0}'..='\u{9}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}'));
 }
@@ -1206,6 +1209,7 @@ mod tests {
 		// Focus is the default, so `a=report` adds to it.
 		let notification = shown(n.osc99(b"99;a=report;both"));
 		assert_eq!(notification.actions, NotifyActions::FOCUS | NotifyActions::REPORT);
+		// Every leading sign counts.
 		let notification = shown(n.osc99(b"99;a=--focus,-report;neither"));
 		assert!(!notification.actions.contains(NotifyActions::FOCUS));
 		assert!(!notification.actions.contains(NotifyActions::REPORT));

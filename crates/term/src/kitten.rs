@@ -19,7 +19,8 @@
 //! Without answers, the bootstrap and the askpass wait forever: `kitten ssh`
 //! hangs with an empty screen.
 //!
-//! trust, this checks more, since any program's output can make one: the
+//! The formats follow the ssh kitten's protocol. Where kitty takes a request
+//! on trust, this checks more, since any program's output can make one: the
 //! object must be named as the kitten names it (`kssh-…`, `askpass-…`), be
 //! this user's and be closed to everyone else, and the data object is unlinked
 //! only once its password matched. The request id kitty compares with the

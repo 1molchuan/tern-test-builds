@@ -180,6 +180,7 @@ fn read_error(e: &std::io::Error) -> (Code, String) {
 	)
 }
 
+/// Format an I/O error as `[errno] message`.
 fn os_error(e: &std::io::Error) -> String {
 	match e.raw_os_error() {
 		#[cfg(unix)]
@@ -200,6 +201,7 @@ fn strerror(errno: i32) -> String {
 		.into_owned()
 }
 
+/// Whether the file may be read: symlinks are followed
 /// but the process, system and device filesystems are refused (except
 /// `/dev/shm`, where shared memory objects live).
 fn readable_path(path: &Path) -> bool {

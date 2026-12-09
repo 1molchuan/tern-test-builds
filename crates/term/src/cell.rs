@@ -83,6 +83,7 @@ impl Attrs {
 	}
 }
 
+/// Underline style (SGR `4:n`, `21`, `24`), the "decoration".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Underline {
 	/// No underline.
@@ -128,6 +129,7 @@ pub struct Pen {
 }
 
 /// A block of oversized text placed by the OSC 66 text sizing protocol
+/// (a multicell character).
 ///
 /// It is `scale` rows tall and `width * scale` columns wide, every cell of it
 /// holding a copy of this description with `x`/`y` giving the cell's distance
@@ -135,10 +137,12 @@ pub struct Pen {
 /// cells of the block being textless.
 ///
 /// The values are packed into four bytes to keep [`Cell`] small; the
+/// bit widths are fixed, so a block is at
 /// most 7 rows tall and `7 * 7` cells wide.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Multicell(NonZeroU32);
 
+/// Columns the block described by `bits` spans.
 const MC_CELLS: u32 = 0b111;
 /// Rows the block spans.
 const MC_SCALE: u32 = 0b111 << 3;
@@ -211,6 +215,7 @@ impl Multicell {
 		Self(nonzero(beyond | pack(x, MC_X, 48) | pack(y, MC_Y, 7)))
 	}
 
+	/// Cells the block spans horizontally.
 	#[must_use]
 	pub const fn cells_wide(self) -> u8 {
 		let bits = self.0.get();
@@ -562,6 +567,7 @@ impl Cell {
 		self.bits = (self.bits & !WIDTH_MASK) | code << WIDTH_SHIFT;
 	}
 
+	/// User mark group, 0 = unmarked, 1..=3 set by
 	/// `Screen::set_marker`. Not part of [`Self::is_blank`]: kitty masks the
 	/// mark bits out of its cell comparisons.
 	pub(crate) const fn mark(self) -> u8 {
@@ -654,6 +660,7 @@ impl Cell {
 	}
 
 	/// Clears the character and block membership, keeping the colors,
+	/// attributes, link and mark.
 	pub(crate) const fn clear_text(&mut self) {
 		self.clear_char();
 		self.block = 0;
@@ -1115,6 +1122,7 @@ impl Extras {
 	}
 }
 
+/// Shell-integration role of a row (OSC 133).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Prompt {
 	/// No mark.

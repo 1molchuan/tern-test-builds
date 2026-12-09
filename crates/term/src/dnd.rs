@@ -28,11 +28,13 @@ const DND_CODE: u32 = 72;
 const MAX_CHUNK: usize = 4096;
 /// Raw bytes whose base64 encoding is exactly [`MAX_CHUNK`] bytes.
 const MAX_BASE64_CHUNK: usize = 3072;
+/// Cap on the MIME lists a program may send.
 const MIME_LIST_CAP: usize = 1024 * 1024;
 /// Cap on the data pre-sent for a drag (`kitty` guarantees at least 64 MiB).
 const PRESENT_DATA_CAP: usize = 64 * 1024 * 1024;
 /// Cap on queued drop data requests before the drop is denied with `EMFILE`.
 const MAX_DATA_REQUESTS: usize = 128;
+/// Number of drag image slots.
 const MAX_IMAGES: usize = 16;
 
 /// A drop operation, from the `o` key.

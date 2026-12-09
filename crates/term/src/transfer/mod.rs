@@ -4,6 +4,7 @@
 //! an ssh session) asks this terminal to read or write files on the machine the
 //! terminal runs on. Every message is an `OSC 5113` escape code carrying
 //! `key=value` pairs; the keys, the encodings and the status strings are fixed
+//! by the protocol.
 //!
 //! The terminal is a state machine over "sessions", each named by a remote
 //! chosen id:

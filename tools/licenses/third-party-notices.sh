@@ -8,13 +8,14 @@
 #
 # The file is header.txt, then each notice components.txt names (a directory:
 # every file under it, in path order), then the Rust crates cargo-about lists
-# from Cargo.lock (about.toml, rust.hbs): those of stencil-tern-tray, which
-# depends on stencil-tern, with the features package-tern.sh ships, for every
-# release target, build scripts' dependencies included. tern.com
-# (stencil-tern-console) must need no crate beyond those: the script checks.
-# cargo-about runs offline after `cargo fetch`, so the same Cargo.lock and
-# notices always give the same bytes, and it fails on a license about.toml
-# does not accept. Lines end in LF alone, as Git keeps the file
+# from Cargo.lock (about.toml), each with every license and notice file it
+# publishes (crates.py): those of stencil-tern-tray, which depends on
+# stencil-tern, with the features package-tern.sh ships, for every release
+# target, build scripts' dependencies included. tern.com (stencil-tern-console)
+# must need no crate beyond those: the script checks. cargo-about runs offline
+# after `cargo fetch` and fails on a license about.toml does not accept; the
+# same Cargo.lock and notices give the same bytes on every machine. Lines end
+# in LF alone, as Git keeps the file
 # (.gitattributes), though some crates' license files end theirs in CRLF.
 #
 # Regenerate after changing Cargo.lock, about.toml, a listed notice, or what a
@@ -108,7 +109,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 "$about" generate --offline --locked -c about.toml -m crates/tern-tray/Cargo.toml \
 	--no-default-features --features 'stencil-tern/luau-jit stencil-tern/devtools' \
-	-o "$work/rust.txt" "$here/rust.hbs"
+	--format json -o "$work/about.json"
+python3 "$here/crates.py" "$work/about.json" >"$work/rust.txt"
 
 # Prints file $1 under a heading naming it, ending in a newline.
 notice() {

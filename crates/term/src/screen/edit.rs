@@ -4,11 +4,13 @@
 use super::*;
 
 impl Screen {
+	/// An erased cell in the cursor's colors and attributes.
 	pub(super) const fn blank(&self) -> Cell {
 		Cell::erased(self.cursor.style)
 	}
 
 	/// A blank row of default cells: rows scrolled in, inserted or moved from
+	/// the scrollback are plain.
 	pub(super) fn default_line(&self) -> Line {
 		Line::blank(self.cols, Color::Default)
 	}
@@ -18,7 +20,8 @@ impl Screen {
 		Line::from_cells(vec![self.blank(); self.cols])
 	}
 
-	/// while a wrap is pending.
+	/// The cursor's column: one past the last column while a wrap is
+	/// pending.
 	pub(super) const fn cursor_x(&self) -> usize {
 		self.cursor.col + if self.cursor.wrap_pending { 1 } else { 0 }
 	}
@@ -28,7 +31,10 @@ impl Screen {
 		self.vt.top <= self.cursor.row && self.cursor.row <= self.vt.bottom
 	}
 
-	/// row to the scroll region when the cursor is inside it and origin mode
+	/// Clamps the column to the grid and the row to the scroll region when
+	/// the cursor is inside it and origin mode is on (or `force_margins`),
+	/// and to the whole grid otherwise. A pending wrap cannot survive: the
+	/// column is clamped to the last column.
 	pub(super) fn ensure_bounds(&mut self, force_margins: bool, in_margins: bool) {
 		let (top, bottom) = if in_margins && (force_margins || self.modes.origin) {
 			(self.vt.top, self.vt.bottom)
@@ -40,7 +46,7 @@ impl Screen {
 		self.cursor.wrap_pending = false;
 	}
 
-	/// the scroll region in origin mode.
+	/// CUP/HVP/VPA: 1-based and relative to the scroll region in origin mode.
 	pub(super) fn cursor_position(&mut self, line: usize, column: usize) {
 		let in_margins = self.in_margins();
 		let mut line = line.max(1) - 1;
@@ -54,10 +60,12 @@ impl Screen {
 		self.ensure_bounds(false, in_margins);
 	}
 
+	/// VPA: moves to `line`, keeping the column.
 	pub(super) fn cursor_to_line(&mut self, line: usize) {
 		self.cursor_position(line, self.cursor_x() + 1);
 	}
 
+	/// CHA/HPA: moves to 1-based `column`.
 	pub(super) fn cursor_to_column(&mut self, column: usize) {
 		let x = column.max(1) - 1;
 		if x != self.cursor_x() {
@@ -68,6 +76,7 @@ impl Screen {
 		}
 	}
 
+	/// CUF: moves forward, clamping at the last column.
 	pub(super) fn cursor_forward(&mut self, count: usize) {
 		let count = count.max(1);
 		let in_margins = self.in_margins();
@@ -76,7 +85,9 @@ impl Screen {
 		self.ensure_bounds(false, in_margins);
 	}
 
-	/// previous row instead of stopping at column 0; CUB does not.
+	/// CUB and BS: moves back `count` columns. With `previous_line` (BS) the
+	/// cursor moves to the last column of the previous row instead of stopping
+	/// at column 0; CUB does not.
 	pub(super) fn cursor_back(&mut self, count: usize, previous_line: bool) {
 		let count = count.max(1);
 		let in_margins = self.in_margins();
@@ -109,6 +120,7 @@ impl Screen {
 	}
 
 	/// CUU/CUD/CNL/CPL: moves `count` rows up or down, clamping at the scroll
+	/// region when the cursor is inside it.
 	pub(super) fn cursor_vertical(&mut self, count: usize, up: bool, carriage_return: bool) {
 		let in_margins = self.in_margins();
 		let count = count.max(1);
@@ -125,7 +137,7 @@ impl Screen {
 	}
 
 	/// HT under autowrap: a tab at or past the right margin is discarded and
-	/// the line continues on the next row (xterm's behavior), matching
+	/// the line continues on the next row (xterm's behavior).
 	pub(super) fn control_tab(&mut self) {
 		if self.cursor_x() >= self.cols {
 			if self.modes.autowrap {
@@ -142,6 +154,7 @@ impl Screen {
 	}
 
 	/// HT: moves to the next tab stop (or the last column), blanking the
+	/// cells skipped over when they hold nothing.
 	pub(super) fn tab(&mut self) {
 		let x = self.cursor_x();
 		let found = self
@@ -160,6 +173,7 @@ impl Screen {
 		self.cursor.wrap_pending = false;
 	}
 
+	/// CBT: moves back `count` tab stops.
 	pub(super) fn back_tab(&mut self, count: usize) {
 		let mut left = count.max(1);
 		while left > 0 && self.cursor_x() > 0 {
@@ -203,7 +217,9 @@ impl Screen {
 		self.vt.tabs = default_tabs(self.cols);
 	}
 
-	/// main-screen region whose top margin is 0 enter the scrollback.
+	/// Scrolls rows `top..=bottom` up by `n`, blanking the bottom rows. With
+	/// `add_to_history`, rows leaving the top of a main-screen region whose
+	/// top margin is 0 enter the scrollback.
 	pub(super) fn index_up(&mut self, top: usize, bottom: usize, n: usize, add_to_history: bool) {
 		let n = n.min(bottom + 1 - top);
 		if n == 0 {
@@ -245,7 +261,7 @@ impl Screen {
 		}
 	}
 
-	/// blanking the top rows.
+	/// Scrolls rows `top..=bottom` down by `n`, blanking the top rows.
 	pub(super) fn index_down(&mut self, top: usize, bottom: usize, n: usize) {
 		let n = n.min(bottom + 1 - top);
 		if n == 0 {
@@ -293,12 +309,14 @@ impl Screen {
 		self.clear_multicells_intersecting(bottom + 1 - n..bottom + 1, 0..self.cols, false);
 	}
 
+	/// SU: scrolls the scroll region up by `count`.
 	pub(super) fn scroll_up(&mut self, count: usize) {
 		let count = count.min(self.rows);
 		self.graphics_scroll(-(count as i32), self.vt.top, self.vt.bottom);
 		self.index_up(self.vt.top, self.vt.bottom, count, true);
 	}
 
+	/// SD: scrolls the scroll region down by `count`.
 	pub(super) fn scroll_down(&mut self, count: usize) {
 		let count = count.min(self.rows);
 		self.graphics_scroll(count as i32, self.vt.top, self.vt.bottom);
@@ -306,6 +324,7 @@ impl Screen {
 	}
 
 	/// `CSI Ps + T`: scrolls the region down, filling the new top rows from
+	/// the scrollback.
 	pub(super) fn unscroll(&mut self, count: usize) {
 		let fill = !self.alt_screen();
 		let limit = if fill {
@@ -369,7 +388,7 @@ impl Screen {
 		self.prompt_bar_newline();
 	}
 
-	/// LF/VT/FF: index, plus a carriage return in LNM mode
+	/// LF/VT/FF: index, plus a carriage return in LNM mode.
 	pub(super) fn linefeed(&mut self) {
 		let in_margins = self.in_margins();
 		self.index();
@@ -433,7 +452,7 @@ impl Screen {
 		line.set(col, cell);
 	}
 
-	/// Erases the left half of a wide character that lost its spacer, as
+	/// Erases the left half of a wide character that lost its spacer
 	/// (the spacer itself is dropped by whatever erase took it).
 	pub(super) fn erase_wide_half(&mut self, row: usize, col: usize) {
 		let cell = &mut self.grid[row].cells_mut()[col];
@@ -444,6 +463,8 @@ impl Screen {
 
 	/// EL/ECH: erases columns `from..to` of `row` to the cursor's colors, or
 	/// only their text when `text_only` (`CSI ? … K`, which keeps the colors
+	/// it leaves alone). Erasing the last cell clears the row's wrap flag, as
+	/// it does in kitty.
 	pub(super) fn erase(&mut self, row: usize, from: usize, to: usize, text_only: bool) {
 		let to = to.min(self.cols);
 		if from >= to {
@@ -475,6 +496,7 @@ impl Screen {
 	}
 
 	/// ED: erases whole rows `from..to` to the cursor's colors, dropping
+	/// their shell-integration marks.
 	pub(super) fn erase_rows(&mut self, from: usize, to: usize) {
 		let to = to.min(self.rows);
 		self.clear_multicells_intersecting(from..to, 0..self.cols, true);
@@ -485,6 +507,7 @@ impl Screen {
 	}
 
 	/// Selective ED (`CSI ? … J`): erases the text of whole rows `from..to`,
+	/// keeping every cell's colors and attributes.
 	pub(super) fn erase_rows_text(&mut self, from: usize, to: usize) {
 		let to = to.min(self.rows);
 		self.clear_multicells_intersecting(from..to, 0..self.cols, true);
@@ -502,6 +525,7 @@ impl Screen {
 	}
 
 	/// ICH / insert mode: shifts the row right of the cursor by `n` cells
+	/// erased in the cursor's colors.
 	pub(super) fn insert_blanks(&mut self, n: usize) {
 		let row = self.cursor.row;
 		let col = self.cursor_x();
@@ -522,7 +546,7 @@ impl Screen {
 	}
 
 	/// DCH: deletes `n` cells at the cursor, pulling the rest left and
-	/// erasing the freed cells in the cursor's colors
+	/// erasing the freed cells in the cursor's colors.
 	pub(super) fn delete_chars(&mut self, n: usize) {
 		let row = self.cursor.row;
 		let col = self.cursor_x();
@@ -563,6 +587,7 @@ impl Screen {
 
 	/// DECRC: restores the cursor state of this buffer; with nothing saved,
 	/// homes the cursor and clears origin mode, reverse video and the
+	/// charsets, keeping the pen and shape.
 	pub(super) fn restore_cursor(&mut self) {
 		let Some(saved) = self.vt.saved[self.alt_screen() as usize] else {
 			self.cursor_position(1, 1);
@@ -585,7 +610,8 @@ impl Screen {
 		self.ensure_bounds(false, false);
 	}
 
-	/// its colors and shape.
+	/// Switches to the other buffer, saving (`?1049`) or restoring the cursor
+	/// and homing it, and resetting its colors and shape.
 	pub(super) fn toggle_alt(&mut self, save_cursor: bool) {
 		if self.alt_screen() {
 			let Some(main) = self.scroll.main_stash.take() else {
@@ -614,7 +640,7 @@ impl Screen {
 		self.surface_buffer_switched();
 	}
 
-	/// origin.
+	/// No pen, the default shape, blinking, at the origin.
 	pub(super) fn cursor_reset(&mut self) {
 		self.cursor = Cursor::default();
 		self.look.cursor_shape = CursorShape::Block;
@@ -622,9 +648,10 @@ impl Screen {
 		self.modes.cursor_blink = true;
 	}
 
-	/// pen, shape, region, tab stops, charsets, savepoints, key flags, the
-	/// color stack and the extra cursors are reset and the cursor is homed;
-	/// the text, the scrollback and the alternate screen stay.
+	/// DECSTR (a soft reset): modes, pen, shape, region, tab stops, charsets,
+	/// savepoints, key flags, the color stack and the extra cursors are reset
+	/// and the cursor is homed; the text, the scrollback and the alternate
+	/// screen stay.
 	pub(super) fn soft_reset(&mut self) {
 		let (row, col, wrap_pending) = (self.cursor.row, self.cursor.col, self.cursor.wrap_pending);
 		self.reset_state(false);
@@ -646,6 +673,7 @@ impl Screen {
 		self.reset_state(true);
 	}
 
+	/// The shared part of DECSTR and RIS.
 	pub(super) fn reset_state(&mut self, hard: bool) {
 		if hard {
 			self.grid = blank_grid(self.cols, self.rows);

@@ -1,9 +1,12 @@
-//! dropped before the embedder shows them.
+//! The rules for which programs' notifications are dropped before the
+//! embedder shows them.
 //!
 //! A rule is `all`, or a search expression over the notification's fields:
 //! `field:regex` terms (`title`, `body`, `app`, `type`) combined with `and`,
 //! `or`, `not` and parentheses, `and` being implied between adjacent terms. A
 //! regex with spaces or parentheses is quoted (`body:"(?i)new mail"`), and
+//! `\"`, `\(`, `\)` and `\\` escape those characters anywhere. This is
+//! calibre's search query grammar.
 //!
 //! ```
 //! # use stencil_term::NotificationFilter;

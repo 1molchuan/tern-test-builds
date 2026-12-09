@@ -1,6 +1,8 @@
 //! Parsing of the kitty graphics protocol control data: the comma separated
 //! `key=value` list and the base64 payload of an `APC G … ST` command.
 //!
+//! The same keys and value types as the protocol, and the same rejection of
+//! unknown keys, missing `=`, and missing
 //! or oversized numbers. The payload is handed back still base64 encoded;
 //! its consumer decodes it leniently, see
 //! [`decode_prefix_into`](stencil_encoding::base64::decode_prefix_into).
@@ -90,7 +92,8 @@ impl Default for DeleteSpec {
 /// A parsed graphics command: every key of both the `GraphicsCommand` and the
 /// control-data reference.
 ///
-/// them in C unions); the field documentation names both meanings.
+/// Several keys mean different things depending on the action; the field
+/// documentation names both meanings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Command {
 	/// `a`, the action; `None` when the key was absent (kitty's default is
@@ -234,6 +237,8 @@ const MAX_DIGITS: usize = 10;
 /// Parse the body of a graphics command: everything after the `G` of the APC,
 /// i.e. `<control data>[;<base64 payload>]`.
 ///
+/// The returned command is parsed from the control data, alongside the payload
+/// following the `;`, still base64 encoded (empty
 /// without one); callers that need kitty's behavior must ignore the command
 /// (and send no reply) when this fails.
 pub fn parse(body: &[u8]) -> Result<(Command, &[u8]), ParseError> {

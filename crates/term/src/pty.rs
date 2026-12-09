@@ -1,8 +1,10 @@
 //! The shell on a pseudoterminal: spawning, reading its output, input and
 //! resizing.
 //!
-//! state mouse reporting needs. Output is read on a background thread into a
-//! queue, in batches while the program streams and up to a bound
+//! [`Terminal`] is the child process plus the window-side mouse and focus
+//! state: it owns the pseudoterminal, the [`Screen`], and the small amount of
+//! pointer state mouse reporting needs. Output is read on a background thread
+//! into a queue, in batches while the program streams and up to a bound
 //! (`reader`); the UI calls [`Terminal::pump`] (after its `wake`) to parse it
 //! on its own thread and draw the screen. A remote terminal may parse on a
 //! burst worker instead, between its owner's turns (`parse`).
@@ -81,6 +83,7 @@ use crate::{
 use crate::{Config, TermProgram, shell, terminfo};
 
 /// How long a synchronized update may keep the screen from being drawn before
+/// kitty gives up on it and clears the mode.
 pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long a bar predicted for the next prompt (an Enter on an empty native

@@ -11,13 +11,17 @@ use crate::{
 	parser::Params,
 };
 
+/// The kitty version reported by DA2 and XTVERSION so that programs detect
+/// features by version, and by `XTGETTCAP`'s `kitty-query-version`
+/// (`screen::dcs`).
 pub(super) const KITTY_VERSION: (u32, u32, u32) = (0, 48, 2);
 /// `version[0] + 4000`: vim turns SGR mouse mode on for high primary versions.
 const PRIMARY_VERSION: u32 = KITTY_VERSION.0 + 4000;
 /// `version[1]`.
 const SECONDARY_VERSION: u32 = KITTY_VERSION.1;
 
-/// full stack drops the oldest entry.
+/// Most title stack entries kept; pushing onto a full stack drops the oldest
+/// entry.
 const TITLE_STACK: usize = 10;
 
 /// One extra cursor of the multiple-cursors protocol, as
@@ -59,6 +63,7 @@ fn push_color_sgr(out: &mut String, val: Color, simple: u32, aix: u32, complex: 
 	}
 }
 
+/// The SGR string of a pen against the default pen, for DECRQSS `m`.
 fn pen_as_sgr(pen: &Pen) -> String {
 	let mut out = String::new();
 	let (bold, dim) = (pen.attrs.contains(Attrs::BOLD), pen.attrs.contains(Attrs::DIM));
@@ -115,6 +120,7 @@ impl Screen {
 			.collect()
 	}
 
+	/// DA1/DA2 (`CSI c` / `CSI > c`), answered through the embedder for DA1.
 	pub(super) fn report_device_attributes(&mut self, mode: u32, leader: Option<u8>) {
 		if mode != 0 {
 			return;
@@ -235,6 +241,8 @@ impl Screen {
 		self.replies.extend_from_slice(reply.as_bytes());
 	}
 
+	/// `CSI 22/23 t`: pushes or pops the title stack (with the icon extension
+	/// xterm documents).
 	pub(super) fn manipulate_title_stack(&mut self, op: u32, which: u32) {
 		let (title, icon) = match which {
 			0 => (true, true),
@@ -325,6 +333,7 @@ impl Screen {
 		self.replies.extend_from_slice(b"\x1b\\");
 	}
 
+	/// `CSI > … SP q`: the multiple-cursors protocol.
 	pub(super) fn multi_cursor(&mut self, params: &Params) {
 		if params.is_empty() {
 			self

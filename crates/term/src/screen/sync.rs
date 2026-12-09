@@ -1,7 +1,9 @@
 //! Synchronized updates (?2026, or DCS BSU/ESU): while a program holds one,
-//! inside an update are answered at once, and a frame the program completes
-//! shows however its output was split into reads: an update that ends and
-//! the next that begins in one read leave the frame between them frozen.
+//! renderers draw the screen as the update began. The screen itself goes on
+//! parsing, so queries inside an update are answered at once, and a frame the
+//! program completes shows however its output was split into reads: an update
+//! that ends and the next that begins in one read leave the frame between
+//! them frozen.
 
 use std::sync::atomic::Ordering;
 

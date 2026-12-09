@@ -104,6 +104,7 @@ pub enum Event {
 	RemoteControl(Vec<u8>),
 	/// OSC 133;C: a command started (the shell reported the command line).
 	CommandStarted {
+		/// The command line, decoded: the
 		/// shell sends it as one `%q`-encoded (or URL-escaped) value, which
 		/// is unquoted (percent decoded) here. Empty when the shell sent
 		/// none.

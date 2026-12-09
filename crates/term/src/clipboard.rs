@@ -355,7 +355,7 @@ pub struct PermissionRequest {
 	token:         u64,
 }
 
-/// Deny / Ban dialog.
+/// The user's answer to a permission prompt: allow, always, deny, or ban.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionAnswer {
 	/// Allow this request only.

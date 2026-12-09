@@ -1,6 +1,7 @@
 //! Printing text into the grid: character sets, grapheme clusters, wide and
 //! zero-width characters, autowrap, REP and the OSC 66 text sizing protocol.
 //!
+//! The text path groups characters into
 //! grapheme clusters ([`Segmenter`]), a cluster's continuation characters join
 //! the cell its base character was written into, and a variation selector
 //! widens or narrows that cell. Runs of printable ASCII are written in one
@@ -21,6 +22,7 @@ const VS15: char = '\u{fe0e}';
 const VS16: char = '\u{fe0f}';
 /// ASCII runs shorter than this print character by character.
 const SHORT_RUN: usize = 4;
+/// Most characters one REP repeats.
 const REP_MAX: usize = 65_535;
 
 impl Screen {
@@ -30,6 +32,8 @@ impl Screen {
 	/// ASCII when `ascii` says so.
 	pub(super) fn print_text(&mut self, text: &str, ascii: bool) {
 		let bytes = text.as_bytes();
+		// kitty clears a selection touching the row it draws into,
+		// so typing over selected text drops it.
 		self.clear_selection_on_line(self.cursor.row);
 		if ascii
 			&& let Some(&last) = bytes.last()
@@ -177,6 +181,8 @@ impl Screen {
 	}
 
 	/// REP: repeats the last printed character `n` times (`n == 0` means once,
+	/// as in kitty, and kitty's cap of 65535 repetitions applies). Repetitions
+	/// are drawn as text. For ordinary
 	/// ASCII the source character is already a complete cell template.
 	pub(super) fn repeat(&mut self, n: usize) {
 		/// Bytes of repetitions per [`Self::print_text`] call.
@@ -217,6 +223,7 @@ impl Screen {
 	}
 }
 
+/// Printing internals: the text loop and its helpers.
 impl Screen {
 	/// ASCII can bypass the text loop entirely when it starts a new cell.
 	/// Inspect the actual anchor, not `last_char`: the cursor may have moved
@@ -483,10 +490,12 @@ impl Screen {
 		at
 	}
 
+	/// A fresh cell holding `c` with the current pen.
 	const fn text_cell(&self, c: char) -> Cell {
 		Cell::text(c, self.cursor.style, self.vt.active_link)
 	}
 
+	/// Prints one character.
 	fn print_char(&mut self, c: char, state: &mut TextLoop) {
 		let c = self.map_char(c);
 		let continues = state.segmenter(self).step(c);
@@ -590,6 +599,7 @@ impl Screen {
 	}
 
 	/// Moves the cursor `width` columns right; landing on the last column
+	/// leaves the cursor one past the row's end (`wrap_pending`).
 	const fn advance(&mut self, width: usize) {
 		if self.cursor.col + width >= self.cols {
 			self.cursor.col = self.cols.saturating_sub(1);
@@ -611,6 +621,7 @@ impl Screen {
 	}
 
 	/// Appends `c` to the cluster of the cell before the cursor, widening or
+	/// narrowing it for a variation selector.
 	fn attach_to_prev(&mut self, c: char, state: &mut TextLoop) {
 		let Some((row, col)) = state.prev else {
 			return;
@@ -654,6 +665,7 @@ impl Screen {
 	}
 
 	/// Grows the cell at (`row`, `col`) from one column to two, moving it
+	/// (wrapping if needed) when its second column is not free.
 	fn widen(&mut self, row: usize, col: usize, state: &mut TextLoop) {
 		if col + 1 >= self.cols {
 			self.move_widened(row, col, state);
@@ -684,7 +696,8 @@ impl Screen {
 		}
 	}
 
-	/// whether or not a new home was found.
+	/// Moves a character that just widened out of the way. The original cell is
+	/// cleared whether or not a new home was found.
 	fn move_widened(&mut self, row: usize, col: usize, state: &mut TextLoop) {
 		let (cell_row, cell_col) = (self.cursor.row, self.cursor.col);
 		let mut cell = self.grid[row].cell(col);
@@ -711,13 +724,16 @@ impl Screen {
 	}
 
 	/// Narrows the two-column character at (`row`, `col`) to one column after
+	/// VS15.
 	///
 	/// The cell is either a plain wide character (or a VS16-widened emoji),
 	/// whose second column is dropped, or an OSC 66 block two cells wide per
 	/// column, whose right half is cleared on every row and whose left half
 	/// keeps the block, now one cell wide per column. Cleared cells keep their
+	/// colors and attributes.
 	///
 	/// Two deliberate differences from kitty: it refuses when any part of a
+	/// block is missing (kitty's check covers a block reaching
 	/// above the retained scrollback, and here the grid code clears a block as
 	/// soon as an edit would split it, so a block is always whole), and it only
 	/// moves the cursor when the cursor sits on one of the block's rows, while
@@ -784,6 +800,7 @@ impl Screen {
 			}
 			right.iter_mut().for_each(Cell::clear_text);
 		}
+		// The cursor loses the old half width.
 		if (row..row + high).contains(&self.cursor.row) {
 			let x = self.cursor_x().saturating_sub(half);
 			if x >= self.cols {
@@ -799,7 +816,8 @@ impl Screen {
 		state.ascii = false;
 	}
 
-	/// translation tables only hold the low 256 code points).
+	/// Maps `c` through the active character set (the translation tables only
+	/// hold the low 256 code points).
 	const fn map_char(&self, c: char) -> char {
 		if c as u32 >= 256 {
 			return c;
@@ -821,6 +839,7 @@ impl Screen {
 
 	/// The cell whose text is continued at the cursor: the cell before it, or
 	/// the last cell of the row above when the cursor is at the start of a row
+	/// that continues it.
 	fn anchor(&self) -> Option<(usize, usize)> {
 		// A pending wrap means the cursor sits one column past the row's end.
 		let x = self.cursor_x();
@@ -854,6 +873,7 @@ impl Screen {
 
 	/// Clears the character under (`row`, `col`) before it is overwritten:
 	/// spaces when the cursor is not on a wide character's or block's top-left
+	/// cell, an erased cell when it is.
 	fn clear_under(&mut self, row: usize, col: usize) {
 		if col >= self.cols {
 			return;
@@ -879,6 +899,7 @@ impl Screen {
 		self.clear_wide(row, col, true);
 	}
 
+	/// [`Self::clear_second_cell`] with erased cells.
 	fn clear_second_cell_spaces(&mut self, row: usize, col: usize) {
 		if col >= self.cols {
 			return;
@@ -918,7 +939,9 @@ impl Screen {
 		}
 	}
 
-	/// row it spans; the cells keep their attributes.
+	/// Clears the whole OSC 66 block containing (`row`, `col`). Every cell of
+	/// the block is cleared, on every row it spans; the cells keep their
+	/// attributes.
 	pub(super) fn nuke_block(&mut self, row: usize, col: usize, spaces: bool) {
 		let Some(block) = self.grid[row].cell(col).multicell() else {
 			return;
@@ -944,6 +967,7 @@ impl Screen {
 	}
 
 	/// Clears every OSC 66 block that overlaps the cells `rows` × `cols`,
+	/// each block whole, on every row and column it spans.
 	///
 	/// The erase, insert, delete, line and scroll operations in `screen.rs`
 	/// must call this before they move or clear cells: a block's cells only
@@ -983,6 +1007,7 @@ impl Screen {
 	}
 
 	/// Whether the `count` cells at (`row`, `start`) include one belonging to
+	/// a block that starts on an earlier row.
 	fn has_block_from_above(&self, row: usize, start: usize, count: usize) -> bool {
 		(start..start + count).any(|x| {
 			x < self.cols
@@ -993,7 +1018,10 @@ impl Screen {
 		})
 	}
 
-	/// not overlap a block from an earlier row, clearing a block that starts on
+	/// Advances the cursor (wrapping, or backing up when autowrap is off) to
+	/// `width` consecutive columns that do not overlap a block from an earlier
+	/// row, clearing a block that starts on this row. Returns false when
+	/// `width` cannot fit on a row at all.
 	fn move_cursor_past(&mut self, width: usize) -> bool {
 		if width > self.cols {
 			return false;
@@ -1022,7 +1050,8 @@ impl Screen {
 		}
 	}
 
-	/// path does.
+	/// Places one cluster as its own block, as the variable-width OSC 66 path
+	/// does.
 	fn place_cluster(&mut self, command: &SizeCommand, cluster: &str) {
 		let width = cluster_width(cluster);
 		if width == 0 {
@@ -1041,6 +1070,8 @@ impl Screen {
 		}
 	}
 
+	/// Places one block of text at the cursor. `block` describes the top-left
+	/// cell; `text` is the block's text, kept in that cell.
 	fn place_block(&mut self, block: Multicell, text: &str) {
 		let width = usize::from(block.cells_wide());
 		let height = usize::from(block.cells_high());
@@ -1229,6 +1260,7 @@ struct SizeCommand {
 
 impl SizeCommand {
 	/// Parses the `key=value(:key=value)*` metadata, rejecting anything
+	/// malformed.
 	fn parse(meta: &[u8]) -> Option<Self> {
 		let mut command = Self::default();
 		let mut i = 0;
@@ -1295,6 +1327,7 @@ const fn spacer_for(cell: Cell) -> Cell {
 }
 
 /// Decodes an OSC 66 payload: invalid UTF-8 is dropped and C0 and C1 control
+/// characters are removed.
 fn decode_safe_utf8(bytes: &[u8]) -> String {
 	let mut out = String::with_capacity(bytes.len());
 	// Invalid sequences, an incomplete one at the end included, are dropped.
@@ -1314,6 +1347,7 @@ fn push_visible(out: &mut String, text: &str) {
 	}
 }
 
+/// Maps a character through the DEC special graphics set (the VT100
 /// translation table).
 const fn line_drawing(c: char) -> char {
 	match c {
@@ -1421,11 +1455,13 @@ mod tests {
 		cell::{Line, Pen},
 	};
 
+	/// A fresh `cols`×`rows` screen.
 	fn screen(cols: u16, rows: u16) -> Screen {
 		Screen::new(cols, rows)
 	}
 
-	/// block that hold no text) contribute nothing.
+	/// Every cell's text: erased cells (and the cells of a block that hold no
+	/// text) contribute nothing.
 	fn line(screen: &Screen, row: usize) -> String {
 		let mut out = String::new();
 		let l = &screen.grid[row];
@@ -1460,7 +1496,7 @@ mod tests {
 		out
 	}
 
-	/// the row's end.
+	/// The cursor column, which may be one past the row's end.
 	fn cx(screen: &Screen) -> usize {
 		screen.cursor_x()
 	}
@@ -1476,7 +1512,7 @@ mod tests {
 		assert_eq!(cx(screen), x, "after drawing {text:?}");
 	}
 
-	/// it.
+	/// An OSC 66 command with all six metadata keys.
 	fn block_cmd(
 		screen: &mut Screen,
 		text: &str,
@@ -1918,6 +1954,9 @@ mod tests {
 		let mut s = screen(5, 5);
 		s.feed(b"\x1b(0\x1b)qq\x0eq");
 		assert_eq!(line(&s, 0), "─q");
+		// Every character the VT100 table redefines: the arrow entries, `0` as
+		// a solid block, `` ` `` and the letters, `{ | } ~`; `^` is *not* in
+		// the table.
 		let mut s = screen(20, 5);
 		s.feed(b"\x1b(0+,-.0^_`abc{|}~");
 		assert_eq!(line(&s, 0), "→←↑↓█^\u{a0}◆▒␉␌π≠£·");
@@ -2209,6 +2248,7 @@ mod tests {
 		let mut s = screen(8, 4);
 		block_cmd(&mut s, "\u{25b6}", 2, 1, 0, 0, 0, 0);
 		s.feed("\u{fe0f}".as_bytes());
+		// VS16 does nothing on a multicell cell.
 		assert_eq!(block_at(&s, 0, 0).map(|b| (b.width(), b.cells_wide())), Some((2, 2)));
 		assert_eq!(s.grid[0].extra(0), Some("\u{fe0f}"));
 		assert_eq!((cx(&s), cy(&s)), (2, 0));

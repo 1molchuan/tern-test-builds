@@ -263,7 +263,9 @@ impl Screen {
 	}
 
 	/// The mouse pointer shape in effect on the active screen: the top of its
-	/// is grabbed or a hyperlink is hovered).
+	/// stack, or the configured default when the program set none (the
+	/// embedder may override it while the mouse is grabbed or a hyperlink is
+	/// hovered).
 	#[must_use]
 	pub fn pointer_shape(&self) -> PointerShape {
 		self.host.pointers[usize::from(self.alt_screen())]
@@ -549,6 +551,8 @@ impl Screen {
 				self.prompt_bar_command();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
 				self.shell.command_row = Some(self.scroll.pushed + self.cursor.row as u64);
+				// Everything after `C;` starts with `cmdline=` or
+				// `cmdline_url=`.
 				let (cmdline, expanded) = params
 					.filter(|params| params.starts_with(b"cmdline"))
 					.map_or_else(
@@ -701,6 +705,10 @@ pub(super) fn frame_reply(bell: bool, payload: &[u8]) -> Vec<u8> {
 	out
 }
 
+/// `payload`, decoded like [`String::from_utf8_lossy`]: control characters
+/// are dropped, then runs of whitespace become one space. Unlike
+/// [`sanitize_control_codes`], `DEL` and the C0 separators survive here
+/// (kitty's title regexes do not list them).
 fn sanitize_title(payload: &[u8]) -> String {
 	let mut out = String::with_capacity(payload.len());
 	let mut in_space = false;
@@ -725,6 +733,8 @@ fn sanitize_title(payload: &[u8]) -> String {
 	out
 }
 
+/// Drops `\0`-`\t`, `\x0b`-`\x1f` and `DEL`-`\x9f` (so `\n` survives and the
+/// caller can turn it into a space).
 fn sanitize_control_codes(text: &str) -> String {
 	text
 		.chars()
@@ -743,6 +753,9 @@ fn parse_osc7(url: &str) -> (Option<PathBuf>, Option<String>) {
 	(Some(path), host)
 }
 
+/// The path of a `file://` or `kitty-shell-cwd://` URL, percent decoded, with
+/// NULs removed, and the URL's authority; a non-URL, or an empty path, is
+/// `None`.
 ///
 /// The path is spelled as the shell's machine names it: [`windows_path`] on
 /// Windows, and on any machine for a drive path (`/C:/x`, [`drive_url`]),
@@ -813,6 +826,7 @@ fn drive_url(path: &str) -> bool {
 		&& matches!(bytes.get(3), None | Some(b'/'))
 }
 
+/// Parses the options of an `OSC 133;A` mark.
 fn parse_prompt_mark(options: &[u8], kind: &mut Prompt, settings: &mut PromptSettings) {
 	for token in options.split(|&b| b == b';') {
 		match token {
@@ -879,7 +893,10 @@ fn split_quoted(text: &str) -> Vec<&str> {
 	out
 }
 
-/// with its quoting removed (the shells send the whole command line as one
+/// `cmdline=<shell quoted value>` gives that value with its quoting removed
+/// (the shells send the whole command line as one word, `%q`-encoded, so the
+/// first shell word *is* the command line), `cmdline_url=<url>` a percent
+/// decoded string, anything else is empty.
 fn decode_cmdline(text: &str) -> String {
 	let (kind, value) = text.split_once('=').unwrap_or((text, ""));
 	match kind {
@@ -1004,7 +1021,7 @@ mod tests {
 			path: Some("/tmp/x".into()),
 			host: Some("host".into()),
 		}]);
-		// Percent escapes are decoded and any query or fragment dropped
+		// Percent escapes are decoded and any query or fragment dropped.
 		osc(&mut screen, "\x1b]7;file://host/tmp/a%20b?q#f\x07");
 		assert_eq!(screen.cwd(), Some(Path::new("/tmp/a b")));
 		// A file URL with no authority, or `localhost`, names no host.
@@ -1205,6 +1222,7 @@ mod tests {
 		assert_eq!(screen.prompt_mark(0), Prompt::Start);
 		// C marks the output and reports the command line. The shells encode
 		// the whole command line as one shell word with `%q`, so `ls\ -la`
+		// decodes to the whole line, spaces included.
 		osc(&mut screen, "\x1b]133;C;cmdline=ls\\ -la\x07");
 		assert_eq!(screen.prompt_mark(0), Prompt::Output);
 		assert_eq!(screen.take_events(), vec![Event::CommandStarted {

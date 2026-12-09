@@ -204,6 +204,7 @@ impl Image {
 		}
 	}
 
+	/// The frame a 1-based frame number names,
 	/// `None` for frame number zero and for numbers past the end.
 	pub fn frame_for_number(&self, number: u32) -> Option<&Frame> {
 		number.checked_sub(1).and_then(|index| self.frame_at(index))
@@ -216,7 +217,7 @@ impl Image {
 			.unwrap_or(&self.root_frame)
 	}
 
-	/// Set a frame's gap, keeping the animation's total duration in sync
+	/// Set a frame's gap, keeping the animation's total duration in sync.
 	pub fn set_frame_gap(&mut self, index: u32, gap: i32) {
 		let Some(previous) = self.frame_at(index).map(|frame| frame.gap) else {
 			return;
@@ -231,8 +232,9 @@ impl Image {
 		self.animation_duration = without_previous.saturating_add(new_gap);
 	}
 
-	/// Whether the animation should be advanced by the renderer's clock
-	/// gap, is on screen and has not used up its loops.
+	/// Whether the animation should be advanced by the renderer's clock: it is
+	/// running, has frames with a total gap, is on screen and has not used up
+	/// its loops.
 	pub fn is_animatable(&self) -> bool {
 		self.animation_state != AnimationState::Stopped
 			&& self.frame_count() != 0

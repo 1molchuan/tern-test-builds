@@ -439,6 +439,7 @@ pub struct Settings {
 	/// Programs' desktop notifications (OSC 9, 99, 777) show as toasts and
 	/// inbox entries.
 	pub notifications:           bool,
+	/// The notification filter rules
 	/// ([`stencil_term::NotificationFilter`]): a notification any rule
 	/// matches is dropped; `all` drops every one.
 	pub notification_filters:    Vec<String>,

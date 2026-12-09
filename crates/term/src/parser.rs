@@ -4,6 +4,7 @@
 //! and calls a [`Handler`] for every printable run, control byte and escape
 //! sequence it recognizes. The framing (states, terminators, size limits,
 //! handling of malformed input and of incomplete sequences at buffer
+//! boundaries) matches kitty's parser; [`Screen`](crate::screen) will
 //! own one `Parser` and feed it everything read from the pty.
 //!
 //! Notable properties:
@@ -30,14 +31,18 @@ use std::{collections::VecDeque, fmt, mem, ops::Deref};
 use xutf::{Utf8Decoder, Utf8Step};
 
 /// Maximum number of CSI parameter values (parameters plus sub-parameters)
+/// accepted in one sequence. A sequence with more
 /// is abandoned.
 const MAX_CSI_PARAMS: usize = 256;
 
+/// Maximum number of digits accumulated into one CSI parameter value.
+/// Further digits are consumed but ignored, so a value
 /// saturates at the first 16 digits.
 const MAX_CSI_DIGITS: u8 = 16;
 
 /// Maximum number of bytes of one escape sequence body before the sequence is
-/// parser buffer. OSC 52 is streamed in chunks instead of being abandoned.
+/// abandoned: a quarter of the 1 MiB parser buffer. OSC 52 is streamed in
+/// chunks instead of being abandoned.
 pub(crate) const MAX_ESCAPE_CODE_LENGTH: usize = 262_144;
 
 /// Maximum number of intermediate bytes retained for one ESC or CSI sequence.
@@ -1716,12 +1721,14 @@ impl Parser {
 }
 
 /// Whether `byte` is a CSI final byte: 0x40..=0x7e except `[` `\` `]` `^` `_`,
+/// which the CSI table excludes.
 const fn is_csi_trailer(byte: u8) -> bool {
 	matches!(byte, 0x40..=0x5a | 0x60..=0x7e)
 }
 
 /// Whether `byte` is a C0 control that a CSI sequence executes on the spot
-/// abort the sequence.
+/// without aborting: BEL, BS, HT, LF, VT, FF, CR, SO, SI. CAN and SUB are
+/// deliberately absent, so they abort the sequence.
 const fn is_csi_embedded_control(byte: u8) -> bool {
 	matches!(byte, 0x07..=0x0f)
 }
@@ -1974,8 +1981,8 @@ mod tests {
 
 	#[test]
 	fn utf8_malformed() {
-		// becomes U+FFFD and a byte that cannot continue a sequence is offered
-		// again as the start of a new one.
+		// Every invalid byte becomes U+FFFD and a byte that cannot continue a
+		// sequence is offered again as the start of a new one.
 		let cases: &[(&[u8], &str)] = &[
 			(b"\x84\x85", "\u{fffd}\u{fffd}"),
 			(b"\xbf", "\u{fffd}"),
@@ -2039,7 +2046,8 @@ mod tests {
 
 	#[test]
 	fn utf8_interrupted_by_escape() {
-		// the escape is parsed, and the second ESC ends a two-byte sequence.
+		// The truncated sequence is replaced, then the escape is parsed, and
+		// the second ESC ends a two-byte sequence.
 		let log = parse(&["😀".as_bytes()[..3].to_vec().as_slice(), b"\x1b\x1b%a"]);
 		assert_eq!(log, vec![
 			Event::Print("\u{fffd}".to_owned()),
@@ -2332,6 +2340,7 @@ mod tests {
 
 	#[test]
 	fn osc_52_chunking_delivers_every_byte() {
+		// Strip the prefixes from the chunk payloads, concatenate, and the
 		// original payload must come back whole, however the input was split
 		// across calls.
 		let data: Vec<u8> = (0..600_000)

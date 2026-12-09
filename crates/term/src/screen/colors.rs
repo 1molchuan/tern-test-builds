@@ -94,7 +94,8 @@ impl Screen {
 		self.replies.extend_from_slice(reply.as_bytes());
 	}
 
-	/// default background's luminance).
+	/// Whether the effective colors are dark (the default background's
+	/// luminance).
 	#[must_use]
 	pub fn is_dark(&self) -> bool {
 		self.palette.is_dark()
@@ -103,6 +104,7 @@ impl Screen {
 	/// Queues a color-scheme report (`CSI ? 997 ; 1|2 n`) if the program asked
 	/// for one (mode 2031). The embedder calls this when the *user's* color
 	/// scheme preference changed without a background color change, e.g. a
+	/// configuration reload that kept the same colors.
 	pub fn notify_color_scheme_changed(&mut self) {
 		self.notify_color_scheme();
 	}
@@ -122,6 +124,7 @@ impl Screen {
 	}
 
 	/// Replace the configured colors (a configuration reload) and drop every
+	/// program override, keeping the color stack.
 	///
 	/// Raises [`Event::ColorsChanged`] and notifies the program (mode 2031) if
 	/// the effective scheme flipped.

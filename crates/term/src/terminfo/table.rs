@@ -1,5 +1,6 @@
 //! The capability table of the `xterm-kitty` terminfo entry.
 //!
+//! Every capability the entry defines, spelled
 //! the way the terminfo source spells it, with the slot the capability occupies
 //! in the corresponding standard section of the compiled entry. `index` is
 //! `None` for a capability that only exists in the extended section. Tern adds

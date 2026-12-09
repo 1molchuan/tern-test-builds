@@ -43,9 +43,11 @@ RUST DEPENDENCY POLICY
 ----------------------
 
 cargo-about 0.8.2 lists the crates (about.toml) and fails on any license it
-is not told to accept. Of a choice of licenses (`MIT OR Apache-2.0`) it lists
-the first one about.toml accepts; every license of a conjunction (`MIT AND
-Unicode-3.0`) is kept.
+is not told to accept. Each crate is listed with every license and notice file
+it publishes, those of code it bundles included; a crate that publishes none
+gets the standard text of the license about.toml takes for it (of a choice
+such as `MIT OR Apache-2.0`, the first one about.toml accepts). GNU license
+texts are left out: a crate offering one also offers a license Tern takes.
 
 The crates under the Mozilla Public License 2.0 are used unmodified; their
 source is available from crates.io and the repository each entry names.

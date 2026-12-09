@@ -336,7 +336,8 @@ impl Screen {
 	/// Resets the extended-protocol state of a terminal reset: called by the
 	/// RIS / DECSTR code (`hard` = RIS).
 	///
-	/// integration's prompt options are dropped by both kinds of reset, while
+	/// The working directory and the shell integration's prompt options are
+	/// dropped by both kinds of reset, while
 	/// the hyperlink pool, the clipboard requests, the desktop notifications
 	/// and the program status records (OSC 7501) only go away with a hard
 	/// one (their text is gone then too). The pointer stacks and the active
