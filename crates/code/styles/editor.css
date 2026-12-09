@@ -297,17 +297,30 @@
 	display: none;
 }
 /* the docked bar's parts (a phone: find.rs `.dock`, the tern sheet styles
-   them); floating, the toggles show their symbols only */
+   them) and the replace row's lead glyph */
 .find-opts,
-.find-lbl,
-.find-ico {
+.find-replace > .find-ico {
 	display: none;
 }
-.find-search {
+/* recipe 11: the query's field ends in Aa ab .* ⌶, the replacement's in
+   its replace and replace-all glyphs */
+.find-search,
+.find-rfield {
 	flex: 1;
 	min-width: 0;
+	gap: 2px;
+	padding-right: 4px;
+	/* the kit pulls its clear glyph into the padding; here the glyph row
+	   keeps one even inset from the field's edge */
+	> .fld-x {
+		margin: 0 0 0 2px;
+	}
 }
-.find-search .find-in {
+.find-rfield {
+	height: 26px;
+	padding-left: 8px;
+}
+:is(.find-search, .find-rfield) .find-in {
 	height: auto;
 	padding: 0;
 	background: transparent;
@@ -322,18 +335,17 @@
 	height: 26px;
 	padding: 0 8px;
 	border: 0;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	outline: none;
-	background: var(--l1);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
 	color: var(--t1);
 	font: 400 12.5px/26px var(--mono);
 	&:focus {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/18%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 	}
 	&.bad {
-		box-shadow: 0 0 0 1px var(--bad);
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
 	}
 }
 .find-count {
@@ -374,9 +386,29 @@
 	color: var(--t1);
 	-stencil-vibrancy: primary;
 }
+/* bare glyphs inside a field: a 4px plate only when on or pressed */
+:is(.find-search, .find-rfield) :is(.find-toggle, .find-replace-button) {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 20px;
+	min-width: 22px;
+	padding: 0 3px;
+	border-radius: var(--ctl-r-sm);
+	line-height: 1;
+	.find-ico {
+		display: block;
+		width: 14px;
+		height: 14px;
+	}
+	.find-word {
+		display: none;
+	}
+}
 .find-toggle {
 	&.on {
-		background: rgb(from var(--accent) r g b/14%);
+		background: rgb(from var(--accent) r g b/16%);
 		color: var(--accent-ink);
 		-stencil-vibrancy: none;
 	}

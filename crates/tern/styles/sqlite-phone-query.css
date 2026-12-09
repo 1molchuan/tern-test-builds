@@ -54,9 +54,12 @@ html.tn-phone {
 		display: inline-grid;
 		place-items: center;
 		border: 0;
-		border-radius: 12px;
+		border-radius: var(--ctl-r-touch);
 		background-color: transparent;
 		color: var(--t2);
+		&:active {
+			background-color: var(--l1);
+		}
 	}
 
 	/* A pushed page slides in from the right on a smooth spring. */
@@ -114,64 +117,87 @@ html.tn-phone {
 		color: var(--t4);
 		display: inline-grid;
 	}
+	/* a text action: the accent word, no shape */
 	.sqq-link {
 		min-height: var(--tp-ctl);
 		padding: 0 12px;
 		border: 0;
-		border-radius: 10px;
 		background-color: transparent;
-		color: var(--accent);
+		color: var(--accent-ink);
 		font-size: var(--tp-text);
+		-stencil-vibrancy: none;
+		&:active {
+			opacity: 0.5;
+		}
 	}
+	/* a segmented control: the outlined group, hairline dividers, the
+	   chosen segment on a flat plate */
 	.sqq-seg {
 		display: flex;
+		height: 36px;
 		margin: 10px 12px;
-		padding: 3px;
-		border-radius: 12px;
-		background-color: var(--l1);
+		border-radius: var(--ctl-r-touch);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
 		flex: none;
 	}
 	.sqq-seg-b {
 		flex: 1;
 		min-width: 0;
-		min-height: 38px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		text-align: center;
 		border: 0;
-		border-radius: 9px;
 		background-color: transparent;
-		color: var(--t2);
-		font-size: 14px;
+		color: var(--t3);
+		font: 500 14px/1 var(--sans);
+		&:active {
+			background-color: var(--l1);
+		}
 		&.on {
-			background-color: var(--l2, rgba(255, 255, 255, 0.12));
+			margin: 1px 0;
+			background-color: var(--l1);
 			color: var(--t1);
-			font-weight: 600;
+		}
+		&:first-child.on {
+			margin-left: 1px;
+		}
+		&:last-child.on {
+			margin-right: 1px;
 		}
 	}
-	.sqq-chips {
+	.sqq-seg-b + .sqq-seg-b {
+		box-shadow: inset 1px 0 0 var(--l2);
+	}
+	/* a type or series row: one joined track, the chosen on a flat plate */
+	.sqq-chips,
+	.sqq-pl-chips {
 		display: flex;
+		gap: 2px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--l1);
+	}
+	.sqq-chips {
 		flex-wrap: wrap;
-		gap: 8px;
 		margin: 0 12px;
 	}
 	.sqq-tchip,
 	.sqq-pchip {
-		min-height: 36px;
-		padding: 0 14px;
-		border: 1px solid var(--l2, rgba(255, 255, 255, 0.12));
-		border-radius: 18px;
-		background-color: var(--l1);
+		height: 32px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: 6px;
+		background-color: transparent;
 		color: var(--t2);
-		font-size: 14px;
+		font: 500 14px/1 var(--sans);
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
 		&.on {
-			border-color: color-mix(in srgb, var(--c, var(--accent)) 60%, transparent);
-			background-color: color-mix(in srgb, var(--c, var(--accent)) 18%, transparent);
-			color: var(--c, var(--accent));
+			background-color: var(--l2);
+			color: var(--t1);
 		}
 	}
 
@@ -184,22 +210,27 @@ html.tn-phone {
 	.sq-execute > .sqq-head {
 		display: grid;
 	}
+	/* the statements' tabs: one joined track, the open one on a flat plate */
 	.sq-execute {
 		.sq-x-tabs {
-			gap: 8px;
-			padding: 8px 12px;
-		}
-		.sq-x-tab {
-			min-height: 36px;
-			padding: 0 14px;
-			border-radius: 18px;
-			border: 1px solid var(--l2, rgba(255, 255, 255, 0.12));
+			gap: 2px;
+			margin: 8px 4px 8px 12px;
+			padding: 2px;
+			border-radius: var(--ctl-r-touch);
 			background-color: var(--l1);
 		}
+		.sq-x-tab {
+			height: 32px;
+			padding: 0 12px;
+			border-radius: 6px;
+			border: 0;
+			background-color: transparent;
+			color: var(--t2);
+			font-size: 14px;
+		}
 		.sq-x-tab.on {
-			border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-			background-color: color-mix(in srgb, var(--accent) 18%, transparent);
-			color: var(--accent);
+			background-color: var(--l2);
+			color: var(--t1);
 		}
 		.sq-x-close,
 		.sq-x-acts {
@@ -229,14 +260,17 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 		position: absolute;
-		left: 0;
-		right: 0;
-		bottom: 0;
+		left: var(--ph-sheet-inset);
+		right: var(--ph-sheet-inset);
+		bottom: var(--ph-sheet-inset);
 		height: 58%;
 		z-index: 4;
-		border-radius: 18px 18px 0 0;
-		background-color: var(--glass, var(--bg2, #1c1d21));
-		box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.35);
+		border-radius: var(--ph-sheet-r);
+		background: var(--ph-sheet-bg);
+		-webkit-backdrop-filter: var(--ph-sheet-filter);
+		backdrop-filter: var(--ph-sheet-filter);
+		box-shadow: var(--ph-sheet-shadow);
+		-stencil-rim: var(--rim);
 		transition: transform 500ms spring(500ms, 0);
 		&.medium {
 			transform: translateY(0);
@@ -292,10 +326,12 @@ html.tn-phone {
 		min-height: var(--tp-ctl);
 		padding: 0 12px;
 		border: 0;
-		border-radius: 12px;
 		background-color: transparent;
 		color: var(--t2);
 		font-size: var(--tp-text);
+		&:active {
+			opacity: 0.5;
+		}
 	}
 	.sqq-res-body {
 		flex: 1;
@@ -358,20 +394,23 @@ html.tn-phone {
 	.sqq-keys.cmp .sqq-cmp {
 		display: flex;
 	}
+	/* a completion: a flat chip, the best one in the accent tint */
 	.sqq-chip {
 		flex: none;
-		min-height: 36px;
-		padding: 0 14px;
-		border: 1px solid var(--l2, rgba(255, 255, 255, 0.12));
-		border-radius: 18px;
-		background-color: var(--l1);
+		height: 32px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		color: var(--t1);
 		font-family: var(--sans);
 		font-size: 14px;
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 		&.best {
-			border-color: color-mix(in srgb, var(--accent) 60%, transparent);
-			background-color: color-mix(in srgb, var(--accent) 18%, transparent);
-			color: var(--accent);
+			background-color: rgb(from var(--accent) r g b/14%);
+			color: var(--accent-ink);
 		}
 	}
 	.sqq-krow {
@@ -380,32 +419,46 @@ html.tn-phone {
 		padding: 6px 8px;
 		align-items: center;
 	}
+	/* a key: a flat chip 32px tall, its target the row's (the clear border
+	   is the finger's) */
 	.sqq-k {
 		flex: 1;
 		min-width: 32px;
 		height: var(--tp-ctl);
-		border: 0;
-		border-radius: 8px;
-		background-color: var(--l1);
+		border: solid transparent;
+		border-width: 6px 0;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
+		background-clip: padding-box;
 		color: var(--t1);
 		font-family: var(--sans);
 		font-size: 16px;
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 	}
+	/* Run: the one primary, solid; Stop the danger's */
 	.sqq-krun {
 		flex: none;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		height: var(--tp-ctl);
-		padding: 0 16px;
+		height: 32px;
+		padding: 0 14px;
 		border: 0;
-		border-radius: 22px;
-		background-color: #f2f2f2;
-		color: #111;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--accent-fill);
+		color: #fff;
 		font-weight: 600;
+		-stencil-vibrancy: none;
+		&:active {
+			background-color: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
+		}
 		&.stop {
-			background-color: var(--bad);
-			color: #fff;
+			background-color: var(--bad-fill);
+			&:active {
+				background-color: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+			}
 		}
 	}
 
@@ -430,20 +483,26 @@ html.tn-phone {
 		.sq-log-head {
 			padding: 8px 12px;
 		}
+		/* the kit's outlined group at the phone's radius; Clear a flat chip */
 		.sq-log-head .seg.mode-seg {
-			height: 44px;
-			padding: 3px;
-			border-radius: 12px;
+			height: 36px;
+			padding: 0;
+			border-radius: var(--ctl-r-touch);
 		}
 		.sq-log-head .seg button {
-			height: 38px;
+			height: 100%;
 			padding: 0 12px;
-			border-radius: 9px;
+			border-radius: 0;
 			font-size: 14px;
 		}
+		.sq-log-head .seg .mthumb {
+			border-radius: 0;
+		}
 		.sq-log-head .btn.sm {
-			min-height: var(--tp-ctl);
+			height: 32px;
 			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
+			font-size: 14px;
 		}
 		.sqq-log-list {
 			display: block;
@@ -511,10 +570,9 @@ html.tn-phone {
 		}
 	}
 	.sqq-pl-chips {
-		display: flex;
-		gap: 8px;
-		padding: 10px 12px;
+		margin: 10px 12px;
 		overflow-x: auto;
+		scrollbar-width: none;
 		flex: none;
 	}
 	.sqq-pchip {
@@ -824,7 +882,7 @@ html.tn-phone {
 		padding: 0 16px;
 		border: 0;
 		background-color: transparent;
-		color: var(--accent);
+		color: var(--accent-ink);
 		font-size: var(--tp-text);
 	}
 	.sqq-undo {
@@ -859,17 +917,23 @@ html.tn-phone {
 		font-size: 13px;
 		color: var(--t1);
 	}
+	/* a text field: a well */
 	.sqq-field {
 		display: block;
 		width: calc(100% - 24px);
 		margin: 0 12px;
 		min-height: var(--tp-ctl);
 		padding: 0 12px;
-		border: 1px solid var(--l2, rgba(255, 255, 255, 0.12));
-		border-radius: 12px;
-		background-color: var(--l1);
+		border: 0;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
+		outline: none;
 		color: var(--t1);
 		font-size: 16px;
+		&:focus {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		}
 	}
 	.sqq-trow .sqq-tin {
 		flex: 1;
@@ -984,8 +1048,13 @@ html.tn-phone {
 		min-height: var(--tp-ctl);
 		padding: 0 10px;
 		border: 0;
-		border-radius: 10px;
-		background-color: var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
+		outline: none;
+		&:focus {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		}
 		text-align: right;
 		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
@@ -1052,22 +1121,44 @@ html.tn-phone {
 			min-width: 24px;
 			min-height: 24px;
 		}
-		/* Every control a thumb's 44pt: checkboxes are their whole row. */
+		/* Every field a thumb's 44pt: checkboxes are their whole row. A
+		   text button is the phone's flat chip. */
 		.sel,
 		select,
-		.btn,
 		.cbx {
 			min-height: var(--tp-ctl);
+		}
+		.btn:not(.ps-primary) {
+			height: 32px;
+			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
+			font-size: 14px;
 		}
 		.sel-btn {
 			height: var(--tp-ctl);
 			font-size: var(--tp-text);
 		}
+		/* Rows stack the label over its control, the control full width. */
 		.fm-row {
-			align-items: center;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 6px;
+		}
+		.fm-lbl {
+			width: auto;
+			padding-top: 0;
+			text-align: left;
+			font-size: 13px;
+			font-weight: 500;
+		}
+		.fm-row.bare .fm-lbl {
+			display: none;
 		}
 		.fm-ctl {
 			min-height: var(--tp-ctl);
+			> .sel-btn {
+				flex: 1;
+			}
 		}
 		.fm-ctl > .cbx {
 			flex: 1;

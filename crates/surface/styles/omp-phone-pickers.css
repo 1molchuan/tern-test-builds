@@ -1,12 +1,13 @@
 /* omp pickers on a phone (html.tn-phone; kinds/picker_phone.rs): every picker as a phone sheet in
-   the grammar of omp-phone.css. The sheet floats 8px off the edges at the medium detent (md
-   pickers, height to fit) or fills the pane under the top bar at the large one (`.ph-lg`, `.ph-up`
-   once pulled up or the search tapped); a grabber tops it; the 54px head has the centered title
-   over a mono subtitle and Done (the esc keycap). The search is a 40px pill under the head, scopes a
-   segmented control (Models | Roles) or a chip row, tabs a chip row that scrolls and fades. Rows
-   are 52px (one line) or 64px (two): tags and facts on the second line, the current row a tinted
-   pill with a green check. The footer is one white pill and one quiet action or ⋯; the model sheet's
-   is the thinking level (seven 44px stops). A long press lifts a preview card over a menu
+   the grammar of omp-phone.css. The sheet is glass edge to edge (12px top corners, square bottom),
+   fitting its content at the medium detent (md pickers) or filling the pane under the top bar at the
+   large one (`.ph-lg`, `.ph-up` once pulled up or the search tapped); a grabber tops it; the 54px
+   head has the centered title over a mono subtitle and Done as accent text (the esc keycap). The
+   search is a 40px well under the head, scopes an outlined segmented group (Models | Roles) or a
+   joined track, tabs a joined track that scrolls and fades. Rows are 52px (one line) or 64px (two):
+   tags and facts on the second line, the current row tinted with a green check. The footer is one
+   solid primary and one quiet action or a bare ⋯; the model sheet's is the thinking level (seven
+   stops on a joined track). A long press lifts a preview card over a menu
    (`.pk-peek`); the roles scope pushes a role page (`.pk-page`) with an undo toast. Also the
    composer effort chip's level pull-down (`.sf-eff-pull`, kinds/effort.rs). */
 
@@ -14,7 +15,8 @@ html.tn-phone {
 	.sf-picker.ph {
 		justify-content: flex-end;
 		align-items: stretch;
-		padding: 8px 8px calc(var(--tn-home, 0px) * 0.4 + 8px);
+		/* short of the top it floats, inset on glass; large, it runs solid edge to edge */
+		padding: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
 		font-size: var(--tp-text, 15px);
 		> .pk-sheet {
 			width: auto;
@@ -23,6 +25,7 @@ html.tn-phone {
 			max-height: 88%;
 			margin: 0;
 			padding-top: 14px;
+			padding-bottom: max(14px, calc(var(--tn-home, 0px) - var(--ph-sheet-inset)));
 			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
@@ -34,18 +37,18 @@ html.tn-phone {
 			/* a detent change carries the corners with it (no pop) */
 			transition:
 				transform 0.5s var(--ph-spring),
-				border-radius 0.5s var(--ph-spring);
+				border-radius 0.5s var(--ph-spring),
+				background-color 0.3s var(--ease);
 			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.sz-md > .pk-sheet {
 			height: min(var(--pk-fit, 540px), 88%);
 			margin: 0;
-			border-radius: var(--ph-sheet-r);
 		}
 		&.ph-held > .pk-sheet {
 			transition: none;
 		}
-		/* large: the pane under the top bar, attached to the bottom edge */
+		/* large: the pane under the top bar, solid, attached to the bottom edge */
 		&:is(.ph-lg, .ph-up) {
 			padding: 6px 0 0;
 			> .pk-sheet {
@@ -53,11 +56,14 @@ html.tn-phone {
 				height: auto;
 				max-height: none;
 				padding-bottom: var(--tn-home, 0px);
-				border-radius: var(--ph-sheet-r);
+				border-radius: var(--ph-sheet-top-r);
+				background: var(--ph-sheet-solid);
+				-webkit-backdrop-filter: none;
+				backdrop-filter: none;
 			}
 		}
 		&.sz-screen > .pk-sheet {
-			background: var(--modal-bg);
+			background: var(--ph-sheet-solid);
 		}
 		.pk-grab {
 			position: absolute;
@@ -145,13 +151,12 @@ html.tn-phone {
 			align-items: center;
 			justify-content: center;
 			height: var(--tp-ctl, 44px);
-			min-width: 64px;
-			padding: 0 18px;
+			padding: 0 8px;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 600 16px/1 var(--sans);
-			color: var(--t1);
+			background: none;
+			font: 600 17px/1 var(--sans);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
 		}
 		.pk-esc .kbd {
 			display: none;
@@ -168,23 +173,30 @@ html.tn-phone {
 		.pk-hact {
 			width: var(--tp-ctl, 44px);
 			height: var(--tp-ctl, 44px);
-			border-radius: 999px;
+			border-radius: var(--ctl-r-touch);
+			background: none;
+			box-shadow: none;
+			color: var(--t2);
+			&:active {
+				background: var(--l1);
+			}
 			.ico {
 				width: 20px;
 				height: 20px;
 			}
 		}
 
-		/* the search: a 40px pill under the head */
+		/* the search: a 40px well under the head */
 		.pk-search {
 			flex: none;
 			display: flex;
 			align-items: center;
 			height: 40px;
 			margin: 4px 16px 8px;
-			padding: 0 16px;
-			border-radius: 999px;
-			background: var(--l1);
+			padding: 0 14px;
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			font-size: 16px;
 			&.sf-hidden {
 				display: none;
@@ -194,50 +206,56 @@ html.tn-phone {
 			}
 		}
 
-		/* scopes: Models | Roles, or chips */
+		/* scopes: Models | Roles as an outlined group with a divider, or a joined track */
 		.pk-seg {
 			flex: none;
 			margin: 2px 16px 8px;
 			&.two .pk-seg-in {
 				display: flex;
-				padding: 3px;
-				border-radius: 999px;
-				background: var(--l1);
+				overflow: hidden;
+				border-radius: var(--ctl-r-touch);
+				background: none;
+				box-shadow: inset 0 0 0 1px var(--l2);
 			}
 			&.two .pk-segb {
 				flex: 1;
-				height: 38px;
-				border-radius: 999px;
-				font: 500 16px/1 var(--sans);
-				color: var(--t2);
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				height: 34px;
+				border-radius: 0;
+				font: 500 14px/1 var(--sans);
+				color: var(--t3);
+				& + .pk-segb {
+					box-shadow: inset 1px 0 0 var(--l2);
+				}
 				&.on {
-					background-color: var(--l3);
+					background-color: var(--l1);
 					color: var(--t1);
 				}
 			}
 			&.chips {
-				margin-right: 0;
 				-webkit-mask: linear-gradient(90deg, #000 85%, transparent);
 				mask: linear-gradient(90deg, #000 85%, transparent);
 			}
 			&.chips .pk-seg-in {
 				display: flex;
-				gap: 8px;
+				gap: 0;
 				overflow-x: auto;
-				padding-right: 32px;
+				padding: 2px;
+				border-radius: var(--ctl-r-touch);
+				background: var(--ctl-bg);
 				scrollbar-width: none;
 			}
 			&.chips .pk-segb {
 				flex: none;
-				height: 36px;
-				padding: 0 16px;
-				border-radius: 999px;
-				box-shadow: inset 0 0 0 1px var(--l2);
-				font: 500 15px/1 var(--sans);
+				height: 32px;
+				padding: 0 14px;
+				border-radius: 6px;
+				font: 500 14px/1 var(--sans);
 				color: var(--t2);
 				&.on {
-					background-color: rgb(from var(--accent) r g b / 22%);
-					box-shadow: none;
+					background-color: var(--l2);
 					color: var(--t1);
 				}
 			}
@@ -254,40 +272,38 @@ html.tn-phone {
 		.pk-sticky .pk-facts {
 			display: none;
 		}
-		/* tabs: a chip row that scrolls and fades at the edge */
+		/* tabs: a joined track that scrolls and fades at the edge */
 		.pk-tabs {
 			flex: none;
-			padding: 0 0 6px 16px;
+			padding: 0 16px 6px;
 			-webkit-mask: linear-gradient(90deg, #000 85%, transparent);
 			mask: linear-gradient(90deg, #000 85%, transparent);
 			.pk-tabs-in {
 				flex-wrap: nowrap;
-				gap: 8px;
+				gap: 0;
 				overflow-x: auto;
-				padding: 0 32px 0 0;
-				background: none;
+				padding: 2px;
+				border-radius: var(--ctl-r-touch);
+				background: var(--ctl-bg);
 				box-shadow: none;
 				scrollbar-width: none;
 			}
 			.pk-tab {
 				flex: none;
-				height: 36px;
+				height: 32px;
 				padding: 0 14px;
-				border-radius: 999px;
-				box-shadow: inset 0 0 0 1px var(--l2);
-				font: 500 15px/1 var(--sans);
+				border-radius: 6px;
+				box-shadow: none;
+				font: 500 14px/1 var(--sans);
+				color: var(--t2);
 				background-color: transparent;
 				.n {
 					font: 12px/1 var(--sans);
 					font-variant-numeric: tabular-nums;
 				}
 				&.on {
-					background-color: rgb(from var(--accent) r g b / 22%);
-					box-shadow: none;
+					background-color: var(--l2);
 					color: var(--t1);
-					.n {
-						color: var(--accent);
-					}
 				}
 			}
 		}
@@ -299,13 +315,14 @@ html.tn-phone {
 		.pk-row {
 			gap: 12px;
 			padding: 0 16px;
-			border-radius: 18px;
+			border-radius: 12px;
 			transition: none;
 			&:not(.grp):hover {
 				background-color: transparent;
 			}
+			/* the chosen model: a neutral plate; its check says which */
 			&.cur {
-				background-color: rgb(from var(--accent) r g b / 18%);
+				background-color: var(--l2);
 			}
 			&.grp {
 				padding: 0 16px 8px;
@@ -378,6 +395,7 @@ html.tn-phone {
 		.pk-chip {
 			height: 22px;
 			padding: 0 8px;
+			/* controls-lint: allow data chip (row tags, not a control) */
 			border-radius: 999px;
 			font-size: 13px;
 		}
@@ -417,7 +435,7 @@ html.tn-phone {
 			flex: none;
 		}
 
-		/* footer: one white pill, one quiet action or ⋯ */
+		/* footer: one solid primary, one quiet action or a bare ⋯ */
 		.pk-bar {
 			height: auto;
 			min-height: 64px;
@@ -426,16 +444,18 @@ html.tn-phone {
 			box-shadow: none;
 			.pk-btn {
 				height: var(--tp-ctl, 44px);
-				padding: 0 18px;
-				border-radius: 999px;
+				padding: 0 16px;
+				border-radius: var(--ctl-r-touch);
+				box-shadow: none;
 				font-size: 16px;
 				&.ph-x {
 					display: none;
 				}
 				&.primary {
 					padding: 0 24px;
-					background-color: var(--tp-primary-bg);
-					color: var(--tp-primary-fg);
+					background: var(--accent-fill);
+					font-weight: 600;
+					color: #fff;
 				}
 			}
 		}
@@ -454,9 +474,12 @@ html.tn-phone {
 			width: var(--tp-ctl, 44px);
 			height: var(--tp-ctl, 44px);
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			color: var(--t1);
+			border-radius: var(--ctl-r-touch);
+			background: none;
+			color: var(--t2);
+			&:active {
+				background: var(--l1);
+			}
 		}
 		.pk-strip {
 			padding: 10px 16px;
@@ -467,9 +490,11 @@ html.tn-phone {
 			}
 			.pk-schip {
 				flex: none;
-				height: 36px;
-				padding: 0 14px;
-				border-radius: 999px;
+				height: 32px;
+				padding: 0 12px;
+				border-radius: var(--ctl-r-touch);
+				background-color: var(--ctl-bg);
+				box-shadow: none;
 				font-size: 14px;
 			}
 		}
@@ -489,20 +514,26 @@ html.tn-phone {
 				color: var(--t1);
 			}
 		}
+		/* the levels: one joined track, the current one a flat plate; each stop as wide as its
+		   label at least, the track scrolling when they outgrow the sheet */
 		.pk-stops {
 			display: flex;
-			padding: 3px;
-			border-radius: 999px;
-			background: var(--l1);
-			touch-action: none;
+			padding: 2px;
+			border-radius: var(--ctl-r-touch);
+			background: var(--ctl-bg);
+			overflow-x: auto;
+			scrollbar-width: none;
+			touch-action: pan-x;
 		}
 		.pk-stop {
-			flex: 1;
-			height: 44px;
-			min-width: 0;
-			padding: 0;
+			flex: 1 0 auto;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			height: 40px;
+			padding: 0 10px;
 			border: 0;
-			border-radius: 999px;
+			border-radius: 6px;
 			background-color: transparent;
 			font: 14px/1 var(--sans);
 			color: var(--t2);
@@ -510,8 +541,8 @@ html.tn-phone {
 				background-color 0.2s,
 				color 0.2s;
 			&.on {
-				background-color: rgb(from var(--accent) r g b / 25%);
-				color: var(--accent);
+				background-color: var(--l2);
+				color: var(--t1);
 			}
 		}
 
@@ -671,19 +702,21 @@ html.tn-phone {
 			align-items: center;
 			gap: 4px;
 			height: var(--tp-ctl, 44px);
-			padding: 0 18px;
+			padding: 0 8px;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 600 16px/1 var(--sans);
-			color: var(--t1);
+			background: none;
+			font: 17px/1 var(--sans);
+			color: var(--t2);
+			-stencil-vibrancy: none;
 		}
 		.pg-back {
 			left: 12px;
-			padding-left: 12px;
+			padding-left: 0;
 		}
 		.pg-done {
 			right: 12px;
+			font-weight: 600;
+			color: var(--accent-ink);
 		}
 		.pg-chev {
 			display: inline-flex;
@@ -866,10 +899,10 @@ html.tn-phone {
 				height: 40px;
 				padding: 0 14px;
 				border: 0;
-				border-radius: 999px;
+				border-radius: var(--ctl-r-touch);
 				background-color: transparent;
 				font: 600 16px/1 var(--sans);
-				color: var(--accent);
+				color: var(--accent-ink);
 			}
 		}
 	}

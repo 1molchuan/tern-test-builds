@@ -62,6 +62,21 @@
 		top: 9px;
 		bottom: 9px;
 	}
+	/* sidebar-like lists (the plan's Contents, the jobs list): the selected row a lifted card, as
+	   kit .nav-row.on */
+	.sf-ov-card
+		:is(.sf-list[data-role='omp.plan.toc'], [data-role='omp.jobs.master'] .sf-list)
+		.sf-item {
+		border-radius: var(--ctl-r);
+		&.sel {
+			color: var(--t1);
+			background-color: var(--sel-bg);
+			box-shadow: var(--sel-shadow);
+		}
+		&.sel::after {
+			display: none;
+		}
+	}
 	/* code keeps the pane's mono, a step under the Geist around it */
 	.sf-t-code {
 		font: 13px var(--tv-font, var(--mono));
@@ -190,7 +205,7 @@
 		.sf-button {
 			align-self: stretch;
 			height: 32px;
-			border-radius: 999px;
+			border-radius: var(--ctl-r);
 			> .sf-kbd {
 				display: none;
 			}
@@ -269,6 +284,10 @@
 }
 
 /* ---------- buttons and action bars */
+/* a button's glyph (layout.rs): shown only where the button reads as its glyph */
+.sf-row[data-role='omp.btn'] > .sf-btn-ic {
+	display: none;
+}
 .sf-row[data-role='omp.actions'] {
 	gap: 6px;
 	padding-top: 4px;
@@ -279,60 +298,58 @@
 	gap: 6px;
 	height: 28px;
 	padding: 0 10px;
-	border-radius: 8px;
+	border-radius: var(--ctl-r);
 	user-select: none;
 	-webkit-user-select: none;
 	font: 500 13px/1 var(--sans);
 	letter-spacing: inherit;
-	color: var(--t2);
-	background: var(--chip-bg, var(--l1));
-	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t1);
+	background: var(--ctl-bg);
+	box-shadow: none;
 	/* the tint lands with the pointer and eases out behind it; the press dips on the pointer's frame
 	   and lets go slowly. The picker footer's buttons (omp-pickers.css .pk-btn) keep the same times */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease),
 		filter 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		color: var(--t1);
-		background: var(--l2);
+		background: var(--ctl-bg-hover);
 		transition:
 			background-color 0s,
 			color 0s,
-			box-shadow 0s,
 			filter 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
+		background: var(--ctl-bg-press);
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
-	/* keyboard focus: the app's ring, over whatever face a tone or a chat style gives the button */
+	/* keyboard focus: a 1px accent line, no halo */
 	&:focus-visible {
 		outline: none;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
+		box-shadow: 0 0 0 1px var(--accent) !important;
 	}
 	&[data-tone='accent'] {
 		color: #fff;
 		background: var(--accent-fill);
-		box-shadow:
-			inset 0 1px 0 rgb(255 255 255 / 18%),
-			0 1px 2px rgb(0 0 0 / 14%);
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 10%);
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+		}
+		&:active {
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 		}
 	}
 	&[data-tone='error'] {
-		color: var(--bad);
-		background: rgb(from var(--tc) r g b/9%);
-		box-shadow: none;
+		color: var(--bad-ink);
+		background: rgb(from var(--bad) r g b/12%);
 		&:hover {
-			color: var(--bad);
-			background: rgb(from var(--tc) r g b/15%);
+			color: var(--bad-ink);
+			background: rgb(from var(--bad) r g b/16%);
+		}
+		&:active {
+			background: rgb(from var(--bad) r g b/22%);
 		}
 	}
 	.sf-text {
@@ -1450,30 +1467,33 @@
 	> .sf-tabs {
 		flex: none;
 		gap: 0;
-		height: 30px;
-		padding: 2px;
-		border-radius: 9px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		height: 28px;
+		padding: 0;
+		border-radius: var(--ctl-r);
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
+		/* the segmented recipe (kit .seg.mode-seg): an outlined group, hairline dividers, a flat
+		   plate under the selected option */
 		.sf-tab {
-			height: 26px;
+			height: 28px;
 			padding: 0 12px;
-			border-radius: 7px;
+			border-radius: 0;
 			font: 500 13px/1 var(--sans);
 			color: var(--t3);
 			background: transparent;
 			box-shadow: none;
 			&:hover {
-				color: var(--t1);
+				color: var(--t2);
 				background: transparent;
 			}
 			&.on {
 				color: var(--t1);
-				background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
-				box-shadow:
-					0 1px 2px var(--black-alpha-08),
-					0 0 0 1px var(--l1);
+				background: var(--l1);
 			}
+		}
+		.sf-tab + .sf-tab {
+			box-shadow: inset 1px 0 0 var(--l2);
 		}
 	}
 	/* the freshness ("Updated 25s ago", "Refreshing…") reads as one quiet phrase */
@@ -1901,16 +1921,14 @@
 	width: min(1120px, 100%);
 }
 /* the sheet is a grid: the plan (the Contents rail and the body, each scrolling on its own and
-   fading out at its foot) takes the height the rest leaves; under it the decision dock, the
-   composer's glass bar in small: the decision bar's pills, and along the dock's foot the model
-   picker with the picked model, and the plan's tools (Copy, Edit, Cancel) at the end. The dock is
-   the decision bar itself (one element): its bottom padding keeps the foot clear, and the picker
-   and tools share its grid row, laid over that padding (z-index: omp sends the tools first). The
-   key hints sit quiet under the dock, as the mono footer under the composer. The prompt line goes:
-   the dock says what it is. A phone sheet lays the plan out as one column (omp-phone-panels.css).
-   That is the older omp's tree; a newer one sends the plan as a `doc` (it scrolls itself, the body
-   holds it still) and the dock as its own row (`omp.plan.dock`): the Approve split, the model
-   chip, then Save and Cancel as ghost pills at the end */
+   fading out at its foot) takes the height the rest leaves; under it a flat footer under a
+   hairline: the decisions as 28px chips (the first the solid primary), the plan's tools (Copy,
+   Edit) as chips at the row's end. An older tree's model picker and picked model hang along the
+   decisions' foot, laid over their bottom padding (z-index: omp sends the tools first). The key
+   hints, as keycaps, sit quiet under it. The prompt line goes: the footer says what it is. A phone
+   sheet lays the plan out as one column (omp-phone-panels.css). That is the older omp's tree; a
+   newer one sends the plan as a `doc` (it scrolls itself, the body holds it still) and the footer
+   as its own row (`omp.plan.dock`): the Approve split, the model chip, then Save and Cancel */
 .sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body {
 	gap: 12px;
 	> .sf-col {
@@ -1952,29 +1970,24 @@
 			flex-wrap: nowrap;
 			gap: 8px;
 			min-width: 0;
-			padding: var(--dock-pad);
-			/* concentric with the 30px pills inside it: a capsule while it holds one row */
-			border-radius: calc(var(--dock-pad) + 15px);
-			background: light-dark(var(--pop-bg), var(--raise));
-			box-shadow: var(--pop-shadow);
-			-stencil-rim: var(--rim);
+			padding-top: var(--dock-pad);
+			box-shadow: inset 0 1px 0 var(--l1);
 			> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 				flex: none;
 			}
 		}
+		/* the decisions and the tools share the footer's row, one hairline over both (the tools
+		   reach back over the column gap) */
 		> [data-role='omp.plan.options'] {
 			grid-row: 2;
-			padding: var(--dock-pad) var(--dock-pad) calc(2 * var(--dock-pad) + var(--dock-foot));
-			border-radius: calc(var(--dock-pad) + 12px);
-			background: light-dark(var(--pop-bg), var(--raise));
-			box-shadow: var(--pop-shadow);
-			-stencil-rim: var(--rim);
+			grid-column: 1 / 4;
+			padding-top: var(--dock-pad);
+			box-shadow: inset 0 1px 0 var(--l1);
+			&:has(~ [data-role='omp.plan.slider']) {
+				padding-bottom: calc(var(--dock-pad) + var(--dock-foot));
+			}
 		}
-		> :is(
-			[data-role='omp.plan.slider'],
-			[data-role='omp.plan.slider'] + .sf-text,
-			[data-role='omp.plan.tools']
-		) {
+		> :is([data-role='omp.plan.slider'], [data-role='omp.plan.slider'] + .sf-text) {
 			position: relative;
 			z-index: 1;
 			grid-row: 2;
@@ -1984,7 +1997,6 @@
 		}
 		> [data-role='omp.plan.slider'] {
 			grid-column: 1;
-			margin-left: calc(var(--dock-pad) + 4px);
 		}
 		/* the picked model beside the picker, a mono fact like the composer bar's: no `↳`, it no
 		   longer hangs under it */
@@ -1999,30 +2011,42 @@
 				display: none;
 			}
 		}
+		/* Copy and Edit: their glyphs, the title the tooltip */
+		> [data-role='omp.plan.tools'] > .sf-row[data-role='omp.btn']:has(> .sf-btn-ic) {
+			width: 28px;
+			padding: 0;
+			justify-content: center;
+			color: var(--t2);
+			&:hover {
+				color: var(--t1);
+			}
+			> :not(.sf-btn-ic) {
+				display: none;
+			}
+			> .sf-btn-ic {
+				display: grid;
+				place-items: center;
+				.ico {
+					width: 15px;
+					height: 15px;
+				}
+			}
+		}
 		> [data-role='omp.plan.tools'] {
+			grid-row: 2;
 			grid-column: 4;
+			align-self: stretch;
+			align-items: flex-start;
 			gap: 6px;
 			justify-content: flex-end;
-			margin-right: var(--dock-pad);
+			height: auto;
+			margin: 0 0 0 -8px;
+			padding: var(--dock-pad) 0 0 8px;
+			box-shadow: inset 0 1px 0 var(--l1);
 		}
-		/* the keys as bare glyphs, a quiet line like the composer's footer */
+		/* no key hints: the plan's keys are the ones everybody knows, the rest live in tooltips */
 		> [data-role='omp.overlay.hints'] {
-			gap: 16px;
-			padding: 0 calc(var(--dock-pad) + 4px);
-			color: var(--t4);
-			.sf-kbd {
-				gap: 1px;
-			}
-			.kbd {
-				min-width: 0;
-				padding: 0;
-				background: none;
-				box-shadow: none;
-				color: var(--t3);
-			}
-			.sf-t-muted {
-				margin-left: 4px;
-			}
+			display: none;
 		}
 	}
 }
@@ -2050,19 +2074,18 @@
 		left: calc(var(--plan-measure) + 16px);
 	}
 }
-/* Approve ▾: a pill, the action and its options one gradient (buttons.css), at the panels' 30px */
+/* Approve ▾: one solid fill, the action and its options (buttons.css), at the footer's 28px */
 .sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
-	--r-ctl: 999px;
 	flex: none;
 	align-self: center;
 	> .sf-button {
-		height: 30px;
+		height: 28px;
 		padding: 0 10px 0 14px;
 		font: 500 13px/1 var(--sans);
 	}
 	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
 		width: 32px;
-		min-height: 30px;
+		min-height: 28px;
 		padding-right: 2px;
 	}
 	/* its options are words over a line, no icon: no empty tile before them */
@@ -2205,33 +2228,39 @@
 		gap: 6px;
 	}
 	.sf-item {
-		height: 30px;
-		min-height: 30px;
+		height: 28px;
+		min-height: 28px;
 		padding: 0 12px;
-		border-radius: 8px;
+		border-radius: var(--ctl-r);
 		font: 500 13px/1 var(--sans);
-		color: var(--t2);
-		background: var(--chip-bg, var(--l1));
-		box-shadow: inset 0 0 0 1px var(--l2);
+		color: var(--t1);
+		background: var(--ctl-bg);
+		box-shadow: none;
 		.sf-item-detail {
 			display: none;
 		}
-		&.sel {
-			color: var(--t1);
-			box-shadow:
-				inset 0 0 0 1px var(--l3),
-				0 0 0 3px rgb(from var(--accent) r g b/25%);
+		/* the key suffix (controls.css) centers on the label's caps, not its line box */
+		.sf-item-hint .kbd {
+			text-box: trim-both cap alphabetic;
 		}
+		&:hover {
+			background: var(--ctl-bg-hover);
+		}
+		/* the keyboard's option: the hover plate and a 1px accent focus line a step out, no halo;
+		   the primary keeps its solid fill, so moving the keys never moves the primary */
+		&.sel {
+			background: var(--ctl-bg-hover);
+			outline: 1px solid var(--accent);
+			outline-offset: 2px;
+		}
+		/* the action, Approve ▾: its variants behind the chevron segment at its end (list.css
+		   .sf-list-more) */
 		&:first-child {
+			padding-right: 0;
 			color: #fff;
 			background: var(--accent-fill);
-			box-shadow:
-				inset 0 1px 0 rgb(255 255 255 / 18%),
-				0 1px 2px rgb(0 0 0 / 14%);
-			&.sel {
-				box-shadow:
-					0 0 0 3px rgb(from var(--accent) r g b/30%),
-					0 1px 2px rgb(0 0 0 / 14%);
+			&:hover {
+				background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
 			}
 		}
 	}
@@ -2405,16 +2434,16 @@
 		color: var(--t1);
 	}
 }
-/* the question tabs, as a picker's chip row (omp-pickers.css .pk-tabs.chips): quiet chips, the
-   active one filled, an answered one checked */
+/* the question tabs, a joined track: quiet words on one --l1 track, the active one on a flat
+   plate, an answered one checked */
 .sf-tabs[data-role='omp.ask.questions'] {
 	--ask-tab-x: 10px;
-	gap: 2px;
+	gap: 0;
 	box-shadow: none;
 	.sf-tab {
 		height: 26px;
 		padding: 0 var(--ask-tab-x);
-		border-radius: 999px;
+		border-radius: var(--ctl-r-sm);
 		font: 500 13px/1 var(--sans);
 		color: var(--t3);
 		&.on,
@@ -2553,9 +2582,9 @@
 	:is([data-role='omp.ask.well'], [data-role='omp.ask.well.multi']) {
 		display: block;
 		padding: 8px 12px;
-		border-radius: 10px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		font: 14px/20px var(--sans);
 		color: var(--t1);
 		cursor: text;
@@ -2577,14 +2606,12 @@
 		/* the caret and an empty line take --sf-lh: the text's line below, not the terminal's */
 		--sf-lh: 20px;
 		padding: 0 12px;
-		border-radius: 10px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
-		/* the app's quiet field focus: a hairline of accent, no glow */
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
+		/* the well's focus: the line turns accent, no glow */
 		&.focused {
-			background: transparent;
-			box-shadow: inset 0 0 0 1px
-				light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%));
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 	}
 	.sf-input {
@@ -2836,8 +2863,9 @@
 		gap: 8px;
 		height: 36px;
 		padding: 0 4px 0 var(--login-field-x);
-		border-radius: 10px;
-		box-shadow: inset 0 0 0 1px var(--l2);
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		> .sf-icon {
 			flex: none;
 			color: var(--t3);
@@ -2896,16 +2924,11 @@
 		.sf-input {
 			height: 36px;
 			padding: 0 12px;
-			border-radius: 10px;
-			background: var(--l1);
-			box-shadow: inset 0 0 0 1px var(--l1);
+			border-radius: var(--ctl-r);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			&.focused {
-				background: transparent;
-				box-shadow:
-					inset 0 0 0 1px
-						light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%)),
-					0 0 0 3px
-						light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 			}
 		}
 		/* the terminal's `> ` belongs to the TUI; the field's well already says "type here" */
@@ -3019,13 +3042,10 @@
 		min-width: 20px;
 		padding: 0 6px;
 		margin-right: 3px;
-		border-radius: 5px;
+		border-radius: var(--ctl-r-sm);
 		font: 500 12px/1 var(--sans);
 		color: var(--t1);
-		background: var(--chip-bg, var(--l1));
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			0 1px 0 var(--l2);
+		background: var(--l1);
 	}
 	.sf-tbl-row.head {
 		display: none;
@@ -3130,7 +3150,8 @@
 }
 /* Summon's report hugs short content. A long report scrolls on its own
    reading measure, leaving the title and the Close row outside it. */
-.sf-compact .sf-overlay:not(.sz-full, .at-side, .ph)[data-role='omp.overlay.report']
+.sf-compact
+	.sf-overlay:not(.sz-full, .at-side, .ph)[data-role='omp.overlay.report']
 	[data-role='omp.report.body'] {
 	max-height: 360px;
 	overflow-y: auto;
@@ -4771,16 +4792,14 @@
 		--sf-lh: 20px;
 		height: 38px;
 		padding: 0 12px;
-		border-radius: 9px;
+		border-radius: var(--ctl-r);
 		font: 13px/20px var(--sans);
 		color: var(--t1);
-		background: light-dark(rgba(0, 0, 0, 0.035), var(--white-alpha-05));
-		box-shadow: inset 0 0 0 1px var(--l2);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 	}
 	.sf-input.focused {
-		background: light-dark(rgba(255, 255, 255, 0.7), var(--white-alpha-03));
-		box-shadow: inset 0 0 0 1px
-			light-dark(rgb(from var(--accent) r g b/55%), rgb(from var(--accent) r g b/65%));
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 	}
 	.sf-ed-prompt {
 		display: none;
@@ -4790,9 +4809,7 @@
 	}
 	&[data-tone='error'] .sf-input,
 	&[data-tone='error'] .sf-input.focused {
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--bad) r g b/60%),
-			0 0 0 3px rgb(from var(--bad) r g b/14%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
 	}
 }
 .sf-text[data-role='omp.mcpAdd.note'] {
@@ -5283,9 +5300,7 @@
 	   one fades */
 	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		&[data-mark='pick'] {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: 0 0 0 1px var(--accent);
 		}
 		&[data-mark='pick']::after {
 			display: none;

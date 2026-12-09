@@ -69,12 +69,12 @@ html.tn-touch {
 	* {
 		scrollbar-width: none;
 	}
-	/* buttons: 44pt targets */
+	/* buttons: flat 32pt chips, 8px corners */
 	.btn {
-		min-height: 44px;
-		padding-inline: 18px;
-		border-radius: 999px;
-		font-size: 15px;
+		min-height: 32px;
+		padding-inline: 14px;
+		border-radius: var(--ctl-r-touch);
+		font-size: 14px;
 	}
 	/* menus and popovers: iOS context menu rows */
 	body > .pop {

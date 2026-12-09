@@ -68,6 +68,14 @@ const FLICK: f32 = 1000.0;
 /// How far below its place a closed sheet waits, past its height (px): clear
 /// of its shadow.
 const OUT_PAD: f32 = 24.0;
+/// How far a sheet at its lowest detent floats in from the window's sides and
+/// foot (px); phone.css `--ph-sheet-inset`.
+const FLOAT_INSET: f32 = 8.0;
+/// A floating sheet's corner radius (px); phone.css `--ph-sheet-r`.
+const FLOAT_R: f32 = 20.0;
+/// A sheet's top corners at Large, where it runs edge to edge (px); phone.css
+/// `--ph-sheet-top-r`.
+const TOP_R: f32 = 12.0;
 /// How long the exit spring takes (s): about half the entrance.
 const EXIT: f64 = 0.25;
 /// How far a pushed page slides in, as a share of the window's width.
@@ -304,6 +312,8 @@ struct Drag {
 /// (the sheet's laid-out place), in px.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Geom {
+	/// The window's width.
+	vw:     f32,
 	/// The window's height.
 	vh:     f32,
 	/// The sheet's height at Large.
@@ -313,12 +323,12 @@ struct Geom {
 }
 
 impl Geom {
-	/// The detents of a sheet `h` px tall in a window `vh` px tall;
+	/// The detents of a sheet `h` px tall in a window `vw` × `vh` px;
 	/// `medium`: whether it offers Medium.
-	fn of(vh: f32, h: f32, medium: bool) -> Self {
+	fn of(vw: f32, vh: f32, h: f32, medium: bool) -> Self {
 		let shown = (vh * MEDIUM).max(MEDIUM_MIN);
 		let medium = (medium && h - shown >= DISTINCT).then_some(h - shown);
-		Self { vh, h, medium }
+		Self { vw, vh, h, medium }
 	}
 
 	/// Detent `d`'s offset (Large's where Medium has no room).
@@ -357,17 +367,50 @@ impl Geom {
 		-at.clamp(0.0, self.low())
 	}
 
-	/// The sheet's `clip-path` with it at `at`: what it overhangs the
-	/// window's foot by (down to the lowest detent, the height [`Self::foot`]
-	/// lifts the foot) cut off, so a sheet short of the top detent floats
-	/// whole, its bottom corners rounded as its top ones are; none at the top.
-	fn clip(self, at: f32) -> String {
-		let cut = -self.foot(at);
-		if cut < 0.5 {
-			"none".to_owned()
-		} else {
-			format!("inset(0 0 {cut:.2}px 0 round var(--ps-r))")
+	/// How far the sheet at `at` has risen from its lowest detent (0: it
+	/// floats there, inset, on glass) to Large (1: solid, edge to edge). A
+	/// sheet with Large only stands at 1.
+	fn rise(self, at: f32) -> f32 {
+		match self.medium {
+			Some(m) if m > 0.0 => 1.0 - (at / m).clamp(0.0, 1.0),
+			_ => 1.0,
 		}
+	}
+
+	/// The sheet's scale with it at `at`: narrower by its float inset on
+	/// either side short of Large, growing to its full width as it rises
+	/// (about its top center, phone-sheet.css `transform-origin`).
+	fn scale(self, at: f32) -> f32 {
+		let inset = FLOAT_INSET * (1.0 - self.rise(at));
+		1.0 - 2.0 * inset / self.vw.max(1.0)
+	}
+
+	/// The sheet's `transform` with it at `at`: its offset below Large and
+	/// [`Self::scale`].
+	fn transform(self, at: f32) -> String {
+		format!("translateY({at:.2}px) scale({:.4})", self.scale(at))
+	}
+
+	/// The sheet's `clip-path` with it at `at`, in its own (unscaled) px:
+	/// what it overhangs its visible foot by cut off, that foot the window's
+	/// less the float inset (down to the lowest detent, then leaving with
+	/// the sheet), its corners going from Large's square-bottomed top ones to
+	/// the floating sheet's all round as it sinks; none at Large.
+	fn clip(self, at: f32) -> String {
+		let sink = 1.0 - self.rise(at);
+		let s = self.scale(at);
+		let foot = self.vh - FLOAT_INSET * sink + (at - self.low()).max(0.0);
+		let bottom = self.vh - self.h + at + self.h * s;
+		let cut = (bottom - foot) / s;
+		if cut < 0.5 && sink < 0.01 {
+			return "none".to_owned();
+		}
+		let top = (TOP_R + (FLOAT_R - TOP_R) * sink) / s;
+		let low = FLOAT_R * sink / s;
+		format!(
+			"inset(0 0 {:.2}px 0 round {top:.2}px {top:.2}px {low:.2}px {low:.2}px)",
+			cut.max(0.0)
+		)
 	}
 
 	/// Where a sheet let go at `at` moving `v` px/s (down positive) lands:
@@ -420,7 +463,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 						on:click={|app: &mut Tern, _| {
 							pop(app);
 						}}>
-						<i:chev/><span ref=back_t class="ps-back-t"/>
+						<i:back/><span ref=back_t class="ps-back-t"/>
 					</button>
 					<span ref=lead class="ps-lead" aria-hidden="true"/>
 				</span>
@@ -708,9 +751,9 @@ fn measure(app: &mut Tern) {
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
-	let vh = app.ui.viewport.h;
+	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let h = app.ui.rect(o.root).h;
-	o.geom = Geom::of(vh, h, o.medium);
+	o.geom = Geom::of(vw, vh, h, o.medium);
 	let html = app.ui.root();
 	app.ui
 		.style(html)
@@ -720,7 +763,7 @@ fn measure(app: &mut Tern) {
 /// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`.
 fn place(ui: &mut Ui<Tern>, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
 	ui.style(root)
-		.set(P::Transform, TransformFn::translate_y(at))
+		.text(P::Transform, &geom.transform(at))
 		.text(P::ClipPath, &geom.clip(at));
 	ui.style(foot)
 		.set(P::Transform, TransformFn::translate_y(geom.foot(at)));
@@ -788,7 +831,7 @@ fn spring(
 		Fill::None,
 		move |x, _, _| {
 			Frame::new()
-				.set(P::Transform, format!("translateY({x:.2}px)"))
+				.set(P::Transform, geom.transform(x as f32))
 				.set(P::ClipPath, geom.clip(x as f32))
 		},
 		callbacks,
@@ -1438,9 +1481,9 @@ fn clear_of(app: &mut Tern) -> Option<f32> {
 mod tests {
 	use super::{Detent, Geom};
 
-	/// An iPhone's window: 844 px tall, the sheet 778 px at Large.
+	/// An iPhone's window: 390 × 844 px, the sheet 778 px at Large.
 	fn phone() -> Geom {
-		Geom::of(844.0, 778.0, true)
+		Geom::of(390.0, 844.0, 778.0, true)
 	}
 
 	#[test]
@@ -1454,7 +1497,7 @@ mod tests {
 	#[test]
 	fn a_short_window_keeps_large_only() {
 		// The keyboard up: no room for a Medium of its own.
-		let g = Geom::of(420.0, 340.0, true);
+		let g = Geom::of(390.0, 420.0, 340.0, true);
 		assert_eq!(g.medium, None);
 		assert_eq!(g.land(30.0, 0.0), Some(Detent::Large));
 		assert_eq!(g.land(140.0, 0.0), None, "past 30% of it below Large closes");

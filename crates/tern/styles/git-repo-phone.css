@@ -14,8 +14,8 @@ html.tn-phone {
 	--gp-bar: var(--ph-bar-h, 56px);
 	--gp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 31, 36, 0.78));
 	--gp-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
-	--gp-prim: var(--tp-primary-bg);
-	--gp-prim-ink: var(--tp-primary-fg);
+	--gp-prim: var(--accent-fill);
+	--gp-prim-ink: #fff;
 
 	.gb.gp {
 		position: relative;
@@ -51,20 +51,15 @@ html.tn-phone {
 		flex: 1;
 		display: flex;
 		height: 40px;
-		--gp-seg-pad: 3px;
-		padding: var(--gp-seg-pad);
-		border-radius: 999px;
-		background: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
+		/* the selected half: a flat plate, the divider on its inner edge */
 		.gp-thumb {
 			position: absolute;
-			inset: var(--gp-seg-pad) auto var(--gp-seg-pad) var(--gp-seg-pad);
-			width: calc(50% - var(--gp-seg-pad));
-			border-radius: 999px;
-			background: light-dark(#fff, rgb(from var(--accent) r g b/16%));
-			box-shadow:
-				0 0 0 1px light-dark(var(--l2), rgb(from var(--accent) r g b/45%)),
-				0 1px 3px light-dark(rgba(0, 0, 0, 0.08), transparent);
+			inset: 0 auto 0 0;
+			width: 50%;
+			background: var(--l1);
 			transition: transform 0.5s spring(500ms, 0.15);
 		}
 		&.refs .gp-thumb {
@@ -81,12 +76,14 @@ html.tn-phone {
 		align-items: center;
 		justify-content: center;
 		gap: 6px;
-		border-radius: 999px;
 		font: 500 15px/20px var(--sans);
 		color: var(--t3);
 		transition: color 0.2s var(--ease);
 		&[aria-selected='true'] {
 			color: var(--t1);
+		}
+		& + .gp-tab {
+			box-shadow: inset 1px 0 0 var(--l2);
 		}
 		.gp-n {
 			min-width: 20px;
@@ -105,11 +102,10 @@ html.tn-phone {
 	.gp-select {
 		flex: none;
 		height: 40px;
-		padding: 0 16px;
-		border-radius: 999px;
-		background-color: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
-		font: 500 15px/20px var(--sans);
+		padding: 0 14px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
+		font: 500 14px/20px var(--sans);
 		color: var(--t1);
 		&.gone {
 			display: none;
@@ -142,7 +138,7 @@ html.tn-phone {
 			align-self: center;
 			height: 40px;
 			padding: 0 12px;
-			border-radius: 999px;
+			border-radius: var(--ctl-r-touch);
 			font: 500 16px/20px var(--sans);
 			color: var(--accent-ink, var(--accent));
 		}
@@ -163,8 +159,13 @@ html.tn-phone {
 		height: var(--ph-bar-h);
 		padding: 6px;
 		border-radius: var(--ph-bar-r);
+		/* the sync and range bars hold 8px text buttons: concentric with them */
+		&:is(.gp-bar, .gp-rbar) {
+			border-radius: calc(var(--ctl-r-touch) + 6px);
+		}
 		background: var(--ph-bar-bg);
 		-webkit-backdrop-filter: var(--ph-bar-filter);
+		/* controls-lint: allow floating bar shape */
 		backdrop-filter: var(--ph-bar-filter);
 		box-shadow: var(--ph-bar-shadow);
 		-stencil-rim: var(--rim);
@@ -207,9 +208,8 @@ html.tn-phone {
 		height: 44px;
 		min-width: 44px;
 		padding: 0 13px;
-		border-radius: 999px;
-		background-color: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		font: 500 16px/20px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;
@@ -230,7 +230,7 @@ html.tn-phone {
 			font-variant-numeric: tabular-nums;
 			text-align: center;
 		}
-		/* the white primary: a sync with work to do, a page's main action */
+		/* the solid primary: a sync with work to do, a page's main action */
 		&:is(.primary, .gp-prim, .gp-view) {
 			background-color: var(--gp-prim);
 			box-shadow: none;
@@ -278,9 +278,14 @@ html.tn-phone {
 	.gp-more {
 		padding: 0;
 		width: 44px;
+		background-color: transparent;
+		color: var(--t2);
+		&:active {
+			background-color: var(--l1);
+		}
 	}
 	/* the sync bar on the 314pt island: the branch pill takes what's left
-	   (its name ellipsizes), Pull is a 44pt circle (its word stays its
+	   (its name ellipsizes), Pull is a bare 44pt glyph (its word stays its
 	   accessible name), Push keeps its word and count */
 	.gp-bar {
 		gap: 4px;
@@ -293,6 +298,13 @@ html.tn-phone {
 		.gp-pull {
 			width: 44px;
 			padding: 0;
+			&:not(.primary) {
+				background-color: transparent;
+				color: var(--t2);
+				&:active {
+					background-color: var(--l1);
+				}
+			}
 			.lb {
 				position: absolute;
 				width: 1px;
@@ -445,6 +457,7 @@ html.tn-phone {
 			-stencil-hold: var(--tp-hold);
 			height: 22px;
 			padding: 0 8px;
+			/* controls-lint: allow data chip */
 			border-radius: 999px;
 			font: 500 13px/22px var(--sans);
 		}
@@ -563,9 +576,9 @@ html.tn-phone {
 		gap: 10px;
 		height: 44px;
 		padding: 0 16px;
-		border-radius: 999px;
-		background: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		color: var(--t3);
 		input {
 			flex: 1;
@@ -630,10 +643,11 @@ html.tn-phone {
 		width: 44px;
 		height: 44px;
 		padding: 0;
-		border-radius: 999px;
-		background-color: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
+		&:active {
+			background-color: var(--l1);
+		}
 		svg {
 			width: 16px;
 			height: 16px;
@@ -675,14 +689,11 @@ html.tn-phone {
 				transform: rotate(-90deg);
 			}
 		}
+		/* the current branch: a neutral plate and its check */
 		&.cur {
-			background-color: light-dark(
-				rgb(from var(--accent) r g b/7%),
-				rgb(from var(--accent) r g b/12%)
-			);
-			box-shadow: inset 3px 0 0 var(--accent);
+			background-color: var(--l2);
 			.gp-ri {
-				color: var(--ok-ink);
+				color: var(--t1);
 			}
 		}
 		&.gp-remote.folded .gp-tw svg {
@@ -739,12 +750,11 @@ html.tn-phone {
 		flex: none;
 		height: 24px;
 		padding: 0 8px;
-		border-radius: 999px;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
-		background: rgb(from var(--accent) r g b/12%);
-		font-size: 13px;
-		line-height: 24px;
-		color: var(--accent-ink, var(--accent));
+		border-radius: var(--ctl-r-sm);
+		background: var(--l1);
+		font: 500 13px/24px var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
 	}
 	.gp-row .gp-n {
 		height: 22px;
@@ -768,11 +778,10 @@ html.tn-phone {
 	}
 	.gp-mini {
 		flex: none;
-		height: 36px;
+		height: 32px;
 		padding: 0 14px;
-		border-radius: 999px;
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		font: 500 14px/20px var(--sans);
 		color: var(--t1);
 	}
@@ -783,8 +792,10 @@ html.tn-phone {
 		gap: 5px;
 		height: 26px;
 		padding: 0 10px;
+		/* controls-lint: allow data chip */
 		border-radius: 999px;
 		background: var(--l1);
+		/* controls-lint: allow data chip */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		font: 500 14px/26px var(--sans);
 		color: var(--t2);
@@ -795,12 +806,14 @@ html.tn-phone {
 		&.tg.new {
 			--tc: var(--warn);
 			background: rgb(from var(--tc) r g b/10%);
+			/* controls-lint: allow data chip */
 			box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/35%);
 			color: var(--tc);
 		}
 		&.br {
 			--tc: var(--lane-1, var(--accent));
 			background: rgb(from var(--tc) r g b/12%);
+			/* controls-lint: allow data chip */
 			box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/35%);
 			color: var(--tc);
 		}
@@ -1276,7 +1289,10 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		justify-content: center;
 		width: 44px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
+		&:active {
+			background: var(--l1);
+		}
 		color: var(--t2);
 		svg {
 			width: 18px;
@@ -1347,7 +1363,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		height: 44px;
 		margin-top: 6px;
 		padding: 0 4px;
-		border-radius: 10px;
+		border-radius: var(--ctl-r-touch);
 		font: 16px/20px var(--sans);
 		color: var(--t2);
 		&.busy span {
@@ -1542,11 +1558,9 @@ html.tn-phone {
 	.gp-pseg {
 		display: flex;
 		margin: 0 var(--ps-card-in) 14px;
-		gap: 4px;
-		padding: 4px;
-		border-radius: 16px;
-		background: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
 		.gp-pm {
 			flex: 1 1 0;
 			min-width: 0;
@@ -1556,29 +1570,30 @@ html.tn-phone {
 			padding: 0 4px;
 			white-space: nowrap;
 			height: 40px;
-			border-radius: 12px;
 			font: 500 14px/20px var(--sans);
 			color: var(--t3);
+			& + .gp-pm {
+				box-shadow: inset 1px 0 0 var(--l2);
+			}
 			&.on {
-				background-color: rgb(from var(--accent) r g b/16%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+				background-color: var(--l1);
 				color: var(--t1);
 			}
 		}
 	}
 
-	/* ---------- form dialogs: a bottom sheet over the keyboard */
+	/* ---------- form dialogs: the phone's one bottom sheet, floating over the keyboard */
 	#dlg .dlg-card {
 		position: fixed;
-		left: 8px;
-		right: 8px;
-		bottom: 8px;
+		left: var(--ph-sheet-inset);
+		right: var(--ph-sheet-inset);
+		bottom: var(--ph-sheet-inset);
 		top: auto;
 		width: auto;
 		max-width: none;
 		zoom: 1;
 		transform: none;
-		border-radius: 28px;
+		border-radius: var(--ph-sheet-r);
 		animation: gpSheet 0.45s spring(450ms, 0);
 		.dlg-body input {
 			height: 48px;
@@ -1589,7 +1604,7 @@ html.tn-phone {
 			button {
 				height: 50px;
 				flex: 1;
-				border-radius: 999px;
+				border-radius: var(--ctl-r-touch);
 				font-size: 16px;
 			}
 			.dlg-go {
@@ -1604,12 +1619,20 @@ html.tn-phone {
 	}
 	/* Clone and Add remote: URL · GitHub · Gitea, the resolved URL, Clone into */
 	#dlg .dlg-seg {
-		padding: 4px;
-		border-radius: 14px;
-		background: var(--gp-face);
+		padding: 0;
+		border-radius: var(--ctl-r-touch);
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
 		button {
-			height: 44px;
-			border-radius: 10px;
+			height: 40px;
+			border-radius: 0;
+			& + button {
+				box-shadow: inset 1px 0 0 var(--l2);
+			}
+			&.on {
+				background: var(--l1);
+			}
 			font-size: 15px;
 			.ico {
 				width: 16px;
@@ -1641,8 +1664,6 @@ html.tn-phone {
 			flex: none;
 			width: 36px;
 			height: 36px;
-			border-radius: 10px;
-			background: var(--l1);
 			color: var(--t2);
 			svg {
 				width: 18px;
@@ -1696,7 +1717,6 @@ html.tn-phone {
 				flex: none;
 				width: 16px;
 				height: 16px;
-				color: var(--accent-ink, var(--accent));
 			}
 		}
 		.gp-fnone {
@@ -1735,12 +1755,12 @@ html.tn-phone {
 			flex: none;
 			min-width: 0;
 			height: 44px;
-			padding: 0 16px;
-			border-radius: 999px;
-			background: var(--gp-prim);
+			padding: 0 10px;
+			background: transparent;
 			box-shadow: none;
 			font: 600 16px/20px var(--sans);
-			color: var(--gp-prim-ink);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
 			.kbd {
 				display: none;
 			}
@@ -1753,11 +1773,10 @@ html.tn-phone {
 		margin: 10px 0 14px;
 	}
 	.gp-fchip {
-		height: 36px;
+		height: 32px;
 		padding: 0 14px;
-		border-radius: 999px;
-		background-color: var(--gp-face);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		font-size: 14px;
 		color: var(--t2);
 	}

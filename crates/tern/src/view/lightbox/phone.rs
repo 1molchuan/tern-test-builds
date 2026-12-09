@@ -4,16 +4,16 @@
 //! - The top bar: `‹ Chat` (closes it, as Esc and Android's Back do), the title
 //!   (a diagram's kind, a figure's label, the image's name, a model's `obj ·
 //!   <its first comment>`) over a sub-line (`1 of 2 · vector`, `PNG · 1170 ×
-//!   2532`, `24 triangles · 18 vertices`) and, for a figure, a 44pt `Diagram |
-//!   Source` switch: Source cross-fades to the fence's highlighted source (a
-//!   mermaid source that does not draw opens there).
+//!   2532`, `24 triangles · 18 vertices`) and, for a figure, a two-glyph
+//!   Diagram | Source switch: Source cross-fades to the fence's highlighted
+//!   source (a mermaid source that does not draw opens there).
 //! - A picture keeps the image view's gestures (pinch, pan with a fling,
 //!   double-tap between fit and 100%) and gets their visible twins in a glass
-//!   bar at the foot: Fit, 100% (pressed while they hold), Copy (the image, or
-//!   the source while it shows) and Share… (the system share sheet with the
-//!   picture as a file, or the source as text). Several images step with round
-//!   ‹ › buttons at the sides. A picture not zoomed in pulled up or down closes
-//!   it ([`super::pull`]).
+//!   bar at the foot: Fit and 100% glyphs (pressed while they hold), the zoom
+//!   in words, Copy (the image, or the source while it shows) and Share… (the
+//!   system share sheet with the picture as a file, or the source as text).
+//!   Several images step with round ‹ › buttons at the sides. A picture not
+//!   zoomed in pulled up or down closes it ([`super::pull`]).
 //! - A 3D model turns under a drag, with inertia, and zooms with a pinch (the
 //!   model view's stage, which only here takes a finger: the chat's figure
 //!   leaves drags to the transcript); its bar holds Reset (the camera flies
@@ -66,11 +66,11 @@ pub(super) struct Chrome {
 	built:    Option<usize>,
 	/// The source shows in place of the drawing.
 	source:   bool,
-	/// Fit and 100% (pictures).
-	zooms:    Option<(NodeId, NodeId)>,
-	/// Fit and 100% shown pressed.
-	pressed:  (bool, bool),
-	/// Copy's label.
+	/// Fit, 100% and the zoom readout (pictures).
+	zooms:    Option<(NodeId, NodeId, NodeId)>,
+	/// Fit and 100% shown pressed, and the zoom the readout says.
+	pressed:  (bool, bool, i32),
+	/// Copy's label (models) or button (pictures).
 	copy:     NodeId,
 	/// Share… (pictures).
 	share:    Option<NodeId>,
@@ -129,7 +129,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 		built: None,
 		source: false,
 		zooms: None,
-		pressed: (true, false),
+		pressed: (true, false, -1),
 		copy: r.root,
 		share: None,
 		tools: None,
@@ -161,16 +161,19 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 		let f = ui!(ui, r.root =>
 			<div class="tn-lb-foot">
 				<button ref=fit class="tn-lb-fb tp-press tp-btn" aria-pressed="true"
-					on:click={|app: &mut Tern, _| zoom(app, Zoom::Fit)}>{stencil_i18n::tr!("files_carly.lightbox_phone.fit")}</button>
-				<button ref=hundred class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
-					on:click={|app: &mut Tern, _| zoom(app, Zoom::Hundred)}>"100%"</button>
-				<button class="tn-lb-fb tp-press tp-btn"
-					on:click={|app: &mut Tern, _| copy(app)}><span ref=copy>{stencil_i18n::tr!("files_carly.lightbox_phone.copy")}</span></button>
+					aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.fit")} title={stencil_i18n::tr!("files_carly.lightbox_phone.fit")}
+					on:click={|app: &mut Tern, _| zoom(app, Zoom::Fit)}><i:fit/></button>
+				<button ref=hundred class="tn-lb-fb tp-press tp-btn" aria-pressed="false" aria-label="100%" title="100%"
+					on:click={|app: &mut Tern, _| zoom(app, Zoom::Hundred)}><i:zoom-in/></button>
+				<span ref=pct class="tn-lb-pct" aria-live="polite"/>
+				<button ref=copy class="tn-lb-fb tp-press tp-btn"
+					aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.copy")} title={stencil_i18n::tr!("files_carly.lightbox_phone.copy")}
+					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><i:check/></button>
 				<button ref=share class="tn-lb-fb primary"
 					on:click={|app: &mut Tern, _| share(app)}>{stencil_i18n::tr!("files_carly.lightbox_phone.share")}</button>
 			</div>
 		);
-		chrome.zooms = Some((f.fit, f.hundred));
+		chrome.zooms = Some((f.fit, f.hundred, f.pct));
 		chrome.copy = f.copy;
 		chrome.share = Some(f.share);
 	}
@@ -198,16 +201,12 @@ pub(super) fn shown(app: &mut Tern) {
 	};
 	if figure && ch.seg.is_none() {
 		let seg = Segmented::<Tern>::default()
-			.options(vec![
-				(
-					String::from("diagram"),
-					stencil_i18n::tr!("files_carly.lightbox_phone.diagram").into_owned(),
-				),
-				(
-					String::from("source"),
-					stencil_i18n::tr!("files_carly.lightbox_phone.source").into_owned(),
-				),
-			])
+			.icon_option(
+				"diagram",
+				Icon::Diagram,
+				stencil_i18n::tr!("files_carly.lightbox_phone.diagram"),
+			)
+			.icon_option("source", Icon::Code, stencil_i18n::tr!("files_carly.lightbox_phone.source"))
 			.value("diagram")
 			.on_change(|app: &mut Tern, v: &str| set_source(app, v == "source", true))
 			.mount(ui, ch.seg_slot);
@@ -231,7 +230,7 @@ pub(super) fn shown(app: &mut Tern) {
 			seg.set_value(ui, "diagram");
 		}
 	}
-	ch.pressed = (false, false);
+	ch.pressed = (false, false, -1);
 	let text = sub_line(&lb.shots, lb.at, None);
 	ui.set_text(ch.sub, &text);
 	ch.sub_text = text;
@@ -388,7 +387,7 @@ fn zoom(app: &mut Tern, to: Zoom) {
 }
 
 /// Presses Fit while the picture is fitted and 100% while it shows at
-/// 100%.
+/// 100%; the readout says the zoom.
 fn sync_zooms(app: &mut Tern) {
 	let Tern { ui, lightbox, .. } = app;
 	let Some(lb) = lightbox.open.as_mut() else {
@@ -397,20 +396,32 @@ fn sync_zooms(app: &mut Tern) {
 	let Some(ch) = lb.phone.as_mut() else {
 		return;
 	};
-	let Some((fit, hundred)) = ch.zooms else {
+	let Some((fit, hundred, pct)) = ch.zooms else {
 		return;
 	};
-	let pressed = lb.view.as_ref().map_or((false, false), |v| {
+	let pressed = lb.view.as_ref().map_or((false, false, -1), |v| {
 		let fitted = v.fitted();
-		(fitted, !fitted && (v.facts().zoom - 100.0).abs() < 0.5)
+		let zoom = v.facts().zoom;
+		(fitted, !fitted && (zoom - 100.0).abs() < 0.5, zoom.round() as i32)
 	});
 	if pressed == ch.pressed {
 		return;
 	}
+	let was = ch.pressed;
 	ch.pressed = pressed;
-	let flag = |on: bool| if on { "true" } else { "false" };
-	ui.set_attr(fit, "aria-pressed", flag(pressed.0));
-	ui.set_attr(hundred, "aria-pressed", flag(pressed.1));
+	if (pressed.0, pressed.1) != (was.0, was.1) {
+		let flag = |on: bool| if on { "true" } else { "false" };
+		ui.set_attr(fit, "aria-pressed", flag(pressed.0));
+		ui.set_attr(hundred, "aria-pressed", flag(pressed.1));
+	}
+	if pressed.2 != was.2 {
+		let text = if pressed.2 < 0 {
+			String::new()
+		} else {
+			format!("{}%", pressed.2)
+		};
+		ui.set_text(pct, &text);
+	}
 }
 
 /// The source on show (a model's always), what Copy and Share… take as text.
@@ -429,24 +440,36 @@ fn source_text(lb: &Shown) -> Option<String> {
 }
 
 /// Copy: the source when it shows (a model's always), else the picture;
-/// the label reads "Copied" a moment.
+/// a moment of "Copied": a model's label says it, a picture's glyph turns
+/// to a check.
 fn copy(app: &mut Tern) {
 	let Some(lb) = app.lightbox.open.as_ref() else {
 		return;
 	};
-	let Some(label) = lb.phone.as_ref().map(|ch| ch.copy) else {
+	let Some((node, model)) = lb.phone.as_ref().map(|ch| (ch.copy, ch.model)) else {
 		return;
 	};
 	match source_text(lb) {
 		Some(text) => app.ui.copy(text),
 		None => copy_image(app, BLOCK),
 	}
-	app.ui
-		.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copied"));
+	let copied = stencil_i18n::tr!("files_carly.lightbox_phone.copied");
+	if model {
+		app.ui.set_text(node, &copied);
+	} else {
+		app.ui.add_class(node, "copied");
+		app.ui.set_attr(node, "aria-label", copied);
+	}
 	app.ui.after(COPIED_MS, move |app: &mut Tern| {
-		if app.ui.contains(label) {
-			app.ui
-				.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copy"));
+		if !app.ui.contains(node) {
+			return;
+		}
+		let copy = stencil_i18n::tr!("files_carly.lightbox_phone.copy");
+		if model {
+			app.ui.set_text(node, &copy);
+		} else {
+			app.ui.remove_class(node, "copied");
+			app.ui.set_attr(node, "aria-label", copy);
 		}
 	});
 }

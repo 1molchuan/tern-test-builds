@@ -203,31 +203,12 @@
 .mdl-go {
 	min-width: 84px;
 	justify-content: center;
-	.kbd {
-		height: 17px;
-		min-width: 17px;
-		margin-right: -4px;
-		font-size: var(--fs-cap);
-	}
 	&.dis {
 		opacity: 0.45;
 		pointer-events: none;
 	}
-	/* a destructive action says so in its ink, on that ink's tint: never a red slab. It stays the default, so Return
-	   still confirms what the user chose */
-	&.bad {
-		color: var(--bad);
-		background: rgb(from var(--bad) r g b/10%);
-		--btn-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/24%);
-		&:hover {
-			background: rgb(from var(--bad) r g b/14%);
-		}
-		.kbd {
-			color: inherit;
-			background: rgb(from var(--bad) r g b/10%);
-			box-shadow: none;
-		}
-	}
+	/* the primary is the kit's solid `.btn.accent`; a destructive one is solid `--bad-fill` (`.accent.bad`). It stays
+	   the default, so Return still confirms what the user chose; its key is the kit's bare in-button glyph */
 	&.busy {
 		.kbd {
 			display: none;
@@ -249,9 +230,9 @@
 	}
 }
 
-/* alerts (Dialog::alert): a narrow card centered over the scope, the icon on a filled tile (red for a
-   destructive action) over the title and the copy, centered; Cancel and the action as two filled
-   capsules side by side, Cancel leading. When the two labels don't fit one line the row wraps
+/* alerts (Dialog::alert): a narrow card with the dialogs' corner, centered over the scope, the glyph on a flat neutral
+   tile (red ink for a destructive action) over the title and the copy, centered; Cancel (flat chip) and the solid action
+   side by side, Cancel leading. When the two labels don't fit one line the row wraps
    upward, so the action stacks over Cancel; three or more buttons always stack (`.stack`) */
 .mdl-layer.alert {
 	align-items: center;
@@ -260,7 +241,7 @@
 .mdl.mdl-alert {
 	max-width: 280px;
 	padding: 24px 16px 12px;
-	border-radius: 30px;
+	border-radius: 16px;
 	text-align: center;
 	.mdl-head {
 		flex-direction: column;
@@ -268,33 +249,21 @@
 		padding: 0 8px;
 	}
 	.mdl-ic {
-		width: 52px;
-		height: 52px;
-		border-radius: 16px;
-		color: #fff;
-		background: linear-gradient(
-			180deg,
-			color-mix(in oklab, var(--accent) 80%, white),
-			var(--accent-fill)
-		);
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.3),
-			0 6px 14px -4px rgb(0 0 0/24%);
+		width: 40px;
+		height: 40px;
+		border-radius: 10px;
+		color: var(--t2);
+		background: var(--l1);
+		box-shadow: none;
 		.ico {
-			width: 26px;
-			height: 26px;
+			width: 20px;
+			height: 20px;
 		}
 	}
 	&.danger .mdl-ic {
-		color: #fff;
-		background: linear-gradient(
-			180deg,
-			color-mix(in oklab, var(--bad) 80%, white),
-			var(--bad-fill)
-		);
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.3),
-			0 6px 14px -4px rgb(0 0 0/24%);
+		color: var(--bad-ink);
+		background: var(--l1);
+		box-shadow: none;
 	}
 	.mdl-titles {
 		flex: none;
@@ -335,35 +304,13 @@
 			min-width: max-content;
 			height: 28px;
 			justify-content: center;
-			border-radius: 999px;
+			border-radius: var(--ctl-r);
 			font-size: 13px;
 			font-weight: 500;
-			--btn-shadow: 0 0 0 0 transparent;
-		}
-	}
-	.mdl-cancel {
-		color: var(--t1);
-		background: var(--l1);
-		&:hover {
-			background: var(--l2);
 		}
 	}
 	.mdl-go {
 		min-width: 0;
-		color: #fff;
-		background: var(--accent-fill);
-		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
-		}
-		/* the destructive confirm: the capsule in the danger's ink on its tint, still the one filled action */
-		&.bad {
-			color: var(--bad);
-			background: rgb(from var(--bad) r g b/10%);
-			--btn-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/24%);
-			&:hover {
-				background: rgb(from var(--bad) r g b/14%);
-			}
-		}
 	}
 }
 

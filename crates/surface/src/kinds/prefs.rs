@@ -54,8 +54,8 @@
 //! DOM: `div.sf-prefs > div.pf.on[.rail|.sheet] > [nav.pf-nav >
 //! (div.pf-brand > (…, button.pf-close), div.pf-search[.has-field] > (…,
 //! span.q, div.pf-field), div.pf-groups),
-//! div.pf-scroll > div.pf-doc, div.pf-top, div.pf-editor]` (the sheet shows
-//! `.pf-close`, the page `.pf-top`).
+//! div.pf-scroll > div.pf-doc, div.pf-editor]` (page and sheet alike close
+//! through `.pf-close`, `esc` named in its tooltip).
 
 use serde_json::{Map, Value, json};
 use stencil_hash::HashMap;
@@ -135,6 +135,9 @@ struct Pf {
 	focus:    Option<(String, NodeId)>,
 	/// The focus id last scrolled to.
 	revealed: Option<String>,
+	/// The page whose nav row was last scrolled into view (the phone's
+	/// sideways page strip hides the later pages past its edge).
+	shown:    Option<String>,
 	/// The `editing` JSON drawn.
 	editing:  Value,
 	/// Whether the pointer handlers are attached.
@@ -249,6 +252,13 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			cx.ui.scroll_into_view(focus_el, block);
 		}
 	}
+	let page = pf.nav.as_ref().map(|(_, page)| page);
+	if page != pf.shown.as_ref() {
+		pf.shown = page.cloned();
+		if let Some(on) = pf.groups.and_then(|groups| find_class(cx.ui, groups, "on")) {
+			cx.ui.scroll_into_view(on, ScrollBlock::Nearest);
+		}
+	}
 }
 
 /// Tells the open choice menu its room (`--pf-room`): from its row's label
@@ -305,10 +315,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let groups = frame.groups;
 	let scroll = frame.scroll;
 	let doc = frame.doc;
-	ui.set_attr(chrome.done, "data-act", "close");
-	ui.set_attr(chrome.done, "title", tr!("prefs.close_settings"));
-	Component::<A>::mount(Kbd::default().key("esc"), ui, chrome.done);
-	ui.append_text(chrome.done, &tr!("prefs.close"));
 	let editor = chrome.editor;
 	let (brand, search) = (frame.brand, chrome.search);
 	*m.state::<Pf>() = Pf {

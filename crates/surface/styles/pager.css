@@ -31,7 +31,7 @@
 		place-items: center;
 		width: 28px;
 		height: 28px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		color: var(--t2);
 		/* the press lands at once; the hover fades out, the release settles */
 		transition:
@@ -101,7 +101,7 @@
 		align-items: center;
 		height: 28px;
 		padding: 1px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		background: var(--chip-bg, var(--l1));
 		box-shadow: inset 0 0 0 1px var(--l2);
 		.sf-pager-step {
@@ -170,7 +170,7 @@
 		min-width: 28px;
 		height: 28px;
 		padding: 0 7px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		font: 500 13px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);

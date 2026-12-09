@@ -368,6 +368,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	border-radius: 0 8px 8px 0;
 	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
 	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
+	/* controls-lint: allow floating edge handle glass */
 	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	box-shadow: var(--pop-shadow);
 	-stencil-rim: var(--rim);
@@ -398,8 +399,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%),
-			0 8px 24px -8px rgba(0, 0, 0, 0.3);
+			var(--pop-shadow);
 	}
 	.ico {
 		width: 10px;
@@ -432,12 +432,14 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	align-items: center;
 	justify-content: center;
 	padding: 0 7px;
+	/* controls-lint: allow +N count badge */
 	border-radius: 999px;
 	font: 11px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
 	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
+	/* controls-lint: allow count badge over a floating card */
 	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	box-shadow: var(--pop-shadow);
 	-stencil-rim: var(--rim);

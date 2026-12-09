@@ -26,18 +26,18 @@ html.tn-phone {
 		pointer-events: auto;
 		animation: taBarIn 0.5s spring(500ms, 0) both;
 	}
-	/* a quiet button and the one white primary pill */
+	/* a quiet button and the one solid primary */
 	.ta-q,
 	.ta-primary {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 8px;
-		height: var(--tp-ctl);
-		padding: 0 16px;
+		height: 32px;
+		padding: 0 14px;
 		border: 0;
-		border-radius: 999px;
-		font: 500 var(--tp-text) / 1 var(--sans);
+		border-radius: var(--ctl-r-touch);
+		font: 500 14px/1 var(--sans);
 		letter-spacing: -0.01em;
 		white-space: nowrap;
 		.ico {
@@ -55,19 +55,12 @@ html.tn-phone {
 	}
 	.ta-primary {
 		margin-left: auto;
-		padding: 0 22px;
-		color: var(--tp-primary-fg);
-		background-color: var(--tp-primary-bg);
+		color: #fff;
+		background-color: var(--accent-fill);
 		font-weight: 600;
-		--tp-tint: rgba(0, 0, 0, 0.12);
-		transition:
-			background-image 0.3s var(--out),
-			transform 0.3s spring(300ms, 0.3);
+		-stencil-vibrancy: none;
 		&:active {
-			transform: scale(0.95);
-			transition:
-				background-image 0s,
-				transform 0.12s var(--out);
+			background-color: color-mix(in srgb, var(--accent-fill) 88%, light-dark(black, white));
 		}
 	}
 
@@ -97,20 +90,20 @@ html.tn-phone {
 		display: inline-flex;
 		align-items: center;
 		gap: 9px;
-		height: var(--tp-ctl);
-		padding: 0 18px 0 16px;
+		height: 32px;
+		padding: 0 14px 0 12px;
 		border: 0;
-		border-radius: 999px;
-		font: 600 var(--tp-text) / 1 var(--sans);
+		border-radius: var(--ctl-r-touch);
+		font: 600 14px/1 var(--sans);
 		letter-spacing: -0.01em;
-		color: var(--t1);
+		color: var(--bad-ink);
+		/* a destructive chip floating over the output: the bad tint on the floating material, no rim */
 		background-color: rgb(from var(--bad) r g b / 14%);
 		-webkit-backdrop-filter: var(--pop-filter);
+		/* controls-lint: allow floats over output */
 		backdrop-filter: var(--pop-filter);
-		/* its red rim over the floating shadow step, as an error toast's */
-		box-shadow:
-			0 0 0 1px rgb(from var(--bad) r g b / 30%),
-			var(--pop-shadow);
+		box-shadow: var(--pop-shadow);
+		-stencil-vibrancy: none;
 		--tp-tint: rgb(from var(--bad) r g b / 18%);
 		&.tp-press.tp-btn:active {
 			transform: scale(0.95);
@@ -227,6 +220,7 @@ html.tn-phone {
 		border-radius: 14px;
 		background-color: var(--pop-bg);
 		-webkit-backdrop-filter: blur(30px) saturate(180%);
+		/* controls-lint: allow action sheet card material */
 		backdrop-filter: blur(30px) saturate(180%);
 		box-shadow: var(--pop-shadow);
 		-stencil-rim: var(--rim);
@@ -360,10 +354,12 @@ html.tn-phone {
 		gap: 6px;
 		height: 26px;
 		padding: 0 10px;
+		/* controls-lint: allow exit status data chip */
 		border-radius: 999px;
 		font: 400 13px/1 var(--sans);
 		color: var(--t2);
 		background: var(--l1);
+		/* controls-lint: allow exit status data chip */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		.ico {
 			width: 14px;
@@ -372,6 +368,7 @@ html.tn-phone {
 		&.bad {
 			color: var(--bad);
 			background: rgb(from var(--bad) r g b / 12%);
+			/* controls-lint: allow exit status data chip */
 			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 30%);
 		}
 	}

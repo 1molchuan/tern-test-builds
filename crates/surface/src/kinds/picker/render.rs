@@ -923,7 +923,28 @@ fn draw_scopes<A: 'static>(
 	out
 }
 
-/// The tab row: a segmented control for up to four, chips beyond.
+/// A tab's glyph: its `icon`, else omp's model categories by id, else an icon
+/// named like the id.
+fn tab_icon(t: Props<'_>, id: &str) -> Option<Icon> {
+	if let Some(icon) = t.str("icon").and_then(icons::named) {
+		return Some(icon);
+	}
+	Some(match id {
+		"all" => Icon::Grid,
+		"chat" => Icon::Message,
+		"tiny" => Icon::Bolt,
+		"tts" => Icon::Volume,
+		"stt" => Icon::Mic,
+		"judge" => Icon::Scale,
+		"embedding" => Icon::Binary,
+		"rerank" => Icon::ListOrdered,
+		_ => return icons::named(id),
+	})
+}
+
+/// The tab row: a segmented control for up to four, chips beyond. A chip is
+/// its glyph, then the label and count (`span.pk-tab-t`), which sheets may
+/// leave to its tooltip (`Chat · 617`).
 fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Option<&str>) {
 	ui.clear_children(dom.tabs);
 	let seg = tabs.len() <= 4;
@@ -942,11 +963,21 @@ fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Optio
 		ui.set_attr(b, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(b, "data-pk", "tab");
 		ui.set_attr(b, "data-v", id.to_owned());
-		let l = el(ui, b, Tag::Span, "lbl");
-		text::append(ui, l, &t.text("label"));
-		if let Some(n) = t.count("count") {
-			text_el(ui, b, "n", &thousands(n as u64));
+		if let Some(icon) = tab_icon(t, id) {
+			chips::append_icon(ui, b, icon);
 		}
+		let words = el(ui, b, Tag::Span, "pk-tab-t");
+		let l = el(ui, words, Tag::Span, "lbl");
+		let label = t.text("label");
+		text::append(ui, l, &label);
+		let mut tip = text::plain(&label);
+		if let Some(n) = t.count("count") {
+			let n = thousands(n as u64);
+			text_el(ui, words, "n", &n);
+			tip = format!("{tip} · {n}");
+		}
+		ui.set_attr(b, "title", tip.clone());
+		ui.set_attr(b, "aria-label", tip);
 	}
 	ui.toggle_class(dom.tabs, "sf-hidden", tabs.is_empty());
 }

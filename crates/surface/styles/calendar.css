@@ -322,7 +322,7 @@
 		height: 30px;
 		padding: 0 10px;
 		border: 0;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		background: transparent;
 		font: 400 13px/18px var(--sans);
 		color: var(--t1);
@@ -366,17 +366,14 @@
 		height: 30px;
 		padding: 0 8px 0 10px;
 		border: 0;
-		border-radius: var(--r-ctl);
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		color: var(--t1);
 		cursor: pointer;
 		transition:
 			box-shadow 0.15s var(--ease),
 			background 0.15s var(--ease);
-		&:hover {
-			background: var(--l2);
-		}
 	}
 	.sf-date-val {
 		flex: 1;
@@ -403,12 +400,7 @@
 	}
 	&.open {
 		.sf-date-box {
-			background: transparent;
-			box-shadow:
-				inset 0 0 0 1px
-					light-dark(rgb(from var(--accent) r g b / 45%), rgb(from var(--accent) r g b / 55%)),
-				0 0 0 3px
-					light-dark(rgb(from var(--accent) r g b / 12%), rgb(from var(--accent) r g b / 18%));
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 60%);
 		}
 		.sf-date-ic {
 			color: var(--accent);

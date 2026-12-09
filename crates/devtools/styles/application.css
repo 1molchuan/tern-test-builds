@@ -121,6 +121,7 @@
 		}
 		.dt-chip {
 			padding: 0 6px;
+			/* controls-lint: allow data chip */
 			border-radius: 999px;
 			background: var(--l1);
 			color: var(--t2);

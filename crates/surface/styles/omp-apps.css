@@ -20,51 +20,44 @@
 }
 
 /* ---------- shared app controls */
-/* the kit mode segmented control (kit's base.css .mode-seg): a well with a raised thumb; plan
-   review's model picker (omp-panels.css) wears it too */
+/* the kit mode segmented control (kit's base.css .mode-seg): an outlined group, hairline
+   dividers, a flat plate under the choice; plan review's model picker (omp-panels.css) wears it
+   too */
 .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) {
 	flex: none;
 	align-self: center;
 	height: 28px;
 	gap: 0;
-	padding: 2px;
-	border-radius: 9px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	padding: 0;
+	border-radius: var(--ctl-r);
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	overflow: hidden;
 }
 .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab {
-	height: 24px;
+	height: 28px;
 	padding: 0 10px;
-	border-radius: 7px;
+	border-radius: 0;
 	font: 500 13px/1 var(--sans);
 	color: var(--t3);
+	box-shadow: none;
 	transition:
 		color 0.2s var(--ease),
-		background-color 0.2s var(--ease),
-		box-shadow 0.2s var(--ease);
+		background-color 0.2s var(--ease);
+}
+.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab + .sf-tab {
+	box-shadow: inset 1px 0 0 var(--l2);
 }
 .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab:hover {
-	color: var(--t1);
+	color: var(--t2);
 	background-color: transparent;
 	transition:
 		color 0s,
-		background-color 0.2s var(--ease),
-		box-shadow 0.2s var(--ease);
+		background-color 0.2s var(--ease);
 }
 .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab.on {
 	color: var(--t1);
-	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		0 1px 2px rgba(0, 0, 0, 0.08),
-		0 0 0 1px var(--l1);
-}
-[data-theme='dark']
-	.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
-	.sf-tab.on {
-	box-shadow:
-		0 0 0 0.5px var(--pop-edge),
-		0 1px 2px rgb(0 0 0 / 30%);
-	-stencil-rim: var(--rim);
+	background: var(--l1);
 }
 /* icon buttons (kit .icon-btn): 26px, quiet until hovered; `.set` = a toggle that is on (a
    tint, no ring) */
@@ -102,7 +95,7 @@
 	flex: none;
 	height: 22px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 12px/1 var(--sans);
 	letter-spacing: inherit;
 	color: var(--t2);
@@ -129,8 +122,7 @@
 	cursor: default;
 }
 :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
-	background: var(--chip-bg, var(--l1));
-	color: var(--t2);
+	background: var(--ctl-bg);
 }
 /* and it does not dip: nothing answers a press on it */
 :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:active {

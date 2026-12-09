@@ -552,7 +552,7 @@
 	margin: 0 -6px;
 	padding: 0 6px;
 	gap: 10px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine.sf-main > .sf-tool > .sf-tool-head > .sf-tool-ic {
 	position: absolute;
@@ -938,7 +938,7 @@
 	height: 26px;
 	padding: 0 8px;
 	gap: 6px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	white-space: pre;
 	font: 12px/1 var(--sans);
 	color: var(--t2);
@@ -1052,7 +1052,7 @@
 .sf-chat-spine [data-role='omp.hud.activity'] .sf-ck-pill {
 	height: 26px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font-size: 12px;
 }
 .sf-chat-spine .sf-col[data-role='omp.queue'],
@@ -1092,7 +1092,7 @@
 /* + is a chip among the chips */
 .sf-chat-spine .sf-attach {
 	--sf-attach: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: none;
 }
 .sf-chat-spine .sf-attach:hover {
@@ -1106,7 +1106,7 @@
 	height: 26px;
 	gap: 6px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font: 12px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t2);
@@ -1152,7 +1152,7 @@
 	height: 26px;
 	gap: 6px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	color: var(--t3);
 }
 .sf-chat-spine .sf-status[data-role='omp.composer.extras'] .sf-seg-t {
@@ -1247,7 +1247,7 @@
 	height: 26px;
 	gap: 6px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: none;
 	box-shadow: none;
 }
@@ -1500,7 +1500,7 @@
 }
 /* lists: the selection is an --l1 fill with t1 text, no accent edge */
 .sf-chat-spine .sf-list .sf-item {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .sf-item.sel,
 .sf-chat-spine .sf-list .sf-item.sel:hover,
@@ -1523,7 +1523,7 @@
 	font-weight: 600;
 	box-shadow: none;
 }
-/* panel buttons: quiet 26px, --l1 on hover; the accent one is the dock's Stop recipe */
+/* panel buttons: the panels' flat chips (omp-panels.css omp.btn) at the spine's 26px */
 .sf-chat-spine .sf-row[data-role='omp.actions'] {
 	gap: 4px;
 }
@@ -1531,40 +1531,11 @@
 	height: 26px;
 	gap: 6px;
 	padding: 0 8px;
-	border-radius: 7px;
 	font: 500 12px/1 var(--sans);
-	color: var(--t2);
-	background: none;
-	box-shadow: none;
-}
-.sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn']:hover {
-	color: var(--t1);
-	background: var(--l1);
 }
 .sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 	height: 28px;
 	padding: 0 10px;
-	border-radius: 8px;
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
-	filter: none;
-}
-.sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
-	background: var(--l2);
-	filter: none;
-}
-.sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] {
-	color: var(--bad);
-	background: none;
-	box-shadow: none;
-}
-.sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error']:hover {
-	background: rgb(from var(--sf-bad) r g b/10%);
-}
-.sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
-	background: none;
-	color: var(--t2);
 }
 
 /* ---------- overlays: flat paper panels over the pane, hairline edges, no glass */
@@ -1718,7 +1689,7 @@
 .sf-chat-spine .sf-list[data-role='omp.ask.options'] .sf-item {
 	min-height: 28px;
 	padding-left: 34px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	column-gap: 8px;
 }
 .sf-chat-spine .sf-list[data-role='omp.ask.options'] .sf-item::before,
@@ -1868,14 +1839,7 @@
 }
 .sf-chat-spine .pk-scopebtn {
 	height: 26px;
-	border-radius: 7px;
 	font: 500 12px var(--sans);
-	color: var(--t2);
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .pk-scopebtn:hover {
-	background: var(--l1);
 }
 /* scopes: a plain column beside a hairline, 28px rows */
 .sf-chat-spine .pk-scopes,
@@ -1889,19 +1853,13 @@
 	height: 28px;
 	gap: 9px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font-size: 13px;
 	color: var(--t2);
 }
 .sf-chat-spine .pk-scope.nav-row:hover {
 	background: var(--l1);
 	color: var(--t1);
-}
-.sf-chat-spine .pk-scope.nav-row.on,
-[data-theme='dark'] .sf-chat-spine .pk-scope.nav-row.on {
-	color: var(--t1);
-	background: var(--row-cur);
-	box-shadow: none;
 }
 .sf-chat-spine .pk-scope .ico {
 	width: 14px;
@@ -1938,19 +1896,21 @@
 	height: 40px;
 	padding: 0 12px;
 }
-.sf-chat-spine .pk-tabs.seg .pk-tabs-in {
+.sf-chat-spine .pk-tabs:is(.seg, .chips) .pk-tabs-in {
 	padding: 0;
 	border-radius: 0;
 	background: none;
+	box-shadow: none;
 }
 .sf-chat-spine .pk-tab,
 .sf-chat-spine .pk-tabs.seg .pk-tab {
 	position: relative;
 	height: 26px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 12px/1 var(--sans);
 	color: var(--t3);
+	box-shadow: none;
 }
 .sf-chat-spine .pk-tab:hover {
 	color: var(--t1);
@@ -1988,14 +1948,14 @@
 }
 /* rows: --l1 selection, t1 text, no gradient edge */
 .sf-chat-spine .pk-selbar {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: var(--row-cur);
 }
 .sf-chat-spine .pk-selbar::before {
 	content: none;
 }
 .sf-chat-spine .pk-row {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .pk-row:not(.grp):hover {
 	background: color-mix(in srgb, var(--l1) 50%, transparent);
@@ -2077,7 +2037,7 @@
 }
 /* confirm, states, error */
 .sf-chat-spine .pk-confirm {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: rgb(from var(--sf-bad) r g b/6%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/30%);
 }
@@ -2151,7 +2111,7 @@
 	background: none;
 }
 .sf-chat-spine .pk-pv-slot [data-role^='omp.picker.block'] {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .pk-pv-slot [data-role='omp.picker.block.focused'] {
 	background: var(--l1);
@@ -2159,31 +2119,23 @@
 .sf-chat-spine .pk-pv-slot [data-role='omp.picker.block.focused']::before {
 	content: none;
 }
-/* role strip: quiet chips, the assigned ones filled */
+/* role strip: the pickers' joined track at the spine's 24px */
 .sf-chat-spine .pk-strip {
 	box-shadow: inset 0 1px 0 var(--l2);
 }
 .sf-chat-spine .pk-schip {
-	height: 26px;
+	height: 24px;
 	padding: 0 8px;
-	border-radius: 7px;
 	font: 500 12px var(--sans);
-	color: var(--t3);
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .pk-schip.on {
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
 }
 .sf-chat-spine .pk-sheet.f-strip .pk-schip.sel {
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/70%);
 }
-/* footer: quiet buttons, the primary in the dock's Stop recipe */
+/* footer: the pickers' flat chips at the spine's 26px, the primary solid */
 .sf-chat-spine .pk-bar,
 .sf-chat-spine .sf-picker.sz-md .pk-bar {
 	height: 46px;
-	gap: 2px;
+	gap: 4px;
 	padding: 0 10px 0 10px;
 	box-shadow: inset 0 1px 0 var(--l2);
 }
@@ -2191,35 +2143,12 @@
 	height: 26px;
 	gap: 6px;
 	padding: 0 8px;
-	border-radius: 7px;
 	font: 500 12px var(--sans);
-	color: var(--t2);
 }
-.sf-chat-spine .pk-btn:hover {
-	background: var(--l1);
-	color: var(--t1);
-}
-.sf-chat-spine .pk-btn.primary,
-[data-theme='dark'] .sf-chat-spine .pk-btn.primary {
+.sf-chat-spine .pk-btn.primary {
 	height: 28px;
 	margin-left: 6px;
 	padding: 0 10px;
-	border-radius: 8px;
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
-}
-.sf-chat-spine .pk-btn.primary:hover,
-[data-theme='dark'] .sf-chat-spine .pk-btn.primary:hover {
-	background: var(--l2);
-	box-shadow: inset 0 0 0 1px var(--l3);
-}
-.sf-chat-spine .pk-btn.on {
-	color: var(--t1);
-	background: var(--l1);
-}
-.sf-chat-spine .pk-btn.danger:hover {
-	background: rgb(from var(--sf-bad) r g b/10%);
 }
 
 /* ---------- picker rails: sequences hang off a 1px --l2 rail with nodes */
@@ -2473,7 +2402,7 @@
 }
 .sf-chat-spine .sf-row[data-role='omp.hub.activity.row'] {
 	height: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font-size: 13px;
 }
 .sf-chat-spine .sf-row[data-role='omp.hub.activity.row'] > :first-child {
@@ -2493,8 +2422,8 @@
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-/* the newer dock: the same paper box round its 28px parts; Approve ▾ the raised button of the
-   style's actions, the model a bare chip like the composer's */
+/* the newer dock: the same paper box round its 28px parts; Approve ▾ the solid primary, the
+   model a bare chip like the composer's */
 .sf-chat-spine .sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body > .sf-col {
 	> .sf-row[data-role='omp.plan.dock'] {
 		--dock-pad: 8px;
@@ -2508,13 +2437,6 @@
 	}
 }
 .sf-chat-spine .sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
-	--r-ctl: 8px;
-	--a1: var(--l1);
-	--a2: var(--l1);
-	--grad-ink: var(--t1);
-	--sf-grad-face: linear-gradient(transparent, transparent);
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l3);
 	> .sf-button {
 		height: 28px;
 		padding: 0 8px 0 10px;
@@ -2525,22 +2447,13 @@
 		min-height: 28px;
 		padding: 0;
 	}
-	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
-		box-shadow: inset 1px 0 0 var(--l3);
-	}
-	/* the tint deepens a step under the pointer and while the options show */
-	> .sf-button[data-variant='primary']:hover,
-	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary']:hover,
-	> .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
-		background: var(--l2);
-	}
 }
 .sf-chat-spine .sf-menu[data-role='omp.plan.model'] {
 	> .sf-menu-trigger {
 		height: 26px;
 		gap: 6px;
 		padding: 0 6px 0 8px;
-		border-radius: 7px;
+		border-radius: var(--ctl-r);
 		font: 12px/1 var(--sans);
 		color: var(--t2);
 		background: none;
@@ -2561,7 +2474,7 @@
 	position: relative;
 	min-height: 28px;
 	padding-left: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	color: var(--t2);
 }
 .sf-chat-spine .sf-list[data-role='omp.plan.toc'] .sf-item::before {
@@ -2638,7 +2551,7 @@
 	height: 26px;
 	min-height: 26px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font: 500 12px/1 var(--sans);
 	color: var(--t2);
 	background: none;
@@ -2663,7 +2576,7 @@
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/70%);
 }
 .sf-chat-spine [data-role='omp.plan.feedback'] {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 /* login: the code in a hairline frame instead of a well; fields as tight as the spine's corners */
 .sf-chat-spine .sf-overlay[data-role='omp.overlay.login'] {
@@ -2691,7 +2604,7 @@
 	[data-role='omp.login.link'] {
 		height: 34px;
 		padding-right: 3px;
-		border-radius: 7px;
+		border-radius: var(--ctl-r);
 		> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 			height: 28px;
 			border-radius: 5px;
@@ -2699,7 +2612,7 @@
 	}
 	[data-role='omp.login.prompt'] .sf-input {
 		height: 34px;
-		border-radius: 7px;
+		border-radius: var(--ctl-r);
 	}
 }
 /* hotkeys: two-column tables over hairlines, keycaps in rings */
@@ -2763,7 +2676,7 @@
 }
 .sf-chat-spine :is(.sf-row, .sf-button)[data-role='omp.app.qbtn'] {
 	height: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine [data-role='omp.app.title'] {
 	flex: none;
@@ -2815,7 +2728,7 @@
 }
 .sf-chat-spine .sf-row[data-role^='omp.app.git.sechead'] {
 	height: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font: 550 12px/1 var(--sans);
 }
 .sf-chat-spine .sf-row[data-role='omp.app.git.sechead.on'] {
@@ -2825,7 +2738,7 @@
 }
 .sf-chat-spine .sf-list[data-role='omp.app.git.files'] .sf-item {
 	min-height: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .sf-item[data-role^='omp.app.git.file'] .sf-item-value {
 	font-size: 12px;
@@ -2846,7 +2759,7 @@
 .sf-chat-spine [data-role^='omp.app.git.summary'],
 .sf-chat-spine [data-role^='omp.app.git.body'],
 .sf-chat-spine [data-role^='omp.app.git.field'] {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine
 	[data-role$='.on']:is(
@@ -2859,7 +2772,7 @@
 }
 .sf-chat-spine .sf-row[data-role^='omp.app.git.toggle'] {
 	height: 26px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font: 500 12px/1 var(--sans);
 }
 .sf-chat-spine .sf-row[data-role^='omp.app.git.toggle.set'] {
@@ -2887,7 +2800,7 @@
 }
 .sf-chat-spine .sf-list[data-role='omp.ps.processes'] .sf-item {
 	min-height: 30px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .sf-list[data-role='omp.ps.processes'] .sf-item-label {
 	font-weight: 550;
@@ -2941,16 +2854,13 @@
 .sf-chat-spine .sf-prefs .pf-search {
 	height: 28px;
 	margin: -6px 0 -2px;
-	border-radius: 7px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-chat-spine .sf-prefs .pf-search :is(.q, .pf-field) {
 	font-size: 13px;
 }
 .sf-chat-spine .sf-prefs .pf-nav .nav-row {
 	height: 28px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font-size: 13px;
 	color: var(--t2);
 }
@@ -2962,12 +2872,6 @@
 	background: var(--l1);
 	color: var(--t1);
 }
-.sf-chat-spine .sf-prefs .pf-nav .nav-row.on,
-[data-theme='dark'] .sf-chat-spine .sf-prefs .pf-nav .nav-row.on {
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: none;
-}
 .sf-chat-spine .sf-prefs .pf-nav .nav-row .meta {
 	font-size: 12px;
 	color: var(--t4);
@@ -2978,20 +2882,6 @@
 .sf-chat-spine .sf-prefs .pf-nav .nav-head {
 	font: 500 12px/1 var(--sans);
 	color: var(--t3);
-}
-.sf-chat-spine .sf-prefs .pf-top .btn,
-[data-theme='dark'] .sf-chat-spine .sf-prefs .pf-top .btn {
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 7px;
-	font: 500 12px var(--sans);
-	color: var(--t2);
-	background: none;
-	box-shadow: none;
-}
-.sf-chat-spine .sf-prefs .pf-top .btn:hover {
-	background: var(--l1);
-	color: var(--t1);
 }
 .sf-chat-spine .sf-prefs .pf-doc {
 	max-width: 920px;
@@ -3066,7 +2956,7 @@
 }
 .sf-chat-spine .sf-prefs .pf-row.focus,
 .sf-chat-spine .sf-prefs .pf-rows > .pf-row.focus:not(:first-child) {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
@@ -3075,13 +2965,12 @@
 	color: var(--t1);
 }
 .sf-chat-spine .sf-prefs .pf-sec.focus > .pf-rows {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-chat-spine .sf-prefs .pf-reset {
 	height: 26px;
-	border-radius: 7px;
 }
 .sf-chat-spine .sf-prefs .pf-lbl mark {
 	background: none;
@@ -3089,87 +2978,20 @@
 	font-weight: 600;
 	box-shadow: inset 0 -1px 0 var(--accent);
 }
-/* controls: hairline fields, 28px buttons, underline segments */
-.sf-chat-spine .sf-prefs .btn,
-[data-theme='dark'] .sf-chat-spine .sf-prefs .btn {
+/* controls: the kit's flat chips, wells and outlined segments at the spine's metrics */
+.sf-chat-spine .sf-prefs .btn {
 	height: 28px;
 	padding: 0 10px;
-	border-radius: 7px;
 	font: 500 13px var(--sans);
-	color: var(--t2);
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .sf-prefs .btn:hover {
-	background: var(--l1);
-	color: var(--t1);
-}
-.sf-chat-spine .sf-prefs .btn.on {
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
 }
 .sf-chat-spine .sf-prefs .pf-in {
 	height: 28px;
-	border-radius: 7px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
 	font-size: 13px;
-}
-.sf-chat-spine .sf-prefs .pf-in.editing {
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
-}
-.sf-chat-spine .sf-prefs .pf-area {
-	border-radius: 8px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .sf-prefs .pf-step {
-	height: 28px;
-	border-radius: 7px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .sf-prefs .pf-step button {
-	height: 28px;
-	border-radius: 7px;
-}
-.sf-chat-spine .sf-prefs .pf-seg {
-	gap: 2px;
-	padding: 0;
-	border-radius: 0;
-	background: none;
-	box-shadow: inset 0 -1px 0 var(--l2);
-}
-.sf-chat-spine .sf-prefs .pf-seg button {
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 7px 7px 0 0;
-	font: 500 12px var(--sans);
-	color: var(--t3);
-}
-.sf-chat-spine .sf-prefs .pf-seg button:hover {
-	color: var(--t1);
-	background: var(--l1);
-}
-.sf-chat-spine .sf-prefs .pf-seg button.on,
-[data-theme='dark'] .sf-chat-spine .sf-prefs .pf-seg button.on {
-	color: var(--t1);
-	background: none;
-	box-shadow: inset 0 -1px 0 var(--accent);
 }
 .sf-chat-spine .sf-prefs .pf-chip {
 	height: 26px;
 	padding: 0 9px;
-	border-radius: 7px;
 	font-size: 12px;
-	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine .sf-prefs .pf-chip.on {
-	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
 }
 .sf-chat-spine .sf-prefs .pf-chip.sel,
 .sf-chat-spine .sf-prefs .pf-oi.sel {
@@ -3184,7 +3006,7 @@
 }
 .sf-chat-spine .sf-prefs .pf-oi {
 	min-height: 30px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 .sf-chat-spine .sf-prefs .pf-oi .n {
@@ -3207,7 +3029,7 @@
 }
 .sf-chat-spine .sf-prefs .pf-item {
 	height: 28px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .sf-prefs .pf-item > .ico {
 	color: var(--t3);
@@ -3218,7 +3040,7 @@
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-chat-spine .sf-prefs .pf-part-h {
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 }
 .sf-chat-spine .sf-prefs .pf-none-ic {
 	background: var(--sp-node, var(--tv-bg, var(--panel)));

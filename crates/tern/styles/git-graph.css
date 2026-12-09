@@ -69,20 +69,20 @@
 /* ---------- search */
 .kg-find {
 	display: flex;
+	align-self: stretch;
 	align-items: center;
-	align-self: flex-start;
 	gap: 6px;
 	flex: none;
-	height: 30px;
+	height: 28px;
 	margin: 8px 10px 4px;
 	padding: 0 10px;
-	border-radius: 9px;
-	background: var(--l1);
+	border-radius: var(--ctl-r);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
 	font: 13px var(--sans);
-	color: var(--t2);
+	color: var(--t3);
 	&:hover {
-		background: var(--l2);
-		color: var(--t1);
+		color: var(--t2);
 	}
 	.ico {
 		width: 13px;
@@ -97,14 +97,12 @@
 	flex: none;
 	align-items: center;
 	gap: 4px;
-	height: 30px;
+	height: 28px;
 	margin: 8px 10px 4px;
 	padding: 0 4px 0 10px;
-	border-radius: 9px;
-	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.03);
+	border-radius: var(--ctl-r);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
 	transition: box-shadow 0.15s var(--ease);
 	/* opened from the keyboard (/ or ⌘F): in place, no arrival */
 	.kg.searching & {
@@ -114,7 +112,7 @@
 .kg-search {
 	/* focused the moment it opens: an accent hairline, no glow */
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		transition: box-shadow 0s;
 	}
 	> .ico {
@@ -503,6 +501,7 @@
 	white-space: nowrap;
 	color: var(--t1);
 	background: rgb(from var(--lc) r g b/10%);
+	/* controls-lint: allow ref data chip in the graph */
 	box-shadow: inset 0 0 0 1px rgb(from var(--lc) r g b/26%);
 	transition:
 		background-color 0.15s var(--ease),
@@ -577,6 +576,7 @@
 	&.rm {
 		color: var(--t2);
 		background: var(--chip-bg);
+		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&:hover {
 			background: var(--l2);
@@ -588,6 +588,7 @@
 	}
 	&.tg {
 		background: rgb(from var(--tg) r g b/10%);
+		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px rgb(from var(--tg) r g b/30%);
 		&:hover {
 			background: rgb(from var(--tg) r g b/17%);
@@ -601,6 +602,7 @@
 	&.wt {
 		color: var(--live);
 		background: rgb(from var(--live) r g b/10%);
+		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b/30%);
 		&:hover {
 			background: rgb(from var(--live) r g b/17%);
@@ -622,6 +624,7 @@
 		font: 500 11px/1 var(--sans);
 		color: var(--t2);
 		background: var(--chip-bg);
+		/* controls-lint: allow ref data chip in the graph */
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&:hover {
 			color: var(--t1);

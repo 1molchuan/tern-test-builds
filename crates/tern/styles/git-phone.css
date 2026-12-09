@@ -13,8 +13,6 @@ html.tn-phone {
 	--kp-bg: var(--tv-bg);
 	--kp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 33, 41, 0.86));
 	--kp-face: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
-	--kp-white: var(--tp-primary-bg);
-	--kp-white-ink: var(--tp-primary-fg);
 
 	/* ---------- pages: Changes (the inspector) over the history, the diff over both */
 	.gb-center {
@@ -64,9 +62,9 @@ html.tn-phone {
 			align-items: center;
 			gap: 8px;
 			padding: 0 14px;
-			border-radius: 20px;
-			background: var(--kp-face);
-			box-shadow: inset 0 0 0 1px var(--l1);
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			color: var(--t3);
 			.ico {
 				flex: none;
@@ -89,12 +87,10 @@ html.tn-phone {
 		}
 		.kp-mode-seg .ki-seg {
 			height: 40px;
-			padding: 3px;
-			border-radius: 20px;
+			border-radius: var(--ctl-r-touch);
 			button {
 				width: 44px;
-				height: 34px;
-				border-radius: 17px;
+				height: 100%;
 				.ico {
 					width: 16px;
 					height: 16px;
@@ -107,8 +103,12 @@ html.tn-phone {
 			height: 44px;
 			display: grid;
 			place-items: center;
-			border-radius: 22px;
+			border-radius: var(--ctl-r-touch);
+			background: none;
 			color: var(--t2);
+			&:active {
+				background: var(--l1);
+			}
 			.ico {
 				width: 18px;
 				height: 18px;
@@ -143,22 +143,25 @@ html.tn-phone {
 			gap: 8px;
 			.btn.sm.kp-pill,
 			.kp-pill {
-				height: 36px;
+				height: 32px;
 				padding: 0 14px;
 				gap: 6px;
-				border-radius: 18px;
+				border-radius: var(--ctl-r-touch);
 				font: 500 14px/1 var(--sans);
 				.ico {
 					width: 14px;
 					height: 14px;
 				}
 			}
+			/* AI stage helps the tinted Stage all: the neutral chip with its sparkle */
 			.kp-pill.ai {
 				display: inline-flex;
 				align-items: center;
-				color: var(--accent-ink);
-				background-color: rgb(from var(--accent) r g b/12%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
+				color: var(--t1);
+				background-color: var(--ctl-bg);
+				&:active {
+					background-color: var(--ctl-bg-press);
+				}
 				&[disabled] {
 					opacity: 0.5;
 				}
@@ -313,9 +316,8 @@ html.tn-phone {
 				height: 30px;
 				display: grid;
 				place-items: center;
-				border-radius: 15px;
+				border-radius: var(--ctl-r-touch);
 				color: var(--t2);
-				box-shadow: inset 0 0 0 1.5px var(--l3);
 				.ico {
 					width: 15px;
 					height: 15px;
@@ -324,8 +326,6 @@ html.tn-phone {
 			}
 			&.un .kp-sc {
 				color: var(--ok-ink);
-				background: rgb(from var(--ok) r g b/12%);
-				box-shadow: inset 0 0 0 1.5px rgb(from var(--ok) r g b/45%);
 			}
 		}
 		/* swipes: the actions lie under the row */
@@ -419,7 +419,7 @@ html.tn-phone {
 		margin-top: 18px;
 	}
 
-	/* the white primary pill and a quiet text button (Changes and the diff) */
+	/* the solid primary and a quiet text button (Changes and the diff) */
 	.kp-primary {
 		display: inline-flex;
 		align-items: center;
@@ -428,9 +428,9 @@ html.tn-phone {
 		height: 44px;
 		min-width: 120px;
 		padding: 0 20px;
-		border-radius: 22px;
-		background-color: var(--kp-white);
-		color: var(--kp-white-ink);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--accent-fill);
+		color: #fff;
 		font: 600 15px/1 var(--sans);
 		white-space: nowrap;
 		.ico {
@@ -443,10 +443,18 @@ html.tn-phone {
 			color: var(--t3);
 		}
 	}
+	/* the diff bar's Stage / Unstage is constructive: the tint chip, not the solid primary */
+	.kp-thumb .kp-primary {
+		background-color: rgb(from var(--accent) r g b/14%);
+		color: var(--accent-ink);
+		&:active {
+			background-color: rgb(from var(--accent) r g b/24%);
+		}
+	}
 	.kp-quiet {
 		height: 44px;
 		padding: 0 14px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		font: 500 15px/1 var(--sans);
 		color: var(--t2);
 		&.bad {
@@ -522,17 +530,10 @@ html.tn-phone {
 				padding: 8px 6px 0 8px;
 			}
 			.ki-cm-t {
-				height: 36px;
-				padding: 0 12px;
-				border-radius: 18px;
-				font-size: 14px;
-				background-color: var(--kp-face);
-				box-shadow: inset 0 0 0 1px var(--l2);
-				&.on {
-					color: var(--accent-ink);
-					background-color: rgb(from var(--accent) r g b/12%);
-					box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
-				}
+				height: 40px;
+				padding: 0 14px;
+				border-radius: var(--ctl-r-touch);
+				font: 500 15px/1 var(--sans);
 			}
 			.ki-split {
 				margin-left: auto;
@@ -540,18 +541,18 @@ html.tn-phone {
 					height: 40px;
 					font-size: 15px;
 					font-weight: 600;
-					background-color: var(--kp-white);
-					color: var(--kp-white-ink);
+					background-color: var(--accent-fill);
+					color: #fff;
 					box-shadow: none;
 				}
 				.ki-commit {
 					padding: 0 12px 0 16px;
-					border-radius: 20px 0 0 20px;
+					border-radius: var(--ctl-r-touch) 0 0 var(--ctl-r-touch);
 				}
 				.ki-chev {
 					width: 40px;
-					border-radius: 0 20px 20px 0;
-					box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.18);
+					border-radius: 0 var(--ctl-r-touch) var(--ctl-r-touch) 0;
+					box-shadow: inset 1px 0 0 rgb(255 255 255/22%);
 				}
 				&:has(> .ki-chev[hidden]) .ki-commit {
 					padding: 0 16px;
@@ -623,10 +624,12 @@ html.tn-phone {
 			gap: 4px;
 			height: 52px;
 			padding: 0 6px 0 4px;
-			border-radius: 26px;
+			border-radius: 12px;
 			background: var(--kp-glass);
 			-webkit-backdrop-filter: blur(24px) saturate(180%);
+			/* controls-lint: allow folded composer is a floating bar */
 			backdrop-filter: blur(24px) saturate(180%);
+			/* controls-lint: allow folded composer is a floating bar */
 			box-shadow:
 				inset 0 0 0 1px var(--l2),
 				inset 0 1px 0 var(--glass-hi),
@@ -635,10 +638,12 @@ html.tn-phone {
 		.kp-cm-open {
 			flex: 1;
 			min-width: 0;
-			height: 44px;
+			height: 40px;
 			padding: 0 12px;
 			text-align: left;
-			border-radius: 22px;
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 		}
 		.kp-cm-text {
 			display: block;
@@ -657,7 +662,10 @@ html.tn-phone {
 			height: 44px;
 			display: grid;
 			place-items: center;
-			border-radius: 22px;
+			border-radius: var(--ctl-r-touch);
+			&:active {
+				background: var(--l1);
+			}
 			color: var(--accent-ink);
 			.ico {
 				width: 18px;
@@ -671,9 +679,9 @@ html.tn-phone {
 			display: inline-flex;
 			align-items: center;
 			gap: 6px;
-			border-radius: 20px;
-			background-color: var(--kp-white);
-			color: var(--kp-white-ink);
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--accent-fill);
+			color: #fff;
 			font: 600 15px/1 var(--sans);
 			white-space: nowrap;
 			.ki-spin {
@@ -711,38 +719,27 @@ html.tn-phone {
 			min-width: 0;
 		}
 		.kd-sides {
-			height: 36px;
-			padding: 3px;
-			border-radius: 18px;
+			height: 32px;
+			border-radius: var(--ctl-r-touch);
 			button {
-				height: 30px;
+				height: 100%;
 				padding: 0 13px;
-				border-radius: 15px;
 				font-size: 14px;
 			}
 			&.locked button:not(.on) {
 				color: var(--t4);
-			}
-			/* the thumb sits in the phone's 3px inset, as round as the buttons */
-			.mthumb {
-				top: 3px;
-				bottom: 3px;
-				left: 3px;
-				width: calc((100% - 6px) / var(--n));
-				border-radius: 15px;
 			}
 		}
 		.kp-mode {
 			display: inline-flex;
 			align-items: center;
 			gap: 6px;
-			height: 34px;
+			height: 32px;
 			padding: 0 10px 0 14px;
-			border-radius: 17px;
+			border-radius: var(--ctl-r-touch);
 			font: 500 14px/1 var(--sans);
 			color: var(--accent-ink);
 			background-color: rgb(from var(--accent) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/28%);
 			.ico {
 				width: 13px;
 				height: 13px;
@@ -760,7 +757,7 @@ html.tn-phone {
 			height: 44px;
 			display: grid;
 			place-items: center;
-			border-radius: 22px;
+			border-radius: var(--ctl-r-touch);
 			color: var(--t2);
 			.ico {
 				width: 18px;
@@ -817,18 +814,16 @@ html.tn-phone {
 			gap: 2px;
 		}
 		.kp-hb {
-			height: 36px;
+			height: 32px;
 			padding: 0 14px;
-			border-radius: 18px;
+			border-radius: var(--ctl-r-touch);
 			font: 500 14px/1 var(--sans);
 			color: var(--accent-ink);
 			background-color: rgb(from var(--accent) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
 			&.bad {
 				padding: 0 10px;
 				color: var(--bad-ink);
-				background-color: transparent;
-				box-shadow: none;
+				background-color: rgb(from var(--bad) r g b/12%);
 			}
 		}
 		.kd-r.hk .kd-hacts {
@@ -858,14 +853,41 @@ html.tn-phone {
 		.kd-r.del .kd-pm {
 			background: rgb(from var(--bad) r g b/16%);
 		}
-		.kd-r.pk .kd-pm {
-			font-size: 0;
-			color: #fff;
-			background: var(--accent-fill);
-			border-radius: 11px;
-			&::after {
-				content: '✓';
-				font-size: 12px;
+		/* a picked line keeps its diff tint: a 2px accent gutter and a check in the sign's place */
+		.kd-r.pk {
+			&::before {
+				width: 2px;
+			}
+			&.add,
+			&.add .kd-h {
+				background: color-mix(in oklab, var(--kd-add) light-dark(14%, 16%), var(--kd-base));
+			}
+			&.add .kd-g {
+				background: color-mix(in oklab, var(--kd-add) light-dark(18%, 20%), var(--kd-base));
+			}
+			&.add:not(.wc) .kd-g {
+				color: var(--ok-ink);
+			}
+			&.del,
+			&.del .kd-h {
+				background: color-mix(in oklab, var(--kd-del) light-dark(12%, 15%), var(--kd-base));
+			}
+			&.del .kd-g {
+				background: color-mix(in oklab, var(--kd-del) light-dark(16%, 19%), var(--kd-base));
+			}
+			&.del:not(.wc) .kd-g {
+				color: var(--bad-ink);
+			}
+			&.wc .kd-pm {
+				color: transparent;
+			}
+			.kd-pm {
+				font-size: 0;
+				color: var(--accent-ink);
+				&::after {
+					content: '✓';
+					font: 600 14px/1 var(--sans);
+				}
 			}
 		}
 		/* no minimap here: the rows show their own scroll indicator */
@@ -874,7 +896,7 @@ html.tn-phone {
 			scrollbar-width: auto;
 		}
 
-		/* the thumb bar: change stepping and the white Stage file pill, or the pick's bar */
+		/* the thumb bar: change stepping and the tinted Stage file chip, or the pick's bar */
 		.kd-foot {
 			left: var(--ph-bar-inset);
 			right: var(--ph-bar-inset);
@@ -890,10 +912,12 @@ html.tn-phone {
 			gap: 2px;
 			height: var(--ph-bar-h);
 			padding: 0 6px;
-			border-radius: var(--ph-bar-r);
+			/* concentric with the 8px Stage file button, 6px in */
+			border-radius: calc(var(--ctl-r-touch) + 6px);
 			/* the phone's one floating bar (phone.css --ph-bar-*) */
 			background: var(--ph-bar-bg);
 			-webkit-backdrop-filter: var(--ph-bar-filter);
+			/* controls-lint: allow floating thumb bar shape */
 			backdrop-filter: var(--ph-bar-filter);
 			box-shadow: var(--ph-bar-shadow);
 			-stencil-rim: var(--rim);
@@ -913,8 +937,11 @@ html.tn-phone {
 			height: 44px;
 			display: grid;
 			place-items: center;
-			border-radius: 22px;
-			color: var(--t1);
+			border-radius: var(--ctl-r-touch);
+			color: var(--t2);
+			&:active {
+				background: var(--l1);
+			}
 			.ico {
 				width: 18px;
 				height: 18px;
@@ -1035,9 +1062,9 @@ html.tn-phone {
 		.kp-ai-in {
 			min-height: 96px;
 			padding: 12px 14px;
-			border-radius: 14px;
-			background: var(--kp-face);
-			box-shadow: inset 0 0 0 1px var(--l2);
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			font: 400 16px/22px var(--sans);
 			color: var(--t1);
 		}
@@ -1058,9 +1085,9 @@ html.tn-phone {
 			align-items: center;
 			gap: 8px;
 			padding: 0 14px;
-			border-radius: 20px;
-			background: var(--kp-face);
-			box-shadow: inset 0 0 0 1px var(--l1);
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			color: var(--t3);
 			.ico {
 				width: 15px;
@@ -1080,16 +1107,11 @@ html.tn-phone {
 		.seg.mode-seg.kp-seg {
 			height: 40px;
 			margin-right: 0;
-			padding: 3px;
-			border-radius: 20px;
+			border-radius: var(--ctl-r-touch);
 			button {
-				height: 34px;
+				height: 100%;
 				padding: 0 10px;
-				border-radius: 17px;
 				font-size: 14px;
-			}
-			.mthumb {
-				border-radius: 17px;
 			}
 		}
 		.ps-row.ps-ctl:has(> .kp-seg) {
@@ -1119,9 +1141,9 @@ html.tn-phone {
 	}
 	.ki-wip .ki-ai .kp-pill {
 		flex: none;
-		height: 36px;
+		height: 32px;
 		padding: 0 14px;
-		border-radius: 18px;
+		border-radius: var(--ctl-r-touch);
 		font: 500 14px/1 var(--sans);
 		color: var(--accent-ink);
 		background-color: rgb(from var(--accent) r g b/12%);

@@ -45,11 +45,16 @@ html.tn-phone {
 			min-width: 0;
 			height: 36px;
 			padding: 0 10px;
-			border-radius: 10px;
+			border-radius: var(--ctl-r-touch);
 			border: 0;
-			background-color: var(--l1);
+			background-color: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
+			outline: none;
 			font: 400 var(--tp-text, 15px) / 20px var(--sans);
 			color: var(--t1);
+			&:focus {
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			}
 		}
 		.tb-find-n {
 			flex: none;
@@ -60,13 +65,19 @@ html.tn-phone {
 				display: none;
 			}
 		}
+		/* Done: the accent word, no shape */
 		.tb-find-done {
 			flex: none;
 			height: var(--tp-ctl, 44px);
 			padding: 0 10px;
-			border-radius: 12px;
-			font: 550 var(--tp-text, 15px) / 1 var(--sans);
-			color: var(--accent);
+			background: none;
+			font: 600 var(--tp-text, 15px) / 1 var(--sans);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
+			&:active {
+				background: none;
+				opacity: 0.5;
+			}
 		}
 
 		/* ---------- the scroller, the header */
@@ -185,14 +196,19 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- the pill's `+`: an icon, not one of the end's white pills */
+	/* ---------- the pill's `+`: a bare glyph, not the end's primary */
 	.ed.touch .ed-ph-end > button.ed-tb-add {
 		width: 40px;
+		height: 40px;
+		margin-right: 0;
 		padding: 0;
 		justify-content: center;
 		color: var(--t2);
 		background-color: transparent;
-		box-shadow: none;
+		&:active {
+			background-color: var(--l1);
+			transform: none;
+		}
 		.ico {
 			width: 20px;
 			height: 20px;
@@ -225,9 +241,12 @@ html.tn-phone {
 		justify-content: center;
 		width: var(--tp-ctl, 44px);
 		height: var(--tp-ctl, 44px);
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		background-color: transparent;
-		color: var(--t1);
+		color: var(--t2);
+		&:active {
+			background-color: var(--l1);
+		}
 		.ico {
 			width: 20px;
 			height: 20px;
@@ -236,17 +255,18 @@ html.tn-phone {
 			color: var(--t4);
 		}
 	}
+	/* a column's field: a well holding its label over the value */
 	.fo-field {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
 		/* the text field takes the foot's 12px as its own: a taller target */
-		padding: 10px 16px 0;
-		border-radius: 14px;
-		background-color: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		padding: 10px 14px 0;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		&:focus-within {
-			box-shadow: inset 0 0 0 1.5px var(--accent);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 	}
 	.fo-field-l {

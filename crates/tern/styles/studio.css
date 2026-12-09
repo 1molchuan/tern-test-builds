@@ -17,8 +17,8 @@
    stage.rs): the fill flows to a new tab as a liquid .tb-pill, panes slide in
    and give way. Overlays (the ⌘K palette and pickers, omp's picker
    sheets, popovers and panels) speak the same language: the theme's
-   glass, the search a soft pill, the selection the active
-   tab's tinted pill (no edge bar), controls and tags as pills. The inbox,
+   glass, the search a well, the selection the active
+   tab's tinted pill (no edge bar), controls as flat chips, tags as pills. The inbox,
    peek, rename, kit menus and the hosts popover and dialog follow; the
    theme picker (its live preview must read untinted) and the find bar
    (quiet over terminal content) keep the plain look. */
@@ -191,6 +191,7 @@ html.lay-studio {
 			inset 0 1px 0 var(--glass-hi);
 	}
 	.tb-pill {
+		/* controls-lint: allow layout tab shape */
 		border-radius: 999px;
 		/* the open tab's ring, traced off the liquid shape in flight */
 		filter: drop-shadow(0 0 0.5px var(--l1));
@@ -272,46 +273,6 @@ html.lay-studio {
 		transition:
 			background-color 0.4s var(--ease),
 			color 0.4s var(--ease);
-	}
-}
-
-/* ---------- file blocks: the toolbar's location in the soft --l1 pill,
-   the mode control and chips as the active tab's tinted pills */
-html.lay-studio {
-	.tn-pane.file {
-		.ed-bar {
-			gap: 6px;
-		}
-		.ed-loc {
-			background: var(--l1);
-			border-radius: 999px;
-			padding: 0 6px;
-		}
-		.ed-crumb {
-			border-radius: 999px;
-		}
-		.ed-loc-in {
-			border-radius: 999px;
-		}
-		.ed-modes .seg {
-			border-radius: 999px;
-			background: none;
-			box-shadow: inset 0 0 0 1px var(--l2);
-			.mthumb {
-				border-radius: 999px;
-				background: var(--row-cur);
-				box-shadow: none;
-			}
-		}
-	}
-	.tn-pane.file {
-		.ed-modes .seg button {
-			border-radius: 999px;
-		}
-		.ed-mode-t .icon-btn {
-			border-radius: 999px;
-			box-shadow: inset 0 0 0 1px var(--l2);
-		}
 	}
 }
 
@@ -413,7 +374,7 @@ html.lay-studio.tabs-v {
 	}
 }
 
-/* the foot: a gear for Preferences, then the filter as a soft pill */
+/* the foot: a gear for Preferences, then the filter as a well */
 html.lay-studio {
 	.tn-vt-find {
 		height: 28px;
@@ -458,8 +419,9 @@ html.lay-studio {
 	}
 	.tn-vt-q {
 		padding: 0 10px;
-		border-radius: 999px;
-		background: var(--l1);
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 	}
 }
 /* under them the inbox bell (inbox.rs foot_badge): the column's head row,
@@ -487,7 +449,7 @@ html.lay-studio.tabs-v {
 }
 
 /* ---------- overlays: the theme's glass (the house floating material,
-   themes.css: nothing here repaints it), pills, tinted selection */
+   themes.css: nothing here repaints it), tinted selection */
 html.lay-studio {
 	.tn-cmdk,
 	.pk-sheet,
@@ -503,31 +465,21 @@ html.lay-studio {
 	}
 }
 
-/* the selection: the active tab's pill, tinted with the theme */
+/* the selection: rows tinted with the theme */
 html.lay-studio {
 	.pk-selbar,
 	.tn-cmdk .ck-item[aria-selected='true'],
 	.sf-ov-card .sf-item.sel,
 	.sf-ov-card .sf-list .sf-item.sel:hover,
 	.pk-scope.nav-row.on,
-	.pk-tabs .pk-tab.on,
-	.pk-tabs.seg .pk-tab.on,
-	.tn-pl-scope[aria-selected='true'],
-	.pk-btn.primary,
-	.pk-btn.primary:hover,
-	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'],
 	.sf-list[data-role='omp.plan.options'] .sf-item:first-child,
 	.tn-ib-row[aria-selected='true'],
 	.pop .mi.sel,
-	.tn-hd-foot .btn:not(.quiet),
-	.tn-hd-foot .btn:not(.quiet):hover,
 	.tp-card.sel .tp-label,
 	.tp-blk.sel .tp-bh {
 		color: var(--t1);
 		background: var(--row-cur);
-		box-shadow:
-			inset 0 0 0 1px var(--l1),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.pk-selbar::before,
 	.tn-cmdk .ck-item[aria-selected='true']::before,
@@ -547,11 +499,11 @@ html.lay-studio {
 	.tn-hd-peer {
 		border-radius: 10px;
 	}
-	/* peek: the selected tab's label is the pill, its thumbnail ringed
+	/* peek: the selected tab's label is a flat 4px plate, its thumbnail ringed
 	   quietly; a selected block's title row is tinted the same way */
 	.tp-label {
 		padding: 0 8px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-sm);
 	}
 	.tp-card.sel .tp-thumb,
 	.tp-card.sel:hover .tp-thumb,
@@ -563,18 +515,16 @@ html.lay-studio {
 				light-dark(rgb(from var(--tv-sel-a) r g b/18%), rgb(from var(--tv-sel-a) r g b/9%)),
 			var(--tp-drop);
 	}
-	/* inputs: soft pills */
+	/* inputs: wells */
 	.tn-rename-in {
 		height: 32px;
-		padding: 0 14px;
-		border-radius: 999px;
-		background: var(--l1);
-		box-shadow: none;
+		padding: 0 12px;
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 	}
 	.tn-rename-in:focus {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 	}
 	/* Immediate targeting; only the departure fades. */
 	.pk-row,
@@ -591,16 +541,14 @@ html.lay-studio {
 	.pk-row.sel:not(.grp):hover {
 		background-color: transparent;
 	}
-	/* keyboard focus in another part of a sheet keeps its ring over the pill */
+	/* keyboard focus in another part of a sheet keeps its ring over the selection */
 	.pk-sheet.f-tabs .pk-tab.on,
 	.pk-sheet.f-scopes .pk-scope.nav-row.on {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 }
 
-/* heads: the pane header's glyph and title, then the search as a soft pill */
+/* heads: the pane header's glyph and title, then the search as a well */
 html.lay-studio {
 	.pk-head {
 		height: 52px;
@@ -614,17 +562,17 @@ html.lay-studio {
 	.pk-search {
 		height: 32px;
 		margin-left: 4px;
-		padding: 0 14px;
-		border-radius: 999px;
-		background: var(--l1);
-		box-shadow: none;
+		padding: 0 12px;
+		border-radius: var(--ctl-r);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		font-size: 14px;
 	}
 	.sf-picker.no-title .pk-search {
 		margin-left: 4px;
-		padding: 0 14px;
+		padding: 0 12px;
 	}
-	/* a scope bar's pill is the search's pill already */
+	/* a scope bar's well is the search's well already */
 	.sf-picker .pk-sb-pill .pk-search {
 		height: auto;
 		margin: 0;
@@ -637,20 +585,6 @@ html.lay-studio {
 		margin-left: 4px;
 	}
 	.tn-cmdk {
-		.ck-top {
-			height: 52px;
-			padding: 0 10px;
-			> .ico {
-				display: none;
-			}
-			input {
-				height: 32px;
-				padding: 0 14px;
-				border-radius: 999px;
-				background: var(--l1);
-				font-size: 14px;
-			}
-		}
 		.ck-ic {
 			width: 20px;
 			background: none;
@@ -671,49 +605,13 @@ html.lay-studio {
 	}
 }
 
-/* controls and tags: pills */
+/* tags stay pills (data chips); the controls keep the kit's flat chips and joined tracks */
 html.lay-studio {
-	.pk-tab,
-	.pk-btn,
-	.pk-schip,
-	.pk-scopebtn,
 	.pk-badge,
 	.pk-chip,
-	.pk-pv-slot .sf-badge,
-	.tn-hd-foot .btn,
-	.tn-ib-clear,
-	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
+	.pk-pv-slot .sf-badge {
+		/* controls-lint: allow data tags */
 		border-radius: 999px;
-	}
-	.pk-tabs.seg .pk-tabs-in {
-		padding: 0;
-		background: none;
-	}
-	.pk-tab {
-		height: 28px;
-		padding: 0 12px;
-	}
-	.pk-btn {
-		height: 28px;
-		padding: 0 10px;
-		&.primary {
-			height: 30px;
-			padding: 0 14px;
-		}
-	}
-	.pk-badge,
-	.pk-chip {
 		padding: 0 7px;
-	}
-	/* the hero action is the same tinted pill as every primary here, not the brand gradient */
-	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
-		&:hover {
-			filter: none;
-			background-color: var(--l3);
-		}
-		.sf-kbd .kbd {
-			color: var(--t2);
-			background: var(--l1);
-		}
 	}
 }

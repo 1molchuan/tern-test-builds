@@ -28,6 +28,7 @@
 		height: 34px;
 		max-width: 280px;
 		padding: 0 12px 0 10px;
+		/* controls-lint: allow non-interactive swipe indicator */
 		border-radius: 999px;
 		font-size: 13px;
 		font-weight: 500;
@@ -35,6 +36,7 @@
 		color: var(--t2);
 		background: var(--pop-bg);
 		-webkit-backdrop-filter: var(--pop-filter);
+		/* controls-lint: allow non-interactive swipe indicator glass */
 		backdrop-filter: var(--pop-filter);
 		/* the app's float shadow under a ring that takes the accent once
 		   lifting would switch (same list both ways, so it fades) */

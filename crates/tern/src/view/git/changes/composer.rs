@@ -393,6 +393,10 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 		tr!("git.changes_composer.commit_count", count = s.staged)
 	};
 	ui.set_text(r.label, &label);
+	// The solid primary is for committing; asking for a message is a flat chip.
+	let commits = !s.generate && !s.by_commit;
+	ui.toggle_class(r.commit, "accent", commits);
+	ui.toggle_class(r.chev, "accent", commits);
 	// Its menu commits; generating a message has no options.
 	ui.set_attr(r.chev, "hidden", s.generate);
 	ui.toggle_class(r.commit, "busy", s.busy || s.by_commit);
@@ -521,11 +525,11 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 				</button>
 				<span class="grow"/>
 				<div class="ki-split">
-					<button ref=commit class="btn sm ki-commit" title={commit_title()}
+					<button ref=commit class="btn sm accent ki-commit" title={commit_title()}
 						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
 						<span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span><span class="kbd">{keymap::chord_label("cmd+enter")}</span>
 					</button>
-					<button ref=chev class="btn sm ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
+					<button ref=chev class="btn sm accent ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
 						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
 				</div>
 			</div>

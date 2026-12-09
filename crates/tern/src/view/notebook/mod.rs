@@ -396,7 +396,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 				<span ref=kind class="nb-kind"/>
 				<button ref=chip class="nb-chip" aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev| kernel::chip_menu(app, id, ev)}>
-					<span class="nb-chip-dot"/><span ref=label/>
+					<i:app-python/><span ref=label class="nb-chip-l"/><span class="nb-chip-dot"/>
 				</button>
 				<span class="nb-div nb-x"/>
 				<button ref=contents class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
@@ -413,9 +413,6 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		</div>
 	);
 	stencil_kit::Toolbar::attach(ui, bar.root);
-	let chip_label = stencil_kit::Chip::default()
-		.class("nb-chip-l")
-		.mount(ui, bar.label);
 	for (node, chord) in [
 		(bar.insert, NotebookChord::InsertBelow),
 		(bar.cut, NotebookChord::Cut),
@@ -543,7 +540,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		run_btn: bar.run,
 		stop_btn: bar.stop,
 		chip: bar.chip,
-		chip_label: chip_label.label,
+		chip_label: bar.label,
 		sheet_toggles: [bar.contents, bar.props, bar.vars, bar.help],
 		scroll: r.scroll,
 		list: r.list,

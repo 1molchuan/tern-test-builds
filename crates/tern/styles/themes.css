@@ -192,12 +192,11 @@ html.tn-themed {
 	--row-cur: light-dark(var(--l2), var(--l3));
 }
 
-/* The brand gradient marks the hero things alone (the app's primary button, the marks, the
-   assistant's spine, the git avatar); routine form primaries are the plain accent fill under
-   white (their own sheets). Text-bearing gradients retain their hue stops; a theme whose stops
-   cannot share readable ink gets a neutral face inside a gradient rim. */
+/* The brand gradient marks the brand things alone (the marks, the assistant's spine, the git
+   avatar); every primary button, the hero one included, is the kit's flat accent fill under
+   white. Text-bearing gradients retain their hue stops; a theme whose stops cannot share readable
+   ink gets a neutral face inside a gradient rim. */
 html.tn-themed {
-	.btn.accent:not(.sent),
 	.pf-mark,
 	.me,
 	.tn-signin-mark.brand,
@@ -210,17 +209,8 @@ html.tn-themed {
 			var(--grad) border-box;
 	}
 }
-/* A primary inside a button group keeps its size and the group's seams: no
-   border; the group's own sheet (surface buttons.css) lays this face inside
-   each segment's gradient. */
-html.tn-themed {
-	--sf-grad-face: var(--tn-grad-face);
-	.sf-buttons > .sf-button[data-variant='primary'] {
-		border: 0;
-	}
-}
-/* Studio primary controls deliberately use a neutral tinted pill instead
-   of the gradient face; keep their foreground paired with that surface. */
+/* Studio primary controls deliberately use the selection's tint instead of
+   the accent fill; keep their foreground paired with that surface. */
 html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 	color: var(--t1);
 	border-color: transparent;

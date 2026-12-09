@@ -736,6 +736,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		height: 24px;
 		padding: 0;
 		border: 0;
+		/* controls-lint: allow desktop icon-only circle in a floating bar */
 		border-radius: 999px;
 		color: var(--t2);
 		background: transparent;
@@ -1015,13 +1016,14 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	max-width: calc(100% - 24px);
 	height: 28px;
 	padding: 0 12px 0 11px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	font-size: 13px;
 	color: var(--t2);
 	white-space: nowrap;
 	pointer-events: auto;
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
+	/* controls-lint: allow floating status glass */
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	transform: translateX(-50%);
@@ -1126,13 +1128,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	display: flex;
 	gap: 8px;
 	margin-top: 10px;
-}
-/* the card's and the empty state's buttons answer the pointer and the
-   keyboard as the kit's do (base.css): its in-button keys set tight (`⌘W`) */
-.btn.sm .kbds {
-	gap: 1px;
-	margin-left: 4px;
-	color: var(--t3);
 }
 
 /* ---------- file blocks: a block like any other. The file's toolbar
@@ -1407,45 +1402,15 @@ html.tn-themed .ed-img-stage {
 	display: flex;
 	animation: tnRise 0.4s var(--out);
 }
+/* the empty stage's mark: a bare glyph, no ring, no halo */
 .tn-ring {
-	width: 52px;
-	height: 52px;
 	margin-bottom: 12px;
-	border-radius: 50%;
-	position: relative;
 	display: grid;
 	place-items: center;
-	color: var(--t2);
-	background: radial-gradient(circle, var(--l1), transparent 72%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	color: var(--t3);
 	.ico {
-		width: 20px;
-		height: 20px;
-	}
-	&::before,
-	&::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		border-radius: 50%;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
-		animation: tnRing 2.8s var(--ease) infinite;
-	}
-	&::after {
-		animation-delay: 0.35s;
-	}
-}
-@keyframes tnRing {
-	0% {
-		transform: scale(0.3);
-		opacity: 0;
-	}
-	30% {
-		opacity: 1;
-	}
-	100% {
-		transform: scale(1.5);
-		opacity: 0;
+		width: 32px;
+		height: 32px;
 	}
 }
 .tn-empty-t {
@@ -1459,38 +1424,16 @@ html.tn-themed .ed-img-stage {
 	color: var(--t3);
 	margin-bottom: 14px;
 }
-/* the empty stage's one action: a 32px capsule, the routine primary (the accent's fill under white
+/* the empty stage's one action: a 32px solid primary (6px corners, flat) (the accent's fill under white
    ink, never the brand gradient); it outranks themes.css's gradient faces */
 .tn-stage .tn-empty.kit-empty .btn.accent:not(.sent) {
 	height: var(--ctl-h-lg, 32px);
 	padding: 0 16px;
 	border: 0;
-	border-radius: 999px;
+	border-radius: var(--ctl-r);
 	font-weight: 550;
 	color: #fff;
 	background: var(--accent-fill);
-	.kbd {
-		color: #fff;
-		background: rgb(255 255 255/18%);
-		box-shadow: inset 0 0 0 1px rgb(255 255 255/24%);
-	}
-}
-.btn.accent {
-	.kbds {
-		margin-left: 4px;
-		margin-right: -4px;
-	}
-	.kbd {
-		height: 18px;
-		min-width: 18px;
-		font-size: 11px;
-		/* the button's ink (--grad-ink, black or white per theme) on a wash of
-		   its opposite, which lifts the cap off the face and only adds contrast;
-		   the ring is the ink's */
-		color: inherit;
-		background: rgb(from var(--grad-ink) calc(255 - r) calc(255 - g) calc(255 - b) / 22%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--grad-ink) r g b/22%);
-	}
 }
 
 /* ---------- Settings › Context line off (`tn-no-context`, view/shell.rs): omp's composer draws

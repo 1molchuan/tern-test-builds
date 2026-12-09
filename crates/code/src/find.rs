@@ -24,9 +24,11 @@
 //! implements the hex view's and rendered Markdown's.
 //!
 //! Under a finger (a view inside `.touch`, a phone) the bar docks full
-//! width at the view's foot, over the keyboard (`.dock`): the query with
-//! the count and ↑ ↓, the replace row (always, for targets that replace),
-//! then the toggles with their names (`Aa Case`) and Done.
+//! width at the view's foot, over the keyboard (`.dock`): the query's field
+//! holding the Aa ab .* toggles at its end, then the count and ↑ ↓; the
+//! replace row (always, for targets that replace) its field holding the
+//! replace and replace-all glyphs, then Done (Done ends the query row when
+//! the target does not replace).
 
 use std::ops::Range;
 
@@ -387,14 +389,12 @@ pub struct FindBar {
 	replacing:   bool,
 	/// The target replaces ([`FindTarget::replaces`]).
 	replaces:    bool,
-	/// Docked at the view's foot (a phone): the toggles sit in `opts`.
+	/// Docked at the view's foot (a phone): Done ends a row.
 	docked:      bool,
-	/// The docked bar's third row: the toggles, then Done.
-	opts_row:    NodeId,
-	/// Previous match: the toggles go back before it undocked.
-	prev:        NodeId,
-	/// The space before Done in `opts`.
-	gap:         NodeId,
+	/// Where Done waits while the bar floats (never shown).
+	park:        NodeId,
+	/// Done (docked only).
+	done:        NodeId,
 	/// Options.
 	pub opts:    Options,
 	/// The selection "in selection" searches.
@@ -434,18 +434,18 @@ impl FindBar {
 				<div ref=row class="ed-find-row">
 					<span ref=count class="ed-find-count" aria-live="polite"/>
 					<button ref=case class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.match_case")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span><span class="find-lbl">{stencil_i18n::tr!("find.case")}</span></button>
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span></button>
 					<button ref=word class="ed-tg word" aria-pressed="false" title={stencil_i18n::tr!("find.whole_word")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span><span class="find-lbl">{stencil_i18n::tr!("find.word")}</span></button>
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span></button>
 					<button ref=regex class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.regular_expression")}
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span><span class="find-lbl">{stencil_i18n::tr!("find.regex")}</span></button>
-					<button ref=within class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.in_selection")}
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span></button>
+					<button ref=within class="ed-tg within" aria-pressed="false" title={stencil_i18n::tr!("find.in_selection")}
 						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Within)}>"⌶"</button>
 					<button ref=prev class="ed-fb" title={stencil_i18n::tr!("find.previous_title")} aria-label={stencil_i18n::tr!("find.previous")}
 						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Previous)}><i:chev-up/></button>
 					<button ref=next class="ed-fb down" title={stencil_i18n::tr!("find.next_title")} aria-label={stencil_i18n::tr!("find.next")}
 						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Next)}><i:chev-up/></button>
-					<button ref=close class="ed-fb" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
+					<button ref=close class="ed-fb close" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
 						on:click={move |app: &mut A, _| target.close(app, id)}><i:x/></button>
 				</div>
 				<div ref=replace_row class="ed-find-row ed-rep">
@@ -454,13 +454,13 @@ impl FindBar {
 						autocomplete="off"
 						on:keydown={move |app: &mut A, ev| field_key(app, id, target, ev, true)}/>
 					<button ref=one class="ed-rb" title={stencil_i18n::tr!("find.replace_title")}
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}>{stencil_i18n::tr!("find.replace")}</button>
+						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}><i:replace class="find-ico"/><span class="find-word">{stencil_i18n::tr!("find.replace")}</span></button>
 					<button ref=all class="ed-rb" title={stencil_i18n::tr!("find.replace_all_title")}
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}>{stencil_i18n::tr!("find.all")}</button>
+						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}><i:replace-all class="find-ico"/><span class="find-word">{stencil_i18n::tr!("find.all")}</span></button>
 				</div>
-				<div ref=opts class="find-row find-opts">
-					<span ref=gap class="find-gap"/>
-					<button class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>{stencil_i18n::tr!("find.done")}</button>
+				<div ref=park class="find-opts">
+					<div ref=rep_field class="fld find-rfield"/>
+					<button ref=done class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>{stencil_i18n::tr!("find.done")}</button>
 				</div>
 			</div>
 		);
@@ -473,6 +473,15 @@ impl FindBar {
 		ui.add_class(query_field.root, "find-search");
 		ui.add_class(query_field.input, "ed-find-q");
 		ui.insert_before(r.row, query_field.root, Some(r.count));
+		// Recipe 11 everywhere: the toggles sit at the query field's end, the
+		// replacement and its glyph buttons share one field.
+		for toggle in [r.case, r.word, r.regex, r.within] {
+			ui.insert_before(query_field.root, toggle, query_field.clear);
+		}
+		ui.insert_before(r.replace_row, r.rep_field, Some(r.replace));
+		for node in [r.replace, r.one, r.all] {
+			ui.insert_before(r.rep_field, node, None);
+		}
 		ui.on(query_field.input, EventKind::KeyDown, move |app: &mut A, ev| {
 			field_key(app, id, target, ev, false);
 		});
@@ -535,9 +544,8 @@ impl FindBar {
 			replacing: false,
 			replaces: target.replaces(),
 			docked: false,
-			opts_row: r.opts,
-			prev: r.prev,
-			gap: r.gap,
+			park: r.park,
+			done: r.done,
 			opts: Options::default(),
 			within: None,
 			matcher: None,
@@ -669,8 +677,7 @@ impl FindBar {
 	}
 
 	/// Docks the bar at the view's foot under a finger (a `.touch`
-	/// ancestor), the toggles in their own row with Done; floats it again
-	/// otherwise.
+	/// ancestor): Done ends the last row; floats it again otherwise.
 	fn dock<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let docked = ui
 			.inclusive_ancestors(self.root)
@@ -680,12 +687,15 @@ impl FindBar {
 		}
 		self.docked = docked;
 		ui.toggle_class(self.root, "dock", docked);
-		for toggle in self.toggles {
-			if docked {
-				ui.insert_before(self.opts_row, toggle, Some(self.gap));
+		if docked {
+			let last = if self.replaces {
+				self.replace_row
 			} else {
-				ui.insert_before(self.row, toggle, Some(self.prev));
-			}
+				self.row
+			};
+			ui.insert_before(last, self.done, None);
+		} else {
+			ui.insert_before(self.park, self.done, None);
 		}
 	}
 

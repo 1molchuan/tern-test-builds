@@ -50,6 +50,7 @@
 		height: 24px;
 		padding: 0;
 		border: 0;
+		/* controls-lint: allow desktop icon-only circle in a floating bar */
 		border-radius: 999px;
 		color: var(--t2);
 		background: transparent;

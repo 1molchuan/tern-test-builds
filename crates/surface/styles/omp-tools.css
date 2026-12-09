@@ -91,9 +91,7 @@
 }
 .sf-tool-head:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 .sf-tool-ic {
 	flex: none;
@@ -161,10 +159,10 @@
 .sf-tool-target.command .op {
 	color: var(--omp-syntaxOperator, var(--t3));
 }
-.sf-tool-target.path[role="button"] {
+.sf-tool-target.path[role='button'] {
 	cursor: pointer;
 }
-.sf-tool-target.path[role="button"]:hover .name {
+.sf-tool-target.path[role='button']:hover .name {
 	text-decoration: underline;
 }
 .sf-tool-target.path .dir {
@@ -339,9 +337,7 @@
 }
 .sf-tool-copy:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 .sf-tool-copy .ico {
 	width: 13px;
@@ -353,34 +349,30 @@
 	gap: 5px;
 	height: 22px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 12px/1 var(--sans);
-	color: var(--t2);
-	background: var(--chip-bg);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t1);
+	background: var(--ctl-bg);
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
 }
 .sf-tool-act:hover {
-	color: var(--t1);
-	background: var(--l1);
+	background: var(--ctl-bg-hover);
 	transition:
 		background-color 0s,
 		color 0s,
 		transform 0.3s var(--out);
 }
 .sf-tool-act:active {
-	background: var(--l2);
+	background: var(--ctl-bg-press);
 	transform: scale(0.97);
 	transition: transform 0.1s var(--out);
 }
 .sf-tool-act:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 
 /* ---------- tool: body */
@@ -439,7 +431,7 @@
 	height: 22px;
 	margin: -6px 0 8px 8px;
 	padding: 0 6px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	align-self: flex-start;
 	font: 12px/1 var(--sans);
 	color: var(--t3);
@@ -477,9 +469,7 @@
 }
 .sf-tool-more:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 .sf-tool.inline > .sf-tool-more {
 	margin-left: 18px;
@@ -793,9 +783,7 @@
 }
 .sf-tool :is(.sf-ansi-more, .sf-code-more):focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 /* a folded run's sections each offer "Expand", and each opens the tool: where the command's
    would sit over the output's, the output's alone stays */
@@ -838,9 +826,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 			background: linear-gradient(var(--l2), var(--l2)), var(--run-bg, var(--code-bg));
 		}
 		&:focus-visible {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: 0 0 0 1px var(--accent);
 		}
 	}
 	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more {
@@ -1221,11 +1207,15 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	height: 26px;
 	max-width: 360px;
 	padding: 0 10px 0 8px;
+	/* controls-lint: allow floating todo pill */
 	border-radius: 999px;
+	/* controls-lint: allow floating todo pill */
 	background: var(--pop-bg);
+	/* controls-lint: allow floating todo pill */
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
 		0 2px 6px -2px rgba(0, 0, 0, 0.22);
+	/* controls-lint: allow floating todo pill */
 	backdrop-filter: var(--pop-filter);
 	font: 13px/1 var(--sans);
 	color: var(--t1);
@@ -1238,6 +1228,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		transform 0.3s var(--out);
 }
 .sf-ck-pill:hover {
+	/* controls-lint: allow floating todo pill */
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
 		0 2px 6px -2px rgba(0, 0, 0, 0.22);
@@ -1636,7 +1627,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		gap: 8px;
 		margin: 0 8px 8px;
 		padding: 5px 5px 5px 10px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		background: rgb(from var(--warn) r g b/10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/30%);
 		& .sf-tool-ask-ic {
@@ -1676,7 +1667,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		height: 30px;
 		padding: 0 6px;
 		border: none;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		background: transparent;
 		font: 13px/1 var(--sans);
 		color: var(--t2);

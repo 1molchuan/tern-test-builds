@@ -48,13 +48,17 @@ html.tn-phone {
 				}
 			}
 		}
-		/* the pill's controls are a thumb's */
+		/* the pill's controls are a thumb's: Find a bare glyph */
 		.ed-ph-find {
 			width: 40px;
 			height: 40px;
-			border-radius: 20px;
+			border-radius: var(--ctl-r-touch);
 			color: var(--t2);
+			&:active {
+				background-color: var(--l1);
+			}
 		}
+		/* Edit (or Save): the view's one primary, solid */
 		.ed-ph-end {
 			align-items: center;
 			gap: 6px;
@@ -63,16 +67,22 @@ html.tn-phone {
 				display: inline-flex;
 				align-items: center;
 				gap: 6px;
-				height: 40px;
-				padding: 0 16px;
-				border-radius: 20px;
+				height: 32px;
+				margin-right: 4px;
+				padding: 0 14px;
+				border-radius: var(--ctl-r-touch);
 				font: 550 15px/1 var(--sans);
-				color: #0b0b0d;
-				background-color: #f4f4f5;
-				box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+				color: #fff;
+				background-color: var(--accent-fill);
+				-stencil-vibrancy: none;
 				transition: transform 0.3s var(--out);
 				&:active {
-					transform: scale(0.95);
+					background-color: color-mix(
+						in oklab,
+						var(--accent-fill),
+						light-dark(black, white) 20%
+					);
+					transform: scale(0.97);
 					transition: transform 0.1s var(--out);
 				}
 				&[hidden] {
@@ -84,23 +94,26 @@ html.tn-phone {
 				}
 			}
 		}
-		/* the git changes chip: `3 changes` in the warn tone */
+		/* the git changes chip: `3 changes` in the warn tone, a flat chip */
 		.ed-chip.git {
 			height: 32px;
 			padding: 0 12px;
-			border-radius: 16px;
+			border-radius: var(--ctl-r-touch);
 			font: 500 13px/1 var(--sans);
 		}
-		/* the mode switch: words, a thumb's height */
+		/* the mode switch: the kit's outlined group at the phone's radius */
 		.mode-seg {
-			height: 36px;
-			border-radius: 18px;
-			.seg-opt,
+			height: 32px;
+			padding: 0;
+			border-radius: var(--ctl-r-touch);
 			button {
 				min-width: 64px;
-				height: 32px;
-				border-radius: 16px;
+				height: 100%;
+				border-radius: 0;
 				font: 500 14px/1 var(--sans);
+			}
+			.mthumb {
+				border-radius: 0;
 			}
 		}
 		.ed-body {
@@ -162,10 +175,12 @@ html.tn-phone {
 		}
 	}
 
-	/* Quick Look's card (quicklook.rs) under a finger: its Open a thumb's */
+	/* Quick Look's card (quicklook.rs) under a finger: its Open the phone's flat chip */
 	.tn-ql .tn-ql-open {
-		min-height: 36px;
-		padding: 0 14px;
+		height: 32px;
+		padding: 0 12px;
+		border-radius: var(--ctl-r-touch);
+		font-size: 14px;
 	}
 	.ed.touch .ed-chip.git .ed-chip-dot {
 		font-size: 11px;
@@ -221,8 +236,8 @@ html.tn-phone {
 		}
 	}
 
-	/* the Jump sheet: a line or symbol field, the path's folders as chips,
-	   the outline with its lines, the current symbol tinted */
+	/* the Jump sheet: a line or symbol field (a well), the path's folders as
+	   flat chips, the outline with its lines, the current symbol tinted */
 	.fp-jump {
 		.fp-jump-f {
 			display: flex;
@@ -231,8 +246,12 @@ html.tn-phone {
 			height: var(--tp-ctl);
 			margin: 4px 16px 12px;
 			padding: 0 14px;
-			border-radius: 12px;
-			background-color: var(--l1);
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
+			&:focus-within {
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+			}
 		}
 		.fp-jump-h {
 			font: 500 15px/1 var(--sans);
@@ -260,12 +279,15 @@ html.tn-phone {
 			flex: none;
 			align-items: center;
 			gap: 6px;
-			height: 36px;
+			height: 32px;
 			padding: 0 12px;
-			border-radius: 10px;
-			font: 500 13px/1 var(--sans);
-			color: var(--t2);
-			background-color: var(--l1);
+			border-radius: var(--ctl-r-touch);
+			font: 500 14px/1 var(--sans);
+			color: var(--t1);
+			background-color: var(--ctl-bg);
+			&:active {
+				background-color: var(--ctl-bg-press);
+			}
 			.ico {
 				width: 14px;
 				height: 14px;

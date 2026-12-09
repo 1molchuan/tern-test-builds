@@ -25,7 +25,7 @@ html.tn-phone {
 			height: var(--tp-ctl);
 			margin: 0;
 			padding: 0 20px;
-			border-radius: 999px;
+			border-radius: var(--ctl-r-touch);
 			background: rgb(from var(--accent) r g b / 14%);
 			color: var(--accent-ink);
 			font-size: 15px;
@@ -55,12 +55,15 @@ html.tn-phone {
 		width: 22px;
 		height: 22px;
 	}
-	/* the panes' pills over the frame, for two or more */
+	/* the panes over the frame, for two or more: one joined track, the
+	   shown pane a flat plate */
 	.pe-tabs {
 		flex: none;
 		display: flex;
-		gap: 6px;
-		padding-bottom: 10px;
+		margin-bottom: 10px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--l1);
 		overflow-x: auto;
 		scrollbar-width: none;
 		&[hidden] {
@@ -73,17 +76,14 @@ html.tn-phone {
 		align-items: center;
 		gap: 7px;
 		max-width: 160px;
-		height: var(--tp-ctl);
+		height: 36px;
 		padding: 0 14px 0 12px;
-		border-radius: 999px;
-		background-color: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: 6px;
 		font: 500 14px/18px var(--sans);
 		color: var(--t2);
 		&.on {
-			background-color: rgb(from var(--accent) r g b / 14%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 42%);
-			color: var(--accent-ink);
+			background-color: var(--l2);
+			color: var(--t1);
 		}
 	}
 	.pe-ic {
@@ -108,7 +108,7 @@ html.tn-phone {
 		height: 44px;
 		margin-right: -6px;
 		padding: 0 8px 0 10px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font: 400 15px/20px var(--sans);
 		color: var(--t2);
 		.ico {
@@ -172,9 +172,8 @@ html.tn-phone {
 		gap: 8px;
 		height: var(--tp-ctl);
 		padding: 0 12px;
-		border-radius: 14px;
-		background-color: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		font: 500 15px/20px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;

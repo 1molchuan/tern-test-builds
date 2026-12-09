@@ -28,6 +28,7 @@ html.tn-phone .ts-menu {
 		/* the menus' material and shadow step (themes.css) */
 		background: var(--pop-glass, var(--pop-bg));
 		-webkit-backdrop-filter: var(--pop-filter);
+		/* controls-lint: allow floating selection toolbar */
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
 		animation: tsPop 0.2s var(--out) both;

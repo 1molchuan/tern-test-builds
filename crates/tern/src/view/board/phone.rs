@@ -302,14 +302,19 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 			.bare()
 			.key("filter")
 			.on_click(move |app| find(app, id)),
-			Act::new(tr!("blocks.board.done"))
-				.icon(if block.hide_done {
-					Icon::Eye
-				} else {
-					Icon::EyeOff
-				})
-				.key("hide-done")
-				.on_click(move |app| super::chord_in(app, id, BoardChord::HideDone)),
+			Act::new(if block.hide_done {
+				tr!("blocks.board.show_done")
+			} else {
+				tr!("blocks.board.hide_done")
+			})
+			.icon(if block.hide_done {
+				Icon::Eye
+			} else {
+				Icon::EyeOff
+			})
+			.bare()
+			.key("hide-done")
+			.on_click(move |app| super::chord_in(app, id, BoardChord::HideDone)),
 			Act::new(tr!("blocks.board.card"))
 				.icon(Icon::Plus)
 				.primary()

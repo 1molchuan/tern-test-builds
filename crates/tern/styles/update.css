@@ -1,6 +1,7 @@
-/* Auto update (view/update.rs): the Restart to update pill in the chrome,
+/* Auto update (view/update.rs): the Restart to update chip in the chrome, the constructive tint chip
+   the Updates card's button wears too (kit .btn.tint),
    shown while a new build waits for a restart (html.tn-update, never
-   behind the gate). One pill per chrome: #tabbar (before the inbox
+   behind the gate). One chip per chrome: #tabbar (before the inbox
    bell), and the vertical tab column where rail has no tab bar. */
 
 .tn-up {
@@ -11,14 +12,13 @@
 	gap: 6px;
 	height: 24px;
 	padding: 0 10px 0 8px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	font-size: 12px;
 	font-weight: 500;
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	background: rgb(from var(--accent) r g b/14%);
 	-webkit-app-region: no-drag;
 	transition:
 		background 0.15s var(--ease),
@@ -32,14 +32,13 @@
 		position: relative;
 	}
 	&:hover {
-		background: rgb(from var(--accent) r g b/16%);
+		background: rgb(from var(--accent) r g b/18%);
 		transition:
 			background 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		background: rgb(from var(--accent) r g b/22%);
-		transform: scale(0.97);
+		background: rgb(from var(--accent) r g b/24%);
 		transition: transform 0.1s var(--out);
 	}
 	&:focus-visible {
@@ -52,24 +51,20 @@
 		display: inline-flex;
 		animation: tnUpIn 0.4s var(--out);
 	}
-	/* living color: an accent/live field inside the pill. It drifts and
-	   settles once as the pill arrives (.arrive, update.rs), then rests as
-	   a static field (no tick) at its last pose. */
+	/* living color: an accent/live field drifts through the chip once as it
+	   arrives (.arrive, update.rs), then fades out, leaving the flat tint. */
 	.tn-up-fx {
 		position: absolute;
 		inset: 0;
 		border-radius: inherit;
 		pointer-events: none;
-		opacity: 0.2;
+		opacity: 0;
 		background-image: color-field(
 			anchor(rgb(from var(--accent) r g b/36%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 0),
 			anchor(rgb(from var(--live) r g b/22%), 58% 50%, 64px, 16% 25%, 0.7 1, 1.5 2),
 			anchor(rgb(from var(--accent) r g b/28%), 100% 50%, 64px, 10% 20%, 1.1 0.6, 3 1)
 		);
 		-stencil-time: 1.6s;
-		html.inactive & {
-			opacity: 0.12;
-		}
 	}
 	&.arrive {
 		.tn-up-fx {
@@ -101,7 +96,7 @@
 		opacity: 0.9;
 	}
 	100% {
-		opacity: 0.2;
+		opacity: 0;
 		-stencil-time: 1.6s;
 	}
 }

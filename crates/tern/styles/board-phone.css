@@ -31,15 +31,16 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- lane chips */
+	/* ---------- lane chips: one joined track, the chosen lane a flat plate */
 	.bd-ph-chips {
 		flex: none;
 		display: flex;
-		gap: 8px;
-		padding: 8px 16px;
+		margin: 8px 16px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--l1);
 		overflow-x: auto;
 		scrollbar-width: none;
-		box-shadow: inset 0 -1px 0 var(--l1);
 	}
 	.bd-ph-chip {
 		flex: none;
@@ -48,14 +49,13 @@ html.tn-phone {
 		gap: 6px;
 		height: 32px;
 		padding: 0 12px;
-		border-radius: 999px;
+		border-radius: 6px;
 		font-size: var(--tp-meta);
 		color: var(--t2);
-		background-color: var(--l1);
 		white-space: nowrap;
 		&.on {
-			color: var(--accent);
-			background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+			color: var(--t1);
+			background-color: var(--l2);
 		}
 		.ico {
 			width: 14px;
@@ -275,13 +275,16 @@ html.tn-phone {
 			gap: 8px;
 			margin: 8px 0 16px;
 		}
-		.bd-ph-chip {
-			height: 36px;
+		/* the card's lane, tags and due date: flat chips that open their pickers */
+		.bd-sh-chips .bd-ph-chip {
+			border-radius: var(--ctl-r-touch);
+			font-size: 14px;
+			color: var(--t1);
+			background-color: var(--ctl-bg);
 		}
-		.bd-ph-quiet {
+		.bd-sh-chips .bd-ph-quiet {
 			color: var(--t3);
 			background-color: transparent;
-			box-shadow: inset 0 0 0 1px var(--l2);
 		}
 		.bd-ph-label,
 		.bd-sh-label {
@@ -376,16 +379,12 @@ html.tn-phone {
 		}
 		.seg.bd-move-place {
 			width: calc(100% - 32px);
-			height: var(--tp-ctl);
+			height: 44px;
 			margin: 12px 16px;
-			border-radius: 12px;
+			border-radius: var(--ctl-r-touch);
+			grid-auto-columns: minmax(max-content, 1fr);
 			button {
-				height: calc(var(--tp-ctl) - 4px);
-				border-radius: 10px;
 				font-size: var(--tp-text);
-			}
-			.mthumb {
-				border-radius: 10px;
 			}
 		}
 	}

@@ -115,17 +115,28 @@
 		}
 	}
 
-	/* C: two-state segment, Off | On */
+	/* C: two-state segment, Off | On: the outlined group (kit .seg.mode-seg), a divider between,
+	   the flat --l1 plate under the state sliding on the knob's spring */
 	.sf-switch-seg {
 		position: relative;
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		flex: none;
 		height: 28px;
-		padding: 2px;
-		border-radius: var(--r-ctl);
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		padding: 0;
+		border-radius: var(--ctl-r);
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		&::after {
+			content: '';
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 50%;
+			width: 1px;
+			background: var(--l2);
+			pointer-events: none;
+		}
 	}
 	.sf-switch-opt {
 		position: relative;
@@ -133,7 +144,6 @@
 		place-items: center;
 		min-width: 44px;
 		padding: 0 12px;
-		border-radius: 6px;
 		font-weight: 500;
 		color: var(--t3);
 		white-space: nowrap;
@@ -145,33 +155,19 @@
 	}
 	.sf-switch-thumb {
 		position: absolute;
-		top: 2px;
-		bottom: 2px;
-		left: 2px;
-		width: calc(50% - 2px);
-		border-radius: 6px;
-		background: light-dark(var(--card), rgb(255 255 255 / 14%));
-		box-shadow:
-			0 1px 2px rgb(0 0 0 / 8%),
-			0 0 0 1px var(--l2);
-		/* the thumb travels on the knob's spring; its tint follows */
-		transition:
-			left 0.35s spring(0.35s, 0.15),
-			background-color 0.2s var(--ease),
-			box-shadow 0.2s var(--ease);
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 50%;
+		background: var(--l1);
+		transition: left 0.35s spring(0.35s, 0.15);
 	}
-	&:not(.on) .sf-switch-opt.off {
+	&:not(.on) .sf-switch-opt.off,
+	&.on .sf-switch-opt.on {
 		color: var(--t1);
 	}
-	&.on {
-		.sf-switch-thumb {
-			left: 50%;
-			background: rgb(from var(--accent) r g b / 16%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 22%);
-		}
-		.sf-switch-opt.on {
-			color: var(--accent);
-		}
+	&.on .sf-switch-thumb {
+		left: 50%;
 	}
 
 	/* a disabled knob does not swell when held */

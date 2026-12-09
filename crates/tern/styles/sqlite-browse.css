@@ -66,6 +66,7 @@
 	&.on {
 		color: var(--t1);
 		background: var(--card);
+		/* controls-lint: allow document tab merging into its page */
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 1px 0 var(--card);

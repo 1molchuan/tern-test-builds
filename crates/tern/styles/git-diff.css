@@ -160,7 +160,7 @@
 	}
 }
 
-/* The header's controls are one family at the compact tier (24px, radius 7): segmented tracks for
+/* The header's controls are one family at the compact tier (24px, radius 4): outlined groups for
    the exclusive choices (view and side: git.css; layout: here), quiet toggles whose on-state is
    the accent tint (whitespace, wrap), the kit's small buttons and bare
    icons. */
@@ -196,63 +196,41 @@
 				pointer-events: none;
 			}
 		}
-		/* unified | split: the two halves of one track, the chosen half on the thumb's raised face */
+		/* unified | split: the two halves of one outlined group (the kit's .seg.mode-seg.sm), a hairline
+		   around and between them, the chosen half on a flat plate */
 		.icon-btn:is(.kd-lay-u, .kd-lay-s) {
-			position: relative;
-			z-index: 0;
 			width: 26px;
-			background: var(--l1);
-			&::before {
-				content: '';
-				position: absolute;
-				inset: 2px;
-				z-index: -1;
-				border-radius: 5px;
-				background: var(--gb-thumb);
-				box-shadow: var(--gb-thumb-shadow);
-				opacity: 0;
-			}
+			color: var(--t3);
 			&:hover {
 				color: var(--t2);
 			}
 			&:active {
-				color: var(--t1);
+				background: var(--l1);
 				transform: none;
 			}
 			&.on {
 				color: var(--t1);
-				&::before {
-					opacity: 1;
-				}
+				background: var(--l1);
+				background-clip: content-box;
 			}
 		}
 		.icon-btn.kd-lay-u {
-			padding-left: 2px;
-			border-radius: 7px 0 0 7px;
+			border-radius: var(--ctl-r-sm) 0 0 var(--ctl-r-sm);
+			padding: 1px 0 1px 1px;
 			box-shadow:
-				inset 1px 0 0 var(--l1),
-				inset 0 1px 0 var(--l1),
-				inset 0 -1px 0 var(--l1);
-			&::before {
-				right: 0;
-			}
+				inset 1px 0 0 var(--l2),
+				inset 0 1px 0 var(--l2),
+				inset 0 -1px 0 var(--l2);
 		}
 		.icon-btn.kd-lay-s {
-			padding-right: 2px;
-			border-radius: 0 7px 7px 0;
-			box-shadow:
-				inset -1px 0 0 var(--l1),
-				inset 0 1px 0 var(--l1),
-				inset 0 -1px 0 var(--l1);
-			&::before {
-				left: 0;
-			}
+			border-radius: 0 var(--ctl-r-sm) var(--ctl-r-sm) 0;
+			padding: 1px 1px 1px 0;
+			box-shadow: inset 0 0 0 1px var(--l2);
+			margin-left: -1px;
 		}
 		.icon-btn:is(.kd-lay-u, .kd-lay-s):focus-visible {
 			z-index: 1;
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 		/* its groups (layout, changes, find) part by air, as the block's toolbar does */
 		.kd-sep {
@@ -662,18 +640,14 @@
 		font: 500 11px/1 var(--sans);
 		font-size: calc(11px * var(--tn-zoom, 1));
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
+		background: rgb(from var(--accent) r g b/14%);
 		transition:
 			background-color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: rgb(from var(--accent) r g b/16%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			background: rgb(from var(--accent) r g b/20%);
 			transition:
 				background-color 0s,
-				box-shadow 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
@@ -681,18 +655,13 @@
 			transition: transform 0.1s var(--out);
 		}
 		&:focus-visible {
-			box-shadow:
-				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 		&.un {
-			color: var(--t2);
-			background: var(--l1);
-			box-shadow: inset 0 0 0 1px var(--l2);
+			color: var(--t1);
+			background: var(--ctl-bg);
 			&:hover {
-				color: var(--t1);
-				background: var(--l2);
-				box-shadow: inset 0 0 0 1px var(--l3);
+				background: var(--ctl-bg-hover);
 			}
 		}
 	}
@@ -1071,9 +1040,9 @@
 		border-radius: 8px;
 		text-align: left;
 		/* a row: the tint lands on the pointer's frame and eases off, a press tints deeper (its
-		   slot is the image layer) and lets go slowly; the chosen commit is the accent tint
-		   and a leading bar on a layer of their own (so it changes on the frame), the ring is
-		   the keyboard's */
+		   slot is the image layer) and lets go slowly; the chosen commit is the neutral
+		   current-row plate and a leading accent bar on a layer of their own (so it changes on
+		   the frame), the ring is the keyboard's */
 		position: relative;
 		z-index: 0;
 		background-image: linear-gradient(transparent, transparent);
@@ -1098,7 +1067,7 @@
 			inset: 0;
 			z-index: -1;
 			border-radius: inherit;
-			background-color: rgb(from var(--accent) r g b/10%);
+			background-color: var(--row-cur);
 			background-image: linear-gradient(var(--accent), var(--accent));
 			background-size: 2px 28px;
 			background-position: 0 50%;
@@ -1237,18 +1206,11 @@
 			height: 26px;
 			padding: 0 9px;
 			gap: 5px;
-			border-radius: 7px;
+			border-radius: var(--ctl-r);
 			font-size: 12px;
 			.ico {
 				width: 12px;
 				height: 12px;
-			}
-		}
-		.kd-bad {
-			color: var(--bad-ink);
-			&:hover {
-				background: rgb(from var(--bad) r g b/8%);
-				color: var(--bad-ink);
 			}
 		}
 		.icon-btn {
@@ -1261,17 +1223,22 @@
 			}
 		}
 	}
-	/* Whitespace and wrap: quiet toggles in the header's family (text at rest, the accent tint
-	   when on); the change kind (media / binary / LFS) */
+	/* Whitespace and wrap: compact glyph toggles, the find bar's (bare at rest, an accent plate and
+	   glyph when on); the change kind (media / binary / LFS) */
 	.kd-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		justify-content: center;
+		min-width: 24px;
 		height: 24px;
-		padding: 0 7px;
-		border-radius: 7px;
-		font: 500 12px/1 var(--sans);
+		padding: 0 5px;
+		border-radius: var(--ctl-r-sm);
+		font: 700 9px/1 var(--sans);
 		color: var(--t3);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
@@ -1290,19 +1257,20 @@
 		}
 		&.on {
 			color: var(--accent-ink);
-			background-color: var(--row-cur);
+			background-color: rgb(from var(--accent) r g b/16%);
 			&:hover {
-				background-color: color-mix(in oklab, var(--row-cur), var(--ink) 6%);
+				background-color: rgb(from var(--accent) r g b/22%);
 			}
 		}
+		/* "+": whitespace also ignores formatting */
 		b {
-			font-weight: 700;
-			margin-left: -3px;
+			align-self: flex-start;
+			margin-top: 4px;
 		}
 	}
 	/* the toggles sit closer to each other than to the track before them */
 	.kd-chip + .kd-chip {
-		margin-left: -4px;
+		margin-left: -2px;
 	}
 	.kd-kind {
 		font: 550 11px/1 var(--sans);
@@ -1313,10 +1281,8 @@
 	.kd-hb.bad {
 		color: var(--bad-ink);
 		background: rgb(from var(--bad) r g b/7%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/20%);
 		&:hover {
 			background: rgb(from var(--bad) r g b/13%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/35%);
 		}
 	}
 	.kd-r.wc .kd-g,
@@ -1502,8 +1468,7 @@
 		justify-content: center;
 		border-radius: calc(5px * var(--tn-zoom, 1));
 		color: var(--accent-ink);
-		background: light-dark(var(--card), var(--raise));
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		background: rgb(from var(--accent) r g b/14%);
 		user-select: none;
 		.ico {
 			width: calc(11px * var(--tn-zoom, 1));
@@ -1513,7 +1478,6 @@
 		&:hover {
 			color: #fff;
 			background: var(--accent-fill);
-			box-shadow: none;
 		}
 	}
 	.kd-h {
@@ -1733,7 +1697,7 @@
 		.btn.sm {
 			height: 26px;
 			padding: 0 10px;
-			border-radius: 7px;
+			border-radius: var(--ctl-r);
 			font-size: 12px;
 		}
 	}

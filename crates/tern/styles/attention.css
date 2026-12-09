@@ -4,7 +4,7 @@
    take about half the entrance. */
 
 html.tn-phone {
-	/* ---------- the white primary pill and its quiet twin */
+	/* ---------- the solid primary and its flat secondary twin */
 	.lk-p,
 	.lk-q {
 		display: inline-flex;
@@ -13,22 +13,24 @@ html.tn-phone {
 		gap: 8px;
 		height: 44px;
 		padding: 0 18px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		font: 550 15px/1 var(--sans);
 		white-space: nowrap;
 	}
 	.lk-p {
-		color: light-dark(#fff, #0b0c0f);
-		background-color: light-dark(#16171b, #eef0f3);
+		color: #fff;
+		background-color: var(--accent-fill);
 		&.tp-btn:active {
-			transform: scale(0.95);
+			background-color: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 		}
 	}
 	.lk-q {
 		font-weight: 500;
 		color: var(--t1);
-		background-color: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.07));
-		box-shadow: inset 0 0 0 1px var(--l1);
+		background-color: var(--ctl-bg);
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 	}
 	/* busy in place: a ring at the label's start */
 	.lk-busy {
@@ -116,7 +118,7 @@ html.tn-phone {
 		display: none;
 	}
 
-	/* the pill under the top bar: the host, the try, Retry */
+	/* the banner under the top bar: the host, the try, Retry */
 	.lk-pill {
 		position: absolute;
 		z-index: 29;
@@ -126,14 +128,14 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		height: 52px;
-		padding: 0 4px 0 14px;
-		border-radius: 26px;
+		height: 48px;
+		padding: 0 8px 0 14px;
+		border-radius: var(--ctl-r-touch);
 		background: var(--pop-glass, var(--pop-bg));
 		-webkit-backdrop-filter: var(--pop-filter);
+		/* controls-lint: allow floating connection banner glass */
 		backdrop-filter: var(--pop-filter);
 		box-shadow: var(--pop-shadow);
-		-stencil-rim: var(--rim);
 		animation: lkDrop 0.5s var(--out);
 		&[hidden] {
 			display: none;
@@ -174,12 +176,15 @@ html.tn-phone {
 		align-items: center;
 		gap: 6px;
 		flex: none;
-		height: 44px;
-		padding: 0 16px;
-		border-radius: 22px;
-		font: 550 15px/1 var(--sans);
+		height: 32px;
+		padding: 0 12px;
+		border-radius: var(--ctl-r-touch);
+		font: 550 14px/1 var(--sans);
 		color: var(--t1);
-		background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.09));
+		background-color: var(--ctl-bg);
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 	}
 
 	/* the failure banner borrows the top bar and stays */
@@ -497,7 +502,7 @@ html.tn-phone {
 		align-items: center;
 		height: 44px;
 		padding: 0 10px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font: 400 16px/20px var(--sans);
 		color: var(--t2);
 		&[disabled] {
@@ -507,9 +512,13 @@ html.tn-phone {
 	.at-clear {
 		margin-left: -8px;
 	}
+	/* Chat and ⋯ are bare glyphs: no shape, a --l1 plate only while pressed */
 	.at-hb {
 		display: none;
-		color: var(--accent-ink);
+		color: var(--t2);
+		&:active {
+			background: var(--l1);
+		}
 		.ico {
 			width: 20px;
 			height: 20px;
@@ -793,12 +802,14 @@ html.tn-phone {
 		align-items: center;
 		height: 24px;
 		padding: 0 9px;
+		/* controls-lint: allow status chip, not a control */
 		border-radius: 12px;
 		font: 500 12px/24px var(--sans);
 		white-space: nowrap;
 		--tc: var(--t2);
 		color: var(--tc);
 		background: rgb(from var(--tc) r g b/10%);
+		/* controls-lint: allow status chip tone */
 		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
 		&.failed {
 			--tc: var(--bad);
@@ -881,43 +892,51 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 	}
+	/* the entry's bar: one 44px row inside the dock, Dismiss as text, Ask Carly a flat chip, then the
+	   primary filling the rest */
 	.at-bar {
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		height: 44px;
 		&[hidden] {
 			display: none;
 		}
 		.ps-primary {
-			flex: none;
-			padding: 0 20px;
+			flex: 1;
+			min-width: 0;
+			height: 44px;
+			padding: 0 12px;
+			font-size: 15px;
+			white-space: nowrap;
 		}
 	}
 	.at-tb {
 		height: 44px;
-		padding: 0 10px;
-		border-radius: 22px;
+		padding: 0 8px;
 		font: 500 15px/1 var(--sans);
 		color: var(--t2);
 	}
 	.at-qb {
+		flex: none;
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
 		height: 44px;
-		padding: 0 14px 0 8px;
-		border-radius: 22px;
+		padding: 0 14px 0 12px;
+		border-radius: var(--ctl-r-touch);
 		font: 500 15px/1 var(--sans);
 		color: var(--t1);
 		white-space: nowrap;
-		background-color: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
-	}
-	.at-orb {
-		width: 26px;
-		height: 26px;
-		border-radius: 50%;
-		background: radial-gradient(circle at 35% 30%, #c4a0ff, #6d4ee8 55%, #db2777);
+		background-color: var(--ctl-bg);
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
+		.ico {
+			width: 16px;
+			height: 16px;
+			color: var(--t2);
+		}
 	}
 	.at-sheet.at-entry-page #carly.at-in {
 		display: none;

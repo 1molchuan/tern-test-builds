@@ -1,34 +1,25 @@
 /* The phone sheet (view/phone_sheet.rs): the one bottom sheet phone surfaces
-   open. It floats on the modal glass, inset from the screen's sides and foot
-   and rounded concentric with its corners, over a dimming scrim. Rust moves it
+   open, over a dimming scrim. At Medium it floats on glass, inset from the
+   screen's sides and foot with round corners; as it rises it grows into a
+   solid sheet, edge to edge with 12px top corners (phone.css --ph-sheet-*).
+   Rust morphs it (scale and clip by how far it has risen) and moves it
    between its detents (a translateY below Large, its laid-out place under the
    top bar) and keeps its foot at the window's foot down to Medium.
 
    Building blocks: .ps-section headings over .ps-group cards of .ps-row rows
    (44px, .lg 56px: icon, label, value, chevron or switch; .bad destructive),
-   .ps-tiles quick tiles, .ps-step steppers, .ps-foot with one accent
-   .ps-primary pill. Then the pane & tab sheet's own parts (phone_actions.rs)
+   .ps-tiles quick tiles (icon over label, no tile), .ps-step bare steppers,
+   .ps-foot with one solid accent .ps-primary. Then the pane & tab sheet's own parts (phone_actions.rs)
    and the Undo toast over the key row or composer. */
 
 html.tn-phone {
-	--ps-in: var(--ph-sheet-inset);
-	/* the sheet's foot corners run concentric with the screen's (its ~55pt
-	   corner less the inset) */
-	--ps-r: var(--ph-sheet-r);
-	/* one inset for everything inside it: the header's sides and every card
-	   (groups, the search field, tiles), so they share the sheet's two edges */
-	--ps-card-in: 12px;
-	/* one radius for every card (groups, tiles, the search field): iOS's
-	   inset-grouped section card (26pt, apple-layout iOS lists). The sheet's
-	   corner less the inset (35) would make a 76px tile a stadium, and no card
-	   runs along the sheet's corners: the header holds the top ones (its icon
-	   and Done, capsules concentric with them) and the body's foot padding the
-	   bottom ones. A card as short as a control rounds to a capsule */
-	--ps-card-r: 26px;
+	/* one inset for everything inside it: the header's sides, the cards,
+	   the search field and tiles share two edges (phone Settings' 16px) */
+	--ps-card-in: 16px;
 	/* the foot's inset: its pill lands on the floating bar's island (38pt off
 	   the screen's sides and foot, clear of the home indicator), concentric
 	   with the screen like every foot bar */
-	--ps-foot-pad: max(12px, calc(var(--ph-bar-inset) - var(--ps-in)));
+	--ps-foot-pad: max(12px, var(--ph-bar-inset));
 	--ps-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
 
 	.ps-scrim {
@@ -47,30 +38,35 @@ html.tn-phone {
 		position: fixed;
 		z-index: 89;
 		top: calc(var(--ph-top) + 6px);
-		left: var(--ps-in);
-		right: var(--ps-in);
-		bottom: var(--ps-in);
+		left: 0;
+		right: 0;
+		bottom: 0;
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
 		zoom: 1;
-		border-radius: var(--ps-r);
-		background: var(--ph-sheet-bg);
-		-webkit-backdrop-filter: var(--ph-sheet-filter);
-		backdrop-filter: var(--ph-sheet-filter);
+		/* Large: solid, edge to edge; phone_sheet.rs scales it about its top
+		   center as it sinks and rises */
+		transform-origin: 50% 0;
+		border-radius: var(--ph-sheet-top-r);
+		background: var(--ph-sheet-solid);
 		box-shadow: var(--ph-sheet-shadow);
 		-stencil-rim: var(--rim);
 		outline: none;
 		touch-action: none;
+		transition: background-color 0.3s var(--ease);
 		&.ps-out {
 			pointer-events: none;
 		}
 	}
 
-	/* short of Large the sheet floats whole: with every place it takes, Rust clips off what it
-	   overhangs the screen's foot by (phone_sheet.rs `Geom::clip`), so its bottom corners round
-	   like its top ones; at Medium its hairline moves inside, as the clip takes the outer one */
+	/* short of Large Rust clips off what the sheet overhangs the screen's foot by
+	   (phone_sheet.rs `Geom::clip`); at Medium its hairline moves inside, as the clip takes the
+	   outer one */
 	.ps-sheet.ps-mid {
+		background: var(--ph-sheet-bg);
+		-webkit-backdrop-filter: var(--ph-sheet-filter);
+		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: inset 0 0 0 0.5px var(--pop-edge);
 	}
 
@@ -183,53 +179,46 @@ html.tn-phone {
 		align-items: center;
 		height: 44px;
 		padding: 0 14px;
-		border-radius: 999px;
 		font: 400 var(--tp-text)/var(--tp-text-lh) var(--sans);
 		letter-spacing: -0.02em;
-		color: var(--t1);
-		transition:
-			background 0.3s var(--ease),
-			transform 0.3s var(--ease);
+		color: var(--t2);
+		-stencil-vibrancy: none;
+		transition: opacity 0.3s var(--ease);
 		&:active {
-			background: var(--l1);
-			transform: scale(0.97);
+			opacity: 0.5;
 			transition: none;
 		}
 		&[hidden] {
 			display: none;
 		}
 	}
-	/* the one affirmative action wears the accent's tint; Clear, Cancel and Back stay plain */
+	/* text only: the one affirmative action is semibold accent ink; Clear and Cancel stay plain */
 	.ps-done {
 		font-weight: 600;
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/14%);
-		&:active {
-			background: rgb(from var(--accent) r g b/24%);
-		}
 	}
 	.ps-cancel {
 		margin-left: -4px;
 	}
+	/* one Back everywhere: the top bar's (phone.css .ph-back: accent, body
+	   size, the name dropped onto a clipped second line when it doesn't fit) */
 	.ps-back {
-		gap: 2px;
-		max-width: 40%;
+		flex-wrap: wrap;
+		gap: 0 1px;
+		max-width: 100%;
+		overflow: hidden;
 		margin-left: -6px;
 		padding: 0 10px 0 4px;
-		/* one Back everywhere: the top bar's (accent, body size) */
 		color: var(--accent-ink);
 		.ico {
 			flex: none;
 			width: 22px;
-			height: 22px;
-			/* the chevron points down; Back points left */
-			transform: rotate(90deg);
+			height: 100%;
 		}
 	}
 	.ps-back-t {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		height: 100%;
+		align-content: center;
 		white-space: nowrap;
 	}
 
@@ -256,25 +245,37 @@ html.tn-phone {
 		display: none;
 	}
 
-	/* ---------- sections and groups */
-	/* in line with the rows' icons */
+	/* ---------- sections and groups: phone Settings' template (prefs.css
+	   .listing .pf-items), a quiet label over a card of rows */
+	/* in line with the card's corner, 4px in */
 	.ps-section {
-		margin: 22px calc(var(--ps-card-in) + 16px) 8px;
+		margin: 18px calc(var(--ps-card-in) + 4px) 8px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font: 500 13px/16px var(--sans);
 		color: var(--t3);
 	}
+	/* a card 16px in from the sheet's sides, its rows parted by full-width
+	   hairlines; two groups in a row stand 16px apart, never abut */
 	.ps-group {
 		margin: 0 var(--ps-card-in);
 		overflow: hidden;
-		border-radius: var(--ps-card-r);
-		background: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: 12px;
+		background: var(--card);
+		box-shadow: 0 0 0 1px var(--l2);
+		.ps-row {
+			padding: 0 14px 0 16px;
+		}
+		& + .ps-group {
+			margin-top: var(--ps-card-in);
+		}
+	}
+	.ps-page > .ps-group:first-child {
+		margin-top: 8px;
 	}
 	.ps-note {
-		margin: 8px 28px 0;
+		margin: 8px calc(var(--ps-card-in) + 4px) 0;
 		font: 13px/18px var(--sans);
 		color: var(--t3);
 		text-wrap: pretty;
@@ -288,7 +289,7 @@ html.tn-phone {
 		gap: 14px;
 		width: 100%;
 		min-height: var(--tp-row, 44px);
-		padding: 0 14px 0 16px;
+		padding: 0 calc(var(--ps-card-in) + 14px) 0 calc(var(--ps-card-in) + 16px);
 		border-radius: 0;
 		font-family: var(--sans);
 		font-size: var(--tp-text);
@@ -307,12 +308,12 @@ html.tn-phone {
 			height: 20px;
 			color: var(--t2);
 		}
-		/* the hairline between rows starts at the label */
+		/* the hairline between rows, across the card */
 		& + .ps-row::before {
 			content: '';
 			position: absolute;
 			top: 0;
-			left: 50px;
+			left: 0;
 			right: 0;
 			height: 1px;
 			background: var(--l1);
@@ -380,13 +381,13 @@ html.tn-phone {
 		}
 	}
 	.ps-row[aria-checked='true'] .ps-sw {
-		background: var(--ok);
+		background: var(--accent-fill);
 		i {
 			transform: translateX(20px);
 		}
 	}
 
-	/* ---------- quick tiles: .97 on touch-down */
+	/* ---------- quick tiles: bare icon over label, a plate only while pressed */
 	.ps-tiles {
 		display: grid;
 		grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -402,13 +403,9 @@ html.tn-phone {
 		min-width: 0;
 		height: 76px;
 		padding: 0 4px;
-		border-radius: var(--ps-card-r);
-		background: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
-		transition:
-			background 0.3s var(--ease),
-			transform 0.3s var(--ease);
+		transition: background 0.3s var(--ease);
 		> .ico {
 			width: 20px;
 			height: 20px;
@@ -416,8 +413,7 @@ html.tn-phone {
 			color: var(--t2);
 		}
 		&:not([disabled]):active {
-			background: var(--l2);
-			transform: scale(0.97);
+			background: var(--l1);
 			transition: none;
 		}
 		&[disabled] {
@@ -439,15 +435,12 @@ html.tn-phone {
 		white-space: nowrap;
 	}
 
-	/* ---------- stepper: − value + */
+	/* ---------- stepper: bare − value + */
 	.ps-step {
 		flex: none;
 		display: flex;
 		align-items: center;
 		height: 36px;
-		border-radius: 999px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.ps-step-b {
 		display: flex;
@@ -455,15 +448,15 @@ html.tn-phone {
 		justify-content: center;
 		width: 44px;
 		height: 36px;
-		border-radius: 999px;
-		color: var(--t1);
+		border-radius: var(--ctl-r-touch);
+		color: var(--t2);
 		transition: background 0.3s var(--ease);
 		.ico {
 			width: 16px;
 			height: 16px;
 		}
 		&:not([disabled]):active {
-			background: var(--l2);
+			background: var(--l1);
 			transition: none;
 		}
 		&[disabled] {
@@ -477,12 +470,9 @@ html.tn-phone {
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		text-align: center;
-		box-shadow:
-			inset 1px 0 0 var(--l1),
-			inset -1px 0 0 var(--l1);
 	}
 
-	/* ---------- foot: one white primary pill, dipping .95 */
+	/* ---------- foot: one solid accent primary */
 	.ps-foot {
 		position: absolute;
 		left: 0;
@@ -497,15 +487,14 @@ html.tn-phone {
 	.ps-primary {
 		flex: 1;
 		height: 50px;
-		border-radius: 999px;
-		background: var(--tp-primary-bg);
-		color: var(--tp-primary-fg);
+		border-radius: var(--ctl-r-touch);
+		background: var(--accent-fill);
+		color: #fff;
 		font: 600 16px/20px var(--sans);
 		text-align: center;
-		transition: transform 0.3s spring(200ms, 0.3);
+		-stencil-vibrancy: none;
 		&:active {
-			transform: scale(0.95);
-			transition: none;
+			background: color-mix(in srgb, var(--accent-fill), light-dark(black, white) 12%);
 		}
 	}
 
@@ -525,21 +514,19 @@ html.tn-phone {
 		height: 44px;
 		margin: 12px var(--ps-card-in) 0;
 		padding: 0 14px;
-		border-radius: var(--ps-card-r);
-		background: var(--ps-face);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		font: 400 15px/20px var(--sans);
 		color: var(--t3);
 		text-align: left;
-		transition: background 0.3s var(--ease);
 		.ico {
 			flex: none;
 			width: 17px;
 			height: 17px;
 		}
 		&:active {
-			background: var(--l2);
-			transition: none;
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 	}
 	.ps-search-t {
@@ -625,7 +612,7 @@ html.tn-phone {
 			height: 44px;
 			margin: 0;
 			padding: 0 18px;
-			border-radius: 999px;
+			border-radius: var(--ctl-r-touch);
 			font-size: 15px;
 			&:active {
 				background: var(--l3);

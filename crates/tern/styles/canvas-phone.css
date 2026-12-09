@@ -54,6 +54,7 @@ html.tn-phone {
 			.cv-zoom {
 				width: 44px;
 				height: 44px;
+				/* controls-lint: allow floating icon toolbar button */
 				border-radius: 22px;
 				.ico {
 					width: 20px;
@@ -78,6 +79,7 @@ html.tn-phone {
 			.cv-btn {
 				width: 44px;
 				height: 44px;
+				/* controls-lint: allow floating icon toolbar button */
 				border-radius: 22px;
 				.ico {
 					width: 20px;
@@ -110,6 +112,7 @@ html.tn-phone {
 		.cv-btn {
 			width: 44px;
 			height: 44px;
+			/* controls-lint: allow floating icon toolbar button */
 			border-radius: 22px;
 			.ico {
 				width: 20px;
@@ -156,13 +159,13 @@ html.tn-phone {
 		[hidden] {
 			display: none;
 		}
+		/* outlined groups with dividers; the chosen option a flat plate */
 		.cv-seg {
 			display: flex;
 			height: 44px;
-			padding: 3px;
-			border-radius: 14px;
-			background: var(--ps-face, var(--l1));
-			box-shadow: inset 0 0 0 1px var(--l1);
+			overflow: hidden;
+			border-radius: var(--ctl-r-touch);
+			box-shadow: inset 0 0 0 1px var(--l2);
 			.mthumb {
 				display: none;
 			}
@@ -172,16 +175,15 @@ html.tn-phone {
 			flex: 1;
 			align-items: center;
 			justify-content: center;
-			height: 38px;
-			border-radius: 11px;
+			height: 44px;
 			font: 500 var(--tp-text) / 1 var(--sans);
-			color: var(--t2);
+			color: var(--t3);
+			& + .cv-tab {
+				border-left: 1px solid var(--l2);
+			}
 			&.on {
-				background-color: light-dark(var(--card), rgba(255, 255, 255, 0.12));
+				background-color: var(--l1);
 				color: var(--t1);
-				box-shadow:
-					0 1px 2px rgba(0, 0, 0, 0.12),
-					0 0 0 1px var(--l1);
 			}
 		}
 		.cv-colors {
@@ -196,11 +198,13 @@ html.tn-phone {
 			justify-content: center;
 			width: 44px;
 			height: 44px;
+			/* controls-lint: allow floating icon toolbar button */
 			border-radius: 22px;
 			color: var(--t3);
 			.cv-chip {
 				width: 34px;
 				height: 34px;
+				/* controls-lint: allow color swatch, not a control */
 				border-radius: 17px;
 				box-shadow: inset 0 0 0 1px var(--l3);
 			}
@@ -225,11 +229,10 @@ html.tn-phone {
 			.cv-opts {
 				display: flex;
 				flex: 1;
-				gap: 2px;
-				height: 48px;
-				padding: 2px;
-				border-radius: 14px;
-				background: var(--ps-face, var(--l1));
+				height: 44px;
+				overflow: hidden;
+				border-radius: var(--ctl-r-touch);
+				box-shadow: inset 0 0 0 1px var(--l2);
 			}
 		}
 		.cv-opt {
@@ -240,20 +243,19 @@ html.tn-phone {
 			gap: 6px;
 			min-width: 0;
 			height: 44px;
-			border-radius: 12px;
 			font: 500 var(--tp-text) / 1 var(--sans);
 			font-variant-numeric: tabular-nums;
-			color: var(--t2);
+			color: var(--t3);
 			.ico {
 				width: 20px;
 				height: 20px;
 			}
+			& + .cv-opt {
+				border-left: 1px solid var(--l2);
+			}
 			&.on {
-				background-color: light-dark(var(--card), rgba(255, 255, 255, 0.12));
+				background-color: var(--l1);
 				color: var(--t1);
-				box-shadow:
-					0 1px 2px rgba(0, 0, 0, 0.12),
-					0 0 0 1px var(--l1);
 			}
 		}
 		.cv-word,
@@ -305,16 +307,12 @@ html.tn-phone {
 		}
 		.seg.cb-seg {
 			width: 100%;
-			height: var(--tp-ctl);
+			height: 44px;
 			margin: 0;
-			border-radius: 12px;
+			border-radius: var(--ctl-r-touch);
+			grid-auto-columns: minmax(max-content, 1fr);
 			button {
-				height: calc(var(--tp-ctl) - 4px);
-				border-radius: 10px;
 				font-size: var(--tp-text);
-			}
-			.mthumb {
-				border-radius: 10px;
 			}
 		}
 	}

@@ -23,9 +23,7 @@
 	/* keyboard focus: the app's ring, over the buttons' selection and material shadows */
 	button:focus-visible {
 		outline: none;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
+		box-shadow: 0 0 0 1px var(--accent) !important;
 	}
 }
 .pk-dim {
@@ -480,6 +478,7 @@
 		display: none;
 	}
 	:is(.pk-sb-pill, .pk-sb) {
+		/* controls-lint: allow floating scope bar shape */
 		border-radius: 999px;
 		background: rgb(from var(--pop-bg) r g b/92%);
 		box-shadow: inset 0 1px 0 var(--glass-hi);
@@ -870,9 +869,9 @@
 	height: 28px;
 	padding: 0 8px 0 10px;
 	border: 0;
-	border-radius: 8px;
-	background: var(--l1);
-	color: var(--t2);
+	border-radius: var(--ctl-r);
+	background: var(--ctl-bg);
+	color: var(--t1);
 	font: 500 13px var(--sans);
 	max-width: 160px;
 	transition:
@@ -891,8 +890,7 @@
 	color: var(--t3);
 }
 .pk-scopebtn:hover {
-	background: var(--l2);
-	color: var(--t1);
+	background: var(--ctl-bg-hover);
 	transition:
 		background-color 0s,
 		color 0s,
@@ -999,7 +997,7 @@
 	flex: none;
 	gap: 9px;
 	padding: 0 8px;
-	border-radius: 8px;
+	border-radius: var(--ctl-r);
 	font-size: 13px;
 }
 .pk-scope .ico {
@@ -1044,9 +1042,7 @@
 	display: none;
 }
 .pk-sheet.f-scopes .pk-scope.on {
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: inset 0 0 0 1px var(--accent);
 }
 /* the rail (`scopeStyle: "rail"`): icons only, label and count as tooltip, kept on narrow sheets; the active scope is
    the accent's tint with a bar on the sheet's edge, groups part by short hairlines */
@@ -1179,6 +1175,12 @@
 .pk-dot[data-tone='pending'] {
 	animation: sf-pulse 1.6s var(--ease) infinite;
 }
+/* a scope's dot is the provider's model discovery, not a failure: an unreachable list draws as
+   the hollow signed-out ring, red stays for errors in the list itself */
+.pk-scope .pk-dot[data-tone='error'] {
+	background: none;
+	box-shadow: inset 0 0 0 1.25px var(--t4);
+}
 
 /* tabs: segmented (≤ 4) or a chip row that scrolls with a fade */
 .pk-tabs {
@@ -1195,19 +1197,25 @@
 	gap: 2px;
 	min-width: 0;
 }
-/* more categories than fit scroll sideways: the row ends in a fade a short word deep, so the tab
-   under the edge dissolves instead of stopping mid-word; the last one scrolls clear of it */
+/* chips: a joined track, the words on one --l1 track, the active one on a flat --l2 plate. More
+   categories than fit scroll sideways: the track ends in a 16px fade over the tab under the edge,
+   which shows enough of itself to say the row goes on; the last one scrolls clear of it */
 .pk-tabs.chips .pk-tabs-in {
 	overflow-x: auto;
 	scrollbar-width: none;
-	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
-	mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
-	padding-right: 48px;
-}
-.pk-tabs.seg .pk-tabs-in {
-	padding: 2px;
-	border-radius: 9px;
+	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+	mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+	padding: 2px 16px 2px 2px;
+	border-radius: var(--ctl-r);
 	background: var(--l1);
+}
+/* seg: the segmented recipe (kit .seg.mode-seg), an outlined group with hairline dividers */
+.pk-tabs.seg .pk-tabs-in {
+	gap: 0;
+	padding: 0;
+	border-radius: var(--ctl-r);
+	box-shadow: inset 0 0 0 1px var(--l2);
+	overflow: hidden;
 }
 .pk-tab {
 	flex: none;
@@ -1217,10 +1225,10 @@
 	height: 26px;
 	padding: 0 10px;
 	border: 0;
-	border-radius: 7px;
+	border-radius: var(--ctl-r-sm);
 	background: none;
 	font: 500 13px var(--sans);
-	color: var(--t3);
+	color: var(--t2);
 	white-space: nowrap;
 	/* the tint lands with the pointer and eases out behind it; a press tints a step deeper */
 	transition:
@@ -1229,44 +1237,82 @@
 }
 .pk-tab:hover {
 	color: var(--t1);
-	background: var(--l1);
 	transition:
 		background-color 0s,
 		color 0s;
 }
-.pk-tab:active {
-	background: var(--l2);
+
+.pk-tab .pk-tab-t {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
 }
 .pk-tab .n {
 	font: 12px var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
+/* the glyph shows on the chip row only (the segments and the phone's row stay words) */
+.pk-tab > .ico {
+	display: none;
+}
+/* chips: each category its glyph alone, label and count in its tooltip; the chosen one adds its
+   12px label on the flat plate. A tab without a glyph keeps its label */
+html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
+	justify-content: center;
+	gap: 6px;
+	min-width: 30px;
+	padding: 0 7px;
+	> .ico {
+		display: block;
+		flex: none;
+		width: 15px;
+		height: 15px;
+		color: var(--t3);
+	}
+	&:hover > .ico {
+		color: var(--t2);
+	}
+	&:not(.on) > .pk-tab-t,
+	.n {
+		display: none;
+	}
+	&.on {
+		padding: 0 10px 0 8px;
+		> .ico {
+			color: var(--t1);
+		}
+	}
+	.lbl {
+		font: 500 12px/1 var(--sans);
+	}
+}
 .pk-tabs.chips .pk-tab.on {
-	background: var(--row-cur);
-	color: var(--accent-ink);
+	background: var(--l2);
+	color: var(--t1);
 }
 .pk-tabs.chips .pk-tab.on .n {
 	color: inherit;
 	opacity: 0.7;
 }
 .pk-tabs.seg .pk-tab {
-	height: 24px;
+	height: 28px;
+	border-radius: 0;
+	color: var(--t3);
+	&:hover {
+		color: var(--t2);
+	}
+	& + .pk-tab {
+		box-shadow: inset 1px 0 0 var(--l2);
+	}
 }
 .pk-tabs.seg .pk-tab.on {
-	background: var(--row-cur);
+	background: var(--l1);
 	color: var(--t1);
-	box-shadow:
-		0 0 0 1px var(--l1),
-		0 1px 2px rgba(0, 0, 0, 0.06);
 }
-[data-theme='dark'] .pk-tabs.seg .pk-tab.on {
-	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
+/* keyboard focus on the strip: a 1px accent line, no halo */
 .pk-sheet.f-tabs .pk-tab.on {
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* column heads: their own quiet row only when the list opens without a
@@ -2588,12 +2634,16 @@
 	gap: 6px;
 	height: 18px;
 	padding: 0 9px 0 5px;
+	/* controls-lint: allow non-interactive value label on the level slider */
 	border-radius: 999px;
+	/* controls-lint: allow non-interactive value label on the level slider */
 	background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
 	box-shadow:
 		inset 0 0 0 1px rgb(255 255 255 / 18%),
 		inset 0 1px 0 rgb(255 255 255 / 10%);
+	/* controls-lint: allow non-interactive value label on the level slider */
 	-webkit-backdrop-filter: blur(6px);
+	/* controls-lint: allow non-interactive value label on the level slider */
 	backdrop-filter: blur(6px);
 	transform: translate(-50%, -50%);
 	pointer-events: none;
@@ -2691,46 +2741,42 @@
 	min-width: 0;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px;
+	gap: 0;
+	padding: 2px;
+	border-radius: var(--ctl-r);
+	background: var(--l1);
 }
+/* the strip is a joined track: words in --t2, the chosen one on a flat --l2 plate */
 .pk-schip {
+	flex: 1 0 auto;
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 6px;
-	height: 26px;
+	height: 24px;
 	padding: 0 10px;
 	border: 0;
-	border-radius: 7px;
+	border-radius: var(--ctl-r-sm);
 	background: none;
 	font: 500 12px var(--sans);
-	color: var(--t3);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t2);
 	transition:
 		background-color 0.15s var(--ease),
-		color 0.15s var(--ease),
-		transform 0.3s var(--out);
+		color 0.15s var(--ease);
 }
 .pk-schip:hover {
-	background: var(--l1);
 	color: var(--t1);
 	transition:
 		background-color 0s,
-		color 0s,
-		transform 0.3s var(--out);
-}
-.pk-schip:active {
-	transform: scale(0.97);
-	transition: transform 0.1s var(--out);
+		color 0s;
 }
 .pk-schip.on {
-	color: var(--accent-ink);
-	background: var(--row-cur);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+	color: var(--t1);
+	background: var(--l2);
 }
+/* keyboard focus on the strip: a 1px accent line, no halo */
 .pk-sheet.f-strip .pk-schip.sel {
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* ---------- footer: secondary actions · end actions · the primary in the corner */
@@ -2756,31 +2802,29 @@
 	align-items: center;
 	gap: 8px;
 	height: 28px;
-	padding: 0 8px;
+	padding: 0 10px;
 	border: 0;
-	border-radius: 7px;
-	background: none;
+	border-radius: var(--ctl-r);
+	background: var(--ctl-bg);
 	font: 500 13px var(--sans);
-	color: var(--t2);
+	color: var(--t1);
 	white-space: nowrap;
 	/* the panels' button (omp-panels.css omp.btn): the tint lands with the pointer and eases out
 	   behind it, the press dips on the pointer's frame and lets go slowly */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease),
 		transform 0.3s var(--out);
 }
 .pk-btn:hover {
-	background: var(--l1);
-	color: var(--t1);
+	background: var(--ctl-bg-hover);
 	transition:
 		background-color 0s,
 		color 0s,
-		box-shadow 0s,
 		transform 0.3s var(--out);
 }
 .pk-btn:active {
+	background: var(--ctl-bg-press);
 	transform: scale(0.97);
 	transition: transform 0.1s var(--out);
 }
@@ -2788,39 +2832,30 @@
 .pk-btn .kbds {
 	display: none;
 }
+/* the primary: solid accent, flat (kit .btn.accent) */
 .pk-btn.primary {
-	height: 30px;
 	margin-left: 6px;
 	padding: 0 12px;
-	color: var(--t1);
-	background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.06);
-}
-[data-theme='dark'] .pk-btn.primary {
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		inset 0 1px 0 rgba(255, 255, 255, 0.06);
+	color: #fff;
+	background: var(--accent-fill);
 }
 .pk-btn.primary:hover {
-	background: light-dark(var(--card), rgba(255, 255, 255, 0.14));
-	color: var(--t1);
-	box-shadow:
-		0 0 0 1px var(--l3),
-		0 1px 3px rgba(0, 0, 0, 0.08);
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+}
+.pk-btn.primary:active {
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 }
 .pk-btn.on {
 	color: var(--accent-ink);
-	background: var(--row-cur);
+	background: rgb(from var(--accent) r g b/14%);
 }
-/* danger: its ink, on its own tint under the pointer; never a slab */
+/* danger: its ink on its own tint (kit .btn.bad) */
 .pk-btn.danger {
-	color: var(--bad);
+	color: var(--bad-ink);
+	background: rgb(from var(--bad) r g b/12%);
 }
 .pk-btn.danger:hover {
-	background: rgb(from var(--bad) r g b/10%);
-	color: var(--bad);
+	background: rgb(from var(--bad) r g b/16%);
 }
 /* disabled: dim, and nothing answers the pointer (no tint, no dip). An opacity, so it holds
    whatever ink a chat style gives the bar's buttons */
@@ -2829,8 +2864,10 @@
 	cursor: default;
 }
 .pk-btn.off:hover {
-	background: none;
-	color: var(--t2);
+	background: var(--ctl-bg);
+}
+.pk-btn.primary.off:hover {
+	background: var(--accent-fill);
 }
 .pk-btn.off:active {
 	transform: none;
@@ -2847,7 +2884,7 @@
 .sf-chat-reader .sf-picker:not(.ph) .pk-bar .pk-btn {
 	height: 24px;
 	padding: 0 12px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 }
 .sf-chat-reader .sf-picker:not(.ph) .pk-bar .pk-btn.primary {
 	height: 24px;

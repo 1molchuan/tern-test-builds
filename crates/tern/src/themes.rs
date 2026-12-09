@@ -1453,6 +1453,22 @@ fn calm(c: Rgb8, dark: bool) -> Rgb8 {
 	lch(CALM_L, CALM_C, h)
 }
 
+/// The least Oklch chroma a chrome accent keeps: its 14% tints (constructive
+/// chips, selections) must read as a hue beside the neutral `--l1` chips.
+/// light's slate teal #436868 (0.042) tints to gray; raised it is #006f70.
+const ACCENT_C: f64 = 0.1;
+
+/// `c` as a chrome accent: a muted color raised to [`ACCENT_C`] in its own
+/// hue and lightness (as far as sRGB reaches); a gray (no hue to raise) and
+/// any more chromatic color stay the theme's own.
+fn hued(c: Rgb8) -> Rgb8 {
+	let Oklch([l, ch, h]) = c.to_oklch();
+	if ch < 0.01 || ch >= ACCENT_C {
+		return c;
+	}
+	lch(l, ACCENT_C, h)
+}
+
 /// `c` with its Oklch lightness moved by `dl`.
 fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 	let Oklch([l, ch, h]) = c.to_oklch();
@@ -1505,7 +1521,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let accent_raw = token("accent")
 		.or_else(|| token("borderAccent"))
 		.unwrap_or(foreground);
-	let accent = readable(calm(accent_raw, dark), 3.0);
+	let accent = readable(hued(calm(accent_raw, dark)), 3.0);
 	let second = token("borderAccent")
 		.or_else(|| token("border"))
 		.filter(|&c| c != accent_raw)

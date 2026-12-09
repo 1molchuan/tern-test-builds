@@ -1,8 +1,9 @@
 # Find & replace on an iPhone, the keyboard up: the bar docks full width at the code's foot, over
-# the keyboard (Safari's place), not floating top-right. Row 1 the query with `1 of 4` inside its
-# field and ↑ ↓; row 2 the replacement (always there in a code view) with Replace and All; row 3
-# the toggles with their names (Aa Case, ab Word, .* Regex) and Done. The current match sits in
-# the upper third of what the bar leaves. The pill gave way to the keyboard.
+# the keyboard (Safari's place), on the sheet glass, not floating top-right. Row 1 the query's field
+# with the bare Aa ab .* toggles inside its end, then `1 of 4` and bare ↑ ↓; row 2 the replacement's
+# field (always there in a code view) with the replace and replace-all glyphs inside it, then Done
+# as plain accent text. No toggles row. The current match sits in the upper third of what the bar
+# leaves. The pill gave way to the keyboard.
 size 390 844 3
 phone
 home-indicator 34

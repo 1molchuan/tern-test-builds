@@ -1,12 +1,12 @@
 /* The blocks' action pill (view/block_pill.rs): on the phone, a 56px glass
    capsule at the foot of a data or tool block (SQLite, notebook, board,
    processes), where a chat's folded composer floats, its ends concentric
-   with the screen's corners. Up to three quiet buttons, then the white
-   primary pill at the far end. The change capsule buds out over it while
+   with the screen's corners. Up to three quiet buttons, then the solid
+   primary at the far end. The change capsule buds out over it while
    something waits to be committed. The block's content scrolls under it,
    padding its foot by --bp-clear. Never on the desktop. Small glass (the
    phone's bar, phone.css `--ph-bar-*`), its words and symbols vibrant (the
-   edit's summary and the note secondary, the primary pill and an error in
+   edit's summary and the note secondary, the primary and an error in
    their own colors); it flips with what lies under it both ways. */
 
 .bp {
@@ -52,6 +52,7 @@ html.tn-phone {
 		/* the phone's one floating bar (phone.css --ph-bar-*) */
 		background: var(--ph-bar-bg);
 		-webkit-backdrop-filter: var(--ph-bar-filter);
+		/* controls-lint: allow phone floating bar shape */
 		backdrop-filter: var(--ph-bar-filter);
 		box-shadow: var(--ph-bar-shadow);
 		-stencil-rim: var(--rim);
@@ -92,7 +93,7 @@ html.tn-phone {
 		min-width: 44px;
 		height: 44px;
 		padding: 0 12px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		font: 500 15px/20px var(--sans);
 		white-space: nowrap;
@@ -108,7 +109,7 @@ html.tn-phone {
 			opacity: 0.4;
 		}
 	}
-	/* the primary pill: white, the block's next action */
+	/* the primary: a solid capsule, concentric with the bar's ends; the block's next action */
 	.bp-go {
 		display: inline-flex;
 		align-items: center;
@@ -118,9 +119,13 @@ html.tn-phone {
 		min-width: 96px;
 		height: 44px;
 		padding: 0 20px;
+		/* controls-lint: allow concentric with the capsule bar it sits in (user's call, #91) */
 		border-radius: 22px;
 		background-color: var(--tp-primary-bg);
 		color: var(--tp-primary-fg);
+		&:active {
+			background-color: color-mix(in srgb, var(--tp-primary-bg), light-dark(black, white) 12%);
+		}
 		/* on its own fill, not the glass */
 		-stencil-vibrancy: none;
 		font: 600 15px/20px var(--sans);

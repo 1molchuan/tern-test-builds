@@ -67,6 +67,52 @@
 	cursor: default;
 	pointer-events: none;
 }
+/* ---------- split lists (list/split.rs): the action's variants sit in its chevron's menu, which
+   opens upward (a split row ends its sheet) */
+.sf-item.more {
+	display: none;
+}
+/* the menu hangs from the whole split button, not its chevron */
+.sf-item:has(> .sf-list-more) {
+	position: relative;
+}
+.sf-menu.sf-list-more {
+	position: static;
+	align-self: stretch;
+	margin-left: auto;
+	> .sf-menu-trigger {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		border-radius: 0 var(--ctl-r) var(--ctl-r) 0;
+		color: inherit;
+		background: none;
+		/* a hairline parts it from the action */
+		box-shadow: inset 1px 0 0 rgb(0 0 0/18%);
+		&:hover {
+			background: rgb(0 0 0/12%);
+		}
+		&.sel {
+			outline: 1px solid var(--accent);
+			outline-offset: 2px;
+		}
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	&.open > .sf-menu-trigger {
+		color: inherit;
+		background: rgb(0 0 0/12%);
+	}
+	> .sf-menu-pop {
+		top: auto;
+		bottom: calc(100% + 6px);
+	}
+}
 .sf-item-ic {
 	flex: none;
 	display: grid;
@@ -181,50 +227,44 @@
 	background-color: transparent;
 }
 
-/* ---------- segmented tabs (`variant:"segmented"`): a well with a raised thumb on the active
-   tab (the kit mode control, omp-apps.css omp.app.seg), as wide as its tabs */
+/* ---------- segmented tabs (`variant:"segmented"`): the kit's outlined group (.seg.mode-seg),
+   hairline dividers, a flat plate under the active tab, as wide as its tabs */
 .sf-tabs.seg {
 	flex: none;
 	align-self: center;
 	gap: 0;
 	height: 28px;
-	padding: 2px;
-	border-radius: 9px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	padding: 0;
+	border-radius: var(--ctl-r);
+	background: transparent;
+	box-shadow: inset 0 0 0 1px var(--l2);
+	overflow: hidden;
 }
 :where(.sf-col, .sf-card-body, .sf-section-body, .sf-ov-body) > .sf-tabs.seg {
 	align-self: flex-start;
 }
 .sf-tabs.seg > .sf-tab {
-	height: 24px;
+	height: 28px;
 	padding: 0 10px;
-	border-radius: 7px;
+	border-radius: 0;
 	font: 500 13px/1 var(--sans);
 	color: var(--t3);
+	box-shadow: none;
 	transition:
 		color 0.15s var(--ease),
-		background-color 0.2s var(--ease),
-		box-shadow 0.2s var(--ease);
+		background-color 0.2s var(--ease);
+}
+.sf-tabs.seg > .sf-tab + .sf-tab {
+	box-shadow: inset 1px 0 0 var(--l2);
 }
 .sf-tabs.seg > .sf-tab:hover {
-	color: var(--t1);
+	color: var(--t2);
 	background-color: transparent;
 	transition:
 		color 0s,
-		background-color 0.2s var(--ease),
-		box-shadow 0.2s var(--ease);
+		background-color 0.2s var(--ease);
 }
 .sf-tabs.seg > .sf-tab.on {
 	color: var(--t1);
-	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		0 1px 2px rgba(0, 0, 0, 0.08),
-		0 0 0 1px var(--l1);
-}
-[data-theme='dark'] .sf-tabs.seg > .sf-tab.on {
-	box-shadow:
-		0 0 0 0.5px var(--pop-edge),
-		0 1px 2px rgb(0 0 0 / 30%);
-	-stencil-rim: var(--rim);
+	background: var(--l1);
 }

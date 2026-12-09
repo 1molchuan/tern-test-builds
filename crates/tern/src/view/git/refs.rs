@@ -7,10 +7,10 @@
 //! a filter unfolds the sections with hits): branches as a folder tree of
 //! 24px rows (the checked-out one bold with a check, ahead/behind beside it),
 //! remotes as one row per remote with its branches beneath in a sub-list
-//! capped at 5½ rows that scrolls inside behind a fade, tags and stashes as
-//! chip clouds (the newest tag tinted), worktrees (linked ones, then the
-//! repository's ovnfs checkouts, each with its branch and count of changes)
-//! and submodules as rows.
+//! capped at 5½ rows that scrolls inside behind a fade, tags as a chip cloud
+//! (the newest tinted), stashes as rows with their age, worktrees (linked ones,
+//! then the repository's ovnfs checkouts, each with its branch and count of
+//! changes) and submodules as rows.
 //! Kinds with nothing to list fold into one dim line. Changes are not here:
 //! the graph's working-tree row opens the Changes tab.
 //!
@@ -890,23 +890,21 @@ fn section(app: &Tern, kind: Kind) -> Section {
 		},
 		Kind::Stashes => {
 			let now = fmt::now();
-			let chips: Vec<Chip> = snap
+			let rows: Vec<Row> = snap
 				.stashes
 				.iter()
 				.map(|s| (s, stash_label(&s.message)))
 				.filter(|(_, l)| keep(l))
-				.map(|(s, label)| Chip {
+				.map(|(s, label)| Row {
 					item: Item::Stash { index: s.index, target: s.target.clone() },
+					dim: String::new(),
 					label,
-					title: format!(
-						"stash@{{{}}} · {}",
-						s.index,
-						stencil_time::ago(now, s.time, stencil_time::Format::COMPACT)
-					),
-					latest: false,
+					depth: 0,
+					meta: Meta::Text(stencil_time::ago(now, s.time, stencil_time::Format::COMPACT)),
+					cur: false,
 				})
 				.collect();
-			Section { count: chips.len(), content: Content::Chips(chips) }
+			Section { count: rows.len(), content: Content::Rows(rows) }
 		},
 		Kind::Worktrees => {
 			let rows: Vec<Row> = snap
@@ -1380,10 +1378,8 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 
 /// Mounts one chip into `cloud`.
 fn mount_chip(app: &mut Tern, cloud: NodeId, chip: &Chip) {
-	let stash = matches!(chip.item, Item::Stash { .. });
 	let r = ui!(&mut app.ui, cloud =>
-		<button ref=el class="ks-chip" class:latest={chip.latest} class:st={stash} title={chip.title.clone()}>
-			if stash { <i:stash/> }
+		<button ref=el class="ks-chip" class:latest={chip.latest} title={chip.title.clone()}>
 			<span>{chip.label.clone()}</span>
 		</button>
 	);

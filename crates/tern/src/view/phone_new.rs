@@ -2,12 +2,12 @@
 //!
 //! One sheet for creating every kind of block. Its scope bar says where the
 //! block starts (the folder pill, which pushes a folder picker inside the
-//! sheet) and where it lands (New tab | In tab: a tab of its own, or a pane
-//! added to this tab, which is Split on a phone). Six tiles create the common
-//! kinds at once (Terminal, Agent, Git, Files, Note, Carly); Workspace blocks
-//! lists the rest. One tap creates: the sheet drops and the block arrives where
-//! it lives, with a light impact. A long press on `+` asks Carly instead, as
-//! one on the bell does (`super::phone`).
+//! sheet) and where it lands (one toggle, New tab or In tab: a tab of its own,
+//! or a pane added to this tab, which is Split on a phone). Six tiles create
+//! the common kinds at once (Terminal, Agent, Git, Files, Note, Carly);
+//! Workspace blocks lists the rest. One tap creates: the sheet drops and the
+//! block arrives where it lives, with a light impact. A long press on `+` asks
+//! Carly instead, as one on the bell does (`super::phone`).
 
 use std::{fmt::Write as _, path::PathBuf};
 
@@ -93,24 +93,25 @@ fn fill(app: &mut Tern) {
 	let agent = app.session.settings.agent_command.trim().to_owned();
 	let ui = &mut app.ui;
 	ui.clear_children(page);
-	let bar = ui!(ui, page =>
+	let (new_tab, here) = (tr!("phone.new.new_tab"), tr!("phone.new.in_tab"));
+	let (now, next, place_icon) = if in_tab {
+		(&here, &new_tab, Icon::Split)
+	} else {
+		(&new_tab, &here, Icon::TabsH)
+	};
+	let place = tr!("phone.new.place_toggle", now = now, next = next);
+	ui!(ui, page =>
 		<div class="pn-bar">
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
 				aria-label={tr!("phone.new.starts_in", dir = &dir)}
 				on:click={|app: &mut Tern, _| pick_folder(app)}>
 				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
 			</button>
-			<div ref=seg class="pn-seg" role="radiogroup" aria-label={tr!("phone.new.where_it_opens")}/>
+			<button class="pn-place tp-press tp-btn" type="button" title={place.clone()}
+				aria-label={place}
+				on:click={move |app: &mut Tern, _| choose_place(app, !in_tab)}>{place_icon}</button>
 		</div>
 	);
-	for (label, tab) in [(tr!("phone.new.new_tab"), false), (tr!("phone.new.in_tab"), true)] {
-		let on = in_tab == tab;
-		ui!(ui, bar.seg =>
-			<button class="pn-sg tp-press" class:on={on} role="radio" type="button"
-				aria-checked={if on { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| choose_place(app, tab)}>{label}</button>
-		);
-	}
 	let tiles = phone_sheet::tiles(ui, page);
 	let common = [
 		(
@@ -170,24 +171,24 @@ fn fill(app: &mut Tern) {
 			tr!("phone.new.url_localhost"),
 			Command::NewBrowserBlock,
 		),
-		(tr!("phone.new.task_board"), Icon::TileBoard, "TODO.md".into(), Command::NewBoardBlock),
+		(tr!("phone.new.task_board"), Icon::Kanban, "TODO.md".into(), Command::NewBoardBlock),
 		(
 			tr!("phone.new.sqlite_database"),
-			Icon::TileDatabase,
+			Icon::Database,
 			tr!("phone.new.database_file_or_memory"),
 			Command::NewDatabase,
 		),
-		(tr!("phone.new.notebook"), Icon::TilePython, ".ipynb".into(), Command::NewNotebook),
+		(tr!("phone.new.notebook"), Icon::AppPython, ".ipynb".into(), Command::NewNotebook),
 		(tr!("phone.new.canvas"), Icon::Canvas, tr!("phone.new.sketch"), Command::NewCanvasBlock),
 		(
 			tr!("phone.new.processes"),
-			Icon::TileMonitor,
+			Icon::Activity,
 			tr!("phone.new.task_manager"),
 			Command::NewTaskManagerBlock,
 		),
 		(
 			tr!("phone.new.remote_screen"),
-			Icon::TileScreen,
+			Icon::Monitor,
 			tr!("phone.new.live_display"),
 			Command::NewScreenBlock,
 		),
@@ -219,7 +220,7 @@ fn git_line(app: &Tern) -> String {
 	line
 }
 
-/// New tab or In tab chosen, with a selection tick.
+/// New tab or In tab chosen (the toggle flips it), with a selection tick.
 fn choose_place(app: &mut Tern, in_tab: bool) {
 	if app.phone_ui.bar.new.in_tab == in_tab {
 		return;

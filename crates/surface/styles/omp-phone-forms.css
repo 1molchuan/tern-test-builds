@@ -2,9 +2,9 @@
    editor. omp-phone.css holds the shared grammar.
 
    Settings (`prefs` in the layer) are a full-width sheet at the large detent, not a side dock: a grabber, a 54px
-   head (title, Done), the pages as labelled chips, touch rows, a footer with one white pill (the page's save) and
-   a quiet action (its delete). omp's editors over the page (a picker, a card, a hook editor) push over it as
-   pages under a ‹ back capsule. The hook prompt and the hook editor sit on the keyboard in the composer's place,
+   head (title, Done as accent text), the pages as a joined track, touch rows, a footer with one solid primary (the
+   page's save) and a quiet action (its delete). omp's editors over the page (a picker, a card, a hook editor) push
+   over it as pages under a ‹ Back text link. The hook prompt and the hook editor sit on the keyboard in the composer's place,
    the dock's status strip hidden under them (`.ph-hook`). */
 
 html.tn-phone {
@@ -20,7 +20,7 @@ html.tn-phone {
 	.sf-prefs > .pf.ph.sheet {
 		position: relative;
 		overflow: hidden;
-		border-radius: var(--ph-sheet-r);
+		border-radius: var(--ph-sheet-top-r);
 		background-color: var(--panel);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
@@ -84,24 +84,23 @@ html.tn-phone {
 			align-items: center;
 			justify-content: center;
 			height: var(--tp-ctl, 44px);
-			min-width: 64px;
-			padding: 0 18px;
+			padding: 0 8px;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 600 16px/1 var(--sans);
-			color: var(--t1);
+			background: none;
+			font: 600 17px/1 var(--sans);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
 		}
-		/* search: a 40px pill, shown while omp has a query (the keys are omp's) */
+		/* search: a 40px well, shown while omp has a query (the keys are omp's) */
 		.pf-search {
 			display: none;
 			flex: none;
 			height: 40px;
 			margin: 0 16px 8px;
 			padding: 0 14px;
-			border-radius: 999px;
-			background: var(--l1);
-			box-shadow: none;
+			border-radius: var(--ctl-r-touch);
+			background: var(--fld-bg);
+			box-shadow: inset 0 0 0 1px var(--fld-line);
 			&:is(.ph-on, .has-field) {
 				display: flex;
 			}
@@ -109,17 +108,19 @@ html.tn-phone {
 				font-size: 15px;
 			}
 		}
-		/* the pages: labelled chips that scroll sideways, fading at the edge
+		/* the pages: one joined track that scrolls sideways, fading at the edge
 		   (scoped under .pf-nav to outrank the kit's sheet strip) */
 		.pf-nav .pf-groups {
 			flex-direction: row;
 			flex-wrap: nowrap;
 			align-items: center;
-			gap: 8px;
+			gap: 0;
 			height: auto;
 			align-self: stretch;
-			margin: 0;
-			padding: 2px 16px 12px;
+			margin: 2px 16px 12px;
+			padding: 2px;
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
 			overflow-x: auto;
 			scrollbar-width: none;
 			mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
@@ -139,16 +140,17 @@ html.tn-phone {
 		}
 		.pf-nav .pf-items {
 			flex-direction: row;
-			gap: 8px;
+			gap: 0;
 		}
 		.pf-nav .pf-groups .pf-group .pf-items > .nav-row {
 			flex: none;
 			width: auto;
-			height: 40px;
+			height: 36px;
 			gap: 6px;
-			padding: 0 16px;
-			border-radius: 999px;
-			background-color: var(--l1);
+			padding: 0 14px;
+			border-radius: 6px;
+			background-color: transparent;
+			box-shadow: none;
 			color: var(--t2);
 			white-space: nowrap;
 			> .ico {
@@ -159,7 +161,7 @@ html.tn-phone {
 			.pf-txt {
 				display: block;
 				flex: none;
-				font: 500 15px/1 var(--sans);
+				font: 500 14px/1 var(--sans);
 			}
 			.pf-sub,
 			.pf-chev {
@@ -173,17 +175,17 @@ html.tn-phone {
 				font-size: 11px;
 			}
 			&.on {
-				background-color: rgb(from var(--accent) r g b / 16%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+				background-color: var(--l2);
+				box-shadow: none;
 				color: var(--t1);
 				&::after {
 					display: none;
 				}
 			}
 		}
-		/* the page: touch rows */
+		/* the page: touch rows, 16px under the page strip */
 		.pf-doc {
-			padding: 12px 16px 32px;
+			padding: 16px 16px 32px;
 		}
 		.pf-eyebrow {
 			display: none;
@@ -256,10 +258,10 @@ html.tn-phone {
 		/* a changed row's Reset: no hover to reveal it on a phone, so it shows while it acts (the row
 		   differs from its default) and leaves hit-testing as soon as it doesn't */
 		.pf-reset {
-			height: 36px;
-			padding: 0 14px;
-			border-radius: 999px;
-			background-color: var(--l1);
+			height: 32px;
+			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
 			font-size: 14px;
 			color: var(--t2);
 			opacity: 0;
@@ -269,27 +271,36 @@ html.tn-phone {
 			opacity: 1;
 			pointer-events: auto;
 		}
+		/* the stepper: bare − value +, a press plate only while held */
 		.pf-step {
 			height: 44px;
-			border-radius: 12px;
+			background: none;
+			box-shadow: none;
 			button {
 				width: 44px;
 				height: 44px;
+				border-radius: var(--ctl-r-touch);
+				background: none;
+				box-shadow: none;
+				color: var(--t2);
+				&:active {
+					background: var(--l1);
+				}
 			}
 			.v {
 				min-width: 32px;
 				font-size: 16px;
+				font-variant-numeric: tabular-nums;
 				text-align: center;
-				color: var(--accent);
+				color: var(--t1);
 			}
 		}
+		/* the kit's outlined group, at the phone's 8px corner */
 		.pf-seg {
-			min-height: 40px;
-			border-radius: 12px;
+			border-radius: var(--ctl-r-touch);
 			button {
-				min-height: 36px;
+				min-height: 32px;
 				padding: 0 14px;
-				border-radius: 10px;
 				font-size: 14px;
 			}
 		}
@@ -299,10 +310,10 @@ html.tn-phone {
 			font-size: 15px;
 		}
 		.pf-ctl > .btn {
-			min-height: 40px;
-			padding: 0 14px;
-			border-radius: 999px;
-			font-size: 15px;
+			min-height: 32px;
+			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
+			font-size: 14px;
 		}
 		/* a model (an `edit` action) reads as the row's value: mono, wrapping, a chevron; the row presses */
 		.pf-ctl > .btn[data-a='edit'] {
@@ -353,7 +364,7 @@ html.tn-phone {
 				color: var(--t4);
 			}
 		}
-		/* the footer: one white pill (save) and a quiet action (delete) over the home indicator */
+		/* the footer: one solid primary (save) and a quiet action (delete) over the home indicator */
 		.ph-foot {
 			flex: none;
 			display: flex;
@@ -363,17 +374,17 @@ html.tn-phone {
 			box-shadow: inset 0 1px 0 var(--l1);
 			background-color: var(--panel);
 			> button {
-				height: 50px;
+				height: 44px;
 				border: 0;
-				border-radius: 999px;
+				border-radius: var(--ctl-r-touch);
 			}
 		}
 		.ph-save {
 			flex: 1;
 			padding: 0 20px;
-			background-color: #f1f3f7;
+			background-color: var(--accent-fill);
 			font: 600 16px/1 var(--sans);
-			color: #0b0d12;
+			color: #fff;
 		}
 		.ph-quiet {
 			flex: none;
@@ -382,7 +393,7 @@ html.tn-phone {
 			font: 500 15px/1 var(--sans);
 			color: var(--bad);
 		}
-		/* omp's editor over the page: a pushed page filling the sheet, the back capsule in its head */
+		/* omp's editor over the page: a pushed page filling the sheet, ‹ Back in its head */
 		.pf-editor {
 			padding: calc(var(--pf-head-y) + var(--pf-head-h)) 0 0;
 			background: var(--panel);
@@ -419,14 +430,14 @@ html.tn-phone {
 				font-size: 16px;
 			}
 			:is(.sf-row, .sf-button)[data-role='omp.btn'] {
-				height: 44px;
-				padding: 0 18px;
-				border-radius: 999px;
-				font-size: 15px;
+				height: 32px;
+				padding: 0 14px;
+				border-radius: var(--ctl-r-touch);
+				font-size: 14px;
 				&[data-tone='accent'] {
-					background-color: #f1f3f7;
+					background-color: var(--accent-fill);
 					background-image: none;
-					color: #0b0d12;
+					color: #fff;
 					box-shadow: none;
 				}
 			}
@@ -457,12 +468,12 @@ html.tn-phone {
 			align-items: center;
 			gap: 2px;
 			height: var(--tp-ctl, 44px);
-			padding: 0 16px 0 8px;
+			padding: 0 8px 0 0;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 600 16px/1 var(--sans);
-			color: var(--t1);
+			background: none;
+			font: 17px/1 var(--sans);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
 			.ico {
 				width: 20px;
 				height: 20px;
@@ -470,24 +481,26 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- the Add MCP server wizard (a large phone sheet, phone_sheet::LARGE): touch-size buttons,
-	   the step's primary (accent) the one white pill */
+	/* ---------- the Add MCP server wizard (a large phone sheet, phone_sheet::LARGE): flat touch chips,
+	   the step's primary (accent) the one solid button */
 	.sf-overlay.ph[data-role='omp.overlay.mcpAdd'] {
 		:is(.sf-row, .sf-button)[data-role='omp.btn'] {
-			height: var(--tp-ctl, 44px);
-			padding: 0 16px;
-			border-radius: 999px;
-			font: 500 15px/1 var(--sans);
+			height: 32px;
+			margin: 6px 0;
+			padding: 0 14px;
+			border-radius: var(--ctl-r-touch);
+			font: 500 14px/1 var(--sans);
 		}
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 			flex: 1;
 			justify-content: center;
-			height: 50px;
-			background-color: #f1f3f7;
+			height: 44px;
+			margin: 0;
+			background-color: var(--accent-fill);
 			background-image: none;
 			box-shadow: none;
 			font: 600 16px/1 var(--sans);
-			color: #0b0d12;
+			color: #fff;
 		}
 		.sf-input {
 			height: 48px;
@@ -496,7 +509,7 @@ html.tn-phone {
 	}
 
 	/* ---------- hook prompt: docked on the keyboard. Title, timer pill and Cancel in the head; the field
-	   full width with a clear button, the whole error wrapping under it; Submit a white pill. */
+	   full width with a bare clear glyph, the whole error wrapping under it; Submit the solid primary. */
 	.sf-region.sf-dock .sf-col[data-role='omp.overlay.hook-input'] {
 		--hi-x: 20px;
 		/* the head's room for Cancel at its end; the clear button's disc */
@@ -504,7 +517,7 @@ html.tn-phone {
 		--hi-clear: 36px;
 		margin: 0;
 		padding: 0 0 calc(var(--tn-home) * 0.4);
-		border-radius: 28px 28px 0 0;
+		border-radius: var(--ph-sheet-top-r);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
 			0 -12px 36px -12px rgba(0, 0, 0, 0.5),
@@ -552,13 +565,13 @@ html.tn-phone {
 				--sf-lh: 24px;
 				height: 52px;
 				padding: 0 calc(var(--hi-clear) + 16px) 0 16px;
-				border-radius: 16px;
-				background-color: var(--l1);
-				box-shadow: inset 0 0 0 1px var(--l2);
+				border-radius: var(--ctl-r-touch);
+				background-color: var(--fld-bg);
+				box-shadow: inset 0 0 0 1px var(--fld-line);
 				font: 17px/24px var(--sans);
 			}
 			.sf-input.focused {
-				box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b / 70%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 60%);
 			}
 			/* the reason a submit was refused: whole, wrapping, never cut */
 			.sf-text {
@@ -590,9 +603,12 @@ html.tn-phone {
 			height: var(--hi-clear);
 			padding: 0;
 			border: 0;
-			border-radius: 50%;
-			background-color: var(--l2);
+			border-radius: var(--ctl-r-touch);
+			background: none;
 			color: var(--t2);
+			&:active {
+				background: var(--l1);
+			}
 			.ico {
 				width: 14px;
 				height: 14px;
@@ -612,29 +628,28 @@ html.tn-phone {
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/submit'] {
 			flex: 1;
 			justify-content: center;
-			height: 50px;
-			border-radius: 999px;
-			background-color: #f1f3f7;
+			height: 44px;
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--accent-fill);
 			background-image: none;
 			box-shadow: none;
 			font: 600 17px/1 var(--sans);
-			color: #0b0d12;
+			color: #fff;
 		}
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/cancel'] {
 			position: absolute;
 			top: 12px;
 			right: 12px;
 			height: var(--tp-ctl, 44px);
-			padding: 0 16px;
-			border-radius: 999px;
+			padding: 0 8px;
 			background-color: transparent;
 			box-shadow: none;
-			font: 500 16px/1 var(--sans);
+			font: 17px/1 var(--sans);
 			color: var(--t2);
 		}
 	}
 
-	/* ---------- hook editor: full height on the keyboard. Cancel · title · Submit (white pill) in the head;
+	/* ---------- hook editor: full height on the keyboard. Cancel · title · Submit (text) in the head;
 	   the detail's files as a collapsible bar; a commit subject's counter; the text a native editor; chips
 	   inserting the files' names above the keyboard. No "Open in editor": a phone has no $EDITOR. */
 	.sf-region.sf-dock .sf .sf-col[data-role='omp.overlay.hook-editor'] {
@@ -643,7 +658,7 @@ html.tn-phone {
 		flex: 0 1 auto;
 		min-height: 0;
 		margin: 0;
-		border-radius: 28px 28px 0 0;
+		border-radius: var(--ph-sheet-top-r);
 		box-shadow:
 			0 0 0 0.5px var(--pop-edge),
 			inset 0 1px 0 var(--glass-hi);
@@ -786,12 +801,12 @@ html.tn-phone {
 		}
 		.ph-chip {
 			flex: none;
-			height: 40px;
-			padding: 0 14px;
+			height: 32px;
+			padding: 0 12px;
 			border: 0;
-			border-radius: 12px;
-			background-color: var(--l1);
-			font: 13px/1 var(--sans);
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
+			font: 14px/1 var(--sans);
 			color: var(--t1);
 		}
 		/* the actions are the head: Cancel left, Submit right; Open in editor gone */
@@ -808,27 +823,26 @@ html.tn-phone {
 		.sf-kbd {
 			display: none;
 		}
+		/* header actions are text: Cancel quiet, Submit accent */
 		:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 			height: var(--tp-ctl, 44px);
-			padding: 0 16px;
-			border-radius: 999px;
+			padding: 0 8px;
+			background: none;
 			box-shadow: none;
-			font: 500 16px/1 var(--sans);
+			font: 17px/1 var(--sans);
+			-stencil-vibrancy: none;
 		}
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/external'] {
 			display: none;
 		}
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/cancel'] {
 			order: -1;
-			background-color: transparent;
 			color: var(--t2);
 		}
 		:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/submit'] {
-			padding: 0 20px;
-			background-color: #f1f3f7;
 			background-image: none;
 			font-weight: 600;
-			color: #0b0d12;
+			color: var(--accent-ink);
 		}
 	}
 }

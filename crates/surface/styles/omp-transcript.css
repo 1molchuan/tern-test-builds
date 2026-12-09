@@ -92,9 +92,7 @@
 .sf-main .sf-work-head:focus-visible,
 .sf-main .sf-work-more:focus-visible,
 .sf-main .sf-work-line:focus-visible {
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 .sf-main .sf-work-head .sf-work-label {
 	min-width: 0;
@@ -1273,9 +1271,7 @@
 }
 [data-role='omp.error.action']:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+	box-shadow: 0 0 0 1px var(--accent);
 }
 /* recovered after a retry: an inline row that discloses the original error */
 .sf-section[data-role='omp.assistant.recovered'] > .sf-section-head {
@@ -1755,39 +1751,35 @@
 	background: var(--l1);
 	font: 13px/20px var(--sans);
 }
+/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate */
 .sf-row[data-role='omp.ask.pills'] {
-	gap: 6px;
-	padding: 2px 0;
+	align-self: flex-start;
+	gap: 0;
+	padding: 2px;
+	border-radius: var(--ctl-r);
+	background: var(--l1);
 }
 .sf-row[data-role='omp.ask.pills']
 	> .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
 	height: 24px;
 	padding: 0 10px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 13px/1 var(--sans);
 	color: var(--t2);
 	background: transparent;
-	box-shadow: inset 0 0 0 1px var(--l2);
+	box-shadow: none;
 }
-.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill']:hover {
+.sf-row[data-role='omp.ask.pills']
+	> .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']):hover {
 	color: var(--t1);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l3);
+	background: transparent;
 }
-/* chosen: pressed, in the accent */
 .sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill'].on {
-	color: var(--accent-ink, var(--accent));
-	background: rgb(from var(--accent) r g b/12%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/36%);
+	color: var(--t1);
+	background: var(--l2);
 }
 .sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more'] {
 	color: var(--t3);
-	background: var(--l1);
-	box-shadow: none;
-}
-.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more']:hover {
-	color: var(--t1);
-	background: var(--l2);
 }
 .sf-text[data-role='omp.ask.fold.note'] {
 	min-width: 0;
@@ -2323,9 +2315,11 @@
 		height: 54px;
 		padding: 0;
 		justify-content: center;
+		/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 		border-radius: 50%;
 		color: var(--tc, var(--t2));
 		background: var(--swipe-face, light-dark(#fff, var(--raise)));
+		/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 		box-shadow:
 			inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 30%),
 			0 6px 16px -6px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 60%)),
@@ -2334,6 +2328,7 @@
 		&:hover {
 			color: var(--tc, var(--t1));
 			background: color-mix(in srgb, var(--swipe-face, var(--raise)), var(--tc, var(--t3)) 9%);
+			/* controls-lint: allow desktop icon-only circle (swipe ✓/✗) */
 			box-shadow:
 				inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 55%),
 				0 8px 20px -6px light-dark(rgb(0 0 0 / 28%), rgb(0 0 0 / 64%)),

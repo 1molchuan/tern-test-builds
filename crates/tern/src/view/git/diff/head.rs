@@ -282,7 +282,7 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	if next.mode == OpenMode::File {
 		ui!(ui, tools =>
 			<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title={tr!("git.diff_head.wrap_long_lines_w")} aria-label={tr!("git.diff_head.wrap_long_lines")}
-				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>{tr!("git.diff_head.wrap")}</button>
+				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}><i:wrap/></button>
 		);
 	} else {
 		let split = next.split;
@@ -293,12 +293,11 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 				<button class="kd-chip" class:on={next.ws != Whitespace::Exact} title={ws_title}
 					aria-label={tr!("git.diff_head.cycle_whitespace_handling")}
 					on:click={move |app: &mut Tern, _| cycle_whitespace(app, id)}>
-					"¶"
+					<i:pilcrow/>
 					if formatting { <b>"+"</b> }
-					<span class="lbl">{ws_short(next.ws)}</span>
 				</button>
 				<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title={tr!("git.diff_head.wrap_long_lines_w")} aria-label={tr!("git.diff_head.wrap_long_lines")}
-					on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>{tr!("git.diff_head.wrap")}</button>
+					on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}><i:wrap/></button>
 			</span>
 		);
 		ui!(ui, g =>
@@ -367,7 +366,7 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 		Scope::Unstaged => {
 			let (o, p) = (origin.clone(), path.clone());
 			let b = ui!(ui, acts =>
-				<button class="btn sm kd-stage" title={tr!("git.diff_head.stage_the_whole_file")}
+				<button class="btn sm tint kd-stage" title={tr!("git.diff_head.stage_the_whole_file")}
 					on:click={move |app: &mut Tern, _| run(app, &o, Op::Stage(vec![p.clone()]))}><i:plus/>{tr!("git.diff_head.stage_file")}</button>
 			)
 			.root;
@@ -514,15 +513,6 @@ pub fn toggle_wrap(app: &mut Tern, _id: u64) {
 	*on = !*on;
 	app.session.save_settings();
 	app.render();
-}
-
-/// The whitespace chip's short label.
-fn ws_short(ws: Whitespace) -> std::borrow::Cow<'static, str> {
-	match ws {
-		Whitespace::Exact => tr!("git.diff_head.exact"),
-		Whitespace::IgnoreSpace => tr!("git.diff_head.no_ws"),
-		Whitespace::IgnoreFormatting => tr!("git.diff_head.no_fmt"),
-	}
 }
 
 // ------------------------------------------------------------------ find
@@ -692,9 +682,9 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 		} else {
 			ui!(ui, r.acts =>
 				<span class="kd-w">
-					<button class="btn sm" title={tr!("git.diff_head.stage_lines_2", lines = &lines)}
+					<button class="btn sm tint" title={tr!("git.diff_head.stage_lines_2", lines = &lines)}
 						on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Stage)}><i:plus/>{tr!("git.diff_head.stage_lines")}</button>
-					<button class="btn sm quiet kd-bad" title={tr!("git.diff_head.discard_lines_from_the_working_tree", lines = &lines)}
+					<button class="btn sm bad" title={tr!("git.diff_head.discard_lines_from_the_working_tree", lines = &lines)}
 						on:click={move |app: &mut Tern, _| dialog::open(app, &origin, dialog::Form::DiscardRows)}><i:revert/>{tr!("git.diff_head.discard")}</button>
 				</span>
 			);

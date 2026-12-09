@@ -1,7 +1,7 @@
 /* omp on a phone (html.tn-phone; kinds/phone_sheet.rs): the one sheet grammar every omp sheet
    follows there. A card the program floats (`overlay` not anchored to a node or caret) is a
-   bottom sheet, `.sf-overlay.ph`: at the medium detent it floats 8px off the screen's edges with
-   40px corners, concentric with the phone's; at the large one (`.ph-lg`, or `.ph-up` once pulled
+   bottom sheet, `.sf-overlay.ph`: glass edge to edge, 12px top corners and a square bottom; at the
+   medium detent it hugs its content, at the large one (`.ph-lg`, or `.ph-up` once pulled
    up) it fills the pane under the top bar, attached to the bottom edge. A grabber
    (`.sf-ov-grab`) tops it; the head is 54px with the title, and Done (`.sf-ov-done`) for the
    panels that only show something. A drag on the grabber or head follows the finger
@@ -16,13 +16,15 @@ html.tn-phone {
 		flex-direction: column;
 		justify-content: flex-end;
 		align-items: stretch;
-		padding: 8px 8px calc(var(--tn-home) * 0.4 + 8px);
+		/* short of the top it floats, inset on glass; large, it runs solid edge to edge */
+		padding: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
 		> .sf-ov-card {
 			flex: none;
 			width: auto;
 			max-width: none;
 			max-height: 88%;
 			padding-top: 14px;
+			padding-bottom: max(14px, calc(var(--tn-home) - var(--ph-sheet-inset)));
 			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
@@ -34,20 +36,24 @@ html.tn-phone {
 			/* a detent change carries the corners with it (no pop) */
 			transition:
 				transform 0.5s var(--ph-spring),
-				border-radius 0.5s var(--ph-spring);
+				border-radius 0.5s var(--ph-spring),
+				background-color 0.3s var(--ease);
 			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.ph-held > .sf-ov-card {
 			transition: none;
 		}
-		/* large: the whole pane under the top bar, the foot clear of the home indicator */
+		/* large: the whole pane under the top bar, solid, the foot clear of the home indicator */
 		&:is(.ph-lg, .ph-up) {
 			padding: 6px 0 0;
 			> .sf-ov-card {
 				flex: 1;
 				max-height: none;
 				padding-bottom: var(--tn-home);
-				border-radius: var(--ph-sheet-r);
+				border-radius: var(--ph-sheet-top-r);
+				background: var(--ph-sheet-solid);
+				-webkit-backdrop-filter: none;
+				backdrop-filter: none;
 			}
 		}
 		.sf-ov-grab {
@@ -81,19 +87,19 @@ html.tn-phone {
 			font: 12px/1.3 var(--sans);
 			color: var(--t3);
 		}
+		/* Done: plain accent text (no shape) */
 		.sf-ov-done {
 			flex: none;
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
 			height: var(--tp-ctl);
-			min-width: 64px;
-			padding: 0 18px;
+			padding: 0 8px;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 600 16px/1 var(--sans);
-			color: var(--t1);
+			background: none;
+			font: 600 17px/1 var(--sans);
+			color: var(--accent-ink);
+			-stencil-vibrancy: none;
 		}
 		/* touch: no keycap hints and no tooltips' shortcuts in a sheet */
 		.sf-kbd {
@@ -228,20 +234,20 @@ html.tn-phone {
 		.ph-strip-head {
 			display: none;
 		}
-		/* inside a folder (`@src/`): the crumb back up, a 44px capsule over the rows
+		/* inside a folder (`@src/`): the crumb back up, a 32px flat chip over the rows
 		   (kinds/mention_phone.rs) */
 		.ph-crumb:not(.sf-hidden) {
 			align-self: flex-start;
 			display: inline-flex;
 			align-items: center;
 			gap: 6px;
-			height: var(--tp-ctl);
-			margin: 0 0 2px;
-			padding: 0 16px 0 12px;
+			height: 32px;
+			margin: 6px 0 8px;
+			padding: 0 12px 0 8px;
 			border: 0;
-			border-radius: 999px;
-			background-color: var(--l1);
-			font: 15px/1 var(--sans);
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
+			font: 14px/1 var(--sans);
 			color: var(--t1);
 			animation: ph-fade 0.2s linear;
 			.chev {
@@ -315,12 +321,12 @@ html.tn-phone {
 					display: inline-flex;
 					align-items: center;
 					height: var(--tp-ctl);
-					padding: 0 18px;
+					padding: 0 8px;
 					border: 0;
-					border-radius: 999px;
-					background-color: var(--l1);
-					font: 600 16px/1 var(--sans);
-					color: var(--t1);
+					background: none;
+					font: 600 17px/1 var(--sans);
+					color: var(--accent-ink);
+					-stencil-vibrancy: none;
 				}
 			}
 			.ph-strip-all {
@@ -331,16 +337,17 @@ html.tn-phone {
 	/* when omp asks (omp.editor.ask, in place of the composer; kinds/ask_phone.rs): a sheet at the
 	   medium detent with a grabber that parks it, the question as its title, Later (omp's Hide) at
 	   the head's end, answers as whole-row targets of at least 60px whose description wraps in
-	   full, and Note · Skip · Submit (a white pill) in the footer */
-	/* the sheet spans the screen 8px from its edges, also over a folded dock, whose composer pill
-	   (tern phone.css) sits in from the screen's corners */
+	   full, and Note · Skip · Submit (the solid primary) in the footer */
+	/* a medium sheet: it floats in from the screen's sides and foot on glass, the phone's one
+	   sheet shape (tern phone.css --ph-sheet-*), also over a folded dock */
 	.sf-region.sf-dock.sf-chat-reader .sf-col[data-role='omp.editor.ask'] {
-		margin: 0 8px calc(var(--tn-home) * 0.4 + 8px);
+		margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
 	}
 	.sf-region.sf-dock .sf-col[data-role='omp.editor.ask'] {
 		position: relative;
 		gap: 10px;
-		padding: 24px 12px 10px;
+		margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
+		padding: 24px 12px max(10px, calc(var(--tn-home) * 0.4 + 10px - var(--ph-sheet-inset)));
 		border-radius: var(--ph-sheet-r);
 		animation: ph-rise 0.8s var(--ph-spring);
 		.ph-ask-grab {
@@ -428,29 +435,29 @@ html.tn-phone {
 			row-gap: 8px;
 		}
 		[data-role='omp.btn'] {
-			min-height: var(--tp-ctl);
-			padding: 0 16px;
-			border-radius: 999px;
-			font: 500 16px/1 var(--sans);
+			min-height: 32px;
+			padding: 0 14px;
+			border: 0;
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
+			box-shadow: none;
+			font: 500 14px/1 var(--sans);
 		}
 		/* Hide is Later, at the head's end. */
 		[data-role='omp.btn'].ph-later {
 			position: absolute;
 			top: 18px;
 			right: 12px;
-			background-color: var(--l1);
 		}
-		/* the white pill: `background` whole, over the themed primary's gradient face (tern themes.css) */
+		/* the primary: solid accent, flat (`background` whole, over the themed primary's face) */
 		[data-role='omp.btn'][data-id$='actions/submit'] {
 			flex: none;
-			min-height: 48px;
-			padding: 0 22px;
-			border-color: transparent;
-			background: #f2f4f7;
+			padding: 0 16px;
+			background: var(--accent-fill);
 			box-shadow: none;
 			font-weight: 600;
 			white-space: nowrap;
-			color: #0b0d10;
+			color: #fff;
 		}
 	}
 	/* parked: a peek bar above the composer's place, the question, how long it has waited and
@@ -470,17 +477,19 @@ html.tn-phone {
 			font: 500 15px/1.3 var(--sans);
 		}
 		[data-role='omp.btn'] {
-			min-height: var(--tp-ctl);
-			padding: 0 16px;
-			border-radius: 999px;
-			font: 500 15px/1 var(--sans);
+			min-height: 32px;
+			padding: 0 14px;
+			border: 0;
+			border-radius: var(--ctl-r-touch);
+			background-color: var(--ctl-bg);
+			box-shadow: none;
+			font: 500 14px/1 var(--sans);
 		}
 		[data-role='omp.btn'][data-id$='actions/show'] {
-			border-color: transparent;
-			background: #f2f4f7;
+			background: var(--accent-fill);
 			box-shadow: none;
 			font-weight: 600;
-			color: #0b0d10;
+			color: #fff;
 		}
 	}
 	/* an approval: the command or diff scrolls in a shorter box, and Deny and Choose sit in the
@@ -497,10 +506,11 @@ html.tn-phone {
 			gap: 8px;
 		}
 		.sf-ov-foot [data-role='omp.btn'] {
-			min-height: var(--tp-ctl);
-			padding: 0 18px;
-			border-radius: 999px;
-			font: 500 16px/1 var(--sans);
+			min-height: 32px;
+			margin: 6px 0;
+			padding: 0 14px;
+			border-radius: var(--ctl-r-touch);
+			font: 500 14px/1 var(--sans);
 		}
 	}
 

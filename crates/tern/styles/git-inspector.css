@@ -82,7 +82,6 @@
 		padding-left: 10px;
 	}
 	.ki-seg.gr-side button {
-		height: 24px;
 		padding: 0 6px 0 9px;
 		gap: 6px;
 		font-size: 12px;
@@ -104,30 +103,26 @@
 			margin-top: 0;
 		}
 	}
-	/* the source switcher: what the review reads, a row over the head */
+	/* the source switcher: what the review reads, the panel's header row (glyph, title, what it
+	   holds, a chevron for the menu), flat like the Working tree header */
 	.gr-srcs {
 		flex: none;
-		padding: 8px 8px 0;
+		padding: 6px 6px 0;
 	}
 	.gr-src {
 		width: 100%;
+		height: 32px;
 		display: flex;
 		align-items: center;
-		gap: 9px;
-		padding: 6px 8px;
-		border-radius: 8px;
+		gap: 8px;
+		padding: 0 8px;
+		border-radius: var(--ctl-r);
 		text-align: left;
 		color: var(--t1);
-		background: light-dark(var(--card), var(--raise));
-		box-shadow: inset 0 0 0 1px var(--l2);
-		transition:
-			background-color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease);
+		transition: background-color 0.15s var(--ease);
 		&:hover {
-			box-shadow: inset 0 0 0 1px var(--l3);
-			transition:
-				background-color 0s,
-				box-shadow 0s;
+			background: var(--ctl-bg-hover);
+			transition: background-color 0s;
 		}
 		&:focus-visible {
 			box-shadow:
@@ -137,24 +132,20 @@
 	}
 	.gr-src-ic {
 		flex: none;
-		width: 24px;
-		height: 24px;
 		display: grid;
 		place-items: center;
-		border-radius: 6px;
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/11%);
+		color: var(--t2);
 		.ico {
-			width: 13px;
-			height: 13px;
+			width: 14px;
+			height: 14px;
 		}
 	}
 	.gr-src-t {
 		flex: 1;
 		min-width: 0;
 		display: flex;
-		flex-direction: column;
-		gap: 2px;
+		align-items: baseline;
+		gap: 8px;
 	}
 	.gr-src-l,
 	.gr-src-d {
@@ -163,11 +154,12 @@
 		white-space: nowrap;
 	}
 	.gr-src-l {
+		flex: none;
 		font-size: 13px;
-		font-weight: 500;
+		font-weight: 600;
 	}
 	.gr-src-d {
-		font-size: 11px;
+		font-size: 12px;
 		color: var(--t3);
 	}
 	.gr-src-chev {
@@ -212,7 +204,7 @@
 		height: 26px;
 		padding: 0 10px;
 		gap: 6px;
-		border-radius: 7px;
+		border-radius: var(--ctl-r);
 		font-size: 12px;
 		.ico {
 			width: 12px;
@@ -551,13 +543,6 @@
 		display: flex;
 		gap: 6px;
 		margin-bottom: 10px;
-	}
-	.btn.danger {
-		color: var(--bad-ink);
-		&:hover {
-			background: rgb(from var(--bad) r g b/8%);
-			color: var(--bad-ink);
-		}
 	}
 	.ki-bodybox {
 		margin-top: 8px;
@@ -1079,22 +1064,21 @@
 	}
 }
 
-/* segmented Path / Tree: the block's track (git.css) without a traveling thumb, as its segments
-   size to their labels; the chosen one wears the thumb's face itself */
+/* segmented Path / Tree: the block's outlined group (git.css, the kit's .seg.mode-seg.sm) without a traveling
+   plate, as its segments size to their labels; the chosen one wears the flat plate itself */
 .ki .ki-seg {
 	display: flex;
-	padding: 2px;
-	border-radius: 7px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	height: 24px;
+	border-radius: var(--ctl-r-sm);
+	overflow: hidden;
+	box-shadow: inset 0 0 0 1px var(--l2);
 	flex: none;
 	.mthumb {
 		display: none;
 	}
 	button {
-		height: 20px;
-		padding: 0 7px;
-		border-radius: 5px;
+		height: 100%;
+		padding: 0 9px;
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
@@ -1103,36 +1087,31 @@
 		color: var(--t3);
 		transition:
 			color 0.15s var(--ease),
-			background-color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease);
+			background-color 0.15s var(--ease);
 		.ico {
 			width: 12px;
 			height: 12px;
 		}
 		&:hover {
-			color: var(--t1);
+			color: var(--t2);
 			transition:
 				color 0s,
-				background-color 0.15s var(--ease),
-				box-shadow 0.15s var(--ease);
+				background-color 0s;
 		}
-		/* the press: a tint on the pointer's frame, the raised face on release */
 		&:active {
-			color: var(--t1);
 			background-color: var(--l1);
 			transition: none;
 		}
 		&.on {
 			color: var(--t1);
-			background: var(--gb-thumb);
-			box-shadow: var(--gb-thumb-shadow);
-			transition: none;
+			background-color: var(--l1);
 		}
 		&:focus-visible {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
+	}
+	> button:not(:first-of-type):not(:focus-visible) {
+		box-shadow: inset 1px 0 0 var(--l2);
 	}
 }
 .ki {
@@ -1264,8 +1243,9 @@
 				background-color 0s,
 				background-image 0s;
 		}
-		/* the open file: the accent tint and a leading bar, on a layer of their own so a selection
-		   that moves (j / k) changes on the frame instead of fading with the hover tint */
+		/* the open file: the neutral current-row plate and a leading accent bar, on a layer of their
+		   own so a selection that moves (j / k) changes on the frame instead of fading with the
+		   hover tint */
 		&.on {
 			&::before {
 				content: '';
@@ -1280,7 +1260,7 @@
 				background-repeat: no-repeat;
 			}
 			.ki-name {
-				color: var(--accent-ink);
+				color: var(--t1);
 			}
 		}
 		/* rows picked together (⇧/⌘-click: changes/files.rs): the open file's plate without its bar,
@@ -1489,31 +1469,25 @@
 		font-size: 11px;
 		font-weight: 500;
 		color: var(--t1);
-		background: light-dark(var(--card), var(--raise));
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			0 1px 2px rgba(0, 0, 0, 0.05);
+		background: var(--ctl-bg);
 		transition:
-			box-shadow 0.15s var(--ease),
+			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			box-shadow:
-				inset 0 0 0 1px var(--l3),
-				0 1px 2px rgba(0, 0, 0, 0.06);
+			background: var(--ctl-bg-hover);
 			transition:
-				box-shadow 0s,
+				background-color 0s,
 				color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
+			background: var(--ctl-bg-press);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
 		&:focus-visible {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 		.ico {
 			width: 11px;
@@ -1816,33 +1790,32 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px 2px;
+		gap: 6px 4px;
 		padding-top: 8px;
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 	.ki-cm-t {
 		height: 22px;
-		padding: 0 7px;
-		border-radius: 6px;
+		padding: 0 8px;
+		border-radius: var(--ctl-r-sm);
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
 		font-size: 12px;
-		color: var(--t3);
+		color: var(--t1);
+		background: var(--ctl-bg);
 		white-space: nowrap;
 		transition:
 			background-color 0.15s var(--ease),
-			color 0.15s var(--ease),
 			transform 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
-			color: var(--t1);
+			background: var(--ctl-bg-hover);
 			transition:
 				background-color 0s,
-				color 0s,
 				transform 0.3s var(--out);
 		}
 		&:active {
+			background: var(--ctl-bg-press);
 			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
@@ -1856,7 +1829,6 @@
 			pointer-events: none;
 		}
 		&.ai {
-			margin-left: -7px;
 			&:hover .ico {
 				color: var(--live);
 			}
@@ -1883,11 +1855,11 @@
 			}
 			&.on {
 				color: var(--accent-ink);
-				background: var(--row-cur);
+				background: rgb(from var(--accent) r g b/14%);
 				font-weight: 500;
 			}
 			&.on:hover {
-				background: color-mix(in oklab, var(--row-cur), var(--ink) 6%);
+				background: rgb(from var(--accent) r g b/18%);
 			}
 			&.on .ico {
 				display: block;
@@ -1910,27 +1882,19 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* the submit spans the sheet, wider than anything that dips: a press tints it (the image layer
-	   is the tint's slot) and its two halves stay joined */
+	/* the submit, the view's one solid primary (.btn.accent), spans the sheet without dipping; its two
+	   halves stay joined, a hairline between them */
 	.ki-split .btn {
 		height: 26px;
 		font-size: 12px;
-		background-image: linear-gradient(transparent, transparent);
 		&:active {
 			transform: none;
-			background-image: linear-gradient(var(--l1), var(--l1));
 		}
 	}
 	/* (the halves' corners outrank the block's small-button radius, git.css) */
 	.ki-split .ki-commit {
-		border-radius: 7px 0 0 7px;
+		border-radius: var(--ctl-r) 0 0 var(--ctl-r);
 		padding: 0 8px 0 10px;
-		.kbd {
-			height: 16px;
-			min-width: 16px;
-			padding: 0 4px;
-			font-size: 10px;
-		}
 		.ki-spin {
 			display: none;
 		}
@@ -1945,11 +1909,10 @@
 	}
 	.ki-split .ki-chev {
 		width: 24px;
-		margin-left: -1px;
 		padding: 0;
 		justify-content: center;
-		border-radius: 0 7px 7px 0;
-		color: var(--t3);
+		border-radius: 0 var(--ctl-r) var(--ctl-r) 0;
+		box-shadow: inset 1px 0 0 rgb(0 0 0/18%);
 		.ico {
 			width: 11px;
 			height: 11px;
@@ -1965,8 +1928,8 @@
 	}
 	.ki-split .btn[disabled] {
 		color: var(--t4);
-		background: transparent;
-		--btn-shadow: inset 0 0 0 1px var(--l2);
+		background: var(--ctl-bg);
+		box-shadow: none;
 		pointer-events: none;
 		.kbd {
 			opacity: 0.6;

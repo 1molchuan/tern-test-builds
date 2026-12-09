@@ -1063,13 +1063,11 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 	&:focus-visible {
 		outline: none;
-		box-shadow:
-			inset 0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/18%);
+		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 	&.rec {
 		background: rgb(from var(--accent) r g b/10%);
-		box-shadow: inset 0 0 0 1.25px rgb(from var(--accent) r g b/70%);
+		box-shadow: inset 0 0 0 1px var(--accent);
 		.tn-sz-g span {
 			background: var(--accent);
 		}

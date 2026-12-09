@@ -136,8 +136,8 @@
 		.btn {
 			flex: 1;
 			justify-content: center;
-			height: 46px;
-			border-radius: 999px;
+			height: 40px;
+			border-radius: var(--ctl-r-touch);
 			font-size: 15px;
 			font-weight: 550;
 		}

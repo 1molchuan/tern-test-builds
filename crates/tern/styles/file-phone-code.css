@@ -1,6 +1,7 @@
 /* The phone file page's code view (html.tn-phone; stencil_code's touch.rs
    and find.rs's docked bar, stencil_editor's touch_git.rs): find & replace
-   docked over the keyboard (Safari's place) with labelled toggles; the hunk
+   docked over the keyboard (Safari's place), its toggles and replace glyphs
+   inside the fields; the hunk
    bar a tap on a change's gutter bar unfolds in flow under the hunk's first
    line; the key strip over the keyboard while the text has it; the pill's
    `● 3 changes` chip with ‹ › stepping the hunks. */
@@ -49,141 +50,165 @@ html.tn-phone {
 		bottom: 0;
 		zoom: 1;
 	}
+	/* the bar on the sheet's glass, edge to edge, square at the foot */
 	.find-bar.dock {
 		position: relative;
 		top: auto;
 		right: auto;
 		bottom: auto;
+		width: 100%;
 		min-width: 0;
+		max-width: none;
 		gap: 8px;
 		padding: 10px 12px 8px;
-		border-radius: 0;
+		border-radius: var(--ph-sheet-top-r);
 		font: 400 var(--tp-text) / 1.3 var(--sans);
-		background: var(--pop-bg);
-		box-shadow:
-			0 -1px 0 var(--l2),
-			0 -8px 24px -8px rgba(0, 0, 0, 0.3);
+		background: var(--ph-sheet-bg);
+		-webkit-backdrop-filter: var(--ph-sheet-filter);
+		backdrop-filter: var(--ph-sheet-filter);
+		box-shadow: var(--ph-sheet-shadow);
+		-stencil-rim: var(--rim);
 		animation: tnFindDock 0.5s var(--out);
-		/* the room the query's field keeps at its end for the count, and the replace field at its start for its icon */
-		--find-count: 92px;
-		--find-lead: 40px;
 		.find-row {
-			gap: 6px;
+			gap: 4px;
 			min-height: var(--tp-ctl);
 		}
-		.find-search {
+		/* the two wells: the query's holds Aa ab .* at its end, the
+		   replacement's its replace and replace-all glyphs */
+		.find-search,
+		.find-rfield {
+			flex: 1;
 			height: var(--tp-ctl);
-			padding: 0 var(--find-count) 0 12px;
-			border-radius: 12px;
+			gap: 2px;
+			padding: 0 4px 0 12px;
+			border-radius: var(--ctl-r-touch);
+			> .ico,
+			> .fld-x {
+				display: none;
+			}
+		}
+		/* an invalid pattern: the query's line in the danger tone */
+		.find-search:has(> .find-in.bad) {
+			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+		}
+		.find-in {
+			height: 100%;
+			padding: 0;
+			border-radius: 0;
+			background: transparent;
+			box-shadow: none;
+			font: 400 16px/1 var(--sans);
+			&:focus {
+				box-shadow: none;
+			}
+		}
+		/* the well draws the focus: no ring of the input's own (term-find.css rings the floating bar's) */
+		.find-replace .find-rfield .find-in:focus {
+			box-shadow: none;
+		}
+		.find-toggle {
+			flex: none;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 30px;
+			min-width: 0;
+			height: 100%;
+			padding: 0;
+			background: none;
+			&.on,
+			&:hover {
+				background: none;
+			}
+			&.within {
+				display: none;
+			}
+		}
+		.find-sym {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 26px;
+			height: 26px;
+			border-radius: var(--ctl-r-sm);
+			color: var(--t2);
+			font: 500 14px/1 var(--mono);
+			-stencil-vibrancy: none;
+		}
+		.find-toggle:active > .find-sym {
 			background-color: var(--l1);
 		}
-		.find-search .find-in {
-			font: 400 16px/1 var(--sans);
+		.find-toggle.on > .find-sym {
+			background-color: rgb(from var(--accent) r g b/16%);
+			color: var(--accent-ink);
 		}
-		/* the count sits inside the query's field, at its end */
 		.find-count {
-			position: relative;
-			min-width: 84px;
-			margin-left: calc(-1 * var(--find-count));
-			padding: 0 8px 0 0;
-			pointer-events: none;
+			flex: none;
+			min-width: 52px;
+			padding: 0 2px;
+			text-align: center;
 			font: 400 var(--tp-meta) / 1 var(--sans);
-			font-variant-numeric: tabular-nums;
 		}
-		.find-button {
-			width: var(--tp-ctl);
-			height: var(--tp-ctl);
-			border-radius: 12px;
-			color: var(--t1);
-			.ico {
-				width: 20px;
-				height: 20px;
+		/* ↑ ↓ and the replace glyphs: bare, a plate only under the finger */
+		.find-button,
+		.find-replace-button {
+			flex: none;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-width: 0;
+			padding: 0;
+			border-radius: var(--ctl-r-touch);
+			background: none;
+			color: var(--t2);
+			-stencil-vibrancy: none;
+			&:hover {
+				background: none;
+				color: var(--t2);
 			}
-			&:active {
-				background-color: var(--l2);
-			}
-		}
-		.find-button[aria-label='Close'] {
-			display: none;
-		}
-		.find-replace {
-			.find-ico {
-				display: block;
-				position: relative;
-				z-index: 1;
-				width: 18px;
-				height: 18px;
-				margin: 0 calc(-1 * var(--find-lead)) 0 13px;
-				color: var(--t3);
-				pointer-events: none;
-			}
-			.find-in {
-				height: var(--tp-ctl);
-				padding: 0 12px 0 var(--find-lead);
-				border-radius: 12px;
-				font: 400 16px/var(--tp-ctl) var(--sans);
-			}
-		}
-		.find-replace-button,
-		.find-done {
-			height: var(--tp-ctl);
-			padding: 0 10px;
-			border: 0;
-			border-radius: 12px;
-			background-color: transparent;
-			color: var(--t1);
-			font: 550 16px/1 var(--sans);
 			&:active {
 				background-color: var(--l1);
 			}
 		}
-		.find-opts {
-			display: flex;
+		.find-button {
+			width: 40px;
+			height: var(--tp-ctl);
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+			&.close {
+				display: none;
+			}
 		}
-		.find-toggle {
-			display: inline-flex;
-			align-items: center;
-			gap: 6px;
+		.find-replace-button {
+			width: 36px;
 			height: 36px;
-			padding: 0 13px;
-			border-radius: 18px;
-			box-shadow: inset 0 0 0 1px var(--l2);
-			color: var(--t1);
-			font: 500 var(--tp-text) / 1 var(--sans);
-			text-decoration: none;
-			transition:
-				background-color 0.3s var(--out),
-				color 0.3s var(--out);
-			&.on {
-				background-color: rgb(from var(--accent) r g b/16%);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
-				color: var(--accent-ink);
+			.find-ico {
+				display: block;
+				width: 18px;
+				height: 18px;
 			}
-			&:active {
-				transform: scale(0.97);
+			.find-word {
+				display: none;
 			}
 		}
-		.find-toggle[title='In selection'] {
+		/* go to line: the query alone */
+		&.goto :is(.find-toggle, .find-count, .find-button) {
 			display: none;
-		}
-		.find-sym {
-			color: var(--t3);
-			font: 400 var(--tp-meta) / 1 var(--sans);
-		}
-		.find-toggle.on .find-sym {
-			color: inherit;
-		}
-		.find-lbl {
-			display: inline;
-		}
-		.find-gap {
-			flex: 1;
 		}
 		.find-done {
+			flex: none;
+			height: var(--tp-ctl);
+			padding: 0 7px;
+			border: 0;
+			background: none;
 			color: var(--accent-ink);
-		}
-		&.goto .find-opts {
-			display: none;
+			font: 600 16px/1 var(--sans);
+			-stencil-vibrancy: none;
+			&:active {
+				opacity: 0.5;
+			}
 		}
 	}
 
@@ -206,6 +231,8 @@ html.tn-phone {
 		background: var(--pop-bg);
 		box-shadow: 0 -1px 0 var(--l2);
 	}
+	/* a key: a flat chip 32px tall, its target the strip's height (the
+	   clear border is the finger's) */
 	.ed-key {
 		flex: 1 1 0;
 		min-width: 32px;
@@ -213,11 +240,16 @@ html.tn-phone {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		border: 0;
-		border-radius: 8px;
-		background-color: var(--l1);
+		border: solid transparent;
+		border-width: 6px 0;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
+		background-clip: padding-box;
 		color: var(--t1);
 		font: 500 16px/1 var(--sans);
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 		.ico {
 			width: 17px;
 			height: 17px;
@@ -271,32 +303,42 @@ html.tn-phone {
 	.ed-hbar-sp {
 		flex: 1;
 	}
+	/* flat chips: Show Old, Stage (constructive tint), Revert (danger tint) */
 	.ed-hbar-b {
-		height: 36px;
-		padding: 0 13px;
+		height: 32px;
+		padding: 0 12px;
 		border: 0;
-		border-radius: 10px;
-		background-color: var(--l1);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		color: var(--t1);
-		font: 550 var(--tp-text) / 1 var(--sans);
+		font: 500 14px/1 var(--sans);
 		white-space: nowrap;
+		&:active {
+			background-color: var(--ctl-bg-press);
+		}
 		&.stage {
-			color: var(--ok-ink);
-			background-color: rgb(from var(--ok) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/38%);
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b/14%);
+			&:active {
+				background-color: rgb(from var(--accent) r g b/24%);
+			}
 		}
 		&.revert {
 			color: var(--bad-ink);
+			background-color: rgb(from var(--bad) r g b/12%);
+			&:active {
+				background-color: rgb(from var(--bad) r g b/22%);
+			}
 		}
 	}
 
-	/* ---------- the pill's changes chip: `● 3 changes` ‹ › */
+	/* ---------- the pill's changes chip: `● 3 changes`, a flat chip in the
+	   warn tint, then ‹ › as bare glyphs */
 	.ed.touch {
 		.ed-chip.git {
 			gap: 6px;
 			color: var(--warn-ink);
 			background-color: rgb(from var(--warn) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/32%);
 		}
 		.ed-chip-dot {
 			font-size: 9px;
@@ -307,14 +349,17 @@ html.tn-phone {
 		}
 		.ed-ph-step {
 			width: 36px;
-			height: 36px;
+			height: 40px;
 			display: inline-flex;
 			align-items: center;
 			justify-content: center;
 			border: 0;
-			border-radius: 18px;
-			background-color: var(--l1);
+			border-radius: var(--ctl-r-touch);
+			background-color: transparent;
 			color: var(--t2);
+			&:active {
+				background-color: var(--l1);
+			}
 			.ico {
 				width: 16px;
 				height: 16px;

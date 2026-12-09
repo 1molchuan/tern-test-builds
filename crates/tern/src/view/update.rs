@@ -589,6 +589,7 @@ fn sync_rows(app: &mut Tern) {
 	};
 	ui.clear_children(button);
 	ui.toggle_class(button, "busy", is_busy);
+	ui.toggle_class(button, "tint", restart);
 	ui.set_attr(button, "disabled", is_busy);
 	Component::<Tern>::mount(icon, ui, button);
 	ui.append_text(button, &label);

@@ -325,11 +325,10 @@ html.tn-phone {
 		flex: none;
 		height: 36px;
 		padding: 0 12px;
-		border-radius: 10px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
 		font: 13px/1 var(--mono);
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		background-color: var(--ctl-bg);
 	}
 	.nb-krow {
 		display: flex;
@@ -353,10 +352,10 @@ html.tn-phone {
 		min-width: 36px;
 		height: 44px;
 		padding: 0 8px;
-		border-radius: 10px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
 		font: 15px/1 var(--sans);
-		background-color: var(--l1);
+		background-color: var(--ctl-bg);
 	}
 	.nb-k-run {
 		display: inline-flex;
@@ -364,10 +363,10 @@ html.tn-phone {
 		flex: none;
 		gap: 6px;
 		padding: 0 14px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		font: 600 15px/1 var(--sans);
-		color: var(--tp-primary-fg);
-		background-color: var(--tp-primary-bg);
+		color: #fff;
+		background-color: var(--accent-fill);
 		svg {
 			width: 14px;
 			height: 14px;
@@ -452,13 +451,16 @@ html.tn-phone {
 		justify-content: center;
 		gap: 4px;
 		height: 60px;
-		border-radius: 12px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
 		font: 500 13px/16px var(--sans);
-		background-color: var(--l1);
 		svg {
 			width: 17px;
 			height: 17px;
+			color: var(--t2);
+		}
+		&:active {
+			background-color: var(--l1);
 		}
 	}
 
@@ -472,9 +474,10 @@ html.tn-phone {
 		.seg.mode-seg {
 			flex: 1;
 			height: 40px;
+			margin-right: 0;
+			border-radius: var(--ctl-r-touch);
+			grid-auto-columns: minmax(max-content, 1fr);
 			button {
-				flex: 1;
-				height: 36px;
 				font-size: 15px;
 			}
 		}
@@ -486,7 +489,7 @@ html.tn-phone {
 		flex: none;
 		width: 44px;
 		height: 44px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		&[hidden] {
 			display: none;

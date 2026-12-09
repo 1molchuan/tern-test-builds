@@ -41,7 +41,7 @@ html.tn-phone {
 		height: 24px;
 		box-sizing: border-box;
 		padding: 0 7px 0 9px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-sm);
 		font: 550 13px/24px var(--sans);
 		color: var(--t1);
 		background: var(--l1);

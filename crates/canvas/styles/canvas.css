@@ -323,12 +323,12 @@
 		display: none;
 	}
 
+	/* a joined track (no ring): the picked tab a flat plate */
 	.cv-seg {
 		display: flex;
 		padding: 2px;
-		border-radius: 9px;
+		border-radius: var(--ctl-r);
 		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
 		&[hidden] {
 			display: none;
 		}
@@ -340,18 +340,15 @@
 		align-items: center;
 		justify-content: center;
 		height: 24px;
-		border-radius: 7px;
+		border-radius: var(--ctl-r-sm);
 		font: 500 12px/1 var(--sans);
-		color: var(--t3);
+		color: var(--t2);
 		&:hover {
 			color: var(--t1);
 		}
 		&.on {
-			background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
+			background: var(--l2);
 			color: var(--t1);
-			box-shadow:
-				0 1px 2px rgba(0, 0, 0, 0.08),
-				0 0 0 1px var(--l1);
 		}
 	}
 
@@ -376,6 +373,7 @@
 		.cv-chip {
 			width: 16px;
 			height: 16px;
+			/* controls-lint: allow color swatch */
 			border-radius: 999px;
 			box-shadow: inset 0 0 0 1px var(--l3);
 		}
@@ -535,6 +533,7 @@
 			justify-content: center;
 			width: 38px;
 			height: 38px;
+			/* controls-lint: allow radial tool palette icon button */
 			border-radius: 999px;
 			pointer-events: auto;
 			background: rgba(255, 255, 255, 0.09);

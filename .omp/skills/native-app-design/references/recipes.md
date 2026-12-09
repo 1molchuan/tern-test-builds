@@ -4,7 +4,7 @@ Use these house recipes with the shipping sheets (`crates/kit/styles`, `crates/a
 
 Treat these as Stencil recipes, not recovered Apple constants. In particular, CSS blur/saturation, displacement lenses, chromatic fringes and press timings approximate a look; native Liquid Glass uses a distinct `glassBackground` pipeline whose private input values are not CSS-equivalent lengths. Read appearance §5 and touches §2/§6 for versioned evidence and limits.
 
-Contents: Rim · Glass popover · Small adaptive glass · Shaped glass · Liquid glass bar · Contrast and cursors · Panel · Nav row · Selection row · Machine strings that truncate · Content-sized fields · Scroll-edge shadow · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes
+Contents: Rim · Glass popover · Small adaptive glass · Shaped glass · Liquid glass bar · Contrast and cursors · Panel · Nav row · Selection row · Machine strings that truncate · Content-sized fields · Scroll-edge shadow · Chip / tier badge · Buttons · Segmented · Chip track · Field · Keycap · Sliding segmented plate · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes
 
 ## Rim (edge catches light)
 One property, painted above the element's children in the band just inside the border edge, following border-radius and corner shape; the image is laid out over the border box, so a vertical gradient lights the top, the sides and the bottom. Not hit-testable; gradients only (no `url()`).
@@ -85,7 +85,7 @@ Every glass surface needs a contrast variant. Kit routes Increase Contrast and s
 .nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background-color .15s var(--ease),color .15s var(--ease),transform .3s var(--out)}
 .nav-row:hover{background:var(--l1);color:var(--t1);transition:background-color 0s,color 0s,transform .3s var(--out)}   /* lands with the pointer, eases out behind it */
 .nav-row:active{background:var(--l2)}                                                                                  /* a row tints on press, never dips */
-.nav-row.on{background:light-dark(var(--card),rgb(255 255 255/8%));color:var(--t1);box-shadow:var(--card-shadow)}
+.nav-row.on{background:var(--sel-bg);color:var(--t1);box-shadow:var(--sel-shadow)}   /* lifted card in both themes, never an accent-tinted row */
 .nav-row .meta{margin-left:auto;font-size:var(--fs-meta);font-variant-numeric:tabular-nums;color:var(--t4)}
 ```
 
@@ -94,10 +94,10 @@ One inset rounded plate everywhere; no leading 2px bar plus tint plus ring.
 ```css
 .row{height:var(--menu-row);margin:0 var(--menu-pad);border-radius:var(--row-r);
   &:hover{background:var(--row-hover)} &:active{background:var(--row-press)}
-  &.cur{background:var(--row-cur-idle)} :focus-within>&.cur{background:var(--row-cur)}   /* accent 12%/18% only while the list has focus */
+  &.cur{background:var(--row-cur-idle)} :focus-within>&.cur{background:var(--row-cur)}   /* neutral: a step brighter while the list has focus */
   &.cur:focus-visible,&.kb{box-shadow:var(--row-focus)}}                               /* inset 0 0 0 1px accent 50% */
 ```
-Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string).
+Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string). A content row that is chosen (a model, a theme, a branch) adds a check glyph, never an accent fill; a 2px accent bar is the most accent a content row carries.
 
 ## Machine strings that truncate
 ```css
@@ -129,21 +129,61 @@ Set the timeline longhands after any `animation` shorthand (it doesn't reset the
   color:var(--tc);background:rgb(from var(--tc) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--tc) r g b/22%)}
 ```
 
-## Keycap
+## Buttons (flat chips, tinted by role; one solid primary)
+No capsules, rings, drop shadows, gradients or inner highlights on any text control. Kit: `.btn`, `.btn.tint`/`.on`, `.btn.bad`, `.btn.accent`, `.btn.accent.bad`, `.btn.quiet`.
 ```css
-.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:5px;font:500 var(--fs-cap)/1 var(--sans);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 -1px 0 var(--l1)}
+.btn{height:var(--ctl-h);padding:0 12px;border-radius:var(--ctl-r);color:var(--t1);background:var(--ctl-bg);box-shadow:none;
+  &:hover{background:var(--ctl-bg-hover)} &:active{background:var(--ctl-bg-press)}
+  &.sm{height:var(--ctl-h-sm);border-radius:var(--ctl-r-sm)}
+  &.tint,&.on{color:var(--accent-ink);background:rgb(from var(--accent) r g b/14%)}            /* constructive: Stage, Apply, Add */
+  &.bad{color:var(--bad-ink);background:rgb(from var(--bad) r g b/12%)}                       /* destructive: Discard, Delete, Kill */
+  &.accent{color:#fff;background:var(--accent-fill);
+    &:hover{background:color-mix(in oklab,var(--accent-fill),light-dark(black,white) 12%)}}  /* one per view */
+  &.accent.bad{background:var(--bad-fill)}}
+html.tn-phone .btn{height:32px;border-radius:var(--ctl-r-touch);font-size:14px}               /* keep a ≥44px tap area with margin */
 ```
-Inside buttons the keys are no caps (a box in a box): a quiet suffix in the button's own ink, `.btn .kbd{min-width:0;height:auto;padding:0;background:none;box-shadow:none;font:500 var(--fs-cap)/1 var(--sans);color:inherit;opacity:.5}` (`.65` on filled faces); the tooltip still draws them as caps (16px). Menus and dense rows take no caps at all: `Kbds::plain()` renders one `--t3` glyph string (`⇧⌘C`). Surface buttons (`.sf-button`) do the same.
 
-## Segmented thumb
+## Segmented (outlined group with dividers)
+Kit `.seg.mode-seg` / `.pf-seg` already are this: app segmented controls inherit, never re-skin.
 ```css
-.seg{position:relative;display:flex;height:30px;padding:2px;border-radius:9px;background:var(--l1);box-shadow:inset 0 0 0 1px var(--l1)}
-.seg button{position:relative;z-index:1;height:26px;padding:0 12px;border-radius:7px;font-size:13px;font-weight:500;color:var(--t3)}
-.seg button.on{color:var(--t1)}
-.seg .mthumb{position:absolute;top:2px;bottom:2px;left:2px;border-radius:7px;background:var(--card);box-shadow:var(--card-shadow);transition:transform 500ms spring(500ms,.15)}
+.seg{display:flex;border-radius:var(--ctl-r);box-shadow:inset 0 0 0 1px var(--l2);background:none;overflow:hidden}
+.seg.sm{border-radius:var(--ctl-r-sm)} html.tn-phone .seg{border-radius:var(--ctl-r-touch)}
+.seg button{flex:1;padding:0 12px;color:var(--t3);background:none;border-radius:0;
+  &+button{box-shadow:inset 1px 0 0 var(--l2)} &:hover{color:var(--t2)}
+  &.on{color:var(--t1);background:var(--l1)}}                                                  /* flat plate: no radius inside, no shadow */
 ```
 
-Hand-built `.pf-seg` groups get the same `.mode-seg` thumb from `stencil_kit::slide_thumb(ui, seg)`.
+## Chip track (chips used as controls: filter, scope, page rows)
+```css
+.track{display:flex;gap:2px;padding:2px;border-radius:6px;background:var(--l1)}
+.track>button{flex:1;padding:0 10px;border-radius:4px;color:var(--t2);background:none;
+  &.on{color:var(--t1);background:var(--l2)}}
+html.tn-phone .track{border-radius:8px} html.tn-phone .track>button{border-radius:6px}
+```
+
+## Field (a well)
+Kit `.fld`, for standalone fields (forms, the phone file search). The search heading a palette, picker or list is a flat line instead: glyph, bare input, a hairline under the head.
+```css
+.fld{border-radius:var(--ctl-r);background:var(--fld-bg);box-shadow:inset 0 0 0 1px var(--fld-line);
+  &.sm{border-radius:var(--ctl-r-sm)}
+  &:focus-within{box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/60%)}}               /* no halo */
+html.tn-phone .fld{border-radius:var(--ctl-r-touch)}
+```
+
+## Keycap (flat)
+```css
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:4px;font:500 var(--fs-cap)/1 var(--sans);color:var(--t2);background:var(--l1);box-shadow:none}
+```
+Inside buttons the keys are no caps (a box in a box): bare glyphs set tight in the button's own ink, `.btn .kbds{gap:1px;margin-left:4px} .btn .kbd{min-width:0;height:auto;padding:0;background:none;box-shadow:none;font:500 12px/1 var(--sans);color:inherit;opacity:.7}`; the tooltip still draws them as caps (16px). Menus and dense rows take no caps at all: `Kbds::plain()` renders one `--t3` glyph string (`⇧⌘C`). Surface buttons (`.sf-button`) do the same.
+
+## Sliding segmented plate (optional motion)
+```css
+.seg{position:relative}
+.seg button{position:relative;z-index:1}
+.seg .mthumb{position:absolute;top:0;bottom:0;left:0;border-radius:0;background:var(--l1);box-shadow:none;transition:transform 500ms spring(500ms,.15)}   /* the flat plate slides; never raised */
+```
+
+Hand-built `.pf-seg` groups get the same `.mode-seg` plate from `stencil_kit::slide_thumb(ui, seg)`.
 
 ## Diff line
 ```css
@@ -171,12 +211,9 @@ Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, 
 @keyframes sk{from{background-position:100% 0}to{background-position:-100% 0}}
 ```
 
-## Empty-state ring
+## Empty-state glyph
 ```css
-.ring{width:44px;height:44px;border-radius:50%;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%);position:relative}
-.ring::before,.ring::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/35%);animation:hintRing 2.8s var(--ease) infinite}
-.ring::after{animation-delay:.35s}
-@keyframes hintRing{0%{transform:scale(.3);opacity:0}30%{opacity:1}100%{transform:scale(1.5);opacity:0}}
+.ring{display:grid;place-items:center;width:32px;height:32px;color:var(--t3)}   /* a bare glyph: no ring, no pulse, no glow */
 ```
 
 ## Arrival animations

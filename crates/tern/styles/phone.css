@@ -48,10 +48,16 @@ html.tn-phone {
 	--ph-bar-bg: var(--glass-veil);
 	--ph-bar-filter: var(--glass-tone);
 	--ph-bar-shadow: var(--pop-shadow);
-	/* one bottom sheet: the screen's corner (~55pt) less its 8pt inset, a
-	   centered title, the smooth spring; a 36x5 grabber tops it */
+	/* one bottom sheet everywhere, shaped by how far it rises: short of the
+	   top it floats, 8px in from the screen's sides and foot with 20px corners,
+	   on glass; at the top it is solid and edge to edge with 12px top corners.
+	   phone_sheet.rs morphs between the two as a sheet is dragged (its
+	   FLOAT_INSET, FLOAT_R and TOP_R mirror these). A centered title, the
+	   smooth spring; a 36x5 grabber tops it */
 	--ph-sheet-inset: 8px;
-	--ph-sheet-r: 47px;
+	--ph-sheet-r: 20px;
+	--ph-sheet-top-r: 12px 12px 0 0;
+	--ph-sheet-solid: rgb(from var(--modal-bg) r g b / 100%);
 	--ph-sheet-bg: var(--modal-bg);
 	--ph-sheet-filter: var(--modal-filter);
 	--ph-sheet-shadow: var(--modal-shadow);
@@ -371,6 +377,11 @@ html.tn-phone {
 			width: 18px;
 			height: 18px;
 		}
+		/* a grid, not a line: no strut lifts the deck off center */
+		.ph-dk {
+			display: grid;
+			place-items: center;
+		}
 		.tn-dk {
 			--dk: 26px;
 		}
@@ -394,29 +405,34 @@ html.tn-phone {
 	}
 	/* Back, in the menu button's place in a child page (phone_nav.rs): the
 	   level above, named; a hold lists every level and the drawer */
-	/* at most about a quarter of the bar, so the title keeps its room: a
-	   long level name ellipsizes */
+	/* at most under a third of the bar, so the title keeps its room. The
+	   one phone Back (the sheet's, Files' and Settings' match it): accent
+	   ink, regular weight; a name that doesn't fit wraps onto a second line
+	   the button clips, leaving the glyph alone */
 	.ph-back {
 		-stencil-hold: var(--tp-hold);
 		flex: none;
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 1px;
-		max-width: 27%;
+		gap: 0 1px;
+		max-width: 30%;
 		height: 44px;
+		overflow: hidden;
 		margin-right: 2px;
 		padding: 0 12px 0 4px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font: 400 var(--tp-title)/var(--tp-title-lh) var(--sans);
 		letter-spacing: -0.02em;
 		color: var(--accent-ink);
 		transition:
 			background 0.3s var(--ease),
 			transform 0.3s var(--out);
+		/* each part the bar's height, so the glyph stays centered alone */
 		.ico {
 			flex: none;
 			width: 22px;
-			height: 22px;
+			height: 100%;
 		}
 		&:active {
 			background: var(--l1);
@@ -428,9 +444,8 @@ html.tn-phone {
 		}
 	}
 	.ph-to {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		height: 100%;
+		align-content: center;
 		white-space: nowrap;
 	}
 	/* the Deck and Back trade places by rising into it (snappy) */
@@ -609,7 +624,7 @@ html.tn-phone {
 	.ph-tools .icon-btn {
 		width: 44px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		.ico {
 			width: 19px;
@@ -858,10 +873,10 @@ html.tn-phone {
 		align-items: center;
 		height: 44px;
 		padding: 0 12px;
-		border-radius: 999px;
 		font-size: 15px;
 		font-weight: 550;
 		color: var(--accent-ink);
+		-stencil-vibrancy: none;
 	}
 	/* the search (the palette's shape here) and the cards toggle */
 	.dw-search,
@@ -869,7 +884,7 @@ html.tn-phone {
 		flex: none;
 		width: 40px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		.ico {
 			width: 19px;
@@ -889,11 +904,9 @@ html.tn-phone {
 		gap: 8px;
 		height: 44px;
 		padding: 0 4px 0 14px;
-		border-radius: 999px;
-		background: var(--l1);
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b / 45%),
-			0 0 0 4px rgb(from var(--accent) r g b / 12%);
+		border-radius: var(--ctl-r-touch);
+		background: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		animation: phNavIn 0.4s spring(500ms, 0) backwards;
 		> .ico {
 			flex: none;
@@ -916,9 +929,9 @@ html.tn-phone {
 		flex: none;
 		height: 40px;
 		padding: 0 12px;
-		border-radius: 999px;
 		font-size: 15px;
 		color: var(--accent-ink);
+		-stencil-vibrancy: none;
 	}
 
 	/* the tabs that need you, the sessions and destinations: thumb-sized rows */
@@ -1006,7 +1019,7 @@ html.tn-phone {
 		flex: none;
 		width: 44px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t3);
 		.ico {
 			width: 17px;
@@ -1033,7 +1046,7 @@ html.tn-phone {
 	}
 	/* a tab: its Deck icon (its panes' app icons, wearing their states),
 	   title, what it runs or where it is, its status chip; the active one
-	   marked on its leading edge */
+	   lifted onto a card inset from the drawer's edges */
 	.dw-tab {
 		-stencil-hold: var(--tp-hold-wide);
 		position: relative;
@@ -1053,9 +1066,9 @@ html.tn-phone {
 			outline: none;
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
 		}
-		/* the bar on the leading edge: the active tab's accent, or the tone
-		   of what needs you in a tab leading the list */
-		&:is(.on, .need)::before {
+		/* the bar on the leading edge: the tone of what needs you in a tab
+		   leading the list */
+		&.need::before {
 			content: '';
 			position: absolute;
 			left: 0;
@@ -1068,12 +1081,18 @@ html.tn-phone {
 		&.need {
 			background-color: color-mix(in srgb, var(--page), var(--tc) 10%);
 		}
-		&.on {
-			--tc: var(--accent);
-			background-color: color-mix(in srgb, var(--page), var(--accent) 10%);
-			.dw-tt {
-				font-weight: 550;
-			}
+		/* the card under the row's content, over its opaque ground */
+		&.on::before {
+			content: '';
+			position: absolute;
+			inset: 2px 8px;
+			z-index: -1;
+			border-radius: var(--ctl-r-touch);
+			background: var(--sel-bg);
+			box-shadow: var(--sel-shadow);
+		}
+		&.on .dw-tt {
+			font-weight: 550;
 		}
 	}
 	.dw-dk {
@@ -1388,23 +1407,24 @@ html.tn-phone {
 			display: none;
 		}
 	}
+	/* one joined track: the chosen scope a flat plate */
 	.dw-scopes {
 		display: flex;
-		gap: 6px;
-		padding: 2px 12px 8px;
+		margin: 2px 12px 8px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--l1);
 	}
 	.dw-scope {
-		flex: none;
-		height: 36px;
+		flex: 1;
+		height: 32px;
 		padding: 0 12px;
-		border-radius: 999px;
+		border-radius: 6px;
 		font-size: 14px;
 		color: var(--t2);
-		background-color: var(--l1);
 		&.on {
-			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b / 14%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+			color: var(--t1);
+			background-color: var(--l2);
 		}
 	}
 	.dw-rg {
@@ -1565,17 +1585,18 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- the palette: a sheet from the bottom, by the thumb and the
-	   keyboard */
+	/* ---------- the palette: a glass sheet from the bottom, edge to edge, by
+	   the thumb and the keyboard */
 	.tn-cmdk {
 		top: auto;
-		left: 8px;
-		right: 8px;
-		bottom: 8px;
+		left: 0;
+		right: 0;
+		bottom: 0;
 		width: auto;
 		zoom: 1;
 		transform: none;
-		border-radius: calc(var(--ph-sheet-r) - 8px);
+		margin: 0 var(--ph-sheet-inset) var(--ph-sheet-inset);
+		border-radius: var(--ph-sheet-r);
 		background: var(--ph-sheet-bg);
 		backdrop-filter: var(--ph-sheet-filter);
 		box-shadow: var(--ph-sheet-shadow);
@@ -1599,17 +1620,26 @@ html.tn-phone {
 	.tn-pl-list {
 		max-height: min(420px, calc(100vh - 160px));
 	}
-	/* the palette's scopes (All, Tabs, Actions…): finger-sized chips */
+	/* the palette's scopes (All, Commands, Files…): the row scrolls under the finger, its far end
+	   dissolving into the card */
 	.tn-pl-scopes {
-		gap: 6px;
+		gap: 4px;
 		padding: 8px 12px 4px;
 		overflow-x: auto;
 		scrollbar-width: none;
+		mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 	}
 	.tn-pl-scope {
-		height: 36px;
-		padding: 0 14px;
-		font-size: var(--tp-sub);
+		flex: none;
+		height: 32px;
+		gap: 5px;
+		padding: 0 11px 0 10px;
+		border-radius: var(--ctl-r-touch);
+		font-size: 13px;
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
 	}
 
 	/* ---------- alerts (the kit's `.mdl-alert`, e.g. the close guard): iOS's
@@ -1670,7 +1700,7 @@ html.tn-phone {
 				min-width: max-content;
 				height: 48px;
 				padding: 0 16px;
-				border-radius: 999px;
+				border-radius: var(--ctl-r-touch);
 				font-size: var(--tp-text);
 				font-weight: 500;
 				--btn-shadow: 0 0 0 0 transparent;
@@ -1680,9 +1710,9 @@ html.tn-phone {
 			}
 			.mdl-cancel {
 				color: var(--t1);
-				background: light-dark(rgb(118 118 128/12%), rgb(118 118 128/24%));
+				background: var(--ctl-bg);
 				&:active {
-					background: light-dark(rgb(118 118 128/22%), rgb(118 118 128/34%));
+					background: var(--ctl-bg-press);
 				}
 			}
 			.mdl-go {
@@ -1799,7 +1829,7 @@ html.tn-phone.tn-over {
 		gap: 2px;
 		height: 44px;
 		padding: 0 12px 0 4px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font: 500 16px/20px var(--sans);
 		color: var(--accent-ink);
 		.ico {
@@ -1810,7 +1840,7 @@ html.tn-phone.tn-over {
 	.hl-gear {
 		width: 44px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		.ico {
 			width: 20px;
@@ -1917,7 +1947,7 @@ html.tn-phone.tn-over {
 		gap: 8px;
 		height: 44px;
 		padding: 0 18px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font-size: 15px;
 		.ico {
 			width: 17px;
@@ -2056,9 +2086,9 @@ html.tn-phone {
 			height: 54px;
 			font-size: 17px;
 			font-weight: 550;
-			color: #0b0b0d;
-			background: #f2f3f5;
-			box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4);
+			border-radius: var(--ctl-r-touch);
+			color: #fff;
+			background: var(--accent-fill);
 			.ico {
 				width: 19px;
 				height: 19px;
@@ -2112,7 +2142,7 @@ html.tn-phone {
 	.hp-gear {
 		width: 44px;
 		height: 44px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		.ico {
 			width: 20px;
@@ -2393,7 +2423,7 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		margin: 6px 12px 4px;
+		margin: 6px var(--ps-card-in) 4px;
 	}
 	.pn-dir {
 		flex: 1;
@@ -2403,10 +2433,10 @@ html.tn-phone {
 		gap: 8px;
 		height: 44px;
 		padding: 0 12px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t1);
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		background-color: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
 		> .ico {
 			flex: none;
 			width: 16px;
@@ -2426,24 +2456,20 @@ html.tn-phone {
 		white-space: nowrap;
 		font: 13px/18px var(--sans);
 	}
-	.pn-seg {
+	/* where it opens: one small flat square, its glyph the choice (a tap
+	   flips New tab and In tab; the tooltip names both) */
+	.pn-place {
 		flex: none;
-		display: flex;
-		padding: 3px;
-		border-radius: 999px;
-		background: var(--l1);
-	}
-	.pn-sg {
-		height: 38px;
-		padding: 0 12px;
-		border-radius: 999px;
-		font-size: 14px;
-		font-weight: 500;
-		color: var(--t3);
-		&.on {
-			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b / 16%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: var(--ctl-r-touch);
+		color: var(--t1);
+		background-color: var(--ctl-bg);
+		> .ico {
+			width: 18px;
+			height: 18px;
 		}
 	}
 
@@ -2465,7 +2491,7 @@ html.tn-phone {
 		height: 44px;
 		padding: 0 10px;
 		margin-top: 8px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font-size: 15px;
 		font-weight: 500;
 		color: var(--accent-ink);
@@ -2536,16 +2562,17 @@ html.tn-phone {
 	}
 	.pw-deal {
 		flex: none;
-		height: 36px;
+		height: 32px;
 		padding: 0 12px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		font-size: 14px;
 		font-weight: 550;
 		color: var(--accent-ink);
 		background-color: rgb(from var(--accent) r g b / 14%);
+		-stencil-vibrancy: none;
 		&.pw-in {
-			color: var(--t2);
-			background-color: var(--l2);
+			color: var(--t1);
+			background-color: var(--ctl-bg);
 		}
 	}
 	.pw-parked {

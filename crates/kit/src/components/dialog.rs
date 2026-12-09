@@ -17,7 +17,7 @@
 //!     <div class="mdl-err" role="alert" hidden>⚠ <span class="mono">message</span></div>
 //!     <footer class="mdl-foot">
 //!       <div class="mdl-lead">lead buttons</div>
-//!       trail buttons · Cancel · <button class="btn mdl-go">Primary <kbd>⌘⏎</kbd></button>
+//!       trail buttons · Cancel · <button class="btn accent mdl-go">Primary <kbd>⌘⏎</kbd></button>
 //!     </footer>
 //!   </div>
 //! </div>
@@ -556,9 +556,9 @@ impl<A: HasUi> Dialog<A> {
 		}
 		let primary = self.primary.map(|(label, f)| {
 			let class = if self.danger {
-				"btn sm mdl-go bad"
+				"btn sm accent mdl-go bad"
 			} else {
-				"btn sm mdl-go"
+				"btn sm accent mdl-go"
 			};
 			let b = button(ui, foot, &label, class);
 			if self.alert {

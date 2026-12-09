@@ -173,7 +173,7 @@ html.tn-phone {
 		color: var(--t3);
 		white-space: nowrap;
 		.on {
-			color: var(--accent-ink);
+			color: var(--t1);
 		}
 		.sep {
 			color: var(--t4);
@@ -212,9 +212,9 @@ html.tn-phone {
 		&.on::after {
 			display: none;
 		}
+		/* the chosen theme: a neutral plate and its check */
 		&.on {
-			background-color: rgb(from var(--accent) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			background-color: var(--l2);
 		}
 		> .ico {
 			flex: none;

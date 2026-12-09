@@ -82,6 +82,8 @@
 	}
 }
 
+/* the palette's scopes: on the phone (phone.css) a glyph and a word each, the chosen one on a flat
+   plate; on the desktop the words alone, in capsule pills (below) */
 .tn-pl-scopes {
 	display: flex;
 	gap: 2px;
@@ -89,12 +91,11 @@
 	border-top: 1px solid var(--l1);
 }
 .tn-pl-scope {
-	height: 24px;
-	padding: 0 10px;
-	border-radius: 999px;
-	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
+	.ico {
+		flex: none;
+	}
 	transition:
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
@@ -103,8 +104,38 @@
 		background: var(--l1);
 	}
 	&[aria-selected='true'] {
+		color: var(--t1);
+		background: var(--l2);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 1px var(--accent);
+	}
+}
+/* the desktop's scope pills, the chosen one tinted: the user kept them over a track and over glyphs */
+html:not(.tn-phone) .tn-pl-scope {
+	height: 24px;
+	padding: 0 10px;
+	/* controls-lint: allow the user chose the capsule scope pills on the desktop palette (#37) */
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--t3);
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	.ico {
+		display: none;
+	}
+	&:hover {
+		color: var(--t1);
+		background: var(--l1);
+	}
+	&[aria-selected='true'] {
 		color: var(--accent-ink);
-		background: var(--row-cur);
+		/* controls-lint: allow the user chose the tinted capsule scope pills on the desktop palette (#37) */
+		background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%));
+		/* controls-lint: allow the user chose the tinted capsule scope pills on the desktop palette (#37) */
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
 	}
 	&:focus-visible {

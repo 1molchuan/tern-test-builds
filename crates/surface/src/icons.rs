@@ -97,6 +97,9 @@ const ALIASES: &[(&str, Icon)] = &[
 	("hammer", Icon::AppHammer),
 	("prewalk", Icon::Footprints),
 	("jobs", Icon::Run),
+	// Plan review's tools (an `omp.btn`'s click).
+	("copyPlan", Icon::Copy),
+	("externalEditor", Icon::Pen),
 	("signIn", Icon::LogIn),
 	("signOut", Icon::LogOut),
 	("package", Icon::Box),

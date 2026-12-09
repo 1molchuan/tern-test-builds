@@ -356,6 +356,7 @@
 	max-width: 100%;
 	height: 32px;
 	padding: 0 4px 0 12px;
+	/* controls-lint: allow floating banner shape */
 	border-radius: 999px;
 	pointer-events: auto;
 	font-size: 12.5px;
@@ -363,6 +364,7 @@
 	/* the house floating material (themes.css), as the banners' capsules */
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
+	/* controls-lint: allow floating banner material */
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
 	zoom: var(--tn-zoom, 1);
@@ -390,5 +392,5 @@
 .sc-pill .btn {
 	flex: none;
 	height: 24px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 }

@@ -174,7 +174,7 @@ Since then: rims are `-stencil-rim`, the shape's contact line is an outset strok
 4. Cover the backdrop with something busy. Do you see its shapes through the glass? (Blur more.) Does the glass carry a hue the backdrop doesn't have? (Take it out.)
 5. Count hues in the surface. Every one must mean something.
 6. Is every string sans? Do aligned numbers use `tabular-nums`? Is mono only on code and terminal output?
-7. Do radii nest (inner = outer − padding)? Do controls ≥ 28 px tall use capsules?
+7. Do radii nest (inner = outer − padding)? Are text controls flat chips at 4–6px (8 on the phone), never capsules?
 8. Is the hero element hero-sized, and is the dense part compact?
 9. Shoot both themes over a plain page and over a busy, colorful backdrop (`tern serve` + a `css patch` that paints the pane; the "glass" world command alone shows no desktop).
 10. Is it a modal? Run the composition checklist in §13.4 as well: a surface can pass every line above and still look like a template.
@@ -208,10 +208,10 @@ Ranked by how much of the "composed" read each carries:
 1. **One chain of gaps per kind, fixed.** [Runtime] Every NSAlert, sheet alert and macOS `confirmationDialog` runs 20 · title · 10 · message · 16 · buttons · 16; every grouped form runs 20 · header · 10 · card · 10 · footer · 30 (apple-layout §3, §5.2). Ours has no chain: the confirm dialog's text-to-button distance is the body's bottom padding plus the footer's margin plus its padding, retuned per app (measured on Tern's git dialogs, 2026-11-29). Gaps that come from summing boxes are never the same twice, and the eye reads that as unplanned.
 2. **No header band, no footer rule.** [Runtime] [Kit] Apple's title is the first line of the content, and the button row sits 20 below the content with no line over it unless content scrolls under it (the grouped-form sheet's 1 pt divider, apple-layout §4.2). Ours stacks three bars: a 62–65 px head (tile · title · ×), a body, and a full-width hairline over a 51 px footer. Three bars in a card is the web-modal template; it is what "generic" looks like.
 3. **Few alignment edges.** [Runtime] The alert has two: text at 22, controls at 16. [Kit] The Save dialog has two: the 20 inset, and x 100, where its title *and* its controls start because the icon column equals the label column. Ours starts the title at x 66 behind a tile at 20, while labels and fields start at 20 with each label stacked over its field, so the head and the body share no edge and every row reads as its own block.
-4. **One button size per kind, sized as a set.** [Runtime] Alerts: 28 pt capsules that fill the width, side by side when both fit, stacked otherwise. Dialogs: 24 pt rounded rects at 13 pt, 8 apart, the trailing pair at one width. Ours: 32 px capsules always stacked with a bare-text Cancel (a button and a link, not a pair), and 26 px buttons at 12 px with Cancel 59 wide beside a 76–84 px primary carrying a keycap chip.
+4. **One button size per kind, sized as a set.** [Runtime] Alerts: 28 pt buttons that fill the width (ours flat chips at radius 6, house policy over Apple's capsules), side by side when both fit, stacked otherwise. Dialogs: 24 pt rounded rects at 13 pt, 8 apart, the trailing pair at one width. Ours: 32 px capsules always stacked with a bare-text Cancel (a button and a link, not a pair), and 26 px buttons at 12 px with Cancel 59 wide beside a 76–84 px primary carrying a keycap chip.
 5. **The surface is sized by its content and its kind.** [Runtime] Alerts 260, flexible sheets 470, a sheet otherwise hugs its content. Ours: 280, 440, 510, 560, 640, 980, 1120, three of them app overrides of the kit's own sizes.
 6. **Nothing decorative at the top.** [Runtime] A sheet alert hides its icon; Apple's sheets have none. Our alert opens on a 52 px accent-gradient tile, the loudest and only colored thing in it, which breaks "color means something" (§8); the form dialog's neutral 34 px tile is the SaaS header pattern.
-7. **Corners follow the shell's kind.** [Runtime] Alerts 26, sheets and windows 16, form cards 12, controls 6 or capsule. Ours are 14, 16 and 32 by copy, and the alert's 32 at a 12 px bottom inset isn't concentric with its 16 px-radius buttons (32 − 12 ≠ 16).
+7. **Corners follow the shell's kind.** [Runtime] Alerts 26, sheets and windows 16, form cards 12, controls 6 (8 on the phone), never capsule. Ours are 14, 16 and 32 by copy, and the alert's 32 at a 12 px bottom inset isn't concentric with its 16 px-radius buttons (32 − 12 ≠ 16).
 
 ### 13.2 Why ours drifted
 
@@ -240,7 +240,7 @@ One builder, four copies. `Dialog::open` (`crates/kit/src/components/dialog.rs`)
 5. **Any × beside a Cancel button?** Take it out.
 6. **Buttons:** one size per modal; the trailing pair one width; the primary trailing (top of a stack), Cancel last; a destructive primary not the default; labels that name the result.
 7. **Grow it:** add an error line, a long title, a long button label, a third button, and shoot at a 360 px-wide scope. Does the dialog keep its top edge, the alert switch to a stack, the form stack its labels?
-8. **Radii:** alerts concentric with their capsules, every other modal shell `--r-panel`, cards `--r-card`.
+8. **Radii:** alerts concentric with their buttons, every other modal shell `--r-panel`, cards `--r-card`.
 9. **Nothing colored at rest but the primary** (and `--bad` ink on a destructive one).
 
 ## 14. Charts

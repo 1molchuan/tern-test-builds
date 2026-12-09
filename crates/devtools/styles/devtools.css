@@ -124,6 +124,7 @@ body {
 				right: 6px;
 				bottom: 0;
 				height: 2px;
+				/* controls-lint: allow tab underline indicator */
 				border-radius: 2px 2px 0 0;
 				background: var(--accent);
 			}

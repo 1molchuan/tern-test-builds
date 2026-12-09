@@ -168,6 +168,21 @@ impl Scope {
 		}
 	}
 
+	/// The glyph leading the scope's tab.
+	const fn icon(self) -> Icon {
+		match self {
+			Self::All => Icon::Grid,
+			Self::Commands => Icon::Bolt,
+			Self::Sessions => Icon::Layers,
+			Self::Panes => Icon::Columns,
+			Self::Hosts => Icon::Server,
+			Self::Files => Icon::File,
+			Self::Search => Icon::Search,
+			Self::Branches => Icon::Branch,
+			Self::Commits => Icon::Commit,
+		}
+	}
+
 	/// The query field's placeholder.
 	fn placeholder(self) -> Cow<'static, str> {
 		match self {
@@ -546,8 +561,10 @@ pub fn mount(app: &mut Tern) {
 				let label = scope.localized_label();
 				let title = format!("{label}  ⇥");
 				let tab = ui!(ui, scopes =>
-					<button class="tn-pl-scope" title={title}>{label}</button>
+					<button class="tn-pl-scope" title={title}/>
 				).root;
+				stencil_kit::decorative_icon(ui, scope.icon(), tab);
+				ui!(ui, tab => <span>{label}</span>);
 				stencil_kit::Tabs::<Tern>::attach_tab(ui, scopes, tab, scope == Scope::All, move |app| set_scope(app, scope));
 				tab_slot.borrow_mut().push(tab);
 			}
@@ -626,7 +643,9 @@ pub(super) fn locale_changed(app: &mut Tern) {
 	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
 		if app.ui.contains(tab) {
 			let label = s.localized_label();
-			app.ui.set_text(tab, &label);
+			if let Some(&words) = app.ui.children(tab).last() {
+				app.ui.set_text(words, &label);
+			}
 			app.ui.set_attr(tab, "title", format!("{label}  ⇥"));
 		}
 	}

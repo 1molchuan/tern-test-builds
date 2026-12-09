@@ -255,7 +255,7 @@
 	z-index: 3;
 	display: none;
 	padding: 3px;
-	border-radius: 999px;
+	border-radius: calc(var(--ctl-r-sm) + 3px);
 	background: var(--glass-bg, var(--pop-bg, var(--bg)));
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
@@ -268,7 +268,7 @@
 	height: 26px;
 	padding: 0 12px;
 	border: none;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 13px/26px var(--sans);
 	color: var(--t1);
 	background: transparent;

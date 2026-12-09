@@ -312,9 +312,8 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 		<div class="at-dock">
 			<div ref=bar class="at-bar" hidden>
 				<button class="at-tb tp-press" type="button" on:click={|app: &mut Tern, _| dismiss_shown(app)}>{tr!("phone.attention.dismiss")}</button>
-				<span class="at-sp"/>
 				<button class="at-qb tp-press tp-btn" type="button" on:click={|app: &mut Tern, _| ask_shown(app)}>
-					<span class="at-orb" aria-hidden="true"/>{tr!("phone.attention.ask_carly")}
+					<i:sparkle/>{tr!("phone.attention.ask_carly")}
 				</button>
 				<button class="ps-primary at-open" type="button" on:click={|app: &mut Tern, _| open_shown(app)}>{tr!("phone.attention.open_pane")}</button>
 			</div>

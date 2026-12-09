@@ -541,17 +541,17 @@ fn mount_stash_actions(app: &mut Tern, origin: &Origin, parent: NodeId, index: u
 	let (apply, pop, remove) = (origin.clone(), origin.clone(), origin.clone());
 	ui!(&mut app.ui, parent =>
 		<div class="ki-stash-acts">
-			<button class="btn sm" title={tr!("git.inspector_detail.apply_the_stash_keeping_it")}
+			<button class="btn sm tint" title={tr!("git.inspector_detail.apply_the_stash_keeping_it")}
 				on:click={move |app: &mut Tern, _| {
 					git::run(app, &apply, Op::StashApply(index));
 					app.render();
 				}}><i:download/>{tr!("git.inspector_detail.apply")}</button>
-			<button class="btn sm" title={tr!("git.inspector_detail.apply_the_stash_and_drop_it")}
+			<button class="btn sm tint" title={tr!("git.inspector_detail.apply_the_stash_and_drop_it")}
 				on:click={move |app: &mut Tern, _| {
 					git::run(app, &pop, Op::StashPop(index));
 					app.render();
 				}}><i:rewind/>{tr!("git.inspector_detail.pop")}</button>
-			<button class="btn sm quiet danger" title={tr!("git.inspector_detail.delete_the_stash")}
+			<button class="btn sm bad" title={tr!("git.inspector_detail.delete_the_stash")}
 				on:click={move |app: &mut Tern, _| {
 					dialog::open(app, &remove, Form::Confirm {
 						title:  tr!("git.inspector_detail.drop_stash", stash = format!("stash@{{{index}}}")),

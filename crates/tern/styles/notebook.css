@@ -206,7 +206,8 @@
 	}
 }
 
-/* the kernel chip: status dot + interpreter label; a click opens the picker */
+/* the kernel: a bare button, the language's glyph, the interpreter's name and its status dot; a click opens
+   the picker */
 .nb-chip {
 	display: inline-flex;
 	align-items: center;
@@ -214,39 +215,34 @@
 	flex: none;
 	height: 24px;
 	max-width: 240px;
-	padding: 0 9px 0 8px;
+	padding: 0 8px 0 6px;
 	margin: 0 2px;
-	border-radius: 999px;
-	font: 500 11.5px/1 var(--sans);
+	border-radius: var(--ctl-r);
+	font: 400 12px/1 var(--sans);
 	color: var(--t2);
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease),
-		transform 0.3s var(--out);
+		color 0.15s var(--ease);
+	> .ico {
+		flex: none;
+		width: 14px;
+		height: 14px;
+	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l2);
+		background: var(--l1);
 		transition:
 			background 0s,
-			color 0s,
-			transform 0.3s var(--out);
+			color 0s;
 	}
 	&:active {
-		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
+		background: var(--l2);
 	}
 	&:focus-visible {
 		box-shadow:
 			0 0 0 1px var(--accent),
 			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
-}
-.nb-chip .kit-chip.nb-chip-l {
-	padding: 0;
-	color: inherit;
-	background: transparent;
 }
 .nb-chip-l {
 	min-width: 0;
@@ -257,8 +253,8 @@
 }
 .nb-chip-dot {
 	flex: none;
-	width: 7px;
-	height: 7px;
+	width: 6px;
+	height: 6px;
 	border-radius: 50%;
 	background: var(--t4);
 	/* busy shows once a run has lasted 200ms (a quick cell never flashes it) and, once shown, stays
@@ -279,11 +275,8 @@
 	}
 	.nb-chip.busy & {
 		background: var(--live);
-		box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent);
 		animation: nbPulse 1.2s var(--ease) 0.2s infinite;
-		transition:
-			background 0s 0.2s,
-			box-shadow 0s 0.2s;
+		transition: background 0s 0.2s;
 	}
 }
 .nb-chip.dead {
@@ -381,7 +374,7 @@
 	position: relative;
 	padding: 3px 0;
 	border-radius: 8px;
-	/* the selection moves with the keys: its tint and bar are there on the key, no fade */
+	/* the selection moves with the keys: its plate and bar are there on the key, no fade */
 	+ .nb-cell {
 		margin-top: 2px;
 	}
@@ -396,7 +389,7 @@
 		background: transparent;
 	}
 	&.sel {
-		background: rgb(from var(--accent) r g b/8%);
+		background: var(--l1);
 		&::before {
 			background: rgb(from var(--accent) r g b/50%);
 		}
@@ -405,9 +398,6 @@
 		background: var(--accent);
 	}
 	.nb-scroll:not(:focus-within) & {
-		&.sel {
-			background: var(--l1);
-		}
 		&.active::before {
 			background: var(--l4);
 		}

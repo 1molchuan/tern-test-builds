@@ -592,7 +592,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 			// where it goes ([`face`]).
 			let b = ui!(ui, r.brand =>
 				<button class="icon-btn pf-back"
-					on:click={|app: &mut A, _| back(app)}><i:chev-r/><span ref=label class="pf-back-l"/></button>
+					on:click={|app: &mut A, _| back(app)}><i:back/><span ref=label class="pf-back-l"/></button>
 			);
 			let first = ui.children(r.brand).first().copied();
 			ui.insert_before(r.brand, b.root, first);
@@ -2026,8 +2026,6 @@ pub struct PageChrome {
 	pub search: NodeId,
 	/// Search query slot.
 	pub query:  NodeId,
-	/// Full-page close action.
-	pub done:   NodeId,
 	/// Overlay content slot.
 	pub editor: NodeId,
 }
@@ -2049,18 +2047,10 @@ pub fn page_chrome<A: 'static>(ui: &mut Ui<A>, frame: &PageFrame) -> PageChrome 
 	ui.insert_before(frame.nav, search, Some(frame.groups));
 	let query = ui.create(Tag::Span);
 	ui.add_class(query, "q");
-	let top = ui.create(Tag::Div);
-	ui.add_class(top, "pf-top");
-	ui.append(frame.root, top);
-	let done = ui.create(Tag::Button);
-	for class in ["btn", "sm", "quiet"] {
-		ui.add_class(done, class);
-	}
-	ui.append(top, done);
 	let editor = ui.create(Tag::Div);
 	ui.add_class(editor, "pf-editor");
 	ui.append(frame.root, editor);
-	PageChrome { mark, title, close, search, query, done, editor }
+	PageChrome { mark, title, close, search, query, editor }
 }
 
 /// Mounts a document heading with optional lead text; `eyebrow` is the line

@@ -41,9 +41,7 @@
 	/* the ring sits outside the box: the web view covers its inside */
 	&.focused .sf-web-box {
 		cursor: default;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%);
+		box-shadow: 0 0 0 1px var(--accent);
 	}
 	&.none .sf-web-box,
 	&.none .sf-web-visit {

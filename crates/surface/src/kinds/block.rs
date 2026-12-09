@@ -213,6 +213,7 @@ pub(crate) fn shown_native<'n>(
 /// Mounts the toolbar, body and foot, and hooks the toolbar's buttons.
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let el = m.el;
+	let phone = cx.env.phone;
 	let ui = &mut *cx.ui;
 	let bar = ui.create(Tag::Div);
 	ui.add_class(bar, "sf-block-bar");
@@ -254,16 +255,23 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	ui.set_attr(seg, "role", "group");
 	ui.set_attr(seg, "aria-label", tr!("block.output"));
 	ui.append(bar, seg);
-	let option = |ui: &mut Ui<A>, text: &str, title: std::borrow::Cow<'static, str>| {
+	// A phone's options are glyphs (its header row stays compact), named
+	// for assistive tech; the desktop's are words.
+	let option = |ui: &mut Ui<A>, text: &str, title: std::borrow::Cow<'static, str>, icon: Icon| {
 		let button = ui.create(Tag::Button);
 		ui.add_class(button, "sf-block-opt");
 		ui.set_attr(button, "title", title);
-		ui.append_text(button, text);
+		if phone {
+			ui.set_attr(button, "aria-label", text.to_owned());
+			chips::append_icon(ui, button, icon);
+		} else {
+			ui.append_text(button, text);
+		}
 		ui.append(seg, button);
 		button
 	};
-	let native = option(ui, &tr!("block.native"), tr!("block.native_view"));
-	let raw = option(ui, &tr!("block.raw"), tr!("block.raw_output"));
+	let native = option(ui, &tr!("block.native"), tr!("block.native_view"), Icon::Grid);
+	let raw = option(ui, &tr!("block.raw"), tr!("block.raw_output"), Icon::Terminal);
 	let copy = ui.create(Tag::Button);
 	ui.add_class(copy, "sf-block-copy");
 	ui.set_attr(copy, "title", tr!("block.copy_output"));

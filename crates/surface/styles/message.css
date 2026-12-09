@@ -335,7 +335,7 @@
 		--msg-col: 10px;
 		margin: 0 -8px;
 		padding: 6px 8px 2px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		transition: background-color 0.12s var(--ease);
 
 		&:first-child {
@@ -387,7 +387,7 @@
 			gap: 0;
 			margin: 0;
 			padding: 2px;
-			border-radius: var(--r-ctl);
+			border-radius: var(--ctl-r);
 			background: var(--pop-bg);
 			box-shadow:
 				0 0 0 0.5px var(--pop-edge),

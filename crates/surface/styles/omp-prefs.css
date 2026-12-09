@@ -83,17 +83,12 @@
 		transform: scale(0.97);
 	}
 }
-.sf-prefs .pf-close,
-.sf-prefs .pf.sheet > .pf-top {
-	display: none;
-}
-.sf-prefs .pf.sheet .pf-close {
-	display: grid;
-}
-
-/* nav: the changed count per page */
+/* nav: the changed count per page, and a changed row's dot, quiet: accent marks focus only */
 .sf-prefs .nav-row .meta.pf-changed {
-	color: var(--accent-ink);
+	color: var(--t3);
+}
+.sf-prefs .pf-dot {
+	background: var(--t3);
 }
 
 /* search shows the program's query (keys go to the program) */
@@ -157,7 +152,7 @@
 	&:focus-within,
 	&:has(.pf-caret),
 	&:has(.sf-input.focused) {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		transition: box-shadow 0s;
 	}
 }

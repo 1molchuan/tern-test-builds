@@ -256,7 +256,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			),
 		};
 		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
+			<button class="btn sm tint kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
 				git::run(app, &o, op.clone());
 				touch::haptic(app, Haptic::Medium);
 				app.render();

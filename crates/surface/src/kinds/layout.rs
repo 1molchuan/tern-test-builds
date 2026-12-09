@@ -124,6 +124,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Col | Kind::Row => {
 			if pass.props {
 				flex(cx.ui, m.el, p);
+				if p.str("role") == Some("omp.btn") {
+					btn_glyph(cx.ui, m, p);
+				}
 			}
 			// The composer bar's chips (model, effort…) act on a press without
 			// taking the prompt's focus: its caret stays, as on a toolbar.
@@ -146,6 +149,45 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			cx.ui.set_attr(m.el, "aria-hidden", "true");
 		},
 		_ => {},
+	}
+}
+
+/// An `omp.btn` row's drawn glyph ([`btn_glyph`]).
+#[derive(Default)]
+struct BtnGlyph {
+	/// Its holder.
+	el:    Option<NodeId>,
+	/// The glyph drawn.
+	shown: Option<Icon>,
+}
+
+/// Draws an `omp.btn` row's glyph: its `icon`, else the one its click action
+/// names (omp's `copyPlan` → copy), first in the row as a `.sf-deco` (child
+/// placing leaves it be). Sheets show it where a button reads as its glyph
+/// (`span.sf-btn-ic`, hidden otherwise).
+fn btn_glyph<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
+	let icon = p
+		.str("icon")
+		.or_else(|| p.obj("actions").and_then(|a| a.str("click")))
+		.and_then(icons::named);
+	let el = m.el;
+	let held = m.state::<BtnGlyph>();
+	if held.shown == icon && held.el.is_some_and(|h| ui.contains(h)) == icon.is_some() {
+		return;
+	}
+	if let Some(old) = held.el.take() {
+		ui.remove(old);
+	}
+	held.shown = icon;
+	if let Some(icon) = icon {
+		let holder = ui.create(Tag::Span);
+		ui.add_class(holder, "sf-deco");
+		ui.add_class(holder, "sf-btn-ic");
+		ui.set_attr(holder, "aria-hidden", "true");
+		chips::append_icon(ui, holder, icon);
+		let first = ui.children(el).first().copied();
+		ui.insert_before(el, holder, first);
+		held.el = Some(holder);
 	}
 }
 

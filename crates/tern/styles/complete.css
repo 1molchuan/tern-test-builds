@@ -221,7 +221,7 @@ html.tn-phone {
 		height: var(--tp-ctl);
 		margin-left: auto;
 		padding: 0 12px;
-		border-radius: 22px;
+		border-radius: var(--ctl-r-touch);
 		font: 600 17px var(--sans);
 		color: var(--accent-ink);
 	}

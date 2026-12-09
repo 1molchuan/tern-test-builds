@@ -106,21 +106,31 @@
 	--fs-copy: 14px;
 	--lh-copy: 20px;
 	--fs-cap: 11px;
-	/* controls: dense 24 (r6), regular 28 capsule, the one hero action 32 capsule; dark fills sit
-	   lighter than their surface, never sunken */
+	/* controls: dense 24, regular 28, the one hero action 32. Flat: an ink-alpha fill, never a rim, a
+	   shadow or a capsule; small radii (4 dense, 6 regular, 8 at touch size) */
 	--ctl-h-sm: 24px;
 	--ctl-h: 28px;
 	--ctl-h-lg: 32px;
-	--ctl-r-sm: 6px;
-	--ctl-r: 999px;
-	--ctl-bg: light-dark(var(--card), rgb(255 255 255/7%));
-	--ctl-bg-hover: light-dark(color-mix(in oklab, var(--card), black 4%), rgb(255 255 255/10%));
-	--ctl-bg-press: light-dark(color-mix(in oklab, var(--card), black 8%), rgb(255 255 255/14%));
-	/* selection: one inset rounded plate everywhere (menus, lists, completion, trees) */
+	--ctl-r-sm: 4px;
+	--ctl-r: 6px;
+	--ctl-r-touch: 8px;
+	--ctl-bg: var(--l1);
+	--ctl-bg-hover: var(--l2);
+	--ctl-bg-press: var(--l3);
+	/* fields: a well a step darker than its surface, drawn by a hairline */
+	--fld-bg: light-dark(rgb(0 0 0/4%), rgb(0 0 0/22%));
+	--fld-line: var(--l1);
+	/* selection: one inset rounded neutral plate everywhere (menus, lists, completion, trees);
+	   accent never fills a row */
 	--row-r: 6px;
 	--row-hover: var(--l1);
-	--row-cur: light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+	--row-cur: light-dark(rgb(24 26 44/12%), rgb(255 255 255/13%));
 	--row-cur-idle: var(--l2);
+	/* the selected row of a sidebar-like list: a lifted card; the ring lies inside so it reads over the dark card's own fill */
+	--sel-bg: light-dark(var(--card), rgb(255 255 255/7%));
+	--sel-shadow:
+		inset 0 0 0 1px light-dark(var(--l1), var(--l2)),
+		0 1px 3px light-dark(rgb(0 0 0/6%), rgb(0 0 0/50%));
 	--row-focus: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
 	/* menus and keycaps */
 	--menu-row: 24px;

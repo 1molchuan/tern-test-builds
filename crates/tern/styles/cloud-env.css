@@ -36,6 +36,7 @@
 		--tc: var(--t3);
 		height: 20px;
 		padding: 0 8px;
+		/* controls-lint: allow status chip, not a control */
 		border-radius: 999px;
 		display: inline-flex;
 		align-items: center;
@@ -45,6 +46,7 @@
 		white-space: nowrap;
 		color: var(--tc);
 		background: rgb(from var(--tc) r g b/10%);
+		/* controls-lint: allow status chip tone */
 		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
 		&.ready {
 			--tc: var(--ok);

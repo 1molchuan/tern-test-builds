@@ -932,6 +932,7 @@ html.lay-rail.tabs-h .tn-peers {
 .btn.busy {
 	color: var(--t3);
 	pointer-events: none;
+	/* controls-lint: allow busy shimmer, a progress indicator */
 	background-image: linear-gradient(
 		90deg,
 		transparent,

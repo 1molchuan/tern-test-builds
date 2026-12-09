@@ -115,9 +115,9 @@
 	height: var(--ctl-h);
 	padding: 0 10px;
 	border: 0;
-	border-radius: 8px;
-	background: light-dark(var(--well), rgba(255, 255, 255, 0.045));
-	box-shadow: inset 0 0 0 1px var(--l2);
+	border-radius: var(--ctl-r);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
 	font-size: 13px;
 	color: var(--t1);
 	transition: box-shadow 0.15s var(--ease);
@@ -126,7 +126,7 @@
 	}
 	/* focused the moment the dialog opens: an accent hairline, no glow */
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		transition: box-shadow 0s;
 	}
 	/* multi-line: the frame keeps the padding; the kit grows the input by rows (TextArea::min_rows) */
@@ -141,37 +141,33 @@
 	line-height: 20px;
 }
 
+/* the dialog's tabs: the kit's outlined group (.seg.mode-seg), segments sharing the row, a hairline around and
+   between them, the chosen one on a flat plate */
 .dlg-seg {
 	display: flex;
-	padding: 2px;
-	border-radius: 8px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	border-radius: var(--ctl-r);
+	overflow: hidden;
+	box-shadow: inset 0 0 0 1px var(--l2);
 	button {
 		flex: 1;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		gap: 6px;
-		height: 24px;
-		border-radius: 6px;
+		height: 26px;
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--t3);
 		transition:
 			color 0.15s var(--ease),
-			background-color 0.15s var(--ease),
-			box-shadow 0.15s var(--ease);
+			background-color 0.15s var(--ease);
 		&:hover {
 			color: var(--t2);
 			transition:
 				color 0s,
-				background-color 0.15s var(--ease),
-				box-shadow 0.15s var(--ease);
+				background-color 0s;
 		}
-		/* the press: a tint on the pointer's frame, the raised face on release */
 		&:active {
-			color: var(--t1);
 			background-color: var(--l1);
 			transition: none;
 		}
@@ -181,15 +177,14 @@
 		}
 		&.on {
 			color: var(--t1);
-			background: var(--gb-thumb);
-			box-shadow: var(--gb-thumb-shadow);
-			transition: none;
+			background: var(--l1);
 		}
 		&:focus-visible {
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
+	}
+	> button:not(:first-of-type):not(:focus-visible) {
+		box-shadow: inset 1px 0 0 var(--l2);
 	}
 }
 .dlg-preview {
@@ -241,32 +236,32 @@
 .dlg-foot .btn.sm {
 	height: 26px;
 	padding: 0 10px;
-	border-radius: 7px;
+	border-radius: var(--ctl-r);
 	font-size: 12px;
 }
 .dlg-go {
 	min-width: 76px;
 	justify-content: center;
-	/* the default button: the one tinted action of the form */
+	/* the default button: the form's one solid primary */
 	&:not(.dim):not(.bad) {
 		background: var(--accent-fill);
 		color: #fff;
 		--btn-shadow: none;
 		&:hover {
-			background: color-mix(in oklab, var(--accent-fill), white 12%);
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
 		}
 		&:active {
-			background: color-mix(in oklab, var(--accent-fill), black 10%);
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 		}
 	}
 }
-/* the primary while the form cannot be submitted reads disabled: dimmed as before and, here, on no
-   face, in a hairline with no lift and no hover (a press still answers, with the reason). The
-   phone's primary keeps its fill (git-repo-phone.css) and so only dims */
+/* the primary while the form cannot be submitted reads disabled: a dimmed flat chip with no hover (a
+   press still answers, with the reason). The phone's primary keeps its fill (git-repo-phone.css) and so
+   only dims */
 #dlg .dlg-go.dim {
 	color: var(--t1);
-	background: transparent;
-	--btn-shadow: inset 0 0 0 1px var(--l3);
+	background: var(--ctl-bg);
+	--btn-shadow: none;
 	opacity: 0.5;
 }
 
@@ -284,13 +279,13 @@
 	gap: 7px;
 	height: var(--ctl-h);
 	padding: 0 6px 0 9px;
-	border-radius: 8px;
-	background: light-dark(var(--well), rgba(255, 255, 255, 0.045));
-	box-shadow: inset 0 0 0 1px var(--l2);
+	border-radius: var(--ctl-r);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
 	color: var(--t3);
 	transition: box-shadow 0.15s var(--ease);
 	&:focus-within {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		transition: box-shadow 0s;
 	}
 	> .ico {

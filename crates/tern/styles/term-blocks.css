@@ -1,13 +1,14 @@
 /* Command blocks on the phone (html.tn-phone, view/term_blocks.rs;
    terminal-actions-01): no hover, so a recognized command's toolbar shows
-   always, a quiet glass pill on the block's header row: `Native | Raw` with
-   a sliding thumb and Copy, every target 44px. A failed lens command shows
+   always, bare on a compact header row: Native | Raw as a 24px outlined
+   two-glyph switch with a sliding plate (view glyph, terminal glyph), then
+   a bare Copy glyph, every target 44px. A failed lens command shows
    its status there (`✕ 101 · 1.4s · ⋯`) instead of the foot; its tap opens
    the pane's actions. The grid's own touch controls (failed shell rows,
    folds, the prompt stepper) are termview's (`.tv.touch`, termview.css). */
 
 html.tn-phone {
-	--sf-block-bar-h: 22px;
+	--sf-block-bar-h: 24px;
 	.sf-block-bar {
 		/* in flow at the top of the block, right-aligned: a phone's prompt
 		   row is too narrow to share with the command, and touch has no hover
@@ -17,13 +18,17 @@ html.tn-phone {
 		top: 0;
 		right: auto;
 		align-self: flex-end;
-		margin: 2px 0 6px;
-		gap: 2px;
+		gap: 4px;
 		height: var(--sf-block-bar-h);
-		margin: 0;
-		padding: 0 2px 0 3px;
-		border-radius: 999px;
-		font: 500 13px/1 var(--sans);
+		margin: 0 0 2px;
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		-stencil-rim: none;
+		font: 500 14px/1 var(--sans);
 		color: var(--t2);
 		opacity: 1;
 		transform: none;
@@ -33,26 +38,35 @@ html.tn-phone {
 		display: none;
 	}
 
-	/* Native | Raw: two equal segments, the thumb slides between them */
+	/* Native | Raw: an outlined group of two equal glyph segments with a hairline between, the flat plate
+	   slides */
 	.sf-block-seg {
-		--sf-block-opt-w: 62px;
+		--sf-block-opt-w: 32px;
 		position: relative;
 		gap: 0;
-		height: 20px;
-		padding: 2px;
-		border-radius: 999px;
-		background: var(--l1);
+		height: var(--sf-block-bar-h);
+		padding: 0;
+		border-radius: var(--ctl-r-touch);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		overflow: hidden;
 		&::before {
 			content: '';
 			position: absolute;
-			left: 2px;
-			top: 2px;
+			left: 0;
+			top: 0;
 			width: var(--sf-block-opt-w);
-			height: 16px;
-			border-radius: 999px;
-			background: rgb(from var(--accent) r g b/18%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+			height: 100%;
+			background: var(--l1);
 			transition: transform 0.6s spring(400ms, 0.15);
+		}
+		&::after {
+			content: '';
+			position: absolute;
+			left: var(--sf-block-opt-w);
+			top: 0;
+			width: 1px;
+			height: 100%;
+			background: var(--l2);
 		}
 		&[data-on='raw']::before {
 			transform: translateX(100%);
@@ -66,25 +80,26 @@ html.tn-phone {
 		justify-content: center;
 		width: var(--sf-block-opt-w);
 		height: 44px;
-		margin: -14px 0;
+		margin: -10px 0;
 		padding: 0;
-		font-size: 13px;
-		text-align: center;
-		border-radius: 999px;
 		color: var(--t3);
 		background-color: transparent;
 		transition: color 0.18s var(--ease);
 		&.on {
-			color: var(--accent);
+			color: var(--t1);
 			background-color: transparent;
 			box-shadow: none;
+		}
+		.ico {
+			width: 15px;
+			height: 15px;
 		}
 	}
 	.sf-block-copy {
 		width: 44px;
 		height: 44px;
-		margin: -11px 0;
-		border-radius: 999px;
+		margin: -10px 0;
+		border-radius: var(--ctl-r-touch);
 		color: var(--t2);
 		transition: background-color 0.3s var(--out);
 		&:active {
@@ -103,14 +118,13 @@ html.tn-phone {
 		align-items: center;
 		gap: 6px;
 		height: 20px;
-		padding: 0 10px;
-		border-radius: 999px;
+		padding: 0 8px;
+		border-radius: var(--ctl-r-sm);
 		font: 500 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
-		color: var(--bad);
+		color: var(--bad-ink);
 		background-color: rgb(from var(--bad) r g b/12%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
 		transition: background-color 0.3s var(--out);
 		&:active {
 			background-color: rgb(from var(--bad) r g b/22%);

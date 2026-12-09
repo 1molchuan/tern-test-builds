@@ -96,7 +96,12 @@
 			scroll-padding-bottom: 28px;
 			mask-image: linear-gradient(#000 calc(100% - 28px), transparent);
 			&.scrolled {
-				mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 28px), transparent);
+				mask-image: linear-gradient(
+					transparent,
+					#000 12px,
+					#000 calc(100% - 28px),
+					transparent
+				);
 			}
 			&.pathed {
 				mask-image: linear-gradient(
@@ -237,7 +242,9 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 	transition: padding-right 0s 0.15s;
 	.ft:hover &,
 	&:focus-within {
-		padding-right: calc(var(--ft-he) + (var(--ft-kept) + var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs));
+		padding-right: calc(
+			var(--ft-he) + (var(--ft-kept) + var(--ft-rv) + var(--ft-pb, 0)) * var(--ft-hs)
+		);
 		transition: padding-right 0s;
 	}
 	&.pinned {
@@ -811,15 +818,16 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 .ft-row.here-in .ft-here svg {
 	display: none;
 }
-/* the git mark keeps one column, the row's last (8px: a glyph's advance, a folder's dot and its margins): the
-   open file's dot stands before it, never between it and the edge */
+/* the git mark keeps one column, the row's last (a 6px dot and its margins): the open file's dot stands before
+   it, never between it and the edge */
 .ft-st {
 	display: block;
 	flex: none;
 	order: 2;
-	width: 8px;
-	text-align: center;
-	font: 11px var(--sans);
+	width: 6px;
+	height: 6px;
+	margin: 0 1px;
+	border-radius: 50%;
 }
 .ft-dot {
 	display: none;
@@ -837,7 +845,7 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 		color: var(--t1);
 	}
 }
-/* git: files tint the label and carry the glyph; folders a 6px dot in the strongest descendant tone */
+/* git: every row carries a 6px dot (folders in the strongest descendant tone); files also tint the label */
 .ft-row {
 	/* --st paints dots; text takes the -ink variant (≥4.5:1) */
 	&.s-mod {
@@ -862,17 +870,7 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 		color: var(--st-ink);
 	}
 	.ft-st {
-		color: var(--st-ink, var(--t4));
-	}
-	&.dir.s-mod .ft-st,
-	&.dir.s-stg .ft-st,
-	&.dir.s-new .ft-st,
-	&.dir.s-bad .ft-st {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--st);
-		margin: 0 1px;
+		background: var(--st, transparent);
 	}
 	/* ignored and cut */
 	&.ign {
@@ -1482,32 +1480,38 @@ html.tn-phone .fb {
 		display: flex;
 		align-items: center;
 	}
+	/* the phone's one Back (phone.css .ph-back): accent ink, regular weight;
+	   a name that doesn't fit wraps onto a second line the button clips,
+	   leaving the glyph alone */
 	.fb-back {
 		-stencil-hold: var(--tp-hold);
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 2px;
+		gap: 0 1px;
 		height: 44px;
 		min-width: 44px;
+		max-width: 132px;
+		overflow: hidden;
 		padding: 0 10px 0 4px;
-		border-radius: 22px;
-		color: var(--t1);
-		font: 400 17px/1 var(--sans);
+		border-radius: var(--ctl-r-touch);
+		color: var(--accent-ink);
+		font: 400 var(--tp-title) / var(--tp-title-lh) var(--sans);
+		letter-spacing: -0.02em;
+		-stencil-vibrancy: none;
 		.ico {
-			width: 24px;
-			height: 24px;
-			stroke-width: 2;
+			flex: none;
+			width: 22px;
+			height: 100%;
 		}
 		&[hidden] {
 			display: none;
 		}
 	}
 	.fb-to {
-		max-width: 96px;
-		overflow: hidden;
+		height: 100%;
+		align-content: center;
 		white-space: nowrap;
-		text-overflow: ellipsis;
-		color: var(--t2);
 	}
 	.fb-tb {
 		height: 44px;
@@ -1666,11 +1670,10 @@ html.tn-phone .fb {
 		align-items: center;
 		gap: 6px;
 		min-width: 0;
-		height: 36px;
+		height: 32px;
 		padding: 0 10px;
-		border-radius: 18px;
-		background-color: rgb(255 255 255 / 4.5%);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		color: var(--t1);
 		font: 500 14px/1 var(--sans);
 		white-space: nowrap;
@@ -1704,50 +1707,42 @@ html.tn-phone .fb {
 		flex: none;
 		margin-right: 0;
 		margin-left: auto;
-		height: 36px;
-		padding: 2px;
-		border-radius: 18px;
-		background-color: rgb(255 255 255 / 4.5%);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		height: 32px;
+		border-radius: var(--ctl-r-touch);
 		button {
-			height: 32px;
 			padding: 0 13px;
-			border-radius: 16px;
 			font: 500 14px/1 var(--sans);
-		}
-		.mthumb {
-			border-radius: 16px;
-			background: light-dark(#fff, #2a2e37);
-			box-shadow:
-				0 1px 3px rgb(0 0 0 / 45%),
-				inset 0 0 0 1px var(--l2);
 		}
 	}
 
 	/* ---------- search scopes */
+	/* one joined track; the chosen scope a flat plate on it */
 	.fb-chips {
 		flex: none;
 		display: flex;
-		gap: 8px;
-		padding: 6px 16px 8px;
+		margin: 6px 16px 8px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--l1);
 		overflow-x: auto;
 		&[hidden] {
 			display: none;
 		}
 	}
 	.fb-chip {
-		flex: none;
-		height: 34px;
-		padding: 0 13px;
-		border-radius: 17px;
-		background-color: var(--l1);
+		flex: 1 0 auto;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 30px;
+		padding: 0 12px;
+		border-radius: 6px;
 		color: var(--t2);
 		font: 500 13px/1 var(--sans);
 		white-space: nowrap;
 		&.on {
-			background-color: rgb(from var(--accent) r g b / 12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 30%);
-			color: var(--accent-ink);
+			background-color: var(--l2);
+			color: var(--t1);
 		}
 	}
 
@@ -2212,7 +2207,7 @@ html.tn-phone .fb {
 		--t4: var(--glass-t4);
 		--l1: var(--glass-l1);
 		--l2: var(--glass-l2);
-		/* vibrant words and symbols: the search pill's resting prompt secondary, its field
+		/* vibrant words and symbols: the search well's resting prompt secondary, its field
 		   primary; the filled primary pill and a destructive action keep their own colors */
 		-stencil-vibrancy: primary;
 		&:-stencil-backdrop-dark {
@@ -2232,17 +2227,24 @@ html.tn-phone .fb {
 	.fb-sa.bad {
 		-stencil-vibrancy: none;
 	}
+	/* the search: a well (recipe 5) over the bar's frosted backdrop */
 	.fb-spill {
 		flex: 1;
 		min-width: 0;
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		height: 50px;
-		padding: 0 18px;
-		border-radius: 25px;
+		height: 44px;
+		padding: 0 14px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--fld-bg);
+		box-shadow: inset 0 0 0 1px var(--fld-line);
+		-stencil-rim: none;
 		color: var(--t3);
 		font: 400 16px/1 var(--sans);
+		&:focus-within {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
+		}
 		> .ico {
 			flex: none;
 			width: 18px;
@@ -2522,16 +2524,12 @@ html.tn-phone {
 	}
 	.seg.fb-new-seg {
 		width: calc(100% - 32px);
-		height: 40px;
+		height: 36px;
 		margin: 4px 16px 12px;
-		border-radius: 12px;
+		border-radius: var(--ctl-r-touch);
+		grid-auto-columns: minmax(max-content, 1fr);
 		button {
-			height: 36px;
-			border-radius: 10px;
 			font: 500 15px/1 var(--sans);
-		}
-		.mthumb {
-			border-radius: 10px;
 		}
 	}
 	:is(.fb-pick, .fb-new) .ps-primary {

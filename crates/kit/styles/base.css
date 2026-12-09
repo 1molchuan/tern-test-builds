@@ -1,9 +1,9 @@
 /* the widgets' base skins (Button, IconButton, Kbd/Kbds, Segmented, Menu, NavGroup/NavRow, Badge, StatusDot) and the accessibility media policy, in the theme's tokens; kit adds it after a theme's tokens and before its skins, which carry the theme's deltas */
 
-/* segmented (Segmented, .seg.mode-seg): a sliding thumb under segments sized to their labels. The thumb shares the chosen
-   segment's grid cell (--seg-i, set by Segmented / slide_thumb, which glide it from cell to cell). A segment's ink
-   answers the pointer at once and eases back; a press tints it on the pointerdown frame (a segment never dips: the thumb
-   is what moves) */
+/* segmented (Segmented, .seg.mode-seg): an outlined group, a hairline around segments sized to their labels and between
+   them, the chosen one on a flat plate. The plate (the thumb) shares the chosen segment's grid cell (--seg-i, set by
+   Segmented / slide_thumb, which glide it from cell to cell). A segment's ink answers the pointer at once and eases
+   back; a press tints it on the pointerdown frame (a segment never dips: the plate is what moves) */
 .seg.mode-seg,
 .pf-seg {
 	position: relative;
@@ -11,10 +11,9 @@
 	grid-auto-columns: auto;
 	grid-template-rows: 100%;
 	height: var(--ctl-h);
-	padding: 2px;
-	border-radius: 999px;
-	/* the track: a quiet well in light, a fill lighter than its surface in dark (the thumb a step lighter again) */
-	background: light-dark(var(--l1), var(--ctl-bg));
+	border-radius: var(--ctl-r);
+	overflow: hidden;
+	box-shadow: inset 0 0 0 1px var(--l2);
 	margin-right: 10px;
 	flex: none;
 }
@@ -30,9 +29,10 @@
 		justify-content: center;
 		text-align: center;
 		white-space: nowrap;
-		height: calc(var(--ctl-h) - 4px);
+		/* the full row's height even under a host's shorter `height`, so the label centers in the outline */
+		height: 100%;
+		min-height: 100%;
 		padding: 0 12px;
-		border-radius: 999px;
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--t3);
@@ -46,10 +46,10 @@
 				background-color 0s;
 		}
 		&:active {
-			background-color: var(--l2);
+			background-color: var(--l1);
 			transition: none;
 		}
-		/* the chosen segment sits on the thumb: nothing to press */
+		/* the chosen segment sits on the plate: nothing to press */
 		&.on {
 			color: var(--t1);
 			background-color: transparent;
@@ -65,7 +65,11 @@
 			}
 		}
 	}
-	/* every segment in its own column of the one row; the thumb in the chosen one's */
+	/* the dividers: a hairline before every segment but the first, drawn over the plate */
+	> button:not(:first-of-type) {
+		box-shadow: inset 1px 0 0 var(--l2);
+	}
+	/* every segment in its own column of the one row; the plate in the chosen one's */
 	> button:nth-of-type(1) {
 		grid-column: 1;
 	}
@@ -90,23 +94,18 @@
 	> button:nth-of-type(8) {
 		grid-column: 8;
 	}
+	/* the flat plate, inside the outline */
 	.mthumb {
 		position: relative;
 		z-index: 0;
 		grid-row: 1;
 		grid-column: var(--seg-i, 1);
-		border-radius: 999px;
-		/* the raised plate: white in light, a lighter step over the track in dark, by the scheme alone (a
-		   small glass that flips to light in the dark theme still gets a white plate, never the dark card) */
-		background: light-dark(#fff, rgb(255 255 255/14%));
-		box-shadow:
-			0 0 0 0.5px light-dark(rgb(0 0 0/8%), transparent),
-			0 1px 2px light-dark(rgb(0 0 0/8%), rgb(0 0 0/30%));
+		margin: 1px 0;
+		background: var(--l1);
 	}
-	/* a group still without its thumb (a host that never called slide_thumb): the chosen segment wears the fill */
+	/* a group still without its plate (a host that never called slide_thumb): the chosen segment wears the fill */
 	&:not(:has(> .mthumb)) button.on {
-		background: light-dark(#fff, rgb(255 255 255/14%));
-		box-shadow: 0 1px 2px light-dark(rgb(0 0 0/8%), rgb(0 0 0/30%));
+		background: var(--l1);
 	}
 }
 /* stretched across a row (a stacked settings row, a dialog's tabs): the spare width shared out, labels never crowded */
@@ -118,18 +117,13 @@
 .seg.mode-seg.sm,
 .pf-seg.sm {
 	height: var(--ctl-h-sm);
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	button {
-		height: calc(var(--ctl-h-sm) - 4px);
 		padding: 0 9px;
-		border-radius: 4px;
 		font-size: 12px;
 	}
-	.mthumb {
-		border-radius: 4px;
-	}
 }
-/* keycaps (Kbd, Kbds) */
+/* keycaps (Kbd, Kbds): flat, a fill and nothing else */
 .kbd {
 	display: inline-flex;
 	align-items: center;
@@ -137,13 +131,10 @@
 	min-width: 18px;
 	height: 18px;
 	padding: 0 4px;
-	border-radius: 5px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 var(--fs-cap)/1 var(--sans);
 	color: var(--t2);
 	background: var(--l1);
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		inset 0 -1px 0 var(--l1);
 }
 .kbds {
 	display: inline-flex;
@@ -186,14 +177,13 @@
 		transition: none;
 	}
 }
-/* a button's own shadow is --btn-shadow (its hairline --btn-line), so the theme's focus ring stacks over it instead of
-   being replaced by it: a variant or an app's skin sets the variable, never box-shadow. Tiers: regular 28px capsule,
-   .sm 24px rounded rect, .lg 32px capsule (the one hero action). The fill is --ctl-bg (lighter than its surface in
-   dark); hover and press tint it */
+/* a text button is a small flat chip: an ink-alpha fill (--ctl-bg), never a rim, a shadow or a capsule, tinted by its
+   role (.tint constructive, .bad destructive, .on pressed); the one primary action (.accent) is solid. Tiers: .sm 24px
+   (r4), regular 28px (r6), .lg 32px (the hero action). --btn-shadow stays empty so the focus ring stacks alone */
 .btn {
 	height: var(--ctl-h);
-	padding: 0 12px;
-	border-radius: 999px;
+	padding: 0 10px;
+	border-radius: var(--ctl-r);
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -201,14 +191,9 @@
 	font-weight: 500;
 	color: var(--t1);
 	background: var(--ctl-bg);
-	--btn-line: var(--l2);
-	--btn-shadow: inset 0 0 0 1px var(--btn-line), 0 1px 2px rgba(0, 0, 0, 0.05);
+	--btn-shadow: 0 0 0 0 transparent;
 	box-shadow: var(--btn-shadow);
 	white-space: nowrap;
-	[data-theme='dark'] & {
-		--btn-line: rgb(255 255 255/6%);
-		--btn-shadow: inset 0 0 0 1px var(--btn-line), 0 1px 2px rgba(0, 0, 0, 0.2);
-	}
 	&:hover {
 		background: var(--ctl-bg-hover);
 	}
@@ -217,16 +202,15 @@
 	}
 	&:focus-visible {
 		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			0 0 0 2px var(--accent),
 			var(--btn-shadow);
 	}
 }
 .btn {
 	&.sm {
 		height: var(--ctl-h-sm);
-		padding: 0 9px;
-		border-radius: 6px;
+		padding: 0 8px;
+		border-radius: var(--ctl-r-sm);
 		font-size: 12px;
 		gap: 5px;
 		.ico {
@@ -236,7 +220,7 @@
 	}
 	&.lg {
 		height: var(--ctl-h-lg);
-		padding: 0 16px;
+		padding: 0 14px;
 	}
 	&.quiet {
 		background: transparent;
@@ -250,34 +234,54 @@
 			background: var(--l2);
 		}
 	}
+	/* role tints: constructive (.tint) and pressed (.on) in the accent, destructive (.bad) in the danger's ink */
+	&.tint,
 	&.on {
-		background: rgb(from var(--accent) r g b/10%);
+		background: rgb(from var(--accent) r g b/14%);
 		color: var(--accent-ink);
-		--btn-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
 		&:hover {
-			background: rgb(from var(--accent) r g b/14%);
+			background: rgb(from var(--accent) r g b/18%);
 		}
 		&:active {
-			background: rgb(from var(--accent) r g b/20%);
+			background: rgb(from var(--accent) r g b/24%);
 		}
 	}
+	&.bad {
+		background: rgb(from var(--bad) r g b/12%);
+		color: var(--bad-ink);
+		&:hover {
+			background: rgb(from var(--bad) r g b/16%);
+		}
+		&:active {
+			background: rgb(from var(--bad) r g b/22%);
+		}
+	}
+	/* the one primary action: solid, white ink; it darkens (light) or lightens (dark) a step under the pointer */
 	&.accent {
-		color: var(--grad-ink);
-		background: var(--grad);
-		--btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-		/* the accent face darkens a step under the pointer and two on a press (a scrim over the gradient) */
+		color: #fff;
+		background: var(--accent-fill);
 		&:hover {
-			background: linear-gradient(rgb(0 0 0/6%), rgb(0 0 0/6%)), var(--grad);
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
 		}
 		&:active {
-			background: linear-gradient(rgb(0 0 0/12%), rgb(0 0 0/12%)), var(--grad);
+			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 		}
-		.kbd {
-			opacity: 0.65;
+		&.bad {
+			background: var(--bad-fill);
+			&:hover {
+				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
+			}
+			&:active {
+				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 20%);
+			}
 		}
 	}
-	/* keycaps inside: a quiet suffix in the button's own ink, never caps of their own (a box in a
-	   box); the tooltip still draws them as caps */
+	/* keycaps inside: bare glyphs at 70% of the button's own ink, set tight (`⌘T`), never caps of their own (a box in
+	   a box); the tooltip and hint rows still draw them as caps */
+	.kbds {
+		gap: 1px;
+		margin-left: 4px;
+	}
 	.kbd {
 		min-width: 0;
 		height: auto;
@@ -285,7 +289,7 @@
 		border-radius: 0;
 		font: 500 12px/1 var(--sans);
 		color: inherit;
-		opacity: 0.5;
+		opacity: 0.7;
 		background: none;
 		box-shadow: none;
 	}
@@ -644,14 +648,9 @@ body > .pop.closing {
 		transition: none;
 	}
 	&.on {
-		background: light-dark(var(--card), rgba(255, 255, 255, 0.08));
+		background: var(--sel-bg);
 		color: var(--t1);
-		box-shadow:
-			0 0 0 1px var(--l1),
-			0 1px 2px rgba(0, 0, 0, 0.05);
-		[data-theme='dark'] & {
-			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-		}
+		box-shadow: var(--sel-shadow);
 		/* the card's own shadow would replace the theme's focus ring */
 		&:focus-visible {
 			box-shadow:

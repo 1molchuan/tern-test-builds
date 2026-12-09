@@ -74,31 +74,24 @@
 		margin: -3px 0 -3px 4px;
 		padding: 0 10px;
 		border: 0;
-		border-radius: 8px;
-		background: var(--l1);
+		border-radius: var(--ctl-r);
+		background: rgb(from var(--accent) r g b/14%);
 		color: var(--accent-ink);
 		font: inherit;
 		font-size: var(--fs-meta);
 		font-weight: 500;
-		transition:
-			background 0.15s var(--ease),
-			transform 0.3s var(--out);
+		transition: background 0.15s var(--ease);
 		&:hover {
-			background: var(--l2);
-			transition:
-				background 0s,
-				transform 0.3s var(--out);
+			background: rgb(from var(--accent) r g b/18%);
+			transition: background 0s;
 		}
 		&:active {
-			transform: scale(0.97);
-			transition: transform 0.1s var(--out);
+			background: rgb(from var(--accent) r g b/24%);
 		}
-		/* the kit's double ring (theme.css), not a second outline style */
+		/* one accent line, no halo */
 		&:focus-visible {
 			outline: none;
-			box-shadow:
-				0 0 0 1px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 		}
 		kbd {
 			font: inherit;

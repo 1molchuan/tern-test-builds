@@ -122,7 +122,7 @@
 		display: flex;
 		align-items: center;
 		min-width: 0;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r);
 		color: var(--t1);
 		cursor: default;
 		/* a menu's rows: the highlight lands and leaves with the pointer */
@@ -184,7 +184,7 @@
 			justify-content: center;
 			width: 32px;
 			height: 32px;
-			border-radius: var(--r-ctl);
+			border-radius: var(--ctl-r);
 			background: light-dark(var(--card), var(--raise));
 			box-shadow:
 				0 0 0 1px var(--l2),
@@ -221,42 +221,30 @@
 	}
 }
 
-/* ---------- pills (default): a well with a raised thumb on the active pill */
+/* ---------- pills (default): a joined track, the active item on a flat --l2 plate */
 .sf-nav[data-variant='pills'] {
 	.sf-nav-bar {
-		gap: 2px;
-		padding: 3px;
-		border-radius: 11px;
+		gap: 0;
+		padding: 2px;
+		border-radius: var(--ctl-r);
 		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.sf-nav-item {
 		height: 26px;
 		padding: 0 11px;
-		border-radius: var(--r-ctl);
+		border-radius: var(--ctl-r-sm);
+		color: var(--t2);
 		&:hover {
-			background: var(--l1);
-		}
-		&:active:not(.open) {
-			transform: scale(0.97);
-			transition: transform 0.1s var(--out);
+			color: var(--t1);
 		}
 		&.on {
-			background: light-dark(var(--card), var(--raise));
-			box-shadow:
-				0 1px 2px rgba(0, 0, 0, 0.08),
-				0 0 0 1px var(--l1);
+			color: var(--t1);
+			background: var(--l2);
 		}
 		&.open:not(.on) {
-			background: var(--l1);
+			color: var(--t1);
 		}
 	}
-}
-[data-theme='dark'] .sf-nav[data-variant='pills'] .sf-nav-item.on {
-	box-shadow:
-		0 0 0 0.5px var(--pop-edge),
-		0 1px 2px rgb(0 0 0 / 30%);
-	-stencil-rim: var(--rim);
 }
 
 /* ---------- links: text over a hairline, an accent underline sliding to the active link */

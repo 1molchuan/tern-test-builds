@@ -285,7 +285,7 @@
 	&.armed {
 		color: var(--bad-ink, var(--bad));
 		background: rgb(from var(--bad) r g b / 12%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 32%);
+		box-shadow: none;
 		> * {
 			display: none;
 		}

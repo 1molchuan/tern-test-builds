@@ -53,6 +53,7 @@
 	.wgc-agents-seg {
 		flex: 1 1 0;
 		min-width: 4px;
+		/* controls-lint: allow meter segment, not a control */
 		border-radius: 999px;
 		background: var(--ag);
 	}

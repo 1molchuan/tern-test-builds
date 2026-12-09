@@ -476,7 +476,7 @@
 	height: 22px;
 	padding: 0 8px;
 	gap: 5px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	font: inherit;
 	color: var(--t3);
 }
@@ -532,7 +532,10 @@
    hairline ring and a soft shadow. The head's kind goes, the picture names
    itself; its tools (Source, Copy, Open) float in the corner as icons on glass while the pointer is
    over the figure or focus is in it, their words their tooltips (hooks.sources) */
-:where(.sf-chat-reader, .sf-chat-spine) .sf-md .md .mfig:is([data-m], .sfig):not(.source, :has(> .failed)) {
+:where(.sf-chat-reader, .sf-chat-spine)
+	.sf-md
+	.md
+	.mfig:is([data-m], .sfig):not(.source, :has(> .failed)) {
 	position: relative;
 	justify-self: center;
 	max-width: 100%;

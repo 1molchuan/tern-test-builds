@@ -54,6 +54,10 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
+mod split;
+
+use split::Part;
+
 /// Items past which a list draws rows from cached item data instead of
 /// mounting its items as nodes, even without `virtual:true`.
 pub const NODE_ITEMS_MAX: usize = 200;
@@ -242,6 +246,8 @@ struct ItemData {
 	disabled: bool,
 	/// Known `tone`.
 	tone:     Option<String>,
+	/// Its part in a split list ([`split`]).
+	part:     Part,
 }
 
 impl ItemData {
@@ -261,6 +267,7 @@ impl ItemData {
 				.collect(),
 			disabled: p.flag("disabled"),
 			tone:     p.tone().map(str::to_owned),
+			part:     Part::Row,
 		}
 	}
 }
@@ -342,6 +349,9 @@ impl ItemView {
 		if old.is_none_or(|(o, _)| o.tone != new.tone) {
 			set_attr_opt(ui, self.el, "data-tone", new.tone.as_deref());
 		}
+		if old.is_none_or(|(o, _)| o.part != new.part) {
+			ui.toggle_class(self.el, "more", new.part == Part::More);
+		}
 	}
 }
 
@@ -402,7 +412,10 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.and_then(|l| Props(l.props()).str("filter"))
 		.unwrap_or("")
 		.trim();
-	let data = ItemData::read(node);
+	let mut data = ItemData::read(node);
+	if let Some(list) = list.filter(|l| split::is_split(Props(l.props()))) {
+		data.part = split::part(doc, list, node);
+	}
 	let actions = Props(node.props()).obj("actions");
 	let el = m.el;
 	let ui = &mut *cx.ui;
@@ -556,6 +569,8 @@ struct ListState {
 	popup_rows: Option<u8>,
 	/// An item to bring into view in the next fit.
 	reveal:     Option<String>,
+	/// A split list's chevron and menu ([`split`]).
+	more:       Option<split::More>,
 }
 
 impl ListState {
@@ -826,6 +841,20 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			}
 			ls.sel_el = sel_el;
 		}
+		let (lead, variants) = if split::is_split(p) {
+			let lead = kids.first().and_then(|k| cx.st.nodes.get(k)).map(|k| k.el);
+			let variants = kids
+				.iter()
+				.filter_map(|k| doc.get(k))
+				.filter(|n| split::part(doc, node, n) == split::Part::More)
+				.map(|n| (n.id().to_owned(), text::plain(&Props(n.props()).text("label"))))
+				.collect();
+			(lead, variants)
+		} else {
+			(None, Vec::new())
+		};
+		let selected = ls.selected.clone();
+		split::draw(cx, node, &mut ls.more, lead, variants, selected.as_deref());
 		m.kids = kids;
 	}
 	let ls = m.state::<ListState>();

@@ -15,7 +15,7 @@
 //!                       the stem cut short with an ellipsis so the extension shows
 //!   span.ft-meta        huge-folder count, "Empty", "No permission", errors
 //!   span.ft-here > svg  you-are-here marker (the focused block's directory)
-//!   span.ft-st          git letter (files) or dot (folders)
+//!   span.ft-st          git status dot
 //!   span.ft-dot         open in a block (dirty: strong)
 //! ```
 //!
@@ -253,8 +253,6 @@ pub struct Slot {
 	ext:        Option<NodeId>,
 	/// Meta text.
 	meta:       NodeId,
-	/// Git letter or dot.
-	st:         NodeId,
 	/// The icon's `span.ft-ic`.
 	ic:         NodeId,
 	/// The lowercased name in `data-name`.
@@ -366,7 +364,6 @@ impl Fill<'_> {
 			text: None,
 			ext: None,
 			meta,
-			st,
 			ic,
 			name_lc: String::new(),
 			is_dir: None,
@@ -574,10 +571,7 @@ impl Fill<'_> {
 			slot.meta_s.clone_from(&self.text);
 			ui.set_text(slot.meta, &self.text);
 		}
-		// Folders draw a CSS dot; files show the status glyph.
-		if slot.status != status || (slot.bits ^ bits) & Bit::DIR != 0 {
-			ui.set_text(slot.st, if dir { "" } else { status.glyph() });
-		}
+		// The status classes paint `.ft-st` as a dot.
 		if slot.status != status {
 			slot.status = status;
 			for (s, class) in [

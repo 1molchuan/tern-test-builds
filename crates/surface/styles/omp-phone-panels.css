@@ -1,8 +1,8 @@
 /* omp panels on a phone (html.tn-phone): plan review, usage, jobs and sign-in as phone sheets.
    omp-phone.css holds the shared grammar; kinds/panels_phone.rs adds the parts styled here: the
-   head's title and mono subtitle (.pp-ht), its leading capsule (.pp-lead: ‹ Jobs, Cancel) and
-   Later (.pp-trail), the footer (.pp-bar: one white pill .pp-go, a quiet .pp-quiet or a ⋯
-   .pp-more), the menu (.pp-menu over .pp-dim), plan review's section chips (.pp-chips) and
+   head's title and mono subtitle (.pp-ht), its leading text action (.pp-lead: ‹ Jobs, Cancel) and
+   Later (.pp-trail), the footer (.pp-bar: one solid primary .pp-go, a quiet .pp-quiet or a bare ⋯
+   .pp-more), the menu (.pp-menu over .pp-dim), plan review's section track (.pp-chips) and
    heading (.pp-h1), the job rows' glyph, meta line and chevron, and sign-in's Paste. */
 
 html.tn-phone
@@ -19,7 +19,7 @@ html.tn-phone
 	--pp-bar-end: 14px;
 	--pp-go: 52px;
 	--pp-gap: 10px;
-	/* ---------- head: leading capsule · centered title over a mono subtitle · Done/Later */
+	/* ---------- head: leading text action · centered title over a mono subtitle · Done/Later */
 	.sf-ov-head {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -36,7 +36,7 @@ html.tn-phone
 			grid-column: 1;
 			justify-self: start;
 		}
-		/* the title spans the head, kept clear of the capsules on either side so a long subtitle
+		/* the title spans the head, kept clear of the text actions on either side so a long subtitle
 		   ellipsizes instead of covering them */
 		> .pp-ht {
 			grid-column: 1 / -1;
@@ -89,24 +89,28 @@ html.tn-phone
 			}
 		}
 	}
+	/* the head's actions are text: the leading one quiet, the trailing one (Done, Later) accent */
 	:is(.pp-lead, .pp-trail) {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		gap: 2px;
 		height: var(--tp-ctl);
-		min-width: 64px;
-		padding: 0 18px;
+		padding: 0 8px;
 		border: 0;
-		border-radius: 999px;
-		background-color: var(--l1);
-		font: 500 16px/1 var(--sans);
-		color: var(--t1);
+		background: none;
+		font: 17px/1 var(--sans);
+		color: var(--t2);
 		white-space: nowrap;
+		-stencil-vibrancy: none;
 	}
-	/* a pushed page's Back capsule names where it goes */
+	.pp-trail {
+		font-weight: 600;
+		color: var(--accent-ink);
+	}
+	/* a pushed page's ‹ Back names where it goes */
 	&.pp-push .pp-lead {
-		padding-left: 12px;
+		padding-left: 0;
 		&::before {
 			content: '‹';
 			margin-right: 4px;
@@ -123,7 +127,7 @@ html.tn-phone
 		display: none;
 	}
 
-	/* ---------- footer: one white pill, at most one quiet action or a ⋯ circle */
+	/* ---------- footer: one solid primary, at most one quiet action or a bare ⋯ */
 	.pp-bar {
 		flex: none;
 		display: flex;
@@ -138,21 +142,23 @@ html.tn-phone
 		height: var(--pp-go);
 		padding: 0 20px;
 		border: 0;
-		border-radius: 999px;
-		background-color: light-dark(#0b0d12, #f2f4f8);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--accent-fill);
 		font: 600 17px/1 var(--sans);
 		letter-spacing: -0.01em;
-		color: light-dark(#fff, #0b0d12);
+		color: #fff;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		&:active {
-			transform: scale(0.95);
+			background-color: color-mix(in srgb, var(--accent-fill) 88%, light-dark(black, white));
 		}
-		/* Cancel job: the destructive tone, not the white pill */
+		/* Cancel job: the destructive primary */
 		&.danger {
-			background-color: rgb(from var(--bad) r g b / 20%);
-			color: var(--bad);
+			background-color: var(--bad-fill);
+			&:active {
+				background-color: color-mix(in srgb, var(--bad-fill) 88%, light-dark(black, white));
+			}
 		}
 	}
 	.pp-more {
@@ -163,9 +169,12 @@ html.tn-phone
 		height: var(--pp-go);
 		padding: 0;
 		border: 0;
-		border-radius: 999px;
-		background-color: var(--l1);
-		color: var(--t1);
+		border-radius: var(--ctl-r-touch);
+		background: none;
+		color: var(--t2);
+		&:active {
+			background: var(--l1);
+		}
 		.ico {
 			width: 20px;
 			height: 20px;
@@ -251,11 +260,15 @@ html.tn-phone .sf-overlay.ph .pp-pull {
 html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 	/* the dock's second line: the model and Save */
 	--pp-minor: 40px;
+	/* the sections: one joined track; the current one a flat plate */
 	.pp-chips {
 		flex: none;
 		display: flex;
-		gap: 8px;
-		padding: 2px 16px 12px;
+		gap: 0;
+		margin: 2px 16px 12px;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
 		overflow-x: auto;
 		scrollbar-width: none;
 		-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
@@ -266,18 +279,16 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		height: 40px;
-		padding: 0 16px;
+		height: 36px;
+		padding: 0 14px;
 		border: 0;
-		border-radius: 999px;
+		border-radius: 6px;
 		background-color: transparent;
-		box-shadow: inset 0 0 0 1px var(--l2);
-		font: 500 15px/1 var(--sans);
+		font: 500 14px/1 var(--sans);
 		color: var(--t2);
 		white-space: nowrap;
 		&.on {
-			background-color: rgb(from var(--accent) r g b / 22%);
-			box-shadow: none;
+			background-color: var(--l2);
 			color: var(--t1);
 		}
 	}
@@ -312,7 +323,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 				display: none;
 			}
 			/* the newer omp's dock is the footer itself (.pp-bar stays away: it reads the older
-			   exits): stuck to the sheet's foot over the scrolling plan, Approve ▾ the white pill,
+			   exits): stuck to the sheet's foot over the scrolling plan, Approve ▾ the solid primary,
 			   the model and Save on a line under it (their menus open upward, clear of the sheet's
 			   foot); Cancel is the head's Later */
 			> [data-role='omp.plan.dock'] {
@@ -329,10 +340,10 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 					linear-gradient(var(--pop-bg), var(--pop-bg));
 				box-shadow: inset 0 1px 0 var(--l1);
 				> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
-					height: var(--pp-minor);
-					padding: 0 16px;
-					border-radius: 999px;
-					font: 500 15px/1 var(--sans);
+					height: 32px;
+					padding: 0 14px;
+					border-radius: var(--ctl-r-touch);
+					font: 500 14px/1 var(--sans);
 				}
 				> :is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='cancel'] {
 					display: none;
@@ -341,10 +352,6 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 		}
 	}
 	.sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
-		--a1: light-dark(#0b0d12, #f2f4f8);
-		--a2: light-dark(#0b0d12, #f2f4f8);
-		--grad-ink: light-dark(#fff, #0b0d12);
-		--sf-grad-face: linear-gradient(transparent, transparent);
 		order: -1;
 		flex: 1 1 100%;
 		> .sf-button {
@@ -695,25 +702,39 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.usage'] {
 		> .sf-spacer {
 			display: none;
 		}
+		/* the outlined group: a hairline round the whole, dividers, the current one a flat plate */
 		> .sf-tabs {
 			flex: 1 1 auto;
-			height: 40px;
-			padding: 3px;
-			border-radius: 999px;
+			height: 34px;
+			padding: 0;
+			overflow: hidden;
+			border-radius: var(--ctl-r-touch);
+			background: none;
+			box-shadow: inset 0 0 0 1px var(--l2);
 			.sf-tab {
 				flex: 1 1 0;
 				justify-content: center;
 				height: 34px;
-				border-radius: 999px;
-				font: 500 15px/1 var(--sans);
-				transition: background-color 0.5s var(--ph-spring);
+				border-radius: 0;
+				background: none;
+				box-shadow: none;
+				font: 500 14px/1 var(--sans);
+				color: var(--t3);
+				& + .sf-tab {
+					box-shadow: inset 1px 0 0 var(--l2);
+				}
+				&.on {
+					background: var(--l1);
+					-stencil-rim: none;
+					color: var(--t1);
+				}
 			}
 		}
 		> [data-role='omp.btn'] {
-			height: 40px;
-			padding: 0 14px;
-			border-radius: 999px;
-			font: 500 15px/1 var(--sans);
+			height: 32px;
+			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
+			font: 500 14px/1 var(--sans);
 			box-shadow: none;
 		}
 	}
@@ -896,18 +917,18 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 	}
 	[data-role='omp.login.link'] {
 		height: 56px;
-		padding: 0 6px 0 18px;
+		padding: 0 12px 0 16px;
 		gap: 10px;
-		border-radius: 999px;
+		border-radius: var(--ctl-r-touch);
 		background: var(--l1);
 		box-shadow: none;
 		> [data-role='omp.btn'] {
-			height: 44px;
-			padding: 0 18px;
-			border-radius: 999px;
+			height: 32px;
+			padding: 0 12px;
+			border-radius: var(--ctl-r-touch);
 			background-color: var(--l2);
 			box-shadow: none;
-			font: 500 16px/1 var(--sans);
+			font: 500 14px/1 var(--sans);
 			color: var(--t1);
 		}
 	}
@@ -949,7 +970,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 		.sf-input {
 			height: 52px;
 			padding: 0 16px;
-			border-radius: 16px;
+			border-radius: var(--ctl-r-touch);
 		}
 		.sf-ed-text,
 		.sf-ed-ph {
@@ -961,12 +982,12 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 	}
 	.pp-paste {
 		flex: none;
-		height: 36px;
-		padding: 0 16px;
+		height: 32px;
+		padding: 0 12px;
 		border: 0;
-		border-radius: 999px;
-		background-color: var(--l1);
-		font: 500 15px/1 var(--sans);
+		border-radius: var(--ctl-r-touch);
+		background-color: var(--ctl-bg);
+		font: 500 14px/1 var(--sans);
 		color: var(--t1);
 	}
 }

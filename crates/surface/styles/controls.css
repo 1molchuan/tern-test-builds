@@ -14,21 +14,19 @@
 	height: 28px;
 	padding: 0 10px;
 	border: none;
-	border-radius: 8px;
+	border-radius: var(--ctl-r);
 	font: 500 13px/1 var(--sans);
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	user-select: none;
 	-webkit-user-select: none;
-	color: var(--t2);
-	background: var(--chip-bg, var(--l1));
-	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t1);
+	background: var(--ctl-bg);
 	/* the tint lands with the pointer and eases out behind it; the press dips at once and lets go
 	   slowly (each written as the destination state's transition) */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease),
 		transform 0.3s var(--out);
 }
 /* in a column it keeps its width (a grown one fills its main axis only) */
@@ -37,15 +35,14 @@
 	align-self: flex-start;
 }
 .sf-button:hover {
-	color: var(--t1);
-	background: var(--l2);
+	background: var(--ctl-bg-hover);
 	transition:
 		background-color 0s,
 		color 0s,
-		box-shadow 0s,
 		transform 0.3s var(--out);
 }
 .sf-button:active {
+	background: var(--ctl-bg-press);
 	transform: scale(0.97);
 	transition: transform 0.1s var(--out);
 }
@@ -59,7 +56,7 @@
 	gap: 5px;
 	height: 22px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--ctl-r-sm);
 	font: 500 12px/1 var(--sans);
 }
 .sf-btn-ic {
@@ -134,38 +131,46 @@
 .sf-button[data-variant='primary'] {
 	color: #fff;
 	background: var(--accent-fill);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.18),
-		0 1px 2px rgb(0 0 0 / 14%);
 }
 .sf-button[data-variant='primary']:hover {
-	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 10%);
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
+}
+.sf-button[data-variant='primary']:active {
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 20%);
 }
 /* on a filled face the suffix keeps more of the ink, so it reads against the fill */
 .sf-button[data-variant='primary'] > .sf-kbd .kbd {
 	opacity: 0.65;
 }
 .sf-button[data-variant='quiet'] {
+	color: var(--t2);
 	background: transparent;
-	box-shadow: none;
 }
 .sf-button[data-variant='quiet']:hover {
 	color: var(--t1);
-	background: var(--l1);
+	background: var(--ctl-bg);
 }
-/* danger: its ink on its own tint, no ring (a tint and a ring of one red muddy each other) */
+.sf-button[data-variant='quiet']:active {
+	background: var(--ctl-bg-hover);
+}
+/* danger: its ink on its own tint (the kit's `.btn.bad`) */
 .sf-button[data-variant='danger'] {
-	color: var(--bad);
-	background: rgb(from var(--bad) r g b/9%);
-	box-shadow: none;
+	color: var(--bad-ink);
+	background: rgb(from var(--bad) r g b/12%);
 }
 .sf-button[data-variant='danger']:hover {
-	background: rgb(from var(--bad) r g b/15%);
+	background: rgb(from var(--bad) r g b/16%);
 }
+.sf-button[data-variant='danger']:active {
+	background: rgb(from var(--bad) r g b/22%);
+}
+/* on / constructive: the accent tint (the kit's `.btn.tint`) */
 .sf-button.on {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
+	background: rgb(from var(--accent) r g b/14%);
+}
+.sf-button.on:hover {
+	background: rgb(from var(--accent) r g b/18%);
 }
 .sf-button:is(.disabled, .busy) {
 	transform: none;
@@ -173,24 +178,19 @@
 /* disabled: no lift and no answer to the pointer, not only dimmer */
 .sf-button.disabled {
 	opacity: 0.45;
-	box-shadow: inset 0 0 0 1px var(--l1);
 	cursor: default;
 }
 .sf-button.disabled:hover {
-	color: var(--t2);
-	background: var(--chip-bg, var(--l1));
+	background: var(--ctl-bg);
 }
 .sf-button.disabled[data-variant='quiet'],
 .sf-button.disabled[data-variant='quiet']:hover {
 	background: transparent;
-	box-shadow: none;
 }
-/* keyboard focus: the app's ring, over whatever shadow the variant carries */
+/* keyboard focus: a 1px accent line, no halo */
 .sf-button:focus-visible {
 	outline: none;
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
+	box-shadow: 0 0 0 1px var(--accent) !important;
 }
 
 /* ---------- stats (kinds/stats.rs): a strip of tiles, label over a large tabular value and a sub

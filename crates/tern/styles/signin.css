@@ -33,7 +33,7 @@
 	padding: 0 28px 16px;
 }
 
-/* ---------- mark and state pill */
+/* ---------- mark and state chip */
 .tn-signin-head {
 	display: flex;
 	flex-direction: column;
@@ -80,13 +80,12 @@
 .tn-signin-pill {
 	height: 20px;
 	padding: 0 9px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	display: inline-flex;
 	align-items: center;
 	font: 500 11.5px/1 var(--sans);
 	color: var(--t2);
 	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
 /* ---------- words */
@@ -118,11 +117,10 @@
 	gap: 8px;
 	height: 28px;
 	padding: 0 12px;
-	border-radius: 999px;
+	border-radius: var(--ctl-r-sm);
 	font-size: 12.5px;
 	color: var(--t2);
-	background: rgb(from var(--accent) r g b/7%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+	background: var(--l1);
 }
 .tn-signin-err {
 	margin-top: 14px;
@@ -221,7 +219,7 @@
 	}
 }
 
-/* ---------- short windows: the mark beside its pill, tighter rhythm */
+/* ---------- short windows: the mark beside its chip, tighter rhythm */
 @media (max-height: 600px) {
 	.tn-signin-layer {
 		padding-top: 44px;

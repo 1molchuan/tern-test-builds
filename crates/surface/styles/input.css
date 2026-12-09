@@ -17,32 +17,24 @@
 		box-shadow 0.15s var(--ease),
 		background 0.15s var(--ease);
 }
-/* editor: paper with a hairline top; a hairline of accent while focused, no glow (a field that
-   has the keys from the start must not be the loudest thing on screen), there on the press */
+/* editor and input: a well (kit `.fld`): a faint fill inside a hairline; focused, the line turns
+   accent, no halo, there on the press */
+.sf-editor,
+.sf-input {
+	border-radius: var(--ctl-r);
+	background: var(--fld-bg);
+	box-shadow: inset 0 0 0 1px var(--fld-line);
+}
 .sf-editor {
 	padding: 6px 10px;
-	border-radius: var(--r-ctl);
-	box-shadow: inset 0 1px 0 var(--l1);
 }
-.sf-editor.focused {
-	box-shadow: inset 0 0 0 1px
-		light-dark(rgb(from var(--accent) r g b/30%), rgb(from var(--accent) r g b/42%));
-	transition:
-		box-shadow 0s,
-		background 0.15s var(--ease);
-}
-/* input: one line in a tinted well */
 .sf-input {
 	align-items: center;
 	height: calc(var(--sf-lh) + 8px);
 	padding: 0 8px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
 }
-.sf-input.focused {
-	background: transparent;
-	box-shadow: inset 0 0 0 1px
-		light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%));
+:is(.sf-editor, .sf-input).focused {
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
 	transition:
 		box-shadow 0s,
 		background 0.15s var(--ease);
@@ -252,7 +244,7 @@
    are pointer-only buttons. */
 .sf-input[data-variant='field'],
 .sf-editor[data-variant='field'] {
-	border-radius: var(--r-ctl);
+	border-radius: var(--ctl-r);
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	/* the app's quiet field focus: a hairline of accent, no glow */

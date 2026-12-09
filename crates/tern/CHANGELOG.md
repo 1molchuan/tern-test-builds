@@ -31,6 +31,10 @@ versions (`src/changelog.rs`).
 - Review changes drops the key list under its files, giving the list the room
 - The Files and side tab resize edges no longer show a tooltip
 - With Files open in the Tiles layout, tabs move over to start above the terminals instead of over the file tree, sliding along as Files opens and closes
+- Flatter controls everywhere: buttons, segmented controls, filter chips, text fields and keycaps lose their rounded capsules and glossy rims, selected rows stay neutral instead of tinted, and small toggles show icons instead of words
+- The find bar is simpler: match case, whole word and regex toggles sit inside the find field, replace buttons inside the replace field
+- Light themes use stronger accent colors, so tinted buttons read as color instead of gray
+- Stashes in the Refs tab list as rows with their age
 - Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
 - Scrolling uses less GPU: glass bars and other chrome that adapts to what is behind it sample their backdrop less often while you scroll, and catch up as soon as you stop
 - Emoji use Twemoji across platforms, including in terminal output, Markdown, code and SVG text
@@ -39,10 +43,12 @@ versions (`src/changelog.rs`).
 
 - omp's running background jobs show as lines branching off the working row (what each is for, its latest output line, its clock; click one to open it), and the agents tray holds agents only
 - Pasted text opens as its text in the draft editor (⌃G, Ctrl+G) instead of a token, as omp's own editor shows it
+- Plan review: the Approve variants sit under one Approve and execute ⌄ button, Copy and Edit in $EDITOR are icons, and the obvious key hints are gone
 
 #### iOS & Android
 
 - On iPhone Duo, the pane and bar backgrounds now extend under the vertical side bar while buttons and content stay clear of it
+- Sheets float with rounded corners until you pull them to the top, where they become solid and run edge to edge; their sections are grouped like Settings, with plain-text Cancel and Done
 
 #### Windows
 

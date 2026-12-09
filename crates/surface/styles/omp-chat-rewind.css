@@ -1,8 +1,9 @@
 /* omp's rewind page (esc esc, `o` role omp.rewind) on a phone (rewind.rs): the bar docked under the
    replay becomes a two-row panel for the thumb. Row one is the view's pad: ⌃ ⌄ steppers, the
    position in mono and a Prompts | Every step segmented control; omp's title, position and key hints
-   give way to it. Row two is omp's own Cancel, a quiet text button, and Rewind here, the one white
-   primary pill. At a fork, pills name the branches over one full-width column, the others hidden.
+   give way to it. Row two is omp's own Cancel, a quiet text button, and Rewind here, the one solid
+   primary. At a fork, a joined track names the branches over one full-width column, the others
+   hidden.
    Desktop keeps omp-transcript.css's page as it is. */
 
 html.tn-phone {
@@ -36,7 +37,7 @@ html.tn-phone {
 			> [data-role='omp.btn'] {
 				height: var(--tp-ctl);
 				padding: 0 12px;
-				border-radius: 999px;
+				border-radius: var(--ctl-r-touch);
 				font: 500 var(--tp-text) / 1 var(--sans);
 				color: var(--t2);
 				background: none;
@@ -45,24 +46,25 @@ html.tn-phone {
 					background-color: var(--l1);
 				}
 			}
-			/* Rewind here: white, dipping .95 on a snappy spring, released bouncy */
+			/* Rewind here: the solid primary, dipping .95 on a snappy spring, released bouncy */
 			> .sf-rw-primary {
 				height: calc(var(--tp-ctl) + 4px);
 				padding: 0 22px;
 				gap: 8px;
+				border-radius: var(--ctl-r-touch);
 				font: 600 16px / 1 var(--sans);
-				color: light-dark(#fff, #0a0a0b);
-				background: light-dark(#111113, #fff);
+				color: #fff;
+				background: var(--accent-fill);
 				box-shadow: none;
 				transition: transform 0.5s spring(500ms, 0.3);
 				&:hover {
-					color: light-dark(#fff, #0a0a0b);
-					background: light-dark(#111113, #fff);
+					color: #fff;
+					background: var(--accent-fill);
 					box-shadow: none;
 				}
 				&:active {
 					transform: scale(0.95);
-					background: light-dark(#2a2a2e, #e6e6e8);
+					background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
 					transition: transform 0.5s spring(500ms, 0.15);
 				}
 			}
@@ -83,19 +85,21 @@ html.tn-phone {
 		gap: 8px;
 		padding: 6px 0 8px;
 	}
+	/* the steppers: bare glyphs, a --l1 plate only while pressed */
 	.sf-rw-steps {
 		display: flex;
 		flex: none;
-		border-radius: 999px;
-		background: var(--l1);
 	}
 	.sf-rw-step {
 		display: grid;
 		place-items: center;
 		width: 40px;
 		height: var(--tp-ctl);
-		border-radius: 999px;
-		color: var(--t1);
+		border-radius: var(--ctl-r-touch);
+		color: var(--t2);
+		&:active {
+			background: var(--l1);
+		}
 		.ico {
 			width: 18px;
 			height: 18px;
@@ -108,27 +112,35 @@ html.tn-phone {
 		color: var(--t2);
 		white-space: nowrap;
 	}
+	/* the segmented control: an outlined group with a divider; the flat --l1 plate under the
+	   choice slides between the halves */
 	.sf-rw-seg {
 		position: relative;
 		display: flex;
 		flex: 1 1 auto;
 		min-width: 0;
-		--rw-inset: 3px;
 		height: var(--tp-ctl);
-		padding: var(--rw-inset);
-		border-radius: 999px;
-		background: var(--l1);
+		border-radius: var(--ctl-r-touch);
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		&::after {
+			content: '';
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 50%;
+			width: 1px;
+			background: var(--l2);
+			pointer-events: none;
+		}
 	}
-	/* the thumb under the choice slides between the halves */
 	.sf-rw-thumb {
 		position: absolute;
-		top: var(--rw-inset);
-		bottom: var(--rw-inset);
-		left: var(--rw-inset);
-		width: calc(50% - var(--rw-inset));
-		border-radius: 999px;
-		background: rgb(from var(--accent) r g b/14%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 50%;
+		background: var(--l1);
 		transition: transform 0.5s spring(500ms, 0.15);
 	}
 	.sf-rw-every > .sf-rw-thumb {
@@ -138,12 +150,11 @@ html.tn-phone {
 		position: relative;
 		flex: 1 1 0;
 		min-width: 0;
-		border-radius: 999px;
 		font: 500 14px/1 var(--sans);
-		color: var(--t2);
+		color: var(--t3);
 		white-space: nowrap;
 		&[aria-checked='true'] {
-			color: var(--accent);
+			color: var(--t1);
 		}
 	}
 
@@ -162,7 +173,7 @@ html.tn-phone {
 		}
 	}
 
-	/* a fork: the branch pills, then the active branch alone at full width */
+	/* a fork: the branch track, then the active branch alone at full width */
 	.sf-row[data-role='omp.rewind.strip'] {
 		flex-direction: column;
 		align-items: stretch;
@@ -187,9 +198,13 @@ html.tn-phone {
 	[data-role='omp.rewind.branch'] [data-mark='pick']::after {
 		left: -14px;
 	}
+	/* the branches as a joined track: words on one --l1 track, the active one on a flat plate */
 	.sf-rw-pills {
 		display: flex;
-		gap: 8px;
+		gap: 0;
+		padding: 2px;
+		border-radius: var(--ctl-r-touch);
+		background: var(--l1);
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
@@ -199,12 +214,11 @@ html.tn-phone {
 		align-items: center;
 		gap: 8px;
 		max-width: 78%;
-		height: var(--tp-ctl);
+		height: calc(var(--tp-ctl) - 4px);
 		padding: 0 16px;
-		border-radius: 999px;
+		border-radius: 6px;
 		font: 15px/1 var(--sans);
 		color: var(--t2);
-		box-shadow: inset 0 0 0 1px var(--l2);
 		.ico {
 			flex: none;
 			width: 16px;
@@ -225,11 +239,10 @@ html.tn-phone {
 		}
 		&.sf-on {
 			color: var(--t1);
-			background-color: rgb(from var(--accent) r g b/12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+			background-color: var(--l2);
 			.ico,
 			.sf-rw-pill-n {
-				color: var(--accent);
+				color: var(--t2);
 			}
 		}
 	}
