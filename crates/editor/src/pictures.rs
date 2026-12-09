@@ -20,7 +20,7 @@ use stencil_markdown_view::Picture;
 use stencil_math::Size;
 use stencil_media::{Svg, SvgFonts};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, ImageKey, Ui, gfx};
+use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::FontSystem};
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -58,21 +58,20 @@ pub struct Pictures {
 	landed:   HashSet<String>,
 	/// Wakes the window when a decode lands.
 	waker:    Wake,
-	/// The document's fonts SVG `<text>` draws with, captured by
-	/// [`Self::land`] (system fonts only before that).
-	fonts:    Option<SvgFonts>,
+	/// The document's SVG fonts, including for decodes before the first frame.
+	fonts:    SvgFonts,
 }
 
 impl Pictures {
 	/// No pictures yet; `waker` wakes the window when a decode lands (then
 	/// call [`Self::land`]).
-	pub(crate) fn new(waker: Wake) -> Self {
+	pub(crate) fn new(waker: Wake, fonts: &mut FontSystem) -> Self {
 		Self {
 			by_src: HashMap::default(),
 			requests: Vec::new(),
 			landed: HashSet::default(),
 			waker,
-			fonts: None,
+			fonts: SvgFonts::of(fonts),
 		}
 	}
 
@@ -122,9 +121,6 @@ impl Pictures {
 	/// Lands finished decodes, uploading rasters; true while some are still
 	/// decoding.
 	pub(crate) fn land<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
-		if self.fonts.is_none() {
-			self.fonts = Some(SvgFonts::of(&mut ui.fonts));
-		}
 		let mut busy = false;
 		for (src, asset) in &mut self.by_src {
 			let Asset::Decoding(handle) = asset else {
@@ -186,7 +182,7 @@ struct DecodeTask {
 	/// Its name as written (`@2x` names are dense).
 	name:  String,
 	/// The fonts an SVG's `<text>` draws with.
-	fonts: Option<SvgFonts>,
+	fonts: SvgFonts,
 	/// Published.
 	done:  bool,
 }
@@ -197,7 +193,7 @@ impl work::Task for DecodeTask {
 	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
 		if !self.done {
 			self.done = true;
-			out.push(decode(&self.bytes, &self.name, self.fonts.as_ref()));
+			out.push(decode(&self.bytes, &self.name, &self.fonts));
 		}
 		true
 	}
@@ -207,7 +203,7 @@ impl work::Task for DecodeTask {
 /// preserving their natural CSS size (`@2x` names and PNG densities count
 /// as dense). SVGs are parsed once into scale-independent retained commands,
 /// their `<text>` drawn with `fonts`.
-fn decode(bytes: &[u8], name: &str, fonts: Option<&SvgFonts>) -> Result<Decoded, String> {
+fn decode(bytes: &[u8], name: &str, fonts: &SvgFonts) -> Result<Decoded, String> {
 	let _span = tracing::debug_span!("decode_picture", bytes = bytes.len()).entered();
 	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
@@ -229,7 +225,7 @@ fn decode(bytes: &[u8], name: &str, fonts: Option<&SvgFonts>) -> Result<Decoded,
 		}
 		return Ok(Decoded::Raster(bitmap, size));
 	}
-	let svg = Svg::parse(bytes, fonts).map_err(|e| e.to_string())?;
+	let svg = Svg::parse(bytes, Some(fonts)).map_err(|e| e.to_string())?;
 	svg.drawing();
 	Ok(Decoded::Vector(svg))
 }

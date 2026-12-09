@@ -963,6 +963,8 @@ impl Tern {
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 		stencil_termview::add_symbols(&mut ui.fonts);
+		// Standalone figure exports can precede the first mounted diagram.
+		stencil_diagram_view::adopt_fonts(&ui.fonts);
 		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
 		stencil_kit::add_sheets(&mut ui, SHEETS);

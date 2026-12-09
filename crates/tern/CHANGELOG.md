@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 - The Files and side tab resize edges no longer show a tooltip
 - Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
 - Scrolling uses less GPU: glass bars and other chrome that adapts to what is behind it sample their backdrop less often while you scroll, and catch up as soon as you stop
+- Emoji use Twemoji across platforms, including in terminal output, Markdown, code and SVG text
 
 #### omp & agent chats
 

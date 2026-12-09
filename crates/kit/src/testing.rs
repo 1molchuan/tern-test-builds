@@ -64,6 +64,10 @@ pub const GEIST: ThemePack = ThemePack {
 	skins:     SKINS,
 	fonts:     FACES,
 	fallbacks: FALLBACKS,
+	emoji:     Some(FallbackFace {
+		name: "Twemoji Mozilla",
+		data: include_bytes!("../../theme-geist/fonts/web/Twemoji.ttf"),
+	}),
 	aliases:   &[
 		("system-ui", "Geist"),
 		("sans-serif", "Geist"),

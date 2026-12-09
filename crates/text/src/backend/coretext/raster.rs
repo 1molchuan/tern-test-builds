@@ -35,7 +35,7 @@ use super::{Cf, derive};
 #[cfg(target_os = "macos")]
 use super::{FaceData, FaceHandle};
 use crate::{
-	backend::{MAX_EDGE, PAD},
+	backend::{MAX_EDGE, PAD, color},
 	fonts::{Face, FontInstance, SizedFont},
 	raster::{
 		DeviceGamma, FontSmoothing, GlyphBitmap, GlyphMask, gamma_table, luminance, mask_gamma_tables,
@@ -226,7 +226,8 @@ pub fn rasterize(
 	bin: u8,
 	mask: GlyphMask,
 ) -> Option<GlyphBitmap> {
-	prepare_raster(face, font, sized)?;
+	// A font with portable color layers doesn't need a CoreText handle.
+	let _ = prepare_raster(face, font, sized);
 	rasterize_prepared(face, font, sized, glyph, bin, mask)
 }
 
@@ -258,6 +259,11 @@ pub fn rasterize_prepared(
 	bin: u8,
 	mask: GlyphMask,
 ) -> Option<GlyphBitmap> {
+	if face.color
+		&& let Some(bitmap) = color::rasterize_colr(face, font, sized.px, glyph, bin)
+	{
+		return Some(bitmap);
+	}
 	let ct = sized.platform.0.as_deref()?;
 	let mask = if face.color {
 		Mask::Color

@@ -2,18 +2,18 @@
 # requires-python = ">=3.11"
 # dependencies = ["fonttools[woff]>=4.53"]
 # ///
-"""Builds the fallback faces the web builds of the native apps register
-(`stencil_theme_geist::GEIST`'s fallbacks on wasm32) into `crates/theme-geist/fonts/web/`.
+"""Bundles the theme's emoji face (all platforms) and its text fallbacks (web)
+into `crates/theme-geist/fonts/web/`.
 
 A browser gives wasm none of its installed fonts, so whatever the page fonts
 (Geist, Ioskeley Mono, Excalifont) lack would draw as `.notdef` boxes: keycaps
-(⌘ ⌥ ⏎), check marks, spinner stars, arrows, Greek, emoji. Native builds find
+(⌘ ⌥ ⏎), check marks, spinner stars, arrows, Greek. Native builds find
 those in the system's fonts.
 
 - Inter (the 4.1 release, made static at weight 400): first, as the closest
   to the page's Geist.
 - DejaVu Sans (the 2.37 release): the rest of the symbol blocks.
-- Twemoji Mozilla (the 0.7.0 release): every emoji, as COLR color glyphs.
+- Twemoji Mozilla (twemoji-colr v1.0.0): Unicode 17 emoji, as COLR color glyphs.
 
 Each release is downloaded once into `target/web-fonts` and checked against
 its pinned SHA-256.
@@ -60,9 +60,10 @@ DEJAVU_SHA256 = '7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0
 DEJAVU_MEMBER = 'dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf'
 
 TWEMOJI_URL = (
-    'https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf'
+    'https://repo.palemoon.org/MoonchildProductions/twemoji-colr/releases/download/'
+    'v1.0.0/TwemojiMozilla-17.0.zip'
 )
-TWEMOJI_SHA256 = '6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e'
+TWEMOJI_SHA256 = '43cdce8662a9c9b3c2a6bccc6f0fe4cb283f3f6ef7b01a8ab3050f109ec4a635'
 
 # Latin supplements and extensions, IPA, combining marks, Greek, Cyrillic,
 # Vietnamese, then every punctuation, symbol, arrow, math, technical, shape
@@ -135,7 +136,8 @@ def main() -> None:
     dejavu = TTFont(unzipped(DEJAVU_URL, DEJAVU_SHA256, DEJAVU_MEMBER), recalcTimestamp=False)
     save(subsetted(dejavu, wanted), 'DejaVuSans-Fallback.ttf')
 
-    save(TTFont(download(TWEMOJI_URL, TWEMOJI_SHA256), recalcTimestamp=False), 'Twemoji.ttf')
+    with zipfile.ZipFile(download(TWEMOJI_URL, TWEMOJI_SHA256)) as files:
+        (OUT / 'Twemoji.ttf').write_bytes(files.read('TwemojiMozilla.ttf'))
 
 
 if __name__ == '__main__':

@@ -490,17 +490,24 @@ impl Presentation {
 		let Some(base) = chars.next() else {
 			return (Self::Text, false);
 		};
+		let mut after_joiner = false;
+		let mut joined_emoji = false;
 		for ch in chars {
 			match ch {
 				'\u{FE0E}' => return (Self::Text, true),
 				'\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => return (Self::Emoji, false),
+				'\u{20E3}' if matches!(base, '#' | '*' | '0'..='9') => return (Self::Emoji, false),
 				_ => {},
 			}
+			joined_emoji |= after_joiner && emoji_capable(ch);
+			after_joiner = ch == '\u{200D}';
 		}
 		match variant {
 			EmojiVariant::Text if emoji_capable(base) => (Self::Text, true),
 			EmojiVariant::Emoji if emoji_capable(base) && !base.is_ascii() => (Self::Emoji, false),
-			_ if emoji_presentation(base) => (Self::Emoji, false),
+			_ if emoji_presentation(base) || (joined_emoji && emoji_capable(base)) => {
+				(Self::Emoji, false)
+			},
 			_ => (Self::Text, false),
 		}
 	}
@@ -870,6 +877,9 @@ pub struct FontSystem {
 	device_scale:             f32,
 	/// The private-use fallback face, loaded on first use.
 	symbols:                  Symbols,
+	/// The host's face for emoji-presentation clusters, ahead of the family
+	/// list.
+	emoji:                    Option<FaceId>,
 	/// Faces registered for the cascade alone
 	/// ([`FontSystem::add_fallback_data`]), in registration order.
 	#[cfg(portable)]
@@ -938,6 +948,7 @@ impl FontSystem {
 			cascade: 0,
 			device_scale: 1.0,
 			symbols: Symbols::Unregistered,
+			emoji: None,
 			#[cfg(portable)]
 			cascade_faces: Vec::new(),
 			#[cfg(portable)]
@@ -1088,6 +1099,39 @@ impl FontSystem {
 		self.cascade += 1;
 	}
 
+	/// Sets the face for emoji-presentation graphemes, even when their style
+	/// names another emoji font. Text presentation stays in the normal cascade.
+	///
+	/// # Errors
+	/// [`Error::Parse`] if the font data cannot be read.
+	pub fn set_emoji_face(&mut self, name: &str, data: impl Into<FaceData>) -> Result<(), Error> {
+		let data = data.into();
+		let face = self.add_cascade_face(name, &data, 0)?;
+		if self.emoji.replace(face).is_some() {
+			self
+				.registrations
+				.retain(|registration| !matches!(registration, Registration::Emoji { .. }));
+		}
+		self
+			.registrations
+			.push(Registration::Emoji { name: name.to_owned(), data });
+		Ok(())
+	}
+
+	fn add_cascade_face(
+		&mut self,
+		name: &str,
+		data: &FaceData,
+		index: u32,
+	) -> Result<FaceId, Error> {
+		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
+		let face = Face::new(data.clone(), index, None, false, false, None, FaceHandle::default())
+			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
+		self.derived.clear();
+		self.cascade += 1;
+		Ok(self.push_face(face))
+	}
+
 	/// Registers face `index` of a font file (0 unless it is a collection) no
 	/// family names, for the cascade alone: a character no family of a run
 	/// maps tries these faces in registration order, then the installed
@@ -1106,17 +1150,12 @@ impl FontSystem {
 		index: u32,
 	) -> Result<(), Error> {
 		let data = data.into();
-		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
-		let face = Face::new(data.clone(), index, None, false, false, None, FaceHandle::default())
-			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
-		let id = self.push_face(face);
+		let id = self.add_cascade_face(name, &data, index)?;
 		self.cascade_faces.push(id);
 		self
 			.registrations
 			.push(Registration::Fallback { name: name.to_owned(), data, index });
-		self.derived.clear();
 		self.fallbacks.clear();
-		self.cascade += 1;
 		Ok(())
 	}
 
@@ -1296,7 +1335,8 @@ impl FontSystem {
 		self.font_metrics(font, style.size)
 	}
 
-	/// The face layout draws `ch` with in `style`, with its id: the first
+	/// The face layout draws `ch` with in `style`, with its id: the designated
+	/// emoji face for emoji it maps ([`Self::set_emoji_face`]), else the first
 	/// family that maps it, else the private-use fallback
 	/// ([`Self::add_private_use_fallback`]) for a private-use character,
 	/// else the platform's fallback cascade from the
@@ -1696,7 +1736,8 @@ impl FontSystem {
 		&self.chains[&hash][index].resolved
 	}
 
-	/// Face for the grapheme `cluster`: the first family in `chain` that maps
+	/// Face for the grapheme `cluster`: the host's designated emoji face for
+	/// emoji it maps, otherwise the first family in `chain` that maps
 	/// its base character in the cluster's [`Presentation`] (color glyphs for
 	/// emoji, outlines when VS15 asks for text) and every other character it
 	/// needs; else the private-use fallback for a private-use base
@@ -1712,13 +1753,47 @@ impl FontSystem {
 		style: &TextStyle,
 		registered_fallback: bool,
 	) -> Resolved {
-		let italic = style.slanted();
-
-		let primary = chain[0];
 		let Some(ch) = cluster.chars().next() else {
-			return primary;
+			return chain[0];
 		};
-		let (presentation, strict) = Presentation::of(cluster, style.emoji);
+		let presentation = Presentation::of(cluster, style.emoji);
+		let emoji = |fonts: &mut Self| {
+			let face = fonts.emoji?;
+			(fonts.faces[face as usize].glyph(ch) != 0).then_some(Resolved {
+				face,
+				synthetic: false,
+				weight: chain[0].weight,
+			})
+		};
+		if presentation.0 == Presentation::Emoji
+			&& let Some(found) = emoji(self)
+		{
+			return found;
+		}
+		let found =
+			self.match_cluster(chain, ch, cluster, presentation, style.slanted(), registered_fallback);
+		// A text-default pictograph may still land on a color font (e.g. a
+		// named Apple Color Emoji, or no installed monochrome alternative).
+		if self.faces[found.face as usize].color
+			&& !ch.is_ascii()
+			&& emoji_capable(ch)
+			&& let Some(found) = emoji(self)
+		{
+			return found;
+		}
+		found
+	}
+
+	fn match_cluster(
+		&mut self,
+		chain: &[Resolved],
+		ch: char,
+		cluster: &str,
+		(presentation, strict): (Presentation, bool),
+		italic: bool,
+		registered_fallback: bool,
+	) -> Resolved {
+		let primary = chain[0];
 		let mut best: Option<(Resolved, u8)> = None;
 		for &found in chain {
 			let Some(score) = self.suitability(found.face, cluster, presentation, strict) else {

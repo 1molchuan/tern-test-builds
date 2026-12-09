@@ -377,7 +377,7 @@ fn color_glyph(
 			return Some(ColorGlyph::Layers(Vec::new()));
 		}
 		let bounds = glyph_bounds(&bitmap, scale);
-		(RasterImage::from_pixels(glyph_pixels(bitmap)), bounds)
+		(RasterImage::from_pixels(glyph_pixels(bitmap)).with_encoder(encode_glyph), bounds)
 	};
 	Some(ColorGlyph::Image { image: ImageKind::Raster(Arc::new(image)), bounds })
 }

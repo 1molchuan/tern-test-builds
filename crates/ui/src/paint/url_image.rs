@@ -258,7 +258,7 @@ impl UrlCache {
 					return UrlResource::Failed;
 				};
 				if self.loader.is_none() || !SvgFonts::needs_fonts(&markup) {
-					return parse_svg(&markup);
+					return parse_svg(&markup, &SvgFonts::of(fonts));
 				}
 			} else if self.loader.is_none()
 				&& media_type
@@ -370,10 +370,10 @@ impl Document {
 	}
 }
 
-/// SVG markup as a drawing without fonts (`Failed` when it does not parse).
-fn parse_svg(markup: &[u8]) -> UrlResource {
+/// SVG markup as a drawing in the document's fonts (`Failed` on parse errors).
+fn parse_svg(markup: &[u8], fonts: &SvgFonts) -> UrlResource {
 	let _span = tracing::debug_span!("svg_parse", bytes = markup.len()).entered();
-	match Svg::parse(markup, None) {
+	match Svg::parse(markup, Some(fonts)) {
 		Ok(svg) => UrlResource::Svg(svg),
 		Err(error) => {
 			tracing::debug!(bytes = markup.len(), %error, "cannot parse a data: SVG image");

@@ -737,9 +737,17 @@ impl RasterImage {
 		Self {
 			size,
 			source: RasterSource::Glyph(Box::new(load)),
-			encode: Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() })),
+			encode: None,
 			pixels: OnceLock::new(),
 		}
+		.with_encoder(encode)
+	}
+
+	/// Supplies an encoder for a pixel-backed image when serialized as SVG.
+	/// Drawing the image does not encode it.
+	pub fn with_encoder(mut self, encode: fn(&Pixels) -> Vec<u8>) -> Self {
+		self.encode = Some(Box::new(PixelEncoding { encode, bytes: OnceLock::new() }));
+		self
 	}
 
 	/// Returns the original payload, or lazily encodes supplied pixels when an

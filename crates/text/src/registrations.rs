@@ -31,6 +31,13 @@ pub enum Registration {
 		/// Face index in a collection.
 		index: u32,
 	},
+	/// [`FontSystem::set_emoji_face`]: at most one, the latest.
+	Emoji {
+		/// The label for parse errors.
+		name: String,
+		/// The font file.
+		data: FaceData,
+	},
 	/// [`FontSystem::add_private_use_fallback`]: at most one, the latest.
 	PrivateUse {
 		/// The font file.
@@ -47,8 +54,8 @@ pub enum Registration {
 	},
 }
 
-/// The `@font-face` faces, cascade fallback faces, private-use fallback and
-/// family aliases registered with a [`FontSystem`]
+/// The `@font-face` faces, emoji face, cascade fallbacks, private-use fallback
+/// and family aliases registered with a [`FontSystem`]
 /// ([`FontSystem::registrations`]).
 ///
 /// In registration order and sharing its font bytes: what renderers outside the
@@ -74,6 +81,7 @@ impl FontRegistrations {
 				},
 				#[cfg(not(portable))]
 				Registration::Fallback { .. } => Ok(()),
+				Registration::Emoji { name, data } => fonts.set_emoji_face(name, data.clone()),
 				Registration::PrivateUse { data, index } => {
 					fonts.set_private_use_fallback(data.clone(), *index);
 					Ok(())

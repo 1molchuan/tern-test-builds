@@ -67,7 +67,7 @@ impl DocxView {
 			bytes:      None,
 			reading:    None,
 			media:      HashMap::default(),
-			pictures:   Rc::new(RefCell::new(Pictures::new(waker.clone()))),
+			pictures:   Rc::new(RefCell::new(Pictures::new(waker.clone(), &mut ui.fonts))),
 			images:     Images::default(),
 			highlights: Vec::new(),
 		}

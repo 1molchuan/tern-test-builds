@@ -29,6 +29,28 @@ pub fn to_svg_string(tree: &Tree, opt: &WriteOptions) -> String {
 	write_document(tree, opt, opt.indent, opt.background)
 }
 
+/// Appends resolved ink to an SVG, keeping its paint-server IDs distinct
+/// from other fragments and writing directly into the caller's buffer.
+pub(crate) fn append_group(out: &mut String, group: &Group, precision: u8) {
+	let mut defs = Definitions::default();
+	defs.group(group);
+	defs.assign_ids();
+	let opt = WriteOptions {
+		id_prefix: (!defs.items.is_empty() || !defs.reserved_ids.is_empty())
+			.then(|| format!("glyph{}-", out.len())),
+		coordinates_precision: precision,
+		transforms_precision: precision,
+		indent: Indent::None,
+		..WriteOptions::default()
+	};
+	let mut xml = XmlWriter::default();
+	*xml.raw_mut() = std::mem::take(out);
+	let mut w = Writer { xml, opt: &opt, defs: &defs };
+	w.definitions();
+	w.root(group);
+	*out = w.xml.finish();
+}
+
 fn write_document(
 	tree: &Tree,
 	opt: &WriteOptions,
@@ -47,14 +69,7 @@ fn write_document(
 	}
 	w.viewport(tree.size, tree.size);
 	w.enter();
-	if !defs.items.is_empty() {
-		w.start("defs");
-		w.enter();
-		for &(def, ref id) in &defs.items {
-			w.definition(def, id);
-		}
-		w.end("defs");
-	}
+	w.definitions();
 	if let Some(bg) = background {
 		w.start("rect");
 		w.nums(&[("width", tree.size.w), ("height", tree.size.h)]);
@@ -339,6 +354,18 @@ impl Writer<'_, '_> {
 	fn viewport(&mut self, size: Size, view: Size) {
 		self.nums(&[("width", size.w), ("height", size.h)]);
 		self.numbers("viewBox", &[0.0, 0.0, view.w, view.h]);
+	}
+
+	fn definitions(&mut self) {
+		if !self.defs.items.is_empty() {
+			self.start("defs");
+			self.enter();
+			let defs = self.defs;
+			for &(def, ref id) in &defs.items {
+				self.definition(def, id);
+			}
+			self.end("defs");
+		}
 	}
 
 	fn prefixed_id(&mut self, id: &str) {

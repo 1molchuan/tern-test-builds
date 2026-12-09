@@ -395,8 +395,7 @@ tern-web:
 tern-player:
     wasm-pack build crates/tern-player --profile wasm-player --target web --no-pack --out-name tern_player --out-dir ../../target/tern-player/pkg
 
-# Rebuild the fallback faces web builds register for what the page fonts lack
-# (crates/theme-geist/fonts/web: Inter and DejaVu Sans symbol subsets, Twemoji).
+# Bundle Twemoji for every platform and rebuild the web's Inter and DejaVu Sans text fallbacks.
 [group('web')]
 web-fonts:
     uv run crates/theme-geist/tools/web-fonts.py

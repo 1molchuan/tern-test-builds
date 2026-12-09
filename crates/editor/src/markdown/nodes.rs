@@ -58,7 +58,7 @@ use stencil_markdown::edit::{
 };
 use stencil_markdown_view::{Builder, Hooks, is_embed};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{HasUi, NodeId, Tag, Ui, text::FontSystem};
 
 use crate::pictures::Pictures;
 
@@ -361,9 +361,9 @@ pub struct KitViews {
 impl KitViews {
 	/// The views' state; `waker` wakes the window when an image decode or a
 	/// code highlight lands (then call [`Self::tick`]).
-	pub fn new(waker: Wake) -> Self {
+	pub fn new(waker: Wake, fonts: &mut FontSystem) -> Self {
 		Self {
-			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone()))),
+			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone(), fonts))),
 			code:    Highlighter {
 				waker,
 				blocks: HashMap::default(),

@@ -1,4 +1,4 @@
-//! Color glyphs of the portable and DirectWrite backends as premultiplied
+//! Color glyphs from the font's paint tables as premultiplied
 //! RGBA for the color atlas: COLRv0/v1 paint graphs drawn with tiny-skia
 //! (palette 0, the foreground color black like CoreText's emoji), embedded
 //! PNG or BGRA bitmaps (CBDT, sbix) scaled to the size. OpenType SVG
@@ -424,7 +424,20 @@ pub fn rasterize(
 	glyph: u16,
 	bin: u8,
 ) -> Option<GlyphBitmap> {
-	color_raster::<Draw>(face, font, px, glyph, bin)
+	color_raster::<Draw>(face, font, px, glyph, bin, ColorSource::All)
+}
+
+/// CoreText draws bitmap and SVG glyphs itself but can return an empty or
+/// monochrome base outline for a COLR glyph loaded from font data.
+#[cfg(coretext)]
+pub(super) fn rasterize_colr(
+	face: &Face,
+	font: &FontInstance,
+	px: f32,
+	glyph: u16,
+	bin: u8,
+) -> Option<GlyphBitmap> {
+	color_raster::<Draw>(face, font, px, glyph, bin, ColorSource::Colr)
 }
 
 /// Selects an axis-aligned strike and retains the exact encoded payload.
@@ -471,7 +484,7 @@ pub fn vector_bounds(
 	px: f32,
 	glyph: u16,
 ) -> Option<VectorColorBounds> {
-	color_raster::<Measure>(face, font, px, glyph, 0)
+	color_raster::<Measure>(face, font, px, glyph, 0, ColorSource::All)
 }
 
 trait RasterMode {
@@ -547,12 +560,20 @@ impl RasterMode for Draw {
 	}
 }
 
+#[derive(PartialEq, Eq)]
+enum ColorSource {
+	All,
+	#[cfg(coretext)]
+	Colr,
+}
+
 fn color_raster<M: RasterMode>(
 	face: &Face,
 	font: &FontInstance,
 	px: f32,
 	glyph: u16,
 	bin: u8,
+	source: ColorSource,
 ) -> Option<M::Glyph> {
 	let font_ref = FontRef::from_index(&face.data, face.index).ok()?;
 	let id = GlyphId::from(glyph);
@@ -561,6 +582,9 @@ fn color_raster<M: RasterMode>(
 	if let Some(color) = font_ref.color_glyphs().get(id) {
 		let location = LocationRef::new(&font.coords);
 		return colr::<M>(&font_ref, &color, location, px / face.upem, skew, shift);
+	}
+	if source != ColorSource::All {
+		return None;
 	}
 	let strike = font_ref
 		.bitmap_strikes()

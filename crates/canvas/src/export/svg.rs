@@ -9,6 +9,7 @@ use stencil_color::Rgba;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::{Affine2, DAffine2, DSize, DVec2, Vec2};
+use stencil_media::SvgFonts;
 use stencil_path::PathBuilder;
 use stencil_text::FontSystem;
 
@@ -554,8 +555,8 @@ impl Writer<'_> {
 		}
 	}
 
-	/// Writes one outline path per inked line, using its already positioned
-	/// glyphs.
+	/// Writes positioned glyphs in paint order, batching monochrome outlines
+	/// between self-painted glyphs.
 	fn glyphs(&mut self, block: &Block, color: Rgba) {
 		let layout = &block.layout;
 		for (line, runs) in layout.shaped_lines() {
@@ -564,19 +565,42 @@ impl Writer<'_> {
 				(block.rect.y + line.baseline) as f32,
 			);
 			let placement = Affine2::from_translation(origin);
-			self.glyph_path.clear();
 			for run in runs {
-				self
-					.fonts
-					.append_glyph_outlines(run, placement, &mut self.glyph_path);
+				if !self.fonts.vector_face_has_color(run.font) {
+					self
+						.fonts
+						.append_glyph_outlines(run, placement, &mut self.glyph_path);
+					continue;
+				}
+				for glyph in &run.glyphs {
+					let frame = Affine2::from_translation(origin + Vec2::new(glyph.x, glyph.y));
+					if let Some(ink) = SvgFonts::color_glyph(self.fonts, run.font, glyph.glyph, run.size)
+					{
+						self.flush_glyph_path(color);
+						ink.write_svg(&mut self.body, frame, PRECISION);
+					} else {
+						self.fonts.outline_glyph(
+							run.font,
+							glyph.glyph,
+							run.size,
+							frame,
+							&mut self.glyph_path,
+						);
+					}
+				}
 			}
-			if !self.glyph_path.segs.is_empty() {
-				self.body.push_str("<path d=\"");
-				self.glyph_path.write_d(PRECISION, &mut self.body);
-				self.body.push('"');
-				paint_attr(&mut self.body, "fill", color);
-				self.body.push_str("/>");
-			}
+			self.flush_glyph_path(color);
+		}
+	}
+
+	fn flush_glyph_path(&mut self, color: Rgba) {
+		if !self.glyph_path.segs.is_empty() {
+			self.body.push_str("<path d=\"");
+			self.glyph_path.write_d(PRECISION, &mut self.body);
+			self.body.push('"');
+			paint_attr(&mut self.body, "fill", color);
+			self.body.push_str("/>");
+			self.glyph_path.clear();
 		}
 	}
 }

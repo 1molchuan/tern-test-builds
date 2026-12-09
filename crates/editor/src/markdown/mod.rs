@@ -236,7 +236,7 @@ impl MarkdownEditor {
 				<div ref=col class="mde-col"/>
 			</div>
 		);
-		let mut kit = KitViews::new(waker);
+		let mut kit = KitViews::new(waker, &mut ui.fonts);
 		let mut editor = Editor::mount(ui, r.col, "", &mut kit.views(&hooks::<A>(id)));
 		editor.set_triggers(vec![stencil_markdown::edit::Trigger {
 			id:    "slash".into(),

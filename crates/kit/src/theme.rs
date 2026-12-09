@@ -79,8 +79,7 @@ pub struct FontFace {
 	pub italic: bool,
 }
 
-/// A face the font cascade tries for what a run's families lack, on hosts
-/// without installed fonts (the web).
+/// An embedded font used outside CSS family matching.
 #[derive(Clone, Copy, Debug)]
 pub struct FallbackFace {
 	/// Labels a parse error.
@@ -111,6 +110,8 @@ pub struct ThemePack {
 	pub fonts:     &'static [FontFace],
 	/// Cascade fallback faces registered on the web only (empty elsewhere).
 	pub fallbacks: &'static [FallbackFace],
+	/// The face for emoji presentation on every platform, if supplied.
+	pub emoji:     Option<FallbackFace>,
 	/// `(CSS family name, theme family)`: generic and system families
 	/// resolved to a theme family where the platform has no font for them.
 	pub aliases:   &'static [(&'static str, &'static str)],
@@ -128,12 +129,13 @@ impl ThemePack {
 		skins:     &[],
 		fonts:     &[],
 		fallbacks: &[],
+		emoji:     None,
 		aliases:   &[],
 		glyphs:    &Glyphs::DEFAULT,
 		swatches:  &Swatches::DEFAULT,
 	};
 
-	/// Registers the pack's fonts, its web fallbacks (wasm32) and its
+	/// Registers the pack's fonts, its emoji face, its web fallbacks and its
 	/// family aliases.
 	///
 	/// The system's own families win where they exist.
@@ -148,6 +150,9 @@ impl ThemePack {
 				.inspect_err(
 					|e| tracing::warn!(family = face.family, error = %e, "cannot parse a font"),
 				)?;
+		}
+		if let Some(face) = self.emoji {
+			fonts.set_emoji_face(face.name, face.data)?;
 		}
 		#[cfg(wasm)]
 		for face in self.fallbacks {

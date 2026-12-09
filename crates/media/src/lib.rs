@@ -84,8 +84,12 @@ impl Svg {
 		fonts: Option<&SvgFonts>,
 	) -> Result<Self, Error> {
 		options.codec.get_or_insert_with(codec);
-		if options.typesetter.is_none() && SvgFonts::needs_fonts(bytes) {
-			options.typesetter = Some(fonts.map_or_else(system_typesetter, SvgFonts::typesetter));
+		if options.typesetter.is_none() {
+			// A nested image can contain text even when the outer markup has
+			// none. Host typesetters load their font system on first use.
+			options.typesetter = fonts
+				.map(SvgFonts::typesetter)
+				.or_else(|| SvgFonts::needs_fonts(bytes).then(system_typesetter));
 		}
 		let tree = Tree::from_data(bytes, &options)?;
 		Ok(Self::from_tree(Arc::new(tree)))

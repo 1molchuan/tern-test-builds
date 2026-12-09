@@ -241,6 +241,39 @@ fn static_and_live_svg_pixels_match() {
 }
 
 #[test]
+fn svg_text_draws_the_document_emoji_palette() {
+	let markup = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+		<text x="4" y="46" font-family="sans-serif" font-size="40">😀</text></svg>"#;
+	let (mut doc, _) = document(markup);
+	doc.fonts
+		.set_emoji_face("Twemoji", std::fs::read(fonts_dir().join("web/Twemoji.ttf")).unwrap())
+		.unwrap();
+	let fonts = SvgFonts::of(&mut doc.fonts);
+	let svg = Svg::parse(markup.as_bytes(), Some(&fonts)).unwrap();
+	let exported = svg.tree().to_svg_string(&Default::default());
+	let paths = xml::Document::parse(&exported).unwrap();
+	for color in ["#ffcc4d", "#664500"] {
+		assert!(
+			paths.descendants().any(|el| {
+				el.has_tag_name("path")
+					&& el
+						.attribute("fill")
+						.is_some_and(|c| c.eq_ignore_ascii_case(color))
+			}),
+			"worker: missing Twemoji path {color}"
+		);
+	}
+	let Some(gpu) = gpu() else { return };
+	let live = ours(&gpu, &mut doc, 64, 64, 0.0);
+	let still = static_svg(&gpu, &mut doc, &svg, 64, 64);
+	for (kind, image) in [("live", live), ("worker", still)] {
+		for color in [Rgba8([255, 204, 77, 255]), Rgba8([102, 69, 0, 255])] {
+			assert!(image.pixels.contains(&color), "{kind}: missing Twemoji layer {color:?}");
+		}
+	}
+}
+
+#[test]
 fn transformed_svg_text_path_keeps_color_glyphs() {
 	let Some(gpu) = gpu() else { return };
 	let (w, h) = size(TEXT_ORACLE_SVG);

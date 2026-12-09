@@ -32,7 +32,9 @@
 //!
 //! Each grapheme cluster takes its face by its UTS #51 presentation (VS16
 //! and emoji-presentation characters prefer color faces, VS15 and
-//! text-default characters outline ones) on either backend.
+//! text-default characters outline ones). When the host sets an emoji face
+//! ([`FontSystem::set_emoji_face`]), emoji it covers take that face before
+//! any CSS family or platform fallback.
 //!
 //! A private-use character (an icon font's glyph) that no family of its
 //! style maps draws from the face the app registered for them

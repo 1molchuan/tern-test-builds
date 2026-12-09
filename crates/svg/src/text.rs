@@ -1841,13 +1841,15 @@ impl PositionedText {
 						};
 					if has_color && let Some(color) = shaping.color_glyph(face, glyph, span.font_size) {
 						current.flush_ink(span, rendering_mode, abs_transform);
-						current.color(
-							color,
+						let group = color.group(
 							self.abs_transform,
 							placed.frame,
 							warp.map(|warp| &self.warps[warp]),
 							rendering_mode,
 						);
+						if group.has_children() {
+							current.ink.push(Node::Group(Box::new(group)));
+						}
 					} else {
 						placed.outline(shaping, span.font_size, &self.warps, &mut current.outline);
 					}
@@ -2282,6 +2284,77 @@ fn same_paint(a: &Paint, b: &Paint) -> bool {
 	}
 }
 
+impl ColorGlyph {
+	/// Appends the glyph as standalone SVG ink in an existing SVG document
+	/// (with the xlink namespace declared), including any palette or image.
+	pub fn write_svg(self, out: &mut String, placement: Affine2, precision: u8) {
+		let group = self.group(Affine2::IDENTITY, placement, None, ShapeRendering::default());
+		if group.has_children() {
+			crate::write::append_group(out, &group, precision);
+		}
+	}
+
+	fn group(
+		self,
+		absolute: Affine2,
+		frame: Affine2,
+		warp: Option<&GlyphWarp>,
+		rendering_mode: ShapeRendering,
+	) -> Group {
+		match self {
+			ColorGlyph::Layers(layers) => {
+				let transform = if warp.is_none() {
+					frame
+				} else {
+					Affine2::IDENTITY
+				};
+				let abs_transform = absolute * transform;
+				let mut group = Group { transform, abs_transform, ..Group::default() };
+				for layer in layers {
+					let data = if let Some(warp) = warp {
+						let Some(path) = warp.outline(&layer.path) else {
+							continue;
+						};
+						path
+					} else {
+						layer.path
+					};
+					let bounds = data.tight_bounds();
+					group.children.push(Node::Path(Box::new(PathNode {
+						axis_raster: None,
+						id: String::new(),
+						visible: true,
+						fill: Some(layer.fill),
+						stroke: None,
+						paint_order: PaintOrder::default(),
+						rendering_mode,
+						data,
+						abs_transform,
+						bounding_box: bounds,
+						stroke_bounding_box: bounds,
+					})));
+				}
+				group
+			},
+			ColorGlyph::Image { image, bounds } => {
+				let transform = frame * Affine2::from_translation(Vec2::new(bounds.x, bounds.y));
+				let abs_transform = absolute * transform;
+				let mut group = Group { transform, abs_transform, ..Group::default() };
+				group.children.push(Node::Image(Box::new(ImageNode {
+					id: String::new(),
+					visible: true,
+					size: bounds.size(),
+					rendering_mode: crate::ImageRendering::OptimizeQuality,
+					kind: image,
+					abs_transform,
+					bounding_box: Rect::new(0.0, 0.0, bounds.w, bounds.h),
+				})));
+				group
+			},
+		}
+	}
+}
+
 #[derive(Clone, Copy)]
 struct DecorationRun {
 	span:    usize,
@@ -2376,69 +2449,6 @@ impl PaintBatch {
 			transform,
 		) {
 			self.ink.push(Node::Path(Box::new(path)));
-		}
-	}
-
-	fn color(
-		&mut self,
-		color: ColorGlyph,
-		absolute: Affine2,
-		frame: Affine2,
-		warp: Option<&GlyphWarp>,
-		rendering_mode: ShapeRendering,
-	) {
-		match color {
-			ColorGlyph::Layers(layers) => {
-				let transform = if warp.is_none() {
-					frame
-				} else {
-					Affine2::IDENTITY
-				};
-				let abs_transform = absolute * transform;
-				let mut group = Group { transform, abs_transform, ..Group::default() };
-				for layer in layers {
-					let data = if let Some(warp) = warp {
-						let Some(path) = warp.outline(&layer.path) else {
-							continue;
-						};
-						path
-					} else {
-						layer.path
-					};
-					let bounds = data.tight_bounds();
-					group.children.push(Node::Path(Box::new(PathNode {
-						axis_raster: None,
-						id: String::new(),
-						visible: true,
-						fill: Some(layer.fill),
-						stroke: None,
-						paint_order: PaintOrder::default(),
-						rendering_mode,
-						data,
-						abs_transform,
-						bounding_box: bounds,
-						stroke_bounding_box: bounds,
-					})));
-				}
-				if group.has_children() {
-					self.ink.push(Node::Group(Box::new(group)));
-				}
-			},
-			ColorGlyph::Image { image, bounds } => {
-				let transform = frame * Affine2::from_translation(Vec2::new(bounds.x, bounds.y));
-				let abs_transform = absolute * transform;
-				let mut group = Group { transform, abs_transform, ..Group::default() };
-				group.children.push(Node::Image(Box::new(ImageNode {
-					id: String::new(),
-					visible: true,
-					size: bounds.size(),
-					rendering_mode: crate::ImageRendering::OptimizeQuality,
-					kind: image,
-					abs_transform,
-					bounding_box: Rect::new(0.0, 0.0, bounds.w, bounds.h),
-				})));
-				self.ink.push(Node::Group(Box::new(group)));
-			},
 		}
 	}
 

@@ -420,6 +420,22 @@ fn text_exports_as_glyph_outlines_any_viewer_draws() {
 }
 
 #[test]
+fn exported_canvas_text_keeps_emoji_palette_layers() {
+	let mut fonts = FontSystem::new();
+	stencil_theme_geist::GEIST
+		.register_fonts(&mut fonts)
+		.unwrap();
+	let mut b = Builder::new();
+	b.add(0.0, 0.0, text_box("A😀B", 200.0));
+	let options = Options { background: false, ..Options::default() };
+	let exported = picture(&b.doc(Look::Clean), None, false, &options, &mut fonts, 2.0).unwrap();
+	let bitmap = draw(&exported);
+	for color in [Rgba8([255, 204, 77, 255]), Rgba8([102, 69, 0, 255])] {
+		assert!(bitmap.pixels.contains(&color.premultiply()), "missing Twemoji layer {color:?}");
+	}
+}
+
+#[test]
 fn dark_and_light_colors_differ() {
 	let mut b = Builder::new();
 	b.add(0.0, 0.0, rect(100.0, 50.0, "ink"));

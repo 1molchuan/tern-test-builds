@@ -112,7 +112,7 @@ fn editor(app: &mut App, src: &str) -> (DocView, KitViews, Node) {
 		.set_style(scroll, "width:700px;height:4000px;overflow-y:auto");
 	app.ui.append(body, scroll);
 	let mut view = DocView::mount(&mut app.ui, scroll);
-	let mut views = KitViews::new(Wake::Noop);
+	let mut views = KitViews::new(Wake::Noop, &mut app.ui.fonts);
 	let doc = parse(src).doc;
 	view.update(&mut app.ui, &doc, &mut views.views(&hooks()));
 	app.ui.update(0.0);
