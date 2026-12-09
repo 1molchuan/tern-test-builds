@@ -121,7 +121,7 @@ impl Session {
 				&& self
 					.host(host)
 					.and_then(|h| h.link.client.as_ref())
-					.is_some_and(|client| client.page_proxy().is_some())
+					.is_some_and(|client| client.page_proxy(self.settings.remote_localhost).is_some())
 		}
 		#[cfg(not(native))]
 		{
@@ -282,7 +282,11 @@ impl Session {
 			return None;
 		}
 		let host = self.host(host)?;
-		let proxy = host.link.client.as_ref()?.page_proxy()?;
+		let proxy = host
+			.link
+			.client
+			.as_ref()?
+			.page_proxy(self.settings.remote_localhost)?;
 		let realm = host.address().to_owned();
 		let proxy = WebProxy { realm, port: proxy.port, user: proxy.user, password: proxy.password };
 		Some((host.name.clone(), proxy))

@@ -52,13 +52,17 @@ use super::{
 	service::Service,
 	spec,
 };
-use crate::daemon::{
-	client::{
-		BoundedQueue, Client, LinkState, PushOutcome, SEND_BUDGET, Shared, Transport, Update, Welcome,
+use crate::{
+	daemon::{
+		client::{
+			BoundedQueue, Client, LinkState, PushOutcome, SEND_BUDGET, Shared, Transport, Update,
+			Welcome,
+		},
+		identity::Identity,
+		sync::HistoryGate,
+		wire::{self, ClientKind, DecodeError, Reply, Request},
 	},
-	identity::Identity,
-	sync::HistoryGate,
-	wire::{self, ClientKind, DecodeError, Reply, Request},
+	settings::RemoteLocalhost,
 };
 
 /// How a client proves who it is.
@@ -955,10 +959,10 @@ impl Transport for Remote {
 		let _ = self.retry.send(Ask::Check);
 	}
 
-	fn page_proxy(&self) -> Option<PageProxy> {
+	fn page_proxy(&self, localhost: RemoteLocalhost) -> Option<PageProxy> {
 		self
 			.tunnels
-			.proxy()
+			.proxy(localhost)
 			.inspect_err(|error| tracing::warn!(error = %error, "cannot start the page proxy"))
 			.ok()
 	}

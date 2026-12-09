@@ -1,5 +1,7 @@
 //! Hosts: whether this machine's sessions may be shared
-//! ([`crate::settings::Settings::share_sessions`]), this Mac and the remote
+//! ([`crate::settings::Settings::share_sessions`]), which machine remote
+//! panes' browser blocks reach at `localhost`
+//! ([`crate::settings::Settings::remote_localhost`]), this Mac and the remote
 //! hosts whose sessions join the window (connection, who acts there, rename /
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
@@ -16,11 +18,11 @@ use std::path::PathBuf;
 
 #[cfg(native)]
 use stencil_kit::prefs::refresh;
-#[cfg(native)]
-use stencil_kit::prefs::switch;
 #[cfg(cloud)]
-use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
+use stencil_kit::prefs::{Steps, row, stepper, text};
 use stencil_kit::prefs::{actions, section};
+#[cfg(native)]
+use stencil_kit::prefs::{segmented, switch};
 use stencil_tern_icons::Icon;
 #[cfg(native)]
 use stencil_ui::Ui;
@@ -29,10 +31,10 @@ use stencil_ui::{Event, Key};
 use stencil_ui::{NodeId, ui};
 
 use super::Tern;
-#[cfg(native)]
-use crate::session::hosts::HostId;
 #[cfg(desktop)]
 use crate::settings::cloud::{CloudSettings, SelfHosted};
+#[cfg(native)]
+use crate::{session::hosts::HostId, settings::RemoteLocalhost};
 use crate::{
 	session::hosts::HostState,
 	view::{commands::Command, hosts::set_dot},
@@ -136,6 +138,20 @@ pub fn build(app: &mut Tern) {
 	#[cfg(native)]
 	{
 		shared(app);
+		let sec = section(app, &stencil_i18n::tr!("prefs.hosts.browser_blocks"));
+		let this_machine = crate::session::hosts::this_machine_label();
+		segmented(
+			app,
+			sec,
+			&stencil_i18n::tr!("prefs.hosts.remote_panes_reach_localhost_on"),
+			&stencil_i18n::tr!("prefs.hosts.which_machine_answers_localhost"),
+			&[
+				(RemoteLocalhost::Host, &stencil_i18n::tr!("prefs.hosts.remote_host")),
+				(RemoteLocalhost::ThisMachine, &this_machine),
+			],
+			|s| s.remote_localhost,
+			|s, v| s.remote_localhost = v,
+		);
 		let sec = section(app, &stencil_i18n::tr!("prefs.hosts.notices"));
 		switch(
 			app,

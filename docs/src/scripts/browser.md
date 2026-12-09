@@ -41,6 +41,12 @@ the host's address. Addresses a page writes into its own links or scripts
 as `http://localhost:…`, and `https://localhost`, still load from this
 machine.
 
+Settings › Hosts › Browser blocks › Remote panes reach localhost on picks
+the machine: **Remote host** (the default) as above, or this machine, where
+a remote pane's pages reach `localhost`, its subdomains, `127.0.0.0/8` and
+`[::1]` on the machine the window runs on, while its other addresses and
+its `file://` ones still load from the host.
+
 `address` does nothing when the focused pane is not a browser block. Its
 parser also accepts and ignores trailing words; they have no effect.
 Both commands settle for 450 ms. This is not a real-time page-load wait:

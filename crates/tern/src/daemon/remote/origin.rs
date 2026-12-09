@@ -17,13 +17,14 @@
 //! - **`localhost`**: `http://localhost:N/x` (or `127.0.0.1`, `[::1]`) loads as
 //!   `http://127.0.0.1:Q/x`, a listener of its own for each host port, whose
 //!   connections go over the link to the host's `localhost:N`
-//!   ([`super::tunnel`], as the host's access policy forwards), byte for byte,
-//!   so WebSocket traffic and streamed responses work. Only connections from a
-//!   page the app loaded get through: the address the web view loads first
-//!   passes the link's secret ([`GATE`]), answered with a cookie holding it and
-//!   a redirect to the page; a connection whose first request carries neither
-//!   is refused, so another program or user on this machine cannot reach the
-//!   host's `localhost` through it.
+//!   ([`super::tunnel`], as the host's access policy forwards and Settings ›
+//!   Hosts sends `localhost` there: `Settings::remote_localhost`), byte for
+//!   byte, so WebSocket traffic and streamed responses work. Only connections
+//!   from a page the app loaded get through: the address the web view loads
+//!   first passes the link's secret ([`GATE`]), answered with a cookie holding
+//!   it and a redirect to the page; a connection whose first request carries
+//!   neither is refused, so another program or user on this machine cannot
+//!   reach the host's `localhost` through it.
 //!
 //! The web view reports the loopback addresses; the route maps them back
 //! ([`WebRoute::shown`]), so the address bar, history and the session keep
@@ -145,7 +146,11 @@ impl Origins {
 struct PageRoute {
 	/// The link's tunnels.
 	tunnels: Weak<Tunnels>,
-	/// Whether the host's access policy forwards connections.
+	/// Whether its `localhost` is the host's: the window's settings say so
+	/// ([`RemoteLocalhost::Host`]) and the host's access policy forwards
+	/// connections.
+	///
+	/// [`RemoteLocalhost::Host`]: crate::settings::RemoteLocalhost::Host
 	forward: bool,
 }
 

@@ -16,13 +16,19 @@
 //! networks through it, and a page's own requests to it are refused.
 //! Requests for the link's own loopback servers ([`super::origin`]: the
 //! host's files and forwarded `localhost` ports, which the blocks' routes
-//! load) go to them on this machine, not through the host.
+//! load) go to them on this machine, not through the host, as do those for
+//! any loopback name or address (`localhost`, `*.localhost`, `127.0.0.0/8`,
+//! `[::1]`) while Settings › Hosts sends `localhost` to this machine
+//! ([`RemoteLocalhost::ThisMachine`]).
 
 use std::{
 	fmt::{self, Write as _},
 	io,
-	net::Ipv4Addr,
-	sync::{Arc, OnceLock},
+	net::{IpAddr, Ipv4Addr},
+	sync::{
+		Arc, OnceLock,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::Duration,
 };
 
@@ -40,6 +46,7 @@ use super::{
 	origin::{Origin, Origins},
 	tunnel,
 };
+use crate::settings::RemoteLocalhost;
 
 /// The proxy on this machine through which browser blocks load pages from
 /// a remote host (`Client::page_proxy`): HTTP on loopback (`127.0.0.1`)
@@ -81,6 +88,9 @@ pub(super) struct Tunnels {
 	conn:    Mutex<Option<Conn>>,
 	/// The proxy, once asked for.
 	proxy:   Mutex<Option<PageProxy>>,
+	/// Whether the proxy connects loopback names and addresses on this
+	/// machine ([`RemoteLocalhost::ThisMachine`]), not on the host.
+	local:   AtomicBool,
 	/// The routes of the link's pages and their loopback servers.
 	origins: Origins,
 }
@@ -96,12 +106,17 @@ impl Tunnels {
 		*self.conn.lock() = Some(conn.clone());
 	}
 
-	/// The proxy, started on the link's runtime the first time.
+	/// The proxy, started on the link's runtime the first time, from now on
+	/// connecting loopback names and addresses on the machine `localhost`
+	/// says.
 	///
 	/// # Errors
 	/// When the link is not running yet, or no loopback port or randomness
 	/// is to be had.
-	pub(super) fn proxy(self: &Arc<Self>) -> io::Result<PageProxy> {
+	pub(super) fn proxy(self: &Arc<Self>, localhost: RemoteLocalhost) -> io::Result<PageProxy> {
+		self
+			.local
+			.store(localhost == RemoteLocalhost::ThisMachine, Ordering::Relaxed);
 		let mut proxy = self.proxy.lock();
 		if let Some(proxy) = &*proxy {
 			return Ok(proxy.clone());
@@ -214,18 +229,25 @@ async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u
 	let (host, port) = match &route {
 		Route::Tunnel { host, port } | Route::Forward { host, port, .. } => (host.as_str(), *port),
 	};
-	let here = tunnels
+	// The link's own loopback servers are this machine's, and so is every
+	// loopback server while `localhost` names this machine.
+	let here = if tunnels
 		.origins
 		.started()
-		.is_some_and(|origin| origin.serves(host, port));
+		.is_some_and(|origin| origin.serves(host, port))
+	{
+		Some("127.0.0.1")
+	} else if tunnels.local.load(Ordering::Relaxed) {
+		loopback(host)
+	} else {
+		None
+	};
 	let opened: io::Result<(Box<dyn AsyncWrite + Unpin + Send>, Box<dyn AsyncRead + Unpin + Send>)> =
-		if here {
-			TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-				.await
-				.map(|stream| {
-					let (recv, send) = stream.into_split();
-					(Box::new(send) as Box<_>, Box::new(recv) as Box<_>)
-				})
+		if let Some(name) = here {
+			TcpStream::connect((name, port)).await.map(|stream| {
+				let (recv, send) = stream.into_split();
+				(Box::new(send) as Box<_>, Box::new(recv) as Box<_>)
+			})
 		} else {
 			tunnels
 				.dial(host, port)
@@ -425,6 +447,21 @@ fn route(head: &[u8], credentials: &[u8]) -> Result<Route, Refusal> {
 	Ok(Route::Forward { host, port, head: out.into_bytes() })
 }
 
+/// What to connect to on this machine for `host` when it is a loopback name
+/// or address: `localhost` for `localhost` and its subdomains (every
+/// loopback address the name resolves to, `::1` and `127.0.0.1`), the
+/// address itself for a loopback one; `None` for any other host.
+fn loopback(host: &str) -> Option<&str> {
+	let last = host.rsplit_once('.').map_or(host, |(_, last)| last);
+	if last.eq_ignore_ascii_case("localhost") {
+		return Some("localhost");
+	}
+	host
+		.parse::<IpAddr>()
+		.is_ok_and(|ip| ip.to_canonical().is_loopback())
+		.then_some(host)
+}
+
 /// The host and port of `authority` (`host:port`, `[v6]:port`); without a
 /// port, `default` (none: no authority).
 fn authority(authority: &str, default: Option<u16>) -> Option<(String, u16)> {
@@ -532,5 +569,28 @@ mod tests {
 		);
 		let tls = request("GET https://example.com/ HTTP/1.1", &[], true);
 		assert_eq!(route(&tls, CREDENTIALS), Err(Refusal::Malformed), "HTTPS tunnels");
+	}
+
+	/// With `localhost` on this machine, the proxy connects here for every
+	/// loopback name and address, and through the host for anything else,
+	/// names that merely contain `localhost` included.
+	#[test]
+	fn loopback_names_and_addresses_connect_here() {
+		for (host, here) in [
+			("localhost", Some("localhost")),
+			("LocalHost", Some("localhost")),
+			("app.localhost", Some("localhost")),
+			("127.0.0.1", Some("127.0.0.1")),
+			("127.3.2.1", Some("127.3.2.1")),
+			("::1", Some("::1")),
+			("::ffff:127.0.0.1", Some("::ffff:127.0.0.1")),
+			("localhost.example.com", None),
+			("mylocalhost", None),
+			("10.0.0.1", None),
+			("::2", None),
+			("example.com", None),
+		] {
+			assert_eq!(loopback(host), here, "{host}");
+		}
 	}
 }

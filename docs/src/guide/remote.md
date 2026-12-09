@@ -41,7 +41,9 @@ In a shell on the host, `tern download PATH` and `tern upload` do the same.
 
 Settings › Hosts lists the hosts you use, the ones in your SSH config, and
 the host keys Tern has pinned. **Connection notices** says when a host
-can't be reached or drops. Settings › Sessions › At launch › Reconnect to
+can't be reached or drops. **Remote panes reach localhost on** picks whose
+`localhost` a remote pane's browser blocks open: the remote host's (the
+default) or this machine's. Settings › Sessions › At launch › Reconnect to
 remote hosts attaches the hosts the last window used when Tern starts.
 
 ## Starting an unattended Mac at boot

@@ -331,6 +331,20 @@ pub enum BrowserData {
 	Session,
 }
 
+/// Which machine a remote host's browser blocks and inline pages reach at
+/// `localhost`, `127.0.0.1` and `[::1]` ([`Settings::remote_localhost`];
+/// `crate::daemon::remote`'s `origin` and `pages`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteLocalhost {
+	/// The host's, where the pane's programs run (where its access policy
+	/// forwards connections).
+	#[default]
+	Host,
+	/// This machine's, where the window runs.
+	ThisMachine,
+}
+
 /// When closing a block, tab, session or window asks first (`view::guard`);
 /// scenarios spell it by its word (`confirm-close running`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
@@ -429,6 +443,9 @@ pub struct Settings {
 	/// › Browser, a browser block's profile menu): trimmed, never blank,
 	/// without `:`.
 	pub browser_profiles:        Vec<String>,
+	/// Which machine browser blocks and inline pages of a remote host's
+	/// panes reach at `localhost` (Settings › Hosts › Browser blocks).
+	pub remote_localhost:        RemoteLocalhost,
 	/// Programs writing the clipboard and the primary selection (OSC 52,
 	/// OSC 5522), kitty's `clipboard_control` `write-clipboard
 	/// write-primary`. Programs never read them.
@@ -1110,6 +1127,7 @@ impl Default for Settings {
 			link_target:             LinkTarget::default(),
 			browser_data:            BrowserData::default(),
 			browser_profiles:        Vec::new(),
+			remote_localhost:        RemoteLocalhost::default(),
 			clipboard_write:         Permission::default(),
 			hyperlinks:              Permission::default(),
 			notifications:           true,

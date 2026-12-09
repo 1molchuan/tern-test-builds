@@ -16,14 +16,21 @@ use crate::session::{
 	hosts::{HostId, on_this_machine},
 };
 
-/// The route of the pages of blocks on `host`: its files, and its
-/// `localhost` where its service forwards connections; `None` on this
-/// machine, or a host not attached.
+/// The route of the pages of blocks on `host`; `None` on this machine, or a
+/// host not attached.
+///
+/// It loads the host's files, and its `localhost` where its service forwards
+/// connections and Settings › Hosts sends `localhost` there
+/// ([`crate::settings::Settings::remote_localhost`]).
 pub fn host_addresses(session: &Session, host: HostId) -> Option<WebAddresses> {
 	if on_this_machine(host) {
 		return None;
 	}
-	session.host(host)?.link.client()?.page_addresses()
+	session
+		.host(host)?
+		.link
+		.client()?
+		.page_addresses(session.settings.remote_localhost)
 }
 
 /// The route of block `id`'s pages ([`host_addresses`] of its host).

@@ -63,6 +63,8 @@ use super::{
 		self, Event, Events, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn, Summary, Until,
 	},
 };
+#[cfg(native)]
+use crate::settings::RemoteLocalhost;
 use crate::{
 	browse::Entry,
 	limits::Room,
@@ -2299,25 +2301,34 @@ impl Client {
 
 	/// The proxy on this machine through which pages load from this
 	/// client's remote host (started the first time; it lives as long as
-	/// the link, through reconnects): `None` for a daemon on this machine,
-	/// or while the host's service does not forward connections for this
-	/// login (its access policy, or a Tern before forwarding).
+	/// the link, through reconnects), from now on connecting loopback names
+	/// and addresses on the machine `localhost` says: `None` for a daemon on
+	/// this machine, or while the host's service does not forward
+	/// connections for this login (its access policy, or a Tern before
+	/// forwarding).
 	#[cfg(native)]
-	pub fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
+	pub fn page_proxy(
+		&self,
+		localhost: RemoteLocalhost,
+	) -> Option<crate::daemon::remote::PageProxy> {
 		if !self.service().is_some_and(|service| service.forward) {
 			return None;
 		}
-		self.shared.transport.page_proxy()
+		self.shared.transport.page_proxy(localhost)
 	}
 
 	/// The route through which this window's web views load the remote
-	/// host's `file:` addresses, and its `localhost` while the host's
-	/// service forwards connections for this login
+	/// host's `file:` addresses, and its `localhost` when `localhost` names
+	/// the host and the host's service forwards connections for this login
 	/// (`crate::daemon::remote::origin`); `None` for a daemon on this
 	/// machine. The same route every time for the same forwarding.
 	#[cfg(native)]
-	pub fn page_addresses(&self) -> Option<stencil_webview::WebAddresses> {
-		let forward = self.service().is_some_and(|service| service.forward);
+	pub fn page_addresses(
+		&self,
+		localhost: RemoteLocalhost,
+	) -> Option<stencil_webview::WebAddresses> {
+		let forward = localhost == RemoteLocalhost::Host
+			&& self.service().is_some_and(|service| service.forward);
 		let shared = Arc::downgrade(&self.shared);
 		self.shared.transport.page_addresses(forward, &move || {
 			let shared = shared.clone();

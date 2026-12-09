@@ -44,10 +44,11 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	/// nothing for a local socket.
 	fn check(&self) {}
 	/// The proxy that loads pages through a network link's host, started
-	/// the first time ([`Client::page_proxy`]); `None` for a local socket,
-	/// or when it cannot start.
+	/// the first time, connecting loopback names and addresses on the
+	/// machine `localhost` says ([`Client::page_proxy`]); `None` for a local
+	/// socket, or when it cannot start.
 	#[cfg(native)]
-	fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
+	fn page_proxy(&self, _localhost: RemoteLocalhost) -> Option<crate::daemon::remote::PageProxy> {
 		None
 	}
 	/// The route through which pages load a network link's host's files,

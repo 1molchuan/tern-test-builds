@@ -902,7 +902,9 @@ fn a_bound_proof_logs_in_at_once_and_only_on_its_own_connection() {
 /// connects to a TCP echo server on its loopback and bytes go round
 /// trip; a host whose policy forwards nothing says so in its
 /// acceptance and refuses with its reason, and a request without the
-/// proxy's credentials is asked for them.
+/// proxy's credentials is asked for them. With `localhost` on this
+/// machine, the same loopback server answers through a host that forwards
+/// nothing: the connection stays here.
 #[test]
 fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() {
 	use std::net::Ipv4Addr;
@@ -914,6 +916,7 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 	};
 
 	use super::super::pages::Tunnels;
+	use crate::settings::RemoteLocalhost;
 
 	/// Reads `stream` through its response head's blank line.
 	async fn head(stream: &mut TcpStream) -> String {
@@ -989,8 +992,16 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 				let tunnels = Arc::new(Tunnels::default());
 				tunnels.runs_on(tokio::runtime::Handle::current());
 				tunnels.connected(&conn);
-				let proxy = tunnels.proxy().expect("the proxy starts");
-				assert_eq!(tunnels.proxy().expect("the same proxy"), proxy, "started once");
+				let proxy = tunnels
+					.proxy(RemoteLocalhost::Host)
+					.expect("the proxy starts");
+				assert_eq!(
+					tunnels
+						.proxy(RemoteLocalhost::Host)
+						.expect("the same proxy"),
+					proxy,
+					"started once"
+				);
 				let token = STANDARD.encode(format!("{}:{}", proxy.user, proxy.password));
 				let connect = |auth: bool| {
 					let auth = if auth {
@@ -1034,6 +1045,27 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 					page.read_to_string(&mut why).await.expect("the reason");
 					assert!(why.contains("forwards no connections"), "{why}");
 				}
+
+				let here = tunnels
+					.proxy(RemoteLocalhost::ThisMachine)
+					.expect("the same proxy");
+				assert_eq!(here, proxy, "started once");
+				let mut page = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
+					.await
+					.expect("proxy");
+				page
+					.write_all(connect(true).as_bytes())
+					.await
+					.expect("request");
+				let answer = head(&mut page).await;
+				assert!(answer.starts_with("HTTP/1.1 200 "), "{forward:?}: {answer}");
+				page
+					.write_all(b"ping on this machine!")
+					.await
+					.expect("write");
+				let mut echoed = [0u8; 21];
+				page.read_exact(&mut echoed).await.expect("echo");
+				assert_eq!(&echoed, b"ping on this machine!");
 				conn.close(0, b"bye");
 			};
 			tokio::join!(serve, browse);
