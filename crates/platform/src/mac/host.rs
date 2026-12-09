@@ -136,6 +136,16 @@ impl Host {
 		NonNull::from(&*self.layer).cast()
 	}
 
+	/// Refresh rate of the window's current display (not the app's frame cap).
+	pub fn refresh_hz(&self) -> f64 {
+		self.view.display_hz()
+	}
+
+	/// The window's observable Metal presentation stream, when available.
+	pub fn display_monitor(&self) -> Option<crate::DisplayMonitor> {
+		crate::DisplayMonitor::for_layer(&self.layer)
+	}
+
 	/// Whether a frame can be presented now without waiting for the display:
 	/// false while Core Animation holds every drawable of the layer, when the
 	/// frame should wait for the next refresh instead of blocking the main
@@ -192,9 +202,9 @@ impl Host {
 
 	/// Requests a [`frame`](crate::App::frame) for when [`Self::can_present`]
 	/// says yes again: it runs as soon as Core Animation hands a drawable
-	/// back, or else at the next refresh.
-	pub fn request_frame_when_presentable(&mut self) {
-		self.view.request_frame_when_presentable();
+	/// back before `target` (host seconds), or else at the next refresh.
+	pub fn request_frame_when_presentable(&mut self, target: f64) {
+		self.view.request_frame_when_presentable(target);
 	}
 
 	/// Runs requested frames on every n-th display refresh at most; `None`:

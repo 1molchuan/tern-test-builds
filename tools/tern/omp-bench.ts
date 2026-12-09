@@ -1145,7 +1145,7 @@ async function runScenario() {
          return value === undefined ? '-' : String(value);
       };
       console.log(`${basename(scenario)} ${mode}: ${count('frames')} frames in ${count('seconds')} s (scenario ${seconds.toFixed(1)} s)`);
-      console.log(`dropped ${count('dropped')}, cpu > 8 ms ${count('over8ms')}, gpu > 8 ms ${count('gpuOver8ms')}`);
+      console.log(`dropped ${count('dropped')}, CPU over budget ${count('cpuOverBudget')}, GPU over budget ${count('gpuOverBudget')} (${count('refreshHz')} Hz)`);
       console.log(`full redraws ${count('fullRedraws')}, side renders ${count('sideRenders')} (targets created ${count('sideTargetsCreated')})`);
       const tables: [string, string[]][] = [
          ['ms', ['cpu', 'app', 'input', 'tick', 'update', 'style', 'layout', 'paint', 'plan', 'fragments', 'encode', 'present', 'gpu', 'gap']],

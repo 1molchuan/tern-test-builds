@@ -66,22 +66,6 @@ use crate::{
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
 pub(super) const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
 
-thread_local! {
-	/// Views whose skipped frame waits for a drawable
-	/// ([`StencilView::request_frame_when_presentable`]).
-	static WAITING: RefCell<Vec<Weak<StencilView>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Draws the frames [`WAITING`] views skipped, now that their layer has a
-/// drawable (on the main queue, from a presented handler).
-fn draw_waiting() {
-	for view in WAITING.take() {
-		if let Some(view) = view.load() {
-			view.draw_skipped();
-		}
-	}
-}
-
 /// Window options the view needs after creation.
 pub struct ViewConfig {
 	/// Topbar height the traffic lights are centered in (the app may change
@@ -269,13 +253,8 @@ pub struct ViewIvars {
 	screen_hz: Cell<f64>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
-	/// A frame skipped for want of a drawable draws when one comes back
-	/// ([`StencilView::request_frame_when_presentable`]).
-	awaiting_drawable: Cell<bool>,
-	/// When the frame of the last display-link tick shows (its target): a
-	/// drawable that comes back after it leaves the frame to the next tick
-	/// ([`StencilView::draw_skipped`]).
-	tick_target: Cell<f64>,
+	/// Target of the update waiting for this layer's drawable, if any.
+	drawable_target: Cell<Option<f64>>,
 	/// Display-link callbacks so far: numbers the refresh interval running
 	/// now (it only advances while the link runs).
 	refresh: Cell<u64>,
@@ -396,8 +375,7 @@ impl ViewIvars {
 			frame_gate: crate::FrameGate::default(),
 			screen_hz: Cell::new(FALLBACK_HZ),
 			frame_requested: Cell::new(false),
-			awaiting_drawable: Cell::new(false),
-			tick_target: Cell::new(0.0),
+			drawable_target: Cell::new(None),
 			refresh: Cell::new(0),
 			resized_in: Cell::new(None),
 			resize_deferred: Cell::new(false),
@@ -1501,6 +1479,11 @@ impl StencilView {
 		self.apply_frame_rate();
 	}
 
+	/// Cached refresh of the current screen.
+	pub(crate) fn display_hz(&self) -> f64 {
+		self.ivars().screen_hz.get()
+	}
+
 	/// The refresh rate of the window's screen (the main screen's before it
 	/// has one), [`FALLBACK_HZ`] when it reports none.
 	fn screen_hz(&self) -> f64 {
@@ -2146,10 +2129,11 @@ impl StencilView {
 			self.pause_clock(true);
 			return;
 		}
-		if let Some(clock) = iv.clock.borrow().as_ref() {
-			iv.tick_target.set(clock.target_timestamp());
+		iv.drawable_target.set(None);
+		let target = iv.clock.borrow().as_ref().map(Clock::target_timestamp);
+		if let Some(target) = target {
+			self.draw_requested(refresh, target, false);
 		}
-		self.draw_requested(refresh, iv.awaiting_drawable.get());
 		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
 
@@ -2166,15 +2150,10 @@ impl StencilView {
 	/// Runs the requested frame in refresh `refresh` of the clock, unless
 	/// resizes stream and the next resize's frame draws it
 	/// ([`Self::tick`]).
-	fn draw_requested(&self, refresh: u64, returning_drawable: bool) {
+	fn draw_requested(&self, refresh: u64, target: f64, returning_drawable: bool) {
 		let iv = self.ivars();
 		if iv.frame_requested.get() && (iv.resize_deferred.get() || !self.streaming(refresh)) {
 			let now = CACurrentMediaTime();
-			let target = iv
-				.clock
-				.borrow()
-				.as_ref()
-				.map_or(now, Clock::target_timestamp);
 			if !returning_drawable && !iv.frame_gate.allows(target, iv.screen_hz.get()) {
 				return;
 			}
@@ -2196,38 +2175,38 @@ impl StencilView {
 		}
 	}
 
-	/// Requests a frame for when Core Animation, holding every drawable now,
-	/// hands one back: it runs as soon as one does rather than at the next
-	/// refresh ([`crate::drawables`]).
-	pub(crate) fn request_frame_when_presentable(&self) {
+	/// Wakes this view (not other windows waiting on their own layers) if a
+	/// drawable returns in time for `target`. The next tick stays requested
+	/// in case this refresh displays nothing, or the main queue runs late.
+	pub(crate) fn request_frame_when_presentable(&self, target: f64) {
 		self.request_frame();
-		let iv = self.ivars();
-		let Some(layer) = self.metal_layer() else {
+		let Some(layer) = self.metal_layer() else { return };
+		if CACurrentMediaTime() >= target {
 			return;
-		};
-		if !iv.awaiting_drawable.replace(true) {
-			WAITING.with_borrow_mut(|views| views.push(Weak::from(self)));
 		}
-		crate::drawables::when_presentable(&layer, || {
-			DispatchQueue::main().post(draw_waiting);
+		self.ivars().drawable_target.set(Some(target));
+		let view = MainThreadBound::new(Weak::from(self), self.mtm());
+		crate::drawables::when_presentable(&layer, move || {
+			DispatchQueue::main().post(move || {
+				if let Some(mtm) = MainThreadMarker::new()
+					&& let Some(view) = view.into_inner(mtm).load()
+				{
+					view.draw_skipped(target);
+				}
+			});
 		});
 	}
 
-	/// A drawable came back for [`Self::request_frame_when_presentable`]:
-	/// runs the requested frame in the current refresh. Past the refresh the
-	/// last tick drew for, the tick due right after the vsync runs it
-	/// instead, drawing anew (`App::frame` replaces a frame that waited that
-	/// long).
-	fn draw_skipped(&self) {
+	/// An actual drawable return, delivered on the main queue. A newer tick
+	/// has its own update; a return past this target must not consume it.
+	fn draw_skipped(&self, target: f64) {
 		let iv = self.ivars();
-		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {
+		if iv.drawable_target.get() != Some(target) {
 			return;
 		}
-		if CACurrentMediaTime() >= iv.tick_target.get() {
-			return;
-		}
-		if iv.clock.borrow().is_some() {
-			self.draw_requested(iv.refresh.get(), true);
+		iv.drawable_target.set(None);
+		if iv.attached.get() && CACurrentMediaTime() < target {
+			self.draw_requested(iv.refresh.get(), target, true);
 		}
 	}
 

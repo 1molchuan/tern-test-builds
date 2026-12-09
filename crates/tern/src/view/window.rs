@@ -1574,6 +1574,10 @@ impl Doc for Tern {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		#[cfg(target_os = "macos")]
+		{
+			self.desktop.report.refresh_hz = Some(host.refresh_hz());
+		}
 		self.turn(host);
 		// The turn is over, whatever it last looked at: panes parsing in the
 		// background parse on.

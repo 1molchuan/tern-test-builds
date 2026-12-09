@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - Holding ⌥ (Alt) while scrolling scrolls five times faster everywhere (diffs, file views, lists, Settings), not only in terminals
 - The Google AI Ultra usage widget and card show each model's allowance (Neon, Carbon, …) instead of one Allowance that reads full once any model is spent
 - Review changes drops the key list under its files, giving the list the room
+- Report performance issue measures missed frames against your display's refresh rate (not a fixed 120 Hz) and, on macOS and iOS, records how often a new frame actually reached the screen
 
 #### omp & agent chats
 
@@ -45,7 +46,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
-- Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames (macOS)
+- Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames, and no longer spend GPU time on frames the display cannot show (macOS)
 - A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
 - Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background

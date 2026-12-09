@@ -10,7 +10,11 @@
 //! control protocol's `perf` returns the same summary since the last reset
 //! as JSON.
 //!
-//! The window records display-link frames (their gaps show dropped frames).
+//! The window compares callback gaps and CPU/GPU work to the refresh of the
+//! screen that frame drew on (`refreshHz`). On Apple hosts `displays` reports
+//! what each window's layer actually showed: shown intervals (one, two,
+//! three or more refreshes), their new-frame share, glass latency in vsync
+//! boundaries and display-dropped drawables.
 //! The headless session records the frames the window would draw (after
 //! input, a command, a due timer or an animating frame), rendered offscreen
 //! exactly like a window frame, on its virtual 120 Hz clock; frames it skips
@@ -38,7 +42,8 @@
 //! While a profile records ([`stencil_trace::profile`]), windows time their
 //! GPU work and every recorded frame adds its CPU time, GPU times and the
 //! interval since the frame before to the profile's counter tracks
-//! (`frame cpu_ms`, `frame gpu_ms`, `frame interval_ms`) and to the frames
+//! (`frame cpu_ms`, `frame gpu_ms`, `frame interval_ms`; Apple also records
+//! `frame shown_interval_ms` and `frame glass_latency`) and to the frames
 //! [`profiled_frames`] summarizes.
 //!
 //! `perf mark` starts a count of the frames after it (a command's work) and
@@ -129,8 +134,9 @@ pub fn launch() -> serde_json::Value {
 
 /// Frames per printed report when `STENCIL_PERF` is `1`.
 const REPORT_EVERY: usize = 120;
-/// One display refresh at 120 Hz, in ms.
-pub const REFRESH_MS: f64 = 1000.0 / 120.0;
+/// One refresh of the headless clock; also the budget on hosts without display
+/// timing.
+const FALLBACK_REFRESH_MS: f64 = 1000.0 / 120.0;
 /// Most expensive frames listed per summary.
 const WORST: usize = 5;
 /// Frames kept for `perf` between resets (five minutes at 120 Hz); later
@@ -312,9 +318,11 @@ impl Sample {
 #[derive(Clone, Copy, Debug)]
 struct Frame {
 	/// Phase times.
-	sample: Sample,
+	sample:     Sample,
 	/// Time since the previous frame of the same run (window only).
-	gap:    Option<f64>,
+	gap:        Option<f64>,
+	/// Budget at the time this frame drew, including across screen changes.
+	refresh_ms: f64,
 }
 
 /// Frames since a `perf mark`.
@@ -337,16 +345,28 @@ struct Mark {
 #[derive(Debug, Default)]
 struct Window {
 	/// Drawn frames.
-	frames:   Vec<Frame>,
+	frames:          Vec<Frame>,
 	/// GPU frame times (ms).
-	gpu:      Vec<f64>,
+	gpu:             Vec<f64>,
+	/// GPU samples that exceeded the current display's budget.
+	gpu_over_budget: usize,
+	/// Per-layer presentation measurements. A profile can cover several windows.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	displays:        Vec<DisplayRun>,
 	/// Frames the driver did not draw (nothing changed).
-	idle:     u64,
+	idle:            u64,
 	/// Refreshes that wanted a frame but waited for the display to take the
 	/// ones already presented, or for the GPU ([`Perf::deferred`]).
-	deferred: u64,
+	deferred:        u64,
 	/// When collection started.
-	since:    Option<Instant>,
+	since:           Option<Instant>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[derive(Debug)]
+struct DisplayRun {
+	capture: stencil_platform::DisplayCapture,
+	hz:      f64,
 }
 
 impl Window {
@@ -356,6 +376,24 @@ impl Window {
 		if self.frames.len() < KEEP {
 			self.frames.push(frame);
 			self.gpu.extend_from_slice(gpu);
+			self.gpu_over_budget += gpu.iter().filter(|&&ms| ms > frame.refresh_ms).count();
+		}
+	}
+
+	/// Start measuring this layer if it hasn't been seen in this reporting
+	/// window.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	fn observe(&mut self, monitor: &stencil_platform::DisplayMonitor, hz: f64, profile: bool) {
+		if let Some(run) = self
+			.displays
+			.iter_mut()
+			.find(|r| r.capture.layer() == monitor.id())
+		{
+			run.hz = hz;
+		} else {
+			self
+				.displays
+				.push(DisplayRun { capture: monitor.capture(profile), hz });
 		}
 	}
 
@@ -402,8 +440,27 @@ impl Window {
 				})
 			})
 			.collect();
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		let displays: Vec<_> = self
+			.displays
+			.iter()
+			.map(|run| {
+				let stats = run.capture.stats();
+				let intervals: u64 = stats.shown_intervals.iter().sum();
+				let mut value = json!(stats);
+				value["layer"] = json!(run.capture.layer());
+				value["refreshHz"] = json!(run.hz);
+				value["newFrameShare"] =
+					json!((stats.refreshes != 0).then_some(intervals as f64 / stats.refreshes as f64));
+				value
+			})
+			.collect();
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		let displays = serde_json::Value::Null;
 		json!({
 			"frames": self.frames.len(),
+			"refreshHz": self.frames.last().map(|f| round(1000.0 / f.refresh_ms)),
+			"displays": displays,
 			"idleFrames": self.idle,
 			// Refreshes that waited on the display instead of blocking on a
 			// drawable, or on a GPU still running older frames: steadily
@@ -460,13 +517,13 @@ impl Window {
 			"sideTargetsCreated": self.frames.iter().map(|f| u64::from(f.sample.gfx.side_created)).sum::<u64>(),
 			"canvases": of(|s| f64::from(s.gfx.canvases)),
 			"gpu": Self::stats(self.gpu.clone()),
-			"gap": Self::stats(gaps.clone()),
-			// Continuous frames that missed at least one refresh.
-			"dropped": gaps.iter().filter(|g| **g > REFRESH_MS * 1.5).count(),
-			"over8ms": self.frames.iter().filter(|f| f.sample.cpu() > REFRESH_MS).count(),
-			"gpuOver8ms": self.gpu.iter().filter(|g| **g > REFRESH_MS).count(),
-			"appOver8ms": self.frames.iter().filter(|f| f.sample.app() > REFRESH_MS).count(),
-			"threadOver8ms": self.frames.iter().filter(|f| f.sample.thread > REFRESH_MS).count(),
+			"gap": Self::stats(gaps),
+			// Callback gaps, distinct from the scanout intervals in `displays`.
+			"dropped": self.frames.iter().filter(|f| f.gap.is_some_and(|g| g > f.refresh_ms * 1.5)).count(),
+			"cpuOverBudget": self.frames.iter().filter(|f| f.sample.cpu() > f.refresh_ms).count(),
+			"gpuOverBudget": self.gpu_over_budget,
+			"appOverBudget": self.frames.iter().filter(|f| f.sample.app() > f.refresh_ms).count(),
+			"threadOverBudget": self.frames.iter().filter(|f| f.sample.thread > f.refresh_ms).count(),
 			// Frames by what drove them: input or a wake since the previous
 			// frame, and what asked for the next one.
 			"why": {
@@ -531,26 +588,34 @@ pub fn profiled_frames() -> Option<serde_json::Value> {
 /// Frame-time collector.
 #[derive(Debug, Default)]
 pub struct Perf {
+	/// Latest known display period; absent on headless and unsupported hosts.
+	refresh_ms:      Option<f64>,
+	/// Source of hardware presentation feedback for this window.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	monitor:         Option<stencil_platform::DisplayMonitor>,
+	/// Profile observed by this window on its last refresh.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	display_profile: Option<u64>,
 	/// Frames per stderr report (0: no printing).
-	every:       usize,
+	every:           usize,
 	/// Since the last printed report.
-	print:       Window,
+	print:           Window,
 	/// Since the last `perf reset`.
-	all:         Window,
+	all:             Window,
 	/// Previous frame's clock (s) and whether it asked for another frame.
-	last:        Option<(f64, bool)>,
+	last:            Option<(f64, bool)>,
 	/// Frames drawn since launch.
-	count:       u64,
+	count:           u64,
 	/// Whether the launch reached `interactive`.
-	interactive: bool,
+	interactive:     bool,
 	/// The frames since the last `perf mark`.
-	mark:        Option<Mark>,
+	mark:            Option<Mark>,
 	/// Input events and wakes since the last recorded frame.
-	pending:     (u32, u32),
+	pending:         (u32, u32),
 	/// `STENCIL_PERF_NODES` is set: frames name the elements they worked on.
-	trace:       bool,
+	trace:           bool,
 	/// The elements the next recorded frame worked on ([`Perf::nodes`]).
-	nodes:       Option<serde_json::Value>,
+	nodes:           Option<serde_json::Value>,
 }
 
 impl Perf {
@@ -565,6 +630,60 @@ impl Perf {
 			});
 		let trace = std::env::var_os("STENCIL_PERF_NODES").is_some_and(|v| v != "0");
 		Self { every, trace, ..Self::default() }
+	}
+
+	/// Observe this window only for a live control/perf collector or a profile.
+	/// One count lock when collection starts, stops or changes display; none
+	/// on a normal refresh. Acquisition and scanout reuse the drawable's lock.
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	pub(crate) fn observe_display(&mut self, host: &stencil_platform::Host, control: bool) {
+		let hz = host.refresh_hz();
+		let ms = 1000.0 / hz;
+		let changed = self.refresh_ms.replace(ms) != Some(ms);
+		let profile = stencil_trace::profile::number();
+		let collect = control || self.printing();
+		// If the window moves between displays while no collector is active,
+		// don't leave an existing monitor with the previous screen's budget.
+		if !collect && profile.is_none() && self.display_profile.is_none() {
+			if changed && let Some(monitor) = &self.monitor {
+				monitor.set_refresh_hz(hz);
+			}
+			return;
+		}
+		if self.monitor.is_none() {
+			self.monitor = host.display_monitor();
+			if let Some(monitor) = &self.monitor {
+				monitor.set_refresh_hz(hz);
+			}
+		} else if changed && let Some(monitor) = &self.monitor {
+			monitor.set_refresh_hz(hz);
+		}
+		let Some(monitor) = &self.monitor else { return };
+		if collect && (changed || self.all.displays.is_empty()) {
+			self.all.observe(monitor, hz, false);
+		}
+		if self.every > 0 && (changed || self.print.displays.is_empty()) {
+			self.print.observe(monitor, hz, false);
+		}
+		if let Some(mark) = &mut self.mark
+			&& (changed || mark.window.displays.is_empty())
+		{
+			mark.window.observe(monitor, hz, false);
+		}
+		if profile != self.display_profile || (changed && profile.is_some()) {
+			self.display_profile = profile;
+			let mut slot = PROFILED.lock();
+			if let Some(n) = profile {
+				if slot.as_ref().is_none_or(|(id, _)| *id != n) {
+					*slot = Some((n, Window::default()));
+				}
+				if let Some((_, window)) = slot.as_mut() {
+					window.observe(monitor, hz, true);
+				}
+			} else {
+				*slot = None;
+			}
+		}
 	}
 
 	/// Whether frames name the elements they restyled, laid out and wrote
@@ -608,7 +727,7 @@ impl Perf {
 			_ => None,
 		};
 		self.last = clock.map(|now| (now, more));
-		let frame = Frame { sample, gap };
+		let frame = Frame { sample, gap, refresh_ms: self.refresh_ms.unwrap_or(FALLBACK_REFRESH_MS) };
 		#[cfg(native)]
 		if let Some(profile) = stencil_trace::profile::number() {
 			profiled(profile, frame, gpu);
@@ -627,7 +746,7 @@ impl Perf {
 				let ms = if clock.is_some() {
 					mark.at.elapsed().as_secs_f64() * 1000.0
 				} else {
-					(drawn as f64 + mark.window.idle as f64) * REFRESH_MS
+					(drawn as f64 + mark.window.idle as f64) * FALLBACK_REFRESH_MS
 				};
 				mark.settled = Some((drawn, ms));
 			}
@@ -672,7 +791,7 @@ impl Perf {
 				let ms = if clock.is_some() {
 					mark.at.elapsed().as_secs_f64() * 1000.0
 				} else {
-					(drawn as f64 + mark.window.idle as f64) * REFRESH_MS
+					(drawn as f64 + mark.window.idle as f64) * FALLBACK_REFRESH_MS
 				};
 				mark.settled = Some((drawn, ms));
 			}
@@ -807,5 +926,26 @@ impl Perf {
 	pub fn reset(&mut self) {
 		self.all = Window::default();
 		self.last = None;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn budgets_follow_the_screen_each_frame_was_drawn_on() {
+		let mut perf = Perf { count: 1, ..Perf::default() };
+		let sample = Sample { tick: 7.0, thread: 7.0, ..Default::default() };
+		perf.refresh_ms = Some(1000.0 / 165.0);
+		perf.record(Sample::default(), &[], Some(1.0), true);
+		perf.record(sample, &[7.0], Some(1.01212), true);
+		perf.refresh_ms = Some(1000.0 / 60.0);
+		perf.record(sample, &[7.0], Some(1.02424), true);
+		let summary = perf.all.summary();
+		for key in ["dropped", "cpuOverBudget", "appOverBudget", "gpuOverBudget", "threadOverBudget"]
+		{
+			assert_eq!(summary[key], 1, "{key}");
+		}
 	}
 }

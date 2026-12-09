@@ -284,6 +284,8 @@ mod dispatch;
 mod dl;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use drawables::{DisplayCapture, DisplayMonitor, DisplayStats};
 #[cfg(feature = "global-input")]
 mod global_input;
 mod helper;

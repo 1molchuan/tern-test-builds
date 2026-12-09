@@ -142,8 +142,8 @@ pub struct DocWindow<D: Doc> {
 	setup:                  Setup,
 	/// Its place among the windows told of refused ones, from attach.
 	told:                   Option<Told>,
-	/// A frame drawn while the surface held every drawable, presented as
-	/// soon as one comes back ([`PlatformApp::frame`]).
+	/// A document update still eligible to paint if a drawable comes back
+	/// in the same refresh ([`PlatformApp::frame`]). It owns no GPU work.
 	held:                   Option<Held>,
 	/// The app, on the heap: boxed once as it boots and never moved again.
 	/// An app can be large (Tern's is some 90 KiB), and one held by value is
@@ -606,28 +606,40 @@ enum FrameSource {
 	Scene { scale: f32, clear: Rgba },
 }
 
-/// A frame drawn while the surface held every drawable, waiting for one
-/// ([`DocWindow::present_held`]); past the refresh it was drawn for, the
-/// next frame replaces it.
+/// A tick that updated the document but could not paint: if a drawable
+/// returns before its target it can finish without ticking twice. Otherwise
+/// the next refresh samples fresh content. No scene or GPU work is held.
 struct Held {
 	/// Its timing so far; presenting completes it.
-	sample:  perf::Sample,
+	sample:     perf::Sample,
 	/// Host time (s) of the refresh it was drawn in: its place among the
 	/// frame gaps.
-	at:      f64,
+	at:         f64,
 	/// Host time (s) of the vsync it was drawn for ([`FrameTime::target`]).
-	target:  f64,
+	target:     f64,
 	/// Whether animations asked for the frame after it.
-	more:    bool,
+	more:       bool,
 	/// Whether the frame after it is wanted at the next refresh (the
 	/// request it made went to waiting for a drawable).
-	next:    bool,
+	next:       bool,
 	/// Whether the app's tick asked for the frame after it.
-	ticking: bool,
-	/// Whether web view geometry staged with it goes out as it presents.
-	web:     bool,
+	ticking:    bool,
+	/// Document generation at the paint boundary. Intervening writes need
+	/// a fresh document update, not the continuation of this tick.
+	generation: u64,
+	/// Options and background sampled by the update.
+	options:    RenderOptions,
+	clear:      Rgba,
 	/// Its document time (ms).
-	now:     f64,
+	now:        f64,
+}
+
+/// A drawable returned for this update, not for the next refresh. Targets
+/// are host timestamps in seconds, not guessed from a nominal refresh rate.
+const fn same_refresh(time: FrameTime, target: f64) -> bool {
+	// Both values are copies of one clock sample, not independently
+	// calculated estimates of the same vsync.
+	time.now < target && time.target.to_bits() == target.to_bits()
 }
 
 /// Whether the window shows on screen: macOS may run frames for a window
@@ -643,6 +655,18 @@ fn on_screen(host: &Host) -> bool {
 /// while it is minimized or suspended.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 const fn on_screen(_: &Host) -> bool {
+	true
+}
+
+/// Apple tracks drawable returns without blocking in `nextDrawable`.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn drawable_ready(host: &Host) -> bool {
+	host.can_present()
+}
+
+/// Other hosts acquire the surface frame in the renderer.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+const fn drawable_ready(_: &Host) -> bool {
 	true
 }
 
@@ -1580,26 +1604,105 @@ impl<D: Doc> DocWindow<D> {
 		self.lost
 	}
 
+	/// Paints and presents an updated document. Native geometry is staged
+	/// after paint (it reads the paint order) and committed with the drawable,
+	/// before hover or host sync can open, close or move any view.
+	fn draw_updated(
+		&mut self,
+		host: &mut Host,
+		now: f64,
+		options: RenderOptions,
+		clear: Rgba,
+		sample: &mut perf::Sample,
+	) -> bool {
+		let Some(surface) = self.surface.as_mut() else {
+			return false;
+		};
+		// Failed or interrupted work can leave holes in otherwise clean caches.
+		let failures = self.gpu.failures();
+		let woke = std::mem::take(&mut self.woke);
+		if failures != self.failures || woke {
+			tracing::debug!(
+				failed = failures - self.failures,
+				woke,
+				"gpu work failed or the system woke; redrawing with fresh caches"
+			);
+			self.failures = failures;
+			self.renderer.reset_caches();
+			self.stale = true;
+		}
+		surface.set_options(&self.gpu, &options);
+		self.renderer.set_options(&self.gpu, &options);
+		// The frame cap changes when we draw, not the pixels we show.
+		let look = Some((RenderOptions { max_fps: None, ..options }, clear));
+		let forced = std::mem::take(&mut self.stale) || self.look != look;
+		self.look = look;
+		let ui = self.doc.ui();
+		let stale = forced || ui.needs_paint();
+		let scale = ui.scale;
+		if stale {
+			let start = Instant::now();
+			let _paint = tracing::trace_span!("paint").entered();
+			ui.prepare_scene(&self.gpu, &mut self.renderer);
+			sample.paint = start.elapsed().as_secs_f64() * 1000.0;
+			sample.painted(ui.take_paint_counts());
+		}
+		let web = self.extensions.stage(host, ui, now);
+		let drawn = stale || web;
+		// Hidden canvases age even while idle. Trim before present: trimming
+		// afterward would join the just-scheduled courier submission here.
+		if let Some(due) = self.renderer.trim_fragments() {
+			host.request_frame_after(due.as_secs_f64());
+		}
+		if drawn {
+			if forced || web {
+				self.renderer.forget_screen();
+			}
+			let source = if cfg!(any(target_os = "android", target_os = "ios", target_os = "macos")) {
+				FrameSource::Scene { scale, clear }
+			} else {
+				let (scene, glyphs) = ui.last_frame();
+				let _span = tracing::trace_span!("render").entered();
+				self
+					.renderer
+					.draw(&self.gpu, surface, scene, glyphs, scale, clear);
+				FrameSource::Drawn
+			};
+			self.present(host, web, now, source);
+			self.drawn_at = Some(now);
+			sample.web = web;
+			sample.gfx = self.renderer.frame_timings();
+		}
+		drawn
+	}
+
 	/// Presents `held` now that the surface has a drawable free, and asks
 	/// again for the frames it asked for: a timer it set may have come due
 	/// while it waited, and the host ran this frame for it, so nothing else
 	/// would bring the paced animations' next frame.
 	fn present_held(&mut self, host: &mut Host, held: Held) {
 		let _frame = tracing::trace_span!("present_held").entered();
-		let Held { mut sample, at, more, next, ticking, web, now, .. } = held;
+		let Held { mut sample, at, more, next, ticking, options, clear, now, .. } = held;
 		let scope = self.setup_scope();
-		self.present(host, web, now, FrameSource::Drawn);
+		let cpu = perf::thread_cpu_ms();
+		let drawn = !self.device_lost() && self.draw_updated(host, now, options, clear, &mut sample);
+		sample.thread += perf::thread_cpu_ms() - cpu;
 		if !self.setup_ok(host, scope) {
 			return;
 		}
-		sample.web = web;
-		sample.gfx = self.renderer.frame_timings();
-		self.record(sample, at, more);
-		#[cfg(native)]
-		if self.perf.frames() == 1 {
-			host.proxy().wake();
+		if drawn {
+			self.record(sample, at, more);
+			#[cfg(native)]
+			if self.perf.frames() == 1 {
+				host.proxy().wake();
+			}
+		} else {
+			self.perf.idle(more, Some(at));
 		}
 		let paced = self.paced(self.now);
+		// This callback consumed a frame request. Input that arrived while
+		// waiting still needs its own refresh and scroll sample.
+		let next = next || self.pending_move.is_some() || self.scrolls.pending();
 		self.request_next(host, next, ticking, paced);
 		if let Some(due) = self.a11y_due {
 			host.request_frame_after(((due - self.now) / 1000.0).max(0.0));
@@ -2093,58 +2196,30 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
-		self.sync_locale();
-		// The display has not taken the frames already presented: asking for
-		// a drawable would block the main thread, and input with it, until it
-		// does. One comes back as the display shows a frame, which can be
-		// most of a refresh after this callback, and the frame due then has
-		// only what is left of that refresh. So the frame draws now and is
-		// held; only its copy into the drawable waits for one
-		// (`Self::present_held`).
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		let full = self.surface.is_some() && !host.can_present();
-		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-		let full = false;
-		// The GPU still runs a frame older than the last one drawn. Every
-		// frame drawn now queues behind it, and one held for a drawable is
-		// dropped unshown by the next after its GPU work went out: frames
-		// heavier on the GPU than a refresh grow a backlog that holds every
-		// drawable, so most frames are dropped and the few shown come
-		// later and later. No frame draws then; one held goes out as soon
-		// as a drawable is free.
+		self.perf.observe_display(host, self.channel.is_some());
+		self.sync_locale();
+		let visible = on_screen(host);
+		// Do not queue more work behind two GPU frames. A full drawable
+		// pool alone does not imply the GPU is behind: the display can be
+		// a refresh deeper even after all the GPU work has finished.
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		let behind = self.renderer.gpu_behind(&self.gpu);
 		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 		let behind = false;
-		let visible = on_screen(host);
-		// Out of sight a held frame would not show (and on iOS its copy would
-		// fail): it is dropped, and the first frame back in view draws afresh.
-		if !visible {
-			self.held = None;
+		if let Some(held) = self.held.take()
+			&& visible
+			&& !behind
+			&& same_refresh(time, held.target)
+			&& !self.frame_state.invalidated
+			&& self.doc.ui().generation() == held.generation
+			&& !self.doc.ui().needs_flush()
+			// A resize may have drawn between the return and this callback.
+			&& drawable_ready(host)
+		{
+			self.present_held(host, held);
+			return;
 		}
-		// A frame waiting for a drawable presents as one comes back before
-		// the refresh it was drawn for. Past that refresh, or with none free
-		// yet, this refresh's frame replaces it, unless the document has
-		// nothing new to show. Presented right after a vsync, where a drawable
-		// comes back while frames run a refresh deep, the display would show
-		// it a refresh late and repeat the frame before it; skipping the
-		// refresh instead would leave the display nothing new for it. A frame
-		// carrying native view geometry goes out itself, with it, and so does
-		// one drawn while the GPU is behind: no newer frame would show sooner.
-		let waiting = match self.held.take() {
-			Some(held) if !full && (held.web || behind || time.now < held.target) => {
-				self.present_held(host, held);
-				return;
-			},
-			Some(held) if held.web || behind => {
-				self.held = Some(held);
-				self.perf.deferred();
-				#[cfg(any(target_os = "macos", target_os = "ios"))]
-				host.request_frame_when_presentable();
-				return;
-			},
-			held => held,
-		};
 		let _frame = tracing::trace_span!("frame").entered();
 		self.flush_move(host);
 		self.scrolls.frame(time.now, time.target);
@@ -2239,103 +2314,30 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let was_lost = self.lost;
 		let lost = self.device_lost();
 		let mut sync = work.sync || extension_updated || served || (lost && !was_lost);
-		// Whether this frame paints and renders: when nothing changed, the
-		// surface keeps showing the last frame.
-		let mut drawn = false;
-		// What it drew: whether web view geometry goes out with it, and
-		// whether it waits for a drawable.
-		let mut staged = None;
 		let scope = self.setup_scope();
-		if !visible {
+		// Check *after* input and document update: a presented handler
+		// racing this tick often already ran. When still full, last shown
+		// time alone cannot distinguish a delayed handler from a vsync with
+		// no new drawable. Wait for the actual return rather than submitting
+		// passes on that guess. Only a return before this target can finish
+		// this update; afterward the next tick paints its own content.
+		let full = visible && !lost && self.surface.is_some() && !drawable_ready(host);
+		let waiting = full.then(|| self.doc.ui().generation());
+		let drawn = if !visible {
 			self.stale = true;
+			false
+		} else if full {
+			self.perf.deferred();
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			host.request_frame_when_presentable(time.target);
+			false
 		} else if behind && (self.stale || self.doc.ui().needs_paint()) {
-			// What changed draws once the GPU caught up.
 			self.perf.deferred();
 			host.request_frame();
-		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
-			// Command buffers that failed since (iOS refuses a backgrounded
-			// app's, a frame's last ones included) left glyphs missing from
-			// the atlas and pixels from canvases that still count as drawn.
-			// Waking from sleep can lose the same work before any failure
-			// shows.
-			let failures = self.gpu.failures();
-			let woke = std::mem::take(&mut self.woke);
-			if failures != self.failures || woke {
-				tracing::debug!(
-					failed = failures - self.failures,
-					woke,
-					"gpu work failed or the system woke; redrawing with fresh caches"
-				);
-				self.failures = failures;
-				self.renderer.reset_caches();
-				self.stale = true;
-			}
-			surface.set_options(&self.gpu, &options);
-			self.renderer.set_options(&self.gpu, &options);
-			// The frame cap changes when we draw, not the pixels we show.
-			let look = Some((RenderOptions { max_fps: None, ..options }, clear));
-			let ui = self.doc.ui();
-			// Drawn again whatever changed: the screen may not show the last
-			// frame (not shown, hidden, exposed, resized) or the look changed.
-			let forced = std::mem::take(&mut self.stale) || self.look != look;
-			let stale = forced || ui.needs_paint();
-			self.look = look;
-			let scale = ui.scale;
-			if stale {
-				let start = Instant::now();
-				let _paint = tracing::trace_span!("paint").entered();
-				ui.scene(&self.gpu, &mut self.renderer);
-				sample.paint = ms(start);
-				sample.painted(ui.take_paint_counts());
-			}
-			// Native view geometry goes out with this frame as it presents.
-			let web = self.extensions.stage(host, ui, now);
-			// Moved web views present with a frame (the last one again when
-			// the document is unchanged), in the transaction they commit in.
-			drawn = stale || web;
-			if drawn {
-				// It presents even unchanged when the screen may lag or web views
-				// move with it (in the transaction they commit in).
-				if forced || web {
-					self.renderer.forget_screen();
-				}
-				let immediate =
-					cfg!(any(target_os = "android", target_os = "ios", target_os = "macos"));
-				let (hold, source) = if immediate && !full {
-					(false, FrameSource::Scene { scale, clear })
-				} else {
-					let (scene, glyphs) = self.doc.ui().last_frame();
-					let _span = tracing::trace_span!("render").entered();
-					let ready = self
-						.renderer
-						.draw(&self.gpu, surface, scene, glyphs, scale, clear);
-					// A drawable that came back while it drew takes it now:
-					// it does around the vsync, as the frame starts.
-					#[cfg(any(target_os = "macos", target_os = "ios"))]
-					let full = full && !host.can_present();
-					(full && ready, FrameSource::Drawn)
-				};
-				staged = Some((web, hold, source));
-			}
-			// Hidden panes' canvases age by wall time: wake to drop them
-			// even when nothing draws.
-			if let Some(due) = self.renderer.trim_fragments() {
-				host.request_frame_after(due.as_secs_f64());
-			}
-		}
-		if let Some(held) = waiting {
-			if drawn {
-				// Drawing this frame dropped it unshown.
-				self.perf.deferred();
-			} else if full {
-				self.held = Some(held);
-				#[cfg(any(target_os = "macos", target_os = "ios"))]
-				host.request_frame_when_presentable();
-			} else {
-				// Nothing newer to show: it goes out now.
-				self.present_held(host, held);
-			}
-		}
+			false
+		} else {
+			!lost && self.draw_updated(host, now, options, clear, &mut sample)
+		};
 		// Exports (`Ui::picture`) answer whether or not this frame painted:
 		// offscreen while hidden, and `None` while the GPU is lost.
 		#[cfg(native)]
@@ -2349,35 +2351,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.flushed(self.doc.ui().take_flush_times());
 		let more = more || work.more;
 		sync |= work.sync;
-		// A frame waiting for a drawable has its passes submitted beside this
-		// thread; only its blit then waits. One presenting now submits them
-		// with its blit.
-		if let Some((_, true, FrameSource::Drawn)) = staged {
-			self.renderer.submit_drawn(&self.gpu);
-		}
-		if drawn {
-			self.drawn_at = Some(now);
-		}
-		// A frame that waits for a drawable presents later
-		// (`Self::present_held`). One carrying native view geometry presents
-		// now, before the sync below opens or closes the views it staged,
-		// and so does a window setting up, whose error scope ends here. The
-		// rest present after the sync and before the accessibility update.
-		let mut presents = None;
-		let hold = match staged {
-			Some((web, true, _)) => Some(web),
-			Some((web, false, source)) if web || scope.is_some() => {
-				self.present(host, web, now, source);
-				sample.web = web;
-				sample.gfx = self.renderer.frame_timings();
-				None
-			},
-			Some((_, false, source)) => {
-				presents = Some(source);
-				None
-			},
-			None => None,
-		};
 		if !self.setup_ok(host, scope) {
 			return;
 		}
@@ -2416,15 +2389,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				self.sync(host);
 				crate::assert_frame_clean(self.doc.ui(), generation, flushes, "host sync");
 			}
-		}
-		if let Some(source) = presents {
-			// The frame's CPU time on this thread counts the present, not
-			// the sync before it. A due accessibility update follows: it
-			// must not hold the frame back.
-			let cpu = perf::thread_cpu_ms();
-			self.present(host, false, now, source);
-			sample.thread += perf::thread_cpu_ms() - cpu;
-			sample.gfx = self.renderer.frame_timings();
 		}
 		let a11y = sync
 			|| work.accessibility(self.a11y_full, self.a11y_due.is_some_and(|due| due <= self.now));
@@ -2489,12 +2453,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let hz = policy.hz(AnimClass::Motion).filter(|_| quiet && !next);
 			self.cap_display(host, hz);
 		}
-		if let Some(web) = hold {
-			self.perf.deferred();
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			host.request_frame_when_presentable();
-			self.held =
-				Some(Held { sample, at: time.now, target: time.target, more, next, ticking, web, now });
+		if let Some(generation) = waiting {
+			self.held = Some(Held {
+				sample,
+				at: time.now,
+				target: time.target,
+				more,
+				next,
+				ticking,
+				generation,
+				options,
+				clear,
+				now,
+			});
 		} else if drawn {
 			self.record(sample, time.now, more);
 			// The launch is interactive at the run loop's next turn.
@@ -2584,5 +2555,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.deliver_queued(host);
 		let now = ((host.now() - self.start) * 1000.0).max(self.now);
 		host.request_frame_after(self.paced(now).unwrap_or(0.0));
+	}
+}
+
+#[cfg(test)]
+mod pacing_tests {
+	use super::*;
+
+	#[test]
+	fn only_the_original_refresh_can_finish_a_waiting_update() {
+		let target = 20.0;
+		assert!(same_refresh(FrameTime { now: 19.995, target }, target));
+		assert!(!same_refresh(FrameTime { now: target, target }, target));
+		// A new target can arrive early, e.g. after changing displays.
+		assert!(!same_refresh(FrameTime { now: 19.999, target: 20.006 }, target));
 	}
 }

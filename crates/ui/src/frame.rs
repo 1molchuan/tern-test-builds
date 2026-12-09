@@ -707,6 +707,15 @@ impl Document {
 	/// since the last paint ([`crate::picture`]) render whether or not the
 	/// scene changed.
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
+		self.prepare_scene(gpu, renderer);
+		#[cfg(native)]
+		self.render_pictures(gpu, renderer);
+		&self.paint.scene
+	}
+
+	/// Builds the screen scene as in [`Self::scene`], leaving queued picture
+	/// exports to the window after it presents.
+	pub fn prepare_scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 		self.prepare_images(renderer, gpu);
 		// A frame that only pushed value slots keeps the scene as it was:
 		// what appends to it must not run twice.
@@ -716,9 +725,6 @@ impl Document {
 			#[cfg(feature = "capture")]
 			crate::screenshot::end_scene(self, gpu, renderer);
 		}
-		#[cfg(native)]
-		self.render_pictures(gpu, renderer);
-		&self.paint.scene
 	}
 
 	/// Uploads newly registered images (imports an engine's buffers, on

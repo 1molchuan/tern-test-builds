@@ -62,12 +62,14 @@ const THUMB_HEIGHT: f32 = 72.0;
 /// the reports on their way.
 #[derive(Default)]
 pub struct View {
+	/// Refresh rate reported by this window's host.
+	pub(super) refresh_hz: Option<f64>,
 	/// The performance profiling, until its report is filed.
-	perf:   Option<Perf>,
+	perf:                  Option<Perf>,
 	/// The Report issue dialog, while it shows.
-	dialog: Option<Feedback>,
+	dialog:                Option<Feedback>,
 	/// Reports being filed on workers, each with its kind.
-	filing: Vec<Receiver<(Kind, Filed)>>,
+	filing:                Vec<Receiver<(Kind, Filed)>>,
 }
 
 /// A performance profiling: the profile, the pill counting down and the
@@ -329,14 +331,18 @@ fn finish(app: &mut Tern) {
 fn facts(app: &Tern) -> Vec<(&'static str, String)> {
 	let viewport = app.ui.document().viewport;
 	let settings = &app.session.settings;
-	vec![
+	let mut facts = vec![
 		("window", format!("{}x{} @{}x", viewport.w, viewport.h, app.ui.scale)),
 		("material", format!("{:?}", settings.material).to_lowercase()),
 		("opacity", settings.opacity.to_string()),
 		("blur", settings.blur.to_string()),
 		("panes", app.session.panes.len().to_string()),
 		("saving_power", stencil_platform::saving_power().to_string()),
-	]
+	];
+	if let Some(hz) = app.desktop.report.refresh_hz {
+		facts.push(("display_refresh_hz", hz.to_string()));
+	}
+	facts
 }
 
 /// The headline numbers of the frames' summary
@@ -349,6 +355,7 @@ fn frame_facts(frames: &serde_json::Value) -> Vec<(&'static str, String)> {
 		("frame_cpu_p95_ms", &frames["cpu"]["p95"]),
 		("frame_gpu_p95_ms", &frames["gpu"]["p95"]),
 		("frames_dropped", &frames["dropped"]),
+		("display_pacing", &frames["displays"]),
 	]
 	.into_iter()
 	.filter(|(_, value)| !value.is_null())

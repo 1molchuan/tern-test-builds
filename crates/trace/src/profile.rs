@@ -440,7 +440,16 @@ where
 		args.key("level");
 		quote(&mut args.members, meta.level().as_str());
 		let message = args.message.unwrap_or_else(|| meta.name().to_owned());
-		push(Mark { at, kind: Kind::Event(meta, message.into(), args.members.into()) });
+		let mark = Mark { at, kind: Kind::Event(meta, message.into(), args.members.into()) };
+		if args.has_counters {
+			let _ = LANE.try_with(|lane| {
+				let mut marks = lane.marks.lock();
+				marks.push(mark);
+				event.record(&mut EventCounters { at, marks: &mut marks });
+			});
+		} else {
+			push(mark);
+		}
 	}
 
 	fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
@@ -463,9 +472,11 @@ where
 #[derive(Default)]
 struct Args {
 	/// `"k":v,…`.
-	members: String,
+	members:      String,
 	/// The event's message.
-	message: Option<String>,
+	message:      Option<String>,
+	/// A numeric counter field to record with this event.
+	has_counters: bool,
 }
 
 impl Args {
@@ -515,6 +526,7 @@ impl Visit for Args {
 
 	fn record_f64(&mut self, field: &Field, value: f64) {
 		self.key(field.name());
+		self.has_counters |= field.name().starts_with("counter.");
 		if value.is_finite() {
 			let _ = write!(self.members, "{value}");
 		} else {
@@ -525,6 +537,29 @@ impl Visit for Args {
 	fn record_bool(&mut self, field: &Field, value: bool) {
 		self.key(field.name());
 		let _ = write!(self.members, "{value}");
+	}
+}
+
+/// Lets presentation callbacks emit `counter.<track>.<series>` f64 fields under
+/// the event's lane lock.
+struct EventCounters<'a> {
+	at:    u64,
+	marks: &'a mut Vec<Mark>,
+}
+
+impl Visit for EventCounters<'_> {
+	fn record_debug(&mut self, _: &Field, _: &dyn fmt::Debug) {}
+
+	fn record_f64(&mut self, field: &Field, value: f64) {
+		if let Some((track, series)) = field
+			.name()
+			.strip_prefix("counter.")
+			.and_then(|s| s.split_once('.'))
+		{
+			self
+				.marks
+				.push(Mark { at: self.at, kind: Kind::Counter(track, series, value) });
+		}
 	}
 }
 
