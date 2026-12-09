@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- omp's background jobs line up over the folded composer instead of hanging in midair from a working row that isn't there
+
 ## 0.9.50
 
 ### Added
