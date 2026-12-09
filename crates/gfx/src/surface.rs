@@ -358,6 +358,29 @@ impl Surface {
 		}
 	}
 
+	/// Whether a frame drawn now could take one of the surfaces macOS windows
+	/// present through. The window asks before it draws, so a full pool
+	/// costs a refresh rather than a frame drawn for nothing.
+	#[cfg(target_os = "macos")]
+	pub fn buffer_free(&self) -> bool {
+		self.inner.buffer_free()
+	}
+
+	/// What the display did with this window's frames (macOS: estimated
+	/// from the surfaces the window server released).
+	#[cfg(target_os = "macos")]
+	pub fn display_monitor(&self) -> crate::presentation::DisplayMonitor {
+		self.inner.display_monitor()
+	}
+
+	/// Accounts for the frames the window server showed since the last call,
+	/// with the refresh that began at `vsync` (`CACurrentMediaTime`
+	/// seconds): the window calls it once per refresh (macOS).
+	#[cfg(target_os = "macos")]
+	pub fn observe_presentation(&self, vsync: f64) {
+		self.inner.observe_presentation(vsync);
+	}
+
 	/// Whether the next frame presents inside the Core Animation transaction
 	/// ([`Self::set_present_with_transaction`]): on the thread committing it,
 	/// never on the renderer's courier thread.

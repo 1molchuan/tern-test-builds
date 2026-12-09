@@ -658,17 +658,31 @@ const fn on_screen(_: &Host) -> bool {
 	true
 }
 
-/// Apple tracks drawable returns without blocking in `nextDrawable`.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn drawable_ready(host: &Host) -> bool {
+/// Whether a frame drawn now can present without waiting: one of the
+/// surfaces macOS presents through is free ([`Surface::buffer_free`]).
+#[cfg(target_os = "macos")]
+fn drawable_ready(_: &Host, surface: Option<&Surface>) -> bool {
+	surface.is_none_or(Surface::buffer_free)
+}
+
+/// Whether a frame drawn now can present without waiting: a drawable of the
+/// layer is free, which iOS tracks without blocking in `nextDrawable`.
+#[cfg(target_os = "ios")]
+fn drawable_ready(host: &Host, _: Option<&Surface>) -> bool {
 	host.can_present()
 }
 
 /// Other hosts acquire the surface frame in the renderer.
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-const fn drawable_ready(_: &Host) -> bool {
+const fn drawable_ready(_: &Host, _: Option<&Surface>) -> bool {
 	true
 }
+
+/// Whether the host calls back as soon as a drawable returns (iOS), so an
+/// update that found none can still paint and present in its own refresh.
+/// macOS surfaces free as the window server composites, with no callback:
+/// the next refresh looks again.
+const DRAWABLE_RETURNS: bool = cfg!(target_os = "ios");
 
 /// Whether `event` is the user's input (pointer, wheel, gestures, keys,
 /// text, a drag over the window), which keeps the display at its full rate
@@ -2196,8 +2210,21 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		self.perf.observe_display(host, self.channel.is_some());
+		#[cfg(target_os = "macos")]
+		if let Some(surface) = &self.surface {
+			surface.observe_presentation(time.target - 1.0 / host.refresh_hz());
+			self.perf.observe_display(
+				host.refresh_hz(),
+				|| Some(surface.display_monitor()),
+				self.channel.is_some(),
+			);
+		}
+		#[cfg(target_os = "ios")]
+		self.perf.observe_display(
+			host.refresh_hz(),
+			|| host.display_monitor(),
+			self.channel.is_some(),
+		);
 		self.sync_locale();
 		let visible = on_screen(host);
 		// Do not queue more work behind two GPU frames. A full drawable
@@ -2215,7 +2242,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			&& self.doc.ui().generation() == held.generation
 			&& !self.doc.ui().needs_flush()
 			// A resize may have drawn between the return and this callback.
-			&& drawable_ready(host)
+			&& drawable_ready(host, self.surface.as_ref())
 		{
 			self.present_held(host, held);
 			return;
@@ -2321,14 +2348,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// no new drawable. Wait for the actual return rather than submitting
 		// passes on that guess. Only a return before this target can finish
 		// this update; afterward the next tick paints its own content.
-		let full = visible && !lost && self.surface.is_some() && !drawable_ready(host);
-		let waiting = full.then(|| self.doc.ui().generation());
+		let full =
+			visible && !lost && self.surface.is_some() && !drawable_ready(host, self.surface.as_ref());
+		let waiting = (full && DRAWABLE_RETURNS).then(|| self.doc.ui().generation());
 		let drawn = if !visible {
 			self.stale = true;
 			false
 		} else if full {
 			self.perf.deferred();
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			#[cfg(target_os = "macos")]
+			host.request_frame();
+			#[cfg(target_os = "ios")]
 			host.request_frame_when_presentable(time.target);
 			false
 		} else if behind && (self.stale || self.doc.ui().needs_paint()) {

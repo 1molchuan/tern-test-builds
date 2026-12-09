@@ -18,8 +18,8 @@ use objc2::{
 use objc2_metal::{
 	MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
 	MTLCommandQueue, MTLCompareFunction, MTLCounterSamplingPoint, MTLCounterSet,
-	MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLGPUFamily,
-	MTLLanguageVersion, MTLOrigin, MTLResourceOptions, MTLSize,
+	MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLGPUFamily, MTLLanguageVersion,
+	MTLOrigin, MTLResourceOptions, MTLSize,
 };
 use parking_lot::{Condvar, Mutex};
 use stencil_thread::PriorityMutex;
@@ -61,6 +61,14 @@ type Staging = Obj<ProtocolObject<dyn MTLBuffer>>;
 #[derive(Clone)]
 pub struct Device {
 	shared: Arc<Shared>,
+}
+
+#[cfg(test)]
+impl Device {
+	/// The state its surfaces and resources share, for the backend's tests.
+	pub(super) const fn shared(&self) -> &Arc<Shared> {
+		&self.shared
+	}
 }
 
 impl fmt::Debug for Device {

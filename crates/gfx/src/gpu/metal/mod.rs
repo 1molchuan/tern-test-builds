@@ -37,6 +37,8 @@ mod commands;
 mod device;
 mod done;
 mod pipeline;
+#[cfg(target_os = "macos")]
+mod pool;
 mod resources;
 mod stopwatch;
 mod stream;

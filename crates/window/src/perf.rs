@@ -365,7 +365,7 @@ struct Window {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[derive(Debug)]
 struct DisplayRun {
-	capture: stencil_platform::DisplayCapture,
+	capture: stencil_ui::gfx::presentation::DisplayCapture,
 	hz:      f64,
 }
 
@@ -383,7 +383,12 @@ impl Window {
 	/// Start measuring this layer if it hasn't been seen in this reporting
 	/// window.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	fn observe(&mut self, monitor: &stencil_platform::DisplayMonitor, hz: f64, profile: bool) {
+	fn observe(
+		&mut self,
+		monitor: &stencil_ui::gfx::presentation::DisplayMonitor,
+		hz: f64,
+		profile: bool,
+	) {
 		if let Some(run) = self
 			.displays
 			.iter_mut()
@@ -447,12 +452,24 @@ impl Window {
 			.map(|run| {
 				let stats = run.capture.stats();
 				let intervals: u64 = stats.shown_intervals.iter().sum();
-				let mut value = json!(stats);
-				value["layer"] = json!(run.capture.layer());
-				value["refreshHz"] = json!(run.hz);
-				value["newFrameShare"] =
-					json!((stats.refreshes != 0).then_some(intervals as f64 / stats.refreshes as f64));
-				value
+				let latency: serde_json::Map<_, _> = stats
+					.glass_latency
+					.iter()
+					.map(|(refreshes, frames)| (refreshes.to_string(), json!(frames)))
+					.collect();
+				json!({
+					"layer": run.capture.layer(),
+					"refreshHz": run.hz,
+					"framesShown": stats.frames_shown,
+					"displayDropped": stats.display_dropped,
+					"refreshes": stats.refreshes,
+					"shownIntervals": stats.shown_intervals,
+					"glassLatency": latency,
+					"latencyChanges": stats.latency_changes,
+					"estimated": stats.estimated,
+					"newFrameShare":
+						(stats.refreshes != 0).then_some(intervals as f64 / stats.refreshes as f64),
+				})
 			})
 			.collect();
 		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -592,7 +609,7 @@ pub struct Perf {
 	refresh_ms:      Option<f64>,
 	/// Source of hardware presentation feedback for this window.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	monitor:         Option<stencil_platform::DisplayMonitor>,
+	monitor:         Option<stencil_ui::gfx::presentation::DisplayMonitor>,
 	/// Profile observed by this window on its last refresh.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	display_profile: Option<u64>,
@@ -632,12 +649,19 @@ impl Perf {
 		Self { every, trace, ..Self::default() }
 	}
 
-	/// Observe this window only for a live control/perf collector or a profile.
-	/// One count lock when collection starts, stops or changes display; none
-	/// on a normal refresh. Acquisition and scanout reuse the drawable's lock.
+	/// Observes what the display did with this window's frames, at its
+	/// refresh rate `hz`, while a live control/perf collector or a profile
+	/// records: `monitor` gives the window's presentation measurements (the
+	/// macOS surface's, the iOS layer's), asked for once. One monitor lock
+	/// when collection starts, stops or changes display; none on a normal
+	/// refresh.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	pub(crate) fn observe_display(&mut self, host: &stencil_platform::Host, control: bool) {
-		let hz = host.refresh_hz();
+	pub(crate) fn observe_display(
+		&mut self,
+		hz: f64,
+		monitor: impl FnOnce() -> Option<stencil_ui::gfx::presentation::DisplayMonitor>,
+		control: bool,
+	) {
 		let ms = 1000.0 / hz;
 		let changed = self.refresh_ms.replace(ms) != Some(ms);
 		let profile = stencil_trace::profile::number();
@@ -651,7 +675,7 @@ impl Perf {
 			return;
 		}
 		if self.monitor.is_none() {
-			self.monitor = host.display_monitor();
+			self.monitor = monitor();
 			if let Some(monitor) = &self.monitor {
 				monitor.set_refresh_hz(hz);
 			}

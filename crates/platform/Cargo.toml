@@ -114,6 +114,8 @@ stencil-image.workspace = true
 xkbcommon-dl = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+# The display measurements its drawables feed (`drawables`).
+stencil-gfx.workspace = true
 objc2-core-graphics.workspace = true
 aes-gcm = { workspace = true, optional = true }
 block2.workspace = true

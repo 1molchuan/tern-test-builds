@@ -16,7 +16,7 @@ use std::{
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
-	rc::{Retained, Weak},
+	rc::Retained,
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
@@ -31,7 +31,6 @@ use objc2_app_kit::{
 };
 #[cfg(feature = "tray")]
 use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSNotification,
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
@@ -59,8 +58,7 @@ use super::{
 use crate::Tray;
 use crate::{
 	App, Chrome, Cursor, DRect, DSize, DVec2, Decorations, DragData, DragOps, DropOp, EditCommand,
-	Event, FrameTime, Image, Key, Menu, Pointer, PointerButton, Vec2, drawables::MetalLayer,
-	input::utf16_to_byte,
+	Event, FrameTime, Image, Key, Menu, Pointer, PointerButton, Vec2, input::utf16_to_byte,
 };
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
@@ -253,8 +251,6 @@ pub struct ViewIvars {
 	screen_hz: Cell<f64>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
-	/// Target of the update waiting for this layer's drawable, if any.
-	drawable_target: Cell<Option<f64>>,
 	/// Display-link callbacks so far: numbers the refresh interval running
 	/// now (it only advances while the link runs).
 	refresh: Cell<u64>,
@@ -375,7 +371,6 @@ impl ViewIvars {
 			frame_gate: crate::FrameGate::default(),
 			screen_hz: Cell::new(FALLBACK_HZ),
 			frame_requested: Cell::new(false),
-			drawable_target: Cell::new(None),
 			refresh: Cell::new(0),
 			resized_in: Cell::new(None),
 			resize_deferred: Cell::new(false),
@@ -2016,19 +2011,15 @@ impl StencilView {
 		}
 	}
 
-	/// Builds the sRGB [`MetalLayer`] returned from `makeBackingLayer`:
-	/// opaque over the window background, or non-opaque and clear over a
-	/// vibrancy material or, for [`Chrome::Bare`], the desktop.
+	/// Builds the `CAMetalLayer` returned from `makeBackingLayer`, which the
+	/// renderer's surface shows its frames on (`stencil_gfx` adds the
+	/// sublayer they show in): opaque over the window background, or
+	/// non-opaque and clear over a vibrancy material or, for
+	/// [`Chrome::Bare`], the desktop.
 	fn create_layer(&self) -> Retained<CALayer> {
 		let config = &self.ivars().config;
-		let layer = MetalLayer::new();
+		let layer = CAMetalLayer::new();
 		layer.setOpaque(!config.translucent);
-		// SAFETY: immutable CoreGraphics color-space name constant.
-		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
-		if srgb.is_none() {
-			tracing::error!("cannot create the sRGB color space for the metal layer");
-		}
-		layer.setColorspace(srgb.as_deref());
 		let background = if config.translucent {
 			stencil_color::Rgba::TRANSPARENT
 		} else {
@@ -2041,7 +2032,7 @@ impl StencilView {
 		if let Some(window) = self.window() {
 			layer.setContentsScale(window.backingScaleFactor());
 		}
-		layer.into_super().into_super()
+		layer.into_super()
 	}
 
 	/// Keeps the layer's `contentsScale` equal to the window's backing scale.
@@ -2129,10 +2120,9 @@ impl StencilView {
 			self.pause_clock(true);
 			return;
 		}
-		iv.drawable_target.set(None);
 		let target = iv.clock.borrow().as_ref().map(Clock::target_timestamp);
 		if let Some(target) = target {
-			self.draw_requested(refresh, target, false);
+			self.draw_requested(refresh, target);
 		}
 		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
@@ -2150,20 +2140,18 @@ impl StencilView {
 	/// Runs the requested frame in refresh `refresh` of the clock, unless
 	/// resizes stream and the next resize's frame draws it
 	/// ([`Self::tick`]).
-	fn draw_requested(&self, refresh: u64, target: f64, returning_drawable: bool) {
+	fn draw_requested(&self, refresh: u64, target: f64) {
 		let iv = self.ivars();
 		if iv.frame_requested.get() && (iv.resize_deferred.get() || !self.streaming(refresh)) {
 			let now = CACurrentMediaTime();
-			if !returning_drawable && !iv.frame_gate.allows(target, iv.screen_hz.get()) {
+			if !iv.frame_gate.allows(target, iv.screen_hz.get()) {
 				return;
 			}
 			iv.frame_requested.set(false);
 			let time = FrameTime { now, target };
 			if self
 				.with_client(|app, host| {
-					if !returning_drawable {
-						iv.frame_gate.ran(target);
-					}
+					iv.frame_gate.ran(target);
 					app.frame(host, time);
 				})
 				.is_none()
@@ -2172,41 +2160,6 @@ impl StencilView {
 			} else {
 				iv.resize_deferred.set(false);
 			}
-		}
-	}
-
-	/// Wakes this view (not other windows waiting on their own layers) if a
-	/// drawable returns in time for `target`. The next tick stays requested
-	/// in case this refresh displays nothing, or the main queue runs late.
-	pub(crate) fn request_frame_when_presentable(&self, target: f64) {
-		self.request_frame();
-		let Some(layer) = self.metal_layer() else { return };
-		if CACurrentMediaTime() >= target {
-			return;
-		}
-		self.ivars().drawable_target.set(Some(target));
-		let view = MainThreadBound::new(Weak::from(self), self.mtm());
-		crate::drawables::when_presentable(&layer, move || {
-			DispatchQueue::main().post(move || {
-				if let Some(mtm) = MainThreadMarker::new()
-					&& let Some(view) = view.into_inner(mtm).load()
-				{
-					view.draw_skipped(target);
-				}
-			});
-		});
-	}
-
-	/// An actual drawable return, delivered on the main queue. A newer tick
-	/// has its own update; a return past this target must not consume it.
-	fn draw_skipped(&self, target: f64) {
-		let iv = self.ivars();
-		if iv.drawable_target.get() != Some(target) {
-			return;
-		}
-		iv.drawable_target.set(None);
-		if iv.attached.get() && CACurrentMediaTime() < target {
-			self.draw_requested(iv.refresh.get(), target, true);
 		}
 	}
 

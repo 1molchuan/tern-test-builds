@@ -95,8 +95,8 @@ impl Host {
 	}
 
 	/// The window's observable Metal presentation stream, when available.
-	pub fn display_monitor(&self) -> Option<crate::DisplayMonitor> {
-		crate::DisplayMonitor::for_layer(&self.view.metal_layer())
+	pub fn display_monitor(&self) -> Option<stencil_gfx::presentation::DisplayMonitor> {
+		crate::drawables::display_monitor(&self.view.metal_layer())
 	}
 
 	/// Whether a frame can be presented now without waiting for the display:

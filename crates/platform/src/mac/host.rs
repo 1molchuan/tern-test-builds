@@ -141,26 +141,12 @@ impl Host {
 		self.view.display_hz()
 	}
 
-	/// The window's observable Metal presentation stream, when available.
-	pub fn display_monitor(&self) -> Option<crate::DisplayMonitor> {
-		crate::DisplayMonitor::for_layer(&self.layer)
-	}
-
-	/// Whether a frame can be presented now without waiting for the display:
-	/// false while Core Animation holds every drawable of the layer, when the
-	/// frame should wait for the next refresh instead of blocking the main
-	/// thread (see [`crate::drawables`]).
-	pub fn can_present(&self) -> bool {
-		crate::drawables::can_present(&self.layer)
-	}
-
 	/// Whether any of the window shows on screen: false while other windows
 	/// cover it, it is minimized, on another Space, or the app is hidden.
-	/// Frames may still run then, but the layer hands out no drawable for
-	/// them (the renderer reads the same state), so nothing they paint shows.
+	/// Frames may still run then, but the surface takes no frame for them
+	/// (the renderer reads the same state), so nothing they paint shows.
 	/// True too while a window that shows once attached attaches: its first
-	/// frame presents ahead of the window (a layer that never presented has a
-	/// drawable free), so the window comes up with it.
+	/// frame presents ahead of the window, so the window comes up with it.
 	pub fn visible(&self) -> bool {
 		self.view.opening()
 			|| self
@@ -200,16 +186,8 @@ impl Host {
 		self.view.request_frame();
 	}
 
-	/// Requests a [`frame`](crate::App::frame) for when [`Self::can_present`]
-	/// says yes again: it runs as soon as Core Animation hands a drawable
-	/// back before `target` (host seconds), or else at the next refresh.
-	pub fn request_frame_when_presentable(&mut self, target: f64) {
-		self.view.request_frame_when_presentable(target);
-	}
-
 	/// Runs requested frames on every n-th display refresh at most; `None`:
-	/// every refresh. Synchronous resize frames and frames for a returned
-	/// drawable are exempt.
+	/// every refresh. Synchronous resize frames are exempt.
 	pub fn set_frame_limit(&mut self, hz: Option<f64>) {
 		self.view.set_frame_limit(hz);
 	}

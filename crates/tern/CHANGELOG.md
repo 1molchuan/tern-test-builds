@@ -58,7 +58,7 @@ versions (`src/changelog.rs`).
 
 - Tooltips stay readable when moving the pointer over a translucent window
 - Scrolling a file with a mouse wheel glides smoothly instead of stuttering, and so do jumps to a line in it
-- Scrolling and animations in large windows on fast displays (such as 165 Hz) skip far fewer frames, and no longer spend GPU time on frames the display cannot show (macOS)
+- Scrolling and animations on fast displays (such as 165 Hz) stay smooth even while the system is busy instead of stuttering every few frames, and no longer spend GPU time on frames the display cannot show (macOS)
 - A window dragged to another display (such as from a MacBook or Studio Display to an external monitor) no longer strobes until you resize it (macOS)
 - SVG images with wide blurs or drop shadows no longer stall the GPU, and with it the screen, for seconds
 - Zooming or panning a large SVG in the viewer, lightbox, or chat stays responsive while the visible area sharpens in the background
@@ -84,6 +84,10 @@ versions (`src/changelog.rs`).
 
 - After a `?` answer in PowerShell, the next prompt shows below the answer card instead of hidden under it
 - PowerShell profiles that turn on `Set-StrictMode` no longer leave a red error at every prompt and a pane Tern can't track
+
+### Removed
+
+- VSync and Frames queued are gone from Settings › Advanced › Rendering on macOS, where the system now paces Tern's frames itself
 
 ## 0.9.45
 

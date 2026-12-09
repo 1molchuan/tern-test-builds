@@ -89,6 +89,7 @@ mod node;
 mod options;
 mod path;
 mod plan;
+pub mod presentation;
 mod raster;
 mod renderer;
 mod scene;

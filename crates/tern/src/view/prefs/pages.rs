@@ -1115,6 +1115,9 @@ fn rendering(app: &mut Tern) {
 		|s| s.frame_rate,
 		|s, v| s.frame_rate = v,
 	);
+	// macOS windows present through surfaces the window server shows at its
+	// own refresh: neither setting applies there.
+	#[cfg(not(target_os = "macos"))]
 	switch(
 		app,
 		sec,
@@ -1123,6 +1126,7 @@ fn rendering(app: &mut Tern) {
 		|s| s.sync_to_display,
 		|s, v| s.sync_to_display = v,
 	);
+	#[cfg(not(target_os = "macos"))]
 	segmented(
 		app,
 		sec,

@@ -1,4 +1,6 @@
-//! Presenting to a `CAMetalLayer` ([`Surface`], [`Drawable`]).
+//! Presenting a window's frames ([`Surface`], [`Drawable`]): on macOS through
+//! the pool of surfaces shown on a sublayer of its `CAMetalLayer`
+//! ([`super::pool`]), on iOS through the layer's own drawables.
 
 use std::{
 	ffi::c_void,
@@ -11,11 +13,17 @@ use std::{
 };
 
 use objc2::{ClassType, Message, rc::autoreleasepool, runtime::ProtocolObject};
+#[cfg(target_os = "ios")]
 use objc2_core_foundation::CGSize;
+#[cfg(target_os = "ios")]
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::NSObjectProtocol;
-use objc2_metal::{MTLCommandBuffer, MTLDrawable, MTLPixelFormat};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_metal::MTLCommandBuffer;
+#[cfg(target_os = "ios")]
+use objc2_metal::{MTLDrawable, MTLPixelFormat};
+#[cfg(target_os = "ios")]
+use objc2_quartz_core::CAMetalDrawable;
+use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex};
 
 use super::{Metal, Obj, device::Shared, done::Done, resources::Texture};
@@ -23,22 +31,26 @@ use crate::gpu::{
 	backend,
 	types::{Acquired, Error, Format, Pacing, SurfaceCaps, SurfaceConfig},
 };
+#[cfg(target_os = "macos")]
+use crate::presentation::DisplayMonitor;
 
-/// A `CAMetalLayer` presenting the frames of a window.
+/// A window's `CAMetalLayer` presenting its frames.
 pub struct Surface {
 	shared: Arc<Shared>,
 	layer:  Arc<Layer>,
 }
 
-/// Shared by the surface, its drawables and their pending Metal presents.
+/// Shared by the surface, its drawables and their pending presents.
 struct Layer {
 	raw:       Obj<CAMetalLayer>,
-	/// A drawable of the layer was presented. Until then every drawable is
-	/// free, so the window's first frame presents whether or not the window
-	/// shows yet.
+	/// The surfaces frames show through; the layer itself never presents.
+	#[cfg(target_os = "macos")]
+	pool:      Arc<super::pool::Pool>,
+	/// A frame was presented. Until then the window counts as shown, so its
+	/// first frame presents whether or not the window shows yet.
 	presented: AtomicBool,
-	/// Command buffers with a `presentDrawable:` scheduled handler. Their
-	/// completion handlers release these counts even on a GPU error.
+	/// Command buffers whose scheduled handler presents. Their completion
+	/// handlers release these counts even on a GPU error.
 	pending:   Mutex<usize>,
 	idle:      Condvar,
 }
@@ -53,7 +65,7 @@ impl Layer {
 }
 
 /// Held in the command buffer's existing completion handler, by which time
-/// its scheduled handler has finished calling `present` on Metal's thread.
+/// its scheduled handler has finished presenting on Metal's thread.
 pub(super) struct PendingPresent(Arc<Layer>);
 
 impl Drop for PendingPresent {
@@ -67,10 +79,29 @@ impl Drop for PendingPresent {
 }
 
 impl crate::gpu::Surface<Metal> {
-	/// The courier has submitted its frame. Wait for Metal's own presents
-	/// before enabling Core Animation transactions on their layer.
+	/// The courier has submitted its frame. Wait for the presents already
+	/// handed to Metal before enabling Core Animation transactions.
 	pub(crate) fn wait_for_presents(&self) {
 		self.raw.layer.wait_for_presents();
+	}
+
+	/// Whether a frame could take one of the pool's surfaces now.
+	#[cfg(target_os = "macos")]
+	pub(crate) fn buffer_free(&self) -> bool {
+		self.raw.layer.pool.available()
+	}
+
+	/// The window's presentation measurements.
+	#[cfg(target_os = "macos")]
+	pub(crate) fn display_monitor(&self) -> DisplayMonitor {
+		self.raw.layer.pool.monitor()
+	}
+
+	/// Accounts for the frames the window server showed since the last call
+	/// ([`super::pool::Pool::observe`]).
+	#[cfg(target_os = "macos")]
+	pub(crate) fn observe_presentation(&self, vsync: f64) {
+		self.raw.layer.pool.observe(vsync);
 	}
 }
 
@@ -98,18 +129,19 @@ impl Surface {
 		Ok(Self {
 			shared: Arc::clone(shared),
 			layer:  Arc::new(Layer {
-				raw:       Obj(layer.retain()),
+				raw: Obj(layer.retain()),
+				#[cfg(target_os = "macos")]
+				pool: super::pool::Pool::new(layer),
 				presented: AtomicBool::new(false),
-				pending:   Mutex::new(0),
-				idle:      Condvar::new(),
+				pending: Mutex::new(0),
+				idle: Condvar::new(),
 			}),
 		})
 	}
 
-	/// Whether the window showing the layer is occluded (macOS): drawables
-	/// presented to an occluded window never come back, and the next one
-	/// would take the full second's timeout. Only once the layer presented,
-	/// as a never-presented layer has every drawable free.
+	/// Whether the window showing the layer is occluded (macOS): frames
+	/// presented to an occluded window never show. Only once the layer
+	/// presented, so the window's first frame goes out regardless.
 	#[cfg(target_os = "macos")]
 	fn occluded(&self) -> bool {
 		if !self.layer.presented.load(Ordering::Relaxed) {
@@ -154,43 +186,41 @@ impl Surface {
 impl backend::Surface<Metal> for Surface {
 	fn caps(&self) -> SurfaceCaps {
 		SurfaceCaps {
-			// A CAMetalLayer takes BGRA, not RGBA, among 8-bit formats.
+			// A CAMetalLayer takes BGRA, not RGBA, among 8-bit formats; the
+			// pool's surfaces are BGRA like it.
 			formats:     vec![Format::Bgra8],
-			pacings:     if cfg!(target_os = "macos") {
-				vec![Pacing::Fifo, Pacing::Immediate]
-			} else {
-				vec![Pacing::Fifo]
-			},
+			// The window server shows the newest contents at each refresh
+			// (macOS); iOS drawables always wait for one.
+			pacings:     vec![Pacing::Fifo],
 			translucent: true,
 		}
 	}
 
 	fn configure(&mut self, config: &SurfaceConfig) -> Result<(), Error> {
-		// Old drawables present with the old configuration.
+		// Old frames present with the old configuration.
 		self.layer.wait_for_presents();
 		let layer = &self.layer.raw;
-		let [width, height] = config.size;
-		// The one 8-bit format a CAMetalLayer takes (`caps`).
-		debug_assert_eq!(config.format, Format::Bgra8, "a CAMetalLayer presents BGRA");
-		layer.setDevice(Some(&self.shared.raw));
-		layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-		// Drawables are only rendered into: the fastest kind.
-		layer.setFramebufferOnly(true);
+		debug_assert_eq!(config.format, Format::Bgra8, "Apple presents BGRA");
 		layer.setOpaque(config.opaque);
-		// sRGB, what the renderer writes: the window server color-matches
-		// every drawable the same way on any display. Untagged (nil), the
-		// drawables allocated before and after a move to a display with
-		// another color profile were matched differently, and the window
-		// strobed between the two until a resize reallocated them.
-		// SAFETY: immutable CoreGraphics color-space name constant.
-		let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
-		layer.setColorspace(srgb.as_deref());
-		layer.setMaximumDrawableCount((config.latency + 1).clamp(2, 3) as usize);
-		layer.setDrawableSize(CGSize::new(f64::from(width), f64::from(height)));
-		// A drawable within a second, or none: never a frozen thread.
-		layer.setAllowsNextDrawableTimeout(true);
 		#[cfg(target_os = "macos")]
-		layer.setDisplaySyncEnabled(config.pacing != Pacing::Immediate);
+		self.layer.pool.configure(config, layer);
+		#[cfg(target_os = "ios")]
+		{
+			let [width, height] = config.size;
+			layer.setDevice(Some(&self.shared.raw));
+			layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+			// Drawables are only rendered into: the fastest kind.
+			layer.setFramebufferOnly(true);
+			// sRGB, what the renderer writes: the system color-matches every
+			// drawable the same way on any display.
+			// SAFETY: immutable CoreGraphics color-space name constant.
+			let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+			layer.setColorspace(srgb.as_deref());
+			layer.setMaximumDrawableCount((config.latency + 1).clamp(2, 3) as usize);
+			layer.setDrawableSize(CGSize::new(f64::from(width), f64::from(height)));
+			// A drawable within a second, or none: never a frozen thread.
+			layer.setAllowsNextDrawableTimeout(true);
+		}
 		Ok(())
 	}
 
@@ -198,6 +228,20 @@ impl backend::Surface<Metal> for Surface {
 		if self.occluded() {
 			return Acquired::Occluded;
 		}
+		#[cfg(target_os = "macos")]
+		return match self.layer.pool.lease(&self.shared) {
+			Ok(Some(lease)) => Acquired::Ready(Drawable {
+				texture: lease.texture(),
+				raw:     lease,
+				layer:   Arc::clone(&self.layer),
+			}),
+			Ok(None) => Acquired::Timeout,
+			Err(error) => {
+				self.shared.faults.raise(error);
+				Acquired::Lost
+			},
+		};
+		#[cfg(target_os = "ios")]
 		autoreleasepool(|_| {
 			let Some(drawable) = self.layer.raw.nextDrawable() else {
 				return Acquired::Timeout;
@@ -217,14 +261,40 @@ impl Drop for Surface {
 		// The owner can reuse the layer and enable transactions on it as
 		// soon as the surface is gone.
 		self.layer.wait_for_presents();
+		#[cfg(target_os = "macos")]
+		self.layer.pool.remove();
 	}
 }
 
-/// One drawable of a layer: rendered into, then presented by a submission.
+/// One frame's target: rendered into, then presented by a submission.
 pub struct Drawable {
+	/// The pool surface it renders into.
+	#[cfg(target_os = "macos")]
+	raw:     super::pool::Lease,
+	/// The layer's drawable.
+	#[cfg(target_os = "ios")]
 	raw:     Obj<ProtocolObject<dyn MTLDrawable>>,
 	texture: Texture,
 	layer:   Arc<Layer>,
+}
+
+/// A frame to show inside the window's Core Animation transaction, on the
+/// thread committing it, once its command buffer is scheduled.
+#[cfg(target_os = "macos")]
+pub(super) struct Scheduled(super::pool::Lease);
+
+/// A frame to show inside the window's Core Animation transaction, on the
+/// thread committing it, once its command buffer is scheduled.
+#[cfg(target_os = "ios")]
+pub(super) struct Scheduled(Obj<ProtocolObject<dyn MTLDrawable>>);
+
+impl Scheduled {
+	pub(super) fn present(self) {
+		#[cfg(target_os = "macos")]
+		self.0.publish_nested();
+		#[cfg(target_os = "ios")]
+		self.0.present();
+	}
 }
 
 impl fmt::Debug for Drawable {
@@ -236,19 +306,23 @@ impl fmt::Debug for Drawable {
 }
 
 impl Drawable {
-	/// Queues a normal present before commit, or returns the drawable for
-	/// the calling thread to present inside its Core Animation transaction.
+	/// Queues a normal present before commit (from the command buffer's
+	/// scheduled handler), or returns the frame for the calling thread to
+	/// present inside its Core Animation transaction.
 	pub(super) fn prepare_present(
 		self,
 		buffer: &ProtocolObject<dyn MTLCommandBuffer>,
 		done: &mut Done,
-	) -> Option<Obj<ProtocolObject<dyn MTLDrawable>>> {
+	) -> Option<Scheduled> {
 		self.layer.presented.store(true, Ordering::Relaxed);
 		if self.layer.raw.presentsWithTransaction() {
-			return Some(self.raw);
+			return Some(Scheduled(self.raw));
 		}
 		*self.layer.pending.lock() += 1;
 		done.present = Some(PendingPresent(self.layer));
+		#[cfg(target_os = "macos")]
+		self.raw.publish_when_scheduled(buffer);
+		#[cfg(target_os = "ios")]
 		buffer.presentDrawable(&self.raw);
 		None
 	}
