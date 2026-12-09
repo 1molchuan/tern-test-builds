@@ -1822,7 +1822,7 @@
    card on top of the stack (`omp.swipe.card`, thrown by the pointer: `actions.swipe`, drag.css)
    over the next (`omp.swipe.next`), peeking under it smaller; a card decided by a key or button
    flies off by its tone (`omp.swipe.gone`: success right, error left, muted up). Every card holds
-   its media edge to edge on top (`omp.swipe.media`: a photo covers, a drawing fits), its copy
+   its media edge to edge on top (`omp.swipe.media`: a picture whole, never cropped), its copy
    under it (or centered on a card without media) and three stamps (`omp.swipe.stamp`), shown as
    the drag nears a side (`--sf-swipe-right` / `-left` / `-up`, `data-swipe` once past) and on a
    gone card of their tone. Round buttons and a dot per card sit under the stack; once every
@@ -1833,6 +1833,9 @@
 	--swipe-words-w: 300px;
 	--swipe-diagram-w: 680px;
 	--swipe-diagram-h: 440px;
+	/* the frame of the top card's picture, as tall as the picture's ratio makes it between these */
+	--swipe-picture-min-h: 140px;
+	--swipe-picture-max-h: 340px;
 	--swipe-shadow:
 		0 0 0 1px light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 8%)),
 		0 14px 32px -12px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 60%)),
@@ -1863,6 +1866,12 @@
 }
 .sf-col[data-role='omp.swipe.deck']:has(> [data-role='omp.swipe.done']) {
 	margin-bottom: 4px;
+}
+/* a top card holding a picture takes the picture's shape: the row loses its floor */
+.sf-col[data-role='omp.swipe.deck']:has(
+		> [data-role='omp.swipe.card'] > [data-role='omp.swipe.media'] > .sf-image > .sf-img-frame
+	) {
+	grid-template-rows: auto;
 }
 /* a diagram that cannot turn to fit a card (a sequence, a pie: `.turns` marks those that can)
    widens it as far as `--swipe-diagram-w`; the top card's words and the other cards don't */
@@ -1999,8 +2008,8 @@
 		transform: translateY(-115%) scale(0.96);
 	}
 }
-/* media on top, edge to edge: a photo covers it, a portrait one (a phone screen) and a drawing
-   (svg, a diagram) fit whole on a quiet ground */
+/* media on top, edge to edge: a picture and a drawing (svg, a diagram) show whole, centered on a
+   quiet ground where their shape and the card's differ */
 .sf-col[data-role='omp.swipe.media'] {
 	--swipe-ground: light-dark(#f2f4f8, #16171b);
 	flex: 1 1 0;
@@ -2021,10 +2030,21 @@
 		max-height: none !important;
 		border-radius: 0;
 		box-shadow: none;
-		object-fit: cover;
-	}
-	> .sf-image.portrait > .sf-img-frame {
 		object-fit: contain;
+	}
+	/* the top card's picture spans the card and sets its height by its ratio, held between
+	   `--swipe-picture-min-h` and `--swipe-picture-max-h`; the cards under and leaving it fit
+	   theirs into its shape */
+	[data-role='omp.swipe.card'] > &:has(> .sf-image > .sf-img-frame) {
+		flex: none;
+		> .sf-image {
+			flex: none;
+		}
+		> .sf-image > .sf-img-frame {
+			height: auto;
+			min-height: var(--swipe-picture-min-h);
+			max-height: var(--swipe-picture-max-h) !important;
+		}
 	}
 	> .sf-image > svg {
 		width: 100%;

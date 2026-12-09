@@ -47,6 +47,10 @@ versions (`src/changelog.rs`).
 - Files in command views of a folder under your home (`ls ~/notes`) open on ⌘-click (Ctrl-click) like any other path
 - Tab and pane shortcuts no longer switch tabs, move focus or rearrange panes behind a block shown over the tab (such as Review changes) or a pane brought to the middle
 
+#### omp & agent chats
+
+- Pictures on swipe deck cards show whole instead of cropped: the card takes the picture's shape
+
 #### iOS & Android
 
 - On an unfolded iPhone Duo, the keyboard no longer covers the composer and the rest of the screen's foot

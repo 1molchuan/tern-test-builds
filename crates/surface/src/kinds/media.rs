@@ -20,14 +20,12 @@
 //!   picture in `div.sf-img-over` (the slot). A blob that is missing (not sent,
 //!   or evicted) or does not decode shows a calm placeholder card instead:
 //!   `div.sf-image.missing > div.sf-img-card > (image icon + alt)`. DOM when
-//!   shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`, `.portrait`
-//!   when its natural size is taller than wide (a sheet that covers a box with
-//!   pictures shows those whole instead). The upload is shared by blob id
-//!   within the view; [`unmount`] returns it to a bounded idle cache so
-//!   scrolling an image away and back does not decode it again. Raster misses
-//!   decode on a bounded native worker pool, showing a loading card until a
-//!   weak-view callback installs the pixels. wasm defers decoding to a
-//!   `ui.after(0)` callback. A blob arriving after its image drew (a program
+//!   shown: `div.sf-image > img.sf-img-frame + div.sf-img-over`. The upload is
+//!   shared by blob id within the view; [`unmount`] returns it to a bounded
+//!   idle cache so scrolling an image away and back does not decode it again.
+//!   Raster misses decode on a bounded native worker pool, showing a loading
+//!   card until a weak-view callback installs the pixels. wasm defers decoding
+//!   to a `ui.after(0)` callback. A blob arriving after its image drew (a program
 //!   may send the frame first) shows on the next sync ([`arrived`]). `builtin`
 //!   names an image Tern ships ([`BUILTIN_IMAGES`]), drawn instead of any blob.
 //!   A click on a drawn blob image (`.sf-zoom`, a zoom-in cursor) zooms it (the
@@ -743,7 +741,6 @@ pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// Applies the latest sizing/name props, whether rendered or completed.
 fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Shown) {
 	let size = natural_size(shown.size, s.pixels);
-	ui.toggle_class(el, "portrait", (s.vector || s.frames.is_some()) && size.h > size.w);
 	if s.vector
 		&& let Some(&svg) = ui.children(el).first()
 	{
