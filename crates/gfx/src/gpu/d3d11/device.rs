@@ -186,6 +186,17 @@ impl Shared {
 		Ok(())
 	}
 
+	/// The final event-query fallback could not prove completion. Stop
+	/// accepting further work rather than publishing an unfinished tile or
+	/// letting the background lane run arbitrarily far ahead.
+	pub(super) fn wait_failed(&self, error: &windows::core::Error) {
+		if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
+			self.lose();
+		} else if !self.lost.swap(true, Ordering::AcqRel) {
+			self.report_loss(format!("cannot observe completion of submitted work: {error}"));
+		}
+	}
+
 	/// Marks the device lost, with the reason the system gives, and raises
 	/// it once.
 	pub(super) fn lose(&self) {
@@ -203,6 +214,10 @@ impl Shared {
 				format!("{meaning} ({error})")
 			},
 		};
+		self.report_loss(reason);
+	}
+
+	fn report_loss(&self, reason: String) {
 		tracing::error!(%reason, "Direct3D 11 device lost");
 		self.faults.raise(Error::Gpu(stencil_i18n::tr!(
 			"error.the_direct3d_11_device_is_lost_2",
@@ -299,7 +314,7 @@ impl Device {
 		if shared.gone() {
 			return Ok(());
 		}
-		immediate.poll_stamps();
+		immediate.poll_stamps(shared);
 		for commands in commands {
 			immediate.replay(shared, &commands);
 		}
@@ -623,10 +638,11 @@ impl backend::Device<Direct3D11> for Device {
 		let shared = &*self.0;
 		let mut immediate = shared.immediate.lock();
 		if shared.gone() {
+			immediate.poll_stamps(shared);
 			return;
 		}
 		let point = match immediate.signal_fence(shared) {
-			Ok(None) => return immediate.wait_query(shared),
+			Ok(None) => return Immediate::wait_query(immediate, shared),
 			point => point,
 		};
 		drop(immediate);
@@ -634,17 +650,17 @@ impl backend::Device<Direct3D11> for Device {
 		let waited = point.and_then(|point| point.map_or(Ok(()), |point| point.wait()));
 		let mut immediate = shared.immediate.lock();
 		match waited {
-			Ok(()) => immediate.poll_stamps(),
+			Ok(()) => immediate.poll_stamps(shared),
 			Err(error) => {
 				immediate.disable_fence();
 				if REMOVALS.iter().any(|(removal, _)| *removal == error.code()) {
 					shared.lose();
 				}
 				if self.lost() {
-					immediate.poll_stamps();
+					immediate.poll_stamps(shared);
 				} else {
 					tracing::debug!(%error, "D3D11 fence wait failed; using event queries");
-					immediate.wait_query(shared);
+					Immediate::wait_query(immediate, shared);
 				}
 			},
 		}

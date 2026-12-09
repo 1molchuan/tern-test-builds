@@ -201,8 +201,7 @@ impl<B: Backend> Adapter<B> {
 			caps,
 			info: self.info().clone(),
 			faults,
-			layouts: AtomicU32::new(1),
-			shapes: Mutex::default(),
+			layouts: Arc::new(Layouts { next: AtomicU32::new(1), shapes: Mutex::default() }),
 		});
 		Ok(Device(core))
 	}
@@ -215,11 +214,18 @@ struct Core<B: Backend> {
 	caps:    Caps,
 	info:    AdapterInfo,
 	faults:  Arc<Faults>,
+	layouts: Arc<Layouts>,
+}
+
+/// Layout and binding compatibility numbers belong to the logical device,
+/// not the queue through which a layout happened to be created.
+#[derive(Debug)]
+struct Layouts {
 	/// The next [`Layout::id`].
-	layouts: AtomicU32,
+	next:   AtomicU32,
 	/// Every distinct group of the layouts so far, with its number (from
 	/// 1): groups of equal entries share one, and their bindings.
-	shapes:  Mutex<HashMap<Arc<[Entry]>, u32>>,
+	shapes: Mutex<HashMap<Arc<[Entry]>, u32>>,
 }
 
 /// An open device. Cloning shares it.
@@ -284,6 +290,27 @@ const fn readback_len<B: Backend>(texture: &Texture<B>, rect: [u32; 4]) -> usize
 }
 
 impl<B: Backend> Device<B> {
+	/// Whether these handles share resources, even on different queues.
+	pub(crate) fn same_device(&self, other: &Self) -> bool {
+		Arc::ptr_eq(self.faults(), other.faults())
+	}
+
+	/// Projects the same logical device onto its worker queue where the
+	/// backend has one.
+	pub(crate) fn background(&self) -> Self {
+		#[cfg(native)]
+		if let Some(raw) = self.0.raw.background() {
+			return Self(Arc::new(Core {
+				raw,
+				caps: self.0.caps,
+				info: self.0.info.clone(),
+				faults: Arc::clone(&self.0.faults),
+				layouts: Arc::clone(&self.0.layouts),
+			}));
+		}
+		self.clone()
+	}
+
 	/// What the device can do.
 	#[must_use]
 	pub fn caps(&self) -> &Caps {
@@ -410,7 +437,7 @@ impl<B: Backend> Device<B> {
 
 	/// The number of the group of `entries`: the same for equal entries.
 	fn shape(&self, entries: &[Entry]) -> (u32, Arc<[Entry]>) {
-		let mut shapes = self.0.shapes.lock();
+		let mut shapes = self.0.layouts.shapes.lock();
 		if let Some((known, &id)) = shapes.get_key_value(entries) {
 			return (id, Arc::clone(known));
 		}
@@ -439,7 +466,7 @@ impl<B: Backend> Device<B> {
 			.collect();
 		Layout {
 			raw: self.made(self.0.raw.layout(desc)),
-			id: self.0.layouts.fetch_add(1, Ordering::Relaxed),
+			id: self.0.layouts.next.fetch_add(1, Ordering::Relaxed),
 			groups,
 		}
 	}
@@ -677,6 +704,13 @@ impl<B: Backend> Device<B> {
 	#[cfg(native)]
 	pub fn wait(&self) {
 		self.0.raw.wait();
+	}
+
+	/// Blocks the background worker through its submitted work, without
+	/// holding up foreground submissions. Does not wait for later frames.
+	#[cfg(native)]
+	pub fn finish_background(&self) {
+		self.0.raw.finish_background();
 	}
 
 	/// Whether the device is gone: its driver removed or reset it (a hang
@@ -983,6 +1017,13 @@ pub struct Bindings<B: Backend = Native> {
 	/// The largest offset each takes: what keeps its block inside the
 	/// buffer.
 	room:    [u32; MAX_DYNAMIC],
+}
+
+impl<B: Backend> Bindings<B> {
+	/// Whether the GPU could not make this binding.
+	pub(crate) const fn is_void(&self) -> bool {
+		self.raw.is_none()
+	}
 }
 
 /// GPU timestamps of pass boundaries, a pair per lap ([`Stamp`]): the

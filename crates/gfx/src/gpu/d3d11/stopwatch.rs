@@ -219,11 +219,7 @@ impl Stamps {
 				Ok(true) => {},
 				Ok(false) => return,
 				Err(_) => {
-					for batch in self.submitted.drain(..) {
-						for stamp in batch.stamps {
-							stamp.watch.mark(stamp.lap, stamp.end, Mark::Failed, None);
-						}
-					}
+					self.fail();
 					return;
 				},
 			}
@@ -232,6 +228,18 @@ impl Stamps {
 				self
 					.free
 					.extend(batch.stamps.into_iter().map(|stamp| stamp.query));
+			}
+		}
+	}
+
+	/// A device that can no longer prove completion will never resolve
+	/// its submitted timestamp queries.
+	pub(super) fn fail(&mut self) {
+		for batch in self.submitted.drain(..) {
+			for stamp in batch.stamps {
+				stamp
+					.watch
+					.mark(stamp.lap, stamp.end, Mark::Failed, Some(Mark::Pending(stamp.serial)));
 			}
 		}
 	}

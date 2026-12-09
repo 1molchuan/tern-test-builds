@@ -71,10 +71,9 @@ impl fmt::Debug for Device {
 	}
 }
 
-/// What the device and every handle of it share.
-pub(super) struct Shared {
+/// One Metal device's resources and health, shared by all its queues.
+pub(super) struct Hardware {
 	pub(super) raw:          Retained<ProtocolObject<dyn MTLDevice>>,
-	pub(super) queue:        Retained<ProtocolObject<dyn MTLCommandQueue>>,
 	pub(super) caps:         Caps,
 	/// The CPU and GPU share memory: resources the CPU writes are read by
 	/// the GPU in place.
@@ -84,41 +83,55 @@ pub(super) struct Shared {
 	/// The MSL version shaders are written in and compiled with.
 	pub(super) msl:          MTLLanguageVersion,
 	pub(super) faults:       Arc<Faults>,
+	failures:                AtomicU64,
+	hangs:                   AtomicU64,
+	lost:                    AtomicBool,
+	lost_reason:             Mutex<Option<String>>,
+	/// Depth states by [`pipeline::depth_index`].
+	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
+	/// The counter set for pass timestamps, where passes sample at their
+	/// boundaries.
+	pub(super) timestamps:   Option<Retained<ProtocolObject<dyn MTLCounterSet>>>,
+	/// Nanoseconds per GPU timestamp tick.
+	pub(super) tick_ns:      f64,
+	/// One archive for all pipelines on this device, saved once at teardown.
+	pub(super) archive:      Option<Arc<Archive>>,
+}
+
+/// One submission lane: every recorder and writer on this queue shares
+/// its ordering, staging pool and completion serials.
+pub(super) struct Shared {
+	hardware:              Arc<Hardware>,
+	pub(super) queue:      Retained<ProtocolObject<dyn MTLCommandQueue>>,
 	/// Command buffers committed and not completed. Apart from the rest,
 	/// so a completion handler lets go of the device before it says the
 	/// buffer completed: once [`Device::wait`] returns, no handler holds
 	/// the device, and dropping its last handle drops it there and then
 	/// (writing its binary archive).
-	pub(super) flight:       Arc<Flight>,
+	pub(super) flight:     Arc<Flight>,
 	/// Command buffers made and not yet completed or dropped.
-	outstanding:             AtomicUsize,
-	failures:                AtomicU64,
-	hangs:                   AtomicU64,
-	lost:                    AtomicBool,
-	lost_reason:             Mutex<Option<String>>,
+	outstanding:           AtomicUsize,
 	/// Buffer and texture writes waiting for the next submission; priority
 	/// inheritance lets UI writers and couriers lend priority to the holder.
-	uploads:                 PriorityMutex<Uploads>,
+	uploads:               PriorityMutex<Uploads>,
 	/// A taken batch must reach the queue before another submission may
 	/// take later writes. Writers can continue staging during encoding.
 	/// Priority inheritance lets the UI and couriers lend priority to the
 	/// holder while it encodes and commits a fused batch.
-	upload_order:            PriorityMutex<()>,
-	/// Depth states by [`pipeline::depth_index`].
-	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
-	/// The counter set pass timestamps sample, where passes sample at their
-	/// boundaries.
-	pub(super) timestamps:   Option<Retained<ProtocolObject<dyn MTLCounterSet>>>,
-	/// Nanoseconds per GPU timestamp tick.
-	pub(super) tick_ns:      f64,
-	/// Where pipelines are looked up before they compile and kept for the
-	/// next launch, when the app named a folder ([`Archive`]).
-	pub(super) archive:      Option<Arc<Archive>>,
+	upload_order:          PriorityMutex<()>,
 	/// Window recordings' storage between frames.
-	pub(super) recordings:   RecordingPool,
+	pub(super) recordings: RecordingPool,
 	/// The largest readback staging buffer of at most [`READBACK_KEEP`]
 	/// bytes, idle: the next readback that fits copies into it.
-	readback:                Mutex<Option<Staging>>,
+	readback:              Mutex<Option<Staging>>,
+}
+
+impl std::ops::Deref for Shared {
+	type Target = Hardware;
+
+	fn deref(&self) -> &Hardware {
+		&self.hardware
+	}
 }
 
 /// The command buffers in flight, which [`Device::wait`] waits out, by
@@ -155,7 +168,7 @@ impl Flight {
 		if let Some(at) = books.pending.iter().position(|&s| s == serial) {
 			books.pending.remove(at);
 		}
-		if books.pending.is_empty() {
+		if books.pending.front().is_none_or(|first| *first > serial) {
 			self.idle.notify_all();
 		}
 	}
@@ -172,6 +185,16 @@ impl Flight {
 			.pending
 			.front()
 			.map_or(books.committed, |first| first - 1)
+	}
+
+	/// Waits only for the prefix committed at entry. Later submissions on
+	/// a shared fallback queue cannot keep this waiter from returning.
+	fn wait_prefix(&self) {
+		let mut books = self.books.lock();
+		let prefix = books.committed;
+		while books.pending.front().is_some_and(|first| *first <= prefix) {
+			self.idle.wait(&mut books);
+		}
 	}
 
 	/// Blocks until every command buffer committed so far completed (and
@@ -247,6 +270,30 @@ impl Device {
 		self.shared.flight.completed()
 	}
 
+	fn queue(
+		raw: &ProtocolObject<dyn MTLDevice>,
+	) -> Option<Retained<ProtocolObject<dyn MTLCommandQueue>>> {
+		raw.newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
+	}
+
+	fn on_queue(
+		hardware: Arc<Hardware>,
+		queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+	) -> Self {
+		Self {
+			shared: Arc::new(Shared {
+				hardware,
+				queue,
+				flight: Arc::default(),
+				outstanding: AtomicUsize::new(0),
+				uploads: PriorityMutex::new(Uploads::default()),
+				upload_order: PriorityMutex::default(),
+				recordings: RecordingPool::default(),
+				readback: Mutex::new(None),
+			}),
+		}
+	}
+
 	/// Opens `raw`.
 	pub(super) fn open(
 		raw: &Retained<ProtocolObject<dyn MTLDevice>>,
@@ -254,14 +301,12 @@ impl Device {
 	) -> Result<Self, Error> {
 		autoreleasepool(|_| {
 			let raw = Retained::clone(raw);
-			let queue = raw
-				.newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
-				.ok_or_else(|| {
-					Error::Device(stencil_i18n::tr!(
-						"error.no_command_queue",
-						detail = raw.name().to_string()
-					))
-				})?;
+			let queue = Self::queue(&raw).ok_or_else(|| {
+				Error::Device(stencil_i18n::tr!(
+					"error.no_command_queue",
+					detail = raw.name().to_string()
+				))
+			})?;
 			// Only macOS has managed storage: the iOS simulator's device,
 			// which says it has no unified memory, takes shared buffers too.
 			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
@@ -306,30 +351,23 @@ impl Device {
 				depth_state(&raw, MTLCompareFunction::Always, false)?,
 				depth_state(&raw, MTLCompareFunction::Always, true)?,
 			];
-			let shared = Shared {
+			let hardware = Arc::new(Hardware {
 				raw,
-				queue,
 				caps,
 				unified,
 				memoryless,
 				msl,
 				faults,
-				flight: Arc::default(),
 				failures: AtomicU64::new(0),
 				hangs: AtomicU64::new(0),
-				outstanding: AtomicUsize::new(0),
 				lost: AtomicBool::new(false),
 				lost_reason: Mutex::new(None),
-				uploads: PriorityMutex::new(Uploads::default()),
-				upload_order: PriorityMutex::default(),
 				depth_states,
 				timestamps,
 				tick_ns,
 				archive,
-				recordings: RecordingPool::default(),
-				readback: Mutex::new(None),
-			};
-			Ok(Self { shared: Arc::new(shared) })
+			});
+			Ok(Self::on_queue(hardware, queue))
 		})
 	}
 }
@@ -516,7 +554,7 @@ impl Shared {
 	/// the GPU reads system memory in place, managed (a copy in video memory
 	/// Metal fills from the contents a buffer is made with) on a discrete
 	/// GPU, which only macOS has.
-	pub(super) const fn buffer_storage(&self) -> MTLResourceOptions {
+	pub(super) fn buffer_storage(&self) -> MTLResourceOptions {
 		if self.unified {
 			MTLResourceOptions::StorageModeShared
 		} else {
@@ -526,6 +564,20 @@ impl Shared {
 }
 
 impl backend::Device<Metal> for Device {
+	fn background(&self) -> Option<Self> {
+		// Graphics queues have no public priority setting. The worker's CPU
+		// QoS and its one-tile completion gate bound interference instead.
+		autoreleasepool(|_| {
+			let queue = Self::queue(&self.shared.raw)?;
+			Some(Self::on_queue(Arc::clone(&self.shared.hardware), queue))
+		})
+	}
+
+	fn finish_background(&self) {
+		self.shared.flush_uploads();
+		self.shared.flight.wait_prefix();
+	}
+
 	fn caps(&self) -> Caps {
 		self.shared.caps
 	}

@@ -2052,6 +2052,7 @@ impl<'a> Emitter<'a> {
 				}
 				// The keys this paint did not ask for go.
 				self.retained.painted(node, self.frame);
+				doc.paint.rasters.painted(node, self.frame);
 			}
 			self.listing.culled |= list.view.get();
 			self.listing.blocked |= list.image.get();

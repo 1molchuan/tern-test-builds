@@ -26,7 +26,7 @@ use std::{
 	sync::Arc,
 };
 
-use js_sys::{Array, Object, Reflect, Uint8Array, Uint32Array, WebAssembly};
+use js_sys::{Array, Object, Promise, Reflect, Uint8Array, Uint32Array, WebAssembly};
 use stencil_hash::HashMap;
 use sys::{
 	Dict, GpuAdapter, GpuBindGroup, GpuBindGroupLayout, GpuBuffer, GpuDevice, GpuOutOfMemoryError,
@@ -369,11 +369,60 @@ impl Shared {
 	}
 }
 
-/// Whether and why the device was lost.
-#[derive(Debug, Default)]
+type Completion = (Promise, Box<dyn FnOnce(bool)>);
+
+/// The single loss observer also wakes outstanding background completions:
+/// racing every tile against `device.lost` would retain one promise reaction
+/// per tile for the entire life of a healthy device.
+#[derive(Default)]
 struct Lost {
-	gone:   Cell<bool>,
-	reason: RefCell<Option<String>>,
+	gone:    Cell<bool>,
+	reason:  RefCell<Option<String>>,
+	pending: RefCell<Vec<Completion>>,
+}
+
+impl Lost {
+	fn notify(&self) {
+		self.gone.set(true);
+		for (_, done) in self.pending.take() {
+			done(false);
+		}
+	}
+}
+
+impl super::Device<WebGpu> {
+	/// Captures the queue prefix now, before returning to the browser.
+	pub(crate) fn after_background(&self, done: impl FnOnce(bool) + 'static) {
+		let raw = &self.0.raw;
+		let lost = Rc::clone(&raw.lost);
+		let work = if lost.gone.get() {
+			None
+		} else {
+			raw.shared.queue.on_submitted_work_done().ok()
+		};
+		let Some(work) = work else {
+			wasm_bindgen_futures::spawn_local(async move { done(false) });
+			return;
+		};
+		let submitted = JsFuture::from(work.clone());
+		lost
+			.pending
+			.borrow_mut()
+			.push((work.clone(), Box::new(done)));
+		wasm_bindgen_futures::spawn_local(async move {
+			let ok = submitted.await.is_ok();
+			let done = {
+				let mut pending = lost.pending.borrow_mut();
+				pending
+					.iter()
+					.position(|(promise, _)| Object::is(promise, &work))
+					.map(|index| pending.swap_remove(index).1)
+			};
+			if let Some(done) = done {
+				done(ok);
+			}
+		});
+	}
 }
 
 /// An open WebGPU device.
@@ -396,7 +445,8 @@ impl fmt::Debug for Device {
 		f.debug_struct("Device")
 			.field("device", &self.shared.device)
 			.field("caps", &self.caps)
-			.field("lost", &self.lost)
+			.field("lost", &self.lost.gone)
+			.field("lost_reason", &self.lost.reason)
 			.finish()
 	}
 }
@@ -439,19 +489,20 @@ impl Device {
 		let lost_faults = Arc::clone(&faults);
 		wasm_bindgen_futures::spawn_local(async move {
 			let Ok(info) = JsFuture::from(lost_promise).await else {
+				lost_state.notify();
 				return;
 			};
 			let info: sys::GpuDeviceLostInfo = info.unchecked_into();
 			let reason = info.reason();
 			// `destroyed`: this device dropped and destroyed itself.
 			if reason == "destroyed" {
-				lost_state.gone.set(true);
+				lost_state.notify();
 				return;
 			}
 			let why = format!("{reason}: {}", info.message());
 			lost_faults.raise(Error::Gpu(stencil_i18n::tr!("error.device_lost", why = why.clone())));
 			*lost_state.reason.borrow_mut() = Some(why);
-			lost_state.gone.set(true);
+			lost_state.notify();
 		});
 		let queue = raw.queue();
 		Self {

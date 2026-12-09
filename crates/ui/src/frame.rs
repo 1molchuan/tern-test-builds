@@ -305,7 +305,10 @@ impl Document {
 	/// and the caret blink stop asking for frames. Their clocks run on, so the
 	/// first frame back in view shows them where they are. The app's timers
 	/// ([`crate::Ui::after`]) and [`Self::wake_at`] requests are unaffected.
-	pub const fn set_occluded(&mut self, on: bool) {
+	pub fn set_occluded(&mut self, on: bool) {
+		if on && !self.occluded {
+			self.pause_rasters();
+		}
 		self.occluded = on;
 	}
 

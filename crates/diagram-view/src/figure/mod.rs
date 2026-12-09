@@ -51,9 +51,7 @@ use stencil_math::Size;
 use stencil_media::{Drawing, Error as SvgError, Look, Svg, WriteOptions};
 #[cfg(native)]
 use stencil_thread::Qos;
-use stencil_ui::{
-	ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, paint::ZoomRaster, picture::Picture,
-};
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, picture::Picture};
 
 use self::pen::Pen;
 pub use self::source::{Palette, TOKENS, label, repair, root_size, size};
@@ -474,25 +472,20 @@ fn fresh() -> State {
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
 pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: Size) {
 	ui.set_intrinsic(svg, Some(size));
-	ui.set_painted(svg, FigurePaint { state, raster: ZoomRaster::default() });
+	ui.set_painted(svg, FigurePaint(state));
 }
 
 /// A figure element's content: its [`State`], shared with the figure map
 /// that keeps it across rebuilds. Drawn over the content box, so the
 /// default ink holds.
-struct FigurePaint {
-	/// The drawing and its reveal, retained across markdown rebuilds.
-	state:  Rc<RefCell<State>>,
-	/// Only the mounted painter keeps the finished figure's raster.
-	raster: ZoomRaster,
-}
+struct FigurePaint(Rc<RefCell<State>>);
 
 impl Painted for FigurePaint {
 	/// Requests the drawing of the current source and palette ([`request`])
 	/// and draws the last one prepared over the content box, as far as its
 	/// pen has drawn it.
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let mut st = self.state.borrow_mut();
+		let mut st = self.0.borrow_mut();
 		if cx.now > st.paints[0] {
 			st.paints = [cx.now, st.paints[0]];
 		}
@@ -515,7 +508,7 @@ impl Painted for FigurePaint {
 			match reveal {
 				Some(reveal) => drawing.draw_revealed(cx.scene, rect, &look, reveal),
 				None if *partial || flying.is_some() => drawing.draw(cx.scene, rect, &look),
-				None => self.raster.draw(cx, drawing, look.current, rect, rect),
+				None => cx.zoom_svg(drawing, look.current, rect, rect),
 			}
 		}
 	}

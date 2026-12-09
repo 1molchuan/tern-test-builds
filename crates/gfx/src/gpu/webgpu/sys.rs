@@ -341,6 +341,8 @@ extern "C" {
 
 	#[wasm_bindgen(method, catch)]
 	pub fn submit(this: &GpuQueue, buffers: &js_sys::Array) -> Result<(), JsValue>;
+	#[wasm_bindgen(method, catch, js_name = "onSubmittedWorkDone")]
+	pub fn on_submitted_work_done(this: &GpuQueue) -> Result<Promise, JsValue>;
 	#[wasm_bindgen(method, catch, js_name = "writeBuffer")]
 	pub fn write_buffer(
 		this: &GpuQueue,

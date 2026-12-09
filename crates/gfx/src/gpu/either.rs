@@ -506,6 +506,18 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 	}
 
 	#[cfg(native)]
+	fn background(&self) -> Option<Self> {
+		let raw = each!(&self.raw, device =>
+			device.background().map(Either::A), device.background().map(Either::B))?;
+		Some(Self { raw, faults: Arc::clone(&self.faults) })
+	}
+
+	#[cfg(native)]
+	fn finish_background(&self) {
+		each!(&self.raw, device => device.finish_background(), device.finish_background());
+	}
+
+	#[cfg(native)]
 	fn wait(&self) {
 		each!(&self.raw, device => device.wait(), device.wait());
 	}

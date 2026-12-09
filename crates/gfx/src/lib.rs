@@ -100,6 +100,10 @@ mod surface;
 mod timing;
 mod turbulence;
 mod turbulence_render;
+#[cfg(wasm)]
+mod web_background;
+
+use std::sync::Arc;
 
 pub use atlas::AtlasGeometry;
 pub use bins::BinDisc;
@@ -126,7 +130,7 @@ pub use options::RenderOptions;
 pub use path::{Edges, PreparedStroke, prepare_stroke, stretch};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
-pub use renderer::Renderer;
+pub use renderer::{PreparedImage, Renderer};
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
 	GlyphInstance, GlyphKey, GlyphScene, GlyphSource, ImageId, ImageLease, Layer, LayerOutputClip,
@@ -243,18 +247,19 @@ pub struct GpuOptions {
 	pub without:          Option<gpu::Api>,
 }
 
-/// The device every renderer draws on.
-#[derive(Debug)]
+/// The device every renderer draws on. Cloning shares the device and its
+/// compiled pipelines, not a renderer's mutable scene or image state.
+#[derive(Clone, Debug)]
 pub struct Gpu {
 	/// The device, opened on the adapter [`Self::info`] describes.
 	pub device:                  gpu::Device,
 	/// What the adapter is, for diagnostics and settings pages.
-	pub info:                    GpuInfo,
+	pub info:                    Arc<GpuInfo>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
 	/// The pipelines every renderer on the device starts from, the registered
 	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
-	pipelines:                   parking_lot::Mutex<Option<renderer::Pipelines>>,
+	pipelines:                   Arc<parking_lot::Mutex<Option<renderer::Pipelines>>>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -1046,7 +1051,30 @@ impl Gpu {
 				 {info}"
 			);
 		}
-		Ok(Self { device, info, split_frame_data, pipelines: parking_lot::Mutex::new(None) })
+		Ok(Self { device, info: Arc::new(info), split_frame_data, pipelines: Arc::default() })
+	}
+
+	/// Whether resources from one handle are valid on the other. Two opens
+	/// of the same adapter are distinct devices; background queues are not.
+	#[must_use]
+	pub fn same_device(&self, other: &Self) -> bool {
+		self.device.same_device(&other.device)
+	}
+
+	/// A handle for rendering off the foreground path. Call on the worker:
+	/// backends with a separate queue create it here. The worker constructs
+	/// its own [`Renderer`] while reusing this device's compiled pipelines.
+	/// Keep its mutable render targets, buffers and streams lane-private.
+	/// Finish the producer's submissions before another lane samples a
+	/// prepared texture: sharing a logical device does not synchronize queues.
+	#[must_use]
+	pub fn background(&self) -> Self {
+		Self {
+			device:           self.device.background(),
+			info:             Arc::clone(&self.info),
+			split_frame_data: self.split_frame_data,
+			pipelines:        Arc::clone(&self.pipelines),
+		}
 	}
 
 	/// The graphics API the device draws with.

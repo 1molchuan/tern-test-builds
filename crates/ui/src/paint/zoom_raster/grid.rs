@@ -3,8 +3,8 @@ use std::ops::Range;
 use crate::gfx::Rect;
 
 const OVERVIEW_LIMIT: u32 = 1536;
-// Keep each refinement small: a tile of a filtered SVG can need hundreds of
-// intermediate passes, and its GPU submission shares the display's queue.
+// Bound each submission even on devices where tile and display work share a
+// queue.
 const TILE_CORE: u32 = 256;
 // Even the largest full-image raster coordinates still have subpixel precision
 // in f32.
@@ -29,7 +29,7 @@ impl Tile {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Grid {
 	base:   [u32; 2],
 	core:   u32,

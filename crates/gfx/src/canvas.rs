@@ -607,7 +607,7 @@ pub struct Canvas {
 	/// The uploaded frame streams and whether the last upload is still held
 	/// whole.
 	stream:              UploadState,
-	device:              gpu::Device,
+	pub(crate) device:   gpu::Device,
 	/// Counters of the last plan (and, for the root, the frame's phases).
 	pub(crate) timings:  crate::FrameTimings,
 	/// What replaying the last plan takes ([`Self::replay_plan`]).
@@ -1018,7 +1018,7 @@ impl Canvas {
 	/// A canvas with nothing drawn and no frame streams yet.
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		Self {
-			frame: FrameState {
+			frame:    FrameState {
 				frame_target: None,
 				frame_key:    [0; 4],
 				frame_dims:   [0; 2],
@@ -1026,7 +1026,7 @@ impl Canvas {
 				frame_at:     [0; 2],
 				shift:        None,
 			},
-			damage: DamageState {
+			damage:   DamageState {
 				tiles:          Vec::new(),
 				tile_scratch:   Vec::new(),
 				pending_tiles:  None,
@@ -1046,7 +1046,7 @@ impl Canvas {
 				blend_scratch: None,
 				hold:          0,
 			},
-			bufs: PlanBuffers {
+			bufs:     PlanBuffers {
 				prims: Vec::new(),
 				prim_count: 0,
 				runs: crate::plan::GlyphRuns::default(),
@@ -1064,7 +1064,7 @@ impl Canvas {
 				missing: 0,
 				senses: Vec::new(),
 			},
-			targets: TargetPool {
+			targets:  TargetPool {
 				retired:      Vec::new(),
 				frame_spare:  None,
 				pool:         Vec::new(),
@@ -1074,7 +1074,7 @@ impl Canvas {
 				copy_params:  0,
 				sense:        None,
 			},
-			caches: LayerCaches {
+			caches:   LayerCaches {
 				path_tiles:       crate::path::TileCache::default(),
 				path_memo:        crate::path::PathMemo::default(),
 				cache:            HashMap::default(),
@@ -1085,12 +1085,11 @@ impl Canvas {
 				glyph_scratch:    HashMap::default(),
 				prepared:         None,
 			},
-			stream: UploadState::default(),
-			#[cfg(feature = "custom-gpu")]
-			device: device.clone(),
-			timings: crate::FrameTimings::default(),
-			replay: crate::plan::Replay::default(),
-			leaves: crate::plan::Leaves::default(),
+			stream:   UploadState::default(),
+			device:   device.clone(),
+			timings:  crate::FrameTimings::default(),
+			replay:   crate::plan::Replay::default(),
+			leaves:   crate::plan::Leaves::default(),
 		}
 	}
 

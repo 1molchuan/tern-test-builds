@@ -364,7 +364,28 @@ pub struct ImageEntry {
 	pub version: u64,
 }
 
+/// Premultiplied GPU pixels and their sampling binding, not yet registered with
+/// a renderer.
+///
+/// Move this between renderers on the same logical device
+/// after the producing queue completes; [`Renderer::adopt_image`] needs no
+/// GPU upload, copy, or binding creation.
+#[derive(Debug)]
+pub struct PreparedImage {
+	// The fault log is unique to an open device, shared by all its queues.
+	// Keep it (not the worker queue) to reject foreign or failed captures.
+	device: Arc<gpu::Faults>,
+	mark:   u64,
+	entry:  ImageEntry,
+}
+
 impl ImageEntry {
+	/// A sampled render result and its already-created binding.
+	const fn rendered(texture: gpu::Texture, bind: gpu::Bindings) -> Self {
+		let size = texture.size();
+		Self { texture, bind, a8: false, size, format: TARGET_FORMAT, mips: 1, version: 0 }
+	}
+
 	/// Texel bytes.
 	fn bytes(&self) -> u64 {
 		let [mut w, mut h] = self.size;
@@ -1796,11 +1817,8 @@ impl Shared {
 		if mips > 1 {
 			crate::image::upload_mips(&gpu.device, &entry.texture, size, image_format, &bytes);
 		}
-		let id = self.next_image;
-		self.next_image += 1;
-		self.images.insert(id, entry);
 		self.image_epoch = self.image_epoch.wrapping_add(1);
-		ImageId(id)
+		self.insert_image(entry)
 	}
 
 	/// [`Renderer::update_image`].
@@ -1848,27 +1866,12 @@ impl Shared {
 		self.image_epoch = self.image_epoch.wrapping_add(1);
 	}
 
-	/// Registers `texture` (a `size` [`TARGET_FORMAT`] texture) as an image;
-	/// returns its id.
-	fn insert_texture(
-		&mut self,
-		device: &gpu::Device,
-		texture: gpu::Texture,
-		size: [u32; 2],
-	) -> u64 {
-		let bind = self.pipes.texture_bind(device, &texture);
+	/// Assigns the bound image its id in this renderer's namespace.
+	fn insert_image(&mut self, entry: ImageEntry) -> ImageId {
 		let id = self.next_image;
 		self.next_image += 1;
-		self.images.insert(id, ImageEntry {
-			texture,
-			bind,
-			a8: false,
-			size,
-			format: TARGET_FORMAT,
-			mips: 1,
-			version: 0,
-		});
-		id
+		self.images.insert(id, entry);
+		ImageId(id)
 	}
 
 	/// Inserts a `size` image that a GPU render draws into (a render node's
@@ -1883,7 +1886,8 @@ impl Shared {
 			[w, h],
 			Uses::TARGET | Uses::SAMPLED | Uses::COPY_DST,
 		));
-		self.insert_texture(device, texture, [w, h])
+		let bind = self.pipes.texture_bind(device, &texture);
+		self.insert_image(ImageEntry::rendered(texture, bind)).0
 	}
 
 	/// Releases dead sources and superseded scale/viewport variants. The
@@ -1963,9 +1967,7 @@ impl Shared {
 			.device
 			.iosurface_texture("stencil external image", surface.get(), size);
 		let bind = self.pipes.texture_bind(&gpu.device, &texture);
-		let id = self.next_image;
-		self.next_image += 1;
-		self.images.insert(id, ImageEntry {
+		let id = self.insert_image(ImageEntry {
 			texture,
 			bind,
 			a8: false,
@@ -1974,9 +1976,9 @@ impl Shared {
 			mips: 1,
 			version: 0,
 		});
-		self.externals.import(id, surface, release);
+		self.externals.import(id.0, surface, release);
 		self.image_epoch = self.image_epoch.wrapping_add(1);
-		ImageId(id)
+		id
 	}
 }
 
@@ -2163,6 +2165,17 @@ impl Renderer {
 	/// MSAA samples per pixel of drawing passes (1 without MSAA).
 	pub fn samples(&self) -> u32 {
 		self.sh.pipes.passes().samples
+	}
+
+	/// Settings to reproduce this renderer's shape edges on an offscreen
+	/// worker. Presentation and cache policies stay at their defaults.
+	#[must_use]
+	pub fn raster_options(&self) -> RenderOptions {
+		RenderOptions {
+			antialias: self.sh.pixel_edge != HARD_EDGE,
+			msaa: self.samples(),
+			..RenderOptions::default()
+		}
 	}
 
 	/// Collects GPU times of frames that finished since the last frame (after
@@ -3399,33 +3412,92 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> ImageId {
-		let w = width_px.clamp(1, self.sh.max_dim);
-		let h = height_px.clamp(1, self.sh.max_dim);
-		let _span = tracing::trace_span!("render_to_texture", width = w, height = h).entered();
-		let Some((mut commands, i, rendered)) =
-			self.side_render(gpu, scene, glyphs, [w, h], scale, clear)
-		else {
-			return ImageId(0);
-		};
-		let texture = gpu.device.texture(&TextureDesc::new(
-			"stencil captured frame",
-			TARGET_FORMAT,
-			[w, h],
-			Uses::SAMPLED | Uses::COPY_DST,
-		));
-		if let Some(frame) = self.scratch[i].canvas.frame_texture() {
-			commands.copy(&TextureCopy {
-				src:       frame,
-				src_at:    [0, 0],
-				dst:       &texture,
-				dst_at:    [0, 0],
-				size:      [w, h],
-				layers:    1,
-				dst_layer: 0,
-			});
+		let size = [width_px, height_px].map(|side| side.clamp(1, self.sh.max_dim));
+		self
+			.prepare_image(gpu, scene, glyphs, size, scale, clear)
+			.map_or(ImageId(0), |image| shared_mut(&mut self.sh).insert_image(image.entry))
+	}
+
+	/// Renders `scene` into a transferable, premultiplied GPU image of exactly
+	/// `size` device pixels. Returns `None` for an unsupported size, a failed
+	/// capture, or a device other than the one this renderer was built on.
+	///
+	/// Submission does not wait. Before passing the image to a renderer on
+	/// another queue, finish the submitted work on the worker (asynchronously
+	/// on the web). On GPU failure discard the image and reset the producing
+	/// renderer's caches, as after a failed window frame.
+	pub fn prepare_image(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		size: [u32; 2],
+		scale: f32,
+		clear: Rgba,
+	) -> Option<PreparedImage> {
+		if !self.root.device.same_device(&gpu.device)
+			|| !size
+				.into_iter()
+				.all(|side| (1..=self.sh.max_dim).contains(&side))
+			|| gpu.lost()
+		{
+			return None;
 		}
+		let [w, h] = size;
+		let _span = tracing::trace_span!("render_to_texture", width = w, height = h).entered();
+		let faults = gpu.device.faults();
+		let mark = faults.mark();
+		let (mut commands, i, rendered) = self.side_render(gpu, scene, glyphs, size, scale, clear)?;
+		let entry = self.scratch[i]
+			.canvas
+			.frame_texture()
+			.filter(|frame| !frame.is_void())
+			.and_then(|frame| {
+				let texture = gpu.device.texture(&TextureDesc::new(
+					"stencil captured frame",
+					TARGET_FORMAT,
+					size,
+					Uses::SAMPLED | Uses::COPY_DST,
+				));
+				let bind = self.sh.pipes.texture_bind(&gpu.device, &texture);
+				if bind.is_void() {
+					return None;
+				}
+				commands.copy(&TextureCopy {
+					src: frame,
+					src_at: [0, 0],
+					dst: &texture,
+					dst_at: [0, 0],
+					size,
+					layers: 1,
+					dst_layer: 0,
+				});
+				Some(ImageEntry::rendered(texture, bind))
+			});
 		self.submit_side_render(gpu, commands, i, rendered);
-		ImageId(shared_mut(&mut self.sh).insert_texture(&gpu.device, texture, [w, h]))
+		let entry = entry?;
+		(faults.mark() == mark && !gpu.lost()).then(|| PreparedImage {
+			device: Arc::clone(faults),
+			mark,
+			entry,
+		})
+	}
+
+	/// Registers a completed [`PreparedImage`] in this renderer and returns
+	/// its lifetime lease. Does not submit, wait for, copy, or bind GPU work.
+	/// Images of another logical device, or captures whose device reported a
+	/// fault before adoption, are rejected rather than showing stale pixels.
+	pub fn adopt_image(&mut self, gpu: &Gpu, image: PreparedImage) -> Option<ImageLease> {
+		if !self.root.device.same_device(&gpu.device)
+			|| !Arc::ptr_eq(&image.device, gpu.device.faults())
+			|| image.device.mark() != image.mark
+			|| gpu.lost()
+		{
+			return None;
+		}
+		let sh = shared_mut(&mut self.sh);
+		let id = sh.insert_image(image.entry);
+		Some(sh.retire_image_on_drop(id))
 	}
 
 	/// Renders `scene` into a `width_px x height_px` offscreen image and reads

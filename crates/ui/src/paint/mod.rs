@@ -73,7 +73,6 @@ pub(crate) mod text;
 mod url_image;
 pub(crate) mod vibrancy;
 mod zoom_raster;
-
 use std::{
 	cell::{Cell, OnceCell, Ref, RefCell},
 	rc::Rc,
@@ -91,7 +90,6 @@ pub use self::{
 	hit::{Hits, hits},
 	masks::MaskCache,
 	url_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
-	zoom_raster::ZoomRaster,
 };
 pub(crate) use self::{
 	convert::accent,
@@ -649,6 +647,8 @@ const LIST_IDLE_BUILDS: u64 = 120;
 pub struct PaintState {
 	/// Something needs repainting.
 	pub dirty: bool,
+	/// Per-node background SVG work; independent of retained list lifetimes.
+	rasters: zoom_raster::Rasters,
 	/// The last built display list.
 	pub scene: gfx::Scene,
 	/// The window's rounded corners ([`Document::set_window_corners`]).
@@ -983,6 +983,7 @@ impl PaintState {
 			.flatten();
 		self.removed_fragments.extend(fragment.or(parked));
 		self.caches.retained.forget(node);
+		self.rasters.remove(node);
 		self.caches.texts.remove(node);
 		self.caches.svg_paths.get_mut().remove(&node);
 		if !self.caches.raster.is_empty() {
@@ -998,6 +999,7 @@ impl PaintState {
 	/// painted content was replaced; the next build drops their canvases.
 	pub(crate) fn forget_retained(&mut self, node: NodeId) {
 		self.caches.retained.forget(node);
+		self.rasters.remove(node);
 		self.promotion.invalidate();
 	}
 
@@ -1610,6 +1612,7 @@ impl Document {
 /// Flags the painters whose repaint time ([`PaintCx::request_frame_at`]) has
 /// come and asks for a frame at the earliest one still ahead.
 pub(crate) fn wake_due(doc: &mut Document) {
+	zoom_raster::poll(doc);
 	if promote::due(doc) {
 		// A promoted root's demotion is due: the next build demotes it.
 		doc.paint.dirty = true;
@@ -2336,6 +2339,9 @@ fn push_slots(doc: &mut Document, plan: Option<&order::Plan>, renderer: &mut gfx
 /// was and the renderer got the slots' new values.
 pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> bool {
 	let _span = tracing::trace_span!("display_list").entered();
+	// Headless captures can build a scene after workers settle without
+	// advancing the document clock.
+	zoom_raster::poll(doc);
 	let requested = doc.paint.dirty;
 	doc.paint.frame += 1;
 	let frame = doc.paint.frame;
@@ -2438,6 +2444,7 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 	requests.clear();
 	doc.paint.fragment_requests = requests;
 	doc.paint.fragment_results = results;
+	doc.paint.rasters.finish(frame);
 	doc.paint_counts.recorded = doc.paint_counts.recorded.saturating_add(counts.recorded);
 	doc.paint_counts.reused = doc.paint_counts.reused.saturating_add(counts.reused);
 	doc.paint_counts.chunks_recorded = doc

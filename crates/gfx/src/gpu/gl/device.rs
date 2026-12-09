@@ -397,6 +397,10 @@ impl Device<Gl> for GlDevice {
 		(self.shared.features.timer != Timer::None).then(|| GlStopwatch(Arc::new(Watch::new(laps))))
 	}
 
+	fn finish_background(&self) {
+		let _ = self.ask(Msg::Fence);
+	}
+
 	fn wait(&self) {
 		let _ = self.ask(Msg::Wait);
 	}

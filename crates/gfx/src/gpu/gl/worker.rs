@@ -5,6 +5,7 @@
 //! `read_texture`, `wait`, a surface's setup) wait for it, without one.
 
 use std::{
+	collections::VecDeque,
 	ffi::c_void,
 	num::NonZeroU32,
 	path::Path,
@@ -12,7 +13,7 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
-	time::Instant,
+	time::{Duration, Instant},
 };
 
 use glow::HasContext;
@@ -146,6 +147,8 @@ pub enum Msg {
 	Read(Arc<TextureInner>, [u32; 4], flume::Sender<Result<Vec<u8>, Error>>),
 	/// Answer once the GPU ran everything.
 	Wait(flume::Sender<()>),
+	/// Answer once this prefix completed, without stopping the context thread.
+	Fence(flume::Sender<()>),
 	/// Set up a surface.
 	Configure {
 		/// The surface.
@@ -330,6 +333,9 @@ pub struct Worker {
 	gpu_trace:                GpuTrace,
 	queries:                  Vec<glow::NativeQuery>,
 	pending:                  Vec<Pending>,
+	/// Completion waiters in GL command order. Sync objects never leave
+	/// the context thread.
+	fences:                   VecDeque<(glow::NativeFence, flume::Sender<()>)>,
 	pub(super) shadow:        Shadow,
 	/// The driver's vendor, renderer and version strings: what tells its
 	/// program binaries from another driver's.
@@ -448,6 +454,7 @@ impl Worker {
 				gpu_trace: GpuTrace::default(),
 				queries: Vec::new(),
 				pending: Vec::new(),
+				fences: VecDeque::new(),
 				shadow: Shadow::default(),
 				driver,
 			})
@@ -456,7 +463,25 @@ impl Worker {
 
 	/// Takes work until told to stop or every sender is gone.
 	fn serve(mut self, rx: &flume::Receiver<Msg>) {
-		while let Ok(msg) = rx.recv() {
+		let mut poll = Instant::now();
+		loop {
+			let msg = if self.fences.is_empty() {
+				let Ok(msg) = rx.recv() else { break };
+				msg
+			} else {
+				if Instant::now() >= poll {
+					self.poll_fences();
+					poll = Instant::now() + Duration::from_millis(1);
+					continue;
+				}
+				// Wake immediately for foreground work. Even a continuously
+				// busy queue checks the oldest fence on the next poll.
+				match rx.recv_deadline(poll) {
+					Ok(msg) => msg,
+					Err(flume::RecvTimeoutError::Timeout) => continue,
+					Err(flume::RecvTimeoutError::Disconnected) => break,
+				}
+			};
 			if matches!(msg, Msg::Quit) {
 				break;
 			}
@@ -485,7 +510,7 @@ impl Worker {
 			Msg::Configure { reply, .. } => {
 				let _ = reply.send(Err(lost()));
 			},
-			Msg::Wait(reply) => {
+			Msg::Wait(reply) | Msg::Fence(reply) => {
 				let _ = reply.send(());
 			},
 			Msg::DropSurface { surface, reply } => {
@@ -532,6 +557,7 @@ impl Worker {
 			Msg::Read(texture, rect, reply) => {
 				let _ = reply.send(self.read(&texture, rect));
 			},
+			Msg::Fence(reply) => self.fence(reply),
 			Msg::Wait(reply) => {
 				// SAFETY: the context is current on this thread.
 				unsafe { self.gl.finish() };
@@ -551,6 +577,53 @@ impl Worker {
 			},
 			Msg::Delete(gone) => self.delete(gone),
 			Msg::Quit => {},
+		}
+	}
+
+	/// Marks this prefix and hands it to the driver, without waiting.
+	fn fence(&mut self, reply: flume::Sender<()>) {
+		// SAFETY: sync objects are core in both supported GL versions, and
+		// the context is current here.
+		// Native glow wraps even a null glFenceSync result in Ok.
+		match unsafe { self.gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) } {
+			Ok(fence) if !fence.0.is_null() => {
+				// SAFETY: submits the marker even if no more draws follow.
+				unsafe { self.gl.flush() };
+				self.fences.push_back((fence, reply));
+			},
+			_ => {
+				self.check_reset();
+				if !self.shared.lost() {
+					self.check("fencing submitted work");
+					self.lose("cannot fence submitted work");
+				}
+				let _ = reply.send(());
+			},
+		}
+	}
+
+	/// Zero-time probes only: while the GPU runs, the executor keeps taking
+	/// draws, writes, presents and resource creation messages.
+	fn poll_fences(&mut self) {
+		self.check_reset();
+		while let Some(&(fence, _)) = self.fences.front() {
+			// SAFETY: a live sync object on its own context.
+			match unsafe { self.gl.client_wait_sync(fence, 0, 0) } {
+				glow::ALREADY_SIGNALED | glow::CONDITION_SATISFIED => {
+					// SAFETY: no longer in use.
+					unsafe { self.gl.delete_sync(fence) };
+					let (_, reply) = self.fences.pop_front().unwrap();
+					let _ = reply.send(());
+				},
+				glow::TIMEOUT_EXPIRED => return,
+				_ => {
+					self.check_reset();
+					if !self.shared.lost() {
+						self.lose("cannot observe completion of submitted work");
+					}
+					return;
+				},
+			}
 		}
 	}
 
@@ -1324,6 +1397,12 @@ impl Worker {
 			glow::INNOCENT_CONTEXT_RESET => "the GPU was reset by another process's work",
 			_ => "the GPU was reset",
 		};
+		self.lose(reason);
+	}
+
+	/// Refuses further work when the GPU reset or its completion can no
+	/// longer be established. Wake outstanding waiters after publishing loss.
+	fn lose(&mut self, reason: &str) {
 		self.shared.failures.fetch_add(1, Ordering::Relaxed);
 		*self.shared.reason.lock() = Some(reason.to_owned());
 		self.shared.lost.store(true, Ordering::Release);
@@ -1331,6 +1410,11 @@ impl Worker {
 			"error.opengl_context_lost",
 			reason = reason.to_string()
 		)));
+		for (fence, reply) in self.fences.drain(..) {
+			// SAFETY: owned by this context; deletion is ignored after reset.
+			unsafe { self.gl.delete_sync(fence) };
+			let _ = reply.send(());
+		}
 		for pending in self.pending.drain(..) {
 			pending.watch.record(pending.lap, pending.begin, None);
 		}

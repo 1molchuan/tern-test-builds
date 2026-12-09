@@ -10,11 +10,10 @@ use std::{cell::RefCell, hash::Hasher, rc::Rc};
 
 use stencil_color::{PremulRgba8, Rgba};
 use stencil_math::{Size, Vec2};
-use stencil_media::{Look, Svg};
+use stencil_media::Svg;
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
-	paint::ZoomRaster,
 };
 
 use super::{backdrop::Backdrop, camera::Pose};
@@ -66,8 +65,6 @@ pub type Shared = Rc<RefCell<Scene>>;
 pub struct StagePainted {
 	/// The view's scene.
 	scene:  Shared,
-	/// The current SVG's raster, released when the stage stops showing SVG.
-	raster: Option<ZoomRaster>,
 	/// The checkerboard's two tokens, the solid backdrop's (whichever is
 	/// shown) and the pixel grid's.
 	tokens: [VarColor; 4],
@@ -76,7 +73,7 @@ pub struct StagePainted {
 impl StagePainted {
 	/// Painted content drawing `scene`.
 	pub fn new(scene: &Shared) -> Self {
-		Self { scene: Rc::clone(scene), raster: None, tokens: Default::default() }
+		Self { scene: Rc::clone(scene), tokens: Default::default() }
 	}
 }
 
@@ -95,10 +92,7 @@ impl Painted for StagePainted {
 			Backdrop::Light => Under::Solid(color(solid, "--ed-backdrop-light")),
 		};
 		let grid = color(grid, "--ed-grid");
-		if scene.svg.is_none() {
-			self.raster = None;
-		}
-		paint(&scene, under, grid, &mut self.raster, cx);
+		paint(&scene, under, grid, cx);
 	}
 }
 
@@ -124,13 +118,7 @@ fn snap(v: f32, scale: f32) -> f32 {
 }
 
 /// Paints `scene` into the stage over `under`, its pixel grid in `lines`.
-fn paint(
-	scene: &Scene,
-	under: Under,
-	lines: Rgba,
-	raster: &mut Option<ZoomRaster>,
-	cx: &mut PaintCx<'_>,
-) {
+fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
 	let Some(pose) = scene.pose else {
 		return;
 	};
@@ -157,13 +145,7 @@ fn paint(
 		Under::Solid(color) => cx.scene.fill(shown, Radii::ZERO, &gfx::Paint::Solid(color)),
 	}
 	if let Some(svg) = &scene.svg {
-		raster.get_or_insert_default().draw(
-			cx,
-			svg.drawing(),
-			Look::default().current,
-			image,
-			content,
-		);
+		cx.zoom_svg(svg.drawing(), Rgba::BLACK, image, content);
 	} else {
 		let sampling = if scene.nearest {
 			Sampling::Nearest

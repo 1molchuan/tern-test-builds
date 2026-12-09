@@ -190,8 +190,6 @@ pub(super) struct Immediate {
 	/// queries.
 	#[expect(clippy::option_option, reason = "three states: not probed yet, queries, a fence")]
 	fence:               Option<Option<Fence>>,
-	/// Ends [`Self::wait_query`] on drivers without a fence.
-	event:               Option<ID3D11Query>,
 	/// The submissions the GPU may not have run yet, oldest first.
 	submitted:           VecDeque<Submitted>,
 	/// Event queries of submissions the GPU ran, for reuse.
@@ -243,7 +241,6 @@ impl Immediate {
 			readback: None,
 			stamps: Stamps::default(),
 			fence: None,
-			event: None,
 			submitted: VecDeque::with_capacity(BACKLOG + 1),
 			free_events: Vec::new(),
 		}
@@ -872,19 +869,22 @@ impl Immediate {
 				},
 			}
 		}
+		match self.end_event(shared) {
+			Ok(event) => self.submitted.push_back(Submitted::Query(event)),
+			Err(error) => shared.raise("submission query", &error),
+		}
+	}
+
+	/// Marks this prefix with an event that the caller owns until it
+	/// signals. Other submissions and waits cannot overwrite it.
+	fn end_event(&mut self, shared: &Shared) -> windows::core::Result<ID3D11Query> {
 		let event = match self.free_events.pop() {
 			Some(event) => event,
-			None => match stopwatch::query(&shared.device, D3D11_QUERY_EVENT) {
-				Ok(event) => event,
-				Err(error) => {
-					shared.raise("submission query", &error);
-					return;
-				},
-			},
+			None => stopwatch::query(&shared.device, D3D11_QUERY_EVENT)?,
 		};
-		// SAFETY: an event query not in flight.
+		// SAFETY: an event query not in flight on this context.
 		unsafe { self.context.End(&event) };
-		self.submitted.push_back(Submitted::Query(event));
+		Ok(event)
 	}
 
 	/// Whether the GPU ran `submitted`, or can no longer tell (a lost
@@ -936,44 +936,52 @@ impl Immediate {
 	}
 
 	/// Reads timestamps ready now, without flushing pending work.
-	pub(super) fn poll_stamps(&mut self) {
-		self.stamps.poll(&self.context);
+	pub(super) fn poll_stamps(&mut self, shared: &Shared) {
+		if shared.gone() {
+			self.stamps.fail();
+		} else {
+			self.stamps.poll(&self.context);
+		}
 	}
 
 	/// Waits with an event query on drivers without a fence.
-	pub(super) fn wait_query(&mut self, shared: &Shared) {
-		let event = match &self.event {
-			Some(event) => event.clone(),
-			None => match stopwatch::query(&shared.device, D3D11_QUERY_EVENT) {
-				Ok(event) => self.event.insert(event).clone(),
-				Err(error) => {
-					shared.raise("wait", &error);
-					return;
-				},
+	pub(super) fn wait_query(mut guard: parking_lot::MutexGuard<'_, Self>, shared: &Shared) {
+		let event = match guard.end_event(shared) {
+			Ok(event) => event,
+			Err(error) => {
+				guard.stamps.fail();
+				drop(guard);
+				shared.wait_failed(&error);
+				return;
 			},
 		};
-		// SAFETY: an event query, not in flight. Flush once so that
-		// GetData need not try to submit pending work on every poll.
-		unsafe {
-			self.context.End(&event);
-			self.context.Flush();
-		}
-		let mut spins = 0_u32;
+		// SAFETY: flush once, under the context lock, so the marker reaches
+		// the GPU even if the foreground has no more work.
+		unsafe { guard.context.Flush() };
 		loop {
-			match stopwatch::result::<BOOL>(&self.context, &event) {
-				Ok(Some(_)) => break,
-				Ok(None) if spins < 64 => {
-					spins += 1;
-					std::thread::yield_now();
+			match stopwatch::result::<BOOL>(&guard.context, &event) {
+				Ok(Some(_)) => {
+					guard.free_events.push(event);
+					guard.poll_stamps(shared);
+					return;
 				},
-				Ok(None) => std::thread::sleep(Duration::from_micros(250)),
+				Ok(None) => {
+					parking_lot::MutexGuard::unlocked(&mut guard, || {
+						std::thread::sleep(Duration::from_micros(250));
+					});
+					if shared.gone() {
+						guard.stamps.fail();
+						return;
+					}
+				},
 				Err(error) => {
-					shared.raise("wait", &error);
-					break;
+					guard.stamps.fail();
+					drop(guard);
+					shared.wait_failed(&error);
+					return;
 				},
 			}
 		}
-		self.poll_stamps();
 	}
 }
 

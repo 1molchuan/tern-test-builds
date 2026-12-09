@@ -13,6 +13,7 @@ use slotmap::SlotMap;
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 use stencil_svg::eval::Element as SvgElement;
+use stencil_thread::Later;
 
 use crate::{
 	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
@@ -858,6 +859,8 @@ pub struct Document {
 	/// Backdrop sensing: where sensing layers' statistics arrive
 	/// ([`crate::sense`]).
 	pub(crate) senses: crate::sense::Senses,
+	/// The driver's wake for worker results; it may attach after work starts.
+	pub(crate) work_wake: Later,
 	/// The earliest frame explicitly requested, by the app or the engine.
 	pub(crate) wake: Option<f64>,
 	/// Those requests that may need app work, each until its time comes: an
@@ -1074,6 +1077,7 @@ impl Document {
 			now: 0.0,
 			frames: 0,
 			senses: crate::sense::Senses::default(),
+			work_wake: Later::default(),
 			wake: None,
 			app_wakes: SmallVec::new(),
 			occluded: false,

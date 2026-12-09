@@ -55,7 +55,7 @@ use parking_lot::Mutex;
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
-use stencil_thread::{Later, Wake};
+use stencil_thread::Wake;
 use web_time::Instant;
 
 use crate::{
@@ -110,13 +110,11 @@ impl Reading {
 	}
 }
 
-/// A document's backdrop sensing: where its layers' statistics arrive
-/// (made on the first sensing paint) and the wake that tells it they did.
+/// Where the document's layer statistics arrive, made on its first sensing
+/// paint.
 #[derive(Default)]
 pub(crate) struct Senses {
-	hub:  OnceCell<Rc<Hub>>,
-	/// Set to the driver's work wake ([`crate::Ui::set_work_wake`]).
-	wake: Later,
+	hub: OnceCell<Rc<Hub>>,
 }
 
 impl std::fmt::Debug for Senses {
@@ -128,16 +126,11 @@ impl std::fmt::Debug for Senses {
 }
 
 impl Senses {
-	/// Wakes the document with `wake` when statistics arrive.
-	pub(crate) fn set_wake(&self, wake: Wake) {
-		self.wake.set(wake);
-	}
-
 	/// The sink this document's layers sense into.
-	fn sink(&self) -> &gfx::SenseSink {
+	fn sink(&self, doc: &Document) -> &gfx::SenseSink {
 		&self
 			.hub
-			.get_or_init(|| Hub::new(Wake::Later(self.wake.clone())))
+			.get_or_init(|| Hub::new(Wake::Later(doc.work_wake.clone())))
 			.sink
 	}
 }
@@ -258,7 +251,7 @@ fn id_of(node: NodeId) -> u64 {
 
 /// The sense request of an element styled `style`, for its layer.
 pub(crate) fn request(doc: &Document, node: NodeId, style: &ComputedStyle) -> Option<gfx::Sense> {
-	senses(style).then(|| gfx::Sense { id: id_of(node), sink: doc.senses.sink().clone() })
+	senses(style).then(|| gfx::Sense { id: id_of(node), sink: doc.senses.sink(doc).clone() })
 }
 
 /// Whether `style` senses its backdrop.

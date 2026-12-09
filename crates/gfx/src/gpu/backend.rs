@@ -234,6 +234,24 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// timestamps ([`Caps::timestamps`]).
 	fn stopwatch(&self, laps: u32) -> Option<B::Stopwatch>;
 
+	/// A queue handle for a background worker, on the same logical device.
+	/// Its resources and bindings are interchangeable with the original's.
+	/// Called on the worker; `None` uses the caller's existing queue.
+	#[cfg(native)]
+	fn background(&self) -> Option<Self>
+	where
+		Self: Sized,
+	{
+		None
+	}
+
+	/// Waits for the worker's submissions through this point. A shared
+	/// queue must let foreground threads submit while the GPU runs.
+	#[cfg(native)]
+	fn finish_background(&self) {
+		self.wait();
+	}
+
 	/// Blocks until the GPU ran everything submitted; every stopwatch lap
 	/// that work stamped answers [`Lap::Done`] or [`Lap::Lost`] from then
 	/// on.

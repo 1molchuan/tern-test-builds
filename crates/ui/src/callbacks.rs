@@ -6,7 +6,7 @@
 //! [`crate::Document::update`].
 
 use stencil_hash::HashMap;
-use stencil_thread::{Later, Wake};
+use stencil_thread::Wake;
 
 use crate::{Ui, anim::AnimId};
 
@@ -41,8 +41,6 @@ pub(crate) struct Callbacks<A> {
 	timers:   Vec<(f64, u64, Callback<A>)>,
 	/// Results to apply on a frame without scheduling frames while they run.
 	work:     Vec<WorkCallback<A>>,
-	/// Wakes this document when those results arrive.
-	wake:     Wake,
 	/// Callbacks waiting for WAAPI animations to finish.
 	finish:   HashMap<AnimId, Vec<Callback<A>>>,
 	/// Changes waiting for an extension's frame capture
@@ -60,7 +58,6 @@ impl<A> Default for Callbacks<A> {
 		Self {
 			timers: Vec::new(),
 			work: Vec::new(),
-			wake: Wake::Noop,
 			finish: HashMap::default(),
 			captured: Vec::new(),
 			#[cfg(feature = "capture")]
@@ -73,20 +70,12 @@ impl<A> Default for Callbacks<A> {
 impl<A: 'static> Ui<A> {
 	/// Installs the driver's wake for callbacks that wait for worker results.
 	pub fn set_work_wake(&mut self, wake: Wake) {
-		self.doc.senses.set_wake(wake.clone());
-		if let Wake::Later(later) = &self.callbacks.wake {
-			later.set(wake);
-		} else {
-			self.callbacks.wake = wake;
-		}
+		self.doc.work_wake.set(wake);
 	}
 
 	/// Wakes this document for a frame when work arrives from another thread.
-	pub fn work_wake(&mut self) -> Wake {
-		if matches!(self.callbacks.wake, Wake::Noop) {
-			self.callbacks.wake = Wake::Later(Later::default());
-		}
-		self.callbacks.wake.clone()
+	pub fn work_wake(&self) -> Wake {
+		Wake::Later(self.doc.work_wake.clone())
 	}
 
 	/// Tries `f` on app frames until it returns `true`. The worker must wake

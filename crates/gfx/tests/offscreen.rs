@@ -87,6 +87,51 @@ fn metal_uploads_precede_recorders_even_when_recorded_in_reverse() {
 }
 
 #[test]
+fn background_capture_transfers_premultiplied_pixels_but_not_across_devices() {
+	use stencil_thread::{Builder, Qos};
+
+	let gpu = Gpu::new().expect("GPU device");
+	let geometry = AtlasGeometry { page: 16, mono_pages: 1, color_pages: 1 };
+	let mut receiver = Renderer::with_atlas_geometry(&gpu, geometry);
+	let producer = gpu.clone();
+	let [local, foreign_device, foreign_renderer] = Builder::new("capture-test", Qos::Background)
+		.spawn(move || {
+			let lane = producer.background();
+			let mut worker = Renderer::with_atlas_geometry(&lane, geometry);
+			let mut scene = Scene::new();
+			scene.fill(Rect::new(0.0, 0.0, 4.0, 8.0), Radii::ZERO, &Paint::Solid(RED.with_alpha(0.5)));
+			std::array::from_fn(|_| {
+				let image = worker
+					.prepare_image(&lane, &scene, &mut Blocks, [8, 8], 1.0, Rgba::TRANSPARENT)
+					.expect("captured tile");
+				lane.device.finish_background();
+				image
+			})
+		})
+		.unwrap()
+		.join()
+		.unwrap();
+	let lease = receiver
+		.adopt_image(&gpu, local)
+		.expect("same logical device");
+	let mut scene = Scene::new();
+	scene.image(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, lease.id(), 1.0, Sampling::Nearest);
+	let pixels = receiver
+		.render_to_premul_rgba(&gpu, &scene, &mut Blocks, [8, 8], 1.0, Rgba::TRANSPARENT)
+		.unwrap();
+	let [r, g, b, a] = pixels[4 * 8 + 2].0;
+	assert!((127..=128).contains(&a) && [r, g, b] == [a, 0, 0], "{r} {g} {b} {a}");
+	assert_eq!(pixels[4 * 8 + 6].0, [0; 4]);
+
+	let other = Gpu::new().expect("second logical device");
+	let mut foreign = Renderer::with_atlas_geometry(&other, geometry);
+	assert!(foreign.adopt_image(&other, foreign_device).is_none());
+	// Passing the sender's GPU must not bypass the receiving renderer's
+	// identity.
+	assert!(foreign.adopt_image(&gpu, foreign_renderer).is_none());
+}
+
+#[test]
 fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
 	struct Mixed;
 	impl GlyphSource for Mixed {
