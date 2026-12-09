@@ -20,6 +20,10 @@ versions (`src/changelog.rs`).
 - Select several files in a git file list (Changes, a commit's files, Review changes) with ⇧-click, ⌘-click (Ctrl-click) or ⇧↑/⇧↓, then stage, unstage, discard, check or mark them reviewed together from a row's buttons, keys or right-click menu
 - Browser blocks of another computer's panes can open this computer's `localhost` instead of that computer's (Settings › Hosts › Browser blocks › Remote panes reach localhost on)
 
+#### omp & agent chats
+
+- **Antigravity in Tern's chat**: with Open agent commands as ACP chats on, typing `agy` opens Google's Antigravity CLI in Tern's chat, as `claude`, `codex` and `copilot` do
+
 #### Tabs
 
 - Resizable side tabs (Settings › Appearance › Resizable side tabs): turn on to drag the side tab bar's right edge to resize it, double-click to reset, or drag past its minimum to hide it

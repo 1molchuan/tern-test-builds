@@ -34,10 +34,11 @@ session in a new tab (`omp --resume`).
 ### Other agents (ACP)
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
-typing `claude`, `codex` or `copilot` in a new Tern shell opens that agent
-in Tern's chat over ACP; `command claude` runs its own interface. Settings
-› Agents › Custom agents adds any command that speaks ACP over stdio, and
-Settings › Agents › MCP servers gives agents in Tern's chat more tools.
+typing `claude`, `codex`, `copilot` or `agy` (Antigravity) in a new Tern
+shell opens that agent in Tern's chat over ACP; `command claude` runs its
+own interface. Settings › Agents › Custom agents adds any command that
+speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
+Tern's chat more tools.
 
 ### When an agent needs you
 

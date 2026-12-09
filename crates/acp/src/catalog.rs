@@ -148,6 +148,13 @@ pub const BUILTINS: &[Builtin] = &[
 		registry: "github-copilot-cli",
 		icon:     None,
 	},
+	Builtin {
+		id:       "agy",
+		name:     "Antigravity",
+		launch:   BuiltinLaunch::Native(&["acp"]),
+		registry: "antigravity-acp",
+		icon:     None,
+	},
 ];
 
 impl Builtin {

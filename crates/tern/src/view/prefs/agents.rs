@@ -367,7 +367,7 @@ fn acp_chats(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.open_agent_commands_as_acp_chats"),
-		&stencil_i18n::tr!("prefs.agents.typing_claude_codex_or_copilot_in_a"),
+		&stencil_i18n::tr!("prefs.agents.typing_claude_codex_copilot_or_agy_in_a"),
 		|s| s.agents.opens_chats(),
 		|s, v| s.agents.auto_acp = Some(v),
 	);

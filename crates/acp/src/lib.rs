@@ -1,12 +1,12 @@
 //! A UI-free Agent Client Protocol (ACP) client.
 //!
-//! ACP agents (Claude Code and Codex through their adapters, Copilot, the
-//! user's own) run as child processes that speak JSON-RPC, one JSON object
-//! per line, over stdin and stdout. [`Client::spawn`] starts one;
-//! [`Client::request`] and [`Client::notify`] talk to it; and
-//! [`Client::poll`], called whenever the [`Wake`] fires, turns what it said
-//! into [`Event`]s while serving its file and terminal requests itself
-//! ([`host`]).
+//! ACP agents (Claude Code and Codex through their adapters, Copilot and
+//! Antigravity themselves, the user's own) run as child processes that speak
+//! JSON-RPC, one JSON object per line, over stdin and stdout.
+//! [`Client::spawn`] starts one; [`Client::request`] and [`Client::notify`]
+//! talk to it; and [`Client::poll`], called whenever the [`Wake`] fires,
+//! turns what it said into [`Event`]s while serving its file and terminal
+//! requests itself ([`host`]).
 //!
 //! A chat goes `initialize` (protocol version and capabilities) →
 //! `session/new` (or `session/load` / `session/resume`) → `session/prompt`,
