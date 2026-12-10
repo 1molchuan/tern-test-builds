@@ -43,7 +43,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				.iter()
 				.filter_map(serde_json::Value::as_str)
 				.collect();
-			ui.clear_children(m.el);
 			// A phone has no keys to press: a keycap that is a button (omp's
 			// Send) shows what it does, one that only names a key hides.
 			let tap = p.obj("actions").and_then(|a| a.str("click")).is_some();
@@ -58,6 +57,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				};
 				set_icon(ui, m.el, Some(icon));
 			} else {
+				ui.clear_children(m.el);
 				Kbds::default().named_keys(&keys).mount_into(ui, m.el);
 			}
 			if p.str("aria").is_none() {
@@ -84,6 +84,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			set_icon(ui, m.el, icon);
 			if p.str("aria").is_none() {
 				ui.set_attr(m.el, "aria-hidden", "true");
+			} else {
+				ui.remove_attr(m.el, "aria-hidden");
 			}
 		},
 		_ => {},
@@ -91,8 +93,28 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// Replaces `holder`'s children with `icon` (decorative), or empties it.
+/// When it already holds just an icon, keep its element and, for the same
+/// glyph, its painter as well.
 pub fn set_icon<A: 'static>(ui: &mut Ui<A>, holder: NodeId, icon: Option<Icon>) {
-	ui.clear_children(holder);
+	type IconHandle = <Icon as Component<()>>::Handle;
+	if let Some(icon) = icon
+		&& let &[svg] = ui.children(holder)
+	{
+		let handle = IconHandle { root: svg };
+		if let Some(current) = handle.current(ui) {
+			if current != icon.any() {
+				handle.show(ui, icon);
+				fit_icon(ui, svg);
+			} else if !ui.has_class(svg, "ico") {
+				fit_icon(ui, svg);
+			}
+			ui.set_attr(svg, "aria-hidden", "true");
+			return;
+		}
+	}
+	if !ui.children(holder).is_empty() {
+		ui.clear_children(holder);
+	}
 	if let Some(icon) = icon {
 		append_icon(ui, holder, icon);
 	}
@@ -105,11 +127,51 @@ pub fn set_icon<A: 'static>(ui: &mut Ui<A>, holder: NodeId, icon: Option<Icon>) 
 /// rule fits it like any icon instead of letting it spill over the text.
 pub fn append_icon<A: 'static>(ui: &mut Ui<A>, parent: NodeId, icon: Icon) -> NodeId {
 	let svg = Component::<A>::mount(icon, ui, parent).root;
-	if !ui.has_class(svg, "ico") {
-		ui.add_class(svg, "ico");
-		ui.add_class(svg, "logo");
-		ui.style(svg).clear(Property::Width).clear(Property::Height);
-	}
+	fit_icon(ui, svg);
 	ui.set_attr(svg, "aria-hidden", "true");
 	svg
+}
+
+/// Apply the surface slot's sizing after `IconHandle::show` (also during
+/// mount), where `.ico` tells a glyph from a viewBox-sized mark.
+fn fit_icon<A: 'static>(ui: &mut Ui<A>, svg: NodeId) {
+	let logo = !ui.has_class(svg, "ico");
+	ui.toggle_class(svg, "logo", logo);
+	if logo {
+		ui.add_class(svg, "ico");
+		ui.style(svg).clear(Property::Width).clear(Property::Height);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn swapping_a_glyph_and_a_logo_keeps_the_slot_size_and_decorative_svg() {
+		let mut ui = Ui::<()>::new();
+		assert!(
+			ui.add_sheet("slot.css", ".ico { display: block; width: 12px; height: 12px }")
+				.is_empty()
+		);
+		ui.set_viewport(100.0, 100.0, 1.0);
+		let holder = ui.body();
+		set_icon(&mut ui, holder, Some(Icon::Folder));
+		let svg = ui.children(holder)[0];
+		for icon in [Icon::ProviderAnthropic, Icon::ProviderAnthropic, Icon::File] {
+			set_icon(&mut ui, holder, Some(icon));
+			ui.flush();
+			assert_eq!(ui.children(holder), &[svg]);
+			assert_eq!(ui.has_class(svg, "logo"), icon == Icon::ProviderAnthropic);
+			assert_eq!([ui.box_size(svg).w, ui.box_size(svg).h], [12.0, 12.0]);
+			assert_eq!(
+				ui.attr(svg, "aria-hidden")
+					.and_then(|a| a.text())
+					.as_deref(),
+				Some("true")
+			);
+		}
+		set_icon(&mut ui, holder, None);
+		assert!(ui.children(holder).is_empty());
+	}
 }

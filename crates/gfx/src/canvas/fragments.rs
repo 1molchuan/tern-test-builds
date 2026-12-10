@@ -1184,6 +1184,16 @@ impl Hoisting<'_> {
 					let hoisted = self.walk(&frag.scene, Some((id, around)), at, inside);
 					self.stack.pop();
 					if !hoisted {
+						// A handful of blits can dissolve a whole parent canvas.
+						// The present pass draws each separately, though: keep a
+						// long run of one texture in its parent, where it instances.
+						if self
+							.pieces
+							.last_chunk::<4>()
+							.is_some_and(|run| run.iter().all(|p| p.id == id))
+						{
+							return false;
+						}
 						self.pieces.push(Piece { id, at, clip: around });
 					}
 				},

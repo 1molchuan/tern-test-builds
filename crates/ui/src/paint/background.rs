@@ -672,6 +672,7 @@ fn paint_source(
 		content: tile,
 		style,
 		scale: e.scale,
+		raster_offset: e.offset,
 		now: e.now,
 		doc: e.doc,
 		fonts: &mut *e.fonts,

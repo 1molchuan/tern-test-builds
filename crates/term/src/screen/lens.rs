@@ -95,10 +95,23 @@ impl Capture {
 	/// Hands the rows the scratch screen scrolled off to the lens.
 	fn drain_history(&mut self) {
 		let (lens, printed) = (&mut self.lens, &mut self.printed);
-		drain_history(&mut self.scratch, &mut self.line, &mut |line| {
+		let mut emit = |line: &OutputLine| {
 			*printed |= !line.text.is_empty();
 			lens.line(line);
-		});
+		};
+		// In the streaming case the previous callback drained the history:
+		// a newline just retired one row. Keep its storage for the next one.
+		// A bulk replay (e.g. on resume) still drains packed pages by move.
+		let history = &mut self.scratch.scroll.history;
+		match history.len() {
+			0 => {},
+			1 => {
+				let row = history.pop_front().expect("one retired row");
+				push_row(&self.scratch, &mut self.line, &row, &mut emit);
+				self.scratch.scroll.history.recycle(row);
+			},
+			_ => drain_history(&mut self.scratch, &mut self.line, &mut emit),
+		}
 	}
 
 	/// Hands every remaining row to the lens.

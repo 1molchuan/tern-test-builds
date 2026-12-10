@@ -2,7 +2,8 @@
 //! `stat`/`file` and `which`-likes, read from their terminal output.
 
 use std::{
-	collections::{BTreeMap, BTreeSet},
+	collections::{BTreeMap, BTreeSet, HashMap},
+	ffi::OsStr,
 	ops::Range,
 	path::{Path, PathBuf},
 };
@@ -285,11 +286,11 @@ impl Kind {
 /// cyan (GNU) or plain magenta (BSD) links, bold green (GNU) or plain red
 /// (BSD) executables.
 fn pen_kind(line: &OutputLine, at: usize) -> Option<Kind> {
-	let pen = line
-		.styles
-		.iter()
-		.find(|(r, _)| r.contains(&at))
-		.map(|(_, p)| p)?;
+	let i = line.styles.partition_point(|(range, _)| range.end <= at);
+	let (range, pen) = line.styles.get(i)?;
+	if range.start > at {
+		return None;
+	}
 	let bold = pen.attrs.contains(Attrs::BOLD);
 	match pen.fg {
 		Color::Indexed(4 | 12) => Some(Kind::Dir),
@@ -542,17 +543,26 @@ struct Glyph {
 /// name one space after it. A row whose quotes don't close is read with
 /// quotes as plain characters.
 fn layout(text: &str) -> Vec<Glyph> {
-	let mut col = 0;
-	let mut out = Vec::with_capacity(text.len());
-	for (b, cluster) in xutf::grapheme_indices_str(text) {
-		let w = xutf::width_str(cluster);
-		if let Some(c) = cluster.chars().next()
-			&& w > 0
-		{
-			out.push((col, b, c));
-			col += w;
+	let out = if text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+		text
+			.bytes()
+			.enumerate()
+			.map(|(i, b)| (i, i, char::from(b)))
+			.collect::<Vec<_>>()
+	} else {
+		let mut col = 0;
+		let mut out = Vec::with_capacity(text.len());
+		for (b, cluster) in xutf::grapheme_indices_str(text) {
+			let w = xutf::width_str(cluster);
+			if let Some(c) = cluster.chars().next()
+				&& w > 0
+			{
+				out.push((col, b, c));
+				col += w;
+			}
 		}
-	}
+		out
+	};
 	let mut glyphs =
 		words_of(&out, true).unwrap_or_else(|| words_of(&out, false).unwrap_or_default());
 	for k in 2..glyphs.len() {
@@ -601,15 +611,15 @@ fn words_of(chars: &[(usize, usize, char)], quotes: bool) -> Option<Vec<Glyph>> 
 	quote.is_none().then_some(out)
 }
 
-/// Where a cell starting at column `c` begins in `row`: its byte and the
+/// Where a cell starting at column `c` begins in `row`: its glyph index and the
 /// blank columns before it. With `quoted` a cell may start one column later
 /// (GNU pads unquoted names by one to align them with quoted ones).
 fn cell_start(row: &[Glyph], c: usize, quoted: bool) -> Option<(usize, usize)> {
 	let at = |c: usize| {
 		let i = row.partition_point(|x| x.col < c);
-		let x = row.get(i).filter(|x| x.col == c && x.start)?;
+		row.get(i).filter(|x| x.col == c && x.start)?;
 		let gap = row[..i].iter().rev().take_while(|x| x.blank).count();
-		Some((x.byte, gap))
+		Some((i, gap))
 	};
 	at(c).or_else(|| {
 		let blank = row
@@ -629,6 +639,14 @@ type Table = Vec<Vec<Option<Range<usize>>>>;
 /// `None` when column starts aren't consistent over the rows or a cell
 /// looks like two names run together.
 fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLine, Range<usize>)>> {
+	// A printable ASCII row without whitespace occupies exactly one cell:
+	// there are no column boundaries to infer or glyph widths to measure.
+	if lines
+		.iter()
+		.all(|l| !l.text.is_empty() && l.text.bytes().all(|b| b.is_ascii_graphic()))
+	{
+		return Some(lines.iter().map(|l| (*l, 0..l.text.len())).collect());
+	}
 	let rows: Vec<_> = lines.iter().map(|l| layout(&l.text)).collect();
 	let quoted = lines.iter().zip(&rows).any(|(l, r)| {
 		r.iter().any(|x| {
@@ -644,11 +662,12 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 		return Some(in_order(lines, &table, across));
 	}
 	let ended = |row: &[Glyph], c: usize| row.last().is_none_or(|x| x.col < c);
-	let mut candidates: Vec<usize> = rows.iter().flat_map(|r| r.iter().map(|x| x.col)).collect();
-	candidates.sort_unstable();
-	candidates.dedup();
-	let starts: Vec<usize> = candidates
-		.into_iter()
+	// Every accepted column must start on the first row (possibly with
+	// GNU's one-cell quoting pad). Other rows can only rule it out.
+	let starts: Vec<usize> = rows[0]
+		.iter()
+		.filter(|g| g.start || (quoted && g.blank))
+		.map(|g| g.col)
 		.filter(|&c| {
 			cell_start(&rows[0], c, quoted).is_some()
 				&& rows
@@ -675,16 +694,16 @@ fn grid<'l>(lines: &[&'l OutputLine], across: bool) -> Option<Vec<(&'l OutputLin
 				cells.push(None);
 				continue;
 			};
-			let end = at[k + 1..]
-				.iter()
-				.flatten()
-				.next()
-				.copied()
-				.unwrap_or(line.text.len());
+			// A missing start means this row ended; the later columns are
+			// missing too. Inspect only this cell for run-together names.
+			let next = at.get(k + 1).copied().flatten().unwrap_or(row.len());
+			let end = row.get(next).map_or(line.text.len(), |g| g.byte);
+			let glyphs = &row[start..next];
+			let start = row[start].byte;
 			let cell = line.text[start..end].trim_end();
-			let run_together = row.array_windows().any(|[a, b, c]| {
-				c.start && a.blank && b.blank && (start + 1..start + cell.len()).contains(&c.byte)
-			});
+			let run_together = glyphs
+				.array_windows()
+				.any(|[a, b, c]| c.start && a.blank && b.blank);
 			if run_together {
 				return None;
 			}
@@ -829,8 +848,12 @@ fn icon(name: &str) -> Node {
 	json!({"k": "icon", "p": {"name": name}})
 }
 
-/// `ls`-like listings: a chip grid (short) or a table (long), a section per
-/// directory for `-R` and multi-directory listings.
+/// A chip mounts a row, icon and label even offscreen; larger listings use
+/// the table's viewport-sized row pool instead.
+const MAX_CHIPS: usize = 200;
+
+/// `ls`-like listings: chips for small short listings, a table otherwise,
+/// and a section per directory for `-R` and multi-directory listings.
 fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	status?;
 	let a = &ctx.args;
@@ -912,6 +935,11 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 			None if single && !(entries.len() == 1 && entries[0].name == args[0]) => Some(args[0]),
 			None => None,
 		};
+		let hidden = entries.len().saturating_sub(MAX_ROWS);
+		let dirs_first = !has(a, "tSUfvXc", &["sort", "time", "reverse"]);
+		if !dirs_first {
+			entries.truncate(MAX_ROWS);
+		}
 		// `-F` indicators already name the kind; else what exists locally beats
 		// the color.
 		if let Some(cwd) = ctx.cwd.as_deref()
@@ -919,14 +947,13 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 		{
 			stat_kinds(&mut entries, &cwd.join(base.unwrap_or(".")));
 		}
-		if !has(a, "tSUfvXc", &["sort", "time", "reverse"]) {
+		if dirs_first {
 			entries.sort_by_key(|e| e.kind != Kind::Dir);
+			entries.truncate(MAX_ROWS);
 		}
-		let hidden = entries.len().saturating_sub(MAX_ROWS);
-		entries.truncate(MAX_ROWS);
 		let cwd = ctx.cwd.as_deref();
-		let mut c = vec![if entries.iter().any(|e| e.meta.is_some()) {
-			long_table(&entries, base, cwd, stencil_time::clock::zoned().datetime())
+		let mut c = vec![if entries.len() > MAX_CHIPS || entries.iter().any(|e| e.meta.is_some()) {
+			listing_table(&entries, base, cwd)
 		} else {
 			chips(&entries, base, cwd)
 		}];
@@ -961,16 +988,38 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 /// follow the user's `LSCOLORS`/`LS_COLORS` (bold cyan directories read as
 /// links), so a directory or link that exists there wins over the color.
 fn stat_kinds(entries: &mut [Entry], dir: &Path) {
-	let unmoded = |e: &&mut Entry| e.meta.as_ref().is_none_or(|m| m.mode.is_none());
-	for e in entries.iter_mut().filter(unmoded) {
-		let Ok(meta) = std::fs::symlink_metadata(dir.join(&e.name)) else {
-			continue;
-		};
-		if meta.file_type().is_symlink() {
+	let unmoded = |e: &Entry| e.meta.as_ref().is_none_or(|m| m.mode.is_none());
+	let Some(first) = entries.iter().position(unmoded) else {
+		return;
+	};
+	let entries = &mut entries[first..];
+	// Directory enumeration normally supplies file types without a syscall
+	// per name. For a filtered listing, don't walk more entries than it lists.
+	// Fall back for paths, dot entries, missing type information and unreadable
+	// directories. A readable but unsearchable directory can't be statted.
+	let mut types = HashMap::new();
+	if entries.iter().filter(|e| unmoded(e)).nth(63).is_some()
+		&& dir.join(".").try_exists().unwrap_or(false)
+		&& let Ok(children) = std::fs::read_dir(dir)
+	{
+		for child in children.take(entries.len()).flatten() {
+			if let Ok(ty) = child.file_type() {
+				types.insert(child.file_name(), ty);
+			}
+		}
+	}
+	for e in entries.iter_mut().filter(|e| unmoded(e)) {
+		let ty = types.get(OsStr::new(&e.name)).copied().or_else(|| {
+			std::fs::symlink_metadata(dir.join(&e.name))
+				.ok()
+				.map(|m| m.file_type())
+		});
+		let Some(ty) = ty else { continue };
+		if ty.is_symlink() {
 			e.kind = Kind::Link;
-		} else if meta.is_dir() {
+		} else if ty.is_dir() {
 			e.kind = Kind::Dir;
-		} else if e.kind != Kind::Exec && meta.is_file() {
+		} else if e.kind != Kind::Exec && ty.is_file() {
 			e.kind = Kind::File;
 		}
 	}
@@ -1224,10 +1273,9 @@ fn modified(date: &str, now: DateTime) -> String {
 	stencil_time::ago(secs, 0, stencil_time::Format { max, ..stencil_time::Format::COMPACT })
 }
 
-/// Long listing: name (icon, link target), size with a meter relative to the
-/// largest file, git status, when it changed relative to `now`, mode and
-/// owner; each column only when some entry has it.
-fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: DateTime) -> Node {
+/// A windowed listing of linked names, with size, git status, modification
+/// time, mode and owner columns when the listing supplied them.
+fn listing_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>) -> Node {
 	let max = entries
 		.iter()
 		.filter(|e| e.kind != Kind::Dir)
@@ -1237,7 +1285,7 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 	let any = |f: fn(&long::Meta) -> bool| entries.iter().filter_map(|e| e.meta.as_ref()).any(f);
 	let sized = any(|m| m.size.is_some());
 	let git = any(|m| m.git.is_some() || m.repo.is_some());
-	let dated = any(|m| m.date.is_some());
+	let now = any(|m| m.date.is_some()).then(|| stencil_time::clock::zoned().datetime());
 	let moded = any(|m| m.mode.is_some());
 	let owned = any(|m| m.owner.is_some() || m.group.is_some());
 	let mut cols =
@@ -1253,7 +1301,7 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 	if git {
 		cols.push(Col { priority: 2, ..Col::new("git", stencil_i18n::tr!("files.git")) });
 	}
-	if dated {
+	if now.is_some() {
 		cols.push(Col { priority: 3, ..Col::new("modified", stencil_i18n::tr!("files.modified")) });
 	}
 	if moded {
@@ -1277,7 +1325,7 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 			}
 			let mut row = vec![Cell::from(name)];
 			let Some(m) = &e.meta else {
-				row.resize(width, Cell::from(Vec::new()));
+				row.resize_with(width, || Cell::from(Vec::new()));
 				return row;
 			};
 			if sized {
@@ -1298,7 +1346,7 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 			if git {
 				row.push(git_spans(m).into());
 			}
-			if dated {
+			if let Some(now) = now {
 				let date = m.date.iter().map(|d| span(modified(d, now), "muted"));
 				row.push(date.collect::<Vec<_>>().into());
 			}
@@ -2656,7 +2704,7 @@ fn which_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 
 #[cfg(test)]
 mod tests {
-	use std::path::Path;
+	use std::{fmt::Write, path::Path};
 
 	use serde_json::Value;
 	use stencil_term::Invocation;
@@ -2746,6 +2794,19 @@ mod tests {
 		assert!(icons.contains(&("run.sh".into(), "terminal".into())));
 		assert!(icons.contains(&("readme-link".into(), "link".into())));
 		assert!(icons.contains(&("photo.png".into(), "file-image".into())));
+	}
+
+	#[test]
+	fn large_short_listing_keeps_late_files_linked_in_the_windowed_view() {
+		let mut listing = String::new();
+		for i in 0..512 {
+			writeln!(listing, "session-{i:04}.log").unwrap();
+		}
+		let node = run("ls logs", &listing).expect("listing");
+		let rows = node["p"]["rows"].as_array().expect("windowed table");
+		let last = &rows.last().expect("last file")["cells"]["name"][1];
+		assert_eq!(last["t"], "session-0511.log");
+		assert_eq!(last["href"], "file:///tmp/lensdemo/logs/session-0511.log");
 	}
 
 	#[test]
@@ -2850,6 +2911,37 @@ mod tests {
 		assert_eq!(chip_icons(&node.expect("view")), [
 			("projects".into(), "folder".into()),
 			("Research".into(), "folder".into())
+		]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn directory_types_override_colors_but_keep_execs_and_missing_names() {
+		let dir = std::env::temp_dir().join(format!("stencil-lens-ls-types-{}", std::process::id()));
+		std::fs::create_dir_all(dir.join("nested/subdir")).unwrap();
+		std::os::unix::fs::symlink("nested", dir.join("link")).unwrap();
+		let mut entries = Vec::new();
+		for i in 0..64 {
+			let name = format!("file-{i}");
+			std::fs::write(dir.join(&name), []).unwrap();
+			entries.push(entry(&name, Some(Kind::Link), false));
+		}
+		entries.extend([
+			entry("nested", Some(Kind::Link), false),
+			entry("link", Some(Kind::Dir), false),
+			entry("file-0", Some(Kind::Exec), false),
+			entry("missing", Some(Kind::Link), false),
+			entry("nested/subdir", None, false),
+		]);
+		stat_kinds(&mut entries, &dir);
+		std::fs::remove_dir_all(dir).unwrap();
+		assert!(entries[..64].iter().all(|e| e.kind == Kind::File));
+		assert_eq!(entries[64..].iter().map(|e| e.kind).collect::<Vec<_>>(), [
+			Kind::Dir,
+			Kind::Link,
+			Kind::Exec,
+			Kind::Link,
+			Kind::Dir
 		]);
 	}
 

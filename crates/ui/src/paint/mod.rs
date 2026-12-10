@@ -189,38 +189,41 @@ impl InlinePaintCx<'_> {
 /// to [`PaintCx::content`] / [`PaintCx::origin`], never assuming 0,0.
 pub struct PaintCx<'a> {
 	/// Display list to append to.
-	pub scene:   &'a mut gfx::Scene,
+	pub scene:         &'a mut gfx::Scene,
 	/// The node being painted.
-	pub node:    NodeId,
+	pub node:          NodeId,
 	/// Border-box top-left in scene coordinates.
-	pub origin:  gfx::Vec2,
+	pub origin:        gfx::Vec2,
 	/// The content box in scene coordinates.
-	pub content: gfx::Rect,
+	pub content:       gfx::Rect,
 	/// The node's computed style (for `color`, `stroke`, `stroke-width`, …).
-	pub style:   &'a ComputedStyle,
-	/// Device pixels per CSS px.
-	pub scale:   f32,
+	pub style:         &'a ComputedStyle,
+	/// Texels per CSS px of the current raster (device pixels at the root).
+	pub scale:         f32,
+	/// Fractional texel offset of this raster: `x * scale + raster_offset.x`
+	/// lands on its texel grid.
+	pub raster_offset: gfx::Vec2,
 	/// Document time in ms (for painters that animate).
-	pub now:     f64,
+	pub now:           f64,
 	/// The document, for image lookups and reading other nodes.
-	pub doc:     &'a Document,
+	pub doc:           &'a Document,
 	/// Fonts (for painters that shape text).
-	pub fonts:   &'a mut txt::FontSystem,
-	gpu:         &'a gfx::Gpu,
-	renderer:    &'a mut gfx::Renderer,
-	masks:       &'a mut MaskCache,
+	pub fonts:         &'a mut txt::FontSystem,
+	gpu:               &'a gfx::Gpu,
+	renderer:          &'a mut gfx::Renderer,
+	masks:             &'a mut MaskCache,
 	/// Sub-scenes recorded by [`Self::retained`].
-	retained:    &'a mut retained::Cache,
-	frame:       u64,
-	animate:     &'a Cell<bool>,
+	retained:          &'a mut retained::Cache,
+	frame:             u64,
+	animate:           &'a Cell<bool>,
 	/// The earliest document time this paint asked to repaint at.
-	wake:        &'a Cell<Option<f64>>,
+	wake:              &'a Cell<Option<f64>>,
 	/// Bounds of the clips around the node in its space (`None`: unclipped).
-	view:        Option<gfx::Rect>,
+	view:              Option<gfx::Rect>,
 	/// Inputs a painter read that affect whether its list can be kept.
-	list:        Option<&'a ListPaint>,
+	list:              Option<&'a ListPaint>,
 	/// The snapping origin [`Self::content`] was snapped from.
-	snap:        stencil_math::Vec2,
+	snap:              stencil_math::Vec2,
 }
 
 #[derive(Default)]
@@ -411,6 +414,7 @@ impl PaintCx<'_> {
 			content: self.content.translate(-x0, -y0),
 			style: self.style,
 			scale,
+			raster_offset: gfx::Vec2::ZERO,
 			now: self.now,
 			doc: self.doc,
 			fonts: &mut *self.fonts,

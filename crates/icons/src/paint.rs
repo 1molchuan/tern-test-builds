@@ -4,9 +4,13 @@
 //! own paint, mixed ones with their `currentColor` parts in `color`.
 //! `url(#ag)` uses the page's accent gradient.
 
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::{
+	cell::RefCell,
+	sync::{Arc, LazyLock, OnceLock},
+};
 
 use parking_lot::Mutex;
+use stencil_cache::Lru;
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
 use stencil_media::{Look, Options, Svg, Tint, TintPaints};
@@ -53,6 +57,11 @@ impl IconHandle {
 		handle
 	}
 
+	/// The icon this element currently paints, if it still has an icon painter.
+	pub fn current<A: 'static>(self, ui: &Ui<A>) -> Option<AnyIcon> {
+		ui.painted::<IconPainted>(self.root).map(|p| p.icon)
+	}
+
 	/// Shows `icon` in the mounted `<svg>`: a repaint, no element replaced
 	/// (pooled rows swap icons as they scroll). Icons on the 16-unit grid
 	/// carry kit's `.ico` (16 px unless their context sizes it); other marks
@@ -77,7 +86,57 @@ impl IconHandle {
 	}
 }
 
-/// An icon's painted content; never culled, as strokes reach past the box.
+/// One fitted SVG on a particular texel grid. Integer translations do not
+/// change its recording; fractional translations do.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Variant {
+	icon:    AnyIcon,
+	current: [u32; 4],
+	stroke:  Option<u32>,
+	accent:  bool,
+	scale:   u32,
+	fit:     [u32; 4],
+}
+
+struct Recording {
+	first:    NodeId,
+	fragment: Option<Arc<gfx::Fragment>>,
+}
+
+thread_local! {
+	// Scenes, not textures: each renderer owns and budgets its own canvases.
+	// Only promote a look when a second element actually draws it.
+	static RECORDINGS: RefCell<Lru<Variant, Recording>> = RefCell::new(Lru::new(128));
+}
+
+#[derive(Clone, Copy)]
+struct Grid {
+	node:   NodeId,
+	scale:  f32,
+	offset: gfx::Vec2,
+}
+
+impl Grid {
+	/// The fitted rect in the fragment, and the canvas placed in the parent
+	/// raster. Both edges of the canvas lie on whole parent texels.
+	fn placement(self, fit: gfx::Rect) -> Option<(gfx::Rect, gfx::Rect)> {
+		let px = fit.origin() * self.scale + self.offset;
+		let start = px.floor();
+		let phase = px - start;
+		let size_px = (phase + gfx::Vec2::from(fit.size()) * self.scale).ceil();
+		// Large illustrations stay vectors; small repeated icons are the case
+		// worth retaining an extra render target for.
+		if !(size_px.x > 0.0 && size_px.y > 0.0 && size_px.max_element() <= 256.0) {
+			return None;
+		}
+		let local = gfx::Rect::from_origin_size(phase / self.scale, fit.size());
+		let at = (start - self.offset) / self.scale;
+		let canvas = gfx::Rect::from_origin_size(at, (size_px / self.scale).into());
+		Some((local, canvas))
+	}
+}
+
+/// An icon's painted content.
 struct IconPainted {
 	icon:   AnyIcon,
 	parsed: OnceLock<Option<Arc<ParsedIcon>>>,
@@ -88,8 +147,8 @@ impl IconPainted {
 		Self { icon, parsed: OnceLock::new() }
 	}
 
-	fn parsed(&self) -> Option<&ParsedIcon> {
-		self.parsed.get_or_init(|| parsed(self.icon)).as_deref()
+	fn parsed(&self) -> Option<&Arc<ParsedIcon>> {
+		self.parsed.get_or_init(|| parsed(self.icon)).as_ref()
 	}
 
 	fn look(&self, style: &ComputedStyle) -> Look<'_> {
@@ -113,7 +172,7 @@ impl IconPainted {
 	}
 
 	/// Maps the shared drawing onto `rect` without changing the parsed document.
-	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look<'_>) {
+	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look<'_>, grid: Option<Grid>) {
 		if look.tint.is_none()
 			&& look.current.a() <= 0.0
 			&& matches!(self.icon.style(), IconStyle::Stroke | IconStyle::Fill)
@@ -133,7 +192,51 @@ impl IconPainted {
 			w * scale,
 			h * scale,
 		);
-		parsed.svg.drawing().draw(scene, fit, look);
+		let drawing = parsed.svg.drawing();
+		// The parse table and this painter own two references. A genuinely
+		// unique icon needn't even hash a variant or take a cache slot.
+		if let Some(grid) = grid
+			&& Arc::strong_count(parsed) > 2
+			&& let Some((local, canvas)) = grid.placement(fit)
+		{
+			let key = Variant {
+				icon:    self.icon,
+				current: look.current.0.map(f32::to_bits),
+				stroke:  look.stroke_width.map(f32::to_bits),
+				accent:  look.tint.is_some(),
+				scale:   grid.scale.to_bits(),
+				fit:     local.to_array().map(f32::to_bits),
+			};
+			let reused = RECORDINGS.with_borrow_mut(|cache| {
+				let entry = match cache.get(&key) {
+					None => {
+						cache.insert(key, Recording { first: grid.node, fragment: None }, 1);
+						return false;
+					},
+					Some(entry) if entry.first == grid.node && entry.fragment.is_none() => return false,
+					Some(entry) => entry,
+				};
+				let fragment = entry.fragment.get_or_insert_with(|| {
+					let mut scene = gfx::Scene::new();
+					// Svg::draw clips to the fitted viewport, so this includes all
+					// visible ink, including strokes on its boundary.
+					drawing.draw(&mut scene, local, look);
+					Arc::new(gfx::Fragment {
+						id: gfx::FragmentId::next(),
+						version: 1,
+						size: canvas.size(),
+						origin: gfx::Vec2::ZERO,
+						scene,
+					})
+				});
+				scene.fragment(canvas, fragment);
+				true
+			});
+			if reused {
+				return;
+			}
+		}
+		drawing.draw(scene, fit, look);
 	}
 }
 
@@ -143,7 +246,15 @@ impl Painted for IconPainted {
 		if rect.w <= 0.0 || rect.h <= 0.0 {
 			return;
 		}
-		self.draw(cx.scene, rect, &self.look(cx.style));
+		// Magnified/projected layer rasters can exceed the fragment planner's
+		// density ceiling; mildly minified fragments are kept at device scale.
+		// Paint vectors on those grids, not a resampled otherwise-identical icon.
+		let grid = (cx.scale == cx.doc.scale).then_some(Grid {
+			node:   cx.node,
+			scale:  cx.scale,
+			offset: cx.raster_offset,
+		});
+		self.draw(cx.scene, rect, &self.look(cx.style), grid);
 	}
 
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
@@ -260,10 +371,15 @@ mod tests {
 				.unwrap_or_else(|| panic!("{} does not parse", icon.name()));
 			let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, parsed.svg.size());
 			let mut scene = gfx::Scene::new();
-			painted.draw(&mut scene, rect, &Look::default());
+			painted.draw(&mut scene, rect, &Look::default(), None);
 			if icon.style() == IconStyle::Stroke {
-				painted.draw(&mut scene, rect, &Look { stroke_width: Some(2.0), ..Look::default() });
-				painted.draw(&mut scene, rect, &painted.look(&style));
+				painted.draw(
+					&mut scene,
+					rect,
+					&Look { stroke_width: Some(2.0), ..Look::default() },
+					None,
+				);
+				painted.draw(&mut scene, rect, &painted.look(&style), None);
 			}
 		}
 	}
@@ -312,7 +428,7 @@ mod tests {
 		assert_eq!(look.stroke_width, Some(3.0));
 		assert!(look.tint.is_none());
 		let mut scene = gfx::Scene::new();
-		painted.draw(&mut scene, rect, &look);
+		painted.draw(&mut scene, rect, &look, None);
 		let stroke_style = gfx::StrokeStyle { width: 3.0, ..stroke.style.clone() };
 		let thick = gfx::prepare_stroke(&path.data, &stroke_style);
 		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
@@ -324,7 +440,7 @@ mod tests {
 		style.set(Property::Stroke, Value::Url("#ag".into()));
 		let look = painted.look(&style);
 		let mut scene = gfx::Scene::new();
-		painted.draw(&mut scene, rect, &look);
+		painted.draw(&mut scene, rect, &look, None);
 		assert!((0..scene.command_count()).any(|i| scene.inspect_command(i, |cmd| {
 			let gfx::RecordedCommand::StrokePath {
 				stroke, paint: gfx::Paint::Gradient(gradient), ..
@@ -354,7 +470,7 @@ mod tests {
 			let expected = transform.map(|m| accent_gradient(Affine2::from_cols_array(&m)));
 			let painted = IconPainted::new(icon.any());
 			let mut scene = gfx::Scene::new();
-			painted.draw(&mut scene, rect, &painted.look(&style));
+			painted.draw(&mut scene, rect, &painted.look(&style), None);
 			let (mut saw_gradient, mut saw_fill) = (false, false);
 			for i in 0..scene.command_count() {
 				scene.inspect_command(i, |cmd| match cmd {
@@ -411,7 +527,7 @@ mod tests {
 		let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, svg.size());
 		for current in [Rgba::from_u32(0xeeeef0), Rgba::from_u32(0x111112)] {
 			let mut scene = gfx::Scene::new();
-			painted.draw(&mut scene, rect, &Look { current, ..Look::default() });
+			painted.draw(&mut scene, rect, &Look { current, ..Look::default() }, None);
 			let fills: Vec<_> = (0..scene.command_count())
 				.filter_map(|i| {
 					scene.inspect_command(i, |cmd| match cmd {
@@ -435,10 +551,122 @@ mod tests {
 		style:  IconStyle::Mixed,
 	};
 
+	#[cfg(not(target_arch = "wasm32"))]
+	struct NoGlyphs;
+
+	#[cfg(not(target_arch = "wasm32"))]
+	impl gfx::GlyphSource for NoGlyphs {
+		fn rasterize(&mut self, _: gfx::GlyphKey) -> Option<gfx::GlyphImage> {
+			None
+		}
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn repeated_looks_raster_once_and_instance_the_placements() {
+		let mut ui = stencil_ui::Ui::<()>::new();
+		let gpu = gfx::Gpu::new().expect("graphics device");
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let painters: Vec<_> = (0..32)
+			.map(|_| IconPainted::new(Icon::Check.any()))
+			.collect();
+		for unique in [true, false] {
+			let mut scene = gfx::Scene::new();
+			for (i, painter) in (0..32_u32).zip(&painters) {
+				let grid = super::Grid {
+					node:   ui.create(stencil_ui::Tag::Svg),
+					scale:  1.0,
+					offset: gfx::Vec2::ZERO,
+				};
+				let rect = gfx::Rect::new((i % 8 * 18) as f32, (i / 8 * 18) as f32, 16.0, 16.0);
+				let look = Look {
+					current: Rgba::from_u32(if unique { 0x114400 + i } else { 0x571bc1 }),
+					stroke_width: Some(1.45),
+					..Look::default()
+				};
+				painter.draw(&mut scene, rect, &look, Some(grid));
+			}
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 144, 72, 1.0, Rgba::WHITE);
+			let frame = renderer.frame_timings();
+			eprintln!("32 icons, unique={unique}: {} canvases, {} draws", frame.canvases, frame.draws);
+			assert_eq!(frame.canvases, u32::from(!unique));
+			if !unique {
+				assert!(frame.draws < 8, "one texture should batch its placements: {frame:?}");
+			}
+		}
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn repeated_fractional_icons_match_inline_under_transforms() {
+		use stencil_math::{Mat4, Vec3};
+		let mut ui = stencil_ui::Ui::<()>::new();
+		let gpu = gfx::Gpu::new().expect("graphics device");
+		for scale in [1.0, 2.0] {
+			for rotated in [false, true] {
+				let render = |share: bool, ui: &mut stencil_ui::Ui<()>| {
+					let mut scene = gfx::Scene::new();
+					let offset = if rotated {
+						gfx::Vec2::ZERO
+					} else {
+						gfx::Vec2::splat(0.25 * scale)
+					};
+					let mut layer = gfx::Layer::new(gfx::Rect::new(0.0, 0.0, 70.0, 40.0));
+					layer.transform = Mat4::from_translation(Vec3::new(10.25, 2.25, 0.0));
+					if rotated {
+						layer.transform *= Mat4::from_rotation_z(0.17);
+					}
+					layer.raster_scale = Some(scale);
+					layer.raster_offset = Some(offset);
+					scene.push_layer(layer);
+					scene.push_clip(gfx::Rect::new(3.0, 1.0, 52.0, 34.0), gfx::Radii::all(3.0));
+					for (i, icon) in [AnyIcon(&NESTED), Icon::Check.any()]
+						.into_iter()
+						.enumerate()
+					{
+						let painters = [(); 3].map(|()| IconPainted::new(icon));
+						let mut style = ComputedStyle::initial();
+						style.set(Property::Color, Value::Color(Rgba::new(0.2, 0.3, 0.8, 0.8)));
+						style.set(Property::Stroke, Value::Url("#ag".into()));
+						style.set(Property::StrokeWidth, Value::Number(2.375));
+						for (x, painter) in [1.125, 19.125, 37.125].into_iter().zip(&painters) {
+							let rect = gfx::Rect::new(x, 1.375 + i as f32 * 17.0, 17.75, 15.25);
+							let grid =
+								super::Grid { node: ui.create(stencil_ui::Tag::Svg), scale, offset };
+							painter.draw(&mut scene, rect, &painter.look(&style), share.then_some(grid));
+						}
+					}
+					scene.pop_clip();
+					scene.pop_layer();
+					gfx::Renderer::new(&gpu).render_to_image(
+						&gpu,
+						&scene,
+						&mut NoGlyphs,
+						160,
+						100,
+						scale,
+						Rgba::WHITE,
+					)
+				};
+				let original = render(false, &mut ui);
+				let shared = render(true, &mut ui);
+				let diff = original
+					.pixels
+					.iter()
+					.zip(&shared.pixels)
+					.flat_map(|(a, b)| a.0.into_iter().zip(b.0).map(|(a, b)| a.abs_diff(b)))
+					.max()
+					.unwrap();
+				eprintln!("scale {scale}, rotated {rotated}: worst pixel channel difference {diff}");
+				assert!(diff <= 3, "scale {scale}, rotated {rotated}: worst channel difference {diff}");
+			}
+		}
+	}
+
 	/// What `painted` draws into `rect` as `look`, as the scene's debug text.
 	fn drawn(painted: &IconPainted, rect: gfx::Rect, look: &Look<'_>) -> String {
 		let mut scene = gfx::Scene::new();
-		painted.draw(&mut scene, rect, look);
+		painted.draw(&mut scene, rect, look, None);
 		format!("{scene:?}")
 	}
 

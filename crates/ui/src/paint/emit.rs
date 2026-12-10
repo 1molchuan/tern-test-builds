@@ -2039,6 +2039,7 @@ impl<'a> Emitter<'a> {
 				content: g.content_box(),
 				style,
 				scale: self.scale,
+				raster_offset: self.offset,
 				now: self.now,
 				doc,
 				fonts: &mut *self.fonts,

@@ -404,6 +404,12 @@ impl Scrollback {
 		}
 	}
 
+	/// Reuses a row consumed directly from the hot tail (streaming command
+	/// capture) as a spare, just like a row the packer handed back.
+	pub(crate) fn recycle(&mut self, line: Line) {
+		self.spares.push(line.into_buffer());
+	}
+
 	/// Takes back the buffers of the oldest page in flight if the packer is
 	/// done with it; false when there is none or it is still packing.
 	fn reclaim_oldest(&mut self) -> bool {

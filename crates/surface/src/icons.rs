@@ -102,7 +102,6 @@ const ALIASES: &[(&str, Icon)] = &[
 	("externalEditor", Icon::Pen),
 	("signIn", Icon::LogIn),
 	("signOut", Icon::LogOut),
-	("package", Icon::Box),
 	("fast", Icon::Bolt),
 	("voice", Icon::Mic),
 	("rule", Icon::Scale),
@@ -207,16 +206,21 @@ pub fn named(name: &str) -> Option<Icon> {
 		return provider(id);
 	}
 	let name = name.rsplit('.').next().unwrap_or(name);
-	Icon::ALL
-		.iter()
-		.copied()
-		.find(|icon| icon.name() == name)
-		.or_else(|| {
-			ALIASES
-				.iter()
-				.find(|(alias, _)| *alias == name)
-				.map(|(_, icon)| *icon)
-		})
+	catalog(|file| file.cmp(name)).or_else(|| {
+		ALIASES
+			.iter()
+			.find(|(alias, _)| *alias == name)
+			.map(|(_, icon)| *icon)
+	})
+}
+
+/// The generated catalog is in file-name order. Compare against its names
+/// directly, including when a provider id needs normalization.
+fn catalog(mut compare: impl FnMut(&str) -> std::cmp::Ordering) -> Option<Icon> {
+	let index = Icon::ALL
+		.binary_search_by(|icon| compare(icon.name()))
+		.ok()?;
+	Some(Icon::ALL[index])
 }
 
 /// The logo of the model provider omp calls `id`: `provider-<id>` with every
@@ -230,20 +234,16 @@ fn provider(id: &str) -> Option<Icon> {
 			b'-'
 		}
 	};
-	Icon::ALL
-		.iter()
-		.copied()
-		.find(|icon| {
-			icon.name().strip_prefix("provider-").is_some_and(|name| {
-				name.len() == id.len() && name.bytes().zip(id.bytes()).all(|(n, b)| n == kebab(b))
-			})
-		})
-		.or_else(|| {
-			PROVIDERS
-				.iter()
-				.find(|(p, _)| *p == id)
-				.map(|(_, icon)| *icon)
-		})
+	catalog(|file| match file.strip_prefix("provider-") {
+		Some(slug) => slug.bytes().cmp(id.bytes().map(kebab)),
+		None => file.cmp("provider-"),
+	})
+	.or_else(|| {
+		PROVIDERS
+			.iter()
+			.find(|(p, _)| *p == id)
+			.map(|(_, icon)| *icon)
+	})
 }
 
 /// The icon a node's `role` implies (`omp.tool.bash` → terminal,
@@ -309,6 +309,7 @@ mod tests {
 		assert_eq!(named("provider:anthropic"), Some(Icon::ProviderAnthropic));
 		// Dots in omp's id are dashes in the file name, not icon prefixes.
 		assert_eq!(named("provider:llama.cpp"), Some(Icon::ProviderLlamaCpp));
+		assert_eq!(named("provider:LLAMA_CPP"), Some(Icon::ProviderLlamaCpp));
 		assert_eq!(named("provider:apple"), Some(Icon::ProviderAppleIntelligence));
 		assert_eq!(named("provider:google-ai-ultra"), Some(Icon::ProviderGemini));
 		// No logo: the mark draws its initials.
@@ -334,6 +335,7 @@ mod tests {
 	fn names_accept_tern_names_and_omp_aliases() {
 		assert_eq!(named("chev-r"), Some(Icon::ChevR));
 		assert_eq!(named("lock"), Some(Icon::Lock));
+		assert_eq!(named("package"), Some(Icon::Package));
 		assert_eq!(named("status.error"), Some(Icon::X));
 		assert_eq!(named("icon.folder"), Some(Icon::Folder));
 		assert_eq!(named("nope"), None);

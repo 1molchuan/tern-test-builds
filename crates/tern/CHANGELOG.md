@@ -69,6 +69,8 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A busy DevTools window no longer holds up drawing or input in the window it inspects
+- Large `ls` listings return to the prompt faster and show filenames in a scrollable table; Raw still shows every entry
+- Views with many copies of the same icon take less work to redraw
 - zsh Tab completion no longer lists the same match twice, such as `.` and `..` after a path ending in `/.`
 
 #### omp & agent chats
