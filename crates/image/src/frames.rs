@@ -97,6 +97,8 @@ enum Source<B: AsRef<[u8]>> {
 	Gif(Box<Gif<B>>),
 	Apng(Box<Apng<B>>),
 	Webp(Box<Webp<B>>),
+	Ani(Box<crate::ani::Decoder<B>>),
+	Jxl(Box<crate::jxl::Animation>),
 }
 
 /// Decodes `bytes` as `format` frame by frame.
@@ -130,11 +132,20 @@ pub fn decode_frames<B: AsRef<[u8]>>(
 		Format::Webp if header.frames > 1 => {
 			Source::Webp(Box::new(Webp::new(bytes, canvas, limits)?))
 		},
+		Format::Ani if header.frames > 1 => {
+			Source::Ani(Box::new(crate::ani::Decoder::new(bytes, canvas, limits)?))
+		},
+		Format::Jxl if header.frames > 1 => {
+			Source::Jxl(Box::new(crate::jxl::Animation::new(bytes.as_ref(), limits)?))
+		},
 		Format::Png
 		| Format::Webp
+		| Format::Ani
 		| Format::Jpeg
 		| Format::Bmp
 		| Format::Ico
+		| Format::Cur
+		| Format::Icns
 		| Format::Tiff
 		| Format::Tga
 		| Format::Dds
@@ -143,7 +154,22 @@ pub fn decode_frames<B: AsRef<[u8]>>(
 		| Format::Basis
 		| Format::Avif
 		| Format::Psd
-		| Format::Hdr => Source::Still { format, bytes, limits },
+		| Format::Hdr
+		| Format::Heif
+		| Format::Jp2
+		| Format::Pcx
+		| Format::Sgi
+		| Format::SunRas
+		| Format::Xbm
+		| Format::Xpm
+		| Format::Wbmp
+		| Format::Raw
+		| Format::Netpbm
+		| Format::Pfm
+		| Format::Qoi
+		| Format::Farbfeld
+		| Format::Jxl
+		| Format::Exr => Source::Still { format, bytes, limits },
 	};
 	Ok(Frames {
 		source,
@@ -219,6 +245,17 @@ impl<B: AsRef<[u8]>> Frames<B> {
 			Source::Gif(gif) => gif.step(&mut frame.bitmap.pixels),
 			Source::Apng(apng) => apng.step(&mut frame.bitmap.pixels, self.produced == 0),
 			Source::Webp(webp) => webp.step(&mut frame.bitmap.pixels, self.produced as usize),
+			Source::Ani(ani) => ani
+				.step(&mut frame.bitmap.pixels, self.produced as usize)
+				.map(|delay_ms| Meta {
+					delay_ms,
+					dispose: Dispose::Background,
+					blend: Blend::Source,
+					rect: PixelRect::new(0, 0, w, h),
+				}),
+			Source::Jxl(jxl) => jxl
+				.step(self.produced as usize, &mut frame.bitmap)
+				.map(|(delay_ms, blend, rect)| Meta { delay_ms, dispose: Dispose::Keep, blend, rect }),
 		};
 		let meta = match step {
 			Ok(meta) => meta,
@@ -230,7 +267,7 @@ impl<B: AsRef<[u8]>> Frames<B> {
 		};
 		self.produced += 1;
 		let mut rect = meta.rect;
-		if !matches!(self.source, Source::Still { .. }) {
+		if !matches!(self.source, Source::Still { .. } | Source::Jxl(_)) {
 			(frame.bitmap.width, frame.bitmap.height) = (w, h);
 			if self.orientation != Orientation::Normal {
 				frame.bitmap = orient(std::mem::take(&mut frame.bitmap), self.orientation);

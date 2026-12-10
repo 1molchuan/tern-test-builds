@@ -51,7 +51,83 @@ pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Er
 		Format::Avif => crate::avif::decode(bytes, limits),
 		Format::Psd => crate::psd::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 		Format::Hdr => crate::hdr::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		#[cfg(target_vendor = "apple")]
+		Format::Heif => {
+			crate::apple::decode_heif(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		#[cfg(not(target_vendor = "apple"))]
+		Format::Heif => Err(malformed(stencil_i18n::tr!("error.not_a_recognized_image_format"))),
+		Format::Jp2 => crate::jp2::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Cur => crate::ico::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Icns => {
+			crate::icns::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Ani => crate::ani::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Pcx => crate::pcx::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Sgi => crate::sgi::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::SunRas => {
+			crate::sunras::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Xbm => crate::xbm::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Xpm => crate::xpm::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Wbmp => {
+			crate::wbmp::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Raw => crate::raw::decode(bytes, limits),
+		Format::Netpbm => {
+			crate::netpbm::decode_netpbm(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Pfm => {
+			crate::netpbm::decode_pfm(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Qoi => crate::qoi::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Farbfeld => {
+			crate::farbfeld::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal))
+		},
+		Format::Jxl => crate::jxl::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
+		Format::Exr => crate::exr::decode(bytes, limits).map(|bitmap| (bitmap, Orientation::Normal)),
 	}?;
+	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
+	if bitmap.pixels.len() as u64 != len {
+		return Err(malformed(stencil_i18n::tr!("error.decoded_pixels_do_not_match_the_image_size")));
+	}
+	let bitmap = orient(bitmap, orientation);
+	span
+		.record("width", bitmap.width)
+		.record("height", bitmap.height);
+	Ok(bitmap)
+}
+
+/// Decodes `page` (0-based) of `bytes` as `format` into straight RGBA8,
+/// upright.
+///
+/// For non-TIFF formats, page `0` delegates to [`decode`] and any higher page
+/// fails with [`Error::Malformed`].
+pub fn decode_page(
+	format: Format,
+	bytes: &[u8],
+	page: u32,
+	limits: Limits,
+) -> Result<Bitmap, Error> {
+	if format != Format::Tiff {
+		if page == 0 {
+			return decode(format, bytes, limits);
+		}
+		return Err(malformed(stencil_i18n::tr!(
+			"error.image_page_out_of_range",
+			page = page.saturating_add(1).to_string()
+		)));
+	}
+	let span = tracing::debug_span!(
+		"decode_page",
+		format = ?format,
+		page,
+		bytes = bytes.len(),
+		width = tracing::field::Empty,
+		height = tracing::field::Empty
+	)
+	.entered();
+	let (bitmap, orientation) = crate::tiff::decode_page(bytes, page, limits)?;
 	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
 	if bitmap.pixels.len() as u64 != len {
 		return Err(malformed(stencil_i18n::tr!("error.decoded_pixels_do_not_match_the_image_size")));
@@ -133,7 +209,7 @@ const BAND_PIXELS: usize = 1 << 21;
 /// JPEG: the decoder emits the file's own color space and this converts it.
 /// A large file with restart markers decodes in bands on several threads
 /// ([`jpeg::strips`], [`jpeg::in_bands`]).
-fn jpeg(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
+pub fn jpeg(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 	jpeg_in(bytes, limits, BAND_PIXELS, jpeg::threads())
 }
 

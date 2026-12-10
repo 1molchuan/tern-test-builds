@@ -479,22 +479,14 @@ pub fn parse_lfs_pointer(bytes: &[u8]) -> Option<LfsPointer> {
 	Some(LfsPointer { oid: oid?, size: size? })
 }
 
-/// Raster extensions previews decode.
-const RASTER_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
-/// SVG extensions.
-const SVG_EXTENSIONS: &[&str] = &["svg", "svgz"];
-
-/// Whether `path`'s extension is one of `extensions` (any case).
-fn has_extension(path: &str, extensions: &[&str]) -> bool {
-	path
-		.rsplit_once('.')
-		.is_some_and(|(_, ext)| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
-}
-
 /// Whether `path`'s extension names an image format previews decode (SVG
 /// included): its changes show as media even when git diffs them as text.
 pub fn path_is_image(path: &str) -> bool {
-	has_extension(path, RASTER_EXTENSIONS) || has_extension(path, SVG_EXTENSIONS)
+	path.rsplit_once('.').is_some_and(|(_, ext)| {
+		Format::from_extension(ext).is_some()
+			|| ext.eq_ignore_ascii_case("svg")
+			|| ext.eq_ignore_ascii_case("svgz")
+	})
 }
 
 /// Whether `bytes` has raster headers or an SVG viewport with a nonempty
@@ -582,7 +574,13 @@ mod tests {
 
 		let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2.5"><rect width="4" height="2" fill="red"/></svg>"#;
 		assert_eq!(classify(svg, None), media(svg), "svg sniffed from its tag");
-		assert!(path_is_image("icons/Mark.SVG") && path_is_image("a.webp"));
+		assert!(
+			path_is_image("icons/Mark.SVG")
+				&& path_is_image("icons/Mark.svgz")
+				&& path_is_image("a.webp")
+				&& path_is_image("a.avif")
+				&& path_is_image("a.hdr")
+		);
 		assert!(!path_is_image("model.stl"));
 
 		assert_eq!(classify(b"a\0b", None), media(b"a\0b"));

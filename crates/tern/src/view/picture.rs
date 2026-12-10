@@ -295,13 +295,13 @@ fn store(path: &Path, bytes: &[u8]) {
 	}
 }
 
-/// Decodes a PNG, JPEG, GIF or WebP picture into premultiplied levels,
-/// largest first: its center square halved down to at most [`MAX_SIDE`],
-/// then halved again down to [`MIN_SIDE`].
+/// Decodes a raster picture (`stencil_image::Format`) into premultiplied
+/// levels, largest first: its center square halved down to at most
+/// [`MAX_SIDE`], then halved again down to [`MIN_SIDE`].
 #[cfg(native)]
 fn levels(bytes: &[u8]) -> Result<Vec<PremulBitmap>, String> {
 	let _span = tracing::debug_span!("picture_decode", bytes = bytes.len()).entered();
-	let format = Format::sniff(bytes).ok_or("not a PNG, JPEG, GIF or WebP image")?;
+	let format = Format::sniff(bytes).ok_or("not a recognized image")?;
 	let limits = Limits { pixels: MAX_PIXELS, ..Limits::NONE };
 	let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
 	let side = bitmap.width.min(bitmap.height);

@@ -182,10 +182,15 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			stencil_code::run_chord(app, id, 0, chord);
 		},
 		Command::ToggleSource => {
-			let mode = app.session.pane(id).and_then(Pane::file).map(|b| b.mode);
-			let next = match mode {
-				Some(Mode::Rendered) => Mode::Source,
-				Some(Mode::Source) => Mode::Rendered,
+			let next = match app
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.map(|b| (b.kind, b.mode))
+			{
+				Some((_, Mode::Rendered | Mode::Diagram)) => Mode::Source,
+				Some((Kind::Diagram, Mode::Source)) => Mode::Diagram,
+				Some((_, Mode::Source)) => Mode::Rendered,
 				_ => return,
 			};
 			EditorHost::mode(app, id, next);
@@ -236,7 +241,7 @@ pub fn toggle_wrap(app: &mut Tern, id: u64) {
 	let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind) else {
 		return;
 	};
-	let prose = matches!(kind, Kind::Markdown)
+	let prose = matches!(kind, Kind::Markdown | Kind::Markup)
 		|| is_prose(
 			app.session
 				.pane(id)
@@ -274,7 +279,7 @@ pub(super) fn wraps_block(
 	block: &crate::session::FileBlock,
 ) -> bool {
 	let files = &settings.files;
-	if block.kind == Kind::Markdown || is_prose(Some(&block.file.path)) {
+	if matches!(block.kind, Kind::Markdown | Kind::Markup) || is_prose(Some(&block.file.path)) {
 		files.wrap_prose
 	} else {
 		files.wrap_code

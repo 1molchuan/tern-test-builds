@@ -173,6 +173,22 @@
 	align-items: center;
 	gap: 2px;
 }
+.ed-page-nav {
+	display: none;
+	align-items: center;
+	gap: 2px;
+	&.on {
+		display: flex;
+	}
+}
+.ed-page-n {
+	min-width: 36px;
+	padding: 0 4px;
+	text-align: center;
+	font: 12px var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t2);
+}
 .ed-zoom {
 	display: flex;
 	align-items: center;

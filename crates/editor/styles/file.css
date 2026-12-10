@@ -644,6 +644,37 @@ button.ed-chip.git {
 	/* a long path breaks inside the card instead of spilling past it */
 	overflow-wrap: anywhere;
 }
+.ed-meta-cover {
+	width: 120px;
+	height: 120px;
+	margin-bottom: 6px;
+	border-radius: 6px;
+	overflow: hidden;
+	flex: none;
+	object-fit: contain;
+	box-shadow: 0 0 0 1px var(--l2);
+}
+.ed-info .ed-meta-cover {
+	width: 96px;
+	height: 96px;
+	margin: 0 auto 8px;
+}
+.ed-meta-pre {
+	width: 100%;
+	box-sizing: border-box;
+	max-height: 200px;
+	overflow: auto;
+	margin: 8px 0 0;
+	padding: 8px 10px;
+	border-radius: 6px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+	font: 11px/1.45 var(--mono);
+	color: var(--t1);
+	white-space: pre;
+	user-select: text;
+	scrollbar-width: thin;
+}
 
 /* ---------- load hairline */
 .ed-prog {
@@ -705,6 +736,97 @@ button.ed-chip.git {
 	font: 14px/1.6 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
+}
+.ed-docx-toc {
+	margin: 0 0 20px;
+	padding: 12px 14px;
+	border-radius: 8px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.ed-docx-toc-h,
+.ed-docx-att-h {
+	margin-bottom: 6px;
+	font: 550 11px/1.4 var(--sans);
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	color: var(--t3);
+}
+.ed-docx-toc-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.ed-docx-toc-item {
+	display: block;
+	width: 100%;
+	text-align: left;
+	padding: 3px 6px;
+	border-radius: 5px;
+	font: 13px/1.4 var(--sans);
+	color: var(--t2);
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s;
+	}
+	&[data-level='2'] {
+		padding-left: 18px;
+	}
+	&[data-level='3'] {
+		padding-left: 30px;
+	}
+	&[data-level='4'] {
+		padding-left: 42px;
+	}
+	&[data-level='5'],
+	&[data-level='6'] {
+		padding-left: 54px;
+	}
+}
+.ed-docx-att-bar {
+	margin: 0 0 20px;
+	padding: 12px 14px;
+	border-radius: 8px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.ed-docx-att-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.ed-docx-att {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border-radius: var(--ctl-r-sm);
+	background: var(--ctl-bg);
+	box-shadow: inset 0 0 0 1px var(--l2);
+	font: 12px/1 var(--sans);
+	color: var(--t1);
+	transition: background 0.15s var(--ease);
+	&:hover {
+		background: var(--l2);
+		transition: background 0s;
+	}
+	.ed-docx-att-ic {
+		width: 13px;
+		height: 13px;
+		color: var(--t3);
+		flex: none;
+	}
+	.ed-docx-att-size {
+		color: var(--t3);
+		font-variant-numeric: tabular-nums;
+	}
 }
 /* ---------- save failed */
 .ed-conflict.failed {
@@ -841,4 +963,32 @@ button.ed-chip.git {
 	padding: 2px 0 2px 54px;
 	font: italic 12px/1.55 var(--sans);
 	color: var(--t4);
+}
+/* ---------- diagram view (Diagram mode, and live preview beside Source) */
+.ed-diagram {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	overflow: auto;
+	outline: none;
+	scrollbar-width: thin;
+	> .mmd {
+		width: 100%;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		> svg {
+			width: 100%;
+			height: 100%;
+		}
+		&.failed {
+			align-items: flex-start;
+			justify-content: flex-start;
+		}
+	}
 }

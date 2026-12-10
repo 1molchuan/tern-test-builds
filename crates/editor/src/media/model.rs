@@ -12,10 +12,10 @@
 //! there too: `⌂` and one chip cycling the navigation modes.
 //!
 //! Loading: the file inflates (gzip) and parses on a worker
-//! ([`stencil_mesh::inflate`], then [`stencil_mesh::parse`] in the format its
-//! first bytes prove, else its extension says, else OBJ; then [`build`]) and
-//! shows at once in the stage's base color, with any pixels it embeds. A
-//! VRML scene parses into a [`World`] the stage runs
+//! ([`stencil_archive::gzip::inflate`], then [`stencil_mesh::parse`] in the
+//! format its first bytes prove, else its extension says, else OBJ; then
+//! [`build`]) and shows at once in the stage's base color, with any pixels it
+//! embeds. A VRML scene parses into a [`World`] the stage runs
 //! ([`ModelStage::show_world`]: time, sensors, `Anchor`s, navigation and
 //! viewpoint binding), `Text` drawn with the app's fonts ([`ModelFonts`]).
 //! Then what it names loads through the host's assets
@@ -215,7 +215,7 @@ impl Task for ParseInline {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let _span = tracing::debug_span!("model_inline", bytes = self.bytes.len()).entered();
-		let parsed = stencil_mesh::inflate(&self.bytes).map_err(|e| e.to_string());
+		let parsed = stencil_archive::gzip::inflate(&self.bytes).map_err(|e| e.to_string());
 		out.push(parsed.and_then(|bytes| {
 			World::parse(&bytes, Input::Complete, &self.files).map_err(|e| e.to_string())
 		}));
@@ -232,7 +232,7 @@ fn read(
 	fallback: Format,
 	files: &Files,
 ) -> Result<(Format, Mesh, Option<World>), String> {
-	let bytes = stencil_mesh::inflate(bytes).map_err(|e| e.to_string())?;
+	let bytes = stencil_archive::gzip::inflate(bytes).map_err(|e| e.to_string())?;
 	let format = format_of(name, &bytes).unwrap_or(fallback);
 	if format == Format::Vrml {
 		let world = World::parse(&bytes, Input::Complete, files).map_err(|e| e.to_string())?;

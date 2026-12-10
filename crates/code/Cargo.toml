@@ -16,6 +16,7 @@ smallvec.workspace = true
 stencil-diff.workspace = true
 stencil-icons.workspace = true
 stencil-highlight.workspace = true
+stencil-image.workspace = true
 stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-textbuf.workspace = true

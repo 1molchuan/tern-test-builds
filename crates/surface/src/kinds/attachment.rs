@@ -313,8 +313,11 @@ fn label(act: &str) -> String {
 
 /// The file family of extension `ext` (or `mime`), which tints its tile.
 fn file_kind(ext: &str, mime: &str) -> &'static str {
+	if stencil_image::Format::from_extension(ext).is_some() {
+		return "image";
+	}
 	match ext {
-		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "heic" | "avif" | "bmp" | "tiff" => "image",
+		"svg" | "svgz" | "heic" | "heif" | "hif" | "icns" => "image",
 		"pdf" => "pdf",
 		"csv" | "tsv" | "xls" | "xlsx" | "numbers" | "parquet" | "sqlite" | "db" => "sheet",
 		"rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "h" | "cpp" | "swift" | "rb"

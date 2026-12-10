@@ -19,10 +19,18 @@
 
 mod i18n;
 
+#[cfg(native)]
+mod arrow_ipc;
+#[cfg(native)]
+mod avro;
 pub mod csv;
 pub mod format;
 #[cfg(native)]
+mod json_table;
+#[cfg(native)]
 mod parquet;
+#[cfg(native)]
+pub(crate) mod spreadsheet;
 pub mod sqlite;
 #[cfg(native)]
 mod table;

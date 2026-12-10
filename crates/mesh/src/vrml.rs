@@ -134,7 +134,7 @@
 mod eval;
 mod events;
 mod geometry;
-mod interface;
+pub(crate) mod interface;
 mod interpolate;
 mod pick;
 mod sensors;

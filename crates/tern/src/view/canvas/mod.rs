@@ -1185,9 +1185,10 @@ fn pick_image(app: &mut Tern, id: u64, at: DVec2) {
 		multiple: true,
 		filters: vec![FileFilter {
 			name:       tr!("blocks.canvas.images").into_owned(),
-			extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff"]
+			extensions: stencil_image::Format::all_extensions()
+				.chain(["svg"])
 				.map(String::from)
-				.to_vec(),
+				.collect(),
 		}],
 		..OpenDialog::default()
 	};

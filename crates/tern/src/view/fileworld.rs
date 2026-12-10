@@ -332,6 +332,18 @@ pub enum ViewMode {
 	/// A video file in the native GPU player.
 	#[op("video")]
 	Video,
+	/// An archive's entry tree and extractor.
+	#[op("archive")]
+	Archive,
+	/// A Mermaid or Graphviz DOT diagram rendered natively.
+	#[op("diagram")]
+	Diagram,
+	/// A presentation deck shown slide by slide.
+	#[op("slides")]
+	Slides,
+	/// A font file in the native font inspector.
+	#[op("font")]
+	Font,
 }
 
 impl ViewMode {
@@ -348,6 +360,10 @@ impl ViewMode {
 			Self::Pdf => Mode::Pdf,
 			Self::Audio => Mode::Audio,
 			Self::Video => Mode::Video,
+			Self::Archive => Mode::Archive,
+			Self::Diagram => Mode::Diagram,
+			Self::Slides => Mode::Slides,
+			Self::Font => Mode::Font,
 		}
 	}
 }

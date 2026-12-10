@@ -2049,9 +2049,10 @@ fn import_filters(mode: Mode) -> Vec<FileFilter> {
 	let text = f("Text files (*.txt)", &["txt"]);
 	let json = f("JSON files (*.json *.js)", &["json", "js"]);
 	let xml = f("XML files (*.xml)", &["xml"]);
-	let image = f("Image files (*.png *.jpg *.gif *.webp *.bmp *.ico *.tiff *.svg)", &[
-		"png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "svg",
-	]);
+	let image_exts: Vec<&str> = stencil_image::Format::all_extensions()
+		.chain(["svg", "svgz"])
+		.collect();
+	let image = f("Image files", &image_exts);
 	let binary = f("Binary files (*.bin *.dat)", &["bin", "dat"]);
 	let all = f("All files (*)", &["*"]);
 	let first = match mode {

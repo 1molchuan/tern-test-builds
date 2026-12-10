@@ -255,7 +255,7 @@ impl FileView {
 				.views
 				.markdown
 				.as_mut()
-				.filter(|_| self.mode == Mode::Rendered)
+				.filter(|_| self.mode == Mode::Rendered && self.kind != Kind::Markup)
 			{
 				more |= md.tick(ui, doc, now);
 			}
@@ -267,10 +267,24 @@ impl FileView {
 					more = true;
 				}
 			}
+			if let Some(since) = self.fed.diagram_since {
+				if now - since >= DIAGRAM_REDRAW_MS {
+					self.fed.diagram_since = None;
+					let name = self.shown_path();
+					if let Some(diagram) = self.views.diagram.as_mut() {
+						diagram.show(ui, doc, &name);
+					}
+				} else {
+					more = true;
+				}
+			}
 			// A text model shows once its text loaded (a peek's status
 			// follows its text).
 			if self.mode == Mode::Model && self.fed.model_seen != Some(doc.version) {
 				self.show_model_text(ui, doc);
+			}
+			if self.mode == Mode::Document && self.fed.doc_seen != Some(doc.version) {
+				self.show_document_text(ui, doc);
 			}
 		}
 		more |= media::tick(ui, &mut [&mut self.views.media], now);
@@ -285,8 +299,35 @@ impl FileView {
 		{
 			more |= docx.tick(ui);
 		}
+		if let Some(markup) = self
+			.views
+			.markup
+			.as_mut()
+			.filter(|_| self.mode == Mode::Rendered && self.kind == Kind::Markup)
+		{
+			more |= markup.tick(ui);
+		}
 		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
 			more |= pdf.tick(ui, now);
+		}
+		if let Some(slides) = self
+			.views
+			.slides
+			.as_mut()
+			.filter(|_| self.mode == Mode::Slides)
+		{
+			more |= slides.tick(ui);
+		}
+		if let Some(archive) = self
+			.views
+			.archive
+			.as_mut()
+			.filter(|_| self.mode == Mode::Archive)
+		{
+			more |= archive.tick(ui);
+		}
+		if let Some(font) = self.views.font.as_mut().filter(|_| self.mode == Mode::Font) {
+			more |= font.tick(ui);
 		}
 		if let Some(audio) = self
 			.views
@@ -304,6 +345,7 @@ impl FileView {
 		{
 			more |= video.tick(ui, now);
 		}
+		more |= self.tick_facts(ui);
 		self.sync_external(ui);
 		if let Some(compare) = self.views.compare.as_mut() {
 			more |= compare.tick(ui);
@@ -342,13 +384,21 @@ impl FileView {
 				.views
 				.markdown
 				.as_mut()
-				.filter(|_| self.mode == Mode::Rendered),
+				.filter(|_| self.mode == Mode::Rendered && self.kind != Kind::Markup),
 			doc,
 		) {
 			md.fit(ui, doc);
 		}
 		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
 			pdf.fit(ui);
+		}
+		if let Some(slides) = self
+			.views
+			.slides
+			.as_mut()
+			.filter(|_| self.mode == Mode::Slides)
+		{
+			slides.fit(ui);
 		}
 		self.fit_bar(ui);
 	}
@@ -367,8 +417,8 @@ impl FileView {
 	/// keys are the ones applied.
 	pub(super) fn apply_chrome<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let mut spec = chrome(self.kind, self.mode, self.rendered);
-		if self.kind == Kind::Model && self.fed.binary {
-			// A binary model has no text to show.
+		if matches!(self.kind, Kind::Model | Kind::Markup) && self.fed.binary {
+			// A binary model or compressed markup file has no text buffer to show.
 			spec.modes = &[];
 		}
 		if self.touch.on
@@ -379,13 +429,18 @@ impl FileView {
 			// A text viewed as hex: the pill switches back to its text.
 			spec.modes = match self.kind {
 				Kind::Code => &[Mode::Hex, Mode::Text],
-				Kind::Markdown | Kind::Vector => &[Mode::Hex, Mode::Source],
+				Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram => {
+					&[Mode::Hex, Mode::Source]
+				},
 				_ => &[],
 			};
 		}
 		if self.table && self.kind == Kind::Code && matches!(self.mode, Mode::Text | Mode::Table) {
 			// The table leads: the view the file opens in.
 			spec.modes = &[Mode::Table, Mode::Text];
+		}
+		if self.has_external_facts() {
+			spec.tools = true;
 		}
 		// The host's mode keys switch the view's own modes, not to its table.
 		let keys = if spec.modes.contains(&Mode::Table) {
@@ -567,67 +622,367 @@ impl FileView {
 		reason: Option<&str>,
 	) {
 		let id = self.id;
-		let name = Path::new(&status.path)
+		let path = Path::new(&status.path);
+		let name = path
 			.file_name()
 			.map_or_else(|| status.path.clone(), |n| n.to_string_lossy().into_owned());
-		let kind = Path::new(&status.path).extension().map_or_else(
-			|| tr!("file_toolbar.file"),
-			|e| {
-				tr!("file_metadata.extension_kind", extension = e.to_string_lossy().to_uppercase())
-					.into()
-			},
-		);
-		let size = status.size.map_or_default(human_size);
-		let modified = status.modified.clone().unwrap_or_default();
-		let note = match reason {
+		let (_, mut rows) = crate::facts::default_rows(path, status.size, status.modified.as_deref());
+		let sheet = self.facts.sheet.as_ref();
+		if let Some(kind) = sheet.and_then(|s| s.kind.as_deref())
+			&& let Some(first) = rows.first_mut()
+		{
+			kind.clone_into(&mut first.value);
+		}
+		if let Some(sheet) = sheet {
+			rows.extend(sheet.rows.iter().cloned());
+		}
+		let note: Cow<'static, str> = match reason {
 			Some(reason) if !reason.is_empty() && self.touch.on => {
 				tr!("file_metadata.phone_reason", reason = reason.trim_end_matches('.')).into()
 			},
 			Some(reason) if !reason.is_empty() => {
 				tr!("file_metadata.desktop_reason", reason = reason.trim_end_matches('.')).into()
 			},
-			_ if self.touch.on => tr!("file_metadata.phone_unavailable"),
-			_ if self.kind == Kind::External => tr!("file_metadata.external"),
-			_ => tr!("file_metadata.no_preview"),
+			_ => match sheet.and_then(|s| s.note.as_deref()) {
+				Some(note) => Cow::Owned(note.to_owned()),
+				None if self.touch.on => tr!("file_metadata.phone_unavailable"),
+				None if self.kind == Kind::External => tr!("file_metadata.external"),
+				None => tr!("file_metadata.no_preview"),
+			},
 		};
-		if self.touch.on {
+		let card = if self.touch.on {
 			// A phone has no default app or Finder: the share sheet's Open in…
 			// and the bytes.
-			ui!(ui, self.frame.card =>
+			let r = ui!(ui, self.frame.card =>
 				<div class="ed-meta">
-					<span class="ed-meta-ic"><i:file/></span>
-					<div class="ed-meta-t">{name}</div>
-					<dl class="ed-meta-dl">
-						<dt>{tr!("file_metadata.kind")}</dt><dd>{kind}</dd>
-						<dt>{tr!("file_metadata.size")}</dt><dd>{size}</dd>
-						<dt>{tr!("file_metadata.modified")}</dt><dd>{modified}</dd>
-					</dl>
-					<div class="ed-meta-note">{note}</div>
+					<div ref=title class="ed-meta-t">{name}</div>
+					<dl ref=dl class="ed-meta-dl"/>
+					<div ref=note_el class="ed-meta-note">{note}</div>
 					<div class="ed-err-row">
 						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}>{tr!("file_actions.open_in")}</button>
 						<button class="btn quiet tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
 					</div>
 				</div>
 			);
+			(r.root, r.title, r.dl, r.note_el)
+		} else if A::OPENS_DISASSEMBLER
+			&& self.kind == Kind::Unsupported
+			&& sheet.is_some_and(|s| s.executable)
+		{
+			let r = ui!(ui, self.frame.card =>
+				<div class="ed-meta">
+					<div ref=title class="ed-meta-t">{name}</div>
+					<dl ref=dl class="ed-meta-dl"/>
+					<div ref=note_el class="ed-meta-note">{note}</div>
+					<div class="ed-err-row">
+						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenInDisassembler)}>{"Open in Disassembler"}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
+					</div>
+				</div>
+			);
+			(r.root, r.title, r.dl, r.note_el)
+		} else {
+			let r = ui!(ui, self.frame.card =>
+				<div class="ed-meta">
+					<div ref=title class="ed-meta-t">{name}</div>
+					<dl ref=dl class="ed-meta-dl"/>
+					<div ref=note_el class="ed-meta-note">{note}</div>
+					<div class="ed-err-row">
+						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
+					</div>
+				</div>
+			);
+			(r.root, r.title, r.dl, r.note_el)
+		};
+		let (root, title, dl, note_el) = card;
+		if let Some((key, size)) = self.facts.cover {
+			let cover = ui!(ui, root => <div class="ed-meta-cover"/>).root;
+			ui.set_painted(cover, crate::facts::CoverPaint { key, size });
+			ui.insert_before(root, cover, Some(title));
+		} else {
+			let icon = ui!(ui, root => <span class="ed-meta-ic"><i:file/></span>).root;
+			ui.insert_before(root, icon, Some(title));
+		}
+		for row in rows {
+			ui!(ui, dl => <dt>{row.label}</dt>);
+			ui!(ui, dl => <dd>{row.value}</dd>);
+		}
+		if let Some(preview) = sheet.and_then(|s| s.text_preview.as_deref()) {
+			let pre = ui!(ui, root => <pre class="ed-meta-pre">{preview.to_owned()}</pre>).root;
+			ui.insert_before(root, pre, Some(note_el));
+		}
+	}
+
+	/// Whether External, Audio or Video mode is actively showing media and has
+	/// extracted facts to offer behind its toolbar `ⓘ` button.
+	pub(super) fn has_external_facts(&self) -> bool {
+		let active = match self.mode {
+			Mode::External => self
+				.views
+				.media
+				.external()
+				.and_then(ExternalView::unavailable)
+				.is_none(),
+			Mode::Audio | Mode::Video => true,
+			_ => false,
+		};
+		active
+			&& self
+				.facts
+				.sheet
+				.as_ref()
+				.is_some_and(|s| !s.rows.is_empty() || s.cover.is_some())
+	}
+
+	/// Starts background facts extraction from in-memory `bytes` if not already
+	/// running for the same bytes.
+	pub(super) fn start_facts_bytes(&mut self, bytes: &Arc<[u8]>) {
+		if crate::facts::PROVIDERS.is_empty() {
 			return;
 		}
-		ui!(ui, self.frame.card =>
-			<div class="ed-meta">
-				<span class="ed-meta-ic"><i:file/></span>
-				<div class="ed-meta-t">{name}</div>
-				<dl class="ed-meta-dl">
-					<dt>{tr!("file_metadata.kind")}</dt><dd>{kind}</dd>
-					<dt>{tr!("file_metadata.size")}</dt><dd>{size}</dd>
-					<dt>{tr!("file_metadata.modified")}</dt><dd>{modified}</dd>
-				</dl>
-				<div class="ed-meta-note">{note}</div>
-				<div class="ed-err-row">
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
-				</div>
+		if let FactsSource::Bytes(prev) = &self.facts.source
+			&& Arc::ptr_eq(prev, bytes)
+		{
+			return;
+		}
+		self.facts.source = FactsSource::Bytes(Arc::clone(bytes));
+		self.facts.handle = Some(crate::facts::spawn_bytes(
+			std::path::PathBuf::from(self.shown_path()),
+			Arc::clone(bytes),
+			self.waker.clone(),
+		));
+	}
+
+	/// Starts background facts extraction from a paged
+	/// [`crate::hex::ByteSource`].
+	pub(super) fn start_facts_pages(&mut self, source: &Arc<dyn crate::hex::ByteSource>) {
+		if crate::facts::PROVIDERS.is_empty() {
+			return;
+		}
+		if let FactsSource::Pages(prev) = &self.facts.source
+			&& Arc::ptr_eq(prev, source)
+		{
+			return;
+		}
+		self.facts.source = FactsSource::Pages(Arc::clone(source));
+		self.facts.handle = Some(crate::facts::spawn_pages(
+			std::path::PathBuf::from(self.shown_path()),
+			Arc::clone(source),
+			self.waker.clone(),
+		));
+	}
+
+	/// Starts background facts extraction from a text `doc` (for text-based
+	/// `Kind::Unsupported` files such as `.ics`, `.vcf`, `.pem` shown in Card
+	/// mode).
+	pub(super) fn start_facts_text(&mut self, doc: &Document) {
+		if crate::facts::PROVIDERS.is_empty() {
+			return;
+		}
+		if matches!(self.facts.source, FactsSource::Text(v) if v == doc.version) {
+			return;
+		}
+		self.facts.source = FactsSource::Text(doc.version);
+		let bytes: Arc<[u8]> = Arc::from(doc.text.text(0..doc.text.len()).as_bytes());
+		self.facts.handle = Some(crate::facts::spawn_bytes(
+			std::path::PathBuf::from(self.shown_path()),
+			bytes,
+			self.waker.clone(),
+		));
+	}
+
+	/// Starts background facts extraction from a local file path (for External
+	/// mode media on native targets).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn start_facts_local(&mut self, path: &Path) {
+		if crate::facts::PROVIDERS.is_empty() {
+			return;
+		}
+		if let FactsSource::Local(prev) = &self.facts.source
+			&& prev.as_path() == path
+		{
+			return;
+		}
+		self.facts.source = FactsSource::Local(path.to_path_buf());
+		self.facts.handle = Some(crate::facts::spawn_local(path.to_path_buf(), self.waker.clone()));
+	}
+
+	/// Drains the background facts worker, uploading cover art and updating the
+	/// metadata card and External `ⓘ` button when facts arrive.
+	pub(super) fn tick_facts<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> bool {
+		let Some(handle) = &self.facts.handle else {
+			return false;
+		};
+		let mut out = None;
+		let done = handle.drain(|item| out = Some(item));
+		match out {
+			Some(Some(output)) => {
+				self.facts.handle = None;
+				self.apply_facts_output(ui, output);
+				false
+			},
+			Some(None) => {
+				self.facts.handle = None;
+				false
+			},
+			None if done => {
+				self.facts.handle = None;
+				false
+			},
+			None => {
+				#[cfg(wasm)]
+				work::drive(ui);
+				true
+			},
+		}
+	}
+
+	/// Applies a finished [`crate::facts::FactsOutput`] to the view.
+	pub(super) fn apply_facts_output<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		output: crate::facts::FactsOutput,
+	) {
+		if let Some((old_key, _)) = self.facts.cover.take() {
+			ui.remove_image(old_key);
+		}
+		if let Some(bmp) = output.cover {
+			let key = ui.add_mipmapped_image(gfx::ImageData {
+				width:  bmp.width,
+				height: bmp.height,
+				format: gfx::ImageFormat::Rgba8Premul,
+				bytes:  bmp.pixels,
+			});
+			let size = Size::new(bmp.width as f32, bmp.height as f32);
+			self.facts.cover = Some((key, size));
+		}
+		self.facts.sheet = Some(output.sheet);
+		self.refresh_facts_ui(ui);
+	}
+
+	/// Refreshes the metadata card (if shown) and the External `ⓘ` button.
+	fn refresh_facts_ui<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if let Some(status) = self.disk.shown.clone()
+			&& status.load == Load::Ready
+		{
+			let card_mode =
+				matches!(self.kind, Kind::External | Kind::Unsupported) && self.mode == Mode::Card;
+			let unavail = (self.mode == Mode::External)
+				.then(|| {
+					self
+						.views
+						.media
+						.external()
+						.and_then(ExternalView::unavailable)
+						.map(str::to_owned)
+				})
+				.flatten();
+			if card_mode || unavail.is_some() {
+				ui.clear_children(self.frame.card);
+				self.metadata_card(ui, &status, unavail.as_deref());
+				let shown = !ui.children(self.frame.card).is_empty();
+				ui.toggle_class(self.frame.card, "on", shown);
+			}
+		}
+		self.sync_facts_info_btn(ui);
+		self.apply_chrome(ui);
+	}
+
+	/// Shows or hides the External `ⓘ` toolbar button in `self.head.tools`.
+	pub(super) fn sync_facts_info_btn<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if self.has_external_facts() {
+			let id = self.id;
+			let btn = *self.facts.info_btn.get_or_insert_with(|| {
+				let btn = IconButton::default()
+					.icon(Icon::Info)
+					.title(tr!("media_common.info_hint"))
+					.mount(ui, self.head.tools);
+				ui.add_class(btn, "ed-info-btn");
+				ui.set_attr(btn, "aria-expanded", "false");
+				ui.on(btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+				ui.on(btn, EventKind::Click, move |app: &mut A, _| {
+					toggle_facts_popover(app, id);
+				});
+				self.head.fitting.widths = None;
+				btn
+			});
+			ui.remove_class(btn, "ed-off");
+		} else {
+			self.close_facts_info(ui);
+			if let Some(btn) = self.facts.info_btn {
+				ui.add_class(btn, "ed-off");
+			}
+		}
+	}
+
+	/// Opens or closes the External `ⓘ` facts popover; returns `(popover,
+	/// button)` when opened so the caller can register light-dismiss.
+	pub(super) fn toggle_facts_info<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+	) -> Option<(NodeId, Option<NodeId>)> {
+		if self.facts.popover.is_some() {
+			self.close_facts_info(ui);
+			return None;
+		}
+		let sheet = self.facts.sheet.as_ref()?;
+		let path = self.shown_path();
+		let title = Path::new(&path)
+			.file_name()
+			.map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+		let r = ui!(ui, self.frame.body =>
+			<div class="ed-info ed-facts-info" role="dialog" aria-label={tr!("file_metadata.info_dialog")}>
+				<div class="ed-info-t">{title}</div>
+				<dl ref=dl class="ed-info-dl"/>
 			</div>
 		);
+		if let Some((key, size)) = self.facts.cover {
+			let cover = ui!(ui, r.root => <div class="ed-meta-cover"/>).root;
+			ui.set_painted(cover, crate::facts::CoverPaint { key, size });
+			ui.insert_before(r.root, cover, Some(r.dl));
+		}
+		for row in &sheet.rows {
+			ui!(ui, r.dl => <dt>{row.label.clone()}</dt>);
+			ui!(ui, r.dl => <dd>{row.value.clone()}</dd>);
+		}
+		self.facts.popover = Some(r.root);
+		if let Some(btn) = self.facts.info_btn {
+			ui.set_attr(btn, "aria-expanded", "true");
+			ui.add_class(btn, "on");
+		}
+		Some((r.root, self.facts.info_btn))
+	}
+
+	/// Closes the External `ⓘ` popover if open.
+	pub(super) fn close_facts_info<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(pop) = self.facts.popover.take()
+			&& ui.contains(pop)
+		{
+			ui.remove(pop);
+		}
+		if let Some(btn) = self.facts.info_btn
+			&& ui.contains(btn)
+		{
+			ui.set_attr(btn, "aria-expanded", "false");
+			ui.remove_class(btn, "on");
+		}
+	}
+
+	/// Releases facts state, cover art upload and popover when resetting the
+	/// view.
+	pub(super) fn clear_facts<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.close_facts_info(ui);
+		self.facts.info_btn = None;
+		self.facts.handle = None;
+		self.facts.sheet = None;
+		self.facts.source = FactsSource::None;
+		if let Some((key, _)) = self.facts.cover.take() {
+			ui.remove_image(key);
+		}
 	}
 
 	/// Syncs the conflict, deleted and save-failed bars.
@@ -776,5 +1131,20 @@ impl FileView {
 			ui.add_class(chip, "updated");
 			chip
 		})
+	}
+}
+
+/// Opens or closes block `id`'s External `ⓘ` facts popover, wiring
+/// light-dismiss when opened.
+fn toggle_facts_popover<A: EditorHost>(app: &mut A, id: u64) {
+	let Some(EditorMut { ui, view, .. }) = app.editor(id) else {
+		return;
+	};
+	if let Some((pop, btn)) = view.toggle_facts_info(ui) {
+		ui.light_dismiss(pop, btn, move |app: &mut A| {
+			if let Some(EditorMut { ui, view, .. }) = app.editor(id) {
+				view.close_facts_info(ui);
+			}
+		});
 	}
 }

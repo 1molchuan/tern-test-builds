@@ -17,12 +17,13 @@
 
 use std::{borrow::Cow, sync::Arc};
 
-use stencil_hash::HashMap;
-
-use crate::{
-	Error, Files, Input, Lookup, MapSource, Mesh, Slot, resolve,
+use stencil_archive::{
+	Error as ArchiveError,
 	zip::{Archive, Entry},
 };
+use stencil_hash::HashMap;
+
+use crate::{Error, Files, Input, Lookup, MapSource, Mesh, Slot, resolve};
 
 /// Deepest package nesting (`a.usdz[b.usdz[…]]`) followed: identifiers are
 /// recursive, a hostile one must not exhaust the stack.
@@ -37,7 +38,7 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 	let archive = match Archive::open(bytes) {
 		Ok(archive) => archive,
 		Err(_) if input == Input::Partial => return Ok(Mesh::default()),
-		Err(err) => return Err(err),
+		Err(err) => return Err(err.into()),
 	};
 	let first = archive.first().ok_or_else(|| {
 		Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_holds_no_files").into_owned())
@@ -364,7 +365,7 @@ fn read<'a>(archive: &Archive<'a>, entry: Option<&Entry>) -> Option<Cow<'a, [u8]
 }
 
 /// A package that cannot be opened: absent, logged.
-fn unreadable(err: &Error) -> Raw<'static> {
+fn unreadable(err: &ArchiveError) -> Raw<'static> {
 	tracing::debug!(%err, "nested usdz package unreadable");
 	Raw::Absent
 }

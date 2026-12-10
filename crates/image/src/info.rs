@@ -39,6 +39,9 @@ pub struct Info {
 	pub icc:         Option<String>,
 	/// The EXIF orientation, which [`decode`](crate::decode) applies.
 	pub orientation: Orientation,
+	/// Pages in a multi-page image (1 for single-page images; > 1 for
+	/// multi-page TIFFs).
+	pub pages:       u32,
 	/// Photographic EXIF fields in panel order: `("Camera", "Canon EOS R5")`,
 	/// then lens, date, exposure, aperture, ISO and focal length when present.
 	pub exif:        Vec<(&'static str, String)>,
@@ -109,6 +112,27 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 		Format::Avif => crate::avif::info(bytes),
 		Format::Psd => crate::psd::info(bytes),
 		Format::Hdr => crate::hdr::info(bytes),
+		#[cfg(target_vendor = "apple")]
+		Format::Heif => crate::apple::info_heif(bytes),
+		#[cfg(not(target_vendor = "apple"))]
+		Format::Heif => Err(malformed(stencil_i18n::tr!("error.not_a_recognized_image_format"))),
+		Format::Jp2 => crate::jp2::info(bytes),
+		Format::Cur => crate::ico::info_cur(bytes),
+		Format::Icns => crate::icns::info(bytes),
+		Format::Ani => crate::ani::info(bytes),
+		Format::Pcx => crate::pcx::info(bytes),
+		Format::Sgi => crate::sgi::info(bytes),
+		Format::SunRas => crate::sunras::info(bytes),
+		Format::Xbm => crate::xbm::info(bytes),
+		Format::Xpm => crate::xpm::info(bytes),
+		Format::Wbmp => crate::wbmp::info(bytes),
+		Format::Raw => crate::raw::info(bytes),
+		Format::Netpbm => crate::netpbm::info_netpbm(bytes),
+		Format::Pfm => crate::netpbm::info_pfm(bytes),
+		Format::Qoi => crate::qoi::info(bytes),
+		Format::Farbfeld => crate::farbfeld::info(bytes),
+		Format::Jxl => crate::jxl::info(bytes),
+		Format::Exr => crate::exr::info(bytes),
 	}?;
 	if info.width == 0 || info.height == 0 {
 		return Err(malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")));
@@ -116,6 +140,45 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 	(info.width, info.height) = info.orientation.display_size(info.width, info.height);
 	if info.frames <= 1 {
 		(info.frames, info.duration_ms, info.plays) = (1, 0, 1);
+	}
+	if info.pages == 0 {
+		info.pages = 1;
+	}
+	Ok(info)
+}
+
+/// The number of pages in `bytes` of `format` (`1` for non-TIFF formats).
+pub fn page_count(format: Format, bytes: &[u8]) -> u32 {
+	match format {
+		Format::Tiff => crate::tiff::page_count(bytes),
+		_ => 1,
+	}
+}
+
+/// Metadata of `page` (0-based) of `bytes` known to be `format`.
+///
+/// For non-TIFF formats, page `0` delegates to [`read`] and any higher page
+/// fails with [`Error::Malformed`].
+pub fn info_page(format: Format, bytes: &[u8], page: u32) -> Result<Info, Error> {
+	if format != Format::Tiff {
+		if page == 0 {
+			return read(format, bytes);
+		}
+		return Err(malformed(stencil_i18n::tr!(
+			"error.image_page_out_of_range",
+			page = page.saturating_add(1).to_string()
+		)));
+	}
+	let mut info = crate::tiff::info_page(bytes, page)?;
+	if info.width == 0 || info.height == 0 {
+		return Err(malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")));
+	}
+	(info.width, info.height) = info.orientation.display_size(info.width, info.height);
+	if info.frames <= 1 {
+		(info.frames, info.duration_ms, info.plays) = (1, 0, 1);
+	}
+	if info.pages == 0 {
+		info.pages = 1;
 	}
 	Ok(info)
 }
@@ -180,6 +243,7 @@ pub const fn still(format: Format, width: u32, height: u32, depth: u8, color: Co
 		plays: 1,
 		icc: None,
 		orientation: Orientation::Normal,
+		pages: 1,
 		exif: Vec::new(),
 	}
 }
@@ -256,7 +320,7 @@ fn png(bytes: &[u8]) -> Result<Info, Error> {
 /// JPEG: markers up to the start of scan: the frame header (`SOFn`), JFIF
 /// density (`APP0`), EXIF (`APP1`), the ICC profile split over `APP2`
 /// segments, and Adobe's color transform (`APP14`).
-fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
+pub fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 	let be16 = |at: usize| {
 		bytes
 			.get(at..)

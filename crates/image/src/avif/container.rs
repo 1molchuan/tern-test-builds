@@ -368,6 +368,30 @@ pub fn handler(body: &[u8]) -> Result<[u8; 4], Error> {
 	bytes.array()
 }
 
+/// The container metadata of a HEIF still image (any codec: HEVC, AVC, …).
+#[cfg(target_vendor = "apple")]
+#[derive(Debug)]
+pub struct HeifInfo<'a> {
+	/// Stored width in px (`ispe` or `grid`).
+	pub width:       u32,
+	/// Stored height in px.
+	pub height:      u32,
+	/// Bits per sample, when stated (`pixi`).
+	pub depth:       Option<u8>,
+	/// Whether an auxiliary alpha item is present.
+	pub has_alpha:   bool,
+	/// The container's color signaling (`colr` of type `nclx`).
+	pub nclx:        Option<Cicp>,
+	/// The embedded ICC profile (`colr` of type `prof` or `rICC`).
+	pub icc:         Option<&'a [u8]>,
+	/// The clean aperture (`clap`).
+	pub clap:        Option<Clap>,
+	/// What rotation (`irot`) then mirroring (`imir`) amount to.
+	pub orientation: Orientation,
+	/// The EXIF metadata item describing the image.
+	pub exif:        Option<Location<'a>>,
+}
+
 /// The image the file shows: its primary item, or else the first frame of
 /// its image sequence.
 pub fn parse(file: &[u8]) -> Result<Image<'_>, Error> {
@@ -402,6 +426,28 @@ pub fn parse(file: &[u8]) -> Result<Image<'_>, Error> {
 		(Some(Err(error)), None) => Err(error),
 		(None, None) => Err(malformed(stencil_i18n::tr!("error.not_an_avif_file_no_meta_or_moov"))),
 	}
+}
+
+/// Reads a HEIF still image's container metadata without requiring AV1
+/// payloads.
+#[cfg(target_vendor = "apple")]
+pub fn parse_heif(file: &[u8]) -> Result<HeifInfo<'_>, Error> {
+	let mut meta = None;
+	for atom in atoms(file) {
+		match atom {
+			Ok(atom) if &atom.kind == b"meta" => {
+				meta.get_or_insert(atom.body);
+			},
+			Ok(_) => {},
+			Err(error) if meta.is_some() => {
+				tracing::debug!(%error, "HEIF: ignoring a broken top-level box");
+			},
+			Err(error) => return Err(error),
+		}
+	}
+	let body =
+		meta.ok_or_else(|| malformed(stencil_i18n::tr!("error.not_an_avif_file_no_meta_or_moov")))?;
+	Meta::parse(file, body)?.heif_info()
 }
 
 /// An item's ID and type (`infe`).
@@ -749,6 +795,91 @@ impl<'a> Meta<'a> {
 					_ => None,
 				})
 				.unwrap_or(0),
+			exif,
+		})
+	}
+
+	/// Container metadata of the primary HEIF image, regardless of codec.
+	#[cfg(target_vendor = "apple")]
+	fn heif_info(&self) -> Result<HeifInfo<'a>, Error> {
+		let primary = self
+			.primary
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_file_has_no_primary_item")))?;
+		let (width, height, first) = if self.kind(primary).as_ref() == Some(b"grid") {
+			let first = self.referenced(*b"dimg", primary).next().unwrap_or(primary);
+			let grid_size = self.location(primary).ok().and_then(|loc| {
+				let data = loc.bytes().ok()?;
+				let mut bytes = Bytes::new(&data);
+				if bytes.u8().ok()? != 0 {
+					return None;
+				}
+				let wide = bytes.u8().ok()? & 1 != 0;
+				let _ = (bytes.u8().ok()?, bytes.u8().ok()?);
+				let width = if wide {
+					bytes.u32().ok()?
+				} else {
+					u32::from(bytes.u16().ok()?)
+				};
+				let height = if wide {
+					bytes.u32().ok()?
+				} else {
+					u32::from(bytes.u16().ok()?)
+				};
+				Some((width, height))
+			});
+			let (width, height) = match grid_size {
+				Some((w, h)) if w > 0 && h > 0 => (w, h),
+				_ => self
+					.property(primary, |p| match *p {
+						Property::Size(width, height) => Some((width, height)),
+						_ => None,
+					})
+					.ok_or_else(|| {
+						malformed(stencil_i18n::tr!("error.the_avif_image_has_no_size_ispe"))
+					})?,
+			};
+			(width, height, first)
+		} else {
+			let (width, height) = self
+				.property(primary, |p| match *p {
+					Property::Size(width, height) => Some((width, height)),
+					_ => None,
+				})
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_image_has_no_size_ispe")))?;
+			(width, height, primary)
+		};
+		let has_alpha = self.referring(*b"auxl", primary).any(|id| {
+			self
+				.property(id, |p| match *p {
+					Property::Auxiliary(urn) => Some(is_alpha_urn(urn)),
+					_ => None,
+				})
+				.unwrap_or(false)
+		});
+		let rotation = self.property(primary, |p| match *p {
+			Property::Rotation(turns) => Some(turns),
+			_ => None,
+		});
+		let mirror = self.property(primary, |p| match *p {
+			Property::Mirror(axis) => Some(axis),
+			_ => None,
+		});
+		let exif = self
+			.referring(*b"cdsc", primary)
+			.find(|&id| self.kind(id) == Some(*b"Exif"))
+			.and_then(|id| self.location(id).ok());
+		Ok(HeifInfo {
+			width,
+			height,
+			depth: self.either(primary, first, pixi),
+			has_alpha,
+			nclx: self.either(primary, first, nclx),
+			icc: self.either(primary, first, icc),
+			clap: self.property(primary, |p| match *p {
+				Property::Clap(clap) => Some(clap),
+				_ => None,
+			}),
+			orientation: orientation(rotation.unwrap_or(0), mirror),
 			exif,
 		})
 	}

@@ -1674,17 +1674,19 @@ fn local_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
 	}
 }
 
-/// Whether Tern draws `bytes` of type `mime`: a PNG, JPEG, GIF or WebP at
-/// most [`DRAWN_SIDE_MAX`] px a side, or an SVG of at most [`DRAWN_SVG_MAX`]
-/// bytes.
+/// Whether Tern draws `bytes` of type `mime`: any raster format
+/// `stencil-image` decodes at most [`DRAWN_SIDE_MAX`] px a side, or an SVG
+/// of at most [`DRAWN_SVG_MAX`] bytes.
 fn drawable(bytes: &[u8], mime: &str) -> bool {
 	if mime == "image/svg+xml" {
 		return bytes.len() <= DRAWN_SVG_MAX;
 	}
-	stencil_image::info(bytes).is_ok_and(|info| {
-		matches!(info.format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp)
-			&& info.width.max(info.height) <= DRAWN_SIDE_MAX
-	})
+	let info = stencil_image::info(bytes).or_else(|_| {
+		Format::from_mime(mime)
+			.ok_or(())
+			.and_then(|format| stencil_image::read_info(format, bytes).map_err(|_| ()))
+	});
+	info.is_ok_and(|info| info.width.max(info.height) <= DRAWN_SIDE_MAX)
 }
 
 /// The MIME type of an absolute image file path, by extension.
@@ -1692,15 +1694,11 @@ fn image_mime(path: &Path) -> Option<&'static str> {
 	if !path.is_absolute() {
 		return None;
 	}
-	let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-	Some(match ext.as_str() {
-		"png" => "image/png",
-		"jpg" | "jpeg" => "image/jpeg",
-		"gif" => "image/gif",
-		"webp" => "image/webp",
-		"svg" => "image/svg+xml",
-		_ => return None,
-	})
+	let ext = path.extension()?.to_str()?;
+	if ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz") {
+		return Some("image/svg+xml");
+	}
+	Format::from_extension(ext).map(Format::mime)
 }
 
 /// Ends a running thought at `now`.

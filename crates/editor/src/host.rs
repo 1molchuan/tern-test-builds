@@ -27,6 +27,7 @@ use crate::{
 	hex::HexView,
 	media::{ImageView, MediaView},
 	pdf::PdfView,
+	slides::SlidesView,
 };
 
 /// The app document hosting file views (see the module docs).
@@ -171,6 +172,11 @@ pub trait EditorHost: CodeHost {
 	/// ([`stencil_ui::picture::copy`]). Hosts without a clipboard ignore it.
 	fn copy_image(&mut self, _id: u64, _data: stencil_ui::ClipboardData) {}
 
+	/// Opens an attachment extracted from document `id` (e.g. an email
+	/// attachment in Document mode): `name` is its file name, `bytes` its raw
+	/// contents. Hosts that do not open attachments ignore it.
+	fn open_attachment(&mut self, _id: u64, _name: &str, _bytes: std::sync::Arc<[u8]>) {}
+
 	/// The hex view of block `id` with its document, if any.
 	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {
 		let EditorMut { ui, view, doc } = self.editor(id)?;
@@ -198,6 +204,12 @@ pub trait EditorHost: CodeHost {
 	fn pdf(&mut self, id: u64) -> Option<PdfMut<'_, Self>> {
 		let EditorMut { ui, view, .. } = self.editor(id)?;
 		Some(PdfMut { ui, view: view.pdf_mut()? })
+	}
+
+	/// The Slides view of block `id`, if mounted.
+	fn slides(&mut self, id: u64) -> Option<SlidesMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(SlidesMut { ui, view: view.slides_mut()? })
 	}
 
 	/// The Audio view of block `id`, if mounted.
@@ -258,6 +270,14 @@ pub struct PdfMut<'a, A: 'static> {
 	pub ui:   &'a mut Ui<A>,
 	/// The PDF view.
 	pub view: &'a mut PdfView,
+}
+
+/// A Slides view borrowed from its [`EditorHost`] ([`EditorHost::slides`]).
+pub struct SlidesMut<'a, A: 'static> {
+	/// The document's UI.
+	pub ui:   &'a mut Ui<A>,
+	/// The Slides view.
+	pub view: &'a mut SlidesView,
 }
 
 /// An Audio view borrowed from its [`EditorHost`] ([`EditorHost::audio`]).
@@ -452,9 +472,10 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 		return;
 	};
 	let mode = view.mode();
+	let is_markup = view.kind() == stencil_code::Kind::Markup;
 	view.focus(ui);
 	match (mode, what) {
-		(Mode::Rendered, ContextCommand::CopyImage | ContextCommand::CopySource) => {
+		(Mode::Rendered, ContextCommand::CopyImage | ContextCommand::CopySource) if !is_markup => {
 			drop(doc);
 			crate::markdown::menu_diagram(app, id, what == ContextCommand::CopySource);
 		},
@@ -467,7 +488,7 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			crate::media::copy_image(app, id);
 		},
 		(_, ContextCommand::CopySource) => {},
-		(Mode::Rendered, ContextCommand::CopyMarkdown) => {
+		(Mode::Rendered, ContextCommand::CopyMarkdown) if !is_markup => {
 			drop(doc);
 			crate::markdown::menu_copy_markdown(app, id);
 		},
@@ -502,11 +523,14 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			}
 		},
 		(Mode::Pdf, _) => {},
+		(Mode::Slides, _) => {},
+		(Mode::Font, _) => {},
 		(Mode::Audio | Mode::Video, _) => {},
-		(Mode::Rendered, ContextCommand::FindSelection) => {
+		(Mode::Rendered, ContextCommand::FindSelection) if !is_markup => {
 			drop(doc);
 			crate::markdown::find::use_selection(app, id);
 		},
+		(Mode::Rendered, _) if is_markup => {},
 		(_, ContextCommand::FindSelection) => {
 			if let (Some(code), Some(doc)) = (view.code_mut(), doc.as_deref()) {
 				code.use_selection_for_find(ui, doc);

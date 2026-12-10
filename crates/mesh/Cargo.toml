@@ -17,6 +17,7 @@ stencil-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
+stencil-archive.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }

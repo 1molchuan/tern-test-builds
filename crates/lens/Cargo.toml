@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 stencil-i18n.workspace = true
+stencil-image.workspace = true
 jiff.workspace = true
 # The registry's switches, shared by every screen.
 parking_lot.workspace = true

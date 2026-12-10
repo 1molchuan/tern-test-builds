@@ -146,7 +146,9 @@ impl Place {
 /// Which block kind a file path opens as by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetKind {
-	/// Chrome/V8 CPU profile (`.cpuprofile`) opened in a profiler block.
+	/// Profile (`.cpuprofile`, `.pprof`, `.pb.gz`, `.speedscope.json`,
+	/// `.trace.json`, `.chrome.json`, `.folded`, `.perf`, or a content-sniffed
+	/// JSON profile) opened in a profiler block.
 	Profile,
 	/// `SQLite` database, data file, or `DB4S` project opened in a `SQLite`
 	/// block.
@@ -157,11 +159,49 @@ pub enum TargetKind {
 	File,
 }
 
-/// Whether `path` names a Chrome/V8 CPU profile (`.cpuprofile`).
+/// Whether `path` names a profile by extension or compound suffix
+/// (`.cpuprofile`, `.pprof`, `.pb.gz`, `.speedscope.json`, `.trace.json`,
+/// `.chrome.json`, `.folded`, `.perf`, `.perf.txt`).
 pub fn is_profile(path: &Path) -> bool {
-	path
+	if path.extension().is_some_and(|ext| {
+		["cpuprofile", "pprof", "folded", "perf"]
+			.iter()
+			.any(|e| ext.eq_ignore_ascii_case(e))
+	}) {
+		return true;
+	}
+	let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+		return false;
+	};
+	let bytes = name.as_bytes();
+	[".pb.gz", ".speedscope.json", ".trace.json", ".chrome.json", ".perf.txt"]
+		.iter()
+		.any(|suffix| {
+			let s = suffix.as_bytes();
+			bytes.len() > s.len() && bytes[bytes.len() - s.len()..].eq_ignore_ascii_case(s)
+		})
+}
+
+/// Whether `path` names a profile by extension ([`is_profile`]) or is an
+/// existing `.json` file whose prefix sniffs as a Chrome trace, Firefox
+/// profiler, speedscope, or V8 CPU profile.
+pub fn is_profile_file(path: &Path) -> bool {
+	if is_profile(path) {
+		return true;
+	}
+	#[cfg(native)]
+	if path
 		.extension()
-		.is_some_and(|ext| ext.eq_ignore_ascii_case("cpuprofile"))
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+		&& let Ok(file) = std::fs::File::open(path)
+	{
+		use std::io::Read as _;
+		let mut prefix = Vec::with_capacity(8192);
+		if file.take(8192).read_to_end(&mut prefix).is_ok() {
+			return crate::profiling::sniff_json_profile(&prefix);
+		}
+	}
+	false
 }
 
 /// Whether `path` names a Jupyter notebook (`.ipynb`).
@@ -175,14 +215,14 @@ pub fn is_notebook(path: &Path) -> bool {
 /// `Notebook`, or `File`).
 ///
 /// When `has_line` is true (a jump to a line number, e.g. `data.csv:42`), text
-/// table files (CSV/TSV) open as text [`TargetKind::File`] instead of a
-/// [`TargetKind::Sqlite`] table.
+/// table files (CSV/TSV) and content-sniffed `.json` profiles open as text
+/// [`TargetKind::File`].
 pub fn classify_target(
 	path: &Path,
 	has_line: bool,
 	sqlite: &crate::settings::sqlite::SqliteSettings,
 ) -> TargetKind {
-	if is_profile(path) {
+	if is_profile(path) || (!has_line && is_profile_file(path)) {
 		return TargetKind::Profile;
 	}
 	let line = has_line && crate::settings::sqlite::is_text_table(path);
@@ -356,5 +396,85 @@ mod target_tests {
 			classify_target(Path::new("x.md"), false, &SqliteSettings::default()),
 			TargetKind::File
 		);
+		assert_eq!(
+			classify_target(Path::new("package.json"), false, &SqliteSettings::default()),
+			TargetKind::File
+		);
+		assert!(!is_profile(Path::new("package.json")));
+		assert!(!is_profile(Path::new("archive.gz")));
+		assert!(!is_profile(Path::new(".pb.gz")));
+	}
+
+	#[test]
+	fn all_profile_extensions_and_compound_suffixes_route_to_profile() {
+		let settings = SqliteSettings::default();
+		for name in [
+			"cpu.pprof",
+			"cpu.PPROF",
+			"cpu.pb.gz",
+			"CPU.PB.GZ",
+			"app.speedscope.json",
+			"app.SPEEDSCOPE.JSON",
+			"run.trace.json",
+			"run.chrome.json",
+			"stacks.folded",
+			"out.perf",
+			"out.perf.txt",
+		] {
+			let p = Path::new(name);
+			assert!(is_profile(p), "{name} should be recognized by is_profile");
+			assert_eq!(classify_target(p, false, &settings), TargetKind::Profile, "{name}");
+		}
+	}
+
+	#[test]
+	fn content_sniffed_json_profiles_route_to_profile_while_ordinary_json_stays_file() {
+		let settings = SqliteSettings::default();
+		let dir = tempfile::tempdir().expect("temp dir");
+
+		let plain = dir.path().join("package.json");
+		std::fs::write(&plain, r#"{"name": "tern", "version": "1.0.0"}"#).expect("plain json");
+		assert_eq!(classify_target(&plain, false, &settings), TargetKind::File);
+
+		let plain_arr = dir.path().join("items.json");
+		std::fs::write(&plain_arr, r#"[{"id": 1, "name": "a"}]"#).expect("table array");
+		assert_eq!(classify_target(&plain_arr, false, &settings), TargetKind::Sqlite);
+
+		let scalar_arr = dir.path().join("numbers.json");
+		std::fs::write(&scalar_arr, "[1, 2, 3]").expect("scalar array");
+		assert_eq!(classify_target(&scalar_arr, false, &settings), TargetKind::File);
+
+		let chrome_obj = dir.path().join("trace.json");
+		std::fs::write(
+			&chrome_obj,
+			r#"{"traceEvents": [{"name": "a", "ph": "X", "ts": 1, "dur": 2}]}"#,
+		)
+		.expect("chrome trace object");
+		assert_eq!(classify_target(&chrome_obj, false, &settings), TargetKind::Profile);
+		assert_eq!(classify_target(&chrome_obj, true, &settings), TargetKind::File);
+
+		let chrome_arr = dir.path().join("events.json");
+		std::fs::write(
+			&chrome_arr,
+			r#"[{"name": "a", "ph": "X", "ts": 10, "dur": 5, "pid": 1, "tid": 1}]"#,
+		)
+		.expect("chrome trace array");
+		assert_eq!(classify_target(&chrome_arr, false, &settings), TargetKind::Profile);
+
+		let speedscope = dir.path().join("ss.json");
+		std::fs::write(
+			&speedscope,
+			r#"{"$schema": "https://www.speedscope.app/file-format-schema.json", "shared": {"frames": []}, "profiles": []}"#,
+		)
+		.expect("speedscope");
+		assert_eq!(classify_target(&speedscope, false, &settings), TargetKind::Profile);
+
+		let firefox = dir.path().join("ff.json");
+		std::fs::write(
+			&firefox,
+			r#"{"meta": {"interval": 1, "preprocessedProfileVersion": 48}, "threads": []}"#,
+		)
+		.expect("firefox");
+		assert_eq!(classify_target(&firefox, false, &settings), TargetKind::Profile);
 	}
 }

@@ -9,9 +9,10 @@
 //! Parsing is lenient: unknown statements, malformed lines and faces naming
 //! missing vertices are skipped and counted in [`Stats::skipped`]; an
 //! [`Error`] means nothing could be read at all. The file viewer unwraps
-//! gzip-compressed files (`.wrl.gz`, `.wrz`, `.ply.gz`) with [`inflate`]
-//! first, and hands the files a model names beside itself (glTF buffers, USD
-//! layers) in [`Files`], parsing again when [`Mesh::requires`] lists more.
+//! gzip-compressed files (`.wrl.gz`, `.wrz`, `.ply.gz`) with
+//! `stencil_archive::gzip::inflate` first, and hands the files a model names
+//! beside itself (glTF buffers, USD layers) in [`Files`], parsing again when
+//! [`Mesh::requires`] lists more.
 //! ```
 //! use stencil_mesh::{Files, Format, Input, Orbit, Primitive, parse};
 //!
@@ -26,23 +27,26 @@
 //! assert!(matrices.clip.is_finite());
 //! ```
 
+mod amf;
+mod collada;
 mod fbx;
 mod gltf;
-mod gzip;
 mod i18n;
 mod mesh;
 mod obj;
+mod off;
 pub mod orbit;
 mod ply;
+mod pointcloud;
 mod polygon;
 mod stl;
 mod tds;
+mod threemf;
 mod usd;
 mod usdz;
 pub mod vrml;
-pub mod zip;
+mod x3d_xml;
 
-pub use gzip::{MAX_INFLATED, inflate};
 pub use mesh::{
 	AlphaMode, Background, Blend, Bounds, Channel, Environment, Face, Files, Fog, FontFamily,
 	FontQuery, FontSource, Inline, Light, LightKind, Lighting, Lookup, Map, MapSource, Material,
@@ -75,6 +79,23 @@ pub enum Format {
 	Usdz,
 	/// Autodesk 3D Studio `.3ds` chunks.
 	ThreeDs,
+	/// Khronos Collada 1.4 / 1.5 `.dae` XML scenes.
+	Collada,
+	/// 3D Manufacturing Format (`.3mf`), a ZIP package of XML meshes.
+	ThreeMf,
+	/// Additive Manufacturing File Format (`.amf`), plain or ZIP-compressed XML.
+	Amf,
+	/// X3D XML encoding (`.x3d`, and gzip-compressed `.x3dz` once inflated).
+	X3dXml,
+	/// Geomview OFF (`.off`): ASCII polygons and optional normals, colors and
+	/// UVs.
+	Off,
+	/// ASCII XYZ or Leica PTS point clouds (`.xyz`, `.pts`).
+	Xyz,
+	/// Point Cloud Library PCD (`.pcd`), ASCII, binary or `binary_compressed`.
+	Pcd,
+	/// ASPRS LAS 1.0–1.4 binary `LiDAR` point clouds (`.las`).
+	Las,
 }
 
 impl Format {
@@ -83,7 +104,7 @@ impl Format {
 	/// "usdc", "usdz", "3ds"; ASCII case-insensitive); markdown fences and
 	/// the file viewer pick the parser with it.
 	pub fn from_name(name: &str) -> Option<Self> {
-		const NAMES: [(&str, Format); 14] = [
+		const NAMES: [(&str, Format); 24] = [
 			("obj", Format::Obj),
 			("ply", Format::Ply),
 			("wrl", Format::Vrml),
@@ -98,6 +119,16 @@ impl Format {
 			("usdc", Format::Usd),
 			("usdz", Format::Usdz),
 			("3ds", Format::ThreeDs),
+			("dae", Format::Collada),
+			("3mf", Format::ThreeMf),
+			("amf", Format::Amf),
+			("x3d", Format::X3dXml),
+			("x3dz", Format::X3dXml),
+			("off", Format::Off),
+			("xyz", Format::Xyz),
+			("pts", Format::Xyz),
+			("pcd", Format::Pcd),
+			("las", Format::Las),
 		];
 		NAMES
 			.iter()
@@ -134,12 +165,26 @@ impl Format {
 			Some(Self::Usd)
 		} else if head.starts_with(b"PK\x03\x04") && usdz_first_entry_is_layer(head) {
 			Some(Self::Usdz)
+		} else if head.starts_with(b"PK\x03\x04") && threemf_zip(head) {
+			Some(Self::ThreeMf)
+		} else if (head.starts_with(b"PK\x03\x04") && amf_zip(head)) || has_amf_xml(text) {
+			Some(Self::Amf)
 		} else if head.starts_with(&[0x4d, 0x4d])
 			&& matches!(head.get(6..8), Some([0x02, 0x00] | [0x3d, 0x3d]))
 		{
 			Some(Self::ThreeDs)
 		} else if text.trim_ascii_start().starts_with(b"solid") && within(b"facet") {
 			Some(Self::Stl)
+		} else if is_collada_head(head) {
+			Some(Self::Collada)
+		} else if head.starts_with(b"LASF") {
+			Some(Self::Las)
+		} else if pointcloud::is_pcd_header(text) {
+			Some(Self::Pcd)
+		} else if off::is_off_header(text) {
+			Some(Self::Off)
+		} else if x3d_xml::is_x3d_xml(head) {
+			Some(Self::X3dXml)
 		} else {
 			None
 		}
@@ -158,27 +203,92 @@ impl Format {
 			Self::Usd => "USD",
 			Self::Usdz => "USDZ",
 			Self::ThreeDs => "3DS",
+			Self::Collada => "Collada",
+			Self::ThreeMf => "3MF",
+			Self::Amf => "AMF",
+			Self::X3dXml => "X3D",
+			Self::Off => "OFF",
+			Self::Xyz => "XYZ",
+			Self::Pcd => "PCD",
+			Self::Las => "LAS",
 		}
 	}
+}
+
+/// Whether `head` starts with a Collada `<COLLADA>` XML document.
+fn is_collada_head(head: &[u8]) -> bool {
+	if let Some(root) = stencil_xml::RootTag::sniff(head) {
+		return root.tag_name().name() == "COLLADA";
+	}
+	let trimmed = head
+		.strip_prefix(b"\xef\xbb\xbf")
+		.unwrap_or(head)
+		.trim_ascii_start();
+	let has_tag = |bytes: &[u8]| {
+		bytes.windows(8).enumerate().any(|(i, w)| {
+			w == b"<COLLADA"
+				&& matches!(bytes.get(i + 8), None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))
+		})
+	};
+	(trimmed.starts_with(b"<COLLADA") && has_tag(trimmed))
+		|| (trimmed.starts_with(b"<?xml") && has_tag(trimmed))
 }
 
 /// Whether a ZIP's first local file header (at the start of `head`) names a
 /// USD layer, as USDZ requires.
 fn usdz_first_entry_is_layer(head: &[u8]) -> bool {
-	let Some(len) = head
-		.get(26..)
-		.and_then(<[u8]>::first_chunk)
-		.map(|&b| usize::from(u16::from_le_bytes(b)))
-	else {
-		return false;
-	};
-	let Some(name) = head.get(30..30 + len) else {
+	let Some(name) = zip_first_entry_name(head) else {
 		return false;
 	};
 	let name = name.to_ascii_lowercase();
 	[&b".usd"[..], b".usda", b".usdc"]
 		.iter()
 		.any(|ext| name.ends_with(ext))
+}
+
+/// The filename bytes of the first local file header of a ZIP archive.
+fn zip_first_entry_name(head: &[u8]) -> Option<&[u8]> {
+	let len = head
+		.get(26..)
+		.and_then(<[u8]>::first_chunk)
+		.map(|&b| usize::from(u16::from_le_bytes(b)))?;
+	head.get(30..30 + len)
+}
+
+/// Whether `haystack` contains `needle` (ASCII case-insensitive).
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+	haystack
+		.windows(needle.len())
+		.any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Whether a ZIP's leading bytes identify a 3MF package (`.model` first entry,
+/// `3dmodel.model` path, or the 3MF namespace).
+fn threemf_zip(head: &[u8]) -> bool {
+	let first_is_model = zip_first_entry_name(head).is_some_and(|name| {
+		name.len() >= 6 && name[name.len() - 6..].eq_ignore_ascii_case(b".model")
+	});
+	first_is_model
+		|| contains_ascii_ci(head, b"3dmodel.model")
+		|| contains_ascii_ci(head, b"schemas.microsoft.com/3dmanufacturing")
+}
+
+/// Whether a ZIP's first local file header names an `.amf` entry.
+fn amf_zip(head: &[u8]) -> bool {
+	zip_first_entry_name(head)
+		.is_some_and(|name| name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(b".amf"))
+}
+
+/// Whether XML bytes contain an `<amf>` root tag.
+fn has_amf_xml(text: &[u8]) -> bool {
+	let trimmed = text.trim_ascii_start();
+	if !trimmed.starts_with(b"<") {
+		return false;
+	}
+	trimmed.windows(5).any(|w| {
+		w[..4].eq_ignore_ascii_case(b"<amf")
+			&& (w[4].is_ascii_whitespace() || matches!(w[4], b'>' | b'/'))
+	})
 }
 
 /// Whether the bytes are the whole file or a prefix still growing (a streamed
@@ -210,14 +320,27 @@ pub enum Error {
 	/// A format version this crate does not read (`"VRML 1.0"`).
 	#[error("{}", stencil_i18n::tr!("error.is_not_supported", detail = .0.as_str()))]
 	Unsupported(String),
-	/// Gzip-compressed bytes ([`inflate`]) that are corrupt, end early or
-	/// inflate past [`MAX_INFLATED`]: why.
-	#[error("{}", stencil_i18n::tr!("error.cannot_decompress_the_model", detail = gzip::detail(.0)))]
-	Gzip(&'static str),
 	/// A binary or structured file (glTF, FBX, USD, USDZ, 3DS, STL) whose
 	/// structure is broken before any geometry could be read: why.
 	#[error("{}", stencil_i18n::tr!("error.the_file_is_malformed", detail = .0.as_str()))]
 	Malformed(String),
+}
+
+impl From<stencil_archive::Error> for Error {
+	fn from(err: stencil_archive::Error) -> Self {
+		match err {
+			stencil_archive::Error::Unsupported(detail) => Self::Unsupported(detail),
+			stencil_archive::Error::Malformed(detail)
+			| stencil_archive::Error::TooLarge(detail)
+			| stencil_archive::Error::NotFound(detail) => Self::Malformed(detail),
+			err @ (stencil_archive::Error::Encrypted(_)
+			| stencil_archive::Error::PasswordRequired
+			| stencil_archive::Error::WrongPassword) => Self::Malformed(err.to_string()),
+			stencil_archive::Error::Gzip(why) => {
+				Self::Malformed(stencil_archive::gzip::detail(why).into_owned())
+			},
+		}
+	}
 }
 
 /// Parses `bytes` as `format`; the file viewer and markdown fences call it,
@@ -246,6 +369,14 @@ pub fn parse(format: Format, bytes: &[u8], input: Input, files: &Files) -> Resul
 		Format::Usd => usd::parse(bytes, input, files)?,
 		Format::Usdz => usdz::parse(bytes, input, files)?,
 		Format::ThreeDs => tds::parse(bytes, input, files)?,
+		Format::Collada => collada::parse(bytes, input, files)?,
+		Format::ThreeMf => threemf::parse(bytes, input)?,
+		Format::Amf => amf::parse(bytes, input)?,
+		Format::X3dXml => x3d_xml::parse(bytes, input, files)?,
+		Format::Off => off::parse(bytes, input)?,
+		Format::Xyz => pointcloud::parse_xyz(bytes, input)?,
+		Format::Pcd => pointcloud::parse_pcd(bytes, input)?,
+		Format::Las => pointcloud::parse_las(bytes, input)?,
 	};
 	if input == Input::Complete
 		&& mesh.is_empty()
@@ -277,10 +408,24 @@ mod tests {
 		assert_eq!(Format::from_name("VRML"), Some(Format::Vrml));
 		assert_eq!(Format::from_name("vrml97"), None);
 		assert_eq!(Format::from_name("X3DV"), Some(Format::Vrml));
-		assert_eq!(Format::from_name("x3d"), None);
+		assert_eq!(Format::from_name("x3d"), Some(Format::X3dXml));
+		assert_eq!(Format::from_name("x3dz"), Some(Format::X3dXml));
+		assert_eq!(Format::from_name("off"), Some(Format::Off));
+		assert_eq!(Format::from_name("xyz"), Some(Format::Xyz));
+		assert_eq!(Format::from_name("pts"), Some(Format::Xyz));
+		assert_eq!(Format::from_name("pcd"), Some(Format::Pcd));
+		assert_eq!(Format::from_name("las"), Some(Format::Las));
+		assert_eq!(Format::X3dXml.label(), "X3D");
+		assert_eq!(Format::Off.label(), "OFF");
+		assert_eq!(Format::Xyz.label(), "XYZ");
+		assert_eq!(Format::Pcd.label(), "PCD");
+		assert_eq!(Format::Las.label(), "LAS");
 		assert_eq!(Format::Vrml.label(), "VRML");
 		assert_eq!(Format::Obj.label(), "OBJ");
 		assert_eq!(Format::Ply.label(), "PLY");
+		assert_eq!(Format::from_name("dae"), Some(Format::Collada));
+		assert_eq!(Format::from_name("DAE"), Some(Format::Collada));
+		assert_eq!(Format::Collada.label(), "Collada");
 	}
 
 	#[test]
@@ -300,7 +445,19 @@ mod tests {
 		assert_eq!(Format::sniff(b"#X3D V3.0 utf8\n"), Some(Format::Vrml));
 		assert_eq!(Format::sniff(b"#X3D V4.0 utf8\nPROFILE Interchange"), Some(Format::Vrml));
 		assert_eq!(Format::sniff(b"#X3D V2.0 utf8\n"), None);
-		assert_eq!(Format::sniff(b"<?xml version=\"1.0\"?><X3D>"), None);
+		assert_eq!(Format::sniff(b"<?xml version=\"1.0\"?><X3D>"), Some(Format::X3dXml));
+		assert_eq!(Format::sniff(b"OFF\n4 1 0\n"), Some(Format::Off));
+		assert_eq!(Format::sniff(b"COFF\n3 1 0\n"), Some(Format::Off));
+		assert_eq!(Format::sniff(b"LASF\0\0"), Some(Format::Las));
+		assert_eq!(Format::sniff(b"# .PCD v0.7\nVERSION 0.7\n"), Some(Format::Pcd));
+		assert_eq!(
+			Format::sniff(
+				b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">"
+			),
+			Some(Format::Collada)
+		);
+		assert_eq!(Format::sniff(b"<COLLADA version=\"1.5.0\">"), Some(Format::Collada));
+		assert_eq!(Format::sniff(b"fn main() { let s = \"<COLLADA>\"; }\n"), None);
 	}
 
 	#[test]
@@ -311,5 +468,35 @@ mod tests {
 		let mesh =
 			parse(Format::Obj, b"# nothing\n# here\n", Input::Partial, &Files::default()).unwrap();
 		assert!(mesh.is_empty());
+	}
+
+	#[test]
+	fn threemf_and_amf_format_from_name_label_and_sniff() {
+		assert_eq!(Format::from_name("3mf"), Some(Format::ThreeMf));
+		assert_eq!(Format::from_name("3MF"), Some(Format::ThreeMf));
+		assert_eq!(Format::from_name("amf"), Some(Format::Amf));
+		assert_eq!(Format::from_name("AMF"), Some(Format::Amf));
+		assert_eq!(Format::ThreeMf.label(), "3MF");
+		assert_eq!(Format::Amf.label(), "AMF");
+
+		assert_eq!(
+			Format::sniff(b"<amf unit=\"millimeter\"><object id=\"0\"/></amf>"),
+			Some(Format::Amf)
+		);
+		assert_eq!(
+			Format::sniff(b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<amf unit=\"inch\">"),
+			Some(Format::Amf)
+		);
+		assert_eq!(Format::sniff(b"<amf_other/>"), None);
+
+		let zip_3mf = stencil_archive::zip::Builder::new()
+			.stored("3D/3dmodel.model", b"<model/>")
+			.finish(b"");
+		assert_eq!(Format::sniff(&zip_3mf), Some(Format::ThreeMf));
+
+		let zip_amf = stencil_archive::zip::Builder::new()
+			.deflated("part.amf", b"<amf/>")
+			.finish(b"");
+		assert_eq!(Format::sniff(&zip_amf), Some(Format::Amf));
 	}
 }

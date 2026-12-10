@@ -602,13 +602,14 @@ pub fn is_project(path: &Path) -> bool {
 }
 
 /// Whether `path` names a text format a SQLite block opens as a table
-/// (CSV, TSV; [`format::Format::text`]).
+/// (CSV, TSV, JSONL, HAR, or a JSON array of objects;
+/// [`format::Format::text`]).
 ///
 /// Its SQLite block and a file block on it show it as Table and Text, each
 /// switching to the other in its place; a link to one of its lines opens
 /// the text.
 pub fn is_text_table(path: &Path) -> bool {
-	format::by_name(path).is_some_and(|f| f.text)
+	format::is_text_table(path)
 }
 
 #[cfg(test)]
@@ -697,5 +698,25 @@ mod tests {
 		assert!(s.opens(&csv), "one on disk opens as its table");
 		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
 		assert!(!s.opens(dir.path()), "a folder never does");
+
+		// Plain JSON config objects stay code; JSON arrays of objects, JSONL and
+		// HAR open as tables.
+		let pkg = dir.path().join("package.json");
+		std::fs::write(&pkg, br#"{"name":"tern"}"#).expect("write");
+		assert!(!s.opens(&pkg), "plain JSON object opens as code");
+		assert!(!super::is_text_table(&pkg));
+		let users = dir.path().join("users.json");
+		std::fs::write(&users, br#"[{"id":1,"name":"Ada"}]"#).expect("write");
+		assert!(s.opens(&users), "JSON array of objects opens as a table");
+		assert!(super::is_text_table(&users));
+		let jsonl = dir.path().join("events.jsonl");
+		assert!(!s.opens(&jsonl), "missing JSONL is new text");
+		std::fs::write(&jsonl, b"{\"id\":1}\n").expect("write");
+		assert!(s.opens(&jsonl), "existing JSONL opens as a table");
+		assert!(super::is_text_table(&jsonl));
+		let har = dir.path().join("trace.har");
+		std::fs::write(&har, br#"{"log":{"entries":[]}}"#).expect("write");
+		assert!(s.opens(&har), "existing HAR opens as a table");
+		assert!(super::is_text_table(&har));
 	}
 }

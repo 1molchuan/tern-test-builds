@@ -155,7 +155,7 @@ pub use self::{
 	document::{Document, FileMeta},
 	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
 	input::{command, run_chord},
-	kind::{Kind, Mode},
+	kind::{COMPOUND_EXT_TABLE, CompoundExtEntry, EXT_TABLE, ExtEntry, Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
 	wrap::WrapMode,
 };

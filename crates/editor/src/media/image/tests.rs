@@ -695,6 +695,7 @@ fn density_follows_the_name_then_png_phys() {
 		plays: 1,
 		icc: None,
 		orientation: stencil_image::Orientation::Normal,
+		pages: 1,
 		exif: Vec::new(),
 	};
 	assert_eq!(density("icon@2x.png", &info(Format::Png, None)), 2.0);
@@ -705,6 +706,38 @@ fn density_follows_the_name_then_png_phys() {
 	assert_eq!(density("shot.png", &info(Format::Png, Some(96.0))), 1.0);
 	assert_eq!(density("photo.jpg", &info(Format::Jpeg, Some(144.0))), 1.0);
 	assert_eq!(density("mail@home.png", &info(Format::Png, None)), 1.0);
+}
+
+#[test]
+fn extension_only_tga_and_svgz_load_in_image_view() {
+	// 2×1 uncompressed 24-bit top-down TGA without a TGA 2.0 footer: no magic
+	// number, resolved by its extension.
+	let tga = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 0, 0, 255, 255, 0, 0];
+	assert_eq!(Format::sniff(&tga), None);
+	let mut tga_app = app(Kind::Image);
+	tga_app.load(tga, "albedo.tga");
+	tga_app
+		.until(0.0, "TGA decoded", |a| a.image().timings().visible.is_some() && a.image().settled());
+	let facts = tga_app.image().facts();
+	assert_eq!((facts.format, facts.width, facts.height), ("TGA", 2, 1));
+	assert!(tga_app.image().failure().is_none());
+
+	// Gzip-compressed `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="4"><rect width="8" height="4" fill="red"/></svg>`.
+	const SVGZ: &[u8] = &[
+		31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 109, 204, 75, 14, 128, 32, 12, 0, 209, 171, 52, 61, 128,
+		37, 234, 194, 24, 224, 50, 130, 148, 4, 63, 129, 198, 122, 124, 117, 239, 122, 94, 198, 182,
+		43, 193, 189, 149, 189, 57, 100, 145, 115, 38, 82, 213, 78, 135, 238, 168, 137, 122, 99, 12,
+		189, 2, 65, 115, 16, 118, 56, 33, 112, 204, 137, 197, 225, 136, 222, 214, 184, 200, 111, 130,
+		53, 151, 226, 176, 198, 128, 228, 237, 183, 240, 15, 197, 234, 160, 153, 106, 0, 0, 0,
+	];
+	let mut svgz_app = app(Kind::Image);
+	svgz_app.load(SVGZ.to_vec(), "mark.svgz");
+	svgz_app.until(0.0, "SVGZ rendered", |a| {
+		a.image().timings().visible.is_some() && a.image().settled()
+	});
+	let facts = svgz_app.image().facts();
+	assert_eq!((facts.format, facts.width, facts.height), ("SVG", 8, 4));
+	assert!(svgz_app.image().failure().is_none());
 }
 
 /// `STENCIL_IMAGE_PERF=/path/to/24mp.jpg cango test -p stencil-editor
@@ -804,4 +837,76 @@ fn perf() {
 		total / f64::from(shown)
 	);
 	assert!(max_ring <= stencil_code::limits::IMAGE_RING);
+}
+
+#[test]
+fn multipage_tiff_navigates_pages_in_image_view() {
+	// Minimal 3-page uncompressed RGB little-endian TIFF with distinct sizes.
+	let make_multipage = |specs: &[(u16, u16, [u8; 3])]| {
+		let mut out = b"II*\0\x08\0\0\0".to_vec();
+		let mut next_patch: Option<usize> = None;
+		for &(w, h, rgb) in specs {
+			let ifd_start = out.len() as u32;
+			if let Some(p) = next_patch {
+				out[p..p + 4].copy_from_slice(&ifd_start.to_le_bytes());
+			}
+			let pixels: Vec<u8> = std::iter::repeat_n(rgb, usize::from(w) * usize::from(h))
+				.flatten()
+				.collect();
+			// 8 entries: Width, Height, Bits(3 shorts), Compression, Photometric,
+			// StripOffsets, SamplesPerPixel, StripByteCounts.
+			let ifd_len = 2 + 8 * 12 + 4;
+			let bits_off = ifd_start + ifd_len as u32;
+			let strip_off = bits_off + 6;
+			out.extend_from_slice(&8u16.to_le_bytes());
+			let mut entry = |tag: u16, kind: u16, count: u32, val: u32| {
+				out.extend_from_slice(&tag.to_le_bytes());
+				out.extend_from_slice(&kind.to_le_bytes());
+				out.extend_from_slice(&count.to_le_bytes());
+				out.extend_from_slice(&val.to_le_bytes());
+			};
+			entry(256, 3, 1, u32::from(w));
+			entry(257, 3, 1, u32::from(h));
+			entry(258, 3, 3, bits_off);
+			entry(259, 3, 1, 1);
+			entry(262, 3, 1, 2);
+			entry(273, 4, 1, strip_off);
+			entry(277, 3, 1, 3);
+			entry(279, 4, 1, pixels.len() as u32);
+			next_patch = Some(out.len());
+			out.extend_from_slice(&0u32.to_le_bytes());
+			for b in [8u16, 8, 8] {
+				out.extend_from_slice(&b.to_le_bytes());
+			}
+			out.extend_from_slice(&pixels);
+		}
+		out
+	};
+
+	let tiff = make_multipage(&[(4, 2, [255, 0, 0]), (2, 4, [0, 255, 0]), (3, 3, [0, 0, 255])]);
+	let mut app = app(Kind::Image);
+	app.load(tiff, "scans.tiff");
+	let now = app.until(0.0, "page 0", |a| a.image().settled());
+	let f0 = app.image().facts();
+	assert_eq!((f0.width, f0.height, f0.page), (4, 2, Some((1, 3))));
+	let nav = app.image().page_nav;
+	assert!(app.ui.has_class(nav, "on"));
+
+	// Advance to page 2 (0-based 1) via `]`.
+	app.focus();
+	app.key(Key::Char(']'), NONE);
+	let now = app.until(now, "page 1", |a| a.image().settled() && a.image().facts().width == 2);
+	let f1 = app.image().facts();
+	assert_eq!((f1.width, f1.height, f1.page), (2, 4, Some((2, 3))));
+
+	// Advance to page 3 (0-based 2) via `]`, then back via `[`.
+	app.key(Key::Char(']'), NONE);
+	let now = app.until(now, "page 2", |a| a.image().settled() && a.image().facts().width == 3);
+	let f2 = app.image().facts();
+	assert_eq!((f2.width, f2.height, f2.page), (3, 3, Some((3, 3))));
+
+	app.key(Key::Char('['), NONE);
+	let _ =
+		app.until(now, "back to page 1", |a| a.image().settled() && a.image().facts().width == 2);
+	assert_eq!(app.image().facts().page, Some((2, 3)));
 }

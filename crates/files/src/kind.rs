@@ -33,6 +33,8 @@ pub enum FileKind {
 	Git,
 	/// README, LICENSE and plain text.
 	Text,
+	/// A font file (`ttf`, `otf`, `ttc`, `otc`, `woff`, `woff2`).
+	Font,
 	/// Anything else.
 	Other,
 }
@@ -125,18 +127,27 @@ fn by_ext(ext: &str) -> Option<FileKind> {
 		| "pl" | "pm" | "ptx" => FileKind::Code,
 		"md" | "mdx" | "markdown" => FileKind::Markdown,
 		"json" | "jsonc" | "json5" | "yaml" | "yml" | "toml" | "ini" | "cfg" | "conf" | "env"
-		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" | "mtl" => {
-			FileKind::Data
-		},
+		| "properties" | "plist" | "csv" | "tsv" | "ron" | "kdl" | "editorconfig" | "mtl" | "ics"
+		| "vcf" | "pem" | "crt" | "cer" | "der" | "csr" | "p12" | "pfx" | "pub"
+		| "mobileprovision" => FileKind::Data,
 		"lock" | "lockb" => FileKind::Lock,
-		"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "icns" | "bmp" | "tif" | "tiff"
-		| "avif" | "heic" | "psd" => FileKind::Image,
+		"svg" | "svgz" | "icns" | "heic" | "heif" | "hif" | "mmd" | "mermaid" | "dot" | "gv" => {
+			FileKind::Image
+		},
 		"obj" | "ply" | "wrl" | "vrml" | "wrz" | "x3dv" | "x3dvz" | "stl" | "gltf" | "glb"
-		| "fbx" | "usd" | "usda" | "usdc" | "usdz" | "3ds" => FileKind::Model,
-		"zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "jar" | "dmg"
-		| "iso" | "whl" | "crate" => FileKind::Archive,
-		"sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "command" => FileKind::Script,
-		"txt" | "text" | "log" | "rst" | "adoc" | "org" | "tex" => FileKind::Text,
+		| "fbx" | "usd" | "usda" | "usdc" | "usdz" | "3ds" | "dae" | "3mf" | "amf" | "x3d"
+		| "x3dz" | "off" | "xyz" | "pts" | "pcd" | "las" => FileKind::Model,
+		"zip" | "jar" | "war" | "ear" | "whl" | "apk" | "ipa" | "crate" | "nupkg" | "vsix"
+		| "xpi" | "cbz" | "tar" | "tgz" | "tbz2" | "tbz" | "txz" | "tzst" | "rar" | "cbr" | "7z"
+		| "asar" | "iso" | "cab" | "cpio" | "rpm" | "ar" | "a" | "lib" | "deb" | "lzh" | "lha"
+		| "arj" | "gz" | "bz2" | "xz" | "zst" | "z" | "lzma" | "dmg" => FileKind::Archive,
+		"sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "command" | "exe" | "dll" | "so"
+		| "dylib" | "wasm" | "o" | "elf" | "sys" | "node" => FileKind::Script,
+		"txt" | "text" | "log" | "rst" | "rest" | "adoc" | "asciidoc" | "org" | "tex" | "rtf"
+		| "eml" | "mbox" | "odt" | "epub" | "pptx" | "1" | "2" | "3" | "4" | "5" | "6" | "7"
+		| "8" | "9" | "1p" | "3p" | "3pm" | "man" | "mdoc" => FileKind::Text,
+		"ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => FileKind::Font,
+		_ if stencil_image::Format::from_extension(ext).is_some() => FileKind::Image,
 		_ => return None,
 	})
 }
@@ -170,10 +181,14 @@ mod tests {
 			"toy.usdz",
 			"ship.3ds",
 			"world.x3dv",
+			"rig.dae",
 		] {
 			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Model, "{name}");
 		}
 		assert_eq!(FileKind::of(b"house.mtl", false, false), FileKind::Data);
+		for name in ["flow.mmd", "arch.mermaid", "deps.dot", "graph.gv"] {
+			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Image, "{name}");
+		}
 		assert_eq!(
 			FileKind::of(
 				"a-very-long-name-with-ünïcode-that-goes-on-and-on.rs".as_bytes(),
@@ -182,5 +197,36 @@ mod tests {
 			),
 			FileKind::Code
 		);
+	}
+
+	#[test]
+	fn threemf_and_amf_classify_as_model() {
+		for name in ["part.3mf", "PART.3MF", "part.amf", "PART.AMF"] {
+			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Model, "{name}");
+		}
+	}
+
+	#[test]
+	fn x3d_off_and_pointclouds_classify_as_model() {
+		for name in
+			["scene.x3d", "scene.x3dz", "mesh.off", "scan.xyz", "scan.pts", "cloud.pcd", "lidar.las"]
+		{
+			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Model, "{name}");
+		}
+	}
+
+	#[test]
+	fn font_extensions_classify_as_font() {
+		for name in [
+			"Geist.ttf",
+			"GEIST.TTF",
+			"Inter.otf",
+			"PingFang.ttc",
+			"Noto.otc",
+			"web.woff",
+			"web.woff2",
+		] {
+			assert_eq!(FileKind::of(name.as_bytes(), false, false), FileKind::Font, "{name}");
+		}
 	}
 }

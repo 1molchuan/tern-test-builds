@@ -13,7 +13,7 @@
 //!
 //! `.tar.gz` streams through flate2 into the `tar` crate's reader (its
 //! entries only; it unpacks nothing itself); `.zip` is read with
-//! `stencil_mesh::zip`, which reads an archive in memory ([`MAX_ARCHIVE`]
+//! `stencil_archive::zip`, which reads an archive in memory ([`MAX_ARCHIVE`]
 //! bounds it).
 
 use std::{
@@ -202,8 +202,17 @@ fn zip(archive: &Path, out: &mut Out<'_>) -> Result<(), UnpackError> {
 		return Err(UnpackError::TooBig);
 	}
 	let bytes = fs::read(archive)?;
-	let zip =
-		stencil_mesh::zip::Archive::open(&bytes).map_err(|e| UnpackError::Corrupt(e.to_string()))?;
+	let limits = stencil_archive::Limits {
+		max_entries: MAX_ENTRIES,
+		max_entry_size: MAX_UNPACKED,
+		max_total_size: MAX_UNPACKED,
+		..stencil_archive::Limits::DEFAULT
+	};
+	let map_err = |err: stencil_archive::Error| match err {
+		stencil_archive::Error::TooLarge(_) => UnpackError::TooBig,
+		other => UnpackError::Corrupt(other.to_string()),
+	};
+	let zip = stencil_archive::zip::Archive::open_with_limits(&bytes, limits).map_err(map_err)?;
 	for entry in zip.entries() {
 		out.count()?;
 		let Some(at) = relative(Path::new(&entry.name))? else {
@@ -212,9 +221,7 @@ fn zip(archive: &Path, out: &mut Out<'_>) -> Result<(), UnpackError> {
 		if entry.size() > MAX_UNPACKED - out.written {
 			return Err(UnpackError::TooBig);
 		}
-		let data = zip
-			.read(entry)
-			.map_err(|e| UnpackError::Corrupt(e.to_string()))?;
+		let data = zip.read_with_limits(entry, limits).map_err(map_err)?;
 		out.file(&at, &mut &*data, false)?;
 	}
 	Ok(())

@@ -16,10 +16,25 @@ versions (`src/changelog.rs`).
 ### Added
 
 - `tern acp --effort <level>` selects the agent's reasoning effort for the session it opens, by id or by name
+- **Mac and PC shortcuts in Screen tabs**: translate shortcuts like ⌘C and Ctrl+C in both directions. Use **Keys** to send them as pressed instead.
 
 #### omp & agent chats
 
 - Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
+
+#### Files & viewer
+
+- **Broader image support**: open BMP, ICO, CUR, animated ANI, ICNS, multi-page TIFF (with page navigation), TGA, DDS, KTX/KTX2, Basis, AVIF, PSD/PSB, HDR, OpenEXR, JPEG XL (stills and animations), JPEG 2000, Netpbm/PFM, QOI, farbfeld, PCX, SGI, Sun Raster, XBM, XPM, WBMP, `.svgz`, HEIC/HEIF (on Apple devices) and camera RAW previews (DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF) with EXIF metadata
+- **Slides**: open PowerPoint presentations (`.pptx`) with text, shapes, pictures, tables, speaker notes and a slide navigator
+- **Archives**: browse ZIP, tar, RAR, 7z, CAB, ASAR, ISO, CPIO, RPM, AR/DEB, LZH, ARJ, single compressed files and package archives (`.jar`, `.whl`, `.apk`, `.ipa`, `.crate`, `.nupkg`, `.vsix`), including password-protected archives, and click any entry to open it
+- **Fonts**: inspect TTF, OTF, TTC/OTC, WOFF and WOFF2 fonts with metrics, a glyph grid, editable specimen text, variable-axis sliders and a collection face picker
+- **Diagrams**: preview Mermaid (`.mmd`, `.mermaid`) and Graphviz (`.dot`, `.gv`) diagrams natively alongside their source
+- **Documents & markup**: read ODT, RTF, EPUB (with table of contents), email (`.eml`, `.mbox`, with openable attachments), Org-mode, reStructuredText, AsciiDoc and man pages (including gzipped `.1.gz`–`.9.gz`)
+- **Spreadsheets & data tables**: open XLSX, XLSM, ODS (one table per sheet), JSON object arrays, JSONL/NDJSON, HAR logs, Arrow IPC, Feather and Avro files in the table view
+- **More 3D models & point clouds**: view 3MF, AMF, Collada (`.dae`), X3D XML (`.x3d`, `.x3dz`), OFF, XYZ/PTS, PCD and LAS files
+- **File facts**: inspect video container details (MP4/MOV, MKV/WebM, AVI, WMV/ASF), audio tags and cover art (ID3, FLAC, Ogg, MP4, WAV), calendar invites (`.ics`), contacts (`.vcf`), executables and object files (ELF, Mach-O, PE/COFF, WebAssembly), certificates, OpenSSH keys, binary plists and `.mobileprovision` profiles
+- **More flame graph formats**: open pprof (`.pb.gz`), Chrome trace JSON, speedscope, Firefox profiler and `perf script` captures in the flame graph
+- PDF pages with JPEG 2000 images now render their pictures instead of blank placeholders
 
 ### Changed
 

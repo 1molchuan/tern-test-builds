@@ -49,9 +49,6 @@ use crate::{
 	},
 };
 
-/// Extensions of the files a drop inserts as images.
-const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
-
 /// The clipboard's state: the drop line and what lay under the last
 /// context-menu press.
 #[derive(Debug, Default)]
@@ -377,10 +374,11 @@ fn dropped<A: EditorHost>(app: &A, id: u64, data: &DragData) -> Option<Dropped> 
 
 /// Whether `path` names an image a drop shows as one.
 fn is_image(path: &Path) -> bool {
-	path
-		.extension()
-		.and_then(|e| e.to_str())
-		.is_some_and(|e| IMAGE_EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+	path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+		stencil_image::Format::from_extension(e).is_some()
+			|| e.eq_ignore_ascii_case("svg")
+			|| e.eq_ignore_ascii_case("svgz")
+	})
 }
 
 /// A link destination as written: bare when it has no spaces, parentheses

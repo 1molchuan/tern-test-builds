@@ -19,6 +19,8 @@
 
 mod colors;
 mod config;
+/// Graphviz DOT parser and Mermaid flowchart translator.
+pub mod dot;
 /// Translations for diagram rendering diagnostics and the example renderer.
 pub mod i18n;
 mod labels;
@@ -32,6 +34,7 @@ use std::{
 	sync::{Arc, OnceLock},
 };
 
+pub use dot::{DiagramKind, dot_to_mermaid};
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
@@ -126,6 +129,8 @@ pub enum Error {
 	ViewBox,
 	/// The SVG could not be parsed.
 	Svg(#[from] SvgError),
+	/// Graphviz DOT source could not be parsed.
+	Dot(String),
 }
 
 impl fmt::Display for Error {
@@ -140,6 +145,7 @@ impl fmt::Display for Error {
 			Self::Svg(error) => {
 				f.write_str(&tr!("error.svg", library = "stencil-media", reason = Arg::display(error)))
 			},
+			Self::Dot(reason) => f.write_str(&tr!("error.dot", reason = reason.as_str())),
 		}
 	}
 }
@@ -358,6 +364,27 @@ pub fn render(source: &str, theme: &Theme, fonts: &Fonts) -> Result<Diagram, Err
 			.and_then(|repaired| render_source(&repaired, theme, fonts).ok())
 			.ok_or(error),
 		rendered => rendered,
+	}
+}
+
+/// Parses Graphviz DOT `source`, translates it into a Mermaid flowchart, and
+/// lays it out to SVG in `theme`'s colors, measuring its labels in `fonts`.
+pub fn render_dot(source: &str, theme: &Theme, fonts: &Fonts) -> Result<Diagram, Error> {
+	let mermaid = dot::dot_to_mermaid(source).map_err(Error::Dot)?;
+	render(&mermaid, theme, fonts)
+}
+
+/// Renders diagram `source` of `kind` (Mermaid or Graphviz DOT) to SVG in
+/// `theme`'s colors, measuring its labels in `fonts`.
+pub fn render_kind(
+	kind: DiagramKind,
+	source: &str,
+	theme: &Theme,
+	fonts: &Fonts,
+) -> Result<Diagram, Error> {
+	match kind {
+		DiagramKind::Mermaid => render(source, theme, fonts),
+		DiagramKind::Dot => render_dot(source, theme, fonts),
 	}
 }
 

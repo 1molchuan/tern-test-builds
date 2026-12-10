@@ -30,9 +30,9 @@ use crate::{
 	icc, info::still, malformed,
 };
 
-/// Whether `bytes` start with an `ftyp` box naming the `avif` (still) or
-/// `avis` (sequence) brand, as major or compatible brand.
-pub fn sniff(bytes: &[u8]) -> bool {
+/// Whether `bytes` start with an `ftyp` box naming any brand in `want` as its
+/// major or a compatible brand.
+pub fn ftyp_has(bytes: &[u8], want: &[&[u8; 4]]) -> bool {
 	let (Some(&size), Some(b"ftyp")) = (bytes.first_chunk(), bytes.get(4..8)) else {
 		return false;
 	};
@@ -46,7 +46,13 @@ pub fn sniff(bytes: &[u8]) -> bool {
 		.0
 		.iter()
 		.enumerate()
-		.any(|(i, brand)| i != 1 && (brand == b"avif" || brand == b"avis"))
+		.any(|(i, brand)| i != 1 && want.contains(&brand))
+}
+
+/// Whether `bytes` start with an `ftyp` box naming the `avif` (still) or
+/// `avis` (sequence) brand, as major or compatible brand.
+pub fn sniff(bytes: &[u8]) -> bool {
+	ftyp_has(bytes, &[b"avif", b"avis"])
 }
 
 /// Decodes the primary image (or a sequence's first frame): the clean
@@ -132,6 +138,31 @@ pub fn info(bytes: &[u8]) -> Result<Info, Error> {
 		(false, false, false) => ColorType::YCbCr,
 	};
 	let mut info = still(Format::Avif, width, height, image.depth.unwrap_or(8), color);
+	info.orientation = image.orientation;
+	info.icc = image
+		.icc
+		.map(|profile| icc::name(profile).unwrap_or_default());
+	if let Some(block) = image.exif.as_ref().and_then(|exif| exif.bytes().ok()) {
+		apply_exif(&mut info, &block);
+	}
+	Ok(info)
+}
+
+/// A HEIF still image's metadata, from the container alone.
+#[cfg(target_vendor = "apple")]
+pub fn heif_info(bytes: &[u8]) -> Result<Info, Error> {
+	let image = container::parse_heif(bytes)?;
+	let (mut width, mut height) = (image.width, image.height);
+	if let Some(rect) = image.clap.and_then(|clap| clap.rect(width, height)) {
+		(width, height) = (rect.width, rect.height);
+	}
+	let identity = image.nclx.is_some_and(|nclx| nclx.matrix == 0);
+	let color = match (image.has_alpha, identity) {
+		(true, _) => ColorType::Rgba,
+		(false, true) => ColorType::Rgb,
+		(false, false) => ColorType::YCbCr,
+	};
+	let mut info = still(Format::Heif, width, height, image.depth.unwrap_or(8), color);
 	info.orientation = image.orientation;
 	info.icc = image
 		.icc

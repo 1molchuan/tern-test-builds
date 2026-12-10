@@ -31,11 +31,34 @@ pub fn sniff(bytes: &[u8]) -> bool {
 	bytes.starts_with(&[0, 0, 1, 0]) && count > 0 && bytes.len() >= 6 + 16 * count
 }
 
+/// Whether `bytes` start like a Windows cursor file: type 2 with a directory
+/// of at least one entry pointing to image bytes after the directory.
+pub fn sniff_cur(bytes: &[u8]) -> bool {
+	let count = u16_at(bytes, 4).map_or_default(usize::from);
+	if !bytes.starts_with(&[0, 0, 2, 0]) || count == 0 {
+		return false;
+	}
+	let Some(dir_end) = count.checked_mul(16).and_then(|n| n.checked_add(6)) else {
+		return false;
+	};
+	if bytes.len() < dir_end {
+		return false;
+	}
+	(0..count).any(|i| {
+		let at = 6 + 16 * i;
+		let size = u32_at(bytes, at + 8).unwrap_or(0) as usize;
+		let offset = u32_at(bytes, at + 12).unwrap_or(0) as usize;
+		size > 0 && offset >= dir_end && offset < bytes.len()
+	})
+}
+
 /// The entry shown: the largest, then the deepest.
 fn pick(bytes: &[u8]) -> Result<Entry<'_>, Error> {
-	if !bytes.starts_with(&[0, 0]) || !matches!(u16_at(bytes, 2), Some(1 | 2)) {
+	let kind = u16_at(bytes, 2);
+	if !bytes.starts_with(&[0, 0]) || !matches!(kind, Some(1 | 2)) {
 		return Err(malformed(stencil_i18n::tr!("error.not_an_ico_image")));
 	}
+	let is_cur = kind == Some(2);
 	let count = usize::from(u16_at(bytes, 4).unwrap_or(0));
 	let side = |b: u8| if b == 0 { 256 } else { u32::from(b) };
 	let mut best: Option<Entry<'_>> = None;
@@ -52,8 +75,17 @@ fn pick(bytes: &[u8]) -> Result<Entry<'_>, Error> {
 		let Some(data) = bytes.get(start..end).filter(|d| !d.is_empty()) else {
 			continue;
 		};
-		let entry =
-			Entry { width: side(e[0]), height: side(e[1]), bpp: u16_at(e, 6).unwrap_or(0), data };
+		// CUR stores hotspot X/Y at bytes 4..8 instead of planes/bpp.
+		let bpp = if is_cur {
+			if is_png(data) {
+				32
+			} else {
+				bmp::dib(data, true).map_or(0, |d| d.bpp)
+			}
+		} else {
+			u16_at(e, 6).unwrap_or(0)
+		};
+		let entry = Entry { width: side(e[0]), height: side(e[1]), bpp, data };
 		let better = best.as_ref().is_none_or(|b| {
 			let area = |e: &Entry<'_>| u64::from(e.width) * u64::from(e.height);
 			(area(&entry), entry.bpp) > (area(b), b.bpp)
@@ -70,18 +102,28 @@ fn is_png(data: &[u8]) -> bool {
 	data.starts_with(b"\x89PNG\r\n\x1a\n")
 }
 
-/// An icon's metadata: its shown entry's.
-pub fn info(bytes: &[u8]) -> Result<Info, Error> {
+/// An icon or cursor's metadata tagged with `format`.
+pub fn info_as(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 	let entry = pick(bytes)?;
 	if is_png(entry.data) {
-		return Ok(Info { format: Format::Ico, ..crate::info::read(Format::Png, entry.data)? });
+		return Ok(Info { format, ..crate::info::read(Format::Png, entry.data)? });
 	}
 	let dib = bmp::dib(entry.data, true)?;
 	let (depth, color) = match dib.bpp {
 		1 | 2 | 4 | 8 => (dib.bpp as u8, ColorType::Indexed),
 		_ => (8, ColorType::Rgba),
 	};
-	Ok(still(Format::Ico, dib.width, dib.height, depth, color))
+	Ok(still(format, dib.width, dib.height, depth, color))
+}
+
+/// An icon's metadata: its shown entry's.
+pub fn info(bytes: &[u8]) -> Result<Info, Error> {
+	info_as(Format::Ico, bytes)
+}
+
+/// A Windows cursor's metadata: its shown entry's.
+pub fn info_cur(bytes: &[u8]) -> Result<Info, Error> {
+	info_as(Format::Cur, bytes)
 }
 
 /// Decodes an icon's shown entry.
@@ -185,5 +227,66 @@ mod tests {
 			let _ = decode(Format::Ico, &file[..cut], Limits::NONE);
 		}
 		assert!(decode(Format::Ico, &[0, 0, 1, 0, 0, 0], Limits::NONE).is_err());
+	}
+
+	/// A Windows cursor (type 2) of `(width, height, hotspot_x, hotspot_y,
+	/// data)` entries.
+	fn cur(images: &[(u8, u8, u16, u16, Vec<u8>)]) -> Vec<u8> {
+		let mut out = vec![0, 0, 2, 0];
+		out.extend_from_slice(&(images.len() as u16).to_le_bytes());
+		let mut offset = 6 + 16 * images.len();
+		for (w, h, hx, hy, data) in images {
+			out.extend_from_slice(&[*w, *h, 0, 0]);
+			out.extend_from_slice(&hx.to_le_bytes());
+			out.extend_from_slice(&hy.to_le_bytes());
+			out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+			out.extend_from_slice(&(offset as u32).to_le_bytes());
+			offset += data.len();
+		}
+		for (.., data) in images {
+			out.extend_from_slice(data);
+		}
+		out
+	}
+
+	#[test]
+	fn cur_sniffs_and_decodes_dib_and_png_with_hotspots() {
+		let px_a = [0, 255, 0, 255];
+		let px_b = [255, 0, 0, 128];
+		let rows = [px_a, px_b].concat();
+		// Two 2×2 entries: 24-bit with larger hotspot Y, and 32-bit with smaller
+		// hotspot Y. Entry selection must pick the deeper 32-bit entry, not sort
+		// by hotspot Y.
+		let blank24 = [0u8; 8];
+		let dib24 = dib(24, &[&blank24[..], &blank24[..]], [0, 0]);
+		let dib32 = dib(32, &[&rows[..], &rows[..]], [0, 0]);
+		let file = cur(&[(2, 2, 1, 99, dib24), (2, 2, 1, 0, dib32)]);
+		assert_eq!(Format::sniff(&file), Some(Format::Cur));
+		let meta = info(&file).unwrap();
+		assert_eq!((meta.format, meta.width, meta.height), (Format::Cur, 2, 2));
+		let bitmap = decode(Format::Cur, &file, Limits::NONE).unwrap();
+		let (g, b) = (Rgba8::new(0, 255, 0, 255), Rgba8::new(0, 0, 255, 128));
+		assert_eq!(bitmap.pixels, [g, b, g, b]);
+
+		// Embedded PNG inside a CUR, limits, truncation, zero dims, wrong magic.
+		let mut png = Vec::new();
+		encode_png(3, 2, &[Rgba8::new(7, 8, 9, 255); 6], &mut png).unwrap();
+		let png_cur = cur(&[(3, 2, 1, 1, png)]);
+		assert_eq!(Format::sniff(&png_cur), Some(Format::Cur));
+		assert_eq!(info(&png_cur).unwrap().format, Format::Cur);
+		assert_eq!(
+			decode(Format::Cur, &png_cur, Limits { side: 2, ..Limits::NONE }),
+			Err(crate::Error::TooLarge)
+		);
+		for cut in 0..png_cur.len() {
+			let _ = decode(Format::Cur, &png_cur[..cut], Limits::NONE);
+		}
+		assert!(decode(Format::Cur, b"not-a-cur", Limits::NONE).is_err());
+
+		// Zero-dimension DIB inside a CUR fails.
+		let mut zero_dib = vec![0u8; 40];
+		zero_dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+		let zero_cur = cur(&[(2, 2, 0, 0, zero_dib)]);
+		assert!(decode(Format::Cur, &zero_cur, Limits::NONE).is_err());
 	}
 }

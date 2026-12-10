@@ -1,5 +1,7 @@
+use stencil_archive::zip::Builder;
+
 use super::*;
-use crate::{Map, zip::tests::Builder};
+use crate::Map;
 
 /// A PNG's signature, standing in for a texture (nothing decodes it here).
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nwood";

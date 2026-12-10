@@ -2,7 +2,8 @@
 //!
 //! Handles Image `XObjects`, inline images, stencil masks (`/ImageMask`), soft
 //! masks (`/SMask` + `/Matte`), color-key masks (`/Mask`), arbitrary bit depths
-//! (`1/2/4/8/16`), `/Decode` mapping, and JPEG (`DCTDecode`) via `zune-jpeg`.
+//! (`1/2/4/8/16`), `/Decode` mapping, JPEG (`DCTDecode`) via `zune-jpeg`, and
+//! JPEG 2000 (`JPXDecode`) via `stencil-image`.
 
 use std::sync::Arc;
 
@@ -92,18 +93,15 @@ fn decode_image_from_payload(
 
 	// Gracefully handle codecs without a built-in decoder yet so the rest of the
 	// page renders.
-	match encoding {
-		ImageStreamEncoding::Jpx | ImageStreamEncoding::Jbig2 => {
-			tracing::debug!(
-				?encoding,
-				width,
-				height,
-				is_mask,
-				"skipping unsupported PDF image stream encoding with transparent placeholder"
-			);
-			return Ok(placeholder_image(width, height, is_mask, interpolate));
-		},
-		ImageStreamEncoding::Raw | ImageStreamEncoding::Jpeg { .. } => {},
+	if matches!(encoding, ImageStreamEncoding::Jbig2) {
+		tracing::debug!(
+			?encoding,
+			width,
+			height,
+			is_mask,
+			"skipping unsupported PDF image stream encoding with transparent placeholder"
+		);
+		return Ok(placeholder_image(width, height, is_mask, interpolate));
 	}
 
 	let decode_arr = resolve_dict_f32_vec(dict, "Decode", "D", xref)?;
@@ -127,57 +125,26 @@ fn decode_image_from_payload(
 					interpolate,
 				});
 			},
+			ImageStreamEncoding::Jpx => {
+				let bitmap = decode_jpx_bitmap(bytes)?;
+				validate_dimensions(bitmap.width, bitmap.height)?;
+				let alpha = decode_mask_from_bitmap(&bitmap, decode_pair);
+				return Ok(PdfImage {
+					width: bitmap.width,
+					height: bitmap.height,
+					pixels: Arc::from(alpha),
+					is_mask: true,
+					interpolate,
+				});
+			},
 			ImageStreamEncoding::Raw => decode_mask_1bit(bytes, width, height, decode_pair),
-			ImageStreamEncoding::Jpx | ImageStreamEncoding::Jbig2 => unreachable!(),
+			ImageStreamEncoding::Jbig2 => unreachable!(),
 		};
 		return Ok(PdfImage { width, height, pixels: Arc::from(alpha), is_mask: true, interpolate });
 	}
 
-	// Unpack sample buffer (either JPEG-decoded 8-bit samples or raw bit-packed
-	// stream).
-	let (img_w, img_h, bpc, jpeg_channels, raw_samples, owned_jpeg): (
-		u32,
-		u32,
-		u32,
-		Option<usize>,
-		&[u8],
-		Vec<u8>,
-	) = match encoding {
-		ImageStreamEncoding::Jpeg { color_transform } => {
-			let (jw, jh, n_ch, samples) = decode_jpeg_samples(bytes, color_transform)?;
-			validate_dimensions(jw, jh)?;
-			(jw, jh, 8, Some(n_ch), &[], samples)
-		},
-		ImageStreamEncoding::Raw => {
-			let bpc = resolve_dict_u32(dict, "BitsPerComponent", "BPC", xref).unwrap_or(8);
-			if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
-				return Err(PdfError::InvalidPdf(format!("unsupported /BitsPerComponent {bpc}")));
-			}
-			(width, height, bpc, None, bytes, Vec::new())
-		},
-		ImageStreamEncoding::Jpx | ImageStreamEncoding::Jbig2 => unreachable!(),
-	};
-	let sample_slice = if owned_jpeg.is_empty() {
-		raw_samples
-	} else {
-		owned_jpeg.as_slice()
-	};
-
-	// Resolve color space (falling back to JPEG channel count if omitted).
-	let cs_obj = dict_get_either(dict, "ColorSpace", "CS");
-	let color_space = if let Some(obj) = cs_obj {
-		ColorSpace::parse(obj, resources, xref)?
-	} else if let Some(def) = default_cs {
-		def.clone()
-	} else {
-		match jpeg_channels {
-			Some(1) => ColorSpace::DeviceGray,
-			Some(4) => ColorSpace::DeviceCmyk,
-			_ => ColorSpace::DeviceRgb,
-		}
-	};
-
-	// Resolve optional color-key masking array from `/Mask [...]`.
+	// Resolve optional color-key masking array or explicit stencil mask stream
+	// from `/Mask`.
 	let mut color_key: Option<Vec<(u32, u32)>> = None;
 	let mut explicit_mask_obj: Option<Object> = None;
 	if depth < MAX_MASK_DEPTH
@@ -203,18 +170,79 @@ fn decode_image_from_payload(
 		}
 	}
 
-	// Convert samples directly into RGBA8 bytes (already premultiplied when
+	// Decode image payload into straight RGBA8 bytes (already premultiplied when
 	// opaque).
-	let mut rgba = decode_raw_to_rgba8_bytes(
-		sample_slice,
-		img_w,
-		img_h,
-		bpc,
-		&color_space,
-		decode_arr.as_deref(),
-		color_key.as_deref(),
-	);
-	let mut has_alpha = color_key.is_some();
+	let cs_obj = dict_get_either(dict, "ColorSpace", "CS");
+	let (img_w, img_h, color_space, mut rgba, mut has_alpha) = match encoding {
+		ImageStreamEncoding::Jpx => {
+			let bitmap = decode_jpx_bitmap(bytes)?;
+			validate_dimensions(bitmap.width, bitmap.height)?;
+			let color_space = if let Some(obj) = cs_obj {
+				ColorSpace::parse(obj, resources, xref)?
+			} else if let Some(def) = default_cs {
+				def.clone()
+			} else {
+				ColorSpace::DeviceRgb
+			};
+			let jpx_decode = if cs_obj.is_some() {
+				decode_arr.as_deref()
+			} else {
+				None
+			};
+			let (rgba, has_alpha) =
+				jpx_bitmap_to_rgba8_bytes(&bitmap, jpx_decode, color_key.as_deref());
+			(bitmap.width, bitmap.height, color_space, rgba, has_alpha)
+		},
+		ImageStreamEncoding::Jpeg { color_transform } => {
+			let (jw, jh, n_ch, samples) = decode_jpeg_samples(bytes, color_transform)?;
+			validate_dimensions(jw, jh)?;
+			let color_space = if let Some(obj) = cs_obj {
+				ColorSpace::parse(obj, resources, xref)?
+			} else if let Some(def) = default_cs {
+				def.clone()
+			} else {
+				match n_ch {
+					1 => ColorSpace::DeviceGray,
+					4 => ColorSpace::DeviceCmyk,
+					_ => ColorSpace::DeviceRgb,
+				}
+			};
+			let rgba = decode_raw_to_rgba8_bytes(
+				&samples,
+				jw,
+				jh,
+				8,
+				&color_space,
+				decode_arr.as_deref(),
+				color_key.as_deref(),
+			);
+			(jw, jh, color_space, rgba, color_key.is_some())
+		},
+		ImageStreamEncoding::Raw => {
+			let bpc = resolve_dict_u32(dict, "BitsPerComponent", "BPC", xref).unwrap_or(8);
+			if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
+				return Err(PdfError::InvalidPdf(format!("unsupported /BitsPerComponent {bpc}")));
+			}
+			let color_space = if let Some(obj) = cs_obj {
+				ColorSpace::parse(obj, resources, xref)?
+			} else if let Some(def) = default_cs {
+				def.clone()
+			} else {
+				ColorSpace::DeviceRgb
+			};
+			let rgba = decode_raw_to_rgba8_bytes(
+				bytes,
+				width,
+				height,
+				bpc,
+				&color_space,
+				decode_arr.as_deref(),
+				color_key.as_deref(),
+			);
+			(width, height, color_space, rgba, color_key.is_some())
+		},
+		ImageStreamEncoding::Jbig2 => unreachable!(),
+	};
 
 	// Apply explicit stencil `/Mask` stream if present.
 	if let Some(mask_obj) = explicit_mask_obj {
@@ -289,6 +317,81 @@ fn validate_dimensions(width: u32, height: u32) -> Result<()> {
 fn placeholder_image(width: u32, height: u32, is_mask: bool, interpolate: bool) -> PdfImage {
 	let byte_len = (width as usize) * (height as usize) * if is_mask { 1 } else { 4 };
 	PdfImage { width, height, pixels: Arc::from(vec![0u8; byte_len]), is_mask, interpolate }
+}
+
+// ---------------------------------------------------------------------------
+// JPEG 2000 decoding via stencil-image
+// ---------------------------------------------------------------------------
+
+/// Decodes a JPEG 2000 (`JPXDecode`) stream into a straight sRGB RGBA8 bitmap
+/// via `stencil-image`.
+fn decode_jpx_bitmap(bytes: &[u8]) -> Result<stencil_image::Bitmap> {
+	stencil_image::decode(stencil_image::Format::Jp2, bytes, stencil_image::Limits {
+		side:   MAX_IMAGE_SIDE,
+		pixels: MAX_IMAGE_PIXELS,
+	})
+	.map_err(|e| PdfError::StreamDecode { filter: "JPXDecode".into(), message: e.to_string() })
+}
+
+/// Converts a decoded `JPXDecode` bitmap into tightly packed straight RGBA8
+/// bytes, applying optional `/Decode` and `/Mask` color-key ranges, and reports
+/// whether any pixel has alpha `< 255`.
+fn jpx_bitmap_to_rgba8_bytes(
+	bitmap: &stencil_image::Bitmap,
+	decode: Option<&[f32]>,
+	color_key: Option<&[(u32, u32)]>,
+) -> (Vec<u8>, bool) {
+	let decode_rgb = match decode {
+		Some([r0, r1, g0, g1, b0, b1, ..]) => Some([(*r0, *r1), (*g0, *g1), (*b0, *b1)]),
+		Some([d0, d1]) => Some([(*d0, *d1), (*d0, *d1), (*d0, *d1)]),
+		_ => None,
+	}
+	.filter(|pairs| {
+		pairs
+			.iter()
+			.any(|&(lo, hi)| (lo - 0.0).abs() > f32::EPSILON || (hi - 1.0).abs() > f32::EPSILON)
+	});
+
+	let mut out = Vec::with_capacity(bitmap.pixels.len() * 4);
+	let mut has_alpha = false;
+	for &Rgba8([mut r, mut g, mut b, mut a]) in &bitmap.pixels {
+		if let Some(ck) = color_key {
+			let matched = match ck.len() {
+				1 => matches_color_key(&[u32::from(r)], ck),
+				3 => matches_color_key(&[u32::from(r), u32::from(g), u32::from(b)], ck),
+				_ => false,
+			};
+			if matched {
+				a = 0;
+			}
+		}
+		if let Some([(r0, r1), (g0, g1), (b0, b1)]) = decode_rgb {
+			let remap = |v: u8, lo: f32, hi: f32| -> u8 {
+				let mapped = lo + (f32::from(v) / 255.0) * (hi - lo);
+				(mapped.clamp(0.0, 1.0) * 255.0).round() as u8
+			};
+			r = remap(r, r0, r1);
+			g = remap(g, g0, g1);
+			b = remap(b, b0, b1);
+		}
+		if a < 255 {
+			has_alpha = true;
+		}
+		out.extend_from_slice(&[r, g, b, a]);
+	}
+	(out, has_alpha)
+}
+
+/// Converts a decoded `JPXDecode` bitmap into `A8` stencil mask alpha bytes
+/// using `/Decode`.
+fn decode_mask_from_bitmap(bitmap: &stencil_image::Bitmap, decode: [f32; 2]) -> Vec<u8> {
+	let mut out = Vec::with_capacity(bitmap.pixels.len());
+	for &Rgba8([r, ..]) in &bitmap.pixels {
+		let s = f32::from(r) / 255.0;
+		let d = decode[0] + s * (decode[1] - decode[0]);
+		out.push(((1.0 - d).clamp(0.0, 1.0) * 255.0).round() as u8);
+	}
+	out
 }
 
 // ---------------------------------------------------------------------------
@@ -666,7 +769,18 @@ fn decode_soft_mask(smask_obj: &Object, xref: &XRef) -> Result<Option<SoftMaskDa
 			let a = decode_gray_alpha(&bytes, width, height, bpc, decode_pair);
 			(width, height, a)
 		},
-		ImageStreamEncoding::Jpx | ImageStreamEncoding::Jbig2 => {
+		ImageStreamEncoding::Jpx => {
+			let bitmap = decode_jpx_bitmap(&bytes)?;
+			validate_dimensions(bitmap.width, bitmap.height)?;
+			let mut a = Vec::with_capacity(bitmap.pixels.len());
+			for &Rgba8([r, ..]) in &bitmap.pixels {
+				let s = f32::from(r) / 255.0;
+				let d = decode_pair[0] + s * (decode_pair[1] - decode_pair[0]);
+				a.push((d.clamp(0.0, 1.0) * 255.0).round() as u8);
+			}
+			(bitmap.width, bitmap.height, a)
+		},
+		ImageStreamEncoding::Jbig2 => {
 			(width, height, vec![255u8; (width as usize) * (height as usize)])
 		},
 	};
@@ -1005,5 +1119,97 @@ mod tests {
 		assert_eq!(samples.len(), 8 * 8 * 3);
 		// Red-dominant block survives JPEG compression closely.
 		assert!(samples[0] > 190 && samples[1] < 70 && samples[2] < 50);
+	}
+
+	/// 4×4 lossless 8-bit RGB JPEG 2000 codestream filled with `rgb(200, 40,
+	/// 60)`.
+	const JPX_RGB_J2K: &[u8] = &[
+		0xff, 0x4f, 0xff, 0x51, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+		0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
+		0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x07, 0x01, 0x01,
+		0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0xff, 0x52, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x01,
+		0x05, 0x04, 0x04, 0x00, 0x01, 0xff, 0x5c, 0x00, 0x13, 0x20, 0x50, 0x58, 0x58, 0x60, 0x58,
+		0x58, 0x60, 0x58, 0x58, 0x60, 0x58, 0x58, 0x58, 0x50, 0x50, 0x58, 0xff, 0x64, 0x00, 0x11,
+		0x00, 0x01, 0x4b, 0x61, 0x6b, 0x61, 0x64, 0x75, 0x2d, 0x76, 0x35, 0x2e, 0x32, 0x2e, 0x31,
+		0xff, 0x90, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x01, 0xff, 0x93, 0xc3,
+		0xea, 0x02, 0x05, 0xa0, 0xc1, 0xf3, 0x82, 0x02, 0xb0, 0xcf, 0xc0, 0x08, 0x02, 0xd4, 0x80,
+		0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xff,
+		0xd9,
+	];
+
+	/// 4×4 lossless 8-bit grayscale JPEG 2000 codestream filled with luma `100`.
+	const JPX_GRAY_J2K: &[u8] = &[
+		0xff, 0x4f, 0xff, 0x51, 0x00, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+		0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00,
+		0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x01,
+		0xff, 0x52, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x01, 0x00, 0x05, 0x04, 0x04, 0x00, 0x01, 0xff,
+		0x5c, 0x00, 0x13, 0x20, 0x48, 0x50, 0x50, 0x58, 0x50, 0x50, 0x58, 0x50, 0x50, 0x58, 0x50,
+		0x50, 0x50, 0x48, 0x48, 0x50, 0xff, 0x64, 0x00, 0x11, 0x00, 0x01, 0x4b, 0x61, 0x6b, 0x61,
+		0x64, 0x75, 0x2d, 0x76, 0x35, 0x2e, 0x32, 0x2e, 0x31, 0xff, 0x90, 0x00, 0x0a, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x18, 0x00, 0x01, 0xff, 0x93, 0xc3, 0xe7, 0x04, 0x09, 0x68, 0x80, 0x80,
+		0x80, 0x80, 0x80, 0xff, 0xd9,
+	];
+
+	fn test_xref() -> XRef {
+		let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+		XRef::parse(Arc::from(pdf.as_slice()), "").unwrap()
+	}
+
+	#[test]
+	fn jpx_image_xobject_decodes_pixels_and_smask() {
+		let xref = test_xref();
+
+		// Opaque RGB JPXDecode Image XObject
+		let mut dict = Dict::new();
+		dict.insert("Width", Object::Int(4));
+		dict.insert("Height", Object::Int(4));
+		dict.insert("Filter", Object::Name(Arc::from("JPXDecode")));
+		let stream = Stream::from_bytes(dict.clone(), JPX_RGB_J2K.to_vec());
+		let img = decode_image_xobject(&stream, None, None, &xref, None).unwrap();
+		assert_eq!((img.width, img.height, img.is_mask), (4, 4, false));
+		assert_eq!(img.pixels.len(), 4 * 4 * 4);
+		for px in img.pixels.as_chunks::<4>().0 {
+			assert_eq!(*px, [200, 40, 60, 255]);
+		}
+
+		// JPXDecode Image XObject with 50% /SMask -> premultiplied RGBA8
+		let mut smask_dict = Dict::new();
+		smask_dict.insert("Width", Object::Int(4));
+		smask_dict.insert("Height", Object::Int(4));
+		smask_dict.insert("BitsPerComponent", Object::Int(8));
+		let smask_stream = Stream::from_bytes(smask_dict, vec![128u8; 16]);
+		dict.insert("SMask", Object::Stream(smask_stream));
+		let masked_stream = Stream::from_bytes(dict, JPX_RGB_J2K.to_vec());
+		let masked = decode_image_xobject(&masked_stream, None, None, &xref, None).unwrap();
+		let expected_px = Rgba8::new(200, 40, 60, 128).premultiply().0;
+		for px in masked.pixels.as_chunks::<4>().0 {
+			assert_eq!(*px, expected_px);
+		}
+	}
+
+	#[test]
+	fn jpx_image_mask_and_corrupt_stream() {
+		let xref = test_xref();
+
+		// /ImageMask true with JPXDecode grayscale codestream (luma 100 -> alpha
+		// 155)
+		let mut mask_dict = Dict::new();
+		mask_dict.insert("Width", Object::Int(4));
+		mask_dict.insert("Height", Object::Int(4));
+		mask_dict.insert("ImageMask", Object::Bool(true));
+		mask_dict.insert("Filter", Object::Name(Arc::from("JPXDecode")));
+		let mask_stream = Stream::from_bytes(mask_dict, JPX_GRAY_J2K.to_vec());
+		let mask = decode_image_xobject(&mask_stream, None, None, &xref, None).unwrap();
+		assert_eq!((mask.width, mask.height, mask.is_mask), (4, 4, true));
+		assert_eq!(mask.pixels.as_ref(), [155u8; 16].as_slice());
+
+		// Corrupt JPX stream fails cleanly with StreamDecode error
+		let mut bad_dict = Dict::new();
+		bad_dict.insert("Width", Object::Int(4));
+		bad_dict.insert("Height", Object::Int(4));
+		bad_dict.insert("Filter", Object::Name(Arc::from("JPXDecode")));
+		let bad_stream = Stream::from_bytes(bad_dict, b"corrupt jpx payload".to_vec());
+		let err = decode_image_xobject(&bad_stream, None, None, &xref, None).unwrap_err();
+		assert!(matches!(err, PdfError::StreamDecode { filter, .. } if filter == "JPXDecode"));
 	}
 }

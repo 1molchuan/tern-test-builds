@@ -18,7 +18,7 @@ impl FileView {
 	/// row in an editable text.
 	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
 		match self.mode {
-			Mode::Rendered => {
+			Mode::Rendered if self.kind != Kind::Markup => {
 				if let (Some(md), Some(doc)) = (self.views.markdown.as_mut(), doc) {
 					md.open_find(ui, doc);
 				}
@@ -106,8 +106,17 @@ impl FileView {
 			self.head.chrome = None;
 			self.apply_chrome(ui);
 		}
+		if self.mode == Mode::Card {
+			self.start_facts_text(doc);
+		}
 		match self.mode {
 			Mode::Model => self.show_model_text(ui, doc),
+			Mode::Document => self.show_document_text(ui, doc),
+			Mode::Rendered if self.kind == Kind::Markup => {
+				let name = self.shown_path();
+				let waker = self.waker.clone();
+				self.ensure_markup(ui).show_text(ui, doc, &name, &waker);
+			},
 			Mode::Rendered => {
 				let (body, id, waker) = (self.frame.body, self.id, self.waker.clone());
 				let fresh = self.views.markdown.is_none();
@@ -183,6 +192,42 @@ impl FileView {
 						self.fed.svg_since = Some(ui.now);
 					}
 				}
+				if self.kind == Kind::Diagram && self.mode == Mode::Source && !self.touch.on {
+					// The diagram preview beside the source follows once edits rest.
+					let loaded = self
+						.disk
+						.shown
+						.as_ref()
+						.is_none_or(|s| s.load == Load::Ready);
+					if loaded {
+						let first = self.views.diagram.is_none();
+						let name = self.shown_path();
+						if first {
+							self.ensure_diagram(ui).show(ui, doc, &name);
+							self.fed.diagram_since = None;
+						} else if self
+							.views
+							.diagram
+							.as_ref()
+							.is_some_and(|d| d.needs_update(doc, &name))
+							&& self.fed.diagram_since.is_none()
+						{
+							self.fed.diagram_since = Some(ui.now);
+						}
+					}
+				}
+			},
+			Mode::Diagram => {
+				let loaded = self
+					.disk
+					.shown
+					.as_ref()
+					.is_none_or(|s| s.load == Load::Ready);
+				if loaded {
+					let name = self.shown_path();
+					self.ensure_diagram(ui).show(ui, doc, &name);
+					self.fed.diagram_since = None;
+				}
 			},
 			Mode::Image if self.kind == Kind::Vector => {
 				self.ensure_image(ui);
@@ -226,6 +271,11 @@ impl FileView {
 					self.sync_touch(ui);
 				}
 			},
+			Mode::Archive => {
+				let bytes: Arc<[u8]> = Arc::from(doc.text.text(0..doc.text.len()).as_bytes());
+				let name = self.shown_path();
+				self.ensure_archive(ui).show(ui, &bytes, &name);
+			},
 			_ => {},
 		}
 		if let Some(compare) = self.views.compare.as_mut() {
@@ -241,8 +291,20 @@ impl FileView {
 			self.fed.binary = true;
 			self.head.chrome = None;
 		}
+		if self.kind == Kind::Markup && self.mode == Mode::Source {
+			// Binary/compressed markup (e.g. gzipped man pages) has no text buffer
+			// for Source mode; fall back to Rendered even if rendered-default is
+			// off.
+			self.mode = Mode::Rendered;
+			self.head.chrome = None;
+		}
 		self.apply_chrome(ui);
 		self.sync_views(ui);
+		if matches!(self.mode, Mode::Card | Mode::External | Mode::Audio | Mode::Video)
+			|| self.kind == Kind::Unsupported
+		{
+			self.start_facts_bytes(bytes);
+		}
 		let same = |shown: &Option<Arc<[u8]>>| shown.as_ref().is_some_and(|s| Arc::ptr_eq(s, bytes));
 		match self.mode {
 			Mode::Model => {
@@ -263,12 +325,31 @@ impl FileView {
 					.show(ui, Media::Picture(bytes), &name, &self.waker);
 			},
 			Mode::Document => {
+				self.fed.doc_seen = None;
+				let name = self.shown_path();
 				let waker = self.waker.clone();
-				self.ensure_docx(ui).show(ui, bytes, &waker);
+				self.ensure_docx(ui).show(ui, bytes, &name, &waker);
+			},
+			Mode::Rendered if self.kind == Kind::Markup => {
+				let name = self.shown_path();
+				let waker = self.waker.clone();
+				self.ensure_markup(ui).show_bytes(ui, bytes, &name, &waker);
 			},
 			Mode::Pdf => {
 				let waker = self.waker.clone();
 				self.ensure_pdf(ui).show(ui, bytes, &waker);
+			},
+			Mode::Slides => {
+				let waker = self.waker.clone();
+				self.ensure_slides(ui).show(ui, bytes, &waker);
+			},
+			Mode::Archive => {
+				let name = self.shown_path();
+				self.ensure_archive(ui).show(ui, bytes, &name);
+			},
+			Mode::Font => {
+				let waker = self.waker.clone();
+				self.ensure_font(ui).show(ui, bytes, &waker);
 			},
 			Mode::Audio => {
 				let name = self.shown_path();
@@ -302,6 +383,10 @@ impl FileView {
 		}
 		self.apply_chrome(ui);
 		self.sync_views(ui);
+		#[cfg(not(target_arch = "wasm32"))]
+		if matches!(self.mode, Mode::Audio | Mode::Video) {
+			self.start_facts_local(path);
+		}
 		match self.mode {
 			Mode::Audio => {
 				let name = self.shown_path();
@@ -324,6 +409,9 @@ impl FileView {
 	) {
 		self.apply_chrome(ui);
 		self.sync_views(ui);
+		if self.kind == Kind::Unsupported || self.mode == Mode::Card {
+			self.start_facts_pages(source);
+		}
 		if self.mode != Mode::Hex
 			|| self
 				.fed
@@ -359,11 +447,12 @@ impl FileView {
 	pub(super) fn sync_views<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
 		let svg_split = self.kind == Kind::Vector && self.mode == Mode::Source && !self.touch.on;
+		let diagram_split = self.kind == Kind::Diagram && self.mode == Mode::Source && !self.touch.on;
 		if let Some(code) = &self.views.code {
 			ui.toggle_class(code.root(), "ed-off", !text);
 		}
 		if let Some(md) = &self.views.markdown {
-			let off = self.mode != Mode::Rendered;
+			let off = self.mode != Mode::Rendered || self.kind == Kind::Markup;
 			ui.toggle_class(md.root(), "ed-off", off);
 			ui.toggle_class(md.find_host(), "ed-off", off);
 		}
@@ -373,10 +462,28 @@ impl FileView {
 		if let Some(docx) = &self.views.docx {
 			ui.toggle_class(docx.root(), "ed-off", self.mode != Mode::Document);
 		}
+		if let Some(markup) = &self.views.markup {
+			ui.toggle_class(
+				markup.root(),
+				"ed-off",
+				!(self.mode == Mode::Rendered && self.kind == Kind::Markup),
+			);
+		}
 		if let Some(pdf) = &self.views.pdf {
 			let off = self.mode != Mode::Pdf;
 			ui.toggle_class(pdf.root(), "ed-off", off);
 			ui.toggle_class(pdf.tools(), "ed-off", off);
+		}
+		if let Some(slides) = &self.views.slides {
+			let off = self.mode != Mode::Slides;
+			ui.toggle_class(slides.root(), "ed-off", off);
+			ui.toggle_class(slides.tools(), "ed-off", off);
+		}
+		if let Some(archive) = &self.views.archive {
+			ui.toggle_class(archive.root(), "ed-off", self.mode != Mode::Archive);
+		}
+		if let Some(font) = &self.views.font {
+			ui.toggle_class(font.root(), "ed-off", self.mode != Mode::Font);
 		}
 		if let Some(audio) = &self.views.audio {
 			ui.toggle_class(audio.root(), "ed-off", self.mode != Mode::Audio);
@@ -384,11 +491,15 @@ impl FileView {
 		if let Some(video) = &self.views.video {
 			ui.toggle_class(video.root(), "ed-off", self.mode != Mode::Video);
 		}
+		if let Some(diagram) = &self.views.diagram {
+			ui.toggle_class(diagram.root(), "ed-off", self.mode != Mode::Diagram && !diagram_split);
+		}
 		if let Some(table) = &self.views.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch.on);
 		}
 		self.views.media.reveal(ui, self.media_shown());
-		ui.toggle_class(self.root, "split", svg_split);
+		self.sync_facts_info_btn(ui);
+		ui.toggle_class(self.root, "split", svg_split || diagram_split);
 	}
 
 	/// The media viewer's view the mode shows.
@@ -406,6 +517,10 @@ impl FileView {
 			| Mode::Table
 			| Mode::Document
 			| Mode::Pdf
+			| Mode::Slides
+			| Mode::Archive
+			| Mode::Diagram
+			| Mode::Font
 			| Mode::Audio
 			| Mode::Video => Shown::None,
 		}
@@ -415,11 +530,12 @@ impl FileView {
 	/// line); binaries in hex go to that byte offset of `line` rows; a
 	/// rendered Markdown document puts its caret on the nearest stop.
 	pub fn goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: u32, col: u32) {
-		if self.mode == Mode::Rendered && self.views.markdown.is_none() {
+		if self.mode == Mode::Rendered && self.kind != Kind::Markup && self.views.markdown.is_none() {
 			// Not shown yet (the goto came with the open): mount it first.
 			self.show(ui, Some(doc));
 		}
 		if self.mode == Mode::Rendered
+			&& self.kind != Kind::Markup
 			&& let Some(md) = self.views.markdown.as_mut()
 		{
 			let line = (line as usize).min(doc.text.len_lines().saturating_sub(1));
@@ -478,6 +594,13 @@ impl FileView {
 	pub fn goto_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, slug: &str) {
 		let slug = slug.trim_start_matches('#');
 		if self.mode == Mode::Rendered
+			&& self.kind == Kind::Markup
+			&& let Some(markup) = self.views.markup.as_ref()
+		{
+			crate::markup::scroll_to_anchor(ui, markup.root(), markup.root(), slug);
+			return;
+		}
+		if self.mode == Mode::Rendered
 			&& let Some(md) = self.views.markdown.as_mut()
 		{
 			md.goto_anchor(ui, doc, slug);
@@ -512,10 +635,26 @@ impl FileView {
 			docx.release(ui);
 			ui.remove(docx.root());
 		}
+		if let Some(mut markup) = self.views.markup.take() {
+			markup.release(ui);
+			ui.remove(markup.root());
+		}
 		if let Some(mut pdf) = self.views.pdf.take() {
 			pdf.release(ui);
 			ui.remove(pdf.tools());
 			ui.remove(pdf.root());
+		}
+		if let Some(mut slides) = self.views.slides.take() {
+			slides.release(ui);
+			ui.remove(slides.tools());
+			ui.remove(slides.root());
+		}
+		if let Some(archive) = self.views.archive.take() {
+			ui.remove(archive.root());
+		}
+		if let Some(mut font) = self.views.font.take() {
+			font.release(ui);
+			ui.remove(font.root());
 		}
 		if let Some(mut audio) = self.views.audio.take() {
 			audio.release(ui);
@@ -525,6 +664,10 @@ impl FileView {
 			video.release(ui);
 			ui.remove(video.root());
 		}
+		if let Some(mut diagram) = self.views.diagram.take() {
+			diagram.release(ui);
+			ui.remove(diagram.root());
+		}
 		if let Some(table) = self.views.csv.take() {
 			table.unmount(ui);
 		}
@@ -533,17 +676,20 @@ impl FileView {
 		// Views mounted next show as the mode says.
 		self.views.media.reveal(ui, self.media_shown());
 		self.close_compare(ui);
+		self.clear_facts(ui);
 		ui.clear_children(self.head.tools);
 		self.disk.shown = None;
 		self.disk.opening = None;
 		self.head.updated = None;
 		self.fed.model_seen = None;
+		self.fed.doc_seen = None;
 		self.fed.binary = false;
 		self.fed.hex_bytes = None;
 		self.fed.hex_source = None;
 		self.fed.hex_seen = None;
 		self.fed.svg_seen = None;
 		self.fed.svg_since = None;
+		self.fed.diagram_since = None;
 		self.git.bases = None;
 		self.git.shown = None;
 		ui.remove_class(self.head.git_chip, "on");
@@ -616,6 +762,7 @@ impl FileView {
 			return false;
 		};
 		let text = match self.mode {
+			Mode::Rendered if self.kind == Kind::Markup => None,
 			Mode::Rendered => self
 				.views
 				.markdown
@@ -647,6 +794,9 @@ impl FileView {
 			return true;
 		}
 		let shown = match self.mode {
+			Mode::Rendered if self.kind == Kind::Markup => {
+				self.views.markup.as_ref().map(MarkupView::root)
+			},
 			Mode::Rendered => self
 				.views
 				.markdown
@@ -658,6 +808,10 @@ impl FileView {
 			Mode::Hex => self.views.hex.as_ref().map(HexView::root),
 			Mode::Document => self.views.docx.as_ref().map(DocxView::root),
 			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::root),
+			Mode::Slides => self.views.slides.as_ref().map(SlidesView::root),
+			Mode::Archive => self.views.archive.as_ref().map(ArchiveView::root),
+			Mode::Diagram => self.views.diagram.as_ref().map(DiagramFileView::root),
+			Mode::Font => self.views.font.as_ref().map(FontView::root),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::root),
 			Mode::Video => self.views.video.as_ref().map(VideoView::root),
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
@@ -673,6 +827,11 @@ impl FileView {
 	/// Gives the shown view keyboard focus.
 	pub fn focus<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		match self.mode {
+			Mode::Rendered if self.kind == Kind::Markup => {
+				if let Some(markup) = self.views.markup.as_ref() {
+					ui.focus(markup.root());
+				}
+			},
 			Mode::Rendered => {
 				if let Some(md) = self.views.markdown.as_mut() {
 					md.focus(ui);
@@ -706,6 +865,26 @@ impl FileView {
 			Mode::Pdf => {
 				if let Some(pdf) = self.views.pdf.as_ref() {
 					pdf.focus(ui);
+				}
+			},
+			Mode::Slides => {
+				if let Some(slides) = self.views.slides.as_ref() {
+					slides.focus(ui);
+				}
+			},
+			Mode::Archive => {
+				if let Some(archive) = self.views.archive.as_ref() {
+					ui.focus(archive.root());
+				}
+			},
+			Mode::Diagram => {
+				if let Some(diagram) = self.views.diagram.as_ref() {
+					ui.focus(diagram.root());
+				}
+			},
+			Mode::Font => {
+				if let Some(font) = self.views.font.as_ref() {
+					ui.focus(font.root());
 				}
 			},
 			Mode::Audio => {

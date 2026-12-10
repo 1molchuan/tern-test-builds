@@ -80,6 +80,9 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(Cow<'static, str>, String
 					stencil_i18n::tr!("media_image.named_density", density = density.to_string()),
 				));
 			}
+			if info.pages > 1 {
+				rows.push((stencil_i18n::tr!("media_image.pages"), info.pages.to_string()));
+			}
 			if info.frames > 1 {
 				let plays = match info.plays {
 					0 => stencil_i18n::tr!("media_image.loops_forever"),
@@ -228,6 +231,7 @@ mod tests {
 			plays:       0,
 			icc:         Some(String::from("Display P3")),
 			orientation: Orientation::Normal,
+			pages:       1,
 			exif:        vec![("Camera", String::from("Canon EOS R5"))],
 		};
 		let rows = rows(&Subject::Raster { info: &info, density: 2.0 }, 2_400_000);

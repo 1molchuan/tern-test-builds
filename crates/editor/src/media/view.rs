@@ -310,11 +310,15 @@ impl MediaView {
 			Media::NoPreview(kind) => {
 				let (icon, detail) = match kind {
 					Kind::External => (Icon::File.any(), stencil_i18n::tr!("media_preview.not_local")),
-					Kind::Code | Kind::Markdown => {
+					Kind::Code | Kind::Markdown | Kind::Markup => {
 						(kind.icon().any(), stencil_i18n::tr!("media_preview.text"))
 					},
 					Kind::Hex => (kind.icon().any(), stencil_i18n::tr!("media_preview.binary")),
 					Kind::Document => (kind.icon().any(), stencil_i18n::tr!("media_preview.word")),
+					Kind::Archive => (kind.icon().any(), kind.label()),
+					Kind::Diagram => (kind.icon().any(), kind.label()),
+					Kind::Slides => (kind.icon().any(), kind.label()),
+					Kind::Font => (kind.icon().any(), kind.label()),
 					Kind::Audio | Kind::Video => (kind.icon().any(), kind.label()),
 					_ => (kind.icon().any(), stencil_i18n::tr!("media_preview.unsupported")),
 				};

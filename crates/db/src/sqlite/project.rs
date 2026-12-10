@@ -727,7 +727,7 @@ pub fn write(
 #[derive(Clone, Copy)]
 struct Node<'a, 'input>(XmlNode<'a, 'input>);
 
-impl<'a, 'input> Node<'a, 'input> {
+impl<'a> Node<'a, '_> {
 	fn name(self) -> &'a str {
 		self.0.qualified_name()
 	}

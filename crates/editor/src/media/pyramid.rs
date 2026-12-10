@@ -61,8 +61,8 @@ use stencil_code::{
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::{HashMap, HashSet};
 use stencil_image::{
-	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
-	info, thumbnail, tile,
+	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode_page, decode_reduced, halve,
+	halve_premul, info_page, thumbnail, tile,
 };
 use stencil_math::{Rect, Size, Vec2};
 use stencil_thread::Wake;
@@ -258,8 +258,10 @@ enum Stage {
 pub struct Decode {
 	/// The file.
 	bytes:   Arc<[u8]>,
-	/// Its format (once the headers are read).
+	/// Its format (from sniffing, else the file's extension).
 	format:  Format,
+	/// Page index (0-based; > 0 for multi-page TIFFs).
+	page:    u32,
 	/// The upright size.
 	size:    [u32; 2],
 	/// Device px the fitted image may cover (the view when loading).
@@ -278,11 +280,19 @@ pub struct Decode {
 }
 
 impl Decode {
-	/// A task decoding `bytes`, shown fitted in `target` device px.
-	pub fn new(bytes: Arc<[u8]>, target: Size) -> Self {
+	/// A task decoding page 0 of `bytes` of `format`, shown fitted in `target`
+	/// device px.
+	pub fn new(bytes: Arc<[u8]>, format: Format, target: Size) -> Self {
+		Self::for_page(bytes, format, target, 0)
+	}
+
+	/// A task decoding `page` (0-based) of `bytes` of `format`, shown fitted in
+	/// `target` device px.
+	pub fn for_page(bytes: Arc<[u8]>, format: Format, target: Size, page: u32) -> Self {
 		Self {
 			bytes,
-			format: Format::Png,
+			format,
+			page,
 			size: [0, 0],
 			target,
 			stage: Stage::Info,
@@ -304,11 +314,12 @@ fn failure(kind: FailureKind, detail: impl Into<String>) -> Failure {
 	Failure { kind, detail: detail.into() }
 }
 
-/// Decodes the exact straight pixels of `bytes`, upright: the load's full
-/// decode and every re-decode.
-fn decode_full(format: Format, bytes: &[u8]) -> Result<Bitmap, Failure> {
-	let _span = tracing::debug_span!("image_full_decode", bytes = bytes.len()).entered();
-	decode(format, bytes, LIMITS).map_err(|err| failure(FailureKind::Unsupported, err.to_string()))
+/// Decodes the exact straight pixels of `page` (0-based) of `bytes`, upright:
+/// the load's full decode and every re-decode.
+fn decode_full(format: Format, bytes: &[u8], page: u32) -> Result<Bitmap, Failure> {
+	let _span = tracing::debug_span!("image_full_decode", bytes = bytes.len(), page).entered();
+	decode_page(format, bytes, page, LIMITS)
+		.map_err(|err| failure(FailureKind::Unsupported, err.to_string()))
 }
 
 impl Task for Decode {
@@ -318,7 +329,7 @@ impl Task for Decode {
 		loop {
 			match std::mem::replace(&mut self.stage, Stage::Over) {
 				Stage::Info => {
-					let info = match info(&self.bytes) {
+					let info = match info_page(self.format, &self.bytes, self.page) {
 						Ok(info) => info,
 						Err(err) => {
 							out.push(Decoded::Failed(failure(FailureKind::Unsupported, err.to_string())));
@@ -390,7 +401,7 @@ impl Task for Decode {
 				},
 				Stage::Decode => {
 					let (format, at) = (self.format, Instant::now());
-					let full = match decode_full(format, &self.bytes) {
+					let full = match decode_full(format, &self.bytes, self.page) {
 						Ok(full) => full,
 						Err(err) => {
 							out.push(Decoded::Failed(err));
@@ -537,6 +548,8 @@ struct Redecode {
 	file:   Arc<[u8]>,
 	/// Its format.
 	format: Format,
+	/// Page index (0-based).
+	page:   u32,
 }
 
 impl Task for Redecode {
@@ -544,7 +557,9 @@ impl Task for Redecode {
 
 	fn run(&mut self, _budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
 		let at = Instant::now();
-		out.push(decode_full(self.format, &self.file).map(|full| (Arc::new(full), since(at))));
+		out.push(
+			decode_full(self.format, &self.file, self.page).map(|full| (Arc::new(full), since(at))),
+		);
 		true
 	}
 }
@@ -691,6 +706,8 @@ pub struct Pyramid {
 	file:         Arc<[u8]>,
 	/// Its format.
 	format:       Format,
+	/// Page index (0-based).
+	page:         u32,
 	/// What shows under its transparent pixels: the checkerboard until the
 	/// exact pixels are measured (nothing for a JPEG).
 	pub backdrop: Backdrop,
@@ -730,10 +747,11 @@ pub struct Pyramid {
 }
 
 impl Pyramid {
-	/// The pyramid of the image `info` describes, filled as levels arrive;
-	/// `file` is decoded again when its released exact pixels are needed,
-	/// which leave once `stage` (the view's) has been hidden a while.
-	pub fn new(info: &Info, file: Arc<[u8]>, stage: NodeId) -> Self {
+	/// The pyramid of `page` (0-based) of the image `info` describes, filled as
+	/// levels arrive; `file` is decoded again when its released exact pixels
+	/// are needed, which leave once `stage` (the view's) has been hidden a
+	/// while.
+	pub fn new_page(info: &Info, file: Arc<[u8]>, stage: NodeId, page: u32) -> Self {
 		let sizes = level_sizes(info.width, info.height);
 		let levels = sizes.iter().map(|_| None).collect();
 		Self {
@@ -748,6 +766,7 @@ impl Pyramid {
 			decoding: None,
 			file,
 			format: info.format,
+			page,
 			backdrop: if info.format == Format::Jpeg {
 				Backdrop::None
 			} else {
@@ -809,8 +828,13 @@ impl Pyramid {
 		if !self.decoded || self.decoding.is_some() || self.held() {
 			return;
 		}
-		tracing::debug!(bytes = self.file.len(), "image exact pixels decoding again");
-		let task = Redecode { file: Arc::clone(&self.file), format: self.format };
+		tracing::debug!(
+			bytes = self.file.len(),
+			page = self.page,
+			"image exact pixels decoding again"
+		);
+		let task =
+			Redecode { file: Arc::clone(&self.file), format: self.format, page: self.page };
 		self.decoding = Some(stencil_code::work::spawn(task, wake.clone()));
 	}
 

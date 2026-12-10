@@ -32,6 +32,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 # The power-off's filter params (`stencil_effects::screen::FilterTransition`).
 smallvec.workspace = true
+stencil-archive.workspace = true
 stencil-board.workspace = true
 # Canvas blocks: the document records the host's canvas hub sequences and
 # stores.
@@ -178,9 +179,8 @@ stencil-docs.workspace = true
 # Send to cloud's machines: the E2B API client (`cloud::provider`).
 stencil-e2b.workspace = true
 # ABKit's builds: `.tar.gz` entries, and `.zip` (Windows) through
-# stencil-mesh's reader (already built through stencil-editor).
+# `stencil-archive`.
 tar.workspace = true
-stencil-mesh.workspace = true
 sysinfo.workspace = true
 # The browser bridge's WebSocket handshake (`daemon::web::ws`).
 sha1.workspace = true

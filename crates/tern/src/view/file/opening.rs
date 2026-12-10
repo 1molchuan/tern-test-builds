@@ -118,8 +118,8 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	open.file.path = resolve(app, &open.file);
 	// On the phone a file opens as a page over where it was asked for.
 	open.how = phone::how(app, open.how);
-	// Chrome/V8 CPU profiles open in the profiler on their own host.
-	if crate::view::profiler::opens(&open.file.path) {
+	// Profiles open in the profiler on their own host.
+	if crate::view::profiler::opens_file(&open.file, open.line.is_some()) {
 		return crate::view::profiler::open_file(app, open.file, open.how);
 	}
 	// Executables and IDA/Binja/Ghidra databases open in a disassembler block
@@ -231,17 +231,32 @@ pub fn associations() -> stencil_window::Associations {
 				],
 				&["text/x-source"],
 			),
-			kind(
-				stencil_i18n::tr!("files_carly.file_opening.image"),
-				FileRole::Viewer,
-				&["png", "jpg", "jpeg", "gif", "webp"],
-				&["image/png", "image/jpeg", "image/gif", "image/webp"],
-			),
+			{
+				let extensions: Vec<&str> = stencil_image::Format::all_extensions()
+					.chain(["svgz"])
+					.collect();
+				let mime: Vec<&str> = stencil_image::Format::ALL
+					.iter()
+					.map(|f| f.mime())
+					.collect();
+				kind(
+					stencil_i18n::tr!("files_carly.file_opening.image"),
+					FileRole::Viewer,
+					&extensions,
+					&mime,
+				)
+			},
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.svg_drawing"),
 				FileRole::Editor,
 				&["svg"],
 				&["image/svg+xml"],
+			),
+			kind(
+				stencil_code::Kind::Diagram.label(),
+				FileRole::Editor,
+				&["mmd", "mermaid", "dot", "gv"],
+				&["text/vnd.mermaid", "text/vnd.graphviz"],
 			),
 			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf"], &["application/pdf"]),
 			kind(
@@ -265,6 +280,81 @@ pub fn associations() -> stencil_window::Associations {
 				&["mp4", "m4v", "mov", "webm", "mkv", "avi"],
 				&["video/mp4", "video/quicktime", "video/webm", "video/x-matroska", "video/x-msvideo"],
 			),
+			kind(stencil_code::Kind::Slides.label(), FileRole::Viewer, &["pptx"], &[
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+			]),
+			kind(
+				stencil_code::Kind::Font.label(),
+				FileRole::Viewer,
+				&["ttf", "otf", "ttc", "otc", "woff", "woff2"],
+				&["font/ttf", "font/otf", "font/collection", "font/woff", "font/woff2"],
+			),
+			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["rtf"], &[
+				"application/rtf",
+				"text/rtf",
+			]),
+			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["odt"], &[
+				"application/vnd.oasis.opendocument.text",
+			]),
+			kind(stencil_code::Kind::Document.label(), FileRole::Viewer, &["epub"], &[
+				"application/epub+zip"
+			]),
+			kind("Email", FileRole::Viewer, &["eml", "mbox"], &["message/rfc822", "application/mbox"]),
+			kind("Calendar", FileRole::Viewer, &["ics"], &["text/calendar"]),
+			kind("Contact", FileRole::Viewer, &["vcf"], &["text/vcard"]),
+			kind(
+				"Certificate or Key",
+				FileRole::Viewer,
+				&["pem", "crt", "cer", "der", "csr", "p12", "pfx", "pub"],
+				&[
+					"application/x-pem-file",
+					"application/pkix-cert",
+					"application/pkcs10",
+					"application/x-pkcs12",
+				],
+			),
+			kind("Property List", FileRole::Editor, &["plist"], &["application/x-plist"]),
+			kind("Provisioning Profile", FileRole::Viewer, &["mobileprovision"], &[
+				"application/x-apple-aspen-config",
+			]),
+			kind(
+				stencil_code::Kind::Archive.label(),
+				FileRole::Viewer,
+				&["zip", "tar", "tgz", "gz", "bz2", "xz", "zst", "7z", "rar", "iso"],
+				&[
+					"application/zip",
+					"application/x-tar",
+					"application/gzip",
+					"application/x-7z-compressed",
+				],
+			),
+			kind(stencil_code::Kind::Markup.label(), FileRole::Editor, &["org", "rst", "rest"], &[
+				"text/org",
+				"text/x-org",
+				"text/x-rst",
+			]),
+			kind(stencil_code::Kind::Markup.label(), FileRole::Editor, &["adoc", "asciidoc"], &[
+				"text/asciidoc",
+			]),
+			kind(
+				stencil_code::Kind::Markup.label(),
+				FileRole::Editor,
+				&["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"],
+				&["text/troff", "application/x-troff-man"],
+			),
+			kind(stencil_code::Kind::Model.label(), FileRole::Viewer, &["dae"], &[
+				"model/vnd.collada+xml",
+			]),
+			kind(stencil_code::Kind::Model.label(), FileRole::Viewer, &["3mf", "amf"], &[
+				"model/3mf",
+				"application/x-amf",
+			]),
+			kind(
+				stencil_code::Kind::Model.label(),
+				FileRole::Viewer,
+				&["x3d", "x3dz", "off", "xyz", "pts", "pcd", "las"],
+				&["model/x3d+xml"],
+			),
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.sqlite_project"),
 				FileRole::Editor,
@@ -280,13 +370,13 @@ pub fn associations() -> stencil_window::Associations {
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.cpu_profile"),
 				FileRole::Viewer,
-				&["cpuprofile"],
+				&["cpuprofile", "pprof", "folded", "perf"],
 				&[],
 			),
 		]
 		.into_iter()
 		// What database blocks open: databases to edit, data files to view.
-		.chain(stencil_db::format::FORMATS.into_iter().map(|f| {
+		.chain(stencil_db::format::FORMATS.iter().copied().map(|f| {
 			let role = if f.table().is_some() {
 				FileRole::Viewer
 			} else {

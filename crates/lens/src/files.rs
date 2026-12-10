@@ -247,8 +247,7 @@ impl Kind {
 					| "cc" | "cpp" | "hpp" | "swift" | "java" | "kt" | "rb" | "sh" | "zsh" | "bash"
 					| "fish" | "lua" | "luau" | "zig" | "php" | "cs" | "hs" | "ml" | "ex" | "exs"
 					| "vue" | "svelte" | "css" | "scss" | "html" => ("file-code", '\u{f1c9}'),
-					"png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic"
-					| "tiff" | "avif" => ("file-image", '\u{f1c5}'),
+					"svg" | "svgz" | "icns" | "heic" | "heif" | "hif" => ("file-image", '\u{f1c5}'),
 					"pdf" => ("file-pdf", '\u{f1c1}'),
 					"md" | "markdown" | "mdx" => ("markdown", '\u{f48a}'),
 					"json" | "jsonc" | "json5" => ("braces", '\u{e60b}'),
@@ -261,6 +260,9 @@ impl Kind {
 						("binary", '\u{f471}')
 					},
 					"txt" | "log" => ("doc", '\u{f0f6}'),
+					ext if stencil_image::Format::from_extension(ext).is_some() => {
+						("file-image", '\u{f1c5}')
+					},
 					_ => ("file", '\u{f016}'),
 				}
 			},

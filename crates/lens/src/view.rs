@@ -28,12 +28,12 @@ const IDS: [&str; 64] = [
 	"c54", "c55", "c56", "c57", "c58", "c59", "c60", "c61", "c62", "c63",
 ];
 
-/// Extensions of files that aren't text.
+/// Extensions of files that aren't text (raster formats come from
+/// `stencil_image::Format`).
 const BINARY: &[&str] = &[
-	"png", "jpg", "jpeg", "gif", "webp", "ico", "icns", "bmp", "tif", "tiff", "heic", "pdf", "zip",
-	"gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "jar", "class", "o", "a", "so", "dylib",
-	"dll", "exe", "bin", "wasm", "woff", "woff2", "ttf", "otf", "mp3", "mp4", "mov", "avi", "mkv",
-	"wav", "flac", "sqlite", "db", "pyc",
+	"svgz", "icns", "heic", "heif", "hif", "pdf", "zip", "gz", "tgz", "bz2", "xz", "zst", "7z",
+	"rar", "tar", "jar", "class", "o", "a", "so", "dylib", "dll", "exe", "bin", "wasm", "woff",
+	"woff2", "ttf", "otf", "mp3", "mp4", "mov", "avi", "mkv", "wav", "flac", "sqlite", "db", "pyc",
 ];
 
 /// Long `diff` options that keep unified output unified.
@@ -333,11 +333,10 @@ impl<'a> Show<'a> {
 		if show.files.is_empty() || (show.files.len() > 1 && !several) {
 			return None;
 		}
-		if show
-			.files
-			.iter()
-			.any(|f| BINARY.contains(&lang_of(f).as_str()))
-		{
+		if show.files.iter().any(|f| {
+			let ext = lang_of(f);
+			BINARY.contains(&ext.as_str()) || stencil_image::Format::from_extension(&ext).is_some()
+		}) {
 			return None;
 		}
 		Some(show)

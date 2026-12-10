@@ -14,7 +14,7 @@ pub enum Kind {
 	Code,
 	/// Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`).
 	Markdown,
-	/// A raster image stencil-image decodes (PNG, JPEG, GIF, WebP).
+	/// A raster image stencil-image decodes, or a compressed SVG (`.svgz`).
 	Image,
 	/// An SVG drawing.
 	Vector,
@@ -25,7 +25,8 @@ pub enum Kind {
 	Hex,
 	/// Video or audio: the platform web view plays it.
 	External,
-	/// A format no view here reads (HEIC, AVIF, TIFF, …): a metadata card.
+	/// A format no view here reads (camera RAW, HEIC on non-Apple targets, …):
+	/// a metadata card.
 	Unsupported,
 	/// A Word document (`.docx`): its text, tables and pictures, read-only.
 	Document,
@@ -36,6 +37,21 @@ pub enum Kind {
 	Audio,
 	/// A video file (MP4, MOV, `WebM`, MKV, AVI): native GPU playback.
 	Video,
+	/// Markup documents (Org-mode, `reStructuredText`, `AsciiDoc`, man pages):
+	/// rendered read-only with an editable source view.
+	Markup,
+	/// An archive or compressed container (ZIP, TAR, gzip, 7z, RAR, ISO, …):
+	/// collapsible entry tree with extraction on click.
+	Archive,
+	/// A diagram source (Mermaid `.mmd`/`.mermaid`, Graphviz `.dot`/`.gv`):
+	/// rendered natively with an editable source view.
+	Diagram,
+	/// A `PowerPoint` presentation (`.pptx`): slides, shapes, tables, pictures
+	/// and speaker notes, read-only.
+	Slides,
+	/// A font file (`.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, `.woff2`):
+	/// native inspector with live specimen, variable axes and glyph grid.
+	Font,
 }
 
 /// How a file block shows its file.
@@ -70,6 +86,14 @@ pub enum Mode {
 	Audio,
 	/// A video file in the native GPU player.
 	Video,
+	/// An archive's entry tree and extractor.
+	Archive,
+	/// A Mermaid or Graphviz DOT diagram rendered natively.
+	Diagram,
+	/// A presentation deck shown slide by slide (read-only).
+	Slides,
+	/// A font inspected natively with live specimen, axes and glyph grid.
+	Font,
 }
 
 impl Mode {
@@ -89,6 +113,10 @@ impl Mode {
 			Self::Pdf => "pdf",
 			Self::Audio => "audio",
 			Self::Video => "video",
+			Self::Archive => "archive",
+			Self::Diagram => "diagram",
+			Self::Slides => "slides",
+			Self::Font => "font",
 		}
 	}
 
@@ -108,6 +136,10 @@ impl Mode {
 			"pdf" => Self::Pdf,
 			"audio" => Self::Audio,
 			"video" => Self::Video,
+			"archive" => Self::Archive,
+			"diagram" => Self::Diagram,
+			"slides" => Self::Slides,
+			"font" => Self::Font,
 			_ => return None,
 		})
 	}
@@ -126,18 +158,17 @@ impl Mode {
 
 /// Markdown extensions.
 const MARKDOWN: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
-/// Raster formats stencil-image decodes.
-const IMAGE: &[&str] = &["png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp"];
 /// 3D model formats the model viewer reads (`wrz`, `x3dvz`: gzip-compressed
 /// VRML and X3D Classic).
 const MODEL: &[&str] = &[
 	"obj", "ply", "wrl", "vrml", "wrz", "x3dv", "x3dvz", "stl", "gltf", "glb", "fbx", "usd", "usda",
-	"usdc", "usdz", "3ds",
+	"usdc", "usdz", "3ds", "dae", "3mf", "amf", "x3d", "x3dz", "off", "xyz", "pts", "pcd", "las",
 ];
 /// Model formats the viewer also reads gzip-compressed, named with a
 /// trailing `.gz` (`scan.ply.gz`).
 const MODEL_GZ: &[&str] = &[
 	"obj", "ply", "wrl", "vrml", "x3dv", "stl", "gltf", "glb", "fbx", "usd", "usda", "usdc", "3ds",
+	"dae", "3mf", "amf", "x3d", "off", "xyz", "pts", "pcd", "las",
 ];
 /// Audio formats the native audio player reads.
 const AUDIO: &[&str] =
@@ -146,32 +177,117 @@ const AUDIO: &[&str] =
 const VIDEO: &[&str] = &["mp4", "m4v", "mov", "webm", "mkv", "avi"];
 /// Formats the platform web view reads or plays.
 const EXTERNAL: &[&str] = &["wmv"];
-/// Known binary formats no view here reads.
+/// Known binary formats no view here reads (HEIC/HEIF match
+/// `stencil_image::Format` on Apple targets before reaching this list).
 const UNSUPPORTED: &[&str] = &[
-	"heic", "heif", "avif", "tif", "tiff", "bmp", "ico", "icns", "psd", "raw", "cr2", "nef", "dng",
+	"heic",
+	"heif",
+	"hif",
+	"ics",
+	"vcf",
+	"exe",
+	"dll",
+	"so",
+	"dylib",
+	"wasm",
+	"o",
+	"elf",
+	"sys",
+	"node",
+	"asf",
+	"pem",
+	"crt",
+	"cer",
+	"der",
+	"csr",
+	"p12",
+	"pfx",
+	"pub",
+	"mobileprovision",
 ];
 
 /// Word-processing documents the document view reads (Office Open XML).
-const DOCUMENT: &[&str] = &["docx"];
+const DOCUMENT: &[&str] = &["docx", "rtf", "eml", "mbox", "odt", "epub"];
+/// Markup documents converted to Markdown for read-only rendering with an
+/// editable source view (Phase 1 slots add extensions here).
+const MARKUP: &[&str] = &["org", "rst", "rest", "adoc", "asciidoc"];
+/// Unix manual pages (`.1`–`.9`, `.1p`, `.3p`, `.3pm`, `.man`, `.mdoc`), plain
+/// or gzip-compressed.
+const MAN_PAGES: &[&str] =
+	&["1", "2", "3", "4", "5", "6", "7", "8", "9", "1p", "3p", "3pm", "man", "mdoc"];
+/// Archive and compressed container formats shown in the archive explorer.
+const ARCHIVE: &[&str] = &[
+	"zip", "jar", "war", "ear", "whl", "apk", "ipa", "crate", "nupkg", "vsix", "xpi", "cbz", "tar",
+	"tgz", "tbz2", "tbz", "txz", "tzst", "rar", "cbr", "7z", "asar", "iso", "cab", "cpio", "rpm",
+	"ar", "a", "lib", "deb", "lzh", "lha", "arj", "gz", "bz2", "xz", "zst", "z", "lzma",
+];
+/// Diagram source formats (Mermaid and Graphviz DOT).
+const DIAGRAM: &[&str] = &["mmd", "mermaid", "dot", "gv"];
+/// Presentation decks the slides view reads (`PowerPoint` Open XML).
+const SLIDES: &[&str] = &["pptx"];
+/// Font files the native font inspector reads.
+const FONT: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2"];
+
+/// One row of [`EXT_TABLE`]: lowercased single extensions mapping to a
+/// [`Kind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtEntry {
+	/// Lowercased extensions without a leading dot.
+	pub extensions: &'static [&'static str],
+	/// The kind they name.
+	pub kind:       Kind,
+}
+
+/// One row of [`COMPOUND_EXT_TABLE`]: double extensions (`<inner>.<outer>`,
+/// e.g. `scan.ply.gz`, `ls.1.gz`) mapping to a [`Kind`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompoundExtEntry {
+	/// Lowercased outer extension (e.g. `"gz"`).
+	pub outer: &'static str,
+	/// Lowercased inner extensions (e.g. `&["obj", "ply", ...]`).
+	pub inner: &'static [&'static str],
+	/// The kind they name.
+	pub kind:  Kind,
+}
+
+/// Single-extension table consulted by [`Kind::guess`] after raster image
+/// extensions ([`stencil_image::Format::from_extension`]) and
+/// [`COMPOUND_EXT_TABLE`].
+pub const EXT_TABLE: &[ExtEntry] = &[
+	ExtEntry { extensions: MARKDOWN, kind: Kind::Markdown },
+	ExtEntry { extensions: &["svgz"], kind: Kind::Image },
+	ExtEntry { extensions: &["svg"], kind: Kind::Vector },
+	ExtEntry { extensions: MODEL, kind: Kind::Model },
+	ExtEntry { extensions: AUDIO, kind: Kind::Audio },
+	ExtEntry { extensions: VIDEO, kind: Kind::Video },
+	ExtEntry { extensions: EXTERNAL, kind: Kind::External },
+	ExtEntry { extensions: UNSUPPORTED, kind: Kind::Unsupported },
+	ExtEntry { extensions: &["pdf"], kind: Kind::Pdf },
+	ExtEntry { extensions: DOCUMENT, kind: Kind::Document },
+	ExtEntry { extensions: MARKUP, kind: Kind::Markup },
+	ExtEntry { extensions: MAN_PAGES, kind: Kind::Markup },
+	ExtEntry { extensions: ARCHIVE, kind: Kind::Archive },
+	ExtEntry { extensions: DIAGRAM, kind: Kind::Diagram },
+	ExtEntry { extensions: SLIDES, kind: Kind::Slides },
+	ExtEntry { extensions: FONT, kind: Kind::Font },
+];
+
+/// Double-extension table consulted by [`Kind::guess`] before [`EXT_TABLE`],
+/// for compressed formats such as `.ply.gz`, `.obj.gz` (and `.tar.gz`,
+/// `.1.gz`).
+pub const COMPOUND_EXT_TABLE: &[CompoundExtEntry] = &[
+	CompoundExtEntry { outer: "gz", inner: MODEL_GZ, kind: Kind::Model },
+	CompoundExtEntry { outer: "gz", inner: MAN_PAGES, kind: Kind::Markup },
+	CompoundExtEntry { outer: "gz", inner: &["tar"], kind: Kind::Archive },
+	CompoundExtEntry { outer: "bz2", inner: &["tar"], kind: Kind::Archive },
+	CompoundExtEntry { outer: "xz", inner: &["tar"], kind: Kind::Archive },
+	CompoundExtEntry { outer: "zst", inner: &["tar"], kind: Kind::Archive },
+	CompoundExtEntry { outer: "z", inner: &["tar"], kind: Kind::Archive },
+];
 
 /// A path's extension, lowercased (`None`: none, or not UTF-8).
 fn extension(path: &Path) -> Option<String> {
 	path.extension()?.to_str().map(str::to_ascii_lowercase)
-}
-
-/// Whether `path`'s name says 3D model: a model extension, or one
-/// gzip-compressed (`scene.wrl.gz`).
-fn model_name(path: &Path) -> bool {
-	let Some(ext) = extension(path) else {
-		return false;
-	};
-	MODEL.contains(&ext.as_str())
-		|| (ext == "gz"
-			&& path
-				.file_stem()
-				.map(Path::new)
-				.and_then(extension)
-				.is_some_and(|inner| MODEL_GZ.contains(&inner.as_str())))
 }
 
 impl Kind {
@@ -181,29 +297,23 @@ impl Kind {
 			return Self::Code;
 		};
 		let ext = ext.as_str();
-		if MARKDOWN.contains(&ext) {
-			Self::Markdown
-		} else if IMAGE.contains(&ext) {
-			Self::Image
-		} else if ext == "svg" {
-			Self::Vector
-		} else if model_name(path) {
-			Self::Model
-		} else if AUDIO.contains(&ext) {
-			Self::Audio
-		} else if VIDEO.contains(&ext) {
-			Self::Video
-		} else if EXTERNAL.contains(&ext) {
-			Self::External
-		} else if UNSUPPORTED.contains(&ext) {
-			Self::Unsupported
-		} else if ext == "pdf" {
-			Self::Pdf
-		} else if DOCUMENT.contains(&ext) {
-			Self::Document
-		} else {
-			Self::Code
+		if stencil_image::Format::from_extension(ext).is_some() {
+			return Self::Image;
 		}
+		if let Some(inner) = path.file_stem().map(Path::new).and_then(extension) {
+			let inner = inner.as_str();
+			for entry in COMPOUND_EXT_TABLE {
+				if entry.outer == ext && entry.inner.contains(&inner) {
+					return entry.kind;
+				}
+			}
+		}
+		for entry in EXT_TABLE {
+			if entry.extensions.contains(&ext) {
+				return entry.kind;
+			}
+		}
+		Self::Code
 	}
 
 	/// The modes the kind can be viewed in, the default first (`rendered`:
@@ -223,6 +333,12 @@ impl Kind {
 			Self::Pdf => &[Mode::Pdf, Mode::Hex],
 			Self::Audio => &[Mode::Audio, Mode::Hex],
 			Self::Video => &[Mode::Video, Mode::Hex],
+			Self::Markup if rendered => &[Mode::Rendered, Mode::Source, Mode::Hex],
+			Self::Markup => &[Mode::Source, Mode::Rendered, Mode::Hex],
+			Self::Archive => &[Mode::Archive, Mode::Hex],
+			Self::Diagram => &[Mode::Diagram, Mode::Source, Mode::Hex],
+			Self::Slides => &[Mode::Slides, Mode::Hex],
+			Self::Font => &[Mode::Font, Mode::Hex],
 		}
 	}
 
@@ -234,7 +350,7 @@ impl Kind {
 	/// Whether its content is text the hub keeps a buffer for (as opposed
 	/// to bytes fetched on demand).
 	pub const fn is_text(self) -> bool {
-		matches!(self, Self::Code | Self::Markdown | Self::Vector)
+		matches!(self, Self::Code | Self::Markdown | Self::Vector | Self::Markup | Self::Diagram)
 	}
 
 	/// The kind's name in status facts and accessible labels.
@@ -252,6 +368,11 @@ impl Kind {
 			Self::Pdf => stencil_i18n::tr!("kind.pdf"),
 			Self::Audio => stencil_i18n::tr!("kind.audio"),
 			Self::Video => stencil_i18n::tr!("kind.video"),
+			Self::Markup => stencil_i18n::tr!("kind.markup"),
+			Self::Archive => stencil_i18n::tr!("kind.archive"),
+			Self::Diagram => stencil_i18n::tr!("kind.diagram"),
+			Self::Slides => stencil_i18n::tr!("kind.slides"),
+			Self::Font => stencil_i18n::tr!("kind.font"),
 		}
 	}
 
@@ -263,7 +384,11 @@ impl Kind {
 			Self::Markdown => Icon::Markdown,
 			Self::Image | Self::Vector => Icon::FileImage,
 			Self::Model => Icon::Cube,
-			Self::Document | Self::Pdf => Icon::Doc,
+			Self::Document | Self::Pdf | Self::Markup => Icon::Doc,
+			Self::Archive => Icon::Box,
+			Self::Diagram => Icon::Diagram,
+			Self::Slides => Icon::Layers,
+			Self::Font => Icon::Type,
 			Self::Audio | Self::Video | Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}
@@ -278,8 +403,242 @@ mod tests {
 		assert_eq!(Kind::guess(Path::new("HOUSE.OBJ")), Kind::Model);
 		assert_eq!(Kind::guess(Path::new("world.vrml")), Kind::Model);
 		assert_eq!(Kind::guess(Path::new("scene.wrl.gz")), Kind::Model);
-		assert_eq!(Kind::guess(Path::new("archive.gz")), Kind::Code);
+		assert_eq!(Kind::guess(Path::new("rig.dae")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("RIG.DAE")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("rig.dae.gz")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("archive.gz")), Kind::Archive);
 		assert_eq!(Kind::modes(Kind::Model, false), &[Mode::Model, Mode::Text, Mode::Hex]);
 		assert_eq!(Mode::parse(Mode::Model.name()), Some(Mode::Model));
+	}
+
+	#[test]
+	fn names_guess_images_from_stencil_image_and_svgz() {
+		for ext in stencil_image::Format::all_extensions() {
+			let name = format!("sample.{ext}");
+			assert_eq!(Kind::guess(Path::new(&name)), Kind::Image, "{name}");
+			let upper = format!("SAMPLE.{}", ext.to_ascii_uppercase());
+			assert_eq!(Kind::guess(Path::new(&upper)), Kind::Image, "{upper}");
+		}
+		assert_eq!(Kind::guess(Path::new("logo.svg")), Kind::Vector);
+		assert_eq!(Kind::guess(Path::new("logo.svgz")), Kind::Image);
+		assert_eq!(Kind::guess(Path::new("LOGO.SVGZ")), Kind::Image);
+		let heic_kind = if cfg!(target_vendor = "apple") {
+			Kind::Image
+		} else {
+			Kind::Unsupported
+		};
+		for name in ["photo.heic", "photo.heif", "photo.hif"] {
+			assert_eq!(Kind::guess(Path::new(name)), heic_kind, "{name}");
+		}
+		assert_eq!(Kind::guess(Path::new("shot.cr2")), Kind::Image);
+		assert_eq!(Kind::guess(Path::new("app.exe")), Kind::Unsupported);
+	}
+
+	#[test]
+	fn table_driven_guess_and_markup_kind() {
+		assert_eq!(Kind::guess(Path::new("README.md")), Kind::Markdown);
+		assert_eq!(Kind::guess(Path::new("report.docx")), Kind::Document);
+		assert_eq!(Kind::guess(Path::new("paper.pdf")), Kind::Pdf);
+		assert_eq!(Kind::guess(Path::new("clip.mp4")), Kind::Video);
+		assert_eq!(Kind::guess(Path::new("scan.ply.gz")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("no_ext")), Kind::Code);
+
+		assert!(Kind::Markup.is_text());
+		assert_eq!(Kind::Markup.modes(true), &[Mode::Rendered, Mode::Source, Mode::Hex]);
+		assert_eq!(Kind::Markup.modes(false), &[Mode::Source, Mode::Rendered, Mode::Hex]);
+		assert_eq!(Kind::Markup.default_mode(true), Mode::Rendered);
+		assert_eq!(Kind::Markup.default_mode(false), Mode::Source);
+		assert_eq!(Kind::Markup.icon(), stencil_icons::Icon::Doc);
+		assert!(!Kind::Markup.label().is_empty());
+
+		// Tables are non-empty and expose the expected kinds.
+		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Document));
+		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Markup));
+		assert!(
+			COMPOUND_EXT_TABLE
+				.iter()
+				.any(|e| e.outer == "gz" && e.kind == Kind::Model)
+		);
+	}
+
+	#[test]
+	fn archive_extensions_guess_archive_without_hijacking_specific_kinds() {
+		for name in [
+			"bundle.zip",
+			"APP.ZIP",
+			"lib.jar",
+			"site.war",
+			"app.ear",
+			"pkg.whl",
+			"app.apk",
+			"app.ipa",
+			"foo.crate",
+			"pkg.nupkg",
+			"ext.vsix",
+			"addon.xpi",
+			"comic.cbz",
+			"backup.tar",
+			"backup.tar.gz",
+			"backup.TAR.GZ",
+			"backup.tgz",
+			"backup.tar.zst",
+			"backup.tzst",
+			"backup.tar.bz2",
+			"backup.tbz2",
+			"backup.tbz",
+			"backup.tar.xz",
+			"backup.txz",
+			"backup.tar.Z",
+			"files.rar",
+			"comic.cbr",
+			"files.7z",
+			"app.asar",
+			"disk.iso",
+			"driver.cab",
+			"initrd.cpio",
+			"pkg.rpm",
+			"libfoo.ar",
+			"libfoo.a",
+			"foo.lib",
+			"pkg.deb",
+			"old.lzh",
+			"old.lha",
+			"old.arj",
+			"log.gz",
+			"log.bz2",
+			"log.xz",
+			"log.zst",
+			"log.Z",
+			"log.lzma",
+		] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Archive, "{name}");
+		}
+
+		// Specific ZIP/gzip-backed formats must NOT be hijacked by Archive.
+		assert_eq!(Kind::guess(Path::new("report.docx")), Kind::Document);
+		assert_eq!(Kind::guess(Path::new("scene.usdz")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("logo.svgz")), Kind::Image);
+		assert_eq!(Kind::guess(Path::new("scan.ply.gz")), Kind::Model);
+		assert_eq!(Kind::guess(Path::new("ls.1.gz")), Kind::Markup);
+		for name in [
+			"report.docx",
+			"budget.xlsx",
+			"deck.pptx",
+			"book.epub",
+			"doc.odt",
+			"sheet.ods",
+			"scene.usdz",
+			"part.3mf",
+			"logo.svgz",
+			"scan.ply.gz",
+			"ls.1.gz",
+		] {
+			assert_ne!(Kind::guess(Path::new(name)), Kind::Archive, "{name}");
+		}
+
+		assert!(!Kind::Archive.is_text());
+		assert_eq!(Kind::Archive.modes(true), &[Mode::Archive, Mode::Hex]);
+		assert_eq!(Kind::Archive.modes(false), &[Mode::Archive, Mode::Hex]);
+		assert_eq!(Kind::Archive.default_mode(true), Mode::Archive);
+		assert_eq!(Kind::Archive.icon(), stencil_icons::Icon::Box);
+		assert!(!Kind::Archive.label().is_empty());
+		assert_eq!(Mode::parse(Mode::Archive.name()), Some(Mode::Archive));
+		assert_eq!(Mode::Archive.name(), "archive");
+	}
+
+	#[test]
+	fn diagram_extensions_guess_diagram_and_modes() {
+		for name in [
+			"flow.mmd",
+			"FLOW.MMD",
+			"arch.mermaid",
+			"ARCH.MERMAID",
+			"deps.dot",
+			"DEPS.DOT",
+			"graph.gv",
+			"GRAPH.GV",
+		] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Diagram, "{name}");
+		}
+		assert!(Kind::Diagram.is_text());
+		assert_eq!(Kind::Diagram.modes(true), &[Mode::Diagram, Mode::Source, Mode::Hex]);
+		assert_eq!(Kind::Diagram.modes(false), &[Mode::Diagram, Mode::Source, Mode::Hex]);
+		assert_eq!(Kind::Diagram.default_mode(true), Mode::Diagram);
+		assert_eq!(Kind::Diagram.default_mode(false), Mode::Diagram);
+		assert_eq!(Kind::Diagram.icon(), stencil_icons::Icon::Diagram);
+		assert!(!Kind::Diagram.label().is_empty());
+		assert_eq!(Mode::Diagram.name(), "diagram");
+		assert_eq!(Mode::parse("diagram"), Some(Mode::Diagram));
+		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Diagram));
+	}
+
+	#[test]
+	fn threemf_and_amf_guess_model() {
+		for name in ["part.3mf", "PART.3MF", "part.amf", "PART.AMF", "part.amf.gz", "part.3mf.gz"] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
+		}
+	}
+
+	#[test]
+	fn x3d_off_and_pointclouds_guess_model() {
+		for name in [
+			"scene.x3d",
+			"scene.x3dz",
+			"scene.x3d.gz",
+			"mesh.off",
+			"mesh.off.gz",
+			"scan.xyz",
+			"scan.xyz.gz",
+			"scan.pts",
+			"scan.pts.gz",
+			"cloud.pcd",
+			"cloud.pcd.gz",
+			"lidar.las",
+			"lidar.las.gz",
+		] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
+		}
+	}
+
+	#[test]
+	fn slides_extensions_guess_slides_and_modes() {
+		assert_eq!(Kind::guess(Path::new("deck.pptx")), Kind::Slides);
+		assert_eq!(Kind::guess(Path::new("DECK.PPTX")), Kind::Slides);
+		assert!(!Kind::Slides.is_text());
+		assert_eq!(Kind::Slides.modes(true), &[Mode::Slides, Mode::Hex]);
+		assert_eq!(Kind::Slides.modes(false), &[Mode::Slides, Mode::Hex]);
+		assert_eq!(Kind::Slides.default_mode(true), Mode::Slides);
+		assert_eq!(Kind::Slides.default_mode(false), Mode::Slides);
+		assert_eq!(Kind::Slides.icon(), stencil_icons::Icon::Layers);
+		assert!(!Kind::Slides.label().is_empty());
+		assert_eq!(Mode::Slides.name(), "slides");
+		assert_eq!(Mode::parse("slides"), Some(Mode::Slides));
+		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Slides));
+	}
+
+	#[test]
+	fn font_extensions_guess_font_and_modes() {
+		for name in [
+			"Geist.ttf",
+			"GEIST.TTF",
+			"Inter.otf",
+			"PingFang.ttc",
+			"NotoSans.otc",
+			"web.woff",
+			"web.woff2",
+			"WEB.WOFF2",
+		] {
+			assert_eq!(Kind::guess(Path::new(name)), Kind::Font, "{name}");
+		}
+		assert!(!Kind::Font.is_text());
+		assert_eq!(Kind::Font.modes(true), &[Mode::Font, Mode::Hex]);
+		assert_eq!(Kind::Font.modes(false), &[Mode::Font, Mode::Hex]);
+		assert_eq!(Kind::Font.default_mode(true), Mode::Font);
+		assert_eq!(Kind::Font.default_mode(false), Mode::Font);
+		assert_eq!(Kind::Font.icon(), stencil_icons::Icon::Type);
+		assert!(!Kind::Font.label().is_empty());
+		assert_eq!(Mode::Font.name(), "font");
+		assert_eq!(Mode::parse("font"), Some(Mode::Font));
+		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Font));
 	}
 }

@@ -35,14 +35,21 @@ use crate::{
 /// leading rows ([`Conn::loading`]): enough for Browse Data's first page.
 const HEAD_BYTES: u64 = 16 << 20;
 
-/// A data file opened as its one table ([`Conn::data_file`]).
-struct Data {
+/// One virtual table opened from a data file.
+struct DataTable {
 	/// The table's name in `main`.
-	name:    String,
+	name:   String,
 	/// The statement that made it.
-	create:  String,
+	create: String,
 	/// The rows it holds: the leading ones while `loading`.
-	table:   Arc<dyn table::Table>,
+	table:  Arc<dyn table::Table>,
+}
+
+/// A data file opened as one or more read-only tables ([`Conn::data_file`]).
+struct Data {
+	/// The tables in `main` (one for single-table formats, one per worksheet
+	/// for spreadsheets).
+	tables:  Vec<DataTable>,
 	/// The read of the whole file, while it goes on ([`Conn::loading`]).
 	loading: Option<Loading>,
 }
@@ -438,14 +445,38 @@ impl Conn {
 			Target::File { path, .. }
 				if let Some(format) = format::detect(&path).and_then(Format::table) =>
 			{
-				let name = format::table_name(&path);
-				let create = table::create_sql(format.module, &name, &path);
-				// Opened here, so the connection knows the table it makes.
-				let head = table::vtab::guarded(|| match format.head {
-					Some(head) => head(&path, self.head_bytes),
-					None => (format.open)(&path, &[]).map(|table| Head { table, rest: None }),
-				})?;
-				data = Some((name, create, head));
+				let opened = match format.module {
+					"xlsx" | "ods" => {
+						let sheets = table::vtab::guarded(|| match format.module {
+							"xlsx" => crate::spreadsheet::open_xlsx_sheets(&path),
+							"ods" => crate::spreadsheet::open_ods_sheets(&path),
+							_ => unreachable!(),
+						})?;
+						let tables = sheets
+							.into_iter()
+							.map(|sheet| {
+								let create =
+									table::create_sql_with(format.module, &sheet.table_name, &path, &[(
+										"sheet",
+										&sheet.sheet_name,
+									)]);
+								DataTable { name: sheet.table_name, create, table: sheet.table }
+							})
+							.collect();
+						(tables, None)
+					},
+					_ => {
+						let name = format::table_name(&path);
+						let create = table::create_sql(format.module, &name, &path);
+						// Opened here, so the connection knows the table it makes.
+						let Head { table, rest } = table::vtab::guarded(|| match format.head {
+							Some(head) => head(&path, self.head_bytes),
+							None => (format.open)(&path, &[]).map(|table| Head { table, rest: None }),
+						})?;
+						(vec![DataTable { name, create, table }], rest)
+					},
+				};
+				data = Some(opened);
 				(rusqlite::Connection::open_in_memory()?, Some(path), true)
 			},
 			Target::Create(path) => {
@@ -470,11 +501,13 @@ impl Conn {
 		};
 		table::register(&db)?;
 		let data = match data {
-			Some((name, create, Head { table, rest })) => {
-				self.log.push(Source::App, create.as_str());
-				table::create_with(&db, &create, Arc::clone(&table))?;
+			Some((tables, rest)) => {
+				for entry in &tables {
+					self.log.push(Source::App, entry.create.as_str());
+					table::create_with(&db, &entry.create, Arc::clone(&entry.table))?;
+				}
 				let loading = rest.map(|rest| Loading::spawn(rest, self.load_wake.clone()));
-				Some(Data { name, create, table, loading })
+				Some(Data { tables, loading })
 			},
 			None => None,
 		};
@@ -501,8 +534,14 @@ impl Conn {
 	/// read whole.
 	pub fn known_rows(&self, id: &ObjectId) -> Option<u64> {
 		let data = self.data.as_ref().filter(|d| d.loading.is_none())?;
-		(id.schema == "main" && id.name == data.name)
-			.then(|| data.table.chunks().last().map_or(0, |rows| rows.end))
+		if id.schema != "main" {
+			return None;
+		}
+		data
+			.tables
+			.iter()
+			.find(|entry| entry.name == id.name)
+			.map(|entry| entry.table.chunks().last().map_or(0, |rows| rows.end))
 	}
 
 	/// Sets what fires as a data file being read whole gets on and once it
@@ -528,7 +567,10 @@ impl Conn {
 			Ok(whole) => whole,
 			Err(error) => return Some(Err(Error::Message(error.to_string()))),
 		};
-		let (name, create) = (data.name.clone(), data.create.clone());
+		let Some(first) = data.tables.first() else {
+			return Some(Ok(()));
+		};
+		let (name, create) = (first.name.clone(), first.create.clone());
 		let swapped = (|| {
 			let drop = format!("DROP TABLE \"main\".{}", table::source::quote(&name));
 			self.log.push(Source::App, drop.as_str());
@@ -539,8 +581,9 @@ impl Conn {
 		})();
 		if swapped.is_ok()
 			&& let Some(data) = &mut self.data
+			&& let Some(first) = data.tables.first_mut()
 		{
-			data.table = whole;
+			first.table = whole;
 		}
 		Some(swapped)
 	}

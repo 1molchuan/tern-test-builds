@@ -189,6 +189,7 @@ const fn kind_word(kind: FileKind) -> &'static str {
 		FileKind::Node => "package",
 		FileKind::Git => "git config",
 		FileKind::Text => "text",
+		FileKind::Font => "font",
 		FileKind::Other => "file",
 	}
 }

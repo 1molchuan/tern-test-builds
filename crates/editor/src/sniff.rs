@@ -27,27 +27,63 @@ fn model_name(path: &Path) -> bool {
 	Kind::guess(path) == Kind::Model
 }
 
+/// One row of [`MAGIC_RULES`]: probes a file's path and leading bytes for an
+/// unambiguous content signature.
+#[derive(Clone, Copy)]
+pub struct MagicRule {
+	/// Short rule name for diagnostics and tests.
+	pub name:  &'static str,
+	/// Returns `Some(kind)` when `head` (and optionally `path`) prove `kind`.
+	pub probe: fn(&Path, &[u8]) -> Option<Kind>,
+}
+
+/// Content-signature rules consulted in order by [`sniff`] before
+/// extension-guided verification.
+///
+/// Raster images come first so text-based image formats (such as Radiance HDR)
+/// win over text heuristics. Phase 1 slots add magic rules here.
+pub const MAGIC_RULES: &[MagicRule] = &[
+	MagicRule { name: "raster-image", probe: probe_raster_image },
+	MagicRule { name: "pdf", probe: probe_pdf },
+	MagicRule { name: "riff-wave", probe: probe_riff_wave },
+	MagicRule { name: "iso-bmff", probe: probe_iso_bmff },
+	MagicRule { name: "model", probe: probe_model },
+	MagicRule { name: "gzip-wrapper", probe: probe_gzip },
+	MagicRule { name: "doc-import", probe: crate::doc_import::sniff_magic },
+	MagicRule { name: "archive-magic", probe: probe_archive_unambiguous },
+	MagicRule { name: "executable", probe: crate::facts_exec::sniff_magic },
+	MagicRule { name: "video-container", probe: crate::facts_video::sniff_magic },
+	MagicRule { name: "crypto-plist", probe: crate::facts_crypto_plist::sniff_magic },
+	MagicRule { name: "audio", probe: crate::facts_audio::sniff_magic },
+	MagicRule { name: "font", probe: probe_font },
+];
+
 /// The kind of the file at `path` whose first bytes are `head` (at most
-/// [`SNIFF_LEN`] are read): magic numbers first, then the extension for
-/// text, and hex for anything else binary.
+/// [`SNIFF_LEN`] are read): [`MAGIC_RULES`] first, then extension-guided
+/// verification, and hex for anything else binary.
 pub fn sniff(path: &Path, head: &[u8]) -> Kind {
-	if let Some(kind) = magic(path, head) {
-		return kind;
-	}
-	if model_content(path, head) {
-		return Kind::Model;
-	}
-	// A compressed model (`scene.wrl.gz`, `.wrz`): the viewer inflates
-	// it and tells what is inside. Other gzip files stay binary.
-	if head.starts_with(GZIP) && model_name(path) {
-		return Kind::Model;
+	for rule in MAGIC_RULES {
+		if let Some(kind) = (rule.probe)(path, head) {
+			return kind;
+		}
 	}
 	let guess = Kind::guess(path);
 	let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
 	match guess {
-		// An SVG is text; a `.svg` with NULs is not one.
-		Kind::Code | Kind::Markdown | Kind::Vector if binary => Kind::Hex,
-		Kind::Code | Kind::Markdown | Kind::Vector => guess,
+		// An SVG or diagram source is text; one with NULs is not.
+		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Diagram if binary => Kind::Hex,
+		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Diagram => guess,
+		// Extension-only raster formats (TGA without a TGA 2.0 footer) have no
+		// magic number: validate their header when named so.
+		Kind::Image
+			if extension(path)
+				.as_deref()
+				.and_then(stencil_image::Format::from_extension)
+				.filter(|f| f.extension_only())
+				.is_some_and(|f| stencil_image::read_info(f, head).is_ok()) =>
+		{
+			Kind::Image
+		},
 		// A known binary extension without its magic: trust the
 		// extension for external and unsupported formats (containers
 		// with many signatures), but an "image" that is text is text.
@@ -60,11 +96,16 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		Kind::Model if binary => Kind::Hex,
 		Kind::Model if extension(path).as_deref() != Some("obj") => Kind::Code,
 		Kind::Model => guess,
-		// A Word document is a ZIP package; a `.docx` that is not one is
-		// text or bytes.
-		Kind::Document if head.starts_with(ZIP) => guess,
+		// Document formats verify their content through registered importers
+		// (DOCX checks ZIP; ODT, RTF, EPUB, EML, MBOX register their own).
+		Kind::Document if crate::doc_import::matches(path, head) => guess,
 		Kind::Document if binary => Kind::Hex,
 		Kind::Document => Kind::Code,
+		// Markup formats verify through registered converters (accepting text
+		// or binary when a converter explicitly matches, e.g. gzipped man pages).
+		Kind::Markup if crate::markup::matches(path, head) => guess,
+		Kind::Markup if binary => Kind::Hex,
+		Kind::Markup => Kind::Code,
 		// A PDF starts with `%PDF-` (possibly after a short header preamble);
 		// a `.pdf` without one is text or bytes.
 		Kind::Pdf
@@ -76,6 +117,18 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		},
 		Kind::Pdf if binary => Kind::Hex,
 		Kind::Pdf => Kind::Code,
+		Kind::Archive if archive_content(path, head, binary) => Kind::Archive,
+		Kind::Archive if binary => Kind::Hex,
+		Kind::Archive => Kind::Code,
+		// A PowerPoint deck (`.pptx`) is a ZIP package (`PK\x03\x04`);
+		// a `.pptx` without one is text or bytes.
+		Kind::Slides if head.starts_with(ZIP) => Kind::Slides,
+		Kind::Slides if binary => Kind::Hex,
+		Kind::Slides => Kind::Code,
+		// Fonts require a valid SFNT/TTC/WOFF/WOFF2 magic signature (probed
+		// above); a `.ttf`/`.woff2` without one is text or bytes.
+		Kind::Font if binary => Kind::Hex,
+		Kind::Font => Kind::Code,
 		Kind::Audio if !binary => Kind::Code,
 		Kind::Audio => Kind::Audio,
 		Kind::Video if !binary => Kind::Code,
@@ -84,95 +137,173 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 	}
 }
 
-/// The kind a content signature names, if any.
-fn magic(path: &Path, head: &[u8]) -> Option<Kind> {
-	const SIGS: &[(&[u8], Kind)] = &[
-		(b"\x89PNG\r\n\x1a\n", Kind::Image),
-		(b"\xff\xd8\xff", Kind::Image),
-		(b"GIF87a", Kind::Image),
-		(b"GIF89a", Kind::Image),
-		(b"%PDF-", Kind::Pdf),
-		(b"II*\0", Kind::Unsupported),
-		(b"MM\0*", Kind::Unsupported),
-		(b"BM", Kind::Unsupported),
-	];
-	for (sig, kind) in SIGS {
-		// "BM" is too short to trust alone: only with a NUL nearby.
-		if head.starts_with(sig) && (*sig != b"BM" || memchr_nul(&head[..head.len().min(64)])) {
-			return Some(*kind);
-		}
+/// Raster image magic numbers (`stencil-image`).
+fn probe_raster_image(_path: &Path, head: &[u8]) -> Option<Kind> {
+	stencil_image::Format::sniff(head).map(|_| Kind::Image)
+}
+
+/// PDF signature (`%PDF-`).
+fn probe_pdf(_path: &Path, head: &[u8]) -> Option<Kind> {
+	head.starts_with(b"%PDF-").then_some(Kind::Pdf)
+}
+
+/// Font container signatures: WOFF 1.0 (`wOFF`), WOFF 2.0 (`wOF2`), OpenType
+/// CFF (`OTTO`), OpenType/TrueType collection (`ttcf`), and TrueType SFNT
+/// (`\x00\x01\x00\x00` / `true` with a valid table directory header, or
+/// `\x00\x01\x00\x00` under a font extension).
+fn probe_font(path: &Path, head: &[u8]) -> Option<Kind> {
+	if head.len() < 12 {
+		return None;
 	}
-	if head.len() >= 12 && &head[..4] == b"RIFF" {
-		return match &head[8..12] {
-			b"WEBP" => Some(Kind::Image),
-			b"WAVE" => Some(Kind::Audio),
-			b"AVI " => Some(Kind::Video),
-			_ => None,
-		};
+	match &head[..4] {
+		b"wOFF" | b"wOF2" => Some(Kind::Font),
+		b"ttcf" if matches!(&head[4..8], b"\x00\x01\x00\x00" | b"\x00\x02\x00\x00") => {
+			Some(Kind::Font)
+		},
+		b"OTTO" => {
+			let num_tables = u16::from_be_bytes([head[4], head[5]]);
+			let valid = (1..=512).contains(&num_tables) && {
+				let es = num_tables.ilog2() as u16;
+				let sr = (1u16 << es) * 16;
+				let rs = num_tables * 16 - sr;
+				u16::from_be_bytes([head[6], head[7]]) == sr
+					&& u16::from_be_bytes([head[8], head[9]]) == es
+					&& u16::from_be_bytes([head[10], head[11]]) == rs
+			};
+			valid.then_some(Kind::Font)
+		},
+		b"\x00\x01\x00\x00" => {
+			let is_font = crate::font_file::woff::is_valid_truetype_header(head)
+				|| Kind::guess(path) == Kind::Font;
+			is_font.then_some(Kind::Font)
+		},
+		b"true" if crate::font_file::woff::is_valid_truetype_header(head) => Some(Kind::Font),
+		_ => None,
 	}
-	if head.len() >= 12 && &head[4..8] == b"ftyp" {
-		// ISO media: HEIC/AVIF stills vs M4A/M4B audio vs MP4/MOV/M4V video.
-		let brand = &head[8..12];
-		if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"avif" | b"avis") {
-			return Some(Kind::Unsupported);
-		}
-		if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
+}
+
+/// RIFF/WAVE audio signature.
+fn probe_riff_wave(_path: &Path, head: &[u8]) -> Option<Kind> {
+	(head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WAVE").then_some(Kind::Audio)
+}
+
+/// ISO BMFF `ftyp` boxes: non-Apple HEIF stills (`Kind::Unsupported`),
+/// M4A/M4B audio (`Kind::Audio`), and MP4/MOV/M4V/AV1/3GP video
+/// (`Kind::Video`).
+fn probe_iso_bmff(path: &Path, head: &[u8]) -> Option<Kind> {
+	if head.len() < 12 || &head[4..8] != b"ftyp" {
+		return None;
+	}
+	if stencil_image::Format::is_heif(head) {
+		return Some(Kind::Unsupported);
+	}
+	let brand = &head[8..12];
+	if matches!(brand, b"M4A " | b"M4B " | b"M4P ") {
+		return Some(Kind::Audio);
+	}
+	if brand.starts_with(b"mp4")
+		|| brand.starts_with(b"3gp")
+		|| brand.starts_with(b"3g2")
+		|| matches!(
+			brand,
+			b"isom"
+				| b"iso2"
+				| b"iso3"
+				| b"iso4"
+				| b"iso5"
+				| b"iso6"
+				| b"qt  "
+				| b"M4V "
+				| b"M4VH"
+				| b"M4VP"
+				| b"av01"
+				| b"avc1"
+				| b"dash"
+				| b"f4v "
+		) {
+		if matches!(extension(path).as_deref(), Some("m4a" | "m4b" | "aac")) {
 			return Some(Kind::Audio);
 		}
-		if brand.starts_with(b"mp4")
-			|| brand.starts_with(b"3gp")
-			|| brand.starts_with(b"3g2")
-			|| matches!(
-				brand,
-				b"isom"
-					| b"iso2"
-					| b"iso3"
-					| b"iso4"
-					| b"iso5"
-					| b"iso6"
-					| b"qt  "
-					| b"M4V "
-					| b"M4VH"
-					| b"M4VP"
-					| b"av01"
-					| b"avc1"
-					| b"dash"
-					| b"f4v "
-			) {
-			if matches!(extension(path).as_deref(), Some("m4a" | "m4b" | "aac")) {
-				return Some(Kind::Audio);
-			}
-			return Some(Kind::Video);
-		}
-		return Some(Kind::External);
-	}
-	if head.starts_with(b"\x1a\x45\xdf\xa3") {
 		return Some(Kind::Video);
 	}
-	if head.starts_with(b"fLaC") || head.starts_with(b"OggS") {
-		return Some(Kind::Audio);
+	Some(Kind::External)
+}
+
+/// 3D model signatures (`stencil-mesh` and format-specific checks).
+fn probe_model(path: &Path, head: &[u8]) -> Option<Kind> {
+	model_content(path, head).then_some(Kind::Model)
+}
+
+/// Gzip-wrapped formats whose viewers inflate them: compressed 3D models
+/// (`scene.wrl.gz`, `.wrz`), `.svgz`, and gzipped markup (e.g. `.1.gz`).
+fn probe_gzip(path: &Path, head: &[u8]) -> Option<Kind> {
+	if !head.starts_with(GZIP) {
+		return None;
 	}
-	if head.starts_with(b"ID3")
-		&& head.get(3).is_some_and(|&v| matches!(v, 2..=4))
-		&& head.get(4).is_some_and(|&r| r != 0xff)
-	{
-		return Some(Kind::Audio);
+	if model_name(path) {
+		return Some(Kind::Model);
 	}
-	if head.len() >= 12 && &head[..4] == b"FORM" && matches!(&head[8..12], b"AIFF" | b"AIFC") {
-		return Some(Kind::Audio);
+	if extension(path).as_deref() == Some("svgz") {
+		return Some(Kind::Image);
 	}
-	if head.len() >= 8 && &head[..4] == b"caff" && head[4] == 0 && head[5] == 1 {
-		return Some(Kind::Audio);
-	}
-	if head.len() >= 4
-		&& head[0] == 0xff
-		&& matches!(head[1], 0xfb | 0xf3 | 0xf2 | 0xfa)
-		&& (head[2] & 0xf0) != 0xf0
-		&& (head[2] & 0x0c) != 0x0c
-	{
-		return Some(Kind::Audio);
+	if crate::markup::matches(path, head) {
+		return Some(Kind::Markup);
 	}
 	None
+}
+
+/// Unambiguous standalone archive signatures that never wrap Office, EPUB, 3D,
+/// SVGZ, or man-page formats (intentionally excludes generic ZIP and gzip so
+/// specific formats always take precedence).
+fn probe_archive_unambiguous(_path: &Path, head: &[u8]) -> Option<Kind> {
+	let is_archive = head.starts_with(b"7z\xbc\xaf\x27\x1c")
+		|| head.starts_with(b"Rar!\x1a\x07")
+		|| head.starts_with(b"\xfd7zXZ\x00")
+		|| head.starts_with(b"\x28\xb5\x2f\xfd")
+		|| head.starts_with(b"\xed\xab\xee\xdb")
+		|| head.starts_with(b"MSCF\0\0\0\0")
+		|| head.starts_with(b"!<arch>\n")
+		|| (head.len() >= 10
+			&& head.starts_with(b"BZh")
+			&& head[3].is_ascii_digit()
+			&& head[3] != b'0'
+			&& &head[4..10] == b"\x31\x41\x59\x26\x53\x59");
+	is_archive.then_some(Kind::Archive)
+}
+
+/// Verifies content for paths whose extension guessed [`Kind::Archive`].
+fn archive_content(path: &Path, head: &[u8], binary: bool) -> bool {
+	if stencil_archive::Format::sniff(head).is_some() {
+		return true;
+	}
+	if head.starts_with(ZIP)
+		|| head.starts_with(b"PK\x05\x06")
+		|| head.starts_with(b"PK\x07\x08")
+		|| head.starts_with(GZIP)
+		|| head.starts_with(b"BZh")
+		|| head.starts_with(b"\xfd7zXZ\x00")
+		|| head.starts_with(b"\x28\xb5\x2f\xfd")
+		|| head.starts_with(b"7z\xbc\xaf\x27\x1c")
+		|| head.starts_with(b"Rar!\x1a\x07")
+		|| head.starts_with(b"MSCF")
+		|| head.starts_with(b"\xed\xab\xee\xdb")
+		|| head.starts_with(b"!<arch>\n")
+		|| head.starts_with(b"070701")
+		|| head.starts_with(b"070702")
+		|| head.starts_with(b"070707")
+		|| head.starts_with(b"\xc7\x71")
+		|| head.starts_with(b"\x71\xc7")
+		|| head.starts_with(b"\x60\xea")
+		|| head.starts_with(b"\x1f\x9d")
+		|| (head.len() >= 7 && (&head[2..5] == b"-lh" || &head[2..5] == b"-lz"))
+		|| (head.len() >= 262 && &head[257..262] == b"ustar")
+		|| (head.len() >= 16 && head.starts_with(b"\x04\x00\x00\x00"))
+	{
+		return true;
+	}
+	// Formats whose signature lies past SNIFF_LEN (ISO-9660 `CD001` at 32 KiB)
+	// or has no fixed magic (V7 tar, raw LZMA).
+	binary && matches!(extension(path).as_deref(), Some("iso" | "tar" | "lzma"))
 }
 
 /// Whether the file at `path` starting with `head` is a model by its content.
@@ -205,8 +336,60 @@ fn model_content(path: &Path, head: &[u8]) -> bool {
 		Some("usdz") => head.starts_with(ZIP),
 		Some("3ds") => head.starts_with(b"MM"),
 		Some("fbx") => !binary && text.array_windows().any(|w| w == b"FBXHeaderExtension"),
+		Some("3mf") => head.starts_with(ZIP),
+		Some("amf") => {
+			head.starts_with(ZIP)
+				|| (!binary
+					&& text.trim_ascii_start().starts_with(b"<")
+					&& text.windows(4).any(|w| w.eq_ignore_ascii_case(b"<amf")))
+		},
+		Some("x3d" | "x3dz") => {
+			head.starts_with(GZIP)
+				|| (!binary
+					&& text.trim_ascii_start().starts_with(b"<")
+					&& text.windows(4).any(|w| w == b"<X3D"))
+		},
+		Some("xyz" | "pts") => !binary && looks_like_xyz(text),
 		_ => false,
 	}
+}
+
+/// Whether `text` starts with ASCII point-cloud coordinates (`x y z ...`,
+/// optionally preceded by `#`/`//` comments and a `.pts` point-count line).
+fn looks_like_xyz(text: &[u8]) -> bool {
+	let s = match std::str::from_utf8(text) {
+		Ok(s) => s,
+		Err(e) if e.error_len().is_none() => {
+			std::str::from_utf8(&text[..e.valid_up_to()]).unwrap_or("")
+		},
+		Err(_) => return false,
+	};
+	let mut seen_count = false;
+	for raw in s.lines().take(32) {
+		let line = raw.split_once('#').map_or(raw, |(b, _)| b);
+		let line = line.split_once("//").map_or(line, |(b, _)| b).trim();
+		if line.is_empty() {
+			continue;
+		}
+		let mut toks = line
+			.split(|c: char| c.is_ascii_whitespace() || c == ',' || c == ';')
+			.filter(|t| !t.is_empty());
+		let Some(first) = toks.next() else {
+			continue;
+		};
+		let second = toks.next();
+		let third = toks.next();
+		if second.is_none() && !seen_count && first.parse::<u64>().is_ok() {
+			seen_count = true;
+			continue;
+		}
+		return second.is_some()
+			&& third.is_some()
+			&& [first, second.unwrap_or(""), third.unwrap_or("")]
+				.iter()
+				.all(|t| t.parse::<f64>().is_ok_and(f64::is_finite));
+	}
+	false
 }
 
 /// Whether `bytes` holds a NUL.
@@ -231,7 +414,12 @@ mod tests {
 		assert_eq!(sniff(Path::new("README.md"), b"# Title\n"), Kind::Markdown);
 		assert_eq!(sniff(Path::new("x.svg"), b"<svg/>"), Kind::Vector);
 		assert_eq!(sniff(Path::new("clip"), b"\0\0\0\x18ftypmp42"), Kind::Video);
-		assert_eq!(sniff(Path::new("p.heic"), b"\0\0\0\x18ftypheic"), Kind::Unsupported);
+		let heic_kind = if cfg!(target_vendor = "apple") {
+			Kind::Image
+		} else {
+			Kind::Unsupported
+		};
+		assert_eq!(sniff(Path::new("p.heic"), b"\0\0\0\x18ftypheic"), heic_kind);
 		assert_eq!(sniff(Path::new("doc.pdf"), b"%PDF-1.7\n"), Kind::Pdf);
 		assert_eq!(sniff(Path::new("notes.txt"), b"%PDF-1.4\n"), Kind::Pdf);
 		assert_eq!(sniff(Path::new("fake.pdf"), b"plain text\n"), Kind::Code);
@@ -245,7 +433,7 @@ mod tests {
 		assert_eq!(sniff(Path::new("scan.ply"), ply), Kind::Model);
 		assert_eq!(sniff(Path::new("house.obj"), b"v 0 0 0\nv 1 0 0\n"), Kind::Model);
 		let coff = b"\x64\x86\x03\0\0\0\0\0.text\0\0\0";
-		assert_eq!(sniff(Path::new("main.obj"), coff), Kind::Hex);
+		assert_eq!(sniff(Path::new("main.obj"), coff), Kind::Unsupported);
 		assert_eq!(sniff(Path::new("notes.ply"), b"not a model\n"), Kind::Code);
 		assert_eq!(sniff(Path::new("blob.ply"), b"\0\x01\x02"), Kind::Hex);
 		assert_eq!(Kind::guess(Path::new("HOUSE.OBJ")), Kind::Model);
@@ -268,10 +456,10 @@ mod tests {
 		// A gzipped `.wrl` is a compressed model too.
 		assert_eq!(sniff(Path::new("scene.wrl"), gz), Kind::Model);
 		assert_eq!(Kind::guess(Path::new("world.x3dv")), Kind::Model);
-		// Unrelated gzip stays binary; a bare `.gz` names no model.
-		assert_eq!(sniff(Path::new("logs.tar.gz"), gz), Kind::Hex);
-		assert_eq!(sniff(Path::new("notes.gz"), gz), Kind::Hex);
-		assert_eq!(Kind::guess(Path::new("archive.gz")), Kind::Code);
+		// Unrelated gzip routes to Archive; a bare `.gz` names no model.
+		assert_eq!(sniff(Path::new("logs.tar.gz"), gz), Kind::Archive);
+		assert_eq!(sniff(Path::new("notes.gz"), gz), Kind::Archive);
+		assert_eq!(Kind::guess(Path::new("archive.gz")), Kind::Archive);
 		// A `.wrz` holding plain VRML is still one.
 		let wrl = b"#VRML V2.0 utf8\nGroup {}\n";
 		assert_eq!(sniff(Path::new("scene.wrz"), wrl), Kind::Model);
@@ -296,6 +484,9 @@ mod tests {
 			"duck.GLTF.GZ",
 			"stage.usdc.gz",
 			"ship.3ds.gz",
+			"rig.dae",
+			"RIG.DAE",
+			"rig.dae.gz",
 		] {
 			assert_eq!(Kind::guess(Path::new(name)), Kind::Model, "{name}");
 		}
@@ -327,7 +518,7 @@ mod tests {
 		zip.extend([0, 0]);
 		zip.extend(b"image.png");
 		assert_eq!(sniff("toy.usdz", &zip), Kind::Model, "a USDZ named so");
-		assert_eq!(sniff("photos.zip", &zip), Kind::Hex);
+		assert_eq!(sniff("photos.zip", &zip), Kind::Archive);
 		assert_eq!(sniff("Report.DOCX", &zip), Kind::Document, "a Word package");
 		assert_eq!(sniff("notes.docx", b"plain words"), Kind::Code, "a .docx that is text");
 		let tds = b"MM\x20\0\0\0\x02\0\x0a\0\0\0\x03\0\0\0";
@@ -349,6 +540,11 @@ mod tests {
 		let fbx = b"; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n";
 		assert_eq!(sniff("rig.fbx", fbx), Kind::Model);
 		assert_eq!(sniff("rig.fbx", b"FBXHeaderExtension:  {\n"), Kind::Model);
+		let dae = b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">";
+		assert_eq!(sniff("rig.dae", dae), Kind::Model);
+		assert_eq!(sniff("scene.xml", dae), Kind::Model);
+		assert_eq!(sniff("fake.dae", b"not collada\n"), Kind::Code);
+		assert_eq!(sniff("bad.dae", b"\x01\x02\0garbage"), Kind::Hex);
 		// Named so, holding something else.
 		assert_eq!(sniff("stage.usd", b"not a stage at all\n"), Kind::Code);
 		assert_eq!(sniff("stage.usd", b"\x01\x02\0garbage"), Kind::Hex);
@@ -360,6 +556,44 @@ mod tests {
 		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
 		assert_eq!(sniff("part.stl.gz", gz), Kind::Model);
 		assert_eq!(sniff("stage.usda.gz", gz), Kind::Model);
+		assert_eq!(sniff("rig.dae.gz", gz), Kind::Model);
+	}
+
+	#[test]
+	fn every_image_format_sniffs_or_falls_back_to_extension() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+		// BMP: 14-byte file header + 40-byte BITMAPINFOHEADER marker.
+		let mut bmp = [0u8; 26];
+		bmp[..2].copy_from_slice(b"BM");
+		bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+		assert_eq!(sniff("pic.bmp", &bmp), Kind::Image);
+		assert_eq!(sniff("notes.txt", &bmp), Kind::Image);
+		// Plain text starting with "BM" is still text.
+		assert_eq!(sniff("notes.txt", b"BM is a benchmark note.\n"), Kind::Code);
+		// TIFF (both byte orders), ICO, AVIF, PSD.
+		assert_eq!(sniff("scan.tif", b"II*\0\x08\0\0\0"), Kind::Image);
+		assert_eq!(sniff("scan.tiff", b"MM\0*\0\0\0\x08"), Kind::Image);
+		let mut ico = [0u8; 22];
+		ico[..6].copy_from_slice(&[0, 0, 1, 0, 1, 0]);
+		assert_eq!(sniff("app.ico", &ico), Kind::Image);
+		assert_eq!(sniff("photo.avif", b"\0\0\0\x18ftypavif\0\0\0\0mif1"), Kind::Image);
+		let psd = b"8BPS\0\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\x08\0\x03";
+		assert_eq!(sniff("art.psd", psd), Kind::Image);
+		// Text-based Radiance HDR wins over the text heuristic even under `.txt`.
+		let hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n";
+		assert_eq!(sniff("env.hdr", hdr), Kind::Image);
+		assert_eq!(sniff("env.txt", hdr), Kind::Image);
+		// TGA without a TGA 2.0 footer: extension fallback validates the header.
+		let tga = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0x20, 0, 0, 255, 255, 0, 0];
+		assert_eq!(sniff("tex.tga", &tga), Kind::Image);
+		assert_eq!(sniff("tex.targa", &tga), Kind::Image);
+		assert_eq!(sniff("tex.bin", &tga), Kind::Hex);
+		assert_eq!(sniff("fake.tga", b"not really a tga\n"), Kind::Code);
+		assert_eq!(sniff("bad.tga", b"\0\x09\xff\0garbage"), Kind::Hex);
+		// Compressed SVG (`.svgz`): gzip + svgz extension.
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		assert_eq!(sniff("icon.svgz", gz), Kind::Image);
+		assert_eq!(sniff("fake.svgz", b"not gzipped\n"), Kind::Code);
 	}
 
 	#[test]
@@ -367,6 +601,222 @@ mod tests {
 		let mut text = vec![b'a'; SNIFF_LEN];
 		text.push(0);
 		assert_eq!(sniff(Path::new("log.txt"), &text), Kind::Code);
+	}
+
+	#[test]
+	fn magic_rules_table_is_ordered_and_delegates_to_doc_import() {
+		assert_eq!(MAGIC_RULES.first().map(|r| r.name), Some("raster-image"));
+		assert!(MAGIC_RULES.iter().any(|r| r.name == "gzip-wrapper"));
+		assert!(MAGIC_RULES.iter().any(|r| r.name == "doc-import"));
+		// DOCX verifies through `doc_import::matches`.
+		assert_eq!(sniff(Path::new("memo.docx"), b"PK\x03\x04\0\0"), Kind::Document);
+		assert_eq!(sniff(Path::new("memo.docx"), b"plain text\n"), Kind::Code);
+		assert_eq!(sniff(Path::new("memo.docx"), b"\0\x01\x02\x03"), Kind::Hex);
+		// Unsupported extension keeps Kind::Unsupported even for text content.
+		assert_eq!(sniff(Path::new("app.exe"), b"plain text\n"), Kind::Unsupported);
+	}
+
+	#[test]
+	fn archive_formats_sniff_without_hijacking_specific_kinds() {
+		let zip = b"PK\x03\x04\x14\0\0\0\0\0";
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		let bz2 = b"BZh9\x31\x41\x59\x26\x53\x59";
+		let xz = b"\xfd7zXZ\x00\x00\x04";
+		let zst = b"\x28\xb5\x2f\xfd\x00\x58";
+		let sevenz = b"7z\xbc\xaf\x27\x1c\x00\x04";
+		let rar = b"Rar!\x1a\x07\x01\x00";
+		let cab = b"MSCF\0\0\0\0\x20\0\0\0";
+		let rpm = b"\xed\xab\xee\xdb\x03\x00";
+		let ar = b"!<arch>\ndebian-binary   0           0     0     644     4         `\n2.0\n";
+		let asar = b"\x04\x00\x00\x00\x10\x00\x00\x00\x0c\x00\x00\x00\x08\x00\x00\x00{}";
+		let mut tar = vec![0u8; 512];
+		tar[..9].copy_from_slice(b"hello.txt");
+		tar[257..262].copy_from_slice(b"ustar");
+		let iso = vec![0u8; 64];
+
+		for (name, head) in [
+			("bundle.zip", zip.as_slice()),
+			("app.jar", zip.as_slice()),
+			("site.war", zip.as_slice()),
+			("pkg.whl", zip.as_slice()),
+			("app.apk", zip.as_slice()),
+			("app.ipa", zip.as_slice()),
+			("pkg.nupkg", zip.as_slice()),
+			("ext.vsix", zip.as_slice()),
+			("foo.crate", gz.as_slice()),
+			("backup.tar", tar.as_slice()),
+			("backup.tar.gz", gz.as_slice()),
+			("backup.tgz", gz.as_slice()),
+			("backup.tar.zst", zst.as_slice()),
+			("backup.tar.bz2", bz2.as_slice()),
+			("backup.tar.xz", xz.as_slice()),
+			("files.rar", rar.as_slice()),
+			("files.7z", sevenz.as_slice()),
+			("disk.iso", iso.as_slice()),
+			("driver.cab", cab.as_slice()),
+			("pkg.deb", ar.as_slice()),
+			("pkg.rpm", rpm.as_slice()),
+			("app.asar", asar.as_slice()),
+			("log.gz", gz.as_slice()),
+			("log.bz2", bz2.as_slice()),
+			("log.xz", xz.as_slice()),
+			("log.zst", zst.as_slice()),
+		] {
+			assert_eq!(sniff(Path::new(name), head), Kind::Archive, "{name}");
+		}
+
+		// Plain text masquerading as an archive falls back to Code; random binary
+		// to Hex.
+		assert_eq!(sniff(Path::new("fake.zip"), b"plain text\n"), Kind::Code);
+		assert_eq!(sniff(Path::new("bad.zip"), b"\0\x01\x02\x03"), Kind::Hex);
+
+		// Specific ZIP/gzip formats must NEVER be hijacked by Archive.
+		assert_eq!(sniff(Path::new("report.docx"), zip), Kind::Document);
+		assert_eq!(sniff(Path::new("scene.usdz"), zip), Kind::Model);
+		assert_eq!(sniff(Path::new("logo.svgz"), gz), Kind::Image);
+		assert_eq!(sniff(Path::new("scan.ply.gz"), gz), Kind::Model);
+		assert_eq!(sniff(Path::new("ls.1.gz"), gz), Kind::Markup);
+		for name in ["budget.xlsx", "deck.pptx", "book.epub", "doc.odt", "sheet.ods", "part.3mf"] {
+			assert_ne!(sniff(Path::new(name), zip), Kind::Archive, "{name}");
+		}
+	}
+
+	#[test]
+	fn diagram_formats_sniff_as_diagram_when_text_and_hex_when_binary() {
+		for (name, head) in [
+			("flow.mmd", b"flowchart LR\n  A --> B\n".as_slice()),
+			("arch.mermaid", b"sequenceDiagram\n  A->>B: hi\n".as_slice()),
+			("deps.dot", b"digraph G { a -> b; }\n".as_slice()),
+			("graph.gv", b"graph U { x -- y; }\n".as_slice()),
+		] {
+			assert_eq!(sniff(Path::new(name), head), Kind::Diagram, "{name}");
+			assert_eq!(sniff(Path::new(name), b"\0\x01\x02\x03"), Kind::Hex, "{name}");
+		}
+	}
+
+	#[test]
+	fn executables_sniff_as_unsupported_without_hijacking_wavefront_or_java() {
+		// ELF, Mach-O, Fat Mach-O, PE, WebAssembly -> Kind::Unsupported
+		assert_eq!(
+			sniff(Path::new("bin"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0"),
+			Kind::Unsupported
+		);
+		assert_eq!(sniff(Path::new("bin"), b"\xcf\xfa\xed\xfe\x0c\0\0\x01"), Kind::Unsupported);
+		assert_eq!(sniff(Path::new("fat"), b"\xca\xfe\xba\xbe\0\0\0\x02"), Kind::Unsupported);
+		assert_eq!(sniff(Path::new("fat64"), b"\xca\xfe\xba\xbf\0\0\0\x02"), Kind::Unsupported);
+		assert_eq!(
+			sniff(Path::new("mod.wasm"), b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0"),
+			Kind::Unsupported
+		);
+
+		let mut pe = vec![0u8; 72];
+		pe[..2].copy_from_slice(b"MZ");
+		pe[60..64].copy_from_slice(&64u32.to_le_bytes());
+		pe[64..68].copy_from_slice(b"PE\0\0");
+		assert_eq!(sniff(Path::new("app.bin"), &pe), Kind::Unsupported);
+
+		// COFF `.obj` / `.o` -> Kind::Unsupported; Wavefront text `.obj` stays
+		// Kind::Model.
+		let coff = b"\x64\x86\x03\0\0\0\0\0.text\0\0\0";
+		assert_eq!(sniff(Path::new("main.obj"), coff), Kind::Unsupported);
+		assert_eq!(sniff(Path::new("main.o"), coff), Kind::Unsupported);
+		assert_eq!(sniff(Path::new("house.obj"), b"v 0 0 0\nv 1 0 0\n"), Kind::Model);
+
+		// Java `.class` (0xcafe_babe + major >= 45) must NOT match Fat Mach-O.
+		let java17 = b"\xca\xfe\xba\xbe\x00\x00\x00\x3d\x00\x10\x0a\x00\x02\x00\x03";
+		assert_eq!(crate::facts_exec::sniff_magic(Path::new("Main.class"), java17), None);
+		assert_eq!(sniff(Path::new("java17.bin"), java17), Kind::Hex);
+	}
+
+	#[test]
+	fn threemf_and_amf_route_by_name_and_content() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+		let zip = b"PK\x03\x04\x14\0\0\0\0\0";
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		let amf_xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<amf unit=\"millimeter\"><object id=\"0\"/></amf>";
+
+		assert_eq!(sniff("part.3mf", zip), Kind::Model);
+		assert_eq!(sniff("PART.3MF", zip), Kind::Model);
+		assert_eq!(sniff("fake.3mf", b"plain text\n"), Kind::Code);
+		assert_eq!(sniff("bad.3mf", b"\0\x01\x02garbage"), Kind::Hex);
+
+		assert_eq!(sniff("part.amf", amf_xml), Kind::Model);
+		assert_eq!(sniff("part.amf", zip), Kind::Model);
+		assert_eq!(sniff("notes.txt", amf_xml), Kind::Model);
+		assert_eq!(sniff("fake.amf", b"plain text\n"), Kind::Code);
+		assert_eq!(sniff("bad.amf", b"\0\x01\x02garbage"), Kind::Hex);
+		assert_eq!(sniff("part.amf.gz", gz), Kind::Model);
+	}
+
+	#[test]
+	fn x3d_off_and_pointclouds_route_by_name_and_content() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+		let gz = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+		let x3d = b"<?xml version=\"1.0\"?><X3D version=\"3.3\"><Scene/></X3D>";
+		let off = b"OFF\n4 1 0\n0 0 0\n";
+		let pcd = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\n";
+		let las = b"LASF\0\0\0\0\0\0\0\0";
+
+		assert_eq!(sniff("scene.x3d", x3d), Kind::Model);
+		assert_eq!(sniff("scene.xml", x3d), Kind::Model);
+		assert_eq!(sniff("scene.x3dz", gz), Kind::Model);
+		assert_eq!(sniff("scene.x3dz", x3d), Kind::Model);
+		assert_eq!(sniff("fake.x3d", b"not xml\n"), Kind::Code);
+
+		assert_eq!(sniff("mesh.off", off), Kind::Model);
+		assert_eq!(sniff("mesh.txt", off), Kind::Model);
+		assert_eq!(sniff("fake.off", b"OFF duty today\n"), Kind::Code);
+
+		assert_eq!(sniff("cloud.pcd", pcd), Kind::Model);
+		assert_eq!(sniff("cloud.txt", pcd), Kind::Model);
+		assert_eq!(sniff("lidar.las", las), Kind::Model);
+		assert_eq!(sniff("lidar.bin", las), Kind::Model);
+
+		assert_eq!(sniff("scan.xyz", b"1.0 2.0 3.0\n4.0 5.0 6.0\n"), Kind::Model);
+		assert_eq!(sniff("scan.pts", b"2\n1.0 2.0 3.0 100 255 0 0\n"), Kind::Model);
+		assert_eq!(sniff("fake.xyz", b"hello world\n"), Kind::Code);
+		assert_eq!(sniff("bad.xyz", b"\0\x01\x02garbage"), Kind::Hex);
+		assert_eq!(sniff("scan.xyz.gz", gz), Kind::Model);
+		assert_eq!(sniff("lidar.las.gz", gz), Kind::Model);
+	}
+
+	#[test]
+	fn slides_pptx_verifies_zip_magic() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+		assert_eq!(sniff("deck.pptx", b"PK\x03\x04\x14\0\0\0"), Kind::Slides);
+		assert_eq!(sniff("DECK.PPTX", b"PK\x03\x04\x14\0\0\0"), Kind::Slides);
+		assert_eq!(sniff("fake.pptx", b"plain text\n"), Kind::Code);
+		assert_eq!(sniff("bad.pptx", b"\0\x01\x02\x03"), Kind::Hex);
+	}
+
+	#[test]
+	fn font_formats_sniff_by_magic_and_reject_spoofed_files() {
+		let sniff = |name: &str, head: &[u8]| super::sniff(Path::new(name), head);
+		// Valid TrueType SFNT header (numTables=1, searchRange=16,
+		// entrySelector=0, rangeShift=0, tag="head").
+		let ttf = b"\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00head";
+		let otf = b"OTTO\x00\x01\x00\x10\x00\x00\x00\x00CFF ";
+		let ttc = b"ttcf\x00\x01\x00\x00\x00\x00\x00\x02";
+		let woff = b"wOFF\x00\x01\x00\x00\x00\x00\x01\x00";
+		let woff2 = b"wOF2\x00\x01\x00\x00\x00\x00\x01\x00";
+
+		assert_eq!(sniff("Geist.ttf", ttf), Kind::Font);
+		assert_eq!(sniff("mystery.bin", ttf), Kind::Font);
+		assert_eq!(sniff("Inter.otf", otf), Kind::Font);
+		assert_eq!(sniff("mystery.bin", otf), Kind::Font);
+		assert_eq!(sniff("PingFang.ttc", ttc), Kind::Font);
+		assert_eq!(sniff("Noto.otc", ttc), Kind::Font);
+		assert_eq!(sniff("mystery.bin", ttc), Kind::Font);
+		assert_eq!(sniff("web.woff", woff), Kind::Font);
+		assert_eq!(sniff("mystery.bin", woff), Kind::Font);
+		assert_eq!(sniff("web.woff2", woff2), Kind::Font);
+		assert_eq!(sniff("mystery.bin", woff2), Kind::Font);
+
+		// Plain text starting with "OTTO" is still text; fake font files fall
+		// back cleanly.
+		assert_eq!(sniff("notes.txt", b"OTTO is a German name.\n"), Kind::Code);
+		assert_eq!(sniff("fake.ttf", b"not a font\n"), Kind::Code);
+		assert_eq!(sniff("bad.woff2", b"\0\x02\x03\x04garbage"), Kind::Hex);
 	}
 
 	#[test]

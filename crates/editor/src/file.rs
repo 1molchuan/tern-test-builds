@@ -50,7 +50,7 @@ pub use location::{
 };
 use stencil_code::{
 	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget, WrapMode,
-	git,
+	git, work,
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;
@@ -64,19 +64,24 @@ use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, Key, Keymap, NodeId, PointerButton, Ui,
 	css::{Length, Property as P},
-	ui,
+	gfx, ui,
 };
 use stencil_webview::WebDocument as _;
 
 use crate::{
 	FileAction,
+	archive_view::ArchiveView,
 	av::{AudioView, VideoView},
 	compare::CompareView,
+	diagram_file::DiagramFileView,
 	docx::DocxView,
+	font_file::FontView,
 	hex::HexView,
 	host::{Crumb, EditorHost, EditorMut, MenuEntry, encoding_entries, line_ending_entries},
+	markup::MarkupView,
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
 	pdf::{PdfFacts, PdfView},
+	slides::SlidesView,
 };
 
 /// How long a load may take before the skeleton shows (ms): quick loads
@@ -87,6 +92,9 @@ const UPDATED_MS: f64 = 2_000.0;
 /// How long SVG source edits rest before the preview beside them redraws
 /// (ms).
 const SVG_REDRAW_MS: f64 = 150.0;
+/// How long diagram source edits rest before the preview beside them redraws
+/// (ms).
+const DIAGRAM_REDRAW_MS: f64 = 150.0;
 /// Markdown source reads as prose: a taller line than code.
 const PROSE_LINE_HEIGHT: f32 = 1.55;
 
@@ -312,6 +320,8 @@ pub struct FileView {
 	touch:    Touch,
 	/// Load and disk state.
 	disk:     Disk,
+	/// Metadata-card and External `ⓘ` facts extracted off the UI thread.
+	facts:    FactsState,
 	/// Whether media players run silently against a deterministic headless sink.
 	headless: bool,
 }
@@ -397,8 +407,20 @@ struct Views {
 	hex:      Option<HexView>,
 	/// The Word document view (Document mode), mounted on first need.
 	docx:     Option<DocxView>,
+	/// The read-only markup view (`Kind::Markup` in Rendered mode), mounted on
+	/// first need.
+	markup:   Option<MarkupView>,
+	/// The native diagram view (`Kind::Diagram` in Diagram mode, and its live
+	/// preview beside Source mode), mounted on first need.
+	diagram:  Option<DiagramFileView>,
 	/// The native GPU PDF viewer (PDF mode), mounted on first need.
 	pdf:      Option<PdfView>,
+	/// The presentation slides viewer (Slides mode), mounted on first need.
+	slides:   Option<SlidesView>,
+	/// The archive explorer (Archive mode), mounted on first need.
+	archive:  Option<ArchiveView>,
+	/// The native font inspector (Font mode), mounted on first need.
+	font:     Option<FontView>,
 	/// The native GPU audio player (Audio mode), mounted on first need.
 	audio:    Option<AudioView>,
 	/// The native GPU video player (Video mode), mounted on first need.
@@ -414,6 +436,9 @@ struct Views {
 struct Fed {
 	/// The document version the model view shows (a text model).
 	model_seen:     Option<u64>,
+	/// The document version the document view shows (a text document such as
+	/// `.eml`, `.mbox`, `.rtf`).
+	doc_seen:       Option<u64>,
 	/// The file came as bytes, not text: a binary model offers no Text
 	/// mode.
 	binary:         bool,
@@ -428,6 +453,8 @@ struct Fed {
 	svg_seen:       Option<u64>,
 	/// When the SVG source last changed without a redraw.
 	svg_since:      Option<f64>,
+	/// When the diagram source last changed without a live-preview redraw.
+	diagram_since:  Option<f64>,
 	/// A mode switch's anchor and selection for the view shown next:
 	/// source offset, its y below the viewport's top, the selection.
 	pending_anchor: Option<(usize, f32, Option<stencil_textbuf::Selection>)>,
@@ -470,6 +497,41 @@ struct Disk {
 	/// The raw conflict markers show instead of the cards
 	/// ([`FileView::set_raw_conflicts`]).
 	raw_conflicts: bool,
+}
+
+/// Metadata-card and External `ⓘ` facts extracted off the UI thread.
+#[derive(Default)]
+struct FactsState {
+	/// Identifies what the current or in-flight facts came from so repeated
+	/// calls do not respawn the worker.
+	source:   FactsSource,
+	/// Extraction running on a worker.
+	handle:   Option<work::Handle<Option<crate::facts::FactsOutput>>>,
+	/// Extracted facts, if any provider matched.
+	sheet:    Option<crate::facts::FactSheet>,
+	/// Uploaded cover-art texture owned by this view.
+	cover:    Option<(stencil_ui::ImageKey, Size)>,
+	/// External mode `ⓘ` button mounted in `head.tools`.
+	info_btn: Option<NodeId>,
+	/// Open External `ⓘ` popover mounted in `frame.body`.
+	popover:  Option<NodeId>,
+}
+
+/// What [`FactsState`] was last extracted from.
+#[derive(Default)]
+enum FactsSource {
+	/// Nothing extracted yet.
+	#[default]
+	None,
+	/// Extracted from in-memory bytes.
+	Bytes(Arc<[u8]>),
+	/// Extracted from a paged [`crate::hex::ByteSource`].
+	Pages(Arc<dyn crate::hex::ByteSource>),
+	/// Extracted from a text document at this version.
+	Text(u64),
+	/// Extracted from a local file path (native targets only).
+	#[cfg(not(target_arch = "wasm32"))]
+	Local(std::path::PathBuf),
 }
 
 impl FileView {
@@ -625,7 +687,12 @@ impl FileView {
 				markdown: None,
 				hex:      None,
 				docx:     None,
+				markup:   None,
+				diagram:  None,
 				pdf:      None,
+				slides:   None,
+				archive:  None,
+				font:     None,
 				audio:    None,
 				video:    None,
 				csv:      None,
@@ -633,12 +700,14 @@ impl FileView {
 			},
 			fed: Fed {
 				model_seen:     None,
+				doc_seen:       None,
 				binary:         false,
 				hex_bytes:      None,
 				hex_source:     None,
 				hex_seen:       None,
 				svg_seen:       None,
 				svg_since:      None,
+				diagram_since:  None,
 				pending_anchor: None,
 			},
 			waker,
@@ -655,6 +724,7 @@ impl FileView {
 				merge_head:    None,
 				raw_conflicts: false,
 			},
+			facts: FactsState::default(),
 			headless: false,
 		};
 		view.apply_chrome(ui);
@@ -731,6 +801,29 @@ impl FileView {
 			.show(ui, Media::Model(&bytes), &name, &self.waker);
 	}
 
+	/// Shows a text document's `doc` (e.g. `.eml`, `.mbox`, `.rtf`) in the
+	/// document view once it loaded, unless that version shows already.
+	fn show_document_text<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		self.ensure_docx(ui);
+		let loaded = self
+			.disk
+			.shown
+			.as_ref()
+			.is_none_or(|s| s.load == Load::Ready);
+		if !loaded || self.fed.doc_seen == Some(doc.version) {
+			return;
+		}
+		let _span = tracing::trace_span!("document_text", bytes = doc.text.len()).entered();
+		self.fed.doc_seen = Some(doc.version);
+		let bytes: Vec<u8> = stencil_textbuf::encoding::encode(&doc.text, &doc.meta.stored)
+			.flat_map(|chunk| chunk.into_owned())
+			.collect();
+		let bytes: Arc<[u8]> = Arc::from(bytes);
+		let name = self.shown_path();
+		let waker = self.waker.clone();
+		self.ensure_docx(ui).show(ui, &bytes, &name, &waker);
+	}
+
 	/// The shown file's path (empty before its status).
 	fn shown_path(&self) -> String {
 		self.disk.shown.as_ref().map_or_default(|s| s.path.clone())
@@ -778,6 +871,10 @@ impl FileView {
 		if !same {
 			external.show(ui, local, &name, reason);
 		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(local) = local {
+			self.start_facts_local(local);
+		}
 		self.sync_external(ui);
 	}
 
@@ -793,6 +890,7 @@ impl FileView {
 		let reason = external.unavailable().map(str::to_owned);
 		// The view hides while unavailable.
 		self.sync_views(ui);
+		self.apply_chrome(ui);
 		if let Some(status) = self.disk.shown.clone()
 			&& status.load == Load::Ready
 		{
@@ -957,13 +1055,40 @@ impl FileView {
 			self.mode != Mode::Model || self.views.media.model().is_some_and(ModelView::settled);
 		let docx =
 			self.mode != Mode::Document || self.views.docx.as_ref().is_some_and(DocxView::settled);
+		let markup = !(self.mode == Mode::Rendered && self.kind == Kind::Markup)
+			|| self.views.markup.as_ref().is_some_and(MarkupView::settled);
 		let pdf = self.mode != Mode::Pdf || self.views.pdf.as_ref().is_some_and(PdfView::settled);
+		let slides =
+			self.mode != Mode::Slides || self.views.slides.as_ref().is_some_and(SlidesView::settled);
+		let archive = self.mode != Mode::Archive
+			|| self
+				.views
+				.archive
+				.as_ref()
+				.is_some_and(ArchiveView::settled);
+		let font = self.mode != Mode::Font || self.views.font.as_ref().is_some_and(FontView::settled);
 		let audio =
 			self.mode != Mode::Audio || self.views.audio.as_ref().is_some_and(AudioView::settled);
 		let video =
 			self.mode != Mode::Video || self.views.video.as_ref().is_some_and(VideoView::settled);
+		let diagram = !(self.kind == Kind::Diagram && self.mode == Mode::Source && !self.touch.on)
+			|| self.fed.diagram_since.is_none();
+		let facts = self.facts.handle.is_none();
 		let compare = self.views.compare.as_ref().is_none_or(CompareView::settled);
-		image && hex && model && docx && pdf && audio && video && compare
+		image
+			&& hex
+			&& model
+			&& docx
+			&& markup
+			&& pdf
+			&& slides
+			&& archive
+			&& font
+			&& audio
+			&& video
+			&& diagram
+			&& facts
+			&& compare
 	}
 
 	/// Whether the shown code view knows every wrapped line's rows
@@ -988,6 +1113,7 @@ impl FileView {
 		};
 		changes.is_some_and(git::Changes::debouncing)
 			|| self.fed.svg_since.is_some()
+			|| self.fed.diagram_since.is_some()
 			|| self.views.media.image().is_some_and(ImageView::debouncing)
 			|| (matches!(self.mode, Mode::Text | Mode::Source)
 				&& self.views.code.as_ref().is_some_and(CodeView::resizing))
@@ -1068,6 +1194,44 @@ impl FileView {
 			.get_or_insert_with(|| DocxView::mount(ui, body, id, waker))
 	}
 
+	/// The read-only markup view, when mounted.
+	pub const fn markup(&self) -> Option<&MarkupView> {
+		self.views.markup.as_ref()
+	}
+
+	/// The read-only markup view, when mounted.
+	pub const fn markup_mut(&mut self) -> Option<&mut MarkupView> {
+		self.views.markup.as_mut()
+	}
+
+	/// Mounts the read-only markup view into the body unless it is there.
+	fn ensure_markup<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut MarkupView {
+		let (body, id) = (self.frame.body, self.id);
+		self
+			.views
+			.markup
+			.get_or_insert_with(|| MarkupView::mount(ui, body, id))
+	}
+
+	/// The native diagram view, when mounted.
+	pub const fn diagram(&self) -> Option<&DiagramFileView> {
+		self.views.diagram.as_ref()
+	}
+
+	/// The native diagram view, when mounted.
+	pub const fn diagram_mut(&mut self) -> Option<&mut DiagramFileView> {
+		self.views.diagram.as_mut()
+	}
+
+	/// Mounts the native diagram view into the body unless it is there.
+	fn ensure_diagram<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DiagramFileView {
+		let body = self.frame.body;
+		self
+			.views
+			.diagram
+			.get_or_insert_with(|| DiagramFileView::mount(ui, body))
+	}
+
 	/// The PDF view, when mounted.
 	pub const fn pdf(&self) -> Option<&PdfView> {
 		self.views.pdf.as_ref()
@@ -1091,11 +1255,72 @@ impl FileView {
 			.get_or_insert_with(|| PdfView::mount(ui, body, tools, id, waker))
 	}
 
+	/// The Slides view, when mounted.
+	pub const fn slides(&self) -> Option<&SlidesView> {
+		self.views.slides.as_ref()
+	}
+
+	/// The Slides view, when mounted.
+	pub const fn slides_mut(&mut self) -> Option<&mut SlidesView> {
+		self.views.slides.as_mut()
+	}
+
+	/// Mounts the Slides view into the body (and its controls into the tools
+	/// slot) unless it is there.
+	pub fn ensure_slides<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut SlidesView {
+		if self.views.slides.is_none() {
+			self.head.fitting.widths = None;
+		}
+		let (body, tools, id, waker) = (self.frame.body, self.head.tools, self.id, &self.waker);
+		self
+			.views
+			.slides
+			.get_or_insert_with(|| SlidesView::mount(ui, body, tools, id, waker))
+	}
+
 	/// The PDF's status facts while PDF mode is active; `None` in other modes.
 	pub fn pdf_facts(&self) -> Option<PdfFacts> {
 		(self.mode == Mode::Pdf)
 			.then(|| self.views.pdf.as_ref().and_then(PdfView::facts))
 			.flatten()
+	}
+
+	/// The archive view, when mounted.
+	pub const fn archive(&self) -> Option<&ArchiveView> {
+		self.views.archive.as_ref()
+	}
+
+	/// The archive view, when mounted.
+	pub const fn archive_mut(&mut self) -> Option<&mut ArchiveView> {
+		self.views.archive.as_mut()
+	}
+
+	/// Mounts the archive view into the body unless it is there.
+	fn ensure_archive<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ArchiveView {
+		let (body, id, waker) = (self.frame.body, self.id, self.waker.clone());
+		self
+			.views
+			.archive
+			.get_or_insert_with(|| ArchiveView::mount(ui, body, id, waker))
+	}
+
+	/// The native font inspector, when mounted.
+	pub const fn font(&self) -> Option<&FontView> {
+		self.views.font.as_ref()
+	}
+
+	/// The native font inspector, when mounted.
+	pub const fn font_mut(&mut self) -> Option<&mut FontView> {
+		self.views.font.as_mut()
+	}
+
+	/// Mounts the native font inspector into the body unless it is there.
+	fn ensure_font<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut FontView {
+		let (body, id) = (self.frame.body, self.id);
+		self
+			.views
+			.font
+			.get_or_insert_with(|| FontView::mount(ui, body, id))
 	}
 
 	/// Sets whether audio and video players run silently against a deterministic
@@ -1338,9 +1563,12 @@ impl FileView {
 			Mode::Model => self.views.media.model().map(ModelView::summary),
 			Mode::Hex => self.views.hex.as_ref().map(HexView::summary),
 			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::summary),
+			Mode::Slides => self.views.slides.as_ref().map(SlidesView::summary),
+			Mode::Archive => self.views.archive.as_ref().map(ArchiveView::summary),
+			Mode::Font => self.views.font.as_ref().map(FontView::summary),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::summary),
 			Mode::Video => self.views.video.as_ref().map(VideoView::summary),
-			Mode::External | Mode::Card | Mode::Table | Mode::Document => None,
+			Mode::External | Mode::Card | Mode::Table | Mode::Document | Mode::Diagram => None,
 		}
 		.unwrap_or_default()
 	}
@@ -1467,7 +1695,8 @@ impl FileView {
 		let p = self.touch.parts;
 		let status = self.disk.shown.as_ref();
 		let ready = status.is_none_or(|s| s.load == Load::Ready);
-		let text = matches!(self.mode, Mode::Text | Mode::Source | Mode::Rendered);
+		let text = matches!(self.mode, Mode::Text | Mode::Source)
+			|| (self.mode == Mode::Rendered && self.kind != Kind::Markup);
 		let finds = text
 			|| matches!(self.mode, Mode::Hex | Mode::Pdf)
 			|| (self.mode == Mode::Table && self.views.csv.is_some());
@@ -1510,7 +1739,7 @@ fn apply_prefs<A: 'static>(
 	ui.set_ime(code.root(), prefs.ime);
 	code.set_line_height(
 		ui,
-		if kind == Kind::Markdown {
+		if matches!(kind, Kind::Markdown | Kind::Markup) {
 			PROSE_LINE_HEIGHT
 		} else {
 			prefs.line_height
@@ -1589,19 +1818,23 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 	let modes: &'static [Mode] = match kind {
 		Kind::Markdown if rendered => &[Mode::Rendered, Mode::Source],
 		Kind::Markdown => &[Mode::Source, Mode::Rendered],
+		Kind::Markup if rendered => &[Mode::Rendered, Mode::Source],
+		Kind::Markup => &[Mode::Source, Mode::Rendered],
 		Kind::Vector => &[Mode::Image, Mode::Source],
+		Kind::Diagram => &[Mode::Diagram, Mode::Source],
 		Kind::Model => &[Mode::Model, Mode::Text],
 		_ => &[],
 	};
 	// Each kind's modes are its everyday views: one of them shows.
-	let offered =
-		matches!(mode, Mode::Rendered | Mode::Source | Mode::Image | Mode::Model | Mode::Text)
-			&& !modes.is_empty();
+	let offered = matches!(
+		mode,
+		Mode::Rendered | Mode::Source | Mode::Image | Mode::Model | Mode::Text | Mode::Diagram
+	) && !modes.is_empty();
 	Chrome {
 		kind,
 		mode,
 		modes: if offered { modes } else { &[] },
-		tools: matches!(mode, Mode::Image | Mode::Model | Mode::Pdf),
+		tools: matches!(mode, Mode::Image | Mode::Model | Mode::Pdf | Mode::Slides),
 	}
 }
 
@@ -1634,6 +1867,11 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Unsupported => "unsupported",
 		Kind::Document => "document",
 		Kind::Pdf => "pdf",
+		Kind::Markup => "markup",
+		Kind::Archive => "archive",
+		Kind::Diagram => "diagram",
+		Kind::Slides => "slides",
+		Kind::Font => "font",
 		Kind::Audio => "audio",
 		Kind::Video => "video",
 	}
@@ -1648,6 +1886,10 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Table => stencil_icons::Icon::Table,
 		Mode::Document => stencil_icons::Icon::Doc,
 		Mode::Pdf => stencil_icons::Icon::FilePdf,
+		Mode::Archive => stencil_icons::Icon::Box,
+		Mode::Diagram => stencil_icons::Icon::Diagram,
+		Mode::Slides => stencil_icons::Icon::Layers,
+		Mode::Font => stencil_icons::Icon::Type,
 		Mode::Audio => stencil_icons::Icon::Wave,
 		Mode::Video => stencil_icons::Icon::Video,
 		_ => stencil_icons::Icon::Code,
@@ -1736,7 +1978,7 @@ fn touch_find<A: EditorHost>(app: &mut A, id: u64) {
 pub fn undo<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
 	let rendered = app
 		.editor(id)
-		.is_some_and(|e| e.view.mode == Mode::Rendered);
+		.is_some_and(|e| e.view.mode == Mode::Rendered && e.view.kind != Kind::Markup);
 	if rendered {
 		crate::markdown::history_step(app, id, redo);
 	} else {
@@ -1774,6 +2016,10 @@ fn mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Table => tr!("file_mode.table"),
 		Mode::Document => tr!("file_mode.document"),
 		Mode::Pdf => Cow::Borrowed("PDF"),
+		Mode::Archive => tr!("file_mode.archive"),
+		Mode::Diagram => tr!("file_mode.diagram"),
+		Mode::Slides => tr!("file_mode.slides"),
+		Mode::Font => tr!("file_mode.font"),
 		Mode::Audio => Cow::Borrowed("Audio"),
 		Mode::Video => Cow::Borrowed("Video"),
 	}
@@ -1793,6 +2039,10 @@ fn show_mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Table => tr!("file_mode.show_table"),
 		Mode::Document => tr!("file_mode.show_document"),
 		Mode::Pdf => Cow::Borrowed("Show PDF"),
+		Mode::Archive => tr!("file_mode.show_archive"),
+		Mode::Diagram => tr!("file_mode.show_diagram"),
+		Mode::Slides => tr!("file_mode.show_slides"),
+		Mode::Font => tr!("file_mode.show_font"),
 		Mode::Audio => Cow::Borrowed("Show audio"),
 		Mode::Video => Cow::Borrowed("Show video"),
 	}
@@ -1980,8 +2230,11 @@ impl FileView {
 				.push(MenuEntry::new(tr!("file_actions.copy_as_markdown"), FileAction::CopyAsMarkdown));
 			return rows;
 		}
-		// A text model's source is a buffer like any text.
-		let text = (self.kind.is_text() && self.mode != Mode::Hex)
+		// A text model's source is a buffer like any text; binary markup (e.g.
+		// gzipped man pages) has no text buffer.
+		let text = (self.kind.is_text()
+			&& self.mode != Mode::Hex
+			&& !(self.kind == Kind::Markup && self.fed.binary))
 			|| (self.kind == Kind::Model && self.mode == Mode::Text);
 		if text {
 			rows.push(MenuEntry::new(tr!("file_actions.save"), FileAction::Save));
@@ -2020,6 +2273,22 @@ impl FileView {
 		}
 		if self.kind == Kind::Pdf && self.mode == Mode::Hex {
 			rows.push(MenuEntry::new("Show PDF", FileAction::Show(Mode::Pdf)));
+		}
+		if self.kind == Kind::Markup && self.mode == Mode::Hex {
+			rows
+				.push(MenuEntry::new(tr!("file_mode.show_rendered"), FileAction::Show(Mode::Rendered)));
+		}
+		if self.kind == Kind::Archive && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new(tr!("file_mode.show_archive"), FileAction::Show(Mode::Archive)));
+		}
+		if self.kind == Kind::Diagram && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new(tr!("file_mode.show_diagram"), FileAction::Show(Mode::Diagram)));
+		}
+		if self.kind == Kind::Slides && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new(tr!("file_mode.show_slides"), FileAction::Show(Mode::Slides)));
+		}
+		if self.kind == Kind::Font && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new(tr!("file_mode.show_font"), FileAction::Show(Mode::Font)));
 		}
 		if self.kind == Kind::Audio && self.mode == Mode::Hex {
 			rows.push(MenuEntry::new("Show audio", FileAction::Show(Mode::Audio)));

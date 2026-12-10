@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 stencil-hash.workspace = true
 stencil-i18n.workspace = true
+stencil-image.workspace = true
 flume.workspace = true
 memchr.workspace = true
 # The engine protocol's messages (`src/pb.rs`, generated from

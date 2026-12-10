@@ -163,14 +163,16 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32, Error> {
 		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_dds_header_is_truncated")))
 }
 
-/// Whether `bytes` start like a DDS file.
+/// Whether `bytes` start like a DDS file: the `DDS ` magic followed by a
+/// plausible header size (at least one NUL byte in the 32-bit size word, so
+/// plain text starting with `"DDS "` does not match).
 pub fn sniff(bytes: &[u8]) -> bool {
-	bytes.starts_with(MAGIC)
+	bytes.starts_with(MAGIC) && bytes.get(4..8).is_some_and(|size| size.contains(&0))
 }
 
 /// Reads the headers.
 fn header(bytes: &[u8]) -> Result<Header, Error> {
-	if !sniff(bytes) {
+	if !bytes.starts_with(MAGIC) {
 		return Err(malformed(stencil_i18n::tr!("error.not_a_dds_file")));
 	}
 	if bytes.len() < HEADER {

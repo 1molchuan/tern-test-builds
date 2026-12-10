@@ -558,10 +558,14 @@ impl FileBlock {
 			Kind::Vector => FileGlyph::Vector,
 			Kind::Model => FileGlyph::Model,
 			Kind::Hex => FileGlyph::Binary,
-			Kind::Document => FileGlyph::Document,
+			Kind::Document | Kind::Markup => FileGlyph::Document,
 			Kind::Pdf => FileGlyph::Pdf,
 			Kind::Audio => FileGlyph::Audio,
 			Kind::Video => FileGlyph::Video,
+			Kind::Archive => FileGlyph::Archive,
+			Kind::Diagram => FileGlyph::Diagram,
+			Kind::Slides => FileGlyph::Slides,
+			Kind::Font => FileGlyph::Font,
 			Kind::External => match ext {
 				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
 				_ => FileGlyph::Video,
@@ -586,6 +590,7 @@ impl FileBlock {
 					FileKind::Node => FileGlyph::Node,
 					FileKind::Git => FileGlyph::Git,
 					FileKind::Text => FileGlyph::Text,
+					FileKind::Font => FileGlyph::Font,
 					// A model's name on content that is not one.
 					FileKind::Folder | FileKind::Model | FileKind::Other if self.kind == Kind::Code => {
 						FileGlyph::Text
@@ -608,6 +613,8 @@ pub enum FileGlyph {
 	Image,
 	/// An SVG drawing.
 	Vector,
+	/// A diagram (Mermaid or Graphviz DOT).
+	Diagram,
 	/// A 3D model.
 	Model,
 	/// Source code without a mark of its own.
@@ -638,6 +645,10 @@ pub enum FileGlyph {
 	Pdf,
 	/// A Word document.
 	Document,
+	/// A presentation deck (`.pptx`).
+	Slides,
+	/// A font file.
+	Font,
 	/// A video.
 	Video,
 	/// Audio.
@@ -657,6 +668,7 @@ impl FileGlyph {
 			Self::Markdown => Icon::Markdown,
 			Self::Image => Icon::Image,
 			Self::Vector => Icon::Vector,
+			Self::Diagram => Icon::Diagram,
 			Self::Model => Icon::Cube,
 			Self::Code | Self::Script => Icon::FileCode,
 			Self::Python => Icon::AppPython,
@@ -671,6 +683,8 @@ impl FileGlyph {
 			Self::Archive => Icon::Box,
 			Self::Pdf => Icon::FilePdf,
 			Self::Document => Icon::Doc,
+			Self::Slides => Icon::Layers,
+			Self::Font => Icon::Type,
 			Self::Video => Icon::Play,
 			Self::Audio => Icon::Wave,
 			Self::Binary => Icon::Binary,
@@ -687,6 +701,7 @@ impl FileGlyph {
 			Self::Markdown => Icon::TileMarkdown,
 			Self::Image => Icon::TileImage,
 			Self::Vector => Icon::TileVector,
+			Self::Diagram => Icon::TileVector,
 			Self::Model => Icon::TileModel,
 			Self::Code => Icon::TileCode,
 			Self::Python => Icon::TilePython,
@@ -702,6 +717,8 @@ impl FileGlyph {
 			Self::Archive => Icon::TileArchive,
 			Self::Pdf => Icon::TilePdf,
 			Self::Document => Icon::TileDocument,
+			Self::Slides => Icon::TileDocument,
+			Self::Font => Icon::TileDocument,
 			Self::Video => Icon::TileVideo,
 			Self::Audio => Icon::TileAudio,
 			Self::Binary => Icon::TileBinary,
@@ -716,6 +733,7 @@ impl FileGlyph {
 			Self::Markdown => "Markdown",
 			Self::Image => "Image",
 			Self::Vector => "SVG",
+			Self::Diagram => "Diagram",
 			Self::Model => "3D model",
 			Self::Code => "Code",
 			Self::Python => "Python",
@@ -731,6 +749,8 @@ impl FileGlyph {
 			Self::Archive => "Archive",
 			Self::Pdf => "PDF",
 			Self::Document => "Document",
+			Self::Slides => "Slides",
+			Self::Font => "Font",
 			Self::Video => "Video",
 			Self::Audio => "Audio",
 			Self::Binary => "Binary",

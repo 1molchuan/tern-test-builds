@@ -21,8 +21,9 @@
 //! | `f` | fit ↔ 100% at the center (as smart magnify and double-click at the pointer) |
 //! | `i` | the metadata popover |
 //! | Space | play/pause an animation; held, the image pans with the pointer |
-//! | ← / → | previous/next frame of a paused animation; else pan |
-//! | ↑ / ↓, `PageUp` / `PageDown`, Home / End | pan |
+//! | ← / → | previous/next frame of a paused animation, or page of an unpanned multi-page TIFF; else pan |
+//! | `[` / `]` | previous/next page of a multi-page TIFF |
+//! | ↑ / ↓, `PageUp` / `PageDown`, Home / End | pan (`PageUp`/`PageDown` switch pages of an unpanned multi-page TIFF) |
 //! | ⌘C | copy the image; ⇧⌘C the color under the pointer |
 //! | Esc | close the popover |
 //!
@@ -115,6 +116,8 @@ pub struct ImageFacts {
 	pub pointer: Option<(u32, u32, Rgba8)>,
 	/// The shown frame (1-based) and the frame count, for animations.
 	pub frame:   Option<(u32, u32)>,
+	/// The shown page (1-based) and the page count, for multi-page images.
+	pub page:    Option<(u32, u32)>,
 }
 
 impl ImageFacts {
@@ -243,6 +246,14 @@ pub struct ImageView {
 	loop_btn:      NodeId,
 	/// `.ed-img-tools`.
 	tools:         NodeId,
+	/// `.ed-page-nav` (shown when a multi-page image has more than one page).
+	page_nav:      NodeId,
+	/// Previous page button.
+	page_prev:     NodeId,
+	/// Next page button.
+	page_next:     NodeId,
+	/// Page counter (`1 / N`).
+	page_count:    NodeId,
 	/// The zoom menu's label.
 	zoom_t:        NodeId,
 	/// The `ⓘ` button.
@@ -263,6 +274,10 @@ pub struct ImageView {
 	measure:       Option<Measure>,
 	/// The headers (rasters).
 	info:          Option<Box<Info>>,
+	/// Current 0-based page index (multi-page TIFFs).
+	page:          u32,
+	/// Total pages in the image (1 for single-page images).
+	pages:         u32,
 	/// The file's name.
 	name:          String,
 	/// The file.
@@ -303,6 +318,8 @@ pub struct ImageView {
 	shown_zoom:    i32,
 	/// Shown frame counter.
 	shown_frame:   Option<(u32, u32)>,
+	/// Shown page counter (`(page, pages)`).
+	shown_page:    Option<(u32, u32)>,
 	/// Hovered (the strip shows).
 	hover:         bool,
 	/// A tap raised the strip until then (ms).
@@ -418,6 +435,12 @@ impl ImageView {
 		});
 		let t = ui!(ui, tools =>
 			<span class="ed-img-tools">
+				<span ref=page_nav class="ed-page-nav" role="group" aria-label={stencil_i18n::tr!("media_image.pages")}
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
+					<span ref=page_prev_slot/>
+					<span ref=page_count class="ed-page-n"/>
+					<span ref=page_next_slot/>
+				</span>
 				<button ref=zoom class="ed-zoom" title={stencil_i18n::tr!("media_image.zoom_hint")} aria-label={stencil_i18n::tr!("media_image.zoom")} aria-haspopup="menu"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, ev| zoom_menu(app, id, ev)}>
@@ -426,6 +449,24 @@ impl ImageView {
 				<span ref=info_slot/>
 			</span>
 		);
+		let page_prev = IconButton::default()
+			.icon(Icon::ArrowLeft)
+			.title(stencil_i18n::tr!("media_image.previous_page"))
+			.mount(ui, t.page_prev_slot);
+		ui.set_attr(page_prev, "disabled", true);
+		ui.on(page_prev, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		ui.on(page_prev, EventKind::Click, move |app: &mut A, _| {
+			with(app, id, |ui, v| v.step_page(ui, -1));
+		});
+		let page_next = IconButton::default()
+			.icon(Icon::ArrowRight)
+			.title(stencil_i18n::tr!("media_image.next_page"))
+			.mount(ui, t.page_next_slot);
+		ui.set_attr(page_next, "disabled", true);
+		ui.on(page_next, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		ui.on(page_next, EventKind::Click, move |app: &mut A, _| {
+			with(app, id, |ui, v| v.step_page(ui, 1));
+		});
 		let info_btn = IconButton::default()
 			.icon(Icon::Info)
 			.title(stencil_i18n::tr!("media_common.info_hint"))
@@ -449,6 +490,10 @@ impl ImageView {
 			count: r.count,
 			loop_btn: repeat_btn,
 			tools: t.root,
+			page_nav: t.page_nav,
+			page_prev,
+			page_next,
+			page_count: t.page_count,
 			zoom_t: t.zoom_t,
 			info_btn,
 			popover: None,
@@ -459,6 +504,8 @@ impl ImageView {
 			parse: None,
 			measure: None,
 			info: None,
+			page: 0,
+			pages: 1,
 			name: String::new(),
 			bytes: Arc::from(&[][..]),
 			density: 1.0,
@@ -478,6 +525,7 @@ impl ImageView {
 			space_moved: false,
 			shown_zoom: i32::MIN,
 			shown_frame: None,
+			shown_page: None,
 			hover: false,
 			strip_until: None,
 			view: Size::new(0.0, 0.0),
@@ -614,7 +662,17 @@ impl ImageView {
 		self.copy = None;
 		self.bytes = Arc::clone(&bytes);
 		self.measure = None;
-		if Format::sniff(&bytes).is_some() {
+		self.page = 0;
+		self.pages = 1;
+		self.shown_page = None;
+		ui.remove_class(self.page_nav, "on");
+		let format = Format::sniff(&bytes).or_else(|| {
+			Path::new(name)
+				.extension()
+				.and_then(|e| e.to_str())
+				.and_then(Format::from_extension)
+		});
+		if let Some(format) = format {
 			self.parse = None;
 			// The fitted size in device px (the window's until laid out),
 			// for the preview's scale.
@@ -623,7 +681,7 @@ impl ImageView {
 				_ => ui.viewport,
 			};
 			let target = Size::new(w * ui.scale, h * ui.scale);
-			self.decode = Some(work::spawn(Decode::new(bytes, target), waker.clone()));
+			self.decode = Some(work::spawn(Decode::new(bytes, format, target), waker.clone()));
 		} else {
 			self.decode = None;
 			let fonts = SvgFonts::of(&mut ui.fonts);
@@ -641,6 +699,61 @@ impl ImageView {
 		let due = ui.now + LIVE_MS;
 		self.pending = Some((Arc::from(text.as_bytes()), due));
 		ui.wake_at(due);
+	}
+
+	/// Current 0-based page index (`0` for single-page images).
+	pub const fn page(&self) -> u32 {
+		self.page
+	}
+
+	/// Total pages in the image (`1` for single-page images; `> 1` for
+	/// multi-page TIFFs).
+	pub const fn pages(&self) -> u32 {
+		self.pages
+	}
+
+	/// Switches a multi-page image (such as a multi-page TIFF) to 0-based
+	/// `page`, reloading its pixels on the worker.
+	pub fn set_page<A: 'static>(&mut self, ui: &mut Ui<A>, page: u32) {
+		if self.pages <= 1 {
+			return;
+		}
+		let next = page.min(self.pages - 1);
+		if next == self.page {
+			return;
+		}
+		let Some(format) = self.info.as_ref().map(|i| i.format) else {
+			return;
+		};
+		self.page = next;
+		self.failure = None;
+		self.opened = Some(ui.now);
+		self.loaded = Some(ui.now);
+		self.stale = true;
+		self.timings = Timings::default();
+		self.readout = None;
+		self.color_copy = false;
+		self.copy = None;
+		let stencil_ui::gfx::Size { w, h } = match ui.box_size(self.stage) {
+			s if s.w > 0.0 && s.h > 0.0 => s,
+			_ => ui.viewport,
+		};
+		let target = Size::new(w * ui.scale, h * ui.scale);
+		self.decode = Some(work::spawn(
+			Decode::for_page(Arc::clone(&self.bytes), format, target, next),
+			self.wake.clone(),
+		));
+		ui.add_class(self.root, "loading");
+		self.facts_dirty = true;
+	}
+
+	/// Advances or rewinds a multi-page image by `delta` pages.
+	pub fn step_page<A: 'static>(&mut self, ui: &mut Ui<A>, delta: i32) {
+		if self.pages <= 1 {
+			return;
+		}
+		let next = self.page.saturating_add_signed(delta).min(self.pages - 1);
+		self.set_page(ui, next);
 	}
 
 	/// The image's size at 100% (CSS px), for picture-in-picture's aspect.
@@ -777,6 +890,7 @@ impl ImageView {
 					Content::Anim(p) => Some((p.index() + 1, p.count)),
 					_ => None,
 				},
+				page: (self.pages > 1).then_some((self.page + 1, self.pages)),
 			},
 			_ => ImageFacts { bytes, ..ImageFacts::default() },
 		}
@@ -1122,6 +1236,19 @@ impl ImageView {
 				ui.toggle_class(self.stage, "pan", pan);
 			}
 		}
+		let page_state = (self.page, self.pages);
+		if self.shown_page != Some(page_state) {
+			self.shown_page = Some(page_state);
+			let multi = self.pages > 1;
+			ui.toggle_class(self.page_nav, "on", multi);
+			if multi {
+				let label =
+					stencil_i18n::tr!("media_image.page_of", page = self.page + 1, total = self.pages);
+				ui.set_text(self.page_count, &label);
+				ui.set_attr(self.page_prev, "disabled", self.page == 0);
+				ui.set_attr(self.page_next, "disabled", self.page + 1 >= self.pages);
+			}
+		}
 		if let Content::Anim(p) = &self.content {
 			let tapped = self.strip_until.is_some_and(|until| now < until);
 			if !tapped {
@@ -1198,6 +1325,7 @@ impl ImageView {
 							)
 						},
 					);
+					self.pages = info.pages.max(1);
 					self.info = Some(info);
 					self.facts_dirty = true;
 				},
@@ -1302,7 +1430,12 @@ impl ImageView {
 	/// first pixels (`None` before the headers).
 	fn raster<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<&mut Pyramid> {
 		if self.stale || !matches!(self.content, Content::Raster(_)) {
-			let pyramid = Pyramid::new(self.info.as_deref()?, Arc::clone(&self.bytes), self.stage);
+			let pyramid = Pyramid::new_page(
+				self.info.as_deref()?,
+				Arc::clone(&self.bytes),
+				self.stage,
+				self.page,
+			);
 			self.release(ui);
 			self.content = Content::Raster(Box::new(pyramid));
 			self.stale = false;
@@ -1549,6 +1682,24 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 		})
 		.is_some(),
+		Key::Char('[') if plain => with(app, id, |ui, v| {
+			if v.pages > 1 {
+				v.step_page(ui, -1);
+				true
+			} else {
+				false
+			}
+		})
+		.unwrap_or(false),
+		Key::Char(']') if plain => with(app, id, |ui, v| {
+			if v.pages > 1 {
+				v.step_page(ui, 1);
+				true
+			} else {
+				false
+			}
+		})
+		.unwrap_or(false),
 		Key::Left | Key::Right if plain => {
 			let forward = key == Key::Right;
 			with(app, id, |ui, v| {
@@ -1556,6 +1707,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					&& !p.playing
 				{
 					p.step(forward);
+				} else if v.pages > 1 && !v.pannable() {
+					v.step_page(ui, if forward { 1 } else { -1 });
 				} else {
 					nudge(ui, v, Vec2::new(if forward { -NUDGE } else { NUDGE }, 0.0));
 				}
@@ -1565,6 +1718,10 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => {
 			with(app, id, |ui, v| {
+				if matches!(key, Key::PageUp | Key::PageDown) && v.pages > 1 && !v.pannable() {
+					v.step_page(ui, if key == Key::PageDown { 1 } else { -1 });
+					return;
+				}
 				let h = v.camera.as_ref().map_or_default(|c| c.view().h);
 				let dy = match key {
 					Key::Up => NUDGE,

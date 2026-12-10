@@ -37,10 +37,10 @@ pub struct Prompt {
 ///   `caps.embedded_context` and it is a UTF-8 file of at most 256 KiB, a
 ///   text `resource` `{uri, text, mimeType}`; else a `resource_link`
 ///   `{uri: "file://<abs>", name: <rel>}`.
-/// - Each existing absolute path to a `.png`, `.jpg`, `.jpeg`, `.gif` or
-///   `.webp` file — bare, backslash-escaped as Tern types dropped files, or
-///   quoted — and each attachment: an `image` when `caps.image`, else counted
-///   in [`Prompt::dropped`].
+/// - Each existing absolute path to an image file (`stencil_image::Format`) —
+///   bare, backslash-escaped as Tern types dropped files, or quoted — and each
+///   attachment: an `image` when `caps.image`, else counted in
+///   [`Prompt::dropped`].
 ///
 /// Paths that don't exist (or can't be read) are left as text only.
 pub fn build(
@@ -240,14 +240,8 @@ fn image_path(word: &str) -> Option<PathBuf> {
 
 /// The MIME type of an image path, by extension.
 fn image_mime(path: &Path) -> Option<&'static str> {
-	let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-	Some(match ext.as_str() {
-		"png" => "image/png",
-		"jpg" | "jpeg" => "image/jpeg",
-		"gif" => "image/gif",
-		"webp" => "image/webp",
-		_ => return None,
-	})
+	let ext = path.extension()?.to_str()?;
+	stencil_image::Format::from_extension(ext).map(stencil_image::Format::mime)
 }
 
 #[cfg(test)]

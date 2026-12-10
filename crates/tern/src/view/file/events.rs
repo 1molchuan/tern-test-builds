@@ -101,7 +101,16 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				tier.reason().map(Cow::into_owned)
 			};
 			d.restored = meta.restored;
-			let kind = if matches!(d.kind, Kind::Markdown | Kind::Vector | Kind::Model) {
+			let kind = if matches!(
+				d.kind,
+				Kind::Markdown
+					| Kind::Vector
+					| Kind::Model
+					| Kind::Document
+					| Kind::Markup
+					| Kind::Diagram
+					| Kind::Unsupported
+			) {
 				d.kind
 			} else {
 				Kind::Code
@@ -164,15 +173,29 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				if let Some(indent) = detected {
 					text.meta.indent = indent;
 				}
-				// A text model is told by its content: a PLY header makes
-				// any file one, a `.ply` without it is text.
-				if matches!(d.kind, Kind::Code | Kind::Model) {
+				// A text model, markup document, or text-based Card file is
+				// settled by its content: a PLY header makes any file a model,
+				// a `.ply` without it is text, and a markup file without a
+				// matching converter falls back to code.
+				if matches!(
+					d.kind,
+					Kind::Code | Kind::Model | Kind::Document | Kind::Markup | Kind::Unsupported
+				) {
 					let len = text.text.len();
 					let head = text
 						.text
 						.text(0..text.text.floor_char(len.min(stencil_editor::SNIFF_LEN)));
 					let kind = stencil_editor::sniff(&d.file.path, head.as_bytes());
-					if matches!(kind, Kind::Code | Kind::Model) && kind != d.kind {
+					if matches!(
+						kind,
+						Kind::Code
+							| Kind::Model
+							| Kind::Document
+							| Kind::Markup
+							| Kind::Unsupported
+							| Kind::Archive
+					) && kind != d.kind
+					{
 						d.kind = kind;
 						text.meta.kind = kind;
 					}
@@ -284,9 +307,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				let (_, buffer) = d.fetch.take().unwrap_or_default();
 				let head = &buffer[..buffer.len().min(stencil_editor::SNIFF_LEN)];
 				// The hub found it binary: content that sniffs as text
-				// (NULs past the window) still shows as hex.
+				// (NULs past the window) still shows as hex, except compressed
+				// markup (e.g. gzipped man pages) which MarkupView reads from
+				// bytes.
 				let kind = stencil_editor::sniff(&d.file.path, head);
-				d.kind = if kind.is_text() { Kind::Hex } else { kind };
+				d.kind = if kind.is_text() && kind != Kind::Markup {
+					Kind::Hex
+				} else {
+					kind
+				};
 				d.bytes = Some(Arc::from(buffer));
 				d.load = Load::Ready;
 			} else {
@@ -650,9 +679,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				},
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
-					// view; only images, models, Word documents and PDFs are
-					// read whole (to decode). Audio and video stream from disk
-					// while keeping `pages` for hex mode.
+					// view; only images, models, Word documents, PDFs, archives,
+					// slides and fonts are read whole (to decode). Audio and
+					// video stream from disk while keeping `pages` for hex mode.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
@@ -660,7 +689,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 							let kind = stencil_editor::sniff(&file.path, &head);
 							if matches!(
 								kind,
-								Kind::Image | Kind::Vector | Kind::Model | Kind::Document | Kind::Pdf
+								Kind::Image
+									| Kind::Vector
+									| Kind::Model
+									| Kind::Document
+									| Kind::Pdf
+									| Kind::Markup
+									| Kind::Archive
+									| Kind::Slides
+									| Kind::Font
 							) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {

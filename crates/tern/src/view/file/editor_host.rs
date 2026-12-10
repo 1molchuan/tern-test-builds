@@ -333,6 +333,11 @@ impl EditorHost for Tern {
 		Some(stencil_editor::VideoMut { ui, view: view.video_mut()? })
 	}
 
+	fn slides(&mut self, id: u64) -> Option<stencil_editor::SlidesMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(stencil_editor::SlidesMut { ui, view: view.slides_mut()? })
+	}
+
 	fn copy_image(&mut self, _id: u64, data: stencil_window::ClipboardData) {
 		self.system.set_clipboard(data);
 	}
@@ -340,5 +345,30 @@ impl EditorHost for Tern {
 	fn request_paste(&mut self, _id: u64) {
 		// The window reads the clipboard and pastes into the focused view.
 		self.input.paste = Some(crate::view::Paste::Text);
+	}
+
+	fn open_attachment(&mut self, id: u64, name: &str, bytes: Arc<[u8]>) {
+		#[cfg(native)]
+		{
+			let safe_name = Path::new(name)
+				.file_name()
+				.and_then(|n| n.to_str())
+				.filter(|n| !n.is_empty() && *n != "." && *n != "..")
+				.unwrap_or("attachment");
+			match LocalCopy::write(id, std::ffi::OsStr::new(safe_name), &bytes) {
+				Ok(copy) => {
+					let path = copy.path().to_path_buf();
+					self.files.attachments.push(copy);
+					open_from(self, Open::new(FileRef::local(path), Where::Tab), plugins::Origin::Link);
+				},
+				Err(error) => {
+					tracing::warn!(id, name, %error, "cannot write document attachment");
+				},
+			}
+		}
+		#[cfg(wasm)]
+		{
+			let _ = (id, name, bytes);
+		}
 	}
 }

@@ -1,7 +1,7 @@
 //! Word documents (`.docx`, Office Open XML `WordprocessingML`), read for the
 //! file view's read-only Document mode ([`DocxView`]).
 //!
-//! [`parse`] opens the package (a ZIP archive: [`stencil_mesh::zip`]),
+//! [`parse`] opens the package (a ZIP archive: [`stencil_archive::zip`]),
 //! follows its relationships to the main document part and writes its body
 //! as Markdown for the read-only renderer (`stencil-markdown-view`), with
 //! the pictures it shows read out of the package ([`Docx::media`]):
@@ -31,8 +31,9 @@ mod view;
 use std::{fmt::Write as _, sync::Arc};
 
 use quick_xml::{Reader, XmlVersion, events::Event};
+use stencil_archive::zip::Archive;
 use stencil_hash::HashMap;
-use stencil_mesh::{resolve, zip::Archive};
+use stencil_mesh::resolve;
 pub use view::DocxView;
 
 /// Most elements read from one part: past it the part is too large to show.
@@ -61,7 +62,7 @@ pub struct Docx {
 pub enum DocxError {
 	/// The file is no ZIP package, or a part of it could not be read.
 	#[error("{0}")]
-	Package(#[from] stencil_mesh::Error),
+	Package(#[from] stencil_archive::Error),
 	/// The package holds no main document part.
 	#[error("{}", stencil_i18n::tr!("data_docx.no_document"))]
 	NoDocument,

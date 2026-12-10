@@ -175,8 +175,24 @@ pub fn register(db: &Connection) -> rusqlite::Result<()> {
 /// The statement making `path` table `name` of the main schema through
 /// virtual table module `module`.
 pub fn create_sql(module: &str, name: &str, path: &Path) -> String {
+	create_sql_with(module, name, path, &[])
+}
+
+/// Like [`create_sql`], with extra `key='value'` module arguments.
+pub fn create_sql_with(module: &str, name: &str, path: &Path, options: &[(&str, &str)]) -> String {
 	let path = path.to_string_lossy().replace('\'', "''");
-	format!("CREATE VIRTUAL TABLE \"main\".{} USING {module}('{path}')", source::quote(name))
+	let mut sql =
+		format!("CREATE VIRTUAL TABLE \"main\".{} USING {module}('{path}'", source::quote(name));
+	for &(key, value) in options {
+		let value = value.replace('\'', "''");
+		sql.push_str(", ");
+		sql.push_str(key);
+		sql.push_str("='");
+		sql.push_str(&value);
+		sql.push('\'');
+	}
+	sql.push(')');
+	sql
 }
 
 /// Runs `create` (a [`create_sql`] statement) on `db` with `table` as the

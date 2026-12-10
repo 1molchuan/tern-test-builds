@@ -919,7 +919,7 @@ fn open_report(app: &mut Tern, id: u64) {
 		return;
 	};
 	let file = FileRef { host: hosts::host_of(id), path };
-	if opens(&file.path) {
+	if opens_file(&file, false) {
 		super::file::open_source(app, Open::new(file, Where::Tab));
 	} else {
 		super::file::open_from(app, Open::new(file, Where::Tab), crate::plugins::Origin::System);
@@ -927,11 +927,18 @@ fn open_report(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Whether a path is a Chrome/V8 CPU profile.
+/// Whether `path` names a profile by extension or compound suffix.
 pub fn opens(path: &std::path::Path) -> bool {
-	path
-		.extension()
-		.is_some_and(|ext| ext.eq_ignore_ascii_case("cpuprofile"))
+	crate::session::place::is_profile(path)
+}
+
+/// Whether `file` opens in a profiler block: by extension on any host, or by
+/// content-sniffing local `.json` profiles when no line jump was requested.
+pub fn opens_file(file: &FileRef, has_line: bool) -> bool {
+	if opens(&file.path) {
+		return true;
+	}
+	!has_line && file.host == hosts::LOCAL && crate::session::place::is_profile_file(&file.path)
 }
 
 /// Opens a profile beside the focused pane on its host.

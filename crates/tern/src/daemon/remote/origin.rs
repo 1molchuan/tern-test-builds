@@ -638,6 +638,9 @@ fn byte_range(value: &str) -> Option<(u64, Option<u64>)> {
 fn content_type(path: &str) -> &'static str {
 	let name = path.rsplit('/').next().unwrap_or(path);
 	let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+	if let Some(format) = stencil_image::Format::from_extension(ext) {
+		return format.mime();
+	}
 	match ext.to_ascii_lowercase().as_str() {
 		"html" | "htm" | "xhtml" => "text/html; charset=utf-8",
 		"js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
@@ -646,14 +649,8 @@ fn content_type(path: &str) -> &'static str {
 		"webmanifest" => "application/manifest+json",
 		"wasm" => "application/wasm",
 		"xml" => "application/xml",
-		"svg" => "image/svg+xml",
-		"png" => "image/png",
-		"jpg" | "jpeg" => "image/jpeg",
-		"gif" => "image/gif",
-		"webp" => "image/webp",
-		"avif" => "image/avif",
-		"ico" => "image/x-icon",
-		"bmp" => "image/bmp",
+		"svg" | "svgz" => "image/svg+xml",
+		"heic" | "heif" | "hif" => "image/heif",
 		"woff" => "font/woff",
 		"woff2" => "font/woff2",
 		"ttf" => "font/ttf",

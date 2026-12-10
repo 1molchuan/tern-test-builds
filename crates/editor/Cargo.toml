@@ -9,12 +9,17 @@ license.workspace = true
 
 [dependencies]
 stencil-hash.workspace = true
+brotli.workspace = true
 bytemuck.workspace = true
 memchr.workspace = true
-# The document view reads `.docx` parts (XML in a ZIP package, whose reader
-# `stencil-mesh` shares).
+miniz_oxide.workspace = true
+plist.workspace = true
+# The document view reads `.docx` parts (XML in a ZIP package via
+# `stencil-archive`).
 quick-xml.workspace = true
+skrifa.workspace = true
 smallvec.workspace = true
+stencil-archive.workspace = true
 stencil-av.workspace = true
 stencil-cache.workspace = true
 stencil-code.workspace = true
@@ -26,6 +31,7 @@ stencil-icons.workspace = true
 stencil-image.workspace = true
 # The clipboard image a still copies (`ClipboardData.image`).
 stencil-input.workspace = true
+stencil-diagram.workspace = true
 stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
 stencil-i18n.workspace = true
@@ -43,6 +49,7 @@ stencil-pdf-gfx.workspace = true
 # external view's page.
 stencil-platform.workspace = true
 stencil-os.workspace = true
+stencil-sshkey.workspace = true
 stencil-tex.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
@@ -52,6 +59,7 @@ stencil-webview.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
+x509-parser.workspace = true
 xutf.workspace = true
 
 [build-dependencies]

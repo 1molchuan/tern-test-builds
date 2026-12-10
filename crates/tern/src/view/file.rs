@@ -214,6 +214,9 @@ pub struct Files {
 	hold:         bool,
 	/// The events held back meanwhile, in order.
 	held:         Vec<FileEvent>,
+	/// Temporary copies written for document attachments opened in file blocks
+	/// ([`EditorHost::open_attachment`]), removed on drop.
+	attachments:  Vec<LocalCopy>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

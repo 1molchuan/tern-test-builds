@@ -211,6 +211,42 @@ pub enum ImageFormat {
 	Psd,
 	/// Radiance HDR.
 	Hdr,
+	/// HEIC / HEIF.
+	Heif,
+	/// JPEG 2000.
+	Jp2,
+	/// Windows cursor.
+	Cur,
+	/// Apple icon image.
+	Icns,
+	/// Windows animated cursor.
+	Ani,
+	/// PCX (`ZSoft` PC Paintbrush).
+	Pcx,
+	/// SGI RGB.
+	Sgi,
+	/// Sun Raster.
+	SunRas,
+	/// X11 Bitmap.
+	Xbm,
+	/// X11 Pixmap.
+	Xpm,
+	/// Wireless Bitmap.
+	Wbmp,
+	/// Camera RAW.
+	Raw,
+	/// Netpbm (PBM, PGM, PPM, PAM).
+	Netpbm,
+	/// PFM (Portable `FloatMap`).
+	Pfm,
+	/// QOI (Quite OK Image).
+	Qoi,
+	/// Farbfeld.
+	Farbfeld,
+	/// JPEG XL.
+	Jxl,
+	/// `OpenEXR`.
+	Exr,
 }
 
 impl ImageFormat {
@@ -232,6 +268,24 @@ impl ImageFormat {
 			Self::Avif => "AVIF",
 			Self::Psd => "PSD",
 			Self::Hdr => "HDR",
+			Self::Heif => "HEIF",
+			Self::Jp2 => "JPEG 2000",
+			Self::Cur => "CUR",
+			Self::Icns => "ICNS",
+			Self::Ani => "ANI",
+			Self::Pcx => "PCX",
+			Self::Sgi => "SGI",
+			Self::SunRas => "Sun Raster",
+			Self::Xbm => "XBM",
+			Self::Xpm => "XPM",
+			Self::Wbmp => "WBMP",
+			Self::Raw => "RAW",
+			Self::Netpbm => "Netpbm",
+			Self::Pfm => "PFM",
+			Self::Qoi => "QOI",
+			Self::Farbfeld => "Farbfeld",
+			Self::Jxl => "JPEG XL",
+			Self::Exr => "OpenEXR",
 		}
 	}
 
@@ -253,6 +307,24 @@ impl ImageFormat {
 			Self::Avif => "avif",
 			Self::Psd => "psd",
 			Self::Hdr => "hdr",
+			Self::Heif => "heic",
+			Self::Jp2 => "jp2",
+			Self::Cur => "cur",
+			Self::Icns => "icns",
+			Self::Ani => "ani",
+			Self::Pcx => "pcx",
+			Self::Sgi => "sgi",
+			Self::SunRas => "ras",
+			Self::Xbm => "xbm",
+			Self::Xpm => "xpm",
+			Self::Wbmp => "wbmp",
+			Self::Raw => "dng",
+			Self::Netpbm => "pnm",
+			Self::Pfm => "pfm",
+			Self::Qoi => "qoi",
+			Self::Farbfeld => "ff",
+			Self::Jxl => "jxl",
+			Self::Exr => "exr",
 		}
 	}
 }
@@ -352,6 +424,24 @@ pub fn image(bytes: &[u8]) -> Option<Image> {
 		stencil_image::Format::Avif => ImageFormat::Avif,
 		stencil_image::Format::Psd => ImageFormat::Psd,
 		stencil_image::Format::Hdr => ImageFormat::Hdr,
+		stencil_image::Format::Heif => ImageFormat::Heif,
+		stencil_image::Format::Jp2 => ImageFormat::Jp2,
+		stencil_image::Format::Cur => ImageFormat::Cur,
+		stencil_image::Format::Icns => ImageFormat::Icns,
+		stencil_image::Format::Ani => ImageFormat::Ani,
+		stencil_image::Format::Pcx => ImageFormat::Pcx,
+		stencil_image::Format::Sgi => ImageFormat::Sgi,
+		stencil_image::Format::SunRas => ImageFormat::SunRas,
+		stencil_image::Format::Xbm => ImageFormat::Xbm,
+		stencil_image::Format::Xpm => ImageFormat::Xpm,
+		stencil_image::Format::Wbmp => ImageFormat::Wbmp,
+		stencil_image::Format::Raw => ImageFormat::Raw,
+		stencil_image::Format::Netpbm => ImageFormat::Netpbm,
+		stencil_image::Format::Pfm => ImageFormat::Pfm,
+		stencil_image::Format::Qoi => ImageFormat::Qoi,
+		stencil_image::Format::Farbfeld => ImageFormat::Farbfeld,
+		stencil_image::Format::Jxl => ImageFormat::Jxl,
+		stencil_image::Format::Exr => ImageFormat::Exr,
 	};
 	Some(Image { format, width: info.width, height: info.height })
 }

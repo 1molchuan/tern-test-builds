@@ -68,60 +68,17 @@ pub fn parse(block: &[u8]) -> Exif {
 	};
 	let ifd0_at = tiff.u32(4);
 	let ifd0 = ifd0_at.map_or_default(|at| tiff.entries(at));
-	let exif = ifd0
+	let exif_entries = ifd0
 		.iter()
 		.find(|e| e.tag == tag::EXIF_IFD)
 		.and_then(|e| tiff.uint(e))
 		.map_or_default(|at| tiff.entries(at));
-	let find = |ifd: &[Entry], tag: u16| ifd.iter().find(|e| e.tag == tag).copied();
-	let text = |ifd: &[Entry], tag: u16| find(ifd, tag).and_then(|e| tiff.text(&e));
-	let rational = |ifd: &[Entry], tag: u16| find(ifd, tag).and_then(|e| tiff.rational(&e));
-	let uint = |ifd: &[Entry], tag: u16| find(ifd, tag).and_then(|e| tiff.uint(&e));
-
-	let orientation = uint(&ifd0, tag::ORIENTATION)
-		.and_then(|v| u16::try_from(v).ok())
-		.and_then(Orientation::from_exif);
-	let density = rational(&ifd0, tag::X_RESOLUTION).and_then(|dots| {
-		let per_inch = match uint(&ifd0, tag::RESOLUTION_UNIT).unwrap_or(2) {
-			2 => dots,
-			3 => dots * 2.54,
-			_ => return None,
-		};
-		(per_inch > 0.0).then_some(per_inch as f32)
-	});
-
-	let mut fields = Vec::new();
-	if let Some(camera) = camera(text(&ifd0, tag::MAKE), text(&ifd0, tag::MODEL)) {
-		fields.push(("Camera", camera));
-	}
-	if let Some(lens) = text(&exif, tag::LENS_MODEL) {
-		fields.push(("Lens", lens));
-	}
-	if let Some(taken) = text(&exif, tag::DATE_TIME_ORIGINAL).and_then(|d| date(&d)) {
-		let zone = text(&exif, tag::OFFSET_TIME_ORIGINAL);
-		fields.push(("Taken", zone.map_or_else(|| taken.clone(), |zone| format!("{taken} {zone}"))));
-	} else if let Some(modified) = text(&ifd0, tag::DATE_TIME).and_then(|d| date(&d)) {
-		fields.push(("Date", modified));
-	}
-	if let Some(seconds) = rational(&exif, tag::EXPOSURE_TIME).filter(|&t| t > 0.0) {
-		fields.push(("Exposure", exposure(seconds)));
-	}
-	if let Some(f) = rational(&exif, tag::F_NUMBER).filter(|&f| f > 0.0) {
-		fields.push(("Aperture", format!("ƒ/{}", decimal(f))));
-	}
-	if let Some(iso) = uint(&exif, tag::ISO).filter(|&iso| iso > 0) {
-		fields.push(("ISO", iso.to_string()));
-	}
-	if let Some(mm) = rational(&exif, tag::FOCAL_LENGTH).filter(|&mm| mm > 0.0) {
-		let value = match uint(&exif, tag::FOCAL_LENGTH_35MM).filter(|&e| e > 0) {
-			Some(equivalent) => format!("{} mm ({equivalent} mm equiv.)", decimal(mm)),
-			None => format!("{} mm", decimal(mm)),
-		};
-		fields.push(("Focal length", value));
-	}
+	let mut out = extract_exif(Some(&tiff), &ifd0, Some(&tiff), &exif_entries);
+	let uint =
+		|ifd: &[Entry], tag: u16| ifd.iter().find(|e| e.tag == tag).and_then(|e| tiff.uint(e));
 	// IFD1 follows IFD0's entries; a JPEG thumbnail (compression 6, or
 	// unstated) is an offset and a length.
-	let thumbnail = ifd0_at
+	out.thumbnail = ifd0_at
 		.and_then(|at| {
 			let count = usize::from(tiff.u16(at as usize)?);
 			let next = (at as usize).checked_add(2 + count * 12)?;
@@ -138,7 +95,111 @@ pub fn parse(block: &[u8]) -> Exif {
 			let end = start.checked_add(uint(&ifd1, tag::JPEG_LENGTH)? as usize)?;
 			(start < end && end <= data.len()).then(|| prefix + start..prefix + end)
 		});
-	Exif { orientation, density, fields, thumbnail }
+	out
+}
+
+/// Reads EXIF fields from a TIFF-structured file whose magic differs from
+/// `II*\0`/`MM\0*` (such as Olympus ORF or Panasonic RW2).
+pub fn parse_tiff(data: &[u8], little: bool) -> Exif {
+	let tiff = Tiff::with_order(data, little);
+	let ifd0 = tiff.u32(4).map_or_default(|at| tiff.entries(at));
+	let exif_entries = ifd0
+		.iter()
+		.find(|e| e.tag == tag::EXIF_IFD)
+		.and_then(|e| tiff.uint(e))
+		.map_or_default(|at| tiff.entries(at));
+	extract_exif(Some(&tiff), &ifd0, Some(&tiff), &exif_entries)
+}
+
+/// Reads EXIF fields when IFD0 (`CMT1`) and the Exif sub-IFD (`CMT2`) live in
+/// separate TIFF blocks, as in Canon CR3.
+pub fn parse_split(ifd0_block: Option<&[u8]>, exif_block: Option<&[u8]>) -> Exif {
+	let ifd0_tiff = ifd0_block.and_then(Tiff::new);
+	let ifd0 = ifd0_tiff
+		.as_ref()
+		.and_then(|t| t.u32(4).map(|at| t.entries(at)))
+		.unwrap_or_default();
+	let exif_tiff = exif_block.and_then(Tiff::new);
+	if let Some(exif_t) = exif_tiff.as_ref() {
+		let exif_entries = exif_t.u32(4).map_or_default(|at| exif_t.entries(at));
+		extract_exif(ifd0_tiff.as_ref(), &ifd0, Some(exif_t), &exif_entries)
+	} else {
+		let exif_entries = ifd0_tiff
+			.as_ref()
+			.and_then(|t| {
+				ifd0
+					.iter()
+					.find(|e| e.tag == tag::EXIF_IFD)
+					.and_then(|e| t.uint(e))
+					.map(|at| t.entries(at))
+			})
+			.unwrap_or_default();
+		extract_exif(ifd0_tiff.as_ref(), &ifd0, ifd0_tiff.as_ref(), &exif_entries)
+	}
+}
+
+/// Extracts orientation, density and display fields from IFD0 and the Exif
+/// sub-IFD (which may belong to separate TIFF blocks).
+fn extract_exif(
+	ifd0_tiff: Option<&Tiff<'_>>,
+	ifd0: &[Entry],
+	exif_tiff: Option<&Tiff<'_>>,
+	exif: &[Entry],
+) -> Exif {
+	let find = |ifd: &[Entry], tag: u16| ifd.iter().find(|e| e.tag == tag).copied();
+	let text = |tiff: Option<&Tiff<'_>>, ifd: &[Entry], tag: u16| {
+		tiff.and_then(|t| find(ifd, tag).and_then(|e| t.text(&e)))
+	};
+	let rational = |tiff: Option<&Tiff<'_>>, ifd: &[Entry], tag: u16| {
+		tiff.and_then(|t| find(ifd, tag).and_then(|e| t.rational(&e)))
+	};
+	let uint = |tiff: Option<&Tiff<'_>>, ifd: &[Entry], tag: u16| {
+		tiff.and_then(|t| find(ifd, tag).and_then(|e| t.uint(&e)))
+	};
+
+	let orientation = uint(ifd0_tiff, ifd0, tag::ORIENTATION)
+		.and_then(|v| u16::try_from(v).ok())
+		.and_then(Orientation::from_exif);
+	let density = rational(ifd0_tiff, ifd0, tag::X_RESOLUTION).and_then(|dots| {
+		let per_inch = match uint(ifd0_tiff, ifd0, tag::RESOLUTION_UNIT).unwrap_or(2) {
+			2 => dots,
+			3 => dots * 2.54,
+			_ => return None,
+		};
+		(per_inch > 0.0).then_some(per_inch as f32)
+	});
+
+	let mut fields = Vec::new();
+	if let Some(camera) = camera(text(ifd0_tiff, ifd0, tag::MAKE), text(ifd0_tiff, ifd0, tag::MODEL))
+	{
+		fields.push(("Camera", camera));
+	}
+	if let Some(lens) = text(exif_tiff, exif, tag::LENS_MODEL) {
+		fields.push(("Lens", lens));
+	}
+	if let Some(taken) = text(exif_tiff, exif, tag::DATE_TIME_ORIGINAL).and_then(|d| date(&d)) {
+		let zone = text(exif_tiff, exif, tag::OFFSET_TIME_ORIGINAL);
+		fields.push(("Taken", zone.map_or_else(|| taken.clone(), |zone| format!("{taken} {zone}"))));
+	} else if let Some(modified) = text(ifd0_tiff, ifd0, tag::DATE_TIME).and_then(|d| date(&d)) {
+		fields.push(("Date", modified));
+	}
+	if let Some(seconds) = rational(exif_tiff, exif, tag::EXPOSURE_TIME).filter(|&t| t > 0.0) {
+		fields.push(("Exposure", exposure(seconds)));
+	}
+	if let Some(f) = rational(exif_tiff, exif, tag::F_NUMBER).filter(|&f| f > 0.0) {
+		fields.push(("Aperture", format!("ƒ/{}", decimal(f))));
+	}
+	if let Some(iso) = uint(exif_tiff, exif, tag::ISO).filter(|&iso| iso > 0) {
+		fields.push(("ISO", iso.to_string()));
+	}
+	if let Some(mm) = rational(exif_tiff, exif, tag::FOCAL_LENGTH).filter(|&mm| mm > 0.0) {
+		let value = match uint(exif_tiff, exif, tag::FOCAL_LENGTH_35MM).filter(|&e| e > 0) {
+			Some(equivalent) => format!("{} mm ({equivalent} mm equiv.)", decimal(mm)),
+			None => format!("{} mm", decimal(mm)),
+		};
+		fields.push(("Focal length", value));
+	}
+	Exif { orientation, density, fields, thumbnail: None }
 }
 
 /// "Make Model", or just the model when it already names the make.
@@ -224,6 +285,12 @@ impl<'a> Tiff<'a> {
 		Some(Self { data, little })
 	}
 
+	/// A TIFF reader over `data` with a caller-supplied byte order (for RAW
+	/// variants such as ORF and RW2 that use custom magic bytes).
+	pub(crate) const fn with_order(data: &'a [u8], little: bool) -> Self {
+		Self { data, little }
+	}
+
 	fn bytes<const N: usize>(&self, at: usize) -> Option<[u8; N]> {
 		self.data.get(at..)?.first_chunk().copied()
 	}
@@ -266,13 +333,28 @@ impl<'a> Tiff<'a> {
 			.collect()
 	}
 
+	/// The offset of the next IFD after the one at `offset`, or `None` when
+	/// it is zero or past the end of the file.
+	pub(crate) fn next_ifd(&self, offset: u32) -> Option<u32> {
+		let at = offset as usize;
+		let count = usize::from(self.u16(at)?);
+		let next_pos = at.checked_add(2)?.checked_add(count.checked_mul(12)?)?;
+		self.u32(next_pos).filter(|&next| next != 0)
+	}
+
+	/// The raw byte slice of `entry`'s value, when it lies within the data.
+	pub(crate) fn slice(&self, entry: &Entry) -> Option<&'a [u8]> {
+		let range = self.value(entry)?;
+		self.data.get(range)
+	}
+
 	/// Where the value bytes of `entry` sit: inline when they fit in 4 bytes,
 	/// else at the offset stored there. `None` when they overrun the data.
 	pub(crate) fn value(&self, entry: &Entry) -> Option<std::ops::Range<usize>> {
 		let size: usize = match entry.kind {
 			1 | 2 | 6 | 7 => 1,
 			3 | 8 => 2,
-			4 | 9 | 11 => 4,
+			4 | 9 | 11 | 13 => 4,
 			5 | 10 | 12 => 8,
 			_ => return None,
 		};
@@ -293,7 +375,7 @@ impl<'a> Tiff<'a> {
 		}
 		match entry.kind {
 			3 => self.u16(entry.at).map(u32::from),
-			4 => self.u32(entry.at),
+			4 | 13 => self.u32(entry.at),
 			_ => None,
 		}
 	}

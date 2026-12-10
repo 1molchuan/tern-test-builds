@@ -303,7 +303,11 @@ impl work::Task for Prepare {
 /// a binary's bytes shared.
 fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 	let cut = (bytes.len() as u64) < size;
-	if matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector) {
+	let text_bytes =
+		kind != Kind::Markup || !bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)].contains(&0);
+	if matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram)
+		&& text_bytes
+	{
 		// A cut text ends at its last whole line: never inside a
 		// character, so the encoding reads as the file's.
 		let end = if cut {
@@ -768,7 +772,8 @@ fn show_row(
 /// window holds for it, with its git versions; anything else as the
 /// force-click peek reads it.
 fn load_row(app: &mut Tern, n: u64, file: &FileRef, kind: Kind) {
-	let text = matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector);
+	let text =
+		matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram);
 	if !(text && file::hold_peek(app, Some(file))) {
 		load(app, n, file);
 	}
@@ -961,11 +966,16 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		| Kind::Model
 		| Kind::Unsupported
 		| Kind::Document
-		| Kind::Pdf => {
+		| Kind::Pdf
+		| Kind::Archive
+		| Kind::Slides
+		| Kind::Font => {
 			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
 		},
 		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
-		Kind::Code | Kind::Markdown | Kind::Vector => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
+		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram => {
+			file::fetch_peek(app, n, file, 0..TEXT_BYTES)
+		},
 	}
 }
 
@@ -1006,6 +1016,9 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 				| Kind::Unsupported
 				| Kind::Document
 				| Kind::Pdf
+				| Kind::Archive
+				| Kind::Slides
+				| Kind::Font
 		) {
 		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
 		status(app, Load::Ready, Some(reason));
@@ -1132,7 +1145,7 @@ fn present_text(
 	let settings = &app.session.settings;
 	let scale = app.ui.scale;
 	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
-	let prose = kind == Kind::Markdown
+	let prose = matches!(kind, Kind::Markdown | Kind::Markup)
 		|| meta
 			.path
 			.rsplit_once('.')

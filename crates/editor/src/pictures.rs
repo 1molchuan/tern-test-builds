@@ -206,14 +206,22 @@ impl work::Task for DecodeTask {
 fn decode(bytes: &[u8], name: &str, fonts: &SvgFonts) -> Result<Decoded, String> {
 	let _span = tracing::debug_span!("decode_picture", bytes = bytes.len()).entered();
 	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
-	if let Some(format) = stencil_image::Format::sniff(bytes) {
+	let path = name.split(['?', '#']).next().unwrap_or(name);
+	let format = stencil_image::Format::sniff(bytes).or_else(|| {
+		std::path::Path::new(path)
+			.extension()
+			.and_then(|e| e.to_str())
+			.and_then(stencil_image::Format::from_extension)
+			.filter(|f| f.extension_only())
+	});
+	if let Some(format) = format {
 		let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
 		let density = if name.contains("@2x.") {
 			2.0
 		} else if name.contains("@3x.") {
 			3.0
 		} else {
-			stencil_image::info(bytes)
+			stencil_image::read_info(format, bytes)
 				.ok()
 				.and_then(|i| i.density)
 				.unwrap_or(1.0)

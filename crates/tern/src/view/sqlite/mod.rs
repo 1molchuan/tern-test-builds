@@ -2991,7 +2991,8 @@ fn database_exts(settings: &SqliteSettings) -> Vec<String> {
 /// ([`stencil_db::format`]).
 fn table_formats() -> impl Iterator<Item = &'static stencil_db::format::Format> {
 	stencil_db::format::FORMATS
-		.into_iter()
+		.iter()
+		.copied()
 		.filter(|f| f.table().is_some())
 }
 
