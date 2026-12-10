@@ -230,8 +230,8 @@
 	}
 }
 
-/* centered on the first text line, never above it: the line clips (the fold) */
-[data-role='omp.composer.mode'] {
+/* The draft's input mode is a badge; the session mode in the bar is plain text. */
+:where([data-role='omp.composer.line']) > [data-role='omp.composer.mode'] {
 	flex: none;
 	gap: 4px;
 	height: 20px;
@@ -506,6 +506,14 @@
 	gap: 6px;
 	min-height: 24px;
 	margin: 0 -6px -4px;
+}
+.sf-row[data-role='omp.composer.bar'] > [data-role='omp.composer.mode'] {
+	align-self: stretch;
+	font: 12px/1 var(--sans);
+	color: var(--t3);
+	&:hover {
+		color: var(--t1);
+	}
 }
 /* short of room, items go whole (bar.rs): the folder, tok/s, the effort chip
    (its glyph then leads the model chip), the usage. `.sf-measure` is the
@@ -1364,6 +1372,7 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.mode'],
 		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],
@@ -1421,6 +1430,7 @@
 	> :is(
 		[data-role='omp.composer.model'],
 		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.mode'],
 		[data-role='omp.composer.rate'],
 		[data-role='omp.composer.extras'],
 		[data-role='omp.composer.send'],

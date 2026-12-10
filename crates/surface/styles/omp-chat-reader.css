@@ -1309,7 +1309,7 @@
 	color: var(--t3);
 }
 /* the mode chip centers on the composer's 22px line, not the pane's */
-.sf-chat-reader [data-role='omp.composer.mode'] {
+.sf-chat-reader [data-role='omp.composer.line'] > [data-role='omp.composer.mode'] {
 	margin-top: 1px;
 }
 /* the tail wraps under the text as a toolbar: thinking chip left, send/stop right */

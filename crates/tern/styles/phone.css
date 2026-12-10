@@ -217,6 +217,7 @@ html.tn-phone {
 		> :is(
 			[data-role='omp.composer.model'],
 			[data-role='omp.composer.effort'],
+			[data-role='omp.composer.mode'],
 			[data-role='omp.composer.rate'],
 			[data-role='omp.composer.extras'],
 			[data-role='omp.composer.send'],
