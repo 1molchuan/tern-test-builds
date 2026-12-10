@@ -334,6 +334,7 @@ fn an_older_build_is_never_installed() {
 	let (_tmp, root) = managed();
 	let bytes = build(1, 2048);
 	stub.publish("18.10.0", &bytes, None);
+	stub.publish_version("18.10.0", &bytes);
 	check_once(&root, &stub).expect("install");
 	for older in ["18.9.9", "18.10.0-rc.1", "18.10.0"] {
 		stub.publish(older, &build(2, 2048), None);
@@ -342,6 +343,27 @@ fn an_older_build_is_never_installed() {
 	}
 	assert_eq!(stub.count("/files/omp"), 1);
 	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.10.0"));
+}
+
+#[test]
+fn a_yanked_build_gives_way_to_the_newest_even_when_older() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	stub.publish("99.99.99", &build(1, 2048), None);
+	check_once(&root, &stub).expect("install");
+
+	// The build service took 99.99.99 back: `versions/99.99.99` is gone.
+	let current = build(2, 2048);
+	stub.publish("19.4.10", &current, None);
+	check_once(&root, &stub).expect("replace");
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), current);
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("19.4.10"));
+	assert_eq!(stub.count(&version_path("99.99.99")), 1);
+
+	// Once it runs the newest, checks ask about nothing else.
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count(&version_path("99.99.99")), 1);
+	assert_eq!(stub.count(&version_path("19.4.10")), 0);
 }
 
 #[test]
@@ -1439,7 +1461,13 @@ fn abkit_installs_a_newer_build_unpacked_and_linked() {
 fn abkit_is_never_downgraded() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed_abkit();
-	publish_abkit(&stub, "0.2.0", &engine_build("0.2.0"));
+	let installed = engine_build("0.2.0");
+	publish_abkit(&stub, "0.2.0", &installed);
+	stub.route(
+		&format!("/api/products/abkit/versions/0.2.0/{}", update::target()),
+		200,
+		answer("0.2.0", &installed, &format!("{}/files/abkit-0.2.0", stub.base), ""),
+	);
 	check_once(&root, &stub).expect("install");
 	publish_abkit(&stub, "0.1.9", &engine_build("0.1.9"));
 	check_once(&root, &stub).expect("check");

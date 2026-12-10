@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### omp & agent chats
+
+- An omp Tern keeps up to date no longer stays on a release the build service withdrew: the next update check puts back the current one, even though the withdrawn one carried a higher version number
+
 #### iOS & Android
 
 - omp's background jobs line up over the folded composer instead of hanging in midair from a working row that isn't there

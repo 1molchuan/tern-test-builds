@@ -44,9 +44,11 @@
 //! The [`Manager`] thread asks `GET /api/products/omp/latest/{target}?
 //! channel=stable&from_version=<installed>` (omp is public: no token) at the
 //! updater's cadence ([`update::CHECK_EVERY`]) once Tern manages omp, and
-//! installs a newer version only, never an older one: from the answer's
-//! `file` patch when the installed executable is the patch's base (by
-//! SHA-256; the patch and the result are checked against their sizes and
+//! installs a newer version only, never an older one unless the installed
+//! one was yanked (`versions/{installed}` answers `404 no_build`, [`yanked`]):
+//! a build the service took back is replaced by its newest. It installs from
+//! the answer's `file` patch when the installed executable is the patch's base
+//! (by SHA-256; the patch and the result are checked against their sizes and
 //! SHA-256s), else, on any problem with the patch, the whole file, checked
 //! the same way. `404 no_build` (nothing published for the target yet) is a
 //! state of its own, not a failure. An answer without a patch that says one
@@ -885,6 +887,15 @@ fn published(
 		return Ok(None);
 	}
 	ask(tool, base, &format!("{base}/api/products/{}/versions/{version}/{target}", tool.name), &[])
+}
+
+/// Whether the build service took `version` of `tool` back: it answers
+/// `404 no_build` for this target. An installed build it took back (a bad
+/// or forged release, yanked) gives way to the newest build even though
+/// that is older. A version that can't be asked about, or no clear answer,
+/// says no: the installed build stays.
+fn yanked(tool: &Tool, base: &str, version: &str) -> bool {
+	plain(version) && matches!(published(tool, base, update::target(), version), Ok(None))
 }
 
 /// `GET url` with `query` (each value percent-encoded: a version's `+`
@@ -1994,7 +2005,11 @@ fn check(
 		held.is_none()
 			&& installed
 				.as_ref()
-				.is_none_or(|i| compare_versions(&offer.version, &i.version) == Ordering::Greater)
+				.is_none_or(|i| match compare_versions(&offer.version, &i.version) {
+					Ordering::Greater => true,
+					Ordering::Equal => false,
+					Ordering::Less => yanked(root.tool, base, &i.version),
+				})
 	});
 	let running = (outside.running)();
 	// A newer version without its patch yet, one coming: ask again soon
