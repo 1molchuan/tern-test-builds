@@ -342,6 +342,22 @@ impl EditorHost for Tern {
 		self.system.set_clipboard(data);
 	}
 
+	fn run_script(&mut self, id: u64, script: &str, command: &str, cwd: &Path) {
+		super::data::run_script(self, id, script, command, cwd);
+	}
+
+	fn run_command(&mut self, id: u64, command: &str, cwd: &Path) {
+		super::data::run_command(self, id, command, cwd);
+	}
+
+	fn open_beside(&mut self, id: u64, path: &Path, key: &[String]) {
+		super::data::open_beside(self, id, path, key);
+	}
+
+	fn open_url(&mut self, url: &str) {
+		self.system.open_url(url.to_owned());
+	}
+
 	fn request_paste(&mut self, _id: u64) {
 		// The window reads the clipboard and pastes into the focused view.
 		self.input.paste = Some(crate::view::Paste::Text);

@@ -286,6 +286,9 @@ impl FileView {
 			if self.mode == Mode::Document && self.fed.doc_seen != Some(doc.version) {
 				self.show_document_text(ui, doc);
 			}
+			self.tick_data(ui, Some(doc));
+		} else {
+			self.tick_data(ui, None);
 		}
 		more |= media::tick(ui, &mut [&mut self.views.media], now);
 		if let Some(hex) = self.views.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
@@ -429,9 +432,14 @@ impl FileView {
 			// A text viewed as hex: the pill switches back to its text.
 			spec.modes = match self.kind {
 				Kind::Code => &[Mode::Hex, Mode::Text],
-				Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram => {
-					&[Mode::Hex, Mode::Source]
-				},
+				Kind::Markdown
+				| Kind::Vector
+				| Kind::Markup
+				| Kind::Diagram
+				| Kind::Data
+				| Kind::Manifest
+				| Kind::Lockfile
+				| Kind::Tasks => &[Mode::Hex, Mode::Source],
 				_ => &[],
 			};
 		}
@@ -483,7 +491,8 @@ impl FileView {
 				// A thumb reads words: Preview | Source, Picture | Source.
 				seg.option(mode.name(), touch_label(spec.kind, mode))
 			} else {
-				seg.icon_option(mode.name(), mode_icon(mode), mode_title(&mode_label(mode), &keys))
+				let title = mode_title(&mode_label(spec.kind, mode), &keys);
+				seg.icon_option(mode.name(), mode_icon(spec.kind, mode), title)
 			};
 		}
 		let handle = seg.mount(ui, self.head.modes);
@@ -502,14 +511,14 @@ impl FileView {
 			return;
 		};
 		let id = self.id;
-		let label = show_mode_label(next);
+		let label = show_mode_label(spec.kind, next);
 		let title = mode_title(&label, keys);
 		let r = ui!(ui, self.head.mode_t =>
 			<button class="icon-btn" title={title} aria-label={label}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.mode(id, next)}/>
 		);
-		Component::<A>::mount(mode_icon(next), ui, r.root);
+		Component::<A>::mount(mode_icon(spec.kind, next), ui, r.root);
 	}
 
 	/// Syncs the card (skeleton, failure, metadata) and the load hairline.

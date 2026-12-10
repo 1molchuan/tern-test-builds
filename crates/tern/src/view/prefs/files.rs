@@ -138,6 +138,14 @@ fn reading(app: &mut Tern) {
 		|s| s.files.wrap_prose,
 		|s, v| s.files.wrap_prose = v,
 	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.online"),
+		&stencil_i18n::tr!("prefs.files.online_hint"),
+		|s| s.files.online,
+		|s, v| s.files.online = v,
+	);
 }
 
 /// Saving: auto-save and its delay.

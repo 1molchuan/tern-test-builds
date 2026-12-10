@@ -38,6 +38,11 @@ impl FileView {
 					pdf.open_find(ui);
 				}
 			},
+			Mode::Outline | Mode::Form | Mode::Packages => {
+				if let Some(data) = self.views.data.as_mut() {
+					data.open_find(ui);
+				}
+			},
 			_ => {},
 		}
 	}
@@ -276,6 +281,7 @@ impl FileView {
 				let name = self.shown_path();
 				self.ensure_archive(ui).show(ui, &bytes, &name);
 			},
+			Mode::Outline | Mode::Form | Mode::Packages => self.show_data(ui, doc),
 			_ => {},
 		}
 		if let Some(compare) = self.views.compare.as_mut() {
@@ -359,6 +365,7 @@ impl FileView {
 				let name = self.shown_path();
 				self.ensure_video(ui).show_bytes(ui, bytes, &name);
 			},
+			Mode::Outline if self.kind == Kind::BinaryData => self.show_data_bytes(ui, bytes),
 			Mode::Hex if !same(&self.fed.hex_bytes) => {
 				self.fed.hex_bytes = Some(Arc::clone(bytes));
 				self.fed.hex_source = None;
@@ -497,6 +504,9 @@ impl FileView {
 		if let Some(table) = &self.views.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch.on);
 		}
+		if let Some(data) = &self.views.data {
+			ui.toggle_class(data.root(), "ed-off", !data::data_mode(self.mode));
+		}
 		self.views.media.reveal(ui, self.media_shown());
 		self.sync_facts_info_btn(ui);
 		ui.toggle_class(self.root, "split", svg_split || diagram_split);
@@ -522,7 +532,10 @@ impl FileView {
 			| Mode::Diagram
 			| Mode::Font
 			| Mode::Audio
-			| Mode::Video => Shown::None,
+			| Mode::Video
+			| Mode::Outline
+			| Mode::Form
+			| Mode::Packages => Shown::None,
 		}
 	}
 
@@ -546,6 +559,12 @@ impl FileView {
 				.nth(col as usize)
 				.map_or(text.len(), |(i, _)| i);
 			md.goto(ui, doc, doc.text.line_to_byte(line) + at);
+			return;
+		}
+		if data::data_mode(self.mode)
+			&& let Some(data) = self.views.data.as_mut()
+		{
+			data.reveal(ui, offset_at(&doc.text, line, col));
 			return;
 		}
 		if let Some(code) = self.views.code.as_mut().filter(|_| self.mode.is_text()) {
@@ -671,6 +690,7 @@ impl FileView {
 		if let Some(table) = self.views.csv.take() {
 			table.unmount(ui);
 		}
+		self.reset_data(ui);
 		let media = MediaView::new(self.frame.body, self.head.tools, self.id).without_external_card();
 		std::mem::replace(&mut self.views.media, media).unmount(ui);
 		// Views mounted next show as the mode says.
@@ -814,6 +834,9 @@ impl FileView {
 			Mode::Font => self.views.font.as_ref().map(FontView::root),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::root),
 			Mode::Video => self.views.video.as_ref().map(VideoView::root),
+			Mode::Outline | Mode::Form | Mode::Packages => {
+				self.views.data.as_ref().map(crate::data::DataView::root)
+			},
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
 		};
 		shown.is_some_and(within)
@@ -895,6 +918,11 @@ impl FileView {
 			Mode::Video => {
 				if let Some(video) = self.views.video.as_ref() {
 					video.focus(ui);
+				}
+			},
+			Mode::Outline | Mode::Form | Mode::Packages => {
+				if let Some(data) = self.views.data.as_ref() {
+					data.focus(ui);
 				}
 			},
 			Mode::External | Mode::Card | Mode::Table => ui.focus(self.root),
@@ -995,8 +1023,11 @@ impl FileView {
 				let (at, y) = code.source_anchor(doc);
 				(at, y, Some(code.selections().primary()))
 			}),
+			// The data view's selection: the caret lands on its entry.
+			(from, _) if data::data_mode(from) => self.data_anchor(ui),
 			_ => None,
 		};
+		self.data.jump = None;
 		let carded = |m: Mode| matches!(m, Mode::External | Mode::Card);
 		let card = carded(self.mode) || carded(mode);
 		// A finger's keyboard is the user's to raise: the new view takes it

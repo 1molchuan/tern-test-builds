@@ -1,0 +1,7 @@
+# package.json opens as its form: name, version and description, badges, the
+# scripts, the dependency tabs with ranges and locked versions from bun.lock
+# (offline: no latest versions), and the remaining fields.
+size 1280 800
+ready
+file open data/web/package.json tab
+shot file-data-package

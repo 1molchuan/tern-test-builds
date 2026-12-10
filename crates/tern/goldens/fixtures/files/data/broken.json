@@ -1,0 +1,10 @@
+{
+  "name": "relay",
+  "port": 8080,
+  "hosts": ["alpha", "beta"],
+  "limits": {
+    "connections": 512,
+    "timeout": ,
+    "retries": 3
+  }
+}

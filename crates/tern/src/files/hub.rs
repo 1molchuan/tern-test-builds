@@ -1706,8 +1706,14 @@ impl State {
 		let loaded = match result {
 			Ok(loaded) => loaded,
 			Err(error) => {
-				tracing::warn!(id = handle, path = %entry.path.display(), error = %error,
-					"cannot load file");
+				// A binary is no text to hold: the routine answer that sends
+				// its windows to its bytes (images, binary data, hex).
+				if matches!(error, Error::Binary(_)) {
+					tracing::debug!(id = handle, path = %entry.path.display(), "binary file: no text");
+				} else {
+					tracing::warn!(id = handle, path = %entry.path.display(), error = %error,
+						"cannot load file");
+				}
 				self.forget(handle);
 				for waiter in waiters {
 					self.send(waiter.conn, Reply::Failed { id: waiter.id, error: error.clone() });

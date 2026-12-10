@@ -11,6 +11,8 @@ license.workspace = true
 stencil-hash.workspace = true
 brotli.workspace = true
 bytemuck.workspace = true
+# The data views' background results (lockfile reads, registry answers).
+flume.workspace = true
 memchr.workspace = true
 miniz_oxide.workspace = true
 plist.workspace = true
@@ -18,12 +20,16 @@ plist.workspace = true
 # `stencil-archive`).
 quick-xml.workspace = true
 skrifa.workspace = true
+# The outline copies and pastes values as JSON (schema instances too).
+serde_json.workspace = true
 smallvec.workspace = true
 stencil-archive.workspace = true
 stencil-av.workspace = true
 stencil-cache.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true
+stencil-data.workspace = true
+stencil-deps.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-gfx.workspace = true
@@ -67,7 +73,6 @@ stencil-cfg.workspace = true
 
 [dev-dependencies]
 gif.workspace = true
-serde_json.workspace = true
 stencil-theme-geist.workspace = true
 
 [lints]

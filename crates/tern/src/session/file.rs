@@ -566,11 +566,17 @@ impl FileBlock {
 			Kind::Diagram => FileGlyph::Diagram,
 			Kind::Slides => FileGlyph::Slides,
 			Kind::Font => FileGlyph::Font,
+			Kind::BinaryData => FileGlyph::Data,
 			Kind::External => match ext {
 				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
 				_ => FileGlyph::Video,
 			},
-			Kind::Unsupported | Kind::Code => {
+			Kind::Unsupported
+			| Kind::Code
+			| Kind::Data
+			| Kind::Manifest
+			| Kind::Lockfile
+			| Kind::Tasks => {
 				use stencil_files::kind::FileKind;
 				match FileKind::of(self.file.name().as_bytes(), false, false) {
 					FileKind::Code => match ext {
@@ -594,6 +600,12 @@ impl FileBlock {
 					// A model's name on content that is not one.
 					FileKind::Folder | FileKind::Model | FileKind::Other if self.kind == Kind::Code => {
 						FileGlyph::Text
+					},
+					// Structured data under a name of no known type.
+					FileKind::Folder | FileKind::Model | FileKind::Other
+						if self.kind != Kind::Unsupported =>
+					{
+						FileGlyph::Data
 					},
 					FileKind::Folder | FileKind::Model | FileKind::Other => FileGlyph::Other,
 				}

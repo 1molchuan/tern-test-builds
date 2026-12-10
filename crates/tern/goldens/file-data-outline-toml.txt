@@ -1,0 +1,8 @@
+# A TOML file as its outline: tables fold, comments sit above and beside their
+# entries, values show as their types (numbers, a switch, a list's chips), the
+# inline table as a summary and the array of tables as a table.
+size 1280 800
+ready
+file open data/config.toml tab
+file mode outline
+shot file-data-outline-toml

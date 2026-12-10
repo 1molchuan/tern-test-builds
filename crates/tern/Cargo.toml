@@ -40,6 +40,8 @@ stencil-canvas.workspace = true
 stencil-chrome.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true
+# Structured data files: the key paths a block opened beside is revealed at.
+stencil-data.workspace = true
 stencil-diff.workspace = true
 stencil-disasm.workspace = true
 stencil-editor.workspace = true

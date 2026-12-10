@@ -582,10 +582,24 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			.is_some_and(|id| super::session_link::shows(app, id)),
 		#[cfg(not(desktop))]
 		Action::Run(Command::CopySessionLink) => false,
-		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
-			file.is_some_and(Mode::is_text)
+		// The outline and the forms edit the text in place: they save too.
+		Action::Run(command @ (Command::Save | Command::SaveAs | Command::Revert)) => {
+			command.available(app)
 		},
-		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
+		Action::Run(Command::GoToLine) => file.is_some_and(Mode::is_text),
+		Action::Run(Command::ToggleSource) => {
+			matches!(
+				file,
+				Some(
+					Mode::Rendered
+						| Mode::Diagram
+						| Mode::Source
+						| Mode::Outline
+						| Mode::Form
+						| Mode::Packages
+				)
+			)
+		},
 		// Code views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
 		// (the palette parks them); rendered Markdown has no carets to add,
 		// so it parks. The open hand takes them anywhere.

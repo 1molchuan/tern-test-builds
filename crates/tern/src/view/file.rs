@@ -69,6 +69,7 @@ mod close;
 mod code_host;
 mod content;
 mod context_menu;
+mod data;
 mod disk;
 mod editor_host;
 mod events;
@@ -217,6 +218,13 @@ pub struct Files {
 	/// Temporary copies written for document attachments opened in file blocks
 	/// ([`EditorHost::open_attachment`]), removed on drop.
 	attachments:  Vec<LocalCopy>,
+	/// What data views may fetch, as last told ([`data::sync`]; `None`
+	/// before the first sync).
+	net:          Option<stencil_editor::data::Net>,
+	/// Package scripts and commands data views run in terminal panes.
+	runs:         Vec<data::Run>,
+	/// Files opened beside a data view, waiting to reveal a key.
+	reveals:      Vec<data::Reveal>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file
@@ -558,6 +566,8 @@ struct Shown {
 	/// The document kind the block last took
 	/// ([`follow_kinds`](bind::follow_kinds); `None`: none yet).
 	kind:   Option<Kind>,
+	/// The view was told what it may fetch ([`Files::net`]).
+	net:    bool,
 }
 
 /// A view waiting to show its file's first change against git

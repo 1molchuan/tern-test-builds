@@ -1,0 +1,7 @@
+# A YAML workflow as its outline: nested maps, flow lists as chips, a list of
+# step maps, and the comments above and beside entries.
+size 1280 800
+ready
+file open data/ci.yml tab
+file mode outline
+shot file-data-outline-yaml

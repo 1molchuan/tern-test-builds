@@ -1,0 +1,8 @@
+# A tsconfig.json under its declared local JSON Schema: the schema chip, the
+# `extends` link, a misspelt option with its fix, and the options the base
+# config sets shown inherited.
+size 1280 800
+ready
+file open data/web/tsconfig.json tab
+file mode outline
+shot file-data-schema

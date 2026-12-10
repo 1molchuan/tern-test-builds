@@ -1,0 +1,6 @@
+# Cargo.lock opens as its package explorer: the filter, All and Duplicates (a
+# crate locked at two versions), the selected package's details.
+size 1280 800
+ready
+file open data/cargo/Cargo.lock tab
+shot file-data-lock

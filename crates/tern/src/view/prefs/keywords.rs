@@ -21,6 +21,10 @@ pub(super) fn tag(app: &mut Tern) {
 		(stencil_i18n::tr!("prefs.files.line_numbers"), "gutter"),
 		(stencil_i18n::tr!("prefs.files.markdown_opens_as"), "preview rendered source"),
 		(
+			stencil_i18n::tr!("prefs.files.online"),
+			"network internet registry npm crates json schema schemastore offline",
+		),
+		(
 			stencil_i18n::tr!("prefs.git.editor"),
 			"external editor vscode visual studio code cursor sublime zed vim ide open in",
 		),

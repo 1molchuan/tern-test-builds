@@ -2203,13 +2203,33 @@ impl Command {
 			.and_then(|id| app.session.pane(id))
 			.and_then(|p| p.file());
 		match self {
-			Self::Save | Self::SaveAs | Self::Revert | Self::GoToLine | Self::ReopenWithEncoding => {
-				file.is_some_and(|b| b.mode.is_text())
-			},
+			// The outline and the forms edit the text in place.
+			Self::Save | Self::SaveAs | Self::Revert => file.is_some_and(|b| {
+				b.mode.is_text()
+					|| (b.kind.is_text()
+						&& matches!(
+							b.mode,
+							stencil_code::Mode::Outline
+								| stencil_code::Mode::Form
+								| stencil_code::Mode::Packages
+						))
+			}),
+			Self::GoToLine | Self::ReopenWithEncoding => file.is_some_and(|b| b.mode.is_text()),
 			Self::LineEndings | Self::ToggleWrap | Self::FoldAll | Self::UnfoldAll => {
 				file.is_some_and(|b| b.mode.is_code())
 			},
-			Self::ToggleSource => file.is_some_and(|b| b.kind == stencil_code::Kind::Markdown),
+			Self::ToggleSource => file.is_some_and(|b| {
+				matches!(
+					b.kind,
+					stencil_code::Kind::Markdown
+						| stencil_code::Kind::Markup
+						| stencil_code::Kind::Diagram
+						| stencil_code::Kind::Data
+						| stencil_code::Kind::Manifest
+						| stencil_code::Kind::Lockfile
+						| stencil_code::Kind::Tasks
+				)
+			}),
 			Self::NextChange | Self::PrevChange => {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
 			},

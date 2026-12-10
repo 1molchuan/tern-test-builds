@@ -177,6 +177,25 @@ pub trait EditorHost: CodeHost {
 	/// contents. Hosts that do not open attachments ignore it.
 	fn open_attachment(&mut self, _id: u64, _name: &str, _bytes: std::sync::Arc<[u8]>) {}
 
+	/// Runs package script `script` (its text `command`) in a terminal
+	/// pane beside block `id`, in folder `cwd` (a manifest form's ▶): the
+	/// run's state comes back through [`FileView::set_script`]. Hosts
+	/// without terminals ignore it.
+	fn run_script(&mut self, _id: u64, _script: &str, _command: &str, _cwd: &std::path::Path) {}
+
+	/// Runs the one-off `command` (an install) in a terminal pane beside
+	/// block `id`, in folder `cwd`. Hosts without terminals ignore it.
+	fn run_command(&mut self, _id: u64, _command: &str, _cwd: &std::path::Path) {}
+
+	/// Opens the file at `path` beside block `id`, revealing the entry at
+	/// key path `key` (empty: the top): a workspace-inherited Cargo field,
+	/// a tsconfig's `extends`. Hosts that show one file ignore it.
+	fn open_beside(&mut self, _id: u64, _path: &std::path::Path, _key: &[String]) {}
+
+	/// Opens `url` outside (release notes, a registry's package page).
+	/// Hosts without a browser ignore it.
+	fn open_url(&mut self, _url: &str) {}
+
 	/// The hex view of block `id` with its document, if any.
 	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {
 		let EditorMut { ui, view, doc } = self.editor(id)?;
@@ -724,6 +743,11 @@ pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind:
 		match view.code_mut() {
 			Some(code) => code.apply(ui, &mut doc, &tx),
 			None => doc.apply(&tx),
+		}
+		// A data view shows the edit now: the host re-shows a block only
+		// when its dirty state flips.
+		if matches!(view.mode(), Mode::Outline | Mode::Form | Mode::Packages) {
+			view.show(ui, Some(&*doc));
 		}
 		drop(doc);
 		tx

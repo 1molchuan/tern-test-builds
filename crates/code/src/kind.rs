@@ -52,6 +52,23 @@ pub enum Kind {
 	/// A font file (`.ttf`, `.otf`, `.ttc`, `.otc`, `.woff`, `.woff2`):
 	/// native inspector with live specimen, variable axes and glyph grid.
 	Font,
+	/// Structured data text (JSON, JSONC, JSON5, JSON Lines, TOML, YAML,
+	/// INI, Java properties, dotenv): its source, or an outline of keys and
+	/// values that edits the text in place.
+	Data,
+	/// A package manifest (`package.json`, `Cargo.toml`): a form over its
+	/// fields, the outline, or its source.
+	Manifest,
+	/// A dependency lockfile (`Cargo.lock`, `bun.lock`, `package-lock.json`,
+	/// `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`): the package
+	/// explorer, or its source.
+	Lockfile,
+	/// Binary structured data (BSON, `MessagePack`, CBOR): a read-only
+	/// outline, or its bytes.
+	BinaryData,
+	/// A task runner file (`justfile`, `.justfile`, `*.just`): its recipes,
+	/// runnable from the list, or its source.
+	Tasks,
 }
 
 /// How a file block shows its file.
@@ -94,6 +111,14 @@ pub enum Mode {
 	Slides,
 	/// A font inspected natively with live specimen, axes and glyph grid.
 	Font,
+	/// Structured data as an outline of keys and values, edited in place
+	/// (comments, order and formatting kept).
+	Outline,
+	/// A package manifest as a form: identity, scripts, dependencies.
+	Form,
+	/// A lockfile's packages: what changed since `HEAD`, why each is there,
+	/// the ones locked at several versions.
+	Packages,
 }
 
 impl Mode {
@@ -117,6 +142,9 @@ impl Mode {
 			Self::Diagram => "diagram",
 			Self::Slides => "slides",
 			Self::Font => "font",
+			Self::Outline => "outline",
+			Self::Form => "form",
+			Self::Packages => "packages",
 		}
 	}
 
@@ -140,6 +168,9 @@ impl Mode {
 			"diagram" => Self::Diagram,
 			"slides" => Self::Slides,
 			"font" => Self::Font,
+			"outline" => Self::Outline,
+			"form" => Self::Form,
+			"packages" => Self::Packages,
 			_ => return None,
 		})
 	}
@@ -253,6 +284,56 @@ const DIAGRAM: &[&str] = &["mmd", "mermaid", "dot", "gv"];
 const SLIDES: &[&str] = &["pptx"];
 /// Font files the native font inspector reads.
 const FONT: &[&str] = &["ttf", "otf", "ttc", "otc", "woff", "woff2"];
+/// Structured data text formats the outline reads.
+const DATA: &[&str] = &[
+	"json",
+	"jsonc",
+	"json5",
+	"jsonl",
+	"ndjson",
+	"geojson",
+	"webmanifest",
+	"toml",
+	"yaml",
+	"yml",
+	"ini",
+	"cfg",
+	"properties",
+	"env",
+	"editorconfig",
+	"gitconfig",
+	"gitmodules",
+	"npmrc",
+	"desktop",
+];
+/// Binary structured data formats the outline reads.
+const BINARY_DATA: &[&str] = &["bson", "msgpack", "cbor"];
+/// Structured data files named without a telling extension (lowercased).
+const DATA_NAMES: &[&str] = &[
+	".editorconfig",
+	".gitconfig",
+	".gitmodules",
+	".npmrc",
+	".yarnrc",
+	".babelrc",
+	".eslintrc",
+	".prettierrc",
+	".swcrc",
+	".env",
+];
+/// Task runner files the recipe list reads (lowercased).
+const TASKS_NAMES: &[&str] = &["justfile", ".justfile"];
+/// Package manifests the form reads (lowercased).
+const MANIFEST_NAMES: &[&str] = &["package.json", "cargo.toml"];
+/// Dependency lockfiles the package explorer reads (lowercased).
+const LOCKFILE_NAMES: &[&str] = &[
+	"cargo.lock",
+	"bun.lock",
+	"package-lock.json",
+	"npm-shrinkwrap.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+];
 
 /// One row of [`EXT_TABLE`]: lowercased single extensions mapping to a
 /// [`Kind`].
@@ -296,6 +377,9 @@ pub const EXT_TABLE: &[ExtEntry] = &[
 	ExtEntry { extensions: DIAGRAM, kind: Kind::Diagram },
 	ExtEntry { extensions: SLIDES, kind: Kind::Slides },
 	ExtEntry { extensions: FONT, kind: Kind::Font },
+	ExtEntry { extensions: DATA, kind: Kind::Data },
+	ExtEntry { extensions: BINARY_DATA, kind: Kind::BinaryData },
+	ExtEntry { extensions: &["just"], kind: Kind::Tasks },
 ];
 
 /// Double-extension table consulted by [`Kind::guess`] before [`EXT_TABLE`],
@@ -317,8 +401,12 @@ fn extension(path: &Path) -> Option<String> {
 }
 
 impl Kind {
-	/// The kind a path's extension suggests, before any byte is read.
+	/// The kind a path's name or extension suggests, before any byte is
+	/// read.
 	pub fn guess(path: &Path) -> Self {
+		if let Some(kind) = Self::by_name(path) {
+			return kind;
+		}
 		let Some(ext) = extension(path) else {
 			return Self::Code;
 		};
@@ -340,6 +428,24 @@ impl Kind {
 			}
 		}
 		Self::Code
+	}
+
+	/// The kind a file's whole name says (manifests, lockfiles, dotfiles
+	/// such as `.editorconfig` and `.env.local`).
+	fn by_name(path: &Path) -> Option<Self> {
+		let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+		let name = name.as_str();
+		if MANIFEST_NAMES.contains(&name) {
+			Some(Self::Manifest)
+		} else if LOCKFILE_NAMES.contains(&name) {
+			Some(Self::Lockfile)
+		} else if TASKS_NAMES.contains(&name) {
+			Some(Self::Tasks)
+		} else if DATA_NAMES.contains(&name) || name.starts_with(".env.") {
+			Some(Self::Data)
+		} else {
+			None
+		}
 	}
 
 	/// The modes the kind can be viewed in, the default first (`rendered`:
@@ -365,6 +471,11 @@ impl Kind {
 			Self::Diagram => &[Mode::Diagram, Mode::Source, Mode::Hex],
 			Self::Slides => &[Mode::Slides, Mode::Hex],
 			Self::Font => &[Mode::Font, Mode::Hex],
+			Self::Data => &[Mode::Source, Mode::Outline, Mode::Hex],
+			Self::Manifest => &[Mode::Form, Mode::Outline, Mode::Source, Mode::Hex],
+			Self::Lockfile => &[Mode::Packages, Mode::Source, Mode::Hex],
+			Self::BinaryData => &[Mode::Outline, Mode::Hex],
+			Self::Tasks => &[Mode::Form, Mode::Source, Mode::Hex],
 		}
 	}
 
@@ -376,7 +487,18 @@ impl Kind {
 	/// Whether its content is text the hub keeps a buffer for (as opposed
 	/// to bytes fetched on demand).
 	pub const fn is_text(self) -> bool {
-		matches!(self, Self::Code | Self::Markdown | Self::Vector | Self::Markup | Self::Diagram)
+		matches!(
+			self,
+			Self::Code
+				| Self::Markdown
+				| Self::Vector
+				| Self::Markup
+				| Self::Diagram
+				| Self::Data
+				| Self::Manifest
+				| Self::Lockfile
+				| Self::Tasks
+		)
 	}
 
 	/// The kind's name in status facts and accessible labels.
@@ -399,6 +521,11 @@ impl Kind {
 			Self::Diagram => stencil_i18n::tr!("kind.diagram"),
 			Self::Slides => stencil_i18n::tr!("kind.slides"),
 			Self::Font => stencil_i18n::tr!("kind.font"),
+			Self::Data => stencil_i18n::tr!("kind.data"),
+			Self::Manifest => stencil_i18n::tr!("kind.manifest"),
+			Self::Lockfile => stencil_i18n::tr!("kind.lockfile"),
+			Self::BinaryData => stencil_i18n::tr!("kind.binary_data"),
+			Self::Tasks => stencil_i18n::tr!("kind.tasks"),
 		}
 	}
 
@@ -415,6 +542,10 @@ impl Kind {
 			Self::Diagram => Icon::Diagram,
 			Self::Slides => Icon::Layers,
 			Self::Font => Icon::Type,
+			Self::Data | Self::BinaryData => Icon::Braces,
+			Self::Manifest => Icon::Box,
+			Self::Lockfile => Icon::Lock,
+			Self::Tasks => Icon::Terminal,
 			Self::Audio | Self::Video | Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}
@@ -666,5 +797,44 @@ mod tests {
 		assert_eq!(Mode::Font.name(), "font");
 		assert_eq!(Mode::parse("font"), Some(Mode::Font));
 		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Font));
+	}
+
+	#[test]
+	fn data_names_win_over_extensions() {
+		let guess = |name: &str| Kind::guess(Path::new(name));
+		// Whole names first: a manifest or lockfile is not generic data.
+		assert_eq!(guess("Cargo.toml"), Kind::Manifest);
+		assert_eq!(guess("crates/app/CARGO.TOML"), Kind::Manifest);
+		assert_eq!(guess("web/package.json"), Kind::Manifest);
+		assert_eq!(guess("cargo.lock"), Kind::Lockfile);
+		assert_eq!(guess("Cargo.lock"), Kind::Lockfile);
+		assert_eq!(guess("package-lock.json"), Kind::Lockfile);
+		assert_eq!(guess("pnpm-lock.yaml"), Kind::Lockfile);
+		assert_eq!(guess("yarn.lock"), Kind::Lockfile);
+		// Other `.lock` files and look-alikes stay text.
+		assert_eq!(guess("flake.lock"), Kind::Code);
+		assert_eq!(guess("Cargo.toml.orig"), Kind::Code);
+		// Dotfiles named without a telling extension.
+		assert_eq!(guess(".env"), Kind::Data);
+		assert_eq!(guess(".env.local"), Kind::Data);
+		assert_eq!(guess("app/.env.production"), Kind::Data);
+		assert_eq!(guess(".editorconfig"), Kind::Data);
+		assert_eq!(guess(".gitmodules"), Kind::Data);
+		// Extensions.
+		for name in ["a.json", "tsconfig.json", "b.JSONC", "c.jsonl", "d.toml", "e.yml", "f.ini"] {
+			assert_eq!(guess(name), Kind::Data, "{name}");
+		}
+		for name in ["a.bson", "b.msgpack", "c.CBOR"] {
+			assert_eq!(guess(name), Kind::BinaryData, "{name}");
+		}
+		assert!(Kind::Data.is_text() && Kind::Manifest.is_text() && Kind::Lockfile.is_text());
+		assert!(!Kind::BinaryData.is_text());
+		assert_eq!(Kind::Data.default_mode(false), Mode::Source);
+		assert_eq!(Kind::Manifest.default_mode(false), Mode::Form);
+		assert_eq!(Kind::Lockfile.default_mode(false), Mode::Packages);
+		assert_eq!(Kind::BinaryData.default_mode(false), Mode::Outline);
+		for mode in [Mode::Outline, Mode::Form, Mode::Packages] {
+			assert_eq!(Mode::parse(mode.name()), Some(mode));
+		}
 	}
 }

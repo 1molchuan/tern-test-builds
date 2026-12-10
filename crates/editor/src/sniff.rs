@@ -75,9 +75,30 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 	let guess = Kind::guess(path);
 	let binary = memchr_nul(&head[..head.len().min(SNIFF_LEN)]);
 	match guess {
-		// An SVG or diagram source is text; one with NULs is not.
-		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Diagram if binary => Kind::Hex,
-		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Diagram => guess,
+		// An SVG, diagram, data or task file is text; one with NULs is not.
+		Kind::Code
+		| Kind::Markdown
+		| Kind::Vector
+		| Kind::Diagram
+		| Kind::Data
+		| Kind::Manifest
+		| Kind::Lockfile
+		| Kind::Tasks
+			if binary =>
+		{
+			Kind::Hex
+		},
+		Kind::Code
+		| Kind::Markdown
+		| Kind::Vector
+		| Kind::Diagram
+		| Kind::Data
+		| Kind::Manifest
+		| Kind::Lockfile
+		| Kind::Tasks => guess,
+		// BSON, MessagePack and CBOR have no magic number: their extension
+		// says what they are.
+		Kind::BinaryData => guess,
 		// Extension-only raster formats (TGA without a TGA 2.0 footer) have no
 		// magic number: validate their header when named so.
 		Kind::Image
@@ -438,6 +459,27 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn data_files_are_text_unless_nul_and_binary_data_by_name() {
+		let toml = b"[package]\nname = \"x\"\n";
+		assert_eq!(sniff(Path::new("Cargo.toml"), toml), Kind::Manifest);
+		assert_eq!(sniff(Path::new("conf.toml"), toml), Kind::Data);
+		assert_eq!(sniff(Path::new("Cargo.lock"), b"version = 4\n"), Kind::Lockfile);
+		assert_eq!(sniff(Path::new(".env.local"), b"KEY=1\n"), Kind::Data);
+		assert_eq!(sniff(Path::new("justfile"), b"build:\n\tcargo build\n"), Kind::Tasks);
+		// NULs make any text kind bytes.
+		assert_eq!(sniff(Path::new("a.json"), b"{\"a\":\0}"), Kind::Hex);
+		assert_eq!(sniff(Path::new("package.json"), b"{\0"), Kind::Hex);
+		assert_eq!(sniff(Path::new("yarn.lock"), b"\0\0"), Kind::Hex);
+		assert_eq!(sniff(Path::new("Justfile"), b"\0\0"), Kind::Hex);
+		// BSON (a length-prefixed document) and MessagePack have no magic:
+		// their names say what they are.
+		let bson = b"\x16\0\0\0\x02hello\0\x06\0\0\0world\0\0";
+		assert_eq!(sniff(Path::new("doc.bson"), bson), Kind::BinaryData);
+		assert_eq!(sniff(Path::new("doc.msgpack"), b"\x81\xa3key\x01"), Kind::BinaryData);
+		assert_eq!(sniff(Path::new("doc.bin"), bson), Kind::Hex);
+	}
+
+	#[test]
 	fn content_beats_extension() {
 		let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 		assert_eq!(sniff(Path::new("notes.txt"), png), Kind::Image);
@@ -564,7 +606,7 @@ mod tests {
 		assert_eq!(sniff("notes.txt", ascii), Kind::Code, "too weak alone");
 		let gltf = b"{\"asset\":{\"version\":\"2.0\"},\"meshes\":[]}";
 		assert_eq!(sniff("duck.gltf", gltf), Kind::Model);
-		assert_eq!(sniff("config.json", gltf), Kind::Code, "JSON naming an asset is not glTF");
+		assert_eq!(sniff("config.json", gltf), Kind::Data, "JSON naming an asset is not glTF");
 		let late = b"{\n  \"accessors\": [\n";
 		assert_eq!(sniff("duck.gltf", late), Kind::Model, "the asset may come later");
 		let usda = b"#usda 1.0\n(\n    upAxis = \"Y\"\n)\n";

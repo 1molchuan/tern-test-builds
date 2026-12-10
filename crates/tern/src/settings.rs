@@ -1068,6 +1068,9 @@ pub struct FileSettings {
 	/// Where images pasted into Markdown are saved, relative to the
 	/// document (empty: beside it).
 	pub attachments:       String,
+	/// Data files look up package versions (npm, crates.io) and JSON
+	/// Schemas (declared ones, the `SchemaStore` catalog) online.
+	pub online:            bool,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file
@@ -1090,6 +1093,7 @@ impl Default for FileSettings {
 				AutoSave::Off
 			},
 			attachments:       String::new(),
+			online:            true,
 		}
 	}
 }

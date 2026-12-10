@@ -1,0 +1,10 @@
+# Enter on a value in the outline opens its inline editor: the value's text,
+# selected, with its type as a hint.
+size 1280 800
+ready
+file open data/config.toml tab
+file mode outline
+key Down
+key Down
+key Enter
+shot file-data-outline-editing

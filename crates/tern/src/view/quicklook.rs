@@ -305,9 +305,7 @@ fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 	let cut = (bytes.len() as u64) < size;
 	let text_bytes =
 		kind != Kind::Markup || !bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)].contains(&0);
-	if matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram)
-		&& text_bytes
-	{
+	if kind.is_text() && text_bytes {
 		// A cut text ends at its last whole line: never inside a
 		// character, so the encoding reads as the file's.
 		let end = if cut {
@@ -772,9 +770,7 @@ fn show_row(
 /// window holds for it, with its git versions; anything else as the
 /// force-click peek reads it.
 fn load_row(app: &mut Tern, n: u64, file: &FileRef, kind: Kind) {
-	let text =
-		matches!(kind, Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram);
-	if !(text && file::hold_peek(app, Some(file))) {
+	if !(kind.is_text() && file::hold_peek(app, Some(file))) {
 		load(app, n, file);
 	}
 }
@@ -969,13 +965,20 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		| Kind::Pdf
 		| Kind::Archive
 		| Kind::Slides
-		| Kind::Font => {
+		| Kind::Font
+		| Kind::BinaryData => {
 			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
 		},
 		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
-		Kind::Code | Kind::Markdown | Kind::Vector | Kind::Markup | Kind::Diagram => {
-			file::fetch_peek(app, n, file, 0..TEXT_BYTES)
-		},
+		Kind::Code
+		| Kind::Markdown
+		| Kind::Vector
+		| Kind::Markup
+		| Kind::Diagram
+		| Kind::Data
+		| Kind::Manifest
+		| Kind::Lockfile
+		| Kind::Tasks => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
 	}
 }
 
@@ -1019,6 +1022,7 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 				| Kind::Archive
 				| Kind::Slides
 				| Kind::Font
+				| Kind::BinaryData
 		) {
 		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
 		status(app, Load::Ready, Some(reason));

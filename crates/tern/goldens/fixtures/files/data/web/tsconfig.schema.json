@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "tsconfig",
+  "description": "TypeScript compiler configuration (a small subset for Tern's fixtures).",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "extends": {
+      "description": "Path or package name of a base configuration file to inherit from.",
+      "type": "string"
+    },
+    "compilerOptions": {
+      "description": "Instructs the TypeScript compiler how to compile .ts files.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "description": "Set the JavaScript language version for emitted JavaScript and include compatible library declarations.",
+          "markdownDescription": "Set the JavaScript language version for emitted JavaScript and include compatible library declarations.\n\nSee more: https://www.typescriptlang.org/tsconfig#target",
+          "type": "string",
+          "enum": ["ES3", "ES5", "ES2015", "ES2016", "ES2017", "ES2018", "ES2019", "ES2020", "ES2021", "ES2022", "ES2023", "ESNext"],
+          "default": "ES5"
+        },
+        "module": {
+          "description": "Specify what module code is generated.",
+          "type": "string",
+          "enum": ["CommonJS", "AMD", "UMD", "System", "ES2015", "ES2020", "ES2022", "ESNext", "Node16", "NodeNext", "Preserve"]
+        },
+        "moduleResolution": {
+          "description": "Specify how TypeScript looks up a file from a given module specifier.",
+          "type": "string",
+          "enum": ["classic", "node", "node10", "node16", "nodenext", "bundler"]
+        },
+        "jsx": {
+          "description": "Specify what JSX code is generated.",
+          "type": "string",
+          "enum": ["preserve", "react", "react-jsx", "react-jsxdev", "react-native"]
+        },
+        "paths": {
+          "description": "Specify a set of entries that re-map imports to additional lookup locations.",
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        },
+        "strict": {
+          "description": "Enable all strict type-checking options.",
+          "type": "boolean",
+          "default": false
+        },
+        "noUncheckedIndexedAccess": {
+          "description": "Add `undefined` to a type when accessed using an index.",
+          "type": "boolean",
+          "default": false
+        },
+        "skipLibCheck": {
+          "description": "Skip type checking all .d.ts files.",
+          "type": "boolean",
+          "default": false
+        },
+        "noEmit": {
+          "description": "Disable emitting files from a compilation.",
+          "type": "boolean",
+          "default": false
+        },
+        "outDir": {
+          "description": "Specify an output folder for all emitted files.",
+          "type": "string"
+        },
+        "baseUrl": {
+          "description": "Specify the base directory to resolve non-relative module names.",
+          "type": "string"
+        },
+        "sourceMap": {
+          "description": "Create source map files for emitted JavaScript files.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "include": {
+      "description": "Specifies a list of glob patterns that match files to be included in compilation.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "exclude": {
+      "description": "Specifies a list of files to be excluded from compilation.",
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

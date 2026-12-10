@@ -109,6 +109,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					| Kind::Document
 					| Kind::Markup
 					| Kind::Diagram
+					| Kind::Data
+					| Kind::Manifest
+					| Kind::Lockfile
+					| Kind::Tasks
 					| Kind::Unsupported
 			) {
 				d.kind
@@ -680,7 +684,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
 					// view; only images, models, Word documents, PDFs, archives,
-					// slides and fonts are read whole (to decode). Audio and
+					// slides, fonts and binary data (BSON, MessagePack, CBOR)
+					// are read whole (to decode). Audio and
 					// video stream from disk while keeping `pages` for hex mode.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
@@ -698,6 +703,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 									| Kind::Archive
 									| Kind::Slides
 									| Kind::Font
+									| Kind::BinaryData
 							) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {

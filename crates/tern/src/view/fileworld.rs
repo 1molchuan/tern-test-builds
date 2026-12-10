@@ -297,6 +297,10 @@ pub enum Generated {
 	/// A short WMV file (External mode).
 	#[op("external")]
 	External,
+	/// A `MessagePack` record (read-only Outline mode): strings, integers, a
+	/// float, a boolean, nil, an array, a nested map and binary bytes.
+	#[op("msgpack")]
+	MsgPack,
 }
 
 /// The view modes `file mode` switches to.
@@ -344,6 +348,15 @@ pub enum ViewMode {
 	/// A font file in the native font inspector.
 	#[op("font")]
 	Font,
+	/// Structured data as an editable outline.
+	#[op("outline")]
+	Outline,
+	/// A package manifest as a form.
+	#[op("form")]
+	Form,
+	/// A lockfile's package explorer.
+	#[op("packages")]
+	Packages,
 }
 
 impl ViewMode {
@@ -364,6 +377,9 @@ impl ViewMode {
 			Self::Diagram => Mode::Diagram,
 			Self::Slides => Mode::Slides,
 			Self::Font => Mode::Font,
+			Self::Outline => Mode::Outline,
+			Self::Form => Mode::Form,
+			Self::Packages => Mode::Packages,
 		}
 	}
 }
@@ -1194,7 +1210,53 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
 			Ok(path)
 		},
+		Generated::MsgPack => {
+			let path = fresh("msgpack")?.join("record.msgpack");
+			std::fs::write(&path, msgpack())?;
+			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
+			Ok(path)
+		},
 	}
+}
+
+/// A `MessagePack` map of every kind of value (its float and integers hold
+/// NUL bytes: the hub reads it as binary).
+fn msgpack() -> Vec<u8> {
+	/// A fixstr (under 32 bytes).
+	fn str(out: &mut Vec<u8>, s: &str) {
+		out.push(0xa0 | s.len() as u8);
+		out.extend_from_slice(s.as_bytes());
+	}
+	let mut out = vec![0x89];
+	str(&mut out, "name");
+	str(&mut out, "tern-relay");
+	str(&mut out, "version");
+	out.push(3);
+	str(&mut out, "port");
+	out.extend_from_slice(&[0xcd, 0x1f, 0x90]);
+	str(&mut out, "enabled");
+	out.push(0xc3);
+	str(&mut out, "ratio");
+	out.push(0xcb);
+	out.extend_from_slice(&0.75f64.to_be_bytes());
+	str(&mut out, "offset");
+	out.extend_from_slice(&[0xd1, 0xfe, 0x00]);
+	str(&mut out, "tags");
+	out.push(0x93);
+	for tag in ["gpu", "term", "relay"] {
+		str(&mut out, tag);
+	}
+	str(&mut out, "build");
+	out.push(0x83);
+	str(&mut out, "id");
+	out.extend_from_slice(&[0xcd, 0x10, 0x00]);
+	str(&mut out, "sha");
+	out.extend_from_slice(&[0xc4, 0x04, 0xde, 0xad, 0xbe, 0xef]);
+	str(&mut out, "started");
+	out.extend_from_slice(&[0xce, 0x69, 0x55, 0xb9, 0x00]);
+	str(&mut out, "parent");
+	out.push(0xc0);
+	out
 }
 
 /// Fixture `from` committed in a fresh repository `name`, then changed in

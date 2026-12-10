@@ -39,6 +39,34 @@ fn mode_control_follows_kind_and_mode() {
 }
 
 #[test]
+fn data_kinds_offer_their_views() {
+	// The structured view leads; Source stays one click away; hex steps
+	// the control aside.
+	let both = &[Mode::Outline, Mode::Source];
+	assert_eq!(chrome(Kind::Data, Mode::Source, false).modes, both);
+	assert_eq!(chrome(Kind::Data, Mode::Outline, false).modes, both);
+	assert!(chrome(Kind::Data, Mode::Hex, false).modes.is_empty());
+	let manifest = &[Mode::Form, Mode::Outline, Mode::Source];
+	assert_eq!(chrome(Kind::Manifest, Mode::Form, false).modes, manifest);
+	assert_eq!(chrome(Kind::Manifest, Mode::Outline, false).modes, manifest);
+	assert_eq!(chrome(Kind::Lockfile, Mode::Packages, false).modes, &[Mode::Packages, Mode::Source]);
+	// A justfile's Form is its recipes.
+	assert_eq!(chrome(Kind::Tasks, Mode::Form, false).modes, &[Mode::Form, Mode::Source]);
+	assert_eq!(mode_label(Kind::Tasks, Mode::Form), "Recipes");
+	assert_eq!(mode_label(Kind::Manifest, Mode::Form), "Form");
+	// Binary data has one everyday view: no control at all.
+	assert!(
+		chrome(Kind::BinaryData, Mode::Outline, false)
+			.modes
+			.is_empty()
+	);
+	assert!(chrome(Kind::BinaryData, Mode::Hex, false).modes.is_empty());
+	for kind in [Kind::Data, Kind::Manifest, Kind::Lockfile, Kind::BinaryData, Kind::Tasks] {
+		assert!(!chrome(kind, kind.default_mode(false), false).tools);
+	}
+}
+
+#[test]
 fn positions_split_off_paths() {
 	assert_eq!(split_position("src/a.rs"), ("src/a.rs", None, None));
 	assert_eq!(split_position("src/a.rs:12"), ("src/a.rs", Some(12), None));

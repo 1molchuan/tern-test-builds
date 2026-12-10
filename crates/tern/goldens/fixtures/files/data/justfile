@@ -1,0 +1,43 @@
+# Tasks for the relay service. `just` lists them.
+
+set dotenv-load
+set shell := ["bash", "-cu"]
+
+port    := env("PORT", "8080")
+profile := "dev"
+
+# Lists the recipes.
+default:
+    @just --list
+
+# Builds the service in `profile`.
+build profile=profile:
+    cargo build --profile {{profile}}
+
+# Runs the tests, optionally only those matching `filter`.
+test filter="": build
+    cargo nextest run {{filter}}
+
+# Serves on `port`, rebuilding on change.
+[group("dev")]
+serve: build
+    cargo watch -x "run -- --port {{port}}"
+
+# Formats and lints everything.
+[group("dev")]
+lint:
+    cargo fmt --all
+    cargo clippy --all-targets -- -D warnings
+
+# Ships a release: tag `version`, then push it.
+[confirm("Push the release tag?")]
+release version: (test) lint
+    git tag -a v{{version}} -m "v{{version}}"
+    git push origin v{{version}}
+
+# Removes build outputs.
+clean:
+    cargo clean
+
+_private-helper:
+    echo hidden

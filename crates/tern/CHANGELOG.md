@@ -25,6 +25,12 @@ versions (`src/changelog.rs`).
 
 #### Files & viewer
 
+- **Structured data files**: JSON, JSONC, JSON5, JSON Lines, TOML, YAML, INI, `.properties` and `.env` files get an editable outline of their keys and values next to the source view (⌘E / Ctrl+E switches); edits keep comments, key order and formatting
+- **Package forms**: `package.json` and `Cargo.toml` open as a form of their scripts, dependencies and features; run a script in a pane beside it, pick a version, and see what the lockfile pins
+- **Lockfile explorer**: `Cargo.lock`, `bun.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock` show what changed since the last commit, why each package is there, and the ones locked at several versions
+- **JSON Schema**: data files check against their declared schema or the one SchemaStore has for their name, with value pickers, descriptions and typo fixes; Settings › Files & Editor › Look up package versions and schemas online turns lookups off
+- **Justfiles**: a `justfile` opens as its list of recipes; run one in a pane beside it
+- BSON, MessagePack and CBOR files open as a read-only outline of their values
 - **TLA+ highlighting**: `.tla` files, and `tla` code blocks in Markdown, are highlighted
 - **Broader image support**: open BMP, ICO, CUR, animated ANI, ICNS, multi-page TIFF (with page navigation), TGA, DDS, KTX/KTX2, Basis, AVIF, PSD/PSB, HDR, OpenEXR, JPEG XL (stills and animations), JPEG 2000, Netpbm/PFM, QOI, farbfeld, PCX, SGI, Sun Raster, XBM, XPM, WBMP, `.svgz`, HEIC/HEIF (on Apple devices) and camera RAW previews (DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF) with EXIF metadata
 - **Slides**: open PowerPoint presentations (`.pptx`) with text, shapes, pictures, tables, speaker notes and a slide navigator

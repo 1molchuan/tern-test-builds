@@ -184,6 +184,7 @@ pub fn sync(app: &mut Tern) {
 	// say (`Ln 12, Col 4` in Source, nothing in Rendered).
 	crate::view::stage::sync_heads(app);
 	disk::sync(app);
+	data::sync(app);
 }
 
 /// Links every attached host's hub through its daemon connection, again
@@ -291,7 +292,8 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 				view.set_git_bases(ui, text.as_deref(), d.git.clone());
 			}
 		}
-		let shown = Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None };
+		let shown =
+			Shown { id, epoch, doc, placed: false, first: FirstChange::Off, kind: None, net: false };
 		files.upsert_block(shown);
 	}
 	files.bind_handles();

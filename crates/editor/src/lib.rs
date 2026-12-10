@@ -6,6 +6,7 @@
 pub mod archive_view;
 pub mod av;
 pub mod compare;
+pub mod data;
 pub mod diagram_file;
 pub mod doc_import;
 pub mod docx;
@@ -78,5 +79,8 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("archive.css", "../styles/archive.css"),
 	sheet!("font.css", "../styles/font.css"),
 	sheet!("av.css", "../styles/av.css"),
+	sheet!("data.css", "../styles/data.css"),
+	sheet!("data-form.css", "../styles/data-form.css"),
+	sheet!("data-just.css", "../styles/data-just.css"),
 	stencil_code::SHEET,
 ];

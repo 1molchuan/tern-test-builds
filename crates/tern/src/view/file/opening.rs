@@ -159,6 +159,18 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	if phone_table && opened.fresh {
 		record::table_mode(app, opened.id);
 	}
+	// On the phone data reads as its outline: its source is for a keyboard.
+	if opened.fresh
+		&& crate::view::phone::on(app)
+		&& app
+			.session
+			.pane(opened.id)
+			.and_then(Pane::file)
+			.map(|b| b.kind)
+			== Some(Kind::Data)
+	{
+		app.session.set_file_mode(opened.id, Mode::Outline);
+	}
 	app.files.note_recent(&open.file);
 	app.render();
 	if let Some((line, col)) = open.line.map(|l| (l, open.col.unwrap_or(1))) {
@@ -225,11 +237,54 @@ pub fn associations() -> stencil_window::Associations {
 				stencil_i18n::tr!("files_carly.file_opening.source_code"),
 				FileRole::Editor,
 				&[
-					"rs", "toml", "json", "yaml", "yml", "js", "mjs", "ts", "tsx", "jsx", "py", "rb",
-					"go", "c", "h", "cc", "cpp", "hpp", "swift", "kt", "java", "sh", "zsh", "fish",
-					"css", "html", "xml", "sql", "lua", "zig", "nix",
+					"rs", "js", "mjs", "ts", "tsx", "jsx", "py", "rb", "go", "c", "h", "cc", "cpp",
+					"hpp", "swift", "kt", "java", "sh", "zsh", "fish", "css", "html", "xml", "sql",
+					"lua", "zig", "nix",
 				],
 				&["text/x-source"],
+			),
+			kind(
+				stencil_code::Kind::Data.label(),
+				FileRole::Editor,
+				&[
+					"json",
+					"jsonc",
+					"json5",
+					"jsonl",
+					"ndjson",
+					"toml",
+					"yaml",
+					"yml",
+					"ini",
+					"cfg",
+					"properties",
+					"env",
+				],
+				&[
+					"application/json",
+					"application/jsonc",
+					"application/json5",
+					"application/jsonl",
+					"application/x-ndjson",
+					"application/toml",
+					"application/yaml",
+					"application/x-yaml",
+					"text/yaml",
+					"text/x-ini",
+					"text/x-java-properties",
+				],
+			),
+			kind(stencil_code::Kind::Tasks.label(), FileRole::Editor, &["just"], &["text/x-just"]),
+			kind(
+				stencil_code::Kind::BinaryData.label(),
+				FileRole::Viewer,
+				&["bson", "msgpack", "cbor"],
+				&[
+					"application/bson",
+					"application/msgpack",
+					"application/x-msgpack",
+					"application/cbor",
+				],
 			),
 			{
 				let extensions: Vec<&str> = stencil_image::Format::all_extensions()

@@ -1,0 +1,7 @@
+# A workspace member's Cargo.toml opens as its form: fields inherited from the
+# workspace, the features and what each enables, dependency tabs (normal, dev,
+# build, a target's) with locked versions from Cargo.lock, and the rest.
+size 1280 800
+ready
+file open data/cargo/crates/term/Cargo.toml tab
+shot file-data-cargo

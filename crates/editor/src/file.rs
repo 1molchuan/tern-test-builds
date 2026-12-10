@@ -34,6 +34,7 @@
 //! location field through [`stencil_code::CodeHost::open`].
 
 mod chrome;
+mod data;
 mod disk;
 mod fit;
 mod location;
@@ -44,6 +45,7 @@ mod views;
 
 use std::{borrow::Cow, path::Path, sync::Arc};
 
+pub use data::source_at;
 use location::{close_location, location_key};
 pub use location::{
 	drive_path, fragment_position, has_scheme, location_target, path_link, split_position,
@@ -324,6 +326,8 @@ pub struct FileView {
 	facts:    FactsState,
 	/// Whether media players run silently against a deterministic headless sink.
 	headless: bool,
+	/// The data views' state and toolbar parts.
+	data:     data::DataState,
 }
 
 /// The toolbar: its nodes, the crumbs, the mode control and how it fits.
@@ -430,6 +434,9 @@ struct Views {
 	csv:      Option<crate::table::TableView>,
 	/// Compare with the disk version, while open.
 	compare:  Option<CompareView>,
+	/// The data views (Outline, Form and Packages modes), mounted on first
+	/// need.
+	data:     Option<crate::data::DataView>,
 }
 
 /// What the views were last fed: document versions, bytes and a pending anchor.
@@ -561,6 +568,7 @@ impl FileView {
 							on:pointerdown={|_app: &mut A, ev| ev.stop()}
 							on:click={move |app: &mut A, ev| app.crumb(id, Crumb::File, ev.current)}/>
 						<span ref=loc_dot class="ed-dirty" aria-hidden="true"/>
+						<span ref=keys class="ed-keys"/>
 					</nav>
 					<input ref=loc_in class="ed-loc-in" autocomplete="off" spellcheck="false"
 						aria-label={tr!("file_toolbar.location_input")}
@@ -573,6 +581,7 @@ impl FileView {
 						on:click={move |app: &mut A, _| step_change(app, id, false)}/>
 					<span ref=spacer class="ed-sp"/>
 					<span ref=tools class="ed-tools"/>
+					<span ref=dchips class="ed-chips ed-dchips"/>
 					<span ref=facts class="ed-facts"/>
 					<span ref=modes class="ed-modes"/>
 					<span ref=mode_t class="ed-mode-t"/>
@@ -594,7 +603,7 @@ impl FileView {
 		for node in [r.loc, r.loc_in, r.chips, r.git_chip, r.spacer] {
 			ui.append(toolbar.title, node);
 		}
-		for node in [r.tools, r.facts, r.modes, r.mode_t] {
+		for node in [r.tools, r.dchips, r.facts, r.modes, r.mode_t] {
 			ui.append(toolbar.actions, node);
 		}
 		ui.append(toolbar.menu, r.menu);
@@ -697,6 +706,7 @@ impl FileView {
 				video:    None,
 				csv:      None,
 				compare:  None,
+				data:     None,
 			},
 			fed: Fed {
 				model_seen:     None,
@@ -726,6 +736,7 @@ impl FileView {
 			},
 			facts: FactsState::default(),
 			headless: false,
+			data: data::DataState::new(r.keys, r.dchips),
 		};
 		view.apply_chrome(ui);
 		// Views mounted on first need show as the mode says.
@@ -1075,6 +1086,12 @@ impl FileView {
 			|| self.fed.diagram_since.is_none();
 		let facts = self.facts.handle.is_none();
 		let compare = self.views.compare.as_ref().is_none_or(CompareView::settled);
+		let data = !data::data_mode(self.mode)
+			|| self
+				.views
+				.data
+				.as_ref()
+				.is_none_or(crate::data::DataView::settled);
 		image
 			&& hex
 			&& model
@@ -1089,6 +1106,7 @@ impl FileView {
 			&& diagram
 			&& facts
 			&& compare
+			&& data
 	}
 
 	/// Whether the shown code view knows every wrapped line's rows
@@ -1183,6 +1201,17 @@ impl FileView {
 	/// The phone's table view, when mounted.
 	pub const fn table_mut(&mut self) -> Option<&mut crate::table::TableView> {
 		self.views.csv.as_mut()
+	}
+
+	/// The data views (Outline, Form, Packages), when mounted.
+	pub const fn data(&self) -> Option<&crate::data::DataView> {
+		self.views.data.as_ref()
+	}
+
+	/// The data views (Outline, Form, Packages), when mounted: what their
+	/// event handlers reach through [`EditorHost::editor`].
+	pub const fn data_mut(&mut self) -> Option<&mut crate::data::DataView> {
+		self.views.data.as_mut()
 	}
 
 	/// Mounts the Word document view into the body unless it is there.
@@ -1568,6 +1597,7 @@ impl FileView {
 			Mode::Font => self.views.font.as_ref().map(FontView::summary),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::summary),
 			Mode::Video => self.views.video.as_ref().map(VideoView::summary),
+			Mode::Outline | Mode::Form | Mode::Packages => self.data_summary(),
 			Mode::External | Mode::Card | Mode::Table | Mode::Document | Mode::Diagram => None,
 		}
 		.unwrap_or_default()
@@ -1699,6 +1729,7 @@ impl FileView {
 			|| (self.mode == Mode::Rendered && self.kind != Kind::Markup);
 		let finds = text
 			|| matches!(self.mode, Mode::Hex | Mode::Pdf)
+			|| (data::data_mode(self.mode) && self.views.data.is_some())
 			|| (self.mode == Mode::Table && self.views.csv.is_some());
 		let editable = self.touch.on
 			&& ready
@@ -1823,12 +1854,25 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		Kind::Vector => &[Mode::Image, Mode::Source],
 		Kind::Diagram => &[Mode::Diagram, Mode::Source],
 		Kind::Model => &[Mode::Model, Mode::Text],
+		Kind::Data => &[Mode::Outline, Mode::Source],
+		Kind::Manifest => &[Mode::Form, Mode::Outline, Mode::Source],
+		Kind::Lockfile => &[Mode::Packages, Mode::Source],
+		Kind::Tasks => &[Mode::Form, Mode::Source],
+		// Binary data has one everyday view (its outline); hex is a `⋯` row.
 		_ => &[],
 	};
 	// Each kind's modes are its everyday views: one of them shows.
 	let offered = matches!(
 		mode,
-		Mode::Rendered | Mode::Source | Mode::Image | Mode::Model | Mode::Text | Mode::Diagram
+		Mode::Rendered
+			| Mode::Source
+			| Mode::Image
+			| Mode::Model
+			| Mode::Text
+			| Mode::Diagram
+			| Mode::Outline
+			| Mode::Form
+			| Mode::Packages
 	) && !modes.is_empty();
 	Chrome {
 		kind,
@@ -1874,12 +1918,19 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Font => "font",
 		Kind::Audio => "audio",
 		Kind::Video => "video",
+		Kind::Data => "data",
+		Kind::Manifest => "manifest",
+		Kind::Lockfile => "lockfile",
+		Kind::BinaryData => "binary-data",
+		Kind::Tasks => "tasks",
 	}
 }
 
-/// A mode's icon on the mode control and its folded toggle.
-const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
+/// A mode's icon on the mode control and its folded toggle (a justfile's
+/// Form is its recipes).
+const fn mode_icon(kind: Kind, mode: Mode) -> stencil_icons::Icon {
 	match mode {
+		Mode::Form if matches!(kind, Kind::Tasks) => stencil_icons::Icon::Terminal,
 		Mode::Rendered => stencil_icons::Icon::Eye,
 		Mode::Image => stencil_icons::Icon::Image,
 		Mode::Model => stencil_icons::Icon::Cube,
@@ -1892,6 +1943,9 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Font => stencil_icons::Icon::Type,
 		Mode::Audio => stencil_icons::Icon::Wave,
 		Mode::Video => stencil_icons::Icon::Video,
+		Mode::Outline => stencil_icons::Icon::ListTree,
+		Mode::Form => stencil_icons::Icon::Sliders,
+		Mode::Packages => stencil_icons::Icon::Package,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -1901,7 +1955,7 @@ fn touch_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 	match mode {
 		Mode::Rendered => tr!("file_mode.preview"),
 		Mode::Image if matches!(kind, Kind::Vector) => tr!("file_mode.picture"),
-		_ => mode_label(mode),
+		_ => mode_label(kind, mode),
 	}
 }
 
@@ -2002,9 +2056,11 @@ fn touch_edit<A: EditorHost>(app: &mut A, id: u64) {
 	app.feel(stencil_code::Feel::Light);
 }
 
-/// A mode's name: the mode control's tooltips, the `⋯` menu's rows.
-fn mode_label(mode: Mode) -> Cow<'static, str> {
+/// A mode's name: the mode control's tooltips, the `⋯` menu's rows (a
+/// justfile's Form is its recipes).
+fn mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 	match mode {
+		Mode::Form if kind == Kind::Tasks => tr!("file_mode.recipes"),
 		Mode::Text => tr!("file_mode.text"),
 		Mode::Rendered => tr!("file_mode.rendered"),
 		Mode::Source => tr!("file_mode.source"),
@@ -2022,12 +2078,16 @@ fn mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Font => tr!("file_mode.font"),
 		Mode::Audio => Cow::Borrowed("Audio"),
 		Mode::Video => Cow::Borrowed("Video"),
+		Mode::Outline => tr!("file_mode.outline"),
+		Mode::Form => tr!("file_mode.form"),
+		Mode::Packages => tr!("file_mode.packages"),
 	}
 }
 
 /// The folded mode switch's action, separately translated from the mode name.
-fn show_mode_label(mode: Mode) -> Cow<'static, str> {
+fn show_mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 	match mode {
+		Mode::Form if kind == Kind::Tasks => tr!("file_mode.show_recipes"),
 		Mode::Text => tr!("file_mode.show_text"),
 		Mode::Rendered => tr!("file_mode.show_rendered"),
 		Mode::Source => tr!("file_mode.show_source"),
@@ -2045,6 +2105,9 @@ fn show_mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Font => tr!("file_mode.show_font"),
 		Mode::Audio => Cow::Borrowed("Show audio"),
 		Mode::Video => Cow::Borrowed("Show video"),
+		Mode::Outline => tr!("file_mode.show_outline"),
+		Mode::Form => tr!("file_mode.show_form"),
+		Mode::Packages => tr!("file_mode.show_packages"),
 	}
 }
 
@@ -2219,7 +2282,8 @@ impl FileView {
 		if let Some(spec) = self.head.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
 				rows.push(
-					MenuEntry::new(mode_label(mode), FileAction::Show(mode)).radio(mode == spec.mode),
+					MenuEntry::new(mode_label(spec.kind, mode), FileAction::Show(mode))
+						.radio(mode == spec.mode),
 				);
 			}
 			rows.push(MenuEntry::separator());
@@ -2295,6 +2359,17 @@ impl FileView {
 		}
 		if self.kind == Kind::Video && self.mode == Mode::Hex {
 			rows.push(MenuEntry::new("Show video", FileAction::Show(Mode::Video)));
+		}
+		if self.mode == Mode::Hex {
+			let back = match self.kind {
+				Kind::Data | Kind::BinaryData => Some(Mode::Outline),
+				Kind::Manifest | Kind::Tasks => Some(Mode::Form),
+				Kind::Lockfile => Some(Mode::Packages),
+				_ => None,
+			};
+			if let Some(mode) = back {
+				rows.push(MenuEntry::new(show_mode_label(self.kind, mode), FileAction::Show(mode)));
+			}
 		}
 		rows.push(if self.mode == Mode::Hex {
 			MenuEntry::new(tr!("file_actions.open_as_text_anyway"), FileAction::ViewAsText)
