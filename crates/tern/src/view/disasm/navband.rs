@@ -1,9 +1,10 @@
 //! Interactive horizontal address-space navigation band (`.da-navband`).
 //!
-//! Renders a 14px GPU-painted bar directly beneath `.da-head` showing code,
-//! library functions, data, strings, externals, unexplored regions, and segment
-//! boundaries across the binary's mapped virtual address space, with real-time
-//! hover inspection and click-drag scrubbing.
+//! Renders a sleek 6px GPU-painted overview strip directly beneath `.da-head`
+//! showing code, library functions, data, strings, externals, unexplored
+//! regions, and segment boundaries across the binary's mapped virtual address
+//! space in a muted Geist palette, with real-time hover inspection and
+//! click-drag scrubbing.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -11,7 +12,7 @@ use stencil_disasm::{NavBand, NavBandKind};
 use stencil_ui::{
 	Event, EventKind, NodeId, PaintCx, Painted, PointerButton, Ui, VarColor,
 	color::Rgba,
-	css::{Length, Property as P},
+	css::{Length, Property as P, Scheme},
 	gfx, ui,
 };
 
@@ -33,16 +34,33 @@ const KIND_VARS: [&str; KIND_COUNT] = [
 	"--da-nav-hole",
 ];
 
-/// Fallback RGBA colors when a custom property is unset.
-const KIND_FALLBACKS: [Rgba; KIND_COUNT] = [
-	Rgba::new(0.24, 0.72, 0.64, 1.0),  // LibraryFunc
-	Rgba::new(0.26, 0.56, 0.96, 1.0),  // RegularFunc
-	Rgba::new(0.45, 0.65, 0.92, 1.0),  // Instruction
-	Rgba::new(0.68, 0.58, 0.36, 1.0),  // Data
-	Rgba::new(0.36, 0.76, 0.48, 1.0),  // String
-	Rgba::new(0.76, 0.44, 0.78, 1.0),  // External
-	Rgba::new(0.46, 0.46, 0.50, 0.55), // Unexplored
-	Rgba::new(0.18, 0.18, 0.21, 0.35), // Hole
+/// Muted Geist dark-theme fallback RGBA colors when a `--da-nav-*` custom
+/// property is unset: harmonious desaturated tones (slate-blue for functions,
+/// soft sage for library funcs, cool slate for instructions, soft amber for
+/// data, muted eucalyptus for strings, muted violet for externs, dark charcoal
+/// for unexplored).
+const KIND_FALLBACKS_DARK: [Rgba; KIND_COUNT] = [
+	Rgba::new(0.42, 0.56, 0.50, 0.85), // LibraryFunc: soft sage
+	Rgba::new(0.41, 0.52, 0.68, 0.88), // RegularFunc: slate-blue
+	Rgba::new(0.48, 0.56, 0.67, 0.72), // Instruction: cool slate
+	Rgba::new(0.67, 0.58, 0.43, 0.80), // Data: soft amber
+	Rgba::new(0.47, 0.60, 0.50, 0.78), // String: muted eucalyptus
+	Rgba::new(0.58, 0.49, 0.66, 0.82), // External: muted violet
+	Rgba::new(0.28, 0.29, 0.32, 0.55), // Unexplored: dark charcoal
+	Rgba::new(0.14, 0.14, 0.16, 0.28), // Hole: quiet recess
+];
+
+/// Muted Geist light-theme fallback RGBA colors when a `--da-nav-*` custom
+/// property is unset.
+const KIND_FALLBACKS_LIGHT: [Rgba; KIND_COUNT] = [
+	Rgba::new(0.36, 0.53, 0.47, 0.78), // LibraryFunc: soft sage
+	Rgba::new(0.34, 0.47, 0.66, 0.82), // RegularFunc: slate-blue
+	Rgba::new(0.46, 0.56, 0.68, 0.64), // Instruction: cool slate
+	Rgba::new(0.66, 0.55, 0.37, 0.74), // Data: soft amber
+	Rgba::new(0.40, 0.56, 0.44, 0.72), // String: muted eucalyptus
+	Rgba::new(0.54, 0.44, 0.63, 0.76), // External: muted violet
+	Rgba::new(0.26, 0.27, 0.30, 0.18), // Unexplored: soft charcoal tint
+	Rgba::new(0.12, 0.12, 0.14, 0.05), // Hole: whisper recess
 ];
 
 /// Maps a [`NavBandKind`] to its palette slot index.
@@ -115,6 +133,11 @@ impl Painted for NavBandCanvas {
 		st.needle_bg.sync(cx.style, "--tv-bg");
 		st.hover.sync(cx.style, "--t1");
 
+		let fallbacks = match cx.style.scheme() {
+			Scheme::Dark => &KIND_FALLBACKS_DARK,
+			Scheme::Light => &KIND_FALLBACKS_LIGHT,
+		};
+
 		let scale = cx.scale.max(1.0);
 		let px = 1.0 / scale;
 		let snap = |v: f32| (v * scale).round() / scale;
@@ -122,8 +145,8 @@ impl Painted for NavBandCanvas {
 		cx.scene.push_clip(content, gfx::Radii::ZERO);
 
 		// Base background (hole / unmapped address space).
-		let hole_col =
-			st.fills[kind_slot(NavBandKind::Hole)].get(KIND_FALLBACKS[kind_slot(NavBandKind::Hole)]);
+		let hole_slot = kind_slot(NavBandKind::Hole);
+		let hole_col = st.fills[hole_slot].get(fallbacks[hole_slot]);
 		cx.scene
 			.fill(content, gfx::Radii::ZERO, &gfx::Paint::Solid(hole_col));
 
@@ -165,14 +188,14 @@ impl Painted for NavBandCanvas {
 				continue;
 			}
 			let slot = kind_slot(bucket.kind);
-			let col = st.fills[slot].get(KIND_FALLBACKS[slot]);
+			let col = st.fills[slot].get(fallbacks[slot]);
 			let rect = gfx::Rect::new(sx0, content.y, w, content.h);
 			cx.scene
 				.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(col));
 		}
 
 		// Subtle 1px segment boundary ticks.
-		let tick_col = st.tick.get(Rgba::new(1.0, 1.0, 1.0, 0.22));
+		let tick_col = st.tick.get(Rgba::new(1.0, 1.0, 1.0, 0.16)).fade(0.75);
 		for seg in &st.band.segments {
 			if seg.start_ea <= min_ea || seg.start_ea >= max_ea {
 				continue;
@@ -189,7 +212,7 @@ impl Painted for NavBandCanvas {
 			&& hover_ea <= max_ea
 		{
 			let x = snap(ea_to_x(hover_ea)).clamp(content.x, content.right() - 1.0);
-			let hover_col = st.hover.get(Rgba::new(1.0, 1.0, 1.0, 0.9)).fade(0.42);
+			let hover_col = st.hover.get(Rgba::new(1.0, 1.0, 1.0, 0.9)).fade(0.35);
 			let line = gfx::Rect::new(x, content.y, 1.0, content.h);
 			cx.scene
 				.fill(line, gfx::Radii::ZERO, &gfx::Paint::Solid(hover_col));
@@ -198,24 +221,29 @@ impl Painted for NavBandCanvas {
 		// Crisp cursor needle at `cursor_ea`.
 		if st.cursor_ea >= min_ea && st.cursor_ea <= max_ea {
 			let cx_pos = snap(ea_to_x(st.cursor_ea)).clamp(content.x + 1.0, content.right() - 2.0);
-			let halo = st.needle_bg.get(Rgba::new(0.0, 0.0, 0.0, 0.85)).fade(0.75);
-			let accent = st.needle.get(Rgba::new(0.24, 0.56, 1.0, 1.0));
-			let core = Rgba::new(1.0, 1.0, 1.0, 0.96);
+			let halo = st.needle_bg.get(Rgba::new(0.0, 0.0, 0.0, 0.85)).fade(0.65);
+			let accent = st.needle.get(Rgba::new(0.35, 0.56, 0.88, 1.0));
 
-			// Dark halo behind needle so it reads clearly on every bucket color.
-			let bg_rect = gfx::Rect::new(cx_pos - 1.5, content.y, 4.0, content.h);
+			// Subtle halo behind needle so it reads clearly on every bucket tone.
+			let bg_rect = gfx::Rect::new(cx_pos - 1.0, content.y, 3.0, content.h);
 			cx.scene
 				.fill(bg_rect, gfx::Radii::ZERO, &gfx::Paint::Solid(halo));
 
-			// Accent/white vertical needle.
-			let needle_rect = gfx::Rect::new(cx_pos - 0.5, content.y, 2.0, content.h);
-			cx.scene
-				.fill(needle_rect, gfx::Radii::ZERO, &gfx::Paint::Solid(core));
+			if content.h < 10.0 {
+				// Sleek 6px strip: razor-clean full-height accent needle.
+				let needle_rect = gfx::Rect::new(cx_pos, content.y, 1.5, content.h);
+				cx.scene
+					.fill(needle_rect, gfx::Radii::ZERO, &gfx::Paint::Solid(accent));
+			} else {
+				let core = st.hover.get(Rgba::new(1.0, 1.0, 1.0, 0.96));
+				let needle_rect = gfx::Rect::new(cx_pos - 0.5, content.y, 2.0, content.h);
+				cx.scene
+					.fill(needle_rect, gfx::Radii::ZERO, &gfx::Paint::Solid(core));
 
-			// Top accent cap to anchor the needle visually.
-			let cap = gfx::Rect::new(cx_pos - 1.5, content.y, 4.0, 2.5);
-			cx.scene
-				.fill(cap, gfx::Radii::all(1.0), &gfx::Paint::Solid(accent));
+				let cap = gfx::Rect::new(cx_pos - 1.5, content.y, 4.0, 2.5);
+				cx.scene
+					.fill(cap, gfx::Radii::all(1.0), &gfx::Paint::Solid(accent));
+			}
 		}
 
 		cx.scene.pop_clip();

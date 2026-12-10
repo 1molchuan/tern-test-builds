@@ -1,11 +1,16 @@
 //! Left docked Navigator sidebar for `DisasmBlock`.
 //!
-//! Houses all 10 IDA-style binary tables (`Funcs · Names · Strings · Types ·
-//! Imports · Exports · Segs · Marks · Problems · Libs`) with a collapsible
-//! 44px icon rail (`.da-side-rail`), live server-side or static filtering,
-//! multi-key sorting, Load More pagination, keyboard navigation, an inline
-//! Type Layout Inspector + C Declaration editor, Type Library / FLIRT Signature
-//! controls, and persistent address bookmarks.
+//! Follows Tern's Files pane and Git Ref Digest design grammar: a clean 32px
+//! section picker header (`.da-side-head`) opening the 10-section menu
+//! (`Functions · Names · Strings · Types · Imports · Exports · Segments ·
+//! Bookmarks · Problems · Libraries`), a flat hairline filter row
+//! (`.da-side-filter-row`), 24px single-line dense rows (`.da-row.da-srow`),
+//! a collapsible 40px icon rail (`.da-side-rail`), live server-side or static
+//! filtering, multi-key sorting, Load More pagination, keyboard navigation,
+//! an inline Type Layout Inspector + C Declaration editor, Type Library /
+//! FLIRT Signature controls, and persistent address bookmarks.
+
+use std::fmt::Write as _;
 
 use stencil_disasm::{
 	DisasmOp, ExportInfo, FunctionInfo, ImportInfo, ListSort, NameInfo, ProblemInfo, SegmentInfo,
@@ -31,21 +36,13 @@ const PAGE_SIZE: usize = 500;
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut SidebarState) {
 	let r = ui!(ui, parent =>
 		<aside class="da-side" aria-label="Navigator">
-			<div ref=rail class="da-side-rail" role="tablist" aria-label="Navigator tabs"/>
+			<div ref=rail class="da-side-rail" role="tablist" aria-label="Navigator sections"/>
 			<div ref=expanded class="da-side-expanded">
-				<div ref=tabs_row class="da-side-tabs" role="tablist"/>
-				<div class="da-side-toolbar">
-					<div class="da-side-search">
-						<span class="da-side-search-ico"><i:search/></span>
-						<input ref=filter_input class="da-side-filter" autocomplete="off" spellcheck="false"
-							placeholder="Filter…"/>
-					</div>
-					<button ref=sort_btn class="btn sm quiet da-side-sort" title="Cycle sort order">{"Addr"}</button>
-					<button ref=collapse_btn class="btn sm quiet da-side-collapse"
-						title="Cycle sidebar: Full / Rail / Hidden ([)"
-						aria-label="Cycle sidebar visibility">
-						<i:sidebar/>
-					</button>
+				<div ref=head class="da-side-head"/>
+				<div class="da-side-filter-row">
+					<i:search/>
+					<input ref=filter_input class="da-side-filter" autocomplete="off" spellcheck="false"
+						placeholder="Filter…" aria-label="Filter navigator"/>
 				</div>
 				<div ref=list_host class="da-side-list"/>
 				<div ref=type_detail_host class="da-type-detail"/>
@@ -53,17 +50,17 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut SidebarStat
 		</aside>
 	);
 
-	// 44px collapsed icon rail: 1 button per SideTab in canonical SideTab::ALL
+	// 40px collapsed icon rail: 1 button per SideTab in canonical SideTab::ALL
 	// order.
 	for tab in SideTab::ALL {
 		let btn = mount_rail_button(ui, r.rail, tab);
 		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
 			super::set_side_tab(app, id, tab);
-			let need_static = app
-				.stage
-				.disasm(id)
-				.is_some_and(|v| v.phase != BackendPhase::Ready && tab == SideTab::Names);
-			if need_static {
+			let (has_filter, static_names) = app.stage.disasm_mut(id).map_or((false, false), |v| {
+				v.sidebar.selected_idx = 0;
+				(!v.sidebar.filter.is_empty(), v.phase != BackendPhase::Ready && tab == SideTab::Names)
+			});
+			if has_filter || static_names {
 				dispatch_tab_query(app, id, tab, PAGE_SIZE as u32);
 			}
 		});
@@ -117,18 +114,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut SidebarStat
 		}
 	});
 
-	// Sort toggle button.
-	ui.on(r.sort_btn, EventKind::Click, move |app: &mut Tern, _| {
-		cycle_sort(app, id);
-	});
-
-	// Cycle sidebar mode (Full -> Rail -> Hidden -> Full).
-	ui.on(r.collapse_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::cycle_sidebar(app, id);
-	});
-
 	state.root = Some(r.root);
-	state.tabs_row = Some(r.tabs_row);
+	state.tabs_row = Some(r.head);
 	state.filter_input = Some(r.filter_input);
 	state.list_host = Some(r.list_host);
 	state.type_detail_host = Some(r.type_detail_host);
@@ -146,7 +133,7 @@ pub fn focus_filter(ui: &mut Ui<Tern>, view: &DisasmView) -> bool {
 
 /// Synchronizes the sidebar DOM against `view.sidebar` and `block`.
 pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	let (Some(root), Some(tabs_row), Some(list_host), Some(type_detail_host)) = (
+	let (Some(root), Some(head), Some(list_host), Some(type_detail_host)) = (
 		view.sidebar.root,
 		view.sidebar.tabs_row,
 		view.sidebar.list_host,
@@ -184,8 +171,18 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 			view.meta.counts.types,
 			view.meta.counts.imports,
 			view.meta.counts.exports,
+			view.meta.counts.segments,
 			view.meta.counts.problems,
 			view.sidebar.sort as u8,
+		),
+		(
+			view.sidebar.functions.len(),
+			view.sidebar.strings.len(),
+			view.sidebar.types.len(),
+			view.sidebar.imports.len(),
+			view.sidebar.exports.len(),
+			view.sidebar.segments.len(),
+			view.sidebar.selected_type.is_some(),
 		),
 		(
 			view.names.items.len(),
@@ -203,7 +200,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 
 	let id = view.id;
 
-	// Toggle collapsed rail vs expanded content.
+	// Toggle collapsed icon rail vs expanded content.
 	let children = ui.children(root).to_vec();
 	if children.len() >= 2 {
 		let rail = children[0];
@@ -218,17 +215,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		for (tab, btn) in SideTab::ALL.into_iter().zip(rail_btns) {
 			let count = tab_count(view, block, tab);
 			ui.toggle_class(btn, "on", tab == block.side_tab);
-			ui.set_attr(btn, "title", format!("{} ({count})", tab.label()));
-		}
-
-		// Update sort button label (toolbar is child 1 of expanded, sort_btn is
-		// child 1 of toolbar).
-		let exp_children = ui.children(expanded).to_vec();
-		if exp_children.len() >= 2 {
-			let toolbar_children = ui.children(exp_children[1]).to_vec();
-			if toolbar_children.len() >= 2 {
-				ui.set_text(toolbar_children[1], sort_label(view.sidebar.sort));
-			}
+			ui.set_attr(btn, "title", format!("{} ({count})", tab_title(tab)));
 		}
 	}
 
@@ -236,10 +223,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		return;
 	}
 
-	// Render compact 10-tab scrollable strip with tabular counts.
-	render_tabs(ui, tabs_row, view, block, id);
+	// Render 32px section picker header (active section dropdown + quiet
+	// actions).
+	render_header(ui, head, view, block, id);
 
-	// Render active tab's list rows.
+	// Render active section's 24px single-line rows.
 	ui.clear_children(list_host);
 	match block.side_tab {
 		SideTab::Functions => render_functions(ui, list_host, view, block, id),
@@ -264,101 +252,160 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	}
 }
 
-fn mount_rail_button(ui: &mut Ui<Tern>, rail: NodeId, tab: SideTab) -> NodeId {
-	let tip = tab.label();
+fn mount_tab_icon(ui: &mut Ui<Tern>, slot: NodeId, tab: SideTab) {
 	match tab {
 		SideTab::Functions => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:code/></button>
-			)
-			.root
+			ui!(ui, slot => <i:code/>);
 		},
 		SideTab::Names => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:tag/></button>
-			)
-			.root
+			ui!(ui, slot => <i:tag/>);
 		},
 		SideTab::Strings => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:text-quote/></button>
-			)
-			.root
+			ui!(ui, slot => <i:text-quote/>);
 		},
 		SideTab::Types => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:box/></button>
-			)
-			.root
+			ui!(ui, slot => <i:box/>);
 		},
 		SideTab::Imports => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:log-in/></button>
-			)
-			.root
+			ui!(ui, slot => <i:log-in/>);
 		},
 		SideTab::Exports => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:log-out/></button>
-			)
-			.root
+			ui!(ui, slot => <i:log-out/>);
 		},
 		SideTab::Segments => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:layers/></button>
-			)
-			.root
+			ui!(ui, slot => <i:layers/>);
 		},
 		SideTab::Bookmarks => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:star/></button>
-			)
-			.root
+			ui!(ui, slot => <i:star/>);
 		},
 		SideTab::Problems => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:warn/></button>
-			)
-			.root
+			ui!(ui, slot => <i:warn/>);
 		},
 		SideTab::Libs => {
-			ui!(ui, rail =>
-				<button class="da-rail-btn" title={tip} aria-label={tip}><i:database/></button>
-			)
-			.root
+			ui!(ui, slot => <i:database/>);
 		},
 	}
 }
 
-fn render_tabs(
-	ui: &mut Ui<Tern>,
-	tabs_row: NodeId,
-	view: &DisasmView,
-	block: &DisasmBlock,
-	id: u64,
-) {
-	ui.clear_children(tabs_row);
-	for tab in SideTab::ALL {
-		let is_on = tab == block.side_tab;
-		let count = tab_count(view, block, tab);
-		let btn = ui!(ui, tabs_row =>
-			<button class="da-side-tab" class:on={is_on} role="tab" title={format!("{} ({count})", tab.label())}>
-				<span class="da-side-tab-lbl">{tab.label()}</span>
-				<span class="da-side-tab-cnt">{format_compact_count(count)}</span>
+fn mount_rail_button(ui: &mut Ui<Tern>, rail: NodeId, tab: SideTab) -> NodeId {
+	let tip = tab_title(tab);
+	let btn = ui!(ui, rail =>
+		<button class="da-rail-btn" title={tip} aria-label={tip}/>
+	)
+	.root;
+	mount_tab_icon(ui, btn, tab);
+	btn
+}
+
+fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &DisasmBlock, id: u64) {
+	ui.clear_children(head);
+
+	let tab = block.side_tab;
+	let count = tab_count(view, block, tab);
+	let picker_tip = format!("Switch navigator section ({} · {count})", tab_title(tab));
+	let sort_tip = format!("Sort: {}", sort_tooltip_label(view.sidebar.sort));
+
+	let p = ui!(ui, head =>
+		<button ref=picker class="da-side-picker" aria-haspopup="menu" title={picker_tip}>
+			<span ref=ico class="da-side-picker-ico" aria-hidden="true"/>
+			<span class="da-side-picker-lbl">{tab_title(tab)}</span>
+			<span class="da-side-picker-cnt">{format_compact_count(count)}</span>
+			<span class="da-side-picker-chev" aria-hidden="true"><i:chev/></span>
+		</button>
+	);
+	let h = ui!(ui, head =>
+		<div ref=acts class="da-side-acts">
+			<span ref=extra_slot class="da-side-extra"/>
+			<button ref=sort_btn class="da-ic-btn" title={sort_tip.clone()} aria-label={sort_tip}>
+				<i:list-ordered/>
 			</button>
-		)
-		.root;
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
-			super::set_side_tab(app, id, tab);
-			let (has_filter, static_names) = app.stage.disasm_mut(id).map_or((false, false), |v| {
-				v.sidebar.selected_idx = 0;
-				(!v.sidebar.filter.is_empty(), v.phase != BackendPhase::Ready && tab == SideTab::Names)
+			<button ref=collapse_btn class="da-ic-btn"
+				title="Cycle sidebar: Full / Rail / Hidden ([)"
+				aria-label="Cycle sidebar visibility">
+				<i:sidebar/>
+			</button>
+		</div>
+	);
+
+	mount_tab_icon(ui, p.ico, tab);
+
+	// Section picker menu anchored directly below the button's bottom-left.
+	let picker_btn = p.picker;
+	ui.on(picker_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		let rect = app.ui.rect(picker_btn);
+		super::menus::open_sidebar_tabs_menu(app, id, rect.x, rect.y + rect.h);
+	});
+
+	// Optional contextual action button (+ on Types/Bookmarks, Refresh on Libs).
+	match tab {
+		SideTab::Types => {
+			let add_btn = ui!(ui, h.extra_slot =>
+				<button class="da-ic-btn" title="New local type…" aria-label="New local type">
+					<i:plus/>
+				</button>
+			)
+			.root;
+			ui.on(add_btn, EventKind::Click, move |app: &mut Tern, _| {
+				super::open_modal(app, id, ActiveModal::SetType {
+					target:        String::new(),
+					is_local_type: true,
+					value:         String::from("struct NewStruct {\n\tuint64_t field0;\n};"),
+				});
 			});
-			if has_filter || static_names {
-				dispatch_tab_query(app, id, tab, PAGE_SIZE as u32);
-			}
-		});
+		},
+		SideTab::Bookmarks => {
+			let add_btn = ui!(ui, h.extra_slot =>
+				<button class="da-ic-btn"
+					title="Add or edit bookmark at current address (Alt+M)"
+					aria-label="Add bookmark">
+					<i:plus/>
+				</button>
+			)
+			.root;
+			ui.on(add_btn, EventKind::Click, move |app: &mut Tern, _| {
+				let cur_ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+				let cur_note = app
+					.session
+					.pane(id)
+					.and_then(Pane::disasm)
+					.and_then(|b| b.bookmarks.iter().find(|bm| bm.ea == cur_ea))
+					.map(|bm| bm.note.clone())
+					.or_else(|| app.stage.disasm(id).and_then(|v| v.symbol_at(cur_ea)))
+					.unwrap_or_default();
+				super::open_modal(app, id, ActiveModal::BookmarkNote { ea: cur_ea, note: cur_note });
+			});
+		},
+		SideTab::Libs => {
+			let refresh_btn = ui!(ui, h.extra_slot =>
+				<button class="da-ic-btn"
+					title="Refresh type libraries & signatures"
+					aria-label="Refresh type libraries and signatures">
+					<i:refresh/>
+				</button>
+			)
+			.root;
+			ui.on(refresh_btn, EventKind::Click, move |app: &mut Tern, _| {
+				super::submit_op(app, id, DisasmOp::ListTypeLibs, PendingKind::TypeLibs);
+				super::submit_op(app, id, DisasmOp::ListSignatures, PendingKind::Signatures);
+			});
+		},
+		_ => {},
 	}
+
+	// Cycle sort mode (Address -> Name -> Size -> Xrefs).
+	ui.on(h.sort_btn, EventKind::Click, move |app: &mut Tern, _| {
+		cycle_sort(app, id);
+	});
+
+	// Cycle sidebar mode (Full -> Rail -> Hidden -> Full).
+	ui.on(h.collapse_btn, EventKind::Click, move |app: &mut Tern, _| {
+		super::cycle_sidebar(app, id);
+	});
 }
 
 fn render_functions(
@@ -415,29 +462,36 @@ fn render_functions(
 			view.current_func_ea == Some(f.ea) || (!q.is_empty() && idx == view.sidebar.selected_idx);
 		let ea_str = view.fmt_ea(f.ea);
 		let size_str = format_bytes(f.size);
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={display.to_owned()}>
-				<span class="da-row-main">
-					<span class="da-row-lbl">{display.to_owned()}</span>
-					<span ref=chips class="da-row-chips"/>
-				</span>
-				<span class="da-row-meta">
-					<span class="da-row-ea">{ea_str}</span>
-					<span class="da-row-sz">{size_str}</span>
-				</span>
-			</div>
-		);
-		for flag in &f.flags {
-			if matches!(flag.as_str(), "lib" | "thunk" | "noreturn") {
-				ui!(ui, r.chips => <span class="da-chip">{flag.clone()}</span>);
-			}
+		let is_lib = f.flags.iter().any(|fl| fl == "lib");
+		let is_thunk = f.flags.iter().any(|fl| fl == "thunk");
+		let is_noreturn = f.flags.iter().any(|fl| fl == "noreturn");
+
+		let mut tip = format!("{display} · {ea_str} · {size_str}");
+		if f.xrefs > 0 {
+			let _ = write!(tip, " · {} xrefs", f.xrefs);
 		}
+		if !f.flags.is_empty() {
+			let _ = write!(tip, " · {}", f.flags.join(", "));
+		}
+
+		let row = ui!(ui, host =>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico" aria-hidden="true">
+					<span class="da-srow-dot" class:is-lib={is_lib} class:is-thunk={is_thunk}
+						class:is-noreturn={is_noreturn}/>
+				</span>
+				<span class="da-srow-lbl">{display.to_owned()}</span>
+				<span class="da-srow-meta">{size_str}</span>
+			</div>
+		)
+		.root;
+
 		let ea = f.ea;
 		let menu_name = f.name.clone();
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
 		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
@@ -453,6 +507,7 @@ fn render_functions(
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Functions, loaded_len)),
+		None,
 	);
 }
 
@@ -494,39 +549,36 @@ fn render_names(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, block: &Disa
 	let loaded_len = view.names.items.len();
 	for (idx, n) in rows.into_iter().enumerate() {
 		let is_cur = view.cursor_ea == n.ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
-		let kind_badge = short_name_kind(&n.kind);
-		let ea_str = view.fmt_ea(n.ea);
-		let dem_sub = n
-			.demangled
-			.as_deref()
-			.filter(|d| block.demangle && !d.is_empty() && *d != n.name.as_str());
-		let tip = match dem_sub {
-			Some(dem) => format!("{} — {dem} ({ea_str})", n.name),
-			None => format!("{} ({ea_str})", n.name),
+		let display = if block.demangle {
+			n.demangled
+				.as_deref()
+				.filter(|d| !d.is_empty())
+				.unwrap_or(&n.name)
+		} else {
+			n.name.as_str()
 		};
+		let ea_str = view.fmt_ea(n.ea);
+		let mut tip = if display != n.name {
+			format!("{display} ({}) · {ea_str}", n.name)
+		} else {
+			format!("{display} · {ea_str}")
+		};
+		if !n.seg.is_empty() {
+			let _ = write!(tip, " · {}", n.seg);
+		}
+		if !n.kind.is_empty() {
+			let _ = write!(tip, " · {}", n.kind);
+		}
+
 		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={tip}>
-				<span class="da-row-main">
-					<span class="da-chip">{kind_badge.to_owned()}</span>
-					<span class="da-row-lbl">{n.name.clone()}</span>
-				</span>
-				<span ref=sub_slot/>
-				<span class="da-row-meta">
-					<span ref=seg_slot/>
-					<span class="da-row-ea">{ea_str}</span>
-				</span>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span ref=ico class="da-srow-ico" aria-hidden="true"/>
+				<span class="da-srow-lbl">{display.to_owned()}</span>
+				<span class="da-srow-meta">{ea_str}</span>
 			</div>
 		);
-		if let Some(dem) = dem_sub {
-			ui!(ui, r.sub_slot =>
-				<span class="da-row-meta">
-					<span class="da-row-lbl">{dem.to_owned()}</span>
-				</span>
-			);
-		}
-		if !n.seg.is_empty() {
-			ui!(ui, r.seg_slot => <span class="da-chip">{n.seg.clone()}</span>);
-		}
+		mount_name_kind_icon(ui, r.ico, &n.kind);
+
 		let ea = n.ea;
 		let menu_name = n.name.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
@@ -538,7 +590,7 @@ fn render_names(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, block: &Disa
 			}
 			ev.stop();
 			ev.prevent();
-			super::menus::symbol_row(app, id, ev.x, ev.y, ea, menu_name.clone());
+			super::menus::name_row(app, id, ev.x, ev.y, ea, menu_name.clone());
 		});
 	}
 
@@ -548,7 +600,31 @@ fn render_names(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, block: &Disa
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Names, loaded_len)),
+		None,
 	);
+}
+
+fn mount_name_kind_icon(ui: &mut Ui<Tern>, slot: NodeId, kind: &str) {
+	match kind.to_ascii_lowercase().as_str() {
+		"func" | "function" => {
+			ui!(ui, slot => <i:code/>);
+		},
+		"data" => {
+			ui!(ui, slot => <i:binary/>);
+		},
+		"import" | "imp" => {
+			ui!(ui, slot => <i:log-in/>);
+		},
+		"export" | "exp" => {
+			ui!(ui, slot => <i:log-out/>);
+		},
+		"label" | "lbl" => {
+			ui!(ui, slot => <i:hash/>);
+		},
+		_ => {
+			ui!(ui, slot => <i:tag/>);
+		},
+	}
 }
 
 fn render_strings(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
@@ -588,36 +664,39 @@ fn render_strings(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		let is_cur = view.cursor_ea == s.ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
 		let preview = escape_string_preview(&s.text, 96);
 		let ea_str = view.fmt_ea(s.ea);
+		let meta_str = if s.len > 0 {
+			format_bytes(u64::from(s.len))
+		} else {
+			ea_str.clone()
+		};
 		let enc = if s.encoding.is_empty() {
 			"ascii"
 		} else {
 			s.encoding.as_str()
 		};
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={s.text.clone()}>
-				<span class="da-row-main">
-					<span class="da-row-lbl da-mono">{preview}</span>
-				</span>
-				<span class="da-row-meta">
-					<span class="da-chip">{enc.to_owned()}</span>
-					<span ref=xref_slot/>
-					<span class="da-row-ea">{ea_str}</span>
-				</span>
-			</div>
-		);
-		if s.xrefs > 0 {
-			ui!(ui, r.xref_slot =>
-				<span class="da-chip" title={format!("{} cross-references", s.xrefs)}>
-					{format!("{}x", s.xrefs)}
-				</span>
-			);
+		let mut tip = format!("{} · {ea_str} · {enc}", s.text);
+		if s.len > 0 {
+			let _ = write!(tip, " · {}", format_bytes(u64::from(s.len)));
 		}
+		if s.xrefs > 0 {
+			let _ = write!(tip, " · {} xrefs", s.xrefs);
+		}
+
+		let row = ui!(ui, host =>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico" aria-hidden="true"><i:text-quote/></span>
+				<span class="da-srow-lbl da-srow-str">{preview}</span>
+				<span class="da-srow-meta">{meta_str}</span>
+			</div>
+		)
+		.root;
+
 		let ea = s.ea;
 		let menu_text = s.text.clone();
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
 		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
@@ -633,27 +712,11 @@ fn render_strings(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Strings, loaded_len)),
+		None,
 	);
 }
 
 fn render_types(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
-	// Top action row with "+ New Type" button.
-	let bar = ui!(ui, host =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">{"Local types"}</span>
-			<button ref=add_btn class="btn sm tint">
-				<i:plus/><span>{"New Type"}</span>
-			</button>
-		</div>
-	);
-	ui.on(bar.add_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::open_modal(app, id, ActiveModal::SetType {
-			target:        String::new(),
-			is_local_type: true,
-			value:         String::from("struct NewStruct {\n\tuint64_t field0;\n};"),
-		});
-	});
-
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
 
@@ -685,26 +748,35 @@ fn render_types(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 	let loaded_len = view.sidebar.types.len();
 	let active_name = view.sidebar.selected_type.as_ref().map(|d| d.name.as_str());
 
-	for t in rows {
-		let is_on = active_name == Some(t.name.as_str());
-		let kind_lbl = type_kind_label(t.kind);
-		let meta_txt = if t.member_count > 0 {
-			format!("{} · {}f", format_bytes(t.size), t.member_count)
-		} else {
-			format_bytes(t.size)
-		};
+	for (idx, t) in rows.into_iter().enumerate() {
+		let is_on = active_name == Some(t.name.as_str())
+			|| (!q.is_empty() && idx == view.sidebar.selected_idx);
+		let kind_glyph = type_kind_glyph(t.kind);
+		let size_str = format_bytes(t.size);
+		let mut tip = format!("{} {} · {size_str}", type_kind_label(t.kind), t.name);
+		if t.member_count > 0 {
+			let _ = write!(tip, " · {} fields", t.member_count);
+		}
+		if t.align > 0 {
+			let _ = write!(tip, " · align {}", t.align);
+		}
+
 		let row = ui!(ui, host =>
-			<div class="da-row" class:on={is_on} title={t.name.clone()}>
-				<span class="da-row-main">
-					<span class="da-chip da-type-kind">{kind_lbl}</span>
-					<span class="da-row-lbl">{t.name.clone()}</span>
+			<div class="da-row da-srow" class:on={is_on} title={tip}>
+				<span class="da-srow-ico da-srow-kind"
+					class:is-struct={t.kind == TypeKind::Struct}
+					class:is-union={t.kind == TypeKind::Union}
+					class:is-enum={t.kind == TypeKind::Enum}
+					class:is-typedef={t.kind == TypeKind::Typedef}
+					aria-hidden="true">
+					{kind_glyph}
 				</span>
-				<span class="da-row-meta">
-					<span class="da-row-sz">{meta_txt}</span>
-				</span>
+				<span class="da-srow-lbl">{t.name.clone()}</span>
+				<span class="da-srow-meta">{size_str}</span>
 			</div>
 		)
 		.root;
+
 		let name = t.name.clone();
 		let menu_name = t.name.clone();
 		let menu_c_decl = view
@@ -739,6 +811,7 @@ fn render_types(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Types, loaded_len)),
+		None,
 	);
 }
 
@@ -753,8 +826,8 @@ fn render_type_detail(ui: &mut Ui<Tern>, host: NodeId, detail: &TypeDetail, id: 
 				<span class="da-td-size">{size_meta}</span>
 			</div>
 			<div class="da-td-acts">
-				<button ref=edit_btn class="btn sm quiet" title="Edit C declaration">{"Edit C Decl"}</button>
-				<button ref=close_btn class="btn sm quiet" title="Close type layout" aria-label="Close type layout">
+				<button ref=edit_btn class="btn sm quiet" title="Edit C declaration">{"Edit"}</button>
+				<button ref=close_btn class="da-ic-btn" title="Close type layout" aria-label="Close type layout">
 					<i:x/>
 				</button>
 			</div>
@@ -856,42 +929,36 @@ fn render_imports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 	let loaded_len = view.sidebar.imports.len();
 	for (idx, imp) in rows.into_iter().enumerate() {
 		let is_cur = view.cursor_ea == imp.ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
-		let full = if imp.module.is_empty() {
-			imp.name.clone()
-		} else {
-			format!("{}!{}", imp.module, imp.name)
-		};
 		let ea_str = view.fmt_ea(imp.ea);
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={full.clone()}>
-				<span class="da-row-main">
-					<span ref=lbl class="da-row-lbl"/>
-				</span>
-				<span class="da-row-meta">
-					<span ref=xref_slot/>
-					<span class="da-row-ea">{ea_str}</span>
-				</span>
-			</div>
-		);
-		if imp.module.is_empty() {
-			ui.set_text(r.lbl, &imp.name);
+		let meta_str = if imp.module.is_empty() {
+			ea_str.clone()
 		} else {
-			ui!(ui, r.lbl => <span class="dim">{format!("{}!", imp.module)}</span>);
-			ui!(ui, r.lbl => <span>{imp.name.clone()}</span>);
-		}
+			imp.module.clone()
+		};
+		let mut tip = if imp.module.is_empty() {
+			format!("{} · {ea_str}", imp.name)
+		} else {
+			format!("{}!{} · {ea_str}", imp.module, imp.name)
+		};
 		if imp.xrefs > 0 {
-			ui!(ui, r.xref_slot =>
-				<span class="da-chip" title={format!("{} cross-references", imp.xrefs)}>
-					{format!("{}x", imp.xrefs)}
-				</span>
-			);
+			let _ = write!(tip, " · {} xrefs", imp.xrefs);
 		}
+
+		let row = ui!(ui, host =>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico" aria-hidden="true"><i:log-in/></span>
+				<span class="da-srow-lbl">{imp.name.clone()}</span>
+				<span class="da-srow-meta">{meta_str}</span>
+			</div>
+		)
+		.root;
+
 		let ea = imp.ea;
 		let menu_name = imp.name.clone();
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
 		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
@@ -907,6 +974,7 @@ fn render_imports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Imports, loaded_len)),
+		None,
 	);
 }
 
@@ -954,33 +1022,29 @@ fn render_exports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 	for (idx, exp) in rows.into_iter().enumerate() {
 		let is_cur = view.cursor_ea == exp.ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
 		let ea_str = view.fmt_ea(exp.ea);
-		let tip = match &exp.forwarder {
-			Some(fwd) => format!("{} -> {fwd}", exp.name),
-			None => exp.name.clone(),
-		};
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={tip}>
-				<span class="da-row-main">
-					<span class="da-row-lbl">{exp.name.clone()}</span>
-					<span ref=extra class="da-row-chips"/>
-				</span>
-				<span class="da-row-meta">
-					<span class="da-row-ea">{ea_str}</span>
-				</span>
-			</div>
-		);
+		let mut tip = format!("{} · {ea_str}", exp.name);
 		if let Some(ord) = exp.ordinal {
-			ui!(ui, r.extra => <span class="da-chip">{format!("#{ord}")}</span>);
+			let _ = write!(tip, " · #{ord}");
 		}
 		if let Some(fwd) = &exp.forwarder {
-			ui!(ui, r.extra => <span class="da-chip">{format!("→ {fwd}")}</span>);
+			let _ = write!(tip, " → {fwd}");
 		}
+
+		let row = ui!(ui, host =>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico" aria-hidden="true"><i:log-out/></span>
+				<span class="da-srow-lbl">{exp.name.clone()}</span>
+				<span class="da-srow-meta">{ea_str}</span>
+			</div>
+		)
+		.root;
+
 		let ea = exp.ea;
 		let menu_name = exp.name.clone();
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
 		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
@@ -996,23 +1060,11 @@ fn render_exports(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Exports, loaded_len)),
+		None,
 	);
 }
 
 fn render_segments(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
-	// Header action bar with Rebase program button.
-	let bar = ui!(ui, host =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">{"Segments"}</span>
-			<button ref=rebase_btn class="btn sm quiet" title="Rebase loaded program by signed delta">
-				{"Rebase…"}
-			</button>
-		</div>
-	);
-	ui.on(bar.rebase_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::open_modal(app, id, ActiveModal::RebaseProgram { delta_hex: String::from("0x0") });
-	});
-
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let mut rows: Vec<&SegmentInfo> = view
 		.sidebar
@@ -1044,58 +1096,56 @@ fn render_segments(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) 
 
 	if shown == 0 {
 		render_empty_list(ui, host, "No matching segments.");
-		return;
-	}
+	} else {
+		for (idx, seg) in rows.into_iter().enumerate() {
+			let is_cur = (view.cursor_ea >= seg.start_ea && view.cursor_ea < seg.end_ea)
+				|| (!q.is_empty() && idx == view.sidebar.selected_idx);
+			let range = format!("{}..{}", view.fmt_ea(seg.start_ea), view.fmt_ea(seg.end_ea));
+			let perm = if seg.perm.is_empty() {
+				"---"
+			} else {
+				seg.perm.as_str()
+			};
+			let seg_size = seg.end_ea.saturating_sub(seg.start_ea);
+			let size_str = format_bytes(seg_size);
+			let meta_str = format!("{perm} · {size_str}");
+			let is_exec = perm.contains('x');
+			let is_write = !is_exec && perm.contains('w');
 
-	for seg in rows {
-		let is_cur = view.cursor_ea >= seg.start_ea && view.cursor_ea < seg.end_ea;
-		let range = format!("{}..{}", view.fmt_ea(seg.start_ea), view.fmt_ea(seg.end_ea));
-		let perm = if seg.perm.is_empty() {
-			"---"
-		} else {
-			seg.perm.as_str()
-		};
-		let is_exec = perm.contains('x');
-		let is_write = !is_exec && perm.contains('w');
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={format!("{} ({range}) {perm} {}", seg.name, seg.class)}>
-				<span class="da-row-main">
-					<span class="da-row-lbl">{seg.name.clone()}</span>
-					<span class="da-chip" class:da-perm-x={is_exec} class:da-perm-w={is_write}>
-						{perm.to_owned()}
-					</span>
-					<span ref=cls_slot/>
-					<button ref=edit_btn class="da-row-del" title="Edit segment" aria-label="Edit segment">
-						<i:pen/>
-					</button>
-				</span>
-				<span class="da-row-meta">
-					<span class="da-row-ea">{range}</span>
-				</span>
-			</div>
-		);
-		if !seg.class.is_empty() {
-			ui!(ui, r.cls_slot => <span class="da-chip">{seg.class.clone()}</span>);
-		}
-		let start = seg.start_ea;
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-			super::jump_to(app, id, start);
-		});
-		ui.on(r.edit_btn, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			super::open_edit_segment_modal(app, id, start);
-		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			if ev.button != PointerButton::Secondary {
-				return;
+			let mut tip = format!("{} ({range}) · {perm} · {size_str}", seg.name);
+			if !seg.class.is_empty() {
+				let _ = write!(tip, " · {}", seg.class);
 			}
-			ev.stop();
-			ev.prevent();
-			super::open_edit_segment_modal(app, id, start);
-		});
+
+			let row = ui!(ui, host =>
+				<div class="da-row da-srow" class:on={is_cur} title={tip}>
+					<span class="da-srow-ico" class:is-exec={is_exec} class:is-write={is_write}
+						aria-hidden="true">
+						<i:layers/>
+					</span>
+					<span class="da-srow-lbl">{seg.name.clone()}</span>
+					<span class="da-srow-meta">{meta_str}</span>
+				</div>
+			)
+			.root;
+
+			let start = seg.start_ea;
+			let seg_name = seg.name.clone();
+			ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
+				super::jump_to(app, id, start);
+			});
+			ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
+				if ev.button != PointerButton::Secondary {
+					return;
+				}
+				ev.stop();
+				ev.prevent();
+				super::menus::segment_row(app, id, ev.x, ev.y, start, seg_name.clone());
+			});
+		}
 	}
 
-	render_list_footer(ui, host, shown, total, None);
+	render_list_footer(ui, host, shown, total, None, Some(id));
 }
 
 fn render_bookmarks(
@@ -1105,30 +1155,6 @@ fn render_bookmarks(
 	block: &DisasmBlock,
 	id: u64,
 ) {
-	// Top action bar with "+ Add (Alt+M)" button.
-	let cur_ea = view.cursor_ea;
-	let cur_note = block
-		.bookmarks
-		.iter()
-		.find(|b| b.ea == cur_ea)
-		.map(|b| b.note.clone())
-		.or_else(|| view.symbol_at(cur_ea))
-		.unwrap_or_default();
-	let bar = ui!(ui, host =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">{"Bookmarks"}</span>
-			<button ref=add_btn class="btn sm tint" title="Add or edit bookmark at current EA (Alt+M)">
-				<i:plus/><span>{"Add (Alt+M)"}</span>
-			</button>
-		</div>
-	);
-	ui.on(bar.add_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::open_modal(app, id, ActiveModal::BookmarkNote {
-			ea:   cur_ea,
-			note: cur_note.clone(),
-		});
-	});
-
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let rows: Vec<_> = block
 		.bookmarks
@@ -1144,20 +1170,30 @@ fn render_bookmarks(
 	let shown = rows.len();
 
 	if shown == 0 {
-		render_empty_list(ui, host, "No bookmarks yet. Press M or Alt+M to bookmark the current EA.");
+		render_empty_list(
+			ui,
+			host,
+			"No bookmarks yet. Press M or Alt+M to bookmark the current address.",
+		);
 		return;
 	}
 
-	for bm in rows {
+	for (idx, bm) in rows.into_iter().enumerate() {
 		let ea = bm.ea;
 		let ea_str = view.fmt_ea(ea);
+		let is_cur = view.cursor_ea == ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
+		let label = if !bm.note.is_empty() {
+			bm.note.clone()
+		} else {
+			view.symbol_at(ea).unwrap_or_else(|| ea_str.clone())
+		};
+		let tip = format!("{label} · {ea_str}");
+
 		let r = ui!(ui, host =>
-			<div class="da-row" class:on={view.cursor_ea == ea} title={format!("{} ({ea_str})", bm.note)}>
-				<span class="da-row-main">
-					<span class="da-row-lbl">{bm.note.clone()}</span>
-				</span>
-				<span class="da-row-meta">
-					<span class="da-row-ea">{ea_str}</span>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico" aria-hidden="true"><i:star/></span>
+				<span class="da-srow-lbl">{label}</span>
+				<span class="da-srow-acts">
 					<button ref=edit class="da-row-del" title="Edit bookmark note" aria-label="Edit bookmark note">
 						<i:pen/>
 					</button>
@@ -1165,8 +1201,10 @@ fn render_bookmarks(
 						<i:x/>
 					</button>
 				</span>
+				<span class="da-srow-meta">{ea_str}</span>
 			</div>
 		);
+
 		let menu_note = bm.note.clone();
 		let edit_note = bm.note.clone();
 		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
@@ -1190,7 +1228,7 @@ fn render_bookmarks(
 		});
 	}
 
-	render_list_footer(ui, host, shown, total, None);
+	render_list_footer(ui, host, shown, total, None, None);
 }
 
 fn render_problems(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
@@ -1228,7 +1266,7 @@ fn render_problems(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) 
 	for (idx, p) in rows.into_iter().enumerate() {
 		let is_cur = view.cursor_ea == p.ea || (!q.is_empty() && idx == view.sidebar.selected_idx);
 		let kind_lbl = if p.kind.is_empty() {
-			"PROBLEM"
+			"problem"
 		} else {
 			p.kind.as_str()
 		};
@@ -1238,34 +1276,33 @@ fn render_problems(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) 
 			p.description.as_str()
 		};
 		let ea_str = view.fmt_ea(p.ea);
-		let tip = format!("[{kind_lbl}] {desc} ({ea_str})");
-		let r = ui!(ui, host =>
-			<div class="da-row" class:on={is_cur} title={tip}>
-				<span class="da-row-main">
-					<span class="da-chip da-perm-w">{kind_lbl.to_owned()}</span>
-					<span class="da-row-lbl">{desc.to_owned()}</span>
-				</span>
-				<span class="da-row-meta">
-					<span ref=seg_slot/>
-					<span class="da-row-ea">{ea_str}</span>
-				</span>
-			</div>
-		);
+		let mut tip = format!("[{kind_lbl}] {desc} · {ea_str}");
 		if !p.seg.is_empty() {
-			ui!(ui, r.seg_slot => <span class="da-chip">{p.seg.clone()}</span>);
+			let _ = write!(tip, " · {}", p.seg);
 		}
+
+		let row = ui!(ui, host =>
+			<div class="da-row da-srow" class:on={is_cur} title={tip}>
+				<span class="da-srow-ico is-warn" aria-hidden="true"><i:warn/></span>
+				<span class="da-srow-lbl">{desc.to_owned()}</span>
+				<span class="da-srow-meta">{kind_lbl.to_owned()}</span>
+			</div>
+		)
+		.root;
+
 		let ea = p.ea;
-		let menu_label = desc.to_owned();
-		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		let menu_kind = p.kind.clone();
+		let menu_desc = desc.to_owned();
+		ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			super::jump_to(app, id, ea);
 		});
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			if ev.button != PointerButton::Secondary {
 				return;
 			}
 			ev.stop();
 			ev.prevent();
-			super::menus::symbol_row(app, id, ev.x, ev.y, ea, menu_label.clone());
+			super::menus::problem_row(app, id, ev.x, ev.y, ea, menu_kind.clone(), menu_desc.clone());
 		});
 	}
 
@@ -1275,34 +1312,27 @@ fn render_problems(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) 
 		shown,
 		total,
 		(!client_filter).then_some((id, SideTab::Problems, loaded_len)),
+		None,
 	);
 }
 
 fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 
-	// Section 1: Type Libraries (Shift+F11)
-	let til_bar = ui!(ui, host =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">
-				{format!("Type Libraries ({})", view.type_libs.len())}
-			</span>
-			<button ref=refresh_btn class="btn sm quiet" title="Refresh type libraries & signatures">
-				<i:refresh/>
-			</button>
+	// Section 1: Type libraries (Shift+F11)
+	ui!(ui, host =>
+		<div class="da-side-sec">
+			<span class="da-side-sec-lbl">{"Type libraries"}</span>
+			<span class="da-side-sec-cnt">{format_compact_count(view.type_libs.len() as u64)}</span>
 		</div>
 	);
-	ui.on(til_bar.refresh_btn, EventKind::Click, move |app: &mut Tern, _| {
-		super::submit_op(app, id, DisasmOp::ListTypeLibs, PendingKind::TypeLibs);
-		super::submit_op(app, id, DisasmOp::ListSignatures, PendingKind::Signatures);
-	});
 
 	let til_load_row = ui!(ui, host =>
-		<div class="da-types-bar">
-			<input ref=til_in class="da-side-filter da-mono" autocomplete="off" spellcheck="false"
-				placeholder="TIL name (e.g. gnulnx_x64)…"/>
-			<button ref=load_btn class="btn sm tint" title="Load type library by name">
-				<i:plus/><span>{"Load TIL"}</span>
+		<div class="da-side-til-row">
+			<input ref=til_in class="da-side-filter" autocomplete="off" spellcheck="false"
+				placeholder="Load type library (e.g. gnulnx_x64)…" aria-label="Load type library"/>
+			<button ref=load_btn class="da-ic-btn" title="Load type library by name" aria-label="Load type library">
+				<i:plus/>
 			</button>
 		</div>
 	);
@@ -1361,33 +1391,37 @@ fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		render_empty_list(ui, host, "No type libraries listed.");
 	} else {
 		for tl in filtered_tils {
-			let tip = if tl.description.is_empty() {
+			let count_lbl = format_compact_count(tl.types_count);
+			let meta_lbl = if tl.loaded {
+				format!("✓ {count_lbl}")
+			} else {
+				count_lbl
+			};
+			let mut tip = if tl.description.is_empty() {
 				tl.name.clone()
 			} else {
 				format!("{} — {}", tl.name, tl.description)
 			};
-			let types_lbl = format!("{} types", format_compact_count(tl.types_count));
+			let _ = write!(tip, " · {} types", tl.types_count);
+			if tl.loaded {
+				tip.push_str(" · loaded");
+			}
+
 			let r = ui!(ui, host =>
-				<div class="da-row" title={tip}>
-					<span class="da-row-main">
-						<span class="da-row-lbl">{tl.name.clone()}</span>
-						<span ref=badge_slot class="da-row-chips"/>
+				<div class="da-row da-srow" class:on={tl.loaded} title={tip}>
+					<span class="da-srow-ico" class:is-loaded={tl.loaded} aria-hidden="true">
+						<i:database/>
 					</span>
-					<span class="da-row-meta">
-						<span ref=desc_slot class="da-row-lbl"/>
-						<span class="da-row-sz">{types_lbl}</span>
-					</span>
+					<span class="da-srow-lbl">{tl.name.clone()}</span>
+					<span ref=act_slot class="da-srow-acts"/>
+					<span class="da-srow-meta">{meta_lbl}</span>
 				</div>
 			);
-			if !tl.description.is_empty() {
-				ui.set_text(r.desc_slot, &tl.description);
-			}
-			if tl.loaded {
-				ui!(ui, r.badge_slot => <span class="da-chip da-perm-x">{"loaded"}</span>);
-			} else {
+
+			if !tl.loaded {
 				let til_name = tl.name.clone();
-				let load_b = ui!(ui, r.badge_slot =>
-					<button class="btn sm quiet" title="Load this type library">{"Load"}</button>
+				let load_b = ui!(ui, r.act_slot =>
+					<button class="da-srow-act" title="Load this type library">{"Load"}</button>
 				)
 				.root;
 				ui.on(load_b, EventKind::Click, move |app: &mut Tern, ev| {
@@ -1401,15 +1435,25 @@ fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 					super::submit_op(app, id, DisasmOp::ListTypeLibs, PendingKind::TypeLibs);
 				});
 			}
+
+			let menu_name = tl.name.clone();
+			let is_loaded = tl.loaded;
+			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+				if ev.button != PointerButton::Secondary {
+					return;
+				}
+				ev.stop();
+				ev.prevent();
+				super::menus::typelib_row(app, id, ev.x, ev.y, menu_name.clone(), false, is_loaded);
+			});
 		}
 	}
 
-	// Section 2: FLIRT Signatures (Shift+F5)
+	// Section 2: Signatures (Shift+F5)
 	ui!(ui, host =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">
-				{format!("FLIRT Signatures ({})", view.signatures.len())}
-			</span>
+		<div class="da-side-sec">
+			<span class="da-side-sec-lbl">{"Signatures"}</span>
+			<span class="da-side-sec-cnt">{format_compact_count(view.signatures.len() as u64)}</span>
 		</div>
 	);
 
@@ -1425,7 +1469,7 @@ fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 		.collect();
 
 	if filtered_sigs.is_empty() {
-		render_empty_list(ui, host, "No FLIRT signatures listed.");
+		render_empty_list(ui, host, "No signatures listed.");
 	} else {
 		for sig in filtered_sigs {
 			let applied = sig.state.eq_ignore_ascii_case("applied");
@@ -1434,31 +1478,32 @@ fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 			} else {
 				sig.state.as_str()
 			};
-			let matches_lbl = format!("{} matches", sig.matches);
-			let tip = if sig.library.is_empty() {
+			let meta_lbl = if applied {
+				format!("✓ {}", sig.matches)
+			} else {
+				sig.matches.to_string()
+			};
+			let mut tip = if sig.library.is_empty() {
 				sig.name.clone()
 			} else {
 				format!("{} — {}", sig.name, sig.library)
 			};
+			let _ = write!(tip, " · {state_lbl} · {} matches", sig.matches);
+
 			let r = ui!(ui, host =>
-				<div class="da-row" title={tip}>
-					<span class="da-row-main">
-						<span class="da-row-lbl">{sig.name.clone()}</span>
-						<span class="da-chip" class:da-perm-x={applied}>{state_lbl.to_owned()}</span>
-						<span ref=act_slot class="da-row-chips"/>
+				<div class="da-row da-srow" class:on={applied} title={tip}>
+					<span class="da-srow-ico" class:is-loaded={applied} aria-hidden="true">
+						<i:shield/>
 					</span>
-					<span class="da-row-meta">
-						<span ref=lib_slot class="da-row-lbl"/>
-						<span class="da-row-sz">{matches_lbl}</span>
-					</span>
+					<span class="da-srow-lbl">{sig.name.clone()}</span>
+					<span ref=act_slot class="da-srow-acts"/>
+					<span class="da-srow-meta">{meta_lbl}</span>
 				</div>
 			);
-			if !sig.library.is_empty() {
-				ui.set_text(r.lib_slot, &sig.library);
-			}
+
 			let sig_name = sig.name.clone();
 			let apply_b = ui!(ui, r.act_slot =>
-				<button class="btn sm quiet" title="Apply FLIRT signature">{"Apply"}</button>
+				<button class="da-srow-act" title="Apply FLIRT signature">{"Apply"}</button>
 			)
 			.root;
 			ui.on(apply_b, EventKind::Click, move |app: &mut Tern, ev| {
@@ -1470,6 +1515,16 @@ fn render_libs(ui: &mut Ui<Tern>, host: NodeId, view: &DisasmView, id: u64) {
 					PendingKind::Mutation,
 				);
 				super::submit_op(app, id, DisasmOp::ListSignatures, PendingKind::Signatures);
+			});
+
+			let menu_name = sig.name.clone();
+			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+				if ev.button != PointerButton::Secondary {
+					return;
+				}
+				ev.stop();
+				ev.prevent();
+				super::menus::typelib_row(app, id, ev.x, ev.y, menu_name.clone(), true, applied);
 			});
 		}
 	}
@@ -1487,11 +1542,12 @@ fn render_list_footer(
 	shown: usize,
 	total: u64,
 	load_more: Option<(u64, SideTab, usize)>,
+	rebase_id: Option<u64>,
 ) {
 	let foot = ui!(ui, host =>
 		<div class="da-side-foot">
-			<span>{format!("Showing {shown} of {total}")}</span>
-			<span ref=more_slot/>
+			<span>{format!("{shown} of {total}")}</span>
+			<span ref=more_slot class="da-side-foot-acts"/>
 		</div>
 	);
 	if total > shown as u64
@@ -1500,12 +1556,23 @@ fn render_list_footer(
 		let next_limit = current_len.saturating_add(PAGE_SIZE).min(u32::MAX as usize) as u32;
 		let btn = ui!(ui, foot.more_slot =>
 			<button class="btn sm quiet" title="Fetch next page">
-				{format!("Load more ({shown} / {total})")}
+				{"Load more"}
 			</button>
 		)
 		.root;
 		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
 			dispatch_tab_query(app, id, tab, next_limit);
+		});
+	}
+	if let Some(id) = rebase_id {
+		let btn = ui!(ui, foot.more_slot =>
+			<button class="btn sm quiet" title="Rebase loaded program by signed delta">
+				{"Rebase…"}
+			</button>
+		)
+		.root;
+		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
+			super::open_modal(app, id, ActiveModal::RebaseProgram { delta_hex: String::from("0x0") });
 		});
 	}
 }
@@ -1548,11 +1615,11 @@ fn cycle_sort(app: &mut Tern, id: u64) {
 }
 
 fn step_selection(app: &mut Tern, id: u64, delta: i32) {
-	let Some(tab) = app
+	let Some((tab, bookmark_len)) = app
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.map(|b| b.side_tab)
+		.map(|b| (b.side_tab, b.bookmarks.len()))
 	else {
 		return;
 	};
@@ -1567,8 +1634,9 @@ fn step_selection(app: &mut Tern, id: u64, delta: i32) {
 		SideTab::Imports => view.sidebar.imports.len(),
 		SideTab::Exports => view.sidebar.exports.len(),
 		SideTab::Segments => view.sidebar.segments.len(),
+		SideTab::Bookmarks => bookmark_len,
 		SideTab::Problems => view.problems.items.len(),
-		SideTab::Bookmarks | SideTab::Libs => 0,
+		SideTab::Libs => 0,
 	};
 	if len == 0 {
 		return;
@@ -1673,6 +1741,26 @@ fn jump_selected_match(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::disasm).cloned() else {
 		return;
 	};
+	if block.side_tab == SideTab::Types {
+		let type_name = app.stage.disasm(id).and_then(|view| {
+			let q = view.sidebar.filter.trim().to_ascii_lowercase();
+			let sel = view.sidebar.selected_idx;
+			let mut it = view
+				.sidebar
+				.types
+				.iter()
+				.filter(|t| q.is_empty() || t.name.to_ascii_lowercase().contains(&q));
+			it.clone()
+				.nth(sel)
+				.or_else(|| it.next())
+				.map(|t| t.name.clone())
+		});
+		if let Some(name) = type_name {
+			super::request_type_detail(app, id, name);
+		}
+		return;
+	}
+
 	let target = app.stage.disasm(id).and_then(|view| {
 		let q = view.sidebar.filter.trim().to_ascii_lowercase();
 		let sel = view.sidebar.selected_idx;
@@ -1796,23 +1884,36 @@ fn tab_count(view: &DisasmView, block: &DisasmBlock, tab: SideTab) -> u64 {
 	}
 }
 
-fn short_name_kind(kind: &str) -> &'static str {
-	match kind.to_ascii_lowercase().as_str() {
-		"func" | "function" => "func",
-		"data" => "data",
-		"import" | "imp" => "imp",
-		"export" | "exp" => "exp",
-		"label" | "lbl" => "lbl",
-		_ => "sym",
+const fn tab_title(tab: SideTab) -> &'static str {
+	match tab {
+		SideTab::Functions => "Functions",
+		SideTab::Names => "Names",
+		SideTab::Strings => "Strings",
+		SideTab::Types => "Types",
+		SideTab::Imports => "Imports",
+		SideTab::Exports => "Exports",
+		SideTab::Segments => "Segments",
+		SideTab::Bookmarks => "Bookmarks",
+		SideTab::Problems => "Problems",
+		SideTab::Libs => "Libraries",
 	}
 }
 
-const fn sort_label(sort: ListSort) -> &'static str {
+const fn sort_tooltip_label(sort: ListSort) -> &'static str {
 	match sort {
-		ListSort::Address => "Addr",
+		ListSort::Address => "Address",
 		ListSort::Name => "Name",
 		ListSort::SizeDesc => "Size",
 		ListSort::XrefsDesc => "Xrefs",
+	}
+}
+
+const fn type_kind_glyph(kind: TypeKind) -> &'static str {
+	match kind {
+		TypeKind::Struct => "S",
+		TypeKind::Union => "U",
+		TypeKind::Enum => "E",
+		TypeKind::Typedef => "T",
 	}
 }
 
@@ -1844,8 +1945,12 @@ fn sort_strings(rows: &mut [&StringInfo], sort: ListSort) {
 }
 
 fn format_bytes(bytes: u64) -> String {
-	if bytes >= 1024 * 1024 {
+	if bytes >= 10 * 1024 * 1024 {
+		format!("{}M", bytes / (1024 * 1024))
+	} else if bytes >= 1024 * 1024 {
 		format!("{:.1}M", bytes as f64 / (1024.0 * 1024.0))
+	} else if bytes >= 10 * 1024 {
+		format!("{}K", bytes / 1024)
 	} else if bytes >= 1024 {
 		format!("{:.1}K", bytes as f64 / 1024.0)
 	} else {
@@ -1880,7 +1985,7 @@ fn escape_string_preview(s: &str, max_chars: usize) -> String {
 			'"' => out.push_str("\\\""),
 			'\\' => out.push_str("\\\\"),
 			c if c.is_control() => {
-				let _ = std::fmt::Write::write_fmt(&mut out, format_args!("\\x{:02x}", c as u32));
+				let _ = write!(out, "\\x{:02x}", c as u32);
 			},
 			c => out.push(c),
 		}

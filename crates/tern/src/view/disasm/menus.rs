@@ -48,8 +48,129 @@ pub fn copy_text(app: &mut Tern, text: &str, label: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// Top Menubar Dropdowns (File / Edit / Jump / Search / View / Decompiler)
+// Unified Actions Menu, Sidebar View Switcher & Top Menubar Dropdowns
 // ---------------------------------------------------------------------------
+
+/// Opens the unified cascading Actions & Menus popover anchored at `(x, y)`
+/// from the header's `⋯` button, housing quick top-level tools plus all 6
+/// IDA-style menu categories (`File`, `Edit`, `Jump`, `Search`,
+/// `View & Layout`, `Decompiler`) as submenus.
+pub fn open_actions_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let calc_expr = app
+		.stage
+		.disasm(id)
+		.map(|v| v.calc_expr.clone())
+		.unwrap_or_default();
+
+	let items = vec![
+		MenuItem::new("Jump to address…")
+			.lead(Icon::Compass)
+			.keys("G")
+			.on_click(move |app: &mut Tern| {
+				super::open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
+			}),
+		MenuItem::new("Search…")
+			.lead(Icon::Search)
+			.keys("⌘F")
+			.on_click(move |app: &mut Tern| super::open_search_modal(app, id, SearchKind::Text)),
+		MenuItem::new("Calculator…")
+			.lead(Icon::Sigma)
+			.keys("?")
+			.on_click(move |app: &mut Tern| {
+				super::open_modal(app, id, ActiveModal::Calculator { expr: calc_expr.clone() });
+			}),
+		MenuItem::new("Open Raw File Beside")
+			.lead(Icon::Open)
+			.on_click(move |app: &mut Tern| super::open_raw_file(app, id)),
+		MenuItem::separator(),
+		MenuItem::submenu("File", build_file_top_menu(app, id)).lead(Icon::File),
+		MenuItem::submenu("Edit", build_edit_top_menu(app, id)).lead(Icon::Pen),
+		MenuItem::submenu("Jump", build_jump_top_menu(app, id)).lead(Icon::Compass),
+		MenuItem::submenu("Search", build_search_top_menu(app, id)).lead(Icon::Search),
+		MenuItem::submenu("View & Layout", build_view_top_menu(app, id)).lead(Icon::Columns),
+		MenuItem::submenu("Decompiler", build_decompiler_top_menu(app, id)).lead(Icon::Code),
+	];
+
+	view_menus::open_at(app, x, y, items);
+}
+
+/// Opens the sidebar section picker menu anchored at `(x, y)` listing all 10
+/// [`SideTab`] navigator tables with matching icons, clean labels,
+/// right-aligned item counts, and a check mark on the active tab.
+pub fn open_sidebar_tabs_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let block = app.session.pane(id).and_then(Pane::disasm);
+	let active_tab = block.map_or(SideTab::Functions, |b| b.side_tab);
+	let bookmarks_count = block.map_or(0u64, |b| b.bookmarks.len() as u64);
+	let view = app.stage.disasm(id);
+
+	let count_for = |tab: SideTab| -> u64 {
+		let Some(v) = view else {
+			return if tab == SideTab::Bookmarks {
+				bookmarks_count
+			} else {
+				0
+			};
+		};
+		match tab {
+			SideTab::Functions => v.meta.counts.functions.max(v.sidebar.functions_total),
+			SideTab::Names => {
+				let cached = v
+					.meta
+					.counts
+					.names
+					.max(v.names.total)
+					.max(v.names.items.len() as u64);
+				if cached > 0 {
+					cached
+				} else {
+					v.static_snap
+						.as_ref()
+						.map_or(0, |s| (s.functions.len() + s.exports.len() + s.imports.len()) as u64)
+				}
+			},
+			SideTab::Strings => v.meta.counts.strings.max(v.sidebar.strings_total),
+			SideTab::Types => v.meta.counts.types.max(v.sidebar.types_total),
+			SideTab::Imports => v.meta.counts.imports.max(v.sidebar.imports_total),
+			SideTab::Exports => v.meta.counts.exports.max(v.sidebar.exports_total),
+			SideTab::Segments => v.meta.counts.segments.max(v.sidebar.segments.len() as u64),
+			SideTab::Bookmarks => bookmarks_count,
+			SideTab::Problems => v
+				.meta
+				.counts
+				.problems
+				.max(v.problems.total)
+				.max(v.problems.items.len() as u64),
+			SideTab::Libs => (v.type_libs.len() + v.signatures.len()) as u64,
+		}
+	};
+
+	let entries: [(SideTab, &str, Icon); 10] = [
+		(SideTab::Functions, "Functions", Icon::Code),
+		(SideTab::Names, "Names", Icon::Tag),
+		(SideTab::Strings, "Strings", Icon::TextQuote),
+		(SideTab::Types, "Local Types", Icon::Box),
+		(SideTab::Imports, "Imports", Icon::LogIn),
+		(SideTab::Exports, "Exports", Icon::LogOut),
+		(SideTab::Segments, "Segments", Icon::Layers),
+		(SideTab::Bookmarks, "Bookmarks", Icon::Star),
+		(SideTab::Problems, "Problems", Icon::Warn),
+		(SideTab::Libs, "Type Libs & Signatures", Icon::Database),
+	];
+
+	let items: Vec<MenuItem<Tern>> = entries
+		.into_iter()
+		.map(|(tab, label, icon)| {
+			let count = count_for(tab);
+			MenuItem::new(label)
+				.lead(icon)
+				.sub(count.to_string())
+				.checked(active_tab == tab)
+				.on_click(move |app: &mut Tern| super::set_side_tab(app, id, tab))
+		})
+		.collect();
+
+	view_menus::open_at(app, x, y, items);
+}
 
 /// Opens one of the 6 IDA Pro 9.5 top-bar dropdown menus anchored at `(x, y)`.
 pub fn open_top_menu(app: &mut Tern, id: u64, kind: TopMenuKind, x: f32, y: f32) {

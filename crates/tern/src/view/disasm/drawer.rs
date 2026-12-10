@@ -27,21 +27,26 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut DrawerState
 			<header class="da-drawer-head">
 				<div ref=tabs class="da-drawer-tabs" role="tablist"/>
 				<div ref=acts class="da-drawer-acts">
-					<button ref=script_btn class="btn sm quiet" title="Run Python/IDC script file (Alt+F7)">
-						<i:play/><span>{"Run Script (Alt+F7)"}</span>
+					<button ref=script_btn class="da-ic-btn da-drawer-ic" title="Run Python/IDC script file (Alt+F7)"
+						aria-label="Run Script">
+						<i:play/>
 					</button>
-					<button ref=clear_btn class="btn sm quiet" title="Clear active drawer tab">{"Clear"}</button>
-					<button ref=close_btn class="btn sm quiet" title="Close drawer (⌘J)" aria-label="Close drawer">
+					<button ref=clear_btn class="da-ic-btn da-drawer-ic" title="Clear active drawer tab"
+						aria-label="Clear">
+						<i:trash/>
+					</button>
+					<button ref=close_btn class="da-ic-btn da-drawer-ic" title="Close drawer (⌘J)"
+						aria-label="Close drawer">
 						<i:x/>
 					</button>
 				</div>
 			</header>
 			<div ref=body class="da-drawer-body"/>
 			<div ref=repl_bar class="da-repl-bar">
-				<span class="da-repl-prompt da-mono">{">>>"}</span>
+				<span class="da-repl-ps da-mono">{">>>"}</span>
 				<input ref=input_node class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
 					placeholder="Python snippet (idaapi / bv / currentProgram)…"/>
-				<button ref=run_btn class="btn sm tint da-repl-run" title="Run Python snippet (Enter)">{"Run"}</button>
+				<button ref=run_btn class="da-insp-link da-repl-run" title="Run Python snippet (Enter)">{"Run"}</button>
 			</div>
 		</section>
 	);
@@ -239,24 +244,27 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 fn render_tabs(ui: &mut Ui<Tern>, tabs: NodeId, view: &DisasmView, block: &DisasmBlock, id: u64) {
 	ui.clear_children(tabs);
 
-	let specs = [
-		(DrawerTab::Repl, String::from("REPL")),
-		(DrawerTab::Log, String::from("Output")),
-		(DrawerTab::Patches, format!("Patches ({})", view.drawer.patches.len())),
-		(DrawerTab::Calculator, String::from("Calculator")),
-		(
-			DrawerTab::History,
-			format!("History ({})", view.nav_history_log.len() + view.undo_history.len()),
-		),
+	let patch_cnt = view.drawer.patches.len();
+	let hist_cnt = view.nav_history_log.len() + view.undo_history.len();
+	let specs: [(DrawerTab, &'static str, Option<usize>); 5] = [
+		(DrawerTab::Repl, "REPL", None),
+		(DrawerTab::Log, "Output", None),
+		(DrawerTab::Patches, "Patches", (patch_cnt > 0).then_some(patch_cnt)),
+		(DrawerTab::Calculator, "Calculator", None),
+		(DrawerTab::History, "History", (hist_cnt > 0).then_some(hist_cnt)),
 	];
 
-	for (tab, label) in specs {
+	for (tab, label, count) in specs {
 		let is_on = tab == block.drawer_tab;
-		let btn = ui!(ui, tabs =>
-			<button class="da-drawer-tab" class:on={is_on} role="tab">{label}</button>
-		)
-		.root;
-		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
+		let r = ui!(ui, tabs =>
+			<button class="da-drawer-tab" class:on={is_on} role="tab">
+				<span class="da-drawer-tab-lbl">{label}</span>
+			</button>
+		);
+		if let Some(n) = count {
+			ui!(ui, r.root => <span class="da-drawer-tab-cnt">{n.to_string()}</span>);
+		}
+		ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
 			if let Some(pane) = app.session.pane_mut(id)
 				&& let Some(b) = pane.disasm_mut()
 			{
@@ -355,13 +363,17 @@ fn render_log(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) {
 
 fn render_patches(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 	let has_patches = !view.drawer.patches.is_empty();
+	let count = view.drawer.patches.len();
+	let count_lbl = if count == 1 {
+		String::from("1 patched byte")
+	} else {
+		format!("{count} patched bytes")
+	};
 	let bar = ui!(ui, body =>
-		<div class="da-types-bar">
-			<span class="da-types-bar-lbl">
-				{format!("{} patched byte(s)", view.drawer.patches.len())}
-			</span>
-			<div ref=acts class="da-insp-actions">
-				<button ref=apply_btn class="btn sm tint" title="Write patched executable to disk">
+		<div class="da-drawer-subbar">
+			<span class="da-types-bar-lbl">{count_lbl}</span>
+			<div ref=acts class="da-insp-head-acts">
+				<button ref=apply_btn class="da-insp-link" title="Write patched executable to disk">
 					{"Apply to File…"}
 				</button>
 			</div>
@@ -374,7 +386,7 @@ fn render_patches(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 
 	if has_patches {
 		let revert_all_btn = ui!(ui, bar.acts =>
-			<button class="btn sm quiet" title="Revert all patched bytes to their original values">
+			<button class="da-insp-link" title="Revert all patched bytes to their original values">
 				<i:revert/><span>{"Revert All"}</span>
 			</button>
 		)
@@ -413,7 +425,7 @@ fn render_patches(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 				<span class="da-patch-byte da-mono">{format!("0x{orig:02x}")}</span>
 				<span class="da-patch-byte da-mono da-patch-new">{format!("0x{patched:02x}")}</span>
 				<span class="da-patch-act">
-					<button ref=revert_btn class="btn sm quiet" title="Revert byte to original value">
+					<button ref=revert_btn class="da-insp-link" title="Revert byte to original value">
 						<i:revert/><span>{"Revert"}</span>
 					</button>
 				</span>
@@ -460,10 +472,11 @@ fn revert_all_patches(app: &mut Tern, id: u64) {
 
 fn render_calculator(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 	let bar = ui!(ui, body =>
-		<div class="da-modal-field row">
-			<input ref=calc_in class="da-modal-in da-mono" autocomplete="off" spellcheck="false"
+		<div class="da-calc-bar">
+			<span class="da-repl-ps da-mono">{"?"}</span>
+			<input ref=calc_in class="da-repl-input da-mono" autocomplete="off" spellcheck="false"
 				placeholder="Expression (e.g. 0x401000 + 0x20, main + 8, (1 << 16) - 1)…"/>
-			<button ref=eval_btn class="btn sm tint" title="Evaluate expression (Enter)">{"Eval"}</button>
+			<button ref=eval_btn class="da-insp-link" title="Evaluate expression (Enter)">{"Eval"}</button>
 		</div>
 	);
 	let calc_in = bar.calc_in;
@@ -501,35 +514,35 @@ fn render_calculator(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64
 
 	if let Some(res) = &view.calc_result {
 		if res.ok {
-			let pills = ui!(ui, body => <div class="da-insp-actions"/>).root;
+			let tbl = ui!(ui, body => <div class="da-calc-tbl"/>).root;
 			if !res.hex.is_empty() {
-				push_copy_pill(ui, pills, "Hex", &res.hex);
+				push_calc_row(ui, tbl, "Hex", &res.hex);
 			}
 			if !res.dec.is_empty() {
-				push_copy_pill(ui, pills, "u64", &res.dec);
+				push_calc_row(ui, tbl, "u64", &res.dec);
 			}
 			if let Some(s) = res.signed {
-				push_copy_pill(ui, pills, "i64", &s.to_string());
+				push_calc_row(ui, tbl, "i64", &s.to_string());
 			}
 			if !res.bin.is_empty() {
-				push_copy_pill(ui, pills, "Bin", &res.bin);
+				push_calc_row(ui, tbl, "Bin", &res.bin);
 			}
 			if !res.oct.is_empty() {
-				push_copy_pill(ui, pills, "Oct", &res.oct);
+				push_calc_row(ui, tbl, "Oct", &res.oct);
 			}
 			if !res.ascii.is_empty() {
-				push_copy_pill(ui, pills, "ASCII", &res.ascii);
+				push_calc_row(ui, tbl, "ASCII", &res.ascii);
 			}
 			if let Some(sym) = res.symbol.as_deref().filter(|s| !s.is_empty()) {
-				push_copy_pill(ui, pills, "Symbol", sym);
+				push_calc_row(ui, tbl, "Symbol", sym);
 			}
 			if let Some(addr) = res.value {
 				let in_range = addr != 0
 					&& (view.meta.max_ea == 0 || (addr >= view.meta.min_ea && addr < view.meta.max_ea));
 				if in_range {
 					let jump_lbl = format!("Jump to {}", view.fmt_ea(addr));
-					let jmp_btn = ui!(ui, pills =>
-						<button class="btn sm tint" title="Jump disassembler cursor to computed address">
+					let jmp_btn = ui!(ui, body =>
+						<button class="da-insp-link da-calc-jmp" title="Jump disassembler cursor to computed address">
 							<i:arrow-right/><span>{jump_lbl}</span>
 						</button>
 					)
@@ -552,7 +565,7 @@ fn render_calculator(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64
 
 	if !view.calc_history.is_empty() {
 		ui!(ui, body => <div class="da-insp-sub">{"Recent Expressions"}</div>);
-		let list = ui!(ui, body => <div class="da-patch-tbl"/>).root;
+		let list = ui!(ui, body => <div class="da-lvar-list"/>).root;
 		for (expr, summary) in view.calc_history.iter().rev().take(20) {
 			let r = ui!(ui, list =>
 				<div class="da-lvar-row" title={format!("Re-evaluate: {expr}")}>
@@ -568,16 +581,17 @@ fn render_calculator(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64
 	}
 }
 
-fn push_copy_pill(ui: &mut Ui<Tern>, parent: NodeId, label: &str, value: &str) {
+fn push_calc_row(ui: &mut Ui<Tern>, tbl: NodeId, label: &str, value: &str) {
 	let val_owned = value.to_owned();
 	let lbl_owned = label.to_owned();
-	let btn = ui!(ui, parent =>
-		<button class="btn sm quiet da-mono" title={format!("Click to copy {label}: {value}")}>
-			<span>{format!("{label}: {value}")}</span>
-		</button>
+	let row = ui!(ui, tbl =>
+		<div class="da-calc-item" title={format!("Click to copy {label}: {value}")}>
+			<span class="da-calc-k">{label.to_owned()}</span>
+			<span class="da-calc-v da-mono da-sel">{value.to_owned()}</span>
+		</div>
 	)
 	.root;
-	ui.on(btn, EventKind::Click, move |app: &mut Tern, _| {
+	ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 		super::menus::copy_text(app, &val_owned, &lbl_owned);
 	});
 }
@@ -624,14 +638,19 @@ fn submit_calculator_expr(app: &mut Tern, id: u64, expr: String) {
 }
 
 fn render_history(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
-	// Section 1: Navigation History
-	let nav_sec = ui!(ui, body =>
-		<section class="da-insp-sec">
+	let grid = ui!(ui, body => <div class="da-hist-grid"/>).root;
+
+	// Column 1: Navigation History
+	let nav_sec = ui!(ui, grid =>
+		<section class="da-drawer-sec">
 			<div class="da-insp-head">
-				<span>{format!("Navigation History ({})", view.nav_history_log.len())}</span>
-				<div class="da-insp-actions">
-					<button ref=back_btn class="btn sm quiet" title="Navigate back (Esc / ⌘[)">{"Back"}</button>
-					<button ref=fwd_btn class="btn sm quiet" title="Navigate forward (⌘])">{"Forward"}</button>
+				<span class="da-insp-head-lbl">
+					<span>{"Navigation"}</span>
+					<span class="da-insp-cnt">{view.nav_history_log.len().to_string()}</span>
+				</span>
+				<div class="da-insp-head-acts">
+					<button ref=back_btn class="da-insp-link" title="Navigate back (Esc / ⌘[)">{"Back"}</button>
+					<button ref=fwd_btn class="da-insp-link" title="Navigate forward (⌘])">{"Forward"}</button>
 				</div>
 			</div>
 			<div ref=nav_list class="da-lvar-list"/>
@@ -666,16 +685,19 @@ fn render_history(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 		}
 	}
 
-	// Section 2: Recent Mutations / Undo Log
-	let undo_sec = ui!(ui, body =>
-		<section class="da-insp-sec">
+	// Column 2: Recent Mutations / Undo Log
+	let undo_sec = ui!(ui, grid =>
+		<section class="da-drawer-sec">
 			<div class="da-insp-head">
-				<span>{format!("Recent Mutations / Undo Log ({})", view.undo_history.len())}</span>
-				<div class="da-insp-actions">
-					<button ref=undo_btn class="btn sm quiet" title="Undo last database mutation (⌘Z)">
+				<span class="da-insp-head-lbl">
+					<span>{"Undo Log"}</span>
+					<span class="da-insp-cnt">{view.undo_history.len().to_string()}</span>
+				</span>
+				<div class="da-insp-head-acts">
+					<button ref=undo_btn class="da-insp-link" title="Undo last database mutation (⌘Z)">
 						<i:undo/><span>{"Undo"}</span>
 					</button>
-					<button ref=redo_btn class="btn sm quiet" title="Redo undone mutation (⇧⌘Z)">
+					<button ref=redo_btn class="da-insp-link" title="Redo undone mutation (⇧⌘Z)">
 						<i:redo/><span>{"Redo"}</span>
 					</button>
 				</div>
@@ -699,7 +721,7 @@ fn render_history(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 			let step_num = view.undo_history.len().saturating_sub(idx);
 			ui!(ui, undo_sec.undo_list =>
 				<div class="da-lvar-row">
-					<span class="da-chip">{format!("#{step_num}")}</span>
+					<span class="da-insp-cnt">{format!("#{step_num}")}</span>
 					<span class="da-lvar-name da-sel">{summary.clone()}</span>
 				</div>
 			);

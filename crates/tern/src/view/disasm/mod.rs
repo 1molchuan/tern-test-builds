@@ -4,14 +4,13 @@
 //! ```text
 //! .tn-pane.disasm
 //!   .da-root
-//!     .da-head      binary name, dirty dot, slice pill, backend pill, [Disasm|Graph|Pseudo|Hex] [◫] [G] [X] [⌘S] [Raw]
-//!     .da-navband   14px interactive color-coded address-space minimap
+//!     .da-head      calm 36px Geist bar: [sidebar] [Disasm|Graph|Pseudo|Hex] · segment › symbol · backend · [split|dir|swap|info|repl|save|⋯]
+//!     .da-navband   6px interactive muted-Geist address-space minimap
 //!     .da-main
-//!       .da-side    collapsible docked navigator (Funcs · Strings · Types · Imports · Exports · Segs · Marks)
+//!       .da-side    collapsible docked navigator (Funcs · Names · Strings · Types · Imports · Exports · Segs · Marks · Problems · Libs)
 //!       .da-stage   primary surface (Linear ⇄ Graph ⇄ Pseudo ⇄ Hex) + optional synced companion split
 //!       .da-sheet   resizable right EA Inspector sheet (Xrefs · Stack/Locals · Data Interpreter · Type)
-//!     .da-drawer    collapsible bottom drawer (Python REPL · Analysis Log · Patched Bytes)
-//!     .da-foot      compact status line (EA, segment, file offset, function, cursor sync)
+//!     .da-drawer    collapsible bottom drawer (Python REPL · Analysis Log · Patched Bytes · Calculator · History)
 //!     .da-modal-host floating glass modals (Jump G, Xrefs X, Rename N, Set Type Y, Comment ;, Search, Patch)
 //! ```
 
@@ -113,31 +112,100 @@ pub fn open_path(app: &mut Tern, path: PathBuf, slice_arch: Option<String>, how:
 	id
 }
 
+/// Cached DOM handles inside `.da-head`, stored on `view.head` via
+/// [`Ui::set_state`] so [`DisasmView`] stays unchanged.
+#[derive(Clone, Copy)]
+struct HeadDom {
+	side_btn:  NodeId,
+	crumb_btn: NodeId,
+	crumb_seg: NodeId,
+	crumb_sym: NodeId,
+	meta_spin: NodeId,
+	meta_text: NodeId,
+	insp_btn:  NodeId,
+	repl_btn:  NodeId,
+	dirty_dot: NodeId,
+}
+
 /// Mounts a [`DisasmView`] inside `.tn-body` for pane `id`.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> DisasmView {
 	let r = ui!(ui, body =>
 		<div class="da-root" tabindex=0>
-			<div ref=head class="da-head" role="toolbar">
-				<div class="da-head-id">
-					<span class="da-head-ico"><i:cpu/></span>
-					<span class="da-head-name" title={block.path.display().to_string()}>{block.name().to_owned()}</span>
-					<span ref=slice_host class="da-slice-host"/>
-					<span ref=status_pill class="da-status-pill">{"Loading…"}</span>
+			<div ref=head class="da-head" role="toolbar" aria-label="Disassembler toolbar">
+				<div class="da-head-left">
+					<button
+						ref=side_btn
+						class="da-ic-btn da-side-toggle"
+						title="Toggle navigator  ["
+						aria-label="Toggle navigator"
+					><i:sidebar/></button>
+					<div ref=mode_host class="da-seg" role="tablist" aria-label="Primary view"/>
 				</div>
-				<div ref=top_menu_bar class="da-menubar" role="menubar"/>
-				<div class="da-head-center">
-					<div ref=mode_host class="da-mode-seg"/>
-					<button ref=split_btn class="btn sm quiet da-btn-split" title="Toggle split view">{"◫"}</button>
-					<button ref=split_dir_btn class="btn sm quiet da-btn-split-dir hidden" title="Toggle horizontal / vertical split">{"⬓"}</button>
-					<button ref=swap_btn class="btn sm quiet da-btn-swap hidden" title="Swap split panes">{"⇄"}</button>
+				<div class="da-head-crumb">
+					<button
+						ref=crumb_btn
+						class="da-crumb-btn"
+						title="Jump anywhere  G"
+						aria-label="Jump to address or symbol"
+					>
+						<span ref=crumb_seg class="da-crumb-seg hidden"/>
+						<span ref=crumb_sym class="da-crumb-sym">{block.name().to_owned()}</span>
+					</button>
+					<span ref=slice_host class="da-slice-host hidden"/>
+					<span ref=status_pill class="da-head-meta">
+						<span ref=meta_spin class="da-meta-spin hidden" aria-hidden="true"/>
+						<span ref=meta_text class="da-meta-text">{"Starting…"}</span>
+					</span>
 				</div>
-				<div class="da-head-acts">
-					<button ref=jump_btn class="btn sm quiet" title="Jump anywhere (G)">{"Jump"}</button>
-					<button ref=xref_btn class="btn sm quiet" title="Cross-references (X)">{"Xrefs"}</button>
-					<button ref=insp_btn class="btn sm quiet da-btn-insp" title="Toggle Inspector (])">{"Info"}</button>
-					<button ref=repl_btn class="btn sm quiet da-btn-repl" title="Toggle Python REPL & Log (⌘J)">{"REPL"}</button>
-					<button ref=save_btn class="btn sm quiet" title="Save database (⌘S)">{"Save"}</button>
-					<button ref=raw_btn class="btn sm quiet" title="Open raw Hex / Metadata view">{"Raw"}</button>
+				<div class="da-head-right">
+					<button
+						ref=split_btn
+						class="da-ic-btn da-btn-split"
+						title="Toggle split view"
+						aria-label="Toggle split view"
+					><i:split/></button>
+					<button
+						ref=split_dir_btn
+						class="da-ic-btn da-btn-split-dir"
+						class:hidden={!block.split_open}
+						title="Toggle horizontal / vertical split"
+						aria-label="Toggle horizontal or vertical split"
+					><i:split-down/></button>
+					<button
+						ref=swap_btn
+						class="da-ic-btn da-btn-swap"
+						class:hidden={!block.split_open}
+						title="Swap split panes"
+						aria-label="Swap split panes"
+					><i:swap/></button>
+					<button
+						ref=insp_btn
+						class="da-ic-btn da-btn-insp"
+						title="Toggle inspector  ]"
+						aria-label="Toggle inspector"
+					><i:info/></button>
+					<button
+						ref=repl_btn
+						class="da-ic-btn da-btn-repl"
+						title="Toggle console & tools  ⌘J"
+						aria-label="Toggle console and tools"
+					><i:terminal/></button>
+					<button
+						ref=save_btn
+						class="da-ic-btn da-btn-save"
+						title="Save database  ⌘S"
+						aria-label="Save database"
+					>
+						<i:save/>
+						<span ref=dirty_dot class="da-dirty-dot hidden" aria-hidden="true"/>
+					</button>
+					<button
+						ref=actions_btn
+						class="da-ic-btn da-actions-btn"
+						aria-haspopup="menu"
+						title="Actions & menus"
+						aria-label="Actions and menus"
+					><i:more/></button>
 				</div>
 			</div>
 			<div ref=nav_host class="da-nav-slot"/>
@@ -154,45 +222,46 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 			</div>
 			<div ref=drawer_resizer class="da-resizer da-resizer-h" role="separator" aria-orientation="horizontal" title="Drag to resize drawer (double-click to reset)"/>
 			<div ref=drawer_host class="da-drawer-slot"/>
-			<div ref=foot class="da-foot"/>
+			<footer ref=foot class="da-foot hidden"/>
 			<div ref=modal_host class="da-modal-host"/>
 		</div>
 	);
 
-	// Wire IDA-style top menu bar buttons
-	for kind in TopMenuKind::ALL {
-		let btn = ui!(ui, r.top_menu_bar =>
-			<button class="da-menu-btn" role="menuitem" aria-haspopup="menu">{kind.label()}</button>
-		)
-		.root;
-		ui.on(btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
-			if ev.button != PointerButton::Primary {
-				return;
-			}
-			ev.stop();
-			ev.prevent();
-			let rect = app.ui.rect(btn);
-			menus::open_top_menu(app, id, kind, rect.x, rect.y + rect.h);
-		});
-	}
+	ui.set_state(r.head, HeadDom {
+		side_btn:  r.side_btn,
+		crumb_btn: r.crumb_btn,
+		crumb_seg: r.crumb_seg,
+		crumb_sym: r.crumb_sym,
+		meta_spin: r.meta_spin,
+		meta_text: r.meta_text,
+		insp_btn:  r.insp_btn,
+		repl_btn:  r.repl_btn,
+		dirty_dot: r.dirty_dot,
+	});
 
-	// Wire header buttons
+	// Wire header controls
+	ui.on(r.side_btn, EventKind::Click, move |app: &mut Tern, _| cycle_sidebar(app, id));
+	ui.on(r.crumb_btn, EventKind::Click, move |app: &mut Tern, _| {
+		open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
+	});
 	ui.on(r.split_btn, EventKind::Click, move |app: &mut Tern, _| toggle_split(app, id));
 	ui.on(r.split_dir_btn, EventKind::Click, move |app: &mut Tern, _| {
 		toggle_split_vertical(app, id);
 	});
 	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, _| swap_panes(app, id));
-	ui.on(r.jump_btn, EventKind::Click, move |app: &mut Tern, _| {
-		open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
-	});
-	ui.on(r.xref_btn, EventKind::Click, move |app: &mut Tern, _| {
-		let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
-		open_xrefs_modal(app, id, ea, false);
-	});
 	ui.on(r.insp_btn, EventKind::Click, move |app: &mut Tern, _| toggle_inspector(app, id));
 	ui.on(r.repl_btn, EventKind::Click, move |app: &mut Tern, _| toggle_drawer(app, id, None));
 	ui.on(r.save_btn, EventKind::Click, move |app: &mut Tern, _| save_db(app, id));
-	ui.on(r.raw_btn, EventKind::Click, move |app: &mut Tern, _| open_raw_file(app, id));
+	let actions_btn = r.actions_btn;
+	ui.on(actions_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		let rect = app.ui.rect(actions_btn);
+		menus::open_actions_menu(app, id, rect.x, rect.y + rect.h + 4.0);
+	});
 
 	// Wire draggable resize handles
 	wire_resizer(ui, r.side_resizer, id, ResizeTarget::Side);
@@ -203,7 +272,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 	// Mode segmented buttons in header
 	for mode in [PrimaryMode::Linear, PrimaryMode::Graph, PrimaryMode::Pseudo, PrimaryMode::Hex] {
 		let btn = ui!(ui, r.mode_host =>
-			<button class="da-seg-btn" data-mode={mode.code()}>{mode.label()}</button>
+			<button class="da-seg-btn" role="tab" data-mode={mode.code()}>{mode.label()}</button>
 		)
 		.root;
 		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| set_mode(app, id, mode));
@@ -244,7 +313,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 		head: r.head,
 		status_pill: r.status_pill,
 		mode_host: r.mode_host,
-		top_menu_bar: Some(r.top_menu_bar),
+		top_menu_bar: None,
 		split_btn: r.split_btn,
 		split_dir_btn: r.split_dir_btn,
 		swap_btn: r.swap_btn,
@@ -594,7 +663,10 @@ fn apply_panel_sizes(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock) 
 /// Synchronizes a single mounted [`DisasmView`] against its persisted
 /// [`DisasmBlock`].
 fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
-	// Status pill text & tone
+	let head_dom = ui.state::<HeadDom>(view.head).copied();
+
+	// Whisper-quiet metadata pill (spinner + progress only while
+	// loading/analyzing)
 	let (status_text, is_busy, is_ready, is_warn) = match &view.phase {
 		BackendPhase::Starting => (String::from("Starting…"), true, false, false),
 		BackendPhase::Working(p) => {
@@ -614,14 +686,84 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		},
 		BackendPhase::Fallback(_) => (String::from("Static"), false, false, true),
 	};
-	ui.set_text(view.status_pill, &status_text);
+	if let Some(hd) = head_dom {
+		ui.set_text(hd.meta_text, &status_text);
+		ui.toggle_class(hd.meta_spin, "hidden", !is_busy);
+	} else {
+		ui.set_text(view.status_pill, &status_text);
+	}
 	ui.toggle_class(view.status_pill, "is-busy", is_busy);
 	ui.toggle_class(view.status_pill, "is-ready", is_ready);
 	ui.toggle_class(view.status_pill, "is-warn", is_warn);
 
-	// Dirty indicator on Save button
+	// Center breadcrumb: dim segment prefix + strong current function/symbol
+	// name
+	if let Some(hd) = head_dom {
+		let seg_name = view
+			.sidebar
+			.segments
+			.iter()
+			.find(|s| view.cursor_ea >= s.start_ea && view.cursor_ea < s.end_ea)
+			.map(|s| s.name.as_str())
+			.filter(|s| !s.is_empty());
+		let sym_name = view
+			.inspector
+			.ea_info
+			.as_ref()
+			.and_then(|i| i.func_name.as_deref().or(i.name.as_deref()))
+			.filter(|s| !s.is_empty())
+			.map(str::to_owned)
+			.or_else(|| {
+				view
+					.current_func_ea
+					.or_else(|| view.find_func_containing(view.cursor_ea))
+					.and_then(|fea| {
+						view
+							.sidebar
+							.functions
+							.iter()
+							.find(|f| f.ea == fea)
+							.map(|f| {
+								if block.demangle {
+									f.demangled.as_deref().unwrap_or(f.name.as_str()).to_owned()
+								} else {
+									f.name.clone()
+								}
+							})
+					})
+			})
+			.or_else(|| (view.cursor_ea != 0).then(|| view.fmt_ea(view.cursor_ea)))
+			.unwrap_or_else(|| block.name().to_owned());
+		if let Some(seg) = seg_name {
+			ui.set_text(hd.crumb_seg, &format!("{seg} › "));
+			ui.toggle_class(hd.crumb_seg, "hidden", false);
+		} else {
+			ui.set_text(hd.crumb_seg, "");
+			ui.toggle_class(hd.crumb_seg, "hidden", true);
+		}
+		ui.set_text(hd.crumb_sym, &sym_name);
+		let crumb_tip = if view.cursor_ea != 0 {
+			format!("{} · {} — Jump anywhere  G", view.fmt_ea(view.cursor_ea), sym_name)
+		} else {
+			format!("{} — Jump anywhere  G", block.path.display())
+		};
+		ui.set_attr(hd.crumb_btn, "title", crumb_tip);
+	}
+
+	// Dirty dot on Save icon button
 	ui.toggle_class(view.save_btn, "is-dirty", view.dirty);
-	ui.set_text(view.save_btn, if view.dirty { "Save ●" } else { "Save" });
+	ui.set_attr(
+		view.save_btn,
+		"title",
+		if view.dirty {
+			"Save database (unsaved changes)  ⌘S"
+		} else {
+			"Save database  ⌘S"
+		},
+	);
+	if let Some(hd) = head_dom {
+		ui.toggle_class(hd.dirty_dot, "hidden", !view.dirty);
+	}
 
 	// Active mode button highlight
 	let active_mode_code = block.primary_surface.to_primary_mode().code();
@@ -632,10 +774,13 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 			.as_deref()
 			== Some(active_mode_code);
 		ui.toggle_class(child, "on", active);
+		ui.set_attr(child, "aria-selected", if active { "true" } else { "false" });
 	}
 
 	// Fat Mach-O slice selector pill
 	ui.clear_children(view.slice_host);
+	let has_slices = view.meta.fat.as_ref().is_some_and(|f| !f.slices.is_empty());
+	ui.toggle_class(view.slice_host, "hidden", !has_slices);
 	if let Some(fat) = &view.meta.fat {
 		for slice in &fat.slices {
 			let is_cur = slice.arch == fat.slice.arch;
@@ -690,10 +835,46 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	ui.toggle_class(view.stage, "is-split-v", show_split && block.split_vertical);
 	ui.toggle_class(view.stage, "is-swapped", show_split && block.split_swapped);
 	ui.toggle_class(view.split_btn, "on", show_split);
+	ui.set_attr(view.split_btn, "aria-pressed", if show_split { "true" } else { "false" });
 	ui.toggle_class(view.split_dir_btn, "hidden", !show_split);
 	ui.toggle_class(view.split_dir_btn, "on", show_split && block.split_vertical);
+	ui.set_attr(
+		view.split_dir_btn,
+		"aria-pressed",
+		if show_split && block.split_vertical {
+			"true"
+		} else {
+			"false"
+		},
+	);
 	ui.toggle_class(view.swap_btn, "hidden", !show_split);
 	ui.toggle_class(view.swap_btn, "on", show_split && block.split_swapped);
+	ui.set_attr(
+		view.swap_btn,
+		"aria-pressed",
+		if show_split && block.split_swapped {
+			"true"
+		} else {
+			"false"
+		},
+	);
+	if let Some(hd) = head_dom {
+		let side_visible = !block.side_hidden;
+		ui.toggle_class(hd.side_btn, "on", side_visible);
+		ui.set_attr(hd.side_btn, "aria-pressed", if side_visible { "true" } else { "false" });
+		ui.toggle_class(hd.insp_btn, "on", block.inspector_open);
+		ui.set_attr(
+			hd.insp_btn,
+			"aria-pressed",
+			if block.inspector_open {
+				"true"
+			} else {
+				"false"
+			},
+		);
+		ui.toggle_class(hd.repl_btn, "on", block.drawer_open);
+		ui.set_attr(hd.repl_btn, "aria-pressed", if block.drawer_open { "true" } else { "false" });
+	}
 
 	// Hide unused surface widgets and keep active slots visible
 	if let Some(n) = view.linear.root {
@@ -729,42 +910,6 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	ui.toggle_class(view.drawer_resizer, "hidden", !block.drawer_open);
 
 	apply_panel_sizes(ui, view, block);
-
-	// Footer status bar
-	let seg_name = view
-		.sidebar
-		.segments
-		.iter()
-		.find(|s| view.cursor_ea >= s.start_ea && view.cursor_ea < s.end_ea)
-		.map_or("-", |s| s.name.as_str());
-	let func_name = view
-		.inspector
-		.ea_info
-		.as_ref()
-		.and_then(|i| i.func_name.as_deref())
-		.or_else(|| {
-			view.current_func_ea.and_then(|fea| {
-				view
-					.sidebar
-					.functions
-					.iter()
-					.find(|f| f.ea == fea)
-					.map(|f| f.name.as_str())
-			})
-		})
-		.unwrap_or("—");
-	let foot_text = format!(
-		"{}  ·  {}  ·  {}  ·  {} {}-bit  ·  {} funcs · {} strings · {} types",
-		view.fmt_ea(view.cursor_ea),
-		seg_name,
-		func_name,
-		view.meta.arch,
-		view.meta.bitness,
-		view.meta.counts.functions.max(view.sidebar.functions_total),
-		view.meta.counts.strings.max(view.sidebar.strings_total),
-		view.meta.counts.types.max(view.sidebar.types_total),
-	);
-	ui.set_text(view.foot, &foot_text);
 
 	// Sync each specialized subview
 	navband::sync(ui, view);

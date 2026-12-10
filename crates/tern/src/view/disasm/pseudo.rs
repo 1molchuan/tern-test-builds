@@ -14,7 +14,7 @@ use stencil_ui::{EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui, ui};
 
 use super::{ActiveModal, BackendPhase, DisasmView, PendingKind, PseudoState};
 use crate::{
-	session::disasm::{DisasmBlock, PrimaryMode, StageSurface},
+	session::disasm::{DisasmBlock, StageSurface},
 	view::{Tern, menus as view_menus},
 };
 
@@ -145,10 +145,10 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 	ui.clear_children(head);
 
 	let (title_text, title_tip) = if let Some(func) = &view.pseudo.func {
-		let label = if !func.signature.is_empty() {
-			func.signature.clone()
-		} else if !func.func_name.is_empty() {
+		let label = if !func.func_name.is_empty() {
 			func.func_name.clone()
+		} else if !func.signature.is_empty() {
+			func.signature.clone()
 		} else {
 			view.fmt_ea(func.func_ea)
 		};
@@ -173,146 +173,147 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 		.or(view.current_func_ea)
 		.unwrap_or(view.cursor_ea);
 
-	ui!(ui, head =>
-		<div class="da-pseudo-title-wrap">
-			<span class="da-pseudo-title" title={title_tip}>{title_text}</span>
-		</div>
-	);
-
 	let in_split = block.split_open
 		&& (block.primary_surface == StageSurface::Pseudo
 			|| block.split_surface == StageSurface::Pseudo);
 	let in_split_slot = block.split_open && block.split_surface == StageSurface::Pseudo;
 	let hide_casts = view.decompile_opts.hide_casts;
 	let collapse_decls = view.decompile_opts.collapse_decls;
-	let has_func = target_fea != 0;
 
-	let r = ui!(ui, head =>
-		<div class="da-pseudo-controls">
-			<div ref=pills class="da-il-pills"/>
+	let title_wrap = ui!(ui, head =>
+		<div class="da-pseudo-title-wrap">
 			<button
-				ref=casts_btn
-				class="btn sm quiet da-pane-act da-pseudo-casts"
-				class:on={!hide_casts}
-				class:is-dim={hide_casts}
-				aria-pressed={if hide_casts { "false" } else { "true" }}
-				title="Toggle explicit type casts (\\)"
-			>{"Casts"}</button>
-			<button
-				ref=decls_btn
-				class="btn sm quiet da-pane-act da-pseudo-decls"
-				class:on={!collapse_decls}
-				class:is-dim={collapse_decls}
-				aria-pressed={if collapse_decls { "false" } else { "true" }}
-				title="Toggle local variable declarations"
-			>{"Decls"}</button>
-			<button
-				ref=refresh_btn
-				class="btn sm quiet da-pseudo-refresh"
-				title="Refresh decompilation bypassing cache"
-				aria-label="Refresh decompilation"
-			>
-				<i:refresh/>
-			</button>
-			<button
-				ref=surface_btn
-				class="btn sm quiet da-pane-act"
+				ref=title_btn
+				class="da-pane-title da-pane-switcher da-pseudo-title"
 				aria-haspopup="menu"
-				title="Switch surface in this pane"
-			>{"Pseudo ▾"}</button>
-			<button
-				ref=only_btn
-				class="btn sm quiet da-pane-act"
-				class:hidden={!in_split}
-				title="Maximize Pseudocode view"
-				aria-label="Maximize Pseudocode view"
-			>{"⤢"}</button>
-			<button
-				ref=swap_btn
-				class="btn sm quiet da-pane-act"
-				class:hidden={!in_split}
-				title="Swap split panes"
-				aria-label="Swap split panes"
-			>{"⇄"}</button>
-			<button
-				ref=close_btn
-				class="btn sm quiet da-pane-act"
-				class:hidden={!in_split}
-				title="Close split view"
-				aria-label="Close split view"
-			>{"×"}</button>
+				title={title_tip}
+			>
+				<span class="da-pane-title-lbl">{title_text}</span>
+				<span class="da-pane-chev" aria-hidden="true">{"▾"}</span>
+			</button>
 		</div>
 	);
 
-	let _ = has_func;
-	let _ = target_fea;
-	ui.on(r.casts_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_hide_casts(app, id);
-	});
-	ui.on(r.decls_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_collapse_decls(app, id);
-	});
-	ui.on(r.refresh_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::request_decompile_current(app, id, true);
-	});
-	let surface_btn = r.surface_btn;
-	ui.on(surface_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+	let title_btn = title_wrap.title_btn;
+	ui.on(title_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
 		if ev.button != PointerButton::Primary {
 			return;
 		}
 		ev.stop();
 		ev.prevent();
-		let rect = app.ui.rect(surface_btn);
+		let rect = app.ui.rect(title_btn);
 		open_surface_picker(app, id, in_split_slot, rect.x, rect.y + rect.h);
 	});
-	ui.on(r.only_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::maximize_view(app, id, PrimaryMode::Pseudo);
-	});
-	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::swap_panes(app, id);
-	});
-	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::close_split(app, id);
-	});
 
-	// IL level switcher pills (e.g. Pseudocode / Microcode / P-Code / HLIL /
-	// MLIL / LLIL)
-	let active_il = view
-		.pseudo
-		.func
-		.as_ref()
-		.map(|f| f.il_level.as_str())
-		.filter(|s| !s.is_empty())
-		.or(block.il_level.as_deref())
-		.or_else(|| view.meta.capabilities.il_levels.first().map(String::as_str))
-		.unwrap_or("");
+	let controls = ui!(ui, head => <div class="da-pseudo-controls"/>).root;
 
-	for level in &view.meta.capabilities.il_levels {
-		let is_on = level.eq_ignore_ascii_case(active_il);
-		let label = format_il_label(level);
-		let lvl_owned = level.clone();
-		let pill = ui!(ui, r.pills =>
-			<button class="da-il-pill" class:on={is_on} title={format!("Switch to {label}")}>{label}</button>
+	// Compact segmented IL switcher only when the backend exposes multiple IL
+	// levels (e.g. Pseudocode / Microcode / P-Code / HLIL / MLIL / LLIL).
+	if view.meta.capabilities.il_levels.len() > 1 {
+		let active_il = view
+			.pseudo
+			.func
+			.as_ref()
+			.map(|f| f.il_level.as_str())
+			.filter(|s| !s.is_empty())
+			.or(block.il_level.as_deref())
+			.or_else(|| view.meta.capabilities.il_levels.first().map(String::as_str))
+			.unwrap_or("");
+
+		let seg = ui!(ui, controls =>
+			<div class="da-seg-sm" role="tablist" aria-label="Intermediate language"/>
 		)
 		.root;
-		ui.on(pill, EventKind::Click, move |app: &mut Tern, ev| {
+
+		for level in &view.meta.capabilities.il_levels {
+			let is_on = level.eq_ignore_ascii_case(active_il);
+			let label = format_il_label(level);
+			let lvl_owned = level.clone();
+			let seg_btn = ui!(ui, seg =>
+				<button
+					class="da-seg-sm-btn"
+					class:on={is_on}
+					role="tab"
+					aria-selected={if is_on { "true" } else { "false" }}
+					title={format!("Switch to {label}")}
+				>{label}</button>
+			)
+			.root;
+			ui.on(seg_btn, EventKind::Click, move |app: &mut Tern, ev| {
+				ev.stop();
+				if let Some(pane) = app.session.pane_mut(id)
+					&& let Some(b) = pane.disasm_mut()
+				{
+					b.il_level = Some(lvl_owned.clone());
+				}
+				let fea = active_func_ea(app, id).unwrap_or(target_fea);
+				if fea != 0 {
+					super::request_decompile(app, id, fea, Some(lvl_owned.clone()));
+					app.render();
+				}
+			});
+		}
+	}
+
+	let r = ui!(ui, controls =>
+		<button
+			ref=casts_btn
+			class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-casts"
+			class:on={!hide_casts}
+			class:is-dim={hide_casts}
+			aria-pressed={if hide_casts { "false" } else { "true" }}
+			title="Toggle explicit type casts (\\)"
+		>{"Casts"}</button>
+	);
+	ui.on(r.casts_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::toggle_hide_casts(app, id);
+	});
+
+	let decls_btn = ui!(ui, controls =>
+		<button
+			class="btn sm quiet da-pane-act da-pane-toggle da-pseudo-decls"
+			class:on={!collapse_decls}
+			class:is-dim={collapse_decls}
+			aria-pressed={if collapse_decls { "false" } else { "true" }}
+			title="Toggle local variable declarations"
+		>{"Decls"}</button>
+	)
+	.root;
+	ui.on(decls_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::toggle_collapse_decls(app, id);
+	});
+
+	let refresh_btn = ui!(ui, controls =>
+		<button
+			class="btn sm quiet da-pane-act da-pseudo-refresh"
+			title="Refresh decompilation bypassing cache"
+			aria-label="Refresh decompilation"
+		>
+			<i:refresh/>
+		</button>
+	)
+	.root;
+	ui.on(refresh_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::request_decompile_current(app, id, true);
+	});
+
+	if in_split {
+		let close_btn = ui!(ui, controls =>
+			<button
+				class="btn sm quiet da-pane-act da-pane-close"
+				title="Close split view"
+				aria-label="Close split view"
+			>
+				<i:x/>
+			</button>
+		)
+		.root;
+		ui.on(close_btn, EventKind::Click, move |app: &mut Tern, ev| {
 			ev.stop();
-			if let Some(pane) = app.session.pane_mut(id)
-				&& let Some(b) = pane.disasm_mut()
-			{
-				b.il_level = Some(lvl_owned.clone());
-			}
-			let fea = active_func_ea(app, id).unwrap_or(target_fea);
-			if fea != 0 {
-				super::request_decompile(app, id, fea, Some(lvl_owned.clone()));
-				app.render();
-			}
+			super::close_split(app, id);
 		});
 	}
 }

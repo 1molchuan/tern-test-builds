@@ -1,13 +1,12 @@
 //! Right docked EA Inspector Sheet for `DisasmBlock`.
 //!
-//! Displays contextual information for `view.cursor_ea`:
-//! 1. Address Summary (EA, File Offset, Segment, Symbol/Demangled, Function +
-//!    flags badges, quick actions incl. Edit Func `Alt+P`)
-//! 2. Applied C Type & Regular / Repeatable / Anterior / Posterior Comments
-//! 3. Real Stack Frame Editor (`Ctrl+K`, works without Hex-Rays) + Decompiler
-//!    Local Variables (Rename `N`, Set Type `Y`, Comment, Map `=`)
-//! 4. Cross-References (Incoming `To` & Outgoing `From`, clickable to jump) &
-//!    Interactive Recursive Xrefs Tree (`Shift+X`)
+//! Displays contextual information for `view.cursor_ea` in Tern's calm
+//! `.gb-inspector` grammar:
+//! 1. Address Summary (EA, Offset, Segment, Symbol/Demangled, Function + flags,
+//!    quiet inline actions row)
+//! 2. Comments & Type (inline display + subtle `+ Anterior` / `+ Posterior`)
+//! 3. Stack Frame (`Ctrl+K`) + Decompiler Local Variables
+//! 4. Cross-References & Interactive Recursive Xrefs Tree (`Shift+X`)
 //! 5. Live Data Interpreter (`u8`..`u64`, `i8`..`i64`, `f32`, `f64`, UTF-8,
 //!    UTF-16LE in LE & BE, click-to-copy on every value)
 
@@ -43,8 +42,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut InspectorSt
 		<aside class="da-sheet" aria-label="Address Inspector">
 			<header class="da-sheet-head">
 				<span class="da-sheet-title">{"Inspector"}</span>
-				<span class="da-sheet-ea da-mono">{"—"}</span>
-				<button ref=close_btn class="btn sm quiet da-sheet-close" title="Close Inspector (])"
+				<span class="da-sheet-ea">{"—"}</span>
+				<button ref=close_btn class="da-ic-btn da-sheet-close" title="Close Inspector (])"
 					aria-label="Close Inspector">
 					<i:x/>
 				</button>
@@ -103,7 +102,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	let ea = view.cursor_ea;
 	let ea_str = view.fmt_ea(ea);
 
-	// Update header EA pill (header is child 0 of root, EA span is child 1 of
+	// Update header EA label (header is child 0 of root, EA span is child 1 of
 	// header).
 	let root_children = ui.children(root).to_vec();
 	if let Some(&head) = root_children.first() {
@@ -219,28 +218,32 @@ fn render_address_summary(
 
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
-			<div class="da-insp-head">{"Address"}</div>
+			<div class="da-insp-head">
+				<span>{"Address"}</span>
+				<button ref=bm_btn class="da-insp-icon" class:on={is_bookmarked}
+					title="Toggle bookmark (M)" aria-label="Toggle bookmark">
+					<i:star/>
+				</button>
+			</div>
 			<div ref=kv class="da-kv">
 				<div class="da-kv-row">
 					<span class="da-kv-k">{"EA"}</span>
 					<span class="da-kv-v da-mono da-sel">{view.fmt_ea(ea)}</span>
 				</div>
 				<div class="da-kv-row">
-					<span class="da-kv-k">{"File Offset"}</span>
+					<span class="da-kv-k">{"Offset"}</span>
 					<span class="da-kv-v da-mono da-sel">{file_off_str}</span>
 				</div>
 				<div class="da-kv-row">
 					<span class="da-kv-k">{"Segment"}</span>
-					<span ref=seg_val class="da-kv-v">{seg_name.to_owned()}</span>
+					<span ref=seg_val class="da-kv-v da-kv-inline">{seg_name.to_owned()}</span>
 				</div>
 			</div>
-			<div ref=actions class="da-insp-actions">
-				<button ref=rename_btn class="btn sm quiet" title="Rename symbol (N)">{"Rename (N)"}</button>
-				<button ref=type_btn class="btn sm quiet" title="Set C type or prototype (Y)">{"Type (Y)"}</button>
-				<button ref=cmt_btn class="btn sm quiet" title="Edit comment (;)">{"Comment (;)"}</button>
-				<button ref=bm_btn class="btn sm" class:tint={is_bookmarked} class:quiet={!is_bookmarked}
-					title="Toggle bookmark (M)">{"Bookmark (M)"}</button>
-				<button ref=xref_btn class="btn sm quiet" title="Open Cross-References (X)">{"Xrefs (X)"}</button>
+			<div ref=actions class="da-insp-links">
+				<button ref=rename_btn class="da-insp-link" title="Rename symbol (N)">{"Rename"}</button>
+				<button ref=type_btn class="da-insp-link" title="Set C type or prototype (Y)">{"Type"}</button>
+				<button ref=cmt_btn class="da-insp-link" title="Edit comment (;)">{"Comment"}</button>
+				<button ref=xref_btn class="da-insp-link" title="Open Cross-References (X)">{"Xrefs"}</button>
 			</div>
 		</section>
 	);
@@ -281,25 +284,25 @@ fn render_address_summary(
 	if is_noret || is_lib || is_thunk {
 		let row = ui!(ui, sec.kv =>
 			<div class="da-kv-row">
-				<span class="da-kv-k">{"Func Flags"}</span>
+				<span class="da-kv-k">{"Flags"}</span>
 				<span ref=chips class="da-row-chips"/>
 			</div>
 		);
 		if is_noret {
-			ui!(ui, row.chips => <span class="da-chip da-perm-w">{"NORET"}</span>);
+			ui!(ui, row.chips => <span class="da-chip da-perm-w">{"noret"}</span>);
 		}
 		if is_lib {
-			ui!(ui, row.chips => <span class="da-chip da-perm-x">{"LIB"}</span>);
+			ui!(ui, row.chips => <span class="da-chip da-perm-x">{"lib"}</span>);
 		}
 		if is_thunk {
-			ui!(ui, row.chips => <span class="da-chip">{"THUNK"}</span>);
+			ui!(ui, row.chips => <span class="da-chip">{"thunk"}</span>);
 		}
 	}
 
 	if let Some(fea) = func_ea {
 		let edit_fn_btn = ui!(ui, sec.actions =>
-			<button class="btn sm quiet" title="Edit function bounds and attributes (Alt+P)">
-				{"Edit Func (Alt+P)"}
+			<button class="da-insp-link" title="Edit function bounds and attributes (Alt+P)">
+				{"Edit"}
 			</button>
 		)
 		.root;
@@ -371,16 +374,18 @@ fn render_type_and_comments(
 
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
-			<div class="da-insp-head">{"Type & Comments"}</div>
-			<div ref=content class="da-insp-stack"/>
-			<div class="da-insp-actions">
-				<button ref=ant_btn class="btn sm quiet" title="Edit anterior comment lines above EA (I)">
-					{"+ Anterior (I)"}
-				</button>
-				<button ref=post_btn class="btn sm quiet" title="Edit posterior comment lines below EA (Shift+I)">
-					{"+ Posterior (Shift+I)"}
-				</button>
+			<div class="da-insp-head">
+				<span>{"Comments & Type"}</span>
+				<div class="da-insp-head-acts">
+					<button ref=ant_btn class="da-insp-link" title="Edit anterior comment lines above EA (I)">
+						{"+ Anterior"}
+					</button>
+					<button ref=post_btn class="da-insp-link" title="Edit posterior comment lines below EA (Shift+I)">
+						{"+ Posterior"}
+					</button>
+				</div>
 			</div>
+			<div ref=content class="da-insp-stack"/>
 		</section>
 	);
 
@@ -391,12 +396,17 @@ fn render_type_and_comments(
 		super::open_comment_modal(app, id, ea, "posterior");
 	});
 
+	let mut has_any = false;
+
 	if let Some(ty) = ty_text {
+		has_any = true;
 		let ty_owned = ty.to_owned();
 		let r = ui!(ui, sec.content =>
-			<div class="da-insp-block">
-				<div class="da-insp-sub">{"Prototype / Type"}</div>
-				<pre ref=code class="da-insp-code da-mono da-sel">{ty.to_owned()}</pre>
+			<div class="da-insp-item">
+				<span class="da-insp-sub">{"Type"}</span>
+				<pre ref=code class="da-insp-code da-mono da-sel" title="Double-click to edit type (Y)">
+					{ty.to_owned()}
+				</pre>
 			</div>
 		);
 		ui.on(r.code, EventKind::DblClick, move |app: &mut Tern, _| {
@@ -406,17 +416,16 @@ fn render_type_and_comments(
 				value:         ty_owned.clone(),
 			});
 		});
-	} else {
-		ui!(ui, sec.content =>
-			<div class="da-insp-muted">{"No type applied (press Y to set)."}</div>
-		);
 	}
 
 	if let Some(ant) = ant_cmt {
+		has_any = true;
 		let r = ui!(ui, sec.content =>
-			<div class="da-insp-block">
-				<div class="da-insp-sub">{"Anterior comment (I)"}</div>
-				<div ref=val class="da-insp-cmt da-sel">{ant.to_owned()}</div>
+			<div class="da-insp-item">
+				<span class="da-insp-sub">{"Anterior"}</span>
+				<div ref=val class="da-insp-cmt da-sel" title="Double-click to edit anterior comment (I)">
+					{ant.to_owned()}
+				</div>
 			</div>
 		);
 		ui.on(r.val, EventKind::DblClick, move |app: &mut Tern, _| {
@@ -425,11 +434,14 @@ fn render_type_and_comments(
 	}
 
 	if let Some(cmt) = reg_cmt {
+		has_any = true;
 		let cmt_owned = cmt.to_owned();
 		let r = ui!(ui, sec.content =>
-			<div class="da-insp-block">
-				<div class="da-insp-sub">{"Comment"}</div>
-				<div ref=val class="da-insp-cmt da-sel">{cmt.to_owned()}</div>
+			<div class="da-insp-item">
+				<span class="da-insp-sub">{"Comment"}</span>
+				<div ref=val class="da-insp-cmt da-sel" title="Double-click to edit comment (;)">
+					{cmt.to_owned()}
+				</div>
 			</div>
 		);
 		ui.on(r.val, EventKind::DblClick, move |app: &mut Tern, _| {
@@ -443,11 +455,14 @@ fn render_type_and_comments(
 	}
 
 	if let Some(rpt) = rpt_cmt {
+		has_any = true;
 		let rpt_owned = rpt.to_owned();
 		let r = ui!(ui, sec.content =>
-			<div class="da-insp-block">
-				<div class="da-insp-sub">{"Repeatable comment"}</div>
-				<div ref=val class="da-insp-cmt da-sel">{rpt.to_owned()}</div>
+			<div class="da-insp-item">
+				<span class="da-insp-sub">{"Repeatable"}</span>
+				<div ref=val class="da-insp-cmt da-sel" title="Double-click to edit repeatable comment (:)">
+					{rpt.to_owned()}
+				</div>
 			</div>
 		);
 		ui.on(r.val, EventKind::DblClick, move |app: &mut Tern, _| {
@@ -461,15 +476,24 @@ fn render_type_and_comments(
 	}
 
 	if let Some(post) = post_cmt {
+		has_any = true;
 		let r = ui!(ui, sec.content =>
-			<div class="da-insp-block">
-				<div class="da-insp-sub">{"Posterior comment (Shift+I)"}</div>
-				<div ref=val class="da-insp-cmt da-sel">{post.to_owned()}</div>
+			<div class="da-insp-item">
+				<span class="da-insp-sub">{"Posterior"}</span>
+				<div ref=val class="da-insp-cmt da-sel" title="Double-click to edit posterior comment (Shift+I)">
+					{post.to_owned()}
+				</div>
 			</div>
 		);
 		ui.on(r.val, EventKind::DblClick, move |app: &mut Tern, _| {
 			super::open_comment_modal(app, id, ea, "posterior");
 		});
+	}
+
+	if !has_any {
+		ui!(ui, sec.content =>
+			<div class="da-insp-muted">{"No type or comments at this address."}</div>
+		);
 	}
 }
 
@@ -489,16 +513,12 @@ fn render_stack_frame(
 		return;
 	};
 
-	let btn_lbl = if loaded.is_some() {
-		"Refresh"
-	} else {
-		"Load Frame (Ctrl+K)"
-	};
+	let btn_lbl = if loaded.is_some() { "Refresh" } else { "Load" };
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
 			<div class="da-insp-head">
 				<span>{"Stack Frame"}</span>
-				<button ref=load_btn class="btn sm quiet" title="Load or refresh function stack frame (Ctrl+K)">
+				<button ref=load_btn class="da-insp-link" title="Load or refresh function stack frame (Ctrl+K)">
 					{btn_lbl}
 				</button>
 			</div>
@@ -512,18 +532,17 @@ fn render_stack_frame(
 
 	let Some(sf) = loaded else {
 		ui!(ui, sec.content =>
-			<div class="da-insp-muted">{"Press Ctrl+K or click Load Frame to inspect stack variables."}</div>
+			<div class="da-insp-muted">{"Load frame (Ctrl+K) to inspect stack variables."}</div>
 		);
 		return;
 	};
 
+	let summary = format!(
+		"frame 0x{:x} · lvars 0x{:x} · saved 0x{:x} · args 0x{:x}",
+		sf.frame_size, sf.lvars_size, sf.saved_regs_size, sf.args_size
+	);
 	ui!(ui, sec.content =>
-		<div class="da-insp-actions">
-			<span class="da-chip" title="Total frame size">{format!("frame 0x{:x}", sf.frame_size)}</span>
-			<span class="da-chip" title="Local variables area">{format!("lvars 0x{:x}", sf.lvars_size)}</span>
-			<span class="da-chip" title="Saved registers area">{format!("saved 0x{:x}", sf.saved_regs_size)}</span>
-			<span class="da-chip" title="Stack arguments area">{format!("args 0x{:x}", sf.args_size)}</span>
-		</div>
+		<div class="da-insp-meta">{summary}</div>
 	);
 
 	if sf.vars.is_empty() {
@@ -537,13 +556,6 @@ fn render_stack_frame(
 	let fea = sf.func_ea;
 	for var in &sf.vars {
 		let off_str = format_signed_hex(var.offset);
-		let role = if var.is_arg {
-			"arg"
-		} else if var.is_special {
-			"ret"
-		} else {
-			"var"
-		};
 		let sz_str = format!("{}B", var.size);
 		let tip = match &var.comment {
 			Some(c) if !c.is_empty() => {
@@ -552,14 +564,10 @@ fn render_stack_frame(
 			_ => format!("{off_str} ({sz_str}) {} {}", var.ty, var.name),
 		};
 		let row = ui!(ui, list =>
-			<div class="da-lvar-row" title={tip}>
-				<span class="da-chip" class:da-lvar-arg={var.is_arg} class:da-perm-w={var.is_special}>
-					{role}
-				</span>
-				<span class="da-lvar-loc da-mono">{off_str}</span>
+			<div class="da-lvar-row" class:is-arg={var.is_arg} class:is-special={var.is_special} title={tip}>
+				<span class="da-lvar-off da-mono">{off_str}</span>
 				<span class="da-lvar-name da-mono">{var.name.clone()}</span>
 				<span class="da-lvar-ty da-mono">{var.ty.clone()}</span>
-				<span class="da-insp-cnt">{sz_str}</span>
 				<button ref=ren class="da-lvar-ren" title="Rename stack variable" aria-label="Rename stack variable">
 					<i:pen/>
 				</button>
@@ -607,7 +615,6 @@ fn render_lvars(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 	);
 
 	for var in &func.lvars {
-		let role = if var.is_arg { "arg" } else { "var" };
 		let loc = if !var.location.is_empty() {
 			var.location.clone()
 		} else if let Some(off) = var.stack_off {
@@ -623,8 +630,7 @@ fn render_lvars(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, id: u64) {
 			tip.push_str(&format!(" // {cmt}"));
 		}
 		let row = ui!(ui, sec.list =>
-			<div class="da-lvar-row" title={tip}>
-				<span class="da-chip" class:da-lvar-arg={var.is_arg}>{role}</span>
+			<div class="da-lvar-row" class:is-arg={var.is_arg} title={tip}>
 				<span class="da-lvar-name da-mono">{var.name.clone()}</span>
 				<span class="da-lvar-ty da-mono">{var.ty.clone()}</span>
 				<span class="da-lvar-loc da-mono">{loc}</span>
@@ -692,8 +698,11 @@ fn render_xrefs(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, ea: u64, id:
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
 			<div class="da-insp-head">
-				<span>{format!("Cross-References ({to_len} to · {from_len} from)")}</span>
-				<button ref=all_btn class="btn sm quiet" title="Open full Xrefs picker (X)">{"All"}</button>
+				<span class="da-insp-head-lbl">
+					<span>{"Cross-References"}</span>
+					<span class="da-insp-cnt">{format!("{to_len} · {from_len}")}</span>
+				</span>
+				<button ref=all_btn class="da-insp-link" title="Open full Xrefs picker (X)">{"All"}</button>
 			</div>
 			<div ref=list class="da-xref-list"/>
 		</section>
@@ -719,7 +728,7 @@ fn render_xrefs(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, ea: u64, id:
 		}
 		if xrefs.to.len() > MAX_INLINE_XREFS {
 			let more = ui!(ui, sec.list =>
-				<button class="btn sm quiet da-xref-more">
+				<button class="da-insp-link da-xref-more">
 					{format!("Show all {} incoming…", xrefs.to.len())}
 				</button>
 			)
@@ -737,7 +746,7 @@ fn render_xrefs(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, ea: u64, id:
 		}
 		if xrefs.from.len() > MAX_INLINE_XREFS {
 			let more = ui!(ui, sec.list =>
-				<button class="btn sm quiet da-xref-more">
+				<button class="da-insp-link da-xref-more">
 					{format!("Show all {} outgoing…", xrefs.from.len())}
 				</button>
 			)
@@ -754,11 +763,11 @@ fn render_xref_tree(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, ea: u64,
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
 			<div class="da-insp-head">
-				<span>{"Xrefs Tree (Shift+X)"}</span>
-				<div class="da-insp-actions">
-					<button ref=to_btn class="btn sm" class:tint={!is_from} class:quiet={is_from}
-						title="Load recursive incoming Xrefs To tree">{"To"}</button>
-					<button ref=from_btn class="btn sm" class:tint={is_from} class:quiet={!is_from}
+				<span>{"Xrefs Tree"}</span>
+				<div class="da-insp-seg" role="group" aria-label="Xrefs tree direction">
+					<button ref=to_btn class="da-insp-seg-btn" class:on={!is_from}
+						title="Load recursive incoming Xrefs To tree (Shift+X)">{"To"}</button>
+					<button ref=from_btn class="da-insp-seg-btn" class:on={is_from}
 						title="Load recursive outgoing Xrefs From tree">{"From"}</button>
 				</div>
 			</div>
@@ -775,7 +784,7 @@ fn render_xref_tree(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView, ea: u64,
 
 	let Some(tree) = view.xref_tree.as_ref() else {
 		ui!(ui, sec.tree_list =>
-			<div class="da-insp-muted">{"Click To or From (Shift+X) to expand recursive cross-references."}</div>
+			<div class="da-insp-muted">{"Choose To or From (Shift+X) to expand recursive references."}</div>
 		);
 		return;
 	};
@@ -811,20 +820,18 @@ fn render_xref_tree_node(
 	};
 	let tip = format!("{label} ({ea_str}) [{kind_str}]");
 	let row = ui!(ui, parent =>
-		<div class="da-xref-row" title={tip}>
-			<div class="da-xref-top">
-				<span class="da-chip" class={kind_cls}>{kind_str.to_owned()}</span>
-				<span class="da-xref-fn">{label}</span>
-				<span class="da-xref-ea da-mono">{ea_str}</span>
-				<span ref=trunc_slot/>
-			</div>
+		<div class="da-xref-tree-row" title={tip}>
+			<span class="da-xref-kind" class={kind_cls}>{kind_str.to_owned()}</span>
+			<span class="da-xref-fn">{label}</span>
+			<span class="da-xref-ea da-mono">{ea_str}</span>
+			<span ref=trunc_slot/>
 		</div>
 	);
 	let indent_px = 6.0 + (node.depth.min(8) as f32) * 14.0;
 	ui.set_style(row.root, InlineStyle::new().with(Property::PaddingLeft, Length::Px(indent_px)));
 
 	if node.truncated {
-		ui!(ui, row.trunc_slot => <span class="da-chip da-perm-w" title="Further branches truncated">{"…"}</span>);
+		ui!(ui, row.trunc_slot => <span class="da-insp-cnt" title="Further branches truncated">{"…"}</span>);
 	}
 
 	let target = node.ea;
@@ -857,6 +864,11 @@ fn render_xref_row(
 	} else {
 		entry.preview.clone()
 	};
+	let label = if !ctx.is_empty() {
+		ctx.to_owned()
+	} else {
+		preview.clone()
+	};
 	let tip = if ctx.is_empty() {
 		format!("{ea_str}: {preview}")
 	} else {
@@ -865,12 +877,9 @@ fn render_xref_row(
 
 	let row = ui!(ui, parent =>
 		<div class="da-xref-row" title={tip}>
-			<div class="da-xref-top">
-				<span class="da-chip" class={kind_cls}>{kind_str.to_owned()}</span>
-				<span class="da-xref-ea da-mono">{ea_str}</span>
-				<span class="da-xref-fn">{ctx.to_owned()}</span>
-			</div>
-			<div class="da-xref-prev da-mono">{preview}</div>
+			<span class="da-xref-kind" class={kind_cls}>{kind_str.to_owned()}</span>
+			<span class="da-xref-fn">{label}</span>
+			<span class="da-xref-ea da-mono">{ea_str}</span>
 		</div>
 	)
 	.root;
@@ -890,13 +899,13 @@ fn render_data_interpreter(
 ) {
 	let bytes = resolve_bytes_at(view, info, ea);
 	let is_be = view.meta.endian.eq_ignore_ascii_case("big");
-	let endian_lbl = if is_be { "Big-Endian" } else { "Little-Endian" };
+	let endian_lbl = if is_be { "Big-endian" } else { "Little-endian" };
 
 	let sec = ui!(ui, body =>
 		<section class="da-insp-sec">
 			<div class="da-insp-head">
 				<span>{"Data Interpreter"}</span>
-				<span class="da-chip">{endian_lbl}</span>
+				<span class="da-insp-cnt">{endian_lbl}</span>
 			</div>
 			<div ref=box_node class="da-interp"/>
 		</section>
@@ -1041,7 +1050,7 @@ fn push_interp_single(ui: &mut Ui<Tern>, tbl: NodeId, ty: &str, val: String) {
 	let copy_val = val.clone();
 	let label = ty.to_owned();
 	let r = ui!(ui, tbl =>
-		<div class="da-interp-row">
+		<div class="da-interp-row da-interp-single">
 			<span class="da-interp-ty">{ty.to_owned()}</span>
 			<span ref=val_node class="da-interp-val da-mono da-sel is-native"
 				title={format!("{val} (click to copy)")}>{val}</span>

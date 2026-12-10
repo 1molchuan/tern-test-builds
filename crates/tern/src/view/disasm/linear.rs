@@ -14,7 +14,8 @@ use std::{
 };
 
 use stencil_disasm::{DisasmLine, LinearRowKind, Token, TokenKind};
-use stencil_kit::ToastLevel;
+use stencil_kit::{MenuItem, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, InlineStyle, Key, NodeId, PointerButton, Ui,
 	color::Rgba,
@@ -26,13 +27,13 @@ use super::{ActiveModal, DisasmView, LINEAR_PAGE_ROWS, LinearState};
 use crate::{
 	session::{
 		Pane,
-		disasm::{DisasmBlock, PrimaryMode},
+		disasm::{DisasmBlock, StageSurface},
 	},
-	view::Tern,
+	view::{Tern, menus as view_menus},
 };
 
 /// Default row height in local CSS px when none is configured.
-const DEFAULT_ROW_HEIGHT: f32 = 19.0;
+const DEFAULT_ROW_HEIGHT: f32 = 21.0;
 /// Fallback viewport height in local CSS px before the first layout pass.
 const DEFAULT_VIEWPORT_H: f32 = 520.0;
 /// Extra rows rendered past the bottom edge for smooth sub-row gliding.
@@ -45,13 +46,13 @@ const DISCRETE_WHEEL_SCALE: f64 = 1.4;
 /// Internal DOM handles and render fingerprint attached to `.da-linear` via
 /// `Ui::set_state`.
 struct LinearDom {
-	title_node:       NodeId,
+	head:             NodeId,
+	title_btn:        NodeId,
+	title_lbl:        NodeId,
+	title_chev:       NodeId,
 	rows_layer:       NodeId,
 	thumb:            NodeId,
 	bytes_btn:        NodeId,
-	split_btn:        NodeId,
-	split_dir_btn:    NodeId,
-	max_btn:          NodeId,
 	close_split_btn:  NodeId,
 	dragging_thumb:   bool,
 	drag_grab_offset: f32,
@@ -79,42 +80,33 @@ struct RenderSig {
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState) {
 	let r = ui!(ui, parent =>
 		<div class="da-linear" tabindex="0" aria-label="Linear Disassembly">
-			<header class="da-pane-head" role="toolbar" aria-label="Disassembly controls">
-				<span ref=title_node class="da-pane-title">{"Disassembly · Linear"}</span>
+			<header ref=head class="da-pane-head" role="toolbar" aria-label="Disassembly controls">
+				<button
+					ref=title_btn
+					class="da-pane-title da-pane-switcher"
+					title="Disassembly"
+				>
+					<span ref=title_lbl class="da-pane-title-lbl">{"Disassembly"}</span>
+					<span ref=title_chev class="da-pane-chev hidden" aria-hidden="true">{"▾"}</span>
+				</button>
 				<span class="da-pane-spacer"/>
 				<button
-					ref=graph_btn
-					class="btn sm quiet da-pane-act"
-					title="Switch to Control-Flow Graph (Space)"
-				>{"Graph (Space)"}</button>
-				<button
 					ref=bytes_btn
-					class="btn sm quiet da-pane-act"
+					class="btn sm quiet da-pane-act da-pane-toggle"
 					aria-pressed="true"
+					aria-label="Toggle raw instruction bytes"
 					title="Toggle raw instruction bytes"
-				>{"Bytes"}</button>
-				<button
-					ref=split_btn
-					class="btn sm quiet da-pane-act"
-					aria-pressed="false"
-					title="Toggle synchronized split view"
-				>{"Split ◫"}</button>
-				<button
-					ref=split_dir_btn
-					class="btn sm quiet da-pane-act hidden"
-					aria-pressed="false"
-					title="Toggle horizontal / vertical split"
-				>{"⬓"}</button>
-				<button
-					ref=max_btn
-					class="btn sm quiet da-pane-act hidden"
-					title="Maximize Linear Disassembly"
-				>{"Maximize"}</button>
+				>
+					<i:binary/>
+				</button>
 				<button
 					ref=close_split_btn
-					class="btn sm quiet da-pane-act hidden"
+					class="btn sm quiet da-pane-act da-pane-close hidden"
+					aria-label="Close split view"
 					title="Close split view"
-				>{"Close ×"}</button>
+				>
+					<i:x/>
+				</button>
 			</header>
 			<div class="da-linear-body">
 				<div ref=list class="da-linear-list">
@@ -144,38 +136,40 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 	}
 
 	ui.set_state(r.root, LinearDom {
-		title_node:       r.title_node,
+		head:             r.head,
+		title_btn:        r.title_btn,
+		title_lbl:        r.title_lbl,
+		title_chev:       r.title_chev,
 		rows_layer:       r.rows_layer,
 		thumb:            r.thumb,
 		bytes_btn:        r.bytes_btn,
-		split_btn:        r.split_btn,
-		split_dir_btn:    r.split_dir_btn,
-		max_btn:          r.max_btn,
 		close_split_btn:  r.close_split_btn,
 		dragging_thumb:   false,
 		drag_grab_offset: 0.0,
 		last_sig:         None,
 	});
 
-	ui.on(r.graph_btn, EventKind::Click, move |app: &mut Tern, ev| {
+	let title_btn = r.title_btn;
+	ui.on(title_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		let is_split = app
+			.session
+			.pane(id)
+			.and_then(Pane::disasm)
+			.is_some_and(|b| b.split_open);
+		if !is_split {
+			return;
+		}
 		ev.stop();
-		super::set_mode(app, id, PrimaryMode::Graph);
+		ev.prevent();
+		let rect = app.ui.rect(title_btn);
+		open_surface_picker(app, id, rect.x, rect.y + rect.h);
 	});
 	ui.on(r.bytes_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::toggle_show_bytes(app, id);
-	});
-	ui.on(r.split_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_split(app, id);
-	});
-	ui.on(r.split_dir_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::toggle_split_vertical(app, id);
-	});
-	ui.on(r.max_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::maximize_view(app, id, PrimaryMode::Linear);
 	});
 	ui.on(r.close_split_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
@@ -270,24 +264,24 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	}
 
 	let Some((
-		title_node,
+		head,
+		title_btn,
+		title_lbl,
+		title_chev,
 		rows_layer,
 		thumb,
 		bytes_btn,
-		split_btn,
-		split_dir_btn,
-		max_btn,
 		close_split_btn,
 		prev_sig,
 	)) = ui.state::<LinearDom>(root).map(|d| {
 		(
-			d.title_node,
+			d.head,
+			d.title_btn,
+			d.title_lbl,
+			d.title_chev,
 			d.rows_layer,
 			d.thumb,
 			d.bytes_btn,
-			d.split_btn,
-			d.split_dir_btn,
-			d.max_btn,
 			d.close_split_btn,
 			d.last_sig.clone(),
 		)
@@ -296,25 +290,27 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		return;
 	};
 
-	// Keep pane-head breadcrumb & controls synced with block state.
+	// Keep pane-head breadcrumb & quiet controls synced with block state.
 	let crumb = format_breadcrumb(view);
-	ui.set_text(title_node, &crumb);
+	ui.toggle_class(head, "is-split", block.split_open);
+	ui.toggle_class(title_btn, "is-switch", block.split_open);
+	ui.toggle_class(title_chev, "hidden", !block.split_open);
+	if block.split_open {
+		ui.set_text(title_lbl, "Disassembly");
+		let tip = if crumb == "Disassembly" {
+			String::from("Switch surface in this pane")
+		} else {
+			format!("Switch surface in this pane · {crumb}")
+		};
+		ui.set_attr(title_btn, "title", tip);
+		ui.set_attr(title_btn, "aria-haspopup", "menu");
+	} else {
+		ui.set_text(title_lbl, &crumb);
+		ui.set_attr(title_btn, "title", crumb);
+		ui.remove_attr(title_btn, "aria-haspopup");
+	}
 	ui.toggle_class(bytes_btn, "on", block.show_bytes);
 	ui.set_attr(bytes_btn, "aria-pressed", if block.show_bytes { "true" } else { "false" });
-	ui.toggle_class(split_btn, "on", block.split_open);
-	ui.set_attr(split_btn, "aria-pressed", if block.split_open { "true" } else { "false" });
-	ui.toggle_class(split_dir_btn, "hidden", !block.split_open);
-	ui.toggle_class(split_dir_btn, "on", block.split_open && block.split_vertical);
-	ui.set_attr(
-		split_dir_btn,
-		"aria-pressed",
-		if block.split_open && block.split_vertical {
-			"true"
-		} else {
-			"false"
-		},
-	);
-	ui.toggle_class(max_btn, "hidden", !block.split_open);
 	ui.toggle_class(close_split_btn, "hidden", !block.split_open);
 
 	// Update smooth fractional-row offset on the rows layer every sync.
@@ -744,7 +740,7 @@ fn mount_line_row(
 	let is_cur = line.ea != 0 && line.ea == view.cursor_ea;
 	let kind_cls = row_kind_class(line.kind);
 	let addr_kind_cls = addr_kind_class(line.kind);
-	let addr_text = format_row_addr(&line.seg, line.ea, view.meta.bitness);
+	let (seg_prefix, ea_hex) = split_row_addr(&line.seg, line.ea, view.meta.bitness);
 	let flow = flow_indicator(line);
 
 	let r = ui!(ui, parent =>
@@ -755,7 +751,10 @@ fn mount_line_row(
 			class:is-cur={is_cur}
 			class:is-patched={line.patched}
 		>
-			<span class="da-addr" class={addr_kind_cls}>{addr_text}</span>
+			<span class="da-addr" class={addr_kind_cls}>
+				<span class="da-addr-seg">{seg_prefix}</span>
+				{ea_hex}
+			</span>
 			<span ref=bytes_slot class="da-bytes" class:is-patched={line.patched}/>
 			<span
 				class="da-flow"
@@ -810,16 +809,17 @@ fn mount_line_row(
 		ui!(ui, r.tail => <span class="da-comment">{text}</span>);
 	}
 
-	// Clickable xref count badge.
+	// Clickable quiet xref count indicator.
 	if line.xref_count > 0 {
-		let label = if line.xref_count == 1 {
-			String::from("1 xref")
+		let label = format!("← {}", line.xref_count);
+		let tip = if line.xref_count == 1 {
+			String::from("1 cross-reference (X)")
 		} else {
-			format!("{} xrefs", line.xref_count)
+			format!("{} cross-references (X)", line.xref_count)
 		};
 		let ea = line.ea;
 		let badge = ui!(ui, r.tail =>
-			<button class="da-xref-badge" title="Show cross-references (X)">{label}</button>
+			<button class="da-xref-badge" title={tip.clone()} aria-label={tip}>{label}</button>
 		)
 		.root;
 		ui.on(badge, EventKind::Click, move |app: &mut Tern, ev| {
@@ -1039,11 +1039,14 @@ fn mount_loading_row(
 		.segments
 		.iter()
 		.find(|s| row_idx >= s.start_row && row_idx < s.start_row.saturating_add(s.row_count))
-		.map_or_else(|| String::from("0x…"), |s| format!("{}:0x…", s.name));
+		.map_or_else(String::new, |s| format!("{}:", s.name));
 
 	let r = ui!(ui, parent =>
 		<div class="da-row da-row-loading">
-			<span class="da-addr">{seg_prefix}</span>
+			<span class="da-addr">
+				<span class="da-addr-seg">{seg_prefix}</span>
+				{"0x…"}
+			</span>
 			<span ref=bytes_slot class="da-bytes"/>
 			<span class="da-flow"/>
 			<span class="da-code"><span class="da-tok da-tok-comment">{"loading…"}</span></span>
@@ -1119,6 +1122,30 @@ fn select_row_and_sync(
 // Scrollbar, breadcrumb, hashing, and formatting helpers
 // ---------------------------------------------------------------------------
 
+fn open_surface_picker(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let in_split_slot = app
+		.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.is_some_and(|b| b.split_open && b.split_surface == StageSurface::Linear);
+	let items: Vec<MenuItem<Tern>> = StageSurface::ALL
+		.into_iter()
+		.map(|surface| {
+			let is_cur = surface == StageSurface::Linear;
+			let mut item = MenuItem::new(surface.label()).checked(is_cur);
+			item = item.on_click(move |app: &mut Tern| {
+				if in_split_slot {
+					super::set_split_surface(app, id, surface);
+				} else {
+					super::set_primary_surface(app, id, surface);
+				}
+			});
+			item
+		})
+		.collect();
+	view_menus::open_at(app, x, y, items);
+}
+
 fn format_breadcrumb(view: &DisasmView) -> String {
 	let seg = view
 		.sidebar
@@ -1144,10 +1171,10 @@ fn format_breadcrumb(view: &DisasmView) -> String {
 			})
 		});
 	match (seg, func) {
-		(Some(s), Some(f)) => format!("Disassembly · {s} › {f}"),
-		(Some(s), None) => format!("Disassembly · {s}"),
-		(None, Some(f)) => format!("Disassembly · {f}"),
-		(None, None) => String::from("Disassembly · Linear"),
+		(Some(s), Some(f)) => format!("{s} › {f}"),
+		(Some(s), None) => s.to_owned(),
+		(None, Some(f)) => f.to_owned(),
+		(None, None) => String::from("Disassembly"),
 	}
 }
 
@@ -1379,17 +1406,23 @@ fn format_line_text(line: &DisasmLine, view: &DisasmView) -> String {
 	out
 }
 
-fn format_row_addr(seg: &str, ea: u64, bitness: u32) -> String {
+fn split_row_addr(seg: &str, ea: u64, bitness: u32) -> (String, String) {
 	let hex = if bitness > 0 && bitness <= 32 {
 		format!("{ea:08x}")
 	} else {
 		format!("{ea:016x}")
 	};
-	if seg.is_empty() {
-		hex
+	let prefix = if seg.is_empty() {
+		String::new()
 	} else {
-		format!("{seg}:{hex}")
-	}
+		format!("{seg}:")
+	};
+	(prefix, hex)
+}
+
+fn format_row_addr(seg: &str, ea: u64, bitness: u32) -> String {
+	let (prefix, hex) = split_row_addr(seg, ea, bitness);
+	format!("{prefix}{hex}")
 }
 
 const fn effective_row_height(state: &LinearState) -> f32 {

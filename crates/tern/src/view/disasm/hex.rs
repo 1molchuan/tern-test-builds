@@ -12,7 +12,8 @@ use std::{
 
 use stencil_disasm::{BytesChunk, DisasmOp, PatchedByte, SegmentInfo};
 use stencil_hash::HashMap;
-use stencil_kit::ToastLevel;
+use stencil_kit::{MenuItem, ToastLevel};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property},
@@ -21,8 +22,11 @@ use stencil_ui::{
 
 use super::{ActiveModal, BackendPhase, DisasmView, HexState, PendingKind};
 use crate::{
-	session::disasm::{DisasmBlock, PrimaryMode, StageSurface},
-	view::Tern,
+	session::{
+		Pane,
+		disasm::{DisasmBlock, StageSurface},
+	},
+	view::{Tern, menus as view_menus},
 };
 
 /// Size of each fetched hex memory window in bytes.
@@ -49,8 +53,6 @@ struct HexDom {
 	addr_col_hdr:      NodeId,
 	hex_col_hdr:       NodeId,
 	ascii_col_hdr:     NodeId,
-	only_btn:          NodeId,
-	swap_btn:          NodeId,
 	close_btn:         NodeId,
 	last_sig:          Option<HexRenderSig>,
 	last_cursor_ea:    u64,
@@ -82,10 +84,21 @@ struct HexRenderSig {
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 	let r = ui!(ui, parent =>
 		<div class="da-hex" tabindex="0" aria-label="Hex View">
-			<div class="da-hex-head" role="toolbar" aria-label="Hex view controls">
+			<header class="da-hex-head" role="toolbar" aria-label="Hex view controls">
+				<button
+					ref=title_btn
+					class="da-pane-title da-pane-switcher"
+					aria-haspopup="menu"
+					title="Switch surface in this pane"
+				>
+					<span class="da-pane-title-lbl">{"Hex"}</span>
+					<span class="da-pane-chev" aria-hidden="true">{"▾"}</span>
+				</button>
+				<span ref=readout class="da-hex-readout">{"—"}</span>
+				<span class="da-hex-spacer"/>
 				<button
 					ref=mode_btn
-					class="btn sm quiet da-hex-mode"
+					class="btn sm quiet da-pane-act da-pane-toggle da-hex-mode"
 					aria-pressed="false"
 					title="Toggle between virtual addresses and file offsets"
 				>{"VA"}</button>
@@ -96,44 +109,35 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 				>{"16B"}</button>
 				<button
 					ref=group_btn
-					class="btn sm quiet da-pane-act"
+					class="btn sm quiet da-pane-act da-pane-toggle"
 					title="Cycle byte grouping (1 / 2 / 4 / 8-byte words; keys 1/2/4/8)"
 				>{"×1"}</button>
 				<button
 					ref=endian_btn
-					class="btn sm quiet da-pane-act hidden"
+					class="btn sm quiet da-pane-act da-pane-toggle hidden"
 					aria-pressed="false"
 					title="Toggle little-endian / big-endian word display"
 				>{"LE"}</button>
 				<button
 					ref=edit_btn
-					class="btn sm quiet da-pane-act"
+					class="btn sm quiet da-pane-act da-pane-toggle"
 					aria-pressed="false"
 					title="Toggle live inline hex editing (F2)"
-				>{"Edit (F2)"}</button>
-				<span ref=readout class="da-hex-readout">{"—"}</span>
-				<span class="da-hex-spacer"/>
+				>{"F2"}</button>
 				<button
 					ref=patch_btn
-					class="btn sm da-hex-patch"
+					class="btn sm quiet da-pane-act da-hex-patch"
 					title="Patch bytes at the current address"
-				>{"Patch…"}</button>
-				<button
-					ref=only_btn
-					class="btn sm quiet da-pane-act hidden"
-					title="Maximize Hex view"
-				>{"Only Hex"}</button>
-				<button
-					ref=swap_btn
-					class="btn sm quiet da-pane-act hidden"
-					title="Swap split panes"
-				>{"Swap ⇄"}</button>
+				>{"Patch"}</button>
 				<button
 					ref=close_btn
-					class="btn sm quiet da-pane-act hidden"
+					class="btn sm quiet da-pane-act da-pane-close hidden"
+					aria-label="Close split view"
 					title="Close split view"
-				>{"Close ×"}</button>
-			</div>
+				>
+					<i:x/>
+				</button>
+			</header>
 			<div class="da-hex-cols" aria-hidden="true">
 				<span ref=addr_col_hdr class="da-hex-col-addr">{"Address"}</span>
 				<span ref=hex_col_hdr class="da-hex-col-hex">
@@ -158,13 +162,22 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 		addr_col_hdr:      r.addr_col_hdr,
 		hex_col_hdr:       r.hex_col_hdr,
 		ascii_col_hdr:     r.ascii_col_hdr,
-		only_btn:          r.only_btn,
-		swap_btn:          r.swap_btn,
 		close_btn:         r.close_btn,
 		last_sig:          None,
 		last_cursor_ea:    0,
 		last_requested_ea: None,
 		last_chunk_ea:     0,
+	});
+
+	let title_btn = r.title_btn;
+	ui.on(title_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Primary {
+			return;
+		}
+		ev.stop();
+		ev.prevent();
+		let rect = app.ui.rect(title_btn);
+		open_surface_picker(app, id, rect.x, rect.y + rect.h);
 	});
 
 	// Toggle VA ↔ File Offset display.
@@ -232,15 +245,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 		super::open_modal(app, id, ActiveModal::PatchBytes { ea, hex_input });
 	});
 
-	// Split arrangement controls.
-	ui.on(r.only_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::maximize_view(app, id, PrimaryMode::Hex);
-	});
-	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		super::swap_panes(app, id);
-	});
+	// Close split button.
 	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::close_split(app, id);
@@ -324,8 +329,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		addr_col_hdr,
 		hex_col_hdr,
 		ascii_col_hdr,
-		only_btn,
-		swap_btn,
 		close_btn,
 		prev_sig,
 		prev_cursor_ea,
@@ -340,8 +343,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 			d.addr_col_hdr,
 			d.hex_col_hdr,
 			d.ascii_col_hdr,
-			d.only_btn,
-			d.swap_btn,
 			d.close_btn,
 			d.last_sig.clone(),
 			d.last_cursor_ea,
@@ -351,11 +352,9 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		return;
 	};
 
-	// Keep split-pane header actions synced with block layout.
+	// Keep split-pane close action synced with block layout.
 	let in_split = block.split_open
 		&& (block.primary_surface == StageSurface::Hex || block.split_surface == StageSurface::Hex);
-	ui.toggle_class(only_btn, "hidden", !in_split);
-	ui.toggle_class(swap_btn, "hidden", !in_split);
 	ui.toggle_class(close_btn, "hidden", !in_split);
 
 	if prev_sig.as_ref() == Some(&sig) && view.hex.rendered_rev == view.hex.rev {
@@ -373,11 +372,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	view.hex.rendered_rev = view.hex.rev;
 
 	// Sync sub-header controls and readout.
-	let mode_label = if view.hex.file_offsets {
-		"File Offset"
-	} else {
-		"VA"
-	};
+	let mode_label = if view.hex.file_offsets { "Off" } else { "VA" };
 	ui.set_text(mode_btn, mode_label);
 	ui.toggle_class(mode_btn, "on", view.hex.file_offsets);
 	ui.set_attr(
@@ -435,6 +430,30 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 // ---------------------------------------------------------------------------
 // Keyboard navigation & F2 inline hex nibble editing
 // ---------------------------------------------------------------------------
+
+fn open_surface_picker(app: &mut Tern, id: u64, x: f32, y: f32) {
+	let in_split_slot = app
+		.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.is_some_and(|b| b.split_open && b.split_surface == StageSurface::Hex);
+	let items: Vec<MenuItem<Tern>> = StageSurface::ALL
+		.into_iter()
+		.map(|surface| {
+			let is_cur = surface == StageSurface::Hex;
+			let mut item = MenuItem::new(surface.label()).checked(is_cur);
+			item = item.on_click(move |app: &mut Tern| {
+				if in_split_slot {
+					super::set_split_surface(app, id, surface);
+				} else {
+					super::set_primary_surface(app, id, surface);
+				}
+			});
+			item
+		})
+		.collect();
+	view_menus::open_at(app, x, y, items);
+}
 
 fn toggle_hex_editing(app: &mut Tern, id: u64) {
 	let (now_editing, focus_node) = if let Some(view) = app.stage.disasm_mut(id) {
