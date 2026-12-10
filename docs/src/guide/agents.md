@@ -36,12 +36,15 @@ session in a new tab (`omp --resume`).
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
 typing `claude`, `codex`, `copilot` or `agy` (Antigravity) in a new Tern
 shell opens that agent in Tern's chat over ACP; `command claude` runs its
-own interface. Its arguments come along when the chat can do what they ask:
-resuming or continuing a session, a first prompt, the model, effort and
-mode, extra directories, and permission flags such as
-`--dangerously-skip-permissions`, `codex --yolo` or `copilot
---allow-all-tools`. Others, such as `claude -p` or `codex exec`, run the
-agent's own interface. Settings › Agents › Custom agents adds any command that
+own interface. The chat takes the agent's interactive flags as typed: the
+session to open (`-c`, `--resume` with an id, a name to search for, or
+nothing for the session list, `codex resume`), a first prompt, the model,
+effort and mode, permission flags such as `--dangerously-skip-permissions`
+or `codex --yolo`, extra directories, and the flags the agent applies
+itself (`claude --append-system-prompt` or `--allowedTools`, `codex -c`,
+`copilot --allow-tool`, `agy --sandbox`). Non-interactive and other
+commands, such as `claude -p` or `codex exec`, run the agent's own
+interface. Settings › Agents › Custom agents adds any command that
 speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
 Tern's chat more tools.
 

@@ -110,6 +110,22 @@ pub struct Launch {
 	/// Where the chat keeps its own state (session index, exported logs);
 	/// created when first written.
 	pub state_dir:     PathBuf,
+	/// What the agent gets beyond what ACP sets, as typed with its CLI.
+	pub forward:       Forward,
+}
+
+/// What a chat hands its agent as the agent's CLI was typed with it, for
+/// what ACP has no request for: Antigravity's and Copilot's permission
+/// flags, Claude Code's CLI flags, Codex's config overrides.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Forward {
+	/// Arguments after the agent's own (`agy acp --sandbox`).
+	pub args: Vec<String>,
+	/// Environment on top of the process's (Codex's `CODEX_CONFIG`).
+	pub env:  Vec<(String, String)>,
+	/// `_meta` every session request carries, merged with the chat's own
+	/// (Claude Code's `claudeCode.options.extraArgs` and `systemPrompt`).
+	pub meta: acp::Meta,
 }
 
 /// Which session a chat opens.
@@ -123,8 +139,9 @@ pub enum Start {
 	Fork(String, Option<ForkAt>),
 	/// The newest one in the working directory.
 	Continue,
-	/// One the user picks from a list.
-	Pick,
+	/// One the user picks from a list, searching for this text when given
+	/// (a session's name).
+	Pick(Option<String>),
 }
 
 /// How a chat ended.

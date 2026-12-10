@@ -37,7 +37,7 @@ use stencil_acp::{
 	catalog::{self, Agent, Custom, Inputs},
 	registry,
 };
-use stencil_acpchat::{Exit, ForkHook, ForkRequest, Launch, Start, Target};
+use stencil_acpchat::{Exit, ForkHook, ForkRequest, Forward, Launch, Start, Target};
 
 use self::args::Invocation;
 use crate::{
@@ -52,38 +52,40 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Chat {
 	/// Which session.
-	start:       Start,
+	start:    Start,
 	/// A model to select.
-	model:       Option<String>,
+	model:    Option<String>,
 	/// A reasoning effort to select.
-	effort:      Option<String>,
+	effort:   Option<String>,
 	/// A mode to select.
-	mode:        Option<String>,
+	mode:     Option<String>,
 	/// A first prompt to send.
-	prompt:      Option<String>,
+	prompt:   Option<String>,
 	/// Directories the session may reach besides the working directory, as
 	/// given (relative ones against it).
-	add_dirs:    Vec<PathBuf>,
+	add_dirs: Vec<PathBuf>,
 	/// The token of what the fork this chat opens handed over
 	/// (`--handoff`, with `--fork`).
-	handoff:     Option<String>,
-	/// Flags for the ACP server of an agent whose CLI speaks ACP itself, as
-	/// typed with its CLI: what the chat can't set over ACP (`agy
-	/// --dangerously-skip-permissions`, `copilot --yolo`).
-	server_args: Vec<String>,
+	handoff:  Option<String>,
+	/// The directory the session runs in, as given (relative to the working
+	/// directory): `codex -C DIR`.
+	cwd:      Option<PathBuf>,
+	/// What the agent gets as typed with its CLI, beyond what ACP sets.
+	forward:  Forward,
 }
 
 impl Default for Chat {
 	fn default() -> Self {
 		Self {
-			start:       Start::New,
-			model:       None,
-			effort:      None,
-			mode:        None,
-			prompt:      None,
-			add_dirs:    Vec::new(),
-			handoff:     None,
-			server_args: Vec::new(),
+			start:    Start::New,
+			model:    None,
+			effort:   None,
+			mode:     None,
+			prompt:   None,
+			add_dirs: Vec::new(),
+			handoff:  None,
+			cwd:      None,
+			forward:  Forward::default(),
 		}
 	}
 }
@@ -247,7 +249,7 @@ fn to_acp(server: McpServer) -> acp::McpServer {
 /// Runs `agent`'s chat in this pane until it ends; `agents` is the catalog
 /// it was found in, `settings` hold its MCP servers.
 fn run_chat(
-	mut agent: Agent,
+	agent: Agent,
 	agents: Vec<Agent>,
 	chat: Chat,
 	dirs: Dirs,
@@ -266,6 +268,14 @@ fn run_chat(
 			);
 			return Exit::Quit(1);
 		},
+	};
+	// A directory that isn't one is the CLI's to report.
+	let cwd = match chat.cwd {
+		Some(dir) => match cwd.join(dir) {
+			dir if dir.is_dir() => dir,
+			_ => return Exit::Passthrough,
+		},
+		None => cwd,
 	};
 	let in_pane = [PANE_ENV, PANE_SOCKET_ENV]
 		.iter()
@@ -296,9 +306,6 @@ fn run_chat(
 		let cache = dirs.cache.clone();
 		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
 	});
-	if let catalog::Launch::Native { args } = &mut agent.launch {
-		args.extend(chat.server_args);
-	}
 	let mcp_servers = mcp_servers(settings, &agent.id);
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
@@ -330,6 +337,7 @@ fn run_chat(
 		show_thinking: settings.show_claude_thinking,
 		host_tools,
 		state_dir,
+		forward: chat.forward,
 	})
 }
 

@@ -36,7 +36,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - The answers in an agent chat's question and sign-in sheets no longer draw their radio or icon over their label
-- `agy`, `claude`, `codex` and `copilot` typed with permission, effort or mode flags (such as `agy --dangerously-skip-permissions` or `codex --yolo`) open in Tern's chat with them instead of the agent's own interface
+- `agy`, `claude`, `codex` and `copilot` typed with their session, permission, model, effort and other interactive flags (such as `agy --resume` or `codex --yolo`) open in Tern's chat with them applied instead of the agent's own interface
 
 #### macOS
 

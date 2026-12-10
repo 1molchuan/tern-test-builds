@@ -20,6 +20,7 @@ use stencil_thread::{Builder, Qos};
 use super::{
 	Agent, App, CLAUDE, CLOSE_WAIT, LogView, Ui, params,
 	requests::{Pending, Request},
+	session::merge_meta,
 };
 use crate::{
 	Exit, Start,
@@ -303,10 +304,12 @@ impl App {
 	/// Spawns the agent and sends `initialize`.
 	fn spawn(&mut self) {
 		let agent = &self.launch.agent;
-		let spec = match launch::spec(agent, &self.launch.dirs, &self.launch.path) {
+		let mut spec = match launch::spec(agent, &self.launch.dirs, &self.launch.path) {
 			Ok(spec) => spec,
 			Err(err) => return self.failed_to_start(err.to_string()),
 		};
+		spec.args.extend_from_slice(&self.launch.forward.args);
+		spec.env.extend_from_slice(&self.launch.forward.env);
 		let cwd = self.launch.cwd.clone();
 		let mut client = match Client::spawn(spec.command(&cwd), cwd, self.wake()) {
 			Ok(client) => client,
@@ -335,12 +338,18 @@ impl App {
 	}
 
 	/// The `_meta` every session request carries: Claude's thinking shown
-	/// (summarized) unless turned off in Settings.
+	/// (summarized) unless turned off in Settings, and what the launch
+	/// forwards ([`crate::Forward::meta`]).
 	pub(super) fn session_meta(&self) -> Option<acp::Meta> {
-		if self.launch.agent.id != CLAUDE || !self.launch.show_thinking {
-			return None;
+		let forward = &self.launch.forward.meta;
+		let thinking = (self.launch.agent.id == CLAUDE && self.launch.show_thinking)
+			.then(|| thinking(self.agent.max_thinking_tokens().as_deref()))
+			.flatten()
+			.map(thinking_meta);
+		match thinking {
+			Some(thinking) => Some(merge_meta(Some(thinking), forward.clone())),
+			None => (!forward.is_empty()).then(|| forward.clone()),
 		}
-		thinking(self.agent.max_thinking_tokens().as_deref()).map(thinking_meta)
 	}
 
 	/// The agent couldn't start: an exit card with Restart.

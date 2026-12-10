@@ -163,6 +163,12 @@ impl Picker {
 		self
 	}
 
+	/// Opens with `query` in its search field.
+	pub fn searching(mut self, query: String) -> Self {
+		self.query = query;
+		self
+	}
+
 	/// The chat's folder `cwd`: rows of other folders show theirs (home
 	/// relative) while every folder is listed.
 	pub fn in_folder(mut self, cwd: impl Into<PathBuf>) -> Self {

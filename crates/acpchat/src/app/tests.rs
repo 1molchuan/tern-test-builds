@@ -466,6 +466,16 @@ fn claudes_thinking_follows_max_thinking_tokens() {
 	assert!(both.contains_key("claudeCode"));
 	assert_eq!(both["jetbrains"]["air"]["fork"]["messageId"], json!("msg_1"));
 	assert_eq!(merge_meta(None, acp::Meta::new()), acp::Meta::new());
+	// Flags typed with `claude` sit beside the thinking, not over it.
+	let Value::Object(typed) = json!({"claudeCode": {"options": {"extraArgs": {"bare": null}}}})
+	else {
+		unreachable!("an object");
+	};
+	let both = merge_meta(Some(both), typed);
+	assert_eq!(
+		both["claudeCode"],
+		json!({"options": {"thinking": adaptive, "extraArgs": {"bare": null}}})
+	);
 }
 
 #[test]

@@ -61,7 +61,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
 			"--fork" => set_start(&mut chat, Start::Fork(value()?, None))?,
 			"--continue" if inline.is_none() => set_start(&mut chat, Start::Continue)?,
-			"--sessions" if inline.is_none() => set_start(&mut chat, Start::Pick)?,
+			"--sessions" if inline.is_none() => set_start(&mut chat, Start::Pick(None))?,
 			"--model" => chat.model = Some(value()?),
 			"--effort" => chat.effort = Some(value()?),
 			"--mode" => chat.mode = Some(value()?),
@@ -140,7 +140,7 @@ mod tests {
 			(&["--resume", "claude:abc"], Some(direct("claude", Start::Resume("abc".into())))),
 			(&["--fork=codex:a:b"], Some(direct("codex", Start::Fork("a:b".into(), None)))),
 			(&["claude", "--resume", "x:y"], Some(direct("claude", Start::Resume("x:y".into())))),
-			(&["gemini", "--sessions"], Some(direct("gemini", Start::Pick))),
+			(&["gemini", "--sessions"], Some(direct("gemini", Start::Pick(None)))),
 			(
 				&[
 					"codex",

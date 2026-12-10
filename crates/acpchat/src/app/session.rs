@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use serde_json::Value;
 use stencil_acp::{
 	acp,
 	ext::{self, legacy},
@@ -101,11 +102,26 @@ pub(super) fn list_request(
 	acp::ListSessionsRequest::new().cwd(cwd).cursor(cursor)
 }
 
-/// `extra`'s keys added to `base`.
+/// `extra` merged into `base` ([`merge_into`]).
 pub(super) fn merge_meta(base: Option<acp::Meta>, extra: acp::Meta) -> acp::Meta {
 	let mut meta = base.unwrap_or_default();
-	meta.extend(extra);
+	merge_into(&mut meta, extra);
 	meta
+}
+
+/// `extra`'s keys added to `base`, objects under the same key merged key by
+/// key.
+fn merge_into(base: &mut acp::Meta, extra: acp::Meta) {
+	for (key, value) in extra {
+		match (base.get_mut(&key), value) {
+			(Some(Value::Object(inner)), Value::Object(more)) => {
+				merge_into(inner, more);
+			},
+			(_, value) => {
+				base.insert(key, value);
+			},
+		}
+	}
 }
 
 /// The value of `config`'s select option of `category` matching `wanted` by
@@ -197,8 +213,9 @@ impl App {
 					None => self.new_session(),
 				}
 			},
-			Start::Pick if self.agent.can_list() || self.session.index.is_some() => {
+			Start::Pick(search) if self.agent.can_list() || self.session.index.is_some() => {
 				let picker = Picker::startup()
+					.searching(search.unwrap_or_default())
 					.scoped(overlay::Scope::Here)
 					.in_folder(&self.launch.cwd);
 				let picker = self.deletable(picker);
@@ -206,7 +223,7 @@ impl App {
 				self.session.scope = overlay::Scope::Here;
 				self.fetch_sessions(None);
 			},
-			Start::Continue | Start::Pick => self.new_session(),
+			Start::Continue | Start::Pick(_) => self.new_session(),
 		}
 	}
 
