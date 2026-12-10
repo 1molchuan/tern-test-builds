@@ -81,7 +81,7 @@ pub(crate) const OMP_FLOOR: &str = "19.4.11";
 /// ovnfs's signing floor.
 pub(crate) const OVNFS_FLOOR: &str = "0.13.2";
 /// ABKit's signing floor.
-pub(crate) const ABKIT_FLOOR: &str = "0.2.1";
+pub(crate) const ABKIT_FLOOR: &str = "0.2.10";
 /// Tern's signing floor.
 pub(crate) const TERN_FLOOR: &str = "0.9.51";
 
