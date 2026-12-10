@@ -29,7 +29,6 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 		content: '';
 		position: absolute;
 		inset: var(--tn-card-in);
-		border-radius: var(--tn-card-r-in);
 		pointer-events: none;
 		box-shadow: var(--tn-card-edge);
 		transition: box-shadow 0.26s var(--out);
@@ -38,11 +37,11 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	&.flying::before {
 		box-shadow: var(--lift-shadow);
 	}
-	/* corners round more where the card meets the stage's edges (.edge-l, .edge-t, .edge-r, .foot: stage.rs
-	   edges) than between two cards; a headed pane's header carries its top corners (zoomed: divided by the zoom),
-	   its body the bottom ones */
+	/* corners round only where the card meets the stage's edges (.edge-l, .edge-t, .edge-r, .foot: stage.rs
+	   edges), so the window alone reads rounded; between two cards they're square. A headed pane's header carries
+	   its top corners (zoomed: divided by the zoom), its body the bottom ones */
 	.tn-body {
-		border-radius: var(--tn-card-r-in);
+		border-radius: 0;
 	}
 	&.edge-t.edge-l {
 		&::before,
@@ -71,8 +70,6 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	&.headed {
 		.tn-head {
 			overflow: hidden;
-			border-radius: calc(var(--tn-card-r-in) / var(--tn-zoom, 1))
-				calc(var(--tn-card-r-in) / var(--tn-zoom, 1)) 0 0;
 			background-color: var(--panel);
 		}
 		&.edge-t.edge-l .tn-head {
@@ -90,8 +87,8 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 }
 
 /* ---------- cards (tiles, islands): the gap between two is their divider.
-   No line at rest; the accent's between the cards' corners with the pointer
-   or the drag (stage.css times it) */
+   No line at rest; the accent's along the cards' edges with the pointer or
+   the drag (stage.css times it) */
 html.lay-tiles,
 html.dense-islands {
 	.tn-div {
@@ -101,12 +98,12 @@ html.dense-islands {
 			background: transparent;
 		}
 		&.row::before {
-			top: var(--tn-card-r-in);
-			bottom: var(--tn-card-r-in);
+			top: var(--tn-card-in);
+			bottom: var(--tn-card-in);
 		}
 		&.col::before {
-			left: var(--tn-card-r-in);
-			right: var(--tn-card-r-in);
+			left: var(--tn-card-in);
+			right: var(--tn-card-in);
 		}
 		&:hover::before,
 		&.dragging::before {

@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat
 - PiP cards turn to face their pane again and lean toward the pointer when you hover them, their text as sharp as a flat card's
 - Ctrl+Shift+← and Ctrl+Shift+→ select a word in text fields and editors on Windows, Linux and Macs with Ctrl and ⌘ swapped; elsewhere they still show the previous or next tab
+- Split panes in the Tiles layout and the Islands density meet with square corners; only the corners at the window's edges stay rounded
 
 #### omp & agent chats
 

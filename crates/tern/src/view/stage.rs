@@ -3599,8 +3599,8 @@ pub fn end_motion(app: &mut Tern) {
 
 /// Marks the stage's edges pane `root` reaches where it lands (`at`, in
 /// fractions of the stage; `None`: none, off the split): `.edge-l`,
-/// `.edge-t`, `.edge-r` and `.foot`. A card's corners there round more
-/// than between two panes (`style.css`), and the dock layout runs a pane's
+/// `.edge-t`, `.edge-r` and `.foot`. A card's corners round there only,
+/// square between two panes (`style.css`), and the dock layout runs a pane's
 /// wash on down under the dock from the foot (`dock.css`).
 fn edges(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, at: Option<Rect>) {
 	let reach = |f: fn(Rect) -> bool| at.is_some_and(f);
