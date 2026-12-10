@@ -74,6 +74,7 @@ pub mod csd;
 #[cfg(native)]
 pub mod daemon;
 pub mod deck;
+pub mod disasm;
 pub mod dock;
 pub mod draft;
 mod edge_panel;
@@ -344,6 +345,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("widget-card-version.css", "../../styles/cards/version.css"),
 	sheet!("widget-card-plugin.css", "../../styles/cards/plugin.css"),
 	sheet!("profiler.css", "../../styles/profiler.css"),
+	sheet!("disasm.css", "../../styles/disasm.css"),
 	sheet!("screen.css", "../../styles/screen.css"),
 	sheet!("sqlite.css", "../../styles/sqlite.css"),
 	sheet!("sqlite-browse.css", "../../styles/sqlite-browse.css"),
@@ -634,6 +636,8 @@ pub struct Tern {
 	pub screen_hold:    screen::WindowHold,
 	/// The profile blocks' recordings and file reads.
 	pub profiles:       profiler::Profiles,
+	/// The disassembler blocks' worker sessions and probes.
+	pub disasm:         disasm::DisasmManager,
 	/// The force-click peek over a file block.
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
@@ -882,6 +886,7 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Files], poll: board::poll },
 	Producer { wakes: &[Source::Canvases], poll: canvas::poll },
 	Producer { wakes: &[Source::Profiles, Source::Files], poll: profiler::poll },
+	Producer { wakes: &[Source::Disasm], poll: disasm::poll },
 	Producer { wakes: &[Source::Termlinks, Source::Files], poll: termlinks::poll },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Hosts], poll: hosts::poll },
@@ -1070,6 +1075,7 @@ impl Tern {
 			canvases: canvas::Canvases::default(),
 			screen_hold: screen::WindowHold::default(),
 			profiles: profiler::Profiles::default(),
+			disasm: disasm::DisasmManager::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			annotator: annotate::Annotator::default(),

@@ -3,6 +3,7 @@
 use super::*;
 
 impl EditorHost for Tern {
+	const OPENS_DISASSEMBLER: bool = true;
 	const VIEWS_DIAGRAMS: bool = true;
 
 	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>> {

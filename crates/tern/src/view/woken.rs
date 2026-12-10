@@ -47,6 +47,8 @@ pub enum Source {
 	Canvases,
 	/// Profile recordings and reads.
 	Profiles,
+	/// Disassembler worker sessions.
+	Disasm,
 	/// Account avatar reads.
 	#[cfg(native)]
 	Picture,

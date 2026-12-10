@@ -222,6 +222,7 @@ pub fn doc(owner: &str, field: &str) -> String {
 		include_str!("../settings.rs"),
 		include_str!("agents.rs"),
 		include_str!("carly.rs"),
+		include_str!("disasm.rs"),
 		include_str!("notebook.rs"),
 		include_str!("sqlite.rs"),
 		include_str!("../../../term/src/prompt_bar/design.rs"),

@@ -498,6 +498,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	let cell_editor = notebook && super::notebook::editor_focused(app);
 	let board = super::board::focused(app).is_some();
 	let canvas = super::canvas::focused(app).is_some();
+	let disasm = super::disasm::focused(app).is_some();
 	let screen = super::screen::focused(app);
 	// The draft editor's view (a chat composer's draft, ⌃G) takes the
 	// editor chords of its mode, as a file block's does.
@@ -621,6 +622,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 				&& !sqlite
 				&& !notebook
 				&& !board
+				&& !disasm
 				&& !app
 					.ui
 					.focused()
@@ -654,6 +656,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 				&& !notebook
 				&& !board
 				&& !canvas
+				&& !disasm
 				&& !screen
 		},
 		Action::Git(key) => git::applies(app, *key),

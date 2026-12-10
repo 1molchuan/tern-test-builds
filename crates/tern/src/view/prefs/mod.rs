@@ -64,6 +64,7 @@ mod agents;
 mod appearance;
 mod carly;
 mod databases;
+pub mod disasm;
 mod files;
 pub(super) mod git;
 pub(crate) mod host;
@@ -154,6 +155,9 @@ pub enum Page {
 	/// The SQLite block's preferences.
 	#[op("databases")]
 	Databases,
+	/// Binary analysis and disassembler workspace preferences.
+	#[op("disassembler")]
+	Disassembler,
 	/// Notebook blocks: the kernel, running, editing, outputs, saving.
 	#[op("notebooks")]
 	Notebooks,
@@ -182,7 +186,7 @@ pub enum Page {
 
 impl Page {
 	/// Every page in nav order.
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 16] = [
 		Self::General,
 		Self::Agents,
 		Self::Appearance,
@@ -190,6 +194,7 @@ impl Page {
 		Self::Terminal,
 		Self::Lenses,
 		Self::Databases,
+		Self::Disassembler,
 		Self::Notebooks,
 		Self::Carly,
 		Self::Keyboard,
@@ -213,6 +218,7 @@ impl kit::Page for Page {
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_title"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_title"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_title"),
+			Self::Disassembler => Cow::Borrowed("Disassembler"),
 			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_title"),
 			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_title"),
 			Self::Keyboard => stencil_i18n::tr!("prefs.pages.keyboard_title"),
@@ -233,6 +239,7 @@ impl kit::Page for Page {
 			Self::Terminal => Icon::Terminal,
 			Self::Lenses => Icon::Eye,
 			Self::Databases => Icon::Database,
+			Self::Disassembler => Icon::Cpu,
 			Self::Notebooks => Icon::AppPython,
 			Self::Carly => Icon::Sparkle,
 			Self::Keyboard => Icon::Keyboard,
@@ -253,6 +260,7 @@ impl kit::Page for Page {
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_headline"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_headline"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_headline"),
+			Self::Disassembler => Cow::Borrowed("Disassembler"),
 			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_headline"),
 			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_headline"),
 			Self::Keyboard if MOBILE => stencil_i18n::tr!("prefs.pages.keyboard_mobile_headline"),
@@ -282,6 +290,10 @@ impl kit::Page for Page {
 				stencil_i18n::tr!("prefs.pages.lenses_lead")
 			},
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_lead"),
+			Self::Disassembler => Cow::Borrowed(
+				"Binary analysis backends (IDA Pro, Ghidra, Binary Ninja), managed database store, \
+				 and view defaults.",
+			),
 			Self::Notebooks => {
 				stencil_i18n::tr!("prefs.pages.notebooks_lead")
 			},
@@ -421,6 +433,7 @@ fn discrete(settings: &Settings) -> Settings {
 		park_pile_size: 0.0,
 		git: git::discrete(&settings.git),
 		sqlite: databases::discrete(&settings.sqlite),
+		disasm: disasm::discrete(&settings.disasm),
 		notebook: notebooks::discrete(&settings.notebook),
 		carly: carly::discrete(&settings.carly),
 		agents: agents::discrete(&settings.agents),
@@ -623,6 +636,7 @@ impl PrefsApp for Tern {
 			Page::Terminal => pages::terminal(self),
 			Page::Lenses => lenses::build(self),
 			Page::Databases => databases::build(self),
+			Page::Disassembler => disasm::build(self),
 			Page::Notebooks => notebooks::build(self),
 			Page::Carly => carly::build(self),
 			Page::Keyboard => keyboard::build(self),

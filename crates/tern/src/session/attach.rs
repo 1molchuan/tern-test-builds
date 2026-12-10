@@ -572,6 +572,10 @@ pub struct SavedPane {
 	/// profile block; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) profiler:       Option<super::ProfileBlock>,
+	/// A disassembler block's binary and workspace state (`None`: not a
+	/// disassembler block; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) disasm:         Option<super::DisasmBlock>,
 	/// It is a Carly block (older structures have none).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) carly:          bool,
@@ -630,6 +634,7 @@ impl SavedPane {
 			canvas: p.canvas().cloned(),
 			screen: p.screen().cloned(),
 			profiler: p.profile().cloned(),
+			disasm: p.disasm().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
 			workplane: p.workplane().copied(),
@@ -667,6 +672,8 @@ impl SavedPane {
 			Pane::screen_block(id, cwd, screen.clone())
 		} else if let Some(profiler) = &self.profiler {
 			Pane::profile_block(id, cwd, profiler.clone())
+		} else if let Some(disasm) = &self.disasm {
+			Pane::disasm_block(id, cwd, disasm.clone())
 		} else if let Some(canvas) = &self.canvas {
 			Pane::canvas_block(id, cwd, canvas.clone())
 		} else if self.carly {
@@ -701,6 +708,7 @@ impl SavedPane {
 			&& self.canvas.is_none()
 			&& self.screen.is_none()
 			&& self.profiler.is_none()
+			&& self.disasm.is_none()
 			&& self.workplane.is_none()
 			&& self.plugin.is_none()
 			&& !self.carly
@@ -3113,6 +3121,10 @@ fn restore_pane(
 			if let (Some(block), Some(profiler)) = (pane.profile_mut(), saved.profiler) {
 				*block = profiler;
 			}
+			// Another window moved its disassembler view or toggled panels.
+			if let (Some(block), Some(disasm)) = (pane.disasm_mut(), saved.disasm) {
+				*block = disasm;
+			}
 			// Another window looked elsewhere: where this one's view
 			// looks stays its own until it moves.
 			if let (Some(block), Some(canvas)) = (pane.canvas_mut(), saved.canvas) {
@@ -3179,6 +3191,8 @@ fn saved_label(saved: &SavedPane) -> String {
 		"Screen block"
 	} else if saved.profiler.is_some() {
 		"Profile block"
+	} else if saved.disasm.is_some() {
+		"Disassembler block"
 	} else if saved.carly {
 		"Carly block"
 	} else if saved.chooser {

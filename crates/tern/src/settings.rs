@@ -903,6 +903,9 @@ pub struct Settings {
 	/// SQLite blocks: their preferences and the recent databases
 	/// (Settings › Databases).
 	pub sqlite:                  sqlite::SqliteSettings,
+	/// Disassembler blocks: binary analysis backends, store, and view defaults
+	/// (Settings › Disassembler).
+	pub disasm:                  disasm::DisasmSettings,
 	/// Notebook blocks: the kernel, running, editing, outputs and saving
 	/// (Settings › Notebooks).
 	pub notebook:                notebook::NotebookSettings,
@@ -1240,6 +1243,7 @@ impl Default for Settings {
 			#[cfg(desktop)]
 			cloud:                   cloud::CloudSettings::default(),
 			sqlite:                  sqlite::SqliteSettings::default(),
+			disasm:                  disasm::DisasmSettings::default(),
 			notebook:                notebook::NotebookSettings::default(),
 			carly:                   carly::CarlySettings::default(),
 			agents:                  agents::AgentSettings::default(),
@@ -1872,6 +1876,7 @@ pub mod agents;
 pub mod carly;
 #[cfg(desktop)]
 pub mod cloud;
+pub mod disasm;
 mod keybinds;
 mod layout;
 pub mod notebook;

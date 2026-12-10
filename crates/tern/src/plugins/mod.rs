@@ -991,6 +991,7 @@ impl PaneInput {
 			crate::session::Body::Notebook(block) => Some(block.path.as_path()),
 			crate::session::Body::Board(block) => Some(block.path.as_path()),
 			crate::session::Body::Profile(block) => Some(block.path.as_path()),
+			crate::session::Body::Disasm(block) => Some(block.path.as_path()),
 			_ => None,
 		};
 		let tab = session.tab_of(pane.id).map(|at| &session.tabs[at]);

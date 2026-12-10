@@ -47,6 +47,7 @@ stencil-devtools = { path = "crates/devtools" }
 stencil-diagram = { path = "crates/diagram" }
 stencil-diagram-view = { path = "crates/diagram-view" }
 stencil-diff = { path = "crates/diff" }
+stencil-disasm = { path = "crates/disasm" }
 stencil-docs = { path = "crates/docs" }
 stencil-e2b = { path = "crates/e2b" }
 stencil-editor = { path = "crates/editor" }

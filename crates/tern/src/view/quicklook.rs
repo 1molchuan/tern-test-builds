@@ -1313,6 +1313,10 @@ pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 			status(app, Load::Opening, None);
 			load(app, n, &file);
 		},
+		(FileAction::OpenInDisassembler, Target::File(file, ..)) => {
+			close(app);
+			super::disasm::open_file(app, file, crate::session::file::Where::Default);
+		},
 		(FileAction::OpenOutside, Target::File(file, ..))
 			if crate::session::hosts::on_this_machine(file.host) =>
 		{

@@ -36,6 +36,11 @@ pub trait EditorHost: CodeHost {
 	/// Open button only then.
 	const VIEWS_DIAGRAMS: bool = false;
 
+	/// Whether the host can open executable binaries in a native disassembler
+	/// ([`FileAction::OpenInDisassembler`]): executable metadata cards carry an
+	/// "Open in Disassembler" button only then.
+	const OPENS_DISASSEMBLER: bool = false;
+
 	/// The view and document of file block `id`; `None` when the block is
 	/// gone.
 	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>>;
@@ -561,6 +566,8 @@ pub enum FileAction {
 	ReopenWith(&'static str),
 	/// Show the file in the hex view.
 	ViewAsHex,
+	/// Open an executable binary in the host's native disassembler workspace.
+	OpenInDisassembler,
 	/// Show a binary file as text anyway.
 	ViewAsText,
 	/// Save (⌘S from the `⋯` menu).
@@ -612,6 +619,7 @@ impl FileAction {
 			Self::SaveAs => "save-as",
 			Self::ReopenWith(label) => return format!("reopen:{label}"),
 			Self::ViewAsHex => "view-hex",
+			Self::OpenInDisassembler => "open-disassembler",
 			Self::ViewAsText => "view-text",
 			Self::Save => "save",
 			Self::Revert => "revert",
@@ -655,6 +663,7 @@ impl FileAction {
 			"retry" => Self::Retry,
 			"save-as" => Self::SaveAs,
 			"view-hex" => Self::ViewAsHex,
+			"open-disassembler" => Self::OpenInDisassembler,
 			"view-text" => Self::ViewAsText,
 			"save" => Self::Save,
 			"revert" => Self::Revert,

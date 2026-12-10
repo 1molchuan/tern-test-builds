@@ -1258,6 +1258,7 @@ impl Doc for Tern {
 		self.runs.set_wake(woken.tagged(Source::Runs));
 		self.canvases.set_wake(woken.tagged(Source::Canvases));
 		self.profiles.set_wake(woken.tagged(Source::Profiles));
+		self.disasm.set_wake(woken.tagged(Source::Disasm));
 		#[cfg(native)]
 		self.picture.set_wake(woken.tagged(Source::Picture));
 		#[cfg(native)]

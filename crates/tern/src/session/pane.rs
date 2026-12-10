@@ -101,6 +101,9 @@ pub enum Body {
 	/// A profile block ([`profiler`]); such a pane runs no program (the
 	/// recording and the loaded profile are each window's).
 	Profile(Box<ProfileBlock>),
+	/// A disassembler block ([`disasm`]); such a pane runs no program (the
+	/// backend worker and views are each window's).
+	Disasm(Box<DisasmBlock>),
 	/// A Carly block ([`carly`]); such a pane runs no program (the
 	/// conversation is each window's Carly).
 	Carly,
@@ -133,6 +136,7 @@ impl Body {
 			Self::Canvas(_) => stencil_tern_icons::Icon::Sketch,
 			Self::Screen(_) => stencil_tern_icons::Icon::Monitor,
 			Self::Profile(_) => stencil_tern_icons::Icon::Flame,
+			Self::Disasm(_) => stencil_tern_icons::Icon::Cpu,
 			Self::Carly => stencil_tern_icons::Icon::Message,
 			Self::Workplane(_) => stencil_tern_icons::Icon::Diagram,
 			Self::Chooser => stencil_tern_icons::Icon::Plus,
@@ -664,6 +668,7 @@ impl Pane {
 			Body::Canvas(_) => return Some(canvas::TITLE),
 			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Profile(block) => return Some(&block.process),
+			Body::Disasm(block) => return Some(block.name()),
 			Body::Carly => return Some(carly::TITLE),
 			Body::Workplane(_) => return Some(workplane::TITLE),
 			Body::Chooser => return Some(chooser::TITLE),

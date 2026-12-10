@@ -2807,7 +2807,10 @@ impl Command {
 				palette::close(app);
 				let block = super::sqlite::find(app);
 				let block = block || super::notebook::find(app);
-				let block = block || super::board::find(app) || super::profiler::focus_filter(app);
+				let block = block
+					|| super::board::find(app)
+					|| super::profiler::focus_filter(app)
+					|| super::disasm::focus_filter(app);
 				if !block && !super::procs::focus_filter(app) {
 					find::open(app);
 				}

@@ -122,6 +122,11 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	if crate::view::profiler::opens(&open.file.path) {
 		return crate::view::profiler::open_file(app, open.file, open.how);
 	}
+	// Executables and IDA/Binja/Ghidra databases open in a disassembler block
+	// (quick glimpses stay on the fast metadata card).
+	if crate::view::disasm::opens_file(app, &open.file, open.how, open.line.is_some()) {
+		return crate::view::disasm::open_file(app, open.file, open.how);
+	}
 	// Databases, data files and DB4S projects open in a SQLite block on the
 	// file's host (every route lands here: Finder, `tern open`, the Files
 	// pane, drops, the palette); a line of a CSV file is in its text.

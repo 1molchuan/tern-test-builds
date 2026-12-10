@@ -577,6 +577,8 @@ enum BodyView {
 	Canvas(Box<super::canvas::CanvasBlockView>),
 	/// A profile block's flame graph.
 	Profile(Box<super::profiler::ProfilerView>),
+	/// A disassembler block's workspace.
+	Disasm(Box<super::disasm::DisasmView>),
 	/// A Carly block's conversation.
 	Carly(Box<super::carly::block::CarlyView>),
 	/// A chooser block's filter and block types.
@@ -806,6 +808,22 @@ impl BodyView {
 	fn profiler_mut(&mut self) -> Option<&mut super::profiler::ProfilerView> {
 		match self {
 			Self::Profile(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The disassembler view.
+	fn disasm(&self) -> Option<&super::disasm::DisasmView> {
+		match self {
+			Self::Disasm(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The disassembler view, mutably.
+	fn disasm_mut(&mut self) -> Option<&mut super::disasm::DisasmView> {
+		match self {
+			Self::Disasm(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -1258,6 +1276,26 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.profiler())
 	}
 
+	/// Disassembler block `id`'s view.
+	pub fn disasm(&self, id: u64) -> Option<&super::disasm::DisasmView> {
+		self.pane(id).and_then(|v| v.body.disasm())
+	}
+
+	/// Disassembler block `id`'s view, mutably.
+	pub fn disasm_mut(&mut self, id: u64) -> Option<&mut super::disasm::DisasmView> {
+		self.pane_mut(id).and_then(|v| v.body.disasm_mut())
+	}
+
+	/// Every disassembler block's view.
+	pub fn disasm_views(&mut self) -> impl Iterator<Item = &mut super::disasm::DisasmView> {
+		self.panes.iter_mut().filter_map(|v| v.body.disasm_mut())
+	}
+
+	/// Every disassembler block's view.
+	pub fn disasm_views_ref(&self) -> impl Iterator<Item = &super::disasm::DisasmView> {
+		self.panes.iter().filter_map(|v| v.body.disasm())
+	}
+
 	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		match self.pane(id) {
@@ -1553,6 +1591,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let board = app.session.pane(id).and_then(|p| p.board().cloned());
 	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
 	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
+	let disasm = app.session.pane(id).and_then(|p| p.disasm().cloned());
 	let carly = app.session.pane(id).is_some_and(Pane::is_carly);
 	let workplane = app.session.pane(id).and_then(|p| p.workplane().copied());
 	let chooser = app
@@ -1672,6 +1711,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Flame, ui, r.glyph);
 		ui.add_class(r.root, "profile");
 		BodyView::Profile(Box::new(super::profiler::mount(ui, r.body, id, &block)))
+	} else if let Some(block) = disasm {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Cpu, ui, r.glyph);
+		ui.add_class(r.root, "disasm");
+		BodyView::Disasm(Box::new(super::disasm::mount(ui, r.body, id, &block)))
 	} else if carly {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Message, ui, r.glyph);
@@ -2828,6 +2872,7 @@ pub fn sync(app: &mut Tern) {
 	super::canvas::sync(app);
 	super::workplane::sync(app);
 	super::profiler::sync(app);
+	super::disasm::sync(app);
 	super::carly::block::sync(app);
 	super::termlinks::sync(app);
 	for (root, id) in unfloated {
@@ -3811,6 +3856,7 @@ fn sync_head(
 		|| pane.sqlite().is_some()
 		|| pane.notebook().is_some()
 		|| pane.profile().is_some()
+		|| pane.disasm().is_some()
 	{
 		(String::new(), String::new())
 	} else if let Some(web) = web {
@@ -3873,6 +3919,7 @@ fn sync_head(
 		None if pane.profile().is_some() => {
 			tr!("stage.stage.profile_block", head_title = head.title.as_str(),)
 		},
+		None if pane.disasm().is_some() => format!("Disassembler: {}", head.title),
 		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
 		None if pane.is_workplane() => tr!("stage.stage.workplane").into_owned(),
 		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
@@ -4379,6 +4426,14 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(view) = stage.profiler(id) {
 		// A profile block: its graph takes the keys unless something in
 		// the block (the search, the functions sheet) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(view) = stage.disasm(id) {
+		// A disassembler block: its workspace takes the keys unless an
+		// inner input (modal, filter, REPL) holds them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}

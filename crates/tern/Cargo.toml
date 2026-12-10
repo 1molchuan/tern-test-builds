@@ -40,6 +40,7 @@ stencil-chrome.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
+stencil-disasm.workspace = true
 stencil-editor.workspace = true
 # Native effects in its sheets and views (the `stencil_effects::Effects` plugin).
 stencil-effects.workspace = true

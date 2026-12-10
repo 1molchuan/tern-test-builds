@@ -115,6 +115,12 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			}
 		},
 		FileAction::ViewAsHex => app.session.set_file_mode(id, Mode::Hex),
+		FileAction::OpenInDisassembler => {
+			if app.session.glimpse().is_some_and(|g| g.pane == id) {
+				app.session.close_pane(id);
+			}
+			crate::view::disasm::open_file(app, file, Where::Default);
+		},
 		FileAction::Show(mode) => EditorHost::mode(app, id, mode),
 		FileAction::ViewAsText => {
 			app.session.set_file_kind(id, Kind::Code);
