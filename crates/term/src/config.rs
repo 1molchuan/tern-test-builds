@@ -16,6 +16,10 @@ use crate::{
 pub struct Config {
 	/// Lines of scrollback kept for the main screen (`scrollback_lines`).
 	pub scrollback_lines: usize,
+	/// Default tab-stop spacing for output views that preserve literal HT as
+	/// one selectable character. `None` keeps kitty's PTY tab behavior and
+	/// eight-column stops.
+	pub output_tab_width: Option<std::num::NonZeroU8>,
 	/// Colors (`foreground`, `background`, `color0`…`color255`, …).
 	pub theme: Theme,
 	/// Which clipboard escape codes programs may use (`clipboard_control`,
@@ -104,6 +108,7 @@ impl fmt::Debug for Config {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Config")
 			.field("scrollback_lines", &self.scrollback_lines)
+			.field("output_tab_width", &self.output_tab_width)
 			.field("theme", &self.theme)
 			.field("clipboard", &self.clipboard)
 			.field("word_characters", &self.word_characters)
@@ -156,6 +161,7 @@ impl Default for Config {
 	fn default() -> Self {
 		Self {
 			scrollback_lines: 2000,
+			output_tab_width: None,
 			theme: Theme::default(),
 			clipboard: ClipboardPolicy::default(),
 			word_characters: "@-./_~?&=%+#".to_owned(),

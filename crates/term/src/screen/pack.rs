@@ -27,7 +27,7 @@ use stencil_color::Rgb8;
 
 use crate::{
 	cell::{
-		Attrs, Cell, Color, Line, Multicell, Pen, Prompt, Style, Underline, Width, ascii_segment,
+		Attrs, Cell, Color, Line, Multicell, OutputTab, Pen, Prompt, Style, Underline, Width, ascii_segment,
 		push_utf8, segment_len, utf8_len,
 	},
 	pb::term as pb,
@@ -193,6 +193,11 @@ impl Writer {
 				continue;
 			}
 			for &cell in segment {
+				if let Some(tab) = cell.output_tab() {
+					self.u8(3);
+					self.uint(u64::from(tab.code()));
+					continue;
+				}
 				let width = match cell.width() {
 					Width::Narrow => 0,
 					Width::Wide => 1,
@@ -357,6 +362,7 @@ impl<'a> Reader<'a> {
 		};
 		let count = self.size()?;
 		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
+		let mut has_tabs = false;
 		let mut style = Style::DEFAULT;
 		while line.cells().len() < count {
 			let seg = self.u8()?;
@@ -395,6 +401,13 @@ impl<'a> Reader<'a> {
 			}
 			for _ in 0..len {
 				let tag = self.u8()?;
+				if tag == 3 {
+					let mut cell = base;
+					cell.set_output_tab(OutputTab::decode(self.u32()?).ok_or(Corrupt)?);
+					line.cells_mut().push(cell);
+					has_tabs = true;
+					continue;
+				}
 				let width = match tag & 0b11 {
 					0 => Width::Narrow,
 					1 => Width::Wide,
@@ -415,6 +428,25 @@ impl<'a> Reader<'a> {
 				line.cells_mut().push(cell);
 				if extra.is_some() {
 					line.set_extra(line.cells().len() - 1, extra);
+				}
+			}
+		}
+		if has_tabs {
+			// A restored tail must point to a complete head in this row.
+			let mut cells = line.cells();
+			while let Some((cell, rest)) = cells.split_first() {
+				match cell.output_tab() {
+					None => cells = rest,
+					Some(OutputTab::Tail(_)) => return Err(Corrupt),
+					Some(OutputTab::Head(len)) => {
+						let (tails, next) = rest.split_at_checked(usize::from(len) - 1).ok_or(Corrupt)?;
+						if !tails.iter().enumerate().all(|(i, cell)| {
+							cell.output_tab() == Some(OutputTab::Tail((i + 1) as u16))
+						}) {
+							return Err(Corrupt);
+						}
+						cells = next;
+					},
 				}
 			}
 		}

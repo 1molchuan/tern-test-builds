@@ -135,7 +135,7 @@ impl Screen {
 			(None, [], b'I') => {
 				if let Some(n) = Self::one(csi) {
 					for _ in 0..n.max(1) {
-						self.tab();
+						self.tab(false);
 					}
 				}
 			},

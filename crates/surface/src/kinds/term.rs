@@ -5,7 +5,8 @@
 //!   `stencil-term` screen that wraps at the block's width and reflows when it
 //!   changes (the `cols` prop caps the width). Text that only grew (a `text
 //!   append`) feeds just its tail; any other change starts over. Bare `\n`
-//!   moves to the next line's start, as a pty's `onlcr` would.
+//!   moves to the next line's start, as a pty's `onlcr` would. Tabs use the
+//!   host's Tab width, including when it changes after the output arrived.
 //!   `preview:{lines:N}` clamps the block to N lines under a fade: the first N
 //!   with an "N more lines" button under them, or the last N when `follow` with
 //!   an "N earlier lines" button above them. The button expands the block
@@ -14,8 +15,8 @@
 //!   way. With its own max height (`max.h`) the block scrolls, and `follow`
 //!   keeps the tail in view until the user scrolls away from it. ⌘-click on an
 //!   OSC 8 link opens it.
-//! - `rows`: pre-rendered rows at exactly `cols` columns (no rewrap), every
-//!   line shown, with a dim `fallback` marker for debugging.
+//! - `rows`: pre-rendered rows at exactly `cols` columns and eight-column
+//!   tab stops, every line shown, with a dim `fallback` marker for debugging.
 //!
 //! Either way the block is as tall as its output, but only the lines inside
 //! the host viewport (plus an overscan) are extracted and painted; [`fit`]
@@ -48,6 +49,8 @@ use crate::{
 
 /// Lines painted above and below the visible part.
 const OVERSCAN: usize = 24;
+/// Pre-rendered `rows` preserve the producer's terminal geometry.
+const ROW_TAB_WIDTH: u8 = 8;
 /// How close (px) to the bottom a scrolled block still counts as following.
 const PIN_SLACK: f32 = 2.0;
 
@@ -91,11 +94,11 @@ pub(crate) struct Panel {
 impl Panel {
 	/// Mounts an empty panel into `parent`, with an "N more lines" note
 	/// when `more`; its output selects like the grid ([`Mini`]).
-	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, more: bool) -> Self {
+	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, more: bool, tab_width: u8) -> Self {
 		let clip = ui.create(Tag::Div);
 		ui.add_class(clip, "sf-term-clip");
 		ui.append(parent, clip);
-		let mini = Mini::mount(ui, clip);
+		let mini = Mini::mount(ui, clip, tab_width);
 		let more = more.then(|| {
 			let more = ui.create(Tag::Button);
 			ui.add_class(more, "sf-ansi-more");
@@ -145,14 +148,20 @@ impl Panel {
 	/// (`zoom`: the region's, [`State::css`]). Inside a disclosure the user
 	/// `opened` the preview gives way: a preview applies while folded.
 	/// Returns whether its geometry moved.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, opened: bool, zoom: f32) -> bool {
+	pub fn fit<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		opened: bool,
+		zoom: f32,
+		tab_width: u8,
+		source: &[u8],
+	) -> bool {
 		if self.wraps {
-			let width = ui.box_size(self.clip).w;
-			if let Some(fits) = self.mini.cols_for(width) {
-				self
-					.mini
-					.set_cols(self.cap.map_or(fits, |cap| fits.min(cap)));
-			}
+			let cols = self.mini.cols_for(ui.box_size(self.clip).w).map_or_else(
+				|| self.mini.cols(),
+				|fits| self.cap.map_or(fits, |cap| fits.min(cap)),
+			);
+			self.mini.fit(cols, tab_width, |mini| mini.feed(&crlf(source)));
 		}
 		let (lines, h) = (self.mini.lines(), self.mini.line_height());
 		if h <= 0.0 {
@@ -276,7 +285,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let cols = p
 			.count("cols")
 			.map_or(80, |c| u16::try_from(c.max(1)).unwrap_or(u16::MAX));
-		panel.mini.set_cols(cols);
+		panel.mini.fit(cols, ROW_TAB_WIDTH, |mini| mini.feed(t.fed.as_bytes()));
 		refeed(panel, &mut t.fed, &lines.join("\r\n"), false);
 		if let Some(mark) = t.mark
 			&& t.marked != lines.len()
@@ -319,7 +328,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 		ui.append(el, mark);
 		t.mark = Some(mark);
 	}
-	let mut panel = Panel::mount(ui, el, !rows);
+	let mut panel = Panel::mount(ui, el, !rows, if rows { ROW_TAB_WIDTH } else { cx.env.tab_width });
 	panel.wraps = !rows;
 	if let Some(more) = panel.more {
 		let key = id.to_owned();
@@ -434,7 +443,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let t = m.state::<Term>();
 	if let Some(panel) = t.panel.as_mut() {
 		panel.opens = fold.is_some();
-		panel.fit(cx.ui, opened, zoom);
+		panel.fit(cx.ui, opened, zoom, cx.env.tab_width, t.fed.as_bytes());
 	}
 	t.fold = fold;
 }

@@ -690,8 +690,7 @@ pub struct Settings {
 	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
 	/// wins).
 	pub surface_diffs:           DiffLayout,
-	/// Columns per tab stop in code and diffs on surfaces
-	/// ([`TAB_WIDTH_RANGE`]).
+	/// Columns per tab stop in code, diffs and command output on surfaces ([`TAB_WIDTH_RANGE`]).
 	pub surface_tab_width:       u8,
 	/// Agent work (tool calls and thoughts) in chat transcripts on surfaces
 	/// groups under a "Worked for …" head, one line per step, in every chat

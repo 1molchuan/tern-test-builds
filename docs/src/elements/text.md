@@ -1095,8 +1095,8 @@ faint guides mark each indent unit (a tab stop with tabs, 4 cells for a multiple
 the leading whitespace. A diff of more than 64 rows (in the layout shown) puts them in `div.sf-dgrp` groups of
 64, laid out only near the viewport (until then each stands in at its rows' estimated height).
 
-**The Tab width setting.** Tabs here, in [`code`](#code) and in Markdown code stop every N columns, N being
-Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; `--sf-tab` on the regions).
+**The Tab width setting.** Tabs here, in [`code`](#code), Markdown code and [`ansi`](#ansi) output stop every N
+columns, N being Tern's "Tab width in replies" setting (3 by default).
 
 **Children:** none (ignored).
 
@@ -1179,6 +1179,9 @@ Draws raw program output in a mini terminal: SGR colors and styles, OSC 8 hyperl
 wraps at the block's width and reflows when it changes; a bare `\n` moves to the next line's start, as a pty
 would. The block is as tall as its output, but only the lines in view (plus 24 on each side) are painted. ANSI
 colors come from the terminal theme (`--ansiN`); the background is transparent.
+
+A literal tab advances to the next tab stop. Dragging into its blank area selects the whole tab and copies one
+`\t`; actual spaces remain individually selectable. Regular terminal panes retain their own tab stops.
 
 Text that only grew (a `text append`, or a view whose `text` gained a suffix) feeds just the new tail; any other
 change starts the terminal over.

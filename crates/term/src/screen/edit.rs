@@ -136,26 +136,30 @@ impl Screen {
 		self.ensure_bounds(true, in_margins);
 	}
 
-	/// HT under autowrap: a tab at or past the right margin is discarded and
-	/// the line continues on the next row (xterm's behavior).
+	/// Under autowrap, HT at a pending wrap continues the line on the next
+	/// row. PTYs consume the HT there; output views still place its text.
 	pub(super) fn control_tab(&mut self) {
+		let output = self.config.output_tab_width.is_some();
 		if self.cursor_x() >= self.cols {
 			if self.modes.autowrap {
 				self.grid[self.cursor.row].wrapped = true;
 				self.linefeed();
 				self.cursor.col = 0;
-				return;
+				if !output {
+					return;
+				}
+			} else {
+				self.cursor.col = self.cols - 1;
+				self.cursor.wrap_pending = false;
+				self.split_wide(self.cursor.row, self.cols - 1);
 			}
-			self.cursor.col = self.cols - 1;
-			self.cursor.wrap_pending = false;
-			self.split_wide(self.cursor.row, self.cols - 1);
 		}
-		self.tab();
+		self.tab(output);
 	}
 
-	/// HT: moves to the next tab stop (or the last column), blanking the
-	/// cells skipped over when they hold nothing.
-	pub(super) fn tab(&mut self) {
+	/// Advances to the next stop (or the last column). Only a literal HT
+	/// on an output view can give the traversed cells tab provenance.
+	pub(super) fn tab(&mut self, literal_output: bool) {
 		let x = self.cursor_x();
 		let found = self
 			.vt
@@ -163,10 +167,17 @@ impl Screen {
 			.get(x + 1..)
 			.and_then(|tabs| tabs.iter().position(|&stop| stop))
 			.map_or(self.cols - 1, |at| x + 1 + at);
-		if found == x {
-			return;
-		}
-		if x < self.cols {
+		if literal_output {
+			// At the last column a blank HT still has one column to occupy.
+			let end = found.max(x + 1);
+			if self.grid[self.cursor.row].write_output_tab(x, end) {
+				self.clear_selection_on_line(self.cursor.row);
+				if found == x {
+					self.cursor.wrap_pending = self.modes.autowrap;
+					return;
+				}
+			}
+		} else if found != x && x < self.cols && self.config.output_tab_width.is_none() {
 			self.grid[self.cursor.row].space_out(x, found);
 		}
 		self.cursor.col = found;
@@ -214,7 +225,7 @@ impl Screen {
 
 	/// DECST8C (`CSI ? 5 W`): every-8-columns stops again.
 	pub(super) fn reset_tab_stops(&mut self) {
-		self.vt.tabs = default_tabs(self.cols);
+		self.vt.tabs = default_tabs(self.cols, None);
 	}
 
 	/// Scrolls rows `top..=bottom` up by `n`, blanking the bottom rows. With
@@ -474,6 +485,8 @@ impl Screen {
 		self.clear_multicells_in(row, from, to, true);
 		let whole = from == 0 && to == self.cols;
 		if !whole {
+			self.grid[row].split_output_tab(from);
+			self.grid[row].split_output_tab(to);
 			self.split_wide(row, from);
 			self.split_wide(row, to - 1);
 		}
@@ -537,6 +550,8 @@ impl Screen {
 		self.clear_multicells_in(row, col, self.cols, true);
 		self.split_wide(row, col);
 		let blank = self.blank();
+		self.grid[row].split_output_tab(col);
+		self.grid[row].split_output_tab(self.cols - n);
 		let cells = self.grid[row].cells_mut();
 		cells[col..].rotate_right(n);
 		cells[col..col + n].fill(blank);
@@ -559,6 +574,8 @@ impl Screen {
 		self.split_wide(row, col);
 		self.split_wide(row, col + n - 1);
 		let blank = self.blank();
+		self.grid[row].split_output_tab(col);
+		self.grid[row].split_output_tab(col + n);
 		let cells = self.grid[row].cells_mut();
 		cells[col..].rotate_left(n);
 		cells[self.cols - n..].fill(blank);
@@ -692,7 +709,7 @@ impl Screen {
 		self.vt.shift = 0;
 		self.vt.top = 0;
 		self.vt.bottom = self.rows - 1;
-		self.vt.tabs = default_tabs(self.cols);
+		self.vt.tabs = default_tabs(self.cols, self.config.output_tab_width);
 		self.cursor_reset();
 		self.vt.saved = [None, None];
 		self.selection = SelectionState::None;

@@ -800,7 +800,7 @@ impl Screen {
 				top:         0,
 				bottom:      rows - 1,
 				frozen:      None,
-				tabs:        default_tabs(cols),
+				tabs:        default_tabs(cols, config.output_tab_width),
 				charsets:    [Charset::Ascii; 2],
 				shift:       0,
 				last_char:   None,
@@ -1154,7 +1154,9 @@ impl Screen {
 		marker: Option<&Marker>,
 		abs: u64,
 	) -> Vec<Run> {
-		let span = selection.and_then(|s| s.span(abs, line.cells().len()));
+		let span = selection
+			.and_then(|s| s.span(abs, line.cells().len()))
+			.map(|(from, to)| selection::whole_tabs(line.cells(), from, to));
 		let selected =
 			|col: usize| span.is_some_and(|span| selection::covers(span, line.cells(), col));
 		let end = line
@@ -1420,17 +1422,18 @@ fn blank_grid(cols: usize, rows: usize) -> VecDeque<Line> {
 		.collect()
 }
 
-/// Tab stops every 8 columns.
-fn default_tabs(cols: usize) -> Vec<bool> {
+/// Output-view tab stops, or kitty's eight-column stops.
+fn default_tabs(cols: usize, width: Option<std::num::NonZeroU8>) -> Vec<bool> {
+	let width = width.map_or(8, |n| usize::from(n.get()));
 	(0..cols)
-		.map(|col| col.is_multiple_of(8) && col > 0)
+		.map(|col| col.is_multiple_of(width) && col > 0)
 		.collect()
 }
 
 /// The tab stops for a `cols`-wide screen: the old stops that still fit, with
-/// the new columns taking the default every-8 ones.
-fn resized_tabs(tabs: &[bool], cols: usize) -> Vec<bool> {
-	let mut new = default_tabs(cols);
+/// the new columns taking the configured defaults.
+fn resized_tabs(tabs: &[bool], cols: usize, width: Option<std::num::NonZeroU8>) -> Vec<bool> {
+	let mut new = default_tabs(cols, width);
 	new.iter_mut()
 		.zip(tabs)
 		.take(cols)

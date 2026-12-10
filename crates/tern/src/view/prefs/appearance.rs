@@ -570,7 +570,7 @@ fn programs(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.tab_width"),
-		&stencil_i18n::tr!("prefs.appearance.columns_per_tab_in_code_and_diffs"),
+		&stencil_i18n::tr!("prefs.databases.columns_per_tab_stop"),
 		|s| i64::from(s.surface_tab_width),
 		|s, v| s.surface_tab_width = u8::try_from(v).unwrap_or(TAB_WIDTH),
 		Steps::new(i64::from(TAB_WIDTH_RANGE.0), i64::from(TAB_WIDTH_RANGE.1), 1),

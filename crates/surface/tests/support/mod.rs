@@ -42,6 +42,8 @@ pub struct Pane {
 	pub chat:            Chat,
 	/// The grid cell synced with (px).
 	pub cell:            Size,
+	/// Columns per tab stop in native output.
+	pub tab_width:       u8,
 	/// Animation clock in milliseconds.
 	pub now:             f64,
 	/// Thoughts stay open (Tern's thinking "Inline"): with [`Self::work`],
@@ -142,6 +144,7 @@ impl Pane {
 			seq: 0,
 			chat: Chat::Reader,
 			cell: Size::new(7.2, 17.0),
+			tab_width: TAB_WIDTH,
 			now: 0.0,
 			thoughts: false,
 			thought_lines: 1,
@@ -281,7 +284,7 @@ impl Pane {
 			sized_headings:    false,
 			theme_markdown:    false,
 			split_diffs:       false,
-			tab_width:         TAB_WIDTH,
+			tab_width:         self.tab_width,
 			fold_work:         self.work,
 			expand_thoughts:   self.thoughts,
 			thought_lines:     self.thought_lines,

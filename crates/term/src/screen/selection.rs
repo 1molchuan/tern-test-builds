@@ -12,7 +12,7 @@ use std::ops::Range;
 
 use super::Screen;
 use crate::{
-	cell::{Cell, Width},
+	cell::{Cell, OutputTab, Width},
 	config::StripTrailingSpaces,
 };
 
@@ -161,7 +161,8 @@ pub(super) fn covers(span: (usize, usize), cells: &[Cell], col: usize) -> bool {
 /// cell or a printed space. The second cell of a wide character holds the
 /// character's other column and so counts as text.
 fn cell_is_blank(cell: &Cell) -> bool {
-	cell.width() != Width::Spacer && (cell.is_blank() || cell.ch() == ' ')
+	cell.width() != Width::Spacer
+		&& (cell.is_blank() || (cell.ch() == ' ' && cell.output_tab().is_none()))
 }
 
 /// Whether the cell's text is only whitespace, which trailing-whitespace
@@ -196,8 +197,7 @@ fn xlimit(line: &crate::cell::Line) -> usize {
 /// whose second column is in the range brings its first one along, and one
 /// whose first column is in the range keeps its second.
 fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
-	let mut from = from;
-	let mut to = to;
+	let (mut from, mut to) = whole_tabs(cells, from, to);
 	if from > 0
 		&& cells
 			.get(from)
@@ -215,6 +215,15 @@ fn whole_characters(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
 		to += 1;
 	}
 	(from, to)
+}
+
+/// Snap only the two edges, once per selected row; painting its cells
+/// needs no search for a tab's other end.
+pub(super) fn whole_tabs(cells: &[Cell], from: usize, to: usize) -> (usize, usize) {
+	(
+		OutputTab::span(cells, from).map_or(from, |s| s.start),
+		OutputTab::span(cells, to).map_or(to, |s| s.end - 1),
+	)
 }
 
 /// The line's cells up to the last one that holds text.
@@ -370,10 +379,13 @@ impl Screen {
 	pub fn selection_ends(&self) -> Option<((i64, u16), (i64, u16))> {
 		let selection = self.selection.range()?;
 		let top = self.abs_row(0).cast_signed();
-		let end = |p: Point| {
-			(p.line.cast_signed() - top, u16::try_from(p.col.min(self.cols - 1)).unwrap_or(u16::MAX))
+		let end = |p: Point, left: bool| {
+			let span = self.line_at_abs(p.line).and_then(|line| OutputTab::span(line.cells(), p.col));
+			let col = span.map_or(p.col, |span| if left { span.start } else { span.end - 1 });
+			(p.line.cast_signed() - top, u16::try_from(col.min(self.cols - 1)).unwrap_or(u16::MAX))
 		};
-		Some((end(selection.start), end(selection.end)))
+		let left = !selection.rectangle || selection.start.col <= selection.end.col;
+		Some((end(selection.start, left), end(selection.end, !left)))
 	}
 
 	/// Moves one end of the selection (its first cell with `start`, else its
@@ -501,7 +513,11 @@ impl Screen {
 			}
 			let mut text = String::new();
 			for col in x_start..x_limit {
-				line.push_text(col, &mut text);
+				match line.cells()[col].output_tab() {
+					Some(OutputTab::Head(_)) => text.push('\t'),
+					Some(OutputTab::Tail(_)) => {},
+					None => line.push_text(col, &mut text),
+				}
 			}
 			if add_newline {
 				text.push('\n');
@@ -772,6 +788,104 @@ mod tests {
 	/// Visible row `row` as text.
 	fn text(screen: &Screen, row: u16) -> String {
 		screen.runs(row).into_iter().map(|run| run.text).collect()
+	}
+
+	fn output_screen(cols: u16, rows: u16, width: u8, bytes: &[u8]) -> Screen {
+		let mut s = Screen::with_config(cols, rows, Config {
+			output_tab_width: std::num::NonZeroU8::new(width),
+			..Config::default()
+		});
+		s.feed(bytes);
+		s
+	}
+
+	#[test]
+	fn output_tabs_drag_and_rectangle_select_whole_characters() {
+		let mut s = output_screen(16, 2, 3, b" \t\t abc\r\nx\tq");
+		assert_eq!(text(&s, 0), "       abc");
+		s.begin_selection((0, 5));
+		s.extend_selection((0, 4), SelectionMode::Char);
+		assert_eq!(s.selection_text().as_deref(), Some("\t"));
+		assert_eq!(s.selection_ends(), Some(((0, 3), (0, 5))));
+		let runs = s.runs(0);
+		let selected = runs.iter().find(|r| r.selected).expect("tab highlighted");
+		assert_eq!((selected.col, selected.cols, selected.text.as_str()), (3, 3, "   "));
+		s.extend_selection((0, 2), SelectionMode::Char);
+		assert_eq!(s.selection_text().as_deref(), Some("\t\t"));
+		s.select_rectangle((1, 2), (0, 2));
+		assert_eq!(s.selection_text().as_deref(), Some("\t\n\t"));
+		s.select((0, 0), (0, 6));
+		assert_eq!(s.selection_text().as_deref(), Some(" \t\t "));
+	}
+
+	#[test]
+	fn output_tabs_dissolve_on_partial_write_erase_and_shift() {
+		let mut s = output_screen(16, 1, 4, b"\t\t\tX");
+		// Visually identical space over the first HT; erase one cell of the
+		// second. Neither of the fragments may copy as a tab.
+		s.feed(b"\x1b[3G \x1b[7G\x1b[X");
+		s.select((0, 1), (0, 11));
+		assert_eq!(s.selection_text().as_deref(), Some("       \t"));
+		// Insert before the intact third tab: it moves with its cells.
+		s.feed(b"\x1b[9G\x1b[@");
+		s.select((0, 10), (0, 10));
+		assert_eq!(s.selection_ends(), Some(((0, 9), (0, 12))));
+		assert_eq!(s.selection_text().as_deref(), Some("\t"));
+		// Delete from the middle and insert a space back into its place.
+		// Rejoining matching-looking cells must not resurrect the HT.
+		s.feed(b"\x1b[11G\x1b[P\x1b[@ ");
+		s.select((0, 9), (0, 12));
+		assert_eq!(s.selection_text().as_deref(), Some("    "));
+	}
+
+	#[test]
+	fn output_tabs_use_custom_stops_without_claiming_spaces_or_cursor_motion() {
+		let mut s = output_screen(20, 3, 3, b"\x1b[3g\x1b[13G\x1bH\r\tZ\r\n\x1b[IZ\r\n   \r\tZ");
+		s.select((0, 7), (0, 7));
+		assert_eq!(s.selection_ends(), Some(((0, 0), (0, 11))));
+		assert_eq!(s.selection_text().as_deref(), Some("\t"));
+		s.select((1, 7), (1, 7));
+		assert_eq!(s.selection_text().as_deref(), Some(" "));
+		s.select((2, 1), (2, 1));
+		assert_eq!(s.selection_text().as_deref(), Some(" "));
+	}
+
+	#[test]
+	fn output_tabs_extend_configured_stops_on_resize_and_allow_long_custom_spans() {
+		let mut s = output_screen(6, 1, 3, b"");
+		s.resize(400, 1);
+		s.feed(b"\x1b[8G\tX");
+		s.select((0, 8), (0, 8));
+		assert_eq!(s.selection_ends(), Some(((0, 7), (0, 8))));
+		s.feed(b"\x1b[2K\x1b[3g\x1b[321G\x1bH\r\t");
+		s.select((0, 297), (0, 297));
+		assert_eq!(s.selection_text().as_deref(), Some("\t"));
+		assert_eq!(s.selection_ends(), Some(((0, 0), (0, 319))));
+	}
+
+	#[test]
+	fn output_tab_survives_pending_wrap_and_a_one_column_view() {
+		let mut s = output_screen(4, 2, 3, b"abcd\tZ");
+		assert_eq!(text(&s, 1), "   Z");
+		s.select((0, 0), (1, 3));
+		assert_eq!(s.selection_text().as_deref(), Some("abcd\tZ"));
+		let mut s = output_screen(1, 2, 3, b"\tX");
+		s.select((0, 0), (1, 0));
+		assert_eq!(s.selection_text().as_deref(), Some("\tX"));
+	}
+
+	#[test]
+	fn output_tabs_select_as_tabs_from_packed_scrollback() {
+		let mut s = output_screen(12, 1, 4, b"\t \tZ\r\n");
+		for _ in 0..2 * crate::screen::scrollback::PAGE {
+			s.feed(b"z\r\n");
+		}
+		let mut restored = output_screen(12, 1, 4, b"");
+		restored.restore_history(&s.save_history()).expect("packed rows");
+		restored.scroll_display(i32::MAX);
+		restored.select((0, 2), (0, 6));
+		assert_eq!(restored.selection_text().as_deref(), Some("\t \t"));
+		assert_eq!(restored.selection_ends(), Some(((0, 0), (0, 7))));
 	}
 
 	#[test]

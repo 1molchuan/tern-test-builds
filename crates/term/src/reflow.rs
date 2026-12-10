@@ -51,7 +51,7 @@
 //!   its place.
 
 use crate::{
-	cell::{Cell, Line, Prompt, Width},
+	cell::{Cell, Line, OutputTab, Prompt, Width},
 	prompt_bar::RowBar,
 	surface::SurfaceId,
 };
@@ -182,7 +182,9 @@ impl<'a, O: Output> Reflow<'a, O> {
 			let room = (cols - rewrap.row.cells().len()).min(x_limit - src);
 			let run = source.cells()[src..src + room]
 				.iter()
-				.take_while(|cell| cell.width() != Width::Wide && cell.multicell().is_none())
+				.take_while(|cell| {
+					cell.width() != Width::Wide && cell.multicell().is_none() && cell.output_tab().is_none()
+				})
 				.count();
 			if run > 0 {
 				rewrap.assign(row, src, run, x_limit);
@@ -193,6 +195,12 @@ impl<'a, O: Output> Reflow<'a, O> {
 				continue;
 			}
 			let width = unit_width(source.cells(), src);
+			if width > cols && source.cells()[src].output_tab().is_some() {
+				// The HT no longer fits on any row. Keep its display spaces,
+				// not fragments claiming to be an intact source character.
+				source.dissolve_output_tab(src);
+				continue;
+			}
 			if width == 0 {
 				// A cell of a block that is not copied whole: either a
 				// non-origin cell of a block whose origin comes with it, or
@@ -308,6 +316,12 @@ fn limit(line: &Line) -> usize {
 /// for blocks spanning rows, so keeping a fragment of one would leave the grid
 /// inconsistent.
 fn unit_width(cells: &[Cell], at: usize) -> usize {
+	if let Some(tab) = cells[at].output_tab() {
+		return match tab {
+			OutputTab::Head(len) => usize::from(len),
+			OutputTab::Tail(_) => 0,
+		};
+	}
 	let Some(block) = cells[at].multicell() else {
 		return if cells[at].width() == Width::Wide
 			&& cells

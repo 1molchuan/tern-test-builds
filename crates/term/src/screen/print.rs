@@ -294,6 +294,8 @@ impl Screen {
 			self.clear_wide(row, col, true);
 		}
 		let line = &mut self.grid[row];
+		line.split_output_tab(col);
+		line.split_output_tab(col + count);
 		write(line, col, count);
 		if tail_wide
 			&& let Some(mut next) = line.get_cell(last + 1)

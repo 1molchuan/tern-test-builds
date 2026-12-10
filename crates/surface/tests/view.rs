@@ -7136,6 +7136,43 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 }
 
 #[test]
+fn terminal_output_selects_a_tab_as_one_character_at_the_configured_stops() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "out", "k": "ansi", "p": {"text": "\tX  Y\nA\tZ"}},
+	]}]]));
+	for width in [3, 5] {
+		pane.tab_width = width;
+		pane.sync();
+		pane.sync();
+		let root = pane.app.ui.query_all(".tv-mini").expect("selector")[0];
+		let r = pane.app.ui.rect(root);
+		let cell = pane.cell;
+		let stop = f32::from(width);
+		let at = |col: f32, row: f32| {
+			Vec2::new((col + 0.5).mul_add(cell.w, r.x), (row + 0.5).mul_add(cell.h, r.y))
+		};
+
+		// Neither end of the drag touches the first column of the tab.
+		drag_select(&mut pane, at(1.0, 0.0), at(stop - 1.0, 0.0));
+		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\t");
+		let rects = stencil_ui::input::selection_rects(&pane.app.ui);
+		let [highlight] = rects.as_slice() else {
+			panic!("expected one highlight, got {rects:?}")
+		};
+		assert!((highlight.x - r.x).abs() < 0.1);
+		assert!((highlight.w - stop * cell.w).abs() < 0.1);
+
+		// Backwards from a real space into the tab: only the tab collapses on copy.
+		drag_select(&mut pane, at(stop + 2.0, 0.0), at(1.0, 0.0));
+		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tX  ");
+		// After A, the tab ends at the same stop rather than adding a fixed width.
+		drag_select(&mut pane, at(stop - 1.0, 1.0), at(stop, 1.0));
+		assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "\tZ");
+	}
+}
+
+#[test]
 fn ids_and_heads_beside_a_long_command_show_whole() {
 	// `ps`: a grid cell snapped under the face's real advance (7.2px), and
 	// `%CPU` in the sans head wider than four cells.

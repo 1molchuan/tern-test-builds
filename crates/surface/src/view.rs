@@ -389,9 +389,9 @@ pub struct Env<'a, A: 'static> {
 	/// `auto`: side by side when the block is wide enough; off (the
 	/// default), inline (unified). A program's explicit `mode` wins.
 	pub split_diffs:       bool,
-	/// Tern's "Tab width" setting: columns per tab stop in `code` and `diff`
-	/// blocks and Markdown code (`--sf-tab` on the regions); diffs draw their
-	/// indent guides by it.
+	/// Tern's "Tab width" setting: columns per tab stop in `code`, `diff`,
+	/// Markdown code, ANSI output and code run output. Diffs draw their
+	/// indent guides by it; pre-rendered `rows` keep their authored geometry.
 	pub tab_width:         u8,
 	/// Tern's work "Folded" choice: runs of tool calls and thoughts in
 	/// `main` read as one line per step under one "Worked for …" head, the
@@ -1604,7 +1604,7 @@ pub(crate) struct Look {
 	/// [`Env::split_diffs`] the DOM was drawn with.
 	split_diffs:      bool,
 	/// [`Env::tab_width`] the DOM was drawn with.
-	tab_width:        u8,
+	pub(crate) tab_width: u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:        bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.

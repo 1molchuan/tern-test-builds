@@ -471,6 +471,45 @@ const WIDTH_MASK: u32 = 0b11 << WIDTH_SHIFT;
 /// The mark's bits.
 const MARK_MASK: u32 = 0b11 << MARK_SHIFT;
 
+/// The otherwise unused width role stores a display space with HT provenance.
+/// Its character field is outside Unicode: a length at the head, or the
+/// distance back to that head. Both fit even across custom stops on a u16 grid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputTab {
+	Head(u16),
+	Tail(u16),
+}
+
+impl OutputTab {
+	pub(crate) const fn code(self) -> u32 {
+		match self {
+			Self::Head(len) => 0x110000 | len as u32,
+			Self::Tail(back) => 0x120000 | back as u32,
+		}
+	}
+
+	pub(crate) const fn decode(code: u32) -> Option<Self> {
+		match code {
+			0x110001..=0x11ffff => Some(Self::Head(code as u16)),
+			0x120001..=0x12ffff => Some(Self::Tail(code as u16)),
+			_ => None,
+		}
+	}
+
+	/// The cells of the tab under `col`, found with at most two cell reads.
+	pub(crate) fn span(cells: &[Cell], col: usize) -> Option<Range<usize>> {
+		let (start, len) = match cells.get(col)?.output_tab()? {
+			Self::Head(len) => (col, len),
+			Self::Tail(back) => {
+				let start = col - usize::from(back);
+				let Self::Head(len) = cells[start].output_tab()? else { return None };
+				(start, len)
+			},
+		};
+		Some(start..start + usize::from(len))
+	}
+}
+
 /// One grid cell: 24 bytes of plain data, all zeros for a default blank, so
 /// rows are filled, cleared, compared and moved as memory.
 ///
@@ -483,8 +522,8 @@ const MARK_MASK: u32 = 0b11 << MARK_SHIFT;
 #[derive(Clone, Copy, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C, align(8))]
 pub struct Cell {
-	/// Character (21 bits), [`Width`] (2) and mark group (2). The character
-	/// is `'\0'` for a cell nothing was printed into (erased or never
+	/// Character (21 bits), width role (2: [`Width`] or [`OutputTab`]) and
+	/// mark group (2). The character is `'\0'` for a cell nothing was printed into (erased or never
 	/// written), which reads as a space but, like kitty, is not text: trailing
 	/// blanks are trimmed on copy and reflow, printed spaces are kept.
 	bits:  u32,
@@ -539,8 +578,20 @@ impl Cell {
 	pub(crate) const fn ch(self) -> char {
 		match char::from_u32(self.bits & CHAR_MASK) {
 			Some(ch) => ch,
-			None => '\0',
+			None => ' ', // an output tab's head or continuation
 		}
+	}
+
+	pub(crate) const fn output_tab(self) -> Option<OutputTab> {
+		if self.bits & WIDTH_MASK == WIDTH_MASK {
+			OutputTab::decode(self.bits & CHAR_MASK)
+		} else {
+			None
+		}
+	}
+
+	pub(crate) const fn set_output_tab(&mut self, tab: OutputTab) {
+		self.bits = self.bits & MARK_MASK | WIDTH_MASK | tab.code();
 	}
 
 	/// Replaces the character, keeping the rest.
@@ -1561,6 +1612,7 @@ impl Line {
 
 	/// Writes `cell` at `col`.
 	pub(crate) fn set(&mut self, col: usize, cell: Cell) {
+		self.dissolve_output_tab(col);
 		self.invalidate();
 		self.settle(col, col + 1, false);
 		self.cells.get_mut()[col] = cell;
@@ -1653,6 +1705,48 @@ impl Line {
 		}
 		self.grow_blank_from(to);
 		self.touched(from);
+	}
+
+	/// Place a literal output HT only over erased cells. Cursor motion over
+	/// existing text (including printed spaces or another tab) doesn't own it.
+	pub(crate) fn write_output_tab(&mut self, from: usize, to: usize) -> bool {
+		let blank = self.known_blank(from, to);
+		self.settle(from, to, true);
+		let cells = &mut self.cells.get_mut()[from..to];
+		if !blank && !cells.iter().all(|c| c.is_blank() && c.is_plain()) {
+			return false;
+		}
+		let len = cells.len() as u16;
+		cells[0].set_output_tab(OutputTab::Head(len));
+		for (i, cell) in cells[1..].iter_mut().enumerate() {
+			cell.set_output_tab(OutputTab::Tail((i + 1) as u16));
+		}
+		self.invalidate();
+		self.grow_blank_from(to);
+		self.touched(from);
+		true
+	}
+
+	/// A write into any part of an HT leaves ordinary spaces in the parts it
+	/// didn't replace. Do this before editing so separately shifted fragments
+	/// cannot later become a tab again.
+	pub(crate) fn dissolve_output_tab(&mut self, col: usize) {
+		if self.get_cell(col).is_some_and(|c| c.output_tab().is_some())
+			&& let Some(span) = OutputTab::span(self.cells(), col)
+		{
+			for cell in &mut self.cells.get_mut()[span] {
+				cell.bits = cell.bits & MARK_MASK | u32::from(' ');
+			}
+			self.invalidate();
+		}
+	}
+
+	/// Keep whole tabs when moving or overwriting a range; only tabs cut by
+	/// its boundaries need to be dissolved.
+	pub(crate) fn split_output_tab(&mut self, boundary: usize) {
+		if matches!(self.get_cell(boundary).and_then(Cell::output_tab), Some(OutputTab::Tail(_))) {
+			self.dissolve_output_tab(boundary);
+		}
 	}
 
 	/// What a tab does to the cells it moves over, `from..to`: when every
@@ -1861,6 +1955,7 @@ impl Line {
 	/// move within it, or leave it through [`Line::push_cell`]), so a cell
 	/// moved away from `col` keeps its text.
 	pub(crate) fn push_extra(&mut self, col: usize, more: &str) {
+		self.dissolve_output_tab(col);
 		self.invalidate();
 		self.settle(col, col + 1, true);
 		if let Some(extras) = &mut self.extras
@@ -2077,6 +2172,7 @@ impl Line {
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide
 	/// character nor leaving a fragment of an OSC 66 block behind.
 	pub(crate) fn fit(&mut self, cols: usize) {
+		self.split_output_tab(cols);
 		self.invalidate();
 		self.own_len();
 		let cells = self.cells.get_mut();

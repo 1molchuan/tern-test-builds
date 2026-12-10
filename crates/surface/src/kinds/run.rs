@@ -304,14 +304,14 @@ impl Run {
 	fn show<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
-		(grid, zoom): ((f32, Size, f32), f32),
+		(grid, zoom, tab_width): ((f32, Size, f32), f32, u8),
 		card: NodeId,
 		button: Option<NodeId>,
 	) {
 		let el = ui.create(Tag::Div);
 		ui.add_class(el, "code-out");
 		ui.append(card, el);
-		let mut panel = Panel::mount(ui, el, true);
+		let mut panel = Panel::mount(ui, el, true, tab_width);
 		panel.look(ui, grid, zoom);
 		panel.preview = Some(PREVIEW);
 		panel.follow = true;
@@ -485,7 +485,7 @@ pub(crate) fn decorate<A: HasUi>(
 	// Nothing hovers on a phone: its heads always show.
 	let pinned = opts.shown || cx.env.phone;
 	let grid = cx.st.grid();
-	let look = (grid, cx.st.zoom);
+	let look = (grid, cx.st.zoom, cx.env.tab_width);
 	let mut shown = false;
 	for fence in fences {
 		cx.ui.toggle_class(fence.card, "head-shown", pinned);
@@ -618,7 +618,7 @@ fn press<A: HasUi>(
 		cwd: cwd.map(str::to_owned),
 	});
 	let grid = st.grid();
-	run.show(ui, (grid, st.zoom), card, Some(button));
+	run.show(ui, (grid, st.zoom, st.look.tab_width), card, Some(button));
 	st.resources.runs.list.push(run);
 	refit(st, spot.node.clone());
 }
@@ -708,8 +708,8 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {
 		.iter_mut()
 		.filter(|run| run.spot.node == node)
 	{
-		if let Some(shown) = run.live_mut(cx.ui) {
-			moved |= shown.panel.fit(cx.ui, false, zoom);
+		if let Some(shown) = run.shown.as_mut().filter(|s| cx.ui.contains(s.el)) {
+			moved |= shown.panel.fit(cx.ui, false, zoom, cx.env.tab_width, &run.out);
 		}
 	}
 	moved

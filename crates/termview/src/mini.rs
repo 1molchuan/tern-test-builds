@@ -20,14 +20,16 @@
 //! rows on screen.
 //!
 //! ```ignore
-//! let mut mini = Mini::mount(ui, parent);
-//! mini.set_cell(ui, 12, (7.2, 17.0), 7.2);
-//! mini.feed(b"\x1b[32mok\x1b[0m\r\n");
-//! mini.fit(ui, 640.0);            // columns from the element's width
-//! mini.show(ui, 0, mini.lines()); // paint every row
+//! let bytes = b"status\t\x1b[32mok\x1b[0m\r\n";
+//! let mut mini = Mini::mount(ui, parent, 3);
+//! mini.set_cell(ui, 12, Size::new(7.2, 17.0), 7.2);
+//! mini.feed(bytes);
+//! let cols = mini.cols_for(640.0).unwrap();
+//! mini.fit(cols, 3, |mini| mini.feed(bytes));
+//! mini.show(ui, 0, mini.lines(), mini.lines());
 //! ```
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
 
 use stencil_math::Size;
 use stencil_term::{Config, Run, Screen, SelectionMode};
@@ -58,6 +60,10 @@ pub struct Mini {
 	inner: Rc<RefCell<Inner>>,
 	/// `.tv-mini`: as tall as the output.
 	root:  NodeId,
+	/// Default tab stop interval of this output screen.
+	tab_width: NonZeroU8,
+	/// Resizing output that contained HT must parse it at the new stops.
+	has_tabs: bool,
 }
 
 /// What a [`Mini`] shares with its handlers and its [`Claim`].
@@ -84,10 +90,19 @@ struct Inner {
 /// ([`Document::claim_selection`]).
 struct Claim(Rc<RefCell<Inner>>);
 
+fn screen(cols: u16, tab_width: NonZeroU8) -> Screen {
+	let config = Config {
+		output_tab_width: Some(tab_width),
+		scrollback_lines: HISTORY,
+		..Config::default()
+	};
+	Screen::with_config(cols, SCREEN_ROWS, config)
+}
+
 impl Mini {
 	/// Mounts an empty mini terminal (80 columns until [`Mini::fit`]) into
-	/// `parent`, its pointer selecting text.
-	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId) -> Self {
+	/// `parent`, with a tab stop every `tab_width` columns (at least one).
+	pub fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, tab_width: u8) -> Self {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "tv-mini");
 		let rows_el = ui.create(Tag::Div);
@@ -95,9 +110,9 @@ impl Mini {
 		ui.append(root, rows_el);
 		ui.append(parent, root);
 		ui.set_painted(rows_el, Frame::default());
-		let config = Config { scrollback_lines: HISTORY, ..Config::default() };
+		let tab_width = NonZeroU8::new(tab_width).unwrap_or(NonZeroU8::MIN);
 		let inner = Rc::new(RefCell::new(Inner {
-			screen: Screen::with_config(80, SCREEN_ROWS, config),
+			screen: screen(80, tab_width),
 			metrics: None,
 			rows_el,
 			window: (0, 0),
@@ -106,7 +121,7 @@ impl Mini {
 			mode: SelectionMode::Char,
 		}));
 		hook(ui, root, &inner);
-		Self { inner, root }
+		Self { inner, root, tab_width, has_tabs: false }
 	}
 
 	/// The `.tv-mini` element.
@@ -116,16 +131,21 @@ impl Mini {
 
 	/// Parses more output.
 	pub fn feed(&mut self, bytes: &[u8]) {
+		self.has_tabs = self.has_tabs || bytes.contains(&b'\t');
 		let mut inner = self.inner.borrow_mut();
 		inner.screen.feed(bytes);
 		inner.stale = true;
 	}
 
-	/// Forgets all output (keeps the width).
+	/// Forgets all output (keeps the columns and tab stops).
 	pub fn clear(&mut self) {
+		self.reset(self.cols());
+	}
+
+	fn reset(&mut self, cols: u16) {
+		self.has_tabs = false;
 		let mut inner = self.inner.borrow_mut();
-		let config = Config { scrollback_lines: HISTORY, ..Config::default() };
-		inner.screen = Screen::with_config(inner.screen.cols(), SCREEN_ROWS, config);
+		inner.screen = screen(cols, self.tab_width);
 		inner.drag = None;
 		inner.stale = true;
 	}
@@ -164,15 +184,25 @@ impl Mini {
 		Some(cols as u16)
 	}
 
-	/// Rewraps the output to `cols` columns; true when the width changed.
-	pub fn set_cols(&mut self, cols: u16) -> bool {
-		let mut inner = self.inner.borrow_mut();
-		if cols == inner.screen.cols() {
-			return false;
+	/// Fits the output to `cols` columns and `tab_width`-column stops.
+	/// A stop change, or a resize after HT, needs the original output again:
+	/// `replay` feeds it into the new empty screen. Other resizes reflow in
+	/// place. An unchanged fit keeps the screen and its selection untouched.
+	pub fn fit(&mut self, cols: u16, tab_width: u8, replay: impl FnOnce(&mut Self)) {
+		let tab_width = NonZeroU8::new(tab_width).unwrap_or(NonZeroU8::MIN);
+		let cols = cols.max(1);
+		if self.tab_width == tab_width && self.cols() == cols {
+			return;
 		}
-		inner.screen.resize(cols, SCREEN_ROWS);
-		inner.stale = true;
-		true
+		if self.tab_width != tab_width || self.has_tabs {
+			self.tab_width = tab_width;
+			self.reset(cols);
+			replay(self);
+		} else {
+			let mut inner = self.inner.borrow_mut();
+			inner.screen.resize(cols, SCREEN_ROWS);
+			inner.stale = true;
+		}
 	}
 
 	/// Columns the output wraps at.
@@ -537,7 +567,7 @@ mod tests {
 	fn mounted() -> (App, Mini) {
 		let mut app = App { ui: Ui::new() };
 		let body = app.ui.document().body();
-		let mut mini = Mini::mount(&mut app.ui, body);
+		let mut mini = Mini::mount(&mut app.ui, body, 3);
 		mini.set_cell(&mut app.ui, 12, Size::new(10.0, 20.0), 10.0);
 		(app, mini)
 	}
@@ -560,7 +590,7 @@ mod tests {
 	#[test]
 	fn drag_selects_across_the_scrollback() {
 		let (_app, mut mini) = mounted();
-		mini.set_cols(10);
+		mini.fit(10, 3, |_| unreachable!());
 		for i in 0..60 {
 			mini.feed(format!("line {i}\r\n").as_bytes());
 		}
@@ -575,6 +605,39 @@ mod tests {
 		want.push_str("line");
 		assert_eq!(inner.screen.selection_text().as_deref(), Some(want.as_str()));
 		assert_eq!(inner.screen.display_offset(), 0, "reading rows sees the live screen");
+	}
+
+	/// Dragging within a tab highlights and copies the whole tab. Shift
+	/// extends to the adjacent real spaces without turning them into a tab.
+	#[test]
+	fn a_tab_is_one_painted_selection_unit() {
+		let (mut app, mut mini) = mounted();
+		let bytes = b"\t  x";
+		mini.feed(bytes);
+		let claim = Claim(Rc::clone(&mini.inner));
+		mini.inner.borrow_mut().press((0, 1), 1, false);
+		mini.inner.borrow_mut().drag_to((0, 2));
+		mini.fit(80, 3, |_| unreachable!());
+		mini.show(&mut app.ui, 0, 1, 1);
+		assert_eq!(claim.text(), "\t");
+		assert_eq!(claim.rects(app.ui.document())[0].w, 30.0);
+		mini.inner.borrow_mut().press((0, 4), 1, true);
+		assert_eq!(claim.text(), "\t  ");
+	}
+
+	/// A stop depends on the column reached *after* wrapping. Changing the
+	/// tab or wrap width recomputes it from the stream rather than carrying
+	/// the previous row's gap across the wrap.
+	#[test]
+	fn tab_stops_follow_wrap_and_preference_changes() {
+		let (_app, mut mini) = mounted();
+		let bytes = b"abcdefg\tX";
+		mini.feed(bytes);
+		assert_eq!(mini.inner.borrow().screen.cursor(), Some((0, 10)));
+		mini.fit(6, 3, |mini| mini.feed(bytes));
+		assert_eq!(mini.inner.borrow().screen.cursor(), Some((1, 4)));
+		mini.fit(6, 4, |mini| mini.feed(bytes));
+		assert_eq!(mini.inner.borrow().screen.cursor(), Some((1, 5)));
 	}
 
 	/// A double click's word is the document's selection, so copying takes

@@ -11,7 +11,7 @@ impl Screen {
 	/// (never rewrapped), as kitty does. A shell prompt the shell is about to
 	/// redraw stays where it is, new space is filled from the scrollback when
 	/// `scrollback_fill_enlarged_window` is set, margins are reset, tab stops
-	/// survive up to the new width (new columns get the default every-8 ones)
+	/// survive up to the new width (new columns get their default stops)
 	/// and any selection is dropped.
 	/// Whether older cold scrollback pages are parked at a prior width
 	/// waiting for [`Screen::settle_reflow`].
@@ -343,7 +343,7 @@ impl Screen {
 		});
 		self.vt.top = 0;
 		self.vt.bottom = rows - 1;
-		self.vt.tabs = resized_tabs(&self.vt.tabs, cols);
+		self.vt.tabs = resized_tabs(&self.vt.tabs, cols, self.config.output_tab_width);
 		self.scroll.offset = self.scroll.offset.min(self.scroll.history.len());
 		self.scroll.last_visited_prompt = None;
 		self.selection = SelectionState::None;
