@@ -1,4 +1,4 @@
-//! Blocking float PCM output through AAudio (Android API 26 and later).
+//! Blocking float PCM output through `AAudio` (Android API 26 and later).
 
 use std::{ffi::c_void, ptr, sync::LazyLock};
 
@@ -53,7 +53,7 @@ static AAUDIO: LazyLock<Result<AAudioApi, String>> = LazyLock::new(|| {
 	AAudioApi::load(library)
 });
 
-/// An exclusively owned AAudio output stream, with no callbacks or input.
+/// An exclusively owned `AAudio` output stream, with no callbacks or input.
 pub(super) struct AAudioSink {
 	api:         &'static AAudioApi,
 	stream:      *mut Stream,
