@@ -263,8 +263,13 @@ impl DataView {
 	}
 
 	/// Shows the sub-view of the mode, steps the others aside.
-	fn toggle<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn toggle<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let sub = self.sub();
+		if sub != Sub::Outline
+			&& let Some(outline) = &mut self.outline
+		{
+			outline.dismiss_expanded(ui);
+		}
 		let roots = [
 			(self.outline.as_ref().map(outline::OutlineView::root), Sub::Outline),
 			(self.form.as_ref().map(form::FormView::root), Sub::Form),

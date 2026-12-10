@@ -7918,6 +7918,9 @@ vi = "Chèn phía sau  ⌘⏎"
 zh-Hans = "在后面插入  ⌘⏎"
 zh-Hant = "插入於其後  ⌘⏎"
 
+[data_outline.more_bytes]
+en = "… {size, number, bytes} more"
+
 [data_outline.more]
 en = "More"
 ar = "المزيد"

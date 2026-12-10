@@ -8,8 +8,8 @@
 //! `.ed-dt-scroll` with the rows (`.ed-dt-rows`, an engine virtual
 //! container of pooled 26px `.ed-dt-row`s), the inline editor
 //! `.ed-dt-edit` and its popover `.ed-dt-pop` (enum choices, schema
-//! options), and the foot line `.ed-dt-foot` (the selection's schema
-//! description, an edit's error, else the keys).
+//! options), a dialog for multiline strings, and the foot line `.ed-dt-foot`
+//! (the selection's schema description, an edit's error, else the keys).
 //!
 //! The rows come from [`model::flatten`]; every edit is a
 //! [`ops::Step`] carried out by [`handlers`] through
@@ -21,12 +21,13 @@ pub mod model;
 pub mod ops;
 pub mod schema;
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use serde_json::Value as Json;
 use stencil_data::{Format, NodeId, Seg, Tree, Value, schema::Type};
 use stencil_i18n::tr;
 use stencil_icons::Icon;
+use stencil_kit::{Dialog, DialogHandle, DialogSize};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, EditContext, Items, NodeId as El, ScrollBlock, Tag, Ui, css::Property as P, ui,
@@ -46,6 +47,10 @@ const INSET: f32 = 6.0;
 const PAD_LEFT: f32 = 8.0;
 /// The chevron's box and the gap after it (CSS px; the sheet's).
 const TWISTY: f32 = 20.0;
+/// The widest outline string preview, in monospace characters.
+const PREVIEW_COLS: usize = 48;
+/// A short string chip takes less room than a scalar row.
+const CHIP_PREVIEW_COLS: usize = 24;
 
 /// What [`OutlineView::show`] shows besides the parse.
 #[derive(Clone, Copy, Debug)]
@@ -138,20 +143,35 @@ enum Like {
 	List,
 }
 
-/// The inline editor's state.
+/// How an edit starts: directly in the row if it fits, or from the disclosure.
+#[derive(Clone, Copy)]
+enum EditStart<'a> {
+	Entry(Option<&'a str>),
+	Expand,
+}
+
+/// An edit in the row or in the multiline dialog.
 #[derive(Clone, Debug)]
 struct Editing {
 	/// What it changes.
-	target:  Target,
+	target:   Target,
 	/// The row it sits on.
-	row:     usize,
+	row:      usize,
 	/// The value it replaces (type kept on commit).
-	was:     Option<Value>,
+	was:      Option<Value>,
 	/// The types the schema allows.
-	types:   Vec<Type>,
-	/// The text it started with (the popover lists everything until the
-	/// text changes).
-	initial: String,
+	types:    Vec<Type>,
+	/// The starting field value (normalized by the textarea for multiline
+	/// edits).
+	initial:  String,
+	expanded: Option<ExpandedEdit>,
+}
+
+/// The scoped multiline editor and its text field.
+#[derive(Clone, Copy, Debug)]
+struct ExpandedEdit {
+	dialog: DialogHandle,
+	input:  El,
 }
 
 /// A popover row: an enum choice or a schema property.
@@ -187,6 +207,7 @@ struct Drag {
 
 /// A data file's outline (see the module docs).
 pub struct OutlineView {
+	id:        u64,
 	root:      El,
 	find:      El,
 	find_in:   El,
@@ -321,56 +342,57 @@ impl OutlineView {
 			unmount: Box::new(move |app: &mut A, i, el| handlers::unmount_row(app, id, i, el)),
 		});
 		Self {
-			root:      r.root,
-			find:      r.find,
-			find_in:   r.find_in,
-			find_n:    r.find_n,
-			ribbon:    r.ribbon,
-			ribbon_t:  r.ribbon_t,
-			ribbon_s:  r.ribbon_s,
-			partial:   false,
+			id,
+			root: r.root,
+			find: r.find,
+			find_in: r.find_in,
+			find_n: r.find_n,
+			ribbon: r.ribbon,
+			ribbon_t: r.ribbon_t,
+			ribbon_s: r.ribbon_s,
+			partial: false,
 			ribbon_go: r.ribbon_go,
-			card:      r.card,
-			card_t:    r.card_t,
-			card_msg:  r.card_msg,
-			card_go:   r.card_go,
-			scroll:    r.scroll,
-			list:      r.list,
-			edit:      r.edit,
-			edit_in:   r.edit_in,
+			card: r.card,
+			card_t: r.card_t,
+			card_msg: r.card_msg,
+			card_go: r.card_go,
+			scroll: r.scroll,
+			list: r.list,
+			edit: r.edit,
+			edit_in: r.edit_in,
 			edit_hint: r.edit_hint,
-			edit_err:  r.edit_err,
-			pop:       r.pop,
-			pop_list:  r.pop_list,
-			pop_desc:  r.pop_desc,
-			pop_link:  r.pop_link,
-			drop:      r.drop,
-			foot_t:    r.foot_t,
+			edit_err: r.edit_err,
+			pop: r.pop,
+			pop_list: r.pop_list,
+			pop_desc: r.pop_desc,
+			pop_link: r.pop_link,
+			drop: r.drop,
+			foot_t: r.foot_t,
 			foot_keys: r.foot_keys,
-			pool:      Vec::new(),
-			mounted:   Vec::new(),
-			state:     State::None,
-			shown:     None,
-			error:     None,
-			format:    None,
+			pool: Vec::new(),
+			mounted: Vec::new(),
+			state: State::None,
+			shown: None,
+			error: None,
+			format: None,
 			read_only: false,
-			path:      String::new(),
-			net:       Net::default(),
-			rows:      Rows::default(),
-			folds:     Folds::default(),
-			query:     String::new(),
-			sel:       None,
-			sel_hash:  None,
-			editing:   None,
-			pending:   None,
+			path: String::new(),
+			net: Net::default(),
+			rows: Rows::default(),
+			folds: Folds::default(),
+			query: String::new(),
+			sel: None,
+			sel_hash: None,
+			editing: None,
+			pending: None,
 			pop_items: Vec::new(),
 			pop_shown: Vec::new(),
-			pop_sel:   None,
-			status:    None,
-			schema:    SchemaState::new(waker.clone()),
-			extends:   Extends::new(waker.clone()),
-			drag:      None,
-			edit_x:    0.0,
+			pop_sel: None,
+			status: None,
+			schema: SchemaState::new(waker.clone()),
+			extends: Extends::new(waker.clone()),
+			drag: None,
+			edit_x: 0.0,
 		}
 	}
 
@@ -391,6 +413,7 @@ impl OutlineView {
 	) {
 		let moved = self.path != cx.path;
 		if moved {
+			self.dismiss_expanded(ui);
 			cx.path.clone_into(&mut self.path);
 			self.folds = Folds::default();
 			self.sel = None;
@@ -718,6 +741,8 @@ impl OutlineView {
 										Component::<A>::mount(Icon::Check, ui, cb);
 									}
 								}
+							} else if let Value::Str(value) = &tree.node(cell).value {
+								string_preview(ui, c, value, "", model::GRID_PREVIEW_COLS, col);
 							} else {
 								let s = span(ui, c, value_class(&tree.node(cell).value));
 								ui.set_text(s, &model::literal(tree, text, cell));
@@ -747,12 +772,12 @@ impl OutlineView {
 				class.push_str(" dt-inh dt-note");
 				if let Some(o) = self.extends.get(index as usize) {
 					ui.set_text(k, &o.key);
-					let s = span(ui, v, value_class(&o.value));
-					let lit = match &o.value {
-						Value::Str(s) => s.as_str(),
-						_ => o.literal.as_str(),
-					};
-					ui.set_text(s, lit);
+					if let Value::Str(value) = &o.value {
+						string_preview(ui, v, value, "", model::GRID_PREVIEW_COLS, 0);
+					} else {
+						let s = span(ui, v, value_class(&o.value));
+						ui.set_text(s, &o.literal);
+					}
 					let a = span(ui, x, "base");
 					ui.set_attr(a, "data-act", "base");
 					let name = o.from.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -798,7 +823,7 @@ impl OutlineView {
 		}
 		ui.toggle_class(tw, "none", !foldable);
 		// The key: a member's name, an item's index.
-		let key: std::borrow::Cow<'_, str> = match node.name() {
+		let key: Cow<'_, str> = match node.name() {
 			Some(name) => name.into(),
 			None if id == NodeId::ROOT => "".into(),
 			None => {
@@ -814,7 +839,11 @@ impl OutlineView {
 			},
 		};
 		marked(ui, k, &key, if row.hit { &self.query } else { "" });
-		ui.set_attr(k, "title", key.clone().into_owned());
+		if key.len() <= 96 && !key.contains(['\n', '\r']) {
+			ui.set_attr(k, "title", key.into_owned());
+		} else {
+			ui.remove_attr(k, "title");
+		}
 		let mut key_fix = None;
 		let mut value_bad = None;
 		for p in self.schema.problems(row.hash) {
@@ -839,8 +868,12 @@ impl OutlineView {
 					let chip = span(ui, v, "chip");
 					ui.set_attr(chip, "data-act", "chip");
 					ui.set_attr(chip, "data-n", n as f64);
-					let lit = model::literal(tree, text, c);
-					marked(ui, chip, &lit, if row.hit { &self.query } else { "" });
+					let q = if row.hit { &self.query } else { "" };
+					if let Value::Str(value) = &tree.node(c).value {
+						string_preview(ui, chip, value, q, CHIP_PREVIEW_COLS, n);
+					} else {
+						marked(ui, chip, &model::literal(tree, text, c), q);
+					}
 				}
 				if !self.read_only && self.error.is_none() {
 					let add = span(ui, v, "chip add");
@@ -926,14 +959,10 @@ impl OutlineView {
 				let o = span(ui, v, "o");
 				marked(ui, o, t, q);
 			},
+			Value::Str(value) => string_preview(ui, v, value, q, PREVIEW_COLS, 0),
 			value => {
 				let s = span(ui, v, value_class(value));
-				let lit = model::literal(tree, text, id);
-				let one = first_line(&lit);
-				marked(ui, s, one, q);
-				if one.len() < lit.len() || lit.len() > 80 {
-					ui.set_attr(s, "title", lit.clone().into_owned());
-				}
+				marked(ui, s, first_line(&model::literal(tree, text, id)), q);
 			},
 		}
 	}
@@ -1058,11 +1087,11 @@ impl OutlineView {
 
 	/// Gives the outline the keyboard.
 	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		if self.editing.is_some() {
-			ui.focus(self.edit_in);
-		} else {
-			ui.focus(self.root);
-		}
+		let node = self
+			.editing
+			.as_ref()
+			.map_or(self.root, |e| e.expanded.map_or(self.edit_in, |e| e.input));
+		ui.focus(node);
 	}
 
 	/// The selection's key path (`server`, `port`; list items `[i]`).
@@ -1141,9 +1170,18 @@ impl OutlineView {
 		self.schema.chip()
 	}
 
-	/// Hides the inline editor and its popover.
+	/// Discards a draft when the outline is replaced or hidden.
+	pub(crate) fn dismiss_expanded<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if self.editing.as_ref().is_some_and(|e| e.expanded.is_some()) {
+			self.close_edit(ui);
+		}
+	}
+
+	/// Hides the editor and its popover.
 	fn close_edit<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		self.editing = None;
+		if let Some(expanded) = self.editing.take().and_then(|e| e.expanded) {
+			expanded.dialog.close(ui);
+		}
 		ui.set_attr(self.edit, "hidden", true);
 		ui.remove_class(self.root, "editing");
 		self.close_pop(ui);
@@ -1157,10 +1195,17 @@ impl OutlineView {
 		ui.set_attr(self.pop, "hidden", true);
 	}
 
-	/// Starts the inline edit `target` (`typed`: what type-to-edit typed,
-	/// replacing the value).
+	/// Starts editing `target` (`typed`: what type-to-edit typed, replacing the
+	/// value).
 	fn begin<A: EditorHost>(&mut self, ui: &mut Ui<A>, target: Target, typed: Option<&str>) {
-		if self.read_only || self.error.is_some() {
+		self.edit_target(ui, target, EditStart::Entry(typed));
+	}
+
+	/// Opens a string from its preview, even if the file is read-only.
+	fn edit_target<A: EditorHost>(&mut self, ui: &mut Ui<A>, target: Target, start: EditStart<'_>) {
+		let view = matches!(start, EditStart::Expand);
+		let editable = !self.read_only && self.error.is_none();
+		if (!editable && !view) || self.editing.as_ref().is_some_and(|e| e.expanded.is_some()) {
 			return;
 		}
 		let Some((tree, text)) = self.tree() else {
@@ -1174,7 +1219,7 @@ impl OutlineView {
 		let (row, initial, was, x, path_for_schema): (
 			usize,
 			String,
-			Option<Value>,
+			Option<&Value>,
 			f32,
 			Option<Vec<Seg>>,
 		) = match &target {
@@ -1186,7 +1231,7 @@ impl OutlineView {
 				(
 					r,
 					model::edit_text(tree, text, id),
-					Some(tree.node(id).value.clone()),
+					Some(&tree.node(id).value),
 					value_x,
 					Some(p.clone()),
 				)
@@ -1218,7 +1263,7 @@ impl OutlineView {
 					value_x
 				};
 				let like = match &target {
-					Target::NewValue { like, .. } => like.clone(),
+					Target::NewValue { like, .. } => like.as_ref(),
 					_ => None,
 				};
 				let mut sp = parent.clone();
@@ -1245,7 +1290,7 @@ impl OutlineView {
 				(
 					r,
 					cell.map_or_default(|c| model::edit_text(tree, text, c)),
-					cell.map(|c| tree.node(c).value.clone()),
+					cell.map(|c| &tree.node(c).value),
 					x,
 					Some(p),
 				)
@@ -1260,7 +1305,7 @@ impl OutlineView {
 				(
 					r,
 					chip.map_or_default(|c| model::edit_text(tree, text, c)),
-					like.map(|c| tree.node(c).value.clone()),
+					like.map(|c| &tree.node(c).value),
 					value_x,
 					None,
 				)
@@ -1298,7 +1343,7 @@ impl OutlineView {
 				(
 					r,
 					initial,
-					Some(o.value.clone()),
+					Some(&o.value),
 					value_x,
 					Some(vec![Seg::key("compilerOptions"), Seg::key(o.key.clone())]),
 				)
@@ -1316,6 +1361,26 @@ impl OutlineView {
 				(r, String::new(), None, key_x(self.rows.rows[r].depth), None)
 			},
 		};
+		let typed = match start {
+			EditStart::Entry(typed) => typed,
+			EditStart::Expand => None,
+		};
+		let cols = match &target {
+			Target::Cell { .. } | Target::Inherited(_) => model::GRID_PREVIEW_COLS,
+			Target::Chip { .. } => CHIP_PREVIEW_COLS,
+			_ => PREVIEW_COLS,
+		};
+		let expand = |s: &str| preview_end(s, cols) < s.len() || s.contains(['\n', '\r']);
+		if matches!(was, Some(Value::Str(_)))
+			&& (view || expand(&initial) || typed.is_some_and(expand))
+		{
+			self.begin_expanded(ui, target, row, initial, typed);
+			return;
+		}
+		if view {
+			return;
+		}
+		let was = was.cloned();
 		let info = path_for_schema
 			.as_deref()
 			.and_then(|p| self.schema.describe(p));
@@ -1367,7 +1432,8 @@ impl OutlineView {
 			}
 		}
 		let initial = typed.map_or(initial, str::to_owned);
-		self.editing = Some(Editing { target, row, was, types, initial: initial.clone() });
+		self.editing =
+			Some(Editing { target, row, was, types, initial: initial.clone(), expanded: None });
 		self.edit_x = x;
 		ui.style(self.edit).var("--i", row);
 		ui.style(self.edit).var("--x", x);
@@ -1402,6 +1468,67 @@ impl OutlineView {
 			info.and_then(|i| i.description),
 		);
 		self.filter_pop(ui, &initial);
+	}
+
+	/// Opens a bounded text editor without changing the height of the outline
+	/// row.
+	fn begin_expanded<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		target: Target,
+		row: usize,
+		initial: String,
+		typed: Option<&str>,
+	) {
+		if self.editing.is_some() {
+			self.close_edit(ui);
+		}
+		self.select(ui, Some(row), true);
+		ui.focus(self.root);
+
+		let field = ui.create(Tag::Div);
+		for class in ["fld", "mono", "ed-dt-area"] {
+			ui.add_class(field, class);
+		}
+		let input = ui.create(Tag::Textarea);
+		ui.add_class(input, "fld-in");
+		ui.set_attr(input, "aria-label", tr!("data_outline.edit_label"));
+		ui.set_attr(input, "spellcheck", "false");
+		ui.set_attr(input, "autocomplete", "off");
+		ui.append(field, input);
+		ui.set_input_value(input, &initial);
+		// Saving untouched text must not rewrite a string with CRLF or CR.
+		let initial = if initial.contains('\r') {
+			ui.input_value(input).to_owned()
+		} else {
+			initial
+		};
+		if let Some(text) = typed {
+			ui.set_input_value(input, text);
+		} else {
+			ui.select_input_range(input, 0, 0);
+		}
+		let id = self.id;
+		let dialog = if self.read_only || self.error.is_some() {
+			ui.set_attr(input, "readonly", true);
+			Dialog::new(tr!("data_outline.edit_label")).cancel(tr!("action.close"))
+		} else {
+			Dialog::new(tr!("data_outline.menu_edit"))
+				.primary(tr!("file_actions.save"), move |app| handlers::commit_expanded(app, id))
+		};
+		let dialog = dialog
+			.size(DialogSize::Lg)
+			.on_close(move |app| handlers::cancel_edit(app, id))
+			.body(move |ui, body| ui.append(body, field))
+			.open(ui, self.root);
+		self.editing = Some(Editing {
+			target,
+			row,
+			was: None,
+			types: Vec::new(),
+			initial,
+			expanded: Some(ExpandedEdit { dialog, input }),
+		});
 	}
 
 	/// The first row after `id`'s subtree (where a sibling inserted after
@@ -1574,6 +1701,90 @@ fn marked<A: 'static>(ui: &mut Ui<A>, el: El, text: &str, query: &str) {
 			ui.append_text(el, &text[r.end..]);
 		},
 		None => ui.set_text(el, text),
+	}
+}
+
+/// One line of a string, with a disclosure for the bytes left out of the
+/// preview.
+fn string_preview<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: El,
+	value: &str,
+	query: &str,
+	cols: usize,
+	index: usize,
+) {
+	let preview = span(ui, parent, "ed-dt-preview");
+	let text = span(ui, preview, "s");
+	let (line, hidden) = preview_line(value, cols);
+	marked(ui, text, &line, query);
+	if hidden != 0 {
+		let more = ui.create(Tag::Button);
+		ui.add_class(more, "ed-dt-reveal");
+		ui.set_attr(more, "type", "button");
+		ui.set_attr(more, "data-act", "preview");
+		ui.set_attr(more, "data-n", index as f64);
+		ui.set_text(more, &tr!("data_outline.more_bytes", size = hidden));
+		ui.append(preview, more);
+	}
+}
+
+/// Byte offset of the preview cutoff, bounded by `cols` characters.
+fn preview_end(s: &str, cols: usize) -> usize {
+	if s.len() <= cols {
+		return s.len();
+	}
+	let end = s.char_indices().nth(cols).map_or(s.len(), |(i, _)| i);
+	// A CRLF represents one break; don't cut in the middle.
+	if s[..end].ends_with('\r') && s.as_bytes().get(end) == Some(&b'\n') {
+		end - 1
+	} else {
+		end
+	}
+}
+
+/// The bounded, visible prefix and the exact number of bytes omitted by the
+/// cap.
+fn preview_line(value: &str, cols: usize) -> (Cow<'_, str>, usize) {
+	let end = preview_end(value, cols);
+	// Leave room in the preview's width for the trailing disclosure.
+	let end = if end < value.len() {
+		preview_end(value, cols - 12)
+	} else {
+		end
+	};
+	let raw = &value[..end];
+	let hidden = value.len() - end;
+	if !raw.contains(['\n', '\r']) {
+		return (Cow::Borrowed(raw), hidden);
+	}
+	let mut line = String::with_capacity(raw.len());
+	let mut chars = raw.chars().peekable();
+	while let Some(c) = chars.next() {
+		line.push(match c {
+			'\r' => {
+				chars.next_if_eq(&'\n');
+				'↵'
+			},
+			'\n' => '↵',
+			_ => c,
+		});
+	}
+	(Cow::Owned(line), hidden)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::preview_line;
+
+	#[test]
+	fn preview_keeps_breaks_visible_and_counts_hidden_utf8_bytes() {
+		assert_eq!(preview_line("a\r\nb\nc\rd", 24), ("a↵b↵c↵d".into(), 0));
+
+		let tail = "next line that does not fit";
+		let value = format!("é界\r\n{tail}");
+		assert_eq!(preview_line(&value, 16), ("é界↵".into(), tail.len()));
+		assert_eq!(preview_line(&value, 15), ("é界".into(), tail.len() + 2));
 	}
 }
 

@@ -9,6 +9,7 @@
 //! | typing | starts editing the value with what was typed |
 //! | ⇥ ⇧⇥ (editing) | commit and edit the next / previous value |
 //! | Esc (editing) | cancel |
+//! | ⌘⏎ (multiline editor) | save; plain ⏎ inserts a line break |
 //! | F2 | rename the key |
 //! | ⌘↑ ⌘↓ | move the entry among its siblings |
 //! | ⌘D | duplicate |
@@ -32,7 +33,7 @@ use stencil_ui::{
 };
 
 use super::{
-	Drag, Editing, Like, OutlineView, PopValue, Target,
+	Drag, EditStart, Editing, Like, OutlineView, PopValue, Target,
 	model::{self, Kind, Row, Typed},
 	ops::{self, Step, Val},
 	outline,
@@ -74,7 +75,9 @@ pub(super) fn wire<A: EditorHost>(ui: &mut Ui<A>, id: u64, n: &Nodes) {
 	ui.on(n.edit_in, EventKind::KeyDown, move |app: &mut A, ev| edit_key(app, id, ev));
 	ui.on(n.edit_in, EventKind::Input, move |app: &mut A, _| edit_input(app, id));
 	ui.on(n.edit_in, EventKind::Blur, move |app: &mut A, _| {
-		if outline(app, id).is_some_and(|(_, o)| o.editing.is_some()) {
+		if outline(app, id)
+			.is_some_and(|(_, o)| o.editing.as_ref().is_some_and(|e| e.expanded.is_none()))
+		{
 			commit(app, id, None, false);
 		}
 	});
@@ -906,6 +909,19 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 				),
 				_ => Then::None,
 			},
+			(Some(("preview", n)), kind) => {
+				let target = match kind {
+					Kind::Entry { node } if tree.node(node).value.is_container() => {
+						Target::Chip { list: tree.path(node), index: Some(n) }
+					},
+					Kind::Entry { node } => Target::Value(tree.path(node)),
+					Kind::GridRow { item, .. } => Target::Cell { item: tree.path(item), column: n },
+					Kind::Inherited { index } => Target::Inherited(index as usize),
+					_ => return,
+				};
+				o.edit_target(ui, target, EditStart::Expand);
+				Then::None
+			},
 			(Some(("chip", n)), Kind::Entry { node }) => {
 				o.begin(ui, Target::Chip { list: tree.path(node), index: Some(n) }, None);
 				Then::None
@@ -1227,10 +1243,7 @@ fn edit_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Key::Escape => {
 			ev.prevent();
-			if let Some((ui, o)) = outline(app, id) {
-				o.close_edit(ui);
-				ui.focus(o.root);
-			}
+			cancel_edit(app, id);
 		},
 		Key::Tab => {
 			ev.prevent();
@@ -1244,6 +1257,14 @@ fn edit_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 		},
 		_ => {},
+	}
+}
+
+/// Discards the current field edit and returns focus to the outline.
+pub(super) fn cancel_edit<A: EditorHost>(app: &mut A, id: u64) {
+	if let Some((ui, o)) = outline(app, id) {
+		o.close_edit(ui);
+		ui.focus(o.root);
 	}
 }
 
@@ -1397,6 +1418,39 @@ fn commit<A: EditorHost>(app: &mut A, id: u64, advance: Option<bool>, pick: bool
 	app.selection_changed(id);
 }
 
+/// Saves the multiline draft as one outline edit, keeping it open on error.
+pub(super) fn commit_expanded<A: EditorHost>(app: &mut A, id: u64) {
+	let (plan, dialog) = {
+		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
+			return;
+		};
+		let Some(data) = view.data_mut() else {
+			return;
+		};
+		let (tree, text) = data.current(&doc);
+		let Some(o) = data.outline_mut() else {
+			return;
+		};
+		let Some(ed) = o.editing.as_ref() else { return };
+		let Some(expanded) = ed.expanded else { return };
+		let input = ui.input_value(expanded.input);
+		let plan = if input == ed.initial {
+			Plan::Nothing
+		} else {
+			plan(o, &tree, &text, ed, input, None)
+		};
+		(plan, expanded.dialog)
+	};
+	if let Plan::Steps(steps, select) = plan
+		&& let Err(msg) = apply(app, id, &steps, select)
+	{
+		dialog.set_error(app.ui(), Some(&msg));
+		return;
+	}
+	cancel_edit(app, id);
+	app.selection_changed(id);
+}
+
 /// What committing `ed` with `input` (or a popover `picked` row) does.
 fn plan(
 	o: &OutlineView,
@@ -1409,7 +1463,13 @@ fn plan(
 	let Some(format) = o.format else {
 		return Plan::Nothing;
 	};
-	let typed = |was: Option<&Value>| model::convert(input, was, format, &ed.types);
+	let typed = |was: Option<&Value>| {
+		if ed.expanded.is_some() {
+			Typed::Str(input.to_owned())
+		} else {
+			model::convert(input, was, format, &ed.types)
+		}
+	};
 	let as_val = |was: Option<&Value>| match &picked {
 		Some(PopValue::Json(j)) => Val::Json(j.clone()),
 		_ => Val::Typed(typed(was)),

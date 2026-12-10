@@ -17,6 +17,8 @@ pub const ROW: f32 = 26.0;
 pub const INDENT: f32 = 16.0;
 /// Most columns a grid shows; wider records show as maps.
 const GRID_COLS: usize = 8;
+/// Most characters a cell previews, matching its maximum text width.
+pub(super) const GRID_PREVIEW_COLS: usize = 40;
 /// Most chips a scalar list shows inline.
 const CHIPS_MAX: usize = 64;
 /// Most characters of chip text a scalar list shows inline.
@@ -550,7 +552,13 @@ impl Cx<'_, '_> {
 				};
 				let w = match tree.node(c).value {
 					Value::Bool(_) => 16.0,
-					_ => literal(tree, self.text, c).chars().count().min(40) as f32 * VAL_CH,
+					_ => {
+						literal(tree, self.text, c)
+							.chars()
+							.take(GRID_PREVIEW_COLS)
+							.count() as f32
+							* VAL_CH
+					},
 				};
 				widths[k] = widths[k].max(w);
 			}

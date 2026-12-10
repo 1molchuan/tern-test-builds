@@ -1,0 +1,19 @@
+# Line breaks and hidden bytes are visible in the grid preview.
+# The hidden-size button opens a scrollable editor without growing the row.
+# Return inserts a real line break; the dialog's Save commits it as a string.
+size 1280 800
+ready
+file open data/multiline.json tab
+file mode outline
+shot file-data-outline-multiline-preview
+click .dt-gr .ed-dt-reveal
+wait 260
+shot file-data-outline-multiline
+key Meta+a
+type "\"First line\""
+key Enter
+type "Second line."
+click .mdl-go
+wait 260
+file mode source
+shot file-data-outline-multiline-source

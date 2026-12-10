@@ -504,8 +504,12 @@ impl FileView {
 		if let Some(table) = &self.views.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch.on);
 		}
-		if let Some(data) = &self.views.data {
-			ui.toggle_class(data.root(), "ed-off", !data::data_mode(self.mode));
+		if let Some(data) = &mut self.views.data {
+			let hidden = !data::data_mode(self.mode);
+			if hidden && let Some(outline) = data.outline_mut() {
+				outline.dismiss_expanded(ui);
+			}
+			ui.toggle_class(data.root(), "ed-off", hidden);
 		}
 		self.views.media.reveal(ui, self.media_shown());
 		self.sync_facts_info_btn(ui);

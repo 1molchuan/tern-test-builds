@@ -378,6 +378,31 @@
 	}
 }
 
+.ed-dt-v .ed-dt-preview {
+	display: flex;
+	align-items: center;
+	flex: 0 1 auto;
+	gap: 4px;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.ed-dt-reveal {
+	flex: none;
+	height: 20px;
+	padding: 0 5px;
+	border: 0;
+	border-radius: var(--ctl-r-sm);
+	background: none;
+	color: var(--t3);
+	font: 11px/16px var(--sans);
+	&:hover,
+	&:focus-visible {
+		background: var(--l2);
+		color: var(--t1);
+	}
+}
+
 .ed-dt-row mark {
 	border-radius: 2px;
 	background: rgb(from var(--warn) r g b/30%);
@@ -791,6 +816,18 @@
 	white-space: nowrap;
 	&:empty {
 		display: none;
+	}
+}
+
+.fld.ed-dt-area {
+	height: min(320px, 42vh);
+	min-height: 0;
+	padding: 8px 10px;
+	> textarea {
+		line-height: 20px;
+		overflow-y: auto;
+		overflow-wrap: anywhere;
+		scrollbar-width: thin;
 	}
 }
 

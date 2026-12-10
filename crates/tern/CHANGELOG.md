@@ -29,7 +29,7 @@ versions (`src/changelog.rs`).
 
 #### Files & viewer
 
-- **Structured data files**: JSON, JSONC, JSON5, JSON Lines, TOML, YAML, INI, `.properties` and `.env` files get an editable outline of their keys and values next to the source view (⌘E / Ctrl+E switches); edits keep comments, key order and formatting
+- **Structured data files**: JSON, JSONC, JSON5, JSON Lines, TOML, YAML, INI, `.properties` and `.env` files get an editable outline next to the source view (⌘E / Ctrl+E switches); string previews show line breaks and how much text is hidden, long values open in a scrollable editor, and edits keep comments, key order and formatting
 - **Package forms**: `package.json` and `Cargo.toml` open as a form of their scripts, dependencies and features; run a script in a pane beside it, pick a version, and see what the lockfile pins. A workspace root lists its members, a member links to its root, and npm, pnpm, Yarn and Bun dependencies read as what they are: `workspace:` and `catalog:` (opening where they're set), `npm:` aliases, git and GitHub shorthands, local paths, tarballs, JSR and dist-tags
 - **Lockfile explorer**: `Cargo.lock`, `bun.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock` show what changed since the last commit, why each package is there, and the ones locked at several versions; a Workspace tab lists the members with what each depends on and pulls in
 - **JSON Schema**: data files check against their declared schema or the one SchemaStore has for their name, with value pickers, descriptions and typo fixes; Settings › Files & Editor › Look up package versions and schemas online turns lookups off
