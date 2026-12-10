@@ -218,6 +218,9 @@ impl Head {
 	/// the DOM.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>, st: &mut State) {
 		st.chrome.hover.forget(self.counter);
+		for &b in &self.shots.boxes {
+			st.chrome.hover.forget(b);
+		}
 		for shot in &self.shots.drawn {
 			media::thumb_release(ui, st, &shot.key());
 		}
@@ -385,8 +388,8 @@ impl Head {
 
 /// The pictures a run's reads showed (omp's `omp.reads` gallery), in boxes
 /// shaped like them right under its head: `div.sf-deco.sf-work-shots >
-/// div.sf-work-shot×n`, each a thumbnail ([`media::thumb`]) a click zooms as
-/// its `image` node would.
+/// div.sf-work-shot×n`, each a thumbnail ([`media::thumb`]) a click zooms and
+/// a rest previews larger (the hover card) as its `image` node would.
 struct Shots {
 	el:    NodeId,
 	/// The pictures drawn, a box each.
@@ -443,8 +446,9 @@ impl Shots {
 }
 
 /// Draws `shots` in the boxes under the head of the run at `key`, when they
-/// changed: a box each, its thumbnail, its name for a tooltip and a click
-/// that zooms the picture.
+/// changed: a box each, its thumbnail, its name for a tooltip, its `image`
+/// node's hover card (omp's peek), when it has one, and a click that zooms
+/// the picture.
 fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
 		return;
@@ -459,6 +463,7 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 		media::thumb_release(cx.ui, cx.st, &shot.key());
 	}
 	for b in boxes {
+		cx.st.chrome.hover.forget(b);
 		cx.ui.remove(b);
 	}
 	// The zoomed picture steps through all of them, though several replies
@@ -468,6 +473,8 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 	for shot in &shots {
 		let b = el_in(cx.ui, el, Tag::Div, "sf-work-shot");
 		cx.ui.set_attr(b, "title", shot.name.clone());
+		let card = cx.doc().get(&shot.id).is_some_and(|n| n.card().is_some());
+		cx.st.chrome.hover.host(b, &shot.id, card);
 		let id = shot.id.clone();
 		let gallery = gallery.clone();
 		cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {

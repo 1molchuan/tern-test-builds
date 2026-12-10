@@ -1,9 +1,14 @@
 //! The view against real surfaces: documents arrive as TSP bytes through a
 //! `stencil-term` screen and are drawn into a `stencil-ui` document.
 
-use std::fmt::Write as _;
+use std::{
+	cell::{Cell, RefCell},
+	fmt::Write as _,
+	rc::Rc,
+};
 
 use serde_json::{Value, json};
+use stencil_markdown_view::{Answer, OnImage, Picture};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Attachment, AttachmentKind, Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro,
@@ -12257,6 +12262,124 @@ fn a_hovercard_opens_once_the_pointer_rests_on_its_node_and_closes_after_it_leav
 	assert!(pane.el("pill::hovercard").is_none(), "its nodes go with it");
 	assert!(!pane.app.ui.has_class(pill, "sf-hc-open"));
 	assert_eq!(attr(&pane, pill, "title").as_deref(), Some("2 jobs running"));
+}
+
+/// The attached `a` linking to `href`.
+fn link_to(pane: &Pane, href: &str) -> NodeId {
+	let ui = &pane.app.ui;
+	ui.nodes
+		.iter()
+		.find_map(|(id, node)| {
+			(ui.is_attached(id)
+				&& node.tag() == Some(Tag::A)
+				&& node
+					.attr("href".into())
+					.and_then(|v| v.text())
+					.is_some_and(|v| v == href))
+			.then_some(id)
+		})
+		.expect("link drawn")
+}
+
+#[test]
+fn a_link_to_a_picture_shows_the_picture_in_place_of_its_address() {
+	let mut pane = Pane::new();
+	// The host knows the picture's size once it read its header.
+	let header = Rc::new(Cell::new(false));
+	let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+	let images: OnImage<App> = Rc::new({
+		let (header, asked) = (Rc::clone(&header), Rc::clone(&asked));
+		move |_: &mut Ui<App>, src: &str| -> Answer {
+			asked.borrow_mut().push(src.to_owned());
+			Picture::Loading { size: header.get().then(|| gfx::Size::new(320.0, 200.0)) }.into()
+		}
+	});
+	pane.images = Some(images);
+	let chart = "file:///tmp/out/chart.png";
+	let guide = "https://x.dev/guide";
+	pane.main(&[
+		json!({"id": "far", "k": "text", "p": {"text": "elsewhere"}}),
+		json!({"id": "a", "k": "md", "p": {"text": format!("See [chart.png]({chart}) and [the guide]({guide}).")}}),
+	]);
+	let link = link_to(&pane, chart);
+	point_at_el(&mut pane, link);
+	wait(&mut pane, 400.0);
+	let cards = with_class(&pane, "sf-hovercard");
+	assert_eq!(cards.len(), 1, "open after resting");
+	let card = cards[0];
+	assert!(pane.app.ui.has_class(card, "sf-picture"));
+	assert_eq!(*asked.borrow(), [chart], "the host resolves the link's target");
+	assert_eq!(attr(&pane, link, "title").as_deref(), Some(""), "no tooltip naming the file");
+	assert_eq!(pane.app.ui.text_content(card), "chart.png", "named by the link while it loads");
+
+	// The header read: the picture takes its size in place.
+	header.set(true);
+	pane.images_version += 1;
+	pane.sync();
+	let frames = with_class(&pane, "md-img-frame");
+	assert_eq!(frames.len(), 1);
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.parent(pane.app.ui.parent(frames[0]).expect("slot")),
+		Some(pane.app.ui.children(card)[0])
+	);
+	assert_eq!(pane.app.ui.box_size(frames[0]), gfx::Size::new(320.0, 200.0));
+
+	// A link to a page has no picture: its address shows as its tooltip.
+	let page = link_to(&pane, guide);
+	point_at_el(&mut pane, page);
+	wait(&mut pane, 400.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "no card for a page");
+	assert_eq!(attr(&pane, link, "title").as_deref(), Some(chart), "the picture link's title back");
+	wait(&mut pane, 200.0);
+	assert_eq!(pane.app.ui.input().tooltip().map(|t| t.text.as_str()), Some(guide));
+}
+
+#[test]
+fn a_runs_picture_previews_larger_in_its_image_nodes_card() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let (blob, wire) = image_png(160, 100);
+	pane.screen.feed(&wire);
+	let peek = json!({"k": "col", "p": {"role": "omp.reads.peek"}, "c": [
+		{"k": "image", "p": {"blob": blob, "alt": "shot.png"}},
+		{"k": "text", "p": {"text": "~/shots/shot.png"}},
+	]});
+	let reads = json!({"id": "g", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "g.r", "k": "col", "p": {"role": "omp.reads"}, "c": [
+			{"id": "g.r.i", "k": "row", "p": {"role": "omp.reads.images"}, "c": [
+				{"id": "i0", "k": "image", "p": {"role": "omp.reads.image", "blob": blob, "alt": "shot.png", "hovercard": peek}},
+			]},
+		]},
+	]});
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Shoot it", "done"),
+		reads,
+		bash("t1", "Shoot again", "done"),
+		answer("a"),
+	]);
+	let shots = with_class(&pane, "sf-work-shots");
+	assert_eq!(shots.len(), 1);
+	let shot = pane.app.ui.children(shots[0])[0];
+	point_at_el(&mut pane, shot);
+	wait(&mut pane, 400.0);
+	let cards = with_class(&pane, "sf-hovercard");
+	assert_eq!(cards.len(), 1, "its picture's card opens over the box");
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(cards[0])
+			.contains("~/shots/shot.png")
+	);
+	assert_eq!(attr(&pane, shot, "title").as_deref(), Some(""), "no tooltip over it");
+	point_at(&mut pane, "q");
+	wait(&mut pane, 200.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "closed once the pointer left");
+	assert_eq!(attr(&pane, shot, "title").as_deref(), Some("shot.png"), "its name back");
 }
 
 #[test]

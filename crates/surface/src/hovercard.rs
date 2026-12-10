@@ -11,6 +11,11 @@
 //! marker hosts a card drawn from its sources rather than a node
 //! ([`Hover::host_cite`], [`crate::text::cite_card`]).
 //! A work fold's counter hosts a bounded preview of its recorded file changes.
+//! An inline link to a picture file (`a[href]`, an `href` span;
+//! [`names_picture`]) hosts a card showing that picture, resolved through the
+//! host's [`crate::Env::images`] as an `md` image is (`div.sf-hovercard
+//! .sf-picture > div.md > span.md-img`), in place of the tooltip naming its
+//! target; it draws in place once the host's decode lands ([`arrived`]).
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -28,10 +33,10 @@
 //! the host carries `.sf-hc-open` and an empty `title`, so its tooltip does
 //! not show over the card (a kind drawing a part host's `title` skips it
 //! while [`Hover::silences`] it); closing gives the node's `title` prop back
-//! to a node host and its `title` from before to a part host. Every fit
-//! places the card beside the host
-//! ([`fit`]): below it, above when there is more room there, clamped inside
-//! the layer ([`stencil_ui::placement::place`]); `.above` says which.
+//! to the node's own element and its `title` from before to any other host.
+//! Every fit places the card beside the host ([`fit`]): below it, above when
+//! there is more room there, clamped inside the layer
+//! ([`stencil_ui::placement::place`]); `.above` says which.
 //!
 //! A card whose root is an `md` is `.prose`: a wider read-only preview the
 //! pointer passes through (CSS), so it stays open only over its host, and
@@ -42,7 +47,10 @@
 //! [`InputState::tooltip_warm`]: stencil_ui::input::InputState::tooltip_warm
 //! [`InputState::dismissals`]: stencil_ui::input::InputState::dismissals
 
+use std::borrow::Cow;
+
 use stencil_hash::HashMap;
+use stencil_markdown_view::{Hooks, Images, OnImage};
 use stencil_math::Size;
 use stencil_term::Kind;
 use stencil_ui::{
@@ -70,7 +78,7 @@ pub const GRACE_MS: f64 = 150.0;
 /// What a host element shows the card of.
 #[derive(Clone, Debug, PartialEq)]
 struct Host {
-	/// The node.
+	/// The node (none for a link's picture).
 	id:     String,
 	source: Source,
 }
@@ -81,6 +89,8 @@ enum Source {
 	Part(String),
 	Cite(Vec<crate::text::Cite>),
 	Work,
+	/// The picture a link leads to: its target.
+	Picture(String),
 }
 
 /// A drawn card.
@@ -89,8 +99,10 @@ struct Card {
 	host:       Host,
 	/// The host's element.
 	host_el:    NodeId,
-	/// A part host's `title` before the card opened.
+	/// The host's `title` before the card opened.
 	title:      Option<AttrValue>,
+	/// A link's picture while the host loads it ([`arrived`]).
+	images:     Images,
 	/// `div.sf-hovercard`.
 	el:         NodeId,
 	/// The card root drawn in it.
@@ -113,10 +125,14 @@ pub struct Hover {
 	dismissals: Option<u64>,
 	/// The card drawn.
 	card:       Option<Card>,
+	/// The host resolves images ([`crate::Env::images`]): links to pictures
+	/// host cards.
+	pictures:   bool,
 }
 
 impl Hover {
-	/// Records whether drawn node `id`'s element `el` has a card.
+	/// Records whether element `el`, drawn for node `id` (its own, or one
+	/// standing for it: a run's picture box), has the node's card.
 	pub(crate) fn host(&mut self, el: NodeId, id: &str, card: bool) {
 		if !card {
 			self.hosts.remove(&el);
@@ -180,8 +196,9 @@ impl Hover {
 		self.card.as_ref().is_some_and(|c| c.host_el == el)
 	}
 
-	/// The host whose card the pointer is over: the nearest host at or
-	/// above the hovered element, or the drawn card's when it is over that.
+	/// The host whose card the pointer is over: the nearest host (or link to
+	/// a picture) at or above the hovered element, or the drawn card's when
+	/// it is over that.
 	fn over<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
 		let hovered = ui
 			.input()
@@ -190,9 +207,76 @@ impl Hover {
 		ui.inclusive_ancestors(hovered)
 			.find_map(|a| match &self.card {
 				Some(card) if card.el == a => Some(card.host_el),
-				_ => self.hosts.contains_key(&a).then_some(a),
+				_ => (self.hosts.contains_key(&a) || (self.pictures && picture_link(ui, a).is_some()))
+					.then_some(a),
 			})
 	}
+}
+
+/// Whether link target `href` names a picture file: its path (without a
+/// query or fragment) ends in the extension of an image Tern decodes, or
+/// SVG's.
+fn names_picture(href: &str) -> bool {
+	let path = href.split(['?', '#']).next().unwrap_or(href);
+	let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+	name.rsplit_once('.').is_some_and(|(stem, ext)| {
+		!stem.is_empty()
+			&& (ext.eq_ignore_ascii_case("svg")
+				|| stencil_image::Format::from_extension(ext).is_some())
+	})
+}
+
+/// The target of `el` when it is an inline link (`a[href]`, an `href` span)
+/// to a picture file ([`names_picture`]).
+fn picture_link<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Cow<'_, str>> {
+	let attr = if ui.node(el).tag() == Some(Tag::A) {
+		"href"
+	} else if ui.has_class(el, "sf-link") {
+		"data-href"
+	} else {
+		return None;
+	};
+	ui.attr(el, attr)?.text().filter(|href| names_picture(href))
+}
+
+/// Markdown hooks resolving images through the host's `images` alone.
+fn hooks<A: 'static>(images: Option<&OnImage<A>>) -> Hooks<A> {
+	Hooks { on_image: images.cloned(), ..Hooks::default() }
+}
+
+/// Draws into card `el` the picture link `link` leads to at `src`, named by
+/// the link's text: `div.md > span.md-img`, as an `md` image draws.
+fn picture<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	link: NodeId,
+	src: &str,
+	images: Option<&OnImage<A>>,
+) -> Images {
+	ui.add_class(el, "sf-picture");
+	let md = ui.create(Tag::Div);
+	ui.add_class(md, "md");
+	ui.append(el, md);
+	let text = ui.text_content(link);
+	let name = Some(text.trim()).filter(|t| !t.is_empty()).unwrap_or(src);
+	stencil_markdown_view::image(ui, md, name, src, &hooks(images))
+}
+
+/// Draws the picture card's image once the host's decode landed
+/// ([`crate::Env::images_version`] moved); true when it was waiting.
+pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let Some(card) = cx
+		.st
+		.chrome
+		.hover
+		.card
+		.as_mut()
+		.filter(|c| !c.images.is_empty())
+	else {
+		return false;
+	};
+	card.images.refresh(cx.ui, &hooks(cx.env.images.as_ref()));
+	true
 }
 
 /// Follows the pointer at document time `now` (see the module docs).
@@ -231,15 +315,26 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 /// DOM changed.
 pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
+	cx.st.chrome.hover.pictures = cx.env.images.is_some();
 	let want = cx.st.chrome.hover.watch.shown().copied().and_then(|el| {
-		let host = cx.st.chrome.hover.hosts.get(&el)?;
-		let node = doc.get(&host.id)?;
-		let root = match &host.source {
-			Source::Work | Source::Cite(_) => None,
-			Source::Part(part) => Some(node.part_card(part)?.to_owned()),
-			Source::Node => Some(node.card()?.to_owned()),
+		let host = match cx.st.chrome.hover.hosts.get(&el) {
+			Some(host) => host.clone(),
+			None => {
+				let ui = &*cx.ui;
+				let src = ui.contains(el).then(|| picture_link(ui, el)).flatten()?;
+				Host { id: String::new(), source: Source::Picture(src.into_owned()) }
+			},
 		};
-		Some((el, host.clone(), root))
+		let root = match &host.source {
+			Source::Picture(_) => None,
+			Source::Work | Source::Cite(_) => {
+				doc.get(&host.id)?;
+				None
+			},
+			Source::Part(part) => Some(doc.get(&host.id)?.part_card(part)?.to_owned()),
+			Source::Node => Some(doc.get(&host.id)?.card()?.to_owned()),
+		};
+		Some((el, host, root))
 	});
 	let mut changed = false;
 	let stale = cx.st.chrome.hover.card.as_ref().is_some_and(|card| {
@@ -271,21 +366,22 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		ui.add_class(host_el, "sf-hc-open");
 		HoverWatch::<NodeId>::suppress_tooltip(ui, host_el, true);
 		HoverWatch::<NodeId>::suppress_tooltip(ui, el, true);
-		let title = if host.source == Source::Node {
-			None
-		} else {
-			ui.attr(host_el, "title").cloned()
-		};
+		let title = ui.attr(host_el, "title").cloned();
 		ui.set_attr(host_el, "title", String::new());
+		let mut images = Images::default();
 		match &host.source {
 			Source::Cite(cites) => crate::text::cite_card(ui, el, cites),
 			Source::Work => ui.add_class(el, "sf-work-preview"),
-			_ => {},
+			Source::Picture(src) => {
+				images = picture(ui, el, host_el, src, cx.env.images.as_ref());
+			},
+			Source::Node | Source::Part(_) => {},
 		}
 		cx.st.chrome.hover.card = Some(Card {
 			host,
 			host_el,
 			title,
+			images,
 			el,
 			root: None,
 			work_stamp: None,
@@ -341,16 +437,18 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if cx.ui.contains(card.host_el) {
 		cx.ui.remove_class(card.host_el, "sf-hc-open");
 		HoverWatch::<NodeId>::suppress_tooltip(cx.ui, card.host_el, false);
-		let title = if card.host.source == Source::Node {
-			// A part a kind keeps the card to (an agent's row) has no `title`.
-			let own = cx
+		// The node's own element takes its `title` prop as it is now; any
+		// other host (a part, a row a kind keeps the card to, a link) what
+		// it had.
+		let own = card.host.source == Source::Node
+			&& cx
 				.st
 				.nodes
 				.get(&card.host.id)
 				.is_some_and(|m| m.el == card.host_el);
+		let title = if own {
 			cx.doc()
 				.get(&card.host.id)
-				.filter(|_| own)
 				.and_then(|node| Props(node.props()).str("title"))
 				.map(|title| AttrValue::from(title.to_owned()))
 		} else {

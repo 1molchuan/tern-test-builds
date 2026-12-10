@@ -94,6 +94,10 @@ pub struct Pane {
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
 	pub host:            NodeId,
+	/// The host's Markdown images ([`stencil_surface::Env::images`]).
+	pub images:          Option<stencil_markdown_view::OnImage<App>>,
+	/// Their version ([`stencil_surface::Env::images_version`]).
+	pub images_version:  u64,
 }
 
 impl Pane {
@@ -160,6 +164,8 @@ impl Pane {
 			draft_editor: false,
 			unseen: false,
 			host: main,
+			images: None,
+			images_version: 0,
 		}
 	}
 
@@ -309,8 +315,8 @@ impl Pane {
 			plain_links:       self.plain,
 			run_code:          self.run,
 			native_output:     self.native,
-			images:            None,
-			images_version:    0,
+			images:            self.images.clone(),
+			images_version:    self.images_version,
 			attach:            self.attach,
 			draft_editor:      self.draft_editor,
 			web:               None,

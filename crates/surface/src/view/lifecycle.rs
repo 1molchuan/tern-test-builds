@@ -473,6 +473,7 @@ impl View {
 		if cx.st.resources.images_version != images {
 			cx.st.resources.images_version = images;
 			changed |= kinds::md::arrived(&mut cx);
+			changed |= crate::hovercard::arrived(&mut cx);
 		}
 		changed |= kinds::md::pace(&mut cx);
 		changed |= kinds::md::settle(&mut cx);

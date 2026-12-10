@@ -1126,6 +1126,20 @@
 		width: 640px;
 		pointer-events: none;
 	}
+	/* a link's picture: as large as it reads on the glass; the pointer passes through, so moving
+	   along links switches pictures */
+	&.sf-picture {
+		width: auto;
+		max-width: min(720px, calc(100% - 16px));
+		padding: 6px;
+		pointer-events: none;
+		> .md {
+			line-height: 0;
+		}
+		.md-img-frame {
+			max-height: min(60vh, 540px);
+		}
+	}
 }
 [data-theme='dark'] .sf-hovercard {
 	box-shadow: var(--pop-shadow);

@@ -757,6 +757,47 @@ impl Images {
 	}
 }
 
+impl Slot {
+	/// An empty slot `el` for `src`, its chip labeled `alt`, sized as `size`
+	/// asks.
+	fn new(el: NodeId, src: Rc<str>, alt: &str, size: ImageSize) -> Self {
+		Self { el, src, alt: Rc::from(alt), size, frame: None, hold: None }
+	}
+}
+
+/// Fills `slot` with what `hooks` has for its source; returns it while the
+/// host still loads it, for [`Images::refresh`].
+fn fill<A: 'static>(ui: &mut Ui<A>, hooks: &Hooks<A>, mut slot: Slot) -> Option<Slot> {
+	let answer = match &hooks.on_image {
+		Some(f) => f(ui, &slot.src),
+		None => Picture::Missing.into(),
+	};
+	let loading = matches!(answer.picture, Picture::Loading { .. });
+	show(ui, &mut slot, answer);
+	loading.then_some(slot)
+}
+
+/// A lone image as Markdown draws `![name](src)`: `span.md-img[role=img]`
+/// appended to `parent` (a `.md` ancestor styles it), at its natural size,
+/// filled through `hooks`' [`Hooks::on_image`] (its chip without one). The
+/// [`Images`] returned keep it while it loads, for [`Images::refresh`].
+/// Surface hover cards preview a linked picture with it.
+pub fn image<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	name: &str,
+	src: &str,
+	hooks: &Hooks<A>,
+) -> Images {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, "md-img");
+	ui.set_attr(el, "role", "img");
+	ui.set_attr(el, "aria-label", name.to_owned());
+	ui.append(parent, el);
+	let slot = Slot::new(el, Rc::from(src), name, ImageSize::default());
+	Images(fill(ui, hooks, slot).into_iter().collect())
+}
+
 /// Shows `answer`'s picture in an image slot, keeping its hold: in the slot
 /// while it loads, in the frame's paint once drawn.
 fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, answer: Answer) {
@@ -2802,23 +2843,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				}
 			});
 		}
-		let mut slot = Slot {
-			el,
-			src: source,
-			alt: Rc::from(if alt.is_empty() { src } else { alt }),
-			size,
-			frame: None,
-			hold: None,
-		};
-		let answer = match &self.hooks.on_image {
-			Some(f) => f(self.ui, src),
-			None => Picture::Missing.into(),
-		};
-		let loading = matches!(answer.picture, Picture::Loading { .. });
-		show(self.ui, &mut slot, answer);
-		if loading {
-			self.out.images.0.push(slot);
-		}
+		let slot = Slot::new(el, source, if alt.is_empty() { src } else { alt }, size);
+		self.out.images.0.extend(fill(self.ui, self.hooks, slot));
 		el
 	}
 
