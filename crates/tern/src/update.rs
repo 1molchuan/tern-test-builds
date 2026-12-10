@@ -31,24 +31,26 @@
 //! class rather than its background one, which macOS holds back on a busy
 //! machine.
 //!
-//! A tree patch ([`tree`]) rebuilds the package's folder, not the archive
-//! the signed manifest lists, so only a Tern whose update must pass the
-//! macOS code signing check against its own designated requirement with
-//! its team (a Developer ID–signed bundle, [`Install::takes_patches`]) takes
-//! patches; every other Tern (other platforms, a team-less macOS build)
-//! names no installed commit, waits for no patch and downloads the whole
-//! archive. Where patches are taken, the check names the commit installed
-//! (`from_commit`), and when the build service has a patch from that build
-//! ready (format `tree`) the update downloads only it: the new package is
-//! rebuilt where the archive would have been unpacked, from the installed
-//! files and the patch, checked against the patch's sizes and SHA-256s and
-//! by `codesign`. Anything wrong with the patch downloads the whole
-//! archive instead, in the same check. An answer without a patch that says
-//! one is being made (`"patch_pending": true`) downloads nothing: the
-//! windows ask again every [`PATCH_RETRY`], and download the whole archive
-//! only once the patch has been pending for [`PATCH_WAIT`]. Meanwhile the
-//! update is [`Status::Waiting`]; a window whose check found the patch
-//! pending sees the wait through even with automatic checks off.
+//! The check names the commit installed (`from_commit`), and when the build
+//! service has a patch from that build ready (format `tree`, [`tree`]) the
+//! update downloads only it, on every platform, if the signed manifest
+//! vouches for its result: a tree patch rebuilds the package's folder, not
+//! the archive, so the manifest lists, for each archive target, the digest
+//! of the tree its archive unpacks to (`tree <digest> <target>`), and the
+//! patch's entry list must have that digest before anything is rebuilt
+//! ([`tree::reconstruct`]). The new package is then rebuilt where the
+//! archive would have been unpacked, from the installed files and the
+//! patch, each file written checked against its entry's size and SHA-256,
+//! so the result is the signed tree; on macOS `codesign` checks it too
+//! ([`Install::trusts`]). A manifest without a `tree` line for the target
+//! (older builds) gets no patch used or waited for: the whole archive.
+//! Anything wrong with the patch downloads the whole archive instead, in
+//! the same check. An answer without a patch that says one is being made
+//! (`"patch_pending": true`) downloads nothing: the windows ask again every
+//! [`PATCH_RETRY`], and download the whole archive only once the patch has
+//! been pending for [`PATCH_WAIT`]. Meanwhile the update is
+//! [`Status::Waiting`]; a window whose check found the patch pending sees
+//! the wait through even with automatic checks off.
 //!
 //! What is installed where ([`Install`]): on macOS the `.app` bundle the
 //! executable runs from; elsewhere the entries of the package's `tern/`
@@ -330,6 +332,9 @@ pub(crate) struct Offer {
 	/// No patch yet, but the build service is making one
 	/// (`"patch_pending": true`): the update waits for it ([`patch_wait`]).
 	pub(crate) patch_pending: bool,
+	/// The tree digest the build's signed manifest lists for the archive's
+	/// target ([`tree`]): a patch is used only when it makes this tree.
+	pub(crate) tree:          Option<String>,
 }
 
 impl Offer {
@@ -342,9 +347,10 @@ impl Offer {
 	/// The offer as the build's signed manifest on `base` has it
 	/// ([`signed::signed`]): Tern's, of the version answered (and the one
 	/// asked for by name, `exact`; else stable), listing the archive answered
-	/// (`Tern-<version>-<target>.zip` or `.tar.gz`) for `target`, whose size
-	/// and SHA-256 it takes. An `exact` version older than
-	/// [`signed::TERN_FLOOR`] without a manifest is taken as answered.
+	/// (`Tern-<version>-<target>.zip` or `.tar.gz`) for `target`, whose size,
+	/// SHA-256 and tree digest it takes. An `exact` version older than
+	/// [`signed::TERN_FLOOR`] without a manifest is taken as answered (with
+	/// no tree digest: never patched).
 	///
 	/// # Errors
 	/// Why the build isn't installed, to show.
@@ -375,17 +381,17 @@ impl Offer {
 			target,
 			name: &self.name,
 		};
-		let file = match signed::signed(base, wanted) {
-			Ok(file) => file,
+		let signed = match signed::signed(base, wanted) {
+			Ok(signed) => signed,
 			Err(signed::Refusal::Absent)
 				if exact.is_some() && !signed::required(version, signed::TERN_FLOOR) =>
 			{
 				tracing::info!(build = %self.release.id, "unsigned build from before the signing floor taken");
-				return Ok(self);
+				return Ok(Self { tree: None, ..self });
 			},
 			Err(why) => return Err(refuse(&why)),
 		};
-		Ok(Self { size: file.size, sha256: file.sha256, ..self })
+		Ok(Self { size: signed.file.size, sha256: signed.file.sha256, tree: signed.tree, ..self })
 	}
 }
 
@@ -490,6 +496,7 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 		download: latest.download,
 		patch_pending: latest.patch.is_none() && latest.patch_pending,
 		patch: latest.patch.and_then(parse_patch),
+		tree: None,
 	})
 }
 
@@ -895,24 +902,6 @@ impl Install {
 			.lines()
 			.find_map(|l| l.strip_prefix("designated => ").map(str::to_owned))
 			.filter(|r| !r.starts_with("cdhash")))
-	}
-
-	/// Whether updates of this install may come from a tree patch. Its
-	/// result is a folder, not the archive the signed manifest lists, so
-	/// only a bundle the update must check against the installed one's
-	/// designated requirement with its team ([`Install::trusts`]: a
-	/// Developer ID–signed Tern on macOS) takes one; every other install
-	/// downloads the whole archive.
-	fn takes_patches(&self) -> bool {
-		#[cfg(test)]
-		if tests::PATCHES.get() {
-			return true;
-		}
-		self
-			.requirement()
-			.ok()
-			.flatten()
-			.is_some_and(|r| r.contains("certificate leaf[subject.OU]"))
 	}
 
 	/// The names of the entries an update replaces (their set-aside copies
@@ -1716,12 +1705,9 @@ fn fetch(
 	emit: &mut impl FnMut(Status),
 ) -> Result<(), String> {
 	let token = access.token(TOKEN_WAIT)?;
-	let patches = install.takes_patches();
-	// What is on disk: an install not restarted into yet, else this build;
-	// named only to get a patch from it.
+	// What is on disk: an install not restarted into yet, else this build.
 	let on_disk = restart_pending(&store.load(), install).map(|r| r.commit);
 	let from = match &on_disk {
-		_ if !patches => None,
 		Some(commit) => Some(commit.as_str()),
 		None => crate::commit(),
 	};
@@ -1739,10 +1725,12 @@ fn fetch(
 				.as_ref()
 				.is_none_or(|r| r.id != o.release.id || !store.root(&r.id).is_dir())
 	});
-	// No patch yet but one coming: ask again soon rather than download the
-	// whole archive, for a while.
+	// No patch yet but one coming, and one the signed manifest could vouch
+	// for: ask again soon rather than download the whole archive, for a
+	// while.
 	let waiting = wanted.as_ref().and_then(|o| {
-		patch_wait(shared.waiting.as_ref(), &o.release.id, patches && o.patch_pending, checked)
+		let pending = o.patch_pending && o.tree.is_some();
+		patch_wait(shared.waiting.as_ref(), &o.release.id, pending, checked)
 	});
 	if let Some(wait) = &waiting {
 		tracing::info!(build = %wait.build, since = wait.since, "update waits for its patch");
@@ -1754,7 +1742,7 @@ fn fetch(
 		// core and throttles its disk: on a busy Mac that is an hour.
 		stencil_thread::set(stencil_thread::Qos::Utility);
 		let dir = store.build_dir(&offer.release.id);
-		let staged = stage(&offer, install, patches, &dir, &mut |step| {
+		let staged = stage(&offer, install, &dir, &mut |step| {
 			let release = offer.release.clone();
 			emit(match step {
 				Step::Download { received, total } => Status::Downloading { release, received, total },
@@ -1801,13 +1789,12 @@ enum Step {
 
 /// Downloads `offer` (as its signed manifest has it, [`Offer::vouch`]) into
 /// `dir` (emptied first), checks it and unpacks it into `dir/root`,
-/// reporting each [`Step`]; on a failure `dir` goes. With a tree patch, when
-/// the install takes `patches` ([`Install::takes_patches`]), it first tries
-/// that ([`stage_patch`]), and on any failure downloads the archive.
+/// reporting each [`Step`]; on a failure `dir` goes. With a tree patch and
+/// the signed tree digest of the archive's target, it first tries that
+/// ([`stage_patch`]), and on any failure downloads the archive.
 fn stage(
 	offer: &Offer,
 	install: &Install,
-	patches: bool,
 	dir: &Path,
 	progress: &mut dyn FnMut(Step),
 ) -> Result<(), String> {
@@ -1815,8 +1802,8 @@ fn stage(
 	let _ = fs::remove_dir_all(dir);
 	fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let root = dir.join("root");
-	if let Some(patch) = offer.patch.as_ref().filter(|_| patches) {
-		match stage_patch(patch, install, dir, &root, progress) {
+	if let Some((patch, tree)) = offer.patch.as_ref().zip(offer.tree.as_deref()) {
+		match stage_patch(patch, tree, install, dir, &root, progress) {
 			Ok(()) => {
 				tracing::info!(bytes = patch.size, "update staged from a patch and verified");
 				return Ok(());
@@ -1853,12 +1840,14 @@ fn stage(
 }
 
 /// Downloads `patch` into `dir` and builds the package in `root` (which
-/// doesn't exist yet) from it and the files of `install`, checked as an
-/// unpacked archive is, reporting each [`Step`]. The [`NOTICES`] are left
-/// out where the install won't take them, so their absence there never
-/// fails the patch.
+/// doesn't exist yet) from it and the files of `install`, once its entries
+/// are the signed tree `tree` ([`tree::reconstruct`]), checked as an unpacked
+/// archive is, reporting each [`Step`]. The [`NOTICES`] are left out where
+/// the install won't take them, so their absence there never fails the
+/// patch.
 fn stage_patch(
 	patch: &Patch,
+	tree: &str,
 	install: &Install,
 	dir: &Path,
 	root: &Path,
@@ -1873,7 +1862,8 @@ fn stage_patch(
 	let staged = downloaded
 		.and_then(|()| fs::create_dir(root).map_err(|e| format!("{}: {e}", root.display())))
 		.and_then(|()| {
-			tree::reconstruct(&file, &|path| install.source(path), &keep, root, &mut |done, total| {
+			let source = |path: &str| install.source(path);
+			tree::reconstruct(&file, tree, &source, &keep, root, &mut |done, total| {
 				progress(Step::Prepare { done, total });
 			})
 		})
@@ -2052,8 +2042,7 @@ pub fn install_newest(
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install_newest").entered();
-	let from = crate::commit().filter(|_| install.takes_patches());
-	let offer = latest(base, token, target(), from)?.ok_or_else(|| {
+	let offer = latest(base, token, target(), crate::commit())?.ok_or_else(|| {
 		stencil_i18n::tr!(
 			"core.update.base_has_no_tern_build_for_value2",
 			base = base,
@@ -2093,7 +2082,7 @@ pub(crate) fn install_offer(
 			progress(received, total);
 		}
 	};
-	let installed = stage(offer, install, install.takes_patches(), &dir, &mut downloading)
+	let installed = stage(offer, install, &dir, &mut downloading)
 		.and_then(|()| root_owned_if_root(&dir.join("root")))
 		.and_then(|()| install.entries(&dir.join("root")))
 		.and_then(|pairs| swap(&pairs, now()));
@@ -2407,12 +2396,6 @@ pub fn locate() {
 pub(crate) mod tests {
 	use super::*;
 
-	thread_local! {
-		/// Every install of this thread takes tree patches
-		/// ([`Install::takes_patches`]), as a Developer ID–signed Tern does.
-		pub(super) static PATCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-	}
-
 	fn release(id: &str, commit: &str) -> Release {
 		Release {
 			id:         id.to_owned(),
@@ -2624,7 +2607,14 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&entries, &[])).expect("write");
 		let apply = |root: &Path, keep: &dyn Fn(&str) -> bool| {
 			fs::create_dir(root).expect("mkdir");
-			tree::reconstruct(&patch, &|p| install.source(p), keep, root, &mut |_, _| {})
+			tree::reconstruct(
+				&patch,
+				&tree::tests::digest_at(&patch),
+				&|p| install.source(p),
+				keep,
+				root,
+				&mut |_, _| {},
+			)
 		};
 		assert!(apply(&tmp.path().join("all"), &|_| true).is_err(), "the install lacks them");
 		let root = tmp.path().join("kept");
@@ -2692,8 +2682,11 @@ pub(crate) mod tests {
 		base:      String,
 		/// The build's signed manifest and its signature are served.
 		signed:    std::sync::Arc<std::sync::atomic::AtomicBool>,
-		/// The manifest served, its signature made over it as it was first.
+		/// The manifest served, its signature made over it as it was first
+		/// (or last [`Index::sign`]ed).
 		manifest:  std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
+		/// The signature served.
+		signature: std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
 		/// Archive downloads.
 		downloads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 		/// Patch downloads.
@@ -2706,10 +2699,28 @@ pub(crate) mod tests {
 		asked:     std::sync::Arc<parking_lot::Mutex<Vec<String>>>,
 	}
 
+	#[cfg(unix)]
+	impl Index {
+		/// Serves `manifest` signed with the test key.
+		fn sign(&self, manifest: Vec<u8>) {
+			*self.signature.lock() = crate::signed::tests::sign(&manifest);
+			*self.manifest.lock() = manifest;
+		}
+	}
+
+	/// The manifest line of the signed tree of this platform's [`package`]
+	/// of "new": what [`package_patch`] from "old" makes.
+	#[cfg(unix)]
+	fn tree_line() -> String {
+		let digest = tree::tests::digest_of(&package_patch(b"old", None));
+		format!("tree {digest} {}\n", target())
+	}
+
 	/// [`serve`], with `patch` (its bytes and the SHA-256 the answer
 	/// claims) as the answer's tree patch at `/patches/p`. The build is
 	/// signed with the test key: its manifest lists the archive for this
-	/// target as the answer does.
+	/// target as the answer does and the tree of the package of "new"
+	/// ([`tree_line`]).
 	#[cfg(unix)]
 	fn serve_index(
 		name: &str,
@@ -2739,16 +2750,18 @@ pub(crate) mod tests {
 		};
 		let (latest, latest_pending) = (answer(&patch_json), answer(r#","patch_pending":true"#));
 		let patch = patch.map_or_default(|(bytes, _)| bytes);
-		let manifest = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
+		let mut manifest = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
 			name,
 			target(),
 			bytes.len() as u64,
 			sha256,
 		)]);
+		manifest.extend_from_slice(tree_line().as_bytes());
 		let signature = crate::signed::tests::sign(&manifest);
 		let index = Index {
 			signed: std::sync::Arc::new(true.into()),
 			manifest: std::sync::Arc::new(parking_lot::Mutex::new(manifest)),
+			signature: std::sync::Arc::new(parking_lot::Mutex::new(signature)),
 			base,
 			downloads: Arc::default(),
 			patches: Arc::default(),
@@ -2762,6 +2775,7 @@ pub(crate) mod tests {
 		let queries = Arc::clone(&index.queries);
 		let asked = Arc::clone(&index.asked);
 		let (signed, manifest) = (Arc::clone(&index.signed), Arc::clone(&index.manifest));
+		let signature = Arc::clone(&index.signature);
 		stencil_thread::Builder::new("fake-update-index", stencil_thread::Qos::User)
 			.spawn(move || {
 				for stream in listener.incoming().flatten() {
@@ -2791,7 +2805,7 @@ pub(crate) mod tests {
 						if !signed.load(Ordering::SeqCst) {
 							("404 Not Found", Vec::new())
 						} else if path == "/web/tern/0.1.0/tern-build-manifest.txt.sig" {
-							("200 OK", signature.clone())
+							("200 OK", signature.lock().clone())
 						} else {
 							("200 OK", manifest.lock().clone())
 						}
@@ -3012,8 +3026,15 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&entries, &[A_B])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| install.source(p), &|_| true, &root, &mut |_, _| {})
-			.expect("reconstruct");
+		tree::reconstruct(
+			&patch,
+			&tree::tests::digest_at(&patch),
+			&|p| install.source(p),
+			&|_| true,
+			&root,
+			&mut |_, _| {},
+		)
+		.expect("reconstruct");
 		let pairs = install.entries(&root).expect("entries");
 		assert_eq!(pairs, [(root.join("Tern.app"), bundle.clone())]);
 		swap(&pairs, 9).expect("swap");
@@ -3067,9 +3088,9 @@ pub(crate) mod tests {
 
 	#[cfg(unix)]
 	#[test]
+	/// On any platform: the signed tree vouches for the patch's result.
 	fn a_tree_patch_updates_from_the_installed_files() {
 		use std::sync::atomic::Ordering;
-		PATCHES.set(true);
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
@@ -3109,7 +3130,6 @@ pub(crate) mod tests {
 	#[test]
 	fn a_pending_patch_is_waited_for_then_downloaded_alone() {
 		use std::sync::atomic::Ordering;
-		PATCHES.set(true);
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
@@ -3153,7 +3173,6 @@ pub(crate) mod tests {
 	#[test]
 	fn a_patch_pending_too_long_gives_way_to_the_archive() {
 		use std::sync::atomic::Ordering;
-		PATCHES.set(true);
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
@@ -3179,19 +3198,26 @@ pub(crate) mod tests {
 		assert_eq!(store.load().waiting, None);
 	}
 
-	/// A Tern whose update `codesign` doesn't check against its team's
-	/// requirement (here: none) names no installed commit, waits for no
-	/// patch and downloads the whole archive the signed manifest lists.
+	/// A build whose signed manifest lists no tree for the target (built
+	/// before tree digests) gets no patch used or waited for: the whole
+	/// archive the manifest lists.
 	#[cfg(unix)]
 	#[test]
-	fn without_a_teams_signature_to_check_patches_are_never_used() {
+	fn without_a_signed_tree_patches_are_never_used() {
 		use std::sync::atomic::Ordering;
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let patch = package_patch(b"old", None);
 		let patch_sha = hex::encode(&Sha256::digest(&patch));
-		let index = serve_index(&name, bytes, &sha, Some((patch, patch_sha)));
+		let index = serve_index(&name, bytes.clone(), &sha, Some((patch, patch_sha)));
+		let untreed = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
+			&name,
+			target(),
+			bytes.len() as u64,
+			&sha,
+		)]);
+		index.sign(untreed);
 		index.pending.store(true, Ordering::SeqCst);
 		let store = Store { dir: tmp.path().join("updates") };
 		fs::create_dir_all(&store.dir).expect("mkdir");
@@ -3206,13 +3232,44 @@ pub(crate) mod tests {
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		assert_eq!(index.patches.load(Ordering::SeqCst), 0, "a patch at hand isn't taken");
 		assert_eq!(index.downloads.load(Ordering::SeqCst), 2);
-		assert!(
-			index
-				.queries
-				.lock()
-				.iter()
-				.all(|q| !q.contains("from_commit"))
-		);
+	}
+
+	/// A patch whose entries aren't the signed tree (here a tree with one
+	/// more file than the patch makes) is refused before anything is built,
+	/// and the whole archive comes instead.
+	#[cfg(unix)]
+	#[test]
+	fn a_patch_that_doesnt_make_the_signed_tree_gives_way_to_the_archive() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let patch = package_patch(b"old", None);
+		let patch_sha = hex::encode(&Sha256::digest(&patch));
+		let index = serve_index(&name, bytes.clone(), &sha, Some((patch, patch_sha)));
+		let folder = if cfg!(target_os = "macos") {
+			"tern.app/Contents/MacOS"
+		} else {
+			"tern"
+		};
+		let extra = tree::tests::file(&format!("{folder}/extra"), b"x", None, Some((0, 1)));
+		let other = tree::tests::digest_of(&package_patch(b"old", Some(extra)));
+		let mut manifest = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
+			&name,
+			target(),
+			bytes.len() as u64,
+			&sha,
+		)]);
+		manifest.extend_from_slice(format!("tree {other} {}\n", target()).as_bytes());
+		index.sign(manifest);
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		let status = check(&index.base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(status, Status::Ready(release("20260930-120000-abcdef0", "abcdef0123456789")));
+		assert_eq!(index.patches.load(Ordering::SeqCst), 1);
+		assert_eq!(index.downloads.load(Ordering::SeqCst), 1);
+		install_ready(&install, &store).expect("install");
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 	}
 
 	/// A build without a signed manifest, or whose manifest was changed
@@ -3280,7 +3337,6 @@ pub(crate) mod tests {
 	#[cfg(unix)]
 	fn falls_back(patch: Vec<u8>, claimed: Option<String>) {
 		use std::sync::atomic::Ordering;
-		PATCHES.set(true);
 		let tmp = tempfile::tempdir().expect("tmp");
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
@@ -3421,8 +3477,15 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&Value::Array(entries), &[])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| Some(old.join(p)), &|_| true, &root, &mut |_, _| {})
-			.expect("reconstruct");
+		tree::reconstruct(
+			&patch,
+			&tree::tests::digest_at(&patch),
+			&|p| Some(old.join(p)),
+			&|_| true,
+			&root,
+			&mut |_, _| {},
+		)
+		.expect("reconstruct");
 		let verified = codesign(&["--verify", "--strict"], &root.join("Tern.app"));
 		assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
 	}

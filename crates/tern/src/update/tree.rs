@@ -75,6 +75,59 @@ enum Entry {
 	},
 }
 
+impl Entry {
+	/// Its archive path.
+	fn path(&self) -> &str {
+		match self {
+			Self::Dir { path, .. } | Self::Symlink { path, .. } | Self::File { path, .. } => path,
+		}
+	}
+}
+
+/// The tree digest of the package `entries` make: what a build's signed
+/// manifest says of its archive's tree (`tree <digest> <target>`,
+/// `tools/build/upload.sh`), defined once for both sides by
+/// `tools/build/tree-digest.ts`, which computes it from the archive as the
+/// build service's tree patcher reads it.
+///
+/// SHA-256 of `stencil.tree.v1\n`, then every entry in byte order of its
+/// path, each a sequence of NUL-terminated fields: `dir`, path, mode;
+/// `file`, path, mode, size, SHA-256; or `symlink`, path, target. Modes are
+/// octal and sizes decimal, without leading zeros. [`check`] refuses NULs in
+/// paths and targets, so the fields can't run into each other.
+fn digest(entries: &[Entry]) -> String {
+	let mut sorted: Vec<&Entry> = entries.iter().collect();
+	sorted.sort_unstable_by(|a, b| a.path().as_bytes().cmp(b.path().as_bytes()));
+	let mut hasher = Sha256::new();
+	hasher.update(b"stencil.tree.v1\n");
+	let mut field = |bytes: &[u8]| {
+		hasher.update(bytes);
+		hasher.update([0]);
+	};
+	for entry in sorted {
+		match entry {
+			Entry::Dir { path, mode } => {
+				field(b"dir");
+				field(path.as_bytes());
+				field(format!("{mode:o}").as_bytes());
+			},
+			Entry::File { path, mode, size, sha256, .. } => {
+				field(b"file");
+				field(path.as_bytes());
+				field(format!("{mode:o}").as_bytes());
+				field(size.to_string().as_bytes());
+				field(sha256.as_bytes());
+			},
+			Entry::Symlink { path, target } => {
+				field(b"symlink");
+				field(path.as_bytes());
+				field(target.as_bytes());
+			},
+		}
+	}
+	hex::encode(&hasher.finalize())
+}
+
 /// The old package's file a new one starts from.
 #[derive(Deserialize)]
 struct Origin {
@@ -92,7 +145,8 @@ struct Blob {
 }
 
 /// Builds the package the tree patch in file `patch` describes in `root`,
-/// an empty folder: `source` names where the old package's file at an
+/// an empty folder, once its entries are exactly the signed tree `tree`
+/// ([`digest`]): `source` names where the old package's file at an
 /// archive path is installed (`None`: nowhere), and only the files whose
 /// archive path `keep` takes are written, resolved and counted (folders and
 /// symlinks always are).
@@ -111,6 +165,7 @@ struct Blob {
 /// What is wrong; `root` then holds a part of the package.
 pub fn reconstruct(
 	patch: &Path,
+	tree: &str,
 	source: &dyn Fn(&str) -> Option<PathBuf>,
 	keep: &dyn Fn(&str) -> bool,
 	root: &Path,
@@ -121,6 +176,12 @@ pub fn reconstruct(
 	let (entries, blobs) = read(&mut file).map_err(|e| {
 		stencil_i18n::tr!("cli.update_tree.the_update_s_patch", e = stencil_i18n::Arg::display(&e),)
 	})?;
+	if digest(&entries) != tree {
+		return Err(
+			stencil_i18n::tr!("cli.update_tree.it_doesn_t_make_the_package_stencil_signed")
+				.into_owned(),
+		);
+	}
 	let total = entries
 		.iter()
 		.filter_map(|entry| match entry {
@@ -188,8 +249,9 @@ pub fn reconstruct(
 
 /// Reads and checks the container's manifest: its entries and where the
 /// blob area starts.
-fn read(file: &mut File) -> Result<(Vec<Entry>, u64), String> {
-	let len = file.metadata().map_err(|e| e.to_string())?.len();
+fn read(file: &mut (impl Read + Seek)) -> Result<(Vec<Entry>, u64), String> {
+	let len = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
+	file.rewind().map_err(|e| e.to_string())?;
 	let mut head = [0; 12];
 	file
 		.read_exact(&mut head)
@@ -220,9 +282,7 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 	let mut dirs = HashSet::new();
 	let mut seen = HashSet::new();
 	for entry in entries {
-		let path = match entry {
-			Entry::Dir { path, .. } | Entry::Symlink { path, .. } | Entry::File { path, .. } => path,
-		};
+		let path = entry.path();
 		if !safe(path) {
 			return Err(stencil_i18n::tr!(
 				"cli.update_tree.it_names_a_path_tern_won_t",
@@ -237,7 +297,7 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 				path = stencil_i18n::Arg::display(&path),
 			));
 		}
-		if !seen.insert(path.as_str()) {
+		if !seen.insert(path) {
 			return Err(stencil_i18n::tr!(
 				"cli.update_tree.it_lists_twice",
 				path = stencil_i18n::Arg::display(&path),
@@ -245,7 +305,7 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 		}
 		match entry {
 			Entry::Dir { .. } => {
-				dirs.insert(path.as_str());
+				dirs.insert(path);
 			},
 			Entry::Symlink { target, .. } => {
 				if target.is_empty() || target.contains('\0') {
@@ -558,6 +618,80 @@ pub mod tests {
 		out
 	}
 
+	/// The tree digest of the patch at `patch`'s entries; empty when it
+	/// has none to take (an invalid patch, which [`reconstruct`] refuses
+	/// anyway).
+	pub fn digest_at(patch: &Path) -> String {
+		let container = fs::read(patch).expect("patch");
+		read(&mut Cursor::new(container)).map_or_default(|(entries, _)| digest(&entries))
+	}
+
+	/// The tree digest of the tree patch `container`'s entries.
+	pub fn digest_of(container: &[u8]) -> String {
+		digest(&read(&mut Cursor::new(container)).expect("a tree patch").0)
+	}
+
+	/// The build service's tree patches of the cross-implementation vector
+	/// (`tree-vector.tar.gz` and `.zip`, patched from themselves by the
+	/// platform repo's apps/build treepatch.go), and the digests
+	/// `tools/build/tree-digest.ts` makes of the archives
+	/// (`tree-digest.test.ts`).
+	const VECTOR: [(&[u8], &str); 2] = [
+		(
+			include_bytes!("../../tests/fixtures/update/tree-vector.tar.gz.treepatch"),
+			"ab1d0b3e6dc0006090d00ee1711a824e47fa6e9ec93aea0eb6cc8a4645d8ef68",
+		),
+		(
+			include_bytes!("../../tests/fixtures/update/tree-vector.zip.treepatch"),
+			"2f156bd6f63df4cddefb09e9e744e6e08d124fb61b4a4c189e3a223baa672de8",
+		),
+	];
+
+	#[test]
+	fn the_build_services_patches_digest_to_what_ci_signs() {
+		for (patch, expected) in VECTOR {
+			assert_eq!(digest_of(patch), expected);
+		}
+	}
+
+	#[test]
+	fn the_digest_ignores_order_and_covers_every_field() {
+		let entries = |list: Value| -> Vec<Entry> { serde_json::from_value(list).expect("entries") };
+		let tree = json!([
+			{ "path": "tern", "type": "dir", "mode": 0o755 },
+			file("tern/tern", b"new", None, Some((0, 1))),
+			{ "path": "tern/link", "type": "symlink", "target": "tern" },
+		]);
+		let signed = digest(&entries(tree.clone()));
+		let mut reversed = tree.as_array().expect("array").clone();
+		reversed.reverse();
+		assert_eq!(digest(&entries(Value::Array(reversed))), signed);
+		// How a file came to be isn't the tree.
+		let mut copied = tree.clone();
+		copied[1] = file("tern/tern", b"new", Some(("tern/old", b"new")), None);
+		assert_eq!(digest(&entries(copied)), signed);
+		for (at, field, value) in [
+			(0, "mode", json!(0o700)),
+			(0, "path", json!("tern2")),
+			(1, "mode", json!(0o644)),
+			(1, "size", json!(4)),
+			(1, "sha256", json!(sha(b"old"))),
+			(1, "path", json!("tern/tern2")),
+			(2, "target", json!("tern2")),
+			(2, "type", json!("file")),
+		] {
+			let mut changed = tree.clone();
+			changed[at][field] = value;
+			if field == "type" {
+				changed[at] = file("tern/link", b"tern", None, Some((0, 1)));
+			}
+			assert_ne!(digest(&entries(changed)), signed, "{at} {field}");
+		}
+		let mut fewer = tree;
+		fewer.as_array_mut().expect("array").pop();
+		assert_ne!(digest(&entries(fewer)), signed);
+	}
+
 	/// `bytes`' SHA-256, lowercase hex.
 	pub fn sha(bytes: &[u8]) -> String {
 		hex::encode(&Sha256::digest(bytes))
@@ -607,7 +741,14 @@ pub mod tests {
 			let patch = self.old.with_file_name("patch");
 			fs::write(&patch, container(entries, blobs)).expect("write");
 			let old = self.old.clone();
-			reconstruct(&patch, &|p| Some(old.join(p)), &|_| true, &self.new, &mut |_, _| {})
+			reconstruct(
+				&patch,
+				&digest_at(&patch),
+				&|p| Some(old.join(p)),
+				&|_| true,
+				&self.new,
+				&mut |_, _| {},
+			)
 		}
 	}
 
@@ -656,9 +797,16 @@ pub mod tests {
 		let patch = case.old.with_file_name("patch");
 		fs::write(&patch, container(&entries(), &[A_B, TO_C])).expect("write");
 		let mut seen = Vec::new();
-		reconstruct(&patch, &|p| Some(case.old.join(p)), &|_| true, &case.new, &mut |done, total| {
-			seen.push((done, total));
-		})
+		reconstruct(
+			&patch,
+			&digest_at(&patch),
+			&|p| Some(case.old.join(p)),
+			&|_| true,
+			&case.new,
+			&mut |done, total| {
+				seen.push((done, total));
+			},
+		)
 		.expect("apply");
 		let total = (B.len() + b"kept".len() + C.len()) as u64;
 		assert_eq!(seen.first(), Some(&(0, total)));
@@ -679,9 +827,16 @@ pub mod tests {
 		fs::write(&patch, container(&entries, &[A_B, TO_C])).expect("write");
 		let mut seen = Vec::new();
 		let keep = |path: &str| path != "pkg/LICENSE";
-		reconstruct(&patch, &|p| Some(case.old.join(p)), &keep, &case.new, &mut |done, total| {
-			seen.push((done, total));
-		})
+		reconstruct(
+			&patch,
+			&digest_at(&patch),
+			&|p| Some(case.old.join(p)),
+			&keep,
+			&case.new,
+			&mut |done, total| {
+				seen.push((done, total));
+			},
+		)
 		.expect("apply");
 		assert!(!case.new.join("pkg/LICENSE").exists());
 		assert_eq!(fs::read(case.new.join("pkg/tern")).expect("tern"), B);
@@ -745,7 +900,10 @@ pub mod tests {
 		// Not a tree patch at all.
 		let patch = case.old.with_file_name("patch");
 		fs::write(&patch, b"TREEPAT2\0\0\0\0").expect("write");
-		assert!(reconstruct(&patch, &|_| None, &|_| true, &case.new, &mut |_, _| {}).is_err());
+		assert!(
+			reconstruct(&patch, &digest_at(&patch), &|_| None, &|_| true, &case.new, &mut |_, _| {})
+				.is_err()
+		);
 	}
 
 	#[test]
@@ -777,6 +935,14 @@ pub mod tests {
 			return;
 		};
 		fs::create_dir(&out).expect("TREEPAT_OUT must be a new folder");
-		reconstruct(&patch, &|p| Some(from.join(p)), &|_| true, &out, &mut |_, _| {}).expect("apply");
+		reconstruct(
+			&patch,
+			&digest_at(&patch),
+			&|p| Some(from.join(p)),
+			&|_| true,
+			&out,
+			&mut |_, _| {},
+		)
+		.expect("apply");
 	}
 }

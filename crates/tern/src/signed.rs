@@ -6,16 +6,25 @@
 //!
 //! Every published build carries two files on the build service, served at
 //! `{origin}/web/{product}/{version}/{product}-build-manifest.txt` and
-//! `….sig`:
+//! `….sig`. The manifest is ASCII lines, every one LF-terminated with single
+//! spaces, written once by CI:
 //!
-//! - the manifest, ASCII lines (every one LF-terminated, single spaces),
-//!   written once by CI: ```text product tern version 0.9.51 channel stable
-//!   source stencil-hq/tern@<40 hex commit> file <sha256> <size> <target>
-//!   <name> ``` with one `file` line per file of the build. Lines whose key
-//!   Tern doesn't know are skipped (later additions); a singleton twice or
-//!   missing refuses it;
-//! - its signature: RSA PKCS #1 v1.5 over SHA-256 of [`CONTEXT`] followed by
-//!   the manifest bytes, made with Stencil Labs' Cloud KMS signing key.
+//! ```text
+//! product tern
+//! version 0.9.51
+//! channel stable
+//! source stencil-hq/tern@<40 hex commit>
+//! file <sha256> <size> <target> <name>
+//! tree <sha256> <target>
+//! ```
+//!
+//! with one `file` line per file of the build and, for Tern, one `tree` line
+//! per archive target: the digest of the tree the archive unpacks to
+//! (`update::tree`), which a tree patch's result must be. Lines whose key
+//! Tern doesn't know are skipped (later additions); a singleton twice or
+//! missing, or a `tree` line twice for a target, refuses it. The signature
+//! is RSA PKCS #1 v1.5 over SHA-256 of [`CONTEXT`] followed by the manifest
+//! bytes, made with Stencil Labs' Cloud KMS signing key.
 //!
 //! A manifest counts only when its signature verifies under a [`KEYS`] key.
 //! It must then be the product and version offered, on the stable channel
@@ -195,6 +204,18 @@ pub(crate) struct Manifest {
 	pub(crate) source:  String,
 	/// The build's files.
 	pub(crate) files:   Vec<File>,
+	/// The tree digest of each archive target's archive: (target, SHA-256).
+	pub(crate) trees:   Vec<(String, String)>,
+}
+
+/// What a build's signed manifest says of the file a caller takes
+/// ([`signed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Signed {
+	/// The file.
+	pub(crate) file: File,
+	/// The tree digest of the archive for the file's target, if listed.
+	pub(crate) tree: Option<String>,
 }
 
 /// A file of a signed build.
@@ -226,19 +247,27 @@ pub(crate) struct Wanted<'a> {
 }
 
 /// Fetches the signed manifest of `wanted`'s build from the build service at
-/// `base`, verifies it and returns the file it lists for `wanted`: the size
-/// and SHA-256 to check what is installed against.
+/// `base`, verifies it and returns the file it lists for `wanted` (the size
+/// and SHA-256 to check what is installed against) and the target's tree
+/// digest.
 ///
 /// # Errors
 /// Why the build isn't taken.
-pub(crate) fn signed(base: &str, wanted: Wanted<'_>) -> Result<File, Refusal> {
+pub(crate) fn signed(base: &str, wanted: Wanted<'_>) -> Result<Signed, Refusal> {
 	let name = format!("{}-build-manifest.txt", wanted.product);
 	// The version as one path segment (a `+` would read as a space).
 	let version = wanted.version.replace('+', "%2B");
 	let url = format!("{base}/web/{}/{version}/{name}", wanted.product);
 	let manifest = fetch(&url, MANIFEST_MAX)?;
 	let signature = fetch(&format!("{url}.sig"), SIGNATURE_MAX)?;
-	verify(&manifest, &signature)?.file(wanted).cloned()
+	let manifest = verify(&manifest, &signature)?;
+	let file = manifest.file(wanted)?.clone();
+	let tree = manifest
+		.trees
+		.iter()
+		.find(|(target, _)| *target == wanted.target)
+		.map(|(_, digest)| digest.clone());
+	Ok(Signed { file, tree })
 }
 
 /// GETs `url`, at most `max` bytes.
@@ -372,6 +401,7 @@ impl Manifest {
 			.ok_or_else(|| bad("doesn't end with a newline"))?;
 		let (mut product, mut version, mut channel, mut source) = (None, None, None, None);
 		let mut files: Vec<File> = Vec::new();
+		let mut trees: Vec<(String, String)> = Vec::new();
 		for line in text.split('\n') {
 			let fields: Vec<&str> = line.split(' ').collect();
 			if fields.iter().any(|field| field.is_empty()) {
@@ -402,6 +432,19 @@ impl Manifest {
 						size,
 						sha256: sha256.to_owned(),
 					});
+					continue;
+				},
+				"tree" => {
+					let &[digest, target] = values else {
+						return Err(bad("has a malformed tree line"));
+					};
+					if !crate::update::is_sha256(digest) || !is_target(target) {
+						return Err(bad("has a malformed tree line"));
+					}
+					if trees.iter().any(|(listed, _)| listed == target) {
+						return Err(bad("lists a tree twice"));
+					}
+					trees.push((target.to_owned(), digest.to_owned()));
 					continue;
 				},
 				// A later addition this reader doesn't need.
@@ -437,6 +480,7 @@ impl Manifest {
 			channel,
 			source: source.to_owned(),
 			files,
+			trees,
 		})
 	}
 

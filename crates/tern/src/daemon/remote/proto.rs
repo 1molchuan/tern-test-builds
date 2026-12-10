@@ -529,6 +529,7 @@ impl From<Build> for crate::update::Offer {
 			// the build the service runs: no patch.
 			patch:         None,
 			patch_pending: false,
+			tree:          None,
 		}
 	}
 }

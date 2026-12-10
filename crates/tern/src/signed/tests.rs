@@ -236,6 +236,29 @@ fn a_malformed_signed_manifest_is_refused() {
 }
 
 #[test]
+fn tree_lines_give_each_targets_tree_digest_once() {
+	let text = String::from_utf8(omp("stable")).expect("ascii");
+	let tree = |digest: &str, target: &str| format!("tree {digest} {target}\n");
+	let bytes =
+		format!("{text}{}{}", tree(SHA, "macos-arm64"), tree(&"b".repeat(64), "linux-x86_64"));
+	let manifest = verify(bytes.as_bytes(), &sign(bytes.as_bytes())).expect("verified");
+	assert_eq!(manifest.trees, [
+		(String::from("macos-arm64"), String::from(SHA)),
+		(String::from("linux-x86_64"), "b".repeat(64)),
+	]);
+	for bad in [
+		format!("{text}{}{}", tree(SHA, "macos-arm64"), tree(&"b".repeat(64), "macos-arm64")),
+		format!("{text}tree {SHA}\n"),
+		format!("{text}tree {SHA} macos-arm64 extra\n"),
+		format!("{text}tree {} macos-arm64\n", SHA.to_ascii_uppercase()),
+		format!("{text}tree {SHA} macos\n"),
+	] {
+		let bytes = bad.into_bytes();
+		assert!(matches!(verify(&bytes, &sign(&bytes)), Err(Refusal::Malformed(_))), "{bytes:?}");
+	}
+}
+
+#[test]
 fn an_exact_version_needs_a_signature_from_its_floor_on() {
 	assert!(!required("19.4.10", "19.4.11"));
 	assert!(required("19.4.11", "19.4.11"));

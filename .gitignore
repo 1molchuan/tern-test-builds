@@ -101,6 +101,9 @@ crates/tern/target/
 *.tgz
 *.xz
 *.zip
+# The tree digest's cross-implementation test vector (tools/build/tree-digest.ts, update::tree).
+!/crates/tern/tests/fixtures/update/tree-vector.tar.gz
+!/crates/tern/tests/fixtures/update/tree-vector.zip
 # Documents
 *.doc
 *.docx

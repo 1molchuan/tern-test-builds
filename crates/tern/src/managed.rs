@@ -927,7 +927,7 @@ fn vouch(tool: &Tool, base: &str, offer: &Offer, asked: Asked<'_>) -> Result<Off
 		return Err(unsigned(tool, &offer.version, &why));
 	}
 	let file = match signed::signed(base, wanted) {
-		Ok(file) => file,
+		Ok(signed) => signed.file,
 		Err(signed::Refusal::Absent)
 			if matches!(asked, Asked::Exact(_)) && !signed::required(&offer.version, tool.floor) =>
 		{
