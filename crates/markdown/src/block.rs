@@ -18,8 +18,8 @@
 use std::borrow::Cow;
 
 use crate::{
-	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Options,
-	Severity,
+	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, MAX_DEPTH, Math,
+	Options, Severity,
 	content::{self, Content, Line, Origin, TextRuns, Tiler},
 	inline,
 	link::{self, Refs},
@@ -774,12 +774,7 @@ fn row_cells(row: &str, opts: Options) -> Vec<Vec<&str>> {
 				piece = i + 1;
 				i += 2;
 			},
-			b'$' | b'\\'
-				if opts.math
-					&& let Some(span) = math::span_at(&t[..end], i) =>
-			{
-				i = span.end;
-			},
+			b'$' | b'\\' if let Some(span) = opts.math.span(&t[..end], i) => i = span.end,
 			b'\\' => i += 2,
 			b'|' => {
 				pieces.push(&t[piece..i]);
@@ -1002,7 +997,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			}
 			if !indented
 				&& !interrupting
-				&& self.opts.math
+				&& self.opts.math != Math::Off
 				&& let Some(fence) = math::Fence::open(&line.text[cur.offset..])
 				&& let Some(close) = self.math_close(container, fence)
 			{
@@ -1011,7 +1006,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				break;
 			}
 			if !indented
-				&& self.opts.math
+				&& self.opts.math != Math::Off
 				&& let Some(name) = math::env_begin(&line.text[cur.offset..])
 				&& let Some(end) = self.env_end(container - usize::from(para_like), name)
 			{

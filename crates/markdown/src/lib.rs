@@ -24,7 +24,7 @@
 //! DOMs, drops) stay within their stack.
 //!
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
-//! is typeset by `stencil-tex`. [`math_span`] finds an inline span by the
+//! is typeset by `stencil-tex`. [`Math::span`] finds an inline span by the
 //! same delimiter grammar, for a caller reading raw source (a stream typing
 //! out, which shows a formula whole). Fenced code keeps its text verbatim
 //! ([`Block::Code`]); views highlight it (`stencil_highlight`).
@@ -83,7 +83,7 @@ pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	inline::plain,
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
-	math::{Span as MathSpan, span_at as math_span},
+	math::{Math, Span as MathSpan},
 	tag::{HtmlToken, TagKind, html_tag, html_tokens, is_void, needs_closing, open_elements},
 };
 
@@ -93,7 +93,7 @@ pub use self::{
 const MAX_DEPTH: usize = 32;
 
 /// Parse options.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {
 	/// Drop the first `#` heading when it is the first block (the doc view
 	/// shows the title separately).
@@ -107,21 +107,9 @@ pub struct Options {
 	/// as omp draws Markdown in a terminal and GitHub draws comments
 	/// (CommonMark joins the lines with a space).
 	pub breaks:          bool,
-	/// Read math: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
-	/// `\begin{env}` blocks (on by default). Off, the delimiters are text,
-	/// as in a model's thinking full of shell `$VAR`s.
-	pub math:            bool,
-}
-
-impl Default for Options {
-	fn default() -> Self {
-		Self {
-			skip_title:      false,
-			trailing_spaces: false,
-			breaks:          false,
-			math:            true,
-		}
-	}
+	/// The math read: `$…$` and `\(…\)` inline, `$$…$$`, `\[…\]` and
+	/// `\begin{env}` blocks ([`Math::On`] by default).
+	pub math:            Math,
 }
 
 /// A parsed markdown document, borrowing from its source.

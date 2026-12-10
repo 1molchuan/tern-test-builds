@@ -124,7 +124,7 @@ use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
-	Options, RunKind, SourceMap,
+	Math, Options, RunKind, SourceMap,
 	markup::{self, Element},
 	plain,
 };
@@ -944,10 +944,10 @@ impl<A: 'static> MarkdownView<A> {
 		self
 	}
 
-	/// Typesets math (the default); off, its delimiters draw as text
-	/// ([`Options::math`]).
+	/// The math typeset ([`Options::math`], [`Math::On`] by default); its
+	/// other delimiters draw as text.
 	#[must_use]
-	pub const fn math(mut self, math: bool) -> Self {
+	pub const fn math(mut self, math: Math) -> Self {
 		self.opts.math = math;
 		self
 	}
@@ -1247,9 +1247,9 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.defs = defs;
 	}
 
-	/// Sets whether math typesets (see [`MarkdownView::math`]) for the
-	/// next [`Self::set_source`].
-	pub const fn set_math(&mut self, math: bool) {
+	/// Sets the math typeset (see [`MarkdownView::math`]) for the next
+	/// [`Self::set_source`].
+	pub fn set_math(&mut self, math: Math) {
 		self.dirty |= self.opts.math != math;
 		self.opts.math = math;
 	}

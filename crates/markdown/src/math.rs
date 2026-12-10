@@ -1,9 +1,27 @@
 //! TeX math delimiters, following omp's shared delimiter grammar: inline and
 //! display spans (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) with pandoc's
 //! anti-currency rules, own-line display blocks, and bare `\begin{env}`
-//! math environments.
+//! math environments. [`Math::Strict`] reads dollars warily, for prose that
+//! mixes TeX with shell.
 
 use std::ops::Range;
+
+/// Which math a parse reads ([`crate::Options::math`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Math {
+	/// None: every delimiter is text, as in a Word document full of prices.
+	Off,
+	/// Every delimiter, `$` by pandoc's anti-currency rules ([`Self::span`]).
+	#[default]
+	On,
+	/// As [`Self::On`], but a `$` or `$$` span stands apart from the words
+	/// around it: no letter or digit before its opener, no whitespace inside
+	/// its delimiters (unless a `$$` span fills its line), no letter, digit,
+	/// `{` or `(` after its closer. A model thinking aloud writes shell beside
+	/// its TeX: `R=$HOME`, `${A}${B}`, `$(a)$(b)` and `kill $$ || echo $$`
+	/// stay text, `$x$`, `($\sum_i x_i$)` and `$k$-th` typeset.
+	Strict,
+}
 
 /// A math span found in inline text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,39 +34,117 @@ pub struct Span {
 	pub end:     usize,
 }
 
-/// The math span opened at `s[at..]`, if any.
-///
-/// The caller has already consumed backslash escapes before `at`, so an
-/// opener here is never escaped. `$` spans may not cross a line nor close
-/// inside a `{…}` group, the opener may not be followed by whitespace, the
-/// closer may not follow whitespace nor precede a digit (`$20 and $30` is
-/// prose); `$$` bodies must not be blank. A body containing a backtick is
-/// prose, not math.
-pub fn span_at(s: &str, at: usize) -> Option<Span> {
-	let b = s.as_bytes();
-	let (display, width, close) = match (b.get(at), b.get(at + 1)) {
-		(Some(b'$'), Some(b'$')) => (true, 2, None),
-		(Some(b'$'), _) => (false, 1, None),
-		(Some(b'\\'), Some(b'(')) => (false, 2, Some("\\)")),
-		(Some(b'\\'), Some(b'[')) => (true, 2, Some("\\]")),
-		_ => return None,
-	};
-	let start = at + width;
-	let close_at = match (width, close) {
-		(1, _) => dollar_closer(s, start)?,
-		(_, Some(closer)) => closer_at(s, closer, start)?,
-		_ => {
-			let close_at = closer_at(s, "$$", start)?;
-			if s[start..close_at].trim().is_empty() {
-				return None;
-			}
-			close_at
-		},
-	};
-	if s[start..close_at].contains('`') {
-		return None;
+impl Math {
+	/// The math span opened at `s[at..]`, if this reads one.
+	///
+	/// The caller has already consumed backslash escapes before `at`, so an
+	/// opener here is never escaped. `$` spans may not cross a line nor close
+	/// inside a `{…}` group, the opener may not be followed by whitespace,
+	/// the closer may not follow whitespace nor precede a digit (`$20 and $30`
+	/// is prose); `$$` bodies must not be blank. A body containing a backtick
+	/// is prose, not math. [`Self::Strict`] adds its rules to the dollars'.
+	pub fn span(self, s: &str, at: usize) -> Option<Span> {
+		if self == Self::Off {
+			return None;
+		}
+		let b = s.as_bytes();
+		let (display, width, close) = match (b.get(at), b.get(at + 1)) {
+			(Some(b'$'), Some(b'$')) => (true, 2, None),
+			(Some(b'$'), _) => (false, 1, None),
+			(Some(b'\\'), Some(b'(')) => (false, 2, Some("\\)")),
+			(Some(b'\\'), Some(b'[')) => (true, 2, Some("\\]")),
+			_ => return None,
+		};
+		let strict = self == Self::Strict && close.is_none();
+		if strict && at > 0 && b[at - 1].is_ascii_alphanumeric() {
+			return None;
+		}
+		let start = at + width;
+		let close_at = match (width, close) {
+			(1, _) => self.dollar_closer(s, start)?,
+			(_, Some(closer)) => closer_at(s, closer, start)?,
+			_ => {
+				let close_at = closer_at(s, "$$", start)?;
+				let body = &s[start..close_at];
+				let end = close_at + 2;
+				let apart = !strict
+					|| self.closes_before(b.get(end).copied())
+						&& (body.trim_ascii().len() == body.len() || alone(s, at, end));
+				if body.trim().is_empty() || !apart {
+					return None;
+				}
+				close_at
+			},
+		};
+		if s[start..close_at].contains('`') {
+			return None;
+		}
+		Some(Span { display, body: start..close_at, end: close_at + width })
 	}
-	Some(Span { display, body: start..close_at, end: close_at + width })
+
+	/// Offset of the `$` closing an inline span whose body starts at `from`.
+	///
+	/// A `$` inside an open `{…}` group belongs to the body, as `MathJax`
+	/// scans it: `$\colorbox{yellow}{$x$}$` is one span whose `\colorbox`
+	/// text switches back to math.
+	fn dollar_closer(self, s: &str, from: usize) -> Option<usize> {
+		let b = s.as_bytes();
+		if matches!(b.get(from), None | Some(b' ' | b'\t' | b'\n' | b'$')) {
+			return None;
+		}
+		let mut depth = 0usize;
+		let mut i = from;
+		while i < b.len() {
+			match b[i] {
+				b'\\' => i += 1,
+				b'\n' => return None,
+				b'{' => depth += 1,
+				b'}' => depth = depth.saturating_sub(1),
+				b'$' if depth > 0 => {},
+				b'$' => {
+					if matches!(b[i - 1], b' ' | b'\t') {
+						return None;
+					}
+					if self.closes_before(b.get(i + 1).copied()) {
+						return (!s[from..i].trim().is_empty()).then_some(i);
+					}
+					// Strictly, a `$` opening a word is shell's next variable:
+					// the text is shell, and no later `$` closes.
+					if self == Self::Strict {
+						return None;
+					}
+				},
+				_ => {},
+			}
+			i += 1;
+		}
+		None
+	}
+
+	/// Whether a closing `$` may precede `next`: never a digit (`$5 and $6`
+	/// is prose), and strictly no letter, `{` or `(` either (shell's `$HOME`,
+	/// `${x}`, `$(cmd)` opening right after).
+	fn closes_before(self, next: Option<u8>) -> bool {
+		next.is_none_or(|c| match self {
+			Self::Strict => !c.is_ascii_alphanumeric() && !matches!(c, b'{' | b'('),
+			Self::On | Self::Off => !c.is_ascii_digit(),
+		})
+	}
+}
+
+/// Whether `s[at..end]` fills its lines: only spaces and tabs before it on
+/// its first line and after it on its last.
+fn alone(s: &str, at: usize, end: usize) -> bool {
+	let blank = |c: &u8| matches!(c, b' ' | b'\t');
+	s.as_bytes()[..at]
+		.iter()
+		.rev()
+		.take_while(|&&c| c != b'\n')
+		.all(blank)
+		&& s.as_bytes()[end..]
+			.iter()
+			.take_while(|&&c| c != b'\n')
+			.all(blank)
 }
 
 /// Offset of the first `closer` at or after `from` that an odd run of
@@ -65,40 +161,6 @@ fn closer_at(s: &str, closer: &str, from: usize) -> Option<usize> {
 				.count()
 				.is_multiple_of(2)
 		})
-}
-
-/// Offset of the `$` closing an inline span whose body starts at `from`.
-///
-/// A `$` inside an open `{…}` group belongs to the body, as `MathJax` scans it:
-/// `$\colorbox{yellow}{$x$}$` is one span whose `\colorbox` text switches
-/// back to math.
-fn dollar_closer(s: &str, from: usize) -> Option<usize> {
-	let b = s.as_bytes();
-	if matches!(b.get(from), None | Some(b' ' | b'\t' | b'\n' | b'$')) {
-		return None;
-	}
-	let mut depth = 0usize;
-	let mut i = from;
-	while i < b.len() {
-		match b[i] {
-			b'\\' => i += 1,
-			b'\n' => return None,
-			b'{' => depth += 1,
-			b'}' => depth = depth.saturating_sub(1),
-			b'$' if depth > 0 => {},
-			b'$' => {
-				if matches!(b[i - 1], b' ' | b'\t') {
-					return None;
-				}
-				if !b.get(i + 1).is_some_and(u8::is_ascii_digit) {
-					return (!s[from..i].trim().is_empty()).then_some(i);
-				}
-			},
-			_ => {},
-		}
-		i += 1;
-	}
-	None
 }
 
 /// Delimiter lines of an own-line display block.

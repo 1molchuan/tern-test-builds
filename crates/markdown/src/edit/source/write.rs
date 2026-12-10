@@ -15,7 +15,7 @@ use std::{fmt::Write as _, ops::Range, sync::Arc};
 
 use super::Style;
 use crate::{
-	Align,
+	Align, Math,
 	edit::model::{
 		Attrs, Fence, Fragment, Mark, MarkAttrs, MarkSet, MarkType, Node, NodeType, Slice,
 	},
@@ -966,7 +966,9 @@ impl<'a> Writer<'a> {
 					.is_some_and(|c| c.is_ascii_digit());
 				let dollar = format!("${tex}$");
 				let fits = !next_digit
-					&& crate::math::span_at(&dollar, 0).is_some_and(|s| s.end == dollar.len());
+					&& Math::On
+						.span(&dollar, 0)
+						.is_some_and(|s| s.end == dollar.len());
 				if fits {
 					self.put_wrapped(&dollar);
 				} else {

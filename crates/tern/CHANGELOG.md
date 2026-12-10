@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
+
 ## 0.9.51
 
 ### Changed

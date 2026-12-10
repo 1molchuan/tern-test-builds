@@ -1,4 +1,4 @@
-use stencil_markdown::{Block, Options};
+use stencil_markdown::{Block, Math, Options};
 
 use super::{DocxError, parse};
 
@@ -96,7 +96,7 @@ fn the_report_reads_as_markdown_with_its_picture() {
 	assert!(picture.starts_with(b"\x89PNG\r\n\x1a\n"));
 	// What the renderer makes of it: the structure Word showed.
 	let doc =
-		stencil_markdown::parse(&docx.markdown, &Options { math: false, ..Options::default() });
+		stencil_markdown::parse(&docx.markdown, &Options { math: Math::Off, ..Options::default() });
 	let kinds: Vec<&str> = doc
 		.blocks
 		.iter()
@@ -131,7 +131,7 @@ fn text_that_looks_like_markdown_stays_text() {
 	let body = [p("# not a heading"), p("1. not a list"), p("*stars* and _under_ [x](y) &lt;b&gt;")]
 		.concat();
 	let md = markdown(&body, &[]);
-	let doc = stencil_markdown::parse(&md, &Options { math: false, ..Options::default() });
+	let doc = stencil_markdown::parse(&md, &Options { math: Math::Off, ..Options::default() });
 	assert_eq!(doc.blocks.len(), 3);
 	assert!(doc.blocks.iter().all(|b| matches!(b, Block::Paragraph(_))), "{md}");
 	assert_eq!(

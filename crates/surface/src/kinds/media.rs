@@ -48,6 +48,7 @@ use stencil_diagram_view::figure::{self, Palette, PaletteVars};
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
+use stencil_markdown::Math;
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
 use stencil_media::{Look, Options as SvgOptions, Svg as MediaSvg, SvgFonts};
@@ -171,7 +172,7 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			s.view = Some(md::mount_view(cx.ui, el, md::Content {
 				source:      &source,
 				streaming:   false,
-				math:        true,
+				math:        Math::On,
 				marks:       md::Marks::default(),
 				mark_hosts:  Rc::default(),
 				definitions: Rc::default(),

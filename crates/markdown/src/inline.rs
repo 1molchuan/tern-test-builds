@@ -16,12 +16,12 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use stencil_color::Rgba8;
 
 use crate::{
-	ImageSize, Inline, MAX_DEPTH, Options,
+	ImageSize, Inline, MAX_DEPTH, Math, Options,
 	content::{Content, TextRuns},
 	entity, is_artifact_path,
 	link::{self, Refs, Target},
 	map::{AtomKind, Marks, RunKind},
-	math, tag,
+	tag,
 };
 
 /// Parses a leaf's inline content as `opts` say (trailing spaces, line
@@ -522,7 +522,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// A math span at `pos`, emitted; `None` when there is none or the
 	/// options read no math.
 	fn math(&mut self, pos: usize) -> Option<usize> {
-		if !self.opts.math {
+		if self.opts.math == Math::Off {
 			return None;
 		}
 		let far_closer = match self.s.as_bytes().get(pos..pos + 2) {
@@ -536,7 +536,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		{
 			return None;
 		}
-		let span = math::span_at(self.s, pos)?;
+		let span = self.opts.math.span(self.s, pos)?;
 		let tex = self.content.cow(span.body);
 		let node = Entry::Node(Inline::Math { tex, display: span.display });
 		Some(self.emit(pos, span.end, node, Hint::Atom(AtomKind::Math)))

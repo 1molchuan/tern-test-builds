@@ -24,7 +24,7 @@ mod tests;
 use std::{ops::Range, sync::Arc};
 
 use crate::{
-	Align, CalloutKind, TagKind,
+	Align, CalloutKind, Math, TagKind,
 	edit::{
 		commands::{Cx, core},
 		model::{
@@ -1246,7 +1246,7 @@ fn find_close_tag(text: &str) -> Option<RuleMatch> {
 }
 
 /// `$x$` closing the text: an inline math span as this crate's parser reads
-/// it ([`crate::math::span_at`]: no space inside the delimiters, no
+/// it ([`Math::span`]: no space inside the delimiters, no
 /// backtick, not escaped, not part of `$$`), scanning the text the way the
 /// parser does so an earlier span's closer never opens this one. Group 1
 /// is the TeX.
@@ -1259,7 +1259,7 @@ fn find_inline_math(text: &str) -> Option<RuleMatch> {
 	while i < b.len() {
 		match b[i] {
 			b'\\' => i += 2,
-			b'$' => match crate::math::span_at(text, i) {
+			b'$' => match Math::On.span(text, i) {
 				Some(span) if span.end == text.len() && !span.display => {
 					let tex = text[span.body].to_owned();
 					return Some(RuleMatch {

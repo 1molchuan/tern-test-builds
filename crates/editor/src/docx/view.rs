@@ -176,7 +176,10 @@ impl DocxView {
 		let md = ui.create(stencil_ui::Tag::Div);
 		ui.add_class(md, "md");
 		ui.append(self.col, md);
-		let opts = stencil_markdown::Options { math: false, ..stencil_markdown::Options::default() };
+		let opts = stencil_markdown::Options {
+			math: stencil_markdown::Math::Off,
+			..stencil_markdown::Options::default()
+		};
 		let doc = stencil_markdown::parse(&docx.markdown, &opts);
 		let hooks = self.hooks();
 		let built = Builder::new(ui, &hooks, &mut self.highlights)

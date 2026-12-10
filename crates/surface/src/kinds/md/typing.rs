@@ -17,6 +17,8 @@
 
 use std::ops::Range;
 
+use stencil_markdown::Math;
+
 /// Time between steps (ms).
 const STEP_MS: f64 = 1000.0 / 30.0;
 /// Fewest graphemes a step shows.
@@ -87,9 +89,9 @@ impl Typing {
 	}
 
 	/// Shows more of `source` when a step is due at `now` ([`Self::due`]),
-	/// the cut [`settle`]d (`math`: the source typesets math). Returns
+	/// the cut [`settle`]d (`math`: the math the source typesets). Returns
 	/// whether more shows.
-	pub fn step(&mut self, source: &str, now: f64, math: bool) -> bool {
+	pub fn step(&mut self, source: &str, now: f64, math: Math) -> bool {
 		if !self.ready(now) {
 			return false;
 		}
@@ -120,9 +122,9 @@ impl Typing {
 /// `cut` (a byte offset into `source`, on a character boundary) moved on
 /// past what a cut there draws otherwise than the text will, once that
 /// arrived: to the end of a link or image destination, of a math span
-/// (`math`: the source typesets math) or of a table row (the delimiter
+/// (`math`: the math the source typesets) or of a table row (the delimiter
 /// row's, under the header).
-fn settle(source: &str, mut cut: usize, math: bool) -> usize {
+fn settle(source: &str, mut cut: usize, math: Math) -> usize {
 	loop {
 		match row_end(source, cut).or_else(|| inline_end(source, cut, math)) {
 			Some(end) if end > cut => cut = end,
@@ -133,7 +135,7 @@ fn settle(source: &str, mut cut: usize, math: bool) -> usize {
 
 /// The end of the link destination or math span `cut` is in, within its
 /// paragraph (a span cannot cross a blank line).
-fn inline_end(source: &str, cut: usize, math: bool) -> Option<usize> {
+fn inline_end(source: &str, cut: usize, math: Math) -> Option<usize> {
 	let start = source[..cut].rfind("\n\n").map_or(0, |at| at + 2);
 	let end = source[cut..]
 		.find("\n\n")
@@ -141,8 +143,7 @@ fn inline_end(source: &str, cut: usize, math: bool) -> Option<usize> {
 	let text = &source[start..end];
 	let code = Code::of(text);
 	let at = cut - start;
-	let found =
-		link_end(text, at, &code).or_else(|| math.then(|| math_end(text, at, &code)).flatten())?;
+	let found = link_end(text, at, &code).or_else(|| math_end(text, at, &code, math))?;
 	Some(start + found)
 }
 
@@ -204,9 +205,12 @@ fn label_start(b: &[u8], close: usize) -> Option<usize> {
 	None
 }
 
-/// The end of the math span `cut` is in ([`stencil_markdown::math_span`]),
+/// The end of the math span `math` reads that `cut` is in ([`Math::span`]),
 /// once it closed: until then its TeX draws as raw text.
-fn math_end(text: &str, cut: usize, code: &Code) -> Option<usize> {
+fn math_end(text: &str, cut: usize, code: &Code, math: Math) -> Option<usize> {
+	if math == Math::Off {
+		return None;
+	}
 	let b = text.as_bytes();
 	let mut from = cut;
 	let mut tries = 0;
@@ -223,7 +227,7 @@ fn math_end(text: &str, cut: usize, code: &Code) -> Option<usize> {
 		if escaped(b, at) || !code.prose(at) {
 			continue;
 		}
-		if let Some(span) = stencil_markdown::math_span(text, at)
+		if let Some(span) = math.span(text, at)
 			&& span.end > cut
 		{
 			return Some(span.end);
@@ -384,7 +388,7 @@ mod tests {
 		typing.retarget(0, text.len(), 0.0);
 		(0..frames)
 			.map(|k| {
-				typing.step(text, f64::from(k) * every, true);
+				typing.step(text, f64::from(k) * every, Math::On);
 				text[..typing.shown()].to_owned()
 			})
 			.collect()
@@ -434,7 +438,7 @@ mod tests {
 		let text = format!("{family}é漢字{family}{family}");
 		let mut typing = Typing::new(0, 0.0);
 		typing.retarget(0, text.len(), 0.0);
-		assert!(typing.step(&text, 0.0, true));
+		assert!(typing.step(&text, 0.0, Math::On));
 		// Three clusters: the family whole, é and 漢.
 		assert_eq!(&text[..typing.shown()], format!("{family}é漢"));
 	}
@@ -443,14 +447,14 @@ mod tests {
 	fn retargeting_drops_what_no_longer_reads_as_shown_and_a_lull_shows_at_once() {
 		let mut typing = Typing::new(0, 0.0);
 		typing.retarget(0, 4, 0.0);
-		assert!(typing.step("see)", 0.0, true));
-		typing.step("see)", 100.0, true);
+		assert!(typing.step("see)", 0.0, Math::On));
+		typing.step("see)", 100.0, Math::On);
 		assert_eq!((typing.shown(), typing.due()), (4, None), "caught up, nothing due");
 		// The closer it showed was rewritten: what still matches stays.
 		typing.retarget(3, 6, 500.0);
 		assert_eq!(typing.shown(), 3);
-		assert!(!typing.step("seeab)", 490.0, true), "nothing is due before the text came");
-		assert!(typing.step("seeab)", 500.0, true), "text after a lull shows on its frame");
+		assert!(!typing.step("seeab)", 490.0, Math::On), "nothing is due before the text came");
+		assert!(typing.step("seeab)", 500.0, Math::On), "text after a lull shows on its frame");
 		assert_eq!(typing.shown(), 6);
 	}
 
@@ -458,25 +462,27 @@ mod tests {
 	fn a_cut_in_a_link_or_image_destination_shows_it_whole() {
 		let text = "See [the docs](https://x.io/a_(b)) and ![img](p.png) now";
 		for cut in [text.find("(https").expect("dest"), text.find("x.io").expect("in dest")] {
-			assert_eq!(&text[..settle(text, cut, true)], "See [the docs](https://x.io/a_(b))");
+			assert_eq!(&text[..settle(text, cut, Math::On)], "See [the docs](https://x.io/a_(b))");
 		}
 		let cut = text.find(".png").expect("in image");
 		assert_eq!(
-			&text[..settle(text, cut, true)],
+			&text[..settle(text, cut, Math::On)],
 			"See [the docs](https://x.io/a_(b)) and ![img](p.png)"
 		);
 		// Still arriving, or no link at all: the cut stays.
 		let open = "See [the docs](https://x.io/a";
-		assert_eq!(settle(open, open.len() - 3, true), open.len() - 3);
+		assert_eq!(settle(open, open.len() - 3, Math::On), open.len() - 3);
 		for text in ["a `[x](y.z)` code span", "an escaped \\[x](y.z) label", "a title [x](y \"t\")"]
 		{
 			let cut = text.find('y').expect("y") + 1;
-			assert_eq!(settle(text, cut, true), cut, "{text}");
+			assert_eq!(settle(text, cut, Math::On), cut, "{text}");
 		}
 	}
 
 	#[test]
 	fn a_cut_in_a_math_span_shows_it_whole_unless_math_is_off() {
+		let shell = "R=$HOME/a=$HOME";
+		assert_eq!(settle(shell, 4, Math::Strict), 4, "a thought's shell is no formula");
 		let text = "Then $x^2 + y^2$ and $$\\frac{a}{b}$$ and \\(z\\) cost $5 and $6.";
 		for (inside, whole) in [
 			("^2 +", "Then $x^2 + y^2$"),
@@ -484,18 +490,19 @@ mod tests {
 			("z\\)", "Then $x^2 + y^2$ and $$\\frac{a}{b}$$ and \\(z\\)"),
 		] {
 			let cut = text.find(inside).expect("in the text");
-			assert_eq!(&text[..settle(text, cut, true)], whole);
-			assert_eq!(settle(text, cut, false), cut, "a thought's dollars are text");
+			assert_eq!(&text[..settle(text, cut, Math::On)], whole);
+			assert_eq!(&text[..settle(text, cut, Math::Strict)], whole, "as a thought's");
+			assert_eq!(settle(text, cut, Math::Off), cut, "no math, no formula");
 		}
 		let price = text.find("5 and").expect("price");
-		assert_eq!(settle(text, price, true), price, "a price is no formula");
+		assert_eq!(settle(text, price, Math::On), price, "a price is no formula");
 	}
 
 	#[test]
 	fn a_cut_in_a_table_shows_its_row_whole() {
 		let text = "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4\n";
 		let at = |s: &str| text.find(s).expect("in the table");
-		let shown = |cut: usize| &text[..settle(text, cut, true)];
+		let shown = |cut: usize| &text[..settle(text, cut, Math::On)];
 		assert_eq!(
 			shown(at("a |")),
 			"Intro\n\n| a | b |\n| - | - |\n",
@@ -506,9 +513,9 @@ mod tests {
 		assert_eq!(shown(at("3 |")), text, "a row ends with its newline");
 		// A row still arriving, prose with a pipe, and a line start stay.
 		let open = "| a |\n| - |\n| 1 | 2";
-		assert_eq!(settle(open, open.len() - 2, true), open.len() - 2);
+		assert_eq!(settle(open, open.len() - 2, Math::On), open.len() - 2);
 		let prose = "a | b\nc | d\n";
-		assert_eq!(settle(prose, 2, true), 2);
-		assert_eq!(settle(text, at("| 1"), true), at("| 1"));
+		assert_eq!(settle(prose, 2, Math::On), 2);
+		assert_eq!(settle(text, at("| 1"), Math::On), at("| 1"));
 	}
 }

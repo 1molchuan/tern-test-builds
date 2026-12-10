@@ -53,7 +53,7 @@ use std::borrow::Cow;
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_kit::motion::{Frame, OUT, frames, timing};
-use stencil_markdown::{Block, Options};
+use stencil_markdown::{Block, Math, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, HasUi, Key, NodeId, Tag, Ui,
@@ -89,7 +89,7 @@ pub(super) fn line(src: &str) -> Line {
 	if title(src).is_some() {
 		return Line::Title;
 	}
-	let doc = stencil_markdown::parse(src, &Options { math: false, ..Options::default() });
+	let doc = stencil_markdown::parse(src, &Options { math: Math::Strict, ..Options::default() });
 	if matches!(doc.blocks.as_slice(), [Block::Paragraph(_)]) {
 		Line::Prose
 	} else {

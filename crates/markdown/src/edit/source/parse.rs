@@ -9,7 +9,7 @@ use std::{ops::Range, sync::Arc};
 
 use super::{Style, blank_line, line_end, line_start, next_line, prev_line};
 use crate::{
-	Block, BlockKind, BlockSpan, Cell, Definitions, Inline, Options, SourceMap,
+	Block, BlockKind, BlockSpan, Cell, Definitions, Inline, Math, Options, SourceMap,
 	edit::model::{Attrs, Fence, Fragment, Image, Mark, MarkSet, MarkType, Node, NodeType},
 	markup, parse_mapped,
 	tag::HtmlBlock,
@@ -22,7 +22,7 @@ pub const OPTIONS: Options = Options {
 	skip_title:      false,
 	trailing_spaces: true,
 	breaks:          false,
-	math:            true,
+	math:            Math::On,
 };
 
 /// A parsed document.
@@ -902,7 +902,7 @@ fn row_cells(row: &str) -> Vec<&str> {
 	let mut i = 0;
 	while i < end {
 		match b[i] {
-			b'$' | b'\\' if let Some(span) = crate::math::span_at(&t[..end], i) => i = span.end,
+			b'$' | b'\\' if let Some(span) = OPTIONS.math.span(&t[..end], i) => i = span.end,
 			b'\\' => i += 2,
 			b'|' => {
 				cells.push(t[start..i].trim_matches([' ', '\t']));

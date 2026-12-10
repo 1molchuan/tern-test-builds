@@ -6,7 +6,7 @@ use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_color::Rgba8;
 use stencil_markdown::{
-	Block, CalloutKind, Cell, HtmlToken, Inline, Length, ListItem, Options, html_tokens, parse,
+	Block, CalloutKind, Cell, HtmlToken, Inline, Length, ListItem, Math, Options, html_tokens, parse,
 };
 
 /// The blocks of `src`.
@@ -810,7 +810,7 @@ fn breaks_makes_every_line_ending_a_hard_break() {
 
 #[test]
 fn math_off_reads_its_delimiters_as_text() {
-	let opts = Options { math: false, ..Options::default() };
+	let opts = Options { math: Math::Off, ..Options::default() };
 	let shell = "($HOME), so a != b; R=$HOME is shared";
 	assert!(
 		inlines(shell)
@@ -837,6 +837,39 @@ fn math_off_reads_its_delimiters_as_text() {
 		panic!("one table")
 	};
 	assert_eq!(rows[0][..], [Cell::Inline(vec![text("$")]), Cell::Inline(vec![text("x")])]);
+}
+
+#[test]
+fn strict_math_reads_shell_as_text_and_tex_apart_from_words_as_math() {
+	let opts = Options { math: Math::Strict, ..Options::default() };
+	let strict = |src: &str| match &parse(src, &opts).blocks[..] {
+		[Block::Paragraph(p)] => flat(p),
+		other => panic!("{other:?}"),
+	};
+	for shell in [
+		"($HOME), so a != b; R=$HOME is shared",
+		"PATH=$HOME/bin:$PATH",
+		"echo \"$A$B\" > ${A}${B}.log",
+		"cd $(dirname $0)/$(basename $1)",
+		"grep ^a$|^b$ and kill $$ || echo $$",
+		"costs $5 and $10",
+	] {
+		assert_eq!(strict(shell), shell);
+	}
+	assert_eq!(
+		strict(r"let $x$ and ($\sum_i x_i$), the $k$-th of $n$."),
+		r"let <math false>x</math> and (<math false>\sum_i x_i</math>), the <math false>k</math>-th of <math false>n</math>."
+	);
+	assert_eq!(
+		strict(r"$\{a\}$ then ${n \choose k}$"),
+		r"<math false>\{a\}</math> then <math false>{n \choose k}</math>"
+	);
+	assert!(
+		matches!(&parse("$$ E = mc^2 $$", &opts).blocks[..], [Block::Math { tex }] if tex == " E = mc^2 "),
+		"a padded span filling its paragraph"
+	);
+	assert_eq!(strict("so\n$$ x = y $$\nhere"), "so\n<math true> x = y </math>\nhere");
+	assert_eq!(strict("so $$ x $$ here, $$y$$"), "so $$ x $$ here, <math true>y</math>");
 }
 
 #[test]

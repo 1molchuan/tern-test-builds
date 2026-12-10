@@ -44,11 +44,11 @@
 //! chat, else unfolds the item's thread.
 //!
 //! The body of a thought (an `md` right under a thought section,
-//! [`view::is_thought`]) reads no math: a model
-//! thinking aloud writes shell (`$HOME/…=$HOME`), not TeX, so its `$`s stay
-//! text ([`MarkdownView::math`]). It draws on a [`rail`]: its chunks are
-//! steps on a line, the newest open, the older folded to one line, a step
-//! said again in a row counted `×N`.
+//! [`view::is_thought`]) reads math strictly ([`Math::Strict`]): a model
+//! thinking aloud writes shell (`$HOME/…=$HOME`) beside its TeX, so only
+//! dollars standing apart from words typeset. It draws on a [`rail`]: its
+//! chunks are steps on a line, the newest open, the older folded to one line, a
+//! step said again in a row counted `×N`.
 //!
 //! File paths written in prose or as a whole code span (`src/a.rs:12`,
 //! `crates/x/y.rs:10-20`, `src/a.rs#L4`, the forms
@@ -96,7 +96,7 @@ use std::{
 use stencil_diagram_view::figure;
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
-use stencil_markdown::{Block, Definitions, Options};
+use stencil_markdown::{Block, Definitions, Math, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Document, Kind, Node};
 use stencil_termview::pathlink::{self, Found};
@@ -180,10 +180,10 @@ struct MdState<A: 'static> {
 	run_code: bool,
 	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
 	code:     run::CodeOpts,
-	/// Math typesets: the node is not a thought's body, whose `$`s stay text
-	/// and whose chunks draw on [`Self::rail`].
-	math:     bool,
-	/// A thought's rail, drawn while `math` is off.
+	/// The node is a thought's body: its math reads strictly ([`math_of`])
+	/// and its chunks draw on [`Self::rail`].
+	thought:  bool,
+	/// A thought's rail, drawn while `thought`.
 	rail:     rail::Rail,
 	/// `marks` drawn.
 	marks:    Marks,
@@ -200,7 +200,7 @@ impl<A: 'static> Default for MdState<A> {
 			stream:   false,
 			run_code: false,
 			code:     run::CodeOpts::default(),
-			math:     true,
+			thought:  false,
 			rail:     rail::Rail::default(),
 			marks:    Marks::default(),
 			defs:     Rc::default(),
@@ -214,8 +214,8 @@ pub(crate) struct Content<'a, A: 'static> {
 	pub source:      &'a str,
 	/// An unfinished streamed chunk.
 	pub streaming:   bool,
-	/// Math typesets ([`MarkdownView::math`]).
-	pub math:        bool,
+	/// The math typeset ([`MarkdownView::math`]).
+	pub math:        Math,
 	/// Source-backed inline marks.
 	pub marks:       Marks,
 	/// Collects the painted inline part hosts, even when a chunk is rebuilt.
@@ -431,7 +431,7 @@ impl<A: HasUi> SourceCopy for MdCopy<A> {
 			None => drawn.len(),
 		};
 		// Parsed as the chunks draw it: a whole parse maps as the chunks'.
-		let opts = Options { breaks: true, math: s.math, ..Options::default() };
+		let opts = Options { breaks: true, math: math_of(s.thought), ..Options::default() };
 		let (_, map) = stencil_markdown::parse_mapped(drawn, &opts, &Definitions::default());
 		let range = u32::try_from(start).ok()?..u32::try_from(end).ok()?;
 		let copied = map.copied(drawn, range);
@@ -451,12 +451,18 @@ pub(crate) fn pace_measurements<A: 'static>(
 	ui.pace_item_measurements(el, pace && run::in_main(doc, id));
 }
 
-/// Thought bodies read shell prose literally rather than typesetting math.
-fn reads_math(doc: &Document, node: &Node) -> bool {
-	!node
+/// Whether `node` is the body of a thought: right under a thought section.
+fn in_thought(doc: &Document, node: &Node) -> bool {
+	node
 		.parent()
 		.and_then(|p| doc.get(p))
 		.is_some_and(view::is_thought)
+}
+
+/// The math a body reads: a thought's strictly, as a model thinking aloud
+/// writes shell (`R=$HOME`) beside its TeX.
+const fn math_of(thought: bool) -> Math {
+	if thought { Math::Strict } else { Math::On }
 }
 
 /// Re-renders the chunks whose source, marks, definitions or streaming
@@ -466,7 +472,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let source = p.str("text").unwrap_or_default();
 	let stream = p.flag("stream");
 	let doc = cx.doc();
-	let math = reads_math(doc, node);
+	let thought = in_thought(doc, node);
 	let el = m.el;
 	if pass.first || pass.props {
 		pace_measurements(cx.ui, doc, node.id(), el, cx.st.transcript.paced && cx.env.visible);
@@ -524,15 +530,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		false
 	};
 	let old = changed.then_some(s.source.as_str());
-	let shown = typed(cx, node, old, source, stream, math, pass);
+	let shown = typed(cx, node, old, source, stream, math_of(thought), pass);
 	let drawn = &source[..shown];
 	if pass.first || shown != s.shown || (changed && s.source.get(..shown) != Some(drawn)) {
 		// A thought's rail steps by paragraph: the one being written is a
 		// chunk of its own before its line ends.
-		let parts: Vec<_> = if math {
-			stencil_markdown::chunks(drawn)
-		} else {
+		let parts: Vec<_> = if thought {
 			stencil_markdown::chunk_iter(drawn).eager().collect()
+		} else {
+			stencil_markdown::chunks(drawn)
 		};
 		// Runs follow their chunks: forgotten with the code they ran, moved
 		// with chunks the text before them moved (all at once, from the old
@@ -592,7 +598,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		|| s.stream != stream
 		|| s.run_code != run_code
 		|| s.code != code
-		|| s.math != math
+		|| s.thought != thought
 	{
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
@@ -601,7 +607,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.stream = stream;
 	s.run_code = run_code;
 	s.code = code;
-	s.math = math;
+	s.thought = thought;
 	if !pass.first
 		&& !pass.props
 		&& !stream
@@ -624,7 +630,7 @@ fn typed<A: HasUi>(
 	old: Option<&str>,
 	source: &str,
 	stream: bool,
-	math: bool,
+	math: Math,
 	pass: Pass,
 ) -> usize {
 	let id = node.id();
@@ -808,11 +814,11 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			chunk.dirty = true;
 		}
 		if chunk.view.is_none() || chunk.dirty {
-			(chunk.line, chunk.cut) = if s.math {
-				(rail::Line::default(), 0)
-			} else {
+			(chunk.line, chunk.cut) = if s.thought {
 				let line = rail::line(&chunk.src);
 				(line, rail::cut(&chunk.src, line))
+			} else {
+				(rail::Line::default(), 0)
 			};
 		}
 		let redraw = chunk.view.is_none() || chunk.dirty;
@@ -820,7 +826,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			chunk.view = Some(mount_view(cx.ui, el, Content {
 				source:      &rail::shown(&chunk.src, chunk.cut),
 				streaming:   live,
-				math:        s.math,
+				math:        math_of(s.thought),
 				marks:       Rc::clone(&s.marks),
 				mark_hosts:  Rc::clone(&chunk.hosts),
 				definitions: Rc::clone(&s.defs),
@@ -835,7 +841,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 		if chunk.dirty {
 			forget_hosts(cx.st, &chunk.hosts);
 			view.set_streaming(live);
-			view.set_math(s.math);
+			view.set_math(math_of(s.thought));
 			view.set_code_icons(s.code.icons);
 			view.set_definitions(Rc::clone(&s.defs));
 			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
@@ -854,10 +860,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			run::decorate(cx, id, chunk.start, live, fences, &s.code);
 		}
 	}
-	if s.math {
-		crate::view::place(cx.ui, el, &order);
-		s.rail.clear(cx.ui, el);
-	} else {
+	if s.thought {
 		let steps = rail::steps(
 			s.chunks
 				.iter()
@@ -882,6 +885,9 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				.unwrap_or_default(),
 			&mut st.rail_moves,
 		);
+	} else {
+		crate::view::place(cx.ui, el, &order);
+		s.rail.clear(cx.ui, el);
 	}
 }
 
@@ -902,7 +908,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		&& !s.stream
 		&& !s.rail.held()
 		&& s.run_code == cx.env.run_code
-		&& s.math == reads_math(cx.doc(), node)
+		&& s.thought == in_thought(cx.doc(), node)
 	{
 		return;
 	}
@@ -1032,7 +1038,7 @@ pub fn block_of<A: 'static>(ui: &Ui<A>, m: &Mounted, el: NodeId) -> Option<Markd
 		.inclusive_ancestors(el)
 		.find(|&n| ui.node(n).tag() == Some(Tag::Table))
 		.and_then(|table| {
-			let opts = Options { math: state.math, ..Options::default() };
+			let opts = Options { math: math_of(state.thought), ..Options::default() };
 			copied_table(ui, view.root, table, &chunk.src, opts, &state.defs)
 		});
 	let figure = stencil_diagram_view::figure::source_at(ui, el)

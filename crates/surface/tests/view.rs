@@ -218,22 +218,23 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 }
 
 #[test]
-fn a_thought_reads_dollars_as_shell_not_math() {
-	let shell = "($HOME), so a != b; R=$HOME is shared";
+fn a_thought_reads_shell_dollars_as_text_and_tex_apart_from_words_as_math() {
+	let text = "($HOME), so a != b; R=$HOME is shared by $n$ users";
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
 			{"id": "t", "k": "section", "p": {"role": "omp.thinking.live", "head": "Thinking…",
 				"collapsible": true, "collapsed": false}, "c": [
-				{"id": "reason", "k": "md", "p": {"text": shell, "stream": true}},
+				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
 			]},
-			{"id": "answer", "k": "md", "p": {"text": shell}},
+			{"id": "answer", "k": "md", "p": {"text": text}},
 		]},
 	]}]]));
 	pane.sync();
-	assert!(all(&pane, "[data-id='reason'] .math").is_empty(), "the thought typesets nothing");
-	assert_eq!(only_text(&pane, "[data-id='reason'] p"), shell);
-	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 1, "an answer still has math");
+	let math = all(&pane, "[data-id='reason'] .math");
+	assert_eq!(math, all(&pane, "[data-id='reason'] .math[data-tex='n']"), "only `$n$` typesets");
+	assert_eq!(math.len(), 1);
+	assert_eq!(all(&pane, "[data-id='answer'] .math").len(), 2, "an answer reads pandoc's rules");
 }
 
 #[test]
