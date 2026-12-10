@@ -364,7 +364,8 @@ impl Composer {
 	}
 
 	/// Moves the caret to line `dir`, or past the first/last line into the
-	/// prompt history.
+	/// prompt history, falling back to the text's start or end when history
+	/// does not step.
 	fn vertical(&mut self, dir: Dir) {
 		let text = self.text.as_str();
 		let at = self.at();
@@ -375,7 +376,13 @@ impl Composer {
 			Dir::Down => end == text.len(),
 		};
 		if edge {
-			self.browse_history(dir);
+			if !self.browse_history(dir) {
+				let to = match dir {
+					Dir::Up => 0,
+					Dir::Down => self.text.len(),
+				};
+				self.move_to(to);
+			}
 			return;
 		}
 		let col = len16(&text[start..at]);
@@ -391,14 +398,15 @@ impl Composer {
 	}
 
 	/// Steps through the prompt history; stepping past the newest entry
-	/// restores the unsent draft.
-	fn browse_history(&mut self, dir: Dir) {
+	/// restores the unsent draft. Returns whether history stepped.
+	fn browse_history(&mut self, dir: Dir) -> bool {
 		let Some(text) = self.browse.step(&self.history, &self.text, dir) else {
-			return;
+			return false;
 		};
 		self.text = text;
 		self.place(self.text.len());
 		self.changed();
+		true
 	}
 
 	/// Moves the caret to byte offset `to`, ending the typing burst.
@@ -450,6 +458,7 @@ impl Composer {
 		}
 		self.last_edit = merge.then_some(now);
 		self.redo.clear();
+		self.browse.reset();
 	}
 
 	/// Marks a change for the next render.
@@ -592,5 +601,44 @@ mod tests {
 		c.key(&key("up"));
 		assert_eq!(c.text, "one\ntwo");
 		assert_eq!(c.cursor, 3);
+	}
+
+	#[test]
+	fn down_on_last_line_moves_to_end_when_not_browsing_history() {
+		let mut c = Composer::new(history(&["old"]));
+		c.set("first line\nsecond line", Some(14));
+		c.key(&key("down"));
+		assert_eq!(c.text, "first line\nsecond line");
+		assert_eq!(c.cursor, len16("first line\nsecond line"));
+	}
+
+	#[test]
+	fn up_on_first_line_moves_to_start_when_history_cannot_step() {
+		let mut c = Composer::new(History::default());
+		c.set("first line\nsecond line", Some(5));
+		c.key(&key("up"));
+		assert_eq!(c.cursor, 0);
+
+		let mut c = Composer::new(history(&["oldest"]));
+		c.key(&key("up"));
+		assert_eq!(c.text, "oldest");
+		assert_eq!(c.cursor, 6);
+		c.key(&key("up"));
+		assert_eq!(c.text, "oldest");
+		assert_eq!(c.cursor, 0);
+	}
+
+	#[test]
+	fn editing_a_recalled_prompt_ends_history_browsing() {
+		let mut c = Composer::new(history(&["old"]));
+		typed(&mut c, "draft");
+		c.key(&key("up"));
+		assert_eq!(c.text, "old");
+		typed(&mut c, " edited");
+		c.key(&key("left"));
+		c.key(&key("left"));
+		c.key(&key("down"));
+		assert_eq!(c.text, "old edited");
+		assert_eq!(c.cursor, len16("old edited"));
 	}
 }
