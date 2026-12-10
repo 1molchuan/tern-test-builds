@@ -269,12 +269,40 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 	wire_resizer(ui, r.insp_resizer, id, ResizeTarget::Inspector);
 	wire_resizer(ui, r.drawer_resizer, id, ResizeTarget::Drawer);
 
-	// Mode segmented buttons in header
+	// Mode segmented icon buttons in header
 	for mode in [PrimaryMode::Linear, PrimaryMode::Graph, PrimaryMode::Pseudo, PrimaryMode::Hex] {
-		let btn = ui!(ui, r.mode_host =>
-			<button class="da-seg-btn" role="tab" data-mode={mode.code()}>{mode.label()}</button>
-		)
-		.root;
+		let (tip, aria) = match mode {
+			PrimaryMode::Linear => ("Linear disassembly  Space", "Linear disassembly"),
+			PrimaryMode::Graph => ("Control-flow graph  Space", "Control-flow graph"),
+			PrimaryMode::Pseudo => ("Pseudocode  F5", "Pseudocode"),
+			PrimaryMode::Hex => ("Hex view", "Hex view"),
+		};
+		let btn = match mode {
+			PrimaryMode::Linear => ui!(ui, r.mode_host =>
+				<button class="da-seg-btn da-seg-ic" role="tab" data-mode={mode.code()} title={tip} aria-label={aria}>
+					<i:align-left/>
+				</button>
+			)
+			.root,
+			PrimaryMode::Graph => ui!(ui, r.mode_host =>
+				<button class="da-seg-btn da-seg-ic" role="tab" data-mode={mode.code()} title={tip} aria-label={aria}>
+					<i:diagram/>
+				</button>
+			)
+			.root,
+			PrimaryMode::Pseudo => ui!(ui, r.mode_host =>
+				<button class="da-seg-btn da-seg-ic" role="tab" data-mode={mode.code()} title={tip} aria-label={aria}>
+					<i:braces/>
+				</button>
+			)
+			.root,
+			PrimaryMode::Hex => ui!(ui, r.mode_host =>
+				<button class="da-seg-btn da-seg-ic" role="tab" data-mode={mode.code()} title={tip} aria-label={aria}>
+					<i:binary/>
+				</button>
+			)
+			.root,
+		};
 		ui.on(btn, EventKind::Click, move |app: &mut Tern, _| set_mode(app, id, mode));
 	}
 

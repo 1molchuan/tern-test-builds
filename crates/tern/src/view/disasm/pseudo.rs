@@ -207,9 +207,11 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 
 	let controls = ui!(ui, head => <div class="da-pseudo-controls"/>).root;
 
-	// Compact segmented IL switcher only when the backend exposes multiple IL
-	// levels (e.g. Pseudocode / Microcode / P-Code / HLIL / MLIL / LLIL).
-	if view.meta.capabilities.il_levels.len() > 1 {
+	// Single microcode/IR icon toggle when the backend exposes lower IL levels
+	// (2 levels: 1-click toggle Pseudocode <-> Microcode/P-Code; >2 levels like
+	// Binary Ninja HLIL/MLIL/LLIL: opens a compact IL picker menu).
+	let il_levels = &view.meta.capabilities.il_levels;
+	if il_levels.len() > 1 {
 		let active_il = view
 			.pseudo
 			.func
@@ -217,40 +219,90 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 			.map(|f| f.il_level.as_str())
 			.filter(|s| !s.is_empty())
 			.or(block.il_level.as_deref())
-			.or_else(|| view.meta.capabilities.il_levels.first().map(String::as_str))
-			.unwrap_or("");
-
-		let seg = ui!(ui, controls =>
-			<div class="da-seg-sm" role="tablist" aria-label="Intermediate language"/>
+			.or_else(|| il_levels.first().map(String::as_str))
+			.unwrap_or("pseudocode");
+		let default_il = il_levels
+			.iter()
+			.find(|l| l.eq_ignore_ascii_case("pseudocode"))
+			.or_else(|| il_levels.first())
+			.cloned()
+			.unwrap_or_else(|| String::from("pseudocode"));
+		let alt_il = il_levels
+			.iter()
+			.find(|l| !l.eq_ignore_ascii_case(&default_il))
+			.cloned()
+			.unwrap_or_else(|| String::from("microcode"));
+		let is_micro = !active_il.eq_ignore_ascii_case(&default_il);
+		let active_label = format_il_label(active_il);
+		let alt_label = format_il_label(&alt_il);
+		let tip = if il_levels.len() == 2 {
+			if is_micro {
+				format!("Showing {active_label} — click for Pseudocode")
+			} else {
+				format!("Toggle {alt_label}")
+			}
+		} else {
+			format!("IR level: {active_label}")
+		};
+		let levels_cloned = il_levels.clone();
+		let active_owned = active_il.to_owned();
+		let il_btn = ui!(ui, controls =>
+			<button
+				class="btn sm quiet da-pane-act da-pane-toggle da-il-toggle"
+				class:on={is_micro}
+				aria-pressed={if is_micro { "true" } else { "false" }}
+				title={tip}
+				aria-label={format!("Toggle {alt_label}")}
+			>
+				<i:cpu/>
+			</button>
 		)
 		.root;
-
-		for level in &view.meta.capabilities.il_levels {
-			let is_on = level.eq_ignore_ascii_case(active_il);
-			let label = format_il_label(level);
-			let lvl_owned = level.clone();
-			let seg_btn = ui!(ui, seg =>
-				<button
-					class="da-seg-sm-btn"
-					class:on={is_on}
-					role="tab"
-					aria-selected={if is_on { "true" } else { "false" }}
-					title={format!("Switch to {label}")}
-				>{label}</button>
-			)
-			.root;
-			ui.on(seg_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		if levels_cloned.len() == 2 {
+			let next_lvl = if is_micro { default_il } else { alt_il };
+			ui.on(il_btn, EventKind::Click, move |app: &mut Tern, ev| {
 				ev.stop();
 				if let Some(pane) = app.session.pane_mut(id)
 					&& let Some(b) = pane.disasm_mut()
 				{
-					b.il_level = Some(lvl_owned.clone());
+					b.il_level = Some(next_lvl.clone());
 				}
 				let fea = active_func_ea(app, id).unwrap_or(target_fea);
 				if fea != 0 {
-					super::request_decompile(app, id, fea, Some(lvl_owned.clone()));
+					super::request_decompile(app, id, fea, Some(next_lvl.clone()));
 					app.render();
 				}
+			});
+		} else {
+			ui.on(il_btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+				if ev.button != PointerButton::Primary {
+					return;
+				}
+				ev.stop();
+				ev.prevent();
+				let rect = app.ui.rect(il_btn);
+				let items: Vec<MenuItem<Tern>> = levels_cloned
+					.iter()
+					.map(|lvl| {
+						let is_cur = lvl.eq_ignore_ascii_case(&active_owned);
+						let lvl_c = lvl.clone();
+						MenuItem::new(format_il_label(lvl))
+							.checked(is_cur)
+							.on_click(move |app: &mut Tern| {
+								if let Some(pane) = app.session.pane_mut(id)
+									&& let Some(b) = pane.disasm_mut()
+								{
+									b.il_level = Some(lvl_c.clone());
+								}
+								let fea = active_func_ea(app, id).unwrap_or(target_fea);
+								if fea != 0 {
+									super::request_decompile(app, id, fea, Some(lvl_c.clone()));
+									app.render();
+								}
+							})
+					})
+					.collect();
+				crate::view::menus::open_at(app, rect.x, rect.y + rect.h + 2.0, items);
 			});
 		}
 	}

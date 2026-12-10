@@ -394,6 +394,14 @@
 			background: var(--l1);
 			color: var(--t1);
 		}
+		&.da-seg-ic {
+			width: 28px;
+			padding: 0;
+			.ico {
+				width: 13px;
+				height: 13px;
+			}
+		}
 	}
 	> button:not(:first-of-type),
 	> .da-seg-btn:not(:first-of-type) {
@@ -1631,7 +1639,6 @@
 	&.is-selected,
 	&.is-cur {
 		background: var(--da-row-cur);
-		box-shadow: inset 2px 0 0 var(--accent);
 	}
 	&.is-patched {
 		background: rgb(from var(--warn) r g b / 8%);
@@ -1664,7 +1671,6 @@
 
 .da-lin-row.is-selected {
 	background: var(--da-row-cur);
-	box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .da-addr {
@@ -2187,7 +2193,7 @@
 		background: var(--da-row-cur);
 	}
 	&.is-active {
-		box-shadow: inset 2px 0 0 var(--accent);
+		background: var(--da-row-cur);
 	}
 }
 
