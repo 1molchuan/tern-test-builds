@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Live tangents**: omp's `/tan` tangents show as a card at the end of the chat while they run (the call in flight, or the last lines they think or write), then with their report in full; click a card's header to message the tangent from the composer
 - Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
 
 #### Files & viewer
