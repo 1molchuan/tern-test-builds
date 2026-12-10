@@ -963,7 +963,6 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	text-box: trim-both cap alphabetic;
 }
 
 .da-pane-spacer {
@@ -1216,10 +1215,8 @@
 	&.is-target,
 	&.is-link {
 		text-decoration: underline;
-		text-decoration-color: rgb(from currentColor r g b / 35%);
-		text-underline-offset: 2px;
 		&:hover {
-			text-decoration-color: currentColor;
+			color: var(--accent);
 		}
 	}
 	&.is-hl {

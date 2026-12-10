@@ -207,16 +207,6 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 				title="Toggle local variable declarations"
 			>{"Decls"}</button>
 			<button
-				ref=copy_cmts_btn
-				class="btn sm quiet da-pane-act"
-				title="Copy pseudocode comments to disassembly"
-			>{"Copy Cmts"}</button>
-			<button
-				ref=reset_btn
-				class="btn sm quiet da-pane-act"
-				title="Reset decompiler state and re-decompile"
-			>{"Reset"}</button>
-			<button
 				ref=refresh_btn
 				class="btn sm quiet da-pseudo-refresh"
 				title="Refresh decompilation bypassing cache"
@@ -235,24 +225,27 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 				class="btn sm quiet da-pane-act"
 				class:hidden={!in_split}
 				title="Maximize Pseudocode view"
-			>{"Maximize"}</button>
+				aria-label="Maximize Pseudocode view"
+			>{"⤢"}</button>
 			<button
 				ref=swap_btn
 				class="btn sm quiet da-pane-act"
 				class:hidden={!in_split}
 				title="Swap split panes"
-			>{"Swap ⇄"}</button>
+				aria-label="Swap split panes"
+			>{"⇄"}</button>
 			<button
 				ref=close_btn
 				class="btn sm quiet da-pane-act"
 				class:hidden={!in_split}
 				title="Close split view"
-			>{"Close ×"}</button>
+				aria-label="Close split view"
+			>{"×"}</button>
 		</div>
 	);
 
-	ui.set_attr(r.copy_cmts_btn, "disabled", !has_func);
-	ui.set_attr(r.reset_btn, "disabled", !has_func);
+	let _ = has_func;
+	let _ = target_fea;
 	ui.on(r.casts_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::toggle_hide_casts(app, id);
@@ -260,31 +253,6 @@ fn render_header(ui: &mut Ui<Tern>, head: NodeId, view: &DisasmView, block: &Dis
 	ui.on(r.decls_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::toggle_collapse_decls(app, id);
-	});
-	ui.on(r.copy_cmts_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		let fea = active_func_ea(app, id).unwrap_or(target_fea);
-		if fea != 0 {
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::CopyPseudoComments { func_ea: fea },
-				PendingKind::Mutation,
-			);
-		}
-	});
-	ui.on(r.reset_btn, EventKind::Click, move |app: &mut Tern, ev| {
-		ev.stop();
-		let fea = active_func_ea(app, id).unwrap_or(target_fea);
-		if fea != 0 {
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::ResetDecompiler { func_ea: fea },
-				PendingKind::Mutation,
-			);
-			super::request_decompile_current(app, id, true);
-		}
 	});
 	ui.on(r.refresh_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
