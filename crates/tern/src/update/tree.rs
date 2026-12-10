@@ -207,6 +207,10 @@ pub fn reconstruct(
 				} else {
 					LinkTo::File
 				};
+				// Windows keeps a symlink's target as written and resolves it
+				// only by `\`; archives separate with `/`.
+				#[cfg(windows)]
+				let target = &target.replace('/', "\\");
 				stencil_sys::fs::symlink(target, &dest, to)
 					.map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
