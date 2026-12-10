@@ -405,8 +405,13 @@ pub fn option_list(
 					span
 				});
 			}
+			// chosen: a radio fills with its dot, a checkbox with a check (as
+			// omp's ask)
 			if c.checked {
-				item = item.icon("check").tone("success");
+				item = item.tone("success");
+				if c.role == "omp.ask.check" {
+					item = item.icon("check");
+				}
 			} else if let Some(icon) = c.icon {
 				item = item.icon(icon);
 			}

@@ -45,11 +45,12 @@
 		}
 	}
 	/* lists: the palette's rows (the theme's palette.css .ck-item), roomy and rounded, the selection a
-	   neutral fill with the brand-gradient edge (list.css draws it) */
+	   neutral fill with the brand-gradient edge (list.css draws it); the ask's option rows keep their
+	   own gutter for the radio (`omp.ask.options` below) */
 	.sf-list:not(.virtual) {
 		--sf-row: 32px;
 	}
-	.sf-ov-card .sf-list .sf-item {
+	.sf-ov-card .sf-list:where(:not([data-role='omp.ask.options'])) .sf-item {
 		gap: 10px;
 		padding: 0 10px;
 		border-radius: 8px;
@@ -2662,6 +2663,11 @@
 			/* no transition: a choice made with a key lands on its frame, and the ring never
 			   trails the highlight down the list */
 		}
+		/* a row with an icon of its own (a sign-in method) shows the icon in the mark's place,
+		   without the ring; a chosen row's check still fills it */
+		&:where(:not([data-tone]):has(> .sf-item-ic:not(.sf-hidden)))::before {
+			content: none;
+		}
 		&:hover {
 			background-color: color-mix(in srgb, var(--l1) 60%, transparent);
 		}
@@ -2706,7 +2712,7 @@
 			top: calc(var(--ask-row-y) + (var(--ask-line) - var(--ask-mark)) / 2);
 			width: var(--ask-mark);
 			height: var(--ask-mark);
-			color: #fff;
+			color: var(--t2);
 			.ico {
 				width: 12px;
 				height: 12px;
