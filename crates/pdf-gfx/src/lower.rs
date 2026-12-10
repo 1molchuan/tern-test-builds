@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use stencil_color::Rgba;
 use stencil_gfx::{
-	AlphaInterpolation, BlendMode, DeferredRaster, Gradient, GradientColorSpace, GradientGeometry,
-	Layer, Mesh, MeshVertex, Paint, PreparedStroke, Radii, Scene, Spread, Stop, prepare_stroke,
-	stretch,
+	AlphaInterpolation, BackdropScope, BlendMode, DeferredRaster, Gradient, GradientColorSpace,
+	GradientGeometry, Layer, Mesh, MeshVertex, Paint, PreparedStroke, Radii, Scene, Spread, Stop,
+	prepare_stroke, stretch,
 };
 use stencil_hash::HashSet;
 use stencil_math::{Affine2, Rect, Size, Vec2};
@@ -176,6 +176,7 @@ pub fn emit_cmds(cmds: &[DrawCmd], scene: &mut Scene, base_transform: Affine2) {
 				let mut layer = Layer::new(bounds.transform(&base_transform));
 				layer.opacity = *opacity;
 				layer.blend = *blend;
+				layer.backdrop_scope = BackdropScope::Isolate;
 				scene.push_layer(layer);
 			},
 			DrawCmd::PopLayer => {
@@ -1024,7 +1025,7 @@ impl<'a> Lowerer<'a> {
 		if tile_lowerer.cmds.is_empty() {
 			return;
 		}
-		if tile_lowerer.has_blend {
+		if tile_lowerer.has_blend || blend != BlendMode::Normal {
 			self.has_blend = true;
 		}
 
@@ -1645,15 +1646,17 @@ const fn default_annotation_color(subtype: AnnotationType) -> Rgba {
 }
 
 /// Estimates retained heap memory used by `cmds`, deduplicating shared
-/// image/sublist pointers.
+/// path, image, and sublist allocations.
 fn estimate_cmds_bytes(cmds: &[DrawCmd]) -> usize {
+	let mut seen_paths = HashSet::default();
 	let mut seen_images = HashSet::default();
 	let mut seen_lists = HashSet::default();
-	estimate_cmds_inner(cmds, &mut seen_images, &mut seen_lists)
+	estimate_cmds_inner(cmds, &mut seen_paths, &mut seen_images, &mut seen_lists)
 }
 
 fn estimate_cmds_inner(
 	cmds: &[DrawCmd],
+	seen_paths: &mut HashSet<u64>,
 	seen_images: &mut HashSet<usize>,
 	seen_lists: &mut HashSet<usize>,
 ) -> usize {
@@ -1661,12 +1664,16 @@ fn estimate_cmds_inner(
 	for cmd in cmds {
 		match cmd {
 			DrawCmd::FillPath { path, paint, .. } => {
-				total += std::mem::size_of_val(path.segs());
+				if seen_paths.insert(path.id()) {
+					total += std::mem::size_of_val(path.segs());
+				}
 				total += estimate_paint_bytes(paint);
 			},
 			DrawCmd::StrokePath { path, paint, .. } => {
-				total += std::mem::size_of_val(path.segs()) + 64;
-				total += estimate_paint_bytes(paint);
+				if seen_paths.insert(path.id()) {
+					total += std::mem::size_of_val(path.segs());
+				}
+				total += 64 + estimate_paint_bytes(paint);
 			},
 			DrawCmd::DeferredImage { image, .. } => {
 				if seen_images.insert(Arc::as_ptr(image) as usize) {
@@ -1674,23 +1681,30 @@ fn estimate_cmds_inner(
 				}
 			},
 			DrawCmd::PushPathClip { path, .. } => {
-				total += std::mem::size_of_val(path.segs());
+				if seen_paths.insert(path.id()) {
+					total += std::mem::size_of_val(path.segs());
+				}
 			},
 			DrawCmd::ApplyMask { cmds: sub, .. } => {
 				if seen_lists.insert(Arc::as_ptr(sub).cast::<()>() as usize) {
-					total += estimate_cmds_inner(sub, seen_images, seen_lists);
+					total += estimate_cmds_inner(sub, seen_paths, seen_images, seen_lists);
 				}
 			},
 			DrawCmd::TilingFill { tile_cmds, coverage, .. } => {
 				if seen_lists.insert(Arc::as_ptr(tile_cmds).cast::<()>() as usize) {
-					total += estimate_cmds_inner(tile_cmds, seen_images, seen_lists);
+					total += estimate_cmds_inner(tile_cmds, seen_paths, seen_images, seen_lists);
 				}
 				match coverage {
 					TilingCoverage::Fill { path, .. } => {
-						total += std::mem::size_of_val(path.segs());
+						if seen_paths.insert(path.id()) {
+							total += std::mem::size_of_val(path.segs());
+						}
 					},
 					TilingCoverage::Stroke { path, .. } => {
-						total += std::mem::size_of_val(path.segs()) + 64;
+						if seen_paths.insert(path.id()) {
+							total += std::mem::size_of_val(path.segs());
+						}
+						total += 64;
 					},
 					TilingCoverage::MaskImage { image, .. } => {
 						if seen_images.insert(Arc::as_ptr(image) as usize) {

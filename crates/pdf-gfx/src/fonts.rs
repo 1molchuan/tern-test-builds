@@ -17,8 +17,9 @@ use stencil_text::{Family, FontRegistrations, FontSystem, TextStyle};
 /// yields normalized 1-em coordinates without small-size rounding artifacts.
 const SHAPE_EM_SIZE: f32 = 1000.0;
 
-/// Soft upper bound on cached fallback glyph outlines per [`PdfFonts`] handle.
-const MAX_CACHED_OUTLINES: usize = 16_384;
+/// Soft upper bound on cached fallback glyph outlines per cache table in
+/// [`PdfFonts`].
+const MAX_CACHED_OUTLINES: usize = 32_768;
 
 /// Shares the host's fonts and caches 1-em fallback glyph outlines for PDF
 /// rendering.
@@ -32,14 +33,19 @@ pub struct PdfFonts(Arc<PdfFontsInner>);
 struct PdfFontsInner {
 	registrations: FontRegistrations,
 	fonts:         OnceLock<Mutex<FontSystem>>,
-	cache:         RwLock<HashMap<(FallbackFont, String), Option<Path>>>,
+	/// Zero-allocation fast-path cache for single-character glyphs (99.9% of PDF
+	/// glyphs).
+	single_char:   RwLock<HashMap<(FallbackFont, char), Option<Path>>>,
+	/// Fallback cache for multi-character ligature/cluster strings.
+	multi_char:    RwLock<HashMap<(FallbackFont, String), Option<Path>>>,
 }
 
 impl fmt::Debug for PdfFonts {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let cached = self.0.single_char.read().len() + self.0.multi_char.read().len();
 		f.debug_struct("PdfFonts")
 			.field("initialized", &self.0.fonts.get().is_some())
-			.field("cached_outlines", &self.0.cache.read().len())
+			.field("cached_outlines", &cached)
 			.finish()
 	}
 }
@@ -61,7 +67,8 @@ impl PdfFonts {
 			Self(Arc::new(PdfFontsInner {
 				registrations: registrations.clone(),
 				fonts:         OnceLock::new(),
-				cache:         RwLock::new(HashMap::default()),
+				single_char:   RwLock::new(HashMap::default()),
+				multi_char:    RwLock::new(HashMap::default()),
 			}))
 		})
 	}
@@ -73,7 +80,8 @@ impl PdfFonts {
 			PdfFonts(Arc::new(PdfFontsInner {
 				registrations: FontRegistrations::default(),
 				fonts:         OnceLock::from(Mutex::new(FontSystem::new())),
-				cache:         RwLock::new(HashMap::default()),
+				single_char:   RwLock::new(HashMap::default()),
+				multi_char:    RwLock::new(HashMap::default()),
 			}))
 		});
 		SYSTEM.clone()
@@ -82,15 +90,42 @@ impl PdfFonts {
 	/// Shapes and outlines `text` using the best matching fallback font face,
 	/// returning a retained [`Path`] in **1-em PDF glyph coordinates (y-up)**.
 	///
-	/// Results are cached per `(fallback, text)`. Returns `None` for empty or
-	/// whitespace-only text or when no vector outline is available.
+	/// Results are cached per `(fallback, text)`. Single-character lookups use a
+	/// zero-allocation fast path. Returns `None` for empty or whitespace-only
+	/// text or when no vector outline is available.
 	pub fn outline_fallback(&self, fallback: FallbackFont, text: &str) -> Option<Path> {
-		if text.is_empty() || text.chars().all(char::is_whitespace) {
+		let mut chars = text.chars();
+		let first = chars.next()?;
+		let Some(second) = chars.next() else {
+			if first.is_whitespace() {
+				return None;
+			}
+			{
+				let cache = self.0.single_char.read();
+				if let Some(cached) = cache.get(&(fallback, first)) {
+					return cached.clone();
+				}
+			}
+			let path = {
+				let mut fonts = self.0.fonts().lock();
+				shape_and_outline(&mut fonts, fallback, text)
+			};
+			{
+				let mut cache = self.0.single_char.write();
+				if cache.len() >= MAX_CACHED_OUTLINES {
+					evict_half(&mut cache);
+				}
+				cache.insert((fallback, first), path.clone());
+			}
+			return path;
+		};
+
+		if first.is_whitespace() && second.is_whitespace() && chars.all(char::is_whitespace) {
 			return None;
 		}
 
 		{
-			let cache = self.0.cache.read();
+			let cache = self.0.multi_char.read();
 			if let Some(cached) = cache.get(&(fallback, text.to_owned())) {
 				return cached.clone();
 			}
@@ -102,15 +137,25 @@ impl PdfFonts {
 		};
 
 		{
-			let mut cache = self.0.cache.write();
+			let mut cache = self.0.multi_char.write();
 			if cache.len() >= MAX_CACHED_OUTLINES {
-				cache.clear();
+				evict_half(&mut cache);
 			}
 			cache.insert((fallback, text.to_owned()), path.clone());
 		}
 
 		path
 	}
+}
+
+/// Drops roughly half the entries in `cache` when it reaches capacity, avoiding
+/// a full cache-wipe cliff.
+fn evict_half<K, V>(cache: &mut HashMap<K, V>) {
+	let mut keep = true;
+	cache.retain(|_, _| {
+		keep = !keep;
+		keep
+	});
 }
 
 /// Shapes `text` with `fallback` and extracts its combined outline in 1-em PDF

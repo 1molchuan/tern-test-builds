@@ -7,7 +7,7 @@ use stencil_math::{Affine2, Rect, Vec2};
 use unicode_bidi::Direction;
 
 use crate::{
-	content::{RawTextRun, interpret_content_with_text},
+	content::{InterpretMode, RawTextRun, interpret_content_with_text},
 	error::Result,
 	object::Dict,
 	xref::XRef,
@@ -78,14 +78,24 @@ pub struct TextContent {
 }
 
 impl TextContent {
-	/// Extracts positioned, searchable text from a PDF page content stream.
+	/// Extracts positioned, searchable text from a PDF page content stream
+	/// using the fast [`InterpretMode::TextOnly`] path.
 	pub fn extract_from_page(
 		page_content: &[u8],
 		resources: Option<&Dict>,
 		xref: &XRef,
 		_page_rect: Rect,
 	) -> Result<Self> {
-		let (_, runs) = interpret_content_with_text(page_content, resources, xref, Affine2::IDENTITY);
+		let (_, runs) = interpret_content_with_text(
+			page_content,
+			resources,
+			xref,
+			Affine2::IDENTITY,
+			InterpretMode::TextOnly,
+			true,
+			None,
+			None,
+		);
 		Ok(Self::from_runs(runs))
 	}
 
@@ -201,7 +211,7 @@ impl TextContent {
 		matches
 	}
 
-	fn from_runs(runs: Vec<RawTextRun>) -> Self {
+	pub(crate) fn from_runs(runs: Vec<RawTextRun>) -> Self {
 		let mut items: Vec<TextItem> = Vec::new();
 		let mut prev_meta: Option<PrevRunMeta> = None;
 

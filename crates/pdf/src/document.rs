@@ -9,7 +9,7 @@ use stencil_math::{Affine2, Mat2, Rect, Size, Vec2};
 
 use crate::{
 	annotation::{Annotation, parse_page_annotations},
-	content::interpret_content,
+	content::{InterpretMode, SharedFontCache, SharedImageCache, interpret_content_with_text},
 	crypto::Permissions,
 	error::{PdfError, Result},
 	metadata::PdfMetadata,
@@ -222,18 +222,13 @@ struct InheritedPageAttrs {
 }
 
 struct PageCache {
-	operator_list: Mutex<Option<Arc<OperatorList>>>,
-	text_content:  Mutex<Option<Arc<TextContent>>>,
-	annotations:   Mutex<Option<Arc<[Annotation]>>>,
+	text_content: Mutex<Option<Arc<TextContent>>>,
+	annotations:  Mutex<Option<Arc<[Annotation]>>>,
 }
 
 impl PageCache {
 	const fn new() -> Self {
-		Self {
-			operator_list: Mutex::new(None),
-			text_content:  Mutex::new(None),
-			annotations:   Mutex::new(None),
-		}
+		Self { text_content: Mutex::new(None), annotations: Mutex::new(None) }
 	}
 }
 
@@ -251,7 +246,21 @@ struct PdfDocumentInner {
 	catalog:     Dict,
 	pages:       Vec<PageEntry>,
 	page_refs:   HashMap<ObjRef, usize>,
-	named_dests: Mutex<Option<HashMap<String, Destination>>>,
+	named_dests: Mutex<Option<Arc<HashMap<String, Destination>>>>,
+	font_cache:  SharedFontCache,
+	image_cache: SharedImageCache,
+}
+
+impl PdfDocumentInner {
+	fn named_destinations(&self) -> Arc<HashMap<String, Destination>> {
+		let mut guard = self.named_dests.lock();
+		if let Some(cached) = guard.as_ref() {
+			return Arc::clone(cached);
+		}
+		let parsed = Arc::new(parse_named_destinations(&self.catalog, &self.xref, &self.page_refs));
+		*guard = Some(Arc::clone(&parsed));
+		parsed
+	}
 }
 
 /// A parsed, thread-safe PDF document handle (mirrors PDF.js
@@ -306,6 +315,8 @@ impl PdfDocument {
 				pages,
 				page_refs,
 				named_dests: Mutex::new(None),
+				font_cache: SharedFontCache::default(),
+				image_cache: SharedImageCache::default(),
 			}),
 		})
 	}
@@ -361,7 +372,7 @@ impl PdfDocument {
 
 	/// Extracts the document outline (bookmark) tree.
 	pub fn outline(&self) -> Vec<OutlineItem> {
-		let dests = self.destinations();
+		let dests = self.inner.named_destinations();
 		parse_outline(&self.inner.catalog, &self.inner.xref, &self.inner.page_refs, &dests)
 	}
 
@@ -373,14 +384,7 @@ impl PdfDocument {
 
 	/// Returns all named destinations defined in the catalog.
 	pub fn destinations(&self) -> HashMap<String, Destination> {
-		let mut guard = self.inner.named_dests.lock();
-		if let Some(cached) = guard.as_ref() {
-			return cached.clone();
-		}
-		let parsed =
-			parse_named_destinations(&self.inner.catalog, &self.inner.xref, &self.inner.page_refs);
-		*guard = Some(parsed.clone());
-		parsed
+		(*self.inner.named_destinations()).clone()
 	}
 
 	/// Returns the catalog `/PageLayout` hint.
@@ -485,27 +489,51 @@ impl PdfPage {
 		PageViewport::new(self.view(), self.rotate(), params)
 	}
 
-	/// Compiles (or returns the cached) graphics [`OperatorList`] for this page.
-	pub fn operator_list(&self) -> Result<Arc<OperatorList>> {
+	/// Compiles the page content stream in a single pass, returning an uncached
+	/// owned [`OperatorList`] (avoiding permanent retention of decoded RGBA8
+	/// images on the page) alongside the cached [`TextContent`].
+	pub fn compile_uncached(&self) -> Result<(OperatorList, Arc<TextContent>)> {
 		let entry = self.entry();
-		let cached = entry.cache.operator_list.lock().clone();
-		if let Some(cached) = cached {
-			return Ok(cached);
-		}
+		let cached_text = entry.cache.text_content.lock().clone();
 		let content_bytes = collect_page_content_bytes(&entry.dict, &self.doc.xref)?;
-		let ops = interpret_content(
+		if let Some(text) = cached_text {
+			let (ops, _) = interpret_content_with_text(
+				&content_bytes,
+				entry.resources.as_ref(),
+				&self.doc.xref,
+				Affine2::IDENTITY,
+				InterpretMode::Full,
+				false,
+				Some(&self.doc.font_cache),
+				Some(&self.doc.image_cache),
+			);
+			return Ok((ops, text));
+		}
+		let (ops, runs) = interpret_content_with_text(
 			&content_bytes,
 			entry.resources.as_ref(),
 			&self.doc.xref,
 			Affine2::IDENTITY,
-		)?;
-		let arc = Arc::new(ops);
-		*entry.cache.operator_list.lock() = Some(Arc::clone(&arc));
-		Ok(arc)
+			InterpretMode::Full,
+			true,
+			Some(&self.doc.font_cache),
+			Some(&self.doc.image_cache),
+		);
+		let text = Arc::new(TextContent::from_runs(runs));
+		let mut slot = entry.cache.text_content.lock();
+		let text = Arc::clone(slot.get_or_insert_with(|| text));
+		Ok((ops, text))
+	}
+
+	/// Compiles the graphics [`OperatorList`] for this page (without retaining
+	/// decoded image buffers permanently on the page).
+	pub fn operator_list(&self) -> Result<Arc<OperatorList>> {
+		let (ops, _) = self.compile_uncached()?;
+		Ok(Arc::new(ops))
 	}
 
 	/// Extracts (or returns the cached) searchable [`TextContent`] for this
-	/// page.
+	/// page using the fast text-only interpreter path.
 	pub fn text_content(&self) -> Result<Arc<TextContent>> {
 		let entry = self.entry();
 		let cached = entry.cache.text_content.lock().clone();
@@ -513,35 +541,33 @@ impl PdfPage {
 			return Ok(cached);
 		}
 		let content_bytes = collect_page_content_bytes(&entry.dict, &self.doc.xref)?;
-		let text = TextContent::extract_from_page(
+		let (_, runs) = interpret_content_with_text(
 			&content_bytes,
 			entry.resources.as_ref(),
 			&self.doc.xref,
-			self.view(),
-		)?;
-		let arc = Arc::new(text);
-		*entry.cache.text_content.lock() = Some(Arc::clone(&arc));
-		Ok(arc)
+			Affine2::IDENTITY,
+			InterpretMode::TextOnly,
+			true,
+			Some(&self.doc.font_cache),
+			None,
+		);
+		let text = Arc::new(TextContent::from_runs(runs));
+		let mut slot = entry.cache.text_content.lock();
+		let text = Arc::clone(slot.get_or_insert_with(|| text));
+		Ok(text)
 	}
 
 	/// Parses (or returns the cached) page annotations (`/Annots`).
 	pub fn annotations(&self) -> Result<Arc<[Annotation]>> {
 		let entry = self.entry();
+		if !entry.dict.contains_key("Annots") {
+			return Ok(Arc::from([]));
+		}
 		let cached = entry.cache.annotations.lock().clone();
 		if let Some(cached) = cached {
 			return Ok(cached);
 		}
-		let named_dests = {
-			let mut guard = self.doc.named_dests.lock();
-			if let Some(cached) = guard.as_ref() {
-				cached.clone()
-			} else {
-				let parsed =
-					parse_named_destinations(&self.doc.catalog, &self.doc.xref, &self.doc.page_refs);
-				*guard = Some(parsed.clone());
-				parsed
-			}
-		};
+		let named_dests = self.doc.named_destinations();
 		let annots =
 			parse_page_annotations(&entry.dict, &self.doc.xref, &self.doc.page_refs, &named_dests);
 		let arc: Arc<[Annotation]> = Arc::from(annots);

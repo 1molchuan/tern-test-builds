@@ -17,9 +17,11 @@ use std::{fmt, sync::Arc};
 use parking_lot::Mutex;
 use stencil_cache::Lru;
 use stencil_color::Rgba;
-use stencil_gfx::{Layer, Paint, Radii, Scene};
+use stencil_gfx::{BackdropScope, Layer, Paint, Radii, Scene};
 use stencil_math::{Affine2, Rect, Size, Vec2};
-use stencil_pdf::{Annotation, OperatorList, PageViewport, PdfPage, Result, ViewportParams};
+use stencil_pdf::{
+	Annotation, OperatorList, PageViewport, PdfPage, Result, TextContent, ViewportParams,
+};
 use stencil_svg_gfx::emit;
 
 pub use crate::fonts::PdfFonts;
@@ -44,7 +46,18 @@ impl PdfDrawing {
 	/// retained [`PdfDrawing`] at intrinsic scale (`1.0`, honoring the page's
 	/// `/Rotate` and `/CropBox`).
 	pub fn new(page: &PdfPage, fonts: Option<&PdfFonts>) -> Result<Self> {
-		let ops = page.operator_list()?;
+		let (drawing, _text) = Self::from_page_with_text(page, fonts)?;
+		Ok(drawing)
+	}
+
+	/// Compiles a [`PdfPage`]'s content stream once into both a retained
+	/// [`PdfDrawing`] (at intrinsic scale `1.0`) and its extracted
+	/// [`TextContent`], avoiding a permanent cached [`OperatorList`].
+	pub fn from_page_with_text(
+		page: &PdfPage,
+		fonts: Option<&PdfFonts>,
+	) -> Result<(Self, Arc<TextContent>)> {
+		let (ops, text) = page.compile_uncached()?;
 		let annotations = page.annotations()?;
 		let viewport = page.viewport(ViewportParams {
 			scale:     1.0,
@@ -53,7 +66,7 @@ impl PdfDrawing {
 			offset_y:  0.0,
 			dont_flip: false,
 		});
-		Ok(Self::from_ops(&ops, &annotations, viewport, fonts))
+		Ok((Self::from_ops(&ops, &annotations, viewport, fonts), text))
 	}
 
 	/// Lowers a pre-compiled [`OperatorList`] and annotation slice into a
@@ -109,7 +122,9 @@ impl PdfDrawing {
 		if self.isolates_backdrop {
 			let bounds = page_rect.transform(&transform);
 			if !bounds.is_empty() {
-				scene.push_layer(Layer::new(bounds));
+				let mut layer = Layer::new(bounds);
+				layer.backdrop_scope = BackdropScope::Isolate;
+				scene.push_layer(layer);
 				emit_cmds(&self.cmds, scene, transform);
 				scene.pop_layer();
 			}
@@ -138,11 +153,17 @@ impl PdfDrawing {
 			Affine2::from_translation(rect.origin()) * Affine2::from_scale(Vec2::new(sx, sy));
 
 		emit::push_rect_clip(scene, rect, Affine2::IDENTITY);
-		if self.isolates_backdrop {
-			scene.push_layer(Layer::new(rect));
-		}
+		// ISO 32000-1 §11.4.3: composite page content onto an initially
+		// transparent backdrop first, then place the result over opaque white
+		// paper so non-Normal blend modes (e.g. Difference) never blend against
+		// the white sheet itself.
 		if white_backdrop {
 			scene.fill(rect, Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		}
+		if self.isolates_backdrop {
+			let mut layer = Layer::new(rect);
+			layer.backdrop_scope = BackdropScope::Isolate;
+			scene.push_layer(layer);
 		}
 		emit_cmds(&self.cmds, scene, transform);
 		if self.isolates_backdrop {
@@ -204,7 +225,10 @@ mod tests {
 	use std::sync::Arc;
 
 	use stencil_color::Rgba;
-	use stencil_gfx::{RecordedCommand, Scene};
+	use stencil_gfx::{
+		AlphaInterpolation, BackdropScope, BlendMode, DeferredRaster, Gradient, GradientColorSpace,
+		GradientGeometry, Paint, RecordedCommand, Sampling, Scene, Spread, Stop,
+	};
 	use stencil_math::{Affine2, Rect, Vec2};
 	use stencil_path::{FillRule, LineCap, LineJoin, PathBuilder};
 	use stencil_pdf::{
@@ -322,7 +346,13 @@ mod tests {
 		let page = doc.page(0).expect("page 0");
 		let fonts = PdfFonts::system();
 
-		let drawing = PdfDrawing::new(&page, Some(&fonts)).expect("compile PdfDrawing");
+		let (drawing, text) =
+			PdfDrawing::from_page_with_text(&page, Some(&fonts)).expect("compile PdfDrawing");
+		assert!(
+			text.full_text().contains("Hello PDF"),
+			"expected extracted text, got {:?}",
+			text.full_text()
+		);
 		assert_eq!(drawing.size(), Size::new(612.0, 792.0));
 		assert!(drawing.memory_bytes() > std::mem::size_of::<PdfDrawing>());
 
@@ -386,9 +416,13 @@ mod tests {
 		let path_a2 = fonts.outline_fallback(sans, "A").expect("cached outline");
 		assert_eq!(path_a.bounds(), path_a2.bounds());
 
-		// Empty / whitespace returns None cleanly.
+		// Empty / whitespace returns None cleanly; leading whitespace before a
+		// glyph still shapes the multi-char path.
 		assert!(fonts.outline_fallback(sans, "").is_none());
+		assert!(fonts.outline_fallback(sans, " ").is_none());
 		assert!(fonts.outline_fallback(sans, "   ").is_none());
+		assert!(fonts.outline_fallback(sans, "fi").is_some());
+		assert!(fonts.outline_fallback(sans, " A").is_some());
 
 		// Other fallback family works too.
 		assert!(fonts.outline_fallback(bold_serif, "H").is_some());
@@ -691,5 +725,281 @@ mod tests {
 		// rasters.
 		assert_eq!(deferred_count, 3);
 		assert!(layer_count >= 3, "expected layers for group, soft mask, and tiling pattern");
+	}
+
+	#[test]
+	fn type2_shading_pattern_ignores_ctm_scaling() {
+		// Models `coons-allflags-withfunction.pdf`:
+		// page = 612x792, CTM = scale(0.24), pattern /Matrix = [2 0 0 2 150 300],
+		// filled rect = [0, 0, 2550, 3300] (which covers the full 612x792 page).
+		let viewport =
+			PageViewport::new(Rect::new(0.0, 0.0, 612.0, 792.0), 0, ViewportParams::default());
+		let pat_matrix = Affine2::from_cols_array(&[2.0, 0.0, 0.0, 2.0, 150.0, 300.0]);
+		let mut ops = OperatorList::new();
+		ops.push(Op::Transform(Affine2::from_scale(Vec2::splat(0.24))));
+		ops.push(Op::SetFillPaint(PdfPaint::Shading(Arc::new(Shading {
+			kind:       ShadingKind::Mesh {
+				vertices:  vec![
+					ShadingVertex { pos: [0.0, 0.0], color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+					ShadingVertex { pos: [100.0, 0.0], color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
+					ShadingVertex { pos: [0.0, 100.0], color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+				],
+				triangles: vec![[0, 1, 2]],
+			},
+			bbox:       None,
+			background: None,
+			antialias:  true,
+			matrix:     pat_matrix,
+		}))));
+		ops.push(Op::DrawPath {
+			path:   PathBuilder::from_rect(Rect::new(0.0, 0.0, 2550.0, 3300.0)).unwrap(),
+			fill:   Some(FillRule::NonZero),
+			stroke: false,
+		});
+
+		// Also verify Axial Type 2 shading pattern (`gradientfill.pdf` style)
+		// under the same 0.24 CTM scaling.
+		let axial_matrix = Affine2::from_cols_array(&[0.8, 0.0, 0.0, -0.8, 0.0, 792.0]);
+		ops.push(Op::SetFillPaint(PdfPaint::Shading(Arc::new(Shading {
+			kind:       ShadingKind::Axial {
+				coords: [100.0, 100.0, 100.0, 300.0],
+				domain: [0.0, 1.0],
+				extend: [true, true],
+				stops:  vec![
+					(0.0, Rgba::new(1.0, 0.0, 0.0, 1.0)),
+					(1.0, Rgba::new(0.0, 0.0, 1.0, 1.0)),
+				],
+			},
+			bbox:       None,
+			background: None,
+			antialias:  true,
+			matrix:     axial_matrix,
+		}))));
+		ops.push(Op::DrawPath {
+			path:   PathBuilder::from_rect(Rect::new(0.0, 0.0, 2550.0, 3300.0)).unwrap(),
+			fill:   Some(FillRule::NonZero),
+			stroke: false,
+		});
+
+		let drawing = PdfDrawing::from_ops(&ops, &[], viewport, None);
+		let mut scene = Scene::new();
+		drawing.draw(&mut scene, Rect::new(0.0, 0.0, 612.0, 792.0));
+
+		let mut found_mesh = false;
+		let mut found_axial = false;
+		for i in 0..scene.command_count() {
+			scene.inspect_command(i, |cmd| {
+				if let RecordedCommand::FillPath { transform, paint, .. } = cmd {
+					match paint {
+						Paint::Mesh(mesh) => {
+							found_mesh = true;
+							// Expected vertex positions in viewport space =
+							// viewport.transform * pat_matrix * pos (NOT * 0.24!).
+							let expected = [
+								(viewport.transform * pat_matrix).transform_point2(Vec2::new(0.0, 0.0)),
+								(viewport.transform * pat_matrix).transform_point2(Vec2::new(100.0, 0.0)),
+								(viewport.transform * pat_matrix).transform_point2(Vec2::new(0.0, 100.0)),
+							];
+							assert_eq!(mesh.vertices.len(), 3);
+							for (v, exp) in mesh.vertices.iter().zip(expected) {
+								let actual = transform.transform_point2(v.position);
+								assert!(
+									(actual - exp).length() < 1e-3,
+									"mesh vertex {actual:?} != expected {exp:?}"
+								);
+							}
+						},
+						Paint::Gradient(grad) => {
+							found_axial = true;
+							// `path` is transformed by `viewport.transform * ctm`, so
+							// the gradient's local transform must equal
+							// `ctm.inverse() * axial_matrix` (canceling `ctm` so the
+							// shading lands at `viewport.transform * axial_matrix`).
+							let ctm = Affine2::from_scale(Vec2::splat(0.24));
+							let expected_grad = Gradient::new(
+								GradientGeometry::Linear {
+									start: Vec2::new(100.0, 100.0),
+									end:   Vec2::new(100.0, 300.0),
+								},
+								[Stop { offset: 0.0, color: Rgba::new(1.0, 0.0, 0.0, 1.0) }, Stop {
+									offset: 1.0,
+									color:  Rgba::new(0.0, 0.0, 1.0, 1.0),
+								}],
+							)
+							.with_transform(ctm.inverse() * axial_matrix)
+							.with_spread(Spread::Pad)
+							.with_interpolation(AlphaInterpolation::Straight, GradientColorSpace::Srgb);
+							assert_eq!(grad, &expected_grad);
+							assert_eq!(transform, viewport.transform * ctm);
+						},
+						_ => {},
+					}
+				}
+			});
+		}
+		assert!(found_mesh, "expected mesh shading fill");
+		assert!(found_axial, "expected axial shading fill");
+	}
+
+	#[test]
+	fn page_level_difference_blend_isolated_from_white_paper() {
+		// Models `transparency_group.pdf`: a magenta Form XObject composited
+		// with `/BM /Difference` over an empty page area must blend against a
+		// transparent page backdrop first, then composite over opaque white
+		// paper (so magenta stays magenta, not cyan/green).
+		let viewport =
+			PageViewport::new(Rect::new(0.0, 0.0, 200.0, 200.0), 0, ViewportParams::default());
+		let mut ops = OperatorList::new();
+		ops.push(Op::SetBlendMode(PdfBlendMode::Difference));
+		ops.push(Op::BeginGroup {
+			bbox:     Some(Rect::new(20.0, 20.0, 100.0, 100.0)),
+			matrix:   Affine2::IDENTITY,
+			isolated: true,
+			knockout: false,
+		});
+		ops.push(Op::SetFillPaint(PdfPaint::Solid(Rgba::new(1.0, 0.0, 1.0, 1.0))));
+		ops.push(Op::DrawPath {
+			path:   PathBuilder::from_rect(Rect::new(20.0, 20.0, 100.0, 100.0)).unwrap(),
+			fill:   Some(FillRule::NonZero),
+			stroke: false,
+		});
+		ops.push(Op::EndGroup);
+
+		let drawing = PdfDrawing::from_ops(&ops, &[], viewport, None);
+		assert!(drawing.isolates_backdrop, "page with Difference blend must isolate backdrop");
+		assert_drawing_balanced(&drawing);
+
+		let mut scene = Scene::new();
+		drawing.draw(&mut scene, Rect::new(0.0, 0.0, 200.0, 200.0));
+		assert_scene_layers_balanced(&scene);
+
+		// Inspect command order:
+		// 0: PushClip (page rect)
+		// 1: Other (white paper Fill rect — MUST be outside the isolated layer!)
+		// 2: PushLayer (page-level isolated transparent backdrop, Normal blend)
+		// 3: PushLayer (group layer with BlendMode::Difference)
+		let mut white_fill_idx = None;
+		let mut page_iso_layer_idx = None;
+		let mut diff_layer_idx = None;
+		for i in 0..scene.command_count() {
+			scene.inspect_command(i, |cmd| match cmd {
+				RecordedCommand::Other if white_fill_idx.is_none() => {
+					white_fill_idx = Some(i);
+				},
+				RecordedCommand::PushLayer(layer) => {
+					if layer.blend == BlendMode::Normal
+						&& layer.backdrop_scope == BackdropScope::Isolate
+						&& page_iso_layer_idx.is_none()
+					{
+						page_iso_layer_idx = Some(i);
+					} else if layer.blend == BlendMode::Difference {
+						diff_layer_idx = Some(i);
+					}
+				},
+				_ => {},
+			});
+		}
+
+		let white_idx = white_fill_idx.expect("expected white paper fill");
+		let iso_idx = page_iso_layer_idx.expect("expected page-level isolated layer");
+		let diff_idx = diff_layer_idx.expect("expected Difference blend layer");
+		assert!(
+			white_idx < iso_idx && iso_idx < diff_idx,
+			"white paper fill ({white_idx}) must precede isolated page layer ({iso_idx}) which wraps \
+			 Difference blend ({diff_idx})"
+		);
+	}
+
+	#[test]
+	fn image_sampling_honors_interpolate_flag() {
+		let small_nearest = crate::deferred::DeferredPdfImage::from_rgba_image(&PdfImage {
+			width:       8,
+			height:      8,
+			pixels:      Arc::from(vec![255u8; 8 * 8 * 4]),
+			is_mask:     false,
+			interpolate: false,
+		})
+		.unwrap();
+		assert_eq!(small_nearest.image().unwrap().sampling, Sampling::Nearest);
+
+		let small_interp = crate::deferred::DeferredPdfImage::from_rgba_image(&PdfImage {
+			width:       8,
+			height:      8,
+			pixels:      Arc::from(vec![255u8; 8 * 8 * 4]),
+			is_mask:     false,
+			interpolate: true,
+		})
+		.unwrap();
+		assert_eq!(small_interp.image().unwrap().sampling, Sampling::HighQuality);
+
+		let large_photo = crate::deferred::DeferredPdfImage::from_rgba_image(&PdfImage {
+			width:       128,
+			height:      128,
+			pixels:      Arc::from(vec![255u8; 128 * 128 * 4]),
+			is_mask:     false,
+			interpolate: false,
+		})
+		.unwrap();
+		assert_eq!(large_photo.image().unwrap().sampling, Sampling::Linear);
+
+		let mask_nearest = crate::deferred::DeferredPdfImage::from_stencil_mask(
+			&PdfImage {
+				width:       128,
+				height:      128,
+				pixels:      Arc::from(vec![255u8; 128 * 128]),
+				is_mask:     true,
+				interpolate: false,
+			},
+			Rgba::BLACK,
+		)
+		.unwrap();
+		assert_eq!(mask_nearest.image().unwrap().sampling, Sampling::Nearest);
+	}
+
+	#[test]
+	fn estimate_cmds_bytes_deduplicates_shared_paths() {
+		let viewport =
+			PageViewport::new(Rect::new(0.0, 0.0, 200.0, 200.0), 0, ViewportParams::default());
+
+		let build_poly = |offset: f32| {
+			let mut b = PathBuilder::new();
+			b.move_to(Vec2::new(offset, 0.0));
+			for i in 1..64 {
+				b.line_to(Vec2::new(offset + (i as f32) * 0.5, (i % 7) as f32));
+			}
+			b.close();
+			b.finish().unwrap()
+		};
+
+		let shared_path = build_poly(0.0);
+		let seg_bytes = std::mem::size_of_val(shared_path.segs());
+		let count = 200usize;
+
+		let mut shared_ops = OperatorList::new();
+		let mut unique_ops = OperatorList::new();
+		for i in 0..count {
+			shared_ops.push(Op::DrawPath {
+				path:   shared_path.clone(),
+				fill:   Some(FillRule::NonZero),
+				stroke: false,
+			});
+			unique_ops.push(Op::DrawPath {
+				path:   build_poly(i as f32 * 0.25),
+				fill:   Some(FillRule::NonZero),
+				stroke: false,
+			});
+		}
+
+		let shared_drawing = PdfDrawing::from_ops(&shared_ops, &[], viewport, None);
+		let unique_drawing = PdfDrawing::from_ops(&unique_ops, &[], viewport, None);
+
+		let saved = unique_drawing
+			.memory_bytes()
+			.saturating_sub(shared_drawing.memory_bytes());
+		assert_eq!(
+			saved,
+			seg_bytes * (count - 1),
+			"expected shared path segments to be counted once instead of {count} times"
+		);
 	}
 }

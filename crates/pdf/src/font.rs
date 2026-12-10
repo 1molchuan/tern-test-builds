@@ -19,12 +19,13 @@
 //!   instead rendered via [`PdfFont::type3_char_proc`] and
 //!   [`PdfFont::type3_resources`] scaled by [`PdfFont::font_matrix`].
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use parking_lot::RwLock;
 use skrifa::{
 	FontRef, GlyphId, GlyphId16, MetadataProvider,
 	instance::{LocationRef, Size},
+	metrics::GlyphMetrics,
 	outline::{DrawSettings, OutlinePen},
 	raw::{
 		FontData, FontRead, TableProvider,
@@ -32,7 +33,7 @@ use skrifa::{
 			charset::Charset, dict as cff_dict, encoding::Encoding as CffEncoding, index::Index,
 			v1::Cff,
 		},
-		tables::cmap::PlatformId,
+		tables::cmap::{Cmap, PlatformId},
 	},
 };
 use stencil_hash::HashMap;
@@ -161,6 +162,25 @@ enum Std14Font {
 	ZapfDingbats,
 }
 
+/// Predefined Adobe CID character collection ordering used as a last-resort
+/// Unicode fallback when a `Type0` `CIDFont` omits `/ToUnicode` and has no SFNT
+/// Unicode `cmap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CidOrdering {
+	None,
+	/// `Adobe-Japan1`, `Adobe-GB1`, `Adobe-CNS1`, or `Adobe-Korea1`: CIDs
+	/// `1..=95` map directly to printable ASCII `U+0020..=U+007E` (`cid + 31`).
+	AdobeCjk,
+}
+
+/// Cached per-byte decode entry (`0..=255`) for a simple PDF font.
+#[derive(Clone, Debug)]
+struct SimpleGlyphCache {
+	glyph_id: u16,
+	unicode:  Arc<str>,
+	width_em: f32,
+}
+
 /// A parsed PDF font ready for string decoding, metric lookup, and cached
 /// vector outlining.
 #[derive(Debug)]
@@ -174,6 +194,7 @@ pub struct PdfFont {
 	cmap:                  Option<CMap>,
 	to_unicode:            Option<CMap>,
 	utf16_encoding_hint:   bool,
+	cid_ordering:          CidOrdering,
 	cid_to_gid:            CidToGidMap,
 	widths:                WidthTable,
 	font_matrix:           Affine2,
@@ -182,6 +203,7 @@ pub struct PdfFont {
 	embedded:              EmbeddedFont,
 	type3_char_procs:      HashMap<Arc<str>, Stream>,
 	type3_resources:       Option<Dict>,
+	simple_cache:          OnceLock<Box<[SimpleGlyphCache; 256]>>,
 	outline_cache:         RwLock<HashMap<(u32, u16), Option<Path>>>,
 }
 
@@ -296,6 +318,37 @@ impl PdfFont {
 				_ => FontEncoding::Standard,
 			}
 		};
+
+		// Parse /CIDSystemInfo ordering for Adobe CJK CID-to-Unicode fallback.
+		let cid_ordering = descendant_dict
+			.as_ref()
+			.and_then(|d| d.get("CIDSystemInfo"))
+			.and_then(|o| xref.resolve_dict(o).ok().flatten())
+			.map_or(CidOrdering::None, |info| {
+				let registry = info
+					.get("Registry")
+					.and_then(|o| xref.resolve(o).ok())
+					.and_then(|o| {
+						o.as_bytes()
+							.map(|b| String::from_utf8_lossy(b).into_owned())
+					})
+					.unwrap_or_default();
+				let ordering = info
+					.get("Ordering")
+					.and_then(|o| xref.resolve(o).ok())
+					.and_then(|o| {
+						o.as_bytes()
+							.map(|b| String::from_utf8_lossy(b).into_owned())
+					})
+					.unwrap_or_default();
+				if registry.eq_ignore_ascii_case("Adobe")
+					&& matches!(ordering.as_str(), "Japan1" | "GB1" | "CNS1" | "Korea1")
+				{
+					CidOrdering::AdobeCjk
+				} else {
+					CidOrdering::None
+				}
+			});
 
 		// Parse /CIDToGIDMap for Type 0 descendant CIDFonts.
 		let cid_to_gid = descendant_dict
@@ -415,6 +468,7 @@ impl PdfFont {
 			cmap,
 			to_unicode,
 			utf16_encoding_hint,
+			cid_ordering,
 			cid_to_gid,
 			widths,
 			font_matrix,
@@ -423,6 +477,7 @@ impl PdfFont {
 			embedded,
 			type3_char_procs,
 			type3_resources,
+			simple_cache: OnceLock::new(),
 			outline_cache: RwLock::new(HashMap::default()),
 		}))
 	}
@@ -514,16 +569,43 @@ impl PdfFont {
 
 	/// Decodes a string for simple fonts (`Type1`, `TrueType`, `Type3`).
 	fn decode_simple_string(&self, bytes: &[u8]) -> Vec<DecodedChar> {
+		let cache = self.simple_cache.get_or_init(|| self.build_simple_cache());
 		let mut out = Vec::with_capacity(bytes.len());
 		for &b in bytes {
-			let code = u32::from(b);
-			let glyph_name = self.simple_glyph_name(b);
-			let glyph_id = self.resolve_simple_gid(b, glyph_name);
-			let unicode = self.simple_to_unicode(b, glyph_name, glyph_id);
-			let width_em = self.simple_width_em(b, glyph_name, glyph_id);
-			out.push(DecodedChar { code, unicode, width_em, glyph_id, is_space: b == 0x20 });
+			let entry = &cache[usize::from(b)];
+			out.push(DecodedChar {
+				code:     u32::from(b),
+				unicode:  entry.unicode.to_string(),
+				width_em: entry.width_em,
+				glyph_id: entry.glyph_id,
+				is_space: b == 0x20,
+			});
 		}
 		out
+	}
+
+	/// Lazily computes the 256-entry simple-font decode table using a single
+	/// `FontRef::new` parse.
+	fn build_simple_cache(&self) -> Box<[SimpleGlyphCache; 256]> {
+		let sfnt_lookup = match &self.embedded {
+			EmbeddedFont::Sfnt { data, units_per_em, is_bare_cff: false, .. } => {
+				SfntLookup::new(data, *units_per_em)
+			},
+			_ => None,
+		};
+
+		let mut entries = Vec::with_capacity(256);
+		for code in 0..=255u8 {
+			let glyph_name = self.simple_glyph_name(code);
+			let glyph_id = self.resolve_simple_gid(code, glyph_name, sfnt_lookup.as_ref());
+			let unicode: Arc<str> = Arc::from(self.simple_to_unicode(code, glyph_name, glyph_id));
+			let width_em = self.simple_width_em(code, glyph_name, glyph_id, sfnt_lookup.as_ref());
+			entries.push(SimpleGlyphCache { glyph_id, unicode, width_em });
+		}
+		entries
+			.into_boxed_slice()
+			.try_into()
+			.expect("simple font cache always has 256 entries")
 	}
 
 	/// Decodes a string for composite `Type0` fonts.
@@ -542,7 +624,7 @@ impl PdfFont {
 				.and_then(|c| c.lookup_cid(code))
 				.unwrap_or(code);
 			let glyph_id = self.resolve_cid_gid(cid);
-			let unicode = self.type0_to_unicode(code, glyph_id);
+			let unicode = self.type0_to_unicode(code, cid, glyph_id);
 			let width_em = self.cid_width_em(cid, glyph_id);
 			out.push(DecodedChar {
 				code,
@@ -606,7 +688,7 @@ impl PdfFont {
 	}
 
 	/// Maps a composite `Type0` character code to Unicode.
-	fn type0_to_unicode(&self, code: u32, glyph_id: u16) -> String {
+	fn type0_to_unicode(&self, code: u32, cid: u32, glyph_id: u16) -> String {
 		if let Some(ref tu) = self.to_unicode
 			&& let Some(s) = tu.lookup_unicode(code)
 		{
@@ -623,15 +705,25 @@ impl PdfFont {
 		{
 			return ch.to_string();
 		}
+		if self.cid_ordering == CidOrdering::AdobeCjk
+			&& (1..=95).contains(&cid)
+			&& let Some(ch) = char::from_u32(cid + 31)
+		{
+			return ch.to_string();
+		}
 		String::new()
 	}
 
 	/// Resolves a simple-font byte `code` to a glyph ID in an embedded SFNT/CFF
 	/// font per ISO 32000-1 §9.6.6.4.
-	fn resolve_simple_gid(&self, code: u8, glyph_name: Option<&str>) -> u16 {
-		let EmbeddedFont::Sfnt {
-			ref data, is_bare_cff, ref name_to_gid, ref cff_code_to_gid, ..
-		} = self.embedded
+	fn resolve_simple_gid(
+		&self,
+		code: u8,
+		glyph_name: Option<&str>,
+		sfnt: Option<&SfntLookup<'_>>,
+	) -> u16 {
+		let EmbeddedFont::Sfnt { is_bare_cff, ref name_to_gid, ref cff_code_to_gid, .. } =
+			self.embedded
 		else {
 			return 0;
 		};
@@ -661,122 +753,85 @@ impl PdfFont {
 
 		// TrueType / OpenType SFNT: follow ISO 32000-1 §9.6.6.4 cmap resolution
 		// order.
-		let Ok(font) = FontRef::new(data) else {
+		let Some(sfnt) = sfnt else {
 			return 0;
 		};
 
-		let lookup_unicode_cmap = |ch: char| -> Option<u16> {
-			let cmap = font.cmap().ok()?;
-			for rec in cmap.encoding_records() {
-				let is_unicode = (rec.platform_id() == PlatformId::Windows
-					&& (rec.encoding_id() == 1 || rec.encoding_id() == 10))
-					|| rec.platform_id() == PlatformId::Unicode;
-				if is_unicode
-					&& let Ok(sub) = rec.subtable(cmap.offset_data())
-					&& let Some(gid) = sub.map_codepoint(ch)
-				{
-					let id = gid.to_u32();
-					if id != 0 && u16::try_from(id).is_ok() {
-						return Some(id as u16);
-					}
-				}
-			}
-			None
-		};
-
-		let lookup_symbol_cmap = |c: u8| -> Option<u16> {
-			let cmap = font.cmap().ok()?;
-			for rec in cmap.encoding_records() {
-				if rec.platform_id() == PlatformId::Windows
-					&& rec.encoding_id() == 0
-					&& let Ok(sub) = rec.subtable(cmap.offset_data())
-				{
-					// ISO 32000-1 §9.6.6.4: try 0xF000|c, 0x0000|c, 0xF100|c,
-					// 0xF200|c.
-					for prefix in [0xf000u32, 0x0000u32, 0xf100u32, 0xf200u32] {
-						if let Some(gid) = sub.map_codepoint(prefix | u32::from(c)) {
-							let id = gid.to_u32();
-							if id != 0 && u16::try_from(id).is_ok() {
-								return Some(id as u16);
-							}
-						}
-					}
-				}
-			}
-			None
-		};
-
-		let lookup_mac_roman_cmap = |mac_code: u8| -> Option<u16> {
-			let cmap = font.cmap().ok()?;
-			for rec in cmap.encoding_records() {
-				if rec.platform_id() == PlatformId::Macintosh
-					&& rec.encoding_id() == 0
-					&& let Ok(sub) = rec.subtable(cmap.offset_data())
-					&& let Some(gid) = sub.map_codepoint(u32::from(mac_code))
-				{
-					let id = gid.to_u32();
-					if id != 0 && u16::try_from(id).is_ok() {
-						return Some(id as u16);
-					}
-				}
-			}
-			None
-		};
-
-		if self.is_symbolic && !self.has_explicit_encoding {
-			if let Some(gid) = lookup_symbol_cmap(code) {
+		// Symbolic TrueType fonts without a Unicode cmap (including subset fonts
+		// that attach `/Encoding /Differences` for text extraction while storing
+		// glyphs in `(3,0)` Windows Symbol / `(1,0)` raw-code cmaps) map raw byte
+		// codes directly per ISO 32000-1 §9.6.6.4.
+		if self.is_symbolic && !sfnt.has_unicode_cmap {
+			if sfnt.has_symbol_cmap
+				&& let Some(gid) = sfnt.lookup_symbol_cmap(code)
+			{
 				return gid;
 			}
-			if let Some(gid) = lookup_mac_roman_cmap(code) {
+			if !self.has_explicit_encoding
+				&& sfnt.has_mac_roman_cmap
+				&& let Some(gid) = sfnt.lookup_mac_roman_cmap(code)
+			{
 				return gid;
 			}
 		}
 
-		// Non-symbolic (or explicit encoding): glyph name -> Unicode -> Windows
-		// Unicode cmap.
+		// Non-symbolic (or explicit `/Encoding` with Unicode/post tables):
+		// 1) `glyph_name` -> AGL Unicode -> Unicode cmap `(3,1)` / `(3,10)` /
+		//    `(0,*)`
+		// 2) `glyph_name` -> `post` table glyph name
+		// 3) `glyph_name` -> MacRoman code -> `(1,0)` cmap (only when nonsymbolic
+		//    and no `(3,0)` symbol cmap is present, so a symbol `(1,0)` table is
+		//    never mis-indexed by MacRoman ASCII codes).
 		if let Some(name) = glyph_name {
-			if let Some(uni) = glyph_name_to_unicode(name)
+			if sfnt.has_unicode_cmap
+				&& let Some(uni) = glyph_name_to_unicode(name)
 				&& let Some(ch) = uni.chars().next()
 			{
-				if let Some(gid) = lookup_unicode_cmap(ch) {
+				if let Some(gid) = sfnt.lookup_unicode_cmap(ch) {
 					return gid;
 				}
 				// Common PDF quirk: nbspace (U+00A0) maps to space (U+0020) when
 				// missing.
 				if ch == '\u{00A0}'
-					&& let Some(gid) = lookup_unicode_cmap(' ')
+					&& let Some(gid) = sfnt.lookup_unicode_cmap(' ')
 				{
 					return gid;
 				}
 			}
-			// Try Mac Roman cmap via glyph name reverse lookup.
-			if let Some(mac_code) = glyph_name_to_mac_roman(name)
-				&& let Some(gid) = lookup_mac_roman_cmap(mac_code)
-			{
+			if let Some(&gid) = name_to_gid.get(name) {
 				return gid;
 			}
-			// Try `post` table glyph name lookup.
-			if let Some(&gid) = name_to_gid.get(name) {
+			if !self.is_symbolic
+				&& !sfnt.has_symbol_cmap
+				&& sfnt.has_mac_roman_cmap
+				&& let Some(mac_code) = glyph_name_to_mac_roman(name)
+				&& let Some(gid) = sfnt.lookup_mac_roman_cmap(mac_code)
+			{
 				return gid;
 			}
 		}
 
-		// Fallbacks for symbolic/subset TrueType fonts with missing /Flags or
-		// /Encoding.
-		if let Some(gid) = lookup_symbol_cmap(code) {
-			return gid;
-		}
-		if let Some(gid) = lookup_mac_roman_cmap(code) {
-			return gid;
-		}
-		if let Some(ref tu) = self.to_unicode
-			&& let Some(s) = tu.lookup_unicode(u32::from(code))
-			&& let Some(ch) = s.chars().next()
-			&& let Some(gid) = lookup_unicode_cmap(ch)
+		// Fallbacks for symbolic/subset TrueType fonts with missing `/Flags` or
+		// `/Encoding`.
+		if sfnt.has_symbol_cmap
+			&& let Some(gid) = sfnt.lookup_symbol_cmap(code)
 		{
 			return gid;
 		}
-		if let Some(gid) = font.charmap().map(u32::from(code)) {
+		if sfnt.has_mac_roman_cmap
+			&& let Some(gid) = sfnt.lookup_mac_roman_cmap(code)
+		{
+			return gid;
+		}
+		if sfnt.has_unicode_cmap
+			&& let Some(ref tu) = self.to_unicode
+			&& let Some(s) = tu.lookup_unicode(u32::from(code))
+			&& let Some(ch) = s.chars().next()
+			&& let Some(gid) = sfnt.lookup_unicode_cmap(ch)
+		{
+			return gid;
+		}
+		if let Some(gid) = sfnt.font.charmap().map(u32::from(code)) {
 			let id = gid.to_u32();
 			if u16::try_from(id).is_ok() {
 				return id as u16;
@@ -803,7 +858,13 @@ impl PdfFont {
 
 	/// Computes horizontal advance width in em units for a simple-font
 	/// character.
-	fn simple_width_em(&self, code: u8, glyph_name: Option<&str>, glyph_id: u16) -> f32 {
+	fn simple_width_em(
+		&self,
+		code: u8,
+		glyph_name: Option<&str>,
+		glyph_id: u16,
+		sfnt: Option<&SfntLookup<'_>>,
+	) -> f32 {
 		let WidthTable::Simple { first_char, ref widths, missing_width, std14 } = self.widths else {
 			return 0.5;
 		};
@@ -812,7 +873,7 @@ impl PdfFont {
 			Some(widths[usize::from(code - first_char)])
 		} else if let Some(s14) = std14 {
 			Some(std14_glyph_width(s14, glyph_name, code))
-		} else if let Some(hmtx_em) = self.embedded_advance_em(glyph_id) {
+		} else if let Some(hmtx_em) = sfnt.and_then(|s| s.advance_em(glyph_id)) {
 			return hmtx_em;
 		} else if missing_width > 0.0 {
 			Some(missing_width)
@@ -903,6 +964,118 @@ impl PdfFont {
 				raw.transformed(&fm)
 			},
 		}
+	}
+}
+
+/// Pre-parsed SFNT `cmap` and `hmtx` lookup context used once per font when
+/// populating the 256-entry simple-font cache.
+struct SfntLookup<'a> {
+	font:               FontRef<'a>,
+	cmap:               Option<Cmap<'a>>,
+	has_unicode_cmap:   bool,
+	has_symbol_cmap:    bool,
+	has_mac_roman_cmap: bool,
+	metrics:            GlyphMetrics<'a>,
+	units_per_em:       f32,
+}
+
+impl<'a> SfntLookup<'a> {
+	fn new(data: &'a [u8], units_per_em: f32) -> Option<Self> {
+		let font = FontRef::new(data).ok()?;
+		let cmap = font.cmap().ok();
+		let mut has_unicode_cmap = false;
+		let mut has_symbol_cmap = false;
+		let mut has_mac_roman_cmap = false;
+		if let Some(ref c) = cmap {
+			for rec in c.encoding_records() {
+				let pid = rec.platform_id();
+				let eid = rec.encoding_id();
+				if (pid == PlatformId::Windows && (eid == 1 || eid == 10)) || pid == PlatformId::Unicode
+				{
+					has_unicode_cmap = true;
+				} else if pid == PlatformId::Windows && eid == 0 {
+					has_symbol_cmap = true;
+				} else if pid == PlatformId::Macintosh && eid == 0 {
+					has_mac_roman_cmap = true;
+				}
+			}
+		}
+		let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+		Some(Self {
+			font,
+			cmap,
+			has_unicode_cmap,
+			has_symbol_cmap,
+			has_mac_roman_cmap,
+			metrics,
+			units_per_em,
+		})
+	}
+
+	fn lookup_unicode_cmap(&self, ch: char) -> Option<u16> {
+		let cmap = self.cmap.as_ref()?;
+		for rec in cmap.encoding_records() {
+			let is_unicode = (rec.platform_id() == PlatformId::Windows
+				&& (rec.encoding_id() == 1 || rec.encoding_id() == 10))
+				|| rec.platform_id() == PlatformId::Unicode;
+			if is_unicode
+				&& let Ok(sub) = rec.subtable(cmap.offset_data())
+				&& let Some(gid) = sub.map_codepoint(ch)
+			{
+				let id = gid.to_u32();
+				if id != 0 && u16::try_from(id).is_ok() {
+					return Some(id as u16);
+				}
+			}
+		}
+		None
+	}
+
+	fn lookup_symbol_cmap(&self, code: u8) -> Option<u16> {
+		let cmap = self.cmap.as_ref()?;
+		for rec in cmap.encoding_records() {
+			if rec.platform_id() == PlatformId::Windows
+				&& rec.encoding_id() == 0
+				&& let Ok(sub) = rec.subtable(cmap.offset_data())
+			{
+				// ISO 32000-1 §9.6.6.4: try 0xF000|c, 0x0000|c, 0xF100|c,
+				// 0xF200|c.
+				for prefix in [0xf000u32, 0x0000u32, 0xf100u32, 0xf200u32] {
+					if let Some(gid) = sub.map_codepoint(prefix | u32::from(code)) {
+						let id = gid.to_u32();
+						if id != 0 && u16::try_from(id).is_ok() {
+							return Some(id as u16);
+						}
+					}
+				}
+			}
+		}
+		None
+	}
+
+	fn lookup_mac_roman_cmap(&self, mac_code: u8) -> Option<u16> {
+		let cmap = self.cmap.as_ref()?;
+		for rec in cmap.encoding_records() {
+			if rec.platform_id() == PlatformId::Macintosh
+				&& rec.encoding_id() == 0
+				&& let Ok(sub) = rec.subtable(cmap.offset_data())
+				&& let Some(gid) = sub.map_codepoint(u32::from(mac_code))
+			{
+				let id = gid.to_u32();
+				if id != 0 && u16::try_from(id).is_ok() {
+					return Some(id as u16);
+				}
+			}
+		}
+		None
+	}
+
+	fn advance_em(&self, glyph_id: u16) -> Option<f32> {
+		if glyph_id == 0 || self.units_per_em <= 0.0 {
+			return None;
+		}
+		let adv = self.metrics.advance_width(GlyphId::from(glyph_id))?;
+		Some(adv / self.units_per_em)
 	}
 }
 
@@ -1050,14 +1223,18 @@ fn build_sfnt_embedded(raw_bytes: Vec<u8>, is_bare_cff: bool) -> Option<Embedded
 			cff_cid_to_gid = info.cid_to_gid;
 		}
 
-		// Build reverse GID -> Unicode lookup from the font's Unicode cmap.
-		for (cp, gid) in font.charmap().mappings() {
-			let g = gid.to_u32();
-			if g != 0
-				&& u16::try_from(g).is_ok()
-				&& let Some(ch) = char::from_u32(cp)
-			{
-				gid_to_unicode.entry(g as u16).or_insert(ch);
+		// Build reverse GID -> Unicode lookup from the font's Unicode cmap
+		// (`(3,1)`, `(0,3)`, `(0,4)`, `(3,10)`), skipping `(3,0)` symbol cmaps.
+		let charmap = font.charmap();
+		if !charmap.is_symbol() {
+			for (cp, gid) in charmap.mappings() {
+				let g = gid.to_u32();
+				if g != 0
+					&& u16::try_from(g).is_ok()
+					&& let Some(ch) = char::from_u32(cp)
+				{
+					gid_to_unicode.entry(g as u16).or_insert(ch);
+				}
 			}
 		}
 	}
@@ -1545,10 +1722,20 @@ fn match_std14(base_font: &str) -> Option<Std14Font> {
 	}
 }
 
+static MAC_ROMAN_NAME_TO_CODE: LazyLock<HashMap<&'static str, u8>> = LazyLock::new(|| {
+	let mut map = HashMap::default();
+	for code in 0x20..=0xffu8 {
+		if let Some(name) = FontEncoding::MacRoman.glyph_name(code) {
+			map.entry(name).or_insert(code);
+		}
+	}
+	map
+});
+
 /// Reverse lookup from PostScript glyph name to `MacRomanEncoding` byte code
 /// (for TrueType Macintosh `1/0` cmap lookup per ISO 32000-1 §9.6.6.4).
 fn glyph_name_to_mac_roman(name: &str) -> Option<u8> {
-	(0x20..=0xffu8).find(|&code| FontEncoding::MacRoman.glyph_name(code) == Some(name))
+	MAC_ROMAN_NAME_TO_CODE.get(name).copied()
 }
 
 /// Returns the Adobe AFM glyph width (in 1/1000 em) for a Standard 14 font.
@@ -2010,5 +2197,331 @@ mod tests {
 		assert_eq!(mono.family, FallbackFamily::Mono);
 		assert!(!mono.bold);
 		assert!(!mono.italic);
+	}
+
+	/// Builds a minimal valid TrueType SFNT containing `head`, `hhea`, `hmtx`,
+	/// `maxp`, `loca`, `glyf`, and optional `cmap` subtables.
+	fn build_minimal_ttf(num_glyphs: u16, cmap_subtables: &[((u16, u16), Vec<u8>)]) -> Vec<u8> {
+		let mut head = vec![0u8; 54];
+		head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+		head[4..8].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+		head[12..16].copy_from_slice(&0x5f0f_3cf5u32.to_be_bytes());
+		head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+		head[46..48].copy_from_slice(&8u16.to_be_bytes());
+		head[50..52].copy_from_slice(&0i16.to_be_bytes()); // indexToLocFormat = short
+
+		let mut hhea = vec![0u8; 36];
+		hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+		hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+		hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+		hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+
+		let mut hmtx = vec![0u8; 4 + 2 * usize::from(num_glyphs.saturating_sub(1))];
+		hmtx[0..2].copy_from_slice(&600u16.to_be_bytes());
+
+		let mut maxp = vec![0u8; 32];
+		maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+		maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
+
+		let loca = vec![0u8; 2 * (usize::from(num_glyphs) + 1)];
+		let glyf = vec![0u8; 4];
+
+		let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![
+			(*b"glyf", glyf),
+			(*b"head", head),
+			(*b"hhea", hhea),
+			(*b"hmtx", hmtx),
+			(*b"loca", loca),
+			(*b"maxp", maxp),
+		];
+
+		if !cmap_subtables.is_empty() {
+			let header_len = 4 + cmap_subtables.len() * 8;
+			let mut cmap = Vec::new();
+			cmap.extend_from_slice(&0u16.to_be_bytes());
+			cmap.extend_from_slice(&(cmap_subtables.len() as u16).to_be_bytes());
+			let mut off = header_len as u32;
+			for ((pid, eid), body) in cmap_subtables {
+				cmap.extend_from_slice(&pid.to_be_bytes());
+				cmap.extend_from_slice(&eid.to_be_bytes());
+				cmap.extend_from_slice(&off.to_be_bytes());
+				off += body.len() as u32;
+			}
+			for (_, body) in cmap_subtables {
+				cmap.extend_from_slice(body);
+			}
+			tables.push((*b"cmap", cmap));
+		}
+
+		tables.sort_by_key(|(tag, _)| *tag);
+		let num_tables = tables.len() as u16;
+		let dir_size = 12 + usize::from(num_tables) * 16;
+		let mut out = Vec::new();
+		out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+		out.extend_from_slice(&num_tables.to_be_bytes());
+		let max_pow2 = num_tables.next_power_of_two() >> usize::from(!num_tables.is_power_of_two());
+		let search_range = max_pow2 * 16;
+		out.extend_from_slice(&search_range.to_be_bytes());
+		out.extend_from_slice(&(max_pow2.trailing_zeros() as u16).to_be_bytes());
+		out.extend_from_slice(&(num_tables * 16 - search_range).to_be_bytes());
+
+		let mut offset = dir_size as u32;
+		for (tag, data) in &tables {
+			out.extend_from_slice(tag);
+			out.extend_from_slice(&sfnt_checksum(data).to_be_bytes());
+			out.extend_from_slice(&offset.to_be_bytes());
+			out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+			offset += ((data.len() + 3) & !3) as u32;
+		}
+		for (_, data) in &tables {
+			out.extend_from_slice(data);
+			let pad = (4 - (data.len() % 4)) % 4;
+			out.extend(std::iter::repeat_n(0u8, pad));
+		}
+		out
+	}
+
+	/// Builds a cmap format 0 subtable mapping single bytes to 8-bit GIDs.
+	fn build_cmap_format0(pairs: &[(u8, u8)]) -> Vec<u8> {
+		let mut sub = vec![0u8; 262];
+		sub[0..2].copy_from_slice(&0u16.to_be_bytes());
+		sub[2..4].copy_from_slice(&262u16.to_be_bytes());
+		for &(code, gid) in pairs {
+			sub[6 + usize::from(code)] = gid;
+		}
+		sub
+	}
+
+	/// Builds a cmap format 4 subtable from sorted `(codepoint, gid)` entries.
+	fn build_cmap_format4(entries: &[(u16, u16)]) -> Vec<u8> {
+		let mut sorted = entries.to_vec();
+		sorted.sort_by_key(|&(cp, _)| cp);
+		let seg_count = (sorted.len() + 1) as u16;
+		let seg_count_x2 = seg_count * 2;
+		let max_pow2 = seg_count.next_power_of_two() >> usize::from(!seg_count.is_power_of_two());
+		let search_range = max_pow2 * 2;
+		let entry_selector = max_pow2.trailing_zeros() as u16;
+		let range_shift = seg_count_x2 - search_range;
+		let length = 16 + usize::from(seg_count) * 8;
+
+		let mut sub = Vec::with_capacity(length);
+		sub.extend_from_slice(&4u16.to_be_bytes());
+		sub.extend_from_slice(&(length as u16).to_be_bytes());
+		sub.extend_from_slice(&0u16.to_be_bytes());
+		sub.extend_from_slice(&seg_count_x2.to_be_bytes());
+		sub.extend_from_slice(&search_range.to_be_bytes());
+		sub.extend_from_slice(&entry_selector.to_be_bytes());
+		sub.extend_from_slice(&range_shift.to_be_bytes());
+
+		// endCode
+		for &(cp, _) in &sorted {
+			sub.extend_from_slice(&cp.to_be_bytes());
+		}
+		sub.extend_from_slice(&0xffffu16.to_be_bytes());
+		sub.extend_from_slice(&0u16.to_be_bytes()); // reservedPad
+		// startCode
+		for &(cp, _) in &sorted {
+			sub.extend_from_slice(&cp.to_be_bytes());
+		}
+		sub.extend_from_slice(&0xffffu16.to_be_bytes());
+		// idDelta
+		for &(cp, gid) in &sorted {
+			let delta = gid.wrapping_sub(cp) as i16;
+			sub.extend_from_slice(&delta.to_be_bytes());
+		}
+		sub.extend_from_slice(&1i16.to_be_bytes());
+		// idRangeOffset (all 0)
+		for _ in 0..seg_count {
+			sub.extend_from_slice(&0u16.to_be_bytes());
+		}
+		sub
+	}
+
+	fn dummy_xref() -> XRef {
+		let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n47\n%%EOF\n";
+		XRef::parse(Arc::from(pdf.as_slice()), "").unwrap()
+	}
+
+	#[test]
+	fn truetype_encoding_differences_and_symbolic_cmap_resolution() {
+		let xref = dummy_xref();
+
+		// Case 1: Symbolic subset TrueType (`Flags 4`) with `/Encoding
+		// /Differences` and `(1,0)` + `(3,0)` cmaps (mirroring `canvas.pdf`).
+		// Code 6 = space -> GID 3, 20 = M -> GID 48, 25 = L -> GID 47,
+		// 32 = I -> GID 44, 34 = T -> GID 55, 40 = H -> GID 43,
+		// 41 = five -> GID 24, 53 = z -> GID 93.
+		let sym_pairs: &[(u8, u8)] =
+			&[(6, 3), (20, 48), (25, 47), (32, 44), (34, 55), (40, 43), (41, 24), (53, 93)];
+		let cmap10 = build_cmap_format0(sym_pairs);
+		let sym_entries: Vec<(u16, u16)> = sym_pairs
+			.iter()
+			.map(|&(c, g)| (0xf000 | u16::from(c), u16::from(g)))
+			.collect();
+		let cmap30 = build_cmap_format4(&sym_entries);
+		let ttf_sym = build_minimal_ttf(100, &[((1, 0), cmap10), ((3, 0), cmap30)]);
+
+		let mut fd = Dict::new();
+		fd.insert("Flags", Object::Int(4));
+		fd.insert("FontFile2", Object::Stream(Stream::from_bytes(Dict::new(), ttf_sym)));
+
+		let mut enc = Dict::new();
+		enc.insert("BaseEncoding", Object::Name("WinAnsiEncoding".into()));
+		enc.insert(
+			"Differences",
+			Object::Array(vec![
+				Object::Int(6),
+				Object::Name("space".into()),
+				Object::Int(20),
+				Object::Name("M".into()),
+				Object::Int(25),
+				Object::Name("L".into()),
+				Object::Int(32),
+				Object::Name("I".into()),
+				Object::Int(34),
+				Object::Name("T".into()),
+				Object::Int(40),
+				Object::Name("H".into()),
+				Object::Name("five".into()),
+				Object::Int(53),
+				Object::Name("z".into()),
+			]),
+		);
+
+		let mut font_dict = Dict::new();
+		font_dict.insert("Subtype", Object::Name("TrueType".into()));
+		font_dict.insert("BaseFont", Object::Name("JONZVR+TrebuchetMS".into()));
+		font_dict.insert("FontDescriptor", Object::Dict(fd));
+		font_dict.insert("Encoding", Object::Dict(enc));
+
+		let font = PdfFont::parse(&font_dict, &xref).unwrap();
+		// "HTML5 " encoded as [40, 34, 20, 25, 41, 6]
+		let decoded = font.decode_string(&[40, 34, 20, 25, 41, 6]);
+		let gids: Vec<u16> = decoded.iter().map(|c| c.glyph_id).collect();
+		let text: String = decoded.iter().map(|c| c.unicode.as_str()).collect();
+		assert_eq!(gids, vec![43, 55, 48, 47, 24, 3]);
+		assert_eq!(text, "HTML5 ");
+
+		// Case 2: Non-symbolic TrueType (`Flags 32`) with `/Differences [1 /H /T
+		// /M /L /five /space]` and a `(3,1)` Windows Unicode cmap + colliding
+		// `(1,0)` cmap.
+		let cmap31 = build_cmap_format4(&[
+			(u16::from(b' '), 10),
+			(u16::from(b'5'), 11),
+			(u16::from(b'H'), 12),
+			(u16::from(b'L'), 13),
+			(u16::from(b'M'), 14),
+			(u16::from(b'T'), 15),
+		]);
+		let wrong_cmap10 =
+			build_cmap_format0(&[(1, 90), (2, 91), (3, 92), (4, 93), (5, 94), (6, 95)]);
+		let ttf_uni = build_minimal_ttf(100, &[((1, 0), wrong_cmap10), ((3, 1), cmap31)]);
+
+		let mut fd2 = Dict::new();
+		fd2.insert("Flags", Object::Int(32));
+		fd2.insert("FontFile2", Object::Stream(Stream::from_bytes(Dict::new(), ttf_uni)));
+
+		let mut enc2 = Dict::new();
+		enc2.insert(
+			"Differences",
+			Object::Array(vec![
+				Object::Int(1),
+				Object::Name("H".into()),
+				Object::Name("T".into()),
+				Object::Name("M".into()),
+				Object::Name("L".into()),
+				Object::Name("five".into()),
+				Object::Name("space".into()),
+			]),
+		);
+
+		let mut font_dict2 = Dict::new();
+		font_dict2.insert("Subtype", Object::Name("TrueType".into()));
+		font_dict2.insert("BaseFont", Object::Name("CustomTT".into()));
+		font_dict2.insert("FontDescriptor", Object::Dict(fd2));
+		font_dict2.insert("Encoding", Object::Dict(enc2));
+
+		let font2 = PdfFont::parse(&font_dict2, &xref).unwrap();
+		let decoded2 = font2.decode_string(&[1, 2, 3, 4, 5, 6]);
+		let gids2: Vec<u16> = decoded2.iter().map(|c| c.glyph_id).collect();
+		let text2: String = decoded2.iter().map(|c| c.unicode.as_str()).collect();
+		assert_eq!(gids2, vec![12, 15, 14, 13, 11, 10]);
+		assert_eq!(text2, "HTML5 ");
+		// Second call exercises the cached 256-entry simple decode table.
+		let decoded2_cached = font2.decode_string(&[1, 2, 3, 4, 5, 6]);
+		assert_eq!(
+			decoded2_cached
+				.iter()
+				.map(|c| c.glyph_id)
+				.collect::<Vec<_>>(),
+			gids2
+		);
+	}
+
+	#[test]
+	fn cidfont_type2_reverse_cmap_and_adobe_cjk_fallback_without_tounicode() {
+		let xref = dummy_xref();
+
+		// Case 1: CIDFontType2 without `/ToUnicode`, with embedded SFNT `(3,1)`
+		// Unicode cmap + `/CIDToGIDMap` stream.
+		let cmap31 =
+			build_cmap_format4(&[(u16::from(b'H'), 5), (u16::from(b'i'), 6), (u16::from(b'!'), 7)]);
+		let ttf_with_cmap = build_minimal_ttf(16, &[((3, 1), cmap31)]);
+		let mut fd = Dict::new();
+		fd.insert("FontFile2", Object::Stream(Stream::from_bytes(Dict::new(), ttf_with_cmap)));
+
+		// CID 1 -> GID 5 ('H'), CID 2 -> GID 6 ('i'), CID 3 -> GID 7 ('!')
+		let cid_to_gid_bytes: Vec<u8> = [0u16, 5, 6, 7]
+			.iter()
+			.flat_map(|g| g.to_be_bytes())
+			.collect();
+		let mut desc_font = Dict::new();
+		desc_font.insert("Subtype", Object::Name("CIDFontType2".into()));
+		desc_font.insert("BaseFont", Object::Name("SubsetCID".into()));
+		desc_font.insert("FontDescriptor", Object::Dict(fd));
+		desc_font
+			.insert("CIDToGIDMap", Object::Stream(Stream::from_bytes(Dict::new(), cid_to_gid_bytes)));
+
+		let mut type0 = Dict::new();
+		type0.insert("Subtype", Object::Name("Type0".into()));
+		type0.insert("BaseFont", Object::Name("SubsetCID".into()));
+		type0.insert("Encoding", Object::Name("Identity-H".into()));
+		type0.insert("DescendantFonts", Object::Array(vec![Object::Dict(desc_font)]));
+
+		let font = PdfFont::parse(&type0, &xref).unwrap();
+		let decoded = font.decode_string(&[0x00, 0x01, 0x00, 0x02, 0x00, 0x03]);
+		let text: String = decoded.iter().map(|c| c.unicode.as_str()).collect();
+		assert_eq!(text, "Hi!");
+
+		// Case 2: CIDFontType2 without `/ToUnicode` AND without SFNT `cmap`,
+		// with `/CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) >>`
+		// (mirroring `arial_unicode_en_cidfont.pdf`).
+		let ttf_no_cmap = build_minimal_ttf(32, &[]);
+		let mut fd2 = Dict::new();
+		fd2.insert("FontFile2", Object::Stream(Stream::from_bytes(Dict::new(), ttf_no_cmap)));
+
+		let mut csi = Dict::new();
+		csi.insert("Registry", Object::String(b"Adobe".to_vec()));
+		csi.insert("Ordering", Object::String(b"Japan1".to_vec()));
+		csi.insert("Supplement", Object::Int(2));
+
+		let mut desc_font2 = Dict::new();
+		desc_font2.insert("Subtype", Object::Name("CIDFontType2".into()));
+		desc_font2.insert("BaseFont", Object::Name("BAAAAA+ArialUnicodeMS".into()));
+		desc_font2.insert("CIDSystemInfo", Object::Dict(csi));
+		desc_font2.insert("FontDescriptor", Object::Dict(fd2));
+		desc_font2.insert("CIDToGIDMap", Object::Name("Identity".into()));
+
+		let mut type0_cjk = Dict::new();
+		type0_cjk.insert("Subtype", Object::Name("Type0".into()));
+		type0_cjk.insert("BaseFont", Object::Name("BAAAAA+ArialUnicodeMS".into()));
+		type0_cjk.insert("Encoding", Object::Name("Identity-H".into()));
+		type0_cjk.insert("DescendantFonts", Object::Array(vec![Object::Dict(desc_font2)]));
+
+		let font2 = PdfFont::parse(&type0_cjk, &xref).unwrap();
+		// Adobe-Japan1 CIDs: 0x0035='T', 0x0049='h', 0x004A='i', 0x0054='s'
+		let decoded2 = font2.decode_string(&[0x00, 0x35, 0x00, 0x49, 0x00, 0x4a, 0x00, 0x54]);
+		let text2: String = decoded2.iter().map(|c| c.unicode.as_str()).collect();
+		assert_eq!(text2, "This");
 	}
 }

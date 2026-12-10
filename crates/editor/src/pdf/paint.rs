@@ -19,8 +19,30 @@ use stencil_ui::{
 const PAGE_RADIUS: f32 = 2.0;
 /// Extra culling margin around each page for its drop shadow (CSS px).
 const SHADOW_MARGIN: f32 = 18.0;
+/// Maximum height (CSS px) of a single retained GPU page fragment before
+/// splitting into vertical strips to avoid GPU `max_texture_size` downscaling
+/// and off-screen over-rasterization at high zoom.
+const STRIP_HEIGHT: f32 = 1024.0;
 /// Maximum number of characters exported to assistive technologies per frame.
 const MAX_A11Y_CHARS: usize = 32_768;
+
+/// Transient GPU preview zoom state during active pinch or `Ctrl/Cmd+Wheel`
+/// gestures.
+///
+/// While active, DOM layout (`.ed-pdf-canvas` size) and retained page
+/// fragments remain at [`PdfScene::scale`], while [`PdfStagePainted`] scales
+/// the pages smoothly on the GPU around the cursor anchor.
+#[derive(Clone, Copy, Debug)]
+pub struct LiveZoom {
+	/// Target visual scale factor (CSS px per PDF point).
+	pub scale:       f32,
+	/// Anchored point in committed `.ed-pdf-canvas` local coordinates.
+	pub anchor_doc:  Vec2,
+	/// Anchored point in `.ed-pdf-scroll` viewport coordinates.
+	pub anchor_view: Vec2,
+	/// Document timestamp (ms) when the gesture settles and commits.
+	pub settle_at:   f64,
+}
 
 /// One page slot in the continuous stack.
 pub struct PageSlot {
@@ -71,15 +93,22 @@ pub struct PdfScene {
 	/// Unique id of the currently loaded document (folds into retained fragment
 	/// versions).
 	pub doc_id:          u64,
-	/// Current zoom scale factor (CSS px per PDF point).
+	/// Owning `.ed-pdf-scroll` node for live scroll/viewport queries during
+	/// paint.
+	pub scroll_node:     Option<NodeId>,
+	/// Committed zoom scale factor (CSS px per PDF point) at which pages and
+	/// retained fragments are laid out.
 	pub scale:           f32,
+	/// Active GPU preview zoom during live pinch / `Ctrl/Cmd+Wheel` gestures.
+	pub live_zoom:       Option<LiveZoom>,
 	/// Additional clockwise rotation in degrees (`0`, `90`, `180`, `270`).
 	pub rotation:        i32,
 	/// Pages in document order.
 	pub pages:           Vec<PageSlot>,
-	/// Text selection rectangles in canvas local coordinates.
+	/// Text selection rectangles in canvas local coordinates (sorted by page).
 	pub selection_rects: Vec<PageHighlight>,
-	/// Search match highlight rectangles in canvas local coordinates.
+	/// Search match highlight rectangles in canvas local coordinates (sorted by
+	/// page).
 	pub match_rects:     Vec<PageHighlight>,
 	/// Opacity multiplier for search highlights (`0.0..=1.0`, for fade-out).
 	pub find_alpha:      f32,
@@ -142,16 +171,85 @@ impl Painted for PdfStagePainted {
 
 		let show_matches = scene.find_alpha > 0.0 && !scene.match_rects.is_empty();
 		let has_selection = !scene.selection_rects.is_empty();
+		let hit_paint = gfx::Paint::Solid(hit_color.with_alpha(hit_color.a() * scene.find_alpha));
+		let cur_paint = gfx::Paint::Solid(cur_color.with_alpha(cur_color.a() * scene.find_alpha));
+		let sel_paint = gfx::Paint::Solid(sel_color);
 
-		for (page_idx, page) in scene.pages.iter().enumerate() {
-			let rect = page.rect.translate(origin.x, origin.y);
-			let cull = Rect::new(
-				rect.x - SHADOW_MARGIN,
-				rect.y - SHADOW_MARGIN,
-				rect.w + SHADOW_MARGIN * 2.0,
-				rect.h + SHADOW_MARGIN * 2.0,
+		// Read live scroll position and viewport height for O(log N) visible-page
+		// slicing and live GPU preview zoom anchoring.
+		let scroll_info = scene.scroll_node.map(|node| {
+			let sn = cx.doc.node(node);
+			let z = sn.style().computed.zoom().max(0.01);
+			(sn.scroll, sn.layout().height / z)
+		});
+		let scroll = scroll_info.map_or(Vec2::ZERO, |(s, _)| s);
+
+		// Pure-GPU preview transform while a pinch / Ctrl+Wheel gesture is live:
+		// keeps DOM layout and retained page fragments at `scene.scale` and
+		// scales smoothly around the pointer at 120fps.
+		let live_xform = scene.live_zoom.and_then(|live| {
+			let committed = scene.scale.max(1e-4);
+			let ratio = live.scale / committed;
+			if !ratio.is_finite() || ratio <= 0.0 || (ratio - 1.0).abs() <= 1e-4 {
+				return None;
+			}
+			let pivot_doc = live.anchor_doc;
+			let target_doc = scroll + live.anchor_view;
+			let pivot_scene = origin + pivot_doc;
+			let target_scene = origin + target_doc;
+			let translate_scene = target_scene - pivot_scene * ratio;
+			Some((ratio, pivot_doc, target_doc, translate_scene))
+		});
+
+		let to_screen = |r: Rect| -> Rect {
+			match live_xform {
+				Some((ratio, _, _, t)) => {
+					Rect::new(r.x * ratio + t.x, r.y * ratio + t.y, r.w * ratio, r.h * ratio)
+				},
+				None => r,
+			}
+		};
+
+		let (first_page, end_page) = match scroll_info {
+			Some((s, vp_h)) if vp_h > 1.0 => {
+				let view_top = s.y - SHADOW_MARGIN;
+				let view_bot = s.y + vp_h + SHADOW_MARGIN;
+				let (inv_top, inv_bot) = match live_xform {
+					Some((ratio, pivot_doc, target_doc, _)) => (
+						pivot_doc.y + (view_top - target_doc.y) / ratio,
+						pivot_doc.y + (view_bot - target_doc.y) / ratio,
+					),
+					None => (view_top, view_bot),
+				};
+				let lo = scene
+					.pages
+					.partition_point(|p| p.rect.bottom() + SHADOW_MARGIN < inv_top);
+				let hi = scene
+					.pages
+					.partition_point(|p| p.rect.y - SHADOW_MARGIN <= inv_bot);
+				(lo, hi)
+			},
+			_ => (0, scene.pages.len()),
+		};
+
+		if let Some((ratio, _, _, t)) = live_xform {
+			let mut layer = Layer::new(cx.content.outset(SHADOW_MARGIN));
+			layer.transform = Mat4::from_cols(
+				Vec4::new(ratio, 0.0, 0.0, 0.0),
+				Vec4::new(0.0, ratio, 0.0, 0.0),
+				Vec4::Z,
+				Vec4::new(t.x, t.y, 0.0, 1.0),
 			);
-			if !cx.in_view(cull) || !rect.intersects(&cx.content) {
+			layer.raster_scale = Some(cx.scale);
+			layer.raster_hold = true;
+			cx.scene.push_layer(layer);
+		}
+
+		for page_idx in first_page..end_page {
+			let page = &scene.pages[page_idx];
+			let rect = page.rect.translate(origin.x, origin.y);
+			let cull = rect.outset(SHADOW_MARGIN);
+			if !cx.in_view(to_screen(cull)) {
 				continue;
 			}
 
@@ -159,7 +257,6 @@ impl Painted for PdfStagePainted {
 			cx.scene.shadow(rect, radii, &shadow);
 
 			if let Some(drawing) = &page.drawing {
-				let key = (page_idx as u64).wrapping_add(1);
 				let mut h = stencil_hash::hasher();
 				h.write_u64(scene.doc_id);
 				h.write_u64(page.drawing_gen);
@@ -167,29 +264,56 @@ impl Painted for PdfStagePainted {
 				h.write_u32(scene.scale.to_bits());
 				let version = h.finish();
 
-				let drawing = Arc::clone(drawing);
 				let page_local = page.rect;
 				let base_size = page.base_size;
 				let scale = scene.scale;
 				let rotation = scene.rotation;
 
-				cx.retained(key, version, rect, |rcx| {
-					let local = page_local.translate(rcx.content.x, rcx.content.y);
-					rcx.scene.push_clip(local, radii);
-					if rotation == 0 {
-						drawing.draw(rcx.scene, local);
-					} else {
-						let unrot_w = base_size.w * scale;
-						let unrot_h = base_size.h * scale;
-						let unrot_rect = Rect::new(0.0, 0.0, unrot_w, unrot_h);
-						let mut layer = Layer::new(unrot_rect);
-						layer.transform = rotation_transform(rotation, local);
-						rcx.scene.push_layer(layer);
-						drawing.draw(rcx.scene, unrot_rect);
-						rcx.scene.pop_layer();
+				let num_strips = if rect.h > STRIP_HEIGHT {
+					(rect.h / STRIP_HEIGHT).ceil() as usize
+				} else {
+					1
+				};
+
+				for strip_idx in 0..num_strips {
+					let y_off = strip_idx as f32 * STRIP_HEIGHT;
+					let strip_h = (rect.h - y_off).min(STRIP_HEIGHT);
+					if strip_h <= 0.0 {
+						continue;
 					}
-					rcx.scene.pop_clip();
-				});
+					let strip_rect = Rect::new(rect.x, rect.y + y_off, rect.w, strip_h);
+					if !cx.in_view(to_screen(strip_rect)) {
+						continue;
+					}
+
+					let key = ((page_idx as u64) << 16) | ((strip_idx as u64) + 1);
+					let drawing = Arc::clone(drawing);
+					let dpr = cx.scale;
+					let [x0, y0] = [strip_rect.x, strip_rect.y].map(|v| (v * dpr).floor() / dpr);
+					let [x1, y1] =
+						[strip_rect.right(), strip_rect.bottom()].map(|v| (v * dpr).ceil() / dpr);
+					let strip_clip = Rect::new(0.0, 0.0, (x1 - x0).max(0.0), (y1 - y0).max(0.0));
+
+					cx.retained(key, version, strip_rect, |rcx| {
+						let local = page_local.translate(rcx.content.x, rcx.content.y);
+						rcx.scene.push_clip(strip_clip, Radii::ZERO);
+						rcx.scene.push_clip(local, radii);
+						if rotation == 0 {
+							drawing.draw(rcx.scene, local);
+						} else {
+							let unrot_w = base_size.w * scale;
+							let unrot_h = base_size.h * scale;
+							let unrot_rect = Rect::new(0.0, 0.0, unrot_w, unrot_h);
+							let mut layer = Layer::new(unrot_rect);
+							layer.transform = rotation_transform(rotation, local);
+							rcx.scene.push_layer(layer);
+							drawing.draw(rcx.scene, unrot_rect);
+							rcx.scene.pop_layer();
+						}
+						rcx.scene.pop_clip();
+						rcx.scene.pop_clip();
+					});
+				}
 			} else {
 				// Loading placeholder paper card.
 				cx.scene.fill(rect, radii, &gfx::Paint::Solid(paper_bg));
@@ -199,14 +323,12 @@ impl Painted for PdfStagePainted {
 			cx.scene
 				.ring(rect, radii, 1.0, &gfx::Paint::Solid(border_color));
 
-			// Search match highlights on this page.
+			// Search match highlights on this page (O(log M) lookup).
 			if show_matches {
-				let alpha = scene.find_alpha;
-				let hit_paint = gfx::Paint::Solid(hit_color.with_alpha(hit_color.a() * alpha));
-				let cur_paint = gfx::Paint::Solid(cur_color.with_alpha(cur_color.a() * alpha));
-				for hl in &scene.match_rects {
+				let start = scene.match_rects.partition_point(|hl| hl.page < page_idx);
+				for hl in &scene.match_rects[start..] {
 					if hl.page != page_idx {
-						continue;
+						break;
 					}
 					let r = hl.rect.translate(origin.x, origin.y);
 					let paint = if hl.current { &cur_paint } else { &hit_paint };
@@ -214,17 +336,23 @@ impl Painted for PdfStagePainted {
 				}
 			}
 
-			// Text selection rectangles on this page.
+			// Text selection rectangles on this page (O(log S) lookup).
 			if has_selection {
-				let sel_paint = gfx::Paint::Solid(sel_color);
-				for hl in &scene.selection_rects {
+				let start = scene
+					.selection_rects
+					.partition_point(|hl| hl.page < page_idx);
+				for hl in &scene.selection_rects[start..] {
 					if hl.page != page_idx {
-						continue;
+						break;
 					}
 					let r = hl.rect.translate(origin.x, origin.y);
 					cx.scene.fill(r, Radii::all(1.5), &sel_paint);
 				}
 			}
+		}
+
+		if live_xform.is_some() {
+			cx.scene.pop_layer();
 		}
 	}
 

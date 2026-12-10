@@ -312,5 +312,100 @@ mod tests {
 		let page2 = doc.page(1).expect("page 2");
 		let text2 = page2.text_content().expect("page 2 text");
 		assert!(text2.full_text().contains("Second Page Content"));
+		assert!(page2.annotations().expect("empty annotations").is_empty());
+	}
+
+	#[test]
+	fn text_only_mode_and_compile_uncached_parity() {
+		let mut pdf = PdfBuilder::new();
+
+		// 1: Font
+		let font_id = pdf.add_object(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+		// 2: 2x2 opaque RGB image XObject
+		let img_id = pdf.add_stream(
+			"/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace \
+			 /DeviceRGB",
+			&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255],
+		);
+		// 3: Form XObject containing text under a translation matrix
+		let form_id = pdf.add_stream(
+			&format!(
+				"/Type /XObject /Subtype /Form /BBox [0 0 200 50] /Matrix [1 0 0 1 100 500] \
+				 /Resources << /Font << /F1 {font_id} 0 R >> >>"
+			),
+			b"BT /F1 12 Tf 10 20 Td (Inside Form) Tj ET",
+		);
+		// 4: Content stream with vector path, image XObject, inline image, Form
+		// XObject, and text
+		let page_ops = b"q 0.5 0.5 0.5 rg 0 0 100 100 re f Q\n\
+			q 10 0 0 10 0 0 cm /Im1 Do Q\n\
+			BI /W 1 /H 1 /CS /RGB /BPC 8 ID \xFF\x00\x00 EI\n\
+			q 1 0 0 1 0 0 cm /Fm1 Do Q\n\
+			BT /F1 14 Tf 50 700 Td (Main Stream Text) Tj ET\n";
+		let content_id = pdf.add_stream("", page_ops);
+		// 5: Page
+		let page_id = pdf.add_object(
+			format!(
+				"<< /Type /Page /Parent 6 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 \
+				 {font_id} 0 R >> /XObject << /Im1 {img_id} 0 R /Fm1 {form_id} 0 R >> >> /Contents \
+				 {content_id} 0 R >>"
+			)
+			.as_bytes(),
+		);
+		assert_eq!(page_id, 5);
+		// 6: Pages
+		let pages_id =
+			pdf.add_object(format!("<< /Type /Pages /Kids [{page_id} 0 R] /Count 1 >>").as_bytes());
+		assert_eq!(pages_id, 6);
+		// 7: Catalog
+		let catalog_id =
+			pdf.add_object(format!("<< /Type /Catalog /Pages {pages_id} 0 R >>").as_bytes());
+		let bytes = pdf.finish(catalog_id, None);
+
+		// First: extract text via TextOnly fast path (page.text_content()).
+		let doc_fast = get_document(bytes.clone(), DocumentOptions::default()).unwrap();
+		let page_fast = doc_fast.page(0).unwrap();
+		let text_only = page_fast.text_content().unwrap();
+		assert!(text_only.full_text().contains("Inside Form"), "got: {}", text_only.full_text());
+		assert!(text_only.full_text().contains("Main Stream Text"), "got: {}", text_only.full_text());
+
+		// Second: compile_uncached() on a fresh document runs a single Full pass
+		// returning both OperatorList and cached TextContent.
+		let doc_full = get_document(bytes, DocumentOptions::default()).unwrap();
+		let page_full = doc_full.page(0).unwrap();
+		let (ops, text_full) = page_full.compile_uncached().unwrap();
+
+		// Full mode emitted path, 2 images (XObject + inline), and text glyphs.
+		assert!(ops.ops.iter().any(|op| matches!(op, Op::DrawPath { .. })));
+		let image_count = ops
+			.ops
+			.iter()
+			.filter(|op| matches!(op, Op::Image(_)))
+			.count();
+		assert_eq!(image_count, 2);
+		assert!(ops.ops.iter().any(|op| matches!(op, Op::ShowGlyphs { .. })));
+
+		// TextOnly and Full produce identical extracted text items & bounds.
+		assert_eq!(text_only.as_ref(), text_full.as_ref());
+
+		// Subsequent text_content() reuses the Arc populated by
+		// compile_uncached().
+		let text_cached = page_full.text_content().unwrap();
+		assert!(std::sync::Arc::ptr_eq(&text_full, &text_cached));
+
+		// Directly verify TextOnly emits zero ops.
+		let xref = xref::XRef::parse(std::sync::Arc::from(build_rich_sample_pdf()), "").unwrap();
+		let (empty_ops, runs) = content::interpret_content_with_text(
+			b"q 0 0 100 100 re f Q BT 10 20 Td (Fast) Tj ET",
+			None,
+			&xref,
+			stencil_math::Affine2::IDENTITY,
+			content::InterpretMode::TextOnly,
+			true,
+			None,
+			None,
+		);
+		assert!(empty_ops.ops.is_empty());
+		assert_eq!(runs.len(), 1);
 	}
 }

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use parking_lot::{Mutex, RwLock};
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
 use stencil_math::{Affine2, Rect, Vec2};
@@ -16,8 +17,8 @@ use crate::{
 	image::{decode_image_xobject, decode_inline_image},
 	object::{Dict, ObjRef, Object, Stream, object_to_matrix, object_to_rect},
 	ops::{
-		FallbackFont, Op, OperatorList, PdfBlendMode, PdfPaint, PositionedGlyph, RenderingIntent,
-		SoftMask, TextRenderingMode, TilingPattern,
+		FallbackFont, Op, OperatorList, PdfBlendMode, PdfImage, PdfPaint, PositionedGlyph,
+		RenderingIntent, SoftMask, TextRenderingMode, TilingPattern,
 	},
 	parser::{ContentToken, parse_content_tokens},
 	shading::Shading,
@@ -27,6 +28,101 @@ use crate::{
 
 const MAX_GSTATE_STACK: usize = 256;
 const MAX_RECURSION_DEPTH: usize = 16;
+const IMAGE_CACHE_MAX_ENTRIES: usize = 64;
+const IMAGE_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+const IMAGE_CACHE_MAX_SINGLE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Controls which operators [`interpret_content_with_text`] executes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterpretMode {
+	/// Full graphics + optional text compilation.
+	Full,
+	/// Fast text-only extraction: skips images, inline images, shadings,
+	/// patterns, soft masks, path building, and vector glyph outlining while
+	/// preserving `q`/`Q`/`cm`, Form `XObjects`, and all text operators.
+	TextOnly,
+}
+
+/// Document-level shared cache of parsed embedded fonts keyed by indirect
+/// [`ObjRef`].
+#[derive(Default)]
+pub(crate) struct SharedFontCache {
+	by_ref: RwLock<HashMap<ObjRef, Arc<PdfFont>>>,
+}
+
+impl SharedFontCache {
+	pub(crate) fn get(&self, obj_ref: ObjRef) -> Option<Arc<PdfFont>> {
+		self.by_ref.read().get(&obj_ref).cloned()
+	}
+
+	pub(crate) fn insert(&self, obj_ref: ObjRef, font: Arc<PdfFont>) -> Arc<PdfFont> {
+		let mut map = self.by_ref.write();
+		Arc::clone(map.entry(obj_ref).or_insert(font))
+	}
+}
+
+#[derive(Default)]
+struct ImageCacheInner {
+	entries:     HashMap<ObjRef, (u64, Arc<PdfImage>)>,
+	total_bytes: usize,
+	clock:       u64,
+}
+
+/// Bounded document-level LRU cache for decoded Image `XObjects` (e.g.
+/// repeated logos and watermarks), capped at 64 entries and 16 MiB.
+#[derive(Default)]
+pub(crate) struct SharedImageCache {
+	inner: Mutex<ImageCacheInner>,
+}
+
+impl SharedImageCache {
+	pub(crate) fn get(&self, obj_ref: ObjRef) -> Option<Arc<PdfImage>> {
+		let mut inner = self.inner.lock();
+		let next_tick = inner.clock.wrapping_add(1);
+		if let Some((tick, img)) = inner.entries.get_mut(&obj_ref) {
+			*tick = next_tick;
+			let cloned = Arc::clone(img);
+			inner.clock = next_tick;
+			return Some(cloned);
+		}
+		None
+	}
+
+	pub(crate) fn insert(&self, obj_ref: ObjRef, img: Arc<PdfImage>) -> Arc<PdfImage> {
+		let size = img.pixels.len();
+		if size > IMAGE_CACHE_MAX_SINGLE_BYTES {
+			return img;
+		}
+		let mut inner = self.inner.lock();
+		let next_tick = inner.clock.wrapping_add(1);
+		if let Some((tick, existing)) = inner.entries.get_mut(&obj_ref) {
+			*tick = next_tick;
+			let cloned = Arc::clone(existing);
+			inner.clock = next_tick;
+			return cloned;
+		}
+		while inner.entries.len() >= IMAGE_CACHE_MAX_ENTRIES
+			|| inner.total_bytes.saturating_add(size) > IMAGE_CACHE_MAX_BYTES
+		{
+			let Some(lru_key) = inner
+				.entries
+				.iter()
+				.min_by_key(|(_, (tick, _))| *tick)
+				.map(|(&k, _)| k)
+			else {
+				break;
+			};
+			if let Some((_, evicted)) = inner.entries.remove(&lru_key) {
+				inner.total_bytes = inner.total_bytes.saturating_sub(evicted.pixels.len());
+			}
+		}
+		inner.clock = inner.clock.wrapping_add(1);
+		let tick = inner.clock;
+		inner.total_bytes = inner.total_bytes.saturating_add(size);
+		inner.entries.insert(obj_ref, (tick, Arc::clone(&img)));
+		img
+	}
+}
 
 /// A contiguous raw text run recorded during content-stream interpretation for
 /// text extraction.
@@ -49,34 +145,37 @@ pub fn interpret_content(
 	xref: &XRef,
 	initial_ctm: Affine2,
 ) -> Result<OperatorList> {
-	let mut font_cache = FontCache::default();
-	let mut type3_cache = Type3Cache::default();
-	let mut ops = OperatorList::new();
-	let mut text_runs = Vec::new();
-	interpret_inner(
+	let (ops, _) = interpret_content_with_text(
 		content,
 		resources,
 		xref,
 		initial_ctm,
-		0,
+		InterpretMode::Full,
 		false,
-		&mut font_cache,
-		&mut type3_cache,
-		&mut ops,
-		&mut text_runs,
+		None,
+		None,
 	);
 	Ok(ops)
 }
 
-/// Interprets a PDF content stream into both an [`OperatorList`] and raw
-/// positioned text runs.
+/// Interprets a PDF content stream into an [`OperatorList`] and/or raw
+/// positioned text runs, optionally reusing document-level font and image
+/// caches.
+#[expect(
+	clippy::too_many_arguments,
+	reason = "internal interpreter entry point accepting mode and optional shared caches"
+)]
 pub(crate) fn interpret_content_with_text(
 	content: &[u8],
 	resources: Option<&Dict>,
 	xref: &XRef,
 	initial_ctm: Affine2,
+	mode: InterpretMode,
+	collect_text: bool,
+	shared_fonts: Option<&SharedFontCache>,
+	shared_images: Option<&SharedImageCache>,
 ) -> (OperatorList, Vec<RawTextRun>) {
-	let mut font_cache = FontCache::default();
+	let mut font_cache = FontCache { shared: shared_fonts, by_key: HashMap::default() };
 	let mut type3_cache = Type3Cache::default();
 	let mut ops = OperatorList::new();
 	let mut text_runs = Vec::new();
@@ -86,8 +185,10 @@ pub(crate) fn interpret_content_with_text(
 		xref,
 		initial_ctm,
 		0,
-		true,
+		mode,
+		collect_text,
 		&mut font_cache,
+		shared_images,
 		&mut type3_cache,
 		&mut ops,
 		&mut text_runs,
@@ -101,14 +202,44 @@ enum FontCacheKey {
 	Named(usize, Arc<str>),
 }
 
-#[derive(Default)]
-struct FontCache {
+struct FontCache<'a> {
+	shared: Option<&'a SharedFontCache>,
 	by_key: HashMap<FontCacheKey, Arc<PdfFont>>,
 }
 
 #[derive(Default)]
 struct Type3Cache {
 	by_glyph: HashMap<(usize, u32), Arc<OperatorList>>,
+}
+
+struct DefaultDeviceCs {
+	gray: Option<ColorSpace>,
+	rgb:  Option<ColorSpace>,
+	cmyk: Option<ColorSpace>,
+}
+
+impl DefaultDeviceCs {
+	const fn none() -> Self {
+		Self { gray: None, rgb: None, cmyk: None }
+	}
+
+	fn from_resources(resources: Option<&Dict>, xref: &XRef) -> Self {
+		let Some(res) = resources else {
+			return Self::none();
+		};
+		let Some(cs_entry) = res.get("ColorSpace") else {
+			return Self::none();
+		};
+		let parse_default = |key: &str| -> Option<ColorSpace> {
+			let obj = xref.lookup_in_dict(cs_entry, key).ok()??;
+			ColorSpace::parse(&obj, resources, xref).ok()
+		};
+		Self {
+			gray: parse_default("DefaultGray"),
+			rgb:  parse_default("DefaultRGB"),
+			cmyk: parse_default("DefaultCMYK"),
+		}
+	}
 }
 
 #[derive(Clone)]
@@ -142,8 +273,7 @@ struct GraphicsState {
 }
 
 impl GraphicsState {
-	fn initial(initial_ctm: Affine2, xref: &XRef) -> Self {
-		let gray_cs = device_color_space("DeviceGray", xref);
+	fn initial(initial_ctm: Affine2) -> Self {
 		Self {
 			ctm:          initial_ctm,
 			line_width:   1.0,
@@ -157,8 +287,8 @@ impl GraphicsState {
 			fill_alpha:   1.0,
 			stroke_alpha: 1.0,
 			blend_mode:   PdfBlendMode::Normal,
-			fill_cs:      gray_cs.clone(),
-			stroke_cs:    gray_cs,
+			fill_cs:      ColorSpace::DeviceGray,
+			stroke_cs:    ColorSpace::DeviceGray,
 			fill_paint:   PdfPaint::Solid(Rgba::BLACK),
 			stroke_paint: PdfPaint::Solid(Rgba::BLACK),
 			char_space:   0.0,
@@ -174,11 +304,6 @@ impl GraphicsState {
 	}
 }
 
-fn device_color_space(name: &str, xref: &XRef) -> ColorSpace {
-	let obj = Object::Name(Arc::from(name));
-	ColorSpace::parse(&obj, None, xref).expect("built-in device color spaces always parse")
-}
-
 #[expect(clippy::too_many_arguments, reason = "internal recursive interpreter state")]
 fn interpret_inner(
 	content: &[u8],
@@ -186,8 +311,10 @@ fn interpret_inner(
 	xref: &XRef,
 	initial_ctm: Affine2,
 	depth: usize,
+	mode: InterpretMode,
 	collect_text: bool,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 	ops: &mut OperatorList,
 	text_runs: &mut Vec<RawTextRun>,
@@ -196,10 +323,16 @@ fn interpret_inner(
 		return;
 	}
 
+	let text_only = mode == InterpretMode::TextOnly;
 	let tokens = parse_content_tokens(content);
 	let mut operands: Vec<Object> = Vec::with_capacity(16);
-	let mut state = GraphicsState::initial(initial_ctm, xref);
+	let mut state = GraphicsState::initial(initial_ctm);
 	let mut stack: Vec<GraphicsState> = Vec::new();
+	let default_cs = if text_only {
+		DefaultDeviceCs::none()
+	} else {
+		DefaultDeviceCs::from_resources(resources, xref)
+	};
 
 	let mut path = PathBuilder::new();
 	let mut current_point: Option<Vec2> = None;
@@ -217,7 +350,7 @@ fn interpret_inner(
 				operands.push(obj);
 			},
 			ContentToken::InlineImage { dict, data } => {
-				if let Ok(img) = decode_inline_image(&dict, &data, resources, xref) {
+				if !text_only && let Ok(img) = decode_inline_image(&dict, &data, resources, xref) {
 					ops.push(Op::Image(Arc::new(img)));
 				}
 				operands.clear();
@@ -228,30 +361,36 @@ fn interpret_inner(
 					"q" => {
 						if stack.len() < MAX_GSTATE_STACK {
 							stack.push(state.clone());
-							ops.push(Op::Save);
+							if !text_only {
+								ops.push(Op::Save);
+							}
 						}
 					},
 					"Q" => {
 						if let Some(prev) = stack.pop() {
 							state = prev;
-							ops.push(Op::Restore);
+							if !text_only {
+								ops.push(Op::Restore);
+							}
 						}
 					},
 					"cm" => {
 						if let Some([a, b, c, d, e, f]) = take_f32s::<6>(&operands) {
 							let m = Affine2::from_cols_array(&[a, b, c, d, e, f]);
 							state.ctm *= m;
-							ops.push(Op::Transform(m));
+							if !text_only {
+								ops.push(Op::Transform(m));
+							}
 						}
 					},
-					"w" => {
+					"w" if !text_only => {
 						if let Some(lw) = last_f32(&operands) {
 							let lw = lw.max(0.0);
 							state.line_width = lw;
 							ops.push(Op::SetLineWidth(lw));
 						}
 					},
-					"J" => {
+					"J" if !text_only => {
 						if let Some(code) = last_i64(&operands) {
 							let cap = match code {
 								1 => LineCap::Round,
@@ -262,7 +401,7 @@ fn interpret_inner(
 							ops.push(Op::SetLineCap(cap));
 						}
 					},
-					"j" => {
+					"j" if !text_only => {
 						if let Some(code) = last_i64(&operands) {
 							let join = match code {
 								1 => LineJoin::Round,
@@ -273,14 +412,14 @@ fn interpret_inner(
 							ops.push(Op::SetLineJoin(join));
 						}
 					},
-					"M" => {
+					"M" if !text_only => {
 						if let Some(ml) = last_f32(&operands) {
 							let ml = ml.max(1.0);
 							state.miter_limit = ml;
 							ops.push(Op::SetMiterLimit(ml));
 						}
 					},
-					"d" => {
+					"d" if !text_only => {
 						if operands.len() >= 2
 							&& let Some(arr) = operands[operands.len() - 2].as_array()
 							&& let Some(phase) = operands[operands.len() - 1].as_f32()
@@ -296,12 +435,12 @@ fn interpret_inner(
 							ops.push(Op::SetDash { array: arc, phase });
 						}
 					},
-					"ri" => {
+					"ri" if !text_only => {
 						if let Some(name) = last_name(&operands) {
 							state.intent = RenderingIntent::from_name(name);
 						}
 					},
-					"i" => {
+					"i" if !text_only => {
 						if let Some(fl) = last_f32(&operands) {
 							state.flatness = fl.clamp(0.0, 100.0);
 						}
@@ -313,8 +452,10 @@ fn interpret_inner(
 								resources,
 								xref,
 								depth,
+								mode,
 								&mut state,
 								font_cache,
+								shared_images,
 								type3_cache,
 								ops,
 							);
@@ -322,7 +463,7 @@ fn interpret_inner(
 					},
 
 					// ---- Path construction ----
-					"m" => {
+					"m" if !text_only => {
 						if let Some([x, y]) = take_f32s::<2>(&operands) {
 							let p = Vec2::new(x, y);
 							path.move_to(p);
@@ -330,7 +471,7 @@ fn interpret_inner(
 							subpath_start = Some(p);
 						}
 					},
-					"l" => {
+					"l" if !text_only => {
 						if let Some([x, y]) = take_f32s::<2>(&operands) {
 							let p = Vec2::new(x, y);
 							if current_point.is_none() {
@@ -342,14 +483,14 @@ fn interpret_inner(
 							current_point = Some(p);
 						}
 					},
-					"c" => {
+					"c" if !text_only => {
 						if let Some([x1, y1, x2, y2, x3, y3]) = take_f32s::<6>(&operands) {
 							let p3 = Vec2::new(x3, y3);
 							path.cubic_to(Vec2::new(x1, y1), Vec2::new(x2, y2), p3);
 							current_point = Some(p3);
 						}
 					},
-					"v" => {
+					"v" if !text_only => {
 						if let Some([x2, y2, x3, y3]) = take_f32s::<4>(&operands) {
 							let c2 = Vec2::new(x2, y2);
 							let p3 = Vec2::new(x3, y3);
@@ -358,7 +499,7 @@ fn interpret_inner(
 							current_point = Some(p3);
 						}
 					},
-					"y" => {
+					"y" if !text_only => {
 						if let Some([x1, y1, x3, y3]) = take_f32s::<4>(&operands) {
 							let c1 = Vec2::new(x1, y1);
 							let p3 = Vec2::new(x3, y3);
@@ -366,11 +507,11 @@ fn interpret_inner(
 							current_point = Some(p3);
 						}
 					},
-					"h" => {
+					"h" if !text_only => {
 						path.close();
 						current_point = subpath_start;
 					},
-					"re" => {
+					"re" if !text_only => {
 						if let Some([x, y, w, h]) = take_f32s::<4>(&operands) {
 							let p0 = Vec2::new(x, y);
 							path.move_to(p0);
@@ -384,11 +525,11 @@ fn interpret_inner(
 					},
 
 					// ---- Clipping ----
-					"W" => pending_clip = Some(FillRule::NonZero),
-					"W*" => pending_clip = Some(FillRule::EvenOdd),
+					"W" if !text_only => pending_clip = Some(FillRule::NonZero),
+					"W*" if !text_only => pending_clip = Some(FillRule::EvenOdd),
 
 					// ---- Path painting & ending ----
-					"S" => finish_path(
+					"S" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -398,7 +539,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"s" => finish_path(
+					"s" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -408,7 +549,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"f" | "F" => finish_path(
+					"f" | "F" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -418,7 +559,7 @@ fn interpret_inner(
 						false,
 						ops,
 					),
-					"f*" => finish_path(
+					"f*" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -428,7 +569,7 @@ fn interpret_inner(
 						false,
 						ops,
 					),
-					"B" => finish_path(
+					"B" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -438,7 +579,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"B*" => finish_path(
+					"B*" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -448,7 +589,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"b" => finish_path(
+					"b" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -458,7 +599,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"b*" => finish_path(
+					"b*" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -468,7 +609,7 @@ fn interpret_inner(
 						true,
 						ops,
 					),
-					"n" => finish_path(
+					"n" if !text_only => finish_path(
 						&mut path,
 						&mut current_point,
 						&mut subpath_start,
@@ -480,73 +621,95 @@ fn interpret_inner(
 					),
 
 					// ---- Colors & color spaces ----
-					"G" => {
+					"G" if !text_only => {
 						if let Some(g) = last_f32(&operands) {
 							let g = g.clamp(0.0, 1.0);
-							state.stroke_cs = device_color_space("DeviceGray", xref);
-							let paint = PdfPaint::Solid(Rgba::new(g, g, g, 1.0));
-							state.stroke_paint = paint.clone();
-							ops.push(Op::SetStrokePaint(paint));
-						}
-					},
-					"g" => {
-						if let Some(g) = last_f32(&operands) {
-							let g = g.clamp(0.0, 1.0);
-							state.fill_cs = device_color_space("DeviceGray", xref);
-							let paint = PdfPaint::Solid(Rgba::new(g, g, g, 1.0));
-							state.fill_paint = paint.clone();
-							ops.push(Op::SetFillPaint(paint));
-						}
-					},
-					"RG" => {
-						if let Some([r, g, b]) = take_f32s::<3>(&operands) {
-							state.stroke_cs = device_color_space("DeviceRGB", xref);
-							let paint = PdfPaint::Solid(Rgba::new(
-								r.clamp(0.0, 1.0),
-								g.clamp(0.0, 1.0),
-								b.clamp(0.0, 1.0),
-								1.0,
-							));
-							state.stroke_paint = paint.clone();
-							ops.push(Op::SetStrokePaint(paint));
-						}
-					},
-					"rg" => {
-						if let Some([r, g, b]) = take_f32s::<3>(&operands) {
-							state.fill_cs = device_color_space("DeviceRGB", xref);
-							let paint = PdfPaint::Solid(Rgba::new(
-								r.clamp(0.0, 1.0),
-								g.clamp(0.0, 1.0),
-								b.clamp(0.0, 1.0),
-								1.0,
-							));
-							state.fill_paint = paint.clone();
-							ops.push(Op::SetFillPaint(paint));
-						}
-					},
-					"K" => {
-						if let Some([c, m, y, k]) = take_f32s::<4>(&operands) {
-							let cs = device_color_space("DeviceCMYK", xref);
-							let rgba = cs.to_rgba(&[c, m, y, k]);
+							let (cs, rgba) = if let Some(ref def) = default_cs.gray {
+								(def.clone(), def.to_rgba(&[g]))
+							} else {
+								(ColorSpace::DeviceGray, Rgba::new(g, g, g, 1.0))
+							};
 							state.stroke_cs = cs;
 							let paint = PdfPaint::Solid(rgba);
 							state.stroke_paint = paint.clone();
 							ops.push(Op::SetStrokePaint(paint));
 						}
 					},
-					"k" => {
-						if let Some([c, m, y, k]) = take_f32s::<4>(&operands) {
-							let cs = device_color_space("DeviceCMYK", xref);
-							let rgba = cs.to_rgba(&[c, m, y, k]);
+					"g" if !text_only => {
+						if let Some(g) = last_f32(&operands) {
+							let g = g.clamp(0.0, 1.0);
+							let (cs, rgba) = if let Some(ref def) = default_cs.gray {
+								(def.clone(), def.to_rgba(&[g]))
+							} else {
+								(ColorSpace::DeviceGray, Rgba::new(g, g, g, 1.0))
+							};
 							state.fill_cs = cs;
 							let paint = PdfPaint::Solid(rgba);
 							state.fill_paint = paint.clone();
 							ops.push(Op::SetFillPaint(paint));
 						}
 					},
-					"CS" => {
+					"RG" if !text_only => {
+						if let Some([r, g, b]) = take_f32s::<3>(&operands) {
+							let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+							let (cs, rgba) = if let Some(ref def) = default_cs.rgb {
+								(def.clone(), def.to_rgba(&[r, g, b]))
+							} else {
+								(ColorSpace::DeviceRgb, Rgba::new(r, g, b, 1.0))
+							};
+							state.stroke_cs = cs;
+							let paint = PdfPaint::Solid(rgba);
+							state.stroke_paint = paint.clone();
+							ops.push(Op::SetStrokePaint(paint));
+						}
+					},
+					"rg" if !text_only => {
+						if let Some([r, g, b]) = take_f32s::<3>(&operands) {
+							let (r, g, b) = (r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0));
+							let (cs, rgba) = if let Some(ref def) = default_cs.rgb {
+								(def.clone(), def.to_rgba(&[r, g, b]))
+							} else {
+								(ColorSpace::DeviceRgb, Rgba::new(r, g, b, 1.0))
+							};
+							state.fill_cs = cs;
+							let paint = PdfPaint::Solid(rgba);
+							state.fill_paint = paint.clone();
+							ops.push(Op::SetFillPaint(paint));
+						}
+					},
+					"K" if !text_only => {
+						if let Some([c, m, y, k]) = take_f32s::<4>(&operands) {
+							let (cs, rgba) = if let Some(ref def) = default_cs.cmyk {
+								(def.clone(), def.to_rgba(&[c, m, y, k]))
+							} else {
+								let cs = ColorSpace::DeviceCmyk;
+								let rgba = cs.to_rgba(&[c, m, y, k]);
+								(cs, rgba)
+							};
+							state.stroke_cs = cs;
+							let paint = PdfPaint::Solid(rgba);
+							state.stroke_paint = paint.clone();
+							ops.push(Op::SetStrokePaint(paint));
+						}
+					},
+					"k" if !text_only => {
+						if let Some([c, m, y, k]) = take_f32s::<4>(&operands) {
+							let (cs, rgba) = if let Some(ref def) = default_cs.cmyk {
+								(def.clone(), def.to_rgba(&[c, m, y, k]))
+							} else {
+								let cs = ColorSpace::DeviceCmyk;
+								let rgba = cs.to_rgba(&[c, m, y, k]);
+								(cs, rgba)
+							};
+							state.fill_cs = cs;
+							let paint = PdfPaint::Solid(rgba);
+							state.fill_paint = paint.clone();
+							ops.push(Op::SetFillPaint(paint));
+						}
+					},
+					"CS" if !text_only => {
 						if let Some(cs_obj) = operands.last()
-							&& let Ok(cs) = resolve_color_space(cs_obj, resources, xref)
+							&& let Ok(cs) = resolve_color_space(cs_obj, resources, &default_cs, xref)
 						{
 							if !cs.is_pattern() {
 								let def = cs.default_color();
@@ -557,9 +720,9 @@ fn interpret_inner(
 							state.stroke_cs = cs;
 						}
 					},
-					"cs" => {
+					"cs" if !text_only => {
 						if let Some(cs_obj) = operands.last()
-							&& let Ok(cs) = resolve_color_space(cs_obj, resources, xref)
+							&& let Ok(cs) = resolve_color_space(cs_obj, resources, &default_cs, xref)
 						{
 							if !cs.is_pattern() {
 								let def = cs.default_color();
@@ -570,7 +733,7 @@ fn interpret_inner(
 							state.fill_cs = cs;
 						}
 					},
-					"SC" | "SCN" => {
+					"SC" | "SCN" if !text_only => {
 						if let Some(paint) = resolve_scn_paint(
 							&operands,
 							&state.stroke_cs,
@@ -578,13 +741,14 @@ fn interpret_inner(
 							xref,
 							depth,
 							font_cache,
+							shared_images,
 							type3_cache,
 						) {
 							state.stroke_paint = paint.clone();
 							ops.push(Op::SetStrokePaint(paint));
 						}
 					},
-					"sc" | "scn" => {
+					"sc" | "scn" if !text_only => {
 						if let Some(paint) = resolve_scn_paint(
 							&operands,
 							&state.fill_cs,
@@ -592,6 +756,7 @@ fn interpret_inner(
 							xref,
 							depth,
 							font_cache,
+							shared_images,
 							type3_cache,
 						) {
 							state.fill_paint = paint.clone();
@@ -600,7 +765,7 @@ fn interpret_inner(
 					},
 
 					// ---- Shading ----
-					"sh" => {
+					"sh" if !text_only => {
 						if let Some(name) = last_name(&operands)
 							&& let Some(sh_obj) = lookup_resource(resources, "Shading", name, xref)
 							&& let Ok(shading) = Shading::parse(&sh_obj, resources, xref)
@@ -618,8 +783,10 @@ fn interpret_inner(
 								xref,
 								state.ctm,
 								depth,
+								mode,
 								collect_text,
 								font_cache,
+								shared_images,
 								type3_cache,
 								ops,
 								text_runs,
@@ -716,13 +883,15 @@ fn interpret_inner(
 								resources,
 								xref,
 								depth,
+								mode,
 								collect_text,
 								font_cache,
+								shared_images,
 								type3_cache,
 								&mut glyphs,
 								text_runs,
 							);
-							if !glyphs.is_empty() {
+							if !text_only && !glyphs.is_empty() {
 								ops.push(Op::ShowGlyphs {
 									glyphs: Arc::from(glyphs),
 									mode:   state.render_mode,
@@ -742,13 +911,15 @@ fn interpret_inner(
 								resources,
 								xref,
 								depth,
+								mode,
 								collect_text,
 								font_cache,
+								shared_images,
 								type3_cache,
 								&mut glyphs,
 								text_runs,
 							);
-							if !glyphs.is_empty() {
+							if !text_only && !glyphs.is_empty() {
 								ops.push(Op::ShowGlyphs {
 									glyphs: Arc::from(glyphs),
 									mode:   state.render_mode,
@@ -774,13 +945,15 @@ fn interpret_inner(
 								resources,
 								xref,
 								depth,
+								mode,
 								collect_text,
 								font_cache,
+								shared_images,
 								type3_cache,
 								&mut glyphs,
 								text_runs,
 							);
-							if !glyphs.is_empty() {
+							if !text_only && !glyphs.is_empty() {
 								ops.push(Op::ShowGlyphs {
 									glyphs: Arc::from(glyphs),
 									mode:   state.render_mode,
@@ -802,8 +975,10 @@ fn interpret_inner(
 											resources,
 											xref,
 											depth,
+											mode,
 											collect_text,
 											font_cache,
+											shared_images,
 											type3_cache,
 											&mut glyphs,
 											text_runs,
@@ -822,7 +997,7 @@ fn interpret_inner(
 									},
 								}
 							}
-							if !glyphs.is_empty() {
+							if !text_only && !glyphs.is_empty() {
 								ops.push(Op::ShowGlyphs {
 									glyphs: Arc::from(glyphs),
 									mode:   state.render_mode,
@@ -832,19 +1007,19 @@ fn interpret_inner(
 					},
 
 					// ---- Marked content ----
-					"BMC" => {
+					"BMC" if !text_only => {
 						if let Some(tag) = last_name(&operands) {
 							ops.push(Op::BeginMarkedContent(Arc::from(tag)));
 						}
 					},
-					"BDC" => {
+					"BDC" if !text_only => {
 						if operands.len() >= 2
 							&& let Some(tag) = operands[operands.len() - 2].as_name()
 						{
 							ops.push(Op::BeginMarkedContent(Arc::from(tag)));
 						}
 					},
-					"EMC" => {
+					"EMC" if !text_only => {
 						ops.push(Op::EndMarkedContent);
 					},
 
@@ -858,8 +1033,10 @@ fn interpret_inner(
 	}
 
 	// Balance any unclosed `q` saves left by malformed streams.
-	for _ in 0..stack.len() {
-		ops.push(Op::Restore);
+	if !text_only {
+		for _ in 0..stack.len() {
+			ops.push(Op::Restore);
+		}
 	}
 }
 
@@ -892,22 +1069,44 @@ fn finish_path(
 	*subpath_start = None;
 }
 
-fn resolve_color_space(obj: &Object, resources: Option<&Dict>, xref: &XRef) -> Result<ColorSpace> {
-	if let Some(name) = obj.as_name()
-		&& let Some(found) = lookup_resource(resources, "ColorSpace", name, xref)
-	{
-		return ColorSpace::parse(&found, resources, xref);
+fn resolve_color_space(
+	obj: &Object,
+	resources: Option<&Dict>,
+	default_cs: &DefaultDeviceCs,
+	xref: &XRef,
+) -> Result<ColorSpace> {
+	if let Some(name) = obj.as_name() {
+		match name {
+			"DeviceGray" | "G" => {
+				return Ok(default_cs.gray.clone().unwrap_or(ColorSpace::DeviceGray));
+			},
+			"DeviceRGB" | "RGB" => {
+				return Ok(default_cs.rgb.clone().unwrap_or(ColorSpace::DeviceRgb));
+			},
+			"DeviceCMYK" | "CMYK" => {
+				return Ok(default_cs.cmyk.clone().unwrap_or(ColorSpace::DeviceCmyk));
+			},
+			_ => {},
+		}
+		if let Some(found) = lookup_resource(resources, "ColorSpace", name, xref) {
+			return ColorSpace::parse(&found, resources, xref);
+		}
 	}
 	ColorSpace::parse(obj, resources, xref)
 }
 
+#[expect(
+	clippy::too_many_arguments,
+	reason = "pattern paint compilation needs interpreter context"
+)]
 fn resolve_scn_paint(
 	operands: &[Object],
 	cs: &ColorSpace,
 	resources: Option<&Dict>,
 	xref: &XRef,
 	depth: usize,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 ) -> Option<PdfPaint> {
 	if cs.is_pattern() {
@@ -936,8 +1135,7 @@ fn resolve_scn_paint(
 		let pat_type = pat_dict.get_i64("PatternType").unwrap_or(1);
 
 		if pat_type == 2 {
-			let shading_obj = pat_dict.get("Shading")?;
-			let shading = Shading::parse(shading_obj, resources, xref).ok()?;
+			let shading = Shading::parse(&resolved, resources, xref).ok()?;
 			return Some(PdfPaint::Shading(Arc::new(shading)));
 		}
 
@@ -969,8 +1167,10 @@ fn resolve_scn_paint(
 			xref,
 			Affine2::IDENTITY,
 			depth + 1,
+			InterpretMode::Full,
 			false,
 			font_cache,
+			shared_images,
 			type3_cache,
 			&mut pat_ops,
 			&mut ignored_text,
@@ -1000,17 +1200,42 @@ fn apply_ext_gstate(
 	resources: Option<&Dict>,
 	xref: &XRef,
 	depth: usize,
+	mode: InterpretMode,
 	state: &mut GraphicsState,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 	ops: &mut OperatorList,
 ) {
 	let Some(gs_obj) = lookup_resource(resources, "ExtGState", name, xref) else {
 		return;
 	};
-	let Ok(Some(dict)) = xref.resolve_dict(&gs_obj) else {
+	let Ok(resolved) = xref.resolve(&gs_obj) else {
 		return;
 	};
+	let Some(dict) = resolved.as_dict() else {
+		return;
+	};
+
+	if let Some(font_obj) = dict.get("Font")
+		&& let Ok(Some(font_arr)) = xref.resolve_array(font_obj)
+		&& font_arr.len() >= 2
+		&& let Some(size) = font_arr[1].as_f32()
+	{
+		let f_ref = font_arr[0].as_ref();
+		if let Ok(Some(f_dict)) = xref.resolve_dict(&font_arr[0]) {
+			let font = load_font_cached(f_ref, &f_dict, 0, "", xref, font_cache);
+			state.font_size = size;
+			if let Some(f) = font {
+				state.font_name = Arc::from(f.name());
+				state.font = Some(f);
+			}
+		}
+	}
+
+	if mode == InterpretMode::TextOnly {
+		return;
+	}
 
 	if let Some(lw) = dict.get_f32("LW") {
 		let lw = lw.max(0.0);
@@ -1088,21 +1313,6 @@ fn apply_ext_gstate(
 			ops.push(Op::SetBlendMode(m));
 		}
 	}
-	if let Some(font_obj) = dict.get("Font")
-		&& let Ok(Some(font_arr)) = xref.resolve_array(font_obj)
-		&& font_arr.len() >= 2
-		&& let Some(size) = font_arr[1].as_f32()
-	{
-		let f_ref = font_arr[0].as_ref();
-		if let Ok(Some(f_dict)) = xref.resolve_dict(&font_arr[0]) {
-			let font = load_font_cached(f_ref, &f_dict, 0, "", xref, font_cache);
-			state.font_size = size;
-			if let Some(f) = font {
-				state.font_name = Arc::from(f.name());
-				state.font = Some(f);
-			}
-		}
-	}
 	if let Some(smask_obj) = dict.get("SMask")
 		&& let Ok(resolved) = xref.resolve(smask_obj)
 	{
@@ -1111,9 +1321,15 @@ fn apply_ext_gstate(
 				ops.push(Op::SetSoftMask(None));
 			},
 			Object::Dict(sm_dict) => {
-				if let Some(sm) =
-					compile_soft_mask(sm_dict, resources, xref, depth, font_cache, type3_cache)
-				{
+				if let Some(sm) = compile_soft_mask(
+					sm_dict,
+					resources,
+					xref,
+					depth,
+					font_cache,
+					shared_images,
+					type3_cache,
+				) {
 					ops.push(Op::SetSoftMask(Some(Arc::new(sm))));
 				}
 			},
@@ -1127,7 +1343,8 @@ fn compile_soft_mask(
 	resources: Option<&Dict>,
 	xref: &XRef,
 	depth: usize,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 ) -> Option<SoftMask> {
 	let luminosity = sm_dict.get_name("S") == Some("Luminosity");
@@ -1172,14 +1389,27 @@ fn compile_soft_mask(
 		xref,
 		Affine2::IDENTITY,
 		depth + 1,
+		InterpretMode::Full,
 		false,
 		font_cache,
+		shared_images,
 		type3_cache,
 		&mut mask_ops,
 		&mut ignored_text,
 	);
 
 	Some(SoftMask { luminosity, bbox, backdrop, ops: Arc::new(mask_ops) })
+}
+
+fn is_cacheable_image_dict(dict: &Dict) -> bool {
+	let cs = dict.get("ColorSpace").or_else(|| dict.get("CS"));
+	if let Some(Object::Name(name)) = cs {
+		return matches!(
+			name.as_ref(),
+			"DeviceGray" | "DeviceRGB" | "DeviceCMYK" | "G" | "RGB" | "CMYK"
+		);
+	}
+	true
 }
 
 #[expect(clippy::too_many_arguments, reason = "XObject execution carries interpreter state")]
@@ -1189,8 +1419,10 @@ fn execute_xobject(
 	xref: &XRef,
 	ctm: Affine2,
 	depth: usize,
+	mode: InterpretMode,
 	collect_text: bool,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 	ops: &mut OperatorList,
 	text_runs: &mut Vec<RawTextRun>,
@@ -1208,8 +1440,24 @@ fn execute_xobject(
 
 	match stream.dict.get_name("Subtype") {
 		Some("Image") => {
+			if mode == InterpretMode::TextOnly {
+				return;
+			}
+			let cacheable = obj_ref.filter(|_| is_cacheable_image_dict(&stream.dict));
+			if let (Some(r), Some(cache)) = (cacheable, shared_images)
+				&& let Some(cached) = cache.get(r)
+			{
+				ops.push(Op::Image(cached));
+				return;
+			}
 			if let Ok(img) = decode_image_xobject(stream, obj_ref, resources, xref, None) {
-				ops.push(Op::Image(Arc::new(img)));
+				let arc = Arc::new(img);
+				let arc = if let (Some(r), Some(cache)) = (cacheable, shared_images) {
+					cache.insert(r, arc)
+				} else {
+					arc
+				};
+				ops.push(Op::Image(arc));
 			}
 		},
 		Some("Form") => {
@@ -1225,25 +1473,27 @@ fn execute_xobject(
 				.and_then(|o| xref.resolve(o).ok())
 				.and_then(|o| object_to_matrix(&o))
 				.unwrap_or(Affine2::IDENTITY);
-			let bbox = stream
-				.dict
-				.get("BBox")
-				.and_then(|o| xref.resolve(o).ok())
-				.and_then(|o| object_to_rect(&o));
 			let form_resources = stream
 				.dict
 				.get("Resources")
 				.and_then(|o| xref.resolve_dict(o).ok().flatten());
 
-			let (isolated, knockout) = stream
-				.dict
-				.get("Group")
-				.and_then(|o| xref.resolve_dict(o).ok().flatten())
-				.map_or((false, false), |g| {
-					(g.get_bool("I").unwrap_or(false), g.get_bool("K").unwrap_or(false))
-				});
+			if mode == InterpretMode::Full {
+				let bbox = stream
+					.dict
+					.get("BBox")
+					.and_then(|o| xref.resolve(o).ok())
+					.and_then(|o| object_to_rect(&o));
+				let (isolated, knockout) = stream
+					.dict
+					.get("Group")
+					.and_then(|o| xref.resolve_dict(o).ok().flatten())
+					.map_or((false, false), |g| {
+						(g.get_bool("I").unwrap_or(false), g.get_bool("K").unwrap_or(false))
+					});
+				ops.push(Op::BeginGroup { bbox, matrix, isolated, knockout });
+			}
 
-			ops.push(Op::BeginGroup { bbox, matrix, isolated, knockout });
 			let child_ctm = ctm * matrix;
 			interpret_inner(
 				&bytes,
@@ -1251,13 +1501,17 @@ fn execute_xobject(
 				xref,
 				child_ctm,
 				depth + 1,
+				mode,
 				collect_text,
 				font_cache,
+				shared_images,
 				type3_cache,
 				ops,
 				text_runs,
 			);
-			ops.push(Op::EndGroup);
+			if mode == InterpretMode::Full {
+				ops.push(Op::EndGroup);
+			}
 		},
 		_ => {},
 	}
@@ -1268,21 +1522,30 @@ fn resolve_font(
 	scope_id: usize,
 	resources: Option<&Dict>,
 	xref: &XRef,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
 ) -> Option<Arc<PdfFont>> {
 	let font_entry = lookup_resource(resources, "Font", name, xref)?;
 	let obj_ref = font_entry.as_ref();
-	if let Some(r) = obj_ref
-		&& let Some(cached) = font_cache.by_key.get(&FontCacheKey::Ref(r))
-	{
-		return Some(Arc::clone(cached));
+	if let Some(r) = obj_ref {
+		if let Some(cached) = font_cache.by_key.get(&FontCacheKey::Ref(r)) {
+			return Some(Arc::clone(cached));
+		}
+		if let Some(shared) = font_cache.shared
+			&& let Some(cached) = shared.get(r)
+		{
+			font_cache
+				.by_key
+				.insert(FontCacheKey::Ref(r), Arc::clone(&cached));
+			return Some(cached);
+		}
 	}
 	let name_key = FontCacheKey::Named(scope_id, Arc::from(name));
 	if let Some(cached) = font_cache.by_key.get(&name_key) {
 		return Some(Arc::clone(cached));
 	}
-	let font_dict = xref.resolve_dict(&font_entry).ok()??;
-	load_font_cached(obj_ref, &font_dict, scope_id, name, xref, font_cache)
+	let resolved = xref.resolve(&font_entry).ok()?;
+	let font_dict = resolved.as_dict()?;
+	load_font_cached(obj_ref, font_dict, scope_id, name, xref, font_cache)
 }
 
 fn load_font_cached(
@@ -1291,15 +1554,26 @@ fn load_font_cached(
 	scope_id: usize,
 	name: &str,
 	xref: &XRef,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
 ) -> Option<Arc<PdfFont>> {
-	if let Some(r) = obj_ref
-		&& let Some(cached) = font_cache.by_key.get(&FontCacheKey::Ref(r))
-	{
-		return Some(Arc::clone(cached));
-	}
-	let parsed = PdfFont::parse(font_dict, xref).ok()?;
 	if let Some(r) = obj_ref {
+		if let Some(cached) = font_cache.by_key.get(&FontCacheKey::Ref(r)) {
+			return Some(Arc::clone(cached));
+		}
+		if let Some(shared) = font_cache.shared
+			&& let Some(cached) = shared.get(r)
+		{
+			font_cache
+				.by_key
+				.insert(FontCacheKey::Ref(r), Arc::clone(&cached));
+			return Some(cached);
+		}
+	}
+	let mut parsed = PdfFont::parse(font_dict, xref).ok()?;
+	if let Some(r) = obj_ref {
+		if let Some(shared) = font_cache.shared {
+			parsed = shared.insert(r, parsed);
+		}
 		font_cache
 			.by_key
 			.insert(FontCacheKey::Ref(r), Arc::clone(&parsed));
@@ -1323,8 +1597,10 @@ fn show_text_bytes(
 	resources: Option<&Dict>,
 	xref: &XRef,
 	depth: usize,
+	mode: InterpretMode,
 	collect_text: bool,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 	glyphs_out: &mut Vec<PositionedGlyph>,
 	text_runs: &mut Vec<RawTextRun>,
@@ -1347,8 +1623,9 @@ fn show_text_bytes(
 		return;
 	}
 
+	let text_only = mode == InterpretMode::TextOnly;
 	let is_vertical = state.font.as_ref().is_some_and(|f| f.is_vertical());
-	let is_type3 = state.font.as_ref().is_some_and(|f| f.is_type3());
+	let is_type3 = !text_only && state.font.as_ref().is_some_and(|f| f.is_type3());
 	let fallback = state
 		.font
 		.as_ref()
@@ -1381,29 +1658,39 @@ fn show_text_bytes(
 			(ch.width_em * state.font_size + state.char_space + ws) * state.h_scale
 		};
 
-		let (glyph_transform, outline, type3_ops) = if is_type3 && let Some(font) = &state.font {
-			let proc_ops =
-				compile_type3_glyph(font, ch.code, resources, xref, depth, font_cache, type3_cache);
-			(trm * font.font_matrix(), None, proc_ops)
-		} else {
-			let outline = state
-				.font
-				.as_ref()
-				.and_then(|f| f.glyph_outline(ch.code, ch.glyph_id));
-			(trm, outline, None)
-		};
+		if !text_only {
+			let (glyph_transform, outline, type3_ops) = if is_type3 && let Some(font) = &state.font {
+				let proc_ops = compile_type3_glyph(
+					font,
+					ch.code,
+					resources,
+					xref,
+					depth,
+					font_cache,
+					shared_images,
+					type3_cache,
+				);
+				(trm * font.font_matrix(), None, proc_ops)
+			} else {
+				let outline = state
+					.font
+					.as_ref()
+					.and_then(|f| f.glyph_outline(ch.code, ch.glyph_id));
+				(trm, outline, None)
+			};
 
-		glyphs_out.push(PositionedGlyph {
-			code: ch.code,
-			unicode: ch.unicode.clone(),
-			glyph_id: ch.glyph_id,
-			advance,
-			transform: glyph_transform,
-			outline,
-			type3_ops,
-			fallback,
-			font_size: state.font_size,
-		});
+			glyphs_out.push(PositionedGlyph {
+				code: ch.code,
+				unicode: ch.unicode.clone(),
+				glyph_id: ch.glyph_id,
+				advance,
+				transform: glyph_transform,
+				outline,
+				type3_ops,
+				fallback,
+				font_size: state.font_size,
+			});
+		}
 
 		if collect_text && !ch.unicode.is_empty() {
 			let page_trm = state.ctm * trm;
@@ -1454,13 +1741,15 @@ fn show_text_bytes(
 	}
 }
 
+#[expect(clippy::too_many_arguments, reason = "Type 3 glyph compilation needs interpreter context")]
 fn compile_type3_glyph(
 	font: &Arc<PdfFont>,
 	code: u32,
 	parent_resources: Option<&Dict>,
 	xref: &XRef,
 	depth: usize,
-	font_cache: &mut FontCache,
+	font_cache: &mut FontCache<'_>,
+	shared_images: Option<&SharedImageCache>,
 	type3_cache: &mut Type3Cache,
 ) -> Option<Arc<OperatorList>> {
 	if depth >= MAX_RECURSION_DEPTH {
@@ -1480,8 +1769,10 @@ fn compile_type3_glyph(
 		xref,
 		Affine2::IDENTITY,
 		depth + 1,
+		InterpretMode::Full,
 		false,
 		font_cache,
+		shared_images,
 		type3_cache,
 		&mut ops,
 		&mut ignored_text,
@@ -1511,8 +1802,7 @@ fn lookup_resource(
 ) -> Option<Object> {
 	let res = resources?;
 	let cat_obj = res.get(category)?;
-	let cat_dict = xref.resolve_dict(cat_obj).ok()??;
-	cat_dict.get(name).cloned()
+	xref.lookup_in_dict(cat_obj, name).ok().flatten()
 }
 
 fn last_f32(operands: &[Object]) -> Option<f32> {

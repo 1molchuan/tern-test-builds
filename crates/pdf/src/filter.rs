@@ -414,6 +414,28 @@ impl<'a> MsbBitReader<'a> {
 	const fn is_eof(&self) -> bool {
 		self.byte_pos >= self.data.len()
 	}
+
+	/// Peeks ahead without advancing to check whether the remaining bits begin
+	/// with a CCITT EOL (`>= 11` zero bits followed by a `1` bit).
+	fn starts_with_eol(&self) -> bool {
+		let mut byte_pos = self.byte_pos;
+		let mut bit_pos = self.bit_pos;
+		let mut zeros = 0usize;
+		while let Some(&byte) = self.data.get(byte_pos) {
+			let bit = (byte >> (7 - bit_pos)) & 1;
+			bit_pos += 1;
+			if bit_pos == 8 {
+				bit_pos = 0;
+				byte_pos += 1;
+			}
+			if bit == 0 {
+				zeros += 1;
+			} else {
+				return zeros >= 11;
+			}
+		}
+		false
+	}
 }
 
 /// Decodes a PDF `LZWDecode` stream (MSB-first, 9–12 bit codes, ISO 32000-1
@@ -1114,23 +1136,35 @@ fn skip_g3_eol(reader: &mut MsbBitReader<'_>) -> bool {
 	false
 }
 
-/// Decodes a single 1D line into color-change positions. Returns `None` on
-/// EOL/EOF.
-fn decode_1d_line(reader: &mut MsbBitReader<'_>, columns: usize) -> Option<Vec<usize>> {
+enum FaxLineResult {
+	Line { changes: Vec<usize>, hit_eol: bool },
+	Eol,
+	Eof,
+}
+
+/// Decodes a single 1D line into color-change positions.
+fn decode_1d_line(reader: &mut MsbBitReader<'_>, columns: usize) -> FaxLineResult {
+	if reader.starts_with_eol() {
+		let _ = skip_g3_eol(reader);
+		return FaxLineResult::Eol;
+	}
+
 	let mut changes = Vec::new();
 	let mut x = 0usize;
 	let mut color = 0u8; // Always starts white.
+	let mut hit_eol = false;
 
 	while x < columns {
 		let run = match read_fax_run(reader, color) {
 			FaxRunResult::Run(r) => r,
 			FaxRunResult::Eol => {
 				if x == 0 {
-					return None;
+					return FaxLineResult::Eol;
 				}
+				hit_eol = true;
 				break;
 			},
-			FaxRunResult::Eof => return None,
+			FaxRunResult::Eof => return FaxLineResult::Eof,
 		};
 		x = (x + run).min(columns);
 		if x < columns {
@@ -1141,27 +1175,35 @@ fn decode_1d_line(reader: &mut MsbBitReader<'_>, columns: usize) -> Option<Vec<u
 		color ^= 1;
 	}
 
-	Some(changes)
+	FaxLineResult::Line { changes, hit_eol }
 }
 
-/// Decodes a single 2D line using `ref_changes`. Returns `None` on
-/// EOFB/EOL/EOF.
+/// Decodes a single 2D line using `ref_changes`.
 fn decode_2d_line(
 	reader: &mut MsbBitReader<'_>,
 	ref_changes: &[usize],
 	columns: usize,
-) -> Option<Vec<usize>> {
+) -> FaxLineResult {
+	if reader.starts_with_eol() {
+		let _ = skip_g3_eol(reader);
+		return FaxLineResult::Eol;
+	}
+
 	let mut changes = Vec::new();
 	let mut a0: isize = -1;
 	let mut color = 0u8; // Virtual white pixel at -1.
+	let mut hit_eol = false;
 
 	while a0 < columns as isize {
-		let mode = MODE_2D_TREE.decode(reader)?;
+		let Some(mode) = MODE_2D_TREE.decode(reader) else {
+			return FaxLineResult::Eof;
+		};
 		match mode {
 			Mode2D::Eol => {
 				if a0 < 0 {
-					return None;
+					return FaxLineResult::Eol;
 				}
+				hit_eol = true;
 				break;
 			},
 			Mode2D::Pass => {
@@ -1174,15 +1216,17 @@ fn decode_2d_line(
 			Mode2D::Horizontal => {
 				let start = if a0 < 0 { 0 } else { a0 as usize };
 				let FaxRunResult::Run(run1) = read_fax_run(reader, color) else {
-					return None;
+					return FaxLineResult::Eof;
 				};
 				let FaxRunResult::Run(run2) = read_fax_run(reader, color ^ 1) else {
-					return None;
+					return FaxLineResult::Eof;
 				};
 				let a1 = (start + run1).min(columns);
-				push_change(&mut changes, a1);
+				if a1 < columns || color == 1 {
+					push_change(&mut changes, a1);
+				}
 				let a2 = (a1 + run2).min(columns);
-				if a1 < columns {
+				if a1 < columns && (a2 < columns || color == 0) {
 					push_change(&mut changes, a2);
 				}
 				a0 = a2 as isize;
@@ -1190,19 +1234,20 @@ fn decode_2d_line(
 			Mode2D::Vertical(delta) => {
 				let (b1, _) = find_b1_b2(ref_changes, a0, color, columns);
 				let a1 = (b1 as isize + isize::from(delta)).clamp(0, columns as isize) as usize;
-				push_change(&mut changes, a1);
+				if a1 < columns || color == 1 {
+					push_change(&mut changes, a1);
+				}
 				a0 = a1 as isize;
 				color ^= 1;
 			},
 		}
 	}
 
-	// Ensure trailing changes never exceed `columns` and remove redundant end
-	// sentinel if white.
+	// Ensure trailing changes never exceed `columns`.
 	while changes.last().is_some_and(|&c| c > columns) {
 		changes.pop();
 	}
-	Some(changes)
+	FaxLineResult::Line { changes, hit_eol }
 }
 
 /// Packs color-change column indices into a 1-bit-per-pixel output row.
@@ -1265,7 +1310,9 @@ fn decode_ccitt_fax(data: &[u8], parms: Option<&Dict>) -> Vec<u8> {
 			if byte_align && decoded_rows > 0 {
 				reader.align_to_byte();
 			}
-			let Some(changes) = decode_2d_line(&mut reader, &ref_changes, columns) else {
+			let FaxLineResult::Line { changes, .. } =
+				decode_2d_line(&mut reader, &ref_changes, columns)
+			else {
 				break;
 			};
 			pack_fax_row(&changes, columns, black_is_1, &mut out);
@@ -1274,12 +1321,15 @@ fn decode_ccitt_fax(data: &[u8], parms: Option<&Dict>) -> Vec<u8> {
 		}
 	} else {
 		// Group 3: K == 0 (pure 1D) or K > 0 (mixed 1D/2D).
+		// Per ITU-T T.4 §4.2, Group 3 2D (`K > 0`) precedes each scan line with
+		// an EOL (`000000000001`, possibly zero-filled) plus a 1-bit tag
+		// (`1` = 1D, `0` = 2D) even when `/EndOfLine` is omitted/false.
+		let g3_uses_eol = end_of_line || (k > 0 && reader.starts_with_eol());
+		let mut prev_hit_eol = false;
+
 		while decoded_rows < max_rows && !reader.is_eof() {
-			if byte_align {
-				reader.align_to_byte();
-			}
-			let is_1d = if end_of_line {
-				if !skip_g3_eol(&mut reader) {
+			let is_1d = if g3_uses_eol {
+				if !prev_hit_eol && !skip_g3_eol(&mut reader) {
 					break;
 				}
 				if k > 0 {
@@ -1290,12 +1340,28 @@ fn decode_ccitt_fax(data: &[u8], parms: Option<&Dict>) -> Vec<u8> {
 				} else {
 					true
 				}
-			} else if k > 0 {
-				// Without explicit EOLs, peek tag bit when present or treat first
-				// line as 1D.
-				decoded_rows == 0 || reader.read_bit() == Some(1)
 			} else {
-				true
+				if byte_align && decoded_rows > 0 {
+					reader.align_to_byte();
+				}
+				if k > 0 {
+					if prev_hit_eol {
+						let Some(tag) = reader.read_bit() else {
+							break;
+						};
+						tag == 1
+					} else if reader.starts_with_eol() {
+						let _ = skip_g3_eol(&mut reader);
+						let Some(tag) = reader.read_bit() else {
+							break;
+						};
+						tag == 1
+					} else {
+						decoded_rows == 0 || reader.read_bit() == Some(1)
+					}
+				} else {
+					true
+				}
 			};
 
 			let line = if is_1d {
@@ -1304,9 +1370,10 @@ fn decode_ccitt_fax(data: &[u8], parms: Option<&Dict>) -> Vec<u8> {
 				decode_2d_line(&mut reader, &ref_changes, columns)
 			};
 
-			let Some(changes) = line else {
+			let FaxLineResult::Line { changes, hit_eol } = line else {
 				break;
 			};
+			prev_hit_eol = hit_eol;
 			pack_fax_row(&changes, columns, black_is_1, &mut out);
 			ref_changes = changes;
 			decoded_rows += 1;
@@ -1448,6 +1515,82 @@ mod tests {
 		let decoded = decode_stream(&stream, &dict, &identity_resolve).unwrap();
 		// 3 white (0), 2 black (1), 3 white (0) -> 0b00011000 = 0x18.
 		assert_eq!(decoded, vec![0b0001_1000]);
+	}
+
+	#[test]
+	fn ccitt_group3_2d_mixed_rows_and_end_of_block_false() {
+		let mut bits = 0u64;
+		let mut nbits = 0u8;
+		let mut stream = Vec::new();
+		let mut push = |val: u16, len: u8, buf: &mut Vec<u8>| {
+			bits = (bits << len) | u64::from(val);
+			nbits += len;
+			while nbits >= 8 {
+				nbits -= 8;
+				buf.push(((bits >> nbits) & 0xff) as u8);
+			}
+		};
+
+		// Row 0 (1D): EOL + tag(1) + 2 white (0111) + 4 black (011) + 2 white
+		// (0111) => 0b0011_1100
+		push(0b0000_0000_0001, 12, &mut stream);
+		push(1, 1, &mut stream);
+		push(0b0111, 4, &mut stream); // 2 white
+		push(0b011, 3, &mut stream); // 4 black
+		push(0b0111, 4, &mut stream); // 2 white
+
+		// Row 1 (2D): pad with extra zero fill bits, EOL + tag(0) + V(0) + VR(1)
+		// + V(0) => 2 white, 5 black, 1 white = 0b0011_1110
+		push(0, 4, &mut stream); // fill zeros (also tests byte-align fill handling)
+		push(0b0000_0000_0001, 12, &mut stream);
+		push(0, 1, &mut stream);
+		push(0b1, 1, &mut stream); // V(0) -> col 2
+		push(0b011, 3, &mut stream); // VR(1) -> col 7
+		push(0b1, 1, &mut stream); // V(0) -> col 8
+
+		// Row 2 (2D): EOL + tag(0) + VL(1) + V(0) + V(0)
+		// => 1 white, 6 black, 1 white = 0b0111_1110
+		push(0b0000_0000_0001, 12, &mut stream);
+		push(0, 1, &mut stream);
+		push(0b010, 3, &mut stream); // VL(1) -> col 1
+		push(0b1, 1, &mut stream); // V(0) -> col 7
+		push(0b1, 1, &mut stream); // V(0) -> col 8
+
+		if nbits > 0 {
+			stream.push(((bits << (8 - nbits)) & 0xff) as u8);
+		}
+
+		// Test with K=1, EndOfBlock=false, EndOfLine omitted (defaults to false).
+		let mut parms = Dict::new();
+		parms.insert("K", Object::Int(1));
+		parms.insert("Columns", Object::Int(8));
+		parms.insert("Rows", Object::Int(3));
+		parms.insert("EndOfBlock", Object::Bool(false));
+		parms.insert("BlackIs1", Object::Bool(true));
+
+		let mut dict = Dict::new();
+		dict.insert("Filter", Object::Name("CCITTFaxDecode".into()));
+		dict.insert("DecodeParms", Object::Dict(parms));
+
+		let decoded = decode_stream(&stream, &dict, &identity_resolve).unwrap();
+		assert_eq!(decoded, vec![0b0011_1100, 0b0011_1110, 0b0111_1110]);
+
+		// Also verify with EncodedByteAlign=true and Rows=0 (auto-detect row
+		// count).
+		let mut parms_align = Dict::new();
+		parms_align.insert("K", Object::Int(1));
+		parms_align.insert("Columns", Object::Int(8));
+		parms_align.insert("EncodedByteAlign", Object::Bool(true));
+		parms_align.insert("EndOfBlock", Object::Bool(false));
+		parms_align.insert("BlackIs1", Object::Bool(true));
+		let mut dict_align = Dict::new();
+		dict_align.insert("Filter", Object::Name("CCITTFaxDecode".into()));
+		dict_align.insert("DecodeParms", Object::Dict(parms_align));
+		assert_eq!(decode_stream(&stream, &dict_align, &identity_resolve).unwrap(), vec![
+			0b0011_1100,
+			0b0011_1110,
+			0b0111_1110
+		]);
 	}
 
 	#[test]

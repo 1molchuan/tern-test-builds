@@ -203,8 +203,9 @@ fn decode_image_from_payload(
 		}
 	}
 
-	// Convert samples to straight-alpha RGBA8.
-	let mut rgba = decode_raw_to_rgba8(
+	// Convert samples directly into RGBA8 bytes (already premultiplied when
+	// opaque).
+	let mut rgba = decode_raw_to_rgba8_bytes(
 		sample_slice,
 		img_w,
 		img_h,
@@ -213,6 +214,7 @@ fn decode_image_from_payload(
 		decode_arr.as_deref(),
 		color_key.as_deref(),
 	);
+	let mut has_alpha = color_key.is_some();
 
 	// Apply explicit stencil `/Mask` stream if present.
 	if let Some(mask_obj) = explicit_mask_obj {
@@ -240,12 +242,14 @@ fn decode_image_from_payload(
 					.collect()
 			};
 			apply_stencil_mask(&mut rgba, img_w, img_h, &mask_alpha, mask_img.width, mask_img.height);
+			has_alpha = true;
 		}
 	}
 
-	// Apply soft mask (`/SMask`) and optional `/Matte` un-matting, then
-	// premultiply to RGBA8Premul.
-	let premul_bytes = if depth < MAX_MASK_DEPTH
+	// Apply soft mask (`/SMask`) and optional `/Matte` un-matting in place, or
+	// premultiply in place only when transparency is present (opaque images
+	// already have `alpha == 255` and need no second pass).
+	if depth < MAX_MASK_DEPTH
 		&& let Some(smask_obj) = dict.get("SMask")
 		&& let Ok(Some(smask)) = decode_soft_mask(smask_obj, xref)
 	{
@@ -255,15 +259,15 @@ fn decode_image_from_payload(
 			resize_mask_bilinear(&smask.alpha, smask.width, smask.height, img_w, img_h)
 		};
 		let matte_rgb = smask.matte.as_deref().map(|m| color_space.to_rgba(m));
-		apply_soft_mask_and_premultiply(&rgba, &resized, matte_rgb)
-	} else {
-		premultiply_rgba8(&rgba)
-	};
+		apply_soft_mask_and_premultiply_in_place(&mut rgba, &resized, matte_rgb);
+	} else if has_alpha {
+		premultiply_rgba8_in_place(&mut rgba);
+	}
 
 	Ok(PdfImage {
 		width: img_w,
 		height: img_h,
-		pixels: Arc::from(premul_bytes),
+		pixels: Arc::from(rgba),
 		is_mask: false,
 		interpolate,
 	})
@@ -420,8 +424,9 @@ fn decode_mask_8bit(
 	out
 }
 
-/// Decodes raw bit-packed image samples into straight-alpha [`Rgba8`] pixels.
-fn decode_raw_to_rgba8(
+/// Decodes raw bit-packed image samples directly into tightly packed RGBA8
+/// bytes (alpha = `255` everywhere unless `color_key` matches).
+fn decode_raw_to_rgba8_bytes(
 	samples: &[u8],
 	width: u32,
 	height: u32,
@@ -429,8 +434,9 @@ fn decode_raw_to_rgba8(
 	color_space: &ColorSpace,
 	decode: Option<&[f32]>,
 	color_key: Option<&[(u32, u32)]>,
-) -> Vec<Rgba8> {
+) -> Vec<u8> {
 	let (w, h) = (width as usize, height as usize);
+	let pixel_count = w * h;
 	let n_comp = color_space.num_components().max(1);
 	let max_sample = ((1u32 << bpc) - 1) as f32;
 
@@ -455,61 +461,78 @@ fn decode_raw_to_rgba8(
 	if bpc == 8 && is_default_decode && color_key.is_none() {
 		match color_space {
 			ColorSpace::DeviceRgb => {
-				let mut out = vec![Rgba8::new(0, 0, 0, 255); w * h];
-				for (px, chunk) in out.iter_mut().zip(samples.as_chunks::<3>().0) {
-					*px = Rgba8::new(chunk[0], chunk[1], chunk[2], 255);
+				let mut out = vec![0u8; pixel_count * 4];
+				let dst_pixels = out.as_chunks_mut::<4>().0;
+				let src_pixels = samples.as_chunks::<3>().0;
+				let count = dst_pixels.len().min(src_pixels.len());
+				for (px, chunk) in dst_pixels[..count].iter_mut().zip(&src_pixels[..count]) {
+					*px = [chunk[0], chunk[1], chunk[2], 255];
+				}
+				for px in &mut dst_pixels[count..] {
+					px[3] = 255;
 				}
 				return out;
 			},
 			ColorSpace::DeviceGray => {
-				let mut out = vec![Rgba8::new(0, 0, 0, 255); w * h];
-				for (px, &g) in out.iter_mut().zip(samples) {
-					*px = Rgba8::new(g, g, g, 255);
+				let mut out = vec![0u8; pixel_count * 4];
+				let dst_pixels = out.as_chunks_mut::<4>().0;
+				let count = dst_pixels.len().min(samples.len());
+				for (px, &g) in dst_pixels[..count].iter_mut().zip(&samples[..count]) {
+					*px = [g, g, g, 255];
+				}
+				for px in &mut dst_pixels[count..] {
+					px[3] = 255;
 				}
 				return out;
 			},
 			ColorSpace::DeviceCmyk => {
-				let mut out = vec![Rgba8::new(0, 0, 0, 255); w * h];
-				for (px, chunk) in out.iter_mut().zip(samples.as_chunks::<4>().0) {
+				let mut out = vec![0u8; pixel_count * 4];
+				let dst_pixels = out.as_chunks_mut::<4>().0;
+				let src_pixels = samples.as_chunks::<4>().0;
+				let count = dst_pixels.len().min(src_pixels.len());
+				for (px, chunk) in dst_pixels[..count].iter_mut().zip(&src_pixels[..count]) {
 					let [r, g, b] = cmyk_to_srgb(
 						f32::from(chunk[0]) / 255.0,
 						f32::from(chunk[1]) / 255.0,
 						f32::from(chunk[2]) / 255.0,
 						f32::from(chunk[3]) / 255.0,
 					);
-					*px = Rgba8::new(
+					*px = [
 						(r * 255.0).round() as u8,
 						(g * 255.0).round() as u8,
 						(b * 255.0).round() as u8,
 						255,
-					);
+					];
+				}
+				for px in &mut dst_pixels[count..] {
+					px[3] = 255;
 				}
 				return out;
 			},
 			ColorSpace::Indexed { base, hival, lookup } => {
 				// Precompute 256-entry RGBA8 palette for O(1) lookup per pixel.
-				let mut palette = [Rgba8::new(0, 0, 0, 255); 256];
+				let mut palette = [[0u8, 0, 0, 255]; 256];
 				let max_idx = usize::from(*hival);
 				if matches!(base.as_ref(), ColorSpace::DeviceRgb) {
 					for (i, slot) in palette.iter_mut().enumerate().take(max_idx + 1) {
 						let base_off = i * 3;
 						if base_off + 2 < lookup.len() {
-							*slot = Rgba8::new(
-								lookup[base_off],
-								lookup[base_off + 1],
-								lookup[base_off + 2],
-								255,
-							);
+							*slot = [lookup[base_off], lookup[base_off + 1], lookup[base_off + 2], 255];
 						}
 					}
 				} else {
 					for (i, slot) in palette.iter_mut().enumerate().take(max_idx + 1) {
-						*slot = color_space.to_rgba(&[i as f32]).to_rgba8();
+						*slot = color_space.to_rgba(&[i as f32]).to_rgba8().0;
 					}
 				}
-				let mut out = vec![Rgba8::new(0, 0, 0, 255); w * h];
-				for (px, &idx) in out.iter_mut().zip(samples) {
+				let mut out = vec![0u8; pixel_count * 4];
+				let dst_pixels = out.as_chunks_mut::<4>().0;
+				let count = dst_pixels.len().min(samples.len());
+				for (px, &idx) in dst_pixels[..count].iter_mut().zip(&samples[..count]) {
 					*px = palette[usize::from(idx.min(*hival))];
+				}
+				for px in &mut dst_pixels[count..] {
+					px[3] = 255;
 				}
 				return out;
 			},
@@ -521,7 +544,8 @@ fn decode_raw_to_rgba8(
 	// `/Decode`, any `ColorSpace`, and color-key masking.
 	let bits_per_row = w * n_comp * (bpc as usize);
 	let row_bytes = bits_per_row.div_ceil(8);
-	let mut out = vec![Rgba8::new(0, 0, 0, 255); w * h];
+	let mut out = vec![0u8; pixel_count * 4];
+	let dst_pixels = out.as_chunks_mut::<4>().0;
 	let mut raw_buf = vec![0u32; n_comp];
 	let mut comp_buf = vec![0.0f32; n_comp];
 
@@ -538,13 +562,13 @@ fn decode_raw_to_rgba8(
 				let (d_min, d_max) = decode_pairs[c];
 				comp_buf[c] = d_min + (raw as f32) * (d_max - d_min) / max_sample;
 			}
-			let mut rgba8 = color_space.to_rgba(&comp_buf).to_rgba8();
+			let mut rgba8 = color_space.to_rgba(&comp_buf).to_rgba8().0;
 			if let Some(ck) = color_key
 				&& matches_color_key(&raw_buf, ck)
 			{
-				rgba8.0[3] = 0;
+				rgba8[3] = 0;
 			}
-			out[dst_row + x] = rgba8;
+			dst_pixels[dst_row + x] = rgba8;
 		}
 	}
 	out
@@ -676,10 +700,10 @@ fn decode_gray_alpha(bytes: &[u8], width: u32, height: u32, bpc: u32, decode: [f
 	out
 }
 
-/// Applies an explicit stencil mask (`mask_alpha`) to `rgba`, nearest-neighbor
-/// scaling if sizes differ.
+/// Applies an explicit stencil mask (`mask_alpha`) to `rgba` bytes in place,
+/// nearest-neighbor scaling if sizes differ.
 fn apply_stencil_mask(
-	rgba: &mut [Rgba8],
+	rgba: &mut [u8],
 	width: u32,
 	height: u32,
 	mask_alpha: &[u8],
@@ -691,9 +715,10 @@ fn apply_stencil_mask(
 	}
 	let (w, h) = (width as usize, height as usize);
 	let (mw_u, mh_u) = (mw as usize, mh as usize);
+	let pixels = rgba.as_chunks_mut::<4>().0;
 	if mw == width && mh == height {
-		for (px, &m) in rgba.iter_mut().zip(mask_alpha) {
-			px.0[3] = mul8(px.0[3], m);
+		for (px, &m) in pixels.iter_mut().zip(mask_alpha) {
+			px[3] = mul8(px[3], m);
 		}
 		return;
 	}
@@ -702,8 +727,8 @@ fn apply_stencil_mask(
 		for x in 0..w {
 			let sx = (x * mw_u) / w;
 			let m = mask_alpha.get(sy * mw_u + sx).copied().unwrap_or(255);
-			let px = &mut rgba[y * w + x];
-			px.0[3] = mul8(px.0[3], m);
+			let px = &mut pixels[y * w + x];
+			px[3] = mul8(px[3], m);
 		}
 	}
 }
@@ -746,47 +771,57 @@ fn resize_mask_bilinear(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u
 	out
 }
 
-/// Combines straight `rgba` pixels with soft mask `alpha` and optional
-/// pre-blended `/Matte`, returning tightly packed premultiplied RGBA8 bytes
-/// ready for `stencil-gfx`.
-fn apply_soft_mask_and_premultiply(
-	rgba: &[Rgba8],
+/// Combines straight `rgba` bytes with soft mask `alpha` and optional
+/// pre-blended `/Matte`, premultiplying in place for `stencil-gfx`.
+fn apply_soft_mask_and_premultiply_in_place(
+	rgba: &mut [u8],
 	mask: &[u8],
 	matte: Option<stencil_color::Rgba>,
-) -> Vec<u8> {
-	let mut out = Vec::with_capacity(rgba.len() * 4);
+) {
+	let pixels = rgba.as_chunks_mut::<4>().0;
 	if let Some(m) = matte {
 		let [mr, mg, mb, _] = m.0;
-		for (px, &ma) in rgba.iter().zip(mask) {
-			let a = mul8(px.0[3], ma);
+		for (px, &ma) in pixels.iter_mut().zip(mask) {
+			let a = mul8(px[3], ma);
 			if a == 0 {
-				out.extend_from_slice(&[0, 0, 0, 0]);
+				*px = [0, 0, 0, 0];
 				continue;
 			}
 			// If `c' = a*c + (1-a)*m`, then premultiplied `a*c = c' - (1-a)*m`,
 			// clamped to `[0, a]`.
 			let af = f32::from(a) / 255.0;
 			let inv_a = 1.0 - af;
-			let pr = ((f32::from(px.0[0]) / 255.0 - mr * inv_a).clamp(0.0, af) * 255.0).round() as u8;
-			let pg = ((f32::from(px.0[1]) / 255.0 - mg * inv_a).clamp(0.0, af) * 255.0).round() as u8;
-			let pb = ((f32::from(px.0[2]) / 255.0 - mb * inv_a).clamp(0.0, af) * 255.0).round() as u8;
-			out.extend_from_slice(&[pr, pg, pb, a]);
+			let pr = ((f32::from(px[0]) / 255.0 - mr * inv_a).clamp(0.0, af) * 255.0).round() as u8;
+			let pg = ((f32::from(px[1]) / 255.0 - mg * inv_a).clamp(0.0, af) * 255.0).round() as u8;
+			let pb = ((f32::from(px[2]) / 255.0 - mb * inv_a).clamp(0.0, af) * 255.0).round() as u8;
+			*px = [pr, pg, pb, a];
 		}
 	} else {
-		for (px, &ma) in rgba.iter().zip(mask) {
-			let combined = Rgba8::new(px.0[0], px.0[1], px.0[2], mul8(px.0[3], ma));
-			out.extend_from_slice(&combined.premultiply().0);
+		for (px, &ma) in pixels.iter_mut().zip(mask) {
+			let a = mul8(px[3], ma);
+			if a == 255 {
+				px[3] = 255;
+			} else if a == 0 {
+				*px = [0, 0, 0, 0];
+			} else {
+				*px = Rgba8::new(px[0], px[1], px[2], a).premultiply().0;
+			}
 		}
 	}
-	out
 }
 
-fn premultiply_rgba8(rgba: &[Rgba8]) -> Vec<u8> {
-	let mut out = Vec::with_capacity(rgba.len() * 4);
-	for &px in rgba {
-		out.extend_from_slice(&px.premultiply().0);
+fn premultiply_rgba8_in_place(rgba: &mut [u8]) {
+	for px in rgba.as_chunks_mut::<4>().0 {
+		let a = px[3];
+		if a == 255 {
+			continue;
+		}
+		if a == 0 {
+			*px = [0, 0, 0, 0];
+		} else {
+			*px = Rgba8::new(px[0], px[1], px[2], a).premultiply().0;
+		}
 	}
-	out
 }
 
 // ---------------------------------------------------------------------------
@@ -899,13 +934,14 @@ mod tests {
 	fn raw_unpack_1_2_4_8_16_bpc_and_color_key() {
 		// 4-bit grayscale 3x1: row_bytes = ceil(3*4/8) = 2 bytes -> [0x0F, 0x80]
 		// => samples [0, 15, 8]
-		let gray4 = decode_raw_to_rgba8(&[0x0f, 0x80], 3, 1, 4, &ColorSpace::DeviceGray, None, None);
-		assert_eq!(gray4[0], Rgba8::new(0, 0, 0, 255));
-		assert_eq!(gray4[1], Rgba8::new(255, 255, 255, 255));
-		assert_eq!(gray4[2].0[0], ((8.0f32 / 15.0) * 255.0).round() as u8);
+		let gray4 =
+			decode_raw_to_rgba8_bytes(&[0x0f, 0x80], 3, 1, 4, &ColorSpace::DeviceGray, None, None);
+		assert_eq!(&gray4[0..4], &[0, 0, 0, 255]);
+		assert_eq!(&gray4[4..8], &[255, 255, 255, 255]);
+		assert_eq!(gray4[8], ((8.0f32 / 15.0) * 255.0).round() as u8);
 
 		// 16-bit RGB 1x1: [0xFFFF, 0x8000, 0x0000]
-		let rgb16 = decode_raw_to_rgba8(
+		let rgb16 = decode_raw_to_rgba8_bytes(
 			&[0xff, 0xff, 0x80, 0x00, 0x00, 0x00],
 			1,
 			1,
@@ -914,13 +950,13 @@ mod tests {
 			None,
 			None,
 		);
-		assert_eq!(rgb16[0].0[0], 255);
-		assert!((i32::from(rgb16[0].0[1]) - 128).abs() <= 1);
-		assert_eq!(rgb16[0].0[2], 0);
+		assert_eq!(rgb16[0], 255);
+		assert!((i32::from(rgb16[1]) - 128).abs() <= 1);
+		assert_eq!(rgb16[2], 0);
 
 		// 8-bit RGB with color-key mask removing pure green [0, 255, 0].
 		let pixels = [255, 0, 0, 0, 255, 0];
-		let keyed = decode_raw_to_rgba8(
+		let keyed = decode_raw_to_rgba8_bytes(
 			&pixels,
 			2,
 			1,
@@ -929,8 +965,8 @@ mod tests {
 			None,
 			Some(&[(0, 0), (250, 255), (0, 0)]),
 		);
-		assert_eq!(keyed[0], Rgba8::new(255, 0, 0, 255));
-		assert_eq!(keyed[1].0[3], 0);
+		assert_eq!(&keyed[0..4], &[255, 0, 0, 255]);
+		assert_eq!(keyed[7], 0);
 	}
 
 	#[test]
@@ -939,9 +975,13 @@ mod tests {
 		// blended c' = 0.5 * (1, 0, 0) + 0.5 * (1, 1, 1) = (1.0, 0.5, 0.5) =>
 		// (255, 128, 128). With matte=(1,1,1) and mask=128 (~0.5), premultiplied
 		// result should be ~(128, 0, 0, 128).
-		let rgba = vec![Rgba8::new(255, 128, 128, 255), Rgba8::new(255, 255, 255, 255)];
+		let mut premul = vec![255, 128, 128, 255, 255, 255, 255, 255];
 		let mask = vec![128u8, 0u8];
-		let premul = apply_soft_mask_and_premultiply(&rgba, &mask, Some(stencil_color::Rgba::WHITE));
+		apply_soft_mask_and_premultiply_in_place(
+			&mut premul,
+			&mask,
+			Some(stencil_color::Rgba::WHITE),
+		);
 		assert!((i32::from(premul[0]) - 128).abs() <= 2, "r={}", premul[0]);
 		assert!(premul[1] <= 2, "g={}", premul[1]);
 		assert!(premul[2] <= 2, "b={}", premul[2]);

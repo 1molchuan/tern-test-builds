@@ -199,6 +199,20 @@ impl XRef {
 		Ok(resolved.as_dict().cloned())
 	}
 
+	/// Looks up `key` inside a direct or indirect dictionary (or stream
+	/// dictionary) without cloning the enclosing [`Dict`].
+	pub fn lookup_in_dict(&self, dict_obj: &Object, key: &str) -> Result<Option<Object>> {
+		match dict_obj {
+			Object::Dict(d) => Ok(d.get(key).cloned()),
+			Object::Stream(s) => Ok(s.dict.get(key).cloned()),
+			Object::Reference(_) => {
+				let resolved = self.resolve(dict_obj)?;
+				Ok(resolved.as_dict().and_then(|d| d.get(key).cloned()))
+			},
+			_ => Ok(None),
+		}
+	}
+
 	/// Resolves `obj` and returns a cloned array if it resolves to an
 	/// [`Object::Array`].
 	pub fn resolve_array(&self, obj: &Object) -> Result<Option<Vec<Object>>> {

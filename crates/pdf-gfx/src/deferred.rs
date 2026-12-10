@@ -46,11 +46,7 @@ impl DeferredPdfImage {
 			.map(|&c| PremulRgba8(c))
 			.collect();
 
-		let sampling = if img.interpolate {
-			Sampling::HighQuality
-		} else {
-			Sampling::Linear
-		};
+		let sampling = image_sampling(img);
 
 		Some(Arc::new(Self {
 			id: deferred_id(),
@@ -87,11 +83,7 @@ impl DeferredPdfImage {
 			})
 			.collect();
 
-		let sampling = if img.interpolate {
-			Sampling::HighQuality
-		} else {
-			Sampling::Linear
-		};
+		let sampling = image_sampling(img);
 
 		Some(Arc::new(Self {
 			id: deferred_id(),
@@ -156,6 +148,21 @@ impl DeferredPdfImage {
 	/// Pixel buffer footprint in bytes.
 	pub fn memory_bytes(&self) -> usize {
 		std::mem::size_of::<Self>() + std::mem::size_of_val(&*self.pixels)
+	}
+}
+
+/// Pixel sampling policy honoring PDF's `/Interpolate` flag:
+/// - `/Interpolate true`: bilinear magnification with mipmapped minification.
+/// - `/Interpolate false`: nearest-neighbor for small (`< 64 px`) pixel blocks
+///   and 1-bit stencil masks, bilinear for larger photos to avoid minification
+///   aliasing when zoomed out.
+const fn image_sampling(img: &PdfImage) -> Sampling {
+	if img.interpolate {
+		Sampling::HighQuality
+	} else if !img.is_mask && img.width >= 64 && img.height >= 64 {
+		Sampling::Linear
+	} else {
+		Sampling::Nearest
 	}
 }
 
