@@ -448,6 +448,8 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	while looper.running {
 		looper.turn();
 	}
+	#[cfg(feature = "sound")]
+	crate::sound::stop_all();
 	tracing::info!("activity destroyed");
 	std::process::exit(0)
 }

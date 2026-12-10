@@ -30,5 +30,11 @@ pub enum AvError {
 	Io(#[from] std::io::Error),
 }
 
+impl From<stencil_platform::audio::AudioError> for AvError {
+	fn from(error: stencil_platform::audio::AudioError) -> Self {
+		Self::Backend(error.to_string())
+	}
+}
+
 /// Convenience result alias for `stencil-av`.
 pub type Result<T> = std::result::Result<T, AvError>;

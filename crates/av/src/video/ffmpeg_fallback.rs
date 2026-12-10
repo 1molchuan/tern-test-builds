@@ -18,13 +18,14 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_image::Bitmap;
+use stencil_platform::audio::open_sink;
 use stencil_thread::{Builder, Qos, Wake};
 
 use super::{
 	TempMediaFile, VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
 	premul_rgba_bytes_to_bitmap,
 };
-use crate::{AvError, MediaSource, Result, audio::open_sink};
+use crate::{AvError, MediaSource, Result};
 
 /// Maximum frame dimension accepted from `ffprobe`.
 const MAX_VIDEO_DIM: u32 = 8192;

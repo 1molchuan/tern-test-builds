@@ -8,7 +8,7 @@
 //!     Identity; limited & full range) → RGBA8 conversion.
 //!   - **MJPEG** (`CODEC_ID_MJPEG`) via `zune-jpeg`.
 //!   - Synchronized **Symphonia + Opus** audio pushed into
-//!     [`crate::audio::AudioSink`].
+//!     [`stencil_platform::audio::AudioSink`].
 //! - **RIFF AVI (`RIFF....AVI `)** directly via a lightweight chunk indexer,
 //!   supporting:
 //!   - **MJPEG** (`MJPG` / JPEG frames in `00dc`/`00db` chunks) via
@@ -30,6 +30,7 @@ use std::{
 use parking_lot::Mutex;
 use rav1d::{PixelLayout, PlanarImageComponent, Settings};
 use stencil_image::Bitmap;
+use stencil_platform::audio::{AudioSink, open_sink};
 use stencil_thread::{Builder, Qos, Wake};
 use symphonia::core::{
 	audio::sample::Sample,
@@ -56,7 +57,7 @@ use super::{
 };
 use crate::{
 	AvError, MediaSource, Result,
-	audio::{AudioSink, make_codec_registry, open_media_source_stream, open_sink},
+	audio::{make_codec_registry, open_media_source_stream},
 };
 
 /// Maximum decoded video frame dimension admitted by the portable engine.

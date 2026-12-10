@@ -916,8 +916,10 @@ impl Shared {
 	}
 
 	/// Removes the listeners, observers, callbacks and elements the host
-	/// added, and drops queued work.
+	/// added, stops app sounds and drops queued work.
 	fn detach(&self) {
+		#[cfg(feature = "sound")]
+		crate::sound::stop_all();
 		self.pending_popup.take();
 		if let Some(popup) = self.popup.take() {
 			popup.remove();

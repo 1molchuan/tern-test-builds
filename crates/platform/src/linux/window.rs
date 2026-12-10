@@ -447,7 +447,7 @@ impl Win {
 		#[cfg(feature = "global-input")]
 		self.shared.set_input_monitor(self.id, false);
 		#[cfg(feature = "sound")]
-		super::sound::window_closed(self.id);
+		crate::sound::stop_all();
 		#[cfg(feature = "tray")]
 		drop(self.tray.take());
 		self.webviews.close_all();

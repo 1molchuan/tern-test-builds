@@ -21,8 +21,6 @@ use std::{
 };
 
 use stencil_input::Held;
-#[cfg(feature = "sound")]
-use windows_sys::Win32::Media::MM_WOM_DONE;
 #[cfg(feature = "webview")]
 use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
 #[cfg(feature = "share")]
@@ -107,8 +105,6 @@ use super::global_input;
 use super::notify::{self, Toasts};
 #[cfg(feature = "share")]
 use super::share::Sharing;
-#[cfg(feature = "sound")]
-use super::sound;
 #[cfg(feature = "tray")]
 use super::tray::TrayIcon;
 #[cfg(feature = "webview")]
@@ -1257,8 +1253,6 @@ impl Shared {
 			WM_MOUSEACTIVATE if self.non_activating => return Some(MA_NOACTIVATE as LRESULT),
 			#[cfg(feature = "global-input")]
 			WM_GLOBAL_INPUT => global_input::deliver(self, wparam, lparam),
-			#[cfg(feature = "sound")]
-			MM_WOM_DONE => sound::returned(wparam, lparam),
 			// Default processing sets the keyboard focus.
 			#[cfg(feature = "share")]
 			WM_ACTIVATE => {
@@ -1450,8 +1444,8 @@ impl Shared {
 
 	/// Stops the frame clock and timer, removes the tray icon and the drop
 	/// target, destroys the menu, unregisters the global shortcuts and
-	/// session notifications, turns the global input monitor off, stops the
-	/// window's sounds, releases the taskbar, drops the app and leaves the
+	/// session notifications, turns the global input monitor off, stops app
+	/// sounds, releases the taskbar, drops the app and leaves the
 	/// open windows; the last one ends the message loop.
 	fn detach(&self) {
 		tracing::info!("window closed");
@@ -1477,7 +1471,7 @@ impl Shared {
 		#[cfg(feature = "global-input")]
 		global_input::window_closed(self.hwnd());
 		#[cfg(feature = "sound")]
-		sound::window_closed(self.hwnd());
+		crate::sound::stop_all();
 		if let Some(pacer) = self.pacer.get() {
 			pacer.stop();
 		}

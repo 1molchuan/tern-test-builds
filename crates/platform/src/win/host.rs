@@ -19,8 +19,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 #[cfg(feature = "global-input")]
 use super::global_input;
-#[cfg(feature = "sound")]
-use super::sound;
 #[cfg(feature = "webview")]
 use super::wpe;
 use super::{
@@ -861,24 +859,6 @@ impl Host {
 	#[cfg(feature = "global-input")]
 	pub fn set_input_monitor(&mut self, on: bool) {
 		global_input::set(self.shared.hwnd(), on);
-	}
-
-	/// Plays `sound` under `key` for this window, replacing what plays
-	/// under it (a `waveOut` device; looped sounds play until
-	/// [`Host::stop_sound`]); closing the window stops its sounds.
-	///
-	/// # Errors
-	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or the
-	/// device cannot open or play them.
-	#[cfg(feature = "sound")]
-	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
-		sound::play(self.shared.hwnd(), key, sound)
-	}
-
-	/// Stops what plays under `key` for this window.
-	#[cfg(feature = "sound")]
-	pub fn stop_sound(&mut self, key: &'static str) {
-		sound::stop(self.shared.hwnd(), key);
 	}
 
 	/// Hides keystrokes from other processes while `on` (macOS Secure

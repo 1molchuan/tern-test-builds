@@ -30,8 +30,7 @@
 //! Service's, spoken to over the D-Bus session bus directly (`secrets`),
 //! and so is the tray icon, a status
 //! notifier item with its menu that KDE Plasma's system tray (or another
-//! status notifier host) shows (`tray`). Sounds play through `PulseAudio`'s
-//! simple API (`libpulse-simple`, loaded at run time; `PipeWire` provides it).
+//! status notifier host) shows (`tray`).
 //! What neither server nor the desktop has
 //! an equivalent for (the Dock menu, badges, progress, global
 //! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
@@ -48,8 +47,6 @@ mod payload;
 #[cfg(feature = "secrets")]
 pub mod secrets;
 mod shared;
-#[cfg(feature = "sound")]
-mod sound;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 #[cfg(feature = "tray")]

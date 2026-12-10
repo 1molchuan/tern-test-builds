@@ -8,6 +8,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_platform::audio::{AudioSink, open_sink};
 use stencil_thread::{Builder, Qos, Wake};
 use symphonia::core::{
 	codecs::{
@@ -24,7 +25,6 @@ use symphonia::core::{
 use super::{
 	make_codec_registry, map_symphonia_error, open_media_source_stream,
 	probe::{AudioInfo, inspect_audio_track},
-	sink::{AudioSink, open_sink},
 	source_byte_len,
 };
 use crate::{

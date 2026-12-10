@@ -95,6 +95,15 @@ const fn is_eraser(button: i16, buttons: u16) -> bool {
 }
 
 /// The keyboard conventions of the platform the browser runs on.
+///
+/// Apple's on macOS and iOS, else the PC's. Apps read it where the
+/// convention the modifiers were reported in matters (a screen block
+/// translating shortcuts for another computer).
+pub fn browser_keymap() -> Keymap {
+	web_sys::window().map_or(Keymap::Pc, |window| detect_keymap(&window.navigator()))
+}
+
+/// The keyboard conventions of the platform the browser runs on.
 pub fn detect_keymap(navigator: &web_sys::Navigator) -> Keymap {
 	let platform = navigator.platform().unwrap_or_default();
 	if ["Mac", "iPhone", "iPad", "iPod"]

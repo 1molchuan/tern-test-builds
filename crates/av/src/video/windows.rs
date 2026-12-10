@@ -5,7 +5,7 @@
 //! layout, requesting `MFVideoFormat_RGB32` video frames (with Media Foundation
 //! video processing enabled for GPU/YUV→RGB conversion) and
 //! optional `MFAudioFormat_Float` audio samples pushed to
-//! [`crate::audio::AudioSink`].
+//! [`stencil_platform::audio::AudioSink`].
 
 use std::{
 	ffi::c_void,
@@ -20,16 +20,14 @@ use std::{
 use libloading::Library;
 use parking_lot::Mutex;
 use stencil_image::Bitmap;
+use stencil_platform::audio::{AudioSink, open_sink};
 use stencil_thread::{Builder, Qos, Wake};
 
 use super::{
 	TempMediaFile, VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
 	premul_rgba_bytes_to_bitmap,
 };
-use crate::{
-	AvError, MediaSource, Result,
-	audio::{AudioSink, open_sink},
-};
+use crate::{AvError, MediaSource, Result};
 
 /// `MF_VERSION` for Windows Vista+ (`(2 << 16) | 0x0070`).
 const MF_VERSION: u32 = 0x0002_0070;

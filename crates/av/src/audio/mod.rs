@@ -1,15 +1,12 @@
-//! Native audio probing, waveform extraction, streaming PCM output, and
-//! playback.
+//! Audio probing, waveform extraction, and playback.
 //!
 //! Uses `symphonia` 0.6 (`WAV`, `AIFF`, `FLAC`, `MP3`, `AAC`, `ALAC`, `Vorbis`,
 //! `PCM`/`ADPCM`, `Ogg`, `MP4`, `MKV`/`WebM`, `CAF`) together with pure-Rust
 //! `symphonia-opus` for Opus streams, feeding platform-native streaming PCM
-//! sinks (`CoreAudio` on Apple platforms, `waveOut` on Windows, `PulseAudio` on
-//! Linux, and a deterministic silent sink for headless sessions and tests).
+//! sinks from [`stencil_platform::audio`].
 
 mod player;
 mod probe;
-mod sink;
 
 use std::{fs::File, io::Cursor, sync::Arc};
 
@@ -25,7 +22,6 @@ use symphonia_opus::OpusDecoder;
 pub use self::{
 	player::{AudioPlayer, AudioState},
 	probe::{AudioInfo, AudioMetadata, extract_waveform, probe_audio},
-	sink::{AudioSink, open_sink},
 };
 use crate::{
 	error::{AvError, Result},

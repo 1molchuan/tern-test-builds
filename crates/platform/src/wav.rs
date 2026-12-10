@@ -1,5 +1,4 @@
-//! The 16-bit PCM WAV files [`Sound`](crate::Sound)s carry, read for the
-//! hosts that feed raw samples to the system (Windows, Linux).
+//! Reads the 16-bit PCM WAV files [`Sound`](crate::Sound)s carry.
 
 /// Interleaved 16-bit PCM samples borrowed from a WAV file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,22 +68,6 @@ impl<'a> Pcm<'a> {
 		let data = &data[..data.len() & !1];
 		Ok(Self { channels, sample_rate, data })
 	}
-
-	/// The samples scaled by `volume` (`0.0..=1.0`), ready for a device
-	/// that has no per-stream volume.
-	pub fn scaled(&self, volume: f32) -> Vec<i16> {
-		let volume = volume.clamp(0.0, 1.0);
-		self
-			.data
-			.as_chunks::<2>()
-			.0
-			.iter()
-			.map(|pair| {
-				let sample = f32::from(i16::from_le_bytes(*pair));
-				(sample * volume).round() as i16
-			})
-			.collect()
-	}
 }
 
 #[cfg(test)]
@@ -116,14 +99,13 @@ mod tests {
 	}
 
 	#[test]
-	fn reads_pcm_past_other_chunks_and_scales_it() {
+	fn reads_pcm_past_other_chunks() {
 		// An odd-length filler chunk is padded to an even length.
 		let filler = [b"FLLR".as_slice(), &3_u32.to_le_bytes(), &[0, 0, 0, 0]].concat();
 		let bytes = wav(1, 16, 1, &[1000, -2000, i16::MAX], &filler);
 		let pcm = Pcm::parse(&bytes).unwrap();
-		assert_eq!((pcm.channels, pcm.sample_rate, pcm.data.len()), (1, 22_050, 6));
-		assert_eq!(pcm.scaled(0.5), [500, -1000, 16384]);
-		assert_eq!(pcm.scaled(2.0), [1000, -2000, i16::MAX], "volume clamps to 1");
+		assert_eq!((pcm.channels, pcm.sample_rate), (1, 22_050));
+		assert_eq!(pcm.data, [0xe8, 0x03, 0x30, 0xf8, 0xff, 0x7f]);
 	}
 
 	#[test]

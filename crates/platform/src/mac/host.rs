@@ -1104,26 +1104,6 @@ impl Host {
 		super::global_input::set(&self.view, on);
 	}
 
-	/// Plays `sound` under `key` for this window, replacing what plays
-	/// under it (`AVAudioPlayer`; looped sounds play until
-	/// [`Host::stop_sound`]); closing the window stops its sounds. Returns at
-	/// once: decoding and playback run on a worker thread, which logs their
-	/// failures.
-	///
-	/// # Errors
-	/// None on macOS; the `Result` matches the other platforms'.
-	#[cfg(feature = "sound")]
-	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
-		super::sound::play(&self.view, key, sound);
-		Ok(())
-	}
-
-	/// Stops what plays under `key` for this window.
-	#[cfg(feature = "sound")]
-	pub fn stop_sound(&mut self, key: &'static str) {
-		super::sound::stop(&self.view, key);
-	}
-
 	/// Hides keystrokes from other processes' event taps and global
 	/// monitors while `on` (Secure Keyboard Entry), for this window; `false`
 	/// or closing the window drops its wish.

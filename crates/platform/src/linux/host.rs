@@ -841,28 +841,6 @@ impl Host {
 		self.win.shared.set_input_monitor(self.win.id, on);
 	}
 
-	/// Plays `sound` under `key` for this window, replacing what plays under
-	/// it; looped sounds play until [`stop_sound`](Self::stop_sound),
-	/// closing the window stops its sounds. Through `PulseAudio`'s simple API
-	/// (`libpulse-simple.so.0`, loaded at run time; `PipeWire` provides it
-	/// with `pipewire-pulse`), on a stream and thread of its own; a sound
-	/// server that refuses the stream is logged.
-	///
-	/// # Errors
-	/// [`HostError::Unsupported`] without `libpulse-simple`;
-	/// [`HostError::Failed`] when the bytes are not 16-bit PCM WAV or no
-	/// thread can play them.
-	#[cfg(feature = "sound")]
-	pub fn play_sound(&mut self, key: &'static str, sound: crate::Sound) -> Result<(), HostError> {
-		super::sound::play(self.win.id, key, sound)
-	}
-
-	/// Stops what plays under `key` for this window.
-	#[cfg(feature = "sound")]
-	pub fn stop_sound(&mut self, key: &'static str) {
-		super::sound::stop(self.win.id, key);
-	}
-
 	/// Keeps the screen from blanking and the system from idling while
 	/// `Some` and the window is visible (`zwp_idle_inhibitor_v1`; on X11
 	/// while `Some`, through `MIT-SCREEN-SAVER`'s suspend); `None` or

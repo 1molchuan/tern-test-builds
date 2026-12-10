@@ -81,6 +81,7 @@ mod webview {
 use std::rc::Rc;
 
 pub use host::{Host, Proxy};
+pub use input::browser_keymap;
 pub use picture::rasterize_svg;
 pub use shared::touch_first;
 use shared::{INPUT_FONT_MIN, Shared};

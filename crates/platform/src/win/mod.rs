@@ -25,8 +25,7 @@
 //! which `Window::resign_key` hands back; tool windows stay off the taskbar
 //! and on every virtual desktop; click-through is `WS_EX_TRANSPARENT` on the
 //! layered window. The global input monitor's low-level hooks run on a
-//! thread of their own (see `global_input`), and sounds play through
-//! `waveOut` devices reporting to the window (see `sound`).
+//! thread of their own (see `global_input`).
 //! Input comes from window messages, typing and IME
 //! composition from `WM_CHAR` and IMM32; Alt codes (Alt held while typing a
 //! code on the numeric keypad) are composed by the host itself, their
@@ -118,8 +117,6 @@ pub mod secrets;
 mod share;
 mod shell;
 mod shortcuts;
-#[cfg(feature = "sound")]
-mod sound;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;

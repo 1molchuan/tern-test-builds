@@ -2,7 +2,7 @@
 //! windows, tested everywhere: the window styles a [`WindowOptions`] asks
 //! for, click-through as an extended-style toggle, screen points to
 //! virtual-screen pixels, the low-level hook messages the global input
-//! monitor reports, and the wave format and buffers of a sound.
+//! monitor reports.
 //!
 //! The Win32 values are spelled out so this compiles off Windows; on
 //! Windows they are checked against `windows-sys` at compile time.
@@ -247,22 +247,6 @@ impl Hooked {
 	}
 }
 
-/// The `WAVEFORMATEX` block alignment and average bytes per second of
-/// 16-bit PCM with `channels` at `sample_rate`.
-#[cfg(feature = "sound")]
-pub const fn wave_format(channels: u16, sample_rate: u32) -> (u16, u32) {
-	let block = channels * 2;
-	(block, sample_rate * block as u32)
-}
-
-/// How many buffers a sound keeps queued: a looped one two over the same
-/// samples, each queued again as the device returns it, so one always
-/// plays while the other comes back (gapless); a one-shot one.
-#[cfg(feature = "sound")]
-pub const fn buffers(looped: bool) -> usize {
-	if looped { 2 } else { 1 }
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -384,13 +368,5 @@ mod tests {
 		assert_eq!(toward.input(step), GlobalInput::Scroll { dx: 0.0, dy: 200.0 });
 		assert_eq!(right.input(step), GlobalInput::Scroll { dx: 5.0, dy: 0.0 });
 		assert_eq!(Hooked::KeyDown.input(step), GlobalInput::KeyDown);
-	}
-
-	#[cfg(feature = "sound")]
-	#[test]
-	fn wave_formats_and_buffers() {
-		assert_eq!(wave_format(1, 22_050), (2, 44_100));
-		assert_eq!(wave_format(2, 48_000), (4, 192_000));
-		assert_eq!((buffers(false), buffers(true)), (1, 2));
 	}
 }

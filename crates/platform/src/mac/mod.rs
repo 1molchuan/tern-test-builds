@@ -22,8 +22,8 @@
 //! generated launcher bundle for unbundled binaries. A listen-only
 //! `CGEventTap` reports key downs and scrolls anywhere (the global input
 //! monitor); privacy permissions are read and asked for through
-//! `AXIsProcessTrusted` and Quartz's access checks; sounds play through
-//! `AVAudioPlayer`; the main app's login item is `SMAppService.mainApp`.
+//! `AXIsProcessTrusted` and Quartz's access checks; the main app's login
+//! item is `SMAppService.mainApp`.
 //!
 //! Input: the mouse and trackpad are [`Pointer::MOUSE`](crate::Pointer::MOUSE)
 //! (trackpad clicks and two-finger scrolls, with finger and momentum
@@ -65,8 +65,6 @@ mod secure_input;
 mod share;
 mod shell;
 mod shortcuts;
-#[cfg(feature = "sound")]
-mod sound;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 mod system;

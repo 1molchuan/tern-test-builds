@@ -1,13 +1,10 @@
-//! Native audio and video decoding and playback for Stencil apps.
-//!
-//! `stencil-av` provides two complementary players behind a clean, thread-safe
-//! API:
+//! Audio and video decoding and playback for Stencil apps.
 //!
 //! - **Audio** ([`AudioPlayer`], [`probe_audio`], [`extract_waveform`]):
 //!   pure-Rust decoding via Symphonia (MP3, FLAC, WAV, Ogg/Vorbis, AAC, ALAC,
 //!   AIFF, CAF, PCM, and Opus via `symphonia-opus`) with streaming OS audio
-//!   sinks (`CoreAudio` on Apple, `waveOut` on Windows, `PulseAudio` on Linux,
-//!   silent pacing in headless mode).
+//!   sinks from [`stencil_platform::audio`], including silent pacing in
+//!   headless mode.
 //! - **Video** ([`VideoPlayer`], [`VideoFrame`], [`VideoInfo`],
 //!   [`VideoState`]): hardware-accelerated OS playback where available
 //!   (`AVFoundation` with zero-copy `IOSurface` frames on macOS and `CoreVideo`

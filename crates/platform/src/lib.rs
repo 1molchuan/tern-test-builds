@@ -41,9 +41,8 @@
 //!   (`Host::set_input_monitor`, Input Monitoring), [`permission`] reads the
 //!   privacy permissions macOS tells (Accessibility, Input Monitoring, Full
 //!   Disk Access) and [`request_permission`] prompts (those two, Local
-//!   Network), and sounds play through `AVAudioPlayer` (`Host::play_sound`).
-//!   Linux's and Windows' counterparts are described below; iOS and the web
-//!   have none of these.
+//!   Network). Linux's and Windows' counterparts are described below; iOS and
+//!   the web have none of these.
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers
@@ -85,29 +84,28 @@
 //!   (`Host::set_click_through`), placement in screen points
 //!   (`WindowOptions::position`, `Window::frame`, `Window::set_frame`), a
 //!   global input monitor of low-level keyboard and mouse hooks
-//!   (`Host::set_input_monitor`; no permission, blind to elevated windows) and
-//!   sounds through `waveOut` (`Host::play_sound`). Input is the mouse and
-//!   touchpad (wheel steps; pinches as phaseless Ctrl+wheel magnify steps) plus
-//!   pen and touch contacts from `WM_POINTER*` messages (pressure, pen tilt);
-//!   touch pinch and rotate are the document's to recognize from the touches.
-//!   The close button, Alt+F4 and the taskbar's Close window arrive as
-//!   `Event::CloseRequested` first. Its accessibility tree is exposed to
-//!   Narrator and other UI Automation clients through AccessKit's Windows
-//!   adapter. Drag and drop goes through OLE: the window is a drop target for
-//!   files, text and URLs from other apps, and `Host::start_drag` runs
-//!   `DoDragDrop` with a shell data object and drag image. Dialogs are modal,
-//!   owned by the window (`IFileOpenDialog`, `IFileSaveDialog`, task dialogs);
-//!   the shell opens, reveals and recycles files; notifications are `WinRT`
-//!   toasts under an `AppUserModelID` derived from the executable's name; the
-//!   clipboard carries text, HTML (`CF_HTML`), images (PNG and DIBs) and files
-//!   (`CF_HDROP`). The taskbar button shows progress and a drawn badge overlay
-//!   (`ITaskbarList3`) and flashes for attention; recent documents feed the
-//!   Jump List; global shortcuts are hot keys (`RegisterHotKey`); sleep, wake,
-//!   lock and unlock, accent-color and display changes come from window
-//!   messages. There is no represented file or edited dot, and files and URLs
-//!   the system opens the app with arrive on the command line (with
-//!   [`single_instance`], as `Event::SecondInstance`), not as
-//!   `Event::OpenFiles`/`Event::OpenUrl`.
+//!   (`Host::set_input_monitor`; no permission, blind to elevated windows).
+//!   Input is the mouse and touchpad (wheel steps; pinches as phaseless
+//!   Ctrl+wheel magnify steps) plus pen and touch contacts from `WM_POINTER*`
+//!   messages (pressure, pen tilt); touch pinch and rotate are the document's
+//!   to recognize from the touches. The close button, Alt+F4 and the taskbar's
+//!   Close window arrive as `Event::CloseRequested` first. Its accessibility
+//!   tree is exposed to Narrator and other UI Automation clients through
+//!   AccessKit's Windows adapter. Drag and drop goes through OLE: the window is
+//!   a drop target for files, text and URLs from other apps, and
+//!   `Host::start_drag` runs `DoDragDrop` with a shell data object and drag
+//!   image. Dialogs are modal, owned by the window (`IFileOpenDialog`,
+//!   `IFileSaveDialog`, task dialogs); the shell opens, reveals and recycles
+//!   files; notifications are `WinRT` toasts under an `AppUserModelID` derived
+//!   from the executable's name; the clipboard carries text, HTML (`CF_HTML`),
+//!   images (PNG and DIBs) and files (`CF_HDROP`). The taskbar button shows
+//!   progress and a drawn badge overlay (`ITaskbarList3`) and flashes for
+//!   attention; recent documents feed the Jump List; global shortcuts are hot
+//!   keys (`RegisterHotKey`); sleep, wake, lock and unlock, accent-color and
+//!   display changes come from window messages. There is no represented file or
+//!   edited dot, and files and URLs the system opens the app with arrive on the
+//!   command line (with [`single_instance`], as `Event::SecondInstance`), not
+//!   as `Event::OpenFiles`/`Event::OpenUrl`.
 //! - Linux: [`run`] connects to the Wayland compositor (`$WAYLAND_DISPLAY`) or,
 //!   without one, the X server (`$DISPLAY`; `STENCIL_DISPLAY_SERVER` picks
 //!   either), through the system libwayland or libxcb loaded at run time
@@ -153,32 +151,31 @@
 //!   `Window::set_frame` as `USPosition` with static gravity. The global input
 //!   monitor (`Host::set_input_monitor`) reports raw `XInput` 2 key and wheel
 //!   presses on X11 and nothing on Wayland, which shows no client others'
-//!   input; sounds play through `PulseAudio`'s simple API (`Host::play_sound`;
-//!   `PipeWire` provides it), loaded at run time. The pointer's screen position
-//!   is the X server's, on Wayland known only over layer surfaces; idle time is
-//!   `MIT-SCREEN-SAVER`'s, unknown on Wayland. The server's close button
-//!   arrives as `Event::CloseRequested` first. Input is the pointer (wheel
-//!   notches, touchpad scrolls, pinch, rotate and three-finger swipe gestures;
-//!   touchpad scrolls carry phases on Wayland only), touch points and the
-//!   keyboard through xkbcommon (compose sequences; client-side repeat on
-//!   Wayland, the server's on X11, where input is `XInput` 2); text input goes
-//!   through the input method (`zwp_text_input_v3`, XIM on X11), cursors
-//!   through the cursor-shape protocol or the cursor theme. There is no menu
-//!   bar (its accelerators apply), no native context menu (`Host::popup_menu`
-//!   closes at once; apps draw them and end them with `Host::end_drawn_menu`),
-//!   no Dock, badge or global shortcuts, and no accessibility adapter. A tray
-//!   icon is a `StatusNotifierItem` on the session bus with a
-//!   `com.canonical.dbusmenu` menu (KDE Plasma's system tray and other hosts of
-//!   the protocol); a desktop without a `StatusNotifierWatcher` shows none. The
-//!   clipboard and drag and drop are the data device's on Wayland, the
-//!   `CLIPBOARD` selection and XDND on X11 (text, HTML, PNG images, files as
-//!   URI lists); the primary selection (`Host::set_primary`,
-//!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
-//!   Wayland and `PRIMARY` on X11, pasted on a middle click unless the desktop
-//!   turned that off (`Host::middle_paste`); dialogs and opening files go
-//!   through the freedesktop tools (`zenity` or `kdialog`, `xdg-open`);
-//!   notifications, the desktop's settings, revealing files and secrets are the
-//!   notification server's, the settings portal's, the file manager's
+//!   input. The pointer's screen position is the X server's, on Wayland known
+//!   only over layer surfaces; idle time is `MIT-SCREEN-SAVER`'s, unknown on
+//!   Wayland. The server's close button arrives as `Event::CloseRequested`
+//!   first. Input is the pointer (wheel notches, touchpad scrolls, pinch,
+//!   rotate and three-finger swipe gestures; touchpad scrolls carry phases on
+//!   Wayland only), touch points and the keyboard through xkbcommon (compose
+//!   sequences; client-side repeat on Wayland, the server's on X11, where input
+//!   is `XInput` 2); text input goes through the input method
+//!   (`zwp_text_input_v3`, XIM on X11), cursors through the cursor-shape
+//!   protocol or the cursor theme. There is no menu bar (its accelerators
+//!   apply), no native context menu (`Host::popup_menu` closes at once; apps
+//!   draw them and end them with `Host::end_drawn_menu`), no Dock, badge or
+//!   global shortcuts, and no accessibility adapter. A tray icon is a
+//!   `StatusNotifierItem` on the session bus with a `com.canonical.dbusmenu`
+//!   menu (KDE Plasma's system tray and other hosts of the protocol); a desktop
+//!   without a `StatusNotifierWatcher` shows none. The clipboard and drag and
+//!   drop are the data device's on Wayland, the `CLIPBOARD` selection and XDND
+//!   on X11 (text, HTML, PNG images, files as URI lists); the primary selection
+//!   (`Host::set_primary`, `Host::primary_text`, Linux only) is
+//!   `primary-selection-unstable-v1`'s on Wayland and `PRIMARY` on X11, pasted
+//!   on a middle click unless the desktop turned that off
+//!   (`Host::middle_paste`); dialogs and opening files go through the
+//!   freedesktop tools (`zenity` or `kdialog`, `xdg-open`); notifications, the
+//!   desktop's settings, revealing files and secrets are the notification
+//!   server's, the settings portal's, the file manager's
 //!   (`org.freedesktop.FileManager1`, else `xdg-open` of the folder) and the
 //!   Secret Service's, spoken to over D-Bus directly; the trash is the
 //!   freedesktop.org trash specification's, implemented directly.
@@ -229,7 +226,9 @@
 //! The services beyond the core windowing host are cargo features, none on
 //! by default, each adding its `Host` methods, types and `Event` variants:
 //! `webview` (web views), `webview-drive` (driving their pages), `camera`,
-//! `secrets`, `spelling`, `share`, `notifications`, `sound`, `global-input`
+//! `secrets`, `spelling`, `share`, `notifications`, `audio` (streaming sound
+//! out and recording what the computer plays, [`audio`]), `sound` (the app's
+//! sounds, `Host::play_sound`, through `audio` on every host), `global-input`
 //! (the global input monitor), `associations` (registering file types and
 //! URL schemes), `tray` (tray icons and the Dock menu) and `locale` (preferred
 //! languages and regional formats).
@@ -261,6 +260,8 @@ pub mod android;
 #[path = "android/field.rs"]
 mod android_field;
 mod associations;
+#[cfg(feature = "audio")]
+pub mod audio;
 #[cfg(feature = "camera")]
 pub mod camera;
 #[cfg_attr(
@@ -276,9 +277,11 @@ mod custom_cursor;
 mod dialog;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod dispatch;
-// Shared libraries loaded at run time: the web engines, Linux's sounds.
+// Shared libraries loaded at run time: the web engines, PulseAudio on Linux,
+// AAudio on Android.
 #[cfg(any(
-	all(target_os = "linux", any(feature = "webview", feature = "sound")),
+	all(target_os = "linux", any(feature = "webview", feature = "audio")),
+	all(target_os = "android", feature = "audio"),
 	all(any(target_os = "macos", windows), feature = "webview")
 ))]
 mod dl;
@@ -359,13 +362,10 @@ mod sound;
 pub mod spelling;
 mod system;
 mod text_input;
-// The sound backends of Windows and Linux read WAV files themselves; tested
+// Sounds are WAV files read here, then played through `audio`; tested
 // everywhere.
-#[cfg(any(all(feature = "sound", any(windows, target_os = "linux")), test))]
-#[cfg_attr(
-	not(all(feature = "sound", any(windows, target_os = "linux"))),
-	allow(dead_code, reason = "only its tests run without the Windows and Linux sound backends")
-)]
+#[cfg(any(feature = "sound", test))]
+#[cfg_attr(not(feature = "sound"), allow(dead_code, reason = "only its tests run without sounds"))]
 mod wav;
 #[cfg(wasm)]
 mod web;
@@ -471,7 +471,7 @@ pub use system::{
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 #[cfg(wasm)]
-pub use web::{Host, Mount, Proxy, rasterize_svg, touch_first};
+pub use web::{Host, Mount, Proxy, browser_keymap, rasterize_svg, touch_first};
 #[cfg(feature = "webview-drive")]
 pub use webcall::{
 	DialogKind, DownloadState, ImageEncoding, PointerAction, WebAnswer, WebCall, WebCookie, WebEdit,

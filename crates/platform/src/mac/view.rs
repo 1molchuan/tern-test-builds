@@ -1222,8 +1222,8 @@ impl StencilView {
 
 	/// Stops the display link and timer, closes the context menu, removes
 	/// the window's menus, status item, notifications, global shortcuts and
-	/// power assertion when the window closes, and drops the app (right
-	/// away, or when its running callback returns).
+	/// power assertion, stops app sounds, and drops the app (right away,
+	/// or when its running callback returns).
 	pub(crate) fn detach(&self) {
 		let iv = self.ivars();
 		iv.attached.set(false);
@@ -1241,7 +1241,7 @@ impl StencilView {
 		#[cfg(feature = "global-input")]
 		super::global_input::window_closed(self);
 		#[cfg(feature = "sound")]
-		super::sound::window_closed(self);
+		crate::sound::stop_all();
 		self.close_popup_menu();
 		if let Some(clock) = iv.clock.replace(None) {
 			clock.invalidate();

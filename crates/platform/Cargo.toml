@@ -43,8 +43,27 @@ notifications = [
 	"dep:objc2-user-notifications",
 	"dep:serde_json",
 ]
-# Playing sounds (`Host::play_sound`).
-sound = ["dep:objc2-avf-audio"]
+# Sound streamed out and what the computer plays recorded (`audio`): Apple's
+# AudioQueue and ScreenCaptureKit, Windows' waveOut and WASAPI loopback,
+# PulseAudio on Linux, AAudio on Android and Web Audio in browsers.
+audio = [
+	"dep:objc2-core-audio-types",
+	"dep:objc2-core-media",
+	"dep:objc2-screen-capture-kit",
+	"dep:web-time",
+	"web-sys/AudioBuffer",
+	"web-sys/AudioContext",
+	"web-sys/AudioContextOptions",
+	"web-sys/AudioDestinationNode",
+	"web-sys/AudioProcessingEvent",
+	"web-sys/ScriptProcessorNode",
+	"windows/Win32_Media_Audio",
+	"windows/Win32_Media_KernelStreaming",
+	"windows/Win32_Media_Multimedia",
+	"windows/Win32_System_Variant",
+]
+# Playing sounds (`Host::play_sound`), through `audio`.
+sound = ["audio"]
 # The global input monitor (`Host::set_input_monitor`, `Event::GlobalInput`).
 global-input = []
 # Registering file types and URL schemes with the system (`register_associations`).
@@ -97,12 +116,18 @@ getrandom = { workspace = true, optional = true }
 libc.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-uniform-type-identifiers"] }
-objc2-avf-audio = { workspace = true, optional = true }
+objc2-core-audio-types = { workspace = true, optional = true }
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
+objc2-core-media = { workspace = true, optional = true, features = [
+	"CMBase",
+	"CMBlockBuffer",
+	"objc2-core-audio-types",
+] }
 objc2-foundation.workspace = true
 objc2-io-surface = { workspace = true, optional = true }
 objc2-quartz-core.workspace = true
+objc2-screen-capture-kit = { workspace = true, optional = true }
 objc2-security = { workspace = true, optional = true }
 objc2-service-management.workspace = true
 objc2-uniform-type-identifiers.workspace = true
@@ -183,6 +208,8 @@ js-sys.workspace = true
 stencil-image.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
+# The silent audio sink's pacing clock (`std::time::Instant` panics there).
+web-time = { workspace = true, optional = true }
 web-sys = { workspace = true, features = ["HtmlImageElement"] }
 
 [[example]]

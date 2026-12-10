@@ -1573,13 +1573,15 @@ impl StencilView {
 		self.notify_resize();
 	}
 
-	/// Stops the display link and timer and drops the app (right away, or
-	/// when its running callback returns): the scene went away.
+	/// Stops the display link, timer and sounds, and drops the app (right away,
+	/// or when its running callback returns): the scene went away.
 	pub(crate) fn detach(&self) {
 		let iv = self.ivars();
 		iv.attached.set(false);
 		#[cfg(feature = "notifications")]
 		super::notify::window_closed(self);
+		#[cfg(feature = "sound")]
+		crate::sound::stop_all();
 		if let Some(link) = iv.link.replace(None) {
 			link.invalidate();
 		}
