@@ -222,7 +222,7 @@ fn dropped_files_link_relative_to_the_document() {
 	assert_eq!(relative_link(dir, Path::new("rel/a.png")), None);
 }
 
-/// The web client never reads a PDF, video or audio file from a disk or
+/// The web client never reads a video or audio file from a disk or
 /// copies it to one: it has neither (`std::env::temp_dir` panics there). A
 /// native client reads its own files from disk and copies the rest.
 #[test]

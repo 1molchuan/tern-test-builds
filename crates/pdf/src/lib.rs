@@ -1,0 +1,316 @@
+//! Pure-Rust PDF engine modeled on PDF.js.
+//!
+//! Provides a complete PDF parsing, decryption, content-stream interpretation,
+//! text extraction, annotation, outline, XMP metadata, and SVG export stack
+//! built on Stencil's shared geometry, path, color, image, and XML primitives.
+
+pub mod agl;
+pub mod annotation;
+pub mod cmap;
+pub mod color;
+pub mod content;
+pub mod crypto;
+pub mod document;
+pub mod encoding;
+pub mod error;
+pub mod filter;
+pub mod font;
+pub mod function;
+pub mod image;
+pub mod lexer;
+pub mod metadata;
+pub mod object;
+pub mod ops;
+pub mod outline;
+pub mod parser;
+pub mod shading;
+pub mod svg_export;
+pub mod text;
+pub mod type1;
+pub mod xref;
+
+pub use annotation::{Annotation, AnnotationAction, AnnotationType};
+pub use color::ColorSpace;
+pub use crypto::Permissions;
+pub use document::{
+	DocumentOptions, PageLayout, PageMode, PageViewport, PdfDocument, PdfInfo, PdfPage,
+	ViewportParams, get_document, probe,
+};
+pub use error::{PdfError, Result};
+pub use function::PdfFunction;
+pub use metadata::PdfMetadata;
+pub use ops::{
+	FallbackFamily, FallbackFont, Op, OperatorList, Ops, PdfBlendMode, PdfImage, PdfPaint,
+	PositionedGlyph, RenderingIntent, SoftMask, TextRenderingMode, TilingPattern,
+};
+pub use outline::{Destination, DestinationFit, OutlineItem};
+pub use shading::{Shading, ShadingKind, ShadingVertex};
+pub use text::{TextChar, TextContent, TextDir, TextItem, TextMatch};
+
+#[cfg(test)]
+mod tests {
+	use std::io::Write as _;
+
+	use flate2::{Compression, write::ZlibEncoder};
+
+	use super::*;
+
+	struct PdfBuilder {
+		buf:     Vec<u8>,
+		offsets: Vec<usize>,
+	}
+
+	impl PdfBuilder {
+		fn new() -> Self {
+			let mut buf = Vec::new();
+			buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+			Self { buf, offsets: Vec::new() }
+		}
+
+		fn add_object(&mut self, body: &[u8]) -> u32 {
+			let id = (self.offsets.len() + 1) as u32;
+			self.offsets.push(self.buf.len());
+			let header = format!("{id} 0 obj\n");
+			self.buf.extend_from_slice(header.as_bytes());
+			self.buf.extend_from_slice(body);
+			self.buf.extend_from_slice(b"\nendobj\n");
+			id
+		}
+
+		fn add_stream(&mut self, dict_entries: &str, data: &[u8]) -> u32 {
+			let mut body = Vec::new();
+			let head = format!("<< {dict_entries} /Length {} >>\nstream\n", data.len());
+			body.extend_from_slice(head.as_bytes());
+			body.extend_from_slice(data);
+			body.extend_from_slice(b"\nendstream");
+			self.add_object(&body)
+		}
+
+		fn finish(mut self, root_id: u32, info_id: Option<u32>) -> Vec<u8> {
+			let xref_offset = self.buf.len();
+			let total = self.offsets.len() + 1;
+			let header = format!("xref\n0 {total}\n0000000000 65535 f \n");
+			self.buf.extend_from_slice(header.as_bytes());
+			for off in &self.offsets {
+				let line = format!("{off:010} 00000 n \n");
+				self.buf.extend_from_slice(line.as_bytes());
+			}
+			let info_part = info_id.map_or_else(String::new, |id| format!(" /Info {id} 0 R"));
+			let trailer = format!(
+				"trailer\n<< /Size {total} /Root {root_id} 0 R{info_part} \
+				 >>\nstartxref\n{xref_offset}\n%%EOF\n"
+			);
+			self.buf.extend_from_slice(trailer.as_bytes());
+			self.buf
+		}
+	}
+
+	fn compress_zlib(data: &[u8]) -> Vec<u8> {
+		let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+		enc.write_all(data).unwrap();
+		enc.finish().unwrap()
+	}
+
+	fn build_rich_sample_pdf() -> Vec<u8> {
+		let mut pdf = PdfBuilder::new();
+
+		// 1: Helvetica Standard-14 font
+		let font_id = pdf.add_object(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+
+		// 2: Linear shading function (Type 2 exponential interpolation)
+		let fn_id =
+			pdf.add_object(b"<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >>");
+
+		// 3: Axial shading (ShadingType 2)
+		let shading_id = pdf.add_object(
+			format!(
+				"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [50 500 250 500] /Function {fn_id} \
+				 0 R /Extend [true true] >>"
+			)
+			.as_bytes(),
+		);
+
+		// 4: Page 1 content stream (FlateDecode compressed): vector rect,
+		// shading, text
+		let page1_ops = b"q\n0.2 0.4 0.8 rg\n50 600 200 80 re f\n1 0 0 RG 2 w\n50 600 200 80 re S\nQ\nq\n/Sh1 sh\nQ\nBT\n/F1 18 Tf\n72 720 Td\n(Hello PDF World) Tj\nET\n";
+		let page1_compressed = compress_zlib(page1_ops);
+		let p1_content_id = pdf.add_stream("/Filter /FlateDecode", &page1_compressed);
+
+		// 5: Page 2 content stream
+		let p2_content_id =
+			pdf.add_stream("", b"BT\n/F1 12 Tf\n72 700 Td\n(Second Page Content) Tj\nET\n");
+
+		// 6: Link annotation on page 1
+		let annot_id = pdf.add_object(
+			b"<< /Type /Annot /Subtype /Link /Rect [72 710 240 740] /A << /S /URI /URI (https://stencil.so) >> >>",
+		);
+
+		// Reserve object numbers for pages, pages tree, outlines, metadata, info,
+		// catalog 7: Page 1 (parent = 9)
+		let p1_id = pdf.add_object(
+			format!(
+				"<< /Type /Page /Parent 9 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 \
+				 {font_id} 0 R >> /Shading << /Sh1 {shading_id} 0 R >> >> /Contents {p1_content_id} 0 \
+				 R /Annots [{annot_id} 0 R] >>"
+			)
+			.as_bytes(),
+		);
+		assert_eq!(p1_id, 7);
+
+		// 8: Page 2 (parent = 9)
+		let p2_id = pdf.add_object(
+			format!(
+				"<< /Type /Page /Parent 9 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 \
+				 {font_id} 0 R >> >> /Contents {p2_content_id} 0 R >>"
+			)
+			.as_bytes(),
+		);
+		assert_eq!(p2_id, 8);
+
+		// 9: Pages tree
+		let pages_id = pdf.add_object(
+			format!("<< /Type /Pages /Kids [{p1_id} 0 R {p2_id} 0 R] /Count 2 >>").as_bytes(),
+		);
+		assert_eq!(pages_id, 9);
+
+		// 10: Outline item 1 (next = 11)
+		let ol1_id = pdf.add_object(
+			format!(
+				"<< /Title (Chapter 1) /Parent 12 0 R /Next 11 0 R /Dest [{p1_id} 0 R /Fit] /F 2 >>"
+			)
+			.as_bytes(),
+		);
+		assert_eq!(ol1_id, 10);
+
+		// 11: Outline item 2
+		let ol2_id = pdf.add_object(
+			format!(
+				"<< /Title (Chapter 2) /Parent 12 0 R /Prev {ol1_id} 0 R /Dest [{p2_id} 0 R /XYZ 0 \
+				 792 0] >>"
+			)
+			.as_bytes(),
+		);
+		assert_eq!(ol2_id, 11);
+
+		// 12: Outlines root
+		let outlines_id = pdf.add_object(
+			format!("<< /Type /Outlines /First {ol1_id} 0 R /Last {ol2_id} 0 R /Count 2 >>")
+				.as_bytes(),
+		);
+		assert_eq!(outlines_id, 12);
+
+		// 13: XMP Metadata stream
+		let xmp = br#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description rdf:about=""
+      xmlns:dc="http://purl.org/dc/elements/1.1/"
+      xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+      xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+      <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Stencil PDF Specification</rdf:li></rdf:Alt></dc:title>
+      <dc:creator><rdf:Seq><rdf:li>Stencil Team</rdf:li></rdf:Seq></dc:creator>
+      <xmp:CreatorTool>Stencil PDF Builder</xmp:CreatorTool>
+      <pdf:Producer>stencil-pdf</pdf:Producer>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>"#;
+		let meta_id = pdf.add_stream("/Type /Metadata /Subtype /XML", xmp);
+
+		// 14: Info dictionary
+		let info_id = pdf.add_object(b"<< /Subject (End-to-end PDF engine test) >>");
+
+		// 15: Catalog
+		let catalog_id = pdf.add_object(
+			format!(
+				"<< /Type /Catalog /Pages {pages_id} 0 R /Outlines {outlines_id} 0 R /Metadata \
+				 {meta_id} 0 R /PageLabels << /Nums [0 << /S /r >> 1 << /S /D /P (Ch-) /St 1 >>] >> >>"
+			)
+			.as_bytes(),
+		);
+
+		pdf.finish(catalog_id, Some(info_id))
+	}
+
+	#[test]
+	fn end_to_end_document_pipeline() {
+		let bytes = build_rich_sample_pdf();
+
+		// 1. Probe
+		let info = probe(&bytes).expect("probe should detect valid PDF");
+		assert_eq!(info.version, "1.7");
+		assert_eq!(info.num_pages, 2);
+		let size = info.page_size.expect("first page size");
+		assert!((size.w - 612.0).abs() < 0.01);
+		assert!((size.h - 792.0).abs() < 0.01);
+
+		// 2. Open document
+		let doc = get_document(bytes, DocumentOptions::default()).expect("open PDF");
+		assert_eq!(doc.num_pages(), 2);
+		assert!(!doc.is_encrypted());
+
+		// 3. XMP + /Info Metadata
+		let meta = doc.metadata();
+		assert_eq!(meta.title.as_deref(), Some("Stencil PDF Specification"));
+		assert_eq!(meta.author.as_deref(), Some("Stencil Team"));
+		assert_eq!(meta.creator.as_deref(), Some("Stencil PDF Builder"));
+		assert_eq!(meta.producer.as_deref(), Some("stencil-pdf"));
+		assert_eq!(meta.subject.as_deref(), Some("End-to-end PDF engine test"));
+		assert!(meta.xmp_raw.is_some());
+
+		// 4. Outlines
+		let outline = doc.outline();
+		assert_eq!(outline.len(), 2);
+		assert_eq!(outline[0].title, "Chapter 1");
+		assert!(outline[0].bold);
+		assert_eq!(outline[0].dest.as_ref().and_then(|d| d.page_index), Some(0));
+		assert_eq!(outline[1].title, "Chapter 2");
+		assert_eq!(outline[1].dest.as_ref().and_then(|d| d.page_index), Some(1));
+
+		// 5. Page labels
+		let labels = doc.page_labels().expect("page labels");
+		assert_eq!(labels, vec!["i", "Ch-1"]);
+
+		// 6. Page 1 operator list
+		let page1 = doc.get_page(1).expect("page 1");
+		let ops = page1.operator_list().expect("operator list");
+		assert!(
+			ops.ops
+				.iter()
+				.any(|op| matches!(op, Op::DrawPath { fill: Some(_), .. }))
+		);
+		assert!(
+			ops.ops
+				.iter()
+				.any(|op| matches!(op, Op::DrawPath { stroke: true, .. }))
+		);
+		assert!(ops.ops.iter().any(|op| matches!(op, Op::Shading(_))));
+		assert!(ops.ops.iter().any(|op| matches!(op, Op::ShowGlyphs { .. })));
+
+		// 7. Page 1 text extraction & search
+		let text1 = page1.text_content().expect("text content");
+		assert!(text1.full_text().contains("Hello PDF World"), "got: {}", text1.full_text());
+		let hits = text1.search("pdf world", false);
+		assert_eq!(hits.len(), 1);
+		assert_eq!(hits[0].text, "PDF World");
+		assert!(!hits[0].rects.is_empty());
+
+		// 8. Page 1 annotations
+		let annots = page1.annotations().expect("annotations");
+		assert_eq!(annots.len(), 1);
+		assert_eq!(annots[0].subtype, AnnotationType::Link);
+		assert_eq!(annots[0].action, Some(AnnotationAction::Uri("https://stencil.so".to_owned())));
+
+		// 9. Page 1 SVG export (valid XML)
+		let svg = page1.to_svg().expect("svg export");
+		let parsed_svg = stencil_xml::Document::parse(&svg).expect("SVG must be valid XML");
+		assert_eq!(parsed_svg.root_element().tag_name().name(), "svg");
+		assert!(svg.contains("<path"));
+		assert!(svg.contains("<linearGradient"));
+
+		// 10. Page 2 text extraction
+		let page2 = doc.page(1).expect("page 2");
+		let text2 = page2.text_content().expect("page 2 text");
+		assert!(text2.full_text().contains("Second Page Content"));
+	}
+}

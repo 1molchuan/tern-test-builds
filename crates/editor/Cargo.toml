@@ -15,6 +15,7 @@ memchr.workspace = true
 # `stencil-mesh` shares).
 quick-xml.workspace = true
 smallvec.workspace = true
+stencil-cache.workspace = true
 stencil-code.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
@@ -34,6 +35,8 @@ stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-media.workspace = true
 stencil-mesh.workspace = true
 stencil-model.workspace = true
+stencil-pdf.workspace = true
+stencil-pdf-gfx.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
 # copy) and the file manager's label (`reveal_label`); `path::file_url` for the
 # external view's page.

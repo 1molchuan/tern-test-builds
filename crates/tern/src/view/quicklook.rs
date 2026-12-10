@@ -941,7 +941,7 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 			}
 			status(app, Load::Ready, None);
 		},
-		Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document => {
+		Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document | Kind::Pdf => {
 			file::fetch_peek(app, n, file, 0..MEDIA_BYTES);
 		},
 		Kind::Hex => file::fetch_peek(app, n, file, 0..HEX_BYTES),
@@ -965,7 +965,9 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 	let kind = stencil_editor::sniff(&path, &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)]);
 	set_kind(app, kind);
 	let cut = (bytes.len() as u64) < size;
-	if cut && matches!(kind, Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document) {
+	if cut
+		&& matches!(kind, Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document | Kind::Pdf)
+	{
 		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
 		status(app, Load::Ready, Some(reason));
 		return;

@@ -23,12 +23,14 @@ pub enum Kind {
 	Model,
 	/// Binary content: the read-only hex view.
 	Hex,
-	/// PDF, video or audio: the platform web view plays it.
+	/// Video or audio: the platform web view plays it.
 	External,
 	/// A format no view here reads (HEIC, AVIF, TIFF, …): a metadata card.
 	Unsupported,
 	/// A Word document (`.docx`): its text, tables and pictures, read-only.
 	Document,
+	/// A PDF document (`.pdf`): rendered natively on the GPU.
+	Pdf,
 }
 
 /// How a file block shows its file.
@@ -57,6 +59,8 @@ pub enum Mode {
 	Table,
 	/// A Word document laid out as formatted text (read-only).
 	Document,
+	/// A PDF document rendered natively on the GPU.
+	Pdf,
 }
 
 impl Mode {
@@ -73,6 +77,7 @@ impl Mode {
 			Self::Card => "card",
 			Self::Table => "table",
 			Self::Document => "document",
+			Self::Pdf => "pdf",
 		}
 	}
 
@@ -89,6 +94,7 @@ impl Mode {
 			"card" => Self::Card,
 			"table" => Self::Table,
 			"document" => Self::Document,
+			"pdf" => Self::Pdf,
 			_ => return None,
 		})
 	}
@@ -122,7 +128,7 @@ const MODEL_GZ: &[&str] = &[
 ];
 /// Formats the platform web view reads or plays.
 const EXTERNAL: &[&str] =
-	&["pdf", "mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
+	&["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "flac", "ogg", "oga", "opus"];
 /// Known binary formats no view here reads.
 const UNSUPPORTED: &[&str] = &[
 	"heic", "heif", "avif", "tif", "tiff", "bmp", "ico", "icns", "psd", "raw", "cr2", "nef", "dng",
@@ -171,6 +177,8 @@ impl Kind {
 			Self::External
 		} else if UNSUPPORTED.contains(&ext) {
 			Self::Unsupported
+		} else if ext == "pdf" {
+			Self::Pdf
 		} else if DOCUMENT.contains(&ext) {
 			Self::Document
 		} else {
@@ -192,6 +200,7 @@ impl Kind {
 			Self::External => &[Mode::External, Mode::Hex],
 			Self::Unsupported => &[Mode::Card, Mode::Hex],
 			Self::Document => &[Mode::Document, Mode::Hex],
+			Self::Pdf => &[Mode::Pdf, Mode::Hex],
 		}
 	}
 
@@ -218,6 +227,7 @@ impl Kind {
 			Self::External => stencil_i18n::tr!("kind.external"),
 			Self::Unsupported => stencil_i18n::tr!("kind.unsupported"),
 			Self::Document => stencil_i18n::tr!("kind.document"),
+			Self::Pdf => stencil_i18n::tr!("kind.pdf"),
 		}
 	}
 
@@ -229,7 +239,7 @@ impl Kind {
 			Self::Markdown => Icon::Markdown,
 			Self::Image | Self::Vector => Icon::FileImage,
 			Self::Model => Icon::Cube,
-			Self::Document => Icon::Doc,
+			Self::Document | Self::Pdf => Icon::Doc,
 			Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}

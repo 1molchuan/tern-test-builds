@@ -12,6 +12,8 @@ fn mode_control_follows_kind_and_mode() {
 	assert!(!chrome(Kind::Vector, Mode::Source, true).tools);
 	assert!(chrome(Kind::Markdown, Mode::Hex, true).modes.is_empty());
 	assert!(chrome(Kind::Code, Mode::Text, true).modes.is_empty());
+	assert!(chrome(Kind::Pdf, Mode::Pdf, true).modes.is_empty());
+	assert!(chrome(Kind::Pdf, Mode::Pdf, true).tools);
 }
 
 #[test]

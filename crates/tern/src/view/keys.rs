@@ -577,9 +577,10 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::InsertPath) => {
 			file.is_none_or(Mode::is_text) && draft.is_none() && !browser && !git && !screen
 		},
-		// Images zoom with the font size keys; a screen's host gets them.
+		// Images and PDFs zoom with the font size keys; a screen's host gets
+		// them.
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
-			file != Some(Mode::Image) && !sql_editor && !cell_editor && !screen
+			!matches!(file, Some(Mode::Image | Mode::Pdf)) && !sql_editor && !cell_editor && !screen
 		},
 		// A task-manager block copies its selected rows and finds with its
 		// filter; a screen block copies on its host.

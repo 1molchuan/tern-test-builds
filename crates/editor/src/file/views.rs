@@ -33,6 +33,11 @@ impl FileView {
 					table.open_find(ui);
 				}
 			},
+			Mode::Pdf => {
+				if let Some(pdf) = self.views.pdf.as_mut() {
+					pdf.open_find(ui);
+				}
+			},
 			_ => {},
 		}
 	}
@@ -261,6 +266,10 @@ impl FileView {
 				let waker = self.waker.clone();
 				self.ensure_docx(ui).show(ui, bytes, &waker);
 			},
+			Mode::Pdf => {
+				let waker = self.waker.clone();
+				self.ensure_pdf(ui).show(ui, bytes, &waker);
+			},
 			Mode::Hex if !same(&self.fed.hex_bytes) => {
 				self.fed.hex_bytes = Some(Arc::clone(bytes));
 				self.fed.hex_source = None;
@@ -335,6 +344,11 @@ impl FileView {
 		if let Some(docx) = &self.views.docx {
 			ui.toggle_class(docx.root(), "ed-off", self.mode != Mode::Document);
 		}
+		if let Some(pdf) = &self.views.pdf {
+			let off = self.mode != Mode::Pdf;
+			ui.toggle_class(pdf.root(), "ed-off", off);
+			ui.toggle_class(pdf.tools(), "ed-off", off);
+		}
 		if let Some(table) = &self.views.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch.on);
 		}
@@ -355,7 +369,8 @@ impl FileView {
 			| Mode::Hex
 			| Mode::Card
 			| Mode::Table
-			| Mode::Document => Shown::None,
+			| Mode::Document
+			| Mode::Pdf => Shown::None,
 		}
 	}
 
@@ -459,6 +474,11 @@ impl FileView {
 		if let Some(mut docx) = self.views.docx.take() {
 			docx.release(ui);
 			ui.remove(docx.root());
+		}
+		if let Some(mut pdf) = self.views.pdf.take() {
+			pdf.release(ui);
+			ui.remove(pdf.tools());
+			ui.remove(pdf.root());
 		}
 		if let Some(table) = self.views.csv.take() {
 			table.unmount(ui);
@@ -579,6 +599,7 @@ impl FileView {
 			Mode::Model => self.views.media.model().map(ModelView::root),
 			Mode::Hex => self.views.hex.as_ref().map(HexView::root),
 			Mode::Document => self.views.docx.as_ref().map(DocxView::root),
+			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::root),
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
 		};
 		shown.is_some_and(within)
@@ -620,6 +641,11 @@ impl FileView {
 			Mode::Document => {
 				if let Some(docx) = self.views.docx.as_ref() {
 					ui.focus(docx.root());
+				}
+			},
+			Mode::Pdf => {
+				if let Some(pdf) = self.views.pdf.as_ref() {
+					pdf.focus(ui);
 				}
 			},
 			Mode::External | Mode::Card | Mode::Table => ui.focus(self.root),

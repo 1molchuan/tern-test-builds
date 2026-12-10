@@ -7702,6 +7702,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde_json",
  "smallvec",
+ "stencil-cache",
  "stencil-cfg",
  "stencil-code",
  "stencil-color",
@@ -7723,6 +7724,8 @@ dependencies = [
  "stencil-mesh",
  "stencil-model",
  "stencil-os",
+ "stencil-pdf",
+ "stencil-pdf-gfx",
  "stencil-platform",
  "stencil-tex",
  "stencil-text",
@@ -8316,6 +8319,46 @@ version = "0.1.0"
 dependencies = [
  "stencil-math",
  "tiny-skia-path",
+]
+
+[[package]]
+name = "stencil-pdf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "miniz_oxide 0.9.1",
+ "parking_lot",
+ "sha2 0.11.1",
+ "skrifa",
+ "stencil-color",
+ "stencil-encoding",
+ "stencil-hash",
+ "stencil-image",
+ "stencil-math",
+ "stencil-path",
+ "stencil-xml",
+ "thiserror 2.0.21",
+ "tracing",
+ "unicode-bidi",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "stencil-pdf-gfx"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "stencil-cache",
+ "stencil-color",
+ "stencil-gfx",
+ "stencil-hash",
+ "stencil-image",
+ "stencil-math",
+ "stencil-path",
+ "stencil-pdf",
+ "stencil-svg-gfx",
+ "stencil-text",
+ "tracing",
 ]
 
 [[package]]

@@ -285,6 +285,9 @@ impl FileView {
 		{
 			more |= docx.tick(ui);
 		}
+		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
+			more |= pdf.tick(ui, now);
+		}
 		self.sync_external(ui);
 		if let Some(compare) = self.views.compare.as_mut() {
 			more |= compare.tick(ui);
@@ -327,6 +330,9 @@ impl FileView {
 			doc,
 		) {
 			md.fit(ui, doc);
+		}
+		if let Some(pdf) = self.views.pdf.as_mut().filter(|_| self.mode == Mode::Pdf) {
+			pdf.fit(ui);
 		}
 		self.fit_bar(ui);
 	}

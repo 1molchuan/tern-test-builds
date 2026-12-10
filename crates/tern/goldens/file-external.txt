@@ -1,6 +1,6 @@
-# A PDF opens in External mode; when its page cannot load, the External card says why.
+# An audio file opens in External mode; when its page cannot load, the External card says why.
 ready
-file open report.pdf split
+file fixture audio split
 file wait
 webview ".ed-ext-page" failed "The file couldn't be opened here."
 wait 200

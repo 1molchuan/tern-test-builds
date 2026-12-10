@@ -75,6 +75,7 @@ use crate::{
 	hex::HexView,
 	host::{Crumb, EditorHost, EditorMut, MenuEntry, encoding_entries, line_ending_entries},
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
+	pdf::{PdfFacts, PdfView},
 };
 
 /// How long a load may take before the skeleton shows (ms): quick loads
@@ -393,6 +394,8 @@ struct Views {
 	hex:      Option<HexView>,
 	/// The Word document view (Document mode), mounted on first need.
 	docx:     Option<DocxView>,
+	/// The native GPU PDF viewer (PDF mode), mounted on first need.
+	pdf:      Option<PdfView>,
 	/// The phone's table (CSV in Table mode under a finger), mounted on
 	/// first need.
 	csv:      Option<crate::table::TableView>,
@@ -615,6 +618,7 @@ impl FileView {
 				markdown: None,
 				hex:      None,
 				docx:     None,
+				pdf:      None,
 				csv:      None,
 				compare:  None,
 			},
@@ -943,8 +947,9 @@ impl FileView {
 			self.mode != Mode::Model || self.views.media.model().is_some_and(ModelView::settled);
 		let docx =
 			self.mode != Mode::Document || self.views.docx.as_ref().is_some_and(DocxView::settled);
+		let pdf = self.mode != Mode::Pdf || self.views.pdf.as_ref().is_some_and(PdfView::settled);
 		let compare = self.views.compare.as_ref().is_none_or(CompareView::settled);
-		image && hex && model && docx && compare
+		image && hex && model && docx && pdf && compare
 	}
 
 	/// Whether the shown code view knows every wrapped line's rows
@@ -1047,6 +1052,36 @@ impl FileView {
 			.views
 			.docx
 			.get_or_insert_with(|| DocxView::mount(ui, body, id, waker))
+	}
+
+	/// The PDF view, when mounted.
+	pub const fn pdf(&self) -> Option<&PdfView> {
+		self.views.pdf.as_ref()
+	}
+
+	/// The PDF view, when mounted.
+	pub const fn pdf_mut(&mut self) -> Option<&mut PdfView> {
+		self.views.pdf.as_mut()
+	}
+
+	/// Mounts the PDF view into the body (and its controls into the tools slot)
+	/// unless it is there.
+	pub fn ensure_pdf<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut PdfView {
+		if self.views.pdf.is_none() {
+			self.head.fitting.widths = None;
+		}
+		let (body, tools, id, waker) = (self.frame.body, self.head.tools, self.id, &self.waker);
+		self
+			.views
+			.pdf
+			.get_or_insert_with(|| PdfView::mount(ui, body, tools, id, waker))
+	}
+
+	/// The PDF's status facts while PDF mode is active; `None` in other modes.
+	pub fn pdf_facts(&self) -> Option<PdfFacts> {
+		(self.mode == Mode::Pdf)
+			.then(|| self.views.pdf.as_ref().and_then(PdfView::facts))
+			.flatten()
 	}
 
 	/// Mounts the hex view into the body unless it is there.
@@ -1236,6 +1271,7 @@ impl FileView {
 			Mode::Image => self.views.media.image().map(ImageView::summary),
 			Mode::Model => self.views.media.model().map(ModelView::summary),
 			Mode::Hex => self.views.hex.as_ref().map(HexView::summary),
+			Mode::Pdf => self.views.pdf.as_ref().map(PdfView::summary),
 			Mode::External | Mode::Card | Mode::Table | Mode::Document => None,
 		}
 		.unwrap_or_default()
@@ -1362,8 +1398,9 @@ impl FileView {
 		let status = self.disk.shown.as_ref();
 		let ready = status.is_none_or(|s| s.load == Load::Ready);
 		let text = matches!(self.mode, Mode::Text | Mode::Source | Mode::Rendered);
-		let finds =
-			text || self.mode == Mode::Hex || (self.mode == Mode::Table && self.views.csv.is_some());
+		let finds = text
+			|| matches!(self.mode, Mode::Hex | Mode::Pdf)
+			|| (self.mode == Mode::Table && self.views.csv.is_some());
 		let editable = self.touch.on
 			&& ready
 			&& text
@@ -1494,7 +1531,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		kind,
 		mode,
 		modes: if offered { modes } else { &[] },
-		tools: matches!(mode, Mode::Image | Mode::Model),
+		tools: matches!(mode, Mode::Image | Mode::Model | Mode::Pdf),
 	}
 }
 
@@ -1526,6 +1563,7 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::External => "external",
 		Kind::Unsupported => "unsupported",
 		Kind::Document => "document",
+		Kind::Pdf => "pdf",
 	}
 }
 
@@ -1537,6 +1575,7 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Model => stencil_icons::Icon::Cube,
 		Mode::Table => stencil_icons::Icon::Table,
 		Mode::Document => stencil_icons::Icon::Doc,
+		Mode::Pdf => stencil_icons::Icon::FilePdf,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -1660,6 +1699,7 @@ fn mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Card => tr!("file_mode.info"),
 		Mode::Table => tr!("file_mode.table"),
 		Mode::Document => tr!("file_mode.document"),
+		Mode::Pdf => Cow::Borrowed("PDF"),
 	}
 }
 
@@ -1676,6 +1716,7 @@ fn show_mode_label(mode: Mode) -> Cow<'static, str> {
 		Mode::Card => tr!("file_mode.show_info"),
 		Mode::Table => tr!("file_mode.show_table"),
 		Mode::Document => tr!("file_mode.show_document"),
+		Mode::Pdf => Cow::Borrowed("Show PDF"),
 	}
 }
 
@@ -1898,6 +1939,9 @@ impl FileView {
 				tr!("file_actions.show_document"),
 				FileAction::Show(Mode::Document),
 			));
+		}
+		if self.kind == Kind::Pdf && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new("Show PDF", FileAction::Show(Mode::Pdf)));
 		}
 		rows.push(if self.mode == Mode::Hex {
 			MenuEntry::new(tr!("file_actions.open_as_text_anyway"), FileAction::ViewAsText)

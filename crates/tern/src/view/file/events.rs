@@ -650,14 +650,17 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				},
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
-					// view; only images, models and Word documents are read
-					// whole (to decode).
+					// view; only images, models, Word documents and PDFs are
+					// read whole (to decode).
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
 						Ok((pages, head)) => {
 							let kind = stencil_editor::sniff(&file.path, &head);
-							if matches!(kind, Kind::Image | Kind::Vector | Kind::Model | Kind::Document) {
+							if matches!(
+								kind,
+								Kind::Image | Kind::Vector | Kind::Model | Kind::Document | Kind::Pdf
+							) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };

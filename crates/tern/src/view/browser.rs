@@ -827,7 +827,7 @@ pub fn sync(app: &mut Tern) {
 			.map_or(1.0, |page| page.zoom);
 		ui.set_web_page_zoom(view.page(), zoom * own);
 	}
-	// File blocks showing a PDF, video or audio in the platform's reader:
+	// File blocks showing video or audio in the platform's player:
 	// keys go to the page while the block has focus and no field of the
 	// block (location, find) holds them.
 	for (id, view) in stage.files() {

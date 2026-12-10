@@ -4,9 +4,9 @@
 //! [`MediaView`](stencil_editor::MediaView), the media viewer file blocks use:
 //! its bytes are classified by content ([`stencil_editor::sniff`]) and drawn as
 //! what they are (PNG, JPEG, GIF, WebP, animations and SVG at any zoom, 3D
-//! models, PDF, video and audio; LFS objects resolved from the store where the
+//! models, video and audio; LFS objects resolved from the store where the
 //! repository is). Empty sides, text beside media, files over the size
-//! guard and LFS objects that are not fetched show as cards; a worktree PDF,
+//! guard and LFS objects that are not fetched show as cards; a worktree
 //! video or audio file over the guard on this machine still plays from its
 //! path.
 //!
@@ -23,7 +23,7 @@
 //! relative to its own ([`asset`]): they are read at the side's revision,
 //! from the worktree through the file service, from git where the
 //! repository is ([`stencil_git::repo::RepoSession::read_blob`]) otherwise.
-//! A PDF, video or audio side that is no file on this machine plays from a
+//! A video or audio side that is no file on this machine plays from a
 //! [`LocalCopy`] kept while it shows.
 //!
 //! Each git block's two sides have viewer ids of their own ([`ids`]),
@@ -117,7 +117,7 @@ struct Viewer {
 	lfs:     Option<String>,
 	/// A picture shows (its failure swaps in a card).
 	picture: bool,
-	/// The copy a PDF, video or audio side that is no local file plays
+	/// The copy a video or audio side that is no local file plays
 	/// from.
 	_copy:   Option<LocalCopy>,
 	/// The facts line's parts last shown.
@@ -166,7 +166,7 @@ pub fn bytes(n: u64) -> String {
 }
 
 /// What change of `path` `assets` are, for the diff header: `Media` when a
-/// side previews (a picture, 3D model, PDF, video or audio by its content),
+/// side previews (a picture, 3D model, video or audio by its content),
 /// else `LFS` for LFS objects, else `Binary`.
 pub fn change_kind(assets: &Assets, path: &str) -> std::borrow::Cow<'static, str> {
 	let previews = |side: &Side| match side {
@@ -284,7 +284,7 @@ fn side(
 	if let Some((kind, size, source)) = shown {
 		let mut view = MediaView::new(r.frame, r.tools, at.view).with_readout();
 		view.link(Some(link));
-		// A PDF, video or audio file plays from a path on this machine: the
+		// A video or audio file plays from a path on this machine: the
 		// worktree file itself, else a copy of the bytes.
 		let copy = match (kind, source) {
 			(Kind::External, Source::Bytes(bytes)) if local.is_none() => {

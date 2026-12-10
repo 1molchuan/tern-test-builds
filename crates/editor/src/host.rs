@@ -25,6 +25,7 @@ use crate::{
 	FileView,
 	hex::HexView,
 	media::{ImageView, MediaView},
+	pdf::PdfView,
 };
 
 /// The app document hosting file views (see the module docs).
@@ -186,6 +187,12 @@ pub trait EditorHost: CodeHost {
 		let MediaMut { ui, view } = self.media(id)?;
 		Some(ImageMut { ui, view: view.image_mut()? })
 	}
+
+	/// The PDF view of block `id`, if mounted.
+	fn pdf(&mut self, id: u64) -> Option<PdfMut<'_, Self>> {
+		let EditorMut { ui, view, .. } = self.editor(id)?;
+		Some(PdfMut { ui, view: view.pdf_mut()? })
+	}
 }
 
 /// The code view of file block `id` with its document: what a host's
@@ -225,6 +232,14 @@ pub struct MediaMut<'a, A: 'static> {
 	pub ui:   &'a mut Ui<A>,
 	/// The viewer.
 	pub view: &'a mut MediaView,
+}
+
+/// A PDF view borrowed from its [`EditorHost`] ([`EditorHost::pdf`]).
+pub struct PdfMut<'a, A: 'static> {
+	/// The document's UI.
+	pub ui:   &'a mut Ui<A>,
+	/// The PDF view.
+	pub view: &'a mut PdfView,
 }
 
 /// A file block borrowed from its [`EditorHost`]: the UI, the view and its
@@ -433,6 +448,22 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			}
 		},
 		(Mode::Hex, _) => {},
+		(Mode::Pdf, ContextCommand::Copy | ContextCommand::CopyMarkdown | ContextCommand::Cut) => {
+			if let Some(pdf) = view.pdf_mut() {
+				pdf.copy(ui);
+			}
+		},
+		(Mode::Pdf, ContextCommand::SelectAll) => {
+			if let Some(pdf) = view.pdf_mut() {
+				pdf.select_all(ui);
+			}
+		},
+		(Mode::Pdf, ContextCommand::FindSelection) => {
+			if let Some(pdf) = view.pdf_mut() {
+				pdf.use_selection_for_find(ui);
+			}
+		},
+		(Mode::Pdf, _) => {},
 		(Mode::Rendered, ContextCommand::FindSelection) => {
 			drop(doc);
 			crate::markdown::find::use_selection(app, id);

@@ -65,6 +65,17 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		Kind::Document if head.starts_with(ZIP) => guess,
 		Kind::Document if binary => Kind::Hex,
 		Kind::Document => Kind::Code,
+		// A PDF starts with `%PDF-` (possibly after a short header preamble);
+		// a `.pdf` without one is text or bytes.
+		Kind::Pdf
+			if head[..head.len().min(1024)]
+				.windows(5)
+				.any(|w| w == b"%PDF-") =>
+		{
+			Kind::Pdf
+		},
+		Kind::Pdf if binary => Kind::Hex,
+		Kind::Pdf => Kind::Code,
 		Kind::External | Kind::Unsupported | Kind::Hex => guess,
 	}
 }
@@ -76,7 +87,7 @@ fn magic(head: &[u8]) -> Option<Kind> {
 		(b"\xff\xd8\xff", Kind::Image),
 		(b"GIF87a", Kind::Image),
 		(b"GIF89a", Kind::Image),
-		(b"%PDF-", Kind::External),
+		(b"%PDF-", Kind::Pdf),
 		(b"II*\0", Kind::Unsupported),
 		(b"MM\0*", Kind::Unsupported),
 		(b"BM", Kind::Unsupported),
@@ -161,6 +172,10 @@ mod tests {
 		assert_eq!(sniff(Path::new("x.svg"), b"<svg/>"), Kind::Vector);
 		assert_eq!(sniff(Path::new("clip"), b"\0\0\0\x18ftypmp42"), Kind::External);
 		assert_eq!(sniff(Path::new("p.heic"), b"\0\0\0\x18ftypheic"), Kind::Unsupported);
+		assert_eq!(sniff(Path::new("doc.pdf"), b"%PDF-1.7\n"), Kind::Pdf);
+		assert_eq!(sniff(Path::new("notes.txt"), b"%PDF-1.4\n"), Kind::Pdf);
+		assert_eq!(sniff(Path::new("fake.pdf"), b"plain text\n"), Kind::Code);
+		assert_eq!(sniff(Path::new("bad.pdf"), b"\0\x01\x02"), Kind::Hex);
 	}
 
 	#[test]

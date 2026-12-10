@@ -238,6 +238,7 @@ pub fn associations() -> stencil_window::Associations {
 				&["svg"],
 				&["image/svg+xml"],
 			),
+			kind(stencil_code::Kind::Pdf.label(), FileRole::Viewer, &["pdf"], &["application/pdf"]),
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.sqlite_project"),
 				FileRole::Editor,

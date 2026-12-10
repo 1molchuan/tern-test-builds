@@ -1,0 +1,7 @@
+# A PDF opens in Pdf mode, rendered natively on the GPU without a platform webview.
+size 1100 1000
+ready
+file open report.pdf
+file wait
+wait 300
+shot file-pdf

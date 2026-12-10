@@ -291,6 +291,9 @@ pub enum Generated {
 	/// A file without write permission.
 	#[op("readonly")]
 	ReadOnly,
+	/// A short silent WAV audio clip (External mode).
+	#[op("audio")]
+	Audio,
 }
 
 /// The view modes `file mode` switches to.
@@ -317,6 +320,9 @@ pub enum ViewMode {
 	/// A CSV file's table, in a SQLite block in the file block's place.
 	#[op("table")]
 	Table,
+	/// A PDF rendered natively on the GPU.
+	#[op("pdf")]
+	Pdf,
 }
 
 impl ViewMode {
@@ -330,6 +336,7 @@ impl ViewMode {
 			Self::Model => Mode::Model,
 			Self::Text => Mode::Text,
 			Self::Table => Mode::Table,
+			Self::Pdf => Mode::Pdf,
 		}
 	}
 }
@@ -1124,6 +1131,27 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			let mut perms = std::fs::metadata(&path)?.permissions();
 			perms.set_readonly(true);
 			std::fs::set_permissions(&path, perms)?;
+			Ok(path)
+		},
+		Generated::Audio => {
+			let path = fresh("audio")?.join("clip.wav");
+			let data_len = 1_600u32;
+			let mut wav = Vec::with_capacity(44 + data_len as usize);
+			wav.extend_from_slice(b"RIFF");
+			wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+			wav.extend_from_slice(b"WAVEfmt ");
+			wav.extend_from_slice(&16u32.to_le_bytes());
+			wav.extend_from_slice(&1u16.to_le_bytes());
+			wav.extend_from_slice(&1u16.to_le_bytes());
+			wav.extend_from_slice(&8_000u32.to_le_bytes());
+			wav.extend_from_slice(&16_000u32.to_le_bytes());
+			wav.extend_from_slice(&2u16.to_le_bytes());
+			wav.extend_from_slice(&16u16.to_le_bytes());
+			wav.extend_from_slice(b"data");
+			wav.extend_from_slice(&data_len.to_le_bytes());
+			wav.resize(44 + data_len as usize, 0);
+			std::fs::write(&path, wav)?;
+			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
 			Ok(path)
 		},
 	}

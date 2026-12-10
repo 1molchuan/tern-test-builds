@@ -782,8 +782,8 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 	file::fetch_media(app, id, &file);
 }
 
-/// The card of a PDF, video or audio file in the web client, which has no
-/// reader or player for the host's files (nor files of its own to copy
+/// The card of a video or audio file in the web client, which has no
+/// player for the host's files (nor files of its own to copy
 /// them to).
 fn not_in_browser(app: &mut Tern, id: u64) {
 	card(

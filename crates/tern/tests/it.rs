@@ -17,6 +17,7 @@ mod files_width;
 mod mission_blocks;
 mod monochrome;
 mod park_dodge;
+mod pdf_view;
 mod plan_doc;
 mod plugins;
 mod quick_chat;

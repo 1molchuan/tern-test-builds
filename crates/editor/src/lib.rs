@@ -11,6 +11,7 @@ mod host;
 mod i18n;
 pub mod markdown;
 pub mod media;
+pub mod pdf;
 mod pictures;
 mod sniff;
 pub mod table;
@@ -23,12 +24,14 @@ pub use file::{
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
 	ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut, MenuEntry,
-	SaveRequest, apply_edit, context_command, encoding_entries, file_code, line_ending_entries,
+	PdfMut, SaveRequest, apply_edit, context_command, encoding_entries, file_code,
+	line_ending_entries,
 };
 pub use media::{
 	ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelDetails, ModelFacts, ModelMaterial,
 	ModelView, Zoom,
 };
+pub use pdf::{PdfFacts, PdfView, PdfZoom};
 pub use sniff::{SNIFF_LEN, sniff};
 use stencil_ui::{Sheet, sheet};
 
@@ -38,5 +41,6 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("file.css", "../styles/file.css"),
 	sheet!("media.css", "../styles/media.css"),
 	sheet!("mdedit.css", "../styles/mdedit.css"),
+	sheet!("pdf.css", "../styles/pdf.css"),
 	stencil_code::SHEET,
 ];

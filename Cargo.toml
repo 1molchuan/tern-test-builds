@@ -80,6 +80,8 @@ stencil-net = { path = "crates/net" }
 stencil-notebook = { path = "crates/notebook" }
 stencil-os = { path = "crates/os" }
 stencil-path = { path = "crates/path" }
+stencil-pdf = { path = "crates/pdf" }
+stencil-pdf-gfx = { path = "crates/pdf-gfx" }
 stencil-platform = { path = "crates/platform" }
 stencil-plugins = { path = "crates/plugins" }
 stencil-procs = { path = "crates/procs" }
