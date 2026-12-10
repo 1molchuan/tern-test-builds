@@ -11,12 +11,12 @@ use stencil_acp::{
 };
 
 use super::{
-	App, CLAUDE, Ui, choices,
+	App, CLAUDE, Ui,
 	requests::{Pending, Request},
-	select_of,
 };
 use crate::{
 	Start,
+	config::{choices, select_of},
 	model::{Entry, Tone},
 	osc,
 	overlay::{self, Feed},
@@ -488,7 +488,7 @@ impl App {
 				.and_then(|m| legacy_find(m, model).map(|hit| (hit.id.clone(), hit.id == m.current)))
 			{
 				Some((_, true)) => {},
-				Some((id, false)) => self.set_legacy_model(id),
+				Some((id, false)) => self.set_legacy_model(id, None),
 				None => {
 					self.transcript.notice(
 						Tone::Warning,
@@ -525,15 +525,31 @@ impl App {
 		}
 	}
 
-	/// The legacy `session/set_model`; the chip follows once the agent
-	/// agrees.
-	pub(super) fn set_legacy_model(&mut self, model: String) {
+	/// The model switcher's pick: `model`, then thought level `effort` once
+	/// the agent agreed to the model, matched against the levels it offers
+	/// then ([`Self::apply_effort`]).
+	pub(super) fn switch_model(
+		&mut self,
+		model: overlay::ModelChoice,
+		effort: Option<acp::SessionConfigValueId>,
+	) {
+		match model {
+			overlay::ModelChoice::Config(id, value) => {
+				self.change_config(id, acp::SessionConfigOptionValue::value_id(value), effort);
+			},
+			overlay::ModelChoice::Legacy(model) => self.set_legacy_model(model, effort),
+		}
+	}
+
+	/// The legacy `session/set_model`, then thought level `effort`; the chip
+	/// follows once the agent agrees.
+	fn set_legacy_model(&mut self, model: String, effort: Option<acp::SessionConfigValueId>) {
 		let Some(session) = &self.session.id else {
 			return;
 		};
 		let body = legacy::set_model_params(session, &model);
 		self.send(Request {
-			what:   Pending::SetLegacyModel(model),
+			what:   Pending::SetLegacyModel { model, effort },
 			method: legacy::SET_MODEL,
 			params: body,
 		});
@@ -586,6 +602,17 @@ impl App {
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
 	) {
+		self.change_config(id, value, None);
+	}
+
+	/// `session/set_config_option`, then thought level `effort` once it is
+	/// answered.
+	fn change_config(
+		&mut self,
+		id: acp::SessionConfigId,
+		value: acp::SessionConfigOptionValue,
+		effort: Option<acp::SessionConfigValueId>,
+	) {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
@@ -611,6 +638,10 @@ impl App {
 			}
 		}
 		let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
-		self.request(acp::AGENT_METHOD_NAMES.session_set_config_option, &request, Pending::SetConfig);
+		self.request(
+			acp::AGENT_METHOD_NAMES.session_set_config_option,
+			&request,
+			Pending::SetConfig { effort },
+		);
 	}
 }

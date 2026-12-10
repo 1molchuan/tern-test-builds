@@ -23,6 +23,8 @@ pub enum Action {
 	Activate(String),
 	/// A button or picker action, by name.
 	Act(String),
+	/// The picker's level slider was released on a step (its id).
+	Level(String),
 	/// Native editing in the overlay's field.
 	Edit(Edit),
 	/// Undo in the overlay's field.
@@ -90,8 +92,15 @@ pub enum Effect {
 		/// The JSON-RPC result.
 		result: Value,
 	},
-	/// Pick a model through the legacy `session/set_model`.
-	SetLegacyModel(String),
+	/// Switch the model (the model switcher), then, once the agent agreed,
+	/// the thought level: the levels may be the new model's.
+	SwitchModel {
+		/// The model.
+		model:  ModelChoice,
+		/// The thought level's value, when the switcher's slider left the
+		/// session's.
+		effort: Option<acp::SessionConfigValueId>,
+	},
 	/// Stop the subagent running in this child session (`session/cancel`).
 	StopSubagent(String),
 	/// List the sessions of this scope: the sessions picker cleared its rows
@@ -105,6 +114,15 @@ pub enum Effect {
 	Draft(String),
 	/// Reopen the session just before this prompt.
 	Rewind(usize),
+}
+
+/// A model the model switcher picked.
+#[derive(Clone, Debug)]
+pub enum ModelChoice {
+	/// Value `.1` of the `category: model` select option `.0`.
+	Config(acp::SessionConfigId, acp::SessionConfigValueId),
+	/// A model of the legacy `models` state, set through `session/set_model`.
+	Legacy(String),
 }
 
 /// Which stored sessions the sessions picker lists.

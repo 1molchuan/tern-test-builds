@@ -1,8 +1,8 @@
 //! The `dock` region (← Hermes `view/dock.tsx`), top to bottom as omp's:
 //! the running-subagents pill, the steering and queued prompts, the working
 //! row while a turn runs, and the composer (`omp.editor`) with its
-//! context meter, attachment chips, model, effort and mode chips, the
-//! session cost, and Send / Stop.
+//! context meter, attachment chips, the model chip (the thought level's
+//! ring folded in) and mode chip, the session cost, and Send / Stop.
 //! Roles match omp's so
 //! Tern's composer styles apply.
 
@@ -38,7 +38,7 @@ pub enum Action {
 	Submit,
 	/// Stop the turn.
 	Stop,
-	/// Open the model picker.
+	/// Open the model switcher.
 	Model,
 	/// Step the thought level.
 	Effort,
@@ -325,6 +325,34 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	col.child(bar(cx)).into()
 }
 
+/// The model chip (its click opens the model switcher), the thought level
+/// folded in as omp's compact one: the level's ring stands in for the model
+/// icon, its own target (a click steps the level).
+fn model(cx: &Dock<'_>) -> Node<Msg> {
+	let chip = ui::row()
+		.align("center")
+		.gap("xs")
+		.key("model")
+		.role("omp.composer.model")
+		.prop("composerPart", "model")
+		.title(stencil_i18n::tr!("view_dock.model_title", model = cx.model))
+		.on_click(msg(Action::Model));
+	let lead: Node<Msg> = match cx.effort {
+		Some(effort) => ui::effort(effort.to_ascii_lowercase())
+			.key("effort")
+			.role("omp.composer.model.effort")
+			.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
+			.on_click(msg(Action::Effort))
+			.into(),
+		None => ui::icon("model").key("icon").into(),
+	};
+	chip
+		.child(lead)
+		.child(ui::text(cx.model).key("name").wrap("none"))
+		.child(ui::icon("chev").key("chev"))
+		.into()
+}
+
 /// The composer's bottom bar.
 fn bar(cx: &Dock<'_>) -> Node<Msg> {
 	let mut bar = ui::row()
@@ -334,33 +362,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		.role("omp.composer.bar")
 		.prop("composerPart", "bar")
 		.prop("responsive", true)
-		.child(
-			ui::row()
-				.align("center")
-				.gap("xs")
-				.key("model")
-				.role("omp.composer.model")
-				.prop("composerPart", "model")
-				.title(stencil_i18n::tr!("view_dock.model_title", model = cx.model))
-				.on_click(msg(Action::Model))
-				.child(ui::icon("model").key("icon"))
-				.child(ui::text(cx.model).key("name").wrap("none"))
-				.child(ui::icon("chev").key("chev")),
-		);
-	if let Some(effort) = cx.effort {
-		bar = bar.child(
-			ui::row()
-				.align("center")
-				.gap("xs")
-				.key("effort")
-				.role("omp.composer.effort")
-				.prop("composerPart", "effort")
-				.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
-				.on_click(msg(Action::Effort))
-				.child(ui::effort(effort.to_ascii_lowercase()).key("glyph"))
-				.child(ui::text(effort).key("level").wrap("none")),
-		);
-	}
+		.child(model(cx));
 	if let Some(mode) = cx.mode {
 		bar = bar.child(
 			ui::row()

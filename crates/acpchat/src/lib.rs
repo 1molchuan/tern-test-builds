@@ -6,6 +6,7 @@ use stencil_acp::{Dirs, acp, catalog::Agent};
 
 mod app;
 mod composer;
+mod config;
 mod files;
 mod history;
 mod i18n;

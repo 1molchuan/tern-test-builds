@@ -239,7 +239,9 @@ impl Overlay for PlanSheet {
 				self.reason.undo();
 				Step::Stay
 			},
-			Action::Select(_) | Action::Activate(_) | Action::Focus(_) => Step::Stay,
+			Action::Select(_) | Action::Activate(_) | Action::Level(_) | Action::Focus(_) => {
+				Step::Stay
+			},
 		}
 	}
 }

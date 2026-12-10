@@ -3,19 +3,12 @@
 use stencil_acp::{acp, ext::legacy};
 use tern_sdk::View;
 
-use super::{App, INPUT_ID, Ui, choices, select_of};
+use super::{App, INPUT_ID, Ui};
 use crate::{
+	config::{choices, current_name, select_of},
 	transcript::now_ms,
 	view::{Context, dock},
 };
-
-/// The name of a select option's current value.
-fn current_name(select: &acp::SessionConfigSelect) -> Option<&str> {
-	choices(select)
-		.into_iter()
-		.find(|o| o.value == select.current_value)
-		.map(|o| o.name.as_str())
-}
 
 /// The legacy state's current model, by name when listed.
 pub(super) fn legacy_current(models: &legacy::Models) -> &str {

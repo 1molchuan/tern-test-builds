@@ -169,9 +169,12 @@ impl App {
 					modes.current_mode_id = mode;
 				}
 			},
-			Pending::SetConfig => {
+			Pending::SetConfig { effort } => {
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
+				}
+				if let Some(effort) = effort {
+					self.apply_effort(&effort.0);
 				}
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
@@ -190,9 +193,12 @@ impl App {
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
 				);
 			},
-			Pending::SetLegacyModel(model) => {
+			Pending::SetLegacyModel { model, effort } => {
 				if let Some(models) = &mut self.session.legacy {
 					models.current = model;
+				}
+				if let Some(effort) = effort {
+					self.apply_effort(&effort.0);
 				}
 			},
 		}
@@ -260,7 +266,7 @@ impl App {
 					vec![CardAction::Restart],
 				);
 			},
-			Pending::SetMode(_) | Pending::SetConfig => {
+			Pending::SetMode(_) | Pending::SetConfig { .. } => {
 				self.transcript.notice(Tone::Error, err.message);
 			},
 			Pending::Steer => {
@@ -283,7 +289,7 @@ impl App {
 					),
 				);
 			},
-			Pending::SetLegacyModel(_) => {
+			Pending::SetLegacyModel { .. } => {
 				self.transcript.notice(Tone::Error, err.message);
 			},
 		}

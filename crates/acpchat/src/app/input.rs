@@ -495,7 +495,7 @@ impl App {
 					client.respond(id, Ok(result));
 				}
 			},
-			Effect::SetLegacyModel(model) => self.set_legacy_model(model),
+			Effect::SwitchModel { model, effort } => self.switch_model(model, effort),
 		}
 	}
 

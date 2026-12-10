@@ -32,8 +32,12 @@ pub(super) enum Pending {
 	Authenticate,
 	/// `session/set_mode` to this mode.
 	SetMode(acp::SessionModeId),
-	/// `session/set_config_option`.
-	SetConfig,
+	/// `session/set_config_option`; once it is answered, thought level
+	/// `effort` (the model switcher's, after its model).
+	SetConfig {
+		/// The thought level's value to set next.
+		effort: Option<acp::SessionConfigValueId>,
+	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
 	/// `session/delete` of this session.
@@ -42,8 +46,14 @@ pub(super) enum Pending {
 	Close,
 	/// `logout`.
 	Logout,
-	/// The legacy `session/set_model` to this model.
-	SetLegacyModel(String),
+	/// The legacy `session/set_model` to `model`; once it is answered,
+	/// thought level `effort` (the model switcher's).
+	SetLegacyModel {
+		/// The model.
+		model:  String,
+		/// The thought level's value to set next.
+		effort: Option<acp::SessionConfigValueId>,
+	},
 }
 
 /// An outstanding request, kept whole so a sign-in can send it again.

@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use stencil_acp::{acp, traffic};
 use tern_sdk::wire;
 
-use super::{App, CLAUDE, LogView, Ui, choices, select_of};
+use super::{App, CLAUDE, LogView, Ui};
 use crate::{
 	Exit,
+	config::{choices, select_of},
 	model::Tone,
 	osc,
 	overlay::{self, Feed},
@@ -314,14 +315,19 @@ impl App {
 		}
 	}
 
-	/// The model picker (the `category: model` option's values), else the
-	/// legacy `models` state's.
+	/// The model switcher over the `category: model` option's values, else
+	/// the legacy `models` state's, its slider over the thought level's.
 	pub(super) fn open_model(&mut self) {
-		let option =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Model);
-		let picker = match option {
-			Some((option, _)) => Picker::values(option),
-			None => self.session.legacy.as_ref().map(Picker::legacy_models),
+		let config = &self.transcript.session.config;
+		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
+			.map(|(option, _)| option);
+		let picker = match select_of(config, &acp::SessionConfigOptionCategory::Model) {
+			Some((option, _)) => Picker::models(option, effort),
+			None => self
+				.session
+				.legacy
+				.as_ref()
+				.map(|models| Picker::legacy_models(models, effort)),
 		};
 		match picker {
 			Some(picker) => self.overlays.open(picker),
