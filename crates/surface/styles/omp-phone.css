@@ -749,14 +749,9 @@ html.tn-phone {
 	.sf-row[data-role='omp.ask.pills'] {
 		gap: 8px;
 	}
-	/* an answer's link keeps its hairline under the text, not under the padding */
+	/* an answer's link keeps its underline: a finger has no hover to show it */
 	.sf-region.sf-main.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
-		box-shadow: none;
-		background: linear-gradient(
-				rgb(from var(--accent) r g b/30%),
-				rgb(from var(--accent) r g b/30%)
-			)
-			0 calc(100% - 7px) / 100% 1px no-repeat;
+		text-decoration-color: rgb(from var(--accent) r g b/30%);
 	}
 }
 
