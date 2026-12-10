@@ -1,7 +1,8 @@
 /* Pictures in picture (view/pip.rs): a block floating over its owner as an
    opaque card on the modal shadow ladder (a 0.5px edge, contact, near and
-   drop) with the rim's light on top, and a 24px head strip. It stays flat
-   (pip.rs writes only its offset). Glance cards are passive (the card is the handle); focused ones are ordinary
+   drop) with the rim's light on top, a 24px head strip, and a slight
+   perspective turn to face the owner's center, outer edges nearer (the
+   transform is written by pip.rs). Glance cards are passive (the card is the handle); focused ones are ordinary
    blocks moved by their strip. Per-layout lengths: --pip-inset (from the
    frame edge), --pip-r (radius), --pip-head-top (an owner header the frame
    starts below: its px at the font size's zoom, at least --pip-head-min window
@@ -499,12 +500,11 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 }
 
 /* ---------- tunables: how far a glance card turns to face its owner, and
-   how far more it leans toward the pointer over it (at its edges). Flat:
-   a PiP's depth is its shadow, not a 3D turn. */
+   how far more it leans toward the pointer over it (at its edges) */
 .tn-stage {
-	--pip-tilt-y: 0deg;
-	--pip-tilt-x: 0deg;
-	--pip-lean: 0deg;
+	--pip-tilt-y: 9deg;
+	--pip-tilt-x: 3.5deg;
+	--pip-lean: 6deg;
 }
 
 /* a browser PiP's page keeps its layout size (the size it had as a split,

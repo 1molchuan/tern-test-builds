@@ -37,11 +37,10 @@
 //! ([`stencil_ui::Document::anim_defer_start`]): a long frame delays the
 //! motion instead of showing as a jump in it.
 //!
-//! **Tilt.** Off by default: a `PiP` is a flat card whose depth is its
-//! shadow. A layout may still set `--pip-tilt-*` / `--pip-lean`: a glance `PiP`
-//! then turns a few degrees to face its owner's center like a wraparound side
-//! monitor (perspective `rotateY`/`rotateX` about its outer edges: those stay
-//! put and the inner ones recede), read off its position in the frame, so the
+//! **Tilt.** A glance `PiP` turns a few degrees to face its owner's center
+//! like a wraparound side monitor (perspective `rotateY`/`rotateX` about its
+//! outer edges: those stay put and the inner ones recede), read off its
+//! position in the frame, so the
 //! same spring that carries it carries its tilt and it never snaps. It stays
 //! live while dragged, and flattens when focused or expanded (interactive
 //! content is crisp) and during pop-out and dock morphs.
@@ -151,14 +150,14 @@ const LIFT_LINGER_MS: f64 = 150.0;
 /// A card appearing or hiding fades this long (ms).
 const FADE_MS: f64 = 120.0;
 /// Glance tilt at the frame's side (deg, `rotateY`) when the layout sets no
-/// `--pip-tilt-y`: none, the card stays flat.
-pub const TILT_Y: f32 = 0.0;
+/// `--pip-tilt-y`.
+pub const TILT_Y: f32 = 9.0;
 /// Glance tilt at the frame's top or bottom (deg, `rotateX`) when the
-/// layout sets no `--pip-tilt-x`: none.
-pub const TILT_X: f32 = 0.0;
+/// layout sets no `--pip-tilt-x`.
+pub const TILT_X: f32 = 3.5;
 /// How far a glance card leans toward the pointer at its edges (deg, per
-/// axis) when the layout sets no `--pip-lean`: none.
-const LEAN: f32 = 0.0;
+/// axis) when the layout sets no `--pip-lean`.
+const LEAN: f32 = 6.0;
 /// The tilt's perspective depth (px).
 const PERSPECTIVE: f32 = 1800.0;
 /// The head strip's height (the sheet's px: times the font size's zoom in

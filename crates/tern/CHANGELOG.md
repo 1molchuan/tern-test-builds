@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- PiP cards turn to face their pane again and lean toward the pointer when you hover them
+
 #### omp & agent chats
 
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
