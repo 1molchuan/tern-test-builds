@@ -67,12 +67,23 @@
 	color: var(--t1);
 }
 .ed-dt-find-n {
-	flex: none;
+	flex: 0 1 auto;
+	max-width: 50%;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	&.invalid {
+		color: var(--bad-ink);
+	}
 	font: 12px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 .ed-dt-find-x {
+	&[hidden] {
+		display: none;
+	}
 	flex: none;
 	display: flex;
 	align-items: center;
@@ -309,6 +320,11 @@
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
 	}
+	.dt-record > & {
+		width: calc(var(--record-vx) * 1px - 36px);
+		color: var(--t3);
+		font-weight: 400;
+	}
 	.dt-kbad > & {
 		color: var(--bad-ink);
 		text-decoration: underline wavy var(--bad);
@@ -340,6 +356,14 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		user-select: text;
+	}
+	.record-json {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: pre;
 		user-select: text;
 	}
 	.s.empty {

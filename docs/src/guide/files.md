@@ -54,6 +54,33 @@ Markdown files open as formatted text you edit in place; **Toggle Markdown
 source** shows the source. **Revert to saved**, **Reopen with encoding…**
 and **Convert line endings…** are in the palette.
 
+JSON Lines (`.jsonl` and `.ndjson`) opens in the JSON outline with one row per
+record, in file order. Expand a row to inspect or edit its fields. Use the
+filter above the rows (⌘F / Ctrl+F) to search keys and values without regard
+to case, or match one field exactly:
+
+- `.level=error` matches the string `"error"`; `.request.method=POST`
+  follows a nested object.
+- `.status=404` matches a number; `.status="404"` matches a string.
+  Numbers match as written. `.retry=null` matches an explicit null, not a
+  missing field.
+
+For jq-style queries, use `jq:` followed by a path or a pipeline:
+
+- `jq: .request.path` shows just the paths. Each result names its original
+  record and field; editing it changes that value in the file.
+- `select(.level == "error" and .request.status >= 500)` keeps whole
+  records. A query starting with `select(` doesn't need the `jq:` prefix.
+- `jq: select(.retry) | .attempts[] | .duration` shows one duration per
+  attempt. Use `.attempts[-1]` for the last item or `.["request.id"]` for
+  a key that contains a dot.
+
+This is a subset of jq for selecting existing values, not a shell command.
+Missing projections produce no row; an explicit `null` is a result.
+Use **Table** for SQL or run `jq` in a terminal for transformations such as
+`map` or `group_by`. Press ↓ to move to results, → to expand, and Esc to
+clear the query. **Source** shows the original lines.
+
 Settings › General › Saving › Auto-save saves file blocks after a delay or
 when focus moves. Unsaved text survives quitting either way, and a file
 changed on disk is never saved over.

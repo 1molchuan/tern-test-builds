@@ -224,6 +224,7 @@ pub struct OutlineView {
 	find:      El,
 	find_in:   El,
 	find_n:    El,
+	find_x:    El,
 	ribbon:    El,
 	ribbon_t:  El,
 	ribbon_s:  El,
@@ -296,7 +297,7 @@ impl OutlineView {
 					<input ref=find_in class="ed-dt-find-in" type="search" autocomplete="off"
 						spellcheck="false" placeholder={tr!("data_outline.filter_placeholder")}
 						aria-label={tr!("data_outline.filter_label")}/>
-					<span ref=find_n class="ed-dt-find-n"/>
+					<span ref=find_n class="ed-dt-find-n" aria-live="polite"/>
 					<button ref=find_x class="ed-dt-find-x" type="button" aria-label={tr!("data_outline.filter_close")}><i:x/></button>
 				</div>
 				<div ref=ribbon class="ed-dt-ribbon" role="alert" hidden>
@@ -359,6 +360,7 @@ impl OutlineView {
 			find: r.find,
 			find_in: r.find_in,
 			find_n: r.find_n,
+			find_x: r.find_x,
 			ribbon: r.ribbon,
 			ribbon_t: r.ribbon_t,
 			ribbon_s: r.ribbon_s,
@@ -430,6 +432,33 @@ impl OutlineView {
 			self.folds = Folds::default();
 			self.sel = None;
 			self.sel_hash = None;
+		}
+		if moved || self.format != cx.format {
+			self.query.clear();
+			ui.set_input_value(self.find_in, "");
+			ui.set_text(self.find_n, "");
+			let records = cx.format == Some(Format::Jsonl);
+			let hint = tr!("data_outline.filter_placeholder");
+			ui.set_attr(
+				self.find_in,
+				"placeholder",
+				if records {
+					format!("{hint} · .level=error · jq: .event")
+				} else {
+					hint.into_owned()
+				},
+			);
+			ui.set_attr(self.find, "hidden", !records);
+			ui.set_attr(self.find_x, "hidden", records);
+			ui.set_attr(
+				self.find_x,
+				"aria-label",
+				if records {
+					tr!("field.clear")
+				} else {
+					tr!("data_outline.filter_close")
+				},
+			);
 		}
 		self.format = cx.format;
 		let net_changed = self.net != *cx.net;
@@ -614,6 +643,10 @@ impl OutlineView {
 		};
 		self.rows = model::flatten(&tree, text.as_deref(), &self.folds, &self.query, extras);
 		ui.style(self.list).var("--vx", self.rows.values);
+		if tree.format == Format::Jsonl {
+			ui.style(self.list)
+				.var("--record-vx", record_value_x(&tree));
+		}
 		let n = self.rows.rows.len();
 		self.sel = self
 			.sel_hash
@@ -631,9 +664,21 @@ impl OutlineView {
 			}
 		}
 		self.mounted = mounted;
-		if !self.query.is_empty() {
+		let invalid = self.rows.error.is_some();
+		ui.set_attr(self.find_in, "aria-invalid", if invalid { "true" } else { "false" });
+		ui.toggle_class(self.find_n, "invalid", invalid);
+		if let Some(error) = self.rows.error.take() {
+			ui.set_text(self.find_n, &error);
+			ui.set_attr(self.find_n, "title", error);
+		} else if !self.query.is_empty() {
 			ui.set_text(self.find_n, &tr!("data_outline.filter_count", count = self.rows.hits));
+		} else if tree.format == Format::Jsonl {
+			ui.set_text(self.find_n, &tr!("data_outline.items", count = tree.root().children.len()));
 		}
+		if !invalid {
+			ui.remove_attr(self.find_n, "title");
+		}
+		ui.set_attr(self.find_x, "hidden", tree.format == Format::Jsonl && self.query.is_empty());
 		self.foot(ui);
 	}
 
@@ -800,12 +845,15 @@ impl OutlineView {
 				}
 			},
 		}
-		let open = matches!(row.kind, Kind::Entry { node } if tree.node(node).value.is_container()
-			&& self.folds.open(row.hash, row.depth as usize, tree.len() > model::BIG));
-		ui.set_attr(el, "aria-expanded", if open { "true" } else { "false" });
 		ui.set_attr(el, "aria-selected", if on { "true" } else { "false" });
 		for c in ROW_STATES {
 			ui.toggle_class(el, c, class.split(' ').any(|t| t == c));
+		}
+		if ui.has_class(el, "dt-ctr") {
+			let expanded = !ui.has_class(el, "dt-shut");
+			ui.set_attr(el, "aria-expanded", if expanded { "true" } else { "false" });
+		} else {
+			ui.remove_attr(el, "aria-expanded");
 		}
 	}
 
@@ -825,32 +873,39 @@ impl OutlineView {
 		let shape = node.value.is_container().then(|| model::shape(tree, id));
 		let foldable =
 			matches!(shape, Some(model::Shape::Map | model::Shape::List | model::Shape::Grid(_)));
-		let open = foldable
-			&& (!self.query.is_empty()
-				|| self
-					.folds
-					.open(row.hash, row.depth as usize, tree.len() > model::BIG));
+		let open =
+			foldable && (self.unfold_matches() || self.folds.open(row.hash, row.depth as usize, tree));
+		let record = tree.format == Format::Jsonl && node.parent == Some(NodeId::ROOT);
+		if record {
+			class.push_str(" dt-record");
+		}
 		if foldable {
 			class.push_str(if open { " dt-ctr" } else { " dt-ctr dt-shut" });
 		}
 		ui.toggle_class(tw, "none", !foldable);
 		// The key: a member's name, an item's index.
+		let projected = row.hit && !record && tree.format == Format::Jsonl;
 		let key: Cow<'_, str> = match node.name() {
+			_ if projected => model::dotted(&tree.path(id)).into(),
 			Some(name) => name.into(),
 			None if id == NodeId::ROOT => "".into(),
 			None => {
 				let parent = node.parent.unwrap_or(NodeId::ROOT);
-				let i = tree
-					.node(parent)
-					.children
-					.iter()
-					.position(|&c| c == id)
-					.unwrap_or(0);
+				let i = tree.child_index(parent, id).unwrap_or(0);
 				class.push_str(" dt-idx");
 				i.to_string().into()
 			},
 		};
-		marked(ui, k, &key, if row.hit { &self.query } else { "" });
+		let q = if row.hit
+			&& (tree.format != Format::Jsonl
+				|| (model::jq_program(&self.query).is_none()
+					&& model::field_filter(&self.query).is_none()))
+		{
+			&*self.query
+		} else {
+			""
+		};
+		marked(ui, k, &key, q);
 		if key.len() <= 96 && !key.contains(['\n', '\r']) {
 			ui.set_attr(k, "title", key.into_owned());
 		} else {
@@ -874,13 +929,15 @@ impl OutlineView {
 			None => {},
 		}
 		match shape {
-			None => self.scalar(ui, v, tree, text, id, row.hit),
+			None => self.scalar(ui, v, tree, text, id, q),
+			Some(_) if record && let Some(src) = text => {
+				record_preview(ui, v, tree, src, id, q);
+			},
 			Some(model::Shape::Chips) => {
 				for (n, &c) in node.children.iter().enumerate() {
 					let chip = span(ui, v, "chip");
 					ui.set_attr(chip, "data-act", "chip");
 					ui.set_attr(chip, "data-n", n as f64);
-					let q = if row.hit { &self.query } else { "" };
 					if let Value::Str(value) = &tree.node(c).value {
 						string_preview(ui, chip, value, q, CHIP_PREVIEW_COLS, n);
 					} else {
@@ -934,10 +991,9 @@ impl OutlineView {
 		tree: &Tree,
 		text: Option<&str>,
 		id: NodeId,
-		hit: bool,
+		q: &str,
 	) {
 		let node = tree.node(id);
-		let q = if hit { self.query.as_str() } else { "" };
 		match &node.value {
 			Value::Bool(b) => {
 				let sw = span(ui, v, if *b { "sw on" } else { "sw" });
@@ -1154,24 +1210,30 @@ impl OutlineView {
 	/// Selects and scrolls to the entry at `path`, unfolding its
 	/// containers.
 	pub fn reveal_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &[Seg]) {
-		let Some((tree, _)) = self.tree() else {
+		let Some(shown) = &self.shown else {
 			return;
 		};
+		let tree = &shown.tree;
 		let mut at = path.len();
 		while at > 0 && tree.find(&path[..at]).is_none() {
 			at -= 1;
 		}
 		let path = &path[..at];
-		let big = tree.len() > model::BIG;
 		let mut hash = model::ROOT_HASH;
 		for (depth, seg) in path.iter().enumerate().take(path.len().saturating_sub(1)) {
 			hash = step(hash, seg.into());
-			self.folds.set(hash, depth, big, true);
+			self.folds.set(hash, depth, tree, true);
 		}
 		self.sel_hash = Some(model::path_hash(path));
 		self.relayout(ui);
 		let sel = self.sel;
 		self.select(ui, sel, true);
+	}
+
+	/// Tree search reveals matching descendants; a record filter leaves
+	/// disclosure alone.
+	fn unfold_matches(&self) -> bool {
+		!self.query.is_empty() && self.format != Some(Format::Jsonl)
 	}
 
 	/// Opens the filter (⌘F).
@@ -1247,7 +1309,11 @@ impl OutlineView {
 					r,
 					model::edit_text(tree, text, id),
 					Some(&tree.node(id).value),
-					value_x,
+					if tree.format == Format::Jsonl && p.len() == 1 {
+						INSET + record_value_x(tree)
+					} else {
+						value_x
+					},
 					Some(p.clone()),
 				)
 			},
@@ -1667,9 +1733,24 @@ impl OutlineView {
 }
 
 /// The state classes a row's fill sets or clears.
-const ROW_STATES: [&str; 16] = [
-	"on", "dt-hit", "dt-c", "dt-ctr", "dt-shut", "dt-idx", "dt-kbad", "dt-vbad", "dt-vwarn", "dt-g",
-	"dt-gh", "dt-gr", "dt-ga", "dt-opt", "dt-inh", "dt-note",
+const ROW_STATES: [&str; 17] = [
+	"on",
+	"dt-hit",
+	"dt-c",
+	"dt-ctr",
+	"dt-shut",
+	"dt-idx",
+	"dt-kbad",
+	"dt-vbad",
+	"dt-vwarn",
+	"dt-g",
+	"dt-gh",
+	"dt-gr",
+	"dt-ga",
+	"dt-opt",
+	"dt-inh",
+	"dt-note",
+	"dt-record",
 ];
 
 /// A new pooled row element: grip, chevron, key, value, note and the
@@ -1717,6 +1798,63 @@ fn marked<A: 'static>(ui: &mut Ui<A>, el: El, text: &str, query: &str) {
 			ui.append_text(el, &text[r.end..]);
 		},
 		None => ui.set_text(el, text),
+	}
+}
+
+/// The compact record gutter reserves enough digits for the last index.
+fn record_value_x(tree: &Tree) -> f32 {
+	let digits = tree
+		.root()
+		.children
+		.len()
+		.saturating_sub(1)
+		.checked_ilog10()
+		.unwrap_or(0)
+		+ 1;
+	48.0 + digits as f32 * 8.0
+}
+
+/// A bounded slice of the original JSON, with its top-level keys picked out.
+fn record_preview<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: El,
+	tree: &Tree,
+	src: &str,
+	id: NodeId,
+	query: &str,
+) {
+	let node = tree.node(id);
+	let preview = span(ui, parent, "record-json");
+	let start = node.span.start;
+	let end = src.floor_char_boundary(node.span.end.min(start.saturating_add(384)));
+	let mut at = start;
+	for &child in &node.children {
+		let Some(key) = &tree.node(child).key else {
+			break;
+		};
+		if key.span.start >= end {
+			break;
+		}
+		append_record_text(ui, preview, &src[at..key.span.start], query);
+		let key_end = key.span.end.min(end);
+		let label = span(ui, preview, "tk-property");
+		marked(ui, label, &src[key.span.start..key_end], query);
+		at = key_end;
+	}
+	append_record_text(ui, preview, &src[at..end], query);
+	if end < node.span.end {
+		ui.append_text(preview, "…");
+	}
+}
+
+/// Appends a preview run, leaving ordinary text unwrapped unless highlighting a
+/// filter.
+fn append_record_text<A: 'static>(ui: &mut Ui<A>, parent: El, text: &str, query: &str) {
+	if query.is_empty() {
+		ui.append_text(parent, text);
+	} else {
+		let run = span(ui, parent, "");
+		marked(ui, run, text, query);
 	}
 }
 

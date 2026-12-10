@@ -56,7 +56,7 @@ use crate::{
 	session::{
 		DEFAULT_SPACE, Park,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
-		file::SavedFile,
+		file::{SavedFile, opening_mode},
 		notebook::NotebookBlock,
 		pip::{
 			BOARD_SIZE, BROWSER_SIZE, CANVAS_SIZE, DISASM_SIZE, FILE_SIZE, NOTEBOOK_SIZE, PROCS_SIZE,
@@ -1619,15 +1619,19 @@ impl Script {
 			if let Some(id) = reuse {
 				if let Some(file) = self.structure.file_mut(id) {
 					file.goto = goto;
+					if goto.is_some() && stencil_db::format::JSONL.names(path) {
+						file.mode = stencil_code::Mode::Source.name().to_owned();
+					}
 				}
 				blocks.push(id);
 				continue;
 			}
-			let path = Path::new(&target.path);
 			let kind = stencil_code::Kind::guess(path);
 			let saved = SavedFile {
 				path: target.path.clone(),
-				mode: kind.default_mode(rendered).name().to_owned(),
+				mode: opening_mode(kind, path, rendered, goto.is_some())
+					.name()
+					.to_owned(),
 				line: 0,
 				col: 0,
 				sel: None,

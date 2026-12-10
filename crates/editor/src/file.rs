@@ -1641,9 +1641,9 @@ impl FileView {
 		}
 	}
 
-	/// Says whether the host shows the file as a table too (CSV): its text
-	/// then offers Table before Text in the mode control, which the host
-	/// carries out itself ([`Mode::Table`] through [`EditorHost::mode`]).
+	/// Offers the host's Table view in the mode control: alongside Text
+	/// for tabular files, or alongside Outline and Source for structured
+	/// records. The host carries out [`Mode::Table`] via [`EditorHost::mode`].
 	pub fn set_table<A: EditorHost>(&mut self, ui: &mut Ui<A>, table: bool) {
 		if self.table == table {
 			return;

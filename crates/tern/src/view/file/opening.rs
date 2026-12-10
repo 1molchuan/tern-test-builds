@@ -131,8 +131,9 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	// file's host (every route lands here: Finder, `tern open`, the Files
 	// pane, drops, the palette); a line of a CSV file is in its text.
 	let line = open.line.is_some() && is_text_table(&open.file.path);
-	// On the phone CSV opens as a file page in its Table mode instead.
-	let phone_table = !line && crate::view::phone::on(app) && is_text_table(&open.file.path);
+	// On the phone CSV opens as a file page in its Table mode instead;
+	// JSON Lines still opens as its outline.
+	let phone_table = !line && crate::view::phone::on(app) && record::opens(&open.file.path);
 	if !line && !phone_table && crate::view::sqlite::opens_on(app, &open.file) {
 		let how = match open.how {
 			// A preview never takes over a database.
@@ -159,10 +160,12 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	if phone_table && opened.fresh {
 		record::table_mode(app, opened.id);
 	}
-	// On the phone data reads as its outline: its source is for a keyboard.
+	// Other structured data defaults to its outline on the phone only.
+	// JSON Lines already chose Outline (or Source for a line link).
 	if opened.fresh
 		&& app.session.settings.files.structured
 		&& crate::view::phone::on(app)
+		&& !stencil_db::format::JSONL.names(&open.file.path)
 		&& app
 			.session
 			.pane(opened.id)
@@ -183,6 +186,7 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 /// Opens a file's source directly, bypassing specialized viewers.
 pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 	let opened = app.session.open_file(&open)?;
+	app.session.set_file_mode(opened.id, Mode::Source);
 	app.files.note_recent(&open.file);
 	app.render();
 	Some(opened.id)
@@ -456,14 +460,20 @@ pub fn associations() -> stencil_window::Associations {
 			),
 		]
 		.into_iter()
-		// What database blocks open: databases to edit, data files to view.
-		.chain(stencil_db::format::FORMATS.iter().copied().map(|f| {
+		// JSON and JSON Lines already have a structured-data association;
+		// the fact SQLite can also show them as a table is not another type.
+		.chain(stencil_db::format::FORMATS.iter().filter_map(|f| {
+			if f.extensions == stencil_db::format::JSONL.extensions
+				|| f.extensions == stencil_db::format::JSON_ARRAY.extensions
+			{
+				return None;
+			}
 			let role = if f.table().is_some() {
 				FileRole::Viewer
 			} else {
 				FileRole::Editor
 			};
-			kind(f.name(), role, f.extensions, f.mime)
+			Some(kind(f.name(), role, f.extensions, f.mime))
 		}))
 		.collect(),
 		folders:    true,

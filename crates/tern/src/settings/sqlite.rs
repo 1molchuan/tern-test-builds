@@ -550,23 +550,24 @@ impl SqliteSettings {
 		}
 	}
 
-	/// Whether `path`'s extension makes it a file a SQLite block opens: one
-	/// of a [`format`]'s (SQLite, Parquet, CSV) or one the configured file
-	/// types name.
+	/// Whether the configured database file types explicitly claim `path`.
+	fn configured_name(&self, path: &Path) -> bool {
+		path
+			.extension()
+			.and_then(|e| e.to_str())
+			.is_some_and(|ext| {
+				self
+					.file_types
+					.iter()
+					.flat_map(FileType::extensions)
+					.any(|e| e.eq_ignore_ascii_case(ext))
+			})
+	}
+
+	/// Whether a plain open by name belongs in a SQLite block. JSON Lines
+	/// offers Table but defaults to its outline unless explicitly configured.
 	pub fn is_database_name(&self, path: &Path) -> bool {
-		let configured = || {
-			path
-				.extension()
-				.and_then(|e| e.to_str())
-				.is_some_and(|ext| {
-					self
-						.file_types
-						.iter()
-						.flat_map(FileType::extensions)
-						.any(|e| e.eq_ignore_ascii_case(ext))
-				})
-		};
-		format::by_name(path).is_some() || configured()
+		(!format::JSONL.names(path) && format::by_name(path).is_some()) || self.configured_name(path)
 	}
 
 	/// Whether `path` (a local file) is a database, data file or project
@@ -576,6 +577,9 @@ impl SqliteSettings {
 	/// written yet is a new text file instead. The window's opens (Finder,
 	/// the Files pane, a drop) and the daemon's (`tern open`) ask the same.
 	pub fn opens(&self, path: &Path) -> bool {
+		if format::JSONL.names(path) {
+			return self.configured_name(path) && path.is_file();
+		}
 		if is_text_table(path) {
 			return path.is_file();
 		}
@@ -601,13 +605,13 @@ pub fn is_project(path: &Path) -> bool {
 		.is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Whether `path` names a text format a SQLite block opens as a table
+/// Whether `path` names a text format a SQLite block can show as a table
 /// (CSV, TSV, JSONL, HAR, or a JSON array of objects;
 /// [`format::Format::text`]).
 ///
-/// Its SQLite block and a file block on it show it as Table and Text, each
-/// switching to the other in its place; a link to one of its lines opens
-/// the text.
+/// Its SQLite block can switch to a file block in its place, and a link
+/// to one of its lines opens the text. Table support alone does not choose
+/// the default block (see [`SqliteSettings::opens`]).
 pub fn is_text_table(path: &Path) -> bool {
 	format::is_text_table(path)
 }
@@ -699,8 +703,8 @@ mod tests {
 		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
 		assert!(!s.opens(dir.path()), "a folder never does");
 
-		// Plain JSON config objects stay code; JSON arrays of objects, JSONL and
-		// HAR open as tables.
+		// Plain JSON config objects stay code; JSON arrays of objects and HAR
+		// open as tables. JSON Lines offers Table without opening in it.
 		let pkg = dir.path().join("package.json");
 		std::fs::write(&pkg, br#"{"name":"tern"}"#).expect("write");
 		assert!(!s.opens(&pkg), "plain JSON object opens as code");
@@ -709,11 +713,20 @@ mod tests {
 		std::fs::write(&users, br#"[{"id":1,"name":"Ada"}]"#).expect("write");
 		assert!(s.opens(&users), "JSON array of objects opens as a table");
 		assert!(super::is_text_table(&users));
-		let jsonl = dir.path().join("events.jsonl");
-		assert!(!s.opens(&jsonl), "missing JSONL is new text");
-		std::fs::write(&jsonl, b"{\"id\":1}\n").expect("write");
-		assert!(s.opens(&jsonl), "existing JSONL opens as a table");
-		assert!(super::is_text_table(&jsonl));
+		for name in ["events.jsonl", "events.NDJSON"] {
+			let path = dir.path().join(name);
+			assert!(!s.opens(&path), "missing JSON Lines opens in a file block");
+			std::fs::write(&path, b"{\"id\":1}\n").expect("write");
+			assert!(!s.opens(&path), "existing JSON Lines also opens in a file block");
+			assert!(!s.is_database_name(&path), "remote opens use the same default");
+			assert!(super::is_text_table(&path), "an explicit Table selection still works");
+		}
+		let mut configured = s.clone();
+		configured.file_types[0]
+			.patterns
+			.push(String::from("*.ndjson"));
+		let path = dir.path().join("events.NDJSON");
+		assert!(configured.opens(&path) && configured.is_database_name(&path));
 		let har = dir.path().join("trace.har");
 		std::fs::write(&har, br#"{"log":{"entries":[]}}"#).expect("write");
 		assert!(s.opens(&har), "existing HAR opens as a table");

@@ -241,7 +241,6 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 			return;
 		};
 		let tree = &*shown.tree;
-		let big = tree.len() > model::BIG;
 		let sel = selected(o);
 		let node = sel.and_then(|(_, r)| match r.kind {
 			Kind::Entry { node } if node != NodeId::ROOT => Some(node),
@@ -283,10 +282,10 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 				let foldable = matches!(row.kind, Kind::Entry { node } if tree.node(node).value.is_container()
 					&& model::shape(tree, node) != model::Shape::Chips);
 				let open =
-					foldable && (!o.query.is_empty() || o.folds.open(row.hash, row.depth as usize, big));
+					foldable && (o.unfold_matches() || o.folds.open(row.hash, row.depth as usize, tree));
 				match act {
-					Act::Left if open && o.query.is_empty() => {
-						o.folds.set(row.hash, row.depth as usize, big, false);
+					Act::Left if open && !o.unfold_matches() => {
+						o.folds.set(row.hash, row.depth as usize, tree, false);
 						o.relayout(ui);
 					},
 					Act::Left => {
@@ -298,7 +297,7 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 						}
 					},
 					Act::Right if foldable && !open => {
-						o.folds.set(row.hash, row.depth as usize, big, true);
+						o.folds.set(row.hash, row.depth as usize, tree, true);
 						o.relayout(ui);
 					},
 					_ => {
@@ -330,9 +329,9 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 						v if v.is_container() => {
 							if model::shape(tree, node) == model::Shape::Chips {
 								o.begin(ui, Target::Chip { list: tree.path(node), index: None }, None);
-							} else if o.query.is_empty() {
-								let open = o.folds.open(row.hash, row.depth as usize, big);
-								o.folds.set(row.hash, row.depth as usize, big, !open);
+							} else if !o.unfold_matches() {
+								let open = o.folds.open(row.hash, row.depth as usize, tree);
+								o.folds.set(row.hash, row.depth as usize, tree, !open);
 								o.relayout(ui);
 							}
 						},
@@ -894,11 +893,9 @@ fn click<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		let editable = !o.read_only && o.error.is_none();
 		let act = act.as_ref().map(|(a, n)| (a.as_str(), *n));
 		match (act, row.kind) {
-			(Some(("tw", _)), Kind::Entry { node }) if o.query.is_empty() => {
-				let big = tree.len() > model::BIG;
-				let open = o.folds.open(row.hash, row.depth as usize, big);
-				let _ = node;
-				o.folds.set(row.hash, row.depth as usize, big, !open);
+			(Some(("tw", _)), Kind::Entry { .. }) if !o.unfold_matches() => {
+				let open = o.folds.open(row.hash, row.depth as usize, tree);
+				o.folds.set(row.hash, row.depth as usize, tree, !open);
 				o.relayout(ui);
 				Then::None
 			},
@@ -1158,7 +1155,14 @@ fn filtered<A: EditorHost>(app: &mut A, id: u64) {
 	let Some((ui, o)) = outline(app, id) else {
 		return;
 	};
-	let q = ui.input_value(o.find_in).trim().to_lowercase();
+	let input = ui.input_value(o.find_in).trim();
+	let q = if o.format == Some(Format::Jsonl)
+		&& (model::jq_program(input).is_some() || model::field_filter(input).is_some())
+	{
+		input.to_owned()
+	} else {
+		input.to_lowercase()
+	};
 	if q == o.query {
 		return;
 	}
@@ -1209,10 +1213,12 @@ fn close_find<A: EditorHost>(app: &mut A, id: u64) {
 
 /// See [`close_find`].
 fn close_find_in<A: EditorHost>(ui: &mut Ui<A>, o: &mut OutlineView) {
-	ui.set_attr(o.find, "hidden", true);
+	ui.set_attr(o.find, "hidden", o.format != Some(Format::Jsonl));
 	ui.remove_class(o.root, "finding");
 	ui.set_input_value(o.find_in, "");
-	ui.set_text(o.find_n, "");
+	if o.format != Some(Format::Jsonl) {
+		ui.set_text(o.find_n, "");
+	}
 	if !o.query.is_empty() {
 		o.query.clear();
 		o.relayout(ui);

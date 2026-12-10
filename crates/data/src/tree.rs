@@ -267,6 +267,19 @@ impl Tree {
 			.find(|&c| self.node(c).name() == Some(key))
 	}
 
+	/// The position of `child` among `parent`'s children, including after
+	/// reordering.
+	pub fn child_index(&self, parent: NodeId, child: NodeId) -> Option<usize> {
+		let siblings = &self.node(parent).children;
+		// Parsers normally allocate siblings in source order. A projected value
+		// near the end of a large record stream need not scan all earlier
+		// records.
+		siblings
+			.binary_search(&child)
+			.ok()
+			.or_else(|| siblings.iter().position(|&id| id == child))
+	}
+
 	/// The steps from the root to `id`.
 	pub fn path(&self, id: NodeId) -> Vec<Seg> {
 		let mut path = Vec::new();
@@ -275,14 +288,7 @@ impl Tree {
 			let node = self.node(at);
 			path.push(match &node.key {
 				Some(key) => Seg::Key(key.name.clone()),
-				None => Seg::Index(
-					self
-						.node(parent)
-						.children
-						.iter()
-						.position(|&c| c == at)
-						.unwrap_or_default(),
-				),
+				None => Seg::Index(self.child_index(parent, at).unwrap_or_default()),
 			});
 			at = parent;
 		}

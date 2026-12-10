@@ -502,6 +502,14 @@ impl FileBlock {
 		}
 	}
 
+	/// A line link into JSON Lines addresses the source, not a record row.
+	fn target_line(&mut self, position: (u32, u32)) {
+		self.goto = Some(position);
+		if self.kind == Kind::Data && stencil_db::format::JSONL.names(&self.file.path) {
+			self.mode = Mode::Source;
+		}
+	}
+
 	/// Whether the block's kind can be shown in `mode`.
 	pub fn allows(&self, mode: Mode) -> bool {
 		self.kind.modes(true).contains(&mode)
@@ -780,7 +788,17 @@ fn kind_of(file: &FileRef, rendered: bool) -> (Kind, Mode) {
 		return (Kind::Markdown, Kind::Markdown.default_mode(true));
 	}
 	let kind = Kind::guess(&file.path);
-	(kind, kind.default_mode(rendered))
+	(kind, opening_mode(kind, &file.path, rendered, false))
+}
+
+/// The default presentation of a file block opened by a window or the
+/// daemon. JSON Lines opens as records, unless a link addresses its source.
+pub(crate) fn opening_mode(kind: Kind, path: &Path, rendered: bool, at_line: bool) -> Mode {
+	if kind == Kind::Data && !at_line && stencil_db::format::JSONL.names(path) {
+		Mode::Outline
+	} else {
+		kind.default_mode(rendered)
+	}
 }
 
 /// What [`Session::open_file`] did.
@@ -819,9 +837,9 @@ impl Session {
 			&& self.keep_glimpse(open.how).is_some()
 		{
 			if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
-				&& goto.is_some()
+				&& let Some(position) = goto
 			{
-				block.goto = goto;
+				block.target_line(position);
 			}
 			return Some(Opened { id, fresh: false });
 		}
@@ -945,9 +963,9 @@ impl Session {
 			},
 		};
 		if let Some(block) = self.pane_mut(opened.id).and_then(Pane::file_mut)
-			&& goto.is_some()
+			&& let Some(position) = goto
 		{
-			block.goto = goto;
+			block.target_line(position);
 		}
 		tracing::debug!(id = opened.id, host = file.host, fresh = opened.fresh, "file block opened");
 		self.note_file_focus();
@@ -1078,7 +1096,7 @@ impl Session {
 		{
 			block.kind = kind;
 			if kind == Kind::Hex || !kind.modes(rendered).contains(&block.mode) {
-				block.mode = kind.default_mode(rendered);
+				block.mode = opening_mode(kind, &block.file.path, rendered, block.goto.is_some());
 			}
 			self.touch();
 		}
@@ -1317,6 +1335,9 @@ impl Session {
 		let path = self.pane(id)?.sqlite()?.target.path()?.to_path_buf();
 		let file = FileRef { host: hosts::host_of(id), path };
 		let new = self.add_file_block(file, self.settings.files.markdown_rendered, false);
+		// The SQLite switch explicitly requests the source, even for files
+		// which would normally open in their outline.
+		self.set_file_mode(new, Mode::Source);
 		self.swap_pane(id, new);
 		Some(new)
 	}
@@ -1605,6 +1626,25 @@ mod tests {
 		let a = open(&mut s, "/tmp/a.rs", Where::Split(shell, Dir::Left));
 		assert_eq!(s.tab().expect("tab").root.leaves(), [a.id, shell, other.id]);
 		assert_eq!(s.focus_id(), Some(a.id));
+	}
+
+	#[test]
+	fn json_lines_open_in_outline_but_line_links_and_table_text_show_source() {
+		let mut s = session();
+		let file = FileRef::local("/tmp/events.NDJSON");
+		let id = open(&mut s, "/tmp/events.NDJSON", Where::Default).id;
+		let mode = |s: &Session, id| s.pane(id).unwrap().file().unwrap().mode;
+		assert_eq!(mode(&s, id), Mode::Outline);
+		let mut link = Open::new(file, Where::Default);
+		link.line = Some(3);
+		assert_eq!(s.open_file(&link).unwrap().id, id);
+		assert_eq!(mode(&s, id), Mode::Source);
+		assert_eq!(s.pane(id).unwrap().file().unwrap().goto, Some((2, 0)));
+		assert_eq!(open(&mut s, "/tmp/events.NDJSON", Where::Default).id, id);
+		assert_eq!(mode(&s, id), Mode::Source, "revealing a file keeps its mode");
+		let table = s.swap_to_table(id).unwrap();
+		let text = s.swap_to_text(table).unwrap();
+		assert_eq!(mode(&s, text), Mode::Source);
 	}
 
 	#[test]

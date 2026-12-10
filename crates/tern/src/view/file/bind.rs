@@ -48,7 +48,12 @@ pub fn sync(app: &mut Tern) {
 		} else if view.mode() != block.mode {
 			view.set_mode(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), block.mode);
 		}
-		view.set_table(ui, is_text_table(&block.file.path));
+		let table = if block.kind == Kind::Data {
+			stencil_db::format::JSONL.names(&block.file.path)
+		} else {
+			is_text_table(&block.file.path)
+		};
+		view.set_table(ui, table);
 		let trail = if block.is_note() {
 			Vec::new()
 		} else {

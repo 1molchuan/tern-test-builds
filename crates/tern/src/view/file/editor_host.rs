@@ -102,7 +102,13 @@ impl EditorHost for Tern {
 			return;
 		}
 		if mode == Mode::Table {
-			if crate::view::phone::on(self) {
+			if crate::view::phone::on(self)
+				&& !self
+					.session
+					.pane(id)
+					.and_then(Pane::file)
+					.is_some_and(|b| stencil_db::format::JSONL.names(&b.file.path))
+			{
 				record::table_mode(self, id);
 			} else {
 				show_table(self, id);

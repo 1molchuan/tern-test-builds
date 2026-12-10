@@ -454,9 +454,14 @@ impl FileView {
 				_ => &[],
 			};
 		}
-		if self.table && self.kind == Kind::Code && matches!(self.mode, Mode::Text | Mode::Table) {
-			// The table leads: the view the file opens in.
-			spec.modes = &[Mode::Table, Mode::Text];
+		if self.table {
+			match (self.kind, self.mode) {
+				(Kind::Code, Mode::Text | Mode::Table) => spec.modes = &[Mode::Table, Mode::Text],
+				(Kind::Data, Mode::Outline | Mode::Source) => {
+					spec.modes = &[Mode::Outline, Mode::Source, Mode::Table];
+				},
+				_ => {},
+			}
 		}
 		if self.has_external_facts() {
 			spec.tools = true;

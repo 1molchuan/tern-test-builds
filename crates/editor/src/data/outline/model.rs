@@ -6,6 +6,8 @@
 //! edits and re-parses: folds, the selection and schema problems are kept
 //! by it.
 
+mod jq;
+
 use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_data::{Format, New, NodeId, Seg, Tree, Value, schema::Type};
@@ -24,7 +26,7 @@ const CHIPS_MAX: usize = 64;
 /// Most characters of chip text a scalar list shows inline.
 const CHIPS_CHARS: usize = 240;
 /// Trees with more nodes open only their top level at first.
-pub const BIG: usize = 5000;
+const BIG: usize = 5000;
 
 /// What a row shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +180,14 @@ pub fn shape(tree: &Tree, id: NodeId) -> Shape {
 	let node = tree.node(id);
 	match node.value {
 		Value::Map => Shape::Map,
+		// Record arrays have disclosure even when their values would otherwise
+		// be chips or a grid. The stream itself is never a grid either.
+		Value::List
+			if tree.format == Format::Jsonl
+				&& (id == NodeId::ROOT || node.parent == Some(NodeId::ROOT)) =>
+		{
+			Shape::List
+		},
 		Value::List => {
 			let kids = &node.children;
 			if kids.is_empty() {
@@ -250,7 +260,8 @@ pub fn grid_columns(tree: &Tree, id: NodeId) -> Option<Vec<String>> {
 }
 
 /// Which containers are folded: the ones whose path hash is flipped from
-/// the default (open, or only the top level of big trees).
+/// the default (records folded, other containers open except below the
+/// top level of big trees).
 #[derive(Clone, Debug, Default)]
 pub struct Folds {
 	/// Path hashes flipped from the default.
@@ -258,16 +269,22 @@ pub struct Folds {
 }
 
 impl Folds {
+	fn default_open(depth: usize, tree: &Tree) -> bool {
+		if depth == 0 {
+			tree.format != Format::Jsonl
+		} else {
+			tree.len() <= BIG
+		}
+	}
+
 	/// Whether the container hashed `hash` at `depth` is open.
-	pub fn open(&self, hash: u64, depth: usize, big: bool) -> bool {
-		let default = !big || depth == 0;
-		default != self.flipped.contains(&hash)
+	pub fn open(&self, hash: u64, depth: usize, tree: &Tree) -> bool {
+		Self::default_open(depth, tree) != self.flipped.contains(&hash)
 	}
 
 	/// Opens or folds the container hashed `hash`.
-	pub fn set(&mut self, hash: u64, depth: usize, big: bool, open: bool) {
-		let default = !big || depth == 0;
-		if open == default {
+	pub fn set(&mut self, hash: u64, depth: usize, tree: &Tree, open: bool) {
+		if open == Self::default_open(depth, tree) {
 			self.flipped.remove(&hash);
 		} else {
 			self.flipped.insert(hash);
@@ -295,8 +312,10 @@ pub struct Rows {
 	pub grids:  HashMap<NodeId, Grid>,
 	/// Where the value column starts (CSS px from the row's start).
 	pub values: f32,
-	/// Entries the filter matched.
+	/// Entries matched by a filter or emitted by a JSON Lines projection.
 	pub hits:   usize,
+	/// Diagnostic for an invalid JSON Lines query.
+	pub error:  Option<String>,
 }
 
 /// A grid's columns.
@@ -315,8 +334,10 @@ const KEY_CH: f32 = 7.0;
 const VAL_CH: f32 = 7.3;
 
 /// Flattens `tree` into rows: folded containers keep their children out,
-/// `query` (lower case; empty: none) keeps matches and their ancestors.
-/// `text` is the source (`None` for binary trees).
+/// JSON Lines keeps matching records or projects entries from a jq query;
+/// elsewhere the query is lower case and keeps matches
+/// and their ancestors. An empty query shows all. `text` is the source
+/// (`None` for binary trees).
 pub fn flatten(
 	tree: &Tree,
 	text: Option<&str>,
@@ -325,10 +346,17 @@ pub fn flatten(
 	extras: Extras<'_>,
 ) -> Rows {
 	let mut out = Rows::default();
-	let big = tree.len() > BIG;
-	let keep = (!query.is_empty()).then(|| filter(tree, text, query));
-	let mut cx =
-		Cx { tree, text, folds, big, keep: keep.as_ref(), extras, out: &mut out, key_w: 0.0 };
+	let jsonl = tree.format == Format::Jsonl;
+	let jq = if let Some(program) = jsonl.then(|| jq_program(query)).flatten() {
+		match jq::Query::parse(program) {
+			Ok(query) => Some(query),
+			Err(error) => return Rows { error: Some(error), values: 240.0, ..out },
+		}
+	} else {
+		None
+	};
+	let keep = (!jsonl && !query.is_empty()).then(|| filter(tree, text, query));
+	let mut cx = Cx { tree, text, folds, keep: keep.as_deref(), extras, out: &mut out, key_w: 0.0 };
 	let root = tree.root();
 	for (line, _) in root
 		.comments
@@ -344,7 +372,23 @@ pub fn flatten(
 			false,
 		);
 	}
-	if root.value.is_container() {
+	if let Some(jq) = jq {
+		for (index, &record) in root.children.iter().enumerate() {
+			jq.visit(tree, text, record, step(ROOT_HASH, SegRef::Index(index)), |id, hash| {
+				cx.entry(id, hash, 0, true);
+			});
+		}
+	} else if jsonl {
+		let mut filter = (!query.is_empty()).then(|| RecordFilter::new(query));
+		for (index, &record) in root.children.iter().enumerate() {
+			if filter
+				.as_mut()
+				.is_none_or(|f| f.matches(tree, text, record))
+			{
+				cx.entry(record, step(ROOT_HASH, SegRef::Index(index)), 0, filter.is_some());
+			}
+		}
+	} else if root.value.is_container() {
 		let grid = keep.is_none() && root.value == Value::List;
 		match grid.then(|| grid_columns(tree, NodeId::ROOT)).flatten() {
 			Some(columns) => cx.grid(NodeId::ROOT, ROOT_HASH, 0, columns),
@@ -356,6 +400,133 @@ pub fn flatten(
 	let key_w = cx.key_w;
 	out.values = (key_w + 64.0).clamp(240.0, 400.0).round();
 	out
+}
+
+/// An explicitly introduced jq program, or a bare `select(...)` pipeline.
+pub(super) fn jq_program(query: &str) -> Option<&str> {
+	let query = query.trim_start();
+	query.strip_prefix("jq:").map(str::trim_start).or_else(|| {
+		query
+			.strip_prefix("select")?
+			.trim_start()
+			.starts_with('(')
+			.then_some(query)
+	})
+}
+
+/// A JSON Lines query. `.a.b=value` walks exact map keys (the first
+/// duplicate wins); a missing key or container never equals a scalar.
+/// Equality is typed: JSON literals match their own scalar type, and bare
+/// words stand for case-sensitive strings. Numbers compare by their exact
+/// JSON spelling, so no large integer or decimal is rounded.
+/// All other queries search for a case-insensitive substring in any key or
+/// scalar of the record, including those nested inside lists and maps.
+enum RecordFilter<'a, 'tree> {
+	Field { path: Vec<&'a str>, value: FieldValue<'a> },
+	Text { needle: String, scratch: String, pending: Vec<std::slice::Iter<'tree, NodeId>> },
+}
+
+/// The predicate's right-hand side, decoded only once per query.
+enum FieldValue<'a> {
+	Null,
+	Bool(bool),
+	Number(&'a str),
+	String(Cow<'a, str>),
+	Invalid,
+}
+
+impl<'a> FieldValue<'a> {
+	fn parse(input: &'a str) -> Self {
+		let s = input.trim();
+		match s {
+			"null" => Self::Null,
+			"true" => Self::Bool(true),
+			"false" => Self::Bool(false),
+			_ if s.starts_with('"') => {
+				serde_json::from_str::<String>(s).map_or(Self::Invalid, |v| Self::String(Cow::Owned(v)))
+			},
+			_ if s.starts_with(['[', '{']) => Self::Invalid,
+			_ if matches!(s.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
+				&& serde_json::from_str::<&serde_json::value::RawValue>(s).is_ok() =>
+			{
+				Self::Number(s)
+			},
+			_ => Self::String(Cow::Borrowed(s)),
+		}
+	}
+
+	fn matches(&self, tree: &Tree, text: Option<&str>, id: NodeId) -> bool {
+		match (self, &tree.node(id).value) {
+			(Self::Null, Value::Null) => true,
+			(Self::Bool(want), Value::Bool(v)) => want == v,
+			(Self::String(want), Value::Str(s)) => want.as_ref() == s,
+			(Self::Number(want), Value::Int(_) | Value::Float(_) | Value::Number(_)) => {
+				literal(tree, text, id).as_ref() == *want
+			},
+			_ => false,
+		}
+	}
+}
+
+/// Splits a JSON Lines field predicate into its nonempty dotted key path
+/// (without the leading dot) and its raw operand; otherwise it is free text.
+pub(super) fn field_filter(input: &str) -> Option<(&str, &str)> {
+	let (path, value) = input.strip_prefix('.')?.split_once('=')?;
+	path
+		.split('.')
+		.all(|key| !key.is_empty())
+		.then_some((path, value))
+}
+
+impl<'a, 'tree> RecordFilter<'a, 'tree> {
+	fn new(query: &'a str) -> Self {
+		if let Some((path, value)) = field_filter(query) {
+			return Self::Field { path: path.split('.').collect(), value: FieldValue::parse(value) };
+		}
+		Self::Text { needle: query.to_lowercase(), scratch: String::new(), pending: Vec::new() }
+	}
+
+	fn matches(&mut self, tree: &'tree Tree, text: Option<&str>, mut id: NodeId) -> bool {
+		match self {
+			Self::Field { path, value } => {
+				for key in path {
+					if tree.node(id).value != Value::Map {
+						return false;
+					}
+					let Some(child) = tree.child(id, key) else {
+						return false;
+					};
+					id = child;
+				}
+				value.matches(tree, text, id)
+			},
+			Self::Text { needle, scratch, pending } => {
+				pending.clear();
+				'walk: loop {
+					let node = tree.node(id);
+					if node
+						.name()
+						.is_some_and(|key| contains_ci(key, needle, scratch))
+						|| (!node.value.is_container()
+							&& contains_ci(&literal(tree, text, id), needle, scratch))
+					{
+						return true;
+					}
+					if !node.children.is_empty() {
+						pending.push(node.children.iter());
+					}
+					while let Some(siblings) = pending.last_mut() {
+						if let Some(&next) = siblings.next() {
+							id = next;
+							continue 'walk;
+						}
+						pending.pop();
+					}
+					return false;
+				}
+			},
+		}
+	}
 }
 
 /// Which nodes a filter keeps: `0` dropped, `1` kept (an ancestor of a
@@ -431,8 +602,7 @@ struct Cx<'a, 'o> {
 	tree:   &'a Tree,
 	text:   Option<&'a str>,
 	folds:  &'a Folds,
-	big:    bool,
-	keep:   Option<&'a Vec<u8>>,
+	keep:   Option<&'a [u8]>,
 	extras: Extras<'a>,
 	out:    &'o mut Rows,
 	key_w:  f32,
@@ -455,7 +625,7 @@ impl Cx<'_, '_> {
 				continue;
 			}
 			let h = step(hash, seg_of(tree, parent, c, i));
-			self.entry(c, h, depth);
+			self.entry(c, h, depth, self.keep.is_some_and(|k| k[c.index()] == 2));
 		}
 		if self.keep.is_none() && node.value == Value::Map {
 			if let Some((at, keys)) = self.extras.inherited
@@ -489,7 +659,7 @@ impl Cx<'_, '_> {
 	}
 
 	/// The rows of entry `id` (its comments, itself, its open children).
-	fn entry(&mut self, id: NodeId, hash: u64, depth: usize) {
+	fn entry(&mut self, id: NodeId, hash: u64, depth: usize, hit: bool) {
 		let tree = self.tree;
 		let node = tree.node(id);
 		let comments = if self.keep.is_some() {
@@ -505,7 +675,6 @@ impl Cx<'_, '_> {
 				false,
 			);
 		}
-		let hit = self.keep.is_some_and(|k| k[id.index()] == 2);
 		if hit {
 			self.out.hits += 1;
 		}
@@ -520,7 +689,7 @@ impl Cx<'_, '_> {
 			return;
 		}
 		let filtering = self.keep.is_some();
-		let open = filtering || self.folds.open(hash, depth, self.big);
+		let open = filtering || self.folds.open(hash, depth, tree);
 		if !open {
 			return;
 		}
@@ -588,7 +757,7 @@ fn index_chars(tree: &Tree, id: NodeId) -> usize {
 	tree
 		.node(id)
 		.parent
-		.map_or(1, |p| tree.node(p).children.len().to_string().len())
+		.map_or(1, |p| tree.node(p).children.len().ilog10() as usize + 1)
 }
 
 /// The preview cutoff and spent columns. A line-break marker with space on
@@ -1044,9 +1213,8 @@ mod tests {
 		let deep = b.key(a, "tags", Value::List);
 		b.item(deep, s("x"));
 		assert_eq!(shape(&b.0, NodeId::ROOT), Shape::List);
-		// A JSON Lines root of uniform records is a grid at the top level.
+		// An ordinary JSON array of uniform records remains a top-level grid.
 		let mut b = B::new(Value::List);
-		b.0.stream = true;
 		for i in 0..3 {
 			let r = b.item(NodeId::ROOT, Value::Map);
 			b.key(r, "id", Value::Int(i));
@@ -1060,6 +1228,160 @@ mod tests {
 			("record", 0),
 			("new row", 0)
 		]);
+	}
+
+	#[test]
+	fn jsonl_uniform_records_never_become_a_root_grid() {
+		let text = "{\"id\":1,\"active\":true}\n{\"id\":2,\"active\":false}";
+		let tree = stencil_data::parse(Format::Jsonl, text);
+		let rows = flatten(&tree, Some(text), &Folds::default(), "", Extras::default());
+		assert_eq!(kinds(&rows), [("entry", 0); 2]);
+		assert_eq!(rows.rows.iter().filter_map(node_of).collect::<Vec<_>>(), tree.root().children);
+	}
+
+	#[test]
+	fn jsonl_mixed_records_have_stable_disclosure_rows() {
+		let text = "{\"x\":1}\n[true,null]\n[{\"a\":1},{\"a\":2}]\n\"hi\"\n[]";
+		let tree = stencil_data::parse(Format::Jsonl, text);
+		let records = &tree.root().children;
+		let mut folds = Folds::default();
+		let rows = flatten(&tree, Some(text), &folds, "", Extras::default());
+		assert_eq!(rows.rows.iter().filter_map(node_of).collect::<Vec<_>>(), *records);
+		assert_eq!(kinds(&rows), [("entry", 0); 5]);
+		for (i, row) in rows.rows.iter().enumerate() {
+			assert_eq!(row.hash, step(ROOT_HASH, SegRef::Index(i)));
+		}
+		assert_eq!(shape(&tree, records[1]), Shape::List);
+		assert_eq!(shape(&tree, records[2]), Shape::List);
+		let h = rows.rows[1].hash;
+		folds.set(h, 0, &tree, true);
+		let rows = flatten(&tree, Some(text), &folds, "TRUE", Extras::default());
+		let children = &tree.node(records[1]).children;
+		assert_eq!(rows.rows.iter().filter_map(node_of).collect::<Vec<_>>(), [
+			records[1],
+			children[0],
+			children[1]
+		]);
+		assert_eq!(rows.rows[0].hash, h);
+		assert_eq!(rows.hits, 1);
+		assert!(rows.rows[0].hit && !rows.rows[1].hit && !rows.rows[2].hit);
+		folds.set(h, 0, &tree, false);
+		let rows = flatten(&tree, Some(text), &folds, "TRUE", Extras::default());
+		assert_eq!(kinds(&rows), [("entry", 0)]);
+	}
+
+	#[test]
+	fn jsonl_filter_matches_whole_records_not_fields() {
+		let text = concat!(
+			r#"{"Info":{"State":"Ready","other":"READY"},"extra":null,"code":200,"ok":true}"#,
+			"\n",
+			r#"{"Info":{"State":"ready","keyReady":1.20},"extra":"null","code":"200","ok":"true"}"#,
+			"\n",
+			r#"{"info":{"State":"Ready"}}"#,
+			"\n",
+			r#"["ÉTAPE",{"value":"Ready"}]"#,
+			"\n",
+			"false\nnull\n",
+			r#"{"serial":1234567890123456789012345678901234567890}"#
+		);
+		let tree = stencil_data::parse(Format::Jsonl, text);
+		let records = &tree.root().children;
+		for (query, expected) in [
+			("rEaDy", &[0, 1, 2, 3][..]),
+			("KEYR", &[1]),
+			("étape", &[3]),
+			("false", &[4]),
+			("null", &[0, 1, 5]),
+			(".Info.State=Ready", &[0]),
+			(".info.State=Ready", &[2]),
+			(".Info.State=read", &[]),
+			(".extra=null", &[0]),
+			(r#".extra="null""#, &[1]),
+			(".code=200", &[0]),
+			(r#".code="200""#, &[1]),
+			(".ok=true", &[0]),
+			(r#".Info.State="R\u0065ady""#, &[0]),
+			(".serial=1234567890123456789012345678901234567890", &[6]),
+			(".serial=1234567890123456789012345678901234567891", &[]),
+			(".Info.keyReady=1.20", &[1]),
+			(".Info.keyReady=1.2", &[]),
+			(".Info=", &[]),
+		] {
+			let rows = flatten(&tree, Some(text), &Folds::default(), query, Extras::default());
+			assert_eq!(rows.hits, expected.len(), "{query}");
+			assert_eq!(
+				rows.rows.iter().filter_map(node_of).collect::<Vec<_>>(),
+				expected.iter().map(|&i| records[i]).collect::<Vec<_>>(),
+				"{query}"
+			);
+		}
+	}
+
+	#[test]
+	fn jsonl_jq_projects_source_nodes_in_order() {
+		let text = "{\"items\":[{\"b\":2,\"a\":null},{\"a\":3}]}\nfalse\n{\"items\":[]}";
+		let tree = stencil_data::parse(Format::Jsonl, text);
+		let first = tree.root().children[0];
+		let items = tree.child(first, "items").unwrap();
+		let maps = &tree.node(items).children;
+		let b = tree.child(maps[0], "b").unwrap();
+		let null = tree.child(maps[0], "a").unwrap();
+		let last = tree.child(maps[1], "a").unwrap();
+		for (query, expected) in [
+			("jq: .items[] | .[]", &[b, null, last][..]),
+			("jq: .items[] | .a?", &[null, last]),
+			("select (.items) | .items[-1].a", &[last]),
+			("jq: .items[] | select(.a == null) | .a", &[null]),
+			("jq: .", tree.root().children.as_slice()),
+		] {
+			let rows = flatten(&tree, Some(text), &Folds::default(), query, Extras::default());
+			assert_eq!(rows.error, None, "{query}");
+			assert_eq!(rows.hits, expected.len(), "{query}");
+			let actual: Vec<_> = rows
+				.rows
+				.iter()
+				.map(|r| (node_of(r).unwrap(), r.hash))
+				.collect();
+			assert_eq!(
+				actual,
+				expected
+					.iter()
+					.map(|&id| (id, node_hash(&tree, id)))
+					.collect::<Vec<_>>(),
+				"{query}"
+			);
+		}
+	}
+
+	#[test]
+	fn jsonl_jq_predicates_order_exact_decimals_and_treat_absence_as_null() {
+		let text =
+			"{\"x\":9007199254740993}\n{\"x\":9007199254740992.0}\n{\"x\":-0.01}\n{}\nnull\nfalse";
+		let tree = stencil_data::parse(Format::Jsonl, text);
+		for (query, expected) in [
+			("select(.x > 9007199254740992)", &[0][..]),
+			("jq: select(.x == 90071992547409920e-1)", &[1]),
+			("jq: select(.x < -0.009 and .x != null)", &[2]),
+			("jq: select(.x == null)", &[3, 4, 5]),
+			("jq: select((.x or .) | not)", &[4, 5]),
+		] {
+			let rows = flatten(&tree, Some(text), &Folds::default(), query, Extras::default());
+			assert_eq!(rows.error, None, "{query}");
+			let actual: Vec<_> = rows.rows.iter().filter_map(node_of).collect();
+			assert_eq!(
+				actual,
+				expected
+					.iter()
+					.map(|&i| tree.root().children[i])
+					.collect::<Vec<_>>(),
+				"{query}"
+			);
+		}
+		let invalid =
+			flatten(&tree, Some(text), &Folds::default(), "jq: select(.x = 0)", Extras::default());
+		assert!(invalid.error.is_some());
+		assert!(invalid.rows.is_empty());
+		assert_eq!(invalid.hits, 0);
 	}
 
 	#[test]
@@ -1079,15 +1401,15 @@ mod tests {
 
 	#[test]
 	fn folding_hides_children_by_path() {
-		let (tree, [server, ..]) = config();
+		let (mut tree, [server, ..]) = config();
 		let mut folds = Folds::default();
 		let h = node_hash(&tree, server);
-		folds.set(h, 0, false, false);
+		folds.set(h, 0, &tree, false);
 		let rows = flatten(&tree, None, &folds, "", Extras::default());
 		assert_eq!(rows.rows.len(), 9);
-		assert!(!folds.open(h, 0, false));
+		assert!(!folds.open(h, 0, &tree));
 		assert_eq!(preview(&tree, server), "{ host, port }");
-		folds.set(h, 0, false, true);
+		folds.set(h, 0, &tree, true);
 		assert_eq!(
 			flatten(&tree, None, &folds, "", Extras::default())
 				.rows
@@ -1095,8 +1417,11 @@ mod tests {
 			11
 		);
 		// Big trees open their top level only.
-		assert!(folds.open(h, 0, true));
-		assert!(!folds.open(h, 1, true));
+		while tree.len() <= BIG {
+			tree.add(server, Node::new(Value::Null, 0..0));
+		}
+		assert!(folds.open(h, 0, &tree));
+		assert!(!folds.open(h, 1, &tree));
 	}
 
 	#[test]

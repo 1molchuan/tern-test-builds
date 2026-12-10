@@ -9,7 +9,7 @@
 //! edit of the file's text each, quoted as needed
 //! (`stencil_editor::table::set_field`).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use stencil_code::Mode;
 use stencil_kit::motion::{Frame, OUT, frames, timing};
@@ -29,13 +29,19 @@ use crate::{
 /// The cross-fade as ↑ ↓ step rows (ms).
 const STEP_MS: f64 = 200.0;
 
+/// The phone's inline table is not a JSON Lines reader; an explicit Table
+/// selection for JSON Lines uses the SQLite block on either platform.
+pub(super) fn opens(path: &Path) -> bool {
+	!stencil_db::format::JSONL.names(path) && is_text_table(path)
+}
+
 /// Shows file block `id` (a CSV or TSV file) as its table: the phone's
 /// Table mode, which its kind does not list (the desktop puts a SQLite
 /// block in its place instead).
 pub(super) fn table_mode(app: &mut Tern, id: u64) {
 	if let Some(block) = app.session.pane_mut(id).and_then(Pane::file_mut)
 		&& block.mode != Mode::Table
-		&& is_text_table(&block.file.path)
+		&& opens(&block.file.path)
 	{
 		tracing::debug!(id, "file shown as its phone table");
 		block.mode = Mode::Table;
