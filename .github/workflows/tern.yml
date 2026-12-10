@@ -36,6 +36,10 @@ name: Tern
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
 # for admins. The `testflight` job builds Tern for iPhone and iPad on macOS
 # and, for a release tag, uploads it to App Store Connect for TestFlight.
+# Every published build carries a manifest of its files signed with Stencil's
+# code-signing key (upload.sh, through Cloud KMS): installed Terns take no
+# update without it, so the release fails when it can't be signed, whatever
+# the Windows signing mode.
 on:
    push:
       tags: ["tern-v*"]
@@ -44,7 +48,7 @@ on:
          # A tag push takes the mode from its tag's `Signing:` line
          # (tools/build/release.sh --signing), else best-effort.
          signing:
-            description: "Windows signing on a release tag: best-effort ships a file unsigned when signing it fails, required fails the release, skip signs nothing"
+            description: "Windows signing on a release tag: best-effort ships a file unsigned when signing it fails, required fails the release, skip signs nothing (the build's signed manifest is always required)"
             type: choice
             options: [best-effort, required, skip]
             default: best-effort
@@ -525,10 +529,12 @@ jobs:
       name: Publish to build.stencil.so
       needs: [version, windows-sign]
       if: ${{ !cancelled() && needs.version.outputs.publish == 'true' && needs.windows-sign.result == 'success' }}
+      # The base image has Bun and openssl, which the signed manifest needs.
       runs-on: vmon-small
       permissions:
          contents: read
-         # The OIDC token build.stencil.so authenticates publishes with.
+         # The OIDC token build.stencil.so authenticates publishes with, and
+         # tools/build/codesign.ts reaches the Cloud KMS signing key with.
          id-token: write
       steps:
          - uses: actions/checkout@v4
@@ -547,7 +553,10 @@ jobs:
          # the admin-only debug symbols; other zips and tarballs the archives
          # installed Terns update from.
          # The version's crates/tern/CHANGELOG.md section rides along as the
-         # build's release notes (shown on the Discord build card).
+         # build's release notes (shown on the Discord build card). upload.sh
+         # adds the build's manifest and its signature, checked against the
+         # key Tern pins; any failure there fails the release (installed
+         # Terns would refuse the build).
          - name: Upload
            run: |
               version="${{ needs.version.outputs.version }}"
