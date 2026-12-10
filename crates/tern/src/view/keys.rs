@@ -535,6 +535,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
 		Action::Board(chord) => super::board::applies(app, *chord),
 		Action::Canvas(chord) => super::canvas::applies(app, *chord),
+		Action::Disasm(chord) => super::disasm::applies(app, *chord),
 		Action::Edit(command) => {
 			(!browser
 				&& !grid
@@ -609,7 +610,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			!browser && file.is_none() && draft.is_none() && !git && !super::surface::doc_editing(app)
 		},
 		Action::Run(Command::Find) => {
-			!browser && file.is_none() && draft.is_none() && !git && !screen
+			!browser && file.is_none() && draft.is_none() && !git && !screen && !disasm
 		},
 		// A screen block pastes on its host; a focused text field takes the
 		// editor's paste.
@@ -1456,6 +1457,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
+		Action::Disasm(chord) => super::disasm::run_chord(app, chord),
 		Action::Plugin(name) => {
 			if !crate::plugins::run_action(app, &name) {
 				stencil_kit::toast_level(

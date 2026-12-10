@@ -275,6 +275,8 @@ enum Action {
 	Board(super::keymap::BoardChord),
 	/// Run a canvas block action in the focused block.
 	Canvas(super::keymap::CanvasChord),
+	/// Run a disassembler block action in the focused block.
+	Disasm(super::keymap::DisasmChord),
 	/// Run plugin row `n` of [`Palette::plugin_rows`].
 	PluginCommand(usize),
 	/// Open a block of plugin type `n` of [`Palette::plugin_blocks`].
@@ -431,6 +433,7 @@ fn display_group(group: &str) -> Cow<'_, str> {
 		"Notebook" => stencil_i18n::tr!("core.palette_group.notebook"),
 		"Board" => stencil_i18n::tr!("core.palette_group.board"),
 		"Canvas" => stencil_i18n::tr!("core.palette_group.canvas"),
+		"Disassembler" => Cow::Borrowed("Disassembler"),
 		"Commands" => stencil_i18n::tr!("core.palette.commands"),
 		"Plugins" => stencil_i18n::tr!("core.palette_group.plugins"),
 		"Agents" => stencil_i18n::tr!("core.palette_group.agents"),
@@ -1249,6 +1252,20 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			danger: false,
 		});
 	}
+	// The focused disassembler block's actions (navigation, editing,
+	// decompiler).
+	for chord in super::disasm::palette_chords(app) {
+		let action = super::keymap::Action::Disasm(chord);
+		out.push(Item {
+			action: Action::Disasm(chord),
+			group:  "Disassembler".into(),
+			icon:   Icon::Cpu,
+			label:  chord.label().into_owned(),
+			sub:    String::new(),
+			keys:   super::keymap::shown_caps(&action),
+			danger: chord.is_danger(),
+		});
+	}
 	// The plugins' commands, each under its plugin's group.
 	for (n, row) in app.palette.plugin_rows.iter().enumerate() {
 		let action = super::keymap::Action::Plugin(row.action.as_str().into());
@@ -2049,6 +2066,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
 		Action::Canvas(chord) => super::canvas::run_chord(app, chord),
+		Action::Disasm(chord) => super::disasm::run_chord(app, chord),
 		Action::PluginCommand(n) => {
 			if let Some(row) = app.palette.plugin_rows.get(n) {
 				let action = row.action.clone();

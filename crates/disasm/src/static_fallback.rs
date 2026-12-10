@@ -12,13 +12,15 @@
 
 use std::{fmt::Write as _, path::Path};
 
+use stencil_hash::HashMap;
+
 use crate::{
 	error::{DisasmError, Result},
 	types::{
-		BackendCapabilities, BackendId, BinaryCounts, BinaryMeta, DisasmLine, ExportInfo,
-		FatSelection, FunctionInfo, ImportInfo, LinearMetrics, LinearRowKind, LinearSegmentSpan,
-		LinearSlice, MachOSlice, NavBand, NavBandBucket, NavBandKind, SegmentInfo, StringInfo, Token,
-		TokenKind,
+		BackendCapabilities, BackendId, BinaryCounts, BinaryMeta, DisasmLine, EvalExprResult,
+		ExportInfo, FatSelection, FindNextKind, FunctionInfo, ImportInfo, LinearMetrics,
+		LinearRowKind, LinearSegmentSpan, LinearSlice, ListSort, MachOSlice, NameInfo, NavBand,
+		NavBandBucket, NavBandKind, PagedList, SegmentInfo, StringInfo, Token, TokenKind,
 	},
 };
 
@@ -231,10 +233,9 @@ pub fn static_linear_slice(
 				seg: span.name.clone(),
 				kind: LinearRowKind::SegmentHeader,
 				tokens: vec![Token {
-					text:   header_text,
-					kind:   TokenKind::Directive,
-					target: None,
-					ident:  None,
+					text: header_text,
+					kind: TokenKind::Directive,
+					..Token::default()
 				}],
 				..DisasmLine::default()
 			});
@@ -260,16 +261,14 @@ pub fn static_linear_slice(
 					String::new(),
 					vec![
 						Token {
-							text:   String::from("db"),
-							kind:   TokenKind::Directive,
-							target: None,
-							ident:  None,
+							text: String::from("db"),
+							kind: TokenKind::Directive,
+							..Token::default()
 						},
 						Token {
-							text:   format!(" {row_len} dup(?)"),
-							kind:   TokenKind::Immediate,
-							target: None,
-							ident:  None,
+							text: format!(" {row_len} dup(?)"),
+							kind: TokenKind::Immediate,
+							..Token::default()
 						},
 					],
 					Some(String::from("uninitialized")),
@@ -320,16 +319,666 @@ fn format_data_row(chunk: &[u8]) -> (String, Vec<Token>, Option<String>) {
 	}
 
 	let tokens = vec![
-		Token {
-			text:   String::from("db"),
-			kind:   TokenKind::Directive,
-			target: None,
-			ident:  None,
-		},
-		Token { text: String::from(" "), kind: TokenKind::Plain, target: None, ident: None },
-		Token { text: operands, kind: TokenKind::Immediate, target: None, ident: None },
+		Token { text: String::from("db"), kind: TokenKind::Directive, ..Token::default() },
+		Token { text: String::from(" "), kind: TokenKind::Plain, ..Token::default() },
+		Token { text: operands, kind: TokenKind::Immediate, ..Token::default() },
 	];
 	(hex_col, tokens, Some(ascii))
+}
+
+// ---------------------------------------------------------------------------
+// Tier-0 static fallback helpers (names, find_next, expression calculator)
+// ---------------------------------------------------------------------------
+
+/// Collect and deduplicate named symbols (functions, exports, imports) from a
+/// [`StaticSnapshot`].
+fn collect_static_names(snap: &StaticSnapshot) -> Vec<NameInfo> {
+	let mut index_by_key: HashMap<(u64, String), usize> = HashMap::default();
+	let mut names = Vec::with_capacity(
+		snap
+			.functions
+			.len()
+			.saturating_add(snap.exports.len())
+			.saturating_add(snap.imports.len()),
+	);
+
+	for f in &snap.functions {
+		let key = (f.ea, f.name.clone());
+		if let std::collections::hash_map::Entry::Vacant(e) = index_by_key.entry(key) {
+			e.insert(names.len());
+			names.push(NameInfo {
+				ea:        f.ea,
+				name:      f.name.clone(),
+				demangled: f.demangled.clone(),
+				seg:       f.seg.clone(),
+				kind:      String::from("func"),
+				is_user:   false,
+				is_public: false,
+			});
+		}
+	}
+
+	for e in &snap.exports {
+		let key = (e.ea, e.name.clone());
+		if let Some(&idx) = index_by_key.get(&key) {
+			names[idx].is_public = true;
+		} else {
+			index_by_key.insert(key, names.len());
+			names.push(NameInfo {
+				ea:        e.ea,
+				name:      e.name.clone(),
+				demangled: None,
+				seg:       segment_name_for_ea(&snap.segments, e.ea),
+				kind:      String::from("export"),
+				is_user:   false,
+				is_public: true,
+			});
+		}
+	}
+
+	for imp in &snap.imports {
+		let key = (imp.ea, imp.name.clone());
+		if let std::collections::hash_map::Entry::Vacant(e) = index_by_key.entry(key) {
+			e.insert(names.len());
+			names.push(NameInfo {
+				ea:        imp.ea,
+				name:      imp.name.clone(),
+				demangled: None,
+				seg:       segment_name_for_ea(&snap.segments, imp.ea),
+				kind:      String::from("import"),
+				is_user:   false,
+				is_public: false,
+			});
+		}
+	}
+
+	names
+}
+
+/// Paginated, filterable Names table built from Tier-0 static symbols
+/// (functions, exports, imports).
+pub fn static_list_names(
+	snap: &StaticSnapshot,
+	offset: u64,
+	limit: u32,
+	filter: Option<&str>,
+	sort: ListSort,
+) -> PagedList<NameInfo> {
+	let mut names = collect_static_names(snap);
+
+	if let Some(q) = filter.map(str::trim).filter(|q| !q.is_empty()) {
+		let needle = q.to_ascii_lowercase();
+		names.retain(|n| {
+			n.name.to_ascii_lowercase().contains(&needle)
+				|| n
+					.demangled
+					.as_deref()
+					.is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
+				|| n.seg.to_ascii_lowercase().contains(&needle)
+				|| n.kind.to_ascii_lowercase().contains(&needle)
+				|| format!("0x{:x}", n.ea).contains(&needle)
+		});
+	}
+
+	match sort {
+		ListSort::Name => {
+			names.sort_by(|a, b| {
+				a.name
+					.to_ascii_lowercase()
+					.cmp(&b.name.to_ascii_lowercase())
+					.then_with(|| a.ea.cmp(&b.ea))
+			});
+		},
+		ListSort::Address | ListSort::SizeDesc | ListSort::XrefsDesc => {
+			names.sort_by(|a, b| a.ea.cmp(&b.ea).then_with(|| a.name.cmp(&b.name)));
+		},
+	}
+
+	let total = names.len() as u64;
+	let start = usize::try_from(offset)
+		.unwrap_or(usize::MAX)
+		.min(names.len());
+	let end = start.saturating_add(limit as usize).min(names.len());
+	let items = names[start..end].to_vec();
+	PagedList { total, offset, items }
+}
+
+/// Tier-0 static scan implementing `find_next` over segments, functions,
+/// strings, imports, and exports.
+///
+/// Always advances strictly past `ea` (`> ea` when `!backward`, `< ea` when
+/// `backward`).
+pub fn static_find_next(
+	snap: &StaticSnapshot,
+	ea: u64,
+	kind: FindNextKind,
+	backward: bool,
+) -> Option<u64> {
+	let mut candidates: Vec<u64> = Vec::new();
+	match kind {
+		FindNextKind::Code => {
+			candidates.extend(snap.functions.iter().map(|f| f.ea));
+			candidates.extend(
+				snap
+					.segments
+					.iter()
+					.filter(|s| s.class == "CODE" || s.perm.contains('x'))
+					.map(|s| s.start_ea),
+			);
+		},
+		FindNextKind::Data => {
+			candidates.extend(snap.strings.iter().map(|s| s.ea));
+			candidates.extend(
+				snap
+					.segments
+					.iter()
+					.filter(|s| s.class == "DATA" || s.class == "CONST")
+					.map(|s| s.start_ea),
+			);
+		},
+		FindNextKind::Explored => {
+			candidates.extend(snap.functions.iter().map(|f| f.ea));
+			candidates.extend(snap.strings.iter().map(|s| s.ea));
+			candidates.extend(snap.exports.iter().map(|e| e.ea));
+			candidates.extend(snap.imports.iter().filter(|i| i.ea != 0).map(|i| i.ea));
+		},
+		FindNextKind::Unexplored => {
+			candidates.extend(
+				snap
+					.segments
+					.iter()
+					.filter(|s| s.class == "BSS" || s.file_offset.is_none())
+					.map(|s| s.start_ea),
+			);
+			// Also consider ends of known functions that fall inside a segment.
+			for f in &snap.functions {
+				if f.end_ea > f.ea
+					&& snap
+						.segments
+						.iter()
+						.any(|s| (s.start_ea..s.end_ea).contains(&f.end_ea))
+					&& snap
+						.functions
+						.binary_search_by_key(&f.end_ea, |g| g.ea)
+						.is_err()
+				{
+					candidates.push(f.end_ea);
+				}
+			}
+		},
+		FindNextKind::NotFunction => {
+			for seg in &snap.segments {
+				if (seg.class == "CODE" || seg.perm.contains('x'))
+					&& snap
+						.functions
+						.binary_search_by_key(&seg.start_ea, |f| f.ea)
+						.is_err()
+				{
+					candidates.push(seg.start_ea);
+				}
+			}
+		},
+		FindNextKind::Error | FindNextKind::Suspicious => return None,
+	}
+
+	candidates.sort_unstable();
+	candidates.dedup();
+
+	if backward {
+		let idx = candidates.partition_point(|&c| c < ea);
+		idx.checked_sub(1).map(|i| candidates[i])
+	} else {
+		let idx = candidates.partition_point(|&c| c <= ea);
+		candidates.get(idx).copied()
+	}
+}
+
+/// Evaluate a 64-bit integer/address/symbol expression in Tier-0 static mode
+/// (`?` calculator).
+///
+/// Supports decimal, `0x`/`...h` hex, `0b` binary, `0o` octal, character
+/// literals (`'A'`, `'ABCD'`), unary `+`/`-`/`~`/`!`, binary
+/// `*`/`/`/`%`/`+`/`-`/`<<`/`>>`/`&`/`^`/`|`, parentheses, `$`/`.`/`here`
+/// (resolved to `current_ea`), `min_ea`/`max_ea`/`base`/`imagebase`/`entry`,
+/// and symbol lookup across static functions, exports, imports, and segments.
+pub fn static_eval_expr(
+	snap: &StaticSnapshot,
+	expr: &str,
+	current_ea: Option<u64>,
+) -> EvalExprResult {
+	let trimmed = expr.trim();
+	if trimmed.is_empty() {
+		return eval_error(expr, "empty expression");
+	}
+	let mut parser = ExprParser::new(trimmed, snap, current_ea);
+	match parser.parse_expr() {
+		Ok(val) => {
+			parser.skip_ws();
+			if parser.pos < parser.bytes.len() {
+				return eval_error(expr, format!("unexpected trailing input at offset {}", parser.pos));
+			}
+			format_eval_ok(expr, snap, val)
+		},
+		Err(msg) => eval_error(expr, msg),
+	}
+}
+
+fn eval_error(expr: &str, msg: impl Into<String>) -> EvalExprResult {
+	EvalExprResult {
+		expr: expr.to_owned(),
+		ok: false,
+		error: Some(msg.into()),
+		..EvalExprResult::default()
+	}
+}
+
+fn format_eval_ok(expr: &str, snap: &StaticSnapshot, val: u64) -> EvalExprResult {
+	let ascii = format_u64_ascii(val);
+	let symbol = resolve_ea_symbol(snap, val);
+	EvalExprResult {
+		expr: expr.to_owned(),
+		ok: true,
+		value: Some(val),
+		signed: Some(val as i64),
+		hex: format!("0x{val:x}"),
+		dec: val.to_string(),
+		bin: format!("0b{val:b}"),
+		oct: format!("0o{val:o}"),
+		ascii,
+		symbol,
+		error: None,
+	}
+}
+
+fn format_u64_ascii(val: u64) -> String {
+	if val == 0 {
+		return String::new();
+	}
+	let bytes = val.to_le_bytes();
+	let len = bytes
+		.iter()
+		.rposition(|&b| b != 0)
+		.map_or(0, |last| last + 1);
+	let mut out = String::with_capacity(len);
+	for &b in &bytes[..len] {
+		if (0x20..=0x7e).contains(&b) {
+			out.push(char::from(b));
+		} else {
+			out.push('.');
+		}
+	}
+	out
+}
+
+fn resolve_ea_symbol(snap: &StaticSnapshot, ea: u64) -> Option<String> {
+	if let Ok(idx) = snap.functions.binary_search_by_key(&ea, |f| f.ea) {
+		return Some(snap.functions[idx].name.clone());
+	}
+	if let Some(exp) = snap.exports.iter().find(|e| e.ea == ea) {
+		return Some(exp.name.clone());
+	}
+	if ea != 0
+		&& let Some(imp) = snap.imports.iter().find(|i| i.ea == ea)
+	{
+		return Some(imp.name.clone());
+	}
+	// Check if `ea` falls inside a function body (`func+0xoff`).
+	let idx = snap.functions.partition_point(|f| f.ea <= ea);
+	if let Some(prev) = idx.checked_sub(1).and_then(|i| snap.functions.get(i))
+		&& ea > prev.ea
+		&& prev.end_ea > prev.ea
+		&& ea < prev.end_ea
+	{
+		return Some(format!("{}+0x{:x}", prev.name, ea - prev.ea));
+	}
+	if let Some(seg) = snap.segments.iter().find(|s| s.start_ea == ea) {
+		return Some(seg.name.clone());
+	}
+	None
+}
+
+struct ExprParser<'a> {
+	src:        &'a str,
+	bytes:      &'a [u8],
+	pos:        usize,
+	snap:       &'a StaticSnapshot,
+	current_ea: Option<u64>,
+	depth:      u32,
+}
+
+impl<'a> ExprParser<'a> {
+	const MAX_DEPTH: u32 = 64;
+
+	const fn new(src: &'a str, snap: &'a StaticSnapshot, current_ea: Option<u64>) -> Self {
+		Self { src, bytes: src.as_bytes(), pos: 0, snap, current_ea, depth: 0 }
+	}
+
+	fn skip_ws(&mut self) {
+		while let Some(&b) = self.bytes.get(self.pos) {
+			if b.is_ascii_whitespace() {
+				self.pos += 1;
+			} else {
+				break;
+			}
+		}
+	}
+
+	fn peek(&self) -> Option<u8> {
+		self.bytes.get(self.pos).copied()
+	}
+
+	fn parse_expr(&mut self) -> std::result::Result<u64, String> {
+		self.depth += 1;
+		if self.depth > Self::MAX_DEPTH {
+			return Err(String::from("expression nesting too deep"));
+		}
+		let res = self.parse_bitor();
+		self.depth -= 1;
+		res
+	}
+
+	fn parse_bitor(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_bitxor()?;
+		loop {
+			self.skip_ws();
+			if self.peek() == Some(b'|') && self.bytes.get(self.pos + 1) != Some(&b'|') {
+				self.pos += 1;
+				lhs |= self.parse_bitxor()?;
+			} else {
+				break;
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_bitxor(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_bitand()?;
+		loop {
+			self.skip_ws();
+			if self.peek() == Some(b'^') {
+				self.pos += 1;
+				lhs ^= self.parse_bitand()?;
+			} else {
+				break;
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_bitand(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_shift()?;
+		loop {
+			self.skip_ws();
+			if self.peek() == Some(b'&') && self.bytes.get(self.pos + 1) != Some(&b'&') {
+				self.pos += 1;
+				lhs &= self.parse_shift()?;
+			} else {
+				break;
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_shift(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_add()?;
+		loop {
+			self.skip_ws();
+			if self.bytes.get(self.pos..self.pos + 2) == Some(b"<<") {
+				self.pos += 2;
+				let rhs = self.parse_add()?;
+				lhs = lhs.wrapping_shl((rhs & 63) as u32);
+			} else if self.bytes.get(self.pos..self.pos + 2) == Some(b">>") {
+				self.pos += 2;
+				let rhs = self.parse_add()?;
+				lhs = lhs.wrapping_shr((rhs & 63) as u32);
+			} else {
+				break;
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_add(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_mul()?;
+		loop {
+			self.skip_ws();
+			match self.peek() {
+				Some(b'+') => {
+					self.pos += 1;
+					lhs = lhs.wrapping_add(self.parse_mul()?);
+				},
+				Some(b'-') => {
+					self.pos += 1;
+					lhs = lhs.wrapping_sub(self.parse_mul()?);
+				},
+				_ => break,
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_mul(&mut self) -> std::result::Result<u64, String> {
+		let mut lhs = self.parse_unary()?;
+		loop {
+			self.skip_ws();
+			match self.peek() {
+				Some(b'*') => {
+					self.pos += 1;
+					lhs = lhs.wrapping_mul(self.parse_unary()?);
+				},
+				Some(b'/') => {
+					self.pos += 1;
+					let rhs = self.parse_unary()?;
+					if rhs == 0 {
+						return Err(String::from("division by zero"));
+					}
+					lhs /= rhs;
+				},
+				Some(b'%') => {
+					self.pos += 1;
+					let rhs = self.parse_unary()?;
+					if rhs == 0 {
+						return Err(String::from("modulo by zero"));
+					}
+					lhs %= rhs;
+				},
+				_ => break,
+			}
+		}
+		Ok(lhs)
+	}
+
+	fn parse_unary(&mut self) -> std::result::Result<u64, String> {
+		self.skip_ws();
+		match self.peek() {
+			Some(b'+') => {
+				self.pos += 1;
+				self.parse_unary()
+			},
+			Some(b'-') => {
+				self.pos += 1;
+				Ok(self.parse_unary()?.wrapping_neg())
+			},
+			Some(b'~') => {
+				self.pos += 1;
+				Ok(!self.parse_unary()?)
+			},
+			Some(b'!') => {
+				self.pos += 1;
+				Ok(u64::from(self.parse_unary()? == 0))
+			},
+			_ => self.parse_primary(),
+		}
+	}
+
+	fn parse_primary(&mut self) -> std::result::Result<u64, String> {
+		self.skip_ws();
+		let Some(ch) = self.peek() else {
+			return Err(String::from("unexpected end of expression"));
+		};
+		if ch == b'(' {
+			self.pos += 1;
+			let val = self.parse_expr()?;
+			self.skip_ws();
+			if self.peek() != Some(b')') {
+				return Err(String::from("missing closing ')'"));
+			}
+			self.pos += 1;
+			return Ok(val);
+		}
+		if ch == b'\'' {
+			return self.parse_char_literal();
+		}
+		if ch.is_ascii_digit() {
+			return self.parse_number();
+		}
+		if is_ident_start(ch) {
+			return self.parse_symbol();
+		}
+		Err(format!("unexpected character '{}' at offset {}", char::from(ch), self.pos))
+	}
+
+	fn parse_char_literal(&mut self) -> std::result::Result<u64, String> {
+		self.pos += 1; // opening '\''
+		let mut val = 0u64;
+		let mut count = 0usize;
+		while let Some(&b) = self.bytes.get(self.pos) {
+			self.pos += 1;
+			if b == b'\'' {
+				if count == 0 {
+					return Err(String::from("empty character literal"));
+				}
+				return Ok(val);
+			}
+			let byte = if b == b'\\' {
+				let Some(&esc) = self.bytes.get(self.pos) else {
+					return Err(String::from("unterminated escape sequence"));
+				};
+				self.pos += 1;
+				match esc {
+					b'n' => b'\n',
+					b'r' => b'\r',
+					b't' => b'\t',
+					b'0' => 0,
+					b'\\' => b'\\',
+					b'\'' => b'\'',
+					other => other,
+				}
+			} else {
+				b
+			};
+			if count >= 8 {
+				return Err(String::from("character literal too wide (max 8 bytes)"));
+			}
+			val = (val << 8) | u64::from(byte);
+			count += 1;
+		}
+		Err(String::from("unterminated character literal"))
+	}
+
+	fn parse_number(&mut self) -> std::result::Result<u64, String> {
+		let start = self.pos;
+		while let Some(&b) = self.bytes.get(self.pos) {
+			if b.is_ascii_alphanumeric() || b == b'_' {
+				self.pos += 1;
+			} else {
+				break;
+			}
+		}
+		let raw = &self.src[start..self.pos];
+		let clean: String = raw.chars().filter(|&c| c != '_').collect();
+		let (radix, digits) = if let Some(rest) = clean
+			.strip_prefix("0x")
+			.or_else(|| clean.strip_prefix("0X"))
+		{
+			(16, rest)
+		} else if let Some(rest) = clean
+			.strip_prefix("0b")
+			.or_else(|| clean.strip_prefix("0B"))
+		{
+			(2, rest)
+		} else if let Some(rest) = clean
+			.strip_prefix("0o")
+			.or_else(|| clean.strip_prefix("0O"))
+		{
+			(8, rest)
+		} else if let Some(rest) = clean.strip_suffix('h').or_else(|| clean.strip_suffix('H')) {
+			(16, rest)
+		} else {
+			(10, clean.as_str())
+		};
+		if digits.is_empty() {
+			return Err(format!("invalid numeric literal {raw:?}"));
+		}
+		u64::from_str_radix(digits, radix).map_err(|_| format!("invalid numeric literal {raw:?}"))
+	}
+
+	fn parse_symbol(&mut self) -> std::result::Result<u64, String> {
+		let start = self.pos;
+		while let Some(&b) = self.bytes.get(self.pos) {
+			if is_ident_continue(b) {
+				self.pos += 1;
+			} else {
+				break;
+			}
+		}
+		let ident = &self.src[start..self.pos];
+		self
+			.lookup_symbol(ident)
+			.ok_or_else(|| format!("unknown symbol {ident:?}"))
+	}
+
+	fn lookup_symbol(&self, ident: &str) -> Option<u64> {
+		// Exact match against static symbols first.
+		if let Some(f) = self
+			.snap
+			.functions
+			.iter()
+			.find(|f| f.name == ident || f.demangled.as_deref() == Some(ident))
+		{
+			return Some(f.ea);
+		}
+		if let Some(e) = self.snap.exports.iter().find(|e| e.name == ident) {
+			return Some(e.ea);
+		}
+		if let Some(i) = self.snap.imports.iter().find(|i| i.name == ident) {
+			return Some(i.ea);
+		}
+		if let Some(s) = self.snap.segments.iter().find(|s| s.name == ident) {
+			return Some(s.start_ea);
+		}
+
+		// Built-in IDA-style pseudo-variables.
+		match ident {
+			"$" | "." => return Some(self.current_ea.unwrap_or(self.snap.meta.entry_ea)),
+			_ => {},
+		}
+		if ident.eq_ignore_ascii_case("here") || ident.eq_ignore_ascii_case("ea") {
+			return Some(self.current_ea.unwrap_or(self.snap.meta.entry_ea));
+		}
+		if ident.eq_ignore_ascii_case("min_ea") {
+			return Some(self.snap.meta.min_ea);
+		}
+		if ident.eq_ignore_ascii_case("max_ea") {
+			return Some(self.snap.meta.max_ea);
+		}
+		if ident.eq_ignore_ascii_case("base") || ident.eq_ignore_ascii_case("imagebase") {
+			return Some(self.snap.meta.base_ea);
+		}
+		if ident.eq_ignore_ascii_case("entry") {
+			return Some(self.snap.meta.entry_ea);
+		}
+
+		None
+	}
+}
+
+const fn is_ident_start(b: u8) -> bool {
+	b.is_ascii_alphabetic() || matches!(b, b'_' | b'.' | b'$' | b'@' | b'?')
+}
+
+const fn is_ident_continue(b: u8) -> bool {
+	b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'@' | b'?' | b':')
 }
 
 // ---------------------------------------------------------------------------
@@ -1833,6 +2482,7 @@ fn finalize_snapshot(snap: &mut StaticSnapshot, bytes: &[u8]) {
 		.unwrap_or(min_ea);
 	snap.meta.min_ea = min_ea;
 	snap.meta.max_ea = max_ea;
+	let names_count = collect_static_names(snap).len() as u64;
 	snap.meta.counts = BinaryCounts {
 		functions: snap.functions.len() as u64,
 		strings:   snap.strings.len() as u64,
@@ -1840,6 +2490,8 @@ fn finalize_snapshot(snap: &mut StaticSnapshot, bytes: &[u8]) {
 		imports:   snap.imports.len() as u64,
 		exports:   snap.exports.len() as u64,
 		segments:  snap.segments.len() as u64,
+		names:     names_count,
+		problems:  0,
 	};
 
 	// Build Navigation Band.
@@ -2128,5 +2780,201 @@ mod tests {
 		assert_eq!(w_snap.meta.format, "WebAssembly");
 		assert_eq!(w_snap.exports.len(), 1);
 		assert_eq!(w_snap.exports[0].name, "run");
+	}
+
+	fn sample_snapshot() -> StaticSnapshot {
+		StaticSnapshot {
+			meta: BinaryMeta {
+				base_ea: 0x40_0000,
+				min_ea: 0x40_1000,
+				max_ea: 0x40_4000,
+				entry_ea: 0x40_1000,
+				..BinaryMeta::default()
+			},
+			segments: vec![
+				SegmentInfo {
+					name:        String::from(".text"),
+					start_ea:    0x40_1000,
+					end_ea:      0x40_2000,
+					file_offset: Some(0x1000),
+					perm:        String::from("r-x"),
+					class:       String::from("CODE"),
+					bitness:     64,
+				},
+				SegmentInfo {
+					name:        String::from(".rodata"),
+					start_ea:    0x40_2000,
+					end_ea:      0x40_3000,
+					file_offset: Some(0x2000),
+					perm:        String::from("r--"),
+					class:       String::from("CONST"),
+					bitness:     64,
+				},
+				SegmentInfo {
+					name:        String::from(".bss"),
+					start_ea:    0x40_3000,
+					end_ea:      0x40_4000,
+					file_offset: None,
+					perm:        String::from("rw-"),
+					class:       String::from("BSS"),
+					bitness:     64,
+				},
+			],
+			functions: vec![
+				FunctionInfo {
+					ea:        0x40_1000,
+					end_ea:    0x40_1040,
+					name:      String::from("main"),
+					demangled: None,
+					size:      0x40,
+					seg:       String::from(".text"),
+					flags:     Vec::new(),
+					xrefs:     0,
+				},
+				FunctionInfo {
+					ea:        0x40_1100,
+					end_ea:    0x40_1180,
+					name:      String::from("helper"),
+					demangled: None,
+					size:      0x80,
+					seg:       String::from(".text"),
+					flags:     Vec::new(),
+					xrefs:     0,
+				},
+			],
+			strings: vec![StringInfo {
+				ea:       0x40_2010,
+				text:     String::from("hello"),
+				len:      5,
+				encoding: String::from("ascii"),
+				seg:      String::from(".rodata"),
+				xrefs:    0,
+			}],
+			imports: vec![ImportInfo {
+				ea:      0x40_2f00,
+				module:  String::from("libc.so.6"),
+				name:    String::from("puts"),
+				ordinal: None,
+				xrefs:   0,
+			}],
+			exports: vec![
+				ExportInfo {
+					ea:        0x40_1000,
+					name:      String::from("main"),
+					ordinal:   None,
+					forwarder: None,
+				},
+				ExportInfo {
+					ea:        0x40_2080,
+					name:      String::from("g_table"),
+					ordinal:   None,
+					forwarder: None,
+				},
+			],
+			..StaticSnapshot::default()
+		}
+	}
+
+	#[test]
+	fn static_eval_expr_arithmetic_literals_and_symbols() {
+		let snap = sample_snapshot();
+
+		let r = static_eval_expr(&snap, "0x10 + 2 * (3 + 4)", None);
+		assert!(r.ok);
+		assert_eq!(r.value, Some(30));
+		assert_eq!(r.hex, "0x1e");
+		assert_eq!(r.dec, "30");
+		assert_eq!(r.bin, "0b11110");
+		assert_eq!(r.oct, "0o36");
+
+		let r_hex_suffix = static_eval_expr(&snap, "100h - 0b1000 + 0o10", None);
+		assert!(r_hex_suffix.ok);
+		assert_eq!(r_hex_suffix.value, Some(0x100));
+
+		let r_sym = static_eval_expr(&snap, "main + 0x10", None);
+		assert!(r_sym.ok);
+		assert_eq!(r_sym.value, Some(0x40_1010));
+		assert_eq!(r_sym.symbol.as_deref(), Some("main+0x10"));
+
+		let r_here = static_eval_expr(&snap, "$ + 4", Some(0x40_1100));
+		assert!(r_here.ok);
+		assert_eq!(r_here.value, Some(0x40_1104));
+		assert_eq!(r_here.symbol.as_deref(), Some("helper+0x4"));
+
+		let r_bit = static_eval_expr(&snap, "(1 << 8) | 0xff ^ 0x0f & 0xff", None);
+		assert!(r_bit.ok);
+		assert_eq!(r_bit.value, Some(0x1f0));
+
+		let r_char = static_eval_expr(&snap, "'A'", None);
+		assert!(r_char.ok);
+		assert_eq!(r_char.value, Some(0x41));
+		assert_eq!(r_char.ascii, "A");
+
+		let r_neg = static_eval_expr(&snap, "-1", None);
+		assert!(r_neg.ok);
+		assert_eq!(r_neg.value, Some(u64::MAX));
+		assert_eq!(r_neg.signed, Some(-1));
+
+		let r_div0 = static_eval_expr(&snap, "10 / 0", None);
+		assert!(!r_div0.ok);
+		assert!(
+			r_div0
+				.error
+				.as_deref()
+				.unwrap()
+				.contains("division by zero")
+		);
+
+		let r_bad = static_eval_expr(&snap, "unknown_sym + 1", None);
+		assert!(!r_bad.ok);
+		assert!(r_bad.error.is_some());
+	}
+
+	#[test]
+	fn static_list_names_merges_filters_sorts_and_paginates() {
+		let snap = sample_snapshot();
+
+		// main appears in functions + exports -> deduplicated with is_public =
+		// true
+		let all = static_list_names(&snap, 0, 50, None, ListSort::Address);
+		assert_eq!(all.total, 4);
+		assert_eq!(all.items[0].name, "main");
+		assert_eq!(all.items[0].kind, "func");
+		assert!(all.items[0].is_public);
+		assert_eq!(all.items[1].name, "helper");
+		assert_eq!(all.items[2].name, "g_table");
+		assert_eq!(all.items[2].kind, "export");
+		assert_eq!(all.items[3].name, "puts");
+		assert_eq!(all.items[3].kind, "import");
+
+		let by_name = static_list_names(&snap, 0, 2, None, ListSort::Name);
+		assert_eq!(by_name.total, 4);
+		assert_eq!(by_name.items.len(), 2);
+		assert_eq!(by_name.items[0].name, "g_table");
+		assert_eq!(by_name.items[1].name, "helper");
+
+		let filtered = static_list_names(&snap, 0, 10, Some("PUT"), ListSort::Address);
+		assert_eq!(filtered.total, 1);
+		assert_eq!(filtered.items[0].name, "puts");
+	}
+
+	#[test]
+	fn static_find_next_scans_forward_and_backward() {
+		let snap = sample_snapshot();
+
+		assert_eq!(static_find_next(&snap, 0x40_1000, FindNextKind::Code, false), Some(0x40_1100));
+		assert_eq!(static_find_next(&snap, 0x40_1100, FindNextKind::Code, true), Some(0x40_1000));
+		assert_eq!(static_find_next(&snap, 0x40_1000, FindNextKind::Data, false), Some(0x40_2000));
+		assert_eq!(static_find_next(&snap, 0x40_2000, FindNextKind::Data, false), Some(0x40_2010));
+		assert_eq!(
+			static_find_next(&snap, 0x40_2000, FindNextKind::Unexplored, false),
+			Some(0x40_3000)
+		);
+		assert_eq!(
+			static_find_next(&snap, 0x40_1000, FindNextKind::Explored, false),
+			Some(0x40_1100)
+		);
+		assert_eq!(static_find_next(&snap, 0x40_1000, FindNextKind::Error, false), None);
+		assert_eq!(static_find_next(&snap, 0x40_1000, FindNextKind::Suspicious, false), None);
 	}
 }

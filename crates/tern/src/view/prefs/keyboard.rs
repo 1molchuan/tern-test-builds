@@ -60,6 +60,7 @@ const TOPICS: &[&str] = &[
 	#[cfg(native)]
 	"topic_boards",
 	"topic_canvases",
+	"topic_disassembler",
 	"topic_git",
 ];
 
@@ -202,6 +203,7 @@ pub fn build(app: &mut Tern) {
 			"topic_notebooks" => stencil_i18n::tr!("prefs.keyboard.topic_notebooks"),
 			"topic_boards" => stencil_i18n::tr!("prefs.keyboard.topic_boards"),
 			"topic_canvases" => stencil_i18n::tr!("prefs.keyboard.topic_canvases"),
+			"topic_disassembler" => Cow::Borrowed("Disassembler"),
 			"topic_git" => stencil_i18n::tr!("prefs.keyboard.topic_git"),
 			_ => unreachable!("unknown shortcut topic"),
 		};
@@ -552,6 +554,7 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 		)
 		.chain(keymap::BoardChord::all().into_iter().map(Action::Board))
 		.chain(keymap::CanvasChord::all().into_iter().map(Action::Canvas))
+		.chain(keymap::DisasmChord::all().into_iter().map(Action::Disasm))
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
@@ -931,6 +934,7 @@ fn label(action: &Action) -> String {
 		Action::Notebook(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Board(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Canvas(chord) => chord.label().trim_end_matches('…').to_owned(),
+		Action::Disasm(chord) => chord.label().trim_end_matches('…').to_owned(),
 		Action::Plugin(name) => name.to_string(),
 	}
 }
@@ -956,6 +960,7 @@ fn hint(action: &Action) -> String {
 		Action::Notebook(_) => tr!("prefs.keyboard.context_notebook"),
 		Action::Board(_) => tr!("prefs.keyboard.context_board"),
 		Action::Canvas(_) => tr!("prefs.keyboard.context_canvas"),
+		Action::Disasm(_) => Cow::Borrowed("In disassembler blocks."),
 		Action::Plugin(_) => tr!("prefs.keyboard.context_plugin"),
 		Action::Run(Command::KeepQuick) => tr!("prefs.keyboard.context_quick"),
 		Action::Run(Command::SelectAll | Command::RecordPane) => {
@@ -1000,6 +1005,13 @@ fn place(action: &Action) -> (usize, usize) {
 			TOPICS
 				.iter()
 				.position(|&t| t == "topic_canvases")
+				.unwrap_or(7),
+			0,
+		),
+		Action::Disasm(_) => (
+			TOPICS
+				.iter()
+				.position(|&t| t == "topic_disassembler")
 				.unwrap_or(7),
 			0,
 		),

@@ -35,9 +35,9 @@ use std::{
 };
 
 use stencil_disasm::{
-	BackendId, DisasmEvent, DisasmOp, DisasmReply, InvalidationScope, LayoutMetrics, ListSort,
-	OpenOptions, analyze_static, is_supported_binary, layout_cfg, layout_proximity,
-	static_linear_slice,
+	BackendId, DecompileOptions, DisasmEvent, DisasmOp, DisasmReply, ExportKind, FindNextKind,
+	InvalidationScope, LayoutMetrics, ListSort, OpenOptions, OperandRepr, PagedList, SearchKind,
+	analyze_static, is_supported_binary, layout_cfg, layout_proximity, static_linear_slice,
 };
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
@@ -50,14 +50,15 @@ use stencil_ui::{
 pub use self::state::{
 	ActiveModal, BackendPhase, DisasmManager, DisasmView, DrawerState, GraphState, HexState,
 	InspectorState, LINEAR_PAGE_ROWS, LinearState, PendingKind, PseudoState, ReplEntry, ResizeDrag,
-	ResizeTarget, SidebarState,
+	ResizeTarget, SidebarState, TopMenuKind,
 };
-use super::Tern;
+use super::{Tern, keymap::DisasmChord};
 use crate::session::{
 	Pane,
 	disasm::{
 		Bookmark, DEFAULT_DRAWER_HEIGHT, DEFAULT_INSPECTOR_WIDTH, DEFAULT_SIDE_WIDTH,
-		DEFAULT_SPLIT_RATIO, DisasmBlock, DrawerTab, PrimaryMode, SideTab, SplitCompanion,
+		DEFAULT_SPLIT_RATIO, DisasmBlock, DrawerTab, LayoutPreset, PrimaryMode, SideTab,
+		SplitCompanion, StageSurface,
 	},
 	file::{FileRef, Open, Where},
 	hosts,
@@ -123,10 +124,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 					<span ref=slice_host class="da-slice-host"/>
 					<span ref=status_pill class="da-status-pill">{"Loading…"}</span>
 				</div>
+				<div ref=top_menu_bar class="da-menubar" role="menubar"/>
 				<div class="da-head-center">
 					<div ref=mode_host class="da-mode-seg"/>
 					<button ref=split_btn class="btn sm quiet da-btn-split" title="Toggle split view">{"◫"}</button>
-					<button ref=swap_btn class="btn sm quiet da-btn-swap hidden" title="Swap left and right panes">{"⇄"}</button>
+					<button ref=split_dir_btn class="btn sm quiet da-btn-split-dir hidden" title="Toggle horizontal / vertical split">{"⬓"}</button>
+					<button ref=swap_btn class="btn sm quiet da-btn-swap hidden" title="Swap split panes">{"⇄"}</button>
 				</div>
 				<div class="da-head-acts">
 					<button ref=jump_btn class="btn sm quiet" title="Jump anywhere (G)">{"Jump"}</button>
@@ -156,8 +159,28 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 		</div>
 	);
 
+	// Wire IDA-style top menu bar buttons
+	for kind in TopMenuKind::ALL {
+		let btn = ui!(ui, r.top_menu_bar =>
+			<button class="da-menu-btn" role="menuitem" aria-haspopup="menu">{kind.label()}</button>
+		)
+		.root;
+		ui.on(btn, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Primary {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			let rect = app.ui.rect(btn);
+			menus::open_top_menu(app, id, kind, rect.x, rect.y + rect.h);
+		});
+	}
+
 	// Wire header buttons
 	ui.on(r.split_btn, EventKind::Click, move |app: &mut Tern, _| toggle_split(app, id));
+	ui.on(r.split_dir_btn, EventKind::Click, move |app: &mut Tern, _| {
+		toggle_split_vertical(app, id);
+	});
 	ui.on(r.swap_btn, EventKind::Click, move |app: &mut Tern, _| swap_panes(app, id));
 	ui.on(r.jump_btn, EventKind::Click, move |app: &mut Tern, _| {
 		open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
@@ -221,7 +244,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 		head: r.head,
 		status_pill: r.status_pill,
 		mode_host: r.mode_host,
+		top_menu_bar: Some(r.top_menu_bar),
 		split_btn: r.split_btn,
+		split_dir_btn: r.split_dir_btn,
 		swap_btn: r.swap_btn,
 		slice_host: r.slice_host,
 		save_btn: r.save_btn,
@@ -229,6 +254,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 		navband_canvas,
 		navband_tip,
 		main_row: r.main_row,
+		side_host: r.side_host,
 		side_resizer: r.side_resizer,
 		stage: r.stage,
 		primary_slot: r.primary_slot,
@@ -262,9 +288,38 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &DisasmBlock) -> D
 			false,
 			DrawerTab::Repl,
 		),
+		last_slot_surfaces: None,
 		modal: ActiveModal::None,
 		modal_rev: 0,
 		modal_rendered: 0,
+		names: PagedList::default(),
+		problems: PagedList::default(),
+		type_libs: Vec::new(),
+		signatures: Vec::new(),
+		stack_frame: None,
+		stack_frame_ea: None,
+		xref_tree: None,
+		xref_tree_dir: String::from("to"),
+		decompile_opts: DecompileOptions::default(),
+		hovered_op_index: None,
+		selected_lvar: None,
+		linear_sel_anchor: None,
+		hex_cols: 16,
+		hex_group: 1,
+		hex_big_endian: false,
+		hex_editing: false,
+		hex_edit_nibble: None,
+		search_backward: false,
+		last_search_kind: SearchKind::Text,
+		last_search_query: String::new(),
+		data_cycle_ea: None,
+		data_cycle_size: 0,
+		calc_expr: String::new(),
+		calc_result: None,
+		calc_history: Vec::new(),
+		assemble_preview: None,
+		undo_history: Vec::new(),
+		nav_history_log: Vec::new(),
 		linear: linear_state,
 		graph: graph_state,
 		pseudo: pseudo_state,
@@ -374,21 +429,22 @@ fn wire_resizer(ui: &mut Ui<Tern>, node: NodeId, id: u64, target: ResizeTarget) 
 		if ev.button != PointerButton::Primary {
 			return;
 		}
-		let Some(start_value) = app
-			.session
-			.pane(id)
-			.and_then(Pane::disasm)
-			.map(|b| match target {
-				ResizeTarget::Side => b.side_width.clamp(180.0, 460.0),
-				ResizeTarget::Stage => b.clamped_split_ratio(),
-				ResizeTarget::Inspector => b.inspector_width.clamp(220.0, 520.0),
-				ResizeTarget::Drawer => b.drawer_height.clamp(120.0, 480.0),
+		let Some((start_value, split_vertical)) =
+			app.session.pane(id).and_then(Pane::disasm).map(|b| {
+				let val = match target {
+					ResizeTarget::Side => b.side_width.clamp(180.0, 460.0),
+					ResizeTarget::Stage => b.clamped_split_ratio(),
+					ResizeTarget::Inspector => b.inspector_width.clamp(220.0, 520.0),
+					ResizeTarget::Drawer => b.drawer_height.clamp(120.0, 480.0),
+				};
+				(val, b.split_vertical)
 			})
 		else {
 			return;
 		};
 		let start_coord = match target {
 			ResizeTarget::Drawer => ev.y,
+			ResizeTarget::Stage if split_vertical => ev.y,
 			ResizeTarget::Side | ResizeTarget::Stage | ResizeTarget::Inspector => ev.x,
 		};
 		if let Some(view) = app.stage.disasm_mut(id) {
@@ -409,7 +465,7 @@ fn wire_resizer(ui: &mut Ui<Tern>, node: NodeId, id: u64, target: ResizeTarget) 
 			return;
 		};
 		let z = app.ui.zoom_of(node).at_least(0.01);
-		let stage_w = app.ui.rect(stage_node).w;
+		let stage_rect = app.ui.rect(stage_node);
 		let updated = if let Some(pane) = app.session.pane_mut(id)
 			&& let Some(b) = pane.disasm_mut()
 		{
@@ -420,9 +476,14 @@ fn wire_resizer(ui: &mut Ui<Tern>, node: NodeId, id: u64, target: ResizeTarget) 
 						.round();
 				},
 				ResizeTarget::Stage => {
-					if stage_w > 1.0 {
+					let (extent, diff) = if b.split_vertical {
+						(stage_rect.h, ev.y - drag.start_coord)
+					} else {
+						(stage_rect.w, ev.x - drag.start_coord)
+					};
+					if extent > 1.0 {
 						let sign = if b.split_swapped { -1.0 } else { 1.0 };
-						let delta = sign * (ev.x - drag.start_coord) / stage_w;
+						let delta = sign * diff / extent;
 						b.split_ratio = (drag.start_value + delta).clamp(0.2, 0.8);
 					}
 				},
@@ -504,6 +565,7 @@ fn apply_panel_sizes(ui: &mut Ui<Tern>, view: &DisasmView, block: &DisasmBlock) 
 	);
 
 	if let Some(side_root) = view.sidebar.root {
+		ui.toggle_class(side_root, "hidden", block.side_hidden);
 		let w = if block.side_collapsed {
 			44.0
 		} else {
@@ -562,12 +624,13 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	ui.set_text(view.save_btn, if view.dirty { "Save ●" } else { "Save" });
 
 	// Active mode button highlight
+	let active_mode_code = block.primary_surface.to_primary_mode().code();
 	for child in ui.children(view.mode_host).to_vec() {
 		let active = ui
 			.attr(child, "data-mode")
 			.and_then(AttrValue::text)
 			.as_deref()
-			== Some(block.mode.code());
+			== Some(active_mode_code);
 		ui.toggle_class(child, "on", active);
 	}
 
@@ -588,22 +651,51 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		}
 	}
 
-	// Layout classes & panel visibility (clean 1-pane or 2-pane split)
+	// Layout classes & flexible multi-surface stage placement
+	let primary = block.primary_surface;
+	let split = block.split_surface;
+	let show_split = block.split_open && !primary.same_widget(split);
 	let (show_linear, show_graph, show_pseudo, show_hex) = block.visible_surfaces();
-	let show_split = block.split_open;
-	let show_primary_slot = show_linear || show_graph;
-	let show_split_slot = show_pseudo || show_hex;
 
-	ui.toggle_class(view.root, "side-collapsed", block.side_collapsed);
+	if primary == StageSurface::CallGraph || (show_split && split == StageSurface::CallGraph) {
+		view.graph.show_proximity = true;
+	} else if primary == StageSurface::Graph || (show_split && split == StageSurface::Graph) {
+		view.graph.show_proximity = false;
+	}
+
+	// Dynamically reparent surface roots into primary_slot / split_slot only
+	// when the slot assignment actually changes.
+	let slot_key = (primary, split, show_split);
+	if view.last_slot_surfaces != Some(slot_key) {
+		if let Some(p_node) = surface_root(view, primary)
+			&& ui.parent(p_node) != Some(view.primary_slot)
+		{
+			ui.append(view.primary_slot, p_node);
+		}
+		if show_split
+			&& let Some(s_node) = surface_root(view, split)
+			&& ui.parent(s_node) != Some(view.split_slot)
+		{
+			ui.append(view.split_slot, s_node);
+		}
+		view.last_slot_surfaces = Some(slot_key);
+	}
+
+	ui.toggle_class(view.root, "side-collapsed", block.side_collapsed && !block.side_hidden);
+	ui.toggle_class(view.root, "side-hidden", block.side_hidden);
+	ui.toggle_class(view.side_host, "hidden", block.side_hidden);
 	ui.toggle_class(view.root, "has-split", show_split);
 	ui.toggle_class(view.root, "has-inspector", block.inspector_open);
 	ui.toggle_class(view.root, "has-drawer", block.drawer_open);
+	ui.toggle_class(view.stage, "is-split-v", show_split && block.split_vertical);
 	ui.toggle_class(view.stage, "is-swapped", show_split && block.split_swapped);
 	ui.toggle_class(view.split_btn, "on", show_split);
+	ui.toggle_class(view.split_dir_btn, "hidden", !show_split);
+	ui.toggle_class(view.split_dir_btn, "on", show_split && block.split_vertical);
 	ui.toggle_class(view.swap_btn, "hidden", !show_split);
 	ui.toggle_class(view.swap_btn, "on", show_split && block.split_swapped);
 
-	// Position primary & companion views cleanly in their slots
+	// Hide unused surface widgets and keep active slots visible
 	if let Some(n) = view.linear.root {
 		ui.toggle_class(n, "hidden", !show_linear);
 	}
@@ -616,12 +708,23 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	if let Some(n) = view.hex.root {
 		ui.toggle_class(n, "hidden", !show_hex);
 	}
-	ui.toggle_class(view.primary_slot, "hidden", !show_primary_slot);
-	ui.toggle_class(view.split_slot, "hidden", !show_split_slot);
+	ui.toggle_class(view.primary_slot, "hidden", false);
+	ui.toggle_class(view.split_slot, "hidden", !show_split);
 
-	// Resizer visibility
-	ui.toggle_class(view.side_resizer, "hidden", block.side_collapsed);
+	// Resizer visibility & orientation
+	ui.toggle_class(view.side_resizer, "hidden", block.side_collapsed || block.side_hidden);
 	ui.toggle_class(view.stage_resizer, "hidden", !show_split);
+	ui.toggle_class(view.stage_resizer, "da-resizer-h", block.split_vertical);
+	ui.toggle_class(view.stage_resizer, "da-resizer-v", !block.split_vertical);
+	ui.set_attr(
+		view.stage_resizer,
+		"aria-orientation",
+		if block.split_vertical {
+			"horizontal"
+		} else {
+			"vertical"
+		},
+	);
 	ui.toggle_class(view.insp_resizer, "hidden", !block.inspector_open);
 	ui.toggle_class(view.drawer_resizer, "hidden", !block.drawer_open);
 
@@ -684,6 +787,16 @@ fn sync_one(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		block.drawer_open,
 		block.drawer_tab,
 	);
+}
+
+/// Returns the mounted root DOM node for a given [`StageSurface`].
+fn surface_root(view: &DisasmView, surface: StageSurface) -> Option<NodeId> {
+	match surface {
+		StageSurface::Linear => view.linear.root,
+		StageSurface::Graph | StageSurface::CallGraph => view.graph.root,
+		StageSurface::Pseudo => view.pseudo.root,
+		StageSurface::Hex => view.hex.root,
+	}
 }
 
 /// Polls all running disassembler worker sessions for events (called from
@@ -797,6 +910,24 @@ fn handle_event(app: &mut Tern, id: u64, ev: DisasmEvent) {
 				DisasmOp::ListExports { offset: 0, limit: 500, filter: None },
 				PendingKind::Exports { filter_seq: 0 },
 			);
+			submit_op(
+				app,
+				id,
+				DisasmOp::ListNames { offset: 0, limit: 500, filter: None, sort: ListSort::Address },
+				PendingKind::Names { filter_seq: 0 },
+			);
+			submit_op(
+				app,
+				id,
+				DisasmOp::ListProblems { offset: 0, limit: 500 },
+				PendingKind::Problems,
+			);
+			if meta.capabilities.type_libs {
+				submit_op(app, id, DisasmOp::ListTypeLibs, PendingKind::TypeLibs);
+			}
+			if meta.capabilities.signatures {
+				submit_op(app, id, DisasmOp::ListSignatures, PendingKind::Signatures);
+			}
 			submit_op(app, id, DisasmOp::PatchedBytes, PendingKind::PatchedBytes);
 			jump_to(app, id, initial_ea);
 		},
@@ -1026,6 +1157,9 @@ fn apply_reply(app: &mut Tern, id: u64, kind: PendingKind, reply: DisasmReply) {
 		},
 		(PendingKind::Mutation, DisasmReply::Mutation(res)) => {
 			if !res.summary.is_empty() {
+				if let Some(view) = app.stage.disasm_mut(id) {
+					view.push_undo_entry(res.summary.clone());
+				}
 				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &res.summary, "");
 			}
 			invalidate_scopes(app, id, &res.invalidated);
@@ -1042,12 +1176,150 @@ fn apply_reply(app: &mut Tern, id: u64, kind: PendingKind, reply: DisasmReply) {
 			}
 			invalidate_scopes(app, id, &res.invalidated);
 		},
+		(PendingKind::ScriptFile { path }, DisasmReply::Exec(res)) => {
+			let err_msg = res.error.clone();
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.push_log(format!("Ran script: {path}"));
+				view.drawer.entries.push(ReplEntry {
+					code:   format!("# script: {path}"),
+					output: res.output,
+					value:  res.value,
+					error:  res.error,
+				});
+				view.drawer.rev = view.drawer.rev.wrapping_add(1);
+			}
+			if let Some(err) = err_msg {
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Script error", &err);
+			} else {
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, "Script completed", &path);
+			}
+			invalidate_scopes(app, id, &res.invalidated);
+		},
 		(PendingKind::Save, DisasmReply::Saved { path }) => {
 			if let Some(view) = app.stage.disasm_mut(id) {
 				view.dirty = false;
 				view.push_log(format!("Saved database to {path}"));
 			}
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Database saved", "");
+		},
+		(PendingKind::StackFrame(func_ea), DisasmReply::StackFrame(sf)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.stack_frame_ea = Some(func_ea);
+				view.stack_frame = Some(sf);
+				view.inspector.rev = view.inspector.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::Names { filter_seq }, DisasmReply::Names(list)) => {
+			if let Some(view) = app.stage.disasm_mut(id)
+				&& (filter_seq == 0 || filter_seq == view.sidebar.filter_seq)
+			{
+				view.names = list;
+				view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::Problems, DisasmReply::Problems(list)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.problems = list;
+				view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::TypeLibs, DisasmReply::TypeLibs(libs)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.type_libs = libs;
+				view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::Signatures, DisasmReply::Signatures(sigs)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.signatures = sigs;
+				view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::XrefTree { ea: _, dir }, DisasmReply::XrefTree(tree)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.xref_tree_dir = dir;
+				view.xref_tree = Some(tree);
+				view.inspector.rev = view.inspector.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::FindNext | PendingKind::FindRegAccess, DisasmReply::FoundEa(opt)) => {
+			if let Some(ea) = opt {
+				jump_to(app, id, ea);
+			} else {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					"Not found",
+					"No matching address in this direction",
+				);
+			}
+		},
+		(PendingKind::EvalExpr { expr }, DisasmReply::EvalExpr(res)) => {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				let summary = if res.ok {
+					if res.dec.is_empty() {
+						res.hex.clone()
+					} else {
+						format!("{} ({})", res.hex, res.dec)
+					}
+				} else {
+					res.error
+						.clone()
+						.unwrap_or_else(|| String::from("Evaluation error"))
+				};
+				view.calc_history.push((expr, summary));
+				if view.calc_history.len() > 100 {
+					view.calc_history.drain(0..25);
+				}
+				view.calc_result = Some(res);
+				view.modal_rev = view.modal_rev.wrapping_add(1);
+				view.drawer.rev = view.drawer.rev.wrapping_add(1);
+			}
+		},
+		(PendingKind::Assemble { ea: _, patch }, DisasmReply::Assemble(res)) => {
+			let ok = res.ok;
+			let hex = res.hex.clone();
+			let err = res.error.clone();
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.assemble_preview = Some(res);
+				view.modal_rev = view.modal_rev.wrapping_add(1);
+			}
+			if patch {
+				if ok {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Success,
+						"Assembled & patched",
+						&hex,
+					);
+					invalidate_scopes(app, id, &[
+						InvalidationScope::Disasm,
+						InvalidationScope::Cfg,
+						InvalidationScope::Pseudo,
+						InvalidationScope::Bytes,
+					]);
+				} else {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Error,
+						"Assemble failed",
+						err.as_deref().unwrap_or(""),
+					);
+				}
+			}
+		},
+		(PendingKind::Export { .. }, DisasmReply::Export(res)) => {
+			if res.ok {
+				let sub = format!("{} ({} bytes)", res.path, res.bytes_written);
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, "Exported file", &sub);
+			} else {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					"Export failed",
+					res.message.as_deref().unwrap_or(&res.path),
+				);
+			}
 		},
 		_ => {},
 	}
@@ -1097,8 +1369,14 @@ fn invalidate_scopes(app: &mut Tern, id: u64, scopes: &[InvalidationScope]) {
 		submit_op(
 			app,
 			id,
-			DisasmOp::ListFunctions { offset: 0, limit: 500, filter, sort },
+			DisasmOp::ListFunctions { offset: 0, limit: 500, filter: filter.clone(), sort },
 			PendingKind::Functions { filter_seq: 0 },
+		);
+		submit_op(
+			app,
+			id,
+			DisasmOp::ListNames { offset: 0, limit: 500, filter, sort },
+			PendingKind::Names { filter_seq: 0 },
 		);
 	}
 	if all || scopes.contains(&InvalidationScope::Types) {
@@ -1108,6 +1386,16 @@ fn invalidate_scopes(app: &mut Tern, id: u64, scopes: &[InvalidationScope]) {
 			DisasmOp::ListTypes { offset: 0, limit: 500, filter: None },
 			PendingKind::Types { filter_seq: 0 },
 		);
+	}
+	if all || scopes.contains(&InvalidationScope::Tables) {
+		submit_op(app, id, DisasmOp::ListSegments, PendingKind::Segments);
+		submit_op(
+			app,
+			id,
+			DisasmOp::ListNames { offset: 0, limit: 500, filter: None, sort: ListSort::Address },
+			PendingKind::Names { filter_seq: 0 },
+		);
+		submit_op(app, id, DisasmOp::ListProblems { offset: 0, limit: 500 }, PendingKind::Problems);
 	}
 	if all || scopes.contains(&InvalidationScope::NavBand) {
 		submit_op(app, id, DisasmOp::NavBand { buckets: 512 }, PendingKind::NavBand);
@@ -1121,6 +1409,14 @@ fn invalidate_scopes(app: &mut Tern, id: u64, scopes: &[InvalidationScope]) {
 			PendingKind::HexBytes { ea: cur_ea & !0xf },
 		);
 	}
+	if let Some(fea) = func_ea
+		&& app
+			.stage
+			.disasm(id)
+			.is_some_and(|v| v.stack_frame_ea.is_some())
+	{
+		request_stack_frame(app, id, fea);
+	}
 	submit_op(app, id, DisasmOp::EaInfo { ea: cur_ea }, PendingKind::EaInfo(cur_ea));
 	submit_op(app, id, DisasmOp::Xrefs { ea: cur_ea }, PendingKind::Xrefs {
 		ea:         cur_ea,
@@ -1132,9 +1428,57 @@ fn invalidate_scopes(app: &mut Tern, id: u64, scopes: &[InvalidationScope]) {
 // Public Action API (called by all submodules, keys, menus, and palette)
 // ---------------------------------------------------------------------------
 
-/// Submits an operation to block `id`'s worker session.
+/// Submits an operation to block `id`'s worker session with an explicit
+/// [`PendingKind`].
 pub fn submit_op(app: &mut Tern, id: u64, op: DisasmOp, kind: PendingKind) {
 	app.disasm.submit(id, op, kind);
+}
+
+/// Submits any [`DisasmOp`] to block `id`'s worker session, automatically
+/// inferring the matching [`PendingKind`].
+pub fn send_op(app: &mut Tern, id: u64, op: DisasmOp) {
+	let kind = match &op {
+		DisasmOp::NavBand { .. } => PendingKind::NavBand,
+		DisasmOp::LinearMetrics => PendingKind::LinearMetrics,
+		DisasmOp::LinearSlice { start_row, .. } => {
+			PendingKind::LinearPage(*start_row / LINEAR_PAGE_ROWS)
+		},
+		DisasmOp::LinearLocate { ea } => PendingKind::LinearLocate { ea: *ea, center: true },
+		DisasmOp::Cfg { func_ea } => PendingKind::Cfg(*func_ea),
+		DisasmOp::CallGraph { ea, .. } => PendingKind::CallGraph(*ea),
+		DisasmOp::Decompile { func_ea, il_level }
+		| DisasmOp::DecompileEx { func_ea, il_level, .. } => {
+			PendingKind::Decompile { func_ea: *func_ea, il_level: il_level.clone() }
+		},
+		DisasmOp::ListFunctions { .. } => PendingKind::Functions { filter_seq: 0 },
+		DisasmOp::ListStrings { .. } => PendingKind::Strings { filter_seq: 0 },
+		DisasmOp::ListImports { .. } => PendingKind::Imports { filter_seq: 0 },
+		DisasmOp::ListExports { .. } => PendingKind::Exports { filter_seq: 0 },
+		DisasmOp::ListSegments => PendingKind::Segments,
+		DisasmOp::ListTypes { .. } => PendingKind::Types { filter_seq: 0 },
+		DisasmOp::TypeDetail { name } => PendingKind::TypeDetail(name.clone()),
+		DisasmOp::Xrefs { ea } => PendingKind::Xrefs { ea: *ea, open_modal: false },
+		DisasmOp::ReadBytes { ea, .. } => PendingKind::HexBytes { ea: *ea },
+		DisasmOp::EaInfo { ea } => PendingKind::EaInfo(*ea),
+		DisasmOp::Search { .. } => PendingKind::Search { seq: 0 },
+		DisasmOp::PatchedBytes => PendingKind::PatchedBytes,
+		DisasmOp::Exec { code } => PendingKind::ReplExec { code: code.clone() },
+		DisasmOp::Save => PendingKind::Save,
+		DisasmOp::GetStackFrame { func_ea } => PendingKind::StackFrame(*func_ea),
+		DisasmOp::ListNames { .. } => PendingKind::Names { filter_seq: 0 },
+		DisasmOp::ListProblems { .. } => PendingKind::Problems,
+		DisasmOp::ListTypeLibs => PendingKind::TypeLibs,
+		DisasmOp::ListSignatures => PendingKind::Signatures,
+		DisasmOp::XrefTree { ea, dir, .. } => PendingKind::XrefTree { ea: *ea, dir: dir.clone() },
+		DisasmOp::FindNext { .. } => PendingKind::FindNext,
+		DisasmOp::FindRegAccess { .. } => PendingKind::FindRegAccess,
+		DisasmOp::EvalExpr { expr, .. } => PendingKind::EvalExpr { expr: expr.clone() },
+		DisasmOp::Assemble { ea, patch, .. } => PendingKind::Assemble { ea: *ea, patch: *patch },
+		DisasmOp::ExportFile { kind, .. } => PendingKind::Export { kind: *kind },
+		DisasmOp::RunScriptFile { path } => PendingKind::ScriptFile { path: path.clone() },
+		_ => PendingKind::Mutation,
+	};
+	submit_op(app, id, op, kind);
 }
 
 /// Jumps to `ea` (recording navigation history) and synchronizes every view.
@@ -1160,13 +1504,15 @@ fn sync_to_ea(app: &mut Tern, id: u64, ea: u64, center_linear: bool) {
 		b.cursor_ea = ea;
 	}
 
-	let (_show_linear, show_graph, show_pseudo, show_hex, il_level) = app
+	let (_show_linear, show_graph, show_call_graph, show_pseudo, show_hex, il_level) = app
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.map_or((true, false, false, false, None), |b| {
+		.map_or((true, false, false, false, false, None), |b| {
 			let (l, g, p, h) = b.visible_surfaces();
-			(l, g, p, h, b.il_level.clone())
+			let cg = b.primary_surface == StageSurface::CallGraph
+				|| (b.split_open && b.split_surface == StageSurface::CallGraph);
+			(l, g && !cg, cg, p, h, b.il_level.clone())
 		});
 
 	let (is_ready, func_ea, need_cfg, need_pseudo) = if let Some(view) = app.stage.disasm_mut(id) {
@@ -1198,6 +1544,17 @@ fn sync_to_ea(app: &mut Tern, id: u64, ea: u64, center_linear: bool) {
 		submit_op(app, id, DisasmOp::Xrefs { ea }, PendingKind::Xrefs { ea, open_modal: false });
 		if need_cfg && let Some(fea) = func_ea {
 			request_cfg(app, id, fea);
+		}
+		if show_call_graph && let Some(fea) = func_ea {
+			let need_cg = app.stage.disasm(id).is_some_and(|v| {
+				v.graph
+					.proximity
+					.as_ref()
+					.is_none_or(|p| p.center_ea != fea)
+			});
+			if need_cg {
+				request_call_graph(app, id, fea, 2, "both");
+			}
 		}
 		if need_pseudo && let Some(fea) = func_ea {
 			request_decompile(app, id, fea, il_level);
@@ -1284,18 +1641,437 @@ pub fn request_call_graph(app: &mut Tern, id: u64, ea: u64, depth: u32, dir: &st
 	);
 }
 
-/// Requests decompilation of function `func_ea`.
+/// Requests decompilation of function `func_ea` using the current
+/// [`DecompileOptions`] (`DecompileEx`).
 pub fn request_decompile(app: &mut Tern, id: u64, func_ea: u64, il_level: Option<String>) {
-	if let Some(view) = app.stage.disasm_mut(id) {
+	let options = if let Some(view) = app.stage.disasm_mut(id) {
 		view.pseudo.loading_ea = Some(func_ea);
 		view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
+		view.decompile_opts
+	} else {
+		DecompileOptions::default()
+	};
+	submit_op(
+		app,
+		id,
+		DisasmOp::DecompileEx { func_ea, il_level: il_level.clone(), options },
+		PendingKind::Decompile { func_ea, il_level },
+	);
+}
+
+/// Requests decompilation of the current function (optionally bypassing the
+/// decompiler cache).
+pub fn request_decompile_current(app: &mut Tern, id: u64, no_cache: bool) {
+	let Some(func_ea) = app.stage.disasm(id).and_then(|v| {
+		v.current_func_ea
+			.or_else(|| (v.cursor_ea != 0).then_some(v.cursor_ea))
+	}) else {
+		return;
+	};
+	let il_level = app
+		.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.and_then(|b| b.il_level.clone());
+	let options = if let Some(view) = app.stage.disasm_mut(id) {
+		view.pseudo.loading_ea = Some(func_ea);
+		view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
+		DecompileOptions { no_cache, ..view.decompile_opts }
+	} else {
+		DecompileOptions { no_cache, ..Default::default() }
+	};
+	submit_op(
+		app,
+		id,
+		DisasmOp::DecompileEx { func_ea, il_level: il_level.clone(), options },
+		PendingKind::Decompile { func_ea, il_level },
+	);
+	app.render();
+}
+
+/// Toggles hiding explicit C type casts in decompiled pseudocode (`\`) and
+/// refreshes the active function.
+pub fn toggle_hide_casts(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.decompile_opts.hide_casts = !view.decompile_opts.hide_casts;
+		let state = if view.decompile_opts.hide_casts {
+			"hidden"
+		} else {
+			"shown"
+		};
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Casts {state}"), "");
+	}
+	request_decompile_current(app, id, false);
+}
+
+/// Toggles collapsing local variable declarations in decompiled pseudocode and
+/// refreshes the active function.
+pub fn toggle_collapse_decls(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.decompile_opts.collapse_decls = !view.decompile_opts.collapse_decls;
+		let state = if view.decompile_opts.collapse_decls {
+			"collapsed"
+		} else {
+			"expanded"
+		};
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&format!("Local declarations {state}"),
+			"",
+		);
+	}
+	request_decompile_current(app, id, false);
+}
+
+/// Cycles data width `1 -> 2 -> 4 -> 8 -> 1` bytes when pressing `D` repeatedly
+/// at the same address `ea`.
+pub fn make_data_cycle(app: &mut Tern, id: u64, ea: u64) {
+	let next_size = if let Some(view) = app.stage.disasm_mut(id) {
+		let size = if view.data_cycle_ea == Some(ea) {
+			match view.data_cycle_size {
+				1 => 2,
+				2 => 4,
+				4 => 8,
+				_ => 1,
+			}
+		} else {
+			1
+		};
+		view.data_cycle_ea = Some(ea);
+		view.data_cycle_size = size;
+		size
+	} else {
+		1
+	};
+	submit_op(app, id, DisasmOp::MakeData { ea, size: next_size }, PendingKind::Mutation);
+}
+
+/// Requests the stack frame layout of function `func_ea` (`Ctrl+K`).
+pub fn request_stack_frame(app: &mut Tern, id: u64, func_ea: u64) {
+	submit_op(app, id, DisasmOp::GetStackFrame { func_ea }, PendingKind::StackFrame(func_ea));
+}
+
+/// Opens the Inspector Sheet and loads the stack frame for the enclosing
+/// function (`Ctrl+K` / `Alt+K`).
+pub fn open_stack_frame(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.inspector_open = true;
+	}
+	let func_ea = app.stage.disasm(id).and_then(|v| {
+		v.current_func_ea
+			.or_else(|| (v.cursor_ea != 0).then_some(v.cursor_ea))
+	});
+	if let Some(fea) = func_ea {
+		request_stack_frame(app, id, fea);
+	}
+	app.render();
+}
+
+/// Requests a recursive cross-references tree rooted at `ea` (`dir`: `"to"` or
+/// `"from"`).
+pub fn request_xref_tree(app: &mut Tern, id: u64, ea: u64, dir: &str) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.xref_tree_dir = dir.to_owned();
 	}
 	submit_op(
 		app,
 		id,
-		DisasmOp::Decompile { func_ea, il_level: il_level.clone() },
-		PendingKind::Decompile { func_ea, il_level },
+		DisasmOp::XrefTree { ea, dir: dir.to_owned(), depth: 3 },
+		PendingKind::XrefTree { ea, dir: dir.to_owned() },
 	);
+}
+
+/// Opens the Inspector Sheet and loads the recursive Xrefs Tree at `ea`
+/// (`Shift+X`).
+pub fn open_xrefs_tree(app: &mut Tern, id: u64, ea: u64, dir: &str) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.inspector_open = true;
+	}
+	request_xref_tree(app, id, ea, dir);
+	app.render();
+}
+
+/// Finds the next/previous item matching `kind` from the current cursor EA.
+pub fn find_next(app: &mut Tern, id: u64, kind: FindNextKind, backward: bool) {
+	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.search_backward = backward;
+	}
+	submit_op(app, id, DisasmOp::FindNext { ea, kind, backward }, PendingKind::FindNext);
+}
+
+/// Finds the next/previous definition (`find_def = true`) or use
+/// (`find_def = false`) of register `reg` from the current cursor EA.
+pub fn find_reg_access(app: &mut Tern, id: u64, reg: String, find_def: bool, backward: bool) {
+	if reg.is_empty() {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Select a register first",
+			"Click a register token before searching defs/uses",
+		);
+		return;
+	}
+	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+	submit_op(
+		app,
+		id,
+		DisasmOp::FindRegAccess { ea, reg, find_def, backward },
+		PendingKind::FindRegAccess,
+	);
+}
+
+/// Evaluates an expression in the calculator (`?`), updating `view.calc_expr`
+/// and dispatching [`DisasmOp::EvalExpr`].
+pub fn eval_calculator(app: &mut Tern, id: u64, expr: String) {
+	let trimmed = expr.trim().to_owned();
+	if trimmed.is_empty() {
+		return;
+	}
+	let ea = if let Some(view) = app.stage.disasm_mut(id) {
+		view.calc_expr = trimmed.clone();
+		view.cursor_ea
+	} else {
+		0
+	};
+	submit_op(
+		app,
+		id,
+		DisasmOp::EvalExpr { expr: trimmed.clone(), ea: (ea != 0).then_some(ea) },
+		PendingKind::EvalExpr { expr: trimmed },
+	);
+	app.render();
+}
+
+/// Applies operand display representation `repr` to the currently hovered
+/// operand (or operand 0) at `ea`.
+pub fn set_operand_repr(app: &mut Tern, id: u64, ea: u64, repr: OperandRepr) {
+	let op_index = u32::from(
+		app.stage
+			.disasm(id)
+			.and_then(|v| v.hovered_op_index)
+			.unwrap_or(0),
+	);
+	submit_op(app, id, DisasmOp::SetOperandRepr { ea, op_index, repr }, PendingKind::Mutation);
+}
+
+/// Repeats the last binary search query (`Ctrl+T`), or opens the Search modal
+/// if no query has been run yet.
+pub fn repeat_last_search(app: &mut Tern, id: u64, backward: bool) {
+	let (kind, query) = app
+		.stage
+		.disasm(id)
+		.map_or((SearchKind::Text, String::new()), |v| {
+			(v.last_search_kind, v.last_search_query.clone())
+		});
+	if query.is_empty() {
+		open_search_modal(app, id, kind);
+		return;
+	}
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.search_backward = backward;
+		view.modal = ActiveModal::Search {
+			kind,
+			query: query.clone(),
+			hits: Vec::new(),
+			selected: 0,
+			searching: true,
+		};
+		view.modal_rev = view.modal_rev.wrapping_add(1);
+	}
+	submit_op(app, id, DisasmOp::Search { kind, query, limit: 200 }, PendingKind::Search { seq: 0 });
+	app.render();
+}
+
+/// Searches for the next or previous occurrence of the currently highlighted
+/// token (`Alt+Up` / `Alt+Down`).
+pub fn search_highlight(app: &mut Tern, id: u64, backward: bool) {
+	let hl = app.stage.disasm(id).and_then(|v| {
+		v.linear
+			.highlight
+			.clone()
+			.or_else(|| v.pseudo.highlight.clone())
+	});
+	let Some(ident) = hl else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"No highlighted token",
+			"Click an identifier or register first",
+		);
+		return;
+	};
+	if let Some(reg) = ident.strip_prefix("reg:") {
+		find_reg_access(app, id, reg.to_owned(), false, backward);
+	} else {
+		let query = ident
+			.split_once(':')
+			.map_or(ident.as_str(), |(_, rhs)| rhs)
+			.to_owned();
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.last_search_kind = SearchKind::Text;
+			view.last_search_query = query.clone();
+			view.search_backward = backward;
+		}
+		repeat_last_search(app, id, backward);
+	}
+}
+
+/// Opens the Search modal initialized to `kind` (`⌘F`, `Alt+T`, `Alt+B`,
+/// `Alt+I`).
+pub fn open_search_modal(app: &mut Tern, id: u64, kind: SearchKind) {
+	let prev_query = app
+		.stage
+		.disasm(id)
+		.filter(|v| v.last_search_kind == kind)
+		.map(|v| v.last_search_query.clone())
+		.unwrap_or_default();
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.last_search_kind = kind;
+	}
+	open_modal(app, id, ActiveModal::Search {
+		kind,
+		query: prev_query,
+		hits: Vec::new(),
+		selected: 0,
+		searching: false,
+	});
+}
+
+/// Opens the Rename modal (`N`), targeting the selected local variable in
+/// Pseudocode when active, or the symbol at `ea`.
+pub fn open_rename_modal(app: &mut Tern, id: u64, ea: u64) {
+	if let Some((func_ea, lvar)) = app.stage.disasm(id).and_then(|v| {
+		let name = v.selected_lvar.clone()?;
+		let fea = v
+			.pseudo
+			.func
+			.as_ref()
+			.map(|f| f.func_ea)
+			.or(v.current_func_ea)?;
+		Some((fea, name))
+	}) {
+		open_modal(app, id, ActiveModal::Rename {
+			target:    lvar.clone(),
+			lvar_func: Some(func_ea),
+			old_name:  lvar.clone(),
+			value:     lvar,
+		});
+		return;
+	}
+	let (target, old_name) = app.stage.disasm(id).map_or_else(
+		|| (format!("0x{ea:x}"), String::new()),
+		|v| (v.fmt_ea(ea), v.symbol_at(ea).unwrap_or_default()),
+	);
+	open_modal(app, id, ActiveModal::Rename {
+		target,
+		lvar_func: None,
+		old_name: old_name.clone(),
+		value: old_name,
+	});
+}
+
+/// Opens the Set Type modal (`Y`), targeting the selected local variable when
+/// active (`SetLvarType`) or the symbol/function at `ea` (`SetType`).
+pub fn open_set_type_modal(app: &mut Tern, id: u64, ea: u64) {
+	if let Some((func_ea, name, decl)) = app.stage.disasm(id).and_then(|v| {
+		let lvar_name = v.selected_lvar.clone()?;
+		let func = v.pseudo.func.as_ref()?;
+		let ty = func
+			.lvars
+			.iter()
+			.find(|lv| lv.name == lvar_name)
+			.map(|lv| lv.ty.clone())
+			.unwrap_or_default();
+		Some((func.func_ea, lvar_name, ty))
+	}) {
+		open_modal(app, id, ActiveModal::SetLvarType { func_ea, name, decl });
+		return;
+	}
+	let (target, value) = app.stage.disasm(id).map_or_else(
+		|| (format!("0x{ea:x}"), String::new()),
+		|v| {
+			let cur_ty = v
+				.inspector
+				.ea_info
+				.as_ref()
+				.filter(|i| i.ea == ea)
+				.and_then(|i| i.ty.clone())
+				.unwrap_or_default();
+			(v.fmt_ea(ea), cur_ty)
+		},
+	);
+	open_modal(app, id, ActiveModal::SetType { target, is_local_type: false, value });
+}
+
+/// Opens the Comment modal for `ea` with explicit `kind` (`"regular"`,
+/// `"repeatable"`, `"anterior"`, `"posterior"`, `"pseudo"`).
+pub fn open_comment_modal(app: &mut Tern, id: u64, ea: u64, kind: &str) {
+	let repeatable = kind == "repeatable";
+	let value = app
+		.stage
+		.disasm(id)
+		.and_then(|v| v.inspector.ea_info.as_ref().filter(|i| i.ea == ea))
+		.and_then(|i| match kind {
+			"repeatable" => i.rpt_comment.clone(),
+			"anterior" => i.anterior.clone(),
+			"posterior" => i.posterior.clone(),
+			_ => i.comment.clone(),
+		})
+		.unwrap_or_default();
+	open_modal(app, id, ActiveModal::Comment { ea, repeatable, kind: Some(kind.to_owned()), value });
+}
+
+/// Opens the Edit Function modal (`Alt+P`) prefilled from cached metadata.
+pub fn open_edit_function_modal(app: &mut Tern, id: u64, func_ea: u64) {
+	let (start_hex, end_hex, noreturn, library, thunk) = app.stage.disasm(id).map_or_else(
+		|| (format!("0x{func_ea:x}"), String::new(), false, false, false),
+		|v| {
+			let f = v.sidebar.functions.iter().find(|f| f.ea == func_ea);
+			let start = v.fmt_ea(func_ea);
+			let end = f.map_or_else(String::new, |f| {
+				let e = if f.end_ea > f.ea {
+					f.end_ea
+				} else {
+					f.ea.saturating_add(f.size)
+				};
+				v.fmt_ea(e)
+			});
+			let nr = f.is_some_and(|f| f.flags.iter().any(|fl| fl == "noreturn"));
+			let lib = f.is_some_and(|f| f.flags.iter().any(|fl| fl == "lib"));
+			let thk = f.is_some_and(|f| f.flags.iter().any(|fl| fl == "thunk"));
+			(start, end, nr, lib, thk)
+		},
+	);
+	open_modal(app, id, ActiveModal::EditFunction {
+		ea: func_ea,
+		start_hex,
+		end_hex,
+		noreturn,
+		library,
+		thunk,
+	});
+}
+
+/// Opens the Edit Segment modal prefilled from the segment containing `ea`.
+pub fn open_edit_segment_modal(app: &mut Tern, id: u64, ea: u64) {
+	let (name, class, perms) = app
+		.stage
+		.disasm(id)
+		.and_then(|v| {
+			v.sidebar
+				.segments
+				.iter()
+				.find(|s| ea >= s.start_ea && ea < s.end_ea)
+				.map(|s| (s.name.clone(), s.class.clone(), s.perm.clone()))
+		})
+		.unwrap_or_default();
+	open_modal(app, id, ActiveModal::EditSegment { ea, name, class, perms });
 }
 
 /// Requests detailed layout for local type `name`.
@@ -1303,22 +2079,69 @@ pub fn request_type_detail(app: &mut Tern, id: u64, name: String) {
 	submit_op(app, id, DisasmOp::TypeDetail { name: name.clone() }, PendingKind::TypeDetail(name));
 }
 
-/// Switches primary stage mode (e.g. `Space` toggles Linear ↔ Graph).
-pub fn set_mode(app: &mut Tern, id: u64, mode: PrimaryMode) {
+/// Places `surface` in the primary stage slot (swapping with the split slot if
+/// already shown there).
+pub fn set_primary_surface(app: &mut Tern, id: u64, surface: StageSurface) {
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
 	{
-		b.mode = mode;
-		if b.split_open {
-			match mode {
-				PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
-				PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
-				PrimaryMode::Linear | PrimaryMode::Graph => {},
-			}
-		}
+		b.set_primary_surface(surface);
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, true);
+}
+
+/// Opens the companion split and places `surface` in the split stage slot.
+pub fn set_split_surface(app: &mut Tern, id: u64, surface: StageSurface) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.set_split_surface(surface);
+	}
+	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+	sync_to_ea(app, id, ea, false);
+}
+
+/// Applies a named stage [`LayoutPreset`].
+pub fn apply_layout_preset(app: &mut Tern, id: u64, preset: LayoutPreset) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.apply_preset(preset);
+	}
+	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
+	sync_to_ea(app, id, ea, true);
+}
+
+/// Toggles horizontal (left/right) vs vertical (top/bottom) split orientation.
+pub fn toggle_split_vertical(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		if !b.split_open {
+			b.split_open = true;
+		}
+		b.toggle_split_vertical();
+	}
+	app.render();
+}
+
+/// Cycles the left navigator sidebar through `Full -> Rail -> Hidden -> Full`.
+pub fn cycle_sidebar(app: &mut Tern, id: u64) {
+	if let Some(pane) = app.session.pane_mut(id)
+		&& let Some(b) = pane.disasm_mut()
+	{
+		b.cycle_sidebar();
+	}
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+	}
+	app.render();
+}
+
+/// Switches primary stage mode (e.g. `Space` toggles Linear ↔ Graph).
+pub fn set_mode(app: &mut Tern, id: u64, mode: PrimaryMode) {
+	set_primary_surface(app, id, StageSurface::from(mode));
 }
 
 /// Toggles Linear Disassembly ↔ CFG Graph Mode (`Space`).
@@ -1327,13 +2150,13 @@ pub fn toggle_graph_mode(app: &mut Tern, id: u64) {
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.map_or(PrimaryMode::Linear, |b| b.mode);
-	let next = if cur == PrimaryMode::Graph {
-		PrimaryMode::Linear
+		.map_or(StageSurface::Linear, |b| b.primary_surface);
+	let next = if matches!(cur, StageSurface::Graph | StageSurface::CallGraph) {
+		StageSurface::Linear
 	} else {
-		PrimaryMode::Graph
+		StageSurface::Graph
 	};
-	set_mode(app, id, next);
+	set_primary_surface(app, id, next);
 }
 
 /// Toggles the synchronized companion split (`◫`).
@@ -1342,19 +2165,20 @@ pub fn toggle_split(app: &mut Tern, id: u64) {
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.split_open = !b.split_open;
-		if b.split_open {
-			match b.mode {
-				PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
-				PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
-				PrimaryMode::Linear | PrimaryMode::Graph => {},
-			}
+		if b.split_open && b.primary_surface.same_widget(b.split_surface) {
+			let fallback = if matches!(b.primary_surface, StageSurface::Pseudo) {
+				StageSurface::Linear
+			} else {
+				StageSurface::Pseudo
+			};
+			b.set_split_surface(fallback);
 		}
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, false);
 }
 
-/// Swaps the left/right order of the primary and split companion panes.
+/// Swaps the primary and split companion panes.
 pub fn swap_panes(app: &mut Tern, id: u64) {
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
@@ -1364,16 +2188,12 @@ pub fn swap_panes(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Closes the companion split, leaving the single primary surface at 100%
-/// width.
+/// Closes the companion split, leaving the single primary surface at 100%.
 pub fn close_split(app: &mut Tern, id: u64) {
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.split_open = false;
-		if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
-			b.mode = PrimaryMode::Linear;
-		}
 	}
 	app.render();
 }
@@ -1384,21 +2204,23 @@ pub fn maximize_view(app: &mut Tern, id: u64, mode: PrimaryMode) {
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
 	{
-		b.mode = mode;
+		b.set_primary_surface(StageSurface::from(mode));
 		b.split_open = false;
 	}
 	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 	sync_to_ea(app, id, ea, true);
 }
 
-/// Target surface accepted by [`set_secondary_mode`] (accepts either a
-/// [`SplitCompanion`] or a [`PrimaryMode`]).
+/// Target surface accepted by [`set_secondary_mode`] (accepts a
+/// [`SplitCompanion`], [`PrimaryMode`], or [`StageSurface`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecondaryTarget {
 	/// Companion view (`Pseudo`, `Hex`, `CallGraph`).
 	Companion(SplitCompanion),
 	/// Primary view mode to show alongside the active view in split mode.
 	Mode(PrimaryMode),
+	/// Any arbitrary [`StageSurface`].
+	Surface(StageSurface),
 }
 
 impl From<SplitCompanion> for SecondaryTarget {
@@ -1413,50 +2235,21 @@ impl From<PrimaryMode> for SecondaryTarget {
 	}
 }
 
-/// Opens the companion split with `target` (`SplitCompanion` or `PrimaryMode`).
-pub fn set_secondary_mode(app: &mut Tern, id: u64, target: impl Into<SecondaryTarget>) {
-	let target = target.into();
-	if let Some(pane) = app.session.pane_mut(id)
-		&& let Some(b) = pane.disasm_mut()
-	{
-		b.split_open = true;
-		match target {
-			SecondaryTarget::Companion(SplitCompanion::CallGraph) => {
-				b.mode = PrimaryMode::Graph;
-				if matches!(b.split_companion, SplitCompanion::CallGraph) {
-					b.split_companion = SplitCompanion::Pseudo;
-				}
-			},
-			SecondaryTarget::Companion(companion) => {
-				b.split_companion = companion;
-				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
-					b.mode = PrimaryMode::Linear;
-				}
-			},
-			SecondaryTarget::Mode(PrimaryMode::Pseudo) => {
-				b.split_companion = SplitCompanion::Pseudo;
-				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
-					b.mode = PrimaryMode::Linear;
-				}
-			},
-			SecondaryTarget::Mode(PrimaryMode::Hex) => {
-				b.split_companion = SplitCompanion::Hex;
-				if matches!(b.mode, PrimaryMode::Pseudo | PrimaryMode::Hex) {
-					b.mode = PrimaryMode::Linear;
-				}
-			},
-			SecondaryTarget::Mode(mode @ (PrimaryMode::Linear | PrimaryMode::Graph)) => {
-				match b.mode {
-					PrimaryMode::Pseudo => b.split_companion = SplitCompanion::Pseudo,
-					PrimaryMode::Hex => b.split_companion = SplitCompanion::Hex,
-					PrimaryMode::Linear | PrimaryMode::Graph => {},
-				}
-				b.mode = mode;
-			},
-		}
+impl From<StageSurface> for SecondaryTarget {
+	fn from(value: StageSurface) -> Self {
+		Self::Surface(value)
 	}
-	let ea = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
-	sync_to_ea(app, id, ea, false);
+}
+
+/// Opens the companion split with `target` (`SplitCompanion`, `PrimaryMode`, or
+/// `StageSurface`).
+pub fn set_secondary_mode(app: &mut Tern, id: u64, target: impl Into<SecondaryTarget>) {
+	let surface = match target.into() {
+		SecondaryTarget::Companion(c) => StageSurface::from(c),
+		SecondaryTarget::Mode(m) => StageSurface::from(m),
+		SecondaryTarget::Surface(s) => s,
+	};
+	set_split_surface(app, id, surface);
 }
 
 /// Sets the companion split view kind (alias for [`set_secondary_mode`]).
@@ -1518,28 +2311,64 @@ pub fn clear_all_highlights(app: &mut Tern, id: u64) {
 	app.render();
 }
 
-/// Switches left sidebar navigator tab.
+/// Switches left sidebar navigator tab (expanding the sidebar if collapsed or
+/// hidden) and triggers lazy data loads for backend-backed tabs.
 pub fn set_side_tab(app: &mut Tern, id: u64, tab: SideTab) {
 	if let Some(pane) = app.session.pane_mut(id)
 		&& let Some(b) = pane.disasm_mut()
 	{
 		b.side_tab = tab;
 		b.side_collapsed = false;
+		b.side_hidden = false;
 	}
-	if let Some(view) = app.stage.disasm_mut(id) {
+	let need_fetch = app.stage.disasm_mut(id).map(|view| {
 		view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
+		let ready = view.phase == BackendPhase::Ready;
+		(
+			ready,
+			view.names.items.is_empty(),
+			view.problems.items.is_empty(),
+			view.type_libs.is_empty(),
+			view.signatures.is_empty(),
+			view.sidebar.sort,
+		)
+	});
+	if let Some((true, no_names, no_probs, no_tils, no_sigs, sort)) = need_fetch {
+		match tab {
+			SideTab::Names if no_names => {
+				submit_op(
+					app,
+					id,
+					DisasmOp::ListNames { offset: 0, limit: 500, filter: None, sort },
+					PendingKind::Names { filter_seq: 0 },
+				);
+			},
+			SideTab::Problems if no_probs => {
+				submit_op(
+					app,
+					id,
+					DisasmOp::ListProblems { offset: 0, limit: 500 },
+					PendingKind::Problems,
+				);
+			},
+			SideTab::Libs => {
+				if no_tils {
+					submit_op(app, id, DisasmOp::ListTypeLibs, PendingKind::TypeLibs);
+				}
+				if no_sigs {
+					submit_op(app, id, DisasmOp::ListSignatures, PendingKind::Signatures);
+				}
+			},
+			_ => {},
+		}
 	}
 	app.render();
 }
 
-/// Toggles left navigator sidebar collapse (`[`).
+/// Cycles left navigator sidebar visibility (`[`: Full -> Rail -> Hidden ->
+/// Full).
 pub fn toggle_sidebar(app: &mut Tern, id: u64) {
-	if let Some(pane) = app.session.pane_mut(id)
-		&& let Some(b) = pane.disasm_mut()
-	{
-		b.side_collapsed = !b.side_collapsed;
-	}
-	app.render();
+	cycle_sidebar(app, id);
 }
 
 /// Toggles right EA inspector sheet (`]`).
@@ -1705,6 +2534,343 @@ pub fn open_raw_file(app: &mut Tern, id: u64) {
 pub fn focused(app: &Tern) -> Option<u64> {
 	let id = app.session.focus_id()?;
 	app.session.pane(id)?.disasm().map(|_| id)
+}
+
+/// Whether keyboard focus is currently inside a text input or editable field.
+fn input_focused(app: &Tern) -> bool {
+	app.ui.focused().is_some_and(|f| {
+		app.ui
+			.closest(f, "input,textarea,[contenteditable]")
+			.is_some()
+	})
+}
+
+/// Returns a sensible default output path for `ExportFile` based on the open
+/// binary path and `kind`.
+pub fn default_export_path(app: &Tern, id: u64, kind: ExportKind) -> String {
+	let ext = match kind {
+		ExportKind::Asm => "asm",
+		ExportKind::Lst => "lst",
+		ExportKind::C => "c",
+		ExportKind::Header => "h",
+		ExportKind::Map => "map",
+		ExportKind::PatchedExe => "patched",
+	};
+	app.stage
+		.disasm(id)
+		.map_or_else(|| format!("output.{ext}"), |v| format!("{}.{ext}", v.path.display()))
+}
+
+/// Opens the modal corresponding to a modal-based [`DisasmChord`], returning
+/// `true` if `chord` opened a modal.
+pub fn open_modal_for_chord(app: &mut Tern, id: u64, chord: DisasmChord) -> bool {
+	let (ea, func_ea, op_index, calc_expr, sel_lvar) =
+		app.stage
+			.disasm(id)
+			.map_or((0, None, 0, String::new(), None), |v| {
+				(
+					v.cursor_ea,
+					v.current_func_ea,
+					u32::from(v.hovered_op_index.unwrap_or(0)),
+					v.calc_expr.clone(),
+					v.selected_lvar.clone(),
+				)
+			});
+	match chord {
+		DisasmChord::Jump => {
+			open_modal(app, id, ActiveModal::Jump { query: String::new(), selected: 0 });
+		},
+		DisasmChord::XrefsTo => open_xrefs_modal(app, id, ea, false),
+		DisasmChord::XrefsFrom => open_xrefs_modal(app, id, ea, true),
+		DisasmChord::SearchText => open_search_modal(app, id, SearchKind::Text),
+		DisasmChord::SearchBytes => open_search_modal(app, id, SearchKind::Bytes),
+		DisasmChord::SearchImmediate => open_search_modal(app, id, SearchKind::Immediate),
+		DisasmChord::Calculator => {
+			open_modal(app, id, ActiveModal::Calculator { expr: calc_expr });
+		},
+		DisasmChord::JumpBookmark => {
+			open_modal(app, id, ActiveModal::JumpBookmark { query: String::new(), selected: 0 });
+		},
+		DisasmChord::Rename => open_rename_modal(app, id, ea),
+		DisasmChord::SetType => open_set_type_modal(app, id, ea),
+		DisasmChord::Comment => open_comment_modal(app, id, ea, "regular"),
+		DisasmChord::RepeatableComment => open_comment_modal(app, id, ea, "repeatable"),
+		DisasmChord::AnteriorComment => open_comment_modal(app, id, ea, "anterior"),
+		DisasmChord::PosteriorComment => open_comment_modal(app, id, ea, "posterior"),
+		DisasmChord::MakeArray => {
+			open_modal(app, id, ActiveModal::MakeArray { ea, count_str: String::from("16") });
+		},
+		DisasmChord::EditFunction => open_edit_function_modal(app, id, func_ea.unwrap_or(ea)),
+		DisasmChord::DeclareStructVar => {
+			open_modal(app, id, ActiveModal::DeclareStruct { ea, query: String::new(), selected: 0 });
+		},
+		DisasmChord::OpStructOffset => {
+			open_modal(app, id, ActiveModal::StructOffset {
+				ea,
+				op_index,
+				query: String::new(),
+				selected: 0,
+				delta: 0,
+			});
+		},
+		DisasmChord::OpEnum => {
+			open_modal(app, id, ActiveModal::EnumPicker {
+				ea,
+				op_index,
+				query: String::new(),
+				selected: 0,
+			});
+		},
+		DisasmChord::MapLvar => {
+			let fea = func_ea.unwrap_or(ea);
+			let src_name = sel_lvar
+				.or_else(|| {
+					app.stage
+						.disasm(id)
+						.and_then(|v| v.pseudo.func.as_ref())
+						.and_then(|f| f.lvars.first().map(|lv| lv.name.clone()))
+				})
+				.unwrap_or_default();
+			open_modal(app, id, ActiveModal::MapLvar { func_ea: fea, src_name, selected: 0 });
+		},
+		DisasmChord::PatchBytes => {
+			open_modal(app, id, ActiveModal::PatchBytes { ea, hex_input: String::new() });
+		},
+		DisasmChord::Assemble => {
+			open_modal(app, id, ActiveModal::Assemble { ea, text: String::new() });
+		},
+		DisasmChord::RebaseProgram => {
+			open_modal(app, id, ActiveModal::RebaseProgram { delta_hex: String::from("0x0") });
+		},
+		DisasmChord::LoadHeader => {
+			open_modal(app, id, ActiveModal::LoadHeader { path: String::new() });
+		},
+		DisasmChord::ExportFile => {
+			let path = default_export_path(app, id, ExportKind::C);
+			open_modal(app, id, ActiveModal::ExportFile { kind: ExportKind::C, path });
+		},
+		DisasmChord::RunScript => {
+			open_modal(app, id, ActiveModal::RunScript { path: String::new() });
+		},
+		_ => return false,
+	}
+	true
+}
+
+/// Whether `chord` applies to the currently focused disassembler block (called
+/// by `view::keys` before global keymap dispatch).
+pub fn applies(app: &Tern, chord: DisasmChord) -> bool {
+	let Some(id) = focused(app) else {
+		return false;
+	};
+	let Some(view) = app.stage.disasm(id) else {
+		return false;
+	};
+	if !matches!(view.modal, ActiveModal::None) {
+		return false;
+	}
+	if input_focused(app)
+		&& !matches!(chord, DisasmChord::Save | DisasmChord::SearchText | DisasmChord::ToggleRepl)
+	{
+		return false;
+	}
+	match chord {
+		DisasmChord::Back => !view.nav_back.is_empty(),
+		DisasmChord::Forward => !view.nav_forward.is_empty(),
+		_ => true,
+	}
+}
+
+/// Executes a [`DisasmChord`] in the focused disassembler block (from keymap
+/// dispatch or the Command Palette).
+pub fn run_chord(app: &mut Tern, chord: DisasmChord) {
+	let Some(id) = focused(app) else {
+		return;
+	};
+	run_chord_in(app, id, chord);
+}
+
+/// Executes a [`DisasmChord`] on disassembler block `id`.
+pub fn run_chord_in(app: &mut Tern, id: u64, chord: DisasmChord) {
+	if open_modal_for_chord(app, id, chord) {
+		return;
+	}
+
+	let (ea, func_ea, entry_ea, backward, item_size) =
+		app.stage.disasm(id).map_or((0, None, 0, false, 1), |v| {
+			let sz = v
+				.linear
+				.row(v.linear.selected_row)
+				.filter(|r| r.ea == v.cursor_ea && r.size > 0)
+				.map_or(1, |r| r.size);
+			(v.cursor_ea, v.current_func_ea, v.meta.entry_ea, v.search_backward, sz)
+		});
+
+	match chord {
+		// Navigation
+		DisasmChord::Back => {
+			nav_back(app, id);
+		},
+		DisasmChord::Forward => {
+			nav_forward(app, id);
+		},
+		DisasmChord::XrefsTree => open_xrefs_tree(app, id, ea, "to"),
+		DisasmChord::CallGraph => {
+			let target = func_ea.unwrap_or(ea);
+			set_primary_surface(app, id, StageSurface::CallGraph);
+			if target != 0 {
+				request_call_graph(app, id, target, 2, "both");
+			}
+		},
+		DisasmChord::EntryPoint => {
+			if entry_ea != 0 {
+				jump_to(app, id, entry_ea);
+			}
+		},
+		DisasmChord::FindNext => repeat_last_search(app, id, backward),
+		DisasmChord::FindNextCode => find_next(app, id, FindNextKind::Code, backward),
+		DisasmChord::FindNextData => find_next(app, id, FindNextKind::Data, backward),
+		DisasmChord::FindNextUnexplored => find_next(app, id, FindNextKind::Unexplored, backward),
+		DisasmChord::Bookmark => toggle_bookmark(app, id, ea),
+
+		// Editing & Definition
+		DisasmChord::MakeCode => {
+			submit_op(app, id, DisasmOp::MakeCode { ea }, PendingKind::Mutation);
+		},
+		DisasmChord::MakeData => make_data_cycle(app, id, ea),
+		DisasmChord::MakeString => {
+			submit_op(app, id, DisasmOp::MakeString { ea }, PendingKind::Mutation);
+		},
+		DisasmChord::MakeFunction => {
+			submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
+		},
+		DisasmChord::DeleteFunction => {
+			submit_op(
+				app,
+				id,
+				DisasmOp::DeleteFunction { ea: func_ea.unwrap_or(ea) },
+				PendingKind::Mutation,
+			);
+		},
+		DisasmChord::Undefine => {
+			submit_op(app, id, DisasmOp::Undefine { ea }, PendingKind::Mutation);
+		},
+		DisasmChord::StackFrame => open_stack_frame(app, id),
+		DisasmChord::OpHex => set_operand_repr(app, id, ea, OperandRepr::Hex),
+		DisasmChord::OpDecimal => set_operand_repr(app, id, ea, OperandRepr::Decimal),
+		DisasmChord::OpBinary => set_operand_repr(app, id, ea, OperandRepr::Binary),
+		DisasmChord::OpChar => set_operand_repr(app, id, ea, OperandRepr::Char),
+		DisasmChord::OpOffset => set_operand_repr(app, id, ea, OperandRepr::Offset),
+		DisasmChord::OpStackVar => set_operand_repr(app, id, ea, OperandRepr::StackVar),
+		DisasmChord::OpNegate => set_operand_repr(app, id, ea, OperandRepr::Negate),
+		DisasmChord::OpInvert => set_operand_repr(app, id, ea, OperandRepr::Invert),
+
+		// Decompiler
+		DisasmChord::Decompile => {
+			let already_pseudo = app
+				.session
+				.pane(id)
+				.and_then(Pane::disasm)
+				.is_some_and(|b| b.split_open && b.split_surface == StageSurface::Pseudo);
+			if already_pseudo {
+				toggle_split(app, id);
+			} else {
+				set_split_surface(app, id, StageSurface::Pseudo);
+				request_decompile_current(app, id, false);
+			}
+		},
+		DisasmChord::ToggleHideCasts => toggle_hide_casts(app, id),
+		DisasmChord::ResetDecompiler => {
+			let fea = func_ea.unwrap_or(ea);
+			if fea != 0 {
+				submit_op(app, id, DisasmOp::ResetDecompiler { func_ea: fea }, PendingKind::Mutation);
+				request_decompile_current(app, id, true);
+			}
+		},
+		DisasmChord::CopyPseudoComments => {
+			let fea = func_ea.unwrap_or(ea);
+			if fea != 0 {
+				submit_op(
+					app,
+					id,
+					DisasmOp::CopyPseudoComments { func_ea: fea },
+					PendingKind::Mutation,
+				);
+			}
+		},
+
+		// Patching & Analysis
+		DisasmChord::RevertPatch => {
+			submit_op(app, id, DisasmOp::RevertPatch { ea, size: item_size }, PendingKind::Mutation);
+		},
+		DisasmChord::PatchedBytes => toggle_drawer(app, id, Some(DrawerTab::Patches)),
+		DisasmChord::Reanalyze => {
+			submit_op(
+				app,
+				id,
+				DisasmOp::Reanalyze { start_ea: None, end_ea: None },
+				PendingKind::Mutation,
+			);
+		},
+		DisasmChord::Save => save_db(app, id),
+		DisasmChord::Undo => undo(app, id),
+		DisasmChord::Redo => redo(app, id),
+
+		// View & Layout
+		DisasmChord::ToggleGraph => toggle_graph_mode(app, id),
+		DisasmChord::ToggleSplit => toggle_split(app, id),
+		DisasmChord::ToggleSplitDirection => toggle_split_vertical(app, id),
+		DisasmChord::SwapPanes => swap_panes(app, id),
+		DisasmChord::ToggleSidebar => toggle_sidebar(app, id),
+		DisasmChord::ToggleInspector => toggle_inspector(app, id),
+		DisasmChord::ToggleRepl => toggle_drawer(app, id, Some(DrawerTab::Repl)),
+		DisasmChord::ShowLinear => set_primary_surface(app, id, StageSurface::Linear),
+		DisasmChord::ShowGraph => set_primary_surface(app, id, StageSurface::Graph),
+		DisasmChord::ShowPseudo => set_primary_surface(app, id, StageSurface::Pseudo),
+		DisasmChord::ShowHex => set_primary_surface(app, id, StageSurface::Hex),
+		DisasmChord::OpenNames => set_side_tab(app, id, SideTab::Names),
+		DisasmChord::OpenStrings => set_side_tab(app, id, SideTab::Strings),
+		DisasmChord::OpenTypes => set_side_tab(app, id, SideTab::Types),
+		DisasmChord::OpenSegments => set_side_tab(app, id, SideTab::Segments),
+		DisasmChord::OpenProblems => set_side_tab(app, id, SideTab::Problems),
+
+		// Modal chords are handled above in `open_modal_for_chord`.
+		DisasmChord::Jump
+		| DisasmChord::XrefsTo
+		| DisasmChord::XrefsFrom
+		| DisasmChord::SearchText
+		| DisasmChord::SearchBytes
+		| DisasmChord::SearchImmediate
+		| DisasmChord::Calculator
+		| DisasmChord::JumpBookmark
+		| DisasmChord::Rename
+		| DisasmChord::SetType
+		| DisasmChord::Comment
+		| DisasmChord::RepeatableComment
+		| DisasmChord::AnteriorComment
+		| DisasmChord::PosteriorComment
+		| DisasmChord::MakeArray
+		| DisasmChord::EditFunction
+		| DisasmChord::DeclareStructVar
+		| DisasmChord::OpStructOffset
+		| DisasmChord::OpEnum
+		| DisasmChord::MapLvar
+		| DisasmChord::PatchBytes
+		| DisasmChord::Assemble
+		| DisasmChord::RebaseProgram
+		| DisasmChord::LoadHeader
+		| DisasmChord::ExportFile
+		| DisasmChord::RunScript => {},
+	}
+}
+
+/// The chords the Command Palette lists while a disassembler block has focus.
+pub fn palette_chords(app: &Tern) -> Vec<DisasmChord> {
+	if focused(app).is_some() {
+		DisasmChord::all()
+	} else {
+		Vec::new()
+	}
 }
 
 /// Focuses the block's sidebar filter (called by `⌘F` fallback when not handled

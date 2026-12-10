@@ -23,6 +23,7 @@ import queue
 import re
 import signal
 import socket
+import struct
 import sys
 import threading
 import time
@@ -96,6 +97,12 @@ _LINEAR_CACHE = None
 # Patched bytes tracked in-session: ea -> (original_byte, patched_byte).
 _PATCHED_BYTES = {}
 
+# Fallback in-memory item colors when Ghidra property map is unavailable: ea -> 0xRRGGBB.
+_ITEM_COLORS = {}
+
+# Loaded external GDT type library names in this session.
+_LOADED_TYPE_LIBS = set()
+
 # Row kind tags stored compactly in the linear index.
 _ROW_SEG_HEADER = 0
 _ROW_FUNC_HEADER = 1
@@ -167,6 +174,14 @@ def _init_java():
     global ClangTypeToken, ClangFieldToken, ClangCommentToken, ClangLabelToken
     global ClangOpToken, ClangSyntaxToken, ClangBreak, DecompilerUtils
     global CParser, ClearCmd, ClearOptions, DemanglerUtil, Application
+    global UnicodeDataType, Unicode32DataType, PascalString255DataType
+    global PascalStringDataType, PascalUnicodeDataType
+    global TerminatedStringDataType, TerminatedUnicodeDataType, TerminatedUnicode32DataType
+    global FloatDataType, DoubleDataType, AlignmentDataType
+    global UnsignedInteger16DataType, Undefined16DataType
+    global Assemblers, DeleteFunctionCmd, LocalVariableImpl, VariableStorage
+    global CallDepthChangeInfo, FileDataTypeManager, JavaFile
+    global OriginalFileExporter, BinaryExporter
     if _JAVA_READY:
         return
     ConsoleTaskMonitor = _jclass_opt("ghidra.util.task.ConsoleTaskMonitor")
@@ -228,6 +243,28 @@ def _init_java():
     ClearOptions = _jclass_opt("ghidra.app.plugin.core.clear.ClearOptions")
     DemanglerUtil = _jclass_opt("ghidra.app.util.demangler.DemanglerUtil")
     Application = _jclass_opt("ghidra.framework.Application")
+    UnicodeDataType = _jclass_opt("ghidra.program.model.data.UnicodeDataType")
+    Unicode32DataType = _jclass_opt("ghidra.program.model.data.Unicode32DataType")
+    PascalString255DataType = _jclass_opt("ghidra.program.model.data.PascalString255DataType")
+    PascalStringDataType = _jclass_opt("ghidra.program.model.data.PascalStringDataType")
+    PascalUnicodeDataType = _jclass_opt("ghidra.program.model.data.PascalUnicodeDataType")
+    TerminatedStringDataType = _jclass_opt("ghidra.program.model.data.TerminatedStringDataType")
+    TerminatedUnicodeDataType = _jclass_opt("ghidra.program.model.data.TerminatedUnicodeDataType")
+    TerminatedUnicode32DataType = _jclass_opt("ghidra.program.model.data.TerminatedUnicode32DataType")
+    FloatDataType = _jclass_opt("ghidra.program.model.data.FloatDataType")
+    DoubleDataType = _jclass_opt("ghidra.program.model.data.DoubleDataType")
+    AlignmentDataType = _jclass_opt("ghidra.program.model.data.AlignmentDataType")
+    UnsignedInteger16DataType = _jclass_opt("ghidra.program.model.data.UnsignedInteger16DataType")
+    Undefined16DataType = _jclass_opt("ghidra.program.model.data.Undefined16DataType")
+    Assemblers = _jclass_opt("ghidra.app.plugin.assembler.Assemblers")
+    DeleteFunctionCmd = _jclass_opt("ghidra.app.cmd.function.DeleteFunctionCmd")
+    LocalVariableImpl = _jclass_opt("ghidra.program.model.listing.LocalVariableImpl")
+    VariableStorage = _jclass_opt("ghidra.program.model.listing.VariableStorage")
+    CallDepthChangeInfo = _jclass_opt("ghidra.program.model.listing.CallDepthChangeInfo")
+    FileDataTypeManager = _jclass_opt("ghidra.program.model.data.FileDataTypeManager")
+    JavaFile = _jclass_opt("java.io.File")
+    OriginalFileExporter = _jclass_opt("ghidra.app.util.exporter.OriginalFileExporter")
+    BinaryExporter = _jclass_opt("ghidra.app.util.exporter.BinaryExporter")
 
     if ConsoleTaskMonitor is not None:
         MONITOR = ConsoleTaskMonitor()
@@ -756,13 +793,54 @@ _HELPERS = (
 # ---------------------------------------------------------------------------
 
 
-def _tok(text, kind="plain", target=None, ident=None):
+def _tok(text, kind="plain", target=None, ident=None, op_index=None, lvar_name=None):
     t = {"text": _strip_ctrl(text), "kind": kind}
     if target is not None:
         t["target"] = int(target)
     if ident is not None:
         t["ident"] = str(ident)
+    if op_index is not None:
+        t["op_index"] = int(op_index)
+    if lvar_name is not None:
+        t["lvar_name"] = str(lvar_name)
     return t
+
+
+def _get_item_color(addr):
+    """Return optional 0xRRGGBB user color attached to `addr`."""
+    program = _program()
+    ea = _addr_ea(addr)
+    try:
+        pm = program.getUsrPropertyManager()
+        if pm is not None:
+            cmap = pm.getIntPropertyMap("Colors")
+            if cmap is not None and cmap.hasProperty(addr):
+                return int(cmap.getInt(addr)) & 0xFFFFFF
+    except Exception:
+        pass
+    return _ITEM_COLORS.get(ea)
+
+
+def _set_item_color_in_tx(program, addr, rgb):
+    """Set or clear the 0xRRGGBB color at `addr` inside an active transaction."""
+    ea = _addr_ea(addr)
+    try:
+        pm = program.getUsrPropertyManager()
+        if pm is not None:
+            cmap = pm.getIntPropertyMap("Colors")
+            if rgb is None:
+                if cmap is not None:
+                    cmap.remove(addr)
+            else:
+                if cmap is None:
+                    cmap = pm.createIntPropertyMap("Colors")
+                cmap.add(addr, int(rgb) & 0xFFFFFF)
+    except Exception:
+        pass
+    if rgb is None:
+        _ITEM_COLORS.pop(ea, None)
+    else:
+        _ITEM_COLORS[ea] = int(rgb) & 0xFFFFFF
 
 
 def _read_bytes_safe(address, count):
@@ -963,6 +1041,7 @@ def _format_instruction_line(ins, row_idx, seg_name):
         for i in range(num_ops):
             if i > 0:
                 tokens.append(_tok(", ", "punctuation"))
+            op_start = len(tokens)
             op_refs = list(ins.getOperandReferences(i))
             try:
                 rep_list = CodeUnitFormat.DEFAULT.getOperandRepresentationList(ins, i)
@@ -979,6 +1058,8 @@ def _format_instruction_line(ins, row_idx, seg_name):
             else:
                 op_str = str(ins.getDefaultOperandRepresentation(i))
                 _tokenize_asm_text(op_str, op_refs, tokens)
+            for tok in tokens[op_start:]:
+                tok["op_index"] = i
 
     # Determine intra-function or direct jump branch target
     branch_to = None
@@ -1013,6 +1094,7 @@ def _format_instruction_line(ins, row_idx, seg_name):
         "is_cond": is_cond,
         "is_call": is_call,
         "patched": patched,
+        "color": _get_item_color(addr),
     }
 
 
@@ -1069,6 +1151,7 @@ def _format_data_line(data, row_idx, seg_name):
         "is_cond": False,
         "is_call": False,
         "patched": patched,
+        "color": _get_item_color(addr),
     }
 
 
@@ -1588,6 +1671,23 @@ def _binary_meta():
         for _ in _iter(ext_mgr.getExternalLocations(lib))
     )
     type_count = len(_collect_local_types())
+    names_count = sum(
+        1 for sym in _iter(program.getSymbolTable().getAllSymbols(True))
+        if sym.getAddress() is not None and sym.getAddress().getAddressSpace().isMemorySpace()
+    )
+    problems_count = 0
+    try:
+        bm = program.getBookmarkManager()
+        for btype in ("Error", "Warning"):
+            for bk in _iter(bm.getBookmarksIterator(btype)):
+                a = bk.getAddress()
+                if a is not None and a.getAddressSpace().isMemorySpace():
+                    problems_count += 1
+    except Exception:
+        pass
+
+    can_decomp = _can_decompile()
+    il_levels = ["pseudocode", "pcode"] if can_decomp else ["pcode"]
 
     sha = str(program.getExecutableSHA256() or "").strip() or _BINARY_SHA256
     return {
@@ -1606,12 +1706,20 @@ def _binary_meta():
         "sha256": sha,
         "fat": None,
         "capabilities": {
-            "decompiler": _can_decompile(),
-            "il_levels": ["pseudocode"],
+            "decompiler": can_decomp,
+            "il_levels": il_levels,
             "undo": True,
             "patch_bytes": True,
             "edit_types": True,
             "python_repl": True,
+            "microcode": True,
+            "assemble": True,
+            "stack_frames": True,
+            "segment_edit": True,
+            "lvar_mapping": False,
+            "type_libs": True,
+            "signatures": False,
+            "export_files": True,
         },
         "counts": {
             "functions": func_count,
@@ -1620,6 +1728,8 @@ def _binary_meta():
             "imports": imp_count,
             "exports": len(entries),
             "segments": len(blocks),
+            "names": names_count,
+            "problems": problems_count,
         },
     }
 
@@ -1706,6 +1816,8 @@ def _rpc_open(params):
 
     FLAT = FlatProgramAPI(PROGRAM)
     _PATCHED_BYTES.clear()
+    _ITEM_COLORS.clear()
+    _LOADED_TYPE_LIBS.clear()
     _invalidate_caches()
 
     NS.clear()
@@ -2057,13 +2169,13 @@ def _rpc_call_graph(params):
 
 
 def _classify_clang_token(tok, text):
-    """Map a Ghidra ClangToken to (TokenKind, target_ea, ident)."""
+    """Map a Ghidra ClangToken to (TokenKind, target_ea, ident, lvar_name)."""
     program = _program()
     target = None
     ident = None
 
     if ClangCommentToken is not None and isinstance(tok, ClangCommentToken):
-        return "comment", None, None
+        return "comment", None, None, None
 
     if ClangFuncNameToken is not None and isinstance(tok, ClangFuncNameToken):
         pcode_op = None
@@ -2083,24 +2195,25 @@ def _classify_clang_token(tok, text):
                     target = _addr_ea(sym.getAddress())
                     break
         is_imp = target is not None and _is_import_address(_address(target))
-        return ("import" if is_imp else "symbol"), target, f"func:{text}"
+        return ("import" if is_imp else "symbol"), target, f"func:{text}", None
 
     if ClangTypeToken is not None and isinstance(tok, ClangTypeToken):
-        return "type_name", None, f"type:{text}"
+        return "type_name", None, f"type:{text}", None
 
     if ClangFieldToken is not None and isinstance(tok, ClangFieldToken):
-        return "field", None, f"field:{text}"
+        return "field", None, f"field:{text}", None
 
     if ClangLabelToken is not None and isinstance(tok, ClangLabelToken):
         a = tok.getMinAddress()
         if a is not None and a.getAddressSpace().isMemorySpace():
             target = _addr_ea(a)
-        return "label", target, f"sym:{text}"
+        return "label", target, f"sym:{text}", None
 
     if ClangVariableToken is not None and isinstance(tok, ClangVariableToken):
         # Check whether this variable token is actually a string/number constant or global symbol.
         if (text.startswith('"') and text.endswith('"')) or (text.startswith("'") and text.endswith("'")):
-            return "string_lit", None, None
+            return "string_lit", None, None, None
+        lvar_name = text
         try:
             hv = tok.getHighVariable()
             if hv is not None:
@@ -2111,56 +2224,59 @@ def _classify_clang_token(tok, text):
                         a = storage.getMinAddress()
                         if a.getAddressSpace().isMemorySpace():
                             target = _addr_ea(a)
-                    return "symbol", target, f"sym:{text}"
+                    return "symbol", target, f"sym:{text}", None
+                hv_name = str(hv.getName() or "").strip()
+                if hv_name:
+                    lvar_name = hv_name
         except Exception:
             pass
         if text.startswith("0x") or text.startswith("-0x") or text.lstrip("-").isdigit():
-            return "immediate", None, None
-        return "variable", None, f"lvar:{text}"
+            return "immediate", None, None, None
+        return "variable", None, f"lvar:{lvar_name}", lvar_name
 
     if ClangOpToken is not None and isinstance(tok, ClangOpToken):
-        return "punctuation", None, None
+        return "punctuation", None, None, None
 
     # ClangSyntaxToken or generic ClangToken
     try:
         stype = int(tok.getSyntaxType())
         if ClangToken is not None:
             if stype == int(ClangToken.KEYWORD_COLOR):
-                return "keyword", None, None
+                return "keyword", None, None, None
             if stype == int(ClangToken.COMMENT_COLOR):
-                return "comment", None, None
+                return "comment", None, None, None
             if stype == int(ClangToken.TYPE_COLOR):
-                return "type_name", None, f"type:{text}"
+                return "type_name", None, f"type:{text}", None
             if stype == int(ClangToken.FUNCTION_COLOR):
-                return "symbol", None, f"func:{text}"
+                return "symbol", None, f"func:{text}", None
             if stype == int(ClangToken.VARIABLE_COLOR) or stype == int(ClangToken.PARAMETER_COLOR):
-                return "variable", None, f"lvar:{text}"
+                return "variable", None, f"lvar:{text}", text
             if stype == int(ClangToken.GLOBAL_COLOR):
-                return "symbol", None, f"sym:{text}"
+                return "symbol", None, f"sym:{text}", None
             if stype == int(ClangToken.CONST_COLOR):
                 if text.startswith('"') or text.startswith("'"):
-                    return "string_lit", None, None
-                return "immediate", None, None
+                    return "string_lit", None, None, None
+                return "immediate", None, None, None
     except Exception:
         pass
 
     stripped = text.strip()
     if not stripped:
-        return "plain", None, None
+        return "plain", None, None, None
     if stripped in _C_KEYWORDS:
-        return "keyword", None, None
+        return "keyword", None, None, None
     if stripped in _C_TYPE_WORDS:
-        return "type_name", None, f"type:{stripped}"
+        return "type_name", None, f"type:{stripped}", None
     if stripped.startswith('"') or stripped.startswith("'"):
-        return "string_lit", None, None
+        return "string_lit", None, None, None
     if stripped.startswith("0x") or stripped.startswith("-0x") or stripped.isdigit():
-        return "immediate", None, None
+        return "immediate", None, None, None
     if all(ch in "[](){};,+-*/%&|^!~=<>?:." for ch in stripped):
-        return "punctuation", None, None
-    return "plain", None, None
+        return "punctuation", None, None, None
+    return "plain", None, None, None
 
 
-def _tokenize_c_line(raw):
+def _tokenize_c_line(raw, lvar_names=None):
     """Fallback C syntax tokenizer when Ghidra ClangToken markup is unavailable."""
     cleaned = _strip_ctrl(raw)
     if not cleaned:
@@ -2213,6 +2329,8 @@ def _tokenize_c_line(raw):
                 out.append(_tok(part, "keyword"))
             elif part in _C_TYPE_WORDS:
                 out.append(_tok(part, "type_name", ident=f"type:{part}"))
+            elif lvar_names and part in lvar_names:
+                out.append(_tok(part, "variable", ident=f"lvar:{part}", lvar_name=part))
             else:
                 out.append(_tok(part, "plain"))
             after_member = False
@@ -2243,13 +2361,23 @@ def _walk_clang_lines_fallback(markup):
     return lines
 
 
-def _extract_lvars(high_func):
+def _extract_lvars(high_func, f=None):
     lvars = []
     if high_func is None:
         return lvars
     lsm = high_func.getLocalSymbolMap()
     if lsm is None:
         return lvars
+
+    # Map DB variables by name for comment / user-defined metadata enrichment.
+    db_vars_by_name = {}
+    if f is not None:
+        try:
+            for v in f.getAllVariables():
+                db_vars_by_name[str(v.getName())] = v
+        except Exception:
+            pass
+
     for sym in _iter(lsm.getSymbols()):
         name = str(sym.getName())
         dt = sym.getDataType()
@@ -2264,14 +2392,322 @@ def _extract_lvars(high_func):
                     stack_off = int(storage.getStackOffset())
             except Exception:
                 pass
+        cmt = None
+        is_user_name = False
+        is_user_type = False
+        try:
+            is_user_name = bool(sym.isNameLocked())
+        except Exception:
+            pass
+        try:
+            is_user_type = bool(sym.isTypeLocked())
+        except Exception:
+            pass
+        db_var = db_vars_by_name.get(name)
+        if db_var is not None:
+            try:
+                raw_cmt = db_var.getComment()
+                if raw_cmt:
+                    cmt = str(raw_cmt)
+            except Exception:
+                pass
+            try:
+                if db_var.getSource() == SourceType.USER_DEFINED:
+                    is_user_name = True
+            except Exception:
+                pass
         lvars.append({
             "name": name,
             "ty": ty,
             "location": location,
             "is_arg": is_arg,
             "stack_off": stack_off,
+            "comment": cmt,
+            "mapped_to": None,
+            "is_user_name": is_user_name,
+            "is_user_type": is_user_type,
         })
     return lvars
+
+
+_CAST_QUALIFIERS = frozenset({
+    "*", "const", "volatile", "struct", "union", "enum",
+    "signed", "unsigned", "long", "short", "restrict",
+})
+_CAST_PREFIX_ALLOW = frozenset({
+    "=", "(", "[", ",", "?", ":", "+", "-", "*", "/", "%", "&", "|", "^",
+    "!", "~", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "<<", ">>",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+    "return", "case",
+})
+_CAST_SUFFIX_FORBID = frozenset({";", ")", ",", "{", "}", "]", ":"})
+
+
+def _strip_casts_from_line_items(items):
+    """Strip simple C type casts `(Type *)` from a list of `(token_dict, ea_opt)` pairs."""
+    n = len(items)
+    out = []
+    i = 0
+    while i < n:
+        tok, _ = items[i]
+        if tok["text"] == "(":
+            # Verify preceding non-whitespace token permits a cast expression.
+            prev_tok = None
+            for prev, _ in reversed(out):
+                if prev["text"].strip():
+                    prev_tok = prev
+                    break
+            can_precede = (
+                prev_tok is None
+                or prev_tok["text"].strip() in _CAST_PREFIX_ALLOW
+            )
+            if can_precede:
+                j = i + 1
+                has_type = False
+                valid_cast = True
+                while j < n and items[j][0]["text"] != ")":
+                    inner = items[j][0]
+                    t = inner["text"].strip()
+                    if not t:
+                        j += 1
+                        continue
+                    if inner["kind"] == "type_name" or t in _C_TYPE_WORDS:
+                        has_type = True
+                    elif t in _CAST_QUALIFIERS or all(c == "*" for c in t):
+                        pass
+                    else:
+                        valid_cast = False
+                        break
+                    j += 1
+                if valid_cast and has_type and j < n and items[j][0]["text"] == ")":
+                    # Verify a cast operand follows the closing parenthesis.
+                    k = j + 1
+                    while k < n and not items[k][0]["text"].strip():
+                        k += 1
+                    if k < n and items[k][0]["text"].strip() not in _CAST_SUFFIX_FORBID:
+                        i = j + 1
+                        # Consume one space immediately after the stripped cast.
+                        if i < n and items[i][0]["text"] == " ":
+                            i += 1
+                        continue
+        out.append(items[i])
+        i += 1
+    return out
+
+
+_DECL_NON_START = frozenset({
+    "if", "else", "for", "while", "do", "switch", "case", "default",
+    "return", "goto", "break", "continue", "{", "}",
+})
+
+
+def _is_c_decl_line(items):
+    """Heuristic check for a leading local variable declaration line inside a function body."""
+    non_ws = [t for t, _ in items if t["text"].strip()]
+    if len(non_ws) < 3:
+        return False
+    if non_ws[-1]["text"].strip() != ";":
+        return False
+    first = non_ws[0]
+    ftext = first["text"].strip()
+    if ftext in _DECL_NON_START or ftext.startswith("//") or ftext.startswith("/*"):
+        return False
+    full = "".join(t["text"] for t, _ in items)
+    if "=" in full:
+        return False
+    if first["kind"] == "type_name" or ftext in _C_TYPE_WORDS or ftext in (
+        "struct", "union", "enum", "const", "static", "volatile", "unsigned", "signed", "register"
+    ):
+        return True
+    return False
+
+
+def _collapse_decl_lines(raw_lines):
+    """Collapse leading local variable declarations after the opening `{` into a summary line."""
+    brace_idx = None
+    for idx, items in enumerate(raw_lines[:20]):
+        text = "".join(t["text"] for t, _ in items).strip()
+        if text == "{":
+            brace_idx = idx
+            break
+    if brace_idx is None:
+        return raw_lines
+    start = brace_idx + 1
+    end = start
+    while end < len(raw_lines) and _is_c_decl_line(raw_lines[end]):
+        end += 1
+    count = end - start
+    if count < 1:
+        return raw_lines
+    indent = "  "
+    if raw_lines[start] and raw_lines[start][0][0]["text"].isspace():
+        indent = raw_lines[start][0][0]["text"]
+    plural = "s" if count != 1 else ""
+    summary = [
+        (_tok(indent, "plain"), None),
+        (_tok(f"/* ... {count} local declaration{plural} collapsed */", "comment"), None),
+    ]
+    return raw_lines[:start] + [summary] + raw_lines[end:]
+
+
+def _finalize_pseudo_lines(raw_lines, options):
+    """Apply DecompileOptions and build `(lines_out, ea_map)` with exact column spans."""
+    if options.get("hide_casts"):
+        raw_lines = [_strip_casts_from_line_items(items) for items in raw_lines]
+    if options.get("collapse_decls"):
+        raw_lines = _collapse_decl_lines(raw_lines)
+
+    lines_out = []
+    ea_map = []
+    for line_idx, items in enumerate(raw_lines):
+        tokens = []
+        col = 0
+        line_ea = None
+        for tok, tea in items:
+            text = tok["text"]
+            tokens.append(tok)
+            if tea is not None:
+                if line_ea is None:
+                    line_ea = tea
+                ea_map.append({
+                    "ea": tea,
+                    "line": line_idx,
+                    "col_start": col,
+                    "col_end": col + len(text),
+                })
+            col += len(text)
+        lines_out.append({
+            "line": line_idx,
+            "ea": line_ea,
+            "tokens": tokens,
+        })
+    return lines_out, ea_map
+
+
+def _tokenize_varnode(vn):
+    if vn is None:
+        return []
+    program = _program()
+    addr = vn.getAddress()
+    sz = int(vn.getSize())
+    space = addr.getAddressSpace()
+    if vn.isRegister() or space.isRegisterSpace():
+        reg = program.getRegister(vn)
+        rname = str(reg.getName()) if reg is not None else f"reg_{_addr_ea(addr):x}:{sz}"
+        return [_tok(rname, "register", ident=f"reg:{rname.lower()}")]
+    if vn.isConstant() or space.isConstantSpace():
+        val = int(vn.getOffset()) & 0xFFFFFFFFFFFFFFFF
+        return [_tok(f"0x{val:x}:{sz}", "immediate")]
+    if vn.isUnique() or space.isUniqueSpace():
+        uname = f"u_{int(vn.getOffset()):x}:{sz}"
+        return [_tok(uname, "variable", ident=f"pcode:{uname}", lvar_name=uname)]
+    if space.isStackSpace():
+        off = int(addr.getOffset())
+        sname = f"stack[{off:+#x}]:{sz}"
+        return [_tok(sname, "variable", ident=f"stack:{off}")]
+    if space.isMemorySpace():
+        ea = _addr_ea(addr)
+        return [_symbol_token_for_addr(addr, f"ram:0x{ea:x}:{sz}")]
+    return [_tok(str(vn), "plain")]
+
+
+def _tokenize_pcode_op(op):
+    mnem = str(op.getMnemonic())
+    is_branch = mnem in ("BRANCH", "CBRANCH", "BRANCHIND", "CALL", "CALLIND", "CALLOTHER", "RETURN")
+    toks = [_tok("  ", "plain")]
+    out = op.getOutput()
+    if out is not None:
+        toks.extend(_tokenize_varnode(out))
+        toks.append(_tok(" = ", "punctuation"))
+    toks.append(_tok(mnem, "branch_mnemonic" if is_branch else "mnemonic"))
+    n_in = int(op.getNumInputs())
+    if n_in > 0:
+        toks.append(_tok(" ", "plain"))
+        for i in range(n_in):
+            if i > 0:
+                toks.append(_tok(", ", "punctuation"))
+            toks.extend(_tokenize_varnode(op.getInput(i)))
+    return toks
+
+
+def _decompile_pcode(f, il_level, no_cache=False):
+    program = _program()
+    func_ea = _addr_ea(f.getEntryPoint())
+    signature = str(f.getPrototypeString(False, False))
+    lines_out = []
+    ea_map = []
+    lvars = []
+    notice = None
+
+    high_func = None
+    if il_level != "raw_pcode":
+        decomp, _ = _ensure_decomp()
+        if decomp is not None:
+            try:
+                if no_cache and hasattr(decomp, "flushCache"):
+                    decomp.flushCache()
+                res = decomp.decompileFunction(f, 60, MONITOR)
+                if res.decompileCompleted():
+                    high_func = res.getHighFunction()
+                    df = res.getDecompiledFunction()
+                    if df is not None and df.getSignature():
+                        signature = str(df.getSignature()).strip()
+                    lvars = _extract_lvars(high_func, f)
+            except Exception:
+                high_func = None
+
+    if high_func is not None:
+        bbs = list(high_func.getBasicBlocks())
+        bbs.sort(key=lambda b: _addr_ea(b.getStart()))
+        for bb in bbs:
+            bstart = _addr_ea(bb.getStart())
+            lbl_tok = _tok(f"block_0x{bstart:x}:", "label", target=bstart, ident=f"sym:block_0x{bstart:x}")
+            line_idx = len(lines_out)
+            lines_out.append({"line": line_idx, "ea": bstart, "tokens": [lbl_tok]})
+            for op in _iter(bb.getIterator()):
+                op_ea = None
+                seq = op.getSeqnum()
+                if seq is not None:
+                    taddr = seq.getTarget()
+                    if taddr is not None and taddr.getAddressSpace().isMemorySpace():
+                        op_ea = _addr_ea(taddr)
+                toks = _tokenize_pcode_op(op)
+                line_idx = len(lines_out)
+                lines_out.append({"line": line_idx, "ea": op_ea, "tokens": toks})
+                if op_ea is not None:
+                    ea_map.append({
+                        "ea": op_ea,
+                        "line": line_idx,
+                        "col_start": 0,
+                        "col_end": sum(len(t["text"]) for t in toks),
+                    })
+    else:
+        notice = "Showing raw instruction P-Code"
+        for ins in _iter(program.getListing().getInstructions(f.getBody(), True)):
+            iea = _addr_ea(ins.getAddress())
+            hdr_tok = _tok(f"; 0x{iea:x}: {ins}", "comment")
+            lines_out.append({"line": len(lines_out), "ea": iea, "tokens": [hdr_tok]})
+            for op in ins.getPcode():
+                toks = _tokenize_pcode_op(op)
+                line_idx = len(lines_out)
+                lines_out.append({"line": line_idx, "ea": iea, "tokens": toks})
+                ea_map.append({
+                    "ea": iea,
+                    "line": line_idx,
+                    "col_start": 0,
+                    "col_end": sum(len(t["text"]) for t in toks),
+                })
+
+    return {
+        "func_ea": func_ea,
+        "func_name": str(f.getName()),
+        "il_level": il_level,
+        "signature": signature,
+        "lines": lines_out,
+        "ea_map": ea_map,
+        "lvars": lvars,
+        "notice": notice,
+    }
 
 
 def _decompile_fallback(f, notice):
@@ -2306,14 +2742,23 @@ def _decompile_fallback(f, notice):
     }
 
 
-def _rpc_decompile(params):
-    f = func(params["func_ea"])
+def _do_decompile(func_target, il_level=None, options=None):
+    f = func(func_target)
     func_ea = _addr_ea(f.getEntryPoint())
+    opts = options if isinstance(options, dict) else {}
+    level = str(il_level or "pseudocode").lower()
+    no_cache = bool(opts.get("no_cache", False))
+
+    if level in ("pcode", "microcode", "raw_pcode"):
+        return _decompile_pcode(f, level, no_cache=no_cache)
+
     decomp, err = _ensure_decomp()
     if decomp is None:
         return _decompile_fallback(f, f"Decompiler unavailable: {err}; showing disassembly")
 
     try:
+        if no_cache and hasattr(decomp, "flushCache"):
+            decomp.flushCache()
         res = decomp.decompileFunction(f, 60, MONITOR)
     except Exception as e:
         return _decompile_fallback(f, f"Decompiler error: {e}; showing disassembly")
@@ -2326,85 +2771,58 @@ def _rpc_decompile(params):
     high_func = res.getHighFunction()
     decomp_func = res.getDecompiledFunction()
     signature = str(decomp_func.getSignature()).strip() if decomp_func is not None else str(f.getPrototypeString(False, False))
+    lvars = _extract_lvars(high_func, f)
+    lvar_names = {lv["name"] for lv in lvars}
 
-    lines_out = []
-    ea_map = []
+    raw_lines = []
 
     if markup is not None and DecompilerUtils is not None:
         clang_lines = DecompilerUtils.toLines(markup)
-        for line_idx, cl in enumerate(clang_lines):
-            tokens = []
-            col = 0
-            line_ea = None
+        for cl in clang_lines:
+            items = []
             indent = str(cl.getIndentString() or "")
             if indent:
-                tokens.append(_tok(indent, "plain"))
-                col += len(indent)
+                items.append((_tok(indent, "plain"), None))
             for tok in cl.getAllTokens():
                 text = str(tok.getText())
                 if not text:
                     continue
-                kind, target, ident = _classify_clang_token(tok, text)
-                tokens.append(_tok(text, kind, target=target, ident=ident))
+                kind, target, ident, lvar_name = _classify_clang_token(tok, text)
+                tok_dict = _tok(text, kind, target=target, ident=ident, lvar_name=lvar_name)
+                tea = None
                 min_addr = tok.getMinAddress()
                 if min_addr is not None and min_addr.getAddressSpace().isMemorySpace():
                     tea = _addr_ea(min_addr)
-                    if line_ea is None:
-                        line_ea = tea
-                    ea_map.append({
-                        "ea": tea,
-                        "line": line_idx,
-                        "col_start": col,
-                        "col_end": col + len(text),
-                    })
-                col += len(text)
-            lines_out.append({
-                "line": line_idx,
-                "ea": line_ea,
-                "tokens": tokens,
-            })
+                items.append((tok_dict, tea))
+            raw_lines.append(items)
     elif markup is not None:
-        raw_lines = _walk_clang_lines_fallback(markup)
-        for line_idx, items in enumerate(raw_lines):
-            tokens = []
-            col = 0
-            line_ea = None
-            for tag, obj in items:
+        walked = _walk_clang_lines_fallback(markup)
+        for witems in walked:
+            items = []
+            for tag, obj in witems:
                 if tag == "indent":
                     if obj:
-                        tokens.append(_tok(obj, "plain"))
-                        col += len(obj)
+                        items.append((_tok(obj, "plain"), None))
                 else:
                     text = str(obj.getText())
                     if not text:
                         continue
-                    kind, target, ident = _classify_clang_token(obj, text)
-                    tokens.append(_tok(text, kind, target=target, ident=ident))
+                    kind, target, ident, lvar_name = _classify_clang_token(obj, text)
+                    tok_dict = _tok(text, kind, target=target, ident=ident, lvar_name=lvar_name)
+                    tea = None
                     min_addr = obj.getMinAddress()
                     if min_addr is not None and min_addr.getAddressSpace().isMemorySpace():
                         tea = _addr_ea(min_addr)
-                        if line_ea is None:
-                            line_ea = tea
-                        ea_map.append({
-                            "ea": tea,
-                            "line": line_idx,
-                            "col_start": col,
-                            "col_end": col + len(text),
-                        })
-                    col += len(text)
-            lines_out.append({
-                "line": line_idx,
-                "ea": line_ea,
-                "tokens": tokens,
-            })
+                    items.append((tok_dict, tea))
+            raw_lines.append(items)
     else:
         c_code = str(decomp_func.getC()) if decomp_func is not None else ""
         for line_idx, raw in enumerate(c_code.splitlines()):
-            lines_out.append({
-                "line": line_idx,
-                "ea": func_ea if line_idx == 0 else None,
-                "tokens": _tokenize_c_line(raw),
-            })
+            toks = _tokenize_c_line(raw, lvar_names=lvar_names)
+            tea = func_ea if line_idx == 0 else None
+            raw_lines.append([(t, tea if i == 0 else None) for i, t in enumerate(toks)])
+
+    lines_out, ea_map = _finalize_pseudo_lines(raw_lines, opts)
 
     return {
         "func_ea": func_ea,
@@ -2413,9 +2831,17 @@ def _rpc_decompile(params):
         "signature": signature,
         "lines": lines_out,
         "ea_map": ea_map,
-        "lvars": _extract_lvars(high_func),
+        "lvars": lvars,
         "notice": None,
     }
+
+
+def _rpc_decompile(params):
+    return _do_decompile(params["func_ea"], params.get("il_level"), None)
+
+
+def _rpc_decompile_ex(params):
+    return _do_decompile(params["func_ea"], params.get("il_level"), params.get("options") or {})
 
 
 def _rpc_list_functions(params):
@@ -2810,6 +3236,23 @@ def _rpc_ea_info(params):
 
     eol = listing.getComment(CommentType.EOL, addr)
     rpt = listing.getComment(CommentType.REPEATABLE, addr)
+    plate = listing.getComment(CommentType.PLATE, addr)
+    pre = listing.getComment(CommentType.PRE, addr)
+    post = listing.getComment(CommentType.POST, addr)
+    ant_parts = [str(p) for p in (plate, pre) if p]
+    anterior = "\n".join(ant_parts) if ant_parts else None
+    posterior = str(post) if post else None
+
+    func_flags = None
+    if f is not None:
+        ff = 0
+        if f.hasNoReturn():
+            ff |= 0x01  # FUNC_NORET
+        if f.isExternal() or f.getSignatureSource() == SourceType.IMPORTED:
+            ff |= 0x04  # FUNC_LIB
+        if f.isThunk():
+            ff |= 0x80  # FUNC_THUNK
+        func_flags = ff
 
     return {
         "ea": ea,
@@ -2823,6 +3266,10 @@ def _rpc_ea_info(params):
         "comment": str(eol) if eol else None,
         "rpt_comment": str(rpt) if rpt else None,
         "raw_bytes": _read_bytes_safe(addr, 16),
+        "anterior": anterior,
+        "posterior": posterior,
+        "item_color": _get_item_color(addr),
+        "func_flags": func_flags,
     }
 
 
@@ -2945,31 +3392,63 @@ def _rpc_search(params):
 def _rpc_patched_bytes(params):
     program = _program()
     out = {}
-    # Scan file-backed modified bytes persisted in Ghidra's FileBytes if any.
+    # Chunked scan of file-backed modified bytes persisted in Ghidra's FileBytes.
+    # Compares 64 KiB blocks in C-speed Python bytes so unmodified chunks skip immediately.
+    max_scan_bytes = 64 * 1024 * 1024
+    max_patches = 65536
+    chunk_size = 64 * 1024
+    scanned = 0
     try:
-        mem = program.getMemory()
+        orig_buf = jpype.JArray(jpype.JByte)(chunk_size)
+        mod_buf = jpype.JArray(jpype.JByte)(chunk_size)
         for block in _all_blocks(program):
-            if not block.isInitialized():
+            if not block.isInitialized() or scanned >= max_scan_bytes or len(out) >= max_patches:
                 continue
             for info in block.getSourceInfos():
+                if scanned >= max_scan_bytes or len(out) >= max_patches:
+                    break
                 fb = info.getFileBytes()
                 if fb is None:
                     continue
                 base_off = int(info.getFileBytesOffset())
                 length = int(info.getLength())
                 start_ea = _addr_ea(info.getMinAddress())
-                # Only scan reasonably small modified spans or check if file bytes differ
                 if length <= 0 or base_off < 0:
                     continue
-                # Quick check: skip blocks with no modifications if API exposes it
-                if hasattr(fb, "getOriginalByte") and hasattr(fb, "getModifiedByte"):
-                    # Only inspect blocks if in-session patches exist or small block
-                    if length <= 256 * 1024:
-                        for i in range(length):
-                            orig = int(fb.getOriginalByte(base_off + i)) & 0xFF
-                            mod = int(fb.getModifiedByte(base_off + i)) & 0xFF
-                            if orig != mod:
-                                out[start_ea + i] = (orig, mod)
+                if hasattr(fb, "getOriginalBytes") and hasattr(fb, "getModifiedBytes"):
+                    pos = 0
+                    while pos < length and scanned < max_scan_bytes and len(out) < max_patches:
+                        n = min(chunk_size, length - pos, max_scan_bytes - scanned)
+                        if n == chunk_size:
+                            ob, mb = orig_buf, mod_buf
+                        else:
+                            ob = jpype.JArray(jpype.JByte)(n)
+                            mb = jpype.JArray(jpype.JByte)(n)
+                        got_o = int(fb.getOriginalBytes(jpype.JLong(base_off + pos), ob))
+                        got_m = int(fb.getModifiedBytes(jpype.JLong(base_off + pos), mb))
+                        got = min(got_o, got_m, n)
+                        if got <= 0:
+                            break
+                        raw_o = bytes(ob)[:got]
+                        raw_m = bytes(mb)[:got]
+                        if raw_o != raw_m:
+                            for idx in range(got):
+                                if raw_o[idx] != raw_m[idx]:
+                                    out[start_ea + pos + idx] = (raw_o[idx], raw_m[idx])
+                                    if len(out) >= max_patches:
+                                        break
+                        pos += got
+                        scanned += got
+                elif hasattr(fb, "getOriginalByte") and hasattr(fb, "getModifiedByte"):
+                    limit = min(length, max_scan_bytes - scanned)
+                    for i in range(limit):
+                        orig = int(fb.getOriginalByte(jpype.JLong(base_off + i))) & 0xFF
+                        mod = int(fb.getModifiedByte(jpype.JLong(base_off + i))) & 0xFF
+                        if orig != mod:
+                            out[start_ea + i] = (orig, mod)
+                            if len(out) >= max_patches:
+                                break
+                    scanned += limit
     except Exception:
         pass
 
@@ -3053,7 +3532,7 @@ def _rpc_comment(params):
     address = _address(ea)
     value = text if text else None
 
-    if kind == "anterior":
+    if kind in ("anterior", "pseudo"):
         ctype = CommentType.PRE
     elif kind == "posterior":
         ctype = CommentType.POST
@@ -3207,10 +3686,180 @@ def _rpc_make_function(params):
     return _mutation(ea, f"Created function {res['name']} at {_hex(ea)}", ["disasm", "cfg", "pseudo", "functions", "nav_band"])
 
 
+def _parse_data_type(decl):
+    """Parse a C type expression or alias into a Ghidra DataType."""
+    program = _program()
+    dtm = program.getDataTypeManager()
+    text = str(decl or "").strip().rstrip("; ")
+    if not text:
+        raise ValueError("type declaration must not be empty")
+
+    # Normalize common Rust/short C integer aliases.
+    ptr_size = int(program.getDefaultPointerSize())
+    aliases = {
+        "u8": "uint8_t",
+        "u16": "uint16_t",
+        "u32": "uint32_t",
+        "u64": "uint64_t",
+        "i8": "int8_t",
+        "i16": "int16_t",
+        "i32": "int32_t",
+        "i64": "int64_t",
+        "usize": "uint64_t" if ptr_size == 8 else "uint32_t",
+        "isize": "int64_t" if ptr_size == 8 else "int32_t",
+    }
+
+    candidates = [text]
+    m_alias = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(.*)$", text)
+    if m_alias and m_alias.group(1) in aliases:
+        candidates.append(aliases[m_alias.group(1)] + m_alias.group(2))
+
+    last_err = None
+    for cand in candidates:
+        for allowed in (AllowedDataTypes.FIXED_LENGTH, AllowedDataTypes.ALL):
+            try:
+                dt = DataTypeParser(dtm, dtm, None, allowed).parse(cand)
+                if dt is not None:
+                    return dt
+            except Exception as e:
+                last_err = e
+
+    # Fallback: resolve named local type with optional pointer suffixes (`MyStruct *`).
+    ptr_depth = 0
+    base_name = text
+    while base_name.endswith("*"):
+        ptr_depth += 1
+        base_name = base_name[:-1].strip()
+    if base_name.startswith(("struct ", "union ", "enum ")):
+        base_name = base_name.split(None, 1)[1].strip()
+    try:
+        dt, _ = _find_type_by_name(base_name)
+        for _ in range(ptr_depth):
+            dt = PointerDataType(dt, ptr_size)
+        return dt
+    except Exception:
+        pass
+
+    raise ValueError(f"failed to parse data type '{text}': {last_err}")
+
+
+def _apply_equate(eq_table, address, op_index, label, sval):
+    """Attach an equate named `label` for value `sval` to `(address, op_index)`."""
+    jval = jpype.JLong(int(sval))
+    eq = eq_table.getEquate(label)
+    if eq is not None:
+        try:
+            if int(eq.getValue()) != int(sval):
+                # Equate name already exists with a different value: disambiguate cleanly.
+                uval = int(sval) & 0xFFFFFFFFFFFFFFFF
+                alt = f"{label}_0x{uval:x}"
+                eq = eq_table.getEquate(alt)
+                if eq is None:
+                    eq = eq_table.createEquate(alt, jval)
+        except Exception:
+            pass
+    else:
+        eq = eq_table.createEquate(label, jval)
+    eq.addReference(address, op_index)
+
+
+def _rpc_make_string_ex(params):
+    ea = resolve(params["ea"])
+    encoding = str(params.get("encoding", "c")).lower()
+    length = params.get("length")
+    len_arg = int(length) if length is not None and int(length) > 0 else -1
+
+    def _pick(*classes):
+        for cls in classes:
+            if cls is not None:
+                return cls.dataType
+        return StringDataType.dataType
+
+    if encoding == "c":
+        dt = _pick(TerminatedStringDataType if len_arg < 0 else None, StringDataType)
+    elif encoding in ("utf16_le", "utf16_be"):
+        dt = _pick(TerminatedUnicodeDataType if len_arg < 0 else None, UnicodeDataType, StringDataType)
+    elif encoding in ("utf32_le", "utf32_be"):
+        dt = _pick(TerminatedUnicode32DataType if len_arg < 0 else None, Unicode32DataType, UnicodeDataType, StringDataType)
+    elif encoding == "pascal1":
+        dt = _pick(PascalString255DataType, PascalStringDataType, StringDataType)
+    elif encoding in ("pascal2", "pascal4", "delphi"):
+        dt = _pick(PascalStringDataType, PascalUnicodeDataType, PascalString255DataType, StringDataType)
+    else:
+        raise ValueError(f"unsupported string encoding: {encoding}")
+
+    program = _program()
+    address = _address(ea)
+    with pyghidra.transaction(program, f"omp make_string_ex {encoding}"):
+        DataUtilities.createData(program, address, dt, len_arg, ClearDataMode.CLEAR_ALL_CONFLICT_DATA)
+    _invalidate_caches()
+    return _mutation(ea, f"Defined {encoding} string at {_hex(ea)}", ["disasm", "strings", "nav_band"])
+
+
+def _rpc_make_data_ex(params):
+    ea = resolve(params["ea"])
+    kind = str(params.get("kind", "byte")).lower()
+    struct_name = params.get("struct_name")
+    count = params.get("count")
+    count_val = int(count) if count is not None and int(count) > 0 else None
+
+    if kind == "byte":
+        dt = ByteDataType.dataType
+    elif kind == "word":
+        dt = WordDataType.dataType
+    elif kind == "dword":
+        dt = DWordDataType.dataType
+    elif kind == "qword":
+        dt = QWordDataType.dataType
+    elif kind == "oword":
+        if UnsignedInteger16DataType is not None:
+            dt = UnsignedInteger16DataType.dataType
+        elif Undefined16DataType is not None:
+            dt = Undefined16DataType.dataType
+        else:
+            dt = Undefined.getUndefinedDataType(16)
+    elif kind == "float":
+        dt = FloatDataType.dataType if FloatDataType is not None else DWordDataType.dataType
+    elif kind == "double":
+        dt = DoubleDataType.dataType if DoubleDataType is not None else QWordDataType.dataType
+    elif kind == "align":
+        dt = AlignmentDataType.dataType if AlignmentDataType is not None else ByteDataType.dataType
+    elif kind == "struct":
+        if not struct_name:
+            raise ValueError("make_data_ex with kind='struct' requires 'struct_name'")
+        dt = _parse_data_type(struct_name)
+    else:
+        raise ValueError(f"unsupported data kind: {kind}")
+
+    len_arg = -1
+    if kind == "align":
+        len_arg = count_val if count_val is not None else -1
+    elif count_val is not None and count_val > 1:
+        elem_len = max(1, int(dt.getLength()))
+        dt = ArrayDataType(dt, count_val, elem_len)
+
+    program = _program()
+    address = _address(ea)
+    with pyghidra.transaction(program, f"omp make_data_ex {kind}"):
+        DataUtilities.createData(program, address, dt, len_arg, ClearDataMode.CLEAR_ALL_CONFLICT_DATA)
+    _invalidate_caches()
+    label = f"{struct_name}" if kind == "struct" else kind
+    suffix = f"[{count_val}]" if (count_val is not None and count_val > 1 and kind != "align") else ""
+    return _mutation(ea, f"Defined {label}{suffix} at {_hex(ea)}", ["disasm", "nav_band"])
+
+
 def _rpc_set_operand_repr(params):
+    return _rpc_set_operand_repr_ex(params)
+
+
+def _rpc_set_operand_repr_ex(params):
     ea = resolve(params["ea"])
     op_index = int(params["op_index"])
     repr_kind = str(params["repr"]).lower()
+    target = params.get("target")
+    delta = params.get("delta")
+    delta_val = int(delta) if delta is not None else 0
+
     program = _program()
     address = _address(ea)
     ins = program.getListing().getInstructionAt(address)
@@ -3222,45 +3871,1677 @@ def _rpc_set_operand_repr(params):
         if isinstance(obj, Scalar):
             scalar = obj
             break
-    if scalar is None:
-        raise ValueError(f"operand {op_index} at {_hex(ea)} has no scalar immediate")
 
-    uval = int(scalar.getUnsignedValue())
-    sval = int(scalar.getSignedValue())
-    bit_len = max(8, int(scalar.bitLength()))
-    mask = (1 << bit_len) - 1
+    def _require_scalar():
+        if scalar is None:
+            raise ValueError(f"operand {op_index} at {_hex(ea)} has no scalar immediate")
+        u = int(scalar.getUnsignedValue())
+        s = int(scalar.getSignedValue())
+        bits = max(8, int(scalar.bitLength()))
+        m = (1 << bits) - 1
+        return u, s, bits, m
 
-    with pyghidra.transaction(program, "omp set_operand_repr"):
+    with pyghidra.transaction(program, f"omp set_operand_repr_ex {repr_kind}"):
         eq_table = program.getEquateTable()
+        ref_mgr = program.getReferenceManager()
+
+        # Clear existing equates on this operand before applying the new representation.
         for eq in list(eq_table.getEquates(address, op_index)):
             eq.removeReference(address, op_index)
 
-        if repr_kind == "offset":
-            target_addr = _address(uval)
-            program.getReferenceManager().addMemoryReference(
-                address, target_addr, RefType.DATA, SourceType.USER_DEFINED, op_index
+        if repr_kind == "clear":
+            for ref in list(ins.getOperandReferences(op_index)):
+                if ref.getSource() == SourceType.USER_DEFINED:
+                    ref_mgr.delete(ref)
+        elif repr_kind == "hex":
+            pass
+        elif repr_kind == "offset":
+            if target:
+                base_ea = resolve(str(target).strip())
+                target_ea = base_ea + delta_val
+            else:
+                uval, _, _, _ = _require_scalar()
+                target_ea = (uval + delta_val) & 0xFFFFFFFFFFFFFFFF
+            ref_mgr.addMemoryReference(
+                address, _address(target_ea), RefType.DATA, SourceType.USER_DEFINED, op_index
             )
-        elif repr_kind != "hex":
-            if repr_kind == "decimal":
-                label = str(sval)
-            elif repr_kind == "binary":
-                label = bin(uval)
-            elif repr_kind == "char":
+        elif repr_kind == "decimal":
+            _, sval, _, _ = _require_scalar()
+            _apply_equate(eq_table, address, op_index, str(sval), sval)
+        elif repr_kind == "binary":
+            uval, sval, _, _ = _require_scalar()
+            _apply_equate(eq_table, address, op_index, bin(uval), sval)
+        elif repr_kind == "octal":
+            uval, sval, _, _ = _require_scalar()
+            _apply_equate(eq_table, address, op_index, oct(uval), sval)
+        elif repr_kind == "char":
+            uval, sval, _, _ = _require_scalar()
+            if uval <= 0xFF:
                 ch = chr(uval) if 32 <= uval < 127 else f"\\x{uval:02x}"
                 label = f"'{ch}'"
-            elif repr_kind == "negate":
-                label = f"-0x{(-sval) & mask:x}"
-            elif repr_kind == "invert":
-                label = f"~0x{(~uval) & mask:x}"
             else:
-                raise ValueError(f"unsupported operand repr: {repr_kind}")
-            eq = eq_table.getEquate(label)
-            if eq is None:
-                eq = eq_table.createEquate(label, jpype.JLong(sval))
-            eq.addReference(address, op_index)
+                chars = []
+                tmp = uval
+                while tmp > 0:
+                    b = tmp & 0xFF
+                    chars.append(chr(b) if 32 <= b < 127 else f"\\x{b:02x}")
+                    tmp >>= 8
+                label = "'" + "".join(reversed(chars)) + "'"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "float":
+            uval, sval, bit_len, _ = _require_scalar()
+            if bit_len <= 32:
+                fval = struct.unpack("<f", struct.pack("<I", uval & 0xFFFFFFFF))[0]
+                label = f"{fval:g}f"
+            else:
+                fval = struct.unpack("<d", struct.pack("<Q", uval & 0xFFFFFFFFFFFFFFFF))[0]
+                label = f"{fval:g}"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "leading_zeroes":
+            uval, sval, bit_len, _ = _require_scalar()
+            nibbles = max(2, (bit_len + 3) // 4)
+            label = f"0x{uval:0{nibbles}x}"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "negate":
+            _, sval, _, mask = _require_scalar()
+            label = f"-0x{(-sval) & mask:x}"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "invert":
+            uval, sval, _, mask = _require_scalar()
+            label = f"~0x{(~uval) & mask:x}"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "stack_var":
+            f = program.getFunctionManager().getFunctionContaining(address)
+            if f is None:
+                raise LookupError(f"no enclosing function at {_hex(ea)}")
+            off = None
+            if target:
+                tname = str(target).strip()
+                for sv in f.getStackFrame().getStackVariables():
+                    if str(sv.getName()) == tname:
+                        off = int(sv.getStackOffset()) + delta_val
+                        break
+            if off is None:
+                _, sval, _, _ = _require_scalar()
+                off = sval + delta_val
+            ref_mgr.addStackReference(address, op_index, int(off), RefType.DATA, SourceType.USER_DEFINED)
+        elif repr_kind == "struct_offset":
+            if not target:
+                raise ValueError("struct_offset requires 'target' struct name")
+            sname = str(target).strip()
+            dt, dkind = _find_type_by_name(sname)
+            if dkind not in ("struct", "union"):
+                raise ValueError(f"type '{sname}' is not a struct or union")
+            _, sval, _, _ = _require_scalar()
+            off = sval + delta_val
+            comp = dt.getComponentAt(int(off)) if off >= 0 else None
+            if comp is None and off >= 0:
+                comp = dt.getComponentContaining(int(off))
+            if comp is not None:
+                fname = str(comp.getFieldName() or f"field_0x{int(comp.getOffset()):x}")
+                extra = off - int(comp.getOffset())
+                label = f"{sname}.{fname}" if extra == 0 else f"{sname}.{fname}+{extra:#x}"
+            else:
+                label = f"{sname}+{off:#x}"
+            _apply_equate(eq_table, address, op_index, label, sval)
+        elif repr_kind == "enum":
+            if not target:
+                raise ValueError("enum repr requires 'target' enum name")
+            ename = str(target).strip()
+            dt, dkind = _find_type_by_name(ename)
+            if dkind != "enum":
+                raise ValueError(f"type '{ename}' is not an enum")
+            uval, sval, _, _ = _require_scalar()
+            member = dt.getName(jpype.JLong(sval))
+            if member is None:
+                member = dt.getName(jpype.JLong(uval))
+            if member is None:
+                # Attempt bitflag decomposition for enums with power-of-two flags.
+                parts = []
+                rem = uval
+                for mn in dt.getNames():
+                    mv = int(dt.getValue(str(mn))) & 0xFFFFFFFFFFFFFFFF
+                    if mv != 0 and (rem & mv) == mv:
+                        parts.append(str(mn))
+                        rem &= ~mv
+                if parts and rem == 0:
+                    member = "|".join(parts)
+            if member is None:
+                raise LookupError(f"no enumerator in '{ename}' matches {sval:#x}")
+            _apply_equate(eq_table, address, op_index, str(member), sval)
+        elif repr_kind == "manual":
+            if not target or not str(target).strip():
+                raise ValueError("manual repr requires non-empty 'target' text")
+            label = str(target).strip()
+            if scalar is not None:
+                _, sval, _, _ = _require_scalar()
+                _apply_equate(eq_table, address, op_index, label, sval)
+            else:
+                program.getListing().setComment(address, CommentType.EOL, label)
+        else:
+            raise ValueError(f"unsupported operand repr: {repr_kind}")
 
     _invalidate_caches()
     return _mutation(ea, f"Set operand {op_index} to {repr_kind} at {_hex(ea)}", ["disasm", "cfg"])
+
+
+def _rpc_delete_function(params):
+    f = func(params["ea"])
+    entry = f.getEntryPoint()
+    fea = _addr_ea(entry)
+    fname = str(f.getName())
+    program = _program()
+    with pyghidra.transaction(program, f"omp delete_function {fname}"):
+        deleted = False
+        if DeleteFunctionCmd is not None:
+            try:
+                cmd = DeleteFunctionCmd(entry)
+                deleted = bool(cmd.applyTo(program))
+            except Exception:
+                deleted = False
+        if not deleted:
+            program.getFunctionManager().removeFunction(entry)
+    _invalidate_caches()
+    return _mutation(fea, f"Deleted function {fname} at {_hex(fea)}", ["disasm", "cfg", "pseudo", "functions", "nav_band"])
+
+
+def _rpc_edit_function(params):
+    f = func(params["ea"])
+    program = _program()
+    fea = _addr_ea(f.getEntryPoint())
+    fname = str(f.getName())
+
+    start_ea = params.get("start_ea")
+    end_ea = params.get("end_ea")
+    noreturn = params.get("noreturn")
+    library = params.get("library")
+    thunk = params.get("thunk")
+    color = params.get("color")
+
+    with pyghidra.transaction(program, f"omp edit_function {fname}"):
+        if noreturn is not None:
+            f.setNoReturn(bool(noreturn))
+        if library is not None:
+            try:
+                if bool(library):
+                    f.addTag("library")
+                else:
+                    f.removeTag("library")
+            except Exception:
+                pass
+        if thunk is not None:
+            if not bool(thunk) and f.isThunk():
+                f.setThunkedFunction(None)
+            elif bool(thunk) and not f.isThunk():
+                ins = program.getListing().getInstructionAt(f.getEntryPoint())
+                if ins is not None:
+                    for dst in (ins.getFlows() or []):
+                        tf = program.getFunctionManager().getFunctionAt(dst)
+                        if tf is not None and tf != f:
+                            f.setThunkedFunction(tf)
+                            break
+        if start_ea is not None or end_ea is not None:
+            cur_min = _addr_ea(f.getBody().getMinAddress())
+            cur_max_excl = _addr_ea(f.getBody().getMaxAddress()) + 1
+            new_start = _parse_ea_loose(start_ea) if start_ea is not None else cur_min
+            new_end_excl = _parse_ea_loose(end_ea) if end_ea is not None else cur_max_excl
+            if new_end_excl <= new_start:
+                raise ValueError("function end_ea must be greater than start_ea")
+            new_body = AddressSet(_address(new_start), _address(new_end_excl - 1))
+            if start_ea is not None and new_start != fea:
+                # Entry point moved: recreate function at new_start with the updated body.
+                sig = f.getSignature()
+                noret = bool(f.hasNoReturn())
+                program.getFunctionManager().removeFunction(f.getEntryPoint())
+                nf = program.getFunctionManager().createFunction(
+                    fname, _address(new_start), new_body, SourceType.USER_DEFINED
+                )
+                if nf is not None:
+                    nf.setNoReturn(noret)
+                    try:
+                        ApplyFunctionSignatureCmd(_address(new_start), sig, SourceType.USER_DEFINED).applyTo(program)
+                    except Exception:
+                        pass
+                    f = nf
+                    fea = new_start
+            else:
+                f.setBody(new_body)
+        if color is not None:
+            rgb = None if int(color) == 0xFFFFFFFF else (int(color) & 0xFFFFFF)
+            _set_item_color_in_tx(program, f.getEntryPoint(), rgb)
+
+    _invalidate_caches()
+    return _mutation(fea, f"Updated function {f.getName()}", ["disasm", "cfg", "pseudo", "functions", "nav_band"])
+
+
+def _rpc_set_func_end(params):
+    f = func(params["ea"])
+    program = _program()
+    fea = _addr_ea(f.getEntryPoint())
+    end_ea = _parse_ea_loose(params["end_ea"])
+    start_ea = _addr_ea(f.getBody().getMinAddress())
+    if end_ea <= start_ea:
+        raise ValueError(f"end_ea ({_hex(end_ea)}) must be greater than function start ({_hex(start_ea)})")
+    with pyghidra.transaction(program, f"omp set_func_end {f.getName()}"):
+        f.setBody(AddressSet(_address(start_ea), _address(end_ea - 1)))
+    _invalidate_caches()
+    return _mutation(fea, f"Set end of {f.getName()} to {_hex(end_ea)}", ["disasm", "cfg", "pseudo", "functions", "nav_band"])
+
+
+def _rpc_get_stack_frame(params):
+    f = func(params["func_ea"])
+    program = _program()
+    fea = _addr_ea(f.getEntryPoint())
+    sf = f.getStackFrame()
+    ptr_size = int(program.getDefaultPointerSize())
+
+    frame_size = max(0, int(sf.getFrameSize()))
+    lvars_size = max(0, int(sf.getLocalSize()))
+    args_size = max(0, int(sf.getParameterSize()))
+    ret_off = int(sf.getReturnAddressOffset())
+    param_off = int(sf.getParameterOffset())
+    saved_regs_size = max(0, frame_size - lvars_size - args_size)
+
+    vars_out = []
+    has_ret_slot = False
+    for v in sf.getStackVariables():
+        off = int(v.getStackOffset())
+        sz = max(0, int(v.getLength()))
+        vname = str(v.getName())
+        dt = v.getDataType()
+        vty = str(dt.getDisplayName()) if dt is not None else ""
+        try:
+            is_arg = bool(v.isParameter())
+        except Exception:
+            is_arg = (off >= param_off) if sf.growsNegative() else (off <= param_off)
+        cmt = str(v.getComment()) if v.getComment() else None
+        if off <= ret_off < off + max(sz, 1):
+            has_ret_slot = True
+        vars_out.append({
+            "offset": off,
+            "size": sz,
+            "name": vname,
+            "ty": vty,
+            "is_arg": is_arg,
+            "is_special": False,
+            "comment": cmt,
+        })
+
+    if not has_ret_slot:
+        vars_out.append({
+            "offset": ret_off,
+            "size": ptr_size,
+            "name": " r",
+            "ty": "void *",
+            "is_arg": False,
+            "is_special": True,
+            "comment": "return address",
+        })
+
+    vars_out.sort(key=lambda item: item["offset"])
+    return {
+        "func_ea": fea,
+        "func_name": str(f.getName()),
+        "frame_size": frame_size,
+        "lvars_size": lvars_size,
+        "saved_regs_size": saved_regs_size,
+        "args_size": args_size,
+        "vars": vars_out,
+    }
+
+
+def _rpc_rename_stack_var(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    offset = int(params["offset"])
+    name = str(params["name"]).strip()
+    if not name:
+        raise ValueError("stack variable name must not be empty")
+    program = _program()
+    sf = f.getStackFrame()
+    var = sf.getVariableContaining(offset)
+    with pyghidra.transaction(program, f"omp rename_stack_var {name}"):
+        if var is not None:
+            var.setName(name, SourceType.USER_DEFINED)
+        else:
+            dt = Undefined.getUndefinedDataType(int(program.getDefaultPointerSize()))
+            sf.createVariable(name, offset, dt, SourceType.USER_DEFINED)
+    _invalidate_caches()
+    return _mutation(fea, f"Renamed stack variable at {offset:+#x} to {name}", ["disasm", "cfg", "pseudo"])
+
+
+def _rpc_set_stack_var_type(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    offset = int(params["offset"])
+    decl = str(params["decl"]).strip()
+    dt = _parse_data_type(decl)
+    program = _program()
+    sf = f.getStackFrame()
+    var = sf.getVariableContaining(offset)
+    with pyghidra.transaction(program, f"omp set_stack_var_type {offset:+#x}"):
+        if var is not None:
+            var.setDataType(dt, SourceType.USER_DEFINED)
+        else:
+            sf.createVariable(None, offset, dt, SourceType.USER_DEFINED)
+    _invalidate_caches()
+    return _mutation(fea, f"Set stack variable at {offset:+#x} to {dt.getDisplayName()}", ["disasm", "cfg", "pseudo"])
+
+
+def _rpc_set_sp_delta(params):
+    f = func(params["func_ea"])
+    ea = resolve(params["ea"])
+    delta = int(params["delta"])
+    program = _program()
+    addr = _address(ea)
+    with pyghidra.transaction(program, f"omp set_sp_delta {_hex(ea)}"):
+        applied = False
+        if CallDepthChangeInfo is not None and hasattr(CallDepthChangeInfo, "setStackDepthChange"):
+            try:
+                CallDepthChangeInfo.setStackDepthChange(program, addr, int(delta))
+                applied = True
+            except Exception:
+                applied = False
+        if not applied:
+            f.setStackPurgeSize(int(delta))
+    _invalidate_caches()
+    return _mutation(ea, f"Set SP delta at {_hex(ea)} to {delta:+#x}", ["disasm", "cfg", "pseudo"])
+
+
+def _rpc_rename_register(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    reg_name = str(params["reg"]).strip()
+    new_name = str(params.get("name", "")).strip()
+    cmt = params.get("comment")
+    program = _program()
+    reg = (
+        program.getRegister(reg_name)
+        or program.getRegister(reg_name.upper())
+        or program.getRegister(reg_name.lower())
+    )
+    if reg is None:
+        raise LookupError(f"unknown register: {reg_name}")
+
+    with pyghidra.transaction(program, f"omp rename_register {reg_name}"):
+        existing = None
+        for v in f.getAllVariables():
+            try:
+                if v.isRegisterVariable() and v.getRegister() == reg:
+                    existing = v
+                    break
+            except Exception:
+                continue
+        if existing is not None:
+            if new_name:
+                existing.setName(new_name, SourceType.USER_DEFINED)
+                if cmt is not None:
+                    existing.setComment(str(cmt) if cmt else None)
+            else:
+                if not existing.isParameter():
+                    f.removeVariable(existing)
+        elif new_name:
+            if LocalVariableImpl is None or VariableStorage is None:
+                raise RuntimeError("LocalVariableImpl/VariableStorage unavailable")
+            dt = Undefined.getUndefinedDataType(max(1, int(reg.getMinimumByteSize())))
+            storage = VariableStorage(program, reg)
+            lv = LocalVariableImpl(new_name, 0, dt, storage, program)
+            added = f.addLocalVariable(lv, SourceType.USER_DEFINED)
+            if cmt is not None and added is not None:
+                added.setComment(str(cmt) if cmt else None)
+    _invalidate_caches()
+    return _mutation(fea, f"Renamed register {reg_name} to {new_name or '(default)'} in {f.getName()}", ["disasm", "cfg", "pseudo"])
+
+
+def _rpc_set_lvar_type(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    vname = str(params["name"]).strip()
+    decl = str(params["decl"]).strip()
+    if not vname:
+        raise ValueError("local variable name must not be empty")
+    dt = _parse_data_type(decl)
+    program = _program()
+
+    updated = False
+    decomp, _ = _ensure_decomp()
+    if decomp is not None and HighFunctionDBUtil is not None:
+        res = decomp.decompileFunction(f, 60, MONITOR)
+        if res.decompileCompleted() and res.getHighFunction() is not None:
+            lsm = res.getHighFunction().getLocalSymbolMap()
+            for sym in _iter(lsm.getSymbols()):
+                if str(sym.getName()) == vname:
+                    with pyghidra.transaction(program, f"omp set_lvar_type {vname}"):
+                        HighFunctionDBUtil.updateDBVariable(sym, None, dt, SourceType.USER_DEFINED)
+                    updated = True
+                    break
+
+    if not updated:
+        for var in f.getAllVariables():
+            if str(var.getName()) == vname:
+                with pyghidra.transaction(program, f"omp set_lvar_type {vname}"):
+                    var.setDataType(dt, SourceType.USER_DEFINED)
+                updated = True
+                break
+
+    if not updated:
+        raise LookupError(f"local variable '{vname}' not found in {f.getName()}")
+
+    _invalidate_caches()
+    return _mutation(fea, f"Set local {vname} type to {dt.getDisplayName()}", ["pseudo", "disasm"])
+
+
+def _rpc_set_lvar_comment(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    vname = str(params["name"]).strip()
+    text = str(params.get("text", ""))
+    val = text if text else None
+    if not vname:
+        raise ValueError("local variable name must not be empty")
+    program = _program()
+
+    target_var = None
+    for var in f.getAllVariables():
+        if str(var.getName()) == vname:
+            target_var = var
+            break
+
+    if target_var is None:
+        # Commit decompiler-only local variable to DB first so it can hold a comment.
+        decomp, _ = _ensure_decomp()
+        if decomp is not None and HighFunctionDBUtil is not None:
+            res = decomp.decompileFunction(f, 60, MONITOR)
+            if res.decompileCompleted() and res.getHighFunction() is not None:
+                lsm = res.getHighFunction().getLocalSymbolMap()
+                for sym in _iter(lsm.getSymbols()):
+                    if str(sym.getName()) == vname:
+                        with pyghidra.transaction(program, f"omp commit_lvar {vname}"):
+                            HighFunctionDBUtil.updateDBVariable(sym, vname, None, SourceType.USER_DEFINED)
+                        break
+        for var in f.getAllVariables():
+            if str(var.getName()) == vname:
+                target_var = var
+                break
+
+    if target_var is None:
+        raise LookupError(f"local variable '{vname}' not found in {f.getName()}")
+
+    with pyghidra.transaction(program, f"omp set_lvar_comment {vname}"):
+        target_var.setComment(val)
+
+    _invalidate_caches()
+    return _mutation(fea, f"Updated comment on local {vname}", ["pseudo", "disasm"])
+
+
+def _rpc_map_lvar(params):
+    raise NotImplementedError("Local variable mapping is not supported by Ghidra's decompiler")
+
+
+def _rpc_unmap_lvar(params):
+    raise NotImplementedError("Local variable unmapping is not supported by Ghidra's decompiler")
+
+
+def _rpc_force_call_type(params):
+    f = func(params["func_ea"])
+    call_ea = resolve(params["call_ea"])
+    decl = params.get("decl")
+    program = _program()
+    call_addr = _address(call_ea)
+    dtm = program.getDataTypeManager()
+
+    if HighFunctionDBUtil is None:
+        raise RuntimeError("Ghidra HighFunctionDBUtil is not available")
+
+    with pyghidra.transaction(program, f"omp force_call_type {_hex(call_ea)}"):
+        if decl is None or not str(decl).strip():
+            # Remove any existing call signature override symbol at call_addr.
+            symtab = program.getSymbolTable()
+            for sym in list(symtab.getSymbols(call_addr)):
+                if sym.getParentNamespace() == f or "override" in str(sym.getName()).lower():
+                    try:
+                        sym.delete()
+                    except Exception:
+                        pass
+            msg = f"Cleared call override at {_hex(call_ea)}"
+        else:
+            cleaned = str(decl).strip().rstrip("; ")
+            sig = FunctionSignatureParser(dtm, None).parse(None, cleaned)
+            HighFunctionDBUtil.writeOverride(f, call_addr, sig)
+            msg = f"Applied call override at {_hex(call_ea)}: {sig}"
+
+    _invalidate_caches()
+    return _mutation(call_ea, msg, ["pseudo", "disasm"])
+
+
+def _rpc_reset_decompiler(params):
+    global DECOMP
+    fea = _parse_ea_loose(params["func_ea"])
+    if DECOMP is not None:
+        try:
+            if hasattr(DECOMP, "flushCache"):
+                DECOMP.flushCache()
+            else:
+                DECOMP.dispose()
+                DECOMP = None
+        except Exception:
+            try:
+                DECOMP.dispose()
+            except Exception:
+                pass
+            DECOMP = None
+    _invalidate_caches()
+    return _mutation(fea, f"Reset decompiler cache for {_hex(fea)}", ["pseudo"])
+
+
+def _rpc_copy_pseudo_comments(params):
+    f = func(params["func_ea"])
+    fea = _addr_ea(f.getEntryPoint())
+    program = _program()
+    listing = program.getListing()
+    copied = 0
+    with pyghidra.transaction(program, f"omp copy_pseudo_comments {f.getName()}"):
+        for addr in _iter(listing.getCommentAddressIterator(CommentType.PRE, f.getBody(), True)):
+            pre = listing.getComment(CommentType.PRE, addr)
+            if not pre:
+                continue
+            eol = listing.getComment(CommentType.EOL, addr)
+            if not eol:
+                listing.setComment(addr, CommentType.EOL, str(pre))
+                copied += 1
+    _invalidate_caches()
+    return _mutation(fea, f"Copied {copied} pseudocode comment(s) to disassembly", ["disasm", "cfg", "pseudo"])
+
+
+def _rpc_list_names(params):
+    offset = max(0, int(params.get("offset", 0)))
+    limit = max(1, min(2000, int(params.get("limit", 200))))
+    rx = _regex(params.get("filter"))
+    sort = str(params.get("sort", "address")).lower()
+
+    program = _program()
+    symtab = program.getSymbolTable()
+    fm = program.getFunctionManager()
+    listing = program.getListing()
+    entry_eas = {_addr_ea(a) for a in _entries()}
+
+    need_xrefs = sort == "xrefs_desc"
+    need_size = sort == "size_desc"
+
+    entries = []
+    for sym in _iter(symtab.getAllSymbols(True)):
+        addr = sym.getAddress()
+        if addr is None or not addr.getAddressSpace().isMemorySpace():
+            continue
+        name = str(sym.getName())
+        demangled = _demangle(name)
+        if rx is not None and not (rx.search(name) or (demangled and rx.search(demangled))):
+            continue
+        ea = _addr_ea(addr)
+        is_pub = (ea in entry_eas) or bool(sym.isExternalEntryPoint())
+        is_user = sym.getSource() == SourceType.USER_DEFINED
+
+        if _is_import_address(addr):
+            kind = "import"
+        elif fm.getFunctionAt(addr) is not None:
+            kind = "func"
+        elif is_pub:
+            kind = "export"
+        elif listing.getDefinedDataAt(addr) is not None:
+            kind = "data"
+        else:
+            kind = "label"
+
+        sort_aux = 0
+        if need_xrefs:
+            sort_aux = _xref_count_to(addr)
+        elif need_size:
+            fn = fm.getFunctionAt(addr)
+            if fn is not None:
+                sort_aux = int(fn.getBody().getNumAddresses())
+            else:
+                cu = listing.getCodeUnitAt(addr)
+                sort_aux = int(cu.getLength()) if cu is not None else 0
+
+        entries.append((ea, name, demangled, kind, is_user, is_pub, sort_aux))
+
+    if sort == "name":
+        entries.sort(key=lambda e: (e[1].lower(), e[0]))
+    elif sort in ("size_desc", "xrefs_desc"):
+        entries.sort(key=lambda e: (-e[6], e[0]))
+    else:
+        entries.sort(key=lambda e: e[0])
+
+    total = len(entries)
+    page = entries[offset:offset + limit]
+    items = [
+        {
+            "ea": ea,
+            "name": name,
+            "demangled": demangled,
+            "seg": _seg_name(ea),
+            "kind": kind,
+            "is_user": is_user,
+            "is_public": is_pub,
+        }
+        for ea, name, demangled, kind, is_user, is_pub, _ in page
+    ]
+    return {"total": total, "offset": offset, "items": items}
+
+
+def _rpc_list_problems(params):
+    offset = max(0, int(params.get("offset", 0)))
+    limit = max(1, min(2000, int(params.get("limit", 200))))
+    program = _program()
+    bm = program.getBookmarkManager()
+
+    rows = []
+    for btype in ("Error", "Warning"):
+        for bk in _iter(bm.getBookmarksIterator(btype)):
+            addr = bk.getAddress()
+            if addr is None or not addr.getAddressSpace().isMemorySpace():
+                continue
+            ea = _addr_ea(addr)
+            cat = str(bk.getCategory() or "").strip()
+            kind = f"{btype}:{cat}" if cat else btype
+            desc = str(bk.getComment() or cat or btype)
+            rows.append({
+                "ea": ea,
+                "kind": kind,
+                "description": desc,
+                "seg": _seg_name(ea),
+            })
+
+    rows.sort(key=lambda r: (r["ea"], r["kind"]))
+    total = len(rows)
+    return {"total": total, "offset": offset, "items": rows[offset:offset + limit]}
+
+
+def _discover_gdt_archives():
+    """Find installed Ghidra `.gdt` type archives under GHIDRA_INSTALL_DIR."""
+    install_dir = os.environ.get("GHIDRA_INSTALL_DIR")
+    if not install_dir or not os.path.isdir(install_dir):
+        return {}
+    found = {}
+    root = Path(install_dir) / "Ghidra" / "Features"
+    if not root.is_dir():
+        return found
+    try:
+        for p in root.rglob("*.gdt"):
+            if p.is_file():
+                found[p.stem] = p
+    except Exception:
+        pass
+    return found
+
+
+def _rpc_list_type_libs(params):
+    program = _program()
+    dtm = program.getDataTypeManager()
+    out = []
+    seen = set()
+
+    # Currently linked source archives in the program's DataTypeManager.
+    try:
+        for sa in dtm.getSourceArchives():
+            name = str(sa.getName())
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            try:
+                cnt = int(dtm.getDataTypes(sa).size())
+            except Exception:
+                cnt = 0
+            atype = str(sa.getArchiveType()) if hasattr(sa, "getArchiveType") else "archive"
+            out.append({
+                "name": name,
+                "description": f"Loaded archive ({atype})",
+                "loaded": True,
+                "types_count": cnt,
+            })
+    except Exception:
+        pass
+
+    # Available `.gdt` archives shipped with Ghidra.
+    for stem, path in sorted(_discover_gdt_archives().items()):
+        if stem in seen:
+            continue
+        seen.add(stem)
+        is_loaded = stem in _LOADED_TYPE_LIBS
+        out.append({
+            "name": stem,
+            "description": str(path.name),
+            "loaded": is_loaded,
+            "types_count": 0,
+        })
+
+    out.sort(key=lambda item: (not item["loaded"], item["name"].lower()))
+    return out
+
+
+def _rpc_load_type_lib(params):
+    name = str(params["name"]).strip()
+    if not name:
+        raise ValueError("type library name must not be empty")
+    if FileDataTypeManager is None or JavaFile is None:
+        raise RuntimeError("Ghidra FileDataTypeManager is not available")
+
+    gdt_path = None
+    if os.path.isfile(name):
+        gdt_path = Path(name)
+    else:
+        archives = _discover_gdt_archives()
+        stem = name[:-4] if name.lower().endswith(".gdt") else name
+        gdt_path = archives.get(stem)
+        if gdt_path is None:
+            for k, p in archives.items():
+                if k.lower() == stem.lower():
+                    gdt_path = p
+                    break
+    if gdt_path is None or not gdt_path.is_file():
+        raise LookupError(f"Ghidra type archive (.gdt) not found: {name}")
+
+    program = _program()
+    dtm = program.getDataTypeManager()
+    archive = FileDataTypeManager.openFileArchive(JavaFile(str(gdt_path)), False)
+    imported = 0
+    try:
+        with pyghidra.transaction(program, f"omp load_type_lib {gdt_path.stem}"):
+            for dt in _iter(archive.getAllDataTypes()):
+                if isinstance(dt, (Structure, Union, EnumDataType, TypeDef)):
+                    dtm.resolve(dt, DataTypeConflictHandler.KEEP_HANDLER)
+                    imported += 1
+        _LOADED_TYPE_LIBS.add(gdt_path.stem)
+    finally:
+        try:
+            archive.close()
+        except Exception:
+            pass
+
+    _invalidate_caches()
+    return _mutation(None, f"Loaded type archive {gdt_path.stem} ({imported} types)", ["types", "disasm", "pseudo"])
+
+
+def _rpc_list_signatures(params):
+    # Ghidra does not use IDA FLIRT signatures (`capabilities.signatures = False`).
+    return []
+
+
+def _rpc_apply_signature(params):
+    raise NotImplementedError("FLIRT signature application is not supported by Ghidra")
+
+
+def _rpc_xref_tree(params):
+    program = _program()
+    root_ea = resolve(params["ea"])
+    direction = str(params.get("dir", "to")).lower()
+    max_depth = max(1, min(8, int(params.get("depth", 3))))
+    want_to = direction in ("to", "callers", "in", "incoming")
+
+    fm = program.getFunctionManager()
+    max_nodes = 500
+    max_children = 64
+    node_count = [0]
+
+    def _display_name(ea):
+        f = fm.getFunctionAt(_address(ea))
+        if f is not None:
+            return str(f.getName())
+        return name_of(ea)
+
+    def _neighbors(cur_ea):
+        seen = {}
+        if want_to:
+            for ref in _xrefs_to(cur_ea):
+                fa = ref.getFromAddress()
+                if fa is None or not fa.getAddressSpace().isMemorySpace():
+                    continue
+                cf = fm.getFunctionContaining(fa)
+                target_ea = _addr_ea(cf.getEntryPoint()) if cf is not None else _addr_ea(fa)
+                if target_ea == cur_ea:
+                    continue
+                if target_ea not in seen:
+                    seen[target_ea] = _ref_kind_label(ref)
+        else:
+            for ref in _xrefs_from(cur_ea):
+                ta = ref.getToAddress()
+                if ta is None or not ta.getAddressSpace().isMemorySpace():
+                    continue
+                target_ea = _addr_ea(ta)
+                if target_ea == cur_ea:
+                    continue
+                if target_ea not in seen:
+                    seen[target_ea] = _ref_kind_label(ref)
+        return list(seen.items())
+
+    def _build(ea, kind, depth, path_seen):
+        node_count[0] += 1
+        nbrs = _neighbors(ea)
+        if not nbrs:
+            return {
+                "ea": ea,
+                "name": _display_name(ea),
+                "kind": kind,
+                "depth": depth,
+                "children": [],
+                "truncated": False,
+            }
+        if depth >= max_depth or node_count[0] >= max_nodes:
+            return {
+                "ea": ea,
+                "name": _display_name(ea),
+                "kind": kind,
+                "depth": depth,
+                "children": [],
+                "truncated": True,
+            }
+        children = []
+        truncated = len(nbrs) > max_children
+        for child_ea, edge_kind in nbrs[:max_children]:
+            if node_count[0] >= max_nodes:
+                truncated = True
+                break
+            if child_ea in path_seen:
+                children.append({
+                    "ea": child_ea,
+                    "name": _display_name(child_ea),
+                    "kind": edge_kind,
+                    "depth": depth + 1,
+                    "children": [],
+                    "truncated": True,
+                })
+                continue
+            children.append(_build(child_ea, edge_kind, depth + 1, path_seen | {child_ea}))
+        return {
+            "ea": ea,
+            "name": _display_name(ea),
+            "kind": kind,
+            "depth": depth,
+            "children": children,
+            "truncated": truncated,
+        }
+
+    return _build(root_ea, "root", 0, {root_ea})
+
+
+def _rpc_find_next(params):
+    program = _program()
+    start_ea = _parse_ea_loose(params["ea"])
+    kind = str(params.get("kind", "code")).lower()
+    backward = bool(params.get("backward", False))
+    forward = not backward
+
+    listing = program.getListing()
+    fm = program.getFunctionManager()
+    start_addr = _address(start_ea)
+    cu = listing.getCodeUnitContaining(start_addr)
+
+    if forward:
+        step_ea = (_addr_ea(cu.getMaxAddress()) + 1) if cu is not None else (start_ea + 1)
+    else:
+        base_min = _addr_ea(cu.getMinAddress()) if cu is not None else start_ea
+        if base_min == 0:
+            return {"ea": None}
+        step_ea = base_min - 1
+    step_addr = _address(step_ea)
+
+    if kind == "code":
+        it = listing.getInstructions(step_addr, forward)
+        ins = it.next() if it.hasNext() else None
+        return {"ea": _addr_ea(ins.getAddress()) if ins is not None else None}
+
+    if kind == "data":
+        it = listing.getDefinedData(step_addr, forward)
+        dat = it.next() if it.hasNext() else None
+        return {"ea": _addr_ea(dat.getAddress()) if dat is not None else None}
+
+    if kind == "explored":
+        ins_it = listing.getInstructions(step_addr, forward)
+        dat_it = listing.getDefinedData(step_addr, forward)
+        cands = []
+        if ins_it.hasNext():
+            cands.append(_addr_ea(ins_it.next().getAddress()))
+        if dat_it.hasNext():
+            cands.append(_addr_ea(dat_it.next().getAddress()))
+        if not cands:
+            return {"ea": None}
+        return {"ea": min(cands) if forward else max(cands)}
+
+    if kind == "unexplored":
+        ud = (
+            listing.getUndefinedDataAfter(start_addr, MONITOR)
+            if forward
+            else listing.getUndefinedDataBefore(start_addr, MONITOR)
+        )
+        if ud is not None and ud.getAddress().getAddressSpace().isMemorySpace():
+            return {"ea": _addr_ea(ud.getAddress())}
+        return {"ea": None}
+
+    if kind == "not_function":
+        for ins in _iter(listing.getInstructions(step_addr, forward)):
+            a = ins.getAddress()
+            if fm.getFunctionContaining(a) is None:
+                return {"ea": _addr_ea(a)}
+        return {"ea": None}
+
+    if kind in ("error", "suspicious"):
+        bm = program.getBookmarkManager()
+        btypes = ("Error",) if kind == "error" else ("Error", "Warning")
+        eas = set()
+        for bt in btypes:
+            for bk in _iter(bm.getBookmarksIterator(bt)):
+                a = bk.getAddress()
+                if a is not None and a.getAddressSpace().isMemorySpace():
+                    eas.add(_addr_ea(a))
+        sorted_eas = sorted(eas)
+        if not sorted_eas:
+            return {"ea": None}
+        if forward:
+            idx = bisect.bisect_right(sorted_eas, start_ea)
+            return {"ea": sorted_eas[idx] if idx < len(sorted_eas) else None}
+        idx = bisect.bisect_left(sorted_eas, start_ea) - 1
+        return {"ea": sorted_eas[idx] if idx >= 0 else None}
+
+    raise ValueError(f"unsupported find_next kind: {kind}")
+
+
+def _rpc_find_reg_access(params):
+    program = _program()
+    start_ea = resolve(params["ea"])
+    reg_name = str(params["reg"]).strip()
+    find_def = bool(params.get("find_def", False))
+    backward = bool(params.get("backward", False))
+    forward = not backward
+
+    target_reg = (
+        program.getRegister(reg_name)
+        or program.getRegister(reg_name.upper())
+        or program.getRegister(reg_name.lower())
+    )
+    if target_reg is None:
+        raise LookupError(f"unknown register: {reg_name}")
+
+    base_reg = target_reg.getBaseRegister()
+    reg_low = reg_name.lower()
+
+    def _reg_matches(obj):
+        if isinstance(obj, Register):
+            if obj == target_reg or obj.getBaseRegister() == base_reg:
+                return True
+            if str(obj.getName()).lower() == reg_low:
+                return True
+        return False
+
+    def _ins_matches(ins):
+        objs = ins.getResultObjects() if find_def else ins.getInputObjects()
+        if objs is not None:
+            for obj in objs:
+                if _reg_matches(obj):
+                    return True
+        # Fallback to operand inspection when semantic result/input objects are sparse.
+        if not find_def:
+            for i in range(int(ins.getNumOperands())):
+                for obj in ins.getOpObjects(i):
+                    if _reg_matches(obj):
+                        return True
+        return False
+
+    listing = program.getListing()
+    start_addr = _address(start_ea)
+    f = program.getFunctionManager().getFunctionContaining(start_addr)
+    if f is not None:
+        it = listing.getInstructions(f.getBody(), forward)
+        for ins in _iter(it):
+            iea = _addr_ea(ins.getAddress())
+            if forward and iea <= start_ea:
+                continue
+            if backward and iea >= start_ea:
+                continue
+            if _ins_matches(ins):
+                return {"ea": iea}
+        return {"ea": None}
+
+    # Outside a function: scan bounded window in the enclosing memory block.
+    cu = listing.getCodeUnitContaining(start_addr)
+    if forward:
+        step_ea = (_addr_ea(cu.getMaxAddress()) + 1) if cu is not None else (start_ea + 1)
+    else:
+        base_min = _addr_ea(cu.getMinAddress()) if cu is not None else start_ea
+        if base_min == 0:
+            return {"ea": None}
+        step_ea = base_min - 1
+
+    scanned = 0
+    for ins in _iter(listing.getInstructions(_address(step_ea), forward)):
+        scanned += 1
+        if scanned > 10000:
+            break
+        if _ins_matches(ins):
+            return {"ea": _addr_ea(ins.getAddress())}
+    return {"ea": None}
+
+
+def _rpc_eval_expr(params):
+    program = _program()
+    expr = str(params.get("expr", "")).strip()
+    ea_param = params.get("ea")
+    here_ea = _parse_ea_loose(ea_param) if ea_param is not None else _addr_ea(program.getImageBase())
+    base_ea = _addr_ea(program.getImageBase())
+
+    def _fail(msg):
+        return {
+            "expr": expr,
+            "ok": False,
+            "value": None,
+            "signed": None,
+            "hex": "",
+            "dec": "",
+            "bin": "",
+            "oct": "",
+            "ascii": "",
+            "symbol": None,
+            "error": str(msg),
+        }
+
+    if not expr:
+        return _fail("expression is empty")
+
+    # Normalize `$` -> `here` and MASM hex suffix `1234h` -> `0x1234`.
+    norm = re.sub(r"(?<![A-Za-z0-9_])\$(?![A-Za-z0-9_])", "here", expr)
+    norm = re.sub(r"\b([0-9][0-9a-fA-F]*)[hH]\b", r"0x\1", norm)
+
+    symtab = program.getSymbolTable()
+
+    def _read_u(addr_val, width):
+        raw = _read_bytes_safe(_address(addr_val), width)
+        if len(raw) < width:
+            raise ValueError(f"cannot read {width} byte(s) at {_hex(addr_val)}")
+        order = "big" if program.getLanguage().isBigEndian() else "little"
+        return int.from_bytes(bytes(raw), order, signed=False)
+
+    def _sign_ext(v, bits):
+        m = (1 << bits) - 1
+        v &= m
+        return v - (1 << bits) if v >= (1 << (bits - 1)) else v
+
+    funcs = {
+        "abs": abs,
+        "min": min,
+        "max": max,
+        "u8": lambda x: int(x) & 0xFF,
+        "u16": lambda x: int(x) & 0xFFFF,
+        "u32": lambda x: int(x) & 0xFFFFFFFF,
+        "u64": lambda x: int(x) & 0xFFFFFFFFFFFFFFFF,
+        "s8": lambda x: _sign_ext(int(x), 8),
+        "s16": lambda x: _sign_ext(int(x), 16),
+        "s32": lambda x: _sign_ext(int(x), 32),
+        "s64": lambda x: _sign_ext(int(x), 64),
+        "byte": lambda a: _read_u(int(a), 1),
+        "word": lambda a: _read_u(int(a), 2),
+        "dword": lambda a: _read_u(int(a), 4),
+        "qword": lambda a: _read_u(int(a), 8),
+    }
+
+    def _lookup_ident(ident):
+        low = ident.lower()
+        if low in ("here", "ea"):
+            return here_ea
+        if low in ("base", "imagebase", "image_base"):
+            return base_ea
+        for cand in (ident, "_" + ident):
+            for sym in symtab.getGlobalSymbols(cand):
+                a = sym.getAddress()
+                if a is not None and a.getAddressSpace().isMemorySpace():
+                    return _addr_ea(a)
+        raise LookupError(f"unknown symbol: {ident}")
+
+    def _eval_node(node):
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool):
+                return int(node.value)
+            if isinstance(node.value, int):
+                return node.value
+            if isinstance(node.value, float):
+                return int(node.value)
+            if isinstance(node.value, str) and node.value:
+                return int.from_bytes(node.value.encode("latin1"), "big")
+            if isinstance(node.value, bytes) and node.value:
+                return int.from_bytes(node.value, "big")
+            raise ValueError(f"unsupported literal: {node.value!r}")
+        if isinstance(node, ast.Name):
+            return _lookup_ident(node.id)
+        if isinstance(node, ast.UnaryOp):
+            val = _eval_node(node.operand)
+            if isinstance(node.op, ast.UAdd):
+                return +val
+            if isinstance(node.op, ast.USub):
+                return -val
+            if isinstance(node.op, ast.Invert):
+                return ~val
+            raise ValueError(f"unsupported unary operator: {type(node.op).__name__}")
+        if isinstance(node, ast.BinOp):
+            left = _eval_node(node.left)
+            right = _eval_node(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, (ast.Div, ast.FloorDiv)):
+                if right == 0:
+                    raise ZeroDivisionError("division by zero")
+                return left // right
+            if isinstance(node.op, ast.Mod):
+                if right == 0:
+                    raise ZeroDivisionError("modulo by zero")
+                return left % right
+            if isinstance(node.op, ast.LShift):
+                if right < 0 or right > 256:
+                    raise ValueError("shift count out of range")
+                return left << right
+            if isinstance(node.op, ast.RShift):
+                if right < 0 or right > 256:
+                    raise ValueError("shift count out of range")
+                return left >> right
+            if isinstance(node.op, ast.BitAnd):
+                return left & right
+            if isinstance(node.op, ast.BitOr):
+                return left | right
+            if isinstance(node.op, ast.BitXor):
+                return left ^ right
+            if isinstance(node.op, ast.Pow):
+                if right < 0 or right > 64:
+                    raise ValueError("exponent out of range")
+                return left ** right
+            raise ValueError(f"unsupported binary operator: {type(node.op).__name__}")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = funcs.get(node.func.id)
+            if fn is None:
+                raise ValueError(f"unknown function: {node.func.id}")
+            args = [_eval_node(a) for a in node.args]
+            return int(fn(*args))
+        raise ValueError(f"unsupported expression syntax: {type(node).__name__}")
+
+    try:
+        tree = ast.parse(norm, "<expr>", "eval")
+        raw_val = int(_eval_node(tree))
+    except Exception as e:
+        return _fail(e)
+
+    u64 = raw_val & 0xFFFFFFFFFFFFFFFF
+    s64 = u64 - (1 << 64) if u64 >= (1 << 63) else u64
+
+    # Format printable ASCII bytes from little-endian representation.
+    nbytes = max(1, (u64.bit_length() + 7) // 8)
+    raw_b = u64.to_bytes(nbytes, "little")
+    ascii_str = "".join(chr(b) if 32 <= b < 127 else "." for b in raw_b)
+
+    sym_str = None
+    try:
+        cand_addr = _address(u64)
+        if program.getMemory().contains(cand_addr):
+            sym = symtab.getPrimarySymbol(cand_addr)
+            if sym is not None:
+                sym_str = str(sym.getName())
+            else:
+                f = program.getFunctionManager().getFunctionContaining(cand_addr)
+                if f is not None:
+                    delta = u64 - _addr_ea(f.getEntryPoint())
+                    sym_str = f"{f.getName()}+0x{delta:x}" if delta else str(f.getName())
+    except Exception:
+        pass
+
+    return {
+        "expr": expr,
+        "ok": True,
+        "value": u64,
+        "signed": s64,
+        "hex": f"0x{u64:x}",
+        "dec": str(u64),
+        "bin": bin(u64),
+        "oct": oct(u64),
+        "ascii": ascii_str,
+        "symbol": sym_str,
+        "error": None,
+    }
+
+
+def _rpc_assemble(params):
+    program = _program()
+    ea = resolve(params["ea"])
+    text = str(params.get("text", "")).strip()
+    do_patch = bool(params.get("patch", False))
+
+    if not text:
+        return {"ok": False, "ea": ea, "bytes": [], "hex": "", "error": "assembly text must not be empty"}
+    if Assemblers is None:
+        return {"ok": False, "ea": ea, "bytes": [], "hex": "", "error": "Ghidra Assemblers API is unavailable"}
+
+    addr = _address(ea)
+    try:
+        asm = Assemblers.getAssembler(program)
+        lines = [ln.strip() for ln in re.split(r"[;\n]+", text) if ln.strip()]
+        all_bytes = []
+        cur_ea = ea
+        if do_patch:
+            with pyghidra.transaction(program, f"omp assemble {_hex(ea)}"):
+                for ln in lines:
+                    cur_addr = _address(cur_ea)
+                    jbytes = asm.assembleLine(cur_addr, ln)
+                    raw = [int(b) & 0xFF for b in jbytes]
+                    orig = _read_bytes_safe(cur_addr, len(raw))
+                    asm.patchProgram(jbytes, cur_addr)
+                    for i, nb in enumerate(raw):
+                        byte_ea = cur_ea + i
+                        ob = _PATCHED_BYTES[byte_ea][0] if byte_ea in _PATCHED_BYTES else (
+                            orig[i] if i < len(orig) else 0
+                        )
+                        if ob == nb:
+                            _PATCHED_BYTES.pop(byte_ea, None)
+                        else:
+                            _PATCHED_BYTES[byte_ea] = (ob, nb)
+                    all_bytes.extend(raw)
+                    cur_ea += len(raw)
+            _invalidate_caches()
+        else:
+            for ln in lines:
+                jbytes = asm.assembleLine(_address(cur_ea), ln)
+                raw = [int(b) & 0xFF for b in jbytes]
+                all_bytes.extend(raw)
+                cur_ea += len(raw)
+
+        return {
+            "ok": True,
+            "ea": ea,
+            "bytes": all_bytes,
+            "hex": " ".join(f"{b:02x}" for b in all_bytes),
+            "error": None,
+        }
+    except Exception as e:
+        return {"ok": False, "ea": ea, "bytes": [], "hex": "", "error": str(e)}
+
+
+def _rpc_revert_patch(params):
+    program = _program()
+    ea = resolve(params["ea"])
+    size = max(1, int(params.get("size", 1)))
+    addr = _address(ea)
+    mem = program.getMemory()
+    listing = program.getListing()
+
+    current = _read_bytes_safe(addr, size)
+    if not current:
+        raise ValueError(f"cannot read memory at {_hex(ea)}")
+    actual_size = len(current)
+
+    orig_bytes = []
+    for i in range(actual_size):
+        byte_ea = ea + i
+        byte_addr = _address(byte_ea)
+        orig = None
+        try:
+            src_info = mem.getAddressSourceInfo(byte_addr)
+            if src_info is not None:
+                fb = src_info.getFileBytes() if hasattr(src_info, "getFileBytes") else None
+                if fb is None:
+                    # Locate matching MemoryBlockSourceInfo covering byte_addr.
+                    blk = mem.getBlock(byte_addr)
+                    if blk is not None:
+                        for bsi in blk.getSourceInfos():
+                            if bsi.contains(byte_addr) and bsi.getFileBytes() is not None:
+                                fb = bsi.getFileBytes()
+                                fb_off = int(bsi.getFileBytesOffset(byte_addr))
+                                if fb_off >= 0:
+                                    orig = int(fb.getOriginalByte(jpype.JLong(fb_off))) & 0xFF
+                                break
+                else:
+                    fb_off = int(src_info.getFileOffset())
+                    if fb_off >= 0:
+                        orig = int(fb.getOriginalByte(jpype.JLong(fb_off))) & 0xFF
+        except Exception:
+            pass
+        if orig is None and byte_ea in _PATCHED_BYTES:
+            orig = _PATCHED_BYTES[byte_ea][0]
+        if orig is None:
+            orig = current[i]
+        orig_bytes.append(orig)
+
+    was_code = listing.getInstructionContaining(addr) is not None
+    signed = jpype.JArray(jpype.JByte)([b - 256 if b >= 128 else b for b in orig_bytes])
+    with pyghidra.transaction(program, f"omp revert_patch {_hex(ea)}"):
+        end_addr = _address(ea + actual_size - 1)
+        listing.clearCodeUnits(addr, end_addr, False)
+        mem.setBytes(addr, signed)
+        if was_code:
+            DisassembleCommand(addr, None, True).applyTo(program)
+
+    for i in range(actual_size):
+        _PATCHED_BYTES.pop(ea + i, None)
+
+    _invalidate_caches()
+    return _mutation(ea, f"Reverted {actual_size} byte(s) at {_hex(ea)}", ["disasm", "cfg", "pseudo", "bytes"])
+
+
+def _rpc_set_item_color(params):
+    program = _program()
+    ea = resolve(params["ea"])
+    raw_color = params.get("color")
+    rgb = None if (raw_color is None or int(raw_color) == 0xFFFFFFFF) else (int(raw_color) & 0xFFFFFF)
+    addr = _address(ea)
+    with pyghidra.transaction(program, f"omp set_item_color {_hex(ea)}"):
+        _set_item_color_in_tx(program, addr, rgb)
+    _invalidate_caches()
+    msg = f"Cleared item color at {_hex(ea)}" if rgb is None else f"Set item color #{rgb:06x} at {_hex(ea)}"
+    return _mutation(ea, msg, ["disasm", "cfg"])
+
+
+def _rpc_edit_segment(params):
+    program = _program()
+    ea = _parse_ea_loose(params["ea"])
+    addr = _address(ea)
+    block = program.getMemory().getBlock(addr)
+    if block is None:
+        raise LookupError(f"no segment containing {_hex(ea)}")
+
+    new_name = params.get("name")
+    new_class = params.get("class")
+    new_perms = params.get("perms")
+
+    with pyghidra.transaction(program, f"omp edit_segment {block.getName()}"):
+        if new_name is not None and str(new_name).strip():
+            block.setName(str(new_name).strip())
+        if new_perms is not None:
+            p = str(new_perms).lower()
+            block.setRead("r" in p)
+            block.setWrite("w" in p)
+            block.setExecute("x" in p)
+        if new_class is not None and str(new_class).strip():
+            cls = str(new_class).strip().upper()
+            if new_perms is None:
+                if cls == "CODE":
+                    block.setExecute(True)
+                elif cls == "CONST":
+                    block.setWrite(False)
+                    block.setExecute(False)
+                elif cls == "DATA":
+                    block.setExecute(False)
+            try:
+                cur_cmt = str(block.getComment() or "")
+                if not cur_cmt:
+                    block.setComment(f"class={cls}")
+            except Exception:
+                pass
+
+    _invalidate_caches()
+    return _mutation(ea, f"Updated segment {block.getName()}", ["disasm", "tables", "nav_band"])
+
+
+def _rpc_rebase_program(params):
+    program = _program()
+    delta = int(params["delta"])
+    cur_base = _addr_ea(program.getImageBase())
+    new_base = cur_base + delta
+    if new_base < 0:
+        raise ValueError(f"rebase delta {delta:+#x} yields negative image base")
+    with pyghidra.transaction(program, f"omp rebase_program {_hex(new_base)}"):
+        program.setImageBase(_address(new_base), True)
+
+    if delta != 0:
+        shifted_patches = {k + delta: v for k, v in _PATCHED_BYTES.items() if k + delta >= 0}
+        _PATCHED_BYTES.clear()
+        _PATCHED_BYTES.update(shifted_patches)
+        shifted_colors = {k + delta: v for k, v in _ITEM_COLORS.items() if k + delta >= 0}
+        _ITEM_COLORS.clear()
+        _ITEM_COLORS.update(shifted_colors)
+
+    _invalidate_caches()
+    return _mutation(new_base, f"Rebased program to {_hex(new_base)} (delta {delta:+#x})", ["all"])
+
+
+def _rpc_reanalyze(params):
+    program = _program()
+    start_ea = params.get("start_ea")
+    end_ea = params.get("end_ea")
+    with pyghidra.transaction(program, "omp reanalyze"):
+        mgr = AutoAnalysisManager.getAnalysisManager(program)
+        if start_ea is not None and end_ea is not None:
+            s = _parse_ea_loose(start_ea)
+            e = _parse_ea_loose(end_ea)
+            aset = AddressSet(_address(s), _address(max(s, e - 1)))
+            mgr.reAnalyzeAll(aset)
+            msg = f"Reanalyzed {_hex(s)}..{_hex(e)}"
+        else:
+            mgr.reAnalyzeAll(None)
+            msg = "Reanalyzed entire program"
+        mgr.startAnalysis(MONITOR, False)
+        _clear_monitor()
+    _invalidate_caches()
+    return _mutation(_parse_ea_loose(start_ea) if start_ea is not None else None, msg, ["all"])
+
+
+def _rpc_load_header(params):
+    path = str(params["path"]).strip()
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError(f"C header file not found: {path}")
+    if CParser is None:
+        raise RuntimeError("Ghidra CParser is not available")
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        source = f.read()
+
+    program = _program()
+    dtm = program.getDataTypeManager()
+    added_count = 0
+    with pyghidra.transaction(program, f"omp load_header {os.path.basename(path)}"):
+        parser = CParser(dtm)
+        res_dt = parser.parse(source)
+        if res_dt is not None:
+            dtm.addDataType(res_dt, DataTypeConflictHandler.REPLACE_HANDLER)
+            added_count += 1
+        for getter in ("getComposites", "getEnums", "getTypeDefs"):
+            if hasattr(parser, getter):
+                try:
+                    mapping = getattr(parser, getter)()
+                    if mapping is not None:
+                        for dt in mapping.values():
+                            if dt is not None:
+                                dtm.addDataType(dt, DataTypeConflictHandler.REPLACE_HANDLER)
+                                added_count += 1
+                except Exception:
+                    pass
+    _invalidate_caches()
+    return _mutation(None, f"Loaded C header {os.path.basename(path)} ({added_count} type(s))", ["types", "disasm", "pseudo"])
+
+
+def _rpc_export_file(params):
+    program = _program()
+    kind = str(params.get("kind", "asm")).lower()
+    out_path = os.path.abspath(str(params["path"]))
+    func_ea = params.get("func_ea")
+
+    try:
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+        listing = program.getListing()
+        symtab = program.getSymbolTable()
+
+        if kind in ("asm", "lst"):
+            is_lst = kind == "lst"
+            lines = [f"; Exported by Tern (Ghidra {_GHIDRA_VERSION}) — {program.getName()}", ""]
+            if func_ea is not None:
+                f = func(func_ea)
+                lines.append(f"; {f.getPrototypeString(False, False)}")
+                lines.append(f"{f.getName()}:")
+                for cu in _iter(listing.getCodeUnits(f.getBody(), True)):
+                    a = cu.getAddress()
+                    ea = _addr_ea(a)
+                    eol = listing.getComment(CommentType.EOL, a)
+                    cmt = f"  ; {eol}" if eol else ""
+                    if is_lst:
+                        bstr = _hex_bytes_str(a, int(cu.getLength()), max_len=8)
+                        lines.append(f"{_seg_name(ea)}:0x{ea:016x}  {bstr:<23}  {cu}{cmt}")
+                    else:
+                        lines.append(f"    {cu}{cmt}")
+            else:
+                for block in _all_blocks(program):
+                    bname = str(block.getName())
+                    lines.append(f"; === Segment {bname} 0x{_addr_ea(block.getStart()):x}..0x{_addr_ea(block.getEnd()) + 1:x} ===")
+                    aset = AddressSet(block.getStart(), block.getEnd())
+                    for cu in _iter(listing.getCodeUnits(aset, True)):
+                        if isinstance(cu, Data) and not cu.isDefined():
+                            continue
+                        a = cu.getAddress()
+                        ea = _addr_ea(a)
+                        sym = symtab.getPrimarySymbol(a)
+                        if sym is not None:
+                            lines.append(f"{sym.getName()}:")
+                        eol = listing.getComment(CommentType.EOL, a)
+                        cmt = f"  ; {eol}" if eol else ""
+                        if is_lst:
+                            bstr = _hex_bytes_str(a, int(cu.getLength()), max_len=8)
+                            lines.append(f"{bname}:0x{ea:016x}  {bstr:<23}  {cu}{cmt}")
+                        else:
+                            lines.append(f"    {cu}{cmt}")
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+        elif kind == "c":
+            decomp, err = _ensure_decomp()
+            if decomp is None:
+                raise RuntimeError(f"decompiler unavailable: {err}")
+            targets = [func(func_ea)] if func_ea is not None else list(_funcs())
+            chunks = [f"/* Decompiled by Tern (Ghidra {_GHIDRA_VERSION}) — {program.getName()} */\n"]
+            for fn in targets:
+                if fn.isExternal():
+                    continue
+                res = decomp.decompileFunction(fn, 60, MONITOR)
+                if res.decompileCompleted() and res.getDecompiledFunction() is not None:
+                    chunks.append(f"// {fn.getName()} @ {_hex(_addr_ea(fn.getEntryPoint()))}\n")
+                    chunks.append(str(res.getDecompiledFunction().getC()).rstrip() + "\n\n")
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write("".join(chunks))
+
+        elif kind == "header":
+            seen = _collect_local_types()
+            order = {"typedef": 0, "enum": 1, "struct": 2, "union": 3}
+            sorted_names = sorted(seen.keys(), key=lambda n: (order.get(seen[n][1], 9), n.lower()))
+            chunks = [f"/* C Types exported by Tern (Ghidra {_GHIDRA_VERSION}) — {program.getName()} */\n#pragma once\n\n"]
+            for tname in sorted_names:
+                detail = _rpc_type_detail({"name": tname})
+                if detail.get("c_decl"):
+                    chunks.append(detail["c_decl"].rstrip() + "\n\n")
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write("".join(chunks))
+
+        elif kind == "map":
+            lines = [f" {program.getName()}", "", " Start              Length             Name                   Class"]
+            for seg in _segments_list():
+                length = max(0, seg["end_ea"] - seg["start_ea"])
+                lines.append(f" 0x{seg['start_ea']:016x} 0x{length:016x} {seg['name']:<22} {seg['class']}")
+            lines.append("")
+            lines.append("  Address            Publics by Value")
+            lines.append("")
+            syms = []
+            for sym in _iter(symtab.getAllSymbols(True)):
+                a = sym.getAddress()
+                if a is not None and a.getAddressSpace().isMemorySpace():
+                    syms.append((_addr_ea(a), str(sym.getName())))
+            syms.sort(key=lambda s: s[0])
+            for sea, sname in syms:
+                lines.append(f"  0x{sea:016x} {sname}")
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+        elif kind == "patched_exe":
+            exported = False
+            if OriginalFileExporter is not None and JavaFile is not None:
+                try:
+                    exp = OriginalFileExporter()
+                    exported = bool(exp.export(JavaFile(out_path), program, None, MONITOR))
+                except Exception:
+                    exported = False
+            if not exported and BinaryExporter is not None and JavaFile is not None:
+                exp = BinaryExporter()
+                exported = bool(exp.export(JavaFile(out_path), program, None, MONITOR))
+            if not exported:
+                # Fallback: dump initialized memory blocks sequentially.
+                with open(out_path, "wb") as fh:
+                    for block in _all_blocks(program):
+                        if block.isInitialized():
+                            size = int(block.getSize())
+                            fh.write(bytes(_read_bytes_safe(block.getStart(), size)))
+        else:
+            raise ValueError(f"unsupported export kind: {kind}")
+
+        written = os.path.getsize(out_path) if os.path.exists(out_path) else 0
+        return {
+            "ok": True,
+            "path": out_path,
+            "bytes_written": int(written),
+            "message": f"Exported {kind} to {out_path}",
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "path": out_path,
+            "bytes_written": 0,
+            "message": str(e),
+        }
+
+
+def _rpc_run_script_file(params):
+    program = _program()
+    path = str(params["path"]).strip()
+    if not path or not os.path.isfile(path):
+        return {
+            "output": "",
+            "value": None,
+            "error": f"script file not found: {path}",
+            "invalidated": [],
+        }
+    abs_path = os.path.abspath(path)
+    with open(abs_path, "r", encoding="utf-8", errors="replace") as fh:
+        code = fh.read()
+
+    buf = io.StringIO()
+    value = None
+    error = None
+    tid = None
+    prev_file = NS.get("__file__")
+    try:
+        NS["__file__"] = abs_path
+        tid = program.startTransaction(f"omp script {os.path.basename(abs_path)}")
+        tree = ast.parse(code, abs_path, "exec")
+        last = None
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last = ast.Expression(tree.body.pop().value)
+        with redirect_stdout(buf), redirect_stderr(buf):
+            if tree.body:
+                exec(compile(tree, abs_path, "exec"), NS)
+            if last is not None:
+                result = eval(compile(last, abs_path, "eval"), NS)
+                if result is not None:
+                    value = repr(result)
+    except KeyboardInterrupt:
+        error = "KeyboardInterrupt: interrupted (timeout or cancel)"
+    except BaseException:
+        error = traceback.format_exc()
+    finally:
+        if prev_file is None:
+            NS.pop("__file__", None)
+        else:
+            NS["__file__"] = prev_file
+        if tid is not None:
+            program.endTransaction(tid, error is None)
+    if error is None:
+        _invalidate_caches()
+    return {
+        "output": buf.getvalue(),
+        "value": value,
+        "error": error,
+        "invalidated": ["all"] if error is None else [],
+    }
 
 
 def _rpc_patch_bytes(params):
@@ -3384,6 +5665,7 @@ _METHODS = {
     "cfg": _rpc_cfg,
     "call_graph": _rpc_call_graph,
     "decompile": _rpc_decompile,
+    "decompile_ex": _rpc_decompile_ex,
     "list_functions": _rpc_list_functions,
     "list_strings": _rpc_list_strings,
     "list_imports": _rpc_list_imports,
@@ -3415,6 +5697,44 @@ _METHODS = {
     "view": _rpc_view,
     "exec": _rpc_exec,
     "save": _rpc_save,
+    # v2 IDA-parity RPCs
+    "make_string_ex": _rpc_make_string_ex,
+    "make_data_ex": _rpc_make_data_ex,
+    "set_operand_repr_ex": _rpc_set_operand_repr_ex,
+    "delete_function": _rpc_delete_function,
+    "edit_function": _rpc_edit_function,
+    "set_func_end": _rpc_set_func_end,
+    "get_stack_frame": _rpc_get_stack_frame,
+    "rename_stack_var": _rpc_rename_stack_var,
+    "set_stack_var_type": _rpc_set_stack_var_type,
+    "set_sp_delta": _rpc_set_sp_delta,
+    "rename_register": _rpc_rename_register,
+    "set_lvar_type": _rpc_set_lvar_type,
+    "set_lvar_comment": _rpc_set_lvar_comment,
+    "map_lvar": _rpc_map_lvar,
+    "unmap_lvar": _rpc_unmap_lvar,
+    "force_call_type": _rpc_force_call_type,
+    "reset_decompiler": _rpc_reset_decompiler,
+    "copy_pseudo_comments": _rpc_copy_pseudo_comments,
+    "list_names": _rpc_list_names,
+    "list_problems": _rpc_list_problems,
+    "list_type_libs": _rpc_list_type_libs,
+    "load_type_lib": _rpc_load_type_lib,
+    "list_signatures": _rpc_list_signatures,
+    "apply_signature": _rpc_apply_signature,
+    "xref_tree": _rpc_xref_tree,
+    "find_next": _rpc_find_next,
+    "find_reg_access": _rpc_find_reg_access,
+    "eval_expr": _rpc_eval_expr,
+    "assemble": _rpc_assemble,
+    "revert_patch": _rpc_revert_patch,
+    "set_item_color": _rpc_set_item_color,
+    "edit_segment": _rpc_edit_segment,
+    "rebase_program": _rpc_rebase_program,
+    "reanalyze": _rpc_reanalyze,
+    "load_header": _rpc_load_header,
+    "export_file": _rpc_export_file,
+    "run_script_file": _rpc_run_script_file,
 }
 
 
@@ -3574,6 +5894,8 @@ def _close(save):
         PROJECT = PROGRAM = CONSUMER = FLAT = DECOMP = None
         NS.clear()
         _PATCHED_BYTES.clear()
+        _ITEM_COLORS.clear()
+        _LOADED_TYPE_LIBS.clear()
         _invalidate_caches()
 
 

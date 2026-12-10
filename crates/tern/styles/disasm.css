@@ -208,6 +208,44 @@
 	}
 }
 
+.da-menubar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 1px;
+}
+
+.da-menu-btn {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: var(--ctl-r-sm);
+	background: transparent;
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--t2);
+	white-space: nowrap;
+	text-box: trim-both cap alphabetic;
+	transition:
+		background-color 0.14s var(--ease),
+		color 0.14s var(--ease);
+	&:hover {
+		background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
+		color: var(--t1);
+		transition: none;
+	}
+	&:active,
+	&.on {
+		background: rgb(from var(--accent) r g b / 14%);
+		color: var(--accent-ink);
+		transition: none;
+	}
+}
+
 .da-head-center {
 	flex: none;
 	display: flex;
@@ -269,6 +307,7 @@
 }
 
 .da-btn-split,
+.da-btn-split-dir,
 .da-btn-swap {
 	min-width: 26px;
 	padding: 0 6px;
@@ -360,6 +399,26 @@
 	&.is-swapped {
 		flex-direction: row-reverse;
 	}
+	&.is-split-v {
+		flex-direction: column;
+		&.is-swapped {
+			flex-direction: column-reverse;
+		}
+		> .da-resizer {
+			height: 5px;
+			width: 100%;
+			margin: -2px 0;
+			cursor: row-resize;
+			&::after {
+				height: 1px;
+				width: 100%;
+			}
+			&:hover::after,
+			&.is-dragging::after {
+				height: 2px;
+			}
+		}
+	}
 }
 
 .da-primary-slot,
@@ -449,6 +508,13 @@
 		display: flex;
 	}
 	.da-side-expanded {
+		display: none;
+	}
+}
+
+.da-root.side-hidden {
+	.da-side-slot,
+	.da-resizer-side {
 		display: none;
 	}
 }
@@ -839,6 +905,29 @@
 	color: var(--t4);
 }
 
+.da-load-more {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 26px;
+	margin-top: 4px;
+	border: 0;
+	border-radius: var(--ctl-r);
+	background: var(--ctl-bg);
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--t2);
+	transition:
+		background-color 0.14s var(--ease),
+		color 0.14s var(--ease);
+	&:hover {
+		background: var(--ctl-bg-hover);
+		color: var(--t1);
+		transition: none;
+	}
+}
+
 .da-side-foot {
 	flex: none;
 	display: flex;
@@ -987,6 +1076,14 @@
 	}
 }
 
+.da-lin-row.is-selected {
+	background: light-dark(
+		rgb(from var(--accent) r g b / 12%),
+		rgb(from var(--accent) r g b / 18%)
+	);
+	box-shadow: inset 2px 0 0 rgb(from var(--accent) r g b / 70%);
+}
+
 .da-addr {
 	flex: none;
 	width: 176px;
@@ -1129,8 +1226,11 @@
 		background: var(--da-hl-bg);
 	}
 	&.is-hl-lock {
-		background: rgb(from var(--accent) r g b / 22%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+		background: light-dark(
+			rgb(from var(--accent) r g b / 18%),
+			rgb(from var(--accent) r g b / 24%)
+		);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
 	}
 }
 
@@ -1442,13 +1542,17 @@
 	padding: 0 6px;
 }
 
-.da-pseudo-notice {
+.da-pseudo-notice,
+.da-pseudo-warn {
 	flex: none;
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	padding: 6px 10px;
-	background: rgb(from var(--warn) r g b / 10%);
+	background: light-dark(
+		rgb(from var(--warn) r g b / 11%),
+		rgb(from var(--warn) r g b / 14%)
+	);
 	color: var(--warn-ink);
 	font-size: 11.5px;
 	box-shadow: inset 0 -1px 0 var(--l1);
@@ -1679,9 +1783,26 @@
 		background: var(--accent-fill);
 		color: #fff;
 	}
+	&.is-editing {
+		background: light-dark(
+			rgb(from var(--warn) r g b / 18%),
+			rgb(from var(--warn) r g b / 24%)
+		);
+		color: var(--warn-ink);
+		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 65%);
+	}
 	&.is-empty {
 		color: transparent;
 	}
+}
+
+.da-hex-cell.is-editing {
+	background: light-dark(
+		rgb(from var(--warn) r g b / 18%),
+		rgb(from var(--warn) r g b / 24%)
+	);
+	color: var(--warn-ink);
+	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 65%);
 }
 
 .da-hex-ascii {
@@ -1911,7 +2032,45 @@
 
 .da-xref-more {
 	align-self: flex-start;
-	margin-top: 2px;
+	margin-top: 4px;
+}
+
+.da-xref-tree-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 6px;
+	border-radius: var(--row-r);
+	font-size: 11.5px;
+	color: var(--t2);
+	transition: background-color 0.12s var(--ease);
+	&:hover {
+		background: var(--row-hover);
+		transition: none;
+	}
+}
+
+.da-stack-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 6px;
+	border-radius: var(--row-r);
+	font-family: var(--mono);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--t2);
+	transition: background-color 0.12s var(--ease);
+	&:hover {
+		background: var(--row-hover);
+		transition: none;
+	}
+	&.is-arg {
+		color: var(--accent-ink);
+	}
+	&.is-special {
+		color: var(--t3);
+	}
 }
 
 .da-insp-stack,
@@ -2232,6 +2391,13 @@
 	justify-self: end;
 }
 
+.da-hist-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 10px;
+	min-height: 0;
+}
+
 /* ---------- Compact footer status line (.da-foot) */
 
 .da-foot {
@@ -2374,6 +2540,95 @@
 .da-modal-toggle.on {
 	background: rgb(from var(--accent) r g b / 14%);
 	color: var(--accent-ink);
+}
+
+.da-modal-toggles {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.da-modal-warn {
+	flex: none;
+	margin: 10px 14px 0;
+	padding: 8px 10px;
+	border-radius: var(--ctl-r);
+	background: light-dark(
+		rgb(from var(--warn) r g b / 11%),
+		rgb(from var(--warn) r g b / 15%)
+	);
+	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b / 28%);
+	font-size: 11.5px;
+	line-height: 1.45;
+	color: var(--warn-ink);
+}
+
+.da-modal-lbl {
+	flex: none;
+	min-width: 58px;
+	font-size: 11.5px;
+	font-weight: 500;
+	color: var(--t3);
+	text-box: trim-both cap alphabetic;
+}
+
+.da-modal-in-sm {
+	flex: 0 0 96px;
+	width: 96px;
+}
+
+.da-modal-preset-row {
+	flex: none;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 0 14px 4px 80px;
+}
+
+.da-calc-grid {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 0 14px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.da-calc-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 28px;
+	padding: 4px 10px;
+	border-radius: var(--row-r);
+	background: var(--well);
+	font-size: 12px;
+	transition: background-color 0.12s var(--ease);
+	&:hover {
+		background: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 7%));
+		transition: none;
+	}
+}
+
+.da-calc-k {
+	flex: none;
+	width: 56px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--t3);
+}
+
+.da-calc-v {
+	flex: 1 1 0;
+	min-width: 0;
+	color: var(--t1);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	user-select: text;
 }
 
 .da-modal-field {

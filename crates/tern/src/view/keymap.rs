@@ -105,6 +105,9 @@
 //! - `canvas.ID`: a canvas block action ([`CanvasChord::id`]:
 //!   `canvas.tool_rect`, `canvas.undo`, `canvas.copy`, …), while a canvas
 //!   block's canvas holds the keys outside its text editor;
+//! - `disasm.ID`: a disassembler block action ([`DisasmChord::id`]:
+//!   `disasm.jump`, `disasm.decompile`, `disasm.xrefs_to`, …), in the focused
+//!   disassembler block outside its text fields and modals;
 //! - `unbind` (or `[]`): nothing, so the keys reach the view or program.
 //!
 //! The Keyboard preferences page writes these entries through [`bind`],
@@ -113,6 +116,7 @@
 
 pub mod board;
 pub mod canvas;
+pub mod disasm;
 pub mod notebook;
 mod presets;
 pub mod sqlite;
@@ -134,8 +138,8 @@ use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
 
 pub use self::{
-	board::Chord as BoardChord, canvas::Chord as CanvasChord, notebook::Chord as NotebookChord,
-	sqlite::Chord as SqliteChord,
+	board::Chord as BoardChord, canvas::Chord as CanvasChord, disasm::Chord as DisasmChord,
+	notebook::Chord as NotebookChord, sqlite::Chord as SqliteChord,
 };
 use super::commands::Command;
 use crate::{
@@ -182,6 +186,8 @@ pub enum Action {
 	Board(BoardChord),
 	/// A canvas block action (the focused block runs it).
 	Canvas(CanvasChord),
+	/// A disassembler block action (the focused block runs it).
+	Disasm(DisasmChord),
 	/// A plugin's action: `plugin.<plugin>.<id>` (a `tern.command`) or
 	/// `plugin.<plugin>.bind.<n>` (a function bind; [`crate::plugins`]).
 	Plugin(Rc<str>),
@@ -470,6 +476,11 @@ impl FromStr for Action {
 				.map(Self::Canvas)
 				.ok_or_else(unknown);
 		}
+		if let Some(id) = s.strip_prefix("disasm.") {
+			return DisasmChord::from_id(id)
+				.map(Self::Disasm)
+				.ok_or_else(unknown);
+		}
 		if let Some(rest) = s.strip_prefix("plugin.") {
 			return rest
 				.split_once('.')
@@ -518,6 +529,7 @@ impl fmt::Display for Action {
 			Self::Notebook(chord) => write!(f, "notebook.{}", chord.id()),
 			Self::Board(chord) => write!(f, "board.{}", chord.id()),
 			Self::Canvas(chord) => write!(f, "canvas.{}", chord.id()),
+			Self::Disasm(chord) => write!(f, "disasm.{}", chord.id()),
 			Self::Plugin(name) => f.write_str(name),
 		}
 	}
@@ -1068,6 +1080,9 @@ impl Keymap {
 		let canvas = canvas::defaults().filter_map(|(keys, chord)| {
 			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Canvas(chord)))
 		});
+		let disasm = disasm::defaults().filter_map(|(keys, chord)| {
+			Some((default_keys(keyboard, keys, &prefix, Scope::View)?, Action::Disasm(chord)))
+		});
 		let mut map = Self { keyboard, ..Self::default() };
 		// A key's first action that applies runs: the notebook's chords apply
 		// only in notebook blocks (in their mode), so they go before the
@@ -1086,7 +1101,8 @@ impl Keymap {
 				.chain(markdown)
 				.chain(sqlite)
 				.chain(board)
-				.chain(canvas),
+				.chain(canvas)
+				.chain(disasm),
 		);
 		for (_, actions) in &mut rows {
 			actions.sort_by_key(|a| !matches!(a, Action::Board(_) | Action::Canvas(_)));
@@ -1138,6 +1154,7 @@ impl Keymap {
 								| Action::Notebook(_)
 								| Action::Board(_)
 								| Action::Canvas(_)
+								| Action::Disasm(_)
 								| Action::Browser(_)
 						) && !actions.contains(a)
 					})
@@ -1908,7 +1925,11 @@ mod tests {
 				.find(|a| {
 					!matches!(
 						a,
-						Action::Sqlite(_) | Action::Notebook(_) | Action::Board(_) | Action::Canvas(_)
+						Action::Sqlite(_)
+							| Action::Notebook(_)
+							| Action::Board(_)
+							| Action::Canvas(_)
+							| Action::Disasm(_)
 					)
 				})
 				.cloned()
@@ -1948,6 +1969,7 @@ mod tests {
 				| Action::Notebook(_)
 				| Action::Board(_)
 				| Action::Canvas(_)
+				| Action::Disasm(_)
 				| Action::Git(_)
 				| Action::Browser(_)
 		)
@@ -2205,6 +2227,7 @@ mod tests {
 			Action::Run(Command::Find),
 			Action::Code(CodeChord::Find(false)),
 			Action::Sqlite(SqliteChord::Browse(sqlite::browse::Key::Find)),
+			Action::Disasm(DisasmChord::SearchText),
 		]);
 		// The views' own ⌘B first: the sidebar's applies wherever tabs are
 		// vertical.
@@ -2392,6 +2415,7 @@ mod tests {
 		Notebook,
 		Board,
 		Canvas,
+		Disasm,
 	}
 
 	/// Where `action` applies, coarsely as `keys::applies` has it, and
@@ -2409,6 +2433,7 @@ mod tests {
 			Place::Notebook,
 			Place::Board,
 			Place::Canvas,
+			Place::Disasm,
 		];
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
@@ -2424,6 +2449,7 @@ mod tests {
 			Action::Notebook(_) => &[Place::Notebook],
 			Action::Board(_) => &[Place::Board],
 			Action::Canvas(_) => &[Place::Canvas],
+			Action::Disasm(_) => &[Place::Disasm],
 			// A text editing command applies in the editors and fields,
 			// not in the terminal or a view's chrome, so it never takes a
 			// view chord's place.

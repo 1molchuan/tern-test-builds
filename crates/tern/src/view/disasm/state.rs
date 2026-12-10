@@ -6,20 +6,24 @@
 //! [`DisasmView`] and [`DisasmManager`] defined here, enabling clean parallel
 //! development and modular synchronization across all synchronized views.
 
+#![allow(missing_docs)]
+
 use std::{collections::VecDeque, path::PathBuf, sync::Arc};
 
 use stencil_canvas::camera::Camera;
 use stencil_disasm::{
-	BackendId, BinaryMeta, BytesChunk, CfgGraph, CfgLayout, DecompiledFunc, DisasmLine, DisasmOp,
-	EaInfo, ExportInfo, FunctionInfo, ImportInfo, LinearMetrics, ListSort, NavBand, PatchedByte,
-	ProgressEvent, ProximityGraph, SearchHit, SearchKind, SegmentInfo, StaticSnapshot, StringInfo,
-	TypeDetail, TypeSummary, XrefsResult,
+	AssembleResult, BackendId, BinaryMeta, BytesChunk, CfgGraph, CfgLayout, DecompileOptions,
+	DecompiledFunc, DisasmLine, DisasmOp, EaInfo, EvalExprResult, ExportInfo, ExportKind,
+	FunctionInfo, ImportInfo, LinearMetrics, ListSort, NameInfo, NavBand, PagedList, PatchedByte,
+	ProblemInfo, ProgressEvent, ProximityGraph, SearchHit, SearchKind, SegmentInfo, SignatureInfo,
+	StackFrameInfo, StaticSnapshot, StringInfo, TypeDetail, TypeLibInfo, TypeSummary, XrefTreeNode,
+	XrefsResult,
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui};
 
-use crate::session::disasm::{DrawerTab, PrimaryMode, SideTab, SplitCompanion};
+use crate::session::disasm::{DrawerTab, PrimaryMode, SideTab, SplitCompanion, StageSurface};
 
 /// Maximum navigation history depth (`Esc` / `⌘[` / `⌘]`).
 pub const MAX_NAV_HISTORY: usize = 256;
@@ -88,8 +92,70 @@ pub enum PendingKind {
 	Mutation,
 	/// Python REPL execution.
 	ReplExec { code: String },
+	/// Script file execution (`Alt+F7`).
+	ScriptFile { path: String },
 	/// Explicit save (`⌘S`).
 	Save,
+	/// Function stack frame layout (`Ctrl+K`).
+	StackFrame(u64),
+	/// Paginated Names table (`Shift+F4`).
+	Names { filter_seq: u64 },
+	/// Paginated Analysis Problems table.
+	Problems,
+	/// Available & loaded type libraries (`Shift+F11`).
+	TypeLibs,
+	/// Available & applied FLIRT signatures (`Shift+F5`).
+	Signatures,
+	/// Recursive cross-reference tree (`Shift+X`).
+	XrefTree { ea: u64, dir: String },
+	/// Find next/previous code, data, unexplored, or problem item.
+	FindNext,
+	/// Find next/previous register definition or use.
+	FindRegAccess,
+	/// Expression calculator evaluation (`?`).
+	EvalExpr { expr: String },
+	/// Assemble instruction preview or patch.
+	Assemble { ea: u64, patch: bool },
+	/// Export/produce file (`Shift+E`).
+	Export { kind: ExportKind },
+}
+
+/// Top IDA-style dropdown menu categories in `.da-head`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TopMenuKind {
+	/// File operations (Save, Load C Header, Produce File, Run Script, Raw).
+	File,
+	/// Editing & definitions (Rename, Type, Comments, Convert, Operands, Patch,
+	/// Assemble, Segment, Rebase).
+	Edit,
+	/// Navigation (Jump, Back/Forward, Entry Point, Bookmarks, Xrefs).
+	Jump,
+	/// Search & Find Next (Text, Bytes, Immediate, Next Code/Data/Unexplored,
+	/// Calculator).
+	Search,
+	/// Surfaces, Split, Layout Presets, Sidebar, Inspector, Drawer, Subviews.
+	View,
+	/// Hex-Rays / Decompiler actions (Decompile, Hide Casts, Collapse Decls,
+	/// Map Lvar, Reset, Copy Comments).
+	Decompiler,
+}
+
+impl TopMenuKind {
+	/// All top-level menus in left-to-right menubar order.
+	pub const ALL: [Self; 6] =
+		[Self::File, Self::Edit, Self::Jump, Self::Search, Self::View, Self::Decompiler];
+
+	/// Display label shown on the menubar button.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::File => "File",
+			Self::Edit => "Edit",
+			Self::Jump => "Jump",
+			Self::Search => "Search",
+			Self::View => "View",
+			Self::Decompiler => "Decompiler",
+		}
+	}
 }
 
 /// Active floating glass modal / anchored popover inside a Disasm block.
@@ -107,7 +173,8 @@ pub enum ActiveModal {
 	/// `Y` — Set C type / function prototype (or add/edit local type when
 	/// `is_local_type`).
 	SetType { target: String, is_local_type: bool, value: String },
-	/// `;` / `:` — Edit regular, repeatable, anterior, or pseudocode comment.
+	/// `;` / `:` / `I` / `Shift+I` — Edit regular, repeatable, anterior,
+	/// posterior, or pseudocode comment.
 	Comment { ea: u64, repeatable: bool, kind: Option<String>, value: String },
 	/// `⌘F` / `Alt+B` / `Alt+I` — Search binary (text, bytes, immediate).
 	Search {
@@ -119,6 +186,60 @@ pub enum ActiveModal {
 	},
 	/// Patch bytes dialog at `ea`.
 	PatchBytes { ea: u64, hex_input: String },
+	/// `?` — Expression calculator dialog.
+	Calculator { expr: String },
+	/// `T` — Apply structure field offset to operand `op_index` at `ea`.
+	StructOffset { ea: u64, op_index: u32, query: String, selected: usize, delta: i64 },
+	/// `Alt+Q` — Declare structure variable at `ea`.
+	DeclareStruct { ea: u64, query: String, selected: usize },
+	/// `M` — Apply symbolic enum constant to operand `op_index` at `ea`.
+	EnumPicker { ea: u64, op_index: u32, query: String, selected: usize },
+	/// `Alt+P` — Edit function bounds and attributes.
+	EditFunction {
+		ea:        u64,
+		start_hex: String,
+		end_hex:   String,
+		noreturn:  bool,
+		library:   bool,
+		thunk:     bool,
+	},
+	/// Edit segment name, class, and permissions.
+	EditSegment { ea: u64, name: String, class: String, perms: String },
+	/// Rebase loaded program by signed hex delta.
+	RebaseProgram { delta_hex: String },
+	/// Assemble instruction at `ea` with live byte preview.
+	Assemble { ea: u64, text: String },
+	/// `*` (`Shift+8`) — Convert data item at `ea` to array.
+	MakeArray { ea: u64, count_str: String },
+	/// `=` — Map local variable `src_name` onto another variable in `func_ea`.
+	MapLvar { func_ea: u64, src_name: String, selected: usize },
+	/// `Alt+F1` — Set manual operand display text.
+	ManualOperand { ea: u64, op_index: u32, text: String },
+	/// `Shift+E` — Export / produce output file (`.asm`, `.lst`, `.c`, `.h`,
+	/// `.map`, patched binary).
+	ExportFile { kind: ExportKind, path: String },
+	/// `Ctrl+F9` — Parse a C header file into Local Types.
+	LoadHeader { path: String },
+	/// `Alt+F7` — Execute a Python/IDC script file from disk.
+	RunScript { path: String },
+	/// `Alt+M` — Add or edit bookmark description at `ea`.
+	BookmarkNote { ea: u64, note: String },
+	/// `Ctrl+M` — Jump to a saved bookmark.
+	JumpBookmark { query: String, selected: usize },
+	/// `Y` (pseudocode) — Set C type of local variable `name` in `func_ea`.
+	SetLvarType { func_ea: u64, name: String, decl: String },
+	/// Set comment on local variable `name` in `func_ea`.
+	SetLvarComment { func_ea: u64, name: String, text: String },
+	/// Rename stack frame variable at `offset` in `func_ea`.
+	RenameStackVar { func_ea: u64, offset: i64, name: String },
+	/// Set C type of stack frame variable at `offset` in `func_ea`.
+	SetStackVarType { func_ea: u64, offset: i64, decl: String },
+	/// `V` — Rename register alias within `func_ea`.
+	RenameRegister { func_ea: u64, reg: String, name: String },
+	/// `Alt+K` — Set user stack-pointer delta at `ea` inside `func_ea`.
+	SetSpDelta { func_ea: u64, ea: u64, delta_str: String },
+	/// Force or clear call site prototype at `call_ea` inside `func_ea`.
+	ForceCallType { func_ea: u64, call_ea: u64, decl: String },
 }
 
 /// Window-wide manager of live disassembler backend sessions (one per block
@@ -480,8 +601,12 @@ pub struct DisasmView {
 	pub status_pill:    NodeId,
 	/// Header mode segmented host.
 	pub mode_host:      NodeId,
+	/// Top IDA-style dropdown menubar container in `.da-head`.
+	pub top_menu_bar:   Option<NodeId>,
 	/// Header split toggle button.
 	pub split_btn:      NodeId,
+	/// Header horizontal/vertical split direction toggle button.
+	pub split_dir_btn:  NodeId,
 	/// Header pane swap button (visible while split is open).
 	pub swap_btn:       NodeId,
 	/// Header slice selector host (visible for Fat Mach-O).
@@ -496,6 +621,8 @@ pub struct DisasmView {
 	pub navband_tip:    NodeId,
 	/// Main row `.da-main` (sidebar + stage + inspector).
 	pub main_row:       NodeId,
+	/// Left sidebar slot `.da-side-slot`.
+	pub side_host:      NodeId,
 	/// Sidebar ↔ stage draggable resizer.
 	pub side_resizer:   NodeId,
 	/// Stage `.da-stage` (primary + optional synced split).
@@ -519,38 +646,97 @@ pub struct DisasmView {
 	pub foot:           NodeId,
 
 	/// Binary path currently opened.
-	pub path:            PathBuf,
+	pub path:               PathBuf,
 	/// Optional raw binary bytes kept for Tier-0 static view & fast local hex.
-	pub raw_bytes:       Option<Arc<[u8]>>,
+	pub raw_bytes:          Option<Arc<[u8]>>,
 	/// Instant Tier-0 static snapshot.
-	pub static_snap:     Option<StaticSnapshot>,
+	pub static_snap:        Option<StaticSnapshot>,
 	/// Rich metadata (updated from static snapshot first, then backend
 	/// `Opened`).
-	pub meta:            BinaryMeta,
+	pub meta:               BinaryMeta,
 	/// Backend connection/analysis phase.
-	pub phase:           BackendPhase,
+	pub phase:              BackendPhase,
 	/// Active backend id once connected.
-	pub active_backend:  Option<BackendId>,
+	pub active_backend:     Option<BackendId>,
 	/// Whether the database has unsaved mutations.
-	pub dirty:           bool,
+	pub dirty:              bool,
 	/// Navigation band snapshot.
-	pub nav_band:        NavBand,
+	pub nav_band:           NavBand,
 	/// Hovered EA on navigation band.
-	pub nav_hover_ea:    Option<u64>,
+	pub nav_hover_ea:       Option<u64>,
 	/// Navigation history back stack (`Esc` / `⌘[`).
-	pub nav_back:        VecDeque<u64>,
+	pub nav_back:           VecDeque<u64>,
 	/// Navigation history forward stack (`⌘]`).
-	pub nav_forward:     Vec<u64>,
+	pub nav_forward:        Vec<u64>,
 	/// Current synchronized effective address.
-	pub cursor_ea:       u64,
+	pub cursor_ea:          u64,
 	/// Enclosing function start EA for `cursor_ea`, if known.
-	pub current_func_ea: Option<u64>,
+	pub current_func_ea:    Option<u64>,
 	/// Last rendered view arrangement tuple for diff-syncing DOM.
-	pub last_layout:     (PrimaryMode, bool, SplitCompanion, SideTab, bool, bool, bool, DrawerTab),
+	pub last_layout: (PrimaryMode, bool, SplitCompanion, SideTab, bool, bool, bool, DrawerTab),
+	/// Last reparented `(primary_surface, split_surface, split_open)` triple.
+	pub last_slot_surfaces: Option<(StageSurface, StageSurface, bool)>,
 	/// Last rendered modal revision.
-	pub modal:           ActiveModal,
-	pub modal_rev:       u64,
-	pub modal_rendered:  u64,
+	pub modal:              ActiveModal,
+	pub modal_rev:          u64,
+	pub modal_rendered:     u64,
+
+	/// Paginated Names list (`Shift+F4`).
+	pub names:             PagedList<NameInfo>,
+	/// Paginated Analysis Problems list.
+	pub problems:          PagedList<ProblemInfo>,
+	/// Available and loaded type libraries (`Shift+F11`).
+	pub type_libs:         Vec<TypeLibInfo>,
+	/// Available and applied FLIRT signatures (`Shift+F5`).
+	pub signatures:        Vec<SignatureInfo>,
+	/// Active function stack frame layout (`Ctrl+K`).
+	pub stack_frame:       Option<StackFrameInfo>,
+	/// Function EA corresponding to `stack_frame`.
+	pub stack_frame_ea:    Option<u64>,
+	/// Expanded recursive cross-references tree (`Shift+X`).
+	pub xref_tree:         Option<XrefTreeNode>,
+	/// Direction for `xref_tree` (`"to"` or `"from"`).
+	pub xref_tree_dir:     String,
+	/// Decompiler display options (`hide_casts`, `collapse_decls`, `no_cache`).
+	pub decompile_opts:    DecompileOptions,
+	/// Last clicked/hovered operand index on a disassembly instruction.
+	pub hovered_op_index:  Option<u8>,
+	/// Currently clicked/selected local variable name in Pseudocode.
+	pub selected_lvar:     Option<String>,
+	/// Anchor EA for multi-line Shift+Click / Shift+Arrow selection in Linear.
+	pub linear_sel_anchor: Option<u64>,
+	/// Hex view bytes per row (`8`, `16`, or `32`; default `16`).
+	pub hex_cols:          u8,
+	/// Hex view byte grouping (`1`, `2`, `4`, or `8`; default `1`).
+	pub hex_group:         u8,
+	/// Whether grouped hex words render as big-endian.
+	pub hex_big_endian:    bool,
+	/// Whether inline hex nibble editing mode is active (`F2`).
+	pub hex_editing:       bool,
+	/// High nibble buffered while editing a byte in Hex View.
+	pub hex_edit_nibble:   Option<u8>,
+	/// Whether `FindNext` / `Search` repeats backward (`Alt+Up`).
+	pub search_backward:   bool,
+	/// Most recent search kind for `Ctrl+T` repeat search.
+	pub last_search_kind:  SearchKind,
+	/// Most recent search query for `Ctrl+T` repeat search.
+	pub last_search_query: String,
+	/// EA of the most recent `D` key data-size cycle.
+	pub data_cycle_ea:     Option<u64>,
+	/// Last data size (`1`, `2`, `4`, `8`) applied by `D` key cycling.
+	pub data_cycle_size:   u32,
+	/// Last evaluated expression in the Calculator (`?`).
+	pub calc_expr:         String,
+	/// Latest calculator evaluation result.
+	pub calc_result:       Option<EvalExprResult>,
+	/// Recent `(expr, formatted_result)` calculator history entries.
+	pub calc_history:      Vec<(String, String)>,
+	/// Latest instruction assembly preview result.
+	pub assemble_preview:  Option<AssembleResult>,
+	/// Recent mutation summaries for the History drawer tab.
+	pub undo_history:      Vec<String>,
+	/// Chronological `(ea, label)` navigation log for the History drawer tab.
+	pub nav_history_log:   Vec<(u64, String)>,
 
 	/// Sub-view states.
 	pub linear:    LinearState,
@@ -584,6 +770,55 @@ impl DisasmView {
 			self.nav_forward.clear();
 		}
 		self.cursor_ea = ea;
+		if ea != 0
+			&& self
+				.nav_history_log
+				.last()
+				.is_none_or(|(prev, _)| *prev != ea)
+		{
+			let label = self.symbol_at(ea).unwrap_or_else(|| self.fmt_ea(ea));
+			self.nav_history_log.push((ea, label));
+			if self.nav_history_log.len() > MAX_NAV_HISTORY {
+				let overflow = self.nav_history_log.len() - MAX_NAV_HISTORY;
+				self.nav_history_log.drain(0..overflow);
+			}
+			self.drawer.rev = self.drawer.rev.wrapping_add(1);
+		}
+	}
+
+	/// Looks up a known display symbol name at `ea`, if cached.
+	pub fn symbol_at(&self, ea: u64) -> Option<String> {
+		if let Some(info) = self.inspector.ea_info.as_ref().filter(|i| i.ea == ea)
+			&& let Some(name) = info.name.as_ref().filter(|s| !s.is_empty())
+		{
+			return Some(name.clone());
+		}
+		if let Some(f) = self.sidebar.functions.iter().find(|f| f.ea == ea) {
+			return Some(f.name.clone());
+		}
+		if let Some(n) = self.names.items.iter().find(|n| n.ea == ea) {
+			return Some(n.name.clone());
+		}
+		if let Some(e) = self.sidebar.exports.iter().find(|e| e.ea == ea) {
+			return Some(e.name.clone());
+		}
+		if let Some(i) = self.sidebar.imports.iter().find(|i| i.ea == ea) {
+			return Some(i.name.clone());
+		}
+		None
+	}
+
+	/// Appends a mutation summary to the Undo/History drawer log.
+	pub fn push_undo_entry(&mut self, summary: impl Into<String>) {
+		let s = summary.into();
+		if s.is_empty() {
+			return;
+		}
+		self.undo_history.push(s);
+		if self.undo_history.len() > 200 {
+			self.undo_history.drain(0..50);
+		}
+		self.drawer.rev = self.drawer.rev.wrapping_add(1);
 	}
 
 	/// Pops the previous EA from navigation history (`Esc` / `⌘[`).

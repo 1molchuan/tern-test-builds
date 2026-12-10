@@ -116,28 +116,66 @@ try:
 except ImportError:
     ida_undo = None
 
+try:
+    import ida_frame  # noqa: E402
+except ImportError:
+    ida_frame = None
+
+try:
+    import ida_problems  # noqa: E402
+except ImportError:
+    ida_problems = None
+
+try:
+    import ida_expr  # noqa: E402
+except ImportError:
+    ida_expr = None
+
+try:
+    import ida_fpro  # noqa: E402
+except ImportError:
+    ida_fpro = None
+
+try:
+    import ida_struct  # noqa: E402
+except ImportError:
+    ida_struct = None
+
+try:
+    import ida_enum  # noqa: E402
+except ImportError:
+    ida_enum = None
+
 DB = None
 NS = {}
 _HAS_HEXRAYS = False
 
 _EXEC_FILE = "<ida-exec>"
-_NS_MODULES = (
-    ida_bytes,
-    ida_funcs,
-    ida_name,
-    ida_typeinf,
-    ida_hexrays,
-    ida_segment,
-    ida_xref,
-    ida_ua,
-    ida_nalt,
-    ida_auto,
-    ida_lines,
-    ida_loader,
-    ida_gdl,
-    ida_offset,
-    ida_search,
-    idautils,
+_NS_MODULES = tuple(
+    m
+    for m in (
+        ida_bytes,
+        ida_funcs,
+        ida_name,
+        ida_typeinf,
+        ida_hexrays,
+        ida_segment,
+        ida_xref,
+        ida_ua,
+        ida_nalt,
+        ida_auto,
+        ida_lines,
+        ida_loader,
+        ida_gdl,
+        ida_offset,
+        ida_search,
+        ida_frame,
+        ida_problems,
+        ida_expr,
+        ida_fpro,
+        idautils,
+    )
+    if m is not None
 )
 
 # IDA 9.5 deprecated the func_t/segment_t pointer APIs (the first call of each prints a
@@ -633,6 +671,119 @@ _HELPERS = (
 )
 
 
+_DEFCOLOR = 0xFFFFFFFF
+
+
+def _bgr_to_rgb(bgr):
+    """Convert an IDA 0xBBGGRR item/func color to 0xRRGGBB, or None if DEFCOLOR."""
+    if bgr is None:
+        return None
+    v = int(bgr) & 0xFFFFFFFF
+    if v == _DEFCOLOR:
+        return None
+    r = v & 0xFF
+    g = (v >> 8) & 0xFF
+    b = (v >> 16) & 0xFF
+    return (r << 16) | (g << 8) | b
+
+
+def _rgb_to_bgr(rgb):
+    """Convert a 0xRRGGBB color (or None) to IDA's 0xBBGGRR (or DEFCOLOR)."""
+    if rgb is None:
+        return _DEFCOLOR
+    v = int(rgb) & 0xFFFFFFFF
+    if v == _DEFCOLOR:
+        return _DEFCOLOR
+    r = (v >> 16) & 0xFF
+    g = (v >> 8) & 0xFF
+    b = v & 0xFF
+    return (b << 16) | (g << 8) | r
+
+
+def _get_item_color_rgb(ea):
+    try:
+        return _bgr_to_rgb(ida_nalt.get_item_color(ea))
+    except Exception:
+        return None
+
+
+def _func_flags(f):
+    if f is None:
+        return 0
+    gf = getattr(f, "get_flags", None)
+    if callable(gf):
+        try:
+            return int(gf())
+        except Exception:
+            pass
+    return int(getattr(f, "flags", 0))
+
+
+def _bool_attr(obj, name):
+    val = getattr(obj, name, False)
+    if callable(val):
+        try:
+            return bool(val())
+        except Exception:
+            return False
+    return bool(val)
+
+
+def _parse_type_decl(decl):
+    """Parse a C declaration or bare type name into an ida_typeinf.tinfo_t."""
+    d = (decl or "").strip()
+    if not d:
+        raise ValueError("empty type declaration")
+    til = ida_typeinf.get_idati()
+    pt_sil = getattr(ida_typeinf, "PT_SIL", 1)
+    # Try direct declaration first, then synthetic variable declaration for bare types like "int *"
+    candidates = [d if d.endswith(";") else d + ";"]
+    if not d.endswith(";"):
+        candidates.append(f"{d} _tern_var;")
+    for cand in candidates:
+        tif = ida_typeinf.tinfo_t()
+        try:
+            parsed = ida_typeinf.parse_decl(tif, til, cand, pt_sil)
+            if parsed is not None and parsed is not False and not tif.empty():
+                return tif
+        except Exception:
+            pass
+    # Also try looking up a named local type directly
+    tif = ida_typeinf.tinfo_t()
+    if til is not None and tif.get_named_type(til, d.rstrip(";").strip()):
+        return tif
+    raise ValueError(f"cannot parse type declaration: {decl}")
+
+
+def _resolve_type_tid(name):
+    """Resolve a struct/union/enum name to its TID, supporting IDA 9.x tinfo and legacy modules."""
+    n = (name or "").strip()
+    if not n:
+        return ida_idaapi.BADADDR
+    if hasattr(ida_typeinf, "get_named_type_tid"):
+        try:
+            tid = ida_typeinf.get_named_type_tid(n)
+            if tid != ida_idaapi.BADADDR:
+                return int(tid)
+        except Exception:
+            pass
+    if ida_struct is not None and hasattr(ida_struct, "get_struc_id"):
+        try:
+            sid = ida_struct.get_struc_id(n)
+            if sid != ida_idaapi.BADADDR:
+                return int(sid)
+        except Exception:
+            pass
+    if ida_enum is not None and hasattr(ida_enum, "get_enum"):
+        try:
+            eid = ida_enum.get_enum(n)
+            if eid != ida_idaapi.BADADDR:
+                return int(eid)
+        except Exception:
+            pass
+    return ida_idaapi.BADADDR
+
+
 def _mark_cfunc_dirty_if_needed(ea):
     if _HAS_HEXRAYS:
         try:
@@ -683,6 +834,12 @@ _C_ADDR_EXPR = _tag_char("COLOR_ADDR_EXPR")
 _C_SEMSPAN = _tag_char("COLOR_SEMSPAN") or _tag_char("COLOR_GROUP")
 _C_ADDR_SIZE = int(getattr(ida_lines, "COLOR_ADDR_SIZE", 16))
 _C_FG_MAX = int(getattr(ida_lines, "COLOR_FG_MAX", 40))
+
+_OPND_COLOR_TO_IDX = {}
+for _op_i in range(8):
+    _op_ch = _tag_char(f"COLOR_OPND{_op_i + 1}")
+    if _op_ch is not None:
+        _OPND_COLOR_TO_IDX[_op_ch] = _op_i
 
 _COLOR_TAG_BY_NAME = {}
 for _name in (
@@ -983,23 +1140,25 @@ def _skip_tag_header(tagged, i, default_skip=2):
 
 
 def _iter_color_spans(tagged):
-    """Yield (text, color_tag, anchor_val_or_None) spans from an IDA color-tagged line."""
+    """Yield (text, color_tag, anchor_val_or_None, op_index_or_None) spans from an IDA color-tagged line."""
     if not tagged:
         return
     n = len(tagged)
     i = 0
     stack = []
+    op_stack = []
     anchor = None
     buf = []
     cur_color = None
     cur_anchor = None
+    cur_op = None
 
     def _flush():
         if buf:
             text = _strip_ctrl("".join(buf))
             buf.clear()
             if text:
-                yield (text, cur_color, cur_anchor)
+                yield (text, cur_color, cur_anchor, cur_op)
 
     while i < n:
         ch = tagged[i]
@@ -1020,8 +1179,13 @@ def _iter_color_spans(tagged):
                 yield from _flush()
                 i += _skip_tag_header(tagged, i, 3)
                 continue
+            if code in _OPND_COLOR_TO_IDX:
+                yield from _flush()
+                op_stack.append(_OPND_COLOR_TO_IDX[code])
+                i += 2
+                continue
             if code == _C_ADDR_EXPR or ord(code) >= _C_FG_MAX:
-                # Non-visual structural/operand markers (COLOR_OPND1..8, COLOR_ADDR_EXPR, etc.)
+                # Non-visual structural markers (COLOR_ADDR_EXPR, etc.)
                 i += _skip_tag_header(tagged, i, 2)
                 continue
             yield from _flush()
@@ -1039,6 +1203,15 @@ def _iter_color_spans(tagged):
                 yield from _flush()
                 i += 2
                 continue
+            if code in _OPND_COLOR_TO_IDX:
+                yield from _flush()
+                op_val = _OPND_COLOR_TO_IDX[code]
+                if op_stack and op_stack[-1] == op_val:
+                    op_stack.pop()
+                elif op_val in op_stack:
+                    op_stack.remove(op_val)
+                i += 2
+                continue
             if code == _C_ADDR_EXPR or ord(code) >= _C_FG_MAX:
                 i += 2
                 continue
@@ -1053,13 +1226,16 @@ def _iter_color_spans(tagged):
             lit = tagged[i + 1]
             if ord(lit) >= 0x20 or lit == "\t":
                 active_color = stack[-1] if stack else None
+                active_op = op_stack[-1] if op_stack else None
                 if not buf:
                     cur_color = active_color
                     cur_anchor = anchor
-                elif active_color != cur_color or anchor != cur_anchor:
+                    cur_op = active_op
+                elif active_color != cur_color or anchor != cur_anchor or active_op != cur_op:
                     yield from _flush()
                     cur_color = active_color
                     cur_anchor = anchor
+                    cur_op = active_op
                 buf.append(lit)
             i += 2
             continue
@@ -1070,13 +1246,16 @@ def _iter_color_spans(tagged):
             i += 1
             continue
         active_color = stack[-1] if stack else None
+        active_op = op_stack[-1] if op_stack else None
         if not buf:
             cur_color = active_color
             cur_anchor = anchor
-        elif active_color != cur_color or anchor != cur_anchor:
+            cur_op = active_op
+        elif active_color != cur_color or anchor != cur_anchor or active_op != cur_op:
             yield from _flush()
             cur_color = active_color
             cur_anchor = anchor
+            cur_op = active_op
         buf.append(ch)
         i += 1
     yield from _flush()
@@ -1164,6 +1343,36 @@ def _tokenize_disasm_plain(text, is_first_token=False, is_branch=False):
     return out
 
 
+def _assign_fallback_op_indices(tokens):
+    """Fallback operand indexing by commas after mnemonic when COLOR_OPND* tags were absent."""
+    if any("op_index" in t for t in tokens):
+        return
+    seen_mnem = False
+    cur_op = 0
+    depth = 0
+    for tok in tokens:
+        txt = tok["text"]
+        kind = tok["kind"]
+        if not seen_mnem:
+            if kind in ("mnemonic", "branch_mnemonic", "directive"):
+                seen_mnem = True
+            continue
+        if txt.isspace():
+            continue
+        if txt in ("[", "(", "{"):
+            depth += 1
+            tok["op_index"] = cur_op
+            continue
+        if txt in ("]", ")", "}"):
+            tok["op_index"] = cur_op
+            depth = max(0, depth - 1)
+            continue
+        if txt == "," and depth == 0:
+            cur_op += 1
+            continue
+        tok["op_index"] = cur_op
+
+
 def _tokenize_disasm_tagged(tagged, is_branch=False):
     """Parse an IDA color-tagged disassembly line into (tokens, inline_comment)."""
     tokens = []
@@ -1177,7 +1386,18 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
     c_kw = _COLOR_TAG_BY_NAME.get("COLOR_KEYWORD")
     c_default = _COLOR_TAG_BY_NAME.get("COLOR_DEFAULT")
 
-    for text, color, anchor in _iter_color_spans(tagged):
+    def _tag_op(tok_or_list, op_idx):
+        if op_idx is None:
+            return
+        if isinstance(tok_or_list, dict):
+            if not tok_or_list["text"].isspace():
+                tok_or_list["op_index"] = op_idx
+        else:
+            for t in tok_or_list:
+                if not t["text"].isspace():
+                    t["op_index"] = op_idx
+
+    for text, color, anchor, op_idx in _iter_color_spans(tagged):
         if not text:
             continue
         if in_comment or color in _COMMENT_COLORS:
@@ -1195,12 +1415,15 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
 
         if color == c_insn:
             kind = "branch_mnemonic" if (is_branch or _is_branch_mnemonic(text)) else "mnemonic"
-            tokens.append({"text": text, "kind": kind})
+            tok = {"text": text, "kind": kind}
+            _tag_op(tok, op_idx)
+            tokens.append(tok)
         elif color == c_reg:
             tok = {"text": text, "kind": "register"}
             key = text.strip().lower()
             if key:
                 tok["ident"] = f"reg:{key}"
+            _tag_op(tok, op_idx)
             tokens.append(tok)
         elif color == c_imp:
             tok = {"text": text, "kind": "import"}
@@ -1210,6 +1433,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             key = text.strip()
             if key:
                 tok["ident"] = f"sym:{key}"
+            _tag_op(tok, op_idx)
             tokens.append(tok)
         elif color == c_loc:
             tok = {"text": text, "kind": "label"}
@@ -1219,6 +1443,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             key = text.strip()
             if key:
                 tok["ident"] = f"sym:{key}"
+            _tag_op(tok, op_idx)
             tokens.append(tok)
         elif color in _SYMBOL_REF_COLORS:
             tok = {"text": text, "kind": "symbol"}
@@ -1228,6 +1453,7 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             key = text.strip()
             if key:
                 tok["ident"] = f"sym:{key}"
+            _tag_op(tok, op_idx)
             tokens.append(tok)
         elif color in _NUMBER_COLORS:
             target = _resolve_symbol_target(text)
@@ -1235,15 +1461,24 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
             tok = {"text": text, "kind": kind}
             if target is not None:
                 tok["target"] = target
+            _tag_op(tok, op_idx)
             tokens.append(tok)
         elif color in _STRING_COLORS:
-            tokens.append({"text": text, "kind": "string_lit"})
+            tok = {"text": text, "kind": "string_lit"}
+            _tag_op(tok, op_idx)
+            tokens.append(tok)
         elif color in _DIRECTIVE_COLORS:
-            tokens.append({"text": text, "kind": "directive"})
+            tok = {"text": text, "kind": "directive"}
+            _tag_op(tok, op_idx)
+            tokens.append(tok)
         elif color == c_kw:
-            tokens.append({"text": text, "kind": "keyword"})
+            tok = {"text": text, "kind": "keyword"}
+            _tag_op(tok, op_idx)
+            tokens.append(tok)
         elif color == c_sym:
-            tokens.append({"text": text, "kind": "punctuation"})
+            tok = {"text": text, "kind": "punctuation"}
+            _tag_op(tok, op_idx)
+            tokens.append(tok)
         elif color is None or color == c_default:
             if text.isspace():
                 tokens.append({"text": text, "kind": "plain"})
@@ -1251,25 +1486,32 @@ def _tokenize_disasm_tagged(tagged, is_branch=False):
                 before, _, after = text.partition(";")
                 if before:
                     is_first = not any(not t["text"].isspace() for t in tokens)
-                    tokens.extend(_tokenize_disasm_plain(before, is_first_token=is_first, is_branch=is_branch))
+                    sub = _tokenize_disasm_plain(before, is_first_token=is_first, is_branch=is_branch)
+                    _tag_op(sub, op_idx)
+                    tokens.extend(sub)
                 in_comment = True
                 after_clean = after.strip()
                 if after_clean:
                     comment_parts.append(after_clean)
             else:
                 is_first = not any(not t["text"].isspace() for t in tokens)
-                tokens.extend(_tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch))
+                sub = _tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch)
+                _tag_op(sub, op_idx)
+                tokens.extend(sub)
         else:
             if text.isspace():
                 tokens.append({"text": text, "kind": "plain"})
             else:
                 is_first = not any(not t["text"].isspace() for t in tokens)
-                tokens.extend(_tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch))
+                sub = _tokenize_disasm_plain(text, is_first_token=is_first, is_branch=is_branch)
+                _tag_op(sub, op_idx)
+                tokens.extend(sub)
 
     # Trim trailing whitespace tokens left behind after stripping inline comment
     while tokens and tokens[-1]["kind"] == "plain" and tokens[-1]["text"].isspace():
         tokens.pop()
 
+    _assign_fallback_op_indices(tokens)
     inline_cmt = "; ".join(comment_parts).strip() or None
     return tokens, inline_cmt
 
@@ -1480,10 +1722,13 @@ def _format_item_line(row_idx, ea, seg_name, rkind, size, func_bounds=None):
         plain = _strip_ctrl(ida_lines.tag_remove(tagged)).strip()
         if plain:
             tokens = _tokenize_disasm_plain(plain, is_first_token=True, is_branch=is_branch)
+            if rkind == _ROW_INSN:
+                _assign_fallback_op_indices(tokens)
 
     cmt = ida_bytes.get_cmt(ea, False) or ida_bytes.get_cmt(ea, True) or inline_cmt
     lbl = ida_name.get_name(ea) or None
     xref_count = _count_xrefs_to(ea)
+    item_color = _get_item_color_rgb(ea)
 
     return {
         "row_idx": int(row_idx),
@@ -1500,6 +1745,7 @@ def _format_item_line(row_idx, ea, seg_name, rkind, size, func_bounds=None):
         "is_cond": is_cond,
         "is_call": is_call,
         "patched": is_patched,
+        "color": item_color,
     }
 
 
@@ -1746,6 +1992,96 @@ def _count_types():
         return 0
 
 
+_PROBLEM_QUEUES = (
+    ("PR_NOBASE", "NOBASE"),
+    ("PR_NONAME", "NONAME"),
+    ("PR_NOFOP", "NOFOP"),
+    ("PR_NOCMT", "NOCMT"),
+    ("PR_NOXREFS", "NOXREFS"),
+    ("PR_JUMP", "JUMP"),
+    ("PR_DISASM", "DISASM"),
+    ("PR_HEAD", "HEAD"),
+    ("PR_ILLADDR", "ILLADDR"),
+    ("PR_MANYLINES", "MANYLINES"),
+    ("PR_BADSTACK", "BADSTACK"),
+    ("PR_ATTN", "ATTN"),
+    ("PR_FINAL", "FINAL"),
+    ("PR_ROLLED", "ROLLED"),
+    ("PR_COLLISION", "COLLISION"),
+    ("PR_DECIMP", "DECIMP"),
+)
+
+
+def _iter_problems():
+    """Yield (ea, kind, description) across all IDA problem queues."""
+    if ida_problems is None:
+        return
+    db = _db()
+    min_ea = int(db.minimum_ea)
+    for attr_name, fallback_label in _PROBLEM_QUEUES:
+        pr = getattr(ida_problems, attr_name, None)
+        if pr is None:
+            continue
+        cur = min_ea
+        guard = 0
+        while guard < 100_000:
+            guard += 1
+            try:
+                ea = ida_problems.get_problem(pr, cur)
+            except Exception:
+                break
+            if ea == ida_idaapi.BADADDR or ea < cur:
+                break
+            iea = int(ea)
+            try:
+                kind = ida_problems.get_problem_name(pr, False) or fallback_label
+            except Exception:
+                kind = fallback_label
+            try:
+                desc = ida_problems.get_problem_desc(pr, iea) or ida_problems.get_problem_name(pr, True) or kind
+            except Exception:
+                desc = kind
+            yield iea, str(kind), str(desc)
+            cur = iea + 1
+
+
+def _count_problems():
+    if ida_problems is None:
+        return 0
+    db = _db()
+    min_ea = int(db.minimum_ea)
+    total = 0
+    for attr_name, _ in _PROBLEM_QUEUES:
+        pr = getattr(ida_problems, attr_name, None)
+        if pr is None:
+            continue
+        cur = min_ea
+        guard = 0
+        while guard < 100_000:
+            guard += 1
+            try:
+                ea = ida_problems.get_problem(pr, cur)
+            except Exception:
+                break
+            if ea == ida_idaapi.BADADDR or ea < cur:
+                break
+            total += 1
+            cur = int(ea) + 1
+    return total
+
+
+def _count_names():
+    try:
+        if hasattr(ida_name, "get_nlist_size"):
+            return int(ida_name.get_nlist_size())
+    except Exception:
+        pass
+    try:
+        return sum(1 for _ in idautils.Names())
+    except Exception:
+        return 0
+
+
 def _binary_meta():
     db = _db()
     bitness = int(db.bitness or 64)
@@ -1772,6 +2108,8 @@ def _binary_meta():
     except Exception:
         n_imports = 0
     n_types = _count_types()
+    n_names = _count_names()
+    n_problems = _count_problems()
 
     return {
         "backend": "ida",
@@ -1794,6 +2132,14 @@ def _binary_meta():
             "patch_bytes": True,
             "edit_types": True,
             "python_repl": True,
+            "microcode": bool(_HAS_HEXRAYS) and hasattr(ida_hexrays, "gen_microcode"),
+            "assemble": hasattr(ida_idp, "AssembleLine") or hasattr(ida_idp, "assemble"),
+            "stack_frames": ida_frame is not None,
+            "segment_edit": True,
+            "lvar_mapping": bool(_HAS_HEXRAYS) and hasattr(ida_hexrays, "save_user_lvar_settings"),
+            "type_libs": hasattr(ida_typeinf, "add_til"),
+            "signatures": hasattr(ida_funcs, "get_idasgn_qty"),
+            "export_files": True,
         },
         "counts": {
             "functions": n_funcs,
@@ -1802,6 +2148,8 @@ def _binary_meta():
             "imports": n_imports,
             "exports": n_exports,
             "segments": n_segs,
+            "names": n_names,
+            "problems": n_problems,
         },
     }
 
@@ -1944,7 +2292,7 @@ def _classify_ea(ea, seg_class):
         return "external"
     f = _get_func(ea)
     if f is not None:
-        fflags = getattr(f, "flags", 0)
+        fflags = _func_flags(f)
         if fflags & ida_funcs.FUNC_THUNK:
             return "external"
         if fflags & ida_funcs.FUNC_LIB:
@@ -2176,7 +2524,7 @@ def _proximity_node_kind(ea):
         return "import"
     f = _get_func(ea)
     if f is not None and int(f.start_ea) == ea:
-        if getattr(f, "flags", 0) & ida_funcs.FUNC_THUNK:
+        if _func_flags(f) & ida_funcs.FUNC_THUNK:
             return "import"
         return "func"
     flags = ida_bytes.get_flags(ea)
@@ -2388,7 +2736,7 @@ def _tokenize_pseudo_text(text, base_kind, lvar_set, prev_punct, anchor_lvar=Non
             elif part in _C_TYPE_WORDS:
                 out.append({"text": part, "kind": "type_name"})
             elif part in lvar_set or (anchor_lvar is not None and part == anchor_lvar):
-                out.append({"text": part, "kind": "variable", "ident": f"lvar:{part}"})
+                out.append({"text": part, "kind": "variable", "ident": f"lvar:{part}", "lvar_name": part})
             else:
                 tok = {"text": part, "kind": base_kind}
                 target = _resolve_symbol_target(part)
@@ -2431,7 +2779,7 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
                 prev_punct = rt["text"].strip() if rt["kind"] == "punctuation" else ""
                 break
 
-    for text, color, anchor_val in _iter_color_spans(tagged):
+    for text, color, anchor_val, _op_idx in _iter_color_spans(tagged):
         if not text:
             continue
         ea, anchor_lvar = _anchor_ea_and_lvar(anchor_val, treeitems, lvar_names)
@@ -2492,7 +2840,7 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
                     tokens.append({"text": text, "kind": "field", "ident": f"field:{stripped}"})
                 else:
                     vname = anchor_lvar if (anchor_lvar and stripped == anchor_lvar) else stripped
-                    tokens.append({"text": text, "kind": "variable", "ident": f"lvar:{vname}"})
+                    tokens.append({"text": text, "kind": "variable", "ident": f"lvar:{vname}", "lvar_name": vname})
                 prev_punct = ""
             else:
                 refined = _tokenize_pseudo_text(text, "variable", lvar_set, prev_punct, anchor_lvar)
@@ -2536,6 +2884,25 @@ def _parse_pseudo_line(line_idx, tagged, treeitems, lvar_names, lvar_set):
     return {"line": line_idx, "ea": line_ea, "tokens": tokens}, ea_spans
 
 
+def _lvar_loc_key(ll):
+    """Build a comparable tuple key for an ida_hexrays lvar_locator_t / lvar_t."""
+    try:
+        defea = int(getattr(ll, "defea", 0))
+    except Exception:
+        defea = 0
+    try:
+        if _bool_attr(ll, "is_stk_var"):
+            return ("stk", int(ll.get_stkoff()), defea)
+        if _bool_attr(ll, "is_reg_var"):
+            return ("reg", int(ll.get_reg1()), defea)
+    except Exception:
+        pass
+    try:
+        return ("raw", str(ll.location), defea)
+    except Exception:
+        return ("id", id(ll), defea)
+
+
 def _extract_lvars(cfunc):
     out = []
     names = []
@@ -2549,6 +2916,36 @@ def _extract_lvars(cfunc):
     except Exception:
         stk_delta = 0
 
+    # Load user lvar settings to resolve lvar mappings and saved comments.
+    func_ea = None
+    try:
+        func_ea = int(cfunc.entry_ea)
+    except Exception:
+        func_ea = None
+    loc_to_name = {}
+    for lv in lvars:
+        if lv.name:
+            loc_to_name[_lvar_loc_key(lv)] = lv.name
+
+    mapped_by_loc = {}
+    saved_cmt_by_loc = {}
+    if func_ea is not None and hasattr(ida_hexrays, "restore_user_lvar_settings"):
+        try:
+            lvinf = ida_hexrays.lvar_uservec_t()
+            if ida_hexrays.restore_user_lvar_settings(lvinf, func_ea):
+                for sv in getattr(lvinf, "lvvec", ()):
+                    cmt = getattr(sv, "cmt", None) or ""
+                    if cmt:
+                        saved_cmt_by_loc[_lvar_loc_key(sv.ll)] = cmt
+                lmaps = getattr(lvinf, "lmaps", None)
+                if lmaps is not None:
+                    for src_ll, dst_ll in lmaps.items():
+                        dst_name = loc_to_name.get(_lvar_loc_key(dst_ll))
+                        if dst_name:
+                            mapped_by_loc[_lvar_loc_key(src_ll)] = dst_name
+        except Exception:
+            pass
+
     for lv in lvars:
         name = lv.name or ""
         names.append(name)
@@ -2559,7 +2956,7 @@ def _extract_lvars(cfunc):
             ty = str(lv.type())
         except Exception:
             ty = ""
-        is_arg = bool(getattr(lv, "is_arg_var", False))
+        is_arg = _bool_attr(lv, "is_arg_var")
         location = ""
         stack_off = None
         try:
@@ -2573,6 +2970,11 @@ def _extract_lvars(cfunc):
                 location = reg_name or f"reg{reg_id}"
         except Exception:
             pass
+        lk = _lvar_loc_key(lv)
+        cmt = (getattr(lv, "cmt", None) or "").strip() or saved_cmt_by_loc.get(lk) or None
+        mapped_to = mapped_by_loc.get(lk)
+        is_user_name = _bool_attr(lv, "has_user_name")
+        is_user_type = _bool_attr(lv, "has_user_type")
         out.append(
             {
                 "name": name,
@@ -2580,6 +2982,10 @@ def _extract_lvars(cfunc):
                 "location": location,
                 "is_arg": is_arg,
                 "stack_off": stack_off,
+                "comment": cmt,
+                "mapped_to": mapped_to,
+                "is_user_name": is_user_name,
+                "is_user_type": is_user_type,
             }
         )
     return out, names
@@ -2693,7 +3099,148 @@ def _format_hexrays_failure(hf):
     return desc or f"error {hf.code}"
 
 
-def _rpc_decompile(params):
+_CAST_ALLOWED_KEYWORDS = frozenset(
+    {"const", "volatile", "signed", "unsigned", "struct", "union", "enum", "restrict", "long", "short"}
+)
+_CAST_DISALLOWED_PREV_WORDS = frozenset({"if", "while", "for", "switch", "sizeof", "typeof", "alignof"})
+_CAST_DISALLOWED_NEXT_TEXT = frozenset({";", ",", ")", "{", "}", "=", "==", "!=", "<=", ">=", "&&", "||", ":"})
+
+
+def _strip_casts_from_tokens(tokens):
+    """Strip simple C-style cast prefixes like `(unsigned __int64)` from a pseudocode line's tokens."""
+    n = len(tokens)
+    out = []
+    i = 0
+
+    def _prev_sig():
+        for t in reversed(out):
+            if not t["text"].isspace():
+                return t
+        return None
+
+    while i < n:
+        tok = tokens[i]
+        if tok["kind"] == "punctuation" and tok["text"] == "(":
+            prev = _prev_sig()
+            can_be_cast = True
+            if prev is not None:
+                pk = prev["kind"]
+                pt = prev["text"].strip()
+                if pk in ("symbol", "import", "variable", "field", "type_name"):
+                    can_be_cast = False
+                elif pk == "keyword" and pt in _CAST_DISALLOWED_PREV_WORDS:
+                    can_be_cast = False
+                elif pt in (")", "]"):
+                    can_be_cast = False
+
+            if can_be_cast:
+                # Scan for matching ')' containing only type/qualifier/pointer tokens.
+                j = i + 1
+                has_type = False
+                valid_cast = True
+                while j < n:
+                    tj = tokens[j]
+                    ttext = tj["text"].strip()
+                    tkind = tj["kind"]
+                    if tkind == "punctuation" and ttext == ")":
+                        break
+                    if not ttext:
+                        j += 1
+                        continue
+                    if tkind == "type_name":
+                        has_type = True
+                    elif tkind == "keyword" and ttext in _CAST_ALLOWED_KEYWORDS:
+                        has_type = True
+                    elif tkind == "punctuation" and ttext in ("*", "&", "[", "]"):
+                        pass
+                    else:
+                        valid_cast = False
+                        break
+                    j += 1
+
+                if valid_cast and has_type and j < n and tokens[j]["kind"] == "punctuation" and tokens[j]["text"] == ")":
+                    # Ensure next significant token begins an expression (not declaration/terminator).
+                    k = j + 1
+                    while k < n and tokens[k]["text"].isspace():
+                        k += 1
+                    if k < n and tokens[k]["text"].strip() not in _CAST_DISALLOWED_NEXT_TEXT:
+                        i = j + 1
+                        # Consume a single separating space after the cast if present.
+                        if i < n and tokens[i]["kind"] == "plain" and tokens[i]["text"] == " ":
+                            i += 1
+                        continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def _collapse_pseudo_decls(lines, ea_map):
+    """Collapse leading local variable declaration lines after `{` into one summary comment line."""
+    brace_idx = None
+    for idx, line in enumerate(lines[:12]):
+        txt = "".join(t["text"] for t in line["tokens"]).strip()
+        if txt == "{":
+            brace_idx = idx
+            break
+    if brace_idx is None:
+        return lines, ea_map
+
+    decl_start = brace_idx + 1
+    decl_end = decl_start
+    stmt_starts = ("if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(", "return", "goto ", "do ", "do{", "break;", "continue;")
+    while decl_end < len(lines):
+        raw = "".join(t["text"] for t in lines[decl_end]["tokens"])
+        code = raw.split("//", 1)[0].strip()
+        if not code:
+            break
+        if code.startswith(stmt_starts) or "=" in code or "(" in code or code.endswith(":"):
+            break
+        if not code.endswith(";"):
+            break
+        decl_end += 1
+
+    count = decl_end - decl_start
+    if count < 1:
+        return lines, ea_map
+
+    summary_text = f"  // {count} local variable declaration{'s' if count != 1 else ''} collapsed"
+    collapsed_line = {
+        "line": decl_start,
+        "ea": None,
+        "tokens": [{"text": summary_text, "kind": "comment"}],
+    }
+    new_lines = list(lines[:decl_start]) + [collapsed_line] + list(lines[decl_end:])
+    for new_idx, ln in enumerate(new_lines):
+        ln["line"] = new_idx
+
+    delta = count - 1
+    new_ea_map = []
+    for sp in ea_map:
+        ln_no = sp["line"]
+        if decl_start <= ln_no < decl_end:
+            continue
+        if ln_no >= decl_end:
+            new_ea_map.append({**sp, "line": ln_no - delta})
+        else:
+            new_ea_map.append(sp)
+    return new_lines, new_ea_map
+
+
+def _apply_decompile_options(res, options):
+    """Apply DecompileOptions (hide_casts, collapse_decls) post-processing to a DecompiledFunc dict."""
+    if not options:
+        return res
+    if options.get("hide_casts"):
+        for ln in res.get("lines") or ():
+            ln["tokens"] = _strip_casts_from_tokens(ln["tokens"])
+    if options.get("collapse_decls"):
+        new_lines, new_map = _collapse_pseudo_decls(res.get("lines") or [], res.get("ea_map") or [])
+        res["lines"] = new_lines
+        res["ea_map"] = new_map
+    return res
+
+
+def _decompile_impl(params, options=None):
     global _HAS_HEXRAYS
     ea = _parse_ea(params["func_ea"])
     f = _get_func(ea)
@@ -2702,6 +3249,7 @@ def _rpc_decompile(params):
     func_ea = int(f.start_ea)
     func_name = ida_funcs.get_func_name(func_ea) or f"sub_{func_ea:x}"
     il_level = (params.get("il_level") or "pseudocode").lower()
+    opts = options or {}
 
     if not _HAS_HEXRAYS:
         try:
@@ -2721,6 +3269,8 @@ def _rpc_decompile(params):
 
     hf = ida_hexrays.hexrays_failure_t()
     decomp_flags = getattr(ida_hexrays, "DECOMP_NO_WAIT", 0)
+    if opts.get("no_cache"):
+        decomp_flags |= getattr(ida_hexrays, "DECOMP_NO_CACHE", 0)
     cfunc = None
     last_err = None
 
@@ -2786,7 +3336,7 @@ def _rpc_decompile(params):
                         "tokens": _tokenize_pseudo_text(raw_line, "plain", set(), ""),
                     }
                 )
-        return {
+        res = {
             "func_ea": func_ea,
             "func_name": func_name,
             "il_level": "pseudocode",
@@ -2796,6 +3346,7 @@ def _rpc_decompile(params):
             "lvars": [],
             "notice": None,
         }
+        return _apply_decompile_options(res, opts)
 
     if cfunc is None:
         hf_msg = _format_hexrays_failure(hf)
@@ -2820,7 +3371,7 @@ def _rpc_decompile(params):
         lines.append(pline)
         ea_map.extend(spans)
 
-    return {
+    res = {
         "func_ea": func_ea,
         "func_name": func_name,
         "il_level": "pseudocode",
@@ -2830,6 +3381,15 @@ def _rpc_decompile(params):
         "lvars": lvars,
         "notice": None,
     }
+    return _apply_decompile_options(res, opts)
+
+
+def _rpc_decompile(params):
+    return _decompile_impl(params, options=None)
+
+
+def _rpc_decompile_ex(params):
+    return _decompile_impl(params, options=params.get("options") or {})
 
 
 # ---------------------------------------------------------------------------
@@ -2855,7 +3415,7 @@ def _rpc_list_functions(params):
             continue
         size = max(0, int(f.size()))
         xrefs = _count_xrefs_to(start_ea) if need_xrefs_all else 0
-        entries.append((start_ea, end_ea, name, dem, size, getattr(f, "flags", 0), xrefs))
+        entries.append((start_ea, end_ea, name, dem, size, _func_flags(f), xrefs))
 
     if sort == "name":
         entries.sort(key=lambda e: (e[3] or e[2]).lower())
@@ -3287,6 +3847,12 @@ def _rpc_ea_info(params):
     cmt = ida_bytes.get_cmt(ea, False) or None
     rpt = ida_bytes.get_cmt(ea, True) or None
     raw = ida_bytes.get_bytes(ea, 16) or b""
+    anterior_lines = _extra_comments(ea, ida_lines.E_PREV)
+    posterior_lines = _extra_comments(ea, ida_lines.E_NEXT)
+    anterior = "\n".join(anterior_lines) if anterior_lines else None
+    posterior = "\n".join(posterior_lines) if posterior_lines else None
+    item_color = _get_item_color_rgb(ea)
+    func_flags = _func_flags(f) if f is not None else None
 
     return {
         "ea": int(ea),
@@ -3300,6 +3866,10 @@ def _rpc_ea_info(params):
         "comment": cmt,
         "rpt_comment": rpt,
         "raw_bytes": list(raw),
+        "anterior": anterior,
+        "posterior": posterior,
+        "item_color": item_color,
+        "func_flags": func_flags,
     }
 
 
@@ -3800,34 +4370,2051 @@ def _rpc_make_function(params):
     }
 
 
-def _rpc_set_operand_repr(params):
-    _db()
-    ea = _parse_ea(params["ea"])
-    op_index = int(params.get("op_index") or 0)
-    rep = (params.get("repr") or "hex").lower()
+def _set_operand_repr_impl(ea, op_index, rep, target=None, delta=None):
+    """Shared implementation for set_operand_repr and set_operand_repr_ex."""
+    rep = (rep or "hex").lower()
     if rep == "hex":
         ok = ida_bytes.op_hex(ea, op_index)
     elif rep == "decimal":
         ok = ida_bytes.op_dec(ea, op_index)
-    elif rep == "char":
-        ok = ida_bytes.op_chr(ea, op_index)
+    elif rep == "octal":
+        ok = ida_bytes.op_oct(ea, op_index)
     elif rep == "binary":
         ok = ida_bytes.op_bin(ea, op_index)
+    elif rep == "float":
+        ok = ida_bytes.op_flt(ea, op_index)
+    elif rep == "char":
+        ok = ida_bytes.op_chr(ea, op_index)
     elif rep == "offset":
-        ok = ida_offset.op_plain_offset(ea, op_index, 0)
+        ok = ida_offset.op_plain_offset(ea, op_index, int(delta or 0))
+    elif rep == "leading_zeroes":
+        ok = ida_bytes.toggle_lzero(ea, op_index)
+    elif rep == "stack_var":
+        ok = ida_bytes.op_stkvar(ea, op_index)
+    elif rep == "struct_offset":
+        tname = (target or "").strip()
+        if not tname:
+            raise ValueError("struct_offset requires a target structure name")
+        parts = [p.strip() for p in tname.split(".") if p.strip()]
+        path = []
+        for part in parts:
+            tid = _resolve_type_tid(part)
+            if tid == ida_idaapi.BADADDR:
+                raise LookupError(f"structure not found: {part}")
+            path.append(tid)
+        insn = ida_ua.insn_t()
+        if not ida_ua.decode_insn(insn, ea):
+            raise ValueError(f"cannot decode instruction at 0x{ea:x}")
+        d = int(delta or 0)
+        try:
+            ok = ida_bytes.op_stroff(insn, op_index, path, d)
+        except TypeError:
+            arr = ida_pro.tid_array(len(path))
+            for idx, tid in enumerate(path):
+                arr[idx] = tid
+            ok = ida_bytes.op_stroff(insn, op_index, arr.cast(), len(path), d)
+    elif rep == "enum":
+        tname = (target or "").strip()
+        if not tname:
+            raise ValueError("enum operand repr requires a target enum name")
+        eid = _resolve_type_tid(tname)
+        if eid == ida_idaapi.BADADDR:
+            raise LookupError(f"enum not found: {tname}")
+        ok = ida_bytes.op_enum(ea, op_index, eid, 0)
     elif rep == "negate":
         ok = ida_bytes.toggle_sign(ea, op_index)
     elif rep == "invert":
         ok = ida_bytes.toggle_bnot(ea, op_index)
+    elif rep == "manual":
+        ok = ida_bytes.set_forced_operand(ea, op_index, target or "")
+    elif rep == "clear":
+        ok1 = bool(ida_bytes.clr_op_type(ea, op_index))
+        ok2 = False
+        if hasattr(ida_bytes, "is_forced_operand") and ida_bytes.is_forced_operand(ea, op_index):
+            ok2 = bool(ida_bytes.set_forced_operand(ea, op_index, ""))
+        ok = ok1 or ok2
     else:
         raise ValueError(f"unknown operand representation: {rep}")
     if not ok:
         raise ValueError(f"failed to change operand {op_index} to {rep} at 0x{ea:x}")
+    _mark_dirty()
     return {
         "ea": int(ea),
         "summary": f"Changed operand {op_index} at 0x{ea:x} to {rep}",
         "invalidated": ["disasm", "cfg"],
     }
+
+
+def _rpc_set_operand_repr(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    op_index = int(params.get("op_index") or 0)
+    return _set_operand_repr_impl(ea, op_index, params.get("repr") or "hex")
+
+
+def _rpc_set_operand_repr_ex(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    op_index = int(params.get("op_index") or 0)
+    return _set_operand_repr_impl(
+        ea,
+        op_index,
+        params.get("repr") or "hex",
+        target=params.get("target"),
+        delta=params.get("delta"),
+    )
+
+
+def _rpc_make_string_ex(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    enc = (params.get("encoding") or "c").lower()
+    length = params.get("length")
+    str_len = int(length) if length is not None and int(length) > 0 else 0
+
+    strtype_map = {
+        "c": ida_nalt.STRTYPE_C,
+        "utf16_le": getattr(ida_nalt, "STRTYPE_C_16", ida_nalt.STRTYPE_C),
+        "utf16_be": getattr(ida_nalt, "STRTYPE_C_16", ida_nalt.STRTYPE_C),
+        "utf32_le": getattr(ida_nalt, "STRTYPE_C_32", ida_nalt.STRTYPE_C),
+        "utf32_be": getattr(ida_nalt, "STRTYPE_C_32", ida_nalt.STRTYPE_C),
+        "pascal1": getattr(ida_nalt, "STRTYPE_PASCAL", ida_nalt.STRTYPE_C),
+        "pascal2": getattr(ida_nalt, "STRTYPE_LEN2", ida_nalt.STRTYPE_PASCAL),
+        "pascal4": getattr(ida_nalt, "STRTYPE_LEN4", ida_nalt.STRTYPE_PASCAL),
+        "delphi": getattr(ida_nalt, "STRTYPE_PASCAL", ida_nalt.STRTYPE_C),
+    }
+    if enc not in strtype_map:
+        raise ValueError(f"unknown string encoding: {enc}")
+    strtype = strtype_map[enc]
+
+    if not ida_bytes.create_strlit(ea, str_len, strtype):
+        if str_len > 0:
+            ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, str_len)
+        else:
+            ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, 1)
+        if not ida_bytes.create_strlit(ea, str_len, strtype):
+            raise ValueError(f"cannot define {enc} string at 0x{ea:x}")
+    _invalidate_linear_cache()
+    _mark_dirty()
+    return {
+        "ea": int(ea),
+        "summary": f"Defined {enc} string at 0x{ea:x}",
+        "invalidated": ["disasm", "strings", "nav_band"],
+    }
+
+
+def _rpc_make_data_ex(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    kind = (params.get("kind") or "byte").lower()
+    struct_name = (params.get("struct_name") or "").strip() or None
+    raw_count = params.get("count")
+    count = max(1, int(raw_count)) if raw_count is not None else 1
+
+    if kind == "align":
+        align_len = int(raw_count) if (raw_count is not None and int(raw_count) > 0) else 0
+        alignment = 0 if align_len > 0 else 4
+        if not ida_bytes.create_align(ea, align_len, alignment):
+            raise ValueError(f"cannot define alignment at 0x{ea:x}")
+        _invalidate_linear_cache()
+        _mark_dirty()
+        return {
+            "ea": int(ea),
+            "summary": f"Defined alignment at 0x{ea:x}",
+            "invalidated": ["disasm", "nav_band"],
+        }
+
+    if kind == "struct":
+        if not struct_name:
+            raise ValueError("make_data_ex with kind='struct' requires struct_name")
+        tid = _resolve_type_tid(struct_name)
+        if tid == ida_idaapi.BADADDR:
+            raise LookupError(f"structure not found: {struct_name}")
+        elem_size = 0
+        til = ida_typeinf.get_idati()
+        if til is not None:
+            tif = ida_typeinf.tinfo_t()
+            if tif.get_named_type(til, struct_name):
+                elem_size = _tif_size(tif)
+        if elem_size <= 0 and ida_struct is not None and hasattr(ida_struct, "get_struc_size"):
+            try:
+                elem_size = int(ida_struct.get_struc_size(tid))
+            except Exception:
+                elem_size = 0
+        total_size = elem_size * count if elem_size > 0 else 0
+        if not ida_bytes.create_struct(ea, total_size, tid):
+            if total_size > 0:
+                ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, total_size)
+            if not ida_bytes.create_struct(ea, total_size, tid):
+                raise ValueError(f"cannot create struct {struct_name} at 0x{ea:x}")
+        _invalidate_linear_cache()
+        _mark_dirty()
+        suffix = f"[{count}]" if count > 1 else ""
+        return {
+            "ea": int(ea),
+            "summary": f"Defined {struct_name}{suffix} at 0x{ea:x}",
+            "invalidated": ["disasm", "nav_band"],
+        }
+
+    scalar_map = {
+        "byte": (ida_bytes.create_byte, 1),
+        "word": (ida_bytes.create_word, 2),
+        "dword": (ida_bytes.create_dword, 4),
+        "qword": (ida_bytes.create_qword, 8),
+        "oword": (getattr(ida_bytes, "create_oword", None), 16),
+        "float": (getattr(ida_bytes, "create_float", None), 4),
+        "double": (getattr(ida_bytes, "create_double", None), 8),
+    }
+    entry = scalar_map.get(kind)
+    if entry is None or entry[0] is None:
+        raise ValueError(f"unsupported data kind: {kind}")
+    creator, elem_size = entry
+    total_size = elem_size * count
+    if not creator(ea, total_size, True):
+        ida_bytes.del_items(ea, ida_bytes.DELIT_SIMPLE, total_size)
+        if not creator(ea, total_size, True):
+            raise ValueError(f"cannot define {kind} at 0x{ea:x}")
+    _invalidate_linear_cache()
+    _mark_dirty()
+    suffix = f"[{count}]" if count > 1 else ""
+    return {
+        "ea": int(ea),
+        "summary": f"Defined {kind}{suffix} at 0x{ea:x}",
+        "invalidated": ["disasm", "nav_band"],
+    }
+
+
+def _rpc_delete_function(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    if not ida_funcs.del_func(func_ea):
+        raise ValueError(f"cannot delete function at 0x{func_ea:x}")
+    _invalidate_linear_cache()
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Deleted function at 0x{func_ea:x}",
+        "invalidated": ["disasm", "cfg", "functions", "nav_band"],
+    }
+
+
+def _rpc_set_func_end(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    end_ea = _parse_ea(params["end_ea"])
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    if not ida_funcs.set_func_end(func_ea, end_ea):
+        raise ValueError(f"cannot set function end of 0x{func_ea:x} to 0x{end_ea:x}")
+    _invalidate_linear_cache()
+    _mark_cfunc_dirty_if_needed(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Set end of function 0x{func_ea:x} to 0x{end_ea:x}",
+        "invalidated": ["disasm", "cfg", "functions", "pseudo", "nav_band"],
+    }
+
+
+def _rpc_edit_function(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    cur_ea = int(f.start_ea)
+
+    start_ea = params.get("start_ea")
+    if start_ea is not None:
+        new_start = _parse_ea(start_ea)
+        if new_start != cur_ea:
+            res = ida_funcs.set_func_start(cur_ea, new_start)
+            ok_code = getattr(ida_funcs, "MOVE_FUNC_OK", 0)
+            if res != ok_code:
+                raise ValueError(f"set_func_start failed (code {res}) for 0x{cur_ea:x} -> 0x{new_start:x}")
+            cur_ea = new_start
+
+    end_ea = params.get("end_ea")
+    if end_ea is not None:
+        new_end = _parse_ea(end_ea)
+        if not ida_funcs.set_func_end(cur_ea, new_end):
+            raise ValueError(f"set_func_end failed for 0x{cur_ea:x} -> 0x{new_end:x}")
+
+    noreturn = params.get("noreturn")
+    library = params.get("library")
+    thunk = params.get("thunk")
+    color = params.get("color")
+
+    if any(v is not None for v in (noreturn, library, thunk, color)):
+        updated = False
+        if ida_pro.IDA_SDK_VERSION >= 950 and hasattr(ida_funcs, "set_func_entry_info"):
+            info = _get_func(cur_ea)
+            if info is not None:
+                flags = _func_flags(info)
+                if noreturn is not None:
+                    flags = (flags | ida_funcs.FUNC_NORET) if noreturn else (flags & ~ida_funcs.FUNC_NORET)
+                if library is not None:
+                    flags = (flags | ida_funcs.FUNC_LIB) if library else (flags & ~ida_funcs.FUNC_LIB)
+                if thunk is not None:
+                    flags = (flags | ida_funcs.FUNC_THUNK) if thunk else (flags & ~ida_funcs.FUNC_THUNK)
+                info.set_flags(flags)
+                if color is not None:
+                    info.set_color(_rgb_to_bgr(color))
+                try:
+                    updated = bool(ida_funcs.set_func_entry_info(info))
+                except Exception:
+                    updated = False
+        if not updated:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                raw_f = ida_funcs.get_func(cur_ea)
+            if raw_f is None:
+                raise LookupError(f"function disappeared at 0x{cur_ea:x}")
+            flags = int(raw_f.flags)
+            if noreturn is not None:
+                flags = (flags | ida_funcs.FUNC_NORET) if noreturn else (flags & ~ida_funcs.FUNC_NORET)
+            if library is not None:
+                flags = (flags | ida_funcs.FUNC_LIB) if library else (flags & ~ida_funcs.FUNC_LIB)
+            if thunk is not None:
+                flags = (flags | ida_funcs.FUNC_THUNK) if thunk else (flags & ~ida_funcs.FUNC_THUNK)
+            raw_f.flags = flags
+            if color is not None:
+                raw_f.color = _rgb_to_bgr(color)
+            if not ida_funcs.update_func(raw_f):
+                raise ValueError(f"update_func failed at 0x{cur_ea:x}")
+
+    _invalidate_linear_cache()
+    _mark_cfunc_dirty_if_needed(cur_ea)
+    _mark_dirty()
+    return {
+        "ea": cur_ea,
+        "summary": f"Updated function at 0x{cur_ea:x}",
+        "invalidated": ["disasm", "cfg", "functions", "pseudo", "nav_band"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Stack Frame & Register Variables (ida_frame)
+# ---------------------------------------------------------------------------
+
+
+def _get_frame_tinfo(func_ea):
+    """Fetch function frame tinfo_t on IDA 9.x (returns None if unavailable)."""
+    if ida_frame is None:
+        return None
+    tif = ida_typeinf.tinfo_t()
+    if hasattr(ida_frame, "get_func_frame_ea"):
+        if ida_frame.get_func_frame_ea(tif, func_ea):
+            return tif
+        return None
+    if hasattr(ida_frame, "get_func_frame"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw_f = ida_funcs.get_func(func_ea)
+        if raw_f is not None and ida_frame.get_func_frame(tif, raw_f):
+            return tif
+    return None
+
+
+def _frame_offsets(func_ea, f):
+    """Return (frame_size, lvars_size, saved_regs_size, args_size, off_lvars, off_savregs, off_args)."""
+    bad = ida_idaapi.BADADDR
+    if ida_frame is not None and hasattr(ida_frame, "get_frame_size_ea"):
+        frame_size = int(ida_frame.get_frame_size_ea(func_ea) or 0)
+        off_lvars = int(ida_frame.frame_off_lvars_ea(func_ea))
+        off_savregs = int(ida_frame.frame_off_savregs_ea(func_ea))
+        off_args = int(ida_frame.frame_off_args_ea(func_ea))
+    elif ida_frame is not None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw_f = ida_funcs.get_func(func_ea)
+        if raw_f is not None:
+            frame_size = int(ida_frame.get_frame_size(raw_f) or 0)
+            off_lvars = int(ida_frame.frame_off_lvars(raw_f))
+            off_savregs = int(ida_frame.frame_off_savregs(raw_f))
+            off_args = int(ida_frame.frame_off_args(raw_f))
+        else:
+            frame_size, off_lvars, off_savregs, off_args = 0, bad, bad, bad
+    else:
+        frame_size, off_lvars, off_savregs, off_args = 0, bad, bad, bad
+
+    def _fattr(fn_name, attr_name):
+        fn = getattr(f, fn_name, None)
+        if callable(fn):
+            try:
+                return int(fn())
+            except Exception:
+                pass
+        return int(getattr(f, attr_name, 0) or 0)
+
+    lvars_size = max(0, _fattr("get_frsize", "frsize"))
+    saved_regs_size = max(0, _fattr("get_frregs", "frregs"))
+    args_size = max(0, _fattr("get_argsize", "argsize"))
+    if args_size == 0 and off_args != bad and frame_size > off_args:
+        args_size = frame_size - off_args
+    return frame_size, lvars_size, saved_regs_size, args_size, off_lvars, off_savregs, off_args
+
+
+def _frame_soff_to_signed(func_ea, raw_off, off_savregs):
+    if ida_frame is not None and hasattr(ida_frame, "soff_to_fpoff_ea"):
+        try:
+            return int(ida_frame.soff_to_fpoff_ea(func_ea, raw_off))
+        except Exception:
+            pass
+    if off_savregs != ida_idaapi.BADADDR:
+        return int(raw_off) - int(off_savregs)
+    return int(raw_off)
+
+
+def _rpc_get_stack_frame(params):
+    _db()
+    if ida_frame is None:
+        raise RuntimeError("ida_frame module is not available")
+    ea = _parse_ea(params["func_ea"])
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    func_name = ida_funcs.get_func_name(func_ea) or f"sub_{func_ea:x}"
+
+    frame_size, lvars_size, saved_regs_size, args_size, _off_lvars, off_savregs, off_args = _frame_offsets(func_ea, f)
+    vars_list = []
+
+    frame_tif = _get_frame_tinfo(func_ea)
+    if frame_tif is not None:
+        udt = ida_typeinf.udt_type_data_t()
+        if frame_tif.get_udt_details(udt):
+            for idx, udm in enumerate(udt):
+                raw_off = int(udm.offset) // 8
+                signed_off = _frame_soff_to_signed(func_ea, raw_off, off_savregs)
+                sz = max(0, int(udm.size) // 8)
+                mname = udm.name or ""
+                mty = str(udm.type)
+                tid = ida_idaapi.BADADDR
+                if hasattr(frame_tif, "get_udm_tid"):
+                    try:
+                        tid = frame_tif.get_udm_tid(idx)
+                    except Exception:
+                        tid = ida_idaapi.BADADDR
+                is_special = mname in ("__saved_registers", "__return_address", " s", " r")
+                if not is_special and tid != ida_idaapi.BADADDR and hasattr(ida_frame, "is_special_frame_member"):
+                    try:
+                        is_special = bool(ida_frame.is_special_frame_member(tid))
+                    except Exception:
+                        pass
+                if hasattr(ida_frame, "is_funcarg_off_ea"):
+                    try:
+                        is_arg = bool(ida_frame.is_funcarg_off_ea(func_ea, raw_off))
+                    except Exception:
+                        is_arg = off_args != ida_idaapi.BADADDR and raw_off >= off_args
+                else:
+                    is_arg = off_args != ida_idaapi.BADADDR and raw_off >= off_args
+                cmt = (getattr(udm, "cmt", None) or "").strip() or None
+                vars_list.append(
+                    {
+                        "offset": signed_off,
+                        "size": sz,
+                        "name": mname,
+                        "ty": mty,
+                        "is_arg": is_arg,
+                        "is_special": is_special,
+                        "comment": cmt,
+                    }
+                )
+
+    return {
+        "func_ea": func_ea,
+        "func_name": func_name,
+        "frame_size": max(0, frame_size),
+        "lvars_size": max(0, lvars_size),
+        "saved_regs_size": max(0, saved_regs_size),
+        "args_size": max(0, args_size),
+        "vars": vars_list,
+    }
+
+
+def _find_frame_udm(func_ea, frame_tif, target_offset, off_savregs):
+    """Find (udm_idx, raw_off) in frame_tif matching signed fp offset or raw frame offset."""
+    if frame_tif is None:
+        return None, None
+    udt = ida_typeinf.udt_type_data_t()
+    if not frame_tif.get_udt_details(udt):
+        return None, None
+    for idx, udm in enumerate(udt):
+        raw_off = int(udm.offset) // 8
+        signed_off = _frame_soff_to_signed(func_ea, raw_off, off_savregs)
+        if signed_off == target_offset:
+            return idx, raw_off
+    for idx, udm in enumerate(udt):
+        raw_off = int(udm.offset) // 8
+        if raw_off == target_offset:
+            return idx, raw_off
+    return None, None
+
+
+def _rpc_rename_stack_var(params):
+    _db()
+    if ida_frame is None:
+        raise RuntimeError("ida_frame module is not available")
+    ea = _parse_ea(params["func_ea"])
+    offset = int(params["offset"])
+    name = (params.get("name") or "").strip()
+    if not name:
+        raise ValueError("rename_stack_var requires a non-empty name")
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    _, _, _, _, _, off_savregs, _ = _frame_offsets(func_ea, f)
+
+    ok = False
+    frame_tif = _get_frame_tinfo(func_ea)
+    idx, _raw_off = _find_frame_udm(func_ea, frame_tif, offset, off_savregs)
+    if frame_tif is not None and idx is not None and hasattr(frame_tif, "rename_udm"):
+        res = frame_tif.rename_udm(idx, name)
+        # rename_udm returns TERR_OK (0) on success in IDA 9.x
+        ok = (res == 0) or (res is True)
+    if not ok and hasattr(ida_frame, "define_stkvar_ea"):
+        tif = ida_typeinf.tinfo_t()
+        ptr_sz = int(_db().bitness or 64) // 8
+        bt = ida_typeinf.BTF_UINT64 if ptr_sz == 8 else ida_typeinf.BTF_UINT32
+        tif.create_simple_type(bt)
+        ok = bool(ida_frame.define_stkvar_ea(func_ea, name, offset, tif, None))
+    if not ok:
+        raise ValueError(f"failed to rename stack variable at offset {offset} in 0x{func_ea:x}")
+
+    _invalidate_linear_cache()
+    _mark_cfunc_dirty_if_needed(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Renamed stack variable at {offset:+#x} to {name}",
+        "invalidated": ["disasm", "cfg", "pseudo"],
+    }
+
+
+def _rpc_set_stack_var_type(params):
+    _db()
+    if ida_frame is None:
+        raise RuntimeError("ida_frame module is not available")
+    ea = _parse_ea(params["func_ea"])
+    offset = int(params["offset"])
+    decl = params.get("decl") or ""
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    tif = _parse_type_decl(decl)
+    _, _, _, _, _, off_savregs, _ = _frame_offsets(func_ea, f)
+
+    ok = False
+    frame_tif = _get_frame_tinfo(func_ea)
+    idx, raw_off = _find_frame_udm(func_ea, frame_tif, offset, off_savregs)
+    if raw_off is not None and hasattr(ida_frame, "set_frame_member_type_ea"):
+        ok = bool(ida_frame.set_frame_member_type_ea(func_ea, raw_off, tif, None))
+    if not ok and frame_tif is not None and idx is not None and hasattr(frame_tif, "set_udm_type"):
+        res = frame_tif.set_udm_type(idx, tif)
+        ok = (res == 0) or (res is True)
+    if not ok and hasattr(ida_frame, "define_stkvar_ea"):
+        ok = bool(ida_frame.define_stkvar_ea(func_ea, None, offset, tif, None))
+    if not ok:
+        raise ValueError(f"failed to set stack variable type at offset {offset} in 0x{func_ea:x}")
+
+    _invalidate_linear_cache()
+    _mark_cfunc_dirty_if_needed(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Set stack variable type at {offset:+#x} to {tif}",
+        "invalidated": ["disasm", "cfg", "pseudo"],
+    }
+
+
+def _rpc_set_sp_delta(params):
+    _db()
+    if ida_frame is None:
+        raise RuntimeError("ida_frame module is not available")
+    func_ea = _parse_ea(params["func_ea"])
+    ea = _parse_ea(params["ea"])
+    delta = int(params["delta"])
+    if not ida_frame.add_user_stkpnt(ea, delta):
+        raise ValueError(f"failed to set SP delta {delta} at 0x{ea:x}")
+    if hasattr(ida_frame, "recalc_spd"):
+        try:
+            ida_frame.recalc_spd(ea)
+        except Exception:
+            pass
+    _invalidate_linear_cache()
+    _mark_cfunc_dirty_if_needed(func_ea)
+    _mark_dirty()
+    return {
+        "ea": int(ea),
+        "summary": f"Set SP delta to {delta:+#x} at 0x{ea:x}",
+        "invalidated": ["disasm", "cfg", "pseudo"],
+    }
+
+
+def _rpc_rename_register(params):
+    _db()
+    if ida_frame is None:
+        raise RuntimeError("ida_frame module is not available")
+    ea = _parse_ea(params["func_ea"])
+    reg = (params.get("reg") or "").strip()
+    name = (params.get("name") or "").strip()
+    cmt = params.get("comment") or ""
+    if not reg or not name:
+        raise ValueError("rename_register requires both reg and name")
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    end_ea = int(f.end_ea)
+    ok_code = getattr(ida_frame, "REGVAR_ERROR_OK", 0)
+    if hasattr(ida_frame, "add_func_regvar"):
+        res = ida_frame.add_func_regvar(func_ea, func_ea, end_ea, reg, name, cmt)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw_f = ida_funcs.get_func(func_ea)
+        if raw_f is None:
+            raise LookupError(f"no function at 0x{func_ea:x}")
+        res = ida_frame.add_regvar(raw_f, func_ea, end_ea, reg, name, cmt)
+    if res != ok_code:
+        raise ValueError(f"rename_register failed (code {res}) for {reg} -> {name}")
+    _invalidate_linear_cache()
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Renamed register {reg} to {name} in 0x{func_ea:x}",
+        "invalidated": ["disasm", "cfg"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Hex-Rays Local Variable / Call Type / Reset / Comment Copy RPCs
+# ---------------------------------------------------------------------------
+
+
+def _require_cfunc(ea):
+    if not _HAS_HEXRAYS:
+        raise RuntimeError("Hex-Rays decompiler is not available")
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    cfunc = ida_hexrays.decompile(func_ea)
+    _arm_sigint()
+    if cfunc is None:
+        raise RuntimeError(f"decompile failed at 0x{func_ea:x}")
+    return func_ea, cfunc
+
+
+def _find_lvar_by_name(cfunc, name):
+    for lv in cfunc.get_lvars():
+        if lv.name == name:
+            return lv
+    raise LookupError(f"local variable not found: {name}")
+
+
+def _rpc_set_lvar_type(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    name = (params.get("name") or "").strip()
+    decl = params.get("decl") or ""
+    if not name:
+        raise ValueError("set_lvar_type requires a variable name")
+    tif = _parse_type_decl(decl)
+    func_ea, cfunc = _require_cfunc(ea)
+    lv = _find_lvar_by_name(cfunc, name)
+
+    lsi = ida_hexrays.lvar_saved_info_t()
+    lsi.ll = lv
+    lsi.type = tif
+    if not ida_hexrays.modify_user_lvar_info(func_ea, ida_hexrays.MLI_TYPE, lsi):
+        raise ValueError(f"failed to set type of {name} to {tif} at 0x{func_ea:x}")
+    ida_hexrays.mark_cfunc_dirty(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Set type of {name} to {tif}",
+        "invalidated": ["pseudo"],
+    }
+
+
+def _rpc_set_lvar_comment(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    name = (params.get("name") or "").strip()
+    text = params.get("text") or ""
+    if not name:
+        raise ValueError("set_lvar_comment requires a variable name")
+    func_ea, cfunc = _require_cfunc(ea)
+    lv = _find_lvar_by_name(cfunc, name)
+
+    lsi = ida_hexrays.lvar_saved_info_t()
+    lsi.ll = lv
+    lsi.cmt = text
+    if not ida_hexrays.modify_user_lvar_info(func_ea, ida_hexrays.MLI_CMT, lsi):
+        raise ValueError(f"failed to set comment on {name} at 0x{func_ea:x}")
+    ida_hexrays.mark_cfunc_dirty(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Updated comment on {name}",
+        "invalidated": ["pseudo"],
+    }
+
+
+def _rpc_map_lvar(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    src_name = (params.get("src_name") or "").strip()
+    dst_name = (params.get("dst_name") or "").strip()
+    if not src_name or not dst_name:
+        raise ValueError("map_lvar requires src_name and dst_name")
+    if src_name == dst_name:
+        raise ValueError("cannot map a variable to itself")
+    func_ea, cfunc = _require_cfunc(ea)
+    src_lv = _find_lvar_by_name(cfunc, src_name)
+    dst_lv = _find_lvar_by_name(cfunc, dst_name)
+
+    lvinf = ida_hexrays.lvar_uservec_t()
+    ida_hexrays.restore_user_lvar_settings(lvinf, func_ea)
+    try:
+        lvinf.stkoff_delta = cfunc.get_stkoff_delta()
+    except Exception:
+        pass
+    src_ll = ida_hexrays.lvar_locator_t(src_lv.location, src_lv.defea)
+    dst_ll = ida_hexrays.lvar_locator_t(dst_lv.location, dst_lv.defea)
+    if hasattr(lvinf.lmaps, "insert"):
+        try:
+            lvinf.lmaps[src_ll] = dst_ll
+        except Exception:
+            ida_hexrays.lvar_mapping_insert(lvinf.lmaps, src_ll, dst_ll)
+    else:
+        ida_hexrays.lvar_mapping_insert(lvinf.lmaps, src_ll, dst_ll)
+    ida_hexrays.save_user_lvar_settings(func_ea, lvinf)
+    ida_hexrays.mark_cfunc_dirty(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Mapped {src_name} to {dst_name}",
+        "invalidated": ["pseudo"],
+    }
+
+
+def _rpc_unmap_lvar(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    name = (params.get("name") or "").strip()
+    if not name:
+        raise ValueError("unmap_lvar requires a variable name")
+    func_ea, cfunc = _require_cfunc(ea)
+    lvinf = ida_hexrays.lvar_uservec_t()
+    if not ida_hexrays.restore_user_lvar_settings(lvinf, func_ea):
+        return {
+            "ea": func_ea,
+            "summary": f"No variable mappings to clear for {name}",
+            "invalidated": ["pseudo"],
+        }
+
+    # Build locator keys matching `name` from both current lvars and saved lvar info.
+    match_keys = set()
+    for lv in cfunc.get_lvars():
+        if lv.name == name:
+            match_keys.add(_lvar_loc_key(lv))
+    for sv in getattr(lvinf, "lvvec", ()):
+        if getattr(sv, "name", "") == name:
+            match_keys.add(_lvar_loc_key(sv.ll))
+
+    to_erase = []
+    for src_ll, dst_ll in list(lvinf.lmaps.items()):
+        if _lvar_loc_key(src_ll) in match_keys or _lvar_loc_key(dst_ll) in match_keys:
+            to_erase.append(src_ll)
+    for k in to_erase:
+        try:
+            lvinf.lmaps.erase(k)
+        except Exception:
+            try:
+                del lvinf.lmaps[k]
+            except Exception:
+                pass
+
+    ida_hexrays.save_user_lvar_settings(func_ea, lvinf)
+    ida_hexrays.mark_cfunc_dirty(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Unmapped {len(to_erase)} mapping(s) for {name}",
+        "invalidated": ["pseudo"],
+    }
+
+
+def _rpc_force_call_type(params):
+    _db()
+    func_ea_raw = _parse_ea(params["func_ea"])
+    call_ea = _parse_ea(params["call_ea"])
+    decl = (params.get("decl") or "").strip() or None
+    f = _get_func(func_ea_raw)
+    func_ea = int(f.start_ea) if f is not None else int(func_ea_raw)
+
+    if decl is None:
+        # Clear user-defined call type at call_ea
+        if _HAS_HEXRAYS and hasattr(ida_hexrays, "udcall_map_t"):
+            try:
+                udcalls = ida_hexrays.udcall_map_t()
+                if ida_hexrays.restore_user_defined_calls(udcalls, func_ea):
+                    if udcalls.has_key(call_ea):
+                        udcalls.erase(call_ea)
+                        ida_hexrays.save_user_defined_calls(func_ea, udcalls)
+            except Exception:
+                pass
+        if hasattr(ida_nalt, "del_tinfo"):
+            try:
+                ida_nalt.del_tinfo(call_ea)
+            except Exception:
+                pass
+        _mark_cfunc_dirty_if_needed(func_ea)
+        _mark_dirty()
+        return {
+            "ea": int(call_ea),
+            "summary": f"Cleared forced call type at 0x{call_ea:x}",
+            "invalidated": ["pseudo", "disasm"],
+        }
+
+    tif = _parse_type_decl(decl)
+    applied = False
+    if _HAS_HEXRAYS and hasattr(ida_hexrays, "udcall_map_t") and hasattr(ida_hexrays, "udcall_t"):
+        try:
+            udcalls = ida_hexrays.udcall_map_t()
+            ida_hexrays.restore_user_defined_calls(udcalls, func_ea)
+            udc = ida_hexrays.udcall_t()
+            udc.tif = tif
+            udcalls[call_ea] = udc
+            ida_hexrays.save_user_defined_calls(func_ea, udcalls)
+            applied = True
+        except Exception:
+            pass
+    try:
+        if ida_typeinf.apply_tinfo(call_ea, tif, ida_typeinf.TINFO_DEFINITE):
+            applied = True
+    except Exception:
+        pass
+    if not applied:
+        raise ValueError(f"failed to force call type at 0x{call_ea:x}")
+    _mark_cfunc_dirty_if_needed(func_ea)
+    _mark_dirty()
+    return {
+        "ea": int(call_ea),
+        "summary": f"Forced call type {tif} at 0x{call_ea:x}",
+        "invalidated": ["pseudo", "disasm"],
+    }
+
+
+def _rpc_reset_decompiler(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    f = _get_func(ea)
+    if f is None:
+        raise LookupError(f"no function at 0x{ea:x}")
+    func_ea = int(f.start_ea)
+    if not _HAS_HEXRAYS:
+        raise RuntimeError("Hex-Rays decompiler is not available")
+
+    for save_name, empty_cls_name in (
+        ("save_user_lvar_settings", "lvar_uservec_t"),
+        ("save_user_cmts", "user_cmts_t"),
+        ("save_user_numforms", "user_numforms_t"),
+        ("save_user_iflags", "user_iflags_t"),
+        ("save_user_defined_calls", "udcall_map_t"),
+        ("save_user_labels", "user_labels_t"),
+        ("save_user_unions", "user_unions_t"),
+    ):
+        save_fn = getattr(ida_hexrays, save_name, None)
+        empty_cls = getattr(ida_hexrays, empty_cls_name, None)
+        if save_fn is not None and empty_cls is not None:
+            try:
+                save_fn(func_ea, empty_cls())
+            except Exception:
+                pass
+
+    ida_hexrays.mark_cfunc_dirty(func_ea)
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Reset decompiler state for 0x{func_ea:x}",
+        "invalidated": ["pseudo"],
+    }
+
+
+def _rpc_copy_pseudo_comments(params):
+    _db()
+    ea = _parse_ea(params["func_ea"])
+    func_ea, cfunc = _require_cfunc(ea)
+    copied = 0
+    cmts = getattr(cfunc, "user_cmts", None)
+    if cmts is not None:
+        try:
+            items = list(cmts.items())
+        except Exception:
+            items = []
+        for tl, cmt in items:
+            cea = getattr(tl, "ea", ida_idaapi.BADADDR)
+            text = str(cmt).strip() if cmt is not None else ""
+            if cea != ida_idaapi.BADADDR and text:
+                if ida_bytes.set_cmt(int(cea), text, False):
+                    copied += 1
+    _invalidate_linear_cache()
+    _mark_dirty()
+    return {
+        "ea": func_ea,
+        "summary": f"Copied {copied} pseudocode comment(s) to disassembly",
+        "invalidated": ["disasm", "cfg"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Names, Problems, Type Libraries, FLIRT Signatures
+# ---------------------------------------------------------------------------
+
+
+def _classify_name_kind(ea, import_eas, export_eas):
+    if ea in import_eas:
+        return "import"
+    if ea in export_eas:
+        return "export"
+    f = _get_func(ea)
+    if f is not None and int(f.start_ea) == ea:
+        if _func_flags(f) & ida_funcs.FUNC_THUNK:
+            return "import"
+        return "func"
+    flags = ida_bytes.get_flags(ea)
+    if ida_bytes.is_code(flags):
+        return "label"
+    if ida_bytes.is_data(flags) or ida_bytes.is_strlit(flags):
+        return "data"
+    return "label"
+
+
+def _rpc_list_names(params):
+    db = _db()
+    offset = max(0, int(params.get("offset") or 0))
+    limit = max(1, min(5000, int(params.get("limit") or 200)))
+    rx = _regex(params.get("filter"))
+    sort = (params.get("sort") or "address").lower()
+    need_xrefs_all = sort == "xrefs_desc"
+
+    try:
+        import_eas = {int(imp.address) for imp in db.imports.get_all_imports()}
+    except Exception:
+        import_eas = set()
+    try:
+        export_eas = {int(e.address) for e in db.entries.get_all()}
+    except Exception:
+        export_eas = set()
+
+    entries = []
+    for raw_ea, name in idautils.Names():
+        ea = int(raw_ea)
+        if not name:
+            continue
+        dem = _demangle(name)
+        if rx is not None and not (rx.search(name) or (dem and rx.search(dem)) or rx.search(f"0x{ea:x}")):
+            continue
+        xrefs = _count_xrefs_to(ea) if need_xrefs_all else 0
+        size = int(ida_bytes.get_item_size(ea)) if sort == "size_desc" else 0
+        entries.append((ea, name, dem, size, xrefs))
+
+    if sort == "name":
+        entries.sort(key=lambda e: (e[2] or e[1]).lower())
+    elif sort == "size_desc":
+        entries.sort(key=lambda e: (-e[3], e[0]))
+    elif sort == "xrefs_desc":
+        entries.sort(key=lambda e: (-e[4], e[0]))
+    else:
+        entries.sort(key=lambda e: e[0])
+
+    total = len(entries)
+    page = entries[offset : offset + limit]
+    items = []
+    for ea, name, dem, _size, _xrefs in page:
+        flags = ida_bytes.get_flags(ea)
+        is_user = bool(ida_bytes.has_user_name(flags))
+        is_public = bool(ida_name.is_public_name(ea)) if hasattr(ida_name, "is_public_name") else (ea in export_eas)
+        items.append(
+            {
+                "ea": ea,
+                "name": name,
+                "demangled": dem,
+                "seg": _seg_name_at(ea),
+                "kind": _classify_name_kind(ea, import_eas, export_eas),
+                "is_user": is_user,
+                "is_public": is_public,
+            }
+        )
+    return {"total": total, "offset": offset, "items": items}
+
+
+def _rpc_list_problems(params):
+    _db()
+    offset = max(0, int(params.get("offset") or 0))
+    limit = max(1, min(5000, int(params.get("limit") or 200)))
+    entries = list(_iter_problems())
+    entries.sort(key=lambda e: (e[0], e[1]))
+    total = len(entries)
+    page = entries[offset : offset + limit]
+    items = [
+        {
+            "ea": ea,
+            "kind": kind,
+            "description": desc,
+            "seg": _seg_name_at(ea),
+        }
+        for ea, kind, desc in page
+    ]
+    return {"total": total, "offset": offset, "items": items}
+
+
+def _til_types_count(til):
+    cnt = _ordinal_limit(til)
+    if 0 < cnt < 0xFFFFFF00:
+        return max(0, cnt - 1)
+    try:
+        nt = getattr(til, "named_types", None)
+        if callable(nt):
+            return sum(1 for _ in nt())
+    except Exception:
+        pass
+    return 0
+
+
+def _rpc_list_type_libs(params):
+    _db()
+    items = []
+    loaded_names = set()
+    idati = ida_typeinf.get_idati()
+    if idati is not None:
+        nbases = int(getattr(idati, "nbases", 0) or 0)
+        for i in range(nbases):
+            try:
+                btil = idati.base(i) if callable(idati.base) else idati.base[i]
+            except Exception:
+                continue
+            if btil is None:
+                continue
+            name = (getattr(btil, "name", "") or "").strip()
+            desc = (getattr(btil, "desc", "") or "").strip()
+            if not name:
+                continue
+            loaded_names.add(name.lower())
+            items.append(
+                {
+                    "name": name,
+                    "description": desc,
+                    "loaded": True,
+                    "types_count": _til_types_count(btil),
+                }
+            )
+
+    # Also list available .til files shipped in $IDADIR/til (unloaded)
+    idadir = os.environ.get("IDADIR") or ""
+    if idadir:
+        til_root = os.path.join(idadir, "til")
+        if os.path.isdir(til_root):
+            avail = []
+            for root, _dirs, files in os.walk(til_root):
+                for fn in files:
+                    if not fn.lower().endswith(".til"):
+                        continue
+                    stem = fn[:-4]
+                    if stem.lower() in loaded_names:
+                        continue
+                    loaded_names.add(stem.lower())
+                    rel_dir = os.path.relpath(root, til_root)
+                    desc = f"{rel_dir}/{fn}" if rel_dir != "." else fn
+                    avail.append(
+                        {
+                            "name": stem,
+                            "description": desc,
+                            "loaded": False,
+                            "types_count": 0,
+                        }
+                    )
+                    if len(avail) >= 400:
+                        break
+                if len(avail) >= 400:
+                    break
+            avail.sort(key=lambda x: x["name"].lower())
+            items.extend(avail)
+    return items
+
+
+def _rpc_load_type_lib(params):
+    _db()
+    name = (params.get("name") or "").strip()
+    if not name:
+        raise ValueError("load_type_lib requires a type library name")
+    flags = getattr(ida_typeinf, "ADDTIL_DEFAULT", 0)
+    res = ida_typeinf.add_til(name, flags)
+    failed = getattr(ida_typeinf, "ADDTIL_FAILED", 0)
+    aborted = getattr(ida_typeinf, "ADDTIL_ABORTED", -1)
+    if res == failed or res == aborted:
+        raise ValueError(f"failed to load type library: {name}")
+    _mark_dirty()
+    return {
+        "ea": None,
+        "summary": f"Loaded type library {name}",
+        "invalidated": ["types", "disasm", "pseudo"],
+    }
+
+
+def _rpc_list_signatures(params):
+    _db()
+    items = []
+    seen = set()
+    qty = int(ida_funcs.get_idasgn_qty()) if hasattr(ida_funcs, "get_idasgn_qty") else 0
+    state_applied = getattr(ida_funcs, "IDASGN_APPLIED", 2)
+    state_planned = getattr(ida_funcs, "IDASGN_PLANNED", 1)
+    state_current = getattr(ida_funcs, "IDASGN_CURRENT", 3)
+
+    for i in range(qty):
+        signame = ""
+        optlibs = ""
+        matches = 0
+        if hasattr(ida_funcs, "get_idasgn_desc_with_matches"):
+            try:
+                res = ida_funcs.get_idasgn_desc_with_matches(i)
+                if res is not None:
+                    signame = res[0] or ""
+                    optlibs = res[1] or ""
+                    matches = max(0, int(res[2] or 0))
+            except Exception:
+                res = None
+        if not signame and hasattr(ida_funcs, "get_idasgn_desc"):
+            try:
+                res = ida_funcs.get_idasgn_desc(i)
+                if res is not None:
+                    signame = res[0] or ""
+                    optlibs = res[1] or ""
+            except Exception:
+                pass
+        if not signame:
+            continue
+        st_code = ida_funcs.calc_idasgn_state(i) if hasattr(ida_funcs, "calc_idasgn_state") else state_applied
+        if st_code == state_applied:
+            state = "applied"
+        elif st_code == state_planned:
+            state = "planned"
+        elif st_code == state_current:
+            state = "current"
+        else:
+            state = "applied"
+        seen.add(signame.lower())
+        items.append(
+            {
+                "name": signame,
+                "library": optlibs or signame,
+                "matches": matches,
+                "state": state,
+            }
+        )
+
+    idadir = os.environ.get("IDADIR") or ""
+    if idadir:
+        sig_root = os.path.join(idadir, "sig")
+        if os.path.isdir(sig_root):
+            avail = []
+            for root, _dirs, files in os.walk(sig_root):
+                for fn in files:
+                    if not fn.lower().endswith(".sig"):
+                        continue
+                    stem = fn[:-4]
+                    if stem.lower() in seen:
+                        continue
+                    seen.add(stem.lower())
+                    rel = os.path.relpath(root, sig_root)
+                    lib = f"{rel}/{stem}" if rel != "." else stem
+                    avail.append(
+                        {
+                            "name": stem,
+                            "library": lib,
+                            "matches": 0,
+                            "state": "available",
+                        }
+                    )
+                    if len(avail) >= 400:
+                        break
+                if len(avail) >= 400:
+                    break
+            avail.sort(key=lambda x: x["name"].lower())
+            items.extend(avail)
+    return items
+
+
+def _rpc_apply_signature(params):
+    _db()
+    name = (params.get("name") or "").strip()
+    if not name:
+        raise ValueError("apply_signature requires a signature name")
+    res = ida_funcs.plan_to_apply_idasgn(name)
+    if not res:
+        raise ValueError(f"failed to apply signature: {name}")
+    ida_auto.auto_wait()
+    _arm_sigint()
+    _invalidate_caches()
+    _mark_dirty()
+    return {
+        "ea": None,
+        "summary": f"Applied FLIRT signature {name}",
+        "invalidated": ["functions", "disasm", "cfg", "pseudo", "nav_band"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Xref Tree, Navigation Searches, Expression Evaluator, Assembler
+# ---------------------------------------------------------------------------
+
+
+def _rpc_xref_tree(params):
+    _db()
+    raw_ea = _parse_ea(params["ea"])
+    direction = (params.get("dir") or "to").lower()
+    if direction not in ("to", "from"):
+        direction = "to"
+    max_depth = max(1, min(6, int(params.get("depth") or 2)))
+    max_children = 40
+    max_nodes = 300
+    node_count = [0]
+
+    def _build(ea, kind, depth, ancestors):
+        node_count[0] += 1
+        node = {
+            "ea": int(ea),
+            "name": name_of(ea),
+            "kind": kind,
+            "depth": depth,
+            "children": [],
+            "truncated": False,
+        }
+        if depth >= max_depth or node_count[0] >= max_nodes:
+            return node
+
+        neighbors = []
+        seen_edge = set()
+        if direction == "to":
+            xb = ida_xref.xrefblk_t()
+            ok = xb.first_to(ea, ida_xref.XREF_NOFLOW)
+            while ok:
+                if xb.type != ida_xref.fl_F:
+                    src = int(xb.frm)
+                    sf = _get_func(src)
+                    target_ea = int(sf.start_ea) if sf is not None else src
+                    ekind = _xref_kind_label(xb.type, bool(xb.iscode))
+                    key = (target_ea, ekind)
+                    if target_ea != ea and key not in seen_edge:
+                        seen_edge.add(key)
+                        neighbors.append((target_ea, ekind))
+                        if len(neighbors) > max_children:
+                            node["truncated"] = True
+                            break
+                ok = xb.next_to()
+        else:
+            f = _get_func(ea)
+            sources = list(idautils.FuncItems(f.start_ea)) if f is not None and int(f.start_ea) == ea else [ea]
+            for src in sources:
+                xb = ida_xref.xrefblk_t()
+                ok = xb.first_from(src, ida_xref.XREF_NOFLOW)
+                while ok:
+                    if xb.type != ida_xref.fl_F and xb.to != ida_idaapi.BADADDR:
+                        dst = int(xb.to)
+                        ekind = _xref_kind_label(xb.type, bool(xb.iscode))
+                        if xb.iscode:
+                            tf = _get_func(dst)
+                            if tf is not None and int(tf.start_ea) == ea:
+                                ok = xb.next_from()
+                                continue
+                            if tf is not None:
+                                dst = int(tf.start_ea)
+                        key = (dst, ekind)
+                        if dst != ea and key not in seen_edge:
+                            seen_edge.add(key)
+                            neighbors.append((dst, ekind))
+                            if len(neighbors) > max_children:
+                                node["truncated"] = True
+                                break
+                    ok = xb.next_from()
+                if len(neighbors) > max_children:
+                    break
+
+        for child_ea, ekind in neighbors[:max_children]:
+            if node_count[0] >= max_nodes:
+                node["truncated"] = True
+                break
+            if child_ea in ancestors:
+                node["children"].append(
+                    {
+                        "ea": int(child_ea),
+                        "name": name_of(child_ea),
+                        "kind": ekind,
+                        "depth": depth + 1,
+                        "children": [],
+                        "truncated": True,
+                    }
+                )
+                continue
+            node["children"].append(_build(child_ea, ekind, depth + 1, ancestors | {child_ea}))
+        return node
+
+    f0 = _get_func(raw_ea)
+    root_ea = int(f0.start_ea) if (f0 is not None and direction == "from" and int(f0.start_ea) == raw_ea) else int(raw_ea)
+    return _build(root_ea, "root", 0, {root_ea})
+
+
+def _rpc_find_next(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    kind = (params.get("kind") or "code").lower()
+    backward = bool(params.get("backward", False))
+    sflag = (ida_search.SEARCH_UP if backward else ida_search.SEARCH_DOWN) | ida_search.SEARCH_NEXT
+
+    if kind == "code":
+        res = ida_search.find_code(ea, sflag)
+    elif kind == "data":
+        res = ida_search.find_data(ea, sflag)
+    elif kind == "explored":
+        res = ida_search.find_defined(ea, sflag)
+    elif kind == "unexplored":
+        res = ida_search.find_unknown(ea, sflag)
+    elif kind == "not_function":
+        res = ida_search.find_not_func(ea, sflag)
+    elif kind == "error":
+        res = ida_search.find_error(ea, sflag)
+    elif kind == "suspicious":
+        res = ida_search.find_suspop(ea, sflag)
+    else:
+        raise ValueError(f"unknown find_next kind: {kind}")
+
+    found = res[0] if isinstance(res, tuple) else res
+    if found is None or found == ida_idaapi.BADADDR:
+        return {"ea": None}
+    return {"ea": int(found)}
+
+
+def _rpc_find_reg_access(params):
+    db = _db()
+    ea = _parse_ea(params["ea"])
+    reg = (params.get("reg") or "").strip()
+    if not reg:
+        raise ValueError("find_reg_access requires a register name")
+    find_def = bool(params.get("find_def", False))
+    backward = bool(params.get("backward", False))
+
+    f = _get_func(ea)
+    range_start = int(f.start_ea) if f is not None else int(db.minimum_ea)
+    range_end = int(f.end_ea) if f is not None else int(db.maximum_ea)
+
+    # 1. Native ida_search.find_reg_access if available
+    if hasattr(ida_search, "find_reg_access") and hasattr(ida_idp, "reg_access_t"):
+        try:
+            ra = ida_idp.reg_access_t()
+            sflag = ida_search.SEARCH_UP if backward else ida_search.SEARCH_DOWN
+            if find_def and hasattr(ida_search, "SEARCH_DEF"):
+                sflag |= ida_search.SEARCH_DEF
+            elif not find_def and hasattr(ida_search, "SEARCH_USE"):
+                sflag |= ida_search.SEARCH_USE
+            if backward:
+                start_ea = max(range_start, ea - 1)
+                end_ea = range_start
+            else:
+                step = max(1, int(ida_bytes.get_item_size(ea)))
+                start_ea = ea + step
+                end_ea = range_end
+            if (backward and start_ea >= end_ea) or (not backward and start_ea < end_ea):
+                found = ida_search.find_reg_access(ra, start_ea, end_ea, reg, sflag)
+                if found != ida_idaapi.BADADDR:
+                    return {"ea": int(found)}
+        except Exception:
+            pass
+
+    # 2. Fallback: scan instructions in function/segment matching register operand
+    reg_low = reg.lower()
+    reg_re = re.compile(rf"\b{re.escape(reg_low)}\b", re.IGNORECASE)
+    if f is not None:
+        items = list(idautils.FuncItems(f.start_ea))
+    else:
+        items = []
+        cur = range_start
+        while cur < range_end and len(items) < 5000:
+            if ida_bytes.is_code(ida_bytes.get_flags(cur)):
+                items.append(cur)
+                cur += max(1, int(ida_bytes.get_item_size(cur)))
+            else:
+                cur = _next_defined(cur, range_end)
+
+    if backward:
+        candidates = [x for x in reversed(items) if x < ea]
+    else:
+        candidates = [x for x in items if x > ea]
+
+    cf_chg_bits = (
+        getattr(ida_idp, "CF_CHG1", 0),
+        getattr(ida_idp, "CF_CHG2", 0),
+        getattr(ida_idp, "CF_CHG3", 0),
+        getattr(ida_idp, "CF_CHG4", 0),
+        getattr(ida_idp, "CF_CHG5", 0),
+        getattr(ida_idp, "CF_CHG6", 0),
+    )
+    cf_use_bits = (
+        getattr(ida_idp, "CF_USE1", 0),
+        getattr(ida_idp, "CF_USE2", 0),
+        getattr(ida_idp, "CF_USE3", 0),
+        getattr(ida_idp, "CF_USE4", 0),
+        getattr(ida_idp, "CF_USE5", 0),
+        getattr(ida_idp, "CF_USE6", 0),
+    )
+
+    for item_ea in candidates:
+        tagged = ida_lines.generate_disasm_line(item_ea, 0) or ""
+        plain = ida_lines.tag_remove(tagged)
+        if not reg_re.search(plain):
+            continue
+        insn = ida_ua.insn_t()
+        if ida_ua.decode_insn(insn, item_ea):
+            feat = insn.get_canon_feature()
+            tokens, _ = _tokenize_disasm_tagged(tagged)
+            matched_ops = {t["op_index"] for t in tokens if t.get("kind") == "register" and t["text"].strip().lower() == reg_low and "op_index" in t}
+            if matched_ops:
+                bits = cf_chg_bits if find_def else cf_use_bits
+                if any(op < len(bits) and (feat & bits[op]) for op in matched_ops):
+                    return {"ea": int(item_ea)}
+                continue
+        return {"ea": int(item_ea)}
+
+    return {"ea": None}
+
+
+def _safe_eval_ast(node, here_ea):
+    """Safe arithmetic AST evaluator resolving IDA symbols and `here`/`ea`."""
+    if isinstance(node, ast.Expression):
+        return _safe_eval_ast(node.body, here_ea)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool):
+            return int(node.value)
+        if isinstance(node.value, (int, float)):
+            return int(node.value)
+        if isinstance(node.value, str) and len(node.value) == 1:
+            return ord(node.value)
+        raise ValueError(f"unsupported literal: {node.value!r}")
+    if isinstance(node, ast.Name):
+        ident = node.id
+        if ident in ("here", "ea", "EA", "HERE"):
+            return int(here_ea)
+        sym_ea = ida_name.get_name_ea(ida_idaapi.BADADDR, ident)
+        if sym_ea == ida_idaapi.BADADDR:
+            sym_ea = ida_name.get_name_ea(ida_idaapi.BADADDR, "_" + ident)
+        if sym_ea == ida_idaapi.BADADDR:
+            raise LookupError(f"unknown symbol: {ident}")
+        return int(sym_ea)
+    if isinstance(node, ast.UnaryOp):
+        v = _safe_eval_ast(node.operand, here_ea)
+        if isinstance(node.op, ast.UAdd):
+            return +v
+        if isinstance(node.op, ast.USub):
+            return -v
+        if isinstance(node.op, ast.Invert):
+            return ~v
+        raise ValueError(f"unsupported unary op: {type(node.op).__name__}")
+    if isinstance(node, ast.BinOp):
+        a = _safe_eval_ast(node.left, here_ea)
+        b = _safe_eval_ast(node.right, here_ea)
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        if isinstance(node.op, ast.Mult):
+            return a * b
+        if isinstance(node.op, (ast.Div, ast.FloorDiv)):
+            if b == 0:
+                raise ZeroDivisionError("division by zero")
+            return a // b
+        if isinstance(node.op, ast.Mod):
+            if b == 0:
+                raise ZeroDivisionError("modulo by zero")
+            return a % b
+        if isinstance(node.op, ast.LShift):
+            return a << min(b, 64)
+        if isinstance(node.op, ast.RShift):
+            return a >> min(b, 64)
+        if isinstance(node.op, ast.BitAnd):
+            return a & b
+        if isinstance(node.op, ast.BitOr):
+            return a | b
+        if isinstance(node.op, ast.BitXor):
+            return a ^ b
+        if isinstance(node.op, ast.Pow):
+            if b < 0 or b > 64:
+                raise ValueError("exponent out of range")
+            return a ** b
+        raise ValueError(f"unsupported operator: {type(node.op).__name__}")
+    raise ValueError(f"unsupported expression syntax: {type(node).__name__}")
+
+
+def _format_eval_ascii(uval):
+    raw = int(uval).to_bytes(8, "little", signed=False)
+    # Trim trailing zero bytes (keep at least 1 byte)
+    end = 8
+    while end > 1 and raw[end - 1] == 0:
+        end -= 1
+    return "".join(chr(b) if 32 <= b < 127 else "." for b in raw[:end])
+
+
+def _resolve_ea_symbol_str(uval):
+    if not _in_range(uval):
+        return None
+    exact = ida_name.get_name(uval)
+    if exact:
+        return exact
+    f = _get_func(uval)
+    if f is not None:
+        fname = ida_funcs.get_func_name(int(f.start_ea)) or f"sub_{int(f.start_ea):x}"
+        off = uval - int(f.start_ea)
+        return fname if off == 0 else f"{fname}+0x{off:x}"
+    return None
+
+
+def _rpc_eval_expr(params):
+    db = _db()
+    expr = (params.get("expr") or "").strip()
+    ea_param = params.get("ea")
+    where = _parse_ea(ea_param) if ea_param is not None else int(db.minimum_ea)
+
+    if not expr:
+        return {
+            "expr": expr,
+            "ok": False,
+            "value": None,
+            "signed": None,
+            "hex": "",
+            "dec": "",
+            "bin": "",
+            "oct": "",
+            "ascii": "",
+            "symbol": None,
+            "error": "empty expression",
+        }
+
+    val = None
+    idc_err = None
+    # In headless idalib, IDC's built-in `here` evaluates to BADADDR (-1); substitute caller's EA.
+    idc_expr = re.sub(r"\b(?:here|HERE|ea|EA)\b", f"0x{where:x}", expr)
+
+    if ida_expr is not None and hasattr(ida_expr, "eval_idc_expr"):
+        try:
+            rv = ida_expr.idc_value_t()
+            err = ida_expr.eval_idc_expr(rv, where, idc_expr)
+            if not err:
+                vt_long = getattr(ida_expr, "VT_LONG", 2)
+                vt_int64 = getattr(ida_expr, "VT_INT64", 11)
+                if rv.vtype == vt_int64:
+                    val = int(rv.i64)
+                elif rv.vtype == vt_long:
+                    val = int(rv.num)
+                elif hasattr(rv, "is_integral") and rv.is_integral():
+                    val = int(rv.i64)
+            else:
+                idc_err = str(err)
+        except Exception as e:
+            idc_err = str(e)
+
+    if val is None:
+        try:
+            # Support IDA suffix hex like 10h inside fallback AST evaluator
+            py_expr = re.sub(r"\b([0-9][0-9a-fA-F]*)[hH]\b", r"0x\1", expr)
+            tree = ast.parse(py_expr, mode="eval")
+            val = int(_safe_eval_ast(tree, where))
+        except Exception as e:
+            return {
+                "expr": expr,
+                "ok": False,
+                "value": None,
+                "signed": None,
+                "hex": "",
+                "dec": "",
+                "bin": "",
+                "oct": "",
+                "ascii": "",
+                "symbol": None,
+                "error": str(e) if not idc_err else f"{idc_err} / {e}",
+            }
+
+    uval = val & 0xFFFFFFFFFFFFFFFF
+    sval = uval - (1 << 64) if uval >= (1 << 63) else uval
+    return {
+        "expr": expr,
+        "ok": True,
+        "value": uval,
+        "signed": sval,
+        "hex": f"0x{uval:x}",
+        "dec": str(uval),
+        "bin": bin(uval),
+        "oct": oct(uval),
+        "ascii": _format_eval_ascii(uval),
+        "symbol": _resolve_ea_symbol_str(uval),
+        "error": None,
+    }
+
+
+def _seg_asm_context(ea):
+    """Return (cs, ip, use32) for ida_idp.AssembleLine / assemble at `ea`."""
+    cs = 0
+    base = 0
+    bitness = int(_db().bitness or 64)
+    if ida_pro.IDA_SDK_VERSION >= 950 and hasattr(ida_segment, "get_segment_info"):
+        si = ida_segment.segment_info_t()
+        if ida_segment.get_segment_info(si, ea):
+            cs = int(si.get_sel())
+            bitness = _seg_bitness_val(si)
+        if hasattr(ida_segment, "get_segment_base"):
+            try:
+                base = int(ida_segment.get_segment_base(ea))
+            except Exception:
+                base = 0
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            s = ida_segment.getseg(ea)
+        if s is not None:
+            cs = int(s.sel)
+            bitness = _seg_bitness_val(s)
+            try:
+                base = int(ida_segment.get_segm_base(s))
+            except Exception:
+                base = 0
+    ip = max(0, int(ea) - base)
+    return cs, ip, bitness >= 32
+
+
+def _rpc_assemble(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    text = (params.get("text") or "").strip()
+    patch = bool(params.get("patch", False))
+    if not text:
+        return {"ok": False, "ea": int(ea), "bytes": [], "hex": "", "error": "empty assembly instruction"}
+
+    cs, ip, use32 = _seg_asm_context(ea)
+    raw = None
+    err = None
+
+    if hasattr(ida_idp, "AssembleLine"):
+        try:
+            res = ida_idp.AssembleLine(ea, cs, ip, use32, text)
+            if isinstance(res, (bytes, bytearray)) and len(res) > 0:
+                raw = bytes(res)
+            elif isinstance(res, str) and len(res) > 0:
+                raw = res.encode("latin-1")
+            else:
+                err = f"IDA assembler rejected instruction: {text}"
+        except Exception as e:
+            err = str(e)
+    elif patch and hasattr(ida_idp, "assemble"):
+        try:
+            if ida_idp.assemble(ea, cs, ip, use32, text):
+                sz = max(1, int(ida_bytes.get_item_size(ea)))
+                raw = ida_bytes.get_bytes(ea, sz) or b""
+                _invalidate_caches()
+                _mark_cfunc_dirty_if_needed(ea)
+                _mark_dirty()
+                return {
+                    "ok": True,
+                    "ea": int(ea),
+                    "bytes": list(raw),
+                    "hex": " ".join(f"{b:02x}" for b in raw),
+                    "error": None,
+                }
+            err = f"IDA assemble failed for: {text}"
+        except Exception as e:
+            err = str(e)
+    else:
+        err = "IDA inline assembler is not available for this processor"
+
+    if raw is None:
+        return {"ok": False, "ea": int(ea), "bytes": [], "hex": "", "error": err or "assembly failed"}
+
+    if patch:
+        ida_bytes.patch_bytes(ea, raw)
+        _invalidate_caches()
+        _mark_cfunc_dirty_if_needed(ea)
+        _mark_dirty()
+
+    return {
+        "ok": True,
+        "ea": int(ea),
+        "bytes": list(raw),
+        "hex": " ".join(f"{b:02x}" for b in raw),
+        "error": None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Patch Revert, Colors, Segments, Rebase, Reanalyze, Headers, Export, Scripts
+# ---------------------------------------------------------------------------
+
+
+def _rpc_revert_patch(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    size = max(1, int(params.get("size") or 1))
+    reverted = 0
+    for i in range(size):
+        if ida_bytes.revert_byte(ea + i):
+            reverted += 1
+    _invalidate_caches()
+    _mark_cfunc_dirty_if_needed(ea)
+    _mark_dirty()
+    return {
+        "ea": int(ea),
+        "summary": f"Reverted {reverted} patched byte(s) at 0x{ea:x}",
+        "invalidated": ["disasm", "cfg", "pseudo", "bytes"],
+    }
+
+
+def _rpc_set_item_color(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    color = params.get("color")
+    if color is None:
+        if hasattr(ida_nalt, "del_item_color"):
+            ida_nalt.del_item_color(ea)
+        else:
+            ida_nalt.set_item_color(ea, _DEFCOLOR)
+        summary = f"Cleared color at 0x{ea:x}"
+    else:
+        ida_nalt.set_item_color(ea, _rgb_to_bgr(color))
+        summary = f"Set item color at 0x{ea:x} to #{int(color) & 0xFFFFFF:06x}"
+    _mark_dirty()
+    return {
+        "ea": int(ea),
+        "summary": summary,
+        "invalidated": ["disasm", "cfg"],
+    }
+
+
+def _parse_perms_str(perms):
+    p = (perms or "").lower()
+    mask = 0
+    if "r" in p:
+        mask |= getattr(ida_segment, "SEGPERM_READ", 4)
+    if "w" in p:
+        mask |= getattr(ida_segment, "SEGPERM_WRITE", 2)
+    if "x" in p:
+        mask |= getattr(ida_segment, "SEGPERM_EXEC", 1)
+    return mask
+
+
+def _rpc_edit_segment(params):
+    _db()
+    ea = _parse_ea(params["ea"])
+    name = params.get("name")
+    sclass = params.get("class")
+    perms = params.get("perms")
+
+    if ida_pro.IDA_SDK_VERSION >= 950 and hasattr(ida_segment, "get_segment_info"):
+        si = ida_segment.segment_info_t()
+        if not ida_segment.get_segment_info(si, ea):
+            raise LookupError(f"no segment at 0x{ea:x}")
+        seg_start = int(si.start_ea)
+        if name is not None:
+            if not ida_segment.set_segment_name(seg_start, name, 0):
+                raise ValueError(f"cannot rename segment at 0x{seg_start:x} to {name!r}")
+        if sclass is not None:
+            if not ida_segment.set_segment_class(seg_start, sclass, 0):
+                raise ValueError(f"cannot set segment class at 0x{seg_start:x} to {sclass!r}")
+        if perms is not None:
+            ida_segment.get_segment_info(si, seg_start)
+            si.set_perm(_parse_perms_str(perms))
+            if not ida_segment.set_segment_info(si, 0):
+                raise ValueError(f"cannot update segment permissions at 0x{seg_start:x}")
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            seg = ida_segment.getseg(ea)
+        if seg is None:
+            raise LookupError(f"no segment at 0x{ea:x}")
+        seg_start = int(seg.start_ea)
+        if name is not None:
+            if not ida_segment.set_segm_name(seg, name, 0):
+                raise ValueError(f"cannot rename segment at 0x{seg_start:x} to {name!r}")
+        if sclass is not None:
+            if not ida_segment.set_segm_class(seg, sclass, 0):
+                raise ValueError(f"cannot set segment class at 0x{seg_start:x} to {sclass!r}")
+        if perms is not None:
+            seg.perm = _parse_perms_str(perms)
+            ida_segment.update_segm(seg)
+
+    _invalidate_caches()
+    _mark_dirty()
+    return {
+        "ea": seg_start,
+        "summary": f"Updated segment at 0x{seg_start:x}",
+        "invalidated": ["disasm", "tables", "nav_band"],
+    }
+
+
+def _rpc_rebase_program(params):
+    _db()
+    delta = int(params["delta"])
+    flags = getattr(ida_segment, "MSF_FIXONCE", 0)
+    res = ida_segment.rebase_program(delta, flags)
+    _arm_sigint()
+    if res != 0:
+        raise ValueError(f"rebase_program failed (code {res})")
+    _invalidate_caches()
+    _mark_dirty()
+    return {
+        "ea": None,
+        "summary": f"Rebased program by {delta:+#x}",
+        "invalidated": ["all"],
+    }
+
+
+def _rpc_reanalyze(params):
+    db = _db()
+    start_ea = _parse_ea(params["start_ea"]) if params.get("start_ea") is not None else int(db.minimum_ea)
+    end_ea = _parse_ea(params["end_ea"]) if params.get("end_ea") is not None else int(db.maximum_ea)
+    ida_auto.plan_range(start_ea, end_ea)
+    ida_auto.auto_wait()
+    _arm_sigint()
+    _invalidate_caches()
+    _mark_dirty()
+    return {
+        "ea": start_ea,
+        "summary": f"Reanalyzed 0x{start_ea:x}..0x{end_ea:x}",
+        "invalidated": ["all"],
+    }
+
+
+def _rpc_load_header(params):
+    _db()
+    path = (params.get("path") or "").strip()
+    if not path:
+        raise ValueError("load_header requires a file path")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"header file not found: {path}")
+    til = ida_typeinf.get_idati()
+    hti_fil = getattr(ida_typeinf, "HTI_FIL", 1)
+    errs = ida_typeinf.parse_decls(til, path, None, hti_fil)
+    if errs:
+        raise ValueError(f"failed to parse header {path} ({errs} error(s))")
+    _mark_dirty()
+    return {
+        "ea": None,
+        "summary": f"Loaded C header {os.path.basename(path)}",
+        "invalidated": ["types", "disasm", "pseudo"],
+    }
+
+
+def _rpc_export_file(params):
+    db = _db()
+    kind = (params.get("kind") or "asm").lower()
+    path = (params.get("path") or "").strip()
+    func_ea_raw = params.get("func_ea")
+    if not path:
+        raise ValueError("export_file requires a destination path")
+
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+    start_ea = int(db.minimum_ea)
+    end_ea = int(db.maximum_ea)
+    if func_ea_raw is not None:
+        f = _get_func(_parse_ea(func_ea_raw))
+        if f is not None:
+            start_ea = int(f.start_ea)
+            end_ea = int(f.end_ea)
+
+    if kind in ("asm", "lst", "map"):
+        otype_map = {
+            "asm": ida_loader.OFILE_ASM,
+            "lst": ida_loader.OFILE_LST,
+            "map": ida_loader.OFILE_MAP,
+        }
+        if ida_fpro is None or not hasattr(ida_loader, "gen_file"):
+            raise RuntimeError("ida_fpro/gen_file is not available")
+        qf = ida_fpro.qfile_t()
+        if not qf.open(abs_path, "wb"):
+            raise OSError(f"cannot open output file: {abs_path}")
+        try:
+            nlines = ida_loader.gen_file(otype_map[kind], qf.get_fp(), start_ea, end_ea, 0)
+        finally:
+            qf.close()
+        written = os.path.getsize(abs_path) if os.path.exists(abs_path) else 0
+        return {
+            "ok": nlines >= 0,
+            "path": abs_path,
+            "bytes_written": int(written),
+            "message": f"Exported {kind.upper()} ({nlines} line(s))" if nlines >= 0 else f"gen_file failed ({nlines})",
+        }
+
+    if kind == "header":
+        til = ida_typeinf.get_idati()
+        pr_flags = (
+            getattr(ida_typeinf, "PRTYPE_MULTI", 0)
+            | getattr(ida_typeinf, "PRTYPE_TYPE", 0)
+            | getattr(ida_typeinf, "PRTYPE_SEMI", 0)
+            | getattr(ida_typeinf, "PRTYPE_DEF", 0)
+        )
+        chunks = [f"/* Local types exported from {db.module or 'database'} */\n"]
+        count = 0
+        if til is not None:
+            limit_ord = _ordinal_limit(til)
+            for ordinal in range(1, limit_ord):
+                tif = ida_typeinf.tinfo_t()
+                if not tif.get_numbered_type(til, ordinal):
+                    continue
+                name = tif.get_type_name() or ""
+                if not name:
+                    continue
+                try:
+                    decl = tif._print(name, pr_flags) or str(tif)
+                except Exception:
+                    decl = str(tif)
+                if not decl.rstrip().endswith(";"):
+                    decl = decl.rstrip() + ";"
+                chunks.append(decl + "\n\n")
+                count += 1
+        data = "".join(chunks).encode("utf-8")
+        with open(abs_path, "wb") as out_f:
+            out_f.write(data)
+        return {
+            "ok": True,
+            "path": abs_path,
+            "bytes_written": len(data),
+            "message": f"Exported {count} local type(s)",
+        }
+
+    if kind == "c":
+        if not _HAS_HEXRAYS:
+            raise RuntimeError("Hex-Rays decompiler is not available for C export")
+        if func_ea_raw is not None:
+            f = _get_func(_parse_ea(func_ea_raw))
+            if f is None:
+                raise LookupError(f"no function at 0x{_parse_ea(func_ea_raw):x}")
+            targets = [f]
+        else:
+            targets = list(_funcs())
+        chunks = [f"/* Decompiled from {db.module or 'database'} */\n\n"]
+        ok_count = 0
+        for f in targets:
+            fea = int(f.start_ea)
+            fname = ida_funcs.get_func_name(fea) or f"sub_{fea:x}"
+            try:
+                cf = ida_hexrays.decompile(fea)
+                _arm_sigint()
+                if cf is not None:
+                    chunks.append(f"// {fname} @ 0x{fea:x}\n")
+                    chunks.append(str(cf) + "\n\n")
+                    ok_count += 1
+            except Exception:
+                _arm_sigint()
+                continue
+        data = "".join(chunks).encode("utf-8")
+        with open(abs_path, "wb") as out_f:
+            out_f.write(data)
+        return {
+            "ok": True,
+            "path": abs_path,
+            "bytes_written": len(data),
+            "message": f"Decompiled {ok_count}/{len(targets)} function(s)",
+        }
+
+    if kind == "patched_exe":
+        # Try native gen_exe_file first if supported by loader
+        if ida_fpro is not None and hasattr(ida_loader, "gen_exe_file"):
+            try:
+                if ida_loader.gen_exe_file(None) == 1:
+                    qf = ida_fpro.qfile_t()
+                    if qf.open(abs_path, "wb"):
+                        try:
+                            ok = ida_loader.gen_exe_file(qf.get_fp()) == 1
+                        finally:
+                            qf.close()
+                        if ok and os.path.exists(abs_path):
+                            return {
+                                "ok": True,
+                                "path": abs_path,
+                                "bytes_written": int(os.path.getsize(abs_path)),
+                                "message": "Generated executable via IDA loader",
+                            }
+            except Exception:
+                pass
+        # Fallback: copy original input file and apply all database patches at their file offsets
+        input_path = ida_loader.get_path(ida_loader.PATH_TYPE_INPUT) or ""
+        if not input_path or not os.path.isfile(input_path):
+            raise FileNotFoundError(f"original input binary not found for patching: {input_path!r}")
+        with open(input_path, "rb") as in_f:
+            buf = bytearray(in_f.read())
+        applied = 0
+
+        def _apply(ea, fpos, org_val, patch_val):
+            nonlocal applied
+            off = fpos if (fpos is not None and fpos >= 0) else _file_offset(ea)
+            if off is not None and 0 <= off < len(buf):
+                buf[off] = int(patch_val) & 0xFF
+                applied += 1
+            return 0
+
+        ida_bytes.visit_patched_bytes(db.minimum_ea, db.maximum_ea, _apply)
+        with open(abs_path, "wb") as out_f:
+            out_f.write(buf)
+        return {
+            "ok": True,
+            "path": abs_path,
+            "bytes_written": len(buf),
+            "message": f"Wrote patched binary ({applied} patched byte(s) applied)",
+        }
+
+    raise ValueError(f"unknown export kind: {kind}")
+
+
+def _rpc_run_script_file(params):
+    _db()
+    path = (params.get("path") or "").strip()
+    if not path:
+        raise ValueError("run_script_file requires a file path")
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"script file not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        code = f.read()
+
+    buf = io.StringIO()
+    error = None
+    had_file = "__file__" in NS
+    prev_file = NS.get("__file__")
+    NS["__file__"] = os.path.abspath(path)
+    try:
+        _arm_sigint()
+        with redirect_stdout(buf), redirect_stderr(buf):
+            exec(compile(code, path, "exec"), NS)
+    except KeyboardInterrupt:
+        error = "KeyboardInterrupt: interrupted (timeout or cancel)"
+    except BaseException:
+        error = traceback.format_exc()
+    finally:
+        if had_file:
+            NS["__file__"] = prev_file
+        else:
+            NS.pop("__file__", None)
+    _invalidate_caches()
+    return {"output": buf.getvalue(), "value": None, "error": error, "invalidated": ["all"]}
 
 
 def _rpc_patch_bytes(params):
@@ -3920,6 +6507,7 @@ _METHODS = {
     "cfg": _rpc_cfg,
     "call_graph": _rpc_call_graph,
     "decompile": _rpc_decompile,
+    "decompile_ex": _rpc_decompile_ex,
     "list_functions": _rpc_list_functions,
     "list_strings": _rpc_list_strings,
     "list_imports": _rpc_list_imports,
@@ -3927,25 +6515,62 @@ _METHODS = {
     "list_segments": _rpc_list_segments,
     "list_types": _rpc_list_types,
     "type_detail": _rpc_type_detail,
+    "list_names": _rpc_list_names,
+    "list_problems": _rpc_list_problems,
+    "list_type_libs": _rpc_list_type_libs,
+    "load_type_lib": _rpc_load_type_lib,
+    "list_signatures": _rpc_list_signatures,
+    "apply_signature": _rpc_apply_signature,
     "xrefs": _rpc_xrefs,
+    "xref_tree": _rpc_xref_tree,
+    "find_next": _rpc_find_next,
+    "find_reg_access": _rpc_find_reg_access,
+    "eval_expr": _rpc_eval_expr,
+    "assemble": _rpc_assemble,
     "read_bytes": _rpc_read_bytes,
     "ea_info": _rpc_ea_info,
     "search": _rpc_search,
     "patched_bytes": _rpc_patched_bytes,
     "rename": _rpc_rename,
     "rename_lvar": _rpc_rename_lvar,
+    "set_lvar_type": _rpc_set_lvar_type,
+    "set_lvar_comment": _rpc_set_lvar_comment,
+    "map_lvar": _rpc_map_lvar,
+    "unmap_lvar": _rpc_unmap_lvar,
+    "force_call_type": _rpc_force_call_type,
+    "reset_decompiler": _rpc_reset_decompiler,
+    "copy_pseudo_comments": _rpc_copy_pseudo_comments,
     "comment": _rpc_comment,
     "set_type": _rpc_set_type,
     "upsert_type": _rpc_upsert_type,
     "delete_type": _rpc_delete_type,
     "make_code": _rpc_make_code,
     "make_data": _rpc_make_data,
+    "make_data_ex": _rpc_make_data_ex,
     "make_string": _rpc_make_string,
+    "make_string_ex": _rpc_make_string_ex,
     "make_array": _rpc_make_array,
     "undefine": _rpc_undefine,
     "make_function": _rpc_make_function,
+    "delete_function": _rpc_delete_function,
+    "edit_function": _rpc_edit_function,
+    "set_func_end": _rpc_set_func_end,
+    "get_stack_frame": _rpc_get_stack_frame,
+    "rename_stack_var": _rpc_rename_stack_var,
+    "set_stack_var_type": _rpc_set_stack_var_type,
+    "set_sp_delta": _rpc_set_sp_delta,
+    "rename_register": _rpc_rename_register,
     "set_operand_repr": _rpc_set_operand_repr,
+    "set_operand_repr_ex": _rpc_set_operand_repr_ex,
     "patch_bytes": _rpc_patch_bytes,
+    "revert_patch": _rpc_revert_patch,
+    "set_item_color": _rpc_set_item_color,
+    "edit_segment": _rpc_edit_segment,
+    "rebase_program": _rpc_rebase_program,
+    "reanalyze": _rpc_reanalyze,
+    "load_header": _rpc_load_header,
+    "export_file": _rpc_export_file,
+    "run_script_file": _rpc_run_script_file,
     "undo": _rpc_undo,
     "redo": _rpc_redo,
     "exec": _rpc_exec,

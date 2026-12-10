@@ -4,20 +4,30 @@
 //! (`LinearMetrics::total_rows`) by mounting only the visible slice
 //! (`~(viewport_h / row_height) + 2` rows) inside a sub-row translated
 //! `.da-linear-rows` layer, paired with an interactive `.da-linear-scroll`
-//! scrollbar track (`role="scrollbar"`).
+//! scrollbar track (`role="scrollbar"`). Supports per-operand click targeting,
+//! Shift+Click / Shift+Arrow multi-line range selection with `⌘C` copy, user
+//! item color tinting, and a breadcrumb pane header.
 
-use std::hash::{Hash as _, Hasher as _};
+use std::{
+	fmt::Write as _,
+	hash::{Hash as _, Hasher as _},
+};
 
 use stencil_disasm::{DisasmLine, LinearRowKind, Token, TokenKind};
+use stencil_kit::ToastLevel;
 use stencil_ui::{
-	EventKind, NodeId, PointerButton, Ui,
+	EventKind, InlineStyle, Key, NodeId, PointerButton, Ui,
+	color::Rgba,
 	css::{Length, Property, TransformFn},
 	ui,
 };
 
-use super::{DisasmView, LINEAR_PAGE_ROWS, LinearState};
+use super::{ActiveModal, DisasmView, LINEAR_PAGE_ROWS, LinearState};
 use crate::{
-	session::disasm::{DisasmBlock, PrimaryMode},
+	session::{
+		Pane,
+		disasm::{DisasmBlock, PrimaryMode},
+	},
 	view::Tern,
 };
 
@@ -35,10 +45,12 @@ const DISCRETE_WHEEL_SCALE: f64 = 1.4;
 /// Internal DOM handles and render fingerprint attached to `.da-linear` via
 /// `Ui::set_state`.
 struct LinearDom {
+	title_node:       NodeId,
 	rows_layer:       NodeId,
 	thumb:            NodeId,
 	bytes_btn:        NodeId,
 	split_btn:        NodeId,
+	split_dir_btn:    NodeId,
 	max_btn:          NodeId,
 	close_split_btn:  NodeId,
 	dragging_thumb:   bool,
@@ -55,6 +67,7 @@ struct RenderSig {
 	total_rows:        u64,
 	selected_row:      u64,
 	cursor_ea:         u64,
+	sel_anchor:        Option<u64>,
 	show_bytes:        bool,
 	bitness:           u32,
 	highlight:         Option<String>,
@@ -65,9 +78,9 @@ struct RenderSig {
 /// Mounts the infinite-scroll linear disassembly surface under `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState) {
 	let r = ui!(ui, parent =>
-		<div class="da-linear">
+		<div class="da-linear" tabindex="0" aria-label="Linear Disassembly">
 			<header class="da-pane-head" role="toolbar" aria-label="Disassembly controls">
-				<span class="da-pane-title">{"Disassembly · Linear"}</span>
+				<span ref=title_node class="da-pane-title">{"Disassembly · Linear"}</span>
 				<span class="da-pane-spacer"/>
 				<button
 					ref=graph_btn
@@ -86,6 +99,12 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 					aria-pressed="false"
 					title="Toggle synchronized split view"
 				>{"Split ◫"}</button>
+				<button
+					ref=split_dir_btn
+					class="btn sm quiet da-pane-act hidden"
+					aria-pressed="false"
+					title="Toggle horizontal / vertical split"
+				>{"⬓"}</button>
 				<button
 					ref=max_btn
 					class="btn sm quiet da-pane-act hidden"
@@ -125,10 +144,12 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 	}
 
 	ui.set_state(r.root, LinearDom {
+		title_node:       r.title_node,
 		rows_layer:       r.rows_layer,
 		thumb:            r.thumb,
 		bytes_btn:        r.bytes_btn,
 		split_btn:        r.split_btn,
+		split_dir_btn:    r.split_dir_btn,
 		max_btn:          r.max_btn,
 		close_split_btn:  r.close_split_btn,
 		dragging_thumb:   false,
@@ -148,6 +169,10 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 		ev.stop();
 		super::toggle_split(app, id);
 	});
+	ui.on(r.split_dir_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		super::toggle_split_vertical(app, id);
+	});
 	ui.on(r.max_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::maximize_view(app, id, PrimaryMode::Linear);
@@ -155,6 +180,39 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut LinearState
 	ui.on(r.close_split_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::close_split(app, id);
+	});
+
+	// Surface-local keyboard shortcuts (⌘C multi-line copy, Enter follow
+	// label/data ref).
+	ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev| {
+		if app
+			.stage
+			.disasm(id)
+			.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
+		{
+			return;
+		}
+		let Some(key_ev) = ev.as_key() else {
+			return;
+		};
+		let mods = key_ev.mods;
+		let key = key_ev.key.lowercase();
+		if mods.primary && !mods.alt && !mods.secondary && !mods.shift && key == Key::Char('c') {
+			copy_selection(app, id);
+			ev.stop();
+			ev.prevent();
+			return;
+		}
+		if !mods.primary
+			&& !mods.alt
+			&& !mods.secondary
+			&& !mods.shift
+			&& key == Key::Enter
+			&& follow_row_target(app, id)
+		{
+			ev.stop();
+			ev.prevent();
+		}
 	});
 
 	// Smooth vertical wheel scrolling across millions of virtual rows.
@@ -211,27 +269,51 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		view.linear.selected_row = total - 1;
 	}
 
-	let Some((rows_layer, thumb, bytes_btn, split_btn, max_btn, close_split_btn, prev_sig)) =
-		ui.state::<LinearDom>(root).map(|d| {
-			(
-				d.rows_layer,
-				d.thumb,
-				d.bytes_btn,
-				d.split_btn,
-				d.max_btn,
-				d.close_split_btn,
-				d.last_sig.clone(),
-			)
-		})
+	let Some((
+		title_node,
+		rows_layer,
+		thumb,
+		bytes_btn,
+		split_btn,
+		split_dir_btn,
+		max_btn,
+		close_split_btn,
+		prev_sig,
+	)) = ui.state::<LinearDom>(root).map(|d| {
+		(
+			d.title_node,
+			d.rows_layer,
+			d.thumb,
+			d.bytes_btn,
+			d.split_btn,
+			d.split_dir_btn,
+			d.max_btn,
+			d.close_split_btn,
+			d.last_sig.clone(),
+		)
+	})
 	else {
 		return;
 	};
 
-	// Keep pane-head controls synced with block state.
+	// Keep pane-head breadcrumb & controls synced with block state.
+	let crumb = format_breadcrumb(view);
+	ui.set_text(title_node, &crumb);
 	ui.toggle_class(bytes_btn, "on", block.show_bytes);
 	ui.set_attr(bytes_btn, "aria-pressed", if block.show_bytes { "true" } else { "false" });
 	ui.toggle_class(split_btn, "on", block.split_open);
 	ui.set_attr(split_btn, "aria-pressed", if block.split_open { "true" } else { "false" });
+	ui.toggle_class(split_dir_btn, "hidden", !block.split_open);
+	ui.toggle_class(split_dir_btn, "on", block.split_open && block.split_vertical);
+	ui.set_attr(
+		split_dir_btn,
+		"aria-pressed",
+		if block.split_open && block.split_vertical {
+			"true"
+		} else {
+			"false"
+		},
+	);
 	ui.toggle_class(max_btn, "hidden", !block.split_open);
 	ui.toggle_class(close_split_btn, "hidden", !block.split_open);
 
@@ -253,6 +335,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		total_rows: total,
 		selected_row: view.linear.selected_row,
 		cursor_ea: view.cursor_ea,
+		sel_anchor: view.linear_sel_anchor,
 		show_bytes: block.show_bytes,
 		bitness: view.meta.bitness,
 		highlight: view.linear.highlight.clone(),
@@ -269,6 +352,94 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	}
 
 	render_visible_rows(ui, rows_layer, view, block, first_row, visible_count, row_h);
+}
+
+/// Copies the active multi-line EA selection (or current selected row) as
+/// formatted assembly text to the system clipboard with a confirmation toast.
+pub fn copy_selection(app: &mut Tern, id: u64) {
+	let show_bytes = app
+		.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.is_none_or(|b| b.show_bytes);
+
+	let (text, line_count) = {
+		let Some(view) = app.stage.disasm(id) else {
+			return;
+		};
+		let mut rows: Vec<&DisasmLine> = if let Some(anchor) = view.linear_sel_anchor
+			&& view.cursor_ea != 0
+		{
+			let lo = anchor.min(view.cursor_ea);
+			let hi = anchor.max(view.cursor_ea);
+			let mut matched: Vec<&DisasmLine> = view
+				.linear
+				.pages
+				.values()
+				.flat_map(|page| page.iter())
+				.filter(|r| r.ea != 0 && r.ea >= lo && r.ea <= hi)
+				.collect();
+			matched.sort_by_key(|r| r.row_idx);
+			matched.dedup_by_key(|r| r.row_idx);
+			matched
+		} else {
+			Vec::new()
+		};
+
+		if rows.is_empty() {
+			if let Some(cur) = view.linear.row(view.linear.selected_row) {
+				rows.push(cur);
+			} else if view.cursor_ea != 0
+				&& let Some(cur) = view
+					.linear
+					.pages
+					.values()
+					.flat_map(|page| page.iter())
+					.find(|r| r.ea == view.cursor_ea)
+			{
+				rows.push(cur);
+			}
+		}
+
+		if rows.is_empty() {
+			return;
+		}
+
+		let mut out = String::new();
+		for (i, line) in rows.iter().enumerate() {
+			if i > 0 {
+				out.push('\n');
+			}
+			let addr = format_row_addr(&line.seg, line.ea, view.meta.bitness);
+			let body = format_line_text(line, view);
+			if show_bytes && !line.bytes.is_empty() {
+				let _ = write!(out, "{addr}  {:<24}  {body}", line.bytes);
+			} else if !body.is_empty() {
+				let _ = write!(out, "{addr}  {body}");
+			} else {
+				out.push_str(&addr);
+			}
+		}
+		(out, rows.len())
+	};
+
+	if text.is_empty() {
+		return;
+	}
+	let first_line = text.lines().next().unwrap_or("");
+	let preview = if first_line.chars().count() > 48 {
+		let s: String = first_line.chars().take(47).collect();
+		format!("{s}…")
+	} else {
+		first_line.to_owned()
+	};
+	let title = if line_count == 1 {
+		String::from("Copied assembly line")
+	} else {
+		format!("Copied {line_count} assembly lines")
+	};
+	app.ui.copy(text);
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &title, &preview);
 }
 
 /// Scrolls the linear viewport so `row_idx` is selected and visible (or
@@ -352,6 +523,20 @@ pub fn step_row(app: &mut Tern, id: u64, delta: i64) {
 // ---------------------------------------------------------------------------
 // Input handlers & page prefetching
 // ---------------------------------------------------------------------------
+
+fn follow_row_target(app: &mut Tern, id: u64) -> bool {
+	let target = app.stage.disasm(id).and_then(|v| {
+		let line = v.linear.row(v.linear.selected_row)?;
+		line
+			.branch_to
+			.or_else(|| line.tokens.iter().find_map(|t| t.target))
+	});
+	let Some(dst) = target else {
+		return false;
+	};
+	super::jump_to(app, id, dst);
+	true
+}
 
 fn on_wheel(app: &mut Tern, id: u64, delta_y: f32, precise: bool) {
 	let list_node = app.stage.disasm(id).and_then(|v| v.linear.canvas);
@@ -546,7 +731,16 @@ fn mount_line_row(
 	row_h: f32,
 ) {
 	let id = view.id;
-	let is_selected = row_idx == view.linear.selected_row;
+	let in_sel = if let Some(anchor) = view.linear_sel_anchor
+		&& line.ea != 0
+		&& view.cursor_ea != 0
+	{
+		let lo = anchor.min(view.cursor_ea);
+		let hi = anchor.max(view.cursor_ea);
+		line.ea >= lo && line.ea <= hi
+	} else {
+		row_idx == view.linear.selected_row
+	};
 	let is_cur = line.ea != 0 && line.ea == view.cursor_ea;
 	let kind_cls = row_kind_class(line.kind);
 	let addr_kind_cls = addr_kind_class(line.kind);
@@ -557,7 +751,7 @@ fn mount_line_row(
 		<div
 			class="da-row"
 			class={kind_cls}
-			class:is-selected={is_selected}
+			class:is-selected={in_sel}
 			class:is-cur={is_cur}
 			class:is-patched={line.patched}
 		>
@@ -576,7 +770,12 @@ fn mount_line_row(
 			<span ref=tail class="da-row-tail"/>
 		</div>
 	);
-	ui.style(r.root).set(Property::Height, Length::Px(row_h));
+
+	let mut row_style = InlineStyle::new().with(Property::Height, Length::Px(row_h));
+	if let Some(rgb) = line.color {
+		row_style = row_style.with(Property::BackgroundColor, Rgba::from_u32(rgb).with_alpha(0.14));
+	}
+	ui.set_style(r.root, row_style);
 
 	if show_bytes {
 		if !line.bytes.is_empty() {
@@ -629,23 +828,25 @@ fn mount_line_row(
 		});
 	}
 
-	// Row selection & EA sync on click.
+	// Row selection (with Shift range selection) & EA sync on click.
 	let row_ea = line.ea;
-	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
-		select_row_and_sync(app, id, row_idx, row_ea, None, true);
+	ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev| {
+		select_row_and_sync(app, id, row_idx, row_ea, None, None, true, ev.mods.shift, false);
 	});
 
 	// Right-click context menu on row.
 	let row_line_text = line_text;
 	let row_bytes_hex = bytes_hex;
-	let row_branch_to = line.branch_to;
+	let row_target = line
+		.branch_to
+		.or_else(|| line.tokens.iter().find_map(|t| t.target));
 	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
 		if ev.button != PointerButton::Secondary {
 			return;
 		}
 		ev.stop();
 		ev.prevent();
-		select_row_and_sync(app, id, row_idx, row_ea, None, false);
+		select_row_and_sync(app, id, row_idx, row_ea, None, None, false, false, true);
 		super::menus::disasm_row(
 			app,
 			id,
@@ -655,13 +856,13 @@ fn mount_line_row(
 			&row_line_text,
 			&row_bytes_hex,
 			None,
-			row_branch_to,
+			row_target,
 			None,
 		);
 	});
 
-	// Double-click jumps to intra-function branch/call target.
-	if let Some(target_ea) = line.branch_to {
+	// Double-click jumps to intra-function branch/call or label/data target.
+	if let Some(target_ea) = row_target {
 		ui.on(r.root, EventKind::DblClick, move |app: &mut Tern, _| {
 			super::jump_to(app, id, target_ea);
 		});
@@ -702,17 +903,34 @@ fn mount_token(
 	)
 	.root;
 
-	if let Some(ident) = tok.ident.clone() {
-		ui.on(span, EventKind::Click, move |app: &mut Tern, ev| {
-			ev.stop();
-			select_row_and_sync(app, id, row_idx, row_ea, Some(ident.clone()), false);
-		});
+	if let Some(op_idx) = tok.op_index {
+		ui.set_attr(span, "data-op-idx", op_idx.to_string());
 	}
 
-	// Right-click context menu on token.
+	let op_index = tok.op_index;
 	let tok_text = tok.text.clone();
 	let tok_target = tok.target;
 	let tok_ident = tok.ident.clone();
+
+	if tok.ident.is_some() || op_index.is_some() || !tok_text.trim().is_empty() {
+		let click_ident = tok_ident.clone();
+		ui.on(span, EventKind::Click, move |app: &mut Tern, ev| {
+			ev.stop();
+			select_row_and_sync(
+				app,
+				id,
+				row_idx,
+				row_ea,
+				click_ident.clone(),
+				op_index,
+				click_ident.is_none(),
+				ev.mods.shift,
+				false,
+			);
+		});
+	}
+
+	// Right-click context menu on token (records exact clicked operand index).
 	let ctx_line_text = line_text.to_owned();
 	let ctx_bytes_hex = bytes_hex.to_owned();
 	ui.on(span, EventKind::PointerDown, move |app: &mut Tern, ev| {
@@ -721,7 +939,17 @@ fn mount_token(
 		}
 		ev.stop();
 		ev.prevent();
-		select_row_and_sync(app, id, row_idx, row_ea, tok_ident.clone(), false);
+		select_row_and_sync(
+			app,
+			id,
+			row_idx,
+			row_ea,
+			tok_ident.clone(),
+			op_index,
+			false,
+			false,
+			true,
+		);
 		super::menus::disasm_row(
 			app,
 			id,
@@ -828,19 +1056,47 @@ fn mount_loading_row(
 	}
 }
 
+#[allow(clippy::too_many_arguments)]
 fn select_row_and_sync(
 	app: &mut Tern,
 	id: u64,
 	row_idx: u64,
 	row_ea: u64,
 	highlight_ident: Option<String>,
+	op_index: Option<u8>,
 	clear_if_none: bool,
+	extend_sel: bool,
+	preserve_sel_if_inside: bool,
 ) {
 	let should_clear = if let Some(view) = app.stage.disasm_mut(id) {
+		let prev_ea = view.cursor_ea;
 		view.linear.selected_row = row_idx;
-		let root = view.root;
+		view.hovered_op_index = op_index;
+
+		if extend_sel {
+			if view.linear_sel_anchor.is_none() {
+				let anchor = if prev_ea != 0 { prev_ea } else { row_ea };
+				if anchor != 0 {
+					view.linear_sel_anchor = Some(anchor);
+				}
+			}
+		} else if preserve_sel_if_inside {
+			let in_existing = view.linear_sel_anchor.is_some_and(|anchor| {
+				row_ea != 0
+					&& prev_ea != 0
+					&& row_ea >= anchor.min(prev_ea)
+					&& row_ea <= anchor.max(prev_ea)
+			});
+			if !in_existing {
+				view.linear_sel_anchor = None;
+			}
+		} else {
+			view.linear_sel_anchor = None;
+		}
+
+		let focus_target = view.linear.root.unwrap_or(view.root);
 		let had_hl = view.linear.highlight.is_some();
-		app.ui.focus(root);
+		app.ui.focus(focus_target);
 		clear_if_none && had_hl
 	} else {
 		return;
@@ -860,8 +1116,40 @@ fn select_row_and_sync(
 }
 
 // ---------------------------------------------------------------------------
-// Scrollbar, hashing, and formatting helpers
+// Scrollbar, breadcrumb, hashing, and formatting helpers
 // ---------------------------------------------------------------------------
+
+fn format_breadcrumb(view: &DisasmView) -> String {
+	let seg = view
+		.sidebar
+		.segments
+		.iter()
+		.find(|s| view.cursor_ea >= s.start_ea && view.cursor_ea < s.end_ea)
+		.map(|s| s.name.as_str())
+		.filter(|s| !s.is_empty());
+	let func = view
+		.inspector
+		.ea_info
+		.as_ref()
+		.and_then(|i| i.func_name.as_deref())
+		.filter(|s| !s.is_empty())
+		.or_else(|| {
+			view.current_func_ea.and_then(|fea| {
+				view
+					.sidebar
+					.functions
+					.iter()
+					.find(|f| f.ea == fea)
+					.map(|f| f.name.as_str())
+			})
+		});
+	match (seg, func) {
+		(Some(s), Some(f)) => format!("Disassembly · {s} › {f}"),
+		(Some(s), None) => format!("Disassembly · {s}"),
+		(None, Some(f)) => format!("Disassembly · {f}"),
+		(None, None) => String::from("Disassembly · Linear"),
+	}
+}
 
 fn sync_scrollbar(
 	ui: &mut Ui<Tern>,
@@ -926,12 +1214,14 @@ fn hash_visible_window(
 			line.is_cond.hash(&mut h);
 			line.is_call.hash(&mut h);
 			line.patched.hash(&mut h);
+			line.color.hash(&mut h);
 			line.tokens.len().hash(&mut h);
 			for tok in &line.tokens {
 				tok.text.hash(&mut h);
 				tok.kind.hash(&mut h);
 				tok.target.hash(&mut h);
 				tok.ident.hash(&mut h);
+				tok.op_index.hash(&mut h);
 			}
 		} else {
 			0u8.hash(&mut h);

@@ -464,7 +464,7 @@ fn run_supervisor(
 					break;
 				}
 
-				let is_exec = matches!(op, DisasmOp::Exec { .. });
+				let is_exec = matches!(op, DisasmOp::Exec { .. } | DisasmOp::RunScriptFile { .. });
 				let is_save = matches!(op, DisasmOp::Save);
 				let (method, params) = encode_op(&op);
 
@@ -1058,7 +1058,133 @@ fn encode_op(op: &DisasmOp) -> (&'static str, Value) {
 		DisasmOp::Exec { code } => ("exec", json!({ "code": code })),
 		DisasmOp::Save => ("save", json!({})),
 		DisasmOp::Close { save } => ("close", json!({ "save": save })),
+		DisasmOp::MakeStringEx { ea, encoding, length } => {
+			("make_string_ex", json!({ "ea": ea, "encoding": encoding, "length": length }))
+		},
+		DisasmOp::MakeDataEx { ea, kind, struct_name, count } => (
+			"make_data_ex",
+			json!({ "ea": ea, "kind": kind, "struct_name": struct_name, "count": count }),
+		),
+		DisasmOp::SetOperandReprEx { ea, op_index, repr, target, delta } => (
+			"set_operand_repr_ex",
+			json!({
+				"ea": ea,
+				"op_index": op_index,
+				"repr": repr,
+				"target": target,
+				"delta": delta,
+			}),
+		),
+		DisasmOp::DeleteFunction { ea } => ("delete_function", json!({ "ea": ea })),
+		DisasmOp::EditFunction { ea, start_ea, end_ea, noreturn, library, thunk, color } => (
+			"edit_function",
+			json!({
+				"ea": ea,
+				"start_ea": start_ea,
+				"end_ea": end_ea,
+				"noreturn": noreturn,
+				"library": library,
+				"thunk": thunk,
+				"color": color,
+			}),
+		),
+		DisasmOp::SetFuncEnd { ea, end_ea } => {
+			("set_func_end", json!({ "ea": ea, "end_ea": end_ea }))
+		},
+		DisasmOp::GetStackFrame { func_ea } => ("get_stack_frame", json!({ "func_ea": func_ea })),
+		DisasmOp::RenameStackVar { func_ea, offset, name } => {
+			("rename_stack_var", json!({ "func_ea": func_ea, "offset": offset, "name": name }))
+		},
+		DisasmOp::SetStackVarType { func_ea, offset, decl } => {
+			("set_stack_var_type", json!({ "func_ea": func_ea, "offset": offset, "decl": decl }))
+		},
+		DisasmOp::SetSpDelta { func_ea, ea, delta } => {
+			("set_sp_delta", json!({ "func_ea": func_ea, "ea": ea, "delta": delta }))
+		},
+		DisasmOp::RenameRegister { func_ea, reg, name, comment } => (
+			"rename_register",
+			json!({ "func_ea": func_ea, "reg": reg, "name": name, "comment": comment }),
+		),
+		DisasmOp::DecompileEx { func_ea, il_level, options } => {
+			("decompile_ex", json!({ "func_ea": func_ea, "il_level": il_level, "options": options }))
+		},
+		DisasmOp::SetLvarType { func_ea, name, decl } => {
+			("set_lvar_type", json!({ "func_ea": func_ea, "name": name, "decl": decl }))
+		},
+		DisasmOp::SetLvarComment { func_ea, name, text } => {
+			("set_lvar_comment", json!({ "func_ea": func_ea, "name": name, "text": text }))
+		},
+		DisasmOp::MapLvar { func_ea, src_name, dst_name } => {
+			("map_lvar", json!({ "func_ea": func_ea, "src_name": src_name, "dst_name": dst_name }))
+		},
+		DisasmOp::UnmapLvar { func_ea, name } => {
+			("unmap_lvar", json!({ "func_ea": func_ea, "name": name }))
+		},
+		DisasmOp::ForceCallType { func_ea, call_ea, decl } => {
+			("force_call_type", json!({ "func_ea": func_ea, "call_ea": call_ea, "decl": decl }))
+		},
+		DisasmOp::ResetDecompiler { func_ea } => ("reset_decompiler", json!({ "func_ea": func_ea })),
+		DisasmOp::CopyPseudoComments { func_ea } => {
+			("copy_pseudo_comments", json!({ "func_ea": func_ea }))
+		},
+		DisasmOp::ListNames { offset, limit, filter, sort } => {
+			("list_names", json!({ "offset": offset, "limit": limit, "filter": filter, "sort": sort }))
+		},
+		DisasmOp::ListProblems { offset, limit } => {
+			("list_problems", json!({ "offset": offset, "limit": limit }))
+		},
+		DisasmOp::ListTypeLibs => ("list_type_libs", json!({})),
+		DisasmOp::LoadTypeLib { name } => ("load_type_lib", json!({ "name": name })),
+		DisasmOp::ListSignatures => ("list_signatures", json!({})),
+		DisasmOp::ApplySignature { name } => ("apply_signature", json!({ "name": name })),
+		DisasmOp::XrefTree { ea, dir, depth } => {
+			("xref_tree", json!({ "ea": ea, "dir": dir, "depth": depth }))
+		},
+		DisasmOp::FindNext { ea, kind, backward } => {
+			("find_next", json!({ "ea": ea, "kind": kind, "backward": backward }))
+		},
+		DisasmOp::FindRegAccess { ea, reg, find_def, backward } => (
+			"find_reg_access",
+			json!({ "ea": ea, "reg": reg, "find_def": find_def, "backward": backward }),
+		),
+		DisasmOp::EvalExpr { expr, ea } => ("eval_expr", json!({ "expr": expr, "ea": ea })),
+		DisasmOp::Assemble { ea, text, patch } => {
+			("assemble", json!({ "ea": ea, "text": text, "patch": patch }))
+		},
+		DisasmOp::RevertPatch { ea, size } => ("revert_patch", json!({ "ea": ea, "size": size })),
+		DisasmOp::SetItemColor { ea, color } => {
+			("set_item_color", json!({ "ea": ea, "color": color }))
+		},
+		DisasmOp::EditSegment { ea, name, class, perms } => {
+			("edit_segment", json!({ "ea": ea, "name": name, "class": class, "perms": perms }))
+		},
+		DisasmOp::RebaseProgram { delta } => ("rebase_program", json!({ "delta": delta })),
+		DisasmOp::Reanalyze { start_ea, end_ea } => {
+			("reanalyze", json!({ "start_ea": start_ea, "end_ea": end_ea }))
+		},
+		DisasmOp::LoadHeader { path } => ("load_header", json!({ "path": path })),
+		DisasmOp::ExportFile { kind, path, func_ea } => {
+			("export_file", json!({ "kind": kind, "path": path, "func_ea": func_ea }))
+		},
+		DisasmOp::RunScriptFile { path } => ("run_script_file", json!({ "path": path })),
 	}
+}
+
+fn decode_optional_ea(val: &Value) -> Option<u64> {
+	if val.is_null() {
+		None
+	} else if let Some(ea) = val.as_u64() {
+		Some(ea)
+	} else {
+		val.get("ea").and_then(Value::as_u64)
+	}
+}
+
+fn decode_vec_or_items<T: serde::de::DeserializeOwned>(val: Value) -> Result<Vec<T>> {
+	if let Some(items) = val.as_object().and_then(|m| m.get("items")) {
+		return Ok(serde_json::from_value(items.clone())?);
+	}
+	Ok(serde_json::from_value(val)?)
 }
 
 fn decode_reply(op: &DisasmOp, val: Value, fallback_db_path: &str) -> Result<DisasmReply> {
@@ -1080,7 +1206,9 @@ fn decode_reply(op: &DisasmOp, val: Value, fallback_db_path: &str) -> Result<Dis
 		},
 		DisasmOp::Cfg { .. } => DisasmReply::Cfg(serde_json::from_value(val)?),
 		DisasmOp::CallGraph { .. } => DisasmReply::CallGraph(serde_json::from_value(val)?),
-		DisasmOp::Decompile { .. } => DisasmReply::Decompile(serde_json::from_value(val)?),
+		DisasmOp::Decompile { .. } | DisasmOp::DecompileEx { .. } => {
+			DisasmReply::Decompile(serde_json::from_value(val)?)
+		},
 		DisasmOp::ListFunctions { .. } => DisasmReply::Functions(serde_json::from_value(val)?),
 		DisasmOp::ListStrings { .. } => DisasmReply::Strings(serde_json::from_value(val)?),
 		DisasmOp::ListImports { .. } => DisasmReply::Imports(serde_json::from_value(val)?),
@@ -1093,6 +1221,18 @@ fn decode_reply(op: &DisasmOp, val: Value, fallback_db_path: &str) -> Result<Dis
 		DisasmOp::EaInfo { .. } => DisasmReply::EaInfo(serde_json::from_value(val)?),
 		DisasmOp::Search { .. } => DisasmReply::Search(serde_json::from_value(val)?),
 		DisasmOp::PatchedBytes => DisasmReply::PatchedBytes(serde_json::from_value(val)?),
+		DisasmOp::GetStackFrame { .. } => DisasmReply::StackFrame(serde_json::from_value(val)?),
+		DisasmOp::ListNames { .. } => DisasmReply::Names(serde_json::from_value(val)?),
+		DisasmOp::ListProblems { .. } => DisasmReply::Problems(serde_json::from_value(val)?),
+		DisasmOp::ListTypeLibs => DisasmReply::TypeLibs(decode_vec_or_items(val)?),
+		DisasmOp::ListSignatures => DisasmReply::Signatures(decode_vec_or_items(val)?),
+		DisasmOp::XrefTree { .. } => DisasmReply::XrefTree(serde_json::from_value(val)?),
+		DisasmOp::FindNext { .. } | DisasmOp::FindRegAccess { .. } => {
+			DisasmReply::FoundEa(decode_optional_ea(&val))
+		},
+		DisasmOp::EvalExpr { .. } => DisasmReply::EvalExpr(serde_json::from_value(val)?),
+		DisasmOp::Assemble { .. } => DisasmReply::Assemble(serde_json::from_value(val)?),
+		DisasmOp::ExportFile { .. } => DisasmReply::Export(serde_json::from_value(val)?),
 		DisasmOp::Rename { .. }
 		| DisasmOp::RenameLvar { .. }
 		| DisasmOp::Comment { .. }
@@ -1108,9 +1248,239 @@ fn decode_reply(op: &DisasmOp, val: Value, fallback_db_path: &str) -> Result<Dis
 		| DisasmOp::SetOperandRepr { .. }
 		| DisasmOp::PatchBytes { .. }
 		| DisasmOp::Undo
-		| DisasmOp::Redo => DisasmReply::Mutation(serde_json::from_value(val)?),
-		DisasmOp::Exec { .. } => DisasmReply::Exec(serde_json::from_value(val)?),
+		| DisasmOp::Redo
+		| DisasmOp::MakeStringEx { .. }
+		| DisasmOp::MakeDataEx { .. }
+		| DisasmOp::SetOperandReprEx { .. }
+		| DisasmOp::DeleteFunction { .. }
+		| DisasmOp::EditFunction { .. }
+		| DisasmOp::SetFuncEnd { .. }
+		| DisasmOp::RenameStackVar { .. }
+		| DisasmOp::SetStackVarType { .. }
+		| DisasmOp::SetSpDelta { .. }
+		| DisasmOp::RenameRegister { .. }
+		| DisasmOp::SetLvarType { .. }
+		| DisasmOp::SetLvarComment { .. }
+		| DisasmOp::MapLvar { .. }
+		| DisasmOp::UnmapLvar { .. }
+		| DisasmOp::ForceCallType { .. }
+		| DisasmOp::ResetDecompiler { .. }
+		| DisasmOp::CopyPseudoComments { .. }
+		| DisasmOp::LoadTypeLib { .. }
+		| DisasmOp::ApplySignature { .. }
+		| DisasmOp::RevertPatch { .. }
+		| DisasmOp::SetItemColor { .. }
+		| DisasmOp::EditSegment { .. }
+		| DisasmOp::RebaseProgram { .. }
+		| DisasmOp::Reanalyze { .. }
+		| DisasmOp::LoadHeader { .. } => DisasmReply::Mutation(serde_json::from_value(val)?),
+		DisasmOp::Exec { .. } | DisasmOp::RunScriptFile { .. } => {
+			DisasmReply::Exec(serde_json::from_value(val)?)
+		},
 		DisasmOp::Save => DisasmReply::Saved { path: extract_saved_path(&val, fallback_db_path) },
 		DisasmOp::Close { .. } => DisasmReply::Closed,
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::types::{
+		DataKind, DecompileOptions, ExportKind, FindNextKind, ListSort, OperandRepr, StringEncoding,
+	};
+
+	#[test]
+	fn encode_op_maps_all_new_methods() {
+		let cases: Vec<(DisasmOp, &str)> = vec![
+			(
+				DisasmOp::MakeStringEx { ea: 1, encoding: StringEncoding::C, length: None },
+				"make_string_ex",
+			),
+			(
+				DisasmOp::MakeDataEx {
+					ea:          1,
+					kind:        DataKind::Dword,
+					struct_name: None,
+					count:       None,
+				},
+				"make_data_ex",
+			),
+			(
+				DisasmOp::SetOperandReprEx {
+					ea:       1,
+					op_index: 0,
+					repr:     OperandRepr::Enum,
+					target:   Some(String::from("Flags")),
+					delta:    None,
+				},
+				"set_operand_repr_ex",
+			),
+			(DisasmOp::DeleteFunction { ea: 1 }, "delete_function"),
+			(
+				DisasmOp::EditFunction {
+					ea:       1,
+					start_ea: None,
+					end_ea:   None,
+					noreturn: Some(true),
+					library:  None,
+					thunk:    None,
+					color:    None,
+				},
+				"edit_function",
+			),
+			(DisasmOp::SetFuncEnd { ea: 1, end_ea: 2 }, "set_func_end"),
+			(DisasmOp::GetStackFrame { func_ea: 1 }, "get_stack_frame"),
+			(
+				DisasmOp::RenameStackVar { func_ea: 1, offset: -8, name: String::from("x") },
+				"rename_stack_var",
+			),
+			(
+				DisasmOp::SetStackVarType { func_ea: 1, offset: -8, decl: String::from("int") },
+				"set_stack_var_type",
+			),
+			(DisasmOp::SetSpDelta { func_ea: 1, ea: 2, delta: -16 }, "set_sp_delta"),
+			(
+				DisasmOp::RenameRegister {
+					func_ea: 1,
+					reg:     String::from("rax"),
+					name:    String::from("res"),
+					comment: None,
+				},
+				"rename_register",
+			),
+			(
+				DisasmOp::DecompileEx {
+					func_ea:  1,
+					il_level: None,
+					options:  DecompileOptions::default(),
+				},
+				"decompile_ex",
+			),
+			(
+				DisasmOp::SetLvarType {
+					func_ea: 1,
+					name:    String::from("v1"),
+					decl:    String::from("u64"),
+				},
+				"set_lvar_type",
+			),
+			(
+				DisasmOp::SetLvarComment {
+					func_ea: 1,
+					name:    String::from("v1"),
+					text:    String::from("note"),
+				},
+				"set_lvar_comment",
+			),
+			(
+				DisasmOp::MapLvar {
+					func_ea:  1,
+					src_name: String::from("v2"),
+					dst_name: String::from("v1"),
+				},
+				"map_lvar",
+			),
+			(DisasmOp::UnmapLvar { func_ea: 1, name: String::from("v2") }, "unmap_lvar"),
+			(DisasmOp::ForceCallType { func_ea: 1, call_ea: 2, decl: None }, "force_call_type"),
+			(DisasmOp::ResetDecompiler { func_ea: 1 }, "reset_decompiler"),
+			(DisasmOp::CopyPseudoComments { func_ea: 1 }, "copy_pseudo_comments"),
+			(
+				DisasmOp::ListNames { offset: 0, limit: 50, filter: None, sort: ListSort::Address },
+				"list_names",
+			),
+			(DisasmOp::ListProblems { offset: 0, limit: 50 }, "list_problems"),
+			(DisasmOp::ListTypeLibs, "list_type_libs"),
+			(DisasmOp::LoadTypeLib { name: String::from("gnulnx_x64") }, "load_type_lib"),
+			(DisasmOp::ListSignatures, "list_signatures"),
+			(DisasmOp::ApplySignature { name: String::from("libc") }, "apply_signature"),
+			(DisasmOp::XrefTree { ea: 1, dir: String::from("to"), depth: 2 }, "xref_tree"),
+			(DisasmOp::FindNext { ea: 1, kind: FindNextKind::Code, backward: false }, "find_next"),
+			(
+				DisasmOp::FindRegAccess {
+					ea:       1,
+					reg:      String::from("rdi"),
+					find_def: false,
+					backward: false,
+				},
+				"find_reg_access",
+			),
+			(DisasmOp::EvalExpr { expr: String::from("1+1"), ea: None }, "eval_expr"),
+			(DisasmOp::Assemble { ea: 1, text: String::from("nop"), patch: false }, "assemble"),
+			(DisasmOp::RevertPatch { ea: 1, size: 1 }, "revert_patch"),
+			(DisasmOp::SetItemColor { ea: 1, color: None }, "set_item_color"),
+			(DisasmOp::EditSegment { ea: 1, name: None, class: None, perms: None }, "edit_segment"),
+			(DisasmOp::RebaseProgram { delta: 0x1000 }, "rebase_program"),
+			(DisasmOp::Reanalyze { start_ea: None, end_ea: None }, "reanalyze"),
+			(DisasmOp::LoadHeader { path: String::from("a.h") }, "load_header"),
+			(
+				DisasmOp::ExportFile {
+					kind:    ExportKind::Asm,
+					path:    String::from("a.asm"),
+					func_ea: None,
+				},
+				"export_file",
+			),
+			(DisasmOp::RunScriptFile { path: String::from("a.py") }, "run_script_file"),
+		];
+
+		for (op, expected_method) in cases {
+			let (method, params) = encode_op(&op);
+			assert_eq!(method, expected_method);
+			assert!(params.is_object());
+		}
+	}
+
+	#[test]
+	fn decode_reply_handles_new_reply_shapes() {
+		let find_op =
+			DisasmOp::FindNext { ea: 0x1000, kind: FindNextKind::Code, backward: false };
+		assert_eq!(decode_reply(&find_op, Value::Null, "").unwrap(), DisasmReply::FoundEa(None));
+		assert_eq!(
+			decode_reply(&find_op, json!(0x1010), "").unwrap(),
+			DisasmReply::FoundEa(Some(0x1010))
+		);
+		assert_eq!(
+			decode_reply(&find_op, json!({ "ea": 0x1020 }), "").unwrap(),
+			DisasmReply::FoundEa(Some(0x1020))
+		);
+
+		let til_arr =
+			decode_reply(&DisasmOp::ListTypeLibs, json!([{ "name": "macosx64", "loaded": true }]), "")
+				.unwrap();
+		assert!(matches!(til_arr, DisasmReply::TypeLibs(v) if v.len() == 1 && v[0].loaded));
+
+		let til_wrapped = decode_reply(
+			&DisasmOp::ListTypeLibs,
+			json!({ "items": [{ "name": "gnulnx_x64", "types_count": 500 }] }),
+			"",
+		)
+		.unwrap();
+		assert!(
+			matches!(til_wrapped, DisasmReply::TypeLibs(v) if v.len() == 1 && v[0].types_count == 500)
+		);
+
+		let sigs = decode_reply(
+			&DisasmOp::ListSignatures,
+			json!([{ "name": "libc", "matches": 7, "state": "applied" }]),
+			"",
+		)
+		.unwrap();
+		assert!(matches!(sigs, DisasmReply::Signatures(v) if v.len() == 1 && v[0].matches == 7));
+
+		let eval = decode_reply(
+			&DisasmOp::EvalExpr { expr: String::from("0x10"), ea: None },
+			json!({ "expr": "0x10", "ok": true, "value": 16, "signed": 16, "hex": "0x10", "dec": "16" }),
+			"",
+		)
+		.unwrap();
+		assert!(matches!(eval, DisasmReply::EvalExpr(r) if r.ok && r.value == Some(16)));
+
+		let script = decode_reply(
+			&DisasmOp::RunScriptFile { path: String::from("s.py") },
+			json!({ "output": "done\n" }),
+			"",
+		)
+		.unwrap();
+		assert!(matches!(script, DisasmReply::Exec(r) if r.output == "done\n"));
+	}
 }

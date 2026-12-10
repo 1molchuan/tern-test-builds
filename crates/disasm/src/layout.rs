@@ -838,10 +838,9 @@ mod tests {
 				.map(|i| DisasmLine {
 					ea: 0x1000 + u64::from(id) * 0x20 + (i as u64) * 4,
 					tokens: vec![Token {
-						text:   format!("mov rax, rbx ; line {i}"),
-						kind:   TokenKind::Mnemonic,
-						target: None,
-						ident:  None,
+						text: format!("mov rax, rbx ; line {i}"),
+						kind: TokenKind::Mnemonic,
+						..Token::default()
 					}],
 					..DisasmLine::default()
 				})

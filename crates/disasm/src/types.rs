@@ -216,23 +216,48 @@ pub struct FatSelection {
 pub struct BackendCapabilities {
 	/// Whether decompilation (pseudocode / HLIL) is available.
 	#[serde(default)]
-	pub decompiler:  bool,
+	pub decompiler:   bool,
 	/// Available IL / decompiler representations (e.g. `["pseudocode",
 	/// "microcode"]` or `["hlil", "mlil", "llil"]`).
 	#[serde(default)]
-	pub il_levels:   Vec<String>,
+	pub il_levels:    Vec<String>,
 	/// Whether the backend supports database undo/redo.
 	#[serde(default)]
-	pub undo:        bool,
+	pub undo:         bool,
 	/// Whether the backend supports patching bytes.
 	#[serde(default)]
-	pub patch_bytes: bool,
+	pub patch_bytes:  bool,
 	/// Whether the backend supports editing local types.
 	#[serde(default)]
-	pub edit_types:  bool,
+	pub edit_types:   bool,
 	/// Whether the Python REPL (`exec`) is available.
 	#[serde(default)]
-	pub python_repl: bool,
+	pub python_repl:  bool,
+	/// Whether Hex-Rays microcode inspection is available.
+	#[serde(default)]
+	pub microcode:    bool,
+	/// Whether inline instruction assembly / patching is available.
+	#[serde(default)]
+	pub assemble:     bool,
+	/// Whether function stack-frame inspection and editing is available.
+	#[serde(default)]
+	pub stack_frames: bool,
+	/// Whether segment attribute editing is available.
+	#[serde(default)]
+	pub segment_edit: bool,
+	/// Whether local variable mapping (`map_lvar` / `unmap_lvar`) is available.
+	#[serde(default)]
+	pub lvar_mapping: bool,
+	/// Whether type libraries (TIL) listing and loading is available.
+	#[serde(default)]
+	pub type_libs:    bool,
+	/// Whether FLIRT / library signature listing and application is available.
+	#[serde(default)]
+	pub signatures:   bool,
+	/// Whether producing output files (`.asm`, `.lst`, `.c`, `.h`, `.map`,
+	/// patched binary) is available.
+	#[serde(default)]
+	pub export_files: bool,
 }
 
 /// Summary metadata for an opened binary / database.
@@ -311,6 +336,12 @@ pub struct BinaryCounts {
 	/// Total segments / sections.
 	#[serde(default)]
 	pub segments:  u64,
+	/// Total named locations (functions, data, imports, exports, labels).
+	#[serde(default)]
+	pub names:     u64,
+	/// Total analysis problems reported by the backend.
+	#[serde(default)]
+	pub problems:  u64,
 }
 
 /// Classification of an address bucket in the top Navigation Band.
@@ -407,20 +438,27 @@ pub enum TokenKind {
 
 /// One interactive, syntax-colored token within a disassembly or pseudocode
 /// line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
 	/// Rendered text of this token.
-	pub text:   String,
+	pub text:      String,
 	/// Semantic token class for theme styling and highlight matching.
 	#[serde(default)]
-	pub kind:   TokenKind,
+	pub kind:      TokenKind,
 	/// Optional navigation target address (clicking/Enter jumps here).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub target: Option<u64>,
+	pub target:    Option<u64>,
 	/// Optional identifier key used for same-token highlighting (e.g.
 	/// `"reg:rax"`, `"lvar:v3"`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub ident:  Option<String>,
+	pub ident:     Option<String>,
+	/// Optional 0-based operand index on disassembly instructions so operand
+	/// actions (`H`/`Q`/`B`/`R`/`O`/`T`/`M`/`K`) target the clicked operand.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub op_index:  Option<u8>,
+	/// Optional local variable name on decompiler pseudocode tokens.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub lvar_name: Option<String>,
 }
 
 /// Structural kind of a row in the infinite-scroll linear disassembly view.
@@ -495,6 +533,9 @@ pub struct DisasmLine {
 	/// Whether bytes at this EA were patched.
 	#[serde(default)]
 	pub patched:    bool,
+	/// Optional `0xRRGGBB` user item color.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub color:      Option<u32>,
 }
 
 /// Virtual-row mapping summary for infinite-scroll disassembly.
@@ -666,22 +707,49 @@ pub struct PseudoEaSpan {
 
 /// Local variable or parameter reported by the decompiler / stack frame
 /// analyzer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalVarInfo {
 	/// Variable name (e.g. `"a1"`, `"v4"`, `"buf"`).
-	pub name:      String,
+	pub name:         String,
 	/// C type string (e.g. `"int64_t"`, `"char *"`).
 	#[serde(default)]
-	pub ty:        String,
+	pub ty:           String,
 	/// Storage location (e.g. `"rdi"`, `"[rbp-0x28]"`, `"stack+0x10"`).
 	#[serde(default)]
-	pub location:  String,
+	pub location:     String,
 	/// Whether this variable is a function parameter.
 	#[serde(default)]
-	pub is_arg:    bool,
+	pub is_arg:       bool,
 	/// Stack offset in bytes, if stack-allocated.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub stack_off: Option<i64>,
+	pub stack_off:    Option<i64>,
+	/// Optional user comment attached to this local variable.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub comment:      Option<String>,
+	/// Target variable name if this variable is mapped to another local
+	/// variable.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub mapped_to:    Option<String>,
+	/// Whether the variable name was explicitly assigned by the user.
+	#[serde(default)]
+	pub is_user_name: bool,
+	/// Whether the variable type was explicitly assigned by the user.
+	#[serde(default)]
+	pub is_user_type: bool,
+}
+
+/// Optional display and cache controls for `decompile_ex`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecompileOptions {
+	/// Hide explicit C type casts in pseudocode output (`\`).
+	#[serde(default)]
+	pub hide_casts:     bool,
+	/// Collapse local variable declarations at the top of the function.
+	#[serde(default)]
+	pub collapse_decls: bool,
+	/// Bypass backend decompiler cache and force fresh decompilation.
+	#[serde(default)]
+	pub no_cache:       bool,
 }
 
 /// Full decompiler output for one function.
@@ -963,6 +1031,18 @@ pub struct EaInfo {
 	/// Up to 16 raw bytes at `ea` for the Data Interpreter widget.
 	#[serde(default)]
 	pub raw_bytes:   Vec<u8>,
+	/// Anterior extra comment lines above `ea`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub anterior:    Option<String>,
+	/// Posterior extra comment lines below `ea`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub posterior:   Option<String>,
+	/// Optional `0xRRGGBB` user item color at `ea`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub item_color:  Option<u32>,
+	/// Optional raw backend function flags bitmask for the enclosing function.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub func_flags:  Option<u32>,
 }
 
 /// Paginated table result returned by `list_*` RPCs.
@@ -1001,8 +1081,9 @@ pub enum ListSort {
 	XrefsDesc,
 }
 
-/// Operand display representation requested via `H` / `R` / `O` / decimal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Operand display representation requested via
+/// `H`/`Q`/`B`/`R`/`O`/`T`/`M`/`K`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OperandRepr {
 	/// Hexadecimal immediate (`H`).
@@ -1011,14 +1092,343 @@ pub enum OperandRepr {
 	Decimal,
 	/// Character constant (`R`).
 	Char,
-	/// Binary literal.
+	/// Binary literal (`B`).
 	Binary,
 	/// Offset / pointer reference (`O`).
 	Offset,
-	/// Negate sign.
+	/// Negate sign (`_`).
 	Negate,
-	/// Bitwise invert.
+	/// Bitwise invert (`~`).
 	Invert,
+	/// Octal literal.
+	Octal,
+	/// Floating-point representation.
+	Float,
+	/// Toggle leading zeroes.
+	LeadingZeroes,
+	/// Stack variable reference (`K`).
+	StackVar,
+	/// Structure field offset (`T`).
+	StructOffset,
+	/// Symbolic enum constant (`M`).
+	Enum,
+	/// Manual operand text override (`Alt+F1`).
+	Manual,
+	/// Clear custom operand representation back to default.
+	Clear,
+}
+
+/// String encoding for `make_string_ex` (`Alt+A`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StringEncoding {
+	/// Null-terminated C / UTF-8 string.
+	#[default]
+	C,
+	/// Little-endian UTF-16 string.
+	Utf16Le,
+	/// Big-endian UTF-16 string.
+	Utf16Be,
+	/// Little-endian UTF-32 string.
+	Utf32Le,
+	/// Big-endian UTF-32 string.
+	Utf32Be,
+	/// 1-byte length-prefixed Pascal string.
+	Pascal1,
+	/// 2-byte length-prefixed Pascal string.
+	Pascal2,
+	/// 4-byte length-prefixed Pascal string.
+	Pascal4,
+	/// Delphi length-prefixed string.
+	Delphi,
+}
+
+/// Data item kind for `make_data_ex`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataKind {
+	/// 8-bit byte (`db`).
+	#[default]
+	Byte,
+	/// 16-bit word (`dw`).
+	Word,
+	/// 32-bit doubleword (`dd`).
+	Dword,
+	/// 64-bit quadword (`dq`).
+	Qword,
+	/// 128-bit octaword (`xmmword`).
+	Oword,
+	/// 32-bit IEEE 754 single-precision float.
+	Float,
+	/// 64-bit IEEE 754 double-precision float.
+	Double,
+	/// Alignment padding directive (`align`).
+	Align,
+	/// Named local structure instance (`Alt+Q`).
+	Struct,
+}
+
+/// Item classification target for `find_next` navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindNextKind {
+	/// Decoded code instruction (`Ctrl+C` / `Alt+C`).
+	Code,
+	/// Defined data item (`Ctrl+D`).
+	Data,
+	/// Any explored (code or data) item (`Ctrl+A`).
+	Explored,
+	/// Unexplored / undefined bytes (`Ctrl+U`).
+	Unexplored,
+	/// Code outside any function (`Ctrl+P`).
+	NotFunction,
+	/// Analysis problem / error (`Ctrl+E`).
+	Error,
+	/// Suspicious / marked address.
+	Suspicious,
+}
+
+/// Produced output file kind for `export_file` (`File › Produce file`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportKind {
+	/// Assembly listing (`.asm`).
+	Asm,
+	/// Full disassembly listing (`.lst`).
+	Lst,
+	/// Decompiled C source file (`.c`).
+	C,
+	/// Local types C header file (`.h`).
+	Header,
+	/// Linker / symbol map file (`.map`).
+	Map,
+	/// Binary executable with database patches applied.
+	PatchedExe,
+}
+
+/// Named address entry for the Names navigator table (`Shift+F4`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NameInfo {
+	/// Virtual address of the named item.
+	#[serde(default)]
+	pub ea:        u64,
+	/// Raw symbol name.
+	pub name:      String,
+	/// Demangled symbol name, if different from `name`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub demangled: Option<String>,
+	/// Segment name.
+	#[serde(default)]
+	pub seg:       String,
+	/// Name classification (`"func"`, `"data"`, `"import"`, `"export"`,
+	/// `"label"`).
+	#[serde(default)]
+	pub kind:      String,
+	/// Whether this name was explicitly set by the user.
+	#[serde(default)]
+	pub is_user:   bool,
+	/// Whether this symbol is marked public / exported.
+	#[serde(default)]
+	pub is_public: bool,
+}
+
+/// Analysis problem entry for the Problems navigator table.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemInfo {
+	/// Virtual address where the problem occurred.
+	#[serde(default)]
+	pub ea:          u64,
+	/// Problem category label (e.g. `"NOBASE"`, `"BADSTACK"`, `"JUMP"`).
+	#[serde(default)]
+	pub kind:        String,
+	/// Human-readable description of the problem.
+	#[serde(default)]
+	pub description: String,
+	/// Enclosing segment name.
+	#[serde(default)]
+	pub seg:         String,
+}
+
+/// Type library (TIL) entry for the Type Libraries panel (`Shift+F11`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeLibInfo {
+	/// Type library name (e.g. `"gnulnx_x64"`, `"macosx64"`).
+	pub name:        String,
+	/// Human-readable description.
+	#[serde(default)]
+	pub description: String,
+	/// Whether this type library is currently loaded into the database.
+	#[serde(default)]
+	pub loaded:      bool,
+	/// Number of types provided by this library.
+	#[serde(default)]
+	pub types_count: u64,
+}
+
+/// FLIRT / library signature entry for the Signatures panel (`Shift+F5`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureInfo {
+	/// Signature file / identifier name.
+	pub name:    String,
+	/// Library display description.
+	#[serde(default)]
+	pub library: String,
+	/// Number of matched library functions.
+	#[serde(default)]
+	pub matches: u64,
+	/// Current state (e.g. `"applied"`, `"planned"`, `"available"`).
+	#[serde(default)]
+	pub state:   String,
+}
+
+/// One variable or special slot inside a function stack frame (`Ctrl+K`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackVarInfo {
+	/// Signed byte offset relative to the frame pointer / saved return address.
+	#[serde(default)]
+	pub offset:     i64,
+	/// Variable size in bytes.
+	#[serde(default)]
+	pub size:       u32,
+	/// Variable name (e.g. `"var_18"`, `"arg_0"`, `" s"`, `" r"`).
+	pub name:       String,
+	/// C type string.
+	#[serde(default)]
+	pub ty:         String,
+	/// Whether this slot is a stack-passed argument.
+	#[serde(default)]
+	pub is_arg:     bool,
+	/// Whether this slot is a special frame entry (saved regs / return address).
+	#[serde(default)]
+	pub is_special: bool,
+	/// Optional comment on this stack slot.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub comment:    Option<String>,
+}
+
+/// Complete stack frame layout for a function (`get_stack_frame`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackFrameInfo {
+	/// Function start EA.
+	#[serde(default)]
+	pub func_ea:         u64,
+	/// Function name.
+	#[serde(default)]
+	pub func_name:       String,
+	/// Total frame size in bytes.
+	#[serde(default)]
+	pub frame_size:      u64,
+	/// Local variables area size in bytes.
+	#[serde(default)]
+	pub lvars_size:      u64,
+	/// Saved registers area size in bytes.
+	#[serde(default)]
+	pub saved_regs_size: u64,
+	/// Stack arguments area size in bytes.
+	#[serde(default)]
+	pub args_size:       u64,
+	/// Ordered stack variables and special slots.
+	#[serde(default)]
+	pub vars:            Vec<StackVarInfo>,
+}
+
+/// Recursive node in an expanded Cross-References Tree (`Shift+X`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XrefTreeNode {
+	/// Effective address of this node.
+	#[serde(default)]
+	pub ea:        u64,
+	/// Symbol or function display name.
+	#[serde(default)]
+	pub name:      String,
+	/// Edge/reference kind leading to this node (e.g. `"root"`, `"call"`,
+	/// `"jump"`, `"read"`, `"write"`, `"data"`).
+	#[serde(default)]
+	pub kind:      String,
+	/// Tree depth from root (`0` for root).
+	#[serde(default)]
+	pub depth:     u32,
+	/// Child cross-reference nodes.
+	#[serde(default)]
+	pub children:  Vec<Self>,
+	/// Whether further descendants were truncated by depth or cycle limits.
+	#[serde(default)]
+	pub truncated: bool,
+}
+
+/// Result of evaluating an address/integer expression (`eval_expr`, `?`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalExprResult {
+	/// Original expression string.
+	#[serde(default)]
+	pub expr:   String,
+	/// Whether evaluation succeeded.
+	#[serde(default)]
+	pub ok:     bool,
+	/// Unsigned 64-bit result value.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub value:  Option<u64>,
+	/// Signed 64-bit interpretation of `value`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub signed: Option<i64>,
+	/// Hexadecimal representation (e.g. `"0x401000"`).
+	#[serde(default)]
+	pub hex:    String,
+	/// Unsigned decimal representation.
+	#[serde(default)]
+	pub dec:    String,
+	/// Binary representation (e.g. `"0b101010"`).
+	#[serde(default)]
+	pub bin:    String,
+	/// Octal representation (e.g. `"0o52"`).
+	#[serde(default)]
+	pub oct:    String,
+	/// Printable ASCII byte preview.
+	#[serde(default)]
+	pub ascii:  String,
+	/// Symbol or `symbol+0xoff` resolved at `value`, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub symbol: Option<String>,
+	/// Error message when `ok` is `false`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error:  Option<String>,
+}
+
+/// Result of assembling an instruction at `ea` (`assemble`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssembleResult {
+	/// Whether assembly succeeded.
+	#[serde(default)]
+	pub ok:    bool,
+	/// Target virtual address.
+	#[serde(default)]
+	pub ea:    u64,
+	/// Encoded machine-code bytes.
+	#[serde(default)]
+	pub bytes: Vec<u8>,
+	/// Space-separated lowercase hex string of `bytes`.
+	#[serde(default)]
+	pub hex:   String,
+	/// Error message when `ok` is `false`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub error: Option<String>,
+}
+
+/// Result of producing an exported file (`export_file`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportResult {
+	/// Whether export succeeded.
+	#[serde(default)]
+	pub ok:            bool,
+	/// Destination path written.
+	#[serde(default)]
+	pub path:          String,
+	/// Number of bytes written.
+	#[serde(default)]
+	pub bytes_written: u64,
+	/// Optional status or error detail message.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub message:       Option<String>,
 }
 
 /// Which UI caches should be invalidated after a mutation or REPL script.
@@ -1189,4 +1599,316 @@ pub struct LayoutEdge {
 	pub points:  Vec<(f64, f64)>,
 	/// Optional short label.
 	pub label:   Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	#[test]
+	fn new_enums_serialize_snake_case_and_round_trip() {
+		let encodings = [
+			(StringEncoding::C, "\"c\""),
+			(StringEncoding::Utf16Le, "\"utf16_le\""),
+			(StringEncoding::Utf16Be, "\"utf16_be\""),
+			(StringEncoding::Utf32Le, "\"utf32_le\""),
+			(StringEncoding::Utf32Be, "\"utf32_be\""),
+			(StringEncoding::Pascal1, "\"pascal1\""),
+			(StringEncoding::Pascal2, "\"pascal2\""),
+			(StringEncoding::Pascal4, "\"pascal4\""),
+			(StringEncoding::Delphi, "\"delphi\""),
+		];
+		for (val, expected) in encodings {
+			let s = serde_json::to_string(&val).unwrap();
+			assert_eq!(s, expected);
+			let back: StringEncoding = serde_json::from_str(&s).unwrap();
+			assert_eq!(back, val);
+		}
+
+		let data_kinds = [
+			(DataKind::Byte, "\"byte\""),
+			(DataKind::Word, "\"word\""),
+			(DataKind::Dword, "\"dword\""),
+			(DataKind::Qword, "\"qword\""),
+			(DataKind::Oword, "\"oword\""),
+			(DataKind::Float, "\"float\""),
+			(DataKind::Double, "\"double\""),
+			(DataKind::Align, "\"align\""),
+			(DataKind::Struct, "\"struct\""),
+		];
+		for (val, expected) in data_kinds {
+			let s = serde_json::to_string(&val).unwrap();
+			assert_eq!(s, expected);
+			let back: DataKind = serde_json::from_str(&s).unwrap();
+			assert_eq!(back, val);
+		}
+
+		let reprs = [
+			(OperandRepr::Hex, "\"hex\""),
+			(OperandRepr::Decimal, "\"decimal\""),
+			(OperandRepr::Char, "\"char\""),
+			(OperandRepr::Binary, "\"binary\""),
+			(OperandRepr::Offset, "\"offset\""),
+			(OperandRepr::Negate, "\"negate\""),
+			(OperandRepr::Invert, "\"invert\""),
+			(OperandRepr::Octal, "\"octal\""),
+			(OperandRepr::Float, "\"float\""),
+			(OperandRepr::LeadingZeroes, "\"leading_zeroes\""),
+			(OperandRepr::StackVar, "\"stack_var\""),
+			(OperandRepr::StructOffset, "\"struct_offset\""),
+			(OperandRepr::Enum, "\"enum\""),
+			(OperandRepr::Manual, "\"manual\""),
+			(OperandRepr::Clear, "\"clear\""),
+		];
+		for (val, expected) in reprs {
+			let s = serde_json::to_string(&val).unwrap();
+			assert_eq!(s, expected);
+			let back: OperandRepr = serde_json::from_str(&s).unwrap();
+			assert_eq!(back, val);
+		}
+
+		let find_kinds = [
+			(FindNextKind::Code, "\"code\""),
+			(FindNextKind::Data, "\"data\""),
+			(FindNextKind::Explored, "\"explored\""),
+			(FindNextKind::Unexplored, "\"unexplored\""),
+			(FindNextKind::NotFunction, "\"not_function\""),
+			(FindNextKind::Error, "\"error\""),
+			(FindNextKind::Suspicious, "\"suspicious\""),
+		];
+		for (val, expected) in find_kinds {
+			let s = serde_json::to_string(&val).unwrap();
+			assert_eq!(s, expected);
+			let back: FindNextKind = serde_json::from_str(&s).unwrap();
+			assert_eq!(back, val);
+		}
+
+		let export_kinds = [
+			(ExportKind::Asm, "\"asm\""),
+			(ExportKind::Lst, "\"lst\""),
+			(ExportKind::C, "\"c\""),
+			(ExportKind::Header, "\"header\""),
+			(ExportKind::Map, "\"map\""),
+			(ExportKind::PatchedExe, "\"patched_exe\""),
+		];
+		for (val, expected) in export_kinds {
+			let s = serde_json::to_string(&val).unwrap();
+			assert_eq!(s, expected);
+			let back: ExportKind = serde_json::from_str(&s).unwrap();
+			assert_eq!(back, val);
+		}
+	}
+
+	#[test]
+	fn legacy_worker_json_deserializes_with_defaults() {
+		let caps: BackendCapabilities = serde_json::from_value(json!({
+			"decompiler": true,
+			"il_levels": ["pseudocode"],
+			"undo": true,
+			"patch_bytes": true,
+			"edit_types": true,
+			"python_repl": true
+		}))
+		.unwrap();
+		assert!(caps.decompiler);
+		assert!(!caps.microcode);
+		assert!(!caps.assemble);
+		assert!(!caps.stack_frames);
+		assert!(!caps.segment_edit);
+		assert!(!caps.lvar_mapping);
+		assert!(!caps.type_libs);
+		assert!(!caps.signatures);
+		assert!(!caps.export_files);
+
+		let tok: Token = serde_json::from_value(json!({
+			"text": "rax",
+			"kind": "register"
+		}))
+		.unwrap();
+		assert_eq!(tok.op_index, None);
+		assert_eq!(tok.lvar_name, None);
+
+		let line: DisasmLine = serde_json::from_value(json!({
+			"ea": 0x40_1000,
+			"kind": "instruction"
+		}))
+		.unwrap();
+		assert_eq!(line.color, None);
+
+		let lvar: LocalVarInfo = serde_json::from_value(json!({
+			"name": "v1",
+			"ty": "int",
+			"location": "eax",
+			"is_arg": false
+		}))
+		.unwrap();
+		assert_eq!(lvar.comment, None);
+		assert_eq!(lvar.mapped_to, None);
+		assert!(!lvar.is_user_name);
+		assert!(!lvar.is_user_type);
+
+		let counts: BinaryCounts = serde_json::from_value(json!({
+			"functions": 10,
+			"strings": 20,
+			"types": 3,
+			"imports": 4,
+			"exports": 2,
+			"segments": 5
+		}))
+		.unwrap();
+		assert_eq!(counts.names, 0);
+		assert_eq!(counts.problems, 0);
+
+		let info: EaInfo = serde_json::from_value(json!({
+			"ea": 0x40_1000,
+			"seg": ".text"
+		}))
+		.unwrap();
+		assert_eq!(info.anterior, None);
+		assert_eq!(info.posterior, None);
+		assert_eq!(info.item_color, None);
+		assert_eq!(info.func_flags, None);
+	}
+
+	#[test]
+	fn new_structs_round_trip() {
+		let opts =
+			DecompileOptions { hide_casts: true, collapse_decls: true, no_cache: false };
+		assert_eq!(
+			serde_json::from_str::<DecompileOptions>(&serde_json::to_string(&opts).unwrap()).unwrap(),
+			opts
+		);
+
+		let name = NameInfo {
+			ea:        0x40_1000,
+			name:      String::from("main"),
+			demangled: Some(String::from("int main()")),
+			seg:       String::from(".text"),
+			kind:      String::from("func"),
+			is_user:   true,
+			is_public: true,
+		};
+		assert_eq!(
+			serde_json::from_str::<NameInfo>(&serde_json::to_string(&name).unwrap()).unwrap(),
+			name
+		);
+
+		let problem = ProblemInfo {
+			ea:          0x40_1200,
+			kind:        String::from("BADSTACK"),
+			description: String::from("negative sp value"),
+			seg:         String::from(".text"),
+		};
+		assert_eq!(
+			serde_json::from_str::<ProblemInfo>(&serde_json::to_string(&problem).unwrap()).unwrap(),
+			problem
+		);
+
+		let til = TypeLibInfo {
+			name:        String::from("gnulnx_x64"),
+			description: String::from("GNU C x64"),
+			loaded:      true,
+			types_count: 1420,
+		};
+		assert_eq!(
+			serde_json::from_str::<TypeLibInfo>(&serde_json::to_string(&til).unwrap()).unwrap(),
+			til
+		);
+
+		let sig = SignatureInfo {
+			name:    String::from("libc_x64"),
+			library: String::from("glibc 2.38"),
+			matches: 42,
+			state:   String::from("applied"),
+		};
+		assert_eq!(
+			serde_json::from_str::<SignatureInfo>(&serde_json::to_string(&sig).unwrap()).unwrap(),
+			sig
+		);
+
+		let frame = StackFrameInfo {
+			func_ea:         0x40_1000,
+			func_name:       String::from("main"),
+			frame_size:      0x40,
+			lvars_size:      0x28,
+			saved_regs_size: 0x08,
+			args_size:       0x10,
+			vars:            vec![StackVarInfo {
+				offset:     -0x18,
+				size:       8,
+				name:       String::from("buf"),
+				ty:         String::from("char *"),
+				is_arg:     false,
+				is_special: false,
+				comment:    Some(String::from("input buffer")),
+			}],
+		};
+		assert_eq!(
+			serde_json::from_str::<StackFrameInfo>(&serde_json::to_string(&frame).unwrap()).unwrap(),
+			frame
+		);
+
+		let tree = XrefTreeNode {
+			ea:        0x40_1000,
+			name:      String::from("main"),
+			kind:      String::from("root"),
+			depth:     0,
+			children:  vec![XrefTreeNode {
+				ea:        0x40_0f00,
+				name:      String::from("_start"),
+				kind:      String::from("call"),
+				depth:     1,
+				children:  Vec::new(),
+				truncated: false,
+			}],
+			truncated: false,
+		};
+		assert_eq!(
+			serde_json::from_str::<XrefTreeNode>(&serde_json::to_string(&tree).unwrap()).unwrap(),
+			tree
+		);
+
+		let eval = EvalExprResult {
+			expr:   String::from("0x401000 + 0x10"),
+			ok:     true,
+			value:  Some(0x40_1010),
+			signed: Some(0x40_1010),
+			hex:    String::from("0x401010"),
+			dec:    String::from("4198416"),
+			bin:    String::from("0b10000000001000000010000"),
+			oct:    String::from("0o20010020"),
+			ascii:  String::from("..@"),
+			symbol: Some(String::from("main+0x10")),
+			error:  None,
+		};
+		assert_eq!(
+			serde_json::from_str::<EvalExprResult>(&serde_json::to_string(&eval).unwrap()).unwrap(),
+			eval
+		);
+
+		let asm = AssembleResult {
+			ok:    true,
+			ea:    0x40_1000,
+			bytes: vec![0x90],
+			hex:   String::from("90"),
+			error: None,
+		};
+		assert_eq!(
+			serde_json::from_str::<AssembleResult>(&serde_json::to_string(&asm).unwrap()).unwrap(),
+			asm
+		);
+
+		let exp = ExportResult {
+			ok:            true,
+			path:          String::from("/tmp/out.c"),
+			bytes_written: 1024,
+			message:       Some(String::from("exported 1 function")),
+		};
+		assert_eq!(
+			serde_json::from_str::<ExportResult>(&serde_json::to_string(&exp).unwrap()).unwrap(),
+			exp
+		);
+	}
 }

@@ -1,20 +1,18 @@
 //! IDA Pro + Tern keyboard map for `DisasmBlock`.
 //!
 //! Delegates first to any open floating modal (`modals::handle_key`), respects
-//! focused `<input>` / `<textarea>` elements, and binds standard reverse-
-//! engineering muscle memory (`Space`, `Tab`/`F5`, `G`, `X`/`Ctrl+X`, `N`, `Y`,
-//! `;`/`:`, `C`/`D`/`A`/`U`/`P`, `H`/`R`/`O`, `M`, `[`/`]`, `⌘J`, `⌘S`,
-//! `⌘Z`/`⇧⌘Z`, `⌘F`/`Alt+B`/`Alt+I`, `0`/`1`, arrows, `Enter`,
-//! `Esc`/`⌘[`/`⌘]`).
+//! focused `<input>` / `<textarea>` elements, and binds full IDA Pro reverse-
+//! engineering muscle memory across navigation, operand formatting, data
+//! conversion, comments, decompiler, search, subviews, and workspace layout.
 
-use stencil_disasm::{DisasmOp, OperandRepr, SearchKind};
+use stencil_disasm::{DisasmOp, ExportKind, FindNextKind, OperandRepr, SearchKind};
 use stencil_ui::{Key, KeyPress};
 
 use super::{ActiveModal, PendingKind, graph, linear, modals};
 use crate::{
 	session::{
 		Pane,
-		disasm::{PrimaryMode, SplitCompanion},
+		disasm::{SideTab, StageSurface},
 	},
 	view::Tern,
 };
@@ -37,6 +35,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 
 	let mods = press.mods;
 	let key = press.latin_key().lowercase();
+	let us = press.physical.us();
 	let in_field = input_focused(app);
 
 	// 2. Command/Primary shortcuts that work even from non-modal inputs.
@@ -51,7 +50,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 				return true;
 			},
 			Key::Char('f') if !mods.shift => {
-				open_search(app, id, SearchKind::Text);
+				super::open_search_modal(app, id, SearchKind::Text);
 				return true;
 			},
 			Key::Char('[') if !mods.shift => {
@@ -78,55 +77,252 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 		return false;
 	}
 
-	// 3. Alt/Option search shortcuts (handle macOS Option-composed characters
-	//    via physical key).
+	let ea = current_ea(app, id);
+	let func_ea = current_func_ea(app, id);
+	let op_index = hovered_op_index(app, id);
+	let backward = search_backward(app, id);
+
+	// 3. Shift+Alt shortcuts (register def/use navigation).
+	if mods.alt && mods.shift && !mods.primary && !mods.secondary {
+		match key {
+			Key::Up => {
+				let reg = highlighted_reg(app, id).unwrap_or_default();
+				super::find_reg_access(app, id, reg, true, true);
+				return true;
+			},
+			Key::Down => {
+				let reg = highlighted_reg(app, id).unwrap_or_default();
+				super::find_reg_access(app, id, reg, false, false);
+				return true;
+			},
+			_ => {},
+		}
+	}
+
+	// 4. Alt/Option shortcuts (handle macOS Option-composed characters via
+	//    physical US key).
 	if mods.alt && !mods.primary && !mods.secondary && !mods.shift {
-		let us = press.physical.us();
+		match key {
+			Key::Left => return super::nav_back(app, id),
+			Key::Right => return super::nav_forward(app, id),
+			Key::Up => {
+				super::search_highlight(app, id, true);
+				return true;
+			},
+			Key::Down => {
+				super::search_highlight(app, id, false);
+				return true;
+			},
+			Key::F(1) => {
+				super::open_modal(app, id, ActiveModal::ManualOperand {
+					ea,
+					op_index,
+					text: String::new(),
+				});
+				return true;
+			},
+			Key::F(7) => {
+				super::open_modal(app, id, ActiveModal::RunScript { path: String::new() });
+				return true;
+			},
+			_ => {},
+		}
+		if key == Key::Char('t') || us == Some('t') {
+			super::open_search_modal(app, id, SearchKind::Text);
+			return true;
+		}
 		if key == Key::Char('b') || us == Some('b') {
-			open_search(app, id, SearchKind::Bytes);
+			super::open_search_modal(app, id, SearchKind::Bytes);
 			return true;
 		}
 		if key == Key::Char('i') || us == Some('i') {
-			open_search(app, id, SearchKind::Immediate);
+			super::open_search_modal(app, id, SearchKind::Immediate);
+			return true;
+		}
+		if key == Key::Char('c') || us == Some('c') {
+			super::find_next(app, id, FindNextKind::Code, backward);
+			return true;
+		}
+		if key == Key::Char('d') || us == Some('d') {
+			super::find_next(app, id, FindNextKind::Data, backward);
+			return true;
+		}
+		if key == Key::Char('u') || us == Some('u') {
+			super::find_next(app, id, FindNextKind::Unexplored, backward);
+			return true;
+		}
+		if key == Key::Char('p') || us == Some('p') {
+			super::open_edit_function_modal(app, id, func_ea.unwrap_or(ea));
+			return true;
+		}
+		if key == Key::Char('q') || us == Some('q') {
+			super::open_modal(app, id, ActiveModal::DeclareStruct {
+				ea,
+				query: String::new(),
+				selected: 0,
+			});
+			return true;
+		}
+		if key == Key::Char('k') || us == Some('k') {
+			super::open_stack_frame(app, id);
+			return true;
+		}
+		if key == Key::Char('m') || us == Some('m') {
+			open_bookmark_note(app, id, ea);
 			return true;
 		}
 	}
 
-	// 4. Ctrl+X -> Xrefs From.
-	if mods.secondary && !mods.primary && !mods.alt && !mods.shift && key == Key::Char('x') {
-		let ea = current_ea(app, id);
-		super::open_xrefs_modal(app, id, ea, true);
-		return true;
+	// 5. Control (`mods.secondary`) shortcuts.
+	if mods.secondary && !mods.primary && !mods.alt && !mods.shift {
+		match key {
+			Key::Char('x') => {
+				super::open_xrefs_modal(app, id, ea, true);
+				return true;
+			},
+			Key::Char('k') => {
+				super::open_stack_frame(app, id);
+				return true;
+			},
+			Key::Char('m') => {
+				super::open_modal(app, id, ActiveModal::JumpBookmark {
+					query:    String::new(),
+					selected: 0,
+				});
+				return true;
+			},
+			Key::Char('t') => {
+				super::repeat_last_search(app, id, backward);
+				return true;
+			},
+			Key::F(9) => {
+				super::open_modal(app, id, ActiveModal::LoadHeader { path: String::new() });
+				return true;
+			},
+			_ => {},
+		}
 	}
 
-	// Only bare (or Shift for `:`) shortcuts below.
+	// Only bare or Shift-modified shortcuts below.
 	if mods.primary || mods.secondary || mods.alt {
 		return false;
 	}
 
-	let mode = app
-		.session
-		.pane(id)
-		.and_then(Pane::disasm)
-		.map_or(PrimaryMode::Linear, |b| b.mode);
-	let ea = current_ea(app, id);
+	let surface = primary_surface(app, id);
+	let in_graph = matches!(surface, StageSurface::Graph | StageSurface::CallGraph);
+	let in_linear = surface == StageSurface::Linear;
 
-	// `:` (or shifted `;`) -> Regular comment; unshifted `;` -> Repeatable
-	// comment.
+	// 6. Shifted punctuation & function-key / IDA Shift shortcuts.
 	if key == Key::Char(':') || (key == Key::Char(';') && mods.shift) {
-		open_comment(app, id, ea, false);
+		super::open_comment_modal(app, id, ea, "regular");
 		return true;
 	}
-	if key == Key::Char(';') {
-		open_comment(app, id, ea, true);
+	if key == Key::Char('?') || (key == Key::Char('/') && mods.shift) {
+		let expr = app
+			.stage
+			.disasm(id)
+			.map(|v| v.calc_expr.clone())
+			.unwrap_or_default();
+		super::open_modal(app, id, ActiveModal::Calculator { expr });
+		return true;
+	}
+	if key == Key::Char('*') || (key == Key::Char('8') && mods.shift) {
+		super::open_modal(app, id, ActiveModal::MakeArray { ea, count_str: String::from("16") });
+		return true;
+	}
+	if key == Key::Char('_') || (key == Key::Char('-') && mods.shift) {
+		super::set_operand_repr(app, id, ea, OperandRepr::Negate);
+		return true;
+	}
+	if key == Key::Char('~') || (key == Key::Char('`') && mods.shift) {
+		super::set_operand_repr(app, id, ea, OperandRepr::Invert);
 		return true;
 	}
 
 	if mods.shift {
-		return false;
+		return match key {
+			Key::Char('i') => {
+				super::open_comment_modal(app, id, ea, "posterior");
+				true
+			},
+			Key::Char('x') => {
+				super::open_xrefs_tree(app, id, ea, "to");
+				true
+			},
+			Key::Char('e') => {
+				let path = super::default_export_path(app, id, ExportKind::C);
+				super::open_modal(app, id, ActiveModal::ExportFile { kind: ExportKind::C, path });
+				true
+			},
+			Key::F(1) => {
+				super::set_side_tab(app, id, SideTab::Types);
+				true
+			},
+			Key::F(3) => {
+				super::set_side_tab(app, id, SideTab::Functions);
+				true
+			},
+			Key::F(4) => {
+				super::set_side_tab(app, id, SideTab::Names);
+				true
+			},
+			Key::F(5) | Key::F(11) => {
+				super::set_side_tab(app, id, SideTab::Libs);
+				true
+			},
+			Key::F(7) => {
+				super::set_side_tab(app, id, SideTab::Segments);
+				true
+			},
+			Key::F(12) => {
+				super::set_side_tab(app, id, SideTab::Strings);
+				true
+			},
+			Key::Up if in_linear => {
+				set_linear_anchor_if_unset(app, id, ea);
+				linear::step_row(app, id, -1);
+				true
+			},
+			Key::Down if in_linear => {
+				set_linear_anchor_if_unset(app, id, ea);
+				linear::step_row(app, id, 1);
+				true
+			},
+			_ => false,
+		};
 	}
 
+	// 7. Bare single-key IDA Pro shortcuts.
 	match key {
+		Key::Char(';') => {
+			super::open_comment_modal(app, id, ea, "repeatable");
+			true
+		},
+		Key::Char('i') => {
+			super::open_comment_modal(app, id, ea, "anterior");
+			true
+		},
+		Key::Char('\\') => {
+			super::toggle_hide_casts(app, id);
+			true
+		},
+		Key::Char('=') => {
+			let fea = func_ea.unwrap_or(ea);
+			let src_name = app
+				.stage
+				.disasm(id)
+				.and_then(|v| {
+					v.selected_lvar.clone().or_else(|| {
+						v.pseudo
+							.func
+							.as_ref()
+							.and_then(|f| f.lvars.first().map(|lv| lv.name.clone()))
+					})
+				})
+				.unwrap_or_default();
+			super::open_modal(app, id, ActiveModal::MapLvar { func_ea: fea, src_name, selected: 0 });
+			true
+		},
 		Key::Space => {
 			super::toggle_graph_mode(app, id);
 			true
@@ -145,11 +341,11 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			true
 		},
 		Key::Char('n') => {
-			open_rename(app, id, ea);
+			super::open_rename_modal(app, id, ea);
 			true
 		},
 		Key::Char('y') => {
-			open_set_type(app, id, ea);
+			super::open_set_type_modal(app, id, ea);
 			true
 		},
 		Key::Char('c') => {
@@ -157,7 +353,7 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			true
 		},
 		Key::Char('d') => {
-			super::submit_op(app, id, DisasmOp::MakeData { ea, size: 4 }, PendingKind::Mutation);
+			super::make_data_cycle(app, id, ea);
 			true
 		},
 		Key::Char('a') => {
@@ -172,35 +368,81 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			super::submit_op(app, id, DisasmOp::MakeFunction { ea }, PendingKind::Mutation);
 			true
 		},
+		Key::Char('e') => {
+			if let Some(fea) = func_ea {
+				let end_ea = app
+					.stage
+					.disasm(id)
+					.and_then(|v| v.linear.row(v.linear.selected_row))
+					.filter(|r| r.ea == ea && r.size > 0)
+					.map_or_else(|| ea.saturating_add(1), |r| ea.saturating_add(u64::from(r.size)));
+				super::submit_op(
+					app,
+					id,
+					DisasmOp::SetFuncEnd { ea: fea, end_ea },
+					PendingKind::Mutation,
+				);
+			}
+			true
+		},
+		Key::Char('v') => {
+			let reg = highlighted_reg(app, id).unwrap_or_default();
+			super::open_modal(app, id, ActiveModal::RenameRegister {
+				func_ea: func_ea.unwrap_or(ea),
+				reg,
+				name: String::new(),
+			});
+			true
+		},
 		Key::Char('h') => {
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::SetOperandRepr { ea, op_index: 0, repr: OperandRepr::Hex },
-				PendingKind::Mutation,
-			);
+			super::set_operand_repr(app, id, ea, OperandRepr::Hex);
+			true
+		},
+		Key::Char('q') => {
+			super::set_operand_repr(app, id, ea, OperandRepr::Decimal);
+			true
+		},
+		Key::Char('b') => {
+			super::set_operand_repr(app, id, ea, OperandRepr::Binary);
 			true
 		},
 		Key::Char('r') => {
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::SetOperandRepr { ea, op_index: 0, repr: OperandRepr::Char },
-				PendingKind::Mutation,
-			);
+			super::set_operand_repr(app, id, ea, OperandRepr::Char);
 			true
 		},
 		Key::Char('o') => {
-			super::submit_op(
-				app,
-				id,
-				DisasmOp::SetOperandRepr { ea, op_index: 0, repr: OperandRepr::Offset },
-				PendingKind::Mutation,
-			);
+			super::set_operand_repr(app, id, ea, OperandRepr::Offset);
+			true
+		},
+		Key::Char('t') => {
+			super::open_modal(app, id, ActiveModal::StructOffset {
+				ea,
+				op_index,
+				query: String::new(),
+				selected: 0,
+				delta: 0,
+			});
+			true
+		},
+		Key::Char('k') => {
+			super::set_operand_repr(app, id, ea, OperandRepr::StackVar);
 			true
 		},
 		Key::Char('m') => {
-			super::toggle_bookmark(app, id, ea);
+			let has_hovered_op = app
+				.stage
+				.disasm(id)
+				.is_some_and(|v| v.hovered_op_index.is_some());
+			if has_hovered_op {
+				super::open_modal(app, id, ActiveModal::EnumPicker {
+					ea,
+					op_index,
+					query: String::new(),
+					selected: 0,
+				});
+			} else {
+				super::toggle_bookmark(app, id, ea);
+			}
 			true
 		},
 		Key::Char('[') => {
@@ -211,39 +453,47 @@ pub fn handle_key(app: &mut Tern, id: u64, press: &KeyPress) -> bool {
 			super::toggle_inspector(app, id);
 			true
 		},
-		Key::Char('0') if mode == PrimaryMode::Graph => {
-			if let Some(view) = app.stage.disasm_mut(id) {
-				graph::fit_graph(view);
+		Key::Char('0') => {
+			if in_graph {
+				if let Some(view) = app.stage.disasm_mut(id) {
+					graph::fit_graph(view);
+				}
+				app.render();
+			} else {
+				super::set_operand_repr(app, id, ea, OperandRepr::LeadingZeroes);
 			}
-			app.render();
 			true
 		},
-		Key::Char('1') if mode == PrimaryMode::Graph => {
+		Key::Char('1') if in_graph => {
 			if let Some(view) = app.stage.disasm_mut(id) {
 				graph::zoom_100(view);
 			}
 			app.render();
 			true
 		},
-		Key::Up if mode == PrimaryMode::Linear => {
+		Key::Up if in_linear => {
+			clear_linear_anchor(app, id);
 			linear::step_row(app, id, -1);
 			true
 		},
-		Key::Down if mode == PrimaryMode::Linear => {
+		Key::Down if in_linear => {
+			clear_linear_anchor(app, id);
 			linear::step_row(app, id, 1);
 			true
 		},
-		Key::PageUp if mode == PrimaryMode::Linear => {
+		Key::PageUp if in_linear => {
+			clear_linear_anchor(app, id);
 			let step = linear_page_step(app, id);
 			linear::step_row(app, id, -step);
 			true
 		},
-		Key::PageDown if mode == PrimaryMode::Linear => {
+		Key::PageDown if in_linear => {
+			clear_linear_anchor(app, id);
 			let step = linear_page_step(app, id);
 			linear::step_row(app, id, step);
 			true
 		},
-		Key::Enter if mode == PrimaryMode::Linear => follow_selected_linear_target(app, id),
+		Key::Enter if in_linear => follow_selected_linear_target(app, id),
 		_ => false,
 	}
 }
@@ -262,99 +512,93 @@ fn current_ea(app: &Tern, id: u64) -> u64 {
 	app.stage.disasm(id).map_or(0, |v| v.cursor_ea)
 }
 
+/// Returns the enclosing function EA for block `id`, if known.
+fn current_func_ea(app: &Tern, id: u64) -> Option<u64> {
+	app.stage.disasm(id).and_then(|v| v.current_func_ea)
+}
+
+/// Returns the active operand index (falling back to 0).
+fn hovered_op_index(app: &Tern, id: u64) -> u32 {
+	u32::from(
+		app.stage
+			.disasm(id)
+			.and_then(|v| v.hovered_op_index)
+			.unwrap_or(0),
+	)
+}
+
+/// Returns whether the last search direction was backward.
+fn search_backward(app: &Tern, id: u64) -> bool {
+	app.stage.disasm(id).is_some_and(|v| v.search_backward)
+}
+
+/// Extracts the highlighted register name (when `highlight ==
+/// Some("reg:...")`).
+fn highlighted_reg(app: &Tern, id: u64) -> Option<String> {
+	app.stage.disasm(id).and_then(|v| {
+		v.linear
+			.highlight
+			.as_deref()
+			.and_then(|h| h.strip_prefix("reg:"))
+			.map(str::to_owned)
+	})
+}
+
+/// Returns the primary surface currently displayed in block `id`.
+fn primary_surface(app: &Tern, id: u64) -> StageSurface {
+	app.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.map_or(StageSurface::Linear, |b| b.primary_surface)
+}
+
+/// Sets `linear_sel_anchor` if not already set (for `Shift+Up`/`Shift+Down`).
+fn set_linear_anchor_if_unset(app: &mut Tern, id: u64, ea: u64) {
+	if let Some(view) = app.stage.disasm_mut(id)
+		&& view.linear_sel_anchor.is_none()
+	{
+		view.linear_sel_anchor = Some(ea);
+	}
+}
+
+/// Clears `linear_sel_anchor` on non-shifted navigation.
+fn clear_linear_anchor(app: &mut Tern, id: u64) {
+	if let Some(view) = app.stage.disasm_mut(id) {
+		view.linear_sel_anchor = None;
+	}
+}
+
+/// Opens the Bookmark Note modal pre-populated with any existing note or
+/// symbol name at `ea` (`Alt+M`).
+fn open_bookmark_note(app: &mut Tern, id: u64, ea: u64) {
+	let existing = app
+		.session
+		.pane(id)
+		.and_then(Pane::disasm)
+		.and_then(|b| {
+			b.bookmarks
+				.iter()
+				.find(|m| m.ea == ea)
+				.map(|m| m.note.clone())
+		})
+		.or_else(|| app.stage.disasm(id).and_then(|v| v.symbol_at(ea)))
+		.unwrap_or_default();
+	super::open_modal(app, id, ActiveModal::BookmarkNote { ea, note: existing });
+}
+
 /// Toggles or focuses the synchronized Pseudocode split (`Tab` / `F5`).
 fn toggle_pseudocode_split(app: &mut Tern, id: u64) {
 	let already_pseudo_split = app
 		.session
 		.pane(id)
 		.and_then(Pane::disasm)
-		.is_some_and(|b| b.split_open && b.split_companion == SplitCompanion::Pseudo);
+		.is_some_and(|b| b.split_open && b.split_surface == StageSurface::Pseudo);
 	if already_pseudo_split {
 		super::toggle_split(app, id);
 	} else {
-		super::set_split_companion(app, id, SplitCompanion::Pseudo);
+		super::set_split_surface(app, id, StageSurface::Pseudo);
+		super::request_decompile_current(app, id, false);
 	}
-}
-
-/// Opens the Search modal initialized to `kind`.
-fn open_search(app: &mut Tern, id: u64, kind: SearchKind) {
-	super::open_modal(app, id, ActiveModal::Search {
-		kind,
-		query: String::new(),
-		hits: Vec::new(),
-		selected: 0,
-		searching: false,
-	});
-}
-
-/// Opens the Rename modal pre-populated with the symbol at `ea`.
-fn open_rename(app: &mut Tern, id: u64, ea: u64) {
-	let (target, old_name) = app.stage.disasm(id).map_or_else(
-		|| (format!("0x{ea:x}"), String::new()),
-		|v| {
-			let existing = v
-				.inspector
-				.ea_info
-				.as_ref()
-				.filter(|i| i.ea == ea)
-				.and_then(|i| i.name.clone())
-				.or_else(|| {
-					v.sidebar
-						.functions
-						.iter()
-						.find(|f| f.ea == ea)
-						.map(|f| f.name.clone())
-				})
-				.unwrap_or_default();
-			(v.fmt_ea(ea), existing)
-		},
-	);
-	super::open_modal(app, id, ActiveModal::Rename {
-		target,
-		lvar_func: None,
-		old_name: old_name.clone(),
-		value: old_name,
-	});
-}
-
-/// Opens the Set Type modal pre-populated with the existing C type at `ea`.
-fn open_set_type(app: &mut Tern, id: u64, ea: u64) {
-	let (target, value) = app.stage.disasm(id).map_or_else(
-		|| (format!("0x{ea:x}"), String::new()),
-		|v| {
-			let cur_ty = v
-				.inspector
-				.ea_info
-				.as_ref()
-				.filter(|i| i.ea == ea)
-				.and_then(|i| i.ty.clone())
-				.unwrap_or_default();
-			(v.fmt_ea(ea), cur_ty)
-		},
-	);
-	super::open_modal(app, id, ActiveModal::SetType { target, is_local_type: false, value });
-}
-
-/// Opens the Comment modal for `ea` (`repeatable` = `;`, regular = `:`).
-fn open_comment(app: &mut Tern, id: u64, ea: u64, repeatable: bool) {
-	let value = app
-		.stage
-		.disasm(id)
-		.and_then(|v| v.inspector.ea_info.as_ref().filter(|i| i.ea == ea))
-		.and_then(|i| {
-			if repeatable {
-				i.rpt_comment.clone()
-			} else {
-				i.comment.clone()
-			}
-		})
-		.unwrap_or_default();
-	let kind = Some(if repeatable {
-		String::from("repeatable")
-	} else {
-		String::from("regular")
-	});
-	super::open_modal(app, id, ActiveModal::Comment { ea, repeatable, kind, value });
 }
 
 /// Computes the row jump distance for `PageUp` / `PageDown` in Linear mode.

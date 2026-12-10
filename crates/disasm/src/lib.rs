@@ -34,6 +34,7 @@ pub use error::{DisasmError, Result};
 pub use layout::{LayoutMetrics, layout_cfg, layout_proximity};
 pub use ops::{DisasmEvent, DisasmOp, DisasmReply, OpenOptions};
 pub use static_fallback::{
-	StaticSnapshot, analyze_static, is_executable_header, is_supported_binary, static_linear_slice,
+	StaticSnapshot, analyze_static, is_executable_header, is_supported_binary, static_eval_expr,
+	static_find_next, static_linear_slice, static_list_names,
 };
 pub use types::*;

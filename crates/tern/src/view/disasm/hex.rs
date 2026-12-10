@@ -1,11 +1,9 @@
 //! Synchronized Hex View surface for Tern's `DisasmBlock`.
 //!
-//! Renders a 16-bytes-per-row classic hex + ASCII dump in `--mono`, kept in
-//! lockstep with `DisasmView::cursor_ea`, patched bytes, and virtual-address /
-//! file-offset display modes. Wheel scrolling near the top or bottom of the
-//! loaded [`BytesChunk`] automatically fetches the adjacent 2048-byte window
-//! from the active backend worker (or slices `raw_bytes` directly in Tier-0
-//! static mode).
+//! Renders a configurable 8 / 16 / 32-bytes-per-row hex + ASCII dump in
+//! `--mono` with 1 / 2 / 4 / 8-byte word grouping, little/big-endian display,
+//! live `F2` inline hex nibble editing, arrow-key byte navigation, patched-byte
+//! highlights, and VA / file-offset display modes.
 
 use std::{
 	fmt::Write as _,
@@ -14,20 +12,25 @@ use std::{
 
 use stencil_disasm::{BytesChunk, DisasmOp, PatchedByte, SegmentInfo};
 use stencil_hash::HashMap;
-use stencil_ui::{EventKind, NodeId, PointerButton, ScrollBlock, Ui, ui};
+use stencil_kit::ToastLevel;
+use stencil_ui::{
+	EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, Ui,
+	css::{Length, Property},
+	ui,
+};
 
 use super::{ActiveModal, BackendPhase, DisasmView, HexState, PendingKind};
 use crate::{
-	session::disasm::{DisasmBlock, PrimaryMode},
+	session::disasm::{DisasmBlock, PrimaryMode, StageSurface},
 	view::Tern,
 };
 
-/// Bytes displayed per hex row.
-const BYTES_PER_ROW: usize = 16;
 /// Size of each fetched hex memory window in bytes.
 const CHUNK_SIZE: u32 = 2048;
 /// Byte step when paging up or down on wheel scroll (half-window overlap).
 const CHUNK_STEP: u64 = 1024;
+/// Maximum hex rows mounted in the DOM at once (keeps rendering 120fps smooth).
+const MAX_RENDERED_ROWS: usize = 64;
 /// Distance from top/bottom scroll edge (px) that triggers adjacent chunk
 /// loading.
 const EDGE_THRESHOLD_PX: f32 = 48.0;
@@ -38,8 +41,14 @@ const MAX_PATCH_PREFILL: usize = 16;
 /// `Ui::set_state`.
 struct HexDom {
 	mode_btn:          NodeId,
+	cols_btn:          NodeId,
+	group_btn:         NodeId,
+	endian_btn:        NodeId,
+	edit_btn:          NodeId,
 	readout:           NodeId,
 	addr_col_hdr:      NodeId,
+	hex_col_hdr:       NodeId,
+	ascii_col_hdr:     NodeId,
 	only_btn:          NodeId,
 	swap_btn:          NodeId,
 	close_btn:         NodeId,
@@ -53,21 +62,26 @@ struct HexDom {
 /// rebuilds.
 #[derive(Clone, PartialEq, Eq)]
 struct HexRenderSig {
-	rev:          u64,
-	cursor_ea:    u64,
-	file_offsets: bool,
-	selection:    Option<(u64, u64)>,
-	bitness:      u32,
-	chunk_ea:     u64,
-	chunk_len:    usize,
-	chunk_fo:     Option<u64>,
-	patches_hash: u64,
+	rev:             u64,
+	cursor_ea:       u64,
+	file_offsets:    bool,
+	selection:       Option<(u64, u64)>,
+	bitness:         u32,
+	chunk_ea:        u64,
+	chunk_len:       usize,
+	chunk_fo:        Option<u64>,
+	hex_cols:        u8,
+	hex_group:       u8,
+	hex_big_endian:  bool,
+	hex_editing:     bool,
+	hex_edit_nibble: Option<u8>,
+	patches_hash:    u64,
 }
 
 /// Mounts the synchronized hex view surface under `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 	let r = ui!(ui, parent =>
-		<div class="da-hex">
+		<div class="da-hex" tabindex="0" aria-label="Hex View">
 			<div class="da-hex-head" role="toolbar" aria-label="Hex view controls">
 				<button
 					ref=mode_btn
@@ -75,13 +89,35 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 					aria-pressed="false"
 					title="Toggle between virtual addresses and file offsets"
 				>{"VA"}</button>
+				<button
+					ref=cols_btn
+					class="btn sm quiet da-pane-act"
+					title="Cycle bytes per row (8B / 16B / 32B)"
+				>{"16B"}</button>
+				<button
+					ref=group_btn
+					class="btn sm quiet da-pane-act"
+					title="Cycle byte grouping (1 / 2 / 4 / 8-byte words; keys 1/2/4/8)"
+				>{"×1"}</button>
+				<button
+					ref=endian_btn
+					class="btn sm quiet da-pane-act hidden"
+					aria-pressed="false"
+					title="Toggle little-endian / big-endian word display"
+				>{"LE"}</button>
+				<button
+					ref=edit_btn
+					class="btn sm quiet da-pane-act"
+					aria-pressed="false"
+					title="Toggle live inline hex editing (F2)"
+				>{"Edit (F2)"}</button>
 				<span ref=readout class="da-hex-readout">{"—"}</span>
 				<span class="da-hex-spacer"/>
 				<button
 					ref=patch_btn
 					class="btn sm da-hex-patch"
 					title="Patch bytes at the current address"
-				>{"Patch Bytes…"}</button>
+				>{"Patch…"}</button>
 				<button
 					ref=only_btn
 					class="btn sm quiet da-pane-act hidden"
@@ -100,8 +136,10 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 			</div>
 			<div class="da-hex-cols" aria-hidden="true">
 				<span ref=addr_col_hdr class="da-hex-col-addr">{"Address"}</span>
-				<span class="da-hex-col-hex">{"00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f"}</span>
-				<span class="da-hex-col-ascii">{"ASCII"}</span>
+				<span ref=hex_col_hdr class="da-hex-col-hex">
+					{"00 01 02 03 04 05 06 07  08 09 0a 0b 0c 0d 0e 0f"}
+				</span>
+				<span ref=ascii_col_hdr class="da-hex-col-ascii">{"ASCII"}</span>
 			</div>
 			<div ref=body class="da-hex-body"/>
 		</div>
@@ -112,8 +150,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 
 	ui.set_state(r.root, HexDom {
 		mode_btn:          r.mode_btn,
+		cols_btn:          r.cols_btn,
+		group_btn:         r.group_btn,
+		endian_btn:        r.endian_btn,
+		edit_btn:          r.edit_btn,
 		readout:           r.readout,
 		addr_col_hdr:      r.addr_col_hdr,
+		hex_col_hdr:       r.hex_col_hdr,
+		ascii_col_hdr:     r.ascii_col_hdr,
 		only_btn:          r.only_btn,
 		swap_btn:          r.swap_btn,
 		close_btn:         r.close_btn,
@@ -124,7 +168,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 	});
 
 	// Toggle VA ↔ File Offset display.
-	ui.on(r.mode_btn, EventKind::Click, move |app: &mut Tern, _| {
+	ui.on(r.mode_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
 		if let Some(view) = app.stage.disasm_mut(id) {
 			view.hex.file_offsets = !view.hex.file_offsets;
 			view.hex.rev = view.hex.rev.wrapping_add(1);
@@ -132,8 +177,54 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 		app.render();
 	});
 
+	// Cycle column width: 8B -> 16B -> 32B -> 8B.
+	ui.on(r.cols_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_cols = match effective_cols(view.hex_cols) {
+				8 => 16,
+				16 => 32,
+				_ => 8,
+			};
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+		}
+		app.render();
+	});
+
+	// Cycle grouping: 1 -> 2 -> 4 -> 8 -> 1 byte words.
+	ui.on(r.group_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_group = match effective_group(view.hex_group, effective_cols(view.hex_cols)) {
+				1 => 2,
+				2 => 4,
+				4 => 8,
+				_ => 1,
+			};
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+		}
+		app.render();
+	});
+
+	// Toggle Little-Endian ↔ Big-Endian word display.
+	ui.on(r.endian_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_big_endian = !view.hex_big_endian;
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+		}
+		app.render();
+	});
+
+	// Toggle inline hex editing mode (F2).
+	ui.on(r.edit_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
+		toggle_hex_editing(app, id);
+	});
+
 	// Open the Patch Bytes modal pre-populated with bytes at cursor/selection.
-	ui.on(r.patch_btn, EventKind::Click, move |app: &mut Tern, _| {
+	ui.on(r.patch_btn, EventKind::Click, move |app: &mut Tern, ev| {
+		ev.stop();
 		let (ea, hex_input) = app
 			.stage
 			.disasm(id)
@@ -153,6 +244,15 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, state: &mut HexState) {
 	ui.on(r.close_btn, EventKind::Click, move |app: &mut Tern, ev| {
 		ev.stop();
 		super::close_split(app, id);
+	});
+
+	// Keyboard navigation, grouping shortcuts (1/2/4/8), and F2 live hex
+	// editing.
+	ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev| {
+		if on_hex_keydown(app, id, ev) {
+			ev.stop();
+			ev.prevent();
+		}
 	});
 
 	// Auto-fetch previous/next 2048-byte chunk when wheel scrolling reaches the
@@ -190,6 +290,12 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		}
 	}
 
+	let cols = effective_cols(view.hex_cols);
+	let group = effective_group(view.hex_group, cols);
+	let big_endian = view.hex_big_endian;
+	let editing = view.hex_editing;
+	let edit_nibble = view.hex_edit_nibble;
+
 	let patches_hash = hash_patches(&view.drawer.patches);
 	let sig = HexRenderSig {
 		rev: view.hex.rev,
@@ -200,13 +306,24 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 		chunk_ea: view.hex.chunk.ea,
 		chunk_len: view.hex.chunk.bytes.len(),
 		chunk_fo: view.hex.chunk.file_offset,
+		hex_cols: cols as u8,
+		hex_group: group as u8,
+		hex_big_endian: big_endian,
+		hex_editing: editing,
+		hex_edit_nibble: edit_nibble,
 		patches_hash,
 	};
 
 	let Some((
 		mode_btn,
+		cols_btn,
+		group_btn,
+		endian_btn,
+		edit_btn,
 		readout,
 		addr_col_hdr,
+		hex_col_hdr,
+		ascii_col_hdr,
 		only_btn,
 		swap_btn,
 		close_btn,
@@ -215,8 +332,14 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	)) = ui.state::<HexDom>(root).map(|d| {
 		(
 			d.mode_btn,
+			d.cols_btn,
+			d.group_btn,
+			d.endian_btn,
+			d.edit_btn,
 			d.readout,
 			d.addr_col_hdr,
+			d.hex_col_hdr,
+			d.ascii_col_hdr,
 			d.only_btn,
 			d.swap_btn,
 			d.close_btn,
@@ -229,7 +352,8 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	};
 
 	// Keep split-pane header actions synced with block layout.
-	let in_split = block.split_open && block.mode != PrimaryMode::Hex;
+	let in_split = block.split_open
+		&& (block.primary_surface == StageSurface::Hex || block.split_surface == StageSurface::Hex);
 	ui.toggle_class(only_btn, "hidden", !in_split);
 	ui.toggle_class(swap_btn, "hidden", !in_split);
 	ui.toggle_class(close_btn, "hidden", !in_split);
@@ -265,6 +389,18 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 			"false"
 		},
 	);
+
+	ui.set_text(cols_btn, &format!("{cols}B"));
+	ui.set_text(group_btn, &format!("×{group}"));
+	ui.toggle_class(group_btn, "on", group > 1);
+	ui.toggle_class(endian_btn, "hidden", group <= 1);
+	ui.set_text(endian_btn, if big_endian { "BE" } else { "LE" });
+	ui.toggle_class(endian_btn, "on", big_endian);
+	ui.set_attr(endian_btn, "aria-pressed", if big_endian { "true" } else { "false" });
+	ui.toggle_class(edit_btn, "on", editing);
+	ui.set_attr(edit_btn, "aria-pressed", if editing { "true" } else { "false" });
+	ui.toggle_class(root, "is-editing", editing);
+
 	ui.set_text(
 		addr_col_hdr,
 		if view.hex.file_offsets {
@@ -273,12 +409,20 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 			"Address"
 		},
 	);
+	let col_hdr_text = format_hex_col_header(cols, group, big_endian);
+	ui.set_text(hex_col_hdr, &col_hdr_text);
+	if cols != 16 {
+		let ascii_w = (cols as f32) * 8.5 + 16.0;
+		ui.set_style(ascii_col_hdr, InlineStyle::new().with(Property::Width, Length::Px(ascii_w)));
+	} else {
+		ui.set_style(ascii_col_hdr, InlineStyle::new());
+	}
 
 	let readout_text = format_readout(view);
 	ui.set_text(readout, &readout_text);
 
-	// Render 16-byte rows.
-	let cur_row = render_hex_rows(ui, body, view);
+	// Render capped window of hex + ASCII rows.
+	let cur_row = render_hex_rows(ui, body, view, cols, group, big_endian);
 
 	// Gently scroll the active cursor row into view when cursor_ea changed.
 	if view.cursor_ea != prev_cursor_ea
@@ -286,6 +430,205 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut DisasmView, block: &DisasmBlock) {
 	{
 		ui.scroll_into_view_within(row_node, body, ScrollBlock::Nearest);
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard navigation & F2 inline hex nibble editing
+// ---------------------------------------------------------------------------
+
+fn toggle_hex_editing(app: &mut Tern, id: u64) {
+	let (now_editing, focus_node) = if let Some(view) = app.stage.disasm_mut(id) {
+		view.hex_editing = !view.hex_editing;
+		view.hex_edit_nibble = None;
+		view.hex.rev = view.hex.rev.wrapping_add(1);
+		(view.hex_editing, view.hex.root.unwrap_or(view.root))
+	} else {
+		return;
+	};
+	app.ui.focus(focus_node);
+	if now_editing {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			"Hex Edit Mode (F2)",
+			"Type hex digits (0-9, A-F) to patch · Esc to exit",
+		);
+	}
+	app.render();
+}
+
+fn on_hex_keydown(app: &mut Tern, id: u64, ev: &stencil_ui::Event) -> bool {
+	if app
+		.stage
+		.disasm(id)
+		.is_some_and(|v| !matches!(v.modal, ActiveModal::None))
+	{
+		return false;
+	}
+	let Some(key_ev) = ev.as_key() else {
+		return false;
+	};
+	let mods = key_ev.mods;
+	if mods.primary || mods.alt || mods.secondary {
+		return false;
+	}
+
+	let key = key_ev.key.lowercase();
+	let Some((editing, cols, cursor_ea, min_ea, max_ea)) = app.stage.disasm(id).map(|v| {
+		(v.hex_editing, effective_cols(v.hex_cols) as u64, v.cursor_ea, v.meta.min_ea, v.meta.max_ea)
+	}) else {
+		return false;
+	};
+
+	// F2 toggles live hex editing mode.
+	if !mods.shift && key == Key::F(2) {
+		toggle_hex_editing(app, id);
+		return true;
+	}
+
+	// Escape cancels active hex edit mode (otherwise bubbles to nav_back).
+	if key == Key::Escape {
+		if editing {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.hex_editing = false;
+				view.hex_edit_nibble = None;
+				view.hex.rev = view.hex.rev.wrapping_add(1);
+			}
+			app.render();
+			return true;
+		}
+		return false;
+	}
+
+	// Arrow navigation across bytes and rows.
+	let step: Option<i64> = match key {
+		Key::Left => Some(-1),
+		Key::Right => Some(1),
+		Key::Up => Some(-(cols as i64)),
+		Key::Down => Some(cols as i64),
+		_ => None,
+	};
+	if let Some(delta) = step {
+		let next_ea = step_ea(cursor_ea, delta, min_ea, max_ea);
+		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_edit_nibble = None;
+			if mods.shift {
+				let anchor = view
+					.hex
+					.selection
+					.map_or(cursor_ea, |(s, e)| if cursor_ea == s { e } else { s });
+				view.hex.selection = Some((anchor.min(next_ea), anchor.max(next_ea)));
+			} else {
+				view.hex.selection = Some((next_ea, next_ea));
+			}
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+		}
+		super::sync_ea(app, id, next_ea);
+		return true;
+	}
+
+	// Live nibble editing when hex_editing is active.
+	if editing {
+		if key == Key::Backspace {
+			let cleared = app
+				.stage
+				.disasm_mut(id)
+				.is_some_and(|v| v.hex_edit_nibble.take().is_some());
+			if cleared {
+				if let Some(view) = app.stage.disasm_mut(id) {
+					view.hex.rev = view.hex.rev.wrapping_add(1);
+				}
+				app.render();
+			}
+			return true;
+		}
+		if let Key::Char(ch) = key
+			&& let Some(nibble) = ch.to_digit(16).map(|d| d as u8)
+		{
+			handle_hex_nibble(app, id, nibble);
+			return true;
+		}
+		return false;
+	}
+
+	// Grouping hotkeys 1 / 2 / 4 / 8 when not editing.
+	if !mods.shift {
+		let new_group = match key {
+			Key::Char('1') => Some(1u8),
+			Key::Char('2') => Some(2u8),
+			Key::Char('4') => Some(4u8),
+			Key::Char('8') => Some(8u8),
+			_ => None,
+		};
+		if let Some(g) = new_group {
+			if let Some(view) = app.stage.disasm_mut(id) {
+				view.hex_group = g;
+				view.hex.rev = view.hex.rev.wrapping_add(1);
+			}
+			app.render();
+			return true;
+		}
+	}
+
+	false
+}
+
+fn handle_hex_nibble(app: &mut Tern, id: u64, nibble: u8) {
+	let commit = {
+		let Some(view) = app.stage.disasm_mut(id) else {
+			return;
+		};
+		if view.cursor_ea == 0 {
+			return;
+		}
+		if let Some(hi) = view.hex_edit_nibble.take() {
+			let byte = (hi << 4) | (nibble & 0x0f);
+			let ea = view.cursor_ea;
+			// Optimistically update the displayed chunk for instant visual
+			// feedback.
+			if let Some(off) = ea.checked_sub(view.hex.chunk.ea)
+				&& let Ok(idx) = usize::try_from(off)
+				&& let Some(slot) = view.hex.chunk.bytes.get_mut(idx)
+			{
+				*slot = byte;
+			}
+			let next_ea = step_ea(ea, 1, view.meta.min_ea, view.meta.max_ea);
+			view.hex.selection = Some((next_ea, next_ea));
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+			Some((ea, byte, next_ea))
+		} else {
+			view.hex_edit_nibble = Some(nibble & 0x0f);
+			view.hex.rev = view.hex.rev.wrapping_add(1);
+			None
+		}
+	};
+
+	if let Some((ea, byte, next_ea)) = commit {
+		super::submit_op(
+			app,
+			id,
+			DisasmOp::PatchBytes { ea, bytes: vec![byte] },
+			PendingKind::Mutation,
+		);
+		super::sync_ea(app, id, next_ea);
+	} else {
+		app.render();
+	}
+}
+
+fn step_ea(cur: u64, delta: i64, min_ea: u64, max_ea: u64) -> u64 {
+	let mut next = if delta >= 0 {
+		cur.saturating_add(delta as u64)
+	} else {
+		cur.saturating_sub(delta.unsigned_abs())
+	};
+	if min_ea != 0 && next < min_ea {
+		next = min_ea;
+	}
+	if max_ea > 0 && next >= max_ea {
+		next = max_ea.saturating_sub(1);
+	}
+	next
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +736,14 @@ fn slice_static_chunk(view: &DisasmView, req_ea: u64, size: u32) -> Option<Bytes
 // Hex + ASCII row rendering
 // ---------------------------------------------------------------------------
 
-fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option<NodeId> {
+fn render_hex_rows(
+	ui: &mut Ui<Tern>,
+	body: NodeId,
+	view: &DisasmView,
+	cols: usize,
+	group: usize,
+	big_endian: bool,
+) -> Option<NodeId> {
 	ui.clear_children(body);
 
 	let chunk = &view.hex.chunk;
@@ -407,22 +757,55 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 	let patches: HashMap<u64, &PatchedByte> =
 		view.drawer.patches.iter().map(|p| (p.ea, p)).collect();
 
+	let row_stride = cols as u64;
 	let chunk_start = chunk.ea;
 	let chunk_end = chunk_start.saturating_add(chunk.bytes.len() as u64);
-	let first_row_ea = chunk_start & !0xf;
-	let last_row_ea = chunk_end.saturating_sub(1) & !0xf;
+	let avail_first = (chunk_start / row_stride) * row_stride;
+	let avail_last = (chunk_end.saturating_sub(1) / row_stride) * row_stride;
 
 	let id = view.id;
 	let cursor_ea = view.cursor_ea;
 	let sel = view.hex.selection;
 	let bitness = view.meta.bitness;
 	let file_offsets = view.hex.file_offsets;
+	let editing = view.hex_editing;
+	let edit_nibble = view.hex_edit_nibble;
+
+	// Cap mounted rows to MAX_RENDERED_ROWS centered around cursor_ea (when
+	// inside chunk) so Hex View stays silky smooth at 120fps.
+	let total_rows = ((avail_last - avail_first) / row_stride) as usize + 1;
+	let (first_row_ea, last_row_ea) = if total_rows <= MAX_RENDERED_ROWS {
+		(avail_first, avail_last)
+	} else if cursor_ea >= chunk_start && cursor_ea < chunk_end {
+		let cur_row = (cursor_ea / row_stride) * row_stride;
+		let half = (MAX_RENDERED_ROWS / 2) as u64;
+		let max_start = avail_last.saturating_sub((MAX_RENDERED_ROWS as u64 - 1) * row_stride);
+		let start = cur_row
+			.saturating_sub(half * row_stride)
+			.max(avail_first)
+			.min(max_start);
+		let end = start
+			.saturating_add((MAX_RENDERED_ROWS as u64 - 1) * row_stride)
+			.min(avail_last);
+		(start, end)
+	} else {
+		let end = avail_first
+			.saturating_add((MAX_RENDERED_ROWS as u64 - 1) * row_stride)
+			.min(avail_last);
+		(avail_first, end)
+	};
+
+	let mid_col = cols / 2;
+	let ascii_width_override = (cols != 16).then(|| (cols as f32) * 8.5 + 16.0);
+	let tight_byte_style = InlineStyle::new()
+		.with(Property::PaddingLeft, Length::Px(0.0))
+		.with(Property::PaddingRight, Length::Px(0.0));
 
 	let mut cur_row_node = None;
 	let mut row_ea = first_row_ea;
 
 	loop {
-		let row_end = row_ea.saturating_add(BYTES_PER_ROW as u64);
+		let row_end = row_ea.saturating_add(row_stride);
 		let row_has_cur = cursor_ea >= row_ea && cursor_ea < row_end;
 		let addr_label = format_row_label(view, row_ea, file_offsets, bitness);
 
@@ -436,15 +819,96 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 			</div>
 		);
 
+		if let Some(w) = ascii_width_override {
+			ui.set_style(r.ascii_cells, InlineStyle::new().with(Property::Width, Length::Px(w)));
+		}
+
 		if row_has_cur {
 			cur_row_node = Some(r.root);
 		}
 
-		for col in 0..BYTES_PER_ROW {
-			if col == 8 {
+		// Render grouped hex bytes (reversing display order per word for
+		// little-endian when group > 1).
+		for g_start in (0..cols).step_by(group) {
+			if g_start == mid_col && cols >= 8 {
 				ui!(ui, r.hex_cells => <span class="da-hex-gap"/>);
 			}
 
+			let cell_parent = if group > 1 {
+				ui!(ui, r.hex_cells => <span class="da-hex-word"/>).root
+			} else {
+				r.hex_cells
+			};
+
+			for step in 0..group {
+				let offset = if group > 1 && !big_endian {
+					g_start + (group - 1 - step)
+				} else {
+					g_start + step
+				};
+				let byte_ea = row_ea.saturating_add(offset as u64);
+				let byte = if byte_ea >= chunk_start && byte_ea < chunk_end {
+					chunk.bytes.get((byte_ea - chunk_start) as usize).copied()
+				} else {
+					None
+				};
+
+				let Some(b) = byte else {
+					let empty = ui!(ui, cell_parent =>
+						<span class="da-hex-b da-hex-byte is-empty">{"  "}</span>
+					)
+					.root;
+					if group > 1 {
+						ui.set_style(empty, tight_byte_style.clone());
+					}
+					continue;
+				};
+
+				let patch = patches.get(&byte_ea).copied();
+				let is_cur = byte_ea == cursor_ea;
+				let is_sel = sel.is_some_and(|(s, e)| byte_ea >= s && byte_ea <= e);
+				let is_patched = patch.is_some();
+				let is_zero = b == 0;
+				let is_editing_cur = is_cur && editing;
+
+				let hex_text = if is_editing_cur && let Some(hi) = edit_nibble {
+					format!("{hi:x}_")
+				} else {
+					format!("{b:02x}")
+				};
+
+				let h_node = ui!(ui, cell_parent =>
+					<span
+						class="da-hex-b da-hex-byte"
+						class:is-zero={is_zero}
+						class:is-cur={is_cur}
+						class:is-sel={is_sel}
+						class:is-patched={is_patched}
+						class:is-editing={is_editing_cur}
+					>{hex_text}</span>
+				)
+				.root;
+
+				if group > 1 {
+					ui.set_style(h_node, tight_byte_style.clone());
+				}
+
+				if let Some(p) = patch {
+					let tip = format!(
+						"Patched @ {}: 0x{:02x} → 0x{:02x}",
+						view.fmt_ea(byte_ea),
+						p.original,
+						p.patched
+					);
+					ui.set_attr(h_node, "title", tip);
+				}
+
+				bind_byte_click(ui, h_node, id, byte_ea);
+			}
+		}
+
+		// Render ASCII column in ascending address order.
+		for col in 0..cols {
 			let byte_ea = row_ea.saturating_add(col as u64);
 			let byte = if byte_ea >= chunk_start && byte_ea < chunk_end {
 				chunk.bytes.get((byte_ea - chunk_start) as usize).copied()
@@ -453,7 +917,6 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 			};
 
 			let Some(b) = byte else {
-				ui!(ui, r.hex_cells => <span class="da-hex-b da-hex-byte is-empty">{"  "}</span>);
 				ui!(ui, r.ascii_cells => <span class="da-hex-ch is-empty">{" "}</span>);
 				continue;
 			};
@@ -463,25 +926,12 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 			let is_cur = byte_ea == cursor_ea;
 			let is_sel = sel.is_some_and(|(s, e)| byte_ea >= s && byte_ea <= e);
 			let is_patched = patch.is_some();
-			let is_zero = b == 0;
-
-			let hex_text = format!("{b:02x}");
 			let asc_text = if is_print {
 				String::from(b as char)
 			} else {
 				String::from(".")
 			};
 
-			let h_node = ui!(ui, r.hex_cells =>
-				<span
-					class="da-hex-b da-hex-byte"
-					class:is-zero={is_zero}
-					class:is-cur={is_cur}
-					class:is-sel={is_sel}
-					class:is-patched={is_patched}
-				>{hex_text}</span>
-			)
-			.root;
 			let a_node = ui!(ui, r.ascii_cells =>
 				<span
 					class="da-hex-ch"
@@ -490,6 +940,7 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 					class:is-cur={is_cur}
 					class:is-sel={is_sel}
 					class:is-patched={is_patched}
+					class:is-editing={is_cur && editing}
 				>{asc_text}</span>
 			)
 			.root;
@@ -501,11 +952,9 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 					p.original,
 					p.patched
 				);
-				ui.set_attr(h_node, "title", tip.clone());
 				ui.set_attr(a_node, "title", tip);
 			}
 
-			bind_byte_click(ui, h_node, id, byte_ea);
 			bind_byte_click(ui, a_node, id, byte_ea);
 		}
 
@@ -514,7 +963,7 @@ fn render_hex_rows(ui: &mut Ui<Tern>, body: NodeId, view: &DisasmView) -> Option
 		if row_ea >= last_row_ea {
 			break;
 		}
-		match row_ea.checked_add(BYTES_PER_ROW as u64) {
+		match row_ea.checked_add(row_stride) {
 			Some(next) => row_ea = next,
 			None => break,
 		}
@@ -529,14 +978,15 @@ fn bind_byte_click(ui: &mut Ui<Tern>, node: NodeId, id: u64, byte_ea: u64) {
 		let extend = ev.mods.shift;
 		let anchor = app.stage.disasm(id).map_or(0, |v| v.cursor_ea);
 		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_edit_nibble = None;
 			if extend && anchor != 0 {
 				view.hex.selection = Some((anchor.min(byte_ea), anchor.max(byte_ea)));
 			} else {
 				view.hex.selection = Some((byte_ea, byte_ea));
 			}
 			view.hex.rev = view.hex.rev.wrapping_add(1);
-			let root = view.root;
-			app.ui.focus(root);
+			let focus_node = view.hex.root.unwrap_or(view.root);
+			app.ui.focus(focus_node);
 		}
 		if extend {
 			app.render();
@@ -553,6 +1003,7 @@ fn bind_byte_click(ui: &mut Ui<Tern>, node: NodeId, id: u64, byte_ea: u64) {
 		ev.prevent();
 		let mut moved_cursor = false;
 		if let Some(view) = app.stage.disasm_mut(id) {
+			view.hex_edit_nibble = None;
 			let in_sel = view
 				.hex
 				.selection
@@ -562,8 +1013,8 @@ fn bind_byte_click(ui: &mut Ui<Tern>, node: NodeId, id: u64, byte_ea: u64) {
 				view.hex.rev = view.hex.rev.wrapping_add(1);
 				moved_cursor = true;
 			}
-			let root = view.root;
-			app.ui.focus(root);
+			let focus_node = view.hex.root.unwrap_or(view.root);
+			app.ui.focus(focus_node);
 		}
 		if moved_cursor {
 			super::sync_ea(app, id, byte_ea);
@@ -579,6 +1030,46 @@ fn bind_byte_click(ui: &mut Ui<Tern>, node: NodeId, id: u64, byte_ea: u64) {
 // ---------------------------------------------------------------------------
 // Formatting, offset mapping & patch prefill helpers
 // ---------------------------------------------------------------------------
+
+const fn effective_cols(raw: u8) -> usize {
+	match raw {
+		8 => 8,
+		32 => 32,
+		_ => 16,
+	}
+}
+
+const fn effective_group(raw: u8, cols: usize) -> usize {
+	let g = match raw {
+		2 => 2,
+		4 => 4,
+		8 => 8,
+		_ => 1,
+	};
+	if g > cols { cols } else { g }
+}
+
+fn format_hex_col_header(cols: usize, group: usize, big_endian: bool) -> String {
+	let mid = cols / 2;
+	let mut out = String::new();
+	for g_start in (0..cols).step_by(group) {
+		if g_start > 0 {
+			out.push(' ');
+		}
+		if g_start == mid && cols >= 8 {
+			out.push(' ');
+		}
+		for step in 0..group {
+			let off = if group > 1 && !big_endian {
+				g_start + (group - 1 - step)
+			} else {
+				g_start + step
+			};
+			let _ = write!(out, "{off:02x}");
+		}
+	}
+	out
+}
 
 fn selection_strings(view: &DisasmView, fallback_ea: u64) -> (String, String) {
 	let (start, count) = match view.hex.selection {
@@ -633,7 +1124,13 @@ fn format_readout(view: &DisasmView) -> String {
 		view.fmt_ea(ea)
 	};
 
-	if let Some((s, e)) = view.hex.selection
+	if view.hex_editing {
+		if let Some(hi) = view.hex_edit_nibble {
+			let _ = write!(out, "  ·  EDIT [{hi:x}_]");
+		} else {
+			out.push_str("  ·  EDIT");
+		}
+	} else if let Some((s, e)) = view.hex.selection
 		&& e > s
 	{
 		let len = e.saturating_sub(s).saturating_add(1);
