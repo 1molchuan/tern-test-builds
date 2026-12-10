@@ -399,6 +399,11 @@ impl PaintCx<'_> {
 		}
 		let (mut recording, spare) = entry.take_buffers();
 		recording.clear();
+		let layered = scale != self.doc.scale;
+		if layered {
+			let whole = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, size);
+			recording.push_layer(canvas_layer(whole, scale));
+		}
 		paint(&mut PaintCx {
 			scene: &mut recording,
 			node: self.node,
@@ -420,6 +425,9 @@ impl PaintCx<'_> {
 			list: self.list,
 			snap: self.snap - at,
 		});
+		if layered {
+			recording.pop_layer();
+		}
 		let fragment = self.retained.entry(self.node, key, self.frame).store(
 			recording,
 			spare,
@@ -757,6 +765,21 @@ pub struct PaintCounts {
 	pub chunks_reused:   u32,
 }
 
+/// The layer a recording's content goes in when its canvas holds only
+/// `window` of it, or it bakes glyphs and snaps at a `density` other than
+/// the device's (a fragment canvas bakes them at the device scale, a layer
+/// at its raster scale): the recording's space moved by the window's origin
+/// (whole texels), rastered at `density` and copied to the canvas 1:1. Used
+/// by fragment roots' recordings (`Emitter::record`) and
+/// [`PaintCx::retained`].
+fn canvas_layer(window: gfx::Rect, density: f32) -> gfx::Layer {
+	let mut layer = gfx::Layer::new(window);
+	layer.transform = geometry::translate(-window.x, -window.y);
+	layer.raster_scale = Some(density);
+	layer.raster_offset = Some(gfx::Vec2::ZERO);
+	layer
+}
+
 /// A fragment root's recording state ([`Recording::Fragment`]).
 #[derive(Debug)]
 struct Fragmented {
@@ -772,7 +795,8 @@ struct Fragmented {
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
 	version:   u64,
-	/// The device scale `last` was recorded at.
+	/// The density `last` was recorded at: the device scale, or the finer
+	/// raster it landed in (`Emitter::fragment_root`).
 	scale:     f32,
 	/// Something `last` shows changed since it was recorded: a repaint in
 	/// the subtree (`stale_from`), or a change without one (an image it

@@ -21,6 +21,13 @@ const SHRINK_HOLD: f32 = 0.32;
 const MIN_FACTOR: f32 = 1.0 / 16.0;
 /// Highest raster scale relative to the device scale.
 const MAX_FACTOR: f32 = 2.0;
+/// How many texels per parent texel a layer under a perspective rasters at,
+/// unless its stretch asks for more. A perspective resamples its layer at a
+/// sub-texel phase that changes across it: at one texel per pixel the
+/// bilinear filter spreads each glyph stem over three pixels and text looks
+/// soft. At two the filter is half as wide and still reads every texel, so
+/// nothing aliases.
+const PROJECTIVE_SUPERSAMPLE: f32 = 2.0;
 
 /// Largest local→parent scale factor of `m` over the corners of `rect`: the
 /// largest singular value of the projected map's Jacobian (perspective-aware).
@@ -65,18 +72,19 @@ fn projective(m: &Mat4) -> bool {
 	m.x_axis.w != 0.0 || m.y_axis.w != 0.0
 }
 
-/// Texels per local px a layer under `m` rasters at per parent texel, which
-/// the UI's layer raster scales and the planner's layer densities start
-/// from: [`transform_scale`] over `rect`, except 1 under a perspective whose
-/// stretch stays within what a moving raster holds through ([`SHRINK_HOLD`]
-/// down, [`HYSTERESIS`] up). A perspective resamples its layer whatever the
-/// raster's scale; at the parent's, content recorded at the device density (a
-/// pane's fragment canvas and its glyphs) lands on it texel for texel and
-/// resamples once on its way to the screen, not twice.
+/// Texels per local px a layer under `m` rasters at per parent texel.
+///
+/// [`transform_scale`] over `rect`, supersampled under a perspective up to
+/// [`PROJECTIVE_SUPERSAMPLE`]: a layer the perspective shrinks rasters at
+/// twice its stretch, at most that; one it magnifies past that at its
+/// stretch. The UI's layer raster scales and the planner's layer densities
+/// start from it. Within [`MAX_FACTOR`], so the UI's raster scale for a
+/// tilted card and the planner's agree, and the UI records the fragments the
+/// card draws at that density (their glyphs included).
 pub fn raster_stretch(m: &Mat4, rect: &Rect) -> f32 {
 	let k = transform_scale(m, rect);
-	if projective(m) && (-SHRINK_HOLD..=HYSTERESIS).contains(&k.log2()) {
-		1.0
+	if projective(m) {
+		k.max((k * PROJECTIVE_SUPERSAMPLE).min(PROJECTIVE_SUPERSAMPLE))
 	} else {
 		k
 	}

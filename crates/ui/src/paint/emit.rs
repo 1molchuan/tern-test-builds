@@ -998,6 +998,14 @@ impl<'a> Emitter<'a> {
 			self.snap = inner.snap;
 			(inner.origin, inner.space)
 		};
+		// Recorded at the device scale, unless the raster it lands in is finer
+		// (a tilted card's supersample, a magnified layer): recorded at that
+		// one, its glyphs land 1:1 there instead of magnified. Only one at the
+		// device scale is a barrier, which records again on its own (`top`).
+		let density = self.scale.max(self.device);
+		if density != self.device {
+			barrier = None;
+		}
 		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
 		self.outer_ink(node, origin, view, false);
 		let seen = view.map(|v| v - origin);
@@ -1015,7 +1023,7 @@ impl<'a> Emitter<'a> {
 			});
 			state.windowed && state.barrier.is_some()
 		};
-		let (fragment, at) = self.record(plan, push, end, seen, overflow.into_inner());
+		let (fragment, at) = self.record(plan, push, end, seen, overflow.into_inner(), density);
 		if windowed_barrier {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
@@ -1244,7 +1252,7 @@ impl<'a> Emitter<'a> {
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
-				self.record(plan, at, end, seen, None);
+				self.record(plan, at, end, seen, None, self.device);
 			}
 		}
 	}
@@ -1266,9 +1274,11 @@ impl<'a> Emitter<'a> {
 
 	/// The recording of fragment root context `plan.items[push..=end]` (see
 	/// [`Self::fragment_end`]): the last one while it holds, else its
-	/// border-box content and descendants recorded afresh at the device scale
-	/// into a new version. Clips around the root are left to where the
-	/// fragment is referenced; culling inside stops at its border box.
+	/// border-box content and descendants recorded afresh at `density` (device
+	/// px per CSS px its glyphs and snapping are baked at; a recording at
+	/// another one records again) into a new version. Clips around the root
+	/// are left to where the fragment is referenced; culling inside stops at
+	/// its border box.
 	///
 	/// A windowed root ([`crate::retention::Recording::Windowed`]) whose
 	/// shown part `seen` (border-box local, the clips' bounds around it) is
@@ -1283,6 +1293,7 @@ impl<'a> Emitter<'a> {
 		end: usize,
 		seen: Option<gfx::Rect>,
 		overflow: Option<gfx::Rect>,
+		density: f32,
 	) -> (Arc<gfx::Fragment>, Vec2) {
 		let (Item::Push { node, geo, .. }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
@@ -1294,14 +1305,16 @@ impl<'a> Emitter<'a> {
 		// What a recording of the whole subtree covers: the border box and
 		// the ink its subtree paints past it, so a fragment draws what the
 		// subtree painted inline would.
-		let overflow = overflow.unwrap_or_else(|| overflow_window(self.doc, node, self.device));
+		let overflow = overflow
+			.filter(|_| density == self.device)
+			.unwrap_or_else(|| overflow_window(self.doc, node, density));
 		let (seen, covered) = {
 			let fragments = self.doc.paint.fragments.borrow();
 			let state = &fragments[&node];
 			// A requested recording inside a kept recording shows the same
 			// part the enclosing recording references.
 			let seen = state.windowed.then(|| seen.or(state.seen)).flatten();
-			let covered = state.scale == self.device
+			let covered = state.scale == density
 				&& seen
 					.zip(state.window)
 					.is_some_and(|(view, window)| within(&view, &window));
@@ -1322,7 +1335,7 @@ impl<'a> Emitter<'a> {
 				.get_mut(&node)
 				.expect("fragment roots keep their state");
 			state.used = self.frame;
-			let same_scale = state.scale == self.device;
+			let same_scale = state.scale == density;
 			let current = !state.stale && same_scale;
 			// The window the last recording holds, while it covers what must
 			// show; a recording of the whole subtree covers it there, while
@@ -1368,9 +1381,9 @@ impl<'a> Emitter<'a> {
 					let m = Vec2::new(w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN));
 					let grown =
 						gfx::Rect::from_origin_size(w.origin() - m, w.size() + Size::from(m) * 2.0);
-					on_grid(grown.intersect(&ink), self.device)
+					on_grid(grown.intersect(&ink), density)
 				} else {
-					on_grid(w, self.device)
+					on_grid(w, density)
 				}
 			})
 		});
@@ -1412,20 +1425,14 @@ impl<'a> Emitter<'a> {
 		self.start = self.clips.active.len();
 		self.base = outer.clip;
 		self.synced = Some(outer.clip);
-		self.scale = self.device;
+		self.scale = density;
 		self.offset = Vec2::ZERO;
 		let bound = window.outset(self.slack());
 		self.bound = Some((bound, inner.space, self.clips.layers.len()));
 		self.view = self.cull.then_some((bound, inner.space));
-		// The canvas holds the window: border-box space moves by its origin
-		// (whole device px, so the layer copies its texels 1:1).
-		let shifted = window.x != 0.0 || window.y != 0.0;
-		if shifted {
-			let mut layer = gfx::Layer::new(window);
-			layer.transform = geometry::translate(-window.x, -window.y);
-			layer.raster_scale = Some(self.device);
-			layer.raster_offset = Some(Vec2::splat(0.0));
-			self.scene.push_layer(layer);
+		let layered = window.x != 0.0 || window.y != 0.0 || density != self.device;
+		if layered {
+			self.scene.push_layer(super::canvas_layer(window, density));
 		}
 		self.sync(plan, inner.clip);
 		self.snap = inner.snap;
@@ -1436,7 +1443,7 @@ impl<'a> Emitter<'a> {
 		self.items(plan, push + 2..end, None, None);
 		// Pops the recording's clips, as the end of a layer.
 		self.sync(plan, self.base);
-		if shifted {
+		if layered {
 			self.scene.pop_layer();
 		}
 		self.resume();
@@ -1458,7 +1465,7 @@ impl<'a> Emitter<'a> {
 			state.last = Some(Arc::clone(&fragment));
 			state.spare = spare;
 			state.version = version;
-			state.scale = self.device;
+			state.scale = density;
 			state.stale = false;
 			state.images = images;
 			state.window = recorded_window;
@@ -1514,7 +1521,7 @@ impl<'a> Emitter<'a> {
 			}
 		})?;
 		self.top();
-		Ok(self.record(plan, push, end, None, None).0)
+		Ok(self.record(plan, push, end, None, None, self.device).0)
 	}
 
 	/// Paints what of fragment root `node` (box at `origin`) lies outside its

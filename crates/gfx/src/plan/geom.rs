@@ -297,9 +297,13 @@ pub(super) fn identity_filter(filter: &Filter, scale: f32) -> bool {
 	}
 }
 
-/// How much a raster seen at `density` texels per parent pixel is halved
-/// before compositing: a power of two bringing it to at most [`MAX_DENSITY`].
-pub(super) fn minify_factor(density: f32) -> f32 {
+/// How much a raster of `scale` texels per local px is halved before it
+/// composites through `m` (local px of `src` → parent px) into a surface of
+/// `parent` texels per px: a power of two bringing its density to at most
+/// [`MAX_DENSITY`] times what [`raster_stretch`] asks for there, so a tilted
+/// layer keeps its supersample.
+pub(super) fn minify_factor(scale: f32, parent: f32, m: &Mat4, src: &Rect) -> f32 {
+	let density = scale / (parent * raster_stretch(m, src));
 	let mut f = 1.0_f32;
 	while density.is_finite() && density / f > MAX_DENSITY && f < 65536.0 {
 		f *= 2.0;

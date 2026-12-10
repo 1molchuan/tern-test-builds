@@ -20,7 +20,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat
-- PiP cards turn to face their pane again and lean toward the pointer when you hover them, with sharper text than before
+- PiP cards turn to face their pane again and lean toward the pointer when you hover them, their text as sharp as a flat card's
 
 #### omp & agent chats
 

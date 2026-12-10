@@ -102,7 +102,7 @@ impl Canvas {
 		}
 		// Minified far below 1 texel per pixel: box-filter down so bilinear
 		// compositing does not alias.
-		let factor = minify_factor(scale / (parent.scale * transform_scale(&m, &need_src)));
+		let factor = minify_factor(scale, parent.scale, &m, &need_src);
 		let frame = sh.frame;
 		// A see-through layer's raster depends on its ancestors' content (the
 		// backdrops inside read it), so it is never cached.
@@ -646,7 +646,7 @@ impl Canvas {
 		let placed = Mat4::from_translation(rect.origin().extend(0.0))
 			* Mat4::from_scale(Vec3::new(sx, sy, 1.0));
 		let m = snap_transform(&placed, Vec2::splat(0.0), rs, surf);
-		let factor = minify_factor(rs / (surf.scale * transform_scale(&m, &src)));
+		let factor = minify_factor(rs, surf.scale, &m, &src);
 		let canvas = Tex::Fragment(fragment.id);
 		let frame = sh.frame;
 		let key = mix(mix(fragment.id.get(), f.generation), hash_of(&(factor, rs)));
@@ -821,7 +821,7 @@ impl Canvas {
 		let src = Rect::from_origin_size(origin, Size::new(px[0] as f32, px[1] as f32) / rs);
 		let placed = *to_parent * Mat4::from_translation(rect.origin().extend(0.0));
 		let m = snap_transform(&placed, Vec2::splat(0.0), rs, parent);
-		if minify_factor(rs / (parent.scale * transform_scale(&m, &src))) > 1.0 {
+		if minify_factor(rs, parent.scale, &m, &src) > 1.0 {
 			return false;
 		}
 		*cursor = end;
