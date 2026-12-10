@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 - **Edit a prompt in agent chats**: the pencil under one of your messages, or Esc Esc with an empty composer (also `/rewind`), takes the chat back to just before it with its text in the composer to change and send again; earlier messages in Claude and Codex chats, the first message in any agent's
 - Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
 - Hover the change count beside Working or Worked to see affected files; click it to review just the edits recorded in that run
-- Links to files and folders in a chat wear the file's icon, as in Files; hover one to preview it instead of seeing its address: an image's picture, any other file's first lines (or those around the line it links to). A picture beside Working or Worked previews larger too
+- Links to files and folders in a chat wear the file's icon, as in Files; hover one to preview it instead of seeing its address: an image's picture, any other file's first lines (or those around the line it links to). A path written short (`view/peek.rs`) leads to the file the chat named in full. A picture beside Working or Worked previews larger too
 
 #### Files & viewer
 

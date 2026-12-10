@@ -10,6 +10,12 @@
 //! those around its line, read through the host ([`Output::ReadFile`], at
 //! most [`HEAD_BYTES`]; [`head`]).
 //!
+//! A partial path the host does not find (`view/peek.rs`, written short
+//! for a path the agent read in full) leads to the path in the history that
+//! it ends: the last link in the document naming one, else a path the host
+//! found for another link ([`alias`]). The link then opens, previews and
+//! wears the icon of that file, as if written in full.
+//!
 //! Links reach the view that holds them as they are drawn: the `href` spans
 //! [`crate::text`] draws and the links of `md` chunks are noted in their
 //! document ([`note`], [`note_links`]), and each view takes its own after
@@ -21,8 +27,10 @@
 
 use std::{borrow::Cow, rc::Rc};
 
+use serde_json::Value;
 use stencil_hash::HashMap;
 use stencil_icons::Entry;
+use stencil_term::Document;
 use stencil_tern_icons::Icon;
 use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
@@ -166,6 +174,9 @@ pub(crate) struct Files {
 	answered: bool,
 	/// The texts read for previews, by path, the newest last.
 	heads:    Vec<(String, Head)>,
+	/// The paths the document's links name, in its order, and the node
+	/// count they were read at ([`alias`]).
+	known:    Option<(usize, Vec<String>)>,
 }
 
 /// A preview's text ([`head`]).
@@ -192,6 +203,7 @@ impl Files {
 /// Asks about the links noted in this view since the last sweep and gives
 /// those whose answers came their icon; true when the DOM changed.
 pub(crate) fn sweep<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
 	let mut changed = false;
 	// Looked at before it is taken: taking it marks the document changed.
 	if cx.ui.ext_ref::<Noted>().is_some_and(|n| !n.0.is_empty()) {
@@ -206,7 +218,9 @@ pub(crate) fn sweep<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				.inclusive_ancestors(el)
 				.any(|a| cx.st.regions.contains(&a))
 			{
-				changed |= link(cx.ui, cx.st, el);
+				if let Some((path, _)) = href(cx.ui, el).and_then(|href| target(&href)) {
+					changed |= resolve(cx.ui, cx.st, doc, el, path);
+				}
 			} else if cx.ui.is_attached(el) {
 				// Another view's: its own sweep takes it.
 				others.push(el);
@@ -216,40 +230,152 @@ pub(crate) fn sweep<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			cx.ui.ext::<Noted>().0.extend(others);
 		}
 	}
-	let files = &mut cx.st.resources.files;
-	if std::mem::take(&mut files.answered) {
-		for (el, path) in std::mem::take(&mut files.waiting) {
-			if !cx.ui.contains(el) {
-				continue;
-			}
-			match files.kinds.get(&path) {
-				Some(Some(kind)) => changed |= decorate(cx.ui, el, &path, *kind),
-				Some(None) => files.waiting.push((el, path)),
-				None => {},
+	if std::mem::take(&mut cx.st.resources.files.answered) {
+		for (el, path) in std::mem::take(&mut cx.st.resources.files.waiting) {
+			if cx.ui.contains(el) {
+				changed |= resolve(cx.ui, cx.st, doc, el, path);
 			}
 		}
 	}
 	changed
 }
 
-/// Gives link `el` the icon of what its target is, asking the host when
-/// that is not known yet; true when it drew one.
-fn link<A: 'static>(ui: &mut Ui<A>, st: &mut State, el: NodeId) -> bool {
-	let Some((path, _)) = href(ui, el).and_then(|href| target(&href)) else {
-		return false;
+/// Gives link `el` the icon of what `path` is: at once when the host
+/// answered, else once it does (asked the first time). A partial path the
+/// host does not find is looked up in the history ([`alias`]), and the link
+/// leads to the path found there. True when it drew an icon.
+fn resolve<A: 'static>(
+	ui: &mut Ui<A>,
+	st: &mut State,
+	doc: &Document,
+	el: NodeId,
+	path: String,
+) -> bool {
+	let kind = if let Some(kind) = st.resources.files.kinds.get(&path) {
+		*kind
+	} else {
+		let id = st.stat_file(&path);
+		let files = &mut st.resources.files;
+		files.stats.insert(id, path.clone());
+		files.kinds.insert(path.clone(), None);
+		None
 	};
-	match st.resources.files.kinds.get(&path) {
-		Some(Some(kind)) => return decorate(ui, el, &path, *kind),
-		Some(None) => {},
+	match kind {
 		None => {
-			let id = st.stat_file(&path);
-			let files = &mut st.resources.files;
-			files.stats.insert(id, path.clone());
-			files.kinds.insert(path.clone(), None);
+			st.resources.files.waiting.push((el, path));
+			false
 		},
+		// A longer path each time: the lookup ends.
+		Some(FileKind::Missing) => alias(&mut st.resources.files, doc, &path)
+			.is_some_and(|found| resolve(ui, st, doc, el, found)),
+		Some(kind) => decorate(ui, el, &path, kind),
 	}
-	st.resources.files.waiting.push((el, path));
-	false
+}
+
+/// Whether `path` (a [`target`]) may be the end of a longer one: relative,
+/// not to the working directory on purpose (`./`, `../`), a folder in it.
+fn partial(path: &str) -> bool {
+	!path.starts_with(['/', '\\', '~'])
+		&& !path.starts_with("./")
+		&& !path.starts_with("../")
+		&& !path.starts_with("file:")
+		&& !path
+			.get(1..3)
+			.is_some_and(|drive| drive == ":\\" || drive == ":/")
+		&& path.contains(['/', '\\'])
+}
+
+/// Whether `full` ends in path `part` at a separator.
+fn ends_in(full: &str, part: &str) -> bool {
+	full.len() > part.len()
+		&& full.ends_with(part)
+		&& full[..full.len() - part.len()].ends_with(['/', '\\'])
+}
+
+/// The path that partial path `path` ([`partial`]) is the end of, as the
+/// history names it: the last link in the document whose path ends in it,
+/// else a path the host found for another link. `None` when none does.
+fn alias(files: &mut Files, doc: &Document, path: &str) -> Option<String> {
+	if !partial(path) {
+		return None;
+	}
+	// Read again only as nodes come: a reply streaming in names no new link
+	// of a node's own.
+	if files
+		.known
+		.as_ref()
+		.is_none_or(|(len, _)| *len != doc.len())
+	{
+		files.known = Some((doc.len(), named(doc)));
+	}
+	let known = files
+		.known
+		.as_ref()
+		.map_or(&[][..], |(_, paths)| paths.as_slice());
+	let ends = |candidate: &&String| ends_in(&readable(candidate), path);
+	known.iter().rev().find(ends).cloned().or_else(|| {
+		files
+			.kinds
+			.iter()
+			.filter(|(_, kind)| matches!(kind, Some(FileKind::File | FileKind::Dir)))
+			.map(|(candidate, _)| candidate)
+			.find(ends)
+			.cloned()
+	})
+}
+
+/// The paths the links of `doc`'s nodes name (any `href` or `path` in their
+/// props), as [`target`]s, in document order.
+fn named(doc: &Document) -> Vec<String> {
+	/// Gathers the paths of prop `key`'s `value` and of what it holds.
+	fn gather(key: &str, value: &Value, out: &mut Vec<String>) {
+		match value {
+			Value::String(href) if key == "href" || key == "path" => {
+				out.extend(target(href).map(|(path, _)| path));
+			},
+			Value::Object(map) => map.iter().for_each(|(key, value)| gather(key, value, out)),
+			Value::Array(items) => items.iter().for_each(|item| gather(key, item, out)),
+			_ => {},
+		}
+	}
+	let mut out = Vec::new();
+	let mut stack = vec![doc.root()];
+	while let Some(node) = stack.pop() {
+		for (key, value) in node.props() {
+			gather(key, value, &mut out);
+		}
+		stack.extend(node.children().iter().rev().filter_map(|id| doc.get(id)));
+	}
+	out
+}
+
+/// `path` (a [`target`]) as a link's target: a bare path's `%` and `#`
+/// escaped, as [`target`] reads them back.
+fn href_of(path: &str) -> Cow<'_, str> {
+	if path.starts_with("file:") || !path.contains(['%', '#']) {
+		return Cow::Borrowed(path);
+	}
+	Cow::Owned(path.replace('%', "%25").replace('#', "%23"))
+}
+
+/// Points link `el` at `path`, its `#L12` position kept, when it led to
+/// another (a partial path found in the history, [`alias`]).
+fn retarget<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str) {
+	let Some(href) = href(ui, el).map(Cow::into_owned) else {
+		return;
+	};
+	if target(&href).is_some_and(|(own, _)| own == path) {
+		return;
+	}
+	let fragment = href.find('#').map_or("", |at| &href[at..]);
+	let to = format!("{}{fragment}", href_of(path));
+	if ui.node(el).tag() == Some(Tag::A) {
+		ui.set_attr(el, "title", to.clone());
+		ui.set_attr(el, "href", to);
+	} else {
+		ui.set_attr(el, "title", crate::text::link_title(&to));
+		ui.set_attr(el, "data-href", to);
+	}
 }
 
 /// Puts the icon of what `path` is ([`icon`]) first in link `el`, once;
@@ -258,6 +384,7 @@ fn decorate<A: 'static>(ui: &mut Ui<A>, el: NodeId, path: &str, kind: FileKind) 
 	let Some(glyph) = icon(path, kind) else {
 		return false;
 	};
+	retarget(ui, el, path);
 	let first = ui.children(el).first().copied();
 	if first.is_some_and(|c| ui.has_class(c, "sf-file-ic")) {
 		return false;
@@ -342,6 +469,19 @@ mod tests {
 		assert_eq!(target("mailto:me@x.dev"), None);
 		assert_eq!(target("#usage"), None);
 		assert_eq!(target("a.rs#L0"), Some(("a.rs".into(), None)));
+	}
+
+	#[test]
+	fn a_partial_path_ends_a_longer_one_at_a_separator() {
+		assert!(partial("view/peek.rs"));
+		assert!(!partial("peek.rs"), "a bare name");
+		assert!(!partial("./view/peek.rs"));
+		assert!(!partial("/work/view/peek.rs"));
+		assert!(!partial(r"C:\view\peek.rs"));
+		assert!(!partial("file:///view/peek.rs"));
+		assert!(ends_in("/work/crates/x/src/view/peek.rs", "view/peek.rs"));
+		assert!(!ends_in("/work/crates/x/src/preview/peek.rs", "view/peek.rs"));
+		assert!(!ends_in("view/peek.rs", "view/peek.rs"), "itself");
 	}
 
 	#[test]

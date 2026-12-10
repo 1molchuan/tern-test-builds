@@ -12498,6 +12498,37 @@ fn links_to_files_and_folders_the_host_finds_wear_their_icon() {
 }
 
 #[test]
+fn a_partial_path_leads_to_the_file_the_history_names() {
+	let full = "file:///work/x/crates/x/src/view/peek.rs";
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "t", "k": "text", "p": {"spans": [
+			{"t": "Read "},
+			{"t": "crates/x/src/view/peek.rs", "s": "path", "href": full},
+		]}}),
+		json!({"id": "a", "k": "md", "p": {"text": "It is drawn in `view/peek.rs:5`."}}),
+	]);
+	for (id, path) in stats(&mut pane) {
+		let kind = if path == full {
+			stencil_surface::FileKind::File
+		} else {
+			assert_eq!(path, "view/peek.rs");
+			stencil_surface::FileKind::Missing
+		};
+		pane.view.file_stat(id, kind);
+	}
+	pane.sync();
+	let short = link_text(&pane, "view/peek.rs:5");
+	assert_eq!(icon_of(&pane, short), Some("file"), "the icon of the file it ends");
+	assert_eq!(
+		attr(&pane, short, "data-href").as_deref(),
+		Some(format!("{full}#L5").as_str()),
+		"it leads there, at its line"
+	);
+	assert!(stats(&mut pane).is_empty(), "the path found was known");
+}
+
+#[test]
 fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
 	let mut pane = Pane::new();
 	pane.main(&[
