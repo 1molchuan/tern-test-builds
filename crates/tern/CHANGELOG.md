@@ -17,13 +17,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Tern installs its own updates and omp, ovnfs and ABKit builds only when Stencil signed them, and says why it refuses any other; on Windows and Linux an update downloads the whole package again
-
-### Fixed
-
-#### omp & agent chats
-
-- An omp Tern keeps up to date no longer stays on a release the build service withdrew: the next update check puts back the current one, even though the withdrawn one carried a higher version number
+- Tern installs its own updates and omp, ovnfs and ABKit builds only when Stencil signed them
 
 #### iOS & Android
 
