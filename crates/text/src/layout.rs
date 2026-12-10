@@ -1394,18 +1394,27 @@ impl Prepared {
 		let mut cluster_fonts: Vec<u32> = Vec::new();
 		let mut upright_clusters: Vec<bool> = Vec::new();
 		let mut shaped: Vec<ShapedGlyph> = Vec::new();
-		for (index, item) in items.iter().enumerate() {
+		let mut items = items.iter().enumerate().peekable();
+		while let Some((index, item)) = items.next() {
 			let InlineItem::Text { style, .. } = item else {
 				continue;
 			};
-			let range = item_clusters[index].clone();
+			// A text-node boundary (such as an editor's caret) does not interrupt
+			// kerning or ligatures. Boxes, inline edges and style changes do.
+			let info = self.items[index];
+			let mut range = item_clusters[index].clone();
+			while let Some((next, _)) = items.next_if(|&(next, item)| {
+				matches!(item, InlineItem::Text { style: other, .. } if other == style)
+					&& self.items[next].axes == info.axes
+			}) {
+				range.end = item_clusters[next].end;
+			}
 			fonts.resolve_chain(style, &mut chain);
 			cluster_fonts.clear();
 			cluster_fonts.reserve(range.len());
 			// Runs of clusters share a face: intern its instance once per run.
 			let mut last: Option<(Resolved, u32)> = None;
 			let mode = self.writing_mode;
-			let info = self.items[index];
 			let vertical = mode.is_vertical();
 			if vertical {
 				upright_clusters.clear();
@@ -1473,10 +1482,6 @@ impl Prepared {
 				let baseline_shift = metrics.as_ref().map_or(-info.axes.raise, |metrics| {
 					glyph_baseline(info.axes, mode, upright, metrics)
 				});
-				let run = self.runs.len() as u32;
-				self
-					.runs
-					.push(Run { end, font, above, below, upright, baseline_shift });
 				let base = self.clusters[k].start;
 				let run_end = self.clusters[end - 1].end;
 				shaped.clear();
@@ -1497,17 +1502,25 @@ impl Prepared {
 				} else {
 					self.distribute_rtl(&shaped, k..end, base, run_end);
 				}
-				for cluster in &mut self.clusters[k..end] {
-					cluster.run = run;
-					cluster.width += style.letter_spacing;
-					if style.word_spacing != 0.0
-						&& text[cluster.start as usize..]
-							.chars()
-							.next()
-							.is_some_and(word_separator)
-					{
-						cluster.width += style.word_spacing;
+				// Paint and hit testing still address each item's own span and bytes.
+				let mut start = k;
+				while start < end {
+					let stop = item_clusters[self.clusters[start].item as usize].end.min(end);
+					let run = self.runs.len() as u32;
+					self.runs.push(Run { end: stop, font, above, below, upright, baseline_shift });
+					for cluster in &mut self.clusters[start..stop] {
+						cluster.run = run;
+						cluster.width += style.letter_spacing;
+						if style.word_spacing != 0.0
+							&& text[cluster.start as usize..]
+								.chars()
+								.next()
+								.is_some_and(word_separator)
+						{
+							cluster.width += style.word_spacing;
+						}
 					}
+					start = stop;
 				}
 				k = end;
 			}

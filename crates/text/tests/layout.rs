@@ -1071,6 +1071,27 @@ fn font_kerning_changes_latin_pair_advances_in_a_warm_shape_cache() {
 }
 
 #[test]
+fn a_span_boundary_in_a_kerned_word_preserves_wrap_and_caret_positions() {
+	let mut fonts = fonts();
+	let style = sans(14.0);
+	let para = ParagraphStyle::default();
+	let value = "end result and more focused.";
+	let whole = layout(&mut fonts, &text(value, &style), None, &para);
+	let width = whole.lines[0].width + 0.02;
+	for split in ["end resul".len(), "end result".len()] {
+		let mut items = text(&value[..split], &style);
+		items.push(InlineItem::Text { text: value[split..].into(), style: style.clone(), span: 8 });
+		let divided = layout(&mut fonts, &items, Some(width), &para);
+		assert_eq!(divided.lines.len(), 1);
+		assert_eq!(divided.lines[0].width, whole.lines[0].width);
+		for offset in 0..=value.len() {
+			let (span, local) = if offset < split { (7, offset) } else { (8, offset - split) };
+			assert_eq!(divided.caret(span, local), whole.caret(7, offset));
+		}
+	}
+}
+
+#[test]
 fn letter_spacing_disables_contextual_ligatures() {
 	let mut fonts = fonts();
 	let para = ParagraphStyle::default();
