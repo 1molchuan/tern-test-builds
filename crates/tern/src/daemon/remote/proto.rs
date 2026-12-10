@@ -529,9 +529,6 @@ impl From<Build> for crate::update::Offer {
 			// the build the service runs: no patch.
 			patch:         None,
 			patch_pending: false,
-			// The window checked it is Stencil's before naming it
-			// (`update::newest`).
-			seal:          None,
 		}
 	}
 }

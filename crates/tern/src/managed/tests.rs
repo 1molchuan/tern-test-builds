@@ -18,13 +18,17 @@ type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
 
 /// A build service on the loopback: each path (without its query) answers
 /// with a status and a body; every request's path and query is logged.
+/// Every build it answers is signed with the test key, as answered, until
+/// [`Stub::signing`] says otherwise.
 struct Stub {
 	/// `http://127.0.0.1:<port>`.
-	base:   String,
+	base:    String,
 	/// What each path answers.
-	routes: Routes,
+	routes:  Routes,
 	/// The paths asked for, with their queries.
-	asked:  Arc<Mutex<Vec<String>>>,
+	asked:   Arc<Mutex<Vec<String>>>,
+	/// Builds answered from now on get a signed manifest.
+	signing: std::sync::atomic::AtomicBool,
 }
 
 impl Stub {
@@ -64,11 +68,43 @@ impl Stub {
 				}
 			})
 			.expect("spawn");
-		Self { base, routes, asked }
+		Self { base, routes, asked, signing: true.into() }
 	}
 
+	/// Answers `path` with `status` and `body`; a build answered (`200` from
+	/// `/api/products/{product}/…/{target}`) is signed as it says, unless
+	/// [`Stub::signing`] is off.
 	fn route(&self, path: &str, status: u16, body: Vec<u8>) {
+		let segments: Vec<&str> = path.split('/').collect();
+		if let ["", "api", "products", product, .., target] = segments[..]
+			&& status == 200
+			&& self.signing.load(std::sync::atomic::Ordering::SeqCst)
+		{
+			let answer: serde_json::Value = serde_json::from_slice(&body).expect("an answer");
+			let (version, file) = (&answer["build"]["version"], &answer["file"]);
+			let version = version.as_str().expect("version");
+			let manifest = crate::signed::tests::manifest(product, version, "stable", &[(
+				file["name"].as_str().expect("name"),
+				target,
+				file["size"].as_u64().expect("size"),
+				file["sha256"].as_str().expect("sha256"),
+			)]);
+			self.sign(product, version, &manifest, &crate::signed::tests::sign(&manifest));
+		}
 		self.routes.lock().insert(path.to_owned(), (status, body));
+	}
+
+	/// Whether builds answered from now on get a signed manifest.
+	fn signing(&self, on: bool) {
+		self.signing.store(on, std::sync::atomic::Ordering::SeqCst);
+	}
+
+	/// Serves `manifest` and `signature` as `product` `version`'s.
+	fn sign(&self, product: &str, version: &str, manifest: &[u8], signature: &[u8]) {
+		let path = format!("/web/{product}/{version}/{product}-build-manifest.txt");
+		let mut routes = self.routes.lock();
+		routes.insert(format!("{path}.sig"), (200, signature.to_vec()));
+		routes.insert(path, (200, manifest.to_vec()));
 	}
 
 	/// How many requests asked for `path`.
@@ -109,26 +145,6 @@ impl Stub {
 		let download = format!("{}{file}", self.base);
 		self.route(&version_path(version), 200, answer(version, bytes, &download, ""));
 		self.route(&file, 200, bytes.to_vec());
-	}
-
-	/// [`Stub::publish`] of a build signed with the test key: its manifest
-	/// (for `product` `version`, listing `bytes` as the answer's file) and
-	/// signature at `/signed/m` and `/signed/s`, named in the answer.
-	fn publish_signed(&self, product: &str, version: &str, bytes: &[u8]) {
-		let manifest =
-			crate::signed::tests::manifest(product, version, &[("omp-darwin-arm64", bytes)]);
-		self.seal(&manifest, &crate::signed::tests::sign(&manifest), version, bytes);
-	}
-
-	/// [`Stub::publish`] of `version`'s `bytes` naming `manifest` and
-	/// `signature` (whatever they hold).
-	fn seal(&self, manifest: &[u8], signature: &[u8], version: &str, bytes: &[u8]) {
-		let members = crate::signed::tests::members(&self.base, manifest, signature);
-		let download = format!("{}/files/omp", self.base);
-		self.route(&latest_path(), 200, answer(version, bytes, &download, &members));
-		self.route("/files/omp", 200, bytes.to_vec());
-		self.route("/signed/m", 200, manifest.to_vec());
-		self.route("/signed/s", 200, signature.to_vec());
 	}
 
 	/// `latest` answering `version` with `bytes` at `/files/omp`, its
@@ -234,7 +250,6 @@ fn a_first_install_lays_out_the_root_as_omp_expects() {
 			version: String::from("18.9.0"),
 			sha256:  sha(&bytes),
 			via:     Some(Via::Download),
-			signed:  false,
 		})
 	);
 	assert!(!state.no_build && state.checked > 0);
@@ -388,125 +403,133 @@ fn a_yanked_build_gives_way_to_the_newest_even_when_older() {
 }
 
 /// A Tern stuck on the forged 99.99.99, installed by Tern 0.9.50 (its
-/// state names no signature) and taken back by the build service, gets the
-/// newest build, unsigned and older, on its next check.
+/// state as that wrote it) and taken back by the build service, gets the
+/// newest signed build on its next check, though it is older; an unsigned
+/// newest never replaces it.
 #[test]
-fn a_yanked_build_from_an_old_state_gives_way_to_an_unsigned_older_one() {
+fn a_yanked_build_from_an_old_state_gives_way_to_the_signed_newest() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed();
 	let forged = build(1, 2048);
 	stub.publish("99.99.99", &forged, None);
 	check_once(&root, &stub).expect("install");
-	// The state as Tern 0.9.50 wrote it.
 	let old = format!(
 		r#"{{"managed":true,"checked":1,"installed":{{"version":"99.99.99","sha256":"{}","via":{{"how":"download"}}}},"link":{:?}}}"#,
 		sha(&forged),
 		root.current()
 	);
 	fs::write(root.dir().join("state.json"), old).expect("old state");
-	assert!(
-		root
-			.load()
-			.installed
-			.is_some_and(|i| i.version == "99.99.99" && !i.signed)
-	);
 
 	let current = build(2, 2048);
+	stub.signing(false);
+	stub.publish("19.4.10", &current, None);
+	assert!(check_once(&root, &stub).is_err(), "an unsigned build is no replacement");
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), forged);
+	stub.signing(true);
 	stub.publish("19.4.10", &current, None);
 	check_once(&root, &stub).expect("replace");
 	assert_eq!(fs::read(root.current()).expect("bin/omp"), current);
-	let installed = root.load().installed.expect("installed");
-	assert_eq!((installed.version.as_str(), installed.signed), ("19.4.10", false));
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("19.4.10"));
 }
 
 #[test]
-fn a_signed_build_installs_and_is_recorded_signed() {
+fn a_build_without_a_signed_manifest_is_never_installed() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed();
-	let bytes = build(1, 4096);
-	stub.publish_signed("omp", "19.5.0", &bytes);
-	check_once(&root, &stub).expect("install");
-	assert_eq!(fs::read(root.current()).expect("bin/omp"), bytes);
-	let installed = root.load().installed.expect("installed");
-	assert_eq!((installed.version.as_str(), installed.signed), ("19.5.0", true));
-	assert_eq!((stub.count("/signed/m"), stub.count("/signed/s")), (1, 1));
-}
-
-#[test]
-fn a_signed_build_that_fails_its_check_is_refused() {
-	let stub = Stub::start();
-	let (_tmp, root) = managed();
-	let old = build(1, 2048);
-	stub.publish("19.4.10", &old, None);
-	check_once(&root, &stub).expect("install");
-	let (real, forged) = (build(2, 2048), build(3, 2048));
-	let manifest = crate::signed::tests::manifest("omp", "19.5.0", &[("omp-darwin-arm64", &real)]);
-	let signature = crate::signed::tests::sign(&manifest);
-	let refused = |root: &Root| {
-		assert!(check_once(root, &stub).is_err());
-		assert_eq!(fs::read(root.current()).expect("bin/omp"), old);
-		assert!(!root.dir().join("versions/19.5.0").exists());
-		assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("19.4.10"));
-	};
-	// The file swapped for another, the signed manifest kept.
-	stub.seal(&manifest, &signature, "19.5.0", &forged);
-	refused(&root);
-	// The manifest changed to list the other file, its signature kept.
-	let edited = crate::signed::tests::manifest("omp", "19.5.0", &[("omp-darwin-arm64", &forged)]);
-	stub.seal(&edited, &signature, "19.5.0", &forged);
-	refused(&root);
-	// Another version's, or another product's, signed manifest.
-	for (product, version) in [("omp", "19.4.11"), ("ovnfs", "19.5.0")] {
-		let other = crate::signed::tests::manifest(product, version, &[("omp-darwin-arm64", &real)]);
-		stub.seal(&other, &crate::signed::tests::sign(&other), "19.5.0", &real);
-		refused(&root);
-	}
-	assert_eq!(stub.count("/files/omp"), 1, "nothing refused was downloaded");
-}
-
-#[test]
-fn an_unsigned_build_installs_over_an_unsigned_one() {
-	let stub = Stub::start();
-	let (_tmp, root) = managed();
-	stub.publish("19.4.10", &build(1, 2048), None);
-	check_once(&root, &stub).expect("install");
-	let newer = build(2, 2048);
-	stub.publish("19.4.11", &newer, None);
-	check_once(&root, &stub).expect("update");
-	assert_eq!(fs::read(root.current()).expect("bin/omp"), newer);
-	assert!(
-		root
-			.load()
-			.installed
-			.is_some_and(|i| i.version == "19.4.11" && !i.signed)
-	);
-}
-
-#[test]
-fn an_unsigned_build_is_refused_once_the_installed_one_was_signed() {
-	let stub = Stub::start();
-	let (_tmp, root) = managed();
-	let signed = build(1, 2048);
-	stub.publish_signed("omp", "19.5.0", &signed);
-	check_once(&root, &stub).expect("install");
-	stub.publish("19.5.1", &build(2, 2048), None);
+	stub.signing(false);
+	stub.publish("19.5.0", &build(1, 2048), None);
 	assert!(check_once(&root, &stub).is_err());
-	assert_eq!(fs::read(root.current()).expect("bin/omp"), signed);
-	assert!(!root.dir().join("versions/19.5.1").exists());
-	// A pinned version, too.
-	stub.publish_version("19.4.9", &build(3, 1024));
-	assert!(pin(&root, &stub.base, update::target(), "19.4.9", &|_| false).is_err());
-	// The next signed build installs.
-	let next = build(4, 2048);
-	stub.publish_signed("omp", "19.5.2", &next);
-	check_once(&root, &stub).expect("update");
-	assert_eq!(fs::read(root.current()).expect("bin/omp"), next);
-	assert!(
-		root
-			.load()
-			.installed
-			.is_some_and(|i| i.version == "19.5.2" && i.signed)
-	);
+	assert_eq!(stub.count("/files/omp"), 0);
+	assert!(!root.current().exists());
+	assert_eq!(root.load().installed, None);
+}
+
+/// The size and SHA-256 come from the signed manifest, never the answer:
+/// a file that matches only the answer is refused, one that matches the
+/// manifest is installed whatever the answer claims.
+#[test]
+fn the_signed_manifest_says_what_the_file_is() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let (real, forged) = (build(1, 2048), build(2, 2048));
+	stub.publish("19.5.0", &real, None);
+	// The answer and the file swapped for another; the signed manifest kept.
+	stub.signing(false);
+	stub.publish("19.5.0", &forged, None);
+	assert!(check_once(&root, &stub).is_err());
+	assert!(!root.dir().join("versions/19.5.0").exists());
+	// The file served is the signed one, whatever the answer says.
+	stub.route("/files/omp", 200, real.clone());
+	check_once(&root, &stub).expect("install");
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), real);
+	assert_eq!(root.load().installed.map(|i| i.sha256), Some(sha(&real)));
+}
+
+#[test]
+fn a_manifest_that_isnt_this_builds_is_refused() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	let bytes = build(1, 2048);
+	let target = update::target();
+	let line = |product: &str, version: &str, channel: &str, target: &str| {
+		crate::signed::tests::manifest(product, version, channel, &[(
+			"omp-darwin-arm64",
+			target,
+			bytes.len() as u64,
+			&sha(&bytes),
+		)])
+	};
+	let signed = line("omp", "19.5.0", "stable", target);
+	let mut tampered = signed.clone();
+	*tampered.last_mut().expect("bytes") = b' ';
+	tampered.push(b'\n');
+	let cases = [
+		("changed after signing", tampered, crate::signed::tests::sign(&signed)),
+		("another version's, replayed", line("omp", "19.4.10", "stable", target), Vec::new()),
+		("another product's", line("ovnfs", "19.5.0", "stable", target), Vec::new()),
+		("a canary build's", line("omp", "19.5.0", "canary", target), Vec::new()),
+		("another target's", line("omp", "19.5.0", "stable", "web-wasm32"), Vec::new()),
+	];
+	for (case, manifest, signature) in cases {
+		stub.publish("19.5.0", &bytes, None);
+		let signature = if signature.is_empty() {
+			crate::signed::tests::sign(&manifest)
+		} else {
+			signature
+		};
+		stub.sign("omp", "19.5.0", &manifest, &signature);
+		assert!(check_once(&root, &stub).is_err(), "{case}");
+		assert!(!root.current().exists(), "{case}");
+	}
+	assert_eq!(stub.count("/files/omp"), 0);
+	stub.publish("19.5.0", &bytes, None);
+	check_once(&root, &stub).expect("signed as it is");
+}
+
+/// A version asked for by name from before omp's signing floor installs
+/// without a signed manifest; from the floor on it needs one.
+#[test]
+fn a_pinned_version_needs_a_signature_from_the_floor_on() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed();
+	stub.signing(false);
+	stub.publish_version("0.0.1", &build(1, 1024));
+	assert!(!crate::signed::required("0.0.1", OMP.floor));
+	pin(&root, &stub.base, update::target(), "0.0.1", &|_| false).expect("from before the floor");
+	stub.publish_version(OMP.floor, &build(2, 1024));
+	assert!(pin(&root, &stub.base, update::target(), OMP.floor, &|_| false).is_err());
+	assert!(!root.dir().join("versions").join(OMP.floor).exists());
+	stub.signing(true);
+	stub.publish_version(OMP.floor, &build(2, 1024));
+	pin(&root, &stub.base, update::target(), OMP.floor, &|_| false).expect("signed");
+	// Below the floor too, a manifest there must be the version's own: here
+	// the floor version's, replayed.
+	let bytes = build(3, 1024);
+	stub.publish_version("0.0.2", &bytes);
+	let replay =
+		crate::signed::tests::listing("omp", OMP.floor, "omp-darwin-arm64", update::target(), &bytes);
+	stub.sign("omp", "0.0.2", &replay, &crate::signed::tests::sign(&replay));
+	assert!(pin(&root, &stub.base, update::target(), "0.0.2", &|_| false).is_err());
 }
 
 #[test]
@@ -548,7 +571,6 @@ fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
 			version: String::from("18.9.4"),
 			sha256:  sha(&pinned),
 			via:     Some(Via::Download),
-			signed:  false,
 		})
 	);
 	assert_eq!(stub.count(&version_path("18.9.4")), 1);

@@ -7,14 +7,17 @@
 //! never updates. The [`Updater`] thread asks the build service
 //! (`GET /api/products/tern/latest/{target}` with the account's access
 //! token, [`crate::account::Access`]) shortly after launch and then every
-//! [`CHECK_EVERY`], and takes a build of another commit only when Stencil's
-//! CI signed it: the answer names the build's manifest and its signature,
-//! and the manifest, signed with Stencil's pinned key, must list the
-//! archive with the name, size and SHA-256 offered ([`Offer::vouch`],
-//! [`crate::signed`]); a build without one, or with any of that wrong, is
-//! refused and the check fails with the reason. It downloads the archive
-//! into the cache (`<cache>/updates/<id>/`), checks its size and SHA-256
-//! (the manifest's), and unpacks it beside the archive with the platform's
+//! [`CHECK_EVERY`]. The answer isn't trusted with what the build is: the
+//! build's signed manifest (`/web/tern/{version}/tern-build-manifest.txt`
+//! and its `.sig`, [`crate::signed`]) must verify with Stencil's release key,
+//! be Tern's, of the version answered (stable, for the newest build), and
+//! list the answer's archive for the target, and its size and SHA-256 are
+//! the manifest's ([`Offer::vouch`]); a build without one, or with any of
+//! that wrong, is refused and the check fails with the reason. Only an
+//! exact version (the one a cloud machine matches, [`matching`]) older than
+//! [`crate::signed::TERN_FLOOR`] is taken without one. It downloads a build
+//! of another commit into the cache (`<cache>/updates/<id>/`), checks its
+//! size and SHA-256, and unpacks it beside the archive with the platform's
 //! own tool (`ditto`, `tar`). On macOS a Developer ID–signed Tern takes only
 //! a bundle signed by the same team ([`Install::trusts`]). The builds it
 //! resolves for other machines (`tern remote`, cloud machines) are checked
@@ -327,8 +330,6 @@ pub(crate) struct Offer {
 	/// No patch yet, but the build service is making one
 	/// (`"patch_pending": true`): the update waits for it ([`patch_wait`]).
 	pub(crate) patch_pending: bool,
-	/// Its signed manifest, when the build has one ([`Offer::vouch`]).
-	pub(crate) seal:          Option<signed::Seal>,
 }
 
 impl Offer {
@@ -338,39 +339,54 @@ impl Offer {
 		self.patch.as_ref().map_or(self.size, |p| p.size)
 	}
 
-	/// Checks the build is Stencil's: its signed manifest ([`signed`]) is
-	/// for Tern at this version and lists the archive with the name, size and
-	/// SHA-256 offered, which the download is checked against. A build
-	/// without one is refused.
+	/// The offer as the build's signed manifest on `base` has it
+	/// ([`signed::signed`]): Tern's, of the version answered (and the one
+	/// asked for by name, `exact`; else stable), listing the archive answered
+	/// (`Tern-<version>-<target>.zip` or `.tar.gz`) for `target`, whose size
+	/// and SHA-256 it takes. An `exact` version older than
+	/// [`signed::TERN_FLOOR`] without a manifest is taken as answered.
 	///
 	/// # Errors
 	/// Why the build isn't installed, to show.
-	pub(crate) fn vouch(&self) -> Result<(), String> {
-		let file = signed::Expected {
-			product: PRODUCT,
-			version: &self.release.version,
-			name:    &self.name,
-			size:    self.size,
-			sha256:  &self.sha256,
+	fn vouch(self, base: &str, target: &str, exact: Option<&str>) -> Result<Self, String> {
+		let version = self.release.version.as_str();
+		let refuse = |why: &signed::Refusal| {
+			tracing::warn!(build = %self.release.id, reason = %why, "update not signed by Stencil");
+			stencil_i18n::tr!(
+				"core.update.this_build_isn_t_signed_by_stencil_why",
+				why = stencil_i18n::Arg::display(why)
+			)
 		};
-		self
-			.seal
-			.as_ref()
-			.ok_or(signed::Refusal::Unsigned)
-			.and_then(|seal| signed::vouch(seal, file))
-			.map_err(|why| {
-				tracing::warn!(build = %self.release.id, reason = %why, "update not signed by Stencil");
-				unsigned(&why)
-			})
+		if let Some(asked) = exact.filter(|asked| *asked != version) {
+			let found = version.to_owned();
+			return Err(refuse(&signed::Refusal::Version { expected: asked.to_owned(), found }));
+		}
+		let archive =
+			[format!("Tern-{version}-{target}.zip"), format!("Tern-{version}-{target}.tar.gz")];
+		if !archive.contains(&self.name) {
+			let why =
+				signed::Refusal::Missing { name: self.name.clone(), target: target.to_owned() };
+			return Err(refuse(&why));
+		}
+		let wanted = signed::Wanted {
+			product: PRODUCT,
+			version,
+			stable: exact.is_none(),
+			target,
+			name: &self.name,
+		};
+		let file = match signed::signed(base, wanted) {
+			Ok(file) => file,
+			Err(signed::Refusal::Absent)
+				if exact.is_some() && !signed::required(version, signed::TERN_FLOOR) =>
+			{
+				tracing::info!(build = %self.release.id, "unsigned build from before the signing floor taken");
+				return Ok(self);
+			},
+			Err(why) => return Err(refuse(&why)),
+		};
+		Ok(Self { size: file.size, sha256: file.sha256, ..self })
 	}
-}
-
-/// What Tern says of a build it refuses for `why` ([`signed::Refusal`]).
-fn unsigned(why: &signed::Refusal) -> String {
-	stencil_i18n::tr!(
-		"core.update.this_build_isn_t_signed_by_stencil_why",
-		why = stencil_i18n::Arg::display(why)
-	)
 }
 
 /// A tree patch ([`tree`]) that makes an [`Offer`]'s package from the files
@@ -400,11 +416,6 @@ struct Latest {
 	/// The patch from the build named as installed is queued or being made.
 	#[serde(default)]
 	patch_pending: bool,
-	/// The build's manifest and its signature ([`signed`]).
-	#[serde(default)]
-	manifest:      Option<signed::Member>,
-	#[serde(default)]
-	signature:     Option<signed::Member>,
 }
 
 /// The patch in [`Latest`].
@@ -471,7 +482,6 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 			stencil_i18n::tr!("core.update.the_build_service_sent_no_sha_256_for_the").into_owned(),
 		);
 	}
-	let seal = signed::Seal::of(latest.manifest, latest.signature).map_err(|why| unsigned(&why))?;
 	Ok(Offer {
 		release: latest.build,
 		name: latest.file.name,
@@ -480,13 +490,14 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 		download: latest.download,
 		patch_pending: latest.patch.is_none() && latest.patch_pending,
 		patch: latest.patch.and_then(parse_patch),
-		seal,
 	})
 }
 
 /// Asks `base` for the newest build of `target`; `None` when it has none.
 /// With `from_commit`, the commit of the build installed, the answer
-/// carries a patch from it when the build service has one ready.
+/// carries a patch from it when the build service has one ready. As its
+/// signed manifest has it ([`Offer::vouch`]): a build without one is an
+/// error.
 pub(crate) fn latest(
 	base: &str,
 	token: &str,
@@ -500,11 +511,14 @@ pub(crate) fn latest(
 		url.push_str("?from_commit=");
 		url.push_str(commit);
 	}
-	ask(base, token, &url)
+	ask(base, token, &url)?
+		.map(|offer| offer.vouch(base, target, None))
+		.transpose()
 }
 
 /// Asks `base` for the newest published build of exactly `version` for
-/// `target`; `None` when it has none (or `version` can't name one).
+/// `target`; `None` when it has none (or `version` can't name one). As its
+/// signed manifest has it ([`Offer::vouch`]).
 pub(crate) fn exact(
 	base: &str,
 	token: &str,
@@ -519,7 +533,11 @@ pub(crate) fn exact(
 	if !named {
 		return Ok(None);
 	}
-	ask(base, token, &format!("{base}/api/products/{PRODUCT}/versions/{version}/{target}"))
+	// One path segment: a `+` would read as a space.
+	let segment = version.replace('+', "%2B");
+	ask(base, token, &format!("{base}/api/products/{PRODUCT}/versions/{segment}/{target}"))?
+		.map(|offer| offer.vouch(base, target, Some(version)))
+		.transpose()
 }
 
 /// `GET url` of the build service at `base` with `token`: its build, or
@@ -564,21 +582,20 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 
 /// The newest build of `target` on the build service ([`build_url`]), with
 /// the access token `token`: what a kick off installs on a machine, or an
-/// update installs on a remote host. Checked as Stencil's ([`Offer::vouch`]):
-/// the machine checks what it downloads against its SHA-256.
+/// update installs on a remote host. As its signed manifest has it
+/// ([`Offer::vouch`]): the machine checks what it downloads against that
+/// SHA-256.
 ///
 /// # Errors
 /// The service unreachable or refusing the token, no build of `target`, or
 /// one not signed by Stencil.
 pub(crate) fn newest(token: &str, target: &str) -> Result<Offer, String> {
-	let offer = latest(&build_url(), token, target, None)?.ok_or_else(|| {
+	latest(&build_url(), token, target, None)?.ok_or_else(|| {
 		stencil_i18n::tr!(
 			"core.update.the_build_service_has_no_target_build_of_tern",
 			target = stencil_i18n::Arg::display(&target)
 		)
-	})?;
-	offer.vouch()?;
-	Ok(offer)
+	})
 }
 
 /// The build of `target` a cloud machine runs beside this window, with a
@@ -593,22 +610,18 @@ pub(crate) fn matching(access: &Access, target: &str) -> Result<Offer, String> {
 	matching_at(&build_url(), &token, target, crate::VERSION)
 }
 
-/// [`matching`] at `base` for `version`, checked as Stencil's
-/// ([`Offer::vouch`]).
+/// [`matching`] at `base` for `version`.
 fn matching_at(base: &str, token: &str, target: &str, version: &str) -> Result<Offer, String> {
-	let offer = if let Some(offer) = exact(base, token, target, version)? {
-		offer
-	} else {
-		tracing::info!(version, target, "no build of this version for the machine; using the newest");
-		latest(base, token, target, None)?.ok_or_else(|| {
-			stencil_i18n::tr!(
-				"core.update.the_build_service_has_no_target_build_of_tern",
-				target = stencil_i18n::Arg::display(&target)
-			)
-		})?
-	};
-	offer.vouch()?;
-	Ok(offer)
+	if let Some(offer) = exact(base, token, target, version)? {
+		return Ok(offer);
+	}
+	tracing::info!(version, target, "no build of this version for the machine; using the newest");
+	latest(base, token, target, None)?.ok_or_else(|| {
+		stencil_i18n::tr!(
+			"core.update.the_build_service_has_no_target_build_of_tern",
+			target = stencil_i18n::Arg::display(&target)
+		)
+	})
 }
 
 // ------------------------------------------------------------ installation
@@ -1735,7 +1748,6 @@ fn fetch(
 		tracing::info!(build = %wait.build, since = wait.since, "update waits for its patch");
 	}
 	if let Some(offer) = wanted.filter(|_| waiting.is_none()) {
-		offer.vouch()?;
 		// Downloading and making the package is a minute or so of network,
 		// disk and CPU work the window shows the progress of. In the
 		// background class macOS runs it only when no other work wants a
@@ -1787,8 +1799,8 @@ enum Step {
 	},
 }
 
-/// Downloads `offer` (checked as Stencil's by the caller, [`Offer::vouch`])
-/// into `dir` (emptied first), checks it and unpacks it into `dir/root`,
+/// Downloads `offer` (as its signed manifest has it, [`Offer::vouch`]) into
+/// `dir` (emptied first), checks it and unpacks it into `dir/root`,
 /// reporting each [`Step`]; on a failure `dir` goes. With a tree patch, when
 /// the install takes `patches` ([`Install::takes_patches`]), it first tries
 /// that ([`stage_patch`]), and on any failure downloads the archive.
@@ -2051,7 +2063,6 @@ pub fn install_newest(
 	if Some(offer.release.commit.as_str()) == crate::commit() {
 		return Ok(None);
 	}
-	offer.vouch()?;
 	announce(&offer.release, offer.download_size());
 	install_offer(&offer, install, progress)?;
 	Ok(Some(offer.release))
@@ -2061,7 +2072,7 @@ pub fn install_newest(
 /// received and expected), checked, unpacked (or made from its tree patch)
 /// and swapped in, staged in a folder beside the installation (on its
 /// volume) and gone after. What is left of earlier installs is swept first.
-/// The offer was checked as Stencil's where it was resolved
+/// The offer is as its signed manifest has it where it was resolved
 /// ([`Offer::vouch`]: by [`install_newest`], or by the window that sent it
 /// over the link, [`newest`]).
 ///
@@ -2649,14 +2660,14 @@ pub(crate) mod tests {
 			tool("/usr/bin/ditto", &["-c", "-k", "--keepParent", "pkg/tern.app", "pkg.zip"]);
 			let exe = dir.join("Tern.app/Contents/MacOS/tern");
 			let bytes = fs::read(tmp.join("pkg.zip")).expect("zip");
-			(String::from("Tern-0.2.0-macos-arm64.zip"), bytes, Install::of(&exe).expect("bundle"))
+			(format!("Tern-0.1.0-{}.zip", target()), bytes, Install::of(&exe).expect("bundle"))
 		} else {
 			write_exe(&pkg.join("tern/tern"), exe_text);
 			write_exe(&dir.join("tern"), "old");
 			tool("tar", &["-C", "pkg", "-czf", "pkg.tar.gz", "tern"]);
 			let bytes = fs::read(tmp.join("pkg.tar.gz")).expect("tar");
 			(
-				String::from("Tern-0.2.0-linux-x86_64.tar.gz"),
+				format!("Tern-0.1.0-{}.tar.gz", target()),
 				bytes,
 				Install::of(&dir.join("tern")).expect("folder"),
 			)
@@ -2679,10 +2690,9 @@ pub(crate) mod tests {
 	#[cfg(unix)]
 	struct Index {
 		base:      String,
-		/// Answers name the build's manifest and signature (`/signed/m`,
-		/// `/signed/s`).
+		/// The build's signed manifest and its signature are served.
 		signed:    std::sync::Arc<std::sync::atomic::AtomicBool>,
-		/// The manifest served, signed as it was first.
+		/// The manifest served, its signature made over it as it was first.
 		manifest:  std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
 		/// Archive downloads.
 		downloads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2698,8 +2708,8 @@ pub(crate) mod tests {
 
 	/// [`serve`], with `patch` (its bytes and the SHA-256 the answer
 	/// claims) as the answer's tree patch at `/patches/p`. The build is
-	/// signed with the test key: its manifest lists the archive as the
-	/// answer does.
+	/// signed with the test key: its manifest lists the archive for this
+	/// target as the answer does.
 	#[cfg(unix)]
 	fn serve_index(
 		name: &str,
@@ -2729,21 +2739,22 @@ pub(crate) mod tests {
 		};
 		let (latest, latest_pending) = (answer(&patch_json), answer(r#","patch_pending":true"#));
 		let patch = patch.map_or_default(|(bytes, _)| bytes);
-		let manifest = crate::signed::tests::listing("tern", "0.1.0", &[(
+		let manifest = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
 			name,
+			target(),
 			bytes.len() as u64,
-			sha256.to_owned(),
+			sha256,
 		)]);
 		let signature = crate::signed::tests::sign(&manifest);
 		let index = Index {
-			signed:    std::sync::Arc::new(true.into()),
-			manifest:  std::sync::Arc::new(parking_lot::Mutex::new(manifest)),
-			base:      base.clone(),
+			signed: std::sync::Arc::new(true.into()),
+			manifest: std::sync::Arc::new(parking_lot::Mutex::new(manifest)),
+			base,
 			downloads: Arc::default(),
-			patches:   Arc::default(),
-			queries:   Arc::default(),
-			pending:   Arc::default(),
-			asked:     Arc::default(),
+			patches: Arc::default(),
+			queries: Arc::default(),
+			pending: Arc::default(),
+			asked: Arc::default(),
 		};
 		let pending = Arc::clone(&index.pending);
 		let counter = Arc::clone(&index.downloads);
@@ -2751,19 +2762,6 @@ pub(crate) mod tests {
 		let queries = Arc::clone(&index.queries);
 		let asked = Arc::clone(&index.asked);
 		let (signed, manifest) = (Arc::clone(&index.signed), Arc::clone(&index.manifest));
-		let sealed_signature = signature.clone();
-		// An answer, with the manifest and its signature when signed.
-		let sealed = move |body: &String| {
-			let mut body = body.clone();
-			if signed.load(Ordering::SeqCst) {
-				body.pop();
-				let seal = crate::signed::tests::members(&base, &manifest.lock(), &sealed_signature);
-				body.push_str(&seal);
-				body.push('}');
-			}
-			body.into_bytes()
-		};
-		let manifest = Arc::clone(&index.manifest);
 		stencil_thread::Builder::new("fake-update-index", stencil_thread::Qos::User)
 			.spawn(move || {
 				for stream in listener.incoming().flatten() {
@@ -2788,11 +2786,15 @@ pub(crate) mod tests {
 					}
 					// Exactly the version every answer names, 0.1.0, is published.
 					let (status, body) = if path.starts_with("/api/products/tern/versions/0.1.0/") {
-						("200 OK", sealed(&latest))
-					} else if path == "/signed/m" {
-						("200 OK", manifest.lock().clone())
-					} else if path == "/signed/s" {
-						("200 OK", signature.clone())
+						("200 OK", latest.clone().into_bytes())
+					} else if path.starts_with("/web/tern/0.1.0/tern-build-manifest.txt") {
+						if !signed.load(Ordering::SeqCst) {
+							("404 Not Found", Vec::new())
+						} else if path == "/web/tern/0.1.0/tern-build-manifest.txt.sig" {
+							("200 OK", signature.clone())
+						} else {
+							("200 OK", manifest.lock().clone())
+						}
 					} else if path.starts_with("/api/products/tern/latest/") {
 						queries
 							.lock()
@@ -2806,7 +2808,7 @@ pub(crate) mod tests {
 							} else {
 								&latest
 							};
-							("200 OK", sealed(body))
+							("200 OK", body.clone().into_bytes())
 						} else {
 							("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
 						}
@@ -3215,7 +3217,8 @@ pub(crate) mod tests {
 
 	/// A build without a signed manifest, or whose manifest was changed
 	/// after signing (the archive swapped for another), is never
-	/// downloaded, here or for another machine.
+	/// downloaded, here or for another machine; only a version asked for by
+	/// name from before the signing floor is taken without one.
 	#[cfg(unix)]
 	#[test]
 	fn a_build_not_signed_by_stencil_is_never_downloaded() {
@@ -3235,16 +3238,25 @@ pub(crate) mod tests {
 			assert!(
 				install_newest(&index.base, &install, "good", &mut |_, _| {}, &mut |_, _| {}).is_err()
 			);
-			assert!(matching_at(&index.base, "good", target(), "0.1.0").is_err());
+			assert!(latest(&index.base, "good", target(), None).is_err());
 			assert_eq!(index.downloads.load(Ordering::SeqCst), 0);
 			assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
 		};
 		index.signed.store(false, Ordering::SeqCst);
 		refused(&index);
+		assert!(!signed::required("0.1.0", signed::TERN_FLOOR));
+		let exact =
+			matching_at(&index.base, "good", target(), "0.1.0").expect("from before the floor");
+		assert_eq!(exact.sha256, sha);
 		index.signed.store(true, Ordering::SeqCst);
-		*index.manifest.lock() =
-			crate::signed::tests::listing("tern", "0.1.0", &[(&name, bytes.len() as u64, forged)]);
+		*index.manifest.lock() = crate::signed::tests::manifest("tern", "0.1.0", "stable", &[(
+			&name,
+			target(),
+			bytes.len() as u64,
+			&forged,
+		)]);
 		refused(&index);
+		assert!(matching_at(&index.base, "good", target(), "0.1.0").is_err());
 	}
 
 	#[test]
@@ -3330,7 +3342,7 @@ pub(crate) mod tests {
 		let (name, bytes, _) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let index = serve_index(&name, bytes, &sha, None);
-		let target = "linux-x86_64";
+		let target = target();
 		let offer = matching_at(&index.base, "good", target, "0.1.0").expect("this version");
 		assert_eq!(offer.release.version, "0.1.0");
 		assert_eq!(*index.asked.lock(), [format!("/api/products/tern/versions/0.1.0/{target}")]);

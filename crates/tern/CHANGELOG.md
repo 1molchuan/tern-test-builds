@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Tern refuses updates, and omp, ovnfs and ABKit builds, that aren't signed by Stencil, and says why; on Windows and Linux an update downloads the whole package again
+- Tern installs its own updates and omp, ovnfs and ABKit builds only when Stencil signed them, and says why it refuses any other; on Windows and Linux an update downloads the whole package again
 
 ### Fixed
 

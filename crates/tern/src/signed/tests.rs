@@ -1,317 +1,244 @@
-//! Signed manifests: the real signer's signature, and every refusal on
-//! signatures made with a test key (pinned in tests only).
+//! Signed manifests: the pinned release key, and every refusal on
+//! manifests signed with a test key (trusted in tests only).
 
 use std::{fmt::Write as _, sync::LazyLock};
 
-use p256::ecdsa::{SigningKey, signature::Signer as _};
+use rsa::{
+	RsaPrivateKey,
+	pkcs8::DecodePrivateKey as _,
+	signature::{SignatureEncoding as _, Signer as _},
+};
+use sha2::{Digest as _, Sha256};
+use stencil_encoding::hex;
 
 use super::*;
 
-/// omp 19.4.10's `SHA256SUMS.txt` and its `.p7s` (`can1357/oh-my-pi`
-/// release `v19.4.10`), signed with Stencil Labs, Inc.'s key.
-const SUMS: &[u8] = include_bytes!("../../tests/fixtures/signed/SHA256SUMS.txt");
-const SUMS_P7S: &[u8] = include_bytes!("../../tests/fixtures/signed/SHA256SUMS.txt.p7s");
+/// The test release key (RSA 2048, PKCS #8 DER in base64), trusted under
+/// `cfg(test)` only ([`test_keys`]).
+const TRUSTED_KEY: &str = "
+	MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDKvIC48SgwuUPYyhpwNLhsmBox
+	wF5HAIBtg2plHne3NSRJ1mA2IpigSZwjCeiFfJjm854qyJ1WjIWtLnvcSsBOwWde4np3TI0LaMwq
+	qLEFe9EuLwJo0i/3DXEjnMy2QSJz4eYgapo8xdSwRdB13wP6JNWFtUC6Rc3klXkkwxCvuXGNK2Cd
+	ouDESz1nNRdxsFt3lyX1AZLmfU8/64lEcYITV+iXp3FOBIyVzuLze1SVZxxFBpw8kxlXzs9Y0po2
+	uknphb+lyBsXn8BHDIquyCl4jMtM+mhPHvVgpMmTtkvzCs0d9nF0KwyF7MgAmACd3NSJNNGwAMGh
+	4jkWAuKCee7LAgMBAAECggEACV5ZonI+dbXx/TAltZ6yEQ6cU0U89hH/XVAv1/lm9dfmU+UssAO8
+	Qtfz96iLDrQZyr5iRj7cCnZW7RBTV/Q6W8lTMg7MMvweHnNaz/PYrlSw723rshVYcxWzbz5dNWTg
+	JzO+syvJ8doAgJ7RSckjAWm3VkTwd0snfxMrNHgxKrWViDnUF7iFgCB8NodrpcW01PoN8m28m1m2
+	G0Abnu4bk7T3umF0Fw0brHvdDflwLkycg7rrSk3nX2kf4PFOadO9/pYsEVnZTRv03mh8CNcgIxbH
+	cb+i1GvpcL4g1nWPHAWP0TURZLL62MLORPvuZYqnXCqE/akvEzj+21CrfoGPXQKBgQDskcUoacfH
+	XstB9Ao1yaWrW1HzNWoevQz6Dm0tzLa1+l1p9UWdbbFIMuuCWnYF9n2G+5CqPt9RZj0LX+YpFdvI
+	X3/6Z2vuWpbwtwnKedvxLAILyWF2GH1jnHtqekOb0B/oaa8jvfRNngTQrK82R1reAGXol5+8Kug+
+	FuzGc4Qa5QKBgQDbY1dQtlGXi5/SSEyi6yvQo5znpQiYNOh0OBxwmNiixyY+nYxu8lsRMgbK0uHg
+	NEC1FXAcaAZk+W5Sp2DlAhZE0ZA30ox4kM2kNb6qn8FoQHYT33me/QuqpbmSyEPv3YvEpPz+MD55
+	83lQOqj65yJ+jxLcD/QViI2FeRqFc+1X7wKBgQCwWxr3PaRI5EnyKNNTtbdjPvigrjkmIRkDcK3D
+	btDmaHYq/0WeTp/SiuM2kelaGJ8LeY4m3CfurqDjUeJqznjBry/gpCi5z56mZE1QO/fSmlQMJVwa
+	hbc0AvueLPcpuMWQpPiDVKBDHIHKbnFPrXH3/aP6+M2DoRjw8HYimwroYQKBgQCELzvJzsAkfiUC
+	rzs1olqY8Cu2ypH+G0q/05sXIJDOqw1ZBtY5dt714l2DUUJ1MyaVtOACzY6kwkD9ngnckcBXIKkz
+	aTHn5t9whE1oQq9moAhE+w4thCvGWuoQDYgZezQefIZOpUTPd6ptc5qi6ia3eH8Vhqs7WjZi6E/Z
+	frrPkwKBgG1v1A8ccn7kPSw0dvQ0kOPJAeKL4qJu3L71M/E/Hu/G48KWU0NG3Ob1YZp87rLnxnpE
+	Oxc1wR2IX0VLy0JC1+WvZVpDIC23fqNqwE8fTaR71RveIMYKVonnnSYOi+jc8GCEsEhC94mG42b5
+	DQ9iB6Atc9f01swwdZD6mRW5QZ0n
+";
 
-/// The key tests sign with, pinned under `cfg(test)` ([`test_pinned`]).
-static KEY: LazyLock<SigningKey> = LazyLock::new(|| SigningKey::from_slice(&[7; 32]).expect("key"));
+/// A key no one trusts.
+const UNTRUSTED_KEY: &str = "
+	MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCjEE3z8MVDuHgoLmoJOXvnK3bf
+	FTcsfgXU5SDDjwojVMxjdQDbyBz2jC0FuIlOyMc6Y+Z0wKAyn5T2azmGxntiNXfPriUdNPGwZNyO
+	fj8SkkTkcTjrzrKEumRL5B5tELkdHUX0oDP2AcIYk5pmW6kkMSa5zUEH9fzd7HcKaDriwQ96iQuC
+	MsXDwOd9eCPcLgRFI/uiJenjEoqLMNxWgfTlo4vDy4dtCCZ/1ggG5+W+KV9cQqNwiW72JwjxZX4J
+	6A2WrzMvbo8KoAR3uxVEkt70X9/CUO7lEX2XqC7f66UsqbPN0HCwkP0GIaYS0lp+JWyKBjpiN/p2
+	w0cVkgH3Vp/dAgMBAAECggEALogRDpr217/UvfacuJwoQMvU5IzrzSz7IgjuZA+132Yr2vfA8na0
+	2SAgGuFRgWNnAsEOOuPa8wc53WW0qUKLY/eJBIEXwzFgBKuLirf47KZDtYKfsR6vL5P22fczPYFH
+	qci4NTngCgPvbM72AN6IMjU6bUvmkkx+R5/aSmR65UiogUy1cClJdaNKH1pbAQfQBTrtK8f324rc
+	7SnjiQu4YtmevSut/X6IRmo4PZCUvBavaYwcbABSY6sSDO56b9KFTdXd8sEPOTL82K0t6BH0iGXt
+	3360bTNHMGuYkaNPBg/0w39oo+dgAmn3qKVP6CBKJ+A5YEpMtujGFG8X7BTTGwKBgQDYmIYxdg2p
+	DRbyjE45O24t26Tw23WRhuqQJzxFIjPI20/m32hlN9QWnjJgTi62tESdLIq2P4N1U+20tQAX0DCY
+	nSFqoXQrH9dG02+XkDblpWC/6IHBB4pUxoCcrVPEG8tuMXRqgbwA3IyZSYFfzfZu0oB7camLycBn
+	3u0WT7MJewKBgQDAuqOvMlVew0LO/rIDDpqhf2fjkZhcTx1XpQcDUaMHi5Gjork0y3UgtmIHei6U
+	xWOuN9spaeBOImmndqQrvHcY+0o7gRAKEwozIUeTLcKASdYhOIHG+afQwS7JAtB8myG0fX7vdlI7
+	OPY7b6KK+2oImqCNQ1YtqkYMsQMpopPghwKBgQDAyysPlbRdGICnjwoF2YeeHBd6KO5ChiP+Al6c
+	bvBHRieeKpgDGKmZJGFU5eKg0F8OxFoIFQrPgdBhfIdDqxXGkn7vKh18UVBPA98dusmSqh0vVSdC
+	CZMxGKvcSk/4jIEMacrlDuuonKgtvYcCHxPO22Jv/uFaw0+XZZAFvxVvRwKBgBeR+9i+UCCBwtbr
+	4Ttses7LdRoowThw2IbSgPQP9N9EW3Bmwz3IsC9q/rwpXi8FoPY6kIwVDcCghslbQiKzLuGYQfDb
+	DOoef/3W0RkX3JSx8wUnEwARoktuhNlChdrnYgzf2DlTACWMBtkoAvn6W3Jn7sC3/n8hNuXwdBGQ
+	d4NbAoGAVfv67HUXXB+Vh7wz4A/GEz3rx6Rw94xNGeyzxfZmniYSL3+2rR3lwSdfn8UoH7URl8qJ
+	J3TZaQo0BUfrliG2yTXKMQAQ6y2KwhzrgksBTR2TwAltoODSn9/ssUJY+/fslRlxe+2eGADK3itw
+	WQTEDCeeP4UjzFMnK8x4IyzlvlA=
+";
 
-/// A key no pin names.
-static OTHER: LazyLock<SigningKey> =
-	LazyLock::new(|| SigningKey::from_slice(&[9; 32]).expect("key"));
-
-/// The [`KEY`]'s `SubjectPublicKeyInfo` SHA-256.
-pub fn pinned_test_key() -> &'static str {
-	static PIN: LazyLock<String> = LazyLock::new(|| hex::encode(&Sha256::digest(spki(&KEY))));
-	&PIN
+fn private(base64: &str) -> RsaPrivateKey {
+	let der = STANDARD
+		.decode(base64.split_whitespace().collect::<String>())
+		.expect("base64");
+	RsaPrivateKey::from_pkcs8_der(&der).expect("key")
 }
 
-fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
-	let mut out = vec![tag];
-	let len = contents.len();
-	if len < 0x80 {
-		out.push(len as u8);
-	} else {
-		let bytes = len.to_be_bytes();
-		let skip = bytes.iter().take_while(|&&b| b == 0).count();
-		out.push(0x80 | (bytes.len() - skip) as u8);
-		out.extend_from_slice(&bytes[skip..]);
-	}
-	out.extend_from_slice(contents);
-	out
+static TRUSTED_PRIVATE: LazyLock<RsaPrivateKey> = LazyLock::new(|| private(TRUSTED_KEY));
+static UNTRUSTED_PRIVATE: LazyLock<RsaPrivateKey> = LazyLock::new(|| private(UNTRUSTED_KEY));
+
+/// The test release key's public half.
+pub fn trusted_test_key() -> RsaPublicKey {
+	TRUSTED_PRIVATE.to_public_key()
 }
 
-fn cat(parts: &[&[u8]]) -> Vec<u8> {
-	parts.concat()
+fn sign_with(key: &RsaPrivateKey, manifest: &[u8]) -> Vec<u8> {
+	pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(key.clone())
+		.sign(&[CONTEXT, manifest].concat())
+		.to_vec()
 }
 
-fn seq(parts: &[&[u8]]) -> Vec<u8> {
-	tlv(tag::SEQUENCE, &cat(parts))
+/// The test release key's signature over `manifest`.
+pub fn sign(manifest: &[u8]) -> Vec<u8> {
+	sign_with(&TRUSTED_PRIVATE, manifest)
 }
 
-fn oid(oid: &[u8]) -> Vec<u8> {
-	tlv(tag::OID, oid)
-}
-
-/// A DER INTEGER of the big-endian unsigned `bytes`.
-fn integer(bytes: &[u8]) -> Vec<u8> {
-	let trimmed = &bytes[bytes
-		.iter()
-		.take_while(|&&b| b == 0)
-		.count()
-		.min(bytes.len() - 1)..];
-	let mut contents = Vec::new();
-	if trimmed[0] & 0x80 != 0 {
-		contents.push(0);
-	}
-	contents.extend_from_slice(trimmed);
-	tlv(tag::INTEGER, &contents)
-}
-
-fn spki(key: &SigningKey) -> Vec<u8> {
-	let point = key.verifying_key().to_sec1_point(false);
-	let bits = cat(&[&[0], point.as_bytes()]);
-	seq(&[&seq(&[&oid(oid::EC), &oid(oid::P256)]), &tlv(tag::BIT_STRING, &bits)])
-}
-
-fn name(cn: &str) -> Vec<u8> {
-	let attribute = seq(&[&oid(&[0x55, 0x04, 0x03]), &tlv(0x0c, cn.as_bytes())]);
-	seq(&[&tlv(tag::SET, &attribute)])
-}
-
-/// How [`forge`] makes a signature.
-struct Forge<'a> {
-	/// Whose certificate the signer names.
-	certified:    &'a SigningKey,
-	/// Who signs.
-	signer:       &'a SigningKey,
-	/// The signed content type.
-	content_type: &'a [u8],
-	/// What the message digest is of.
-	digest_of:    Option<&'a [u8]>,
-}
-
-impl Forge<'_> {
-	fn honest() -> Self {
-		Forge { certified: &KEY, signer: &KEY, content_type: oid::DATA, digest_of: None }
-	}
-}
-
-/// A detached CMS `SignedData` over `content` as `forge` says.
-fn forge(content: &[u8], forge: &Forge<'_>) -> Vec<u8> {
-	let issuer = name("Stencil Test CA");
-	let serial = integer(&[0x42, 0x17]);
-	let alg = seq(&[&oid(oid::ECDSA_SHA256)]);
-	let validity = seq(&[&tlv(0x17, b"250101000000Z"), &tlv(0x17, b"270101000000Z")]);
-	let tbs = seq(&[
-		&tlv(tag::CTX0, &integer(&[2])),
-		&serial,
-		&alg,
-		&issuer,
-		&validity,
-		&name("Stencil Test"),
-		&spki(forge.certified),
-	]);
-	let certificate = seq(&[&tbs, &alg, &tlv(tag::BIT_STRING, &[0])]);
-	let digest = Sha256::digest(forge.digest_of.unwrap_or(content));
-	let attributes = cat(&[
-		&seq(&[&oid(oid::CONTENT_TYPE), &tlv(tag::SET, &oid(forge.content_type))]),
-		&seq(&[&oid(oid::MESSAGE_DIGEST), &tlv(tag::SET, &tlv(tag::OCTET_STRING, &digest))]),
-	]);
-	let signature: p256::ecdsa::Signature = forge.signer.sign(&tlv(tag::SET, &attributes));
-	let (r, s) = signature.split_bytes();
-	let signature = seq(&[&integer(&r), &integer(&s)]);
-	let signer = seq(&[
-		&integer(&[1]),
-		&seq(&[&issuer, &serial]),
-		&seq(&[&oid(oid::SHA256)]),
-		&tlv(tag::CTX0, &attributes),
-		&alg,
-		&tlv(tag::OCTET_STRING, &signature),
-	]);
-	let signed_data = seq(&[
-		&integer(&[1]),
-		&tlv(tag::SET, &seq(&[&oid(oid::SHA256)])),
-		&seq(&[&oid(oid::DATA)]),
-		&tlv(tag::CTX0, &certificate),
-		&tlv(tag::SET, &signer),
-	]);
-	seq(&[&oid(oid::SIGNED_DATA), &tlv(tag::CTX0, &signed_data)])
-}
-
-/// `content` signed with the pinned test key.
-pub fn sign(content: &[u8]) -> Vec<u8> {
-	forge(content, &Forge::honest())
-}
-
-/// The manifest of `product` `version` listing `files` (name, bytes).
-pub fn manifest(product: &str, version: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
-	let files: Vec<(&str, u64, String)> = files
-		.iter()
-		.map(|(name, bytes)| (*name, bytes.len() as u64, hex::encode(&Sha256::digest(bytes))))
-		.collect();
-	listing(product, version, &files)
-}
-
-/// The manifest of `product` `version` listing `files` (name, size,
-/// SHA-256).
-pub fn listing(product: &str, version: &str, files: &[(&str, u64, String)]) -> Vec<u8> {
-	let mut files = files.to_vec();
-	files.sort_by_key(|(name, ..)| *name);
-	let mut out = format!("{MAGIC}\nproduct {product}\nversion {version}\n");
-	for (name, size, sha) in files {
-		let _ = writeln!(out, "{sha} {size} {name}");
+/// A manifest of `product` `version` on `channel` listing `files` (name,
+/// target, size, SHA-256), as CI writes it.
+pub fn manifest(
+	product: &str,
+	version: &str,
+	channel: &str,
+	files: &[(&str, &str, u64, &str)],
+) -> Vec<u8> {
+	let mut out = format!(
+		"product {product}\nversion {version}\nchannel {channel}\nsource stencil-hq/tern@{}\n",
+		"a".repeat(40)
+	);
+	for (name, target, size, sha256) in files {
+		let _ = writeln!(out, "file {sha256} {size} {target} {name}");
 	}
 	out.into_bytes()
 }
 
-/// The `manifest` and `signature` members of an answer (after a comma)
-/// naming `manifest` and `signature` at `base`'s `/signed/m` and
-/// `/signed/s`.
-pub fn members(base: &str, manifest: &[u8], signature: &[u8]) -> String {
-	let member = |name: &str, bytes: &[u8], path: &str| {
-		format!(
-			r#"{{"name":"{name}","size":{},"sha256":"{}","url":"{base}{path}"}}"#,
-			bytes.len(),
-			hex::encode(&Sha256::digest(bytes))
-		)
-	};
-	format!(
-		r#","manifest":{},"signature":{}"#,
-		member("build.manifest", manifest, "/signed/m"),
-		member("build.manifest.p7s", signature, "/signed/s")
-	)
+/// The stable manifest of `product` `version` listing `bytes` as `name` for
+/// `target`.
+pub fn listing(product: &str, version: &str, name: &str, target: &str, bytes: &[u8]) -> Vec<u8> {
+	let sha = hex::encode(&Sha256::digest(bytes));
+	manifest(product, version, "stable", &[(name, target, bytes.len() as u64, &sha)])
 }
 
-const EXE: &[u8] = b"the executable";
+const SHA: &str = "4ad3e7e4e4c3b7b1b09d5a0f6f1b2d3c4e5f60718293a4b5c6d7e8f901234567";
 
-fn expected(sha256: &str) -> Expected<'_> {
-	Expected { product: "omp", version: "19.5.0", name: "omp-linux-x64", size: 14, sha256 }
+fn omp(channel: &str) -> Vec<u8> {
+	manifest("omp", "19.5.0", channel, &[
+		("omp-darwin-arm64", "macos-arm64", 205_765_664, SHA),
+		("omp-linux-x64", "linux-x86_64", 210_000_000, SHA),
+	])
 }
 
-fn omp_manifest() -> Vec<u8> {
-	manifest("omp", "19.5.0", &[("omp-linux-x64", EXE), ("omp-darwin-arm64", b"other")])
-}
-
-fn exe_sha() -> String {
-	hex::encode(&Sha256::digest(EXE))
-}
-
-#[test]
-fn the_real_signers_signature_checks_against_the_pin() {
-	signed_by(SUMS, SUMS_P7S, &|spki| PINNED.contains(&spki)).expect("signed by Stencil");
-	assert_eq!(signed_by(SUMS, SUMS_P7S, &|_| false), Err(Refusal::Unpinned));
-	let mut tampered = SUMS.to_vec();
-	tampered[0] ^= 1;
-	assert_eq!(signed_by(&tampered, SUMS_P7S, &|spki| PINNED.contains(&spki)), Err(Refusal::Digest));
-	let trailing = cat(&[SUMS_P7S, &[0]]);
-	assert!(matches!(
-		signed_by(SUMS, &trailing, &|spki| PINNED.contains(&spki)),
-		Err(Refusal::Malformed(_))
-	));
-	// Not a manifest: its signature holds, its content doesn't.
-	assert!(matches!(verify(SUMS, SUMS_P7S), Err(Refusal::Manifest(_))));
-}
-
-#[test]
-fn a_signed_manifest_vouches_for_the_file_it_lists() {
-	let manifest = omp_manifest();
-	let sha = exe_sha();
-	verify(&manifest, &sign(&manifest))
-		.expect("verified")
-		.check(expected(&sha))
-		.expect("listed");
-}
-
-#[test]
-fn a_signature_by_another_key_is_refused() {
-	let manifest = omp_manifest();
-	let unpinned = Forge { certified: &OTHER, signer: &OTHER, ..Forge::honest() };
-	assert_eq!(verify(&manifest, &forge(&manifest, &unpinned)), Err(Refusal::Unpinned));
-	// The pinned key's certificate, someone else's signature.
-	let impostor = Forge { signer: &OTHER, ..Forge::honest() };
-	assert_eq!(verify(&manifest, &forge(&manifest, &impostor)), Err(Refusal::BadSignature));
-}
-
-#[test]
-fn a_tampered_manifest_is_refused() {
-	let manifest = omp_manifest();
-	let signature = sign(&manifest);
-	let mut tampered = manifest.clone();
-	let at = tampered.len() - 3;
-	tampered[at] ^= 1;
-	assert_eq!(verify(&tampered, &signature), Err(Refusal::Digest));
-	// A digest of other bytes, properly signed: still not this manifest's.
-	let other = Forge { digest_of: Some(b"something else"), ..Forge::honest() };
-	assert_eq!(verify(&manifest, &forge(&manifest, &other)), Err(Refusal::Digest));
-	let not_data = Forge { content_type: oid::SIGNED_DATA, ..Forge::honest() };
-	assert!(matches!(verify(&manifest, &forge(&manifest, &not_data)), Err(Refusal::Malformed(_))));
-	assert!(matches!(
-		verify(&manifest, &signature[..signature.len() - 1]),
-		Err(Refusal::Malformed(_))
-	));
-}
-
-#[test]
-fn a_manifest_of_another_build_is_refused() {
-	let sha = exe_sha();
-	let check = |manifest: Vec<u8>, file: Expected<'_>| {
-		verify(&manifest, &sign(&manifest))
-			.expect("verified")
-			.check(file)
-	};
-	assert!(matches!(
-		check(manifest("tern", "19.5.0", &[("omp-linux-x64", EXE)]), expected(&sha)),
-		Err(Refusal::Product { .. })
-	));
-	assert!(matches!(
-		check(manifest("omp", "19.4.10", &[("omp-linux-x64", EXE)]), expected(&sha)),
-		Err(Refusal::Version { .. })
-	));
-	assert_eq!(
-		check(manifest("omp", "19.5.0", &[("omp-darwin-arm64", EXE)]), expected(&sha)),
-		Err(Refusal::Missing(String::from("omp-linux-x64")))
-	);
-	let bigger = Expected { size: 15, ..expected(&sha) };
-	assert!(matches!(check(omp_manifest(), bigger), Err(Refusal::Mismatch(_))));
-	let other_sha = "0".repeat(64);
-	assert!(matches!(check(omp_manifest(), expected(&other_sha)), Err(Refusal::Mismatch(_))));
-}
-
-#[test]
-fn anything_but_the_manifest_format_is_refused() {
-	let sha = exe_sha();
-	let line = format!("{sha} 14 omp-linux-x64\n");
-	let head = "stencil-build-manifest 1\nproduct omp\nversion 19.5.0\n";
-	assert!(Manifest::parse(format!("{head}{line}").as_bytes()).is_ok());
-	for bad in [
-		format!("{head}{line}x"),
-		format!("{head}{}", line.trim_end()),
-		format!("{head}{line}\n"),
-		format!("{head}channel stable\n{line}"),
-		format!("{}{}", head.replace('\n', "\r\n"), line),
-		format!("stencil-build-manifest 2\nproduct omp\nversion 19.5.0\n{line}"),
-		format!("stencil-build-manifest 1\nversion 19.5.0\nproduct omp\n{line}"),
-		String::from(head),
-		format!("{head}{sha} 014 omp-linux-x64\n"),
-		format!("{head}{sha} 14  omp-linux-x64\n"),
-		format!("{head}{} 14 omp-linux-x64\n", sha.to_ascii_uppercase()),
-		format!("{head}{sha} 14 ../omp-linux-x64\n"),
-		format!("{head}{line}{line}"),
-		format!("{head}{sha} 1 z\n{sha} 1 a\n"),
-	] {
-		assert!(matches!(Manifest::parse(bad.as_bytes()), Err(Refusal::Manifest(_))), "{bad:?}");
+fn wanted<'a>() -> Wanted<'a> {
+	Wanted {
+		product: "omp",
+		version: "19.5.0",
+		stable:  true,
+		target:  "macos-arm64",
+		name:    "omp-darwin-arm64",
 	}
 }
 
 #[test]
-fn a_seal_needs_both_files() {
-	let member = Member {
-		name:   String::from("omp-19.5.0.manifest"),
-		size:   1,
-		sha256: "0".repeat(64),
-		url:    String::from("https://dl/x"),
+fn the_pinned_key_is_stencils_release_key() {
+	let spki = pem_der(KEYS[0]).expect("pem");
+	assert_eq!(
+		hex::encode(&Sha256::digest(&spki)),
+		"180505705a13dba0720635eca51042e9c266734d6a060a3b36732fb2d5e97ad2"
+	);
+	assert_eq!(KEYS.len(), 1);
+	assert!(pem_key(KEYS[0]).is_some());
+}
+
+#[test]
+fn a_signed_manifest_gives_the_file_for_the_target() {
+	let bytes = omp("stable");
+	let manifest = verify(&bytes, &sign(&bytes)).expect("verified");
+	assert_eq!(manifest.source, format!("stencil-hq/tern@{}", "a".repeat(40)));
+	let file = manifest.file(wanted()).expect("listed");
+	assert_eq!((file.size, file.sha256.as_str()), (205_765_664, SHA));
+}
+
+#[test]
+fn lines_come_in_any_order_and_unknown_keys_are_skipped() {
+	let text = String::from_utf8(omp("stable")).expect("ascii");
+	let mut lines: Vec<&str> = text.lines().collect();
+	lines.reverse();
+	let bytes = format!("built-by ci\n{}\nnotes later addition\n", lines.join("\n")).into_bytes();
+	let manifest = verify(&bytes, &sign(&bytes)).expect("verified");
+	assert_eq!(manifest.version, "19.5.0");
+	assert_eq!(manifest.files.len(), 2);
+}
+
+#[test]
+fn a_signature_that_doesnt_verify_is_refused() {
+	let bytes = omp("stable");
+	assert_eq!(verify(&bytes, &sign_with(&UNTRUSTED_PRIVATE, &bytes)), Err(Refusal::Untrusted));
+	let mut tampered = bytes.clone();
+	tampered[9] ^= 1;
+	assert_eq!(verify(&tampered, &sign(&bytes)), Err(Refusal::Untrusted));
+	// Signed without the context: a signature meant for something else.
+	let bare = pkcs1v15::SigningKey::<rsa::sha2::Sha256>::new(TRUSTED_PRIVATE.clone())
+		.sign(&bytes)
+		.to_vec();
+	assert_eq!(verify(&bytes, &bare), Err(Refusal::Untrusted));
+	assert_eq!(verify(&bytes, &[]), Err(Refusal::Size));
+	assert_eq!(verify(&bytes, &[1; 1025]), Err(Refusal::Size));
+	let huge = [bytes.as_slice(), &vec![b'x'; 64 * 1024]].concat();
+	assert_eq!(verify(&huge, &sign(&huge)), Err(Refusal::Size));
+	assert_eq!(verify(&[], &sign(&[])), Err(Refusal::Size));
+}
+
+#[test]
+fn a_manifest_for_another_build_is_refused() {
+	let check = |bytes: Vec<u8>, wanted: Wanted<'_>| {
+		verify(&bytes, &sign(&bytes))
+			.expect("verified")
+			.file(wanted)
+			.cloned()
 	};
-	assert_eq!(Seal::of(None, None), Ok(None));
-	assert_eq!(Seal::of(Some(member.clone()), None), Err(Refusal::Incomplete));
-	assert_eq!(Seal::of(None, Some(member)), Err(Refusal::Incomplete));
+	let abkit =
+		manifest("abkit", "19.5.0", "stable", &[("omp-darwin-arm64", "macos-arm64", 1, SHA)]);
+	assert!(matches!(check(abkit, wanted()), Err(Refusal::Product { .. })));
+	let older = manifest("omp", "19.4.10", "stable", &[("omp-darwin-arm64", "macos-arm64", 1, SHA)]);
+	assert!(matches!(check(older, wanted()), Err(Refusal::Version { .. })));
+	assert_eq!(check(omp("canary"), wanted()), Err(Refusal::Channel));
+	// A canary build is fine when that exact version was asked for.
+	assert!(check(omp("canary"), Wanted { stable: false, ..wanted() }).is_ok());
+	let linux = Wanted { target: "linux-arm64", ..wanted() };
+	assert!(matches!(check(omp("stable"), linux), Err(Refusal::Missing { .. })));
+	let other = Wanted { name: "omp-darwin-x64", ..wanted() };
+	assert!(matches!(check(omp("stable"), other), Err(Refusal::Missing { .. })));
+}
+
+#[test]
+fn a_malformed_signed_manifest_is_refused() {
+	let text = String::from_utf8(omp("stable")).expect("ascii");
+	let edits: [(&str, String); 14] = [
+		("a repeated version", format!("{text}version 19.5.1\n")),
+		("a repeated product", format!("product omp\n{text}")),
+		("no channel", text.replace("channel stable\n", "")),
+		("no source", text.replace("source ", "sourced ")),
+		("a bad channel", text.replace("channel stable", "channel nightly")),
+		("a bad version", text.replace("version 19.5.0", "version 19.5")),
+		("a bad source", text.replace(&"a".repeat(40), "main")),
+		("a zero-padded size", text.replace(" 205765664 ", " 0205765664 ")),
+		("a file listed twice", format!("{text}file {SHA} 1 macos-arm64 omp-darwin-arm64\n")),
+		("a path for a name", format!("{text}file {SHA} 1 macos-arm64 ../omp\n")),
+		("no trailing newline", text.trim_end().to_owned()),
+		("an empty line", format!("{text}\n")),
+		("a double space", text.replace("product omp", "product  omp")),
+		("a CR", text.replace('\n', "\r\n")),
+	];
+	for (case, bytes) in edits {
+		let bytes = bytes.into_bytes();
+		assert!(matches!(verify(&bytes, &sign(&bytes)), Err(Refusal::Malformed(_))), "{case}");
+	}
+	let no_files = manifest("omp", "19.5.0", "stable", &[]);
+	assert!(matches!(verify(&no_files, &sign(&no_files)), Err(Refusal::Malformed(_))));
+}
+
+#[test]
+fn an_exact_version_needs_a_signature_from_its_floor_on() {
+	assert!(!required("19.4.10", "19.4.11"));
+	assert!(required("19.4.11", "19.4.11"));
+	assert!(required("19.5.0", "19.4.11"));
+	assert!(required("99.99.99", "19.4.11"));
 }
