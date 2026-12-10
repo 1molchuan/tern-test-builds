@@ -9,7 +9,7 @@ mod yarn;
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
-use crate::{Ecosystem, Error, semver::Version};
+use crate::{Ecosystem, Error, semver::Version, workspace::Workspace};
 
 /// A locked package.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,10 @@ pub struct Package {
 	pub deps:     Vec<usize>,
 	/// A workspace member or the root project.
 	pub member:   bool,
+	/// A member's folder relative to the lockfile's, `/`-separated (`""`:
+	/// the root), where known: npm lockfiles record it,
+	/// [`Lock::fit`] tells it for `Cargo.lock`.
+	pub dir:      Option<String>,
 }
 
 /// A lockfile's packages.
@@ -61,6 +65,49 @@ impl Lock {
 			_ => return Err(Error::Unknown(name.to_owned())),
 		};
 		Ok(graph.finish(ecosystem))
+	}
+
+	/// The member in folder `dir` (relative to the lockfile's, `""` for
+	/// the root), else the one named `name`.
+	pub fn member(&self, dir: Option<&str>, name: Option<&str>) -> Option<usize> {
+		let members = || self.packages.iter().enumerate().filter(|(_, p)| p.member);
+		members()
+			.find(|(_, p)| dir.is_some() && p.dir.as_deref() == dir)
+			.or_else(|| members().find(|(_, p)| name.is_some_and(|n| p.name == n)))
+			.map(|(i, _)| i)
+	}
+
+	/// Fits the lock to `ws`, the workspace whose root holds the lockfile:
+	/// members the lockfile records a folder for take that member's name
+	/// (a pnpm importer nothing links to is named by its folder) and its
+	/// version where the lockfile has none; members found by name learn
+	/// their folder; packages without a source that no member is (Cargo's
+	/// path and `[patch]` crates) stop being members.
+	pub fn fit(&mut self, ws: &Workspace) {
+		for p in &mut self.packages {
+			if !p.member {
+				continue;
+			}
+			let found = match &p.dir {
+				Some(dir) => ws.members.iter().find(|m| m.dir == *dir),
+				None => ws.member(&p.name),
+			};
+			let Some(m) = found else {
+				// npm lockfiles know their members better than a stale tree.
+				p.member = p.dir.is_some();
+				continue;
+			};
+			if let Some(name) = &m.name {
+				p.name.clone_from(name);
+			}
+			if p.version.is_empty()
+				&& let Some(v) = &m.version
+			{
+				p.version.clone_from(v);
+			}
+			p.dir = Some(m.dir.clone());
+		}
+		self.packages = sorted(std::mem::take(&mut self.packages));
 	}
 
 	/// The package `name` at `version`.
@@ -279,8 +326,9 @@ struct Graph {
 }
 
 impl Graph {
-	/// Member package `name` (never merged).
-	fn member(&mut self, name: &str, version: &str) -> usize {
+	/// Member package `name` in folder `dir`, when the lockfile records it
+	/// (never merged).
+	fn member(&mut self, name: &str, version: &str, dir: Option<&str>) -> usize {
 		self.packages.push(Package {
 			name:     name.to_owned(),
 			version:  version.to_owned(),
@@ -288,6 +336,7 @@ impl Graph {
 			checksum: None,
 			deps:     Vec::new(),
 			member:   true,
+			dir:      dir.map(str::to_owned),
 		});
 		self.packages.len() - 1
 	}
@@ -298,7 +347,7 @@ impl Graph {
 		if let Some(&i) = self.by_key.get(&key) {
 			return i;
 		}
-		let i = self.member(name, version);
+		let i = self.member(name, version, None);
 		self.packages[i].member = false;
 		self.by_key.insert(key, i);
 		i
@@ -319,45 +368,41 @@ impl Graph {
 		self.packages[from].deps.push(to);
 	}
 
-	/// The lock: members first, then by name and version, dependencies
-	/// renumbered, sorted and each once.
+	/// The lock (see [`sorted`]).
 	fn finish(self, ecosystem: Ecosystem) -> Lock {
-		let mut order: Vec<usize> = (0..self.packages.len()).collect();
-		let pkgs = &self.packages;
-		order.sort_by(|&a, &b| {
-			let (p, q) = (&pkgs[a], &pkgs[b]);
-			q.member
-				.cmp(&p.member)
-				.then_with(|| p.name.cmp(&q.name))
-				.then_with(|| cmp_versions(&p.version, &q.version))
-				.then_with(|| p.source.cmp(&q.source))
-		});
-		let mut new_index = vec![0; order.len()];
-		for (new, &old) in order.iter().enumerate() {
-			new_index[old] = new;
-		}
-		let mut slots: Vec<Option<Package>> = self.packages.into_iter().map(Some).collect();
-		let packages = order
-			.iter()
-			.filter_map(|&old| slots[old].take())
-			.map(|mut p| {
-				for d in &mut p.deps {
-					*d = new_index[*d];
-				}
-				p.deps.sort_unstable();
-				p.deps.dedup();
-				p
-			})
-			.collect();
-		Lock { ecosystem, packages }
+		Lock { ecosystem, packages: sorted(self.packages) }
 	}
 }
 
-/// `name@spec` split at the `@` after the name (a scope's `@` is part of
-/// the name).
-fn split_at_name(text: &str) -> Option<(&str, &str)> {
-	let at = text.get(1..)?.find('@')? + 1;
-	Some((&text[..at], &text[at + 1..]))
+/// `packages` members first, then by name and version, dependencies
+/// renumbered, sorted and each once.
+fn sorted(packages: Vec<Package>) -> Vec<Package> {
+	let mut order: Vec<usize> = (0..packages.len()).collect();
+	order.sort_by(|&a, &b| {
+		let (p, q) = (&packages[a], &packages[b]);
+		q.member
+			.cmp(&p.member)
+			.then_with(|| p.name.cmp(&q.name))
+			.then_with(|| cmp_versions(&p.version, &q.version))
+			.then_with(|| p.source.cmp(&q.source))
+	});
+	let mut new_index = vec![0; order.len()];
+	for (new, &old) in order.iter().enumerate() {
+		new_index[old] = new;
+	}
+	let mut slots: Vec<Option<Package>> = packages.into_iter().map(Some).collect();
+	order
+		.iter()
+		.filter_map(|&old| slots[old].take())
+		.map(|mut p| {
+			for d in &mut p.deps {
+				*d = new_index[*d];
+			}
+			p.deps.sort_unstable();
+			p.deps.dedup();
+			p
+		})
+		.collect()
 }
 
 #[cfg(test)]
@@ -377,6 +422,7 @@ mod tests {
 					checksum: None,
 					deps: deps.to_vec(),
 					member,
+					dir: None,
 				})
 				.collect(),
 		}
@@ -455,6 +501,71 @@ mod tests {
 			Change::Removed(2),
 		]);
 		assert!(diff(&new, &new).is_empty());
+	}
+
+	fn ws(ecosystem: Ecosystem, members: &[(&str, &str, &str)]) -> Workspace {
+		Workspace {
+			ecosystem,
+			root: std::path::PathBuf::new(),
+			manifest: std::path::PathBuf::new(),
+			globs: Vec::new(),
+			members: members
+				.iter()
+				.map(|&(dir, name, version)| crate::workspace::Member {
+					name:    Some(name.into()),
+					version: (!version.is_empty()).then(|| version.into()),
+					dir:     dir.into(),
+				})
+				.collect(),
+			catalogs: Vec::new(),
+		}
+	}
+
+	fn rows(l: &Lock) -> Vec<(String, bool, Option<String>, Vec<String>)> {
+		l.packages
+			.iter()
+			.map(|p| {
+				let deps = p.deps.iter().map(|&d| l.packages[d].name.clone()).collect();
+				(format!("{}@{}", p.name, p.version), p.member, p.dir.clone(), deps)
+			})
+			.collect()
+	}
+
+	#[test]
+	fn fit_tells_cargo_members_from_path_crates() {
+		let text = "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = \
+		            [\"mio\", \"util\"]\n\n[[package]]\nname = \"mio\"\nversion = \
+		            \"1.0.0\"\n\n[[package]]\nname = \"util\"\nversion = \"0.1.0\"\n";
+		let mut l = Lock::parse("Cargo.lock", text).expect("parses");
+		assert!(l.packages.iter().all(|p| p.member));
+		l.fit(&ws(Ecosystem::Cargo, &[("", "app", "0.1.0"), ("crates/util", "util", "0.1.0")]));
+		let some = |s: &str| Some(s.to_owned());
+		assert_eq!(rows(&l), [
+			("app@0.1.0".into(), true, some(""), vec!["util".into(), "mio".into()]),
+			("util@0.1.0".into(), true, some("crates/util"), vec![]),
+			("mio@1.0.0".into(), false, None, vec![]),
+		]);
+		assert_eq!(l.member(Some("crates/util"), None), Some(1));
+		assert_eq!(l.member(Some("nowhere"), Some("app")), Some(0));
+		assert_eq!(l.member(None, Some("mio")), None);
+	}
+
+	#[test]
+	fn fit_names_pnpm_importers_by_folder() {
+		let text = "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      \
+		            typescript:\n        specifier: ^5.6.0\n        version: 5.6.2\n  \
+		            packages/ui:\n    dependencies: {}\npackages:\n  typescript@5.6.2:\n    \
+		            resolution: {integrity: sha512-x}\nsnapshots:\n  typescript@5.6.2: {}\n";
+		let mut l = Lock::parse("pnpm-lock.yaml", text).expect("parses");
+		let names: Vec<&str> = l.packages.iter().map(|p| p.name.as_str()).collect();
+		assert_eq!(names, [".", "packages/ui", "typescript"]);
+		l.fit(&ws(Ecosystem::Npm, &[("", "mono", ""), ("packages/ui", "@acme/ui", "1.0.0")]));
+		let some = |s: &str| Some(s.to_owned());
+		assert_eq!(rows(&l), [
+			("@acme/ui@1.0.0".into(), true, some("packages/ui"), vec![]),
+			("mono@".into(), true, some(""), vec!["typescript".into()]),
+			("typescript@5.6.2".into(), false, None, vec![]),
+		]);
 	}
 
 	#[test]

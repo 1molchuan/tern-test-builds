@@ -30,7 +30,7 @@ pub(super) fn parse(text: &str) -> Result<Graph, Error> {
 			continue;
 		};
 		let source = text("source");
-		let id = graph.member(name, version);
+		let id = graph.member(name, version, None);
 		let checksum = text("checksum").map(str::to_owned).or_else(|| {
 			let key = format!("checksum {name} {version} ({})", source?);
 			metadata?
@@ -214,6 +214,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 			checksum: Some("fff".into()),
 			deps:     Vec::new(),
 			member:   false,
+			dir:      None,
 		});
 		assert_eq!(lock.packages[0].deps, [1]);
 	}

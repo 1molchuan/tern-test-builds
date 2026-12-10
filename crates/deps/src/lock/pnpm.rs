@@ -4,32 +4,18 @@ use std::collections::BTreeMap;
 
 use yaml_rust::{Yaml, YamlLoader};
 
-use super::{Graph, NPM_REGISTRY, split_at_name};
-use crate::Error;
+use super::{Graph, NPM_REGISTRY};
+use crate::{
+	Error,
+	npm::split_at_name,
+	semver::Version,
+	yaml::{entries, scalar},
+};
 
 /// An importer's dependency tables.
 const IMPORTER: [&str; 3] = ["dependencies", "devDependencies", "optionalDependencies"];
 /// A package's (peers are listed under `dependencies`).
 const PACKAGE: [&str; 2] = ["dependencies", "optionalDependencies"];
-
-/// A scalar as text (numbers and booleans as written).
-pub(super) fn scalar(yaml: &Yaml) -> Option<String> {
-	match yaml {
-		Yaml::String(s) | Yaml::Real(s) => Some(s.clone()),
-		Yaml::Integer(i) => Some(i.to_string()),
-		Yaml::Boolean(b) => Some(b.to_string()),
-		_ => None,
-	}
-}
-
-/// A map's entries with scalar keys, in file order.
-pub(super) fn entries(yaml: &Yaml) -> impl Iterator<Item = (String, &Yaml)> {
-	yaml
-		.as_hash()
-		.into_iter()
-		.flatten()
-		.filter_map(|(k, v)| Some((scalar(k)?, v)))
-}
 
 /// `(name, version spec)` of every dependency `tables` of `entry` list.
 fn deps(entry: &Yaml, tables: &[&str]) -> Vec<(String, String)> {
@@ -47,7 +33,9 @@ fn deps(entry: &Yaml, tables: &[&str]) -> Vec<(String, String)> {
 /// tables) are the members, `packages` and `snapshots` the rest.
 pub(super) fn parse(text: &str) -> Result<Graph, Error> {
 	let docs = YamlLoader::load_from_str(text).map_err(|e| Error::Syntax(e.to_string()))?;
-	let Some(doc) = docs.first().filter(|d| d.as_hash().is_some()) else {
+	// pnpm 10+ puts its own and its config dependencies' lock in a document
+	// before the project's.
+	let Some(doc) = docs.last().filter(|d| d.as_hash().is_some()) else {
 		return Err(Error::Syntax("not a pnpm lockfile".into()));
 	};
 	let importers: Vec<(String, &Yaml)> = if doc["importers"].as_hash().is_some() {
@@ -69,16 +57,30 @@ pub(super) fn parse(text: &str) -> Result<Graph, Error> {
 	let mut graph = Graph::default();
 	let mut members = BTreeMap::new();
 	for (path, _) in &importers {
-		let id = graph.member(names.get(path).copied().unwrap_or(path), "");
+		let dir = if path == "." { "" } else { path.as_str() };
+		let id = graph.member(names.get(path).copied().unwrap_or(path), "", Some(dir));
 		members.insert(path.clone(), id);
 	}
 	let mut pending = Vec::new();
+	// Packages by their key's name and version part, which for a tarball,
+	// git or `file:` package is its source (`x@https://…/x-1.0.0.tgz`).
+	let mut keyed: BTreeMap<(String, String), usize> = BTreeMap::new();
 	for table in ["packages", "snapshots"] {
 		for (key, entry) in entries(&doc[table]) {
-			let Some((name, version)) = package_key(&key) else {
+			let Some(key) = package_key(&key) else {
 				continue;
 			};
-			let id = graph.package(&name, &version);
+			let id = if let Some(&id) = keyed.get(&key) {
+				id
+			} else {
+				// Such a package's `version` field holds its version.
+				let version = scalar(&entry["version"])
+					.filter(|_| Version::parse(&key.1).is_none())
+					.unwrap_or_else(|| key.1.clone());
+				let id = graph.package(&key.0, &version);
+				keyed.insert(key, id);
+				id
+			};
 			let resolution = &entry["resolution"];
 			if resolution.as_hash().is_some() {
 				let source = resolution["tarball"]
@@ -87,7 +89,8 @@ pub(super) fn parse(text: &str) -> Result<Graph, Error> {
 					.or_else(|| {
 						let repo = resolution["repo"].as_str()?;
 						Some(format!("git+{repo}#{}", resolution["commit"].as_str().unwrap_or_default()))
-					});
+					})
+					.or_else(|| Some(format!("file:{}", resolution["directory"].as_str()?)));
 				let checksum = resolution["integrity"].as_str().map(str::to_owned);
 				graph.describe(id, Some(source.unwrap_or_else(|| NPM_REGISTRY.to_owned())), checksum);
 			}
@@ -102,10 +105,7 @@ pub(super) fn parse(text: &str) -> Result<Graph, Error> {
 			let target = match (version.strip_prefix("link:"), importer) {
 				(Some(link), Some(path)) => members.get(&join(path, link)).copied(),
 				(Some(_), None) => None,
-				(None, _) => {
-					let (name, version) = dep_key(&name, &version);
-					graph.by_key.get(&(name, version)).copied()
-				},
+				(None, _) => keyed.get(&dep_key(&name, &version)).copied(),
 			};
 			if let Some(to) = target {
 				graph.depend(id, to);
@@ -155,7 +155,9 @@ fn dep_key(name: &str, version: &str) -> (String, String) {
 	let version = version.split('(').next().unwrap_or(version);
 	// An alias names its package; a v5 peer suffix (`1.0.0_react@18`) starts
 	// with the version.
-	let alias = split_at_name(version).filter(|(n, _)| !n.starts_with(|c: char| c.is_ascii_digit()));
+	let alias = split_at_name(version).filter(|(n, _)| {
+		!n.starts_with(|c: char| c.is_ascii_digit()) && valid_name(n) && !n.contains(':')
+	});
 	if let Some((alias, version)) = alias {
 		return (alias.to_owned(), version.to_owned());
 	}
@@ -312,6 +314,83 @@ packages:
 			"debug@4.3.7 -> [ms@2.1.3]",
 			"ms@2.1.3 -> []"
 		]);
+	}
+
+	/// pnpm 11: the env document (pnpm itself) first, then the project's,
+	/// whose tarball, git and `file:` packages are keyed by their source.
+	const V9_ENV: &str = r"---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: 11.0.0
+        version: 11.0.0
+
+packages:
+
+  pnpm@11.0.0:
+    resolution: {integrity: sha512-pnpm}
+
+snapshots:
+
+  pnpm@11.0.0: {}
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      lodash-es:
+        specifier: https://example.com/lodash-es-4.17.21.tgz
+        version: https://example.com/lodash-es-4.17.21.tgz
+      tool:
+        specifier: github:acme/tool#v2
+        version: https://codeload.github.com/acme/tool/tar.gz/abc123
+      shared:
+        specifier: file:../shared
+        version: file:../shared
+
+packages:
+
+  lodash-es@https://example.com/lodash-es-4.17.21.tgz:
+    resolution: {tarball: https://example.com/lodash-es-4.17.21.tgz}
+    version: 4.17.21
+
+  tool@https://codeload.github.com/acme/tool/tar.gz/abc123:
+    resolution: {tarball: https://codeload.github.com/acme/tool/tar.gz/abc123}
+    version: 2.0.1
+
+  shared@file:../shared:
+    resolution: {directory: ../shared, type: directory}
+    version: 0.1.0
+
+snapshots:
+
+  lodash-es@https://example.com/lodash-es-4.17.21.tgz: {}
+
+  tool@https://codeload.github.com/acme/tool/tar.gz/abc123: {}
+
+  shared@file:../shared: {}
+";
+
+	#[test]
+	fn reads_the_project_document_and_sourced_versions() {
+		let lock = Lock::parse("pnpm-lock.yaml", V9_ENV).expect("parses");
+		assert_eq!(rows(&lock), [
+			"*.@ -> [lodash-es@4.17.21, shared@0.1.0, tool@2.0.1]",
+			"lodash-es@4.17.21 -> []",
+			"shared@0.1.0 -> []",
+			"tool@2.0.1 -> []",
+		]);
+		assert_eq!(
+			lock.packages[3].source.as_deref(),
+			Some("https://codeload.github.com/acme/tool/tar.gz/abc123")
+		);
+		assert_eq!(lock.packages[2].source.as_deref(), Some("file:../shared"));
 	}
 
 	#[test]

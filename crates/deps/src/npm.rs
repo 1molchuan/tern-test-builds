@@ -1,9 +1,13 @@
-//! `package.json`.
+//! `package.json`: the manifest ([`Manifest`]), its dependency values
+//! ([`Spec`]) and the package manager it uses ([`Manager`]).
 
-use std::path::Path;
+mod spec;
+
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+pub use self::spec::{Local, Spec};
 use crate::Error;
 
 /// A dependency table of `package.json`.
@@ -62,6 +66,8 @@ pub struct Manifest {
 	pub module:          Option<String>,
 	/// `packageManager` (`bun@1.2.4`).
 	pub package_manager: Option<String>,
+	/// `devEngines.packageManager`'s name (npm 10.9+; a list's first).
+	pub dev_manager:     Option<String>,
 	/// `engines`, in file order.
 	pub engines:         Vec<(String, String)>,
 	/// `scripts`, in file order.
@@ -122,6 +128,15 @@ impl Manifest {
 				.unwrap_or(false),
 			module: text("type"),
 			package_manager: text("packageManager"),
+			dev_manager: root
+				.get("devEngines")
+				.and_then(|e| e.get("packageManager"))
+				.and_then(|m| match m {
+					Value::Array(list) => list.first(),
+					one => Some(one),
+				})
+				.and_then(|m| m.get("name")?.as_str())
+				.map(str::to_owned),
 			engines: pairs(root.get("engines")).collect(),
 			scripts: pairs(root.get("scripts")).collect(),
 			deps,
@@ -149,15 +164,26 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 		.collect()
 }
 
-/// Every lockfile name and whose it is, in the order [`Manager::detect`]
-/// prefers them when a folder has several.
-const LOCKFILES: &[(&str, Manager)] = &[
+/// `name@spec` split at the `@` after the name (a scope's `@` is part of
+/// the name).
+pub(crate) fn split_at_name(text: &str) -> Option<(&str, &str)> {
+	let at = text.get(1..)?.find('@')? + 1;
+	Some((&text[..at], &text[at + 1..]))
+}
+
+/// The files that tell a folder's manager and whose each is, in the order
+/// [`Manager::detect`] prefers them when a folder has several: lockfiles,
+/// then the managers' own configuration.
+const MARKERS: &[(&str, Manager)] = &[
 	("bun.lock", Manager::Bun),
 	("bun.lockb", Manager::Bun),
 	("pnpm-lock.yaml", Manager::Pnpm),
 	("yarn.lock", Manager::Yarn),
 	("package-lock.json", Manager::Npm),
 	("npm-shrinkwrap.json", Manager::Npm),
+	("pnpm-workspace.yaml", Manager::Pnpm),
+	(".yarnrc.yml", Manager::Yarn),
+	("bunfig.toml", Manager::Bun),
 ];
 
 /// A package manager.
@@ -174,20 +200,38 @@ pub enum Manager {
 }
 
 impl Manager {
-	/// The manager of the package in `dir`: its `packageManager`, else the
-	/// lockfile beside it (in `dir` or a parent workspace), else npm.
+	/// The manager of the package in `dir`: its `packageManager` or
+	/// `devEngines.packageManager`, else the nearest folder up from `dir`
+	/// with a lockfile or a manager's configuration (`pnpm-workspace.yaml`,
+	/// `.yarnrc.yml`, `bunfig.toml`), else npm.
 	pub fn detect(manifest: &Manifest, dir: &Path) -> Self {
-		if let Some(manager) = manifest.package_manager.as_deref().and_then(Self::named) {
+		let named = [&manifest.package_manager, &manifest.dev_manager]
+			.into_iter()
+			.find_map(|m| m.as_deref().and_then(Self::named));
+		if let Some(manager) = named {
 			return manager;
 		}
 		dir.ancestors()
 			.find_map(|dir| {
-				LOCKFILES
+				MARKERS
 					.iter()
 					.find(|(name, _)| dir.join(name).is_file())
 					.map(|&(_, m)| m)
 			})
 			.unwrap_or(Self::Npm)
+	}
+
+	/// Its lockfile for the package in `dir`: the nearest up from `dir`
+	/// (a workspace keeps one at its root). Bun's binary `bun.lockb` is not
+	/// read; npm's `npm-shrinkwrap.json` wins over `package-lock.json`.
+	pub fn find_lock(self, dir: &Path) -> Option<PathBuf> {
+		let names: &[&str] = match self {
+			Self::Npm => &["npm-shrinkwrap.json", "package-lock.json"],
+			other => &[other.lockfile()],
+		};
+		dir.ancestors()
+			.flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+			.find(|path| path.is_file())
 	}
 
 	/// The manager a `packageManager` value names (`yarn@4.1.0+sha224.…`).
@@ -211,7 +255,7 @@ impl Manager {
 		}
 	}
 
-	/// Its lockfile's name.
+	/// The name of the lockfile its install writes.
 	pub const fn lockfile(self) -> &'static str {
 		match self {
 			Self::Bun => "bun.lock",
@@ -299,6 +343,21 @@ mod tests {
 	}
 
 	#[test]
+	fn names_the_manager_in_dev_engines() {
+		let m =
+			Manifest::parse(r#"{"devEngines": {"packageManager": {"name": "bun"}}}"#).expect("parses");
+		assert_eq!(Manager::detect(&m, Path::new("/nonexistent")), Manager::Bun);
+		let list = r#"{"devEngines": {"packageManager": [{"name": "yarn"}, {"name": "npm"}]}}"#;
+		let m = Manifest::parse(list).expect("parses");
+		assert_eq!(Manager::detect(&m, Path::new("/nonexistent")), Manager::Yarn);
+		// `packageManager` wins.
+		let both =
+			r#"{"packageManager": "pnpm@9.0.0", "devEngines": {"packageManager": {"name": "npm"}}}"#;
+		let m = Manifest::parse(both).expect("parses");
+		assert_eq!(Manager::detect(&m, Path::new("/nonexistent")), Manager::Pnpm);
+	}
+
+	#[test]
 	fn rejects_what_is_not_a_package() {
 		assert!(matches!(Manifest::parse("[1, 2]"), Err(Error::Syntax(_))));
 		assert!(matches!(Manifest::parse("{\"name\": "), Err(Error::Syntax(_))));
@@ -317,6 +376,30 @@ mod tests {
 		assert_eq!(Manager::detect(&plain, &pkg), Manager::Bun);
 		std::fs::write(pkg.join("yarn.lock"), b"").expect("write");
 		assert_eq!(Manager::detect(&plain, &pkg), Manager::Yarn);
+		std::fs::remove_dir_all(&root).expect("cleanup");
+	}
+
+	#[test]
+	fn detects_by_configuration_and_finds_lockfiles() {
+		let root = std::env::temp_dir().join(format!("stencil-deps-config-{}", std::process::id()));
+		let pkg = root.join("apps/web");
+		std::fs::create_dir_all(&pkg).expect("mkdir");
+		let plain = Manifest::default();
+		std::fs::write(root.join("pnpm-workspace.yaml"), "packages: [apps/*]\n").expect("write");
+		assert_eq!(Manager::detect(&plain, &pkg), Manager::Pnpm);
+		assert_eq!(Manager::Pnpm.find_lock(&pkg), None);
+		std::fs::write(root.join("pnpm-lock.yaml"), b"").expect("write");
+		assert_eq!(Manager::Pnpm.find_lock(&pkg), Some(root.join("pnpm-lock.yaml")));
+		// A lockfile beats configuration in the same folder.
+		std::fs::write(root.join("package-lock.json"), b"{}").expect("write");
+		std::fs::remove_file(root.join("pnpm-lock.yaml")).expect("rm");
+		assert_eq!(Manager::detect(&plain, &pkg), Manager::Npm);
+		std::fs::write(root.join("npm-shrinkwrap.json"), b"{}").expect("write");
+		assert_eq!(Manager::Npm.find_lock(&pkg), Some(root.join("npm-shrinkwrap.json")));
+		// Only the binary lockfile: Bun, but nothing it reads.
+		std::fs::write(pkg.join("bun.lockb"), b"").expect("write");
+		assert_eq!(Manager::detect(&plain, &pkg), Manager::Bun);
+		assert_eq!(Manager::Bun.find_lock(&pkg), None);
 		std::fs::remove_dir_all(&root).expect("cleanup");
 	}
 

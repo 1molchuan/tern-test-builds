@@ -2,17 +2,28 @@
 //! the ones locked at several versions.
 //!
 //! The left column filters and lists the packages of a scope (All, Since
-//! HEAD when the lockfile changed since its last commit, Duplicates) with
-//! a summary line; the right column details the selected one: its versions
-//! (old → new), source and step, the chains from a workspace member that
-//! pull it in, what it depends on and what depends on it, and its source and
-//! checksum. When the registry may be asked, its description, release
-//! notes and the Rust version it needs join in. Lockfiles record no
-//! features, so none are shown. Parses run off the UI thread.
+//! HEAD when the lockfile changed since its last commit, Duplicates,
+//! Workspace when it locks several members) with a summary line; the right
+//! column details the selected one: its versions (old → new), source and
+//! step, the chains from a workspace member that pull it in, what it
+//! depends on and what depends on it, and its source and checksum. When the
+//! registry may be asked, its description, release notes and the Rust
+//! version it needs join in. A member's detail tells the members it uses
+//! apart from its other dependencies, how many outside packages it pulls
+//! in, and opens its manifest beside. Lockfiles record no features, so
+//! none are shown.
+//!
+//! Parses run off the UI thread; they read the workspace the lockfile is
+//! the root of, so `[patch]` and other path packages stop reading as
+//! members and pnpm importers carry their package names.
 
 pub(super) mod model;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+	time::Duration,
+};
 
 use stencil_data::net::Fetch;
 use stencil_deps::{
@@ -20,6 +31,7 @@ use stencil_deps::{
 	lock::{self, Change, Lock},
 	registry::{self, Info},
 	semver::Jump,
+	workspace::Workspace,
 };
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
@@ -55,6 +67,22 @@ struct Parsed {
 	dups:    Vec<Vec<usize>>,
 	/// The workspace's `rust-version` (Cargo).
 	rust:    Option<String>,
+	/// The workspace the lockfile is the root of.
+	ws:      Option<Workspace>,
+	/// How many members the lock has.
+	members: usize,
+}
+
+impl Parsed {
+	/// Member `p`'s manifest, when its folder is known.
+	fn manifest(&self, p: &lock::Package) -> Option<PathBuf> {
+		let ws = self.ws.as_ref()?;
+		let dir = p.dir.as_deref()?;
+		ws.members
+			.iter()
+			.find(|m| m.dir == dir)
+			.map(|m| ws.manifest_of(m))
+	}
 }
 
 /// A lockfile's package explorer (see the module docs).
@@ -223,6 +251,9 @@ impl LockView {
 						Scope::All
 					};
 				}
+				if self.scope == Scope::Workspace && parsed.members < 2 {
+					self.scope = Scope::All;
+				}
 				self.error = None;
 				self.data = Some(Arc::new(parsed));
 				self.relist(ui, keep.as_deref());
@@ -339,6 +370,9 @@ impl LockView {
 			tabs.push((Scope::Head, tr!("data_lock.since_head"), data.changes.len()));
 		}
 		tabs.push((Scope::Dups, tr!("data_lock.duplicates"), data.dups.len()));
+		if data.members >= 2 {
+			tabs.push((Scope::Workspace, tr!("data_lock.workspace"), data.members));
+		}
 		for (scope, label, n) in tabs {
 			let b = el(ui, self.scopes, Tag::Button, "ed-dl-scope tp-press");
 			ui.set_attr(b, "type", "button");
@@ -385,12 +419,16 @@ impl LockView {
 				}
 			},
 			Scope::All => {
-				let members = data.lock.packages.iter().filter(|p| p.member).count();
 				let s = el(ui, sum, Tag::Span, "");
 				ui.set_text(
 					s,
-					&tr!("data_lock.summary_all", n = data.lock.packages.len(), members = members),
+					&tr!("data_lock.summary_all", n = data.lock.packages.len(), members = data.members),
 				);
+			},
+			Scope::Workspace => {
+				let s = el(ui, sum, Tag::Span, "");
+				let outside = data.lock.packages.len() - data.members;
+				ui.set_text(s, &tr!("data_lock.summary_members", n = data.members, outside = outside));
 			},
 			Scope::Dups => {
 				let s = el(ui, sum, Tag::Span, "");
@@ -466,6 +504,18 @@ impl LockView {
 		ui.set_text(name, e.name(&data.lock, data.head.as_ref()));
 		if new.is_some_and(|p| p.member) {
 			ui.add_class(name, "member");
+		}
+		if self.scope == Scope::Workspace
+			&& let Some(p) = new
+			&& let Some(dir) = p
+				.dir
+				.as_deref()
+				.and_then(|d| model::folder_hint(&p.name, d))
+		{
+			ui.add_class(row, "dir");
+			let f = el(ui, row, Tag::Span, "ed-dl-dir");
+			ui.set_text(f, dir);
+			ui.set_attr(f, "title", dir.to_owned());
 		}
 		let vers = el(ui, row, Tag::Span, "ed-dl-vers mono");
 		match (old, new) {
@@ -607,6 +657,19 @@ impl LockView {
 			Delta::Same => {},
 		}
 		el(ui, head, Tag::Span, "ed-dl-gap");
+		let manifest = data.filter(|_| p.member).and_then(|d| d.manifest(p));
+		if let Some(open) = manifest.clone() {
+			let file = open
+				.file_name()
+				.map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+			let b = button(ui, head, "ed-dl-notes", move |app: &mut A| {
+				app.open_beside(id, &open, &[]);
+			});
+			ui.set_attr(b, "title", tr!("data_just.open_beside"));
+			ui!(ui, b => <i:split/>);
+			let l = el(ui, b, Tag::Span, "");
+			ui.set_text(l, &tr!("data_lock.open_manifest", file = file.as_str()));
+		}
 		let notes = info.and_then(|i| i.notes(&stencil_deps::semver::Version::parse(&p.version)?));
 		if let Some(url) = notes {
 			let b = button(ui, head, "ed-dl-notes", move |app: &mut A| app.open_url(&url));
@@ -617,6 +680,9 @@ impl LockView {
 		if let Some(desc) = info.and_then(|i| i.description.as_deref()) {
 			let p = el(ui, d, Tag::P, "ed-dl-desc");
 			ui.set_text(p, desc);
+		} else if p.member {
+			let line = el(ui, d, Tag::P, "ed-dl-desc");
+			ui.set_text(line, &tr!("data_lock.pulls_in", n = model::pulls_in(lock, pkg)));
 		}
 		// Why it's here.
 		if !p.member {
@@ -650,31 +716,33 @@ impl LockView {
 				ui.set_text(b, &tr!("data_lock.more_paths", n = more));
 			}
 		}
-		// Depends on, Required by.
+		// Depends on (a member's fellow members apart), Required by.
 		let names = |ids: &[usize]| -> Vec<String> {
 			let mut v: Vec<String> = ids.iter().map(|&i| lock.packages[i].name.clone()).collect();
 			v.sort();
 			v.dedup();
 			v
 		};
-		let deps = names(&p.deps);
-		let users = names(&lock.dependents(pkg));
-		for (title, list) in
-			[(tr!("data_lock.depends_on"), deps), (tr!("data_lock.required_by"), users)]
-		{
-			let sec = section(ui, d, &title, &list.len().to_string());
-			let line = el(ui, sec, Tag::Div, "ed-dl-names");
-			if list.is_empty() {
-				let s = el(ui, line, Tag::Span, "none");
-				ui.set_text(s, &tr!("data_lock.nothing"));
-			}
-			for (i, n) in list.iter().enumerate() {
-				if i > 0 {
-					let s = el(ui, line, Tag::Span, "sep");
-					ui.set_text(s, " · ");
-				}
-				let b = self.jump_link(ui, line, n);
-				ui.add_class(b, "ed-dl-link");
+		let users = lock.dependents(pkg);
+		let several = lock.packages.iter().filter(|q| q.member).count() >= 2;
+		if p.member && several {
+			let (members, others) = model::member_deps(lock, pkg);
+			let n = members.len().to_string();
+			let sec = section(ui, d, &tr!("data_lock.workspace_deps"), &n);
+			self.chips(ui, sec, lock, &members);
+			let others = names(&others);
+			let sec = section(ui, d, &tr!("data_lock.other_deps"), &others.len().to_string());
+			self.links(ui, sec, &others);
+			let sec = section(ui, d, &tr!("data_lock.required_by"), &users.len().to_string());
+			self.chips(ui, sec, lock, &users);
+		} else {
+			let deps = names(&p.deps);
+			let users = names(&users);
+			for (title, list) in
+				[(tr!("data_lock.depends_on"), deps), (tr!("data_lock.required_by"), users)]
+			{
+				let sec = section(ui, d, &title, &list.len().to_string());
+				self.links(ui, sec, &list);
 			}
 		}
 		// Facts.
@@ -685,7 +753,7 @@ impl LockView {
 					.find(|r| r.version.to_string() == p.version)
 			})
 			.and_then(|r| r.rust_version.clone());
-		if p.source.is_none() && p.checksum.is_none() && needs.is_none() {
+		if p.source.is_none() && p.checksum.is_none() && needs.is_none() && manifest.is_none() {
 			return;
 		}
 		let facts = el(ui, d, Tag::Div, "ed-dl-facts");
@@ -697,6 +765,14 @@ impl LockView {
 			ui.set_attr(v, "title", title.to_owned());
 			v
 		};
+		if let Some(path) = &manifest {
+			let root = data.and_then(|d| d.ws.as_ref()).map(|ws| ws.root.as_path());
+			let shown = root
+				.and_then(|r| path.strip_prefix(r).ok())
+				.unwrap_or(path)
+				.to_string_lossy();
+			fact(ui, &tr!("data_lock.manifest"), &shown, &path.to_string_lossy());
+		}
 		if let Some(s) = &p.source {
 			fact(ui, &tr!("data_lock.source"), &model::middle(s, 64), s);
 		}
@@ -715,6 +791,39 @@ impl LockView {
 				None => tr!("data_lock.needs_rust", need = need.as_str()),
 			};
 			fact(ui, &tr!("data_lock.needs"), &line, "");
+		}
+	}
+
+	/// Packages `ids` of `lock` as chips that select them, members marked
+	/// ("Nothing" for none).
+	fn chips<A: EditorHost>(&self, ui: &mut Ui<A>, sec: NodeId, lock: &Lock, ids: &[usize]) {
+		let line = el(ui, sec, Tag::Div, "ed-dl-chips");
+		if ids.is_empty() {
+			let s = el(ui, line, Tag::Span, "none");
+			ui.set_text(s, &tr!("data_lock.nothing"));
+		}
+		for &i in ids {
+			let q = &lock.packages[i];
+			let c = self.jump_chip(ui, line, &q.name);
+			ui.toggle_class(c, "member", q.member);
+		}
+	}
+
+	/// Package names as a ` · `-separated line of links that select them
+	/// ("Nothing" for none).
+	fn links<A: EditorHost>(&self, ui: &mut Ui<A>, sec: NodeId, names: &[String]) {
+		let line = el(ui, sec, Tag::Div, "ed-dl-names");
+		if names.is_empty() {
+			let s = el(ui, line, Tag::Span, "none");
+			ui.set_text(s, &tr!("data_lock.nothing"));
+		}
+		for (i, n) in names.iter().enumerate() {
+			if i > 0 {
+				let s = el(ui, line, Tag::Span, "sep");
+				ui.set_text(s, " · ");
+			}
+			let b = self.jump_link(ui, line, n);
+			ui.add_class(b, "ed-dl-link");
 		}
 	}
 
@@ -758,11 +867,25 @@ impl LockView {
 	}
 }
 
-/// Reads lockfile `text` named `name` and, when given, `HEAD`'s `head`;
-/// the workspace's Rust version comes from the `Cargo.toml` in `dir`.
+/// Reads lockfile `text` named `name` and, when given, `HEAD`'s `head`,
+/// both fitted to the workspace `dir` (the lockfile's folder) is the root
+/// of; the workspace's Rust version comes from the `Cargo.toml` in `dir`.
 fn parse(name: &str, text: &str, head: Option<&str>, dir: Option<&Path>) -> Result<Parsed, String> {
-	let lock = Lock::parse(name, text).map_err(|e| e.to_string())?;
-	let head = head.and_then(|h| Lock::parse(name, h).ok());
+	let mut lock = Lock::parse(name, text).map_err(|e| e.to_string())?;
+	let mut head = head.and_then(|h| Lock::parse(name, h).ok());
+	let ws = dir
+		.and_then(|dir| match lock.ecosystem {
+			Ecosystem::Cargo => Workspace::cargo(dir),
+			Ecosystem::Npm => Workspace::npm(dir),
+		})
+		.filter(|ws| Some(ws.root.as_path()) == dir);
+	if let Some(ws) = &ws {
+		lock.fit(ws);
+		if let Some(head) = &mut head {
+			head.fit(ws);
+		}
+	}
+	let members = lock.packages.iter().filter(|p| p.member).count();
 	let changes = head
 		.as_ref()
 		.map_or_else(Vec::new, |h| lock::diff(h, &lock));
@@ -782,7 +905,7 @@ fn parse(name: &str, text: &str, head: Option<&str>, dir: Option<&Path>) -> Resu
 			}
 		})
 		.flatten();
-	Ok(Parsed { lock, head, changes, dups, rust })
+	Ok(Parsed { lock, head, changes, dups, rust, ws, members })
 }
 
 /// An element of `tag` with `class` appended to `parent`.

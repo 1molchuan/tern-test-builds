@@ -118,8 +118,10 @@ pub struct Dep {
 /// `[workspace]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
-	/// `members`.
+	/// `members`: folders and globs.
 	pub members: Vec<String>,
+	/// `exclude`: folders kept out even when a glob or path takes them.
+	pub exclude: Vec<String>,
 	/// `[workspace.package]` fields, as written (`version`, `edition`, …).
 	pub package: Vec<(String, String)>,
 	/// `[workspace.dependencies]`.
@@ -196,13 +198,17 @@ impl Manifest {
 				})
 				.collect()
 		});
-		let workspace = doc.child(root, "workspace").map(|ws| Workspace {
-			members: doc.child(ws, "members").map_or_else(Vec::new, |list| {
+		let strings = |ws: NodeId, key: &str| {
+			doc.child(ws, key).map_or_else(Vec::new, |list| {
 				doc.items(list)
 					.filter_map(|i| doc.str(i))
 					.map(str::to_owned)
 					.collect()
-			}),
+			})
+		};
+		let workspace = doc.child(root, "workspace").map(|ws| Workspace {
+			members: strings(ws, "members"),
+			exclude: strings(ws, "exclude"),
 			package: doc.child(ws, "package").map_or_else(Vec::new, |pkg| {
 				doc.members(pkg)
 					.map(|(name, value)| (name.to_owned(), doc.written(value)))
@@ -692,6 +698,7 @@ cc.workspace = true
 		let text = r#"[workspace]
 resolver = "3"
 members = ["crates/*", "tools/gen"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.4.0"
@@ -706,6 +713,7 @@ stencil-ui = { path = "crates/ui" }
 		assert_eq!(m.package, None);
 		let ws = m.workspace.expect("workspace");
 		assert_eq!(ws.members, ["crates/*", "tools/gen"]);
+		assert_eq!(ws.exclude, ["vendor"]);
 		assert_eq!(ws.package, [
 			("version".into(), "0.4.0".into()),
 			("edition".into(), "2024".into()),

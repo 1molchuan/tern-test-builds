@@ -1,0 +1,13 @@
+# A local fork of the VT parser, patched in by the workspace.
+[package]
+name    = "vte"
+version = "0.13.1"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+
+[features]
+ansi = []
+
+[dependencies]
+memchr    = { version = "2.7", default-features = false }
+utf8parse = "0.2"

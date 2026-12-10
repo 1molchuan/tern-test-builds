@@ -150,6 +150,7 @@ impl FormView {
 			Some(Recipe::Cargo) => self.render_features(ui),
 			None => {},
 		}
+		self.render_members(ui);
 		self.render_more(ui);
 		self.render_deps(ui);
 		self.paint_sel(ui);
@@ -285,7 +286,7 @@ impl FormView {
 			let pill = button(ui, line, "ed-df-ver", "", move |app: &mut A, node| {
 				let inherited = with(app, id, |ui, f| {
 					f.set_sel(ui, Some(Sel::Version));
-					f.inherited_path(&Sel::Version)
+					f.beside(&Sel::Version)
 				})
 				.flatten();
 				match inherited {
@@ -391,6 +392,25 @@ impl FormView {
 			},
 			None => {},
 		}
+		// The workspace a member belongs to, named by its root package or
+		// folder.
+		let root = self.ws_member().map(|ws| {
+			ws.members
+				.iter()
+				.find(|m| m.dir.is_empty())
+				.and_then(|m| m.name.clone())
+				.or_else(|| {
+					ws.root
+						.file_name()
+						.map(|n| n.to_string_lossy().into_owned())
+				})
+				.unwrap_or_default()
+		});
+		if let Some(name) = root {
+			let label = tr!("data_form.member_of", name = name.as_str());
+			let c = self.chip(ui, chips, Chip::Root, &label, true);
+			ui.add_class(c, "root");
+		}
 	}
 
 	/// A head chip; `linked`: the workspace sets it.
@@ -468,6 +488,43 @@ impl FormView {
 			el(ui, row, Tag::Span, "ed-df-run-gap");
 			self.input(ui, row, "ed-df-sname-in", "", &tr!("data_form.name_hint"));
 			self.input(ui, row, "ed-df-cmd-in mono", "", &tr!("data_form.command_hint"));
+		}
+	}
+
+	/// A workspace root's members: name, version and folder, each opening
+	/// its manifest beside.
+	fn render_members<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let Some(ws) = self.ws_root() else { return };
+		let members: Vec<_> = ws
+			.members
+			.iter()
+			.filter(|m| !m.dir.is_empty())
+			.cloned()
+			.collect();
+		let sec = self.section(ui, &tr!("data_form.members"), None);
+		if let Some(&head) = ui.children(sec).first() {
+			text(ui, head, "ed-df-sec-n", &members.len().to_string());
+		}
+		if members.is_empty() {
+			text(ui, sec, "ed-df-nomember", &tr!("data_form.no_members"));
+			return;
+		}
+		for m in members {
+			let row = el(ui, sec, Tag::Div, "ed-df-member");
+			ui!(ui, row => <i:cube/>);
+			let shown = m
+				.name
+				.clone()
+				.unwrap_or_else(|| tr!("data_form.unnamed").into_owned());
+			let n = text(ui, row, "ed-df-mname", &shown);
+			ui.toggle_class(n, "none", m.name.is_none());
+			if let Some(v) = &m.version {
+				text(ui, row, "ed-df-mver mono", v);
+			}
+			let d = text(ui, row, "ed-df-mdir mono", &m.dir);
+			ui.set_attr(d, "title", m.dir.clone());
+			ui!(ui, row => <i:chev-r/>);
+			self.mark(ui, row, Sel::Member(m.dir));
 		}
 	}
 
@@ -756,11 +813,10 @@ impl FormView {
 				None => None,
 			})
 			.unwrap_or_default();
-		let member = self.manifest.as_ref().and_then(Manifest::name);
 		let (state, label) = match &self.lock {
 			None if self.rows.is_empty() => return,
 			None => ("warn", tr!("data_form.lock_missing", lock = name.as_str())),
-			Some(lock) if !model::stale(recipe, &self.rows, lock, member).is_empty() => {
+			Some(lock) if !model::stale(recipe, &self.rows, lock, self.owner).is_empty() => {
 				("warn", tr!("data_form.lock_stale", lock = name.as_str()))
 			},
 			Some(_) => ("ok", tr!("data_form.lock_sync", lock = name.as_str())),
@@ -811,26 +867,7 @@ impl FormView {
 		// Range or requirement.
 		let editing = self.editing(&Target::Field(sel.clone()));
 		match &row.origin {
-			Origin::Workspace if recipe == Recipe::Cargo => {
-				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-req ws");
-				ui!(ui, c => <i:link/>);
-				text(ui, c, "", &tr!("data_form.workspace"));
-				let on = sel.clone();
-				ui.on(c, EventKind::Click, move |app: &mut A, ev| {
-					ev.stop();
-					activate(app, id, &on);
-				});
-			},
-			Origin::Path(p) if recipe == Recipe::Cargo => {
-				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-req path");
-				ui!(ui, c => <i:folder/>);
-				text(ui, c, "mono", p);
-				ui.set_attr(c, "title", p.clone());
-			},
-			Origin::Git(url) if recipe == Recipe::Cargo => {
-				let c = text(ui, tr_, "ed-df-c ed-df-req git", "git");
-				ui.set_attr(c, "title", url.clone());
-			},
+			origin if !origin.registry() => self.render_origin(ui, tr_, row, origin, &sel),
 			_ if editing => {
 				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-req open");
 				let value = row.req.clone().unwrap_or_default();
@@ -865,12 +902,14 @@ impl FormView {
 		match recipe {
 			Recipe::Npm if online => {
 				let c = el(ui, tr_, Tag::Span, "ed-df-c ed-df-latest mono");
-				if let Some(l) = &latest {
-					let allowed = row
-						.req
-						.as_deref()
-						.and_then(|r| semver::Range::parse(r, flavor))
-						.is_some_and(|r| r.matches(l));
+				if let Some(l) = latest.as_ref().filter(|_| row.origin.registry()) {
+					// A dist-tag follows its tag: nothing to bump.
+					let allowed = model::tag(row.req.as_deref().unwrap_or_default()).is_some()
+						|| row
+							.range
+							.as_deref()
+							.and_then(|r| semver::Range::parse(r, flavor))
+							.is_some_and(|r| r.matches(l));
 					if locked_v.as_ref() == Some(l) {
 						ui!(ui, c => <i:check/>);
 					} else if allowed {
@@ -879,7 +918,7 @@ impl FormView {
 						ui!(ui, c => <i:arrow-up/>);
 					} else {
 						text(ui, c, "", &l.to_string());
-						let from = locked_v.or_else(|| row.req.as_deref().and_then(model::floor));
+						let from = locked_v.or_else(|| row.range.as_deref().and_then(model::floor));
 						if let Some(j) = from.and_then(|f| jump_label(semver::jump(&f, l))) {
 							text(ui, c, "ed-df-jump", &j);
 						}
@@ -901,7 +940,7 @@ impl FormView {
 					.map_or_else(Vec::new, |(lock, v)| model::also(lock, &row.package, v));
 				let unify = also
 					.first()
-					.and_then(|other| model::unify(row.req.as_deref()?, flavor, other));
+					.and_then(|other| model::unify(row.range.as_deref()?, flavor, other));
 				if let Some(feature) = lit {
 					text(ui, c, "ed-df-lit", feature);
 				} else if let (Some(other), Some(req)) = (also.first(), unify) {
@@ -916,7 +955,7 @@ impl FormView {
 					text(ui, c, "ed-df-note", &tr!("data_form.no_defaults"));
 				}
 				update = latest.as_ref().is_some_and(|l| {
-					row.req
+					row.range
 						.as_deref()
 						.and_then(|r| semver::Range::parse(r, flavor))
 						.is_some_and(|r| !r.matches(l))
@@ -925,7 +964,7 @@ impl FormView {
 		}
 		// Actions.
 		let acts = el(ui, tr_, Tag::Span, "ed-df-c acts");
-		if update && row.origin == Origin::Registry {
+		if update && row.origin.registry() && row.range.is_some() {
 			let (g, n) = (row.group.clone(), row.name.clone());
 			let b = button(ui, acts, "ed-df-act up", "", move |app: &mut A, _| {
 				bump_latest(app, id, &g, &n);
@@ -947,6 +986,97 @@ impl FormView {
 		ui.set_attr(b, "aria-label", tr!("data_form.actions"));
 		ui!(ui, b => <i:more/>);
 		self.mark(ui, tr_, sel);
+	}
+
+	/// The read-only cell of a dependency no registry range governs: where
+	/// it comes from. Workspace and catalog cells open the manifest setting
+	/// them beside; the rest are edited in the outline.
+	fn render_origin<A: EditorHost>(
+		&self,
+		ui: &mut Ui<A>,
+		tr_: NodeId,
+		row: &Row,
+		origin: &Origin,
+		sel: &Sel,
+	) {
+		let id = self.id;
+		let written = row.req.as_deref().unwrap_or_default();
+		let (class, label, detail) = match origin {
+			Origin::Workspace => {
+				// What a `workspace:` value or a linked range asks of the
+				// member, unless it takes any version.
+				let asks = match npm::Spec::parse(written) {
+					npm::Spec::Workspace { range, .. } => range,
+					npm::Spec::Range(range) => range,
+					_ => String::new(),
+				};
+				let asks = (self.recipe == Some(Recipe::Npm) && !matches!(asks.as_str(), "" | "*"))
+					.then_some(asks);
+				("ws link", Some(tr!("data_form.workspace").into_owned()), asks)
+			},
+			Origin::Catalog(name) => {
+				let label = if name == "default" {
+					tr!("data_form.catalog").into_owned()
+				} else {
+					tr!("data_form.catalog_named", name = name.as_str())
+				};
+				let range = row.range.clone().unwrap_or_else(|| String::from("?"));
+				("catalog link", Some(label), Some(range))
+			},
+			Origin::Path(path) => ("path", None, Some(path.clone())),
+			Origin::Git { repo, at } => ("git", None, Some(model::git_label(repo, at.as_deref()))),
+			Origin::Url(url) => {
+				let file = url.trim_end_matches('/').rsplit('/').next().unwrap_or(url);
+				("url", None, Some(file.to_owned()))
+			},
+			Origin::Jsr => ("jsr", Some(String::from("jsr")), row.range.clone()),
+			Origin::Registry | Origin::Other => ("other", None, Some(written.to_owned())),
+		};
+		let c = el(ui, tr_, Tag::Span, &format!("ed-df-c ed-df-req chip {class}"));
+		match origin {
+			Origin::Workspace => {
+				ui!(ui, c => <i:link/>);
+			},
+			Origin::Catalog(_) => {
+				ui!(ui, c => <i:layers/>);
+			},
+			Origin::Path(_) => {
+				ui!(ui, c => <i:folder/>);
+			},
+			Origin::Git { .. } => {
+				ui!(ui, c => <i:branch/>);
+			},
+			Origin::Url(_) => {
+				ui!(ui, c => <i:download/>);
+			},
+			Origin::Jsr => {
+				ui!(ui, c => <i:package/>);
+			},
+			Origin::Registry | Origin::Other => {
+				ui!(ui, c => <i:help/>);
+			},
+		}
+		if let Some(label) = &label {
+			text(ui, c, "lbl", label);
+		}
+		if let Some(detail) = &detail {
+			text(ui, c, if label.is_some() { "mono dim" } else { "mono" }, detail);
+		}
+		let title = match origin {
+			Origin::Git { repo, at: Some(at) } => format!("{repo}#{at}"),
+			Origin::Git { repo, at: None } => repo.clone(),
+			_ if !written.is_empty() => written.to_owned(),
+			_ => label.or(detail).unwrap_or_default(),
+		};
+		ui.set_attr(c, "title", title);
+		if class.ends_with("link") {
+			let on = sel.clone();
+			ui.on(c, EventKind::Click, move |app: &mut A, ev| {
+				ev.stop();
+				with(app, id, |ui, f| f.set_sel(ui, Some(on.clone())));
+				activate(app, id, &on);
+			});
+		}
 	}
 
 	/// Fills the version popover: style segments, releases, the line ⏎

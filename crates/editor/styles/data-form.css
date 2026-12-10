@@ -449,6 +449,67 @@
 		padding-left: 22px;
 	}
 
+	/* Workspace members. */
+	.ed-df-sec-n {
+		padding-right: 4px;
+		font: 500 11px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+	}
+	.ed-df-member {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 8px;
+		border-radius: var(--row-r);
+		> .ico {
+			flex: none;
+			width: 12px;
+			height: 12px;
+			color: var(--t3);
+		}
+		> .ico:last-child {
+			opacity: 0;
+		}
+		&:hover {
+			background: var(--row-hover);
+			> .ico:last-child {
+				opacity: 1;
+			}
+		}
+	}
+	.ed-df-mname {
+		flex: none;
+		max-width: 50%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		&.none {
+			color: var(--t4);
+		}
+	}
+	.ed-df-mver {
+		flex: none;
+		font-size: 11px;
+		color: var(--t3);
+	}
+	.ed-df-mdir {
+		flex: 1;
+		min-width: 0;
+		text-align: right;
+		font-size: 11px;
+		color: var(--t3);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.ed-df-nomember {
+		padding: 0 8px;
+		font-size: 12px;
+		color: var(--t3);
+	}
+
 	/* Dependencies: tabs, lock state, table. */
 	.ed-df-main {
 		display: flex;
@@ -533,9 +594,11 @@
 		flex-direction: column;
 		border-radius: 8px;
 		box-shadow: inset 0 0 0 1px var(--l2);
-		--df-cols: minmax(0, 1.3fr) 104px minmax(86px, 1fr) 56px;
+		/* The range column grows for what npm values spell out (aliases,
+		   catalogs, git refs). */
+		--df-cols: minmax(0, 1.2fr) minmax(104px, 1fr) minmax(86px, 0.8fr) 56px;
 		&.latest {
-			--df-cols: minmax(0, 1.3fr) 104px 96px minmax(112px, 1fr) 56px;
+			--df-cols: minmax(0, 1.2fr) minmax(104px, 1fr) 96px minmax(112px, 1fr) 56px;
 		}
 	}
 	&.cargo .ed-df-table {
@@ -593,11 +656,12 @@
 		&.edited {
 			color: var(--accent-ink);
 		}
-		&.ws,
-		&.path {
+		/* Where a value no registry range governs comes from: read-only. */
+		&.chip {
 			display: flex;
 			align-items: center;
 			gap: 4px;
+			padding-right: 10px;
 			font-size: 11px;
 			color: var(--t3);
 			cursor: default;
@@ -606,12 +670,30 @@
 				width: 12px;
 				height: 12px;
 			}
+			span {
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			.lbl {
+				flex: none;
+			}
+			.mono {
+				flex: 0 1 auto;
+				font-size: 11px;
+				color: var(--t2);
+			}
+			.dim {
+				color: var(--t3);
+			}
 		}
-		&.ws:hover {
-			color: var(--accent-ink);
-		}
-		&.git {
-			color: var(--t3);
+		/* Opens the manifest setting it beside. */
+		&.link {
+			cursor: pointer;
+			&:hover,
+			&:hover .mono {
+				color: var(--accent-ink);
+			}
 		}
 		&.open {
 			position: relative;
@@ -910,6 +992,7 @@
 	.ed-df-feat,
 	.ed-df-more,
 	.ed-df-addline,
+	.ed-df-member,
 	.ed-df-row,
 	.ed-df-addrow {
 		&:active {
@@ -1133,6 +1216,19 @@
 			font-weight: 600;
 		}
 	}
+	.ed-dl-row.dir .ed-dl-name {
+		flex: 0 1 auto;
+	}
+	.ed-dl-dir {
+		flex: 1 1 0;
+		min-width: 0;
+		text-align: right;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-size: 11px;
+		color: var(--t3);
+	}
 	.ed-dl-vers {
 		flex: none;
 		display: flex;
@@ -1161,10 +1257,15 @@
 	}
 	.ed-dl-dhead {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 8px 10px;
 	}
 	.ed-dl-title {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font: 600 17px/24px var(--sans);
 		letter-spacing: -0.01em;
 	}
@@ -1207,9 +1308,11 @@
 		flex: 1;
 	}
 	.ed-dl-notes {
+		flex: none;
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
+		white-space: nowrap;
 		height: 24px;
 		padding: 0 14px;
 		border-radius: 6px;
@@ -1274,6 +1377,16 @@
 		}
 		&:focus-visible {
 			box-shadow: var(--row-focus);
+		}
+	}
+	.ed-dl-chips {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		.none {
+			line-height: 22px;
+			color: var(--t3);
 		}
 	}
 	.ed-dl-more {

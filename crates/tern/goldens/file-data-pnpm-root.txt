@@ -1,0 +1,6 @@
+# A pnpm workspace's root package.json lists the members (name, version,
+# folder), each opening its manifest beside.
+size 1280 800
+ready
+file open data/pnpm/package.json tab
+shot file-data-pnpm-root

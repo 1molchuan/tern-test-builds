@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use yaml_rust::YamlLoader;
 
-use super::{
-	Graph, NPM_REGISTRY,
-	pnpm::{entries, scalar},
-	split_at_name,
+use super::{Graph, NPM_REGISTRY};
+use crate::{
+	Error,
+	npm::split_at_name,
+	yaml::{entries, scalar},
 };
-use crate::Error;
 
 /// Reads either flavor: Berry's starts with a `__metadata` entry.
 pub(super) fn parse(text: &str) -> Result<Graph, Error> {
@@ -200,8 +200,9 @@ fn berry_lock(text: &str) -> Result<Graph, Error> {
 		let resolution = entry["resolution"].as_str().unwrap_or(&key);
 		let name = name_of(resolution);
 		let protocol = split_at_name(resolution).map_or("", |(_, rest)| rest);
-		let id = if protocol.starts_with("workspace:") {
-			builder.graph.member(name, "")
+		let id = if let Some(dir) = protocol.strip_prefix("workspace:") {
+			let dir = if dir == "." { "" } else { dir };
+			builder.graph.member(name, "", Some(dir))
 		} else {
 			let id = builder
 				.graph

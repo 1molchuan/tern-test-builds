@@ -1,0 +1,30 @@
+{
+  "name": "@acme/web",
+  "version": "1.4.2",
+  "description": "Customer dashboard for Acme Cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build"
+  },
+  "dependencies": {
+    "@acme/ui": "workspace:*",
+    "@acme/utils": "workspace:^",
+    "@std/path": "jsr:^1.0.8",
+    "date-fns": "latest",
+    "left-pad": "stevemao/left-pad#v1.3.0",
+    "local-config": "file:../../vendor/local-config",
+    "lodash-es": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.17.21.tgz",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react17": "npm:react@^17.0.2",
+    "shared-theme": "link:../../vendor/theme",
+    "tiny-invariant": "github:alexreardon/tiny-invariant#v1.3.3",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "react-is": "catalog:react17",
+    "vite": "^6.0.3"
+  }
+}

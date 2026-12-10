@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::{Graph, NPM_REGISTRY, split_at_name};
-use crate::Error;
+use super::{Graph, NPM_REGISTRY};
+use crate::{Error, npm::split_at_name};
 
 /// Dependency tables a package's install pulls in.
 const INSTALLED: [&str; 3] = ["dependencies", "optionalDependencies", "peerDependencies"];
@@ -52,7 +52,7 @@ pub(super) fn bun(text: &str) -> Result<Graph, Error> {
 		let Some(ws) = ws.as_object() else { continue };
 		let name =
 			str_of(ws, "name").unwrap_or_else(|| if path.is_empty() { "." } else { basename(path) });
-		let id = graph.member(name, str_of(ws, "version").unwrap_or_default());
+		let id = graph.member(name, str_of(ws, "version").unwrap_or_default(), Some(path.as_str()));
 		members.insert(path, id);
 		let base = if path.is_empty() {
 			String::new()
@@ -174,7 +174,7 @@ pub(super) fn package_lock(text: &str) -> Result<Graph, Error> {
 			});
 			let version = str_of(entry, "version").unwrap_or_default();
 			let id = if member {
-				graph.member(name, version)
+				graph.member(name, version, Some(path.as_str()))
 			} else {
 				let id = graph.package(name, version);
 				let source = str_of(entry, "resolved").unwrap_or(NPM_REGISTRY);
@@ -196,7 +196,7 @@ pub(super) fn package_lock(text: &str) -> Result<Graph, Error> {
 		tree.resolve(&mut graph);
 	} else {
 		let name = str_of(root, "name").unwrap_or(".");
-		let top = graph.member(name, str_of(root, "version").unwrap_or_default());
+		let top = graph.member(name, str_of(root, "version").unwrap_or_default(), Some(""));
 		let deps = root.get("dependencies").and_then(Value::as_object);
 		let direct = v1_tree(&mut graph, &mut tree, deps, "");
 		let required = tree.resolve(&mut graph);

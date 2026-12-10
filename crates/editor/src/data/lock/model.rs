@@ -1,5 +1,6 @@
 //! The explorer's logic apart from the DOM: which packages a scope lists,
-//! how a source reads, machine strings shortened in the middle.
+//! what a workspace member uses, how a source reads, machine strings
+//! shortened in the middle.
 
 use stencil_deps::{
 	Ecosystem,
@@ -18,6 +19,8 @@ pub enum Scope {
 	Head,
 	/// Names locked at several versions.
 	Dups,
+	/// The workspace's members.
+	Workspace,
 }
 
 /// How a listed package changed.
@@ -62,7 +65,7 @@ fn hit(name: &str, query: &str) -> bool {
 	query.is_empty() || name.to_lowercase().contains(&query.to_lowercase())
 }
 
-/// The rows `scope` lists, `query` filtering names.
+/// The rows `scope` lists, `query` filtering names (and members' folders).
 pub fn entries(
 	lock: &Lock,
 	head: Option<&Lock>,
@@ -98,9 +101,50 @@ pub fn entries(
 			.flatten()
 			.map(|&i| Entry { new: Some(i), old: None, delta: Delta::Same })
 			.collect(),
+		Scope::Workspace => (0..lock.packages.len())
+			.filter(|&i| lock.packages[i].member)
+			.map(|i| Entry { new: Some(i), old: None, delta: Delta::Same })
+			.collect(),
 	};
-	out.retain(|e| hit(e.name(lock, head), query));
+	out.retain(|e| {
+		hit(e.name(lock, head), query)
+			|| (scope == Scope::Workspace
+				&& !query.is_empty()
+				&& e
+					.new
+					.and_then(|n| lock.packages[n].dir.as_deref())
+					.is_some_and(|d| hit(d, query)))
+	});
 	out
+}
+
+/// Member `name`'s folder `dir` when the name doesn't tell it (`apps/web`
+/// for `console`; nothing for the root, `crates/editor` for
+/// `stencil-editor` or `packages/ui` for `@acme/ui`).
+pub fn folder_hint<'a>(name: &str, dir: &'a str) -> Option<&'a str> {
+	let leaf = dir.rsplit('/').next().unwrap_or(dir);
+	let told = name
+		.strip_suffix(leaf)
+		.is_some_and(|head| head.is_empty() || head.ends_with(['-', '_', '/', '.']));
+	(!dir.is_empty() && !told).then_some(dir)
+}
+
+/// What member `pkg` uses directly: the members, then the rest, each by
+/// name.
+pub fn member_deps(lock: &Lock, pkg: usize) -> (Vec<usize>, Vec<usize>) {
+	let mut deps = lock.packages[pkg].deps.clone();
+	deps.sort_by(|&a, &b| lock.packages[a].name.cmp(&lock.packages[b].name));
+	deps.into_iter().partition(|&d| lock.packages[d].member)
+}
+
+/// How many packages outside the workspace `pkg` pulls in, through
+/// members too.
+pub fn pulls_in(lock: &Lock, pkg: usize) -> usize {
+	lock
+		.closure(&[pkg])
+		.into_iter()
+		.filter(|&i| !lock.packages[i].member)
+		.count()
 }
 
 /// How a package's source reads in a chip: `crates.io`, `npm`, `git`,
@@ -176,6 +220,7 @@ mod tests {
 					checksum: None,
 					deps:     Vec::new(),
 					member:   false,
+					dir:      None,
 				})
 				.collect(),
 		}
@@ -203,6 +248,95 @@ mod tests {
 		assert_eq!(found, [Entry { new: Some(3), old: None, delta: Delta::Same }]);
 		let down = entries(&new, Some(&old), &[Change::Updated(2, 0)], &dups, Scope::Head, "");
 		assert_eq!(down[0].delta, Delta::Down);
+	}
+
+	/// A workspace of `app` (in `crates/app`, using `core` and a
+	/// `[patch]`ed `mio`) and `core` (in `crates/core`, using `libc`).
+	fn workspace_lock() -> Lock {
+		let text = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["core", "mio", "serde"]
+
+[[package]]
+name = "core"
+version = "0.2.0"
+dependencies = ["libc"]
+
+[[package]]
+name = "libc"
+version = "0.2.169"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "mio"
+version = "1.0.3"
+dependencies = ["libc"]
+
+[[package]]
+name = "serde"
+version = "1.0.217"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+		let mut lock = Lock::parse("Cargo.lock", text).unwrap();
+		let member = |name: &str, dir: &str| stencil_deps::workspace::Member {
+			name:    Some(name.into()),
+			version: None,
+			dir:     dir.into(),
+		};
+		lock.fit(&stencil_deps::workspace::Workspace {
+			ecosystem: Ecosystem::Cargo,
+			root:      "/ws".into(),
+			manifest:  "/ws/Cargo.toml".into(),
+			globs:     vec!["crates/*".into()],
+			members:   vec![member("app", "crates/app"), member("core", "crates/core")],
+			catalogs:  Vec::new(),
+		});
+		lock
+	}
+
+	#[test]
+	fn the_workspace_scope_lists_only_members_by_name_or_folder() {
+		let lock = workspace_lock();
+		let names = |scope, query| -> Vec<&str> {
+			entries(&lock, None, &[], &[], scope, query)
+				.iter()
+				.map(|e| e.name(&lock, None))
+				.collect()
+		};
+		// The patched `mio` has no source but is no member.
+		assert_eq!(names(Scope::Workspace, ""), ["app", "core"]);
+		assert_eq!(names(Scope::Workspace, "crates/co"), ["core"]);
+		assert_eq!(names(Scope::Workspace, "mio"), Vec::<&str>::new());
+		// Folders only filter members.
+		assert_eq!(names(Scope::All, "crates"), Vec::<&str>::new());
+		let mio = lock.find("mio", "1.0.3").unwrap();
+		assert_eq!(source_label(None, lock.packages[mio].member, lock.ecosystem), "path");
+	}
+
+	#[test]
+	fn a_member_splits_its_deps_and_counts_what_it_pulls_in() {
+		let lock = workspace_lock();
+		let app = lock.member(Some("crates/app"), None).unwrap();
+		let core = lock.member(None, Some("core")).unwrap();
+		let names = |ids: Vec<usize>| -> Vec<String> {
+			ids.into_iter()
+				.map(|i| lock.packages[i].name.clone())
+				.collect()
+		};
+		let (members, others) = member_deps(&lock, app);
+		assert_eq!(names(members), ["core"]);
+		assert_eq!(names(others), ["mio", "serde"]);
+		// libc comes through core and mio; core itself is no outside package.
+		assert_eq!(pulls_in(&lock, app), 3);
+		assert_eq!(pulls_in(&lock, core), 1);
+		assert_eq!(folder_hint("console", "apps/web"), Some("apps/web"));
+		assert_eq!(folder_hint("stencil-editor", "crates/editor"), None);
+		assert_eq!(folder_hint("@acme/ui", "packages/ui"), None);
+		assert_eq!(folder_hint("build", "crates/rebuild"), Some("crates/rebuild"));
+		assert_eq!(folder_hint("root", ""), None);
 	}
 
 	#[test]

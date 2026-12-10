@@ -9,8 +9,9 @@ use stencil_data::{EditError, Format, New, NodeId, Op, Seg, Splice, Tree, Value}
 use stencil_deps::{
 	Ecosystem, cargo,
 	lock::{Lock, Package},
-	npm,
+	npm::{self, Spec},
 	semver::{Flavor, Range as Req, Style, Version},
+	workspace::Workspace,
 };
 
 /// Which manifest a form shows.
@@ -124,14 +125,37 @@ impl Group {
 /// Where a dependency comes from, as the form shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
-	/// A registry: its version is a range.
+	/// A registry: a range, a dist-tag or an `npm:` alias.
 	Registry,
-	/// The workspace root's (`x.workspace = true`, npm `workspace:`).
+	/// The workspace's: Cargo's `x.workspace = true`, npm's `workspace:`
+	/// or a range a sibling member's version satisfies (npm, Yarn and Bun
+	/// link those).
 	Workspace,
-	/// A path (`path = "…"`, npm `file:`/`link:`).
+	/// `catalog:` or `catalog:name`: the range a workspace catalog sets.
+	Catalog(String),
+	/// A path (`path = "…"`, npm `file:`/`link:`/`portal:`, a bare path).
 	Path(String),
-	/// A git repository or a URL.
-	Git(String),
+	/// A git repository and the commit, branch or tag named after `#`.
+	Git {
+		/// The repository.
+		repo: String,
+		/// The ref named.
+		at:   Option<String>,
+	},
+	/// A tarball URL.
+	Url(String),
+	/// A JSR package.
+	Jsr,
+	/// Anything else (Yarn's `patch:`, a malformed range).
+	Other,
+}
+
+impl Origin {
+	/// Whether the registry knows the row's package: its releases may be
+	/// asked and offered.
+	pub const fn registry(&self) -> bool {
+		matches!(self, Self::Registry)
+	}
 }
 
 /// A dependency row.
@@ -139,10 +163,15 @@ pub enum Origin {
 pub struct Row {
 	/// Its key.
 	pub name:     String,
-	/// The package it names (Cargo's `package = "…"`, else `name`).
+	/// The package it names (Cargo's `package = "…"`, an `npm:` alias's or
+	/// `jsr:` package, else `name`).
 	pub package:  String,
-	/// The range or requirement as written.
+	/// The value as written (Cargo: the requirement).
 	pub req:      Option<String>,
+	/// The semver range versions are matched against: Cargo's requirement,
+	/// npm's range (an alias's or JSR package's, a catalog's for
+	/// `catalog:`); `None` for a dist-tag and the values no range governs.
+	pub range:    Option<String>,
 	/// Its table.
 	pub group:    Group,
 	/// Where from.
@@ -155,21 +184,28 @@ pub struct Row {
 	pub defaults: bool,
 }
 
-/// The rows of `manifest`, in its order.
-pub fn rows(manifest: &Manifest) -> Vec<Row> {
+/// The rows of `manifest`, in its order; `ws` (the workspace the package
+/// belongs to) resolves `catalog:` values and tells sibling members.
+pub fn rows(manifest: &Manifest, ws: Option<&Workspace>) -> Vec<Row> {
 	match manifest {
 		Manifest::Npm(m) => m
 			.deps
 			.iter()
-			.map(|d| Row {
-				name:     d.name.clone(),
-				package:  d.name.clone(),
-				req:      Some(d.range.clone()),
-				group:    Group::Npm(d.group),
-				origin:   npm_origin(&d.range),
-				features: Vec::new(),
-				optional: d.group == npm::Group::Optional,
-				defaults: true,
+			.map(|d| {
+				let spec = Spec::parse(&d.range);
+				let package = spec.package(&d.name).to_owned();
+				let (origin, range) = npm_origin(&spec, &package, ws);
+				Row {
+					name: d.name.clone(),
+					package,
+					req: Some(d.range.clone()),
+					range,
+					group: Group::Npm(d.group),
+					origin,
+					features: Vec::new(),
+					optional: d.group == npm::Group::Optional,
+					defaults: true,
+				}
 			})
 			.collect(),
 		Manifest::Cargo(m) => m
@@ -179,12 +215,15 @@ pub fn rows(manifest: &Manifest) -> Vec<Row> {
 				name:     d.name.clone(),
 				package:  d.package.clone().unwrap_or_else(|| d.name.clone()),
 				req:      d.req.clone(),
+				range:    d.req.clone(),
 				group:    Group::Cargo(d.kind, d.target.clone()),
 				origin:   match &d.source {
 					cargo::Source::Registry(_) => Origin::Registry,
 					cargo::Source::Workspace => Origin::Workspace,
 					cargo::Source::Path(p) => Origin::Path(p.clone()),
-					cargo::Source::Git { url, .. } => Origin::Git(url.clone()),
+					cargo::Source::Git { url, at } => {
+						Origin::Git { repo: url.clone(), at: at.clone() }
+					},
 				},
 				features: d.features.clone(),
 				optional: d.optional,
@@ -194,19 +233,86 @@ pub fn rows(manifest: &Manifest) -> Vec<Row> {
 	}
 }
 
-/// Where an npm range points.
-fn npm_origin(range: &str) -> Origin {
-	if range.starts_with("workspace:") {
-		Origin::Workspace
-	} else if let Some(path) = range
-		.strip_prefix("file:")
-		.or_else(|| range.strip_prefix("link:"))
+/// Where an npm value points and the range it is matched against.
+fn npm_origin(spec: &Spec, package: &str, ws: Option<&Workspace>) -> (Origin, Option<String>) {
+	let range = spec.range().map(str::to_owned);
+	let origin = match spec {
+		Spec::Range(r) if sibling(ws, package, r) => Origin::Workspace,
+		Spec::Range(_) | Spec::Tag(_) | Spec::Alias { .. } => Origin::Registry,
+		Spec::Jsr { .. } => Origin::Jsr,
+		Spec::Workspace { .. } => Origin::Workspace,
+		Spec::Catalog(name) => {
+			let range = ws
+				.and_then(|ws| ws.catalog(name, package))
+				.map(|(_, r)| r.to_owned());
+			return (Origin::Catalog(name.clone()), range);
+		},
+		Spec::Path { path, .. } => Origin::Path(path.clone()),
+		Spec::Git { repo, at } => Origin::Git { repo: repo.clone(), at: at.clone() },
+		Spec::Url(url) => Origin::Url(url.clone()),
+		Spec::Other(_) => Origin::Other,
+	};
+	(origin, range)
+}
+
+/// Whether range `range` of `package` links a sibling member of `ws`: one
+/// of that name whose version it allows. npm, Yarn and Bun link those;
+/// pnpm links `workspace:` values only.
+fn sibling(ws: Option<&Workspace>, package: &str, range: &str) -> bool {
+	let Some(ws) = ws.filter(|ws| ws.ecosystem == Ecosystem::Npm) else {
+		return false;
+	};
+	if ws
+		.manifest
+		.file_name()
+		.is_some_and(|n| n == "pnpm-workspace.yaml")
 	{
-		Origin::Path(path.to_owned())
-	} else if range.contains("://") || range.starts_with("git") || range.starts_with("github:") {
-		Origin::Git(range.to_owned())
-	} else {
-		Origin::Registry
+		return false;
+	}
+	let Some(version) = ws.member(package).and_then(|m| m.version.as_deref()) else {
+		return false;
+	};
+	match (Req::parse(range, Flavor::Npm), Version::parse(version)) {
+		(Some(r), Some(v)) => r.matches(&v),
+		_ => false,
+	}
+}
+
+/// The dist-tag an npm value asks for (`latest`, `npm:react@next`).
+pub fn tag(value: &str) -> Option<String> {
+	match Spec::parse(value) {
+		Spec::Tag(t) => Some(t),
+		Spec::Alias { spec, .. } => match *spec {
+			Spec::Tag(t) => Some(t),
+			_ => None,
+		},
+		_ => None,
+	}
+}
+
+/// `written` (a value of `recipe`'s manifest) with its range replaced by
+/// `range`, keeping an alias's `npm:pkg@` or a `jsr:` prefix.
+pub fn with_range(recipe: Recipe, written: &str, range: &str) -> String {
+	match recipe {
+		Recipe::Npm => Spec::parse(written).with_range(range),
+		Recipe::Cargo => range.to_owned(),
+	}
+}
+
+/// A git origin as a cell shows it: the repository without its scheme
+/// and `.git`, then `#ref`.
+pub fn git_label(repo: &str, at: Option<&str>) -> String {
+	let mut r = repo;
+	for prefix in ["git+", "https://", "http://", "ssh://", "git://", "file://", "git@"] {
+		r = r.strip_prefix(prefix).unwrap_or(r);
+	}
+	for host in ["github:", "github.com/", "github.com:"] {
+		r = r.strip_prefix(host).unwrap_or(r);
+	}
+	let r = r.strip_suffix(".git").unwrap_or(r);
+	match at {
+		Some(at) => format!("{r}#{at}"),
+		None => r.to_owned(),
 	}
 }
 
@@ -250,10 +356,7 @@ pub fn groups(recipe: Recipe, rows: &[Row]) -> Vec<(Group, usize)> {
 /// root.
 pub fn find_lock(manifest: &Manifest, dir: &Path) -> Option<PathBuf> {
 	match manifest {
-		Manifest::Npm(m) => {
-			let name = npm::Manager::detect(m, dir).lockfile();
-			dir.ancestors().map(|d| d.join(name)).find(|p| p.is_file())
-		},
+		Manifest::Npm(m) => npm::Manager::detect(m, dir).find_lock(dir),
 		Manifest::Cargo(_) => {
 			let root = cargo::workspace_root(dir).unwrap_or_else(|| dir.to_path_buf());
 			Some(root.join("Cargo.lock")).filter(|p| p.is_file())
@@ -261,42 +364,69 @@ pub fn find_lock(manifest: &Manifest, dir: &Path) -> Option<PathBuf> {
 	}
 }
 
-/// The package `name` locked for the manifest's package `member`: the
-/// version its member entry depends on, else the one `req` allows, else
-/// the first locked.
+/// The name `row`'s package is locked under: a JSR package's npm
+/// compatibility name (`@std/path` → `@jsr/std__path`), else its own.
+pub fn lock_name(row: &Row) -> std::borrow::Cow<'_, str> {
+	if row.origin == Origin::Jsr
+		&& let Some((scope, name)) = row
+			.package
+			.strip_prefix('@')
+			.and_then(|p| p.split_once('/'))
+	{
+		return format!("@jsr/{scope}__{name}").into();
+	}
+	row.package.as_str().into()
+}
+
+/// The lock's entry for the package in `dir` named `name`, the lockfile
+/// in `lock_dir`: the member recorded for that folder, else the one of
+/// that name.
+pub fn owner(lock: &Lock, lock_dir: &Path, dir: &Path, name: Option<&str>) -> Option<usize> {
+	let rel = dir.strip_prefix(lock_dir).ok().map(|rel| {
+		rel.components()
+			.map(|c| c.as_os_str().to_string_lossy())
+			.collect::<Vec<_>>()
+			.join("/")
+	});
+	lock.member(rel.as_deref(), name)
+}
+
+/// The package `package` locked for the lock's member `owner`: among the
+/// owner's dependencies of that name the one `range` allows, else the
+/// first; without one, the locked package `range` allows, else the first
+/// locked.
 pub fn locked<'a>(
 	lock: &'a Lock,
-	member: Option<&str>,
-	name: &str,
-	req: Option<&Req>,
+	owner: Option<usize>,
+	package: &str,
+	range: Option<&Req>,
 ) -> Option<&'a Package> {
-	let owner = lock
-		.packages
-		.iter()
-		.position(|p| p.member && member.is_some_and(|m| p.name == m))
-		.or_else(|| lock.packages.iter().position(|p| p.member));
-	if let Some(owner) = owner
-		&& let Some(&dep) = lock.packages[owner]
+	let allows = |p: &Package| {
+		range.is_some_and(|r| Version::parse(&p.version).is_some_and(|v| r.matches(&v)))
+	};
+	if let Some(owner) = owner.and_then(|o| lock.packages.get(o)) {
+		let mut named = owner
 			.deps
 			.iter()
-			.find(|&&d| lock.packages.get(d).is_some_and(|p| p.name == name))
-	{
-		return lock.packages.get(dep);
+			.filter_map(|&d| lock.packages.get(d))
+			.filter(|p| p.name == package);
+		let first = named.clone().next();
+		if let Some(p) = named.find(|p| allows(p)).or(first) {
+			return Some(p);
+		}
 	}
-	let mut named = lock.packages.iter().filter(|p| p.name == name && !p.member);
-	let first = named.clone().next();
-	match req {
-		Some(req) => named
-			.find(|p| Version::parse(&p.version).is_some_and(|v| req.matches(&v)))
-			.or(first),
-		None => first,
-	}
+	let mut named = lock.packages.iter().filter(|p| p.name == package);
+	named
+		.clone()
+		.find(|p| !p.member && allows(p))
+		.or_else(|| named.clone().find(|p| !p.member))
+		.or_else(|| named.next())
 }
 
 /// Whether `row`'s locked `version` falls outside its range.
 pub fn outside(row: &Row, flavor: Flavor, version: &str) -> bool {
 	let (Some(req), Some(v)) =
-		(row.req.as_deref().and_then(|r| Req::parse(r, flavor)), Version::parse(version))
+		(row.range.as_deref().and_then(|r| Req::parse(r, flavor)), Version::parse(version))
 	else {
 		return false;
 	};
@@ -310,17 +440,20 @@ pub fn stale<'a>(
 	recipe: Recipe,
 	rows: &'a [Row],
 	lock: &Lock,
-	member: Option<&str>,
+	owner: Option<usize>,
 ) -> Vec<&'a Row> {
 	let flavor = recipe.flavor();
 	rows
 		.iter()
-		.filter(|r| r.origin == Origin::Registry && r.group != Group::Npm(npm::Group::Peer))
 		.filter(|r| {
-			let Some(req) = r.req.as_deref().and_then(|t| Req::parse(t, flavor)) else {
+			matches!(r.origin, Origin::Registry | Origin::Catalog(_))
+				&& r.group != Group::Npm(npm::Group::Peer)
+		})
+		.filter(|r| {
+			let Some(req) = r.range.as_deref().and_then(|t| Req::parse(t, flavor)) else {
 				return false;
 			};
-			match locked(lock, member, &r.package, Some(&req)) {
+			match locked(lock, owner, &r.package, Some(&req)) {
 				None => true,
 				Some(p) => Version::parse(&p.version).is_some_and(|v| !req.matches(&v)),
 			}
@@ -794,22 +927,167 @@ mod tests {
 					checksum: None,
 					deps: deps.to_vec(),
 					member,
+					dir: None,
 				})
 				.collect(),
 		}
 	}
 
 	fn row(name: &str, range: &str, group: npm::Group) -> Row {
-		Row {
-			name:     name.into(),
-			package:  name.into(),
-			req:      Some(range.into()),
-			group:    Group::Npm(group),
-			origin:   npm_origin(range),
-			features: Vec::new(),
-			optional: false,
-			defaults: true,
+		let npm = format!("{{\"{}\": {{\"{name}\": \"{range}\"}}}}", group.key());
+		let manifest = Manifest::parse(Recipe::Npm, &npm).unwrap();
+		rows(&manifest, None).remove(0)
+	}
+
+	fn npm_ws(manifest: &str, members: &[(&str, &str, &str)]) -> Workspace {
+		Workspace {
+			ecosystem: Ecosystem::Npm,
+			root:      PathBuf::from("/r"),
+			manifest:  PathBuf::from("/r").join(manifest),
+			globs:     vec!["packages/*".into()],
+			members:   members
+				.iter()
+				.map(|&(name, version, dir)| stencil_deps::workspace::Member {
+					name:    Some(name.into()),
+					version: Some(version.into()),
+					dir:     dir.into(),
+				})
+				.collect(),
+			catalogs:  vec![
+				stencil_deps::workspace::Catalog {
+					name: "default".into(),
+					file: PathBuf::from("/r/pnpm-workspace.yaml"),
+					key:  vec!["catalog".into()],
+					deps: vec![("react".into(), "^18.3.1".into())],
+				},
+				stencil_deps::workspace::Catalog {
+					name: "react17".into(),
+					file: PathBuf::from("/r/pnpm-workspace.yaml"),
+					key:  vec!["catalogs".into(), "react17".into()],
+					deps: vec![("react-dom".into(), "^17.0.2".into())],
+				},
+			],
 		}
+	}
+
+	#[test]
+	fn npm_rows_read_every_syntax() {
+		let text = r#"{"dependencies": {
+			"ui": "workspace:*",
+			"react": "catalog:",
+			"react-dom": "catalog:react17",
+			"left": "catalog:missing",
+			"react17": "npm:react@^17.0.2",
+			"next": "canary",
+			"tiny": "github:acme/tiny#v1.2.0",
+			"pad": "acme/left-pad#main",
+			"local": "file:../vendor/local",
+			"linked": "link:../linked",
+			"tarball": "https://example.com/t/-/t-1.0.0.tgz",
+			"@std/path": "jsr:^1.0.8"
+		}}"#;
+		let manifest = Manifest::parse(Recipe::Npm, text).unwrap();
+		let ws = npm_ws("pnpm-workspace.yaml", &[("ui", "0.3.0", "packages/ui")]);
+		let rows = rows(&manifest, Some(&ws));
+		let got: Vec<(&str, &Origin, &str, Option<&str>)> = rows
+			.iter()
+			.map(|r| (r.name.as_str(), &r.origin, r.package.as_str(), r.range.as_deref()))
+			.collect();
+		let git = |repo: &str, at: &str| Origin::Git { repo: repo.into(), at: Some(at.into()) };
+		assert_eq!(got, [
+			("ui", &Origin::Workspace, "ui", None),
+			("react", &Origin::Catalog("default".into()), "react", Some("^18.3.1")),
+			("react-dom", &Origin::Catalog("react17".into()), "react-dom", Some("^17.0.2")),
+			("left", &Origin::Catalog("missing".into()), "left", None),
+			("react17", &Origin::Registry, "react", Some("^17.0.2")),
+			("next", &Origin::Registry, "next", None),
+			("tiny", &git("github:acme/tiny", "v1.2.0"), "tiny", None),
+			("pad", &git("acme/left-pad", "main"), "pad", None),
+			("local", &Origin::Path("../vendor/local".into()), "local", None),
+			("linked", &Origin::Path("../linked".into()), "linked", None),
+			("tarball", &Origin::Url("https://example.com/t/-/t-1.0.0.tgz".into()), "tarball", None),
+			("@std/path", &Origin::Jsr, "@std/path", Some("^1.0.8")),
+		]);
+		// Only registry rows are asked of the registry.
+		let registry: Vec<&str> = rows
+			.iter()
+			.filter(|r| r.origin.registry())
+			.map(|r| r.name.as_str())
+			.collect();
+		assert_eq!(registry, ["react17", "next"]);
+		assert_eq!(tag("canary").as_deref(), Some("canary"));
+		assert_eq!(tag("npm:react@next").as_deref(), Some("next"));
+		assert_eq!(tag("^1.0.0"), None);
+		// A version written into an alias keeps the package it names.
+		assert_eq!(with_range(Recipe::Npm, "npm:react@^17.0.2", "^17.0.3"), "npm:react@^17.0.3");
+		assert_eq!(with_range(Recipe::Npm, "jsr:^1.0.8", "~1.1.0"), "jsr:~1.1.0");
+		assert_eq!(with_range(Recipe::Npm, "latest", "^2.0.0"), "^2.0.0");
+		assert_eq!(git_label("git+https://github.com/acme/tiny.git", Some("v1")), "acme/tiny#v1");
+		assert_eq!(lock_name(&rows[11]), "@jsr/std__path");
+	}
+
+	#[test]
+	fn a_range_a_sibling_satisfies_links_it_except_under_pnpm() {
+		let text = r#"{"dependencies": {"ui": "^0.3.0", "core": "^2.0.0"}}"#;
+		let manifest = Manifest::parse(Recipe::Npm, text).unwrap();
+		let members = [("ui", "0.3.1", "packages/ui"), ("core", "1.4.0", "packages/core")];
+		let npm = npm_ws("package.json", &members);
+		let origins: Vec<Origin> = rows(&manifest, Some(&npm))
+			.into_iter()
+			.map(|r| r.origin)
+			.collect();
+		// `core` asks for a version the sibling isn't: the registry's.
+		assert_eq!(origins, [Origin::Workspace, Origin::Registry]);
+		let pnpm = npm_ws("pnpm-workspace.yaml", &members);
+		assert!(
+			rows(&manifest, Some(&pnpm))
+				.iter()
+				.all(|r| r.origin == Origin::Registry)
+		);
+	}
+
+	#[test]
+	fn the_owner_is_found_by_folder_and_aliases_lock_their_package() {
+		let pkg = |name: &str, version: &str, deps: &[usize], dir: Option<&str>| Package {
+			name:     name.into(),
+			version:  version.into(),
+			source:   None,
+			checksum: None,
+			deps:     deps.to_vec(),
+			member:   dir.is_some(),
+			dir:      dir.map(str::to_owned),
+		};
+		let lock = Lock {
+			ecosystem: Ecosystem::Npm,
+			packages:  vec![
+				pkg("root", "1.0.0", &[3], Some("")),
+				// pnpm names an importer nothing links to by its folder.
+				pkg("packages/app", "", &[2, 3], Some("packages/app")),
+				pkg("react", "17.0.2", &[], None),
+				pkg("react", "18.3.1", &[], None),
+			],
+		};
+		let owner = owner(&lock, Path::new("/r"), Path::new("/r/packages/app"), Some("@acme/app"));
+		assert_eq!(owner, Some(1));
+		let text = r#"{"dependencies": {"react17": "npm:react@^17.0.1", "react": "^18.2.0"}}"#;
+		let manifest = Manifest::parse(Recipe::Npm, text).unwrap();
+		let rows = rows(&manifest, None);
+		let version = |row: &Row| {
+			let range = row
+				.range
+				.as_deref()
+				.and_then(|r| Req::parse(r, Flavor::Npm));
+			locked(&lock, owner, &row.package, range.as_ref()).map(|p| p.version.as_str())
+		};
+		assert_eq!(version(&rows[0]), Some("17.0.2"));
+		assert_eq!(version(&rows[1]), Some("18.3.1"));
+		assert!(stale(Recipe::Npm, &rows, &lock, owner).is_empty());
+		// The root's entry knows react 18 only: the alias is behind there.
+		let behind: Vec<&str> = stale(Recipe::Npm, &rows, &lock, Some(0))
+			.iter()
+			.map(|r| r.name.as_str())
+			.collect();
+		assert_eq!(behind, ["react17"]);
 	}
 
 	#[test]
@@ -826,7 +1104,7 @@ mod tests {
 			row("react-dom", "^18", npm::Group::Peer),
 			row("ui", "workspace:*", npm::Group::Prod),
 		];
-		let stale: Vec<&str> = stale(Recipe::Npm, &rows, &lock, Some("web"))
+		let stale: Vec<&str> = stale(Recipe::Npm, &rows, &lock, Some(0))
 			.iter()
 			.map(|r| r.name.as_str())
 			.collect();
@@ -843,7 +1121,7 @@ mod tests {
 			("bitflags", "2.6.0", false, &[]),
 		]);
 		assert_eq!(
-			locked(&lock, Some("app"), "bitflags", None).map(|p| p.version.as_str()),
+			locked(&lock, Some(0), "bitflags", None).map(|p| p.version.as_str()),
 			Some("2.6.0")
 		);
 		assert_eq!(also(&lock, "bitflags", "1.3.2"), ["2.6.0"]);

@@ -1,0 +1,11 @@
+# Cargo.lock's Workspace scope: the two members (the [patch]ed vte reads as a
+# path crate, not a member), and stencil-term's detail with the member it uses,
+# its other dependencies, what it pulls in and its manifest to open beside.
+size 1280 800
+ready
+file open data/cargo/Cargo.lock tab
+click .ed-dl-scope:last-child
+wait 100
+click .ed-dl-row:nth-child(2)
+wait 100
+shot file-data-lock-workspace

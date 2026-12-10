@@ -372,8 +372,6 @@ checksum = "eae3722283c3860ff1e0fab83e792a88cd9e5e92988e780a31474e699faf5098"
 [[package]]
 name = "vte"
 version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d98bc9b8159c3e0d39cf49c99e60c31537b361311689ccbf286111f3c933b1"
 dependencies = [
  "memchr",
  "utf8parse",

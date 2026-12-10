@@ -6,8 +6,12 @@
 //! one package graph that answers what changed between two versions
 //! ([`lock::diff`]), why a package is there ([`lock::Lock::why`]) and which
 //! are locked at several versions ([`lock::Lock::duplicates`]).
-//! [`semver`] matches npm ranges and Cargo requirements; [`registry`] asks
-//! npm and crates.io for releases through [`stencil_data::net`]'s cache.
+//! [`npm::Spec`] reads a dependency value in every syntax npm, pnpm, Yarn
+//! and Bun take. [`workspace::Workspace`] finds the workspace a package is
+//! in, its members and npm catalogs; [`lock::Lock::fit`] fits a lockfile
+//! to it. [`semver`] matches npm ranges and Cargo requirements;
+//! [`registry`] asks npm and crates.io for releases through
+//! [`stencil_data::net`]'s cache.
 
 pub mod cargo;
 pub mod just;
@@ -15,6 +19,8 @@ pub mod lock;
 pub mod npm;
 pub mod registry;
 pub mod semver;
+pub mod workspace;
+mod yaml;
 
 /// A package ecosystem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

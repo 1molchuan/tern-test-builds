@@ -35,6 +35,7 @@ use stencil_deps::{
 	npm,
 	registry::{self, Hit, Info},
 	semver::{self, Style, Version},
+	workspace::Workspace,
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
@@ -70,12 +71,13 @@ struct LockRead {
 	lock:  Option<Lock>,
 }
 
-/// The workspace root of a Cargo package: what inherited fields resolve to.
-struct Workspace {
-	/// Its `Cargo.toml`.
-	manifest: PathBuf,
-	/// `[workspace.package]`, as written.
-	package:  Vec<(String, String)>,
+/// The workspace the package belongs to (or that its manifest declares).
+struct Root {
+	/// Its members and catalogs.
+	ws:      Workspace,
+	/// Cargo's `[workspace.package]`, as written: what inherited fields
+	/// resolve to.
+	package: Vec<(String, String)>,
 }
 
 /// A head chip.
@@ -95,6 +97,8 @@ enum Chip {
 	Rust,
 	/// Cargo `license`.
 	License,
+	/// The workspace a member belongs to: opens its root manifest.
+	Root,
 }
 
 /// A focusable row or field of the form.
@@ -120,6 +124,8 @@ enum Sel {
 	More(usize),
 	/// "Add field".
 	AddField,
+	/// A workspace member, by folder relative to the root.
+	Member(String),
 	/// A dependency of a table.
 	Dep(Group, String),
 	/// "Add package…".
@@ -173,7 +179,9 @@ struct Choice {
 
 /// The version popover under a range being edited.
 struct Pop {
-	/// The range before editing.
+	/// The value as written before editing (`npm:react@^17`).
+	written: String,
+	/// Its range (or dist-tag) before editing.
 	current: String,
 	/// The style the segments show.
 	style:   Style,
@@ -237,10 +245,14 @@ pub struct FormView {
 	lock_dir:  Option<PathBuf>,
 	/// When the lockfile's time was last checked (app clock).
 	checked:   f64,
-	/// The Cargo workspace root.
-	ws:        Option<Workspace>,
+	/// The lock's entry for this package.
+	owner:     Option<usize>,
+	/// The workspace.
+	ws:        Option<Root>,
 	/// Its read, while out.
-	ws_job:    Option<Job<Option<Workspace>>>,
+	ws_job:    Option<Job<Option<Root>>>,
+	/// The workspace was looked for from this folder.
+	ws_dir:    Option<PathBuf>,
 	/// Registry answers by package (`None`: no answer).
 	infos:     HashMap<String, Option<Arc<Info>>>,
 	/// Registry fetches out.
@@ -308,8 +320,10 @@ impl FormView {
 			lock_job: None,
 			lock_dir: None,
 			checked: f64::NEG_INFINITY,
+			owner: None,
 			ws: None,
 			ws_job: None,
+			ws_dir: None,
 			infos: HashMap::default(),
 			fetching: Vec::new(),
 			queue: Vec::new(),
@@ -349,7 +363,9 @@ impl FormView {
 		let lock_moved = self.lock_moved(ui.now);
 		if self.seen == Some(version) && self.path == show.path {
 			if lock_moved {
+				// An install moves the lockfile and may move the members.
 				self.read_lock();
+				self.read_workspace();
 			}
 			return;
 		}
@@ -362,7 +378,11 @@ impl FormView {
 			self.lock = None;
 			self.lock_path = None;
 			self.lock_dir = None;
+			self.lock_job = None;
+			self.owner = None;
 			self.ws = None;
+			self.ws_job = None;
+			self.ws_dir = None;
 			self.sel = None;
 			self.editing = None;
 			self.pop = None;
@@ -373,17 +393,7 @@ impl FormView {
 			.recipe
 			.filter(|_| tree.errors.is_empty())
 			.and_then(|r| Manifest::parse(r, text));
-		self.rows = self.manifest.as_ref().map_or_else(Vec::new, model::rows);
-		self.groups = self
-			.recipe
-			.map_or_else(Vec::new, |r| model::groups(r, &self.rows));
-		if !self
-			.groups
-			.iter()
-			.any(|(g, _)| Some(g) == self.group.as_ref())
-		{
-			self.group = self.groups.first().map(|(g, _)| g.clone());
-		}
+		self.read_rows();
 		self.more = self
 			.recipe
 			.map_or_else(Vec::new, |r| model::more(tree, r))
@@ -396,8 +406,11 @@ impl FormView {
 		self.edited = self.edited_since(show.head);
 		if lock_moved || self.lock_dir.as_deref() != Some(self.dir.as_path()) {
 			self.read_lock();
+		} else {
+			// The package may have been renamed.
+			self.place_owner();
 		}
-		if self.recipe == Some(Recipe::Cargo) && self.ws.is_none() && self.ws_job.is_none() {
+		if lock_moved || self.ws_dir.as_deref() != Some(self.dir.as_path()) {
 			self.read_workspace();
 		}
 		self.ask_registry();
@@ -414,7 +427,7 @@ impl FormView {
 		let Some(old) = Manifest::parse(recipe, &head.text(0..head.len())) else {
 			return HashSet::default();
 		};
-		let old = model::rows(&old);
+		let old = model::rows(&old, None);
 		self
 			.rows
 			.iter()
@@ -467,19 +480,73 @@ impl FormView {
 		}));
 	}
 
-	/// Reads the Cargo workspace root's manifest off the UI thread.
+	/// Reads the workspace the package belongs to off the UI thread (and,
+	/// for Cargo, the root's `[workspace.package]`).
 	fn read_workspace(&mut self) {
+		let Some(recipe) = self.recipe else { return };
 		let dir = self.dir.clone();
+		self.ws_dir = Some(dir.clone());
 		self.ws_job = Some(Job::spawn(&self.waker, move || {
-			let root = stencil_deps::cargo::workspace_root(&dir)?;
-			let manifest = root.join("Cargo.toml");
-			let text = std::fs::read_to_string(&manifest).ok()?;
-			let parsed = stencil_deps::cargo::Manifest::parse(&text).ok()?;
-			Some(Workspace {
-				manifest,
-				package: parsed.workspace.map_or_else(Vec::new, |w| w.package),
-			})
+			let ws = match recipe {
+				Recipe::Npm => Workspace::npm(&dir),
+				Recipe::Cargo => Workspace::cargo(&dir),
+			}?;
+			// A Cargo workspace further up that doesn't count the package in.
+			if ws.root != dir && ws.member_at(&dir).is_none() {
+				return None;
+			}
+			let package = match recipe {
+				Recipe::Cargo => std::fs::read_to_string(&ws.manifest)
+					.ok()
+					.and_then(|text| stencil_deps::cargo::Manifest::parse(&text).ok())
+					.and_then(|m| m.workspace)
+					.map_or_else(Vec::new, |w| w.package),
+				Recipe::Npm => Vec::new(),
+			};
+			Some(Root { ws, package })
 		}));
+	}
+
+	/// Reads the rows and tabs off the manifest, the workspace resolving
+	/// catalogs and siblings.
+	fn read_rows(&mut self) {
+		let ws = self.ws.as_ref().map(|r| &r.ws);
+		self.rows = self
+			.manifest
+			.as_ref()
+			.map_or_else(Vec::new, |m| model::rows(m, ws));
+		self.groups = self
+			.recipe
+			.map_or_else(Vec::new, |r| model::groups(r, &self.rows));
+		if !self
+			.groups
+			.iter()
+			.any(|(g, _)| Some(g) == self.group.as_ref())
+		{
+			self.group = self.groups.first().map(|(g, _)| g.clone());
+		}
+	}
+
+	/// Fits the lock to the workspace when its root holds the lockfile,
+	/// then finds this package's entry in it.
+	fn fit_lock(&mut self) {
+		if let (Some(lock), Some(root), Some(path)) = (&mut self.lock, &self.ws, &self.lock_path)
+			&& path.parent() == Some(root.ws.root.as_path())
+		{
+			lock.fit(&root.ws);
+		}
+		self.place_owner();
+	}
+
+	/// Finds this package's entry in the lock.
+	fn place_owner(&mut self) {
+		self.owner = match (&self.lock, self.lock_path.as_deref().and_then(Path::parent)) {
+			(Some(lock), Some(lock_dir)) => {
+				let name = self.manifest.as_ref().and_then(Manifest::name);
+				model::owner(lock, lock_dir, &self.dir, name)
+			},
+			_ => None,
+		};
 	}
 
 	/// Queues registry fetches for the packages not asked yet.
@@ -542,6 +609,7 @@ impl FormView {
 			self.lock_time = read.mtime;
 			self.lock = read.lock;
 		}
+		self.fit_lock();
 		self.checked = now;
 		true
 	}
@@ -553,6 +621,9 @@ impl FormView {
 		};
 		self.ws_job = None;
 		self.ws = ws.flatten();
+		self.read_rows();
+		self.fit_lock();
+		self.ask_registry();
 		true
 	}
 
@@ -630,6 +701,7 @@ impl FormView {
 				Chip::Edition => "edition",
 				Chip::Rust => "rust-version",
 				Chip::License => "license",
+				Chip::Root => return None,
 			}),
 			Sel::Script(name) => vec![Seg::key("scripts"), Seg::key(name.as_str())],
 			Sel::Feature(name) => vec![Seg::key("features"), Seg::key(name.as_str())],
@@ -639,7 +711,9 @@ impl FormView {
 				path.push(Seg::key(name.as_str()));
 				path
 			},
-			Sel::AddScript | Sel::AddFeature | Sel::AddField | Sel::AddDep => return None,
+			Sel::AddScript | Sel::AddFeature | Sel::AddField | Sel::AddDep | Sel::Member(_) => {
+				return None;
+			},
 		})
 	}
 
@@ -762,12 +836,11 @@ impl FormView {
 	/// The version locked for `row`.
 	fn locked(&self, row: &Row) -> Option<&stencil_deps::lock::Package> {
 		let lock = self.lock.as_ref()?;
-		let req = row
-			.req
+		let range = row
+			.range
 			.as_deref()
 			.and_then(|r| semver::Range::parse(r, self.recipe?.flavor()));
-		let member = self.manifest.as_ref().and_then(Manifest::name);
-		model::locked(lock, member, &row.package, req.as_ref())
+		model::locked(lock, self.owner, &model::lock_name(row), range.as_ref())
 	}
 
 	/// The registry's answer for `package`.
@@ -786,13 +859,39 @@ impl FormView {
 			.map(|(_, v)| v.as_str())
 	}
 
+	/// The workspace, when this manifest declares it (its root).
+	fn ws_root(&self) -> Option<&Workspace> {
+		let ws = &self.ws.as_ref()?.ws;
+		(ws.root == self.dir).then_some(ws)
+	}
+
+	/// The workspace, when this package is a member under its root.
+	fn ws_member(&self) -> Option<&Workspace> {
+		let ws = &self.ws.as_ref()?.ws;
+		(ws.root != self.dir).then_some(ws)
+	}
+
+	/// The manifest a member's chip opens: the root's `package.json` when
+	/// the root is a package, else the file declaring the workspace.
+	fn root_manifest(ws: &Workspace) -> PathBuf {
+		match ws.members.iter().find(|m| m.dir.is_empty()) {
+			Some(root) => ws.manifest_of(root),
+			None => ws.manifest.clone(),
+		}
+	}
+
 	/// Opens the version popover for the range of `row`.
 	fn open_pop(&mut self, group: &Group, name: &str) {
 		let Some(row) = self.row(group, name) else {
 			return;
 		};
 		let Some(recipe) = self.recipe else { return };
-		let current = row.req.clone().unwrap_or_default();
+		let written = row.req.clone().unwrap_or_default();
+		let current = row
+			.range
+			.clone()
+			.or_else(|| model::tag(&written))
+			.unwrap_or_default();
 		let style = semver::Range::parse(&current, recipe.flavor())
 			.map(|r| r.style())
 			.filter(|s| *s != Style::Other)
@@ -862,7 +961,8 @@ impl FormView {
 				.collect();
 		}
 		let pick = choices.iter().position(|c| c.latest);
-		self.pop = Some(Pop { current, style, pick, choices, older, typed: false, el: None });
+		self.pop =
+			Some(Pop { written, current, style, pick, choices, older, typed: false, el: None });
 	}
 
 	/// What the popover's ⏎ writes: the typed text, or the highlighted
@@ -879,9 +979,12 @@ impl FormView {
 			.map(|c| &c.version);
 		let own = semver::Range::parse(&pop.current, flavor).map(|r| r.style());
 		if pick.is_none() && own == Some(pop.style) {
-			return Some(pop.current.clone());
+			return Some(pop.written.clone());
 		}
-		model::rewrite(&pop.current, flavor, pick, pop.style).or_else(|| Some(pop.current.clone()))
+		Some(match model::rewrite(&pop.current, flavor, pick, pop.style) {
+			Some(range) => model::with_range(self.recipe?, &pop.written, &range),
+			None => pop.written.clone(),
+		})
 	}
 }
 
@@ -1115,13 +1218,14 @@ impl FormView {
 	}
 }
 
-/// What ⏎ (or a click on its control) does on `sel`: a field the workspace
-/// sets opens the root manifest beside at its key.
+/// What ⏎ (or a click on its control) does on `sel`: what lives in another
+/// manifest (a field or dependency the workspace sets, a catalog's range, a
+/// member) opens it beside at its key.
 fn activate<A: EditorHost>(app: &mut A, id: u64, sel: &Sel) {
-	let Some(inherited) = with(app, id, |_, f| f.inherited_path(sel)) else {
+	let Some(beside) = with(app, id, |_, f| f.beside(sel)) else {
 		return;
 	};
-	if let Some((path, key)) = inherited {
+	if let Some((path, key)) = beside {
 		app.open_beside(id, &path, &key);
 		return;
 	}
@@ -1135,11 +1239,14 @@ fn activate<A: EditorHost>(app: &mut A, id: u64, sel: &Sel) {
 		Sel::AddFeature => edit(app, id, Target::Feature),
 		Sel::AddField => edit(app, id, Target::NewField),
 		Sel::AddDep => add_dep(app, id),
+		Sel::Member(_) | Sel::Chip(Chip::Root) => {},
 		Sel::Dep(group, name) => {
-			// Paths and git sources are edited in the outline.
+			// Registry ranges edit in place; paths, git sources and the rest
+			// in the outline.
 			let text = with(app, id, |_, f| {
-				f.row(group, name)
-					.is_some_and(|r| r.req.is_some() || f.recipe == Some(Recipe::Npm))
+				f.row(group, name).is_some_and(|r| {
+					r.origin.registry() && (r.req.is_some() || f.recipe == Some(Recipe::Npm))
+				})
 			});
 			if text == Some(true) {
 				edit(app, id, Target::Field(sel.clone()));
@@ -1152,13 +1259,48 @@ fn activate<A: EditorHost>(app: &mut A, id: u64, sel: &Sel) {
 }
 
 impl FormView {
-	/// Where `sel` comes from when the workspace sets it: the root
-	/// manifest and the key there.
-	fn inherited_path(&self, sel: &Sel) -> Option<(PathBuf, Vec<String>)> {
+	/// Where `sel` lives when another manifest sets it (a field or
+	/// dependency the workspace sets, a catalog's range, a sibling member,
+	/// a member of this root): that file and the key there.
+	fn beside(&self, sel: &Sel) -> Option<(PathBuf, Vec<String>)> {
+		let root = self.ws.as_ref()?;
+		let ws = &root.ws;
+		match sel {
+			Sel::Member(dir) => {
+				let member = ws.members.iter().find(|m| m.dir == *dir)?;
+				return Some((ws.manifest_of(member), Vec::new()));
+			},
+			Sel::Chip(Chip::Root) => {
+				return self
+					.ws_member()
+					.map(|ws| (Self::root_manifest(ws), Vec::new()));
+			},
+			Sel::Dep(group, name) if self.recipe == Some(Recipe::Npm) => {
+				let row = self.row(group, name)?;
+				return match &row.origin {
+					Origin::Catalog(catalog) => {
+						let (c, _) = ws.catalog(catalog, &row.package)?;
+						let mut key = c.key.clone();
+						key.push(row.package.clone());
+						Some((c.file.clone(), key))
+					},
+					Origin::Workspace => {
+						let member = ws.member(&row.package)?;
+						let key = member
+							.version
+							.iter()
+							.map(|_| String::from("version"))
+							.collect();
+						Some((ws.manifest_of(member), key))
+					},
+					_ => None,
+				};
+			},
+			_ => {},
+		}
 		let Some(Manifest::Cargo(m)) = &self.manifest else {
 			return None;
 		};
-		let ws = self.ws.as_ref()?;
 		let pkg = m.package.as_ref();
 		let field = |key: &str| {
 			Some((ws.manifest.clone(), vec!["workspace".into(), "package".into(), key.into()]))
@@ -1571,10 +1713,12 @@ fn bump_latest<A: EditorHost>(app: &mut A, id: u64, group: &Group, name: &str) {
 	let Some(value) = with(app, id, |_, f| {
 		let row = f.row(group, name)?;
 		let latest = f.info(&row.package)?.latest()?.version.clone();
-		let req = row.req.as_deref()?;
-		let flavor = f.recipe?.flavor();
-		let style = semver::Range::parse(req, flavor).map_or(Style::Caret, |r| r.style());
-		model::rewrite(req, flavor, Some(&latest), style)
+		let range = row.range.as_deref()?;
+		let recipe = f.recipe?;
+		let flavor = recipe.flavor();
+		let style = semver::Range::parse(range, flavor).map_or(Style::Caret, |r| r.style());
+		let range = model::rewrite(range, flavor, Some(&latest), style)?;
+		Some(model::with_range(recipe, row.req.as_deref()?, &range))
 	})
 	.flatten() else {
 		return;
@@ -1632,7 +1776,10 @@ fn dep_menu<A: EditorHost>(app: &mut A, id: u64, group: Group, name: String, inv
 			.and_then(|p| Version::parse(&p.version))
 			.or_else(|| f.info(&row.package)?.latest().map(|r| r.version.clone()));
 		let notes = version.and_then(|v| f.info(&row.package)?.notes(&v));
-		Some((recipe, groups, row.package.clone(), notes))
+		// npm values that never reach the registry have no page there.
+		let listed =
+			recipe == Recipe::Cargo || matches!(row.origin, Origin::Registry | Origin::Catalog(_));
+		Some((recipe, groups, listed.then(|| row.package.clone()), notes))
 	})
 	.flatten() else {
 		return;
@@ -1646,14 +1793,16 @@ fn dep_menu<A: EditorHost>(app: &mut A, id: u64, group: Group, name: String, inv
 		})
 		.collect();
 	let mut items = vec![MenuItem::submenu(tr!("data_form.move_to"), moves)];
-	let (registry, url) = match recipe {
-		Recipe::Npm => ("npm", format!("https://www.npmjs.com/package/{package}")),
-		Recipe::Cargo => ("crates.io", format!("https://crates.io/crates/{package}")),
-	};
-	items.push(
-		MenuItem::new(tr!("data_form.open_registry", registry = registry))
-			.on_click(move |app: &mut A| app.open_url(&url)),
-	);
+	if let Some(package) = package {
+		let (registry, url) = match recipe {
+			Recipe::Npm => ("npm", format!("https://www.npmjs.com/package/{package}")),
+			Recipe::Cargo => ("crates.io", format!("https://crates.io/crates/{package}")),
+		};
+		items.push(
+			MenuItem::new(tr!("data_form.open_registry", registry = registry))
+				.on_click(move |app: &mut A| app.open_url(&url)),
+		);
+	}
 	if let Some(notes) = notes {
 		items.push(
 			MenuItem::new(tr!("data_form.release_notes"))
