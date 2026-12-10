@@ -59,11 +59,12 @@
 //! switches a Markdown block
 //! between rendered and source (Obsidian's; Ctrl+Shift+E is the Files pane,
 //! as VS Code's Explorer). Kitty's Ctrl+Shift+V pastes in an editor or text
-//! field too, never running anything else there. The editor's own chords
-//! keep ⌘ as Ctrl (Ctrl+F finds in a code view), and a default's ⌘ tap is
-//! Ctrl's (Carly is Ctrl twice). In `keybinds` there `ctrl` is the Ctrl key and
-//! `cmd`/`super` the Windows or Super key, as menu accelerators name them:
-//! the example's `cmd+d` is Win+D.
+//! field too, never running anything else there, and its Ctrl+Shift+←/→
+//! select a word there as PC text fields do, showing another tab elsewhere.
+//! The editor's own chords keep ⌘ as Ctrl (Ctrl+F finds in a code view), and
+//! a default's ⌘ tap is Ctrl's (Carly is Ctrl twice). In `keybinds` there
+//! `ctrl` is the Ctrl key and `cmd`/`super` the Windows or Super key, as menu
+//! accelerators name them: the example's `cmd+d` is Win+D.
 //!
 //! Keys are `+`-joined modifiers (`ctrl`, `alt`/`opt`, `shift`,
 //! `cmd`/`super`) and one key, or a modifier alone ([`Shortcut`]): a
@@ -86,8 +87,9 @@
 //!   full-screen programs); `text:BYTES` writes bytes to the terminal's program
 //!   (`\x1b`, `\e`, `\r`, `\n`, `\t`, `\\` escapes);
 //! - `edit.select_all`, `edit.copy`, `edit.cut`, `edit.paste`, `edit.undo`,
-//!   `edit.redo`: the text editing command for the focused editor or text field
-//!   (never a terminal, whose program keeps the key);
+//!   `edit.redo`, `edit.select_word_left`, `edit.select_word_right`: the text
+//!   editing command for the focused editor or text field (never a terminal,
+//!   whose program keeps the key);
 //! - `editor.ID`: a code and hex view chord ([`CodeChord::id`]:
 //!   `editor.toggle_comment`, …); `markdown.ID`: a rendered Markdown chord
 //!   ([`MarkdownChord::id`]: `markdown.bold`, …);
@@ -386,13 +388,15 @@ impl fmt::Display for UnknownAction {
 }
 
 /// The text editing commands `edit.*` names.
-const EDITS: [(&str, EditCommand); 6] = [
+const EDITS: [(&str, EditCommand); 8] = [
 	("select_all", EditCommand::SelectAll),
 	("copy", EditCommand::Copy),
 	("cut", EditCommand::Cut),
 	("paste", EditCommand::Paste),
 	("undo", EditCommand::Undo),
 	("redo", EditCommand::Redo),
+	("select_word_left", EditCommand::MoveWordLeft { extend: true }),
+	("select_word_right", EditCommand::MoveWordRight { extend: true }),
 ];
 
 /// Direction names.
@@ -680,6 +684,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("alt+cmd+up", Action::Focus(Dir::Up)),
 	("pc:ctrl+alt+shift+down", Action::Focus(Dir::Down)),
 	("alt+cmd+down", Action::Focus(Dir::Down)),
+	// Where text is edited (editors, text fields, a composer holding a draft)
+	// kitty's tab keys select a word, as PC text fields have them.
+	("pc:ctrl+shift+right", Action::Edit(EditCommand::MoveWordRight { extend: true })),
+	("pc:ctrl+shift+left", Action::Edit(EditCommand::MoveWordLeft { extend: true })),
 	("pc:ctrl+shift+right", Action::Run(Command::NextTab)),
 	("pc:ctrl+shift+left", Action::Run(Command::PrevTab)),
 	("apple:ctrl+cmd+left", Action::Resize(Dir::Left)),
@@ -2037,7 +2045,12 @@ mod tests {
 		assert_eq!(cs(Key::Char('p')), Some(Action::Palette));
 		assert_eq!(cs(Key::Up), run(Command::ParkedPanes));
 		assert_eq!(cs(Key::Down), run(Command::ParkPane));
-		assert_eq!(cs(Key::Left), run(Command::PrevTab));
+		// Where text is edited it selects a word, elsewhere it shows a tab.
+		let left = keybind_keys(Keyboard::Linux, "ctrl+shift+left").expect("ctrl+shift+left");
+		assert_eq!(map.get(&left), [
+			Action::Edit(EditCommand::MoveWordLeft { extend: true }),
+			Action::Run(Command::PrevTab)
+		]);
 		assert_eq!(pc(&map, Key::Left, true, true, true, false), Some(Action::Focus(Dir::Left)));
 		assert_eq!(pc(&map, Key::Char('t'), true, true, true, false), run(Command::Rename));
 		assert_eq!(pc(&map, Key::Char('u'), true, true, true, false), run(Command::ReopenClosedTab));
@@ -2135,7 +2148,11 @@ mod tests {
 			// ⌘'s chords land there too, behind kitty's.
 			assert_eq!(ctrl_shift(Key::Char('D')), run(Command::SplitRight));
 			assert_eq!(ctrl_shift(Key::Char('!')), Some(Action::Tab(0)));
-			assert_eq!(ctrl_shift(Key::Left), run(Command::PrevTab));
+			let right = keybind_keys(keyboard, "ctrl+shift+right").expect("ctrl+shift+right");
+			assert_eq!(map.get(&right), [
+				Action::Edit(EditCommand::MoveWordRight { extend: true }),
+				Action::Run(Command::NextTab)
+			]);
 			assert_eq!(ctrl_shift(Key::Up), run(Command::ParkedPanes));
 			// Ctrl chords are the program's; the Windows key has no defaults.
 			assert_eq!(ctrl(Key::Right), None);

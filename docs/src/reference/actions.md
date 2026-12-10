@@ -373,6 +373,8 @@ Applies to the focused editor or text field, never to a terminal (whose program 
 | edit.paste | Paste |
 | edit.undo | Undo |
 | edit.redo | Redo |
+| edit.select_word_left | Extend the selection a word left |
+| edit.select_word_right | Extend the selection a word right |
 
 ### Code and hex views: `editor.*`
 
