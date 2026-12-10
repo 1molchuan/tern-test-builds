@@ -59,7 +59,7 @@ use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
 use stencil_term::Node;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length, gfx};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui, css::Length, gfx};
 
 use crate::{
 	find::Query,
@@ -124,7 +124,7 @@ pub struct Patch {
 }
 
 /// A hunk body line by its marker (an empty line is empty context).
-fn classify(line: &str) -> Option<(Op, &str)> {
+pub(crate) fn classify(line: &str) -> Option<(Op, &str)> {
 	let op = match line.as_bytes().first() {
 		None => return Some((Op::Ctx, "")),
 		Some(b' ') => Op::Ctx,
@@ -140,9 +140,35 @@ fn marked(line: &str) -> (Op, String) {
 	classify(line).map_or_else(|| (Op::Ctx, line.to_owned()), |(op, t)| (op, t.to_owned()))
 }
 
+/// One file's parsed hunk as the surface's owned rendering model.
+pub(crate) fn recorded_hunk(hunk: &stencil_diff::patch::PatchHunk<'_>) -> Hunk {
+	use stencil_diff::patch::LineKind;
+
+	Hunk {
+		old_start: usize::try_from(hunk.old_start).unwrap_or(usize::MAX),
+		new_start: usize::try_from(hunk.new_start).unwrap_or(usize::MAX),
+		head:      std::str::from_utf8(hunk.context())
+			.unwrap_or_default()
+			.trim()
+			.to_owned(),
+		lines:     hunk
+			.lines
+			.iter()
+			.map(|line| {
+				let op = match line.kind {
+					LineKind::Context => Op::Ctx,
+					LineKind::Added => Op::Add,
+					LineKind::Removed => Op::Del,
+				};
+				(op, String::from_utf8_lossy(line.text).into_owned())
+			})
+			.collect(),
+	}
+}
+
 /// Adapts shared parsed hunks to the surface's rendering model.
 pub fn parse(text: &str) -> Patch {
-	use stencil_diff::patch::{LineKind, parse_patch};
+	use stencil_diff::patch::parse_patch;
 	let files = parse_patch(text);
 	let path = files
 		.iter()
@@ -151,29 +177,7 @@ pub fn parse(text: &str) -> Patch {
 	let mut hunks: Vec<Hunk> = files
 		.iter()
 		.flat_map(|file| &file.hunks)
-		.map(|hunk| {
-			let head = std::str::from_utf8(hunk.context())
-				.unwrap_or_default()
-				.trim()
-				.to_owned();
-			Hunk {
-				old_start: usize::try_from(hunk.old_start).unwrap_or(usize::MAX),
-				new_start: usize::try_from(hunk.new_start).unwrap_or(usize::MAX),
-				head,
-				lines: hunk
-					.lines
-					.iter()
-					.map(|line| {
-						let op = match line.kind {
-							LineKind::Context => Op::Ctx,
-							LineKind::Added => Op::Add,
-							LineKind::Removed => Op::Del,
-						};
-						(op, String::from_utf8_lossy(line.text).into_owned())
-					})
-					.collect(),
-			}
-		})
+		.map(recorded_hunk)
 		.collect();
 	if hunks.is_empty() {
 		let lines: Vec<_> = text
@@ -326,7 +330,9 @@ fn carried(old: &[SideLine], new: &[SideLine]) -> Vec<Option<usize>> {
 /// A diff row, by side-line index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
-	/// Hunk `n`'s header.
+	/// A recorded patch's hunk range.
+	Header(usize),
+	/// A break between runs of recorded lines.
 	Sep(usize),
 	/// Context: old and new line.
 	Ctx(usize, usize),
@@ -338,16 +344,24 @@ enum Row {
 #[derive(Default)]
 struct Model {
 	/// Old (0) and new (1) side lines.
-	sides: [Vec<SideLine>; 2],
+	sides:   [Vec<SideLine>; 2],
 	/// Aligned rows, including fold markers between hunks.
-	rows:  Vec<Row>,
-	/// Per hunk, the unchanged lines hidden before it (the gap from the
-	/// previous hunk; the first hunk's is never shown).
-	gaps:  Vec<usize>,
+	rows:    Vec<Row>,
+	/// Per hunk, the count of lines omitted before it. Transcript previews
+	/// suppress the leading gap.
+	gaps:    Vec<usize>,
 	/// Per hunk, the header's trailing context (`fn main() {`).
-	heads: Vec<String>,
+	heads:   Vec<String>,
+	/// Full `@@` ranges for a recorded review; transcript previews use fold rows
+	/// alone.
+	headers: Vec<String>,
+	/// Selected hunk in a review.
+	current: usize,
+	/// Largest actual line number, even when successive patches revisit earlier
+	/// lines.
+	max_num: usize,
 	/// Per side, each hunk's line range (highlight runs).
-	runs:  [Vec<Range<usize>>; 2],
+	runs:    [Vec<Range<usize>>; 2],
 }
 
 impl Model {
@@ -365,27 +379,35 @@ impl Model {
 
 	/// The model of `hunks`.
 	fn of(hunks: &[Hunk]) -> Self {
+		Self::build(hunks, false)
+	}
+
+	fn build(hunks: &[Hunk], recorded: bool) -> Self {
 		let mut m = Self::default();
-		for (k, h) in hunks.iter().enumerate() {
+		let mut end = [0; 2];
+		for h in hunks {
+			if recorded && h.lines.is_empty() {
+				continue;
+			}
+			let k = m.heads.len();
 			let starts = [m.sides[0].len(), m.sides[1].len()];
 			// Line numbers carry the position: between hunks a quiet fold
 			// marker counts the unchanged lines skipped.
-			let prev_end = hunks[..k]
-				.last()
-				.map(|p| p.old_start + p.lines.iter().filter(|(op, _)| *op != Op::Add).count());
-			m.gaps
-				.push(prev_end.map_or_default(|end| h.old_start.saturating_sub(end)));
+			let mut num = [h.old_start, h.new_start];
+			let header_at = m.rows.len();
 			m.heads.push(h.head.clone());
-			if k > 0 {
+			if !recorded && k > 0 {
 				m.rows.push(Row::Sep(k));
 			}
-			let mut num = [h.old_start, h.new_start];
+			if recorded {
+				m.rows.push(Row::Header(k));
+			}
 			let mut i = 0;
 			while i < h.lines.len() {
 				if h.lines[i].0 == Op::Ctx {
 					let text = &h.lines[i].1;
 					let (o, n) = (m.push(0, text, num[0]), m.push(1, text, num[1]));
-					num = [num[0] + 1, num[1] + 1];
+					num = num.map(|n| n.saturating_add(1));
 					m.rows.push(Row::Ctx(o, n));
 					i += 1;
 					continue;
@@ -398,13 +420,13 @@ impl Model {
 				let mut dels = Vec::new();
 				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Del) {
 					let o = m.push(0, text, num[0]);
-					num[0] += 1;
+					num[0] = num[0].saturating_add(1);
 					dels.push(o);
 				}
 				let mut adds = Vec::new();
 				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Add) {
 					let n = m.push(1, text, num[1]);
-					num[1] += 1;
+					num[1] = num[1].saturating_add(1);
 					adds.push(n);
 				}
 				for (&o, &n) in dels.iter().zip(&adds) {
@@ -419,10 +441,63 @@ impl Model {
 				}
 				i = end;
 			}
+			if recorded {
+				let counts = [0, 1].map(|s| m.sides[s].len() - starts[s]);
+				// A zero-length range starts *after* its line; a nonempty one
+				// starts at it.
+				let starts = [h.old_start, h.new_start];
+				let before = [0, 1].map(|s| starts[s].saturating_sub(usize::from(counts[s] > 0)));
+				let skipped = [0, 1].map(|s| before[s].saturating_sub(end[s]));
+				// Successive calls can edit unrelated or overlapping ranges.
+				// Announce an omission only when both sides leave the same number
+				// of lines unshown.
+				let gap = if skipped[0] == skipped[1] {
+					skipped[0]
+				} else {
+					0
+				};
+				m.gaps.push(gap);
+				if gap > 0 {
+					m.rows.insert(header_at, Row::Sep(k));
+				}
+				m.headers.push(format!(
+					"@@ -{},{} +{},{} @@",
+					h.old_start, counts[0], h.new_start, counts[1]
+				));
+				end = [0, 1].map(|s| before[s].saturating_add(counts[s]));
+			} else {
+				m.gaps.push(if k == 0 {
+					0
+				} else {
+					h.old_start.saturating_sub(end[0])
+				});
+				end = num;
+			}
 			m.runs[0].push(starts[0]..m.sides[0].len());
 			m.runs[1].push(starts[1]..m.sides[1].len());
+			for (side, start) in starts.into_iter().enumerate() {
+				if let Some(last) = m.sides[side][start..].last() {
+					m.max_num = m.max_num.max(last.num);
+				}
+			}
 		}
 		m
+	}
+
+	/// Lex only the recorded text, restarting the grammar at each hunk boundary.
+	fn highlight(&self, grammar: Grammar) -> Hl {
+		let streams = [0, 1].map(|side| {
+			self.runs[side]
+				.iter()
+				.map(|r| {
+					self.sides[side][r.clone()]
+						.iter()
+						.map(|l| code::drawn(&l.text).to_owned())
+						.collect()
+				})
+				.collect()
+		});
+		Hl::start(grammar, streams)
 	}
 
 	/// The [`code::Memo`] key of its highlight with `grammar`: each side's
@@ -441,7 +516,7 @@ impl Model {
 	/// and head), what its height follows.
 	fn stamp(&self, line: Line) -> u64 {
 		let mut h = stencil_hash::hasher();
-		if let Line::Sep(k) = line {
+		if let Line::Sep(k) | Line::Header(k) = line {
 			(self.gaps.get(k), self.heads.get(k)).hash(&mut h);
 		}
 		for (side, i) in line.lines().into_iter().flatten() {
@@ -452,13 +527,7 @@ impl Model {
 
 	/// The widest line number.
 	fn max_num(&self) -> usize {
-		self
-			.sides
-			.iter()
-			.filter_map(|s| s.last())
-			.map(|l| l.num)
-			.max()
-			.unwrap_or(1)
+		self.max_num.max(1)
 	}
 }
 
@@ -572,6 +641,7 @@ impl DiffState {
 		for (line, el) in std::mem::take(&mut self.rows) {
 			let moved = match line {
 				Line::Empty => Some(line),
+				Line::Header(_) | Line::ReviewCtx(..) => unreachable!("recorded models never stream"),
 				Line::Sep(k) => {
 					let same =
 						new.gaps.get(k) == old.gaps.get(k) && new.heads.get(k) == old.heads.get(k);
@@ -620,10 +690,21 @@ impl DiffState {
 	fn estimate(&self, line: Line) -> f32 {
 		let g = self.geometry;
 		let rows = match line {
-			Line::Empty => 1,
-			Line::Sep(_) => return g.line + g.sep,
-			Line::One(..) | Line::Pair(..) if g.width <= 0.0 || g.cell <= 0.0 => 1,
-			Line::One(..) | Line::Pair(..) => {
+			Line::Empty | Line::Header(_) => 1,
+			Line::Sep(_) => {
+				return g.line
+					+ if self.model.headers.is_empty() {
+						g.sep
+					} else {
+						0.0
+					};
+			},
+			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..)
+				if g.width <= 0.0 || g.cell <= 0.0 =>
+			{
+				1
+			},
+			Line::One(..) | Line::ReviewCtx(..) | Line::Pair(..) => {
 				let halves = if matches!(line, Line::Pair(..)) {
 					2.0
 				} else {
@@ -631,9 +712,24 @@ impl DiffState {
 				};
 				#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 				let cells = (g.width / halves / g.cell).floor().max(0.0) as usize;
-				let cols = cells
-					.saturating_sub(code::digits(self.model.max_num()) + ROW_CELLS)
-					.max(1);
+				let digits = code::digits(self.model.max_num());
+				let gutters = if self.model.headers.is_empty() {
+					digits + ROW_CELLS
+				} else {
+					// The review has a 34px minimum gutter (two in unified), a
+					// 20px marker and 14px trailing padding, per
+					// work-review-patch.css.
+					#[expect(clippy::cast_precision_loss, reason = "digit count")]
+					let gutter = (digits as f32 * g.cell + 16.0).max(34.0);
+					#[expect(
+						clippy::cast_sign_loss,
+						clippy::cast_possible_truncation,
+						reason = "column count"
+					)]
+					let chrome = ((gutter * (2.0 / halves) + 34.0) / g.cell).ceil() as usize;
+					chrome
+				};
+				let cols = cells.saturating_sub(gutters).max(1);
 				line
 					.lines()
 					.into_iter()
@@ -768,19 +864,42 @@ struct Look {
 	wrap: bool,
 }
 
-/// Draws a line's number, marker and text into `row` as `look` says;
-/// returns the number and text elements.
+/// One aligned number cell, left blank when the line exists only on the other
+/// side.
+fn gutter<A: 'static>(ui: &mut Ui<A>, row: NodeId, num: Option<usize>) -> NodeId {
+	let g = el(ui, row, Tag::Span, "sf-dg");
+	ui.set_attr(g, "aria-hidden", "true");
+	if let Some(n) = num {
+		ui.append_text(g, n.format_into(&mut NumBuffer::new()));
+	}
+	g
+}
+
+/// A single numbered gutter, or the two aligned old/new gutters of a unified
+/// review.
+enum Gutters {
+	Single,
+	Old,
+	New(Option<usize>),
+}
+
+/// Draws the line's numbers, marker and text, returning its retained cells.
 fn cells<A: 'static>(
 	ui: &mut Ui<A>,
 	row: NodeId,
 	marker: &str,
 	line: &SideLine,
 	look: Look,
+	gutters: Gutters,
 ) -> Cells {
 	let Look { tab, wrap } = look;
-	let g = el(ui, row, Tag::Span, "sf-dg");
-	ui.set_attr(g, "aria-hidden", "true");
-	ui.append_text(g, line.num.format_into(&mut NumBuffer::new()));
+	if let Gutters::New(old) = gutters {
+		gutter(ui, row, old);
+	}
+	let g = gutter(ui, row, Some(line.num));
+	if matches!(gutters, Gutters::Old) {
+		gutter(ui, row, None);
+	}
 	let m = el(ui, row, Tag::Span, "sf-dm");
 	ui.set_attr(m, "aria-hidden", "true");
 	ui.append_text(m, marker);
@@ -863,7 +982,7 @@ fn half<A: 'static>(
 		return;
 	};
 	ui.add_class(h, class);
-	let c = cells(ui, h, marker(class), &model.sides[side][i], look);
+	let c = cells(ui, h, marker(class), &model.sides[side][i], look, Gutters::Single);
 	model.sides[side][i].cells = Some(c);
 }
 
@@ -879,6 +998,10 @@ fn marker(class: &str) -> &'static str {
 /// One DOM row of a layout.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Line {
+	/// A recorded hunk range (not a fold).
+	Header(usize),
+	/// A unified recorded context line, showing both numbers.
+	ReviewCtx(usize, usize),
 	/// "No changes", for a diff without rows.
 	Empty,
 	/// Hunk `n`'s fold row.
@@ -898,6 +1021,8 @@ impl Line {
 		match self {
 			Self::Empty => 0,
 			Self::Sep(k) => KEY_SEP | k as u64,
+			Self::Header(k) => (1 << 58) | k as u64,
+			Self::ReviewCtx(_, n) => KEY_ONE | (1 << 40) | n as u64,
 			Self::One(_, side, i) => KEY_ONE | ((side as u64) << 40) | i as u64,
 			Self::Pair(change, o, n) => {
 				KEY_PAIR | if change { KEY_CHANGE } else { 0 } | (at(o) << 29) | at(n)
@@ -908,7 +1033,8 @@ impl Line {
 	/// The `(side, index)` of the lines the row draws.
 	fn lines(self) -> [Option<(usize, usize)>; 2] {
 		match self {
-			Self::Empty | Self::Sep(_) => [None, None],
+			Self::Empty | Self::Sep(_) | Self::Header(_) => [None, None],
+			Self::ReviewCtx(_, n) => [Some((1, n)), None],
 			Self::One(_, side, i) => [Some((side, i)), None],
 			Self::Pair(_, o, n) => [o.map(|o| (0, o)), n.map(|n| (1, n))],
 		}
@@ -916,13 +1042,14 @@ impl Line {
 }
 
 /// Maps the shared visual layout to the surface's retained DOM row keys.
-fn lines(rows: &[Row], split: bool) -> Vec<Line> {
+fn lines(model: &Model, split: bool) -> Vec<Line> {
 	use stencil_diff::layout::{self, Kind, Side, Vis};
 
+	let rows = &model.rows;
 	let input: Vec<_> = rows
 		.iter()
 		.map(|row| match row {
-			Row::Sep(_) => layout::Row { kind: Kind::Hunk, old: false, new: false },
+			Row::Sep(_) | Row::Header(_) => layout::Row { kind: Kind::Hunk, old: false, new: false },
 			Row::Ctx(..) => layout::Row { kind: Kind::Context, old: true, new: true },
 			Row::Change(old, new) => {
 				layout::Row { kind: Kind::Change, old: old.is_some(), new: new.is_some() }
@@ -940,9 +1067,11 @@ fn lines(rows: &[Row], split: bool) -> Vec<Line> {
 		.map(|vis| match vis {
 			Vis::Hunk { row, .. } => match rows[row] {
 				Row::Sep(k) => Line::Sep(k),
+				Row::Header(k) => Line::Header(k),
 				_ => unreachable!("hunk visual row must reference a separator"),
 			},
 			Vis::Line { row, side } => match (rows[row], side) {
+				(Row::Ctx(o, n), _) if !model.headers.is_empty() => Line::ReviewCtx(o, n),
 				(Row::Ctx(_, n), _) => Line::One("ctx", 1, n),
 				(Row::Change(Some(o), _), Side::Old) => Line::One("del", 0, o),
 				(Row::Change(_, Some(n)), Side::New) => Line::One("add", 1, n),
@@ -951,7 +1080,7 @@ fn lines(rows: &[Row], split: bool) -> Vec<Line> {
 			Vis::Pair { row } => match rows[row] {
 				Row::Ctx(o, n) => Line::Pair(false, Some(o), Some(n)),
 				Row::Change(o, n) => Line::Pair(true, o, n),
-				Row::Sep(_) => unreachable!("pair visual row must reference lines"),
+				Row::Sep(_) | Row::Header(_) => unreachable!("pair visual row must reference lines"),
 			},
 			_ => unreachable!("surface input has no file, gap, or expandable context rows"),
 		})
@@ -972,11 +1101,41 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) 
 			ui.append_text(r, &tr!("diff.no_changes"));
 			r
 		},
+		Line::Header(h) => {
+			let r = row(ui, "sf-wr-hunk");
+			ui.toggle_class(r, "cur", h == m.current);
+			let range = el(ui, r, Tag::Span, "kd-hh");
+			ui.append_text(range, &m.headers[h]);
+			if !m.heads[h].is_empty() {
+				let context = el(ui, r, Tag::Span, "kd-hx");
+				ui.append_text(context, &m.heads[h]);
+			}
+			r
+		},
+		Line::Sep(h) if !m.headers.is_empty() => {
+			let r = row(ui, "sf-wr-gap");
+			ui.append_text(r, &format!("⋯  {}", tr!("work_review_patch.lines", count = m.gaps[h])));
+			r
+		},
+		Line::ReviewCtx(o, n) => {
+			let r = row(ui, "sf-dl");
+			ui.add_class(r, "ctx");
+			let c = cells(ui, r, " ", &m.sides[1][n], look, Gutters::New(Some(m.sides[0][o].num)));
+			m.sides[1][n].cells = Some(c);
+			r
+		},
 		Line::Sep(h) => sep(ui, m.gaps[h], &m.heads[h]),
 		Line::One(class, side, i) => {
 			let r = row(ui, "sf-dl");
 			ui.add_class(r, class);
-			let c = cells(ui, r, marker(class), &m.sides[side][i], look);
+			let gutters = if m.headers.is_empty() {
+				Gutters::Single
+			} else if side == 0 {
+				Gutters::Old
+			} else {
+				Gutters::New(None)
+			};
+			let c = cells(ui, r, marker(class), &m.sides[side][i], look, gutters);
 			m.sides[side][i].cells = Some(c);
 			r
 		},
@@ -998,7 +1157,7 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) 
 /// mounts the window the engine last wanted of them: rows still showing
 /// what they should ([`DiffState::renew`]) stay, the rest are built.
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
-	let mut layout = lines(&s.model.rows, split);
+	let mut layout = lines(&s.model, split);
 	if layout.is_empty() {
 		layout.push(Line::Empty);
 	}
@@ -1151,18 +1310,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				l.spans = Some(spans);
 			}
 		} else if let Some(g) = &grammar {
-			let streams = [0, 1].map(|side| {
-				s.model.runs[side]
-					.iter()
-					.map(|r| {
-						s.model.sides[side][r.clone()]
-							.iter()
-							.map(|l| code::drawn(&l.text).to_owned())
-							.collect()
-					})
-					.collect()
-			});
-			let hl = Hl::start(g.clone(), streams);
+			let hl = s.model.highlight(g.clone());
 			started = Some(hl.generation());
 			s.hl = Some(hl);
 		}
@@ -1255,6 +1403,151 @@ fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Eve
 	ui.style(root).var("--sf-dx", Length::Px(x));
 }
 
+/// A frozen patch in a local review. It shares the transcript's word
+/// emphasis, hunk layout and virtual rows, but never looks up a program node.
+pub(crate) struct RecordedDiff {
+	root:    NodeId,
+	dom:     Dom,
+	data:    DiffState,
+	/// Visual row index per hunk in the current layout, including unmounted
+	/// headers.
+	anchors: Vec<usize>,
+}
+
+impl RecordedDiff {
+	/// Mounts a persistent row container, even while the selected file is empty.
+	pub(crate) fn new<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId) -> Self {
+		let dom = build(cx.ui, root);
+		cx.st.track_items(dom.body);
+		Self {
+			root,
+			dom,
+			data: DiffState { dom: Some(dom), wrap: Some(true), ..Default::default() },
+			anchors: Vec::new(),
+		}
+	}
+
+	/// Replaces only the selected file's model; no other file mounts rows.
+	pub(crate) fn select<A: 'static>(&mut self, ui: &mut Ui<A>, path: &str, hunks: &[Hunk]) {
+		let s = &mut self.data;
+		s.discard(ui);
+		s.layout.clear();
+		self.anchors.clear();
+		s.model = Model::build(hunks, true);
+		s.hl =
+			(!s.model.headers.is_empty()).then(|| s.model.highlight(Grammar::Path(path.to_owned())));
+		ui.clear_items(self.dom.body);
+	}
+
+	pub(crate) fn highlight_pending(&self) -> bool {
+		self.data.hl.as_ref().is_some_and(Hl::running)
+	}
+
+	pub(crate) fn count(&self) -> usize {
+		self.data.model.headers.len()
+	}
+
+	pub(crate) fn current(&self) -> usize {
+		self.data.model.current
+	}
+
+	fn current_hunk<A: 'static>(&mut self, ui: &mut Ui<A>, hunk: usize) {
+		let old = self.current();
+		if hunk != old {
+			if let Some(el) = self
+				.anchors
+				.get(old)
+				.and_then(|&i| ui.item_element(self.dom.body, i))
+			{
+				ui.remove_class(el, "cur");
+			}
+			self.data.model.current = hunk;
+			if let Some(el) = self
+				.anchors
+				.get(hunk)
+				.and_then(|&i| ui.item_element(self.dom.body, i))
+			{
+				ui.add_class(el, "cur");
+			}
+		}
+	}
+
+	pub(crate) fn jump<A: 'static>(&mut self, ui: &mut Ui<A>, viewport: NodeId, hunk: usize) {
+		if let Some(&row) = self.anchors.get(hunk) {
+			self.current_hunk(ui, hunk);
+			// sf-diff clips its rounded transcript frame. It isn't the review's
+			// scroller: the review sheet lets its virtual body overflow into the
+			// viewport.
+			ui.reveal_item_within(self.dom.body, row, viewport, ScrollBlock::Start);
+		}
+	}
+
+	pub(crate) fn follow_scroll<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if !self.anchors.is_empty() {
+			let row = ui.visible_items(self.dom.body).start;
+			self.current_hunk(
+				ui,
+				self
+					.anchors
+					.partition_point(|&i| i <= row)
+					.saturating_sub(1),
+			);
+		}
+	}
+
+	fn index_hunks(&mut self) {
+		self.anchors.clear();
+		self.anchors.extend(
+			self
+				.data
+				.layout
+				.iter()
+				.enumerate()
+				.filter_map(|(i, row)| matches!(row, Line::Header(_)).then_some(i)),
+		);
+	}
+
+	pub(crate) fn set_layout<A: 'static>(&mut self, ui: &mut Ui<A>, split: bool) {
+		show(ui, self.root, &mut self.data, self.dom, split);
+		self.index_hunks();
+	}
+
+	/// Follows the selected layout and the viewport; spans land on the same
+	/// virtual rows as in the transcript, even if a line was offscreen when
+	/// lexed.
+	pub(crate) fn fit<A: HasUi>(&mut self, cx: &mut Cx<'_, A>, split: bool) {
+		let s = &mut self.data;
+		if s.model.rows.is_empty() {
+			return;
+		}
+		let tab = usize::from(cx.env.tab_width.max(1));
+		if s.tab != tab {
+			s.tab = tab;
+			s.discard(cx.ui);
+		}
+		let cell = cx.st.css(cx.env.cell.w);
+		if s.stale || s.cell != cell {
+			s.cell = cell;
+			#[expect(clippy::cast_precision_loss, reason = "a digit count")]
+			let gutter = code::digits(s.model.max_num()) as f32 * cell;
+			cx.ui
+				.style(self.dom.body)
+				.var("--sf-gw", Length::Px(gutter));
+		}
+		let layout_changed = s.stale || s.split != Some(split);
+		fit_rows(cx, self.root, s, self.dom, Some(split));
+		if let Some(epoch) = s.hl.as_ref().filter(|h| h.running()).map(Hl::generation)
+			&& code::step(cx.ui, s, epoch)
+		{
+			let now = cx.ui.now;
+			cx.ui.wake_at(now);
+		}
+		if layout_changed {
+			self.index_hunks();
+		}
+	}
+}
+
 /// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let root = m.el;
@@ -1262,16 +1555,25 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some(dom) = s.dom else {
 		return;
 	};
+	let mode = if s.auto { None } else { s.split };
+	fit_rows(cx, root, s, dom, mode);
+}
+
+fn fit_rows<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	root: NodeId,
+	s: &mut DiffState,
+	dom: Dom,
+	mode: Option<bool>,
+) {
 	let width = cx.ui.client_size(dom.body).w;
 	if width > 0.0 {
 		let wrap = s.wrap.unwrap_or(true);
 		s.set_geometry(cx.ui, dom.body, geometry(cx.st, cx.env.cell.w, width, wrap));
 	}
-	if s.auto {
-		let cell = cx.env.cell.w.max(1.0);
-		let split = cx.ui.box_size(root).w / cell > SPLIT_CELLS;
-		show(cx.ui, root, s, dom, split);
-	}
+	let split =
+		mode.unwrap_or_else(|| cx.ui.box_size(root).w / cx.env.cell.w.max(1.0) > SPLIT_CELLS);
+	show(cx.ui, root, s, dom, split);
 	if s.split.is_some() && !s.stale {
 		let window = s.window_wanted(cx.ui, dom.body);
 		if window != s.window || cx.ui.mounted_items(dom.body) != window {
@@ -1398,7 +1700,7 @@ mod tests {
 		let patch =
 			parse("@@ -1,4 +1,3 @@\n a\n-old 1\n-old 2\n+new 1\n z\n@@ -10 +9,2 @@\n x\n+y\n");
 		let m = Model::of(&patch.hunks);
-		let unified = super::lines(&m.rows, false);
+		let unified = super::lines(&m, false);
 		assert!(matches!(unified.as_slice(), [
 			Line::One("ctx", 1, 0),
 			Line::One("del", 0, 1),
@@ -1409,7 +1711,7 @@ mod tests {
 			Line::One("ctx", 1, 3),
 			Line::One("add", 1, 4),
 		]));
-		let split = super::lines(&m.rows, true);
+		let split = super::lines(&m, true);
 		assert!(matches!(split.as_slice(), [
 			Line::Pair(false, Some(0), Some(0)),
 			Line::Pair(true, Some(1), Some(1)),
@@ -1418,6 +1720,30 @@ mod tests {
 			Line::Sep(1),
 			Line::Pair(false, Some(4), Some(3)),
 			Line::Pair(true, None, Some(4)),
+		]));
+	}
+
+	#[test]
+	fn successive_recorded_edits_keep_their_own_numbers_and_headers() {
+		let p = parse("@@ -10240 +10240 @@ first\n-old\n+middle\n@@ -3,0 +4 @@ earlier\n+new\n");
+		let m = Model::build(&p.hunks, true);
+		assert_eq!(m.max_num(), 10240);
+		assert_eq!(m.headers, ["@@ -10240,1 +10240,1 @@", "@@ -3,0 +4,1 @@"]);
+		assert_eq!(m.gaps, [10239, 0]);
+		assert!(matches!(super::lines(&m, false).as_slice(), [
+			Line::Sep(0),
+			Line::Header(0),
+			Line::One("del", 0, 0),
+			Line::One("add", 1, 0),
+			Line::Header(1),
+			Line::One("add", 1, 1)
+		]));
+		assert!(matches!(super::lines(&m, true).as_slice(), [
+			Line::Sep(0),
+			Line::Header(0),
+			Line::Pair(true, Some(0), Some(0)),
+			Line::Header(1),
+			Line::Pair(true, None, Some(1))
 		]));
 	}
 

@@ -206,6 +206,8 @@ sums the steps' `took`. Beside the time, the
 lines the run's tools added and removed (the `+N` and `−N` of their `meta`, nested
 tools included) read as one diff stat, and each step's line reads its own beside
 its text.
+Hover the head's stat to preview the affected files and their counts. Click
+it to review the run's recorded diffs, independently of the files on disk.
 
 Each step reads as one `div.sf-work-line`: the tool's icon and `intent` (else its
 `title`, with the `command` or `target` beside it), the command and the time on

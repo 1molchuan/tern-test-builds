@@ -248,7 +248,7 @@
 .sf-chat-console.sf-main .sf-work-head:hover {
 	color: var(--t3);
 }
-.sf-chat-console.sf-main .sf-work-head:focus-visible {
+.sf-chat-console.sf-main :is(.sf-work-label, .sf-work-counter):focus-visible {
 	box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
 	border-radius: 3px;
 }

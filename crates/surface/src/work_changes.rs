@@ -1,0 +1,562 @@
+//! File changes recorded by the tools in one work fold. Never resolve a path:
+//! it names the transcript's patch, not a file to reopen.
+
+use std::{
+	collections::{BTreeMap, VecDeque},
+	ops::Range,
+};
+
+use serde_json::Value;
+use stencil_diff::patch::parse_patch;
+use stencil_term::{Document, Kind, Node, surface::part};
+
+use crate::{
+	fold::Stat,
+	kinds::diff::{self, Hunk, Op},
+	props::Props,
+	text,
+};
+
+/// The selected run's files, in path order.
+#[derive(Default)]
+pub struct Changes {
+	pub files: Vec<ChangedFile>,
+}
+
+/// Counts and successive captured hunks for one path, in transcript order.
+pub struct ChangedFile {
+	pub path:    String,
+	pub added:   u64,
+	pub removed: u64,
+	pub hunks:   Vec<Hunk>,
+	/// Operation evidenced by the recorded patches, never the live Git status.
+	pub change:  Option<FileChange>,
+}
+
+/// A file operation the inspector can label without consulting the checkout.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileChange {
+	Added,
+	Deleted,
+	Modified,
+	Renamed,
+}
+
+impl FileChange {
+	pub(crate) const fn badge(self) -> (&'static str, &'static str) {
+		match self {
+			Self::Added => ("added", "A"),
+			Self::Deleted => ("deleted", "D"),
+			Self::Modified => ("modified", "M"),
+			Self::Renamed => ("renamed", "R"),
+		}
+	}
+}
+
+/// One child of a directory in path order. A folder spans its descendant
+/// files; `slash` is the end of its compacted name in the first path.
+pub(crate) struct Branch {
+	pub files: Range<usize>,
+	pub slash: Option<usize>,
+}
+
+/// One visible directory or file in a limited preview.
+pub struct TreeRow<'a> {
+	pub name:  &'a str,
+	pub depth: usize,
+	pub file:  Option<&'a ChangedFile>,
+}
+
+impl Changes {
+	/// Freeze the selected tool calls, retaining their recorded lines.
+	pub(crate) fn capture<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>) -> Self {
+		Self::collect(doc, ids, true)
+	}
+
+	/// The same paths and totals for a preview, without copying patch lines.
+	pub(crate) fn summary<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>) -> Self {
+		Self::collect(doc, ids, false)
+	}
+
+	fn collect<'a>(doc: &Document, ids: impl Iterator<Item = &'a str>, full: bool) -> Self {
+		let mut capture = Capture { doc, full, files: BTreeMap::new() };
+		for node in ids.filter_map(|id| doc.get(id)) {
+			if let Some(name) = tool(node) {
+				capture.call(node, name);
+			}
+		}
+		Self {
+			files: capture
+				.files
+				.into_iter()
+				.map(|(path, (s, hunks, change))| ChangedFile {
+					path,
+					added: s.added,
+					removed: s.removed,
+					hunks,
+					change,
+				})
+				.collect(),
+		}
+	}
+
+	pub(crate) fn branches(
+		&self,
+		Range { mut start, end }: Range<usize>,
+		offset: usize,
+	) -> impl Iterator<Item = Branch> + '_ {
+		std::iter::from_fn(move || {
+			if start >= end {
+				return None;
+			}
+			let first = start;
+			let path = &self.files[first].path;
+			let slash = path[offset..].find('/').map(|i| offset + i);
+			let cut = if let Some(slash) = slash {
+				let prefix = &path[..=slash];
+				start += self.files[first..end].partition_point(|f| f.path.starts_with(prefix));
+				// Every path in the sorted range shares the directories common
+				// to its endpoints. Fold a single-child directory chain at once.
+				let last = &self.files[start - 1].path;
+				Some(
+					path[slash..]
+						.bytes()
+						.zip(last[slash..].bytes())
+						.take_while(|(a, b)| a == b)
+						.enumerate()
+						.filter_map(|(i, (a, _))| (a == b'/').then_some(slash + i))
+						.last()
+						.unwrap_or(slash),
+				)
+			} else {
+				start += 1;
+				None
+			};
+			Some(Branch { files: first..start, slash: cut })
+		})
+	}
+
+	/// Spend the row budget breadth first, then present the admitted rows
+	/// in tree order. A chain of directories with no branch takes one row.
+	pub(crate) fn tree(&self, limit: usize) -> (Vec<TreeRow<'_>>, usize) {
+		let mut rows = Vec::new();
+		let mut omitted = self.files.len();
+		let mut folders = VecDeque::from([(0..omitted, 0, 0)]);
+		while let Some((files, offset, depth)) = folders.pop_front() {
+			for Branch { files, slash } in self.branches(files, offset).take(limit - rows.len()) {
+				let start = files.start;
+				let file = &self.files[start];
+				if let Some(cut) = slash {
+					let name = if cut == offset {
+						"/"
+					} else {
+						&file.path[offset..cut]
+					};
+					rows.push((start, TreeRow { name, depth, file: None }));
+					folders.push_back((files, cut + 1, depth + 1));
+				} else {
+					rows.push((start, TreeRow { name: &file.path[offset..], depth, file: Some(file) }));
+					omitted -= 1;
+				}
+			}
+			if rows.len() == limit {
+				break;
+			}
+		}
+		rows.sort_unstable_by_key(|(at, row)| (*at, row.depth));
+		(rows.into_iter().map(|(_, row)| row).collect(), omitted)
+	}
+}
+
+/// A tool boundary, including the dialect's role-named tool cards. Other
+/// fold members (thoughts, receipts, chat) cannot supply a patch.
+fn tool(node: &Node) -> Option<&str> {
+	match node.kind() {
+		Kind::Tool => Some(
+			Props(node.props())
+				.str("name")
+				.or_else(|| part::omp_tool(node))
+				.unwrap_or_default(),
+		),
+		Kind::Card => part::omp_tool(node),
+		_ => None,
+	}
+}
+
+fn path_span(value: Option<&Value>) -> Option<&str> {
+	value?.as_array()?.iter().find_map(|s| {
+		s.get("s")?
+			.as_str()?
+			.split_whitespace()
+			.any(|token| token == "path")
+			.then(|| s.get("t")?.as_str())
+			.flatten()
+	})
+}
+
+fn target(p: Props<'_>) -> Option<&str> {
+	if let Some(path) = p.str("path").filter(|p| !p.is_empty()) {
+		return Some(path);
+	}
+	if p.str("targetKind").is_some_and(|kind| kind != "path") {
+		return None;
+	}
+	p.str("target")
+		.or_else(|| path_span(p.get("target")))
+		.map(|s| text::split_line_suffix(s).0)
+		.filter(|s| !s.is_empty())
+		.or_else(|| p.str("href")?.strip_prefix("file://")?.split('#').next())
+}
+
+/// A write's code is an after-image, not an edit. Only pure additions
+/// accounting for every source line can reproduce a patch. Producers may
+/// omit the source's final newline when putting it into a `code` node.
+fn written_source(doc: &Document, node: &Node, meta: Stat) -> Vec<Hunk> {
+	let mut codes = doc.children(node).filter(|k| k.kind() == Kind::Code);
+	let Some(source) = codes.next().and_then(|k| Props(k.props()).str("text")) else {
+		return Vec::new();
+	};
+	let Ok(added) = usize::try_from(meta.added) else {
+		return Vec::new();
+	};
+	if codes.next().is_some() || meta.removed != 0 {
+		return Vec::new();
+	}
+	let count = source.split('\n').count();
+	if count != added && !(source.ends_with('\n') && count - 1 == added) {
+		return Vec::new();
+	}
+	vec![Hunk {
+		old_start: 0,
+		new_start: 1,
+		head:      String::new(),
+		lines:     source
+			.split('\n')
+			.take(added)
+			.map(|s| (Op::Add, s.to_owned()))
+			.collect(),
+	}]
+}
+
+fn marked_stats<'a>(lines: impl Iterator<Item = &'a str>) -> Stat {
+	let mut stat = Stat::default();
+	for line in lines {
+		match line.as_bytes().first() {
+			Some(b'+') => stat.added += 1,
+			Some(b'-') => stat.removed += 1,
+			_ => {},
+		}
+	}
+	stat
+}
+
+struct Capture<'a> {
+	doc:   &'a Document,
+	full:  bool,
+	files: BTreeMap<String, (Stat, Vec<Hunk>, Option<FileChange>)>,
+}
+
+impl Capture<'_> {
+	fn record(
+		&mut self,
+		path: &str,
+		stats: Stat,
+		header: Option<FileChange>,
+		hunks: impl FnOnce() -> Vec<Hunk>,
+	) {
+		// Inserting or removing lines alone doesn't imply creating or deleting a
+		// file.
+		let change =
+			header.or((stats.added > 0 && stats.removed > 0).then_some(FileChange::Modified));
+		let entry = if let Some(entry) = self.files.get_mut(path) {
+			entry
+		} else {
+			self
+				.files
+				.entry(path.to_owned())
+				.or_insert((Stat::default(), Vec::new(), change))
+		};
+		if entry.2 != change {
+			entry.2 = None;
+		}
+		entry.0 = entry.0 + stats;
+		if self.full {
+			let owned = hunks();
+			if entry.1.is_empty() {
+				entry.1 = owned;
+			} else {
+				entry.1.extend(owned);
+			}
+		}
+	}
+
+	fn call(&mut self, node: &Node, name: &str) -> bool {
+		let p = Props(node.props());
+		let meta = p
+			.arr("meta")
+			.iter()
+			.filter_map(Value::as_str)
+			.fold(Stat::default(), |acc, s| acc + Stat::words(s));
+		let patch_tool =
+			matches!(name, "apply_patch" | "patch" | "ast_edit") || p.str("access") == Some("write");
+		let changed = !matches!(p.str("status"), Some("error" | "cancelled"))
+			&& (matches!(name, "edit" | "write") || (patch_tool && meta != Stat::default()));
+		let path = changed.then(|| target(p)).flatten();
+		let mut found = false;
+		for kid in self.doc.children(node) {
+			found |= self.body(kid, changed, path);
+		}
+		if !found
+			&& meta != Stat::default()
+			&& let Some(path) = path
+		{
+			let doc = self.doc;
+			self.record(path, meta, None, || {
+				if name == "write" {
+					written_source(doc, node, meta)
+				} else {
+					Vec::new()
+				}
+			});
+			return true;
+		}
+		found
+	}
+
+	/// A tool's own body ends at a nested tool. Shell output, thoughts and
+	/// arbitrary text/code never get interpreted as patch syntax.
+	fn body(&mut self, node: &Node, changed: bool, path: Option<&str>) -> bool {
+		if let Some(name) = tool(node) {
+			return self.call(node, name);
+		}
+		if part::chat(node).is_some() {
+			return false;
+		}
+		let p = Props(node.props());
+		if node.kind() == Kind::Diff {
+			return changed && self.diff(p, path);
+		}
+		let section = (changed && node.kind() == Kind::Section)
+			.then(|| path_span(p.get("head")))
+			.flatten();
+		let mut found = false;
+		for kid in self.doc.children(node) {
+			found |= self.body(kid, changed, section.or(path));
+		}
+		if !found && let Some(path) = section {
+			let meta = p
+				.arr("head")
+				.iter()
+				.filter_map(|s| s.get("t")?.as_str())
+				.filter(|s| *s != path)
+				.fold(Stat::default(), |acc, s| acc + Stat::words(s));
+			if meta != Stat::default() {
+				self.record(path, meta, None, Vec::new);
+				return true;
+			}
+		}
+		found
+	}
+
+	fn diff(&mut self, p: Props<'_>, inherited: Option<&str>) -> bool {
+		let explicit = p.str("path").filter(|p| !p.is_empty());
+		if let Some(hunks) = p.get("hunks").and_then(Value::as_array) {
+			let Some(path) = explicit.or(inherited) else {
+				return false;
+			};
+			let lines = hunks
+				.iter()
+				.filter_map(|h| h.get("lines")?.as_array())
+				.flatten();
+			let stats = marked_stats(lines.filter_map(Value::as_str));
+			if stats == Stat::default() {
+				return false;
+			}
+			self.record(path, stats, None, || diff::from_hunks(hunks));
+			return true;
+		}
+		let Some(text) = p.str("text") else {
+			return false;
+		};
+		let files = parse_patch(text);
+		let mut found = false;
+		for file in &files {
+			let header = file.path.as_deref().map(String::from_utf8_lossy);
+			let path = (files.len() == 1)
+				.then_some(explicit)
+				.flatten()
+				.or(header.as_deref())
+				.or(inherited);
+			let Some(path) = path else {
+				continue;
+			};
+			let change = if file.creates() {
+				Some(FileChange::Added)
+			} else if file.deletes() {
+				Some(FileChange::Deleted)
+			} else if file.renames() {
+				Some(FileChange::Renamed)
+			} else {
+				None
+			};
+			let s = file.stats();
+			if s.added != 0 || s.removed != 0 {
+				self.record(
+					path,
+					Stat { added: s.added as u64, removed: s.removed as u64 },
+					change,
+					|| file.hunks.iter().map(diff::recorded_hunk).collect(),
+				);
+				found = true;
+			} else if file.binary || change.is_some() {
+				// The patch records the file but carries no changed text.
+				self.record(path, Stat::default(), change, Vec::new);
+				found = true;
+			} else if file.path.is_none() && file.hunks.is_empty() && files.len() == 1 {
+				// The diff kind also accepts a headerless body of marked lines.
+				let lines = || {
+					text
+						.lines()
+						.filter(|l| *l != "\\ No newline at end of file")
+				};
+				let s = marked_stats(lines());
+				if s != Stat::default() && lines().all(|l| diff::classify(l).is_some()) {
+					self.record(path, s, None, || {
+						vec![Hunk {
+							old_start: 1,
+							new_start: 1,
+							head:      String::new(),
+							lines:     lines()
+								.filter_map(diff::classify)
+								.map(|(op, s)| (op, s.to_owned()))
+								.collect(),
+						}]
+					});
+					found = true;
+				}
+			}
+		}
+		found
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+	use stencil_term::{Config, Screen};
+
+	use super::*;
+
+	fn screen(children: Value) -> Screen {
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let frame = json!({"sf":"s1", "s":1, "ops":[["add","main","s1",null,
+			{"id":"main","k":"col","c":children}]]});
+		screen.feed(
+			format!("\x1b_tsp;o;{{\"id\":\"s1\",\"mode\":\"inline\"}}\x1b\\\x1b_tsp;f;{frame}\x1b\\")
+				.as_bytes(),
+		);
+		screen
+	}
+
+	#[test]
+	fn only_selected_calls_and_their_nested_edits_contribute_in_call_order() {
+		let patch = "--- a/src/b.rs\n+++ b/src/b.rs\n@@ -8 +8 @@ change\n-second\n+last\n--- \
+		             a/z.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n";
+		let screen = screen(json!([
+			{"id":"shell","k":"tool","p":{"name":"bash"},"c":[
+				{"id":"stdout","k":"code","p":{"text":patch}},
+				{"id":"edit","k":"card","p":{"role":"omp.tool.edit","targetKind":"text","target":"2 files","meta":["+2 -1"]},"c":[
+					{"id":"sec","k":"section","p":{"head":[{"s":"path","t":"src/b.rs"},{"s":"muted","t":" +1 −1"}]},"c":[
+						{"id":"diff","k":"diff","p":{"hunks":[{"oldStart":8,"newStart":8,"lines":["-first","+second"]}]}}]},
+					{"id":"other","k":"diff","p":{"path":"a.txt","text":"+hello"}}]}]},
+			{"id":"patch","k":"tool","p":{"name":"apply_patch","meta":["+1 −2"]},"c":[{"id":"raw","k":"diff","p":{"text":patch}}]},
+			{"id":"read","k":"tool","p":{"name":"read"},"c":[{"id":"shown","k":"diff","p":{"text":patch}}]},
+			{"id":"reply","k":"message","p":{"role":"omp.assistant"},"c":[{"id":"example","k":"diff","p":{"text":patch}}]},
+			{"id":"outside","k":"tool","p":{"name":"edit","meta":["+100"],"target":"unselected"}}
+		]));
+		let doc = screen.surfaces().iter().next().unwrap().doc();
+		let ids = ["shell", "read", "reply", "patch"];
+		let changes = Changes::capture(doc, ids.into_iter());
+		let stats = |c: &Changes| {
+			c.files
+				.iter()
+				.map(|f| (f.path.clone(), f.added, f.removed))
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(stats(&changes), [
+			("a.txt".into(), 1, 0),
+			("src/b.rs".into(), 2, 2),
+			("z.txt".into(), 0, 1)
+		]);
+		assert_eq!(
+			changes
+				.files
+				.iter()
+				.map(|file| file.change)
+				.collect::<Vec<_>>(),
+			[None, Some(super::FileChange::Modified), Some(super::FileChange::Deleted)]
+		);
+		let hunks = &changes.files[1].hunks;
+		assert_eq!(hunks.len(), 2);
+		assert_eq!(hunks[0].new_start, 8);
+		assert_eq!(hunks[0].lines[1], (Op::Add, "second".into()));
+		assert_eq!(hunks[1].head, "change");
+		assert_eq!(hunks[1].lines[0], (Op::Del, "second".into()));
+		let summary = Changes::summary(doc, ids.into_iter());
+		assert_eq!(stats(&summary), stats(&changes));
+		assert!(summary.files.iter().all(|f| f.hunks.is_empty()));
+	}
+
+	#[test]
+	fn an_after_image_is_not_an_overwrite_patch() {
+		let screen = screen(json!([
+			{"id":"created","k":"tool","p":{"name":"write","target":"new.rs","meta":["+2"]},"c":[
+				{"id":"s","k":"code","p":{"text":"a\nb"}}]},
+			{"id":"overwrite","k":"tool","p":{"name":"write","target":"old.rs:32-33","meta":["+1 -2"]},"c":[
+				{"id":"o","k":"code","p":{"text":"after"}}]},
+			{"id":"unknown","k":"tool","p":{"name":"write","target":"not-a-diff","meta":["2 lines"]},"c":[
+				{"id":"u","k":"code","p":{"text":"new\nor overwritten?"}}]}
+		]));
+		let doc = screen.surfaces().iter().next().unwrap().doc();
+		let changes = Changes::capture(doc, ["created", "overwrite", "unknown"].into_iter());
+		assert_eq!(changes.files.len(), 2);
+		assert_eq!(changes.files[0].hunks[0].lines, [(Op::Add, "a".into()), (Op::Add, "b".into())]);
+		let old = &changes.files[1];
+		assert_eq!((old.path.as_str(), old.added, old.removed), ("old.rs", 1, 2));
+		assert!(old.hunks.is_empty());
+	}
+
+	#[test]
+	fn the_row_budget_reaches_shallow_files_before_descending() {
+		let changes = Changes {
+			files: ["a/b/c/deep/1", "a/b/c/shallow", "m", "z/last"]
+				.map(|s| ChangedFile {
+					path:    s.to_string(),
+					added:   1,
+					removed: 0,
+					hunks:   vec![],
+					change:  None,
+				})
+				.into(),
+		};
+		let (rows, omitted) = changes.tree(6);
+		assert_eq!(
+			rows
+				.iter()
+				.map(|r| (r.name, r.depth, r.file.is_some()))
+				.collect::<Vec<_>>(),
+			[
+				("a/b/c", 0, false),
+				("deep", 1, false),
+				("shallow", 1, true),
+				("m", 0, true),
+				("z", 0, false),
+				("last", 1, true),
+			]
+		);
+		assert_eq!(omitted, 1);
+		let (rows, omitted) = changes.tree(0);
+		assert!(rows.is_empty());
+		assert_eq!(omitted, 4);
+	}
+}

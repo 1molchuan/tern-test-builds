@@ -12865,7 +12865,7 @@ fn a_receipt_between_tool_calls_is_a_step_of_their_run_reading_its_name_and_verb
 		pane
 			.app
 			.ui
-			.has_class(pane.child(heads[0], "add"), "sf-hidden"),
+			.has_class(pane.child(heads[0], "sf-work-counter"), "sf-hidden"),
 		"the job's lines are not the run's"
 	);
 	pane.click(heads[0]);
@@ -13108,8 +13108,9 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 		label.ends_with("8.5s"),
 		"from the first step to the answer, not the steps' sum: {label}"
 	);
-	assert_eq!(pane.child_text(head, "add"), "+13");
-	assert_eq!(pane.child_text(head, "del"), "\u{2212}3");
+	let counter = pane.child(head, "sf-work-counter");
+	assert_eq!(pane.child_text(counter, "add"), "+13");
+	assert_eq!(pane.child_text(counter, "del"), "\u{2212}3");
 	// Each step's line reads its own.
 	pane.click(head);
 	pane.sync();
@@ -13127,6 +13128,162 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 	pane.sync();
 	let label = pane.child_text(with_class(&pane, "sf-work-head")[0], "sf-work-label");
 	assert!(label.ends_with("0.3s"), "{label}");
+}
+
+#[test]
+fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
+	use stencil_ui::Key;
+
+	let mut pane = Pane::new();
+	pane.work = true;
+	let edit = |id: &str, path: &str, after: &str| {
+		json!({"id": id, "k": "tool", "p": {"name": "edit", "title": "Edit",
+			"status": "done", "targetKind": "path", "target": path, "meta": ["+1 −1"]},
+			"c": [{"id": format!("{id}.patch"), "k": "diff", "p": {"path": path,
+				"text": format!("@@ -1 +1 @@\n-before\n+{after}")}}]})
+	};
+	pane.main(&[
+		edit("old", "unrelated.rs", "earlier turn"),
+		answer("reply"),
+		json!({"id": "q", "k": "md", "p": {"text": "Next change"}}),
+		edit("a", "src/a.rs", "first edit"),
+		edit("b", "src/b.rs", "second edit"),
+	]);
+	pane.frame(json!([["set", "a.patch", {"text": "@@ -1 +1 @@\n-before\n+first edit\n@@ -8 +8 @@ second hunk\n-old tail\n+new tail"}],
+		["set", "a", {"meta": ["+2 −2"]}]]));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 2);
+	let counter = pane.child(heads[1], "sf-work-counter");
+	point_at_el(&mut pane, counter);
+	wait(&mut pane, 400.0);
+	let files = with_class(&pane, "sf-work-path")
+		.into_iter()
+		.filter(|&row| {
+			pane
+				.app
+				.ui
+				.children(row)
+				.iter()
+				.any(|&kid| pane.app.ui.has_class(kid, "add"))
+		})
+		.map(|row| {
+			(
+				pane.child_text(row, "sf-work-name"),
+				pane.child_text(row, "add"),
+				pane.child_text(row, "del"),
+			)
+		})
+		.collect::<Vec<_>>();
+	assert_eq!(files, [
+		("a.rs".into(), "+2".into(), "−2".into()),
+		("b.rs".into(), "+1".into(), "−1".into())
+	]);
+
+	// File and diff rows materialize from the scroll windows of the laid-out
+	// dialog.
+	let draw_review = |pane: &mut Pane| {
+		pane.sync();
+		for _ in 0..4 {
+			if !pane.view.window_pending(&pane.app.ui) {
+				break;
+			}
+			pane.fit();
+		}
+	};
+
+	pane.click(counter);
+	draw_review(&mut pane);
+	assert!(!pane.app.ui.has_class(heads[1], "open"));
+	assert!(with_class(&pane, "sf-work-preview").is_empty());
+	let files = with_class(&pane, "sf-wr-file");
+	assert_eq!(files.len(), 2, "the previous turn is not in this review");
+	let folder = with_class(&pane, "sf-wr-folder")[0];
+	pane.click(folder);
+	draw_review(&mut pane);
+	assert!(with_class(&pane, "sf-wr-file").is_empty(), "collapsing src hides its file rows");
+	pane.click(with_class(&pane, "sf-wr-path-mode")[0]);
+	draw_review(&mut pane);
+	assert!(with_class(&pane, "sf-wr-folder").is_empty());
+	assert_eq!(
+		with_class(&pane, "sf-wr-file").len(),
+		2,
+		"flat mode keeps both files reachable despite the collapsed branch"
+	);
+	let file = |pane: &Pane, path: &str| {
+		with_class(pane, "sf-wr-file")
+			.into_iter()
+			.find(|&el| attr(pane, el, "title").as_deref() == Some(path))
+			.expect("file visible")
+	};
+	pane.click(file(&pane, "src/a.rs"));
+	pane.key(Key::Char('v'));
+	draw_review(&mut pane);
+	assert!(
+		pane
+			.app
+			.ui
+			.text_content(with_class(&pane, "gr-read")[0])
+			.starts_with("1 of 2")
+	);
+	let selected_diff = |pane: &Pane| pane.app.ui.text_content(with_class(pane, "sf-wr-diff")[0]);
+	assert!(selected_diff(&pane).contains("first edit"));
+	let card = with_class(&pane, "sf-wr-card")[0];
+	let width = pane.app.ui.rect_now(card).w;
+	let zoom = with_class(&pane, "sf-wr-zoom")[0];
+	pane.app.ui.focus(zoom);
+	pane.key(Key::Enter);
+	draw_review(&mut pane);
+	assert!(pane.app.ui.rect_now(card).w > width, "Zoom expands the review without leaving it");
+	pane.key(Key::Space);
+	draw_review(&mut pane);
+	assert_eq!(pane.app.ui.rect_now(card).w, width, "Space restores the review");
+	let next = with_class(&pane, "sf-wr-next")[0];
+	pane.click(next);
+	draw_review(&mut pane);
+	assert_eq!(pane.app.ui.text_content(with_class(&pane, "kd-hn")[0]), "2/2");
+	pane.click(with_class(&pane, "kd-lay-s")[0]);
+	draw_review(&mut pane);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(with_class(&pane, "sf-wr-diff")[0], "split")
+	);
+	pane.click(with_class(&pane, "kd-lay-u")[0]);
+	draw_review(&mut pane);
+	assert!(
+		!pane
+			.app
+			.ui
+			.has_class(with_class(&pane, "sf-wr-diff")[0], "split")
+	);
+	pane.frame(json!([["set", "b.patch", {"text": "@@ -1 +1 @@\n-before\n+later edit"}]]));
+	pane.sync();
+	pane.click(file(&pane, "src/b.rs"));
+	draw_review(&mut pane);
+	assert!(selected_diff(&pane).contains("second edit"), "even an unvisited file was frozen");
+	pane.key(Key::Escape);
+	pane.sync();
+	assert!(with_class(&pane, "sf-work-review").is_empty());
+	assert_eq!(pane.app.ui.focused(), Some(counter));
+	pane.key(Key::Enter);
+	draw_review(&mut pane);
+	pane.click(file(&pane, "src/b.rs"));
+	draw_review(&mut pane);
+	assert!(selected_diff(&pane).contains("later edit"), "reopening takes a new snapshot");
+	pane.key(Key::Char('['));
+	draw_review(&mut pane);
+	assert!(selected_diff(&pane).contains("first edit"));
+	pane.key(Key::Char(']'));
+	draw_review(&mut pane);
+	assert!(selected_diff(&pane).contains("later edit"));
+	pane.key(Key::Escape);
+	pane.sync();
+	pane.click(pane.child(heads[0], "sf-work-counter"));
+	draw_review(&mut pane);
+	assert!(selected_diff(&pane).contains("earlier turn"), "the completed run is still reviewable");
 }
 
 #[test]

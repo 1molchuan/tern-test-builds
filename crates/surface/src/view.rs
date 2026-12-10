@@ -1919,39 +1919,43 @@ pub struct Clocks {
 #[derive(Default)]
 pub(crate) struct Chrome {
 	/// omp's subagents on the phone ([`crate::agents`]).
-	pub(crate) agents:      crate::agents::Agents,
+	pub(crate) agents:         crate::agents::Agents,
 	/// The phone's rewind controls ([`crate::rewind`]), while drawn.
-	pub(crate) rewind:      crate::rewind::Rewind,
+	pub(crate) rewind:         crate::rewind::Rewind,
 	/// The dock's tray node, while drawn ([`crate::tray`]).
-	pub(crate) tray:        Option<String>,
+	pub(crate) tray:           Option<String>,
 	/// The regions tell the tray of presses outside it ([`crate::tray`]).
-	pub(crate) tray_hooked: bool,
+	pub(crate) tray_hooked:    bool,
 	/// The Work Tape's node, once drawn ([`crate::tape::hold`]); gone from
 	/// the view's nodes once omp takes it down.
-	pub(crate) tape:        Option<String>,
+	pub(crate) tape:           Option<String>,
 	/// A long press waiting for the next sync to open its hold menu
 	/// ([`crate::hold`]).
-	pub(crate) press:       Option<crate::hold::Press>,
+	pub(crate) press:          Option<crate::hold::Press>,
 	/// The open hold menu.
-	pub(crate) hold:        Option<crate::hold::Hold>,
+	pub(crate) hold:           Option<crate::hold::Hold>,
 	/// The open full-screen page ([`crate::page`]).
-	pub(crate) page:        Option<crate::page::Page>,
+	pub(crate) page:           Option<crate::page::Page>,
 	/// The `drag` containers and `drop` targets, the drag under way and the
 	/// drop waiting for the program ([`crate::drag`]).
-	pub(crate) drag:        crate::drag::Drags,
+	pub(crate) drag:           crate::drag::Drags,
 	/// The nodes with `actions.swipe`, the one dragged and the one thrown
 	/// ([`crate::swipe`]).
-	pub(crate) swipe:       crate::swipe::Swipes,
+	pub(crate) swipe:          crate::swipe::Swipes,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
-	pub(crate) hover:       crate::hovercard::Hover,
+	pub(crate) hover:          crate::hovercard::Hover,
+	/// Fold key queued by activation of a run's diff counter.
+	pub(crate) review_request: Option<String>,
+	/// The open read-only review of a run's recorded changes.
+	pub(crate) work_review:    Option<crate::work_review::Review>,
 	/// Layout transitions ([`crate::transition`]).
-	pub(crate) transitions: crate::transition::Transitions,
+	pub(crate) transitions:    crate::transition::Transitions,
 	/// The toasts shown, by node id, whether a window has their node
 	/// mounted or not: what each showed (a remount shows it again only when
 	/// it changed meanwhile) and its notice still up, kept over the dock
 	/// ([`kinds::chrome::lift`]) and taken down with its node
 	/// ([`kinds::chrome::prune`]).
-	pub(crate) toasts:      HashMap<String, kinds::chrome::Toasted>,
+	pub(crate) toasts:         HashMap<String, kinds::chrome::Toasted>,
 }
 
 /// A panic of a [`View`]'s drawing code: the view, not the app, fails.

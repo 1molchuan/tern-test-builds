@@ -1,0 +1,17 @@
+# The folded work counter previews each recorded file, then opens that run's read-only review.
+ready
+surface-play "goldens/fixtures/omp-tool-edit-multi.jsonl" until 4
+hover ".sf-work-counter"
+wait 650
+shot omp-work-files
+click ".sf-work-counter"
+wait 300
+surface-highlighted
+shot omp-work-review
+key ]
+click ".sf-wr-next"
+click ".kd-lay-s"
+wait 300
+surface-highlighted
+shot omp-work-review-split
+key Escape

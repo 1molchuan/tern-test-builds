@@ -49,6 +49,8 @@
 //! stat ([`Stat`]), and each step's line reads its own beside its text (an
 //! event's, its receipt's, adds nothing to the head's). A run sits right under
 //! the block before it; the space goes after it, before its answer.
+//! The head's counter previews its files on hover and opens a frozen
+//! [`crate::work_review`] on activation; neither action unfolds the run.
 //!
 //! A step reads as one line: the tool's icon and intent (else its title, the
 //! command beside it), the command and the time on hover; thoughts read
@@ -125,7 +127,11 @@
 //! [`Env::fold_work`]: crate::Env::fold_work
 //! [`Env::expand_thoughts`]: crate::Env::expand_thoughts
 
-use std::{cmp::Reverse, rc::Rc};
+use std::{
+	cmp::Reverse,
+	hash::{Hash, Hasher},
+	rc::Rc,
+};
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
@@ -149,6 +155,7 @@ use crate::{
 	text::{self, Span},
 	thoughts,
 	view::{self, Cx, State},
+	work_changes::Changes,
 };
 
 /// Steps a run shows above its last before the head holds the rest.
@@ -166,6 +173,8 @@ pub struct Head {
 	el:          NodeId,
 	/// Its label.
 	label:       NodeId,
+	/// Opens a review of this run's recorded edits, independently of disclosure.
+	counter:     NodeId,
 	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
 	stat:        [NodeId; 2],
 	/// The Spotlight figure for all the run's steps.
@@ -208,6 +217,7 @@ impl Head {
 	/// Takes the head, its pictures, the steps it holds and its lines out of
 	/// the DOM.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>, st: &mut State) {
+		st.chrome.hover.forget(self.counter);
 		for shot in &self.shots.drawn {
 			media::thumb_release(ui, st, &shot.key());
 		}
@@ -241,6 +251,7 @@ impl Head {
 		ui.toggle_class(self.el, "working", working);
 		ui.toggle_class(self.label, "sf-fx-shimmer", working);
 		let stat = header.stat.draw(ui, self.stat);
+		ui.toggle_class(self.counter, "sf-hidden", stat.is_empty());
 		let mut aria = label;
 		if !stat.is_empty() {
 			aria.push(' ');
@@ -250,9 +261,64 @@ impl Head {
 			aria.push_str(" · Spotlight ");
 			aria.push_str(&self.spot.value);
 		}
-		ui.set_attr(self.el, "aria-label", aria);
+		ui.set_attr(self.label, "aria-label", aria);
 		self.header = Some(header);
 		self.working = working;
+	}
+
+	/// Only calls contribute to the head stat (not receipts or thoughts).
+	fn calls(&self) -> impl Iterator<Item = &str> {
+		self
+			.steps
+			.iter()
+			.filter(|s| matches!(s.act, Act::Call(_)))
+			.map(|s| s.ids[0].as_str())
+	}
+
+	/// Identifies the recorded changes under a visible preview, including new
+	/// calls.
+	pub(crate) fn change_stamp(&self, doc: &Document) -> u64 {
+		let mut stamp = stencil_hash::hasher();
+		for id in self.calls() {
+			id.hash(&mut stamp);
+			doc.get(id).map(Node::subtree).hash(&mut stamp);
+		}
+		stamp.finish()
+	}
+
+	/// Draws the shallowest 12 tree entries, in path order, with per-file
+	/// totals.
+	pub(crate) fn preview<A: 'static>(&self, ui: &mut Ui<A>, el: NodeId, doc: &Document) {
+		let changes = Changes::summary(doc, self.calls());
+		let (rows, omitted) = changes.tree(12);
+		ui.clear_children(el);
+		if changes.files.is_empty() {
+			ui.append_text(el, &tr!("work_review.no_files"));
+			return;
+		}
+		for row in rows {
+			let line = el_in(ui, el, Tag::Div, "sf-work-path");
+			ui.style(line).var("--depth", row.depth);
+			chips::append_icon(
+				ui,
+				line,
+				if row.file.is_some() {
+					Icon::File
+				} else {
+					Icon::Folder
+				},
+			);
+			let name = el_in(ui, line, Tag::Span, "sf-work-name");
+			ui.append_text(name, row.name);
+			if let Some(file) = row.file {
+				let spans = Stat::mount(ui, line);
+				Stat { added: file.added, removed: file.removed }.draw(ui, spans);
+			}
+		}
+		if omitted > 0 {
+			let more = el_in(ui, el, Tag::Div, "sf-work-omitted");
+			ui.append_text(more, &tr!("fold.more_files", count = omitted));
+		}
 	}
 
 	/// Whether it shows every step, as the user chose from the head.
@@ -627,8 +693,8 @@ impl Header {
 /// decoration signature hashes a tool's.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Stat {
-	added:   u64,
-	removed: u64,
+	pub(crate) added:   u64,
+	pub(crate) removed: u64,
 }
 
 impl Stat {
@@ -646,7 +712,7 @@ impl Stat {
 	}
 
 	/// What meta string `meta` says changed: its `+N` and `−N` (`-N`) words.
-	fn words(meta: &str) -> Self {
+	pub(crate) fn words(meta: &str) -> Self {
 		meta
 			.split(' ')
 			.filter_map(Self::word)
@@ -1614,18 +1680,48 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, (u64, usize
 /// Mounts a head for the run starting at `key`, with its toggle handlers.
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	let ui = &mut *cx.ui;
-	let el = deco(ui, "sf-work-head");
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-deco");
+	ui.add_class(el, "sf-work-head");
+	ui.set_attr(el, "role", "group");
 	let label = el_in(ui, el, Tag::Span, "sf-work-label");
+	ui.set_attr(label, "role", "button");
+	ui.set_attr(label, "tabindex", "0");
 	let shots = Shots::build(ui);
-	let stat = Stat::mount(ui, el);
+	let counter = el_in(ui, el, Tag::Span, "sf-work-counter");
+	ui.set_attr(counter, "role", "button");
+	ui.set_attr(counter, "tabindex", "0");
+	ui.set_attr(counter, "aria-label", tr!("work_review.title"));
+	ui.set_attr(counter, "aria-haspopup", "dialog");
+	let stat = Stat::mount(ui, counter);
 	let spot = SpotFigure::mount(ui, el);
 	let chev = el_in(ui, el, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
 	on_flip(cx, el, key);
+	cx.st.chrome.hover.host_work(counter, key);
+	for kind in [EventKind::Click, EventKind::KeyDown] {
+		let key = key.to_owned();
+		cx.on(counter, kind, move |st, ui, ev| {
+			if kind == EventKind::KeyDown && !matches!(ev.key, Some(Key::Enter | Key::Space)) {
+				return;
+			}
+			ev.stop();
+			ev.prevent();
+			if kind == EventKind::Click && view::click_selected(ui) {
+				return;
+			}
+			st.chrome.hover.dismiss(counter, ui.now);
+			st.chrome.review_request = Some(key.clone());
+			st.dirty = true;
+			let now = ui.now;
+			ui.wake_at(now);
+		});
+	}
 	let more = More::build(cx, key);
 	Head {
 		el,
+		counter,
 		label,
 		stat,
 		spot,
@@ -1641,6 +1737,20 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		painted_all: None,
 		lines: HashMap::default(),
 	}
+}
+
+/// Freezes the requested run's changes when its review opens.
+pub(crate) fn review<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let Some(key) = cx.st.chrome.review_request.take() else {
+		return false;
+	};
+	let Some(head) = cx.st.transcript.folds.get(&key) else {
+		return false;
+	};
+	let changes = Changes::capture(cx.doc(), head.calls());
+	let anchor = head.counter;
+	crate::work_review::open(cx, changes, anchor);
+	true
 }
 
 /// Makes a click on `el`, or Enter or Space on it, show every step of the
@@ -2034,7 +2144,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, model: bool) -> 
 		let all = head.all();
 		if head.painted_all != Some(all) {
 			ui.toggle_class(head.el, "open", all);
-			ui.set_attr(head.el, "aria-expanded", expanded(all));
+			ui.set_attr(head.label, "aria-expanded", expanded(all));
 			ui.set_attr(
 				head.el,
 				"title",

@@ -406,7 +406,7 @@ pub fn poll<A: HasUi, S: Lit>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: Stri
 }
 
 /// Applies what landed; whether to poll again.
-fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
+pub(super) fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
 	let Some(Hl { job: Some(job), next, total, .. }) = s.hl().as_mut().filter(|h| h.epoch == epoch)
 	else {
 		return false;

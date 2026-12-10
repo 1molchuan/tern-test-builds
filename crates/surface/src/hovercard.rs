@@ -10,6 +10,7 @@
 //! while the pointer is over it, being the nearer one. A cited span's run or
 //! marker hosts a card drawn from its sources rather than a node
 //! ([`Hover::host_cite`], [`crate::text::cite_card`]).
+//! A work fold's counter hosts a bounded preview of its recorded file changes.
 //!
 //! [`View::tick`](crate::View::tick) follows the hovered element
 //! ([`InputState::hovered`]) and times it like a tooltip, a little quicker:
@@ -70,29 +71,34 @@ pub const GRACE_MS: f64 = 150.0;
 #[derive(Clone, Debug, PartialEq)]
 struct Host {
 	/// The node.
-	id:   String,
-	/// The node's part (`folds.2`) whose card it is, or `None` for the
-	/// node's own.
-	part: Option<String>,
-	/// The sources of a cited span ([`Hover::host_cite`]): the card shows
-	/// them instead of a node.
-	cite: Vec<crate::text::Cite>,
+	id:     String,
+	source: Source,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+	Node,
+	Part(String),
+	Cite(Vec<crate::text::Cite>),
+	Work,
 }
 
 /// A drawn card.
 struct Card {
 	/// What its host shows the card of.
-	host:    Host,
+	host:       Host,
 	/// The host's element.
-	host_el: NodeId,
+	host_el:    NodeId,
 	/// A part host's `title` before the card opened.
-	title:   Option<AttrValue>,
+	title:      Option<AttrValue>,
 	/// `div.sf-hovercard`.
-	el:      NodeId,
+	el:         NodeId,
 	/// The card root drawn in it.
-	root:    Option<String>,
+	root:       Option<String>,
+	/// Subtrees contributing to the last drawn work preview.
+	work_stamp: Option<u64>,
 	/// Inline style [`fit`] set on `el`.
-	style:   InlineStyle,
+	style:      InlineStyle,
 }
 
 /// The hover cards of a view (see the module docs).
@@ -119,11 +125,11 @@ impl Hover {
 		if self
 			.hosts
 			.get(&el)
-			.is_none_or(|h| h.id != id || h.part.is_some())
+			.is_none_or(|h| h.id != id || h.source != Source::Node)
 		{
 			self
 				.hosts
-				.insert(el, Host { id: id.to_owned(), part: None, cite: Vec::new() });
+				.insert(el, Host { id: id.to_owned(), source: Source::Node });
 		}
 	}
 
@@ -135,13 +141,11 @@ impl Hover {
 		if self
 			.hosts
 			.get(&el)
-			.is_none_or(|h| h.id != id || h.part.as_deref() != Some(part))
+			.is_none_or(|h| h.id != id || !matches!(&h.source, Source::Part(p) if p == part))
 		{
-			self.hosts.insert(el, Host {
-				id:   id.to_owned(),
-				part: Some(part.to_owned()),
-				cite: Vec::new(),
-			});
+			self
+				.hosts
+				.insert(el, Host { id: id.to_owned(), source: Source::Part(part.to_owned()) });
 		}
 	}
 
@@ -149,11 +153,21 @@ impl Hover {
 	/// the host of a card showing `cites` ([`crate::text::cite_card`]). Its
 	/// kind [`Hover::forget`]s it as the span is redrawn.
 	pub(crate) fn host_cite(&mut self, el: NodeId, id: &str, cites: &[crate::text::Cite]) {
-		self.hosts.insert(el, Host {
-			id:   id.to_owned(),
-			part: Some("cite".to_owned()),
-			cite: cites.to_vec(),
-		});
+		self
+			.hosts
+			.insert(el, Host { id: id.to_owned(), source: Source::Cite(cites.to_vec()) });
+	}
+
+	/// The fold's combined counter previews the files in the run keyed by `id`.
+	pub(crate) fn host_work(&mut self, el: NodeId, id: &str) {
+		self
+			.hosts
+			.insert(el, Host { id: id.to_owned(), source: Source::Work });
+	}
+
+	/// Opening a review dismisses its preview until the pointer leaves.
+	pub(crate) fn dismiss(&mut self, host: NodeId, now: f64) {
+		self.watch.dismiss(Some(host), now, 0.0);
 	}
 
 	/// Forgets host element `el`, dropped with its node or part.
@@ -220,10 +234,10 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let want = cx.st.chrome.hover.watch.shown().copied().and_then(|el| {
 		let host = cx.st.chrome.hover.hosts.get(&el)?;
 		let node = doc.get(&host.id)?;
-		let root = match &host.part {
-			_ if !host.cite.is_empty() => None,
-			Some(part) => Some(node.part_card(part)?.to_owned()),
-			None => Some(node.card()?.to_owned()),
+		let root = match &host.source {
+			Source::Work | Source::Cite(_) => None,
+			Source::Part(part) => Some(node.part_card(part)?.to_owned()),
+			Source::Node => Some(node.card()?.to_owned()),
 		};
 		Some((el, host.clone(), root))
 	});
@@ -257,21 +271,40 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		ui.add_class(host_el, "sf-hc-open");
 		HoverWatch::<NodeId>::suppress_tooltip(ui, host_el, true);
 		HoverWatch::<NodeId>::suppress_tooltip(ui, el, true);
-		let title = if host.part.is_some() {
-			ui.attr(host_el, "title").cloned()
-		} else {
+		let title = if host.source == Source::Node {
 			None
+		} else {
+			ui.attr(host_el, "title").cloned()
 		};
 		ui.set_attr(host_el, "title", String::new());
-		if !host.cite.is_empty() {
-			crate::text::cite_card(ui, el, &host.cite);
+		match &host.source {
+			Source::Cite(cites) => crate::text::cite_card(ui, el, cites),
+			Source::Work => ui.add_class(el, "sf-work-preview"),
+			_ => {},
 		}
-		cx.st.chrome.hover.card =
-			Some(Card { host, host_el, title, el, root: None, style: InlineStyle::new() });
+		cx.st.chrome.hover.card = Some(Card {
+			host,
+			host_el,
+			title,
+			el,
+			root: None,
+			work_stamp: None,
+			style: InlineStyle::new(),
+		});
 		changed = true;
 	}
 	let Some(root) = root else {
-		// A cited span's card, drawn whole as it opened.
+		let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");
+		if card.host.source == Source::Work
+			&& let Some(head) = cx.st.transcript.folds.get(&card.host.id)
+		{
+			let stamp = head.change_stamp(doc);
+			if card.work_stamp != Some(stamp) {
+				head.preview(cx.ui, card.el, doc);
+				card.work_stamp = Some(stamp);
+				changed = true;
+			}
+		}
 		return changed;
 	};
 	let card = cx.st.chrome.hover.card.as_mut().expect("drawn above");
@@ -308,9 +341,7 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if cx.ui.contains(card.host_el) {
 		cx.ui.remove_class(card.host_el, "sf-hc-open");
 		HoverWatch::<NodeId>::suppress_tooltip(cx.ui, card.host_el, false);
-		let title = if card.host.part.is_some() {
-			card.title
-		} else {
+		let title = if card.host.source == Source::Node {
 			// A part a kind keeps the card to (an agent's row) has no `title`.
 			let own = cx
 				.st
@@ -322,6 +353,8 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 				.filter(|_| own)
 				.and_then(|node| Props(node.props()).str("title"))
 				.map(|title| AttrValue::from(title.to_owned()))
+		} else {
+			card.title
 		};
 		match title {
 			Some(title) => cx.ui.set_attr(card.host_el, "title", title),

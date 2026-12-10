@@ -86,6 +86,9 @@ impl View {
 			let in_layer = el == layer;
 			ui.on_capture(el, EventKind::PointerDown, move |app: &mut A, ev| {
 				if let Ok(mut st) = rc.try_borrow_mut() {
+					if in_layer && st.chrome.work_review.is_some() {
+						return;
+					}
 					kinds::web::pressed(&mut st, app.ui(), &rc, ev.target);
 					acts::pressed_outside(&mut st, app.ui(), ev.target, ev.mods, in_layer);
 				}
@@ -441,6 +444,7 @@ impl View {
 		// After the regions drew the hosts; before `force` ends, which redraws
 		// an open card too.
 		changed |= crate::hovercard::sync(&mut cx);
+		changed |= fold::review(&mut cx);
 		cx.st.look.force = false;
 		let mut decos = sync_caption(&mut cx);
 		decos |= crate::tray::sync(&mut cx);
@@ -637,6 +641,7 @@ impl View {
 		let mut changed = synced || eased;
 		changed |= fit_popup_rows(&mut cx);
 		changed |= crate::bar::fit(&mut cx);
+		changed |= crate::work_review::fit(&mut cx);
 		glide_bar(&mut cx);
 		// The window the last layout wants: what scrolled into reach mounts,
 		// what left it goes ([`mount_main`]).

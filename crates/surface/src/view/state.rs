@@ -222,6 +222,11 @@ impl State {
 			&& self.walk.orphans.is_empty()
 			&& self.dock_motion.flip.is_none()
 			&& !self.chrome.transitions.pending()
+			&& !self
+				.chrome
+				.work_review
+				.as_ref()
+				.is_some_and(crate::work_review::Review::highlight_pending)
 			&& self.scrolling.pin.is_none()
 			&& self.scrolling.hit.is_none()
 			&& self.scrolling.scrolled.is_some()

@@ -78,12 +78,12 @@ impl View {
 
 	/// Whether diffs mounted in this view still have syntax spans arriving.
 	pub fn pending_diff_highlights(&self) -> bool {
-		self
-			.st
-			.borrow()
-			.nodes
-			.values()
-			.any(kinds::diff::highlight_pending)
+		let st = self.st.borrow();
+		st.chrome
+			.work_review
+			.as_ref()
+			.is_some_and(crate::work_review::Review::highlight_pending)
+			|| st.nodes.values().any(kinds::diff::highlight_pending)
 	}
 
 	/// Whether raster callbacks still need to land before a headless capture.
@@ -421,7 +421,8 @@ impl View {
 	/// Whether a popover the view draws over the pane is open (a HUD todo
 	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
 	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		kinds::work::popover_open(&self.st.borrow(), ui)
+		let st = self.st.borrow();
+		st.chrome.work_review.is_some() || kinds::work::popover_open(&st, ui)
 	}
 
 	/// Minimum height (window px) for the controls floating over this chat,
@@ -429,6 +430,9 @@ impl View {
 	/// Summon caps the result to its work area.
 	pub fn float_height<A: 'static>(&self, ui: &Ui<A>) -> Option<f32> {
 		let st = self.st.borrow();
+		if st.chrome.work_review.is_some() {
+			return Some(f32::INFINITY);
+		}
 		let layer = st.regions[2];
 		let root = st.nodes.get("layer")?;
 		root
@@ -452,20 +456,24 @@ impl View {
 	/// Closes the open popovers (Escape), as their own button does; whether
 	/// any closed.
 	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
-		kinds::work::dismiss(&mut self.st.borrow_mut(), ui)
+		let mut st = self.st.borrow_mut();
+		crate::work_review::close(&mut st, ui) || kinds::work::dismiss(&mut st, ui)
 	}
 
 	/// Whether a full-screen page (the phone's code or output page,
 	/// [`crate::page`]) covers the transcript: the phone's Back closes it
 	/// ([`View::close_page`]).
 	pub fn page_open(&self) -> bool {
-		self.st.borrow().chrome.page.is_some()
+		let st = self.st.borrow();
+		st.chrome.page.is_some() || st.chrome.work_review.is_some()
 	}
 
 	/// Closes the hold menu, else the full-screen page; whether one closed.
 	pub fn close_page<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
 		let mut st = self.st.borrow_mut();
-		crate::hold::close(&mut st, ui) || crate::page::close(&mut st, ui)
+		crate::work_review::close(&mut st, ui)
+			|| crate::hold::close(&mut st, ui)
+			|| crate::page::close(&mut st, ui)
 	}
 
 	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked

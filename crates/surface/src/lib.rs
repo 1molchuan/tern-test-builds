@@ -118,6 +118,8 @@ pub mod tokens;
 mod transition;
 pub mod tray;
 pub mod view;
+mod work_changes;
+mod work_review;
 
 use stencil_ui::{Sheet, sheet};
 pub(crate) use view::Float;
@@ -184,6 +186,9 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("omp-pickers.css", "../styles/omp-pickers.css"),
 	sheet!("omp-prefs.css", "../styles/omp-prefs.css"),
 	sheet!("omp-transcript.css", "../styles/omp-transcript.css"),
+	sheet!("surface-work-review.css", "../styles/work-review.css"),
+	sheet!("surface-work-review-inspector.css", "../styles/work-review-inspector.css"),
+	sheet!("surface-work-review-patch.css", "../styles/work-review-patch.css"),
 	sheet!("omp-tools.css", "../styles/omp-tools.css"),
 	sheet!("omp-composer.css", "../styles/omp-composer.css"),
 	sheet!("omp-agents.css", "../styles/omp-agents.css"),

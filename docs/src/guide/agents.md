@@ -24,6 +24,12 @@ line per step, instead of each call on its own), **Fold thinking** (a thought
 as a "Thought for 5s" row that opens into its steps, instead of in full) and **Edits: inline or split**. Settings also has **Thought lines**: how many lines (1 to 5, 1 by default) a folded thinking step shows before it is cut off. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
 start of the answer.
 
+Hover the **+ / −** count beside **Working** or **Worked** for a tree of
+affected files and their line counts. Click it to review all the edits that
+run recorded. Select a file in the tree to read its diff, or press `[` and
+`]` to move between files. The review stays as it was when opened, even if
+the agent keeps editing; it does not read or change your working tree.
+
 **Copy link to session** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's
 right-click menu and its tab's menu, copies a `tern://omp?…` link to that
 chat; notes that keep rich text get it named after the chat. Opening the

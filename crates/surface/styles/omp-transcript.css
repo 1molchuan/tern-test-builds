@@ -89,7 +89,8 @@
 	color: var(--t1);
 	transition-duration: 0s;
 }
-.sf-main .sf-work-head:focus-visible,
+.sf-main .sf-work-label:focus-visible,
+.sf-main .sf-work-counter:focus-visible,
 .sf-main .sf-work-more:focus-visible,
 .sf-main .sf-work-line:focus-visible {
 	box-shadow: 0 0 0 1px var(--accent);
@@ -172,19 +173,57 @@
 }
 /* the lines the run's tools changed, and on each line its step's, as their cards' meta colors
    them: "+120 −40" */
-:is(.sf-work-head, .sf-work-row) > .sf-work-stat {
+.sf-work-stat {
 	flex: none;
 	font-variant-numeric: tabular-nums;
 }
-:is(.sf-work-head, .sf-work-row) > .sf-work-stat.add {
+.sf-work-stat.add {
 	color: var(--omp-toolDiffAdded, var(--ok));
 }
-:is(.sf-work-head, .sf-work-row) > .sf-work-stat.del {
+.sf-work-stat.del {
 	color: var(--omp-toolDiffRemoved, var(--bad));
 }
-.sf-work-head > .sf-work-label + .sf-work-stat:not(.sf-hidden),
-.sf-work-head > .sf-work-stat.add.sf-hidden + .sf-work-stat {
-	margin-left: 4px;
+.sf-work-counter {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 22px;
+	padding: 0 4px;
+	border-radius: 5px;
+	&:hover, &.sf-hc-open {
+		background: var(--l1);
+	}
+}
+.sf-hovercard.sf-work-preview {
+	width: max-content;
+	max-width: min(360px, calc(100% - 16px));
+	min-width: min(200px, calc(100% - 16px));
+	gap: 0;
+	pointer-events: none;
+	.sf-work-path {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 20px;
+		padding-left: calc(var(--depth) * 12px);
+		.ico {
+			width: 13px;
+			height: 13px;
+			flex: none;
+			color: var(--t3);
+		}
+	}
+	.sf-work-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sf-work-omitted {
+		margin-top: 4px;
+		color: var(--t3);
+	}
 }
 /* on a line the row's gap parts its text from the stat; the two figures sit closer */
 .sf-work-row > .sf-work-stat.del {

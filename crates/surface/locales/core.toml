@@ -2248,6 +2248,9 @@ vi = "Đã đọc tệp"
 zh-Hans = "读取了文件"
 zh-Hant = "讀取了檔案"
 
+[fold.more_files]
+en = "{count, plural, one {{count} more file} other {{count} more files}}"
+
 [fold.show_the_work]
 en = "Show the work  ⏎"
 ar = "إظهار تفاصيل العمل  ⏎"

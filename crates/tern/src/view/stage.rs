@@ -4301,7 +4301,11 @@ pub fn focus_grid(app: &mut Tern) {
 	let held_elsewhere = app.ui.focused().is_some_and(|f| {
 		let pane = app.ui.closest(f, ".tn-pane");
 		let field = app.ui.closest(f, "input,textarea").is_some() && !app.ui.has_class(f, "tv-input");
-		(field || app.ui.closest(f, ".mdl-layer").is_some())
+		(field
+			|| app
+				.ui
+				.closest(f, ".mdl-layer,[role='dialog'][aria-modal='true']")
+				.is_some())
 			&& (pane.is_none() || pane == mine)
 			&& app.ui.rect(f).w > 0.0
 	});
