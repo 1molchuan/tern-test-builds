@@ -73,6 +73,7 @@ versions (`src/changelog.rs`).
 - Large `ls` listings return to the prompt faster and show filenames in a scrollable table; Raw still shows every entry
 - Views with many copies of the same icon take less work to draw, including the first time they appear
 - zsh Tab completion no longer lists the same match twice, such as `.` and `..` after a path ending in `/.`
+- Writing about `$$` in a message, the composer or a Markdown file no longer turns the words between two of them into one run-together formula
 
 #### omp & agent chats
 

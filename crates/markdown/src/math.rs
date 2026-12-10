@@ -1,10 +1,10 @@
 //! TeX math delimiters, following omp's shared delimiter grammar: inline and
 //! display spans (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) with pandoc's
-//! anti-currency rules, own-line display blocks, and bare `\begin{env}`
-//! math environments. [`Math::Strict`] reads dollars warily, for prose that
-//! mixes TeX with shell.
+//! anti-currency rules and no words between dollars, own-line display
+//! blocks, and bare `\begin{env}` math environments. [`Math::Strict`] reads
+//! dollars warily, for prose that mixes TeX with shell.
 
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 /// Which math a parse reads ([`crate::Options::math`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -44,8 +44,10 @@ impl Math {
 	/// inside a `{…}` group, the opener may not be followed by whitespace,
 	/// the closer may not follow whitespace nor precede a digit (`$20 and $30`
 	/// is prose) or a `{` (`${a}-${b}` is code); `$$` bodies must not be
-	/// blank. A body containing a backtick
-	/// is prose, not math. [`Self::Strict`] adds its rules to the dollars'.
+	/// blank, and no dollar body may read as words ([`words`]: `with $$ ig,
+	/// and only on $$ close` talks about the delimiter). A body containing a
+	/// backtick is prose, not math. [`Self::Strict`] adds its rules to the
+	/// dollars'.
 	pub fn span(self, s: &str, at: usize) -> Option<Span> {
 		if self == Self::Off {
 			return None;
@@ -79,7 +81,8 @@ impl Math {
 				close_at
 			},
 		};
-		if s[start..close_at].contains('`') {
+		let body = &s[start..close_at];
+		if body.contains('`') || close.is_none() && words(body) {
 			return None;
 		}
 		Some(Span { display, body: start..close_at, end: close_at + width })
@@ -135,6 +138,22 @@ impl Math {
 			Self::On | Self::Off => !c.is_ascii_digit() && c != b'{',
 		})
 	}
+}
+
+/// Whether a dollar span's `body` is words, not TeX: two words of two or more
+/// letters side by side (punctuation around them aside) and no backslash.
+/// Math mode drops the space between them (`$$so on$$` sets "soon"), and
+/// only a command (`\text`, `\mathrm`, `\,`) could have kept it.
+fn words(body: &str) -> bool {
+	if body.contains('\\') {
+		return false;
+	}
+	let word = |w: &str| {
+		let w = w.trim_matches(|c: char| c.is_ascii_punctuation());
+		w.chars().all(char::is_alphabetic) && w.chars().nth(1).is_some()
+	};
+	let mut after_word = false;
+	body.split_whitespace().map(word).any(|w| mem::replace(&mut after_word, w) && w)
 }
 
 /// Whether `s[at..end]` fills its lines: only spaces and tabs before it on

@@ -128,6 +128,13 @@ fn dollar_math_follows_the_anti_currency_rules() {
 	assert_eq!(render("$a\nb$"), "$a\nb$");
 	assert_eq!(render("$x `code` y$"), "$x <code>code</code> y$");
 	assert_eq!(render("$$ $$"), "$$ $$");
+	let about = "only with $$ ig, and unlike streaming, only on $$ closure";
+	assert_eq!(render(about), about, "words between the delimiters are prose");
+	assert_eq!(render("so $it is$ ok"), "so $it is$ ok");
+	assert_eq!(
+		render(r"$$ \text{so on} $$, $x and y$, $$ab + cd$$"),
+		r"<math true> \text{so on} </math>, <math false>x and y</math>, <math true>ab + cd</math>"
+	);
 	assert_eq!(
 		render("\\(a \\\\) b\\) and \\[\\]"),
 		"<math false>a \\\\) b</math> and <math true></math>"
@@ -815,7 +822,7 @@ fn breaks_makes_every_line_ending_a_hard_break() {
 #[test]
 fn math_off_reads_its_delimiters_as_text() {
 	let opts = Options { math: Math::Off, ..Options::default() };
-	let shell = "($HOME), so a != b; R=$HOME is shared";
+	let shell = "($HOME), a != b; R=$HOME is shared";
 	assert!(
 		inlines(shell)
 			.iter()
