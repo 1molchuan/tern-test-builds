@@ -97,8 +97,9 @@ pub use self::{
 	},
 	surface::{
 		Blob, Document, Kind, NamedMedia, Node, ProgramFeatures, ProgramSheet, RelayedBlob, Reveal,
-		RevealAt, ScrollBy, ScrollRequest, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode,
-		SurfaceState, Surfaces, TermProgram, blob_cache::prune as prune_blob_cache, wire::tsp_chunks,
+		RevealAt, ScrollBy, ScrollRequest, StandIn, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont,
+		SurfaceId, SurfaceMode, SurfaceState, Surfaces, TermProgram,
+		blob_cache::prune as prune_blob_cache, wire::tsp_chunks,
 	},
 	terminfo::QueryInfo,
 	transfer::{TransferAction, TransferDirection, TransferPath, TransferRequest},

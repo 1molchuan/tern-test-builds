@@ -1891,11 +1891,7 @@ pub fn crash_pane(app: &mut Tern, pane: u64, why: &str) -> Result<(), String> {
 		.pane_mut(pane)
 		.ok_or_else(|| format!("crash-pane: pane {pane} is not mounted"))?;
 	if let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref())
-		&& term
-			.screen()
-			.surfaces()
-			.live()
-			.is_some_and(|surface| surface.mode() == stencil_term::SurfaceMode::Screen)
+		&& term.screen().surfaces().page().is_some()
 		&& let Some(view) = mounted.surfaces.live_mut(term)
 	{
 		view.crash(ui, why);

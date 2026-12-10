@@ -47,11 +47,7 @@ impl Screen {
 		let raw = format == CaptureFormat::Ansi;
 		if what.surfaces
 			&& !raw
-			&& let Some(surface) = self
-				.tsp
-				.surfaces
-				.live()
-				.filter(|s| s.mode() == SurfaceMode::Screen)
+			&& let Some(surface) = self.tsp.surfaces.page()
 		{
 			let text = surface.doc.text();
 			let lines = text.lines().map(Captured::Raw).collect::<Vec<_>>();

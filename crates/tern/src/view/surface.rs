@@ -116,8 +116,12 @@ struct Mounted {
 	key:    SurfaceId,
 	/// Its view in the pane.
 	view:   View,
-	/// Mounted over the whole pane (a screen-mode surface).
+	/// Mounted over the whole pane (a screen-mode surface covering it as a
+	/// page, [`stencil_term::Surfaces::covers`]).
 	cover:  bool,
+	/// Hidden while a screen surface stands in for it
+	/// ([`stencil_term::Surfaces::stand_in`]), its DOM kept for its return.
+	under:  bool,
 	/// The last frame drawn (and acknowledged).
 	seq:    u64,
 	/// The last `reveal` request handled.
@@ -181,6 +185,10 @@ pub struct Views {
 	heard:         VecDeque<Value>,
 	/// The live screen-mode surface on its way over the pane.
 	page:          Option<Page>,
+	/// The screen surface standing in for the inline one as last synced
+	/// ([`stencil_term::Surfaces::stand_in`]): the pane goes to the end of
+	/// whichever chat shows once it comes or goes.
+	stand_in:      Option<stencil_term::StandIn>,
 }
 
 /// How many of the events sent to a pane's program [`Views`] keeps for
@@ -810,19 +818,20 @@ impl Views {
 		&mut self,
 		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
-		term: &Terminal,
+		term: &mut Terminal,
 		cx: &Cx,
 		pane: &PaneCx<'_>,
 	) -> bool {
 		let screen = term.screen();
 		let surfaces = screen.surfaces();
+		let stand_in = surfaces.stand_in();
 		grid.set_underlap(cx.chat.underlap());
 		grid.set_docking(cx.chat.docking());
 		let mut changed = false;
 		let mut at = 0;
 		while at < self.mounted.len() {
 			let key = self.mounted[at].key;
-			let cover = surfaces.get(key).map(|s| s.mode() == SurfaceMode::Screen);
+			let cover = surfaces.get(key).map(|s| surfaces.covers(s));
 			if cover.is_some_and(|c| c == self.mounted[at].cover) {
 				at += 1;
 				continue;
@@ -850,10 +859,7 @@ impl Views {
 		}
 		// Laid out before the views sync: a screen surface's first `reveal`
 		// scrolls its `main`, which a cover out of layout can't.
-		let page = surfaces
-			.live()
-			.filter(|s| s.mode() == SurfaceMode::Screen)
-			.map(stencil_term::Surface::key);
+		let page = surfaces.page().map(stencil_term::Surface::key);
 		if self.page.map(|p| p.key) != page {
 			self.page = page.map(|key| Page { key, drawn: None, shown: false });
 		}
@@ -861,15 +867,16 @@ impl Views {
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
-			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
+			.rfind(|surface| !surfaces.covers(surface))
 			.map(|surface| surface.key());
 		for surface in surfaces.iter() {
 			let key = surface.key();
-			let cover = surface.mode() == SurfaceMode::Screen;
+			let cover = surfaces.covers(surface);
 			if !self.mounted.iter().any(|m| m.key == key) {
-				// A screen surface's dock and overlays live in the cover with
-				// it: the pane's dock and layer hold the inline surface's,
-				// hidden with the rest of it while covered.
+				// A page's dock and overlays live in the cover with it: the
+				// pane's dock and layer hold the inline surface's, hidden
+				// with the rest of it while covered. A screen surface standing
+				// in for the inline one draws where it does.
 				let (main, dock, layer) = if cover {
 					(grid.cover(), grid.cover(), grid.cover())
 				} else {
@@ -883,6 +890,7 @@ impl Views {
 					key,
 					view,
 					cover,
+					under: false,
 					seq: 0,
 					reveal: 0,
 					copies: Vec::new(),
@@ -906,6 +914,18 @@ impl Views {
 			let drawn = m.view.sync(ui, surface, &env);
 			m.remark |= drawn;
 			changed |= drawn;
+			let under = stand_in.is_some_and(|s| s.inline == key);
+			if under != m.under {
+				m.under = under;
+				m.view.set_hidden(ui, under);
+				for (_, copy) in &m.copies {
+					copy.set_hidden(ui, under);
+				}
+				if !under {
+					m.view.returned();
+				}
+				changed = true;
+			}
 		}
 		self.sync_dock(ui, grid, surfaces, tail);
 		let works = tail
@@ -919,6 +939,12 @@ impl Views {
 		for m in &mut self.mounted {
 			m.view
 				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live));
+		}
+		// Another chat shows in the pane (a subagent's in place of the
+		// session's, or the session's back): it opens at its end.
+		if stand_in != self.stand_in {
+			self.stand_in = stand_in;
+			grid.scroll_to_end(ui, term);
 		}
 		changed
 	}
@@ -993,7 +1019,7 @@ impl Views {
 		// holds fills in over frames.
 		let back = self.told.is_some_and(|(.., shown)| !shown);
 		for m in &mut self.mounted {
-			let Some(surface) = surfaces.get(m.key) else {
+			let Some(surface) = surfaces.get(m.key).filter(|_| !m.under) else {
 				continue;
 			};
 			let measured = if m.cover {
@@ -1032,11 +1058,7 @@ impl Views {
 	/// docked in the live inline surface's layer: the grid (and the
 	/// program) narrow beside it at the pane's right edge.
 	fn reserve(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal, cx: &Cx) {
-		let covered = term
-			.screen()
-			.surfaces()
-			.live()
-			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
+		let covered = term.screen().surfaces().page().is_some();
 		let aside = !covered && self.live(term).is_some_and(View::aside);
 		grid.set_aside(ui, aside.then_some(cx.aside));
 	}
@@ -1359,7 +1381,8 @@ impl Views {
 	fn tick(&mut self, ui: &mut Ui<Tern>) -> bool {
 		let now = ui.now;
 		let mut next: Option<f64> = None;
-		for m in &mut self.mounted {
+		// A view hidden under a stand-in shows no motion till it returns.
+		for m in self.mounted.iter_mut().filter(|m| !m.under) {
 			let views = std::iter::once(&mut m.view).chain(m.copies.iter_mut().map(|(_, v)| v));
 			for view in views {
 				if let Some(due) = view.tick(ui, now) {
@@ -1388,7 +1411,11 @@ impl Views {
 	/// Whether a visible pane needs the app on the next frame drawn. A
 	/// fit or an item commit can queue work after the last tick ran.
 	pub(super) fn frame_pending(&self, ui: &Ui<Tern>) -> bool {
-		self.stepping || self.mounted.iter().any(|m| m.view.window_pending(ui))
+		self.stepping
+			|| self
+				.mounted
+				.iter()
+				.any(|m| !m.under && m.view.window_pending(ui))
 	}
 
 	/// Puts the grid's IME field at the live view's focused editor's caret
@@ -1406,12 +1433,13 @@ impl Views {
 		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
 		ui.set_secret(grid.input(), secret);
 		grid.set_caret(ui, caret);
-		let surface = term.screen().surfaces().live();
+		let surfaces = term.screen().surfaces();
+		let surface = surfaces.live();
 		let stays = caret.is_some() && live.zip(surface).is_some_and(|(v, s)| v.sends_stay(s));
 		grid.set_composer_stays(stays);
-		grid.set_keys_held(
-			caret.is_none() && surface.is_some_and(|s| s.mode() == SurfaceMode::Inline),
-		);
+		let inline =
+			surface.is_some_and(|s| s.mode() == SurfaceMode::Inline) || surfaces.stand_in().is_some();
+		grid.set_keys_held(caret.is_none() && inline);
 	}
 
 	/// Whether one of the pane's views shows a full-screen page or hold
@@ -1440,7 +1468,7 @@ impl Views {
 		surfaces
 			.live()
 			.zip(self.live(term))
-			.is_some_and(|(surface, view)| view.pages_pane(ui, surface))
+			.is_some_and(|(surface, view)| view.pages_pane(ui, surfaces, surface))
 	}
 
 	/// The live view's focused editor as the host's text system reads it
@@ -2192,7 +2220,11 @@ pub fn refresh_hidden(
 /// before one is not final: a capture asks again once its frame was painted
 /// (`park::face`).
 pub fn settled_hidden(ui: &mut Ui<Tern>, grid: &Grid, views: &Views) -> bool {
-	grid.laid_out(ui) && views.mounted.iter().all(|m| !m.view.window_pending(ui))
+	grid.laid_out(ui)
+		&& views
+			.mounted
+			.iter()
+			.all(|m| m.under || !m.view.window_pending(ui))
 }
 
 /// Syncs and fits the darkroom copies only, returning actual window
@@ -2210,7 +2242,7 @@ pub fn sync_copies(
 	let cell = cell(grid, term.screen());
 	let mut ready = true;
 	for m in &mut views.mounted {
-		let Some(surface) = surfaces.get(m.key) else {
+		let Some(surface) = surfaces.get(m.key).filter(|_| !m.under) else {
 			continue;
 		};
 		let env = env(surfaces, cx, pane, cell, ui.now);
@@ -2929,7 +2961,9 @@ fn copy(ui: &mut Ui<Tern>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
 		let (dock, layer) = mirror_regions(ui, mirror);
 		Hosts { main, dock, layer }
 	};
-	m.copies.push((mirror, View::mount_copy(ui, hosts)));
+	let view = View::mount_copy(ui, hosts);
+	view.set_hidden(ui, m.under);
+	m.copies.push((mirror, view));
 }
 
 /// Mirror `mirror`'s `.tv-dock` and `.tv-layer`, which its inline surfaces'

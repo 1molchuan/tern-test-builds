@@ -3568,7 +3568,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 }
 
 #[test]
-fn a_window_too_old_for_job_lines_takes_them_from_programs_while_attached() {
+fn a_window_too_old_for_a_feature_takes_it_from_programs_while_attached() {
 	let (_wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 	fed_pane(&mut daemon, 7, "");
@@ -3609,17 +3609,41 @@ fn a_window_too_old_for_job_lines_takes_them_from_programs_while_attached() {
 	}));
 	heard(&phone);
 	assert!(!features(&daemon).contains(&"jobs"), "an old window is attached");
+	assert!(!features(&daemon).contains(&"inline"), "it predates stand-ins too");
 	assert!(features(&daemon).contains(&"tray"), "it draws the tray");
 	let told = features_told(&typed);
 	assert_eq!(told.len(), 1, "{told:?}");
 	assert!(!told[0].iter().any(|f| f == "jobs"), "{told:?}");
-	assert!(told[0].iter().any(|f| f == "tray"), "only the job lines go: {told:?}");
+	assert!(told[0].iter().any(|f| f == "tray"), "only what it can't draw goes: {told:?}");
 	// It leaves: the job lines come back.
 	daemon.note(Note::Gone(2));
 	assert!(features(&daemon).contains(&"jobs"));
 	let told = features_told(&typed);
 	assert_eq!(told.len(), 1, "{told:?}");
 	assert!(told[0].iter().any(|f| f == "jobs"), "{told:?}");
+	// One that draws job lines but a screen surface in place of the inline
+	// one only as a page: omp shows its subagents inline while it is there.
+	let phone = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, Request::Hello {
+		version:  wire::INLINE_SCREEN_LEVEL - 1,
+		identity: Some(Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::Tailscale, "phone", "desk", "me"),
+		)),
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&phone);
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(!told[0].iter().any(|f| f == "inline"), "{told:?}");
+	assert!(told[0].iter().any(|f| f == "jobs"), "{told:?}");
+	daemon.note(Note::Gone(3));
+	let told = features_told(&typed);
+	assert_eq!(told.len(), 1, "{told:?}");
+	assert!(told[0].iter().any(|f| f == "inline"), "{told:?}");
 }
 
 /// The `visible` of each `visible` event written to a program since the

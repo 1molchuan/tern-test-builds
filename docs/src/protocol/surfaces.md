@@ -31,6 +31,7 @@ live surface of each mode per screen buffer.
 | `listen` | `false` says the program never reads its input (below). Default `true`. |
 | `closable` | `true` says closing the pane loses nothing, so Tern closes it without asking (below). Default `false`. |
 | `chat` | `true` says the surface is a chat session (below). Default `false`; the role `omp.session` implies it. |
+| `inline` | `true` on a `screen` surface draws it in place of your live inline surface (below; feature `inline`). Default `false`. |
 | `font` | `"sans"` draws the surface in the UI face, `"mono"` in the terminal's (below). Default `"mono"`; any other value is `"mono"`. |
 
 - **Inline.** Anchored at the cursor row of the main screen; it flows with
@@ -49,6 +50,18 @@ live surface of each mode per screen buffer.
   the next shell prompt, which closes it first if the program left it open. It
   stays until its anchor row leaves the scrollback. While open it is a live
   surface like an inline one, with frames, events, a `dock` and a `layer`.
+- **In place of the inline surface** (feature `inline`). A `screen` surface
+  opened with `inline:true` while your inline surface is live stands in for
+  it: Tern draws it as it draws the inline surface (`main` in the pane,
+  scrolling with it, in the chat style's column; `dock` and `layer` as
+  the pane's), and keeps the inline surface's document, unseen and
+  unchanged, until the screen surface closes. Show another chat this way
+  (omp shows a subagent's) and return to your session without describing it
+  again. As it opens and as it closes, the pane goes to the end of the chat
+  it then shows.
+  Without a live inline surface beneath it, it covers the pane as any screen
+  surface does. Without the feature, Tern draws it as a page: replace your
+  inline surface's `main` instead.
 - **Chat.** An `o` with `chat:true` opens a chat session: `main` is its
   transcript, `dock` its composer. Tern draws it in the user's chat style,
   treats its pane as an agent (tabs, the inbox, the Agents widget) and
@@ -279,7 +292,8 @@ go straight into the region element. Style the regions through these:
 
 A screen surface's regions share its cover: `main` takes the height and
 scrolls itself (a `reveal` scrolls it, not the pane), and `dock` sits under
-`main`.
+`main`. One opened with `inline:true` over your live inline surface is drawn
+as that surface's regions instead (above).
 
 **Aside** (feature `aside`). A `prefs` node in an inline surface's `layer`
 opens as a window centered over the pane on a dim backdrop, as Tern's own

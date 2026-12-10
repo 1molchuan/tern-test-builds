@@ -79,7 +79,7 @@ use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
 	CellSize, Inbox, MouseEvent, PromptStyle, RelayedBlob, RelayedImage, ShellIntegration,
-	ShellState, SpawnOptions, SurfaceClock, SurfaceEnv, SurfaceId, Tee, Terminal,
+	ShellState, SpawnOptions, SurfaceBlind, SurfaceClock, SurfaceEnv, SurfaceId, Tee, Terminal,
 };
 
 use super::{
@@ -2832,40 +2832,48 @@ impl Daemon {
 		})
 	}
 
-	/// Whether a window below [`wire::JOB_LINES_LEVEL`] is attached: it
-	/// would draw omp's job lines as unstyled rows at the dock's edge.
-	fn jobs_blind(&self) -> bool {
+	/// What the oldest window attached cannot draw: below
+	/// [`wire::JOB_LINES_LEVEL`], omp's job lines (as unstyled rows at the
+	/// dock's edge); below [`wire::INLINE_SCREEN_LEVEL`], a screen surface in
+	/// place of the inline one (as a page over the pane).
+	fn blind(&self) -> SurfaceBlind {
 		self
 			.clients
 			.values()
-			.any(|c| c.conn.ready && c.conn.kind.is_window() && c.conn.version < wire::JOB_LINES_LEVEL)
+			.filter(|c| c.conn.ready && c.conn.kind.is_window())
+			.map(|c| c.conn.version)
+			.min()
+			.map_or_default(|level| SurfaceBlind {
+				jobs:   level < wire::JOB_LINES_LEVEL,
+				inline: level < wire::INLINE_SCREEN_LEVEL,
+			})
 	}
 
 	/// Tells `screen` what programs hear in the surface `hello`:
-	/// [`Self::screen_env`], and `jobs` unless a window too old to draw
-	/// job lines is attached ([`Self::jobs_blind`]).
+	/// [`Self::screen_env`], without what a window attached cannot draw
+	/// ([`Self::blind`]).
 	fn dress(&self, screen: &mut stencil_term::Screen) {
 		screen.set_surface_env(self.screen_env());
-		screen.set_surface_jobs(!self.jobs_blind());
+		screen.set_surface_blind(self.blind());
 	}
 
-	/// Gives every pane's screen [`Self::screen_env`] and its `jobs`
-	/// ([`Self::jobs_blind`]), and tells the programs listening on one
-	/// whose `tray` or `jobs` came or went (a `features` event, as a window
-	/// tells an older daemon's, [`wire::FEATURES_LEVEL`]).
+	/// Gives every pane's screen [`Self::screen_env`] and [`Self::blind`],
+	/// and tells the programs listening on one whose `tray`, `jobs` or
+	/// `inline` came or went (a `features` event, as a window tells an older
+	/// daemon's, [`wire::FEATURES_LEVEL`]).
 	fn apply_screen_env(&mut self) {
 		let env = self.screen_env();
-		let jobs = !self.jobs_blind();
+		let blind = self.blind();
 		for p in self.panes.values_mut() {
 			let was = p.term.screen().surface_env();
-			let had_jobs = p.term.screen().surface_jobs();
-			if was == env && had_jobs == jobs {
+			let had = p.term.screen().surface_blind();
+			if was == env && had == blind {
 				continue;
 			}
 			let screen = p.term.screen_mut();
 			screen.set_surface_env(env);
-			screen.set_surface_jobs(jobs);
-			if was.no_tray != env.no_tray || had_jobs != jobs {
+			screen.set_surface_blind(blind);
+			if was.no_tray != env.no_tray || had != blind {
 				p.term.respond(|s| {
 					let features = s.surface_features();
 					s.surface_event(&serde_json::json!({"ev": "features", "features": features}));

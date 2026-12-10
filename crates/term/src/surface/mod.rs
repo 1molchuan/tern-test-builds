@@ -33,6 +33,16 @@ use stencil_encoding::hex;
 
 pub use self::doc::{Document, Kind, Node, Reveal, RevealAt, ScrollBy, ScrollRequest};
 
+/// A screen-mode surface drawn in place of the live inline surface it
+/// covers ([`Surfaces::stand_in`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StandIn {
+	/// The screen-mode surface.
+	pub screen: SurfaceId,
+	/// The inline surface it covers, its document kept unseen.
+	pub inline: SurfaceId,
+}
+
 /// A screen-local handle of a surface: what an anchor row carries. Not the
 /// program's wire id, which several closed surfaces in one scrollback may
 /// share.
@@ -149,6 +159,9 @@ pub struct Surface {
 	/// `o` said `chat:true`: the surface is a chat session
 	/// ([`Surface::chat`]).
 	pub(crate) chat:           bool,
+	/// `o` said `inline:true`: a screen surface drawn in place of the live
+	/// inline surface it covers ([`Surfaces::stand_in`]).
+	pub(crate) stands_in:      bool,
 	/// The document.
 	pub(crate) doc:            Document,
 	/// The last applied frame's `s`.
@@ -203,6 +216,7 @@ impl Surface {
 			role: None,
 			font: SurfaceFont::Mono,
 			chat: false,
+			stands_in: false,
 			doc: Document::new(id),
 			seq: 0,
 			acked: 0,
@@ -609,6 +623,22 @@ pub struct SurfaceEnv {
 	pub no_tray:    bool,
 }
 
+/// What the views showing a screen cannot draw, which the `hello` reply
+/// leaves out ([`crate::Screen::set_surface_blind`]).
+///
+/// A host sets it while such a view (an older window) shows the screen, and
+/// programs then send none of it. A change reaches programs already running
+/// as a `features` event the host sends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceBlind {
+	/// A program's running background jobs as lines under its working row
+	/// (feature `jobs`).
+	pub jobs:   bool,
+	/// A screen surface drawn in place of the inline one (feature
+	/// `inline`, [`Surfaces::stand_in`]).
+	pub inline: bool,
+}
+
 /// The program name and version a host announces to its children
 /// (`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`) and in the `hello` reply.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -736,6 +766,39 @@ impl Surfaces {
 	#[must_use]
 	pub fn live_id(&self) -> Option<SurfaceId> {
 		self.live().map(Surface::key)
+	}
+
+	/// The live screen-mode surface standing in for the live inline surface
+	/// it covers (`o`'s `inline:true`), with that inline surface. Hosts draw
+	/// it where the inline surface draws: [`crate::Screen::anchors`] give it
+	/// the inline surface's anchor, its `dock` and `layer` are the pane's,
+	/// and the inline surface's document stays, unseen, until it closes.
+	/// `None` without one, or without a live inline surface in its buffer
+	/// beneath it: it then covers the pane as a page ([`Surfaces::page`]).
+	#[must_use]
+	pub fn stand_in(&self) -> Option<StandIn> {
+		let screen = self
+			.live()
+			.filter(|s| s.mode == SurfaceMode::Screen && s.stands_in)?;
+		let inline = self
+			.open_in(screen.buffer, SurfaceMode::Inline)
+			.and_then(|key| self.get(key))
+			.filter(|s| s.state() == SurfaceState::Live)?;
+		Some(StandIn { screen: screen.key, inline: inline.key })
+	}
+
+	/// Whether `surface` covers the pane as a page (an app, omp's rewind):
+	/// screen-mode, and not the [`Surfaces::stand_in`].
+	#[must_use]
+	pub fn covers(&self, surface: &Surface) -> bool {
+		surface.mode == SurfaceMode::Screen && self.stand_in().is_none_or(|s| s.screen != surface.key)
+	}
+
+	/// The live surface while it covers the pane as a page
+	/// ([`Surfaces::covers`]).
+	#[must_use]
+	pub fn page(&self) -> Option<&Surface> {
+		self.live().filter(|s| self.covers(s))
 	}
 
 	/// The program speaking the protocol, by the name its `hello` gave

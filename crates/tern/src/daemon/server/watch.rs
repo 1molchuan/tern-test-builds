@@ -584,7 +584,7 @@ impl Daemon {
 			self.mirror_lenses(),
 		);
 		let env = self.screen_env();
-		let jobs = !self.jobs_blind();
+		let blind = self.blind();
 		let Some(helper) = self.watch.helpers.get_mut(&id) else {
 			return;
 		};
@@ -594,7 +594,7 @@ impl Daemon {
 			.map_or((80, 24), |p| (p.width.max(1), p.height.max(1)));
 		let mut screen = stencil_term::Screen::with_config(cols, rows, config);
 		screen.set_surface_env(env);
-		screen.set_surface_jobs(jobs);
+		screen.set_surface_blind(blind);
 		let inbox = Inbox::new();
 		let gone = Arc::new(AtomicBool::new(false));
 		let writer = helper.control.writer().clone();

@@ -109,6 +109,16 @@ impl View {
 		Self { st, reload: Rc::new(Cell::new(false)), crash: None, read: None }
 	}
 
+	/// Hides the view's regions, or shows them again: its surface is the
+	/// inline one a screen surface stands in for
+	/// ([`stencil_term::Surfaces::stand_in`]), which draws in its place while
+	/// this one keeps its DOM unseen until it comes back.
+	pub fn set_hidden<A: 'static>(&self, ui: &mut Ui<A>, hidden: bool) {
+		for &el in &self.st.borrow().regions {
+			ui.toggle_class(el, "sf-hidden", hidden);
+		}
+	}
+
 	/// Has the view, while shown ([`Env::visible`]), fill an empty `main` a
 	/// few blocks a frame, transparent until its window is whole, then
 	/// fading in: the frame that first shows a long transcript costs a few
@@ -339,7 +349,7 @@ impl View {
 		st.composer.fresh = chat_skin
 			&& env.chat.docking() == Docking::Floating
 			&& !env.phone
-			&& surface.mode() == SurfaceMode::Inline
+			&& !env.surfaces.covers(surface)
 			&& env.surfaces.live_id() == Some(surface.key())
 			&& opening(surface.doc()).is_some();
 		for &el in &st.regions {

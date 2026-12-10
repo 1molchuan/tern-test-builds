@@ -38,8 +38,8 @@ use crate::{
 	events::Event,
 	surface::{
 		Buffer, Document, Hello, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, Program, ProgramFeatures,
-		ProgramSheet, RelayedBlob, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode,
-		SurfaceState, Surfaces, blob_cache, decor_blobs,
+		ProgramSheet, RelayedBlob, Surface, SurfaceBlind, SurfaceEnv, SurfaceFont, SurfaceId,
+		SurfaceMode, SurfaceState, Surfaces, blob_cache, decor_blobs,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -49,11 +49,11 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
-/// `tray` out while [`SurfaceEnv::no_tray`], and `jobs` while
-/// [`Screen::set_surface_jobs`] is off).
-const FEATURES: [&str; 14] = [
+/// `tray` out while [`SurfaceEnv::no_tray`], and what the views cannot draw,
+/// [`Screen::set_surface_blind`]).
+const FEATURES: [&str; 15] = [
 	"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace", "tray",
-	"annotate", "window", "jobs",
+	"annotate", "window", "jobs", "inline",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
@@ -70,6 +70,8 @@ struct Opening {
 	closable: bool,
 	/// `chat:true`: the surface is a chat session.
 	chat:     bool,
+	/// `inline:true`: a screen surface stands in for the inline one.
+	inline:   bool,
 	/// `font`.
 	font:     SurfaceFont,
 }
@@ -86,6 +88,7 @@ impl Opening {
 			quiet:    flag("listen") == Some(false),
 			closable: flag("closable") == Some(true),
 			chat:     flag("chat") == Some(true),
+			inline:   flag("inline") == Some(true),
 			font:     SurfaceFont::parse(text("font")),
 		}
 	}
@@ -224,32 +227,37 @@ impl Screen {
 	}
 
 	/// The features the `hello` reply lists now: every one this terminal
-	/// has, but `tray` while [`SurfaceEnv::no_tray`] and `jobs` while
-	/// [`Self::set_surface_jobs`] is off. A host sends them in a
+	/// has, but `tray` while [`SurfaceEnv::no_tray`] and what the views
+	/// cannot draw ([`Self::set_surface_blind`]). A host sends them in a
 	/// `features` event when that changes.
 	#[must_use]
 	pub fn surface_features(&self) -> Vec<&'static str> {
 		let no_tray = self.tsp.surfaces.env.no_tray;
-		let no_jobs = self.tsp.no_jobs;
+		let blind = self.tsp.blind;
 		FEATURES
 			.into_iter()
-			.filter(|&feature| !(no_tray && feature == "tray") && !(no_jobs && feature == "jobs"))
+			.filter(|&feature| match feature {
+				"tray" => !no_tray,
+				"jobs" => !blind.jobs,
+				"inline" => !blind.inline,
+				_ => true,
+			})
 			.collect()
 	}
 
-	/// Whether the `hello` reply lists `jobs` ([`Self::set_surface_jobs`]).
+	/// What the views showing this screen cannot draw
+	/// ([`Self::set_surface_blind`]).
 	#[must_use]
-	pub const fn surface_jobs(&self) -> bool {
-		!self.tsp.no_jobs
+	pub const fn surface_blind(&self) -> SurfaceBlind {
+		self.tsp.blind
 	}
 
-	/// Lists the `jobs` feature (a program's running background jobs as
-	/// lines under its working row, role `omp.hud.jobs`) or leaves it out:
-	/// a host turns it off while a view that cannot draw the lines shows
-	/// this screen, and the program then sends none. On until told. Sends
-	/// nothing: the host reports the change in a `features` event.
-	pub const fn set_surface_jobs(&mut self, on: bool) {
-		self.tsp.no_jobs = !on;
+	/// Leaves out of the `hello` reply what the views showing this screen
+	/// cannot draw ([`SurfaceBlind`]): a host sets it while such a view
+	/// shows it, and programs then send none of it. Nothing until told.
+	/// Sends nothing: the host reports the change in a `features` event.
+	pub const fn set_surface_blind(&mut self, blind: SurfaceBlind) {
+		self.tsp.blind = blind;
 	}
 
 	/// Models surfaces even when [`SurfaceEnv::enabled`] is false: for a
@@ -286,18 +294,25 @@ impl Screen {
 		if self.alt_screen() {
 			return Vec::new();
 		}
+		// A screen surface standing in for the live inline one draws at its
+		// anchor ([`Surfaces::stand_in`]).
+		let stand_in = self.tsp.surfaces.stand_in();
+		let drawn = |key: SurfaceId| match stand_in {
+			Some(s) if s.inline == key => s.screen,
+			_ => key,
+		};
 		let mut out: Vec<(i64, SurfaceId)> = self
 			.tsp
 			.anchors
 			.iter()
 			.filter(|(_, key)| self.tsp.surfaces.get(*key).is_some())
-			.map(|&(abs, key)| (abs.wrapping_sub(self.scroll.pushed).cast_signed(), key))
+			.map(|&(abs, key)| (abs.wrapping_sub(self.scroll.pushed).cast_signed(), drawn(key)))
 			.collect();
 		for (row, line) in self.grid.iter().enumerate() {
 			if let Some(key) = line.surface
 				&& self.tsp.surfaces.get(key).is_some()
 			{
-				out.push((i64::try_from(row).unwrap_or(i64::MAX), key));
+				out.push((i64::try_from(row).unwrap_or(i64::MAX), drawn(key)));
 			}
 		}
 		out
@@ -308,14 +323,20 @@ impl Screen {
 	/// like one on the alternate screen, with no shell rows or scrollback
 	/// around its document. `None` while the surface is suspended (the grid
 	/// is handed back), closed, covered by a screen surface, or absent, and
-	/// for flow surfaces, which never own the pane.
+	/// for flow surfaces, which never own the pane. A screen surface standing
+	/// in for it ([`Surfaces::stand_in`]) owns the pane at its anchor.
 	#[must_use]
 	pub fn owning_anchor(&self) -> Option<(i64, SurfaceId)> {
-		let live = self.tsp.surfaces.live()?;
-		if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
-			return None;
-		}
-		let key = live.key();
+		let surfaces = &self.tsp.surfaces;
+		let key = if let Some(stand_in) = surfaces.stand_in() {
+			stand_in.screen
+		} else {
+			let live = surfaces.live()?;
+			if live.mode() != SurfaceMode::Inline || live.state() != SurfaceState::Live {
+				return None;
+			}
+			live.key()
+		};
 		self.anchors().into_iter().find(|&(_, k)| k == key)
 	}
 
@@ -738,6 +759,7 @@ impl Screen {
 		surface.quiet = opening.quiet;
 		surface.closable = opening.closable;
 		surface.chat = opening.chat;
+		surface.stands_in = mode == SurfaceMode::Screen && opening.inline;
 		surface.seeded = self.tsp.surfaces_restoring && message.param("seeded").is_some();
 		self.tsp.surfaces.insert(surface);
 		self.surface_changed(key);
@@ -748,7 +770,7 @@ impl Screen {
 	/// the open says), or tell the program it is gone unless it doesn't
 	/// listen.
 	fn surface_adopt(&mut self, id: &str, opening: Opening) {
-		let Opening { title, role, quiet, closable, chat, font } = opening;
+		let Opening { title, role, quiet, closable, chat, inline: _, font } = opening;
 		let open = self.tsp.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
 			&& self.tsp.surfaces.get(key).is_some_and(|s| s.id == id)
@@ -1483,6 +1505,9 @@ impl Screen {
 			}
 			if surface.chat {
 				open.insert("chat".into(), true.into());
+			}
+			if surface.stands_in {
+				open.insert("inline".into(), true.into());
 			}
 			if let Some(title) = &surface.title {
 				open.insert("title".into(), title.clone().into());

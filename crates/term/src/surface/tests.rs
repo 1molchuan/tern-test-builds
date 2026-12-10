@@ -7,8 +7,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::{
-	Config, ProgramFeatures, Screen, ScrollBy, SurfaceEnv, SurfaceId, SurfaceState,
-	surface::Document,
+	Config, ProgramFeatures, Screen, ScrollBy, StandIn, SurfaceBlind, SurfaceEnv, SurfaceId,
+	SurfaceState, surface::Document,
 };
 
 /// `ESC _ tsp;<verb>[;<params>];<body> ESC \`.
@@ -774,7 +774,7 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 		reply["features"],
 		json!([
 			"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace",
-			"tray", "annotate", "window", "jobs"
+			"tray", "annotate", "window", "jobs", "inline"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");
@@ -792,12 +792,21 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	// While a view that cannot draw job lines shows the screen, programs
 	// are told to send none.
 	s.set_surface_env(env);
-	s.set_surface_jobs(false);
+	s.set_surface_blind(SurfaceBlind { jobs: true, inline: false });
 	s.feed(&hello);
 	let replies = messages(&s.take_replies());
 	let features = replies[0].1["features"].as_array().expect("the features");
 	assert!(!features.contains(&json!("jobs")), "{features:?}");
 	assert!(features.contains(&json!("tray")), "only the job lines go");
+	assert!(features.contains(&json!("inline")), "only the job lines go");
+	// Nor a screen surface in place of the inline one while a view that
+	// would draw it as a page shows the screen.
+	s.set_surface_blind(SurfaceBlind { jobs: false, inline: true });
+	s.feed(&hello);
+	let replies = messages(&s.take_replies());
+	let features = replies[0].1["features"].as_array().expect("the features");
+	assert!(!features.contains(&json!("inline")), "{features:?}");
+	assert!(features.contains(&json!("jobs")), "only the stand-in goes");
 }
 
 #[test]
@@ -1348,6 +1357,30 @@ fn a_live_inline_surface_owns_the_pane_until_it_suspends_or_closes() {
 	assert_eq!(s.owning_anchor(), Some((1, key)));
 	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
 	assert_eq!(s.owning_anchor(), None, "a closed surface is plain scrollback");
+}
+
+#[test]
+fn a_screen_surface_opened_inline_stands_in_for_the_live_inline_surface() {
+	let mut s = screen(10, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ omp");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let inline = key_of(&s);
+	s.feed(&msg("o", &json!({"id": "s2", "mode": "screen", "inline": true})));
+	let over = s.surfaces().live_id().expect("live");
+	assert_eq!(s.surfaces().stand_in(), Some(StandIn { screen: over, inline }));
+	assert_eq!(s.anchors(), vec![(1, over)], "it draws at the inline surface's anchor");
+	assert_eq!(s.owning_anchor(), Some((1, over)));
+	assert!(s.surfaces().page().is_none());
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(copy.anchors(), s.anchors(), "a window attaching later draws it there too");
+	s.feed(&msg("x", &json!({"id": "s2"})));
+	assert_eq!(s.anchors(), vec![(1, inline)], "closed, the inline surface shows again");
+	assert_eq!(s.owning_anchor(), Some((1, inline)));
+	// With no live inline surface beneath it, it covers the pane as a page.
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 1, "ops": [["suspend"]]})));
+	s.feed(&msg("o", &json!({"id": "s3", "mode": "screen", "inline": true})));
+	assert_eq!(s.surfaces().stand_in(), None);
+	assert_eq!(s.surfaces().page().map(|p| p.id()), Some("s3"));
 }
 
 #[test]

@@ -69,10 +69,11 @@ applies without laying out anything between it and the viewport.
 - A window attaching to a running pane gets a snapshot that replays, through
   the normal parser, a `hello` with your program's `app` and `features`, then
   each surface (closed ones first) as a synthetic `o` (with its mode,
-  `listen`, `closable`, `title` and `role`), its stylesheets (`s`), and
-  one frame with your last `s` adding the whole document followed by
-  `settle`s for settled nodes, the focus and `suspend` when suspended. Closed
-  surfaces get their `x` (`keep:true`) after it. Every age Tern clocks
+  `listen`, `closable`, `chat`, `inline`, `title`, `role` and `font`), its
+  stylesheets (`s`), and one frame with your last `s` adding the whole
+  document followed by `settle`s for settled nodes, the focus and `suspend`
+  when suspended. Closed surfaces get their `x` (`keep:true`) after it.
+  Every age Tern clocks
   (`elapsed`, `tool` and `agent` timers, countdowns included) is rewritten
   to the snapshot time. None of Tern's answers to the replay reach your
   program.

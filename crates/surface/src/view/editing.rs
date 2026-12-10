@@ -40,11 +40,23 @@ impl View {
 
 	/// Whether plain `PageUp` and `PageDown` page the pane instead of reaching
 	/// the program, as a chat app's message field pages its history:
-	/// `surface` is inline and not suspended (its `main` scrolls with the
-	/// pane), the focus is the `dock`'s editor (omp's composer) and no list
-	/// is open at its caret (omp's autocomplete, which pages with them).
-	pub fn pages_pane<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
-		if surface.mode() != SurfaceMode::Inline || surface.doc().suspended() {
+	/// `surface` (one of `surfaces`) is inline, or a screen surface standing
+	/// in for the inline one ([`Surfaces::stand_in`]), and not suspended
+	/// (its `main` scrolls with the pane), the focus is the `dock`'s editor
+	/// (omp's composer) and no list is open at its caret (omp's
+	/// autocomplete, which pages with them).
+	pub fn pages_pane<A: 'static>(
+		&self,
+		ui: &Ui<A>,
+		surfaces: &Surfaces,
+		surface: &Surface,
+	) -> bool {
+		let flows = match surface.mode() {
+			SurfaceMode::Inline => true,
+			SurfaceMode::Screen => !surfaces.covers(surface),
+			SurfaceMode::Flow | SurfaceMode::Block => false,
+		};
+		if !flows || surface.doc().suspended() {
 			return false;
 		}
 		let st = self.st.borrow();

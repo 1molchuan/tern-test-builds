@@ -66,7 +66,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
   "tool","checklist","agent","chart","meter","block","effort","select","switch","slider","field","otp",
   "buttons","avatar","avatars","breadcrumb","pager","empty","skeleton","calendar","date","menu","menubar",
   "nav","split","scroll","carousel","message","attachment","trace","stacktrace","shell","suggestions","questions","el"],
- "features":["blobs","settle","adopt","dock","aside","scroll","styles","flow","font","pace","tray","annotate","window","jobs"],
+ "features":["blobs","settle","adopt","dock","aside","scroll","styles","flow","font","pace","tray","annotate","window","jobs","inline"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"hour12":false}
 ```
@@ -96,6 +96,7 @@ Terminal features:
 | `styles` | The `s` verb ([Stylesheets](theme.md#stylesheets)). |
 | `flow` | `mode:"flow"` surfaces ([Modes](surfaces.md#modes)) and `listen:false` ([Open and close](surfaces.md#open-and-close)). |
 | `font` | `o` takes `font:"sans"` to draw a surface in the UI face ([Open and close](surfaces.md#open-and-close)). A Tern without the feature draws every surface mono. |
+| `inline` | `o` takes `inline:true` on a `screen` surface to draw it in place of your live inline surface, which Tern keeps unseen until it closes ([Open and close](surfaces.md#open-and-close)). Without the feature, show another chat by replacing your inline surface's `main`: an older Tern draws the screen surface as a page over the pane. Tern leaves it out while a Tern too old to draw it shows the pane, and a `features` event tells you when that changes. |
 | `pace` | An `md` with `stream:true` types the text it receives out at a steady pace, so send each `append` as it arrives rather than pacing the text yourself ([Markdown](../elements/text.md)). Once `stream` ends, it shows whole. |
 | `annotate` | The `annotate` action on an `image` opens Tern's annotator over the picture and sends the drawn-on picture back as a `change` ([Pointer actions](input.md#pointer-actions)). Without the feature, keep `image` clicks on Tern's own `zoom`: an older Tern takes `annotate` for an action of yours. |
 | `window` | A `picker` takes `window = {at, size}`: `order` is a slice of a longer list that Tern lays out whole, asking for the rest with `range` events as it scrolls into sight ([Picker](../elements/lists.md#picker)). Without the feature, send the whole list in `order`. |

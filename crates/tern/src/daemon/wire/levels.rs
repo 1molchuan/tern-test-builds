@@ -157,13 +157,26 @@ use super::*;
 /// 75: screen hosts share their sound (`stencil_screen::proto::Event::Host`'s
 /// `audio`, `Open::audio`, `Request::Audio`, `Event::Audio`,
 /// `Event::AudioStatus`) on a stream of its own ([`Route::Audio`]).
+/// 76: windows draw a screen surface opened with `inline:true` in place of
+/// the inline one (the surface feature `inline`), which daemons leave out
+/// while a window below [`INLINE_SCREEN_LEVEL`] is attached.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 75;
+pub const VERSION: u32 = 76;
+
+/// The first level whose windows draw a screen surface opened with
+/// `inline:true` in place of the live inline surface (the surface feature
+/// `inline`: omp's subagent chats).
+///
+/// An older one draws it as a page over the pane, edge to edge and short of
+/// the composer, so while one is attached the daemon's screens leave
+/// `inline` out of what they tell programs, which then show it in their
+/// inline surface.
+pub const INLINE_SCREEN_LEVEL: u32 = 76;
 
 /// The first level whose windows draw omp's job lines (the surface feature
 /// `jobs`, a `col` with role `omp.hud.jobs` in a surface's dock).

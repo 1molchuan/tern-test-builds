@@ -59,8 +59,8 @@ pub(super) fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Handles a new `reveal` request: lists scroll their own item; for a
-/// node in `main`, a screen surface scrolls its own `main` and the host
-/// scrolls the pane; a node in `dock` or `layer` (a sheet's section)
+/// node in `main`, a page scrolls its own `main` and the host scrolls the
+/// pane for the others; a node in `dock` or `layer` (a sheet's section)
 /// scrolls the containers it sits in, the pane staying put.
 pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let surface = cx.surface;
@@ -96,7 +96,7 @@ pub(super) fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 		}
 		return;
 	}
-	if surface.mode() == SurfaceMode::Screen {
+	if cx.env.surfaces.covers(surface) {
 		cx.st.scrolling.pin = Some((r.id.clone(), block));
 		return;
 	}
