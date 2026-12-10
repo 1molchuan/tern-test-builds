@@ -286,10 +286,10 @@ pub(crate) fn mount_view<A: HasUi>(
 		.on_code_span(move |ui, el, code| {
 			if let Some(spans) = marked(code, &code_marks.borrow()) {
 				marked_spans(ui, el, spans, true, &code_hosts);
-			} else if let Some(file) = code_file(code)
+			} else if let Some(spans) = code_file(code)
 				&& ui.closest(el, "a,.ilink").is_none()
 			{
-				text::append(ui, el, &[file]);
+				text::append(ui, el, &spans);
 			} else {
 				ui.append_text(el, code);
 			}
@@ -1331,14 +1331,20 @@ fn with_files(spans: Vec<Span>) -> Vec<Span> {
 	out
 }
 
-/// The `path` span a code span is when it is a file path as a whole.
-fn code_file(code: &str) -> Option<Span> {
+/// The spans a code span is when it is a file path as a whole: the `path`
+/// span, after a mention's `@` as written (`@src/a.rs`).
+fn code_file(code: &str) -> Option<Vec<Span>> {
 	if !may_name_file(code) {
 		return None;
 	}
 	let chars: Vec<char> = code.chars().collect();
 	let found = pathlink::whole(&chars).filter(|found| pathlink::names_file(&chars, found))?;
-	Some(file_span(&chars, &found))
+	let mut spans = Vec::with_capacity(2);
+	if found.span.start > 0 {
+		spans.push(Span::plain(&chars[..found.span.start].iter().collect::<String>()));
+	}
+	spans.push(file_span(&chars, &found));
+	Some(spans)
 }
 
 /// The path `found` in `chars` as written, a `path` span linked to it.
@@ -1399,6 +1405,8 @@ mod tests {
 		);
 		// `%` and `#` in a path are escaped in the link, not read as a position.
 		assert_eq!(drawn("open a/100%.md now"), "open [a/100%.md → a/100%25.md] now");
+		// A mention's `@` stays out of the link.
+		assert_eq!(drawn("tell @src/a.rs"), "tell @[src/a.rs → src/a.rs]");
 		// Words that are not files stay as written.
 		for not in ["call ui.now or app.render", "and/or TCP/IP", "https://x.io/a.html", "v1.2/3"] {
 			assert_eq!(drawn(not), not);
@@ -1407,8 +1415,12 @@ mod tests {
 
 	#[test]
 	fn a_code_span_links_only_when_it_is_a_file_path() {
-		let href = |code: &str| code_file(code).and_then(|s| s.href);
+		let href = |code: &str| code_file(code).and_then(|s| s.last()?.href.clone());
 		assert_eq!(href("src/lib.rs:30-34").as_deref(), Some("src/lib.rs#L30-L34"));
+		// A mention's `@` stays as written, out of the link.
+		let mention = code_file("@crates/edit/a.lark").expect("a path");
+		assert_eq!(mention[0], Span::plain("@"));
+		assert_eq!(mention[1].href.as_deref(), Some("crates/edit/a.lark"));
 		assert_eq!(href("app/(auth)/page.tsx:4").as_deref(), Some("app/(auth)/page.tsx#L4"));
 		assert_eq!(href("a#b/c.rs").as_deref(), Some("a%23b/c.rs"));
 		for not in ["cargo test", "ui.now", "Vec::new", "src/*.rs", "crates/app"] {

@@ -16,7 +16,8 @@
 //! What a path names is the caller's to check: a terminal asks the disk;
 //! text drawn without asking it ([`files`], [`whole`] with [`names_file`])
 //! keeps to paths that look like files: a separator or a position, and an
-//! extension.
+//! extension. There a mention's `@` (`@src/a.rs`, as prompts name files to an
+//! agent) is not part of the path.
 
 use std::ops::Range;
 
@@ -97,7 +98,17 @@ pub fn whole(text: &[char]) -> Option<Found> {
 	if text.iter().any(|c| c.is_whitespace() || c.is_control()) {
 		return None;
 	}
-	link(text, 0..text.len()).filter(|found| found.span == (0..text.len()))
+	let t = mentioned(text, 0..text.len());
+	link(text, t.clone()).filter(|found| found.span == t)
+}
+
+/// Path token `t` of `text` without a mention's leading `@` (`@src/a.rs`).
+fn mentioned(text: &[char], t: Range<usize>) -> Range<usize> {
+	if t.len() > 1 && text[t.start] == '@' {
+		t.start + 1..t.end
+	} else {
+		t
+	}
 }
 
 /// The paths in `text` (prose) that [`names_file`], in order.
@@ -111,7 +122,7 @@ pub fn files(text: &[char]) -> Vec<Found> {
 		}
 		let t = token(text, i);
 		i = t.end;
-		if let Some(found) = link(text, t).filter(|found| names_file(text, found)) {
+		if let Some(found) = link(text, mentioned(text, t)).filter(|found| names_file(text, found)) {
 			i = i.max(found.span.end);
 			out.push(found);
 		}
