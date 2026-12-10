@@ -69,6 +69,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A busy DevTools window no longer holds up drawing or input in the window it inspects
+- zsh Tab completion no longer lists the same match twice, such as `.` and `..` after a path ending in `/.`
 
 #### omp & agent chats
 

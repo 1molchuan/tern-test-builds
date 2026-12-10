@@ -47,7 +47,10 @@
 # Group headers in the order they were first seen, and whether zsh sorts each
 # group's matches (1) or keeps them in the order they were added (0).
 'builtin' 'typeset' -ga _tern_cmp_groups _tern_cmp_gsort
-# `group<NUL>word` for every match recorded, to drop duplicates.
+# `header<NUL>word` (the word as listed, prefixes included) for every match
+# recorded, to drop duplicates. Keyed by header, not by zsh's group: the list
+# shows groups that share a header as one, and two of them often add the same
+# match (`_path_files` adds `.` and `..` as globbed files and as directories).
 'builtin' 'typeset' -gA _tern_cmp_seen
 # Terminal input read while waiting that was not for us; given back to zle.
 'builtin' 'typeset' -g _tern_cmp_typed=''
@@ -133,13 +136,15 @@ _tern_cmp_compadd() {
 		fi
 		_tc_opts+=("${(@kv)_tc_apre}" "${(@kv)_tc_hpre}" "${(@kv)_tc_suf}" "${(@kv)_tc_wdir}" $_tc_isfile)
 		_tern_cmp_calls+=("args"$'\0'"${(pj:\1:)_tc_opts}"$'\0'"IPREFIX"$'\0'"$IPREFIX"$'\0'"PREFIX"$'\0'"$PREFIX"$'\0'"SUFFIX"$'\0'"$SUFFIX"$'\0'"ISUFFIX"$'\0'"$ISUFFIX")
-		'builtin' 'local' _tc_hit _tc_word _tc_desc REPLY
+		'builtin' 'local' _tc_hit _tc_word _tc_full _tc_desc REPLY
+		'builtin' 'local' _tc_pre="${(Q)${:-${(v)_tc_apre}${(v)_tc_hpre}}}"
 		'builtin' 'integer' _tc_i
 		for (( _tc_i = 1; _tc_i <= $#_tc_hits; _tc_i++ )); do
 			_tc_hit=$_tc_hits[_tc_i]
 			_tc_word=${(Q)_tc_hit}
-			[[ -n ${_tern_cmp_seen[$_tc_gname$'\0'$_tc_word]} ]] && 'builtin' 'continue'
-			_tern_cmp_seen[$_tc_gname$'\0'$_tc_word]=1
+			_tc_full=$_tc_pre$_tc_word
+			[[ -n ${_tern_cmp_seen[$_tc_head$'\0'$_tc_full]} ]] && 'builtin' 'continue'
+			_tern_cmp_seen[$_tc_head$'\0'$_tc_full]=1
 			if [[ -n $_tc_head && -z $_tc_gi ]]; then
 				_tc_gi=${_tern_cmp_groups[(ie)$_tc_head]}
 				if (( _tc_gi > $#_tern_cmp_groups )); then
@@ -165,7 +170,7 @@ _tern_cmp_compadd() {
 				_tern_cmp_kind "$curtag" "$_tc_isfile" "$_tc_dir$_tc_word" "$_tc_word"
 			fi
 			_tern_cmp_hit+=("$_tc_hit")
-			_tern_cmp_w+=("${(Q)${:-${(v)_tc_apre}${(v)_tc_hpre}}}$_tc_word")
+			_tern_cmp_w+=("$_tc_full")
 			_tern_cmp_d+=("${_tc_desc//[[:cntrl:]]/ }")
 			_tern_cmp_g+=("$_tc_gi")
 			_tern_cmp_k+=("$REPLY")
