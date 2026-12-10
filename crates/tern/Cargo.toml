@@ -166,6 +166,10 @@ toml.workspace = true
 qrcodegen.workspace = true
 # Updates made from the build installed and a patch (`update::tree`).
 stencil-hpatch.workspace = true
+# Signed build manifests (`signed`): CMS signatures by Stencil's code-signing
+# key, RSA or ECDSA P-256.
+p256.workspace = true
+rsa.workspace = true
 stencil-acp.workspace = true
 stencil-acpchat.workspace = true
 # `tern ask`: a `?` line at the prompt, answered by omp in the pane.

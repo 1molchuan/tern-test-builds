@@ -56,6 +56,16 @@
 //! asks again every [`update::PATCH_RETRY`] and downloads the whole file
 //! only once the patch has been pending for [`update::PATCH_WAIT`].
 //!
+//! Every install first checks the build is Stencil's ([`vouch`]). An answer
+//! naming the build's signed manifest (`manifest` and `signature`,
+//! [`crate::signed`]) installs only when the manifest is signed with
+//! Stencil's pinned key, is for this tool and version and lists the file
+//! with the size and SHA-256 offered, which the file written (downloaded,
+//! copied or patched) is checked against; the state then records the build
+//! as signed ([`Installed::signed`]). An answer without one installs while
+//! the build installed wasn't signed: a tool's CI that starts signing
+//! makes every later unsigned build of it a refusal, with no change here.
+//!
 //! The first install starts from the other omp the login shell's `PATH`
 //! runs when that is a published build ([`Donor`]: a native executable
 //! whose `omp --version` names a version whose build for this target, as
@@ -107,7 +117,7 @@ use stencil_encoding::hex;
 use stencil_sys::user::Env;
 use stencil_thread::Wake;
 
-use crate::{account, update};
+use crate::{account, signed, update};
 
 /// A product Tern installs and keeps up to date from the build service:
 /// [`OMP`], [`OVNFS`] or [`ABKIT`].
@@ -641,6 +651,11 @@ pub struct Installed {
 	/// already.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub via:     Option<Via>,
+	/// It was installed with a signed manifest that checked ([`vouch`]):
+	/// from then on builds without one are refused. Absent (an install of
+	/// Tern 0.9.50 or older, or an unsigned build): no.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub signed:  bool,
 }
 
 /// How an install got its executable ([`install`]).
@@ -758,6 +773,10 @@ pub(crate) struct Offer {
 	/// (`"patch_pending": true`): the update waits for it
 	/// ([`update::patch_wait`]).
 	pub(crate) patch_pending: bool,
+	/// The file's name (in the build's manifest).
+	pub(crate) name:          String,
+	/// Its signed manifest, when the build has one ([`vouch`]).
+	pub(crate) seal:          Option<signed::Seal>,
 }
 
 /// A `file` patch: the offered executable from the installed one.
@@ -787,6 +806,11 @@ struct Latest {
 	/// made.
 	#[serde(default)]
 	patch_pending: bool,
+	/// The build's manifest and its signature ([`signed`]).
+	#[serde(default)]
+	manifest:      Option<signed::Member>,
+	#[serde(default)]
+	signature:     Option<signed::Member>,
 }
 
 /// The build in [`Latest`].
@@ -798,6 +822,8 @@ struct LatestBuild {
 /// The file in [`Latest`].
 #[derive(Deserialize)]
 struct LatestFile {
+	#[serde(default)]
+	name:   String,
 	size:   u64,
 	sha256: String,
 }
@@ -847,6 +873,8 @@ fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
 			name = stencil_i18n::Arg::display(&name),
 		));
 	}
+	let seal = signed::Seal::of(latest.manifest, latest.signature)
+		.map_err(|why| unsigned(tool, &latest.build.version, &why))?;
 	Ok(Offer {
 		version: latest.build.version,
 		size: latest.file.size,
@@ -854,7 +882,62 @@ fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
 		download: latest.download,
 		patch_pending: latest.patch.is_none() && latest.patch_pending,
 		patch: latest.patch.and_then(parse_patch),
+		name: latest.file.name,
+		seal,
 	})
+}
+
+/// What Tern says of `tool` `version`, refused for `why`.
+fn unsigned(tool: &Tool, version: &str, why: &signed::Refusal) -> String {
+	tracing::warn!(tool = tool.name, version, reason = %why, "build not signed by Stencil");
+	stencil_i18n::tr!(
+		"cli.managed.isn_t_signed_by_stencil",
+		name = stencil_i18n::Arg::display(&tool.title),
+		version = stencil_i18n::Arg::display(&version),
+		why = stencil_i18n::Arg::display(why),
+	)
+}
+
+/// Checks `offer` is Stencil's before anything of it is installed in
+/// `root`: with a signed manifest, that it is signed with Stencil's key and
+/// lists the file offered (its name, size and SHA-256, which the install
+/// checks what it writes against, a patch's result included); without one,
+/// that the build installed wasn't installed with one ([`Installed::signed`]:
+/// once a tool's builds are signed, an unsigned one is a forgery). Whether
+/// it was signed.
+///
+/// # Errors
+/// Why the build isn't installed, to show.
+fn vouch(root: &Root, offer: &Offer) -> Result<bool, String> {
+	let tool = root.tool;
+	let Some(seal) = &offer.seal else {
+		return match root.load().installed.filter(|installed| installed.signed) {
+			Some(installed) => {
+				tracing::warn!(
+					tool = tool.name,
+					version = %offer.version,
+					installed = %installed.version,
+					"unsigned build refused: the installed one was signed"
+				);
+				Err(stencil_i18n::tr!(
+					"cli.managed.isn_t_signed_by_stencil_though_installed",
+					name = stencil_i18n::Arg::display(&tool.title),
+					version = stencil_i18n::Arg::display(&offer.version),
+					installed = stencil_i18n::Arg::display(&installed.version),
+				))
+			},
+			None => Ok(false),
+		};
+	};
+	let file = signed::Expected {
+		product: tool.name,
+		version: &offer.version,
+		name:    &offer.name,
+		size:    offer.size,
+		sha256:  &offer.sha256,
+	};
+	signed::vouch(seal, file).map_err(|why| unsigned(tool, &offer.version, &why))?;
+	Ok(true)
 }
 
 /// Asks `base` for the newest stable `tool` for `target`; `None` when it has
@@ -1150,11 +1233,12 @@ fn install(
 ) -> Result<Installed, String> {
 	let tool = root.tool.name;
 	let _span = tracing::debug_span!("tool_install", tool, version = %offer.version).entered();
+	let signed = vouch(root, offer)?;
 	let via = fetch(root, offer, base, progress)?;
 	switch(root, &offer.version, running)
 		.map_err(|e| format!("{}: {e}", root.current().display()))?;
-	tracing::info!(tool, version = %offer.version, "tool installed");
-	Ok(Installed { version: offer.version.clone(), sha256: offer.sha256.clone(), via })
+	tracing::info!(tool, version = %offer.version, signed, "tool installed");
+	Ok(Installed { version: offer.version.clone(), sha256: offer.sha256.clone(), via, signed })
 }
 
 /// Puts `offer`'s executable in `versions` as [`install`] does, without
@@ -1282,6 +1366,7 @@ fn pin(
 		.installed
 		.as_ref()
 		.filter(|i| root.has(&i.version) && root.placed(&i.version));
+	let signed = vouch(root, &offer)?;
 	// A version's answer carries no patch: the file comes whole (or is
 	// there already).
 	let via = fetch(root, &offer, None, &mut |_, _| {})?;
@@ -1295,6 +1380,7 @@ fn pin(
 					version: offer.version.clone(),
 					sha256: offer.sha256.clone(),
 					via,
+					signed,
 				});
 			})
 			.map_err(lock_error)?;

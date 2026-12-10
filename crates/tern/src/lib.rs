@@ -111,6 +111,8 @@ pub mod sandbox;
 pub mod sealed;
 pub mod session;
 pub mod settings;
+#[cfg(desktop)]
+pub mod signed;
 #[cfg(all(unix, hosts))]
 pub mod snippet;
 #[cfg(all(unix, hosts))]
