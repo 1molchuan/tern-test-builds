@@ -913,16 +913,109 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	font: 12px/1.5 var(--sans);
 	color: var(--t3);
 }
-/* a status line's preview (text a helper such as tool.read returned; expanded cells only): a framed
-   code well under its line, folded to its first lines behind the block's "N more lines" */
+/* a status line (one helper call: read, sh, commit.take, %pip…): the op's icon, its verb, what it
+   acted on (paths, commands and calls in code ink, ids as chips), a failure in red, then its facts
+   flush right in a quiet column; a failed op reds its icon and verb */
+.sf-tool
+	[data-role='omp.run.status']
+	.sf-row:is([data-role='omp.tool.eval.status'], [data-role='omp.tool.eval.status.phase']) {
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	min-height: 22px;
+}
+.sf-tool .sf-icon[data-role='omp.tool.eval.status.icon'] {
+	flex: none;
+	width: 13px;
+	height: 13px;
+	color: var(--t4);
+}
+.sf-tool .sf-text[data-role='omp.tool.eval.status.verb'] {
+	flex: none;
+	max-width: 40%;
+	font-weight: 500;
+	color: var(--t2);
+}
+.sf-tool .sf-text:is([data-role='omp.tool.eval.status.target'], [data-role='omp.tool.eval.status.error']) {
+	flex: 0 1 auto;
+	min-width: 0;
+}
+.sf-tool [data-role='omp.run.status'] .sf-text:is(
+		[data-role='omp.tool.eval.status.target'],
+		[data-role='omp.tool.eval.status.items']
+	) {
+	.sf-t-mono {
+		font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
+		font-size: 11.5px;
+	}
+	.sf-t-code {
+		padding: 1px 4px;
+		border-radius: 4px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		font-size: 11px;
+		color: var(--t2);
+	}
+	.sf-t-path {
+		color: var(--t2);
+		.dir {
+			color: var(--t4);
+		}
+	}
+}
+.sf-tool .sf-text[data-role='omp.tool.eval.status.facts'] {
+	flex: none;
+	margin-left: auto;
+	padding-left: 12px;
+	color: var(--t4);
+	font-variant-numeric: tabular-nums;
+}
+.sf-tool .sf-progress[data-role='omp.tool.eval.status.progress'] {
+	flex: none;
+	width: 64px;
+	margin-left: auto;
+	padding-left: 12px;
+}
+.sf-tool .sf-progress[data-role='omp.tool.eval.status.progress'] + [data-role='omp.tool.eval.status.facts'] {
+	margin-left: 0;
+	padding-left: 8px;
+}
+.sf-tool
+	.sf-row[data-role='omp.tool.eval.status'][data-tone='error']
+	> :is([data-role='omp.tool.eval.status.icon'], [data-role='omp.tool.eval.status.verb']) {
+	color: var(--bad);
+}
+/* a phase() title: a heading over the lines after it, set off from those before */
+.sf-tool .sf-row[data-role='omp.tool.eval.status.phase'] {
+	> [data-role='omp.tool.eval.status.icon'] {
+		color: var(--accent);
+	}
+	> [data-role='omp.tool.eval.status.verb'] {
+		flex: 0 1 auto;
+		max-width: none;
+		font-weight: 600;
+		color: var(--t1);
+	}
+}
+.sf-tool [data-role='omp.run.status'] > * + .sf-row[data-role='omp.tool.eval.status.phase'] {
+	margin-top: 6px;
+}
+/* an expanded line's extras (the names it listed, the text it returned), under its verb */
 .sf-tool [data-role='omp.run.status'] > .sf-col[data-role='omp.tool.eval.status.event'] {
 	gap: 0;
 	min-width: 0;
 }
 .sf-tool
 	[data-role='omp.tool.eval.status.event']
+	> .sf-text[data-role='omp.tool.eval.status.items'] {
+	padding: 1px 0 5px 19px;
+	line-height: 20px;
+	color: var(--t3);
+}
+.sf-tool
+	[data-role='omp.tool.eval.status.event']
 	> .sf-code[data-role='omp.tool.eval.status.preview'] {
-	margin: 2px 0 6px;
+	margin: 2px 0 6px 19px;
 	border-radius: 6px;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }

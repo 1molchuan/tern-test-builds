@@ -107,6 +107,8 @@ const ALIASES: &[(&str, Icon)] = &[
 	("rule", Icon::Scale),
 	("skill", Icon::Lightbulb),
 	("mcp", Icon::Plug),
+	// The generic tool glyph (`icon.extensionTool`), as an unknown tool role.
+	("extensionTool", Icon::Plug),
 	// Status segments (`omp.status.<id>`) without an explicit icon.
 	("path", Icon::Folder),
 	("token_total", Icon::Hash),
@@ -198,20 +200,46 @@ const LENSES: &[(&str, Icon)] = &[
 	("docs", Icon::Doc),
 ];
 
-/// The icon named `name`: Tern's own name (`terminal`, `chev-r`), a
-/// provider's logo (`provider:anthropic`, `provider:llama.cpp`), else an omp
-/// alias (`success`, `icon.folder`, `status.error`).
+/// The icon named `name`.
+///
+/// Tern's own name (`terminal`, `chev-r`), a provider's logo
+/// (`provider:anthropic`, `provider:llama.cpp`), an omp alias (`success`,
+/// `icon.folder`, `status.error`), else, for omp's tool symbols
+/// (`tool.webSearch`), the icon of that tool's role ([`for_role`]).
 pub fn named(name: &str) -> Option<Icon> {
 	if let Some(id) = name.strip_prefix("provider:") {
 		return provider(id);
 	}
-	let name = name.rsplit('.').next().unwrap_or(name);
-	catalog(|file| file.cmp(name)).or_else(|| {
-		ALIASES
-			.iter()
-			.find(|(alias, _)| *alias == name)
-			.map(|(_, icon)| *icon)
-	})
+	let short = name.rsplit('.').next().unwrap_or(name);
+	catalog(|file| file.cmp(short))
+		.or_else(|| {
+			ALIASES
+				.iter()
+				.find(|(alias, _)| *alias == short)
+				.map(|(_, icon)| *icon)
+		})
+		.or_else(|| {
+			let tool = name.strip_prefix("tool.")?;
+			Some(
+				ROLES
+					.iter()
+					.find(|(role, _)| camel_names(tool, role))
+					.map_or(Icon::Plug, |(_, icon)| *icon),
+			)
+		})
+}
+
+/// Whether omp's camel-case symbol name `camel` (`webSearch`) is the
+/// snake-case role `snake` (`web_search`).
+fn camel_names(camel: &str, snake: &str) -> bool {
+	let mut rest = snake.bytes();
+	camel.bytes().all(|b| {
+		if b.is_ascii_uppercase() {
+			rest.next() == Some(b'_') && rest.next() == Some(b.to_ascii_lowercase())
+		} else {
+			rest.next() == Some(b)
+		}
+	}) && rest.next().is_none()
 }
 
 /// The generated catalog is in file-name order. Compare against its names
@@ -302,6 +330,19 @@ mod tests {
 			.map(|(alias, _)| *alias)
 			.collect();
 		assert!(dead.is_empty(), "aliases shadowed by an icon name or an earlier alias: {dead:?}");
+	}
+
+	#[test]
+	fn omp_tool_symbols_fall_back_to_their_role_then_the_generic_tool() {
+		// An alias still wins.
+		assert_eq!(named("tool.bash"), Some(Icon::Terminal));
+		assert_eq!(named("tool.webSearch"), Some(Icon::Globe));
+		assert_eq!(named("tool.lsp"), Some(Icon::Braces));
+		assert_eq!(named("tool.gl"), Some(Icon::Plug));
+		// Only tool symbols fall back.
+		assert_eq!(named("icon.mystery"), None);
+		assert!(!camel_names("webSearchX", "web_search"));
+		assert!(!camel_names("web", "web_search"));
 	}
 
 	#[test]
