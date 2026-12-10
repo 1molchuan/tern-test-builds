@@ -1032,15 +1032,22 @@ define_class!(
 			}
 			let name = selector.name().to_str().ok();
 			let key = self.current_event();
+			let appkit = || {
+				if name == Some("noop:") {
+					// The key being interpreted, which AppKit leaves unbound.
+					key.as_deref().and_then(unbound_command)
+				} else {
+					name.and_then(edit_command)
+				}
+			};
 			let command = match key.as_deref() {
 				// Read as on a PC, the key being interpreted means what Windows
-				// and Linux bind it to, whatever AppKit's bindings say.
-				Some(key) if self.ivars().pc_keys.get() && key.r#type() == NSEventType::KeyDown => {
-					pc_command(key)
+				// and Linux bind it to; the keys they leave unbound in text (⌥←)
+				// keep AppKit's binding.
+				Some(event) if self.ivars().pc_keys.get() && event.r#type() == NSEventType::KeyDown => {
+					pc_command(event, appkit)
 				},
-				// The key being interpreted, which AppKit leaves unbound.
-				key if name == Some("noop:") => key.and_then(unbound_command),
-				_ => name.and_then(edit_command),
+				_ => appkit(),
 			};
 			if let Some(command) = command {
 				self.dispatch(Event::Command(command));

@@ -516,8 +516,8 @@ impl Host {
 	/// them to (`on`) instead of AppKit's, for a keyboard whose Ctrl and ⌘
 	/// the system swaps (Karabiner, Modifier Keys): the ⌘ AppKit reports is
 	/// the Ctrl key, so ⌘← (Ctrl+←) moves a word left and Home to the
-	/// line's start, and chords PCs leave unbound in text (⌥←, ⌃A) do
-	/// nothing. Typing and input methods stay AppKit's. Off by default.
+	/// line's start; the chords PCs leave unbound in text (⌥←, ⌃A) keep
+	/// AppKit's bindings, as typing and input methods do. Off by default.
 	pub fn set_pc_keys(&mut self, on: bool) {
 		self.view.set_pc_keys(on);
 	}

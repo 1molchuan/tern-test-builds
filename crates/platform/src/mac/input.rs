@@ -309,22 +309,31 @@ pub fn unbound_command(event: &NSEvent) -> Option<EditCommand> {
 	unbound(event.keyCode(), modifiers(event.modifierFlags()))
 }
 
-/// The editing command Windows and Linux bind key-down `event` to in a
-/// text field, for a keyboard whose Ctrl and ⌘ the system swaps
+/// The editing command of key-down `event` in a text field, for a keyboard
+/// whose Ctrl and ⌘ the system swaps
 /// ([`Host::set_pc_keys`](super::host::Host::set_pc_keys)): the ⌘ AppKit
-/// reports is the Ctrl key, its ⌃ the Windows key. `None` for keys PCs
-/// type or leave unbound in text (⌥←, ⌃A).
-pub fn pc_command(event: &NSEvent) -> Option<EditCommand> {
+/// reports is the Ctrl key, its ⌃ the Windows key. What Windows and Linux
+/// bind the key to where they bind it; AppKit's binding (`appkit`) for the
+/// keys they leave unbound in text (⌥← a word left, ⌃A the line's start).
+pub fn pc_command(
+	event: &NSEvent,
+	appkit: impl FnOnce() -> Option<EditCommand>,
+) -> Option<EditCommand> {
 	let code = keycodes::from_mac(event.keyCode());
-	pc(key_for(event, code), modifiers(event.modifierFlags()))
+	pc(key_for(event, code), modifiers(event.modifierFlags()), appkit)
 }
 
 /// [`pc_command`] of `key` with `mods` as AppKit reports them.
-fn pc(key: Key, mods: Modifiers) -> Option<EditCommand> {
+fn pc(
+	key: Key,
+	mods: Modifiers,
+	appkit: impl FnOnce() -> Option<EditCommand>,
+) -> Option<EditCommand> {
 	let held = mods.physical(Keymap::Pc);
-	match conventions::binding(key, held, Keymap::Pc, conventions::TextInput::On)? {
-		Binding::Menu(command) | Binding::Text(Some(command)) => Some(command),
-		Binding::Text(None) => None,
+	match conventions::binding(key, held, Keymap::Pc, conventions::TextInput::On) {
+		Some(Binding::Menu(command) | Binding::Text(Some(command))) => Some(command),
+		Some(Binding::Text(None)) => None,
+		None => appkit(),
 	}
 }
 
@@ -384,18 +393,32 @@ mod tests {
 
 	#[test]
 	fn swapped_ctrl_arrives_as_command_and_moves_by_word() {
+		// AppKit's bindings for the keys below, which PCs override.
+		let line_start = || Some(EditCommand::MoveLineStart { extend: false });
 		let ctrl = modifiers(NSEventModifierFlags::Command);
-		assert_eq!(pc(Key::Left, ctrl), Some(EditCommand::MoveWordLeft { extend: false }));
+		assert_eq!(
+			pc(Key::Left, ctrl, line_start),
+			Some(EditCommand::MoveWordLeft { extend: false })
+		);
 		let select = modifiers(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
-		assert_eq!(pc(Key::Right, select), Some(EditCommand::MoveWordRight { extend: true }));
-		assert_eq!(pc(Key::Backspace, ctrl), Some(EditCommand::DeleteWordBackward));
-		assert_eq!(pc(Key::Char('y'), ctrl), Some(EditCommand::Redo));
+		assert_eq!(
+			pc(Key::Right, select, line_start),
+			Some(EditCommand::MoveWordRight { extend: true })
+		);
+		assert_eq!(pc(Key::Backspace, ctrl, line_start), Some(EditCommand::DeleteWordBackward));
+		assert_eq!(pc(Key::Char('y'), ctrl, line_start), Some(EditCommand::Redo));
 		let plain = Modifiers::default();
-		assert_eq!(pc(Key::Home, plain), Some(EditCommand::MoveLineStart { extend: false }));
-		assert_eq!(pc(Key::End, plain), Some(EditCommand::MoveLineEnd { extend: false }));
-		// Option and the Windows key (AppKit's ⌃) bind nothing in PC text.
-		assert_eq!(pc(Key::Left, modifiers(NSEventModifierFlags::Option)), None);
-		assert_eq!(pc(Key::Char('a'), modifiers(NSEventModifierFlags::Control)), None);
+		let doc_start = || Some(EditCommand::MoveDocStart { extend: false });
+		assert_eq!(pc(Key::Home, plain, doc_start), line_start());
+		// Ctrl+PageUp, which PC fields swallow, does nothing.
+		assert_eq!(pc(Key::PageUp, ctrl, doc_start), None);
+		// Option and the Windows key (AppKit's ⌃) bind nothing in PC text:
+		// AppKit's bindings stay (⌥← a word left, ⌃A the line's start).
+		let word_left = || Some(EditCommand::MoveWordLeft { extend: false });
+		let option = modifiers(NSEventModifierFlags::Option);
+		assert_eq!(pc(Key::Left, option, word_left), word_left());
+		let win = modifiers(NSEventModifierFlags::Control);
+		assert_eq!(pc(Key::Char('a'), win, line_start), line_start());
 	}
 
 	#[test]

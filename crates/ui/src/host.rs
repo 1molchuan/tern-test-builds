@@ -109,8 +109,8 @@ pub struct HostPrefs {
 	/// Linux, for a keyboard whose Ctrl and ⌘ the system swaps (Karabiner,
 	/// Modifier Keys): the ⌘ the host reports is the Ctrl key, so it moves
 	/// and deletes by word (Ctrl+←), Home and End go to the line's ends,
-	/// and the chords PCs leave unbound in text (⌥←, ⌃A) do nothing. Off by
-	/// default; other hosts keep their own conventions.
+	/// and the chords PCs leave unbound in text (⌥←, ⌃A) keep AppKit's
+	/// bindings. Off by default; other hosts keep their own conventions.
 	pub pc_keys:       bool,
 }
 
