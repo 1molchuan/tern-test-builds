@@ -21,6 +21,10 @@ pub(super) fn tag(app: &mut Tern) {
 		(stencil_i18n::tr!("prefs.files.line_numbers"), "gutter"),
 		(stencil_i18n::tr!("prefs.files.markdown_opens_as"), "preview rendered source"),
 		(
+			stencil_i18n::tr!("prefs.files.structured"),
+			"outline form json yaml toml plain text source gitignore lockfile",
+		),
+		(
 			stencil_i18n::tr!("prefs.files.online"),
 			"network internet registry npm crates json schema schemastore offline",
 		),

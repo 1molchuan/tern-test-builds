@@ -190,15 +190,16 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 			{
 				Some((_, Mode::Rendered | Mode::Diagram)) => Mode::Source,
 				Some((Kind::Diagram, Mode::Source)) => Mode::Diagram,
-				// Data: the outline and its source; a manifest's (or a
-				// justfile's) source goes back to its form; a lockfile's
-				// packages and their source.
+				// Data: the outline and its source; a manifest's (workflows
+				// included) or a justfile's source goes back to its form; a
+				// lockfile's packages, a rules file's rules and their source.
 				Some((Kind::Data, Mode::Source)) => Mode::Outline,
 				Some((Kind::Manifest | Kind::Tasks, Mode::Source)) => Mode::Form,
 				Some((Kind::Lockfile, Mode::Source)) => Mode::Packages,
+				Some((Kind::Rules, Mode::Source)) => Mode::Rules,
 				Some((
-					Kind::Data | Kind::Manifest | Kind::Lockfile | Kind::Tasks,
-					Mode::Outline | Mode::Form | Mode::Packages,
+					Kind::Data | Kind::Manifest | Kind::Lockfile | Kind::Tasks | Kind::Rules,
+					Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules,
 				)) => Mode::Source,
 				Some((_, Mode::Source)) => Mode::Rendered,
 				_ => return,

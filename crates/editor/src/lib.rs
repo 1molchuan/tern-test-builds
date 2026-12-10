@@ -54,8 +54,8 @@ pub use file::{
 pub use font_file::FontView;
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
-	AudioMut, ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut,
-	MenuEntry, PdfMut, SaveRequest, SlidesMut, VideoMut, apply_edit, context_command,
+	AudioMut, ContextCommand, Crumb, EditorHost, EditorMut, FileAction, GitOp, HexMut, ImageMut,
+	MediaMut, MenuEntry, PdfMut, SaveRequest, SlidesMut, VideoMut, apply_edit, context_command,
 	encoding_entries, file_code, line_ending_entries,
 };
 pub use markup::MarkupView;
@@ -82,5 +82,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("data.css", "../styles/data.css"),
 	sheet!("data-form.css", "../styles/data-form.css"),
 	sheet!("data-just.css", "../styles/data-just.css"),
+	sheet!("data-rules.css", "../styles/data-rules.css"),
+	sheet!("data-workflow.css", "../styles/data-workflow.css"),
 	stencil_code::SHEET,
 ];

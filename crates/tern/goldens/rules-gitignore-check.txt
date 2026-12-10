@@ -1,0 +1,11 @@
+# Checking a path in a .gitignore's rules view: the verdict names the rule that
+# ignores it and its line.
+size 1280 800
+ready
+file fixture gitignore tab
+file wait
+wait 300
+key Meta+l
+type "target/debug/relay"
+wait 300
+shot rules-gitignore-check

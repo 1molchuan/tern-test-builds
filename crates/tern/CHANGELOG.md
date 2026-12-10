@@ -30,6 +30,9 @@ versions (`src/changelog.rs`).
 - **Lockfile explorer**: `Cargo.lock`, `bun.lock`, `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock` show what changed since the last commit, why each package is there, and the ones locked at several versions
 - **JSON Schema**: data files check against their declared schema or the one SchemaStore has for their name, with value pickers, descriptions and typo fixes; Settings › Files & Editor › Look up package versions and schemas online turns lookups off
 - **Justfiles**: a `justfile` opens as its list of recipes; run one in a pane beside it
+- **Ignore and attributes files**: `.gitignore`, `.gitattributes` and other ignore files (`.dockerignore`, `.npmignore`, …) open as a list of their rules showing what each one matches and how much space it takes; check why a path is ignored, spot tracked files a rule can't reach and rules that never apply, and move large files to Git LFS
+- **GitHub workflows**: files in `.github/workflows` open as a form of their triggers, jobs and steps, with the latest runs and each step's result, the failed step's log, outdated actions to update or pin, and **Run workflow**
+- Settings › Files & Editor › Open data files in structured views: turn it off to open JSON, YAML, TOML, manifests, lockfiles, justfiles and ignore files as plain text
 - BSON, MessagePack and CBOR files open as a read-only outline of their values
 - **TLA+ highlighting**: `.tla` files, and `tla` code blocks in Markdown, are highlighted
 - **Broader image support**: open BMP, ICO, CUR, animated ANI, ICNS, multi-page TIFF (with page navigation), TGA, DDS, KTX/KTX2, Basis, AVIF, PSD/PSB, HDR, OpenEXR, JPEG XL (stills and animations), JPEG 2000, Netpbm/PFM, QOI, farbfeld, PCX, SGI, Sun Raster, XBM, XPM, WBMP, `.svgz`, HEIC/HEIF (on Apple devices) and camera RAW previews (DNG, CR2, CR3, NEF, ARW, ORF, RW2, PEF, SRW, RAF) with EXIF metadata

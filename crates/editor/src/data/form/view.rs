@@ -19,7 +19,12 @@ use super::{
 use crate::{EditorHost, data::ScriptState};
 
 /// An element of `tag` with `class` (space-separated) appended to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+pub(in crate::data) fn el<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	tag: Tag,
+	class: &str,
+) -> NodeId {
 	let node = ui.create(tag);
 	for c in class.split_whitespace() {
 		ui.add_class(node, c);
@@ -29,7 +34,12 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 }
 
 /// A `span` of `class` reading `text`.
-fn text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> NodeId {
+pub(in crate::data) fn text<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	class: &str,
+	text: &str,
+) -> NodeId {
 	let node = el(ui, parent, Tag::Span, class);
 	ui.set_text(node, text);
 	node
@@ -37,7 +47,7 @@ fn text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, text: &str) -> 
 
 /// A button of `class` reading `label` that runs `f` on a click (the click
 /// goes no further).
-fn button<A: EditorHost>(
+pub(in crate::data) fn button<A: EditorHost>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	class: &str,

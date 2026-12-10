@@ -286,7 +286,7 @@ fn sync_reveals(app: &mut Tern) {
 			tracing::debug!(key = ?reveal.key, "no entry at the key a file opened beside asked for");
 			return false;
 		};
-		let data = matches!(block.mode, Mode::Outline | Mode::Form | Mode::Packages);
+		let data = matches!(block.mode, Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules);
 		if let Some(data) = view.data_mut().filter(|_| data) {
 			data.reveal_path(ui, &path);
 		} else {

@@ -161,6 +161,7 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	}
 	// On the phone data reads as its outline: its source is for a keyboard.
 	if opened.fresh
+		&& app.session.settings.files.structured
 		&& crate::view::phone::on(app)
 		&& app
 			.session

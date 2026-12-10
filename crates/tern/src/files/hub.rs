@@ -931,7 +931,7 @@ struct Entry {
 	/// found, so they know when it is done).
 	git_known:  bool,
 	/// The repository files watched for it ([`super::git::Read::files`]).
-	git_files:  Vec<PathBuf>,
+	probes:  Vec<PathBuf>,
 	/// A read of its stored versions runs.
 	git_busy:   bool,
 	/// Another read is due when it lands.
@@ -971,7 +971,7 @@ impl Entry {
 			idle_since: None,
 			git: None,
 			git_known: false,
-			git_files: Vec::new(),
+			probes: Vec::new(),
 			git_busy: false,
 			git_again: false,
 		}
@@ -1282,7 +1282,7 @@ impl State {
 					let stale: Vec<u64> = self
 						.files
 						.iter()
-						.filter(|(_, e)| e.git_files.iter().any(|f| paths.contains(f)))
+						.filter(|(_, e)| e.probes.iter().any(|f| paths.contains(f)))
 						.map(|(&h, _)| h)
 						.collect();
 					self.read_git(stale);
@@ -1773,7 +1773,7 @@ impl State {
 				continue;
 			}
 			entry.git_busy = true;
-			let (handles, files) = jobs.entry(entry.git_files.first().cloned()).or_default();
+			let (handles, files) = jobs.entry(entry.probes.first().cloned()).or_default();
 			handles.push(handle);
 			files.push((entry.path.clone(), entry.text));
 		}
@@ -1801,11 +1801,11 @@ impl State {
 		};
 		entry.git_busy = false;
 		let again = std::mem::take(&mut entry.git_again);
-		let old = std::mem::replace(&mut entry.git_files, read.files);
+		let old = std::mem::replace(&mut entry.probes, read.files);
 		let changed = !entry.git_known || entry.git != read.bases;
 		entry.git = read.bases;
 		entry.git_known = true;
-		let new = self.files[&handle].git_files.clone();
+		let new = self.files[&handle].probes.clone();
 		self.watch_git(&new, &old);
 		let entry = &self.files[&handle];
 		let (stager, mut result) = staged.map_or_default(|(conn, result)| (Some(conn), Some(result)));
@@ -2440,7 +2440,7 @@ impl State {
 				self.paths.remove(&entry.path);
 			}
 			self.unwatch(&entry.path);
-			self.watch_git(&[], &entry.git_files);
+			self.watch_git(&[], &entry.probes);
 		}
 	}
 

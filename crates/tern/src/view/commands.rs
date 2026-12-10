@@ -2212,6 +2212,7 @@ impl Command {
 							stencil_code::Mode::Outline
 								| stencil_code::Mode::Form
 								| stencil_code::Mode::Packages
+								| stencil_code::Mode::Rules
 						))
 			}),
 			Self::GoToLine | Self::ReopenWithEncoding => file.is_some_and(|b| b.mode.is_text()),
@@ -2228,6 +2229,7 @@ impl Command {
 						| stencil_code::Kind::Manifest
 						| stencil_code::Kind::Lockfile
 						| stencil_code::Kind::Tasks
+						| stencil_code::Kind::Rules
 				)
 			}),
 			Self::NextChange | Self::PrevChange => {

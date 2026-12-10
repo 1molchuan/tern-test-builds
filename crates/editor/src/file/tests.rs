@@ -50,6 +50,10 @@ fn data_kinds_offer_their_views() {
 	assert_eq!(chrome(Kind::Manifest, Mode::Form, false).modes, manifest);
 	assert_eq!(chrome(Kind::Manifest, Mode::Outline, false).modes, manifest);
 	assert_eq!(chrome(Kind::Lockfile, Mode::Packages, false).modes, &[Mode::Packages, Mode::Source]);
+	// Ignore and attributes files lead with their rules; hex is a `⋯` row.
+	assert_eq!(chrome(Kind::Rules, Mode::Rules, false).modes, &[Mode::Rules, Mode::Source]);
+	assert_eq!(chrome(Kind::Rules, Mode::Source, false).modes, &[Mode::Rules, Mode::Source]);
+	assert!(chrome(Kind::Rules, Mode::Hex, false).modes.is_empty());
 	// A justfile's Form is its recipes.
 	assert_eq!(chrome(Kind::Tasks, Mode::Form, false).modes, &[Mode::Form, Mode::Source]);
 	assert_eq!(mode_label(Kind::Tasks, Mode::Form), "Recipes");
@@ -61,7 +65,9 @@ fn data_kinds_offer_their_views() {
 			.is_empty()
 	);
 	assert!(chrome(Kind::BinaryData, Mode::Hex, false).modes.is_empty());
-	for kind in [Kind::Data, Kind::Manifest, Kind::Lockfile, Kind::BinaryData, Kind::Tasks] {
+	for kind in
+		[Kind::Data, Kind::Manifest, Kind::Lockfile, Kind::BinaryData, Kind::Tasks, Kind::Rules]
+	{
 		assert!(!chrome(kind, kind.default_mode(false), false).tools);
 	}
 }

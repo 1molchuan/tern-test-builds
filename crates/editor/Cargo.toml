@@ -13,6 +13,8 @@ brotli.workspace = true
 bytemuck.workspace = true
 # The data views' background results (lockfile reads, registry answers).
 flume.workspace = true
+# A workflow's cron picker shows the next runs in local time.
+jiff.workspace = true
 memchr.workspace = true
 miniz_oxide.workspace = true
 plist.workspace = true

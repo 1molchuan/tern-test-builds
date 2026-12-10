@@ -686,7 +686,7 @@ impl OutlineView {
 				ui.set_text(k, &format!("{} {text}", self.marker()));
 			},
 			Kind::Entry { node } => {
-				self.fill_entry(ui, &mut class, row, [tw, k, v, x], tree, text, node)
+				self.fill_entry(ui, &mut class, row, [tw, k, v, x], tree, text, node);
 			},
 			Kind::GridHead { list } => {
 				class.push_str(" dt-g dt-gh");

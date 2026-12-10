@@ -1597,7 +1597,7 @@ impl FileView {
 			Mode::Font => self.views.font.as_ref().map(FontView::summary),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::summary),
 			Mode::Video => self.views.video.as_ref().map(VideoView::summary),
-			Mode::Outline | Mode::Form | Mode::Packages => self.data_summary(),
+			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => self.data_summary(),
 			Mode::External | Mode::Card | Mode::Table | Mode::Document | Mode::Diagram => None,
 		}
 		.unwrap_or_default()
@@ -1858,6 +1858,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		Kind::Manifest => &[Mode::Form, Mode::Outline, Mode::Source],
 		Kind::Lockfile => &[Mode::Packages, Mode::Source],
 		Kind::Tasks => &[Mode::Form, Mode::Source],
+		Kind::Rules => &[Mode::Rules, Mode::Source],
 		// Binary data has one everyday view (its outline); hex is a `⋯` row.
 		_ => &[],
 	};
@@ -1873,6 +1874,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 			| Mode::Outline
 			| Mode::Form
 			| Mode::Packages
+			| Mode::Rules
 	) && !modes.is_empty();
 	Chrome {
 		kind,
@@ -1923,6 +1925,7 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Lockfile => "lockfile",
 		Kind::BinaryData => "binary-data",
 		Kind::Tasks => "tasks",
+		Kind::Rules => "rules",
 	}
 }
 
@@ -1946,6 +1949,7 @@ const fn mode_icon(kind: Kind, mode: Mode) -> stencil_icons::Icon {
 		Mode::Outline => stencil_icons::Icon::ListTree,
 		Mode::Form => stencil_icons::Icon::Sliders,
 		Mode::Packages => stencil_icons::Icon::Package,
+		Mode::Rules => stencil_icons::Icon::Funnel,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -2081,6 +2085,7 @@ fn mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 		Mode::Outline => tr!("file_mode.outline"),
 		Mode::Form => tr!("file_mode.form"),
 		Mode::Packages => tr!("file_mode.packages"),
+		Mode::Rules => tr!("file_mode.rules"),
 	}
 }
 
@@ -2108,6 +2113,7 @@ fn show_mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 		Mode::Outline => tr!("file_mode.show_outline"),
 		Mode::Form => tr!("file_mode.show_form"),
 		Mode::Packages => tr!("file_mode.show_packages"),
+		Mode::Rules => tr!("file_mode.show_rules"),
 	}
 }
 
@@ -2365,6 +2371,7 @@ impl FileView {
 				Kind::Data | Kind::BinaryData => Some(Mode::Outline),
 				Kind::Manifest | Kind::Tasks => Some(Mode::Form),
 				Kind::Lockfile => Some(Mode::Packages),
+				Kind::Rules => Some(Mode::Rules),
 				_ => None,
 			};
 			if let Some(mode) = back {

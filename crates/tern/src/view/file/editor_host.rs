@@ -354,6 +354,18 @@ impl EditorHost for Tern {
 		super::data::open_beside(self, id, path, key);
 	}
 
+	fn check_path(&mut self, id: u64, rel: &str) {
+		super::gitfiles::check_path(self, id, rel);
+	}
+
+	fn action_tags(&mut self, id: u64, repo: &str) {
+		super::gitfiles::action_tags(self, id, repo);
+	}
+
+	fn git_op(&mut self, id: u64, op: stencil_editor::GitOp) {
+		super::gitfiles::git_op(self, id, op);
+	}
+
 	fn open_url(&mut self, url: &str) {
 		self.system.open_url(url.to_owned());
 	}

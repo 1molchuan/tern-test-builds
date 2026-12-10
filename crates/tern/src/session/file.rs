@@ -576,7 +576,8 @@ impl FileBlock {
 			| Kind::Data
 			| Kind::Manifest
 			| Kind::Lockfile
-			| Kind::Tasks => {
+			| Kind::Tasks
+			| Kind::Rules => {
 				use stencil_files::kind::FileKind;
 				match FileKind::of(self.file.name().as_bytes(), false, false) {
 					FileKind::Code => match ext {

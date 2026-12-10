@@ -1,0 +1,16 @@
+# Checking a tracked image in a .gitattributes's rules view: the attributes it
+# gets with their lines, whether its index entry is a Git LFS pointer, and the
+# selected LFS rule's Store in Git LFS switch.
+size 1280 800
+ready
+file fixture gitattributes tab
+file wait
+wait 300
+key Down
+key Down
+key Down
+key Down
+key Meta+l
+type "docs/logo.png"
+wait 300
+shot rules-gitattributes-check

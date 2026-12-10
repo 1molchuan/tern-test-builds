@@ -62,8 +62,18 @@ impl FileView {
 	}
 
 	/// Gives the location field keyboard focus with its text selected (the
-	/// app's ⌘L).
+	/// app's ⌘L); in Rules mode the rules view's "check a path" field takes
+	/// it instead.
 	pub fn focus_location<A: 'static>(&self, ui: &mut Ui<A>) {
+		if self.mode == Mode::Rules
+			&& self
+				.views
+				.data
+				.as_ref()
+				.is_some_and(|data| data.focus_check(ui))
+		{
+			return;
+		}
 		let path = self.disk.shown.as_ref().map_or_default(|s| s.path.clone());
 		ui.add_class(self.head.bar, "loc-edit");
 		ui.set_input_value(self.head.loc_in, &path);
@@ -439,7 +449,8 @@ impl FileView {
 				| Kind::Data
 				| Kind::Manifest
 				| Kind::Lockfile
-				| Kind::Tasks => &[Mode::Hex, Mode::Source],
+				| Kind::Tasks
+				| Kind::Rules => &[Mode::Hex, Mode::Source],
 				_ => &[],
 			};
 		}

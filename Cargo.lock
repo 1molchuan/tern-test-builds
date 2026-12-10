@@ -8128,6 +8128,7 @@ dependencies = [
  "bytemuck",
  "flume",
  "gif",
+ "jiff",
  "memchr",
  "miniz_oxide 0.9.1",
  "plist",

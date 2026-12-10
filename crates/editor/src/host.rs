@@ -196,6 +196,22 @@ pub trait EditorHost: CodeHost {
 	/// Hosts without a browser ignore it.
 	fn open_url(&mut self, _url: &str) {}
 
+	/// Checks `rel` (a path relative to the rules file's folder, as typed)
+	/// against the rules in effect for block `id`'s ignore or attributes
+	/// file; the answer comes back through [`FileView::feed`] as
+	/// [`crate::data::Feed::Verdict`]. Hosts without a worktree ignore it.
+	fn check_path(&mut self, _id: u64, _rel: &str) {}
+
+	/// Asks for the tags of action repository `repo` (`owner/repo`) for
+	/// block `id`'s workflow (Update, Pin to SHA); the answer comes back
+	/// through [`FileView::feed`] as [`crate::data::Feed::Tags`]. Offline
+	/// hosts ignore it.
+	fn action_tags(&mut self, _id: u64, _repo: &str) {}
+
+	/// Carries out git operation `op` for block `id`'s rules file (the host
+	/// confirms destructive ones first). Hosts without git ignore it.
+	fn git_op(&mut self, _id: u64, _op: GitOp) {}
+
 	/// The hex view of block `id` with its document, if any.
 	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {
 		let EditorMut { ui, view, doc } = self.editor(id)?;
@@ -324,6 +340,18 @@ pub struct EditorMut<'a, A: 'static> {
 	pub view: &'a mut FileView,
 	/// Its document.
 	pub doc:  Option<DocMut<'a>>,
+}
+
+/// A git operation a rules view asks of the host ([`EditorHost::git_op`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitOp {
+	/// Stop tracking these paths, keeping the files (`git rm --cached`):
+	/// "N files tracked" under an ignore rule.
+	Untrack(Vec<String>),
+	/// Store files matching the pattern in Git LFS (`git lfs track`).
+	LfsTrack(String),
+	/// Stop storing files matching the pattern in Git LFS.
+	LfsUntrack(String),
 }
 
 /// A crumb of a file view's location ([`EditorHost::crumb`]).
@@ -746,7 +774,7 @@ pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind:
 		}
 		// A data view shows the edit now: the host re-shows a block only
 		// when its dirty state flips.
-		if matches!(view.mode(), Mode::Outline | Mode::Form | Mode::Packages) {
+		if matches!(view.mode(), Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules) {
 			view.show(ui, Some(&*doc));
 		}
 		drop(doc);

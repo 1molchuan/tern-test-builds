@@ -1,0 +1,64 @@
+{
+  "repo": "acme/relay",
+  "signed_in": true,
+  "runs": [
+    { "id": 9120, "number": 412, "status": "failure", "branch": "main", "event": "push", "ago": 720, "seconds": 534, "url": "https://github.com/acme/relay/actions/runs/9120" },
+    { "id": 9101, "number": 411, "status": "success", "branch": "main", "event": "push", "ago": 10800, "seconds": 498, "url": "https://github.com/acme/relay/actions/runs/9101" },
+    { "id": 9088, "number": 410, "status": "success", "branch": "fix-timeouts", "event": "pull_request", "ago": 21600, "seconds": 512, "url": "https://github.com/acme/relay/actions/runs/9088" },
+    { "id": 9050, "number": 409, "status": "cancelled", "branch": "main", "event": "push", "ago": 86400, "seconds": 61, "url": "https://github.com/acme/relay/actions/runs/9050" },
+    { "id": 9031, "number": 408, "status": "success", "branch": "main", "event": "schedule", "ago": 172800, "seconds": 505, "url": "https://github.com/acme/relay/actions/runs/9031" },
+    { "id": 9012, "number": 407, "status": "success", "branch": "main", "event": "push", "ago": 259200, "seconds": 489, "url": "https://github.com/acme/relay/actions/runs/9012" },
+    { "id": 8990, "number": 406, "status": "failure", "branch": "deps", "event": "pull_request", "ago": 345600, "seconds": 233, "url": "https://github.com/acme/relay/actions/runs/8990" },
+    { "id": 8971, "number": 405, "status": "success", "branch": "main", "event": "push", "ago": 432000, "seconds": 476, "url": "https://github.com/acme/relay/actions/runs/8971" }
+  ],
+  "jobs": [
+    { "name": "lint", "job": "lint", "status": "success", "seconds": 71, "url": "https://github.com/acme/relay/actions/runs/9120/job/1",
+      "steps": [
+        { "number": 1, "name": "Set up job", "status": "success", "seconds": 2 },
+        { "number": 2, "name": "Run actions/checkout@v4", "status": "success", "seconds": 3 },
+        { "number": 3, "name": "Run dtolnay/rust-toolchain@stable", "status": "success", "seconds": 14 },
+        { "number": 4, "name": "Run cargo fmt --all --check", "status": "success", "seconds": 4 },
+        { "number": 5, "name": "Run cargo clippy --all-targets -- -D warnings", "status": "success", "seconds": 46 },
+        { "number": 6, "name": "Complete job", "status": "success", "seconds": 1 }
+      ] },
+    { "name": "test (ubuntu-latest, stable)", "job": "test", "status": "success", "seconds": 212, "url": "https://github.com/acme/relay/actions/runs/9120/job/2",
+      "steps": [
+        { "number": 1, "name": "Set up job", "status": "success", "seconds": 2 },
+        { "number": 2, "name": "Run actions/checkout@v4", "status": "success", "seconds": 3 },
+        { "number": 3, "name": "Run actions/cache@v2", "status": "success", "seconds": 9 },
+        { "number": 4, "name": "Test", "status": "success", "seconds": 188 },
+        { "number": 5, "name": "Upload results", "status": "success", "seconds": 6 },
+        { "number": 6, "name": "Complete job", "status": "success", "seconds": 1 }
+      ] },
+    { "name": "test (macos-14, stable)", "job": "test", "status": "failure", "seconds": 254, "url": "https://github.com/acme/relay/actions/runs/9120/job/3",
+      "log": "    FAIL [   2.104s] relay::tests::reconnects_after_timeout\n--- STDERR: relay::tests::reconnects_after_timeout ---\nthread 'tests::reconnects_after_timeout' panicked at src/conn.rs:212:9:\nassertion `left == right` failed: reconnect attempts\n  left: 4\n right: 3\n     Summary [ 241.338s] 318 tests run: 317 passed, 1 failed\nerror: test run failed\nError: Process completed with exit code 100.",
+      "steps": [
+        { "number": 1, "name": "Set up job", "status": "success", "seconds": 3 },
+        { "number": 2, "name": "Run actions/checkout@v4", "status": "success", "seconds": 4 },
+        { "number": 3, "name": "Run actions/cache@v2", "status": "success", "seconds": 11 },
+        { "number": 4, "name": "Test", "status": "failure", "seconds": 241 },
+        { "number": 5, "name": "Upload results", "status": "skipped" },
+        { "number": 6, "name": "Complete job", "status": "success", "seconds": 1 }
+      ] },
+    { "name": "test (windows-latest, stable)", "job": "test", "status": "success", "seconds": 301, "url": "https://github.com/acme/relay/actions/runs/9120/job/4",
+      "steps": [
+        { "number": 1, "name": "Set up job", "status": "success", "seconds": 3 },
+        { "number": 2, "name": "Run actions/checkout@v4", "status": "success", "seconds": 6 },
+        { "number": 3, "name": "Run actions/cache@v2", "status": "success", "seconds": 14 },
+        { "number": 4, "name": "Test", "status": "success", "seconds": 270 },
+        { "number": 5, "name": "Upload results", "status": "success", "seconds": 7 },
+        { "number": 6, "name": "Complete job", "status": "success", "seconds": 1 }
+      ] },
+    { "name": "test (ubuntu-latest, beta)", "job": "test", "status": "success", "seconds": 219, "url": "https://github.com/acme/relay/actions/runs/9120/job/5",
+      "steps": [
+        { "number": 1, "name": "Set up job", "status": "success", "seconds": 2 },
+        { "number": 2, "name": "Run actions/checkout@v4", "status": "success", "seconds": 3 },
+        { "number": 3, "name": "Run actions/cache@v2", "status": "success", "seconds": 10 },
+        { "number": 4, "name": "Test", "status": "success", "seconds": 196 },
+        { "number": 5, "name": "Upload results", "status": "success", "seconds": 6 },
+        { "number": 6, "name": "Complete job", "status": "success", "seconds": 1 }
+      ] },
+    { "name": "build", "job": "build", "status": "skipped", "url": "https://github.com/acme/relay/actions/runs/9120/job/6", "steps": [] },
+    { "name": "release", "job": "release", "status": "skipped", "url": "https://github.com/acme/relay/actions/runs/9120/job/7", "steps": [] }
+  ]
+}

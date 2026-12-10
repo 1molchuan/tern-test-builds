@@ -1068,6 +1068,10 @@ pub struct FileSettings {
 	/// Where images pasted into Markdown are saved, relative to the
 	/// document (empty: beside it).
 	pub attachments:       String,
+	/// Data files (JSON, TOML, YAML, manifests, lockfiles, justfiles, ignore
+	/// and attributes files) open in their structured views; off, as plain
+	/// text. Binary data keeps its outline either way.
+	pub structured:        bool,
 	/// Data files look up package versions (npm, crates.io) and JSON
 	/// Schemas (declared ones, the `SchemaStore` catalog) online.
 	pub online:            bool,
@@ -1093,6 +1097,7 @@ impl Default for FileSettings {
 				AutoSave::Off
 			},
 			attachments:       String::new(),
+			structured:        true,
 			online:            true,
 		}
 	}

@@ -205,6 +205,23 @@ pub enum File {
 	/// highlighted.
 	#[op("file peek {at}")]
 	Peek(LineCol),
+	/// Opens data files in their structured views, as the preferences do
+	/// (Settings › Files & Editor › Open data files in structured views).
+	#[op("file structured on")]
+	StructuredOn,
+	/// Opens data files as plain text, as the preferences do.
+	#[op("file structured off")]
+	StructuredOff,
+	/// Feeds a workflow file's form synthetic runs instead of GitHub's: `json`
+	/// inline (`{…}`) or a committed fixture's path holding it (see
+	/// [`file::parse_runs`]).
+	#[op("data workflow-runs {path} {json}")]
+	WorkflowRuns {
+		/// The workflow file, resolved as `file open` resolves it.
+		path: OpenPath,
+		/// The runs.
+		json: String,
+	},
 }
 
 /// What `file change` does with a git change.
@@ -301,6 +318,16 @@ pub enum Generated {
 	/// float, a boolean, nil, an array, a nested map and binary bytes.
 	#[op("msgpack")]
 	MsgPack,
+	/// The `.gitignore` of a repository built to show its rules: a large
+	/// ignored build folder, a tracked `.env` under an ignore rule, a
+	/// re-include under an ignored folder, untracked files no rule ignores.
+	#[op("gitignore")]
+	GitIgnore,
+	/// The `.gitattributes` of the same repository: line endings, an LFS
+	/// pattern, an attribute misspelt, `eol` without `text`, large files
+	/// outside LFS.
+	#[op("gitattributes")]
+	GitAttributes,
 }
 
 /// The view modes `file mode` switches to.
@@ -357,6 +384,9 @@ pub enum ViewMode {
 	/// A lockfile's package explorer.
 	#[op("packages")]
 	Packages,
+	/// An ignore or attributes file's rules.
+	#[op("rules")]
+	Rules,
 }
 
 impl ViewMode {
@@ -380,6 +410,7 @@ impl ViewMode {
 			Self::Outline => Mode::Outline,
 			Self::Form => Mode::Form,
 			Self::Packages => Mode::Packages,
+			Self::Rules => Mode::Rules,
 		}
 	}
 }
@@ -647,6 +678,25 @@ impl File {
 			Self::AutoSaveOff => return Ok(auto_save(app, AutoSave::Off)),
 			Self::AutoSaveFocus => return Ok(auto_save(app, AutoSave::OnFocusChange)),
 			Self::AutoSaveAfter(ms) => return Ok(auto_save(app, AutoSave::AfterDelay(*ms))),
+			Self::StructuredOn | Self::StructuredOff => {
+				app.session.settings.files.structured = matches!(self, Self::StructuredOn);
+				app.session.save_settings();
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::WorkflowRuns { path, json } => {
+				let staged = staged(path.0.path()).map_err(|e| fail(format!("{path}: {e}")))?;
+				let json = if json.trim_start().starts_with('{') {
+					json.clone()
+				} else {
+					let root = stencil_harness::fixture_root!().map_err(|e| fail(e.to_string()))?;
+					std::fs::read_to_string(root.join(FIXTURES).join(json))
+						.map_err(|e| fail(format!("{json}: {e}")))?
+				};
+				let runs = file::parse_runs(&json).map_err(|e| fail(format!("workflow runs: {e}")))?;
+				file::set_synthetic_runs(app, staged, runs);
+				return Ok(loaded);
+			},
 			Self::Hold => {
 				file::hold_loads(app, true);
 				return Ok(Settle::NONE);
@@ -827,7 +877,10 @@ impl File {
 			| Self::Release
 			| Self::AutoSaveOff
 			| Self::AutoSaveFocus
-			| Self::AutoSaveAfter(_) => {},
+			| Self::AutoSaveAfter(_)
+			| Self::StructuredOn
+			| Self::StructuredOff
+			| Self::WorkflowRuns { .. } => {},
 		}
 		app.render();
 		// A new view, a menu's action (wrap), a jump or a search sets off
@@ -1210,6 +1263,8 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			std::fs::File::open(&path)?.set_modified(std::time::UNIX_EPOCH + FIXTURE_MTIME)?;
 			Ok(path)
 		},
+		Generated::GitIgnore => rules_repo().map(|dir| dir.join(".gitignore")),
+		Generated::GitAttributes => rules_repo().map(|dir| dir.join(".gitattributes")),
 		Generated::MsgPack => {
 			let path = fresh("msgpack")?.join("record.msgpack");
 			std::fs::write(&path, msgpack())?;
@@ -1217,6 +1272,128 @@ fn generate(fixture: Generated) -> std::io::Result<PathBuf> {
 			Ok(path)
 		},
 	}
+}
+
+/// The `.gitignore` [`Generated::GitIgnore`] opens.
+const RULES_IGNORE: &str = "\
+# Build output
+/target/
+*.profraw
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Generated assets, except the icons
+assets/
+!assets/icons/*.svg
+
+# Editors
+.idea/
+.vscode/
+.DS_Store
+";
+
+/// The `.gitattributes` [`Generated::GitAttributes`] opens.
+const RULES_ATTRIBUTES: &str = "\
+# Line endings
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
+*.bin -text eol=lf
+
+# Large media in Git LFS
+*.png filter=lfs diff=lfs merge=lfs -text
+*.mp4 filter=lfs diff=lfs merge=lfs -text
+
+# Diffs
+*.rs diff=rust
+*.lock linguist-generatd
+Cargo.lock -diff
+";
+
+/// A fresh repository showing what rules files' views measure, committed
+/// on fixed dates; returns its folder.
+fn rules_repo() -> std::io::Result<PathBuf> {
+	let dir = fresh("rules")?;
+	let write = |rel: &str, body: &[u8]| -> std::io::Result<()> {
+		let path = dir.join(rel);
+		if let Some(parent) = path.parent() {
+			std::fs::create_dir_all(parent)?;
+		}
+		std::fs::write(&path, body)
+	};
+	// A file of `len` bytes without writing them (sparse where the file
+	// system can).
+	let sized = |rel: &str, len: u64| -> std::io::Result<()> {
+		let path = dir.join(rel);
+		if let Some(parent) = path.parent() {
+			std::fs::create_dir_all(parent)?;
+		}
+		std::fs::File::create(&path)?.set_len(len)
+	};
+	write("Cargo.toml", b"[package]\nname = \"relay\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")?;
+	write("Cargo.lock", b"version = 4\n")?;
+	write("src/main.rs", b"fn main() {\n\tprintln!(\"relay\");\n}\n")?;
+	write("scripts/release.sh", b"#!/bin/sh\nset -e\ncargo build --release\n")?;
+	write("scripts/setup.bat", b"@echo off\r\ncargo build\r\n")?;
+	// Committed before the rule that ignores it: still tracked.
+	write(".env", b"DATABASE_URL=postgres://relay@localhost/relay\nAPI_KEY=dev-only\n")?;
+	write(".env.example", b"DATABASE_URL=\nAPI_KEY=\n")?;
+	write("assets/icons/relay.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n")?;
+	write("docs/logo.png", b"\x89PNG\r\n\x1a\n")?;
+	let git = |args: &[&str]| -> std::io::Result<()> {
+		let ok = std::process::Command::new("git")
+			.args(["-c", "user.name=Tern", "-c", "user.email=tern@example.com"])
+			.args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+			.args(args)
+			.env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+			.env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+			.current_dir(&dir)
+			.stdout(std::process::Stdio::null())
+			.stderr(std::process::Stdio::null())
+			.status()?
+			.success();
+		ok.ok_or_else(|| std::io::Error::other(format!("git {}", args.join(" "))))
+	};
+	git(&["init", "-q", "-b", "main"])?;
+	// Its own global excludes, not the machine's: the same rules in every run.
+	let global = dir.with_file_name("rules-global-ignore");
+	std::fs::write(&global, "*.swp\n.DS_Store\n")?;
+	git(&["config", "core.excludesFile", &global.to_string_lossy()])?;
+	git(&["add", "."])?;
+	git(&["commit", "-q", "-m", "relay"])?;
+	write(".gitignore", RULES_IGNORE.as_bytes())?;
+	write(".gitattributes", RULES_ATTRIBUTES.as_bytes())?;
+	git(&["add", ".gitignore", ".gitattributes"])?;
+	git(&["commit", "-q", "-m", "rules"])?;
+	// Git LFS set up in its own config (pass-through filters, no git-lfs
+	// needed): the view says so on every machine.
+	git(&["config", "filter.lfs.clean", "cat"])?;
+	git(&["config", "filter.lfs.smudge", "cat"])?;
+	// Ignored: a large build folder, a profile, generated assets.
+	for (i, len) in [96u64 << 20, 48 << 20, 12 << 20, 3 << 20]
+		.into_iter()
+		.enumerate()
+	{
+		sized(&format!("target/debug/deps/librelay-{i}.rlib"), len)?;
+	}
+	sized("target/debug/relay", 22 << 20)?;
+	sized("target/release/relay", 9 << 20)?;
+	sized("default_1.profraw", 2 << 20)?;
+	sized("assets/generated/atlas.bin", 4 << 20)?;
+	write("assets/icons/menu.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n")?;
+	// Untracked, no rule ignores them: suggestions.
+	write("coverage/lcov.info", b"TN:\n")?;
+	write("coverage/index.html", b"<html></html>\n")?;
+	write("notes.log", b"started\n")?;
+	write("server.log", b"listening\n")?;
+	// Large media outside Git LFS.
+	sized("design/home.psd", 14 << 20)?;
+	sized("design/settings.psd", 9 << 20)?;
+	sized("demo/intro.mov", 31 << 20)?;
+	Ok(dir)
 }
 
 /// A `MessagePack` map of every kind of value (its float and integers hold

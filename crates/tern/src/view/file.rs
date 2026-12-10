@@ -74,6 +74,7 @@ mod disk;
 mod editor_host;
 mod events;
 mod fetch;
+mod gitfiles;
 mod handles;
 mod info;
 mod loading;
@@ -96,6 +97,7 @@ mod web;
 
 use actions::*;
 pub use actions::{action, command, has_changes, toggle_wrap, wraps};
+pub(crate) use bind::shown_kind;
 pub use bind::sync;
 pub(super) use close::loses_text;
 use close::*;
@@ -117,6 +119,7 @@ use fetch::*;
 pub(crate) use fetch::{cancel_fetches, fetch_asset, fetch_media, stream_copy};
 pub(super) use fetch::{end_search, fetch_peek, read_profile, search};
 pub use fetch::{fetch_bytes, fetched_bytes, fetched_bytes_under, stat};
+pub(super) use gitfiles::{parse_runs, set_synthetic_runs};
 use handles::*;
 pub use handles::{
 	change_document, close_document, document, document_save_state, open_document, replace_document,
@@ -225,6 +228,8 @@ pub struct Files {
 	runs:         Vec<data::Run>,
 	/// Files opened beside a data view, waiting to reveal a key.
 	reveals:      Vec<data::Reveal>,
+	/// Rules files' censuses and workflows' runs under way.
+	probes:       gitfiles::GitFiles,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

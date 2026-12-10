@@ -69,6 +69,11 @@ pub enum Kind {
 	/// A task runner file (`justfile`, `.justfile`, `*.just`): its recipes,
 	/// runnable from the list, or its source.
 	Tasks,
+	/// A pattern rules file: ignore files (`.gitignore`, `.git/info/exclude`,
+	/// `.dockerignore`, `.npmignore`, …) and attributes files
+	/// (`.gitattributes`, `.git/info/attributes`): its rules with what each
+	/// matches, or its source.
+	Rules,
 }
 
 /// How a file block shows its file.
@@ -119,6 +124,9 @@ pub enum Mode {
 	/// A lockfile's packages: what changed since `HEAD`, why each is there,
 	/// the ones locked at several versions.
 	Packages,
+	/// An ignore or attributes file's rules: what each matches, why a path
+	/// is ignored, which attributes it gets.
+	Rules,
 }
 
 impl Mode {
@@ -145,6 +153,7 @@ impl Mode {
 			Self::Outline => "outline",
 			Self::Form => "form",
 			Self::Packages => "packages",
+			Self::Rules => "rules",
 		}
 	}
 
@@ -171,6 +180,7 @@ impl Mode {
 			"outline" => Self::Outline,
 			"form" => Self::Form,
 			"packages" => Self::Packages,
+			"rules" => Self::Rules,
 			_ => return None,
 		})
 	}
@@ -321,6 +331,18 @@ const DATA_NAMES: &[&str] = &[
 	".swcrc",
 	".env",
 ];
+/// Ignore and attributes files the rules view reads (lowercased).
+const RULES_NAMES: &[&str] = &[
+	".gitignore",
+	".gitattributes",
+	".ignore",
+	".rgignore",
+	".dockerignore",
+	".npmignore",
+	".prettierignore",
+	".eslintignore",
+	".vscodeignore",
+];
 /// Task runner files the recipe list reads (lowercased).
 const TASKS_NAMES: &[&str] = &["justfile", ".justfile"];
 /// Package manifests the form reads (lowercased).
@@ -435,8 +457,28 @@ impl Kind {
 	fn by_name(path: &Path) -> Option<Self> {
 		let name = path.file_name()?.to_str()?.to_ascii_lowercase();
 		let name = name.as_str();
-		if MANIFEST_NAMES.contains(&name) {
+		let parent = |depth: usize| {
+			path
+				.ancestors()
+				.nth(depth)
+				.and_then(Path::file_name)
+				.and_then(|n| n.to_str())
+				.map(str::to_ascii_lowercase)
+		};
+		if MANIFEST_NAMES.contains(&name)
+			|| (Path::new(name)
+				.extension()
+				.is_some_and(|e| e == "yml" || e == "yaml")
+				&& parent(1).as_deref() == Some("workflows")
+				&& parent(2).as_deref() == Some(".github"))
+		{
 			Some(Self::Manifest)
+		} else if RULES_NAMES.contains(&name)
+			|| (matches!(name, "exclude" | "attributes")
+				&& parent(1).as_deref() == Some("info")
+				&& parent(2).as_deref() == Some(".git"))
+		{
+			Some(Self::Rules)
 		} else if LOCKFILE_NAMES.contains(&name) {
 			Some(Self::Lockfile)
 		} else if TASKS_NAMES.contains(&name) {
@@ -476,6 +518,7 @@ impl Kind {
 			Self::Lockfile => &[Mode::Packages, Mode::Source, Mode::Hex],
 			Self::BinaryData => &[Mode::Outline, Mode::Hex],
 			Self::Tasks => &[Mode::Form, Mode::Source, Mode::Hex],
+			Self::Rules => &[Mode::Rules, Mode::Source, Mode::Hex],
 		}
 	}
 
@@ -498,6 +541,7 @@ impl Kind {
 				| Self::Manifest
 				| Self::Lockfile
 				| Self::Tasks
+				| Self::Rules
 		)
 	}
 
@@ -526,6 +570,7 @@ impl Kind {
 			Self::Lockfile => stencil_i18n::tr!("kind.lockfile"),
 			Self::BinaryData => stencil_i18n::tr!("kind.binary_data"),
 			Self::Tasks => stencil_i18n::tr!("kind.tasks"),
+			Self::Rules => stencil_i18n::tr!("kind.rules"),
 		}
 	}
 
@@ -546,6 +591,7 @@ impl Kind {
 			Self::Manifest => Icon::Box,
 			Self::Lockfile => Icon::Lock,
 			Self::Tasks => Icon::Terminal,
+			Self::Rules => Icon::Funnel,
 			Self::Audio | Self::Video | Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}
@@ -797,6 +843,36 @@ mod tests {
 		assert_eq!(Mode::Font.name(), "font");
 		assert_eq!(Mode::parse("font"), Some(Mode::Font));
 		assert!(EXT_TABLE.iter().any(|e| e.kind == Kind::Font));
+	}
+
+	#[test]
+	fn git_rule_files_and_workflows_by_path() {
+		let guess = |name: &str| Kind::guess(Path::new(name));
+		// Workflows are manifests only under `.github/workflows`.
+		assert_eq!(guess(".github/workflows/ci.yml"), Kind::Manifest);
+		assert_eq!(guess("repo/.github/workflows/Release.YAML"), Kind::Manifest);
+		assert_eq!(guess("workflows/ci.yml"), Kind::Data);
+		assert_eq!(guess(".github/ci.yml"), Kind::Data);
+		assert_eq!(guess(".github/workflows/notes.md"), Kind::Markdown);
+		// Other GitHub YAML is plain data (its schema comes from the catalog).
+		assert_eq!(guess(".github/dependabot.yml"), Kind::Data);
+		assert_eq!(guess("action.yml"), Kind::Data);
+		// Ignore and attributes files, by whole name or git's own paths.
+		for name in [
+			".gitignore",
+			"crates/tern/.gitignore",
+			".dockerignore",
+			".gitattributes",
+			".git/info/exclude",
+			"repo/.git/info/attributes",
+		] {
+			assert_eq!(guess(name), Kind::Rules, "{name}");
+		}
+		assert_ne!(guess("info/exclude"), Kind::Rules);
+		assert_ne!(guess(".git/exclude"), Kind::Rules);
+		assert!(Kind::Rules.is_text());
+		assert_eq!(Kind::Rules.default_mode(false), Mode::Rules);
+		assert_eq!(Mode::parse(Mode::Rules.name()), Some(Mode::Rules));
 	}
 
 	#[test]

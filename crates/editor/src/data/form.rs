@@ -20,7 +20,7 @@
 
 mod job;
 pub(super) mod model;
-mod view;
+pub(super) mod view;
 
 use std::{
 	path::{Path, PathBuf},
@@ -898,7 +898,7 @@ fn with<A: EditorHost, R>(
 
 /// Applies the splices `f` computes on block `id`'s tree as one undoable
 /// edit; false when nothing changed or the edit was refused.
-fn commit<A: EditorHost>(
+pub(super) fn commit<A: EditorHost>(
 	app: &mut A,
 	id: u64,
 	f: impl FnOnce(&Tree, &str) -> Result<Vec<Splice>, EditError>,

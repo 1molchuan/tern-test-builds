@@ -657,7 +657,7 @@ fn show_row(
 	let (dir, name) = path
 		.rsplit_once('/')
 		.map_or_else(|| (String::new(), path.clone()), |(d, n)| (format!("{d}/"), n.to_owned()));
-	let kind = Kind::guess(&file.path);
+	let kind = file::shown_kind(&app.session.settings, Kind::guess(&file.path));
 	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;
 	let mode = kind.default_mode(rendered);
@@ -978,7 +978,8 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		| Kind::Data
 		| Kind::Manifest
 		| Kind::Lockfile
-		| Kind::Tasks => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
+		| Kind::Tasks
+		| Kind::Rules => file::fetch_peek(app, n, file, 0..TEXT_BYTES),
 	}
 }
 
@@ -1072,6 +1073,7 @@ pub fn failed(app: &mut Tern, n: u64, failure: Failure) {
 
 /// The file turned out to be `kind` (its bytes say): the view follows.
 fn set_kind(app: &mut Tern, kind: Kind) {
+	let kind = file::shown_kind(&app.session.settings, kind);
 	let rendered = app.session.settings.files.markdown_rendered;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {

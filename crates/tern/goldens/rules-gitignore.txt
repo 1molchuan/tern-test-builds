@@ -1,0 +1,10 @@
+# A .gitignore in its rules view: sections from comments, what each rule
+# matches in the worktree (the large build folder), the tracked .env an ignore
+# rule can't reach, the icons re-include its ignored parent defeats, and
+# suggestions from untracked files no rule ignores.
+size 1280 800
+ready
+file fixture gitignore tab
+file wait
+wait 300
+shot rules-gitignore

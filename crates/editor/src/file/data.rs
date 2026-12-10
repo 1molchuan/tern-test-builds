@@ -8,7 +8,7 @@ use stencil_data::{Format, Seg, Tree};
 use stencil_textbuf::{Selection, Selections};
 
 use super::*;
-use crate::data::{DataView, Net, ScriptState, Show};
+use crate::data::{DataView, Feed, Net, ScriptState, Show};
 
 /// Source files larger than this (bytes) keep their crumbs to the file
 /// name: following the caret would parse them on the UI thread.
@@ -22,6 +22,9 @@ pub(super) struct DataState {
 	/// The package scripts' runs, by name ([`FileView::set_script`]):
 	/// replayed to a data view mounted later.
 	script:          Vec<(String, ScriptState)>,
+	/// The latest of each kind of [`Feed`] the host pushed
+	/// ([`FileView::feed`]): replayed to a data view mounted later.
+	feeds:           [Option<Feed>; FEEDS],
 	/// A place in the text Source opens at next ([`source_at`]), instead of
 	/// the data view's selection.
 	pub(super) jump: Option<usize>,
@@ -61,6 +64,7 @@ impl DataState {
 		Self {
 			net: Net::default(),
 			script: Vec::new(),
+			feeds: Default::default(),
 			jump: None,
 			keys,
 			shown: Vec::new(),
@@ -72,9 +76,22 @@ impl DataState {
 	}
 }
 
+/// How many kinds of [`Feed`] a block keeps.
+const FEEDS: usize = 4;
+
+/// Where a block keeps the latest `feed` of its kind.
+const fn feed_slot(feed: &Feed) -> usize {
+	match feed {
+		Feed::Rules(_) => 0,
+		Feed::Verdict(_) => 1,
+		Feed::Runs(_) => 2,
+		Feed::Tags(_) => 3,
+	}
+}
+
 /// Whether `mode` is one the data views show.
 pub(super) const fn data_mode(mode: Mode) -> bool {
-	matches!(mode, Mode::Outline | Mode::Form | Mode::Packages)
+	matches!(mode, Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules)
 }
 
 /// Whether `kind` is structured data (its Source has key crumbs and a
@@ -116,15 +133,29 @@ impl FileView {
 		}
 	}
 
+	/// Pushes what the host measured or fetched for the file (a rules
+	/// census, a checked path's verdict, a workflow's runs, an action's
+	/// tags) to its data view, kept for a view mounted later.
+	pub fn feed<A: EditorHost>(&mut self, ui: &mut Ui<A>, feed: Feed) {
+		let slot = feed_slot(&feed);
+		if let Some(data) = self.views.data.as_mut() {
+			data.feed(ui, feed.clone());
+		}
+		self.data.feeds[slot] = Some(feed);
+	}
+
 	/// Mounts the data views into the body unless they are there, with the
 	/// scripts' runs the host pushed so far.
 	pub(super) fn ensure_data<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DataView {
 		let (body, id, waker) = (self.frame.body, self.id, &self.waker);
-		let script = &self.data.script;
+		let (script, feeds) = (&self.data.script, &self.data.feeds);
 		self.views.data.get_or_insert_with(|| {
 			let mut data = DataView::mount(ui, body, id, waker);
 			for (name, state) in script {
 				data.set_script(ui, name, *state);
+			}
+			for feed in feeds.iter().flatten() {
+				data.feed(ui, feed.clone());
 			}
 			data
 		})
@@ -190,6 +221,7 @@ impl FileView {
 			ui.remove(data.root());
 		}
 		self.data.script.clear();
+		self.data.feeds = Default::default();
 		self.data.jump = None;
 		self.data.follow = None;
 		self.data.path.clear();
@@ -376,8 +408,15 @@ impl FileView {
 			return;
 		};
 		if data_mode(self.mode) {
-			// A justfile's recipes have no key tree to walk.
+			// A rules file's lines and a justfile's recipes have no key
+			// tree to walk: a crumb goes back to the selection.
 			if !data_kind(self.kind) {
+				if let Some(data) = self.views.data.as_mut() {
+					if let Some(at) = data.offset() {
+						data.reveal(ui, at);
+					}
+					data.focus(ui);
+				}
 				return;
 			}
 			let n = self.data.shown.len();

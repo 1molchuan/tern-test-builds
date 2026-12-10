@@ -336,7 +336,7 @@ pub(super) fn act_on<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 						_ => o.begin(ui, Target::Value(tree.path(node)), None),
 					},
 					Kind::GridRow { item, .. } => {
-						o.begin(ui, Target::Cell { item: tree.path(item), column: 0 }, None)
+						o.begin(ui, Target::Cell { item: tree.path(item), column: 0 }, None);
 					},
 					Kind::GridAdd { list } if editable => {
 						let (steps, select, then) = new_record(tree, list);

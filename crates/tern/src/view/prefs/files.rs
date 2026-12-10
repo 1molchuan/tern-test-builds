@@ -141,6 +141,14 @@ fn reading(app: &mut Tern) {
 	switch(
 		app,
 		sec,
+		&stencil_i18n::tr!("prefs.files.structured"),
+		&stencil_i18n::tr!("prefs.files.structured_hint"),
+		|s| s.files.structured,
+		|s, v| s.files.structured = v,
+	);
+	switch(
+		app,
+		sec,
 		&stencil_i18n::tr!("prefs.files.online"),
 		&stencil_i18n::tr!("prefs.files.online_hint"),
 		|s| s.files.online,

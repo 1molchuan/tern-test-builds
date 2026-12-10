@@ -15,6 +15,8 @@ pub mod form;
 pub mod just;
 pub mod lock;
 pub mod outline;
+pub mod rules;
+pub mod workflow;
 
 use std::{
 	path::{Path, PathBuf},
@@ -68,6 +70,20 @@ pub enum ScriptState {
 	},
 }
 
+/// What the host measured or fetched for a file, pushed to its view
+/// ([`crate::FileView::feed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Feed {
+	/// A rules file's census.
+	Rules(stencil_data::rules::Facts),
+	/// The answer to a rules view's "check a path".
+	Verdict(stencil_data::rules::Verdict),
+	/// A workflow's latest runs.
+	Runs(stencil_data::workflow::Runs),
+	/// An action repository's tags.
+	Tags(stencil_data::workflow::Tags),
+}
+
 /// What [`DataView::show`] shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Show<'a> {
@@ -108,42 +124,61 @@ impl Parsed {
 
 /// The data views of one file block (see the module docs).
 pub struct DataView {
-	id:        u64,
-	root:      El,
-	waker:     Wake,
+	id:            u64,
+	root:          El,
+	waker:         Wake,
 	/// The file's path and its format.
-	path:      String,
-	format:    Option<Format>,
+	path:          String,
+	format:        Option<Format>,
 	/// The mode shown.
-	mode:      Option<Mode>,
+	mode:          Option<Mode>,
 	/// What may be fetched.
-	net:       Net,
+	net:           Net,
 	/// The parse of the current version (or the newest one finished).
-	parsed:    Option<Parsed>,
+	parsed:        Option<Parsed>,
 	/// The last parse without errors.
-	good:      Option<Parsed>,
+	good:          Option<Parsed>,
 	/// An off-thread parse and the version it reads.
-	parsing:   Option<(u64, Receiver<Parsed>)>,
+	parsing:       Option<(u64, Receiver<Parsed>)>,
 	/// The document version last shown, and whether it is read-only.
-	version:   Option<u64>,
-	read_only: bool,
+	version:       Option<u64>,
+	read_only:     bool,
 	/// The version, mode and read-only state last shown ([`Self::show`]
 	/// returns at once while they hold).
-	last:      Option<(u64, Mode, bool)>,
+	last:          Option<(u64, Mode, bool)>,
 	/// The bytes decoded (binary files), by identity.
-	bytes:     Option<Arc<[u8]>>,
+	bytes:         Option<Arc<[u8]>>,
 	/// The lockfile version last given to the explorer.
-	lock_seen: Option<u64>,
+	lock_seen:     Option<u64>,
 	/// The tree last given to the form.
-	form_seen: Option<u64>,
+	form_seen:     Option<u64>,
 	/// The justfile version last given to the recipe list.
-	just_seen: Option<u64>,
+	just_seen:     Option<u64>,
 	/// Script states, replayed into a form mounted later.
-	scripts:   Vec<(String, ScriptState)>,
-	outline:   Option<outline::OutlineView>,
-	form:      Option<form::FormView>,
-	lock:      Option<lock::LockView>,
-	just:      Option<just::JustView>,
+	scripts:       Vec<(String, ScriptState)>,
+	outline:       Option<outline::OutlineView>,
+	form:          Option<form::FormView>,
+	lock:          Option<lock::LockView>,
+	just:          Option<just::JustView>,
+	rules:         Option<rules::RulesView>,
+	workflow:      Option<workflow::WorkflowView>,
+	/// The rules text version last given to the rules view.
+	rules_seen:    Option<u64>,
+	/// The tree last given to the workflow form.
+	workflow_seen: Option<u64>,
+	/// The latest feed of each kind, replayed into views mounted later.
+	feeds:         Vec<Feed>,
+}
+
+/// Which sub-view a mode shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sub {
+	Outline,
+	Form,
+	Lock,
+	Just,
+	Rules,
+	Workflow,
 }
 
 impl DataView {
@@ -175,6 +210,23 @@ impl DataView {
 			form: None,
 			lock: None,
 			just: None,
+			rules: None,
+			workflow: None,
+			rules_seen: None,
+			workflow_seen: None,
+			feeds: Vec::new(),
+		}
+	}
+
+	/// The sub-view the shown mode uses.
+	fn sub(&self) -> Sub {
+		match self.mode {
+			Some(Mode::Packages) => Sub::Lock,
+			Some(Mode::Rules) => Sub::Rules,
+			Some(Mode::Form) if is_just(&self.path) => Sub::Just,
+			Some(Mode::Form) if is_workflow(&self.path) => Sub::Workflow,
+			Some(Mode::Form) => Sub::Form,
+			_ => Sub::Outline,
 		}
 	}
 
@@ -198,6 +250,9 @@ impl DataView {
 			self.lock_seen = None;
 			self.form_seen = None;
 			self.just_seen = None;
+			self.rules_seen = None;
+			self.workflow_seen = None;
+			self.feeds.clear();
 		}
 		self.net = show.net.clone();
 		if self.mode != Some(show.mode) {
@@ -209,19 +264,19 @@ impl DataView {
 
 	/// Shows the sub-view of the mode, steps the others aside.
 	fn toggle<A: EditorHost>(&self, ui: &mut Ui<A>) {
-		let mode = self.mode;
-		if let Some(o) = &self.outline {
-			ui.toggle_class(o.root(), "ed-off", !matches!(mode, Some(Mode::Outline)));
-		}
-		let just = is_just(&self.path);
-		if let Some(f) = &self.form {
-			ui.toggle_class(f.root(), "ed-off", mode != Some(Mode::Form) || just);
-		}
-		if let Some(j) = &self.just {
-			ui.toggle_class(j.root(), "ed-off", mode != Some(Mode::Form) || !just);
-		}
-		if let Some(l) = &self.lock {
-			ui.toggle_class(l.root(), "ed-off", mode != Some(Mode::Packages));
+		let sub = self.sub();
+		let roots = [
+			(self.outline.as_ref().map(outline::OutlineView::root), Sub::Outline),
+			(self.form.as_ref().map(form::FormView::root), Sub::Form),
+			(self.lock.as_ref().map(lock::LockView::root), Sub::Lock),
+			(self.just.as_ref().map(just::JustView::root), Sub::Just),
+			(self.rules.as_ref().map(rules::RulesView::root), Sub::Rules),
+			(self.workflow.as_ref().map(workflow::WorkflowView::root), Sub::Workflow),
+		];
+		for (root, of) in roots {
+			if let Some(root) = root {
+				ui.toggle_class(root, "ed-off", of != sub);
+			}
 		}
 	}
 
@@ -250,6 +305,42 @@ impl DataView {
 						lock.show(ui, &text, doc.version, show);
 					}
 				}
+			},
+			Mode::Rules => {
+				if self.rules.is_none() {
+					let mut view = rules::RulesView::mount(ui, self.root, self.id, &self.waker);
+					for f in &self.feeds {
+						if matches!(f, Feed::Rules(_) | Feed::Verdict(_)) {
+							view.feed(ui, f);
+						}
+					}
+					self.rules = Some(view);
+					self.rules_seen = None;
+					self.toggle(ui);
+				}
+				if self.rules_seen != Some(doc.version) {
+					self.rules_seen = Some(doc.version);
+					let text = doc.text.text(0..doc.text.len());
+					if let Some(r) = &mut self.rules {
+						r.set_read_only(ui, self.read_only);
+						r.show(ui, &text, doc.version, show);
+					}
+				}
+			},
+			Mode::Form if is_workflow(&self.path) => {
+				self.ensure(doc);
+				if self.workflow.is_none() {
+					let mut view = workflow::WorkflowView::mount(ui, self.root, self.id, &self.waker);
+					for f in &self.feeds {
+						if matches!(f, Feed::Runs(_) | Feed::Tags(_)) {
+							view.feed(ui, f);
+						}
+					}
+					self.workflow = Some(view);
+					self.workflow_seen = None;
+					self.toggle(ui);
+				}
+				self.show_workflow(ui, show);
 			},
 			Mode::Form if is_just(&self.path) => {
 				if self.just.is_none() {
@@ -306,6 +397,18 @@ impl DataView {
 		}
 		self.form_seen = Some(p.version);
 		form.show(ui, &p.text, &p.tree, p.version, show);
+	}
+
+	/// Hands the workflow form the newest parse, once per version.
+	fn show_workflow<A: EditorHost>(&mut self, ui: &mut Ui<A>, show: &Show<'_>) {
+		let (Some(w), Some(p)) = (&mut self.workflow, &self.parsed) else {
+			return;
+		};
+		if self.workflow_seen == Some(p.version) {
+			return;
+		}
+		self.workflow_seen = Some(p.version);
+		w.show(ui, &p.text, &p.tree, p.version, show);
 	}
 
 	/// Mounts the outline when needed and shows the parse.
@@ -405,19 +508,14 @@ impl DataView {
 					self.parsing = None;
 					self.land(parsed);
 					changed = true;
-					match self.mode {
-						Some(Mode::Form) => {
-							if let Some(p) = &self.parsed
-								&& let Some(form) = &mut self.form
-							{
-								self.form_seen = Some(p.version);
-								let show =
-									Show { path: &self.path, mode: Mode::Form, head: None, net: &self.net };
-								form.show(ui, &p.text, &p.tree, p.version, &show);
-							}
-						},
-						Some(Mode::Packages) => {},
-						_ => self.show_outline(ui),
+					let path = self.path.clone();
+					let net = self.net.clone();
+					let show = Show { path: &path, mode: Mode::Form, head: None, net: &net };
+					match self.sub() {
+						Sub::Form => self.show_form(ui, &show),
+						Sub::Workflow => self.show_workflow(ui, &show),
+						Sub::Outline => self.show_outline(ui),
+						Sub::Lock | Sub::Just | Sub::Rules => {},
 					}
 				},
 				Err(TryRecvError::Disconnected) => self.parsing = None,
@@ -432,6 +530,9 @@ impl DataView {
 		}
 		if let Some(l) = &mut self.lock {
 			changed |= l.refresh(ui);
+		}
+		if let Some(w) = &mut self.workflow {
+			changed |= w.refresh(ui);
 		}
 		if let Some(j) = &mut self.just {
 			changed |= j.refresh(ui);
@@ -449,31 +550,21 @@ impl DataView {
 			&& self.form.as_ref().is_none_or(form::FormView::settled)
 			&& self.lock.as_ref().is_none_or(lock::LockView::settled)
 			&& self.just.as_ref().is_none_or(just::JustView::settled)
+			&& self
+				.workflow
+				.as_ref()
+				.is_none_or(workflow::WorkflowView::settled)
 	}
 
 	/// Gives the shown view the keyboard.
 	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
-		match self.mode {
-			Some(Mode::Form) if is_just(&self.path) => {
-				if let Some(j) = &self.just {
-					j.focus(ui);
-				}
-			},
-			Some(Mode::Form) => {
-				if let Some(f) = &self.form {
-					f.focus(ui);
-				}
-			},
-			Some(Mode::Packages) => {
-				if let Some(l) = &self.lock {
-					l.focus(ui);
-				}
-			},
-			_ => {
-				if let Some(o) = &self.outline {
-					o.focus(ui);
-				}
-			},
+		match self.sub() {
+			Sub::Just => self.just.iter().for_each(|j| j.focus(ui)),
+			Sub::Form => self.form.iter().for_each(|f| f.focus(ui)),
+			Sub::Lock => self.lock.iter().for_each(|l| l.focus(ui)),
+			Sub::Rules => self.rules.iter().for_each(|r| r.focus(ui)),
+			Sub::Workflow => self.workflow.iter().for_each(|w| w.focus(ui)),
+			Sub::Outline => self.outline.iter().for_each(|o| o.focus(ui)),
 		}
 	}
 
@@ -525,17 +616,20 @@ impl DataView {
 	/// The selection's key path (`server`, `port`): the toolbar's crumbs
 	/// after the file name. List items read `[i]`.
 	pub fn crumbs(&self) -> Vec<String> {
-		match self.mode {
-			Some(Mode::Packages) => self.lock.as_ref().map_or_default(lock::LockView::crumbs),
-			Some(Mode::Form) if is_just(&self.path) => {
-				self.just.as_ref().map_or_default(just::JustView::crumbs)
-			},
-			Some(Mode::Form) => self
+		match self.sub() {
+			Sub::Lock => self.lock.as_ref().map_or_default(lock::LockView::crumbs),
+			Sub::Just => self.just.as_ref().map_or_default(just::JustView::crumbs),
+			Sub::Rules => self.rules.as_ref().map_or_default(rules::RulesView::crumbs),
+			Sub::Workflow => self
+				.workflow
+				.as_ref()
+				.map_or_default(workflow::WorkflowView::crumbs),
+			Sub::Form => self
 				.form
 				.as_ref()
 				.and_then(form::FormView::selected)
 				.map_or_default(|p| p.iter().map(crumb).collect()),
-			_ => self
+			Sub::Outline => self
 				.outline
 				.as_ref()
 				.map_or_default(outline::OutlineView::crumbs),
@@ -544,29 +638,52 @@ impl DataView {
 
 	/// The selection's byte offset in the text (⌘E to Source lands there).
 	pub fn offset(&self) -> Option<usize> {
-		match self.mode {
-			Some(Mode::Form) if is_just(&self.path) => self.just.as_ref()?.offset(),
-			Some(Mode::Form) => {
+		match self.sub() {
+			Sub::Just => self.just.as_ref()?.offset(),
+			Sub::Rules => self.rules.as_ref()?.offset(),
+			Sub::Workflow => {
+				let id = self.workflow.as_ref()?.selected()?;
+				let p = self.parsed.as_ref()?;
+				let node = p.tree.get(id)?;
+				Some(
+					node
+						.key
+						.as_ref()
+						.filter(|k| !k.span.is_empty())
+						.map_or(node.span.start, |k| k.span.start),
+				)
+			},
+			Sub::Form => {
 				let path = self.form.as_ref()?.selected()?;
 				let p = self.parsed.as_ref()?;
 				let id = p.tree.find(&path)?;
 				let node = p.tree.node(id);
 				Some(node.key.as_ref().map_or(node.span.start, |k| k.span.start))
 			},
-			Some(Mode::Packages) => None,
-			_ => self.outline.as_ref()?.offset(),
+			Sub::Lock => None,
+			Sub::Outline => self.outline.as_ref()?.offset(),
 		}
 	}
 
 	/// Selects and scrolls to the entry at byte `offset` (⌘E from Source).
 	pub fn reveal<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: usize) {
-		match self.mode {
-			Some(Mode::Form) if is_just(&self.path) => {
+		match self.sub() {
+			Sub::Just => {
 				if let Some(j) = &mut self.just {
 					j.reveal(ui, offset);
 				}
 			},
-			Some(Mode::Form) => {
+			Sub::Rules => {
+				if let Some(r) = &mut self.rules {
+					r.reveal(ui, offset);
+				}
+			},
+			Sub::Workflow => {
+				if let (Some(p), Some(w)) = (&self.parsed, &mut self.workflow) {
+					w.select(ui, p.tree.at(offset));
+				}
+			},
+			Sub::Form => {
 				let Some(p) = &self.parsed else {
 					return;
 				};
@@ -575,8 +692,8 @@ impl DataView {
 					f.select(ui, &path);
 				}
 			},
-			Some(Mode::Packages) => {},
-			_ => {
+			Sub::Lock => {},
+			Sub::Outline => {
 				if let Some(o) = &mut self.outline {
 					o.reveal(ui, offset);
 				}
@@ -587,42 +704,73 @@ impl DataView {
 	/// Selects and scrolls to the entry at `path` (a crumb, a form's "More
 	/// fields" row opening the outline).
 	pub fn reveal_path<A: EditorHost>(&mut self, ui: &mut Ui<A>, path: &[Seg]) {
-		match self.mode {
-			Some(Mode::Form) if is_just(&self.path) => {},
-			Some(Mode::Form) => {
+		match self.sub() {
+			Sub::Form => {
 				if let Some(f) = &mut self.form {
 					f.select(ui, path);
 				}
 			},
-			Some(Mode::Packages) => {},
-			_ => {
+			Sub::Workflow => {
+				if let (Some(p), Some(w)) = (&self.parsed, &mut self.workflow)
+					&& let Some(id) = p.tree.find(path)
+				{
+					w.select(ui, id);
+				}
+			},
+			Sub::Outline => {
 				if let Some(o) = &mut self.outline {
 					o.reveal_path(ui, path);
 				}
 			},
+			Sub::Just | Sub::Lock | Sub::Rules => {},
 		}
 	}
 
 	/// Opens the shown view's filter (⌘F).
 	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
-		match self.mode {
-			Some(Mode::Packages) => {
+		match self.sub() {
+			Sub::Lock => {
 				if let Some(l) = &mut self.lock {
 					l.open_find(ui);
 				}
 			},
-			Some(Mode::Form) if is_just(&self.path) => {
+			Sub::Just => {
 				if let Some(j) = &mut self.just {
 					j.open_find(ui);
 				}
 			},
-			Some(Mode::Form) => {},
-			_ => {
+			Sub::Rules => {
+				if let Some(r) = &mut self.rules {
+					r.open_find(ui);
+				}
+			},
+			Sub::Form | Sub::Workflow => {},
+			Sub::Outline => {
 				if let Some(o) = &mut self.outline {
 					o.open_find(ui);
 				}
 			},
 		}
+	}
+
+	/// Applies what the host measured or fetched for this file (kept until
+	/// the view that shows it mounts).
+	pub fn feed<A: EditorHost>(&mut self, ui: &mut Ui<A>, feed: Feed) {
+		match &feed {
+			Feed::Rules(_) | Feed::Verdict(_) => {
+				if let Some(r) = &mut self.rules {
+					r.feed(ui, &feed);
+				}
+			},
+			Feed::Runs(_) | Feed::Tags(_) => {
+				if let Some(w) = &mut self.workflow {
+					w.feed(ui, &feed);
+				}
+			},
+		}
+		let kind = std::mem::discriminant(&feed);
+		self.feeds.retain(|f| std::mem::discriminant(f) != kind);
+		self.feeds.push(feed);
 	}
 
 	/// Shows script `name`'s run state on the form.
@@ -668,6 +816,29 @@ impl DataView {
 		self.lock.as_mut()
 	}
 
+	/// ⌘L in Rules mode: gives the rules view's "check a path" field the
+	/// keyboard; false when Rules mode isn't shown (the key keeps its usual
+	/// meaning).
+	pub fn focus_check<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+		match (self.sub(), &self.rules) {
+			(Sub::Rules, Some(r)) => {
+				r.focus_check(ui);
+				true
+			},
+			_ => false,
+		}
+	}
+
+	/// The rules view (ignore and attributes files), when mounted.
+	pub const fn rules_mut(&mut self) -> Option<&mut rules::RulesView> {
+		self.rules.as_mut()
+	}
+
+	/// The workflow form, when mounted.
+	pub const fn workflow_mut(&mut self) -> Option<&mut workflow::WorkflowView> {
+		self.workflow.as_mut()
+	}
+
 	/// A justfile's recipe list, when mounted.
 	pub const fn just_mut(&mut self) -> Option<&mut just::JustView> {
 		self.just.as_mut()
@@ -685,6 +856,25 @@ pub fn is_just(path: &str) -> bool {
 	lower == "justfile"
 		|| lower == ".justfile"
 		|| Path::new(&lower).extension().is_some_and(|e| e == "just")
+}
+
+/// Whether file `path` is a GitHub Actions workflow
+/// (`.github/workflows/*.yml`): its Form mode is the workflow form.
+pub fn is_workflow(path: &str) -> bool {
+	let p = Path::new(path);
+	let ext = p
+		.extension()
+		.and_then(|e| e.to_str())
+		.is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml"));
+	let dir = p.parent();
+	let workflows = dir
+		.and_then(Path::file_name)
+		.is_some_and(|n| n == "workflows");
+	let github = dir
+		.and_then(Path::parent)
+		.and_then(Path::file_name)
+		.is_some_and(|n| n == ".github");
+	ext && workflows && github
 }
 
 /// A crumb's label: a key, or `[i]` for a list item.

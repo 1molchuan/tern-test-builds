@@ -84,6 +84,7 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		| Kind::Manifest
 		| Kind::Lockfile
 		| Kind::Tasks
+		| Kind::Rules
 			if binary =>
 		{
 			Kind::Hex
@@ -95,7 +96,8 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		| Kind::Data
 		| Kind::Manifest
 		| Kind::Lockfile
-		| Kind::Tasks => guess,
+		| Kind::Tasks
+		| Kind::Rules => guess,
 		// BSON, MessagePack and CBOR have no magic number: their extension
 		// says what they are.
 		Kind::BinaryData => guess,
@@ -471,6 +473,8 @@ mod tests {
 		assert_eq!(sniff(Path::new("package.json"), b"{\0"), Kind::Hex);
 		assert_eq!(sniff(Path::new("yarn.lock"), b"\0\0"), Kind::Hex);
 		assert_eq!(sniff(Path::new("Justfile"), b"\0\0"), Kind::Hex);
+		assert_eq!(sniff(Path::new(".gitignore"), b"/target/\n"), Kind::Rules);
+		assert_eq!(sniff(Path::new(".gitattributes"), b"*.png\0"), Kind::Hex);
 		// BSON (a length-prefixed document) and MessagePack have no magic:
 		// their names say what they are.
 		let bson = b"\x16\0\0\0\x02hello\0\x06\0\0\0world\0\0";

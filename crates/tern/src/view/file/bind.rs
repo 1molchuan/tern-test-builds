@@ -300,6 +300,18 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 	files.close_unused();
 }
 
+/// How a file of `kind` shows: structured data as plain text when Settings ›
+/// Files & Editor › Open data files in structured views is off.
+pub const fn shown_kind(settings: &crate::settings::Settings, kind: Kind) -> Kind {
+	if !settings.files.structured
+		&& matches!(kind, Kind::Data | Kind::Manifest | Kind::Lockfile | Kind::Tasks | Kind::Rules)
+	{
+		Kind::Code
+	} else {
+		kind
+	}
+}
+
 /// Shows every bound block as its document's kind ([`Doc::kind`]): the one
 /// decision of what a file is, so every way of opening it (the palette, the
 /// Files pane, a split, a restore) lands in the same view, a block bound to
@@ -313,7 +325,7 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		let Some(kind) = doc_index
 			.get(&shown.doc)
 			.and_then(|&i| docs.get(i))
-			.map(|d| d.kind)
+			.map(|d| shown_kind(&session.settings, d.kind))
 		else {
 			continue;
 		};

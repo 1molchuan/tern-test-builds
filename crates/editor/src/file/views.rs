@@ -38,7 +38,7 @@ impl FileView {
 					pdf.open_find(ui);
 				}
 			},
-			Mode::Outline | Mode::Form | Mode::Packages => {
+			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => {
 				if let Some(data) = self.views.data.as_mut() {
 					data.open_find(ui);
 				}
@@ -281,7 +281,7 @@ impl FileView {
 				let name = self.shown_path();
 				self.ensure_archive(ui).show(ui, &bytes, &name);
 			},
-			Mode::Outline | Mode::Form | Mode::Packages => self.show_data(ui, doc),
+			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => self.show_data(ui, doc),
 			_ => {},
 		}
 		if let Some(compare) = self.views.compare.as_mut() {
@@ -535,7 +535,8 @@ impl FileView {
 			| Mode::Video
 			| Mode::Outline
 			| Mode::Form
-			| Mode::Packages => Shown::None,
+			| Mode::Packages
+			| Mode::Rules => Shown::None,
 		}
 	}
 
@@ -834,7 +835,7 @@ impl FileView {
 			Mode::Font => self.views.font.as_ref().map(FontView::root),
 			Mode::Audio => self.views.audio.as_ref().map(AudioView::root),
 			Mode::Video => self.views.video.as_ref().map(VideoView::root),
-			Mode::Outline | Mode::Form | Mode::Packages => {
+			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => {
 				self.views.data.as_ref().map(crate::data::DataView::root)
 			},
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
@@ -920,7 +921,7 @@ impl FileView {
 					video.focus(ui);
 				}
 			},
-			Mode::Outline | Mode::Form | Mode::Packages => {
+			Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules => {
 				if let Some(data) = self.views.data.as_ref() {
 					data.focus(ui);
 				}

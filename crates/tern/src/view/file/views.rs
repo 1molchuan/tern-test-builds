@@ -17,6 +17,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		app.render();
 		frames = true;
 	}
+	frames |= super::gitfiles::tick(app, visible);
 	frames |= crate::view::quicklook::tick(app, window);
 	frames |= crate::view::draft::tick(app, window);
 	frames |= crate::view::lightbox::tick(app);

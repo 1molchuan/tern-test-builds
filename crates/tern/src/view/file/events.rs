@@ -113,6 +113,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					| Kind::Manifest
 					| Kind::Lockfile
 					| Kind::Tasks
+					| Kind::Rules
 					| Kind::Unsupported
 			) {
 				d.kind

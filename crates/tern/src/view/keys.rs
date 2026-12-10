@@ -597,6 +597,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 						| Mode::Outline
 						| Mode::Form
 						| Mode::Packages
+						| Mode::Rules
 				)
 			)
 		},
