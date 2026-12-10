@@ -289,7 +289,7 @@
 	&:focus-visible {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
 	}
-	/* the selection plate takes the accent while the graph holds focus; the keyboard's ring is the
+	/* the neutral selection plate steps up to --row-cur while the graph holds focus; the keyboard's ring is the
 	   plate's own edge (the house recipe, as the Files tree) */
 	&:focus-within .kg-row.sel::before {
 		background: var(--row-cur);

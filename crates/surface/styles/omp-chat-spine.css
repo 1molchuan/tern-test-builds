@@ -2288,7 +2288,7 @@
 	content: none;
 }
 .sf-chat-spine .pk-g.on::before {
-	background: rgb(from var(--accent) r g b/35%);
+	background: var(--l4);
 }
 .sf-chat-spine .sf-picker.lay-tree .pk-label {
 	font-size: 13px;

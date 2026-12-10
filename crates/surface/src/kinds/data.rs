@@ -67,7 +67,8 @@
 //!   (`aria-selected`). `variant: "check"` (the default) adds a first
 //!   column `div.sf-tbl-c.c-check` of kit checkboxes (`span.cbx`) under a
 //!   tri-state header box that picks every enabled row or none;
-//!   `variant: "bar"` draws picks with the leading accent bar instead. While
+//!   `variant: "bar"` drops the column and marks picks by the row's
+//!   neutral plate alone. While
 //!   there are picks, `div.sf-tbl-bar` shows below the rows: the count,
 //!   the `hint`, the `bar` buttons (each an `action` with the picked ids as
 //!   `value`) and Clear (a `change` to none) ([`bar_handlers`]). Local picks

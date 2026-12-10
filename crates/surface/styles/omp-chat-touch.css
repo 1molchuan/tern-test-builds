@@ -425,7 +425,6 @@ html.tn-phone {
 	}
 	.sf-pl.cur .sf-pl-t {
 		background: rgb(from var(--accent) r g b / 45%);
-		box-shadow: inset 2px 0 0 var(--accent);
 	}
 	.sf-page-bar.sf-off {
 		display: none;

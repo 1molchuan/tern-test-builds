@@ -65,8 +65,9 @@
 //!
 //! **A11y:** `role=grid` (focusable, `aria-rowcount`/`aria-colcount`),
 //! `row`, `gridcell` (`aria-selected`), `columnheader` (`aria-sort`),
-//! `rowheader`; selection follows focus with an accent tint and the
-//! current cell's ring, gray when the grid is not focused.
+//! `rowheader`; selection follows focus on the neutral `--row-cur` plate
+//! (never an accent tint) with the current cell's ring, gray when the grid
+//! is not focused.
 //!
 //! **Styling** (`styles/grid.css`, classes `gr-*`): `--gr-bg` (opaque:
 //! the sticky parts cover the scrolled cells; default `--card`) and

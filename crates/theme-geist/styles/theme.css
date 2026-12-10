@@ -126,6 +126,7 @@
 	--row-hover: var(--l1);
 	--row-cur: light-dark(rgb(24 26 44/12%), rgb(255 255 255/13%));
 	--row-cur-idle: var(--l2);
+	--row-press: light-dark(rgb(24 26 44/17%), rgb(255 255 255/18%));
 	/* the selected row of a sidebar-like list: a lifted card; the ring lies inside so it reads over the dark card's own fill */
 	--sel-bg: light-dark(var(--card), rgb(255 255 255/7%));
 	--sel-shadow:

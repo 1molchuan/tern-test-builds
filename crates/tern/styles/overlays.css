@@ -1419,7 +1419,7 @@ html.tn-phone {
 		background: var(--row-cur);
 	}
 	.mi:active {
-		background: var(--row-press, rgb(from var(--accent) r g b/18%));
+		background: var(--row-press);
 	}
 	.mi .ico,
 	.mi-row .ico {

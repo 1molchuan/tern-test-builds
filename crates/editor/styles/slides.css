@@ -92,7 +92,7 @@
 			color 0s;
 	}
 	&.active {
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--row-cur);
 		color: var(--t1);
 	}
 	&:focus-visible {

@@ -4,8 +4,8 @@
    keeps focus; the body is the folder holding what the crumb names as a
    tree of 24px rows, 14px a level (crumbs.rs indents them inline: 8px
    plus 14px per level), a twisty on folders that turns as they open, the
-   Files pane's icons and the names, the selection in the accent tint with
-   its 2px bar as kit's .tree-row.on. Dim lines say loading, empty, an error
+   Files pane's icons and the names, the selection on the neutral plate
+   as kit's .tree-row.on (no accent tint, no bar). Dim lines say loading, empty, an error
    or no matches. It follows the font size (view/zoom.rs): crumbs.rs places
    it in window px over the zoom. */
 

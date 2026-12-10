@@ -242,7 +242,7 @@ html.tn-phone {
 			border-radius: 14px;
 			color: var(--t1);
 			&[aria-selected='true'] {
-				background-color: rgb(from var(--accent) r g b / 16%);
+				background-color: var(--row-cur);
 				&::before {
 					display: none;
 				}

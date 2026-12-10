@@ -2,16 +2,16 @@
 //! `tabs`.
 //!
 //! A `list` owns its `item` children. It draws the program's selection
-//! (accent tint + a 2px leading bar), a hover tint, the `empty` line when it
-//! has no items, and `<mark>` highlights of its `filter` query in the item
-//! labels (contiguous case-insensitive substring first, else the kit's fuzzy
-//! subsequence). `max` caps it to `{"lines":N}` rows (N × `--sf-row`, the
-//! row height `list.css` sets and a sheet may raise) or a fraction of the
-//! window, and it scrolls inside itself. Past [`NODE_ITEMS_MAX`] children,
-//! all of them items (or with `virtual:true`), the items are not mounted as
-//! nodes: rows are one line plus [`ROW_PAD`] tall, or as tall as the tallest
-//! row drawn when a stylesheet makes them taller, the item slot is an engine
-//! virtual container
+//! (the neutral `--row-cur` plate, no accent, no leading bar), a hover tint,
+//! the `empty` line when it has no items, and `<mark>` highlights of its
+//! `filter` query in the item labels (contiguous case-insensitive substring
+//! first, else the kit's fuzzy subsequence). `max` caps it to `{"lines":N}`
+//! rows (N × `--sf-row`, the row height `list.css` sets and a sheet may raise)
+//! or a fraction of the window, and it scrolls inside itself. Past
+//! [`NODE_ITEMS_MAX`] children, all of them items (or with `virtual:true`), the
+//! items are not mounted as nodes: rows are one line plus [`ROW_PAD`] tall, or
+//! as tall as the tallest row drawn when a stylesheet makes them taller, the
+//! item slot is an engine virtual container
 //! ([`stencil_ui::Ui::set_uniform_items`]) and the rows it wants are drawn
 //! from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click

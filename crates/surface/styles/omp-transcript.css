@@ -2681,7 +2681,7 @@
 }
 
 /* ---------- the rewind page (esc esc): omp's replayed transcript as a screen surface (`o` role omp.rewind),
-   read like the live one. The turn Enter continues from is `pick`: an accent bar down its blocks' left edge,
+   read like the live one. The turn Enter continues from is `pick`: its blocks on the neutral selection plate,
    one run across the gaps, under the omp.rewind.here caption the page scrolls to; what the rewind drops is
    `drop`, dimmed. At a fork the rest is a strip of branch columns, the current path first. */
 .sf-main[data-surface='omp.rewind'] {
@@ -2702,21 +2702,12 @@
 [data-mark='drop'] {
 	opacity: 0.32;
 }
+/* picked blocks sit on the neutral selection plate, spread past their edges without moving them
+   (far enough that a run of picks joins across the block gap) */
 [data-mark='pick'] {
-	position: relative;
-}
-[data-mark='pick']::after {
-	content: '';
-	position: absolute;
-	left: -14px;
-	top: 0;
-	bottom: 0;
-	width: 2px;
-	border-radius: 1px;
-	background: var(--accent);
-}
-[data-mark='pick'] + [data-mark='pick']::after {
-	top: calc(0px - var(--sf-block-gap));
+	border-radius: var(--row-r);
+	background: var(--row-cur-idle);
+	box-shadow: 0 0 0 calc(var(--sf-block-gap) / 2 + 1px) var(--row-cur-idle);
 }
 [data-role='omp.rewind.here'] {
 	margin-bottom: calc(6px - var(--sf-block-gap));
@@ -2755,11 +2746,8 @@
 }
 .sf-col[data-role='omp.rewind.branch'][data-tone='accent'] {
 	opacity: 1;
-	background: rgb(from var(--accent) r g b/3%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
-}
-[data-role='omp.rewind.branch'] [data-mark='pick']::after {
-	left: -10px;
+	background: var(--row-cur-idle);
+	box-shadow: inset 0 0 0 1px var(--l2);
 }
 [data-role='omp.rewind.branch.head'] {
 	font: 500 12px/1.4 var(--sans);

@@ -199,7 +199,7 @@
 		&[aria-selected='true']::before {
 			display: none;
 		}
-		/* the house selection plate: an accent tint, ink unchanged */
+		/* the house selection plate: neutral, ink unchanged */
 		&.on,
 		&.on:hover {
 			color: var(--t1);

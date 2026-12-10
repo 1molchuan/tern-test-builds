@@ -233,9 +233,9 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	}
 	&:active,
 	&[aria-selected='true']:active {
-		background: var(--row-press, rgb(from var(--accent) r g b/18%));
+		background: var(--row-press);
 	}
-	/* the house plate: accent while the list has the keys, gray otherwise */
+	/* the house plate: --row-cur while the list has the keys, --row-cur-idle otherwise */
 	&[aria-selected='true'] {
 		background: var(--row-cur-idle, var(--l2));
 		color: var(--t1);

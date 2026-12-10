@@ -5,8 +5,8 @@
    container of cells (.nb-cells), the right sheet (Contents, Properties,
    Variables, Help; resizable) and a state card while the file loads or fails.
    A cell is a grid: the prompt column (--nb-prompt, shared with the outputs'
-   Out[n]: column) and the content; selected cells take the accent tint with a
-   2px leading bar, the edited one a focus ring on its input. Outputs style
+   Out[n]: column) and the content; selected cells take the neutral plate
+   (--row-cur-idle, --row-cur for the active one), the edited one a focus ring on its input. Outputs style
    themselves (notebook-output.css). Documented literal colors: none.
    Sizes (view/zoom.rs): the toolbar, the sheet's content, the state card,
    the empty notebook, find and the inspection tip follow the font size
@@ -374,28 +374,15 @@
 	position: relative;
 	padding: 3px 0;
 	border-radius: 8px;
-	/* the selection moves with the keys: its plate and bar are there on the key, no fade */
+	/* the selection moves with the keys: its neutral plate is there on the key, no fade */
 	+ .nb-cell {
 		margin-top: 2px;
 	}
-	&::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		top: 4px;
-		bottom: 4px;
-		width: 2px;
-		border-radius: 2px;
-		background: transparent;
-	}
 	&.sel {
-		background: var(--l1);
-		&::before {
-			background: rgb(from var(--accent) r g b/50%);
-		}
+		background: var(--row-cur-idle);
 	}
-	&.active::before {
-		background: var(--accent);
+	&.active {
+		background: var(--row-cur);
 	}
 	.nb-scroll:not(:focus-within) & {
 		&.active::before {
@@ -1128,19 +1115,9 @@ pre.nb-raw {
 		font-weight: 500;
 	}
 	&.cur {
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/8%);
+		color: var(--t1);
+		background: var(--row-cur);
 		transition: none;
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 5px;
-			bottom: 5px;
-			width: 2px;
-			border-radius: 2px;
-			background: var(--accent);
-		}
 	}
 }
 .nb-toc-caret {

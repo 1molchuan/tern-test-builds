@@ -936,11 +936,11 @@ html .tn-stage > .pf.sheet {
 			color: var(--accent-ink);
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b/7%);
+			background: var(--row-cur);
 			.at {
 				padding: 3px 6px;
 				border-radius: 999px;
-				background: rgb(from var(--accent) r g b/12%);
+				background: var(--l2);
 			}
 		}
 	}

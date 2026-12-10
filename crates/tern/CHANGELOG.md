@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Selected rows in lists, tables, trees, menus and pickers show a quiet gray highlight instead of a tinted row with a colored bar
 - Typed `claude`, `codex`, `copilot` and `agy` commands carry the session to resume, continue or fork and a first prompt, model and extra directories into the chat
 - PiP cards turn to face their pane again and lean toward the pointer when you hover them, their text as sharp as a flat card's
 

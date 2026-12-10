@@ -193,10 +193,8 @@ html.tn-phone {
 			gap: 1px;
 		}
 		&.on {
-			background-color: rgb(from var(--accent) r g b/12%);
-			box-shadow:
-				inset 3px 0 0 var(--accent),
-				inset 0 -1px 0 var(--l1);
+			background-color: var(--row-cur);
+			box-shadow: inset 0 -1px 0 var(--l1);
 		}
 		&.pr-drag {
 			transition: none;

@@ -1,5 +1,5 @@
 /* Tern Surface Protocol lists (stencil-surface kinds/list.rs): list, item,
-   tabs. Selection = accent tint + 2px leading bar; hover = --l1; filter
+   tabs. Selection = the neutral plate (--row-cur), no leading bar; hover = --l1; filter
    hits are mark.sf-mark (tinted in surface.css, never bolded). Rows are the
    terminal mono face, --sf-row tall: one line (--sf-lh) + 6px, which a sheet
    may raise; `max {lines:N}` caps the list at N of them (list.rs). A virtual
@@ -60,7 +60,6 @@
 .sf-item.sel,
 .sf-list .sf-item.sel:hover {
 	background-color: var(--sf-sel, var(--row-cur));
-	box-shadow: inset 2px 0 0 var(--accent);
 }
 .sf-item.off {
 	color: var(--t4);
@@ -175,8 +174,8 @@
 .sf-item.sel mark.sf-mark {
 	background: light-dark(rgb(from var(--accent) r g b/20%), rgb(from var(--accent) r g b/28%));
 }
-/* in overlays the selection is the palette's (kit ⌘K, pickers): a neutral
-   fill and the brand-gradient edge, so color stays with the content */
+/* in overlays the selection is the palette's (kit ⌘K, pickers): the neutral
+   plate alone, so color stays with the content */
 .sf-ov-card .sf-list .sf-item {
 	position: relative;
 }
@@ -187,17 +186,6 @@
 .sf-ov-card .sf-list .sf-item.sel:hover {
 	background-color: var(--row-cur);
 	box-shadow: none;
-}
-.sf-ov-card .sf-list .sf-item.sel::after {
-	content: '';
-	position: absolute;
-	left: 0;
-	top: 25%;
-	bottom: 25%;
-	width: 2px;
-	border-radius: 2px;
-	background: var(--accent-fill);
-	pointer-events: none;
 }
 
 /* ---------- tabs: accent underline on the active tab over a hairline */

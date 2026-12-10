@@ -1007,7 +1007,7 @@ The common props work too: `title`, `aria` (the combobox's name), `key`,
 | `variant` | Trigger | Menu | Use |
 | --- | --- | --- | --- |
 | `field` | Kit's `.sel-btn`: `--card` (dark `--raise`) with an `--l2` hairline ring; hover rings `--l3`; open, a 55% accent ring and a 3px accent halo | Glass `.pop.sel-menu`: an accent check before the current option, muted details | Forms, settings, dialogs |
-| `quiet` | No fill, no ring, the value at weight 500 after a `--t3` label; hover `--l1`, open and pressed `--l2` | The current option in `--accent-ink` on a 10% accent tint, no check column | Panel heads, bars, toolbars |
+| `quiet` | No fill, no ring, the value at weight 500 after a `--t3` label; hover `--l1`, open and pressed `--l2` | The current option in `--t1` at weight 550 on the neutral idle plate (`--row-cur-idle`), no check column | Panel heads, bars, toolbars |
 | either, `search = true` | Open: `field` turns into the search line inside its accent ring; `quiet` keeps its pill | `quiet`: the search line heads the menu on an `--l1` pill | More than a dozen options, or options from a search |
 
 The menu pops in with kit's `popIn` (.22s); a press scales the trigger to

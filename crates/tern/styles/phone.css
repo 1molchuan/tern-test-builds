@@ -1084,21 +1084,7 @@ html.tn-phone {
 			outline: none;
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
 		}
-		/* the bar on the leading edge: the tone of what needs you in a tab
-		   leading the list */
-		&.need::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 12px;
-			bottom: 12px;
-			width: 3px;
-			border-radius: 0 2px 2px 0;
-			background: var(--tc);
-		}
-		&.need {
-			background-color: color-mix(in srgb, var(--page), var(--tc) 10%);
-		}
+		/* a tab that needs you sits on the plain row: its tone is its icon's and chip's */
 		/* the card under the row's content, over its opaque ground */
 		&.on::before {
 			content: '';
@@ -1460,17 +1446,7 @@ html.tn-phone {
 		padding: 6px 16px 6px 20px;
 		text-align: left;
 		&.top {
-			background-color: rgb(from var(--accent) r g b / 8%);
-			&::before {
-				content: '';
-				position: absolute;
-				left: 0;
-				top: 10px;
-				bottom: 10px;
-				width: 3px;
-				border-radius: 0 2px 2px 0;
-				background: var(--accent);
-			}
+			background-color: var(--row-cur);
 		}
 		mark {
 			color: var(--accent-ink);
@@ -2521,7 +2497,7 @@ html.tn-phone {
 	.pw-row {
 		gap: 12px;
 		&.on {
-			background-color: rgb(from var(--accent) r g b / 10%);
+			background-color: var(--row-cur);
 		}
 	}
 	.pw-dk {

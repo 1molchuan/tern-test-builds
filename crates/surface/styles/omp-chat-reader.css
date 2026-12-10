@@ -1897,7 +1897,7 @@
 	color: var(--t3);
 	opacity: 1;
 }
-/* rows: an accent-tinted selection, no gradient edge; the current item an ok check */
+/* rows: the neutral selection plate, no edge bar; the current item an ok check */
 .sf-chat-reader .pk-rows {
 	margin: 0 10px;
 }

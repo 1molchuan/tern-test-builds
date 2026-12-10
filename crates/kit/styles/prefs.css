@@ -1040,7 +1040,7 @@
 	text-align: left;
 }
 .pf-menu .mi.sel {
-	background: rgb(from var(--accent) r g b/12%);
+	background: var(--row-cur);
 }
 .pf-check {
 	width: 16px;

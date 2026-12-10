@@ -330,8 +330,7 @@
 }
 .sf-row[data-role='omp.app.git.sechead.on'] {
 	color: var(--t1);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 2px 0 0 var(--accent);
+	background: var(--row-cur);
 }
 .sf-row[data-role^='omp.app.git.sechead'] :is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'] {
 	width: 22px;
@@ -444,8 +443,7 @@
 [data-role$='.on'][data-role^='omp.app.git.summary'],
 [data-role$='.on'][data-role^='omp.app.git.body'],
 [data-role$='.on'][data-role^='omp.app.git.field'] {
-	background: rgb(from var(--accent) r g b/6%);
-	box-shadow: inset 2px 0 0 var(--accent);
+	background: var(--row-cur);
 }
 /* live fields: the kit input with no chrome, in the composer's type */
 [data-role='omp.app.git.summary.on'] .sf-input,

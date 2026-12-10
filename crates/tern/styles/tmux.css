@@ -108,11 +108,11 @@
 			transform 0.1s var(--out);
 	}
 	&.on {
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/12%);
+		color: var(--t1);
+		background: var(--row-cur);
 	}
 	&.on:active {
-		background: rgb(from var(--accent) r g b/20%);
+		background: var(--row-press);
 	}
 	&:focus-visible {
 		outline: none;

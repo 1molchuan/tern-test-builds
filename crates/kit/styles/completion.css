@@ -8,7 +8,7 @@
 	border-radius: var(--row-r);
 	color: var(--t2);
 	cursor: default;
-	/* the one selection recipe: an inset plate, accent-tinted (the keys drive this list while it is open) */
+	/* the one selection recipe: an inset neutral plate, --row-cur (the keys drive this list while it is open) */
 	&[aria-selected='true'] {
 		background: var(--row-cur);
 		color: var(--t1);

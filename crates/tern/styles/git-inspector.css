@@ -1243,7 +1243,7 @@
 				background-color 0s,
 				background-image 0s;
 		}
-		/* the open file: the neutral current-row plate and a leading accent bar, on a layer of their
+		/* the open file: the neutral current-row plate, on a layer of its
 		   own so a selection that moves (j / k) changes on the frame instead of fading with the
 		   hover tint */
 		&.on {
@@ -1254,10 +1254,6 @@
 				z-index: -1;
 				border-radius: inherit;
 				background-color: var(--row-cur);
-				background-image: linear-gradient(var(--accent), var(--accent));
-				background-size: 2px 14px;
-				background-position: 0 50%;
-				background-repeat: no-repeat;
 			}
 			.ki-name {
 				color: var(--t1);

@@ -462,7 +462,7 @@ pub struct SelectView<'a, O> {
 	pub value:       Option<&'a str>,
 	/// Highlighted value.
 	pub active:      Option<&'a str>,
-	/// Quiet trigger and accent selection.
+	/// Quiet trigger; the current option on the neutral plate.
 	pub quiet:       bool,
 	/// Compact trigger.
 	pub small:       bool,

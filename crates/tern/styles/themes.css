@@ -19,6 +19,7 @@ html {
 /* ---------- tokens from the channels */
 html.tn-themed {
 	--row-cur: var(--tn-selection-face, var(--l2));
+	--row-press: color-mix(in oklab, var(--row-cur), var(--ink) 8%);
 
 	--page: var(--tn-page);
 	--panel: var(--tv-bg);
@@ -190,6 +191,7 @@ html.tn-themed {
    layout's own plate (the dock's) ahead of it */
 :where(html.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
 	--row-cur: light-dark(var(--l2), var(--l3));
+	--row-press: light-dark(var(--l3), var(--l4));
 }
 
 /* The brand gradient marks the brand things alone (the marks, the assistant's spine, the git

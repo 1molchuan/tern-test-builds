@@ -107,7 +107,7 @@
 			transition-duration: 0s;
 		}
 		&.sel {
-			background: rgb(from var(--accent) r g b / 10%);
+			background: var(--row-cur);
 		}
 	}
 	.sf-st-frames .sf-st-frame {

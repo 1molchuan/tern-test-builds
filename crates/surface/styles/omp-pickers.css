@@ -1041,11 +1041,8 @@
 .pk-scope.dis:hover .meta {
 	display: none;
 }
-.pk-sheet.f-scopes .pk-scope.on {
-	box-shadow: inset 0 0 0 1px var(--accent);
-}
 /* the rail (`scopeStyle: "rail"`): icons only, label and count as tooltip, kept on narrow sheets; the active scope is
-   the accent's tint with a bar on the sheet's edge, groups part by short hairlines */
+   the neutral plate (no accent, no edge bar), groups part by short hairlines */
 .sf-picker.sc-rail {
 	.pk-scopes {
 		width: 52px;
@@ -1085,17 +1082,7 @@
 			background: var(--row-cur);
 			box-shadow: none;
 			.ico {
-				color: var(--accent-ink);
-			}
-			&::before {
-				content: '';
-				position: absolute;
-				left: -9px;
-				top: 9px;
-				bottom: 9px;
-				width: 3px;
-				border-radius: 0 2px 2px 0;
-				background: var(--accent);
+				color: var(--t1);
 			}
 		}
 	}
@@ -1480,17 +1467,7 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	pointer-events: none;
 	background: var(--row-cur);
 }
-.pk-selbar::before {
-	content: '';
-	position: absolute;
-	left: 0;
-	top: 25%;
-	bottom: 25%;
-	width: 2px;
-	border-radius: 2px;
-	background: var(--accent-fill);
-}
-/* positioned so the rows paint over the sliding selection bar */
+/* positioned so the rows paint over the sliding selection plate */
 .pk-row {
 	position: relative;
 	display: flex;
@@ -2088,7 +2065,7 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 	background: var(--l2);
 }
 .pk-g.on::before {
-	background: rgb(from var(--accent) r g b/40%);
+	background: var(--l4);
 }
 .pk-chev {
 	flex: none;
@@ -2366,7 +2343,7 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 .sf-picker.sz-md.pv-below .pk-pv-slot .sf-kv.inline .sf-kv-sep {
 	color: var(--l4);
 }
-/* copy: blocks are borderless sections; the focused one takes the selection bar */
+/* copy: blocks are borderless sections; the focused one takes the selection plate */
 .pk-pv-slot [data-role^='omp.picker.block'] {
 	position: relative;
 	padding: 8px 10px;
@@ -2378,16 +2355,6 @@ html:not(.tn-phone) .pk-tabs.chips .pk-tab:has(> .ico) {
 }
 .pk-pv-slot [data-role='omp.picker.block.focused'] {
 	background: var(--l2);
-}
-.pk-pv-slot [data-role='omp.picker.block.focused']::before {
-	content: '';
-	position: absolute;
-	left: 0;
-	top: 8px;
-	bottom: 8px;
-	width: 2px;
-	border-radius: 2px;
-	background: var(--accent-fill);
 }
 /* rewind: the drop warning above the turn */
 .pk-pv-slot [data-role='omp.rewind.drop'] {

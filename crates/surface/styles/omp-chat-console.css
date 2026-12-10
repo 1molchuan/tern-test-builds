@@ -2699,7 +2699,7 @@
 	font-weight: 500;
 	color: var(--accent-ink);
 }
-/* lists: the selection is the user line's ❯ and accent strip between hairlines */
+/* lists: the selection is the user line's ❯ on the neutral plate between hairlines */
 .sf-chat-console
 	:is(
 		.sf-picker,
@@ -3324,7 +3324,7 @@
 	background: var(--l2);
 }
 .sf-chat-console .pk-g.on:last-child::after {
-	background: rgb(from var(--accent) r g b/40%);
+	background: var(--l4);
 }
 .sf-chat-console .pk-chev {
 	color: var(--t4);
@@ -4114,9 +4114,8 @@
 	color: var(--t1);
 }
 .sf-chat-console .sf-list[data-role='omp.plan.options'] .sf-item:first-child.sel {
-	background: rgb(from var(--accent) r g b/16%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/60%);
-	color: var(--accent-ink);
+	background: var(--row-cur);
+	color: var(--t1);
 }
 .sf-chat-console
 	:is(

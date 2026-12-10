@@ -130,8 +130,7 @@ html.tn-phone {
 			margin: 0 -10px;
 			padding: 4px 10px;
 			border-radius: 12px;
-			background: rgb(from var(--accent) r g b/6%);
-			box-shadow: 0 0 0 1.5px rgb(from var(--accent) r g b/55%);
+			background: var(--row-cur);
 		}
 		&.edit .nb-src {
 			background: var(--code-bg);

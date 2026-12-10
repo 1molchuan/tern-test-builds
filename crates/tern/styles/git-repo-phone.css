@@ -1522,8 +1522,7 @@ html.tn-phone {
 		color: var(--t1);
 		transition: background-color 0.3s spring(500ms, 0.15);
 		&.sel {
-			background-color: rgb(from var(--accent) r g b/16%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+			background-color: var(--row-cur);
 		}
 		&.cur .gp-ri {
 			color: var(--ok-ink);

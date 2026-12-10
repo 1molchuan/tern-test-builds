@@ -268,7 +268,7 @@
 }
 /* rows: a selectable table's rows tint on hover and press, landing and leaving with the pointer
    (no fade: one would trail the selection down the rows behind the arrow keys); the selected row
-   is the accent tint with a 2px leading bar (list.css .sf-item.sel); a disabled row dims */
+   is the neutral plate, no accent and no leading bar (list.css .sf-item.sel); a disabled row dims */
 /* a selectable table's rows are controls, as list items are: a double click activates the row
    instead of selecting a word (Copy row is on its menu) */
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row {
@@ -282,12 +282,11 @@
 	background-color: var(--l1);
 }
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):active {
-	background-color: var(--l2);
+	background-color: var(--row-press);
 }
 .sf-tbl-body > .sf-tbl-row.sel,
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row.sel:hover {
 	background-color: var(--sf-sel, var(--row-cur));
-	box-shadow: inset 2px 0 0 var(--accent);
 }
 .sf-tbl-row.dis {
 	color: var(--t4);
@@ -480,9 +479,9 @@
 	);
 }
 
-/* ---------- table picking (`multi`): rows are controls that tint on hover and press, picked rows wear the accent
-   tint; `variant: check` leads with a column of kit checkboxes (.cbx) under a tri-state header box, `variant: bar`
-   marks picks with the 2px leading accent bar (list.css .sf-item.sel). The selection bar sits under the rows while
+/* ---------- table picking (`multi`): rows are controls that tint on hover and press, picked rows wear the neutral
+   plate; `variant: check` leads with a column of kit checkboxes (.cbx) under a tri-state header box, `variant: bar`
+   drops the column and marks picks by the plate alone (list.css .sf-item.sel). The selection bar sits under the rows while
    any are picked */
 .sf-table.multi .sf-tbl-body > .sf-tbl-row {
 	user-select: none;
@@ -504,13 +503,7 @@
 	background-color: var(--sf-sel, var(--row-cur));
 }
 .sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):active {
-	background-color: light-dark(
-		rgb(from var(--accent) r g b/13%),
-		rgb(from var(--accent) r g b/20%)
-	);
-}
-.sf-table[data-variant='bar'] .sf-tbl-body > .sf-tbl-row.picked {
-	box-shadow: inset 2px 0 0 var(--accent);
+	background-color: var(--row-press);
 }
 /* the checkbox column: the box on the row's line, 7px in from the table's edge */
 .sf-tbl-h.c-check,

@@ -208,7 +208,7 @@ Most of a view is neutral. Color says one thing per use:
 
 | Tone | Means |
 | --- | --- |
-| `accent` | Selection, the primary action, focus, a link; work in progress (running, thinking) |
+| `accent` | The primary action, focus, a link; work in progress (running, thinking). Never a selected row: selection is the neutral plate |
 | `info` | A second in-progress state running beside the first (evaluating while others think); neutral news |
 | `pending` | Waiting on someone: queued, awaiting approval, not started |
 | `success` | Healthy, passed, done, added |
@@ -298,7 +298,8 @@ pickable rows of a native app:
 
 - `selectable` makes rows clickable: a click sends `select` with the row's id
   as `item`, a double click `activate`. You keep the selection: send it back as
-  `selected`, which draws the accent tint and leading bar. Move it from your
+  `selected`, which draws the neutral selection plate (never an accent tint or
+  a leading bar). Move it from your
   key handler (↑/↓, j/k) the same way.
 - A changed `selected` scrolls its row into view while the table is on
   screen. A table scrolled out of sight is left alone, so a selection set from

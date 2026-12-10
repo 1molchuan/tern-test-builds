@@ -90,14 +90,14 @@ Every glass surface needs a contrast variant. Kit routes Increase Contrast and s
 ```
 
 ## Selection row (menus, listbox, completion, pickers, trees, graph rows)
-One inset rounded plate everywhere; no leading 2px bar plus tint plus ring.
+One inset rounded neutral plate everywhere. Never an accent tint, never a leading bar (`inset 2px 0 0 var(--accent)`, an accent `::before` strip, an accent `border-left`), never an accent ring except the keyboard's `--row-focus`. Full-bleed rows (tables, grids, diff lines) keep their geometry and take the neutral fill.
 ```css
 .row{height:var(--menu-row);margin:0 var(--menu-pad);border-radius:var(--row-r);
   &:hover{background:var(--row-hover)} &:active{background:var(--row-press)}
   &.cur{background:var(--row-cur-idle)} :focus-within>&.cur{background:var(--row-cur)}   /* neutral: a step brighter while the list has focus */
   &.cur:focus-visible,&.kb{box-shadow:var(--row-focus)}}                               /* inset 0 0 0 1px accent 50% */
 ```
-Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string). A content row that is chosen (a model, a theme, a branch) adds a check glyph, never an accent fill; a 2px accent bar is the most accent a content row carries.
+Menu separators are 11px; shortcuts are `Kbds::plain()` (`.kbds.plain`, one `--t3` glyph string). A content row that is chosen (a model, a theme, a branch) adds a check glyph, never an accent fill and never an accent bar: no content row carries the accent for being selected. Status tones go on the row's icon/dot/chip, not as a row tint or bar. `--row-cur`/`--row-cur-idle`/`--row-press` are neutral gray steps in every theme (theme-geist `theme.css`, Tern `themes.css`).
 
 ## Machine strings that truncate
 ```css

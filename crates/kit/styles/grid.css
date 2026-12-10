@@ -1,4 +1,4 @@
-/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and the rows' engine virtual container, rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, tabular numbers, accent selection with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. --gr-bg must be opaque: the sticky parts cover the scrolled cells */
+/* data grid (grid::Grid), kit-only: one scroller holding a sticky header (labels, an optional row of app slots such as filters) and the rows' engine virtual container, rows whose leading part (row numbers, frozen columns) sticks left; hairline cells, tabular numbers, neutral selection plate with a ring on the current cell (gray while the grid is not focused), skeleton bars for rows not loaded, an inline editor over the cell. --gr-bg must be opaque: the sticky parts cover the scrolled cells */
 .gr {
 	--gr-bg: var(--card);
 	--gr-head: var(--tbl-head);
@@ -144,7 +144,7 @@
 		color: var(--t1);
 	}
 	&.on {
-		color: var(--accent-ink);
+		color: var(--t1);
 		background: var(--row-cur);
 	}
 }
@@ -249,7 +249,7 @@
 		transition: color 0s;
 	}
 	&.on {
-		color: var(--accent-ink);
+		color: var(--t1);
 		background: var(--row-cur);
 	}
 }

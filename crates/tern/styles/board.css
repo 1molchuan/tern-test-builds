@@ -6,8 +6,8 @@
    as paper on it, the area scrolling sideways and each lane's cards down);
    in the list (.tn-board.list) the same lanes are sections of one centered
    column and the cards rows with their chips at the end. Selection: the
-   accent ring (board) or tint with a leading bar (list), stronger while the
-   cards hold the keys. Done cards dim (struck through in the list). A
+   neutral ring (board) or the neutral plate (list), the focus ring / a
+   stronger plate while the cards hold the keys; never an accent tint or bar. Done cards dim (struck through in the list). A
    lifted card floats in .bd-ghosts, tilted, over the slot it would land
    in. Sizes follow the font size (zoom:var(--tn-zoom), view/zoom.rs).
    Documented literal colors: the tag tones' hues (one per .tN). */
@@ -343,7 +343,7 @@
 	}
 }
 .bd-lane.cur .bd-lh {
-	box-shadow: inset 0 -2px 0 rgb(from var(--accent) r g b/50%);
+	box-shadow: inset 0 -2px 0 var(--l4);
 }
 .bd-cards {
 	flex: 0 1 auto;
@@ -467,7 +467,7 @@
 	}
 	&.cur {
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/50%),
+			0 0 0 1px var(--l4),
 			var(--bd-shadow);
 		.tn-pane.on .bd-lanes:focus & {
 			box-shadow: var(--bd-sel);
@@ -661,7 +661,7 @@
 		box-shadow: inset 0 -1px 0 var(--l1);
 	}
 	.bd-lane.cur .bd-lh {
-		box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/50%);
+		box-shadow: inset 0 -1px 0 var(--l4);
 	}
 	.bd-lt {
 		font-size: 13px;
@@ -697,37 +697,22 @@
 		background: none;
 		box-shadow: none;
 		font-size: 13.5px;
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 6px;
-			bottom: 6px;
-			width: 2px;
-			border-radius: 2px;
-			background: transparent;
-		}
 		&:hover {
 			background: var(--l1);
 			box-shadow: none;
 		}
 		&:active:not(:has(.bd-ck:active)) {
-			background: var(--l2);
+			background: var(--row-press);
 		}
 		&.cur {
-			background: var(--l1);
+			background: var(--row-cur-idle);
 			box-shadow: none;
-			&::before {
-				background: rgb(from var(--accent) r g b/50%);
-			}
 		}
 	}
 }
 .tn-pane.on .tn-board.list .bd-lanes:focus .bd-card.cur {
 	box-shadow: none;
-	&::before {
-		background: var(--accent);
-	}
+	background: var(--row-cur);
 }
 .tn-board.list {
 	.bd-card.editing,

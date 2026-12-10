@@ -34,8 +34,8 @@ your block's `key` handler, which moves the selection the same way.
 
 A vertical listbox of `item` children. It draws:
 
-- the selected item (your `selected` prop) with an accent tint and a 2px
-  leading bar, and a hover tint on the others;
+- the selected item (your `selected` prop) on the neutral selection plate
+  (no accent tint, no leading bar), and a hover tint on the others;
 - `<mark>` highlights of the `filter` query in each item's label;
 - the `empty` line when it has no items.
 

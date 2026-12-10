@@ -43,7 +43,7 @@
 			}
 		}
 		&:focus-visible .tree-row.sel {
-			background-color: rgb(from var(--accent) r g b/20%);
+			background-color: var(--row-cur);
 		}
 	}
 	.dt-el-tw {

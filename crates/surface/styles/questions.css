@@ -128,8 +128,7 @@
 			background: light-dark(var(--l2), var(--l3));
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b / 9%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 55%);
+			background: var(--row-cur);
 			.q-key {
 				color: var(--accent-ink);
 				background: rgb(from var(--accent) r g b / 14%);

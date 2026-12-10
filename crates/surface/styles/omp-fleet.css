@@ -579,19 +579,10 @@
 	padding-inline: 6px;
 	border-radius: 6px;
 }
-/* the tile whose output shows keeps its tint, an accent rule along its bottom edge pointing at the
-   run box that opens under the well */
+/* the tile whose output shows sits on the neutral selection plate */
 .sf-col[data-role='omp.job.tile'][data-mark='pick'] {
-	background-color: var(--sf-shade, var(--l1));
-	&::after {
-		top: auto;
-		right: 16px;
-		bottom: 0;
-		left: 16px;
-		width: auto;
-		height: 2px;
-		border-radius: 2px 2px 0 0;
-	}
+	background-color: var(--row-cur);
+	box-shadow: none;
 }
 .sf-row[data-role='omp.job.tiles'] + .sf-col[data-role='omp.run'] {
 	margin-top: 6px;

@@ -118,8 +118,7 @@
 			box-shadow: inset 0 0 0 1px var(--l2);
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b / 8%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+			background: var(--row-cur);
 			color: var(--t1);
 		}
 		&:focus-visible {

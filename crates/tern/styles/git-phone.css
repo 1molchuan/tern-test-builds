@@ -211,10 +211,8 @@ html.tn-phone {
 				height: 48px;
 			}
 			&.on {
-				background-color: color-mix(in oklab, var(--kp-bg), var(--accent) 12%);
-				box-shadow:
-					inset 3px 0 0 var(--accent),
-					inset 0 -1px 0 var(--l1);
+				background-color: color-mix(in oklab, var(--kp-bg), var(--ink) 9%);
+				box-shadow: inset 0 -1px 0 var(--l1);
 			}
 			&.kp-drag {
 				transition: none;

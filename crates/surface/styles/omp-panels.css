@@ -2674,23 +2674,11 @@
 		&:hover::before {
 			box-shadow: inset 0 0 0 1.5px var(--t3);
 		}
-		/* the highlight: the palette's neutral fill and gradient edge, never a choice */
+		/* the highlight: the neutral plate, never a choice */
 		&.sel,
 		&.sel:hover {
-			background-color: var(--l1);
+			background-color: var(--row-cur);
 			box-shadow: none;
-		}
-		&.sel::after {
-			content: '';
-			display: block;
-			position: absolute;
-			left: 0;
-			top: calc(var(--ask-row-y) + 3px);
-			bottom: calc(var(--ask-row-y) + 3px);
-			width: 2px;
-			border-radius: 2px;
-			background: var(--accent-fill);
-			pointer-events: none;
 		}
 		&:is([data-role='omp.ask.check'], [data-role='omp.ask.other.check'])::before {
 			border-radius: 5px;
@@ -5306,10 +5294,8 @@
 	   one fades */
 	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		&[data-mark='pick'] {
+			background: none;
 			box-shadow: 0 0 0 1px var(--accent);
-		}
-		&[data-mark='pick']::after {
-			display: none;
 		}
 		&[data-mark='drop'] {
 			opacity: 0.45;

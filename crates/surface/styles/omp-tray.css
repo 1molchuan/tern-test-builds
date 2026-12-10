@@ -388,7 +388,7 @@
 		}
 		/* the keyboard's, as a selected card */
 		&.sel {
-			background-color: rgb(from var(--accent) r g b / 6%);
+			background-color: var(--row-cur);
 		}
 	}
 	.sf-tray-cards:has(> .sf-tray-strip:focus) > .sf-tray-main.sel {
@@ -445,7 +445,7 @@
 		}
 		/* the selection is its tint alone: the box's top edge is the context line's */
 		&[aria-selected='true'] {
-			background-color: rgb(from var(--accent) r g b / 6%);
+			background-color: var(--row-cur);
 		}
 		&[aria-selected='true']::before,
 		&[aria-selected='true'] + .sf-tray-card::before {
@@ -453,7 +453,7 @@
 		}
 	}
 	/* the agent the user views (tray.rs `mark`): the viewing header's amber for its face and a
-	   hairline ring, an eye after its dot; selected too, the accent bar tops the amber */
+	   hairline ring, an eye after its dot; selected too, the neutral plate mixes under the amber */
 	.sf-tray-card.viewed {
 		background-color: rgb(from var(--sf-warn) r g b / 7%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 34%);
@@ -1211,13 +1211,9 @@
 		box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
 	}
 	.sf-tray-strip:focus .sf-tray-card[aria-selected='true'] {
-		background-color: rgb(from var(--accent) r g b / 6%);
-		box-shadow: inset 2px 0 0 var(--accent);
+		background-color: var(--row-cur);
 		&.viewed {
-			background-color: rgb(from var(--sf-warn) r g b / 7%);
-			box-shadow:
-				inset 2px 0 0 var(--accent),
-				inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 26%);
+			background-color: color-mix(in oklab, rgb(from var(--sf-warn) r g b / 7%), var(--row-cur));
 		}
 	}
 	.sf-tray-chev,

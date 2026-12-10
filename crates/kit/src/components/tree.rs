@@ -1,9 +1,10 @@
 //! Docked tree (`.tree`, `styles/tree.css`): the "docked tree" sidebar shape.
 //! 24px rows indented 14px per level, 1px indent guides per ancestor level,
 //! disclosure chevrons that rotate while children fold in and out, section
-//! nodes, dimmed empty sections, meta on the right, and the accent tint +
-//! 2px leading bar for the selection. [`TreePane`] docks one flush inside
-//! `#panel` (with `html.side-docked` dropping the page sidebar).
+//! nodes, dimmed empty sections, meta on the right, and the neutral
+//! selection plate (`--row-cur` while the tree has focus, `--row-cur-idle`
+//! otherwise; no accent tint, no leading bar). [`TreePane`] docks one flush
+//! inside `#panel` (with `html.side-docked` dropping the page sidebar).
 //!
 //! DOM, one `.tree-node` per item:
 //!

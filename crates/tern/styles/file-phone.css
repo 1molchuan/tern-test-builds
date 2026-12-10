@@ -304,8 +304,7 @@ html.tn-phone {
 				font-variant-numeric: tabular-nums;
 			}
 			&.on {
-				background-color: rgb(from var(--accent) r g b / 14%);
-				box-shadow: inset 2px 0 0 var(--accent);
+				background-color: var(--row-cur);
 			}
 		}
 	}

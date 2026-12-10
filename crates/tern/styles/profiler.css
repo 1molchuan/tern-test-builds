@@ -513,9 +513,7 @@
 	}
 }
 .fl-list:focus .fl-row.cur {
-	box-shadow:
-		inset 2px 0 0 var(--accent),
-		inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+	background-color: var(--row-cur);
 }
 .fl-c {
 	position: relative;

@@ -1364,12 +1364,12 @@ fn hue_gap(a: f64, b: f64) -> f64 {
 /// pass, a saturated purple turns into a tinted gray.
 const TIER_CHROMA: f64 = 0.03;
 
-/// The theme's selected-row surface, eased toward the panel only when ink
-/// stops reading on it. Without an authored surface, use a neutral lift.
-fn selection_face(authored: Option<Rgb8>, bg: Rgb8, inks: [Rgb8; 4]) -> Rgb8 {
-	let face = authored
-		.filter(|&c| c.contrast(bg) >= 1.12)
-		.unwrap_or_else(|| mix(bg, inks[0], 0.14));
+/// The theme's selected-row surface: always a neutral lift of the panel
+/// toward its ink (chroma tamed, never the theme's authored, often
+/// accent-colored, `selectedBg`), eased toward the panel only when ink
+/// stops reading on it.
+fn selection_face(bg: Rgb8, inks: [Rgb8; 4]) -> Rgb8 {
+	let face = tame(mix(bg, inks[0], 0.14));
 	let reads = |on| inks.iter().all(|&c| c.contrast(on) >= 4.5);
 	if reads(face) {
 		return face;
@@ -1588,9 +1588,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 		raise: mix(background, ink, 0.07),
 		code: mix(background, ink, if dark { 0.035 } else { 0.025 }),
 		pop,
-		selection_face: selection_face(token("selectedBg"), background, [
-			chrome_ink, secondary, meta, accent_ink,
-		]),
+		selection_face: selection_face(background, [chrome_ink, secondary, meta, accent_ink]),
 		ink: chrome_ink,
 		tones,
 		accent,

@@ -5,7 +5,7 @@
 	&:focus-visible {
 		box-shadow: var(--pop-shadow);
 	}
-	/* the one selection recipe: an inset plate (--row-r), accent-tinted while the menu holds focus (it does while
+	/* the one selection recipe: an inset neutral plate (--row-r), --row-cur while the menu holds focus (it does while
 	   open); an open submenu's row rests on the idle plate */
 	.mi {
 		&:focus-visible {
@@ -1206,15 +1206,13 @@ button.cp-sw:hover {
 			font-size: 12px;
 		}
 	}
-	/* quiet: the current option is the accent's, no check column */
+	/* quiet: the current option is the neutral idle plate in full ink, no check column */
 	&[data-variant='quiet'] .sf-select-opt.cur {
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/10%);
-		.sub {
-			color: rgb(from var(--accent-ink) r g b/70%);
-		}
+		color: var(--t1);
+		font-weight: 550;
+		background: var(--row-cur-idle);
 		&.sel {
-			background: rgb(from var(--accent) r g b/15%);
+			background: var(--row-cur);
 		}
 	}
 

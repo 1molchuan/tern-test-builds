@@ -293,7 +293,7 @@ html.tn-phone {
 	/* the "…" sheet: the popover's choices as 44px rows and segments, no shortcuts */
 	.cb-more {
 		.ps-row.on {
-			background-color: rgb(from var(--accent) r g b/12%);
+			background-color: var(--row-cur);
 			.ps-lbl,
 			.ico {
 				color: var(--accent-ink);

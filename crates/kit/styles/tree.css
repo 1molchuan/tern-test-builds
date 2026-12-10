@@ -109,7 +109,7 @@
 		color: var(--t1);
 		font-weight: 550;
 	}
-	/* selected: the plate (accent while the tree holds focus, --row-cur-idle otherwise) sits on a layer of its own (::before, under the row's content),
+	/* selected: the neutral plate (--row-cur while the tree holds focus, --row-cur-idle otherwise) sits on a layer of its own (::before, under the row's content),
 	   which no transition touches: they land and leave on the frame. The row's background is the hover plate's
 	   alone and stays clear under a selection (a selected row shows no plate under the pointer), so nothing is
 	   left to ease out when the selection moves on. A tree restyles its selection on this layer, never on the
@@ -130,7 +130,7 @@
 			background-color: var(--row-cur);
 		}
 		&:active::before {
-			background-color: rgb(from var(--accent) r g b/22%);
+			background-color: var(--row-press);
 		}
 	}
 	/* a run of selected rows is one plate: square where two meet, rounded only at the run's ends */
@@ -144,7 +144,7 @@
 	}
 	/* keyboard focus: the plate's own edge */
 	.tree-node:focus-visible > & {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+		box-shadow: var(--row-focus);
 	}
 }
 /* children fold like .nav-items; each group draws its parent's guide at the parent's chevron */

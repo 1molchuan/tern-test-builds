@@ -3,7 +3,7 @@
    phone use them instead of their desktop sizes. `.tp-press` is the press
    feel: the tint lands the frame a finger does and fades out over .3s once
    it lifts. It overlays whatever the element's own background is (a
-   selected row keeps its accent under the tint), so give a pressable
+   selected row keeps its plate under the tint), so give a pressable
    element no background transition of its own. `.tp-btn` adds the .97 dip
    for compact buttons; rows, cards and anything wider than ~240px only
    tint. Whatever a touch-and-hold opens something on declares

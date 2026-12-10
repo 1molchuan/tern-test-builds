@@ -230,8 +230,8 @@ Sparklines and meters are 8 cells wide naturally and as wide as the column in a 
 
 **Selectable rows.** With `selectable = true` rows take the pointer: they tint `--l1` on hover and show the pointing
 hand; a click sends `select` and a double click `activate`, each with the table's id as `id` and the row's `id` as
-`item`. The selection is yours: send the row's id back as `selected`, which draws the row with an accent tint and a
-2px accent bar at its leading edge (as a selected [`list`](lists.md#item) row). When `selected` changes, the row
+`item`. The selection is yours: send the row's id back as `selected`, which draws the row on the neutral selection
+plate, no accent tint and no leading bar (as a selected [`list`](lists.md#item) row). When `selected` changes, the row
 scrolls into view (the nearest scroller moves) while the table is on screen; a table scrolled out of sight is left
 alone, so a selection set from elsewhere doesn't pull the page back to it. `selected` draws without `selectable`
 too, for a selection you move only by keys. A row with `disabled`
@@ -257,9 +257,9 @@ click leaves the pick alone), and on a table that is also `selectable` a click s
 The look is the `variant`:
 
 - `"check"` (default): a leading column of checkboxes, the header's box tri-state (checked when every enabled row
-  is picked, a dash when some are, or when `picked` holds ids the rows don't), picked rows in an accent tint. A click
+  is picked, a dash when some are, or when `picked` holds ids the rows don't), picked rows on the neutral selection plate. A click
   on the header box picks every enabled row, or none once all are.
-- `"bar"`: no checkboxes. Picked rows take the accent tint with a 2px accent bar at their leading edge, and the
+- `"bar"`: no checkboxes. Picked rows take the neutral selection plate alone, and the
   sorted column's header sits in an accent pill over a faint tint down its column. For dense tables driven from the
   keyboard.
 
@@ -371,8 +371,8 @@ as written.
 
 | `variant` | Picked rows | Sorted column | Use |
 | --- | --- | --- | --- |
-| `"check"` | A leading checkbox column under a tri-state header box; picked rows in an accent tint | Header in `--t1` with an accent arrow | Most tables: picking is visible and discoverable |
-| `"bar"` | Accent tint and a 2px accent bar at the leading edge; no checkboxes | Header in an accent pill, column faintly tinted | Dense tables the user drives from the keyboard |
+| `"check"` | A leading checkbox column under a tri-state header box; picked rows on the neutral selection plate | Header in `--t1` with an accent arrow | Most tables: picking is visible and discoverable |
+| `"bar"` | The neutral selection plate alone; no checkboxes | Header in an accent pill, column faintly tinted | Dense tables the user drives from the keyboard |
 
 **Children:** none (ignored).
 

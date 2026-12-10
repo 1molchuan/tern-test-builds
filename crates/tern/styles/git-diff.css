@@ -622,7 +622,6 @@
 		&.cur {
 			background: var(--row-cur);
 			box-shadow:
-				inset 3px 0 0 var(--accent),
 				inset 0 1px 0 var(--l1),
 				inset 0 -1px 0 var(--l1);
 		}
@@ -772,21 +771,8 @@
 			background: var(--row-cur);
 		}
 		.kd-g {
-			color: var(--accent-ink);
+			color: var(--t1);
 			background: var(--row-cur);
-		}
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 0;
-			bottom: 0;
-			width: 3px;
-			z-index: 1;
-			background: var(--accent);
-		}
-		.kd-pm {
-			color: var(--accent-ink);
 		}
 	}
 }
@@ -800,11 +786,11 @@
 			inset: 0;
 			z-index: 1;
 			pointer-events: none;
-			background: rgb(from var(--accent) r g b/6%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			background: var(--row-cur);
+			box-shadow: var(--row-focus);
 		}
 		.kd-g {
-			color: var(--accent-ink);
+			color: var(--t1);
 		}
 	}
 }
@@ -1041,7 +1027,7 @@
 		text-align: left;
 		/* a row: the tint lands on the pointer's frame and eases off, a press tints deeper (its
 		   slot is the image layer) and lets go slowly; the chosen commit is the neutral
-		   current-row plate and a leading accent bar on a layer of their own (so it changes on
+		   current-row plate on a layer of its own (so it changes on
 		   the frame), the ring is the keyboard's */
 		position: relative;
 		z-index: 0;
@@ -1068,10 +1054,6 @@
 			z-index: -1;
 			border-radius: inherit;
 			background-color: var(--row-cur);
-			background-image: linear-gradient(var(--accent), var(--accent));
-			background-size: 2px 28px;
-			background-position: 0 50%;
-			background-repeat: no-repeat;
 		}
 	}
 	.kd-hr-av {

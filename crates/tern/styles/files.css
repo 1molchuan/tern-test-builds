@@ -918,7 +918,7 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 	&.dim .lbl {
 		color: var(--t3);
 	}
-	/* selection: accent while the tree has focus, gray otherwise (macOS source lists). A selection change restyles the
+	/* selection: the neutral plate, a step stronger while the tree has focus (macOS source lists). A selection change restyles the
      row, its label (inherits the row's color) and its icon, nothing else: every other part of the row sets its own
      color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
 	.ft &.on {
@@ -934,7 +934,7 @@ html.lay-tiles.tabs-h #tabbar .tb-lead {
 }
 /* selection, the one house recipe: an inset rounded plate on the row's own layer (::before, under its content,
    which no transition touches, so the row a key moves the selection off shows none of it on the next frame).
-   Accent while the tree holds focus, gray otherwise; no edge bar. Hover is the same plate in --row-hover; the
+   --row-cur while the tree holds focus, --row-cur-idle otherwise; never accent, no edge bar. Hover is the same plate in --row-hover; the
    keyboard's ring is the plate's own edge, never a second rect */
 .ft .ft-row {
 	&:hover {
@@ -1792,18 +1792,7 @@ html.tn-phone .fb {
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b / 50%);
 		}
 		&.on {
-			background-color: rgb(from var(--accent) r g b / 12%);
-			&::before {
-				content: '';
-				position: absolute;
-				z-index: 1;
-				left: 0;
-				top: 6px;
-				bottom: 6px;
-				width: 3px;
-				border-radius: 0 2px 2px 0;
-				background: var(--accent);
-			}
+			background-color: var(--row-cur);
 		}
 		&.pk {
 			background-color: rgb(from var(--accent) r g b / 8%);

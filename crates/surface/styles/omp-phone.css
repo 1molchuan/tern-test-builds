@@ -140,7 +140,7 @@ html.tn-phone {
 				display: none;
 			}
 			&.sel {
-				background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+				background-color: var(--row-cur);
 			}
 		}
 		.sf-item-ic {

@@ -1150,8 +1150,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 #tabbar .tt.picked,
 .tn-vt .nav-row.picked {
 	color: var(--t1);
-	background-color: rgb(from var(--accent) r g b/14%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	background-color: var(--row-cur);
 }
 
 /* keyboard focus on a tab (the strip's one Tab stop, a row of the list):
