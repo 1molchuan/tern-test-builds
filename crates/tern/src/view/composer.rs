@@ -16,8 +16,9 @@
 //! | Keys | |
 //! | --- | --- |
 //! | ⇧ ←/→, ⇧⌥ ←/→ or ⇧⌃ ←/→ (word), ⇧⌘ ←/→ or ⇧Home/End (line) | extend the selection |
-//! | ⇧ ↑/↓ (visual line), ⇧⌘ ↑/↓ (text) | extend the selection |
+//! | ⇧ ↑/↓ (visual line), ⇧⌥ ↑/↓ (paragraph), ⇧⌘ ↑/↓ (text) | extend the selection |
 //! | ↑/↓ | the drawn line above or below (the program wraps at its own width); on the first or last line, and while a list is open at the caret, the program's |
+//! | ⌥↑/⌥↓ | the paragraph's start or end; already there, the one before's or after's; at the text's start or end, the program's |
 //! | ⌘←/⌘→, Home/End | the drawn line's start or end |
 //! | ⌘↑/⌘↓ | the text's start or end; already there, the previous or next prompt |
 //! | ⌘A | select all |
@@ -45,7 +46,9 @@
 //! does; typing then replaces it, ⌫ or ⌘X/Ctrl+X clears it (the picker's
 //! `clear` action) and ⌘C/Ctrl+C copies it ([`stencil_surface::View::edit`]).
 //!
-//! Alt and the Windows/Super key chords stay the program's and the app's.
+//! Alt and the Windows/Super key chords stay the program's and the app's. A
+//! Mac with Ctrl and ⌘ swapped keeps the Mac's Option keys, which PCs leave
+//! unbound in text (⌥↓ to a paragraph's end).
 //! Ctrl+V (⌃V on Apple keyboards, Claude Code's image paste key) in a pane
 //! whose program reads pastes itself (mode 5522: omp, Tern's agent chats)
 //! pastes the clipboard with or without a selection, as a paste event with
@@ -98,10 +101,10 @@ use crate::session::Pane;
 /// The text-field command `key` with `m` is on `keyboard`, for the keys the
 /// composer may take ([`apple_command`], [`pc_command`]).
 const fn command(keyboard: Keyboard, key: Key, m: Modifiers) -> Option<EditCommand> {
-	if keyboard.is_pc() {
-		pc_command(key, m)
-	} else {
-		apple_command(key, m)
+	match keyboard {
+		Keyboard::Swapped if m.alt && !m.primary && !m.secondary => apple_command(key, m),
+		_ if keyboard.is_pc() => pc_command(key, m),
+		_ => apple_command(key, m),
 	}
 }
 
@@ -171,8 +174,10 @@ const fn apple_command(key: Key, m: Modifiers) -> Option<EditCommand> {
 		Key::Right if m.alt => E::MoveWordRight { extend },
 		Key::Right => E::MoveRight { extend },
 		Key::Up if m.primary => E::MoveDocStart { extend },
+		Key::Up if m.alt => E::MoveParagraphBackward { extend },
 		Key::Up => E::MoveUp { extend },
 		Key::Down if m.primary => E::MoveDocEnd { extend },
+		Key::Down if m.alt => E::MoveParagraphForward { extend },
 		Key::Down => E::MoveDown { extend },
 		Key::Home => E::MoveLineStart { extend },
 		Key::End => E::MoveLineEnd { extend },
@@ -670,6 +675,32 @@ mod tests {
 			assert_eq!(on(keyboard, Key::Char('x'), ctrl), None);
 			assert_eq!(on(keyboard, Key::Char('z'), ctrl), None);
 		}
+	}
+
+	#[test]
+	fn option_up_and_down_move_by_paragraph_on_macs() {
+		use EditCommand as E;
+		let (alt, alt_shift) = (mods(false, true, false), mods(true, true, false));
+		// Ctrl and ⌘ swapped or not, a Mac's Option keys are its own.
+		for keyboard in [Keyboard::Apple, Keyboard::Swapped] {
+			assert_eq!(
+				command(keyboard, Key::Up, alt),
+				Some(E::MoveParagraphBackward { extend: false })
+			);
+			assert_eq!(
+				command(keyboard, Key::Down, alt_shift),
+				Some(E::MoveParagraphForward { extend: true })
+			);
+		}
+		// PCs leave Alt+↑/↓ to the program (omp's dequeue).
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			assert_eq!(command(keyboard, Key::Down, alt), None);
+		}
+		// A swapped Mac's Ctrl, which AppKit reports as ⌘, keeps the PC's keys.
+		assert_eq!(
+			command(Keyboard::Swapped, Key::Left, mods(false, false, true)),
+			Some(E::MoveWordLeft { extend: false })
+		);
 	}
 
 	#[test]

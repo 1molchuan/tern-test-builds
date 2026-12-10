@@ -260,14 +260,12 @@ pub fn edit_command(selector: &str) -> Option<EditCommand> {
 		"moveDown" => MoveDown { extend },
 		"moveWordLeft" | "moveWordBackward" => MoveWordLeft { extend },
 		"moveWordRight" | "moveWordForward" => MoveWordRight { extend },
-		"moveToBeginningOfLine"
-		| "moveToLeftEndOfLine"
-		| "moveToBeginningOfParagraph"
-		| "moveParagraphBackward" => MoveLineStart { extend },
-		"moveToEndOfLine"
-		| "moveToRightEndOfLine"
-		| "moveToEndOfParagraph"
-		| "moveParagraphForward" => MoveLineEnd { extend },
+		"moveToBeginningOfLine" | "moveToLeftEndOfLine" | "moveToBeginningOfParagraph" => {
+			MoveLineStart { extend }
+		},
+		"moveToEndOfLine" | "moveToRightEndOfLine" | "moveToEndOfParagraph" => MoveLineEnd { extend },
+		"moveParagraphBackward" => MoveParagraphBackward { extend },
+		"moveParagraphForward" => MoveParagraphForward { extend },
 		"moveToBeginningOfDocument" => MoveDocStart { extend },
 		"moveToEndOfDocument" => MoveDocEnd { extend },
 		"pageUp" => PageUp { extend },

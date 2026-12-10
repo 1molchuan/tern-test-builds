@@ -156,6 +156,8 @@ const fn edits(cmd: EditCommand) -> bool {
 			| EditCommand::MoveWordRight { .. }
 			| EditCommand::MoveLineStart { .. }
 			| EditCommand::MoveLineEnd { .. }
+			| EditCommand::MoveParagraphBackward { .. }
+			| EditCommand::MoveParagraphForward { .. }
 			| EditCommand::MoveUp { .. }
 			| EditCommand::MoveDown { .. }
 			| EditCommand::MoveDocStart { .. }

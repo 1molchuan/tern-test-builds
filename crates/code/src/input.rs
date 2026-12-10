@@ -883,8 +883,12 @@ pub fn command<A: CodeHost>(app: &mut A, id: u64, slot: u32, cmd: EditCommand) {
 		EditCommand::MoveRight { extend } => motion(app, id, slot, Motion::Right, extend),
 		EditCommand::MoveWordLeft { extend } => motion(app, id, slot, Motion::WordLeft, extend),
 		EditCommand::MoveWordRight { extend } => motion(app, id, slot, Motion::WordRight, extend),
-		EditCommand::MoveLineStart { extend } => motion(app, id, slot, Motion::RowStart, extend),
-		EditCommand::MoveLineEnd { extend } => motion(app, id, slot, Motion::RowEnd, extend),
+		EditCommand::MoveLineStart { extend } | EditCommand::MoveParagraphBackward { extend } => {
+			motion(app, id, slot, Motion::RowStart, extend);
+		},
+		EditCommand::MoveLineEnd { extend } | EditCommand::MoveParagraphForward { extend } => {
+			motion(app, id, slot, Motion::RowEnd, extend);
+		},
 		EditCommand::MoveUp { extend } => vertical_or_exit(app, id, slot, false, extend),
 		EditCommand::MoveDown { extend } => vertical_or_exit(app, id, slot, true, extend),
 		EditCommand::MoveDocStart { extend } => motion(app, id, slot, Motion::DocStart, extend),

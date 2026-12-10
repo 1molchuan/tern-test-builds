@@ -101,10 +101,10 @@ const fn apple_binding(key: Key, held: Held) -> Option<Binding> {
 		Key::Right if held.alt => MoveWordRight { extend },
 		Key::Right => MoveRight { extend },
 		Key::Up if held.meta => MoveDocStart { extend },
-		Key::Up if held.alt => MoveLineStart { extend },
+		Key::Up if held.alt => MoveParagraphBackward { extend },
 		Key::Up => MoveUp { extend },
 		Key::Down if held.meta => MoveDocEnd { extend },
-		Key::Down if held.alt => MoveLineEnd { extend },
+		Key::Down if held.alt => MoveParagraphForward { extend },
 		Key::Down => MoveDown { extend },
 		// Unshifted Home/End scroll (`scrollToBeginningOfDocument:`); ⇧
 		// extends to the document's ends.

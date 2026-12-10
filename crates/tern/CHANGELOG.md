@@ -61,6 +61,7 @@ versions (`src/changelog.rs`).
 - The session mode in an agent chat is plain text you can click to switch modes; it hides when the composer folds
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
 - An agent chat asks for permission with one button per answer (such as Deny and Allow) instead of a list of answers with Deny and Choose buttons under it
+- ⌥↑ and ⌥↓ in omp's composer move to the start or end of the paragraph, then the one before or after, as in Mac text fields (⇧ selects), with Ctrl and ⌘ swapped too
 
 ### Fixed
 

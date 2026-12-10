@@ -48,6 +48,20 @@ pub enum EditCommand {
 		/// Extend the selection instead of collapsing it.
 		extend: bool,
 	},
+	/// Caret to the start of the paragraph, or of the one before when already
+	/// there (⌥↑ on a Mac, AppKit's `moveParagraphBackward:`). Views without
+	/// paragraphs of their own take it as [`EditCommand::MoveLineStart`].
+	MoveParagraphBackward {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
+	/// Caret to the end of the paragraph, or of the one after when already
+	/// there (⌥↓ on a Mac, AppKit's `moveParagraphForward:`). Views without
+	/// paragraphs of their own take it as [`EditCommand::MoveLineEnd`].
+	MoveParagraphForward {
+		/// Extend the selection instead of collapsing it.
+		extend: bool,
+	},
 	/// Caret to the start of the document.
 	MoveDocStart {
 		/// Extend the selection instead of collapsing it.

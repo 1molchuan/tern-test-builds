@@ -86,6 +86,12 @@ pub enum Motion {
 	DocStart,
 	/// To the end of the text.
 	DocEnd,
+	/// One grapheme back, then to the start of that paragraph (logical
+	/// line), as AppKit's ⌥↑: from a paragraph's start, the one before's.
+	ParagraphBackward,
+	/// One grapheme on, then to the end of that paragraph, as AppKit's ⌥↓:
+	/// from a paragraph's end, the one after's.
+	ParagraphForward,
 }
 
 impl Motion {
@@ -102,6 +108,8 @@ impl Motion {
 			EditCommand::MoveDown { extend } => (Self::Down, extend),
 			EditCommand::MoveDocStart { extend } => (Self::DocStart, extend),
 			EditCommand::MoveDocEnd { extend } => (Self::DocEnd, extend),
+			EditCommand::MoveParagraphBackward { extend } => (Self::ParagraphBackward, extend),
+			EditCommand::MoveParagraphForward { extend } => (Self::ParagraphForward, extend),
 			_ => return None,
 		})
 	}
@@ -120,7 +128,15 @@ impl Motion {
 
 	/// Whether the motion heads towards the text's start.
 	pub(super) const fn backward(self) -> bool {
-		matches!(self, Self::Left | Self::WordLeft | Self::LineStart | Self::Up | Self::DocStart)
+		matches!(
+			self,
+			Self::Left
+				| Self::WordLeft
+				| Self::LineStart
+				| Self::Up
+				| Self::DocStart
+				| Self::ParagraphBackward
+		)
 	}
 }
 
@@ -161,10 +177,10 @@ pub enum Plan {
 ///
 /// With no selection, only the operations that start one apply (extending
 /// moves, select all), and the drawn-line moves (↑/↓ while there is a line
-/// to reach, a line's start and end), and the moves to the text's start
-/// and end while the caret is elsewhere; everything else is the program's
-/// own editing, and so is ↑ on the first line and ↓ on the last (omp's
-/// history). With one, moves collapse it, and
+/// to reach, a line's start and end), and the moves to the text's or a
+/// paragraph's start and end while the caret is elsewhere; everything else
+/// is the program's own editing, and so is ↑ on the first line and ↓ on the
+/// last (omp's history). With one, moves collapse it, and
 /// deletes, typing, cut and copy act on it. An empty text has nothing to
 /// select: every key stays the program's (omp's ⇧↑ recalls a queued message
 /// there). Undo always applies, so a draft cleared by mistake comes back.
@@ -210,6 +226,10 @@ pub fn plan(
 				Some(Plan::Caret(match m {
 					Motion::Left => start,
 					Motion::Right => end,
+					// The selection collapses first, as AppKit's: to its own
+					// paragraph's start or end.
+					Motion::ParagraphBackward => step(text, start, Motion::LineStart),
+					Motion::ParagraphForward => step(text, end, Motion::LineEnd),
 					_ if m.backward() => go(start, m),
 					_ => go(end, m),
 				}))
@@ -217,10 +237,18 @@ pub fn plan(
 			(false, None) if m.is_drawn() => {
 				drawn(cursor.min(len), m).map(|to| Plan::Caret(to.min(len)))
 			},
-			// ⌘↑/⌘↓ (Ctrl+Home/End): the text's start or end, as a text
-			// field's; already there, the key goes on (the app's prompt
-			// jumps).
-			(false, None) if matches!(m, Motion::DocStart | Motion::DocEnd) => {
+			// ⌘↑/⌘↓ (Ctrl+Home/End): the text's start or end, and ⌥↑/⌥↓ a
+			// paragraph's, as a text field's; already there, the key goes
+			// on (the app's prompt jumps, omp's dequeue).
+			(false, None)
+				if matches!(
+					m,
+					Motion::DocStart
+						| Motion::DocEnd
+						| Motion::ParagraphBackward
+						| Motion::ParagraphForward
+				) =>
+			{
 				let to = step(text, cursor.min(len), m);
 				(to != cursor.min(len)).then_some(Plan::Caret(to))
 			},
@@ -265,6 +293,8 @@ pub fn step(text: &str, at: usize, m: Motion) -> usize {
 		Motion::LineEnd => line_end(b),
 		Motion::DocStart => 0,
 		Motion::DocEnd => text.len(),
+		Motion::ParagraphBackward => line_start(segment::prev_grapheme(text, b)),
+		Motion::ParagraphForward => line_end(segment::next_grapheme(text, b)),
 		Motion::Up => return line(text, at, false).unwrap_or(0),
 		Motion::Down => return line(text, at, true).unwrap_or_else(|| len16(text)),
 	};
@@ -629,6 +659,30 @@ mod tests {
 		assert_eq!(run(t2, 0, None, cmd(EditCommand::MoveDocStart { extend: false })), None);
 		assert_eq!(run(t2, 13, None, cmd(EditCommand::MoveDocEnd { extend: false })), None);
 		assert_eq!(run("", 0, None, cmd(EditCommand::MoveDocStart { extend: false })), None);
+		// ⌥↑/⌥↓ reach the paragraph's start or end, then the one before's or
+		// after's; at the text's start or end, they pass on (omp's dequeue).
+		let t3 = "one two\nthree four\nfive";
+		let back =
+			|at, sel| run(t3, at, sel, cmd(EditCommand::MoveParagraphBackward { extend: false }));
+		let on = |at, sel| run(t3, at, sel, cmd(EditCommand::MoveParagraphForward { extend: false }));
+		assert_eq!(on(10, None), Some(Plan::Caret(18)));
+		assert_eq!(on(18, None), Some(Plan::Caret(23)));
+		assert_eq!(on(23, None), None);
+		assert_eq!(back(10, None), Some(Plan::Caret(8)));
+		assert_eq!(back(8, None), Some(Plan::Caret(0)));
+		assert_eq!(back(0, None), None);
+		// A selection collapses to its own paragraph's start or end first.
+		assert_eq!(back(12, Some(sel(8, 12))), Some(Plan::Caret(8)));
+		assert_eq!(on(12, Some(sel(12, 18))), Some(Plan::Caret(18)));
+		// ⇧⌥↓ extends a paragraph at a time.
+		assert_eq!(
+			run(t3, 8, None, cmd(EditCommand::MoveParagraphForward { extend: true })),
+			Some(Plan::Select(sel(8, 18)))
+		);
+		assert_eq!(
+			run(t3, 18, Some(sel(8, 18)), cmd(EditCommand::MoveParagraphForward { extend: true })),
+			Some(Plan::Select(sel(8, 23)))
+		);
 		// The program keeps its own editing.
 		for c in [
 			EditCommand::MoveLeft { extend: false },

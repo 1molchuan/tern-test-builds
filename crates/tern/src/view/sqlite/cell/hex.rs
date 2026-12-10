@@ -552,8 +552,12 @@ impl HexEditor {
 			EditCommand::MoveWordRight { extend } => self.move_to(self.caret + 8, extend),
 			EditCommand::MoveUp { extend } => self.move_to(self.caret.saturating_sub(16), extend),
 			EditCommand::MoveDown { extend } => self.move_to((self.caret + 16).min(len), extend),
-			EditCommand::MoveLineStart { extend } => self.move_to(row_start, extend),
-			EditCommand::MoveLineEnd { extend } => self.move_to((row_start + 15).min(len), extend),
+			EditCommand::MoveLineStart { extend } | EditCommand::MoveParagraphBackward { extend } => {
+				self.move_to(row_start, extend);
+			},
+			EditCommand::MoveLineEnd { extend } | EditCommand::MoveParagraphForward { extend } => {
+				self.move_to((row_start + 15).min(len), extend);
+			},
 			EditCommand::MoveDocStart { extend } | EditCommand::PageUp { extend } => {
 				self.move_to(0, extend);
 			},

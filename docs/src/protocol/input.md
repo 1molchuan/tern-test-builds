@@ -32,7 +32,8 @@ reach it as an event it drops.
   line, ⇧⌘ ↑/↓ for the text), or a drag, double or triple click select; ⌘A
   selects all. On PC keyboards Ctrl stands for ⌘ as their text fields have
   it (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+⇧←/→, Ctrl+⇧Home/End); Alt and
-  Windows/Super chords stay yours and the app's.
+  Windows/Super chords stay yours and the app's (a Mac with Ctrl and ⌘
+  swapped keeps its ⌥ keys).
 - Tern draws its selection instead of your `cursor` and `anchor` until the
   text changes. With a selection, typing, pasting, IME commits, ⌫, ⌦ (with
   their word and line variants) and ⌘X or ⌃X replace it, ⌘C copies it
@@ -47,8 +48,11 @@ reach it as an event it drops.
   no `edit`.
 - Only Tern knows where text soft-wraps, so a plain ↑ or ↓ moves the caret to
   the drawn line above or below (at the x a run of them started from), and
-  ⌘← or ⌘→ (Home, End) to the drawn line's start or end. Each of these goes to
-  you as one `edit` event, never as keys.
+  ⌘← or ⌘→ (Home, End) to the drawn line's start or end. On a Mac ⌥↑ or ⌥↓
+  moves it to its paragraph's start or end, or the one before's or after's
+  when already there (⇧ selects), as a Mac text field does; at the text's
+  start or end the key is yours. Each of these goes to you as one `edit`
+  event, never as keys.
 - Otherwise every key is yours as before: ↑ on the first drawn line and ↓ on
   the last (your history), ↑ and ↓ while an `overlay` anchored at the caret
   is open (its list). On PC keyboards, without a selection, Ctrl+Home/End

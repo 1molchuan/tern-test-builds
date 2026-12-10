@@ -616,6 +616,8 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 				| MoveDown { .. }
 				| MoveLineStart { .. }
 				| MoveLineEnd { .. }
+				| MoveParagraphBackward { .. }
+				| MoveParagraphForward { .. }
 				| DeleteToLineStart
 				| DeleteToLineEnd
 		) {
@@ -686,11 +688,12 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 			let to = segment::word_right(value, if extend || collapsed { caret } else { end });
 			move_to(doc, node, to, extend)
 		},
-		MoveLineStart { extend } if textarea => {
+		// A field's paragraphs are its lines.
+		MoveLineStart { extend } | MoveParagraphBackward { extend } if textarea => {
 			let (to, _) = visual_line(doc, node, if extend || collapsed { caret } else { start });
 			move_to(doc, node, to, extend)
 		},
-		MoveLineEnd { extend } if textarea => {
+		MoveLineEnd { extend } | MoveParagraphForward { extend } if textarea => {
 			let (_, to) = visual_line(doc, node, if extend || collapsed { caret } else { end });
 			move_to(doc, node, to, extend)
 		},
@@ -711,12 +714,14 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 		PageDown { extend } if textarea => move_to(doc, node, len, extend),
 		// Document moves go to the value's ends, and so do an input's line and
 		// vertical moves (like `NSTextField`).
-		MoveLineStart { extend } | MoveUp { extend } | MoveDocStart { extend } => {
-			move_to(doc, node, 0, extend)
-		},
-		MoveLineEnd { extend } | MoveDown { extend } | MoveDocEnd { extend } => {
-			move_to(doc, node, len, extend)
-		},
+		MoveLineStart { extend }
+		| MoveParagraphBackward { extend }
+		| MoveUp { extend }
+		| MoveDocStart { extend } => move_to(doc, node, 0, extend),
+		MoveLineEnd { extend }
+		| MoveParagraphForward { extend }
+		| MoveDown { extend }
+		| MoveDocEnd { extend } => move_to(doc, node, len, extend),
 		DeleteBackward => {
 			let from = segment::prev_grapheme(value, caret);
 			delete(doc, node, from, caret, Group::DeletingBackward)

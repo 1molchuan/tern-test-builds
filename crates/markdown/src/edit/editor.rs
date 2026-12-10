@@ -1267,8 +1267,12 @@ impl Editor {
 			C::MoveRight { extend } => self.move_h(ui, 1, Unit::Char, extend, views),
 			C::MoveWordLeft { extend } => self.move_h(ui, -1, Unit::Word, extend, views),
 			C::MoveWordRight { extend } => self.move_h(ui, 1, Unit::Word, extend, views),
-			C::MoveLineStart { extend } => self.move_line(ui, -1, extend, views),
-			C::MoveLineEnd { extend } => self.move_line(ui, 1, extend, views),
+			C::MoveLineStart { extend } | C::MoveParagraphBackward { extend } => {
+				self.move_line(ui, -1, extend, views);
+			},
+			C::MoveLineEnd { extend } | C::MoveParagraphForward { extend } => {
+				self.move_line(ui, 1, extend, views);
+			},
 			C::MoveUp { extend } => self.move_v(ui, -1, extend, views),
 			C::MoveDown { extend } => self.move_v(ui, 1, extend, views),
 			C::MoveDocStart { extend } => self.move_doc(ui, -1, extend, views),

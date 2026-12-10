@@ -1537,11 +1537,13 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					},
 					EditCommand::MoveUp { extend } => view.move_by(ui, -(ROW as i64), extend),
 					EditCommand::MoveDown { extend } => view.move_by(ui, ROW as i64, extend),
-					EditCommand::MoveLineStart { extend } => {
+					EditCommand::MoveLineStart { extend }
+					| EditCommand::MoveParagraphBackward { extend } => {
 						let d = -((view.sel.1 % ROW) as i64);
 						view.move_by(ui, d, extend);
 					},
-					EditCommand::MoveLineEnd { extend } => {
+					EditCommand::MoveLineEnd { extend }
+					| EditCommand::MoveParagraphForward { extend } => {
 						let d = (ROW - 1 - view.sel.1 % ROW) as i64;
 						view.move_by(ui, d, extend);
 					},
