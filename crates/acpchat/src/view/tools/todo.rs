@@ -5,7 +5,7 @@
 //! keeps by id (`plan_update`) is a [`plan_doc`] card.
 
 use serde_json::Value;
-use stencil_acp::acp;
+use stencil_acp::{acp, ext};
 use tern_sdk::ui::{self, ChecklistItem, ItemStatus, Node, Phase, Span};
 
 use super::{Action, Card, Clamp, Cx, input, input_value, note_text, output_text, tool_response};
@@ -271,14 +271,30 @@ pub fn plan_doc(doc: &PlanDoc, live: bool, fold: Option<bool>) -> Node<Msg> {
 	node.child(body).into()
 }
 
-/// Plan entries as checklist items, high-priority ones marked.
+/// Plan entries as checklist items, high-priority ones marked; Antigravity's
+/// skipped steps dropped, its failed ones blocked with a `failed` note.
 fn plan_items(entries: &[acp::PlanEntry]) -> Vec<ChecklistItem> {
 	entries
 		.iter()
 		.enumerate()
 		.map(|(i, e)| {
-			let mut it = item(i, &e.content, plan_status(&e.status));
-			if matches!(e.priority, acp::PlanEntryPriority::High) {
+			let step = e
+				.meta
+				.as_ref()
+				.and_then(|m| m.get(ext::STEP_STATUS)?.as_str());
+			let status = match step {
+				Some("skipped") => ItemStatus::Dropped,
+				Some("failed") => ItemStatus::Blocked,
+				_ => plan_status(&e.status),
+			};
+			let mut it = item(i, &e.content, status);
+			if step == Some("failed") {
+				it.note = Some(
+					Span::new(stencil_i18n::tr!("view_tools_todo.failed").into_owned())
+						.style("error")
+						.into(),
+				);
+			} else if matches!(e.priority, acp::PlanEntryPriority::High) {
 				it.note = Some(
 					Span::new(stencil_i18n::tr!("view_tools_todo.high_priority").into_owned())
 						.style("warning")
@@ -526,6 +542,54 @@ mod tests {
 				None => assert!(all(n, "checklist").is_empty(), "{name}"),
 			}
 			assert_eq!(p.get("frame").and_then(Value::as_str), Some("card"), "{name}");
+		}
+	}
+
+	#[test]
+	fn antigravity_steps_are_the_turns_plan() {
+		let steps = |id: &str, update: &str, statuses: [&str; 4]| {
+			let steps: Vec<Value> = ["Read", "Edit", "Lint", "Test"]
+				.into_iter()
+				.zip(statuses)
+				.map(|(title, status)| json!({"title": title, "status": status}))
+				.collect();
+			json!({"sessionUpdate": update, "toolCallId": id, "name": "update_steps", "kind": "other",
+				"title": "Run update_steps", "status": "in_progress", "rawInput": {"steps": steps}})
+		};
+		let mut t = live();
+		apply(&mut t, &[
+			steps("call_S1", "tool_call", ["in_progress", "pending", "pending", "pending"]),
+			steps("call_S1", "tool_call_update", ["in_progress", "pending", "pending", "pending"]),
+			json!({"sessionUpdate":"tool_call","toolCallId":"call_R","name":"read_file","status":"completed","kind":"read",
+				"title":"File a.rs","rawInput":{"Path":"/work/app/a.rs"},"rawOutput":"Showing lines 1-1 of 1\n1: x"}),
+			steps("call_S2", "tool_call", ["done", "in_progress", "skipped", "failed"]),
+			steps("call_S2", "tool_call_update", ["done", "in_progress", "skipped", "failed"]),
+		]);
+		let nodes = render(&t);
+		let plans: Vec<_> = nodes
+			.iter()
+			.flat_map(|n| all(n, "tool"))
+			.filter(|n| {
+				n.props()["key"]
+					.as_str()
+					.is_some_and(|k| k.starts_with("plan-"))
+			})
+			.collect();
+		assert_eq!(plans.len(), 1, "one live plan, updated in place");
+		assert_eq!(plans[0].props()["target"], "1/4");
+		let want = [("Read", "done"), ("Edit", "active"), ("Lint", "dropped"), ("Test", "blocked")];
+		let got = items(plans[0]);
+		assert_eq!(got, want.map(|(a, b)| (a.to_owned(), b.to_owned())));
+		assert_eq!(t.working(), Some("Edit"));
+		for id in ["call_S1", "call_S2"] {
+			let key = super::super::key(id);
+			assert!(
+				nodes
+					.iter()
+					.flat_map(|n| all(n, "tool"))
+					.all(|n| n.props()["key"].as_str() != Some(key.as_str())),
+				"{id} draws no card of its own"
+			);
 		}
 	}
 }

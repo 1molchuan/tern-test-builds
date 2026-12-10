@@ -281,10 +281,9 @@ fn run_chat(
 		.iter()
 		.all(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
 	let mut add_dirs: Vec<PathBuf> = chat.add_dirs.iter().map(|dir| cwd.join(dir)).collect();
-	let mut start = chat.start;
-	// A fork gets the folders of the chat it forked and the message it ends
-	// at.
-	if let Start::Fork(_, at) = &mut start
+	let start = chat.start;
+	// A fork gets the folders of the chat it forked.
+	if matches!(start, Start::Fork(_))
 		&& let Some(token) = &chat.handoff
 	{
 		// Opening the fork whole, or without its folders, would be a
@@ -297,9 +296,6 @@ fn run_chat(
 			if !add_dirs.contains(&dir) {
 				add_dirs.push(dir);
 			}
-		}
-		if handoff.at.is_some() {
-			*at = handoff.at;
 		}
 	}
 	let fork: Option<ForkHook> = in_pane.then(|| {

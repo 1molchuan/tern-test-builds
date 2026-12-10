@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Live tangents**: omp's `/tan` tangents show as a card at the end of the chat while they run (the call in flight, or the last lines they think or write), then with their report in full; click a card's header to message the tangent from the composer
+- **Edit a prompt in agent chats**: the pencil under one of your messages, or Esc Esc with an empty composer (also `/rewind`), takes the chat back to just before it with its text in the composer to change and send again; earlier messages in Claude and Codex chats, the first message in any agent's
 - Click the folder in omp's composer bar to move the session to another directory, browsed like Go to directory
 - Hover the change count beside Working or Worked to see affected files; click it to review just the edits recorded in that run
 
@@ -61,6 +62,8 @@ versions (`src/changelog.rs`).
 - The session mode in an agent chat is plain text you can click to switch modes; it hides when the composer folds
 - Math in thoughts renders again, while shell variables like `$HOME` beside it stay text
 - An agent chat asks for permission with one button per answer (such as Deny and Allow) instead of a list of answers with Deny and Choose buttons under it
+- Antigravity's tool calls in a chat look like Claude's and Codex's instead of raw arguments: commands with their output and exit code, file reads as code, edits as diffs, web searches, and its step list as the turn's to-do list
+- Replies in agent chats no longer carry a Fork from here button: edit a prompt to go back, or use `/fork` to copy the chat into a new pane
 - ⌥↑ and ⌥↓ in omp's composer move to the start or end of the paragraph, then the one before or after, as in Mac text fields (⇧ selects), with Ctrl and ⌘ swapped too
 
 ### Fixed

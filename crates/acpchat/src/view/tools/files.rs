@@ -1,7 +1,8 @@
 //! File shapes: `read` (Claude `Read`, Codex read commands and `view_image`,
-//! Claude `WebFetch` as omp's read of a URL; runs of reads as one group),
-//! `edit` (`Edit`, `MultiEdit`, Codex `fileChange`), `write` (`Write`, a
-//! Codex add) and `notebook` (`NotebookEdit`, `NotebookRead`).
+//! Antigravity `read_file`, Claude `WebFetch` as omp's read of a URL; runs of
+//! reads as one group), `edit` (`Edit`, `MultiEdit`, Codex `fileChange`,
+//! Antigravity `edit_file`), `write` (`Write`, a Codex add, Antigravity
+//! `write_file`) and `notebook` (`NotebookEdit`, `NotebookRead`).
 
 use std::{
 	fmt::Write as _,
@@ -184,9 +185,11 @@ struct ReadFile {
 
 impl ReadFile {
 	/// The file of `tool`: its path input (Claude `file_path`, Codex
-	/// `view_image`'s `path`), else its first location (Codex reads), else
-	/// the path in its title (`Read file '…'`, `View Image …`), else Claude's
-	/// `toolResponse.file.filePath`.
+	/// `view_image`'s `path`, Antigravity `Path`), else its first location
+	/// (Codex reads), else the path in its title (`Read file '…'`, `View
+	/// Image …`), else Claude's `toolResponse.file.filePath`. The range is
+	/// Claude's `offset` / `limit` or Antigravity's inclusive `StartLine` /
+	/// `EndLine`.
 	fn of(tool: &Tool, cx: &Cx<'_>) -> Self {
 		let raw = path_input(tool)
 			.map(PathBuf::from)
@@ -197,14 +200,22 @@ impl ReadFile {
 					.and_then(|r| r.get("file")?.get("filePath")?.as_str())
 					.map(PathBuf::from)
 			});
-		let range = (input_value(tool, "offset").is_some() || input_value(tool, "limit").is_some())
-			.then(|| {
-				let start = input_u64(tool, "offset").unwrap_or(1);
-				match input_u64(tool, "limit") {
-					Some(limit) if limit > 0 => format!(":{start}-{}", start + limit - 1),
-					_ => format!(":{start}"),
-				}
-			});
+		let given = |key: &str| input_value(tool, key).is_some();
+		let range = if given("StartLine") || given("EndLine") {
+			let start = input_u64(tool, "StartLine").unwrap_or(1);
+			Some(match input_u64(tool, "EndLine") {
+				Some(end) if end > start => format!(":{start}-{end}"),
+				_ => format!(":{start}"),
+			})
+		} else if given("offset") || given("limit") {
+			let start = input_u64(tool, "offset").unwrap_or(1);
+			Some(match input_u64(tool, "limit") {
+				Some(limit) if limit > 0 => format!(":{start}-{}", start + limit - 1),
+				_ => format!(":{start}"),
+			})
+		} else {
+			None
+		};
 		match raw {
 			Some(raw) => {
 				// Without a range of its own, the location's line (ACP
@@ -342,8 +353,10 @@ struct ReadText {
 
 /// The text a read returned: Claude's `FileReadOutput` (`file.content` from
 /// `file.startLine`), else the content's text (Claude's fenced `N\t` lines
-/// keep their numbers; Codex's plain output counts from the `offset` or 1),
-/// else a string `rawOutput` without its `<system-reminder>`s.
+/// and Antigravity's `N: ` lines under `Showing lines a-b of n` keep their
+/// numbers; Codex's plain output counts from the `offset` or 1), else a
+/// string `rawOutput` without its `<system-reminder>`s. Antigravity's head
+/// is a notice when it read part of the file unasked.
 fn read_text(tool: &Tool) -> Option<ReadText> {
 	if let Some(response) = tool_response(tool)
 		&& response.get("type").and_then(Value::as_str) == Some("text")
@@ -387,10 +400,26 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 		notice = Some(last.trim_matches(['[', ']']).to_owned());
 		body = head;
 	}
-	if let Some(lines) = numbered_lines(body) {
-		let start = lines.first().map_or(1, |(n, _)| *n);
-		let (numbers, text): (Vec<u64>, Vec<&str>) = lines.into_iter().unzip();
-		return Some(ReadText { start, numbers: Some(numbers), text: text.join("\n"), notice });
+	if let Some((head, rest)) = body.split_once('\n')
+		&& let Some(span) = head.strip_prefix("Showing lines ")
+		&& let Some(lines) =
+			numbered_lines(rest, |r| r.strip_prefix(": ").or_else(|| (r == ":").then_some("")))
+	{
+		let whole = span
+			.split_once(" of ")
+			.is_some_and(|(shown, total)| shown.strip_prefix("1-") == Some(total));
+		let asked = ["StartLine", "EndLine"]
+			.into_iter()
+			.any(|key| input_value(tool, key).is_some());
+		if !whole && !asked {
+			notice = Some(head.to_owned());
+		}
+		return Some(numbered(lines, notice));
+	}
+	if let Some(lines) =
+		numbered_lines(body, |r| r.strip_prefix('\t').or_else(|| r.strip_prefix('→')))
+	{
+		return Some(numbered(lines, notice));
 	}
 	Some(ReadText {
 		start: input_u64(tool, "offset").unwrap_or(1),
@@ -400,9 +429,17 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 	})
 }
 
-/// `cat -n`-style lines (`     1\tcode`, `1→code`) split into number and
-/// text; `None` unless every line is one.
-fn numbered_lines(text: &str) -> Option<Vec<(u64, &str)>> {
+/// The [`ReadText`] of numbered `lines`.
+fn numbered(lines: Vec<(u64, &str)>, notice: Option<String>) -> ReadText {
+	let start = lines.first().map_or(1, |(n, _)| *n);
+	let (numbers, text): (Vec<u64>, Vec<&str>) = lines.into_iter().unzip();
+	ReadText { start, numbers: Some(numbers), text: text.join("\n"), notice }
+}
+
+/// Numbered lines (`cat -n`'s `     1\tcode`, Claude's `1→code`,
+/// Antigravity's `1: code`) split into number and text, `sep` taking the
+/// separator off what follows a number; `None` unless every line is one.
+fn numbered_lines(text: &str, sep: fn(&str) -> Option<&str>) -> Option<Vec<(u64, &str)>> {
 	let mut out = Vec::new();
 	for line in text.split('\n') {
 		let t = line.trim_start();
@@ -411,9 +448,7 @@ fn numbered_lines(text: &str) -> Option<Vec<(u64, &str)>> {
 			return None;
 		}
 		let n = t[..digits].parse().ok()?;
-		let rest = &t[digits..];
-		let body = rest.strip_prefix('\t').or_else(|| rest.strip_prefix('→'))?;
-		out.push((n, body));
+		out.push((n, sep(&t[digits..])?));
 	}
 	(!out.is_empty()).then_some(out)
 }
@@ -617,8 +652,9 @@ impl Change {
 /// The files an edit changes, by what is best known: Claude's
 /// `toolResponse.structuredPatch` (real line numbers), else the ACP diffs
 /// grouped by path (Codex's `_meta.kind` add/delete/update, one block per
-/// hunk; a null `oldText` creates), else Claude's input (`old_string` →
-/// `new_string`, `MultiEdit`'s `edits`).
+/// hunk; a null `oldText` creates), else the input (Claude's `old_string` →
+/// `new_string` and `MultiEdit`'s `edits`, Antigravity's `Target` →
+/// `Replacement` and `Edits`).
 fn changes(tool: &Tool) -> Vec<Change> {
 	if let Some(response) = tool_response(tool)
 		&& let Some(path) = response.get("filePath").and_then(Value::as_str)
@@ -670,11 +706,15 @@ fn changes(tool: &Tool) -> Vec<Change> {
 		&& let Some(path) = path_input(tool)
 	{
 		let pair = |v: &Value| {
-			let old = v.get("old_string")?.as_str()?;
-			let new = v.get("new_string")?.as_str()?;
+			let old = v.get("old_string").or_else(|| v.get("Target"))?.as_str()?;
+			let new = v
+				.get("new_string")
+				.or_else(|| v.get("Replacement"))?
+				.as_str()?;
 			Some(diff_hunks(Some(old), new))
 		};
-		let mut hunks: Vec<Hunk> = match input_value(tool, "edits").and_then(Value::as_array) {
+		let edits = input_value(tool, "edits").or_else(|| input_value(tool, "Edits"));
+		let mut hunks: Vec<Hunk> = match edits.and_then(Value::as_array) {
 			Some(edits) => edits.iter().filter_map(pair).flatten().collect(),
 			None => tool.raw_input.as_ref().and_then(pair).unwrap_or_default(),
 		};
@@ -943,9 +983,9 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 	card
 }
 
-/// The file a write creates and its content: Claude's input (`file_path`,
-/// `content`), else its `toolResponse`, else the first new-file diff (Codex's
-/// add).
+/// The file a write creates and its content: the input (Claude's
+/// `file_path`, `content`; Antigravity's `Path`, `Content`), else Claude's
+/// `toolResponse`, else the first new-file diff (Codex's add).
 fn write_source(tool: &Tool) -> (Option<PathBuf>, Option<String>) {
 	let diff = tool.content.iter().find_map(|c| match c {
 		acp::ToolCallContent::Diff(d) => Some(d),
@@ -958,6 +998,7 @@ fn write_source(tool: &Tool) -> (Option<PathBuf>, Option<String>) {
 		.or_else(|| diff.map(|d| d.path.clone()))
 		.or_else(|| path_of(tool));
 	let content = input_value(tool, "content")
+		.or_else(|| input_value(tool, "Content"))
 		.and_then(Value::as_str)
 		.or_else(|| response.and_then(|r| r.get("content")?.as_str()))
 		.or_else(|| diff.map(|d| d.new_text.as_str()))
@@ -1361,7 +1402,74 @@ mod tests {
 					);
 				},
 			},
+			Case {
+				name:    "antigravity read of a range: its `N: ` lines",
+				key:     "call_RF",
+				updates: vec![
+					json!({"sessionUpdate":"tool_call","toolCallId":"call_RF","name":"read_file","status":"completed","kind":"read",
+						"title":"File ../../app/src/main.rs","locations":[{"path":"/work/app/src/main.rs"}],
+						"rawInput":{"EndLine":4,"Path":"/work/app/src/main.rs","StartLine":2},
+						"rawOutput":"Showing lines 2-4 of 5\n2:     let a = 10;\n3: \n4:     let b = 20;",
+						"content":[{"type":"content","content":{"type":"text","text":"Showing lines 2-4 of 5\n2:     let a = 10;\n3: \n4:     let b = 20;"}}]}),
+				],
+				check:   |n| {
+					assert_eq!(p(n, "role"), "omp.tool.read");
+					assert_eq!(p(n, "target"), "src/main.rs:2-4");
+					let code = all(n, "code");
+					assert_eq!(code.len(), 1);
+					assert_eq!(p(code[0], "start"), 2);
+					assert_eq!(p(code[0], "text"), "    let a = 10;\n\n    let b = 20;");
+					assert!(
+						all(n, "text")
+							.iter()
+							.all(|t| p(t, "role") != "omp.tool.notice")
+					);
+				},
+			},
+			Case {
+				name:    "antigravity read cut short unasked: a notice",
+				key:     "call_RL",
+				updates: vec![
+					json!({"sessionUpdate":"tool_call","toolCallId":"call_RL","name":"read_file","status":"completed","kind":"read",
+						"title":"File big.rs","locations":[{"path":"/work/app/big.rs"}],"rawInput":{"Path":"/work/app/big.rs"},
+						"rawOutput":"Showing lines 1-2 of 900\n1: a\n2: b",
+						"content":[{"type":"content","content":{"type":"text","text":"Showing lines 1-2 of 900\n1: a\n2: b"}}]}),
+				],
+				check:   |n| {
+					assert_eq!(p(n, "target"), "big.rs");
+					assert_eq!(p(all(n, "code")[0], "text"), "a\nb");
+					assert!(
+						all(n, "text")
+							.iter()
+							.any(|t| p(t, "role") == "omp.tool.notice")
+					);
+				},
+			},
 		]
+	}
+
+	#[test]
+	fn antigravity_edits_show_their_input_before_the_diff() {
+		let mut t = live();
+		apply(&mut t, &[
+			json!({"sessionUpdate":"tool_call","toolCallId":"call_EF","name":"edit_file","status":"in_progress","kind":"edit",
+				"title":"File src/main.rs","locations":[{"path":"/work/app/src/main.rs"}],
+				"rawInput":{"Edits":[{"Replacement":"    let b = 20;","Target":"    let b = 2;"},
+					{"Replacement":"    println!(\"{}\", a * b);","Target":"    println!(\"{}\", a + b);"}],"Path":"/work/app/src/main.rs"}}),
+			json!({"sessionUpdate":"tool_call","toolCallId":"call_WF","name":"write_file","status":"in_progress","kind":"edit",
+				"title":"File notes.txt","locations":[{"path":"/work/app/notes.txt"}],
+				"rawInput":{"Content":"First line.\nSecond line.\n","Overwrite":true,"Path":"/work/app/notes.txt"}}),
+		]);
+		let nodes = render(&t);
+		let edit = tool(&nodes, "call_EF");
+		assert_eq!(p(edit, "role"), "omp.tool.edit");
+		assert_eq!(p(edit, "target"), "src/main.rs");
+		assert_eq!(p(edit, "meta"), &json!(["+2 −2"]));
+		assert_eq!(p(all(edit, "diff")[0], "hunks").as_array().map(Vec::len), Some(2));
+		let write = tool(&nodes, "call_WF");
+		assert_eq!(p(write, "role"), "omp.tool.write");
+		assert_eq!(p(write, "target"), "notes.txt");
+		assert_eq!(p(write, "meta"), &json!(["2 lines"]));
 	}
 
 	#[test]

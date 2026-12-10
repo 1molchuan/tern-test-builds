@@ -77,7 +77,8 @@ fn esc_stops_a_turn_and_clears_a_draft_only_on_a_second_press() {
 	assert_eq!(escape(true, false, false), Escape::Stop);
 	assert_eq!(escape(false, true, false), Escape::Arm);
 	assert_eq!(escape(false, true, true), Escape::Clear);
-	assert_eq!(escape(false, false, true), Escape::Abandon);
+	assert_eq!(escape(false, false, false), Escape::Arm);
+	assert_eq!(escape(false, false, true), Escape::Rewind);
 }
 
 #[test]

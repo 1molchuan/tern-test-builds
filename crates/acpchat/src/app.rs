@@ -55,6 +55,7 @@ mod input;
 mod prompts;
 mod render;
 mod requests;
+mod rewind;
 mod session;
 mod sign_in;
 

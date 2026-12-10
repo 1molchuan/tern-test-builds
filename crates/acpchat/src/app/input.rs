@@ -13,7 +13,7 @@ use super::{
 	session::place_of,
 };
 use crate::{
-	Exit, ForkAt, ForkRequest,
+	Exit, ForkRequest,
 	composer::KeyResult,
 	model::{CardAction, Tone},
 	msg::Msg,
@@ -99,12 +99,12 @@ pub(super) fn shortcut(key: &Key, empty: bool) -> Option<Shortcut> {
 pub(super) enum Escape {
 	/// Stops the running turn (`session/cancel`).
 	Stop,
-	/// Arms the draft's clearing: a second Esc clears it.
+	/// Arms a second Esc to clear the draft or rewind.
 	Arm,
 	/// Clears the draft (a second Esc soon after the first).
 	Clear,
-	/// Gives up on a slow session open or sign-in.
-	Abandon,
+	/// Opens the selector for editing a past prompt.
+	Rewind,
 }
 
 /// What an Esc does: stops a running `turn`, else on a `draft` clears it
@@ -113,8 +113,8 @@ pub(super) const fn escape(turn: bool, draft: bool, armed: bool) -> Escape {
 	match (turn, draft, armed) {
 		(true, ..) => Escape::Stop,
 		(false, true, true) => Escape::Clear,
-		(false, true, false) => Escape::Arm,
-		(false, false, _) => Escape::Abandon,
+		(false, _, false) => Escape::Arm,
+		(false, false, true) => Escape::Rewind,
 	}
 }
 
@@ -204,24 +204,30 @@ impl App {
 		match shortcut {
 			Shortcut::Escape => {
 				let draft = !self.draft.composer.text.is_empty();
+				let opening = |p: &Pending| {
+					matches!(
+						p,
+						Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
+					)
+				};
+				if self.prompts.turn.is_none() && !draft && self.requests.in_flight(opening) {
+					self.abandon(opening);
+					return;
+				}
 				match escape(self.prompts.turn.is_some(), draft, armed) {
 					Escape::Stop => self.cancel_turn(ui),
 					Escape::Arm => {
 						self.draft.escaped = Some(Instant::now());
-						self.transcript.notice(
-							Tone::Info,
-							stencil_i18n::tr!("app_input.press_esc_again_to_clear").into_owned(),
-						);
+						if draft {
+							self.transcript.notice(
+								Tone::Info,
+								stencil_i18n::tr!("app_input.press_esc_again_to_clear").into_owned(),
+							);
+						}
 					},
 					// One undo step: Ctrl+Z brings it back.
 					Escape::Clear => self.draft.composer.set("", None),
-					// A slow session open or sign-in the user gave up on.
-					Escape::Abandon => self.abandon(|p| {
-						matches!(
-							p,
-							Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
-						)
-					}),
+					Escape::Rewind => self.open_rewind(),
 				}
 			},
 			Shortcut::CycleMode => self.cycle_mode(),
@@ -275,7 +281,8 @@ impl App {
 					ui.raw(&bytes);
 				}
 			},
-			Msg::Transcript(view::Action::Card(action, index)) => self.card(action, index),
+			Msg::Transcript(view::Action::Edit(index)) => self.rewind(index),
+			Msg::Transcript(view::Action::Card(action)) => self.card(action),
 			Msg::Dock(action) => self.dock(ui, action),
 			Msg::Overlay(key, action) if key == completion::KEY => {
 				self
@@ -291,36 +298,19 @@ impl App {
 		}
 	}
 
-	/// A transcript card's button; `index` is the card's entry.
-	fn card(&mut self, action: CardAction, index: usize) {
+	/// A transcript card's button.
+	fn card(&mut self, action: CardAction) {
 		match action {
 			CardAction::RetryInstall => self.install_or_spawn(),
 			CardAction::Passthrough => self.leave.exit = Some(Exit::Passthrough),
 			CardAction::Restart if self.agent.client.is_none() => self.restart(),
 			CardAction::Restart => {},
 			CardAction::SignIn => self.open_auth(),
-			CardAction::ForkHere => match self.transcript.fork_point(index) {
-				Some(point) => {
-					let at = ForkAt {
-						message_id:  point.message_id,
-						fingerprint: point.fingerprint,
-						occurrence:  point.occurrence,
-					};
-					self.fork(Some(&at));
-				},
-				None => {
-					self.transcript.notice(
-						Tone::Info,
-						stencil_i18n::tr!("app_input.this_message_can_t_be_forked_from").into_owned(),
-					);
-				},
-			},
 		}
 	}
 
-	/// Splits the pane into a copy of the open session (`/fork`), cut at
-	/// `at` when given ('Fork from here').
-	pub(super) fn fork(&mut self, at: Option<&ForkAt>) {
+	/// Splits the pane into a copy of the open session (`/fork`).
+	pub(super) fn fork(&mut self) {
 		if !self.agent.can_fork() {
 			self.transcript.notice(
 				Tone::Info,
@@ -330,7 +320,7 @@ impl App {
 		}
 		match (&self.launch.fork, &self.session.id) {
 			(Some(fork), Some(session)) => {
-				let request = ForkRequest { session: &session.0, add_dirs: &self.launch.add_dirs, at };
+				let request = ForkRequest { session: &session.0, add_dirs: &self.launch.add_dirs };
 				if let Err(err) = fork(&request) {
 					self.transcript.notice(Tone::Error, err);
 				}
@@ -493,6 +483,7 @@ impl App {
 			},
 			Effect::NewSession => self.new_session(),
 			Effect::Switch(target) => self.leave.exit = Some(Exit::Switch(target)),
+			Effect::Rewind(entry) => self.rewind(entry),
 			Effect::Open(overlay) => self.overlays.open(overlay),
 			Effect::Respond { id, result } => {
 				if let Some(Sheet::Plan { tool_call }) = self.requests.take_sheet(&id) {

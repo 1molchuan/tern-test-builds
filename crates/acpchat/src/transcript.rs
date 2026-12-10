@@ -45,7 +45,8 @@
 //! - plans by id: `plan_update` is one [`Block::PlanDoc`] per `planId`,
 //!   replaced in place (fold key `<planId>/plan`; a local `file://` plan is
 //!   read when the update arrives), `plan_removed` hides it; the v1 `plan`
-//!   stays the turn's checklist;
+//!   stays the turn's checklist, and so do Antigravity's `update_steps` calls
+//!   (`ext::steps`; no card of their own);
 //! - fork points: `fork_point(index)` names the turn's last assistant message
 //!   (`messageId`, text fingerprint, occurrence) for `session/fork`;
 //! - steering: `steer(text, images, now)` splits the live turn at a user card;
@@ -287,8 +288,9 @@ impl RelayText {
 	}
 }
 
-/// Where 'Fork from here' on a turn forks (`Transcript::fork_point`): the
-/// fields of `session/fork._meta.jetbrains.air.fork`.
+/// Where a copy of the session cut after a turn ends
+/// (`Transcript::fork_point`): the fields of
+/// `session/fork._meta.jetbrains.air.fork`.
 ///
 /// Claude resolves `message_id` against its assistant message ids
 /// (`msg_…`, the `messageId` its chunks carry), falling back to the
@@ -306,6 +308,17 @@ pub struct ForkPoint {
 	/// Which message with that text it is, counting from the transcript's
 	/// start (1-based).
 	pub occurrence:  Option<u32>,
+}
+
+/// Where rewinding to a prompt (`Transcript::rewind_point`) takes the
+/// session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rewind {
+	/// Before the first prompt: a new session.
+	Start,
+	/// A copy of the session cut after this message, the answer before the
+	/// prompt.
+	At(ForkPoint),
 }
 
 /// What an applied update changed outside the entries.
@@ -782,12 +795,21 @@ impl Transcript {
 				}
 			},
 			acp::SessionUpdate::ToolCall(call) => {
-				let parent = meta_parent(call.meta.as_ref());
-				self.tool_call(call, parent, now, blob);
+				if let Some(entries) = ext::steps(call.name.as_deref(), call.raw_input.as_ref()) {
+					self.plan(entries, now);
+				} else {
+					let parent = meta_parent(call.meta.as_ref());
+					self.tool_call(call, parent, now, blob);
+				}
 			},
 			acp::SessionUpdate::ToolCallUpdate(update) => {
-				let parent = meta_parent(update.meta.as_ref());
-				self.tool_update(update, parent, now, blob);
+				let fields = &update.fields;
+				if let Some(entries) = ext::steps(fields.name.as_deref(), fields.raw_input.as_ref()) {
+					self.plan(entries, now);
+				} else {
+					let parent = meta_parent(update.meta.as_ref());
+					self.tool_update(update, parent, now, blob);
+				}
 			},
 			acp::SessionUpdate::Plan(plan) => self.plan(plan.entries, now),
 			acp::SessionUpdate::PlanUpdate(update) => self.plan_update(update.plan, now),
@@ -1093,7 +1115,7 @@ impl Transcript {
 		}
 	}
 
-	/// Where 'Fork from here' on turn entry `index` forks: the message id,
+	/// Where a copy cut after turn entry `index` ends: the message id,
 	/// fingerprint and occurrence the agents read (see [`ForkPoint`]). The
 	/// message is the turn's last text block that carries a `messageId`; its
 	/// text is every text block in the transcript with that id (ids that
@@ -1122,6 +1144,33 @@ impl Transcript {
 			fingerprint: Some(ext::fingerprint(text)),
 			occurrence: Some(occurrence),
 		})
+	}
+
+	/// Where rewinding to user entry `index` (Edit, Esc Esc) takes the
+	/// session: right before its prompt, so the [`fork_point`](Self::fork_point)
+	/// of the last turn before it, or [`Rewind::Start`] when no turn comes
+	/// before it. `None` when `index` isn't a user entry or that turn names no
+	/// message.
+	pub fn rewind_point(&self, index: usize) -> Option<Rewind> {
+		if !matches!(self.get(index)?, Entry::User(_)) {
+			return None;
+		}
+		match (0..index)
+			.rev()
+			.find(|&i| matches!(self.get(i), Some(Entry::Turn(_))))
+		{
+			Some(turn) => self.fork_point(turn).map(Rewind::At),
+			None => Some(Rewind::Start),
+		}
+	}
+
+	/// The first user entry: the prompt any agent can rewind to (with a new
+	/// session).
+	pub fn first_prompt(&self) -> Option<usize> {
+		self
+			.items
+			.iter()
+			.position(|item| matches!(item.entry, Entry::User(_)))
 	}
 
 	/// A replayed prompt chunk: it extends the last entry when that is a user

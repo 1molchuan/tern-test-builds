@@ -103,6 +103,8 @@ pub enum Effect {
 	Copy(String),
 	/// Put this text in the composer in place of the draft.
 	Draft(String),
+	/// Reopen the session just before this prompt.
+	Rewind(usize),
 }
 
 /// Which stored sessions the sessions picker lists.

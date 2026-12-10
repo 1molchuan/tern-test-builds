@@ -67,7 +67,7 @@ impl App {
 		} else {
 			self.agent.version.clone()
 		};
-		let fork = self.agent.can_fork() && self.launch.fork.is_some();
+		let rewind = self.can_rewind();
 		let main = self.screen.main.nodes(&self.transcript, &Context {
 			cwd: &self.launch.cwd,
 			now,
@@ -75,7 +75,7 @@ impl App {
 			name: &self.launch.agent.name,
 			version: &version,
 			logo: self.screen.logo.as_ref().map(|(_, id)| id.as_str()),
-			fork,
+			rewind,
 		});
 		let age = self.prompts.turn.as_mut().map(|turn| {
 			*turn

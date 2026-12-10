@@ -106,7 +106,7 @@ impl Permission {
 		if let Some(command) = fields
 			.raw_input
 			.as_ref()
-			.and_then(|input| input.get("command"))
+			.and_then(|input| input.get("command").or_else(|| input.get("CommandLine")))
 			.and_then(command_text)
 		{
 			return Some(ui::code(command).key("detail").lang("bash").into());

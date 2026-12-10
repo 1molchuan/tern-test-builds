@@ -1,11 +1,11 @@
 //! Agent shapes: `task` (Claude `Task`/`Agent` with its child calls, Codex
-//! collab agents, Cursor's `cursor/task`), `ask` (`AskUserQuestion`),
-//! `plan_mode` (`ExitPlanMode`, `EnterPlanMode`, Codex plan review, Cursor's
-//! `cursor/create_plan`), `skill`, `agent_control`
-//! (`SendMessage`/`TaskStop`/`ListAgents`/`Monitor`), `review` (Codex
-//! guardian) and `compaction`. A native subagent (`subagent_spawned`) is a
-//! synthetic `task` call (`rawInput {name, prompt}`, titled by its name)
-//! drawn as Claude's agent card.
+//! collab agents, Cursor's `cursor/task`, Antigravity's `invoke_subagent`),
+//! `ask` (`AskUserQuestion`), `plan_mode` (`ExitPlanMode`, `EnterPlanMode`,
+//! Codex plan review, Cursor's `cursor/create_plan`), `skill`,
+//! `agent_control` (`SendMessage`/`TaskStop`/`ListAgents`/`Monitor`),
+//! `review` (Codex guardian) and `compaction`. A native subagent
+//! (`subagent_spawned`) is a synthetic `task` call (`rawInput {name,
+//! prompt}`, titled by its name) drawn as Claude's agent card.
 
 use serde_json::Value;
 use tern_sdk::ui::{self, AgentStats, AgentStatus, AgentTool, BadgeSpec, Node, Span};
@@ -48,18 +48,20 @@ pub(super) fn task<'a>(tool: &'a Tool, cx: &Cx<'a>) -> Card {
 	card
 }
 
-/// Claude's `Task`/`Agent`: `rawInput {description, prompt, subagent_type,
-/// model, effort, name, run_in_background, isolation}`, the `PostToolUse`
+/// Claude's `Task`/`Agent` (Antigravity's `invoke_subagent {Prompt, Role,
+/// TypeName}` reads as its prompt, description and type): `rawInput
+/// {description, prompt, subagent_type, model, effort, name,
+/// run_in_background, isolation}`, the `PostToolUse`
 /// `AgentOutput` (`content[]`, `totalToolUseCount`, `totalTokens`,
 /// `totalDurationMs`, `status`), children by `parentToolUseId`.
 fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	let response = tool_response(tool);
 	let field = |key: &str| response.and_then(|r| r.get(key));
-	let kind =
-		input(tool, "subagent_type").or_else(|| field("subagentType").and_then(Value::as_str));
-	card.target = input(tool, "description")
-		.map(one_line)
-		.or_else(|| plain_title(tool));
+	let kind = input(tool, "subagent_type")
+		.or_else(|| field("subagentType").and_then(Value::as_str))
+		.or_else(|| input(tool, "TypeName"));
+	let description = input(tool, "description").or_else(|| input(tool, "Role"));
+	card.target = description.map(one_line).or_else(|| plain_title(tool));
 	let children = tool.children.len() as u64;
 	let tools = field("totalToolUseCount")
 		.and_then(Value::as_u64)
@@ -85,7 +87,7 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if input(tool, "isolation").is_some() {
 		badges.push(badge(&stencil_i18n::tr!("view_tools_agents.isolated"), None));
 	}
-	let prompt = input(tool, "prompt");
+	let prompt = input(tool, "prompt").or_else(|| input(tool, "Prompt"));
 	let mut body = Vec::new();
 	if let Some(prompt) = prompt {
 		body.push(assignment(prompt));
@@ -119,7 +121,7 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if let Some(kind) = kind.filter(|k| *k != name) {
 		agent = agent.agent(kind);
 	}
-	if let Some(task) = row_task(input(tool, "description").or(prompt), prompt) {
+	if let Some(task) = row_task(description.or(prompt), prompt) {
 		agent = agent.task(task);
 	}
 	if let Some(model) = input(tool, "model") {

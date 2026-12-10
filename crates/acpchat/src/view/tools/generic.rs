@@ -74,7 +74,8 @@ pub(super) fn generic(tool: &Tool, _cx: &Cx<'_>) -> Card {
 /// The result: rich content (images, links, resources) as omp's generic
 /// body; else the output text (Codex MCP `rawOutput.result.content` texts, a
 /// string `rawOutput`, the content's texts) as a JSON tree when it is JSON,
-/// else `ansi`; else a structured `rawOutput` as a JSON tree.
+/// else `ansi`; else a structured `rawOutput` as a JSON tree unless it is
+/// empty (Antigravity's `{}`).
 fn body(tool: &Tool) -> Vec<Node<Msg>> {
 	let rich = tool.content.iter().any(|c| match c {
 		stencil_acp::acp::ToolCallContent::Content(c) => {
@@ -116,13 +117,13 @@ fn body(tool: &Tool) -> Vec<Node<Msg>> {
 		return vec![ui::ansi(output).key("output").into()];
 	}
 	match result {
-		Some(Value::Object(o)) => {
+		Some(Value::Object(o)) if !o.is_empty() => {
 			let shown = o
 				.get("structuredContent")
 				.unwrap_or(result.unwrap_or(&Value::Null));
 			vec![json_view(shown.clone())]
 		},
-		Some(v @ Value::Array(_)) => vec![json_view(v.clone())],
+		Some(v @ Value::Array(items)) if !items.is_empty() => vec![json_view(v.clone())],
 		_ => Vec::new(),
 	}
 }
@@ -155,6 +156,8 @@ mod tests {
 			json!({"sessionUpdate":"tool_call_update","toolCallId":"item_0005","name":"open","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Opened page"}}]}),
 			// A Claude tool without a shape, no output.
 			json!({"sessionUpdate":"tool_call","toolCallId":"toolu_RF","name":"ReportFindings","rawInput":{},"status":"completed","title":"ReportFindings","kind":"other","content":[],"_meta":{"claudeCode":{"toolName":"ReportFindings"}}}),
+			// An Antigravity tool without a shape, an empty object as its result.
+			json!({"sessionUpdate":"tool_call","toolCallId":"call_DS","name":"define_subagent","rawInput":{"Name":"critic"},"status":"completed","title":"Run define_subagent","kind":"other","rawOutput":{}}),
 		]);
 		end(&mut t);
 		let nodes = render(&t);
@@ -191,5 +194,9 @@ mod tests {
 		let findings = tool(&nodes, "toolu_RF");
 		assert_eq!(findings.props()["title"], "ReportFindings");
 		assert_eq!(all(findings, "text").len(), 1, "(no output)");
+
+		let empty = tool(&nodes, "call_DS");
+		assert!(all(empty, "json").is_empty(), "`{{}}` is no output, not a JSON tree");
+		assert_eq!(all(empty, "text").len(), 1, "(no output)");
 	}
 }

@@ -7,7 +7,7 @@ use stencil_acp::{
 };
 use tern_sdk::ui::Node;
 
-use super::{Effect, End, ForkPoint, Transcript};
+use super::{Effect, End, ForkPoint, Rewind, Transcript};
 use crate::{
 	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus},
 	msg::Msg,
@@ -43,17 +43,23 @@ fn state(id: &str, state: SubagentState) -> Subagent {
 	Subagent::State { id: id.to_owned(), state }
 }
 
-/// The `main` nodes at t=6000.
+/// The `main` nodes at t=6000, for an agent that can rewind to any prompt.
 fn render(t: &Transcript) -> Vec<Node<Msg>> {
+	render_with(t, true)
+}
+
+/// The `main` nodes at t=6000; `rewind`: the agent can rewind to any
+/// prompt.
+fn render_with(t: &Transcript, rewind: bool) -> Vec<Node<Msg>> {
 	let lookup = |_: &str| None;
 	let cx = Context {
-		cwd:      Path::new("/work/app"),
-		now:      6_000,
+		cwd: Path::new("/work/app"),
+		now: 6_000,
 		terminal: &lookup,
-		name:     "Agent",
-		version:  "",
-		logo:     None,
-		fork:     true,
+		name: "Agent",
+		version: "",
+		logo: None,
+		rewind,
 	};
 	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }
@@ -197,7 +203,7 @@ fn an_edit_with_a_diff_carries_clawdis_props() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
-		fork:     true,
+		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let tool = find(&main.child_nodes()[1], "tool").expect("a tool node");
@@ -287,7 +293,7 @@ fn claude(id: &str, name: &str, fields: Value) -> Value {
 }
 
 #[test]
-fn every_claude_tool_and_codex_item_gets_one_canonical_name() {
+fn every_claude_tool_codex_item_and_antigravity_tool_gets_one_canonical_name() {
 	let claude_names: &[(&str, &str)] = &[
 		("Bash", "bash"),
 		("PowerShell", "bash"),
@@ -491,6 +497,22 @@ fn every_claude_tool_and_codex_item_gets_one_canonical_name() {
 			.into_iter()
 			.map(|(id, updates, want)| (id.to_owned(), updates, want.to_owned())),
 	);
+	let antigravity = [
+		("run_command", "bash"),
+		("manage_task", "proc"),
+		("read_file", "read"),
+		("edit_file", "edit"),
+		("write_file", "write"),
+		("search_web", "web_search"),
+		("invoke_subagent", "task"),
+		("define_subagent", "tool"),
+	];
+	cases.extend(antigravity.map(|(name, want)| {
+		let id = format!("call_{name}");
+		let call = json!({"sessionUpdate":"tool_call","toolCallId":id,"name":name,"kind":"other",
+			"title":format!("Run {name}"),"status":"in_progress","rawInput":{}});
+		(id, vec![call], want.to_owned())
+	}));
 	let mut wrong = Vec::new();
 	for (id, updates, want) in cases {
 		let mut t = Transcript::new();
@@ -566,7 +588,7 @@ fn a_claude_agents_child_calls_nest_under_it() {
 		name:     "Claude Code",
 		version:  "",
 		logo:     None,
-		fork:     true,
+		rewind:   true,
 	};
 	let main = Main::new().nodes(&t, &cx);
 	let keys = main.child_nodes()[1]

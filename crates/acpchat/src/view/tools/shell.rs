@@ -1,12 +1,14 @@
 //! Shell shapes in omp's vocabulary: `bash` (Claude `Bash` / `PowerShell`,
-//! Codex terminal `commandExecution`, user shell commands; omp's `bash.ts`)
-//! and `proc` (Claude `BashOutput` / `TaskOutput` / `KillShell` /
-//! `KillBash`, Codex `write_stdin`; omp's `proc-render.ts`).
+//! Codex terminal `commandExecution`, Antigravity `run_command`, user shell
+//! commands; omp's `bash.ts`) and `proc` (Claude `BashOutput` / `TaskOutput`
+//! / `KillShell` / `KillBash`, Codex `write_stdin`, Antigravity
+//! `manage_task`; omp's `proc-render.ts`).
 //!
 //! Output comes from a client terminal when the agent made one, else the
 //! terminal channel the agents stream in `_meta` (`terminal_output` /
 //! `terminal_exit`), else Claude's structured `toolResponse` (`stdout`,
-//! `stderr`, …), else the result text.
+//! `stderr`, …), else Antigravity's `rawOutput {output, exit_code}`, else
+//! the result text.
 
 use std::path::Path;
 
@@ -49,7 +51,9 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		.as_deref()
 		.is_some_and(|g| g.eq_ignore_ascii_case("powershell"));
 	let mut card = Card::new(if powershell { "PowerShell" } else { "Bash" }, "text");
-	let description = input(tool, "description").map(str::to_owned);
+	let description = input(tool, "description")
+		.or_else(|| input(tool, "toolSummary"))
+		.map(str::to_owned);
 	card.target.clone_from(&description);
 	card.intent = description;
 	let command = command_line(tool, cx);
@@ -80,7 +84,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		}
 	}
 	// Before the command is known there is nothing to box.
-	if input_value(tool, "command").is_none() {
+	if command_input(tool).is_none() {
 		return card;
 	}
 	let run = run(tool, cx);
@@ -223,6 +227,7 @@ pub(super) fn proc(tool: &Tool, cx: &Cx<'_>) -> Card {
 	{
 		Some("write_stdin") => stdin(tool, cx),
 		Some("killshell" | "killbash") => kill(tool),
+		Some("manage_task") if input(tool, "Action") == Some("kill") => kill(tool),
 		_ => job(tool),
 	}
 }
@@ -249,7 +254,7 @@ fn stdin(tool: &Tool, cx: &Cx<'_>) -> Card {
 	card
 }
 
-/// Claude `KillShell` / `KillBash`.
+/// Claude `KillShell` / `KillBash`, Antigravity's `manage_task` kill.
 fn kill(tool: &Tool) -> Card {
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc_kill").into_owned(), "text");
 	card.target = job_id(tool);
@@ -269,7 +274,8 @@ fn kill(tool: &Tool) -> Card {
 	card
 }
 
-/// Claude `BashOutput` / `TaskOutput`: a background job's state and log.
+/// Claude `BashOutput` / `TaskOutput`, Antigravity's other `manage_task`
+/// actions: a background job's state and log.
 fn job(tool: &Tool) -> Card {
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc").into_owned(), "text");
 	card.target = job_id(tool);
@@ -413,11 +419,13 @@ fn job_tone(status: &str) -> &'static str {
 	}
 }
 
-/// The job or shell id a proc call names.
+/// The job or shell id a proc call names; Antigravity's `TaskId` without
+/// its `<session>/` lead.
 fn job_id(tool: &Tool) -> Option<String> {
 	["bash_id", "shell_id", "task_id", "id"]
 		.into_iter()
 		.find_map(|k| input(tool, k))
+		.or_else(|| input(tool, "TaskId").and_then(|id| id.rsplit('/').next()))
 		.map(str::to_owned)
 }
 
@@ -445,8 +453,9 @@ struct Run {
 
 /// The call's output: a client terminal's, else the `_meta` terminal
 /// channel's, else Claude's `stdout` / `stderr` (joined like its terminal
-/// channel joins them), else the result text unless it failed (a failure's
-/// text is the error `node` shows).
+/// channel joins them), else Antigravity's ([`command_result`]), else the
+/// result text unless it failed (a failure's text is the error `node`
+/// shows).
 fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
 	let running = !tool.status.settled();
 	let client = tool.content.iter().find_map(|c| match c {
@@ -479,6 +488,9 @@ fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
 	if !tool.images.is_empty() {
 		return Run { output: String::new(), exit, running, images: true };
 	}
+	if let Some((output, exit)) = command_result(tool) {
+		return Run { output: output.to_owned(), exit, running, images: false };
+	}
 	let output = if tool.term.is_none() && tool.status != ToolStatus::Error {
 		output_text(tool).unwrap_or_default()
 	} else {
@@ -487,12 +499,39 @@ fn run(tool: &Tool, cx: &Cx<'_>) -> Run {
 	Run { output, exit, running, images: false }
 }
 
+/// Antigravity's `run_command` result (`rawOutput {output, exit_code}`): the
+/// output after its `Command output:` line (none after `No output from the
+/// command.`), and the exit code unless the command was killed (`-1`). The
+/// lines before (`Duration: 8s`, `Command exited with code N.`) restate the
+/// run box's foot.
+fn command_result(tool: &Tool) -> Option<(&str, Option<i32>)> {
+	let raw = tool.raw_output.as_ref()?;
+	let text = raw.get("output")?.as_str()?;
+	let exit = raw
+		.get("exit_code")?
+		.as_i64()
+		.and_then(|c| i32::try_from(c).ok())
+		.filter(|&c| c >= 0);
+	let output = match text.split_once("Command output:\n") {
+		Some((_, output)) => output,
+		None if text.ends_with("No output from the command.") => "",
+		None => text,
+	};
+	Some((output, exit))
+}
+
+/// The command input: `command` (a string or Codex's argv), Antigravity's
+/// `CommandLine`.
+fn command_input(tool: &Tool) -> Option<&Value> {
+	input_value(tool, "command").or_else(|| input_value(tool, "CommandLine"))
+}
+
 /// omp's `formatBashCommandText`: `cd <dir> && <command>` when the call runs
 /// outside the session's directory (Codex `rawInput.cwd` /
-/// `terminal_info.cwd`), the command with Codex's `bash -lc` wrapper
-/// removed; `…` before the command is known.
+/// `terminal_info.cwd`, Antigravity `Cwd`), the command with Codex's `bash
+/// -lc` wrapper removed; `…` before the command is known.
 fn command_line(tool: &Tool, cx: &Cx<'_>) -> String {
-	let command = match input_value(tool, "command") {
+	let command = match command_input(tool) {
 		Some(Value::String(s)) if !s.trim().is_empty() => Some(unwrap_shell(s).to_owned()),
 		Some(Value::Array(argv)) => {
 			let argv: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
@@ -508,14 +547,16 @@ fn command_line(tool: &Tool, cx: &Cx<'_>) -> String {
 	}
 	.or_else(|| plain_title(tool).filter(|t| !STUB_TITLES.contains(&t.as_str())))
 	.unwrap_or_else(|| "…".to_owned());
-	let cwd = input(tool, "cwd").or_else(|| {
-		tool
-			.meta
-			.get("terminal_info")
-			.and_then(|i| i.get("cwd"))
-			.and_then(Value::as_str)
-			.filter(|s| !s.is_empty())
-	});
+	let cwd = input(tool, "cwd")
+		.or_else(|| input(tool, "Cwd"))
+		.or_else(|| {
+			tool
+				.meta
+				.get("terminal_info")
+				.and_then(|i| i.get("cwd"))
+				.and_then(Value::as_str)
+				.filter(|s| !s.is_empty())
+		});
 	match cwd.map(Path::new) {
 		Some(dir) if absolute(dir, cx.cwd) != cx.cwd => {
 			format!("cd {} && {command}", display_path(dir, cx.cwd))
@@ -819,6 +860,61 @@ mod tests {
 				],
 				absent:  vec![],
 				body:    Some(("text", "omp.tool.proc.preview", None)),
+				output:  None,
+			},
+			Case {
+				name:    "antigravity run_command: the output after its preamble, the exit code",
+				updates: vec![
+					json!({"sessionUpdate":"tool_call","toolCallId":"call_RC","name":"run_command","status":"in_progress","kind":"execute","title":"ls /nonexistent",
+						"rawInput":{"CommandLine":"ls /nonexistent","WaitMsBeforeAsync":5000,"toolSummary":"List a missing directory"}}),
+					json!({"sessionUpdate":"tool_call_update","toolCallId":"call_RC","name":"run_command","status":"completed","kind":"execute","title":"ls /nonexistent",
+						"rawInput":{"CommandLine":"ls /nonexistent","WaitMsBeforeAsync":5000,"toolSummary":"List a missing directory"},
+						"rawOutput":{"output":"Duration: 2s\nCommand exited with code 1.\n\nCommand output:\nls: /nonexistent: No such file or directory\r\n","exit_code":1},
+						"content":[{"type":"content","content":{"type":"text","text":"Duration: 2s\nCommand exited with code 1.\n\nCommand output:\nls: /nonexistent: No such file or directory\r\n"}}]}),
+				],
+				id:      "call_RC",
+				props:   vec![
+					("role", json!("omp.tool.bash")),
+					("command", json!("ls /nonexistent")),
+					("target", json!("List a missing directory")),
+					("exit", json!(1)),
+				],
+				absent:  vec![],
+				body:    Some(("col", "omp.run", None)),
+				output:  Some("ls: /nonexistent: No such file or directory"),
+			},
+			Case {
+				name:    "antigravity run_command killed: no exit code",
+				updates: vec![
+					json!({"sessionUpdate":"tool_call","toolCallId":"call_RK","name":"run_command","status":"in_progress","kind":"execute","title":"sleep 30",
+						"rawInput":{"CommandLine":"sleep 30","WaitMsBeforeAsync":500,"toolSummary":"Sleep"}}),
+					json!({"sessionUpdate":"tool_call_update","toolCallId":"call_RK","name":"run_command","status":"failed","kind":"execute","title":"sleep 30",
+						"rawInput":{"CommandLine":"sleep 30","WaitMsBeforeAsync":500,"toolSummary":"Sleep"},
+						"rawOutput":{"output":"Command was terminated by signal or canceled.\n\nNo output from the command.","exit_code":-1},
+						"content":[{"type":"content","content":{"type":"text","text":"Command was terminated by signal or canceled.\n\nNo output from the command."}}]}),
+				],
+				id:      "call_RK",
+				props:   vec![("status", json!("error")), ("command", json!("sleep 30"))],
+				absent:  vec!["exit"],
+				body:    Some(("col", "omp.run", None)),
+				output:  None,
+			},
+			Case {
+				name:    "antigravity manage_task kill",
+				updates: vec![
+					json!({"sessionUpdate":"tool_call","toolCallId":"call_MT","name":"manage_task","status":"in_progress","kind":"other","title":"Run manage_task",
+						"rawInput":{"Action":"kill","TaskId":"3a5c61df/task-16"}}),
+					json!({"sessionUpdate":"tool_call_update","toolCallId":"call_MT","name":"manage_task","status":"completed","kind":"other","title":"Run manage_task",
+						"rawInput":{"Action":"kill","TaskId":"3a5c61df/task-16"}}),
+				],
+				id:      "call_MT",
+				props:   vec![
+					("role", json!("omp.tool.proc")),
+					("title", json!("Proc kill")),
+					("target", json!("task-16")),
+				],
+				absent:  vec![],
+				body:    None,
 				output:  None,
 			},
 		]

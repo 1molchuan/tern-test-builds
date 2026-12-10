@@ -59,7 +59,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 		};
 		match flag {
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
-			"--fork" => set_start(&mut chat, Start::Fork(value()?, None))?,
+			"--fork" => set_start(&mut chat, Start::Fork(value()?))?,
 			"--continue" if inline.is_none() => set_start(&mut chat, Start::Continue)?,
 			"--sessions" if inline.is_none() => set_start(&mut chat, Start::Pick(None))?,
 			"--model" => chat.model = Some(value()?),
@@ -89,7 +89,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 	let agent = match (agent, &mut chat.start) {
 		(Some(agent), _) => agent,
 		// The daemon's relaunch: the agent rides on the session.
-		(None, Start::Resume(token) | Start::Fork(token, _)) => {
+		(None, Start::Resume(token) | Start::Fork(token)) => {
 			let Some((agent, session)) = token
 				.split_once(':')
 				.filter(|(agent, session)| !agent.is_empty() && !session.is_empty())
@@ -138,7 +138,7 @@ mod tests {
 				Some(Invocation::Typed { cli: "claude".into(), args: vec!["-p".into(), "hi".into()] }),
 			),
 			(&["--resume", "claude:abc"], Some(direct("claude", Start::Resume("abc".into())))),
-			(&["--fork=codex:a:b"], Some(direct("codex", Start::Fork("a:b".into(), None)))),
+			(&["--fork=codex:a:b"], Some(direct("codex", Start::Fork("a:b".into())))),
 			(&["claude", "--resume", "x:y"], Some(direct("claude", Start::Resume("x:y".into())))),
 			(&["gemini", "--sessions"], Some(direct("gemini", Start::Pick(None)))),
 			(
@@ -179,7 +179,7 @@ mod tests {
 				Some(Invocation::Direct {
 					agent: "claude".into(),
 					chat:  Chat {
-						start: Start::Fork("s-1".into(), None),
+						start: Start::Fork("s-1".into()),
 						handoff: Some("000123-45-6".into()),
 						..Chat::default()
 					},

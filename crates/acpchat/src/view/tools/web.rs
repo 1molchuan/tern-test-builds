@@ -1,5 +1,5 @@
 //! `web_search` (Claude `WebSearch`, Codex `webSearch` with its
-//! `search` / `openPage` / `findInPage` actions).
+//! `search` / `openPage` / `findInPage` actions, Antigravity `search_web`).
 
 use serde_json::Value;
 use tern_sdk::ui::{self, Node, Span};

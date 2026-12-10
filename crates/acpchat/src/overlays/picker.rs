@@ -18,6 +18,9 @@ use crate::{
 	search,
 };
 
+/// The prompt selector used to rewind a chat.
+mod rewind;
+
 /// The key of the sessions picker (fed pages of `session/list`).
 pub const SESSIONS: &str = "sessions";
 
@@ -47,6 +50,8 @@ enum Pick {
 	Agent(Target),
 	/// Puts a prompt sent before in the composer.
 	Prompt(String),
+	/// Rewinds to just before a transcript entry.
+	Rewind(usize),
 	/// The row that's already current: closes.
 	Nothing,
 }
@@ -591,6 +596,7 @@ impl Picker {
 			Pick::Session { id, cwd, add_dirs } => Step::Finish(Effect::Load { id, cwd, add_dirs }),
 			Pick::Agent(target) => Step::Finish(Effect::Switch(target)),
 			Pick::Prompt(text) => Step::Finish(Effect::Draft(text)),
+			Pick::Rewind(entry) => Step::Finish(Effect::Rewind(entry)),
 			Pick::Nothing => Step::Close,
 		}
 	}

@@ -446,7 +446,7 @@ impl Grammar for Claude {
 			let Start::Resume(id) = chat.start else {
 				return None;
 			};
-			chat.start = Start::Fork(id, None);
+			chat.start = Start::Fork(id);
 		}
 		let meta = &mut chat.forward.meta;
 		if !self.args.is_empty() {
@@ -625,7 +625,7 @@ impl Grammar for Codex {
 			(Some(Session::Resume), None, false) => Some(Start::Pick(None)),
 			(Some(Session::Resume), None, true) => Some(Start::Continue),
 			(Some(Session::Resume), session @ Some(_), false) => Some(resume(session)),
-			(Some(Session::Fork), Some(id), false) if is_uuid(&id) => Some(Start::Fork(id, None)),
+			(Some(Session::Fork), Some(id), false) if is_uuid(&id) => Some(Start::Fork(id)),
 			// `--last` without a command, forking the newest or a picked one.
 			_ => return None,
 		};
@@ -853,7 +853,7 @@ mod tests {
 			("claude", &["--resume"], Some(at(Start::Pick(None)))),
 			("claude", &["-r", ID], Some(at(Start::Resume(ID.into())))),
 			("claude", &["--resume=auth refactor"], Some(at(Start::Pick(text("auth refactor"))))),
-			("claude", &["-r", ID, "--fork-session"], Some(at(Start::Fork(ID.into(), None)))),
+			("claude", &["-r", ID, "--fork-session"], Some(at(Start::Fork(ID.into())))),
 			("claude", &["-c", "--fork-session"], None),
 			("claude", &["-c", "-r"], None),
 			("codex", &["resume"], Some(at(Start::Pick(None)))),
@@ -869,7 +869,7 @@ mod tests {
 				Some(Chat { prompt: text("go on"), ..at(Start::Resume(ID.into())) }),
 			),
 			("codex", &["resume", "my-thread"], Some(at(Start::Pick(text("my-thread"))))),
-			("codex", &["fork", ID], Some(at(Start::Fork(ID.into(), None)))),
+			("codex", &["fork", ID], Some(at(Start::Fork(ID.into())))),
 			("codex", &["fork"], None),
 			("codex", &["fork", "--last"], None),
 			("codex", &["--last"], None),

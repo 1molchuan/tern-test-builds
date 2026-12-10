@@ -27,6 +27,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("sessions", "commands.sessions"),
 	("new", "commands.new"),
 	("fork", "commands.fork"),
+	("rewind", "commands.rewind"),
 	("agents", "commands.agents"),
 	("copy", "commands.copy"),
 	("log", "commands.log"),
@@ -88,6 +89,13 @@ fn write_log(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl App {
+	/// Opens the prompt selector when this session has a rewindable prompt.
+	pub(super) fn open_rewind(&mut self) {
+		if let Some(picker) = Picker::rewind(&self.transcript, self.can_rewind()) {
+			self.overlays.open(picker);
+		}
+	}
+
 	/// A local slash command; false when `name` isn't one (it goes to the
 	/// agent as prompt text).
 	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
@@ -131,7 +139,8 @@ impl App {
 					stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()),
 				);
 			},
-			"fork" => self.fork(None),
+			"fork" => self.fork(),
+			"rewind" => self.open_rewind(),
 			"log" => {
 				let (messages, log_view) = match (&self.agent.client, &self.agent.last_run) {
 					(Some(client), _) => {

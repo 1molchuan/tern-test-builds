@@ -1252,18 +1252,25 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	assert_eq!(t.fork_point(9), None, "no message id");
 	assert_eq!(t.fork_point(0), None, "a user entry");
 
-	let nodes = render(&t);
-	let fork = |entry: usize| {
-		with_role(&nodes[entry], "omp.btn")
-			.iter()
-			.any(|b| b.props()["key"] == "fork")
-	};
-	assert!(fork(1) && fork(3) && fork(5) && fork(7));
-	assert!(!fork(9), "no message id, no button");
+	// Rewinding to a prompt cuts after the answer before it.
+	let (first, seventh) = (point(1), point(7));
 	t.submit("f", 0, 6_000);
-	apply(&mut t, chunk("agent_message_chunk", "Streaming", Some("msg_6")), 6_100);
-	let nodes = render(&t);
-	assert!(with_role(&nodes[11], "omp.btn").is_empty(), "a live turn has no button yet");
+	assert_eq!(t.rewind_point(0), Some(Rewind::Start), "the first prompt: a new session");
+	assert_eq!(t.rewind_point(2), Some(Rewind::At(first)));
+	assert_eq!(t.rewind_point(8), Some(Rewind::At(seventh)));
+	assert_eq!(t.rewind_point(10), None, "the answer before it names no message");
+	assert_eq!(t.rewind_point(1), None, "a turn");
+
+	let edits = |rewind: bool| {
+		let nodes = render_with(&t, rewind);
+		[0, 2, 4, 10].map(|entry| {
+			with_role(&nodes[entry], "omp.user.tool")
+				.iter()
+				.any(|b| b.props()["key"] == "edit")
+		})
+	};
+	assert_eq!(edits(true), [true; 4]);
+	assert_eq!(edits(false), [true, false, false, false], "only the first prompt");
 }
 
 #[test]

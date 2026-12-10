@@ -4,7 +4,7 @@
 //! each entry's node per revision:
 //!
 //! ```text
-//! let cx = Context { cwd: &cwd, now: now_ms(), terminal: &lookup, name, version, logo, fork };
+//! let cx = Context { cwd: &cwd, now: now_ms(), terminal: &lookup, name, version, logo, rewind };
 //! let view = View::new().main(main.nodes(&transcript, &cx)).dock(…);
 //! ```
 //!
@@ -15,12 +15,12 @@
 //!   thoughts send their `age` from it, Tern clocks them after.
 //! - `cx.logo` is the blob id of the welcome logo: upload
 //!   [`welcome::logo_svg`]'s bytes as `image/svg+xml`.
-//! - `cx.fork`: settled assistant turns whose text carries a `messageId` show
-//!   'Fork from here' (`Action::Card(CardAction::ForkHere, index)`;
-//!   `Transcript::fork_point(index)` names the fork point).
+//! - `cx.rewind`: every user card offers Edit (`Action::Edit(index)`, the app
+//!   rewinds to it; `Transcript::rewind_point(index)`), else only the first one
+//!   (`Transcript::first_prompt`).
 //! - Handlers send `Msg::Transcript(Action)`: a tool fold
 //!   (`Transcript::toggle`), the user card's Copy (`Transcript::user_text`,
-//!   then OSC 52) and card buttons.
+//!   then OSC 52) and Edit, and card buttons.
 
 pub mod dock;
 pub mod tools;
@@ -51,9 +51,10 @@ pub enum Action {
 	},
 	/// The user card at this entry index asked to copy its prompt.
 	Copy(usize),
-	/// A button on a transcript card, with the index of the entry holding
-	/// it (the turn 'Fork from here' forks at).
-	Card(CardAction, usize),
+	/// The user card at this entry index asked to rewind to its prompt.
+	Edit(usize),
+	/// A button on a transcript card.
+	Card(CardAction),
 }
 
 /// A client terminal's `(output, exit code, running)`, by terminal id.
@@ -73,8 +74,9 @@ pub struct Context<'a> {
 	pub version:  &'a str,
 	/// The welcome logo's blob id.
 	pub logo:     Option<&'a str>,
-	/// The session can fork: settled turns offer 'Fork from here'.
-	pub fork:     bool,
+	/// The chat can rewind to any prompt: every user card offers Edit, not
+	/// only the first.
+	pub rewind:   bool,
 }
 
 /// The `main` region's nodes, cached per entry revision.
@@ -86,8 +88,8 @@ pub struct Main {
 	nodes:   Vec<Node<Msg>>,
 	/// The `main` root over `nodes`, rebuilt only when one of them changes.
 	root:    Option<Node<Msg>>,
-	/// The [`Context::fork`] the cached nodes were built with.
-	fork:    bool,
+	/// The [`Context::rewind`] the cached nodes were built with.
+	rewind:  bool,
 	/// The name, version and logo the welcome card was built with.
 	welcome: Option<(String, String, Option<String>)>,
 	/// Entries built by the last [`Main::nodes`].
@@ -110,11 +112,11 @@ impl Main {
 		{
 			self.rebuilt = 0;
 		}
-		if cx.fork != self.fork {
-			// Every turn's footer changes.
+		if cx.rewind != self.rewind {
+			// Every user card's Edit changes.
 			self.built.clear();
 			self.nodes.clear();
-			self.fork = cx.fork;
+			self.rewind = cx.rewind;
 		}
 		let relabelled = self.welcome.as_ref().is_none_or(|(name, version, logo)| {
 			(name.as_str(), version.as_str(), logo.as_deref()) != (cx.name, cx.version, cx.logo)
@@ -335,7 +337,7 @@ mod tests {
 			name:     "Agent",
 			version:  "",
 			logo:     None,
-			fork:     true,
+			rewind:   true,
 		};
 		let mut main = Main::new();
 		let entries = main.nodes(&t, &cx).child_nodes().len();

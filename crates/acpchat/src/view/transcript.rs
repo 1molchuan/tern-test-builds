@@ -4,8 +4,8 @@
 //! an `omp.turn.usage` footer, agent notices (`omp.notice.agent`) and
 //! compactions (`omp.compaction`), plan documents (`plan_update`), notice
 //! rows (`omp.notice.<tone>`, a turn's warning among them),
-//! `omp.error` cards with `omp.btn` buttons, the turn footer's 'Fork from
-//! here' button and the `omp.custom` setup card.
+//! `omp.error` cards with `omp.btn` buttons and the `omp.custom` setup
+//! card.
 
 use jiff::{Timestamp, tz::TimeZone};
 use tern_sdk::ui::{self, Actions, Node, Span};
@@ -100,8 +100,11 @@ pub fn entry(
 ) -> Node<Msg> {
 	match &item.entry {
 		Entry::Welcome => super::welcome::node(key, cx),
-		Entry::User(user) => user_node(user, index, key),
-		Entry::Turn(turn) => turn_node(transcript, turn, index, item.id, key, cx),
+		Entry::User(user) => {
+			let edit = cx.rewind || transcript.first_prompt() == Some(index);
+			user_node(user, index, key, edit)
+		},
+		Entry::Turn(turn) => turn_node(transcript, turn, item.id, key, cx),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());
 			if let Some(href) = href {
@@ -109,21 +112,16 @@ pub fn entry(
 			}
 			notice_row(*tone, span).key(key).into()
 		},
-		Entry::Error { title, code, message, actions } => error_card(
-			key,
-			&format!("main.{key}"),
-			title,
-			code.as_deref(),
-			message,
-			actions,
-			Buttons { entry: index, name: cx.name },
-		),
+		Entry::Error { title, code, message, actions } => {
+			error_card(key, &format!("main.{key}"), title, code.as_deref(), message, actions, cx.name)
+		},
 		Entry::Setup { name, step, output, state } => setup_card(key, name, step, output, *state),
 	}
 }
 
-fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
-	// The hover footer: `⧉ · 09:45 PM`, Copy then the time sent.
+/// A prompt's card; `edit` offers Edit (rewinding to it) beside Copy.
+fn user_node(user: &User, index: usize, key: &str, edit: bool) -> Node<Msg> {
+	// The hover footer: `⧉ ✎ · 09:45 PM`, Copy and Edit then the time sent.
 	let mut tools = ui::row()
 		.key("tools")
 		.role("omp.user.tools")
@@ -138,6 +136,17 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 				.actions(Actions::new().click("copy-message"))
 				.on_click(Msg::Transcript(Action::Copy(index))),
 		);
+	if edit {
+		tools = tools.child(
+			ui::icon("pencil")
+				.key("edit")
+				.role("omp.user.tool")
+				.title(stencil_i18n::tr!("view_transcript.edit_message").into_owned())
+				.aria(stencil_i18n::tr!("view_transcript.edit_message").into_owned())
+				.actions(Actions::new().click("edit-message"))
+				.on_click(Msg::Transcript(Action::Edit(index))),
+		);
+	}
 	if let Ok(at) = Timestamp::from_millisecond(i64::try_from(user.at).unwrap_or(i64::MAX))
 		&& user.at > 0
 	{
@@ -196,21 +205,10 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 	card.into()
 }
 
-/// What a card's buttons send: the index of the entry holding them, and the
-/// agent's name for their labels.
-#[derive(Clone, Copy)]
-struct Buttons<'a> {
-	/// The entry's index.
-	entry: usize,
-	/// The agent's name.
-	name:  &'a str,
-}
-
-/// An assistant turn: entry `index`, entry id `entry`.
+/// An assistant turn, entry id `entry`.
 fn turn_node(
 	transcript: &Transcript,
 	turn: &Turn,
-	index: usize,
 	entry: u64,
 	key: &str,
 	cx: &Context<'_>,
@@ -286,7 +284,7 @@ fn turn_node(
 				code.as_deref(),
 				message,
 				&[],
-				Buttons { entry: index, name: cx.name },
+				cx.name,
 			));
 		},
 		TurnStatus::Interrupted => children.push(
@@ -309,9 +307,6 @@ fn turn_node(
 	}
 	if !live && let Some(usage) = usage(turn) {
 		children.push(usage);
-	}
-	if cx.fork && !live && turn.last_message().is_some() {
-		children.push(buttons(&[CardAction::ForkHere], Buttons { entry: index, name: cx.name }));
 	}
 	if let Some(line) = turn.status_line.as_deref().filter(|l| !l.trim().is_empty()) {
 		children.push(
@@ -599,7 +594,7 @@ fn error_card(
 	code: Option<&str>,
 	message: &str,
 	actions: &[CardAction],
-	to: Buttons<'_>,
+	name: &str,
 ) -> Node<Msg> {
 	let mut head = ui::row()
 		.key("head")
@@ -628,13 +623,14 @@ fn error_card(
 		);
 	}
 	if !actions.is_empty() {
-		card = card.child(buttons(actions, to));
+		card = card.child(buttons(actions, name));
 	}
 	card.into()
 }
 
-/// A row of card buttons (`omp.actions` of `omp.btn`s), keyed `actions`.
-fn buttons(actions: &[CardAction], to: Buttons<'_>) -> Node<Msg> {
+/// A row of card buttons (`omp.actions` of `omp.btn`s), keyed `actions`;
+/// `name` (the agent's) goes into their labels.
+fn buttons(actions: &[CardAction], name: &str) -> Node<Msg> {
 	ui::row()
 		.key("actions")
 		.role("omp.actions")
@@ -646,8 +642,8 @@ fn buttons(actions: &[CardAction], to: Buttons<'_>) -> Node<Msg> {
 				.gap("xs")
 				.align("center")
 				.actions(Actions::new().click(a.key()))
-				.on_click(Msg::Transcript(Action::Card(a, to.entry)))
-				.child(ui::text(a.label(to.name)).key("label"))
+				.on_click(Msg::Transcript(Action::Card(a)))
+				.child(ui::text(a.label(name)).key("label"))
 		}))
 		.into()
 }

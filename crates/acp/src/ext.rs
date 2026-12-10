@@ -33,6 +33,7 @@
 //!   `_meta["openhands.dev/metrics"].status_line` ([`status_line`]).
 //! - Kimi, Qwen: auth methods in an error's `data.authMethods`
 //!   ([`error_auth_methods`]).
+//! - Antigravity: its step list as `update_steps` tool calls ([`steps`]).
 //!
 //! Parsing is lenient: unknown strings and missing optional fields degrade
 //! to `None` (or [`AuthKind::Other`]) instead of failing.
@@ -454,6 +455,42 @@ pub fn status_line(meta: Option<&acp::Meta>) -> Option<String> {
 		.as_str()
 		.filter(|line| !line.trim().is_empty())
 		.map(str::to_owned)
+}
+
+/// The `_meta` key of a plan entry [`steps`] made from a `skipped` or
+/// `failed` step (statuses ACP's plan lacks): that status.
+pub const STEP_STATUS: &str = "stepStatus";
+
+/// Antigravity's step list as the turn's plan entries.
+///
+/// An `update_steps` call (`name`) carries the whole list each time
+/// (`rawInput.steps: [{title, status}]`, statuses `pending`, `in_progress`,
+/// `done`, `skipped`, `failed`); a skipped or failed step is a pending entry
+/// marked with [`STEP_STATUS`]. `None` for other calls and lists that don't
+/// parse.
+pub fn steps(name: Option<&str>, input: Option<&Value>) -> Option<Vec<acp::PlanEntry>> {
+	if name != Some("update_steps") {
+		return None;
+	}
+	input?
+		.get("steps")?
+		.as_array()?
+		.iter()
+		.map(|step| {
+			let title = step.get("title")?.as_str()?;
+			let given = step.get("status").and_then(Value::as_str);
+			let status = match given {
+				Some("in_progress") => acp::PlanEntryStatus::InProgress,
+				Some("done") => acp::PlanEntryStatus::Completed,
+				_ => acp::PlanEntryStatus::Pending,
+			};
+			let mut entry = acp::PlanEntry::new(title, acp::PlanEntryPriority::Medium, status);
+			if let Some(other @ ("skipped" | "failed")) = given {
+				entry.meta = Some(acp::Meta::from_iter([(STEP_STATUS.to_owned(), other.into())]));
+			}
+			Some(entry)
+		})
+		.collect()
 }
 
 /// Qwen's `agentCapabilities._meta.imageCapability{maxBytes,

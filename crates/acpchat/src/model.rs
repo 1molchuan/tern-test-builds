@@ -20,10 +20,6 @@ pub enum CardAction {
 	Restart,
 	/// Reopen the sign-in overlay.
 	SignIn,
-	/// Fork the session at this assistant turn's last message (shown on
-	/// settled turns whose text carries a `messageId`; see
-	/// `Transcript::fork_point`).
-	ForkHere,
 }
 
 impl CardAction {
@@ -34,7 +30,6 @@ impl CardAction {
 			Self::Passthrough => stencil_i18n::tr!("model.passthrough", name = name),
 			Self::Restart => stencil_i18n::tr!("model.restart").into_owned(),
 			Self::SignIn => stencil_i18n::tr!("model.sign_in").into_owned(),
-			Self::ForkHere => stencil_i18n::tr!("model.fork_from_here").into_owned(),
 		}
 	}
 
@@ -45,7 +40,6 @@ impl CardAction {
 			Self::Passthrough => "passthrough",
 			Self::Restart => "restart",
 			Self::SignIn => "sign-in",
-			Self::ForkHere => "fork",
 		}
 	}
 }
@@ -326,8 +320,8 @@ impl Turn {
 		}
 	}
 
-	/// The `messageId` of the turn's last text block that has one: where
-	/// 'Fork from here' forks.
+	/// The `messageId` of the turn's last text block that has one: where a
+	/// rewind to the next prompt cuts the session.
 	pub fn last_message(&self) -> Option<&str> {
 		self.blocks.iter().rev().find_map(|b| match b {
 			Block::Text(_, Some(id)) => Some(id.as_str()),
@@ -658,9 +652,10 @@ pub fn meta_name(meta: Option<&acp::Meta>) -> Option<String> {
 ///   `task`; `webSearch` → `web_search`; `contextCompaction` → `compaction`;
 ///   `fileChange` → `edit` (`write` when it adds exactly one file).
 /// - A given name through the aliases (Claude's tools, Codex's `exec_command` /
-///   `write_stdin` / `view_image`, common ACP agents'). Codex names
-///   non-terminal commands `exec_command` too: their kind decides (`read` →
-///   `read`, or `glob` for `List files …`; `search` → `grep`).
+///   `write_stdin` / `view_image`, Antigravity's `run_command` / `edit_file` /
+///   `manage_task` / …, common ACP agents'). Codex names non-terminal commands
+///   `exec_command` too: their kind decides (`read` → `read`, or `glob` for
+///   `List files …`; `search` → `grep`).
 /// - Else ACP's kind; an unknown given name (a Codex dynamic tool, a Claude
 ///   tool without a shape) is `tool`.
 pub fn tool_name(tool: &Tool) -> Cow<'static, str> {
@@ -703,21 +698,27 @@ pub fn tool_name(tool: &Tool) -> Cow<'static, str> {
 /// A given name (lowercased) through the aliases.
 fn alias(given: &str, tool: &Tool) -> &'static str {
 	match given {
-		"bash" | "powershell" | "shell" | "local_shell" | "run_shell_command" => "bash",
+		"bash" | "powershell" | "shell" | "local_shell" | "run_shell_command" | "run_command" => {
+			"bash"
+		},
 		"exec_command" => match tool.kind {
 			acp::ToolKind::Read | acp::ToolKind::Search => by_kind(tool),
 			_ => "bash",
 		},
-		"write_stdin" | "bashoutput" | "taskoutput" | "killshell" | "killbash" => "proc",
+		"write_stdin" | "bashoutput" | "taskoutput" | "killshell" | "killbash" | "manage_task" => {
+			"proc"
+		},
 		"read" | "read_file" | "view_image" | "webfetch" | "web_fetch" | "fetch" => "read",
 		"notebookedit" | "notebookread" => "notebook",
-		"edit" | "multiedit" | "apply_patch" | "patch" | "replace" | "str_replace" => "edit",
+		"edit" | "multiedit" | "apply_patch" | "patch" | "replace" | "str_replace" | "edit_file" => {
+			"edit"
+		},
 		"write" | "write_file" | "create_file" => "write",
 		"grep" | "search_file_content" => "grep",
 		"glob" | "ls" | "list_directory" => "glob",
 		"find" | "fuzzy_file_search" => "find",
-		"websearch" | "web_search" | "google_web_search" => "web_search",
-		"task" | "agent" => "task",
+		"websearch" | "web_search" | "google_web_search" | "search_web" => "web_search",
+		"task" | "agent" | "invoke_subagent" => "task",
 		"todowrite" | "todo" | "taskcreate" | "taskupdate" | "tasklist" | "taskget"
 		| "updatetodos" => "todo",
 		"exitplanmode" | "enterplanmode" | "createplan" => "plan_mode",

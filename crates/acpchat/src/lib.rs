@@ -44,26 +44,12 @@ pub struct ForkRequest<'a> {
 	/// The chat's additional directories as they are now (loading a session
 	/// can change them), which the copy gets too.
 	pub add_dirs: &'a [PathBuf],
-	/// The message the copy ends at, for 'Fork from here'.
-	pub at:       Option<&'a ForkAt>,
 }
 
 /// Splits the pane into a copy of a chat, as `request` says; an error says
-/// why it couldn't (the folders or the fork point couldn't be handed over,
-/// the daemon refused), and no pane opens.
+/// why it couldn't (the folders couldn't be handed over, the daemon
+/// refused), and no pane opens.
 pub type ForkHook = Box<dyn Fn(&ForkRequest<'_>) -> Result<(), String>>;
-
-/// Where a fork ends: the message agents cut the copied session at
-/// (`session/fork`'s `_meta.jetbrains.air.fork`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ForkAt {
-	/// The message's id (Claude: message id or uuid; Codex: turn id).
-	pub message_id:  String,
-	/// `sha256:<hex>` of the assistant group's text, for Claude.
-	pub fingerprint: Option<String>,
-	/// Which of the messages matching the fingerprint, from 1.
-	pub occurrence:  Option<u32>,
-}
 
 /// Everything [`run`] needs to open one agent's chat.
 pub struct Launch {
@@ -89,8 +75,8 @@ pub struct Launch {
 	pub dirs:          Dirs,
 	/// The `PATH` agents and their runners are found on.
 	pub path:          OsString,
-	/// Splits the pane into a copy of this chat (`/fork`, 'Fork from here');
-	/// `None` outside a daemon pane.
+	/// Splits the pane into a copy of this chat (`/fork`); `None` outside a
+	/// daemon pane.
 	pub fork:          Option<ForkHook>,
 	/// Tern's version, for `clientInfo`.
 	pub tern_version:  String,
@@ -135,8 +121,8 @@ pub enum Start {
 	New,
 	/// This one, by id.
 	Resume(String),
-	/// A copy of this one, by id, cut at a message when given.
-	Fork(String, Option<ForkAt>),
+	/// A copy of this one, by id.
+	Fork(String),
 	/// The newest one in the working directory.
 	Continue,
 	/// One the user picks from a list, searching for this text when given

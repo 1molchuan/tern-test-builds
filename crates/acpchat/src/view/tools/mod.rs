@@ -582,11 +582,13 @@ fn file_href(path: &Path, cwd: &Path) -> String {
 	format!("file://{}", absolute(path, cwd).display())
 }
 
-/// The path input of a file call (`file_path`, `path`, `notebook_path`).
+/// The path input of a file call (`file_path`, `path`, `notebook_path`,
+/// Antigravity's `Path`).
 fn path_input(tool: &Tool) -> Option<&str> {
 	input(tool, "file_path")
 		.or_else(|| input(tool, "path"))
 		.or_else(|| input(tool, "notebook_path"))
+		.or_else(|| input(tool, "Path"))
 }
 
 /// The file the call is about: its first location, else its path input.

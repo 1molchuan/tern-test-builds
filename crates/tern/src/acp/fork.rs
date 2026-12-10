@@ -10,10 +10,10 @@
 //! ← {"id":1,"fork":{"ok":{"block":13}}}
 //! ```
 //!
-//! The chat's extra folders (`--add-dir`) and the message a 'Fork from here'
-//! cuts at can't ride on that command: each fork leaves a [`Handoff`] in a
-//! file of its own under the cache's `forks/`, names its token in the op,
-//! and the daemon starts the forked chat with `--handoff TOKEN`, which takes
+//! The chat's extra folders (`--add-dir`) can't ride on that command: each
+//! fork leaves a [`Handoff`] in a file of its own under the cache's
+//! `forks/`, names its token in the op, and the daemon starts the forked
+//! chat with `--handoff TOKEN`, which takes
 //! exactly that file as it starts ([`take`]); forks of one session that
 //! start out of order each get their own. A handoff that can't be left
 //! fails the fork before the daemon is asked; one that is gone by the time
@@ -28,7 +28,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use stencil_acpchat::{ForkAt, ForkRequest};
+use stencil_acpchat::ForkRequest;
 
 use crate::daemon::handoff_token;
 
@@ -50,17 +50,14 @@ pub(super) struct Handoff {
 	/// The forking chat's extra folders.
 	#[serde(default)]
 	pub(super) dirs: Vec<PathBuf>,
-	/// The message the copy ends at, for 'Fork from here'.
-	#[serde(default)]
-	pub(super) at:   Option<ForkAt>,
 }
 
 /// Forks this pane's chat into a new pane to its right as `request` says,
-/// handing it the request's folders and fork point under `cache`; the error
-/// is what to tell the user.
+/// handing it the request's folders under `cache`; the error is what to
+/// tell the user.
 pub(super) fn fork_pane(cache: &Path, request: &ForkRequest<'_>) -> Result<(), String> {
 	let _span = tracing::debug_span!("acp_fork_pane", session = request.session).entered();
-	let handoff = Handoff { dirs: request.add_dirs.to_vec(), at: request.at.cloned() };
+	let handoff = Handoff { dirs: request.add_dirs.to_vec() };
 	let forks = cache.join(FORKS);
 	hand_over(&handoff, |handoff| leave(&forks, handoff, SystemTime::now()), ask_daemon)
 }
@@ -69,7 +66,7 @@ pub(super) fn fork_pane(cache: &Path, request: &ForkRequest<'_>) -> Result<(), S
 /// then asks the daemon with `ask` to fork, naming the entry's token; a
 /// refused fork takes its entry back. A handoff `leave` can't write fails
 /// the fork before the daemon is asked: the copy would quietly open
-/// without the folders, or whole instead of cut at the message.
+/// without the folders.
 fn hand_over(
 	handoff: &Handoff,
 	leave: impl FnOnce(&Handoff) -> io::Result<PathBuf>,
@@ -224,15 +221,8 @@ mod tests {
 
 	use super::*;
 
-	fn handoff(dirs: &[&str], message: Option<&str>) -> Handoff {
-		Handoff {
-			dirs: dirs.iter().map(PathBuf::from).collect(),
-			at:   message.map(|id| ForkAt {
-				message_id:  id.into(),
-				fingerprint: Some(format!("sha256:{id}")),
-				occurrence:  Some(1),
-			}),
-		}
+	fn handoff(dirs: &[&str]) -> Handoff {
+		Handoff { dirs: dirs.iter().map(PathBuf::from).collect() }
 	}
 
 	/// The token `entry` is taken by.
@@ -248,8 +238,8 @@ mod tests {
 		let cache = tempfile::tempdir().expect("temp dir");
 		let forks = cache.path().join(FORKS);
 		let now = SystemTime::now();
-		let first = handoff(&["/srv/lib"], Some("m-1"));
-		let second = handoff(&["/srv/lib"], Some("m-3"));
+		let first = handoff(&["/srv/lib"]);
+		let second = handoff(&["/srv/app"]);
 		let one = leave(&forks, &first, now).expect("leave");
 		let two = leave(&forks, &second, now + Duration::from_millis(1)).expect("leave");
 		assert!(handoff_token(token(&one)).is_some() && token(&one) != token(&two));
@@ -266,10 +256,10 @@ mod tests {
 	fn the_daemon_hears_the_token_and_a_refused_fork_takes_back_only_its_own_entry() {
 		let cache = tempfile::tempdir().expect("temp dir");
 		let forks = cache.path().join(FORKS);
-		let waiting = leave(&forks, &handoff(&[], Some("turn-1")), SystemTime::now()).expect("leave");
+		let waiting = leave(&forks, &handoff(&["/a"]), SystemTime::now()).expect("leave");
 		let asked = std::cell::RefCell::new(None);
 		let refused = hand_over(
-			&handoff(&[], Some("turn-2")),
+			&handoff(&["/b"]),
 			|handoff| leave(&forks, handoff, SystemTime::now()),
 			|token| {
 				*asked.borrow_mut() = token.map(str::to_owned);
@@ -301,14 +291,14 @@ mod tests {
 			Ok(())
 		};
 		let unwritable = |_: &Handoff| Err(io::Error::from(io::ErrorKind::StorageFull));
-		let forked = hand_over(&handoff(&["/srv/lib"], Some("m-2")), unwritable, ask);
+		let forked = hand_over(&handoff(&["/srv/lib"]), unwritable, ask);
 		assert!(forked.is_err_and(|error| error.starts_with("Can't hand the fork over")));
 		assert!(!asked.get());
 		// A cache that is no directory can't take one either.
 		let file = tempfile::NamedTempFile::new().expect("temp file");
 		let forks = file.path().join(FORKS);
 		let forked = hand_over(
-			&handoff(&[], Some("m-2")),
+			&handoff(&["/srv/lib"]),
 			|handoff| leave(&forks, handoff, SystemTime::now()),
 			ask,
 		);
@@ -322,20 +312,14 @@ mod tests {
 		let forks = cache.path().join(FORKS);
 		let now = SystemTime::now();
 		let stale = now - HANDOFF_TTL - Duration::from_secs(1);
-		let old = leave(&forks, &handoff(&["/old"], None), stale).expect("leave");
+		let old = leave(&forks, &handoff(&["/old"]), stale).expect("leave");
 		let crashed = old.with_extension("tmp");
 		fs::write(&crashed, b"{").expect("half-written");
-		let fresh = handoff(&["/new"], Some("m"));
+		let fresh = handoff(&["/new"]);
 		let entry = leave(&forks, &fresh, now).expect("leave");
 		assert!(!old.exists() && !crashed.exists());
 		assert_eq!(take_from(&forks, token(&entry), now), Some(fresh));
 		assert_eq!(take_from(&forks, token(&entry), now), None);
-	}
-
-	#[test]
-	fn handoffs_read_without_a_fork_point() {
-		let read: Handoff = serde_json::from_str(r#"{"dirs":["/a"]}"#).expect("json");
-		assert_eq!(read, handoff(&["/a"], None));
 	}
 }
 
